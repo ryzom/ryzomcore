@@ -116,7 +116,8 @@ for i in lightmap/*.[tT][gG][aA] ; do
 			old="lightmap_16_bits/$fileTest"
 			algo=rgb565
 		fi
-		if ( ! test -e "$dest" ) || ( test "$i" -nt "$dest" )
+		if ( ! test -e "$dest" ) || ( test "$i" -nt "$dest" ) ||
+		   { test "$algo" = rgb565 && test "`command -v "$tga_2_dds"`" -nt "$dest"; }
 		then
 			$tga_2_dds "$i" -o "$dest" -a "$algo" 2>> log.log || exit 1
 		fi

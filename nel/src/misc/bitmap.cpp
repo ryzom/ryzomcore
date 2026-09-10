@@ -1740,6 +1740,9 @@ uint32 CBitmap::blend(uint32 &n0, uint32 &n1, uint32 coef0)
 \*-------------------------------------------------------------------*/
 inline void CBitmap::uncompress(uint16 color, NLMISC::CRGBA &r)
 {
+	// TODO: Align DXT decoding with the D3DX9 canonical U8 values: scaled
+	// RGB565 endpoint expansion instead of bit replication. Also update the
+	// callers' interpolants from byte blending to the D3DX9 reference arithmetic.
 	r.A= 0;
 	r.R= ((color>>11)&31) << 3; r.R+= r.R>>5;
 	r.G= ((color>>5)&63) << 2;  r.G+= r.G>>6;

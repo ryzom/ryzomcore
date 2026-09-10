@@ -1,4 +1,4 @@
-FILE(GLOB SRC *.cpp *.h *.rc)
+SET(SRC tga2dds.cpp rgb565_dither.cpp rgb565_dither.h main.rc)
 
 SOURCE_GROUP("" FILES ${SRC})
 

@@ -28,6 +28,7 @@
 #include "nel/misc/cmd_args.h"
 
 #include <math.h>
+#include "rgb565_dither.h"
 
 #include "../s3tc_compressor_lib/s3tc_compressor.h"
 
@@ -312,7 +313,7 @@ int main(int argc, char **argv)
 		"  1A     for DXTC1 with alpha\n"
 		"  3      for DXTC3\n"
 		"  5      for DXTC5\n"
-		"  rgb565 for uncompressed RGB565 DDS (Bayer dither, no alpha)\n"
+		"  rgb565 for uncompressed RGB565 DDS (linear kernel-switching dither, no alpha)\n"
 		"  tga16  for 16 bits TGA\n"
 		"  tga8   for 8  bits TGA\n"
 		"  png16  for 16 bits PNG\n"
@@ -320,6 +321,7 @@ int main(int argc, char **argv)
 		"\n"
 		"  default : DXTC1 if 24 bits, DXTC5 if 32 bits."
 		);
+	args.addArg("d", "dither", "MODE", "RGB565 dithering: sks (default), bayer, or none; lightmaps are linear RGB");
 	args.addArg("g", "grayscale", "", "Don't load grayscape images as alpha but as grayscale");
 	args.addArg("m", "mipmap", "", "Create MipMap");
 	args.addArg("r", "reduce", "FACTOR", "Reduce the bitmap size before compressing\n  FACTOR is 0, 1, 2, 3, 4, 5, 6, 7 or 8");
@@ -370,6 +372,17 @@ int main(int argc, char **argv)
 		if (fromString(strReduce, Reduce))
 		{
 			if (Reduce > 8) Reduce = 8;
+		}
+	}
+
+	std::string rgb565Dither = "sks";
+	if (args.haveArg("d"))
+	{
+		rgb565Dither = toLowerAscii(args.getArg("d").front());
+		if (rgb565Dither != "sks" && rgb565Dither != "bayer" && rgb565Dither != "none")
+		{
+			cerr << "Unknown RGB565 dithering mode: " << rgb565Dither << endl;
+			return 1;
 		}
 	}
 
@@ -466,7 +479,15 @@ int main(int argc, char **argv)
 
 		// Data check
 		//===========
-		if(dataCheck(inputFileName,outputFileName, OptAlgo, OptMipMap))
+		if (args.haveArg("d") && algo != RGB565)
+		{
+			cerr << "--dither applies only to -a rgb565" << endl;
+			return 1;
+		}
+		// DDS has no standard dither-recipe field. Recompute RGB565 when
+		// explicitly invoked, including outputs made by the older Bayer tool.
+		// The build pipeline handles timestamp-based incremental conversion.
+		if(algo != RGB565 && dataCheck(inputFileName,outputFileName, OptAlgo, OptMipMap))
 		{
 			cout<<outputFileName<<" : a recent dds file already exists"<<endl;
 			continue;
@@ -622,6 +643,8 @@ int main(int argc, char **argv)
 			// Generate mipmaps before dithering, so the pattern is not filtered
 			// into smaller levels. Each level is quantized on its own 5/6/5 grid.
 			if (OptMipMap) picSrc.buildMipMaps();
+			if (rgb565Dither == "sks") ditherRGB565(picSrc);
+			if (rgb565Dither == "bayer")
 			for (uint level = 0; level < picSrc.getMipMapCount(); ++level)
 			{
 				CObjectVector<uint8> &rgba = picSrc.getPixels(level);

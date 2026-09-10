@@ -119,7 +119,7 @@ for lightMapTga in lightMapTgas:
 	isGray = lightMapTga.lower() in listLm8Bit
 	dstName = lightMapTga if isGray else os.path.splitext(lightMapTga)[0] + ".dds"
 	dstFile = ExportBuildDirectory + "/" + ShapeLightmap16BitsBuildDirectory + "/" + dstName
-	if needUpdateLogRemoveDest(log, srcTga, dstFile):
+	if needUpdateLogRemoveDest(log, srcTga, dstFile) or (not isGray and needUpdateLogRemoveDest(log, TgaToDds, dstFile)):
 		subprocess.check_call([ TgaToDds, srcTga, "-o", dstFile, "-a", "tga8" if isGray else "rgb565" ])
 	# Remove the previous representation only after successful conversion.
 	oldName = os.path.splitext(lightMapTga)[0] + ".dds" if isGray else lightMapTga
