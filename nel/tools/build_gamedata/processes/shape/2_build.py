@@ -113,15 +113,19 @@ listLm8BitFile = open(ExportBuildDirectory + "/" + ShapeLightmapBuildDirectory +
 for line in listLm8BitFile:
 	lineStrip = line.strip()
 	if (len(lineStrip) > 0):
-		listLm8Bit += [ lineStrip ]
+		listLm8Bit += [ lineStrip.lower() ]
 for lightMapTga in lightMapTgas:
 	srcTga = ExportBuildDirectory + "/" + ShapeLightmapBuildDirectory + "/" + lightMapTga
-	dstTga = ExportBuildDirectory + "/" + ShapeLightmap16BitsBuildDirectory + "/" + lightMapTga
-	if needUpdateLogRemoveDest(log, srcTga, dstTga):
-		if lightMapTga in listLm8Bit: # THIS MAY NOT WORK, PLEASE VERIFY CONTENTS OF list_lm_8bit.txt!!!
-			subprocess.call([ TgaToDds, srcTga, "-o", dstTga, "-a", "tga8" ])
-		else:
-			subprocess.call([ TgaToDds, srcTga, "-o", dstTga, "-a", "tga16" ])
+	isGray = lightMapTga.lower() in listLm8Bit
+	dstName = lightMapTga if isGray else os.path.splitext(lightMapTga)[0] + ".dds"
+	dstFile = ExportBuildDirectory + "/" + ShapeLightmap16BitsBuildDirectory + "/" + dstName
+	if needUpdateLogRemoveDest(log, srcTga, dstFile):
+		subprocess.check_call([ TgaToDds, srcTga, "-o", dstFile, "-a", "tga8" if isGray else "rgb565" ])
+	# Remove the previous representation only after successful conversion.
+	oldName = os.path.splitext(lightMapTga)[0] + ".dds" if isGray else lightMapTga
+	oldFile = ExportBuildDirectory + "/" + ShapeLightmap16BitsBuildDirectory + "/" + oldName
+	if os.path.isfile(oldFile):
+		os.remove(oldFile)
 
 # Corse meshes for this process ?
 if len(CoarseMeshTextureNames) > 0:

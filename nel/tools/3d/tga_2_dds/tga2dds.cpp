@@ -43,6 +43,7 @@ using namespace std;
 #define	TGA16	16
 #define	PNG8	108
 #define	PNG16	116
+#define RGB565 65
 #define NOT_DEFINED 0xff
 
 
@@ -52,6 +53,14 @@ std::string getOutputFileName(const std::string &inputFileName);
 
 
 
+
+bool isRGB565(const CS3TCCompressor::DDS_HEADER &h)
+{
+	return h.dwSize == 124 && h.ddpf.dwSize == 32 && h.ddpf.dwFlags == 0x40 &&
+		h.ddpf.dwFourCC == 0 && h.ddpf.dwRGBBitCount == 16 &&
+		h.ddpf.dwRBitMask == 0xf800 && h.ddpf.dwGBitMask == 0x07e0 &&
+		h.ddpf.dwBBitMask == 0x001f && h.ddpf.dwABitMask == 0;
+}
 
 uint8 getType(const std::string &sFileNameDest)
 {
@@ -83,6 +92,9 @@ uint8 getType(const std::string &sFileNameDest)
 	{
 		cerr<<sFileNameDest<< "is not closed"<<endl;
 	}
+
+	if (dds != NLMISC::DDS_HEADER) return NOT_DEFINED;
+	if (isRGB565(h)) return RGB565;
 
 	if(h.ddpf.dwFourCC==MAKEFOURCC('D','X', 'T', '1')
 		&& h.ddpf.dwRGBBitCount==0)
@@ -126,7 +138,7 @@ bool sameType(const std::string &sFileNameDest, uint8 &algo, bool wantMipMap)
 		return false;
 	}
 
-	if (fread(&h,sizeof(::DDS_HEADER),1,f) != 1)
+	if (fread(&h,sizeof(CS3TCCompressor::DDS_HEADER),1,f) != 1)
 	{
 		fclose(f);
 		return false;
@@ -137,9 +149,13 @@ bool sameType(const std::string &sFileNameDest, uint8 &algo, bool wantMipMap)
 		cerr<<sFileNameDest<< "is not closed"<<endl;
 	}
 
+	if (dds != NLMISC::DDS_HEADER) return false;
 	bool	algoOk= false;
 	switch(algo)
 	{
+		case RGB565:
+			algoOk = isRGB565(h);
+			break;
 		case DXT1:
 			if(h.ddpf.dwFourCC==MAKEFOURCC('D','X', 'T', '1')
 				&& h.ddpf.dwRGBBitCount==0)
@@ -195,7 +211,7 @@ bool dataCheck(const std::string &sFileNameSrc, const std::string &sFileNameDest
 	{
 		return false;
 	}
-	if (lastWriteTime1 < lastWriteTime2)
+	if (lastWriteTime1 <= lastWriteTime2)
 	{
 		if(!sameType(sFileNameDest, algo, wantMipMap))
 		{
@@ -296,6 +312,7 @@ int main(int argc, char **argv)
 		"  1A     for DXTC1 with alpha\n"
 		"  3      for DXTC3\n"
 		"  5      for DXTC5\n"
+		"  rgb565 for uncompressed RGB565 DDS (Bayer dither, no alpha)\n"
 		"  tga16  for 16 bits TGA\n"
 		"  tga8   for 8  bits TGA\n"
 		"  png16  for 16 bits PNG\n"
@@ -333,6 +350,7 @@ int main(int argc, char **argv)
 		else if (strAlgo == "1a") 			OptAlgo = DXT1A;
 		else if (strAlgo == "3")			OptAlgo = DXT3;
 		else if (strAlgo == "5") 			OptAlgo = DXT5;
+		else if (strAlgo == "rgb565")		OptAlgo = RGB565;
 		else if (strAlgo == "tga8")			OptAlgo = TGA8;
 		else if (strAlgo == "tga16")		OptAlgo = TGA16;
 		else if (strAlgo == "png8")			OptAlgo = PNG8;
@@ -451,7 +469,7 @@ int main(int argc, char **argv)
 		if(dataCheck(inputFileName,outputFileName, OptAlgo, OptMipMap))
 		{
 			cout<<outputFileName<<" : a recent dds file already exists"<<endl;
-			return 0;
+			continue;
 		}
 
 
@@ -599,6 +617,25 @@ int main(int argc, char **argv)
 			Reduce--;
 		}
 
+		if (algo == RGB565)
+		{
+			// Generate mipmaps before dithering, so the pattern is not filtered
+			// into smaller levels. Each level is quantized on its own 5/6/5 grid.
+			if (OptMipMap) picSrc.buildMipMaps();
+			for (uint level = 0; level < picSrc.getMipMapCount(); ++level)
+			{
+				CObjectVector<uint8> &rgba = picSrc.getPixels(level);
+				uint32 w = picSrc.getWidth(level);
+				for (uint32 i = 0; i < rgba.size(); i += 4)
+				{
+					uint32 x = (i / 4) % w, y = (i / 4) / w;
+					rgba[i] = uint8(std::min(255, int(rgba[i]) + bayerDiv8R[x % 4][y % 4]));
+					rgba[i + 1] = uint8(std::min(255, int(rgba[i + 1]) + (bayerDiv8G[x % 4][y % 4] >> 1)));
+					rgba[i + 2] = uint8(std::min(255, int(rgba[i + 2]) + bayerDiv8B[x % 4][y % 4]));
+				}
+			}
+		}
+
 		if (algo == TGA16)
 		{
 			// Apply bayer dither
@@ -620,7 +657,7 @@ int main(int argc, char **argv)
 		}
 
 		// 8 or 16 bits TGA or PNG ?
-		if ((algo == TGA16) || (algo == TGA8) || (algo == PNG16) || (algo == PNG8))
+		if ((algo == RGB565) || (algo == TGA16) || (algo == TGA8) || (algo == PNG16) || (algo == PNG8))
 		{
 			// Saving TGA or PNG file
 			//=================
@@ -632,7 +669,11 @@ int main(int argc, char **argv)
 			}
 			try
 			{
-				if (algo == TGA16)
+				if (algo == RGB565)
+				{
+					if (!picSrc.writeDDSRGB565(output)) return 1;
+				}
+				else if (algo == TGA16)
 				{
 					picSrc.writeTGA (output, 16);
 				}

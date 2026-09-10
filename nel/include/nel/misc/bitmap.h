@@ -100,8 +100,7 @@ private :
 
 	/**
 	 * Read a DDS from an IStream.
-	 * The bitmap is readen as a set of bytes and stocked compressed.
-	 * Width and Height are multiple of 4.
+	 * DXTC data remains compressed; legacy RGB565 is expanded to opaque RGBA.
 	 * \param IStream The stream must be in reading mode.
 	 * \return image depth
 	 * \throw EDDSBadHeader : surface is header is not valid.
@@ -331,11 +330,11 @@ public:
 
 	/**
 	 * Read a bitmap(TGA, JPEG, PNG or DDS) from an IStream.
-	 * Bitmap supported are DDS (DXTC1, DXTC1 with Alpha, DXTC3, DXTC5), PNG, JPEG and
+	 * Bitmap supported are DDS (RGB565, DXTC1, DXTC1 with Alpha, DXTC3, DXTC5), PNG, JPEG and
 	 * uncompressed TGA (24 and 32 bits).
 	 * \param IStream The stream must be in reading mode.
 	 * \param mipMapSkip if the file is a DDS with mipMap. N=mipMapSkip mipmaps are skipped.
-	 * \return image depth (24 or 32), or 0 if load failed
+	 * \return source image depth (8, 16, 24 or 32), or 0 if load failed
 	 * \throw ESeekFailed : seek has failed
 	 */
 	uint8	load(NLMISC::IStream &f, uint mipMapSkip=0);
@@ -343,7 +342,7 @@ public:
 
 	/**
 	 * Determinate the bitmap size from a bitmap(TGA or DDS) from an IStream. load just header of the file.
-	 * Bitmap supported are DDS (DXTC1, DXTC1 with Alpha, DXTC3, DXTC5), PNG, JPEG and
+	 * Bitmap supported are DDS (RGB565, DXTC1, DXTC1 with Alpha, DXTC3, DXTC5), PNG, JPEG and
 	 * uncompressed TGA (24 and 32 bits).
 	 * NB: at the end, f is seeked to begin.
 	 * \param IStream The stream must be in reading mode.
@@ -561,6 +560,12 @@ public:
 	 * \return true if succeed, false else
 	 */
 	bool writeTGA(NLMISC::IStream &f, uint32 d=0, bool upsideDown = false);
+
+	/// Write uncompressed RGB565 DDS, including existing mipmaps. RGBA input;
+	/// alpha is discarded and color is truncated to its high 5/6/5 bits.
+	/// Mipmapped images must have power-of-two dimensions.
+	bool writeDDSRGB565(NLMISC::IStream &f);
+
 
 	/**
 	 * Write a PNG (24 or 32 bits) from the object pixels buffer.
