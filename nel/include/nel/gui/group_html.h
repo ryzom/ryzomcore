@@ -851,6 +851,9 @@ namespace NLGUI
 			{}
 			virtual ~CDataDownload();
 
+			/// called when the download is dropped without calling finish(), so back-references can be cleared
+			virtual void abortDownload() {}
+
 		public:
 			CCurlWWWData *data;
 			std::string dest;
@@ -882,7 +885,8 @@ namespace NLGUI
 				: Image(img), Style(style), Type(type)
 				{}
 
-				CViewBase *Image;
+				// weak reference: the view can be destroyed (page re-render) while the download is still pending
+				NLMISC::CRefPtr<CViewBase> Image;
 				CStyleParams Style;
 				TImageType Type;
 			};
@@ -894,6 +898,7 @@ namespace NLGUI
 			}
 
 			virtual void finish() NL_OVERRIDE;
+			virtual void abortDownload() NL_OVERRIDE;
 
 			void addImage(CViewBase *img, const CStyleParams &style, TImageType type);
 			void removeImage(CViewBase *img);
@@ -921,7 +926,8 @@ namespace NLGUI
 			}
 
 		private:
-			std::vector<std::pair<sint32, CViewBase *> > TextureIds;
+			// weak references: views can be destroyed while the download is still pending
+			std::vector<std::pair<sint32, NLMISC::CRefPtr<CViewBase> > > TextureIds;
 		};
 
 		class BnpDownloadCB : public CDataDownload

@@ -114,6 +114,8 @@
 #include "../../common/src/game_share/ryzom_database_banks.h"
 
 #include "chat_text_manager.h"
+#include "emoji_manager.h"
+#include "emoji_picker.h"
 #include "../npc_icon.h"
 
 #include "nel/gui/lua_helper.h"
@@ -284,13 +286,15 @@ class CDrawDraggedSheet : public CWidgetManager::IOnWidgetsDrawnHandler
 public:
 	void process()
 	{
-		if ( CWidgetManager::getInstance()->getPointer()->show())
+		// the pointer does not exist yet (or anymore) during some screens, eg: login
+		CViewPointerBase *pointer = CWidgetManager::getInstance()->getPointer();
+		if ( pointer && pointer->show())
 		{
 			CDBCtrlSheet *pCS = dynamic_cast<CDBCtrlSheet*>( CWidgetManager::getInstance()->getCapturePointerLeft() );
 			if ((pCS != NULL) && (pCS->isDragged()))
 			{
-				sint	x= CWidgetManager::getInstance()->getPointer()->getX() - pCS->getDeltaDragX();
-				sint	y= CWidgetManager::getInstance()->getPointer()->getY() - pCS->getDeltaDragY();
+				sint	x= pointer->getX() - pCS->getDeltaDragX();
+				sint	y= pointer->getY() - pCS->getDeltaDragY();
 				pCS->drawSheet (x, y, false, false);
 
 				// if the control support CopyDrag, and if copy key pressed, display a tiny "+"
@@ -538,7 +542,7 @@ CInterfaceManager::CInterfaceManager()
 	// 4Bits counter.
 	_LocalSyncActionCounterMask= 15;
 
-	for(uint i=0;i<CHARACTERISTICS::NUM_CHARACTERISTICS;i++)
+	for(uint i=0;i< (int)CHARACTERISTICS::NUM_CHARACTERISTICS;i++)
 	{
 		_CurrentPlayerCharac[i]= 0;
 	}
@@ -659,6 +663,8 @@ void CInterfaceManager::initLUA()
 }
 
 // ------------------------------------------------------------------------------------------------
+void badXMLParseMessageBox();
+
 void CInterfaceManager::initLogin()
 {
 	// Init LUA Scripting
@@ -675,8 +681,8 @@ void CInterfaceManager::initLogin()
 
 	if (ClientCfg.XMLLoginInterfaceFiles.empty())
 	{
-		nlinfo("no xml login config files in client.cfg");
-		return;
+		// without the login interface there is no pointer and nothing to display
+		nlerror("no xml login config files in client.cfg");
 	}
 
 	nldebug("Textures Login Interface");
@@ -693,7 +699,10 @@ void CInterfaceManager::initLogin()
 		loadTextures(*it + ".tga", *it + ".txt", true);
 	}
 
-	parseInterface (ClientCfg.XMLLoginInterfaceFiles, false);
+	if (!parseInterface (ClientCfg.XMLLoginInterfaceFiles, false))
+	{
+		badXMLParseMessageBox();
+	}
 
 	CWidgetManager::getInstance()->updateAllLocalisedElements();
 
@@ -779,7 +788,10 @@ void CInterfaceManager::initOutGame()
 		loadTextures(*it + ".tga", *it + ".txt", true);
 	}
 
-	parseInterface (ClientCfg.XMLOutGameInterfaceFiles, false);
+	if (!parseInterface (ClientCfg.XMLOutGameInterfaceFiles, false))
+	{
+		badXMLParseMessageBox();
+	}
 
 	CWidgetManager::getInstance()->updateAllLocalisedElements();
 
@@ -901,6 +913,8 @@ void CInterfaceManager::initInGame()
 	// Init LUA Scripting
 	initLUA();
 
+	CEmojiManager::getInstance().init();
+
 	// Clear the action manager
 	Actions.clear();
 	EditActions.clear();
@@ -921,8 +935,8 @@ void CInterfaceManager::initInGame()
 
 	if (ClientCfg.XMLInterfaceFiles.empty())
 	{
-		nlinfo("no xml config files in client.cfg");
-		return;
+		// without the interface there is nothing to display
+		nlerror("no xml config files in client.cfg");
 	}
 
 	// Textures
@@ -1369,6 +1383,12 @@ void CInterfaceManager::uninitInGame1 ()
 		ChatDisplayer = NULL;
 	}
 
+	// Release interface help before inventory manager
+	CInterfaceHelp::release();
+
+	CEmojiPicker::releaseInstance();
+	CEmojiManager::releaseInstance();
+
 	// Release inventory manager
 	CInventoryManager::releaseInstance();
 	// Same for temp inventory manager
@@ -1443,9 +1463,6 @@ void CInterfaceManager::uninitInGame1 ()
 
 	// Uninit macro manager
 	CMacroCmdManager::getInstance()->uninitInGame();
-
-	// Release interface help
-	CInterfaceHelp::release();
 
 	// Release guild manager
 	CGuildManager::release();
@@ -2208,8 +2225,8 @@ void CInterfaceManager::drawViews(NL3D::UCamera camera)
 	NLGUI::CDBManager::getInstance()->flushObserverCalls();
 
 	// Update Player characteristics (for Item carac requirement Redifying)
-	nlctassert(CHARACTERISTICS::NUM_CHARACTERISTICS==8);
-	for (uint i=0; i<CHARACTERISTICS::NUM_CHARACTERISTICS; ++i)
+	nlctassert((int)CHARACTERISTICS::NUM_CHARACTERISTICS==8);
+	for (uint i=0; i< (int)CHARACTERISTICS::NUM_CHARACTERISTICS; ++i)
 	{
 		if (!_CurrentPlayerCharacLeaf[i])
 			_CurrentPlayerCharacLeaf[i] = NLGUI::CDBManager::getInstance()->getDbProp(toString("SERVER:CHARACTER_INFO:CHARACTERISTICS%d:VALUE", i), false);

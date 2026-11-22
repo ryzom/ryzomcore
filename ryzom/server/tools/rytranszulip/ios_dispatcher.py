@@ -9,7 +9,7 @@
 #
 # RyTransZulip - with delicious M.A.R.G.U.E.Z
 # M.A.R.G.U.E.Z (Make Awesome all Ryzom's Gossips with the Unreasonable Empowerment of Zulip... and a touch of Deepl :D)
-# Copyright (C) 2025 Nuneo (ulukyn@gmail.com)
+# Copyright (C) 2025 Nuneo (nuno@troispetits.net)
 # This program is free software (GPLv3): read https://www.gnu.org/licenses/gpl-3.0.en.html for more details
 #
 # -== Ryzom Dispatcher ==-
@@ -23,10 +23,25 @@
 import os
 import sys
 import re
+import traceback
 
 from time import sleep, time
 from pynel.admin_modules_itf import CAdminServiceWeb
 from ryzom_service import RyzomService, RyzomMessage
+
+CHAT_ACK_WAIT_SECONDS = 60
+# Where Zulip reads no mention matches first and stays as it is: a fenced block up to its closing line,
+# a backtick span, an indented line that is no list item, a link, a URL. Then a Zulip mention of one user
+# (not @**all** and the like) where the IOS reads @Name: after a boundary both know, ending where the IOS
+# ends the name.
+ZULIP_MENTION = re.compile(
+	r"(^[ \t]*(`{3,}|~{3,})[^\n]*(?:\n(?![ \t]*\2[ \t]*$)[^\n]*)*(?:\n[ \t]*\2[ \t]*$)?"
+	r"|(?<!`)(`+)(?!`).+?(?<!`)\3(?!`)"
+	r"|^(?: {4}|\t)(?![ \t]*(?:[-*+]|\d+\.) )[^\n]*"
+	r"|\[(?:[^\[\]\n]|\[[^\[\]\n]*\])*\]\([^)\n]*\)"
+	r"|https?://\S+)"
+	r"|(?<![^ \t\n\"'(\[])@\*\*(?!(?:all|everyone|channel|stream|topic)\*\*)([A-Za-z]+)\*\*"
+	r"(?=\)?\.?(?![A-Za-z0-9_.()-]|[^\x00-\x7f]))", re.DOTALL | re.MULTILINE)
 
 class IosDispatcher(RyzomService):
 
@@ -53,15 +68,115 @@ class IosDispatcher(RyzomService):
 		self.updateInfos()
 
 	def runIOSCommand(self, command):
-		if self.ryzomAS.connect("127.0.0.1", 46700):
-			print("▶️ ", command, "[", self.ryzomAS.service_cmd("ios", command) ,"]")
-			self.ryzomAS.close()
+		if not self.ryzomAS.connect("127.0.0.1", 46700):
+			print("🛑 Connection failed")
+			return False
+		try:
+			if not self.ryzomAS.service_cmd("ios", command) or not self.ryzomAS.wait_callback():
+				return False
+			result = self.ryzomAS.command_return_data.lstrip()
+			if "chat_bridge_reject|1|" in result:
+				return None
+			rejected = "not found, try 'help'" in result or "Bad command usage" in result
+			if rejected or result.startswith("ERROR"):
+				print("AS/IOS could not execute", command.split(" ", 1)[0])
+				return None if rejected else False
+			print("▶️ ", command.split(" ", 1)[0])
 			return True
-		else:
-			print("🛑 Connextion failed")
+		except OSError as e:
+			print("AS/IOS connection failed", e)
+			return False
+		finally:
+			self.ryzomAS.close()
+
+	def runServiceCommand(self, service, command):
+		try:
+			if self.ryzomAS.connect("127.0.0.1", 46700):
+				parts = command.split(" ")
+				out = "".join([ s[0] for s in  parts[3].split() ]) if len(parts) > 3 else ""
+				print("▶️ ", out)
+				self.ryzomAS.service_cmd(service, command)
+				self.ryzomAS.close()
+				return True
+			else:
+				print("🛑 Connextion failed")
+		except Exception as e:
+			print(f"🛑 Error sending command to {service}", repr(e))
 		return False
 
+	def runEGSCommand(self, command):
+		return self.runServiceCommand("egs", command)
+
+	def sendStructured(self, message):
+		if message.source == "ios" and message.translated_lang == "WK":
+			return True
+		chat = message.chat
+		message_id = chat.get("message_id", "")
+		if message.translated_lang != "WK" and not message_id:
+			external_id = chat.get("external_id", "")
+			message_id = self.client.get("Chat-External-"+external_id) if external_id else ""
+			wait_key = "Chat-External-Wait-"+external_id
+			if not message_id:
+				original = self.getRyzomMessage(message.source_message_id) if message.source == "zulip" else None
+				if (not external_id or not original or original.source != "zulip" or
+					original.translated_lang != "WK" or original.chat.get("external_id") != external_id or
+					original.channel_id != message.channel_id or original.source_lang != message.source_lang):
+					self.client.delete(wait_key)
+					return None
+				if self.client.add("Chat-External-Retry-"+external_id, 1, expire=2, noreply=False):
+					status = self.sendStructured(original)
+					if status is not True:
+						self.client.delete(wait_key)
+						return status
+					self.client.add(wait_key, time()+CHAT_ACK_WAIT_SECONDS, expire=24*60*60, noreply=False)
+				deadline = self.client.get(wait_key)
+				if deadline is not None and time() >= deadline:
+					print("No IOS acknowledgement for translation", message.source_message_id)
+					self.client.delete(wait_key)
+					return None
+				return False
+			self.client.delete(wait_key)
+		text = message.text if message.translated_lang == "WK" else message.translation
+		if not text:
+			return None
+		channel = chat.get("channel", message.channel_id)
+		if message.source == "zulip":
+			if message.channel == "player":
+				# The IOS knows a character by its full name
+				channel += self.domain
+			else:
+				# The IOS resolves @Name
+				text = ZULIP_MENTION.sub(lambda found: found.group(1) or "@"+found.group(4), text)
+		arguments = [
+			self.encodeChatText(message.sender),
+			self.encodeChatText(channel),
+			self.encodeChatText(chat.get("external_id", "")),
+			message_id or "-", chat.get("quote_id") or "-",
+			message.source_lang or "wk",
+			"-" if message.translated_lang == "WK" else message.translated_lang.lower(),
+			self.encodeChatText(text)]
+		if message.translated_lang != "WK" and chat.get("translation_parts"):
+			parts = chat["translation_parts"]
+			arguments.append(self.encodeChatText(str(len(parts))+":"+"".join(
+				str(len(part.encode("utf-8")))+":"+part for part in parts)))
+		command = "bridgeChat "+" ".join(arguments)
+		return self.runIOSCommand(command)
+
+	def sendReaction(self, m):
+		reaction = m.chat["reaction"]
+		return self.runIOSCommand("bridgeReaction "+" ".join([self.encodeChatText(m.sender),
+			reaction["message_id"], self.encodeChatText(reaction["emoji"]),
+			"remove" if reaction["remove"] else "add"]))
+
 	def sendToService(self, m):
+		if m.chat.get("reaction"):
+			# Game reactions were already delivered in game.
+			return self.sendReaction(m) if m.source == "zulip" else True
+		if m.chat:
+			return self.sendStructured(m)
+		if not m.sender or not m.source_lang or not m.translated_lang or m.channel_id is None:
+			print(f"Incomplete message skipped: {m.pprint()}")
+			return None
 		command = "chat" if m.source == "ios" else "farChat"
 		sender = m.sender + (self.domain if m.source == "ios" else "")
 		prefix = ">" if command == "chat" else ""
@@ -80,11 +195,14 @@ class IosDispatcher(RyzomService):
 			return True
 		if m.translated_lang == "WK":
 			if m.channel == "player":
+				if ":" not in m.channel_id:
+					print(f"Invalid player channel id: {m.channel_id!r}")
+					return None
 				self.runIOSCommand(command+" "+sender.lower()+" "+m.channel_id+self.domain+" \""+text+"\"")
 				self.runIOSCommand(command+" "+m.channel_id.split(":")[1].lower()+" tell:"+sender+self.domain+" \"\n@{FF0F}"+sender+": "+text+"\"")
 			elif command == "farChat": # Messages from zulip
 				self.runIOSCommand(command+" "+m.sender+" "+m.channel_id+" \""+source_lang+text+"\"")
-			elif m.channel_id.split(":")[0] == "faction": # FIXME on IOS
+			elif m.channel_id.split(":")[0] == "faction" and ":" in m.channel_id: # FIXME on IOS
 				self.runIOSCommand(command+" "+sender+" dyn:"+m.channel_id.split(":")[1]+" \""+prefix+source_lang+text+"\"")
 			elif m.channel_id.split(":")[0] == "dyn":
 				self.runIOSCommand(command+" "+sender+" "+m.channel_id+" \">"+source_lang+text+"\"")
@@ -101,17 +219,22 @@ class IosDispatcher(RyzomService):
 	def checkMessages(self):
 		last_id = self.getLastChatID()
 		for i in range(self.current_id+1, last_id+1, 1):
-			message = self.getRyzomMessage(i)
-			if message != None:
-				print("New Message", message.output())
-				self.updateActivity(False)
-				self.stats["messages"] += 1
-				status = self.sendToService(message)
-				if status:
-					self.stats["messages_to_ios"] += 1
-				self.updateStats()
-				status = "✅" if status else "🛑"
-				self.next_id = i
+			try:
+				message = self.getRyzomMessage(i)
+				if message != None:
+					self.updateActivity(False)
+					self.stats["messages"] += 1
+					status = self.sendToService(message)
+					if status is False:
+						break
+					if status:
+						self.stats["messages_to_ios"] += 1
+					else:
+						print("Skipping IOS message", i)
+					self.updateStats()
+			except Exception:
+				print(f"Error dispatching message {i}:\n{traceback.format_exc()}")
+			self.next_id = i
 		self.current_id = self.next_id
 
 	def run(self):

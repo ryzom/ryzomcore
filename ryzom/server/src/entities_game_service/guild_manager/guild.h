@@ -214,7 +214,7 @@ public:
 	///\name Member management
 	//@{
 	/// add a new member to the guild
-	CGuildMember* newMember( const EGSPD::TCharacterId & id, NLMISC::TGameCycle enterTime = 0);
+	CGuildMember* newMember( const EGSPD::TCharacterId & id, NLMISC::TGameCycle enterTime = 0, sint32 enterEra = -1);
 	/// Remove a member of the guild, taking appropriate action if the player is on or off line
 	void removeMember(const EGSPD::TCharacterId &id);
 	/// delete a member from the guild
@@ -295,6 +295,8 @@ public:
 	/// inventory management
 	///\name inventory management
 	//@{
+	/// return true if user can take the item of this slot out of the guild inventory, else tell him why not
+	bool	canTakeItem( CCharacter * user, uint32 slot );
 	/// take an item from guild inventory (set quantity to UINT_MAX for 'all stack')
 	void	takeItem( CCharacter * user, INVENTORIES::TInventory srcInv, uint32 slot, uint32 quantity, uint16 session );
 	/// put an item in guild inventory (set quantity to UINT_MAX for 'all stack')

@@ -2,30 +2,31 @@
 #############################################
 #  _______________________________
 #  \______   \__    ___/\____    /
-#   |       _/ |    |     /     / 
-#   |    |   \ |    |    /     /_ 
+#   |       _/ |    |     /     /
+#   |    |   \ |    |    /     /_
 #   |____|_  / |____|   /_______ \
 #          \/                   \/
-# 
+#
 # RyTransZulip - with delicious M.A.R.G.U.E.Z
 # M.A.R.G.U.E.Z (Make Awesome all Ryzom's Gossips with the Unreasonable Empowerment of Zulip... and a touch of Deepl :D)
-# Copyright (C) 2025 Nuneo (ulukyn@gmail.com)
+# Copyright (C) 2025 Nuneo (nuno@troispetits.net)
 # This program is free software (GPLv3): read https://www.gnu.org/licenses/gpl-3.0.en.html for more details
 #
 # -== Ryzom Translator ==-
-# 
+#
 # This script is look in memcached server if a new message require translations, send it to DeepL and put it back into memcached server
-# 
+#
 
 
 import os
+import re
 import sys
 import json
 import deepl
+import uuid
 
 from time import sleep, time
-from ryzom_service import RyzomService, RyzomMessage
-from marguez.logger import printer
+from ryzom_service import RyzomService, RyzomMessage, printer
 
 class Translator(RyzomService):
 
@@ -35,6 +36,9 @@ class Translator(RyzomService):
 		self.version = "1.2"
 		self.scriptfile = __file__
 		self.log_sections["messages"] = ("db", "Ryzom-Chat-LastID", "Ryzom-Chat-{}", "")
+		if len(sys.argv) < 2:
+			print("Usage: translator.py <lang>")
+			sys.exit(1)
 		self.dst_lang = sys.argv[1]
 		self.stats = {"messages": 0, "translated_messages": 0}
 		self.last_deep_error = ""
@@ -46,6 +50,10 @@ class Translator(RyzomService):
 		self.infos = f"[bright_green]Messages checked: [bright_yellow]{messages}  \t[bright_green]Translated Messages: [bright_yellow]{translated_messages}\n"
 		self.infos += f"[bright_green]Last Deepl Error: [orange1]{self.last_deep_error}"
 		self.updateInfos()
+
+	def escapeImages(self, text):
+		pattern = re.compile(r"!\[[^\]]*]\([^)]+\)")
+		return pattern.sub(lambda m: "<x>"+m.group(0)+"</x>", text)
 
 	def escapeQuotes(self, text, level):
 		if level <= 2:
@@ -67,25 +75,64 @@ class Translator(RyzomService):
 		return final_text
 
 	def translateWithDeepl(self, m):
-		client = deepl.DeepLClient(self.config["deepl"]["auth_key"])
-		text = self.escapeQuotes(m.text, 8)
+		if not m.text:
+			return (None, 0)
+		marker_prefix = "RTZMENTION"+uuid.uuid4().hex
 		dst_lang = self.dst_lang.upper()
-		try:
+		marker_count = 0
+		def translatePart(value):
+			protected_mentions = []
+			def protectMention(match):
+				nonlocal marker_count
+				marker = marker_prefix+str(marker_count)+"END"
+				marker_count += 1
+				protected_mentions.append((marker, match.group(0)))
+				return "<x>"+marker+"</x>"
+			# A Zulip mention after Zulip's boundaries, a game mention after the IOS's
+			text = re.sub(r"(?<![^\s'\"({\[/<])@_?\*\*[^*\n]+\*\*|(?<![^ \t\n\"'\[(,:;!?])@[A-Za-z0-9_.()\-\x80-\U0010ffff]+",
+				protectMention, value)
+			text = self.escapeQuotes(self.escapeImages(text), 8)
 			result = client.translate_text(
 				text,
-				source_lang =  m.source_lang,
+				source_lang = m.source_lang,
 				target_lang = "EN-GB" if dst_lang == "EN" else dst_lang,
 				model_type = "quality_optimized",
 				tag_handling = "xml",
 				ignore_tags = "x",
 				)
-		except deepl.DeepLException as e:
+			if not result or not getattr(result, "text", None):
+				return (None, 0)
+			translated = result.text.replace("<x>", "").replace("</x>", "")
+			if any(translated.count(marker) != 1 for marker, token in protected_mentions):
+				self.last_deep_error = "DeepL did not preserve a protected mention"
+				return (None, 0)
+			for marker, token in protected_mentions:
+				translated = translated.replace(marker, token, 1)
+			return (translated, getattr(result, "billed_characters", 0))
+
+		try:
+			client = deepl.DeepLClient(self.config["deepl"]["auth_key"])
+			parts = m.chat.get("parts") if m.chat else None
+			if parts:
+				if "".join(part[1] for part in parts) != m.text:
+					return (None, 0)
+				translated_parts = []
+				visible_parts = []
+				billed = 0
+				for kind, value in parts:
+					translated, characters = translatePart(value) if kind == "text" and value else ("", 0)
+					if translated is None:
+						return (None, 0)
+					translated_parts.append(translated)
+					visible_parts.append(value if kind == "reference" else translated)
+					billed += characters
+				m.chat["translation_parts"] = translated_parts
+				return ("".join(visible_parts), billed)
+			return translatePart(m.text)
+		except Exception as e:
 			self.last_deep_error = repr(e)
 			print("DeepL Error..."+repr(e))
-			return None
-		final_text = result.text.replace("<x>", "").replace("</x>", "")
-		return final_text
-
+			return (None, 0)
 
 	def checkMessages(self):
 		last_id = self.getLastChatID()
@@ -95,24 +142,24 @@ class Translator(RyzomService):
 				self.stats["messages"] += 1
 				if message.translated_lang == "WK" and message.channel != "player":
 					if message.source_lang != self.dst_lang:
-						if message.langs == "*" or self.dst_lang in message.langs.split("-"):
-							translation = self.translateWithDeepl(message)
+						if message.langs == "*" or self.dst_lang in (message.langs or "").split("-"):
+							translated = self.translateWithDeepl(message)
+							translation = translated[0] if translated else None
 							if translation:
 								self.stats["translated_messages"] += 1
 							status = "✅" if translation else "🛑"
-							print("✅ "+str(i), repr(message.text), "➡️ ", translation)
 							message.translation = translation
 							message.translated_lang = self.dst_lang.upper()
 							message.source_message_id = i
 							self.addRyzomMessage(message)
-						else:
-							print("🚫 "+str(i), repr(message.text))
-					else:
-						print("🔲 "+str(i), repr(message.text))
+						#else:
+							#print("🚫 "+str(i), repr(message.text))
+					#else:
+						#print("🔲 "+str(i), repr(message.text))
 				self.next_id = i
 		self.current_id = self.next_id
-	
-	
+
+
 	def run(self):
 		self.current_id = self.getLastChatID()
 		self.next_id = self.current_id

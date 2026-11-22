@@ -313,7 +313,7 @@ CClientConfig::CClientConfig()
 
 	InterfaceScale		= 1.0f;                     // Resize UI
 	InterfaceScale_min	= 0.8f;
-	InterfaceScale_max	= 2.0f;
+	InterfaceScale_max	= 4.0f;
 	InterfaceScale_step	= 0.05;
 	InterfaceScaleAuto  = true;
 	BilinearUI			= true;
@@ -330,6 +330,8 @@ CClientConfig::CClientConfig()
 
 	TexturesInterface.push_back("texture_interfaces_v3_2x");
 	TexturesInterfaceDXTC.push_back("texture_interfaces_dxtc_2x");
+	// Chat emoji, kept uncompressed: DXTC blocks are too visible on them.
+	TexturesInterface.push_back("texture_emojis");
 
 	TexturesOutGameInterface.push_back("texture_interfaces_v3_outgame_ui");
 

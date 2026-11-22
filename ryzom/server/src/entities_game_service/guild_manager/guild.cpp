@@ -606,12 +606,13 @@ void CGuild::dumpGuildInfos( NLMISC::CLog & log )
 
 		CEntityId eId = member->getIngameEId();
 		string name = CEntityIdTranslator::getInstance()->getByEntity( eId ).toUtf8();
-		log.displayNL("\tMember '%s' %s, index: %hu, grade: %s, enter time: %u",
+		log.displayNL("\tMember '%s' %s, index: %hu, grade: %s, enter time: %u, enter era: %u",
 			name.c_str(),
 			eId.toString().c_str(),
 			member->getMemberIndex(),
 			EGSPD::CGuildGrade::toString( member->getGrade() ).c_str(),
-			member->getEnterTime()
+			member->getEnterTime(),
+			member->getEnterEra()
 			);
 	}
 
@@ -1119,6 +1120,42 @@ void CGuild::putItem( CCharacter * user, INVENTORIES::TInventory srcInv, uint32 
 }
 
 //----------------------------------------------------------------------------
+bool CGuild::canTakeItem( CCharacter * user, uint32 slot )
+{
+	nlassert( user );
+
+	if( canAccessToGuildInventory( user ) == false )
+	{
+		CCharacter::sendDynamicSystemMessage(user->getEntityRowId(), "CANT_ACCESS_GUILD_INVENTORY");
+		return false;
+	}
+
+	// check if user is trial
+	CPlayer * p = PlayerManager.getPlayer(PlayerManager.getPlayerId( user->getId() ));
+	BOMB_IF(p == NULL, "Failed to find player record for character: " << user->getId().toString(), return false);
+	if ( p->isTrialPlayer() )
+	{
+		user->sendDynamicSystemMessage( user->getId(), "EGS_CANT_USE_GUILD_INV_IS_TRIAL_PLAYER" );
+		return false;
+	}
+
+	CGuildMember* member = getMemberFromEId(user->getId());
+	if (!member)
+		return false;
+
+	uint8 chest = floor((float)slot / (float)GuildChestSlots);
+
+
+	if (!haveChestViewGrade(chest, member->getGrade()) || !haveChestGetGrade(chest, member->getGrade()))
+	{
+		CCharacter::sendDynamicSystemMessage( user->getId(),"GUILD_ITEM_DONT_HAVE_RIGHTS" );
+		return false;
+	}
+
+	return true;
+}
+
+//----------------------------------------------------------------------------
 void CGuild::takeItem( CCharacter * user, INVENTORIES::TInventory srcInv, uint32 slot, uint32 quantity, uint16 session )
 {
 	// the session system works that way :
@@ -1127,35 +1164,8 @@ void CGuild::takeItem( CCharacter * user, INVENTORIES::TInventory srcInv, uint32
 	// The item session is incremented and the highest session value is then sent to the clients
 	// sessions are reseted when nobody uses the inventory
 
-	nlassert( user );
-
-	if( canAccessToGuildInventory( user ) == false )
-	{
-		CCharacter::sendDynamicSystemMessage(user->getEntityRowId(), "CANT_ACCESS_GUILD_INVENTORY");
+	if ( !canTakeItem( user, slot ) )
 		return;
-	}
-
-	// check if user is trial
-	CPlayer * p = PlayerManager.getPlayer(PlayerManager.getPlayerId( user->getId() ));
-	BOMB_IF(p == NULL, "Failed to find player record for character: " << user->getId().toString(), return);
-	if ( p->isTrialPlayer() )
-	{
-		user->sendDynamicSystemMessage( user->getId(), "EGS_CANT_USE_GUILD_INV_IS_TRIAL_PLAYER" );
-		return;
-	}
-
-	CGuildMember* member = getMemberFromEId(user->getId());
-	if (!member)
-		return;
-
-	uint8 chest = floor((float)slot / (float)GuildChestSlots);
-
-
-	if (!haveChestViewGrade(chest, member->getGrade()) || !haveChestGetGrade(chest, member->getGrade()))
-	{
-		CCharacter::sendDynamicSystemMessage( user->getId(),"GUILD_ITEM_DONT_HAVE_RIGHTS" );
-		return;
-	}
 
 	// get the source item
 	CInventoryPtr srcItems = (CGuildInventory *)_Inventory;
@@ -1199,35 +1209,11 @@ void CGuild::moveItem( CCharacter * user, uint32 slot, uint32 dstSlot, uint32 qu
 	// The item session is incremented and the highest session value is then sent to the clients
 	// sessions are reseted when nobody uses the inventory
 
-	nlassert( user );
-
-	if( canAccessToGuildInventory( user ) == false )
-	{
-		CCharacter::sendDynamicSystemMessage(user->getEntityRowId(), "CANT_ACCESS_GUILD_INVENTORY");
+	if ( !canTakeItem( user, slot ) )
 		return;
-	}
-
-	// check if user is trial
-	CPlayer * p = PlayerManager.getPlayer(PlayerManager.getPlayerId( user->getId() ));
-	BOMB_IF(p == NULL, "Failed to find player record for character: " << user->getId().toString(), return);
-	if ( p->isTrialPlayer() )
-	{
-		user->sendDynamicSystemMessage( user->getId(), "EGS_CANT_USE_GUILD_INV_IS_TRIAL_PLAYER" );
-		return;
-	}
 
 	CGuildMember* member = getMemberFromEId(user->getId());
-	if (!member)
-		return;
-
-	uint8 srcChest = floor((float)slot / (float)GuildChestSlots);
 	uint8 dstChest = floor((float)dstSlot / (float)GuildChestSlots);
-
-	if (!haveChestViewGrade(srcChest, member->getGrade()) || !haveChestGetGrade(srcChest, member->getGrade()))
-	{
-		CCharacter::sendDynamicSystemMessage( user->getId(),"GUILD_ITEM_DONT_HAVE_RIGHTS" );
-		return;
-	}
 
 	if (!haveChestViewGrade(dstChest, member->getGrade()) || !haveChestPutGrade(dstChest, member->getGrade()))
 	{
@@ -1413,7 +1399,7 @@ void CGuild::putMoney( CCharacter * user, uint64 money, uint16 session )
 }
 
 //----------------------------------------------------------------------------
-CGuildMember* CGuild::newMember( const EGSPD::TCharacterId & id, NLMISC::TGameCycle enterTime )
+CGuildMember* CGuild::newMember( const EGSPD::TCharacterId & id, NLMISC::TGameCycle enterTime, sint32 enterEra )
 {
 	incMemberSession();
 	CGuildMember * member = EGS_PD_CAST<CGuildMember *>( EGSPD::CGuildMemberPD::create( id ) );
@@ -1423,6 +1409,7 @@ CGuildMember* CGuild::newMember( const EGSPD::TCharacterId & id, NLMISC::TGameCy
 	CGuildManager::getInstance()->storeCharToGuildAssoc(id, getId());
 
 	member->setEnterTime( enterTime == 0 ? CTickEventHandler::getGameCycle() : enterTime );
+	member->setEnterEra( enterEra == -1 ? CurrentEra : (uint32)enterEra );
 	member->setGrade( EGSPD::CGuildGrade::Member );
 	if ( !_FreeMemberIndexes.empty() )
 	{
@@ -1687,7 +1674,8 @@ void CGuild::setMemberClientDB( CGuildMember* member )
 //	setClientDBProp( dbBase + "GRADE", member->getGrade() );
 	memberElem.setGRADE(_DbGroup, member->getGrade() );
 //	setClientDBProp( dbBase + "ENTER_DATE", member->getEnterTime() );
-	memberElem.setENTER_DATE(_DbGroup, member->getEnterTime() );
+// Unused
+//	memberElem.setENTER_DATE(_DbGroup, member->getRealEnterTime() );
 
 	CGuildMemberModule * module = NULL;
 	if ( member->getReferencingModule( module ) )
@@ -1750,7 +1738,7 @@ const EGSPD::TCharacterId CGuild::getHighestGradeOnlineUser() const
 		// check if the current member is the successor
 		if ( best == NULL ||
 			member->getGrade() < best->getGrade() ||
-			( member->getGrade() == best->getGrade() && member->getEnterTime() < best->getEnterTime() ) )
+			( member->getGrade() == best->getGrade() && member->getRealEnterTime() < best->getRealEnterTime() ) )
 		{
 			best = member;
 		}
@@ -1913,6 +1901,8 @@ uint8 CGuild::getAndSyncItemInfoVersion( uint32 slot, const NLMISC::CEntityId& c
 {
 	uint8 infoVersion = _GuildInventoryView->getItemInfoVersion( slot );
 	CGuildMember* member = EGS_PD_CAST<CGuildMember*>(getMembers( characterId ));
+	if ( member == NULL )
+		return infoVersion;
 	CGuildMemberModule *onlineMember = NULL;
 	if ( member->getReferencingModule( onlineMember ) ) // contains slow dynamic cast :(
 		onlineMember->setLastSentInfoVersion( slot, infoVersion );
@@ -2638,7 +2628,7 @@ private:
 	STRUCT2(GuildInventory, _Inventory->store(pdr), _Inventory->apply(pdr, NULL))\
 	PROP2(DeclaredCult,string,PVP_CLAN::toString(_DeclaredCult),_DeclaredCult=PVP_CLAN::fromString(val))\
 	PROP2(DeclaredCiv,string,PVP_CLAN::toString(_DeclaredCiv),_DeclaredCiv=PVP_CLAN::fromString(val))\
-	PROP_GAME_CYCLE_COMP(_LastFailedGVE)\
+	PROP_GAME_CYCLE_OR_0(_LastFailedGVE)\
 	STRUCT_VECT(_Chests)\
 //#pragma message( PERSISTENT_GENERATION_MESSAGE )
 #include "game_share/persistent_data_template.h"

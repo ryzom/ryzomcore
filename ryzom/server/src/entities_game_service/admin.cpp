@@ -1201,15 +1201,30 @@ ENTITY_VARIABLE(Position, "Position of a player (in meter) <eid> <posx>,<posy>[,
 		fy = e->getState().Y() / 1000.f;
 		fz = e->getState().Z() / 1000.f;
 		if (cell < 0)
-			value = toString ("%.2f,%.2f,%.2f@%d", fx, fy, fz, -cell);
+			value = toString ("%.2f,%.2f,%.2f@%d", fx, fy, fz, cell);
 		else
 			value = toString ("%.2f,%.2f,%.2f", fx, fy, fz);
 	}
 	else
 	{
+		x = e->getState().X();
+		y = e->getState().Y();
+		z = e->getState().Z();
+
+		if ( value.find('@') != string::npos )
+		{
+
+			explode(value, string("@"), res);
+			if (res.size() >= 2)
+			{
+				fromString(res[1], cell);
+			}
+			value = res[0];
+		}
+
 		if ( value.find(',') != string::npos )
 		{
-			explode (value, string(","), res);
+			explode(value, string(","), res);
 			if (res.size() >= 2)
 			{
 				fromString(res[0], fx);
@@ -1221,17 +1236,6 @@ ENTITY_VARIABLE(Position, "Position of a player (in meter) <eid> <posx>,<posy>[,
 			{
 				fromString(res[2], fz);
 				z =  sint32(fz*1000);
-			}
-		}
-		else if ( value.find('@') != string::npos )
-		{
-			x = e->getState().X();
-			y = e->getState().Y();
-			z = e->getState().Z();
-			explode (value, string("@"), res);
-			if (res.size() == 1)
-			{
-				fromString(res[0], cell);
 			}
 		}
 		else
@@ -3039,6 +3043,79 @@ void audit(const CAdminCommand *cmd, const string &rawCommand, const CEntityId &
 	thread->start();
 }
 
+// Number of commands NLMISC::ICommand::execute() would run for this line, following its parser: a ';' outside
+// quotes separates two commands, '\' escapes the next character and a '"' only opens a quoted argument at the
+// start of a word. A line that parser rejects (missing end quote, trailing backslash) counts as 0.
+// The privilege check of a client admin command only covers its first command, so the client's text must not
+// add a second one.
+static uint countCommandsInLine(const std::string &line)
+{
+	uint nbCommands = 0;
+	bool firstArg = true;
+	string::size_type i = 0;
+	const string::size_type size = line.size();
+	for (;;)
+	{
+		// skip whitespace
+		while (i < size && (line[i] == ' ' || line[i] == '\t' || line[i] == '\n' || line[i] == '\r'))
+			++i;
+		if (i == size)
+			return nbCommands;
+
+		bool emptyArg = true;
+		if (line[i] == '"')
+		{
+			// quoted argument, ';' is not a separator inside
+			for (++i;; ++i)
+			{
+				if (i == size)
+					return 0;
+				if (line[i] == '"')
+				{
+					++i;
+					break;
+				}
+				if (line[i] == '\\' && ++i == size)
+					return 0;
+				emptyArg = false;
+			}
+		}
+		else
+		{
+			// normal word, ends at whitespace or ';'
+			for (;;)
+			{
+				if (line[i] == '\\')
+				{
+					if (++i == size)
+						return 0;
+				}
+				else if (line[i] == ';')
+				{
+					break;
+				}
+				emptyArg = false;
+				++i;
+				if (i == size || line[i] == ' ' || line[i] == '\t' || line[i] == '\n' || line[i] == '\r')
+					break;
+			}
+		}
+
+		if (!emptyArg && firstArg)
+		{
+			++nbCommands;
+			firstArg = false;
+		}
+
+		// separator
+		if (i < size && line[i] == ';')
+		{
+			firstArg = true;
+			++i;
+		}
+	}
+}
+
 // all admin /a /b commands executed by the client go in this callback
 void cbClientAdmin (NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId)
 {
@@ -3099,6 +3176,14 @@ void cbClientAdmin (NLNET::CMessage& msgin, const std::string &serviceName, NLNE
 	{
 		nlinfo("ADMIN: Player %s doesn't have privilege to execute /b command onTarget '%s' ", eid.toString().c_str(), cmdName.c_str());
 		chatToPlayer (eid, "You don't have privilege to execute this command");
+		return;
+	}
+
+	// the arguments must not chain another command, it would run without any privilege check
+	if (countCommandsInLine(cmdName + " " + arg) > 1)
+	{
+		nlwarning("ADMIN: Player %s tried to chain commands in client admin command '%s %s', refused", eid.toString().c_str(), cmdName.c_str(), arg.c_str());
+		chatToPlayer (eid, "Only one command can be executed at a time");
 		return;
 	}
 
@@ -3247,6 +3332,14 @@ void cbClientAdminOffline (NLNET::CMessage& msgin, const std::string &serviceNam
 	{
 		nlinfo("ADMIN: Player %s doesn't have privilege to execute /c command '%s' ", eid.toString().c_str(), cmdName.c_str());
 		chatToPlayer (eid, "You don't have privilege to execute this command");
+		return;
+	}
+
+	// the arguments must not chain another command, it would run without any privilege check
+	if (countCommandsInLine(cmdName + " " + arg) > 1)
+	{
+		nlwarning("ADMIN: Player %s tried to chain commands in client admin command /c '%s %s', refused", eid.toString().c_str(), cmdName.c_str(), arg.c_str());
+		chatToPlayer (eid, "Only one command can be executed at a time");
 		return;
 	}
 
@@ -4195,7 +4288,7 @@ NLMISC_COMMAND (infos, "give info on character (GodMode, Invisible...)", "")
 		str << "NOT_AGGROABLE ";
 	}
 
-	log.displayNL(str.c_str());
+	log.displayNL("%s", str.c_str());
 	return true;
 }
 
@@ -9098,6 +9191,8 @@ NLMISC_COMMAND(openTargetApp, "open target app", "<user_id>")
 	{
 		c->sendUrl(creature->getWebPage());
 	}
+
+	return true;
 }
 
 //----------------------------------------------------------------------------
@@ -9116,6 +9211,8 @@ NLMISC_COMMAND(openTargetUrl, "Open target url", "<user_id> [bullying]")
 		c->sendUrl("app_arcc action=mScript_Run&script_name=TalkNpc&bullying=1&command=reset_all");
 	else
 		c->sendUrl("app_arcc action=mScript_Run&script_name=TalkNpc&command=reset_all");
+
+	return true;
 }
 
 
@@ -9317,7 +9414,7 @@ NLMISC_COMMAND(characterInventoryDump, "Dump character inventory info", "<eid> <
 
 			++j;
 			if ( ! (j % 3)) {
-				log.displayNL(msg.c_str());
+				log.displayNL("%s", msg.c_str());
 				msg = "";
 				j = 0;
 			}
@@ -9327,7 +9424,7 @@ NLMISC_COMMAND(characterInventoryDump, "Dump character inventory info", "<eid> <
 	log.displayNL("Showing slot %d - %d for inventory '%s':", start_slot, end_slot, selected_inv.c_str());
 	if (msg.length() > 0)
 	{
-		log.displayNL(msg.c_str());
+		log.displayNL("%s", msg.c_str());
 	}
 	else {
 		log.displayNL("Nothing to display.");

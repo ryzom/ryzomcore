@@ -142,6 +142,7 @@ class CPVPInterface;
 class CStaticCharacters;
 
 class CExchangeView;
+class CChatMessageItem;
 
 /**
  * struct for trading phrases
@@ -2095,6 +2096,9 @@ public:
 
 	// @{
 
+	/// Check capacity and notify the player if the friend list is full.
+	bool checkFriendListCapacity() const;
+
 	/// add a player to friend list by name
 	void addPlayerToFriendList(const ucstring &name);
 
@@ -2371,7 +2375,10 @@ public:
 
 	/// get/set the last guild enter time
 	NLMISC::TGameCycle getGuildEnterTime() const;
-	void setGuildEnterTime(NLMISC::TGameCycle time);
+	void setGuildEnterTime(NLMISC::TGameCycle time, uint32 era);
+
+	/// get/set the last guild enter time
+	NLMISC::TGameCycle getGuildEnterEra() const;
 
 	/// updates the guild flag field in the mirror, according to character clan and preferences
 	void updateGuildFlag() const;
@@ -2972,6 +2979,7 @@ public:
 
 	/// send item infos. For slotId (combination of inventory and slot), see explanation in CItemInfos
 	void sendItemInfos(uint32 slotId);
+	bool buildItemInfos(uint32 slotId, CChatMessageItem &chatItem, bool sendToClient);
 
 	/// return true if the player wears an item with the specified sheetId
 	bool doesWear(const NLMISC::CSheetId &sheetId) const;
@@ -3038,6 +3046,9 @@ public:
 
 	/// apply regenerate and clip currents value
 	void applyRegenAndClipCurrentValue();
+
+	/// compute the current walk/run speed
+	void applyCurrentSpeed();
 
 	/// Kill the player
 	void killMe();
@@ -3855,6 +3866,7 @@ private:
 
 	/// last guild enter time  (if player are in guild since 21 days)
 	NLMISC::TGameCycle _GuildEnterTime;
+	uint32 _GuildEnterEra;
 
 	/// guild id of the player
 	bool _UseFactionSymbol;
@@ -4244,9 +4256,9 @@ private:
 
 	bool _PowoCanAccesRoomInv;
 	bool _PowoCanAccessGuildInv;
-	
+
 	bool _IsTeleportFromRespawn;
-	
+
 	uint32 _LastRespawnTick;
 	uint32 _LastTpTick;
 	uint32 _LastOverSpeedTick;
@@ -4254,7 +4266,7 @@ private:
 	uint32 _LastUnMountTick;
 	uint32 _LastFreeMount;
 	uint32 _LastExchangeMount;
-	
+
 public:
 	void setWebCommandIndex(uint32 index)
 	{
