@@ -25,12 +25,14 @@ import sys
 import json
 import re
 import requests
+import threading
 from time import time, sleep
 
 from zulip_service import ZulipService, RyzomMessage
 from quote_bridge import QuoteNotForwarded, extract_quote
 
 QUOTE_ACK_WAIT_SECONDS = 60
+DIRECT_MESSAGES_NARROW = [["is", "dm"]]
 
 class ZulipFetcher(ZulipService):
 
@@ -50,11 +52,21 @@ class ZulipFetcher(ZulipService):
 				print("Error fetching Zulip profile, retrying...", profile)
 				sleep(1)
 		self.last_update_guilds = 0
+		# Two listeners (direct messages, channels) share the memcached client
+		self.lock = threading.RLock()
 		self.shard = host = self.config["shard"]["name"]
 		self.guilds_prefixes = {"atys": "0x00165", "gingo": "0x002f5"}
 		self.pending_quote_key = "Chat-Zulip-Quote-Pending-"+self.name
 
-	def ingestZulipMessage(self, msg, source_lang=None):
+	def getTranslationInfo(self, message_id):
+		# Language of the sender and languages of the subscribers of the channel of a message
+		result = self.zulip_translation.call_endpoint(url="ryzom/translation_languages", method="GET", request={"message_id": message_id})
+		if not isinstance(result, dict) or result.get("result") != "success":
+			print(f"Error translation languages of message {message_id}", result.get("msg") if isinstance(result, dict) else result)
+			return None
+		return result
+
+	def ingestZulipMessage(self, msg, client, source_lang=None):
 		if not isinstance(msg, dict):
 			print(f"Invalid Zulip message: {msg!r}")
 			return
@@ -67,7 +79,7 @@ class ZulipFetcher(ZulipService):
 			return
 
 		def get_original(message_id):
-			result = self.zulip.call_endpoint(url=f"messages/{message_id}", method="GET",
+			result = client.call_endpoint(url=f"messages/{message_id}", method="GET",
 				request={"apply_markdown": False})
 			if not isinstance(result, dict):
 				return None
@@ -114,16 +126,17 @@ class ZulipFetcher(ZulipService):
 			if stream_id is None:
 				print(f"Zulip stream message {msg['id']} without stream_id, skipped")
 				return
-			stream = self.zulip.call_endpoint(url=f"streams/{stream_id}", method="GET")
+			stream = client.call_endpoint(url=f"streams/{stream_id}", method="GET")
 			if not isinstance(stream, dict) or stream.get("result") != "success" or "stream" not in stream:
 				print(f"Error stream {stream_id}", stream.get("msg") if isinstance(stream, dict) else stream)
-				return
-			if stream["stream"].get("creator_id") != self.admin_id: # or msg["subject"] != "general chat":
 				return
 			if not isinstance(dest, str) or not dest:
 				print(f"Zulip stream message {msg['id']} without stream name, skipped")
 				return
 			channel = dest.lower()
+			if stream["stream"].get("creator_id") != self.admin_id:
+				self.ingestTranslatedChannelMessage(msg, channel, message, sender, chat)
+				return
 			if channel[0] == u"🔰":
 				gid = channel.split("(")
 				if len(gid) > 1:
@@ -145,18 +158,19 @@ class ZulipFetcher(ZulipService):
 
 			if source_lang is None:
 				# Language of the original message, so it can be reused if this message gets edited later
-				source_lang = msg["translation_lang"] if "translation_lang" in msg else "en"
+				info = self.getTranslationInfo(msg["id"])
+				source_lang = (info or {}).get("source") or "en"
 			self.client.set(f"Zulip-Msg-Lang-{msg['id']}", source_lang, 24*60*60)
 
 			ryzom_message = RyzomMessage("zulip", sender, channel, channel_id, source_lang, "*", message, source_message_id=msg["id"], chat=chat)
 			self.addRyzomMessage(ryzom_message)
 
-	def deferQuotedMessage(self, message_id, quoted_id, event_type):
+	def deferQuotedMessage(self, message_id, quoted_id, event_type, client):
 		key = self.pending_quote_key
 		pending = self.client.get(key) or {}
 		deadline = pending[message_id][1] if message_id in pending else time()+QUOTE_ACK_WAIT_SECONDS
 		if deadline > time():
-			pending[message_id] = (quoted_id, deadline, event_type)
+			pending[message_id] = (quoted_id, deadline, event_type, client is self.zulip_translation)
 			self.client.set(key, pending, expire=QUOTE_ACK_WAIT_SECONDS)
 
 	def clearPendingQuote(self, message_id):
@@ -170,38 +184,56 @@ class ZulipFetcher(ZulipService):
 				self.client.delete(key)
 
 	def retryPendingQuotes(self):
-		key = self.pending_quote_key
-		for message_id, (quoted_id, deadline, event_type) in (self.client.get(key) or {}).items():
-			if time() >= deadline:
-				print(f"Cannot forward quoted message {message_id}: acknowledgement not received")
-				self.clearPendingQuote(message_id)
-				continue
-			if not self.getChatMessageId(quoted_id):
-				continue
-			result = self.zulip.call_endpoint(url=f"messages/{message_id}", method="GET",
-				request={"apply_markdown": False})
-			if result.get("result") != "success":
-				continue
-			message = result["message"]
-			if event_type == "update_message":
-				event = {"type": event_type, "message_id": message_id, "message": message,
-					"content": True, "user_id": message["sender_id"]}
-			else:
-				event = {"type": "message", "message": message}
-			if self.dispatchEvent(event) is not False:
-				self.clearPendingQuote(message_id)
-		return bool(self.client.get(key))
+		# Called by the two listeners: a pending quote is retried with the client that received its message
+		with self.lock:
+			key = self.pending_quote_key
+			for message_id, (quoted_id, deadline, event_type, translation) in (self.client.get(key) or {}).items():
+				if time() >= deadline:
+					print(f"Cannot forward quoted message {message_id}: acknowledgement not received")
+					self.clearPendingQuote(message_id)
+					continue
+				if not self.getChatMessageId(quoted_id):
+					continue
+				client = self.zulip_translation if translation else self.zulip
+				result = client.call_endpoint(url=f"messages/{message_id}", method="GET",
+					request={"apply_markdown": False})
+				if result.get("result") != "success":
+					continue
+				message = result["message"]
+				if event_type == "update_message":
+					event = {"type": event_type, "message_id": message_id, "message": message,
+						"content": True, "user_id": message["sender_id"]}
+				else:
+					event = {"type": "message", "message": message}
+				if self.dispatchEvent(event, client) is not False:
+					self.clearPendingQuote(message_id)
+			return bool(self.client.get(key))
 
-	def checkMessages(self, event):
+	def ingestTranslatedChannelMessage(self, msg, channel, message, sender, chat):
+		# A channel that is not an in-game channel is only translated, never sent to the game:
+		# a message without channel id is skipped by the IOS dispatcher.
+		# Nothing is translated without the language of the sender or without a language to translate to.
+		info = self.getTranslationInfo(msg["id"])
+		if info is None or not info.get("source"):
+			return
+		source_lang = info["source"]
+		langs = sorted(set(info.get("languages", [])) - {source_lang})
+		if not langs:
+			return
+		self.client.set(f"Zulip-Msg-Lang-{msg['id']}", source_lang, 24*60*60)
+		ryzom_message = RyzomMessage("zulip", sender.lower(), channel, None, source_lang, "-".join(langs), message, source_message_id=msg["id"], chat=chat)
+		self.addRyzomMessage(ryzom_message)
+
+	def checkMessages(self, event, client):
 		if event.get("local_message_id") == "ryzom-ig":
 			return False
 		msg = event.get("message")
 		if msg is None:
 			print(f"Message event {event.get('id')} without message, skipped")
 			return
-		return self.ingestZulipMessage(msg)
+		return self.ingestZulipMessage(msg, client)
 
-	def checkUpdatedMessage(self, event):
+	def checkUpdatedMessage(self, event, client):
 		# Only react to actual content edits by a real user; ignore rendering-only
 		# fixups (e.g. link preview refresh) and edits with no content change.
 		if event.get("rendering_only") or "content" not in event:
@@ -218,7 +250,7 @@ class ZulipFetcher(ZulipService):
 		if "message" in event:
 			result = {"result": "success", "message": event["message"]}
 		else:
-			result = self.zulip.call_endpoint(url=f"messages/{message_id}", method="GET",
+			result = client.call_endpoint(url=f"messages/{message_id}", method="GET",
 				request={"apply_markdown": False})
 		if not isinstance(result, dict) or result.get("result") != "success" or "message" not in result:
 			print(f"Error fetching edited message {message_id}", result.get("msg") if isinstance(result, dict) else result)
@@ -227,9 +259,9 @@ class ZulipFetcher(ZulipService):
 		# Reuse the original message's language, so a re-translation isn't
 		# mistakenly sourced from the requesting bot's own language.
 		source_lang = self.client.get(f"Zulip-Msg-Lang-{message_id}")
-		return self.ingestZulipMessage(result["message"], source_lang=source_lang)
+		return self.ingestZulipMessage(result["message"], client, source_lang=source_lang)
 
-	def checkReaction(self, event):
+	def checkReaction(self, event, client):
 		# The bot's own reactions are the ones forwarded from the game.
 		if event.get("user_id") == self.admin_id or event.get("reaction_type") != "unicode_emoji":
 			return
@@ -238,7 +270,7 @@ class ZulipFetcher(ZulipService):
 			return
 		sender = event.get("user", {}).get("full_name")
 		if not sender:
-			result = self.zulip.get_user_by_id(event["user_id"])
+			result = client.get_user_by_id(event["user_id"])
 			if result.get("result") != "success":
 				if self.retryError(result):
 					raise requests.exceptions.ConnectionError("Cannot fetch reacting user "+str(event["user_id"]))
@@ -250,29 +282,35 @@ class ZulipFetcher(ZulipService):
 		self.addRyzomMessage(RyzomMessage("zulip", sender, "", "", "wk", "", ":"+event["emoji_name"]+":",
 			source_message_id=event["message_id"], chat={"reaction": reaction}))
 
-	def dispatchEvent(self, event):
-		event_type = event.get("type")
-		if event_type == "reaction":
-			return self.checkReaction(event)
-		if event_type == "message":
-			message_id = (event.get("message") or {}).get("id")
-		elif event_type == "update_message":
-			message_id = event.get("message_id")
-		else:
-			return
-		try:
-			processed = self.checkMessages(event) if event_type == "message" else self.checkUpdatedMessage(event)
-		except QuoteNotForwarded as error:
-			self.deferQuotedMessage(message_id, error.original_id, event_type)
-			return False
-		if processed is not False:
-			self.clearPendingQuote(message_id)
+	def dispatchEvent(self, event, client):
+		with self.lock:
+			event_type = event.get("type")
+			if event_type == "reaction":
+				return self.checkReaction(event, client)
+			if event_type == "message":
+				message_id = (event.get("message") or {}).get("id")
+			elif event_type == "update_message":
+				message_id = event.get("message_id")
+			else:
+				return
+			try:
+				processed = self.checkMessages(event, client) if event_type == "message" else self.checkUpdatedMessage(event, client)
+			except QuoteNotForwarded as error:
+				self.deferQuotedMessage(message_id, error.original_id, event_type, client)
+				return False
+			if processed is not False:
+				self.clearPendingQuote(message_id)
 
 	def run(self):
 		print("Fetching Zulip messages")
-		self.setZulipQueueId(self.zulip.registerMessages(apply_markdown=False))
-		self.zulip.manageMessages(self.dispatchEvent, on_register=self.setZulipQueueId,
-			on_poll=self.retryPendingQuotes, apply_markdown=False)
+		# The bot admin listens to the direct messages, rtz-bot to the channels it is subscribed to
+		self.setZulipQueueId(self.zulip.registerMessages(narrow=DIRECT_MESSAGES_NARROW, apply_markdown=False))
+		self.setZulipTranslationQueueId(self.zulip_translation.registerMessages(apply_markdown=False))
+		threading.Thread(target=self.zulip.manageMessages, args=(lambda event: self.dispatchEvent(event, self.zulip),),
+			kwargs={"narrow": DIRECT_MESSAGES_NARROW, "on_register": self.setZulipQueueId,
+				"on_poll": self.retryPendingQuotes, "apply_markdown": False}, daemon=True).start()
+		self.zulip_translation.manageMessages(lambda event: self.dispatchEvent(event, self.zulip_translation),
+			on_register=self.setZulipTranslationQueueId, on_poll=self.retryPendingQuotes, apply_markdown=False)
 
 if __name__ == "__main__":
 	fetcher = ZulipFetcher()

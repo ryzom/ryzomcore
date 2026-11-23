@@ -126,7 +126,7 @@ class ZulipDispatcher(ZulipService):
 			"content": content,
 			"sender": sender,
 			"local_id": "ryzom-ig",
-			"queue_id": self.getZulipQueueId(),
+			"queue_id": self.getZulipQueueId() if message_type == "private" else self.getZulipTranslationQueueId(),
 		}
 		if message_type == "private":
 			# Zulip only lets the bot write a private message in the name of
@@ -212,22 +212,23 @@ class ZulipDispatcher(ZulipService):
 			clean_translation = self.convert_zulip_upload_links(m.translation)
 			request = {
 				"message_id": message_id,
+				"language": m.translated_lang.lower(),
 			}
 			try:
-				request["content"] = ("<["+m.translated_lang+"]>"+flags.get(m.source_lang.lower(), "")+" "+self.quotePrefix(m)+
+				request["content"] = (flags.get(m.source_lang.lower(), "")+" "+self.quotePrefix(m)+
 					(clean_translation if clean_translation is not None else ""))
-				result = self.zulip.update_message(request)
+				result = self.zulip_translation.call_endpoint(url="ryzom/translations", method="POST", request=request)
 			except (ValueError, TypeError, KeyError, IndexError, AttributeError) as e:
 				print("Invalid translation", e)
 				return None
 			except Exception as e:
-				print("Error update message", e)
+				print("Error posting translation", e)
 				return False
 			if not isinstance(result, dict):
-				print(f"Error update message {message_id}, invalid response", result)
+				print(f"Error posting translation {message_id}, invalid response", result)
 				return None
 			if result.get("result") != "success":
-				print("Error updating translation", result.get("code", ""), result.get("msg", ""))
+				print("Error posting translation", result.get("code", ""), result.get("msg", ""))
 				return False if self.retryError(result) else None
 			print(f"{emojis.get(m.translated_lang.lower(), m.translated_lang)} {message_id}")
 		return True
@@ -260,7 +261,8 @@ class ZulipDispatcher(ZulipService):
 											self.addChatMessageId(message.chat["message_id"], message_id)
 							else:
 								if message.source == "zulip":
-									message_id = message.chat.get("zulip_id")
+									# A message read from Zulip has the id of the Zulip message as its source message id
+									message_id = message.chat.get("zulip_id") or message.source_message_id
 								else:
 									message_id = (self.getChatZulipId(message.chat["message_id"])
 										if message.chat.get("message_id") else self.getZulipMessageId(message.source_message_id))
