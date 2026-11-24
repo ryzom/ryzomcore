@@ -27,7 +27,6 @@ import traceback
 import urllib.parse
 import urllib.request
 
-from pymemcache.exceptions import MemcacheIllegalInputError
 from zulip_service import ZulipService
 from quote_bridge import render_quote
 
@@ -162,49 +161,42 @@ class ZulipDispatcher(ZulipService):
 		return -1 if self.retryError(result) else None
 
 	def sendReaction(self, m):
+		# Sent in the name of the player
 		reaction = m.chat["reaction"]
-		# The bot reacts once for all players who chose the same emoji.
-		key = "Chat-Reaction-"+reaction["message_id"]+"-"+reaction["emoji"]
 		try:
 			zulip_id = self.getChatZulipId(reaction["message_id"])
-			players = set(self.client.get(key) or ()) if zulip_id else None
-		except MemcacheIllegalInputError as e:
-			# An emoji name memcached takes no key from (blanks, non-ASCII) is no Zulip emoji either
-			print("Unusable reaction emoji", e)
-			return None
 		except Exception as e:
-			# memcached not reachable: tried again like a failed write
+			# memcached not reachable: tried again
 			print("Error reading reaction", e)
 			return False
 		if not zulip_id:
 			return None
-		shown = bool(players)
-		if reaction["remove"]:
-			players.discard(m.sender)
-		else:
-			players.add(m.sender)
-		if shown != bool(players):
-			request = {"message_id": int(zulip_id), "emoji_name": reaction["emoji"]}
-			try:
-				result = self.zulip.add_reaction(request) if players else self.zulip.remove_reaction(request)
-			except Exception as e:
-				print("Error sending reaction", e)
-				return False
-			if not isinstance(result, dict):
-				print("Error sending reaction, invalid response", result)
-				return None
-			# The answer when Zulip had applied the call and its reply was lost
-			applied = result.get("code") == ("REACTION_ALREADY_EXISTS" if players else "REACTION_DOES_NOT_EXIST")
-			if result.get("result") != "success" and not applied:
-				print("Error sending reaction", result.get("code", ""), result.get("msg", ""))
-				return False if self.retryError(result) else None
-			print(f"{'➕' if players else '➖'} {reaction['emoji']} on {zulip_id}")
-		# Stored last and confirmed, so a retry after a failed call or write sends the reaction again
+		sender = self.zulip.ensurePlayer(m.sender)
+		if not sender:
+			print(f"No Zulip account for {m.sender}, reaction skipped")
+			return None
+		remove = reaction["remove"]
+		user_id = self.zulip.player_ids[sender]
+		request = {"sender": sender, "message_id": int(zulip_id), "emoji_name": reaction["emoji"]}
 		try:
-			return self.client.set(key, list(players), 24*60*60, noreply=False)
+			# Before the call: the event can reach the fetcher before its answer reaches us
+			self.expectReactionEcho(zulip_id, user_id, reaction["emoji"], remove)
+			result = self.zulip.call_endpoint(url="ryzom/reactions", method="DELETE" if remove else "POST", request=request)
 		except Exception as e:
-			print("Error storing reaction", e)
+			print("Error sending reaction", e)
 			return False
+		if not isinstance(result, dict):
+			print("Error sending reaction, invalid response", result)
+			self.forgetReactionEcho(zulip_id, user_id, reaction["emoji"], remove)
+			return None
+		# The answer when Zulip had applied the call and its reply was lost
+		applied = result.get("code") == ("REACTION_DOES_NOT_EXIST" if remove else "REACTION_ALREADY_EXISTS")
+		if result.get("result") != "success" and not applied:
+			print("Error sending reaction", result.get("code", ""), result.get("msg", ""))
+			self.forgetReactionEcho(zulip_id, user_id, reaction["emoji"], remove)
+			return False if self.retryError(result) else None
+		print(f"{'➖' if remove else '➕'} {reaction['emoji']} on {zulip_id} by {sender}")
+		return True
 
 	def sendTranslation(self, message_id, m):
 		if message_id > 0 and m.translation and m.source_lang and m.translated_lang:

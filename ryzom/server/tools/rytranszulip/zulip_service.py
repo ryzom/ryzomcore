@@ -15,6 +15,7 @@
 #
 
 import configparser
+import hashlib
 import json
 import re
 import secrets
@@ -39,6 +40,9 @@ INGAME_FOLDER_ID=2
 PLAYER_EMAIL_DOMAIN = "ig.ryzom.com"
 # A player whose account could not be created is not tried again before this delay
 PLAYER_RETRY_SECONDS = 60
+# The Zulip event of a reaction sent in the name of a player is ignored when it comes back during this delay
+REACTION_ECHO_SECONDS = 60
+REACTION_EVENT_SECONDS = 2
 
 # The two Zulip accounts of the bot are in the [zulip] section of /etc/ryzom/rtz.ini, with the site:
 # - the bot admin (email, key) creates the channels and listens to the direct messages
@@ -54,6 +58,7 @@ class ZulipClient(zulip.Client):
 		super().__init__(*args, **kwargs)
 		self.known_player_emails = set()
 		self.failed_player_emails = {}
+		self.player_ids = {}
 		self.translation_subscribed = set()
 		config = configparser.ConfigParser()
 		config.read("/etc/ryzom/rtz.ini")
@@ -71,7 +76,9 @@ class ZulipClient(zulip.Client):
 		if time.time() - self.failed_player_emails.get(email, 0) < PLAYER_RETRY_SECONDS:
 			return None
 		result = self.call_endpoint(url="/users/"+email, method="GET")
-		if not (isinstance(result, dict) and result.get("result") == "success"):
+		if isinstance(result, dict) and result.get("result") == "success":
+			self.player_ids[email] = result["user"]["user_id"]
+		else:
 			# Players log in with Ryzom, so this random password is never used
 			result = self.call_endpoint(
 				url="/users",
@@ -86,10 +93,11 @@ class ZulipClient(zulip.Client):
 				print("Error creating player", email, result)
 				self.failed_player_emails[email] = time.time()
 				return None
+			self.player_ids[email] = result["user_id"]
 			result = self.call_endpoint(
 				url=f"/user_groups/{self.player_group}/members",
 				method="POST",
-				request={"add": json.dumps([result["user_id"]])},
+				request={"add": json.dumps([self.player_ids[email]])},
 			)
 			if not (isinstance(result, dict) and result.get("result") == "success"):
 				print("Error adding player to its group", email, result)
@@ -288,6 +296,30 @@ class ZulipService(RyzomService):
 
 	def getZulipQueueId(self):
 		return self.client.get("Zulip-Queue-Id")
+
+	@staticmethod
+	def reactionEchoKey(zulip_id, user_id, emoji, remove):
+		# Hashed: an emoji name is not always a valid memcached key
+		return "Chat-Reaction-Echo-"+hashlib.md5(f"{zulip_id}|{user_id}|{emoji}|{remove}".encode()).hexdigest()
+
+	def expectReactionEcho(self, zulip_id, user_id, emoji, remove):
+		# A reaction sent in the name of a player comes back as a Zulip event, that must not be sent to the game again
+		self.client.set(self.reactionEchoKey(zulip_id, user_id, emoji, remove), 1, REACTION_ECHO_SECONDS)
+
+	def forgetReactionEcho(self, zulip_id, user_id, emoji, remove):
+		self.client.delete(self.reactionEchoKey(zulip_id, user_id, emoji, remove))
+
+	def firstReactionEvent(self, zulip_id, user_id, emoji, remove):
+		# The same reaction is delivered to the queue of each Zulip account, and only one of them must handle it
+		key = "Chat-Reaction-Event-"+hashlib.md5(f"{zulip_id}|{user_id}|{emoji}|{remove}".encode()).hexdigest()
+		return bool(self.client.add(key, 1, expire=REACTION_EVENT_SECONDS, noreply=False))
+
+	def popReactionEcho(self, zulip_id, user_id, emoji, remove):
+		key = self.reactionEchoKey(zulip_id, user_id, emoji, remove)
+		if self.client.get(key) is None:
+			return False
+		self.client.delete(key)
+		return True
 
 	def setZulipTranslationQueueId(self, queue_id):
 		self.client.set("Zulip-Translation-Queue-Id", queue_id)

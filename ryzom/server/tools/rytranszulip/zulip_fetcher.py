@@ -265,6 +265,12 @@ class ZulipFetcher(ZulipService):
 		# The bot's own reactions are the ones forwarded from the game.
 		if event.get("user_id") == self.admin_id or event.get("reaction_type") != "unicode_emoji":
 			return
+		# Both Zulip accounts listen to the reactions: only the first event is handled
+		if not self.firstReactionEvent(event["message_id"], event["user_id"], event["emoji_name"], event["op"] == "remove"):
+			return
+		# The reaction of a player, sent from the game, comes back as an event
+		if self.popReactionEcho(event["message_id"], event["user_id"], event["emoji_name"], event["op"] == "remove"):
+			return
 		message_id = self.getChatMessageId(event["message_id"])
 		if not message_id:
 			return
