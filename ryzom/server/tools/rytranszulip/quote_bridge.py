@@ -5,7 +5,8 @@ import urllib.parse
 
 
 _QUOTE = re.compile(
-	r"^(?:@_\*\*[^*\n]+\*\* )?\[[^\n]*?\]\(([^\n)]+)\):\n"
+	# Zulip's quote line may continue after the link ("in #**channel>topic**", "to @**user**")
+	r"^(?:@_\*\*[^*\n]+\*\* )?\[[^\n]*?\]\(([^\n)]+)\)[^\n]*?:\n"
 	r"(?P<fence>`{3,})quote\n(.*?)\n(?P=fence)\n?",
 	re.S,
 )

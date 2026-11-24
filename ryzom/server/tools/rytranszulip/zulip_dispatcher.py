@@ -96,7 +96,7 @@ class ZulipDispatcher(ZulipService):
 			return None
 		# Normalize potential Zulip-style upload markdown to plain URLs before sending
 		clean_text = self.convert_zulip_upload_links(m.text)
-		content = clean_text if clean_text is not None else ""
+		content = self.quotePrefix(m)+(clean_text if clean_text is not None else "")
 		if m.channel == "player":
 			message_type = "private"
 			if not m.channel_id:
