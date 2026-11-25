@@ -197,6 +197,16 @@ class Settings:
 	# Patina's orbit camera turns around world Y instead of Z (the Y-up
 	# convention of most 3D tools, vs Ryzom's Z-up) -- see OrbitCamera.y_up.
 	orbit_y_up: bool = False
+	# Last continent successfully opened in Atyscape's landscape editor
+	# (project-todos/forgery/landscape_editor__startup_prefs.md, Nuno
+	# 2026-09-19), offered for reload at the next launch -- same
+	# restore-on-launch idea as last_folder/last_shape_path above, applied
+	# to landscape_editor.py instead of object_editor.py. None until a
+	# continent has ever been opened. Both names are needed to actually
+	# reselect it later (landscape_editor.py's own _select_continent()
+	# docstring: continent_name and selection_name can genuinely differ).
+	last_landscape_continent_name: Optional[str] = None
+	last_landscape_selection_name: Optional[str] = None
 
 
 _load_cache: Optional[Settings] = None
@@ -258,6 +268,8 @@ def load() -> Settings:
 	settings.landscape_editor_mode = data.get("landscape_editor_mode") or None
 	settings.landscape_low_poly = bool(data.get("landscape_low_poly", False))
 	settings.orbit_y_up = bool(data.get("orbit_y_up", False))
+	settings.last_landscape_continent_name = data.get("last_landscape_continent_name") or None
+	settings.last_landscape_selection_name = data.get("last_landscape_selection_name") or None
 	settings.panel_states = {
 		str(name): PanelState(open=bool(entry.get("open", False)), x=float(entry.get("x", 0.0)), y=float(entry.get("y", 0.0)))
 		for name, entry in data.get("panel_states", {}).items() if isinstance(entry, dict)
@@ -335,6 +347,10 @@ def save(settings: Settings) -> None:
 	doc["landscape_zone_stage_colors"] = dict(settings.landscape_zone_stage_colors)
 	doc["landscape_low_poly"] = settings.landscape_low_poly
 	doc["orbit_y_up"] = settings.orbit_y_up
+	if settings.last_landscape_continent_name is not None:
+		doc["last_landscape_continent_name"] = settings.last_landscape_continent_name
+	if settings.last_landscape_selection_name is not None:
+		doc["last_landscape_selection_name"] = settings.last_landscape_selection_name
 
 	doc["search_paths"] = [asdict(entry) for entry in settings.search_paths]
 	doc["exclusion_rules"] = [asdict(entry) for entry in settings.exclusion_rules]

@@ -50,7 +50,7 @@ Panda3D) vs `panoply_colorize.py` (math pure).
   est appelé juste après chaque variante calculée — `total` vient de
   `_total_combinations()` (produit du nombre de couleurs de chaque masque
   actif, calculé sans consommer le générateur) ; utilisé par Patina pour la
-  popup de progression du bake (voir `docs/apps/object_editor.md`), appelé
+  barre de progression du bake dans la barre de statut (voir `docs/apps/object_editor.md`), appelé
   de façon synchrone sur le thread où tourne `bake_source()` lui-même — pas
   de thread ici, la responsabilité du threading reste à l'appelant.
 - `_write_variants(stem, info, combos, output_dir, output_format)` — écrit

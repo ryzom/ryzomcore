@@ -1,7 +1,8 @@
 """Background rebuild + blocking progress popup for creature_full_index.py's
-own on-disk cache -- same threading/progress-dict/modal pattern as
+own on-disk cache -- same threading/progress-dict pattern as
 apps/object_editor_mixins/panoply_ui.py's `_start_panoply_bake`/
-`_run_panoply_bake`/`_draw_bake_progress_popup`, applied to a sha1-staleness
+`_run_panoply_bake` (which reports to the status bar instead of a modal),
+with its own modal popup, applied to a sha1-staleness
 check instead of a "just clicked Bake" trigger (see creature_full_index.py's
 own module docstring for why sha1 here specifically).
 """
@@ -11,7 +12,7 @@ import threading
 from imgui_bundle import imgui
 
 from ryzom_forgery import creature_full_index
-from ryzom_forgery.popup_utils import center_next_popup
+from ryzom_forgery.ui.popups import center_next_popup
 
 _POPUP_ID = "Building creature/animation index"
 

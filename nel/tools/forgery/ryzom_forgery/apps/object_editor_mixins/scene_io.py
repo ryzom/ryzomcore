@@ -10,8 +10,8 @@ The scene also remembers the viewer's own settings (camera, open panels,
 lights, wind, viewport toggles, bind creature) in its `ui` dict, so loading
 one brings the whole session back, like a .blend file.
 
-Imports from object_editor_mixins.ui_helpers, NOT from object_editor.py
-itself -- see ui_helpers.py's module docstring for why.
+Imports from ryzom_forgery.ui.widgets, NOT from object_editor.py itself --
+see ui/widgets.py's module docstring for why.
 """
 
 from pathlib import Path
@@ -24,9 +24,9 @@ from pynel.ryzom_shape import ShapeWriteError, dumps, save_shape
 
 from ryzom_forgery import scene as scene_model
 from ryzom_forgery.explorer import ExplorerItem
-from ryzom_forgery.popup_utils import center_next_popup
+from ryzom_forgery.ui.popups import center_next_popup
 from ryzom_forgery.settings import PanelState
-from ryzom_forgery.apps.object_editor_mixins.ui_helpers import (
+from ryzom_forgery.ui.widgets import (
 	_colored_button, _icon_button, _CONFIRM_NO_COLOR, _CONFIRM_YES_COLOR,
 )
 

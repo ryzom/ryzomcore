@@ -1,6 +1,12 @@
 import importlib.metadata
+from typing import Optional
 
 from imgui_bundle import imgui
+
+from .ui.box import Box, STRETCH
+from .ui.box_panel import LabelWidget, ProgressBarWidget
+
+_TASK_BAR_WIDTH = 220
 
 
 def _version_label():
@@ -9,9 +15,6 @@ def _version_label():
 	except importlib.metadata.PackageNotFoundError:
 		version = "dev"
 	return f"Ryzom Forgery v{version} -- Ulukyn, Claude@anthropic"
-
-
-_TASK_BAR_WIDTH = 220
 
 
 class SysInfoBar:
@@ -48,7 +51,7 @@ class SysInfoBar:
 	def set_cursor_info(self, text: str):
 		self.cursor_info = text
 
-	def report_task(self, task_id: str, label: str, fraction=None):
+	def report_task(self, task_id: str, label: str, fraction: Optional[float] = None):
 		"""Called every frame a background task is active (main thread only,
 		never from the worker thread). `fraction` is 0..1, or None when
 		unknown: the label is then drawn alone, without a bar."""
@@ -57,35 +60,59 @@ class SysInfoBar:
 	def clear_task(self, task_id: str):
 		self._tasks.pop(task_id, None)
 
-	def draw(self):
+	def build_content_box(self):
+		"""Rebuilt fresh every frame (box_ui_migration__sysinfo.md) -- this
+		bar's content changes frame to frame (FPS, optional cursor/status,
+		the oldest active task), so a Box tree built once wouldn't reflect
+		it; Box/Widget objects are cheap plain-Python objects meant to be
+		thrown away and rebuilt, same as ImGui's own immediate-mode model.
+		Returns a Box (never draws anything itself -- that happens when the
+		caller lays this tree out) with every visible segment as a real
+		LabelWidget/ProgressBarWidget child, `align="center"` centering each
+		one vertically in the row (replaces the old manual `center_v()`
+		calls -- see `docs/ui.md`'s Historique/pièges on why a real Box tree
+		is required here instead of a single opaque draw() callback)."""
+		row = Box(h=STRETCH, v=STRETCH)
+		line_height = imgui.get_text_line_height()
+		item_spacing = imgui.get_style().item_spacing.x
+
 		framerate = imgui.get_io().framerate
 		frame_ms = (1000.0 / framerate) if framerate > 0 else 0.0
-		imgui.text(f"{framerate:.1f} FPS ({frame_ms:.2f} ms)")
+		fps_text = f"{framerate:.1f} FPS ({frame_ms:.2f} ms)"
+		# margin=0 on every LabelWidget/ProgressBarWidget here: each is
+		# already sized to an EXACT pixel width via imgui.calc_text_size()
+		# (no allowance for margin) -- Widget's own default margin=2 would
+		# shrink their content area past that exact size (ui/box_panel.py,
+		# box_ui_migration__explorer_panel.md, Nuno 2026-09-20).
+		row.add(LabelWidget(fps_text, dock="left", align="center", margin=0.0,
+		                     h=imgui.calc_text_size(fps_text).x, v=line_height))
 
 		if self.cursor_info:
-			imgui.same_line(spacing=20)
-			imgui.text(self.cursor_info)
+			row.add(Box(dock="left", h=20))
+			row.add(LabelWidget(self.cursor_info, dock="left", align="center", margin=0.0,
+			                     h=imgui.calc_text_size(self.cursor_info).x, v=line_height))
 
 		if self.status:
-			imgui.same_line(spacing=20)
-			if self.status_color is not None:
-				imgui.text_colored(self.status_color, self.status)
-			else:
-				imgui.text(self.status)
+			row.add(Box(dock="left", h=20))
+			row.add(LabelWidget(self.status, dock="left", align="center", color=self.status_color, margin=0.0,
+			                     h=imgui.calc_text_size(self.status).x, v=line_height))
 
 		if self._tasks:
 			label, fraction = next(iter(self._tasks.values()))
-			segment_width = imgui.calc_text_size(label).x
+			label_width = imgui.calc_text_size(label).x
+			segment_width = label_width if fraction is None else label_width + item_spacing + _TASK_BAR_WIDTH
+			segment = Box(dock="center", h=segment_width, v=STRETCH)
+			segment.add(LabelWidget(label, dock="left", align="center", margin=0.0, h=label_width, v=line_height))
 			if fraction is not None:
-				segment_width += imgui.get_style().item_spacing.x + _TASK_BAR_WIDTH
-			centered_x = (imgui.get_window_width() - segment_width) / 2
-			# Never overlap what is already drawn on the left.
-			imgui.same_line(max(centered_x, imgui.get_cursor_pos_x() + 20))
-			imgui.text(label)
-			if fraction is not None:
-				imgui.same_line()
-				imgui.progress_bar(max(0.0, min(1.0, fraction)), (_TASK_BAR_WIDTH, 0))
+				segment.add(Box(dock="left", h=item_spacing))
+				segment.add(ProgressBarWidget(fraction, dock="left", align="center", margin=0.0,
+				                               h=_TASK_BAR_WIDTH, v=line_height))
+			row.add(segment)
 
+		# A `Percent`/fixed size on the version label's own width is measured
+		# the same way the old code did (imgui.calc_text_size) -- the box
+		# system has no built-in "size to my own text" mechanism, ImGui does.
 		label_width = imgui.calc_text_size(self._version_label).x
-		imgui.same_line(imgui.get_window_width() - label_width - imgui.get_style().item_spacing.x)
-		imgui.text_disabled(self._version_label)
+		row.add(LabelWidget(self._version_label, dock="right", align="center", disabled=True, margin=0.0,
+		                     h=label_width, v=line_height))
+		return row

@@ -33,6 +33,7 @@ from ryzom_forgery.search_paths_dialog import SearchPathsDialog
 from ryzom_forgery import settings as app_settings
 from ryzom_forgery.shape_export import EXPORT_FORMATS
 from ryzom_forgery.tex_dds_sync import TexDdsSyncWatcher, TEX_EXTENSIONS
+from ryzom_forgery.ui.box_panel import LeftPanel
 from ryzom_forgery import virtual_categories
 from ryzom_forgery.live_data_index_dialog import LiveDataIndexDialog
 from ryzom_forgery.live_data_setup_dialog import LiveDataSetupDialog
@@ -52,7 +53,7 @@ from ryzom_forgery.apps.object_editor_mixins.scene_io import SceneIOMixin
 from ryzom_forgery.apps.object_editor_mixins.settings_dialogs import SettingsDialogsMixin
 from ryzom_forgery.apps.object_editor_mixins.shape_io import ShapeIOMixin
 from ryzom_forgery.apps.object_editor_mixins.texture_widgets import TextureWidgetsMixin
-from ryzom_forgery.apps.object_editor_mixins.ui_helpers import _begin_tab_item_with_icon, _push_tab_color, _pop_tab_color
+from ryzom_forgery.ui.widgets import _begin_tab_item_with_icon, _push_tab_color, _pop_tab_color
 from ryzom_forgery.apps.object_editor_mixins.viewport_transform import ViewportTransformMixin
 
 # See _scan_active_workspace_virtual_categories().
@@ -148,6 +149,12 @@ class ObjectEditorApp(
 		explorer_root = Path(configured_dirs[0].path) if configured_dirs else Path.home()
 		ForgeryApp.__init__(self, explorer_root=explorer_root, title="Ryzom Forgery - Patina",
 		                     explorer_default_filter="*.shape")
+
+		# Own, independent left-panel window (box_ui_migration__explorer_panel.md,
+		# Nuno 2026-09-19: "chaque App va la remplir") -- Atyscape keeps the
+		# inherited ui/panel.py Panel (ForgeryApp's own _draw_left_panel()
+		# default) unchanged, unrelated to this one.
+		self._explorer_left_panel = LeftPanel(size=self.explorer_width, title="Explorer")
 
 		self.material_docs = load_material_docs()
 
@@ -392,7 +399,7 @@ class ObjectEditorApp(
 		self._virtual_categories_cache = None  # {category: [Path, ...]} or None -- see _scan_active_workspace_virtual_categories()
 		self._virtual_categories_cache_time = 0.0
 		self._virtual_categories_thread = None  # background rescan in flight, or None
-		self._bake_progress = None  # dict or None -- see _start_panoply_bake()/_draw_bake_progress_popup()
+		self._bake_progress = None  # dict or None -- see _start_panoply_bake()/_update_bake_progress_bar()
 
 		self._replace_pending_mesh = None  # imported Mesh awaiting material-count matching (mismatched-count "Replace")
 		self._replace_mapping = []  # per pending-mesh-material index: target existing material index, or None = "add as new"
@@ -633,7 +640,7 @@ class ObjectEditorApp(
 		self.commands.register_global("Copy file name", self._copy_file_names)
 		self.commands.register_global("Copy file path", self._copy_file_paths)
 		self.explorer.extra_toolbar = self._draw_import_toolbar_button
-		self.explorer.extra_header = self.workspace_setup_dialog.draw_active_workspace_row
+		self.explorer.extra_header = self.workspace_setup_dialog.build_active_workspace_rows
 
 		# Last, once every piece of state _load_shape()/_reset_shape_state()
 		# touches actually exists -- reopens wherever the Explorer/loaded
@@ -783,6 +790,22 @@ class ObjectEditorApp(
 	def panel_title(self):
 		return self._shape_source_name or "Panel"
 
+	def _draw_left_panel(self, available):
+		"""Overrides ForgeryApp._draw_left_panel() -- own, independent
+		LeftPanel (box_ui_migration__explorer_panel.md), filled every frame
+		with a fresh Box tree (Explorer.build_content_box(), same rebuild-
+		every-frame principle as sysinfo.py's own build_content_box()).
+		Computes the rect left over for the right panel by hand, the same
+		math a `dock="left"` Box child's own parent would (LeftPanel isn't
+		itself a child of any parent Box here -- it's Patina's own,
+		self-contained window)."""
+		x, y, w, h = available
+		self._explorer_left_panel.children = [self.explorer.build_content_box()]
+		self._explorer_left_panel.layout(available)
+		consumed = self._explorer_left_panel.h
+		self.explorer_width = consumed
+		return (x + consumed, y, w - consumed, h)
+
 	def draw_ui(self):
 		"""Adds live_data_dialog's own mandatory-popup draw on top of
 		ForgeryApp.draw_ui()'s generic workspace_setup_dialog one -- see
@@ -827,7 +850,7 @@ class ObjectEditorApp(
 		self._draw_load_shape_unsaved_popup()
 		self._draw_scene_unsaved_popup()
 		self._draw_restore_scan_popup()
-		self._draw_bake_progress_popup()
+		self._update_bake_progress_bar()
 		self._draw_import_conflict_popup()
 		self._draw_name_conflict_popup()
 		self._flush_pending_import_status()
