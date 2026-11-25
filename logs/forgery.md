@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-11-25 — 🐛 Import: no more crash on models with RGBA colors (.glb), Forgery 4.29.1
+
+Importing a `.glb` crashed with `ValueError: too many values to unpack (expected 3)`: assimp returns its material
+colors with 4 components, and they were passed as they came to `_rgba_from_floats()`. The slice to 3 components
+had been lost when the material colors were read again from the source file.
+`_build_material_from_assimp_material()` (`shape_import.py`) cuts diffuse, ambient, specular and emissive to their
+first 3 components; alpha comes from `OPACITY` only. `docs/shape_import.md` also describes the diffuse alpha of an
+imported material.
+
 ## 2026-11-25 — 🔀 Merge fix/forgery-merge into ryzom/forgery, Forgery 4.29.0
 
 Brings back the work of 2026-09-18 to 2026-09-21 (Forgery 4.23.0 to 4.28.0, entries below), which was missing

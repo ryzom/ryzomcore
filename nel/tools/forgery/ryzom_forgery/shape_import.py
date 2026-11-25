@@ -785,14 +785,16 @@ def _build_material_from_assimp_material(material: dict, base_dir: Optional[Path
 	textures = material.get("TEXTURES", {})
 	diffuse_paths = textures.get(assimp_py.TextureType_DIFFUSE)
 	diffuse = material.get("COLOR_DIFFUSE")
+	# Some formats come back from assimp as RGBA (4 components), others as RGB:
+	# only the first 3 are a color here, alpha comes from OPACITY alone.
 	return _build_material(
 		texture_name=diffuse_paths[0] if diffuse_paths else None,
 		double_sided=bool(material.get("TWOSIDED", False)),
 		base_dir=base_dir,
-		diffuse=tuple(diffuse) if diffuse is not None else None,
-		ambient=tuple(material["COLOR_AMBIENT"]) if "COLOR_AMBIENT" in material else None,
-		specular=tuple(material["COLOR_SPECULAR"]) if "COLOR_SPECULAR" in material else None,
-		emissive=tuple(material["COLOR_EMISSIVE"]) if "COLOR_EMISSIVE" in material else None,
+		diffuse=tuple(diffuse)[:3] if diffuse is not None else None,
+		ambient=tuple(material["COLOR_AMBIENT"])[:3] if "COLOR_AMBIENT" in material else None,
+		specular=tuple(material["COLOR_SPECULAR"])[:3] if "COLOR_SPECULAR" in material else None,
+		emissive=tuple(material["COLOR_EMISSIVE"])[:3] if "COLOR_EMISSIVE" in material else None,
 		shininess=material.get("SHININESS"),
 		opacity=material.get("OPACITY"),
 	)
