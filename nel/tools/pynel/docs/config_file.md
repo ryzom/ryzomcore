@@ -10,7 +10,7 @@ real flex/bison grammar) and `config_file.cpp` (`CConfigFile::load()`/
 `CConfigFile` is NeL's generic `.cfg` format, used across the whole engine
 -- `client.cfg` (`ryzom/client/src/network_connection.cpp`'s
 `NCConfigFile.load("client.cfg")`) and `panoply_maker.cpp`'s
-`panoply_*.cfg` both load through the exact same class. Confirmed with Nuno
+`panoply_*.cfg` both load through the exact same class. Confirmed with User
 (2026-08-29) this is meant to replace ryztart's own hand-rolled `.cfg`
 parser, which doesn't cover the full format -- so unlike most of this
 port's other pieces, this module isn't panoply-specific and lives in pynel

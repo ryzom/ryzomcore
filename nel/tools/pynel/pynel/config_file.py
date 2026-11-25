@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (C) 2026  Nuno Gonçalves (Ulukyn) <nuno@troispetits.net>
+# Copyright (C) 2026 Nuneo (nuno@troispetits.net)
 # Copyright (C) 2026  Claude Sonnet 5 (Anthropic) <noreply@anthropic.com>
 #
 # This program is free software: you can redistribute it and/or modify
@@ -20,7 +20,7 @@ every other NeL/Ryzom tool config). Port of the real flex/bison grammar in
 nel/src/misc/config_file/cf_lexical.lpp + cf_gramatical.ypp -- both used by
 CConfigFile::load() (nel/src/misc/config_file/config_file.cpp), which is
 what client.cfg (ryzom/client/src/network_connection.cpp's NCConfigFile) and
-panoply_maker.cpp both load. Confirmed with Nuno (2026-08-29) as a
+panoply_maker.cpp both load. Confirmed with User (2026-08-29) as a
 cross-project dependency (ryztart's own hand-rolled .cfg parser doesn't
 cover the full format), so this lives in pynel rather than Forgery/panoply
 -specific code, and supports round-trip editing, not just reading.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (C) 2026  Nuno Gonçalves (Ulukyn) <nuno@troispetits.net>
+# Copyright (C) 2026 Nuneo (nuno@troispetits.net)
 # Copyright (C) 2026  Claude Sonnet 5 (Anthropic) <noreply@anthropic.com>
 #
 # This program is free software: you can redistribute it and/or modify
@@ -793,7 +793,7 @@ def evaluate_all_bone_world_matrices(skeleton, anim: Optional[Animation] = None,
 	called once per bone becomes the dominant per-frame cost for anything
 	past a handful of bones.
 
-	2026-08-31, Nuno: "10 fps de perdu" in Patina's Bind preview live
+	2026-08-31, User: "10 fps de perdu" in Patina's Bind preview live
 	playback (which calls this once per frame for a ~60-100 bone skeleton)
 	traced to THIS function -- 6.5ms/frame, pure Python. Per-bone LOCAL
 	matrix composition (T*R*S*T, 4 chained _mat_mul() calls each, 64
