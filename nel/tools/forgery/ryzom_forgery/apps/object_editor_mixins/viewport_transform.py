@@ -236,7 +236,7 @@ class ViewportTransformMixin:
 	def _transition_shading_mode(self, new_mode):
 		"""Actually changes self._shading_mode to `new_mode`, boosting/
 		restoring the ambient light intensity around the edges of "constant"
-		(project-todos/forgery/object_editor__shading_modes.md, Nuno
+		(project-todos/forgery/object_editor__shading_modes.md, User
 		2026-09-11) -- entering "constant" from anywhere else saves the
 		current self._ambient_light_intensity and maxes it out
 		(_LIGHT_INTENSITY_MAX), leaving "constant" for anywhere else restores
@@ -258,7 +258,7 @@ class ViewportTransformMixin:
 	def _cycle_shading_mode(self):
 		"""Left-click behavior for the shading mode button -- advances to the
 		next state (project-todos/forgery/object_editor__shading_modes.md,
-		Nuno 2026-09-11's general cycling-button convention: right-click
+		User 2026-09-11's general cycling-button convention: right-click
 		instead jumps straight to a chosen state, see _draw_viewport_toggles()'s
 		own popup)."""
 		next_mode = {"shading": "constant", "constant": "unshaded", "unshaded": "shading"}
@@ -413,7 +413,7 @@ class ViewportTransformMixin:
 		_apply_light_settings() -- same intensity as the manual baseline at
 		every heading, no day/night dimming (tried, dropped: it made Play
 		and a manually-set heading disagree on how the same angle looks,
-		confusing rather than useful -- 2026-09-02, Nuno). Pitch is never
+		confusing rather than useful -- 2026-09-02, User). Pitch is never
 		touched here, only ever set manually (see _draw_light_controls()).
 
 		Independently of Play, also keeps the sun gizmo (see
@@ -633,7 +633,7 @@ class ViewportTransformMixin:
 				imgui.end_popup()
 			imgui.same_line()
 			# Cycling button (project-todos/forgery/
-			# object_editor__shading_modes.md, Nuno 2026-09-11's general
+			# object_editor__shading_modes.md, User 2026-09-11's general
 			# convention for every cycling button in Forgery): left-click
 			# advances to the next state, right-click opens a popup to jump
 			# straight to any state.
@@ -894,7 +894,7 @@ class ViewportTransformMixin:
 			# vertices()), which does have a real effect even when skinned
 			# (moving the bind pose doesn't touch the skin binding itself).
 			# So only the pivot-UNLOCKED editing path is grayed out for a
-			# skinned shape, not the whole panel (2026-08-31, Nuno: "il
+			# skinned shape, not the whole panel (2026-08-31, User: "il
 			# faudrait alors que ce soit grisé ou alors virer la fenetre
 			# d'edition des axes" -- after confirming this the hard way on a
 			# skinned armor piece; refined once vertex-baking existed).

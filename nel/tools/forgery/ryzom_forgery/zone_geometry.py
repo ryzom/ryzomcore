@@ -38,7 +38,7 @@ _MIN_GRID_SEGMENTS = 1
 
 
 # Build-stage color bands (project-todos/forgery/landscape_editor__land_
-# composition.md step 4's own follow-up, Nuno 2026-09-12) -- replaces the
+# composition.md step 4's own follow-up, User 2026-09-12) -- replaces the
 # old binary real/fallback (green elevation gradient vs a single purple-pink
 # one) with 4 discrete dark->light bands, one per real pipeline stage a zone
 # has actually reached ON DISK, independent of the currently selected
@@ -55,7 +55,7 @@ def hex_to_rgb(hex_color: str):
 	""""#RRGGBB" -> (r, g, b) floats in [0, 1] -- shared by _STAGE_COLORS'
 	own defaults below and settings.py's persisted overrides (project-todos/
 	forgery/landscape_editor__land_composition.md step 4's live color-tuning
-	UI, Nuno 2026-09-12), so both read the exact same hex values a user
+	UI, User 2026-09-12), so both read the exact same hex values a user
 	would type/see in a color picker."""
 	hex_color = hex_color.lstrip("#")
 	return tuple(int(hex_color[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
@@ -66,7 +66,7 @@ def rgb_to_hex(rgb) -> str:
 	return "#" + "".join(f"{round(max(0.0, min(1.0, c)) * 255):02X}" for c in rgb[:3])
 
 
-# Build-stage colors, defaults confirmed with Nuno 2026-09-12 against the
+# Build-stage colors, defaults confirmed with User 2026-09-12 against the
 # live-tuning UI (values below are his own picks, converted from the hex he
 # gave).
 _STAGE_COLORS = {
@@ -80,7 +80,7 @@ _STAGE_COLORS = {
 def get_stage_colors(stage: int):
 	"""(low, high) RGBA tuples currently in effect for `stage` -- accessor
 	for the live color-tuning UI (project-todos/forgery/landscape_editor__
-	land_composition.md step 4's follow-up, Nuno 2026-09-12), so a caller
+	land_composition.md step 4's follow-up, User 2026-09-12), so a caller
 	never reaches into the module-private _STAGE_COLORS dict directly."""
 	return _STAGE_COLORS[stage]
 
@@ -188,10 +188,10 @@ def compute_zone_patch_positions(zone, low_poly=False) -> tuple:
 	range(n_t+1)) to match zone_cache.PatchPositions's own layout.
 
 	`low_poly` (project-todos/forgery/landscape_editor__low_poly_mode.md,
-	Nuno 2026-09-14, for weak GPUs) divides order_s/order_t by 4 BEFORE the
+	User 2026-09-14, for weak GPUs) divides order_s/order_t by 4 BEFORE the
 	`_MIN_GRID_SEGMENTS` floor below -- ~16x fewer faces per patch (a 2D
 	grid, so dividing both axes by 4 divides the face count by ~16, same
-	reasoning as the ~4x/halving case Nuno first asked about), still the
+	reasoning as the ~4x/halving case User first asked about), still the
 	real per-patch order from the `.zone` file, just coarser, never a
 	fixed value picked independently of what the file actually stores.
 
@@ -275,11 +275,11 @@ def build_zone_geom_from_cache(
 	editor.py's _set_loaded_zones()) so the color reads as one continuous
 	landscape instead of every zone re-normalizing its own tiny patch of
 	relief to the same range -- a "patchwork" look at zone boundaries, found
-	by Nuno 2026-09-08 testing a real continent.
+	by User 2026-09-08 testing a real continent.
 
 	`stage` (0-3, see zone_build_stage()) picks which of the 4 dark->light
 	color bands (_STAGE_COLORS) to use -- project-todos/forgery/
-	landscape_editor__land_composition.md step 4's own follow-up, Nuno
+	landscape_editor__land_composition.md step 4's own follow-up, User
 	2026-09-12, replacing the old binary real/fallback (green elevation
 	gradient vs a single purple-pink one): stages 0-2 stay normalized over
 	this zone's OWN Z range regardless of `min_z`/`max_z` (a zone that far
@@ -290,7 +290,7 @@ def build_zone_geom_from_cache(
 
 	Writes vertex and index data in bulk (numpy, one `set_data()` call per
 	array) instead of one GeomVertexWriter/GeomPrimitive call per vertex/
-	triangle -- found 2026-09-08 (Nuno) that those per-call Python/C++
+	triangle -- found 2026-09-08 (User) that those per-call Python/C++
 	binding crossings, not the color/index math itself, were the actual
 	remaining bottleneck once the disk cache removed bnp read/parsing/Bezier
 	eval (project-todos/forgery/landscape_editor__zone_disk_cache.md step
@@ -400,7 +400,7 @@ def build_zone_grid_geom(min_x: float, min_y: float, max_x: float, max_y: float,
 
 # Orange, double build_zone_grid_geom()'s own implicit default thickness
 # (1.0, never set explicitly there) -- landscape_editor.py's zone selection
-# (project-todos/forgery/landscape_editor.md, Nuno 2026-09-11).
+# (project-todos/forgery/landscape_editor.md, User 2026-09-11).
 _ZONE_SELECTION_COLOR = (1.0, 0.55, 0.0, 1.0)
 _ZONE_SELECTION_THICKNESS = 2.0
 
@@ -420,7 +420,7 @@ def build_zone_selection_border_geom(min_x: float, min_y: float, max_x: float, m
 	return lines.create()
 
 
-_ZONE_PLACEHOLDER_COLOR = (0.55, 0.0, 0.85, 0.7)  # alpha 0.7 = 30% transparent (Nuno 2026-09-14)
+_ZONE_PLACEHOLDER_COLOR = (0.55, 0.0, 0.85, 0.7)  # alpha 0.7 = 30% transparent (User 2026-09-14)
 
 
 def build_zone_placeholders_geom(positions, z: float = 0.0) -> GeomNode:

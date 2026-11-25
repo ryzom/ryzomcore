@@ -68,7 +68,7 @@ changer le dossier racine plus tard.
  (voir Pièges pour pourquoi c'est fait ici et pas là-bas), puis dessine les
  trois popups.
   - `build_active_workspace_rows()` (`box_ui_migration__explorer_panel.md`,
- Nuno 2026-09-20 -- remplace l'ancien `draw_active_workspace_row(width=160)`
+ User 2026-09-20 -- remplace l'ancien `draw_active_workspace_row(width=160)`
  qui dessinait directement) -- retourne une liste de deux `Box`
  (`ryzom_forgery.ui.box`) : `_build_project_row()` (label "Project:" +
  `ComboWidget` du projet, 50/50 via `h=STRETCH` sur les deux) puis

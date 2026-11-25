@@ -182,7 +182,7 @@ class Explorer:
 		# rather than scrolling -- matches the old draw()'s behavior (no
 		# internal scroll, the rest of the panel just shifts down), and
 		# confines every row's right edge to this widget's own allotted
-		# width, unlike a bare flow-drawn tree (Nuno 2026-09-20: found via
+		# width, unlike a bare flow-drawn tree (User 2026-09-20: found via
 		# .test_tree_list_widget.py -- the free-flow version didn't respect
 		# the panel's own right padding, a properly `begin_child`-confined
 		# one does, same as _ExplorerListWidget already did).
@@ -236,7 +236,7 @@ class Explorer:
 		build_content_box()) -- explicit `imgui.set_next_item_width(w)`
 		instead of the old `-1` (fill the enclosing window) fixes the same
 		class of right-edge padding bug TreeListWidget fixes for Wexplorer
-		(Nuno 2026-09-20)."""
+		(User 2026-09-20)."""
 		# _path_input is the text being edited; resynced from self.root
 		# whenever something else changed it (favorites, "..", autocomplete
 		# pick) rather than every frame, so mid-edit keystrokes aren't clobbered.
@@ -520,7 +520,7 @@ class Explorer:
 		# A row (or a dock="left"/"right" icon button's own h) holding
 		# exactly one default-margin Widget must reserve
 		# frame_height + 2*DEFAULT_WIDGET_MARGIN, not frame_height alone --
-		# see Widget's own docstring (ui/box_panel.py) for why (Nuno
+		# see Widget's own docstring (ui/box_panel.py) for why (User
 		# 2026-09-20: "4 pixel en top, mais 7 en bottom" / "y a plus de
 		# margin la", found via .test_widget_margin.py).
 		row_height = imgui.get_frame_height() + 2 * DEFAULT_WIDGET_MARGIN
@@ -533,7 +533,7 @@ class Explorer:
 		root.add(self._wexplorer_widget)
 		root.add(self._toolbar_separator)
 
-		# Both icon buttons dock="right" (Nuno 2026-09-20: "les 2 buttons a
+		# Both icon buttons dock="right" (User 2026-09-20: "les 2 buttons a
 		# droite avec un espace de 5px entre les 2") -- added in this order
 		# since a dock="right" child lands flush against the CURRENT right
 		# edge, then shrinks it for the next one: extra_toolbar first (ends
@@ -549,7 +549,7 @@ class Explorer:
 		root.add(self._filter_separator)
 
 		# Search input and filter combo both h=STRETCH -- Box's own equal-
-		# share-among-stretch-siblings rule splits the row 50/50 (Nuno
+		# share-among-stretch-siblings rule splits the row 50/50 (User
 		# 2026-09-20: "Search <combo> étirés"), instead of each pinned to a
 		# fixed 150px that left the rest of a widened panel empty.
 		filter_row = root.add(Box(dock="top", v=row_height))
@@ -875,7 +875,7 @@ class _ExtraToolbarWidget(Widget):
 	natural size within its allotted rect (a single icon button, same
 	dimensions as Refresh's own IconButtonWidget).
 
-	KNOWN RESIDUAL (Nuno 2026-09-21, confirmed via debug rects -- Box's own
+	KNOWN RESIDUAL (User 2026-09-21, confirmed via debug rects -- Box's own
 	layout is correct here, this widget's own external_rect already ends
 	exactly where the other right-docked icon buttons do): the callback
 	(`object_editor_mixins/mesh_import.py`'s `_draw_import_toolbar_button`)

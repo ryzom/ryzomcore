@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (C) 2026  Nuno Gonçalves (Ulukyn) <nuno@troispetits.net>
+# Copyright (C) 2026 Nuneo (nuno@troispetits.net)
 # Copyright (C) 2026  Claude Sonnet 5 (Anthropic) <noreply@anthropic.com>
 #
 # This program is free software: you can redistribute it and/or modify
@@ -25,7 +25,7 @@ directly -- the same `{name: [visible, points, children_or_type]}` structure
 (`pynel.region_export.JsonNode`) either way, just JSON instead of Lua
 (`pynel.region_export.to_lua()`'s own docstring: byte-identical hierarchy,
 different serialization). Both are read-only here -- world.json is never
-written by Atyscape at this stage (Nuno, 2026-09-13: that's a separate,
+written by Atyscape at this stage (User, 2026-09-13: that's a separate,
 not-yet-planned chantier, once primitive editing is tackled). Each source is
 parsed once per process and cached, like `region_loader.py`'s own zone
 index.
@@ -108,10 +108,10 @@ def _regions_from_world(world: Dict[str, JsonNode], pipeline_continent_name: str
 	# exact same hierarchy level (e.g. "pvp_zone_ichor"/"pvp_zone_nexus", a
 	# PvP-flagged overlay typically covering the same ground as a real
 	# region rather than a distinct place of its own -- found 2026-09-13,
-	# Nuno: "dans bagne, pvp_zone_ichor n'est pas une région" -- and other
+	# User: "dans bagne, pvp_zone_ichor n'est pas une région" -- and other
 	# non-region place types) are never real regions, whatever their own
 	# prefix -- an allowlist on "region_" catches all of them, not just
-	# "pvp_zone_" (found 2026-09-14, Nuno: some continents showed entries
+	# "pvp_zone_" (found 2026-09-14, User: some continents showed entries
 	# in the region checkbox list that clearly weren't regions).
 	return [
 		Region(name=name, points=child[1]) for name, child in children.items()

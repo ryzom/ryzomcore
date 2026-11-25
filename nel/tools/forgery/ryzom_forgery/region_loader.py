@@ -48,7 +48,7 @@ _ZONE_EXTENSIONS_BY_PRIORITY = (".zonel", ".zonew", ".zone")
 # `pynel.repository_paths.get("ryzom-data")` -- the same generic per-user/
 # per-machine repo path already used everywhere else in Forgery, never a
 # second/duplicate setting of its own, project-todos/forgery/
-# landscape_editor__zone_render_modes.md step 6, Nuno 2026-09-09), a
+# landscape_editor__zone_render_modes.md step 6, User 2026-09-09), a
 # continent may have a real build_gamedata pipeline export with per-stage
 # zone data, unlike live_data_path which only ever ships the final stage.
 # When it does, it REPLACES live_data_path as the zone source for that
@@ -77,7 +77,7 @@ _extensions_index_cache: Dict[str, Dict[str, Dict[str, "ZoneRef"]]] = {}
 # ZoneRef -> already-parsed Zone -- reloading the same region (e.g. after
 # just adjusting the radius) re-read and re-parsed every zone from scratch
 # every single time, dominating "Load region"'s cost even with the index
-# above cached (found 2026-09-07, Nuno: still slow the 2nd time on the same
+# above cached (found 2026-09-07, User: still slow the 2nd time on the same
 # zones). ZoneRef is a plain-value NamedTuple, hashable as-is.
 _zone_cache: Dict["ZoneRef", Zone] = {}
 
@@ -239,7 +239,7 @@ def get_zone_index(live_data_path, continent_name: Optional[str] = None, ryzom_d
 	call from a background thread (pure file I/O, no Panda3D/imgui calls). A
 	pipeline-export-backed continent is intentionally NEVER cached (unlike
 	live_data_path, real test data there can change between calls -- e.g.
-	Nuno deleting a .zonew to exercise a WELD fallback), so it's always
+	User deleting a .zonew to exercise a WELD fallback), so it's always
 	rescanned fresh."""
 	if continent_name is not None:
 		zone_dirs = _pipeline_export_zone_dirs(ryzom_data_path, continent_name)
@@ -343,7 +343,7 @@ def load_zone_cache_data(ref: ZoneRef, force: bool = False, low_poly: bool = Fal
 	fresh against ref.source_path (zone_cache.py), else parses+tessellates
 	the real zone once and writes the cache for next time. `force`
 	(project-todos/forgery/landscape_editor__render_modes_removal.md
-	"reload cache" buttons, Nuno 2026-09-14: "invalider les 2 caches")
+	"reload cache" buttons, User 2026-09-14: "invalider les 2 caches")
 	skips the disk-cache read, always re-parsing+re-tessellating -- the
 	write below still overwrites the stale entry either way. `low_poly`
 	(project-todos/forgery/landscape_editor__low_poly_mode.md) selects the

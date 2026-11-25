@@ -44,7 +44,7 @@ from ryzom_forgery.region_loader import (
 from ryzom_forgery.zone_cache import read_zone_cache, write_zone_cache
 from ryzom_forgery.zone_geometry import ZONE_CELL_SIZE, zone_to_cache_data
 
-# "Comme Patina" (Nuno 2026-09-14) -- an identifier called out in a section
+# "Comme Patina" (User 2026-09-14) -- an identifier called out in a section
 # otherwise plain white, same idea as landscape_editor.py's own
 # _STATS_HEADER_COLOR (orange for an identifier).
 _NAME_COLOR = (1.0, 0.75, 0.3, 1.0)
@@ -52,7 +52,7 @@ _NAME_COLOR = (1.0, 0.75, 0.3, 1.0)
 _BUILD_PROGRESS_POPUP_ID = "Build progress"
 
 # Minimum time between two real land_build.compute_step_statuses() calls
-# (project-todos/forgery/landscape_editor__pacs_export.md step 8, Nuno
+# (project-todos/forgery/landscape_editor__pacs_export.md step 8, User
 # 2026-09-19: "ça me fais ramer atyscape de fou, je tombe a 14fps") --
 # _draw_pipeline_steps_section() runs every frame, but compute_step_statuses()
 # itself does several hundred/thousand stat()/glob() calls on a large
@@ -67,21 +67,21 @@ _BUILD_PROGRESS_POPUP_ID = "Build progress"
 _PIPELINE_STATUS_REFRESH_INTERVAL = 1.0
 
 # "Pipeline steps" tick colors (project-todos/forgery/landscape_editor__
-# pacs_export.md step 7h, Nuno 2026-09-18) -- green/pink for a real
+# pacs_export.md step 7h, User 2026-09-18) -- green/pink for a real
 # up-to-date/stale check, gray/neutral for the 2 steps with no output file
 # of their own to check (land_build._NO_CHECK_STEP_INDICES).
 _TICK_OK_COLOR = (0.4, 1.0, 0.4, 1.0)
 _TICK_STALE_COLOR = (1.0, 0.4, 0.7, 1.0)
 _TICK_NEUTRAL_COLOR = (0.6, 0.6, 0.6, 1.0)
 # A step with a `warning` (project-todos/forgery/landscape_editor__
-# pacs_export.md step 7k, Nuno 2026-09-18: "s'il manque quoi que ce soit,
+# pacs_export.md step 7k, User 2026-09-18: "s'il manque quoi que ce soit,
 # c'est warning obligatoire") draws this instead of the plain tick -- e.g.
 # flora merge with no live_data_path configured, where the .ig produced
 # will silently be missing content rather than merely "not yet built".
 _TICK_WARNING_COLOR = (1.0, 0.75, 0.0, 1.0)
 
 # "Build" button (project-todos/forgery/landscape_editor__pacs_export.md
-# step 7m, Nuno 2026-09-18: "en couleur") -- same green convention as
+# step 7m, User 2026-09-18: "en couleur") -- same green convention as
 # object_editor_mixins/texture_widgets.py's own primary-action button.
 _BUILD_BUTTON_COLOR = (0.2, 0.65, 0.2, 1.0)
 
@@ -144,7 +144,7 @@ class EditModeMixin:
 		considered, so a real `.zone`/`.zonew`/`.zonel` left on disk at a grid
 		position the `.land` no longer references (composition edited since
 		that export) is silently ignored in every render mode, rather than
-		shown as if still current (Nuno 2026-09-12: "Oui, filtrer dès l'étape
+		shown as if still current (User 2026-09-12: "Oui, filtrer dès l'étape
 		2"). Returns `(default_refs, extensions, all_used_cells)` -- the first
 		two in the exact shape `_run_load_continent()` (landscape_editor.py)
 		already builds from `find_zones_in_region()`, so it's a drop-in
@@ -205,14 +205,14 @@ class EditModeMixin:
 		"""Reuses the last parsed `.land` for `land_path` if the file hasn't
 		changed since (mtime check), instead of re-parsing it from scratch
 		(project-todos/forgery/landscape_editor__render_modes_removal.md,
-		Nuno 2026-09-14: "j'ai toujours la barre de progression... meme
+		User 2026-09-14: "j'ai toujours la barre de progression... meme
 		apres 3 lancement" -- traced via (IA_AGENT_DEBUG) logs to THIS
 		exact call, `load_land()`, re-parsing tryker's own 1055-cell `.land`
 		file from scratch on every single region checkbox toggle, since
 		_toggle_region() reloads the WHOLE checked-region union through
 		_apply_render_mode() -> _run_load_refs() -> here on every single
 		toggle -- the per-zone `.bam`/position caches were never the
-		bottleneck, confirmed 0 misses in Nuno's own logs).
+		bottleneck, confirmed 0 misses in User's own logs).
 
 		Only ever called from _load_land_fallback_pieces(), itself only
 		ever running on the single background thread _apply_render_mode()
@@ -254,7 +254,7 @@ class EditModeMixin:
 			print(f"(IA_AGENT_DEBUG) (landscape_editor) (landscape_editor_edit_mode.py:_load_land_fallback_pieces) "
 			      f"land loaded: {land_path} used_cells={used_cells} exported_zones={len(zones)}")
 			# By NAME, not by the loaded zone's own geometric bb_center
-			# (found 2026-09-12, Nuno: "on se retrouve avec 2 zones de 2
+			# (found 2026-09-12, User: "on se retrouve avec 2 zones de 2
 			# couleurs au meme endroit") -- a real zone's bounding box
 			# doesn't always center exactly inside its own nominal cell,
 			# which let a cell wrongly get BOTH a real zone (resolved by
@@ -272,7 +272,7 @@ class EditModeMixin:
 			# pos_y -- see land_geometry.py's own docstring) --
 			# loaded_bricks avoids re-parsing the same file per cell,
 			# rendered_pieces dedupes so a multi-cell piece is
-			# rendered exactly once (found 2026-09-10, Nuno: without
+			# rendered exactly once (found 2026-09-10, User: without
 			# this, the same piece was drawn once per cell it spans,
 			# overlapping itself).
 			loaded_bricks = {}
@@ -285,7 +285,7 @@ class EditModeMixin:
 				if unit.zone_name not in loaded_bricks:
 					# Cached raw (untransformed) geometry (project-todos/
 					# forgery/landscape_editor__zone_render_modes.md,
-					# Nuno 2026-09-11 perf follow-up) -- keyed on the
+					# User 2026-09-11 perf follow-up) -- keyed on the
 					# brick file alone (never the placement), shared by
 					# every cell/rotation that references this brick.
 					# On a hit, `load_zone(brick_path)` never runs at
@@ -353,7 +353,7 @@ class EditModeMixin:
 		"""(pos_x, pos_y) -> ZoneUnit.zone_name (the brick the .land itself
 		assigns to that cell), for _update_cursor_status() -- always the
 		.land's own reference, whatever pipeline stage actually ends up
-		rendered there (Nuno 2026-09-10). Cached per continent (re-read only
+		rendered there (User 2026-09-10). Cached per continent (re-read only
 		when the selection changes), cleared when no continent is selected
 		(the caller, landscape_editor.py's _update_cursor_status(), only
 		calls this in Edition mode to begin with)."""
@@ -429,7 +429,7 @@ class EditModeMixin:
 		v1, `pynel.ryzom_land.save_land()`'s own convention) -- a `.land` is
 		small XML, cheap enough to rewrite in full on every single edit
 		rather than batching changes (step 6). Does NOT reload the continent
-		itself anymore (Nuno 2026-09-12: "ca ne devrait que modifier UNE
+		itself anymore (User 2026-09-12: "ca ne devrait que modifier UNE
 		seule zone") -- callers refresh just the edited cell's own display
 		via _apply_lightweight_cell_update() instead of a full
 		_load_continent()."""
@@ -448,7 +448,7 @@ class EditModeMixin:
 
 	def _apply_lightweight_cell_update(self, pos_x, pos_y):
 		"""Refreshes ONLY cell `(pos_x, pos_y)`'s own displayed geometry after
-		an edit (step 6, Nuno 2026-09-12: "ca ne devrait que modifier UNE
+		an edit (step 6, User 2026-09-12: "ca ne devrait que modifier UNE
 		seule zone (celles autour sont deja .zone only)") -- replaces the
 		previous full `_load_continent()` reload, which redundantly rebuilt
 		every other zone's `GeomNode` even though editing one cell never
@@ -517,19 +517,19 @@ class EditModeMixin:
 
 		- The 8 NEIGHBORS lose only `.zonew`/`.zonel`/`.depend`/`.ig`, never
 		  `.zone`: a changed cell's welded border/lighting can affect an
-		  unmoved neighbor too (Nuno 2026-09-12: "je vois un soucis... le
+		  unmoved neighbor too (User 2026-09-12: "je vois un soucis... le
 		  zone_lighter se fais sur toutes les zones... meme celles qui ont
 		  deja un .zonel" -- his chosen fix, "suivre aussi les zones
 		  voisines affectees"), but a neighbor's own raw elevation
 		  (`.zone`) only ever samples the continent-wide heightmap at ITS
 		  OWN world position, never this cell's composition -- it never
-		  actually goes stale from this edit (Nuno 2026-09-12: "les .zone
+		  actually goes stale from this edit (User 2026-09-12: "les .zone
 		  voisines... je ne vois pas l'interet").
 		- The EDITED cell itself additionally loses its OWN `.zone` too:
 		  unlike a neighbor, ITS composition (brick/rot/flip) just
 		  genuinely changed, so its existing `.zone` -- elevation output
 		  for the OLD brick -- is now flat-out wrong geometry, not merely
-		  "pending a rebuild" (found 2026-09-12, Nuno walking through a
+		  "pending a rebuild" (found 2026-09-12, User walking through a
 		  concrete before/after scenario: without this, the edited cell
 		  would incorrectly read as build-stage 1/orange, using stale
 		  geometry, instead of stage 0/red).
@@ -606,9 +606,9 @@ class EditModeMixin:
 		in Edition once those two are true, no render-mode gate anymore since
 		the render mode picker itself was removed). Shown at the bottom of
 		the Landscape tab (`_draw_landscape_tab()`, landscape_editor.py).
-		Colored icon header + orange current-brick name (Nuno 2026-09-14:
+		Colored icon header + orange current-brick name (User 2026-09-14:
 		"comme Patina") -- the cell coordinates used to be in the title too,
-		dropped as redundant noise (Nuno: "vire le -- cell, sert à rien"),
+		dropped as redundant noise (User: "vire le -- cell, sert à rien"),
 		the cursor status bar already shows them."""
 		if self._app_mode != _MODE_EDITION or not self.selected_continent_name:
 			return
@@ -639,13 +639,13 @@ class EditModeMixin:
 		imgui.same_line()
 		imgui.text_colored(_NAME_COLOR, current_brick or "(empty)")
 
-		# Build-status checklist (Nuno 2026-09-12) -- real per-extension
+		# Build-status checklist (User 2026-09-12) -- real per-extension
 		# presence for this cell's own real zone name, straight from
 		# self._loaded_extensions (already the FULL {ext: ZoneRef} map for
 		# this name, see _build_land_driven_refs()'s own docstring), same
 		# real-disk-state philosophy as zone_geometry.zone_build_stage()'s
 		# coloring. A present stage's own file can be deleted (trash icon,
-		# Nuno 2026-09-14: "quand on decoche => supprime le fichier .zone" --
+		# User 2026-09-14: "quand on decoche => supprime le fichier .zone" --
 		# a plain checkbox can't offer a one-way, check-only-to-uncheck
 		# interaction in ImGui, so a delete button is the direct equivalent)
 		# -- only for a loose file (never packed inside a `.bnp`, not a
@@ -763,7 +763,7 @@ class EditModeMixin:
 		}
 		self._land_build_progress = progress
 		# Deferred to _draw_land_build_progress_popup() itself (project-todos/
-		# forgery/landscape_editor__pacs_export.md step 7n bugfix, Nuno
+		# forgery/landscape_editor__pacs_export.md step 7n bugfix, User
 		# 2026-09-18: "aucune popup de visible") -- imgui.open_popup(str_id)
 		# hashes str_id together with whatever ID stack is active AT THE
 		# CALL SITE (same mechanism as GetID() for any widget), so it must
@@ -811,7 +811,7 @@ class EditModeMixin:
 		of where that button is drawn on screen."""
 		if progress is None:
 			return
-		# Live viewport update (Nuno 2026-09-12): each zone lit by
+		# Live viewport update (User 2026-09-12): each zone lit by
 		# land_build.run_full_build() during this Build run appears in the
 		# 3D view immediately, one zone at a time -- a brand new zone (never
 		# loaded before, e.g. a newly-added cell) is added to
@@ -838,7 +838,7 @@ class EditModeMixin:
 			self.zones[name] = cache_data
 			self._rebuild_zone_node(name, cache_data)
 		if progress["done"] and not progress["reloaded"]:
-			# One-time full reload once the Build finishes (Nuno 2026-09-12:
+			# One-time full reload once the Build finishes (User 2026-09-12:
 			# "tu ajoutes des zones sans retirer les existantes") -- the live
 			# per-zone drain above only ever touches
 			# self._zone_nodes[<real name>], never the OLD `.land`-fallback
@@ -867,7 +867,7 @@ class EditModeMixin:
 		(_draw_land_build_progress_popup()) AND inline per step in
 		"Pipeline steps" (_draw_pipeline_steps_section()). Drawn at the very
 		bottom, colored (project-todos/forgery/landscape_editor__
-		pacs_export.md step 7m, Nuno 2026-09-18: "encore mieux d'avoir ces
+		pacs_export.md step 7m, User 2026-09-18: "encore mieux d'avoir ces
 		étapes visibles et validées une à une avec le build complet... le
 		bouton build tout en bas, en couleur") -- "Pipeline steps" is drawn
 		first and is no longer foldable, so it's always the thing right
@@ -894,13 +894,13 @@ class EditModeMixin:
 
 	def _start_pipeline_step_rebuild(self, step_index: int, step_name: str):
 		"""[rebuild] button click (project-todos/forgery/landscape_editor__
-		pacs_export.md step 7i, Nuno 2026-09-18) -- clears step_index's own
+		pacs_export.md step 7i, User 2026-09-18) -- clears step_index's own
 		cache and reruns it (or its whole shared-indicator group) RIGHT NOW,
 		on a background thread since it makes real native subprocess calls,
 		never waiting for a subsequent full Build. Ignored while a full
 		Build or another isolated rebuild is already running (same
 		mutual-exclusion convention as _start_land_build()). Progress shown
-		in the SAME modal popup as a full Build (step 7n, corrected per Nuno
+		in the SAME modal popup as a full Build (step 7n, corrected per User
 		2026-09-18: "je veux les 2 builds en modal, rien du tout dans le
 		tableau") -- never anything in the "Pipeline steps" table itself."""
 		building = self._land_build_progress is not None and not self._land_build_progress["done"]
@@ -950,14 +950,14 @@ class EditModeMixin:
 	def _draw_pipeline_steps_section(self):
 		"""Always-visible "Pipeline steps" section, drawn ABOVE the [Build]
 		button (project-todos/forgery/landscape_editor__pacs_export.md steps
-		7f-7o, Nuno 2026-09-18: "encore mieux d'avoir ces étapes visibles et
+		7f-7o, User 2026-09-18: "encore mieux d'avoir ces étapes visibles et
 		validées une à une avec le build complet" -- no longer foldable,
 		unlike its original design): one line per run_full_build() stage,
 		its short 2-word label (tooltip on hover gives the native tool
 		actually invoked, or "None (Python)" for the 2 stages with none),
 		and a colored tick (green = up to date, pink = stale, orange =
 		warning, e.g. flora merge with no live_data_path configured) --
-		never a progress bar in this table (step 7n, corrected per Nuno
+		never a progress bar in this table (step 7n, corrected per User
 		2026-09-18: "je veux les 2 builds en modal, rien du tout dans le
 		tableau"): both a full Build and an isolated [rebuild] show their
 		progress in the SAME modal popup (_draw_land_build_progress_popup()),
@@ -966,15 +966,15 @@ class EditModeMixin:
 		immediately (`land_build.run_single_step()`) -- one group of steps
 		sharing a single indicator (weld pass 1/elevation/weld pass 2) shares
 		ONE table row (step 7l) and ONE button, vertically centered against
-		their multiple lines (step 7o, Nuno
+		their multiple lines (step 7o, User
 		2026-09-18: "si tu peux centrer les boutons"); `land_build.
 		compute_step_statuses()` decides which step has its own button, this
 		just draws whatever it's told. A separate open-folder button (project-
-		todos/forgery/pipeline_export_dirs_rename.md step 15b, Nuno
+		todos/forgery/pipeline_export_dirs_rename.md step 15b, User
 		2026-09-19) opens each step's own real destination directory
 		(`status.destination_dir`) in the OS file manager -- always one per
 		MEMBER line, even inside a group, unlike the shared [rebuild] button.
-		The tick also carries a "built/total" count (step 15c, Nuno
+		The tick also carries a "built/total" count (step 15c, User
 		2026-09-19: "5/35 veut dire qu'il y a en sortie 5 fichier sur 35
 		requis"), and turns into a lock icon -- [rebuild] frozen too -- when
 		`can_build` is `False` (this step's own real input isn't there yet).
@@ -991,7 +991,7 @@ class EditModeMixin:
 		# zone name, real export or not) rather than self._loaded_extensions
 		# (which only ever tracks a cell once it has a real exported file)
 		# -- project-todos/forgery/landscape_editor__pacs_export.md step 7h
-		# fix, Nuno 2026-09-18: a freshly-authored continent with zero
+		# fix, User 2026-09-18: a freshly-authored continent with zero
 		# exports needs a real "0/53", not a vacuous "0/0" read as up to
 		# date. Falls back to self._loaded_extensions if the continent
 		# hasn't finished its own background load yet (all_zone_names still
@@ -1013,7 +1013,7 @@ class EditModeMixin:
 		if rebuild_progress is not None and rebuild_progress["done"] and not rebuild_progress["reloaded"]:
 			# Whatever step (or group) was just rebuilt in isolation, once
 			# EVERY step now reads fully up to date (project-todos/forgery/
-			# landscape_editor__pacs_export.md step 7p, Nuno 2026-09-18:
+			# landscape_editor__pacs_export.md step 7p, User 2026-09-18:
 			# "quelque soit le build d'étapes, si toutes les étapes sont
 			# validées [il faut] relancer le chargement des zones comme
 			# avec le build complet") -- same one-time reload
@@ -1042,7 +1042,7 @@ class EditModeMixin:
 		imgui.table_setup_column("", flags=imgui.TableColumnFlags_.width_fixed.value)
 		imgui.table_headers_row()
 		# One table ROW per [rebuild] button (project-todos/forgery/
-		# landscape_editor__pacs_export.md step 7l, Nuno 2026-09-18: "garde
+		# landscape_editor__pacs_export.md step 7l, User 2026-09-18: "garde
 		# la cellule mais fais 3 lignes") -- a grouped step's `group_size`
 		# (>1 only on the group's first/representative entry, the one with
 		# `has_own_button`) pulls in that many consecutive statuses and
@@ -1067,7 +1067,7 @@ class EditModeMixin:
 			imgui.table_next_column()
 			for member in group_members:
 				# "built/total" text (project-todos/forgery/
-				# pipeline_export_dirs_rename.md step 15c, Nuno 2026-09-19:
+				# pipeline_export_dirs_rename.md step 15c, User 2026-09-19:
 				# "5/35 veut dire qu'il y a en sortie 5 fichier sur 35
 				# requis") next to the tick -- same line, same color.
 				count_suffix = f" {member.built_count}/{member.total_count}" if member.total_count is not None else ""
@@ -1087,7 +1087,7 @@ class EditModeMixin:
 					imgui.text_colored(_TICK_STALE_COLOR, f"{fa_icons.ICON_FA_CIRCLE_XMARK}{count_suffix}")
 			imgui.table_next_column()
 			# Open-folder button (project-todos/forgery/pipeline_export_dirs_
-			# rename.md step 15b, Nuno 2026-09-19) -- one per MEMBER line,
+			# rename.md step 15b, User 2026-09-19) -- one per MEMBER line,
 			# unlike the shared [rebuild] button below: each grouped step
 			# still has its own real destination directory. Disabled (not
 			# hidden) when that directory doesn't exist yet, e.g. the step
@@ -1103,7 +1103,7 @@ class EditModeMixin:
 			imgui.table_next_column()
 			if status.group_size > 1:
 				# Vertically centers the group's single button against its
-				# `group_size` stacked lines (Nuno 2026-09-18: "centrer les
+				# `group_size` stacked lines (User 2026-09-18: "centrer les
 				# boutons") -- a plain vertical offset before drawing it,
 				# same trick as everywhere else in Forgery that centers a
 				# fixed-size widget against a taller block of text.
@@ -1112,7 +1112,7 @@ class EditModeMixin:
 					imgui.dummy((0, offset))
 			imgui.push_id(str(status.index))
 			# Frozen (project-todos/forgery/pipeline_export_dirs_rename.md
-			# step 15c, Nuno 2026-09-19) when ANY member of this row can't
+			# step 15c, User 2026-09-19) when ANY member of this row can't
 			# build yet (its own real input is missing) -- same condition
 			# `run_single_step()` itself would raise `LandBuildError` on, so
 			# the button never lets the user hit that error after the fact.
@@ -1136,19 +1136,19 @@ class EditModeMixin:
 	def _draw_land_build_progress_popup(self):
 		"""Modal popup for the structured progress of EITHER a full Build OR
 		an isolated [rebuild] (project-todos/forgery/landscape_editor__
-		pacs_export.md steps 7b-7d, 7n corrected per Nuno 2026-09-18: "je
+		pacs_export.md steps 7b-7d, 7n corrected per User 2026-09-18: "je
 		veux les 2 builds en modal, rien du tout dans le tableau") -- the two
 		are mutually exclusive by construction (each _start_*() refuses to
 		start while the other is running), so at most one ever needs
 		showing here; blocks the rest of Atyscape while either is running
-		(Nuno, 2026-09-17 -- no interaction possible with anything else
+		(User, 2026-09-17 -- no interaction possible with anything else
 		until it's done). Opened by _start_land_build()/
 		_start_pipeline_step_rebuild(); closes itself automatically on
 		success, but stays open with a "Fermer" button on error so the
 		message remains readable instead of vanishing the instant the
 		thread finishes. The actual imgui.open_popup() call is deferred
 		here (project-todos/forgery/landscape_editor__pacs_export.md step
-		7n bugfix, Nuno 2026-09-18: "aucune popup de visible") -- this is
+		7n bugfix, User 2026-09-18: "aucune popup de visible") -- this is
 		the only place guaranteed to run at the same top-level ID-stack
 		depth as begin_popup_modal() below it, whichever button (Build,
 		nested deep inside "Pipeline steps"'s table, or the top-level
@@ -1195,7 +1195,7 @@ class EditModeMixin:
 			# native-tool call with no per-item feedback, e.g. land_export
 			# or zone_dependencies) -- animated back-and-forth bar instead
 			# of a frozen one, so it's visually clear the Build hasn't
-			# hung (Nuno, 2026-09-17).
+			# hung (User, 2026-09-17).
 			imgui.progress_bar(_indeterminate_progress_fraction(), overlay="...")
 		else:
 			imgui.progress_bar(fraction, overlay=f"{fraction * 100:.0f}%")

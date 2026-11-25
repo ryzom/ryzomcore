@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (C) 2026  Nuno Gonçalves (Ulukyn) <nuno@troispetits.net>
+# Copyright (C) 2026 Nuneo (nuno@troispetits.net)
 # Copyright (C) 2026  Claude Sonnet 5 (Anthropic) <noreply@anthropic.com>
 #
 # This program is free software: you can redistribute it and/or modify
@@ -31,7 +31,7 @@ assuming some earlier pipeline stage already did.
 
 Not wrapped through `pynel` (unlike the rest of the native pipeline, cf.
 `land_build.py`'s use of `pynel.ryzom_land_tools`/`ryzom_pacs_tools`) --
-decision Nuno 2026-09-16: `ai_wmap` isn't a `land_build.py` pipeline stage
+decision User 2026-09-16: `ai_wmap` isn't a `land_build.py` pipeline stage
 (yet), so this stays a standalone shared module any future app can import,
 with its own local subprocess calls.
 """
@@ -170,7 +170,7 @@ def generate_ai_wmap(
 	ig_manifest.write_text("\n".join(ig_names), encoding="utf-8")
 
 	# `cwd` for every `_run()` below is `ai_wmap_dir` (a working directory
-	# under `pipeline/continents/<c>/`), NEVER `rbank_output_dir` (Nuno
+	# under `pipeline/continents/<c>/`), NEVER `rbank_output_dir` (User
 	# 2026-09-19: found 3 stray files in the real, final
 	# `pipeline/export/continents/<c>/<c>_pacs/` after a build --
 	# `ai_build_wmap.cfg`, `continents.packed_sheets`, `log.log`). All 3 are

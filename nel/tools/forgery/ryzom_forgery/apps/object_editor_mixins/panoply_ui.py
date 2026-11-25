@@ -407,7 +407,7 @@ class PanoplyUIMixin:
 		# (the exact bug this forcing was added to fix) with no visual sign
 		# anything is different, which reads as "the force is buggy/
 		# unreliable" rather than "this is locked to the creature's race"
-		# (2026-08-30, Nuno: "quand tu force le skin de panoply il faut
+		# (2026-08-30, User: "quand tu force le skin de panoply il faut
 		# griser les autres.. sinon on pense qu'il y a un bug").
 		skin_forced_by_creature = self._bind_skeleton is not None and bool(self._assembled_creature_bone_matrices)
 

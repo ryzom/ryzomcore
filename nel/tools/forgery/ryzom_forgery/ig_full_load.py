@@ -35,7 +35,7 @@ _ZONE_NAME_RE = re.compile(r"^\d+_[A-Za-z]{2}$")
 
 # Continent-level `.continent` ATOMs naming the sky/canopy `.ig` (project-
 # todos/forgery/landscape_editor__ig_full_load.md's 2026-09-13 revision,
-# Nuno: "Ce qu'il ne faut surtout pas charger c'est les ig de sky. ça ne
+# User: "Ce qu'il ne faut surtout pas charger c'est les ig de sky. ça ne
 # sert à rien") -- confirmed 2026-09-13 against tryker.continent: `SkyIg`
 # and the 4 `*CanopyIG` atoms all resolve to "canope_tryker.ig". Binary
 # packed-sheets field names differ from the raw XML atom names (positional,
@@ -110,7 +110,7 @@ def _ig_overrides(ryzom_data_path, continent: str) -> Dict[str, Path]:
 	over the last real Build's own final output wherever a name matches, so
 	Atyscape shows a hand edit immediately, before the next full Build
 	re-bakes it in -- and surfaces a brand new name (added directly via the
-	`.continent` sheet, Nuno 2026-09-15) the native pipeline doesn't produce
+	`.continent` sheet, User 2026-09-15) the native pipeline doesn't produce
 	at all. Path construction duplicated from `ig_editing.py` rather than
 	imported: that module imports THIS one (`_find_live_ref()`), importing
 	it back here would be circular."""

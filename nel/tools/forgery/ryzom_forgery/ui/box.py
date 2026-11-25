@@ -1,6 +1,6 @@
 """Box: a nestable, self-sizing rectangle -- the real hbox/vbox primitive
 Forgery's UI was missing (project-todos/forgery/box_panel_layout_system.md,
-Nuno 2026-09-18: "l'interface c'est un vrai foutoir... on comprend
+User 2026-09-18: "l'interface c'est un vrai foutoir... on comprend
 absolument rien a cette UI"). Everything else derives from this one class --
 e.g. a Panel that ALSO opens a real ImGui window for itself, kept OUTSIDE
 this module deliberately (no imgui_bundle import here at all) so Box's own
@@ -33,7 +33,7 @@ horizontally (consuming from the left/right edge), center children are
 centered in whatever's left without consuming any of it. Multiple children
 docked to the SAME side that are BOTH stretched on that side's flow axis
 split the space remaining at that point EQUALLY between them (confirmed
-with Nuno, 2026-09-18 -- not "the first one takes everything"). A fixed
+with User, 2026-09-18 -- not "the first one takes everything"). A fixed
 number and a Percent both count as "already claimed" space for this
 purpose, resolved against the parent's ORIGINAL internal_rect extent, same
 as a STRETCH share is -- never against the shrinking remaining rect, or
@@ -138,7 +138,7 @@ class Box:
 		# `remaining` rect placement itself uses, or every sibling placed
 		# after the first would divide an already-smaller pot instead of an
 		# equal share of the real total (bug found 2026-09-18 simulating
-		# this exact method against Nuno's own test tree before ever
+		# this exact method against User's own test tree before ever
 		# opening imgui: a 50/50 split came out 50/25 without this fix).
 		_x, _y, internal_w, internal_h = self.internal_rect
 		v_fixed = 0.0

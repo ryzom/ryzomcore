@@ -54,7 +54,7 @@ def _cache_path(zone_name: str, extension: str, variant: str = "") -> Path:
 	# extension includes its leading "." (e.g. ".zonew") -- stripped here so
 	# the cache file name stays a single clean "<name>__<ext>.zonecache"
 	# rather than doubling up dots. `variant` (project-todos/forgery/
-	# landscape_editor__low_poly_mode.md, Nuno 2026-09-14: "meme cache, ne
+	# landscape_editor__low_poly_mode.md, User 2026-09-14: "meme cache, ne
 	# va pas me creer un 2eme cache a cote") -- empty by default so every
 	# cache entry already on disk (normal quality) keeps resolving to the
 	# exact same path/no reinvalidation; "_low" for the low-poly variant,

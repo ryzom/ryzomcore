@@ -151,7 +151,7 @@ class ObjectEditorApp(
 		                     explorer_default_filter="*.shape")
 
 		# Own, independent left-panel window (box_ui_migration__explorer_panel.md,
-		# Nuno 2026-09-19: "chaque App va la remplir") -- Atyscape keeps the
+		# User 2026-09-19: "chaque App va la remplir") -- Atyscape keeps the
 		# inherited ui/panel.py Panel (ForgeryApp's own _draw_left_panel()
 		# default) unchanged, unrelated to this one.
 		self._explorer_left_panel = LeftPanel(size=self.explorer_width, title="Explorer")
@@ -195,7 +195,7 @@ class ObjectEditorApp(
 		self._pivot_axes_visible = False
 		self._object_transparent = False
 		# "off"/"overlay"/"pure" (project-todos/forgery/wireframe_cycle_states.md,
-		# Nuno 2026-09-11 -- was a plain bool) -- "overlay" draws wireframe on
+		# User 2026-09-11 -- was a plain bool) -- "overlay" draws wireframe on
 		# top of the normal shaded/textured render, "pure" is wireframe only
 		# (no texture, no fill).
 		self._wireframe_mode = "off"
@@ -315,7 +315,7 @@ class ObjectEditorApp(
 		# _update_bound_shape_rotation()), not just a one-time snapshot at
 		# build time, so a Ctrl+drag rotation edit on the main shape is
 		# reflected on its bound copy immediately too (bug found 2026-08-30,
-		# Nuno: "ça marche quand je le load, mais apres je modifie les
+		# User: "ça marche quand je le load, mais apres je modifie les
 		# valeurs.. ça ne change rien du tout").
 		self._assembled_creature_loaded_shape_content_root = None
 		# True only for the skinned slot-override case (see
@@ -325,7 +325,7 @@ class ObjectEditorApp(
 		# ONLY for it (matching CMeshBase::DefaultRotQuat's own real-engine
 		# semantics, layered on top of skinning); the rigid attach-point/
 		# undefined cases track the FULL position+rotation+scale instead
-		# (bug found 2026-08-31, Nuno: "t'as fais du caca sur les shape
+		# (bug found 2026-08-31, User: "t'as fais du caca sur les shape
 		# skinnés.. ils sont pas du tout au bon endroit" -- the full-matrix
 		# sync added for weapons was wrongly applied to skinned armor too,
 		# double-offsetting already-skin-placed vertices by whatever
@@ -572,7 +572,7 @@ class ObjectEditorApp(
 		# fy_HOM_civil01_bottes.shape for "feet") -- see
 		# /repos/project-todos/ryzom-core/forgery-object-editor.md "Creature/
 		# NPC binder + assembler in Patina". Own dedicated skeleton field,
-		# deliberately NOT _bone_preview_skeleton (2026-08-30, Nuno: picking
+		# deliberately NOT _bone_preview_skeleton (2026-08-30, User: picking
 		# a Bind-preview creature silently swapped that shared field, which
 		# _update_skin_preview()'s per-frame task also reads for the *main*
 		# shape's live re-skin -- so selecting a creature made that task

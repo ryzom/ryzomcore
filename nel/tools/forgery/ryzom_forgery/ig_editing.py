@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (C) 2026  Nuno Gonçalves (Ulukyn) <nuno@troispetits.net>
+# Copyright (C) 2026 Nuneo (nuno@troispetits.net)
 # Copyright (C) 2026  Claude Sonnet 5 (Anthropic) <noreply@anthropic.com>
 #
 # This program is free software: you can redistribute it and/or modify
@@ -21,14 +21,14 @@ hand-added content of `live_data` into our own editable working files,
 without ever depending on the stale/relocated World Editor `.primitive`
 flora sources (`landscape_editor__ig_land_export.md`, abandoned).
 
-Two kinds of override file under `assets_src/landscape/`, edited by Nuno
+Two kinds of override file under `assets_src/landscape/`, edited by User
 directly (`land_ig_work_dir()`/`other_ig_work_dir()`) -- always take
 priority over the extracted base when merging (`merge_land_ig()`/
 `merge_other_ig()` below).
 
 The extracted base itself (`extract_land_flora()`/`extract_other_ig()`) is
 a COMPLETE copy of `live_data`'s own `.ig` content, redone every Build (no
-diff, decision Nuno 2026-09-19: the previous diff-based approach only ever
+diff, decision User 2026-09-19: the previous diff-based approach only ever
 served to validate the export process, not a real requirement) -- safe to
 always overwrite since hand edits live in the separate override files
 above, never in the extracted base itself.
@@ -52,7 +52,7 @@ _POSITION_EPSILON = 0.05
 
 def land_ig_work_dir(ryzom_data_path, continent: str) -> Path:
 	"""Working directory for `continent`'s "land" flora diff files -- one
-	subfolder per continent (Nuno, 2026-09-15: zone names like "39_CF"
+	subfolder per continent (User, 2026-09-15: zone names like "39_CF"
 	repeat across continents, a flat shared folder would be confusing)."""
 	return Path(ryzom_data_path) / "assets_src" / "landscape" / "ig" / continent
 
@@ -60,7 +60,7 @@ def land_ig_work_dir(ryzom_data_path, continent: str) -> Path:
 def other_ig_work_dir(ryzom_data_path) -> Path:
 	"""Working directory for "other" `.ig` (village/decor/sky/water) --
 	flat, no continent subfolder: these names are already unique across
-	the whole game (Nuno, 2026-09-15)."""
+	the whole game (User, 2026-09-15)."""
 	return Path(ryzom_data_path) / "assets_src" / "landscape" / "ig_other"
 
 
@@ -101,7 +101,7 @@ def _find_live_ref(live_data_path, continent: str, name: str):
 
 def extract_land_flora(ryzom_data_path, live_data_path, continent: str, zone_name: str, out_dir: Path) -> Optional[Path]:
 	"""Writes `zone_name`'s COMPLETE `live_data` `.ig` content (not a diff,
-	decision Nuno 2026-09-19) to `out_dir/<zone_name>.ig` (the "flora"
+	decision User 2026-09-19) to `out_dir/<zone_name>.ig` (the "flora"
 	extraction, `igs/flora/` -- project-todos/forgery/
 	pipeline_export_dirs_rename.md), unconditionally overwriting any
 	previous content there -- safe every Build, since hand edits live
@@ -139,7 +139,7 @@ def merge_land_ig(land_dir: Path, flora_dir: Path, override_dir: Path, out_dir: 
 	"""Builds `out_dir/<zone>.ig` (`igs/land_merged/`) for every name in
 	`zone_names`, from `land_dir` (`land_export`'s own regenerated Ligo
 	content, e.g. water/`.pacs_prim`/outpost markers) as the base, plus
-	whichever of `override_dir` (Nuno's hand edits, `land_ig_work_dir()`,
+	whichever of `override_dir` (User's hand edits, `land_ig_work_dir()`,
 	always wins) or `flora_dir` (the complete `live_data` extraction) has a
 	file for that zone -- instances already present in the base (shape+
 	position match) are never duplicated (same dedup as the previous diff-
@@ -168,7 +168,7 @@ def merge_other_ig(other_dir: Path, override_dir: Path, out_dir: Path) -> None:
 	"""Builds `out_dir` (`igs/other_merged/`) from every `.ig` in
 	`other_dir` (`igs/other/`, itself `live_data` extraction + `land_export`'s
 	repositioning), then overwrites by name with `override_dir`'s content
-	(Nuno's hand edits, `other_ig_work_dir()`, always wins) -- whole-file
+	(User's hand edits, `other_ig_work_dir()`, always wins) -- whole-file
 	replacement, no instance-level dedup needed (unlike `merge_land_ig()`):
 	`land_export` never regenerates an "other" `.ig`'s own internal content,
 	only repositions the whole file as a rigid block."""

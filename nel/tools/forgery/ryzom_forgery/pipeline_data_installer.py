@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (C) 2026  Nuno Gonçalves (Ulukyn) <nuno@troispetits.net>
+# Copyright (C) 2026 Nuneo (nuno@troispetits.net)
 # Copyright (C) 2026  Claude Sonnet 5 (Anthropic) <noreply@anthropic.com>
 #
 # This program is free software: you can redistribute it and/or modify
@@ -15,7 +15,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-"""Download and install the `build_gamedata` pipeline data Nuno publishes as
+"""Download and install the `build_gamedata` pipeline data User publishes as
 `.zip` archives -- too large to version in `ryzom-data` itself -- into the
 right place under `<ryzom-data>/pipeline/`.
 
@@ -36,14 +36,14 @@ zone_render_modes__pipeline_data_installer.md):
 	                    <name> = continent name (e.g. "nexus")
 
 Each archive already has a top-level `<name>/` folder and content already
-trimmed to what Atyscape needs -- Nuno builds these archives himself, so
+trimmed to what Atyscape needs -- User builds these archives himself, so
 this module never filters/sorts their contents. Only `pipeline_continents`
 is wired to an automatic trigger so far (see `continent_ecosystem.py` and
 `landscape_editor.py`); `landscape`/`pipeline_ecosystems` are installable
 through this same module but have no consumer yet.
 
 No new dependency: `urllib.request` (stdlib, streaming) for download,
-`zipfile` (stdlib) for extraction -- Nuno produces `.zip` rather than `.7z`
+`zipfile` (stdlib) for extraction -- User produces `.zip` rather than `.7z`
 specifically to avoid needing an external extraction dependency.
 
 Usage:

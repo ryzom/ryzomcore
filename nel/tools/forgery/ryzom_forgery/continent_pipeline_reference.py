@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (C) 2026  Nuno Gonçalves (Ulukyn) <nuno@troispetits.net>
+# Copyright (C) 2026 Nuneo (nuno@troispetits.net)
 # Copyright (C) 2026  Claude Sonnet 5 (Anthropic) <noreply@anthropic.com>
 #
 # This program is free software: you can redistribute it and/or modify
@@ -21,7 +21,7 @@ turns one continent's row into the `pynel.ryzom_land_tools.LandExportConfig`/
 `PropertiesConfig` dataclasses the Build button feeds to `land_export`/
 `zone_dependencies`/`zone_lighter`/`zone_ig_lighter`.
 
-The CSV is TRANSPOSED (Nuno 2026-09-12, for human readability): one row per
+The CSV is TRANSPOSED (User 2026-09-12, for human readability): one row per
 field, one column per continent, first column holding the field name -- NOT
 the original one-row-per-continent layout. `continent`, the first row, holds
 the header (continent identifiers, matching `selected_continent_name`/
@@ -53,11 +53,11 @@ of the MACHINE running the Build, not of the continent, if used -- baking
 one machine's own core count into `continent_pipeline_reference.csv` (a
 file every Forgery user's `ryzom-data` shares and reads) would ship that
 one machine's CPU count to everyone else's, the exact same class of mistake
-as assuming every user has Nuno's own `workspace/`/`graphics/` layout (see
+as assuming every user has User's own `workspace/`/`graphics/` layout (see
 the `feedback-forgery-multi-user-no-personal-disk` memory) -- just for a
 hardware fact instead of a disk path.
 
-Fixed at 1 instead (Nuno 2026-09-12, from his own earlier real-machine
+Fixed at 1 instead (User 2026-09-12, from his own earlier real-machine
 validation, project-todos/pynel/land_pipeline.md step 5): the actual win
 came from `land_build.py` running MULTIPLE `zone_lighter` PROCESSES
 concurrently (one per zone, via a thread pool), each single-threaded
@@ -261,7 +261,7 @@ def resolve_smallbank_paths(
 	ryzom_data_path: Union[str, Path], continent: str, table: Optional[Dict[str, Dict[str, str]]] = None,
 ) -> Tuple[str, str]:
 	"""(smallbank_path, farbank_path) for `continent` -- these are NOT built
-	by Forgery (decision, Nuno 2026-09-15: generating them from raw tiles is
+	by Forgery (decision, User 2026-09-15: generating them from raw tiles is
 	deferred to project-todos/forgery/future_tile_bank_generation.md, every
 	continent in the CSV already has both on disk), this function only
 	locates them. Resolved from the CSV's EXISTING `bank_name`/`bankfar_name`
@@ -312,15 +312,15 @@ def build_prim_export_config(
 	dfn_dir`), and `world_editor_files` reuses `level_design_world_directory`
 	(verified 2026-09-15: `world_editor_classes.xml`, the file `prim_export`
 	looks up inside this directory, sits directly under `leveldesign/world/`
-	on Nuno's real data) -- none of these 3 are new CSV columns.
+	on User's real data) -- none of these 3 are new CSV columns.
 
 	`prim_dirs` is deliberately NOT resolved in here (unlike every other
 	field): the real World Editor flora/tree primitives (e.g.
 	`flora_nexus_minor.primitive`) currently live in `ryzom-private-data`
 	(`primitives/primeroots/`), a SEPARATE repo from `ryzom_data_path` --
 	`graphics/primitive/<continent>` (this function's first guess,
-	2026-09-15) was wrong, Nuno confirmed `graphics/` isn't a usable source
-	at all. Decision (2026-09-15, Nuno): the primitives get moved INTO
+	2026-09-15) was wrong, User confirmed `graphics/` isn't a usable source
+	at all. Decision (2026-09-15, User): the primitives get moved INTO
 	`ryzom-data` (so a plain `ryzom_data_path`-relative path will work
 	again), but the CSV stays untouched until that move happens and the
 	exact target layout is decided -- so this function takes `prim_dirs`

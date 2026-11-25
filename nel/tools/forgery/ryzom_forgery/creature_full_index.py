@@ -24,7 +24,7 @@ Cache staleness is sha1-based, not the mtime pattern used elsewhere in this
 codebase (e.g. search_paths_dialog.py's scan cache) -- deliberate exception
 for this cache only: these source files are fixed game data, never
 user-edited, so a content hash is the right staleness signal (confirmed
-with Nuno, 2026-09-03). See `is_stale()`/`build_and_save()`.
+with User, 2026-09-03). See `is_stale()`/`build_and_save()`.
 """
 
 import hashlib
@@ -164,7 +164,7 @@ def build_index(live_data_dir: Path, progress: Optional[dict] = None) -> dict:
 			# own Path(...).stem.lower() lookup -- storing the raw filename
 			# (with its ".shape" extension still attached) here meant that
 			# lookup NEVER matched anything, for any shape, ever (found by
-			# Nuno, 2026-09-03, tracing why fo_carnitree.shape came back
+			# User, 2026-09-03, tracing why fo_carnitree.shape came back
 			# empty despite being genuinely indexed).
 			key = Path(shape).stem.lower()
 			shape_index.setdefault(key, []).append((name, record.skel, record.anim_set_base_name))

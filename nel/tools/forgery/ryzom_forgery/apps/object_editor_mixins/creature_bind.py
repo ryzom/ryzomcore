@@ -48,7 +48,7 @@ _COMPATIBLE_COLOR = (0.35, 0.85, 0.35, 1.0)  # green -- "this .skel matches the 
 # preview's attach-point marker (_apply_loaded_shape_to_creature()) -- the
 # actual target the loaded shape's own pivot needs to be moved onto for a
 # correct in-game grip point, see that marker's own docstring (2026-08-31,
-# Nuno: "je dois OBLIGATOIREMENT visualiser ce point de préhension [...] je
+# User: "je dois OBLIGATOIREMENT visualiser ce point de préhension [...] je
 # veux savoir précisement ce que je dois changer... le pivot de mon arme
 # n'est pas sur le point d'attache"). Built via geometry_helpers._build_axes_geom(),
 # same as the world/pivot/reference axes (see that module for their own
@@ -225,7 +225,7 @@ class CreatureBindMixin:
 			# Overrides model_root's own set_color_scale(1,1,1,_OBJECT_TRANSPARENCY_ALPHA)
 			# (see viewport_transform.py's object-transparency toggle) -- that scale
 			# would otherwise cascade down onto this overlay too, fading the skeleton
-			# out along with the mesh (found 2026-09-05, Nuno: "IL devrait rester
+			# out along with the mesh (found 2026-09-05, User: "IL devrait rester
 			# opaque a 100% le skel"). A higher priority than the ancestor's default
 			# (0) makes Panda3D use this node's own color scale outright instead of
 			# composing it with the inherited one.
@@ -267,7 +267,7 @@ class CreatureBindMixin:
 		CURRENT position/rotation/scale edits -- a cheap matrix copy, not a
 		geometry rebuild, so a live Ctrl+drag or Properties-panel edit on
 		the main shape shows up on its bound copy immediately too (bug
-		found 2026-08-30, Nuno: rotation alone wasn't enough, "pos et scale
+		found 2026-08-30, User: rotation alone wasn't enough, "pos et scale
 		marchent pas" either).
 
 		model_root.get_mat(self.render) is exactly this offset: _object_pivot
@@ -300,7 +300,7 @@ class CreatureBindMixin:
 		in-game anchor point never actually moves for it. Using
 		content_root's full (model_root-based) matrix for the gizmo too
 		made it visually track a locked edit as if the anchor itself had
-		moved, when only the mesh content did (bug found 2026-09-18, Nuno:
+		moved, when only the mesh content did (bug found 2026-09-18, User:
 		"quand on lock le pivot ... le pivot se déplace aussi. Alors qu'il
 		ne se déplace en réalité pas").
 
@@ -316,7 +316,7 @@ class CreatureBindMixin:
 		Layering ANY of the main shape's own edits on top here would just
 		double-offset/rotate already-correctly-placed vertices away from a
 		result the real client could ever produce (bug found 2026-08-31,
-		Nuno: "t'as fais du caca sur les shape skinnés.. ils sont pas du
+		User: "t'as fais du caca sur les shape skinnés.. ils sont pas du
 		tout au bon endroit", then "t'es sur que la rotation dois
 		s'appliquer aussi?" -- no, confirmed).
 
@@ -356,7 +356,7 @@ class CreatureBindMixin:
 		_build_assembled_shape_geometry() -- but still need their WORLD
 		POSITION refreshed every frame, otherwise a weapon stays frozen at
 		whatever bone matrix build time happened to compute, bug found
-		2026-08-31, Nuno: "l'arme qui ne bouge pas"). No-op whenever no
+		2026-08-31, User: "l'arme qui ne bouge pas"). No-op whenever no
 		animation is currently resolved (self._bind_animation is None -- no
 		Mode picked, or resolution/parsing failed, see
 		_rebuild_assembled_creature()) or no creature skeleton is loaded.
@@ -614,7 +614,7 @@ class CreatureBindMixin:
 		A WORKSPACE override list's own cache never ships pre-generated
 		(unlike the bundled list's) -- kicks off a background rebuild (see
 		_start_bind_cache_rebuild()) when it's missing or older than the
-		list file. 2026-08-30 gap found by Nuno: this was never wired up at
+		list file. 2026-08-30 gap found by User: this was never wired up at
 		all -- editing/copying creatures_ref.txt into a workspace produced a
 		permanently empty combo (no cache ever existed for it to read), not
 		a partial/stale one."""
@@ -748,19 +748,19 @@ class CreatureBindMixin:
 		skeleton (via the same scanned-search-path index the Skinning
 		preview uses, see SearchPathsDialog.skeleton_for(), through
 		_resolve_scanned_skeleton_name()'s case-insensitive match), and
-		shows the assembled creature right away (2026-08-30, Nuno: no
+		shows the assembled creature right away (2026-08-30, User: no
 		reason to make picking a creature and toggling it visible two
 		separate steps).
 		Deliberately does NOT reset _bind_slot_override or
 		_bind_attach_point -- comparing how the same loaded shape/weapon
 		looks across several creatures is a real use case, so switching
-		creature must keep both (2026-08-30, Nuno: "quand je change de pnj
+		creature must keep both (2026-08-30, User: "quand je change de pnj
 		ça fais sauter la selection du slot" -- an earlier version of this
 		method wrongly cleared _bind_slot_override here, meant to fix a
 		DIFFERENT bug -- the loaded shape rendering twice, once standalone
 		and once on the creature -- that's now fixed at its real source
 		instead, see _apply_loaded_shape_to_creature()'s unconditional
-		model_root hide. 2026-08-31, Nuno: same complaint for
+		model_root hide. 2026-08-31, User: same complaint for
 		_bind_attach_point -- safe to keep too, since WEAPON_ATTACH_POINTS
 		is a small fixed list shared by every humanoid skeleton used here,
 		not arbitrary skeleton-specific bone names)."""
@@ -788,7 +788,7 @@ class CreatureBindMixin:
 		# fy_HOM_armor01_bottes.shape bound to a Fyros creature could still
 		# render with whatever race variant (say "zo") happened to be
 		# selected from earlier, a mismatched skin tone on the wrong body
-		# (bug found 2026-08-30, Nuno: "il faut que tu force le skin
+		# (bug found 2026-08-30, User: "il faut que tu force le skin
 		# panoply en fonction du pnj qu'on charge"). Harmless no-op if the
 		# loaded shape's textures have no "skin" variants at all --
 		# _reapply_all_materials() just won't find anything to change.
@@ -846,7 +846,7 @@ class CreatureBindMixin:
 		it's remembered the next time this shape loads -- higher priority
 		there than the bundled shape_slot_index.json. Called ONLY from
 		_write_shape(), when the shape itself is actually saved (2026-08-30,
-		Nuno: "que ça ne sauve le slot QUE si on sauve le shape" -- picking
+		User: "que ça ne sauve le slot QUE si on sauve le shape" -- picking
 		a slot to preview/compare shouldn't silently persist a correction
 		the user never actually confirmed by saving). An empty
 		self._bind_slot_override removes any existing entry (picking
@@ -873,7 +873,7 @@ class CreatureBindMixin:
 		when this actually gets saved back to disk); (2) the loaded
 		shape's own equipment-slot data (SLOTTYPE::TSlotType /
 		CItemSheet.slot_bf, via creature_ref.load_shape_slot_index()'s
-		bundled index) -- Nuno, 2026-08-30: "je charge
+		bundled index) -- User, 2026-08-30: "je charge
 		fy_HOM_armor01_bottes.shape [...] qu'il sache déjà [...] quoi
 		remplacer". Called from _display_shape() for every shape load.
 		Silent no-op (leaves the combo on "(none)") when neither source has
@@ -912,7 +912,7 @@ class CreatureBindMixin:
 		on every loaded shape. Where the loaded shape itself fits in (a slot
 		override, an attach-point weapon, or neither) is layered on top
 		afterwards by _apply_loaded_shape_to_creature(), which this method
-		itself calls once at the end -- 2026-08-30, Nuno: routing every
+		itself calls once at the end -- 2026-08-30, User: routing every
 		shape load through this full rebuild (to keep that in sync) made
 		ordinary Explorer browsing laggy the moment a Bind-preview creature
 		was shown, even though only the loaded shape's own placement
@@ -955,7 +955,7 @@ class CreatureBindMixin:
 		# reads it every frame (self._bind_anim_time, advanced by
 		# _update_bind_anim_time() while the Play button is active) to
 		# actually animate every live-capable body-part shape, not just pose
-		# a static snapshot at t=0 (2026-08-31, Nuno: "Possible d'avoir un
+		# a static snapshot at t=0 (2026-08-31, User: "Possible d'avoir un
 		# bouton pour lancer l'animation?").
 		if self._bind_mode:
 			anim_name = creature_ref.resolve_animation(record, self._bind_mode, "Idle")
@@ -1155,7 +1155,7 @@ class CreatureBindMixin:
 		chosen attach-point bone (self._bind_attach_point) -- a hand-held
 		weapon; or (c) neither -- an "undefined" catch-all, shown at the
 		creature root's own identity transform (the same place it would
-		sit standalone). Simplified 2026-08-30 (Nuno: "tu fais une
+		sit standalone). Simplified 2026-08-30 (User: "tu fais une
 		structure tres simple displayed_creature avec tous les slots [...]
 		et meme un slot undefined si aucun slot n'est choisi") -- one
 		unconditional rule replaces the previous scattered
@@ -1230,7 +1230,7 @@ class CreatureBindMixin:
 			# is" (the pivot gizmo, moves with position/rotation/scale edits)
 			# against "where the real client will actually stick it"
 			# (this marker, fixed at the bone), instead of having to guess
-			# (2026-08-31, Nuno: "je dois OBLIGATOIREMENT visualiser ce
+			# (2026-08-31, User: "je dois OBLIGATOIREMENT visualiser ce
 			# point de préhension [...] le pivot de mon arme n'est pas sur
 			# le point d'attache"). Sized off the loaded shape's own bbox,
 			# same reasoning _rebuild_viewport_helpers() uses for the other
@@ -1268,7 +1268,7 @@ class CreatureBindMixin:
 		# this the gizmo still rotated with edits (it inherited
 		# _object_pivot's rotation) but stayed frozen at the pre-bind
 		# position, completely disconnected from the actually-rendered mesh
-		# (bug found 2026-08-31, Nuno: "mon objet tourne autour d'un axe qui
+		# (bug found 2026-08-31, User: "mon objet tourne autour d'un axe qui
 		# n'est pas le pivot [...] il est resté à sa position avant le
 		# bind"). Parented to node_path, NOT content_root -- content_root
 		# also carries model_root's own pivot-locked edits, which the gizmo
@@ -1294,7 +1294,7 @@ class CreatureBindMixin:
 		# already did, not replaced by it. Missing here made a bound/
 		# overridden shape with a non-identity export rotation (confirmed
 		# real on some armor pieces) render mis-rotated once shown on a
-		# creature (bug found 2026-08-30, Nuno: "les rotations ne sont plus
+		# creature (bug found 2026-08-30, User: "les rotations ne sont plus
 		# prises en compte"). Applied to a dedicated child node, not
 		# `parent_node_path` itself, so it composes correctly regardless of
 		# how the CALLER positions parent_node_path afterwards (e.g. the
@@ -1316,7 +1316,7 @@ class CreatureBindMixin:
 		# applying it here for a skinned body-part/override was itself a
 		# bug (an earlier "fix" for a rotation report that happened to look
 		# right only because that particular shape's default_rot_quat was
-		# identity, Nuno: "t'es sur que la rotation dois s'appliquer
+		# identity, User: "t'es sur que la rotation dois s'appliquer
 		# aussi?").
 		base = getattr(shape_value, "base", None)
 		content_root = parent_node_path.attach_new_node(f"{slot_name}-content")

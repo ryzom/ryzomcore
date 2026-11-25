@@ -13,7 +13,7 @@ so this module only takes already-loaded pixel arrays plus a caller-supplied
 `mask_loader` callback -- same split as panoply_texture.py (Panda3D decode glue)
 vs. panoply_colorize.py (pure math).
 
-A real bake never writes into `ryzom-data` directly (2026-08-29, Nuno):
+A real bake never writes into `ryzom-data` directly (2026-08-29, User):
 `.hlsinfo`/`panoply_files.txt`/`characters.hlsbank` all land in a dedicated
 `build_dir` (e.g. the active Forgery workspace's `build/`) instead, starting
 from -- but never overwriting -- the real production files at

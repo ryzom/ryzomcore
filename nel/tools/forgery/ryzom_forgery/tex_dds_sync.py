@@ -15,7 +15,7 @@ Reworked 2026-09-02 (see the workspace-watcher chantier in
 project-todos/ryzom-core/forgery-object-editor.md): triggers on a matching
 file anywhere in the workspace now, not just tex/, and the dds/ mirror is
 flat (build/dds/<stem>.dds) instead of mirroring the source's own subpath
--- matches the .bnp packing format, and per Nuno a same-stem collision
+-- matches the .bnp packing format, and per User a same-stem collision
 would surface at .bnp-pack time regardless. Also fixes a found
 pre-existing bug: this module used to read/write a top-level
 <workspace>/dds/, but workspaces.py actually creates build/dds/

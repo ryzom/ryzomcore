@@ -1,4 +1,4 @@
-"""Ryzom Forgery landscape editor, branded "Atyscape" (Nuno, 2026-09-07 --
+"""Ryzom Forgery landscape editor, branded "Atyscape" (User, 2026-09-07 --
 same naming convention as object_editor.py/"Patina"): 3D landscape
 composition/build tool, replacing the current 2D bitmap-tile Ligo editor.
 
@@ -75,18 +75,18 @@ from ryzom_forgery.zone_geometry import (
 # _draw_dir_contents()) -- the real *_zones.bnp archives (where .zone/
 # .zonew/.zonel actually live in a real Ryzom Live install) never contain a
 # .land, so a "*.land" default filter hid every one of them entirely (found
-# 2026-09-07, Nuno couldn't navigate into any .bnp at all).
+# 2026-09-07, User couldn't navigate into any .bnp at all).
 _EXPLORER_FILTER_PRESETS = ["*", "*.land", "*.zone", "*.zonew", "*.zonel"]
 _ZONE_EXTENSIONS = (".zone", ".zonew", ".zonel")
 
 # World-space Z nudge applied to every `.ig` water instance on top of its own
 # real position (project-todos/forgery/landscape_editor__ig_full_load.md,
-# Nuno 2026-09-14: water/terrain z-fighting, set_depth_offset() confirmed to
+# User 2026-09-14: water/terrain z-fighting, set_depth_offset() confirmed to
 # have no visible effect) -- see _attach_textured_ig_instance()'s own comment
 # for why a real position change, not a depth-buffer trick, is the fix here.
 _WATER_Z_LIFT = 0.15
 
-# Zone selection (project-todos/forgery/landscape_editor.md, Nuno
+# Zone selection (project-todos/forgery/landscape_editor.md, User
 # 2026-09-11) -- max normalized mouse-coordinate movement (range [-1, 1]
 # across the window) between mouse1-down and mouse1-up still counted as a
 # "click" (selects the zone under the cursor) rather than a drag (left
@@ -114,13 +114,13 @@ _TAB_COLOR_SETTINGS = (0.8, 0.75, 0.15, 1.0)  # yellow, same as object_editor.py
 _RELOAD_CONTINENT_POPUP_ID = "Reload last continent?"
 
 # "Stats" section (project-todos/forgery/landscape_editor__render_modes_
-# removal.md, Nuno 2026-09-14: "illisible... il faut de la couleur") --
+# removal.md, User 2026-09-14: "illisible... il faut de la couleur") --
 # header/total lines in a warm amber, table values in a cool cyan, so both
 # stand out against the plain white body text around them.
 _STATS_HEADER_COLOR = (1.0, 0.8, 0.4, 1.0)
 _STATS_VALUE_COLOR = (0.55, 0.85, 1.0, 1.0)
 
-# "Comme Patina" (Nuno 2026-09-14) -- an identifier (zone/brick name) in
+# "Comme Patina" (User 2026-09-14) -- an identifier (zone/brick name) in
 # orange, a coordinate/measured value in green, same convention as
 # landscape_editor_edit_mode.py's own _NAME_COLOR/_VALUE_COLOR (kept as a
 # separate copy there to avoid a cross-mixin import, same reasoning as
@@ -161,7 +161,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 
 		# Per-build-stage zone color overrides (project-todos/forgery/
 		# landscape_editor__land_composition.md step 4's Colors settings
-		# section, Nuno 2026-09-12) -- applied once at launch; zone_geometry's
+		# section, User 2026-09-12) -- applied once at launch; zone_geometry's
 		# own _STAGE_COLORS already hold sensible built-in defaults, a saved
 		# override here only replaces the ones the user actually changed.
 		for stage_str, hex_pair in settings.landscape_zone_stage_colors.items():
@@ -170,7 +170,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 			except (ValueError, IndexError):
 				pass
 		# "Low Poly" terrain toggle (project-todos/forgery/landscape_editor__
-		# low_poly_mode.md, Nuno 2026-09-14, for weak GPUs) -- halves each
+		# low_poly_mode.md, User 2026-09-14, for weak GPUs) -- halves each
 		# patch's tessellation grid; persisted like landscape_editor_mode.
 		self._low_poly = settings.landscape_low_poly
 		# Startup "reload last continent?" popup (project-todos/forgery/
@@ -201,7 +201,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		# object_editor's single-shape inspection, so this starts zoomed out
 		# much further than that app's own OrbitCamera default.
 		# 2D (top-down, no rotation) is the default view at launch
-		# (project-todos/forgery/landscape_editor__2d_3d_toggle.md, Nuno
+		# (project-todos/forgery/landscape_editor__2d_3d_toggle.md, User
 		# 2026-09-11) -- built directly with the "+z" heading/pitch rather
 		# than the controller's own (0, 0) default + an animated
 		# snap_to_axis() call, since there's nothing to animate FROM yet.
@@ -215,7 +215,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		# is currently loaded there.
 		self._zone_transparent = False
 		# "off"/"overlay"/"pure" (project-todos/forgery/wireframe_cycle_states.md,
-		# Nuno 2026-09-11 -- was a plain bool) -- "overlay" draws wireframe on
+		# User 2026-09-11 -- was a plain bool) -- "overlay" draws wireframe on
 		# top of the normal shaded/textured render, "pure" is wireframe only
 		# (no texture, no fill).
 		self._wireframe_mode = "off"
@@ -227,7 +227,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		# whole continent (dozens of 160-unit zones across) -- both manual
 		# zoom-out and the auto-frame after a continent load (frame() clamps
 		# to max_distance) need much more room. 3x wasn't enough either
-		# (Nuno, 2026-09-08 -- "recule encore le zoom"), raised to 6x
+		# (User, 2026-09-08 -- "recule encore le zoom"), raised to 6x
 		# (12000.0), still comfortably under the 20000.0 far clip below.
 		self.orbit_camera.max_distance *= 6.0
 
@@ -237,7 +237,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		# units wide, orbit starts at 200), so that ratio only cost depth-
 		# buffer precision here: flat Z=0 overlay geometry (e.g. the zone
 		# grid) z-fought against terrain crossing Z=0, differently depending
-		# on camera distance -- found by Nuno 2026-09-08 (rendering changed
+		# on camera distance -- found by User 2026-09-08 (rendering changed
 		# one zoom level apart), confirmed fixed by raising near to 1.0
 		# (keeping the same far), which drops the ratio to 20,000:1.
 		self.camLens.set_near_far(1.0, 20000.0)
@@ -283,7 +283,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		self._bounds_error = None
 		# The zone-grid overlay's own bounds while a whole continent is
 		# loaded (project-todos/forgery/landscape_editor__region_management.md
-		# step 3 fix, Nuno 2026-09-13: the grid must always span the WHOLE
+		# step 3 fix, User 2026-09-13: the grid must always span the WHOLE
 		# continent, never shrink to just the region(s) currently checked) --
 		# set to self.continent_bounds once a continent's zone index scan
 		# completes, cleared back to None by a single-zone selection
@@ -326,7 +326,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		# already configured for the whole suite (see explorer_root above).
 		self.search_paths_dialog = SearchPathsDialog()
 		self.search_paths_dialog.sysinfo = self.sysinfo
-		# Two independent visibility roots (Nuno 2026-09-13: "il faudrait
+		# Two independent visibility roots (User 2026-09-13: "il faudrait
 		# séparer l'affichage des 2 [...] 2 .bam différents, 2 boutons
 		# différents") -- zone-owned .ig (per-region bundles) and the
 		# continent-wide "rest" bundle (villages/water) are two genuinely
@@ -348,7 +348,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		# every time a bundle is (re)shown -- see _build_ig_tree_entries().
 		self._ig_tree_state_zones = {}
 		self._ig_tree_state_others = {}
-		# Hidden by default (Nuno 2026-09-13: "il faut désactiver l'affichage
+		# Hidden by default (User 2026-09-13: "il faut désactiver l'affichage
 		# des ig par défaut") -- now that both bundles auto-load on continent
 		# selection (see the "rest" one's own _load_ig_rest() call, and a
 		# single region's own auto-check, both in draw_panel()'s continent-
@@ -393,7 +393,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		self._region_cache_reload_progress = None
 		self._continent_cache_reload_queue = []
 		# Incremental region check/uncheck (project-todos/forgery/
-		# landscape_editor__render_modes_removal.md perf fix, Nuno
+		# landscape_editor__render_modes_removal.md perf fix, User
 		# 2026-09-14) -- self._region_incremental_progress is the single
 		# region-check background load in flight (None while idle, polled
 		# in _draw_continent_and_regions()); self._region_incremental_queue
@@ -443,7 +443,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		self._continent_total_used_cells = None
 		# Every used `.land` cell's expected zone name (Édition only,
 		# project-todos/forgery/landscape_editor__pacs_export.md step 7h fix,
-		# Nuno 2026-09-18) -- unlike self._loaded_extensions (which only ever
+		# User 2026-09-18) -- unlike self._loaded_extensions (which only ever
 		# tracks a cell once it has at least one real exported file, by
 		# design of _build_land_driven_refs()), this is the FULL predictable
 		# set of zone names the composition uses, real export or not. Feeds
@@ -455,7 +455,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		# (pos_x, pos_y) -> ZoneUnit.zone_name (the brick the .land itself
 		# assigns to that cell), for the cursor status line -- always the
 		# .land's own brick reference, regardless of which pipeline stage
-		# (.zone/.zonew/.zonel) actually renders there (Nuno 2026-09-10:
+		# (.zone/.zonew/.zonel) actually renders there (User 2026-09-10:
 		# "je veux le nom du fichier DANS le .land", every case, not just
 		# fallback cells). Cached per continent, see
 		# _ensure_land_cell_names_loaded().
@@ -463,7 +463,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		self._land_cell_names_continent = None
 		# Last parsed `.land` for the fallback-piece background loader
 		# (project-todos/forgery/landscape_editor__render_modes_removal.md,
-		# Nuno 2026-09-14 perf fix) -- (land_path, mtime, Land) or None, see
+		# User 2026-09-14 perf fix) -- (land_path, mtime, Land) or None, see
 		# EditModeMixin._load_land_cached()'s own docstring.
 		self._land_fallback_cache = None
 
@@ -498,7 +498,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		# cleared on the next successful force.
 		self._pipeline_force_error = None
 		# Throttles compute_step_statuses() (project-todos/forgery/
-		# landscape_editor__pacs_export.md step 8, Nuno 2026-09-19: "ça me
+		# landscape_editor__pacs_export.md step 8, User 2026-09-19: "ça me
 		# fais ramer atyscape de fou, je tombe a 14fps") -- see
 		# landscape_editor_edit_mode.py's _PIPELINE_STATUS_REFRESH_INTERVAL.
 		# None until the first _draw_pipeline_steps_section() call; else
@@ -558,7 +558,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		self._pipeline_data_install_dialog = PipelineDataInstallDialog()
 		self._pipeline_data_install_pending = None
 
-		# Zone selection (project-todos/forgery/landscape_editor.md, Nuno
+		# Zone selection (project-todos/forgery/landscape_editor.md, User
 		# 2026-09-11): a plain left-click (no drag -- see
 		# _on_zone_click_up()'s own threshold, so it never fires alongside
 		# OrbitCamera's own left-drag orbit) on a loaded zone highlights its
@@ -622,7 +622,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		box -- not derived from a fixed 160-unit name-based grid cell at all
 		(unlike the old world_pos_to_zone_name()-based lookup this replaces),
 		so a multi-cell fallback piece's WHOLE real footprint is found and
-		selected as one match (Nuno 2026-09-12: "si la zone est sur
+		selected as one match (User 2026-09-12: "si la zone est sur
 		plusieurs zones... ca selectionne TOUT"), never just the 160x160
 		slice its clicked corner would nominally belong to."""
 		for name, cache_data in self.zones.items():
@@ -636,9 +636,9 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		"""Highlights `zone_name`'s border (orange, double the grid's own
 		default thickness) and, in 3D only, makes its center -- at world
 		Z=0, matching the terrain's own sea-level anchor -- the OrbitCamera's
-		rotation pivot -- distance is left untouched (Nuno 2026-09-11: no
+		rotation pivot -- distance is left untouched (User 2026-09-11: no
 		automatic zoom on selection). In 2D (self._top_down_locked), the
-		camera never moves/retargets at all (Nuno 2026-09-12: "en vue 2D la
+		camera never moves/retargets at all (User 2026-09-12: "en vue 2D la
 		camera ne bouge pas, pas de pivot a gerer" -- 2D has no orbit
 		rotation to pivot in the first place, lock_rotation is already on).
 		The border always matches `zone_name`'s own REAL bounding box
@@ -659,10 +659,10 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 			build_zone_selection_border_geom(min_x, min_y, max_x, max_y)
 		)
 		# Same "always on top, flat at sea level" treatment as self._grid_np
-		# (Nuno 2026-09-08's own reasoning applies identically here) --
+		# (User 2026-09-08's own reasoning applies identically here) --
 		# bin order 101 (one above the grid's 100) so the orange selection
 		# border draws over the plain grid line it overlaps, not the other
-		# way around (Nuno 2026-09-11: "la bordure se voit mal").
+		# way around (User 2026-09-11: "la bordure se voit mal").
 		self._zone_selection_np.set_light_off()
 		self._zone_selection_np.set_depth_test(False)
 		self._zone_selection_np.set_depth_write(False)
@@ -681,7 +681,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 
 	def on_selection_changed(self, items):
 		"""A single .zone*/.bnp-contained zone picked in the Explorer -- loads
-		exactly the clicked file. Not a real usage pattern (Nuno always loads
+		exactly the clicked file. Not a real usage pattern (User always loads
 		a whole continent via the combo, never browses the Explorer for
 		this, 2026-09-09) -- kept simple/direct rather than routed through
 		_apply_render_mode()'s resolution, which only matters for continent
@@ -731,10 +731,10 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		zone index build scans every .bnp's header table under
 		live_data_path the first time it's needed, real disk I/O that
 		stalled the whole UI when run synchronously -- found 2026-09-07,
-		Nuno). A second call while one is already running is ignored.
+		User). A second call while one is already running is ignored.
 		Triggered automatically once a continent is selected
 		(_select_continent()) and by the explicit "Build cache for this
-		continent" button -- both do the exact same thing, per Nuno
+		continent" button -- both do the exact same thing, per User
 		2026-09-08."""
 		if self._continent_load_progress is not None and not self._continent_load_progress["done"]:
 			return
@@ -750,14 +750,14 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		# get_zone_extensions_index()/has_pipeline_export() below would
 		# otherwise silently prefer ryzom-data's pipeline export over
 		# live_data_path whenever one exists for the selected continent,
-		# regardless of mode (found 2026-09-10, Nuno: nexus showed 134
+		# regardless of mode (found 2026-09-10, User: nexus showed 134
 		# zones instead of the real live count once ryzom-data was
 		# configured for Dev-mode testing).
 		ryzom_data_path = repository_paths.get("ryzom-data") if self._app_mode == _MODE_EDITION else None
 		pipeline_continent_name = self._selected_continent_pipeline_name
 
 		# Disabled entirely (project-todos/forgery/landscape_editor__
-		# startup_prefs.md, Nuno 2026-09-19: "j'ai jamais demander un
+		# startup_prefs.md, User 2026-09-19: "j'ai jamais demander un
 		# setting.... je veux que du me desactive les demandes (tu les met
 		# en commentaire)" -- a hard code-level disable, not a Settings
 		# toggle). Left commented out rather than deleted so the missing-
@@ -781,7 +781,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		# 		# calling imgui.open_popup() for a different popup while
 		# 		# still inside another popup's Begin/End is a classic ImGui
 		# 		# trap: the new popup's open request is silently lost when
-		# 		# the combo closes (found 2026-09-09, Nuno: no popup ever
+		# 		# the combo closes (found 2026-09-09, User: no popup ever
 		# 		# appeared despite `missing` being correctly non-empty).
 		# 		self._pipeline_data_install_pending = missing
 
@@ -834,7 +834,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 				# entirely on its own. `all_used_cells` (EVERY used `.land`
 				# cell, real export or not) is assigned to a region the same
 				# way real zones are (project-todos/forgery/landscape_editor__
-				# region_management.md step 5 fix, Nuno 2026-09-13: the
+				# region_management.md step 5 fix, User 2026-09-13: the
 				# fallback was found still loading every brick regardless of
 				# region, defeating the whole point) -- _apply_render_mode()
 				# uses this to gate the fallback itself to checked regions
@@ -853,7 +853,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 				# continent with no region_hierarchy entries at all.
 				total_used_cells = len(all_used_cells)
 				# Every used cell's OWN expected zone name (project-todos/
-				# forgery/landscape_editor__pacs_export.md step 7h fix, Nuno
+				# forgery/landscape_editor__pacs_export.md step 7h fix, User
 				# 2026-09-18) -- for "Pipeline steps"'s real total, unlike
 				# `extensions` above (which only ever keeps a cell once it
 				# has a real exported file). A cell whose position doesn't
@@ -931,7 +931,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		Visualisation: one purple square per zone in self._all_continent_refs
 		NOT currently in self._loaded_refs.
 
-		Édition (step 5 fix, Nuno 2026-09-13): one purple square per USED
+		Édition (step 5 fix, User 2026-09-13): one purple square per USED
 		`.land` cell (self._land_cell_region_map, real export or not) whose
 		region isn't checked -- a checked region's own missing cells are
 		NOT squared here, since _apply_render_mode()'s `allowed_land_cells`
@@ -950,7 +950,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		self._region_placeholder_np.remove_node()
 		self._region_placeholder_np = self.render.attach_new_node(build_zone_placeholders_geom(pending))
 		# 30% transparent (zone_geometry._ZONE_PLACEHOLDER_COLOR's own alpha)
-		# AND lowest possible render priority (Nuno 2026-09-14: "il faut
+		# AND lowest possible render priority (User 2026-09-14: "il faut
 		# qu'ils soit en priorité la plus basse possible, tout peux se
 		# superposer") -- "background" bin (Panda3D's own lowest-priority
 		# built-in bin, drawn before everything else) + no depth write, so
@@ -965,7 +965,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		"""Flips `region_name`'s checkbox (project-todos/forgery/
 		landscape_editor__region_management.md step 4) -- INCREMENTAL since
 		project-todos/forgery/landscape_editor__render_modes_removal.md's
-		perf fix (Nuno 2026-09-14: checking a 2nd/3rd/... region used to
+		perf fix (User 2026-09-14: checking a 2nd/3rd/... region used to
 		reprocess every previously-checked region's zones all over again
 		through _apply_render_mode()'s full-union reload, an O(n^2) cost
 		across a sequence of checks -- measured 347 zones taking ~1.2s total
@@ -1059,7 +1059,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 	def _reload_region_cache(self, region_name):
 		"""Forces a fresh rebuild + re-save of `region_name`'s own per-zone
 		caches -- BOTH of them (project-todos/forgery/landscape_editor__
-		render_modes_removal.md, Nuno 2026-09-14: "invalider les 2 caches"):
+		render_modes_removal.md, User 2026-09-14: "invalider les 2 caches"):
 		the position cache (`zone_cache.py`, bypassed via `force=True` on
 		`load_zone_cache_data()`) AND the built-geometry `.bam` cache
 		(`zone_geom_cache.py`, bypassed by never even attempting the
@@ -1092,7 +1092,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		"""Forces a fresh rebuild + re-save of EVERY region's own per-zone
 		`.bam` cache for the currently selected continent, one region at a
 		time (project-todos/forgery/landscape_editor__render_modes_removal.md
-		"reload cache" button, Nuno 2026-09-14: "il recharge TOUT le
+		"reload cache" button, User 2026-09-14: "il recharge TOUT le
 		continent, région par région") -- queues every name in
 		self._region_names and drains it through _reload_region_cache()
 		itself, one region per completed background load (see
@@ -1150,7 +1150,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 			land_fallback = self._resolve_land_fallback_paths()
 		# Gates the `.land`+brick fallback to checked regions too
 		# (project-todos/forgery/landscape_editor__region_management.md step
-		# 5 fix, Nuno 2026-09-13: it was found still loading every brick
+		# 5 fix, User 2026-09-13: it was found still loading every brick
 		# regardless of region, defeating the whole point of this chantier)
 		# -- `None` (no region_hierarchy entries for this continent) means
 		# unrestricted, the pre-region_management behaviour.
@@ -1163,7 +1163,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		if not self._loaded_refs and land_fallback is None:
 			# Actually tears down whatever real zone geometry was displayed
 			# before (project-todos/forgery/landscape_editor__region_
-			# management.md step 4 bug fix, Nuno 2026-09-13: unchecking the
+			# management.md step 4 bug fix, User 2026-09-13: unchecking the
 			# last active region left the old mesh on screen forever, with
 			# the purple placeholder squares drawn right on top of it --
 			# every other caller that empties self._loaded_refs pairs it
@@ -1287,7 +1287,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 
 		`priority_paths`, forwarded to find_file() as-is, is Atyscape's own
 		pipeline/export/continents/<continent> directory (Édition mode,
-		_shape_priority_paths()) -- found 2026-09-14, Nuno: a real `.ig`
+		_shape_priority_paths()) -- found 2026-09-14, User: a real `.ig`
 		instance's own `.shape` name collided with an unrelated, generic
 		shape of the same bare name reachable through the user's own shared
 		Search Paths, which silently won since it happened to be listed
@@ -1308,7 +1308,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		`pipeline/export/ecosystems/<ecosystem>/` (Édition mode only: the
 		real per-continent/per-ecosystem build output; Visualisation has no
 		such tree, live_data_path's own `.bnp`s are already continent-scoped
-		by archive name, no collision risk). Found 2026-09-14, Nuno: a real
+		by archive name, no collision risk). Found 2026-09-14, User: a real
 		`.ig` instance's own `.shape` (e.g. a `tr_villagea.ig` building,
 		`tr_agora_village_a.shape`) lives under the ECOSYSTEM export tree
 		(`pipeline/export/ecosystems/lacustre/shape_optimized/`, shared props
@@ -1412,7 +1412,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		if not continent:
 			return
 		app_mode = self._app_mode
-		# Found 2026-09-13, Nuno: "je dois charger les .ig en plus (9) mais
+		# Found 2026-09-13, User: "je dois charger les .ig en plus (9) mais
 		# ils ne sont jamais mis dans le .bam" -- write_ig_bundle() WAS
 		# already called at the end of every build, but nothing ever read
 		# it back: every click rebuilt from scratch instead of reusing a
@@ -1574,7 +1574,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 			# water_polygon -- NEVER cached/shared: each instance has its
 			# own real footprint (a lake/pond's own shape), unlike a mesh
 			# .shape which always produces identical geometry. Found
-			# 2026-09-13, Nuno: "tr_water je ne le vois pas" -- caching this
+			# 2026-09-13, User: "tr_water je ne le vois pas" -- caching this
 			# by (kind, None) meant the FIRST water_polygon instance built
 			# in a whole run (any .ig, not just tr_water.ig) silently
 			# decided every OTHER water_polygon's geometry too, including
@@ -1595,11 +1595,11 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 			# default, it's only visible from one side, so panning the
 			# camera under the water level (or a surface whose winding
 			# happens to face away from the initial view) made it disappear
-			# entirely (Nuno 2026-09-13: "il ne sont pas toujours
+			# entirely (User 2026-09-13: "il ne sont pas toujours
 			# visibles"). Two-sided, like the terrain mesh itself
 			# (_set_loaded_zones()), for the same reason.
 			instance_np.set_two_sided(True)
-			# Semi-transparent (Nuno 2026-09-13) -- Panda3D ignores
+			# Semi-transparent (User 2026-09-13) -- Panda3D ignores
 			# ig_geometry._WATER_COLOR's own alpha channel unless blending is
 			# explicitly enabled on the NodePath.
 			instance_np.set_transparency(TransparencyAttrib.M_alpha)
@@ -1607,7 +1607,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 			# close together (adjoining lakes/lagoons) -- with depth WRITE
 			# left on (Panda3D's own default even once transparency is
 			# enabled), each one still fought the others for the depth
-			# buffer, a very visible flicker (Nuno 2026-09-13: "le z-fighting
+			# buffer, a very visible flicker (User 2026-09-13: "le z-fighting
 			# est vraiment tres tres moche"). Depth write off (test stays on,
 			# so water still hides correctly behind terrain/buildings) is
 			# the standard fix for overlapping transparent surfaces -- same
@@ -1615,14 +1615,14 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 			# already relies on (_update_specular_overlay()).
 			instance_np.set_depth_write(False)
 			# Water/terrain z-fighting is a SEPARATE issue from the
-			# water/water one above (Nuno 2026-09-14: "entre l'eau et le
+			# water/water one above (User 2026-09-14: "entre l'eau et le
 			# terrain c'est encore moche") -- a lake's own polygon sits
 			# right at (or extremely close to) the real terrain surface
 			# below it, so depth-buffer precision alone can't reliably tell
 			# them apart. `set_depth_offset()` (Panda3D's usual polygon-offset
 			# tool for exactly this coplanar/decal case) was tried first and
 			# confirmed to make NO visible difference even freshly rebuilt
-			# (Nuno 2026-09-14) -- its glPolygonOffset-based bias is too
+			# (User 2026-09-14) -- its glPolygonOffset-based bias is too
 			# small relative to the real depth-buffer precision this far from
 			# the camera to matter. A real, small world-space Z nudge (never
 			# just a depth-buffer trick) is the reliable fix instead: lift
@@ -1656,7 +1656,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 	def _set_ig_checked(self, entry, checked):
 		"""Cascades a `.ig` folder checkbox down to every one of its own
 		`.shape` checkboxes/NodePaths (project-todos/forgery/
-		landscape_editor__ig_inspector_tree.md step 3, Nuno: "Si je
+		landscape_editor__ig_inspector_tree.md step 3, User: "Si je
 		desactive l'affichage d'un .ig alors ça decoche tous les .shapes")."""
 		entry["checked"] = checked
 		for shape_name, shape_np in entry["shape_nodes"].items():
@@ -1669,7 +1669,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 	def _set_shape_checked(self, entry, shape_name, checked):
 		"""Toggles a single `.shape` checkbox/NodePath -- checking ONE shape
 		re-checks its `.ig` folder without touching any other shape's own
-		state (Nuno: "Si je recoche un .shape alors ça réactive le .ig");
+		state (User: "Si je recoche un .shape alors ça réactive le .ig");
 		unchecking the last remaining checked shape reads the `.ig` folder
 		itself back to unchecked, for visual consistency."""
 		entry["shapes"][shape_name] = checked
@@ -1837,7 +1837,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		node_path.set_render_mode_thickness(primitive_geometry.MARKER_THICKNESS)
 		# Markers sit at their raw .primitive Z (not yet ground-snapped like
 		# prim_export's own real pass), so they routinely land almost exactly
-		# on the terrain surface -- z-fighting against it otherwise (Nuno
+		# on the terrain surface -- z-fighting against it otherwise (User
 		# 2026-09-15). Same fix already proven for the zone grid overlay
 		# (_grid_np, landscape_editor.md step 7): no depth test/write, always
 		# drawn on top via the "fixed" bin -- bin 102, above the grid (100)
@@ -1860,7 +1860,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 	def _toggle_ig_visibility(self):
 		"""Viewport toolbar's tree icon -- toggles visibility of
 		self._ig_region_root ONLY (project-todos/forgery/
-		landscape_editor__ig_full_load.md's 2026-09-13 revision, Nuno: "il
+		landscape_editor__ig_full_load.md's 2026-09-13 revision, User: "il
 		faudrait juste séparer l'affichage des 2 [...] 2 .bam différents, 2
 		boutons différents" -- every checked region's own zone-`.ig` bundle,
 		never the continent-wide "rest" one (see _toggle_ig_rest_visibility()
@@ -1910,14 +1910,14 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		change when a zone advances a build stage.
 
 		`manifest_entry` (project-todos/forgery/landscape_editor__render_
-		modes_removal.md perf fix, Nuno 2026-09-14), when given, is checked
+		modes_removal.md perf fix, User 2026-09-14), when given, is checked
 		against the per-zone `.bam` cache first (same comparison
 		_set_loaded_zones() does) -- this is what actually makes
 		_run_load_refs()'s "skip the expensive position load, `cache_data.
 		patches` stays empty" optimization safe to call THIS with: unlike
 		before, this method now fetches the real cached `.bam` NodePath
 		instead of trying (and silently failing, "rien ne s'affiche",
-		Nuno 2026-09-14) to tessellate geometry from empty patches. If
+		User 2026-09-14) to tessellate geometry from empty patches. If
 		`manifest_entry` is omitted, or given but the `.bam` cache doesn't
 		actually hit (stale), and `cache_data.patches` is empty, the real
 		position data is loaded on demand as a last resort, so this never
@@ -1961,7 +1961,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 	def _rebuild_all_zone_nodes(self):
 		"""Rebuilds every currently loaded zone's GeomNode in place (project-
 		todos/forgery/landscape_editor__land_composition.md step 4's live
-		color-tuning UI, Nuno 2026-09-12) -- a stage color picker edit only
+		color-tuning UI, User 2026-09-12) -- a stage color picker edit only
 		affects zones built AFTER the change (zone_geometry.set_stage_colors()'s
 		own docstring), so seeing the new color on what's already on screen
 		needs an explicit rebuild pass, same GeomNode-per-zone cost as any
@@ -1982,7 +1982,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		`grid_bounds` (min_x, min_y, max_x, max_y), when given, overrides
 		the reference-grid overlay's own extent -- used by the continent
 		load path (project-todos/forgery/landscape_editor__region_
-		management.md step 3 fix, Nuno 2026-09-13: "il faut que la grille
+		management.md step 3 fix, User 2026-09-13: "il faut que la grille
 		fasse TOUT le continent, pas juste la région") to always span the
 		whole continent, regardless of how many zones are actually loaded
 		for real right now (self._loaded_refs, a region-checkbox-filtered
@@ -2003,7 +2003,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		forces a rebuild of any other zone.
 
 		`frame_camera` (project-todos/forgery/landscape_editor__region_
-		management.md step 8, Nuno 2026-09-13: "le centrage automatique en
+		management.md step 8, User 2026-09-13: "le centrage automatique en
 		vue 2D c'est vraiment horrible"), when False, skips
 		_frame_on_loaded_zones() -- used by the continent-load/reload path
 		(_select_continent() already frames the camera on the WHOLE
@@ -2038,7 +2038,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		# zone's own tiny Z range -- every zone re-normalizing to the same
 		# green gradient on its own relief made a whole continent look like
 		# a patchwork of disconnected tiles at zone boundaries (found by
-		# Nuno 2026-09-08 testing a real continent). As of project-todos/
+		# User 2026-09-08 testing a real continent). As of project-todos/
 		# forgery/landscape_editor__region_management__zone_bam_cache.md
 		# step 2, "the whole set" means the WHOLE CONTINENT
 		# (self._continent_z_range), not just whichever region subset is
@@ -2059,7 +2059,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		# It's a navigational reference overlay, not real geometry, so
 		# skipping the depth test/write (and forcing it into a bin
 		# rendered after everything else) is the right call here, per
-		# Nuno 2026-09-08.
+		# User 2026-09-08.
 		self._grid_np.set_depth_test(False)
 		self._grid_np.set_depth_write(False)
 		self._grid_np.set_bin("fixed", 100)
@@ -2145,13 +2145,13 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		files this reads are full-parse, no random access, see
 		nel/tools/pynel/docs/packed_sheets.md). Immediately starts loading
 		the whole continent (project-todos/forgery/
-		landscape_editor__zone_disk_cache.md step 6, per Nuno 2026-09-08:
+		landscape_editor__zone_disk_cache.md step 6, per User 2026-09-08:
 		never stream by region around the camera, load a continent whole as
 		soon as it's selected).
 
 		`continent_name` (ContLoc's own internal sheet stem, e.g.
 		"lecarrefour") and `selection_name` (the combo's displayed label,
-		e.g. "nexus") can genuinely differ -- confirmed 2026-09-09, Nuno:
+		e.g. "nexus") can genuinely differ -- confirmed 2026-09-09, User:
 		`continent_name` only names the leveldesign/world/<continent_name>
 		project files, while a real build_gamedata pipeline export directory
 		under ryzom-data/pipeline/export/continents/ is named after
@@ -2219,7 +2219,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		# todos/forgery/landscape_editor__region_management.md) no longer
 		# does until a checkbox is checked, leaving the camera pointed at
 		# nothing/the previous continent while the purple placeholder
-		# squares sat off-screen (Nuno 2026-09-13: "aucune zone violette
+		# squares sat off-screen (User 2026-09-13: "aucune zone violette
 		# n'est créer[e]" -- they were, just unseen).
 		min_x, min_y, max_x, max_y = self.continent_bounds
 		self.orbit_camera.frame_bounds(min_x, min_y, max_x, max_y, margin=ZONE_CELL_SIZE)
@@ -2309,7 +2309,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		size only known after the window is drawn, so this frame positions
 		off last frame's captured size), same large_icon_font. Found
 		misaligned when it computed y off imgui.get_frame_height() instead
-		of the real captured window height -- Nuno 2026-09-08."""
+		of the real captured window height -- User 2026-09-08."""
 		display_size = imgui.get_io().display_size
 		win_h = display_size.y
 		if win_h <= 0:
@@ -2396,7 +2396,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		to the right panel's own width instead of the left Explorer's. A
 		hand-drawn arrow (ImGui has no built-in glyph/text rotation) always
 		points at real world north, computed fresh every frame
-		(_compass_north_angle()) -- Nuno 2026-09-14: a static, non-rotating
+		(_compass_north_angle()) -- User 2026-09-14: a static, non-rotating
 		icon here before wasn't actually indicating a direction at all. A
 		click resets the camera's heading to due north (_reset_camera_
 		heading()), leaving pitch/distance/target and the 2D/3D mode
@@ -2445,7 +2445,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		callers): animate_to_orientation() is the one already-public entry
 		point that both updates self.heading correctly AND drives the
 		camera to match, every frame, via its own animation (same mechanism
-		as _toggle_top_down()'s "restore the saved 3D view" call, Nuno
+		as _toggle_top_down()'s "restore the saved 3D view" call, User
 		2026-09-14: "le reset ne fonctionne pas" -- found tracing camera.py,
 		a plain assignment silently did nothing visible)."""
 		self.orbit_camera.animate_to_orientation(0.0, self.orbit_camera.pitch)
@@ -2463,7 +2463,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 
 	def _toggle_low_poly(self):
 		"""Flips the "Low Poly" terrain toggle (project-todos/forgery/
-		landscape_editor__low_poly_mode.md, Nuno 2026-09-14, for weak GPUs),
+		landscape_editor__low_poly_mode.md, User 2026-09-14, for weak GPUs),
 		persists it, then forces a full reload of everything currently
 		loaded (_apply_render_mode(), unlike a single region check/uncheck:
 		a quality change legitimately affects every zone on screen at once,
@@ -2572,7 +2572,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 						# nothing checked yet, so nothing loaded for real:
 						# every zone starts as a purple placeholder square,
 						# see _rebuild_region_placeholders() below. Exactly
-						# one region on the continent is auto-checked (Nuno
+						# one region on the continent is auto-checked (User
 						# 2026-09-13: "si le continent ne possède qu'une seule
 						# région, il faut l'activer par défaut. Mais si le
 						# continent a plus d'une région, on n'active rien
@@ -2613,7 +2613,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 					# any region, so it always loads here regardless of the
 					# continent's own region_hierarchy shape -- from cache
 					# if the continent was already built before (near
-					# instant), built fresh otherwise (Nuno 2026-09-13: "il
+					# instant), built fresh otherwise (User 2026-09-13: "il
 					# faut charger ces .ig au chargement du continent").
 					self._load_ig_rest()
 			else:
@@ -2628,7 +2628,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 				if progress["error"]:
 					self._zone_error = progress["error"]
 				# The old whole-continent `.bam` cache used to be disabled
-				# outright in Édition (found 2026-09-12, Nuno: an unexpected
+				# outright in Édition (found 2026-09-12, User: an unexpected
 				# stale cache hit after deleting a built zone -- see
 				# project-todos/forgery/landscape_editor__land_composition.md
 				# step 7's own decisions) -- the per-zone cache
@@ -2658,7 +2658,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 					self._zone_error = progress["error"]
 				else:
 					# NOT `... if self.zones else (0.0, 1.0)` (found 2026-09-14,
-					# Nuno: "0 skipped via .bam manifest" even on an exact
+					# User: "0 skipped via .bam manifest" even on an exact
 					# repeat load) -- _elevation_z_range() ALREADY prefers
 					# self._continent_z_range over `zones` on its own; that
 					# extra guard bypassed it whenever self.zones was still
@@ -2681,7 +2681,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 							# this whole reload IS the "force, always
 							# rebuild" path (project-todos/forgery/
 							# landscape_editor__render_modes_removal.md,
-							# Nuno 2026-09-14: "invalider les 2 caches"), so
+							# User 2026-09-14: "invalider les 2 caches"), so
 							# _rebuild_zone_node() must never take its own
 							# `.bam`-cache shortcut here either.
 							self.zones[name] = cache_data
@@ -2719,7 +2719,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 					# this stale result must not bring them back.
 					if self._region_checked.get(progress["region"], False):
 						# NOT `... if self.zones else (0.0, 1.0)` (found 2026-09-14,
-						# Nuno: "0 skipped via .bam manifest" even on an exact
+						# User: "0 skipped via .bam manifest" even on an exact
 						# repeat load) -- _elevation_z_range() ALREADY prefers
 						# self._continent_z_range over `zones` on its own; that
 						# extra guard bypassed it whenever self.zones was still
@@ -2743,7 +2743,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 									)
 									zone_geom_cache.write_zone_bundle(name, self._zone_cache_mode(), node_path, manifest)
 				# Drain the next region queued while this one was loading
-				# (Nuno checked several in a row before this one finished).
+				# (User checked several in a row before this one finished).
 				if self._region_incremental_queue:
 					next_region = self._region_incremental_queue.pop(0)
 					if self._region_checked.get(next_region, False):
@@ -2792,7 +2792,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 
 	def draw_left_panel_content(self):
 		"""Overrides ForgeryApp.draw_left_panel_content() (project-todos/
-		forgery/landscape_editor__ig_inspector_tree.md, Nuno 2026-09-14:
+		forgery/landscape_editor__ig_inspector_tree.md, User 2026-09-14:
 		"vire l'explorer de gauche qui ne sert strictement à rien") -- the
 		real-file Explorer is replaced entirely here by continent/region
 		selection (project-todos/forgery/landscape_editor__render_modes_
@@ -2801,7 +2801,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		(self._ig_tree_state_zones, grouped by region) and IG Others
 		(self._ig_tree_state_others, flat, the "rest" bundle). Losing the
 		Explorer also loses its one other use in this app (selecting a
-		single `.zone`/`.zonew`/`.zonel` file directly) -- Nuno confirmed not
+		single `.zone`/`.zonew`/`.zonel` file directly) -- User confirmed not
 		using that."""
 		self._ensure_continent_locations_loaded()
 		self._draw_continent_and_regions()
@@ -2910,7 +2910,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		x, y = ground_pos
 		# expected_zone_name() (land_geometry.py), NOT a direct
 		# world_pos_to_zone_name(x, y) call on the raw interior cursor
-		# position -- found 2026-09-12 (Nuno: "impossible de generer la
+		# position -- found 2026-09-12 (User: "impossible de generer la
 		# zone 45_BZ" -- turned out to be a display bug, not a build one)
 		# that world_pos_to_zone_name() is off by one row from the real
 		# pipeline zone name for any point strictly inside a cell (only its
@@ -2959,7 +2959,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 			# force a reload rather than keep showing a stale list from the
 			# mode we just left. The actually-loaded zones (self._loaded_refs/
 			# self.zones) come from that same stale source too (found
-			# 2026-09-10, Nuno: switching mode kept showing the old mode's
+			# 2026-09-10, User: switching mode kept showing the old mode's
 			# zones) -- _pending_continent_reload re-selects the current
 			# continent from _draw_landscape_tab(), once _cont_locs has been
 			# refreshed for the new mode (needed for Edition's bounds
@@ -3011,7 +3011,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 
 	def _draw_zone_colors_settings(self):
 		"""Atyscape's own "Colors" settings section (project-todos/forgery/
-		landscape_editor__land_composition.md step 4, Nuno 2026-09-12) --
+		landscape_editor__land_composition.md step 4, User 2026-09-12) --
 		each build-stage color (zone_geometry.zone_build_stage()) gets a
 		low/high hex color pair here, persisted (Settings.
 		landscape_zone_stage_colors) so a choice survives across relaunches --
@@ -3094,7 +3094,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 			# new mode's own continent list by the time this runs.
 			#
 			# ContLoc.continent_name is NOT a stable cross-mode identifier
-			# (found 2026-09-10, Nuno): in Release it's the packed_sheets/
+			# (found 2026-09-10, User): in Release it's the packed_sheets/
 			# sheet_id.bin identifier (e.g. "lecarrefour" for nexus), in
 			# Edition it's ryzom.world's struct_name (the reliable
 			# PacsRBank-style "nexus") -- re-selecting by the OLD mode's
@@ -3148,7 +3148,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		composition_editor()`, EditModeMixin) that used to sit as two
 		separate always-visible blocks; disabled/grayed out entirely when
 		nothing is selected. Colored icon header, zone name in orange,
-		bounds in green (Nuno 2026-09-14: "comme Patina" -- same
+		bounds in green (User 2026-09-14: "comme Patina" -- same
 		pastel_color_for(icon) tinting Patina/Explorer already use for
 		icon-buttons app-wide, ui/colors.py)."""
 		has_selection = self._selected_zone_name is not None and self._selected_zone_bounds is not None
@@ -3183,7 +3183,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		button (`_draw_land_build_button()`, EditModeMixin) now only shows
 		up here, and only while something's actually missing or a build is
 		already running -- replaces the old unconditional bottom-of-panel
-		button. Colored icon header, counts in green (Nuno 2026-09-14:
+		button. Colored icon header, counts in green (User 2026-09-14:
 		"comme Patina")."""
 		if self._app_mode != _MODE_EDITION or not self.selected_continent_name:
 			return
@@ -3201,7 +3201,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 			imgui.text(label)
 			imgui.same_line()
 			imgui.text_colored(_VALUE_COLOR, str(value))
-		# Always visible in Édition (Nuno, 2026-09-17: "si on veut rebuild on
+		# Always visible in Édition (User, 2026-09-17: "si on veut rebuild on
 		# rebuild") -- no longer gated on `lighted < total`/build-in-progress:
 		# that hid the button as soon as a continent's zones were already
 		# fully `.zonel`-lit, even though the later PACS stages (8-14) had
@@ -3216,7 +3216,7 @@ class LandscapeEditorApp(EditModeMixin, ViewModeMixin, ForgeryApp):
 		each shape group's NodePath children ARE its individual instances,
 		regardless of whether their own checkbox is currently checked/
 		visible -- for instance counts). Folded by default. A real ImGui
-		table (Nuno 2026-09-14: "illisible... il faut de la couleur, des
+		table (User 2026-09-14: "illisible... il faut de la couleur, des
 		sauts de lignes, un mode tableau") -- striped row backgrounds,
 		right-aligned numeric columns, borders; an unchecked/never-loaded
 		region legitimately shows 0 everywhere (its zones/`.ig` were never

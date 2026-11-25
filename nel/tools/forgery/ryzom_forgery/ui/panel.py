@@ -3,7 +3,7 @@ left after other docked panels have claimed their own edge. Replaces the
 hand-rolled imgui.set_next_window_pos()/set_next_window_size()/
 set_next_window_size_constraints() + imgui_ctx.begin() dance app.py used to
 repeat separately for its Explorer/panel/sysinfo windows (project-todos/
-forgery/ui_module_consolidation.md, Nuno 2026-09-18: "on consolide l'ui en
+forgery/ui_module_consolidation.md, User 2026-09-18: "on consolide l'ui en
 creant des widgets reutilisables" -- then "on met [resizable] dans Panel et
 il doit etre capable de le faire lui-meme": Panel owns positioning, sizing,
 resize constraints, and the begin/end pair itself, not just the rect math).

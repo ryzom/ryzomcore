@@ -594,7 +594,7 @@ class TextureWidgetsMixin:
 		-- a texture the user organized into some other subfolder is still
 		pickable. `subdir="masks"` (Panoply) deliberately keeps the OLD
 		fixed-folder behavior instead (masks stay out of this migration,
-		Nuno 2026-09-05: "non, masks/ reste fixe" -- its bake pipeline has a
+		User 2026-09-05: "non, masks/ reste fixe" -- its bake pipeline has a
 		stricter structural reason to keep a dedicated folder).
 
 		Rescanned fresh on every call (cheap enough to just always redo

@@ -76,7 +76,7 @@ def _bone_inv_bind_matrices(bone_names, skeleton):
 	every shape the way pynel.ryzom_skin.bone_skin_matrices_for_mesh() does
 	(fine for its original one-shape use case, the dominant avoidable
 	per-frame cost once Bind preview started re-skinning ~8 shapes at once,
-	bug found 2026-08-31, Nuno: "10 fps de perdu"). Identity for any bone
+	bug found 2026-08-31, User: "10 fps de perdu"). Identity for any bone
 	missing from `skeleton.bone_map`."""
 	matrices = numpy.empty((len(bone_names), 4, 4), dtype=numpy.float32)
 	for i, name in enumerate(bone_names):
@@ -161,7 +161,7 @@ def _reskin_state(state, bone_world_matrices):
 	`state.vdata` -- the vectorized (numpy) math ObjectEditorApp._update_skin_preview()
 	used to do inline for the loaded shape's own live re-skin, factored out here
 	so ObjectEditorApp._update_assembled_creature_skin() can reuse it for every
-	body-part shape of an assembled Bind-preview creature too (2026-08-31, Nuno:
+	body-part shape of an assembled Bind-preview creature too (2026-08-31, User:
 	"Possible d'avoir un bouton pour lancer l'animation?"). No-op if `state.vdata`
 	isn't built yet."""
 	if state.vdata is None:
@@ -307,7 +307,7 @@ class _MrmSkinState:
 	(shape_geometry._resolve_lod_geomorphs()'s own numpy equivalent --
 	precomputed once here as (dst, src) index arrays, applied every frame
 	instead of once at build time, see _reskin_mrm_state()). Bug found
-	2026-08-31, Nuno: "vu que tout le corps + cheveux bougent, ben le visage
+	2026-08-31, User: "vu que tout le corps + cheveux bougent, ben le visage
 	doit bouger aussi" -- face pieces were rendering skinned but frozen at
 	whatever pose they were built with, the same limitation
 	ObjectEditorApp._rebuild_geometry() already accepts for the *main*

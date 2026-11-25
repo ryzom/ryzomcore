@@ -47,7 +47,7 @@ _DEFAULT_MATERIAL_NAME = "__default__"  # faces with no `usemtl` in effect
 # of these off the NeL-material-plugin instance the artist assigns in 3ds Max,
 # unrelated to the imported source file's own data -- confirmed by comparing
 # a real Cinema4D->.fbx->3dsMax->.shape export against the same .fbx imported
-# directly through here). That call was reversed 2026-09-06 (Nuno): it broke
+# directly through here). That call was reversed 2026-09-06 (User): it broke
 # Forgery's own export->reimport round-trip validation (mesh_skel_anim_io.md)
 # by always discarding the very material colors the export step had just
 # written, and there's no way to tell "genuine 3ds Max import" from "Forgery's
@@ -335,7 +335,7 @@ def _assemble_mesh(
 		# reader returns it as-is, unflipped, verified 2026-09-05 by
 		# comparing a .dae/.fbx/.glb export of the same shape reimported
 		# back: dae/fbx agreed on V, glb's V was their exact `1-v` mirror
-		# until this exception was added (Nuno: "les textures sont de
+		# until this exception was added (User: "les textures sont de
 		# nouveau en miroir horizontal" reimporting a Forgery-exported .glb).
 		channels["TexCoord0"] = [(u, 1.0 - v if flip_v else v) for u, v in texcoords]
 		types[2] = 4  # TexCoord0: float2
@@ -493,7 +493,7 @@ def _yup_to_zup(v):
 	used for .dae/.fbx/.gltf): .obj has no up-axis metadata at all, same
 	de facto Y-up convention as every format here (see shape_export.py's own
 	_zup_to_yup(), this function's exact inverse) -- never converted on
-	import before (found 2026-09-05, Nuno: "obj -> shape : pas bon, Y-Up",
+	import before (found 2026-09-05, User: "obj -> shape : pas bon, Y-Up",
 	once _export_obj() started correctly writing real Y-up .obj files)."""
 	x, y, z = v
 	return (x, -z, y)
@@ -1027,7 +1027,7 @@ def _find_armature_root(node, bone_names, parent=None):
 	"Spider_Armature" in `spider.dae`), but broke silently reimporting
 	Forgery's own exports: `shape_export.py`'s own exporter always names
 	that wrapper node literally "Armature", which never contains the file's
-	name (found 2026-09-05, Nuno: "l'armature peut avoir n'importe quel nom,
+	name (found 2026-09-05, User: "l'armature peut avoir n'importe quel nom,
 	nan?" -- correct, there is no naming convention to rely on at all, from
 	any tool). No transform tracking here: the node hierarchy is only ever
 	used to find bone names/parentage, never for transform math -- see
@@ -1081,7 +1081,7 @@ def extract_skeleton(path: Path) -> Optional[Tuple[str, SkeletonShape]]:
 	*starting from the armature's own node* as two earlier, both broken,
 	versions of this function did. Found broken 2026-09-05 on a real file
 	(`tests/spider.dae`), confirmed with `(IA_AGENT_DEBUG)` prints against
-	real assimp-py output before fixing (Nuno: "le squelette est enorme...
+	real assimp-py output before fixing (User: "le squelette est enorme...
 	l'araigné n'est pas du tout alignée", then, after the first fix, "le skel
 	n'est plus dans la bonne direction (rotation de 90°)" + "l'echelle n'est
 	toujours pas bonne"):
@@ -1342,7 +1342,7 @@ def extract_animation(path: Path, skeleton: SkeletonShape) -> List[Tuple[str, "A
 	node's own arbitrary object-level transform (the same one
 	extract_skeleton() had to avoid for its OWN bind-pose math, see its
 	docstring) into every TOP-LEVEL bone's animated samples with nothing to
-	cancel it against -- found 2026-09-05, Nuno: "quand j'applique une
+	cancel it against -- found 2026-09-05, User: "quand j'applique une
 	animation l'araignée devient super grande", the exact same class of bug
 	extract_skeleton() itself needed 3 iterations to fix.
 

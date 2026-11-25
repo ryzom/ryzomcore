@@ -19,7 +19,7 @@ reconstruct a creature visually), not the raw sheets.
 Object-in-hand slots (weapons/shields) are deliberately excluded: their
 in-game bind point is hardcoded in character_cl.cpp (box_arme/
 box_arme_gauche/Box_bouclier), not data-driven -- out of scope for this
-feature (confirmed with Nuno, 2026-08-30).
+feature (confirmed with User, 2026-08-30).
 """
 
 import json
@@ -39,7 +39,7 @@ _WORKSPACE_CACHE_RELATIVE_PATH = ("build", "creatures_cache.json")
 # corrections to the Bind preview's slot auto-detect (shape_slot_index.json,
 # built offline from real item.packed_sheets data), for whenever that's
 # wrong or missing for a given shape. Kept Forgery-side, not in the .shape
-# file itself (confirmed 2026-08-30, Nuno asked about a "user field" in the
+# file itself (confirmed 2026-08-30, User asked about a "user field" in the
 # .shape format -- CMeshBase::serialMeshBase(), mesh_base.cpp, has none;
 # every field is individually versioned/serialized, adding one is an engine
 # format-bump, out of scope here).
@@ -191,7 +191,7 @@ def resolve_cache_path(workspace_dir: Optional[Path]) -> Path:
 def load_creature_entries(path: Path) -> List[Tuple[str, str]]:
 	"""Parses a creatures_ref.txt: "<sheet> [display name]" per line
 	(whitespace-separated). `sheet` is the .creature sheet's stem, no
-	extension -- entries here are always .creature (Nuno, 2026-08-30). The
+	extension -- entries here are always .creature (User, 2026-08-30). The
 	rest of the line is an optional free-form display label (may contain
 	spaces, e.g. "Fyros Male") shown everywhere in Patina's UI and used as
 	the cache key -- falls back to `sheet` itself when omitted. Blank lines

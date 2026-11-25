@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (C) 2026  Nuno Gonçalves (Ulukyn) <nuno@troispetits.net>
+# Copyright (C) 2026 Nuneo (nuno@troispetits.net)
 # Copyright (C) 2026  Claude Sonnet 5 (Anthropic) <noreply@anthropic.com>
 #
 # This program is free software: you can redistribute it and/or modify
@@ -18,7 +18,7 @@
 """Pure Panda3D geometry-building helpers for `.primitive` flora placement
 points (project-todos/forgery/landscape_editor__primitives_view.md) -- first
 version, visualisation only (a simple point marker per `CPrimPoint`, not the
-real `.shape`/`.plant` -- Nuno 2026-09-15: "on va commencer juste par
+real `.shape`/`.plant` -- User 2026-09-15: "on va commencer juste par
 afficher des points"). Mirrors zone_geometry.py/ig_geometry.py's "no app
 dependency" rule: the caller (landscape_editor.py) does all Panda3D
 scene-graph attachment, this module only turns already-loaded pynel data
@@ -42,7 +42,7 @@ _DIFF_EXTRA_COLOR = _FLORA_MARKER_COLOR  # pink -- in .ig, no matching .primitiv
 
 
 def marker_color_for_point(point) -> tuple:
-	"""(r, g, b, a) for `point`'s own `diff` property (Nuno 2026-09-15):
+	"""(r, g, b, a) for `point`'s own `diff` property (User 2026-09-15):
 	`"missing"` -> green, `"extra"` -> pink, absent (no diff info, e.g. every
 	continent without a measured `.ig` discrepancy) -> the plain default
 	pink, same as before this distinction existed."""

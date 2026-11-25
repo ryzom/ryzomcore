@@ -135,7 +135,7 @@ class Settings:
 	# _draw_global_panoply_section()).
 	text_editor_path: Optional[str] = None
 	# Folder containing the native Ryzom pipeline tool executables -- e.g.
-	# zone_welder (never a Python port -- too slow, decision Nuno 2026-09-08),
+	# zone_welder (never a Python port -- too slow, decision User 2026-09-08),
 	# used by Atyscape's "Build" pipeline (land_build.py) and other tools
 	# (e.g. zone_dependencies) resolved by name from the same folder without
 	# a settings field of their own. Generic, suite-wide
@@ -184,13 +184,13 @@ class Settings:
 	panel_states: Dict[str, PanelState] = field(default_factory=dict)
 	# Atyscape's per-build-stage zone color overrides (project-todos/forgery/
 	# landscape_editor__land_composition.md step 4's live color-tuning UI,
-	# Nuno 2026-09-12) -- keyed by stage ("0".."3", zone_geometry.
+	# User 2026-09-12) -- keyed by stage ("0".."3", zone_geometry.
 	# zone_build_stage()'s own scale), each a ["#RRGGBB", "#RRGGBB"] low/high
 	# pair (hex, hand-editable). A stage absent from this dict just uses
 	# zone_geometry._STAGE_COLORS' own built-in default for it.
 	landscape_zone_stage_colors: Dict[str, List[str]] = field(default_factory=dict)
 	# Atyscape's "Low Poly" terrain toggle (project-todos/forgery/
-	# landscape_editor__low_poly_mode.md, Nuno 2026-09-14, for weak GPUs) --
+	# landscape_editor__low_poly_mode.md, User 2026-09-14, for weak GPUs) --
 	# halves each patch's tessellation grid; False (normal quality) by
 	# default.
 	landscape_low_poly: bool = False
@@ -198,7 +198,7 @@ class Settings:
 	# convention of most 3D tools, vs Ryzom's Z-up) -- see OrbitCamera.y_up.
 	orbit_y_up: bool = False
 	# Last continent successfully opened in Atyscape's landscape editor
-	# (project-todos/forgery/landscape_editor__startup_prefs.md, Nuno
+	# (project-todos/forgery/landscape_editor__startup_prefs.md, User
 	# 2026-09-19), offered for reload at the next launch -- same
 	# restore-on-launch idea as last_folder/last_shape_path above, applied
 	# to landscape_editor.py instead of object_editor.py. None until a

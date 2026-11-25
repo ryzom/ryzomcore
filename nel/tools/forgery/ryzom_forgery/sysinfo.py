@@ -83,7 +83,7 @@ class SysInfoBar:
 		# already sized to an EXACT pixel width via imgui.calc_text_size()
 		# (no allowance for margin) -- Widget's own default margin=2 would
 		# shrink their content area past that exact size (ui/box_panel.py,
-		# box_ui_migration__explorer_panel.md, Nuno 2026-09-20).
+		# box_ui_migration__explorer_panel.md, User 2026-09-20).
 		row.add(LabelWidget(fps_text, dock="left", align="center", margin=0.0,
 		                     h=imgui.calc_text_size(fps_text).x, v=line_height))
 

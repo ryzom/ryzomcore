@@ -71,7 +71,7 @@ _SKELETON_LINES_COLOR = (1.0, 0.5, 0.0, 1.0)
 
 def _build_skeleton_lines_geom(skeleton, bone_world_matrices):
 	"""LineSegs stick-figure skeleton: one segment per non-root bone, from its
-	own world-space position to its father's -- lets Nuno see where the bones
+	own world-space position to its father's -- lets User see where the bones
 	actually sit relative to the mesh in the Skinning preview panel, useful
 	even in bind pose with no animation loaded ("[...] sans anim c'est pas
 	simple à voir", 2026-09-05). `bone_world_matrices` (see
@@ -122,7 +122,7 @@ def _build_sun_globe_geom(length):
 	direction indicator, and no adjustable distance -- both tried, both
 	dropped as more distracting than useful / not actually meaningful (a
 	DirectionalLight has no position at all, so a "distance" control had
-	nothing real to represent -- 2026-09-02, Nuno)."""
+	nothing real to represent -- 2026-09-02, User)."""
 	radius = length * _SUN_GLOBE_FRACTION
 	center_y = -length * _SUN_GLOBE_DISTANCE_FACTOR
 
@@ -208,7 +208,7 @@ def _is_shape_skinned(shape_value):
 # Flat opaque black -- reads as an actual (approximate) cast shadow, not a
 # debug gizmo, so no bright/distinct color needed like the other overlays.
 # Deliberately opaque, not semi-transparent (tried first, dropped 2026-09-03,
-# Nuno: overlapping triangles double up under alpha blending, showing as
+# User: overlapping triangles double up under alpha blending, showing as
 # visible streaking where the mesh's own triangles overlap) -- fully opaque
 # means overlap is invisible, every triangle just paints the same color.
 _SHADOW_SKIN_COLOR = (0.0, 0.0, 0.0, 1.0)

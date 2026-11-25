@@ -1,12 +1,12 @@
 """Disposable driver for ui/box_panel.py's Widget-level default margin --
-project-todos/forgery/box_ui_migration__explorer_panel.md (Nuno 2026-09-20:
+project-todos/forgery/box_ui_migration__explorer_panel.md (User 2026-09-20:
 "je pense [qu'il faut] un margin par defaut... autour des widgets qui sont
 visible : boutons, listes, texte, entry, etc..."). Only builds a tree and
 runs it; Box/Widget/LeftPanel/every concrete widget class are the REAL code
 from the project, not redefined here (see .test_box_panel.py's own
 docstring on why a driver script never redefines them).
 
-Several stacked TextInputWidget ("Entry") rows only (Nuno 2026-09-20,
+Several stacked TextInputWidget ("Entry") rows only (User 2026-09-20,
 after confirming the icon/label/combo/list rows all looked correct at an
 exaggerated margin=20: "met que des Entry" -- isolates whether several
 Entries stacked directly on top of each other show a clean, consistent
@@ -87,7 +87,7 @@ class TestWidgetMarginApp(ShowBase):
 		# real Explorer's own build_content_box().
 		#
 		# Row height = frame_height + 2*margin, NOT frame_height alone
-		# (Nuno 2026-09-20: "y a plus de margin la"): imgui.get_frame_height()
+		# (User 2026-09-20: "y a plus de margin la"): imgui.get_frame_height()
 		# is already the natural, no-slack height ImGui itself uses for a
 		# single-line input (its own FramePadding included) -- reserving
 		# exactly that for the ROW leaves NO room to also carve a margin out
@@ -105,7 +105,7 @@ class TestWidgetMarginApp(ShowBase):
 		# ColoredBox exactly at the Entry's own allotted slot (before ITS
 		# OWN margin insets further) -- TextInputWidget draws no background
 		# of its own outside the actual input frame, so without this second
-		# color its real bounds (vs. the row's) are invisible (Nuno
+		# color its real bounds (vs. the row's) are invisible (User
 		# 2026-09-20: "il faut que tu mettre un background sinon on peut
 		# pas bien voir"). Five Entries stacked directly on top of each
 		# other, no separator between them -- isolates whether the gap

@@ -759,7 +759,7 @@ class ShapeIOMixin:
 		# shape (and the navcube gizmo's inner cube, which mirrors
 		# _object_pivot) already shows its real in-game placement instead
 		# of looking wrong until you happen to notice these fields in the
-		# All Properties tab -- previously only rotation was seeded (Nuno,
+		# All Properties tab -- previously only rotation was seeded (User,
 		# 2026-08-31: needed for authoring an attach-point weapon's own
 		# grip-point offset, e.g. after rescaling a shared mesh reused
 		# across several items). A geometry-only replace (_replace_geometry(),
@@ -1004,7 +1004,7 @@ class ShapeIOMixin:
 		(_frame_camera(), see viewport_transform.py) -- fine for a fresh
 		shape load, but not for the Smoothing section's Apply button or a
 		post-save refresh: re-centering/re-zooming the view on every click
-		while inspecting a specific spot on the mesh is disorienting (Nuno,
+		while inspecting a specific spot on the mesh is disorienting (User,
 		2026-09-15). Saves/restores the orbit camera's own state around the
 		call instead of touching _rebuild_geometry() itself, which other
 		callers (a fresh shape load) still want reframing from."""

@@ -158,7 +158,7 @@ class LiveDataSetupDialog:
 		style = imgui.get_style()
 		# Two icon buttons on this row now (folder picker + refresh) --
 		# available must reserve space for both, not just one, or the
-		# second overflows the window's right edge (found by Nuno,
+		# second overflows the window's right edge (found by User,
 		# 2026-09-03, right after adding the refresh button here).
 		button_width = imgui.calc_text_size(fa_icons.ICON_FA_FOLDER_OPEN).x + style.frame_padding.x * 2
 		available = (imgui.get_content_region_avail().x - imgui.calc_text_size(label).x
@@ -177,7 +177,7 @@ class LiveDataSetupDialog:
 		# hashes its ID from the label text alone when there's no "##" in it,
 		# so two buttons with the exact same icon glyph and no window/PushID
 		# boundary between them resolve to the SAME widget ID (found by
-		# Nuno, 2026-09-03 -- same class of mistake to watch for on every
+		# User, 2026-09-03 -- same class of mistake to watch for on every
 		# icon-only button added next to an existing one in the same scope).
 		if _icon_button(fa_icons.ICON_FA_FOLDER_OPEN + "##live-data-folder", "Choose folder..."):
 			self._folder_dialog = pfd.select_folder("Choose Ryzom Live's \"data\" folder", self._settings.live_data_path or "")

@@ -139,7 +139,7 @@ quel module, sans dépendance vers un dossier spécifique à une app.
  son bouton à sa taille naturelle (`imgui.button(icon)` sans `(w, h)`
  explicite) à l'intérieur d'`explorer.py`'s `_ExtraToolbarWidget` — dont le
  rect alloué, lui, est correctement calculé (confirmé par rects de debug,
- Nuno 2026-09-21) mais peut être plus étroit que ce bouton à taille
+ User 2026-09-21) mais peut être plus étroit que ce bouton à taille
  naturelle, qui déborde alors vers le bord droit du panel Explorer. Se
  résoudra de lui-même une fois cette copie migrée vers `IconButtonWidget`
  (qui force toujours `(w, h)`), pas corrigé dans
@@ -176,7 +176,7 @@ quel module, sans dépendance vers un dossier spécifique à une app.
  lieu de `size=`. Resté invisible longtemps sur le vrai Explorer de Patina
  (masqué par un vieux `imgui.ini` avec une taille déjà correcte), révélé
  par `.test_tree_list_widget.py` (fenêtre jamais vue avant) --
- `box_ui_migration__explorer_panel.md`, Nuno 2026-09-20.
+ `box_ui_migration__explorer_panel.md`, User 2026-09-20.
 - Un `imgui.begin_child(size=(w, 0))` (ou toute hauteur `<= 0`) ne veut PAS
  dire "s'ajuster au contenu" en ImGui, mais "remplir l'espace restant du
  PARENT" -- casse toute mesure de hauteur basée sur
@@ -214,7 +214,7 @@ quel module, sans dépendance vers un dossier spécifique à une app.
  `dock="center"` est centré automatiquement sur les deux axes par
  `Box._place_child()`). Un wrapper de ce genre n'est acceptable que comme
  scaffolding strictement temporaire pour poser le fenêtrage d'un premier
- jet, jamais comme livrable final d'une migration (Nuno, 2026-09-19 : "TOUT
+ jet, jamais comme livrable final d'une migration (User, 2026-09-19 : "TOUT
  est a faire en Box, absolument TOUT" -- décision déjà prise une session
  plus tôt en construisant `box.py`/`box_panel.py` mais jamais notée ici,
  perdue avec le script de test jetable de l'époque -- voir aussi

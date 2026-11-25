@@ -11,7 +11,7 @@ the blend/alpha-test constants) and vertex-buffer building
 (`geometry_helpers._build_vertex_data`/`_build_geom`) rather than
 duplicating that logic a second time.
 
-Water detection (project-todos/forgery/landscape_editor.md step 11, Nuno
+Water detection (project-todos/forgery/landscape_editor.md step 11, User
 2026-09-08: no heuristic shortcut, a real per-instance `.ig`+`.shape` check
 only) is `ShapeFile.type_name in WATER_TYPE_NAMES` -- the Python class name
 pynel.ryzom_shape gives a parsed shape value (e.g. "WaterShape"), not the
@@ -40,7 +40,7 @@ from .apps.object_editor_mixins.materials import (
 # WaveMakerShape just a point source, neither goes through iter_render_passes().
 WATER_TYPE_NAMES = ("WaterShape", "WaveMakerShape")
 
-# Cyan, semi-bright, semi-transparent (Nuno 2026-09-13: "tu peux faire l'eau
+# Cyan, semi-bright, semi-transparent (User 2026-09-13: "tu peux faire l'eau
 # semi-transparent?") -- distinct from the terrain's elevation-gradient
 # greens/browns/reds (zone_geometry.py) and from the real textured colors of
 # ordinary mesh instances, so a water instance reads as "water" at a glance.
@@ -159,7 +159,7 @@ def _apply_ig_material(node_path, material, find_file: Callable, texture_cache: 
 	No-op (besides the two-sided/depth-write flags) if `material` is None.
 
 	Ambient forced to max, diffuse/specular/emissive left at the Material
-	default rather than computed from `material`'s own real values (Nuno
+	default rather than computed from `material`'s own real values (User
 	2026-09-13: real per-material diffuse/specular values, combined with
 	whatever lights actually exist in the viewport, made a lot of real
 	instances render solid black -- Atyscape has no proper scene lighting

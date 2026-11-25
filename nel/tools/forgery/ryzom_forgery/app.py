@@ -29,7 +29,7 @@ from .workspace_setup_dialog import WorkspaceSetupDialog
 # merged into the default font so any tool app can use icons_fontawesome_6's
 # ICON_FA_* glyphs in a normal imgui.text/button/etc call instead of a text
 # label -- the default ImGui font alone has no icon glyphs at all. Switched
-# from FA4 2026-09-03 (Nuno): FA4 kept missing icons Forgery actually wanted
+# from FA4 2026-09-03 (User): FA4 kept missing icons Forgery actually wanted
 # (wind, bone, sync, home, save, ...) -- FA6 Solid covers every ICON_FA_*
 # name used across this codebase, see the icons_fontawesome_6 module for the
 # full up-to-date list instead of guessing from FA4-era names.
@@ -84,7 +84,7 @@ def _effective_ui_scale(settings) -> float:
 # are all handled by ui/panel.py's Panel.draw() itself now -- these are only
 # the EXTRA flags a specific panel needs on top of that. sysinfo never wants
 # a scrollbar (a status bar overflowing was always a sizing bug to fix, never
-# something to scroll -- found 2026-09-18, Nuno: "ya un scrollbar").
+# something to scroll -- found 2026-09-18, User: "ya un scrollbar").
 _SYSINFO_EXTRA_FLAGS = imgui.WindowFlags_.no_scrollbar.value | imgui.WindowFlags_.no_scroll_with_mouse.value
 
 # Panda3D's own default window size (~800x600 depending on config.prc) is
@@ -178,7 +178,7 @@ class ForgeryApp(ShowBase):
 		# but disappeared into its own button's idle background). Neutral
 		# gray instead, distinct from window_bg/popup_bg above, so every
 		# icon color (and the existing blue _ACTIVE_COLOR toggle-highlight,
-		# see ui/widgets.py) reads clearly against it (Nuno, 2026-09-03).
+		# see ui/widgets.py) reads clearly against it (User, 2026-09-03).
 		style.set_color_(imgui.Col_.button.value, (0.2, 0.2, 0.2, 1.0))
 		style.set_color_(imgui.Col_.button_hovered.value, (0.28, 0.28, 0.28, 1.0))
 		style.set_color_(imgui.Col_.button_active.value, (0.35, 0.35, 0.35, 1.0))
@@ -417,7 +417,7 @@ class ForgeryApp(ShowBase):
 		# -- the frame's top padding. Worst at small ui_font_size values
 		# (9-12) combined with a high ui_scale, where a fixed-size icon used
 		# to be proportionally largest relative to the text (reported/
-		# repro'd by Nuno, 2026-09-04).
+		# repro'd by User, 2026-09-04).
 		icon_font_size = self._ui_font_size_base * self._ui_scale
 		if not _ICON_FONT_PATH.exists():
 			self.large_icon_font = None
@@ -438,7 +438,7 @@ class ForgeryApp(ShowBase):
 		via the default `_draw_left_panel()` below -- override in a subclass
 		to replace the real-file Explorer with something else entirely
 		(project-todos/forgery/landscape_editor__ig_inspector_tree.md:
-		Atyscape's own `.ig`/`.shape` checkbox tree, Nuno 2026-09-14 -- "vire
+		Atyscape's own `.ig`/`.shape` checkbox tree, User 2026-09-14 -- "vire
 		l'explorer de gauche qui ne sert strictement à rien"). No-op by
 		default -- Patina overrides `_draw_left_panel()` itself instead (its
 		own `LeftPanel` + `Explorer.build_content_box()`, see

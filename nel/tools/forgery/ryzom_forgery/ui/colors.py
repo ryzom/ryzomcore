@@ -3,7 +3,7 @@ copy in this codebase (see ui/widgets.py's own: each module still keeps its
 own tiny _icon_button rather than sharing one -- see that pattern's own
 docstring note -- but they all pick their icon's color through this one
 shared, pure lookup so the same icon glyph always gets the same color
-everywhere, not a fresh random pick per launch (confirmed with Nuno,
+everywhere, not a fresh random pick per launch (confirmed with User,
 2026-09-03: seeded by the icon itself, not truly random).
 
 Deliberately NOT applied to navcube.py's own gizmo buttons (status/mode
@@ -18,11 +18,11 @@ import hashlib
 # overlays and the light Settings-tab background -- and now that
 # Col_.button/hovered/active are neutral gray (see app.py, was ImGui's own
 # default blue) rather than a competing hue, back to this original, softer
-# HSL(hue, ~40%, ~68%) pastel rendering (Nuno, 2026-09-03: "on aurait du
+# HSL(hue, ~40%, ~68%) pastel rendering (User, 2026-09-03: "on aurait du
 # faire ça des le debut" re: fixing the button background instead of
 # picking louder icon colors -- see the 65%/60% version's own history in
 # git log for the more saturated alternative this replaced). Hues taken
-# from Nuno's given 6 (an Everforest-style accent set) + 6 filled into the
+# from User's given 6 (an Everforest-style accent set) + 6 filled into the
 # remaining gaps around the hue wheel (roughly 20=orange, 62=olive,
 # 205=sky, 245=indigo, 285=purple, 350=coral).
 _PASTEL_PALETTE = (

@@ -36,11 +36,11 @@ Closes `project-todos/forgery/mesh_skin_export.md`'s "migrer `_export_obj`" chan
 
 **`.obj` export migrated to `assimp_py`** (`shape_export.py`): `_export_obj()` now delegates to `_export_via_assimp()` like `.dae`/`.fbx`/`.gltf`/`.glb`, instead of the old hand-written `.obj`+`.mtl` writer (removed, ~100 lines) -- same axis/UV handling as the other formats, one less place for that class of bug to be fixed twice. `_export_via_assimp()` now also adds the sibling `.mtl` assimp writes to the returned file list (previously untracked, so the zip-export path silently dropped it). Required two fixes in `assimp_py` itself (see its own `logs/assimp_py.md`, 2026-09-05): the OBJ exporter wasn't even compiled into the wheel, and export failures always reported an empty error message regardless of the real cause (`aiGetErrorString()` only ever covers imports).
 
-**`default_pos`/`default_pivot`/`default_scale` now baked at export, not just rotation** (`shape_geometry.py::bake_default_transform_into_geom()`, replacing the rotation-only `rotate_mesh_geom()`): found by Nuno testing a shape with a non-null `default_pos` -- it always came back at the world origin after an export/reimport round trip, because `export_shape()` only ever baked `default_rot_quat` into the exported vertices, silently dropping position and scale. Fixed by baking the full transform (`v' = pos + pivot + rot*(scale*(v - pivot))`, matching `ITransformable::updateMatrix()`), same as rotation already was. Known limitation carried over from the rotation-only version: normals are only rotated, never scaled -- correct for the uniform scale every known shape uses, wrong for a hypothetical non-uniform `default_scale`.
+**`default_pos`/`default_pivot`/`default_scale` now baked at export, not just rotation** (`shape_geometry.py::bake_default_transform_into_geom()`, replacing the rotation-only `rotate_mesh_geom()`): found by User testing a shape with a non-null `default_pos` -- it always came back at the world origin after an export/reimport round trip, because `export_shape()` only ever baked `default_rot_quat` into the exported vertices, silently dropping position and scale. Fixed by baking the full transform (`v' = pos + pivot + rot*(scale*(v - pivot))`, matching `ITransformable::updateMatrix()`), same as rotation already was. Known limitation carried over from the rotation-only version: normals are only rotated, never scaled -- correct for the uniform scale every known shape uses, wrong for a hypothetical non-uniform `default_scale`.
 
-**Reimported material colors no longer forced to fixed defaults** (`shape_import.py::_build_material()`/`_build_material_from_assimp_material()`/`build_mesh()`'s `material_for()`): found by Nuno noticing a reimported shape looked much less lit than the original. Root cause: every import path (`.obj`/`.dae`/`.fbx`/`.gltf`) always discarded the source file's own diffuse/ambient/specular/emissive/shininess/opacity, replacing them with fixed values matching 3ds Max's own NeL-exporter defaults -- deliberate up to now (an artist re-does materials by hand anyway for a genuine 3ds Max import), but incompatible with Forgery's own export->reimport round-trip validation, which this whole changelog entry is part of: the export step already wrote real colors, the reimport step then threw them away regardless. Now these properties are read from the source file when present (`COLOR_DIFFUSE`/`COLOR_AMBIENT`/`COLOR_SPECULAR`/`COLOR_EMISSIVE`/`SHININESS`/`OPACITY` for assimp-based imports, `Kd`/`Ka`/`Ks`/`Ke`/`Ns`/`d`/`Tr` for `.obj`'s own `.mtl`, `Ke` parsing added to `parse_mtl()` since it was missing entirely), falling back to the old fixed defaults only for whichever property the source file didn't specify. No file format can tell "genuine 3ds Max import" and "Forgery's own round trip" apart, so this now applies to both.
+**Reimported material colors no longer forced to fixed defaults** (`shape_import.py::_build_material()`/`_build_material_from_assimp_material()`/`build_mesh()`'s `material_for()`): found by User noticing a reimported shape looked much less lit than the original. Root cause: every import path (`.obj`/`.dae`/`.fbx`/`.gltf`) always discarded the source file's own diffuse/ambient/specular/emissive/shininess/opacity, replacing them with fixed values matching 3ds Max's own NeL-exporter defaults -- deliberate up to now (an artist re-does materials by hand anyway for a genuine 3ds Max import), but incompatible with Forgery's own export->reimport round-trip validation, which this whole changelog entry is part of: the export step already wrote real colors, the reimport step then threw them away regardless. Now these properties are read from the source file when present (`COLOR_DIFFUSE`/`COLOR_AMBIENT`/`COLOR_SPECULAR`/`COLOR_EMISSIVE`/`SHININESS`/`OPACITY` for assimp-based imports, `Kd`/`Ka`/`Ks`/`Ke`/`Ns`/`d`/`Tr` for `.obj`'s own `.mtl`, `Ke` parsing added to `parse_mtl()` since it was missing entirely), falling back to the old fixed defaults only for whichever property the source file didn't specify. No file format can tell "genuine 3ds Max import" and "Forgery's own round trip" apart, so this now applies to both.
 
-Verified by Nuno: `.obj` export succeeds and reimports at the correct position; a reimported shape's material now matches the original's brightness.
+Verified by User: `.obj` export succeeds and reimports at the correct position; a reimported shape's material now matches the original's brightness.
 
 ## 2026-09-05 — ✨ Add a uniform-scale link toggle to the Transform panel's Scale row, Forgery 3.4.1
 
@@ -291,7 +291,7 @@ can't recur.
 ## 2026-09-04 — 🐛 Scale merged icon glyphs to the UI font size, Forgery 3.1.2
 
 A user on Windows reported tabs and some buttons (e.g. Save) missing their
-top padding. Reproduced locally on Linux (Nuno, 2026-09-04) with a DPI scale
+top padding. Reproduced locally on Linux (User, 2026-09-04) with a DPI scale
 of 1.5-2.0 combined with a small UI font size (9-12pt) -- any font family,
 worse the larger the gap between the DPI scale and the font size, and
 outright cropped at DPI 1.5 with a 9pt font.
@@ -375,7 +375,7 @@ pattern -- game data is fixed, not user-edited) against a cache at
 blocking progress popup (`live_data_index_dialog.py`, same pattern as
 `panoply_ui.py`'s bake popup) whenever a source file's hash changes.
 
-Design correction along the way (Nuno): originally planned to key this index
+Design correction along the way (User): originally planned to key this index
 by `.skel`, but a `.skel` can be shared by several `.creature` each with
 their own `anim_set_base_name` (12/91 skels on real data) -- resolving via
 the `.creature` (what a `.shape` actually belongs to, through its
@@ -424,7 +424,7 @@ just get copied through byte-for-byte, unedited, by every Forgery tool that
 touches geometry -- fine as long as nothing did. Investigated 2026-09-02/03:
 confirmed on real live data
 (`~/.local/share/Ryzom/ryzom_live/data/characters_shapes.bnp`) that this is
-a real, not just theoretical, gap -- Nuno's own hand-made cross-race
+a real, not just theoretical, gap -- User's own hand-made cross-race
 hairstyle variants (`fy_hof_cheveux_medium01_ma/_tr/_zo.shape`) ship with a
 completely empty `CShadowSkin`, because whatever produced them (before
 `hairstyle_conform.py` existed) never (re)ran the offline
@@ -471,7 +471,7 @@ needing to know whether a shape is a creature or a character piece.
 writing its conformed boundary positions back. New standalone CLI
 `apps/rebuild_shadow_skin.py` (mirrors `hairstyle_conform.py`'s own
 structure) rebuilds one independently of any edit, with an optional
-`--lod` override -- e.g. to backfill Nuno's pre-existing empty
+`--lod` override -- e.g. to backfill User's pre-existing empty
 `_ma`/`_tr`/`_zo` variants.
 
 **Patina ground-shadow preview**: opt-in viewport toggle (new icon next to
@@ -481,7 +481,7 @@ plane along the Lighting panel's own current sun direction (no new light
 control needed), rendered as a flat opaque black shape (tried
 semi-transparent grey first, dropped: overlapping triangles double up
 under alpha blending into visible streaking -- opaque sidesteps that
-entirely, 2026-09-03, Nuno). Works with or without a skeleton loaded in
+entirely, 2026-09-03, User). Works with or without a skeleton loaded in
 Skinning preview -- unposed/static without one, live-reposed every frame
 with one, same "no skeleton needed for a static render" fallback the main
 mesh already has. Deliberately not a real shadow-map render: no soft
@@ -512,7 +512,7 @@ intensity always matches the manual baseline regardless of heading (a first
 version simulated a day/night cycle, dimming based on heading via
 `sin()`, but that meant a manually-set heading and the same heading reached
 via Play disagreed on how bright it looked -- confusing, dropped per
-Nuno's call after live testing). A small solid unlit yellow globe gizmo
+User's call after live testing). A small solid unlit yellow globe gizmo
 (`geometry_helpers._build_sun_globe_geom()`, a coarse 6x8 UV sphere,
 position+color vertex format) marks the sun's direction in the viewport,
 sized off the loaded shape's bbox and positioned ~2x its radius out, synced
@@ -529,7 +529,7 @@ existing `material_options.md` doc-hint keys (`basic-colors`/
 `specular-glossiness`/`self-illumination`) instead of new ones that didn't
 exist yet.
 
-**Investigated at Nuno's request**: does the real game even render
+**Investigated at User's request**: does the real game even render
 per-pixel specular, i.e. would `shininess` matter more if Patina's preview
 used a shader instead of Panda3D's classic fixed-function per-vertex
 lighting? Checked the real client's OpenGL driver
@@ -592,7 +592,7 @@ then `no_move` is dropped so it can be dragged anywhere and stays there
 (Dear ImGui's own per-window state remembers position without any code on
 this app's side).
 
-Confirmed live (Nuno) what actually forced this rework: Dear ImGui does not
+Confirmed live (User) what actually forced this rework: Dear ImGui does not
 cleanly support two independently-opened top-level modals/panels fighting
 over placement on the same frames -- the new Lighting panel landing exactly
 on Bind preview wasn't just a stacking-math mistake, it exposed that the
@@ -624,7 +624,7 @@ exclusions) before either dispatch mode -- previously not checked at all
 here, so an excluded folder (e.g. `build/`) could still trigger a
 re-import/re-convert.
 
-**Flattened outputs, per Nuno's direction**: `tex_dds_sync.py`'s
+**Flattened outputs, per User's direction**: `tex_dds_sync.py`'s
 `.tga`/`.png` -> `.dds` mirror is now flat in `build/dds/<stem>.dds`
 (fixes a found pre-existing bug in passing: this module read/wrote a
 top-level `<workspace>/dds/`, but `workspaces.py` actually creates
@@ -654,7 +654,7 @@ any other). A conflict resolved from outside the popup (one file
 deleted/renamed by hand) is dropped silently, no stale popup.
 
 **2 real popup bugs found and fixed while testing this on the real
-machine** (Nuno): the new conflict popup could open before the very first
+machine** (User): the new conflict popup could open before the very first
 ImGui frame (background-thread startup scan, same class of bug already
 known for the reopen-last-shape popup) -- fixed with
 `center_next_popup(always=True)`. Worse: this popup (and the pre-existing
@@ -699,7 +699,7 @@ preview widgets, Multi Bitmap editor, workspace texture combo/copy),
 `panoply_ui.py` (global Panoply section, live-preview freshness tracking,
 masks, real bake + progress popup), `materials.py` (material apply/reapply,
 color/texture editing, Textures/Materials tabs), and last -- deliberately
-saved for last per Nuno's call, since it's the largest and most
+saved for last per User's call, since it's the largest and most
 state-coupled -- `creature_bind.py` (Skinning preview + Bind preview:
 creature assembly, slot override/attach-point placement, live re-skin).
 `object_editor.py` itself is now reduced to imports, a handful of small
@@ -1320,7 +1320,7 @@ the diffuse alpha is instead a mask for a dedicated stage-1 specular/gloss map
 
 Follow-up to the panoply_files.txt fixes right below: once those made
 `ryw_mark1_hof_caster01_pantabottes`'s "User color" buttons actually show up, the shape
-still rendered blank/white until Nuno clicked one himself -- `_panoply_selection` starts
+still rendered blank/white until User clicked one himself -- `_panoply_selection` starts
 empty on every shape load, and nothing was proactively filling it in even though a real
 variant was right there to show by default.
 
@@ -1334,7 +1334,7 @@ state) doesn't get silently re-defaulted right back on the next frame.
 
 ## 2026-08-29 — ✨ Prioritize ryzom-data's own panoply_files.txt over the shipped .bnp's
 
-Nuno hit this directly: Patina wasn't showing any Panoply masks/variants for
+User hit this directly: Patina wasn't showing any Panoply masks/variants for
 `ryw_mark1_hof_caster01_pantabottes` even though the `.dds` files already exist under
 `ryzom-data/final_bnps/characters_maps_hr/mark_1/` -- traced to `search_paths_dialog.py`
 picking up `panoply_files.txt` opportunistically from whichever `characters_maps_hr.bnp`
@@ -1342,7 +1342,7 @@ it finds along the user's generic search paths, a shipped copy that only reflect
 last real `hls_bank_maker` build and had simply never been regenerated for the hof
 variant (only "hom" has ever gone through `panoply_maker` -- see the
 panoply-runtime-tint chantier). `ryzom-data`'s own `final_bnps/characters_maps_hr/panoply_files.txt`
-is the working copy Nuno edits by hand as new items are added, and already lists the hof
+is the working copy User edits by hand as new items are added, and already lists the hof
 entries.
 
 New `SearchPathsDialog._load_ryzom_data_panoply_variants()`: reads that file directly via
@@ -1375,7 +1375,7 @@ The real Panoply bake (`_bake_panoply_real`/`_bake_panoply_real_all`) used to ru
 synchronously on the main thread -- fine for one texture, but slow enough overall
 (~1s/variant, per the earlier cross-validation timing) that baking several textures at
 once (the new "bake all" button) froze the whole UI for however long that took, with no
-feedback. Nuno asked for a progress popup (current texture, current variant, an overall
+feedback. User asked for a progress popup (current texture, current variant, an overall
 bar) -- which needs the bake to actually run off the main thread for the UI to keep
 redrawing while it works.
 
@@ -1442,7 +1442,7 @@ Exact imgui_bundle API names used here (`TabItemFlags_.set_selected`,
 `begin_tab_item_simple`'s `flags` param, `set_next_item_open`) weren't verifiable from the
 sandbox (no panda3d/imgui_bundle installed there) -- written by convention with the rest
 of this codebase's already-working imgui_bundle usage. Validated on the real machine
-(2026-08-29, Nuno): works as designed, no API mismatch.
+(2026-08-29, User): works as designed, no API mismatch.
 
 ## 2026-08-29 — ✨ Patina: text editor for panoply.cfg, bake-all button
 
@@ -1512,7 +1512,7 @@ at `<ryzom-data>/final_bnps/characters_maps_hr/`. `merge_panoply_files_txt()`
 never reorders existing lines (only appends new names, minimal diff against
 the real file); `load_or_empty_hlsbank()` starts from an empty
 `HLSTextureBank()` if the real `characters.hlsbank` doesn't exist yet
-(true as of this writing -- Nuno hasn't copied it into `ryzom-data` yet);
+(true as of this writing -- User hasn't copied it into `ryzom-data` yet);
 consecutive bakes in one session accumulate into `build/`'s own state
 (`_pick_existing()` prefers `build/`'s own files over the pristine
 `ryzom-data` ones once they exist) rather than each restarting from
@@ -1555,13 +1555,13 @@ New `dds_export.save_rgba()` (TGA/PNG writer, symmetric to the existing
 `load_rgba()`) needed for writing the full-res baked outputs.
 
 **Live preview didn't pick up an edited workspace `panoply.cfg`.** Caught
-while reasoning through the design (Nuno asked directly): neither
+while reasoning through the design (User asked directly): neither
 `_texture_cache` nor `panoply_live.LiveColorizeCache` key on the color
 parameters themselves (only on base name/axes/source mtimes), so an edited
 `.cfg` was invisible to both even though `panoply_config.py` itself already
 reloads it lazily by mtime -- the already-rendered textures just stayed
 cached forever. First instinct was adding the `.cfg`'s mtime to
-`_update_texture_freshness()`'s existing per-second poll, but Nuno pointed
+`_update_texture_freshness()`'s existing per-second poll, but User pointed
 out the workspace already has an event-driven watcher
 (`workspace_watch.WorkspaceWatcher`) used for `tex/`/`imports/` -- and since
 (unlike base textures/masks, which can live anywhere in search paths) a
@@ -1629,7 +1629,7 @@ both the C++ and Python versions can eventually be cross-validated the same way
   (`color_modifier.cpp`). The existing `panoply_colorize.py` (built for object_editor's
   live Panoply preview) already ports the same math, but its hue average is a vectorized
   order-*independent* circular mean, explicitly not aiming for bit-exact parity --
-  confirmed with Nuno this divergence reaches `.hlsinfo`'s `DHue` field (the only
+  confirmed with User this divergence reaches `.hlsinfo`'s `DHue` field (the only
   *measured* value; `DLum`/`DSat` are copied straight from config) and would break
   byte-exact cross-validation. Decision: keep `panoply_colorize.py`'s fast approximation
   for the interactive live-preview path, add this exact/sequential port (reuses

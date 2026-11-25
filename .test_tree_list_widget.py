@@ -4,7 +4,7 @@ tree and runs it; TreeListWidget/LeftPanel themselves are the REAL code
 from the project, not defined here (see .test_box_panel.py's own docstring
 on why a driver script never redefines them).
 
-A 200px LeftPanel, padding=20 (Nuno 2026-09-20: "un padding de 20 au panel
+A 200px LeftPanel, padding=20 (User 2026-09-20: "un padding de 20 au panel
 qu'on vois si c'est bon"), red window_bg so the panel's real edges are
 unambiguous, filled with a TreeListWidget over fake nested folder/file data
 (no real Explorer/disk involved) -- validates that every row's right edge
@@ -81,7 +81,7 @@ class TestTreeListWidgetApp(ShowBase):
 
 		self.panel = LeftPanel(size=200, title="Fake Explorer", padding=20.0)
 		# auto_height=False (default): v=STRETCH, fills the whole panel
-		# height and scrolls for overflow (Nuno 2026-09-20: "etire le
+		# height and scrolls for overflow (User 2026-09-20: "etire le
 		# TreeView verticalement aussi").
 		self.panel.add(TreeListWidget(
 			lambda w: _draw_fake_tree(_FAKE_TREE), "##fake-tree",
@@ -95,7 +95,7 @@ class TestTreeListWidgetApp(ShowBase):
 		imgui.push_style_color(imgui.Col_.window_bg.value, (1.0, 0.0, 0.0, 1.0))
 		# TreeListWidget's own child window shares Col_.child_bg -- green so
 		# its real confined bounds are visible against the red panel
-		# (Nuno 2026-09-20: "remplis le TreeListWidget de vert").
+		# (User 2026-09-20: "remplis le TreeListWidget de vert").
 		imgui.push_style_color(imgui.Col_.child_bg.value, (0.0, 0.6, 0.0, 1.0))
 		self.panel.layout(available)
 		imgui.pop_style_color()

@@ -24,7 +24,7 @@ def config_dir() -> Path:
 
 def cache_dir() -> Path:
 	"""Same per-OS-convention reasoning as config_dir(), but the real CACHE
-	location on each platform (Nuno 2026-09-12: "c'est tres moche... un
+	location on each platform (User 2026-09-12: "c'est tres moche... un
 	dossier de cache dans le dossier de config" -- zone_cache.py/
 	continent_geom_cache.py used to live under config_dir() itself). Purely
 	disposable/regenerable data belongs here, never user preferences --

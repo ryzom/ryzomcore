@@ -8,7 +8,7 @@ config.py, `getLocationUser()`/`getServersFromIni()`): the user-wide `ryzom.ini`
 lives at `appdirs.user_data_dir("Ryzom", "", roaming=<True|False>)`, whichever of
 the two candidate OS-specific locations actually exists (roaming tried first,
 matching ryztart's own order) -- never a hardcoded path, Forgery is cross-platform
-(confirmed with Nuno, 2026-09-03). Each shard has its own `[<ShardName>] location
+(confirmed with User, 2026-09-03). Each shard has its own `[<ShardName>] location
 = <install root>` entry (no trailing "data"); "Atys" is the live shard (see
 ryztart's own `sAtys`/`dAtys`), the only one this module cares about.
 """

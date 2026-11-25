@@ -86,7 +86,7 @@ class PipelineDataInstallDialog:
 		# e.g. live_data_setup_dialog.py's path row) to anchor
 		# always_auto_resize's width, so plain text_wrapped() (wrap width
 		# implicitly following the window's own, not-yet-settled width)
-		# collapses to a tiny/squashed column -- found 2026-09-09, Nuno.
+		# collapses to a tiny/squashed column -- found 2026-09-09, User.
 		imgui.push_text_wrap_pos(imgui.get_font_size() * 28)
 		imgui.text_wrapped(f"Éléments manquants : {labels}. Télécharger et installer ?")
 		imgui.pop_text_wrap_pos()

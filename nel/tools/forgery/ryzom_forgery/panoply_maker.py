@@ -24,7 +24,7 @@ rest of the pipeline.
 
 Also has an exact (order-dependent) port of CColorModifier::convertBitmap/
 evalBitmapStats (color_modifier.cpp), used for this offline generation
-path -- confirmed with Nuno (2026-08-29): unlike panoply_colorize.py's
+path -- confirmed with User (2026-08-29): unlike panoply_colorize.py's
 fast vectorized approximation (built for interactive live-preview, and
 explicitly not aiming for bit-exact hue-average parity), this path runs
 once per item and needs to match real .hlsinfo/.hlsbank output, so it pays

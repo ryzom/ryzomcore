@@ -225,7 +225,7 @@ def _assimp_mesh_from_geometry(name, vertex_buffer, indices, material_index, bon
 		# (.dae/.fbx/.gltf alike) expect the OpenGL-style V=0-at-bottom
 		# convention their own importers read verbatim -- without flipping
 		# back here, every exported UV came out vertically mirrored (found
-		# 2026-09-05, Nuno: "uv pas bon, il y a un miroir", exporting to
+		# 2026-09-05, User: "uv pas bon, il y a un miroir", exporting to
 		# .gltf and checking in Blender).
 		texcoords_arg = [[c for u, v in texcoords for c in (u, 1.0 - v)]]
 		num_uv_components = [2]
@@ -394,7 +394,7 @@ def _assimp_scene_from_shape(
 	would also require converting every bone's offset_matrix and the whole
 	skeleton hierarchy consistently, or the skin binding breaks outright
 	(not just a wrong-looking orientation, but a wrong-shaped deformation)
-	-- left as a follow-up once Nuno's own Blender check (mesh_skin_export.md
+	-- left as a follow-up once User's own Blender check (mesh_skin_export.md
 	Étape 7) confirms whether/how badly this needs fixing, rather than
 	shipping unverified axis math for the skinned case blind."""
 	import assimp_py
@@ -444,7 +444,7 @@ def _assimp_scene_from_shape(
 	# FBX-only: without this, FBXExporter.cpp::WriteGlobalSettings() falls back to
 	# UnitScaleFactor=1.0 (FBX's own convention for "these are centimeters"), even though our
 	# data is Ryzom-native meters -- Process_GlobalScale then divides by 100 on reimport,
-	# shrinking everything (found 2026-09-05, Nuno: "il apparait tres petit et tres loin de la
+	# shrinking everything (found 2026-09-05, User: "il apparait tres petit et tres loin de la
 	# camera"). 100.0 declares "1 unit = 100cm = 1 meter", matching our actual data as-is: no
 	# conversion needed, just an honest declaration. .dae/.gltf have no such per-file unit
 	# ambiguity (fixed axis/unit conventions), so this is scoped to .fbx alone.
@@ -524,7 +524,7 @@ def export_shape(
 	of the geometry -- the live shape open in the editor is never mutated --
 	so the exported file shows the shape's real in-game placement, not its
 	raw pre-transform storage pose. A no-op when the transform is identity.
-	Found 2026-09-05 (Nuno: a shape with a non-null default_pos comes back
+	Found 2026-09-05 (User: a shape with a non-null default_pos comes back
 	at the origin after an export/reimport round trip) -- only rotation used
 	to be baked, position/scale were silently dropped."""
 	pos, pivot, quat, scale = shape_default_transform(shape_value)
@@ -584,7 +584,7 @@ def export_assembled_creature(
 	creature_bind.py's own `self._assembled_creature_shape_values`, already
 	masking-correct: a slot holds exactly one piece, the equipment override
 	if any, nothing else to exclude -- see mesh_skel_anim_io.md's own note
-	on this, confirmed by Nuno) into ONE combined skinned export, all
+	on this, confirmed by User) into ONE combined skinned export, all
 	sharing `skeleton`. `animation`, if given, is embedded the same way
 	export_mesh_with_skin() does. `weapon_shape_value`/`weapon_bone_name`
 	(both or neither), if given, add a RIGID (non-skinned) mesh as a child

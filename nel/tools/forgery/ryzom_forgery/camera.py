@@ -338,7 +338,7 @@ class OrbitCamera:
 		real lens FOV -- same `distance * tan(fov / 2)` relationship
 		_pan()/viewport_transform.py's `_move()` already use for the
 		world-span visible at a given distance (project-todos/forgery/
-		landscape_editor__region_management.md step 8 follow-up, Nuno
+		landscape_editor__region_management.md step 8 follow-up, User
 		2026-09-13: a flat `* 0.75` guess under-framed a whole continent --
 		"il faut reculer la caméra... TOUT le quadrillage doit être inclus
 		dans la vue 3D"). Correct for any bounds size/aspect ratio, unlike a
@@ -347,7 +347,7 @@ class OrbitCamera:
 		`margin` (world units, added on EACH side, so it widens both `min_x`/
 		`max_x` and `min_y`/`max_y` by that much) leaves breathing room
 		around the bounds instead of framing them flush against the
-		viewport edges (same follow-up, Nuno: "il faudrait que tu ajoute 1/2
+		viewport edges (same follow-up, User: "il faudrait que tu ajoute 1/2
 		lignes/colonnes de zones virtuelles pour que ça laisse de l'air
 		entre le continent et les bords de la vue 3D").
 
@@ -362,7 +362,7 @@ class OrbitCamera:
 
 		Also accounts for `self.app.explorer_width`/`.panel_width` (project-
 		todos/forgery/landscape_editor__region_management.md step 8 2nd
-		follow-up, Nuno 2026-09-13: "tu tiens bien compte de la taille des
+		follow-up, User 2026-09-13: "tu tiens bien compte de la taille des
 		panneaux de gauche et de droite?" -- root cause of the actual
 		clipping, confirmed by testing: nexus/tryker's math checked out
 		exactly against the FULL window, they just don't have that much
@@ -398,8 +398,8 @@ class OrbitCamera:
 	def retarget(self, target):
 		"""Like frame(), but leaves distance (and heading/pitch) untouched --
 		moves the orbit pivot without zooming (landscape_editor.py's zone
-		selection, project-todos/forgery/landscape_editor.md, Nuno
-		2026-09-11: no automatic zoom on selection). Nuno 2026-09-12: a
+		selection, project-todos/forgery/landscape_editor.md, User
+		2026-09-11: no automatic zoom on selection). User 2026-09-12: a
 		heading/pitch-preserving recompute was tried instead (keep the
 		camera's own world position exactly fixed, only change what future
 		orbiting pivots around) but broke 2D's locked top-down view (heading/
@@ -407,7 +407,7 @@ class OrbitCamera:
 		should keep them fixed) and still visibly moved the camera in 3D --
 		reverted. The 2D/3D distinction is the caller's job now (landscape_
 		editor.py's _select_zone(): skip calling this at all in 2D, since
-		Nuno wants zero camera movement there, no pivot to manage)."""
+		User wants zero camera movement there, no pivot to manage)."""
 		self.target = Point3(target)
 		self._default_target = Point3(self.target)
 		self._update_camera_pos()
@@ -429,7 +429,7 @@ class OrbitCamera:
 		is just this with one of the 6 AXIS_VIEWS), for retargeting to a
 		remembered orientation instead (e.g. restoring the 3D view left
 		behind by a 2D/3D viewport toggle, project-todos/forgery/
-		landscape_editor__2d_3d_toggle.md -- Nuno 2026-09-11: the 3D->2D
+		landscape_editor__2d_3d_toggle.md -- User 2026-09-11: the 3D->2D
 		snap already animates nicely via snap_to_axis(), 2D->3D should feel
 		the same way instead of jumping instantly)."""
 		self._start_anim(heading, pitch, self.world_up())

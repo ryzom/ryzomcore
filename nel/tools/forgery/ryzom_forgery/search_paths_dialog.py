@@ -848,7 +848,7 @@ class SearchPathsDialog:
 		every one of these, not just textures) against this dialog's own
 		scanned (.bnp-aware) index -- see search_paths.find_file() for the
 		matching rules (case-insensitive, extension fallback). Renamed from
-		`find_texture()` 2026-09-14 (Nuno: "find_texture c'est pour trouver
+		`find_texture()` 2026-09-14 (User: "find_texture c'est pour trouver
 		une texture.. pas touts les fichiers") -- it never was texture-only.
 
 		`priority_paths`, if given (a list/tuple of directory paths), is
@@ -857,7 +857,7 @@ class SearchPathsDialog:
 		every call (e.g. one app's own single fixed directory), so this
 		never rescans on the hot path. Falls through to the normal shared,
 		user-configured index (`self._file_entries`) only if nothing matched
-		there. Added 2026-09-14 (Nuno) so one app can force its own trusted
+		there. Added 2026-09-14 (User) so one app can force its own trusted
 		directory to win a same-name collision without touching the shared
 		Search Paths list at all -- found the hard way: a `.ig` instance's
 		`.shape` existed both under the real per-continent pipeline export

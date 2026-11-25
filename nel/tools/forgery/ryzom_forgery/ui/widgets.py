@@ -86,10 +86,10 @@ def _icon_button(icon, tooltip, active=False, square=False, large_font=None, act
 	renders as blank/invisible text instead of readable words. The glyph
 	itself is tinted a deterministic pastel color (see ui/colors.py) --
 	independent of `active`'s own button-background highlight, both can be
-	on at once (confirmed with Nuno, 2026-09-03: no conflict between the
+	on at once (confirmed with User, 2026-09-03: no conflict between the
 	two signals). While `active`, that pastel is darkened first -- the
 	light `active_color` background (gray by default, see _ACTIVE_COLOR)
-	would otherwise wash out a normal light pastel glyph (Nuno, 2026-09-03)."""
+	would otherwise wash out a normal light pastel glyph (User, 2026-09-03)."""
 	icon_color = pastel_color_for(icon)
 	if active:
 		imgui.push_style_color(imgui.Col_.button.value, active_color)
@@ -111,7 +111,7 @@ def _icon_button(icon, tooltip, active=False, square=False, large_font=None, act
 	# _draw_panel_taskbar()'s Wind/Skinning/Bind entries when not
 	# applicable to the loaded shape) never shows its tooltip -- exactly
 	# when a user hovering a grayed-out button most wants to know why
-	# (found by Nuno, 2026-09-03).
+	# (found by User, 2026-09-03).
 	if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled.value):
 		imgui.set_tooltip(tooltip)
 	return clicked

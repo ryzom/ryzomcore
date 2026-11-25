@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (C) 2026  Nuno Gonçalves (Ulukyn) <nuno@troispetits.net>
+# Copyright (C) 2026 Nuneo (nuno@troispetits.net)
 # Copyright (C) 2026  Claude Sonnet 5 (Anthropic) <noreply@anthropic.com>
 #
 # This program is free software: you can redistribute it and/or modify
@@ -23,7 +23,7 @@ leveldesigner can place a brick in a local `.land` before ever running
 
 A brick isn't always a single 160x160 cell -- some are "large pieces"
 spanning several cells (e.g. `solprimer-mz_coulea.zone`, 482x162 units,
-confirmed 2026-09-10, Nuno). Each cell such a piece occupies references the
+confirmed 2026-09-10, User). Each cell such a piece occupies references the
 SAME brick `zone_name` in the `.land`, but stores a DIFFERENT
 `ZoneUnit.pos_x`/`pos_y` -- confusingly named like a grid position but
 actually "position in a large piece" (`SZoneUnit::PosX`/`PosY`,
@@ -41,7 +41,7 @@ origin, which is what `find_missing_land_cells()`'s caller uses to render
 the piece exactly once. `treatPattern()` gets the piece's size in cells from
 a "ZoneBank" tile database this project doesn't parse (out of scope, see
 `land_pipeline.md`) -- sidestepped here by deriving it directly from the
-already-loaded brick's own bounding box instead (Nuno 2026-09-10: "quand tu
+already-loaded brick's own bounding box instead (User 2026-09-10: "quand tu
 charges un .zone tu dois bien avoir les dimensions").
 
 `_transform_point()` then positions the piece by mirroring/rotating it
@@ -107,7 +107,7 @@ def land_cell_for_zone_name(name: str) -> Optional[Tuple[int, int]]:
 	landscape_editor__land_composition.md step 7) to compute "which land
 	cells already have a real zone" purely from the loaded REAL NAMES
 	themselves, the same way _build_land_driven_refs() resolves them --
-	found 2026-09-12, Nuno: computing this instead from a loaded zone's own
+	found 2026-09-12, User: computing this instead from a loaded zone's own
 	geometric bb_center (the older convention) can disagree with the name-
 	based resolution for a real zone whose actual bounding-box center
 	doesn't sit exactly inside its own nominal cell, producing a spurious
@@ -160,7 +160,7 @@ def piece_origin(grid_x: int, grid_y: int, unit: ZoneUnit, size_x: int, size_y: 
 def brick_size_in_cells_from_half_size(half_x: float, half_y: float) -> Tuple[int, int]:
 	"""Same formula as brick_size_in_cells(), from an already-known bounding
 	box half-size (e.g. a cached ZoneCacheData.bb_half_size, project-todos/
-	forgery/landscape_editor__zone_render_modes.md, Nuno 2026-09-11 perf
+	forgery/landscape_editor__zone_render_modes.md, User 2026-09-11 perf
 	follow-up) -- lets the caller skip parsing the brick's `.zone` entirely
 	on a cache hit, at least 1x1 even if the mesh's own bounds fall slightly
 	short of a full cell."""
@@ -192,7 +192,7 @@ def _transform_point(
 def transform_zone_cache_data(cache_data: ZoneCacheData, origin_x: int, origin_y: int, rot: int, flip: int) -> ZoneCacheData:
 	"""Places an already-tessellated brick (a ZoneCacheData -- typically one
 	already read from disk cache, project-todos/forgery/
-	landscape_editor__zone_render_modes.md, Nuno 2026-09-11 perf follow-up)
+	landscape_editor__zone_render_modes.md, User 2026-09-11 perf follow-up)
 	at `origin_x`/`origin_y`, exactly like `CExport::transformZone()`/
 	`treatPattern()` would -- see module docstring. Pure coordinate
 	arithmetic on already-computed positions, no Bezier re-evaluation, so a
@@ -281,7 +281,7 @@ def find_missing_land_cells(land: ZoneRegion, existing_cells: set) -> Dict[Tuple
 	isn't in `existing_cells` (the (pos_x, pos_y) of every zone already
 	loaded from a real pipeline export, see its caller) -- these are the
 	cells with no real exported `.zone` yet, the only genuine fallback case
-	(Nuno 2026-09-10: "de base donc, TOUT existe" once data is downloaded --
+	(User 2026-09-10: "de base donc, TOUT existe" once data is downloaded --
 	a brick just placed locally in a `.land` is the one case that never has
 	an export)."""
 	return {pos: unit for pos, unit in used_land_cells(land).items() if pos not in existing_cells}

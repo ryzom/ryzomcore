@@ -21,7 +21,7 @@ from pynel import repository_paths
 _MODE_VISUALISATION = "visualisation"
 _MODE_EDITION = "edition"
 _MODE_BADGE_COLOR = {_MODE_VISUALISATION: (0.4, 0.7, 1.0, 1.0), _MODE_EDITION: (0.4, 1.0, 0.4, 1.0)}
-# "Release"/"Dev" (Nuno 2026-09-10) -- not "Visualisation"/"Édition" as
+# "Release"/"Dev" (User 2026-09-10) -- not "Visualisation"/"Édition" as
 # originally named (step 1): those stay the internal mode identifiers
 # (_MODE_VISUALISATION/_MODE_EDITION, and Settings.landscape_editor_mode's
 # own stored values), only the UI label changed.

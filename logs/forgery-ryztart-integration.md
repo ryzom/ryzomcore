@@ -16,7 +16,7 @@ Fix: `upload_forgery_wheel` (`.gitlab-ci.yml`) now also uploads a small marker f
 path as the wheel, written only once the wheel itself is actually published. `launcher.py` reads
 this marker instead of parsing `pyproject.toml`, dropping `_PYPROJECT_URL`/`_VERSION_RE` entirely.
 
-Manually tested and validated by Nuno: no spurious mismatch/reinstall before CI finishes, and a
+Manually tested and validated by User: no spurious mismatch/reinstall before CI finishes, and a
 correct reinstall triggers once the marker and wheel are both published.
 
 ## 2026-08-26 — 📦 Bundle Forgery's icon/splash/panoply data in the wheel

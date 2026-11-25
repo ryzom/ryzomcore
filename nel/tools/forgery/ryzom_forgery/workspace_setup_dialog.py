@@ -266,7 +266,7 @@ class WorkspaceSetupDialog:
 		an explanatory tooltip until a Workspaces root is configured
 		(Workspace's also until a project is active), since there's nothing
 		to list otherwise. Label+combo each `h=STRETCH` split the row 50/50
-		(Box's own equal-share-among-stretch-siblings rule, Nuno 2026-09-20:
+		(Box's own equal-share-among-stretch-siblings rule, User 2026-09-20:
 		"chacun doit s'étirer donc prendre 50%")."""
 		return [self._build_project_row(), self._build_workspace_row()]
 
@@ -276,14 +276,14 @@ class WorkspaceSetupDialog:
 		preview = current or "(none)"
 		active_path = project_path(self._settings.workspaces_root, current) if current is not None else None
 		# frame_height + 2*DEFAULT_WIDGET_MARGIN, not frame_height alone --
-		# see Widget's own docstring (ui/box_panel.py, Nuno 2026-09-20).
+		# see Widget's own docstring (ui/box_panel.py, User 2026-09-20).
 		row_height = imgui.get_frame_height() + 2 * DEFAULT_WIDGET_MARGIN
 
 		row = Box(dock="top", v=row_height)
 		# Same layout as _build_workspace_row() below: label+combo grouped
 		# so the eye button (fixed size, dock="right") reserves its own
 		# width first, the group then stretches into whatever's left,
-		# splitting THAT 50/50 between label and combo (Nuno 2026-09-20:
+		# splitting THAT 50/50 between label and combo (User 2026-09-20:
 		# "chacun dois prendre s'étirer donc prendre 50%").
 		group = row.add(Box(dock="left", h=STRETCH))
 		group.add(LabelWidget("Project:", dock="left", h=STRETCH, align="center"))
@@ -330,14 +330,14 @@ class WorkspaceSetupDialog:
 		has_project = bool(self._settings.active_project)
 		active_path = self.active_workspace_dir
 		# frame_height + 2*DEFAULT_WIDGET_MARGIN, not frame_height alone --
-		# see Widget's own docstring (ui/box_panel.py, Nuno 2026-09-20).
+		# see Widget's own docstring (ui/box_panel.py, User 2026-09-20).
 		row_height = imgui.get_frame_height() + 2 * DEFAULT_WIDGET_MARGIN
 
 		row = Box(dock="top", v=row_height)
 		# Label+combo grouped so the eye button (fixed size, dock="right")
 		# reserves its own width first -- the group then stretches into
 		# whatever's left, splitting THAT 50/50 between label and combo
-		# (Nuno 2026-09-20: "Workspace + <liste> ça s'étire, <button> reste
+		# (User 2026-09-20: "Workspace + <liste> ça s'étire, <button> reste
 		# à la bonne dimension").
 		group = row.add(Box(dock="left", h=STRETCH))
 		group.add(LabelWidget("Workspace:", dock="left", h=STRETCH, align="center"))

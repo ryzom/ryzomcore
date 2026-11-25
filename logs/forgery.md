@@ -368,14 +368,14 @@ centered on both axes and ignores it) -- replaces manual `center_v()` calls.
 
 An initial version of this migration wrapped `SysInfoBar.draw()` behind a
 single opaque callback widget instead of real composition -- reverted after
-Nuno flagged that this only migrates window positioning, not content, and
+User flagged that this only migrates window positioning, not content, and
 defeats the point of `Box`'s automatic centering for anything drawn that way.
 Every future `box_ui_migration__*` sub-chantier decomposes real content into
 `Box`/`Widget` children, documented in `docs/ui.md`'s Historique/pièges so
 the decision doesn't get lost again (it already had been once, in the
 disposable test script that originally validated `box.py`/`box_panel.py`).
 
-Validated by Nuno on a real launch via agentcom: a background task's
+Validated by User on a real launch via agentcom: a background task's
 progress bar, previously requiring about an hour of manual trial and error
 to align correctly, rendered centered and aligned on the first try with the
 new system.
@@ -426,7 +426,7 @@ in an isolated, disposable driver script run via agentcom (screenshots
 
 ## 2026-09-18 — ✨ ryzom_forgery/ui/ package, self-sufficient Panel widget (NON COMMITÉ -- chantier `ui_module_consolidation.md` en pause, voir `project-todos/forgery/`)
 
-**Correction (2026-09-18) : cette entrée décrivait ce travail comme fait/livré, mais il n'a jamais été commité dans `forgery`** (Nuno a interrompu le chantier : "on a pas du tout fini ce chantier", Atyscape jamais réellement testé). Le "Forgery 4.22.0" annoncé n'a jamais existé comme version réelle -- le prochain commit réel a directement bumpé à 4.23.0 (voir l'entrée `box_panel_layout_system` plus haut). Le code décrit ci-dessous existe dans l'arborescence de travail mais reste non commité tant que ce chantier n'est pas repris et terminé.
+**Correction (2026-09-18) : cette entrée décrivait ce travail comme fait/livré, mais il n'a jamais été commité dans `forgery`** (User a interrompu le chantier : "on a pas du tout fini ce chantier", Atyscape jamais réellement testé). Le "Forgery 4.22.0" annoncé n'a jamais existé comme version réelle -- le prochain commit réel a directement bumpé à 4.23.0 (voir l'entrée `box_panel_layout_system` plus haut). Le code décrit ci-dessous existe dans l'arborescence de travail mais reste non commité tant que ce chantier n'est pas repris et terminé.
 
 Consolidated `apps/object_editor_mixins/ui_helpers.py`, `popup_utils.py` and
 `icon_colors.py` into a new `ryzom_forgery/ui/` package (`widgets.py`,
@@ -481,7 +481,7 @@ instantiated. Triggered by a user report of Patina crashing on a specific
 click with no traceback recoverable at all -- this doesn't fix that crash
 itself, only gives the next occurrence (of this or any other crash) a real
 trace to diagnose from. Deployed ahead of the TEST step being run, at
-Nuno's explicit request, so the reporting user gets it as soon as possible.
+User's explicit request, so the reporting user gets it as soon as possible.
 
 ## 2026-09-18 — 🐛 Fix pivot gizmo following the mesh instead of staying anchored in Bind preview (Patina), Forgery 4.19.0
 
@@ -598,7 +598,7 @@ already handles "no creature shown" itself by re-showing `model_root`.
 Documentation: `docs/apps/object_editor.md`'s Position/Rotation/Scale panel and Bind preview
 sections updated.
 
-## 2026-09-17 — Abandon of landscape_editor__bnp_packaging.md (judged unnecessary by Nuno)
+## 2026-09-17 — Abandon of landscape_editor__bnp_packaging.md (judged unnecessary by User)
 
 Abandoned the plan to add a final `.bnp` packaging stage (`bnp_make`, producing
 `<continent>_zones.bnp`/`<continent>_ig.bnp`/`<continent>_pacs.bnp`) to
@@ -653,7 +653,7 @@ plain tuples rather than `Vector3` -- fixed via a shared `_xyz()` helper and by
 having `smooth_normals_per_material()` always write the Normal channel back in
 the same representation it found it in.
 
-Validated end-to-end by Nuno on a real cubic test mesh.
+Validated end-to-end by User on a real cubic test mesh.
 
 ## 2026-09-16 — ✨ Ajout de `ai_wmap_export` (régénération de la carte de collision IA), Forgery 4.14.0
 
@@ -673,7 +673,7 @@ the throwaway agentcom debug scripts used during the investigation.
 
 Follows the same library/CLI split as `dds_export.py`/`apps/dds_export.py` --
 first written as a standalone script under `~/.cache/agentcom/` (a mistake,
-caught by Nuno: that directory is neither shared with the team nor durable by
+caught by User: that directory is neither shared with the team nor durable by
 Linux convention), corrected to live in the Forgery repo like every other app.
 `docs/apps/ai_wmap_export.md` also documents this library/CLI split as the
 general convention for any future standalone Forgery script.
@@ -691,7 +691,7 @@ the same small, homogeneous magnitude across all 53 zones of `bagne` regardless
 of how large the raw `land_export` output's own discrepancy was for that zone
 (up to 3m before welding/elevation), consistent with floating-point precision
 noise between platforms (Windows 32-bit reference build vs our Linux 64-bit
-build) rather than a real geometry or data bug. Accepted as-is (Nuno,
+build) rather than a real geometry or data bug. Accepted as-is (User,
 2026-09-16): not practically fixable (reproducing a historical Windows 32-bit
 compiler's rounding behavior on our toolchain isn't realistic), and the visual
 confirmation (the reference's dense cloud of missing collision points is gone)
@@ -700,7 +700,7 @@ is enough.
 A related tangent, since closed separately (`future_land_export_zonenh_version.md`,
 abandoned, see above): the `.zonenh`/`.zone` format version our `land_export`
 writes (5) differs from the reference's (4), traced to a "Ryzom Core release
-check" version bump `ryzom-core` commit `17f23ea437`/`64c94af6e0` (Nuno,
+check" version bump `ryzom-core` commit `17f23ea437`/`64c94af6e0` (User,
 2024-08-28/2024-09-06) added with no actual format change -- initially
 suspected, then disproven, as the cause of the vertex residual above (`CZone`'s
 version has no logic gated on it, and vertex positions are serialized by
@@ -719,7 +719,7 @@ through `land_export_lib/export.cpp` (`UnitZoneNoHeightmap.serial()`) to
 `serialVersion(4)` to `serialVersion(5)` is commented in the source
 itself as "Ryzom Core release check" and adds no new field or branch
 (no `if (ver>=5)` anywhere) -- a pure version marker, not a format
-change. Git history (`ryzom-core`) showed it is Nuno's own commit
+change. Git history (`ryzom-core`) showed it is User's own commit
 (`17f23ea437`, 2024-08-28), reverted (`f8ed2b5e64`, 2024-08-30), then
 reapplied via the `fixes` branch and merged into `main/gingo-test`
 (`64c94af6e0`, merged 2024-09-06) -- that reapplication is what is still
@@ -739,7 +739,7 @@ only change the header byte, not a single vertex value. Corrected
 `future_ai_wmap_flora_collision.md` to remove the false causal claim
 between the two.
 
-With the two issues confirmed unrelated, Nuno decided the version-5
+With the two issues confirmed unrelated, User decided the version-5
 marker itself has no practical impact worth fixing (cosmetic only) --
 closing this as abandoned rather than opening a real chantier. The
 vertex-drift root cause from `future_ai_wmap_flora_collision.md` stays
@@ -783,7 +783,7 @@ trustworthy as a reconstruction source. Verified in `instance_lighter.cpp`
 already-lit `.ig` — it unconditionally recomputes `StaticLightEnabled`/
 `SunContribution` from the current geometry and terrain rather than
 depending on any prior lighting state, so there is no need to keep a
-separate "raw, never-lit" `.ig` around at all. Decision (Nuno, 2026-09-15):
+separate "raw, never-lit" `.ig` around at all. Decision (User, 2026-09-15):
 edit `live_data`'s already-lit `.ig` directly instead (new plan,
 `landscape_editor__ig_editing.md`) — `live_data` is the one reliable
 source, and this sidesteps the `.primitive` staleness/maintenance problem
@@ -814,10 +814,10 @@ markers, water/waterfall meshes), the real picture turned out to be: 15 of
 16 continents already have their flora fully and correctly exported,
 nothing to do. Only `nexus` had a genuine discrepancy (14 "missing" points
 present only in the source `.primitive`, 144 "extra" instances present
-only in the real `.ig`) -- confirmed by Nuno (own verification) to be
+only in the real `.ig`) -- confirmed by User (own verification) to be
 expected: real hand-adjustments were made directly on nexus's zones at
 some point, and the source `.primitive` was simply never committed back to
-reflect them. Decision (Nuno, 2026-09-15): import nothing -- the real,
+reflect them. Decision (User, 2026-09-15): import nothing -- the real,
 already-exported `.ig` files (`live_data/*_ig.bnp`) are the reference,
 the stale `.primitive` is not authoritative and should not drive any
 change. `landscape_editor__flora_ig_import.md` is abandoned as a result
@@ -1005,7 +1005,7 @@ key). The elevation-color gradient's `min_z`/`max_z` (previously recomputed
 from whichever subset was loaded, which would invalidate every zone's cache
 entry on every single region toggle) is now computed ONCE per continent load,
 across every real zone (`region_loader.get_continent_z_range()`), regardless
-of which regions end up checked. Side effect accepted by Nuno: an isolated
+of which regions end up checked. Side effect accepted by User: an isolated
 small region gets the same color scale as if the whole continent were loaded,
 rather than being renormalized on itself alone. As a result, the old
 Édition-only cache disable (found 2026-09-12: a stale whole-continent `.bam`
@@ -1045,7 +1045,7 @@ angle and winding.
 (the raw, work-in-progress LIGO draft) for all 25 continents instead of
 `zone_lighted_ig_land` (the real final output of `zone_ig_lighter`, matching
 the naming convention already used for the terrain's own `zone_lighted`) --
-confirmed on `nexus`/`46_BZ`: `ligo_ig_land` had only 1 instance (Nuno's
+confirmed on `nexus`/`46_BZ`: `ligo_ig_land` had only 1 instance (User's
 in-progress edit) vs. 56 in `zone_lighted_ig_land`/`ig_land` (identical to
 each other, real production data). Fixed directly in the CSV.
 
@@ -1057,7 +1057,7 @@ Documentation: new "Chargement paresseux par région" section and rewritten
 Closes `landscape_editor.md` step 10 (`landscape_editor__land_composition.md`).
 Replaces the legacy 2D Ligo composition tool with a real 3D `.land` editor
 in Atyscape, plus a "Build" button running the whole native pipeline.
-Validated by Nuno on a real composition (`bagne`).
+Validated by User on a real composition (`bagne`).
 
 **Build-stage color gradient** (replaces the old binary real/fallback
 coloring): `zone_geometry.zone_build_stage(ext_map)` returns 0-3 for the
@@ -1093,7 +1093,7 @@ wrongly returning `"61_AF"`) -- the same bug also affected the zone name
 shown under the cursor, fixed the same way (`land_geometry.
 expected_zone_name()`).
 
-**Grid editor**: a new panel lets Nuno select a `.land` grid cell, see a
+**Grid editor**: a new panel lets User select a `.land` grid cell, see a
 ✅/❌ checklist of its real `.zone`/`.zonew`/`.zonel` presence, pick a brick
 by name from the ecosystem's brick folder, rotate/flip it, or clear the
 cell. Each edit rewrites the whole `.land` (small XML, cheap) and refreshes
@@ -1127,7 +1127,7 @@ end of a Build to drop any leftover stale fallback pieces.
 
 `PropertiesConfig.cpu_num` is never read from the CSV despite a leftover
 column for it: baking one machine's own core count into a config file every
-Forgery user's `ryzom-data` shares would ship Nuno's own CPU count to
+Forgery user's `ryzom-data` shares would ship User's own CPU count to
 everyone else -- `os.cpu_count()` is read fresh on whichever machine
 actually runs the Build instead.
 
@@ -1152,7 +1152,7 @@ double the grid's line thickness (`build_zone_selection_border_geom()`,
 depth-test/write-off + fixed bin treatment as the existing zone grid
 overlay). Its center (world Z=0) becomes the OrbitCamera's rotation pivot
 via a new `retarget()` method (`camera.py` -- like `frame()` but leaves
-distance untouched, since Nuno explicitly didn't want an automatic zoom on
+distance untouched, since User explicitly didn't want an automatic zoom on
 selection). Clicking outside any valid zone clears the selection.
 
 Fixed during testing: the border was drawn one row north of the actually
@@ -1183,7 +1183,7 @@ without ever importing back from `landscape_editor.py` (circular import) --
 same reasoning as Patina's own `object_editor_mixins/ui_helpers.py`. The
 shared rendering pipeline itself (`_apply_render_mode()`/`_run_load_refs()`/
 `_set_loaded_zones()`) stays in the base class, never duplicated. Validated
-by Nuno: no regression in either mode on a real continent.
+by User: no regression in either mode on a real continent.
 
 **Wireframe cycling button, 3 states (Patina + Atyscape)**: the wireframe
 toggle (On/Off, drawing on top of the shaded/textured render) became a
@@ -1204,7 +1204,7 @@ entry below, 4.6.1).
 `landscape_editor__shading_modes.md` abandoned, never committed to code
 history. Ported from Patina's own shading mode button (same 3 states,
 applied to `self._zone_root` instead of `model_root`) but reverted after
-Nuno tested it in Atyscape: only plain "Shading" (the normal, already
+User tested it in Atyscape: only plain "Shading" (the normal, already
 always-on rendering) turned out useful for terrain -- "Constant Shading"
 (sun light off, ambient only) and "Unshaded" (flat color, no texture) added
 no value there, unlike on a single inspected object in Patina. State,
@@ -1267,7 +1267,7 @@ only ever belongs to one continent, a `.bam` + manifest bundle per
 it is stale (per-zone extension + source mtime/size, plus the global
 elevation range the color gradient was baked against). A cache hit skips
 `GeomNode` construction entirely; a miss falls back to today's full rebuild
-(never worse) and saves a fresh bundle for next time. Confirmed by Nuno on a
+(never worse) and saves a fresh bundle for next time. Confirmed by User on a
 repeated continent reload.
 
 **2D/3D viewport toggle (Atyscape)**: `[2D]` removed from the render-mode
@@ -1300,7 +1300,7 @@ Forgery cycling button, not just this one. Constant Shading also boosts the
 scene's ambient light intensity to its max while active, restoring the
 previous value on leaving it (never in Shading or Unshaded themselves).
 
-All confirmed working by Nuno.
+All confirmed working by User.
 
 ## 2026-09-11 — ✨ Add wireframe toggle to Patina, Forgery 4.5.0
 
@@ -1317,7 +1317,7 @@ wireframe()`/`clear_render_mode()`) -- independent of transparency, both
 combinable, both survive a shape reload/replace. New button next to the
 transparency one in the viewport toggle bar (`ICON_FA_DRAW_POLYGON`).
 
-Validated by Nuno.
+Validated by User.
 
 ## 2026-09-11 — ✨ Add .land fallback + multi-cell piece support, Release/Dev toggle, stderr errors, cursor status, Forgery 4.4.0
 
@@ -1423,7 +1423,7 @@ switches between "visualisation" and "edition" based on whether
 `landscape_editor__zone_render_modes__pipeline_data_installer.md` closed.
 
 **`pipeline_data_installer.py`**: downloads and installs the `.zip`
-archives Nuno publishes for the `build_gamedata` pipeline data (too large
+archives User publishes for the `build_gamedata` pipeline data (too large
 to version in `ryzom-data`) into `<ryzom-data>/pipeline/`. Three
 categories, each with a base URL and target subdirectory: `landscape`
 (`download.ryzom.com/tools/landscape/<ecosystem>.zip` ->
@@ -1457,7 +1457,7 @@ a background thread with a shared progress bar. A declined set is
 remembered in memory for the session (never persisted).
 
 Wired into `landscape_editor.py`'s continent combo (`_load_continent`).
-Found and fixed two real bugs during Nuno's testing: (1) the popup never
+Found and fixed two real bugs during User's testing: (1) the popup never
 appeared at all -- `_load_continent()` runs from inside the continent
 combo's own `begin_combo()`/`end_combo()` block, and calling
 `imgui.open_popup()` for a different popup while still inside another
@@ -1524,7 +1524,7 @@ Also confirmed (comparing 27 real `.land` files byte-for-byte):
 data (2020-dated, at least one file in an obsolete binary format, one file
 missing entirely) -- never read the latter for active leveldesign.
 
-Validated by Nuno on a real continent (`nexus`), including deleting a real
+Validated by User on a real continent (`nexus`), including deleting a real
 `.zonew`/`.zonel` mid-session to confirm the fallback/gradient triggers
 correctly.
 
@@ -1536,7 +1536,7 @@ generic suite-wide settings (`live_data_path`, the `pynel.repository_paths`
 checkouts) were only editable from Patina's own Settings tab, even though
 Patina and Atyscape are independent apps with disjoint audiences (graphic
 artists vs level designers). A level designer using Atyscape should never
-have to open Patina to configure a setting only Atyscape needs -- Nuno's
+have to open Patina to configure a setting only Atyscape needs -- User's
 litmus test: publishing Atyscape with Patina disabled would leave those
 settings permanently unconfigurable.
 
@@ -1628,7 +1628,7 @@ Two real fixes came out of that detour and were kept:
   overlay geometry (the zone grid, and the water plane while it existed)
   was z-fighting against terrain crossing Z=0, rendering differently
   depending on camera distance -- the near/far ratio was destroying depth
-  buffer precision at range. Confirmed fixed by Nuno.
+  buffer precision at range. Confirmed fixed by User.
 
 Also bumped `OrbitCamera.max_distance`'s multiplier from 3x to 6x (12000.0,
 still under the 20000.0 far clip) -- 3x still weren't enough to zoom out
@@ -1676,7 +1676,7 @@ same thing manually. A progress bar (zones processed/total) covers what can
 be several hundred zones, computed on a background thread (pure data, no
 Panda3D calls -- `load_zone_cache_data()` never touches it).
 
-**Second bottleneck found after the cache worked** (Nuno, real testing):
+**Second bottleneck found after the cache worked** (User, real testing):
 with the cache warm, 53 zones loaded in 0.195s, but rebuilding their
 `GeomNode` (`_set_loaded_zones`) still took 3.365s (~63.5 ms/zone) -- barely
 better than the pre-cache 74.8 ms/zone. Removing bnp read/parsing/Bezier
@@ -1694,13 +1694,13 @@ old per-vertex writer output. Triangle indices built the same way (flat
 real zone sizes; `build_zone_tessellated_geom()` (the direct-from-zone path)
 delegates to the same function, so it benefits too with no separate code.
 
-Validated by Nuno on a real Ryzom Live install: a 282-zone continent loads
+Validated by User on a real Ryzom Live install: a 282-zone continent loads
 in ~2.2s total once its cache is warm ("c'est bcp plus rapide"), down from
 what would have been well over 20s at the pre-cache per-zone cost.
 
 ## 2026-09-08 — ✨ Fix camera zoom range, anchor elevation gradient at sea level, add zone grid overlay, Forgery 3.8.3
 
-`landscape_editor.md` step 7 closed. Three fixes found by Nuno testing a
+`landscape_editor.md` step 7 closed. Three fixes found by User testing a
 whole real continent for the first time (previous step's work).
 
 **Camera zoom**: `OrbitCamera.max_distance` (2000.0, the shared default used
@@ -1715,7 +1715,7 @@ min-max-normalized brown->green gradient over the whole loaded set's Z
 range) washed out badly on a real continent -- a handful of very deep zones
 (underwater/caves) dragged the range's minimum way down, so all
 normal-depth terrain ended up reading as nearly the same shade near the
-"high" end. Nuno's fix: anchor the gradient at world Z=0 (where the water
+"high" end. User's fix: anchor the gradient at world Z=0 (where the water
 plane sits) instead of at the loaded set's own min/max. `zone_geometry.
 _elevation_colors_uint8()` now blends two independent segments: dark red at
 the lowest loaded point -> brown at Z=0 -> green at the highest loaded
@@ -1735,7 +1735,7 @@ there. Rebuilt in `_set_loaded_zones()` alongside the terrain itself, a
 relief -- it's a flat reference overlay at Z=0, not real geometry meant to
 be occluded.
 
-Validated by Nuno on a real continent.
+Validated by User on a real continent.
 
 ## 2026-09-07 — ✨ Add landscape_editor app scaffolding, Forgery 3.5.0
 

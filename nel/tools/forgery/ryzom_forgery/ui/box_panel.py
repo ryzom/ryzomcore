@@ -13,7 +13,7 @@ box_panel_layout_system.md's own "Hors scope"). Everything below is
 currently only exercised by the project's own disposable test harness
 (.test_box_panel.py at the worktree root) -- promoted here, out of that
 script, so validated fixes stop being at risk of getting silently dropped
-the next time that script gets rewritten for a new test scenario (Nuno,
+the next time that script gets rewritten for a new test scenario (User,
 2026-09-18: "on sait maintenant pourquoi il y a tant de choses qui se
 perdent avec toi").
 """
@@ -34,7 +34,7 @@ _SIDE_PANEL_MAX_WIDTH = 900
 
 class Panel(Box):
 	"""A Box that ALSO opens a real ImGui window for itself, instead of
-	just being a plain rectangle inside its parent's window -- Nuno,
+	just being a plain rectangle inside its parent's window -- User,
 	2026-09-18: "Panel c'est donc une Box mais qui en plus se place
 	directement dans la fenetre et peut s'agrandir". Typically added as a
 	direct child of a screen-sized root Box (dock against a screen edge),
@@ -44,7 +44,7 @@ class Panel(Box):
 	`padding` defaults to 4 here (Box itself defaults to 0) -- a Panel is a
 	Box, so its OWN padding is the one and only padding source; ImGui's own
 	WindowPadding style is forced to 0 in layout() below, so the two never
-	stack into a double gap (Nuno, 2026-09-18: "on va avoir 2 padding...
+	stack into a double gap (User, 2026-09-18: "on va avoir 2 padding...
 	vire WindowPadding")."""
 
 	def __init__(self, dock, h=STRETCH, v=STRETCH, resizable=False, min_size=None, max_size=None,
@@ -71,7 +71,7 @@ class Panel(Box):
 		the margin/padding/children-placement part, using the REAL content
 		area (not the outer window rect passed in -- a visible title bar
 		eats into the top of that, so using it directly made the first row
-		land partly under the title bar; found 2026-09-18, Nuno: "le titre
+		land partly under the title bar; found 2026-09-18, User: "le titre
 		a une hauteur, tu ne prend pas la hauteur en compte"). Resizable
 		windows report their post-drag size one frame later than the drag
 		itself (imgui.get_window_size(), same lag every resizable window
@@ -119,7 +119,7 @@ class LeftPanel(Panel):
 	panel in this app shares -- factors out what's genuinely identical
 	between apps (position/size/resize mechanics) so each app can own its
 	own independent left-panel instance and fill it with its own content
-	(box_ui_migration__explorer_panel.md, Nuno 2026-09-19: "chaque App va
+	(box_ui_migration__explorer_panel.md, User 2026-09-19: "chaque App va
 	la remplir")."""
 
 	def __init__(self, size, title="##panel", padding=2.0, extra_flags=0):
@@ -135,13 +135,13 @@ class Widget(Box):
 	"""A Box that draws REAL ImGui content into its own internal_rect
 	instead of laying out further Box children -- override draw_content()
 	in a subclass (see ButtonWidget/LabelWidget/TextInputWidget below).
-	Nuno, 2026-09-18: "il faut que les box puissent gerer aussi comme
+	User, 2026-09-18: "il faut que les box puissent gerer aussi comme
 	enfants d'autres widgets".
 
 	`margin` defaults to `DEFAULT_WIDGET_MARGIN` here (Box itself defaults
 	to 0) -- every VISIBLE widget (a button, a list, a text label, an
 	entry...) gets a little breathing room around it by default, instead
-	of every call site having to remember to pass its own margin (Nuno,
+	of every call site having to remember to pass its own margin (User,
 	2026-09-20: "je pense [qu'il faut] un margin par defaut... autour des
 	widgets qui sont visible"). A plain container `Box` (a row grouping
 	several widgets, a root) is unaffected -- it isn't a `Widget`, still
@@ -163,7 +163,7 @@ class Widget(Box):
 	natural size regardless, overflowing `internal_rect` and visually
 	erasing the margin entirely, or (for an icon button given too little
 	room) rendering the icon truncated/cropped. Found via
-	`.test_widget_margin.py` (Nuno 2026-09-20: "4 pixel en top, mais 7 en
+	`.test_widget_margin.py` (User 2026-09-20: "4 pixel en top, mais 7 en
 	bottom" then "y a plus de margin la" once the row height itself was
 	fixed) -- see `explorer.py`/`workspace_setup_dialog.py`'s own
 	`row_height`/icon-button sizing for the applied fix."""
@@ -337,13 +337,13 @@ class TreeListWidget(Widget):
 	`imgui.tree_node_ex`/`imgui.selectable` sequence, whose rows stretch to
 	the ENCLOSING window's content width), a child window gives every row a
 	well-defined right edge that actually respects whatever padding/margin
-	this widget's own parent Box applied (Nuno, 2026-09-20: a tree drawn
+	this widget's own parent Box applied (User, 2026-09-20: a tree drawn
 	without this confinement didn't respect the panel's own padding on its
 	right edge, while a properly `begin_child`-confined list already did --
 	see explorer.py's `_ExplorerListWidget`, which already did this before
 	this class existed).
 
-	One widget, two modes (Nuno, 2026-09-20: "un seul widget qui puisse se
+	One widget, two modes (User, 2026-09-20: "un seul widget qui puisse se
 	comporter soit en arbre soit en flat"):
 	- `auto_height=False` (default): `v` behaves like any other Widget's
 	  (STRETCH by default, or fixed/Percent) -- fills whatever height its

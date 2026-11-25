@@ -4,7 +4,7 @@ for a zone on demand, from Atyscape's [WELD] render mode.
 
 Never a Python port of the welding algorithm itself -- the native tool is
 the real production implementation, and Python would be far too slow for
-this (decision Nuno 2026-09-08, see the chantier's own summary). Only a
+this (decision User 2026-09-08, see the chantier's own summary). Only a
 thin orchestration layer around `pynel.ryzom_zone_tools.run_zone_welder()`:
 resolves the binary, gathers the target zone + its already-welded
 neighbors into a scratch directory, runs the tool, re-reads the result.

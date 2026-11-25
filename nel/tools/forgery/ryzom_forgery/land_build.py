@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (C) 2026  Nuno Gonçalves (Ulukyn) <nuno@troispetits.net>
+# Copyright (C) 2026 Nuneo (nuno@troispetits.net)
 # Copyright (C) 2026  Claude Sonnet 5 (Anthropic) <noreply@anthropic.com>
 #
 # This program is free software: you can redistribute it and/or modify
@@ -47,7 +47,7 @@ the other-lighting step's `.ig`, same directory, names never collide), and
 Every stage's own logic lives in a private `_run_*()` function, all sharing
 a `_BuildContext` resolved once (`_resolve_context()`) -- `run_full_build()`
 is a thin orchestrator chaining them in order, and `run_single_step()`
-(project-todos/forgery/landscape_editor__pacs_export.md step 7i, Nuno
+(project-todos/forgery/landscape_editor__pacs_export.md step 7i, User
 2026-09-18) reuses the exact same functions to rebuild ONE step (or its
 shared-indicator group) right now, without waiting for the next full Build.
 
@@ -120,7 +120,7 @@ _STEP_NAMES = (
 )
 
 # Short (2-word) labels for the "Pipeline steps" table (project-todos/
-# forgery/landscape_editor__pacs_export.md step 7g, Nuno 2026-09-18) -- the
+# forgery/landscape_editor__pacs_export.md step 7g, User 2026-09-18) -- the
 # tool actually invoked is shown in a tooltip instead (_STEP_TOOLS below),
 # _STEP_NAMES itself is unchanged and keeps being used everywhere else
 # (progress popup, LandBuildError messages).
@@ -172,7 +172,7 @@ _STEP_TOOLS = (
 
 # Steps with no real on-disk cache/skip -- always redone on every Build
 # regardless of what's already on disk (project-todos/forgery/
-# landscape_editor__pacs_export.md step 7f, Nuno 2026-09-17: confirmed by
+# landscape_editor__pacs_export.md step 7f, User 2026-09-17: confirmed by
 # rereading each stage's own code above, not assumed). Extraction and both
 # merges (indices 0, 2, 3) join this set in the restructured pipeline
 # (project-todos/forgery/pipeline_export_dirs_rename.md): safe to always
@@ -185,14 +185,14 @@ _UNCACHED_STEP_INDICES = frozenset({0, 1, 2, 3, 7, 10, 11, 12, 15, 16, 17})
 # Flora merge (index 2) and build_rbank's check-prims pass (index 12) don't
 # themselves produce an output file to check -- both now write their own
 # small marker after a successful run (project-todos/forgery/
-# landscape_editor__pacs_export.md step 7k, Nuno 2026-09-18) so
+# landscape_editor__pacs_export.md step 7k, User 2026-09-18) so
 # compute_step_statuses() can give them a real tick too, instead of the
 # permanently-neutral one they had before this marker existed.
 _FLORA_MARKER_SUFFIX = ".floramerge.json"
 _CHECK_PRIMS_MANIFEST_NAME = "check_prims_manifest.json"
 
 # Every step used to potentially share a cache indicator/[rebuild] button
-# with others (Nuno 2026-09-17: "un bouton par groupe") -- back when several
+# with others (User 2026-09-17: "un bouton par groupe") -- back when several
 # consecutive stages rewrote the same file in place, so none of them had an
 # independent on-disk signal of its own. No longer true for ANY step since
 # project-todos/forgery/pipeline_export_dirs_rename.md gave every stage its
@@ -200,7 +200,7 @@ _CHECK_PRIMS_MANIFEST_NAME = "check_prims_manifest.json"
 # own `.zonenhw` in zone_nhw_dir, a real bug found 2026-09-19 -- it used to
 # write next to the input instead), zone_elevation (`.zone` in zone_dir) and
 # weld pass 2 (`.zonew` in zone_weld_dir) were the last group standing;
-# zone_lighter/zone_ig_lighter (land) were ungrouped the same session. Nuno
+# zone_lighter/zone_ig_lighter (land) were ungrouped the same session. User
 # 2026-09-19, both times: "ça n'a ni les mêmes fichiers, ni la même
 # commande, c'est débile de les avoir réunis" -- every step now has its own
 # button, its own cache indicator (`_clear_step_cache()`), and its own real
@@ -268,7 +268,7 @@ def _resolve_context(ryzom_data_path, continent: str) -> _BuildContext:
 	`temp.rbank`/`temp.gr` -- the native `build_rbank` tool itself only
 	exposes ONE `SmoothDirectory` setting for both, so they can't be split
 	into separate folders (found while implementing project-todos/forgery/
-	pipeline_export_dirs_rename.md step 9 -- flagged to Nuno, kept as one
+	pipeline_export_dirs_rename.md step 9 -- flagged to User, kept as one
 	directory rather than guess at an unverified pynel/native-tool API)."""
 	table = cpr.load_reference_table(ryzom_data_path)
 	land_cfg = cpr.build_land_export_config(ryzom_data_path, continent, table)
@@ -463,19 +463,19 @@ class StepStatus:
 	landscape_editor__pacs_export.md steps 7f-7k). `has_own_button`/
 	`group_size` support GROUPING several consecutive steps under one shared
 	[rebuild] button and cache indicator (project-todos/forgery/
-	landscape_editor__pacs_export.md step 7l, Nuno 2026-09-18: "garde la
+	landscape_editor__pacs_export.md step 7l, User 2026-09-18: "garde la
 	cellule mais fais 3 lignes") -- `has_own_button` False only for a step
 	sharing an earlier step's indicator, `group_size` the number of
 	consecutive entries such a button/row covers. No step is actually
 	grouped anymore as of project-todos/forgery/pipeline_export_dirs_rename.md
-	(Nuno 2026-09-19, about the last 2 remaining groups: "ça n'a ni les
+	(User 2026-09-19, about the last 2 remaining groups: "ça n'a ni les
 	mêmes fichiers, ni la même commande, c'est débile de les avoir réunis")
 	-- every step today has `has_own_button=True`/`group_size=1`; the
 	mechanism stays in place for a future step that might genuinely need it
 	again. `up_to_date` is `True` (green tick) or `False` (pink tick);
 	`warning`, if not `None`, is a message the UI shows instead of the plain
 	tick (e.g. flora merge with no `live_data_path` configured -- data will
-	silently be incomplete, Nuno 2026-09-18: "s'il manque quoi que ce soit,
+	silently be incomplete, User 2026-09-18: "s'il manque quoi que ce soit,
 	c'est warning obligatoire"). For a checkable stage, `built_count` out of
 	`total_count` zones (or files) are already up to date on disk --
 	`total_count == 1` for a continent-wide indicator rather than a per-zone
@@ -510,7 +510,7 @@ def _extraction_status(ctx: _BuildContext, live_data_path) -> Tuple[int, int, bo
 	pipeline_export_dirs_rename.md) -- a real X/Y count against `live_data`'s
 	own ref list (`ig_full_load.list_continent_ig_refs_visualisation()`),
 	same `total > 0 and built == total` convention as every other per-item
-	check in this module: a bug found by Nuno (2026-09-19, right after
+	check in this module: a bug found by User (2026-09-19, right after
 	wiping every output and reloading Atyscape) had this unconditionally
 	return "up to date" whenever `live_data_path` was merely configured,
 	with zero regard for whether any file had actually been written --
@@ -533,7 +533,7 @@ def _extraction_status(ctx: _BuildContext, live_data_path) -> Tuple[int, int, bo
 		# itself names them lowercase, e.g. "65_bz.ig"), same as
 		# `_run_extraction()` itself -- checking presence under the raw
 		# `ref.name` here caused the exact same case bug to resurface as a
-		# false "incomplete" status right after the real fix (Nuno
+		# false "incomplete" status right after the real fix (User
 		# 2026-09-19: "7/125" shown despite all 118 zone files really there).
 		if _ZONE_NAME_RE.match(ref.name):
 			out_dir, name = ctx.igs_flora_dir, ref.name.upper()
@@ -548,7 +548,7 @@ def _land_merge_status(ctx: _BuildContext, zone_names: List[str], live_data_path
 	"""Status for the land merge (index 2, project-todos/forgery/
 	landscape_editor__pacs_export.md step 7k, adapted project-todos/forgery/
 	pipeline_export_dirs_rename.md). No `live_data_path` configured is a
-	WARNING, not a plain pink tick (Nuno 2026-09-18): extraction is skipped
+	WARNING, not a plain pink tick (User 2026-09-18): extraction is skipped
 	in that case, so the merge only ever sees land_export's own content,
 	missing whatever hand-placed flora/collision markers `live_data` has.
 	Otherwise, a zone is up to date only if its own `<zone>.floramerge.json`
@@ -620,7 +620,7 @@ def _other_lighting_status(ctx: _BuildContext) -> Tuple[int, int, bool]:
 	idempotent, same reasoning as `zone_ig_lighter`): a real count of
 	`igs_other_merged_dir` names also present in `final_ig_dir`, `total > 0
 	and built == total` (same convention as every other per-item check in
-	this module) -- a bug found by Nuno (2026-09-19, right after wiping
+	this module) -- a bug found by User (2026-09-19, right after wiping
 	every output and reloading Atyscape) had the "nothing to light yet"
 	case read as `True` (up to date) instead of `False`, the same vacuous-
 	truth regression as `_extraction_status()`'s own bug just above."""
@@ -687,7 +687,7 @@ def compute_step_statuses(ryzom_data_path, continent, zone_names, live_data_path
 	# most `newbieland` zones genuinely don't (confirmed real: 223/236),
 	# a valid "nothing to light" terminal state, not a failure. Comparing
 	# against the full zone count (like every other per-zone check in this
-	# module) would read as permanently "incomplete" -- Nuno 2026-09-19,
+	# module) would read as permanently "incomplete" -- User 2026-09-19,
 	# right after the merge/lighter fixes finally produced real output
 	# (13/236) but the tick still showed stale. Compare against only the
 	# zones with real merged input instead.
@@ -707,7 +707,7 @@ def compute_step_statuses(ryzom_data_path, continent, zone_names, live_data_path
 	ai_wmap_present_count = sum(1 for i in (0, 1, 2) if (ctx.ai_wmap_dir / f"{continent}_{i}.tga").is_file())
 	global_up_to_date = not _rbank_global_needs_rebuild(ctx.rbank_lrs_dir)
 	# zone_dependencies (Stage 7) writes properties.cfg BEFORE its own real
-	# .depend files (Nuno 2026-09-19, deleting newbieland_properties.cfg by
+	# .depend files (User 2026-09-19, deleting newbieland_properties.cfg by
 	# hand: depend_count alone missed that this step's own output was now
 	# incomplete) -- both are its real output, checked together.
 	properties_cfg_path = ctx.zones_dir / f"{continent}_properties.cfg"
@@ -790,7 +790,7 @@ def compute_step_statuses(ryzom_data_path, continent, zone_names, live_data_path
 	rbank_global_present = (ctx.rbank_lrs_dir / "temp.rbank").is_file()
 	# `build_ig_boxes` (Stage 11) literally reads `final_ig_dir`'s own `.ig`
 	# content (land AND/OR other, Stages 9-10) -- checked separately from
-	# `zonew_count` (Nuno 2026-09-19, catching a real gap: the pre-existing
+	# `zonew_count` (User 2026-09-19, catching a real gap: the pre-existing
 	# `existing_zonew_files()` guard in run_single_step()'s own step 11
 	# branch was itself never checking this, "PACS needs a welded continent,
 	# even though build_ig_boxes itself only reads .ig" -- both conditions
@@ -807,7 +807,7 @@ def compute_step_statuses(ryzom_data_path, continent, zone_names, live_data_path
 		7: (zonew_count > 0, None if zonew_count > 0 else "run weld pass 2 first"),
 		8: (zonew_count > 0, None if zonew_count > 0 else "run weld pass 2 first"),
 		9: (zonel_count > 0, None if zonel_count > 0 else "run zone_lighter first"),
-		# properties.cfg not required here anymore (Nuno 2026-09-19): it's
+		# properties.cfg not required here anymore (User 2026-09-19): it's
 		# free/deterministic to regenerate, so steps 8/9/10 each ensure it
 		# themselves (_ensure_properties_cfg()) instead of depending on
 		# zone_dependencies (Stage 7) having run first.
@@ -908,7 +908,7 @@ def _run_land_export(ctx: _BuildContext) -> List[Path]:
 	"""Stage 1 -- land_export: cuts the .land composition into flat
 	(no-height) .zonenh files, one per used grid cell, into out_zone_dir.
 	The native tool also writes a `.zonel` per zone into the SAME
-	directory as an inert byproduct (Nuno 2026-09-19, confirmed real: it's
+	directory as an inert byproduct (User 2026-09-19, confirmed real: it's
 	not the real, final `.zonel` -- that one comes from `zone_lighter`,
 	Stage 8, into a completely different directory) -- deleted right after,
 	so `out_zone_dir` only ever holds the `.zonenh` we actually use."""
@@ -935,7 +935,7 @@ def _run_extraction(ctx: _BuildContext, live_data_path, progress) -> None:
 	"""Stage 0 -- extraction: complete copy of `live_data`'s own `.ig`
 	content into `igs_flora_dir` (zone-named entries) and
 	`land_cfg.additionnal_ig_out_dir` (every other entry, "other") -- no
-	diff anymore (decision Nuno 2026-09-19, project-todos/forgery/
+	diff anymore (decision User 2026-09-19, project-todos/forgery/
 	pipeline_export_dirs_rename.md): the previous diff only ever served to
 	validate the export process. Runs before `land_export` (Stage 1), no
 	dependency either way -- `land_export`'s own `ExportAdditionnalIGs`
@@ -1011,7 +1011,7 @@ def _run_merge_land(ctx: _BuildContext, zone_names: List[str], progress) -> None
 		# independently verified (pynel/native tool source, out of reach this
 		# session), so out_ig_dir keeps receiving the merged result exactly
 		# like the previous in-place-edit design did, alongside the new named
-		# igs_land_merged_dir Nuno asked for (project-todos/forgery/
+		# igs_land_merged_dir User asked for (project-todos/forgery/
 		# pipeline_export_dirs_rename.md).
 		if merged_path.is_file():
 			shutil.copyfile(merged_path, ctx.out_ig_dir / f"{zone_name}.ig")
@@ -1105,7 +1105,7 @@ def _run_weld_pass2(ctx: _BuildContext, zone_files: List[Path], progress) -> Set
 def _ensure_properties_cfg(ctx: _BuildContext) -> Path:
 	"""Writes/refreshes `properties.cfg` from the current CSV state --
 	pure Python serialization, no native tool involved, free and
-	deterministic to redo every single time (Nuno 2026-09-19: a config
+	deterministic to redo every single time (User 2026-09-19: a config
 	file isn't a real build artifact the way a `.zonew`/`.ig` is, so no
 	step needing it should ever freeze waiting for a SEPARATE step to have
 	produced it first -- each one just ensures it's fresh itself)."""
@@ -1164,7 +1164,7 @@ def _run_zone_lighter(
 	final_zones_dir -- a zone needs lighting if it has no `.zonel` yet OR
 	its `.zonew` was just rebuilt this run: a freshly rewelded `.zonew`
 	makes any OLD `.zonel` next to it stale even if one happened to exist.
-	Parallelized across zones (Nuno 2026-09-11): zone_lighter dominates
+	Parallelized across zones (User 2026-09-11): zone_lighter dominates
 	per-zone time (~2s each), and each zone's own input/output files are
 	fully independent. `zone_lighter`'s OWN internal multi-threading
 	(`cpu_num`) is deliberately left at 1 (continent_pipeline_reference.py's
@@ -1234,7 +1234,7 @@ def _run_other_lighting(ctx: _BuildContext, properties_cfg_path: Path, progress)
 	"""Stage 10 -- ig_lighter: lights every "other" `.ig` in
 	`igs_other_merged_dir` at once (the global, non-per-zone equivalent of
 	`zone_ig_lighter`, same `instance_lighter.cpp` engine), mandatory per
-	Nuno (2026-09-19) -- editing an "other" `.ig` makes its baked lighting
+	User (2026-09-19) -- editing an "other" `.ig` makes its baked lighting
 	stale (a moved building's shadow no longer matches). CLI confirmed in
 	`nel/tools/build_gamedata/processes/ig_light/2_build.py`: `ig_lighter
 	<srcDir> <destDir> <properties.cfg>`, directory-to-directory, not
@@ -1370,7 +1370,7 @@ def _run_build_rbank_global(ctx: _BuildContext, rbank_cfg, zones_needing_rebuild
 	temp.rbank/temp.gr, written under rbank_lrs_dir) -- needed whenever
 	any zone was just rebuilt this run OR the merge's own temp.rbank is
 	missing/older than the newest .lr on disk (own real age indicator,
-	Nuno 2026-09-17 -- NOT just "zones_needing_rebuild" alone, which gave
+	User 2026-09-17 -- NOT just "zones_needing_rebuild" alone, which gave
 	this pass no way to be forced independently)."""
 	needs_global_rebuild = _rbank_global_needs_rebuild(ctx.rbank_lrs_dir, zones_needing_rebuild)
 	progress(14, 1.0 if not needs_global_rebuild else None)
@@ -1473,7 +1473,7 @@ def run_full_build(
 	_run_merge_land(ctx, zone_names, progress)
 	_run_merge_other(ctx, progress)
 
-	# Incremental rebuild (Nuno 2026-09-12), per REAL STAGE independently --
+	# Incremental rebuild (User 2026-09-12), per REAL STAGE independently --
 	# NOT "has .zonel" alone: needing weld/elevation is its OWN check
 	# (missing `.zonew`, regardless of `.zonel`), and needing lighting is a
 	# SEPARATE check (missing `.zonel`, OR the zone's `.zonew` was just
@@ -1524,7 +1524,7 @@ def run_single_step(
 ) -> None:
 	"""Rebuilds ONE step (or its whole shared-indicator group) right now,
 	without waiting for the next full Build (project-todos/forgery/
-	landscape_editor__pacs_export.md step 7i, Nuno 2026-09-18) -- reuses the
+	landscape_editor__pacs_export.md step 7i, User 2026-09-18) -- reuses the
 	same extracted stage functions as run_full_build(), for every zone of
 	the continent (resolved fresh from disk, since this function doesn't
 	get the caller's already-loaded zone set). Clears step_index's own

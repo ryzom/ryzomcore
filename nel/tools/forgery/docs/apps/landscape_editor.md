@@ -82,7 +82,7 @@ différer entre Édition et Visualisation).
 La popup "Éléments manquants... Télécharger et installer ?"
 (`pipeline_data_install_dialog.py`, déclenchée depuis `_run_load_continent()`
 quand un continent/écosystème pipeline n'est pas installé localement) est
-désactivée en dur -- Nuno 2026-09-19 : pas un réglage utilisateur, le bloc
+désactivée en dur -- User 2026-09-19 : pas un réglage utilisateur, le bloc
 qui calcule les éléments manquants et renseigne
 `self._pipeline_data_install_pending` est directement commenté dans le
 code (conservé en commentaire plutôt que supprimé, pour ne pas perdre la
@@ -923,13 +923,13 @@ courant, à partir de
 Forgery, voir `project_forgery_pipeline_vs_legacy_workspace`, jamais
 `leveldesign/workspace/`). Chaque étape a son propre bouton/statut/dossier
 de destination -- aucun regroupement (`project-todos/forgery/
-pipeline_export_dirs_rename.md`, Nuno 2026-09-19 : l'ancien regroupement
+pipeline_export_dirs_rename.md`, User 2026-09-19 : l'ancien regroupement
 de boutons datait d'une époque où plusieurs étapes réécrivaient le MÊME
 fichier en place ; ce n'est plus le cas d'aucune paire d'étapes
 aujourd'hui, ni les mêmes fichiers ni la même commande native).
 
 **Deux troncs de répertoires distincts sous `ryzom-data/pipeline/`**
-(décision structurelle, Nuno 2026-09-19) : `pipeline/continents/<c>/` et
+(décision structurelle, User 2026-09-19) : `pipeline/continents/<c>/` et
 `pipeline/ecosystems/<e>/` pour tout le travail intermédiaire (la quasi-
 totalité des dossiers ci-dessous), et `pipeline/export/continents/<c>/`
 réservé au résultat FINAL prêt-jeu, avec exactement la même structure que
@@ -951,7 +951,7 @@ ci-dessous pour un bug réel de cette classe, trouvé et corrigé.
 | 8 | `zone_dependencies` | `zone_dependencies` -- 1 seul appel, tout le continent (bornes = coin min/max synthétiques) | Un `.depend` par zone (toujours en minuscules -- bug natif connu, contourné) | `zone_depends_dir` (`.../zones/depends/`) |
 | 9 | `zone_lighter` | `zone_lighter`, un appel par zone | `.zonel` (le `.zonel` byproduct de `land_export`, sans rapport, est supprimé juste après l'étape 2) | `final_zones_dir` (`pipeline/export/continents/<c>/<c>_zones/`, FINAL) |
 | 10 | `zone_ig_lighter` | `zone_ig_lighter`, un appel par zone JUSTE relightée | `.ig` land éclairé | `final_ig_dir` (`.../<c>_ig/`, FINAL) |
-| 11 | `ig_lighter` (other) | `ig_lighter` -- 1 seul appel global, obligatoire (Nuno 2026-09-19 : éditer un `.ig` "other" périme son lighting) | `.ig` other éclairé | `final_ig_dir` (même dossier que l'étape 10, noms jamais en collision) |
+| 11 | `ig_lighter` (other) | `ig_lighter` -- 1 seul appel global, obligatoire (User 2026-09-19 : éditer un `.ig` "other" périme son lighting) | `.ig` other éclairé | `final_ig_dir` (même dossier que l'étape 10, noms jamais en collision) |
 | 12 | `build_ig_boxes` | `build_ig_boxes` -- 1 seul appel (tous les `.ig` land + other de `final_ig_dir`) | `ig_boxes.bbox` | `rbank_bbox_dir` (`pipeline/continents/<c>/rbank/bbox/`) |
 | 13 | `build_rbank` (vérif primitives) | `build_rbank`, 1 appel de validation | Aucun fichier | `rbank_preproc_dir` (`.../rbank/preproc/`) |
 | 14 | `build_rbank` (par zone) | `build_rbank`, reçoit la liste des zones à retraiter | `.lr` (un par zone) | `rbank_lrs_dir` (`.../rbank/lrs/`) |
@@ -971,7 +971,7 @@ d'ordre identifiée) mais restent séquentielles.
 **`properties.cfg` régénéré librement par chaque étape qui en a besoin**
 (8, 9, 10, 11 -- `_ensure_properties_cfg()`) plutôt que produit une seule
 fois par une étape puis consommé par les suivantes -- décision explicite
-de Nuno (2026-09-19) : Forgery teste étape par étape, jamais uniquement le
+de User (2026-09-19) : Forgery teste étape par étape, jamais uniquement le
 build complet, donc un fichier de config pur Python/déterministe (par
 opposition à un vrai artefact natif comme un `.zonew`/`.ig`) ne doit
 JAMAIS geler une étape en attendant qu'une AUTRE étape l'ait produit.
@@ -987,7 +987,7 @@ vides (le rbank n'existe pas encore à l'étape 11, construit seulement aux
 les 25 continents réels de `ryzom-data`, pas des colonnes CSV.
 
 **`ai_wmap_export.py` ne doit jamais tourner avec `cwd` = un dossier
-FINAL** (bug trouvé par Nuno le 2026-09-19, 3 fichiers parasites --
+FINAL** (bug trouvé par User le 2026-09-19, 3 fichiers parasites --
 `ai_build_wmap.cfg`, `continents.packed_sheets`, `log.log` -- dans le vrai
 `<c>_pacs/`) : le binaire natif `ai_build_wmap` écrit ces 3 fichiers en dur
 dans son répertoire courant, sans aucun moyen de les rediriger par config
@@ -1018,7 +1018,7 @@ calcul de statut (les deux endroits avaient le bug séparément).
 
 **`continent_pipeline_reference.csv`, transposé** (une ligne par champ, une
 colonne par continent) : tous les chemins qu'il contient sont relatifs à
-`ryzom_data_path`, propre à Forgery (aucune contrainte externe -- Nuno
+`ryzom_data_path`, propre à Forgery (aucune contrainte externe -- User
 2026-09-19). Une poignée de champs de `LandExportConfig`
 (`z_factor_1`/`z_factor_2`/`zone_light`/`export_collisions`/
 `export_additionnal_igs`/`cell_size`/`threshold`) sont identiques sur les 24
