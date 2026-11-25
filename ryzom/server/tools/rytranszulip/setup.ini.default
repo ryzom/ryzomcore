@@ -9,6 +9,9 @@ host: xxx
 user: xxx
 pass: xxx
 
+[presence]
+command: xxx
+
 [channels]
 universe: universe
 forge: FACTION_RF
