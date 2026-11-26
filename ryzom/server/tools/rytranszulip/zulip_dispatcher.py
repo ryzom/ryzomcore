@@ -27,8 +27,9 @@ import traceback
 import urllib.parse
 import urllib.request
 
-from zulip_service import ZulipService
+from zulip_service import NETWORK_ERRORS, ZulipService
 from quote_bridge import fence_quote, render_quote
+from retry_queue import UNREACHABLE, RetryQueue
 
 ALL_LANGS = ["wk", "de", "en", "es", "fr", "ru"]
 flags = {
@@ -54,6 +55,12 @@ class ZulipDispatcher(ZulipService):
 		self.scriptfile = __file__
 		self.stats = {"messages": 0}
 		self.player_subscriptions = set()
+		self.delivered = 0
+
+	@staticmethod
+	def refusesEverything(result):
+		# Zulip is down or limits the rate: no other message would go through either
+		return result.get("code") == "RATE_LIMIT_HIT" or result.get("status_code") in (429, 502, 503, 504)
 
 	def getLang(self, lang):
 		return ":"+lang+":"
@@ -149,6 +156,9 @@ class ZulipDispatcher(ZulipService):
 			if message_type == "stream" and isinstance(result, dict) and result.get("code") == "STREAM_DOES_NOT_EXIST":
 				self.zulip.addIngameSubscription(channel)
 				result = self.zulip.send_message(request)
+		except NETWORK_ERRORS as e:
+			print("Error sending message", e)
+			return UNREACHABLE
 		except (ValueError, TypeError, KeyError, IndexError, AttributeError) as e:
 			print("Invalid message", e)
 			return None
@@ -162,9 +172,12 @@ class ZulipDispatcher(ZulipService):
 			log_channel =  channel.split(" ")[0]
 			log_content =  "".join([ s[0] for s in  content.split() ])
 			print(f"💬 {message_type} to {log_channel} with {log_content} = {result['id']}")
+			self.delivered += 1
 			return result["id"]
 		print("Error sending message", result.get("code", ""), result.get("msg", ""))
-		return -1 if self.retryError(result) else None
+		if not self.retryError(result):
+			return None
+		return UNREACHABLE if self.refusesEverything(result) else -1
 
 	def sendReaction(self, m):
 		# Sent in the name of the player
@@ -174,7 +187,7 @@ class ZulipDispatcher(ZulipService):
 		except Exception as e:
 			# memcached not reachable: tried again
 			print("Error reading reaction", e)
-			return False
+			return UNREACHABLE
 		if not zulip_id:
 			return None
 		sender = self.zulip.ensurePlayer(m.sender)
@@ -190,7 +203,7 @@ class ZulipDispatcher(ZulipService):
 			result = self.zulip.call_endpoint(url="ryzom/reactions", method="DELETE" if remove else "POST", request=request)
 		except Exception as e:
 			print("Error sending reaction", e)
-			return False
+			return UNREACHABLE if isinstance(e, NETWORK_ERRORS) else False
 		if not isinstance(result, dict):
 			print("Error sending reaction, invalid response", result)
 			self.forgetReactionEcho(zulip_id, user_id, reaction["emoji"], remove)
@@ -200,8 +213,11 @@ class ZulipDispatcher(ZulipService):
 		if result.get("result") != "success" and not applied:
 			print("Error sending reaction", result.get("code", ""), result.get("msg", ""))
 			self.forgetReactionEcho(zulip_id, user_id, reaction["emoji"], remove)
-			return False if self.retryError(result) else None
+			if not self.retryError(result):
+				return None
+			return UNREACHABLE if self.refusesEverything(result) else False
 		print(f"{'➖' if remove else '➕'} {reaction['emoji']} on {zulip_id} by {sender}")
+		self.delivered += 1
 		return True
 
 	def sendTranslation(self, message_id, m):
@@ -221,66 +237,93 @@ class ZulipDispatcher(ZulipService):
 				return None
 			except Exception as e:
 				print("Error posting translation", e)
-				return False
+				return UNREACHABLE if isinstance(e, NETWORK_ERRORS) else False
 			if not isinstance(result, dict):
 				print(f"Error posting translation {message_id}, invalid response", result)
 				return None
 			if result.get("result") != "success":
 				print("Error posting translation", result.get("code", ""), result.get("msg", ""))
-				return False if self.retryError(result) else None
+				if not self.retryError(result):
+					return None
+				return UNREACHABLE if self.refusesEverything(result) else False
 			print(f"{emojis.get(m.translated_lang.lower(), m.translated_lang)} {message_id}")
+			self.delivered += 1
 		return True
 
-	def run(self):
-		last_ids = {}
+	def dispatchMessage(self, i, lang, message):
+		# True: done, None: never to be sent, False: failed for now, UNREACHABLE: nothing can be sent
+		try:
+			if message and message.chat.get("reaction"):
+				if lang == "wk" and message.source != "zulip":
+					return self.sendReaction(message)
+			elif message and message.channel not in ("say", "shout", "arround", "region", "dyn", "team") and (message.translated_lang or "").lower() == lang:
+				if lang == "wk":
+					if message.source != "zulip":
+						message_id = self.sendMessage(message)
+						if message_id == UNREACHABLE:
+							return UNREACHABLE
+						if message_id == -1:
+							return False
+						if message_id is None:
+							return None
+						self.addZulipMessageId(i, message_id)
+						if message.chat.get("message_id"):
+							self.addChatMessageId(message.chat["message_id"], message_id)
+				else:
+					if message.source == "zulip":
+						# A message read from Zulip has the id of the Zulip message as its source message id
+						message_id = message.chat.get("zulip_id") or message.source_message_id
+					else:
+						message_id = (self.getChatZulipId(message.chat["message_id"])
+							if message.chat.get("message_id") else self.getZulipMessageId(message.source_message_id))
+					if message_id:
+						return self.sendTranslation(int(message_id), message)
+					# The original isn't posted yet: not read yet, or set aside
+					if message.source != "zulip" and (self.last_ids["wk"] < message.source_message_id
+							or message.source_message_id in self.set_aside["wk"]):
+						return False
+					print("No Zulip ID for translation", i, lang)
+					return None
+		except NETWORK_ERRORS as e:
+			print(f"Error dispatching message {i} ({lang})", e)
+			return UNREACHABLE
+		except Exception:
+			# Skip the message instead of crashing or retrying it forever
+			print(f"Error dispatching message {i} ({lang}):\n{traceback.format_exc()}")
+			return None
+		return True
+
+	def holdMessages(self):
+		for queue in self.set_aside.values():
+			queue.hold()
+
+	def checkMessages(self):
+		chat_id = self.getLastChatID()
 		for lang in ALL_LANGS:
-			last_ids[lang] = self.getLastChatLangID(lang)
+			for i in range(self.last_ids[lang]+1, chat_id+1):
+				try:
+					message = self.getRyzomMessage(i)
+					result = self.dispatchMessage(i, lang, message)
+				except Exception:
+					print(f"Error reading message {i} ({lang}):\n{traceback.format_exc()}")
+					result = None
+				if result == UNREACHABLE:
+					self.holdMessages()
+					break
+				if result is False:
+					self.set_aside[lang].add(i, message)
+				elif result is None:
+					print("Skipping Zulip message", i, lang)
+				self.last_ids[lang] = i
+				self.setLastChatLangID(lang, i)
+			if not self.set_aside[lang].retry(lambda i, message: self.dispatchMessage(i, lang, message)):
+				self.holdMessages()
+
+	def run(self):
+		self.last_ids = {lang: self.getLastChatLangID(lang) for lang in ALL_LANGS}
+		self.set_aside = {lang: RetryQueue(lambda: self.delivered) for lang in ALL_LANGS}
 		while True:
-			chat_id = self.getLastChatID()
-			for lang in ALL_LANGS:
-				for i in range(last_ids[lang]+1, chat_id+1):
-					result = True
-					try:
-						message = self.getRyzomMessage(i)
-						if message and message.chat.get("reaction"):
-							if lang == "wk" and message.source != "zulip":
-								result = self.sendReaction(message)
-						elif message and message.channel not in ("say", "shout", "arround", "region", "dyn", "team") and (message.translated_lang or "").lower() == lang:
-							if lang == "wk":
-								if message.source != "zulip":
-									message_id = self.sendMessage(message)
-									if message_id == -1:
-										result = False
-									elif message_id is None:
-										result = None
-									else:
-										self.addZulipMessageId(i, message_id)
-										if message.chat.get("message_id"):
-											self.addChatMessageId(message.chat["message_id"], message_id)
-							else:
-								if message.source == "zulip":
-									# A message read from Zulip has the id of the Zulip message as its source message id
-									message_id = message.chat.get("zulip_id") or message.source_message_id
-								else:
-									message_id = (self.getChatZulipId(message.chat["message_id"])
-										if message.chat.get("message_id") else self.getZulipMessageId(message.source_message_id))
-								if message_id:
-									result = self.sendTranslation(int(message_id), message)
-								elif message.source != "zulip" and last_ids["wk"] < message.source_message_id:
-									result = False
-								else:
-									print("No Zulip ID for translation", i, lang)
-									result = None
-					except Exception:
-						# Skip the message instead of crashing or retrying it forever
-						print(f"Error dispatching message {i} ({lang}):\n{traceback.format_exc()}")
-						result = None
-					if result is False:
-						break
-					if result is None:
-						print("Skipping Zulip message", i, lang)
-					last_ids[lang] = i
-					self.setLastChatLangID(lang, i)
+			self.checkMessages()
 			time.sleep(0.1)
 
 
