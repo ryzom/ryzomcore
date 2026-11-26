@@ -26,12 +26,11 @@ import json
 import re
 import requests
 import threading
-from time import time, sleep
+from time import sleep
 
 from zulip_service import ZulipService, RyzomMessage
-from quote_bridge import QuoteNotForwarded, extract_quote
+from quote_bridge import extract_quote, split_quote
 
-QUOTE_ACK_WAIT_SECONDS = 60
 DIRECT_MESSAGES_NARROW = [["is", "dm"]]
 
 class ZulipFetcher(ZulipService):
@@ -56,7 +55,6 @@ class ZulipFetcher(ZulipService):
 		self.lock = threading.RLock()
 		self.shard = host = self.config["shard"]["name"]
 		self.guilds_prefixes = {"atys": "0x00165", "gingo": "0x002f5"}
-		self.pending_quote_key = "Chat-Zulip-Quote-Pending-"+self.name
 
 	def getTranslationInfo(self, message_id):
 		# Language of the sender and languages of the subscribers of the channel of a message
@@ -65,6 +63,14 @@ class ZulipFetcher(ZulipService):
 			print(f"Error translation languages of message {message_id}", result.get("msg") if isinstance(result, dict) else result)
 			return None
 		return result
+
+	def isTranslatedOnlyChannel(self, msg, client):
+		# A channel that the bot admin did not create is not an in-game channel
+		if msg["type"] != "stream":
+			return False
+		stream = client.call_endpoint(url=f"streams/{msg.get('stream_id')}", method="GET")
+		return (isinstance(stream, dict) and stream.get("result") == "success" and "stream" in stream
+			and stream["stream"].get("creator_id") != self.admin_id)
 
 	def ingestZulipMessage(self, msg, client, source_lang=None):
 		if not isinstance(msg, dict):
@@ -87,12 +93,18 @@ class ZulipFetcher(ZulipService):
 				raise requests.exceptions.ConnectionError("Cannot fetch quoted message "+str(message_id))
 			return result.get("message") if result.get("result") == "success" else None
 
-		try:
-			raw_msg, quoted_zulip_id = extract_quote(msg, self.base_url, get_original,
-				lambda message_id: bool(self.getChatMessageId(message_id)))
-		except ValueError as error:
-			print(f"Cannot forward quoted message {msg['id']}: {error}")
-			return
+		quote = split_quote(msg["content"])
+		translated_only = bool(quote) and self.isTranslatedOnlyChannel(msg, client)
+		if translated_only:
+			# Nothing is sent to the game, which therefore doesn't need to know the quoted message
+			raw_msg, quoted_zulip_id = quote[2], None
+		else:
+			try:
+				raw_msg, quoted_zulip_id = extract_quote(msg, self.base_url, get_original,
+					lambda message_id: bool(self.getChatMessageId(message_id)))
+			except ValueError as error:
+				print(f"Cannot forward quoted message {msg['id']}: {error}")
+				return
 		message = self.convert_zulip_upload_links(raw_msg)
 		# Drop the "!" from image markdown: Zulip auto-embeds a plain [alt](url)
 		# link to an image just as well, and this sidesteps every issue caused
@@ -103,6 +115,9 @@ class ZulipFetcher(ZulipService):
 			print(f"Zulip message {msg['id']} without sender name, skipped")
 			return
 		chat = {"zulip_id": msg["id"]}
+		if quote and msg["type"] == "stream":
+			# The quote is translated too, below the same quote line. Direct messages are never translated
+			chat["quote_header"], chat["quote_text"] = quote[0], quote[1]
 		if quoted_zulip_id is not None:
 			chat["quote_id"] = self.getChatMessageId(quoted_zulip_id)
 		chat["external_id"] = "zulip:"+self.base_url.rstrip("/")+":"+str(msg["id"])
@@ -164,50 +179,6 @@ class ZulipFetcher(ZulipService):
 
 			ryzom_message = RyzomMessage("zulip", sender, channel, channel_id, source_lang, "*", message, source_message_id=msg["id"], chat=chat)
 			self.addRyzomMessage(ryzom_message)
-
-	def deferQuotedMessage(self, message_id, quoted_id, event_type, client):
-		key = self.pending_quote_key
-		pending = self.client.get(key) or {}
-		deadline = pending[message_id][1] if message_id in pending else time()+QUOTE_ACK_WAIT_SECONDS
-		if deadline > time():
-			pending[message_id] = (quoted_id, deadline, event_type, client is self.zulip_translation)
-			self.client.set(key, pending, expire=QUOTE_ACK_WAIT_SECONDS)
-
-	def clearPendingQuote(self, message_id):
-		key = self.pending_quote_key
-		pending = self.client.get(key) or {}
-		if message_id in pending:
-			del pending[message_id]
-			if pending:
-				self.client.set(key, pending, expire=QUOTE_ACK_WAIT_SECONDS)
-			else:
-				self.client.delete(key)
-
-	def retryPendingQuotes(self):
-		# Called by the two listeners: a pending quote is retried with the client that received its message
-		with self.lock:
-			key = self.pending_quote_key
-			for message_id, (quoted_id, deadline, event_type, translation) in (self.client.get(key) or {}).items():
-				if time() >= deadline:
-					print(f"Cannot forward quoted message {message_id}: acknowledgement not received")
-					self.clearPendingQuote(message_id)
-					continue
-				if not self.getChatMessageId(quoted_id):
-					continue
-				client = self.zulip_translation if translation else self.zulip
-				result = client.call_endpoint(url=f"messages/{message_id}", method="GET",
-					request={"apply_markdown": False})
-				if result.get("result") != "success":
-					continue
-				message = result["message"]
-				if event_type == "update_message":
-					event = {"type": event_type, "message_id": message_id, "message": message,
-						"content": True, "user_id": message["sender_id"]}
-				else:
-					event = {"type": "message", "message": message}
-				if self.dispatchEvent(event, client) is not False:
-					self.clearPendingQuote(message_id)
-			return bool(self.client.get(key))
 
 	def ingestTranslatedChannelMessage(self, msg, channel, message, sender, chat):
 		# A channel that is not an in-game channel is only translated, never sent to the game:
@@ -293,19 +264,11 @@ class ZulipFetcher(ZulipService):
 			event_type = event.get("type")
 			if event_type == "reaction":
 				return self.checkReaction(event, client)
-			if event_type == "message":
-				message_id = (event.get("message") or {}).get("id")
-			elif event_type == "update_message":
-				message_id = event.get("message_id")
-			else:
+			if event_type not in ("message", "update_message"):
 				return
-			try:
-				processed = self.checkMessages(event, client) if event_type == "message" else self.checkUpdatedMessage(event, client)
-			except QuoteNotForwarded as error:
-				self.deferQuotedMessage(message_id, error.original_id, event_type, client)
-				return False
-			if processed is not False:
-				self.clearPendingQuote(message_id)
+			if event_type == "message":
+				return self.checkMessages(event, client)
+			return self.checkUpdatedMessage(event, client)
 
 	def run(self):
 		print("Fetching Zulip messages")
@@ -314,9 +277,9 @@ class ZulipFetcher(ZulipService):
 		self.setZulipTranslationQueueId(self.zulip_translation.registerMessages(apply_markdown=False))
 		threading.Thread(target=self.zulip.manageMessages, args=(lambda event: self.dispatchEvent(event, self.zulip),),
 			kwargs={"narrow": DIRECT_MESSAGES_NARROW, "on_register": self.setZulipQueueId,
-				"on_poll": self.retryPendingQuotes, "apply_markdown": False}, daemon=True).start()
+				"apply_markdown": False}, daemon=True).start()
 		self.zulip_translation.manageMessages(lambda event: self.dispatchEvent(event, self.zulip_translation),
-			on_register=self.setZulipTranslationQueueId, on_poll=self.retryPendingQuotes, apply_markdown=False)
+			on_register=self.setZulipTranslationQueueId, apply_markdown=False)
 
 if __name__ == "__main__":
 	fetcher = ZulipFetcher()

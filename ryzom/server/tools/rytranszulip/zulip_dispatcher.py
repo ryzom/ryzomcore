@@ -28,7 +28,7 @@ import urllib.parse
 import urllib.request
 
 from zulip_service import ZulipService
-from quote_bridge import render_quote
+from quote_bridge import fence_quote, render_quote
 
 ALL_LANGS = ["wk", "de", "en", "es", "fr", "ru"]
 flags = {
@@ -69,7 +69,13 @@ class ZulipDispatcher(ZulipService):
 
 	def quotePrefix(self, message):
 		chat = message.chat
-		if not chat or not chat.get("quote_id") or not chat.get("quote_text"):
+		if not chat or not chat.get("quote_text"):
+			return ""
+		text = chat.get("quote_translation") or chat["quote_text"]
+		if chat.get("quote_header"):
+			# A message read from Zulip keeps its own quote line
+			return chat["quote_header"]+"\n"+fence_quote(text)
+		if not chat.get("quote_id"):
 			return ""
 		zulip_id = self.getChatZulipId(chat["quote_id"])
 		stream_id = recipients = None
@@ -85,7 +91,7 @@ class ZulipDispatcher(ZulipService):
 		author = chat.get("quote_author", "")
 		if author.startswith("~"):
 			author = author[1:]
-		return render_quote(author, chat["quote_text"], self.base_url,
+		return render_quote(author, text, self.base_url,
 			zulip_id=zulip_id, stream_id=stream_id, recipients=recipients)
 
 	def sendMessage(self, m):

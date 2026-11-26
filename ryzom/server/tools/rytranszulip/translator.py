@@ -80,7 +80,7 @@ class Translator(RyzomService):
 		marker_prefix = "RTZMENTION"+uuid.uuid4().hex
 		dst_lang = self.dst_lang.upper()
 		marker_count = 0
-		def translatePart(value):
+		def translatePart(value, source_lang=m.source_lang):
 			protected_mentions = []
 			def protectMention(match):
 				nonlocal marker_count
@@ -94,7 +94,7 @@ class Translator(RyzomService):
 			text = self.escapeQuotes(self.escapeImages(text), 8)
 			result = client.translate_text(
 				text,
-				source_lang = m.source_lang,
+				source_lang = source_lang,
 				target_lang = "EN-GB" if dst_lang == "EN" else dst_lang,
 				model_type = "quality_optimized",
 				tag_handling = "xml",
@@ -112,6 +112,12 @@ class Translator(RyzomService):
 
 		try:
 			client = deepl.DeepLClient(self.config["deepl"]["auth_key"])
+			quote = m.chat.get("quote_text") if m.chat else None
+			if quote:
+				# The quoted message can be in another language than the answer: DeepL detects it
+				translated_quote = translatePart(quote, source_lang=None)[0]
+				if translated_quote:
+					m.chat["quote_translation"] = translated_quote
 			parts = m.chat.get("parts") if m.chat else None
 			if parts:
 				if "".join(part[1] for part in parts) != m.text:

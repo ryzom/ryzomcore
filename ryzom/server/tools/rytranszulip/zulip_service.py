@@ -151,7 +151,7 @@ class ZulipClient(zulip.Client):
 				self.last_event_id = res["last_event_id"]
 				return self.queue_id
 
-	def call(self, callback, event_types, narrow, on_register=None, on_poll=None, **kwargs):
+	def call(self, callback, event_types, narrow, on_register=None, **kwargs):
 		if narrow is None:
 			narrow = []
 
@@ -160,19 +160,7 @@ class ZulipClient(zulip.Client):
 		# making a new long-polling request.
 		while True:
 			try:
-				pending = bool(on_poll()) if on_poll is not None else False
-			except NETWORK_ERRORS:
-				if self.verbose:
-					print(f"Connection error checking pending quotes:\n{traceback.format_exc()}")
-				time.sleep(1)
-				continue
-			if pending:
-				time.sleep(1)
-			try:
-				request = {"queue_id": self.queue_id, "last_event_id": self.last_event_id}
-				if pending:
-					request["dont_block"] = True
-				res = self.get_events(**request)
+				res = self.get_events(queue_id=self.queue_id, last_event_id=self.last_event_id)
 			except NETWORK_ERRORS:
 				if self.verbose:
 					print(f"Connection error fetching events:\n{traceback.format_exc()}")
