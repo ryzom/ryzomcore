@@ -30,6 +30,7 @@
 #include "../global.h"
 #include "../entities.h"
 #include "../water_map.h"
+#include "../pacs_client.h"
 #include "../input.h"
 #include "../time_client.h"
 #include "displayer_visual.h"
@@ -60,6 +61,17 @@ namespace R2
 {
 
 const uint32 DEFAULT_ENTITY_MIN_OPACITY = 128;
+
+// radius of the camera collision cylinder when searching the ground
+static const float GroundRayRadius = 0.1f;
+// a mesh hit this close to the landscape hit is the landscape
+static const float GroundHitMargin = 0.1f;
+// PACS is searched along the ray in steps of this length: a floor a character walks on is at least as wide as
+// its collision cylinder (radius 0.5) and floors are at least a character's height apart, so no floor lies
+// between two steps unseen
+static const float GroundSearchStep = 1.f;
+// halvings of a step that meet a ramp within GroundSearchStep / 16
+static const uint FloorBisections = 4;
 
 
 bool CTool::_MouseCaptured = false;
@@ -402,6 +414,192 @@ bool CTool::raytrace(const NLMISC::CVector &segmentStart, const NLMISC::CVector 
 	}
 	//
 	return false;
+}
+
+// ***************************************************************
+/** The camera collision tests the landscape too, with a cylinder: a flat ray touches the ground up to
+  * radius / sin(angle) before its axis does. A mesh hit that close to the landscape hit and on the ground is the
+  * ground.
+  */
+static bool isGroundHit(const CVector &start, const CVector &end, const CVector &meshHit, const CVector &ground)
+{
+	float meshDist = (meshHit - start).norm();
+	float groundDist = (ground - start).norm();
+	if (groundDist <= meshDist + GroundHitMargin)
+		return true;
+	float height = GroundRayRadius + GroundHitMargin;
+	if (fabs((end - start).normed().z) * (groundDist - meshDist) > height)
+		return false;
+	return Landscape->getRayCollision(meshHit + CVector::K * height, meshHit - CVector::K * height) < 1.f;
+}
+
+// ***************************************************************
+// the position retrievePosition snaps onto its surface
+static float getPacsHeight(const NLPACS::UGlobalPosition &pos)
+{
+	return GR->getGlobalPosition(pos).z;
+}
+
+// snaps onto the landscape; an own one, as the user entity's keeps its cache around the player
+static NL3D::UVisualCollisionEntity *GroundEntity = NULL;
+
+// ***************************************************************
+/** Whether pos, retrieved at 'at', lies on the same floor as 'floor', retrieved at 'floorAt'. A ramp may be made of
+  * several surfaces of one instance; floors stacked in it are a character's height apart, more than a walkable slope
+  * rises between the two points.
+  */
+static bool isSameFloor(const NLPACS::UGlobalPosition &floor, const CVector &floorAt, const NLPACS::UGlobalPosition &pos, const CVector &at)
+{
+	if (pos.InstanceId != floor.InstanceId)
+		return false;
+	if (pos.LocalPosition.Surface == floor.LocalPosition.Surface)
+		return true;
+	CVector across = at - floorAt;
+	across.z = 0.f;
+	return fabs(getPacsHeight(pos) - getPacsHeight(floor)) < across.norm();
+}
+
+// ***************************************************************
+/** Where the step from prev to p comes down through the PACS surface 'floor', found at floorAt, one of its ends. An
+  * end off that floor takes the floor as flat there. With verify, the crossing is bisected on the height under the
+  * ray, so a ramp is met where it is, and counts only where the floor really is: the step may pass under its edge.
+  */
+static bool crossesFloor(const NLPACS::UGlobalPosition &floor, const CVector &floorAt, const NLPACS::UGlobalPosition &prevPos, const NLPACS::UGlobalPosition &pos,
+	bool verify, const CVector &prev, const CVector &p, CVector &inter)
+{
+	float floorHeight = getPacsHeight(floor);
+	float aboveGap = prev.z - (isSameFloor(floor, floorAt, prevPos, prev) ? getPacsHeight(prevPos) : floorHeight);
+	float belowGap = (isSameFloor(floor, floorAt, pos, p) ? getPacsHeight(pos) : floorHeight) - p.z;
+	if (aboveGap <= 0.f || belowGap < 0.f)
+		return false;
+	CVector above = prev;
+	CVector below = p;
+	if (verify)
+	{
+		for (uint i = 0; i < FloorBisections; ++i)
+		{
+			CVector mid = (above + below) * 0.5f;
+			NLPACS::UGlobalPosition at = GR->retrievePosition(mid);
+			if (!isSameFloor(floor, floorAt, at, mid))
+				break;
+			float gap = mid.z - getPacsHeight(at);
+			if (gap > 0.f)
+			{
+				above = mid;
+				aboveGap = gap;
+			}
+			else
+			{
+				below = mid;
+				belowGap = -gap;
+			}
+		}
+	}
+	inter = above + (below - above) * (aboveGap / (aboveGap + belowGap));
+	// outside interiors PACS only knows the mean height of a quad leaf (CLocalRetriever::getHeight): the ground is
+	// taken from the landscape, as CEntityCL::snapToGround does, where it is loaded
+	if (!verify)
+	{
+		if (CollisionManager)
+		{
+			if (!GroundEntity)
+			{
+				GroundEntity = CollisionManager->createEntity();
+				// the ground the characters stand on (CEntityCL::computeCollisionEntity)
+				GroundEntity->setSnapToRenderedTesselation(false);
+			}
+			GroundEntity->snapToGround(inter);
+		}
+		return true;
+	}
+	NLPACS::UGlobalPosition at = GR->retrievePosition(inter);
+	if (!isSameFloor(floor, floorAt, at, inter))
+		return false;
+	inter.z = getPacsHeight(at);
+	return true;
+}
+
+// ***************************************************************
+bool CTool::raytraceGround(const NLMISC::CVector &segmentStart, const NLMISC::CVector &segmentEnd, NLMISC::CVector &inter, bool *meshHit)
+{
+	//H_AUTO(R2_CTool_raytraceGround)
+	CVector dir = segmentEnd - segmentStart;
+	float length = dir.norm();
+	float dist = 1.f;
+	bool mesh = false;
+	// the camera collision does not support a vertical segment (see raytrace): a floor is then found by PACS
+	if (CollisionManager && (segmentEnd.x != segmentStart.x || segmentEnd.y != segmentStart.y))
+	{
+		float f = CollisionManager->getCameraCollision(segmentStart, segmentEnd, GroundRayRadius, false);
+		if (f < 1.f)
+		{
+			dist = f;
+			mesh = true;
+		}
+	}
+	if (Landscape)
+	{
+		float f = Landscape->getRayCollision(segmentStart, segmentEnd);
+		if (f < 1.f && (!mesh || isGroundHit(segmentStart, segmentEnd, segmentStart + dir * dist, segmentStart + dir * f)))
+		{
+			dist = f;
+			mesh = false;
+		}
+	}
+	bool found = dist < 1.f;
+
+	// Floors of interiors (platforms, bridges, city floors) often have no camera collision mesh: PACS gives the
+	// surface nearest the height of each step, up to the hit so far. Near a hit only interior surfaces count, as the
+	// landscape hit is exact and the PACS height of the landscape is not; without one (landscape not loaded yet)
+	// any surface does. A ray going up still comes down through a ramp rising faster than it. Retrievers are only
+	// loaded around the view (main_loop.cpp), so the search ends there.
+	length = std::min(length * dist, LRRefeshRadius);
+	if (GR && length > 0.f)
+	{
+		dir.normalize();
+		CVector prev = segmentStart;
+		NLPACS::UGlobalPosition prevPos = GR->retrievePosition(prev);
+		// the last step ends at the hit so far, so a floor just before it is seen
+		for (float d = 0.f; d < length;)
+		{
+			d = std::min(d + GroundSearchStep, length);
+			CVector p = segmentStart + dir * d;
+			NLPACS::UGlobalPosition pos = GR->retrievePosition(p);
+			// the floor may lie under either end of the step
+			const NLPACS::UGlobalPosition *floors[2] = { &prevPos, &pos };
+			const CVector *floorsAt[2] = { &prev, &p };
+			for (uint i = 0; i < 2; ++i)
+			{
+				if (floors[i]->InstanceId == -1)
+					continue;
+				bool interior = GR->isInterior(*floors[i]);
+				if ((interior || !found) && crossesFloor(*floors[i], *floorsAt[i], prevPos, pos, interior, prev, p, inter))
+				{
+					if (meshHit)
+						*meshHit = false;
+					return true;
+				}
+			}
+			prev = p;
+			prevPos = pos;
+		}
+	}
+	if (!found)
+		return false;
+	inter = segmentStart + (segmentEnd - segmentStart) * dist;
+	if (meshHit)
+		*meshHit = mesh;
+	return true;
+}
+
+// ***************************************************************
+void CTool::releaseGround()
+{
+	if (GroundEntity)
+	{
+		CollisionManager->deleteEntity(GroundEntity);
+		GroundEntity = NULL;
+	}
 }
 
 // ***************************************************************

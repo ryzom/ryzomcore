@@ -87,6 +87,8 @@ public:
 	  * \return false if the enumeration has been stopped
 	  */
 	bool		enumIGs(IIGEnum *callback);
+	/// append all currently instanciated IGs with their file name (several entries can share a name)
+	void		getIGsWithNames(std::vector<std::pair<NL3D::UInstanceGroup *, std::string> > &dest) const;
 
 	// Change one ig
 	bool		setIG(uint ig, const std::string &name, const std::string &parentName);

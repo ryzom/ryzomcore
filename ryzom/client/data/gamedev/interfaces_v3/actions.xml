@@ -501,6 +501,7 @@
 			<value value="3" hardtext="uiKey3"/>
 		</parameter>
 	</action>
+	<action name="world_builder"			hardtext="uiWbTitle" contexts="game"/>
 </action_category>
 
 <action_category name="system" hardtext="uiSystem" contexts="game, r2ed, r2ed_anim_test, r2ed_anim_dm">

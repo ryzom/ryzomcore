@@ -258,6 +258,16 @@ public:
 	static TRayIntersectionType computeLandscapeRayIntersection(const CWorldViewRay &worldViewRay, NLMISC::CVector &inter);
 	// Get pacs type at the given position, with the given threshold.
 	static TRayIntersectionType getPacsType(const NLMISC::CVector &pos, float threshold, NLPACS::UGlobalPosition &destPos);
+	/** First hit of a segment with camera collision meshes, the landscape and, up to LRRefeshRadius, the PACS
+	  * surfaces of interiors (floors of buildings, platforms and bridges without a collision mesh); where the
+	  * landscape is not loaded yet, the PACS height of the ground. A vertical segment only meets the landscape and
+	  * PACS.
+	  * Open water gives the bottom; use getPacsType on 'inter' to forbid water.
+	  * \param meshHit If not NULL, tells whether a camera collision mesh was hit rather than the ground
+	  */
+	static bool raytraceGround(const NLMISC::CVector &segmentStart, const NLMISC::CVector &segmentEnd, NLMISC::CVector &inter, bool *meshHit = NULL);
+	// before the collision manager is deleted
+	static void releaseGround();
 
 	// set context help for the current tool
 	static void setContextHelp(const ucstring &contextHelp);

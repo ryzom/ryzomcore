@@ -123,6 +123,7 @@ table.insert(SearchCommand.commands_list,{"client", "player", "em_desc", "em", "
 
 table.insert(SearchCommand.commands_list,{"client", ":DEV:SGM:GM:VG:PR:OBSERVER:EM:EG:TESTER:", "tp_desc", "tp", "", {{"<PositionX>,<PositionY>[,<PositionZ>]","tp_1_desc"},{"Text:<PlayerName>",""},{"Text:<BotName>",""}}})
 table.insert(SearchCommand.commands_list,{"client", ":DEV:SGM:GM:VG:PR:OBSERVER:EM:EG:", "shape_desc", "shape", "", {{"Text:<ShapeFile>",""}}})
+table.insert(SearchCommand.commands_list,{"client", ":DEV:SGM:GM:EM:", "builder_desc", "builder", "", ""})
 --END client commands
 
 

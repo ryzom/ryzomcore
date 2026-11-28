@@ -93,6 +93,7 @@
 #include "demo.h"
 #include "color_slot_manager.h"
 #include "interface_v3/input_handler_manager.h"
+#include "world_builder.h"
 #include "ingame_database_manager.h"
 #include "sky_render.h"
 #include "prim_file.h"
@@ -1021,6 +1022,10 @@ bool mainLoop()
 	ContextCur.context("STAND BY");
 	UserControls.reset();
 
+	// Started straight into the world builder: free camera, no gameplay windows
+	if (ClientCfg.WorldBuilder)
+		WorldBuilder.openWithoutWindows();
+
 	// set the default box for keyboard
 	setDefaultChatWindow(PeopleInterraction.ChatGroup.Window);
 
@@ -1661,6 +1666,8 @@ bool mainLoop()
 			R2::getEditor().updateBeforeRender();
 		}
 
+		WorldBuilder.update();
+
 		if (!ClientCfg.Light)
 		{
 			// Render
@@ -1830,6 +1837,8 @@ bool mainLoop()
 					{
 						displayPACSPrimitive();
 					}
+
+					WorldBuilder.display();
 
 					// display Sound box
 					if (SoundBox)

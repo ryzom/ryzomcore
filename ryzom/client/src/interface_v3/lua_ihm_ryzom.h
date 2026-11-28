@@ -143,6 +143,18 @@ private:
 
 	static int loadTextures(CLuaState &ls);
 
+	static int isWorldBuilderAllowed(CLuaState &ls);
+	static int getWorldBuilderObjects(CLuaState &ls);
+	static int selectWorldBuilderObject(CLuaState &ls);
+	static int setWorldBuilderSnap(CLuaState &ls);
+	static int setWorldBuilderGroupVisible(CLuaState &ls);
+	static int worldBuilderAddedShapes(CLuaState &ls);
+	static int getWorldBuilderPlacePos(CLuaState &ls);
+	static int setWorldBuilderPlacing(CLuaState &ls);
+	static int hasWorldBuilderMissingShapes(CLuaState &ls);
+	static int isWorldBuilderGroupStale(CLuaState &ls);
+	static int getWorldBuilderShapeFiles(CLuaState &ls);
+
 	///////////////////////////// Standard Lua stuff ends here //////////////////////////////////////////////
 
 	static sint32 getDbProp(const std::string &dbProp); // return 0 if not found.

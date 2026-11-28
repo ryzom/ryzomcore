@@ -569,6 +569,10 @@ CShapeInstanceReference CEntityManager::createInstance(const string& shape, cons
 				PACS->removePrimitive(_ShapeInstances[idx].Primitive);
 
 			_ShapeInstances[idx].Primitive = primitive;
+			// setupInstance keeps the collision offset relative to the shape, so the removed shape's must not stay
+			_ShapeInstances[idx].PrimSize = CVector(1.f, 1.f, 1.f);
+			_ShapeInstances[idx].PrimHeight = 1.f;
+			_ShapeInstances[idx].PrimRelativePos = CVector(0.f, 0.f, 0.f);
 			_ShapeInstances[idx].ContextText = text;
 			_ShapeInstances[idx].ContextURL = url;
 			_ShapeInstances[idx].BboxActive = !text.empty() || !url.empty();
@@ -657,6 +661,13 @@ void CEntityManager::removeInstancesInIgZone(uint16 igZone)
 		_IgZoneShapes.erase(it);
 	}
 
+}
+
+UInstance CEntityManager::getInstance(uint32 idx) const
+{
+	if (idx >= _ShapeInstances.size() || _ShapeInstances[idx].Deleted)
+		return UInstance();
+	return _ShapeInstances[idx].Instance;
 }
 
 CVector CEntityManager::getInstancePos(uint32 idx)

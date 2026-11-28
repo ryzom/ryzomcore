@@ -250,6 +250,7 @@ public:
 	void removeInstancesInIgZone(uint16 igZone);
 	/// Remove the PACS primitive of every shape instance (IG zone ones included).
 	void removeShapePrimitives();
+	NL3D::UInstance getInstance(uint32 idx) const;
 	CVector getInstancePos(uint32 idx);
 	bool setInstancePos(uint32 idx, CVector pos);
 	CVector getInstanceRot(uint32 idx);

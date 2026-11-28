@@ -328,6 +328,21 @@ public:
 	  */
 	virtual bool			dontCastShadowForExterior(uint instance) const =0;
 
+	/**
+	 * Return the parent instance of an instance of the group.
+	 *
+	 * \param instanceNb is the number of the instance.
+	 * \return the number of the parent instance, or -1 if the instance is linked to the root of the group.
+	 */
+	virtual sint32 getInstanceParent (uint instanceNb) const=0;
+
+	/**
+	 * Return the visibility the group gives an instance when it is added to the scene.
+	 *
+	 * \param instanceNb is the number of the instance.
+	 */
+	virtual bool getInstanceVisible (uint instanceNb) const=0;
+
 };
 
 

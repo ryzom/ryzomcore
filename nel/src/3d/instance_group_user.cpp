@@ -307,6 +307,26 @@ const NLMISC::CVector& CInstanceGroupUser::getInstanceScale (uint instanceNb) co
 }
 
 // ***************************************************************************
+sint32 CInstanceGroupUser::getInstanceParent (uint instanceNb) const
+{
+	// Check args
+	if (instanceNb>=_InstanceGroup.getNumInstance ())
+		nlerror("getInstanceParent*(): bad instance Id");
+
+	return _InstanceGroup.getInstanceParent (instanceNb);
+}
+
+// ***************************************************************************
+bool CInstanceGroupUser::getInstanceVisible (uint instanceNb) const
+{
+	// Check args
+	if (instanceNb>=_InstanceGroup.getNumInstance ())
+		nlerror("getInstanceVisible*(): bad instance Id");
+
+	return _InstanceGroup.getInstance (instanceNb).Visible;
+}
+
+// ***************************************************************************
 
 UInstance CInstanceGroupUser::getByName (const std::string &name) const
 {

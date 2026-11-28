@@ -596,6 +596,8 @@ struct CClientConfig
 	float			RotAccel;
 	/// Put Back Items after use
 	bool			PutBackItems;
+	/// Open the world builder when entering the game (privileged accounts only)
+	bool			WorldBuilder;
 	/// Display the name of the entity under the cursor.
 	bool			ShowNameUnderCursor;
 	/// Display the name of the entity selected.

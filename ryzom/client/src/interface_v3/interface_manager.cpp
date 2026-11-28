@@ -141,6 +141,7 @@ using namespace NLGUI;
 #include "../global.h"
 #include "user_agent.h"
 #include "../item_group_manager.h"
+#include "../world_builder.h"
 
 #include "group_html_webig.h"
 
@@ -1329,6 +1330,9 @@ void CInterfaceManager::loadInterfaceConfig()
 // ------------------------------------------------------------------------------------------------
 void CInterfaceManager::uninitInGame0 ()
 {
+	// The world builder gives back the windows it put away, so they are saved as the player had them
+	WorldBuilder.close();
+
 	// Autosave of the keys
 	if (_KeysLoaded)
 	{

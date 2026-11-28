@@ -119,7 +119,11 @@ function SceneEditor:move(id, axe)
 		SceneEditor:set_modified(id)
 		self:get_html("Moved")
 	else
-		local x,y,z = getGroundAtMouse()
+		local x,y,z
+		if axe ~= "z" and axe ~= "player" then
+			x,y,z = getGroundAtMouse()
+			if x == nil then return end
+		end
 		if axe == "x" then moveShape(id, tostring(x), "+0", "+0") end
 		if axe == "y" then moveShape(id, "+0", tostring(y), "+0") end
 		if axe == "z" then
@@ -212,7 +216,11 @@ function SceneEditor:col_move(id, axe)
 		self:set_modified(id)
 		self:get_html("Updated")
 	else
-		local x,y,z = getGroundAtMouse()
+		local x,y,z
+		if axe ~= "z" and axe ~= "shape" then
+			x,y,z = getGroundAtMouse()
+			if x == nil then return end
+		end
 		local setup = {}
 		if axe == "x" then setup["col pos x"]=tostring(x) end
 		if axe == "y" then setup["col pos y"]=tostring(y) end

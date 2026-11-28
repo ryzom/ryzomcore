@@ -610,6 +610,7 @@ CClientConfig::CClientConfig()
 	RotKeySpeedMin		= 1.0f;
 	RotAccel			= 0.001f;
 	PutBackItems		= false;
+	WorldBuilder		= false;
 	ShowNameUnderCursor	= true;
 	ShowNameSelected	= true;
 	ShowNameBelowDistanceSqr	= 20.f * 20.f;
@@ -1560,6 +1561,7 @@ void CClientConfig::setValues()
 	READ_FLOAT_FV(RotKeySpeedMin)
 	READ_FLOAT_FV(RotAccel)
 	READ_BOOL_DEV(PutBackItems)
+	READ_BOOL_FV(WorldBuilder)
 	READ_BOOL_DEV(ShowNameUnderCursor)
 	READ_BOOL_DEV(ShowNameSelected)
 	READ_FLOAT_DEV(ShowNameBelowDistanceSqr)

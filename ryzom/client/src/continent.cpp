@@ -74,6 +74,7 @@
 #include "water_env_map_rdr.h"
 #include "input.h"
 #include "bg_downloader_access.h"
+#include "world_builder.h"
 
 // Game Share
 #include "game_share/georges_helper.h"
@@ -488,6 +489,9 @@ void CContinent::select(const CVectorD &pos, NLMISC::IProgressCallback &progress
 			}
 			// Register door handling (when an ig is added check all shapes for doors and add to the door manager)
 			registerObserver(&IGDoorCallback);
+
+			// The world builder puts its decor previews back when a landscape ig is streamed in again
+			IGCallbacks->registerObserver(&WorldBuilder);
 		}
 
 		{
@@ -950,6 +954,7 @@ void CContinent::unselect()
 
 	// Remove the instances (shapes).
 	EntitiesMngr.removeInstances();
+	WorldBuilder.clearShapes();
 
 	// release collision primitives
 	if (IGCallbacks)
@@ -1118,6 +1123,18 @@ bool CContinent::enumIGs(IIGEnum *callback)
 		}
 	}
 	return continueEnum;
+}
+
+//=========================================================================
+void CContinent::getIGsWithNames(std::vector<std::pair<NL3D::UInstanceGroup *, std::string> > &dest) const
+{
+	uint numEntities = _Villages.getNumEntities();
+	for(uint k = 0; k < numEntities; ++k)
+	{
+		const CVillage *v = dynamic_cast<const CVillage *>(_Villages.getEntity(k));
+		if (v)
+			v->getIG().getIGsWithNames(dest);
+	}
 }
 
 //=========================================================================

@@ -523,6 +523,18 @@ void CDoorManager::getPACSTriggers()
 }
 
 // ***************************************************************************
+bool CDoorManager::isDoorInstance (NL3D::UInstanceGroup *ig, uint32 instance) const
+{
+	for (uint i = 0; i < _Doors.size(); ++i)
+	{
+		const SDoor *pDoor = _Doors[i];
+		if (pDoor->InstanceGroup == ig && std::find(pDoor->Instances.begin(), pDoor->Instances.end(), instance) != pDoor->Instances.end())
+			return true;
+	}
+	return false;
+}
+
+// ***************************************************************************
 void CDoorManager::update ()
 {
 	// Check all doors if we have to close

@@ -273,6 +273,8 @@ public:
 	  * \return false if the enumeration has been stopped
 	  */
 	bool		enumIGs(IIGEnum *callback);
+	/// append the currently instanciated village IGs with their file name
+	void		getIGsWithNames(std::vector<std::pair<NL3D::UInstanceGroup *, std::string> > &dest) const;
 
 
 	///\name ig added observers.

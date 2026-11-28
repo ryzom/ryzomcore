@@ -37,6 +37,7 @@
 #include "../release.h"
 
 #include "../r2/editor.h"
+#include "../world_builder.h"
 
 
 ///////////
@@ -185,6 +186,7 @@ void CInputHandlerManager::operator ()(const NLMISC::CEvent &event)
 			{
 				R2::getEditor().handleEvent(NLGUI::CEventDescriptorSetFocus(pEvent->Get));
 			}
+			WorldBuilder.handleEvent(NLGUI::CEventDescriptorSetFocus(pEvent->Get));
 		}
 
 		// re-post
@@ -224,6 +226,11 @@ void CInputHandlerManager::operator ()(const NLMISC::CEvent &event)
 			   )
 			{
 				handled = R2::getEditor().handleEvent(NLGUI::CEventDescriptorKey((const CEventKey &) event) );
+			}
+			if (!handled)
+			{
+				bool repeat = event == EventKeyDownId && !((const CEventKeyDown &) event).FirstTime;
+				handled = WorldBuilder.handleEvent(NLGUI::CEventDescriptorKey((const CEventKey &) event), repeat);
 			}
 			if (!handled)
 			{
@@ -404,6 +411,28 @@ void CInputHandlerManager::operator ()(const NLMISC::CEvent &event)
 					{
 						nlwarning("R2 unknown mouse event '%s'", event.toString().c_str());
 					}
+				}
+			}
+			// the world builder takes the left button, the pointer moves and the wheel (fly speed); the right button
+			// keeps the fly mode look
+			if (!handled && WorldBuilder.isActive())
+			{
+				sint32 type = -1;
+				if (event == EventMouseDownId && (static_cast<const NLMISC::CEventMouseDown &>(event).Button & NLMISC::leftButton))
+					type = CEventDescriptorMouse::mouseleftdown;
+				else if (event == EventMouseUpId && (static_cast<const NLMISC::CEventMouseUp &>(event).Button & NLMISC::leftButton))
+					type = CEventDescriptorMouse::mouseleftup;
+				else if (event == EventMouseMoveId)
+					type = CEventDescriptorMouse::mousemove;
+				else if (event == EventMouseWheelId)
+				{
+					type = CEventDescriptorMouse::mousewheel;
+					eventDesc.setWheel(static_cast<const NLMISC::CEventMouseWheel &>(event).Direction ? 1 : -1);
+				}
+				if (type != -1)
+				{
+					eventDesc.setEventTypeExtended(type);
+					handled = WorldBuilder.handleEvent(eventDesc);
 				}
 			}
 			if (!handled)

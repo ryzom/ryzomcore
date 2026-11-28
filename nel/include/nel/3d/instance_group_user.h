@@ -87,6 +87,8 @@ private:
 	const NLMISC::CVector& getInstancePos (uint instanceNb) const;
 	const NLMISC::CQuat& getInstanceRot (uint instanceNb) const;
 	const NLMISC::CVector& getInstanceScale (uint instanceNb) const;
+	sint32 getInstanceParent (uint instanceNb) const;
+	bool getInstanceVisible (uint instanceNb) const;
 	UInstance getByName (const std::string& name) const;
 	sint	  getIndexByName(const std::string &name) const;
 

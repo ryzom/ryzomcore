@@ -37,6 +37,7 @@
 
 //
 #include "../../r2/editor.h"
+#include "../../world_builder.h"
 
 ///////////
 // Using //
@@ -129,11 +130,13 @@ void CUserControls::aiMode()
 		// Short Right Click -> Check Action
 		if((T1-_RightClickStart) <= _TimeLongClick)
 		{
-			if(ClientCfg.SelectWithRClick)
+			// the world builder opens its own menu over a selected object, without the action of the shape
+			bool builderMenu = !R2::isEditionCurrent() && WorldBuilder.openContextMenu();
+			if(ClientCfg.SelectWithRClick && !builderMenu)
 				execActionCursorPos(true,dblClickRight);
 
 			// Launch Context Menu
-			if (!R2::isEditionCurrent()) // context menu managed in a different fashion for R2ED
+			if (!R2::isEditionCurrent() && !builderMenu) // context menu managed in a different fashion for R2ED
 			{
 				IM->launchContextMenuInGame("ui:interface:game_context_menu");
 			}
@@ -197,20 +200,23 @@ void CUserControls::aiMode()
 		SetMouseCursor ();
 
 		// Is the left click activated.
-		if (EventsListener.isMouseButtonReleased (leftButton))
+		if (EventsListener.isMouseButtonReleased (leftButton) && !WorldBuilder.ownsClick())
 			execActionCursorPos(true,dblClickLeft);
 	}
 
 
+	// the world builder moves the camera sideways on the turn keys, the view turns with the right button
+	bool turnKeysStrafe = WorldBuilder.isActive();
+
 	// Turn the camera to the left.
-	if(Actions.valide("turn_left"))
+	if(!turnKeysStrafe && Actions.valide("turn_left"))
 	{
 		CMatrix camMatrix = MainCam.getMatrix();
 		camMatrix.rotateZ(DT*ClientCfg.RotKeySpeedMax);
 		View.view(camMatrix.getJ());
 	}
 	// Turn the camera to the right.
-	if(Actions.valide("turn_right"))
+	if(!turnKeysStrafe && Actions.valide("turn_right"))
 	{
 		CMatrix camMatrix = MainCam.getMatrix();
 		camMatrix.rotateZ(-DT*ClientCfg.RotKeySpeedMax);
@@ -244,32 +250,36 @@ void CUserControls::aiMode()
 		View.view(camMatrix.getJ());
 	}
 
+	// the world builder sets the fly speed with the wheel
+	float flyAccel = ClientCfg.FlyAccel * WorldBuilder.flySpeedFactor();
+	float flySpeed = ClientCfg.Fly * WorldBuilder.flySpeedFactor();
+
 	// Move up
 	float accel = 0;
 	if (Actions.valide("camera_up"))
-		accel += ClientCfg.FlyAccel;
+		accel += flyAccel;
 	// Move down
 	if (Actions.valide("camera_down"))
-		accel -= ClientCfg.FlyAccel;
-	updateVelocity (DT, accel, ClientCfg.FlyAccel, ClientCfg.Fly, _FlyVerticalVelocity);
+		accel -= flyAccel;
+	updateVelocity (DT, accel, flyAccel, flySpeed, _FlyVerticalVelocity);
 
 	// Action "Foraward" is valide -> Autowalk false, forward true.
 	accel = 0;
 	if(Actions.valide("forward"))
-		accel += ClientCfg.FlyAccel;
+		accel += flyAccel;
 	// Action "backward" is valide -> Autowalk false, backward true.
 	if(Actions.valide("backward"))
-		accel -= ClientCfg.FlyAccel;
-	updateVelocity (DT, accel, ClientCfg.FlyAccel, ClientCfg.Fly, _FlyFrontVelocity);
+		accel -= flyAccel;
+	updateVelocity (DT, accel, flyAccel, flySpeed, _FlyFrontVelocity);
 
 	// Action "strafe_left" is valide -> strafeLeft true.
 	accel = 0;
-	if(Actions.valide("strafe_left"))
-		accel -= ClientCfg.FlyAccel;
+	if(Actions.valide("strafe_left") || (turnKeysStrafe && Actions.valide("turn_left")))
+		accel -= flyAccel;
 	// Action "strafe_right" is valide -> strafeRight true.
-	if(Actions.valide("strafe_right"))
-		accel += ClientCfg.FlyAccel;
-	updateVelocity (DT, accel, ClientCfg.FlyAccel, ClientCfg.Fly, _FlyLateralVelocity);
+	if(Actions.valide("strafe_right") || (turnKeysStrafe && Actions.valide("turn_right")))
+		accel += flyAccel;
+	updateVelocity (DT, accel, flyAccel, flySpeed, _FlyLateralVelocity);
 
 	// Set the view.
 	const CMatrix &camMatrix = MainCam.getMatrix();

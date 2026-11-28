@@ -121,6 +121,7 @@
 #include "../login_patch.h"
 #include "../r2/tool.h"
 #include "../entities.h"
+#include "../world_builder.h"
 #include "../misc.h"
 #include "../gabarit.h"
 #include "../view.h"
@@ -552,6 +553,17 @@ void CLuaIHMRyzom::RegisterRyzomFunctions(NLGUI::CLuaState &ls)
 	ls.registerFunc("getMaxDynChan", getMaxDynChan);
 	ls.registerFunc("scrollElement", scrollElement);
 	ls.registerFunc("loadTextures", loadTextures);
+	ls.registerFunc("isWorldBuilderAllowed", isWorldBuilderAllowed);
+	ls.registerFunc("getWorldBuilderObjects", getWorldBuilderObjects);
+	ls.registerFunc("selectWorldBuilderObject", selectWorldBuilderObject);
+	ls.registerFunc("setWorldBuilderSnap", setWorldBuilderSnap);
+	ls.registerFunc("setWorldBuilderGroupVisible", setWorldBuilderGroupVisible);
+	ls.registerFunc("worldBuilderAddedShapes", worldBuilderAddedShapes);
+	ls.registerFunc("getWorldBuilderPlacePos", getWorldBuilderPlacePos);
+	ls.registerFunc("setWorldBuilderPlacing", setWorldBuilderPlacing);
+	ls.registerFunc("hasWorldBuilderMissingShapes", hasWorldBuilderMissingShapes);
+	ls.registerFunc("isWorldBuilderGroupStale", isWorldBuilderGroupStale);
+	ls.registerFunc("getWorldBuilderShapeFiles", getWorldBuilderShapeFiles);
 
 	lua_State *L = ls.getStatePointer();
 
@@ -1495,28 +1507,21 @@ int CLuaIHMRyzom::getGroundAtMouse(CLuaState &ls)
 		NL3D::CFrustum camFrust = MainCam.getFrustum();
 		NL3D::CViewport viewport = Driver->getViewport();
 		// Get the Ray made by the mouse.
-		CTool::CWorldViewRay worldViewRay;
-		worldViewRay.OnMiniMap = false;
-		worldViewRay.Valid = true;
-		viewport.getRayWithPoint(cursX, cursY, worldViewRay.Origin, worldViewRay.Dir, camMatrix, camFrust);
-		worldViewRay.Dir.normalize();
-		worldViewRay.Right = camMatrix.getI().normed();
-		worldViewRay.Up = camMatrix.getK().normed();
+		CVector origin, dir;
+		viewport.getRayWithPoint(cursX, cursY, origin, dir, camMatrix, camFrust);
 		CVector sceneInter;
-		CTool::TRayIntersectionType rayInterType = CTool::computeLandscapeRayIntersection(worldViewRay, sceneInter);
-
-		ls.push(sceneInter.x);
-		ls.push(sceneInter.y);
-		ls.push(sceneInter.z);
-	}
-	else
-	{
-		ls.push(0);
-		ls.push(0);
-		ls.push(0);
+		// dir reaches the near plane: scaled up it reaches the far plane, also off the screen center
+		if (CTool::raytraceGround(origin, origin + (camFrust.Far / camFrust.Near) * dir, sceneInter))
+		{
+			ls.push(sceneInter.x);
+			ls.push(sceneInter.y);
+			ls.push(sceneInter.z);
+			return 3;
+		}
 	}
 
-	return 3;
+	// no ground under the mouse: the scene editor keeps the shape where it is
+	return 0;
 }
 
 int CLuaIHMRyzom::moveCam(CLuaState &ls)
@@ -5224,5 +5229,211 @@ int CLuaIHMRyzom::loadTextures(CLuaState &ls)
 
 	// Push true to Lua stack to indicate success
 	ls.push(true);
+	return 1;
+}
+
+// ***************************************************************************
+// World builder windows. Calls that list or change anything check the privilege again: the builder is for DEV, SGM, GM and EM only.
+
+int CLuaIHMRyzom::isWorldBuilderAllowed(CLuaState &ls)
+{
+	CLuaIHM::checkArgCount(ls, "isWorldBuilderAllowed", 0);
+	ls.push(CWorldBuilder::isAllowed());
+	return 1;
+}
+
+// ***************************************************************************
+static void pushVector(CLuaObject &table, const char *key, const CVector &v)
+{
+	CLuaState &ls = *table.getLuaState();
+	ls.newTable();
+	CLuaObject vector(ls);
+	vector.setValue("x", (double)v.x);
+	vector.setValue("y", (double)v.y);
+	vector.setValue("z", (double)v.z);
+	table.setValue(key, vector);
+}
+
+// ***************************************************************************
+// getWorldBuilderObjects(selectionOnly): array of {type, continent, group, place, index, shape, pos, rot, scale, removed, hidden, shape_id}
+// rot is in degrees, Euler ZXY like rotateShape
+int CLuaIHMRyzom::getWorldBuilderObjects(CLuaState &ls)
+{
+	const char *funcName = "getWorldBuilderObjects";
+	CLuaIHM::checkArgCount(ls, funcName, 1);
+	CLuaIHM::checkArgType(ls, funcName, 1, LUA_TBOOLEAN);
+
+	std::vector<CWorldBuilder::CObjectInfo> objects;
+	if (CWorldBuilder::isAllowed())
+	{
+		if (ls.toBoolean(1))
+			WorldBuilder.getSelection(objects);
+		else
+			WorldBuilder.getObjects(objects);
+	}
+
+	ls.newTable();
+	for (uint i = 0; i < objects.size(); ++i)
+	{
+		const CWorldBuilder::CObjectInfo &info = objects[i];
+		ls.push((double)(i + 1));
+		ls.newTable();
+		CLuaObject object(ls);
+		object.setValue("type", info.Id.Type == CWorldBuilder::SceneShape ? "scene" : "decor");
+		object.setValue("continent", ContinentMngr.getCurrentContinentSelectName());
+		object.setValue("group", info.Id.Group);
+		pushVector(object, "place", info.Id.Place);
+		object.setValue("index", info.Id.Index);
+		object.setValue("shape", info.Shape);
+		pushVector(object, "pos", info.Transform.Pos);
+		pushVector(object, "rot", CWorldBuilder::toEulerZXY(info.Transform.Rot) * (float)(180.0 / Pi));
+		pushVector(object, "scale", info.Transform.Scale);
+		object.setValue("removed", info.Removed);
+		object.setValue("hidden", WorldBuilder.isGroupHidden(info.Id.Group));
+		object.setValue("shape_id", WorldBuilder.getShapeIdx(info.Id));
+		object.push();
+		ls.setTable(-3);
+	}
+	return 1;
+}
+
+// ***************************************************************************
+// selectWorldBuilderObject(type, group, x, y, z, index, add): x, y, z is the place of a decor .ig
+int CLuaIHMRyzom::selectWorldBuilderObject(CLuaState &ls)
+{
+	const char *funcName = "selectWorldBuilderObject";
+	CLuaIHM::checkArgCount(ls, funcName, 7);
+	CLuaIHM::checkArgType(ls, funcName, 1, LUA_TSTRING);
+	CLuaIHM::checkArgType(ls, funcName, 2, LUA_TSTRING);
+	CLuaIHM::checkArgType(ls, funcName, 3, LUA_TNUMBER);
+	CLuaIHM::checkArgType(ls, funcName, 4, LUA_TNUMBER);
+	CLuaIHM::checkArgType(ls, funcName, 5, LUA_TNUMBER);
+	CLuaIHM::checkArgType(ls, funcName, 6, LUA_TNUMBER);
+	CLuaIHM::checkArgType(ls, funcName, 7, LUA_TBOOLEAN);
+	if (!CWorldBuilder::isAllowed() || !WorldBuilder.isActive())
+		return 0;
+
+	CWorldBuilder::TObjectType type = std::string(ls.toString(1)) == "decor" ? CWorldBuilder::Decor : CWorldBuilder::SceneShape;
+	CVector place((float)ls.toNumber(3), (float)ls.toNumber(4), (float)ls.toNumber(5));
+	WorldBuilder.select(CWorldBuilder::CObjectId(type, ls.toString(2), place, (uint32)ls.toInteger(6)), ls.toBoolean(7));
+	return 0;
+}
+
+// ***************************************************************************
+// setWorldBuilderSnap(snap, moveStep, rotateStep, surface, alignToNormal, objectSnap, vertexSnap)
+int CLuaIHMRyzom::setWorldBuilderSnap(CLuaState &ls)
+{
+	const char *funcName = "setWorldBuilderSnap";
+	CLuaIHM::checkArgCount(ls, funcName, 7);
+	CLuaIHM::checkArgType(ls, funcName, 1, LUA_TBOOLEAN);
+	CLuaIHM::checkArgType(ls, funcName, 2, LUA_TNUMBER);
+	CLuaIHM::checkArgType(ls, funcName, 3, LUA_TNUMBER);
+	CLuaIHM::checkArgType(ls, funcName, 4, LUA_TBOOLEAN);
+	CLuaIHM::checkArgType(ls, funcName, 5, LUA_TBOOLEAN);
+	CLuaIHM::checkArgType(ls, funcName, 6, LUA_TBOOLEAN);
+	CLuaIHM::checkArgType(ls, funcName, 7, LUA_TBOOLEAN);
+	if (!CWorldBuilder::isAllowed())
+		return 0;
+
+	WorldBuilder.setSnap(ls.toBoolean(1), (float)ls.toNumber(2), (float)ls.toNumber(3));
+	WorldBuilder.setSurfaceSnap(ls.toBoolean(4), ls.toBoolean(5));
+	WorldBuilder.setObjectSnap(ls.toBoolean(6), ls.toBoolean(7));
+	return 0;
+}
+
+// ***************************************************************************
+int CLuaIHMRyzom::setWorldBuilderGroupVisible(CLuaState &ls)
+{
+	const char *funcName = "setWorldBuilderGroupVisible";
+	CLuaIHM::checkArgCount(ls, funcName, 2);
+	CLuaIHM::checkArgType(ls, funcName, 1, LUA_TSTRING);
+	CLuaIHM::checkArgType(ls, funcName, 2, LUA_TBOOLEAN);
+	if (CWorldBuilder::isAllowed() && WorldBuilder.isActive())
+		WorldBuilder.setGroupVisible(ls.toString(1), ls.toBoolean(2));
+	return 0;
+}
+
+// ***************************************************************************
+// worldBuilderAddedShapes({shape_id, ...}): shapes the builder windows just created, one undo step
+int CLuaIHMRyzom::worldBuilderAddedShapes(CLuaState &ls)
+{
+	const char *funcName = "worldBuilderAddedShapes";
+	CLuaIHM::checkArgCount(ls, funcName, 1);
+	CLuaIHM::checkArgType(ls, funcName, 1, LUA_TTABLE);
+	if (!CWorldBuilder::isAllowed() || !WorldBuilder.isActive())
+		return 0;
+
+	CLuaObject ids;
+	ids.pop(ls);
+	std::vector<uint32> shapeIdx;
+	ENUM_LUA_TABLE(ids, it)
+	{
+		if (it.nextValue().isNumber())
+			shapeIdx.push_back((uint32)it.nextValue().toInteger());
+	}
+	WorldBuilder.addedShapes(shapeIdx);
+	return 0;
+}
+
+// ***************************************************************************
+int CLuaIHMRyzom::getWorldBuilderPlacePos(CLuaState &ls)
+{
+	CLuaIHM::checkArgCount(ls, "getWorldBuilderPlacePos", 0);
+	CVector pos;
+	if (!CWorldBuilder::isAllowed() || !WorldBuilder.getPointerPlacePos(pos))
+		return 0;
+	ls.push(pos.x);
+	ls.push(pos.y);
+	ls.push(pos.z);
+	return 3;
+}
+
+// ***************************************************************************
+// setWorldBuilderPlacing(placing): the palette has a shape armed, the next click on the world places it
+int CLuaIHMRyzom::setWorldBuilderPlacing(CLuaState &ls)
+{
+	const char *funcName = "setWorldBuilderPlacing";
+	CLuaIHM::checkArgCount(ls, funcName, 1);
+	CLuaIHM::checkArgType(ls, funcName, 1, LUA_TBOOLEAN);
+	if (CWorldBuilder::isAllowed())
+		WorldBuilder.setPlacing(ls.toBoolean(1));
+	return 0;
+}
+
+// ***************************************************************************
+int CLuaIHMRyzom::hasWorldBuilderMissingShapes(CLuaState &ls)
+{
+	CLuaIHM::checkArgCount(ls, "hasWorldBuilderMissingShapes", 0);
+	ls.push(WorldBuilder.hasMissingShapes());
+	return 1;
+}
+
+// ***************************************************************************
+int CLuaIHMRyzom::isWorldBuilderGroupStale(CLuaState &ls)
+{
+	const char *funcName = "isWorldBuilderGroupStale";
+	CLuaIHM::checkArgCount(ls, funcName, 1);
+	CLuaIHM::checkArgType(ls, funcName, 1, LUA_TSTRING);
+	ls.push(WorldBuilder.isGroupStale(ls.toString(1)));
+	return 1;
+}
+
+// ***************************************************************************
+// getWorldBuilderShapeFiles(): sorted names of every .shape file in the search paths, for the palette
+int CLuaIHMRyzom::getWorldBuilderShapeFiles(CLuaState &ls)
+{
+	CLuaIHM::checkArgCount(ls, "getWorldBuilderShapeFiles", 0);
+	std::vector<std::string> files;
+	if (CWorldBuilder::isAllowed())
+		CPath::getFileList("shape", files);
+	std::sort(files.begin(), files.end());
+
+	ls.newTable();
+	for (uint i = 0; i < files.size(); ++i)
+	{
+		ls.push((double)(i + 1));
+		ls.push(files[i]);
+		ls.setTable(-3);
+	}
 	return 1;
 }

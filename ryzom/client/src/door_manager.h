@@ -97,6 +97,9 @@ public:
 	// Remove all doors attached to this group
 	void removedCallback (NL3D::UInstanceGroup *ig);
 
+	// Is this instance of the group a part of a door
+	bool isDoorInstance (NL3D::UInstanceGroup *ig, uint32 instance) const;
+
 	// Copy triggers to be used in update
 	void getPACSTriggers();
 

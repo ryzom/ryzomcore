@@ -420,3 +420,13 @@ bool CStreamableIG::enumIGs(IIGEnum *callback)
 	return continueEnum;
 }
 
+//=================================================================================
+void CStreamableIG::getIGsWithNames(std::vector<std::pair<NL3D::UInstanceGroup *, std::string> > &dest) const
+{
+	for(TIGArray::const_iterator it = _IGs.begin(); it != _IGs.end(); ++it)
+	{
+		if (it->IG && it->IG != (NL3D::UInstanceGroup *)-1)
+			dest.push_back(std::make_pair(it->IG, it->Name));
+	}
+}
+
