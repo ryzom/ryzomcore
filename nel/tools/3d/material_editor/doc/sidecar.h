@@ -92,6 +92,10 @@ struct SSidecarContent
 {
 	bool Exists;
 	std::vector<SSidecarEntry> Entries;
+	/// The whole file as compact JSON when it parses as an object (empty otherwise): the writer
+	/// carries what it does not own (other top-level members such as nodes or extensionsUsed, the
+	/// members of asset and asset.extras other than version and generator) into the next save.
+	std::string RootJson;
 	/// Problems of the file as a whole: not JSON, no materials array, an entry that is not an object,
 	/// two entries whose names differ only in ASCII case (the loader binds case-insensitively). Each
 	/// names the file and the place.
@@ -122,14 +126,30 @@ struct SSidecarMaterial
 	NLMTL::CMaterialParams Params;
 	/// The material built from Params with the exporters' bare texture names
 	NL3D::CMaterial Built;
+	/// The entry the material was read from (SSidecarEntry::Json), empty for a new entry: the members
+	/// the writer does not own are kept from it.
+	std::string Previous;
 };
 
-/// The sidecar text for the materials, then the kept entries (compact JSON objects, as
-/// SSidecarEntry::Json). False, with the reason, when a material cannot be written: a built
-/// material the codec refuses, a colour that does not fit 8 bits per channel (the sidecar stores
-/// rrggbb), or a name that is empty or repeated (ASCII case-insensitive).
+/**
+ * The sidecar text for the materials, then the kept entries (compact JSON objects, as
+ * SSidecarEntry::Json). False, with the reason, when a material cannot be written: a built
+ * material the codec refuses, a colour that does not fit 8 bits per channel (the sidecar stores
+ * rrggbb), or a name that is empty or repeated (ASCII case-insensitive).
+ *
+ * What the writer owns and writes again: of the file, "materials", and "version" and "generator"
+ * of "asset"; of a material entry, "name", "alphaMode", "alphaCutoff", "doubleSided", the factors of
+ * "pbrMetallicRoughness" ("baseColorFactor", "metallicFactor", "roughnessFactor") and every key of
+ * "extras" that starts with "nel_" (the built keys and nel_material_script). Everything else of
+ * previousRoot (SSidecarContent::RootJson) and of each material's Previous entry is kept with its
+ * value: the members of the file in their place, an entry laid out as its name, the members of
+ * other tools in their order, the PBR view (the factors, then the other members), the alpha mode,
+ * the sides, and the extras (the other keys, then the nel_* ones). Numbers go through the glTF JSON
+ * writer (nine significant digits: every 32-bit float glTF holds is kept exactly). A second save of
+ * what a save wrote gives the same bytes.
+ */
 bool writeSidecarText(const std::vector<SSidecarMaterial> &materials, const std::vector<std::string> &keptEntries, std::string &text,
-    std::string &error);
+    std::string &error, const std::string &previousRoot = std::string());
 
 /// Writes content to a temporary file in the directory of path ('<path>.savingN', a name no file
 /// has); temp receives its name. False, with the reason, when it cannot be written (nothing is left

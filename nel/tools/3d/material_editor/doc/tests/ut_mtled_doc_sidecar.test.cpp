@@ -227,3 +227,84 @@ TEST(CUTMtledDocSidecar, FileHelpers)
 	NL3D::CMaterial d(a);
 	EXPECT_FALSE(d.getStainedGlassWindow());
 }
+
+namespace {
+
+/// A sidecar another tool extended: nodes and extensionsUsed at the top, extras in asset, an
+/// extension and a foreign extras key in an entry, a texture in the PBR view.
+const char *s_ExtendedSidecar = "{\"extensionsUsed\":[\"EXT_example\"],"
+                                "\"asset\":{\"version\":\"2.0\",\"generator\":\"another tool\",\"copyright\":\"them\",\"extras\":{\"scene_fog\":0.25,\"layer\":\"day\"}},"
+                                "\"nodes\":[{\"name\":\"Box\",\"extras\":{\"nel_collision\":true,\"nel_lod_dist_max\":120.5}}],"
+                                "\"materials\":[{\"name\":\"Wood\",\"extensions\":{\"EXT_example\":{\"k\":1}},"
+                                "\"pbrMetallicRoughness\":{\"baseColorFactor\":[1.0,1.0,1.0,1.0],\"baseColorTexture\":{\"index\":0}},"
+                                "\"alphaMode\":\"OPAQUE\",\"extras\":{\"author_note\":\"keep me\",\"nel_mtl\":1}}],"
+                                "\"textures\":[{\"source\":0}],\"images\":[{\"uri\":\"wood.png\"}]}";
+
+std::string member(const NLGLTF::CJsonValue &object, const char *key)
+{
+	const NLGLTF::CJsonValue *value = object.get(key);
+	std::string text;
+	if (value)
+		value->write(text);
+	return text;
+}
+
+} // namespace
+
+TEST(CUTMtledDocSidecar, KeepsWhatItDoesNotOwn)
+{
+	SSidecarContent before;
+	parseSidecarText(s_ExtendedSidecar, "s", before);
+	ASSERT_FALSE(before.RootJson.empty());
+	std::vector<SSidecarMaterial> materials;
+	CMaterialParams params = newMaterialParams("Wood");
+	params.cDiffuse = CColorF(0.2f, 0.4f, 0.6f);
+	addMaterial(materials, "Wood", params);
+	materials[0].Previous = before.find("Wood")->Json;
+	addMaterial(materials, "Stone", newMaterialParams("Stone"));
+	std::string text, error;
+	ASSERT_TRUE(writeSidecarText(materials, std::vector<std::string>(), text, error, before.RootJson)) << error;
+
+	NLGLTF::CJsonValue original, written;
+	ASSERT_TRUE(original.parse(s_ExtendedSidecar));
+	ASSERT_TRUE(written.parse(text));
+	// the members of the file the editor does not own, with their values and in their order
+	const char *kept[] = { "extensionsUsed", "nodes", "textures", "images" };
+	for (const char *key : kept)
+		EXPECT_EQ(member(original, key), member(written, key)) << key;
+	ASSERT_GE(written.members().size(), 6u);
+	EXPECT_EQ("extensionsUsed", written.members()[0].first);
+	EXPECT_EQ("asset", written.members()[1].first);
+	EXPECT_EQ("nodes", written.members()[2].first);
+	EXPECT_EQ("materials", written.members()[3].first);
+	const NLGLTF::CJsonValue *asset = written.get("asset");
+	ASSERT_TRUE(asset);
+	EXPECT_EQ("NeL Material Editor", asset->getString("generator", ""));
+	EXPECT_EQ("them", asset->getString("copyright", ""));
+	EXPECT_EQ(member(*original.get("asset"), "extras"), member(*asset, "extras"));
+	// the entry keeps its extension, its foreign extras key and the texture of its PBR view; the
+	// editor's own keys are written again
+	const NLGLTF::CJsonValue *wood = written.get("materials")->at(0);
+	ASSERT_TRUE(wood);
+	EXPECT_EQ(member(*original.get("materials")->at(0), "extensions"), member(*wood, "extensions"));
+	EXPECT_EQ("keep me", wood->get("extras")->getString("author_note", ""));
+	EXPECT_TRUE(wood->get("extras")->get(ScriptJsonKey));
+	EXPECT_TRUE(wood->get("extras")->get("nel_flags"));
+	EXPECT_EQ("{\"index\":0}", member(*wood->get("pbrMetallicRoughness"), "baseColorTexture"));
+	EXPECT_FALSE(wood->get("alphaMode")) << "an opaque material writes no alpha mode";
+	// a new entry is the editor's alone
+	const NLGLTF::CJsonValue *stone = written.get("materials")->at(1);
+	ASSERT_TRUE(stone);
+	EXPECT_EQ("Stone", stone->getString("name", ""));
+	EXPECT_FALSE(stone->get("extensions"));
+
+	// what a save wrote is written again byte for byte
+	SSidecarContent after;
+	parseSidecarText(text, "s", after);
+	ASSERT_TRUE(after.clean());
+	materials[0].Previous = after.find("Wood")->Json;
+	materials[1].Previous = after.find("Stone")->Json;
+	std::string again;
+	ASSERT_TRUE(writeSidecarText(materials, std::vector<std::string>(), again, error, after.RootJson)) << error;
+	EXPECT_EQ(text, again);
+}

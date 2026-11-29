@@ -556,6 +556,9 @@ bool CAssimpBackend::save(const CDocument &document, QString &error)
 		SSidecarMaterial &m = materials.back();
 		m.Name = toUtf8(node->name());
 		m.Params = node->params();
+		// what the entry holds besides what the editor writes stays
+		if (const SSidecarEntry *entry = m_Sidecar.find(m.Name))
+			m.Previous = entry->Json;
 		std::vector<std::string> errors;
 		if (!buildForShapes(m.Params, m.Built, errors))
 		{
@@ -570,7 +573,7 @@ bool CAssimpBackend::save(const CDocument &document, QString &error)
 	}
 
 	std::string text, err;
-	if (!writeSidecarText(materials, m_KeptEntries, text, err))
+	if (!writeSidecarText(materials, m_KeptEntries, text, err, m_Sidecar.RootJson))
 	{
 		error = fromUtf8(err);
 		return false;
@@ -663,6 +666,8 @@ bool CAssimpBackend::save(const CDocument &document, QString &error)
 		error = QString("'%1' does not hold what was written after the save: check the disk and save again.").arg(fromUtf8(m_SidecarPath));
 		return false;
 	}
+	// the next save starts from what is on disk now
+	parseSidecarText(text, "the sidecar '" + m_SidecarPath + "'", m_Sidecar);
 	return true;
 }
 
