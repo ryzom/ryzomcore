@@ -108,6 +108,16 @@ CMaterialPanel::CMaterialPanel(NLMTLUI::IRolloutStateStore *store, QWidget *pare
 	connect(m_Reload, &QPushButton::clicked, this, &CMaterialPanel::reloadRequested);
 	connect(m_Overwrite, &QPushButton::clicked, this, &CMaterialPanel::overwriteRequested);
 
+	// a Standard material: the conversion, when the document can make it
+	m_Convert = new QPushButton("Convert to NeL Material", this);
+	m_Convert->setObjectName("convertButton");
+	m_Convert->hide();
+	layout->addWidget(m_Convert, 0, Qt::AlignLeft);
+	connect(m_Convert, &QPushButton::clicked, this, [this]() {
+		if (m_Target)
+			m_Target->requestConvertToNel();
+	});
+
 	m_Placeholder = new QLabel("Select a material in the Materials panel or in the view.", this);
 	m_Placeholder->setObjectName("materialPlaceholder");
 	m_Placeholder->setWordWrap(true);
@@ -174,6 +184,7 @@ void CMaterialPanel::updateState()
 		m_Message->hide();
 		m_Message->clear();
 		m_Placeholder->show();
+		m_Convert->hide();
 		m_Rollouts->setRolloutsVisible(false);
 		return;
 	}
@@ -193,7 +204,16 @@ void CMaterialPanel::updateState()
 	    !reason.isEmpty() ? (dark ? QColor(0xF0, 0xC0, 0x60) : QColor(0x90, 0x58, 0x00)) : (dark ? QColor(0xFF, 0x90, 0x90) : QColor(0xB0, 0x20, 0x20)));
 	m_Message->setPalette(messagePalette);
 	// a material of another class has no NeL parameters to show
-	m_Rollouts->setRolloutsVisible(m_Target->params().Kind == NLMTL::MaterialNel);
+	const bool nel = m_Target->params().Kind == NLMTL::MaterialNel;
+	m_Rollouts->setRolloutsVisible(nel);
+	m_Convert->setVisible(!nel);
+	if (!nel)
+	{
+		QString why;
+		const bool convertible = m_Target->canConvertToNel(why);
+		m_Convert->setEnabled(convertible);
+		m_Convert->setToolTip(convertible ? QString("Make it a NeL Material with the values it shows") : why);
+	}
 }
 
 void CMaterialPanel::setTitle(const QString &title)

@@ -79,6 +79,8 @@ public:
 	bool isDiskBarVisible() const;
 	QPushButton *reloadButton() const { return m_Reload; }
 	QPushButton *overwriteButton() const { return m_Overwrite; }
+	/// "Convert to NeL Material", shown for a Standard material.
+	QPushButton *convertButton() const { return m_Convert; }
 
 	CMaterialRollouts *rollouts() const { return m_Rollouts; }
 	NLMTLUI::CRolloutStack *rolloutStack() const { return m_Stack; }
@@ -102,6 +104,7 @@ private:
 	QLabel *m_DiskText;
 	QPushButton *m_Reload;
 	QPushButton *m_Overwrite;
+	QPushButton *m_Convert;
 	NLMTLUI::CRolloutStack *m_Stack;
 	CMaterialRollouts *m_Rollouts;
 	QLabel *m_Placeholder;

@@ -75,6 +75,8 @@ public:
 	void requestEdit(const NLMTL::CParamKey &key, const NLMTL::CParamValue &value, const SInteraction &interaction) override;
 	void requestPreset(TPresetKind kind, sint32 value) override;
 	void requestTextureChange(const STextureChange &change) override;
+	bool canConvertToNel(QString &reason) const override;
+	void requestConvertToNel() override;
 
 private:
 	friend class CDocumentBindingDocument;

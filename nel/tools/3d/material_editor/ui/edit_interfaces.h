@@ -200,6 +200,11 @@ public:
 	virtual void requestPreset(TPresetKind kind, sint32 value) = 0;
 	virtual void requestTextureChange(const STextureChange &change) = 0;
 
+	/// A Standard material can become a NeL Material with the parameters shown for it (a structural
+	/// edit); false with the reason. The default: not available.
+	virtual bool canConvertToNel(QString &reason) const;
+	virtual void requestConvertToNel();
+
 signals:
 	/// The values of these keys changed; an empty list means any value may have changed.
 	void paramsChanged(const QVector<NLMTL::CParamKey> &keys);

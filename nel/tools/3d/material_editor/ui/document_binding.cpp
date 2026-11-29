@@ -377,6 +377,36 @@ void CDocumentEditTarget::requestTextureChange(const STextureChange &change)
 	refused(error);
 }
 
+bool CDocumentEditTarget::canConvertToNel(QString &reason) const
+{
+	NLMTLDOC::CDocument *doc = document();
+	const NLMTLDOC::CMaterialNode *node = doc ? doc->node(m_Node) : nullptr;
+	if (!node || node->kind() != NLMTLDOC::NodeStandard)
+	{
+		reason = "Only a Standard material is converted.";
+		return false;
+	}
+	if (doc->readOnly())
+	{
+		reason = doc->readOnlyReason();
+		return false;
+	}
+	if (!doc->capabilities().CanConvertStandard)
+	{
+		reason = doc->capabilities().ConvertStandardUnavailable;
+		return false;
+	}
+	return true;
+}
+
+void CDocumentEditTarget::requestConvertToNel()
+{
+	NLMTLDOC::CDocument *doc = document();
+	QString error;
+	if (doc && !doc->convertStandard(m_Node, &error))
+		refused(error);
+}
+
 // ---------------------------------------------------------------------------------------------
 // CDocumentMaterialList
 

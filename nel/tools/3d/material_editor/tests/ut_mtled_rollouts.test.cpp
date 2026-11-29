@@ -430,16 +430,20 @@ TEST(CUTMtledRollouts, readOnlyAndStandardMaterials)
 		EXPECT_FALSE(f.rollouts()->control(key)->isEnabled()) << paramInfo(key.Param).Name;
 	EXPECT_TRUE(f.rollouts()->rollout(CMaterialRollouts::RolloutMaterial)->isVisibleTo(&f.Panel));
 
-	// a Standard material: its reason and no rollouts
+	// a Standard material: its reason, no rollouts, and the conversion disabled with the reason
 	f.select(f.Standard);
 	EXPECT_TRUE(f.Panel.messageText().contains("Standard"));
 	EXPECT_FALSE(f.rollouts()->rollout(CMaterialRollouts::RolloutBasic)->isVisibleTo(&f.Panel));
+	EXPECT_TRUE(f.Panel.convertButton()->isVisibleTo(&f.Panel));
+	EXPECT_FALSE(f.Panel.convertButton()->isEnabled());
+	EXPECT_FALSE(f.Panel.convertButton()->toolTip().isEmpty());
 
 	// back to a NeL material
 	f.select(f.Stone);
 	EXPECT_TRUE(f.Panel.messageText().isEmpty() || !f.Panel.messageText().contains("Standard"));
 	EXPECT_TRUE(f.rollouts()->rollout(CMaterialRollouts::RolloutBasic)->isVisibleTo(&f.Panel));
 	EXPECT_TRUE(f.control<QCheckBox>(P_bTwoSided)->isEnabled());
+	EXPECT_FALSE(f.Panel.convertButton()->isVisibleTo(&f.Panel));
 
 	// a sub-material names its Multi/Sub-Object and slot in the title
 	QVector<CMaterialParams> subs;
