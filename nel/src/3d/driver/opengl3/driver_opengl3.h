@@ -1079,6 +1079,12 @@ public:
 	virtual void endBench () NL_OVERRIDE;
 	virtual void displayBench (class NLMISC::CLog *log) NL_OVERRIDE;
 
+	// Diagnostics
+	// clang-format off
+	virtual uint32			setDiagnostics(uint32 options) NL_OVERRIDE;
+	virtual bool			getProgramStats(CProgramStats &stats) const NL_OVERRIDE;
+	// clang-format on
+
 	virtual bool			supportOcclusionQuery() const NL_OVERRIDE;
 	virtual IOcclusionQuery *createOcclusionQuery() NL_OVERRIDE;
 	virtual void			deleteOcclusionQuery(IOcclusionQuery *oq) NL_OVERRIDE;
@@ -1973,6 +1979,16 @@ private:
 		IProgram *vpProg, const CProgramFeatures &vpFeatures,
 		IProgram *ppProg, const CProgramFeatures &ppFeatures);
 	bool setupUserLinkedPrograms(CVertexProgram *vpProg, CPixelProgram *ppProg);
+	/// Says once, for each pair of programs, why setupUserLinkedPrograms() could not link them
+	void warnUnlinked(CVertexProgram *vpProg, CPixelProgram *ppProg, const char *reason);
+	typedef std::pair<const void *, const void *> TProgramPair;
+	std::set<TProgramPair> m_UnlinkedWarned;
+
+	// Diagnostics (IDriver::TDiagnostic bits, see setDiagnostics) and what the draws were drawn with
+	uint32 m_Diagnostics;
+	CProgramStats m_ProgramStats;
+	/// The debug messages of the context go into the log (IDriver::DiagnosticDebugOutput)
+	void enableDebugOutput();
 
 	// Whether the currently active VP outputs specularColor at VaryingLocationSpecularColor
 	bool m_VPSpecularOutput;

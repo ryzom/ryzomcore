@@ -397,11 +397,9 @@ CDriverGL3::CDriverGL3()
 	_DriverGLStates.setPPClipPlanes(m_PPClipPlanes);
 	// m_SupportNonUBOs = false; // testing strict mode, linked-only always implies ubo-only // TODO
 
-#if !FINAL_VERSION && defined(NL_DEBUG)
-	m_BuildUnusedPrograms = false; // set to test compilation of all possible mega shader variants
-#else
+	// every variant of the mega programs is built for IDriver::DiagnosticAllPrograms, see setupDisplay
 	m_BuildUnusedPrograms = false;
-#endif
+	m_Diagnostics = 0;
 	m_UseMegaShaders = true;
 	m_UseMegaLightTableUBO = true;  // implied by m_UseMegaObjectUBO
 	m_UseMegaCameraUBO = true;      // implied by m_UseMegaObjectUBO
@@ -454,6 +452,12 @@ bool CDriverGL3::setupDisplay()
 	explode(_Extensions.toString(), string("\n"), lines);
 	for (uint i = 0; i < lines.size(); i++)
 		nlinfo("3D: %s", lines[i].c_str());
+
+	// Diagnostics: from here on the debug messages of the context, if asked for, and the draws of this display
+	if (m_Diagnostics & DiagnosticDebugOutput)
+		enableDebugOutput();
+	m_BuildUnusedPrograms = (m_Diagnostics & DiagnosticAllPrograms) != 0;
+	m_ProgramStats = CProgramStats();
 
 #if NL3D_GL3_EGL
 #elif defined(NL_OS_WINDOWS)
@@ -2153,6 +2157,97 @@ void CDriverGL3::displayBench (class NLMISC::CLog *log)
 	CHTimer::displayByExecutionPath(log, CHTimer::TotalTime);
 	CHTimer::display(log, CHTimer::TotalTime);
 	CHTimer::display(log, CHTimer::TotalTimeWithoutSons);
+}
+
+// ***************************************************************************
+uint32 CDriverGL3::setDiagnostics(uint32 options)
+{
+	const uint32 supported = DiagnosticDebugOutput | DiagnosticAllPrograms | DiagnosticProgramSources;
+	m_Diagnostics = options & supported;
+	return supported;
+}
+
+// ***************************************************************************
+bool CDriverGL3::getProgramStats(CProgramStats &stats) const
+{
+	stats = m_ProgramStats;
+	stats.CombinedPrograms = m_UseMegaShaders;
+	stats.LinkedPrograms = m_UseMegaShaders && m_LinkedMegaShaders;
+	stats.PixelClipPlanes = m_PPClipPlanes;
+	return true;
+}
+
+// ***************************************************************************
+namespace {
+
+const char *debugSourceName(GLenum source)
+{
+	switch (source)
+	{
+	case NL_GL_DEBUG_SOURCE_API: return "API";
+	case NL_GL_DEBUG_SOURCE_WINDOW_SYSTEM: return "window system";
+	case NL_GL_DEBUG_SOURCE_SHADER_COMPILER: return "shader compiler";
+	case NL_GL_DEBUG_SOURCE_THIRD_PARTY: return "third party";
+	case NL_GL_DEBUG_SOURCE_APPLICATION: return "application";
+	default: return "other source";
+	}
+}
+
+const char *debugTypeName(GLenum type)
+{
+	switch (type)
+	{
+	case NL_GL_DEBUG_TYPE_ERROR: return "error";
+	case NL_GL_DEBUG_TYPE_DEPRECATED_BEHAVIOR: return "deprecated behavior";
+	case NL_GL_DEBUG_TYPE_UNDEFINED_BEHAVIOR: return "undefined behavior";
+	case NL_GL_DEBUG_TYPE_PORTABILITY: return "portability";
+	case NL_GL_DEBUG_TYPE_PERFORMANCE: return "performance";
+	default: return "other";
+	}
+}
+
+const char *debugSeverityName(GLenum severity)
+{
+	switch (severity)
+	{
+	case NL_GL_DEBUG_SEVERITY_HIGH: return "high";
+	case NL_GL_DEBUG_SEVERITY_MEDIUM: return "medium";
+	case NL_GL_DEBUG_SEVERITY_LOW: return "low";
+	case NL_GL_DEBUG_SEVERITY_NOTIFICATION: return "notification";
+	default: return "unknown";
+	}
+}
+
+// Called by the implementation in the thread of the GL call that has the message (synchronous output)
+void NL_GL_DEBUG_APIENTRY debugOutputCallback(GLenum source, GLenum type, GLuint id, GLenum severity, GLsizei length, const GLchar *message, const void * /* userParam */)
+{
+	std::string text;
+	if (message)
+		text = (length >= 0) ? std::string(message, (size_t)length) : std::string(message);
+	if (type == NL_GL_DEBUG_TYPE_ERROR || type == NL_GL_DEBUG_TYPE_UNDEFINED_BEHAVIOR || severity == NL_GL_DEBUG_SEVERITY_HIGH)
+		nlwarning("3D: GL debug, %s from the %s (id %u, severity %s): %s", debugTypeName(type), debugSourceName(source), (uint)id, debugSeverityName(severity), text.c_str());
+	else
+		nlinfo("3D: GL debug, %s from the %s (id %u, severity %s): %s", debugTypeName(type), debugSourceName(source), (uint)id, debugSeverityName(severity), text.c_str());
+}
+
+} // namespace
+
+void CDriverGL3::enableDebugOutput()
+{
+	bool khrDebug = false;
+	if (!setupDebugOutput(khrDebug))
+	{
+		nlwarning("3D: The debug output is asked for, the context has none (OpenGL 4.3, GL_KHR_debug or GL_ARB_debug_output)");
+		return;
+	}
+	// GL_DEBUG_OUTPUT is the switch of GL_KHR_debug, on by default only in a debug context;
+	// GL_ARB_debug_output has no such state
+	if (khrDebug)
+		glEnable(NL_GL_DEBUG_OUTPUT);
+	glEnable(NL_GL_DEBUG_OUTPUT_SYNCHRONOUS);
+	nglDebugMessageControl(NL_GL_DONT_CARE, NL_GL_DONT_CARE, NL_GL_DONT_CARE, 0, nullptr, GL_TRUE);
+	nglDebugMessageCallback(debugOutputCallback, this);
+	nlinfo("3D: The debug messages of the context go into the log, synchronously");
 }
 
 #ifdef NL_DEBUG

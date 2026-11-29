@@ -650,6 +650,14 @@ extern NEL_PFNGLXGETSWAPINTERVALMESAPROC		nglXGetSwapIntervalMESA;
 
 #endif // !USE_OPENGLES3
 
+// GL_KHR_debug (or GL_ARB_debug_output), loaded only for IDriver::DiagnosticDebugOutput, see setupDebugOutput()
+extern NEL_PFNGLDEBUGMESSAGECALLBACKPROC nglDebugMessageCallback;
+extern NEL_PFNGLDEBUGMESSAGECONTROLPROC nglDebugMessageControl;
+
+/// Loads the functions of the debug output of the current context; false when it has none. khrDebug: the
+/// output is the one of GL_KHR_debug (OpenGL 4.3), with its GL_DEBUG_OUTPUT switch, not GL_ARB_debug_output.
+bool setupDebugOutput(bool &khrDebug);
+
 } // NLDRIVERGL3
 } // NL3D
 

@@ -1608,7 +1608,52 @@ public:
 	virtual void			displayBench (class NLMISC::CLog *log) =0;
 	// @}
 
+	// clang-format off
+	/// \name Diagnostics, for tests and support
+	// @{
+	/// The options of setDiagnostics()
+	enum TDiagnostic
+	{
+		/// The context is a debug context, and the debug messages of the graphics API go into the log as they come
+		DiagnosticDebugOutput = 0x1,
+		/// Every variant of the driver's own programs that the context can run is built, also the variants the driver
+		/// never selects for it, so that each is seen to compile; a variant that is not selected and fails is logged
+		/// and left out
+		DiagnosticAllPrograms = 0x2,
+		/// The source of every program the driver compiles goes into the debug log
+		DiagnosticProgramSources = 0x4
+	};
+	/** Sets the diagnostic options (TDiagnostic bits). Call it before setDisplay(): they take effect when the
+	  * display is set. Returns the options the driver has, the others are ignored.
+	  */
+	virtual uint32			setDiagnostics(uint32 options) { (void)options; return 0; }
 
+	/// The programs a driver with programs of its own draws with (see getProgramStats())
+	struct CProgramStats
+	{
+		CProgramStats()
+		    : CombinedPrograms(false), LinkedPrograms(false), PixelClipPlanes(false)
+		    , LinkedDraws(0), SeparableDraws(0), UnlinkedDraws(0), PerMaterialDraws(0), FailedDraws(0) { }
+		/// The driver draws its own materials with its combined programs; false when it fell back to programs
+		/// generated for each material
+		bool CombinedPrograms;
+		/// Some of the combined programs are linked programs, the others are separable programs in a pipeline
+		bool LinkedPrograms;
+		/// Clip planes are applied in the pixel programs, not through clip distances of the vertex programs
+		bool PixelClipPlanes;
+		/// The draws since the display was set: with linked programs; with separable programs in a pipeline; with
+		/// separable programs because a program of the user could not be linked; with programs generated for the
+		/// material; and the draws whose programs could not be set up
+		uint32 LinkedDraws;
+		uint32 SeparableDraws;
+		uint32 UnlinkedDraws;
+		uint32 PerMaterialDraws;
+		uint32 FailedDraws;
+	};
+	/// Returns false for a driver without programs of its own
+	virtual bool			getProgramStats(CProgramStats &stats) const { (void)stats; return false; }
+	// @}
+	// clang-format on
 
 	/// \name Occlusion query mechanism
 	// @{

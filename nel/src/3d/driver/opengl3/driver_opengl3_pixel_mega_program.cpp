@@ -735,11 +735,11 @@ bool CDriverGL3::initMegaPixelPrograms()
 				if (tableUBO && !fogOrPpl) continue;
 				if (objectUBO && !cameraUBO) continue;
 				if (objectUBO && !tableUBO && fogOrPpl) continue;
+				if (linked && (tableUBO != (fogOrPpl ? 1 : 0) || !cameraUBO || !objectUBO || !materialUBO)) continue;
 				if (!m_BuildUnusedPrograms)
 				{
 					if (ppClip && !m_PPClipPlanes) continue;
-					if (linked) { if (tableUBO != (fogOrPpl ? 1 : 0) || !cameraUBO || !objectUBO || !materialUBO) continue; }
-					else { if (tableUBO != (fogOrPpl ? activeTableUBO : 0) || cameraUBO != activeCameraUBO || objectUBO != activeObjectUBO || materialUBO != activeMaterialUBO) continue; }
+					if (!linked && (tableUBO != (fogOrPpl ? activeTableUBO : 0) || cameraUBO != activeCameraUBO || objectUBO != activeObjectUBO || materialUBO != activeMaterialUBO)) continue;
 				}
 				ppCount++;
 			}
@@ -789,28 +789,19 @@ bool CDriverGL3::initMegaPixelPrograms()
 										if (objectUBO && !tableUBO && fogOrPpl)
 											continue;
 
-										// Skip variants that won't be selected at runtime
-										if (!m_BuildUnusedPrograms)
-										{
-											// ppClip=1 is never selected when m_PPClipPlanes is off
-											if (ppClip && !m_PPClipPlanes) continue;
-											if (linked)
-											{
-												// Linked programs are always fully UBO-backed;
-												// ensure the all-UBO variant is built.
-												// tableUBO folds to 0 when !fogOrPpl (no lighting code).
-												if (tableUBO != (fogOrPpl ? 1 : 0)) continue;
-												if (!cameraUBO || !objectUBO || !materialUBO) continue;
-											}
-											else
-											{
-												// tableUBO folds to 0 when !fogOrPpl (no lighting code).
-												if (tableUBO != (fogOrPpl ? activeTableUBO : 0)) continue;
-												if (cameraUBO != activeCameraUBO) continue;
-												if (objectUBO != activeObjectUBO) continue;
-												if (materialUBO != activeMaterialUBO) continue;
-											}
-										}
+										// Linked programs are always fully UBO-backed: a variant with
+										// other uniforms cannot be one (compileProgram refuses it).
+										// tableUBO folds to 0 when !fogOrPpl (no lighting code).
+										if (linked && (tableUBO != (fogOrPpl ? 1 : 0) || !cameraUBO || !objectUBO || !materialUBO))
+											continue;
+
+										// Skip variants that won't be selected at runtime, unless all
+										// are built (IDriver::DiagnosticAllPrograms)
+										// ppClip=1 is never selected when m_PPClipPlanes is off
+										const bool used = !(ppClip && !m_PPClipPlanes)
+										    && (linked || (tableUBO == (fogOrPpl ? activeTableUBO : 0) && cameraUBO == activeCameraUBO && objectUBO == activeObjectUBO && materialUBO == activeMaterialUBO));
+										if (!used && !m_BuildUnusedPrograms)
+											continue;
 
 										std::string result;
 										megaPPGenerate(result, fogOrPpl != 0, cube, specular != 0, ppClip != 0, tableUBO != 0, cameraUBO != 0, objectUBO != 0, materialUBO != 0, linked != 0);
@@ -830,6 +821,12 @@ bool CDriverGL3::initMegaPixelPrograms()
 
 										if (!compilePixelProgram(pp))
 										{
+											if (!used)
+											{
+												nlwarning("GL3: Mega PP compilation failed (%s), a variant this context never selects: left out", src->DisplayName.c_str());
+												delete pp;
+												continue;
+											}
 											nlwarning("GL3: Mega PP compilation failed (%s)", src->DisplayName.c_str());
 											delete pp;
 											return false;

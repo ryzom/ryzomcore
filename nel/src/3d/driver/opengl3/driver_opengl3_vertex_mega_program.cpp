@@ -612,11 +612,12 @@ bool CDriverGL3::initMegaVertexPrograms()
 			for (int materialUBO = 0; materialUBO < 2; ++materialUBO)
 			{
 				if (objectUBO && (!tableUBO || !cameraUBO)) continue;
+				if (linked && (!tableUBO || !cameraUBO || !objectUBO || !materialUBO)) continue;
+				if (linked && hwClip && m_PPClipPlanes) continue;
 				if (!m_BuildUnusedPrograms)
 				{
 					if (hwClip && m_PPClipPlanes) continue;
-					if (linked) { if (!tableUBO || !cameraUBO || !objectUBO || !materialUBO) continue; }
-					else { if (tableUBO != activeTableUBO || cameraUBO != activeCameraUBO || objectUBO != activeObjectUBO || materialUBO != activeMaterialUBO) continue; }
+					if (!linked && (tableUBO != activeTableUBO || cameraUBO != activeCameraUBO || objectUBO != activeObjectUBO || materialUBO != activeMaterialUBO)) continue;
 				}
 				vpCount++;
 			}
@@ -648,25 +649,22 @@ bool CDriverGL3::initMegaVertexPrograms()
 								if (objectUBO && (!tableUBO || !cameraUBO))
 									continue;
 
-								// Skip variants that won't be selected at runtime
-								if (!m_BuildUnusedPrograms)
-								{
-									// m_PPClipPlanes zeroes ClipPlaneMask on VP, so hwClip=1 is never selected
-									if (hwClip && m_PPClipPlanes) continue;
-									if (linked)
-									{
-										// Linked programs are always fully UBO-backed;
-										// ensure the all-UBO variant is built
-										if (!tableUBO || !cameraUBO || !objectUBO || !materialUBO) continue;
-									}
-									else
-									{
-										if (tableUBO != activeTableUBO) continue;
-										if (cameraUBO != activeCameraUBO) continue;
-										if (objectUBO != activeObjectUBO) continue;
-										if (materialUBO != activeMaterialUBO) continue;
-									}
-								}
+								// Linked programs are always fully UBO-backed: a variant with other
+								// uniforms cannot be one (compileProgram refuses it)
+								if (linked && (!tableUBO || !cameraUBO || !objectUBO || !materialUBO))
+									continue;
+								// An OpenGL ES 3.00 shader has no clip distances on a context that
+								// clips in the pixel programs (see setupDisplay)
+								if (linked && hwClip && m_PPClipPlanes)
+									continue;
+
+								// Skip variants that won't be selected at runtime, unless all are
+								// built (IDriver::DiagnosticAllPrograms)
+								// m_PPClipPlanes zeroes ClipPlaneMask on VP, so hwClip=1 is never selected
+								const bool used = !(hwClip && m_PPClipPlanes)
+								    && (linked || (tableUBO == activeTableUBO && cameraUBO == activeCameraUBO && objectUBO == activeObjectUBO && materialUBO == activeMaterialUBO));
+								if (!used && !m_BuildUnusedPrograms)
+									continue;
 
 								std::string result;
 								megaVPGenerate(result, fogOrPpl != 0, hwClip != 0, tableUBO != 0, cameraUBO != 0, objectUBO != 0, materialUBO != 0, linked != 0);
@@ -686,6 +684,12 @@ bool CDriverGL3::initMegaVertexPrograms()
 
 								if (!compileVertexProgram(vp))
 								{
+									if (!used)
+									{
+										nlwarning("GL3: Mega VP compilation failed (%s), a variant this context never selects: left out", src->DisplayName.c_str());
+										delete vp;
+										continue;
+									}
 									nlwarning("GL3: Mega VP compilation failed (%s)", src->DisplayName.c_str());
 									delete vp;
 									return false;

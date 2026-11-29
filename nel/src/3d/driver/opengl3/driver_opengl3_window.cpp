@@ -2980,10 +2980,13 @@ bool CDriverGL3::createContext()
 			_hRC = NULL;
 		}
 		nldebug("Create OpenGL context for Core 3.30 profile");
+		// a debug context for IDriver::DiagnosticDebugOutput: some implementations (AMD's) give the
+		// details of their debug messages only in one
 		int attribList[] = {
 			WGL_CONTEXT_MAJOR_VERSION_ARB, 3,
 			WGL_CONTEXT_MINOR_VERSION_ARB, 3,
 			WGL_CONTEXT_PROFILE_MASK_ARB, WGL_CONTEXT_CORE_PROFILE_BIT_ARB,
+			WGL_CONTEXT_FLAGS_ARB, (m_Diagnostics & DiagnosticDebugOutput) ? WGL_CONTEXT_DEBUG_BIT_ARB : 0,
 			0, 0
 		};
 		_hRC = nwglCreateContextAttribsARB(_hDC, 0, attribList);
