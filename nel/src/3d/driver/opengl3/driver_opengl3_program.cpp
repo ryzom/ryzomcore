@@ -276,14 +276,53 @@ static void logSource(const char *stageName, const std::string &name, const char
 }
 
 #ifndef USE_OPENGLES3
+// The position of the first character from pos on that is not a space, a tab or the carriage return of a CRLF text
+static std::string::size_type skipBlanks(const std::string &text, std::string::size_type pos)
+{
+	while (pos < text.size() && (text[pos] == ' ' || text[pos] == '\t' || text[pos] == '\r'))
+		++pos;
+	return pos;
+}
+
+/** Whether a line is the #version line of OpenGL ES 3.00: "#version 300 es", with the spaces and tabs the
+ * preprocessor allows around its words, and a comment after them that ends on the line (the ES compilers
+ * refuse a directive that a comment carries on to the next line) */
+static bool isVersion300EsLine(const std::string &text)
+{
+	const std::string::size_type size = text.size();
+	std::string::size_type pos = skipBlanks(text, 0);
+	if (pos >= size || text[pos] != '#')
+		return false;
+	pos = skipBlanks(text, pos + 1);
+	const char *const words[3] = { "version", "300", "es" };
+	for (uint i = 0; i < 3; ++i)
+	{
+		const std::string::size_type length = strlen(words[i]);
+		if (text.compare(pos, length, words[i]) != 0)
+			return false;
+		pos += length;
+		const std::string::size_type next = skipBlanks(text, pos);
+		// the words are apart, and the last one ends the line or comes before a comment
+		const bool apart = next > pos;
+		const bool ends = next >= size || text.compare(next, 2, "//") == 0
+		    || (text.compare(next, 2, "/*") == 0 && text.find("*/", next + 2) != std::string::npos);
+		if (i < 2 ? !apart : !ends)
+			return false;
+		pos = next;
+	}
+	return true;
+}
+
 /** The OpenGL ES 3.00 text of a linked stage as a GLSL 3.30 shader, for a desktop context whose ES
  * shaders have no clip distances (see CDriverGL3::setupDisplay). The bodies the driver and the engine
  * write for ES 3.00 are GLSL 3.30 as they are: attribute locations, uniform blocks, unsized clip
  * distances indexed with constants, and the precision statements, which 3.30 accepts for portability
  * and ignores; none uses what ES 3.00 has and 3.30 lacks (the pack functions, the ...UniformVectors
  * constants, GL_ES). What changes is the #version line, and the #extension of
- * GL_EXT_clip_cull_distance, whose gl_ClipDistance is core in 3.30. Every other line keeps its number,
- * as the compilers' logs refer to them. Returns false when the text has no "#version 300 es" line. */
+ * GL_EXT_clip_cull_distance, whose gl_ClipDistance is core in 3.30. A comment after the version is
+ * left out (the AMD compiler takes it for a profile name). Every line keeps its number, as the
+ * compilers' logs refer to them (see driver_opengl3_program.h). Returns false when the text has no
+ * "#version 300 es" line. */
 static bool rewriteLinkedStageToDesktop(const char *source, std::string &result)
 {
 	result.clear();
@@ -308,7 +347,7 @@ static bool rewriteLinkedStageToDesktop(const char *source, std::string &result)
 			if (pos > start)
 				words.push_back(text.substr(start, pos - start));
 		}
-		if (!version && words.size() == 3 && words[0] == "#version" && words[1] == "300" && words[2] == "es")
+		if (!version && isVersion300EsLine(text))
 		{
 			result += "#version 330";
 			version = true;
@@ -411,7 +450,9 @@ bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
 	{
 		if (!rewriteLinkedStageToDesktop(s, desktopSource))
 		{
-			nlwarning("GL3: %s '%s' has no '#version 300 es' line and cannot be compiled as GLSL 3.30 for a linked program", stageName, src->DisplayName.c_str());
+			nlwarning("GL3: %s '%s' does not compile: its source has no '#version 300 es' line, which a source of a linked profile starts with, "
+			          "and this context compiles them as GLSL 3.30 (see driver_opengl3_program.h)",
+			    stageName, src->DisplayName.c_str());
 			program->m_CompileFailed = true;
 			return false;
 		}

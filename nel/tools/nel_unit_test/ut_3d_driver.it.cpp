@@ -2359,6 +2359,90 @@ void testUnlinkablePair(CDriverIT<D> &fixture)
 	fixture.m_StatsBefore.FailedDraws = after.FailedDraws;
 }
 
+// The #version line of a source of a linked profile, as the preprocessor allows it: spaces and tabs between the
+// words, a comment after them that ends on the line. A desktop context that compiles the linked programs as GLSL 3.30
+// takes each of these as OpenGL ES 3.00, and refuses a source whose #version line is another, with a warning.
+template <TTestDriver D>
+void testLinkedVersionLines(CDriverIT<D> &)
+{
+	if (D != TestDriverOpenGl3 && D != TestDriverOpenGlEs3)
+		GTEST_SKIP() << "the " << testDriverName(D) << " driver has no programs of its own";
+	IDriver *drv = CDriverIT<D>::s_Driver->driver();
+	const char *const versionLines[] = {
+		"#version 300 es",
+		"#version 300 es   ",
+		"#version 300 es // a comment",
+		"  #  version\t300\tes /* a comment */",
+	};
+	NLMISC::CSmartPtr<CPixelProgram> pp = new CPixelProgram();
+	{
+		IProgram::CSource *source = new IProgram::CSource();
+		source->Profile = IProgram::glsl300esf;
+		source->DisplayName = "test pixel program in green";
+		source->Features.NoUniforms = true;
+		source->setSource("#version 300 es\nprecision highp float;\nout vec4 fragColor;\nvoid main()\n{\n\tfragColor = vec4(0.0, 1.0, 0.0, 1.0);\n}\n");
+		pp->addSource(source);
+	}
+	CVertexBuffer vb;
+	CIndexBuffer ib;
+	buildRect(vb, ib, -1.f, -1.f, 1.f, 1.f, 0.f, 1, 0);
+	CMaterial mat;
+	mat.initUnlit();
+	for (uint v = 0; v < sizeof(versionLines) / sizeof(versionLines[0]); ++v)
+	{
+		SCOPED_TRACE(versionLines[v]);
+		NLMISC::CSmartPtr<CVertexProgram> vp = new CVertexProgram();
+		IProgram::CSource *source = new IProgram::CSource();
+		source->Profile = IProgram::glsl300esv;
+		source->DisplayName = toString("test vertex program with the version line %u", v);
+		source->Features.NoUniforms = true;
+		source->setSource(std::string(versionLines[v]) + "\nprecision highp float;\nlayout(location = 0) in vec4 vposition;\n"
+		    + "void main()\n{\n\tgl_Position = vec4(vposition.xz * 0.5, 0.0, 1.0);\n}\n");
+		vp->addSource(source);
+		const size_t logStart = CDriverIT<D>::s_Driver->log().size();
+		CBitmap picture;
+		for (uint frame = 0; frame < 2; ++frame)
+		{
+			beginFrame(drv);
+			setupFrontView(drv, s_Size, s_Size);
+			EXPECT_TRUE(drv->activeVertexProgram(vp));
+			EXPECT_TRUE(drv->activePixelProgram(pp));
+			drawMesh(drv, vb, ib, mat);
+			drv->activeVertexProgram(nullptr);
+			drv->activePixelProgram(nullptr);
+			endFrame(drv, picture);
+		}
+		EXPECT_TRUE(nearColor(pixelAt(picture, s_Size / 2, s_Size / 2), CRGBA(0, 255, 0), 3)) << pixelAt(picture, s_Size / 2, s_Size / 2).toString();
+		EXPECT_EQ(countLines(CDriverIT<D>::s_Driver->log().lines(logStart), CLog::LOG_WARNING, nullptr), 0u);
+	}
+
+	// another #version line: refused where the driver compiles the linked programs as GLSL 3.30
+	bool desktopGlsl = false;
+	const std::vector<CLogCapture::CLine> &startup = CDriverIT<D>::s_Driver->startupLog();
+	for (size_t i = 0; i < startup.size(); ++i)
+		desktopGlsl = desktopGlsl || startup[i].Text.find("the linked programs are compiled as GLSL 3.30") != std::string::npos;
+	if (!desktopGlsl)
+	{
+		std::cout << "  this context compiles the linked programs in its OpenGL ES shading language: the refusal of another #version line is not checked" << std::endl;
+		return;
+	}
+	NLMISC::CSmartPtr<CVertexProgram> other = new CVertexProgram();
+	{
+		IProgram::CSource *source = new IProgram::CSource();
+		source->Profile = IProgram::glsl300esv;
+		source->DisplayName = "test vertex program of OpenGL ES 3.10";
+		source->Features.NoUniforms = true;
+		source->setSource("#version 310 es\nprecision highp float;\nlayout(location = 0) in vec4 vposition;\nvoid main()\n{\n\tgl_Position = vposition;\n}\n");
+		other->addSource(source);
+	}
+	const size_t logStart = CDriverIT<D>::s_Driver->log().size();
+	EXPECT_FALSE(drv->activeVertexProgram(other));
+	drv->activeVertexProgram(nullptr);
+	const std::vector<CLogCapture::CLine> lines = CDriverIT<D>::s_Driver->log().lines(logStart);
+	EXPECT_EQ(countLines(lines, CLog::LOG_WARNING, nullptr), 1u) << formatLog(lines);
+	EXPECT_EQ(countLines(lines, CLog::LOG_WARNING, "has no '#version 300 es' line"), 1u) << formatLog(lines);
+}
+
 // ***************************************************************************
 // Every variant of the driver's own programs compiles and links, without a warning
 
@@ -2457,6 +2541,7 @@ NL_DRIVER_TEST(startup, testStartup)
 NL_DRIVER_TEST(programVariants, testProgramVariants)
 NL_DRIVER_TEST(lesserContexts, testLesserContexts)
 NL_DRIVER_TEST(unlinkablePair, testUnlinkablePair)
+NL_DRIVER_TEST(linkedVersionLines, testLinkedVersionLines)
 NL_DRIVER_TEST(readBack, testReadBack)
 NL_DRIVER_TEST(clipPlane, testClipPlane)
 NL_DRIVER_TEST(materialCases, testMaterialCases)
