@@ -104,8 +104,18 @@ public:
 	QLabel *lightmapMarker(const std::string &id) const;
 	NLMTLUI::CSpinner *azimuthSpinner(const std::string &id) const;
 	NLMTLUI::CSpinner *elevationSpinner(const std::string &id) const;
+	/// The attenuation radii of the View camera light (begin: full light up to it; end: none beyond),
+	/// in the columns of the azimuth and the elevation; null for the other lights.
+	NLMTLUI::CSpinner *radiusSpinner(const std::string &id, bool end) const;
 	QLabel *fileMessage() const { return m_FileMessage; }
 	QLabel *summary() const { return m_Summary; }
+	/// The Lightmaps switch, the line of the preview's state, the layers of the shown model (their
+	/// switches and, for the file's, their colours) and the layer rule.
+	QCheckBox *lightmapsCheck() const { return m_Lightmaps; }
+	QLabel *lightmapStatus() const { return m_LightmapStatus; }
+	QWidget *layersBox() const { return m_Layers; }
+	QCheckBox *layerCheck(const std::string &id) const;
+	NLMTLUI::CColorSwatch *layerSwatch(const std::string &id) const;
 	/// Opens the Colour Selector on a colour of a light (0 diffuse, 1 ambient, 2 specular), as the
 	/// swatch and the row's menu do.
 	void editColour(const std::string &id, int which);
@@ -130,6 +140,7 @@ private:
 		QLabel *Details = nullptr;
 		NLMTLUI::CSpinner *Azimuth = nullptr;
 		NLMTLUI::CSpinner *Elevation = nullptr;
+		NLMTLUI::CSpinner *Radius[2] = { nullptr, nullptr };
 	};
 	struct SSet
 	{
@@ -147,7 +158,10 @@ private:
 	const SRow *row(const std::string &id) const;
 	void onColour(const std::string &id, int which, const QColor &colour);
 	void onDirection(const std::string &id, bool azimuth, double value);
+	void onRadius(const std::string &id, bool end, double value);
 	void updateSummary();
+	/// The switch, the state line and the layers from the lightmap preview.
+	void refreshLightmaps();
 
 	CLightingController *m_Controller;
 	QPointer<QWidget> m_ColourParent;
@@ -159,6 +173,20 @@ private:
 	QScrollArea *m_FileScroll = nullptr;
 	QLabel *m_FileMessage = nullptr;
 	QLabel *m_Summary = nullptr;
+	QCheckBox *m_Lightmaps = nullptr;
+	QLabel *m_LightmapStatus = nullptr;
+	QWidget *m_Layers = nullptr;
+	QGridLayout *m_LayersGrid = nullptr;
+	struct SLayerRow
+	{
+		std::string Id;
+		QCheckBox *Check = nullptr;
+		NLMTLUI::CColorSwatch *Swatch = nullptr;
+		QLabel *Details = nullptr;
+	};
+	std::vector<SLayerRow> m_LayerRows;
+	/// The ids of the layers the rows were made for.
+	std::vector<std::string> m_LayerIds;
 	std::vector<SRow> m_Rows;
 	QTimer m_Refresh;
 	bool m_Refreshing = false;

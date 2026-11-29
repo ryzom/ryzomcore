@@ -183,11 +183,13 @@ void methodSettings(CEditorCtrl &ctrl, CCtrlCall &call)
 	const SViewportOptions options = settings->viewportOptions();
 	CJsonValue view = CJsonValue::object();
 	view.set("background", colourJson(options.Background));
-	// the lighting the settings keep: the built-in lights, the ambient, the per-model limit
+	// the lighting the settings keep: the built-in lights, the ambient, the per-model limit, the
+	// Lightmaps switch
 	const SLighting lighting = settings->lighting();
 	CJsonValue kept = CJsonValue::object();
 	kept.set("ambient", colourJson(lighting.Ambient));
 	kept.set("lights_per_model", (uint32)lighting.LightsPerModel);
+	kept.set("lightmaps", lighting.Lightmaps);
 	CJsonValue lights = CJsonValue::array();
 	for (const SLight &light : lighting.Lights)
 	{
@@ -200,6 +202,13 @@ void methodSettings(CEditorCtrl &ctrl, CCtrlCall &call)
 		l.set("azimuth", (double)light.Azimuth);
 		l.set("elevation", (double)light.Elevation);
 		l.set("distance", (double)light.Distance);
+		if (light.AtCamera)
+		{
+			CJsonValue attenuation = CJsonValue::array();
+			attenuation.push(CJsonValue((double)light.AttenuationBegin));
+			attenuation.push(CJsonValue((double)light.AttenuationEnd));
+			l.set("attenuation", attenuation);
+		}
 		lights.push(l);
 	}
 	kept.set("lights", lights);

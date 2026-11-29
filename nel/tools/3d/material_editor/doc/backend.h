@@ -34,7 +34,10 @@
 #include <QString>
 #include <QStringList>
 
+#include <functional>
+#include <map>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -46,7 +49,12 @@
 
 namespace NL3D {
 class CAnimation;
+class CLightmapScene;
 class CMaterial;
+}
+
+namespace NLMISC {
+class CAtomicInt;
 }
 
 namespace NLPIPELINE {
@@ -120,6 +128,46 @@ struct SLoadResult
 
 /// One rebuilt shape: its index in the document's shapes and its new content.
 typedef std::pair<int, SDocShape> TShapeUpdate;
+
+/**
+ * The lightmap scene of a document as it is when the source is made, for the lightmap preview
+ * (NL3D::CLightmapScene, the standalone lightmapper's input): made on the thread of the window
+ * (IBackend::lightmapSceneSource), collected on a thread of its own. It keeps what the collection
+ * reads alive (the backend, a copy of the edited parameters), so the document may go meanwhile; it is
+ * destroyed on the thread of the window, after the collection.
+ */
+class ILightmapSceneSource
+{
+public:
+	virtual ~ILightmapSceneSource() { }
+	/// Collects the scene, the receivers with the document's parameters; progress (may be empty) gets
+	/// the done part, 0 to 1. False with the reason; false with an empty reason when cancel turned
+	/// non-zero. Called once, from the thread of the collection.
+	virtual bool collect(NL3D::CLightmapScene &scene, std::string &error, const NLMISC::CAtomicInt *cancel, const std::function<void(float)> &progress) = 0;
+	/// The collection holds the shared shape build (backend_max): what waited for it runs again after
+	/// it (CSession::sharedBuildReleased).
+	virtual bool holdsSharedBuild() const { return false; }
+	/// What the scene leaves out or assumes, for the panel; empty when nothing.
+	virtual std::string limits() const { return std::string(); }
+	/// After the collection, on the thread of the window: what it found wrong with the scene (textures of
+	/// its materials that are not found), one line each.
+	virtual std::vector<std::string> notes() const { return std::vector<std::string>(); }
+};
+
+/**
+ * The textures of a lightmap scene's materials name the files the build names (bare file names, which
+ * the standalone lightmapper finds through its texture search paths). The lightmapper loads the
+ * transparency textures of the shadow casting materials through NLMISC::CPath, whose search paths the
+ * editor leaves as they are: each name that is not a file is given the file the document's materials
+ * lead to for it (known: the lower case bare name of each texture string of the document, and of the
+ * file it resolves to, to that file), else the file of that name (or of its stem with png, tga, dds or
+ * jpg) in the folders, the first that has it. missing receives the names found nowhere (the
+ * lightmapper uses its dummy texture for them, as the tool does).
+ */
+void resolveLightmapSceneTextures(NL3D::CLightmapScene &scene, const std::map<std::string, std::string> &known, const std::vector<std::string> &folders,
+    std::vector<std::string> &missing);
+/// The files of the texture strings of a document's materials as resolveLightmapSceneTextures knows them.
+void documentTextureFiles(const CDocument &document, std::map<std::string, std::string> &known);
 
 class IBackend
 {
@@ -268,6 +316,18 @@ public:
 		return false;
 	}
 	//@}
+
+	/// The lightmap scene of the document for the lightmap preview (ILightmapSceneSource), with self the
+	/// document's ownership of this backend, which the source keeps while it collects. NULL with the reason
+	/// when the model gives none (a kind of file that carries no lightmap scene, nothing loaded).
+	virtual std::unique_ptr<ILightmapSceneSource> lightmapSceneSource(const CDocument &document, const std::shared_ptr<IBackend> &self,
+	    QString &reason) const
+	{
+		(void)document;
+		(void)self;
+		reason = "This kind of model carries no lightmap scene.";
+		return std::unique_ptr<ILightmapSceneSource>();
+	}
 
 	/// The default animation of a shape (SDocShape::HasAnimation) as the game plays it: the tracks the
 	/// shape process writes for its node. NULL when it has none; the caller owns it.

@@ -558,6 +558,26 @@ NLPIPELINE::CAssetPathResult CDocument::resolveTexture(const std::string &author
 
 bool CDocument::buildMaterial(TNodeId id, TTextureNames names, NL3D::CMaterial &material, QString *error)
 {
+	return buildMaterialFor(id, names, material, error, false);
+}
+
+bool CDocument::buildLightmapMaterial(TNodeId id, TTextureNames names, NL3D::CMaterial &material, QString *error)
+{
+	return buildMaterialFor(id, names, material, error, true);
+}
+
+std::unique_ptr<ILightmapSceneSource> CDocument::lightmapSceneSource(QString &reason) const
+{
+	if (!m_Backend || m_LoadState != LoadLoaded)
+	{
+		reason = isLoading() ? QString("The model is loading.") : QString("The model is not loaded.");
+		return std::unique_ptr<ILightmapSceneSource>();
+	}
+	return m_Backend->lightmapSceneSource(*this, m_Backend, reason);
+}
+
+bool CDocument::buildMaterialFor(TNodeId id, TTextureNames names, NL3D::CMaterial &material, QString *error, bool exportLighting)
+{
 	CMaterialNode *n = mutableNode(id);
 	QString why;
 	if (!n)
@@ -600,7 +620,7 @@ bool CDocument::buildMaterial(TNodeId id, TTextureNames names, NL3D::CMaterial &
 	}
 
 	CBuildOptions options;
-	options.ExportLighting = false;
+	options.ExportLighting = exportLighting;
 	options.CheckValues = true;
 	CBuildReport report;
 	SMaterialInfo info;
@@ -611,7 +631,9 @@ bool CDocument::buildMaterial(TNodeId id, TTextureNames names, NL3D::CMaterial &
 		problems.push_back(SProblem(SeverityError, ProblemBuild, fromUtf8(report.Errors[i])));
 	for (size_t i = 0; i < report.Warnings.size(); ++i)
 		problems.push_back(SProblem(SeverityWarning, ProblemBuild, fromUtf8(report.Warnings[i])));
-	n->setProblems(ProblemBuild, problems);
+	// the problems of the node are those of the build the panels and the samples show
+	if (!exportLighting)
+		n->setProblems(ProblemBuild, problems);
 	if (!ok)
 	{
 		if (error)

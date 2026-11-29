@@ -437,24 +437,27 @@ TEST(MtledCtrl, Lighting)
 		ok(client, "view.lighting", json("{\"reset\": true}"));
 		ok(client, "doc.open", json("{\"path\": \"models/crate.obj\"}"), 70000);
 		ok(client, "view.frame");
-		// the whole lighting: the five built-in lights, none in the crate
+		// the whole lighting: the six built-in lights, none in the crate
 		CJsonValue lighting = ok(client, "view.state").get("lighting");
 		EXPECT_EQ(lighting.get("preset").getString(), "neutral") << lighting.toString();
-		EXPECT_EQ(lighting.get("lights").size(), 5u);
-		EXPECT_EQ(lighting.get("sets").get("view").getString(), "on");
+		EXPECT_EQ(lighting.get("lights").size(), 6u);
+		// the key and the fill on, the camera light off
+		EXPECT_EQ(lighting.get("sets").get("view").getString(), "partial");
 		EXPECT_EQ(lighting.get("sets").get("file").getString(), "empty");
 		EXPECT_EQ(lighting.get("file_message").getString(), "This file has no lights.");
 		EXPECT_EQ(lighting.get("sun").getString(), "view.key");
 		EXPECT_EQ(lighting.get("lights_per_model").getInt(0), 3);
 		EXPECT_EQ(lightOf(lighting, "view.fill").get("role").getString(), "point");
 		EXPECT_EQ(lightOf(lighting, "scene.sun").get("role").getString(), "off");
-		EXPECT_TRUE(lightOf(lighting, "view.key").get("influences_lightmaps").getBool());
-		// the light the Lighting panel marks as the one that would reach lightmapped surfaces, and the rule
+		EXPECT_FALSE(lightOf(lighting, "view.key").get("influences_lightmaps").getBool());
+		EXPECT_TRUE(lightOf(lighting, "view.camera").get("influences_lightmaps").getBool());
+		EXPECT_TRUE(lightOf(lighting, "view.camera").get("at_camera").getBool());
+		// the light the Lighting panel marks as the one that reaches lightmapped surfaces, and the rule
 		const CJsonValue lightmaps = lighting.get("lightmaps");
-		EXPECT_EQ(lightmaps.get("light").getString(), "view.key") << lightmaps.toString();
+		EXPECT_EQ(lightmaps.get("light").getString(), "view.camera") << lightmaps.toString();
 		EXPECT_TRUE(lightmaps.get("rule").getString().find("lightmap") != std::string::npos) << lightmaps.toString();
-		// the key is the sun of the view, a directional light: the game would let it reach none
-		EXPECT_TRUE(lightmaps.get("note").getString().find("directional") != std::string::npos) << lightmaps.toString();
+		// a point light: nothing keeps it from them
+		EXPECT_TRUE(lightmaps.get("note").isNull()) << lightmaps.toString();
 
 		// the lighting of a picture, set up in one call
 		const QImage neutral = screenshot(client);
@@ -505,7 +508,7 @@ TEST(MtledCtrl, Lighting)
 		ok(client, "doc.open", json("{\"path\": \"models/lamps.gltf\"}"), 70000);
 		lighting = ok(client, "view.state").get("lighting");
 		EXPECT_EQ(lighting.get("sets").get("file").getString(), "on") << lighting.toString();
-		ASSERT_EQ(lighting.get("lights").size(), 7u);
+		ASSERT_EQ(lighting.get("lights").size(), 8u);
 		std::string red;
 		for (uint i = 0; i < lighting.get("lights").size(); ++i)
 			if (lighting.get("lights").at(i).get("name").getString() == "RedLamp")
@@ -533,7 +536,7 @@ TEST(MtledCtrl, Lighting)
 
 		// the settings keep the built-in lights only
 		const CJsonValue kept = ok(client, "app.settings").get("view").get("lighting");
-		EXPECT_EQ(kept.get("lights").size(), 5u) << kept.toString();
+		EXPECT_EQ(kept.get("lights").size(), 6u) << kept.toString();
 		EXPECT_EQ(kept.get("lights_per_model").getInt(0), 4);
 	});
 }

@@ -37,6 +37,7 @@
 #include "ui/lighting_controller.h"
 #include "ui/main_window.h"
 #include "ui/session_controller.h"
+#include "viewport/lightmap_preview.h"
 #include "viewport/scene_binding.h"
 #include "viewport/viewport_widget.h"
 
@@ -100,6 +101,80 @@ const char *setStateName(TLightSetState state)
 	}
 }
 
+/// The lightmap preview as the Lighting panel shows it: the switch, the state of the calculation, the
+/// layers and the receivers
+CJsonValue lightmapPreviewJson(CEditorCtrl &ctrl, CJsonValue &lightmaps)
+{
+	CLightmapPreview *preview = ctrl.window()->lighting()->lightmapPreview();
+	lightmaps.set("enabled", ctrl.window()->lighting()->lighting().Lightmaps);
+	if (!preview)
+	{
+		lightmaps.set("state", "unavailable");
+		lightmaps.set("reason", "the view has no lightmap preview (no model session)");
+		return lightmaps;
+	}
+	const SLightmapStatus &status = preview->status();
+	lightmaps.set("state", lightmapStateName(status.State));
+	lightmaps.set("text", toJson(status.Text));
+	if (!status.Reason.isEmpty())
+		lightmaps.set("reason", toJson(status.Reason));
+	lightmaps.set("receivers_done", (uint32)status.Done);
+	lightmaps.set("receivers_total", (uint32)status.Total);
+	lightmaps.set("fraction", rounded(status.Fraction));
+	lightmaps.set("lit", (uint32)status.Lit);
+	lightmaps.set("without_lightmaps", (uint32)status.Unlit);
+	lightmaps.set("multi_lod_deferred", (uint32)status.Deferred);
+	lightmaps.set("failed", (uint32)status.Failed);
+	if (status.FirstSeconds >= 0.0)
+		lightmaps.set("first_receiver_seconds", QString::number(status.FirstSeconds, 'f', 3).toDouble());
+	if (status.DoneSeconds >= 0.0)
+		lightmaps.set("done_seconds", QString::number(status.DoneSeconds, 'f', 3).toDouble());
+	const char *modes[] = { "unknown", "separate", "shared", "none" };
+	lightmaps.set("scene_lights", modes[(int)preview->sceneMode()]);
+	lightmaps.set("layer_rule", toJson(preview->layerRule()));
+	lightmaps.set("lightmaps_per_material", (uint32)ctrl.window()->viewport()->core().lightmapsPerMaterial());
+	lightmaps.set("threads", (uint32)preview->threadCount());
+	if (!preview->limits().isEmpty())
+		lightmaps.set("limits", toJson(preview->limits()));
+	CJsonValue layers = CJsonValue::array();
+	for (const SLightmapLayerState &layer : preview->layers())
+	{
+		CJsonValue l = CJsonValue::object();
+		l.set("id", layer.Id);
+		l.set("name", toJson(layer.Name));
+		l.set("group", (uint32)layer.Group);
+		l.set("animated_light", layer.AnimatedLight);
+		l.set("editor", layer.Editor);
+		CJsonValue lights = CJsonValue::array();
+		for (size_t i = 0; i < layer.LightNames.size(); ++i)
+		{
+			CJsonValue light = CJsonValue::object();
+			light.set("id", i < layer.LightIds.size() && !layer.LightIds[i].empty() ? CJsonValue(layer.LightIds[i]) : CJsonValue());
+			light.set("name", layer.LightNames[i]);
+			lights.push(light);
+		}
+		l.set("lights", lights);
+		l.set("enabled", layer.Enabled);
+		l.set("colour", colourJson(layer.Colour));
+		l.set("factor", colourJson(layer.Factor));
+		l.set("view_group", (uint32)layer.ViewGroup);
+		l.set("receivers", (uint32)layer.Receivers);
+		layers.push(l);
+	}
+	lightmaps.set("layers", layers);
+	uint32 shown = 0;
+	CJsonValue unlit = CJsonValue::array();
+	for (const SLightmapReceiverState &receiver : preview->receivers())
+	{
+		shown += receiver.Shown ? 1 : 0;
+		if (!receiver.Reason.isEmpty() && unlit.size() < 64)
+			unlit.push(CJsonValue::object().set("node", toJson(receiver.Node)).set("status", toJson(receiver.Status)).set("reason", toJson(receiver.Reason)));
+	}
+	lightmaps.set("receivers_shown", shown);
+	lightmaps.set("receiver_notes", unlit);
+	return lightmaps;
+}
+
 /// The lighting as the Lighting panel shows it, with what the engine made of it in the last frame
 CJsonValue lightingJson(CEditorCtrl &ctrl)
 {
@@ -142,7 +217,11 @@ CJsonValue lightingJson(CEditorCtrl &ctrl)
 		l.set("ambient", colourJson(light.Ambient));
 		l.set("diffuse", colourJson(light.Diffuse));
 		l.set("specular", colourJson(light.Specular));
-		if (light.builtin())
+		if (light.AtCamera)
+		{
+			l.set("at_camera", true);
+		}
+		else if (light.builtin())
 		{
 			l.set("azimuth", rounded(light.Azimuth));
 			l.set("elevation", rounded(light.Elevation));
@@ -188,6 +267,18 @@ CJsonValue lightingJson(CEditorCtrl &ctrl)
 			l.set("models_lit", (uint32)report.Reached[i]);
 			l.set("models_in_reach", (uint32)report.InReach[i]);
 		}
+		// what it does with the Lightmaps switch on
+		if (CLightmapPreview *preview = controller->lightmapPreview())
+		{
+			const SLightmapLightUse use = preview->lightUse(light);
+			CJsonValue u = CJsonValue::object();
+			u.set("use", lightmapUseName(use.Use));
+			if (!use.Layer.empty())
+				u.set("layer", use.Layer);
+			if (!use.Tip.isEmpty())
+				u.set("tip", toJson(use.Tip));
+			l.set("lightmap_use", u);
+		}
 		lights.push(l);
 	}
 	r.set("sun", sun.empty() ? CJsonValue() : CJsonValue(sun));
@@ -197,6 +288,7 @@ CJsonValue lightingJson(CEditorCtrl &ctrl)
 	lightmaps.set("rule", lightmapLightRule());
 	if (!lightmapNote.empty())
 		lightmaps.set("note", lightmapNote);
+	lightmapPreviewJson(ctrl, lightmaps);
 	r.set("lightmaps", lightmaps);
 	r.set("lights", lights);
 	r.set("file_message", toJson(controller->fileMessage()));
@@ -548,8 +640,39 @@ bool applyLightChange(SLighting &lighting, const CJsonValue &change, uint index,
 				return false;
 			(key == "diffuse" ? light->Diffuse : (key == "ambient" ? light->Ambient : light->Specular)) = colour;
 		}
+		else if (key == "attenuation")
+		{
+			if (!light->AtCamera)
+			{
+				error = name + ": only the View camera light takes attenuation radii here (the others keep theirs: the file's, or none)";
+				return false;
+			}
+			if (!value.isArray() || value.size() != 2 || !value.at(0).isNumber() || !value.at(1).isNumber())
+			{
+				error = name + ".attenuation must be [begin, end] in metres";
+				return false;
+			}
+			float radii[2] = { 0.f, 0.f };
+			for (uint r = 0; r < 2; ++r)
+			{
+				if (!numberArg(value.at(r), name + ".attenuation[" + NLMISC::toString(r) + "]", 0.0, MaxCameraLightRadius, radii[r], error))
+					return false;
+			}
+			if (radii[1] < radii[0])
+			{
+				error = name + ".attenuation: the end radius is smaller than the begin radius";
+				return false;
+			}
+			light->AttenuationBegin = radii[0];
+			light->AttenuationEnd = radii[1];
+		}
 		else if (key == "azimuth" || key == "elevation" || key == "distance")
 		{
+			if (light->AtCamera)
+			{
+				error = name + " is at the camera: it has no azimuth, elevation or distance";
+				return false;
+			}
 			if (!light->builtin())
 			{
 				error = name + " is a light of the file: its place is the file's";
@@ -570,7 +693,7 @@ bool applyLightChange(SLighting &lighting, const CJsonValue &change, uint index,
 		}
 		else
 		{
-			error = name + " has '" + key + "': a light takes id, enabled, diffuse, ambient, specular, azimuth, elevation, distance";
+			error = name + " has '" + key + "': a light takes id, enabled, diffuse, ambient, specular, azimuth, elevation, distance, attenuation";
 			return false;
 		}
 	}
@@ -626,6 +749,78 @@ void methodLighting(CEditorCtrl &ctrl, CCtrlCall &call)
 			return;
 		}
 	}
+	if (!args.get("lightmaps").isNull())
+		next.Lightmaps = args.get("lightmaps").getBool(false);
+	// the layers of the shown model's lightmaps, as they are now
+	CLightmapPreview *preview = controller->lightmapPreview();
+	const CJsonValue &layerChanges = args.get("layers");
+	std::vector<std::string> layerIds;
+	std::vector<int> layerEnabled;
+	std::vector<std::pair<bool, NLMISC::CRGBA>> layerColours;
+	if (layerChanges.size() > 0)
+	{
+		if (!preview || !next.Lightmaps)
+		{
+			call.fail("layers: the Lightmaps switch is off (lightmaps true turns it on; the layers come with the calculation)");
+			return;
+		}
+		const std::vector<SLightmapLayerState> known = preview->layers();
+		for (uint i = 0; i < layerChanges.size(); ++i)
+		{
+			const CJsonValue &change = layerChanges.at(i);
+			const std::string where = NLMISC::toString("layers[%u]", i);
+			if (!change.isObject() || !change.get("id").isString())
+			{
+				call.fail(where + " must be an object with the id of a layer (view.state lists them in lighting.lightmaps.layers)");
+				return;
+			}
+			const std::string id = change.get("id").getString();
+			std::string names;
+			bool found = false;
+			for (const SLightmapLayerState &layer : known)
+			{
+				names += (names.empty() ? "" : ", ") + layer.Id;
+				found = found || layer.Id == id;
+				if (layer.Id == id && layer.Editor && id == "scene")
+				{
+					call.fail(where + ": the Scene lights share one layer here, baked with their colours: switch or tint the Scene lights themselves "
+					                  "(lights), which calculates it again");
+					return;
+				}
+			}
+			if (!found)
+			{
+				call.fail(where + ": there is no layer '" + id + "' now; the layers are " + (names.empty() ? std::string("none yet (wait for the state done)") : names));
+				return;
+			}
+			int enabled = -1;
+			std::pair<bool, NLMISC::CRGBA> colour(false, NLMISC::CRGBA::White);
+			for (const CJsonValue::TMember &member : change.members())
+			{
+				if (member.first == "id" || member.second.isNull())
+					continue;
+				if (member.first == "enabled" && member.second.isBool())
+					enabled = member.second.getBool() ? 1 : 0;
+				else if (member.first == "colour")
+				{
+					if (!colourArg(member.second, where + ".colour", colour.second, error))
+					{
+						call.fail(error);
+						return;
+					}
+					colour.first = true;
+				}
+				else
+				{
+					call.fail(where + " has '" + member.first + "': a layer takes id, enabled (true or false), colour ([r, g, b] 0 to 255)");
+					return;
+				}
+			}
+			layerIds.push_back(id);
+			layerEnabled.push_back(enabled);
+			layerColours.push_back(colour);
+		}
+	}
 	if (!args.get("background").isNull())
 	{
 		SViewportOptions options = ctrl.window()->viewportOptions();
@@ -635,6 +830,16 @@ void methodLighting(CEditorCtrl &ctrl, CCtrlCall &call)
 	}
 	// as the Lighting panel applies them: the view, the panel and the menu, the settings
 	controller->setLighting(next);
+	for (size_t i = 0; i < layerIds.size(); ++i)
+	{
+		const bool on = layerEnabled[i] == 1;
+		QString refused;
+		if (!preview->setLayer(layerIds[i], layerEnabled[i] >= 0 ? &on : nullptr, layerColours[i].first ? &layerColours[i].second : nullptr, refused))
+		{
+			call.fail(toUtf8(refused));
+			return;
+		}
+	}
 	call.reply(stateJson(ctrl));
 }
 
@@ -766,10 +971,13 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	addMethod(ctrl, "view.click", "A left click at a point of the view, as in the window: it selects the material under it for the Material panel.", pointArgs(), 0,
 	    [c](CCtrlCall &call) { methodClick(*c, call); });
 	addMethod(ctrl, "view.lighting",
-	    "Sets the background and the lighting of the view as View > Background Colour and the Lighting panel do (the settings keep the built-in lights; the lights of "
-	    "the file are on whenever a model opens), in this order: reset, preset, ambient, lights_per_model, sets, lights. Everything is checked first: a refused "
-	    "argument applies nothing. Answers with view.state, whose lighting.lightmaps names the light that would reach lightmapped surfaces (the panel's LM marker) "
-	    "and the rule (the view shows LightMap materials without their lightmaps).",
+	    "Sets the background and the lighting of the view as View > Background Colour and the Lighting panel do (the settings keep the built-in lights and the "
+	    "Lightmaps switch; the lights of the file are on whenever a model opens), in this order: reset, preset, ambient, lights_per_model, sets, lights, "
+	    "lightmaps, layers. Everything is checked first: a refused argument applies nothing. Answers with view.state, whose lighting.lightmaps has the light that "
+	    "reaches lightmapped surfaces (the panel's LM marker) and the engine's rule, the switch, the state of the calculation (off, no_model, unavailable with "
+	    "the reason, waiting, collecting, preparing, calculating with receivers done and total, done, paused, failed with the reason), the layer rule, the "
+	    "layers (id, name, group, animated light, lights, on or off, colour, the factor drawn now) and the receivers shown; every light has its lightmap_use "
+	    "(baked into a layer, baking, dynamic, reaches_lightmaps, not_used, no_room, off). The event lightmaps_finished tells the end of a calculation.",
 	    CSchema()
 	        .numbers("background", "The background colour [r, g, b], 0 to 255.", 3, 3, 0, 255)
 	        .boolean("reset", "Reset Lighting first: the built-in lights in their places with Neutral Studio, the ambient, 3 lights per model; the lights of the file on.")
@@ -778,10 +986,17 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	        .integer("lights_per_model", "The point lights NeL gives one model (the game keeps 3), 1 to 6.", 1, 6)
 	        .object("sets", "Every light of sets on or off: {\"view\": true, \"scene\": false, \"file\": true}.")
 	        .list("lights",
-	            "Changes of single lights: objects with the id of a light (view.key, view.fill, scene.sun, scene.fill, scene.back, file.<n>) and any of enabled, "
-	            "diffuse, ambient, specular ([r, g, b] 0 to 255), and for the built-in lights azimuth (-360 to 360), elevation (-90 to 90) in degrees and, for their "
-	            "point lights, distance (0.5 to 10 scene radii).",
-	            256),
+	            "Changes of single lights: objects with the id of a light (view.key, view.fill, view.camera, scene.sun, scene.fill, scene.back, file.<n>) and any of "
+	            "enabled, diffuse, ambient, specular ([r, g, b] 0 to 255), for the built-in lights azimuth (-360 to 360), elevation (-90 to 90) in degrees and, for "
+	            "their point lights, distance (0.5 to 10 scene radii); for view.camera, the point light at the camera that reaches lightmapped surfaces, "
+	            "attenuation [begin, end] (0 to 1000 m).",
+	            256)
+	        .boolean("lightmaps", "The Lightmaps switch: LightMap materials with their lightmaps, calculated in the background (false: their Normal stand-ins).")
+	        .list("layers",
+	            "Switches and colours of the layers of the shown model's lightmaps as they are now: objects with the id of a layer (lighting.lightmaps.layers) "
+	            "and enabled (true or false) and/or colour ([r, g, b] 0 to 255); a Scene light's layer is its light (its check and diffuse colour). None of them "
+	            "calculates the lightmaps again.",
+	            64),
 	    0, [c](CCtrlCall &call) { methodLighting(*c, call); });
 	addMethod(ctrl, "view.texture_set", "Chooses the texture set the multi bitmap textures show (the season of vegetation), as the Texture set drop-down of the toolbar.",
 	    CSchema().integer("index", "The set, 0 to 7.", 0, 7, true), 0, [c](CCtrlCall &call) { methodTextureSet(*c, call); });

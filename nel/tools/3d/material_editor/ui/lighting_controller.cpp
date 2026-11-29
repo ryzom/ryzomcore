@@ -32,6 +32,7 @@
 #include "editor_settings.h"
 #include "ui/edit_interfaces.h"
 #include "viewport/file_lights.h"
+#include "viewport/lightmap_preview.h"
 #include "viewport/viewport_core.h"
 
 #include <nel/misc/debug.h>
@@ -46,7 +47,8 @@ QString switchKey(const SLight &light)
 /// The built-in part, as the settings keep it.
 bool sameBuiltin(const SLighting &a, const SLighting &b)
 {
-	if (a.LightsPerModel != b.LightsPerModel || a.Ambient.R != b.Ambient.R || a.Ambient.G != b.Ambient.G || a.Ambient.B != b.Ambient.B)
+	if (a.LightsPerModel != b.LightsPerModel || a.Ambient.R != b.Ambient.R || a.Ambient.G != b.Ambient.G || a.Ambient.B != b.Ambient.B
+	    || a.Lightmaps != b.Lightmaps)
 		return false;
 	for (const SLight &light : a.Lights)
 	{
@@ -134,9 +136,18 @@ bool CLightingController::updateLight(const SLight &light)
 	if (!current)
 		return false;
 	SLight changed = light;
+	// what the light is stays: its set, kind and place in the view, the decode of the file
 	changed.Set = current->Set;
 	changed.Kind = current->Kind;
 	changed.Decoded = current->Decoded;
+	changed.AtCamera = current->AtCamera;
+	changed.InfluencesLightmaps = current->InfluencesLightmaps;
+	changed.Static = current->Static;
+	if (changed.AtCamera)
+	{
+		changed.AttenuationBegin = std::max(0.f, std::min(changed.AttenuationBegin, MaxCameraLightRadius));
+		changed.AttenuationEnd = std::max(changed.AttenuationBegin, std::min(changed.AttenuationEnd, MaxCameraLightRadius));
+	}
 	if (!changed.Decoded)
 		changed.Enabled = false;
 	*current = changed;
@@ -158,6 +169,13 @@ void CLightingController::setLightsPerModel(uint count)
 	commit(next);
 }
 
+void CLightingController::setLightmaps(bool enabled)
+{
+	SLighting next = m_Lighting;
+	next.Lightmaps = enabled;
+	commit(next);
+}
+
 void CLightingController::applyPreset(TLightingPreset preset)
 {
 	SLighting next = m_Lighting;
@@ -170,6 +188,19 @@ void CLightingController::reset()
 	SLighting next = m_Lighting;
 	resetLighting(next);
 	commit(next);
+}
+
+void CLightingController::setLightmapPreview(CLightmapPreview *preview)
+{
+	if (m_Preview)
+		disconnect(m_Preview, nullptr, this, nullptr);
+	m_Preview = preview;
+	if (preview)
+	{
+		connect(preview, &CLightmapPreview::changed, this, &CLightingController::lightmapsChanged);
+		connect(preview, &CLightmapPreview::finished, this, &CLightingController::lightmapsFinished);
+	}
+	emit lightmapsChanged();
 }
 
 void CLightingController::setDocument(IEditorDocument *document)

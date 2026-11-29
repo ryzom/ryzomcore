@@ -180,8 +180,9 @@ const char *lightRoleName(TLightRole role)
 const char *lightmapLightRule()
 {
 	return "The one light that reaches lightmapped surfaces: in the game a surface with a LightMap material takes its lightmaps and at most one "
-	       "dynamic point light, one flagged to reach lightmaps; the sun never reaches it, nor any other light. The view shows LightMap materials "
-	       "without their lightmaps, lit as Normal materials by the lights here.";
+	       "dynamic point light, one flagged to reach lightmaps (the player's own light); the sun never reaches it, nor any other light. With "
+	       "Lightmaps off the view draws LightMap materials as Normal materials lit by the lights here; with Lightmaps on they take their lightmaps "
+	       "and this light only, as in the game.";
 }
 
 std::string lightmapLightNote(const SLight &light)
@@ -227,7 +228,7 @@ bool SLight::operator==(const SLight &other) const
 	    && AttenuationEnd == other.AttenuationEnd && SpotAngleBegin == other.SpotAngleBegin && SpotAngleEnd == other.SpotAngleEnd
 	    && Realtime == other.Realtime && Sun == other.Sun && Decoded == other.Decoded && LightGroup == other.LightGroup
 	    && AnimatedLight == other.AnimatedLight && Multiplier == other.Multiplier && Static == other.Static
-	    && InfluencesLightmaps == other.InfluencesLightmaps && Note == other.Note;
+	    && InfluencesLightmaps == other.InfluencesLightmaps && AtCamera == other.AtCamera && Note == other.Note;
 }
 
 SLighting::SLighting()
@@ -319,7 +320,7 @@ void SLighting::setFileLights(const std::vector<SLight> &lights)
 
 bool SLighting::operator==(const SLighting &other) const
 {
-	return Lights == other.Lights && sameRgb(Ambient, other.Ambient) && LightsPerModel == other.LightsPerModel;
+	return Lights == other.Lights && sameRgb(Ambient, other.Ambient) && LightsPerModel == other.LightsPerModel && Lightmaps == other.Lightmaps;
 }
 
 std::vector<SLight> builtinLights()
@@ -335,8 +336,6 @@ std::vector<SLight> builtinLights()
 	key.Specular = NLMISC::CRGBA(255, 250, 240);
 	key.Azimuth = 40.f;
 	key.Elevation = 35.f;
-	// the head light of the lightmap preview: a point light at the camera then
-	key.InfluencesLightmaps = true;
 	lights.push_back(key);
 
 	SLight viewFill;
@@ -351,6 +350,22 @@ std::vector<SLight> builtinLights()
 	viewFill.Elevation = 10.f;
 	viewFill.Distance = 3.f;
 	lights.push_back(viewFill);
+
+	// The head light: a point light at the camera, the one dynamic light that reaches lightmapped
+	// surfaces, as the player's light in the game (which attenuates from 12 to 20 m)
+	SLight camera;
+	camera.Id = "view.camera";
+	camera.Set = LightSetView;
+	camera.Name = "Camera";
+	camera.Kind = LightPoint;
+	camera.Enabled = false;
+	camera.Diffuse = NLMISC::CRGBA(255, 244, 228);
+	camera.Specular = NLMISC::CRGBA::Black;
+	camera.AttenuationBegin = 12.f;
+	camera.AttenuationEnd = 20.f;
+	camera.AtCamera = true;
+	camera.InfluencesLightmaps = true;
+	lights.push_back(camera);
 
 	// The Scene set, for the three-quarter view the editor opens a model with (from -X, -Y, above):
 	// the sun from the front left and above, the fill from the front right, the back light from
@@ -539,7 +554,9 @@ void resetLighting(SLighting &lighting)
 			files.back().Enabled = light.Decoded;
 		}
 	}
+	const bool lightmaps = lighting.Lightmaps;
 	lighting = SLighting();
+	lighting.Lightmaps = lightmaps;
 	lighting.Lights.insert(lighting.Lights.end(), files.begin(), files.end());
 }
 
@@ -642,7 +659,7 @@ void realiseLighting(const SLighting &lighting, const SLightingSpace &space, SLi
 		{
 		case LightSetView:
 			toward = viewLightToward(space.Camera, light.Azimuth, light.Elevation);
-			position = space.Target + toward * (light.Distance * radius);
+			position = light.AtCamera ? space.Camera.getPos() : space.Target + toward * (light.Distance * radius);
 			break;
 		case LightSetScene:
 			toward = sceneLightToward(light.Azimuth, light.Elevation);
@@ -677,7 +694,8 @@ void realiseLighting(const SLighting &lighting, const SLightingSpace &space, SLi
 		case RoleSpot:
 		case RoleAmbientPoint:
 			out.Position = position;
-			out.Direction = light.Set == LightSetFile ? light.Direction.normed() : -toward;
+			out.Direction = light.Set == LightSetFile ? light.Direction.normed() : (light.AtCamera ? space.Camera.getJ() : -toward);
+			out.InfluencesLightmaps = light.InfluencesLightmaps;
 			out.Diffuse = light.Diffuse;
 			out.Specular = light.Specular;
 			out.AttenuationBegin = light.AttenuationBegin;

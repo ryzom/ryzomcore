@@ -196,6 +196,13 @@ public:
 	/// problems of the node. False, with the reason, for a Multi/Sub-Object, an unknown id, or
 	/// parameters NeL would stop on (the problems of the node list them).
 	bool buildMaterial(TNodeId id, TTextureNames names, NL3D::CMaterial &material, QString *error = nullptr);
+	/// The same material as the exporter builds it for the lightmapper (export lighting on): a LightMap
+	/// material keeps its shader, unlit, without its lightmaps (the lightmap preview gives them). The
+	/// problems of the node stay those of buildMaterial.
+	bool buildLightmapMaterial(TNodeId id, TTextureNames names, NL3D::CMaterial &material, QString *error = nullptr);
+	/// The lightmap scene of the document as it is now, for the lightmap preview (IBackend::lightmapSceneSource);
+	/// NULL with the reason when the document gives none or is not loaded.
+	std::unique_ptr<ILightmapSceneSource> lightmapSceneSource(QString &reason) const;
 	/// The file of an authored texture string by the rules the document builds its materials with:
 	/// the project's path rules, and for an assimp model its own folder.
 	NLPIPELINE::CAssetPathResult resolveTexture(const std::string &authored) const;
@@ -384,6 +391,7 @@ private:
 	void applyMetadataStorage(bool inFile);
 
 	bool pushParamsCommand(TNodeId id, const NLMTL::CMaterialParams &after, int interaction, const QString &text, bool macro, QString *error);
+	bool buildMaterialFor(TNodeId id, TTextureNames names, NL3D::CMaterial &material, QString *error, bool exportLighting);
 	bool checkEditable(TNodeId id, QString *error) const;
 	bool validateNewParams(TNodeId id, const NLMTL::CMaterialParams &after, QString *error) const;
 	void refreshTextureProblems(CMaterialNode &node);
@@ -395,7 +403,8 @@ private:
 	QString m_Path;
 	TDocumentKind m_Kind;
 	QString m_SidecarPath;
-	std::unique_ptr<IBackend> m_Backend;
+	/// Shared with the lightmap scene sources that collect from it in a thread of their own.
+	std::shared_ptr<IBackend> m_Backend;
 	SBackendCapabilities m_Capabilities;
 	TLoadState m_LoadState;
 	std::vector<SProblem> m_Messages;

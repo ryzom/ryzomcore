@@ -120,6 +120,7 @@ public:
 	void requestSubMaterialEnabled(TMaterialId multi, int slot, bool enabled) override;
 	IMaterialEditTarget *editTarget(TMaterialId id) override;
 	bool previewMaterial(TMaterialId id, NL3D::CMaterial &material, QString &error) override;
+	bool previewLightmapMaterial(TMaterialId id, NL3D::CMaterial &material, QString &error) override;
 
 private:
 	friend class CDocumentBindingDocument;

@@ -54,6 +54,15 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   viewport/hidden_window.h
   viewport/lighting.cpp
   viewport/lighting.h
+  viewport/lightmap_job.cpp
+  viewport/lightmap_job.h
+  viewport/lightmap_preview.cpp
+  viewport/lightmap_preview.h
+  viewport/lightmap_source.cpp
+  viewport/lightmap_source.h
+  # the lightmapped shape of a receiver as the standalone lightmapper builds it
+  ../shape_lightmapper/lightmap_writer.cpp
+  ../shape_lightmapper/lightmap_writer.h
   viewport/nav_input.cpp
   viewport/nav_input.h
   viewport/preview_material.cpp

@@ -30,11 +30,14 @@
 #include <QFile>
 #include <QFileInfo>
 
+#include <nel/misc/atomic.h>
 #include <nel/misc/common.h>
+#include <nel/misc/mem_stream.h>
 #include <nel/misc/path.h>
 #include <nel/misc/string_common.h>
 #include <nel/3d/animated_material.h>
 #include <nel/3d/animation.h>
+#include <nel/3d/lightmap_scene.h>
 #include <nel/3d/material.h>
 #include <nel/3d/mesh_base.h>
 #include <nel/3d/texture_file.h>
@@ -52,6 +55,7 @@
 #include "../../mesh_utils/model_extras.h"
 #include "../../mesh_utils/nel_sidecar.h"
 #include "../../nel_gltf/gltf_json_patch.h"
+#include "../../nel_gltf/hex_blob.h"
 #include "../../nel_gltf/json_value.h"
 #include "../../nel_material/material_build.h"
 #include "../../nel_material/material_logic.h"
@@ -149,6 +153,86 @@ void lightmapMaterialsOf(const NLGLTF::CJsonValue &root, std::set<uint> &out)
 				out.insert((uint)used->at(k)->asInt());
 	}
 }
+
+/// The lightmap scene a glTF of the .max converter carries, read from its bytes in the thread of the
+/// collection.
+class CConverterLightmapSource : public ILightmapSceneSource
+{
+public:
+	std::string Bytes;
+	std::string Path;
+	std::vector<std::string> TextureFolders;
+	std::map<std::string, std::string> TextureFiles;
+	std::vector<std::string> Missing;
+
+	bool collect(NL3D::CLightmapScene &scene, std::string &error, const NLMISC::CAtomicInt *cancel, const std::function<void(float)> &progress) override
+	{
+		if (cancel && cancel->load())
+			return false;
+		std::string json;
+		if (!NLGLTF::gltfJsonText(Bytes, json, error))
+		{
+			error = "'" + Path + "' does not read as a glTF: " + error;
+			return false;
+		}
+		NLGLTF::CJsonValue root;
+		std::string parseError;
+		if (!root.parse(json, &parseError) || !root.isObject())
+		{
+			error = "the JSON of '" + Path + "' does not parse: " + parseError;
+			return false;
+		}
+		const NLGLTF::CJsonValue *asset = root.get("asset");
+		const NLGLTF::CJsonValue *extras = asset ? asset->get("extras") : nullptr;
+		const NLGLTF::CJsonValue *blob = extras ? extras->get("nel_lmscene") : nullptr;
+		std::vector<uint8> data;
+		if (!blob || !NLGLTF::hexToBytes(blob->getString("data", ""), data) || data.empty())
+		{
+			error = "'" + Path + "' has no readable lightmap scene (asset.extras.nel_lmscene.data)";
+			return false;
+		}
+		if (progress)
+			progress(0.5f);
+		try
+		{
+			NLMISC::CMemStream stream(true);
+			stream.fill(&data[0], (uint32)data.size());
+			scene.serial(stream);
+		}
+		catch (const NLMISC::Exception &e)
+		{
+			error = "the lightmap scene of '" + Path + "' does not read: " + e.what();
+			return false;
+		}
+		if (scene.Receivers.empty())
+		{
+			error = "the lightmap scene of '" + Path + "' has no receiver";
+			return false;
+		}
+		resolveLightmapSceneTextures(scene, TextureFiles, TextureFolders, Missing);
+		if (progress)
+			progress(1.f);
+		return true;
+	}
+	std::vector<std::string> notes() const override
+	{
+		std::vector<std::string> notes;
+		if (!Missing.empty())
+		{
+			std::string names;
+			for (size_t i = 0; i < Missing.size(); ++i)
+				names += (i ? ", " : "") + Missing[i];
+			notes.push_back(NLMISC::toString("%u texture(s) of the scene's materials not found: ", (uint)Missing.size()) + names);
+		}
+		return notes;
+	}
+	std::string limits() const override
+	{
+		return "The lightmap scene the .max converter stored in the file, as the .max file was when it was converted: its materials are read-only here "
+		       "(edit them in the .max file), and its lights are the .max file's lightmap lights, which the File set lists only when the converter "
+		       "also wrote them as glTF lights.";
+	}
+};
 
 QString fileNameOf(const std::string &path)
 {
@@ -328,6 +412,29 @@ void CAssimpBackend::readModelFile()
 	}
 	if (m_NelSource)
 		lightmapMaterialsOf(root, m_LightmapMaterials);
+}
+
+std::unique_ptr<ILightmapSceneSource> CAssimpBackend::lightmapSceneSource(const CDocument &document, const std::shared_ptr<IBackend> &self,
+    QString &reason) const
+{
+	(void)self;
+	if (!m_NelSource || m_LightmapMaterials.empty())
+	{
+		reason = m_NelSource
+		    ? QString("This glTF of the .max converter carries no lightmap scene: its .max file has no lightmap receiver.")
+		    : QString("A model read through assimp carries no lightmap scene: nothing in it says which surfaces take lightmaps, from which UV set, or "
+		              "with which lights and groups (the lightmapper's receivers come from a .max file, or from the scene a glTF of the .max converter "
+		              "stores). Open the .max file for its lightmaps.");
+		return std::unique_ptr<ILightmapSceneSource>();
+	}
+	std::unique_ptr<CConverterLightmapSource> source(new CConverterLightmapSource());
+	source->Bytes = m_ModelBytes;
+	source->Path = m_Path;
+	if (m_Context.AssetPaths)
+		source->TextureFolders = m_Context.AssetPaths->textureFolders();
+	source->TextureFolders.push_back(NLMISC::CFile::getPath(m_Path));
+	documentTextureFiles(document, source->TextureFiles);
+	return std::unique_ptr<ILightmapSceneSource>(source.release());
 }
 
 bool CAssimpBackend::canStoreIn(TStorage s, QString *reason) const

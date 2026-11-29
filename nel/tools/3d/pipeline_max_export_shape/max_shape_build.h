@@ -51,6 +51,10 @@ namespace NL3D {
 class CAnimation;
 }
 
+namespace NLMISC {
+class CAtomicInt;
+}
+
 namespace LMSCENE {
 struct SCollector;
 }
@@ -297,15 +301,26 @@ bool nodeHasCoarseLod(INode &node, const SSceneNodes &nodes);
 /// by buildNodeShape with the collector.
 void beginLightmapScene(const SSceneNodes &nodes, LMSCENE::SCollector &collector);
 
+/// The progress of collectLightmapScene, called on the thread of the call.
+class ILightmapSceneProgress
+{
+public:
+	virtual ~ILightmapSceneProgress() { }
+	/// done of total steps (a node built or tried as a receiver, a node tried as an occluder).
+	virtual void steps(uint done, uint total) = 0;
+};
+
 /** Finishes a lightmap scene collection whose receivers buildNodeShape collected: the lights
  *	(every light node checked for lightmap export, hidden ones included, in node-tree pre-order:
  *	the order decides the light order of the layers and the layer order), the occluders (the
  *	root-level shadow-casting geometry nodes, not zones, particle systems, PACS primitives or
  *	accelerators, evaluated as plain meshes) and the project name. exportLighting as for the
- *	receivers.
+ *	receivers. With cancel (may be NULL) non-zero before a node, the occluders stop there (the
+ *	caller drops the scene); progress (may be NULL) counts the nodes from stepBase on, of stepTotal.
  */
 void finishLightmapScene(CSceneClassContainer *ssc, const SSceneNodes &nodes, SNodeTMCache &tmCache,
-    bool exportLighting, const std::string &projectName, LMSCENE::SCollector &collector);
+    bool exportLighting, const std::string &projectName, LMSCENE::SCollector &collector,
+    const NLMISC::CAtomicInt *cancel = NULL, ILightmapSceneProgress *progress = NULL, uint stepBase = 0, uint stepTotal = 0);
 
 struct SLightmapSceneOptions
 {
@@ -314,10 +329,17 @@ struct SLightmapSceneOptions
 	bool ExportLighting;
 	/// Parameters the caller holds for NeL materials it edited (see SSceneBuildOptions)
 	const MATBUILD::IMaterialParamsSource *MaterialParams;
+	/// Read before each node (may be NULL): non-zero stops the collection, which returns false with
+	/// an empty scene (a caller in another thread that no longer wants the scene)
+	const NLMISC::CAtomicInt *Cancel;
+	/// The steps done (may be NULL)
+	ILightmapSceneProgress *Progress;
 
 	SLightmapSceneOptions()
 	    : ExportLighting(true)
 	    , MaterialParams(nullptr)
+	    , Cancel(nullptr)
+	    , Progress(nullptr)
 	{
 	}
 };
@@ -325,8 +347,8 @@ struct SLightmapSceneOptions
 /** The lightmap scene of a loaded scene, in memory: what `pipeline_max_export_shape --lm-scene`
  *	writes for the file (the same receivers, occluders and lights in the same order; the same
  *	bytes once serialized). projectName is the file stem. Writes no file. Returns false when no
- *	node is a lightmap receiver (out then holds no receiver, nor lights or occluders). The scene
- *	points into nothing: its materials and textures are its own.
+ *	node is a lightmap receiver (out then holds no receiver, nor lights or occluders), and when
+ *	options.Cancel stopped it. The scene points into nothing: its materials and textures are its own.
  */
 bool collectLightmapScene(PMAXLOAD::SLoadedMax &scene, const std::string &projectName,
     const SLightmapSceneOptions &options, NL3D::CLightmapScene &out);

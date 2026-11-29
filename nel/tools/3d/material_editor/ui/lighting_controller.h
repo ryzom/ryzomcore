@@ -41,6 +41,7 @@
 #include <vector>
 
 class CEditorSettings;
+class CLightmapPreview;
 class CViewportCore;
 class IEditorDocument;
 
@@ -77,6 +78,8 @@ public:
 	bool updateLight(const SLight &light);
 	void setAmbient(const NLMISC::CRGBA &ambient);
 	void setLightsPerModel(uint count);
+	/// The Lightmaps switch (SLighting::Lightmaps; the settings keep it).
+	void setLightmaps(bool enabled);
 	void applyPreset(TLightingPreset preset);
 	/// Reset Lighting.
 	void reset();
@@ -89,8 +92,17 @@ public:
 	/// What the decode of the shown model's lights does not see (IFileLights::limits).
 	const QString &fileLimits() const { return m_FileLimits; }
 
+	/// The lightmap preview of the view (the session controller's), which the Lightmaps switch drives;
+	/// null while there is none.
+	void setLightmapPreview(CLightmapPreview *preview);
+	CLightmapPreview *lightmapPreview() const { return m_Preview; }
+
 signals:
 	void lightingChanged();
+	/// The lightmap preview's state, progress or layers changed (CLightmapPreview::changed).
+	void lightmapsChanged();
+	/// A calculation of the shown model ended: "done", "paused" or "failed" (CLightmapPreview::finished).
+	void lightmapsFinished(const QString &state);
 	/// The File set was replaced (another model, or the same one read again).
 	void fileLightsChanged();
 
@@ -101,6 +113,8 @@ private:
 
 	CEditorSettings *m_Settings;
 	CViewportCore *m_Core;
+	/// Set and cleared by the session controller that owns it.
+	CLightmapPreview *m_Preview = nullptr;
 	SLighting m_Lighting;
 	QString m_FileMessage;
 	QString m_FileLimits;

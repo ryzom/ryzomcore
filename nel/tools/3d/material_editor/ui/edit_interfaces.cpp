@@ -58,6 +58,14 @@ bool IMaterialEditTarget::canEditParam(const NLMTL::CParamKey &key, QString &rea
 	return true;
 }
 
+bool IMaterialList::previewLightmapMaterial(TMaterialId id, NL3D::CMaterial &material, QString &error)
+{
+	Q_UNUSED(id);
+	Q_UNUSED(material);
+	error = QStringLiteral("This model gives no lightmapped material.");
+	return false;
+}
+
 bool IMaterialEditTarget::canConvertToNel(QString &reason) const
 {
 	reason = QStringLiteral("Converting a Standard material comes with the structural edits of the model files.");

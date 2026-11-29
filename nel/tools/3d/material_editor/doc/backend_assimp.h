@@ -87,6 +87,11 @@ public:
 	QStringList saveNotes() const override { return m_SaveNotes; }
 	std::unique_ptr<IBackend> newInstance() const override { return std::unique_ptr<IBackend>(new CAssimpBackend()); }
 	NL3D::CAnimation *buildAnimation(const CDocument &document, int shape) const override;
+	/// A glTF of the .max converter: the lightmap scene it carries (asset.extras.nel_lmscene, what the
+	/// shape exporter's --lm-scene wrote for the .max file), as converted. Another model has none: nothing
+	/// in it says which surfaces take lightmaps and with which lights.
+	std::unique_ptr<ILightmapSceneSource> lightmapSceneSource(const CDocument &document, const std::shared_ptr<IBackend> &self,
+	    QString &reason) const override;
 	/// In the model file or in the sidecar: where the data is at the load (both: the sidecar, which
 	/// overrides the file), else SLoadContext::PreferStorageInFile; not a glTF: the sidecar.
 	SMetadataStorage metadataStorage() const override;

@@ -1392,7 +1392,7 @@ TEST_F(CUTMtledDocMaxSave, ASaveDuringALoadInAnotherThreadIsRefused)
 	const std::vector<uint8> before = bytesOf(copy);
 	QString error;
 	EXPECT_FALSE(maxBackend(doc)->save(*doc, error));
-	EXPECT_TRUE(error.contains("another model loads in the background")) << error.toStdString();
+	EXPECT_TRUE(error.contains("a model loads in the background, or the lightmap preview reads a scene")) << error.toStdString();
 	EXPECT_TRUE(bytesOf(copy) == before);
 	EXPECT_FALSE(loadDone);
 	{

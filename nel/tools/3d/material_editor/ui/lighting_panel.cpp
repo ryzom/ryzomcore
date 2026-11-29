@@ -42,6 +42,7 @@
 
 #include "ui/lighting_panel.h"
 #include "ui/lighting_controller.h"
+#include "viewport/lightmap_preview.h"
 #include "widgets/color_selector_dialog.h"
 #include "widgets/color_swatch.h"
 #include "widgets/spinner.h"
@@ -75,6 +76,9 @@ const int s_Spacing = 6;
 /// The File set scrolls beyond this height.
 const int s_FileRowsHeight = 180;
 const char *s_ColourNames[3] = { "Diffuse", "Ambient", "Specular" };
+const char *s_LightmapsTip = "On: LightMap materials take their lightmaps, calculated in the background from the static lights (the file's lightmap "
+                             "lights and the Scene lights switched on), each layer switched without a calculation; lightmapped surfaces take only the "
+                             "camera light besides, as in the game. Off: LightMap materials are drawn as Normal materials lit by every light switched on.";
 
 QColor toQColor(const NLMISC::CRGBA &colour)
 {
@@ -242,6 +246,24 @@ CLightingPanel::CLightingPanel(CLightingController *controller, QWidget *colourP
 	top->addWidget(m_Reset);
 	layout->addLayout(top);
 
+	// the lightmap preview: the switch and what it does now
+	QHBoxLayout *lightmaps = new QHBoxLayout();
+	m_Lightmaps = new QCheckBox("Lightmaps");
+	m_Lightmaps->setObjectName("lightingLightmaps");
+	m_Lightmaps->setToolTip(s_LightmapsTip);
+	lightmaps->addWidget(m_Lightmaps);
+	lightmaps->addStretch(1);
+	layout->addLayout(lightmaps);
+	m_LightmapStatus = new QLabel();
+	m_LightmapStatus->setObjectName("lightingLightmapStatus");
+	m_LightmapStatus->setWordWrap(true);
+	m_LightmapStatus->setIndent(s_Indent);
+	m_LightmapStatus->setFixedWidth(m_ContentWidth);
+	m_LightmapStatus->setTextInteractionFlags(Qt::TextSelectableByMouse);
+	mute(m_LightmapStatus);
+	layout->addWidget(m_LightmapStatus);
+	connect(m_Lightmaps, &QCheckBox::clicked, this, [this](bool checked) { m_Controller->setLightmaps(checked); });
+
 	// ambient and the per-model limit
 	QHBoxLayout *globals = new QHBoxLayout();
 	QLabel *ambientLabel = new QLabel("Ambient");
@@ -330,6 +352,20 @@ CLightingPanel::CLightingPanel(CLightingController *controller, QWidget *colourP
 		connect(entry.Check, &QCheckBox::clicked, this, [this, set]() { m_Controller->setSetEnabled(set, m_Sets[set].Check->checkState() == Qt::Checked); });
 	}
 
+	// the layers of the lightmaps, under the lights they are baked from
+	m_Layers = new QWidget();
+	m_Layers->setObjectName("lightingLayers");
+	QVBoxLayout *layersLayout = new QVBoxLayout(m_Layers);
+	layersLayout->setContentsMargins(0, 0, 0, 0);
+	layersLayout->setSpacing(4);
+	layersLayout->addWidget(separator());
+	QWidget *layerRows = new QWidget();
+	m_LayersGrid = new QGridLayout(layerRows);
+	setupColumns(m_LayersGrid, m_RoleWidth);
+	layersLayout->addWidget(layerRows);
+	m_Layers->hide();
+	layout->addWidget(m_Layers);
+
 	layout->addWidget(separator());
 	m_Summary = new QLabel();
 	m_Summary->setObjectName("lightingSummary");
@@ -353,6 +389,7 @@ CLightingPanel::CLightingPanel(CLightingController *controller, QWidget *colourP
 
 	connect(m_Controller, &CLightingController::lightingChanged, this, &CLightingPanel::refresh);
 	connect(m_Controller, &CLightingController::fileLightsChanged, this, &CLightingPanel::rebuildFileRows);
+	connect(m_Controller, &CLightingController::lightmapsChanged, this, &CLightingPanel::refreshLightmaps);
 	m_Refresh.setInterval(300);
 	connect(&m_Refresh, &QTimer::timeout, this, &CLightingPanel::updateSummary);
 
@@ -502,7 +539,27 @@ CLightingPanel::SRow CLightingPanel::makeRow(const SLight &light, QGridLayout *g
 	entry.Role->setFixedWidth(m_RoleWidth);
 	grid->addWidget(entry.Role, line, ColumnRole);
 
-	if (light.builtin())
+	if (light.AtCamera)
+	{
+		// at the camera: no direction, the radii of its attenuation instead
+		for (int which = 0; which < 2; ++which)
+		{
+			const bool end = which == 1;
+			NLMTLUI::CSpinner *spinner = new NLMTLUI::CSpinner();
+			spinner->setObjectName(QString("light_%1_radius_%2").arg(id, end ? "end" : "begin"));
+			spinner->setKind(NLMTLUI::CSpinner::Float);
+			spinner->setRange(0.0, MaxCameraLightRadius);
+			spinner->setSingleStep(0.5);
+			spinner->setFixedWidth(s_SpinnerWidth);
+			spinner->setToolTip(end ? "Attenuation end: the light reaches no farther, in metres (the player's light in the game: 20)"
+			                        : "Attenuation begin: full light up to this distance from the camera, in metres (the player's light in the game: 12)");
+			grid->addWidget(spinner, line, end ? ColumnElevation : ColumnAzimuth);
+			connect(spinner, &NLMTLUI::CSpinner::valueChanging, this, [this, lightId, end](double value) { onRadius(lightId, end, value); });
+			connect(spinner, &NLMTLUI::CSpinner::valueEdited, this, [this, lightId, end](double value) { onRadius(lightId, end, value); });
+			entry.Radius[which] = spinner;
+		}
+	}
+	else if (light.builtin())
 	{
 		entry.Azimuth = new NLMTLUI::CSpinner();
 		entry.Azimuth->setObjectName("light_" + id + "_azimuth");
@@ -591,6 +648,12 @@ NLMTLUI::CSpinner *CLightingPanel::elevationSpinner(const std::string &id) const
 	return entry ? entry->Elevation : nullptr;
 }
 
+NLMTLUI::CSpinner *CLightingPanel::radiusSpinner(const std::string &id, bool end) const
+{
+	const SRow *entry = row(id);
+	return entry ? entry->Radius[end ? 1 : 0] : nullptr;
+}
+
 void CLightingPanel::editColour(const std::string &id, int which)
 {
 	NLMTLUI::CColorSwatch *swatch = lightSwatch(id, which);
@@ -624,6 +687,28 @@ void CLightingPanel::onDirection(const std::string &id, bool azimuth, double val
 	m_Controller->updateLight(light);
 }
 
+void CLightingPanel::onRadius(const std::string &id, bool end, double value)
+{
+	if (m_Refreshing)
+		return;
+	const SLight *current = m_Controller->lighting().find(id);
+	if (!current)
+		return;
+	// the other radius follows when the two would cross
+	SLight light = *current;
+	if (end)
+	{
+		light.AttenuationEnd = (float)value;
+		light.AttenuationBegin = std::min(light.AttenuationBegin, light.AttenuationEnd);
+	}
+	else
+	{
+		light.AttenuationBegin = (float)value;
+		light.AttenuationEnd = std::max(light.AttenuationBegin, light.AttenuationEnd);
+	}
+	m_Controller->updateLight(light);
+}
+
 void CLightingPanel::refresh()
 {
 	m_Refreshing = true;
@@ -653,12 +738,159 @@ void CLightingPanel::refresh()
 			entry.Azimuth->setValue(light->Azimuth);
 			entry.Elevation->setValue(light->Elevation);
 		}
+		if (entry.Radius[0])
+		{
+			entry.Radius[0]->setValue(light->AttenuationBegin);
+			entry.Radius[1]->setValue(light->AttenuationEnd);
+		}
 	}
 	m_FileMessage->setText(m_Controller->fileMessage());
 	m_FileMessage->setVisible(!m_Controller->fileMessage().isEmpty());
 	m_FileMessage->setFixedHeight(m_FileMessage->heightForWidth(m_ContentWidth));
 	m_Refreshing = false;
+	refreshLightmaps();
 	updateSummary();
+}
+
+QCheckBox *CLightingPanel::layerCheck(const std::string &id) const
+{
+	for (const SLayerRow &row : m_LayerRows)
+	{
+		if (row.Id == id)
+			return row.Check;
+	}
+	return nullptr;
+}
+
+NLMTLUI::CColorSwatch *CLightingPanel::layerSwatch(const std::string &id) const
+{
+	for (const SLayerRow &row : m_LayerRows)
+	{
+		if (row.Id == id)
+			return row.Swatch;
+	}
+	return nullptr;
+}
+
+void CLightingPanel::refreshLightmaps()
+{
+	const SLighting &lighting = m_Controller->lighting();
+	CLightmapPreview *preview = m_Controller->lightmapPreview();
+	m_Lightmaps->setChecked(lighting.Lightmaps);
+	QString unavailable;
+	const bool available = preview && preview->available(&unavailable);
+	// a model that gives no lightmap scene: the switch is disabled, with the reason
+	m_Lightmaps->setEnabled(available);
+	m_Lightmaps->setToolTip(available ? QString::fromLatin1(s_LightmapsTip) : QString("%1\n\n%2").arg(QString::fromLatin1(s_LightmapsTip), unavailable));
+	QString status = preview ? preview->status().Text : QString("The view has no lightmap preview (no model session).");
+	if (preview && lighting.Lightmaps && preview->status().State != LightmapUnavailable && preview->status().State != LightmapNoModel)
+		status += " " + preview->layerRule();
+	QString details = preview ? preview->limits() : QString();
+	if (preview && !preview->status().Notes.isEmpty())
+	{
+		// the lists are long: the line says there are some, the tooltip has them
+		status += QString(" %1 (the tooltip has the list).").arg(preview->status().Notes.size() == 1 ? QString("A problem of the scene") : QString("Problems of the scene"));
+		details += (details.isEmpty() ? QString() : QString("\n\n")) + preview->status().Notes.join("\n");
+	}
+	m_LightmapStatus->setText(status);
+	m_LightmapStatus->setToolTip(details);
+	m_LightmapStatus->setFixedHeight(m_LightmapStatus->heightForWidth(m_ContentWidth));
+
+	// the layers, made again when the model's layers change
+	const std::vector<SLightmapLayerState> layers = preview && lighting.Lightmaps ? preview->layers() : std::vector<SLightmapLayerState>();
+	std::vector<std::string> ids;
+	for (const SLightmapLayerState &layer : layers)
+		ids.push_back(layer.Id);
+	if (ids != m_LayerIds)
+	{
+		m_LayerIds = ids;
+		m_LayerRows.clear();
+		while (QLayoutItem *item = m_LayersGrid->takeAt(0))
+		{
+			delete item->widget();
+			delete item;
+		}
+		if (!layers.empty())
+		{
+			QLabel *title = new QLabel("Lightmap layers");
+			QFont bold = title->font();
+			bold.setBold(true);
+			title->setFont(bold);
+			title->setToolTip("The layers of the lightmaps, one per light group and animated light of their lights: switched and tinted as the "
+			                  "game switches its light groups, without a calculation");
+			m_LayersGrid->addWidget(title, 0, ColumnIndent, 1, ColumnAzimuth, Qt::AlignLeft);
+		}
+		for (size_t i = 0; i < layers.size(); ++i)
+		{
+			const SLightmapLayerState &layer = layers[i];
+			const int line = (int)i + 1;
+			SLayerRow row;
+			row.Id = layer.Id;
+			const std::string id = layer.Id;
+			row.Check = new QCheckBox(layer.Name);
+			row.Check->setObjectName(QString("layer_%1").arg(QString::fromStdString(layer.Id)));
+			row.Check->setMaximumWidth(s_NameWidth);
+			m_LayersGrid->addWidget(row.Check, line, ColumnName, Qt::AlignLeft);
+			connect(row.Check, &QCheckBox::clicked, this, [this, id](bool checked) {
+				QString error;
+				if (CLightmapPreview *p = m_Controller->lightmapPreview())
+					p->setLayer(id, &checked, nullptr, error);
+			});
+			// a layer of the file has a colour of its own; a Scene light's layer takes the light's diffuse
+			// (its row in the Scene set), the shared one is baked with the colours
+			if (!layer.Editor)
+			{
+				row.Swatch = new NLMTLUI::CColorSwatch();
+				row.Swatch->setObjectName(QString("layer_%1_colour").arg(QString::fromStdString(layer.Id)));
+				row.Swatch->setLabel(QString("Lightmap layer %1").arg(layer.Name));
+				row.Swatch->setOpensSelectorOnClick(false);
+				row.Swatch->setFixedSize(s_SwatchWidth, 16);
+				row.Swatch->setToolTip("The colour the layer is multiplied with, as the game's light group colours (the day and night cycle)");
+				NLMTLUI::CColorSwatch *swatch = row.Swatch;
+				connect(swatch, &NLMTLUI::CColorSwatch::clicked, this,
+				    [this, swatch]() { NLMTLUI::CColorSelectorDialog::shared(m_ColourParent ? m_ColourParent.data() : window())->edit(swatch); });
+				const auto tint = [this, id](const QColor &colour) {
+					if (m_Refreshing)
+						return;
+					QString error;
+					const NLMISC::CRGBA rgba = toRgba(colour);
+					if (CLightmapPreview *p = m_Controller->lightmapPreview())
+						p->setLayer(id, nullptr, &rgba, error);
+				};
+				connect(swatch, &NLMTLUI::CColorSwatch::valueChanging, this, tint);
+				connect(swatch, &NLMTLUI::CColorSwatch::valueEdited, this, tint);
+				m_LayersGrid->addWidget(row.Swatch, line, ColumnSwatch);
+			}
+			row.Details = new QLabel();
+			row.Details->setObjectName(QString("layer_%1_details").arg(QString::fromStdString(layer.Id)));
+			mute(row.Details);
+			m_LayersGrid->addWidget(row.Details, line, ColumnRole, 1, ColumnCount + 1 - ColumnRole);
+			m_LayerRows.push_back(row);
+		}
+		m_LayersGrid->activate();
+	}
+	m_Layers->setVisible(!layers.empty());
+	const bool refreshing = m_Refreshing;
+	m_Refreshing = true;
+	for (size_t i = 0; i < layers.size() && i < m_LayerRows.size(); ++i)
+	{
+		const SLightmapLayerState &layer = layers[i];
+		SLayerRow &row = m_LayerRows[i];
+		row.Check->setChecked(layer.Enabled);
+		if (row.Swatch)
+			row.Swatch->setColor(toQColor(layer.Colour));
+		QStringList names;
+		for (const std::string &name : layer.LightNames)
+			names << fromStd(name);
+		row.Details->setText(QString("%1 light%2, %3 receiver%4").arg(layer.LightNames.size()).arg(layer.LightNames.size() == 1 ? "" : "s").arg(layer.Receivers).arg(layer.Receivers == 1 ? "" : "s"));
+		const QString tip = QString("%1: %2.%3").arg(layer.Name, names.join(", "), layer.Factor.R == 0 && layer.Factor.G == 0 && layer.Factor.B == 0 ? QString(" Not drawn now (off, or none of its lights is on).") : QString());
+		row.Details->setToolTip(tip);
+		row.Check->setToolTip(tip);
+	}
+	m_Refreshing = refreshing;
+	adjustSize();
+	if (QWidget *popup = parentWidget())
+		popup->adjustSize();
 }
 
 void CLightingPanel::updateSummary()
@@ -666,6 +898,7 @@ void CLightingPanel::updateSummary()
 	const SLighting &lighting = m_Controller->lighting();
 	const std::vector<TLightRole> roles = m_Controller->roles();
 	const SLightingReport &report = m_Controller->report();
+	CLightmapPreview *preview = lighting.Lightmaps ? m_Controller->lightmapPreview() : nullptr;
 	const bool reportUsable = report.Valid && report.Reached.size() == lighting.Lights.size() && report.InReach.size() == lighting.Lights.size()
 	    && report.Models > 0;
 	QString sun;
@@ -702,6 +935,17 @@ void CLightingPanel::updateSummary()
 				label = "merged";
 				tip += " More lights reach those models than they take: the engine merged this one into their ambient.";
 				colour = QColor(0xD0, 0x80, 0x20);
+			}
+		}
+		// with the Lightmaps switch on: what it does for the lightmaps first
+		if (preview && light.Decoded)
+		{
+			const SLightmapLightUse use = preview->lightUse(light);
+			if (use.Use != LightmapUseOff)
+			{
+				label = use.Label;
+				tip = use.Tip + "\n" + tip;
+				colour = use.Use == LightmapUseNoRoom ? QColor(0xD0, 0x80, 0x20) : QColor();
 			}
 		}
 		if (!light.Note.empty())

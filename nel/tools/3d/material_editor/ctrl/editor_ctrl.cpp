@@ -44,8 +44,10 @@
 #include "editor_settings.h"
 #include "project.h"
 #include "ui/document_binding.h"
+#include "ui/lighting_controller.h"
 #include "ui/main_window.h"
 #include "ui/session_controller.h"
+#include "viewport/lightmap_preview.h"
 #include "viewport/viewport_widget.h"
 
 #include <nel/misc/ctrl_endpoint.h>
@@ -206,6 +208,23 @@ bool CEditorCtrl::start(const SCtrlOptions &options, QString &error)
 	connect(window()->statusBar(), &QStatusBar::messageChanged, this, [this](const QString &text) {
 		if (!text.isEmpty())
 			addEvent("status", CJsonValue::object().set("text", toJson(text)));
+	});
+	// a lightmap calculation of the shown model ended
+	connect(window()->lighting(), &CLightingController::lightmapsFinished, this, [this](const QString &state) {
+		CJsonValue data = CJsonValue::object().set("state", toJson(state));
+		CLightmapPreview *preview = window()->lighting()->lightmapPreview();
+		if (preview)
+		{
+			const SLightmapStatus &status = preview->status();
+			data.set("receivers_done", (uint32)status.Done).set("receivers_total", (uint32)status.Total).set("lit", (uint32)status.Lit);
+			if (status.DoneSeconds >= 0.0)
+				data.set("seconds", status.DoneSeconds);
+			if (!status.Reason.isEmpty())
+				data.set("reason", toJson(status.Reason));
+		}
+		if (controller() && controller()->activeDocument())
+			data.set("path", toJson(relativeToGraphics(*this, controller()->activeDocument()->path())));
+		addEvent("lightmaps_finished", data);
 	});
 	connect(window(), &CMainWindow::projectChanged, this, [this]() {
 		const CProject &now = window()->project();

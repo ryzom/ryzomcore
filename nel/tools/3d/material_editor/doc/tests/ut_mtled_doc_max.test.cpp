@@ -560,7 +560,7 @@ TEST(CUTMtledDocMax, ALoadInTheBackgroundDoesNotStopTheWindow)
 	EXPECT_EQ(1, slow.entered());
 	// what the window would do with the shared build meanwhile does not wait: a save of the open model
 	EXPECT_FALSE(loadedBackend->save(*loaded, error));
-	EXPECT_TRUE(error.contains("another model loads in the background")) << error.toStdString();
+	EXPECT_TRUE(error.contains("a model loads in the background, or the lightmap preview reads a scene")) << error.toStdString();
 	// the load goes on: both models open, one after the other
 	slow.release();
 	EXPECT_TRUE(waitFor([doc, second]() { return doc->isLoaded() && second->isLoaded(); }, 60000));

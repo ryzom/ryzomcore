@@ -190,6 +190,9 @@ void CViewportCore::release()
 		m_Driver->deleteScene(m_Scene);
 		m_Scene = nullptr;
 	}
+	// the bank went with the scene: the names are made again with the instances
+	m_BankNames.clear();
+	m_Retired.clear();
 	m_Driver->release();
 	delete m_Driver;
 	m_Driver = nullptr;
@@ -240,15 +243,28 @@ bool CViewportCore::render(bool swap)
 		camera.setMatrix(m_Navigation.getViewMatrix());
 		camera.setFrustum(m_Frustum);
 		applyLights();
+		for (uint group = 0; group < m_LightGroupColors.size(); ++group)
+			m_Scene->setLightGroupColor(group, m_LightGroupColors[group]);
 		m_Driver->clearBuffers(m_Options.Background);
 		m_Scene->animate(m_AnimationTime);
 		m_Scene->render();
+		releaseRetiredShapes();
 		updateLightingReport();
 		drawn = true;
 	}
 	if (swap)
 		m_Driver->swapBuffers();
 	return drawn;
+}
+
+void CViewportCore::setLightGroupColors(const std::vector<NLMISC::CRGBA> &colours)
+{
+	m_LightGroupColors = colours;
+}
+
+uint CViewportCore::lightmapsPerMaterial() const
+{
+	return m_DriverType == ViewportDirect3d ? 4 : 256;
 }
 
 void CViewportCore::readBack(NLMISC::CBitmap &bitmap)
@@ -325,6 +341,8 @@ void CViewportCore::applyLights()
 		point.setDiffuse(light.Diffuse);
 		point.setSpecular(light.Specular);
 		point.setupAttenuation(light.AttenuationBegin, light.AttenuationEnd);
+		// the one light that reaches lightmapped surfaces (a LightMap material takes no other)
+		handle.setInfluenceLightMap(light.InfluencesLightmaps);
 		// the spot shines along the J axis of the model
 		NLMISC::CVector j = light.Direction.normed();
 		NLMISC::CVector i = j ^ NLMISC::CVector::K;
@@ -535,8 +553,13 @@ bool CViewportCore::createInstance(SInstance &entry)
 	if (!m_Scene)
 		return false;
 	NL3D::CShapeBank *bank = static_cast<NL3D::CSceneUser *>(m_Scene)->getScene().getShapeBank();
-	bank->linkShapeToShapeCache(entry.BankName, s_ShapeCache);
-	bank->add(entry.BankName, entry.Shape);
+	entry.BankName = bankName(entry.Shape);
+	if (bank->getPresentState(entry.BankName) != NL3D::CShapeBank::Present)
+	{
+		bank->linkShapeToShapeCache(entry.BankName, s_ShapeCache);
+		bank->add(entry.BankName, entry.Shape);
+	}
+	m_Retired.erase(std::remove(m_Retired.begin(), m_Retired.end(), entry.BankName), m_Retired.end());
 	entry.Instance = m_Scene->createInstance(entry.BankName);
 	if (entry.Instance.empty())
 	{
@@ -545,6 +568,8 @@ bool CViewportCore::createInstance(SInstance &entry)
 	}
 	entry.Instance.setTransformMode(NL3D::UTransformable::DirectMatrix);
 	entry.Instance.setMatrix(entry.Matrix);
+	if (entry.Hidden)
+		entry.Instance.hide();
 	entry.Instance.selectTextureSet(m_TextureSet);
 	entry.Instance.setLoadBalancingGroup(s_LoadBalancingGroup);
 	if (dynamic_cast<NL3D::CMeshMultiLod *>((NL3D::IShape *)entry.Shape))
@@ -565,6 +590,61 @@ void CViewportCore::destroyInstance(SInstance &entry)
 	if (m_Scene && !entry.Instance.empty())
 		m_Scene->deleteInstance(entry.Instance);
 	entry.Instance = NL3D::UInstance();
+	// the bank keeps the shape until no instance shows it and the bank holds its last reference
+	bool shown = false;
+	for (std::map<uint32, SInstance>::const_iterator it = m_Instances.begin(); it != m_Instances.end() && !shown; ++it)
+		shown = &it->second != &entry && it->second.Shape == entry.Shape && !it->second.Instance.empty();
+	if (!shown && std::find(m_Retired.begin(), m_Retired.end(), entry.BankName) == m_Retired.end())
+		m_Retired.push_back(entry.BankName);
+}
+
+std::string CViewportCore::bankName(NL3D::IShape *shape)
+{
+	std::map<NL3D::IShape *, std::string>::const_iterator found = m_BankNames.find(shape);
+	if (found != m_BankNames.end())
+		return found->second;
+	const std::string name = NLMISC::toString("nl_material_editor_shape_%u", m_NextBankName++);
+	m_BankNames[shape] = name;
+	return name;
+}
+
+void CViewportCore::releaseRetiredShapes()
+{
+	if (!m_Scene || m_Retired.empty())
+		return;
+	NL3D::CShapeBank *bank = static_cast<NL3D::CSceneUser *>(m_Scene)->getScene().getShapeBank();
+	std::vector<std::string> kept;
+	for (const std::string &name : m_Retired)
+	{
+		NL3D::IShape *shape = bank->getShape(name);
+		bool used = false;
+		for (std::map<uint32, SInstance>::const_iterator it = m_Instances.begin(); it != m_Instances.end() && !used; ++it)
+			used = it->second.BankName == name && !it->second.Instance.empty();
+		if (used)
+			continue;
+		if (!shape)
+		{
+			for (std::map<NL3D::IShape *, std::string>::iterator it = m_BankNames.begin(); it != m_BankNames.end(); ++it)
+			{
+				if (it->second == name)
+				{
+					m_BankNames.erase(it);
+					break;
+				}
+			}
+			continue;
+		}
+		if (shape->getRefCount() == 1)
+		{
+			// the bank's reference is the last: it caches the shape in the view's cache of no room, which
+			// frees it
+			m_BankNames.erase(shape);
+			bank->release(shape);
+			continue;
+		}
+		kept.push_back(name);
+	}
+	m_Retired.swap(kept);
 }
 
 void CViewportCore::clear()
@@ -572,6 +652,7 @@ void CViewportCore::clear()
 	for (std::map<uint32, SInstance>::iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
 		destroyInstance(it->second);
 	m_Instances.clear();
+	releaseRetiredShapes();
 	m_TestObjectId = 0;
 	updateScale();
 }
@@ -583,7 +664,6 @@ uint32 CViewportCore::addInstance(NL3D::IShape *shape, const NLMISC::CMatrix &ma
 	SInstance &entry = m_Instances[id];
 	entry.Shape = shape;
 	entry.Matrix = matrix;
-	entry.BankName = NLMISC::toString("nl_material_editor_instance_%u", id);
 	createInstance(entry);
 	updateScale();
 	return id;
@@ -596,6 +676,7 @@ bool CViewportCore::removeInstance(uint32 id)
 		return false;
 	destroyInstance(it->second);
 	m_Instances.erase(it);
+	releaseRetiredShapes();
 	if (id == m_TestObjectId)
 		m_TestObjectId = 0;
 	updateScale();
@@ -608,6 +689,20 @@ NL3D::UInstance CViewportCore::instance(uint32 id) const
 	if (it == m_Instances.end())
 		return NL3D::UInstance();
 	return it->second.Instance;
+}
+
+void CViewportCore::setInstanceVisible(uint32 id, bool visible)
+{
+	std::map<uint32, SInstance>::iterator it = m_Instances.find(id);
+	if (it == m_Instances.end())
+		return;
+	it->second.Hidden = !visible;
+	if (it->second.Instance.empty())
+		return;
+	if (visible)
+		it->second.Instance.show();
+	else
+		it->second.Instance.hide();
 }
 
 NL3D::IShape *CViewportCore::shape(uint32 id) const

@@ -234,6 +234,7 @@ SLighting CEditorSettings::lighting() const
 	SLighting lighting;
 	lighting.Ambient = colourValue(m_Store, "lighting/ambient", lighting.Ambient, m_Problems);
 	lighting.LightsPerModel = countValue(m_Store, "lighting/lightsPerModel", lighting.LightsPerModel, 1, SLighting::MostLightsPerModel, m_Problems);
+	lighting.Lightmaps = switchValue(m_Store, "lighting/lightmaps", lighting.Lightmaps, m_Problems);
 	for (SLight &light : lighting.Lights)
 	{
 		if (!light.builtin())
@@ -246,6 +247,15 @@ SLighting CEditorSettings::lighting() const
 		light.Elevation = numberValue(m_Store, lightKey(light, "elevation"), light.Elevation, -90.f, 90.f, "an angle", " degrees", m_Problems);
 		light.Distance = numberValue(m_Store, lightKey(light, "distance"), light.Distance, MinLightDistance, MaxLightDistance, "a distance",
 		    " scene radii", m_Problems);
+		if (light.AtCamera)
+		{
+			light.AttenuationBegin = numberValue(m_Store, lightKey(light, "attenuationBegin"), light.AttenuationBegin, 0.f, MaxCameraLightRadius, "a radius",
+			    " metres", m_Problems);
+			light.AttenuationEnd = numberValue(m_Store, lightKey(light, "attenuationEnd"), light.AttenuationEnd, 0.f, MaxCameraLightRadius, "a radius",
+			    " metres", m_Problems);
+			// full light up to the first radius: the second one is never inside it
+			light.AttenuationEnd = std::max(light.AttenuationEnd, light.AttenuationBegin);
+		}
 	}
 	return lighting;
 }
@@ -254,6 +264,7 @@ void CEditorSettings::setLighting(const SLighting &lighting)
 {
 	m_Store->setValue("lighting/ambient", colourText(lighting.Ambient));
 	m_Store->setValue("lighting/lightsPerModel", (int)lighting.LightsPerModel);
+	m_Store->setValue("lighting/lightmaps", lighting.Lightmaps);
 	for (const SLight &light : lighting.Lights)
 	{
 		if (!light.builtin())
@@ -265,6 +276,11 @@ void CEditorSettings::setLighting(const SLighting &lighting)
 		m_Store->setValue(lightKey(light, "azimuth"), light.Azimuth);
 		m_Store->setValue(lightKey(light, "elevation"), light.Elevation);
 		m_Store->setValue(lightKey(light, "distance"), light.Distance);
+		if (light.AtCamera)
+		{
+			m_Store->setValue(lightKey(light, "attenuationBegin"), light.AttenuationBegin);
+			m_Store->setValue(lightKey(light, "attenuationEnd"), light.AttenuationEnd);
+		}
 	}
 	emit changed();
 }

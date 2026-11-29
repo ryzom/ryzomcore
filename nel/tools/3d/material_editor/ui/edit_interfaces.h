@@ -304,6 +304,11 @@ public:
 	/// The material as the view shows it (buildPreviewMaterial); false with the reason. For a
 	/// Multi/Sub-Object: the material of its first slot, for the sample.
 	virtual bool previewMaterial(TMaterialId id, NL3D::CMaterial &material, QString &error) = 0;
+	/// The material as the lightmap preview shows it on a lightmapped shape: built as the exporter
+	/// builds it for the lightmapper (a LightMap material keeps its shader, unlit), with the textures of
+	/// previewMaterial and without lightmaps (the preview gives them). False with the reason; the default
+	/// has none.
+	virtual bool previewLightmapMaterial(TMaterialId id, NL3D::CMaterial &material, QString &error);
 
 signals:
 	/// Materials were added, removed or renamed, or the structure of a Multi/Sub-Object changed.

@@ -201,12 +201,17 @@ void CDocumentEditTarget::collectProblems(QStringList &lines, QVector<int> &leve
 		lines << problemText(problem);
 		levels.append(problem.Severity == NLMTLDOC::SeverityError ? ProblemError : (problem.Severity == NLMTLDOC::SeverityWarning ? ProblemWarning : ProblemInformation));
 	}
-	// the view draws a LightMap material with its Normal stand-in (doc/: lightmaps built with the
-	// normal shader), lit by the lights of the view
+	// without the lightmap preview the view draws a LightMap material with its Normal stand-in (doc/:
+	// lightmaps built with the normal shader), lit by the lights of the view
 	if (node->kind() == NLMTLDOC::NodeNel && node->params().iShaderType == NLMTL::ShaderLightMap)
 	{
-		lines << QString("The view shows this material without its lightmaps: it draws it as a Normal material, lit by the lights of the view "
-		                 "(the Lighting panel marks the one light that would reach it in the game).");
+		QString line = "With Lightmaps off the view shows this material without its lightmaps: it draws it as a Normal material, lit by the lights of the "
+		               "view. With Lightmaps on (the Lighting panel) it shows the lightmaps calculated in the background and the one light the game lets "
+		               "reach them (the camera light, marked LM).";
+		if (!node->params().Slots[0].Enabled || node->params().Slots[0].Kind == NLMTL::TexMapNone)
+			line += " It has no texture in its first stage: with Lightmaps on the view draws it with a white one (the Direct3D driver cannot draw a "
+			        "LightMap material without).";
+		lines << line;
 		levels.append(ProblemInformation);
 	}
 	// a water shape the parameters give none for
@@ -674,6 +679,21 @@ bool CDocumentMaterialList::previewMaterial(TMaterialId id, NL3D::CMaterial &mat
 		material.setTexture(0, day);
 		break;
 	}
+	return true;
+}
+
+bool CDocumentMaterialList::previewLightmapMaterial(TMaterialId id, NL3D::CMaterial &material, QString &error)
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	const NLMTLDOC::CMaterialNode *node = doc ? doc->node((NLMTLDOC::TNodeId)id) : nullptr;
+	if (!node || node->kind() == NLMTLDOC::NodeMultiSub)
+	{
+		error = node ? QString("A Multi/Sub-Object builds no material of its own.") : QString("There is no such material.");
+		return false;
+	}
+	if (!doc->buildLightmapMaterial(node->id(), NLMTLDOC::TexturesForPreview, material, &error))
+		return false;
+	usePreviewTextures(material);
 	return true;
 }
 
