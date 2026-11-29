@@ -82,6 +82,8 @@ public:
 	/// for the texture folders. False, with the reason, when the folders cannot be used; a texture
 	/// folder that does not exist is listed in textureFolderErrors() and does not fail.
 	bool init(const QString &root, const QString &graphics, QString *error = nullptr);
+	/// '<root>/graphics' as init takes it ('R:/' gives 'R:/graphics'); empty for an empty root.
+	static QString graphicsOfRoot(const QString &root);
 	bool initialised() const { return m_AssetPaths.valid(); }
 	/// Absolute, '/' separators, no trailing slash; empty without a project root.
 	const QString &root() const { return m_Root; }

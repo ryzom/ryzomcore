@@ -220,6 +220,40 @@ TEST(CUTMtledProject, pathsInsideTheGraphicsFolder)
 	EXPECT_TRUE(project.relativePath(scratch.filePath("project/code")).isNull());
 }
 
+TEST(CUTMtledProject, aRootAtTheTopOfADrive)
+{
+	// A drive mapped to the project root ('R:/' at NeL level) or a graphics folder at the top of a
+	// drive (--graphics X:/), with a drive letter none of this machine's drives has: the path functions
+	// on the folders as given, nothing looks at the disk
+	EXPECT_EQ(CProject::normalisePath("Q:/"), QString("Q:/"));
+	EXPECT_EQ(CProject::graphicsOfRoot("Q:/"), QString("Q:/graphics"));
+	EXPECT_EQ(CProject::graphicsOfRoot("C:/projects/ryzom"), QString("C:/projects/ryzom/graphics"));
+
+	const CProject root = CProject::forFolders("Q:/", CProject::graphicsOfRoot("Q:/"));
+	EXPECT_EQ(root.root(), QString("Q:/"));
+	EXPECT_EQ(root.graphics(), QString("Q:/graphics"));
+	EXPECT_TRUE(root.containsPath("Q:/graphics"));
+	EXPECT_TRUE(root.containsPath("Q:\\graphics\\stuff\\fyros\\x.max"));
+	EXPECT_EQ(root.relativePath("Q:/graphics/stuff/fyros/x.max"), QString("stuff/fyros/x.max"));
+	EXPECT_EQ(root.relativePath("Q:/graphics"), QString(""));
+	EXPECT_FALSE(root.containsPath("Q:/leveldesign/x.max"));
+	EXPECT_FALSE(root.containsPath("Q:/graphics_old/x.max"));
+	EXPECT_TRUE(root.relativePath("Q:/leveldesign/x.max").isNull());
+
+	const CProject graphics = CProject::forFolders(QString(), "Q:/");
+	EXPECT_EQ(graphics.graphics(), QString("Q:/"));
+	EXPECT_TRUE(graphics.containsPath("Q:/"));
+	EXPECT_TRUE(graphics.containsPath("Q:/stuff/x.max"));
+	EXPECT_EQ(graphics.relativePath("Q:/stuff/x.max"), QString("stuff/x.max"));
+	EXPECT_EQ(graphics.relativePath("Q:/"), QString(""));
+	EXPECT_FALSE(graphics.containsPath("C:/stuff/x.max"));
+#ifndef Q_OS_WIN
+	const CProject top = CProject::forFolders("/", CProject::graphicsOfRoot("/"));
+	EXPECT_EQ(top.graphics(), QString("/graphics"));
+	EXPECT_EQ(top.relativePath("/graphics/stuff/x.max"), QString("stuff/x.max"));
+#endif
+}
+
 TEST(CUTMtledCommandLine, options)
 {
 	SCommandLine commandLine;
