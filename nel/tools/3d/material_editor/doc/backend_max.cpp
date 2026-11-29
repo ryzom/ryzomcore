@@ -186,9 +186,29 @@ struct CNodeMaker
 				    "The Multi/Sub-Object has no sub-material the exporter can use: it builds it as one material of another class.",
 				    "Put materials into its slots in the modelling program."));
 			}
+			// the on/off switches and the material ids of the slots: a tab of booleans (1) and one of
+			// integers (3) of the Multi/Sub-Object's own parameter block, by stored slot
+			std::vector<SCENELIB::SPB2Block> blocks;
+			SCENELIB::readObjectPB2Blocks(mtl, blocks);
+			const SCENELIB::SPB2Param *enables = SCENELIB::findPB2Param(blocks, 0, 1);
+			const SCENELIB::SPB2Param *ids = SCENELIB::findPB2Param(blocks, 0, 3);
+			if (enables && (!enables->IsTab || (enables->Type & 0x7ff) != SCENELIB::PB2_BOOL))
+				enables = nullptr;
+			if (ids && (!ids->IsTab || (ids->Type & 0x7ff) != SCENELIB::PB2_INT))
+				ids = nullptr;
 			std::vector<SSubSlot> subSlots;
 			for (size_t i = 0; i < subs.size(); ++i)
-				subSlots.push_back(SSubSlot(slotIndices[i], add(subs[i], true)));
+			{
+				SSubSlot slot(slotIndices[i], add(subs[i], true));
+				if (enables && slotIndices[i] >= 0 && slotIndices[i] < (sint)enables->TabI.size())
+				{
+					slot.HasEnable = true;
+					slot.Enabled = enables->TabI[slotIndices[i]] != 0;
+				}
+				if (ids && slotIndices[i] >= 0 && slotIndices[i] < (sint)ids->TabI.size())
+					slot.MaterialId = ids->TabI[slotIndices[i]];
+				subSlots.push_back(slot);
+			}
 			node.setSubSlots(subSlots);
 			if (subs.size() < node.storedSubCount())
 				node.addProblem(SProblem(SeverityInfo, ProblemLoad,
@@ -278,7 +298,8 @@ SBackendCapabilities CMaxBackend::capabilities() const
 	c.SaveUnavailable = "Saving .max files is not available yet: a later stage of the editor writes the materials into the file.";
 	c.CanRename = true;
 	c.CanEditSubMaterials = false;
-	c.SubMaterialsUnavailable = "Adding, removing and reordering sub-materials of a .max file is not available yet.";
+	c.SubMaterialsUnavailable = "The slots of a Multi/Sub-Object in a .max file (their number, order and on/off switches) change with new objects in "
+	                            "the scene, which the editor does not write yet: change them in the modelling program.";
 	c.CanAddMaterial = false;
 	c.AddMaterialUnavailable = "New materials in a .max file are not available yet.";
 	c.CanConvertStandard = false;

@@ -32,6 +32,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QLineEdit>
 #include <QListView>
 #include <QPushButton>
@@ -291,9 +292,19 @@ TEST(CUTMtledIntegration, selectsTheSlotsOfAMultiSubObject)
 	EXPECT_TRUE(f.window()->isMultiSubVisible());
 	ASSERT_EQ(panel->rowCount(), (int)slots_.size());
 	EXPECT_EQ(f.controller()->editedMaterial(), slots_[0].Child);
-	// the count and the switches wait for structural edits, with the reason
+	// the count and the switches wait for structural edits, with the reason; the switches show what
+	// the file stores, the ids the stored material ids
 	EXPECT_FALSE(panel->countSpinner()->isEnabled());
-	EXPECT_FALSE(panel->countSpinner()->toolTip().isEmpty());
+	EXPECT_TRUE(panel->countSpinner()->toolTip().contains("modelling program")) << panel->countSpinner()->toolTip().toStdString();
+	for (int i = 0; i < panel->rowCount(); ++i)
+	{
+		SCOPED_TRACE(i);
+		EXPECT_FALSE(panel->enableCheck(i)->isHidden()) << "the file stores the switch";
+		EXPECT_EQ(panel->enableCheck(i)->isChecked(), slots_[i].Enabled);
+		EXPECT_FALSE(panel->enableCheck(i)->isEnabled());
+		EXPECT_EQ(panel->enableCheck(i)->toolTip(), panel->countSpinner()->toolTip());
+		EXPECT_EQ(panel->idLabel(i)->text(), QString::number(slots_[i].MaterialId + 1));
+	}
 
 	// a slot's button
 	clickAt(panel->slotButton(2));

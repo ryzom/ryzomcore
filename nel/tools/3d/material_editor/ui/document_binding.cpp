@@ -556,9 +556,11 @@ QVector<SSubMaterialSlot> CDocumentMaterialList::subMaterials(TMaterialId multi)
 	{
 		SSubMaterialSlot slot;
 		slot.Slot = (int)i;
-		// the ids the legacy panel shows count from 1
-		slot.StoredId = slots_[i].Slot + 1;
+		// the ids the legacy panel shows count from 1: the stored material id, else the stored slot
+		slot.StoredId = (slots_[i].MaterialId >= 0 ? slots_[i].MaterialId : slots_[i].Slot) + 1;
 		slot.Material = slots_[i].Child;
+		slot.HasEnable = slots_[i].HasEnable;
+		slot.Enabled = slots_[i].Enabled;
 		result.append(slot);
 	}
 	return result;
@@ -585,7 +587,8 @@ bool CDocumentMaterialList::canEditStructure(TMaterialId multi, QString &reason)
 
 void CDocumentMaterialList::requestSubMaterialEnabled(TMaterialId multi, int slot, bool enabled)
 {
-	// the document's Multi/Sub-Object slots have no on/off switch (SSubMaterialSlot::HasEnable)
+	// the switches take edits only with structural edits (canEditStructure), which no backend makes
+	// yet; the panel offers none before
 	Q_UNUSED(multi);
 	Q_UNUSED(slot);
 	Q_UNUSED(enabled);
