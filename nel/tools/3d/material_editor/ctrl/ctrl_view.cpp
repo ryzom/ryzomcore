@@ -539,6 +539,7 @@ CJsonValue stateJson(CEditorCtrl &ctrl)
 	r.set("background", colourJson(options.Background));
 	r.set("lighting", lightingJson(ctrl));
 	r.set("texture_set", (sint32)window->textureSetCombo()->currentIndex());
+	r.set("texture_set_shown", (sint32)window->textureSetCombo()->currentIndex() + 1);
 	r.set("highlight", window->highlightAction()->isChecked());
 	CJsonValue animation = CJsonValue::object();
 	animation.set("available", window->playAction()->isEnabled());
@@ -932,7 +933,8 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	    "The view: background (colours [r, g, b] 0 to 255), the lighting (ambient, lights per model, the matching preset or custom, the state of each set, the sun, "
 	    "the light the Lighting panel marks as the one that would reach lightmapped surfaces with the engine's rule and, for one that is no point light, why it "
 	    "reaches none as it is (lightmaps: light, rule, note), and every light: id, set, name, "
-	    "kind, switch, role in the NeL scene, colours, place, attenuation, the models it lit in the last frame), the texture set, the highlight of the selection, "
+	    "kind, switch, role in the NeL scene, colours, place, attenuation, the models it lit in the last frame), the texture set (texture_set: the engine's index "
+	    "from 0; texture_set_shown: as the toolbar shows it, from 1), the highlight of the selection, "
 	    "the animation (available, playing, its range and time in seconds) and the camera.",
 	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { call.reply(stateJson(*c)); });
 	addMethod(ctrl, "view.camera",
@@ -998,8 +1000,10 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	            "calculates the lightmaps again.",
 	            64),
 	    0, [c](CCtrlCall &call) { methodLighting(*c, call); });
-	addMethod(ctrl, "view.texture_set", "Chooses the texture set the multi bitmap textures show (the season of vegetation), as the Texture set drop-down of the toolbar.",
-	    CSchema().integer("index", "The set, 0 to 7.", 0, 7, true), 0, [c](CCtrlCall &call) { methodTextureSet(*c, call); });
+	addMethod(ctrl, "view.texture_set", "Chooses the texture set the multi bitmap textures show (the season of vegetation), as the Texture set drop-down of the toolbar. "
+	                                    "index is the engine's set index, from 0; the drop-down and the IDs of the Multi Bitmap rollout count from 1 (index 0 is set 1, "
+	                                    "the file of ID 1).",
+	    CSchema().integer("index", "The engine's set index, 0 to 7 (the toolbar shows it as 1 to 8).", 0, 7, true), 0, [c](CCtrlCall &call) { methodTextureSet(*c, call); });
 	addMethod(ctrl, "view.animation",
 	    "Plays or stops the default animations of the model as View > Play Animation (refused with the reason when it has none), or evaluates them at a time in "
 	    "seconds while they do not play.",

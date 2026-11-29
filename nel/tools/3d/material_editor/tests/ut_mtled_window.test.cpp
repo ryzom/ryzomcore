@@ -257,8 +257,12 @@ TEST(CUTMtledWindow, panelsForTheLaterStages)
 	EXPECT_TRUE(window.redoAction()->isEnabled());
 	window.undoGroup()->removeStack(&stack);
 
-	// the texture set selector reaches the view
+	// the texture set selector reaches the view; it counts from 1, as the IDs of a Multi Bitmap do
+	ASSERT_EQ(window.textureSetCombo()->count(), 8);
+	EXPECT_EQ(window.textureSetCombo()->itemText(0), QString("1"));
+	EXPECT_EQ(window.textureSetCombo()->itemText(7), QString("8"));
 	window.textureSetCombo()->setCurrentIndex(3);
+	EXPECT_EQ(window.textureSetCombo()->currentText(), QString("4"));
 	EXPECT_EQ(window.viewport()->core().textureSet(), 3u);
 
 	// the Materials panel takes the document's model

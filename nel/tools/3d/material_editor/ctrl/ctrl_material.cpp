@@ -1238,7 +1238,7 @@ void registerMaterialMethods(CEditorCtrl &ctrl)
 	        .choice("action", "set_file|clear|set_kind|set_multi_file|clear_multi_file", "What to do.", true)
 	        .str("file", "The texture file: relative to the graphics folder, or absolute inside it.", false, 1024)
 	        .choice("kind", "bitmap|multi_bitmap", "The kind of texmap, for set_kind.")
-	        .integer("index", "The ID of the file of a multi bitmap, 1 to 8.", 1, 8),
+	        .integer("index", "The ID of the file of a multi bitmap, 1 to 8, as the Multi Bitmap rollout counts them (the engine's set index is one less).", 1, 8),
 	    0, [c](CCtrlCall &call) { methodTexture(*c, call); });
 	addMethod(ctrl, "material.rename", "Renames a material, one undo step; refused with the reason where the backend cannot (a generic model binds materials by name).",
 	    materialArgs().str("new_name", "The new name.", true, 256), 0, [c](CCtrlCall &call) { methodRename(*c, call); });

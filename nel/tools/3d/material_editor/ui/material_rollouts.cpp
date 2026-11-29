@@ -30,7 +30,10 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
+#include <QDragEnterEvent>
 #include <QFileInfo>
+#include <QMimeData>
+#include <QUrl>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -455,7 +458,8 @@ QWidget *newPanel(double scale, CRolloutLayout **layout)
 	return panel;
 }
 
-/// The caption and the file of one of the eight sets of a multi bitmap.
+/// The caption and the file of one of the eight sets of a multi bitmap. A texture file dropped on it from the file
+/// manager is handed to Dropped, as the map buttons take theirs.
 class CMultiFileField : public QWidget
 {
 public:
@@ -469,6 +473,9 @@ public:
 		m_Edit = new QLineEdit(this);
 		m_Edit->setReadOnly(true);
 		m_Edit->setContextMenuPolicy(Qt::CustomContextMenu);
+		// the field is read-only: a drop on it is the field's, not a text for the line edit
+		m_Edit->setAcceptDrops(false);
+		setAcceptDrops(true);
 		layout->addWidget(m_Caption);
 		layout->addWidget(m_Edit, 1);
 	}
@@ -477,7 +484,48 @@ public:
 	QSize sizeHint() const override { return QSize(220, m_Edit->sizeHint().height()); }
 	QSize minimumSizeHint() const override { return QSize(80, m_Edit->sizeHint().height()); }
 
+	/// One local texture file of the kinds the map buttons take; empty otherwise
+	static QString droppedFile(const QMimeData *data)
+	{
+		if (!data || !data->hasUrls() || data->urls().size() != 1 || !data->urls().first().isLocalFile())
+			return QString();
+		const QString path = data->urls().first().toLocalFile();
+		return CMapButton::defaultExtensions().contains(QFileInfo(path).suffix().toLower()) ? path : QString();
+	}
+
+	std::function<void(const QString &)> Dropped;
+
+protected:
+	void dragEnterEvent(QDragEnterEvent *event) override { acceptIfTexture(event); }
+	void dragMoveEvent(QDragMoveEvent *event) override { acceptIfTexture(event); }
+	void dropEvent(QDropEvent *event) override
+	{
+		const QString path = droppedFile(event->mimeData());
+		if (!isEnabled() || path.isEmpty())
+		{
+			event->ignore();
+			return;
+		}
+		event->setDropAction(Qt::CopyAction);
+		event->accept();
+		if (Dropped)
+			Dropped(QFileInfo(path).absoluteFilePath());
+	}
+
 private:
+	void acceptIfTexture(QDropEvent *event)
+	{
+		if (isEnabled() && !droppedFile(event->mimeData()).isEmpty())
+		{
+			event->setDropAction(Qt::CopyAction);
+			event->accept();
+		}
+		else
+		{
+			event->ignore();
+		}
+	}
+
 	QLabel *m_Caption;
 	QLineEdit *m_Edit;
 };
@@ -696,6 +744,18 @@ void CMaterialRollouts::buildMultiBitmap(CRolloutLayout *l)
 		l->addWidget("cBitmap" + n + "_FileName", field, attrs().width(220).left().across(3));
 		m_MultiFields[k] = field->edit();
 		m_MultiFields[k]->setObjectName("multiFile_" + n);
+		field->setObjectName("multiFileField_" + n);
+		// a file dropped on the field is that ID's, with the checks of Get
+		field->Dropped = [this, k](const QString &path) {
+			if (m_MultiSlot < 0 || !m_Target)
+				return;
+			STextureChange change;
+			change.Kind = STextureChange::SetMultiFile;
+			change.Slot = (uint)m_MultiSlot;
+			change.MultiIndex = (int)k;
+			change.AbsolutePath = path;
+			changeTexture(change);
+		};
 		m_MultiGet[k] = l->addButton("browse" + n, QStringLiteral("Get"), attrs().left().width(34));
 		m_MultiView[k] = l->addButton("view" + n, QStringLiteral("View"), attrs().width(40));
 		m_MultiView[k]->setToolTip(QStringLiteral("Show the file in the file manager of the system"));
@@ -935,7 +995,7 @@ void CMaterialRollouts::connectMapButton(uint slot, CMapButton *button)
 			return;
 		if (m_Target->params().Slots[slot].Kind == NLMTL::TexMapMultiBitmap)
 		{
-			emit hint(QString("Texture %1 is a Multi Bitmap: drop the file on one of its IDs with Get in the %2 rollout.")
+			emit hint(QString("Texture %1 is a Multi Bitmap: drop the file on the field of one of its IDs in the %2 rollout, or use its Get.")
 			        .arg(slot + 1)
 			        .arg(QString::fromLatin1(MultiBitmapTitle)));
 			return;
@@ -1312,7 +1372,7 @@ void CMaterialRollouts::refreshMultiBitmap()
 		QPalette palette = field->palette();
 		palette.setColor(QPalette::Text, (!authored.isEmpty() && path.isEmpty()) ? QColor(200, 30, 30) : QApplication::palette().color(QPalette::Text));
 		field->setPalette(palette);
-		field->setToolTip(authored.isEmpty() ? QString("ID %1 has no file").arg(k + 1) : (path.isEmpty() ? error : QDir::toNativeSeparators(path)));
+		field->setToolTip(authored.isEmpty() ? QString("ID %1 has no file: Get chooses one, or drop a texture file here").arg(k + 1) : (path.isEmpty() ? error : QDir::toNativeSeparators(path)));
 		m_MultiGet[k]->setEnabled(editable);
 		m_MultiGet[k]->setToolTip(editable ? QString("Select the texture of ID %1").arg(k + 1) : reason);
 		m_MultiView[k]->setEnabled(!path.isEmpty());

@@ -29,9 +29,13 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QFile>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMimeData>
+#include <QUrl>
 #include <QPushButton>
 #include <QSettings>
 #include <QUndoStack>
@@ -526,6 +530,31 @@ TEST(CUTMtledRollouts, textureSlotFlows)
 	EXPECT_EQ(f.Document.requests().last().Texture.MultiIndex, 2);
 	EXPECT_EQ(QString::fromUtf8(f.params(f.Stone).Slots[0].MultiFiles[2].c_str()), QString("R:\\graphics\\textures\\moss.png"));
 	EXPECT_EQ(r->multiFileField(2)->text(), QString("R:\\graphics\\textures\\moss.png"));
+
+	// a texture file dropped on the field of an ID is that ID's, as Get makes it; another file is not taken
+	{
+		QWidget *field = r->multiFileField(3)->parentWidget();
+		ASSERT_TRUE(field);
+		const auto drop = [field](const QString &path) {
+			QMimeData data;
+			data.setUrls(QList<QUrl>() << QUrl::fromLocalFile(path));
+			QDragEnterEvent enter(QPoint(5, 5), Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+			QApplication::sendEvent(field, &enter);
+			if (!enter.isAccepted())
+				return false;
+			QDropEvent dropped(QPointF(5, 5), Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+			QApplication::sendEvent(field, &dropped);
+			return dropped.isAccepted();
+		};
+		f.Document.clearRequests();
+		EXPECT_FALSE(drop(graphics + "/textures/notes.txt"));
+		EXPECT_TRUE(f.Document.requests().isEmpty());
+		EXPECT_TRUE(drop(graphics + "/textures/moss.png"));
+		ASSERT_FALSE(f.Document.requests().isEmpty());
+		EXPECT_EQ(f.Document.requests().last().Texture.Kind, STextureChange::SetMultiFile);
+		EXPECT_EQ(f.Document.requests().last().Texture.MultiIndex, 3);
+		EXPECT_EQ(r->multiFileField(3)->text(), QString("R:\\graphics\\textures\\moss.png"));
+	}
 
 	// the backend says the kind cannot change: the entries are disabled with the reason
 	f.Document.setTextureKindChangeable(false);

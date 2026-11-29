@@ -70,6 +70,8 @@ public:
 
 	/// The extensions a dropped or pasted file may have (lower case, without the dot)
 	QStringList acceptedExtensions() const { return m_Extensions; }
+	/// The extensions a button takes unless told otherwise: tga, png, dds, jpg, jpeg
+	static QStringList defaultExtensions();
 	void setAcceptedExtensions(const QStringList &extensions) { m_Extensions = extensions; }
 
 	/// The kind of the map, for the "Bitmap" and "Multi Bitmap" entries of the menu: shown when the map is one of the two;
