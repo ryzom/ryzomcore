@@ -119,6 +119,7 @@ bool CSession::init(const QString &root, const QString &graphics, QString *error
 	// of it stays in the process-wide search paths
 	std::vector<std::string> folders;
 	m_ConfigError.clear();
+	m_ConfigMessages.clear();
 	const QString configPath = QDir(m_Graphics).filePath("nel.cfg");
 	const std::string config = toUtf8(configPath);
 	try
@@ -137,12 +138,17 @@ bool CSession::init(const QString &root, const QString &graphics, QString *error
 			                    .arg(fromUtf8(config));
 		}
 		for (size_t i = 0; i < problems.size(); ++i)
+		{
 			m_ConfigError += (m_ConfigError.isEmpty() ? QString() : QString(" ")) + fromUtf8(problems[i]) + ".";
+			m_ConfigMessages << fromUtf8(problems[i]);
+		}
 	}
 	catch (const NLMISC::Exception &e)
 	{
 		m_ConfigError = QString("'%1' cannot be read (%2): textures are found by their paths only. Repair the file.")
 		                    .arg(fromUtf8(config), QString::fromUtf8(e.what()));
+		m_ConfigMessages << QString("The project configuration cannot be read (%1): the textures are looked up without its texture folders; repair the file")
+		                        .arg(QString::fromUtf8(e.what()));
 	}
 	NLPIPELINE::CProjectConfig::release();
 	m_AssetPaths.setTextureFolders(folders);
@@ -316,12 +322,20 @@ void CSession::loadDocument(CDocument *doc, bool blocking)
 {
 	forgetListings();
 	prepareSharedState();
-	// a .max scene takes seconds to read and build; a model assimp reads is small, and its import
-	// sets process-wide configuration the window's thread uses: it loads at once
-	if (!blocking && m_BackgroundLoads && doc->kind() == DocumentMax)
+	// a load of any kind reads and builds in a thread of its own: the backends change no state the
+	// window's thread uses (the shared shape build of .max files takes turns, an assimp import applies no
+	// project configuration of its own)
+	if (!blocking && m_BackgroundLoads)
 		doc->startBackgroundLoad();
 	else
 		doc->loadNow(nullptr);
+}
+
+void CSession::sharedBuildReleased()
+{
+	// a load in a thread ended: what waited for the shared build may run now
+	for (size_t i = 0; i < m_Documents.size(); ++i)
+		m_Documents[i]->retryQueuedRebuild();
 }
 
 void CSession::prepareSharedState()

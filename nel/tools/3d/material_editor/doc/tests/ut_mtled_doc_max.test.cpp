@@ -27,12 +27,18 @@
  * <http://www.gnu.org/licenses/>.
  */
 
+#include <QFile>
+#include <QTimer>
 #include <QUndoStack>
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <condition_variable>
 #include <iostream>
 #include <map>
+#include <mutex>
+#include <thread>
 
 #include <nel/3d/material.h>
 #include <nel/3d/mesh_base.h>
@@ -442,6 +448,247 @@ TEST_F(CUTMtledDocMaxCorpus, WaterShapesFromTheParameters)
 		}
 	}
 	EXPECT_GE(waters, 9u);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Loads in the background: a deliberately slow load (a hook that holds the load, while it holds the
+// shared build, until the test lets it go on)
+
+namespace {
+
+class CSlowLoad
+{
+public:
+	CSlowLoad()
+	{
+		s_Entered = 0;
+		s_Release = false;
+		CMaxBackend::setLoadHookForTests(&CSlowLoad::hook);
+	}
+	~CSlowLoad()
+	{
+		release();
+		CMaxBackend::setLoadHookForTests(nullptr);
+	}
+	/// Waits, turning the event loop (the probe and the start of the load come from it), until loads
+	/// have reached the hook.
+	bool waitEntered(int count, int msecs = 60000)
+	{
+		return waitFor([count]() {
+			std::lock_guard<std::mutex> lock(s_Mutex);
+			return s_Entered >= count;
+		},
+		    msecs);
+	}
+	int entered() const
+	{
+		std::lock_guard<std::mutex> lock(s_Mutex);
+		return s_Entered;
+	}
+	void release()
+	{
+		{
+			std::lock_guard<std::mutex> lock(s_Mutex);
+			s_Release = true;
+		}
+		s_Condition.notify_all();
+	}
+
+private:
+	static void hook()
+	{
+		std::unique_lock<std::mutex> lock(s_Mutex);
+		++s_Entered;
+		s_Condition.notify_all();
+		s_Condition.wait(lock, [] { return s_Release; });
+	}
+	static std::mutex s_Mutex;
+	static std::condition_variable s_Condition;
+	static int s_Entered;
+	static bool s_Release;
+};
+std::mutex CSlowLoad::s_Mutex;
+std::condition_variable CSlowLoad::s_Condition;
+int CSlowLoad::s_Entered = 0;
+bool CSlowLoad::s_Release = false;
+
+/// A copy of the street sample in the project
+std::string streetCopy(const CScratchProject &project, const std::string &name)
+{
+	return project.write("props/" + name, fileText(s_Street));
+}
+
+} // namespace
+
+TEST(CUTMtledDocMax, ALoadInTheBackgroundDoesNotStopTheWindow)
+{
+	CScratchProject project("doc_max_background");
+	const std::string a = streetCopy(project, "a.max");
+	const std::string b = streetCopy(project, "b.max");
+	const std::string c = streetCopy(project, "c.max");
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	ASSERT_TRUE(session.backgroundLoads());
+	// one model open before
+	CDocument *loaded = session.open(QString::fromStdString(c), OpenBlocking);
+	ASSERT_TRUE(loaded && loaded->isLoaded());
+	CMaxBackend *loadedBackend = dynamic_cast<CMaxBackend *>(loaded->backend());
+	ASSERT_TRUE(loadedBackend);
+
+	CSlowLoad slow;
+	CDocument *doc = session.open(QString::fromStdString(a), OpenAsync);
+	ASSERT_TRUE(doc);
+	ASSERT_TRUE(slow.waitEntered(1));
+	EXPECT_TRUE(doc->isLoading());
+	// the event loop turns while the load holds the shared build
+	int ticks = 0;
+	QTimer timer;
+	QObject::connect(&timer, &QTimer::timeout, [&ticks]() { ++ticks; });
+	timer.start(5);
+	EXPECT_TRUE(waitFor([&ticks]() { return ticks >= 5; }, 5000));
+	timer.stop();
+	// the same model asked again is the same load; a revert of it waits for its end
+	EXPECT_EQ(doc, session.open(QString::fromStdString(a), OpenAsync));
+	QString error;
+	EXPECT_FALSE(doc->startRevert(&error));
+	EXPECT_TRUE(error.contains("still loading")) << error.toStdString();
+	// a second model opened meanwhile is queued: its load waits for the shared build in its own thread
+	CDocument *second = session.open(QString::fromStdString(b), OpenAsync);
+	ASSERT_TRUE(second);
+	EXPECT_FALSE(waitFor([second]() { return second->isLoaded(); }, 300));
+	EXPECT_TRUE(second->isLoading());
+	EXPECT_EQ(1, slow.entered());
+	// what the window would do with the shared build meanwhile does not wait: a save of the open model
+	EXPECT_FALSE(loadedBackend->save(*loaded, error));
+	EXPECT_TRUE(error.contains("another model loads in the background")) << error.toStdString();
+	// the load goes on: both models open, one after the other
+	slow.release();
+	EXPECT_TRUE(waitFor([doc, second]() { return doc->isLoaded() && second->isLoaded(); }, 60000));
+	EXPECT_EQ(2, slow.entered());
+}
+
+TEST_F(CUTMtledDocMaxCorpus, AnEditDuringALoadIsBuiltAfterIt)
+{
+	// a .max of the graphics checkout with NeL materials is open; another model loads, slowly: an edit
+	// that builds shapes again is taken at once, and its shapes are built when the load ends
+	CSession session;
+	ASSERT_TRUE(init(session));
+	CDocument *doc = open(session, CORPUS_STATIC_MESH);
+	ASSERT_TRUE(doc);
+	TNodeId id = NoNode;
+	int shape = -1;
+	for (size_t i = 0; i < doc->topLevel().size() && id == NoNode; ++i)
+	{
+		const TNodeId candidate = doc->topLevel()[i];
+		const std::vector<int> using_ = doc->shapesUsing(candidate);
+		if (doc->node(candidate)->kind() == NodeNel && !using_.empty() && doc->canEditParam(candidate, CParamKey(P_bColorVertex)))
+		{
+			id = candidate;
+			shape = using_[0];
+		}
+	}
+	ASSERT_NE(NoNode, id) << "no NeL material whose vertex colour flag can be edited";
+	const uint32 revision = doc->shapes()[shape].Revision;
+	CScratchProject project("doc_max_corpus_queue");
+	const std::string other = project.write("props/street.max", fileText(s_Street));
+
+	CSlowLoad slow;
+	CDocument *loading = session.open(QString::fromStdString(other), OpenAsync);
+	ASSERT_TRUE(loading);
+	ASSERT_TRUE(slow.waitEntered(1));
+	const int steps = doc->undoStack()->count();
+	ASSERT_TRUE(doc->setParam(id, CParamKey(P_bColorVertex), CParamValue::fromBool(!doc->node(id)->params().bColorVertex)));
+	EXPECT_EQ(steps + 1, doc->undoStack()->count());
+	QString error;
+	EXPECT_FALSE(doc->flushRebuild(&error));
+	EXPECT_TRUE(doc->rebuildQueued()) << error.toStdString();
+	EXPECT_EQ(revision, doc->shapes()[shape].Revision);
+	slow.release();
+	EXPECT_TRUE(waitFor([loading]() { return loading->isLoaded(); }, 60000));
+	EXPECT_TRUE(waitFor([doc, shape, revision]() { return !doc->rebuildPending() && doc->shapes()[shape].Revision > revision; }, 60000));
+	EXPECT_FALSE(doc->rebuildQueued());
+	EXPECT_TRUE(doc->shapes()[shape].Shape);
+}
+
+TEST(CUTMtledDocMax, ClosingDuringALoadInTheBackground)
+{
+	CScratchProject project("doc_max_background_close");
+	const std::string a = streetCopy(project, "a.max");
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	CSlowLoad slow;
+	CDocument *doc = session.open(QString::fromStdString(a), OpenAsync);
+	ASSERT_TRUE(doc);
+	ASSERT_TRUE(slow.waitEntered(1));
+	// the close waits for the load in the document's destructor: the hook is let go once the close began
+	std::atomic<bool> closing(false);
+	std::thread releaser([&closing, &slow]() {
+		while (!closing)
+			std::this_thread::yield();
+		slow.release();
+	});
+	closing = true;
+	session.close(doc);
+	releaser.join();
+	EXPECT_TRUE(session.documents().empty());
+	// the end of the load, posted to the session, finds no document
+	EXPECT_FALSE(waitFor([]() { return false; }, 100));
+	EXPECT_TRUE(session.documents().empty());
+}
+
+TEST(CUTMtledDocMax, ARevertLoadsInTheBackground)
+{
+	CScratchProject project("doc_max_revert");
+	const std::string a = streetCopy(project, "a.max");
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	CDocument *doc = session.open(QString::fromStdString(a), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded());
+	IBackend *before = doc->backend();
+	const size_t shapes = doc->shapes().size();
+	ASSERT_GT(shapes, 0u);
+	QStringList stages;
+	QObject::connect(doc, &CDocument::loadStage, [&stages](const QString &what) { stages << what; });
+	int reverted = 0;
+	QObject::connect(doc, &CDocument::reverted, [&reverted]() { ++reverted; });
+
+	CSlowLoad slow;
+	QString error;
+	ASSERT_TRUE(doc->startRevert(&error)) << error.toStdString();
+	ASSERT_TRUE(slow.waitEntered(1));
+	// the last load stays shown, read-only, with its backend, while the new one reads in its thread
+	EXPECT_TRUE(doc->reloading());
+	EXPECT_TRUE(doc->isLoading());
+	EXPECT_FALSE(stages.isEmpty());
+	EXPECT_EQ(shapes, doc->shapes().size());
+	EXPECT_EQ(before, doc->backend());
+	EXPECT_FALSE(doc->canEdit(doc->topLevel().empty() ? 1 : doc->topLevel()[0], &error));
+	EXPECT_TRUE(error.contains("being loaded again")) << error.toStdString();
+	EXPECT_EQ(SaveUnavailable, doc->save(SaveIfUnchangedOnDisk, &error));
+	EXPECT_FALSE(doc->startRevert(&error));
+	slow.release();
+	ASSERT_TRUE(waitFor([&reverted]() { return reverted > 0; }, 60000));
+	EXPECT_EQ(1, reverted);
+	EXPECT_TRUE(doc->isLoaded());
+	EXPECT_FALSE(doc->reloading());
+	EXPECT_NE(before, doc->backend());
+	EXPECT_EQ(shapes, doc->shapes().size());
+	EXPECT_EQ(0, doc->undoStack()->count());
+
+	// a file that does not load any more: as an open that fails, its content goes
+	QFile file(QString::fromStdString(a));
+	ASSERT_TRUE(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+	file.write("not a scene");
+	file.close();
+	QString failure;
+	QObject::connect(doc, &CDocument::loadFailed, [&failure](const QString &message) { failure = message; });
+	ASSERT_TRUE(doc->startRevert(&error)) << error.toStdString();
+	ASSERT_TRUE(waitFor([doc]() { return !doc->isLoading(); }, 60000));
+	EXPECT_EQ(LoadFailed, doc->loadState());
+	EXPECT_FALSE(failure.isEmpty());
+	EXPECT_TRUE(doc->shapes().empty());
+	EXPECT_TRUE(doc->nodeIds().empty());
+	EXPECT_FALSE(doc->reloading());
 }
 
 #endif

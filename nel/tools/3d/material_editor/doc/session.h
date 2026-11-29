@@ -62,7 +62,7 @@ class IBackend;
 enum TOpenMode
 {
 	/// open() returns at once with the document in LoadProbing (or loaded, when the probe result was
-	/// cached); a .max scene then reads and builds in a thread of its own (LoadLoading, see
+	/// cached); the file then reads and builds in a thread of its own (LoadLoading, see
 	/// setBackgroundLoads()); loaded() or loadFailed() follow from the event loop.
 	OpenAsync,
 	/// open() probes and loads before it returns.
@@ -94,6 +94,10 @@ public:
 	QStringList textureFolders() const;
 	/// The folders of nel.cfg that are left out, and a nel.cfg that is missing or cannot be read.
 	QStringList textureFolderErrors() const;
+	/// What nel.cfg cannot give (a file without Identifier, one its reader refuses), one line each, as a
+	/// load tells it with the messages of a model (SLoadContext::ConfigMessages): the loads apply no
+	/// configuration of their own.
+	const QStringList &configurationMessages() const { return m_ConfigMessages; }
 	/// The path rules read every folder once: call this when files may have been added, removed or
 	/// renamed (the window has the focus again, a texture was copied in). open() does it before a load.
 	void forgetListings() { m_AssetPaths.clearCache(); }
@@ -116,10 +120,14 @@ public:
 	/// backends, and for backends that need no child process (openWithBackend).
 	void setProbing(bool enabled) { m_Probing = enabled; }
 	bool probing() const { return m_Probing; }
-	/// An asynchronous open reads and builds a .max file in a thread of its own after the probe (the
-	/// default), so the window stays alive while a large scene loads; off loads it in the thread of
-	/// the window. A blocking open always loads at once.
+	/// An asynchronous open, and a revert (CDocument::startRevert), read and build the file in a thread of
+	/// its own after the probe (the default), so the window stays alive while a large scene loads; off
+	/// loads it in the thread of the window. A blocking open always loads at once.
 	void setBackgroundLoads(bool enabled) { m_BackgroundLoads = enabled; }
+	bool backgroundLoads() const { return m_BackgroundLoads; }
+	/// A load in a thread of its own ended (done, failed or its document closed): the rebuilds that
+	/// waited for the shared build (IBackend::tryRebuildShapes) run again.
+	void sharedBuildReleased();
 
 	// -----------------------------------------------------------------------------------------
 	// Documents
@@ -163,6 +171,7 @@ private:
 	QString m_Graphics;
 	NLPIPELINE::CAssetPaths m_AssetPaths;
 	QString m_ConfigError;
+	QStringList m_ConfigMessages;
 	SDocumentOptions m_Options;
 	CProbe *m_Probe;
 	QString m_ProbeExecutable;

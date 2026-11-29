@@ -810,7 +810,8 @@ bool CDocumentBindingDocument::setStorageInFile(bool inFile, QString &error)
 
 bool CDocumentBindingDocument::revert(QString &error)
 {
-	return m_Document && m_Document->revert(&error);
+	// as the model opened: the probe child and a load in a thread of its own (CDocument::startRevert)
+	return m_Document && m_Document->startRevert(&error);
 }
 
 bool CDocumentBindingDocument::isChangedOnDisk() const
@@ -1053,16 +1054,35 @@ CDocumentBindingDocument *CDocumentSessionBinding::wrap(NLMTLDOC::CDocument *doc
 	{
 		wrapped = new CDocumentBindingDocument(m_Session, document);
 		m_Documents.insert(k, wrapped);
+		// a revert of the open model shows its progress and its failure as an open does
+		const QString path = document->path();
+		connect(document, &NLMTLDOC::CDocument::loadStage, wrapped, [this, path](const QString &what) { emit loadProgress(path, what); });
+		connect(document, &NLMTLDOC::CDocument::loadFailed, wrapped, [this, path](const QString &message) { emit loadFailed(path, message); });
 	}
+	return wrapped;
+}
+
+CDocumentBindingDocument *CDocumentSessionBinding::shown(const QString &path) const
+{
+	CDocumentBindingDocument *wrapped = m_Documents.value(key(path), nullptr);
+	// a model whose revert failed is open no more: as after a failed open, a selection opens it again
+	if (wrapped && (!wrapped->document() || wrapped->document()->loadState() == NLMTLDOC::LoadFailed))
+		return nullptr;
 	return wrapped;
 }
 
 void CDocumentSessionBinding::open(const QString &path)
 {
-	if (m_Documents.contains(key(path)))
+	if (shown(path))
 	{
 		emit loadFinished(path);
 		return;
+	}
+	if (CDocumentBindingDocument *failed = m_Documents.take(key(path)))
+	{
+		// its revert failed: the window lets go of it (documentClosed), the document opens again below
+		delete failed;
+		emit documentClosed(path);
 	}
 	QString error;
 	NLMTLDOC::CDocument *document = m_Session->document(path);
@@ -1089,22 +1109,30 @@ void CDocumentSessionBinding::open(const QString &path)
 	}
 	emit loadStarted(path);
 	emit loadProgress(path, document->loadStageText());
-	// a model asked for again while it still opens is watched once: one end of its load is told
+	// a model asked for again while it still opens is watched once: one end of its load is told. The
+	// watch ends with the load (the wrapper tells the progress of its reverts)
 	if (m_Watched.contains(document))
 		return;
 	m_Watched.insert(document);
-	connect(document, &QObject::destroyed, this, [this, document]() { m_Watched.remove(document); });
-	connect(document, &NLMTLDOC::CDocument::loaded, this, [this, document]() { m_Watched.remove(document); });
-	connect(document, &NLMTLDOC::CDocument::loadFailed, this, [this, document]() { m_Watched.remove(document); });
+	QObject *watch = new QObject(this);
+	const auto ended = [this, document, watch]() {
+		m_Watched.remove(document);
+		watch->deleteLater();
+	};
+	connect(document, &QObject::destroyed, watch, ended);
 	QPointer<NLMTLDOC::CDocument> guarded(document);
-	connect(document, &NLMTLDOC::CDocument::loaded, this, [this, guarded, path]() {
+	connect(document, &NLMTLDOC::CDocument::loaded, watch, [this, guarded, path, ended]() {
+		ended();
 		if (!guarded)
 			return;
 		wrap(guarded);
 		emit loadFinished(path);
 	});
-	connect(document, &NLMTLDOC::CDocument::loadFailed, this, [this, path](const QString &message) { emit loadFailed(path, message); });
-	connect(document, &NLMTLDOC::CDocument::loadStage, this, [this, path](const QString &what) { emit loadProgress(path, what); });
+	connect(document, &NLMTLDOC::CDocument::loadFailed, watch, [this, path, ended](const QString &message) {
+		ended();
+		emit loadFailed(path, message);
+	});
+	connect(document, &NLMTLDOC::CDocument::loadStage, watch, [this, path](const QString &what) { emit loadProgress(path, what); });
 }
 
 bool CDocumentSessionBinding::isLoading(const QString &path) const
@@ -1115,14 +1143,17 @@ bool CDocumentSessionBinding::isLoading(const QString &path) const
 
 IEditorDocument *CDocumentSessionBinding::document(const QString &path) const
 {
-	return m_Documents.value(key(path), nullptr);
+	return shown(path);
 }
 
 QList<IEditorDocument *> CDocumentSessionBinding::documents() const
 {
 	QList<IEditorDocument *> list;
 	for (CDocumentBindingDocument *document : m_Documents)
-		list.append(document);
+	{
+		if (shown(document->path()))
+			list.append(document);
+	}
 	return list;
 }
 

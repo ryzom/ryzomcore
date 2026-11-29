@@ -605,6 +605,61 @@ TEST_F(CUTMtledDocCommands, WhatIsRebuilt)
 	EXPECT_EQ(2u, m_Fake->LastRebuildNodes.size());
 }
 
+TEST_F(CUTMtledDocCommands, ARebuildThatWouldWaitIsQueued)
+{
+	// The shared build is held by a load in another thread (the fake's BuildBusy): the edit, its undo step
+	// and the material change are there at once, the shapes stay as they are, and the rebuild runs when a
+	// load ends
+	QList<int> rebuilt;
+	QObject::connect(m_Doc, &CDocument::shapesRebuilt, [&rebuilt](const QList<int> &shapes) { rebuilt = shapes; });
+	int failures = 0;
+	QObject::connect(m_Doc, &CDocument::rebuildFailed, [&failures]() { ++failures; });
+	const uint32 revision = m_Doc->shapes()[4].Revision;
+	const NLMISC::CSmartPtr<NL3D::IShape> before = m_Doc->shapes()[4].Shape;
+	m_Fake->BuildBusy = true;
+	const int steps = stack()->count();
+	ASSERT_TRUE(m_Doc->setParam(CFakeBackend::NodeSubA, CParamKey(P_bColorVertex), CParamValue::fromBool(true)));
+	EXPECT_EQ(steps + 1, stack()->count());
+	EXPECT_TRUE(params(CFakeBackend::NodeSubA).bColorVertex);
+	QString error;
+	EXPECT_FALSE(m_Doc->flushRebuild(&error));
+	EXPECT_TRUE(error.contains("held")) << error.toStdString();
+	EXPECT_TRUE(m_Doc->rebuildQueued());
+	EXPECT_TRUE(m_Doc->rebuildPending());
+	EXPECT_EQ(0u, m_Fake->Rebuilds);
+	EXPECT_EQ(0, failures);
+	EXPECT_TRUE(rebuilt.isEmpty());
+	EXPECT_EQ(revision, m_Doc->shapes()[4].Revision);
+	EXPECT_TRUE(before == m_Doc->shapes()[4].Shape);
+	// another edit while it waits joins the queue; the event loop turns and builds nothing
+	ASSERT_TRUE(m_Doc->setParam(CFakeBackend::NodeWood, CParamKey(textureParam(0), TexFieldMapChannel), CParamValue::fromInt(2)));
+	EXPECT_FALSE(waitFor([this]() { return m_Fake->Rebuilds > 0; }, 200));
+	EXPECT_TRUE(m_Doc->rebuildQueued());
+	// a load ends: the queued rebuild runs from the event loop, every waiting node at once
+	m_Fake->BuildBusy = false;
+	m_Session.sharedBuildReleased();
+	EXPECT_TRUE(waitFor([this]() { return !m_Doc->rebuildPending(); }, 10000));
+	EXPECT_FALSE(m_Doc->rebuildQueued());
+	EXPECT_EQ(1u, m_Fake->Rebuilds);
+	EXPECT_EQ(2u, m_Fake->LastRebuildNodes.size());
+	EXPECT_EQ(revision + 1, m_Doc->shapes()[4].Revision);
+	EXPECT_EQ(0, failures);
+}
+
+TEST_F(CUTMtledDocCommands, ClosingWithAQueuedRebuild)
+{
+	m_Fake->BuildBusy = true;
+	ASSERT_TRUE(m_Doc->setParam(CFakeBackend::NodeSubA, CParamKey(P_bColorVertex), CParamValue::fromBool(true)));
+	m_Doc->flushRebuild();
+	ASSERT_TRUE(m_Doc->rebuildQueued());
+	m_Session.close(m_Doc);
+	m_Doc = nullptr;
+	// a load that ends then finds nothing to run
+	m_Session.sharedBuildReleased();
+	EXPECT_TRUE(m_Session.documents().empty());
+	EXPECT_FALSE(waitFor([]() { return false; }, 50));
+}
+
 TEST_F(CUTMtledDocCommands, BuildMaterial)
 {
 	NL3D::CMaterial material;

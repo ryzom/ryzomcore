@@ -39,8 +39,6 @@
 #include <nel/3d/mesh_base.h>
 #include <nel/3d/texture_file.h>
 #include <nel/3d/track_keyframer.h>
-#include <nel/misc/config_file.h>
-#include <nel/pipeline/project_config.h>
 #include <nel/pipeline/tool_logger.h>
 
 #include <algorithm>
@@ -540,21 +538,22 @@ bool CAssimpBackend::importAndBuild(CMeshUtilsScene &scene, QString &error)
 	// properties decide which nodes give shapes); what is damaged is left out (load() said why)
 	settings.ModelSidecar = m_UseModelSidecar;
 	settings.ModelExtras = m_UseModelExtras;
+	// The session read the project configuration (graphics/nel.cfg): the import applies none of its own,
+	// which would change process-wide state from the thread of the load, and tells what the session's
+	// cannot give (scene.messages()); the textures are found by the session's path rules
+	settings.ProjectConfiguration = false;
+	for (int i = 0; i < m_Context.ConfigMessages.size(); ++i)
+		settings.ConfigurationMessages.push_back(toUtf8(m_Context.ConfigMessages[i]));
 	bool imported = false;
 	try
 	{
-		// what the project configuration (nel.cfg) cannot give does not stop the import: scene.messages()
 		imported = importScene(scene, settings);
 	}
 	catch (const NLMISC::Exception &e)
 	{
-		NLPIPELINE::CProjectConfig::release();
 		error = QString("Importing '%1' stopped: %2").arg(fromUtf8(m_Path), QString::fromUtf8(e.what()));
 		return false;
 	}
-	// The import configures the texture search paths of the project for its own messages; the
-	// session keeps its own path rules
-	NLPIPELINE::CProjectConfig::release();
 	if (!imported)
 	{
 		error = QString("Assimp cannot read '%1': %2").arg(fromUtf8(m_Path), fromUtf8(scene.error()));

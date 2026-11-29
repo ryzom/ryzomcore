@@ -65,6 +65,17 @@ public:
 	bool fixedMaterial(NLMTLDOC::TNodeId id, NL3D::CMaterial &material) const override;
 	bool rebuildShapes(const NLMTLDOC::CDocument &document, const std::vector<NLMTLDOC::TNodeId> &nodes,
 	    std::vector<NLMTLDOC::TShapeUpdate> &updates, QString &error) override;
+	/// Busy while BuildBusy is set, as a backend whose shared build a load in another thread holds.
+	NLMTLDOC::TRebuildOutcome tryRebuildShapes(const NLMTLDOC::CDocument &document, const std::vector<NLMTLDOC::TNodeId> &nodes,
+	    std::vector<NLMTLDOC::TShapeUpdate> &updates, QString &error) override
+	{
+		if (BuildBusy)
+		{
+			error = "the fake shared build is held";
+			return NLMTLDOC::RebuildBusy;
+		}
+		return NLMTLDOC::IBackend::tryRebuildShapes(document, nodes, updates, error);
+	}
 	bool save(const NLMTLDOC::CDocument &document, QString &error) override;
 
 	/// The text the last save wrote.
@@ -78,6 +89,8 @@ public:
 	std::vector<NLMTLDOC::TNodeId> LastRebuildNodes;
 	/// The next save fails with this message.
 	QString FailNextSave;
+	/// tryRebuildShapes is busy.
+	bool BuildBusy = false;
 
 private:
 	std::string m_Saved;

@@ -75,6 +75,16 @@ struct CMeshUtilsSettings
 	// reads it itself and found it unusable turns it off.
 	bool ModelExtras;
 
+	// The import applies the project configuration found from the source file (the default):
+	// NLPIPELINE::CProjectConfig::init with DatabaseTextureSearchPaths, which is process-wide state (the
+	// configuration, the alternative NLMISC::CPath search paths, the environment variables of the
+	// configurations' Identifier), tells what it cannot use in the messages, and warns of the textures it
+	// does not find in those paths. Off, the import changes no process-wide state, so that imports can run
+	// in threads of their own: the caller has read its configuration itself (the material editor's
+	// session) and gives its messages with ConfigurationMessages, and no texture is looked up.
+	bool ProjectConfiguration;
+	std::vector<std::string> ConfigurationMessages;
+
 	// Relative Directories
 	/*std::string ShapeDirectory;
 	std::string IGDirectory;

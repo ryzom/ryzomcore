@@ -170,7 +170,12 @@ public:
 	std::vector<int> shapesUsing(TNodeId id) const;
 	/// A shape rebuild is scheduled (it runs from the event loop).
 	bool rebuildPending() const { return !m_PendingRebuild.empty(); }
-	/// Runs a scheduled shape rebuild now. False when it failed (rebuildFailed was emitted too).
+	/// The scheduled rebuild waits for the shared build another document's load holds in its thread
+	/// (IBackend::tryRebuildShapes): the shapes stay as they are, and it runs when a load ends
+	/// (CSession::sharedBuildReleased). The edit, its undo step and the panels are there already.
+	bool rebuildQueued() const { return m_WaitingForBuild; }
+	/// Runs a scheduled shape rebuild now. False when it failed (rebuildFailed was emitted too), or when it
+	/// is queued (rebuildQueued; the error says why) without waiting on the thread of the window.
 	bool flushRebuild(QString *error = nullptr);
 	/// The default animation of a shape (SDocShape::HasAnimation): what the shape process writes for
 	/// its node, the texture matrix tracks of its animated materials among them. NULL when there is
@@ -264,8 +269,18 @@ public:
 	/// Writes the document through its backend and verifies what was written by reading it back
 	/// (TSaveResult). On success the stack's clean index is set and saved() is emitted.
 	TSaveResult save(TSaveMode mode = SaveIfUnchangedOnDisk, QString *error = nullptr);
-	/// Loads the document again from disk and clears its undo stack (the node ids start again).
+	/// Loads the document again from disk and clears its undo stack (the node ids start again), in the
+	/// thread of the window: the probe child first (when the session probes), then the load in place.
 	bool revert(QString *error = nullptr);
+	/// The same as opening does it: the undo stack is cleared, the probe child runs, and the file is read
+	/// and built in a thread of its own into a new backend while the content of the last load stays shown
+	/// and takes no edit (isLoading, reloading; loadStage tells the stage). reverted() follows, or
+	/// loadFailed() with the document in LoadFailed and its materials gone, as after a failed open. Without
+	/// the session's background loads, or with a backend that cannot make a new one, it is revert().
+	/// False, with the reason, when it cannot start (the document loads already).
+	bool startRevert(QString *error = nullptr);
+	/// A revert started by startRevert is running.
+	bool reloading() const { return m_Reloading; }
 	/// A file the document was loaded from (the model, the sidecar) changed on disk since, or appeared
 	/// or went away; what names it.
 	bool changedOnDisk(QString *what = nullptr) const;
@@ -346,7 +361,11 @@ private:
 	void stampBeforeRead();
 	struct SLoadJob;
 	void finishBackgroundLoad(const std::shared_ptr<SLoadJob> &job);
+	/// The end of a revert of startRevert: the new backend and its content, or the failure.
+	void finishReload(bool ok, SLoadResult &result);
 	void takeLoadResult(SLoadResult &result);
+	/// A load in another thread ended (CSession::sharedBuildReleased): a queued rebuild runs again.
+	void retryQueuedRebuild();
 
 	// Mutators (CDocumentCommand)
 	CMaterialNode *mutableNode(TNodeId id);
@@ -393,8 +412,13 @@ private:
 	int m_LastInteraction;
 	std::set<TNodeId> m_PendingRebuild;
 	QTimer *m_RebuildTimer;
+	/// The pending rebuild waits for the shared build (rebuildQueued).
+	bool m_WaitingForBuild;
 	/// The load in the background; the document waits for it before it goes.
 	std::shared_ptr<SLoadJob> m_Job;
+	/// A revert of startRevert runs, into m_ReloadBackend (the window keeps m_Backend until it is done).
+	bool m_Reloading;
+	std::unique_ptr<IBackend> m_ReloadBackend;
 };
 
 /// Where a glTF model that holds NeL data in neither place keeps it, for the documents loaded after the

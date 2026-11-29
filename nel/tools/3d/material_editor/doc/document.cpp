@@ -151,6 +151,8 @@ CDocument::CDocument(CSession *session, const QString &path, TDocumentKind kind,
     , m_UndoStack(new QUndoStack(this))
     , m_LastInteraction(0)
     , m_RebuildTimer(new QTimer(this))
+    , m_WaitingForBuild(false)
+    , m_Reloading(false)
 {
 	if (m_Backend)
 		m_Capabilities = m_Backend->capabilities();
@@ -164,9 +166,14 @@ CDocument::CDocument(CSession *session, const QString &path, TDocumentKind kind,
 
 CDocument::~CDocument()
 {
-	// a load in the background uses the backend: it ends first
+	// a load in the background uses the backend: it ends first, and what waited for the shared build
+	// it held may run
 	if (m_Job && m_Job->Thread.joinable())
+	{
 		m_Job->Thread.join();
+		if (m_Session)
+			m_Session->sharedBuildReleased();
+	}
 	// The commands refer to the document
 	m_UndoStack->clear();
 }
@@ -226,7 +233,9 @@ bool CDocument::canEdit(TNodeId id, QString *reason) const
 {
 	QString why;
 	const CMaterialNode *n = node(id);
-	if (m_LoadState != LoadLoaded)
+	if (m_Reloading)
+		why = "The file is being loaded again: it takes edits when the load is done.";
+	else if (m_LoadState != LoadLoaded)
 		why = "The file is not loaded.";
 	else if (readOnly())
 		why = m_ReadOnlyReason;
@@ -328,6 +337,15 @@ void CDocument::runScheduledRebuild()
 	flushRebuild(nullptr);
 }
 
+void CDocument::retryQueuedRebuild()
+{
+	if (!m_WaitingForBuild)
+		return;
+	m_WaitingForBuild = false;
+	if (!m_PendingRebuild.empty() && !m_RebuildTimer->isActive())
+		m_RebuildTimer->start();
+}
+
 bool CDocument::flushRebuild(QString *error)
 {
 	m_RebuildTimer->stop();
@@ -335,6 +353,7 @@ bool CDocument::flushRebuild(QString *error)
 		return true;
 	std::vector<TNodeId> nodes(m_PendingRebuild.begin(), m_PendingRebuild.end());
 	m_PendingRebuild.clear();
+	m_WaitingForBuild = false;
 	if (!m_Backend || m_LoadState != LoadLoaded)
 		return true;
 
@@ -357,8 +376,22 @@ bool CDocument::flushRebuild(QString *error)
 			failure = QString("The shapes of '%1' are not built again: %2").arg(n->name(), fromUtf8(errors[0]));
 	}
 	std::vector<TShapeUpdate> updates;
-	if (failure.isEmpty() && !m_Backend->rebuildShapes(*this, nodes, updates, failure) && failure.isEmpty())
-		failure = "The shapes cannot be built again.";
+	if (failure.isEmpty())
+	{
+		const TRebuildOutcome outcome = m_Backend->tryRebuildShapes(*this, nodes, updates, failure);
+		if (outcome == RebuildBusy)
+		{
+			// another document's load holds the shared build: the rebuild waits for its end, and the view
+			// shows the shapes as they are meanwhile (the window never waits for the load)
+			m_PendingRebuild.insert(nodes.begin(), nodes.end());
+			m_WaitingForBuild = true;
+			if (error)
+				*error = failure;
+			return false;
+		}
+		if (outcome == RebuildFailed && failure.isEmpty())
+			failure = "The shapes cannot be built again.";
+	}
 	if (!failure.isEmpty())
 	{
 		if (error)
@@ -1193,8 +1226,15 @@ QString CDocument::loadStageText() const
 
 void CDocument::setFailed(const QString &message, const std::vector<SProblem> &messages)
 {
+	// a revert that fails ends as an open that fails: the content of the last load goes too
+	const bool reloading = m_Reloading;
+	m_Reloading = false;
+	m_ReloadBackend.reset();
+	if (reloading)
+		m_Messages.clear();
 	m_LoadState = LoadFailed;
 	m_PendingRebuild.clear();
+	m_WaitingForBuild = false;
 	m_RebuildTimer->stop();
 	m_Nodes.clear();
 	m_LoadedNodes.clear();
@@ -1202,6 +1242,8 @@ void CDocument::setFailed(const QString &message, const std::vector<SProblem> &m
 	m_Shapes.clear();
 	m_Messages.insert(m_Messages.end(), messages.begin(), messages.end());
 	m_Messages.push_back(SProblem(SeverityError, ProblemLoad, message));
+	if (reloading)
+		emit structureChanged();
 	emit loadFailed(message);
 }
 
@@ -1247,6 +1289,7 @@ SLoadContext CDocument::loadContext() const
 		context.Graphics = m_Session->graphics();
 		context.AssetPaths = &m_Session->assetPaths();
 		context.Options = m_Session->options();
+		context.ConfigMessages = m_Session->configurationMessages();
 	}
 	context.PreferStorageInFile = preferredMetadataStorage();
 	return context;
@@ -1305,7 +1348,8 @@ void CDocument::startBackgroundLoad()
 	job->Context = loadContext();
 	stampBeforeRead();
 	m_Job = job;
-	IBackend *backend = m_Backend.get();
+	// a revert loads into a new backend: the window keeps using this one until the load is done
+	IBackend *backend = m_Reloading && m_ReloadBackend ? m_ReloadBackend.get() : m_Backend.get();
 	QPointer<CDocument> self(this);
 	QObject *receiver = m_Session ? (QObject *)m_Session : (QObject *)this;
 	job->Thread = std::thread([job, backend, self, receiver]() {
@@ -1336,9 +1380,34 @@ void CDocument::finishBackgroundLoad(const std::shared_ptr<SLoadJob> &job)
 	if (m_Job != job)
 		return;
 	m_Job.reset();
-	if (m_LoadState != LoadLoading)
+	if (m_LoadState == LoadLoading)
+	{
+		if (m_Reloading)
+			finishReload(job->Ok, job->Result);
+		else
+			finishLoad(job->Ok, job->Result, nullptr);
+	}
+	// the load no longer holds the shared build: what waited for it runs
+	if (m_Session)
+		m_Session->sharedBuildReleased();
+}
+
+void CDocument::finishReload(bool ok, SLoadResult &result)
+{
+	if (!ok)
+	{
+		setFailed(result.Error.isEmpty() ? QString("'%1' does not load.").arg(m_Path) : result.Error, result.Messages);
 		return;
-	finishLoad(job->Ok, job->Result, nullptr);
+	}
+	m_Reloading = false;
+	// the backend of the new load, its content and its capabilities
+	m_Backend = std::move(m_ReloadBackend);
+	m_Capabilities = m_Backend->capabilities();
+	m_Messages.clear();
+	takeLoadResult(result);
+	emit structureChanged();
+	emit metadataStorageChanged();
+	emit reverted();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1429,8 +1498,52 @@ void CDocument::setSaveNotes(const QStringList &notes)
 	emit saveNotesChanged(m_SaveNotes);
 }
 
+bool CDocument::startRevert(QString *error)
+{
+	if (isLoading())
+	{
+		if (error)
+			*error = m_Reloading ? QString("'%1' is being loaded again already.").arg(m_Path)
+			                     : QString("'%1' is still loading: it can be loaded again once it opened or failed.").arg(m_Path);
+		return false;
+	}
+	std::unique_ptr<IBackend> fresh = m_Backend ? m_Backend->newInstance() : std::unique_ptr<IBackend>();
+	// as an open without the session's background loads, at once
+	if (!m_Session || !m_Session->backgroundLoads() || !fresh)
+		return revert(error);
+	// the edits go now (the user chose to drop them); the content of the last load stays shown,
+	// read-only, until the new load replaces it
+	m_UndoStack->clear();
+	if (!m_SaveNotes.isEmpty())
+		setSaveNotes(QStringList());
+	m_Reloading = true;
+	m_ReloadBackend = std::move(fresh);
+	m_PendingRebuild.clear();
+	m_WaitingForBuild = false;
+	m_RebuildTimer->stop();
+	emit structureChanged();
+	if (m_Session->probing() && m_Session->probe())
+	{
+		// the probe child first, as an open does (CSession::takeProbeResult goes on with the load)
+		m_LoadState = LoadProbing;
+		emit loadStage(loadStageText());
+		m_Session->probe()->start(m_Path);
+	}
+	else
+	{
+		m_Session->loadDocument(this, false);
+	}
+	return true;
+}
+
 bool CDocument::revert(QString *error)
 {
+	if (isLoading())
+	{
+		if (error)
+			*error = QString("'%1' is still loading: it can be loaded again once it opened or failed.").arg(m_Path);
+		return false;
+	}
 	if (m_Session && m_Session->probing() && m_Session->probe())
 	{
 		SProbeResult probe = m_Session->probe()->run(m_Path);

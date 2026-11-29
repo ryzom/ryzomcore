@@ -1357,7 +1357,7 @@ void waitingLoadHook()
 
 } // namespace
 
-TEST_F(CUTMtledDocMaxSave, ASaveWaitsForALoadInAnotherThread)
+TEST_F(CUTMtledDocMaxSave, ASaveDuringALoadInAnotherThreadIsRefused)
 {
 	CSession session;
 	ASSERT_TRUE(init(session));
@@ -1387,27 +1387,25 @@ TEST_F(CUTMtledDocMaxSave, ASaveWaitsForALoadInAnotherThread)
 		s_HookCondition.wait(lock, [] { return s_HookEntered; });
 	}
 	CMaxBackend::setLoadHookForTests(nullptr);
-	// The save waits for the load: it cannot finish while the load holds the shared state
-	std::atomic<bool> saveDone(false);
-	bool saveOk = false;
+	// The save does not wait for the load (the window would freeze): it is refused with the reason, and
+	// nothing is written while the load holds the shared state
+	const std::vector<uint8> before = bytesOf(copy);
 	QString error;
-	std::thread saver([&]() {
-		saveOk = maxBackend(doc)->save(*doc, error);
-		saveDone = true;
-	});
-	for (int i = 0; i < 50 && !saveDone; ++i)
-		std::this_thread::sleep_for(std::chrono::milliseconds(10));
-	EXPECT_FALSE(saveDone) << "the save ran while another load held the shape build's shared state";
+	EXPECT_FALSE(maxBackend(doc)->save(*doc, error));
+	EXPECT_TRUE(error.contains("another model loads in the background")) << error.toStdString();
+	EXPECT_TRUE(bytesOf(copy) == before);
+	EXPECT_FALSE(loadDone);
 	{
 		std::lock_guard<std::mutex> lock(s_HookMutex);
 		s_HookRelease = true;
 	}
 	s_HookCondition.notify_all();
 	loader.join();
-	saver.join();
 	EXPECT_TRUE(loadDone);
 	EXPECT_TRUE(loaded.Ok) << loaded.Error.toStdString();
-	EXPECT_TRUE(saveOk) << error.toStdString();
+	// once the load is done, the save goes through
+	EXPECT_TRUE(maxBackend(doc)->save(*doc, error)) << error.toStdString();
+	EXPECT_FALSE(bytesOf(copy) == before);
 }
 
 TEST_F(CUTMtledDocMaxSave, CapabilitiesAgreeWithTheSave)

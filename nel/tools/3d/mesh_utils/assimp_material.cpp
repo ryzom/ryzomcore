@@ -136,8 +136,9 @@ void assimpMaterial(NL3D::CMaterial &mat, CMeshUtilsContext &context, const aiMa
 		}
 
 		std::string fileName = CFile::getFilename(CPath::standardizePath(path.C_Str(), false));
-		std::string knownPath = CPath::lookup(fileName, false, false, false);
-		if (knownPath.empty())
+		// the texture folders of the project configuration the import applied; a caller that read it
+		// itself (CMeshUtilsSettings::ProjectConfiguration off) looks its textures up itself
+		if (context.Settings.ProjectConfiguration && CPath::lookup(fileName, false, false, false).empty())
 		{
 			tlwarning(context.ToolLogger, context.Settings.SourceFilePath.c_str(), 
 				"Texture '%s' referenced in material '%s' but not found in the database search paths", fileName.c_str(), amname.C_Str());

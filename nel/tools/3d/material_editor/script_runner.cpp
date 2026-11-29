@@ -426,7 +426,27 @@ bool CScriptRunner::run(const QString &command, QString &error)
 	if (name == "save-all")
 		return controller->saveAll(error);
 	if (name == "revert")
-		return controller->revertActive(error);
+	{
+		const QString path = controller->activeDocument() ? controller->activeDocument()->path() : QString();
+		if (!controller->revertActive(error))
+			return false;
+		// it loads again in the background, as it opened: the next command sees the new load
+		QElapsedTimer timer;
+		timer.start();
+		while (!path.isEmpty() && controller->session()->isLoading(path) && timer.elapsed() < 120000)
+			QApplication::processEvents(QEventLoop::AllEvents, 20);
+		if (!path.isEmpty() && controller->session()->isLoading(path))
+		{
+			error = "the model was not loaded again within two minutes";
+			return false;
+		}
+		if (!path.isEmpty() && m_Window->modelList()->fileState(path) == ModelFailed)
+		{
+			error = "the model failed to load again: " + m_Window->modelList()->fileDetail(path);
+			return false;
+		}
+		return true;
+	}
 
 	if (name == "play")
 	{

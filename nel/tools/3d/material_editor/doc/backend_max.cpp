@@ -553,11 +553,23 @@ const NLMTL::CMaterialParams *CMaxBackend::materialParams(CSceneClass *mtl) cons
 bool CMaxBackend::rebuildShapes(const CDocument &document, const std::vector<TNodeId> &nodes, std::vector<TShapeUpdate> &updates,
     QString &error)
 {
+	return rebuild(document, nodes, updates, error, true) == RebuildDone;
+}
+
+TRebuildOutcome CMaxBackend::tryRebuildShapes(const CDocument &document, const std::vector<TNodeId> &nodes, std::vector<TShapeUpdate> &updates,
+    QString &error)
+{
+	return rebuild(document, nodes, updates, error, false);
+}
+
+TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const std::vector<TNodeId> &nodes, std::vector<TShapeUpdate> &updates, QString &error,
+    bool wait)
+{
 	updates.clear();
 	if (!m_Scene.Scene)
 	{
 		error = "The scene is not loaded.";
-		return false;
+		return RebuildFailed;
 	}
 	std::set<TNodeId> wanted(nodes.begin(), nodes.end());
 	for (size_t i = 0; i < nodes.size(); ++i)
@@ -585,9 +597,18 @@ bool CMaxBackend::rebuildShapes(const CDocument &document, const std::vector<TNo
 		}
 	}
 	if (indices.empty())
-		return true;
+		return RebuildDone;
 
-	std::lock_guard<std::mutex> lock(s_SharedBuild);
+	std::unique_lock<std::mutex> lock(s_SharedBuild, std::defer_lock);
+	if (wait)
+	{
+		lock.lock();
+	}
+	else if (!lock.try_lock())
+	{
+		error = "Another model loads in the background and holds the shared shape build: the shapes are built again when it has loaded.";
+		return RebuildBusy;
+	}
 	MAXSHAPE::dropChangedSceneCaches();
 	MAXSHAPE::SSceneShapes shapes;
 	m_Building = &document;
@@ -644,7 +665,7 @@ bool CMaxBackend::rebuildShapes(const CDocument &document, const std::vector<TNo
 		}
 		updates.push_back(TShapeUpdate(index, d));
 	}
-	return true;
+	return RebuildDone;
 }
 
 void CMaxBackend::collectChanges(const CDocument &document, CMaxMaterialWriter &writer, bool apply, QStringList &problems, QStringList &notes,
@@ -729,8 +750,17 @@ bool CMaxBackend::save(const CDocument &document, QString &error)
 bool CMaxBackend::save(const CDocument &document, bool overwriteChanged, QString &error)
 {
 	// The view reload and the caches of referenced scenes are the shape build's shared state, which
-	// a load in a thread of its own may be filling: one at a time
-	std::lock_guard<std::mutex> lock(s_SharedBuild);
+	// a load in a thread of its own may be filling: one at a time, and the window does not wait
+	std::unique_lock<std::mutex> lock(s_SharedBuild, std::try_to_lock);
+	if (!lock.owns_lock())
+	{
+		m_Written.clear();
+		m_SaveNotes.clear();
+		error = QString("'%1' was not saved: another model loads in the background and holds the shared shape build, which the save reloads the view "
+		                "with. Save again when it has opened.")
+		            .arg(m_Context.Path);
+		return false;
+	}
 	return saveLocked(document, overwriteChanged, error);
 }
 

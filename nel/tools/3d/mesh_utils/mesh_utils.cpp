@@ -63,6 +63,7 @@ CMeshUtilsSettings::CMeshUtilsSettings()
     , MaterialHook(NULL)
     , ModelSidecar(true)
     , ModelExtras(true)
+    , ProjectConfiguration(true)
 {
 	/*ShapeDirectory = "shape";
 	IGDirectory = "ig";
@@ -551,6 +552,38 @@ bool readSceneLights(const std::string &path, std::vector<CMeshUtilsLight> &ligh
 	return true;
 }
 
+/// Applies the database configuration found from the source file (CMeshUtilsSettings::ProjectConfiguration).
+/// What it cannot use, and a configuration its reader refuses, is told; the import goes on without it.
+static void applyProjectConfiguration(CMeshUtilsContext &context, std::vector<std::string> &messages)
+{
+	try
+	{
+		if (!NLPIPELINE::CProjectConfig::init(context.Settings.SourceFilePath,
+		        NLPIPELINE::CProjectConfig::DatabaseTextureSearchPaths,
+		        true))
+		{
+			tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "Unable to find database.cfg in input path or any of its parents.");
+			// return EXIT_FAILURE; We can continue but the output will not be guaranteed...
+		}
+		std::vector<std::string> problems;
+		NLPIPELINE::CProjectConfig::getProblems(problems);
+		for (uint i = 0; i < problems.size(); ++i)
+		{
+			tlwarning(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "%s", problems[i].c_str());
+			messages.push_back(problems[i]);
+		}
+	}
+	catch (const NLMISC::EConfigFile &e)
+	{
+		NLPIPELINE::CProjectConfig::release();
+		std::string message = NLMISC::toString("The project configuration cannot be read (%s): the textures are looked up without "
+		                                       "its texture folders; repair the file",
+		    e.what());
+		tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "%s", message.c_str());
+		messages.push_back(message);
+	}
+}
+
 bool importScene(CMeshUtilsScene &meshUtilsScene, const CMeshUtilsSettings &settings)
 {
 	CMeshUtilsScene::CImpl &impl = *meshUtilsScene.impl();
@@ -571,34 +604,12 @@ bool importScene(CMeshUtilsScene &meshUtilsScene, const CMeshUtilsSettings &sett
 		context.ToolLogger.initError(settings.ToolErrorLog);
 	context.ToolLogger.writeDepend(NLPIPELINE::BUILD, "*", NLMISC::CPath::standardizePath(context.Settings.SourceFilePath, false).c_str()); // Base input file
 
-	// Apply database configuration. What it cannot use, and a configuration its reader refuses, is told;
-	// the import goes on without it
-	try
-	{
-		if (!NLPIPELINE::CProjectConfig::init(settings.SourceFilePath,
-		        NLPIPELINE::CProjectConfig::DatabaseTextureSearchPaths,
-		        true))
-		{
-			tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "Unable to find database.cfg in input path or any of its parents.");
-			// return EXIT_FAILURE; We can continue but the output will not be guaranteed...
-		}
-		std::vector<std::string> problems;
-		NLPIPELINE::CProjectConfig::getProblems(problems);
-		for (uint i = 0; i < problems.size(); ++i)
-		{
-			tlwarning(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "%s", problems[i].c_str());
-			impl.Messages.push_back(problems[i]);
-		}
-	}
-	catch (const NLMISC::EConfigFile &e)
-	{
-		NLPIPELINE::CProjectConfig::release();
-		std::string message = NLMISC::toString("The project configuration cannot be read (%s): the textures are looked up without "
-		                                       "its texture folders; repair the file",
-		    e.what());
-		tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "%s", message.c_str());
-		impl.Messages.push_back(message);
-	}
+	// The project configuration: applied here (process-wide), or read by the caller, who tells what it
+	// cannot use
+	if (settings.ProjectConfiguration)
+		applyProjectConfiguration(context, impl.Messages);
+	else
+		impl.Messages.insert(impl.Messages.end(), settings.ConfigurationMessages.begin(), settings.ConfigurationMessages.end());
 
 	Assimp::Importer &importer = impl.Importer;
 	const aiScene *scene = importer.ReadFile(settings.SourceFilePath, 0

@@ -69,12 +69,27 @@ struct SLoadContext
 	/// The place a model that holds NeL data in neither place starts with (IBackend::metadataStorage):
 	/// the model file itself, else its sidecar (the editor's setting, setPreferredMetadataStorage).
 	bool PreferStorageInFile;
+	/// What the project configuration (graphics/nel.cfg, CSession::configurationMessages) cannot give,
+	/// one line each: a load tells it with the model's messages instead of applying the configuration
+	/// itself (which is process-wide state; loads run in threads of their own).
+	QStringList ConfigMessages;
 
 	SLoadContext()
 	    : AssetPaths(nullptr)
 	    , PreferStorageInFile(false)
 	{
 	}
+};
+
+/// What tryRebuildShapes did.
+enum TRebuildOutcome
+{
+	RebuildDone,
+	/// Nothing could be built (the error says why).
+	RebuildFailed,
+	/// The build waits for state another document's load holds in its thread: nothing was done, the
+	/// document asks again when a load ends (CSession::sharedBuildReleased).
+	RebuildBusy
 };
 
 /// What a backend loaded; the document takes it over.
@@ -142,6 +157,19 @@ public:
 	virtual bool rebuildShapes(const CDocument &document, const std::vector<TNodeId> &nodes, std::vector<TShapeUpdate> &updates,
 	    QString &error)
 	    = 0;
+	/// rebuildShapes without waiting on the thread of the window: RebuildBusy when the build would wait
+	/// for state a load in another thread holds (backend_max: the shared shape build). The default never
+	/// waits.
+	virtual TRebuildOutcome tryRebuildShapes(const CDocument &document, const std::vector<TNodeId> &nodes, std::vector<TShapeUpdate> &updates,
+	    QString &error)
+	{
+		return rebuildShapes(document, nodes, updates, error) ? RebuildDone : RebuildFailed;
+	}
+	/// A backend of the same kind with nothing loaded, for a load beside this one: a revert loads the file
+	/// into it in a thread of its own while the window keeps using this one, and the document takes it
+	/// when the load is done. NULL when the backend cannot make one (the document then loads again in
+	/// place, in the thread of the window).
+	virtual std::unique_ptr<IBackend> newInstance() const { return std::unique_ptr<IBackend>(); }
 
 	/// Writes the document's materials and verifies what was written by reading it back. The document
 	/// checked the capabilities, the dirty state and the files on disk before. False, with the reason,

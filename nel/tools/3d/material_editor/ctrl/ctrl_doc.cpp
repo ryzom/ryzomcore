@@ -360,8 +360,20 @@ void methodSaveAll(CEditorCtrl &ctrl, CCtrlCall &call)
 	call.reply(CJsonValue::object().set("written", toJson(dirty)));
 }
 
+/// The state of a revert (call): it loads in the background as an open does
+struct SRevert
+{
+	QString Path;
+	bool WasDirty = false;
+	int FailuresBefore = 0;
+	qint64 TimeoutMs = 0;
+	QElapsedTimer Timer;
+};
+
 void methodRevert(CEditorCtrl &ctrl, CCtrlCall &call, bool needChange)
 {
+	SRevert &state = callState<SRevert>(call);
+	state.Timer.start();
 	IEditorDocument *document = callDocument(ctrl, call);
 	if (!document)
 		return;
@@ -370,20 +382,47 @@ void methodRevert(CEditorCtrl &ctrl, CCtrlCall &call, bool needChange)
 		call.fail("the file did not change on disk since it was loaded (doc.check_disk looks again): there is nothing to decide");
 		return;
 	}
-	const bool wasDirty = document->isDirty();
+	state.Path = document->path();
+	state.WasDirty = document->isDirty();
+	state.FailuresBefore = ctrl.failureCount(state.Path);
+	state.TimeoutMs = argInt(call, "timeout_ms", 50000);
 	QString error;
 	const bool ok = (ctrl.controller() && document == ctrl.controller()->activeDocument()) ? ctrl.controller()->revertActive(error) : document->revert(error);
 	if (!ok)
-	{
 		call.fail(toUtf8(error));
+}
+
+void pollRevert(CEditorCtrl &ctrl, CCtrlCall &call)
+{
+	SRevert &state = callState<SRevert>(call);
+	if (state.Path.isEmpty())
+		return;
+	if (ctrl.failureCount(state.Path) > state.FailuresBefore)
+	{
+		CJsonValue details = CJsonValue::object();
+		details.set("path", toJson(relativeToGraphics(ctrl, state.Path)));
+		if (NLMTLDOC::CDocument *doc = ctrl.documents()->document(state.Path))
+			details.set("messages", messagesJson(doc->messages()));
+		call.fail(toUtf8(QString("'%1' was not loaded again: %2").arg(relativeToGraphics(ctrl, state.Path), ctrl.failureReason(state.Path))), details);
 		return;
 	}
-	CJsonValue r = CJsonValue::object();
-	r.set("path", toJson(relativeToGraphics(ctrl, document->path())));
-	r.set("dropped_edits", wasDirty);
-	// the material ids start again after a reload
-	r.set("materials", (uint32)document->materials()->topLevel().size());
-	call.reply(r);
+	IEditorDocument *document = ctrl.session()->document(state.Path);
+	if (document && !ctrl.session()->isLoading(state.Path))
+	{
+		CJsonValue r = CJsonValue::object();
+		r.set("path", toJson(relativeToGraphics(ctrl, document->path())));
+		r.set("dropped_edits", state.WasDirty);
+		// the material ids start again after a reload
+		r.set("materials", (uint32)document->materials()->topLevel().size());
+		r.set("waited_ms", (sint64)state.Timer.elapsed());
+		call.reply(r);
+		return;
+	}
+	if (state.Timer.elapsed() >= state.TimeoutMs)
+		call.fail(toUtf8(QString("'%1' did not finish loading again within %2 ms; the load goes on: wait for its document_reloaded or document_failed event, "
+		                         "or call doc.list to see its state")
+		        .arg(relativeToGraphics(ctrl, state.Path))
+		        .arg(state.TimeoutMs)));
 }
 
 void methodResolveDisk(CEditorCtrl &ctrl, CCtrlCall &call)
@@ -394,6 +433,7 @@ void methodResolveDisk(CEditorCtrl &ctrl, CCtrlCall &call)
 		methodRevert(ctrl, call, true);
 		return;
 	}
+	callState<SRevert>(call).Path.clear();
 	IEditorDocument *document = callDocument(ctrl, call);
 	if (!document)
 		return;
@@ -586,14 +626,13 @@ void registerDocMethods(CEditorCtrl &ctrl)
 	    documentArgs(), MethodPrivileged, [c](CCtrlCall &call) { methodSave(*c, call); });
 	addMethod(ctrl, "doc.save_all", "Saves every model with unsaved edits, as Save All does; the answer lists them. Privileged: it writes the model files.", CSchema(),
 	    MethodPrivileged, [c](CCtrlCall &call) { methodSaveAll(*c, call); });
-	addMethod(ctrl, "doc.revert",
-	    "Loads a model again from disk as Revert does, dropping its edits and its undo history; its material ids start again. Privileged: unsaved work is lost.",
-	    documentArgs(), MethodPrivileged, [c](CCtrlCall &call) { methodRevert(*c, call, false); });
-	addMethod(ctrl, "doc.resolve_disk_change",
-	    "The answer to a model whose file changed on disk since it was loaded, as the bar of the Material panel: reload (drop the edits, read the file again) or "
-	    "overwrite (write the edited model over the file). Privileged: it writes the model files or drops unsaved work.",
-	    documentArgs().choice("action", "reload|overwrite", "What to do with the file that changed.", true), MethodPrivileged,
-	    [c](CCtrlCall &call) { methodResolveDisk(*c, call); });
+	addMethod(ctrl, "doc.revert", "Loads a model again from disk as Revert does, dropping its edits and its undo history: in the background as an open (the probe child, then a thread of "
+	                              "its own; the window stays alive and shows the last load read-only meanwhile), and answers when it is loaded again or failed (a failed reload leaves "
+	                              "the model as one that failed to open), or after timeout_ms with the load still going; its material ids start again. Privileged: unsaved work is lost.",
+	    documentArgs().integer("timeout_ms", "How long to wait for the load, 0 to 600000 ms (50000 by default).", 0, 600000), MethodPrivileged, [c](CCtrlCall &call) { methodRevert(*c, call, false); }, [c](CCtrlCall &call) { pollRevert(*c, call); });
+	addMethod(ctrl, "doc.resolve_disk_change", "The answer to a model whose file changed on disk since it was loaded, as the bar of the Material panel: reload (drop the edits, read the file again, as "
+	                                           "doc.revert) or overwrite (write the edited model over the file). Privileged: it writes the model files or drops unsaved work.",
+	    documentArgs().choice("action", "reload|overwrite", "What to do with the file that changed.", true).integer("timeout_ms", "reload: how long to wait for the load, 0 to 600000 ms (50000 by default).", 0, 600000), MethodPrivileged, [c](CCtrlCall &call) { methodResolveDisk(*c, call); }, [c](CCtrlCall &call) { pollRevert(*c, call); });
 	addMethod(ctrl, "doc.check_disk",
 	    "Looks again whether the file of a model changed on disk since it was loaded, as the window does when it gets the focus back; a change shows the bar of the Material "
 	    "panel.",

@@ -23,6 +23,10 @@
  * move writes it to the new place and takes it out of the old one. A write into the model file replaces
  * only the extras of the materials it writes (NLGLTF::CGltfExtrasPatch): every other byte stays.
  *
+ * The import changes no process-wide state (CMeshUtilsSettings::ProjectConfiguration off: the session
+ * read graphics/nel.cfg, and what it cannot give comes with SLoadContext::ConfigMessages), so that a load
+ * runs in a thread of its own as a .max load does.
+ *
  * A glTF written by the .max converter (asset.extras.nel_source) keeps its data in the file: the shape
  * process builds it through its exact route, which reads the file's own materials and no sidecar. Its
  * edited materials get the built keys the shape exporter builds (lightmaps keep the LightMap shader),
@@ -81,6 +85,7 @@ public:
 	bool save(const CDocument &document, QString &error) override;
 	QStringList writtenFiles() const override;
 	QStringList saveNotes() const override { return m_SaveNotes; }
+	std::unique_ptr<IBackend> newInstance() const override { return std::unique_ptr<IBackend>(new CAssimpBackend()); }
 	NL3D::CAnimation *buildAnimation(const CDocument &document, int shape) const override;
 	/// In the model file or in the sidecar: where the data is at the load (both: the sidecar, which
 	/// overrides the file), else SLoadContext::PreferStorageInFile; not a glTF: the sidecar.

@@ -187,7 +187,9 @@ private:
 
 /**
  * The models of a CSession for the window. Opening goes through the session (the probe child, then
- * the load); a document is handed to the window once it is loaded.
+ * the load); a document is handed to the window once it is loaded. A revert (CDocument::startRevert)
+ * tells its progress and its failure as an open does (loadProgress, loadFailed); a model whose revert
+ * failed is no open document any more, and opening it again opens it as a model that failed to open.
  */
 class CDocumentSessionBinding : public IDocumentSession
 {
@@ -211,6 +213,8 @@ public:
 
 private:
 	CDocumentBindingDocument *wrap(NLMTLDOC::CDocument *document);
+	/// The wrapper of an open model; NULL for one whose revert failed.
+	CDocumentBindingDocument *shown(const QString &path) const;
 	static QString key(const QString &path);
 
 	NLMTLDOC::CSession *m_Session;
