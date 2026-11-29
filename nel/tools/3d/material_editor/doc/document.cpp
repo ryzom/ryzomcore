@@ -445,10 +445,13 @@ void plainTextureProblem(const NLPIPELINE::CAssetPathResult &r, const QString &a
 	                                                    .arg(besideModel ? QString(" or beside the model") : QString());
 	if (r.ok())
 	{
+		const QString found = QDir::toNativeSeparators(fromUtf8(r.Relative.empty() ? r.Path : r.Relative));
 		if (r.Rule == NLPIPELINE::CAssetPathResult::RuleOtherExtension)
 			text = QString("'%1' is not at the path the material stores; '%2' beside it, another extension of it, is used.").arg(name, fromUtf8(NLMISC::CFile::getFilename(r.Path)));
+		else if (path)
+			text = QString("'%1' is not at the path the material stores; it is found by its name: '%2'.").arg(name, found);
 		else
-			text = QString("'%1' is not at the path the material stores; it is found by its name: '%2'.").arg(name, QDir::toNativeSeparators(fromUtf8(r.Relative.empty() ? r.Path : r.Relative)));
+			text = QString("'%1' (the material stores its name only) is found as '%2'.").arg(name, found);
 		remedy.clear();
 		return;
 	}
