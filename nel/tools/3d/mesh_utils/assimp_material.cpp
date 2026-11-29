@@ -147,9 +147,10 @@ void assimpMaterial(NL3D::CMaterial &mat, CMeshUtilsContext &context, const aiMa
 		// NeL also has fancy multi-bitmap thing to switch between summer and winter and so on. Same story
 		CSmartPtr<CTextureFile> tex = new CTextureFile();
 		tex->setFileName(fileName);
-		// TODO: T takes the mode of U, as it always did; the V mode is mapmode[1]
+		// mapmode[0] is the mode of U (AI_MATKEY_MAPPINGMODE_U, a glTF sampler's wrapS), mapmode[1] the one of V
+		// (AI_MATKEY_MAPPINGMODE_V, wrapT)
 		tex->setWrapS(mapmode[0] == aiTextureMapMode_Clamp ? ITexture::Clamp : ITexture::Repeat);
-		tex->setWrapT(mapmode[0] == aiTextureMapMode_Clamp ? ITexture::Clamp : ITexture::Repeat);
+		tex->setWrapT(mapmode[1] == aiTextureMapMode_Clamp ? ITexture::Clamp : ITexture::Repeat);
 		mat.setTexture(ti, tex);
 
 		// TODO uvindex for uv routing (probably necessary during shape import - if so also need to also ask the uv channel in the editor and store in meta)
@@ -221,12 +222,6 @@ void assimpMaterials(CMeshUtilsContext &context)
 		info.FileIndex = mi < context.ModelFileMaterialIndex.size() ? context.ModelFileMaterialIndex[mi] : -1;
 		const CSmartPtr<CMaterial> fileMaterial = info.FileIndex >= 0 && (size_t)info.FileIndex < fileMaterials.size() ? fileMaterials[info.FileIndex].Built : CSmartPtr<CMaterial>();
 		info.InModelFile = fileMaterial != NULL;
-
-		for (unsigned int pi = 0; pi < am->mNumProperties; ++pi) // DEBUG
-		{ // DEBUG
-			const aiMaterialProperty *amp = am->mProperties[pi];
-			printf("%s\n", amp->mKey.C_Str());
-		} // DEBUG
 
 		aiString amname;
 		if (am->Get(AI_MATKEY_NAME, amname) != aiReturn_SUCCESS)

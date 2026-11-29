@@ -1253,4 +1253,27 @@ TEST_F(CUTMeshUtilsScene, TheRootNodeOfTheScene)
 	EXPECT_NE(std::string::npos, scene.nodeIssues()[0].Message.find("root node")) << scene.nodeIssues()[0].Message;
 }
 
+TEST_F(CUTMeshUtilsScene, TheWrapModesOfATextureAreTheSamplers)
+{
+	// a converted material takes the U mode from wrapS and the V mode from wrapT of the glTF sampler
+	const int modes[][2] = { { 10497, 33071 }, { 33071, 10497 }, { 33071, 33071 }, { 10497, 10497 } };
+	for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); ++i)
+	{
+		SCOPED_TRACE(i);
+		std::string json = gltf(nodesWithMeshes(1), "{\"name\":\"M\",\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":0}}}", oneMeshPerMaterial(1),
+		    sceneNodes(1));
+		json.insert(json.size() - 1, NLMISC::toString(",\"textures\":[{\"sampler\":0,\"source\":0}],\"images\":[{\"uri\":\"wrap.png\"}],"
+		                                              "\"samplers\":[{\"wrapS\":%d,\"wrapT\":%d}]",
+		                                 modes[i][0], modes[i][1]));
+		m_Scratch.write("wrap.gltf", json);
+		CMeshUtilsScene scene;
+		ASSERT_TRUE(importAndBuild(scene, settingsFor("wrap.gltf"))) << scene.error();
+		const NL3D::CMaterial material = shapeMaterial(scene, "N0");
+		const NL3D::ITexture *texture = const_cast<NL3D::CMaterial &>(material).getTexture(0);
+		ASSERT_TRUE(texture);
+		EXPECT_EQ(modes[i][0] == 33071 ? NL3D::ITexture::Clamp : NL3D::ITexture::Repeat, texture->getWrapS());
+		EXPECT_EQ(modes[i][1] == 33071 ? NL3D::ITexture::Clamp : NL3D::ITexture::Repeat, texture->getWrapT());
+	}
+}
+
 /* end of file */
