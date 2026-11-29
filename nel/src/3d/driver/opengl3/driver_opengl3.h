@@ -638,6 +638,7 @@ public:
 
 class CGLSLShaderGenerator;
 class CUsrShaderManager;
+class CProgramDrvInfosGL3;
 
 // ***************************************************************************
 class CDriverGL3 : public IDriver
@@ -2011,8 +2012,16 @@ private:
 	void warnUnlinked(CVertexProgram *vpProg, CPixelProgram *ppProg, const char *notSeparable);
 	/// Whether the program can be a stage of the program pipeline
 	static bool isSeparableProgram(IProgram *program);
+	/// The pairs of programs that warnUnlinked() spoke of, by their driver infos (or the programs, before they have any)
 	typedef std::pair<const void *, const void *> TProgramPair;
 	std::set<TProgramPair> m_UnlinkedWarned;
+
+public:
+	/** A program is destroyed: its pairs are forgotten, the warnings of warnUnlinked() and the linked programs that
+	 * other programs keep for it (a new program may get its address) */
+	void forgetProgram(CProgramDrvInfosGL3 *drvInfo);
+
+private:
 	// Logs the info log of a program that failed to compile or link, and keeps its first lines in m_LastProgramError
 	void noteProgramError(const std::string &what, const std::string &infoLog);
 	// The compiler's or linker's text of the last program that failed (see noteProgramError)
@@ -2255,6 +2264,8 @@ class CProgramDrvInfosGL3 : public IProgramDrvInfos
 public:
 	CProgramDrvInfosGL3(CDriverGL3 *drv, ItGPUPrgDrvInfoPtrList it);
 	~CProgramDrvInfosGL3() NL_OVERRIDE;
+	// The driver the program is compiled for: it forgets the pairs of the program when the program goes
+	CDriverGL3 *Owner;
 	uint getUniformIndex(const char *name) const NL_OVERRIDE;
 	GLuint getProgramId() const { return programId; }
 	void setProgramId(GLuint id) { programId = id; }
@@ -2288,7 +2299,8 @@ public:
 	bool LinkedMegaVPPPFailed[2][2];
 
 	// Linked program cache for user VP + user PP combinations
-	// Keyed by the other program's drvinfo pointer, indexed by clip; null for a pair that did not link
+	// Keyed by the other program's drvinfo pointer, indexed by clip; null for a pair that did not link. The entries
+	// of a program go with it (CDriverGL3::forgetProgram)
 	std::map<CProgramDrvInfosGL3*, NLMISC::CSmartPtr<CShaderProgram> > LinkedUserVPPP[2];
 
 	// nelvp-converted program state

@@ -493,6 +493,8 @@ bool CDriverGL3::setupDisplay()
 		enableDebugOutput();
 	m_BuildUnusedPrograms = (m_Diagnostics & DiagnosticAllPrograms) != 0;
 	m_ProgramStats = CProgramStats();
+	// the warnings of the pairs of programs that cannot be linked are said again for this display
+	m_UnlinkedWarned.clear();
 
 #if NL3D_GL3_EGL
 #elif defined(NL_OS_WINDOWS)

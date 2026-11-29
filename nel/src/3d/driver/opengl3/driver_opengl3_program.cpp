@@ -3152,8 +3152,11 @@ bool CDriverGL3::isSeparableProgram(IProgram *program)
 
 void CDriverGL3::warnUnlinked(CVertexProgram *vpProg, CPixelProgram *ppProg, const char *notSeparable)
 {
-	// once for each pair: this is called for every draw of the pair
-	if (!m_UnlinkedWarned.insert(TProgramPair(vpProg, ppProg)).second)
+	// once for each pair: this is called for every draw of the pair. The pair is known by the driver infos of its
+	// programs, which tell the driver when they go (forgetProgram)
+	const void *vpKey = vpProg ? (vpProg->m_DrvInfo ? (const void *)(const IProgramDrvInfos *)vpProg->m_DrvInfo : (const void *)vpProg) : nullptr;
+	const void *ppKey = ppProg ? (ppProg->m_DrvInfo ? (const void *)(const IProgramDrvInfos *)ppProg->m_DrvInfo : (const void *)ppProg) : nullptr;
+	if (!m_UnlinkedWarned.insert(TProgramPair(vpKey, ppKey)).second)
 		return;
 	const char *vpName = vpProg ? (vpProg->source() ? vpProg->source()->DisplayName.c_str() : "a vertex program") : "the combined vertex program";
 	const char *ppName = ppProg ? (ppProg->source() ? ppProg->source()->DisplayName.c_str() : "a pixel program") : "the combined pixel program";
@@ -3166,6 +3169,27 @@ void CDriverGL3::warnUnlinked(CVertexProgram *vpProg, CPixelProgram *ppProg, con
 	{
 		nlwarning("GL3: The programs '%s' and '%s' are not linked and are drawn as separable programs: %s", vpName, ppName,
 		    m_UnlinkedReason.c_str());
+	}
+}
+
+void CDriverGL3::forgetProgram(CProgramDrvInfosGL3 *drvInfo)
+{
+	const void *programKey = (const IProgramDrvInfos *)drvInfo;
+	for (std::set<TProgramPair>::iterator it = m_UnlinkedWarned.begin(); it != m_UnlinkedWarned.end();)
+	{
+		if (it->first == programKey || it->second == programKey)
+			m_UnlinkedWarned.erase(it++);
+		else
+			++it;
+	}
+	// every program info of the driver is one of this driver's (compileProgram, compileInsertVertexProgram, linkPrograms)
+	for (ItGPUPrgDrvInfoPtrList it = _GPUPrgDrvInfos.begin(); it != _GPUPrgDrvInfos.end(); ++it)
+	{
+		if (!*it || *it == programKey)
+			continue;
+		CProgramDrvInfosGL3 *other = static_cast<CProgramDrvInfosGL3 *>(*it);
+		for (uint clip = 0; clip < 2; ++clip)
+			other->LinkedUserVPPP[clip].erase(drvInfo);
 	}
 }
 
@@ -3411,6 +3435,7 @@ bool CDriverGL3::initProgramPipeline()
 CProgramDrvInfosGL3::CProgramDrvInfosGL3(CDriverGL3 *drv, ItGPUPrgDrvInfoPtrList it) :
 IProgramDrvInfos(drv, it)
 {
+	Owner = drv;
 	programId = 0;
 	lightTableBlockIndex = GL_INVALID_INDEX;
 	cameraBlockIndex = GL_INVALID_INDEX;
@@ -3430,6 +3455,8 @@ IProgramDrvInfos(drv, it)
 
 CProgramDrvInfosGL3::~CProgramDrvInfosGL3()
 {
+	if (Owner)
+		Owner->forgetProgram(this);
 	// FIXME GL3: Is this not released?!
 	programId = 0;
 }
