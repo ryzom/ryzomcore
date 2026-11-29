@@ -119,7 +119,7 @@ CProject CProject::discover(const QString &openPath, const QString &rootOption, 
 		return project;
 	}
 
-	project.m_Graphics = project.m_Root + "/graphics";
+	project.m_Graphics = graphicsOfRoot(project.m_Root);
 	if (!QFileInfo(project.m_Graphics).isDir())
 	{
 		project.m_Problem = QString("The project root '%1' has no graphics folder: '%2' does not exist. Check out the graphics "
@@ -130,6 +130,27 @@ CProject CProject::discover(const QString &openPath, const QString &rootOption, 
 	return project;
 }
 
+QString CProject::graphicsOfRoot(const QString &root)
+{
+	// a root at the top of a drive ('R:/') or of the file system ('/') ends with its separator
+	return root.isEmpty() ? QString() : normalisePath(QDir(root).filePath("graphics"));
+}
+
+CProject CProject::forFolders(const QString &root, const QString &graphics)
+{
+	CProject project;
+	project.m_Root = normalisePath(root);
+	project.m_Graphics = normalisePath(graphics);
+	project.m_SearchStart = project.m_Root.isEmpty() ? project.m_Graphics : project.m_Root;
+	return project;
+}
+
+QString CProject::graphicsPrefix() const
+{
+	// the graphics folder at the top of a drive keeps its separator ('X:/')
+	return m_Graphics.endsWith('/') ? m_Graphics : m_Graphics + "/";
+}
+
 bool CProject::containsPath(const QString &path) const
 {
 	if (m_Graphics.isEmpty() || path.isEmpty())
@@ -137,7 +158,7 @@ bool CProject::containsPath(const QString &path) const
 	const QString normalised = normalisePath(path);
 	if (normalised.compare(m_Graphics, pathCase()) == 0)
 		return true;
-	return normalised.startsWith(m_Graphics + "/", pathCase());
+	return normalised.startsWith(graphicsPrefix(), pathCase());
 }
 
 QString CProject::relativePath(const QString &path) const
@@ -145,7 +166,7 @@ QString CProject::relativePath(const QString &path) const
 	if (!containsPath(path))
 		return QString();
 	const QString normalised = normalisePath(path);
-	if (normalised.size() == m_Graphics.size())
+	if (normalised.compare(m_Graphics, pathCase()) == 0)
 		return QString("");
-	return normalised.mid(m_Graphics.size() + 1);
+	return normalised.mid(graphicsPrefix().size());
 }

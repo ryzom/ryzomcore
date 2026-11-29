@@ -36,7 +36,8 @@
  * graphics folder of a layout without a project root (a bare graphics checkout, a test tree) and is
  * the only other way to set it. Nothing is created: a missing `.nel` is reported, never made.
  *
- * Paths are absolute, with forward slashes and without a trailing slash.
+ * Paths are absolute, with forward slashes and without a trailing slash, but for a folder at the top
+ * of a drive ('R:/', the project root at NeL level) or of the file system ('/').
  */
 class CProject
 {
@@ -48,8 +49,14 @@ public:
 	/// The nearest folder from `start` upward that contains a `.nel` directory; empty when there is none.
 	static QString findRoot(const QString &start);
 
-	/// Absolute, forward slashes, no trailing slash.
+	/// Absolute, forward slashes, no trailing slash (but for the root of a drive, 'X:/', or of the file
+	/// system, '/').
 	static QString normalisePath(const QString &path);
+	/// The graphics folder of a project root: '<root>/graphics', 'R:/graphics' for the root 'R:/'.
+	static QString graphicsOfRoot(const QString &root);
+	/// A project of these folders as given, without looking at the disk (for a caller that found them
+	/// already, and for the tests of the path functions on roots that cannot be made here).
+	static CProject forFolders(const QString &root, const QString &graphics);
 
 	/// True when there is a graphics folder to browse; problem() says why not otherwise.
 	bool canBrowse() const { return m_Problem.isEmpty(); }
@@ -74,6 +81,9 @@ public:
 	// loaders take the paths from here. Nothing else is read for now.
 
 private:
+	/// The graphics folder with one final separator.
+	QString graphicsPrefix() const;
+
 	QString m_Root;
 	QString m_Graphics;
 	QString m_SearchStart;

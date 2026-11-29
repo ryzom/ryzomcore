@@ -675,4 +675,18 @@ TEST(CUTMtledDocSession, AGraphicsFolderWithoutConfigurationReadsNoOtherOne)
 	EXPECT_TRUE(own.textureFolderErrors().isEmpty()) << own.textureFolderErrors().join(", ").toStdString();
 }
 
+TEST(CUTMtledDocSession, TheGraphicsFolderOfARootAtTheTopOfADrive)
+{
+	// A drive mapped to the project root (R: at NeL level; a letter no drive of this machine has here):
+	// its graphics folder is 'Q:/graphics', which init compares with the folder it is given to take
+	// the root's rules (not the ones of a bare graphics folder). Nothing here looks at the disk.
+	EXPECT_EQ(QString("Q:/graphics"), CSession::graphicsOfRoot("Q:/"));
+	EXPECT_EQ(QString("X:/projects/ryzom/graphics"), CSession::graphicsOfRoot("X:/projects/ryzom/"));
+	EXPECT_EQ(QString("X:/projects/ryzom/graphics"), CSession::graphicsOfRoot("X:/projects/ryzom"));
+	EXPECT_TRUE(CSession::graphicsOfRoot(QString()).isEmpty());
+#ifndef Q_OS_WIN
+	EXPECT_EQ(QString("/graphics"), CSession::graphicsOfRoot("/"));
+#endif
+}
+
 #endif

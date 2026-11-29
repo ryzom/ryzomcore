@@ -90,14 +90,20 @@ CSession::~CSession()
 		delete documents[i];
 }
 
+QString CSession::graphicsOfRoot(const QString &root)
+{
+	// a root at the top of a drive ('R:/') or of the file system ('/') ends with a separator already
+	return root.isEmpty() ? QString() : cleanPath(QDir(root).filePath("graphics"));
+}
+
 bool CSession::init(const QString &root, const QString &graphics, QString *error)
 {
 	m_Root = cleanPath(root);
-	m_Graphics = cleanPath(graphics.isEmpty() && !root.isEmpty() ? root + "/graphics" : graphics);
+	m_Graphics = graphics.isEmpty() ? graphicsOfRoot(m_Root) : cleanPath(graphics);
 	m_AssetPaths = NLPIPELINE::CAssetPaths();
 	std::string err;
 	bool ok;
-	if (!m_Root.isEmpty() && samePath(m_Graphics, m_Root + "/graphics"))
+	if (!m_Root.isEmpty() && samePath(m_Graphics, graphicsOfRoot(m_Root)))
 		ok = m_AssetPaths.initFromRoot(toUtf8(m_Root), err);
 	else
 		ok = m_AssetPaths.initFromGraphicsFolder(toUtf8(m_Graphics), err);
