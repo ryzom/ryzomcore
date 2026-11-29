@@ -50,6 +50,8 @@ struct SCommandLine
 	QString WriteIcon;
 	/// --settings <ini file>: keep the settings in this file instead of the per-user store (tests)
 	QString Settings;
+	/// --probe-all-nodes: the probe builds every geometry node, not only the exporter's selection
+	bool ProbeAllNodes = false;
 	/// --offscreen: the offscreen Qt platform; read from the raw arguments before the application exists
 	bool Offscreen = false;
 	/// --help

@@ -78,6 +78,11 @@ bool parseCommandLine(const QStringList &arguments, SCommandLine &result, QStrin
 			result.Help = true;
 			continue;
 		}
+		if (argument == "--probe-all-nodes")
+		{
+			result.ProbeAllNodes = true;
+			continue;
+		}
 		// --name value and --name=value
 		QString name = argument;
 		QString value;
@@ -132,6 +137,7 @@ QString commandLineUsage()
 	    "  --graphics <dir>    the graphics folder, for a layout without a project root\n"
 	    "  --driver <name>     the 3D driver of this run: opengl, opengl3 or direct3d\n"
 	    "  --probe <file>      load one file and report on it (the editor runs this itself)\n"
+	    "  --probe-all-nodes   with --probe: build every geometry node, not only the exported ones\n"
 	    "  --script <file>     run the commands of a file without showing the window (tests)\n"
 	    "  --offscreen         use the offscreen Qt platform (tests)\n"
 	    "  --settings <file>   keep the settings in this ini file, not in the user's (tests)\n"
