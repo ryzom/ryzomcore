@@ -397,11 +397,15 @@ void megaVPGenerate(std::string &result, bool fogOrPpl, bool hwClip, bool tableU
 	// Lighting
 	ss << "  vec4 diffuseVertex;" << std::endl;
 	ss << "  vec4 specularVertex = vec4(0.0);" << std::endl;
-	ss << "  bool doLighting = (nlLighting != 0) && ((nlVertexFormat & NL_VP_NORMAL_FLAG) != 0);" << std::endl;
+	// A lit vertex is lit whether it has a normal or not: without one its normal is zero, and only the emissive and
+	// ambient terms remain, as Direct3D does (legacy OpenGL lights it with its current normal, (0, 0, 1)). The passes of
+	// the LightMap shader are lit this way, with the lightmap's ambient as emissive: lighting the vertices without
+	// normals as unlit ones added the material colour to the lightmaps.
+	ss << "  bool doLighting = (nlLighting != 0);" << std::endl;
 	ss << std::endl;
 
 	ss << "  if (doLighting) {" << std::endl;
-	ss << "    vec3 normal3 = normalize(normalMatrix * nlNorm);" << std::endl;
+	ss << "    vec3 normal3 = ((nlVertexFormat & NL_VP_NORMAL_FLAG) != 0) ? normalize(normalMatrix * nlNorm) : vec3(0.0);" << std::endl;
 	ss << "    vec3 ecPos3 = ecPos4.xyz / ecPos4.w;" << std::endl;
 	ss << "    vec3 eyeDir = normalize(-ecPos3);" << std::endl;
 	ss << "    diffuseVertex = vec4(0.0);" << std::endl;
