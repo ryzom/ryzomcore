@@ -358,7 +358,15 @@ bool CViewportCore::sceneBounds(NLMISC::CAABBox &box) const
 	for (std::map<uint32, SInstance>::const_iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
 	{
 		NLMISC::CAABBox local;
-		it->second.Shape->getAABBox(local);
+		// a multi LOD mesh is drawn at its first level (see s_LoadBalancingGroup): its box, not the
+		// one of every level
+		NL3D::CMeshMultiLod *multiLod = dynamic_cast<NL3D::CMeshMultiLod *>((NL3D::IShape *)it->second.Shape);
+		bool coarse = false;
+		NL3D::IMeshGeom *first = multiLod && multiLod->getNumSlotMesh() > 0 ? multiLod->getSlotMesh(0, coarse) : nullptr;
+		if (first)
+			local = first->getBoundingBox().getAABBox();
+		else
+			it->second.Shape->getAABBox(local);
 		const NLMISC::CAABBox world = NLMISC::CAABBox::transformAABBox(it->second.Matrix, local);
 		if (!any)
 		{

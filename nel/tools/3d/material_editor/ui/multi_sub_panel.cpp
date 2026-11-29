@@ -31,6 +31,7 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include "ui/multi_sub_panel.h"
@@ -219,7 +220,14 @@ void CMultiSubPanel::setSelectedSlot(int slot)
 	m_Selected = slot >= 0 && slot < m_Rows.size() ? slot : -1;
 	refreshRows();
 	if (m_Selected >= 0)
-		m_Scroll->ensureWidgetVisible(m_Rows[m_Selected].Row);
+	{
+		// once the rows have their places (new rows have none yet); the whole row, without the margin
+		// of other rows that cut the first one at the top
+		QTimer::singleShot(0, this, [this]() {
+			if (m_Selected >= 0 && m_Selected < m_Rows.size())
+				m_Scroll->ensureWidgetVisible(m_Rows[m_Selected].Row, 0, 0);
+		});
+	}
 }
 
 QPushButton *CMultiSubPanel::slotButton(int slot) const

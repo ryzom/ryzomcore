@@ -28,6 +28,7 @@
 #define MTLED_ELIDED_CONTROLS_H
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QPushButton>
 
 namespace NLMTLUI {
@@ -63,6 +64,24 @@ public:
 protected:
 	void paintEvent(QPaintEvent *event) override;
 	bool event(QEvent *event) override;
+};
+
+/// A drop-down that cuts the text of its current item with an ellipsis instead of clipping it (six lists in a row of
+/// a slot rollout are narrower than their items; the opened list shows them whole). The tooltip shows the whole item
+/// while it is cut, unless a tooltip was set.
+class CElidedComboBox : public QComboBox
+{
+public:
+	explicit CElidedComboBox(QWidget *parent = nullptr);
+
+	bool isElided() const;
+
+protected:
+	void paintEvent(QPaintEvent *event) override;
+	bool event(QEvent *event) override;
+
+private:
+	int textWidth() const;
 };
 
 } // namespace NLMTLUI

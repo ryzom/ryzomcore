@@ -1207,7 +1207,8 @@ void CMaterialRollouts::refreshMultiBitmap()
 		QLineEdit *field = m_MultiFields[k];
 		const QString authored = fromStd(texture.MultiFiles[k]);
 		field->setText(authored);
-		field->setCursorPosition(0);
+		// the files of a multi bitmap share their folder: the field shows the end, the file name
+		field->setCursorPosition(authored.size());
 		QString error;
 		const QString path = resolvedFile(texture.MultiFiles[k], &error);
 		field->setProperty("resolvedPath", path);

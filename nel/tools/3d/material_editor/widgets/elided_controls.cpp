@@ -30,6 +30,7 @@
 
 #include <QHelpEvent>
 #include <QStyleOptionButton>
+#include <QStyleOptionComboBox>
 #include <QStylePainter>
 #include <QToolTip>
 
@@ -134,6 +135,50 @@ bool CElidedPushButton::event(QEvent *event)
 		return true;
 	}
 	return QPushButton::event(event);
+}
+
+CElidedComboBox::CElidedComboBox(QWidget *parent)
+    : QComboBox(parent)
+{
+}
+
+int CElidedComboBox::textWidth() const
+{
+	QStyleOptionComboBox option;
+	initStyleOption(&option);
+	return style()->subControlRect(QStyle::CC_ComboBox, &option, QStyle::SC_ComboBoxEditField, this).width();
+}
+
+bool CElidedComboBox::isElided() const
+{
+	return fontMetrics().horizontalAdvance(currentText()) > textWidth();
+}
+
+void CElidedComboBox::paintEvent(QPaintEvent *event)
+{
+	Q_UNUSED(event);
+	// as QComboBox paints itself, with the text cut to its field
+	QStylePainter painter(this);
+	painter.setPen(palette().color(QPalette::Text));
+	QStyleOptionComboBox option;
+	initStyleOption(&option);
+	painter.drawComplexControl(QStyle::CC_ComboBox, option);
+	option.currentText = fontMetrics().elidedText(option.currentText, Qt::ElideRight, std::max(0, textWidth()));
+	painter.drawControl(QStyle::CE_ComboBoxLabel, option);
+}
+
+bool CElidedComboBox::event(QEvent *event)
+{
+	if (event->type() == QEvent::ToolTip && toolTip().isEmpty())
+	{
+		const QHelpEvent *help = static_cast<const QHelpEvent *>(event);
+		if (isElided())
+			QToolTip::showText(help->globalPos(), currentText(), this);
+		else
+			QToolTip::hideText();
+		return true;
+	}
+	return QComboBox::event(event);
 }
 
 } // namespace NLMTLUI
