@@ -28,6 +28,10 @@
 
 #include <gtest/gtest.h>
 
+#include <nel/misc/types_nl.h>
+
+#include <nel/misc/app_context.h>
+
 #include <QApplication>
 #include <QByteArray>
 #include <QFont>
@@ -44,6 +48,8 @@ class CQtEnvironment : public ::testing::Environment
 public:
 	void SetUp() override
 	{
+		// the NeL functions the thumbnail cache uses (paths, files, logging) need the context of the application
+		m_Context = new NLMISC::CApplicationContext;
 		qputenv("QT_QPA_PLATFORM", "offscreen");
 #ifdef Q_OS_WIN
 		// the offscreen platform has no fonts of its own: without a font folder every text is empty boxes and the
@@ -73,6 +79,8 @@ public:
 	{
 		delete m_App;
 		m_App = nullptr;
+		delete m_Context;
+		m_Context = nullptr;
 	}
 
 private:
@@ -80,6 +88,7 @@ private:
 	char m_Name[32] = "nl_material_editor_widgets_test";
 	char *m_Argv[2] = { nullptr, nullptr };
 	QApplication *m_App = nullptr;
+	NLMISC::CApplicationContext *m_Context = nullptr;
 };
 
 // registered before main() runs
