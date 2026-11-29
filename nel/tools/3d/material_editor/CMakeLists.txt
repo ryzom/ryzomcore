@@ -46,6 +46,8 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   ui/session_controller.h
   viewport/hidden_window.cpp
   viewport/hidden_window.h
+  viewport/lighting.cpp
+  viewport/lighting.h
   viewport/nav_input.cpp
   viewport/nav_input.h
   viewport/preview_material.cpp
