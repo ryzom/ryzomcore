@@ -812,8 +812,7 @@ TEST_F(CUTMtledDocMaxSave, TexturePath)
 		PIPELINE::MAX::CSceneClass *tex = dynamic_cast<PIPELINE::MAX::CSceneClass *>(PMAXMTL::nelTexture(dynamic_cast<PIPELINE::MAX::BUILTIN::CReferenceMaker *>(d.scene()->container()->getByStorageIndex(index)), def, slot, err));
 		ASSERT_TRUE(tex);
 		ASSERT_TRUE(PMAXMTL::getBitmapPath(tex, oldPath, err));
-		PIPELINE::MAX::BUILTIN::CParamBlock2 *pb2 = dynamic_cast<PIPELINE::MAX::BUILTIN::CParamBlock2 *>(dynamic_cast<PIPELINE::MAX::BUILTIN::CReferenceMaker *>(tex)->getReference(1));
-		pb2->getString(16, old16);
+		PMAXMTL::getBitmapLegacyFileName(tex, old16);
 		followed = !old16.empty() && NLMISC::nlstricmp(old16, oldPath) == 0;
 	}
 	ASSERT_TRUE(doc->setParam(id, CParamKey(textureParam(slot), TexFieldFile), CParamValue::fromString(authored.Authored)));
@@ -828,8 +827,7 @@ TEST_F(CUTMtledDocMaxSave, TexturePath)
 		ASSERT_TRUE(tex);
 		ASSERT_TRUE(PMAXMTL::getBitmapPath(tex, path, err));
 		EXPECT_EQ(authored.Authored, path);
-		PIPELINE::MAX::BUILTIN::CParamBlock2 *pb2 = dynamic_cast<PIPELINE::MAX::BUILTIN::CParamBlock2 *>(dynamic_cast<PIPELINE::MAX::BUILTIN::CReferenceMaker *>(tex)->getReference(1));
-		pb2->getString(16, now16);
+		PMAXMTL::getBitmapLegacyFileName(tex, now16);
 		if (followed) EXPECT_EQ(authored.Authored, now16) << "the legacy file name held the path and follows it";
 		else EXPECT_EQ(old16, now16) << "the legacy file name held another value and stays";
 		std::cout << "legacy file name parameter: " << (followed ? "followed the path" : "kept") << std::endl;

@@ -60,10 +60,6 @@ class CScene;
 
 namespace PMAXDOC {
 
-/// Scene stream versions the write path is gated on by the corpus tests: 0x200e (the files of
-/// the graphics repository) and 0x2004 (the oldest files).
-bool isWritableSceneVersion(uint16 version);
-
 /// Read a whole file (UTF-8 path). False with err set when it cannot be read.
 bool readFileBytes(const std::string &path, std::vector<uint8> &out, std::string &err);
 /// Put bytes in place of a file the way CMaxDocument::save does: a temporary file in the target
@@ -114,7 +110,9 @@ public:
 	inline const std::string &configError() const { return m_ConfigError; }
 	/// The Scene stream version (its root chunk id)
 	uint16 sceneVersion() const;
-	/// Whether save() is allowed for this file, and why not
+	/// Whether save() is allowed for this file, and why not: the load rebuilds the Scene from its
+	/// parsed objects once, and a file whose Scene does not come back byte for byte is not saved
+	/// (whatever its version).
 	bool isWritable(std::string &why) const;
 
 	/// The streams as last read or written, in source order
@@ -161,6 +159,9 @@ private:
 	std::string m_ConfigError;
 	bool m_BackupDone;
 	bool m_Broken;
+	/// The null rebuild of the load gave the stored Scene back
+	bool m_Rebuilds;
+	std::string m_RebuildError;
 };
 
 } /* namespace PMAXDOC */

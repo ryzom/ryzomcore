@@ -71,6 +71,74 @@ bool CParamBlock2::SParam::typeIsRefKind(uint16 type)
 	return false;
 }
 
+bool CParamBlock2::typeIsFloat(uint16 type)
+{
+	switch (type & 0x07ff)
+	{
+	case TYPE_FLOAT:
+	case TYPE_ANGLE:
+	case TYPE_PCNT_FRAC:
+	case TYPE_WORLD:
+	case TYPE_COLOR_CHANNEL:
+		return true;
+	}
+	return false;
+}
+
+bool CParamBlock2::typeIsInt(uint16 type)
+{
+	switch (type & 0x07ff)
+	{
+	case TYPE_INT:
+	case TYPE_TIMEVALUE:
+	case TYPE_RADIOBTN_INDEX:
+		return true;
+	}
+	return false;
+}
+
+bool CParamBlock2::typeIsColor(uint16 type)
+{
+	switch (type & 0x07ff)
+	{
+	case TYPE_RGBA:
+	case TYPE_POINT3:
+	case TYPE_HSV:
+		return true;
+	}
+	return false;
+}
+
+bool CParamBlock2::typeOfScriptKeyword(const std::string &keyword, uint16 &type)
+{
+	std::string n = NLMISC::toLowerAscii(keyword);
+	bool tab = false;
+	if (n.size() > 3 && n.substr(n.size() - 3) == "tab")
+	{
+		tab = true;
+		n = n.substr(0, n.size() - 3);
+	}
+	uint16 c;
+	if (n == "boolean") c = TYPE_BOOL;
+	else if (n == "integer") c = TYPE_INT;
+	else if (n == "float") c = TYPE_FLOAT;
+	else if (n == "color") c = TYPE_RGBA;
+	else if (n == "percent") c = TYPE_PCNT_FRAC;
+	else if (n == "texturemap") c = TYPE_TEXMAP;
+	else if (n == "string") c = TYPE_STRING;
+	else if (n == "filename") c = TYPE_FILENAME;
+	else if (n == "worldunits") c = TYPE_WORLD;
+	else if (n == "angle") c = TYPE_ANGLE;
+	else if (n == "point3") c = TYPE_POINT3;
+	else if (n == "material") c = TYPE_MTL;
+	else if (n == "node") c = TYPE_NODE;
+	else if (n == "bitmap") c = TYPE_BITMAP;
+	else if (n == "maxobject") c = TYPE_REFTARG;
+	else return false;
+	type = (uint16)(c | (tab ? TYPE_TAB_FLAG : 0));
+	return true;
+}
+
 CParamBlock2::CParamBlock2(CScene *scene) : CReferenceTarget(scene),
 	m_HasHeader(false), m_ScriptVersion(0), m_BlockId(0), m_ParamCount(0)
 {

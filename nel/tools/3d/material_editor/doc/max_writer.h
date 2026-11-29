@@ -11,37 +11,36 @@
  * after a write, the extraction of the material gives the parameters that were written, which
  * writeMaterial checks on the objects in memory.
  *
- * What it writes, and where (every value is located the way the extraction reads it; script
- * parameters by name through the definition the file stores in its Config stream, checked against
- * the exporter's parameter ids):
- * - scalar parameters of the blocks nlbp, main, textures and slot1..slot4: an inline constant in
- *   place; a parameter driven by a controller that the extraction evaluates at tick 0 (an On/Off
- *   controller on a boolean, a Linear or Bezier Float controller on a number) through that
- *   controller, so that its value at tick 0 is the new one (On/Off: the state before the first
- *   toggle, the toggle times stay; keyed float controllers: the key that holds tick 0; controllers
- *   without keys: their default value);
- * - the shader type with every flag derived from it: constant flags in place, flags driven by an
- *   On/Off controller through their state at tick 0 (the parameters keep what the exporter reads for
- *   those, see NLMTL::shaderTypeChanges);
+ * What it writes (the storage of each thing is the library's: script parameters by name through
+ * the definition the file stores in its Config stream, PMAXMTL::findScriptParam, checked against
+ * the exporter's ids and blocks; controllers through PMAXMTL::COnOffController::setStateAt0 and
+ * PMAXMTL::setFloatControllerAt0; texmaps through PMAXMTL::texmapParts and the helpers beside it;
+ * the Standard delegate through PMAXMTL::CStdMatDelegate; who uses an object through
+ * PMAXREF::CReferrerIndex). This class holds what the NeL Material script means: which catalogue
+ * parameters there are, which flags follow the shader type, which delegate values mirror which
+ * parameters.
+ * - scalar parameters of the blocks nlbp, main, textures and slot1..slot4: inline constants, and
+ *   parameters driven by a controller that the extraction evaluates at tick 0 (an On/Off controller
+ *   on a boolean, a Linear or Bezier Float controller on a number), so that their value at tick 0
+ *   is the new one;
+ * - the shader type with every flag derived from it, constant or driven by an On/Off controller
+ *   (the parameters keep what the exporter reads for the latter, see NLMTL::shaderTypeChanges);
  * - the material name;
  * - per texture slot: clearing it; the texmap in place when only this slot uses it (the maps of the
- *   material's own Standard delegate aside, which show the same material) (name, bitmap
- *   path with the legacy file name parameter as setBitmapPath keeps it, the eight file names of a
- *   NeL Multi Bitmap, placement offsets, tilings and angles, wrap flags, map channel, crop, the keys
- *   of Linear Float placement controllers); otherwise the slot is pointed at a texmap the file
+ *   material's own Standard delegate aside, which show the same material): name, bitmap path, the
+ *   eight file names of a NeL Multi Bitmap, placement values, wrap flags, map channel, crop, the keys
+ *   of Linear Float placement controllers; otherwise the slot is pointed at a texmap the file
  *   already holds with exactly the new values;
- * - the Standard delegate, for what the script mirrors into it: two-sided (std2_shader block, id 2),
- *   opacity (std2_extended block, id 1), ambient, diffuse, specular, specular level, glossiness,
- *   self illumination colour, amount and "use colour" (block 0 of the Blinn shader, ids 0, 1, 2, 9,
- *   10, 8, 7, 6) when those are constants, and its diffuse map when texture slot 1 is pointed at
- *   another texmap or cleared (the Texmaps object's reference 3, element 1 of the std_maps map
- *   table and of its enable table, bit 1 of the Texmaps object's 0x5003 mask). Delegate values it
- *   cannot write are notes, not failures: the exporter reads the NeL blocks.
+ * - the Standard delegate, for what the script mirrors into it: two-sided, opacity, ambient,
+ *   diffuse, specular, specular level, glossiness, self illumination colour, amount and "use
+ *   colour", when those are constants, and its diffuse map when texture slot 1 is pointed at another
+ *   texmap or cleared. Delegate values it cannot write are notes, not failures: the exporter reads
+ *   the NeL blocks.
  *
  * Everything else is refused with the reason: a texmap of another kind or a new texmap in a slot,
  * a value made animated or constant, keys added to a controller without keys, structural edits,
- * files of versions the save is not enabled for, materials whose stored definition does not match
- * their blocks or the exporter's ids.
+ * files a save would not reproduce, materials whose stored definition does not match their blocks
+ * or the exporter's ids.
  */
 
 /*
@@ -76,6 +75,8 @@
 #include "../../nel_material/material_catalogue.h"
 #include "../../nel_material/material_params.h"
 #include "../../pipeline_max/config.h"
+#include "../../pipeline_max_export_common/max_material_edit.h"
+#include "../../pipeline_max_export_common/scene_referrers.h"
 
 namespace PIPELINE {
 namespace MAX {
@@ -110,7 +111,7 @@ public:
 	// -----------------------------------------------------------------------------------------
 	// What can be written, before any edit (independent of the values)
 
-	/// The file as a whole (scene version, layout).
+	/// The file as a whole (whether a save reproduces it, see PMAXDOC::CMaxDocument::isWritable).
 	bool fileWritable(std::string &reason) const;
 	/// A NeL material at a storage index: its stored definition, script version and blocks.
 	bool materialWritable(uint32 index, std::string &reason) const;
@@ -150,13 +151,6 @@ private:
 	CMaxMaterialWriter(const CMaxMaterialWriter &);
 	CMaxMaterialWriter &operator=(const CMaxMaterialWriter &);
 
-	struct SReferrer
-	{
-		PIPELINE::MAX::CSceneClass *Owner;
-		/// The reference slot of the owner, or -1 - element for an element of a reference tab
-		sint32 Slot;
-	};
-
 	/// How a scalar parameter of a NeL material is stored.
 	struct SScalar
 	{
@@ -181,33 +175,10 @@ private:
 		}
 	};
 
-	/// The objects of a texmap that the extraction reads.
-	struct STexObjects
-	{
-		PIPELINE::MAX::CSceneClass *Texmap;
-		NLMTL::TTexMapKind Kind;
-		/// The bitmap texmap with the path, the crop and the placement (the delegate of a NeL Multi
-		/// Bitmap)
-		PIPELINE::MAX::CSceneClass *Bitmap;
-		PIPELINE::MAX::BUILTIN::CParamBlock2 *BitmapParams;
-		PIPELINE::MAX::CSceneClass *Placement;
-		/// The NeL Multi Bitmap's block of file names
-		PIPELINE::MAX::BUILTIN::CParamBlock2 *MultiParams;
-		STexObjects()
-		    : Texmap(nullptr)
-		    , Kind(NLMTL::TexMapNone)
-		    , Bitmap(nullptr)
-		    , BitmapParams(nullptr)
-		    , Placement(nullptr)
-		    , MultiParams(nullptr)
-		{
-		}
-	};
-
 	PIPELINE::MAX::CSceneClass *object(uint32 index) const;
-	uint32 indexOf(const PIPELINE::MAX::CSceneClass *sc) const;
 	std::string materialLabel(uint32 index) const;
-	std::string describeReferrer(const SReferrer &r) const;
+	/// The one owner each of the objects may have (beside views); false with why naming another use
+	bool ownedOnly(const std::vector<std::pair<PIPELINE::MAX::CSceneClass *, PIPELINE::MAX::CSceneClass *>> &objectAndOwner, std::string &why) const;
 
 	bool materialCheck(uint32 index, std::string &reason) const;
 	bool materialCheckUncached(uint32 index, std::string &reason) const;
@@ -219,7 +190,8 @@ private:
 	bool writeDerivedFlags(uint32 index, const NLMTL::CMaterialParams &after, bool apply, std::vector<std::string> &problems);
 
 	PIPELINE::MAX::CSceneClass *slotTexmap(uint32 index, uint slot) const;
-	STexObjects texObjects(PIPELINE::MAX::CSceneClass *texmap) const;
+	/// The material's Standard delegate (reference 0)
+	PMAXMTL::CStdMatDelegate delegateOf(uint32 index) const;
 	/// The objects an in-place edit of the slot's texmap writes, and whether only that slot (and the
 	/// maps of the material's own Standard delegate) uses them.
 	bool slotExclusive(uint32 index, uint slot, std::string &reason) const;
@@ -239,8 +211,7 @@ private:
 
 	PMAXDOC::CMaxDocument &m_Document;
 	PIPELINE::MAX::CSceneClassContainer *m_Container;
-	std::map<const PIPELINE::MAX::CSceneClass *, uint32> m_IndexOf;
-	std::map<const PIPELINE::MAX::CSceneClass *, std::vector<SReferrer>> m_Referrers;
+	PMAXREF::CReferrerIndex m_Uses;
 	bool m_FileWritable;
 	std::string m_FileReason;
 	bool m_HaveNelDef;

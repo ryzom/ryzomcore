@@ -40,6 +40,7 @@
 #include "../pipeline_max/builtin/reference_maker.h"
 #include "../pipeline_max/builtin/param_block.h"
 #include "../pipeline_max/builtin/param_block_2.h"
+#include "../pipeline_max/builtin/control_keyframer.h"
 
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
@@ -50,6 +51,9 @@ const NLMISC::CClassId CLASSID_NEL_MATERIAL(0x64c75fec, 0x222b9eb9);
 const NLMISC::CClassId CLASSID_NEL_MULTI_BITMAP(0x5a8003f9, 0x043e0955);
 const NLMISC::CClassId CLASSID_BITMAP_TEX(0x00000240, 0x00000000);
 const NLMISC::CClassId CLASSID_UVGEN(0x00000100, 0x00000000);
+const NLMISC::CClassId CLASSID_STDMAT2(0x00000002, 0x00000000);
+const NLMISC::CClassId CLASSID_BLINN(0x00000038, 0x00000000);
+const NLMISC::CClassId CLASSID_MULTI_MTL(0x00000200, 0x00000000);
 const uint32 CLASSID_A_ON_OFF = 0x984b8d27;
 
 namespace {
@@ -140,6 +144,12 @@ bool isNelMaterial(const CSceneClass *sc)
 	return sc && sc->classDesc()->superClassId() == SCLASS_MATERIAL && sc->classDesc()->classId() == CLASSID_NEL_MATERIAL;
 }
 
+CSceneClass *nelMaterialDelegate(CReferenceMaker *nelMaterial)
+{
+	if (!nelMaterial || !isNelMaterial(dynamic_cast<CSceneClass *>(nelMaterial)) || nelMaterial->nbReferences() == 0) return nullptr;
+	return dynamic_cast<CSceneClass *>(nelMaterial->getReference(0));
+}
+
 bool scriptVersion(const CSceneClass *sc, uint32 &version, uint32 &blockCount)
 {
 	CStorageRaw *raw = findOrphanRaw(sc, 0x0010);
@@ -156,6 +166,94 @@ bool nelMaterialDefinition(const CConfig &config, SScriptClassDef &out, std::str
 	if (config.findScriptClass(SCLASS_MATERIAL, CLASSID_NEL_MATERIAL, out, err)) return true;
 	if (err.empty()) err = "the file stores no definition of the NeL Material script in its Config stream";
 	return false;
+}
+
+bool nelMultiBitmapDefinition(const CConfig &config, SScriptClassDef &out, std::string &err)
+{
+	if (config.findScriptClass(SCLASS_TEXMAP, CLASSID_NEL_MULTI_BITMAP, out, err)) return true;
+	if (err.empty()) err = "the file stores no definition of the NeL Multi Bitmap script in its Config stream";
+	return false;
+}
+
+bool checkScriptedBlocks(CReferenceMaker *obj, const SScriptClassDef &def, std::string &why)
+{
+	for (size_t b = 0; b < def.Blocks.size(); ++b)
+	{
+		const SScriptBlockDef &bd = def.Blocks[b];
+		CParamBlock2 *pb2 = obj && bd.RefIndex >= 0 && (uint)bd.RefIndex < obj->nbReferences() ? dynamic_cast<CParamBlock2 *>(obj->getReference((uint)bd.RefIndex)) : nullptr;
+		if (!pb2 || !pb2->hasHeader())
+		{
+			why = "the stored definition has a block '" + bd.Name + "' at reference " + NLMISC::toString(bd.RefIndex) + ", which the object does not hold";
+			return false;
+		}
+		if ((sint32)pb2->blockId() != bd.BlockId || pb2->declaredParamCount() != bd.Params.size())
+		{
+			why = "its block '" + bd.Name + "' does not match the stored definition (block id or parameter count)";
+			return false;
+		}
+		for (size_t k = 0; k < pb2->params().size(); ++k)
+		{
+			const CParamBlock2::SParam &p = pb2->params()[k];
+			uint16 type;
+			if (p.Id >= bd.Params.size() || (CParamBlock2::typeOfScriptKeyword(bd.Params[p.Id].Type, type) && type != p.Type))
+			{
+				why = "its block '" + bd.Name + "' stores a parameter that does not match the stored definition";
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+std::vector<CParamBlock2 *> positionalBlocks(CReferenceMaker *obj)
+{
+	std::vector<CParamBlock2 *> out;
+	for (uint r = 0; obj && r < obj->nbReferences(); ++r)
+	{
+		CSceneClass *ref = dynamic_cast<CSceneClass *>(obj->getReference(r));
+		if (!ref || ref->classDesc()->superClassId() != SCLASS_PBLOCK2) continue;
+		CParamBlock2 *pb2 = dynamic_cast<CParamBlock2 *>(ref);
+		if (pb2 && (pb2->declaredParamCount() != 0 || !pb2->params().empty())) out.push_back(pb2);
+	}
+	return out;
+}
+
+bool checkPositionalBlocks(CReferenceMaker *obj, const SScriptClassDef &def, uint count, std::string &why)
+{
+	const std::vector<CParamBlock2 *> positional = positionalBlocks(obj);
+	for (uint b = 0; b < count; ++b)
+	{
+		CParamBlock2 *defined = obj && b < def.Blocks.size() && def.Blocks[b].RefIndex >= 0 && (uint)def.Blocks[b].RefIndex < obj->nbReferences()
+		    ? dynamic_cast<CParamBlock2 *>(obj->getReference((uint)def.Blocks[b].RefIndex))
+		    : nullptr;
+		if (!defined || b >= positional.size() || positional[b] != defined)
+		{
+			why = "its block '" + (b < def.Blocks.size() ? def.Blocks[b].Name : NLMISC::toString(b)) + "' is not where a reader by position finds it";
+			return false;
+		}
+	}
+	return true;
+}
+
+bool checkDefinitionIds(const SScriptClassDef &def, const std::vector<SExpectedParam> &expected, std::string &why)
+{
+	for (size_t i = 0; i < expected.size(); ++i)
+	{
+		uint bi;
+		uint16 id;
+		if (!def.findParam(expected[i].Name, bi, id))
+		{
+			why = "the stored definition has no parameter '" + expected[i].Name + "'";
+			return false;
+		}
+		if (bi != expected[i].Block || id != expected[i].Id)
+		{
+			why = "the stored definition puts '" + expected[i].Name + "' at block " + NLMISC::toString(bi) + " id " + NLMISC::toString(id) + ", where block "
+			    + NLMISC::toString(expected[i].Block) + " id " + NLMISC::toString(expected[i].Id) + " is read";
+			return false;
+		}
+	}
+	return true;
 }
 
 bool findScriptParam(CReferenceMaker *obj, const SScriptClassDef &def, const std::string &name, CParamBlock2 *&pb2, uint16 &id, std::string &err)
@@ -249,6 +347,81 @@ bool setNelTexture(CReferenceMaker *nelMaterial, const SScriptClassDef &def, uin
 	return true;
 }
 
+bool nelTextureReference(CReferenceMaker *nelMaterial, const SScriptClassDef &def, uint slot, CParamBlock2 *&block, sint &refSlot, std::string &err)
+{
+	block = nullptr;
+	refSlot = -1;
+	const CParamBlock2::SParam *p = textureRecord(nelMaterial, def, slot, block, err);
+	if (!p) return false;
+	if (!block->hasReferencesChunk())
+	{
+		err = "the textures block stores no reference chunk";
+		return false;
+	}
+	refSlot = p->RefSlot;
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+
+STexmapParts texmapParts(CSceneClass *texmap)
+{
+	STexmapParts o;
+	o.Texmap = texmap;
+	if (!texmap) return o;
+	CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(texmap);
+	const NLMISC::CClassId cid = texmap->classDesc()->classId();
+	if (cid == CLASSID_NEL_MULTI_BITMAP)
+	{
+		o.Kind = TexmapMultiBitmap;
+		for (uint i = 0; rm && i < rm->nbReferences() && !o.Bitmap; ++i)
+		{
+			CSceneClass *r = dynamic_cast<CSceneClass *>(rm->getReference(i));
+			if (r && r->classDesc()->classId() == CLASSID_BITMAP_TEX) o.Bitmap = r;
+		}
+		std::vector<CParamBlock2 *> blocks = positionalBlocks(rm);
+		for (size_t i = 0; i < blocks.size() && !o.MultiParams; ++i)
+		{
+			const CParamBlock2::SParam *p0 = blocks[i]->findParam(0);
+			if (p0 && p0->baseType() == CParamBlock2::TYPE_STRING) o.MultiParams = blocks[i];
+		}
+	}
+	else if (cid == CLASSID_BITMAP_TEX)
+	{
+		o.Kind = TexmapBitmap;
+		o.Bitmap = texmap;
+	}
+	else
+	{
+		return o;
+	}
+	CReferenceMaker *brm = dynamic_cast<CReferenceMaker *>(o.Bitmap);
+	std::vector<CParamBlock2 *> blocks = positionalBlocks(brm);
+	if (!blocks.empty()) o.BitmapParams = blocks[0];
+	for (uint i = 0; brm && i < brm->nbReferences() && !o.Placement; ++i)
+	{
+		CSceneClass *r = dynamic_cast<CSceneClass *>(brm->getReference(i));
+		if (r && r->classDesc()->superClassId() == SCLASS_UVGEN) o.Placement = r;
+	}
+	return o;
+}
+
+void texmapEditedObjects(const STexmapParts &parts, std::vector<std::pair<CSceneClass *, CSceneClass *>> &out)
+{
+	if (parts.Bitmap && parts.Bitmap != parts.Texmap) out.push_back(std::make_pair(parts.Bitmap, parts.Texmap));
+	if (parts.MultiParams) out.push_back(std::make_pair((CSceneClass *)parts.MultiParams, parts.Texmap));
+	if (parts.BitmapParams) out.push_back(std::make_pair((CSceneClass *)parts.BitmapParams, parts.Bitmap));
+	if (!parts.Placement) return;
+	out.push_back(std::make_pair(parts.Placement, parts.Bitmap));
+	CReferenceMaker *prm = dynamic_cast<CReferenceMaker *>(parts.Placement);
+	CSceneClass *pblock = prm ? dynamic_cast<CSceneClass *>(prm->getReference(0)) : nullptr;
+	if (!pblock) return;
+	out.push_back(std::make_pair(pblock, parts.Placement));
+	CReferenceMaker *brm = dynamic_cast<CReferenceMaker *>(pblock);
+	for (uint r = 0; brm && r < brm->nbReferences(); ++r)
+		if (CSceneClass *ctrl = dynamic_cast<CSceneClass *>(brm->getReference(r))) out.push_back(std::make_pair(ctrl, pblock));
+}
+
 // ---------------------------------------------------------------------------------------------
 
 TBitmapPathLayout bitmapPathLayout(CSceneClass *bitmapTex, std::string &why)
@@ -259,11 +432,6 @@ TBitmapPathLayout bitmapPathLayout(CSceneClass *bitmapTex, std::string &why)
 	{
 		why = "not a bitmap texmap with its parameter block";
 		return BitmapPathUnknown;
-	}
-	if (bitmapTex->version() >= 0x2012)
-	{
-		why = "files of this version keep texture paths in an asset stream that is not decoded";
-		return BitmapPathAsset;
 	}
 	const CParamBlock2::SParam *p = pb2->findParam(s_BmtexBitmapParam);
 	if (!p || p->baseType() != CParamBlock2::TYPE_BITMAP)
@@ -354,6 +522,153 @@ bool setBitmapPath(CSceneClass *bitmapTex, const std::string &utf8Path, std::str
 	return true;
 }
 
+bool getBitmapLegacyFileName(CSceneClass *bitmapTex, std::string &bytes)
+{
+	CParamBlock2 *pb2 = bitmapParams(bitmapTex);
+	return pb2 && pb2->getString(s_BmtexFileNameParam, bytes);
+}
+
+bool bitmapPathReadWhereWritten(CSceneClass *bitmapTex, std::string &why)
+{
+	CReferenceMaker *brm = dynamic_cast<CReferenceMaker *>(bitmapTex);
+	CStorageContainer *read = nullptr;
+	for (uint i = 0; brm && i < brm->nbReferences() && !read; ++i)
+	{
+		CSceneClass *r = dynamic_cast<CSceneClass *>(brm->getReference(i));
+		if (!r || r->classDesc()->superClassId() != SCLASS_PBLOCK2) continue;
+		for (CStorageContainer::TStorageObjectConstIt it = r->orphanedChunks().begin(); it != r->orphanedChunks().end() && !read; ++it)
+			if (it->first == 0x0003) read = dynamic_cast<CStorageContainer *>(it->second);
+	}
+	CParamBlock2 *pb2 = bitmapParams(bitmapTex);
+	CStorageContainer *written = pb2 ? pb2->bitmapContainer(s_BmtexBitmapParam) : nullptr;
+	bool child1 = false;
+	if (read)
+	{
+		CStorageContainer::TStorageObjectConstIt it = read->chunks().begin();
+		if (it != read->chunks().end()) ++it;
+		child1 = it != read->chunks().end() && it->first == s_BitmapPathChunk;
+	}
+	if (read && read == written && child1) return true;
+	why = "the exporter reads this bitmap's path from another chunk than the one the path is stored in";
+	return false;
+}
+
+bool checkBitmapPath(CSceneClass *bitmapTex, const std::string &utf8Path, std::string &why)
+{
+	CStorageRaw *raw = bitmapPathChunk(bitmapTex);
+	if (!raw)
+	{
+		bitmapPathLayout(bitmapTex, why);
+		return false;
+	}
+	ucstring us;
+	if (!utf8ToUtf16(utf8Path, us, why)) return false;
+	for (std::string::size_type i = 0; i < utf8Path.size(); ++i)
+	{
+		if ((uint8)utf8Path[i] < 0x80) continue;
+		// The legacy file name parameter follows a path it held, and holds 8-bit text only
+		const std::string oldPath = utf16BytesToUtf8(raw->Value);
+		const CParamBlock2::SParam *p16 = bitmapParams(bitmapTex)->findParam(s_BmtexFileNameParam);
+		if (p16 && !p16->IsTab && p16->HasConstant && !p16->StringNull && !p16->S.empty() && NLMISC::nlstricmp(p16->S, oldPath) == 0)
+		{
+			why = "the path has characters outside 7-bit ASCII, which the legacy file name parameter (8-bit text of an unrecorded code page) that follows the path cannot hold";
+			return false;
+		}
+		break;
+	}
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+
+CBitmapCrop::CBitmapCrop(CParamBlock2 *bitmapParams)
+    : m_Block(bitmapParams)
+{
+}
+
+bool CBitmapCrop::canSetValue(TValue v, std::string &why) const
+{
+	const CParamBlock2::SParam *p = m_Block ? m_Block->findParam((uint16)v) : nullptr;
+	if (p && !p->IsTab && p->HasConstant && CParamBlock2::typeIsFloat(p->Type)) return true;
+	why = "the crop value is not stored as a constant float";
+	return false;
+}
+
+bool CBitmapCrop::setValue(TValue v, float value, std::string &err)
+{
+	if (!canSetValue(v, err)) return false;
+	return m_Block->setFloat((uint16)v, value);
+}
+
+bool CBitmapCrop::canSetApply(std::string &why) const
+{
+	const CParamBlock2::SParam *p = m_Block ? m_Block->findParam(6) : nullptr;
+	if (p && !p->IsTab && p->HasConstant && (CParamBlock2::typeIsBool(p->Type) || CParamBlock2::typeIsInt(p->Type))) return true;
+	why = "the crop's apply flag is not stored as a constant";
+	return false;
+}
+
+bool CBitmapCrop::setApply(bool apply, std::string &err)
+{
+	if (!canSetApply(err)) return false;
+	const CParamBlock2::SParam *p = m_Block->findParam(6);
+	return CParamBlock2::typeIsBool(p->Type) ? m_Block->setBool(6, apply) : m_Block->setInt(6, apply ? 1 : 0);
+}
+
+// ---------------------------------------------------------------------------------------------
+
+namespace {
+
+bool multiBitmapRecord(const STexmapParts &parts, const SScriptClassDef &def, uint k, CParamBlock2 *&pb2, uint16 &id, std::string &why)
+{
+	if (parts.Kind != TexmapMultiBitmap || !parts.MultiParams || k >= 8)
+	{
+		why = "the texmap holds no NeL Multi Bitmap file names";
+		return false;
+	}
+	const std::string name = "bitmap" + NLMISC::toString(k + 1) + "FileName";
+	if (!findScriptParam(dynamic_cast<CReferenceMaker *>(parts.Texmap), def, name, pb2, id, why)) return false;
+	if (pb2 != parts.MultiParams || id != (uint16)k)
+	{
+		why = "the stored NeL Multi Bitmap definition puts '" + name + "' where the exporter does not read it";
+		return false;
+	}
+	const CParamBlock2::SParam *p = pb2->findParam(id);
+	if (!p || p->IsTab || !p->HasConstant || p->PayloadOff == 0)
+	{
+		why = "the file name is not stored as a constant string (adding one is a structural edit)";
+		return false;
+	}
+	return true;
+}
+
+} // namespace
+
+bool canSetMultiBitmapFile(const STexmapParts &parts, const SScriptClassDef &def, uint k, const std::string &utf8, std::string &why)
+{
+	CParamBlock2 *pb2;
+	uint16 id;
+	if (!multiBitmapRecord(parts, def, k, pb2, id, why)) return false;
+	for (std::string::size_type i = 0; i < utf8.size(); ++i)
+	{
+		if (utf8[i] == '\0' || (uint8)utf8[i] >= 0x80)
+		{
+			why = "'" + utf8 + "' has characters outside 7-bit ASCII; NeL Multi Bitmap file names are 8-bit text of the code page of the machine that saved the file, which the file does not record: use ASCII characters only";
+			return false;
+		}
+	}
+	return true;
+}
+
+bool setMultiBitmapFile(const STexmapParts &parts, const SScriptClassDef &def, uint k, const std::string &utf8, std::string &err)
+{
+	if (!canSetMultiBitmapFile(parts, def, k, utf8, err)) return false;
+	CParamBlock2 *pb2;
+	uint16 id;
+	multiBitmapRecord(parts, def, k, pb2, id, err);
+	return pb2->setString(id, utf8, err);
+}
+
 // ---------------------------------------------------------------------------------------------
 
 CUVGenPlacement::CUVGenPlacement(CSceneClass *uvgen)
@@ -424,21 +739,26 @@ bool CUVGenPlacement::mapChannel(sint32 &out) const
 	return true;
 }
 
-bool CUVGenPlacement::setMapChannel(sint32 channel, std::string &err)
+bool CUVGenPlacement::canSetMapChannel(sint32 channel, std::string &why) const
 {
-	CStorageRaw *raw = m_Object ? findOrphanRaw(m_Object, 0x900b) : nullptr;
 	uint32 v;
-	if (!readU32(raw, v))
+	if (!m_Object || !readU32(findOrphanRaw(m_Object, 0x900b), v))
 	{
-		err = "the placement stores no map channel chunk (0x900b)";
+		why = "the placement stores no map channel chunk (0x900b)";
 		return false;
 	}
 	if (channel < 0 || channel > 99)
 	{
-		err = "map channels are 0 to 99";
+		why = "map channels are 0 to 99";
 		return false;
 	}
-	writeU32(raw, (uint32)channel);
+	return true;
+}
+
+bool CUVGenPlacement::setMapChannel(sint32 channel, std::string &err)
+{
+	if (!canSetMapChannel(channel, err)) return false;
+	writeU32(findOrphanRaw(m_Object, 0x900b), (uint32)channel);
 	return true;
 }
 
@@ -456,6 +776,81 @@ CReferenceMaker *CUVGenPlacement::controller(TCoord c) const
 bool CUVGenPlacement::value(TCoord c, float &out) const
 {
 	return m_Block && m_Block->getFloat((sint32)c, out);
+}
+
+bool CUVGenPlacement::canSetValue(TCoord c, std::string &why) const
+{
+	float v;
+	if (!m_Block)
+	{
+		why = "the placement has no parameter block";
+		return false;
+	}
+	if (isAnimated(c))
+	{
+		why = "the value is animated: edit the keys of its controller";
+		return false;
+	}
+	if (!value(c, v))
+	{
+		why = "the placement does not store the value (adding it is a structural edit)";
+		return false;
+	}
+	return true;
+}
+
+CUVGenPlacement::TCoord CUVGenPlacement::animatableCoord(uint i)
+{
+	static const TCoord coords[5] = { UOffset, VOffset, UTiling, VTiling, WAngle };
+	return coords[i < 5 ? i : 0];
+}
+
+bool CUVGenPlacement::canSetKeys(TCoord c, const std::vector<sint32> &times, bool hasRange, sint32 rangeBegin, sint32 rangeEnd, std::string &why) const
+{
+	CReferenceMaker *ctrl = controller(c);
+	CControlFloatLinear *lin = dynamic_cast<CControlFloatLinear *>(ctrl);
+	if (!ctrl)
+	{
+		why = "the coordinate is a constant: making it animated is a structural edit";
+		return false;
+	}
+	if (!lin || lin->keyCount() == 0)
+	{
+		why = "a " + ucstring(dynamic_cast<CSceneClass *>(ctrl)->classDesc()->displayName()).toUtf8() + " controller drives it; only the keys of Linear Float controllers are written";
+		return false;
+	}
+	if (times.empty())
+	{
+		why = "a track without keys makes the coordinate constant, which is a structural edit";
+		return false;
+	}
+	for (size_t k = 1; k < times.size(); ++k)
+	{
+		if (times[k] <= times[k - 1])
+		{
+			why = "the key times are not strictly increasing";
+			return false;
+		}
+	}
+	sint32 rs, re;
+	const bool stored = lin->range(rs, re);
+	if (hasRange != stored || (stored && (rangeBegin != times.front() || rangeEnd != times.back())))
+	{
+		why = "the controller's range is written as the span of its keys, from " + NLMISC::toString(times.front()) + " to " + NLMISC::toString(times.back());
+		return false;
+	}
+	return true;
+}
+
+bool CUVGenPlacement::setKeys(TCoord c, const std::vector<sint32> &times, const std::vector<float> &values, std::string &err)
+{
+	CControlFloatLinear *lin = dynamic_cast<CControlFloatLinear *>(controller(c));
+	if (!lin)
+	{
+		err = "the coordinate is not driven by a Linear Float controller";
+		return false;
+	}
+	return lin->setKeys(times, values, err);
 }
 
 bool CUVGenPlacement::setValue(TCoord c, float v, std::string &err)
@@ -593,6 +988,17 @@ bool COnOffController::setInitialState(bool state, std::string &err)
 	return true;
 }
 
+bool COnOffController::setStateAt0(bool state, std::string &err)
+{
+	if (!valid())
+	{
+		err = "not an On/Off controller with the known chunk layout";
+		return false;
+	}
+	if (stateAt(0) == state) return true;
+	return setInitialState(!initialState(), err);
+}
+
 bool COnOffController::setToggleTimes(const std::vector<sint32> &times, std::string &err)
 {
 	SOnOffLayout l;
@@ -635,6 +1041,303 @@ bool COnOffController::setToggleTimes(const std::vector<sint32> &times, std::str
 		return false;
 	}
 	writeU32(l.Count, (uint32)times.size());
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+
+namespace {
+
+// The key holding the value at tick 0 of a keyed float controller: before the first key the first,
+// after the last the last, else the key at tick 0. False when tick 0 lies between two keys.
+bool keyAt0(const std::vector<sint32> &times, uint &key)
+{
+	const uint n = (uint)times.size();
+	if (times[0] >= 0) key = 0;
+	else if (times[n - 1] <= 0) key = n - 1;
+	else
+	{
+		for (uint k = 0; k < n; ++k)
+		{
+			if (times[k] == 0)
+			{
+				key = k;
+				return true;
+			}
+		}
+		return false;
+	}
+	return true;
+}
+
+void floatKeys(CSceneClass *controller, std::vector<sint32> &times, std::vector<float> &values)
+{
+	times.clear();
+	values.clear();
+	if (CControlFloatLinear *lin = dynamic_cast<CControlFloatLinear *>(controller))
+	{
+		for (uint k = 0; k < lin->keyCount(); ++k)
+		{
+			times.push_back(lin->keys()[k].Time);
+			values.push_back(lin->keys()[k].Val);
+		}
+	}
+	else if (CControlFloatBezier *bez = dynamic_cast<CControlFloatBezier *>(controller))
+	{
+		for (uint k = 0; k < bez->keyCount(); ++k)
+		{
+			times.push_back(bez->keys()[k].Time);
+			values.push_back(bez->keys()[k].Val);
+		}
+	}
+}
+
+} // namespace
+
+bool canSetFloatControllerAt0(CSceneClass *controller, std::string &why)
+{
+	CControlFloatLinear *lin = dynamic_cast<CControlFloatLinear *>(controller);
+	CControlFloatBezier *bez = dynamic_cast<CControlFloatBezier *>(controller);
+	if (!lin && !bez)
+	{
+		why = "not a Linear or Bezier Float controller";
+		return false;
+	}
+	CControlKeyFramerBase *kf = lin ? (CControlKeyFramerBase *)lin : (CControlKeyFramerBase *)bez;
+	const std::string name = ucstring(controller->classDesc()->displayName()).toUtf8();
+	if (kf->keyCount() == 0)
+	{
+		uint size = 0;
+		kf->defaultValue(size);
+		if (size == 4) return true;
+		why = "its " + name + " controller has neither keys nor a value of its own";
+		return false;
+	}
+	std::vector<sint32> times;
+	std::vector<float> values;
+	floatKeys(controller, times, values);
+	uint key;
+	if (!keyAt0(times, key))
+	{
+		why = "tick 0 lies between two keys of its " + name + " controller, where its value is interpolated";
+		return false;
+	}
+	sint32 rs, re;
+	if (lin && lin->range(rs, re) && (rs != times.front() || re != times.back()))
+	{
+		why = "the range of its Linear Float controller (" + NLMISC::toString(rs) + " to " + NLMISC::toString(re) + ") is not the span of its keys, which writing a key would set";
+		return false;
+	}
+	return true;
+}
+
+bool setFloatControllerAt0(CSceneClass *controller, float value, std::string &err)
+{
+	if (!canSetFloatControllerAt0(controller, err)) return false;
+	CControlKeyFramerBase *kf = dynamic_cast<CControlKeyFramerBase *>(controller);
+	if (kf->keyCount() == 0) return kf->setDefaultFloat(value);
+	std::vector<sint32> times;
+	std::vector<float> values;
+	floatKeys(controller, times, values);
+	uint key = 0;
+	keyAt0(times, key);
+	if (CControlFloatLinear *lin = dynamic_cast<CControlFloatLinear *>(controller))
+	{
+		values[key] = value;
+		return lin->setKeys(times, values, err);
+	}
+	return dynamic_cast<CControlFloatBezier *>(controller)->setKeyValue(key, value, err);
+}
+
+// ---------------------------------------------------------------------------------------------
+
+namespace {
+
+const uint16 s_StdShaderBlock = 0;
+const uint16 s_StdExtendedBlock = 1;
+const uint16 s_StdMapsBlock = 3;
+const uint16 s_StdMapsEnables = 0;
+const uint16 s_StdMapsMaps = 1;
+const uint s_StdDiffuseMap = 1;
+const uint16 s_TexmapsMaskChunk = 0x5003;
+
+} // namespace
+
+CStdMatDelegate::CStdMatDelegate(CSceneClass *stdmat)
+    : m_Material(nullptr)
+    , m_Shader(nullptr)
+    , m_ShaderBlock(nullptr)
+    , m_ExtendedBlock(nullptr)
+    , m_MapsBlock(nullptr)
+    , m_BlinnBlock(nullptr)
+{
+	if (!stdmat || stdmat->classDesc()->classId() != CLASSID_STDMAT2) return;
+	m_Material = stdmat;
+	CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(stdmat);
+	for (uint r = 0; rm && r < rm->nbReferences(); ++r)
+	{
+		CParamBlock2 *pb2 = dynamic_cast<CParamBlock2 *>(rm->getReference(r));
+		if (!pb2 || !pb2->hasHeader()) continue;
+		if (pb2->blockId() == s_StdShaderBlock && !m_ShaderBlock) m_ShaderBlock = pb2;
+		if (pb2->blockId() == s_StdExtendedBlock && !m_ExtendedBlock) m_ExtendedBlock = pb2;
+		if (pb2->blockId() == s_StdMapsBlock && !m_MapsBlock) m_MapsBlock = pb2;
+	}
+	m_Shader = rm && rm->nbReferences() > 2 ? dynamic_cast<CSceneClass *>(rm->getReference(2)) : nullptr;
+	CReferenceMaker *srm = dynamic_cast<CReferenceMaker *>(m_Shader);
+	if (m_Shader && m_Shader->classDesc()->classId() == CLASSID_BLINN)
+	{
+		for (uint r = 0; srm && r < srm->nbReferences() && !m_BlinnBlock; ++r)
+		{
+			CParamBlock2 *pb2 = dynamic_cast<CParamBlock2 *>(srm->getReference(r));
+			if (pb2 && pb2->hasHeader() && pb2->blockId() == 0) m_BlinnBlock = pb2;
+		}
+	}
+}
+
+const char *CStdMatDelegate::valueName(TValue v)
+{
+	static const char *names[NumValues] = { "twoSided", "opacity", "ambient", "diffuse", "specular", "specularLevel", "glossiness", "selfIllumColor", "selfIllumAmount", "useSelfIllumColor" };
+	return (uint)v < (uint)NumValues ? names[v] : "?";
+}
+
+CParamBlock2 *CStdMatDelegate::valueBlock(TValue v, uint16 &id) const
+{
+	// Blinn block 0 ids of ambient, diffuse, specular, specular level, glossiness, self
+	// illumination colour, amount, use colour
+	switch (v)
+	{
+	case TwoSided: id = 2; return m_ShaderBlock;
+	case Opacity: id = 1; return m_ExtendedBlock;
+	case Ambient: id = 0; return m_BlinnBlock;
+	case Diffuse: id = 1; return m_BlinnBlock;
+	case Specular: id = 2; return m_BlinnBlock;
+	case SpecularLevel: id = 9; return m_BlinnBlock;
+	case Glossiness: id = 10; return m_BlinnBlock;
+	case SelfIllumColor: id = 8; return m_BlinnBlock;
+	case SelfIllumAmount: id = 7; return m_BlinnBlock;
+	case UseSelfIllumColor: id = 6; return m_BlinnBlock;
+	default: id = 0; return nullptr;
+	}
+}
+
+bool CStdMatDelegate::canSetValue(TValue v, std::string &why) const
+{
+	uint16 id;
+	CParamBlock2 *pb2 = valueBlock(v, id);
+	if (!m_Material)
+	{
+		why = "not a Standard material";
+		return false;
+	}
+	if (!pb2)
+	{
+		why = (v != TwoSided && v != Opacity && (!m_Shader || m_Shader->classDesc()->classId() != CLASSID_BLINN))
+		    ? "the shader is a " + (m_Shader ? ucstring(m_Shader->classDesc()->displayName()).toUtf8() : std::string("missing one")) + ", not Blinn"
+		    : std::string("the block that holds it is missing");
+		return false;
+	}
+	const CParamBlock2::SParam *p = pb2->findParam(id);
+	if (!p)
+	{
+		why = "it is not stored";
+		return false;
+	}
+	if (p->IsTab || !p->HasConstant)
+	{
+		CSceneClass *ctrl = dynamic_cast<CSceneClass *>(pb2->refValue(*p));
+		why = "a " + (ctrl ? ucstring(ctrl->classDesc()->displayName()).toUtf8() : std::string("missing")) + " controller drives it";
+		return false;
+	}
+	const bool fits = (v == TwoSided || v == UseSelfIllumColor)                  ? CParamBlock2::typeIsBool(p->Type)
+	    : (v == Ambient || v == Diffuse || v == Specular || v == SelfIllumColor) ? CParamBlock2::typeIsColor(p->Type)
+	                                                                             : CParamBlock2::typeIsFloat(p->Type);
+	if (!fits)
+	{
+		why = "it is stored with another type";
+		return false;
+	}
+	return true;
+}
+
+bool CStdMatDelegate::setBool(TValue v, bool value, std::string &err)
+{
+	uint16 id;
+	CParamBlock2 *pb2 = valueBlock(v, id);
+	if (!canSetValue(v, err)) return false;
+	if (pb2->setBool(id, value)) return true;
+	err = "the constant does not take a boolean";
+	return false;
+}
+
+bool CStdMatDelegate::setFloat(TValue v, float value, std::string &err)
+{
+	uint16 id;
+	CParamBlock2 *pb2 = valueBlock(v, id);
+	if (!canSetValue(v, err)) return false;
+	if (pb2->setFloat(id, value)) return true;
+	err = "the constant does not take a float";
+	return false;
+}
+
+bool CStdMatDelegate::setColor(TValue v, const float rgb[3], std::string &err)
+{
+	uint16 id;
+	CParamBlock2 *pb2 = valueBlock(v, id);
+	if (!canSetValue(v, err)) return false;
+	if (pb2->setColor(id, rgb)) return true;
+	err = "the constant does not take a colour";
+	return false;
+}
+
+CSceneClass *CStdMatDelegate::texmapsObject() const
+{
+	CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(m_Material);
+	return rm && rm->nbReferences() > 1 ? dynamic_cast<CSceneClass *>(rm->getReference(1)) : nullptr;
+}
+
+void CStdMatDelegate::writtenObjects(std::vector<std::pair<CSceneClass *, CSceneClass *>> &out) const
+{
+	if (!m_Material) return;
+	if (m_ShaderBlock) out.push_back(std::make_pair((CSceneClass *)m_ShaderBlock, m_Material));
+	if (m_ExtendedBlock) out.push_back(std::make_pair((CSceneClass *)m_ExtendedBlock, m_Material));
+	if (m_MapsBlock) out.push_back(std::make_pair((CSceneClass *)m_MapsBlock, m_Material));
+	if (CSceneClass *texmaps = texmapsObject()) out.push_back(std::make_pair(texmaps, m_Material));
+	if (m_Shader) out.push_back(std::make_pair(m_Shader, m_Material));
+	if (m_BlinnBlock) out.push_back(std::make_pair((CSceneClass *)m_BlinnBlock, m_Shader));
+}
+
+bool CStdMatDelegate::canSetDiffuseMap(bool setMap, std::string &why) const
+{
+	CReferenceMaker *texmaps = dynamic_cast<CReferenceMaker *>(texmapsObject());
+	const CParamBlock2::SParam *maps = m_MapsBlock ? m_MapsBlock->findParam(s_StdMapsMaps) : nullptr;
+	const CParamBlock2::SParam *enables = m_MapsBlock ? m_MapsBlock->findParam(s_StdMapsEnables) : nullptr;
+	CStorageRaw *mask = findOrphanRaw(dynamic_cast<CSceneClass *>(texmaps), s_TexmapsMaskChunk);
+	const uint e = s_StdDiffuseMap;
+	const bool entry = texmaps && texmaps->nbReferences() > 2 * e + 1 && texmaps->getReference(2 * e);
+	const bool layout = texmaps && maps && enables && mask && mask->Value.size() == 4 && (!setMap || entry) && maps->IsTab && enables->IsTab
+	    && maps->TabComplete && enables->TabComplete && maps->baseType() == CParamBlock2::TYPE_TEXMAP && enables->baseType() == CParamBlock2::TYPE_BOOL
+	    && maps->TabI.size() > e && enables->TabI.size() > e && maps->TabFlags.size() > e && enables->TabFlags.size() > e
+	    && (maps->TabFlags[e] & 0x40) != 0 && (enables->TabFlags[e] & 0x40) != 0;
+	if (layout) return true;
+	why = "the Standard material holds no diffuse map entry of the known layout";
+	return false;
+}
+
+bool CStdMatDelegate::setDiffuseMap(CSceneClass *texmap, sint32 storageIndex, std::string &err)
+{
+	if (!canSetDiffuseMap(texmap != nullptr, err)) return false;
+	const uint e = s_StdDiffuseMap;
+	if (!m_MapsBlock->setTabRefIndex(s_StdMapsMaps, e, texmap ? storageIndex : -1) || !m_MapsBlock->setTabBool(s_StdMapsEnables, e, texmap != nullptr))
+	{
+		err = "the map table did not take the diffuse map";
+		return false;
+	}
+	CReferenceMaker *texmaps = dynamic_cast<CReferenceMaker *>(texmapsObject());
+	if (texmap || texmaps->nbReferences() > 2 * e + 1) texmaps->setReference(2 * e + 1, dynamic_cast<CReferenceMaker *>(texmap));
+	CStorageRaw *mask = findOrphanRaw(dynamic_cast<CSceneClass *>(texmaps), s_TexmapsMaskChunk);
+	uint32 bits;
+	readU32(mask, bits);
+	writeU32(mask, texmap ? (bits | (1u << e)) : (bits & ~(1u << e)));
 	return true;
 }
 
