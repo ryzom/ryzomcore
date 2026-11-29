@@ -488,7 +488,10 @@ void CDriverGL3::uploadLightTableUBO()
 		    && memcmp(&_LightMapDynUBOEntry, &_LightMapDynUBOWritten, sizeof(CLightTableUBOEntry)) != 0;
 		if (useUniformBlock(NL_BUILTIN_LIGHT_TABLE_BINDING, _LightMapDynUBOBlock,
 		        &_LightMapDynUBOEntry, sizeof(CLightTableUBOEntry), blockSize, changed))
+		{
 			_LightMapDynUBOWritten = _LightMapDynUBOEntry;
+			++m_NbSetupLightCall;
+		}
 		_LightMapDynUBODirty = false;
 		return;
 	}
@@ -593,6 +596,7 @@ void CDriverGL3::useLightTableBlock(CUniformBlockGL3 &block, CLightTableUBOEntry
 				_UniformStream.writePart(block.Handle, first * entrySize, entries + first, (count - first) * entrySize);
 				memcpy(written + first, entries + first, (count - first) * entrySize);
 				writtenCount = count;
+				m_NbSetupLightCall += count - first;
 #if NL3D_GL3_STREAM_STATS
 				++_StreamStats.LightTableAppends;
 				_StreamStats.LightTableAppendBytes += (count - first) * entrySize;
@@ -614,6 +618,7 @@ void CDriverGL3::useLightTableBlock(CUniformBlockGL3 &block, CLightTableUBOEntry
 		if (count)
 			memcpy(written, entries, count * entrySize);
 		writtenCount = count;
+		m_NbSetupLightCall += count;
 	}
 }
 

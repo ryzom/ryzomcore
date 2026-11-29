@@ -207,13 +207,14 @@ enum TModel
 	SphereModel, // lit, without local attenuation
 	SphereLocalModel, // lit, with local attenuation
 	WindTreeModel, // lit by the wind tree vertex program, without local attenuation
+	WindTreeLocalModel, // lit by the wind tree vertex program, with local attenuation
 	LightmapModel, // a lightmapped half drawn before a lit half, without local attenuation
 	LightmapLastModel, // a lit half drawn before a lightmapped half, without local attenuation
 	NumModels
 };
 
-const char *s_ShapeNames[NumModels] = { "ut_lt_sphere.shape", "ut_lt_sphere_local.shape", "ut_lt_wind_tree.shape", "ut_lt_lightmap.shape",
-	"ut_lt_lightmap_last.shape" };
+const char *s_ShapeNames[NumModels] = { "ut_lt_sphere.shape", "ut_lt_sphere_local.shape", "ut_lt_wind_tree.shape", "ut_lt_wind_tree_local.shape",
+	"ut_lt_lightmap.shape", "ut_lt_lightmap_last.shape" };
 
 struct CLightDesc
 {
@@ -367,20 +368,32 @@ std::vector<CCaseDesc> litCases()
 	return cases;
 }
 
-/// The cases of the model drawn by the vertex program of the wind tree
+/// The cases of the model drawn by the vertex program of the wind tree, without and with local attenuation
 std::vector<CCaseDesc> windTreeCases()
 {
 	std::vector<CCaseDesc> cases;
-	CCaseDesc c;
-	c.setModel(WindTreeModel);
-	c.Name = "wind_tree_point_at_3.0";
-	c.Lights.assign(1, CLightDesc());
-	c.Lights[0].Pos = lightAt(3.f);
-	cases.push_back(c);
+	const TModel models[2] = { WindTreeModel, WindTreeLocalModel };
+	const char *suffix[2] = { "", "_local" };
+	for (uint m = 0; m < 2; ++m)
+	{
+		CCaseDesc c;
+		c.setModel(models[m]);
+		c.Name = std::string("wind_tree_point_at_3.0") + suffix[m];
+		c.Lights.assign(1, CLightDesc());
+		c.Lights[0].Pos = lightAt(3.f);
+		cases.push_back(c);
 
-	c.Name = "wind_tree_lights_3_of_3";
-	c.Lights = ringOfLights(3);
-	cases.push_back(c);
+		// the cone of a spot is in the factor of a model without local attenuation, in the program otherwise
+		c.Name = std::string("wind_tree_spot_near_edge") + suffix[m];
+		c.Lights[0].Pos = lightAt(4.f);
+		c.Lights[0].Spot = true;
+		c.Lights[0].SpotTurn = (float)NLMISC::Pi * 37.f / 180.f;
+		cases.push_back(c);
+
+		c.Name = std::string("wind_tree_lights_3_of_3") + suffix[m];
+		c.Lights = ringOfLights(3);
+		cases.push_back(c);
+	}
 	return cases;
 }
 
@@ -634,10 +647,12 @@ NL3D::CMesh *buildShape(TModel model)
 		mbb.Materials.push_back(litMaterial());
 		mbb.UseLightingLocalAttenuation = model == SphereLocalModel;
 		break;
-	case WindTreeModel: {
+	case WindTreeModel:
+	case WindTreeLocalModel: {
 		mb.VertexFlags |= NL3D::CVertexBuffer::PrimaryColorFlag;
 		buildSphere(mb, 24, 48, singleMaterial);
 		mbb.Materials.push_back(litMaterial());
+		mbb.UseLightingLocalAttenuation = model == WindTreeLocalModel;
 		NL3D::CMeshVPWindTree *windTree = new NL3D::CMeshVPWindTree();
 		for (uint i = 0; i < NL3D::CMeshVPWindTree::HrcDepth; ++i)
 		{
@@ -931,6 +946,7 @@ public:
 				light.setupSpotAngle((float)NLMISC::Pi / 8.f, (float)NLMISC::Pi / 4.f);
 			}
 			m_Lights.push_back(light);
+			m_LightDiffuse.push_back(desc.Diffuse);
 		}
 	}
 
@@ -942,6 +958,7 @@ public:
 		for (uint i = 0; i < m_Lights.size(); ++i)
 			m_Scene->deletePointLight(m_Lights[i]);
 		m_Lights.clear();
+		m_LightDiffuse.clear();
 		for (uint i = 0; i < m_Instances.size(); ++i)
 			m_Scene->deleteInstance(m_Instances[i]);
 		m_Instances.clear();
@@ -971,13 +988,18 @@ public:
 		                  : (m_Observer.TableActive == 0 && m_Observer.TableInactive > 0);
 	}
 
-	/// The light uploads of the driver for one frame of the current case, drawn through the light table or not
+	/** The light uploads of the driver for one frame of the current case, drawn through the light table or not.
+	 *  The lights have another colour in the frame before, so that a driver that keeps what it uploaded from
+	 *  one frame to the next (the uniform blocks of the OpenGL 3 driver) uploads them in the frame that counts.
+	 */
 	uint32 countLightUploads(bool lightTable)
 	{
 		scene().getRenderTrav()._LightTableMode = lightTable;
 		uint32 uploads = 0;
 		for (uint frame = 0; frame < 2; ++frame)
 		{
+			for (uint i = 0; i < m_Lights.size(); ++i)
+				m_Lights[i].setDiffuse(frame == 0 ? NLMISC::CRGBA(40, 90, 140) : m_LightDiffuse[i]);
 			placeCamera(false);
 			m_Driver->clearBuffers(s_Background);
 			m_Scene->render();
@@ -987,6 +1009,9 @@ public:
 		scene().getRenderTrav()._LightTableMode = true;
 		return uploads;
 	}
+
+	/// The statistics of the programs of the driver, false for a driver without programs of its own
+	bool programStats(NL3D::IDriver::CProgramStats &stats) { return idriver().getProgramStats(stats); }
 
 private:
 	/// The camera looks along +Y; elsewhere, it is to the side and above
@@ -1004,6 +1029,7 @@ private:
 	std::vector<NL3D::UInstance> m_Anchors;
 	NL3D::UCamera m_Camera;
 	std::vector<NL3D::UPointLight> m_Lights;
+	std::vector<NLMISC::CRGBA> m_LightDiffuse;
 	CLightPathObserver m_Observer;
 	float m_CameraDistance;
 	bool m_MoveCamera;
@@ -1022,6 +1048,38 @@ uint tolerance(NL3D::UDriver::TDriver driver)
 	return driver == NL3D::UDriver::OpenGl3 ? 2 : 0;
 }
 
+/** The OpenGL 3 driver draws with its combined programs: the programs it generates for each material are a
+ *  fallback that is to be removed, and the light table is tested with the programs that stay. A driver that
+ *  fell back fails, as does a draw since the display was set that was drawn otherwise (drawn: after the
+ *  draws). The other drivers have no programs of their own.
+ */
+bool checkCombinedPrograms(CLitScene &scene, NL3D::UDriver::TDriver driverType, bool drawn)
+{
+	if (driverType != NL3D::UDriver::OpenGl3)
+		return true;
+	NL3D::IDriver::CProgramStats stats;
+	if (!scene.programStats(stats))
+	{
+		ADD_FAILURE() << "the OpenGL 3 driver gives no statistics of its programs";
+		return false;
+	}
+	if (!stats.CombinedPrograms)
+	{
+		ADD_FAILURE() << "the OpenGL 3 driver fell back to the programs it generates for each material (its log says which "
+		              << "combined program it could not build): the light table is tested with its combined programs";
+		return false;
+	}
+	if (!drawn)
+		return true;
+	printf("LTPROGRAMS|%s|linked %u|separable %u|unlinked %u|per material %u|failed %u\n", driverName(driverType), stats.LinkedDraws,
+	    stats.SeparableDraws, stats.UnlinkedDraws, stats.PerMaterialDraws, stats.FailedDraws);
+	EXPECT_GT(stats.LinkedDraws + stats.SeparableDraws, 0u) << "no draw was drawn with the combined programs";
+	EXPECT_EQ(stats.UnlinkedDraws, 0u) << "draws had a program of their own that could not be linked with the combined pixel program";
+	EXPECT_EQ(stats.PerMaterialDraws, 0u) << "draws were drawn with programs generated for their material";
+	EXPECT_EQ(stats.FailedDraws, 0u) << "draws had no program";
+	return true;
+}
+
 #ifdef NL_OS_WINDOWS
 /// Each case drawn with the lights set up one by one and with the light table, and the pictures compared
 void checkCases(NL3D::UDriver::TDriver driverType, const std::vector<CCaseDesc> &cases)
@@ -1031,6 +1089,7 @@ void checkCases(NL3D::UDriver::TDriver driverType, const std::vector<CCaseDesc> 
 	CLitScene scene;
 	std::string error;
 	ASSERT_TRUE(scene.init(driverType, window.child(), cases, error)) << error;
+	ASSERT_TRUE(checkCombinedPrograms(scene, driverType, false));
 
 	printf("LT|driver|case|max diff|pixels differing|mean one by one|mean table|light shows (pixels)\n");
 	for (uint c = 0; c < cases.size(); ++c)
@@ -1076,6 +1135,7 @@ void checkCases(NL3D::UDriver::TDriver driverType, const std::vector<CCaseDesc> 
 		                                               << diff.MaxDiff << "; the mean of the channels is " << diff.MeanFirst
 		                                               << " with the lights set up one by one and " << diff.MeanSecond << " with the light table";
 	}
+	checkCombinedPrograms(scene, driverType, true);
 	fflush(stdout);
 }
 #endif
@@ -1096,13 +1156,6 @@ TEST_P(CUT3DLightTable, litModels)
 #endif
 }
 
-// Where its combined programs do not compile, the OpenGL 3 driver falls back to programs generated for each
-// material, which draw nothing with the program of the wind tree (its source for linked programs is made a
-// stage of a pipeline) and stop at an assertion in the first lightmap pass. The test cannot tell from here
-// which programs the driver draws with.
-const char *s_OpenGl3FallbackReason = "the OpenGL 3 driver cannot tell the test whether it draws with its combined programs, without which "
-                                      "it draws neither the wind tree nor a lightmap";
-
 // The vertex programs of the wind tree are statics that outlive the driver that compiled them: the OpenGL 3
 // driver adds a source of its own to them, which a program that another driver compiled does not allow, and
 // the OpenGL driver does not draw a program the OpenGL 3 driver compiled. Only the first driver of the
@@ -1118,8 +1171,6 @@ TEST_P(CUT3DLightTable, windTreeModels)
 	const NL3D::UDriver::TDriver driverType = GetParam();
 	if (!driverBuilt(driverType))
 		GTEST_SKIP() << "this build has no " << driverName(driverType) << " driver";
-	if (driverType == NL3D::UDriver::OpenGl3)
-		GTEST_SKIP() << s_OpenGl3FallbackReason;
 	if (s_WindTreeDrawn && s_WindTreeDriver != driverType)
 		GTEST_SKIP() << "the " << driverName(s_WindTreeDriver) << " driver drew the wind tree in this process; run the test alone for the "
 		             << driverName(driverType) << " driver: --gtest_filter=*/" << driverName(driverType);
@@ -1137,8 +1188,6 @@ TEST_P(CUT3DLightTable, lightmapModels)
 	const NL3D::UDriver::TDriver driverType = GetParam();
 	if (!driverBuilt(driverType))
 		GTEST_SKIP() << "this build has no " << driverName(driverType) << " driver";
-	if (driverType == NL3D::UDriver::OpenGl3)
-		GTEST_SKIP() << s_OpenGl3FallbackReason;
 	checkCases(driverType, lightmapCases());
 #endif
 }
@@ -1155,8 +1204,9 @@ TEST_P(CUT3DLightTable, severalModels)
 #endif
 }
 
-// Models in one light setup cost the driver the light uploads of one model: it leaves a light slot that
-// already holds what it would be set up with
+// Models in one light setup cost the driver the light uploads of one model: a fixed function driver leaves a
+// light slot that already holds what it would be set up with, the OpenGL 3 driver writes its blocks of lights
+// when they change, which the models of one light setup do not do
 TEST_P(CUT3DLightTable, sharedLightSetupUploads)
 {
 #ifndef NL_OS_WINDOWS
@@ -1165,8 +1215,6 @@ TEST_P(CUT3DLightTable, sharedLightSetupUploads)
 	const NL3D::UDriver::TDriver driverType = GetParam();
 	if (!driverBuilt(driverType))
 		GTEST_SKIP() << "this build has no " << driverName(driverType) << " driver";
-	if (driverType == NL3D::UDriver::OpenGl3)
-		GTEST_SKIP() << "the OpenGL 3 driver does not count light uploads: its lights go to uniform blocks";
 
 	// one light that reaches every model before its attenuation begins: the same factors for all
 	CCaseDesc one;
@@ -1190,6 +1238,7 @@ TEST_P(CUT3DLightTable, sharedLightSetupUploads)
 	CLitScene scene;
 	std::string error;
 	ASSERT_TRUE(scene.init(driverType, window.child(), cases, error)) << error;
+	ASSERT_TRUE(checkCombinedPrograms(scene, driverType, false));
 
 	uint32 uploads[2][2]; // [one way or the table][one model or eight]
 	for (uint c = 0; c < 2; ++c)
@@ -1201,6 +1250,8 @@ TEST_P(CUT3DLightTable, sharedLightSetupUploads)
 	printf("LTUPLOADS|%s|one by one: %u for one model, %u for eight|light table: %u for one model, %u for eight\n", driverName(driverType),
 	    uploads[0][0], uploads[0][1], uploads[1][0], uploads[1][1]);
 	fflush(stdout);
+	checkCombinedPrograms(scene, driverType, true);
+	EXPECT_GT(uploads[0][0], 0u) << "the driver counts no light upload";
 	EXPECT_GT(uploads[1][0], 0u) << "the driver counts no light upload";
 	EXPECT_EQ(uploads[1][1], uploads[1][0]) << "eight models in one light setup cost more light uploads than one through the light table";
 	EXPECT_EQ(uploads[0][1], uploads[0][0]) << "eight models in one light setup cost more light uploads than one with the lights set up one by one";
@@ -1340,6 +1391,7 @@ TEST_P(CUT3DLightTable, driverSlotChanges)
 	CLitScene lit;
 	std::string error;
 	ASSERT_TRUE(lit.init(driverType, window.child(), std::vector<CCaseDesc>(), error)) << error;
+	ASSERT_TRUE(checkCombinedPrograms(lit, driverType, false));
 	NL3D::IDriver &drv = lit.idriver();
 	CDriverSphere sphere;
 
@@ -1490,6 +1542,7 @@ TEST_P(CUT3DLightTable, driverSlotChanges)
 	CCheck::run(lit, drv, sphere, driverTable, setup, cameraA, driverType, "more_lights", drv.profileSetupedLights());
 
 	drv.enableLightTableMode(false);
+	checkCombinedPrograms(lit, driverType, true);
 	fflush(stdout);
 #endif
 }

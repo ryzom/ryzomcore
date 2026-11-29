@@ -857,6 +857,11 @@ public:
 
 	virtual	uint32			profileSetupedModelMatrix() const NL_OVERRIDE;
 
+	// clang-format off
+	// The light entries written to the blocks of lights (the table, the user lights, the lightmap light)
+	virtual	uint32			profileSetupedLights() const NL_OVERRIDE;
+	// clang-format on
+
 	void					enableUsedTextureMemorySum (bool enable) NL_OVERRIDE;
 
 	uint32					getUsedTextureMemory() const NL_OVERRIDE;
@@ -1801,6 +1806,9 @@ private:
 	uint32												_AllocatedTextureMemory;
 	uint32												_NbSetupMaterialCall;
 	uint32												_NbSetupModelMatrixCall;
+	// clang-format off
+	uint32												m_NbSetupLightCall;
+	// clang-format on
 	bool												_SumTextureMemoryUsed;
 	std::set<CTextureDrvInfosGL3*>						_TextureUsed;
 	uint							computeMipMapMemoryUsage(uint w, uint h, GLint glfmt) const;

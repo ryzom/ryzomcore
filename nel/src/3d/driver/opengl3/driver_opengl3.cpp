@@ -356,6 +356,7 @@ CDriverGL3::CDriverGL3()
 	_LightTableUBOWrittenCount = 0;
 	_UserLightUBOWrittenCount = 0;
 	_UserLightUBODirty = true;
+	m_NbSetupLightCall = 0;
 	_MaxLightTableSize = NL_OPENGL3_MAX_LIGHT_TABLE_CAPACITY;
 	_CameraUBODirty = true;
 	_CameraUBOUploadDirty = false;
@@ -816,6 +817,7 @@ bool CDriverGL3::setupDisplay()
 	_PrimitiveProfileOut.reset();
 	_NbSetupMaterialCall = 0;
 	_NbSetupModelMatrixCall = 0;
+	m_NbSetupLightCall = 0;
 
 	// Reset the vbl interval
 	setSwapVBLInterval(_Interval);
@@ -1090,6 +1092,7 @@ bool CDriverGL3::swapBuffers()
 	_PrimitiveProfileOut.reset();
 	_NbSetupMaterialCall= 0;
 	_NbSetupModelMatrixCall= 0;
+	m_NbSetupLightCall = 0;
 
 	// Reset the texture set
 	_TextureUsed.clear();
@@ -1726,6 +1729,11 @@ uint32			CDriverGL3::profileSetupedModelMatrix() const
 	return _NbSetupModelMatrixCall;
 }
 
+// ***************************************************************************
+uint32 CDriverGL3::profileSetupedLights() const
+{
+	return m_NbSetupLightCall;
+}
 
 // ***************************************************************************
 void			CDriverGL3::enableUsedTextureMemorySum (bool enable)
