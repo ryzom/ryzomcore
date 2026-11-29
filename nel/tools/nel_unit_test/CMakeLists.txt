@@ -57,6 +57,31 @@ if (WITH_3D)
             PRIVATE
             NeL::3d
     )
+
+    # The 3D drivers on the graphics card of the machine: a driver this build or machine does not have is skipped
+    add_test_executable(nel_3d_driver_it
+            ut_3d_driver.it.cpp
+            ut_3d_driver_support.cpp
+            ut_3d_driver_support.h
+    )
+    target_link_libraries(nel_3d_driver_it
+            PRIVATE
+            NeL::misc
+            NeL::3d
+    )
+    if (WITH_STATIC_DRIVERS)
+        nl_add_static_vid_drivers(nel_3d_driver_it)
+    else ()
+        foreach (driver nel_drv_opengl nel_drv_opengl3 nel_drv_direct3d nel_drv_opengles3)
+            if (TARGET ${driver}_win)
+                add_dependencies(nel_3d_driver_it ${driver}_win)
+            elseif (TARGET ${driver})
+                add_dependencies(nel_3d_driver_it ${driver})
+            endif ()
+        endforeach ()
+    endif ()
+    # Each driver compiles its programs when it starts: a driver that hangs must fail the test, not the run
+    set_tests_properties(nel_3d_driver_it PROPERTIES TIMEOUT 600)
 endif ()
 
 
