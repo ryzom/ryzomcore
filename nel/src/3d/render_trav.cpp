@@ -103,6 +103,8 @@ CRenderTrav::CRenderTrav()
 	_LightTableSize= 0;
 	_MaxLightTableSize= (uint)~0;
 	LightTableLimit = 0;
+	// No light until the first reset of the light setup (resetLightSetup), which sets the lights up
+	_NumLightEnabled = 0;
 	m_DriverLightsPending = false;
 	m_PendingLightContribution = nullptr;
 	m_PendingLocalAttenuation = false;
@@ -984,54 +986,35 @@ void		CRenderTrav::changeLightSetupTable(CLightContribution *lightContribution, 
 
 	if(lightContribution)
 	{
-		// Check if this object's new lights would overflow the table.
-		// Count how many lights need fresh table slots.
-		{
-			uint newLightsNeeded = 0;
-			uint plId = 0;
-			while(lightContribution->PointLight[plId] != nullptr)
-			{
-				if(lightContribution->PointLight[plId]->getTableIndex() < 0)
-					newLightsNeeded++;
-				plId++;
-				if(plId >= NL3D_MAX_LIGHT_CONTRIBUTION)
-					break;
-			}
-			if(_LightTableSize + newLightsNeeded > _MaxLightTableSize)
-			{
-				flushLightTable();
-			}
-		}
-
-		// Build parallel arrays of table indices and factors
+		// Parallel arrays of table indices and factors, the sun in slot 0
 		sint16 tableIndices[NL3D_MAX_LIGHT_CONTRIBUTION + 1];
 		uint8 lightFactors[NL3D_MAX_LIGHT_CONTRIBUTION + 1];
-		uint numLights = 0;
-
-		// Slot 0: Sun
 		tableIndices[0] = 0;
 		lightFactors[0] = lightContribution->SunContribution;
-		numLights = 1;
+		const uint8 *factors = useLocalAttenuation ? lightContribution->Factor : lightContribution->AttFactor;
 
-		// Point lights
+		// The point lights in one walk: a light that is not in the table yet takes the next entry. When the table
+		// has none left for it, the table is flushed, once, and the walk starts again: the lights of the object take
+		// the first entries of the emptied table
+		bool flushed = false;
 		uint plId = 0;
-		while(lightContribution->PointLight[plId] != nullptr)
+		while (plId < NL3D_MAX_LIGHT_CONTRIBUTION && lightContribution->PointLight[plId] != nullptr)
 		{
 			CPointLight *pl = lightContribution->PointLight[plId];
-			uint8 inf;
-			if(useLocalAttenuation)
-				inf = lightContribution->Factor[plId];
-			else
-				inf = lightContribution->AttFactor[plId];
-
-			// Lazy-assign table index if not yet in table
-			if(pl->getTableIndex() < 0)
+			if (pl->getTableIndex() < 0)
 			{
-				sint16 newIdx = (sint16)_LightTableSize;
-				pl->setTableIndex(newIdx);
-				_LightTablePointLights.push_back(pl);
+				if (_LightTableSize >= _MaxLightTableSize && !flushed)
+				{
+					flushLightTable();
+					flushed = true;
+					plId = 0;
+					continue;
+				}
 
 				// Upload raw light to driver table
+				const sint16 newIdx = (sint16)_LightTableSize;
+				pl->setTableIndex(newIdx);
+				_LightTablePointLights.push_back(pl);
 				CLight rawLight;
 				pl->setupDriverLightRaw(rawLight);
 				_LightTableSize = (uint)(newIdx + 1);
@@ -1039,14 +1022,11 @@ void		CRenderTrav::changeLightSetupTable(CLightContribution *lightContribution, 
 				Driver->setLightTableEntry((uint)newIdx, rawLight);
 			}
 
-			tableIndices[numLights] = pl->getTableIndex();
-			lightFactors[numLights] = inf;
-			numLights++;
-
-			plId++;
-			if(plId >= NL3D_MAX_LIGHT_CONTRIBUTION)
-				break;
+			tableIndices[plId + 1] = pl->getTableIndex();
+			lightFactors[plId + 1] = factors[plId];
+			++plId;
 		}
+		const uint numLights = plId + 1;
 
 		// Compute per-object ambient
 		CRGBA perObjectAmbient = lightContribution->computeCurrentAmbient(SunAmbient);
@@ -1058,7 +1038,7 @@ void		CRenderTrav::changeLightSetupTable(CLightContribution *lightContribution, 
 		Driver->setLights(tableIndices, lightFactors, numLights, 0, perObjectAmbient, !useLocalAttenuation);
 
 		// Update _NumLightEnabled for VP light setup
-		_NumLightEnabled = plId + 1;
+		_NumLightEnabled = numLights;
 
 		// _DriverLight[] for the VP light setup, set up when it is read (buildPendingDriverLights). Nothing
 		// that it is set up from changes within the render traversal
