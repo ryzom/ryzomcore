@@ -1813,7 +1813,8 @@ bool CDriverGL3::destroyWindow()
 	if (_hDC)
 		wglMakeCurrent(_hDC, NULL);
 
-	if (_DestroyWindow && _hRC)
+	// the context is the driver's own, also on a window of the application
+	if (_hRC)
 	{
 		wglDeleteContext(_hRC);
 		_hRC = NULL;
