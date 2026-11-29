@@ -61,6 +61,7 @@
 #include "lm_scene_build.h"
 #include "../nel_gltf/mesh_shape_build.h"
 
+#include "../pipeline_max/builtin/scene_impl.h"
 #include "../pipeline_max/builtin/i_node.h"
 #include "../pipeline_max/builtin/node_impl.h"
 #include "../pipeline_max/builtin/reference_maker.h"
@@ -919,6 +920,244 @@ void buildSceneShapes(PMAXLOAD::SLoadedMax &scene, const SSceneBuildOptions &opt
 uint buildNodeAnimation(INode &node, NL3D::CAnimation &animation)
 {
 	return SHAPEANIM::buildNodeAnim(node, animation);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The lightmap scene (moved from the exporter's per-file flow, unchanged in what it collects)
+
+bool nodeHasCoarseLod(INode &node, const SSceneNodes &nodes)
+{
+	CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
+	bool haveCoarse = false;
+	uint count = (uint)getScriptAppDataInt(n, NEL3D_APPDATA_LOD_NAME_COUNT, 0);
+	for (uint l = 0; l < count && l < 10; ++l)
+	{
+		std::string nm = getScriptAppDataStr(n, NEL3D_APPDATA_LOD_NAME + l, "");
+		if (nm.empty()) continue;
+		std::map<std::string, INode *>::const_iterator lodIt = nodes.NodesByName.find(NLMISC::toLowerAscii(nm));
+		if (lodIt == nodes.NodesByName.end()) continue;
+		CNodeImpl *lodNode = dynamic_cast<CNodeImpl *>(lodIt->second);
+		if (getScriptAppDataStr(lodNode, NEL3D_APPDATA_LOD_COARSE_MESH, "") == "1")
+			haveCoarse = true;
+	}
+	return haveCoarse;
+}
+
+void beginLightmapScene(const SSceneNodes &nodes, LMSCENE::SCollector &collector)
+{
+	const std::vector<INode *> &allNodes = nodes.AllNodes;
+	for (uint i = 0; i < allNodes.size(); ++i)
+	{
+		CNodeImpl *n = dynamic_cast<CNodeImpl *>(allNodes[i]);
+		uint count = (uint)getScriptAppDataInt(n, NEL3D_APPDATA_LOD_NAME_COUNT, 0);
+		for (uint l = 0; l < count && l < 10; ++l)
+		{
+			std::string nm = getScriptAppDataStr(n, NEL3D_APPDATA_LOD_NAME + l, "");
+			if (nm.empty())
+				continue;
+			// LOD relations for the scene-graph exclusion sets, on RESOLVED node names
+			// (the appdata value's case may differ from the actual node name)
+			std::map<std::string, INode *>::const_iterator sit = nodes.NodesByName.find(NLMISC::toLowerAscii(nm));
+			if (sit != nodes.NodesByName.end())
+			{
+				std::string slaveName = nodeName(*sit->second);
+				collector.LodSlaveNames.insert(slaveName);
+				collector.LodParents[NLMISC::toLowerAscii(slaveName)].insert(nodeName(*allNodes[i]));
+			}
+		}
+	}
+}
+
+void finishLightmapScene(CSceneClassContainer *ssc, const SSceneNodes &nodes, SNodeTMCache &tmCache,
+    bool exportLighting, const std::string &projectName, LMSCENE::SCollector &collector)
+{
+	const std::vector<INode *> &allNodes = nodes.AllNodes;
+
+	// Persistent node handles (chunk 0x0a32) — light exclusion lists reference nodes
+	// by handle.
+	std::map<uint32, std::string> nodeByHandle;
+	for (uint i = 0; i < allNodes.size(); ++i)
+	{
+		CNodeImpl *n = dynamic_cast<CNodeImpl *>(allNodes[i]);
+		uint32 h;
+		if (n && LMSCENE::nodeHandle(n, h))
+			nodeByHandle[h] = nodeName(*allNodes[i]);
+	}
+
+	// Lights (all scene lights checked for lightmap export, hidden included). The
+	// reference enumerates them by NODE-TREE pre-order recursion (getLightNodeList),
+	// not storage order — the enumeration order decides the light order inside each
+	// lightmap layer and the layer creation order (the §10w tree-vs-storage lesson).
+	{
+		std::map<INode *, std::vector<INode *> > kids;
+		for (uint i = 0; i < allNodes.size(); ++i)
+		{
+			CNodeImpl *n = dynamic_cast<CNodeImpl *>(allNodes[i]);
+			if (n) kids[n->parent()].push_back(n);
+		}
+		std::vector<INode *> stack;
+		INode *sceneRoot = ssc->scene()->rootNode();
+		INode *seeds[2] = { sceneRoot, nullptr };
+		for (int s = 0; s < 2; ++s)
+		{
+			if (s == 1 && seeds[0] == seeds[1]) continue;
+			std::map<INode *, std::vector<INode *> >::iterator it = kids.find(seeds[s]);
+			if (it == kids.end()) continue;
+			for (std::vector<INode *>::const_reverse_iterator ki = it->second.rbegin(); ki != it->second.rend(); ++ki)
+				stack.push_back(*ki);
+		}
+		while (!stack.empty())
+		{
+			INode *node = stack.back();
+			stack.pop_back();
+			NL3D::CLightmapLight light;
+			if (LMSCENE::convertLightmapLight(light, *node, tmCache, nodeByHandle))
+				collector.Scene.Lights.push_back(light);
+			std::map<INode *, std::vector<INode *> >::iterator it = kids.find(node);
+			if (it != kids.end())
+				for (std::vector<INode *>::const_reverse_iterator ki = it->second.rbegin(); ki != it->second.rend(); ++ki)
+					stack.push_back(*ki);
+		}
+	}
+
+	// Occluders
+	SBuildStats occStats; // throwaway (occluder eval failures don't count as skips)
+	for (uint i = 0; i < allNodes.size(); ++i)
+	{
+		INode &node = *allNodes[i];
+		CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
+		if (!n) continue;
+		// Root-level only (the maxscript's `node.parent == undefined` selection)
+		if (dynamic_cast<CNodeImpl *>(n->parent())) continue;
+		std::string name = nodeName(node);
+		CSceneClass *base = baseObjectOf(node, nullptr, nullptr);
+		if (!base || base->classDesc()->superClassId() != SCLASS_GEOMOBJECT) continue;
+		NLMISC::CClassId cid = base->classDesc()->classId();
+		if (cid == CLASSID_RPO) continue; // zones never occlude (RPO::isZone in addNode)
+		if (cid.a() == CLASSID_PARTA_NEL_PS) continue;
+		if (cid == PMAX_EXPORT_IDS::CLASSID_PACS_BOX || cid == PMAX_EXPORT_IDS::CLASSID_PACS_CYL) continue;
+		// Accelerators don't occlude ((accel & 3) == 0 filter in addNode)
+		{
+			int accel = getScriptAppDataInt(n, NEL3D_APPDATA_ACCEL, 32);
+			if ((accel & 3) != 0) continue;
+		}
+		if (collector.OccluderNames.count(name)) continue;
+
+		NL3D::CLightmapSceneMesh occ;
+		occ.NodeName = name;
+		SMaxMeshBaseBuild occMaxBase;
+		Matrix3M occLocalTM = getLocalMatrix(node, tmCache);
+		buildBaseMeshInterface(occ.BaseBuild, occMaxBase, node, tmCache, occLocalTM, exportLighting);
+		// The cast-shadow node flag gates the world (same flag the maxscript selection
+		// and addNode's bCastShadows check read)
+		if (!occ.BaseBuild.bCastShadows) continue;
+		// Occluders evaluate as plain meshes (the reference's createMeshBuild ignores
+		// skinning for the raytrace world)
+		if (!evalAndBuildMesh(node, tmCache, occ.BaseBuild, occMaxBase, occ.MeshBuild, occStats, false))
+			continue;
+		collector.OccluderNames.insert(name);
+		collector.Scene.Occluders.push_back(occ);
+	}
+
+	// Project name = the source scene's file stem (prefixes the lightmap texture names)
+	collector.Scene.ProjectName = projectName;
+}
+
+bool collectLightmapScene(PMAXLOAD::SLoadedMax &scene, const std::string &projectName,
+    const SLightmapSceneOptions &options, NL3D::CLightmapScene &out)
+{
+	out = NL3D::CLightmapScene();
+	if (!scene.Scene)
+		return false;
+	CMaterialParamsScope paramsScope(options.MaterialParams);
+	CSceneClassContainer *ssc = scene.Scene->container();
+	SNodeTMCache tmCache;
+	tmCache.SceneRoot = nullptr;
+	SSceneNodes nodes;
+	collectSceneNodes(ssc, nodes);
+
+	// The exporter's per-file flow in its lightmap-scene-only mode (receivers take the full
+	// build, the other nodes are skipped)
+	LMSCENE::SCollector collector;
+	beginLightmapScene(nodes, collector);
+	SBuildOptions buildOptions;
+	buildOptions.ExportLighting = options.ExportLighting;
+	SBuildStats stats;
+	for (uint i = 0; i < nodes.AllNodes.size(); ++i)
+	{
+		INode &node = *nodes.AllNodes[i];
+		if (!shapeProcessExportsNode(node, nodes))
+			continue;
+		collector.CurrentCoarse = nodeHasCoarseLod(node, nodes);
+		NL3D::IShape *shape = buildNodeShape(node, tmCache, nodes, buildOptions, stats, ssc, &collector, true, nullptr);
+		delete shape;
+	}
+	if (collector.Scene.Receivers.empty())
+		return false;
+	finishLightmapScene(ssc, nodes, tmCache, options.ExportLighting, projectName, collector);
+
+	std::swap(out.ProjectName, collector.Scene.ProjectName);
+	out.Lights.swap(collector.Scene.Lights);
+	out.Occluders.swap(collector.Scene.Occluders);
+	out.Receivers.swap(collector.Scene.Receivers);
+	return true;
+}
+
+void listSceneLights(PMAXLOAD::SLoadedMax &scene, std::vector<SSceneLight> &out)
+{
+	out.clear();
+	if (!scene.Scene)
+		return;
+	CSceneClassContainer *ssc = scene.Scene->container();
+	SNodeTMCache tmCache;
+	tmCache.SceneRoot = nullptr;
+	SSceneNodes nodes;
+	collectSceneNodes(ssc, nodes);
+
+	std::map<uint32, std::string> nodeByHandle;
+	std::map<INode *, std::vector<INode *> > kids;
+	for (uint i = 0; i < nodes.AllNodes.size(); ++i)
+	{
+		CNodeImpl *n = dynamic_cast<CNodeImpl *>(nodes.AllNodes[i]);
+		if (!n)
+			continue;
+		uint32 h;
+		if (LMSCENE::nodeHandle(n, h))
+			nodeByHandle[h] = nodeName(*n);
+		kids[n->parent()].push_back(n);
+	}
+
+	// Node-tree pre-order, as finishLightmapScene
+	std::vector<INode *> stack;
+	INode *sceneRoot = ssc->scene()->rootNode();
+	INode *seeds[2] = { sceneRoot, nullptr };
+	for (int s = 0; s < 2; ++s)
+	{
+		if (s == 1 && seeds[0] == seeds[1]) continue;
+		std::map<INode *, std::vector<INode *> >::iterator it = kids.find(seeds[s]);
+		if (it == kids.end()) continue;
+		for (std::vector<INode *>::const_reverse_iterator ki = it->second.rbegin(); ki != it->second.rend(); ++ki)
+			stack.push_back(*ki);
+	}
+	while (!stack.empty())
+	{
+		INode *node = stack.back();
+		stack.pop_back();
+		CSceneClass *obj = baseObjectOf(*node, nullptr, nullptr);
+		if (obj && obj->classDesc()->superClassId() == SCLASS_LIGHT)
+		{
+			SSceneLight light;
+			light.Node = node;
+			light.Name = nodeName(*node);
+			light.Lightmap = LMSCENE::convertLightmapLight(light.LightmapLight, *node, tmCache, nodeByHandle);
+			light.Realtime = LMSCENE::convertRealtimeLight(light.RealtimeLight, *node, obj, tmCache, light.Sun);
+			out.push_back(light);
+		}
+		std::map<INode *, std::vector<INode *> >::iterator it = kids.find(node);
+		if (it != kids.end())
+			for (std::vector<INode *>::const_reverse_iterator ki = it->second.rbegin(); ki != it->second.rend(); ++ki)
+				stack.push_back(*ki);
+	}
 }
 
 // ---------------------------------------------------------------------------------------------
