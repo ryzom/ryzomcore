@@ -32,8 +32,6 @@
 #include <nel/misc/ucstring.h>
 #include <nel/misc/utf_string_view.h>
 
-#include "param_diff.h"
-
 #include "../../nel_material/material_logic.h"
 #include "../../pipeline_max/scene.h"
 #include "../../pipeline_max/scene_class.h"
@@ -194,6 +192,12 @@ CParamValue otherValue(const CParamValue &v)
 	}
 }
 
+/// Valid UTF-8 without NUL characters: what names and paths take
+bool validText(const std::string &utf8)
+{
+	return utf8.find('\0') == std::string::npos && NLMISC::CUtfStringView(NLMISC::CUtfStringView(utf8).toUtf16()).toUtf8() == utf8;
+}
+
 bool isAscii(const std::string &s)
 {
 	for (std::string::size_type i = 0; i < s.size(); ++i)
@@ -206,14 +210,40 @@ std::string quoted(const std::string &s)
 	return "'" + s + "'";
 }
 
+// Values compared as stored: equal, or the same bits (a NaN read from a file is the value it holds)
+bool sameFloat(float a, float b)
+{
+	return a == b || memcmp(&a, &b, sizeof(float)) == 0;
+}
+
+bool sameValue(const CParamValue &a, const CParamValue &b)
+{
+	if (a == b) return true;
+	if (a.type() != b.type()) return false;
+	if (a.type() == CParamValue::TypeFloat) return sameFloat(a.asFloat(), b.asFloat());
+	if (a.type() == CParamValue::TypeColor)
+		return sameFloat(a.asColor().R, b.asColor().R) && sameFloat(a.asColor().G, b.asColor().G) && sameFloat(a.asColor().B, b.asColor().B);
+	return false;
+}
+
+bool sameTrack(const CParamTrack &a, const CParamTrack &b)
+{
+	if (a.Interpolation != b.Interpolation || a.HasRange != b.HasRange || a.RangeBegin != b.RangeBegin || a.RangeEnd != b.RangeEnd
+	    || a.ControllerClass != b.ControllerClass || a.Keys.size() != b.Keys.size())
+		return false;
+	for (size_t k = 0; k < a.Keys.size(); ++k)
+		if (a.Keys[k].Time != b.Keys[k].Time || !sameFloat(a.Keys[k].Value, b.Keys[k].Value)) return false;
+	return true;
+}
+
 // The texmap fields of two slots (every field but the enable and texgen flags) and their tracks
 bool sameTexmap(const CTextureSlot &a, const CTextureSlot &b)
 {
 	const std::vector<CTexFieldInfo> &fields = texFieldCatalogue();
 	for (size_t f = 0; f < fields.size(); ++f)
-		if (getTexField(a, fields[f].Id) != getTexField(b, fields[f].Id)) return false;
+		if (!sameValue(getTexField(a, fields[f].Id), getTexField(b, fields[f].Id))) return false;
 	for (uint c = 0; c < NumTexMatCoords; ++c)
-		if (a.Tracks[c] != b.Tracks[c]) return false;
+		if (!sameTrack(a.Tracks[c], b.Tracks[c])) return false;
 	return true;
 }
 
@@ -270,7 +300,17 @@ CMaxMaterialWriter::CMaxMaterialWriter(PMAXDOC::CMaxDocument &document)
 			for (size_t k = 0; k < pb2->params().size(); ++k)
 			{
 				const CParamBlock2::SParam &p = pb2->params()[k];
-				if (!p.IsTab || !CParamBlock2::SParam::typeIsRefKind(p.baseType())) continue;
+				if (!CParamBlock2::SParam::typeIsRefKind(p.baseType())) continue;
+				// The older form of a reference: a storage index stored as an inline constant
+				if (!p.IsTab && p.HasConstant && !p.RefBacked && p.I >= 0 && (uint32)p.I < n)
+				{
+					if (CSceneClass *target = m_Container->getByStorageIndex((uint32)p.I))
+					{
+						SReferrer ref = { sc, (sint32)(-0x40000000 - (sint32)p.Id) };
+						m_Referrers[target].push_back(ref);
+					}
+				}
+				if (!p.IsTab) continue;
 				for (size_t e = 0; e < p.TabI.size(); ++e)
 				{
 					if (p.TabI[e] < 0 || (uint32)p.TabI[e] >= n) continue;
@@ -473,6 +513,12 @@ bool CMaxMaterialWriter::fileParams(uint32 index, CMaterialParams &params, std::
 	return true;
 }
 
+void CMaxMaterialWriter::beginPass()
+{
+	m_EditedTexmaps.clear();
+	m_PointedTexmaps.clear();
+}
+
 void CMaxMaterialWriter::forgetReads()
 {
 	m_ParamsCache.clear();
@@ -524,7 +570,7 @@ bool CMaxMaterialWriter::writeName(uint32 index, const std::string &name, bool a
 	if (!apply)
 	{
 		// The checks of setName: valid UTF-8 without NUL
-		if (NLMISC::CUtfStringView(NLMISC::CUtfStringView(name).toUtf16()).toUtf8() != name || name.find('\0') != std::string::npos)
+		if (!validText(name))
 		{
 			problems.push_back(label + ": the name " + quoted(name) + " is not valid UTF-8 text without NUL characters");
 			return false;
@@ -582,15 +628,17 @@ CMaxMaterialWriter::SScalar CMaxMaterialWriter::scalar(uint32 index, TParamId id
 		s.Reason = quoted(info.Name) + " is not stored as a constant and has no controller";
 		return s;
 	}
-	// The controller must drive this parameter only
+	// The controller must drive this parameter only (not another parameter of the same block either)
 	std::map<const CSceneClass *, std::vector<SReferrer>>::const_iterator it = m_Referrers.find(s.Controller);
 	if (it != m_Referrers.end())
 	{
 		for (size_t i = 0; i < it->second.size(); ++i)
 		{
-			if (it->second[i].Owner != s.Block && !isView(it->second[i].Owner))
+			const SReferrer &r = it->second[i];
+			if ((r.Owner != s.Block || r.Slot != (sint32)p->RefSlot) && !isView(r.Owner))
 			{
-				s.Reason = quoted(info.Name) + " is driven by a " + displayName(s.Controller) + " controller that " + describeReferrer(it->second[i]) + " uses too";
+				s.Reason = quoted(info.Name) + " is driven by a " + displayName(s.Controller) + " controller that "
+				    + (r.Owner == s.Block ? std::string("another parameter of the same block") : describeReferrer(r)) + " uses too";
 				return s;
 			}
 		}
@@ -704,6 +752,14 @@ bool CMaxMaterialWriter::writeScalar(uint32 index, TParamId id, const CParamValu
 			problem = quoted(info.Name) + ": tick 0 lies between two keys of its " + displayName(s.Controller) + " controller, where its value is interpolated; edit its keys in the modelling program";
 			return false;
 		}
+	}
+	// A Linear Float controller's keys are written as a whole, with the range set to their span
+	sint32 rs, re;
+	if (lin && lin->range(rs, re) && (rs != times[0] || re != times[n - 1]))
+	{
+		problem = quoted(info.Name) + ": the range of its Linear Float controller (" + NLMISC::toString(rs) + " to " + NLMISC::toString(re)
+		    + ") is not the span of its keys, which writing a key would set";
+		return false;
 	}
 	if (!apply) return true;
 	values[key] = f;
@@ -919,7 +975,7 @@ bool CMaxMaterialWriter::slotExclusive(uint32 index, uint slot, std::string &rea
 }
 
 bool CMaxMaterialWriter::writeSlotInPlace(uint32 index, uint slot, const CTextureSlot &before, const CTextureSlot &after, bool apply,
-    std::vector<std::string> &problems)
+    std::vector<std::string> &problems, bool track)
 {
 	const std::string label = materialLabel(index) + ", texture slot " + NLMISC::toString(slot + 1);
 	const size_t problemsBefore = problems.size();
@@ -952,6 +1008,7 @@ bool CMaxMaterialWriter::writeSlotInPlace(uint32 index, uint slot, const CTextur
 	{
 		CMtlBase *mb = dynamic_cast<CMtlBase *>(texmap);
 		if (!mb || !mb->hasName()) problems.push_back(label + ": the texmap stores no name chunk: adding one is a structural edit");
+		else if (!validText(after.Name)) problems.push_back(label + ": the texmap name " + quoted(after.Name) + " is not valid UTF-8 text without NUL characters");
 		else if (apply && !mb->setName(after.Name, err)) problems.push_back(label + ": the texmap name " + quoted(after.Name) + " cannot be written: " + err);
 	}
 
@@ -993,9 +1050,9 @@ bool CMaxMaterialWriter::writeSlotInPlace(uint32 index, uint slot, const CTextur
 				ok = false;
 			}
 		}
-		if (ok && NLMISC::CUtfStringView(NLMISC::CUtfStringView(after.File).toUtf16()).toUtf8() != after.File)
+		if (ok && !validText(after.File))
 		{
-			problems.push_back(label + ": the path " + quoted(after.File) + " is not valid UTF-8");
+			problems.push_back(label + ": the path " + quoted(after.File) + " is not valid UTF-8 text without NUL characters");
 			ok = false;
 		}
 		if (ok && !isAscii(after.File))
@@ -1071,7 +1128,7 @@ bool CMaxMaterialWriter::writeSlotInPlace(uint32 index, uint slot, const CTextur
 	{
 		for (uint c = 0; c < 7; ++c)
 		{
-			if (beforeValues[c] == afterValues[c]) continue;
+			if (sameFloat(beforeValues[c], afterValues[c])) continue;
 			const PMAXMTL::CUVGenPlacement::TCoord coord = (PMAXMTL::CUVGenPlacement::TCoord)c;
 			float v;
 			if (placement.isAnimated(coord)) problems.push_back(label + ": the " + coordNames[c] + " is animated: edit its keys");
@@ -1088,7 +1145,8 @@ bool CMaxMaterialWriter::writeSlotInPlace(uint32 index, uint slot, const CTextur
 	}
 
 	// Crop
-	const bool cropValues[4] = { before.CropU != after.CropU, before.CropV != after.CropV, before.CropW != after.CropW, before.CropH != after.CropH };
+	const bool cropValues[4] = { !sameFloat(before.CropU, after.CropU), !sameFloat(before.CropV, after.CropV), !sameFloat(before.CropW, after.CropW),
+		!sameFloat(before.CropH, after.CropH) };
 	const float cropAfter[4] = { after.CropU, after.CropV, after.CropW, after.CropH };
 	static const char *cropNames[4] = { "crop U", "crop V", "crop width", "crop height" };
 	for (uint c = 0; c < 4; ++c)
@@ -1112,7 +1170,7 @@ bool CMaxMaterialWriter::writeSlotInPlace(uint32 index, uint slot, const CTextur
 	{
 		const CParamTrack &bt = before.Tracks[c];
 		const CParamTrack &at = after.Tracks[c];
-		if (bt == at) continue;
+		if (sameTrack(bt, at)) continue;
 		const std::string what = label + ", animation of the " + coordNames[s_CoordIndex[c]];
 		CReferenceMaker *ctrl = placement.valid() ? placement.controller((PMAXMTL::CUVGenPlacement::TCoord)s_CoordIndex[c]) : nullptr;
 		CControlFloatLinear *lin = dynamic_cast<CControlFloatLinear *>(ctrl);
@@ -1175,10 +1233,11 @@ bool CMaxMaterialWriter::writeSlotInPlace(uint32 index, uint slot, const CTextur
 		}
 	}
 
-	if (apply && problems.size() == problemsBefore)
+	if (track && problems.size() == problemsBefore)
 	{
+		// Recorded in a check as in a write, so that both see the same conflicts between slots
 		m_EditedTexmaps.insert(texmap);
-		m_TexContent.erase(texmap);
+		if (apply) m_TexContent.erase(texmap);
 	}
 	return problems.size() == problemsBefore;
 }
@@ -1203,6 +1262,12 @@ CSceneClass *CMaxMaterialWriter::findTexmapWith(const CTextureSlot &content) con
 		const NLMISC::CClassId cid = sc->classDesc()->classId();
 		if (cid != PMAXMTL::CLASSID_BITMAP_TEX && cid != PMAXMTL::CLASSID_NEL_MULTI_BITMAP) continue;
 		if (m_EditedTexmaps.count(sc)) continue;
+		// Not the bitmap inside a NeL Multi Bitmap (a slot would share it with that texmap)
+		bool inner = false;
+		std::map<const CSceneClass *, std::vector<SReferrer>>::const_iterator it = m_Referrers.find(sc);
+		for (size_t r = 0; it != m_Referrers.end() && r < it->second.size() && !inner; ++r)
+			inner = it->second[r].Owner->classDesc()->classId() == PMAXMTL::CLASSID_NEL_MULTI_BITMAP;
+		if (inner) continue;
 		if (sameTexmap(texmapContent(sc), content)) return sc;
 	}
 	return nullptr;
@@ -1214,15 +1279,29 @@ bool CMaxMaterialWriter::pointSlot(uint32 index, uint slot, CSceneClass *texmap,
 	const std::string label = materialLabel(index) + ", texture slot " + NLMISC::toString(slot + 1);
 	CReferenceMaker *mtl = dynamic_cast<CReferenceMaker *>(object(index));
 	std::string err;
-	if (apply)
+	if (texmap && m_EditedTexmaps.count(texmap))
 	{
-		if (!PMAXMTL::setNelTexture(mtl, m_NelDef, slot, dynamic_cast<CReferenceMaker *>(texmap), err))
+		problems.push_back(label + ": the texmap it would take is edited by another slot in the same save");
+		return false;
+	}
+	{
+		// What setNelTexture requires
+		CParamBlock2 *textures;
+		uint16 id;
+		const bool record = PMAXMTL::findScriptParam(mtl, m_NelDef, "tTexture_" + NLMISC::toString(slot + 1), textures, id, err);
+		const CParamBlock2::SParam *p = record ? textures->findParam(id) : nullptr;
+		if (!p || p->IsTab || p->baseType() != CParamBlock2::TYPE_TEXMAP || !p->RefBacked || p->RefSlot < 0 || !textures->hasReferencesChunk())
 		{
-			problems.push_back(label + ": " + err);
+			problems.push_back(label + ": the slot is not stored as a texmap reference of the known layout" + (err.empty() ? std::string() : ": " + err));
 			return false;
 		}
-		if (texmap) m_PointedTexmaps.insert(texmap);
 	}
+	if (apply && !PMAXMTL::setNelTexture(mtl, m_NelDef, slot, dynamic_cast<CReferenceMaker *>(texmap), err))
+	{
+		problems.push_back(label + ": " + err);
+		return false;
+	}
+	if (texmap) m_PointedTexmaps.insert(texmap);
 	if (slot != 0) return true;
 
 	// The Standard delegate's diffuse map follows texture slot 1, as the script sets it
@@ -1244,17 +1323,39 @@ bool CMaxMaterialWriter::pointSlot(uint32 index, uint slot, CSceneClass *texmap,
 	const CParamBlock2::SParam *enablesParam = maps ? maps->findParam(s_StdMapsEnables) : nullptr;
 	CStorageRaw *mask = orphanRaw(dynamic_cast<CSceneClass *>(texmaps), s_TexmapsMaskChunk);
 	const bool hasEntry = texmaps && texmaps->nbReferences() > 2 * s_DiffuseMap + 1 && texmaps->getReference(2 * s_DiffuseMap);
-	if (!texmaps || !mapsParam || !enablesParam || !mask || mask->Value.size() != 4 || (texmap && !hasEntry)
-	    || !mapsParam->IsTab || !enablesParam->IsTab || mapsParam->TabI.size() <= s_DiffuseMap || enablesParam->TabI.size() <= s_DiffuseMap
-	    || (mapsParam->TabFlags[s_DiffuseMap] & 0x40) == 0 || (enablesParam->TabFlags[s_DiffuseMap] & 0x40) == 0)
+	// Every part of the entry as the tab setters take it, so that all of them change or none
+	const bool layout = texmaps && mapsParam && enablesParam && mask && mask->Value.size() == 4 && (!texmap || hasEntry) && mapsParam->IsTab
+	    && enablesParam->IsTab && mapsParam->TabComplete && enablesParam->TabComplete && mapsParam->baseType() == CParamBlock2::TYPE_TEXMAP
+	    && enablesParam->baseType() == CParamBlock2::TYPE_BOOL && mapsParam->TabI.size() > s_DiffuseMap && enablesParam->TabI.size() > s_DiffuseMap
+	    && mapsParam->TabFlags.size() > s_DiffuseMap && enablesParam->TabFlags.size() > s_DiffuseMap
+	    && (mapsParam->TabFlags[s_DiffuseMap] & 0x40) != 0 && (enablesParam->TabFlags[s_DiffuseMap] & 0x40) != 0;
+	if (!layout)
 	{
 		notes.push_back(label + ": the Standard delegate holds no diffuse map entry of the known layout; its diffuse map in the modelling program stays as it was");
 		return true;
 	}
+	// The delegate and its maps belong to this material only
+	const CSceneClass *owned[3] = { del, dynamic_cast<CSceneClass *>(texmaps), maps };
+	const CSceneClass *owners[3] = { object(index), del, del };
+	for (uint k = 0; k < 3; ++k)
+	{
+		std::map<const CSceneClass *, std::vector<SReferrer>>::const_iterator it = m_Referrers.find(owned[k]);
+		for (size_t i = 0; it != m_Referrers.end() && i < it->second.size(); ++i)
+		{
+			if (it->second[i].Owner != owners[k] && !isView(it->second[i].Owner))
+			{
+				notes.push_back(label + ": the Standard delegate's maps are shared with " + describeReferrer(it->second[i]) + "; its diffuse map stays as it was");
+				return true;
+			}
+		}
+	}
 	if (!apply) return true;
+	if (!maps->setTabRefIndex(s_StdMapsMaps, s_DiffuseMap, texmap ? (sint32)indexOf(texmap) : -1) || !maps->setTabBool(s_StdMapsEnables, s_DiffuseMap, texmap != nullptr))
+	{
+		problems.push_back(label + ": the Standard delegate's map table did not take the diffuse map");
+		return false;
+	}
 	if (texmap || texmaps->nbReferences() > 2 * s_DiffuseMap + 1) texmaps->setReference(2 * s_DiffuseMap + 1, dynamic_cast<CReferenceMaker *>(texmap));
-	maps->setTabRefIndex(s_StdMapsMaps, s_DiffuseMap, texmap ? (sint32)indexOf(texmap) : -1);
-	maps->setTabBool(s_StdMapsEnables, s_DiffuseMap, texmap != nullptr);
 	uint32 bits;
 	memcpy(&bits, &mask->Value[0], 4);
 	bits = texmap ? (bits | (1u << s_DiffuseMap)) : (bits & ~(1u << s_DiffuseMap));
@@ -1286,8 +1387,8 @@ bool CMaxMaterialWriter::writeSlot(uint32 index, uint slot, const CTextureSlot &
 	}
 	// The slot's own texmap, edited in place
 	std::vector<std::string> inPlace;
-	if (texmap && writeSlotInPlace(index, slot, before, after, false, inPlace))
-		return writeSlotInPlace(index, slot, before, after, apply, problems);
+	if (texmap && writeSlotInPlace(index, slot, before, after, false, inPlace, false))
+		return writeSlotInPlace(index, slot, before, after, apply, problems, true);
 	if (!texmap) inPlace.push_back(label + ": the slot holds no texmap: a new texmap is a structural edit");
 	// Or a texmap the file holds with the new values
 	if (CSceneClass *other = findTexmapWith(after))
@@ -1324,7 +1425,7 @@ bool CMaxMaterialWriter::fieldWritable(uint32 index, uint slot, TTexField field,
 		return false;
 	}
 	std::vector<std::string> problems;
-	if (const_cast<CMaxMaterialWriter *>(this)->writeSlotInPlace(index, slot, before, after, false, problems)) return true;
+	if (const_cast<CMaxMaterialWriter *>(this)->writeSlotInPlace(index, slot, before, after, false, problems, false)) return true;
 	reason = problems.empty() ? std::string("not writable") : problems[0];
 	return false;
 }
@@ -1431,9 +1532,11 @@ bool CMaxMaterialWriter::trackWritable(uint32 index, uint slot, TTexMatCoord coo
 		return false;
 	}
 	CTextureSlot after = before;
-	after.Tracks[coord].Keys[0].Value += 1.f;
+	// A value that differs from the stored one whatever its size
+	const float stored = after.Tracks[coord].Keys[0].Value;
+	after.Tracks[coord].Keys[0].Value = stored + 1.f != stored ? stored + 1.f : (stored != 0.f ? 0.f : 1.f);
 	std::vector<std::string> problems;
-	if (const_cast<CMaxMaterialWriter *>(this)->writeSlotInPlace(index, slot, before, after, false, problems)) return true;
+	if (const_cast<CMaxMaterialWriter *>(this)->writeSlotInPlace(index, slot, before, after, false, problems, false)) return true;
 	reason = problems.empty() ? std::string("not writable") : problems[0];
 	return false;
 }
@@ -1489,15 +1592,28 @@ void CMaxMaterialWriter::writeDelegateValues(uint32 index, const CMaterialParams
 			}
 		}
 	}
+	// The delegate, its shader and their blocks belong to this material only
+	std::string shared;
+	{
+		const CSceneClass *owned[5] = { del, shader, blocks[0], blocks[1], blocks[2] };
+		const CSceneClass *owners[5] = { object(index), del, del, del, shader };
+		for (uint k = 0; k < 5 && shared.empty(); ++k)
+		{
+			std::map<const CSceneClass *, std::vector<SReferrer>>::const_iterator it = owned[k] ? m_Referrers.find(owned[k]) : m_Referrers.end();
+			for (size_t r = 0; it != m_Referrers.end() && r < it->second.size() && shared.empty(); ++r)
+				if (it->second[r].Owner != owners[k] && !isView(it->second[r].Owner)) shared = "the delegate is shared with " + describeReferrer(it->second[r]);
+		}
+	}
 	for (size_t i = 0; i < sizeof(mirrors) / sizeof(mirrors[0]); ++i)
 	{
 		const SMirror &m = mirrors[i];
 		const CParamValue v = getParam(after, m.Param);
-		if (getParam(before, m.Param) == v) continue;
+		if (sameValue(getParam(before, m.Param), v)) continue;
 		CParamBlock2 *pb2 = blocks[m.Where];
 		const CParamBlock2::SParam *p = pb2 ? pb2->findParam(m.Id) : nullptr;
 		std::string why;
-		if (!del || del->classDesc()->classId() != s_StdMat2ClassId) why = "the material has no Standard delegate";
+		if (!shared.empty()) why = shared;
+		else if (!del || del->classDesc()->classId() != s_StdMat2ClassId) why = "the material has no Standard delegate";
 		else if (m.Where == 2 && (!shader || shader->classDesc()->classId() != s_BlinnClassId)) why = "the delegate's shader is a " + displayName(shader) + ", not Blinn";
 		else if (!p) why = "the delegate does not store it";
 		else if (p->IsTab || !p->HasConstant) why = "a " + displayName(dynamic_cast<CSceneClass *>(pb2->refValue(*p))) + " controller drives it on the delegate";
@@ -1541,7 +1657,7 @@ bool CMaxMaterialWriter::writeMaterial(uint32 index, const CMaterialParams &afte
 	{
 		if (rows[i].Type == ParamTexMap) continue;
 		const CParamValue v = getParam(after, rows[i].Id);
-		if (getParam(before, rows[i].Id) == v) continue;
+		if (sameValue(getParam(before, rows[i].Id), v)) continue;
 		if (shaderChanged && (rows[i].Flags & FlagDerived)) continue;
 		std::string problem;
 		if (!writeScalar(index, rows[i].Id, v, apply, problem)) problems.push_back(label + ": " + problem);
@@ -1554,8 +1670,8 @@ bool CMaxMaterialWriter::writeMaterial(uint32 index, const CMaterialParams &afte
 		CMtlBase *mb = dynamic_cast<CMtlBase *>(object(index));
 		if (!mb->hasName()) problems.push_back(label + ": the material stores no name chunk: adding one is a structural edit");
 		else if (apply && !mb->setName(after.Name, reason)) problems.push_back(label + ": the name " + quoted(after.Name) + " cannot be written: " + reason);
-		else if (!apply && NLMISC::CUtfStringView(NLMISC::CUtfStringView(after.Name).toUtf16()).toUtf8() != after.Name)
-			problems.push_back(label + ": the name " + quoted(after.Name) + " is not valid UTF-8");
+		else if (!apply && !validText(after.Name))
+			problems.push_back(label + ": the name " + quoted(after.Name) + " is not valid UTF-8 text without NUL characters");
 	}
 
 	// Texture slots
@@ -1586,17 +1702,27 @@ std::vector<std::string> paramDifferences(const CMaterialParams &file, const CMa
 	std::vector<std::string> out;
 	if (file.Kind != document.Kind) out.push_back("the material kind differs");
 	if (file.Version != document.Version) out.push_back("the script version is " + NLMISC::toString(file.Version) + " in the file and " + NLMISC::toString(document.Version) + " in the document");
-	SParamsDiff diff = diffParams(file, document);
-	if (diff.NameChanged) out.push_back("the name is " + quoted(file.Name) + " in the file and " + quoted(document.Name) + " in the document");
-	for (size_t i = 0; i < diff.Edits.size(); ++i)
+	if (file.Name != document.Name) out.push_back("the name is " + quoted(file.Name) + " in the file and " + quoted(document.Name) + " in the document");
+	const std::vector<CParamInfo> &rows = paramCatalogue();
+	for (size_t i = 0; i < rows.size(); ++i)
 	{
-		const CParamKey &key = diff.Edits[i].Key;
-		std::string name = paramInfo(key.Param).Name;
-		if (key.isTexField()) name += "." + texFieldInfo(key.Field).Name;
-		out.push_back(name + " is " + diff.Edits[i].Old.toString() + " in the file and " + diff.Edits[i].New.toString() + " in the document");
+		if (rows[i].Type == ParamTexMap) continue;
+		const CParamValue a = getParam(file, rows[i].Id), b = getParam(document, rows[i].Id);
+		if (!sameValue(a, b)) out.push_back(rows[i].Name + " is " + a.toString() + " in the file and " + b.toString() + " in the document");
 	}
-	for (size_t i = 0; i < diff.Tracks.size(); ++i)
-		out.push_back("the animation of " + texFieldInfo(texMatCoordField(diff.Tracks[i].Track.Coord)).Name + " of texture slot " + NLMISC::toString(diff.Tracks[i].Track.Slot + 1) + " differs");
+	const std::vector<CTexFieldInfo> &fields = texFieldCatalogue();
+	for (uint s = 0; s < NumTextureSlots; ++s)
+	{
+		for (size_t f = 0; f < fields.size(); ++f)
+		{
+			const CParamValue a = getTexField(file.Slots[s], fields[f].Id), b = getTexField(document.Slots[s], fields[f].Id);
+			if (!sameValue(a, b))
+				out.push_back(paramInfo(textureParam(s)).Name + "." + fields[f].Name + " is " + a.toString() + " in the file and " + b.toString() + " in the document");
+		}
+		for (uint c = 0; c < NumTexMatCoords; ++c)
+			if (!sameTrack(file.Slots[s].Tracks[c], document.Slots[s].Tracks[c]))
+				out.push_back("the animation of " + texFieldInfo(texMatCoordField((TTexMatCoord)c)).Name + " of texture slot " + NLMISC::toString(s + 1) + " differs");
+	}
 	if (!(file.Notes == document.Notes)) out.push_back("the notes about stored values differ");
 	return out;
 }

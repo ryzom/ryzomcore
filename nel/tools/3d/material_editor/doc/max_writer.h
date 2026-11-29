@@ -140,6 +140,9 @@ public:
 	/// apply may leave part of the edit in the scene: the document is not to be saved then.
 	bool writeMaterial(uint32 index, const NLMTL::CMaterialParams &after, bool apply, std::vector<std::string> &problems,
 	    std::vector<std::string> &notes);
+	/// Starts a check or a write of a whole document: forgets which texmaps the previous one edited
+	/// in place or pointed slots at (a check and the write after it must see the same conflicts).
+	void beginPass();
 	/// The name of a Multi/Sub-Object (NeL materials take theirs from writeMaterial).
 	bool writeName(uint32 index, const std::string &name, bool apply, std::vector<std::string> &problems);
 
@@ -223,8 +226,10 @@ private:
 	bool fieldWritable(uint32 index, uint slot, NLMTL::TTexField field, std::string &reason) const;
 	bool writeSlot(uint32 index, uint slot, const NLMTL::CTextureSlot &before, const NLMTL::CTextureSlot &after, bool apply,
 	    std::vector<std::string> &problems, std::vector<std::string> &notes);
+	/// track: record the texmap as edited (the writes of a save and their check, not the probes of
+	/// the capability queries)
 	bool writeSlotInPlace(uint32 index, uint slot, const NLMTL::CTextureSlot &before, const NLMTL::CTextureSlot &after, bool apply,
-	    std::vector<std::string> &problems);
+	    std::vector<std::string> &problems, bool track);
 	PIPELINE::MAX::CSceneClass *findTexmapWith(const NLMTL::CTextureSlot &content) const;
 	const NLMTL::CTextureSlot &texmapContent(PIPELINE::MAX::CSceneClass *texmap) const;
 	bool pointSlot(uint32 index, uint slot, PIPELINE::MAX::CSceneClass *texmap, bool apply, std::vector<std::string> &problems,

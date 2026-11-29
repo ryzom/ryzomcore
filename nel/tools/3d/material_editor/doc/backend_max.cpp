@@ -615,6 +615,7 @@ bool CMaxBackend::rebuildShapes(const CDocument &document, const std::vector<TNo
 
 void CMaxBackend::collectChanges(const CDocument &document, CMaxMaterialWriter &writer, bool apply, QStringList &problems, QStringList &notes) const
 {
+	writer.beginPass();
 	// Structure: the nodes of the load, each of its kind and with its sub-materials
 	const std::vector<TNodeId> ids = document.nodeIds();
 	for (size_t i = 0; i < ids.size(); ++i)
@@ -721,7 +722,15 @@ bool CMaxBackend::save(const CDocument &document, QString &error)
 	options.OverwriteChanged = true;
 	if (!fresh.save(err, options))
 	{
-		error = QString("Saving '%1' failed: %2.").arg(m_Context.Path, fromUtf8(err));
+		// The helper leaves the file as it was, unless its last comparison failed after the replace
+		std::vector<uint8> now;
+		std::string restoreError;
+		bool restored = true;
+		if (!PMAXDOC::readFileBytes(path, now, restoreError) || now != disk)
+			restored = PMAXDOC::replaceFileBytes(path, disk, restoreError);
+		error = QString("Saving '%1' failed: %2.%3")
+		            .arg(m_Context.Path, fromUtf8(err),
+		                restored ? QString() : QString(" The file could not be put back (%1): the copy from before the first save is '%2.bak'.").arg(fromUtf8(restoreError), m_Context.Path));
 		return false;
 	}
 

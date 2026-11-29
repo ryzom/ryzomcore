@@ -1227,7 +1227,7 @@ TEST_F(CUTMtledDocMaxSave, CapabilitiesAgreeWithTheSave)
 	const char *files[] = { SAVE_STATIC, SAVE_CHARACTER, SAVE_WATERFALL, SAVE_DERIVED };
 	CSession session;
 	ASSERT_TRUE(init(session));
-	uint allowedEdits = 0, forbiddenTried = 0, forbiddenAccepted = 0;
+	uint allowedEdits = 0, forbiddenTried = 0, forbiddenAccepted = 0, pasteSaved = 0, pasteRefused = 0;
 	for (size_t f = 0; f < sizeof(files) / sizeof(files[0]); ++f)
 	{
 		SCOPED_TRACE(files[f]);
@@ -1283,10 +1283,65 @@ TEST_F(CUTMtledDocMaxSave, CapabilitiesAgreeWithTheSave)
 			expectSaveOk(doc);
 			expectReloadEquals(doc);
 		}
+		// The texmap of one slot pasted into another (and the first one's file changed): the backend's
+		// answer and the save agree either way
+		for (int e = 0; e < 8; ++e)
+		{
+			// Two slots of a material (or of two materials) holding texmaps of one kind, not animated
+			std::vector<std::pair<TNodeId, uint>> candidates;
+			for (size_t i = 0; i < nel.size(); ++i)
+				for (uint s = 0; s < NumTextureSlots; ++s)
+				{
+					const CTextureSlot &slot = doc->node(nel[i])->params().Slots[s];
+					bool animated = false;
+					for (uint c = 0; c < NumTexMatCoords; ++c)
+						animated = animated || !slot.Tracks[c].empty();
+					if ((slot.Kind == TexMapBitmap || slot.Kind == TexMapMultiBitmap) && !animated) candidates.push_back(std::make_pair(nel[i], s));
+				}
+			if (candidates.size() < 2) break;
+			const std::pair<TNodeId, uint> a = candidates[rng() % candidates.size()], b = candidates[rng() % candidates.size()];
+			const TNodeId id = a.first;
+			const uint to = a.second;
+			const CTextureSlot &source = doc->node(b.first)->params().Slots[b.second];
+			const CMaterialParams &p = doc->node(id)->params();
+			if (a == b || p.Slots[to].Kind != source.Kind) continue;
+			std::vector<CParamChange> changes;
+			for (size_t k = 0; k < fields.size(); ++k)
+			{
+				if (fields[k].Id == TexFieldKind || fields[k].Id == TexFieldClassName) continue;
+				const CParamValue v = getTexField(source, fields[k].Id);
+				if (v != getTexField(p.Slots[to], fields[k].Id)) changes.push_back(CParamChange(CParamKey(textureParam(to), fields[k].Id), v));
+			}
+			QString why;
+			if (changes.empty()) continue;
+			const std::vector<uint8> before = bytesOf(copy);
+			const int stackIndex = doc->undoStack()->index();
+			if (!doc->setParams(id, changes, 0, QString(), &why)) continue;
+			// And now and then the source's own file changed in the same save
+			if (rng() % 2 && source.Kind == TexMapBitmap)
+				doc->setParam(b.first, CParamKey(textureParam(b.second), TexFieldFile), CParamValue::fromString("R:\\graphics\\e3_test\\pasted.tga"));
+			const QStringList unwritable = backend->unwritableChanges(*doc);
+			const TSaveResult result = doc->save(SaveIfUnchangedOnDisk, &why);
+			if (unwritable.isEmpty())
+			{
+				++pasteSaved;
+				EXPECT_EQ(SaveOk, result) << "the backend said the paste was writable: " << toUtf8(why);
+				if (result == SaveOk) expectReloadEquals(doc);
+			}
+			else
+			{
+				++pasteRefused;
+				EXPECT_EQ(SaveFailed, result);
+				EXPECT_TRUE(bytesOf(copy) == before);
+				while (doc->undoStack()->index() > stackIndex)
+					doc->undoStack()->undo();
+			}
+		}
 		expectUndoAllGivesOriginal(doc, original);
 		session.close(doc);
 	}
-	std::cout << allowedEdits << " allowed edits saved; " << forbiddenTried << " forbidden edits tried, " << forbiddenAccepted << " of them taken by the model and refused by the save" << std::endl;
+	std::cout << allowedEdits << " allowed edits saved; " << forbiddenTried << " forbidden edits tried, " << forbiddenAccepted << " of them taken by the model and refused by the save; "
+	          << pasteSaved << " pasted texmaps saved, " << pasteRefused << " refused" << std::endl;
 	EXPECT_GT(allowedEdits, 20u);
 }
 
@@ -1300,6 +1355,8 @@ struct SPropertyOptions
 	uint Count;
 	uint32 Seed;
 	uint Shard, Shards;
+	/// Only the files whose path holds one of these (comma separated), all when empty
+	std::vector<std::string> Match;
 	SPropertyOptions()
 	    : Count(500)
 	    , Seed(1)
@@ -1323,6 +1380,7 @@ SPropertyOptions propertyOptions()
 		std::string k = parts[i].substr(0, eq), val = parts[i].substr(eq + 1);
 		if (k == "count") NLMISC::fromString(val, o.Count);
 		else if (k == "seed") NLMISC::fromString(val, o.Seed);
+		else if (k == "match") NLMISC::explode(val, std::string(","), o.Match, true);
 		else if (k == "shard")
 		{
 			std::string::size_type sl = val.find('/');
@@ -1365,6 +1423,7 @@ TEST_F(CUTMtledDocMaxSave, DISABLED_CorpusProperty)
 	}
 	std::mt19937 pick(opt.Seed);
 	std::shuffle(all.begin(), all.end(), pick);
+	const bool filtered = !opt.Match.empty();
 
 	// Files are taken in that order until the shard has its share of files with writable NeL materials
 	const uint share = (opt.Count + opt.Shards - 1) / opt.Shards;
@@ -1374,6 +1433,10 @@ TEST_F(CUTMtledDocMaxSave, DISABLED_CorpusProperty)
 	{
 		if ((f % opt.Shards) != opt.Shard) continue;
 		const std::string rel = all[f];
+		bool matched = !filtered;
+		for (size_t m = 0; m < opt.Match.size() && !matched; ++m)
+			matched = rel.find(opt.Match[m]) != std::string::npos;
+		if (!matched) continue;
 		++files;
 		CSession session;
 		ASSERT_TRUE(init(session));
@@ -1420,6 +1483,7 @@ TEST_F(CUTMtledDocMaxSave, DISABLED_CorpusProperty)
 		const uint wanted = 1 + rng() % 6;
 		std::set<TNodeId> editedNodes;
 		uint done = 0;
+		std::string log;
 		const std::vector<CParamInfo> &rows = paramCatalogue();
 		const std::vector<CTexFieldInfo> &fields = texFieldCatalogue();
 		for (uint tries = 0; tries < 200 && done < wanted; ++tries)
@@ -1428,10 +1492,18 @@ TEST_F(CUTMtledDocMaxSave, DISABLED_CorpusProperty)
 			const uint what = rng() % 10;
 			QString why;
 			bool ok = false;
+			std::string what_;
 			if (what == 0 && backend->paramWritable(id, CParamKey(P_iShaderType)))
-				ok = doc->setShaderType(id, 1 + (sint32)(rng() % paramInfo(P_iShaderType).Items.size()), &why);
+			{
+				const sint32 t = 1 + (sint32)(rng() % paramInfo(P_iShaderType).Items.size());
+				ok = doc->setShaderType(id, t, &why);
+				what_ = NLMISC::toString("shader=%d", t);
+			}
 			else if (what == 1 && backend->nameWritable(id))
+			{
 				ok = doc->rename(id, doc->node(id)->name() + "_p", &why);
+				what_ = "rename";
+			}
 			else if (what == 2)
 			{
 				const uint s = rng() % NumTextureSlots;
@@ -1441,13 +1513,17 @@ TEST_F(CUTMtledDocMaxSave, DISABLED_CorpusProperty)
 				{
 					t.Keys[rng() % t.Keys.size()].Value += 0.25f;
 					ok = doc->setTrack(id, s, (TTexMatCoord)c, t, 0, &why);
+					what_ = NLMISC::toString("track%u.%u", s + 1, c);
 				}
 			}
 			else if (what == 3)
 			{
 				const uint s = rng() % NumTextureSlots;
 				if (backend->texMapKindWritable(id, s, TexMapNone) && doc->node(id)->params().Slots[s].Kind != TexMapNone)
+				{
 					ok = doc->setTexMapKind(id, s, TexMapNone, &why);
+					what_ = NLMISC::toString("clear%u", s + 1);
+				}
 			}
 			else
 			{
@@ -1461,11 +1537,13 @@ TEST_F(CUTMtledDocMaxSave, DISABLED_CorpusProperty)
 				if (!key.isTexField()) v = randomScalar(info, getValue(doc->node(id)->params(), key), rng);
 				else if (!randomTexField(key.Field, getValue(doc->node(id)->params(), key), rng, v)) continue;
 				ok = doc->setParam(id, key, v, 0, &why);
+				what_ = info.Name + (key.isTexField() ? "." + texFieldInfo(key.Field).Name : std::string()) + "=" + v.toString();
 			}
 			if (ok && doc->isDirty())
 			{
 				++done;
 				editedNodes.insert(id);
+				log += " [" + toUtf8(doc->node(id)->name()) + ": " + what_ + "]";
 			}
 		}
 		if (!doc->isDirty())
@@ -1574,6 +1652,7 @@ TEST_F(CUTMtledDocMaxSave, DISABLED_CorpusProperty)
 			ADD_FAILURE() << rel << ": undoing every edit and saving does not give the original file";
 		}
 		std::cout << "PROPERTY " << rel << " edits=" << done << " materials=" << editedNodes.size() << " saved reload=" << (reloadOk ? "ok" : "FAIL") << exportNote << std::endl;
+		std::cout << "PROPERTY-EDITS" << log << std::endl;
 		session.close(doc);
 		NLMISC::CFile::deleteFile(copy);
 		NLMISC::CFile::deleteFile(copy + ".bak");
@@ -1583,6 +1662,137 @@ TEST_F(CUTMtledDocMaxSave, DISABLED_CorpusProperty)
 	          << " reload-failed=" << reloadFailures << " export-differs=" << exportFailures << " other-shapes-differ=" << otherShapeDiffs
 	          << " edited-shapes-material-only=" << materialOnly << " edited-shapes-rebuilt=" << shapeRebuilds << " edited-not-mesh=" << notMesh
 	          << " undo-not-identical=" << undoFailures << std::endl;
+}
+
+namespace {
+
+/// A reason without the names it quotes, for counting
+std::string reasonKind(const QString &reason)
+{
+	std::string s = toUtf8(reason), out;
+	bool inQuote = false;
+	for (size_t i = 0; i < s.size(); ++i)
+	{
+		if (s[i] == '\'')
+		{
+			inQuote = !inQuote;
+			if (!inQuote) out += "'*'";
+			continue;
+		}
+		if (!inQuote) out += s[i];
+	}
+	for (size_t i = 0; i < out.size(); ++i)
+		if (out[i] >= '0' && out[i] <= '9') out[i] = '#';
+	return out.substr(0, 150);
+}
+
+struct STally
+{
+	uint Yes, No;
+	std::map<std::string, uint> Reasons;
+	STally()
+	    : Yes(0)
+	    , No(0)
+	{
+	}
+	void add(bool ok, const QString &why)
+	{
+		if (ok) ++Yes;
+		else
+		{
+			++No;
+			++Reasons[reasonKind(why)];
+		}
+	}
+};
+
+} // namespace
+
+// What the writer can write over a sample of the folder (same options as the property test): per
+// key the materials where it can, and the reasons where it cannot. Opens the files of the folder
+// read-only; prints a table.
+TEST_F(CUTMtledDocMaxSave, DISABLED_CorpusWritability)
+{
+	const SPropertyOptions opt = propertyOptions();
+	std::vector<std::string> all;
+	{
+		std::vector<std::string> files;
+		NLMISC::CPath::getPathContent(m_Graphics, true, false, true, files);
+		for (size_t i = 0; i < files.size(); ++i)
+			if (NLMISC::toLowerAscii(NLMISC::CFile::getExtension(files[i])) == "max") all.push_back(files[i].substr(m_Graphics.size()));
+		std::sort(all.begin(), all.end());
+	}
+	std::mt19937 pick(opt.Seed);
+	std::shuffle(all.begin(), all.end(), pick);
+	std::map<std::string, STally> keys;
+	STally materials, files;
+	uint withNel = 0;
+	for (size_t f = 0; f < all.size() && withNel < opt.Count; ++f)
+	{
+		CSession session;
+		ASSERT_TRUE(init(session));
+		CDocument *doc = session.open(QString::fromStdString(m_Graphics + all[f]), OpenBlocking);
+		if (!doc || !doc->isLoaded())
+		{
+			if (doc) session.close(doc);
+			continue;
+		}
+		files.add(!doc->readOnly(), doc->readOnlyReason());
+		CMaxBackend *backend = maxBackend(doc);
+		const std::vector<TNodeId> ids = doc->nodeIds();
+		bool any = false;
+		for (size_t i = 0; i < ids.size(); ++i)
+		{
+			const CMaterialNode *n = doc->node(ids[i]);
+			if (n->kind() != NodeNel) continue;
+			any = true;
+			QString why;
+			const bool ok = backend->materialWritable(ids[i], &why);
+			materials.add(ok, why);
+			if (!ok) continue;
+			keys["(name)"].add(backend->nameWritable(ids[i], &why), why);
+			const std::vector<CParamInfo> &rows = paramCatalogue();
+			for (size_t r = 0; r < rows.size(); ++r)
+			{
+				if (rows[r].Type == ParamTexMap || rows[r].Since > n->params().Version) continue;
+				std::string name = rows[r].Name;
+				if (rows[r].Slot >= 0 && rows[r].Block != BlockTextures) name = name.substr(0, name.size() - 1) + "N";
+				keys[name].add(backend->paramWritable(ids[i], CParamKey(rows[r].Id), &why), why);
+			}
+			for (uint s = 0; s < NumTextureSlots; ++s)
+			{
+				const CTextureSlot &slot = n->params().Slots[s];
+				if (slot.Kind == TexMapNone) continue;
+				const std::string kind = slot.Kind == TexMapBitmap ? "bitmap" : (slot.Kind == TexMapMultiBitmap ? "multi" : "other");
+				keys["slot." + kind + ".clear"].add(backend->texMapKindWritable(ids[i], s, TexMapNone, &why), why);
+				const std::vector<CTexFieldInfo> &fields = texFieldCatalogue();
+				for (size_t k = 0; k < fields.size(); ++k)
+				{
+					const TTexField field = fields[k].Id;
+					if (field == TexFieldKind || field == TexFieldClassName || (field >= TexFieldCubeFile1 && field < TexFieldCubeFile1 + (int)NumCubeFaces)) continue;
+					if (slot.Kind != TexMapMultiBitmap && field >= TexFieldMultiFile1 && field < TexFieldMultiFile1 + (int)NumMultiBitmapFiles) continue;
+					keys["slot." + kind + "." + fields[k].Name].add(backend->paramWritable(ids[i], CParamKey(textureParam(s), field), &why), why);
+				}
+				for (uint c = 0; c < NumTexMatCoords; ++c)
+					if (!slot.Tracks[c].Keys.empty())
+						keys["track." + std::string(slot.Tracks[c].Interpolation == CParamTrack::Linear ? "linear" : "bezier")].add(backend->trackWritable(ids[i], s, (TTexMatCoord)c, &why), why);
+			}
+		}
+		if (any) ++withNel;
+		session.close(doc);
+	}
+	std::cout << "WRITABILITY files=" << (files.Yes + files.No) << " read-only=" << files.No << " with-nel=" << withNel << " nel-materials=" << (materials.Yes + materials.No)
+	          << " writable=" << materials.Yes << std::endl;
+	for (std::map<std::string, uint>::const_iterator it = files.Reasons.begin(); it != files.Reasons.end(); ++it)
+		std::cout << "WRITABILITY   read-only " << it->second << " x " << it->first << std::endl;
+	for (std::map<std::string, uint>::const_iterator it = materials.Reasons.begin(); it != materials.Reasons.end(); ++it)
+		std::cout << "WRITABILITY   material " << it->second << " x " << it->first << std::endl;
+	for (std::map<std::string, STally>::const_iterator it = keys.begin(); it != keys.end(); ++it)
+	{
+		std::cout << "WRITABILITY " << it->first << " " << it->second.Yes << "/" << (it->second.Yes + it->second.No) << std::endl;
+		for (std::map<std::string, uint>::const_iterator r = it->second.Reasons.begin(); r != it->second.Reasons.end(); ++r)
+			std::cout << "WRITABILITY   " << r->second << " x " << r->first << std::endl;
+	}
 }
 
 #endif
