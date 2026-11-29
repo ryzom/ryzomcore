@@ -96,6 +96,10 @@ void CDriverD3D::setLightInternal (uint8 index, const CLight &light)
 		// Ref on the state
 		D3DLIGHT9 &lightRef = _LightCache[index].Light;
 		lightRef.Type = RemapLightTypeNeL2D3D[light.getMode ()];
+		// A spot whose cutoff is a half turn or more has no cone, as a cutoff of 180 degrees in legacy OpenGL: a
+		// point light, whose exponent does not matter
+		if (light.getMode() == CLight::SpotLight && light.getCutoff() >= (float)NLMISC::Pi)
+			lightRef.Type = D3DLIGHT_POINT;
 		NL_D3DCOLORVALUE_RGBA(lightRef.Diffuse, light.getDiffuse());
 		NL_D3DCOLORVALUE_RGBA(lightRef.Specular, light.getSpecular());
 		NL_D3DCOLORVALUE_RGBA(lightRef.Ambient, light.getAmbiant());
@@ -126,7 +130,10 @@ void CDriverD3D::setLightInternal (uint8 index, const CLight &light)
 			else
 			{
 				// The cone of OpenGL, with an inner cone where its light is still 0.9 of the one on the axis and a
-				// linear falloff to the edge, where the light of OpenGL ends at once
+				// linear falloff to the edge, where the light of OpenGL ends at once. This is near the spot of
+				// OpenGL, not the same: in the case lit_spot of the driver test (cutoff 0.6, exponent 1) the pictures
+				// of the two differ by 0.40 of 255 on average and by up to 46 at the edge of the cone, more than 27 on
+				// 0.5 % of the pixels
 				lightRef.Phi = 2.f * cutoff;
 				float divid = exponent;
 				if (divid == 0.f)
