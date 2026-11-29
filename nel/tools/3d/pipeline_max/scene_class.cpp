@@ -5,6 +5,7 @@
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 4.7
  * \author Claude Sonnet 5
+ * \author Claude Opus 5.5
  * CSceneClass
  */
 
@@ -279,6 +280,50 @@ void CSceneClass::putChunk(uint16 id, IStorageObject *storageObject)
 	// m_OrphanedChunks would splice through the iterator's list — same effect on this list,
 	// but leaves the orphan list's size counter wrong).
 	m_Chunks.insert(m_PutChunkInsert, TStorageObjectWithId(id, storageObject));
+}
+
+bool CSceneClass::spliceOrphans(uint pos, uint removeCount, const TStorageObjectContainer &insert)
+{
+	if (m_ChunksOwnsPointers) return false; // not parsed
+	if ((size_t)pos + removeCount > m_OrphanedChunks.size()) return false;
+	TStorageObjectIterator first = m_OrphanedChunks.begin();
+	for (uint i = 0; i < pos; ++i) ++first;
+	TStorageObjectIterator last = first;
+	for (uint i = 0; i < removeCount; ++i) ++last;
+	// The orphan that follows the run anchors the insertion in the parse-time list.
+	IStorageObject *anchor = last != m_OrphanedChunks.end() ? last->second : nullptr;
+	if (!m_Chunks.empty())
+	{
+		for (TStorageObjectIterator it = first; it != last; ++it)
+		{
+			for (TStorageObjectIterator ct = m_Chunks.begin(); ct != m_Chunks.end(); ++ct)
+			{
+				if (ct->second == it->second)
+				{
+					m_Chunks.erase(ct);
+					break;
+				}
+			}
+		}
+		TStorageObjectIterator at = m_Chunks.end();
+		if (anchor)
+		{
+			for (TStorageObjectIterator ct = m_Chunks.begin(); ct != m_Chunks.end(); ++ct)
+			{
+				if (ct->second == anchor)
+				{
+					at = ct;
+					break;
+				}
+			}
+		}
+		m_Chunks.insert(at, insert.begin(), insert.end());
+	}
+	for (TStorageObjectIterator it = first; it != last; ++it)
+		delete it->second;
+	TStorageObjectIterator after = m_OrphanedChunks.erase(first, last);
+	m_OrphanedChunks.insert(after, insert.begin(), insert.end());
+	return true;
 }
 
 uint16 CSceneClass::peekChunk()

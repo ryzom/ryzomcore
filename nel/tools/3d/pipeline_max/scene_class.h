@@ -5,6 +5,7 @@
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 4.7
  * \author Claude Sonnet 5
+ * \author Claude Opus 5.5
  * CSceneClass
  */
 
@@ -123,6 +124,16 @@ public:
 	//! \name Read access to internal data, provided for browsing trough the file from code
 	//@{
 	inline const TStorageObjectContainer &orphanedChunks() const { return m_OrphanedChunks; }
+	//@}
+
+	//! \name Orphan edit (valid between parse and clean)
+	//@{
+	/// Replace a run of orphaned chunks: remove \a removeCount chunks starting at orphan position
+	/// \a pos (they are deleted) and insert \a insert in their place (ownership passes to this
+	/// object). The parse-time chunk list, which holds the same chunks until clean, is kept in
+	/// step, so readers of either list see the edit. Returns false and changes nothing when the
+	/// object is not parsed or the run is out of range.
+	bool spliceOrphans(uint pos, uint removeCount, const TStorageObjectContainer &insert);
 	//@}
 
 	//! \name Scene utility access
