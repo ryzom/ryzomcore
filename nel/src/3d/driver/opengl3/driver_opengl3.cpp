@@ -386,12 +386,13 @@ CDriverGL3::CDriverGL3()
 	
 	// for GL ES 3.0 compatibility
 #ifdef USE_OPENGLES3
-	m_PPClipPlanes = true; // GL ES 3.0: use PP-based clip plane discard, no native gl_ClipDistance
+	m_PPClipPlanes = true; // GL ES 3.0: PP-based clip plane discard, unless setupDisplay finds gl_ClipDistance
 	m_LinkedMegaShaders = true; // GL ES 3.0: always use linked VP+PP programs, SSO not available
 	m_SupportSSO = false; // GL ES 3.0: SSO not available (no GL_ARB_separate_shader_objects)
 #else
-	m_PPClipPlanes = false; // GL 3.3: use native gl_ClipDistance
+	m_PPClipPlanes = false; // GL 3.3: use native gl_ClipDistance (in GLSL 3.30 where ES shaders lack it)
 	m_LinkedMegaShaders = true; // GL 3.3: also useful, set true for both
+	m_LinkedDesktopGLSL = false; // GL 3.3: chosen by setupDisplay
 	m_SupportSSO = true; // GL 3.3: separable shader objects supported
 #endif
 	_DriverGLStates.setPPClipPlanes(m_PPClipPlanes);
@@ -489,17 +490,6 @@ bool CDriverGL3::setupDisplay()
 		nlwarning("Missing required GL 3.30 Core features. Update your driver");
 		throw EBadDisplay("Missing required GL 3.30 Core features. Update your driver");
 	}
-#ifndef USE_OPENGLES3
-	// The linked programs are written in the OpenGL ES 3.00 shading language, the language of the
-	// OpenGL ES and WebGL builds of this driver. A context without it (OpenGL 4.1 on macOS) compiles
-	// none of them: the combined programs are then the separable ones only.
-	m_LinkedMegaShaders = true;
-	if (!_Extensions.ARBES3Compatibility)
-	{
-		nlwarning("3D: The context has no OpenGL ES 3.00 shading language (OpenGL 4.3 or GL_ARB_ES3_compatibility): the combined programs are separable programs only, none is linked");
-		m_LinkedMegaShaders = false;
-	}
-#endif
 	if (m_SupportSSO)
 	{
 		if (!_Extensions.ARBSeparateShaderObjects)
@@ -517,27 +507,53 @@ bool CDriverGL3::setupDisplay()
 		}
 	}
 #ifndef USE_OPENGLES3
-	if (!m_SupportSSO && !m_LinkedMegaShaders)
-	{
-		nlwarning("3D: The context has neither GL_ARB_separate_shader_objects nor the OpenGL ES 3.00 shading language, the driver has no programs it can use. Update your driver");
-		throw EBadDisplay("The context has neither GL_ARB_separate_shader_objects nor the OpenGL ES 3.00 shading language. Update your driver");
-	}
-
-	// Clip planes. The separable programs (#version 330) write gl_ClipDistance, which the language has.
-	// An OpenGL ES 3.00 shader has it only from GL_EXT_clip_cull_distance, an OpenGL ES extension:
-	// GL_ARB_ES3_compatibility says nothing of the ES extensions, so whether a desktop context gives it
-	// to the ES shaders it compiles is up to the implementation (AMD's does not). With "enable", a
-	// missing extension is only a warning, and the shader then fails on gl_ClipDistance. Where it is
-	// missing, the programs clip in their pixel stage, as under OpenGL ES: one way for the whole
-	// context, which the vertex programs of the engine follow through needVertexProgramClipVariant().
-	m_PPClipPlanes = m_LinkedMegaShaders && !supportESShaderClipDistance();
+	// The shading language of the linked programs. Their text is OpenGL ES 3.00, the language of the
+	// OpenGL ES and WebGL builds of this driver, and their clip variants write gl_ClipDistance, which
+	// ES 3.00 has only from GL_EXT_clip_cull_distance, an OpenGL ES extension. Whether a desktop
+	// context gives it to the ES shaders it compiles is up to the implementation:
+	// GL_ARB_ES3_compatibility says nothing of the ES extensions, and AMD lists the extension for its
+	// desktop context while its ES compiler refuses it (with "enable" that is only a warning, and
+	// gl_ClipDistance is then undeclared). There, and where the context has no ES 3.00 at all
+	// (OpenGL 4.1 on macOS), the linked programs are compiled as GLSL 3.30, whose gl_ClipDistance is
+	// core: the ES 3.00 text of every linked stage, the driver's and the engine's, is a 3.30 shader
+	// once its #version line says so (see compileProgram). The choice is one for the context: an ES
+	// stage cannot be linked with a desktop one (GLSL 4.60, section 3.3). The clip distances are
+	// the vertex programs' on a desktop context either way; only OpenGL ES clips in the pixel programs.
+	m_LinkedMegaShaders = true;
+	m_PPClipPlanes = false;
 	_DriverGLStates.setPPClipPlanes(m_PPClipPlanes);
-	if (m_LinkedMegaShaders)
 	{
-		if (m_PPClipPlanes)
-			nlinfo("3D: clip planes in the pixel programs, the OpenGL ES 3.00 shaders of this context have no GL_EXT_clip_cull_distance (gl_ClipDistance)");
+		std::string esLog;
+		if (!_Extensions.ARBES3Compatibility)
+		{
+			m_LinkedDesktopGLSL = true;
+			nlinfo("3D: the linked programs are compiled as GLSL 3.30, the context has no OpenGL ES 3.00 shading language (OpenGL 4.3 or GL_ARB_ES3_compatibility)");
+		}
+		else if (!supportESShaderClipDistance(esLog))
+		{
+			m_LinkedDesktopGLSL = true;
+			nlinfo("3D: the linked programs are compiled as GLSL 3.30, the OpenGL ES 3.00 shaders of this context have no gl_ClipDistance (GL_EXT_clip_cull_distance): %s",
+			    esLog.empty() ? "a shader that requires it does not compile" : esLog.c_str());
+		}
 		else
-			nlinfo("3D: clip planes through gl_ClipDistance, also in the OpenGL ES 3.00 shaders (GL_EXT_clip_cull_distance)");
+		{
+			m_LinkedDesktopGLSL = false;
+			nlinfo("3D: the linked programs are compiled in the OpenGL ES 3.00 shading language, with gl_ClipDistance from GL_EXT_clip_cull_distance");
+		}
+	}
+#else
+	// An OpenGL ES context: the vertex programs write the clip distances where the ES shaders have
+	// them (GL_EXT_clip_cull_distance), the pixel programs discard what is behind the planes elsewhere
+	// (WebGL names its extension otherwise, and ANGLE on Direct3D has none)
+	{
+		std::string esLog;
+		m_PPClipPlanes = !supportESShaderClipDistance(esLog);
+		_DriverGLStates.setPPClipPlanes(m_PPClipPlanes);
+		if (m_PPClipPlanes)
+			nlinfo("3D: clip planes in the pixel programs, the shaders of this context have no gl_ClipDistance (GL_EXT_clip_cull_distance): %s",
+			    esLog.empty() ? "a shader that requires it does not compile" : esLog.c_str());
+		else
+			nlinfo("3D: clip planes through gl_ClipDistance (GL_EXT_clip_cull_distance)");
 	}
 #endif
 

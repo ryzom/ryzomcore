@@ -762,11 +762,10 @@ public:
 	void					setupMegaVPUniforms();
 	void					setupMegaPPUniforms();
 	int						getMegaCubeVariant(CMaterial::TShader shader, uint64 texSamplerMode);
-#ifndef USE_OPENGLES3
-	/// Whether an OpenGL ES 3.00 vertex shader of this desktop context can write gl_ClipDistance
-	/// (GL_EXT_clip_cull_distance): a shader that requires the extension is compiled
-	bool					supportESShaderClipDistance();
-#endif
+	/// Whether an OpenGL ES 3.00 vertex shader of this context can write gl_ClipDistance
+	/// (GL_EXT_clip_cull_distance): a shader that requires the extension is compiled, the compiler's
+	/// log of it goes into log
+	bool					supportESShaderClipDistance(std::string &log);
 	// clang-format on
 
 	virtual void			startSpecularBatch() NL_OVERRIDE { }
@@ -1959,6 +1958,8 @@ private:
 	bool m_BuildUnusedPrograms;
 	bool m_PPClipPlanes;            // Use PP-based clip plane discard instead of native gl_ClipDistance
 	bool m_LinkedMegaShaders;       // Use linked VP+PP programs instead of SSO for mega path
+	// Desktop: the linked programs are compiled as GLSL 3.30, from their OpenGL ES 3.00 text (see setupDisplay)
+	bool m_LinkedDesktopGLSL;
 	bool m_SupportSSO;              // Support separable shader objects
 	// bool m_SupportNonUBOs;          // Support programs with non-ubo uniforms // TODO
 	bool m_UseMegaShaders;          // Select mega VP/PP variants (false = per-material compiled shaders)

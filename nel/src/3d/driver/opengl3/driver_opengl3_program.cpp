@@ -252,6 +252,63 @@ static void logSource(const char *stageName, const std::string &name, const char
 		nldebug("GL3: %i: %s", (int)(i + 1), lines[i].c_str());
 }
 
+#ifndef USE_OPENGLES3
+/** The OpenGL ES 3.00 text of a linked stage as a GLSL 3.30 shader, for a desktop context whose ES
+ * shaders have no clip distances (see CDriverGL3::setupDisplay). The bodies the driver and the engine
+ * write for ES 3.00 are GLSL 3.30 as they are: attribute locations, uniform blocks, unsized clip
+ * distances indexed with constants, and the precision statements, which 3.30 accepts for portability
+ * and ignores; none uses what ES 3.00 has and 3.30 lacks (the pack functions, the ...UniformVectors
+ * constants, GL_ES). What changes is the #version line, and the #extension of
+ * GL_EXT_clip_cull_distance, whose gl_ClipDistance is core in 3.30. Every other line keeps its number,
+ * as the compilers' logs refer to them. Returns false when the text has no "#version 300 es" line. */
+static bool rewriteLinkedStageToDesktop(const char *source, std::string &result)
+{
+	result.clear();
+	bool version = false;
+	const char *line = source;
+	while (*line)
+	{
+		const char *end = line;
+		while (*end && *end != '\n')
+			++end;
+		std::string text(line, end);
+		// the words of the line, between spaces, tabs and the carriage return of a CRLF text
+		std::vector<std::string> words;
+		std::string::size_type pos = 0;
+		while (pos < text.size())
+		{
+			while (pos < text.size() && (text[pos] == ' ' || text[pos] == '\t' || text[pos] == '\r'))
+				++pos;
+			std::string::size_type start = pos;
+			while (pos < text.size() && text[pos] != ' ' && text[pos] != '\t' && text[pos] != '\r')
+				++pos;
+			if (pos > start)
+				words.push_back(text.substr(start, pos - start));
+		}
+		if (!version && words.size() == 3 && words[0] == "#version" && words[1] == "300" && words[2] == "es")
+		{
+			result += "#version 330";
+			version = true;
+		}
+		else if (words.size() >= 2 && words[0] == "#extension" && words[1] == "GL_EXT_clip_cull_distance")
+		{
+			result += "// (GL_EXT_clip_cull_distance: gl_ClipDistance is core in GLSL 3.30)";
+		}
+		else
+		{
+			result += text;
+		}
+		if (*end == '\n')
+		{
+			result += '\n';
+			++end;
+		}
+		line = end;
+	}
+	return version;
+}
+#endif
+
 bool CDriverGL3::supportVertexProgram(CVertexProgram::TProfile profile) const
 {
 	return (profile == IProgram::glsl330v) || (profile == IProgram::glsl300esv) || (profile == IProgram::nelvp) || (profile == IProgram::glsl3vi);
@@ -323,6 +380,20 @@ bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
 	if (!rewriteGlslBlockStructReads(s, rewrittenSource, rewriteMessage))
 		nlwarning("GL3: The reads of structs out of uniform blocks in '%s' are not all rewritten: %s", src->DisplayName.c_str(), rewriteMessage.c_str());
 	s = rewrittenSource.c_str();
+#endif
+#ifndef USE_OPENGLES3
+	// A linked stage of a context whose linked programs are GLSL 3.30 (see setupDisplay)
+	std::string desktopSource;
+	if (src->Profile == linkedProfile && m_LinkedDesktopGLSL)
+	{
+		if (!rewriteLinkedStageToDesktop(s, desktopSource))
+		{
+			nlwarning("GL3: %s '%s' has no '#version 300 es' line and cannot be compiled as GLSL 3.30 for a linked program", stageName, src->DisplayName.c_str());
+			program->m_CompileFailed = true;
+			return false;
+		}
+		s = desktopSource.c_str();
+	}
 #endif
 	if (m_Diagnostics & DiagnosticProgramSources)
 		logSource(stageName, src->DisplayName, s);
@@ -3202,8 +3273,7 @@ bool CDriverGL3::setupMegaLinkedPrograms()
 	return true;
 }
 
-#ifndef USE_OPENGLES3
-bool CDriverGL3::supportESShaderClipDistance()
+bool CDriverGL3::supportESShaderClipDistance(std::string &log)
 {
 	// "require" makes a missing extension a compile error (OpenGL ES Shading Language 3.00, 3.5),
 	// where "enable" would only warn and leave gl_ClipDistance undeclared
@@ -3222,10 +3292,12 @@ bool CDriverGL3::supportESShaderClipDistance()
 	nglCompileShader(shader);
 	GLint compiled = 0;
 	nglGetShaderiv(shader, GL_COMPILE_STATUS, &compiled);
+	log = shaderInfoLog(shader);
+	while (!log.empty() && (log[log.size() - 1] == '\n' || log[log.size() - 1] == '\r' || log[log.size() - 1] == ' '))
+		log.resize(log.size() - 1);
 	nglDeleteShader(shader);
 	return compiled != 0;
 }
-#endif
 
 bool CDriverGL3::initProgramPipeline()
 {
