@@ -1720,7 +1720,7 @@ public:
 
 		CTextureIndexState &_textureState = _TextureIndexStateCache[stage];
 		#ifdef NL_D3D_USE_RENDER_STATE_CACHE
-			NL_D3D_CACHE_TEST(CacheTest_TextureIndexMode, _textureState.TexGen = (texGenEnabled || _textureState.TexGenMode != value))
+			NL_D3D_CACHE_TEST(CacheTest_TextureIndexMode, _textureState.TexGen != texGenEnabled || _textureState.TexGenMode != value)
 		#endif // NL_D3D_USE_RENDER_STATE_CACHE
 		{
 			// Ref on the state
@@ -2219,11 +2219,14 @@ public:
 
 	// *** Multipass helpers
 
-	// false when an effect could not be created (the log names it)
+	// false when an effect could not be created or has no technique this device can run (the log names it)
 	bool initInternalShaders();
 	void releaseInternalShaders();
 	bool setShaderTexture (uint textureHandle, ITexture *texture, CFXCache *cache);
 
+	/** Chooses the technique of an effect that activeShader has just created, and makes the driver the state
+	 * manager of the effect. False when no technique of the effect is valid on this device (the log names it).
+	 */
 	bool validateShader(CD3DShaderFX *shader);
 
 	void activePass (uint pass)
@@ -2257,9 +2260,6 @@ public:
 		H_AUTO_D3D(CDriverD3D_beginMultiPass);
 		if (_CurrentShader)
 		{
-			// Does the shader validated ?
-			validateShader(_CurrentShader);
-
 			// Init default state value
 			uint i;
 			for (i=0; i<MaxTexture; i++)

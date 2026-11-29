@@ -364,6 +364,13 @@ CShaderDrvInfosD3D::~CShaderDrvInfosD3D()
 
 // ***************************************************************************
 
+// D3DX validates a technique by applying its passes over the current state of the device and asking the device
+// (ValidateDevice), and it writes the device itself while it does: the answer depends on what was drawn before,
+// and none of it goes through the state cache of the driver. So the technique is chosen once, when the effect is
+// created (activeShader, during the setup of the driver, initInternalShaders: the device holds its default state),
+// and the driver is the state manager of the effect from then on. An effect without a state manager also draws
+// by writing the device directly, behind the cache: the state it leaves is then what the materials after it draw
+// with, wherever their own state is the same as the cache believes.
 bool CDriverD3D::validateShader(CD3DShaderFX *shader)
 {
 	H_AUTO_D3D(CDriverD3D_validateShader)
@@ -380,8 +387,12 @@ bool CDriverD3D::validateShader(CD3DShaderFX *shader)
 		D3DXHANDLE hCurrentTechnique = NULL;
 		while (hTechnique == NULL)
 		{
-			if (shaderInfo->Effect->FindNextValidTechnique(hCurrentTechnique, &hCurrentTechnique) != D3D_OK)
+			HRESULT hr = shaderInfo->Effect->FindNextValidTechnique(hCurrentTechnique, &hCurrentTechnique);
+			if (hr != D3D_OK || !hCurrentTechnique)
+			{
+				nlwarning("3D: No technique of the effect '%s' is valid on this device (FindNextValidTechnique 0x%x)", shader->getName(), (uint)hr);
 				return false;
+			}
 
 			// Info
 
@@ -476,6 +487,17 @@ bool CDriverD3D::activeShader(CD3DShaderFX *shd)
 				shaderInfo->FactorHandle[i] = shaderInfo->Effect->GetParameterByName(NULL, name.c_str());
 				name = "scalarFloat" + toString (i);
 				shaderInfo->ScalarFloatHandle[i] = shaderInfo->Effect->GetParameterByName(NULL, name.c_str());
+			}
+
+			// The technique now, while the device is in the state the setup of the driver left (see validateShader)
+			if (!validateShader(shd))
+			{
+				// Like an effect that could not be created
+				shaderInfo->Effect->Release();
+				shaderInfo->Effect = NULL;
+				shd->_ShaderChanged = false;
+				_CurrentShader = NULL;
+				return false;
 			}
 		}
 		else

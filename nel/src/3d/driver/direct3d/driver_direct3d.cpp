@@ -533,6 +533,9 @@ void CDriverD3D::resetRenderVariables()
 bool CDriverD3D::initRenderVariables()
 {
 	H_AUTO_D3D(CDriver3D_initRenderVariables);
+	// The internal effects first: choosing their techniques writes the device directly (see validateShader), so it
+	// is done before the cache below starts, not knowing any state of the device
+	bool shadersOk = initInternalShaders();
 	uint i;
 	for (i=0; i<MaxRenderState; i++)
 	{
@@ -637,9 +640,6 @@ bool CDriverD3D::initRenderVariables()
 	_CurrentMaterial = NULL;
 	_CurrentMaterialInfo = NULL;
 	_CurrentShader = NULL;
-
-	// Shaders
-	bool shadersOk = initInternalShaders();
 
 	// Fog default values
 	_FogStart = 0;
