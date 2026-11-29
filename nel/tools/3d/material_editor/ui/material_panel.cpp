@@ -295,9 +295,7 @@ void CMaterialPanel::updateState()
 	setTitle(m_Target->title());
 	QString renameReason;
 	const bool renamable = m_Target->canRename(renameReason);
-	m_NameEdit->setReadOnly(!renamable);
-	m_NameEdit->setFrame(renamable);
-	m_NameEdit->setToolTip(renamable ? QString("The name of the material: type another one and press Enter to rename it (one undo step)") : renameReason);
+	setNameEditable(renamable, renamable ? QString("The name of the material: type another one and press Enter to rename it (one undo step)") : renameReason);
 	// a material of another class has no NeL parameters to show
 	const bool nel = m_Target->params().Kind == NLMTL::MaterialNel;
 	m_Rollouts->setRolloutsVisible(nel);
@@ -322,11 +320,7 @@ void CMaterialPanel::setTitle(const QString &title)
 	}
 	m_NameEdit->setPlaceholderText(m_Target ? QString("(no name)") : QString("No material selected"));
 	if (!m_Target)
-	{
-		m_NameEdit->setReadOnly(true);
-		m_NameEdit->setFrame(false);
-		m_NameEdit->setToolTip(QString());
-	}
+		setNameEditable(false, QString());
 	// where a sub-material is: what the title says after the name
 	const QString context = m_Target && !name.isEmpty() && title.startsWith(name) ? title.mid(name.size()).trimmed() : QString();
 	m_TitleContext->setText(context);
@@ -336,6 +330,17 @@ void CMaterialPanel::setTitle(const QString &title)
 QString CMaterialPanel::title() const
 {
 	return m_TitleText;
+}
+
+void CMaterialPanel::setNameEditable(bool editable, const QString &toolTip)
+{
+	m_NameEdit->setReadOnly(!editable);
+	m_NameEdit->setFrame(editable);
+	// a name that cannot be edited reads as a title, on the panel's own background
+	QPalette names = m_NameEdit->palette();
+	names.setColor(QPalette::Base, editable ? palette().color(QPalette::Base) : palette().color(QPalette::Window));
+	m_NameEdit->setPalette(names);
+	m_NameEdit->setToolTip(toolTip);
 }
 
 void CMaterialPanel::commitName()

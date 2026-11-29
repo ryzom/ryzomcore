@@ -122,6 +122,8 @@ private:
 	void updateState();
 	/// The name typed into the field, to the target
 	void commitName();
+	/// The name field takes a name, or shows the name as a title with the reason as its tooltip
+	void setNameEditable(bool editable, const QString &toolTip);
 
 	QPointer<IMaterialEditTarget> m_Target;
 	QWidget *m_StorageRow;
