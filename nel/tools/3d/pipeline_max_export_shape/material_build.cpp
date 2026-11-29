@@ -6,7 +6,9 @@
  * Standard material, references 1..9 = the script's ParamBlock2s in declaration order
  * (nlbp, main, textures, slot1..slot4, slot5, slot6). The script version is the first dword
  * of the material's 0x0010 chunk (0x0010 = { u32 version, u32 pblockCount }); the whole
- * shape corpus is version 14. Parameter ids are positional per block (see the tables below).
+ * shape corpus is version 14. Parameter ids are positional per block: the nel_material
+ * catalogue gives them per script version (v15 inserted five water parameters in the middle of
+ * the main block, so every main id from bColorVertex on is 5 higher than in v14).
  *
  * NeL Multi Bitmap texture (scripted plugin extending BitmapTexture): reference 0 = delegate
  * BitmapTex, reference 1 = its ParamBlock2 (bitmap1FileName..bitmap8FileName, ids 0..7).
@@ -18,12 +20,12 @@
  * name), 14/15 = coords/output REFTARG aliases, 16 = legacy filename), 2 = TextureOutput,
  * 3 = ParamBlock2 (time) }.
  *
- * StdUVGen ("Placement"): no sub-references; state in legacy chunks — 0x9002 = flags dword
- * (bit 0 = U wrap, bit 1 = V wrap), 0x900b = map channel; offset/scale/angle chunks are only
- * written when non-default (not yet decoded — identity assumed, warned when present).
+ * StdUVGen ("Placement"): legacy chunks 0x9002 = flags dword (bit 0 = U wrap, bit 1 = V wrap),
+ * 0x900b = map channel; offset/tiling/angle on its reference 0, an old-style ParamBlock.
  * \author Jan Boon (Kaetemi)
  * \author Claude Fable 5
  * \author Claude Opus 4.8
+ * \author Claude Opus 5.5
  */
 
 /*
@@ -61,7 +63,11 @@
 #include "../pipeline_max/builtin/reference_maker.h"
 #include "../pipeline_max/builtin/mtl_base.h"
 #include "../pipeline_max/builtin/multi_mtl.h"
+#include "../pipeline_max/builtin/param_block.h"
+#include "../pipeline_max/builtin/control_keyframer.h"
 #include "../pipeline_max_export_common/old_param_block.h"
+
+#include "../nel_material/material_catalogue.h"
 
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
@@ -73,71 +79,6 @@ using namespace SCENELIB;
 namespace MATBUILD {
 
 // ---------------------------------------------------------------------------------------------
-// NeL material v14 parameter table (block index among the material's PB2 references, param id)
-
-// blocks
-#define NLB_NLBP 0
-#define NLB_MAIN 1
-#define NLB_TEXTURES 2
-#define NLB_SLOT1 3
-
-// nlbp params
-#define NLP_BTWOSIDED 0
-#define NLP_CAMBIENT 1
-#define NLP_CDIFFUSE 2
-#define NLP_POPACITY 3
-#define NLP_CSPECULAR 4
-#define NLP_PSPECULARLEVEL 5
-#define NLP_PGLOSSINESS 6
-#define NLP_CSELFILLUMCOLOR 7
-#define NLP_PSELFILLUMAMOUNT 8
-#define NLP_BUSESELFILLUMCOLOR 9
-
-// main params (v14)
-#define NLP_BLIGHTMAP 0
-#define NLP_BUNLIGHTED 1
-#define NLP_BSTAINEDGLASSWINDOW 2
-#define NLP_BALPHATEST 3
-#define NLP_BFORCEZWRITE 4
-#define NLP_BFORCENOZWRITE 5
-#define NLP_BWATER 6
-#define NLP_BCOLORVERTEX 0x15
-#define NLP_BALPHAVERTEX 0x16
-#define NLP_IALPHAVERTEXCHANNEL 0x17
-#define NLP_BALPHABLEND 0x18
-#define NLP_IBLENDSRCFUNC 0x19
-#define NLP_IBLENDDESTFUNC 0x1a
-#define NLP_FZBIAS 0x1c
-#define NLP_ILIGHTMAPCHANNEL 0x1d
-#define NLP_ISHADERTYPE 0x1e
-#define NLP_CUSERCOLOR 0x23
-#define NLP_BEXPORTTEXTUREMATRIX 0x24
-
-// textures params
-#define NLP_BENABLESLOT_1 0
-#define NLP_BTEXGEN_1 8
-#define NLP_TTEXTURE_1 0x10
-
-// slotN params
-#define NLP_CCONSTANT 0
-#define NLP_IRGBOPERATION 1
-#define NLP_IRGBBLENDSOURCE 2
-#define NLP_IRGBARG0 3
-#define NLP_IRGBARG1 4
-#define NLP_IRGBARG2 5
-#define NLP_IRGBARG0OPERAND 6
-#define NLP_IRGBARG1OPERAND 7
-#define NLP_IRGBARG2OPERAND 8
-#define NLP_IALPHAOPERATION 9
-#define NLP_IALPHABLENDSOURCE 10
-#define NLP_IALPHAARG0 11
-#define NLP_IALPHAARG1 12
-#define NLP_IALPHAARG2 13
-#define NLP_IALPHAARG0OPERAND 14
-#define NLP_IALPHAARG1OPERAND 15
-#define NLP_IALPHAARG2OPERAND 16
-#define NLP_ITEXTURESHADER 17
-#define NLP_ICONSTANTALPHA 18
 
 // bmtex_params (BitmapTex ParamBlock2 block 0)
 #define BMT_CLIPU 0
@@ -146,6 +87,9 @@ namespace MATBUILD {
 #define BMT_CLIPH 3
 #define BMT_APPLY 6
 #define BMT_BITMAP 13
+
+// The script version whose parameter ids the exporters always used for every NeL material.
+static const uint32 LegacyTableVersion = 14;
 
 // ---------------------------------------------------------------------------------------------
 
@@ -185,6 +129,27 @@ static bool isNelMaterial(CSceneClass *mtl)
 	return mtl && mtl->classDesc()->classId() == CLASSID_NEL_MTL;
 }
 
+bool isNelMaterialObject(CSceneClass *mtl)
+{
+	return isNelMaterial(mtl);
+}
+
+uint32 nelMaterialScriptVersion(CSceneClass *mtl)
+{
+	uint32 version = 0, blockCount = 0;
+	if (!mtl || !scriptedPluginVersion(mtl, version, blockCount)) return 0;
+	return version;
+}
+
+uint16 nelParamIdFor(CSceneClass *mtl, NLMTL::TParamId id)
+{
+	uint32 version = nelMaterialScriptVersion(mtl);
+	if (!NLMTL::hasParamTable(version))
+		version = LegacyTableVersion;
+	sint pid = NLMTL::scriptParamId(id, version);
+	return pid < 0 ? (uint16)0xffff : (uint16)pid;
+}
+
 static bool isMultiMaterial(CSceneClass *mtl)
 {
 	return mtl && mtl->classDesc()->classId() == CLASSID_MULTI_MTL;
@@ -216,177 +181,25 @@ static void getSubMaterials(CSceneClass *mtl, std::vector<CSceneClass *> &subs)
 		        materialName(mtl).c_str(), (uint)subs.size(), count);
 }
 
-// ---------------------------------------------------------------------------------------------
-// NeL material PB2 access
-
-struct SNelMtlParams
+static void printMessages(const std::string &mtlName, const std::vector<std::string> &messages)
 {
-	std::vector<SPB2Block> Blocks;
-	uint32 Version;
-
-	bool getInt(uint block, uint16 id, int &out) const
-	{
-		const SPB2Param *p = findPB2Param(Blocks, block, id);
-		if (!p || !p->HasConstant) return false;
-		out = p->I;
-		return true;
-	}
-	bool getFloat(uint block, uint16 id, float &out) const
-	{
-		const SPB2Param *p = findPB2Param(Blocks, block, id);
-		if (!p || !p->HasConstant) return false;
-		out = p->F[0];
-		return true;
-	}
-	bool getColor(uint block, uint16 id, float out[3]) const
-	{
-		const SPB2Param *p = findPB2Param(Blocks, block, id);
-		if (!p || !p->HasConstant) return false;
-		out[0] = p->F[0];
-		out[1] = p->F[1];
-		out[2] = p->F[2];
-		return true;
-	}
-	CSceneClass *getRef(uint block, uint16 id) const
-	{
-		const SPB2Param *p = findPB2Param(Blocks, block, id);
-		if (!p) return nullptr;
-		return pb2RefValue(Blocks[block], *p);
-	}
-};
-
-static int nelInt(const SNelMtlParams &np, uint block, uint16 id, int def)
-{
-	int v = def;
-	np.getInt(block, id, v);
-	return v;
-}
-
-static float nelFloat(const SNelMtlParams &np, uint block, uint16 id, float def)
-{
-	float v = def;
-	np.getFloat(block, id, v);
-	return v;
-}
-
-static CRGBA nelColor(const SNelMtlParams &np, uint block, uint16 id, CRGBA def)
-{
-	float c[3];
-	if (!np.getColor(block, id, c)) return def;
-	// convertColor: float 0..1 -> uint8 with +0.5 rounding
-	float fR = c[0] * 255.f + 0.5f;
-	float fG = c[1] * 255.f + 0.5f;
-	float fB = c[2] * 255.f + 0.5f;
-	clamp(fR, 0.f, 255.f);
-	clamp(fG, 0.f, 255.f);
-	clamp(fB, 0.f, 255.f);
-	return CRGBA((uint8)fR, (uint8)fG, (uint8)fB);
+	for (uint i = 0; i < messages.size(); ++i)
+		fprintf(stderr, "WARNING: material '%s': %s\n", mtlName.c_str(), messages[i].c_str());
 }
 
 // ---------------------------------------------------------------------------------------------
-// Texture construction (buildATexture)
+// Texmaps
 
-// StdUVGen state + UV transform matrix construction
-//
-// The offset/tiling/angle state lives on the UVGen's reference 0 = an old-style ParamBlock
-// (superclass 0x8), keyed by declared index (§10z-cinq stduvgen dataset — verified against
-// ~/shape_export_dataset/stduvgen_{baseline,offset,tile2x3,angle45}):
+// StdUVGen state: map channel and wrap flags from its legacy chunks, offset/tiling/angle from its
+// reference 0 = an old-style ParamBlock (superclass 0x8), keyed by declared index (verified
+// against the stduvgen offset/tile/angle datasets):
 //   0 U Offset, 1 V Offset, 2 U Tiling, 3 V Tiling, 4 U Angle, 5 V Angle, 6 W Angle.
 // For animated params the pblock's 0x0002 value chunk is replaced by an empty 0x0200 marker
-// (§10k / anim_build.cpp) and the controller sits on the pblock's reference slot. We take the
-// baked-in static value from the pblock's own value chunk when present, else the default (0 for
-// offset/angle, 1 for tiling) — the animation track drives the runtime matrix regardless. This
-// matches the reference plugin's texmap->GetUVTransform(channelMatrix) at t=0 for the static
-// non-animated case (~48-byte-per-animated-material shape T3 gap per §10z round 3).
-struct SUVGen
-{
-	int MapChannel;
-	uint32 Flags;
-	bool WrapU, WrapV;
-	float UOffset, VOffset, WOffset;
-	float UTiling, VTiling, WTiling;
-	float UAngle, VAngle, WAngle;
-	SUVGen() : MapChannel(1), Flags(0x00000003), WrapU(true), WrapV(true),
-	           UOffset(0.f), VOffset(0.f), WOffset(0.f),
-	           UTiling(1.f), VTiling(1.f), WTiling(1.f),
-	           UAngle(0.f), VAngle(0.f), WAngle(0.f) { }
-};
-
-// Row-vector Matrix3M helpers for the Max UV transform chain. Max's Matrix3::Scale/RotateX/etc.
-// post-multiply (this = this * op); operating on row vectors, that means transforms accumulate in
-// application order (v' = v * S * R * T scales first, then rotates, then translates).
-static Matrix3M m3Scale(float sx, float sy, float sz)
-{
-	Matrix3M r = Matrix3M::identity();
-	r.m[0][0] = sx; r.m[1][1] = sy; r.m[2][2] = sz;
-	return r;
-}
-static Matrix3M m3RotateX(float a)
-{
-	Matrix3M r = Matrix3M::identity();
-	float c = cosf(a), s = sinf(a);
-	r.m[1][1] = c; r.m[1][2] = s;
-	r.m[2][1] = -s; r.m[2][2] = c;
-	return r;
-}
-static Matrix3M m3RotateY(float a)
-{
-	Matrix3M r = Matrix3M::identity();
-	float c = cosf(a), s = sinf(a);
-	r.m[0][0] = c; r.m[0][2] = -s;
-	r.m[2][0] = s; r.m[2][2] = c;
-	return r;
-}
-static Matrix3M m3RotateZ(float a)
-{
-	Matrix3M r = Matrix3M::identity();
-	float c = cosf(a), s = sinf(a);
-	r.m[0][0] = c; r.m[0][1] = s;
-	r.m[1][0] = -s; r.m[1][1] = c;
-	return r;
-}
-static Matrix3M m3Translate(float tx, float ty, float tz)
-{
-	Matrix3M r = Matrix3M::identity();
-	r.m[3][0] = tx; r.m[3][1] = ty; r.m[3][2] = tz;
-	return r;
-}
-
-// Max SDK StdUVGen::GetUVTransform semantics: tm = identity; tm.Scale(tiling); tm.RotateX(uAngle);
-// tm.RotateY(vAngle); tm.RotateZ(wAngle); tm.Translate(offset).
-static Matrix3M uvgenToMatrix3(const SUVGen &g)
-{
-	Matrix3M tm = Matrix3M::identity();
-	tm = tm * m3Scale(g.UTiling, g.VTiling, g.WTiling);
-	tm = tm * m3RotateX(g.UAngle);
-	tm = tm * m3RotateY(g.VAngle);
-	tm = tm * m3RotateZ(g.WAngle);
-	tm = tm * m3Translate(g.UOffset, g.VOffset, g.WOffset);
-	return tm;
-}
-
-// CExportNel::uvMatrix2NelUVMatrix (export_misc.cpp:869): copy the Max rows as NeL basis vectors +
-// translation, then apply the similarity transform dest = C * dest * C where
-// C.rot = (I, -J, K) and C.pos = J = (0,1,0) — this handles the V-axis flip between Max's UV
-// convention and NeL's. Reproduces the reference operation-for-operation.
-static NLMISC::CMatrix uvMatrix2NelUVMatrix(const Matrix3M &m)
-{
-	NLMISC::CVector I(m.m[0][0], m.m[0][1], m.m[0][2]);
-	NLMISC::CVector J(m.m[1][0], m.m[1][1], m.m[1][2]);
-	NLMISC::CVector K(m.m[2][0], m.m[2][1], m.m[2][2]);
-	NLMISC::CVector P(m.m[3][0], m.m[3][1], m.m[3][2]);
-	NLMISC::CMatrix dest;
-	dest.identity();
-	dest.setRot(I, J, K);
-	dest.setPos(P);
-	NLMISC::CMatrix convert;
-	convert.setRot(NLMISC::CVector::I, -NLMISC::CVector::J, NLMISC::CVector::K);
-	convert.setPos(NLMISC::CVector::J);
-	dest = convert * dest * convert;
-	return dest;
-}
-
-static void readUVGen(CSceneClass *uvgen, SUVGen &out, const std::string &texName)
+// and the controller sits on the pblock's reference slot: such a coordinate keeps its default
+// (0 for offset/angle, 1 for tiling) and its keys go to the slot's track; the animation track
+// drives the runtime matrix. This matches the reference plugin's texmap->GetUVTransform at t=0
+// for the static case.
+static void readUVGen(CSceneClass *uvgen, NLMTL::CTextureSlot &slot)
 {
 	if (!uvgen) return;
 	CStorageRaw *raw = findRawChunk(uvgen, 0x900b);
@@ -394,20 +207,17 @@ static void readUVGen(CSceneClass *uvgen, SUVGen &out, const std::string &texNam
 	{
 		uint32 chan;
 		memcpy(&chan, nlVectorData(raw->Value), 4);
-		out.MapChannel = (int)chan;
+		slot.MapChannel = (sint32)chan;
 	}
 	raw = findRawChunk(uvgen, 0x9002);
 	if (raw && raw->Value.size() >= 4)
 	{
-		memcpy(&out.Flags, nlVectorData(raw->Value), 4);
-		out.WrapU = (out.Flags & 0x1) != 0;
-		out.WrapV = (out.Flags & 0x2) != 0;
+		uint32 flags;
+		memcpy(&flags, nlVectorData(raw->Value), 4);
+		slot.WrapU = (flags & 0x1) != 0;
+		slot.WrapV = (flags & 0x2) != 0;
 	}
 
-	// UV transform: the offset/tiling/angle values live on reference 0 = an old ParamBlock. Read
-	// its static values; animated params (0x0200 marker) contribute nothing to the baked-in
-	// matrix — the animation track drives the runtime matrix each frame (§10k). Defaults from
-	// the SUVGen ctor (0 for offset/angle, 1 for tiling).
 	CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(uvgen);
 	if (rm && rm->nbReferences() > 0)
 	{
@@ -419,15 +229,46 @@ static void readUVGen(CSceneClass *uvgen, SUVGen &out, const std::string &texNam
 			// Only override the default if the pblock actually carried a stored value for that
 			// index (paramFloat returns 0 for missing, which would zero out tiling defaults).
 			std::map<sint32, OLDPBLOCK::SParam>::const_iterator it;
-			if ((it = params.find(0)) != params.end()) out.UOffset = it->second.V[0];
-			if ((it = params.find(1)) != params.end()) out.VOffset = it->second.V[0];
-			if ((it = params.find(2)) != params.end()) out.UTiling = it->second.V[0];
-			if ((it = params.find(3)) != params.end()) out.VTiling = it->second.V[0];
-			if ((it = params.find(4)) != params.end()) out.UAngle = it->second.V[0];
-			if ((it = params.find(5)) != params.end()) out.VAngle = it->second.V[0];
-			if ((it = params.find(6)) != params.end()) out.WAngle = it->second.V[0];
-			// TODO: W Offset (index 8?) — deferred until a corpus asset exercises it.
-			(void)texName;
+			if ((it = params.find(0)) != params.end()) slot.UOffset = it->second.V[0];
+			if ((it = params.find(1)) != params.end()) slot.VOffset = it->second.V[0];
+			if ((it = params.find(2)) != params.end()) slot.UTiling = it->second.V[0];
+			if ((it = params.find(3)) != params.end()) slot.VTiling = it->second.V[0];
+			if ((it = params.find(4)) != params.end()) slot.UAngle = it->second.V[0];
+			if ((it = params.find(5)) != params.end()) slot.VAngle = it->second.V[0];
+			if ((it = params.find(6)) != params.end()) slot.WAngle = it->second.V[0];
+			// W Offset (index 8?) is not read: no corpus asset exercises it.
+		}
+	}
+
+	// The animated coordinates: keys of their controllers.
+	if (rm && rm->nbReferences() > 0)
+	{
+		CParamBlock *pblock = dynamic_cast<CParamBlock *>(rm->getReference(0));
+		static const sint32 coordIndex[NLMTL::NumTexMatCoords] = { 0, 1, 2, 3, 6 };
+		for (uint c = 0; pblock && c < NLMTL::NumTexMatCoords; ++c)
+		{
+			CReferenceMaker *ctrl = pblock->controllerForParam(coordIndex[c]);
+			if (!ctrl) continue;
+			NLMTL::CParamTrack &t = slot.Tracks[c];
+			if (CControlFloatLinear *lin = dynamic_cast<CControlFloatLinear *>(ctrl))
+			{
+				t.Interpolation = NLMTL::CParamTrack::Linear;
+				for (uint k = 0; k < lin->keyCount(); ++k)
+					t.Keys.push_back(NLMTL::CTrackKey(lin->keys()[k].Time, lin->keys()[k].Val));
+			}
+			else if (CControlFloatBezier *bez = dynamic_cast<CControlFloatBezier *>(ctrl))
+			{
+				t.Interpolation = NLMTL::CParamTrack::Bezier;
+				for (uint k = 0; k < bez->keyCount(); ++k)
+					t.Keys.push_back(NLMTL::CTrackKey(bez->keys()[k].Time, bez->keys()[k].Val));
+			}
+			else
+			{
+				t.Interpolation = NLMTL::CParamTrack::Other;
+				t.ControllerClass = ctrl->classDesc()->classId().toString() + " '" + ucstring(ctrl->classDesc()->displayName()).toUtf8() + "'";
+			}
+			if (CControlKeyFramerBase *kf = dynamic_cast<CControlKeyFramerBase *>(ctrl))
+				t.HasRange = kf->range(t.RangeBegin, t.RangeEnd);
 		}
 	}
 }
@@ -468,444 +309,183 @@ static bool bmtexFileName(CSceneClass *bmtex, std::string &out)
 	return false;
 }
 
-static std::string convertTexFileName(const std::string &path)
+// The texmap of a texture slot (the reading half of buildATexture).
+static void extractTexMap(CSceneClass *texmap, NLMTL::CTextureSlot &slot, std::vector<std::string> &messages)
 {
-	// _AbsolutePath is false for the export pipeline: keep the basename only.
-	return NLMISC::CFile::getFilename(path);
-}
-
-// buildATexture: returns the texture and fills the channel description.
-static ITexture *buildATexture(CSceneClass *texmap, SMaterialDesc &remap, bool forceCubic, const std::string &mtlName)
-{
-	if (!texmap) return nullptr;
+	slot.resetTexMap();
+	if (!texmap) return;
 	NLMISC::CClassId cid = texmap->classDesc()->classId();
-	ITexture *pTexture = nullptr;
-	CSceneClass *bmtexDelegate = nullptr;
-
-	if (cid == CLASSID_NEL_BMTEX || cid == CLASSID_BMTEX)
+	slot.Name = materialName(texmap);
+	if (cid != CLASSID_NEL_BMTEX && cid != CLASSID_BMTEX)
 	{
-		// Crop values come from the (delegate) BitmapTex's pblock.
-		CSceneClass *bmtex = texmap;
-		if (cid == CLASSID_NEL_BMTEX)
-		{
-			// reference 0 = delegate BitmapTex
-			CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(texmap);
-			for (uint i = 0; rm && i < rm->nbReferences(); ++i)
-			{
-				CSceneClass *r = dynamic_cast<CSceneClass *>(rm->getReference(i));
-				if (r && r->classDesc()->classId() == CLASSID_BMTEX)
-				{
-					bmtex = r;
-					break;
-				}
-			}
-		}
-		bmtexDelegate = bmtex;
-
-		std::vector<SPB2Block> blocks;
-		readObjectPB2Blocks(bmtex, blocks);
-		int bApply = 0;
-		{
-			const SPB2Param *p = findPB2Param(blocks, 0, BMT_APPLY);
-			if (p && p->HasConstant) bApply = p->I;
-			else fprintf(stderr, "WARNING: material '%s': bmtex without apply param\n", mtlName.c_str());
-		}
-		if (bApply)
-		{
-			const SPB2Param *p;
-			if ((p = findPB2Param(blocks, 0, BMT_CLIPU)) && p->HasConstant) remap.CropU = p->F[0];
-			if ((p = findPB2Param(blocks, 0, BMT_CLIPV)) && p->HasConstant) remap.CropV = p->F[0];
-			if ((p = findPB2Param(blocks, 0, BMT_CLIPW)) && p->HasConstant) remap.CropW = p->F[0];
-			if ((p = findPB2Param(blocks, 0, BMT_CLIPH)) && p->HasConstant) remap.CropH = p->F[0];
-		}
-
-		if (cid == CLASSID_NEL_BMTEX)
-		{
-			// Texture set: bitmap1FileName..bitmap8FileName from the scripted plugin's own pblock.
-			std::vector<SPB2Block> ownBlocks;
-			readObjectPB2Blocks(texmap, ownBlocks);
-			// its own pblock is the one with string params; the delegate's blocks may precede
-			std::string fileName[8];
-			uint numUsedSlots = 0;
-			for (uint b = 0; b < ownBlocks.size(); ++b)
-			{
-				const SPB2Param *p0 = findPB2Param(ownBlocks, b, 0);
-				if (!p0 || (p0->Type & 0x07ff) != PB2_STRING) continue;
-				for (uint k = 0; k < 8; ++k)
-				{
-					const SPB2Param *p = findPB2Param(ownBlocks, b, (uint16)k);
-					if (p && p->HasConstant) fileName[k] = p->S;
-				}
-				break;
-			}
-			for (uint l = 0; l < 8; ++l)
-				if (!fileName[l].empty()) numUsedSlots = l + 1;
-			// NB: the reference exporter's slot loop has an oddity: after the loop l == 8, so the
-			// single-slot CTextureFile path is only taken when... l==1 never holds; it always
-			// builds a CTextureMultiFile. Replicate that (CTextureMultiFile even for one slot).
-			CTextureMultiFile *multi = new CTextureMultiFile(numUsedSlots);
-			for (uint k = 0; k < numUsedSlots; ++k)
-				if (!fileName[k].empty())
-					multi->setFileName(k, convertTexFileName(fileName[k]).c_str());
-			pTexture = multi;
-		}
-		else
-		{
-			std::string mapName;
-			if (!bmtexFileName(bmtex, mapName))
-				fprintf(stderr, "WARNING: material '%s': bitmap texture without file name\n", mtlName.c_str());
-			CTextureFile *tf = new CTextureFile;
-			tf->setFileName(convertTexFileName(mapName));
-			pTexture = tf;
-		}
-
-		if (forceCubic)
-		{
-			// Duplicate into a cube map (specular shader side 2)
-			const static CTextureCube::TFace tfNewOrder[6] = {
-				CTextureCube::positive_z, CTextureCube::negative_z,
-				CTextureCube::negative_x, CTextureCube::positive_x,
-				CTextureCube::positive_y, CTextureCube::negative_y
-			};
-			CTextureCube *cube = new CTextureCube;
-			for (uint side = 0; side < 6; side++)
-			{
-				if (dynamic_cast<CTextureMultiFile *>(pTexture))
-					cube->setTexture(tfNewOrder[side], new CTextureMultiFile(*static_cast<CTextureMultiFile *>(pTexture)));
-				else
-					cube->setTexture(tfNewOrder[side], new CTextureFile(*static_cast<CTextureFile *>(pTexture)));
-			}
-			delete pTexture;
-			pTexture = cube;
-		}
-	}
-	else
-	{
-		fprintf(stderr, "WARNING: material '%s': texmap class %s not supported\n",
-		        mtlName.c_str(), cid.toString().c_str());
-		return nullptr;
+		// Not built (Reflect/Refract and Composite cube maps are not decoded yet)
+		slot.Kind = NLMTL::TexMapUnsupported;
+		slot.ClassName = cid.toString();
+		return;
 	}
 
-	// UV channel + matrix from the UVGen (delegate's reference 0)
-	SUVGen uvgen;
+	// Crop values come from the (delegate) BitmapTex's pblock.
+	CSceneClass *bmtex = texmap;
+	if (cid == CLASSID_NEL_BMTEX)
 	{
-		CSceneClass *uvgenObj = nullptr;
-		CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(bmtexDelegate);
+		// reference 0 = delegate BitmapTex
+		CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(texmap);
 		for (uint i = 0; rm && i < rm->nbReferences(); ++i)
 		{
 			CSceneClass *r = dynamic_cast<CSceneClass *>(rm->getReference(i));
-			if (r && r->classDesc()->superClassId() == 0xc20)
+			if (r && r->classDesc()->classId() == CLASSID_BMTEX)
 			{
-				uvgenObj = r;
+				bmtex = r;
 				break;
 			}
 		}
-		readUVGen(uvgenObj, uvgen, mtlName);
 	}
-	remap.IndexInMaxMaterial = uvgen.MapChannel;
-	remap.UVMatrix = uvgenToMatrix3(uvgen);
 
-	if (pTexture)
+	std::vector<SPB2Block> blocks;
+	readObjectPB2Blocks(bmtex, blocks);
 	{
-		if (!uvgen.WrapU) pTexture->setWrapS(ITexture::Clamp);
-		if (!uvgen.WrapV) pTexture->setWrapT(ITexture::Clamp);
+		const SPB2Param *p = findPB2Param(blocks, 0, BMT_APPLY);
+		if (p && p->HasConstant) slot.CropApply = p->I != 0;
+		else messages.push_back("bmtex without apply param");
 	}
-	return pTexture;
+	{
+		const SPB2Param *p;
+		if ((p = findPB2Param(blocks, 0, BMT_CLIPU)) && p->HasConstant) slot.CropU = p->F[0];
+		if ((p = findPB2Param(blocks, 0, BMT_CLIPV)) && p->HasConstant) slot.CropV = p->F[0];
+		if ((p = findPB2Param(blocks, 0, BMT_CLIPW)) && p->HasConstant) slot.CropW = p->F[0];
+		if ((p = findPB2Param(blocks, 0, BMT_CLIPH)) && p->HasConstant) slot.CropH = p->F[0];
+	}
+
+	if (cid == CLASSID_NEL_BMTEX)
+	{
+		slot.Kind = NLMTL::TexMapMultiBitmap;
+		// Texture set: bitmap1FileName..bitmap8FileName from the scripted plugin's own pblock.
+		std::vector<SPB2Block> ownBlocks;
+		readObjectPB2Blocks(texmap, ownBlocks);
+		// its own pblock is the one with string params; the delegate's blocks may precede
+		for (uint b = 0; b < ownBlocks.size(); ++b)
+		{
+			const SPB2Param *p0 = findPB2Param(ownBlocks, b, 0);
+			if (!p0 || (p0->Type & 0x07ff) != PB2_STRING) continue;
+			for (uint k = 0; k < NLMTL::NumMultiBitmapFiles; ++k)
+			{
+				const SPB2Param *p = findPB2Param(ownBlocks, b, (uint16)k);
+				if (p && p->HasConstant) slot.MultiFiles[k] = p->S;
+			}
+			break;
+		}
+		// The delegate's own file is the viewport preview only.
+		if (bmtex != texmap)
+			bmtexFileName(bmtex, slot.File);
+	}
+	else
+	{
+		slot.Kind = NLMTL::TexMapBitmap;
+		if (!bmtexFileName(bmtex, slot.File))
+			slot.File.clear();
+	}
+
+	// UV channel + matrix from the UVGen (the bitmap's reference with superclass 0xc20)
+	CSceneClass *uvgenObj = nullptr;
+	CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(bmtex);
+	for (uint i = 0; rm && i < rm->nbReferences(); ++i)
+	{
+		CSceneClass *r = dynamic_cast<CSceneClass *>(rm->getReference(i));
+		if (r && r->classDesc()->superClassId() == 0xc20)
+		{
+			uvgenObj = r;
+			break;
+		}
+	}
+	readUVGen(uvgenObj, slot);
 }
 
 // ---------------------------------------------------------------------------------------------
-// buildAMaterial
+// NeL material extraction
 
-static void buildANelMaterial(CMaterial &material, SMaterialInfo &materialInfo, CSceneClass *mtl, bool exportLighting)
+static void readScalarParam(const std::vector<SPB2Block> &blocks, uint32 version, NLMTL::TParamId id, NLMTL::CMaterialParams &params)
 {
-	std::string mtlName = materialName(mtl);
-
-	SNelMtlParams np;
-	readObjectPB2Blocks(mtl, np.Blocks);
-	uint32 version = 0, blockCount = 0;
-	scriptedPluginVersion(mtl, version, blockCount);
-	np.Version = version;
-	if (version != 14)
-		fprintf(stderr, "WARNING: material '%s': NeL material script version %u (parameter table is v14)\n",
-		        mtlName.c_str(), version);
-
-	// Shader type
-	int iShaderType = nelInt(np, NLB_MAIN, NLP_ISHADERTYPE, 0);
-	if (iShaderType == SHADER_LIGHTMAP && !exportLighting)
-		iShaderType = SHADER_NORMAL;
-	bool isWaterOrLightmap = iShaderType == SHADER_WATER || iShaderType == SHADER_LIGHTMAP;
-	bool isLightmap = iShaderType == SHADER_LIGHTMAP;
-
-	// Lighted?
-	int bUnlighted = nelInt(np, NLB_MAIN, NLP_BUNLIGHTED, 0);
-	if (isLightmap)
-		bUnlighted = 1;
-	if (bUnlighted)
-		material.initUnlit();
-	else
-		material.initLighted();
-
-	// Shader
-	switch (iShaderType)
+	const NLMTL::CParamInfo &r = NLMTL::paramInfo(id);
+	sint pid = NLMTL::scriptParamId(id, version);
+	if (pid < 0) return; // not in this script version: the catalogue default stays
+	const SPB2Param *p = findPB2Param(blocks, (uint)r.Block, (uint16)pid);
+	if (!p || !p->HasConstant)
 	{
-	case SHADER_NORMAL:
-	case SHADER_BUMP:
-	case SHADER_USER_COLOR:
-	case SHADER_LIGHTMAP:
-	case SHADER_SPECULAR:
-	case SHADER_PER_PIXEL_LIGHTING:
-	case SHADER_PER_PIXEL_LIGHTING_NO_SPEC:
-		material.setShader((CMaterial::TShader)(iShaderType - 1));
-		break;
-	case SHADER_WATER:
-		material.setShader(CMaterial::Normal);
-		break;
-	default:
-		fprintf(stderr, "WARNING: material '%s': unknown iShaderType %d\n", mtlName.c_str(), iShaderType);
-		material.setShader(CMaterial::Normal);
-		break;
+		// The builder only ever read constants; anything else takes its fallback.
+		NLMTL::setParam(params, id, r.ExportFallback);
+		params.addNote(id, std::string(p ? "controller-backed (animated): its value at tick 0 is not read, the exporter uses " : "not stored in the file: the exporter uses ") + r.ExportFallback.toString());
+		return;
 	}
-
-	// Stained glass window flag
-	material.setStainedGlassWindow(nelInt(np, NLB_MAIN, NLP_BSTAINEDGLASSWINDOW, 0) != 0);
-
-	// Alpha
-	int bAlphaBlend = nelInt(np, NLB_MAIN, NLP_BALPHABLEND, 0);
-	material.setBlend(bAlphaBlend != 0);
-	material.setSrcBlend((CMaterial::TBlend)(nelInt(np, NLB_MAIN, NLP_IBLENDSRCFUNC, 1) - 1));
-	material.setDstBlend((CMaterial::TBlend)(nelInt(np, NLB_MAIN, NLP_IBLENDDESTFUNC, 1) - 1));
-	if (isWaterOrLightmap)
-		material.setBlendFunc(CMaterial::srcalpha, CMaterial::invsrcalpha);
-
-	int bAlphaTest = nelInt(np, NLB_MAIN, NLP_BALPHATEST, 0);
-	material.setAlphaTest(bAlphaTest != 0);
-
-	int bAlphaVertex = nelInt(np, NLB_MAIN, NLP_BALPHAVERTEX, 0);
-	if (isWaterOrLightmap)
-		bAlphaVertex = 0;
-	materialInfo.AlphaVertex = (bAlphaBlend || bAlphaTest) && (bAlphaVertex != 0);
-	materialInfo.AlphaVertexChannel = (uint)nelInt(np, NLB_MAIN, NLP_IALPHAVERTEXCHANNEL, 0);
-
-	// ZBuffer
-	material.setZBias(nelFloat(np, NLB_MAIN, NLP_FZBIAS, 0.0f));
-	if (bAlphaBlend)
-		material.setZWrite(nelInt(np, NLB_MAIN, NLP_BFORCEZWRITE, 0) != 0);
-	else
-		material.setZWrite(nelInt(np, NLB_MAIN, NLP_BFORCENOZWRITE, 0) == 0);
-
-	// Colors
-	int bColorVertex = nelInt(np, NLB_MAIN, NLP_BCOLORVERTEX, 0);
-	material.setLightedVertexColor(material.isLighted() && bColorVertex != 0);
-	materialInfo.ColorVertex = bColorVertex != 0;
-
-	// Diffuse + opacity
-	CRGBA nelDiffuse = nelColor(np, NLB_NLBP, NLP_CDIFFUSE, CRGBA::White);
-	float fOp = nelFloat(np, NLB_NLBP, NLP_POPACITY, 0.0f);
+	switch (r.Type)
 	{
-		float fA = fOp * 255.f + 0.5f;
-		clamp(fA, 0.f, 255.f);
-		nelDiffuse.A = (uint8)fA;
+	case NLMTL::ParamBool: NLMTL::setParam(params, id, NLMTL::CParamValue::fromBool(p->I != 0)); break;
+	case NLMTL::ParamInt: NLMTL::setParam(params, id, NLMTL::CParamValue::fromInt(p->I)); break;
+	case NLMTL::ParamFloat:
+	case NLMTL::ParamPercent: NLMTL::setParam(params, id, NLMTL::CParamValue::fromFloat(p->F[0])); break;
+	case NLMTL::ParamColor: NLMTL::setParam(params, id, NLMTL::CParamValue::fromColor(NLMTL::CColorF(p->F[0], p->F[1], p->F[2]))); break;
+	case NLMTL::ParamTexMap: break;
 	}
-	if (bUnlighted)
-	{
-		material.setColor(nelDiffuse);
-		material.setDiffuse(nelDiffuse);
-	}
-	else
-	{
-		material.setDiffuse(nelDiffuse);
-		material.setOpacity(nelDiffuse.A);
-	}
-
-	// Self illum
-	{
-		CRGBA nelEmissive;
-		int bSelfIllumColorOn = nelInt(np, NLB_NLBP, NLP_BUSESELFILLUMCOLOR, 0);
-		if (bSelfIllumColorOn)
-		{
-			nelEmissive = nelColor(np, NLB_NLBP, NLP_CSELFILLUMCOLOR, CRGBA::Black);
-		}
-		else
-		{
-			float amount = nelFloat(np, NLB_NLBP, NLP_PSELFILLUMAMOUNT, 0.0f);
-			float c[3] = { 0.0f, 0.0f, 0.0f };
-			np.getColor(NLB_NLBP, NLP_CDIFFUSE, c);
-			float fR = c[0] * amount * 255.f + 0.5f;
-			float fG = c[1] * amount * 255.f + 0.5f;
-			float fB = c[2] * amount * 255.f + 0.5f;
-			clamp(fR, 0.f, 255.f);
-			clamp(fG, 0.f, 255.f);
-			clamp(fB, 0.f, 255.f);
-			nelEmissive = CRGBA((uint8)fR, (uint8)fG, (uint8)fB);
-		}
-		material.setEmissive(nelEmissive);
-	}
-
-	// Ambient
-	material.setAmbient(nelColor(np, NLB_NLBP, NLP_CAMBIENT, CRGBA::Black));
-
-	// Specular
-	{
-		CRGBA nelSpecular = nelColor(np, NLB_NLBP, NLP_CSPECULAR, CRGBA::Black);
-		float shininess = nelFloat(np, NLB_NLBP, NLP_PSPECULARLEVEL, 0.0f);
-		clamp(shininess, 0.f, 1.f);
-		CRGBAF fColor = nelSpecular;
-		fColor *= shininess;
-		nelSpecular = fColor;
-		material.setSpecular(nelSpecular);
-
-		shininess = nelFloat(np, NLB_NLBP, NLP_PGLOSSINESS, 0.0f);
-		shininess = (float)pow(2.0, shininess * 10.0) * 4.f;
-		material.setShininess(shininess);
-	}
-
-	// User color
-	if (iShaderType == SHADER_USER_COLOR)
-		material.setUserColor(nelColor(np, NLB_MAIN, NLP_CUSERCOLOR, CRGBA::Black));
-
-	// Double sided
-	material.setDoubleSided(nelInt(np, NLB_NLBP, NLP_BTWOSIDED, 0) != 0);
-
-	// Textures. bExportTextureMatrix may be an inline constant OR controller-backed (the artist
-	// keyed the flag with an On/Off controller on some materials — combes_plateaux waterfalls);
-	// the reference reads the live value at t=0, so resolve the controller here too — otherwise
-	// enableUserTexMat is skipped and the material carries no user texture matrix for the anim to
-	// drive (the "waterfall not moving" class).
-	int bExportTexMatAnim = resolveNelBoolAt0(np.Blocks, NLB_MAIN, NLP_BEXPORTTEXTUREMATRIX, false) ? 1 : 0;
-	materialInfo.TextureMatrixEnabled = bExportTexMatAnim != 0;
-	materialInfo.RemapChannel.clear();
-
-	for (uint i = 0; i < IDRV_MAT_MAXTEXTURES; i++)
-	{
-		if ((iShaderType == SHADER_USER_COLOR) && (i > 0)) break;
-		if ((iShaderType == SHADER_LIGHTMAP) && (i > 0)) break;
-		if ((iShaderType == SHADER_SPECULAR) && (i > 1)) break;
-
-		int bEnableSlot = nelInt(np, NLB_TEXTURES, (uint16)(NLP_BENABLESLOT_1 + i), 0);
-		if (!bEnableSlot) continue;
-
-		CSceneClass *pTexmap = np.getRef(NLB_TEXTURES, (uint16)(NLP_TTEXTURE_1 + i));
-		if (!pTexmap) continue;
-
-		SMaterialDesc materialDesc;
-		ITexture *pTexture = buildATexture(pTexmap, materialDesc, (i == 1) && (iShaderType == SHADER_SPECULAR), mtlName);
-
-		int bTexGen = nelInt(np, NLB_TEXTURES, (uint16)(NLP_BTEXGEN_1 + i), 0);
-		if (((i == 1) && (iShaderType == SHADER_SPECULAR)) || bTexGen)
-			materialDesc.IndexInMaxMaterial = UVGEN_REFLEXION;
-
-		materialInfo.RemapChannel.push_back(materialDesc);
-
-		if (materialDesc.IndexInMaxMaterial >= 0)
-		{
-			uint j;
-			for (j = 0; j < i; j++)
-			{
-				if (j < materialInfo.RemapChannel.size()
-					&& materialInfo.RemapChannel[j].IndexInMaxMaterial == materialDesc.IndexInMaxMaterial)
-					break;
-			}
-			materialInfo.UVRouting[i] = (j == i) ? i : j;
-		}
-
-		material.setTexture((uint8)i, pTexture);
-		material.setTexCoordGen(i, materialDesc.IndexInMaxMaterial < 0);
-
-		if (bExportTexMatAnim != 0)
-		{
-			material.enableUserTexMat(i);
-			// Bake in the StdUVGen static transform (§10z-cinq / this session): offset/tiling/
-			// angle from the pblock. For animated params the runtime anim track drives the
-			// matrix each frame; the baked value here reflects the pblock's own static value
-			// (0 for animated offset in the corpus waterfalls). The uvMatrix2NelUVMatrix
-			// convention flips the V axis to match NeL's UV origin (see helper above).
-			material.setUserTexMat(i, uvMatrix2NelUVMatrix(materialDesc.UVMatrix));
-		}
-	}
-
-	// Lightmap channel
-	if (iShaderType == SHADER_LIGHTMAP)
-	{
-		int iLightMapChannel = nelInt(np, NLB_MAIN, NLP_ILIGHTMAPCHANNEL, 0);
-		uint size = (uint)materialInfo.RemapChannel.size();
-		materialInfo.RemapChannel.resize(size + 1);
-		if (materialInfo.RemapChannel.size() > 1)
-			materialInfo.RemapChannel[size] = materialInfo.RemapChannel[0];
-		materialInfo.RemapChannel[size].IndexInMaxMaterial = iLightMapChannel;
-		materialInfo.RemapChannel[size].IndexInMaxMaterialAlternative = materialInfo.RemapChannel[0].IndexInMaxMaterial;
-	}
-
-	// Multitexture stage environments (SHADER_NORMAL only)
-	for (uint stage = 0; stage < 4 && stage < IDRV_MAT_MAXTEXTURES; stage++)
-	{
-		if (iShaderType != SHADER_NORMAL) continue;
-		uint block = NLB_SLOT1 + stage;
-
-		int opRGB = nelInt(np, block, NLP_IRGBOPERATION, 0);
-		int opRGBBlend = nelInt(np, block, NLP_IRGBBLENDSOURCE, 0);
-		int opRGBArg0 = nelInt(np, block, NLP_IRGBARG0, 0);
-		int opRGBArg1 = nelInt(np, block, NLP_IRGBARG1, 0);
-		int opRGBArg2 = nelInt(np, block, NLP_IRGBARG2, 0);
-		int opRGBArg0Operand = nelInt(np, block, NLP_IRGBARG0OPERAND, 0);
-		int opRGBArg1Operand = nelInt(np, block, NLP_IRGBARG1OPERAND, 0);
-		int opRGBArg2Operand = nelInt(np, block, NLP_IRGBARG2OPERAND, 0);
-		if (opRGB < 5)
-			material.texEnvOpRGB(stage, (CMaterial::TTexOperator)(opRGB - 1));
-		else if (opRGB == 6)
-			material.texEnvOpRGB(stage, CMaterial::Mad);
-		else
-			material.texEnvOpRGB(stage, (CMaterial::TTexOperator)(opRGBBlend + 3));
-		material.texEnvArg0RGB(stage, (CMaterial::TTexSource)(opRGBArg0 - 1), (CMaterial::TTexOperand)(opRGBArg0Operand - 1));
-		if (opRGBArg1 == 4)
-			material.texEnvArg1RGB(stage, CMaterial::Texture, (CMaterial::TTexOperand)(opRGBArg1Operand - 1));
-		else
-			material.texEnvArg1RGB(stage, (CMaterial::TTexSource)(opRGBArg1), (CMaterial::TTexOperand)(opRGBArg1Operand - 1));
-		if (opRGBArg2 == 4)
-			material.texEnvArg2RGB(stage, CMaterial::Texture, (CMaterial::TTexOperand)(opRGBArg2Operand - 1));
-		else
-			material.texEnvArg2RGB(stage, (CMaterial::TTexSource)(opRGBArg2), (CMaterial::TTexOperand)(opRGBArg2Operand - 1));
-
-		int opAlpha = nelInt(np, block, NLP_IALPHAOPERATION, 0);
-		int opAlphaBlend = nelInt(np, block, NLP_IALPHABLENDSOURCE, 0);
-		int opAlphaArg0 = nelInt(np, block, NLP_IALPHAARG0, 0);
-		int opAlphaArg1 = nelInt(np, block, NLP_IALPHAARG1, 0);
-		int opAlphaArg2 = nelInt(np, block, NLP_IALPHAARG2, 0);
-		int opAlphaArg0Operand = nelInt(np, block, NLP_IALPHAARG0OPERAND, 0);
-		int opAlphaArg1Operand = nelInt(np, block, NLP_IALPHAARG1OPERAND, 0);
-		int opAlphaArg2Operand = nelInt(np, block, NLP_IALPHAARG2OPERAND, 0);
-		if (opAlpha < 5)
-			material.texEnvOpAlpha(stage, (CMaterial::TTexOperator)(opAlpha - 1));
-		else if (opAlpha == 6)
-			material.texEnvOpAlpha(stage, CMaterial::Mad);
-		else
-			material.texEnvOpAlpha(stage, (CMaterial::TTexOperator)(opAlphaBlend + 3));
-		material.texEnvArg0Alpha(stage, (CMaterial::TTexSource)(opAlphaArg0 - 1), (CMaterial::TTexOperand)(opAlphaArg0Operand - 1));
-		if (opAlphaArg1 == 4)
-			material.texEnvArg1Alpha(stage, CMaterial::Texture, (CMaterial::TTexOperand)(opAlphaArg1Operand - 1));
-		else
-			material.texEnvArg1Alpha(stage, (CMaterial::TTexSource)(opAlphaArg1), (CMaterial::TTexOperand)(opAlphaArg1Operand - 1));
-		if (opAlphaArg2 == 4)
-			material.texEnvArg2Alpha(stage, CMaterial::Texture, (CMaterial::TTexOperand)(opAlphaArg2Operand - 1));
-		else
-			material.texEnvArg2Alpha(stage, (CMaterial::TTexSource)(opAlphaArg2), (CMaterial::TTexOperand)(opAlphaArg2Operand - 1));
-
-		// Constant color + alpha
-		CRGBA nelConstantColor = nelColor(np, block, NLP_CCONSTANT, CRGBA::White);
-		nelConstantColor.A = (uint8)nelInt(np, block, NLP_ICONSTANTALPHA, 255);
-		material.texConstantColor(stage, nelConstantColor);
-
-		// Texture addressing mode
-		int texEnvMode = nelInt(np, block, NLP_ITEXTURESHADER, 0);
-		if (texEnvMode > 1)
-		{
-			material.enableTexAddrMode();
-			material.setTexAddressingMode(stage, (CMaterial::TTexAddressingMode)(texEnvMode - 2));
-		}
-	}
-
-	materialInfo.MaterialName = mtlName;
 }
 
+bool extractNelMaterialBlocks(const std::vector<SPB2Block> &blocks, uint32 version, NLMTL::CMaterialParams &params,
+    std::vector<std::string> &messages)
+{
+	if (!NLMTL::hasParamTable(version))
+	{
+		char buf[160];
+		snprintf(buf, sizeof(buf), "NeL Material script version %u has no parameter table (versions 14 and 15 do)", version);
+		messages.push_back(buf);
+		return false;
+	}
+	params = NLMTL::CMaterialParams();
+	params.Kind = NLMTL::MaterialNel;
+	params.Version = version;
+
+	const std::vector<NLMTL::CParamInfo> &rows = NLMTL::paramCatalogue();
+	for (uint i = 0; i < rows.size(); ++i)
+		if (rows[i].Type != NLMTL::ParamTexMap && rows[i].Id != NLMTL::P_bExportTextureMatrix)
+			readScalarParam(blocks, version, rows[i].Id, params);
+
+	// bExportTextureMatrix may be an inline constant OR controller-backed (the artist keyed the
+	// flag with an On/Off controller on some materials, combes_plateaux waterfalls); the reference
+	// reads the live value at t=0, so the controller is resolved here too. Otherwise
+	// enableUserTexMat is skipped and the material carries no user texture matrix for the anim to
+	// drive (the "waterfall not moving" class).
+	{
+		sint pid = NLMTL::scriptParamId(NLMTL::P_bExportTextureMatrix, version);
+		params.bExportTextureMatrix = resolveNelBoolAt0(blocks, NLMTL::BlockMain, (uint16)pid, false);
+		const SPB2Param *p = findPB2Param(blocks, NLMTL::BlockMain, (uint16)pid);
+		if (p && !p->HasConstant)
+			params.addNote(NLMTL::P_bExportTextureMatrix, "controller-backed: the state of its On/Off controller at tick 0 is used");
+	}
+
+	// Texmaps of the eight slots
+	for (uint i = 0; i < NLMTL::NumTextureSlots; ++i)
+	{
+		sint pid = NLMTL::scriptParamId(NLMTL::textureParam(i), version);
+		const SPB2Param *p = pid < 0 ? nullptr : findPB2Param(blocks, NLMTL::BlockTextures, (uint16)pid);
+		CSceneClass *texmap = p ? pb2RefValue(blocks[NLMTL::BlockTextures], *p) : nullptr;
+		extractTexMap(texmap, params.Slots[i], messages);
+	}
+	return true;
+}
+
+bool extractNelMaterial(CSceneClass *mtl, NLMTL::CMaterialParams &params, std::vector<std::string> &messages)
+{
+	if (!isNelMaterial(mtl))
+	{
+		messages.push_back("not a NeL Material");
+		return false;
+	}
+	std::vector<SPB2Block> blocks;
+	readObjectPB2Blocks(mtl, blocks);
+	if (!extractNelMaterialBlocks(blocks, nelMaterialScriptVersion(mtl), params, messages))
+		return false;
+	params.Name = materialName(mtl);
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------
 // Non-NeL material fallback: only the Standard-material path of the reference exporter's else
 // branch matters in the corpus (one instance). No texture (the diffuse texmap of a StdMat2
 // rides its Texmaps container — decoded when the corpus needs it), colors from the delegate
@@ -1127,13 +707,19 @@ static void buildAStdMaterial(CMaterial &material, SMaterialInfo &materialInfo, 
 		NLMISC::CClassId tcid = pDifTexmap->classDesc()->classId();
 		if (tcid == CLASSID_BMTEX || tcid == CLASSID_NEL_BMTEX)
 		{
+			NLMTL::CTextureSlot slot;
+			std::vector<std::string> messages;
+			extractTexMap(pDifTexmap, slot, messages);
+			NLMTL::CBuildReport report;
 			SMaterialDesc texChannel;
-			ITexture *pTexture = buildATexture(pDifTexmap, texChannel, false, mtlName);
+			ITexture *pTexture = NLMTL::buildSlotTexture(slot, texChannel, false, NLMTL::CBaseNameResolver(), &report);
+			printMessages(mtlName, messages);
+			printMessages(mtlName, report.Warnings);
 			materialInfo.RemapChannel.resize(1);
 			if (texChannel.IndexInMaxMaterial < 0)
 			{
-				materialInfo.RemapChannel[0].IndexInMaxMaterial = UVGEN_MISSING;
-				materialInfo.RemapChannel[0].UVMatrix = Matrix3M::identity();
+				materialInfo.RemapChannel[0].IndexInMaxMaterial = NLMTL::UVGenMissing;
+				materialInfo.RemapChannel[0].UVMatrix = NLMTL::CUVMatrix::identity();
 			}
 			else
 				materialInfo.RemapChannel[0] = texChannel;
@@ -1187,7 +773,6 @@ static void buildAStdMaterial(CMaterial &material, SMaterialInfo &materialInfo, 
 	{
 		// Colors, self illumination and opacity from the shader's pblock
 		float dif[3] = { 0.5f, 0.5f, 0.5f };
-		const SPB2Param *pp;
 		std::map<uint16, SPB2Param>::const_iterator it;
 		if ((it = shaderBlk->Params.find(SHDR_DIFFUSE)) != shaderBlk->Params.end() && it->second.HasConstant)
 			memcpy(dif, it->second.F, 12);
@@ -1268,43 +853,80 @@ static void buildAStdMaterial(CMaterial &material, SMaterialInfo &materialInfo, 
 	materialInfo.MaterialName = mtlName;
 }
 
-static void buildAMaterial(CMaterial &material, SMaterialInfo &materialInfo, CSceneClass *mtl, bool exportLighting)
+// The material of a node without one (CExportNel's default), also what a material that cannot be
+// read is exported as.
+static void buildDefaultMaterial(CMaterial &material, SMaterialInfo &materialInfo, const std::string &name)
 {
-	if (isNelMaterial(mtl))
+	material.initLighted();
+	material.setLighting(true, CRGBA::Black, CRGBA::White, CRGBA::White, CRGBA::Black);
+	materialInfo.MaterialName = name;
+}
+
+void buildSceneMaterial(CMaterial &material, SMaterialInfo &materialInfo, CSceneClass *mtl, bool exportLighting)
+{
+	if (!isNelMaterial(mtl))
 	{
-		// Max 3-era NeL Material (script version 2, snowballs / early NeL): a thin wrapper
-		// over a Standard material (ref 0) plus one NeL-flag ParamBlock2 (ref 1). Colors and
-		// textures live on the Standard delegate — same structure the live Max exporter
-		// resolves via getValueByNameUsingParamBlock2 sub-anim recursion. Script version 14+
-		// (the Ryzom corpus) carries the multi-block nlbp/main/textures/slots table instead.
-		uint32 version = 0, blockCount = 0;
-		scriptedPluginVersion(mtl, version, blockCount);
-		if (version > 0 && version < 14)
-		{
-			CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(mtl);
-			CSceneClass *delegate = nullptr;
-			if (rm && rm->nbReferences() > 0)
-				delegate = dynamic_cast<CSceneClass *>(rm->getReference(0));
-			if (delegate && (delegate->classDesc()->classId() == CLASSID_STDMAT
-				|| delegate->classDesc()->classId() == NLMISC::CClassId(0x00000001, 0x00000000)
-				|| delegate->classDesc()->classId() == NLMISC::CClassId(0x00000002, 0x00000000)))
-			{
-				buildAStdMaterial(material, materialInfo, delegate, exportLighting);
-				// Prefer the NeL material's own name when present.
-				std::string n = materialName(mtl);
-				if (!n.empty()) materialInfo.MaterialName = n;
-				return;
-			}
-			fprintf(stderr, "WARNING: material '%s': NeL material script version %u without Standard delegate; trying v14 table\n",
-			        materialName(mtl).c_str(), version);
-		}
-		buildANelMaterial(material, materialInfo, mtl, exportLighting);
-	}
-	else
 		buildAStdMaterial(material, materialInfo, mtl, exportLighting);
+		return;
+	}
+
+	uint32 version = nelMaterialScriptVersion(mtl);
+	// Max 3-era NeL Material (script version 2, snowballs / early NeL): a thin wrapper over a
+	// Standard material (ref 0) plus one NeL-flag ParamBlock2 (ref 1). Colors and textures live on
+	// the Standard delegate — same structure the live Max exporter resolves via
+	// getValueByNameUsingParamBlock2 sub-anim recursion. Script version 14+ (the Ryzom corpus)
+	// carries the multi-block nlbp/main/textures/slots table instead.
+	if (version > 0 && version < 14)
+	{
+		CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(mtl);
+		CSceneClass *delegate = nullptr;
+		if (rm && rm->nbReferences() > 0)
+			delegate = dynamic_cast<CSceneClass *>(rm->getReference(0));
+		if (delegate && (delegate->classDesc()->classId() == CLASSID_STDMAT || delegate->classDesc()->classId() == NLMISC::CClassId(0x00000001, 0x00000000) || delegate->classDesc()->classId() == NLMISC::CClassId(0x00000002, 0x00000000)))
+		{
+			buildAStdMaterial(material, materialInfo, delegate, exportLighting);
+			// Prefer the NeL material's own name when present.
+			std::string n = materialName(mtl);
+			if (!n.empty()) materialInfo.MaterialName = n;
+			return;
+		}
+	}
+
+	std::string mtlName = materialName(mtl);
+	NLMTL::CMaterialParams params;
+	std::vector<std::string> messages;
+	if (!extractNelMaterial(mtl, params, messages))
+	{
+		// The parameter ids of a NeL Material depend on its script version; reading a version
+		// without a table with another version's ids gives wrong values (v15 materials were read
+		// with the v14 ids before the tables were split).
+		fprintf(stderr, "ERROR: material '%s': %s; the material is exported as the default material. Open the file in "
+		                "the modelling program with the current NeL Material script and save it to upgrade the material\n",
+		    mtlName.c_str(), messages.empty() ? "cannot read the NeL Material" : messages.back().c_str());
+		buildDefaultMaterial(material, materialInfo, mtlName);
+		return;
+	}
+	printMessages(mtlName, messages);
+
+	NLMTL::CBuildOptions options;
+	options.ExportLighting = exportLighting;
+	// The material reaches NL3D as it always did, its asserts included.
+	options.CheckValues = false;
+	NLMTL::CBuildReport report;
+	NLMTL::buildMaterial(params, NLMTL::CBaseNameResolver(), options, material, materialInfo, &report);
+	printMessages(mtlName, report.Warnings);
 }
 
 // ---------------------------------------------------------------------------------------------
+
+static int nelIntParam(CSceneClass *mtl, NLMTL::TParamId id, int def)
+{
+	std::vector<SPB2Block> blocks;
+	readObjectPB2Blocks(mtl, blocks);
+	const SPB2Param *p = findPB2Param(blocks, (uint)NLMTL::paramInfo(id).Block, nelParamIdFor(mtl, id));
+	if (!p || !p->HasConstant) return def;
+	return p->I;
+}
 
 bool hasWaterMaterial(INode &node)
 {
@@ -1312,9 +934,7 @@ bool hasWaterMaterial(INode &node)
 	if (!mtl) return false;
 	if (isMultiMaterial(mtl)) return false; // sub-materials not supported for water
 	if (!isNelMaterial(mtl)) return false;
-	SNelMtlParams np;
-	readObjectPB2Blocks(mtl, np.Blocks);
-	return nelInt(np, NLB_MAIN, NLP_BWATER, 0) != 0;
+	return nelIntParam(mtl, NLMTL::P_bWater, 0) != 0;
 }
 
 static bool needVP(CSceneClass *mtl, NL3D::CMaterial::TShader &shader)
@@ -1329,14 +949,12 @@ static bool needVP(CSceneClass *mtl, NL3D::CMaterial::TShader &shader)
 		return false;
 	}
 	if (!isNelMaterial(mtl)) return false;
-	SNelMtlParams np;
-	readObjectPB2Blocks(mtl, np.Blocks);
-	switch (nelInt(np, NLB_MAIN, NLP_ISHADERTYPE, 0))
+	switch (nelIntParam(mtl, NLMTL::P_iShaderType, 0))
 	{
-	case SHADER_PER_PIXEL_LIGHTING:
+	case NLMTL::ShaderPerPixelLighting:
 		shader = CMaterial::PerPixelLighting;
 		return true;
-	case SHADER_PER_PIXEL_LIGHTING_NO_SPEC:
+	case NLMTL::ShaderPerPixelLightingNoSpec:
 		shader = CMaterial::PerPixelLightingNoSpec;
 		return true;
 	}
@@ -1367,7 +985,7 @@ void buildMaterials(std::vector<NL3D::CMaterial> &materials, SMaxMeshBaseBuild &
 			maxBaseBuild.MaterialInfo.resize(nMaterialCount);
 			for (uint nSub = 0; nSub < nMaterialCount; nSub++)
 			{
-				buildAMaterial(materials[maxBaseBuild.FirstMaterial + nSub], maxBaseBuild.MaterialInfo[nSub], subs[nSub], exportLighting);
+				buildSceneMaterial(materials[maxBaseBuild.FirstMaterial + nSub], maxBaseBuild.MaterialInfo[nSub], subs[nSub], exportLighting);
 				maxBaseBuild.NeedVertexColor |= maxBaseBuild.MaterialInfo[nSub].AlphaVertex | maxBaseBuild.MaterialInfo[nSub].ColorVertex;
 			}
 		}
@@ -1376,7 +994,7 @@ void buildMaterials(std::vector<NL3D::CMaterial> &materials, SMaxMeshBaseBuild &
 			nMaterialCount = 1;
 			materials.resize(materials.size() + 1);
 			maxBaseBuild.MaterialInfo.resize(1);
-			buildAMaterial(materials[maxBaseBuild.FirstMaterial], maxBaseBuild.MaterialInfo[0], pNodeMat, exportLighting);
+			buildSceneMaterial(materials[maxBaseBuild.FirstMaterial], maxBaseBuild.MaterialInfo[0], pNodeMat, exportLighting);
 			maxBaseBuild.NeedVertexColor |= maxBaseBuild.MaterialInfo[0].AlphaVertex | maxBaseBuild.MaterialInfo[0].ColorVertex;
 		}
 	}
@@ -1408,9 +1026,7 @@ void buildMaterials(std::vector<NL3D::CMaterial> &materials, SMaxMeshBaseBuild &
 		materials.resize(materials.size() + 1);
 		nMaterialCount = 1;
 		maxBaseBuild.MaterialInfo.resize(1);
-		materials[maxBaseBuild.FirstMaterial].initLighted();
-		materials[maxBaseBuild.FirstMaterial].setLighting(true, CRGBA::Black, CRGBA::White, CRGBA::White, CRGBA::Black);
-		maxBaseBuild.MaterialInfo[0].MaterialName = "Default";
+		buildDefaultMaterial(materials[maxBaseBuild.FirstMaterial], maxBaseBuild.MaterialInfo[0], "Default");
 	}
 
 	maxBaseBuild.NumMaterials = nMaterialCount;
