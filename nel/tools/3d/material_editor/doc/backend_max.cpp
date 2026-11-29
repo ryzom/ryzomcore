@@ -34,6 +34,7 @@
 #include <nel/misc/file.h>
 #include <nel/misc/mem_stream.h>
 #include <nel/misc/path.h>
+#include <nel/misc/time_nl.h>
 #include <nel/misc/ucstring.h>
 #include <nel/misc/utf_string_view.h>
 #include <nel/3d/animation.h>
@@ -931,6 +932,7 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	// The materials no node uses: what holds every material (the material editor's sample slots, the scene
 	// material library, other objects), and the materials held only by those, in storage order. The
 	// Standard material inside a NeL material is a part of it, not a material of the file.
+	const NLMISC::TTime sceneReadStart = NLMISC::CTime::getLocalTime();
 	{
 		PIPELINE::MAX::CReferrerIndex uses(container);
 		std::set<const CSceneClass *> delegates;
@@ -976,6 +978,7 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 				result.Holders[it->first] = holders;
 		}
 	}
+	const NLMISC::TTime heldEnd = NLMISC::CTime::getLocalTime();
 
 	{
 		for (std::map<TNodeId, CSceneClass *>::const_iterator it = m_MaterialOf.begin(); it != m_MaterialOf.end(); ++it)
@@ -999,7 +1002,9 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 		m_LoadedNodes[result.Nodes[i].id()] = n;
 	}
 	// the nodes of the scene, and what the window takes from the scene, read here under the shared build
+	const NLMISC::TTime nodesStart = NLMISC::CTime::getLocalTime();
 	readSceneNodes(result, shapes);
+	m_SceneReadSeconds = (double)(heldEnd - sceneReadStart + NLMISC::CTime::getLocalTime() - nodesStart) / 1000.0;
 	readSceneData();
 	result.Ok = true;
 	return true;

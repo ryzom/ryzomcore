@@ -158,6 +158,9 @@ public:
 	bool storageIndex(TNodeId id, uint32 &index) const;
 	/// The storage index of a node of the scene; false for an id the load did not make.
 	bool sceneNodeStorageIndex(TSceneNodeId id, uint32 &index) const;
+	/// How long the last load took to read the scene's nodes and the materials no node uses, in seconds
+	/// (what the Scene panel costs a load).
+	double sceneReadSeconds() const { return m_SceneReadSeconds; }
 	/// The materials the document assigns, by the storage index of the node (the material's storage
 	/// index, or NoStorageIndex for none), for every node of the scene.
 	std::map<uint32, uint32> assignmentsByIndex(const CDocument &document) const;
@@ -241,6 +244,7 @@ private:
 	std::vector<PIPELINE::MAX::BUILTIN::INode *> m_SceneNodeObjects;
 	std::vector<uint32> m_SceneNodeIndex;
 	std::vector<TNodeId> m_LoadedAssignment;
+	double m_SceneReadSeconds = 0.0;
 	/// During a rebuild: the document whose parameters the build reads.
 	const CDocument *m_Building;
 };

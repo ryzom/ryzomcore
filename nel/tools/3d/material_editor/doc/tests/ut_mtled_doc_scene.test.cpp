@@ -50,7 +50,10 @@
 #include <nel/misc/mem_stream.h>
 #include <nel/misc/path.h>
 #include <nel/3d/material.h>
+#include <nel/3d/mesh.h>
 #include <nel/3d/mesh_base.h>
+#include <nel/3d/mesh_mrm.h>
+#include <nel/3d/mesh_mrm_skinned.h>
 #include <nel/3d/shape.h>
 #include <nel/pipeline/asset_paths.h>
 
@@ -655,4 +658,654 @@ TEST_F(CUTMtledDocSceneMax, AssignSaveReloadExportUndo)
 	}
 }
 
+TEST_F(CUTMtledDocSceneMax, NestedAndSharedSubMaterials)
+{
+	if (m_Graphics.empty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, m_Graphics + SCENE_NESTED, copy);
+	ASSERT_TRUE(doc);
+	expectConsistentScene(*doc);
+	// a Multi/Sub-Object in a slot of another: an entry of its own, its slots reachable, built as one
+	// material where it is nested
+	TNodeId outer = NoNode, inner = NoNode;
+	for (TNodeId id : doc->materialList())
+	{
+		const CMaterialNode *n = doc->node(id);
+		if (n->kind() != NodeMultiSub)
+			continue;
+		for (const SSubSlot &slot : n->subSlots())
+			if (doc->node(slot.Child)->kind() == NodeMultiSub && inner == NoNode)
+			{
+				outer = id;
+				inner = slot.Child;
+			}
+	}
+	ASSERT_NE(NoNode, inner) << SCENE_NESTED << " has a Multi/Sub-Object in a slot of another";
+	const std::vector<TNodeId> list = doc->materialList();
+	const size_t at = std::find(list.begin(), list.end(), inner) - list.begin();
+	ASSERT_LT(at, list.size());
+	ASSERT_FALSE(doc->node(inner)->subSlots().empty());
+	// its sub-materials are entries (after it, or where they came first), each with its use in it
+	for (const SSubSlot &slot : doc->node(inner)->subSlots())
+	{
+		EXPECT_TRUE(std::find(list.begin(), list.end(), slot.Child) != list.end());
+		bool inInner = false;
+		for (const SMaterialUse &u : doc->materialUses(slot.Child))
+			inInner = inInner || (u.Kind == SMaterialUse::UseSubMaterial && u.Multi == inner);
+		EXPECT_TRUE(inInner) << toUtf8(doc->node(slot.Child)->name());
+	}
+	NL3D::CMaterial built;
+	QString error;
+	EXPECT_TRUE(doc->buildMaterial(inner, TexturesForPreview, built, &error)) << "the nested one builds as one material: " << error.toStdString();
+	bool nestedNote = false;
+	for (const SProblem &p : doc->node(inner)->problems())
+		nestedNote = nestedNote || p.Text.contains("Inside another Multi/Sub-Object");
+	EXPECT_TRUE(nestedNote);
+	EXPECT_TRUE(doc->materialUseText(inner).contains(QString("of '%1'").arg(doc->node(outer)->name()))) << toUtf8(doc->materialUseText(inner));
+	std::cout << "  nested: '" << toUtf8(doc->node(inner)->name()) << "' " << toUtf8(doc->materialUseText(inner)) << std::endl;
+
+	// a sub-material the slot holds is the entry: an edit through it is the edit of the slot
+	TNodeId nel = NoNode;
+	for (TNodeId id : list)
+		if (doc->node(id)->kind() == NodeNel && doc->canEditParam(id, CParamKey(P_bTwoSided)) && !doc->parents(id).empty() && nel == NoNode)
+			nel = id;
+	if (nel != NoNode)
+	{
+		const TNodeId parent = doc->parents(nel)[0];
+		const bool before = doc->node(nel)->params().bTwoSided;
+		ASSERT_TRUE(doc->setParam(nel, CParamKey(P_bTwoSided), CParamValue::fromBool(!before), 0, &error)) << error.toStdString();
+		bool seen = false;
+		for (const SSubSlot &slot : doc->node(parent)->subSlots())
+			seen = seen || (slot.Child == nel && doc->node(slot.Child)->params().bTwoSided != before);
+		EXPECT_TRUE(seen);
+		doc->undoStack()->undo();
+	}
+	session.close(doc);
+	removeCopy(copy);
+}
+
+#ifdef MTLED_SHAPE_EXPORT_EXE
+namespace {
+
+bool isSkinned(NL3D::IShape *shape)
+{
+	if (dynamic_cast<NL3D::CMeshMRMSkinned *>(shape))
+		return true;
+	if (NL3D::CMesh *mesh = dynamic_cast<NL3D::CMesh *>(shape))
+		return mesh->getMeshGeom().isSkinned();
+	if (NL3D::CMeshMRM *mrm = dynamic_cast<NL3D::CMeshMRM *>(shape))
+		return mrm->getMeshGeom().isSkinned();
+	return false;
+}
+
+/// The shapes the shape exporter makes of a file without lighting, against the bytes the editor built
+/// (file name in lower case to bytes); returns how many were compared, the differing names in differ.
+uint compareWithExporter(const std::string &graphics, const std::string &maxFile, const std::string &out, const std::map<std::string, std::string> &built,
+    std::vector<std::string> &differ, int &code)
+{
+	NLUTPIPELINE::removeTree(out);
+	NLMISC::CFile::createDirectoryTree(out);
+	QStringList args;
+	args << "--db" << QString::fromStdString(graphics.substr(0, graphics.size() - 1)) << "--no-lighting" << QString::fromStdString(maxFile)
+	     << QString::fromStdString(out);
+	code = runProgram(QString(MTLED_SHAPE_EXPORT_EXE), args, nullptr, 900000);
+	std::vector<std::string> found;
+	NLMISC::CPath::getPathContent(out, false, false, true, found);
+	uint compared = 0;
+	for (const std::string &file : found)
+	{
+		std::map<std::string, std::string>::const_iterator it = built.find(NLMISC::toLowerAscii(NLMISC::CFile::getFilename(file)));
+		if (it == built.end())
+			continue;
+		NLMISC::CSmartPtr<NL3D::IShape> exported = loadShape(fileText(file));
+		// the editor builds a skinned mesh rigid, for a view without a skeleton
+		if (exported && isSkinned(exported))
+			continue;
+		++compared;
+		if (!exported || shapeBytes(exported) != it->second)
+			differ.push_back(it->first);
+	}
+	NLUTPIPELINE::removeTree(out);
+	return compared;
+}
+
+struct SAssignOptions
+{
+	uint Count;
+	uint32 Seed;
+	SAssignOptions()
+	    : Count(300)
+	    , Seed(1)
+	{
+	}
+};
+
+SAssignOptions assignOptions()
+{
+	SAssignOptions o;
+	const char *v = getenv("MTLED_ASSIGN_PROPERTY");
+	if (!v) return o;
+	std::vector<std::string> parts;
+	NLMISC::explode(std::string(v), std::string(";"), parts, true);
+	for (size_t i = 0; i < parts.size(); ++i)
+	{
+		std::string::size_type eq = parts[i].find('=');
+		if (eq == std::string::npos) continue;
+		const std::string k = parts[i].substr(0, eq), val = parts[i].substr(eq + 1);
+		if (k == "count") NLMISC::fromString(val, o.Count);
+		else if (k == "seed") NLMISC::fromString(val, o.Seed);
+	}
+	return o;
+}
+
+} // namespace
+
+TEST_F(CUTMtledDocSceneMax, DISABLED_AssignProperty)
+{
+	if (m_Graphics.empty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	const SAssignOptions opt = assignOptions();
+	std::vector<std::string> all;
+	{
+		std::vector<std::string> files;
+		NLMISC::CPath::getPathContent(m_Graphics, true, false, true, files);
+		for (size_t i = 0; i < files.size(); ++i)
+			if (NLMISC::toLowerAscii(NLMISC::CFile::getExtension(files[i])) == "max") all.push_back(files[i].substr(m_Graphics.size()));
+		std::sort(all.begin(), all.end());
+	}
+	std::mt19937 pick(opt.Seed);
+	std::shuffle(all.begin(), all.end(), pick);
+	uint files = 0, assignable = 0, loadFailures = 0, notAssignable = 0, assignments = 0, removals = 0, saveFailures = 0, reloadFailures = 0,
+	     undoFailures = 0, exported = 0, exportCompared = 0, exportDiffers = 0, exportFailed = 0, refusals = 0;
+	std::map<std::string, uint> refusalReasons;
+	for (size_t f = 0; f < all.size() && assignable < opt.Count; ++f)
+	{
+		const std::string rel = all[f];
+		++files;
+		CSession session;
+		ASSERT_TRUE(init(session));
+		std::string copy;
+		const std::string prefix = NLMISC::toString("%u_", (uint32)f);
+		CDocument *doc = nullptr;
+		{
+			copy = m_Scratch.dir() + "files/" + prefix + NLMISC::CFile::getFilename(rel);
+			if (!copyTo(m_Graphics + rel, copy))
+			{
+				ADD_FAILURE() << rel << ": cannot copy";
+				continue;
+			}
+			doc = session.open(QString::fromStdString(copy), OpenBlocking);
+		}
+		if (!doc || !doc->isLoaded())
+		{
+			++loadFailures;
+			std::cout << "ASSIGN " << rel << " load-failed" << std::endl;
+			removeCopy(copy);
+			continue;
+		}
+		expectConsistentScene(*doc);
+		// the nodes that take materials, and the materials of the list
+		std::vector<TSceneNodeId> nodes;
+		for (TSceneNodeId id : doc->sceneNodeIds())
+		{
+			QString why;
+			if (doc->canAssignMaterial(id, -1, NoNode, &why))
+				nodes.push_back(id);
+			else if (doc->sceneNode(id)->TakesMaterial)
+			{
+				++refusals;
+				// counted without the names they quote
+				std::string reason = toUtf8(why);
+				std::string::size_type q = reason.find('\'');
+				++refusalReasons[q == std::string::npos ? reason : reason.substr(0, q)];
+			}
+		}
+		const std::vector<TNodeId> materials = doc->materialList();
+		if (nodes.empty() || materials.empty())
+		{
+			++notAssignable;
+			std::cout << "ASSIGN " << rel << " nothing-to-assign nodes=" << doc->sceneNodeIds().size()
+			          << (doc->readOnly() ? " read-only: " + toUtf8(doc->readOnlyReason()) : std::string()) << std::endl;
+			session.close(doc);
+			removeCopy(copy);
+			continue;
+		}
+		++assignable;
+		const std::vector<uint8> original = bytesOf(copy);
+		std::mt19937 rng(opt.Seed * 7919 + (uint32)f);
+		const uint wanted = 1 + rng() % 5;
+		std::set<TSceneNodeId> touched;
+		std::string log;
+		QString error;
+		// the nodes that build shapes most of the time (the others are skeleton parts and the like)
+		std::vector<TSceneNodeId> shown;
+		for (TSceneNodeId id : nodes)
+			if (!doc->sceneNode(id)->Shapes.empty())
+				shown.push_back(id);
+		for (uint tries = 0; tries < 40 && touched.size() < wanted; ++tries)
+		{
+			const std::vector<TSceneNodeId> &from = !shown.empty() && rng() % 10 < 7 ? shown : nodes;
+			std::vector<TSceneNodeId> chosen(1, from[rng() % from.size()]);
+			if (rng() % 4 == 0)
+				chosen.push_back(from[rng() % from.size()]);
+			const TNodeId material = rng() % 10 == 0 ? NoNode : materials[rng() % materials.size()];
+			bool allowed = true;
+			for (TSceneNodeId id : chosen)
+				allowed = allowed && doc->canAssignMaterial(id, -1, material);
+			const bool done = doc->assignMaterial(chosen, material, -1, &error);
+			EXPECT_EQ(allowed, done) << rel << ": canAssignMaterial and assignMaterial disagree: " << toUtf8(error);
+			if (!done)
+				continue;
+			for (TSceneNodeId id : chosen)
+			{
+				touched.insert(id);
+				EXPECT_EQ(material, doc->sceneNode(id)->Material);
+			}
+			material == NoNode ? ++removals : ++assignments;
+			log += " [" + toUtf8(doc->sceneNode(chosen[0])->Name) + (chosen.size() > 1 ? "+1" : "") + " <- " + (material == NoNode ? std::string("none") : toUtf8(doc->node(material)->name())) + "]";
+		}
+		if (!doc->isDirty())
+		{
+			std::cout << "ASSIGN " << rel << " no-change" << std::endl;
+			session.close(doc);
+			removeCopy(copy);
+			continue;
+		}
+		ASSERT_TRUE(doc->flushRebuild(&error) || doc->rebuildQueued()) << rel << ": " << toUtf8(error);
+		// the in-memory shapes of the nodes that changed (not skinned: the editor builds those rigid)
+		std::map<std::string, std::string> built;
+		for (TSceneNodeId id : touched)
+			for (int s : doc->sceneNode(id)->Shapes)
+				if (doc->shapes()[s].Shape && !doc->shapes()[s].Skinned)
+					built[NLMISC::toLowerAscii(toUtf8(doc->shapes()[s].Name)) + ".shape"] = shapeBytes(doc->shapes()[s].Shape);
+		if (doc->save(SaveIfUnchangedOnDisk, &error) != SaveOk)
+		{
+			++saveFailures;
+			ADD_FAILURE() << rel << ": an allowed assignment did not save: " << toUtf8(error);
+			std::cout << "ASSIGN " << rel << " save-failed " << toUtf8(error) << std::endl;
+			session.close(doc);
+			removeCopy(copy);
+			continue;
+		}
+		std::string difference;
+		const bool reloadOk = reloadEquals(doc, difference);
+		if (!reloadOk)
+		{
+			++reloadFailures;
+			ADD_FAILURE() << rel << ": the reloaded file differs: " << difference;
+		}
+		std::string exportNote;
+		{
+			std::vector<std::string> differ;
+			int code = 0;
+			const uint compared = compareWithExporter(m_Graphics, copy, m_Scratch.dir() + "export/", built, differ, code);
+			++exported;
+			exportCompared += compared;
+			if (code != 0)
+			{
+				++exportFailed;
+				exportNote = NLMISC::toString(" export-exit=%d", code);
+			}
+			for (const std::string &name : differ)
+			{
+				++exportDiffers;
+				ADD_FAILURE() << rel << ": " << name << ": the exporter's shape of the saved file is not the shape the editor built";
+				exportNote += " differs:" + name;
+			}
+			exportNote += NLMISC::toString(" shapes-compared=%u/%u", compared, (uint32)built.size());
+		}
+		while (doc->undoStack()->canUndo())
+			doc->undoStack()->undo();
+		if (doc->save(SaveIfUnchangedOnDisk, &error) != SaveOk)
+			ADD_FAILURE() << rel << ": the undo save failed: " << toUtf8(error);
+		if (bytesOf(copy) != original)
+		{
+			++undoFailures;
+			ADD_FAILURE() << rel << ": undoing every assignment and saving does not give the original file";
+		}
+		std::cout << "ASSIGN " << rel << " nodes=" << doc->sceneNodeIds().size() << " assignable=" << nodes.size() << " materials=" << materials.size()
+		          << " touched=" << touched.size() << " reload=" << (reloadOk ? "ok" : "FAIL") << exportNote << std::endl;
+		std::cout << "ASSIGN-EDITS" << log << std::endl;
+		session.close(doc);
+		removeCopy(copy);
+	}
+	std::cout << "ASSIGN SUMMARY seed=" << opt.Seed << " files=" << files << " assignable=" << assignable << " load-failed=" << loadFailures
+	          << " nothing-to-assign=" << notAssignable << " assignments=" << assignments << " removals=" << removals << " save-failed=" << saveFailures
+	          << " reload-failed=" << reloadFailures << " exported=" << exported << " export-exit-not-0=" << exportFailed << " shapes-compared=" << exportCompared
+	          << " shapes-differ=" << exportDiffers << " undo-not-identical=" << undoFailures << " nodes-refused=" << refusals << std::endl;
+	for (std::map<std::string, uint>::const_iterator it = refusalReasons.begin(); it != refusalReasons.end(); ++it)
+		std::cout << "ASSIGN REFUSED " << it->second << " " << it->first << std::endl;
+}
+#endif // MTLED_SHAPE_EXPORT_EXE
+
+TEST_F(CUTMtledDocSceneMax, LargestScenes)
+{
+	if (m_Graphics.empty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	if (!getenv("NL_MTLED_SCENE_TIMING"))
+		GTEST_SKIP() << "NL_MTLED_SCENE_TIMING is not set";
+	// the largest scenes of the graphics checkout (the survey)
+	const char *files[] = { "landscape/ligo/desert/max/zonematerial-converted-1_mz_city.max", "landscape/ligo/jungle/max/zonematerial-foret-18_village_a.max",
+		"landscape/ligo/jungle/max/zonematerial-jungle-7_mz_ville_zorai.max", "stuff/fyros/city/newpositionville/fy_city.max" };
+	for (size_t f = 0; f < sizeof(files) / sizeof(files[0]); ++f)
+	{
+		CSession session;
+		ASSERT_TRUE(init(session));
+		const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+		CDocument *doc = session.open(QString::fromStdString(m_Graphics + files[f]), OpenBlocking);
+		const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+		ASSERT_TRUE(doc && doc->isLoaded()) << files[f];
+		expectConsistentScene(*doc);
+		uint held = 0;
+		for (TNodeId id : doc->materialList())
+		{
+			bool used = false;
+			for (const SMaterialUse &u : doc->materialUses(id))
+				used = used || u.Kind != SMaterialUse::UseHeld;
+			held += used ? 0 : 1;
+		}
+		std::cout << "SCENE-TIMING " << files[f] << ": " << doc->sceneNodeIds().size() << " nodes, " << doc->materialList().size() << " materials (" << held
+		          << " on no node), " << doc->shapes().size() << " shapes; load " << seconds << " s, of it the scene and the held materials "
+		          << maxBackend(doc)->sceneReadSeconds() << " s" << std::endl;
+		session.close(doc);
+	}
+}
+
 #endif // NL_MTLED_WITH_MAX
+
+// ---------------------------------------------------------------------------------------------
+// Models read through assimp
+
+#ifdef NL_MTLED_WITH_ASSIMP
+
+namespace {
+
+/// A glTF of three nodes: C shows mesh 0 (two primitives: Wood, and one without a material), A and B both
+/// show mesh 1 (Stone); the material Unused is used by no primitive.
+std::string sceneGltf()
+{
+	std::vector<int> meshMaterials;
+	meshMaterials.push_back(0);
+	meshMaterials.push_back(1);
+	std::string text = gltfText("{\"name\":\"C\",\"mesh\":0},{\"name\":\"A\",\"mesh\":1},{\"name\":\"B\",\"mesh\":1}",
+	    "{\"name\":\"Wood\"},{\"name\":\"Stone\"},{\"name\":\"Unused\"}", meshMaterials, "0,1,2");
+	const std::string first = "{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1},\"indices\":2,\"material\":0}]}";
+	const std::string two = "{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1},\"indices\":2,\"material\":0},"
+	                        "{\"attributes\":{\"POSITION\":0,\"NORMAL\":1},\"indices\":2}]}";
+	const std::string::size_type at = text.find(first);
+	if (at != std::string::npos)
+		text.replace(at, first.size(), two);
+	return text;
+}
+
+std::string base64Decoded(const std::string &text)
+{
+	static const std::string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	std::string out;
+	uint32 bits = 0;
+	int count = 0;
+	for (char c : text)
+	{
+		const std::string::size_type v = alphabet.find(c);
+		if (v == std::string::npos)
+			break;
+		bits = (bits << 6) | (uint32)v;
+		count += 6;
+		if (count >= 8)
+		{
+			count -= 8;
+			out += (char)((bits >> count) & 0xff);
+		}
+	}
+	return out;
+}
+
+/// The JSON of a .glb: the buffer of the data URI goes into the binary chunk.
+std::string glbJsonOf(const std::string &json, std::string &bin)
+{
+	const std::string prefix = "\"uri\":\"data:application/octet-stream;base64,";
+	std::string out = json;
+	const std::string::size_type at = out.find(prefix);
+	const std::string::size_type end = at == std::string::npos ? at : out.find('"', at + prefix.size());
+	if (at == std::string::npos || end == std::string::npos)
+		return out;
+	bin = base64Decoded(out.substr(at + prefix.size(), end - at - prefix.size()));
+	// the comma before the member goes with it
+	out.erase(at - 1, end + 1 - (at - 1));
+	return out;
+}
+
+/// A .glb of the JSON and the binary chunk.
+std::string glbOf(const std::string &json, const std::string &bin)
+{
+	std::string chunk = json, data = bin;
+	while (chunk.size() % 4)
+		chunk += ' ';
+	while (data.size() % 4)
+		data += '\0';
+	std::string out = "glTF";
+	const uint32 version = 2, length = (uint32)(12 + 8 + chunk.size() + 8 + data.size()), chunkLength = (uint32)chunk.size(), jsonType = 0x4E4F534A,
+	             binLength = (uint32)data.size(), binType = 0x004E4942;
+	out.append((const char *)&version, 4);
+	out.append((const char *)&length, 4);
+	out.append((const char *)&chunkLength, 4);
+	out.append((const char *)&jsonType, 4);
+	out += chunk;
+	out.append((const char *)&binLength, 4);
+	out.append((const char *)&binType, 4);
+	out += data;
+	return out;
+}
+
+TSceneNodeId nodeNamed(const CDocument &doc, const char *name)
+{
+	for (TSceneNodeId id : doc.sceneNodeIds())
+		if (doc.sceneNode(id)->Name == name)
+			return id;
+	return NoSceneNode;
+}
+
+TNodeId materialNamed(const CDocument &doc, const char *name)
+{
+	for (TNodeId id : doc.materialList())
+		if (doc.node(id)->name() == name)
+			return id;
+	return NoNode;
+}
+
+/// The names of the materials of the primitives of a node
+std::string primitiveMaterials(const CDocument &doc, TSceneNodeId id)
+{
+	std::string s;
+	for (const SScenePrimitive &p : doc.sceneNode(id)->Primitives)
+		s += (s.empty() ? "" : ",") + (p.Material != NoNode && doc.node(p.Material) ? toUtf8(doc.node(p.Material)->name()) : std::string("-"));
+	return s;
+}
+
+void assignAndSaveGltf(const char *fileName, bool binary)
+{
+	SCOPED_TRACE(fileName);
+	CScratchProject project(std::string("doc_scene_") + fileName);
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	std::string bin;
+	const std::string json = binary ? glbJsonOf(sceneGltf(), bin) : sceneGltf();
+	const std::string original = binary ? glbOf(json, bin) : json;
+	const std::string path = project.write(fileName, original);
+	CDocument *doc = session.open(QString::fromStdString(path), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+
+	// the tree: three meshes at the top, C with two primitives, A and B on one mesh of the file
+	const TSceneNodeId c = nodeNamed(*doc, "C"), a = nodeNamed(*doc, "A"), b = nodeNamed(*doc, "B");
+	ASSERT_NE(NoSceneNode, c);
+	ASSERT_NE(NoSceneNode, a);
+	ASSERT_NE(NoSceneNode, b);
+	EXPECT_EQ(3u, doc->sceneTopLevel().size());
+	ASSERT_EQ(2u, doc->sceneNode(c)->Primitives.size());
+	EXPECT_EQ(0, doc->sceneNode(c)->Primitives[1].FileMesh);
+	EXPECT_EQ(1, doc->sceneNode(c)->Primitives[1].FilePrimitive);
+	EXPECT_EQ(1, doc->sceneNode(a)->Primitives[0].FileMesh);
+	EXPECT_EQ(1, doc->sceneNode(b)->Primitives[0].FileMesh);
+	EXPECT_EQ(SceneNodeMesh, doc->sceneNode(a)->Kind);
+	EXPECT_FALSE(doc->sceneNode(a)->Shapes.empty());
+	EXPECT_EQ("Stone", primitiveMaterials(*doc, a));
+	// the material no primitive uses: the file holds it, assimp does not import it
+	const TNodeId wood = materialNamed(*doc, "Wood"), stone = materialNamed(*doc, "Stone"), unused = materialNamed(*doc, "Unused");
+	ASSERT_NE(NoNode, wood);
+	ASSERT_NE(NoNode, stone);
+	ASSERT_NE(NoNode, unused) << "a material of the file no primitive uses is in the list";
+	EXPECT_TRUE(doc->materialUseText(unused).startsWith("not on a node: held by the model file")) << toUtf8(doc->materialUseText(unused));
+	EXPECT_FALSE(doc->canEdit(unused));
+	QString error;
+	EXPECT_FALSE(doc->canAssignMaterial(c, 0, unused, &error));
+	EXPECT_TRUE(error.contains("left this material out")) << error.toStdString();
+	EXPECT_FALSE(doc->canAssignMaterial(c, 0, NoNode, &error));
+	EXPECT_FALSE(error.isEmpty());
+
+	// a primitive without a material takes Stone; the shared mesh takes Wood for both nodes
+	ASSERT_TRUE(doc->assignMaterial(std::vector<TSceneNodeId>(1, c), stone, 1, &error)) << error.toStdString();
+	EXPECT_EQ("Assign 'Stone' to primitive 1 of 'C'", doc->undoStack()->undoText().toStdString());
+	ASSERT_TRUE(doc->assignMaterial(std::vector<TSceneNodeId>(1, a), wood, -1, &error)) << error.toStdString();
+	EXPECT_EQ("Assign 'Wood' to 'A' (the mesh is shared: 'B' takes it too)", doc->undoStack()->undoText().toStdString());
+	EXPECT_EQ("Wood", primitiveMaterials(*doc, b));
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	const SDocShape &shapeC = doc->shapes()[doc->sceneNode(c)->Shapes[0]];
+	ASSERT_EQ(2u, shapeC.Materials.size());
+	EXPECT_EQ(stone, shapeC.Materials[1]) << "the shape of C is built with its new material";
+	EXPECT_EQ(wood, doc->shapes()[doc->sceneNode(b)->Shapes[0]].Materials[0]);
+
+	// the save changes the material indices of the primitives, every other byte stays
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	std::string expected = json;
+	{
+		const std::string noMaterial = "\"indices\":2}]}";
+		const std::string::size_type at = expected.find(noMaterial);
+		ASSERT_NE(std::string::npos, at);
+		expected.insert(at + std::string("\"indices\":2").size(), ",\"material\":1");
+		const std::string stoneMesh = "\"indices\":2,\"material\":1}]}]";
+		const std::string::size_type mesh1 = expected.find(stoneMesh);
+		ASSERT_NE(std::string::npos, mesh1);
+		expected.replace(mesh1, stoneMesh.size(), "\"indices\":2,\"material\":0}]}]");
+	}
+	const std::string written = fileText(path);
+	EXPECT_TRUE(written == (binary ? glbOf(expected, bin) : expected)) << "the file holds the new material indices and nothing else changed:\n"
+	                                                                   << written.substr(0, 600);
+	if (binary)
+	{
+		// the lengths of the container and of its JSON chunk follow the longer text
+		uint32 length = 0, chunkLength = 0;
+		memcpy(&length, written.data() + 8, 4);
+		memcpy(&chunkLength, written.data() + 12, 4);
+		EXPECT_EQ((uint32)written.size(), length);
+		EXPECT_EQ((uint32)(written.size() - 20 - 8 - ((bin.size() + 3) / 4) * 4), chunkLength);
+		EXPECT_GT(chunkLength, (uint32)json.size());
+	}
+	{
+		CSession other;
+		ASSERT_TRUE(project.initSession(other));
+		CDocument *reloaded = other.open(QString::fromStdString(path), OpenBlocking);
+		ASSERT_TRUE(reloaded && reloaded->isLoaded());
+		EXPECT_EQ("Wood,Stone", primitiveMaterials(*reloaded, nodeNamed(*reloaded, "C")));
+		EXPECT_EQ("Wood", primitiveMaterials(*reloaded, nodeNamed(*reloaded, "A")));
+		EXPECT_EQ("Wood", primitiveMaterials(*reloaded, nodeNamed(*reloaded, "B")));
+		other.close(reloaded);
+	}
+	// undo all, save: the bytes of the file as it was
+	while (doc->undoStack()->canUndo())
+		doc->undoStack()->undo();
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	EXPECT_TRUE(fileText(path) == original) << "undoing the assignments and saving gives the file back";
+	session.close(doc);
+}
+
+} // namespace
+
+TEST(CUTMtledDocSceneAssimp, GltfTreeAssignSave)
+{
+	assignAndSaveGltf("model.gltf", false);
+}
+
+TEST(CUTMtledDocSceneAssimp, GlbAssignSave)
+{
+	assignAndSaveGltf("model.glb", true);
+}
+
+TEST(CUTMtledDocSceneAssimp, ObjTakesNoAssignment)
+{
+	CScratchProject project("doc_scene_obj");
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	project.write("model.mtl", mtlText(false) + "\nnewmtl Unused\nKd 1 0 0\n");
+	const std::string path = project.write("model.obj", objText(false));
+	CDocument *doc = session.open(QString::fromStdString(path), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	const TSceneNodeId box = nodeNamed(*doc, "Box");
+	ASSERT_NE(NoSceneNode, box);
+	ASSERT_FALSE(doc->sceneNode(box)->Primitives.empty());
+	EXPECT_EQ(-1, doc->sceneNode(box)->Primitives[0].FileMesh);
+	QString error;
+	EXPECT_FALSE(doc->canAssignMaterial(box, 0, materialNamed(*doc, "Stone"), &error));
+	EXPECT_TRUE(error.contains("only for glTF")) << error.toStdString();
+	// what the OBJ importer keeps of a material no face uses
+	const TNodeId unused = materialNamed(*doc, "Unused");
+	std::cout << "  OBJ: the material no face uses is " << (unused != NoNode ? "in the import: " + toUtf8(doc->materialUseText(unused)) : std::string("not in the import"))
+	          << std::endl;
+	session.close(doc);
+}
+
+TEST(CUTMtledDocSceneAssimp, ConverterGltfTakesNoAssignment)
+{
+	const char *dir = getenv("NEL_GLTF_SAMPLE_DIR");
+	if (!dir || !*dir)
+		GTEST_SKIP() << "NEL_GLTF_SAMPLE_DIR is not set (the glTF files of the .max converter)";
+	std::vector<std::string> files;
+	NLMISC::CPath::getPathContent(dir, true, false, true, files, nullptr, true);
+	std::string smallest;
+	sint64 size = -1;
+	for (const std::string &f : files)
+	{
+		if (NLMISC::toLowerAscii(NLMISC::CFile::getExtension(f)) != "gltf")
+			continue;
+		const sint64 s = (sint64)NLMISC::CFile::getFileSize(f);
+		if (size < 0 || s < size)
+		{
+			size = s;
+			smallest = f;
+		}
+	}
+	ASSERT_FALSE(smallest.empty());
+	std::vector<std::pair<sint64, std::string>> sized;
+	for (const std::string &f : files)
+		if (NLMISC::toLowerAscii(NLMISC::CFile::getExtension(f)) == "gltf")
+			sized.push_back(std::make_pair((sint64)NLMISC::CFile::getFileSize(f), f));
+	std::sort(sized.begin(), sized.end());
+	CScratchProject project("doc_scene_converter");
+	bool tested = false;
+	for (size_t f = 0; f < sized.size() && f < 40 && !tested; ++f)
+	{
+		CSession session;
+		ASSERT_TRUE(project.initSession(session));
+		CDocument *doc = session.open(QString::fromStdString(sized[f].second), OpenBlocking);
+		if (!doc || !doc->isLoaded())
+			continue;
+		for (TSceneNodeId id : doc->sceneNodeIds())
+		{
+			const SSceneNode *n = doc->sceneNode(id);
+			if (n->Primitives.empty() || doc->materialList().empty())
+				continue;
+			QString error;
+			EXPECT_FALSE(doc->canAssignMaterial(id, 0, doc->materialList()[0], &error));
+			EXPECT_TRUE(error.contains("written by the .max converter")) << error.toStdString();
+			std::cout << "  " << NLMISC::CFile::getFilename(sized[f].second) << " '" << toUtf8(n->Name) << "': " << toUtf8(n->ExportText) << std::endl;
+			tested = true;
+			break;
+		}
+		session.close(doc);
+	}
+	EXPECT_TRUE(tested) << "a sample of the .max converter with a mesh";
+}
+
+#endif // NL_MTLED_WITH_ASSIMP

@@ -68,6 +68,10 @@
 
 #include "../../mesh_utils/mesh_utils.h"
 
+namespace NLGLTF {
+class CGltfExtrasPatch;
+}
+
 namespace NLMTLDOC {
 
 class CAssimpBackend : public IBackend, public IMeshUtilsMaterialHook
@@ -110,6 +114,11 @@ public:
 	/// while a placement it would bake differs from the default, no track of a glTF of the converter
 	/// changes.
 	bool canWriteParams(const CDocument &document, TNodeId id, const NLMTL::CMaterialParams &after, QString *reason) const override;
+	/// The material of a primitive of a glTF that is not one of the .max converter: written as the
+	/// "material" index of the primitive in the file (every node that shows the mesh takes it). Refused
+	/// with the reason for the other formats, a glTF of the converter, a file the editor cannot write or
+	/// pair with the import, a material assimp did not import, and no material.
+	bool canAssignMaterial(const CDocument &document, TSceneNodeId node, sint primitive, TNodeId material, QString *reason) const override;
 
 	// IMeshUtilsMaterialHook
 	void bindMaterial(const CMeshUtilsMaterial &info, NL3D::CMaterial &material) override;
@@ -173,8 +182,17 @@ private:
 	const SSidecarEntry *inFileEntry(uint index) const;
 	/// The save to the sidecar alone, when the data stays there.
 	bool saveSidecarOnly(const CDocument &document, QString &error);
-	/// A save that writes into the model file, or moves the data between the places.
-	bool saveWithModelFile(const CDocument &document, QString &error);
+	/// The primitives whose material in the file (as loaded or last saved) differs from the document's:
+	/// (file mesh, primitive) to the file's material index. False, with the reason, when one cannot be told.
+	bool primitiveChanges(const CDocument &document, const NLGLTF::CGltfExtrasPatch &patch, std::map<std::pair<uint, uint>, sint> &changes,
+	    QString &error) const;
+	/// The nodes of the import as document data (load).
+	void readSceneNodes(const CMeshUtilsScene &scene, SLoadResult &result) const;
+	/// A built shape of the import as the document holds it: its materials by slot.
+	void takeShape(const CMeshUtilsShape &shape, SDocShape &d) const;
+	/// A save that writes into the model file, or moves the data between the places, with the materials of
+	/// the primitives; primitivesOnly writes only those (the NeL data stays in the sidecar).
+	bool saveWithModelFile(const CDocument &document, QString &error, bool primitivesOnly = false);
 
 	SLoadContext m_Context;
 	std::string m_Path;
@@ -212,6 +230,12 @@ private:
 	std::map<uint, SBound> m_Bound;
 	/// During a rebuild: the document whose parameters the hook gives the build.
 	const CDocument *m_Building;
+	/// During a rebuild: per mesh of the import, the material the document assigns it (CMeshUtilsSettings::
+	/// MeshMaterials).
+	std::vector<sint> m_MeshMaterials;
+	/// The materials of the file no primitive uses (assimp leaves them out of the import): the file's index
+	/// of each node of them, by id.
+	std::map<TNodeId, uint> m_FileOnlyMaterials;
 	/// What the last save kept as it was and why, the sidecar it removed (saveNotes).
 	QStringList m_SaveNotes;
 };
