@@ -1,0 +1,706 @@
+/**
+ * \file material_script_json.cpp
+ * \brief See material_script_json.h.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include <nel/misc/types_nl.h>
+
+#if defined(_MSC_VER) && _MSC_VER < 1900
+#define snprintf _snprintf
+#endif
+#include "material_script_json.h"
+
+#include <cmath>
+#include <cstdio>
+#include <set>
+
+#include <nel/misc/common.h>
+#include <nel/3d/material.h>
+#include <nel/3d/texture_file.h>
+#include <nel/3d/texture_multi_file.h>
+#include <nel/3d/texture_cube.h>
+
+#include "../nel_gltf/json_value.h"
+
+#include "material_catalogue.h"
+#include "material_logic.h"
+
+using namespace NLMISC;
+using namespace NL3D;
+using NLGLTF::CJsonValue;
+
+namespace NLMTL {
+
+const char *ScriptJsonKey = "nel_material_script";
+
+namespace {
+
+const char *s_InterpolationKeywords[] = { "linear", "bezier", "other" };
+
+// 8-bit channel of a stored colour channel, with the builder's +0.5 rounding
+uint8 channel8(float f)
+{
+	float v = f * 255.f + 0.5f;
+	clamp(v, 0.f, 255.f);
+	return (uint8)v;
+}
+
+std::string colorToHex(const CColorF &c)
+{
+	char buf[8];
+	snprintf(buf, sizeof(buf), "%02x%02x%02x", (uint)channel8(c.R), (uint)channel8(c.G), (uint)channel8(c.B));
+	return buf;
+}
+
+bool exact8(const CColorF &c)
+{
+	return (float)channel8(c.R) / 255.f == c.R && (float)channel8(c.G) / 255.f == c.G && (float)channel8(c.B) / 255.f == c.B;
+}
+
+bool hexToColor(const std::string &s, CColorF &out)
+{
+	if (s.size() != 6) return false;
+	uint v[3];
+	for (uint i = 0; i < 3; ++i)
+	{
+		uint x = 0;
+		for (uint k = 0; k < 2; ++k)
+		{
+			char h = s[i * 2 + k];
+			x <<= 4;
+			if (h >= '0' && h <= '9') x |= (uint)(h - '0');
+			else if (h >= 'a' && h <= 'f') x |= (uint)(h - 'a' + 10);
+			else if (h >= 'A' && h <= 'F') x |= (uint)(h - 'A' + 10);
+			else return false;
+		}
+		v[i] = x;
+	}
+	out = CColorF((float)v[0] / 255.f, (float)v[1] / 255.f, (float)v[2] / 255.f);
+	return true;
+}
+
+void valueToJson(const CParamValue &v, CJsonValue &dst)
+{
+	switch (v.type())
+	{
+	case CParamValue::TypeBool: dst.setBool(v.asBool()); break;
+	case CParamValue::TypeInt: dst.setInt(v.asInt()); break;
+	case CParamValue::TypeFloat: dst.setDouble(v.asFloat()); break;
+	case CParamValue::TypeColor: dst.setString(colorToHex(v.asColor())); break;
+	case CParamValue::TypeString: dst.setString(v.asString()); break;
+	case CParamValue::TypeNone: dst.setNull(); break;
+	}
+}
+
+const char *jsonTypeName(const CJsonValue &v)
+{
+	switch (v.type())
+	{
+	case CJsonValue::Null: return "null";
+	case CJsonValue::Bool: return "a boolean";
+	case CJsonValue::Int: return "an integer";
+	case CJsonValue::Double: return "a number";
+	case CJsonValue::String: return "a string";
+	case CJsonValue::Array: return "an array";
+	case CJsonValue::Object: return "an object";
+	}
+	return "";
+}
+
+// Reads a JSON value as a value of the given type; false with the reason in err.
+bool valueFromJson(const CJsonValue &src, CParamValue::TType type, CParamValue &out, std::string &err)
+{
+	switch (type)
+	{
+	case CParamValue::TypeBool:
+		if (!src.isBool()) break;
+		out = CParamValue::fromBool(src.asBool());
+		return true;
+	case CParamValue::TypeInt: {
+		if (!src.isNumber()) break;
+		double d = src.asDouble();
+		if (d != floor(d) || d < -2147483648.0 || d > 2147483647.0)
+		{
+			err = "is not an integer";
+			return false;
+		}
+		out = CParamValue::fromInt((sint32)d);
+		return true;
+	}
+	case CParamValue::TypeFloat:
+		if (!src.isNumber()) break;
+		out = CParamValue::fromFloat(src.asFloat());
+		return true;
+	case CParamValue::TypeColor: {
+		if (!src.isString()) break;
+		CColorF c;
+		if (!hexToColor(src.asString(), c))
+		{
+			err = "is \"" + src.asString() + "\", not an rrggbb hex colour";
+			return false;
+		}
+		out = CParamValue::fromColor(c);
+		return true;
+	}
+	case CParamValue::TypeString:
+		if (!src.isString()) break;
+		out = CParamValue::fromString(src.asString());
+		return true;
+	case CParamValue::TypeNone:
+		break;
+	}
+	static const char *expected[] = { "nothing", "a boolean", "an integer", "a number", "an rrggbb hex string", "a string" };
+	err = std::string("is ") + jsonTypeName(src) + ", expected " + expected[type];
+	return false;
+}
+
+void trackToJson(const CParamTrack &t, CJsonValue &dst)
+{
+	dst.setString("interpolation", s_InterpolationKeywords[t.Interpolation]);
+	if (t.HasRange)
+	{
+		CJsonValue *r = dst.setArray("range");
+		r->pushInt(t.RangeBegin);
+		r->pushInt(t.RangeEnd);
+	}
+	if (!t.ControllerClass.empty())
+		dst.setString("controllerClass", t.ControllerClass);
+	CJsonValue *keys = dst.setArray("keys");
+	for (uint i = 0; i < t.Keys.size(); ++i)
+	{
+		CJsonValue *k = keys->push();
+		k->pushInt(t.Keys[i].Time);
+		k->pushDouble(t.Keys[i].Value);
+	}
+}
+
+bool trackFromJson(const CJsonValue &src, const std::string &where, CParamTrack &t, CScriptJsonReport &report)
+{
+	t = CParamTrack();
+	if (!src.isObject())
+	{
+		report.Errors.push_back(where + " is " + jsonTypeName(src) + ", expected an object");
+		return false;
+	}
+	bool ok = true;
+	for (uint m = 0; m < src.members().size(); ++m)
+	{
+		const std::string &key = src.members()[m].first;
+		const CJsonValue &v = *src.members()[m].second;
+		if (key == "interpolation")
+		{
+			bool found = false;
+			for (uint i = 0; i < 3; ++i)
+			{
+				if (v.isString() && v.asString() == s_InterpolationKeywords[i])
+				{
+					t.Interpolation = (CParamTrack::TInterpolation)i;
+					found = true;
+				}
+			}
+			if (!found)
+			{
+				report.Errors.push_back(where + ".interpolation is not one of linear, bezier, other");
+				ok = false;
+			}
+		}
+		else if (key == "range")
+		{
+			if (!v.isArray() || v.size() != 2 || !v.at(0)->isInt() || !v.at(1)->isInt())
+			{
+				report.Errors.push_back(where + ".range is not [begin, end] in ticks");
+				ok = false;
+				continue;
+			}
+			t.HasRange = true;
+			t.RangeBegin = (sint32)v.at(0)->asInt();
+			t.RangeEnd = (sint32)v.at(1)->asInt();
+		}
+		else if (key == "controllerClass")
+		{
+			if (!v.isString())
+			{
+				report.Errors.push_back(where + ".controllerClass is not a string");
+				ok = false;
+				continue;
+			}
+			t.ControllerClass = v.asString();
+		}
+		else if (key == "keys")
+		{
+			if (!v.isArray())
+			{
+				report.Errors.push_back(where + ".keys is not an array");
+				ok = false;
+				continue;
+			}
+			for (uint i = 0; i < v.size(); ++i)
+			{
+				const CJsonValue *k = v.at(i);
+				if (!k->isArray() || k->size() != 2 || !k->at(0)->isInt() || !k->at(1)->isNumber())
+				{
+					char buf[32];
+					snprintf(buf, sizeof(buf), "%u", i);
+					report.Errors.push_back(where + ".keys[" + buf + "] is not [ticks, value]");
+					ok = false;
+					continue;
+				}
+				t.Keys.push_back(CTrackKey((sint32)k->at(0)->asInt(), k->at(1)->asFloat()));
+			}
+		}
+		else
+		{
+			report.UnknownKeys.push_back(where + "." + key);
+		}
+	}
+	return ok;
+}
+
+void texMapToJson(const CTextureSlot &slot, CJsonValue &dst)
+{
+	const std::vector<CTexFieldInfo> &fields = texFieldCatalogue();
+	for (uint f = 0; f < fields.size(); ++f)
+	{
+		const CTexFieldInfo &fi = fields[f];
+		CParamValue v = getTexField(slot, fi.Id);
+		if (fi.Id == TexFieldKind)
+			dst.setString(fi.Name.c_str(), fi.Keywords[v.asInt()]);
+		else
+			valueToJson(v, *dst.set(fi.Name.c_str()));
+	}
+	bool anyTrack = false;
+	for (uint c = 0; c < NumTexMatCoords; ++c)
+		anyTrack = anyTrack || !slot.Tracks[c].empty();
+	if (anyTrack)
+	{
+		CJsonValue *tracks = dst.setObject("tracks");
+		for (uint c = 0; c < NumTexMatCoords; ++c)
+			if (!slot.Tracks[c].empty())
+				trackToJson(slot.Tracks[c], *tracks->setObject(texFieldInfo(texMatCoordField((TTexMatCoord)c)).Name.c_str()));
+	}
+}
+
+bool texMapFromJson(const CJsonValue &src, const std::string &paramName, CTextureSlot &slot, CScriptJsonReport &report)
+{
+	slot.resetTexMap();
+	if (src.isNull())
+		return true; // an empty slot
+	if (!src.isObject())
+	{
+		report.Errors.push_back(paramName + " is " + jsonTypeName(src) + ", expected an object or null");
+		return false;
+	}
+	bool ok = true;
+	std::set<std::string> seen;
+	for (uint m = 0; m < src.members().size(); ++m)
+	{
+		const std::string &key = src.members()[m].first;
+		const CJsonValue &v = *src.members()[m].second;
+		std::string where = paramName + "." + key;
+		if (key == "tracks")
+		{
+			if (!v.isObject())
+			{
+				report.Errors.push_back(where + " is " + jsonTypeName(v) + ", expected an object");
+				ok = false;
+				continue;
+			}
+			for (uint t = 0; t < v.members().size(); ++t)
+			{
+				const std::string &coordName = v.members()[t].first;
+				TTexField field;
+				sint coord = -1;
+				if (findTexField(coordName, field))
+					coord = texFieldInfo(field).TrackCoord;
+				if (coord < 0)
+				{
+					report.UnknownKeys.push_back(where + "." + coordName);
+					continue;
+				}
+				ok = trackFromJson(*v.members()[t].second, where + "." + coordName, slot.Tracks[coord], report) && ok;
+			}
+			continue;
+		}
+		TTexField field;
+		if (!findTexField(key, field))
+		{
+			report.UnknownKeys.push_back(where);
+			continue;
+		}
+		seen.insert(key);
+		const CTexFieldInfo &fi = texFieldInfo(field);
+		CParamValue value;
+		if (field == TexFieldKind)
+		{
+			sint kind = -1;
+			for (uint k = 0; k < fi.Keywords.size(); ++k)
+				if (v.isString() && v.asString() == fi.Keywords[k]) kind = (sint)k;
+			if (kind < 0)
+			{
+				report.Errors.push_back(where + " is not one of the texmap kinds (none, bitmap, multi_bitmap, cube, unsupported)");
+				ok = false;
+				continue;
+			}
+			value = CParamValue::fromInt(kind);
+		}
+		else
+		{
+			std::string err;
+			if (!valueFromJson(v, fi.Type, value, err))
+			{
+				report.Errors.push_back(where + " " + err);
+				ok = false;
+				continue;
+			}
+		}
+		setTexField(slot, field, value);
+	}
+	const std::vector<CTexFieldInfo> &fields = texFieldCatalogue();
+	for (uint f = 0; f < fields.size(); ++f)
+		if (seen.find(fields[f].Name) == seen.end())
+			report.MissingKeys.push_back(paramName + "." + fields[f].Name);
+	return ok;
+}
+
+}
+
+void scriptParamsToJson(const CMaterialParams &params, CJsonValue &obj, std::vector<std::string> *warnings)
+{
+	obj.clear();
+	obj.setInt("version", (sint64)params.Version);
+	const std::vector<CParamInfo> &rows = paramCatalogue();
+	for (uint i = 0; i < rows.size(); ++i)
+	{
+		const CParamInfo &r = rows[i];
+		if (r.Type == ParamTexMap)
+		{
+			texMapToJson(params.Slots[r.Slot], *obj.setObject(r.Name.c_str()));
+			continue;
+		}
+		CParamValue v = getParam(params, r.Id);
+		if (warnings && v.type() == CParamValue::TypeColor && !exact8(v.asColor()))
+			warnings->push_back(r.Name + " " + v.toString() + " does not fit 8 bits per channel, written as " + colorToHex(v.asColor()));
+		valueToJson(v, *obj.set(r.Name.c_str()));
+	}
+}
+
+bool scriptParamsFromJson(const CJsonValue &obj, CMaterialParams &params, CScriptJsonReport &report)
+{
+	params = CMaterialParams();
+	params.Kind = MaterialNel;
+	if (!obj.isObject())
+	{
+		report.Errors.push_back(std::string(ScriptJsonKey) + " is " + jsonTypeName(obj) + ", expected an object");
+		return false;
+	}
+	bool ok = true;
+	std::set<std::string> seen;
+	bool versionSeen = false;
+	for (uint m = 0; m < obj.members().size(); ++m)
+	{
+		const std::string &key = obj.members()[m].first;
+		const CJsonValue &v = *obj.members()[m].second;
+		if (key == "version")
+		{
+			versionSeen = true;
+			if (!v.isInt() || !hasParamTable((uint32)v.asInt()))
+			{
+				report.Errors.push_back("version is not 14 or 15, the script versions this tool knows");
+				ok = false;
+				continue;
+			}
+			params.Version = (uint32)v.asInt();
+			continue;
+		}
+		TParamId id;
+		if (!findParam(key, id))
+		{
+			report.UnknownKeys.push_back(key);
+			continue;
+		}
+		seen.insert(key);
+		const CParamInfo &r = paramInfo(id);
+		if (r.Type == ParamTexMap)
+		{
+			ok = texMapFromJson(v, key, params.Slots[r.Slot], report) && ok;
+			continue;
+		}
+		CParamValue value;
+		std::string err;
+		if (!valueFromJson(v, valueTypeOf(r.Type), value, err))
+		{
+			report.Errors.push_back(key + " " + err);
+			ok = false;
+			continue;
+		}
+		setParam(params, id, value);
+	}
+	if (!versionSeen)
+		report.MissingKeys.push_back("version");
+	const std::vector<CParamInfo> &rows = paramCatalogue();
+	for (uint i = 0; i < rows.size(); ++i)
+		if (seen.find(rows[i].Name) == seen.end())
+			report.MissingKeys.push_back(rows[i].Name);
+	return ok && report.Errors.empty();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Reverse mapping from a built material (analysis 03 section 5.2)
+
+static CColorF colorFrom8(CRGBA c)
+{
+	return CColorF((float)c.R / 255.f, (float)c.G / 255.f, (float)c.B / 255.f);
+}
+
+static bool texMapFromTexture(ITexture *tex, CTextureSlot &slot, bool allowCube)
+{
+	if (CTextureFile *tf = dynamic_cast<CTextureFile *>(tex))
+	{
+		slot.Kind = TexMapBitmap;
+		slot.File = tf->getFileName();
+		return true;
+	}
+	if (CTextureMultiFile *tm = dynamic_cast<CTextureMultiFile *>(tex))
+	{
+		slot.Kind = TexMapMultiBitmap;
+		for (uint k = 0; k < tm->getNumFileName() && k < NumMultiBitmapFiles; ++k)
+			slot.MultiFiles[k] = tm->getFileName(k);
+		return true;
+	}
+	if (allowCube)
+	{
+		if (CTextureCube *tc = dynamic_cast<CTextureCube *>(tex))
+		{
+			slot.Kind = TexMapCube;
+			for (uint f = 0; f < NumCubeFaces; ++f)
+			{
+				CTextureFile *face = dynamic_cast<CTextureFile *>(tc->getTexture((CTextureCube::TFace)f));
+				if (face) slot.CubeFiles[f] = face->getFileName();
+			}
+			return true;
+		}
+	}
+	return false;
+}
+
+void importFromBuiltMaterial(const CMaterial &material, const std::string &name, CMaterialParams &params, std::vector<std::string> &undetermined)
+{
+	// Several NL3D getters are not const; the material is only read.
+	CMaterial &m = const_cast<CMaterial &>(material);
+	params = newMaterialParams(name);
+
+	// Shader type
+	sint32 shaderType = ShaderNormal;
+	switch (m.getShader())
+	{
+	case CMaterial::Normal:
+		shaderType = ShaderNormal;
+		undetermined.push_back("iShaderType: a Normal material may have been a Water sub-material, or a LightMap material built without lighting");
+		break;
+	case CMaterial::Bump: shaderType = ShaderBump; break;
+	case CMaterial::UserColor: shaderType = ShaderUserColor; break;
+	case CMaterial::LightMap: shaderType = ShaderLightMap; break;
+	case CMaterial::Specular: shaderType = ShaderSpecular; break;
+	case CMaterial::PerPixelLighting: shaderType = ShaderPerPixelLighting; break;
+	case CMaterial::PerPixelLightingNoSpec: shaderType = ShaderPerPixelLightingNoSpec; break;
+	default:
+		undetermined.push_back("iShaderType: the built shader has no NeL Material shader type, Normal is used");
+		break;
+	}
+	applyShaderType(params, shaderType);
+	bool lightmap = shaderType == ShaderLightMap;
+
+	// Light
+	if (lightmap)
+		undetermined.push_back("bUnlighted: the LightMap shader always builds unlit");
+	else
+		params.bUnlighted = !m.isLighted();
+	params.bStainedGlassWindow = m.getStainedGlassWindow();
+	if (m.isLighted())
+		params.bColorVertex = m.isLightedVertexColor();
+	else
+		undetermined.push_back("bColorVertex: an unlit material keeps no colour vertex flag (it only selects the mesh's vertex colours)");
+
+	// Alpha and Z
+	params.bAlphaBlend = m.getBlend();
+	params.bAlphaTest = m.getAlphaTest();
+	if (lightmap)
+		undetermined.push_back("iBlendSrcFunc, iBlendDestFunc: the LightMap shader forces Source Alpha / Inverse Source Alpha");
+	else
+	{
+		params.iBlendSrcFunc = (sint32)m.getSrcBlend() + 1;
+		params.iBlendDestFunc = (sint32)m.getDstBlend() + 1;
+	}
+	params.fZBias = m.getZBias();
+	if (params.bAlphaBlend)
+	{
+		params.bForceZWrite = m.getZWrite();
+		undetermined.push_back("bForceNoZWrite: a blended material only stores Force ZWrite");
+	}
+	else
+	{
+		params.bForceNoZWrite = !m.getZWrite();
+		undetermined.push_back("bForceZWrite: a material without blending only stores Force No ZWrite");
+	}
+	undetermined.push_back("bAlphaVertex, iAlphaVertexChannel: mesh-side, not in the built material");
+
+	// Colours (8 bits per channel)
+	CRGBA diffuse = m.isLighted() ? m.getDiffuse() : m.getColor();
+	params.cDiffuse = colorFrom8(diffuse);
+	params.pOpacity = (float)diffuse.A / 255.f;
+	params.cAmbient = colorFrom8(m.getAmbient());
+	CRGBA emissive = m.getEmissive();
+	if (emissive.R || emissive.G || emissive.B)
+	{
+		params.bUseSelfIllumColor = true;
+		params.cSelfIllumColor = colorFrom8(emissive);
+		undetermined.push_back("bUseSelfIllumColor, pSelfIllumAmount: only the resulting self illumination colour is stored, imported as a colour");
+	}
+	CRGBA specular = m.getSpecular();
+	if (specular.R || specular.G || specular.B)
+	{
+		params.cSpecular = colorFrom8(specular);
+		params.pSpecularLevel = 1.f;
+		undetermined.push_back("cSpecular, pSpecularLevel: only their product is stored, imported as the colour at level 100 %");
+	}
+	else
+	{
+		params.pSpecularLevel = 0.f;
+	}
+	float shininess = m.getShininess();
+	if (shininess > 0.f)
+		params.pGlossiness = (float)(log(shininess / 4.0) / log(2.0) / 10.0);
+	if (shaderType == ShaderUserColor)
+		params.cUserColor = colorFrom8(m.getUserColor());
+	else
+		undetermined.push_back("cUserColor: only a UserColor material stores it");
+	params.bTwoSided = m.getDoubleSided();
+
+	// Textures
+	uint stageCount = materialStageCount(shaderType);
+	bool anyUserTexMat = false;
+	for (uint i = 0; i < IDRV_MAT_MAXTEXTURES; ++i)
+	{
+		CTextureSlot &slot = params.Slots[i];
+		slot.Enabled = false;
+		ITexture *stageTex = i < stageCount ? m.getTexture((uint8)i) : nullptr;
+		if (!stageTex) continue;
+		ITexture *tex = stageTex;
+		bool specularCube = shaderType == ShaderSpecular && i == 1;
+		if (specularCube)
+		{
+			// The builder copies the specular map onto the six faces of a cube (the wrap is the cube's)
+			CTextureCube *tc = dynamic_cast<CTextureCube *>(stageTex);
+			if (tc && tc->getTexture(CTextureCube::positive_x))
+				tex = tc->getTexture(CTextureCube::positive_x);
+		}
+		if (!texMapFromTexture(tex, slot, !specularCube))
+		{
+			undetermined.push_back(std::string("stage texture of class ") + tex->getClassName() + " is not a texmap the NeL Material builds");
+			continue;
+		}
+		slot.Enabled = true;
+		slot.WrapU = stageTex->getWrapS() == ITexture::Repeat;
+		slot.WrapV = stageTex->getWrapT() == ITexture::Repeat;
+		if (!specularCube)
+			slot.TexGen = m.getTexCoordGen(i);
+		if (m.isUserTexMatEnabled(i))
+		{
+			anyUserTexMat = true;
+			float uTrans, vTrans, wRot, uScale, vScale;
+			m.decompUserTexMat(i, uTrans, vTrans, wRot, uScale, vScale);
+			slot.UOffset = uTrans;
+			slot.VOffset = vTrans;
+			slot.WAngle = wRot;
+			slot.UTiling = uScale;
+			slot.VTiling = vScale;
+		}
+		else
+		{
+			char buf[96];
+			snprintf(buf, sizeof(buf), "tTexture_%u placement: offsets, tiling and angles are only stored with a texture matrix", i + 1);
+			undetermined.push_back(buf);
+		}
+	}
+	params.bExportTextureMatrix = anyUserTexMat;
+	undetermined.push_back("map channels, crop and U/V angles of the texmaps: baked into the mesh UVs, not in the built material");
+	undetermined.push_back("texmap names and texture directories: the built material keeps the bare file names");
+
+	// Combiner (Normal shader only)
+	if (shaderType == ShaderNormal)
+	{
+		bool texAddr = (m.getFlags() & IDRV_MAT_TEX_ADDR) != 0;
+		for (uint s = 0; s < NumStages; ++s)
+		{
+			CStageParams &st = params.Stages[s];
+			const CMaterial::CTexEnv &env = m._TexEnvs[s];
+			sint32 op = (sint32)env.Env.OpRGB;
+			if (op <= CMaterial::AddSigned) st.iRgbOperation = op + 1;
+			else if (op == CMaterial::Mad) st.iRgbOperation = 6;
+			else if (op >= CMaterial::InterpolateTexture && op <= CMaterial::InterpolateConstant)
+			{
+				st.iRgbOperation = 5;
+				st.iRgbBlendSource = op - 3;
+			}
+			st.iRgbArg0 = (sint32)env.Env.SrcArg0RGB + 1;
+			st.iRgbArg0Operand = (sint32)env.Env.OpArg0RGB + 1;
+			st.iRgbArg1 = env.Env.SrcArg1RGB == CMaterial::Texture ? 4 : (sint32)env.Env.SrcArg1RGB;
+			st.iRgbArg1Operand = (sint32)env.Env.OpArg1RGB + 1;
+			st.iRgbArg2 = env.Env.SrcArg2RGB == CMaterial::Texture ? 4 : (sint32)env.Env.SrcArg2RGB;
+			st.iRgbArg2Operand = (sint32)env.Env.OpArg2RGB + 1;
+			op = (sint32)env.Env.OpAlpha;
+			if (op <= CMaterial::AddSigned) st.iAlphaOperation = op + 1;
+			else if (op == CMaterial::Mad) st.iAlphaOperation = 6;
+			else if (op >= CMaterial::InterpolateTexture && op <= CMaterial::InterpolateConstant)
+			{
+				st.iAlphaOperation = 5;
+				st.iAlphaBlendSource = op - 3;
+			}
+			st.iAlphaArg0 = (sint32)env.Env.SrcArg0Alpha + 1;
+			st.iAlphaArg0Operand = (sint32)env.Env.OpArg0Alpha + 1;
+			st.iAlphaArg1 = env.Env.SrcArg1Alpha == CMaterial::Texture ? 4 : (sint32)env.Env.SrcArg1Alpha;
+			st.iAlphaArg1Operand = (sint32)env.Env.OpArg1Alpha + 1;
+			st.iAlphaArg2 = env.Env.SrcArg2Alpha == CMaterial::Texture ? 4 : (sint32)env.Env.SrcArg2Alpha;
+			st.iAlphaArg2Operand = (sint32)env.Env.OpArg2Alpha + 1;
+			st.cConstant = colorFrom8(env.ConstantColor);
+			st.iConstantAlpha = env.ConstantColor.A;
+			st.iTextureShader = texAddr ? (sint32)m._TexAddrMode[s] + 2 : 1;
+		}
+		undetermined.push_back("iRgbBlendSource_N, iAlphaBlendSource_N: only stored when the operation is Alpha Blend");
+		if (texAddr)
+			undetermined.push_back("iTextureShader_N: a stage on Disable builds as TextureOff once another stage has a texture shader");
+	}
+	else
+	{
+		undetermined.push_back("slot1..slot4 combiner: only a Normal material stores it");
+	}
+
+	undetermined.push_back("iLightMapChannel: mesh-side, not in the built material");
+	undetermined.push_back("water parameters: a water material builds a water shape, not a material");
+	undetermined.push_back("iShader: the Setup Stage choice is not exported");
+}
+
+} /* namespace NLMTL */
+
+/* end of file */
