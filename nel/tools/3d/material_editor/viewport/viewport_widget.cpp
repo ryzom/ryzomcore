@@ -29,6 +29,7 @@
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QResizeEvent>
+#include <QScreen>
 #include <QSurfaceFormat>
 #include <QWheelEvent>
 #include <QWindow>

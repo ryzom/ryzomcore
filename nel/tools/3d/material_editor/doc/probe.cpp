@@ -36,6 +36,7 @@
 #include <QProcessEnvironment>
 #include <QSaveFile>
 #include <QTimer>
+#include <QVariant>
 
 #include <cstdio>
 
