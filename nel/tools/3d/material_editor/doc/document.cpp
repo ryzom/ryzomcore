@@ -354,6 +354,13 @@ bool CDocument::flushRebuild(QString *error)
 	return true;
 }
 
+NL3D::CAnimation *CDocument::buildDefaultAnimation(int shape) const
+{
+	if (!m_Backend || m_LoadState != LoadLoaded || shape < 0 || shape >= (int)m_Shapes.size() || !m_Shapes[shape].HasAnimation)
+		return nullptr;
+	return m_Backend->buildAnimation(*this, shape);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Materials for the view
 

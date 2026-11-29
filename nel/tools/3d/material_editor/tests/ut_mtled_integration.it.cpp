@@ -70,6 +70,8 @@
 #include <nel/misc/file.h>
 #include <nel/3d/mesh_base.h>
 #include <nel/3d/shape.h>
+#include <nel/3d/water_shape.h>
+#include <nel/misc/aabbox.h>
 
 using namespace NLMTL;
 
@@ -413,4 +415,106 @@ TEST(CUTMtledIntegration, closingAsksOnceForEveryUnsavedModel)
 	QApplication::sendEvent(f.window(), &clean);
 	EXPECT_TRUE(clean.isAccepted());
 	EXPECT_EQ(asked, 3);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Animation
+
+namespace {
+
+/// The material of the shown model whose texture matrix is exported (animated), 0 when none.
+TMaterialId animatedMaterial(CEditorFixture &f)
+{
+	NLMTLDOC::CDocument *doc = f.document();
+	for (NLMTLDOC::TNodeId id : doc->nodeIds())
+	{
+		const NLMTLDOC::CMaterialNode *node = doc->node(id);
+		if (node->kind() == NLMTLDOC::NodeNel && node->params().bExportTextureMatrix)
+			return id;
+	}
+	return 0;
+}
+
+/// Frames the view on the shapes that show a material.
+void frameMaterial(CEditorFixture &f, TMaterialId id)
+{
+	CViewportCore &core = f.window()->viewport()->core();
+	NLMISC::CAABBox box;
+	bool any = false;
+	for (const QPair<uint32, uint> &place : f.controller()->scene()->placesOf(id))
+	{
+		NLMISC::CAABBox local;
+		core.shape(place.first)->getAABBox(local);
+		const NLMISC::CAABBox world = NLMISC::CAABBox::transformAABBox(core.instance(place.first).getMatrix(), local);
+		box = any ? NLMISC::CAABBox::computeAABBoxUnion(box, world) : world;
+		any = true;
+	}
+	if (any)
+		core.frameBox(box);
+}
+
+} // namespace
+
+TEST(CUTMtledIntegration, theWaterfallTextureMoves)
+{
+	CORPUS_OR_SKIP();
+	CEditorFixture f;
+	COPY_OR_FAIL(f, NLMTLCORPUS::Waterfall);
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, NLMTLCORPUS::Waterfall);
+	QAction *play = f.window()->playAction();
+	ASSERT_TRUE(play->isEnabled()) << play->toolTip().toStdString();
+	const TMaterialId waterfall = animatedMaterial(f);
+	ASSERT_NE(waterfall, 0u);
+	frameMaterial(f, waterfall);
+	// the water around it moves with the time of the scene on its own (its waves): out of the picture
+	CViewportCore &core = f.window()->viewport()->core();
+	for (uint32 id : core.instanceIds())
+	{
+		if (dynamic_cast<NL3D::CWaterShape *>(core.shape(id)))
+			core.instance(id).hide();
+	}
+	CSceneBinding *scene = f.controller()->scene();
+	double begin = 0.0, end = 0.0;
+	ASSERT_TRUE(scene->animationRange(begin, end));
+	ASSERT_GT(end, begin);
+	const double length = end - begin;
+
+	// the texture moves between two times; at the loop point it is where it started
+	scene->evaluateAnimation(0.0);
+	const QImage start = f.frame();
+	scene->evaluateAnimation(length * 0.25);
+	const QImage quarter = f.frame();
+	scene->evaluateAnimation(length * 0.5);
+	const QImage half = f.frame();
+	EXPECT_GT(differingPixels(start, quarter), 200) << "the texture moved";
+	EXPECT_GT(differingPixels(quarter, half), 200) << "and moves on";
+	scene->evaluateAnimation(length);
+	EXPECT_EQ(differingPixels(f.frame(), start, 0), 0) << "the loop point";
+	saveReview(quarter, "integration_waterfall_quarter.png");
+
+	// Play: the frames follow the clock; Stop puts the start back
+	play->setChecked(true);
+	EXPECT_TRUE(scene->isAnimationPlaying());
+	const QImage first = f.frame();
+	f.settle(qMax(200, (int)(length * 250.0)));
+	EXPECT_GT(differingPixels(first, f.frame()), 200) << "playing moves the texture";
+	play->setChecked(false);
+	EXPECT_FALSE(scene->isAnimationPlaying());
+	const QImage stopped = f.frame();
+	EXPECT_EQ(differingPixels(stopped, start, 0), 0) << "stopped at the start";
+	saveReview(start, "integration_waterfall_start.png");
+	saveReview(stopped, "integration_waterfall_stopped.png");
+}
+
+TEST(CUTMtledIntegration, aModelWithoutAnimationCannotPlay)
+{
+	CEditorFixture f;
+	f.Project.writeObjModel("props/crate.obj");
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, "props/crate.obj");
+	EXPECT_FALSE(f.window()->playAction()->isEnabled());
+	EXPECT_FALSE(f.window()->playAction()->toolTip().isEmpty());
+	double begin = 0.0, end = 0.0;
+	EXPECT_FALSE(f.controller()->scene()->animationRange(begin, end));
 }

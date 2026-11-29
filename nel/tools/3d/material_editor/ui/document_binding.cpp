@@ -731,11 +731,18 @@ std::vector<SPreviewNode> CDocumentBindingDocument::previewNodes() const
 		node.Name = shapes[i].Name;
 		node.Shape = shapes[i].Shape;
 		node.Matrix = shapes[i].WorldMatrix;
+		node.HasAnimation = shapes[i].HasAnimation;
 		for (NLMTLDOC::TNodeId material : shapes[i].Materials)
 			node.Materials.push_back(material);
 		nodes.push_back(node);
 	}
 	return nodes;
+}
+
+NL3D::CAnimation *CDocumentBindingDocument::buildNodeAnimation(quint32 node) const
+{
+	// the node ids of previewNodes are the shape indices + 1
+	return m_Document && node > 0 ? m_Document->buildDefaultAnimation((int)node - 1) : nullptr;
 }
 
 void CDocumentBindingDocument::onMaterialChanged(const NLMTLDOC::SMaterialChange &change)

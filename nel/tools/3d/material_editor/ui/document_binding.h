@@ -137,6 +137,7 @@ public:
 	bool isChangedOnDisk() const override;
 	void checkDisk() override;
 	std::vector<SPreviewNode> previewNodes() const override;
+	NL3D::CAnimation *buildNodeAnimation(quint32 node) const override;
 
 private:
 	void onMaterialChanged(const NLMTLDOC::SMaterialChange &change);

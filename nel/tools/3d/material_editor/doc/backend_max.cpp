@@ -29,6 +29,7 @@
 #include <QFileInfo>
 
 #include <nel/misc/path.h>
+#include <nel/3d/animation.h>
 #include <nel/3d/mesh.h>
 #include <nel/3d/mesh_mrm.h>
 #include <nel/3d/mesh_multi_lod.h>
@@ -350,6 +351,7 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 		d.Skinned = s.Skinned;
 		d.ClassName = MAXSHAPE::shapeClassName(s.Class);
 		d.VertexColors = hasVertexColors(s.Shape);
+		d.HasAnimation = s.HasDefaultAnimation;
 		d.Materials.assign(shapeMaterialCount(s.Shape), NoNode);
 		for (size_t k = 0; k < s.Materials.size(); ++k)
 		{
@@ -486,6 +488,7 @@ bool CMaxBackend::rebuildShapes(const CDocument &document, const std::vector<TNo
 			d.Skinned = b.Skinned;
 			d.ClassName = MAXSHAPE::shapeClassName(b.Class);
 			d.VertexColors = hasVertexColors(b.Shape);
+			d.HasAnimation = b.HasDefaultAnimation;
 			d.Materials.assign(shapeMaterialCount(b.Shape), NoNode);
 			d.UsedNodes.clear();
 			for (size_t k = 0; k < b.Materials.size(); ++k)
@@ -524,6 +527,22 @@ bool CMaxBackend::save(const CDocument &document, QString &error)
 	(void)document;
 	error = capabilities().SaveUnavailable;
 	return false;
+}
+
+NL3D::CAnimation *CMaxBackend::buildAnimation(const CDocument &document, int shape) const
+{
+	(void)document;
+	// the tracks of the node as the shape process writes them (transform, texture matrices of its
+	// animated materials, morphs), read from the scene: edits of animation keys are not in it yet
+	if (shape < 0 || shape >= (int)m_ShapeNodes.size() || !m_ShapeNodes[shape])
+		return nullptr;
+	NL3D::CAnimation *animation = new NL3D::CAnimation();
+	if (MAXSHAPE::buildNodeAnimation(*m_ShapeNodes[shape], *animation) == 0)
+	{
+		delete animation;
+		return nullptr;
+	}
+	return animation;
 }
 
 CSceneClass *CMaxBackend::sceneMaterial(TNodeId id) const

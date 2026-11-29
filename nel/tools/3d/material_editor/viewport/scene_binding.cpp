@@ -536,16 +536,42 @@ void CSceneBinding::setAnimationPlaying(bool playing)
 	}
 	else
 	{
-		// back to the start, as the file shows it
+		// back to the start, as the file shows it: the next frame draws it (the mixers stay until
+		// the nodes change)
 		evaluateAnimation(0.0);
-		releaseAnimations();
 	}
+}
+
+bool CSceneBinding::animationRange(double &begin, double &end)
+{
+	if (m_Animations.empty() && m_Document && hasAnimation())
+		setupAnimations();
+	bool any = false;
+	for (const std::unique_ptr<SAnimation> &entry : m_Animations)
+	{
+		begin = any ? std::min(begin, entry->Begin) : entry->Begin;
+		end = any ? std::max(end, entry->End) : entry->End;
+		any = true;
+	}
+	return any;
 }
 
 void CSceneBinding::evaluateAnimation(double seconds)
 {
 	if (m_Animations.empty() && m_Document && hasAnimation())
 		setupAnimations();
+	// A shape that plays its animation by itself (the automatic animation of a waterfall) takes the
+	// time of the scene, which only goes forward: a time before the last one is reached a whole
+	// number of the longest animation later, the same place in an animation of that length (or of a
+	// length that divides it); the others take the time of their slot
+	double period = 0.0;
+	for (const std::unique_ptr<SAnimation> &entry : m_Animations)
+		period = std::max(period, entry->End - entry->Begin);
+	double sceneTime = std::max(0.0, seconds);
+	const double last = m_Core->animationTime();
+	if (period > 0.0 && sceneTime < last)
+		sceneTime += std::ceil((last - sceneTime) / period - 1e-9) * period;
+	m_Core->setAnimationTime(std::max(sceneTime, last));
 	for (const std::unique_ptr<SAnimation> &entry : m_Animations)
 	{
 		const double length = entry->End - entry->Begin;
@@ -553,6 +579,8 @@ void CSceneBinding::evaluateAnimation(double seconds)
 		if (length > 0.0)
 			time = entry->Begin + std::fmod(std::max(0.0, seconds), length);
 		entry->Mixer->setSlotTime(0, (NL3D::TAnimationTime)time);
+		// the transform channels; the detail ones (the animated materials) are evaluated by the scene
+		// for the instances it draws
 		entry->Mixer->eval(false);
 	}
 }

@@ -571,6 +571,29 @@ TEST_F(CUTMtledDocAssimp, ASaveKeepsWhatTheEditorDoesNotOwn)
 	}
 }
 
+TEST_F(CUTMtledDocAssimp, ATrackOfAGenericModelIsKeptButNotPlayed)
+{
+	// The shape process builds the materials of a model assimp reads without animated materials (only
+	// the glTF files of the .max converter carry them): a texture matrix track is stored in the sidecar,
+	// and the shapes, as mesh_export builds them, have no default animation to play it.
+	CSession session;
+	CDocument *doc = open(session);
+	ASSERT_TRUE(doc && doc->isLoaded());
+	const TNodeId wood = named(doc, "Wood");
+	CParamTrack track;
+	track.Keys.push_back(CTrackKey(0, 0.f));
+	track.Keys.push_back(CTrackKey(9600, -1.f));
+	ASSERT_TRUE(doc->setTrack(wood, 0, TexMatVOffset, track));
+	ASSERT_TRUE(doc->setParam(wood, CParamKey(P_bExportTextureMatrix), CParamValue::fromBool(true)));
+	doc->flushRebuild();
+	for (size_t s = 0; s < doc->shapes().size(); ++s)
+	{
+		EXPECT_FALSE(doc->shapes()[s].HasAnimation) << doc->shapes()[s].Name.toStdString();
+		EXPECT_EQ(nullptr, doc->buildDefaultAnimation((int)s));
+	}
+	EXPECT_EQ(track, doc->node(wood)->params().Slots[0].Tracks[TexMatVOffset]);
+}
+
 TEST_F(CUTMtledDocAssimp, TheSessionOpensModelFilesOnly)
 {
 	CSession session;

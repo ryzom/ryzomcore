@@ -31,8 +31,12 @@
 #include <nel/misc/common.h>
 #include <nel/misc/path.h>
 #include <nel/misc/string_common.h>
+#include <nel/3d/animated_material.h>
+#include <nel/3d/animation.h>
+#include <nel/3d/material.h>
 #include <nel/3d/mesh_base.h>
 #include <nel/3d/texture_file.h>
+#include <nel/3d/track_keyframer.h>
 #include <nel/pipeline/project_config.h>
 #include <nel/pipeline/tool_logger.h>
 
@@ -123,6 +127,59 @@ bool nelSourceOf(const std::string &path, std::string &source)
 		return false;
 	source = value->isString() ? value->asString() : std::string("(not named)");
 	return true;
+}
+
+/// The ticks of the key times of CParamTrack in a second.
+const float s_TicksPerSecond = 4800.f;
+
+/// The shape has a material the channel mixer animates (the model's node asked for animated
+/// materials).
+bool hasAnimatedMaterial(NL3D::IShape *shape)
+{
+	NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>(shape);
+	for (uint m = 0; mesh && m < mesh->getNbMaterial(); ++m)
+		if (mesh->getAnimatedMaterial(m))
+			return true;
+	return false;
+}
+
+/// The texture matrix tracks of a material's parameters as the runtime names them
+/// ('<material>.UTrans<stage>'...): linear keys, the time in seconds. Returns the number of tracks.
+uint addTexMatTracks(NL3D::CAnimation &animation, const CMaterialParams &params, const std::string &materialName)
+{
+	if (!params.bExportTextureMatrix)
+		return 0;
+	typedef const char *(*TNameOf)(uint stage);
+	static const TNameOf s_Names[NumTexMatCoords] = { &NL3D::CAnimatedMaterial::getTexMatUTransName, &NL3D::CAnimatedMaterial::getTexMatVTransName,
+		&NL3D::CAnimatedMaterial::getTexMatUScaleName, &NL3D::CAnimatedMaterial::getTexMatVScaleName, &NL3D::CAnimatedMaterial::getTexMatWRotName };
+	uint count = 0;
+	for (uint s = 0; s < NumTextureSlots && s < NL3D::IDRV_MAT_MAXTEXTURES; ++s)
+	{
+		if (!params.Slots[s].Enabled)
+			continue;
+		for (uint c = 0; c < (uint)NumTexMatCoords; ++c)
+		{
+			const CParamTrack &track = params.Slots[s].Tracks[c];
+			if (track.Keys.empty())
+				continue;
+			NL3D::CTrackKeyFramerLinearFloat *keys = new NL3D::CTrackKeyFramerLinearFloat();
+			for (size_t k = 0; k < track.Keys.size(); ++k)
+			{
+				NL3D::CKeyFloat key;
+				key.Value = track.Keys[k].Value;
+				keys->addKey(key, (NL3D::TAnimationTime)track.Keys[k].Time / (NL3D::TAnimationTime)s_TicksPerSecond);
+			}
+			const std::string name = materialName + "." + s_Names[c](s);
+			if (animation.getTrackByName(name.c_str()))
+			{
+				delete keys;
+				continue;
+			}
+			animation.addTrack(name, keys);
+			++count;
+		}
+	}
+	return count;
 }
 
 } // namespace
@@ -458,6 +515,7 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 		}
 		std::sort(d.UsedNodes.begin(), d.UsedNodes.end());
 		d.UsedNodes.erase(std::unique(d.UsedNodes.begin(), d.UsedNodes.end()), d.UsedNodes.end());
+		d.HasAnimation = hasAnimatedMaterial(d.Shape);
 		result.Shapes.push_back(d);
 	}
 	const std::vector<CMeshUtilsNodeIssue> &issues = scene.nodeIssues();
@@ -527,6 +585,7 @@ bool CAssimpBackend::rebuildShapes(const CDocument &document, const std::vector<
 			{
 				d.Shape = shapes[s].Shape;
 				d.WorldMatrix = shapes[s].WorldMatrix;
+				d.HasAnimation = hasAnimatedMaterial(d.Shape);
 				d.SkipReason.clear();
 				break;
 			}
@@ -674,6 +733,34 @@ bool CAssimpBackend::save(const CDocument &document, QString &error)
 QStringList CAssimpBackend::writtenFiles() const
 {
 	return QStringList() << fromUtf8(m_SidecarPath);
+}
+
+NL3D::CAnimation *CAssimpBackend::buildAnimation(const CDocument &document, int shape) const
+{
+	// The texture matrix tracks of the animated materials of the shape, from the key lists of their
+	// parameters (the model file has no animation the editor reads)
+	if (shape < 0 || shape >= (int)document.shapes().size())
+		return nullptr;
+	const SDocShape &d = document.shapes()[shape];
+	NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>((NL3D::IShape *)d.Shape);
+	if (!mesh)
+		return nullptr;
+	NL3D::CAnimation *animation = new NL3D::CAnimation();
+	uint tracks = 0;
+	for (uint m = 0; m < mesh->getNbMaterial() && m < d.Materials.size(); ++m)
+	{
+		NL3D::CMaterialBase *animated = mesh->getAnimatedMaterial(m);
+		const CMaterialNode *node = document.node(d.Materials[m]);
+		if (!animated || !node || node->kind() != NodeNel)
+			continue;
+		tracks += addTexMatTracks(*animation, node->params(), animated->Name);
+	}
+	if (tracks == 0)
+	{
+		delete animation;
+		return nullptr;
+	}
+	return animation;
 }
 
 } /* namespace NLMTLDOC */

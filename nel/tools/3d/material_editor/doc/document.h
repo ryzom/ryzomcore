@@ -60,6 +60,7 @@ class QUndoStack;
 class QTimer;
 
 namespace NL3D {
+class CAnimation;
 class CMaterial;
 }
 
@@ -161,6 +162,10 @@ public:
 	bool rebuildPending() const { return !m_PendingRebuild.empty(); }
 	/// Runs a scheduled shape rebuild now. False when it failed (rebuildFailed was emitted too).
 	bool flushRebuild(QString *error = nullptr);
+	/// The default animation of a shape (SDocShape::HasAnimation): what the shape process writes for
+	/// its node, the texture matrix tracks of its animated materials among them. NULL when there is
+	/// none; the caller owns it.
+	NL3D::CAnimation *buildDefaultAnimation(int shape) const;
 
 	// -----------------------------------------------------------------------------------------
 	// Materials for the view

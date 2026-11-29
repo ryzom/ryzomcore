@@ -250,11 +250,15 @@ struct SDocShape
 	uint32 Revision;
 	/// Why the last rebuild gave no shape ("mesh-eval", "water", ...).
 	QString SkipReason;
+	/// The node has a default animation (CDocument::buildDefaultAnimation): the texture matrix tracks
+	/// of its animated materials among others.
+	bool HasAnimation;
 
 	SDocShape()
 	    : Skinned(false)
 	    , VertexColors(false)
 	    , Revision(0)
+	    , HasAnimation(false)
 	{
 	}
 };

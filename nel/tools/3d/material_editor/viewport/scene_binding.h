@@ -116,8 +116,11 @@ public:
 	bool hasAnimation() const;
 	void setAnimationPlaying(bool playing);
 	bool isAnimationPlaying() const { return m_Playing; }
-	/// Evaluates the animations at a time, in seconds (the timeline; the tests).
+	/// Evaluates the animations at a time, in seconds (the timeline; the tests); the time loops over
+	/// the length of each animation.
 	void evaluateAnimation(double seconds);
+	/// The times the animations of the shown nodes cover, in seconds; false when there is none.
+	bool animationRange(double &begin, double &end);
 
 	/// Before each frame of the view: the flash and the playback move on.
 	void beforeFrame();
