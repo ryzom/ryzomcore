@@ -220,6 +220,29 @@ static std::string programInfoLog(GLuint program)
 
 // Logs the lines of an info log one by one (a line of the log holds about a thousand characters), after a
 // first line that says what it is the log of; as a warning when the compile or link failed
+static void logInfoLog(bool failed, const std::string &what, const std::string &infoLog);
+
+void CDriverGL3::noteProgramError(const std::string &what, const std::string &infoLog)
+{
+	logInfoLog(true, what, infoLog);
+	// the first lines of the log, on one line: what the error of setupDisplay quotes
+	std::vector<std::string> lines;
+	NLMISC::explode(infoLog, std::string("\n"), lines, true);
+	m_LastProgramError = what;
+	uint quoted = 0;
+	for (std::vector<std::string>::size_type i = 0; i < lines.size() && quoted < 6; ++i)
+	{
+		std::string line = NLMISC::trim(lines[i]);
+		if (line.empty())
+			continue;
+		m_LastProgramError += (quoted == 0) ? " " : " | ";
+		m_LastProgramError += line;
+		++quoted;
+	}
+	if (quoted == 0)
+		m_LastProgramError += " (the compiler gave no text)";
+}
+
 static void logInfoLog(bool failed, const std::string &what, const std::string &infoLog)
 {
 	std::vector<std::string> lines;
@@ -417,7 +440,7 @@ bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
 		const std::string compileLog = shaderInfoLog(shader);
 		if (compileOk == 0)
 		{
-			logInfoLog(true, NLMISC::toString("%s compile failed (pipeline stage) for '%s':", stageName, src->DisplayName.c_str()), compileLog);
+			noteProgramError(NLMISC::toString("%s compile failed (pipeline stage) for '%s':", stageName, src->DisplayName.c_str()), compileLog);
 			if (!(m_Diagnostics & DiagnosticProgramSources))
 				logSource(stageName, src->DisplayName, s);
 			nglDeleteShader(shader);
@@ -450,7 +473,7 @@ bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
 			const std::string linkLog = programInfoLog(id);
 			if (linkOk == 0)
 			{
-				logInfoLog(true, NLMISC::toString("%s link failed (pipeline stage) for '%s':", stageName, src->DisplayName.c_str()), linkLog);
+				noteProgramError(NLMISC::toString("%s link failed (pipeline stage) for '%s':", stageName, src->DisplayName.c_str()), linkLog);
 				nglDeleteShader(shader);
 				nglDeleteProgram(id);
 				program->m_CompileFailed = true;
@@ -480,7 +503,7 @@ bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
 		const std::string programLog = programInfoLog(id);
 		if (ok == 0)
 		{
-			logInfoLog(true, NLMISC::toString("%s compile failed for '%s':", stageName, src->DisplayName.c_str()), programLog);
+			noteProgramError(NLMISC::toString("%s compile failed for '%s':", stageName, src->DisplayName.c_str()), programLog);
 			if (!(m_Diagnostics & DiagnosticProgramSources))
 				logSource(stageName, src->DisplayName, s);
 			program->m_CompileFailed = true;
@@ -2696,7 +2719,7 @@ CShaderProgram *CDriverGL3::linkPrograms(
 	const std::string linkLog = programInfoLog(linkedProg);
 	if (linkOk == 0)
 	{
-		logInfoLog(true, NLMISC::toString("Linked program link failed (VP=%s, PP=%s):", vpProg->source() ? vpProg->source()->DisplayName.c_str() : "?", ppProg->source() ? ppProg->source()->DisplayName.c_str() : "?"), linkLog);
+		noteProgramError(NLMISC::toString("Linked program link failed (VP=%s, PP=%s):", vpProg->source() ? vpProg->source()->DisplayName.c_str() : "?", ppProg->source() ? ppProg->source()->DisplayName.c_str() : "?"), linkLog);
 		nglDeleteProgram(linkedProg);
 		return nullptr;
 	}
@@ -3158,9 +3181,11 @@ bool CDriverGL3::initMegaLinkedPrograms()
 						if (!vpProg || !ppProg)
 						{
 							nlwarning("GL3: Missing mega program (vpProg=%p, ppProg=%p) for linked pipeline (fogOrPpl=%d, hwClip=%d, cube=%d, specular=%d, ppClip=%d)", (void *)vpProg, (void *)ppProg, fogOrPpl, hwClip, cube, specular, ppClip);
+							m_CombinedProgramError = NLMISC::toString("no %s program to link (fogOrPpl=%d, hwClip=%d, cube=%d, specular=%d, ppClip=%d)", vpProg ? "pixel" : "vertex", fogOrPpl, hwClip, cube, specular, ppClip);
 							return false;
 						}
 
+						m_LastProgramError.clear();
 						CShaderProgram *sp = linkPrograms(vpProg, vpProg->source()->Features,
 							ppProg, ppProg->source()->Features);
 						if (!sp)
@@ -3169,6 +3194,7 @@ bool CDriverGL3::initMegaLinkedPrograms()
 							    used ? "" : ", a pair this context never selects: left out");
 							if (!used)
 								continue;
+							m_CombinedProgramError = m_LastProgramError.empty() ? NLMISC::toString("the linked pair (fogOrPpl=%d, hwClip=%d, cube=%d, specular=%d, ppClip=%d) did not link", fogOrPpl, hwClip, cube, specular, ppClip) : m_LastProgramError;
 							return false;
 						}
 #ifdef __EMSCRIPTEN__

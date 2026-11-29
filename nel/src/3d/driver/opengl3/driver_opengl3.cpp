@@ -441,6 +441,16 @@ CDriverGL3::~CDriverGL3()
 }
 
 // --------------------------------------------------
+void CDriverGL3::reportCombinedProgramError(const char *kind, const char *consequence)
+{
+	const char *renderer = (const char *)glGetString(GL_RENDERER);
+	const char *version = (const char *)glGetString(GL_VERSION);
+	nlwarning("3D: A combined %s program that this context needs cannot be built: %s. Renderer %s, version %s. %s. "
+	          "Update the graphics driver; if the error stays, report it with this log and the name of the graphics card",
+	    kind, m_CombinedProgramError.empty() ? "no compiler text (see the log above)" : m_CombinedProgramError.c_str(),
+	    renderer ? renderer : "unknown", version ? version : "unknown", consequence);
+}
+
 bool CDriverGL3::setupDisplay()
 {
 	H_AUTO_OGL(CDriverGL3_setupDisplay)
@@ -744,11 +754,12 @@ bool CDriverGL3::setupDisplay()
 
 	nglGenBuffers(1, &_PixelUploadPBO);
 
+	m_CombinedProgramError.clear();
 	if (m_UseMegaShaders)
 	{
 		if (!initMegaVertexPrograms())
 		{
-			nlwarning("GL3: Failed to init mega vertex programs, falling back to per-material shaders");
+			reportCombinedProgramError("vertex", "The driver draws with the programs it generates for each material instead, which are slower and are to be removed");
 #ifdef NL_DEBUG
 			nlerror("GL3: Mega vertex program init failed");
 #endif
@@ -756,7 +767,7 @@ bool CDriverGL3::setupDisplay()
 		}
 		else if (!initMegaPixelPrograms())
 		{
-			nlwarning("GL3: Failed to init mega pixel programs, falling back to per-material shaders");
+			reportCombinedProgramError("pixel", "The driver draws with the programs it generates for each material instead, which are slower and are to be removed");
 #ifdef NL_DEBUG
 			nlerror("GL3: Mega pixel program init failed");
 #endif
@@ -770,7 +781,8 @@ bool CDriverGL3::setupDisplay()
 	{
 		if (!initMegaLinkedPrograms())
 		{
-			nlwarning("GL3: Failed to link mega programs, falling back to SSO");
+			const char *consequence = m_SupportSSO ? "The driver draws with the separable combined programs instead" : "The context has no separable programs to draw with instead: the draws fail";
+			reportCombinedProgramError("linked", consequence);
 #ifdef NL_DEBUG
 			nlerror("GL3: Mega linked program init failed");
 #endif

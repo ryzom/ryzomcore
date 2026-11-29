@@ -1984,6 +1984,14 @@ private:
 	bool setupUserLinkedPrograms(CVertexProgram *vpProg, CPixelProgram *ppProg);
 	/// Says once, for each pair of programs, why setupUserLinkedPrograms() could not link them
 	void warnUnlinked(CVertexProgram *vpProg, CPixelProgram *ppProg, const char *reason);
+	// Logs the info log of a program that failed to compile or link, and keeps its first lines in m_LastProgramError
+	void noteProgramError(const std::string &what, const std::string &infoLog);
+	// The compiler's or linker's text of the last program that failed (see noteProgramError)
+	std::string m_LastProgramError;
+	// What failed in the combined programs this context needs, with the compiler's text (see setupDisplay)
+	std::string m_CombinedProgramError;
+	// The error of setupDisplay when a combined program this context needs cannot be built
+	void reportCombinedProgramError(const char *kind, const char *consequence);
 	typedef std::pair<const void *, const void *> TProgramPair;
 	std::set<TProgramPair> m_UnlinkedWarned;
 

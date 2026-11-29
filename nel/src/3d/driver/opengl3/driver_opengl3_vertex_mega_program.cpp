@@ -690,6 +690,7 @@ bool CDriverGL3::initMegaVertexPrograms()
 
 								nldebug("GL3: Compile '%s'", src->DisplayName.c_str());
 
+								m_LastProgramError.clear();
 								if (!compileVertexProgram(vp))
 								{
 									if (!used)
@@ -699,6 +700,7 @@ bool CDriverGL3::initMegaVertexPrograms()
 										continue;
 									}
 									nlwarning("GL3: Mega VP compilation failed (%s)", src->DisplayName.c_str());
+									m_CombinedProgramError = m_LastProgramError.empty() ? (src->DisplayName + " was refused before it was compiled (see the log above)") : m_LastProgramError;
 									delete vp;
 									return false;
 								}
