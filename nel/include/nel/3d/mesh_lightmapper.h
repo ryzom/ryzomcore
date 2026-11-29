@@ -269,8 +269,9 @@ public:
  * and puts them back when the workers are done; the results' lightmap textures are new objects.
  * The context keeps no other state shared with NL3D: no
  * driver, scene or texture manager is used, and two contexts may run at the same time on scenes
- * that share no texture object (a copy of a CLightmapScene shares the textures of its materials,
- * which a context generates: collect or load each scene apart). The texture files are found
+ * that share no texture object and no vertex program (a copy of a CLightmapScene shares the
+ * textures of its materials, which a context generates, and the vertex programs of its receivers,
+ * whose reference counts the calling threads change: collect or load each scene apart). The texture files are found
  * through NLMISC::CPath and read as by the asynchronous loading, which allows it.
  */
 class CLightmapContext
