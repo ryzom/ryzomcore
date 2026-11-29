@@ -77,6 +77,7 @@ ADD_EXECUTABLE(pipeline_max_export_gltf
 TARGET_LINK_LIBRARIES(pipeline_max_export_gltf
 	pipeline_max
 	pipeline_max_export_common
+	nel_material
 	nel_gltf
 	NeL::misc
 	NeL::3d

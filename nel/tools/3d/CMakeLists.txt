@@ -2,6 +2,7 @@
 IF(WITH_NEL_TOOLS)
   IF(WITH_3D)
     ADD_SUBDIRECTORY(nel_gltf)
+    ADD_SUBDIRECTORY(nel_material)
     IF(WITH_ASSIMP)
       ADD_SUBDIRECTORY(mesh_utils)
       ADD_SUBDIRECTORY(mesh_export)

@@ -278,6 +278,38 @@ static ITexture *textureFromExtras(const CJsonValue &extras, const std::string &
 	return tex;
 }
 
+// Keys of a stage that describe its texture rather than the stage (texgen, environment, user
+// texture matrix and addressing mode belong to the stage).
+static bool isStageTextureKey(const std::string &suffix)
+{
+	return suffix != "gen" && suffix != "gen_mode" && suffix != "env" && suffix != "env_color" && suffix != "usermat"
+	    && suffix != "usermat_blob" && suffix != "addr";
+}
+
+// Do two stages carry the same texture keys with the same values?
+static bool sameStageTexture(const CJsonValue &extras, const std::string &prefixA, const std::string &prefixB)
+{
+	const std::vector<std::pair<std::string, CJsonValue *>> &members = extras.members();
+	uint countA = 0, countB = 0;
+	for (size_t m = 0; m < members.size(); ++m)
+	{
+		const std::string &key = members[m].first;
+		if (key.compare(0, prefixA.size(), prefixA) == 0 && isStageTextureKey(key.substr(prefixA.size())))
+			++countA;
+		if (key.compare(0, prefixB.size(), prefixB) != 0) continue;
+		std::string suffix = key.substr(prefixB.size());
+		if (!isStageTextureKey(suffix)) continue;
+		++countB;
+		const CJsonValue *a = extras.get((prefixA + suffix).c_str());
+		if (!a) return false;
+		std::string va, vb;
+		a->write(va);
+		members[m].second->write(vb);
+		if (va != vb) return false;
+	}
+	return countA == countB;
+}
+
 // ---------------------------------------------------------------------------------------------
 
 bool materialToExtras(const CMaterial &mat, CJsonValue &extras, std::string *err)
@@ -398,9 +430,23 @@ bool materialFromExtras(const CJsonValue &extras, CMaterial &mat, std::string *e
 		std::string cls = extras.getString((prefix + "class").c_str(), "");
 		if (!cls.empty())
 		{
-			ITexture *tex = textureFromExtras(extras, prefix, err);
-			if (!tex) return false;
-			mat.setTexture((uint8)i, tex);
+			if (i == 1 && mat.getShader() == CMaterial::UserColor)
+			{
+				// NL3D sets the stage 0 texture of a UserColor material into stages 0 and 1 and
+				// refuses a stage 1 texture of its own, so the encoder writes the mirrored copy:
+				// it must repeat stage 0, and stage 0 already set it.
+				if (!sameStageTexture(extras, "nel_tex0_", prefix))
+				{
+					if (err) *err = "UserColor material whose stage 1 texture (" + prefix + "*) differs from stage 0: NL3D uses the stage 0 texture on both";
+					return false;
+				}
+			}
+			else
+			{
+				ITexture *tex = textureFromExtras(extras, prefix, err);
+				if (!tex) return false;
+				mat.setTexture((uint8)i, tex);
+			}
 		}
 
 		if (extras.getBool((prefix + "gen").c_str(), false))

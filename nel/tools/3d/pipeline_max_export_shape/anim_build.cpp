@@ -66,12 +66,10 @@ namespace SHAPEANIM {
 // NeL AppData sub-ids
 // Lightmap animated light (calc_lm.h): NEL3D_APPDATA_LM = 41654684
 
-// NeL material v14 param ids (subset)
+// NeL material blocks; the parameter ids come from the material's script version
+// (MATBUILD::nelParamIdFor)
 #define NLB_MAIN 1
 #define NLB_TEXTURES 2
-#define NLP_BEXPORTTEXTUREMATRIX 0x24
-#define NLP_BENABLESLOT_1 0
-#define NLP_TTEXTURE_1 0x10
 #define MAX_TEX_STAGE 8
 
 // Class ids (PRS/LookAt are the typed CControlPRS/CControlLookAt since §10j-dix)
@@ -224,12 +222,12 @@ static uint addMtlTracks(NL3D::CAnimation &animation, CSceneClass *mtl, const st
 	{
 		std::vector<SPB2Block> blocks;
 		readObjectPB2Blocks(nel, blocks);
-		if (resolveNelBoolAt0(blocks, NLB_MAIN, NLP_BEXPORTTEXTUREMATRIX, false))
+		if (resolveNelBoolAt0(blocks, NLB_MAIN, nelParamIdFor(nel, NLMTL::P_bExportTextureMatrix), false))
 		{
 			for (uint i = 0; i < MAX_TEX_STAGE; ++i)
 			{
-				if (!resolveNelBoolAt0(blocks, NLB_TEXTURES, (uint16)(NLP_BENABLESLOT_1 + i), false)) continue;
-				const SPB2Param *tex = findPB2Param(blocks, NLB_TEXTURES, (uint16)(NLP_TTEXTURE_1 + i));
+				if (!resolveNelBoolAt0(blocks, NLB_TEXTURES, nelParamIdFor(nel, NLMTL::enableSlotParam(i)), false)) continue;
+				const SPB2Param *tex = findPB2Param(blocks, NLB_TEXTURES, nelParamIdFor(nel, NLMTL::textureParam(i)));
 				if (!tex) continue;
 				CSceneClass *texmap = pb2RefValue(blocks[NLB_TEXTURES], *tex);
 				if (texmap) n += addTexTracks(animation, texmap, i, mtlName);
