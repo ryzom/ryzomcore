@@ -21,9 +21,12 @@
 struct CMeshUtilsContext;
 
 // Walk the skeleton root's subtree (auto-detected as the first "Bip01"-named descendant of the
-// scene root if scene_meta doesn't declare a TBoneRoot node) and emit a .skel file using the
-// same convertMatrix + root-reset conventions as pipeline_max_export_skel and NeL's Max exporter.
-// Called from exportScene() after flagging bones.
-void exportSkels(CMeshUtilsContext &context);
+// scene root if scene_meta doesn't declare a TBoneRoot node) and build the skeleton into
+// context.Skeleton using the same convertMatrix + root-reset conventions as
+// pipeline_max_export_skel and NeL's Max exporter. Called after flagging bones.
+void buildSkels(CMeshUtilsContext &context);
+
+// Write context.Skeleton, when there is one, as <destination>/<source stem>.skel.
+void writeSkels(CMeshUtilsContext &context);
 
 #endif /* NL_ASSIMP_SKEL_H */

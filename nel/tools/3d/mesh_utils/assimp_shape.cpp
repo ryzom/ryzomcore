@@ -91,11 +91,13 @@ void assimpBuildBaseMesh(CMeshBase::CMeshBaseBuild &buildBaseMesh, CMeshUtilsCon
 
 	// Load materials
 	buildBaseMesh.Materials.resize(node->mNumMeshes);
+	nodeContext.SlotMaterials.clear();
 
 	for (unsigned int mi = 0; mi < node->mNumMeshes; ++mi)
 	{
 		const aiMesh *mesh = context.InternalScene->mMeshes[node->mMeshes[mi]];
 		const aiMaterial *am = context.InternalScene->mMaterials[mesh->mMaterialIndex];
+		nodeContext.SlotMaterials.push_back(mesh->mMaterialIndex);
 
 		aiString amname;
 		if (am->Get(AI_MATKEY_NAME, amname) != aiReturn_SUCCESS)

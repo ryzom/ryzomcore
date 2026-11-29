@@ -248,8 +248,10 @@ static std::string skelOutputName(const std::string &sourceFilePath)
 	return base + ".skel";
 }
 
-void exportSkels(CMeshUtilsContext &context)
+void buildSkels(CMeshUtilsContext &context)
 {
+	context.Skeleton = NULL;
+	context.SkeletonFileName.clear();
 	const aiNode *skelRoot = findSkelRoot(context);
 	if (!skelRoot)
 		return; // No skeleton in this scene — that's fine.
@@ -262,11 +264,19 @@ void exportSkels(CMeshUtilsContext &context)
 
 	if (bones.empty()) return;
 
-	NL3D::CSkeletonShape shape;
-	shape.build(bones);
+	NL3D::CSkeletonShape *shape = new NL3D::CSkeletonShape();
+	context.Skeleton = shape;
+	shape->build(bones);
+	context.SkeletonFileName = skelOutputName(context.Settings.SourceFilePath);
+}
+
+void writeSkels(CMeshUtilsContext &context)
+{
+	if (!context.Skeleton)
+		return;
 
 	std::string skelPath = NLMISC::CPath::standardizePath(context.Settings.DestinationDirectoryPath, true)
-		+ skelOutputName(context.Settings.SourceFilePath);
+	    + context.SkeletonFileName;
 	context.ToolLogger.writeDepend(NLPIPELINE::BUILD, skelPath.c_str(), "*");
 
 	NLMISC::COFile f;
@@ -274,7 +284,7 @@ void exportSkels(CMeshUtilsContext &context)
 	{
 		try
 		{
-			NL3D::CShapeStream stream(&shape);
+			NL3D::CShapeStream stream(context.Skeleton.getPtr());
 			stream.serial(f);
 			f.close();
 		}

@@ -19,9 +19,15 @@
 #ifndef NL_MESH_UTILS_H
 #define NL_MESH_UTILS_H
 #include <nel/misc/types_nl.h>
+#include <nel/misc/matrix.h>
+#include <nel/misc/smart_ptr.h>
 
 #include <string>
 #include <vector>
+
+namespace NL3D {
+class IShape;
+}
 
 struct CMeshUtilsSettings
 {
@@ -58,7 +64,137 @@ struct CMeshUtilsSettings
 	std::string SkelDirectory;*/
 };
 
+/// Imports, builds and writes a model file: the shapes and the skeleton go to DestinationDirectoryPath, the depend and
+/// error logs to ToolDependLog and ToolErrorLog. A nel-extras glTF (max2gltf output) takes the exact-tier route
+/// unless IgnoreNelExtras is set. Returns EXIT_SUCCESS or EXIT_FAILURE.
 int exportScene(const CMeshUtilsSettings &settings);
+
+// ---------------------------------------------------------------------------------------------
+// The same in three steps, for a tool that keeps the scene: import (assimp reads the file), build (shapes and the
+// skeleton in memory, nothing written), export (the files exportScene writes). These are the assimp route only.
+
+/// How a scene material became the NeL material of the built shapes.
+enum TMeshUtilsMaterialBinding
+{
+	MeshUtilsMaterialSidecar, ///< bound by name from a materials sidecar
+	MeshUtilsMaterialSceneMeta, ///< bound by name from the model's .nelmeta file
+	MeshUtilsMaterialFallback, ///< no sidecar entry: converted from the assimp material
+	MeshUtilsMaterialUnnamed, ///< the material has no name: converted, it cannot be bound
+	MeshUtilsMaterialDuplicate ///< an earlier material has the same name (ASCII case-insensitive): it shares that one's material and cannot be bound on its own
+};
+
+/// One material of the assimp scene, in scene order.
+struct CMeshUtilsMaterial
+{
+	uint Index; ///< assimp material index
+	bool HasName; ///< false: the material has no name property
+	std::string Name; ///< as stored (empty without a name, or for a name stored empty)
+	TMeshUtilsMaterialBinding Binding;
+	sint DuplicateOf; ///< MeshUtilsMaterialDuplicate: index of the first material with the name, else -1
+	bool Used; ///< a slot of a built shape uses it
+
+	CMeshUtilsMaterial()
+	    : Index(0)
+	    , HasName(false)
+	    , Binding(MeshUtilsMaterialFallback)
+	    , DuplicateOf(-1)
+	    , Used(false)
+	{
+	}
+};
+
+/// One material slot of a built shape (the CMeshBase material index).
+struct CMeshUtilsShapeSlot
+{
+	uint MaterialIndex; ///< assimp material index
+	std::string MaterialName;
+	TMeshUtilsMaterialBinding Binding;
+
+	CMeshUtilsShapeSlot()
+	    : MaterialIndex(0)
+	    , Binding(MeshUtilsMaterialFallback)
+	{
+	}
+};
+
+/// One built shape: a node of the assimp scene with meshes.
+struct CMeshUtilsShape
+{
+	std::string Name; ///< the node name; exportSceneFiles writes <Name>.shape
+	NLMISC::CSmartPtr<NL3D::IShape> Shape;
+	/// The node's own transform (the shape's default transform holds the same). Only that one is exported: a
+	/// viewer displays the shape with WorldMatrix, the transforms of the node and all its parents.
+	NLMISC::CMatrix LocalMatrix;
+	NLMISC::CMatrix WorldMatrix;
+	std::vector<CMeshUtilsShapeSlot> Slots;
+};
+
+/// A node with meshes that gives no shape.
+struct CMeshUtilsNodeIssue
+{
+	enum TKind
+	{
+		Unnamed, ///< the node has no name, and a shape is named after its node
+		DuplicateName ///< an earlier node has the same name (ASCII case-insensitive): only that one is built
+	};
+	TKind Kind;
+	std::string Name;
+	uint NumMeshes;
+	std::string Message;
+
+	CMeshUtilsNodeIssue()
+	    : Kind(Unnamed)
+	    , NumMeshes(0)
+	{
+	}
+};
+
+/// An imported model, owned by the caller: the assimp importer and its scene, a copy of the settings, and after
+/// buildScene the shapes and the skeleton. Not copyable.
+class CMeshUtilsScene
+{
+public:
+	CMeshUtilsScene();
+	~CMeshUtilsScene();
+
+	bool imported() const;
+	bool built() const;
+	const CMeshUtilsSettings &settings() const;
+	/// Why importScene or buildScene failed.
+	const std::string &error() const;
+
+	/// After buildScene.
+	const std::vector<CMeshUtilsMaterial> &materials() const;
+	const std::vector<CMeshUtilsShape> &shapes() const;
+	const std::vector<CMeshUtilsNodeIssue> &nodeIssues() const;
+	/// The skeleton (a CSkeletonShape), NULL when the scene has no skeleton root.
+	const NLMISC::CSmartPtr<NL3D::IShape> &skeleton() const;
+	/// <source stem>.skel
+	const std::string &skeletonFileName() const;
+
+	struct CImpl;
+	CImpl *impl() { return m_Impl; }
+
+private:
+	CMeshUtilsScene(const CMeshUtilsScene &);
+	CMeshUtilsScene &operator=(const CMeshUtilsScene &);
+	CImpl *m_Impl;
+};
+
+/// Reads the model with assimp and prepares it: the texture search paths of the project (CProjectConfig), the
+/// .nelmeta file, the node names, the materials sidecars, the bones. Writes nothing unless the settings name a
+/// destination folder (created) and logs (opened). False, with the reason in scene.error(), when assimp cannot read
+/// the file or a sidecar is invalid. A scene imports once.
+bool importScene(CMeshUtilsScene &scene, const CMeshUtilsSettings &settings);
+
+/// Binds the materials and builds the shapes and the skeleton in memory.
+bool buildScene(CMeshUtilsScene &scene);
+
+/// Writes the built shapes and the skeleton to the destination folder (and their lines to the depend log).
+bool exportSceneFiles(CMeshUtilsScene &scene);
+
+/// The file extensions the assimp importer reads, lowercase without the dot, sorted.
+void getImportExtensions(std::vector<std::string> &extensions);
 
 #endif /* NL_MESH_UTILS_H */
 

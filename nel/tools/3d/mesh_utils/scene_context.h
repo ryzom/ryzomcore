@@ -59,6 +59,8 @@ struct CNodeContext
 
 	// NLMISC::CMatrix Transform; // TODO
 	NLMISC::CSmartPtr<NL3D::IShape> Shape;
+	// Per material slot of Shape: the assimp material index
+	std::vector<uint> SlotMaterials;
 };
 
 typedef std::map<NLMISC::CSString, CNodeContext> TNodeContextMap;
@@ -81,6 +83,14 @@ struct CMeshUtilsContext
 	TMaterialMap SidecarMaterials;
 
 	TNodeContextMap Nodes; // Impl note: Should never end up containing the scene root node.
+
+	// Per assimp material: its name and how assimpMaterials bound it
+	std::vector<CMeshUtilsMaterial> MaterialInfo;
+	// Nodes with meshes importShapes did not build
+	std::vector<CMeshUtilsNodeIssue> NodeIssues;
+	// The skeleton built by buildSkels (a CSkeletonShape) and its file name, written by writeSkels
+	NLMISC::CSmartPtr<NL3D::IShape> Skeleton;
+	std::string SkeletonFileName;
 	// std::map<const aiMesh *, NLMISC::CSString> MeshNames; // Maps meshes to a node name ********************* todo ***************
 };
 

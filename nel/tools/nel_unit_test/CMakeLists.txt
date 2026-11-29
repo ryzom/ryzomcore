@@ -78,6 +78,24 @@ if (TARGET nelpipeline)
     )
 endif ()
 
+# The import / build / export steps of the assimp route (tool library)
+if (TARGET mesh_utils)
+    add_test_executable(nel_mesh_utils_test
+            ut_mesh_utils_scene.test.cpp
+            ut_pipeline_scratch.h
+    )
+    target_link_libraries(nel_mesh_utils_test
+            PRIVATE
+            mesh_utils
+            NeL::misc
+            NeL::3d
+    )
+    target_compile_definitions(nel_mesh_utils_test
+            PRIVATE
+            NEL_UNIT_SCRATCH="${CMAKE_CURRENT_BINARY_DIR}/nel_mesh_utils_test_scratch/"
+    )
+endif ()
+
 add_test_executable(nel_net_test
         ut_net_address.test.cpp
         ut_net_layer3.test.cpp

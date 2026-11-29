@@ -193,11 +193,17 @@ CSmartPtr<CMaterial> assimpMaterial(CMeshUtilsContext &context, const aiMaterial
 void assimpMaterials(CMeshUtilsContext &context)
 {
 	set<CSString> materialNames;
+	// For the caller's material list: the first index of each name, case-insensitively like the binding
+	map<CSString, uint> firstIndex;
 
 	const aiScene *scene = context.InternalScene;
+	context.MaterialInfo.clear();
+	context.MaterialInfo.resize(scene->mNumMaterials);
 	for (unsigned int mi = 0; mi < scene->mNumMaterials; ++mi)
 	{
 		const aiMaterial *am = scene->mMaterials[mi];
+		CMeshUtilsMaterial &info = context.MaterialInfo[mi];
+		info.Index = mi;
 
 		for (unsigned int pi = 0; pi < am->mNumProperties; ++pi) // DEBUG
 		{ // DEBUG
@@ -208,9 +214,27 @@ void assimpMaterials(CMeshUtilsContext &context)
 		aiString amname;
 		if (am->Get(AI_MATKEY_NAME, amname) != aiReturn_SUCCESS)
 		{
+			info.HasName = false;
+			info.Binding = MeshUtilsMaterialUnnamed;
 			tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
 				"Material has no name");
 			continue;
+		}
+		info.HasName = true;
+		info.Name = amname.C_Str();
+		bool duplicate = false;
+		{
+			map<CSString, uint>::iterator first = firstIndex.find(amname.C_Str());
+			if (first != firstIndex.end())
+			{
+				duplicate = true;
+				info.Binding = MeshUtilsMaterialDuplicate;
+				info.DuplicateOf = (sint)first->second;
+			}
+			else
+			{
+				firstIndex[amname.C_Str()] = mi;
+			}
 		}
 
 		if (materialNames.find(amname.C_Str()) != materialNames.end())
@@ -231,6 +255,8 @@ void assimpMaterials(CMeshUtilsContext &context)
 					"Material '%s' from scene meta overridden by materials sidecar", amname.C_Str());
 			}
 			nlinfo("Material '%s' bound from materials sidecar", amname.C_Str());
+			if (!duplicate)
+				info.Binding = MeshUtilsMaterialSidecar;
 			materialNames.insert(amname.C_Str());
 			context.SceneMeta.Materials[amname.C_Str()] = sit->second;
 			continue;
@@ -246,6 +272,13 @@ void assimpMaterials(CMeshUtilsContext &context)
 		{
 			materialNames.insert(amname.C_Str());
 			context.SceneMeta.Materials[amname.C_Str()] = assimpMaterial(context, am);
+			if (!duplicate)
+				info.Binding = MeshUtilsMaterialFallback;
+		}
+		else if (!duplicate)
+		{
+			// The model's .nelmeta file has a material of that name
+			info.Binding = MeshUtilsMaterialSceneMeta;
 		}
 	}
 }
