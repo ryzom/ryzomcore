@@ -168,14 +168,18 @@ CDocument::~CDocument()
 {
 	// a load in the background uses the backend: it ends first, and what waited for the shared build
 	// it held may run
-	if (m_Job && m_Job->Thread.joinable())
-	{
-		m_Job->Thread.join();
-		if (m_Session)
-			m_Session->sharedBuildReleased();
-	}
+	const bool running = m_Job && m_Job->Thread.joinable();
+	waitForLoadThread();
+	if (running && m_Session)
+		m_Session->sharedBuildReleased();
 	// The commands refer to the document
 	m_UndoStack->clear();
+}
+
+void CDocument::waitForLoadThread()
+{
+	if (m_Job && m_Job->Thread.joinable())
+		m_Job->Thread.join();
 }
 
 QString CDocument::lastMessage() const

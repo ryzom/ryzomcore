@@ -128,6 +128,9 @@ public:
 	/// A load in a thread of its own ended (done, failed or its document closed): the rebuilds that
 	/// waited for the shared build (IBackend::tryRebuildShapes) run again.
 	void sharedBuildReleased();
+	/// Waits until no load runs in a thread of its own (CDocument::waitForLoadThread): before the window
+	/// that shows the documents goes, its view and driver with it.
+	void waitForLoadThreads();
 
 	// -----------------------------------------------------------------------------------------
 	// Documents

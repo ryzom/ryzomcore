@@ -123,6 +123,10 @@ public:
 	QString lastMessage() const;
 	/// The probe runs or the file loads in the background.
 	bool isLoading() const { return m_LoadState == LoadProbing || m_LoadState == LoadLoading; }
+	/// Waits until the thread of a load in the background has ended (nothing when none runs); the load is
+	/// taken from the event loop as always. For a window that goes: nothing reads or builds while its
+	/// view and driver are destroyed.
+	void waitForLoadThread();
 	/// What the load does now (loadStage()), empty when the document is not loading.
 	QString loadStageText() const;
 

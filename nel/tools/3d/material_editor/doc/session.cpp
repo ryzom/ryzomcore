@@ -90,6 +90,12 @@ CSession::~CSession()
 		delete documents[i];
 }
 
+void CSession::waitForLoadThreads()
+{
+	for (size_t i = 0; i < m_Documents.size(); ++i)
+		m_Documents[i]->waitForLoadThread();
+}
+
 QString CSession::graphicsOfRoot(const QString &root)
 {
 	// a root at the top of a drive ('R:/') or of the file system ('/') ends with a separator already
