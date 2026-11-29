@@ -171,30 +171,8 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 	MAXSHAPE::SSceneNodes nodes;
 	MAXSHAPE::collectSceneNodes(ssc, nodes);
 	const std::vector<INode *> &allNodes = nodes.AllNodes;
-	const std::map<std::string, INode *> &nodesByName = nodes.NodesByName;
 	if (lmc)
-	{
-		for (uint i = 0; i < allNodes.size(); ++i)
-		{
-			CNodeImpl *n = dynamic_cast<CNodeImpl *>(allNodes[i]);
-			uint count = (uint)getScriptAppDataInt(n, NEL3D_APPDATA_LOD_NAME_COUNT, 0);
-			for (uint l = 0; l < count && l < 10; ++l)
-			{
-				std::string nm = getScriptAppDataStr(n, NEL3D_APPDATA_LOD_NAME + l, "");
-				if (nm.empty())
-					continue;
-				// LOD relations for the scene-graph exclusion sets, on RESOLVED node names
-				// (the appdata value's case may differ from the actual node name)
-				std::map<std::string, INode *>::const_iterator sit = nodesByName.find(NLMISC::toLowerAscii(nm));
-				if (sit != nodesByName.end())
-				{
-					std::string slaveName = nodeName(*sit->second);
-					lmc->LodSlaveNames.insert(slaveName);
-					lmc->LodParents[NLMISC::toLowerAscii(slaveName)].insert(nodeName(*allNodes[i]));
-				}
-			}
-		}
-	}
+		MAXSHAPE::beginLightmapScene(nodes, *lmc);
 
 	MAXSHAPE::SBuildOptions buildOptions;
 	buildOptions.ExportLighting = exportLighting;
@@ -204,7 +182,6 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 	for (uint i = 0; i < allNodes.size(); ++i)
 	{
 		INode &node = *allNodes[i];
-		CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
 		std::string name = nodeName(node);
 
 		// Geometry or shape, through the shared standalone-node selection gate (scene_lib: Bip
@@ -213,20 +190,7 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 			continue;
 
 		// Coarse mesh in the LOD set?
-		bool haveCoarse = false;
-		{
-			uint count = (uint)getScriptAppDataInt(n, NEL3D_APPDATA_LOD_NAME_COUNT, 0);
-			for (uint l = 0; l < count && l < 10; ++l)
-			{
-				std::string nm = getScriptAppDataStr(n, NEL3D_APPDATA_LOD_NAME + l, "");
-				if (nm.empty()) continue;
-				std::map<std::string, INode *>::const_iterator lodIt = nodesByName.find(NLMISC::toLowerAscii(nm));
-				if (lodIt == nodesByName.end()) continue;
-				CNodeImpl *lodNode = dynamic_cast<CNodeImpl *>(lodIt->second);
-				if (getScriptAppDataStr(lodNode, NEL3D_APPDATA_LOD_COARSE_MESH, "") == "1")
-					haveCoarse = true;
-			}
-		}
+		bool haveCoarse = MAXSHAPE::nodeHasCoarseLod(node, nodes);
 
 		std::string outPath = (haveCoarse ? outDirCoarse : outDir) + "/" + NLMISC::toLowerAscii(name) + ".shape";
 
@@ -278,94 +242,10 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 	// Receivers themselves ride the lightmapper's include path, not this list.
 	if (lmc && !lmc->Scene.Receivers.empty())
 	{
-		// Persistent node handles (chunk 0x0a32) — light exclusion lists reference nodes
-		// by handle.
-		std::map<uint32, std::string> nodeByHandle;
-		for (uint i = 0; i < allNodes.size(); ++i)
-		{
-			CNodeImpl *n = dynamic_cast<CNodeImpl *>(allNodes[i]);
-			uint32 h;
-			if (n && LMSCENE::nodeHandle(n, h))
-				nodeByHandle[h] = nodeName(*allNodes[i]);
-		}
-
-		// Lights (all scene lights checked for lightmap export, hidden included). The
-		// reference enumerates them by NODE-TREE pre-order recursion (getLightNodeList),
-		// not storage order — the enumeration order decides the light order inside each
-		// lightmap layer and the layer creation order (the §10w tree-vs-storage lesson).
-		{
-			std::map<INode *, std::vector<INode *> > kids;
-			for (uint i = 0; i < allNodes.size(); ++i)
-			{
-				CNodeImpl *n = dynamic_cast<CNodeImpl *>(allNodes[i]);
-				if (n) kids[n->parent()].push_back(n);
-			}
-			std::vector<INode *> stack;
-			INode *sceneRoot = ssc->scene()->rootNode();
-			INode *seeds[2] = { sceneRoot, nullptr };
-			for (int s = 0; s < 2; ++s)
-			{
-				if (s == 1 && seeds[0] == seeds[1]) continue;
-				std::map<INode *, std::vector<INode *> >::iterator it = kids.find(seeds[s]);
-				if (it == kids.end()) continue;
-				for (std::vector<INode *>::const_reverse_iterator ki = it->second.rbegin(); ki != it->second.rend(); ++ki)
-					stack.push_back(*ki);
-			}
-			while (!stack.empty())
-			{
-				INode *node = stack.back();
-				stack.pop_back();
-				NL3D::CLightmapLight light;
-				if (LMSCENE::convertLightmapLight(light, *node, tmCache, nodeByHandle))
-					lmc->Scene.Lights.push_back(light);
-				std::map<INode *, std::vector<INode *> >::iterator it = kids.find(node);
-				if (it != kids.end())
-					for (std::vector<INode *>::const_reverse_iterator ki = it->second.rbegin(); ki != it->second.rend(); ++ki)
-						stack.push_back(*ki);
-			}
-		}
-
-		// Occluders
-		MAXSHAPE::SBuildStats occStats; // throwaway (occluder eval failures don't count as skips)
-		for (uint i = 0; i < allNodes.size(); ++i)
-		{
-			INode &node = *allNodes[i];
-			CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
-			if (!n) continue;
-			// Root-level only (the maxscript's `node.parent == undefined` selection)
-			if (dynamic_cast<CNodeImpl *>(n->parent())) continue;
-			std::string name = nodeName(node);
-			CSceneClass *base = baseObjectOf(node, nullptr, nullptr);
-			if (!base || base->classDesc()->superClassId() != SCLASS_GEOMOBJECT) continue;
-			NLMISC::CClassId cid = base->classDesc()->classId();
-			if (cid == CLASSID_RPO) continue; // zones never occlude (RPO::isZone in addNode)
-			if (cid.a() == CLASSID_PARTA_NEL_PS) continue;
-			if (cid == CLASSID_PACS_BOX || cid == CLASSID_PACS_CYL) continue;
-			// Accelerators don't occlude ((accel & 3) == 0 filter in addNode)
-			{
-				int accel = getScriptAppDataInt(n, NEL3D_APPDATA_ACCEL, 32);
-				if ((accel & 3) != 0) continue;
-			}
-			if (lmc->OccluderNames.count(name)) continue;
-
-			NL3D::CLightmapSceneMesh occ;
-			occ.NodeName = name;
-			SMaxMeshBaseBuild occMaxBase;
-			Matrix3M occLocalTM = getLocalMatrix(node, tmCache);
-			buildBaseMeshInterface(occ.BaseBuild, occMaxBase, node, tmCache, occLocalTM, exportLighting);
-			// The cast-shadow node flag gates the world (same flag the maxscript selection
-			// and addNode's bCastShadows check read)
-			if (!occ.BaseBuild.bCastShadows) continue;
-			// Occluders evaluate as plain meshes (the reference's createMeshBuild ignores
-			// skinning for the raytrace world)
-			if (!MAXSHAPE::evalAndBuildMesh(node, tmCache, occ.BaseBuild, occMaxBase, occ.MeshBuild, occStats, false))
-				continue;
-			lmc->OccluderNames.insert(name);
-			lmc->Scene.Occluders.push_back(occ);
-		}
-
-		// Project name = the source scene's file stem (prefixes the lightmap texture names)
-		lmc->Scene.ProjectName = NLMISC::CFile::getFilenameWithoutExtension(maxPath);
+		// The lights, the occluders and the project name (the source scene's file stem, which
+		// prefixes the lightmap texture names): the shared collection, MAXSHAPE::collectLightmapScene
+		MAXSHAPE::finishLightmapScene(ssc, nodes, tmCache, exportLighting,
+		    NLMISC::CFile::getFilenameWithoutExtension(maxPath), *lmc);
 
 		if (lmSceneBytesOut)
 		{

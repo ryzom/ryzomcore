@@ -43,6 +43,8 @@
 #include <nel/3d/mesh_base.h>
 #include <nel/3d/register_3d.h>
 #include <nel/3d/seg_remanence_shape.h>
+#include <nel/3d/lightmap_scene.h>
+#include <nel/3d/mesh_lightmapper.h>
 
 #include <nel/pipeline/asset_paths.h>
 #include <nel/pipeline/project_config.h>
@@ -802,6 +804,191 @@ TEST_F(CUTMaxShapeCorpus, AnotherFileThenTheFirstAgainAfterItChanged)
 	rewrite(a, original);
 	ASSERT_TRUE(buildFile(a, aAgain));
 	EXPECT_TRUE(aAgain == firstA);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The lightmap scene in memory, the light decodes, and the lightmap calculation on it
+
+namespace {
+
+// clang-format off
+const char *const s_LightmapFiles[] = {
+	"stuff/matis/decors/constructions/ma_acc_ascenseur.max",			// lights through XRef objects
+	"stuff/zorai/decors/constructions/zo_cn_mairie.max",				// light exclusion lists
+	"stuff/generique/decors/constructions/gen_bt_atelier.max",			// a sun, groups 0 to 2
+	"stuff/fyros/decors/constructions/fy_cn_hall_reunion_vitrine/fy_hall_reunion.max", // animated lights
+};
+// clang-format on
+
+/// The .lmscene the exporter writes for a file (empty when it writes none)
+std::vector<uint8> exportedLightmapScene(const std::string &maxPath, const std::string &db, const CScratchDir &scratch,
+    const std::string &sub)
+{
+	const std::string outDir = scratch.mkdir(sub + "/shapes");
+	const std::string sceneDir = scratch.mkdir(sub + "/scenes");
+	std::string args = "--db \"" + db + "\" --lm-scene \"" + sceneDir + "\" \"" + maxPath + "\" \"" + outDir + "\"";
+	EXPECT_EQ(0, NLMISC::launchProgramAndWaitForResult(PMB_SHAPE_EXPORTER, args, false)) << maxPath;
+	return fileBytes(sceneDir + NLMISC::toLowerAscii(NLMISC::CFile::getFilenameWithoutExtension(maxPath)) + ".lmscene");
+}
+
+/// The scene collected in memory for a file
+bool collectedLightmapScene(const std::string &maxPath, NL3D::CLightmapScene &out)
+{
+	PMAXLOAD::SLoadedMax lm;
+	if (!load(maxPath, lm))
+		return false;
+	bool res = MAXSHAPE::collectLightmapScene(lm, NLMISC::CFile::getFilenameWithoutExtension(maxPath),
+	    MAXSHAPE::SLightmapSceneOptions(), out);
+	freeScene(lm);
+	return res;
+}
+
+/// Everything a lightmap result gives, as bytes
+std::vector<uint8> lightmapResultBytes(const NL3D::CMeshLightmapper::CReceiverResult &r)
+{
+	NLMISC::CMemStream s(false);
+	uint32 status = (uint32)r.Status;
+	std::string name = r.NodeName;
+	s.serial(status);
+	s.serial(name);
+	NL3D::CMesh::CMeshBuild mb = r.MeshBuild;
+	mb.serial(s);
+	for (size_t i = 0; i < r.Layers.size(); ++i)
+	{
+		NL3D::CMeshLightmapper::CLayer l = r.Layers[i];
+		s.serial(l.Stage);
+		s.serial(l.LightGroup);
+		s.serial(l.AnimatedLight);
+		s.serial(l.TextureName);
+		uint32 w = l.Bitmap.getWidth(), h = l.Bitmap.getHeight();
+		s.serial(w);
+		s.serial(h);
+		if (w && h)
+			s.serialBuffer(&l.Bitmap.getPixels()[0], w * h * 4);
+	}
+	return std::vector<uint8>(s.buffer(), s.buffer() + s.length());
+}
+
+class CKeepLightmapResults : public NL3D::CMeshLightmapper::IResultSink
+{
+public:
+	std::map<uint32, std::vector<uint8>> Bytes;
+	std::map<uint32, NL3D::CMeshLightmapper::TStatus> Status;
+	void receiverDone(NL3D::CMeshLightmapper::CReceiverResult &result) override
+	{
+		Bytes[result.Receiver] = lightmapResultBytes(result);
+		Status[result.Receiver] = result.Status;
+	}
+};
+
+} // namespace
+
+TEST_F(CUTMaxShapeCorpus, LightmapSceneIsWhatTheExporterWrites)
+{
+	CScratchDir scratch("max_shape_build_lmscene");
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	for (size_t f = 0; f < sizeof(s_LightmapFiles) / sizeof(s_LightmapFiles[0]); ++f)
+	{
+		SCOPED_TRACE(s_LightmapFiles[f]);
+		const std::string maxPath = m_Graphics + s_LightmapFiles[f];
+		std::vector<uint8> exported = exportedLightmapScene(maxPath, m_Graphics, scratch, NLMISC::toString("f%u", (uint)f));
+		ASSERT_FALSE(exported.empty());
+		NL3D::CLightmapScene scene;
+		ASSERT_TRUE(collectedLightmapScene(maxPath, scene));
+		EXPECT_FALSE(scene.Receivers.empty());
+		const std::string saved = scratch.dir() + NLMISC::toString("collected%u.lmscene", (uint)f);
+		scene.save(saved);
+		EXPECT_TRUE(fileBytes(saved) == exported) << "the collected scene differs from the exported file";
+	}
+
+	// A scene without lightmapped receivers gives none (and no file)
+	NL3D::CLightmapScene none;
+	EXPECT_FALSE(collectedLightmapScene(m_Graphics + CORPUS_STATIC_MESH, none));
+	EXPECT_TRUE(none.Receivers.empty() && none.Lights.empty() && none.Occluders.empty());
+}
+
+TEST_F(CUTMaxShapeCorpus, SceneLightsDecodeBothWays)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	for (size_t f = 0; f < sizeof(s_LightmapFiles) / sizeof(s_LightmapFiles[0]); ++f)
+	{
+		SCOPED_TRACE(s_LightmapFiles[f]);
+		const std::string maxPath = m_Graphics + s_LightmapFiles[f];
+		NL3D::CLightmapScene scene;
+		ASSERT_TRUE(collectedLightmapScene(maxPath, scene));
+		PMAXLOAD::SLoadedMax lm;
+		ASSERT_TRUE(load(maxPath, lm));
+		std::vector<MAXSHAPE::SSceneLight> lights;
+		MAXSHAPE::listSceneLights(lm, lights);
+		// The lightmap decodes are the lightmap scene's lights, in its order
+		std::vector<const MAXSHAPE::SSceneLight *> lightmapped;
+		uint realtime = 0;
+		for (size_t i = 0; i < lights.size(); ++i)
+		{
+			EXPECT_FALSE(lights[i].Name.empty());
+			EXPECT_EQ(SCENELIB::nodeName(*lights[i].Node), lights[i].Name);
+			if (lights[i].Lightmap)
+				lightmapped.push_back(&lights[i]);
+			if (lights[i].Realtime)
+			{
+				++realtime;
+				// Both decodes read the light's position from the same node matrix
+				if (lights[i].Lightmap)
+					EXPECT_TRUE(lights[i].RealtimeLight.getPosition() == lights[i].LightmapLight.Position) << lights[i].Name;
+				EXPECT_EQ(lights[i].LightmapLight.LightGroup, lights[i].RealtimeLight.LightGroup) << lights[i].Name;
+				EXPECT_EQ(lights[i].LightmapLight.AnimatedLight, lights[i].RealtimeLight.AnimatedLight) << lights[i].Name;
+			}
+			if (lights[i].Sun)
+				EXPECT_EQ(NL3D::CLightmapLight::LightDir, lights[i].LightmapLight.Type) << lights[i].Name;
+		}
+		ASSERT_EQ(scene.Lights.size(), lightmapped.size());
+		for (size_t i = 0; i < lightmapped.size(); ++i)
+		{
+			const NL3D::CLightmapLight &a = scene.Lights[i], &b = lightmapped[i]->LightmapLight;
+			EXPECT_EQ(a.Name, b.Name);
+			EXPECT_EQ(a.LightGroup, b.LightGroup);
+			EXPECT_EQ(a.AnimatedLight, b.AnimatedLight);
+			EXPECT_EQ((int)a.Type, (int)b.Type);
+			EXPECT_TRUE(a.Position == b.Position) << a.Name;
+		}
+		EXPECT_GT(realtime, 0u);
+		freeScene(lm);
+	}
+}
+
+TEST_F(CUTMaxShapeCorpus, LightmapsDoNotDependOnReceiverOrderOrThreads)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	const std::string maxPath = m_Graphics + "stuff/zorai/decors/constructions/zo_cn_mairie.max";
+	NL3D::CLightmapScene collected;
+	ASSERT_TRUE(collectedLightmapScene(maxPath, collected));
+	const uint32 n = (uint32)collected.Receivers.size();
+	ASSERT_GT(n, 2u);
+	NL3D::CMeshLightmapper::COptions options;
+	options.bShadow = true;
+
+	std::map<uint32, std::vector<uint8>> runs[3];
+	for (uint run = 0; run < 3; ++run)
+	{
+		NL3D::CLightmapScene scene = collected;
+		NL3D::CLightmapContext context;
+		context.swapScene(scene);
+		context.setOptions(options);
+		context.setThreadCount(run == 1 ? 3 : 1);
+		ASSERT_TRUE(context.prepare());
+		std::vector<uint32> order;
+		for (uint32 i = 0; i < n; ++i)
+			order.push_back(run == 2 ? n - 1 - i : i);
+		CKeepLightmapResults keep;
+		ASSERT_TRUE(context.calculate(order, keep));
+		uint lit = 0;
+		for (std::map<uint32, NL3D::CMeshLightmapper::TStatus>::const_iterator it = keep.Status.begin(); it != keep.Status.end(); ++it)
+			lit += it->second == NL3D::CMeshLightmapper::StatusLit ? 1 : 0;
+		EXPECT_GT(lit, 0u);
+		runs[run].swap(keep.Bytes);
+	}
+	EXPECT_TRUE(runs[0] == runs[1]) << "one thread and three differ";
+	EXPECT_TRUE(runs[0] == runs[2]) << "the receiver order changes the results";
 }
 
 // ---------------------------------------------------------------------------------------------

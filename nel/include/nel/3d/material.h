@@ -521,7 +521,7 @@ public:
 	void					initLighted();
 	// @}
 
-	bool					getStainedGlassWindow() { return _StainedGlassWindow; }
+	bool getStainedGlassWindow() const { return _StainedGlassWindow; }
 	void					setStainedGlassWindow(bool val) { _StainedGlassWindow = val; }
 
 	/// Flush textures. Force texture generation.

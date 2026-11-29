@@ -2,7 +2,7 @@
 // Copyright (C) 2010  Winch Gate Property Limited
 //
 // This source file has been modified by the following contributors:
-// Copyright (C) 2010-2019  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+// Copyright (C) 2010-2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
 //
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as
@@ -17,17 +17,22 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-
 #include "std3d.h"
 
+#include <algorithm>
+#include <exception>
+#include <list>
+#include <map>
 #include <vector>
 
 #include "nel/misc/time_nl.h"
-#include "nel/misc/file.h"
 #include "nel/misc/triangle.h"
 #include "nel/misc/bsphere.h"
 #include "nel/misc/path.h"
 #include "nel/misc/common.h"
+#include "nel/misc/atomic.h"
+#include "nel/misc/mutex.h"
+#include "nel/misc/thread.h"
 #include "nel/3d/quad_tree.h"
 #include "nel/3d/scene_group.h"
 #include "nel/3d/texture_file.h"
@@ -49,8 +54,33 @@ namespace NL3D
 // TOOLS
 // *****
 
-// Substract to all to get more precision
-static CVector vGlobalPos;
+class CLightmapJob;
+
+// The state of one receiver's calculation: the original's module statics (gOptions, and
+// vGlobalPos, subtracted from all positions to get more precision) and the job it is part of
+struct SLMCalc
+{
+	CMeshLightmapper::COptions Options;
+	CVector GlobalPos;
+	CLightmapJob *Job;
+};
+
+// Cancel flag and progress of one receiver's calculation
+class CLightmapJob
+{
+public:
+	CLightmapJob(const CAtomicInt &cancel)
+	    : m_Cancel(cancel)
+	{
+	}
+	virtual ~CLightmapJob() { }
+	bool cancelled() const { return m_Cancel.load() != 0; }
+	/// Done part of this receiver, 0 to 1
+	virtual void progress(float fraction) { (void)fraction; }
+
+private:
+	const CAtomicInt &m_Cancel;
+};
 
 // ***********************************************************************************************
 // SGradient
@@ -259,8 +289,6 @@ struct SGradient
 // -----------------------------------------------------------------------------------------------
 // -----------------------------------------------------------------------------------------------
 
-static CMeshLightmapper::COptions gOptions;
-
 // -----------------------------------------------------------------------------------------------
 // -----------------------------------------------------------------------------------------------
 /*
@@ -324,7 +352,7 @@ void ComputeAreaOfTextureName(vector<sint32> &TextureNames, vector<CMesh::CFace*
 }
 */
 // -----------------------------------------------------------------------------------------------
-void ClearFaceWithNoLM( CMesh::CMeshBuild *pMB, CMeshBase::CMeshBaseBuild *pMBB, vector<CMesh::CFace*> &ZeFaces )
+void ClearFaceWithNoLM(CMesh::CMeshBuild *pMB, const CMeshBase::CMeshBaseBuild *pMBB, vector<CMesh::CFace *> &ZeFaces)
 {
 	sint32 i;
 	vector<CMesh::CFace*>::iterator ItParseI = ZeFaces.begin();
@@ -477,15 +505,33 @@ void SortFaceBySMoothGroup( vector<sint32> &FaceGroup, vector<CMesh::CFace*>::it
 		FacesNext[i].added = false;
 	}
 
-	vector<CMesh::CFace*>::iterator ItParseJ = ItFaces;
-
-	for (j = 0; j < nNbFace; ++j, ++ItParseJ)
+	// The continuous pairs (FaceContinuous without the UV test, the later face first), found
+	// among the faces that share a vertex (a pair without a common vertex is never continuous),
+	// in the order of the original loop over all pairs: j, then the i after it
+	vector<pair<sint32, uint32> > byVertex;
+	byVertex.reserve(nNbFace * 3);
+	for (i = 0; i < nNbFace; ++i)
+		for (k = 0; k < 3; ++k)
+			byVertex.push_back(make_pair(FacesNext[i].face->Corner[k].Vertex, i));
+	std::sort(byVertex.begin(), byVertex.end());
+	vector<uint32> candidates;
+	for (j = 0; j < nNbFace; ++j)
 	{
-		ItParseI = ItParseJ;
-		for (i = j; i < nNbFace; ++i, ++ItParseI)
-		if (i != j)
+		candidates.clear();
+		for (k = 0; k < 3; ++k)
 		{
-			if (FaceContinuous (*ItParseI, *ItParseJ, false))
+			pair<sint32, uint32> key(FacesNext[j].face->Corner[k].Vertex, 0);
+			for (vector<pair<sint32, uint32> >::const_iterator it = std::lower_bound(byVertex.begin(), byVertex.end(), key);
+			    it != byVertex.end() && it->first == key.first; ++it)
+				if (it->second > j)
+					candidates.push_back(it->second);
+		}
+		std::sort(candidates.begin(), candidates.end());
+		candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
+		for (uint32 c = 0; c < candidates.size(); ++c)
+		{
+			i = candidates[c];
+			if (FaceContinuous(FacesNext[i].face, FacesNext[j].face, false))
 			{
 				FacesNext[j].cont.resize (FacesNext[j].cont.size()+1);
 				FacesNext[j].cont[FacesNext[j].cont.size()-1] = i;
@@ -815,74 +861,250 @@ bool IsFaceCoverFace( CMesh::CFace *pF1, CMesh::CFace *pF2 )
 }
 
 // -----------------------------------------------------------------------------------------------
-void SortFaceByPlane( vector<sint32> &FaceGroup, vector<CMesh::CFace*>::iterator ItFace, sint32 nNbFace )
+// The faces of the plane being built, by the cells of their lightmap UV boxes: does one of them
+// cover a face (IsFaceCoverFace)? Two faces whose boxes do not meet never cover each other
+// (the segments cross, or a vertex lies inside the other face, only within both boxes), so only
+// the faces of the cells the face's box meets are tested; the answer is the scan's.
+class CPlaneCover
 {
-	sint32 j, k, nGroupNb = 0;
+public:
+	CPlaneCover(const vector<CMesh::CFace *> &faces)
+	    : m_Faces(faces)
+	    , m_Stamps(faces.size(), 0)
+	    , m_Stamp(0)
+	{
+		m_Boxes.resize(faces.size());
+		for (uint32 i = 0; i < faces.size(); ++i)
+		{
+			CBox &b = m_Boxes[i];
+			const CMesh::CFace *f = faces[i];
+			b.MinU = b.MaxU = f->Corner[0].Uvws[1].U;
+			b.MinV = b.MaxV = f->Corner[0].Uvws[1].V;
+			for (uint c = 1; c < 3; ++c)
+			{
+				b.MinU = std::min(b.MinU, (double)f->Corner[c].Uvws[1].U);
+				b.MaxU = std::max(b.MaxU, (double)f->Corner[c].Uvws[1].U);
+				b.MinV = std::min(b.MinV, (double)f->Corner[c].Uvws[1].V);
+				b.MaxV = std::max(b.MaxV, (double)f->Corner[c].Uvws[1].V);
+			}
+			// The tests round: a margin keeps the boxes of every pair they may report
+			double m = 1e-6 * (fabs(b.MinU) + fabs(b.MaxU) + fabs(b.MinV) + fabs(b.MaxV)) + 1e-9;
+			b.MinU -= m;
+			b.MaxU += m;
+			b.MinV -= m;
+			b.MaxV += m;
+		}
+	}
+
+	void clear()
+	{
+		m_Cells.clear();
+		m_Big.clear();
+	}
+
+	void add(uint32 face)
+	{
+		sint32 x0, x1, y0, y1;
+		if (!cells(face, x0, x1, y0, y1))
+		{
+			m_Big.push_back(face);
+			return;
+		}
+		for (sint32 y = y0; y <= y1; ++y)
+			for (sint32 x = x0; x <= x1; ++x)
+				m_Cells[cellKey(x, y)].push_back(face);
+	}
+
+	// Does a face of the plane cover the face?
+	bool covers(uint32 face)
+	{
+		if (++m_Stamp == 0)
+		{
+			std::fill(m_Stamps.begin(), m_Stamps.end(), 0);
+			m_Stamp = 1;
+		}
+		for (uint32 i = 0; i < m_Big.size(); ++i)
+			if (test(m_Big[i], face))
+				return true;
+		sint32 x0, x1, y0, y1;
+		if (!cells(face, x0, x1, y0, y1))
+		{
+			// A huge box: every face of the plane
+			for (map<uint64, vector<uint32> >::const_iterator it = m_Cells.begin(); it != m_Cells.end(); ++it)
+				for (uint32 i = 0; i < it->second.size(); ++i)
+					if (test(it->second[i], face))
+						return true;
+			return false;
+		}
+		for (sint32 y = y0; y <= y1; ++y)
+			for (sint32 x = x0; x <= x1; ++x)
+			{
+				map<uint64, vector<uint32> >::const_iterator it = m_Cells.find(cellKey(x, y));
+				if (it == m_Cells.end())
+					continue;
+				for (uint32 i = 0; i < it->second.size(); ++i)
+					if (test(it->second[i], face))
+						return true;
+			}
+		return false;
+	}
+
+private:
+	struct CBox
+	{
+		double MinU, MaxU, MinV, MaxV;
+	};
+	enum
+	{
+		CellSize = 16,
+		MaxCells = 256
+	};
+
+	static uint64 cellKey(sint32 x, sint32 y) { return ((uint64)(uint32)x << 32) | (uint64)(uint32)y; }
+
+	bool cells(uint32 face, sint32 &x0, sint32 &x1, sint32 &y0, sint32 &y1) const
+	{
+		const CBox &b = m_Boxes[face];
+		const double limit = 1e8;
+		if (!(fabs(b.MinU) < limit && fabs(b.MaxU) < limit && fabs(b.MinV) < limit && fabs(b.MaxV) < limit))
+			return false;
+		x0 = (sint32)floor(b.MinU / CellSize);
+		x1 = (sint32)floor(b.MaxU / CellSize);
+		y0 = (sint32)floor(b.MinV / CellSize);
+		y1 = (sint32)floor(b.MaxV / CellSize);
+		return (double)(x1 - x0 + 1) * (double)(y1 - y0 + 1) <= MaxCells;
+	}
+
+	// IsFaceCoverFace (plane face first, as the scan called it), once per face and query
+	bool test(uint32 planeFace, uint32 face)
+	{
+		if (m_Stamps[planeFace] == m_Stamp)
+			return false;
+		m_Stamps[planeFace] = m_Stamp;
+		const CBox &a = m_Boxes[planeFace], &b = m_Boxes[face];
+		if (a.MaxU < b.MinU || b.MaxU < a.MinU || a.MaxV < b.MinV || b.MaxV < a.MinV)
+			return false;
+		return IsFaceCoverFace(m_Faces[planeFace], m_Faces[face]);
+	}
+
+	const vector<CMesh::CFace *> &m_Faces;
+	vector<CBox> m_Boxes;
+	map<uint64, vector<uint32> > m_Cells;
+	vector<uint32> m_Big;
+	vector<uint32> m_Stamps;
+	uint32 m_Stamp;
+};
+
+// -----------------------------------------------------------------------------------------------
+// Groups the faces in planes (UV-continuous, non-overlapping charts), breadth first. For each face
+// taken from the queue, the original scanned every face after the current plane in position
+// order and took the continuous ones (FaceContinuous) that cover no face of the plane, swapping
+// each taken face to the end of the plane. Here the same faces are taken in the same order and
+// swapped the same way: the continuous ones are found among the faces that share a vertex index
+// with it (a face without a common vertex is never continuous), visited in their position order
+// (a swap moves only a face the scan has passed), and the cover test asks CPlaneCover.
+bool SortFaceByPlane(vector<sint32> &FaceGroup, vector<CMesh::CFace *>::iterator ItFace, sint32 nNbFace, const SLMCalc &ctx)
+{
+	sint32 j, nGroupNb = 0;
 	FaceGroup.resize( nNbFace );
 	for( j = 0; j < nNbFace; ++j )
 		FaceGroup[j] = 1;
 
-	vector<CMesh::CFace*>::iterator CurGrpBeg = ItFace;
-	vector<CMesh::CFace*>::iterator CurGrpEnd = ItFace;
+	// Faces by id (their position at the start); positions of the ids and ids at the positions
+	vector<CMesh::CFace *> faces(nNbFace);
+	vector<sint32> pos(nNbFace), atPos(nNbFace);
+	vector<pair<sint32, sint32> > byVertex;
+	byVertex.reserve(nNbFace * 3);
+	vector<CMesh::CFace *>::iterator ItParse = ItFace;
+	for (j = 0; j < nNbFace; ++j, ++ItParse)
+	{
+		faces[j] = *ItParse;
+		pos[j] = j;
+		atPos[j] = j;
+		for (uint c = 0; c < 3; ++c)
+			byVertex.push_back(make_pair((sint32)faces[j]->Corner[c].Vertex, j));
+	}
+	std::sort(byVertex.begin(), byVertex.end());
+	CPlaneCover cover(faces);
+
+	sint32 nCurGrpBeg = 0, nCurGrpEnd = 0; // positions
 	sint32 nGroupOffset = 1;
-	list<CMesh::CFace*> lifo;
-	lifo.clear();
+	list<sint32> lifo;
+	vector<sint32> candidates;
 	for( nGroupOffset = 1; nGroupOffset <= nNbFace; )
 	{
-		lifo.push_front( *CurGrpBeg );
+		if (ctx.Job->cancelled())
+			return false;
+		lifo.push_front(atPos[nCurGrpBeg]);
+		cover.clear();
+		cover.add(atPos[nCurGrpBeg]);
 		// Do a complete plane : Graph traversal in width
 		while( ! lifo.empty() )
 		{
-			CMesh::CFace *pFace = lifo.back();
+			CMesh::CFace *pFace = faces[lifo.back()];
 			lifo.pop_back();
-			
-			vector<CMesh::CFace*>::iterator ItParseJ = CurGrpEnd;
-			++ItParseJ;
-			for( j = nGroupOffset; j < nNbFace; ++j )		
+
+			// The faces from nGroupOffset on that share a vertex with pFace, in position order
+			const sint32 nStart = nGroupOffset;
+			candidates.clear();
+			for (uint c = 0; c < 3; ++c)
 			{
-				if( FaceContinuous( pFace, *ItParseJ ) )
+				pair<sint32, sint32> key((sint32)pFace->Corner[c].Vertex, -1);
+				for (vector<pair<sint32, sint32> >::const_iterator it = std::lower_bound(byVertex.begin(), byVertex.end(), key);
+				    it != byVertex.end() && it->first == key.first; ++it)
+					if (pos[it->second] >= nStart)
+						candidates.push_back(pos[it->second]);
+			}
+			std::sort(candidates.begin(), candidates.end());
+			candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
+
+			for (uint32 q = 0; q < candidates.size(); ++q)
+			{
+				const sint32 nPos = candidates[q];
+				const sint32 id = atPos[nPos];
+				if (FaceContinuous(pFace, faces[id]))
 				{
 					// Is this face cover other face present in the current group ?
-					vector<CMesh::CFace*>::iterator ItParseK = CurGrpBeg;
-					bool bFaceCovering = false;
-					for( k = 0; k < FaceGroup[nGroupNb]; ++k )
-					{
-						if( IsFaceCoverFace( *ItParseK, *ItParseJ ) )
-						{
-							bFaceCovering = true;
-							break;
-						}
-						++ItParseK;
-					}
-
 					// The face do not cover other face -> add it to current group
-					if( !bFaceCovering )
+					if (!cover.covers(id))
 					{
-						lifo.push_front( *ItParseJ );
-						++CurGrpEnd;
-						CMesh::CFace *pFaceTemp = *CurGrpEnd;
-						*CurGrpEnd = *ItParseJ;
-						*ItParseJ = pFaceTemp;
+						lifo.push_front(id);
+						++nCurGrpEnd;
+						const sint32 other = atPos[nCurGrpEnd];
+						atPos[nCurGrpEnd] = id;
+						pos[id] = nCurGrpEnd;
+						atPos[nPos] = other;
+						pos[other] = nPos;
 						nGroupOffset += 1;
 						FaceGroup[nGroupNb] += 1;
+						cover.add(id);
 					}
-
 				}
-				++ItParseJ;
 			}
 		}
-		++CurGrpEnd;
-		CurGrpBeg = CurGrpEnd;
+		++nCurGrpEnd;
+		nCurGrpBeg = nCurGrpEnd;
 		++nGroupNb;
 		nGroupOffset += 1;
 	}
 	FaceGroup.resize( nGroupNb );
+
+	ItParse = ItFace;
+	for (j = 0; j < nNbFace; ++j, ++ItParse)
+		*ItParse = faces[atPos[j]];
+	return true;
 }
 
 // -----------------------------------------------------------------------------------------------
 void SortPlanesBySurface( vector<SLMPlane*> &planes )
 {
 	uint32 i, j;
+
+	// No plane (every smoothing group had a mapping problem): planes.size()-1 wraps, and with a
+	// 64-bit size the loop below would never end (the 32-bit original left it after 2^32 empty
+	// turns, sorting nothing)
+	if (planes.empty())
+		return;
 
 	for( i = 0; i < planes.size()-1; ++i )
 	for( j = i+1; j < planes.size(); ++j )
@@ -958,9 +1180,9 @@ void PlaceLMPlaneInLMPLane( SLMPlane &Dst, SLMPlane &Src )
 }
 
 // -----------------------------------------------------------------------------------------------
-CRGBAF LightAVertex( uint8 &rtVal, CVector &pRT, CVector &p, CVector &n, 
-					vector<sint32> &vLights, vector<SLightBuild> &AllLights,
-					CRTWorld &wrt, bool bDoubleSided, bool bRcvShadows )
+CRGBAF LightAVertex(uint8 &rtVal, CVector &pRT, CVector &p, CVector &n,
+    vector<sint32> &vLights, vector<SLightBuild> &AllLights,
+    CRTWorld &wrt, bool bDoubleSided, bool bRcvShadows, const SLMCalc &ctx)
 {
 	CRGBAF rgbafRet;
 					
@@ -1070,8 +1292,8 @@ CRGBAF LightAVertex( uint8 &rtVal, CVector &pRT, CVector &p, CVector &n,
 				lightDiffCol.A = light_intensity * rLight.Diffuse.A / 255.0f;
 
 				// Apply projected image if some
-				if ((rLight.ProjBitmap.getHeight() != 0) && (light_intensity > 0.0f))
-				{
+			    if ((rLight.ProjBitmap->getHeight() != 0) && (light_intensity > 0.0f))
+			    {
 					// Make the plane where the texture is
 					CPlane plane; // Projection plane
 					CVector ori = rLight.Position + rLight.mProj.getK();
@@ -1085,9 +1307,9 @@ CRGBAF LightAVertex( uint8 &rtVal, CVector &pRT, CVector &p, CVector &n,
 					// Normalization x [-tan(fallof),tan(fallof)] -> [0,1]
 					x = ((x / tanf( rLight.rFallof ))+1.0f)/2.0f;
 					y = ((y / tanf( rLight.rFallof ))+1.0f)/2.0f;
-					
-					CRGBAF col = rLight.ProjBitmap.getColor(x, y);
-					lightDiffCol.R *= col.R;
+
+				    CRGBAF col = rLight.ProjBitmap->getColor(x, y);
+				    lightDiffCol.R *= col.R;
 					lightDiffCol.G *= col.G;
 					lightDiffCol.B *= col.B;
 					lightDiffCol.A *= col.A;
@@ -1099,8 +1321,8 @@ CRGBAF LightAVertex( uint8 &rtVal, CVector &pRT, CVector &p, CVector &n,
 		}
 		if( light_intensity > 0.0f )
 		{
-			if( bRcvShadows && rLight.bCastShadow && gOptions.bShadow )
-				RTFactor = wrt.raytrace (pRT, vLights[nLight], rtVal, gOptions.nExportLighting==1);
+			if (bRcvShadows && rLight.bCastShadow && ctx.Options.bShadow)
+				RTFactor = wrt.raytrace(pRT, vLights[nLight], rtVal, ctx.Options.nExportLighting == 1);
 			else
 				RTFactor = CRGBAF(1.0f, 1.0f, 1.0f, 1.0f);
 		}
@@ -1142,9 +1364,9 @@ bool segmentIntersectBSphere( CVector &p1, CVector &p2, CBSphere &bs )
 }
 
 // -----------------------------------------------------------------------------------------------
-void FirstLight( CMesh::CMeshBuild* pMB, CMeshBase::CMeshBaseBuild *pMBB, SLMPlane &Plane, vector<CVector> &vVertices, 
-				CMatrix& ToWorldMat, vector<sint32> &vLights, vector<SLightBuild> &AllLights,
-				uint32 nLayerNb, CRTWorld &wrt )
+bool FirstLight(CMesh::CMeshBuild *pMB, const CMeshBase::CMeshBaseBuild *pMBB, SLMPlane &Plane, vector<CVector> &vVertices,
+    CMatrix &ToWorldMat, vector<sint32> &vLights, vector<SLightBuild> &AllLights,
+    uint32 nLayerNb, CRTWorld &wrt, const SLMCalc &ctx)
 {
 	// Fill interiors
 	vector<CMesh::CFace*>::iterator ItFace = Plane.faces.begin();
@@ -1162,6 +1384,9 @@ void FirstLight( CMesh::CMeshBuild* pMB, CMeshBase::CMeshBaseBuild *pMBB, SLMPla
 
 	for( i = 0; i < nNbFace; ++i )
 	{
+		if (ctx.Job->cancelled())
+			return false;
+
 		pF = *ItFace;
 
 		bool doubleSided = pMBB->Materials[pF->MaterialId].getDoubleSided();
@@ -1200,7 +1425,7 @@ void FirstLight( CMesh::CMeshBuild* pMB, CMeshBase::CMeshBaseBuild *pMBB, SLMPla
 				CVector n = g.getInterpolatedNormal( j+0.5, k+0.5);
 				CRGBAF vl = g.getInterpolatedColor( j+0.5, k+0.5);
 				uint8 rtVal = Plane.ray[j-Plane.x + (k-Plane.y)*Plane.w];
-				CRGBAF col = LightAVertex( rtVal, p, p, n, vLights, AllLights, wrt, doubleSided, pMBB->bRcvShadows );
+				CRGBAF col = LightAVertex(rtVal, p, p, n, vLights, AllLights, wrt, doubleSided, pMBB->bRcvShadows, ctx);
 				Plane.ray[j-Plane.x + (k-Plane.y)*Plane.w] = rtVal;
 				Plane.col[j-Plane.x + (k-Plane.y)*Plane.w+Plane.w*Plane.h*nLayerNb].R = col.R*(vl.R/255.0f)*(matDiff.R/255.0f);
 				Plane.col[j-Plane.x + (k-Plane.y)*Plane.w+Plane.w*Plane.h*nLayerNb].G = col.G*(vl.G/255.0f)*(matDiff.G/255.0f);
@@ -1213,17 +1438,118 @@ void FirstLight( CMesh::CMeshBuild* pMB, CMeshBase::CMeshBaseBuild *pMBB, SLMPla
 		// Next Face
 		++ItFace;
 	}
+	return true;
 }
 
 // -----------------------------------------------------------------------------------------------
-void SecondLight( CMesh::CMeshBuild *pMB, CMeshBase::CMeshBaseBuild *pMBB, 
-				 vector<SLMPlane*>::iterator ItPlanes, uint32 nNbPlanes,
-					vector<CVector> &vVertices, CMatrix& ToWorldMat, 
-					vector<sint32> &vLights, vector<SLightBuild> &AllLights,
-					uint32 nLayerNb, CRTWorld &wrt)
+// The faces continuous with each face of the planes of a SecondLight call (FaceContinuous with
+// its UV and normal tests, the face first as SecondLight calls it): how many of its own plane,
+// and those of the other planes in the order of SecondLight's loops (planes, then faces). They
+// do not depend on the lumel: SecondLight searched them again at each border lumel of the face.
+// A face without a common vertex is never continuous: the candidates share a vertex index.
+class CFaceLinks
+{
+public:
+	struct CLink
+	{
+		uint32 Plane;
+		uint32 Face;
+		bool operator<(const CLink &o) const { return Plane != o.Plane ? Plane < o.Plane : Face < o.Face; }
+		bool operator==(const CLink &o) const { return Plane == o.Plane && Face == o.Face; }
+	};
+	struct CLinks
+	{
+		bool Done;
+		uint32 OwnCount;
+		vector<CLink> Others;
+		CLinks()
+		    : Done(false)
+		    , OwnCount(0)
+		{
+		}
+	};
+
+	CFaceLinks(vector<SLMPlane *>::iterator itPlanes, uint32 nbPlanes)
+	    : m_Planes(itPlanes)
+	{
+		m_Links.resize(nbPlanes);
+		for (uint32 p = 0; p < nbPlanes; ++p)
+		{
+			const SLMPlane *plane = *(m_Planes + p);
+			m_Links[p].resize(plane->faces.size());
+			for (uint32 f = 0; f < plane->faces.size(); ++f)
+				for (uint32 c = 0; c < 3; ++c)
+				{
+					CVertexRef ref;
+					ref.Vertex = plane->faces[f]->Corner[c].Vertex;
+					ref.Link.Plane = p;
+					ref.Link.Face = f;
+					m_ByVertex.push_back(ref);
+				}
+		}
+		std::sort(m_ByVertex.begin(), m_ByVertex.end());
+	}
+
+	const CLinks &get(uint32 plane, uint32 face)
+	{
+		CLinks &links = m_Links[plane][face];
+		if (links.Done)
+			return links;
+		links.Done = true;
+		CMesh::CFace *pF1 = (*(m_Planes + plane))->faces[face];
+		m_Candidates.clear();
+		for (uint32 c = 0; c < 3; ++c)
+		{
+			CVertexRef key;
+			key.Vertex = pF1->Corner[c].Vertex;
+			key.Link.Plane = 0;
+			key.Link.Face = 0;
+			for (vector<CVertexRef>::const_iterator it = std::lower_bound(m_ByVertex.begin(), m_ByVertex.end(), key);
+			    it != m_ByVertex.end() && it->Vertex == key.Vertex; ++it)
+				m_Candidates.push_back(it->Link);
+		}
+		std::sort(m_Candidates.begin(), m_Candidates.end());
+		m_Candidates.erase(std::unique(m_Candidates.begin(), m_Candidates.end()), m_Candidates.end());
+		for (uint32 i = 0; i < m_Candidates.size(); ++i)
+		{
+			const CLink &l = m_Candidates[i];
+			CMesh::CFace *pF2 = (*(m_Planes + l.Plane))->faces[l.Face];
+			if (l.Plane == plane)
+			{
+				if (l.Face != face && FaceContinuous(pF1, pF2))
+					++links.OwnCount;
+			}
+			else if (FaceContinuous(pF1, pF2))
+			{
+				links.Others.push_back(l);
+			}
+		}
+		return links;
+	}
+
+private:
+	struct CVertexRef
+	{
+		sint32 Vertex;
+		CLink Link;
+		bool operator<(const CVertexRef &o) const { return Vertex != o.Vertex ? Vertex < o.Vertex : Link < o.Link; }
+	};
+	vector<SLMPlane *>::iterator m_Planes;
+	vector<vector<CLinks> > m_Links;
+	vector<CVertexRef> m_ByVertex;
+	vector<CLink> m_Candidates;
+};
+
+// -----------------------------------------------------------------------------------------------
+bool SecondLight(CMesh::CMeshBuild *pMB, const CMeshBase::CMeshBaseBuild *pMBB,
+    vector<SLMPlane *>::iterator ItPlanes, uint32 nNbPlanes,
+    vector<CVector> &vVertices, CMatrix &ToWorldMat,
+    vector<sint32> &vLights, vector<SLightBuild> &AllLights,
+    uint32 nLayerNb, CRTWorld &wrt, const SLMCalc &ctx)
 {
 	// Fill interiors
 	uint32 nPlanes1;
+	CFaceLinks links(ItPlanes, nNbPlanes);
 
 	vector<SLMPlane*>::iterator ItPlanes1 = ItPlanes;
 	for( nPlanes1 = 0; nPlanes1 < nNbPlanes; ++nPlanes1 )
@@ -1238,6 +1564,9 @@ void SecondLight( CMesh::CMeshBuild *pMB, CMeshBase::CMeshBaseBuild *pMBB,
 		uint32 nNbFace1 = pP1->faces.size();
 		for( i = 0; i < nNbFace1; ++i )
 		{
+			if (ctx.Job->cancelled())
+				return false;
+
 			CMesh::CFace *pF1 = *ItParseI;
 			double rMinU = 1000000.0, rMaxU = -1000000.0, rMinV = 1000000.0, rMaxV = -1000000.0;
 			bool doubleSided = pMBB->Materials[pF1->MaterialId].getDoubleSided();
@@ -1295,29 +1624,14 @@ void SecondLight( CMesh::CMeshBuild *pMB, CMeshBase::CMeshBaseBuild *pMBB,
 
 			{
 				// If all segment of the current face are linked with a face in this plane, no need to continue
-				vector<CMesh::CFace*>::iterator ItParseM = pP1->faces.begin();
-				uint32 nNbSeg = 0;
-				uint32 m, n;
-				for( m = 0; m < nNbFace1; ++m )
-				{
-					CMesh::CFace *pF2 = *ItParseM;
-					if( m != i )
-						if( FaceContinuous( pF1, pF2 ) )
-							++nNbSeg;
-					++ItParseM;
-				}
-				if( nNbSeg >= 3 )
+				const CFaceLinks::CLinks &faceLinks = links.get(nPlanes1, i);
+				if (faceLinks.OwnCount >= 3)
 					continue;
 				// Get the face on the other plane with a common segment
-				vector<SLMPlane*>::iterator ItParsePlanes = ItPlanes;
-				for( m = 0; m < nNbPlanes; ++m )
+				for (uint32 q = 0; q < faceLinks.Others.size(); ++q)
 				{
-					SLMPlane *pP2 = *ItParsePlanes;
-					if( pP2 != pP1 )
-					for( n = 0; n < pP2->faces.size(); ++n )
+					SLMPlane *pP2 = *(ItPlanes + faceLinks.Others[q].Plane);
 					{
-						CMesh::CFace *pF2 = pP2->faces[n];
-						if( FaceContinuous( pF1, pF2 ) )
 						{
 							for( uint32 o = 0; o < 4; ++o )
 							{
@@ -1344,7 +1658,7 @@ void SecondLight( CMesh::CMeshBuild *pMB, CMeshBase::CMeshBaseBuild *pMBB,
 										CRGBAF vl = g.getInterpolatedColor( j+0.5, k+0.5);
 										CVector rv = g.getInterpolatedVertexInFace( ((double)nAbsX)+0.5, ((double)nAbsY)+0.5, pF1 );
 										uint8 rtVal = pP2->ray[nAbsX-pP2->x + (nAbsY-pP2->y)*pP2->w];
-										CRGBAF col = LightAVertex( rtVal, rv, iv, in, vLights, AllLights, wrt, doubleSided, pMBB->bRcvShadows );
+										CRGBAF col = LightAVertex(rtVal, rv, iv, in, vLights, AllLights, wrt, doubleSided, pMBB->bRcvShadows, ctx);
 										pP2->ray[nAbsX-pP2->x + (nAbsY-pP2->y)*pP2->w] = rtVal;
 										//float f = 1.0f;
 										pP2->col[nAbsX-pP2->x + (nAbsY-pP2->y)*pP2->w+pP2->w*pP2->h*nLayerNb].R += col.R*(vl.R/255.0f)*(matDiff.R/255.0f);
@@ -1356,7 +1670,6 @@ void SecondLight( CMesh::CMeshBuild *pMB, CMeshBase::CMeshBaseBuild *pMBB,
 							}
 						}
 					}
-					++ItParsePlanes;
 				}
 
 				for( sint32 o = 0; o < 4; ++o )
@@ -1369,7 +1682,7 @@ void SecondLight( CMesh::CMeshBuild *pMB, CMeshBase::CMeshBaseBuild *pMBB,
 						CRGBAF vl = g.getInterpolatedColor( j+0.5, k+0.5);
 						CVector rv = g.getInterpolatedVertexInFace( ((double)nAbsX)+0.5, ((double)nAbsY)+0.5, pF1 );
 						uint8 rtVal = pP1->ray[nAbsX-pP1->x + (nAbsY-pP1->y)*pP1->w];
-						CRGBAF col = LightAVertex( rtVal, rv, iv, in, vLights, AllLights, wrt, doubleSided, pMBB->bRcvShadows );
+						CRGBAF col = LightAVertex(rtVal, rv, iv, in, vLights, AllLights, wrt, doubleSided, pMBB->bRcvShadows, ctx);
 						pP1->ray[nAbsX-pP1->x + (nAbsY-pP1->y)*pP1->w] = rtVal;
 						//float f = 1.0f;
 						pP1->col[nAbsX-pP1->x + (nAbsY-pP1->y)*pP1->w+pP1->w*pP1->h*nLayerNb].R += col.R*(vl.R/255.0f)*(matDiff.R/255.0f);
@@ -1411,6 +1724,7 @@ void SecondLight( CMesh::CMeshBuild *pMB, CMeshBase::CMeshBaseBuild *pMBB,
 		}
 		++ItPlanes1;
 	}
+	return true;
 }
 
 // -----------------------------------------------------------------------------------------------
@@ -1448,13 +1762,13 @@ bool isAllFaceMapped( vector<CMesh::CFace*>::iterator ItFace, sint32 nNbFaces )
 }
 
 // -----------------------------------------------------------------------------------------------
-CAABBox getMeshBBox (CMesh::CMeshBuild& rMB, CMeshBase::CMeshBaseBuild &rMBB, bool bNeedToTransform)
+CAABBox getMeshBBox(const CMesh::CMeshBuild &rMB, const CMeshBase::CMeshBaseBuild &rMBB, bool bNeedToTransform, const SLMCalc &ctx)
 {
 	CAABBox meshBox;
 	if( bNeedToTransform )
 	{
 		CMatrix MBMatrix = CMeshLightmapper::getObjectToWorldMatrix (&rMB, &rMBB);
-		MBMatrix.movePos (-vGlobalPos);
+		MBMatrix.movePos(-ctx.GlobalPos);
 
 		for( uint32 j = 0; j < rMB.Vertices.size(); ++j )
 			if( j == 0 )
@@ -1533,11 +1847,11 @@ bool isInteractionLightMesh( SLightBuild &rSLB, CAABBox &meshBox)
 }
 
 // -----------------------------------------------------------------------------------------------
-bool isInteractionLightMesh( SLightBuild &rSLB, CMesh::CMeshBuild &rMB, CMeshBase::CMeshBaseBuild &rMBB )
+bool isInteractionLightMesh(SLightBuild &rSLB, const CMesh::CMeshBuild &rMB, const CMeshBase::CMeshBaseBuild &rMBB, const SLMCalc &ctx)
 {
 	CAABBox		meshBox;
-	
-	meshBox = getMeshBBox( rMB, rMBB, true );
+
+	meshBox = getMeshBBox(rMB, rMBB, true, ctx);
 
 	return isInteractionLightMesh(rSLB, meshBox);
 }
@@ -1545,7 +1859,7 @@ bool isInteractionLightMesh( SLightBuild &rSLB, CMesh::CMeshBuild &rMB, CMeshBas
 
 // -----------------------------------------------------------------------------------------------
 // Get all lights that can cast shadows on the current mesh
-void getLightInteract( CMesh::CMeshBuild* pMB, CMeshBase::CMeshBaseBuild *pMBB, vector<SLightBuild> &AllLights, vector< vector<sint32> >&vvLights )
+void getLightInteract(CMesh::CMeshBuild *pMB, const CMeshBase::CMeshBaseBuild *pMBB, vector<SLightBuild> &AllLights, vector<vector<sint32> > &vvLights, const SLMCalc &ctx)
 {
 	uint32 nNbGroup = 0;
 	vector<sint32> vlbTmp;
@@ -1553,12 +1867,11 @@ void getLightInteract( CMesh::CMeshBuild* pMB, CMeshBase::CMeshBaseBuild *pMBB, 
 
 	for( i = 0; i < AllLights.size(); ++i )
 	{
-		if( isInteractionLightMesh( AllLights[i], *pMB, *pMBB ) )
+		if (isInteractionLightMesh(AllLights[i], *pMB, *pMBB, ctx))
 		{
 			// Is the light name already exist
 			for( j = 0; j < nNbGroup; ++j )
-				if ( ( AllLights[vvLights[j].operator[](0)].AnimatedLight == AllLights[i].AnimatedLight ) &&
-					 ( AllLights[vvLights[j].operator[](0)].LightGroup == AllLights[i].LightGroup ) )
+				if ((AllLights[vvLights[j].operator[](0)].Src->AnimatedLight == AllLights[i].Src->AnimatedLight) && (AllLights[vvLights[j].operator[](0)].LightGroup == AllLights[i].LightGroup))
 					break;
 
 			// The light name does not exist create a new group
@@ -1603,7 +1916,7 @@ bool isBoxCanCastShadowOnBoxWithLight( CAABBox &b1, CAABBox &b2, SLightBuild &l 
 }
 
 // -----------------------------------------------------------------------------------------------
-static void supprLightNoInteractOne( vector<SLightBuild> &vLights, CMesh::CMeshBuild* pMB, CMeshBase::CMeshBaseBuild *pMBB, const string &nodeName )
+static void supprLightNoInteractOne(vector<SLightBuild> &vLights, CMesh::CMeshBuild *pMB, const CMeshBase::CMeshBaseBuild *pMBB, const string &nodeName, const SLMCalc &ctx)
 {
 	uint32 i;
 
@@ -1613,14 +1926,14 @@ static void supprLightNoInteractOne( vector<SLightBuild> &vLights, CMesh::CMeshB
 
 	// build the bb of the shape only one time
 	CAABBox		meshBox;
-	meshBox = getMeshBBox( *pMB, *pMBB, true );
+	meshBox = getMeshBBox(*pMB, *pMBB, true, ctx);
 
 	// for all lights
 	for( i = 0; i < vLights.size(); ++i )
 	{
 		bool bInteract = false;
 
-		if( vLights[i].setExclusion.find(nodeName) != vLights[i].setExclusion.end() )
+		if (vLights[i].Src->setExclusion.find(nodeName) != vLights[i].Src->setExclusion.end())
 		{
 			bInteract = false;
 		}
@@ -1643,7 +1956,7 @@ static void supprLightNoInteractOne( vector<SLightBuild> &vLights, CMesh::CMeshB
 
 // -----------------------------------------------------------------------------------------------
 // Add information for ont mesh to reference all the lights that interact with him
-void addLightInfo( CMesh::CMeshBuild *pMB, CMeshBase::CMeshBaseBuild *pMBB, string &animatedLight, uint lightGroup, uint8 nMatNb, uint8 nStageNb )
+static void addLightInfo(CMeshBase::CMeshBaseBuild *pMBB, const string &animatedLight, uint lightGroup, uint8 nMatNb, uint8 nStageNb)
 {
 	/* Search in the light mesh info the good light group. Add the material stage if it exists. 
 	 * Else, add a new entry in the light group. */
@@ -1761,59 +2074,57 @@ void sans_majuscule_au_debut_LinkToObjectAround (CMesh::CMeshBuild *pMB, CMeshBa
 }
 */
 
-void createLightmapLog (COFile &outputLog, const char *outputDirectory, const char *projectName, const char *objectName)
+// -----------------------------------------------------------------------------------------------
+// The charts of a calculation (deleted with it, also when it stops early)
+struct CPlaneList
 {
-	string outputFilename = CPath::standardizePath (outputDirectory, true);
-	outputFilename += projectName;
-	outputFilename += "_";
-	outputFilename += objectName;
-	outputFilename += ".txt";
-	if (!outputLog.open (outputFilename, false, true, false))
+	vector<SLMPlane *> Planes;
+	~CPlaneList()
 	{
-		nlwarning ("Can't open the file %s for writing.", outputFilename.c_str());
+		for (uint32 i = 0; i < Planes.size(); ++i)
+			delete Planes[i];
 	}
-}
+};
 
-void appendLightmapLog (COFile &outputLog, const char *lightmapName, const vector<sint32> lightIndexes, const vector<SLightBuild> &lights)
+// Time of the phases of a receiver
+class CPhaseTimer
 {
-	try
+public:
+	CPhaseTimer(CMeshLightmapper::CStats &stats)
+	    : m_Stats(stats)
+	    , m_Last(CTime::getPerformanceTime())
 	{
-		string text;
-		text = lightmapName;
-		text += " :\n";
+	}
+	void tick(CMeshLightmapper::TStat stat)
+	{
+		TTicks now = CTime::getPerformanceTime();
+		m_Stats.Seconds[stat] += CTime::ticksToSecond(now - m_Last);
+		m_Last = now;
+	}
 
-		// Dump light name used on this lightmap
-		uint i;
-		for (i=0; i<lightIndexes.size(); i++)
-		{
-			text += "\t";
-			text += lights[lightIndexes[i]].Name + toString (" (group %d, animation \"%s\")", lights[lightIndexes[i]].LightGroup, lights[lightIndexes[i]].AnimatedLight.c_str());
-			text += "\n";
-		}
-		
-		outputLog.serialBuffer ((uint8*)text.c_str(), text.size());
-	}
-	catch (const exception &e)
-	{
-		nlwarning ("Error writing the file : %s", e.what());
-	}
-}
+private:
+	CMeshLightmapper::CStats &m_Stats;
+	TTicks m_Last;
+};
 
 // -----------------------------------------------------------------------------------------------
 // -----------------------------------------------------------------------------------------------
 // -----------------------------------------------------------------------------------------------
 // -----------------------------------------------------------------------------------------------
-// Caclulate the lightmap of the specified mesh build
-// absolutePath tell this code to put the name of the lightmap in absolute or relative path
-// this is very usefull for viewer inside MAX
-bool CMeshLightmapper::calculateLM( CMesh::CMeshBuild *pZeMeshBuild, CMeshBase::CMeshBaseBuild *pZeMeshBaseBuild,
-							const CLightmapScene &scene, const CLightmapReceiverGeom &geom,
-							const COptions &options)
+// Caclulate the lightmap of the specified mesh build: pZeMeshBuild is the receiver geometry
+// (lightmapped in place), the base build is only read; the lightmap layers and the setup of
+// the materials go to the result (CReceiverResult::applyToBaseBuild does the material setup the
+// original did in place). The lightmap files are the caller's.
+static CMeshLightmapper::TStatus calculateLM(CMesh::CMeshBuild *pZeMeshBuild, const CMeshBase::CMeshBaseBuild *pZeMeshBaseBuild,
+    const CRTScene &rtScene, const CLightmapReceiverGeom &geom,
+    const CMeshLightmapper::COptions &options,
+    CMeshLightmapper::CReceiverResult &result, CLightmapJob &job)
 {
 	nldebug("Calculate LM: '%s'", geom.NodeName.c_str());
 
-	const uint firstMaterial = geom.FirstMaterial;
-	const bool outputLightmapLog = options.OutputLightmapLog;
+	const CLightmapScene &scene = *rtScene.Scene;
+	CMeshLightmapper::CStats &stats = result.Stats;
+	CPhaseTimer timer(stats);
 
 	uint32 i, j;
 
@@ -1832,63 +2143,76 @@ bool CMeshLightmapper::calculateLM( CMesh::CMeshBuild *pZeMeshBuild, CMeshBase::
 
 
 	// **** Read options
-	gOptions = options;
+	SLMCalc ctx;
+	ctx.Options = options;
+	ctx.Job = &job;
 
 	if (rLumelSizeMul > 0.0f)
-		gOptions.rLumelSize *= rLumelSizeMul;
+		ctx.Options.rLumelSize *= rLumelSizeMul;
 
 	//if (gOptions.nExportLighting == 1)
 	//	return calculateLMRad (pZeMeshBuild, pZeMeshBaseBuild, ZeNode, ip, tvTime, absolutePath, gOptions);
 
-
-
-	CRTWorld WorldRT; // The static world for raytrace
 	vector<SLightBuild> AllLights;
 
 	CMatrix mtmp = CMeshLightmapper::getObjectToWorldMatrix (pZeMeshBuild, pZeMeshBaseBuild);
-	vGlobalPos = mtmp.getPos();
-	vGlobalPos.x = (float)((int)vGlobalPos.x);
-	vGlobalPos.y = (float)((int)vGlobalPos.y);
-	vGlobalPos.z = (float)((int)vGlobalPos.z);
+	ctx.GlobalPos = mtmp.getPos();
+	ctx.GlobalPos.x = (float)((int)ctx.GlobalPos.x);
+	ctx.GlobalPos.y = (float)((int)ctx.GlobalPos.y);
+	ctx.GlobalPos.z = (float)((int)ctx.GlobalPos.z);
 
 	// Select meshes to test for raytrace
 	// Get all lightmap lights from the scene graph. The original converted lights from Max
 	// AFTER vGlobalPos was set, baking the -vGlobalPos translation into every light position
 	// (SLightBuild::convertFromMaxLight: "Position = position - vGlobalPos"); the scene graph
 	// stores world positions, so apply the same translation here.
-	AllLights = scene.Lights;
+	AllLights.resize(scene.Lights.size());
 	for (i = 0; i < AllLights.size(); ++i)
-		AllLights[i].Position -= vGlobalPos;
+	{
+		AllLights[i].init(scene.Lights[i], i);
+		AllLights[i].Position -= ctx.GlobalPos;
+	}
 	// Get all lights L that have influence over the mesh selected
-	supprLightNoInteractOne( AllLights, pZeMeshBuild, pZeMeshBaseBuild, geom.NodeName );
+	supprLightNoInteractOne(AllLights, pZeMeshBuild, pZeMeshBaseBuild, geom.NodeName, ctx);
+	stats.Lights = (uint32)AllLights.size();
+	timer.tick(CMeshLightmapper::StatLights);
 
 	// Get all meshes that are influenced by the lights L. The LOD exclusion sets
 	// (the original's addChildLodNode/addParentLodNode Max-scene walks) were resolved
-	// at export time into geom.ExcludeOccluders; the receiver itself is included.
-	WorldRT.build (AllLights, -vGlobalPos, scene, geom.ExcludeOccluders, geom.NodeName,
-		*pZeMeshBuild, *pZeMeshBaseBuild);
+	// at export time into geom.ExcludeOccluders; the receiver itself is included, as its
+	// pristine build (the geometry of the scene record).
+	CRTWorld WorldRT(rtScene); // The world for raytrace, over the scene's
+	WorldRT.build(AllLights, -ctx.GlobalPos, geom.ExcludeOccluders, geom.NodeName,
+	    geom.MeshBuild, *pZeMeshBaseBuild);
+	stats.WorldMeshes = WorldRT.meshCount();
+	timer.tick(CMeshLightmapper::StatWorld);
+	if (job.cancelled())
+		return CMeshLightmapper::StatusCancelled;
+	job.progress(0.05f);
 
+	CMeshLightmapper::TStatus status = CMeshLightmapper::StatusLit;
 	//for( nNode=0; nNode < nNbMesh; ++nNode )
 	{
 		// First order face by Material and by texture surface
 		CMesh::CMeshBuild *pMB = pZeMeshBuild;
-		CMeshBase::CMeshBaseBuild *pMBB = pZeMeshBaseBuild;
+		const CMeshBase::CMeshBaseBuild *pMBB = pZeMeshBaseBuild;
 		vector<CMesh::CFace*> AllFaces;
 		CMatrix MBMatrix = CMeshLightmapper::getObjectToWorldMatrix (pMB, pMBB);
-		MBMatrix.movePos (-vGlobalPos);
+		MBMatrix.movePos(-ctx.GlobalPos);
 		vector<CVector> AllVertices; // All vertices in world space
 		vector<sint32> FaceGroupByMat; // Number of faces with the same properties
 		uint32 nNbFace = pMB->Faces.size(), nNbVertex = pMB->Vertices.size();
 		sint32 offsetMat, offsetSmooth, offsetPlane;
-		vector<SLMPlane*> AllPlanes;
+		CPlaneList AllPlanesList;
+		vector<SLMPlane *> &AllPlanes = AllPlanesList.Planes;
 		sint32 AllPlanesPrevSize;
 		vector< vector<sint32> > vvLights;
 
 		// Select Lights interacting with the node
-		getLightInteract( pMB, pMBB, AllLights, vvLights );
+		getLightInteract(pMB, pMBB, AllLights, vvLights, ctx);
 
 		AllPlanes.clear();
-		// Make Geometry like we want			
+		// Make Geometry like we want
 		// Make a vector of pointer to all the faces of the MeshBuild
 		AllFaces.resize( nNbFace );
 		for( i = 0; i < nNbFace; ++i )
@@ -1905,7 +2229,8 @@ bool CMeshLightmapper::calculateLM( CMesh::CMeshBuild *pZeMeshBuild, CMeshBase::
 		ClearFaceWithNoLM( pMB, pMBB, AllFaces );
 		if( AllFaces.empty() )
 		{
-			return false;
+			timer.tick(CMeshLightmapper::StatFaces);
+			return CMeshLightmapper::StatusNoLightmapFaces;
 		}
 
 		SortFaceByMaterialId (FaceGroupByMat, AllFaces.begin(), AllFaces.size());
@@ -1916,8 +2241,16 @@ bool CMeshLightmapper::calculateLM( CMesh::CMeshBuild *pZeMeshBuild, CMeshBase::
 			thetext += geom.NodeName;
 			thetext = "have all faces NOT mapped (UV2)";
 			//MessageBox( NULL, thetext.c_str(), "LightMap ERROR", MB_OK|MB_ICONERROR );
-			return false;
+			timer.tick(CMeshLightmapper::StatFaces);
+			return CMeshLightmapper::StatusNoMapping;
 		}
+		stats.Faces = (uint32)AllFaces.size();
+		stats.Layers = (uint32)vvLights.size();
+		timer.tick(CMeshLightmapper::StatFaces);
+
+		// Progress: the lighting of every face for every layer
+		const double progressUnits = (double)AllFaces.size() * (double)std::max((size_t)1, vvLights.size());
+		double progressDone = 0.0;
 
 		// PATCH
 		FaceGroupByMat.resize(1);
@@ -1930,16 +2263,16 @@ bool CMeshLightmapper::calculateLM( CMesh::CMeshBuild *pZeMeshBuild, CMeshBase::
 
 			// Sort faces by smoothing group
 			SortFaceBySMoothGroup( FaceGroupBySmooth, AllFaces.begin()+offsetMat, FaceGroupByMat[nMat] );
+			timer.tick(CMeshLightmapper::StatSmooth);
 
 			offsetSmooth = offsetMat;
 			for( uint32 nSmoothNb = 0; nSmoothNb < FaceGroupBySmooth.size(); ++nSmoothNb )
 			{
 				sint32 nPlaneNb, nLight;
 				vector<sint32> FaceGroupByPlane;
-				
 
-				if( ! PutFaceUV1InLumelCoord( gOptions.rLumelSize, AllVertices, 
-										AllFaces.begin()+offsetSmooth, FaceGroupBySmooth[nSmoothNb] ) )
+				if (!PutFaceUV1InLumelCoord(ctx.Options.rLumelSize, AllVertices,
+				        AllFaces.begin() + offsetSmooth, FaceGroupBySmooth[nSmoothNb]))
 				{
 					// Make an error message
 					string sTmp = "Warning : ";
@@ -1950,16 +2283,20 @@ bool CMeshLightmapper::calculateLM( CMesh::CMeshBuild *pZeMeshBuild, CMeshBase::
 					nlwarning("%s", sTmp.c_str());
 
 					// Feedback is here ?
+					// (the original continues without moving offsetSmooth past the group: the
+					// following groups take their faces from this position on; reproduced)
+					progressDone += (double)FaceGroupBySmooth[nSmoothNb] * (double)std::max((size_t)1, vvLights.size());
 					continue;
 				}
 
-				SortFaceByPlane( FaceGroupByPlane, AllFaces.begin()+offsetSmooth, FaceGroupBySmooth[nSmoothNb] );
+				if (!SortFaceByPlane(FaceGroupByPlane, AllFaces.begin() + offsetSmooth, FaceGroupBySmooth[nSmoothNb], ctx))
+					return CMeshLightmapper::StatusCancelled;
 				//AllPlanes.resize( FaceGroupByPlane.size() );
 
 				//SortPlanesBySurface( FaceGroupByPlane, AllFaces.begin()+offsetSmooth, FaceGroupBySmooth[nSmoothNb] );
 
 				AllPlanesPrevSize = AllPlanes.size();
-				AllPlanes.resize( AllPlanesPrevSize + FaceGroupByPlane.size() );
+				AllPlanes.resize(AllPlanesPrevSize + FaceGroupByPlane.size(), nullptr);
 
 				offsetPlane = offsetSmooth;
 				for( nPlaneNb = 0; nPlaneNb < (sint)FaceGroupByPlane.size(); ++nPlaneNb )
@@ -1968,68 +2305,76 @@ bool CMeshLightmapper::calculateLM( CMesh::CMeshBuild *pZeMeshBuild, CMeshBase::
 					for( nLight = 0; nLight < ((sint32)vvLights.size()-1); ++nLight )
 						AllPlanes[AllPlanesPrevSize+nPlaneNb]->newLayer();
 					// Fill planes (part of lightmap)
-					AllPlanes[AllPlanesPrevSize+nPlaneNb]->createFromFaceGroup( AllFaces.begin()+offsetPlane, 
-																				FaceGroupByPlane[nPlaneNb] );
+					AllPlanes[AllPlanesPrevSize + nPlaneNb]->createFromFaceGroup(AllFaces.begin() + offsetPlane,
+					    FaceGroupByPlane[nPlaneNb]);
 					// Next group of face with the same plane in the same smooth group of the same material
 					offsetPlane += FaceGroupByPlane[nPlaneNb];
 				}
+				timer.tick(CMeshLightmapper::StatPlanes);
 				// Make join between all planes (all planes must be created)
 				for( nLight = 0; nLight < (sint)vvLights.size(); ++nLight )
 				{
-					vector<SLMPlane*> TempPlanes;
-					TempPlanes.resize(FaceGroupByPlane.size());
+					CPlaneList TempPlanesList;
+					vector<SLMPlane *> &TempPlanes = TempPlanesList.Planes;
+					TempPlanes.resize(FaceGroupByPlane.size(), nullptr);
 					for( nPlaneNb = 0; nPlaneNb < (sint)FaceGroupByPlane.size(); ++nPlaneNb )
 					{
 						TempPlanes[nPlaneNb] = new SLMPlane;
 						TempPlanes[nPlaneNb]->createFromPlane (*AllPlanes[AllPlanesPrevSize+nPlaneNb]);
 					}
+					timer.tick(CMeshLightmapper::StatPlanes);
 					for( nPlaneNb = 0; nPlaneNb < (sint)FaceGroupByPlane.size(); ++nPlaneNb )
-					{					
+					{
 						// Light the LightMap for the plane (interior only)
-						FirstLight( pMB, pMBB, *TempPlanes[nPlaneNb], 
-									AllVertices, MBMatrix, vvLights[nLight], AllLights,
-									0, WorldRT );
+						if (!FirstLight(pMB, pMBB, *TempPlanes[nPlaneNb],
+						        AllVertices, MBMatrix, vvLights[nLight], AllLights,
+						        0, WorldRT, ctx))
+							return CMeshLightmapper::StatusCancelled;
 					}
+					timer.tick(CMeshLightmapper::StatLight1);
 					// Make extoriors
-					SecondLight( pMB, pMBB, TempPlanes.begin(), FaceGroupByPlane.size(),
-								AllVertices, MBMatrix, vvLights[nLight], AllLights,
-								0, WorldRT );
+					if (!SecondLight(pMB, pMBB, TempPlanes.begin(), FaceGroupByPlane.size(),
+					        AllVertices, MBMatrix, vvLights[nLight], AllLights,
+					        0, WorldRT, ctx))
+						return CMeshLightmapper::StatusCancelled;
+					timer.tick(CMeshLightmapper::StatLight2);
 
 					// Oversampling optimization
-					if( gOptions.nOverSampling > 1 )
+					if (ctx.Options.nOverSampling > 1)
 					{
 						for( nPlaneNb = 0; nPlaneNb < (sint)FaceGroupByPlane.size(); ++nPlaneNb )
 						{
-							// Detect which pixels need to be& oversampled						
+							// Detect which pixels need to be& oversampled
 							TempPlanes[nPlaneNb]->contourDetect();
 							// Enlarge image
-							ModifyLMPlaneWithOverSampling( TempPlanes[nPlaneNb], gOptions.nOverSampling, true );
+							ModifyLMPlaneWithOverSampling(TempPlanes[nPlaneNb], ctx.Options.nOverSampling, true);
 							// And the contour detection and the mask
 							TempPlanes[nPlaneNb]->andRayWidthMask();
 						}
 
 						for( nPlaneNb = 0; nPlaneNb < (sint)FaceGroupByPlane.size(); ++nPlaneNb )
-							FirstLight( pMB, pMBB, *TempPlanes[nPlaneNb], 
-										AllVertices, MBMatrix, vvLights[nLight], AllLights,
-										0, WorldRT );
-						SecondLight( pMB, pMBB, TempPlanes.begin(), FaceGroupByPlane.size(),
-									AllVertices, MBMatrix, vvLights[nLight],  AllLights,
-									0, WorldRT );
+							if (!FirstLight(pMB, pMBB, *TempPlanes[nPlaneNb],
+							        AllVertices, MBMatrix, vvLights[nLight], AllLights,
+							        0, WorldRT, ctx))
+								return CMeshLightmapper::StatusCancelled;
+						if (!SecondLight(pMB, pMBB, TempPlanes.begin(), FaceGroupByPlane.size(),
+						        AllVertices, MBMatrix, vvLights[nLight], AllLights,
+						        0, WorldRT, ctx))
+							return CMeshLightmapper::StatusCancelled;
 
 						for( nPlaneNb = 0; nPlaneNb < (sint)FaceGroupByPlane.size(); ++nPlaneNb )
-							ModifyLMPlaneWithOverSampling( TempPlanes[nPlaneNb],
-															1.0/((double)gOptions.nOverSampling), false );
+							ModifyLMPlaneWithOverSampling(TempPlanes[nPlaneNb],
+							    1.0 / ((double)ctx.Options.nOverSampling), false);
+						timer.tick(CMeshLightmapper::StatOverSample);
 					}
 
 
 					for( nPlaneNb = 0; nPlaneNb < (sint)FaceGroupByPlane.size(); ++nPlaneNb )
 						TempPlanes[nPlaneNb]->copyFirstLayerTo(*AllPlanes[AllPlanesPrevSize+nPlaneNb],(uint8)nLight);
+					timer.tick(CMeshLightmapper::StatPlanes);
 
-					for( nPlaneNb = 0; nPlaneNb < (sint)FaceGroupByPlane.size(); ++nPlaneNb )
-					{
-						delete TempPlanes[nPlaneNb];
-						TempPlanes[nPlaneNb] = nullptr;
-					}
+					progressDone += (double)FaceGroupBySmooth[nSmoothNb];
+					job.progress((float)(0.05 + 0.85 * std::min(1.0, progressDone / progressUnits)));
 				}
 
 				// Next group of face with the same smooth group and the same material
@@ -2038,7 +2383,7 @@ bool CMeshLightmapper::calculateLM( CMesh::CMeshBuild *pZeMeshBuild, CMeshBase::
 			// Next group of face with the same material
 			offsetMat += FaceGroupByMat[nMat];
 		}
-		
+
 		// Create the lightmap
 
 		// Optimize the planes if we can (if a plane contains the same color)
@@ -2069,10 +2414,10 @@ bool CMeshLightmapper::calculateLM( CMesh::CMeshBuild *pZeMeshBuild, CMeshBase::
 						float u, v;
 						u = pPlane->faces[j]->Corner[k].Uvws[1].U - (float)pPlane->x - 0.5f;
 						u = u / (float)pPlane->w;
-						
+
 						v = pPlane->faces[j]->Corner[k].Uvws[1].V - (float)pPlane->y - 0.5f;
 						v = v / (float)pPlane->h;
-						
+
 						if (u < 0.0f)
 							u = 0.0f;
 						if (u > 1.0f)
@@ -2095,34 +2440,37 @@ bool CMeshLightmapper::calculateLM( CMesh::CMeshBuild *pZeMeshBuild, CMeshBase::
 					pPlane->msk[k] = 1; // Just set the mask to a non zero value
 			}
 		}
+		stats.Planes = (uint32)AllPlanes.size();
+		timer.tick(CMeshLightmapper::StatUniform);
 
 		// Place the planes in the lightmap
 		SLMPlane LightMap;
 		SortPlanesBySurface( AllPlanes );
 		for( i = 0; i < AllPlanes.size(); ++i )
 		{
+			if (job.cancelled())
+				return CMeshLightmapper::StatusCancelled;
 			// Put in the basis of the plane
-			MoveFaceUV1( AllPlanes[i]->faces.begin(), AllPlanes[i]->faces.size(), 
-						-AllPlanes[i]->x, -AllPlanes[i]->y );
+			MoveFaceUV1(AllPlanes[i]->faces.begin(), AllPlanes[i]->faces.size(),
+			    -AllPlanes[i]->x, -AllPlanes[i]->y);
 			PlaceLMPlaneInLMPLane( LightMap, *AllPlanes[i] );
 			LightMap.nNbLayerUsed = AllPlanes[i]->nNbLayerUsed;
 			// Put in the new basis
-			MoveFaceUV1( AllPlanes[i]->faces.begin(), AllPlanes[i]->faces.size(), 
-						AllPlanes[i]->x, AllPlanes[i]->y );
+			MoveFaceUV1(AllPlanes[i]->faces.begin(), AllPlanes[i]->faces.size(),
+			    AllPlanes[i]->x, AllPlanes[i]->y);
 			delete AllPlanes[i];
 			AllPlanes[i] = nullptr;
 		}
-		
-		// Save the lightmap				
-		// Assign the name of the lightmap and get the complete save name
-			
+		stats.AtlasWidth = LightMap.w;
+		stats.AtlasHeight = LightMap.h;
+		timer.tick(CMeshLightmapper::StatPack);
+		job.progress(0.95f);
+
+		// The lightmap layers
+		// Assign the name of the lightmap
+
 		// Get the name of the source scene project
 		const std::string &projectName = scene.ProjectName;
-
-		// Add lightmap information in the lightmap log
-		COFile outputLog;
-		if (outputLightmapLog)
-			createLightmapLog(outputLog, gOptions.sExportLighting.c_str(), projectName.c_str(), geom.NodeName.c_str());
 
 		// Update UV coords to Texture space
 		PutFaceUV1InTextureCoord( LightMap.w, LightMap.h, AllFaces.begin(), AllFaces.size() );
@@ -2149,7 +2497,13 @@ bool CMeshLightmapper::calculateLM( CMesh::CMeshBuild *pZeMeshBuild, CMeshBase::
 			// if lightmap compression enabled, must not skip this layer if the ambient term is not black!
 			if (!LightMap.isAllBlack((uint8)j) || lmcLayerAmbient!=CRGBA::Black)
 			{
+				result.Layers.push_back(CMeshLightmapper::CLayer());
+				CMeshLightmapper::CLayer &layer = result.Layers.back();
+				layer.Layer = j;
+				layer.Stage = nLightMapNb;
+
 				CTextureFile *pLightMap = new CTextureFile();
+				layer.Texture = pLightMap;
 				//string sSaveName = AllMeshBuilds[nNode].second->GetName();
 				string sSaveName = geom.NodeName;
 				char tmp[32];
@@ -2179,62 +2533,38 @@ bool CMeshLightmapper::calculateLM( CMesh::CMeshBuild *pZeMeshBuild, CMeshBase::
 				}
 
 				pLightMap->setFileName (sSaveName);
-				sSaveName = CPath::standardizePath (gOptions.sExportLighting, true);
-				sSaveName += pLightMap->getFileName();
-				// (the original's _AbsolutePath in-Max-viewer mode set the full path as the
-				// texture name; the batch export path always keeps the relative name)
-				// if first time Remove all lightmaps of the same name over all layers
-				if (j == 0)
-				{
-					string sBaseName = sSaveName.substr(0, 1+sSaveName.rfind('_'));
-					for (i = 0; i < 256; ++i)
-					{
-						string sLMName = sBaseName + NLMISC::toString(i) + ".tga";
-						if (CFile::fileExists(sLMName))
-						{
-							nlinfo("DELETE %s",  sLMName.c_str());
-							if (!CFile::deleteFile(sLMName))
-							{
-								nlwarning("Failed to delete file %s", sLMName.c_str());
-							}
-						}
-					}
-				}
+				layer.TextureName = pLightMap->getFileName();
+				// (the original wrote the texture file here, into the export lighting directory,
+				// after removing the files of the same name for every layer when this is the
+				// first layer; the caller writes layer.Bitmap)
 
-				// Convert and write
+				// Convert
 				if (lmcEnabled)
 				{
 					// compress to 8 bits
-					LightMap.copyColToBitmap8x2 (pLightMap, j, lmcLayerAmbient, lmcLayerDiffuse);
+					LightMap.copyColToBitmap8x2(&layer.Bitmap, j, lmcLayerAmbient, lmcLayerDiffuse);
+					// In fact the output is 32 bits because we need the alpha channel
+					// to indicate where the lightmap parts are.
+					layer.Bitmap.loadGrayscaleAsAlpha(false);
+					pLightMap->loadGrayscaleAsAlpha(false);
 				}
 				else
 					// cust copy to 32 bits
-					LightMap.copyColToBitmap32 (pLightMap, j);
+					LightMap.copyColToBitmap32(&layer.Bitmap, j);
 
-				COFile f( sSaveName );
-				try
+				// The light list of the layer (the lightmap log of the original)
+				if (!vvLights.empty())
 				{
-					nlinfo("SAVE %s", sSaveName.c_str());
-					if (lmcEnabled)
+					for (uint l = 0; l < vvLights[j].size(); ++l)
 					{
-						// In fact the output is 32 bits because we need the alpha channel
-						// to indicate where the lightmap parts are.
-						pLightMap->loadGrayscaleAsAlpha(false);
-						pLightMap->writeTGA (f, 32);
-					}
-					else
-					{
-						pLightMap->writeTGA (f, 32);
+						const SLightBuild &light = AllLights[vvLights[j][l]];
+						CMeshLightmapper::CLayerLight info;
+						info.Name = light.Src->Name;
+						info.LightGroup = light.LightGroup;
+						info.AnimatedLight = light.Src->AnimatedLight;
+						layer.Lights.push_back(info);
 					}
 				}
-				catch(const Exception &e)
-				{
-					nlwarning("Can't write the file %s : %s", sSaveName.c_str(), e.what());
-				}
-
-				// Add lightmap information in the lightmap log
-				if (outputLightmapLog)
-					appendLightmapLog (outputLog, sSaveName.c_str(), vvLights[j], AllLights);
 
 				if (lmcEnabled)
 					pLightMap->setUploadFormat (ITexture::Luminance);
@@ -2243,32 +2573,26 @@ bool CMeshLightmapper::calculateLM( CMesh::CMeshBuild *pZeMeshBuild, CMeshBase::
 
 				pLightMap->setFilterMode (ITexture::Linear, ITexture::LinearMipMapOff);
 				pLightMap->setAllowDegradation (false);
-				if (gOptions.bShowLumel)
+				if (ctx.Options.bShowLumel)
 					pLightMap->setFilterMode (ITexture::Nearest, ITexture::NearestMipMapOff);
 
-				// Setup all material of the object
-				for( i = firstMaterial; i < pMBB->Materials.size(); ++i )
-				if( pMBB->Materials[i].getShader() == CMaterial::LightMap )
+				// Setup all material of the object: recorded for applyToBaseBuild
+				// If some light for this layer
+				layer.HasLights = !vvLights.empty() && !vvLights[j].empty();
+				if (layer.HasLights)
 				{
-					pMBB->Materials[i].setLightMap( nLightMapNb, pLightMap );
-					
-					// If some light for this layer
-					if( !vvLights.empty() && !vvLights[j].empty() )
-					{
-						// Set the light factor if it is a 8 bits lightmap
-						if (lmcEnabled)
-						{
-							// Divide by 2 the ambient color in the material. see compute
-							CRGBA	mA;
-							mA.modulateFromui(lmcLayerAmbient, 127);
-							pMBB->Materials[i].setLMCColors ( nLightMapNb, mA, lmcLayerDiffuse );
-							pMBB->Materials[i].setLightMapMulx2 (true);
-						}
-
-						addLightInfo( pMB, pMBB, AllLights[vvLights[j].operator[](0)].AnimatedLight, 
-										AllLights[vvLights[j].operator[](0)].LightGroup, 
-										(uint8)i, (uint8)nLightMapNb );
-					}
+					layer.LightGroup = AllLights[vvLights[j].operator[](0)].LightGroup;
+					layer.AnimatedLight = AllLights[vvLights[j].operator[](0)].Src->AnimatedLight;
+				}
+				// Set the light factor if it is a 8 bits lightmap
+				layer.Compressed = lmcEnabled;
+				if (lmcEnabled)
+				{
+					// Divide by 2 the ambient color in the material. see compute
+					CRGBA mA;
+					mA.modulateFromui(lmcLayerAmbient, 127);
+					layer.LmcAmbient = mA;
+					layer.LmcDiffuse = lmcLayerDiffuse;
 				}
 				++nLightMapNb;
 			}
@@ -2279,17 +2603,577 @@ bool CMeshLightmapper::calculateLM( CMesh::CMeshBuild *pZeMeshBuild, CMeshBase::
 
 	// End of the lighting process for this node we have to export the data
 	CMesh::CMeshBuild *pMB = pZeMeshBuild;
-	CMeshBase::CMeshBaseBuild *pMBB = pZeMeshBaseBuild;
 	pMB->VertexFlags |= CVertexBuffer::TexCoord1Flag;
-	// Build the mesh with the build interface
-	for( i = firstMaterial; i < pMBB->Materials.size(); ++i )
-	if( pMBB->Materials[i].getShader() == CMaterial::LightMap )
+	// (the LightMap materials become unlit and white: applyToBaseBuild)
+
+	stats.Rays = WorldRT.Rays;
+	stats.Tested = WorldRT.Tested;
+	timer.tick(CMeshLightmapper::StatOutput);
+	job.progress(1.0f);
+	return status;
+}
+
+// ***********************************************************************************************
+// Results
+// ***********************************************************************************************
+
+const char *CMeshLightmapper::statusName(TStatus status)
+{
+	switch (status)
 	{
-		pMBB->Materials[i].setLighting( false );
-		pMBB->Materials[i].setColor( CRGBA(255,255,255,255) );
+	case StatusLit: return "lit";
+	case StatusNoLightmapFaces: return "no-lightmap-faces";
+	case StatusNoMapping: return "no-mapping";
+	case StatusMultiLodDeferred: return "multi-lod-deferred";
+	case StatusNoGeometry: return "no-geometry";
+	case StatusCancelled: return "cancelled";
+	case StatusFailed: return "failed";
+	}
+	return "unknown";
+}
+
+CMeshLightmapper::CLayer::CLayer()
+    : Layer(0)
+    , Stage(0)
+    , HasLights(false)
+    , LightGroup(0)
+    , Compressed(false)
+    , LmcAmbient(CRGBA::Black)
+    , LmcDiffuse(CRGBA::White)
+{
+}
+
+CMeshLightmapper::CStats::CStats()
+    : Total(0.0)
+    , Rays(0)
+    , Tested(0)
+    , Faces(0)
+    , Lights(0)
+    , Layers(0)
+    , Planes(0)
+    , WorldMeshes(0)
+    , AtlasWidth(0)
+    , AtlasHeight(0)
+{
+	for (uint i = 0; i < StatCount; ++i)
+		Seconds[i] = 0.0;
+}
+
+const char *CMeshLightmapper::CStats::name(TStat stat)
+{
+	static const char *names[StatCount] = { "lights", "world", "faces", "smooth", "planes", "light1",
+		"light2", "oversample", "uniform", "pack", "output" };
+	return (stat < StatCount) ? names[stat] : "unknown";
+}
+
+CMeshLightmapper::CReceiverResult::CReceiverResult()
+    : Receiver(0)
+    , Status(StatusFailed)
+    , FirstMaterial(0)
+{
+}
+
+// The material setup of the original, in its order, on a copy of the receiver's base build
+void CMeshLightmapper::CReceiverResult::applyToBaseBuild(CMeshBase::CMeshBaseBuild &baseBuild) const
+{
+	if (Status != StatusLit)
+		return;
+	CMeshBase::CMeshBaseBuild *pMBB = &baseBuild;
+	uint32 i;
+	for (uint32 l = 0; l < Layers.size(); ++l)
+	{
+		const CLayer &layer = Layers[l];
+		// Setup all material of the object
+		for (i = FirstMaterial; i < pMBB->Materials.size(); ++i)
+			if (pMBB->Materials[i].getShader() == CMaterial::LightMap)
+			{
+				pMBB->Materials[i].setLightMap(layer.Stage, layer.Texture);
+
+				// If some light for this layer
+				if (layer.HasLights)
+				{
+					// Set the light factor if it is a 8 bits lightmap
+					if (layer.Compressed)
+					{
+						pMBB->Materials[i].setLMCColors(layer.Stage, layer.LmcAmbient, layer.LmcDiffuse);
+						pMBB->Materials[i].setLightMapMulx2(true);
+					}
+
+					addLightInfo(pMBB, layer.AnimatedLight, layer.LightGroup, (uint8)i, (uint8)layer.Stage);
+				}
+			}
 	}
 
+	// Build the mesh with the build interface
+	for (i = FirstMaterial; i < pMBB->Materials.size(); ++i)
+		if (pMBB->Materials[i].getShader() == CMaterial::LightMap)
+		{
+			pMBB->Materials[i].setLighting(false);
+			pMBB->Materials[i].setColor(CRGBA(255, 255, 255, 255));
+		}
+}
+
+// ***********************************************************************************************
+// CLightmapContext
+// ***********************************************************************************************
+
+namespace {
+
+// The progress of a calculate call, reported in the callback under a lock
+class CProgressState
+{
+public:
+	CProgressState(CMeshLightmapper::IProgressCallback *callback, CMutex &mutex)
+	    : m_Callback(callback)
+	    , m_Mutex(mutex)
+	    , m_Total(0)
+	    , m_Done(0)
+	    , m_Sum(0.0)
+	    , m_Reported(-1.0f)
+	    , m_Phase(CMeshLightmapper::PhaseCalculate)
+	{
+	}
+
+	void start(CMeshLightmapper::TPhase phase, uint32 total)
+	{
+		m_Phase = phase;
+		m_Total = total;
+		m_Done = 0;
+		m_Sum = 0.0;
+		m_Slots.clear();
+		m_Slots.resize(total, 0.0f);
+		m_Reported = -1.0f;
+		report(true);
+	}
+
+	// Done part of one receiver (slot); never goes back
+	void update(uint32 slot, float fraction)
+	{
+		if (!m_Callback)
+			return;
+		m_Mutex.enter();
+		if (slot < m_Slots.size() && fraction > m_Slots[slot])
+		{
+			m_Sum += fraction - m_Slots[slot];
+			m_Slots[slot] = fraction;
+			report(false);
+		}
+		m_Mutex.leave();
+	}
+
+	void receiverDone(uint32 slot)
+	{
+		m_Mutex.enter();
+		if (slot < m_Slots.size())
+		{
+			m_Sum += 1.0f - m_Slots[slot];
+			m_Slots[slot] = 1.0f;
+		}
+		++m_Done;
+		report(true);
+		m_Mutex.leave();
+	}
+
+	void finish()
+	{
+		if (!m_Callback)
+			return;
+		CMeshLightmapper::CProgress p;
+		p.Phase = CMeshLightmapper::PhaseDone;
+		p.Fraction = 1.0f;
+		p.ReceiversDone = m_Done;
+		p.ReceiversTotal = m_Total;
+		m_Mutex.enter();
+		m_Callback->progress(p);
+		m_Mutex.leave();
+	}
+
+private:
+	// Called with the lock held
+	void report(bool force)
+	{
+		if (!m_Callback)
+			return;
+		float fraction = m_Total ? (float)(m_Sum / (double)m_Total) : 1.0f;
+		if (fraction > 1.0f)
+			fraction = 1.0f;
+		if (fraction < m_Reported)
+			fraction = m_Reported;
+		if (!force && fraction < m_Reported + 0.001f)
+			return;
+		m_Reported = fraction;
+		CMeshLightmapper::CProgress p;
+		p.Phase = m_Phase;
+		p.Fraction = fraction;
+		p.ReceiversDone = m_Done;
+		p.ReceiversTotal = m_Total;
+		m_Callback->progress(p);
+	}
+
+	CMeshLightmapper::IProgressCallback *m_Callback;
+	CMutex &m_Mutex;
+	uint32 m_Total;
+	uint32 m_Done;
+	double m_Sum;
+	float m_Reported;
+	CMeshLightmapper::TPhase m_Phase;
+	vector<float> m_Slots;
+};
+
+// One receiver of a calculate call
+class CReceiverJob : public CLightmapJob
+{
+public:
+	CReceiverJob(const CAtomicInt &cancel, CProgressState *progress, uint32 slot)
+	    : CLightmapJob(cancel)
+	    , m_Progress(progress)
+	    , m_Slot(slot)
+	{
+	}
+	virtual void progress(float fraction) NL_OVERRIDE
+	{
+		if (m_Progress)
+			m_Progress->update(m_Slot, fraction);
+	}
+
+private:
+	CProgressState *m_Progress;
+	uint32 m_Slot;
+};
+
+// The calculation of one receiver, from the prepared scene
+void computeReceiver(const CRTScene &rtScene, uint32 receiver, const CMeshLightmapper::COptions &options,
+    CMeshLightmapper::CReceiverResult &result, CLightmapJob &job)
+{
+	const CLightmapScene &scene = *rtScene.Scene;
+	result = CMeshLightmapper::CReceiverResult();
+	result.Receiver = receiver;
+	if (receiver >= scene.Receivers.size())
+	{
+		result.Status = CMeshLightmapper::StatusFailed;
+		result.Error = toString("receiver %u is not in the scene (%u receivers)", receiver, (uint32)scene.Receivers.size());
+		return;
+	}
+	const CLightmapReceiver &recv = scene.Receivers[receiver];
+	result.NodeName = recv.NodeName;
+	if (recv.Geoms.empty())
+	{
+		result.Status = CMeshLightmapper::StatusNoGeometry;
+		return;
+	}
+	if (recv.MultiLod)
+	{
+		// Multi-lod receivers: the per-slot base-material flow of the original exporter
+		// is not replicated yet (each slot ran calc_lm against its own slave base build
+		// in-Max; the material interaction with the shared multi-lod base needs its own
+		// validated round). Deferred — the receiver record carries everything needed.
+		result.Status = CMeshLightmapper::StatusMultiLodDeferred;
+		return;
+	}
+	if (job.cancelled())
+	{
+		result.Status = CMeshLightmapper::StatusCancelled;
+		return;
+	}
+
+	const CLightmapReceiverGeom &geom = recv.Geoms[0];
+	result.FirstMaterial = geom.FirstMaterial;
+	result.MeshBuild = geom.MeshBuild;
+	TTicks t0 = CTime::getPerformanceTime();
+	try
+	{
+		result.Status = calculateLM(&result.MeshBuild, &recv.BaseBuild, rtScene, geom, options, result, job);
+	}
+	catch (const NLMISC::Exception &e)
+	{
+		result.Status = CMeshLightmapper::StatusFailed;
+		result.Error = e.what();
+	}
+	catch (const std::exception &e)
+	{
+		result.Status = CMeshLightmapper::StatusFailed;
+		result.Error = e.what();
+	}
+	result.Stats.Total = CTime::ticksToSecond(CTime::getPerformanceTime() - t0);
+	if (result.Status != CMeshLightmapper::StatusLit)
+	{
+		// Unlit receivers build their shape from the geometry as it is in the scene
+		result.Layers.clear();
+		if (result.Status == CMeshLightmapper::StatusCancelled || result.Status == CMeshLightmapper::StatusFailed)
+			result.MeshBuild = geom.MeshBuild;
+	}
+}
+
+} // namespace
+
+struct CLightmapContext::CImpl
+{
+	CLightmapScene Scene;
+	CMeshLightmapper::COptions Options;
+	uint32 Threads;
+	CMeshLightmapper::IProgressCallback *Callback;
+	CAtomicInt Cancel;
+	CMutex Mutex;
+	CRTScene RT;
+	bool Prepared;
+
+	CImpl()
+	    : Threads(1)
+	    , Callback(nullptr)
+	    , Prepared(false)
+	{
+		Cancel.store(0);
+	}
+};
+
+namespace {
+
+// A calculate call over several receivers on several threads
+struct CBatch
+{
+	const CRTScene *RT;
+	const CMeshLightmapper::COptions *Options;
+	const vector<uint32> *Receivers;
+	const CAtomicInt *Cancel;
+	CProgressState *Progress;
+	CAtomicInt Next;
+	vector<CMeshLightmapper::CReceiverResult *> Results;
+	CAtomicInt *Done; // per slot: 1 when its result is in Results
+
+	CBatch()
+	    : RT(nullptr)
+	    , Options(nullptr)
+	    , Receivers(nullptr)
+	    , Cancel(nullptr)
+	    , Progress(nullptr)
+	    , Done(nullptr)
+	{
+	}
+	~CBatch() { delete[] Done; }
+
+	// Calculate receivers until none is left
+	void work()
+	{
+		for (;;)
+		{
+			int slot = Next.fetchAdd(1);
+			if (slot < 0 || slot >= (int)Receivers->size())
+				return;
+			CMeshLightmapper::CReceiverResult *result = new CMeshLightmapper::CReceiverResult();
+			CReceiverJob job(*Cancel, Progress, (uint32)slot);
+			computeReceiver(*RT, (*Receivers)[slot], *Options, *result, job);
+			Results[slot] = result;
+			Done[slot].store(1);
+		}
+	}
+};
+
+class CBatchRunnable : public IRunnable
+{
+public:
+	CBatchRunnable(CBatch &batch)
+	    : m_Batch(batch)
+	{
+	}
+	virtual void run() NL_OVERRIDE { m_Batch.work(); }
+
+private:
+	CBatch &m_Batch;
+};
+
+}
+
+CLightmapContext::CLightmapContext()
+    : m_Impl(new CImpl())
+{
+}
+
+CLightmapContext::~CLightmapContext()
+{
+	delete m_Impl;
+}
+
+void CLightmapContext::swapScene(CLightmapScene &scene)
+{
+	m_Impl->RT.clear();
+	m_Impl->Prepared = false;
+	std::swap(m_Impl->Scene.ProjectName, scene.ProjectName);
+	m_Impl->Scene.Lights.swap(scene.Lights);
+	m_Impl->Scene.Occluders.swap(scene.Occluders);
+	m_Impl->Scene.Receivers.swap(scene.Receivers);
+}
+
+const CLightmapScene &CLightmapContext::scene() const
+{
+	return m_Impl->Scene;
+}
+
+void CLightmapContext::setOptions(const CMeshLightmapper::COptions &options)
+{
+	m_Impl->Options = options;
+}
+
+const CMeshLightmapper::COptions &CLightmapContext::options() const
+{
+	return m_Impl->Options;
+}
+
+void CLightmapContext::setThreadCount(uint32 threads)
+{
+	m_Impl->Threads = threads ? threads : 1;
+}
+
+uint32 CLightmapContext::threadCount() const
+{
+	return m_Impl->Threads;
+}
+
+void CLightmapContext::setProgressCallback(CMeshLightmapper::IProgressCallback *callback)
+{
+	m_Impl->Callback = callback;
+}
+
+bool CLightmapContext::prepare()
+{
+	CImpl &d = *m_Impl;
+	d.Prepared = false;
+	CProgressState progress(d.Callback, d.Mutex);
+	progress.start(CMeshLightmapper::PhasePrepare, 1);
+
+	// The occluders, the exclusions of the lights, the transparency textures (generated at their
+	// first hit, as in the original), the triangle hierarchy
+	if (!d.RT.build(d.Scene, &d.Cancel))
+	{
+		d.RT.clear();
+		progress.finish();
+		return false;
+	}
+	d.Prepared = true;
+	progress.receiverDone(0);
 	return true;
+}
+
+bool CLightmapContext::isPrepared() const
+{
+	return m_Impl->Prepared;
+}
+
+void CLightmapContext::calculate(uint32 receiver, CMeshLightmapper::CReceiverResult &result)
+{
+	CImpl &d = *m_Impl;
+	if (!d.Prepared)
+	{
+		result = CMeshLightmapper::CReceiverResult();
+		result.Receiver = receiver;
+		result.Status = CMeshLightmapper::StatusFailed;
+		result.Error = "the lightmap context is not prepared (CLightmapContext::prepare)";
+		return;
+	}
+	CProgressState progress(d.Callback, d.Mutex);
+	progress.start(CMeshLightmapper::PhaseCalculate, 1);
+	CReceiverJob job(d.Cancel, &progress, 0);
+	computeReceiver(d.RT, receiver, d.Options, result, job);
+	progress.receiverDone(0);
+	progress.finish();
+}
+
+bool CLightmapContext::calculate(const vector<uint32> &receivers, CMeshLightmapper::IResultSink &sink)
+{
+	CImpl &d = *m_Impl;
+	if (!d.Prepared)
+	{
+		for (uint32 i = 0; i < receivers.size(); ++i)
+		{
+			CMeshLightmapper::CReceiverResult result;
+			result.Receiver = receivers[i];
+			result.Status = CMeshLightmapper::StatusFailed;
+			result.Error = "the lightmap context is not prepared (CLightmapContext::prepare)";
+			sink.receiverDone(result);
+		}
+		return false;
+	}
+	CProgressState progress(d.Callback, d.Mutex);
+	progress.start(CMeshLightmapper::PhaseCalculate, (uint32)receivers.size());
+
+	if (d.Threads <= 1 || receivers.size() <= 1)
+	{
+		for (uint32 i = 0; i < receivers.size(); ++i)
+		{
+			CMeshLightmapper::CReceiverResult result;
+			CReceiverJob job(d.Cancel, &progress, i);
+			computeReceiver(d.RT, receivers[i], d.Options, result, job);
+			progress.receiverDone(i);
+			sink.receiverDone(result);
+		}
+	}
+	else
+	{
+		CBatch batch;
+		batch.RT = &d.RT;
+		batch.Options = &d.Options;
+		batch.Receivers = &receivers;
+		batch.Cancel = &d.Cancel;
+		batch.Progress = &progress;
+		batch.Next.store(0);
+		batch.Results.resize(receivers.size(), nullptr);
+		batch.Done = new CAtomicInt[receivers.size()];
+		for (uint32 i = 0; i < receivers.size(); ++i)
+			batch.Done[i].store(0);
+
+		uint32 threads = std::min(d.Threads, (uint32)receivers.size());
+		vector<CBatchRunnable *> runnables;
+		vector<IThread *> workers;
+		for (uint32 t = 0; t < threads; ++t)
+		{
+			runnables.push_back(new CBatchRunnable(batch));
+			workers.push_back(IThread::create(runnables.back()));
+			workers.back()->start();
+		}
+
+		// Hand the results over in order as they are finished
+		for (uint32 i = 0; i < receivers.size(); ++i)
+		{
+			while (!batch.Done[i].load())
+				nlSleep(1);
+			CMeshLightmapper::CReceiverResult *result = batch.Results[i];
+			batch.Results[i] = nullptr;
+			progress.receiverDone(i);
+			sink.receiverDone(*result);
+			delete result;
+		}
+
+		for (uint32 t = 0; t < threads; ++t)
+		{
+			workers[t]->wait();
+			delete workers[t];
+			delete runnables[t];
+		}
+	}
+	progress.finish();
+	return d.Cancel.load() == 0;
+}
+
+bool CLightmapContext::calculateAll(CMeshLightmapper::IResultSink &sink)
+{
+	vector<uint32> receivers(m_Impl->Scene.Receivers.size());
+	for (uint32 i = 0; i < receivers.size(); ++i)
+		receivers[i] = i;
+	return calculate(receivers, sink);
+}
+
+void CLightmapContext::cancel()
+{
+	m_Impl->Cancel.store(1);
+}
+
+void CLightmapContext::clearCancel()
+{
+	m_Impl->Cancel.store(0);
+}
+
+bool CLightmapContext::isCancelled() const
+{
+	return m_Impl->Cancel.load() != 0;
 }
 
 } // NL3D

@@ -37,6 +37,8 @@
 #include <nel/3d/material.h>
 #include <nel/3d/mesh.h>
 #include <nel/3d/shape.h>
+#include <nel/3d/lightmap_scene.h>
+#include <nel/3d/point_light_named.h>
 
 #include <map>
 #include <set>
@@ -284,6 +286,78 @@ void buildSceneShapes(PMAXLOAD::SLoadedMax &scene, const SSceneBuildOptions &opt
 /// The node's default animation as the exporter writes it (transform, material texture matrix
 /// and morph tracks). Returns the number of tracks.
 uint buildNodeAnimation(INode &node, NL3D::CAnimation &animation);
+
+// ---------------------------------------------------------------------------------------------
+// The lightmap scene (the standalone lightmapper's input, NL3D::CLightmapScene)
+
+/// Does the node's LOD set name a coarse mesh? (its shape goes to the with-coarse-mesh directory)
+bool nodeHasCoarseLod(INode &node, const SSceneNodes &nodes);
+
+/// Starts a lightmap scene collection: the LOD relations of the scene, before the nodes are built
+/// by buildNodeShape with the collector.
+void beginLightmapScene(const SSceneNodes &nodes, LMSCENE::SCollector &collector);
+
+/** Finishes a lightmap scene collection whose receivers buildNodeShape collected: the lights
+ *	(every light node checked for lightmap export, hidden ones included, in node-tree pre-order:
+ *	the order decides the light order of the layers and the layer order), the occluders (the
+ *	root-level shadow-casting geometry nodes, not zones, particle systems, PACS primitives or
+ *	accelerators, evaluated as plain meshes) and the project name. exportLighting as for the
+ *	receivers.
+ */
+void finishLightmapScene(CSceneClassContainer *ssc, const SSceneNodes &nodes, SNodeTMCache &tmCache,
+    bool exportLighting, const std::string &projectName, LMSCENE::SCollector &collector);
+
+struct SLightmapSceneOptions
+{
+	/// As the exporter's (its --no-lighting clears it): without it no material keeps the
+	/// lightmap shader and the scene has no receiver
+	bool ExportLighting;
+	/// Parameters the caller holds for NeL materials it edited (see SSceneBuildOptions)
+	const MATBUILD::IMaterialParamsSource *MaterialParams;
+
+	SLightmapSceneOptions()
+	    : ExportLighting(true)
+	    , MaterialParams(nullptr)
+	{
+	}
+};
+
+/** The lightmap scene of a loaded scene, in memory: what `pipeline_max_export_shape --lm-scene`
+ *	writes for the file (the same receivers, occluders and lights in the same order; the same
+ *	bytes once serialized). projectName is the file stem. Writes no file. Returns false when no
+ *	node is a lightmap receiver (out then holds no receiver, nor lights or occluders). The scene
+ *	points into nothing: its materials and textures are its own.
+ */
+bool collectLightmapScene(PMAXLOAD::SLoadedMax &scene, const std::string &projectName,
+    const SLightmapSceneOptions &options, NL3D::CLightmapScene &out);
+
+/// A light node of a scene, decoded both ways
+struct SSceneLight
+{
+	INode *Node;
+	std::string Name;
+	/// Checked for lightmap export: the lightmap decode (LMSCENE::convertLightmapLight)
+	bool Lightmap;
+	NL3D::CLightmapLight LightmapLight;
+	/// Checked for realtime export and not directional: the realtime decode, the instance group
+	/// point light (LMSCENE::convertRealtimeLight)
+	bool Realtime;
+	NL3D::CPointLightNamed RealtimeLight;
+	/// A directional light exported as the instance group's sun
+	bool Sun;
+
+	SSceneLight()
+	    : Node(nullptr)
+	    , Lightmap(false)
+	    , Realtime(false)
+	    , Sun(false)
+	{
+	}
+};
+
+/// Every light node of a loaded scene, in node-tree pre-order (the order of the lightmap
+/// scene's lights), with both decodes
+void listSceneLights(PMAXLOAD::SLoadedMax &scene, std::vector<SSceneLight> &out);
 
 // ---------------------------------------------------------------------------------------------
 // Process-wide state

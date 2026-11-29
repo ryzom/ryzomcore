@@ -1,0 +1,74 @@
+/**
+ * \file lightmap_writer.h
+ * \brief The files of the standalone lightmapper: the lightmap textures and light list logs of a
+ * receiver's result, its lightmapped shape. Shared by shape_lightmapper and the tests that
+ * compare the in-memory results with the tool's files.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#ifndef NL_SHAPE_LIGHTMAPPER_LIGHTMAP_WRITER_H
+#define NL_SHAPE_LIGHTMAPPER_LIGHTMAP_WRITER_H
+
+#include <nel/misc/types_nl.h>
+#include <nel/3d/lightmap_scene.h>
+#include <nel/3d/mesh_lightmapper.h>
+
+#include <string>
+
+namespace NL3D {
+class IShape;
+}
+
+namespace SLMWRITER {
+
+/** Writes the lightmap textures of a lit receiver into lightmapDir as the export did: when the
+ *	first layer is kept, the files <prefix>_<node>_0..255.tga of an earlier run are removed
+ *	first; every kept layer is written as a 32-bit TGA. With log, the light list log
+ *	<project>_<node>.txt is written too (also when no layer is kept). Write failures are
+ *	logged and the remaining files still written, as in the export.
+ */
+void writeLightmapFiles(const NL3D::CMeshLightmapper::CReceiverResult &result, const std::string &lightmapDir,
+    const std::string &projectName, bool log);
+
+/** The shape of a receiver: the result's mesh build with a copy of the receiver's base build set
+ *	up by the result, built from the recipe of the receiver (CMesh or CMeshMRM, animated
+ *	materials, automatic animation, dist max). Returns nullptr and the reason on failure.
+ */
+NL3D::IShape *buildReceiverShape(const NL3D::CLightmapReceiver &receiver,
+    const NL3D::CMeshLightmapper::CReceiverResult &result, std::string &error);
+
+/// The file of a receiver's shape in the shape or with-coarse-mesh directory
+std::string receiverShapePath(const NL3D::CLightmapReceiver &receiver, const std::string &outDir,
+    const std::string &outDirCoarse);
+
+/** Writes a shape with the export-era version patches (CMeshBase version 10 written as 9), through
+ *	the temporary file tempPath (one shape at a time: the tool's is
+ *	shape_lightmapper.<process id>.tmp in the temporary directory).
+ */
+bool writeShapeCompat(NL3D::IShape *shape, const std::string &outPath, const std::string &tempPath);
+
+} // namespace SLMWRITER
+
+#endif // NL_SHAPE_LIGHTMAPPER_LIGHTMAP_WRITER_H
+
+/* end of file */
