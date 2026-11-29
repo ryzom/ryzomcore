@@ -447,10 +447,32 @@ void CDriverGL3::reportCombinedProgramError(const char *kind, const char *conseq
 {
 	const char *renderer = (const char *)glGetString(GL_RENDERER);
 	const char *version = (const char *)glGetString(GL_VERSION);
-	nlwarning("3D: A combined %s program that this context needs cannot be built: %s. Renderer %s, version %s. %s. "
-	          "Update the graphics driver; if the error stays, report it with this log and the name of the graphics card",
-	    kind, m_CombinedProgramError.empty() ? "no compiler text (see the log above)" : m_CombinedProgramError.c_str(),
+	nlwarning("3D: The combined %s program %s that this context needs cannot be built: %s. Renderer %s, version %s. %s. "
+	          "Update the graphics driver; if the warning stays, report it with this log and the name of the graphics card",
+	    kind, m_CombinedProgramName.empty() ? "(unnamed)" : ("'" + m_CombinedProgramName + "'").c_str(),
+	    m_CombinedProgramError.empty() ? "no compiler text (see the log above)" : m_CombinedProgramError.c_str(),
 	    renderer ? renderer : "unknown", version ? version : "unknown", consequence);
+}
+
+// --------------------------------------------------
+void CDriverGL3::refuseDisplayForCombinedProgram(const char *kind)
+{
+	const char *renderer = (const char *)glGetString(GL_RENDERER);
+	const char *version = (const char *)glGetString(GL_VERSION);
+#ifdef USE_OPENGLES3
+	const char *without = "an OpenGL ES context has no separable programs";
+#else
+	const char *without = "this context has no separable programs (GL_ARB_separate_shader_objects)";
+#endif
+	nlwarning("3D: The display is refused: the combined %s program %s cannot be built, and %s to draw with instead. "
+	          "Compiler: %s. Renderer %s, version %s. Update the graphics driver, or use another 3D driver; if the display "
+	          "stays refused, report it with this log and the name of the graphics card",
+	    kind, m_CombinedProgramName.empty() ? "(unnamed)" : ("'" + m_CombinedProgramName + "'").c_str(), without,
+	    m_CombinedProgramError.empty() ? "no compiler text (see the log above)" : m_CombinedProgramError.c_str(),
+	    renderer ? renderer : "unknown", version ? version : "unknown");
+	// what the display made so far goes with it, as when a display is released
+	_Initialized = true;
+	release();
 }
 
 bool CDriverGL3::setupDisplay()
@@ -504,7 +526,12 @@ bool CDriverGL3::setupDisplay()
 	}
 	if (m_SupportSSO)
 	{
-		if (!_Extensions.ARBSeparateShaderObjects)
+		if (_Extensions.ARBSeparateShaderObjects && (m_Diagnostics & DiagnosticNoSeparablePrograms))
+		{
+			m_SupportSSO = false;
+			nlinfo("3D: the driver does as on a context without separable programs, as its diagnostics ask");
+		}
+		else if (!_Extensions.ARBSeparateShaderObjects)
 		{
 			m_SupportSSO = false;
 			if (!m_UseMegaShaders || !m_LinkedMegaShaders)
@@ -756,23 +783,27 @@ bool CDriverGL3::setupDisplay()
 
 	nglGenBuffers(1, &_PixelUploadPBO);
 
+	// The combined programs. Where one that the context needs cannot be built, a context with separable programs
+	// still draws: with the programs generated for each material instead of the combined ones, with the separable
+	// combined programs instead of the linked ones. A context without them (OpenGL ES, a desktop context without
+	// GL_ARB_separate_shader_objects) has nothing else to draw with: the display is refused.
 	m_CombinedProgramError.clear();
+	m_CombinedProgramName.clear();
 	if (m_UseMegaShaders)
 	{
+		const char *failed = nullptr;
 		if (!initMegaVertexPrograms())
-		{
-			reportCombinedProgramError("vertex", "The driver draws with the programs it generates for each material instead, which are slower and are to be removed");
-#ifdef NL_DEBUG
-			nlerror("GL3: Mega vertex program init failed");
-#endif
-			m_UseMegaShaders = false;
-		}
+			failed = "vertex";
 		else if (!initMegaPixelPrograms())
+			failed = "pixel";
+		if (failed)
 		{
-			reportCombinedProgramError("pixel", "The driver draws with the programs it generates for each material instead, which are slower and are to be removed");
-#ifdef NL_DEBUG
-			nlerror("GL3: Mega pixel program init failed");
-#endif
+			if (!m_SupportSSO)
+			{
+				refuseDisplayForCombinedProgram(failed);
+				return false;
+			}
+			reportCombinedProgramError(failed, "The driver draws with the programs it generates for each material instead, which are slower and are to be removed");
 			m_UseMegaShaders = false;
 		}
 		else
@@ -783,11 +814,12 @@ bool CDriverGL3::setupDisplay()
 	{
 		if (!initMegaLinkedPrograms())
 		{
-			const char *consequence = m_SupportSSO ? "The driver draws with the separable combined programs instead" : "The context has no separable programs to draw with instead: the draws fail";
-			reportCombinedProgramError("linked", consequence);
-#ifdef NL_DEBUG
-			nlerror("GL3: Mega linked program init failed");
-#endif
+			if (!m_SupportSSO)
+			{
+				refuseDisplayForCombinedProgram("linked");
+				return false;
+			}
+			reportCombinedProgramError("linked", "The driver draws with the separable combined programs instead");
 			m_LinkedMegaShaders = false;
 		}
 		else
@@ -2212,7 +2244,8 @@ void CDriverGL3::displayBench (class NLMISC::CLog *log)
 // ***************************************************************************
 uint32 CDriverGL3::setDiagnostics(uint32 options)
 {
-	const uint32 supported = DiagnosticDebugOutput | DiagnosticAllPrograms | DiagnosticProgramSources;
+	const uint32 supported = DiagnosticDebugOutput | DiagnosticAllPrograms | DiagnosticProgramSources | DiagnosticNoSeparablePrograms
+	    | DiagnosticFailCombinedVertexProgram | DiagnosticFailLinkedProgram;
 	m_Diagnostics = options & supported;
 	return supported;
 }

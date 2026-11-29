@@ -3178,21 +3178,29 @@ bool CDriverGL3::initMegaLinkedPrograms()
 							continue;
 						if (!vpProg || !ppProg)
 						{
-							nlwarning("GL3: Missing mega program (vpProg=%p, ppProg=%p) for linked pipeline (fogOrPpl=%d, hwClip=%d, cube=%d, specular=%d, ppClip=%d)", (void *)vpProg, (void *)ppProg, fogOrPpl, hwClip, cube, specular, ppClip);
-							m_CombinedProgramError = NLMISC::toString("no %s program to link (fogOrPpl=%d, hwClip=%d, cube=%d, specular=%d, ppClip=%d)", vpProg ? "pixel" : "vertex", fogOrPpl, hwClip, cube, specular, ppClip);
+							m_CombinedProgramName = NLMISC::toString("linked pair (fogOrPpl=%d, hwClip=%d, cube=%d, specular=%d, ppClip=%d)", fogOrPpl, hwClip, cube, specular, ppClip);
+							m_CombinedProgramError = NLMISC::toString("no %s program to link", vpProg ? "pixel" : "vertex");
 							return false;
 						}
 
 						m_LastProgramError.clear();
-						CShaderProgram *sp = linkPrograms(vpProg, vpProg->source()->Features,
-							ppProg, ppProg->source()->Features);
+						// IDriver::DiagnosticFailLinkedProgram: the first pair this context selects does not link,
+						// as if its linker refused it
+						const bool made_to_fail = used && (m_Diagnostics & DiagnosticFailLinkedProgram) != 0;
+						CShaderProgram *sp = nullptr;
+						if (made_to_fail)
+							m_LastProgramError = "made to fail by the diagnostics of the driver (IDriver::DiagnosticFailLinkedProgram)";
+						else
+							sp = linkPrograms(vpProg, vpProg->source()->Features, ppProg, ppProg->source()->Features);
 						if (!sp)
 						{
-							nlwarning("GL3: Failed to link mega program (fogOrPpl=%d, hwClip=%d, cube=%d, specular=%d, ppClip=%d)%s", fogOrPpl, hwClip, cube, specular, ppClip,
-							    used ? "" : ", a pair this context never selects: left out");
 							if (!used)
+							{
+								nlwarning("GL3: Failed to link mega program (fogOrPpl=%d, hwClip=%d, cube=%d, specular=%d, ppClip=%d), a pair this context never selects: left out", fogOrPpl, hwClip, cube, specular, ppClip);
 								continue;
-							m_CombinedProgramError = m_LastProgramError.empty() ? NLMISC::toString("the linked pair (fogOrPpl=%d, hwClip=%d, cube=%d, specular=%d, ppClip=%d) did not link", fogOrPpl, hwClip, cube, specular, ppClip) : m_LastProgramError;
+							}
+							m_CombinedProgramName = NLMISC::toString("linked pair (fogOrPpl=%d, hwClip=%d, cube=%d, specular=%d, ppClip=%d)", fogOrPpl, hwClip, cube, specular, ppClip);
+							m_CombinedProgramError = m_LastProgramError.empty() ? std::string("they did not link") : m_LastProgramError;
 							return false;
 						}
 #ifdef __EMSCRIPTEN__

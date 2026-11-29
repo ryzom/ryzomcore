@@ -2012,10 +2012,16 @@ private:
 	std::string m_LastProgramError;
 	// What failed in the combined programs this context needs, with the compiler's text (see setupDisplay)
 	std::string m_CombinedProgramError;
-	// The error of setupDisplay when a combined program this context needs cannot be built
+	// The name of the combined program that failed
+	std::string m_CombinedProgramName;
+	// The warning of setupDisplay when a combined program this context needs cannot be built and the context
+	// draws otherwise
 	void reportCombinedProgramError(const char *kind, const char *consequence);
 	typedef std::pair<const void *, const void *> TProgramPair;
 	std::set<TProgramPair> m_UnlinkedWarned;
+	// The error of setupDisplay when a combined program this context needs cannot be built and the context has
+	// nothing else to draw with
+	void refuseDisplayForCombinedProgram(const char *kind);
 
 	// Diagnostics (IDriver::TDiagnostic bits, see setDiagnostics) and what the draws were drawn with
 	uint32 m_Diagnostics;

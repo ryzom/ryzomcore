@@ -724,7 +724,12 @@ bool CDriverGL3::initMegaVertexPrograms()
 								nldebug("GL3: Compile '%s'", src->DisplayName.c_str());
 
 								m_LastProgramError.clear();
-								if (!compileVertexProgram(vp))
+								// IDriver::DiagnosticFailCombinedVertexProgram: the first variant this context
+								// selects fails, as if its compiler refused it
+								const bool made_to_fail = used && (m_Diagnostics & DiagnosticFailCombinedVertexProgram) != 0;
+								if (made_to_fail)
+									m_LastProgramError = "made to fail by the diagnostics of the driver (IDriver::DiagnosticFailCombinedVertexProgram)";
+								if (made_to_fail || !compileVertexProgram(vp))
 								{
 									if (!used)
 									{
@@ -732,7 +737,7 @@ bool CDriverGL3::initMegaVertexPrograms()
 										delete vp;
 										continue;
 									}
-									nlwarning("GL3: Mega VP compilation failed (%s)", src->DisplayName.c_str());
+									m_CombinedProgramName = src->DisplayName;
 									m_CombinedProgramError = m_LastProgramError.empty() ? (src->DisplayName + " was refused before it was compiled (see the log above)") : m_LastProgramError;
 									delete vp;
 									return false;
@@ -813,8 +818,10 @@ bool CDriverGL3::setupMegaVertexProgram()
 	m_ProgramUsesObjectUBO[VertexProgram] = objectUBO;
 	m_ProgramUsesMaterialUBO[VertexProgram] = materialUBO;
 
+	// The separable variant: setupDisplay built every one the context selects, or refused the display
 	CVertexProgram *vp = m_MegaVP[0][fogOrPpl][hwClip][tableUBO][cameraUBO][objectUBO][materialUBO];
-	nlassert(vp);
+	if (!vp)
+		return false;
 
 	if (!activeVertexProgram(vp, true))
 		return false;

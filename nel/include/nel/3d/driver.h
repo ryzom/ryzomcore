@@ -1642,7 +1642,16 @@ public:
 		/// and left out
 		DiagnosticAllPrograms = 0x2,
 		/// The source of every program the driver compiles goes into the debug log
-		DiagnosticProgramSources = 0x4
+		DiagnosticProgramSources = 0x4,
+		/// For tests of the paths of a lesser context: the driver does as on a context without separable programs
+		/// (GL_ARB_separate_shader_objects)
+		DiagnosticNoSeparablePrograms = 0x8,
+		/// For tests of the paths of a lesser context: the first combined vertex program the context needs does not
+		/// build, as when its compiler refuses it
+		DiagnosticFailCombinedVertexProgram = 0x10,
+		/// For tests of the paths of a lesser context: the first linked pair of combined programs the context needs
+		/// does not link
+		DiagnosticFailLinkedProgram = 0x20
 	};
 	/** Sets the diagnostic options (TDiagnostic bits). Call it before setDisplay(): they take effect when the
 	  * display is set. Returns the options the driver has, the others are ignored.

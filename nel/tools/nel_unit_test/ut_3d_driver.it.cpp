@@ -2200,6 +2200,89 @@ void testAntiAlias(CDriverIT<D> &)
 }
 
 // ***************************************************************************
+// The paths of a lesser context, simulated through the diagnostics of the driver: where the context still has a way
+// to draw, the driver says once that it takes it and draws; where it has none, the display is refused with one warning.
+
+/** The lines of a log of a type that hold a text; without a text, the lines of the type but the extensions the drivers
+ * look for and do without (see problemLines) */
+uint countLines(const std::vector<CLogCapture::CLine> &lines, CLog::TLogType type, const char *text)
+{
+	uint count = 0;
+	for (size_t i = 0; i < lines.size(); ++i)
+	{
+		if (lines[i].Type != type)
+			continue;
+		if (text)
+			count += lines[i].Text.find(text) != std::string::npos ? 1 : 0;
+		else
+			count += problemLines(std::vector<CLogCapture::CLine>(1, lines[i])).empty() ? 0 : 1;
+	}
+	return count;
+}
+
+template <TTestDriver D>
+void testLesserContexts(CDriverIT<D> &)
+{
+	if (D != TestDriverOpenGl3 && D != TestDriverOpenGlEs3)
+		GTEST_SKIP() << "the " << testDriverName(D) << " driver has no programs of its own";
+	struct CLesser
+	{
+		const char *Name;
+		uint32 Diagnostics;
+		bool Refused; // the context has nothing to draw with
+		const char *Warning; // the one warning that says what the driver draws with instead
+	};
+	const bool es = D == TestDriverOpenGlEs3;
+	const CLesser cases[] = {
+		{ "a combined vertex program fails", IDriver::DiagnosticFailCombinedVertexProgram, es, es ? nullptr : "programs it generates for each material instead" },
+		{ "a linked pair fails", IDriver::DiagnosticFailLinkedProgram, es, es ? nullptr : "separable combined programs instead" },
+		{ "no separable programs", IDriver::DiagnosticNoSeparablePrograms, false, nullptr },
+		{ "no separable programs, a combined vertex program fails", IDriver::DiagnosticNoSeparablePrograms | IDriver::DiagnosticFailCombinedVertexProgram, true, nullptr },
+		{ "no separable programs, a linked pair fails", IDriver::DiagnosticNoSeparablePrograms | IDriver::DiagnosticFailLinkedProgram, true, nullptr },
+	};
+	for (uint c = 0; c < sizeof(cases) / sizeof(cases[0]); ++c)
+	{
+		const CLesser &lesser = cases[c];
+		SCOPED_TRACE(lesser.Name);
+		CTestDriver own;
+		std::string skip, error;
+		const bool opened = own.open(D, s_Size, s_Size, skip, error, -1, IDriver::DiagnosticDebugOutput | lesser.Diagnostics);
+		if (!skip.empty())
+			GTEST_SKIP() << skip;
+		const std::vector<CLogCapture::CLine> &startup = own.startupLog();
+		std::cout << "  " << lesser.Name << ": display " << (opened ? "set" : "refused") << std::endl;
+		EXPECT_EQ(countLines(startup, CLog::LOG_ASSERT, nullptr), 0u);
+		EXPECT_EQ(countLines(startup, CLog::LOG_ERROR, nullptr), 0u);
+		if (lesser.Refused)
+		{
+			EXPECT_FALSE(opened) << "the context has nothing to draw with, the display is to be refused";
+			EXPECT_EQ(countLines(startup, CLog::LOG_WARNING, nullptr), 1u) << "one warning says why the display is refused:\n"
+			                                                               << formatLog(startup);
+			EXPECT_EQ(countLines(startup, CLog::LOG_WARNING, "The display is refused"), 1u);
+			continue;
+		}
+		ASSERT_TRUE(opened) << error;
+		EXPECT_EQ(countLines(startup, CLog::LOG_WARNING, nullptr), lesser.Warning ? 1u : 0u) << formatLog(startup);
+		if (lesser.Warning)
+			EXPECT_EQ(countLines(startup, CLog::LOG_WARNING, lesser.Warning), 1u) << "one warning says what the driver draws with";
+		IDriver *drv = own.driver();
+		const size_t drawStart = own.log().size();
+		// a lit sphere in front of the floor, and the floor alone
+		const CMaterialCase &lit = s_MaterialCases[2];
+		EXPECT_STREQ(lit.Name, "lit_directional");
+		CBitmap picture, floor;
+		renderMaterialCase(drv, lit, picture);
+		renderMaterialCase(drv, lit, floor, false, false);
+		const std::vector<CLogCapture::CLine> drawn = own.log().lines(drawStart);
+		EXPECT_EQ(countLines(drawn, CLog::LOG_WARNING, nullptr) + countLines(drawn, CLog::LOG_ERROR, nullptr), 0u) << "the draws say nothing";
+		EXPECT_GT(countDiffering(picture, floor, 8), 300u) << "the sphere is not drawn";
+		IDriver::CProgramStats stats;
+		ASSERT_TRUE(drv->getProgramStats(stats));
+		EXPECT_EQ(stats.FailedDraws, 0u);
+	}
+}
+
+// ***************************************************************************
 // Every variant of the driver's own programs compiles and links, without a warning
 
 /** What the compilers of the drivers say of a shader they compiled that is not a warning, and is allowed in the
@@ -2295,6 +2378,7 @@ void testProgramVariants(CDriverIT<D> &)
 
 NL_DRIVER_TEST(startup, testStartup)
 NL_DRIVER_TEST(programVariants, testProgramVariants)
+NL_DRIVER_TEST(lesserContexts, testLesserContexts)
 NL_DRIVER_TEST(readBack, testReadBack)
 NL_DRIVER_TEST(clipPlane, testClipPlane)
 NL_DRIVER_TEST(materialCases, testMaterialCases)

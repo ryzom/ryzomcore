@@ -839,7 +839,7 @@ bool CDriverGL3::initMegaPixelPrograms()
 												delete pp;
 												continue;
 											}
-											nlwarning("GL3: Mega PP compilation failed (%s)", src->DisplayName.c_str());
+											m_CombinedProgramName = src->DisplayName;
 											m_CombinedProgramError = m_LastProgramError.empty() ? (src->DisplayName + " was refused before it was compiled (see the log above)") : m_LastProgramError;
 											delete pp;
 											return false;
