@@ -3283,13 +3283,20 @@ bool CDriverGL::supportVertexProgramClipPlanes() const
 	// and without NV_vertex_program2_option there is no clip variant either
 	// (see preferARBVertexProgram). EXT_vertex_shader clip behaviour is
 	// unspecified; that R200-era hardware gets the envmap fallback too.
-	// The ARB path clips (natively on Mesa/AMD, via the clip variant with
-	// NV_vertex_program2_option), and without any vertex program support
-	// the fixed function pipeline clips everything through glClipPlane.
+	// The ARB path clips through the clip variant with NV_vertex_program2_option,
+	// and without any vertex program support the fixed function pipeline clips
+	// everything through glClipPlane.
 	if (_Extensions.NVVertexProgram)
 		return preferARBVertexProgram();
 	if (_Extensions.EXTVertexShader && !_Extensions.ARBVertexProgram)
 		return false;
+	// ARB_vertex_program does not clip either: "User clipping is not supported in vertex
+	// program mode if the current program is not position-invariant. In this case,
+	// client-defined clip planes are always treated as disabled." (ARB_vertex_program,
+	// section 2.11, issue 20). AMD follows it, NVIDIA clips anyway; the clip variant of
+	// the ARB path needs NV_vertex_program2_option.
+	if (_Extensions.ARBVertexProgram)
+		return preferARBVertexProgram();
 	return true;
 #endif
 }
