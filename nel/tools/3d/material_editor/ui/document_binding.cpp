@@ -755,10 +755,21 @@ bool CDocumentBindingDocument::overwrite(QString &error)
 	if (!m_Document)
 		return false;
 	const NLMTLDOC::TSaveResult result = m_Document->save(NLMTLDOC::SaveOverwrite, &error);
-	if (result != NLMTLDOC::SaveOk && result != NLMTLDOC::SaveNothingToDo)
+	if (result == NLMTLDOC::SaveNothingToDo)
+	{
+		// nothing was written: the file on disk stays the newer one
+		error = "There are no edits to write over the file; Reload takes the file as it is now.";
+		return false;
+	}
+	if (result != NLMTLDOC::SaveOk)
 		return false;
 	checkDisk();
 	return true;
+}
+
+QStringList CDocumentBindingDocument::saveMessages() const
+{
+	return m_Document ? m_Document->lastSaveMessages() : QStringList();
 }
 
 bool CDocumentBindingDocument::revert(QString &error)

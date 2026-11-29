@@ -38,6 +38,9 @@
 #include "ui/model_formats.h"
 #include "ui/model_list_model.h"
 
+#include "doc/session.h"
+#include "doc/sidecar.h"
+
 #include <gtest/gtest.h>
 
 namespace {
@@ -70,8 +73,11 @@ TEST(CUTMtledBrowse, modelFileNames)
 	EXPECT_TRUE(isModelFileName("scene.gltf"));
 	EXPECT_TRUE(isModelFileName("scene.glb"));
 	EXPECT_TRUE(isModelFileName("cape.fbx"));
-	EXPECT_FALSE(isModelFileName("tree.obj.materials.gltf"));
-	EXPECT_FALSE(isModelFileName("TREE.OBJ.MATERIALS.GLTF"));
+	// a NeL sidecar is never a model, also the one of a glTF model (which ends in .gltf)
+	EXPECT_FALSE(isModelFileName("tree.obj.nel.gltf"));
+	EXPECT_FALSE(isModelFileName("TREE.OBJ.NEL.GLTF"));
+	EXPECT_FALSE(isModelFileName("tree.nel.gltf"));
+	EXPECT_FALSE(isModelFileName("Tree.Nel.Gltf"));
 	EXPECT_FALSE(isModelFileName("armor.max.bak"));
 	EXPECT_FALSE(isModelFileName("notes.txt"));
 	EXPECT_FALSE(isModelFileName("max"));
@@ -142,6 +148,26 @@ TEST(CUTMtledBrowse, modelsOfAFolder)
 	EXPECT_EQ(model.rowCount(), 0);
 	model.setFolder(QString());
 	EXPECT_EQ(model.rowCount(), 0);
+}
+
+TEST(CUTMtledBrowse, aFolderOfTwoModelsAndTheirSidecars)
+{
+	// tree.gltf has tree.nel.gltf, tree.obj has tree.obj.nel.gltf: the two models are listed, their
+	// sidecars not, and each model names its own
+	CScratchDir scratch;
+	scratch.make(QStringList() << "folder/tree.gltf"
+	                           << "folder/tree.obj"
+	                           << "folder/tree.nel.gltf"
+	                           << "folder/tree.obj.nel.gltf");
+	CModelListModel model;
+	model.setFolder(scratch.filePath("folder"));
+	EXPECT_EQ(modelNames(model), QStringList() << "tree.gltf"
+	                                           << "tree.obj");
+	EXPECT_EQ(QString::fromStdString(NLMTLDOC::sidecarPathOf(scratch.filePath("folder/tree.gltf").toStdString())), scratch.filePath("folder/tree.nel.gltf"));
+	EXPECT_EQ(QString::fromStdString(NLMTLDOC::sidecarPathOf(scratch.filePath("folder/tree.obj").toStdString())),
+	    scratch.filePath("folder/tree.obj.nel.gltf"));
+	EXPECT_FALSE(NLMTLDOC::CSession::isModelFile(scratch.filePath("folder/tree.nel.gltf")));
+	EXPECT_TRUE(NLMTLDOC::CSession::isModelFile(scratch.filePath("folder/tree.gltf")));
 }
 
 TEST(CUTMtledBrowse, sortingTiesAreStable)

@@ -409,11 +409,17 @@ TEST(CUTMtledDocProperty, RandomSequencesOnAnAssimpModel)
 	CDocument *doc = session.open(QString::fromStdString(model), OpenBlocking);
 	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
 	const std::string sidecar = sidecarPathOf(model);
-	// The bytes the backend writes, as the sidecar on disk
+	// The bytes the backend writes, as the sidecar on disk; without an edit of a material that has no
+	// entry, nothing is written (the model has no sidecar before)
 	runSequences(doc, 5000, 40, 30, false, [doc, sidecar](std::string &text) {
 		QString error;
 		bool ok = doc->backend()->save(*doc, error);
 		EXPECT_TRUE(ok) << error.toStdString();
+		if (!NLMISC::CFile::fileExists(sidecar))
+		{
+			text = "(no sidecar)";
+			return ok;
+		}
 		return ok && readFileBytes(sidecar, text);
 	});
 }

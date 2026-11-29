@@ -2,7 +2,7 @@
 
 A Qt application that edits the NeL materials of the models in the graphics folder of a project:
 `.max` files in place, models of the other formats through a materials sidecar beside them
-(`<model>.materials.gltf`). The window has the Browse and Models panels, the NeL view with the Zone
+(`<model>.nel.gltf`). The window has the Browse and Models panels, the NeL view with the Zone
 Painter's navigation, the Materials grid, the Multi/Sub-Object panel and the Material panel with the
 rollouts of the NeL Material script. The panels and the view work on the interfaces of
 `ui/edit_interfaces.h`; `ui/document_binding.*` implements them over the documents of `doc/`.

@@ -133,6 +133,9 @@ private:
 	void updateDirty(IEditorDocument *document);
 	void updateActions();
 	void updateDiskBar();
+	/// What the last save of a document said besides its result: the status line, and the Material
+	/// panel while the document is shown.
+	void showSaveMessages(IEditorDocument *document);
 	void onWindowActivated();
 	void onDriverReady();
 	bool saveDocument(IEditorDocument *document, QString &error);

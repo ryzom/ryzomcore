@@ -37,6 +37,7 @@
 
 #include "../../nel_gltf/gltf_material.h"
 #include "../../nel_gltf/json_value.h"
+#include "../../nel_gltf/nel_sidecar_name.h"
 
 using NLGLTF::CJsonValue;
 using NLMISC::toString;
@@ -44,8 +45,6 @@ using NLMISC::toString;
 namespace NLMTLDOC {
 
 namespace {
-
-const char *s_SidecarSuffix = ".materials.gltf";
 
 std::string entryWhere(const std::string &where, uint index, const std::string &name)
 {
@@ -97,14 +96,13 @@ bool isOwnedExtrasKey(const std::string &key)
 
 std::string sidecarPathOf(const std::string &modelPath)
 {
-	return modelPath + s_SidecarSuffix;
+	// the rule of every tool (the import of mesh_utils finds the file by it)
+	return NLGLTF::nelSidecarPathOf(modelPath);
 }
 
 bool isSidecarFileName(const std::string &path)
 {
-	std::string lower = NLMISC::toLowerAscii(path);
-	const size_t n = strlen(s_SidecarSuffix);
-	return lower.size() > n && lower.compare(lower.size() - n, n, s_SidecarSuffix) == 0;
+	return NLGLTF::isNelSidecarFileName(path);
 }
 
 const SSidecarEntry *SSidecarContent::find(const std::string &name) const
@@ -174,17 +172,20 @@ void parseSidecarText(const std::string &text, const std::string &where, SSideca
 		content.Errors.push_back(where + " is not valid JSON (" + err + "): repair it, or move it away to start the materials again");
 		return;
 	}
-	if (root.isObject())
-		root.write(content.RootJson);
-	const CJsonValue *mats = root.isObject() ? root.get("materials") : nullptr;
-	if (!mats || !mats->isArray())
+	if (!root.isObject())
 	{
-		content.Errors.push_back(where + " has no \"materials\" array: a sidecar is a glTF whose materials array holds the entries");
+		content.Errors.push_back(where + " is not a glTF object: repair it, or move it away to start the materials again");
 		return;
 	}
-	if (!mats->size())
+	root.write(content.RootJson);
+	// The NeL sidecar of a model may hold only its nodes (the properties of another tool): no material
+	// entry is no error
+	const CJsonValue *mats = root.get("materials");
+	if (!mats)
+		return;
+	if (!mats->isArray())
 	{
-		content.Errors.push_back(where + " has an empty \"materials\" array, which the shape process's loader refuses: add an entry or remove the file");
+		content.Errors.push_back(where + " has a \"materials\" member that is not an array: a sidecar is a glTF whose materials array holds the entries");
 		return;
 	}
 
@@ -320,6 +321,17 @@ bool writeSidecarText(const std::vector<SSidecarMaterial> &materials, const std:
 			return false;
 		}
 		names[lower] = material.Name;
+
+		if (material.Verbatim)
+		{
+			std::string err;
+			if (!array->push()->parse(material.Previous, &err))
+			{
+				error = "The sidecar entry of '" + material.Name + "' read before does not parse again (" + err + ")";
+				return false;
+			}
+			continue;
+		}
 
 		// The entry it was read from: what the writer does not own is kept
 		CJsonValue previous(CJsonValue::Object);

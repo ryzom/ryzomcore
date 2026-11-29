@@ -186,7 +186,7 @@ TEST(CUTMtledRobustness, aSidecarThatCannotBeWritten)
 {
 	CEditorFixture f;
 	const QString model = f.Project.writeObjModel("props/crate.obj");
-	const QString sidecar = model + ".materials.gltf";
+	const QString sidecar = model + ".nel.gltf";
 	START_OR_FAIL(f);
 	OPEN_OR_FAIL(f, "props/crate.obj");
 	ASSERT_TRUE(f.controller()->selectMaterial(f.material("Wood")));
@@ -211,7 +211,7 @@ TEST(CUTMtledRobustness, aSidecarThatIsNotJson)
 {
 	CEditorFixture f;
 	const QString model = f.Project.writeObjModel("props/crate.obj");
-	writeFile(model + ".materials.gltf", "{ \"materials\": [ this is not json");
+	writeFile(model + ".nel.gltf", "{ \"materials\": [ this is not json");
 	START_OR_FAIL(f);
 	OPEN_OR_FAIL(f, "props/crate.obj");
 	ASSERT_TRUE(f.controller()->selectMaterial(f.material("Wood")));
@@ -224,7 +224,7 @@ TEST(CUTMtledRobustness, aSidecarThatIsNotJson)
 	EXPECT_FALSE(reason.isEmpty());
 	EXPECT_FALSE(f.window()->saveAction()->isEnabled());
 	// nothing is written over the damaged file
-	EXPECT_EQ(QFileInfo(model + ".materials.gltf").size(), (qint64)QByteArray("{ \"materials\": [ this is not json").size());
+	EXPECT_EQ(QFileInfo(model + ".nel.gltf").size(), (qint64)QByteArray("{ \"materials\": [ this is not json").size());
 }
 
 TEST(CUTMtledRobustness, modelsSelectedOneAfterTheOtherWhileTheyOpen)

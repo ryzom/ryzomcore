@@ -74,6 +74,8 @@
 #include <nel/3d/water_shape.h>
 #include <nel/misc/aabbox.h>
 
+#include "../../nel_gltf/nel_sidecar_name.h"
+
 using namespace NLMTL;
 
 namespace {
@@ -238,7 +240,7 @@ TEST(CUTMtledIntegration, savesTheSidecarAndMeshExportReadsIt)
 {
 	CEditorFixture f;
 	const QString model = f.Project.writeObjModel("props/crate.obj");
-	const QString sidecar = model + ".materials.gltf";
+	const QString sidecar = model + ".nel.gltf";
 	START_OR_FAIL(f);
 	OPEN_OR_FAIL(f, "props/crate.obj");
 	editSelfIllum(f, "Wood", 0.35f);
@@ -276,17 +278,25 @@ TEST(CUTMtledIntegration, savesTheSidecarAndMeshExportReadsIt)
 	EXPECT_FLOAT_EQ(f.params().pSelfIllumAmount, 0.35f);
 
 #ifdef MTLED_MESH_EXPORT_EXE
-	// mesh_export builds the model with the sidecar: the materials the editor built
-	const QString out = f.Project.scratch().filePath("mesh_export");
-	QDir().mkpath(out);
-	QProcess process;
-	process.setProcessChannelMode(QProcess::MergedChannels);
-	process.start(MTLED_MESH_EXPORT_EXE, QStringList() << "-d" << out << "--materials" << sidecar << model);
-	ASSERT_TRUE(process.waitForFinished(120000));
-	ASSERT_EQ(process.exitCode(), 0) << QString::fromUtf8(process.readAll()).toStdString();
-	NLMISC::CSmartPtr<NL3D::IShape> shape = readShape(out + "/Crate.shape");
+	// mesh_export builds the model with the sidecar: the edited material as the editor built it; the
+	// one nobody edited (Stone) has no entry and is converted as without the sidecar
+	auto exportCrate = [&](const QString &folder, bool withSidecar) -> NLMISC::CSmartPtr<NL3D::IShape> {
+		QDir().mkpath(folder);
+		QProcess process;
+		process.setProcessChannelMode(QProcess::MergedChannels);
+		QStringList arguments = QStringList() << "-d" << folder;
+		if (withSidecar)
+			arguments << "--materials" << sidecar;
+		process.start(MTLED_MESH_EXPORT_EXE, arguments << model);
+		EXPECT_TRUE(process.waitForFinished(120000));
+		EXPECT_EQ(process.exitCode(), 0) << QString::fromUtf8(process.readAll()).toStdString();
+		return readShape(folder + "/Crate.shape");
+	};
+	NLMISC::CSmartPtr<NL3D::IShape> shape = exportCrate(f.Project.scratch().filePath("mesh_export"), true);
+	NLMISC::CSmartPtr<NL3D::IShape> plain = exportCrate(f.Project.scratch().filePath("mesh_export_plain"), false);
 	NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>((NL3D::IShape *)shape);
-	ASSERT_TRUE(mesh);
+	NL3D::CMeshBase *converted = dynamic_cast<NL3D::CMeshBase *>((NL3D::IShape *)plain);
+	ASSERT_TRUE(mesh && converted);
 	NLMTLDOC::CDocument *document = f.document();
 	const NLMTLDOC::SDocShape *crate = nullptr;
 	for (const NLMTLDOC::SDocShape &s : document->shapes())
@@ -296,9 +306,18 @@ TEST(CUTMtledIntegration, savesTheSidecarAndMeshExportReadsIt)
 	ASSERT_EQ(crate->Materials.size(), (size_t)mesh->getNbMaterial());
 	for (uint m = 0; m < mesh->getNbMaterial(); ++m)
 	{
-		NL3D::CMaterial built;
-		ASSERT_TRUE(document->buildMaterial(crate->Materials[m], NLMTLDOC::TexturesAsExported, built));
-		EXPECT_EQ(NLMTLDOC::materialBytes(built), NLMTLDOC::materialBytes(mesh->getMaterial(m))) << "material " << m;
+		SCOPED_TRACE(m);
+		if (crate->Materials[m] == (NLMTLDOC::TNodeId)f.material("Wood"))
+		{
+			NL3D::CMaterial built;
+			ASSERT_TRUE(document->buildMaterial(crate->Materials[m], NLMTLDOC::TexturesAsExported, built));
+			EXPECT_EQ(NLMTLDOC::materialBytes(built), NLMTLDOC::materialBytes(mesh->getMaterial(m)));
+		}
+		else
+		{
+			EXPECT_EQ(NLMTLDOC::materialBytes(converted->getMaterial(m)), NLMTLDOC::materialBytes(mesh->getMaterial(m)))
+			    << "a material nobody edited exports as before the save";
+		}
 	}
 #endif
 }
@@ -346,7 +365,7 @@ TEST(CUTMtledIntegration, aFileChangedOnDiskShowsTheBar)
 	f.window()->saveAction()->trigger();
 	EXPECT_TRUE(f.active()->isDirty());
 	EXPECT_TRUE(f.window()->errorText().contains("changed on disk")) << f.window()->errorText().toStdString();
-	EXPECT_FALSE(QFileInfo::exists(model + ".materials.gltf"));
+	EXPECT_FALSE(QFileInfo::exists(model + ".nel.gltf"));
 	// Reload drops the edits and takes the file as it is
 	clickAt(f.window()->materialPanel()->reloadButton());
 	f.settle();
@@ -365,7 +384,7 @@ TEST(CUTMtledIntegration, aFileChangedOnDiskShowsTheBar)
 	clickAt(f.window()->materialPanel()->overwriteButton());
 	EXPECT_FALSE(f.active()->isDirty());
 	EXPECT_FALSE(f.window()->materialPanel()->isDiskBarVisible());
-	EXPECT_TRUE(QFileInfo::exists(model + ".materials.gltf"));
+	EXPECT_TRUE(QFileInfo::exists(model + ".nel.gltf"));
 }
 
 TEST(CUTMtledIntegration, closingAsksOnceForEveryUnsavedModel)
@@ -400,16 +419,16 @@ TEST(CUTMtledIntegration, closingAsksOnceForEveryUnsavedModel)
 	QApplication::sendEvent(f.window(), &discard);
 	EXPECT_TRUE(discard.isAccepted());
 	EXPECT_EQ(asked, 2);
-	EXPECT_FALSE(QFileInfo::exists(crate + ".materials.gltf"));
-	EXPECT_FALSE(QFileInfo::exists(pair + ".materials.gltf"));
+	EXPECT_FALSE(QFileInfo::exists(crate + ".nel.gltf"));
+	EXPECT_FALSE(QFileInfo::exists(QString::fromStdString(NLGLTF::nelSidecarPathOf(pair.toStdString()))));
 	// Save All: both are written, then it closes
 	answer = CSessionController::CloseSaveAll;
 	QCloseEvent save;
 	QApplication::sendEvent(f.window(), &save);
 	EXPECT_TRUE(save.isAccepted());
 	EXPECT_EQ(asked, 3);
-	EXPECT_TRUE(QFileInfo::exists(crate + ".materials.gltf"));
-	EXPECT_TRUE(QFileInfo::exists(pair + ".materials.gltf"));
+	EXPECT_TRUE(QFileInfo::exists(crate + ".nel.gltf"));
+	EXPECT_TRUE(QFileInfo::exists(QString::fromStdString(NLGLTF::nelSidecarPathOf(pair.toStdString()))));
 	EXPECT_FALSE(f.app()->documents()->anyDirty());
 	// nothing unsaved: no question
 	QCloseEvent clean;

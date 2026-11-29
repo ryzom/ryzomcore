@@ -125,7 +125,7 @@ public:
 	// Documents
 
 	/// Whether the editor opens this file (a .max file or an extension the assimp importer reads; not
-	/// a sidecar '*.materials.gltf').
+	/// a sidecar '*.nel.gltf').
 	static bool isModelFile(const QString &path);
 
 	/// Opens a model file (an absolute path inside the graphics folder, or anywhere for tests). An open

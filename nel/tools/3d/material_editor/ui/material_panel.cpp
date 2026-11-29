@@ -176,14 +176,52 @@ void CMaterialPanel::setTarget(IMaterialEditTarget *target)
 	updateState();
 }
 
+void CMaterialPanel::setSaveMessages(const QStringList &lines)
+{
+	m_SaveMessages = lines;
+	updateState();
+}
+
 void CMaterialPanel::updateState()
 {
+	// the reason and the warnings in amber, the errors in red, information in the text colour
+	const bool dark = palette().color(QPalette::Window).lightness() < 128;
+	const QString amber = dark ? QString("#f0c060") : QString("#905800");
+	const QString red = dark ? QString("#ff9090") : QString("#b02020");
+	QStringList lines;
+	QStringList html;
+	if (m_Target)
+	{
+		const QString reason = m_Target->readOnlyReason();
+		const QStringList problems = m_Target->problems();
+		const QVector<int> levels = m_Target->problemLevels();
+		if (!reason.isEmpty())
+		{
+			lines << reason;
+			html << QString("<span style=\"color:%1\">%2</span>").arg(amber, reason.toHtmlEscaped());
+		}
+		for (int i = 0; i < problems.size(); ++i)
+		{
+			const int level = i < levels.size() ? levels[i] : (int)ProblemError;
+			lines << problems[i];
+			if (level == ProblemInformation)
+				html << problems[i].toHtmlEscaped();
+			else
+				html << QString("<span style=\"color:%1\">%2</span>").arg(level == ProblemWarning ? amber : red, problems[i].toHtmlEscaped());
+		}
+	}
+	// what the last save of the model said, whichever material is shown
+	for (const QString &line : m_SaveMessages)
+	{
+		lines << "Last save: " + line;
+		html << QString("<span style=\"color:%1\"><b>Last save:</b> %2</span>").arg(amber, line.toHtmlEscaped());
+	}
+	m_MessageText = lines.join("\n");
+	m_Message->setText(html.join("<br>"));
+	m_Message->setVisible(!lines.isEmpty());
 	if (!m_Target)
 	{
 		setTitle(QString());
-		m_Message->hide();
-		m_Message->clear();
-		m_MessageText.clear();
 		m_Placeholder->show();
 		m_Convert->hide();
 		m_Rollouts->setRolloutsVisible(false);
@@ -191,32 +229,6 @@ void CMaterialPanel::updateState()
 	}
 	m_Placeholder->hide();
 	setTitle(m_Target->title());
-	const QString reason = m_Target->readOnlyReason();
-	const QStringList problems = m_Target->problems();
-	const QVector<int> levels = m_Target->problemLevels();
-	// the reason and the warnings in amber, the errors in red, information in the text colour
-	const bool dark = palette().color(QPalette::Window).lightness() < 128;
-	const QString amber = dark ? QString("#f0c060") : QString("#905800");
-	const QString red = dark ? QString("#ff9090") : QString("#b02020");
-	QStringList lines;
-	QStringList html;
-	if (!reason.isEmpty())
-	{
-		lines << reason;
-		html << QString("<span style=\"color:%1\">%2</span>").arg(amber, reason.toHtmlEscaped());
-	}
-	for (int i = 0; i < problems.size(); ++i)
-	{
-		const int level = i < levels.size() ? levels[i] : (int)ProblemError;
-		lines << problems[i];
-		if (level == ProblemInformation)
-			html << problems[i].toHtmlEscaped();
-		else
-			html << QString("<span style=\"color:%1\">%2</span>").arg(level == ProblemWarning ? amber : red, problems[i].toHtmlEscaped());
-	}
-	m_MessageText = lines.join("\n");
-	m_Message->setText(html.join("<br>"));
-	m_Message->setVisible(!lines.isEmpty());
 	// a material of another class has no NeL parameters to show
 	const bool nel = m_Target->params().Kind == NLMTL::MaterialNel;
 	m_Rollouts->setRolloutsVisible(nel);
@@ -245,9 +257,15 @@ QString CMaterialPanel::messageText() const
 	return m_Message->isHidden() ? QString() : m_MessageText;
 }
 
-void CMaterialPanel::setDiskChanged(bool changed, const QString &fileName)
+void CMaterialPanel::setDiskChanged(bool changed, const QString &fileName, bool hasEdits)
 {
-	m_DiskText->setText(QString("%1 changed on disk since it was loaded.").arg(fileName.isEmpty() ? QString("The file") : fileName));
+	const QString name = fileName.isEmpty() ? QString("The file") : fileName;
+	m_DiskText->setText(hasEdits ? QString("%1 changed on disk since it was loaded.").arg(name)
+	                             : QString("%1 changed on disk since it was loaded; it has no edits here.").arg(name));
+	// without edits there is nothing to write over the file: Reload takes it as it is now
+	m_Overwrite->setEnabled(hasEdits);
+	m_Overwrite->setToolTip(hasEdits ? QString("Save the edits made here over the file on disk")
+	                                 : QString("There are no edits to write over the file; Reload takes the file as it is now"));
 	m_DiskBar->setVisible(changed);
 }
 

@@ -56,7 +56,7 @@ QString testOutputDir();
 
 /// A project in a scratch folder: `.nel`, and a graphics folder with folders and model files.
 ///   graphics/characters/fyros/        fy_hof_armor.max, fy_hom_armor.MAX, fy_cape.fbx, notes.txt,
-///                                     tree.obj, tree.obj.materials.gltf
+///                                     tree.obj, tree.obj.nel.gltf
 ///   graphics/characters/matis/        (empty)
 ///   graphics/landscape/               canopy.max
 ///   graphics/.svn/                    hidden

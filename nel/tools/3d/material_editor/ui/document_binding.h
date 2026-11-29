@@ -150,6 +150,7 @@ public:
 	std::vector<SPreviewNode> previewNodes() const override;
 	NL3D::CAnimation *buildNodeAnimation(quint32 node) const override;
 	QString loadSummary() const override;
+	QStringList saveMessages() const override;
 
 private:
 	void onMaterialChanged(const NLMTLDOC::SMaterialChange &change);

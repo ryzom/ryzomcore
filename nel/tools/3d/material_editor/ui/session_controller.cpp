@@ -317,6 +317,7 @@ void CSessionController::activate(IEditorDocument *document)
 		m_Window->undoGroup()->setActiveStack(nullptr);
 	}
 	m_Window->setDocumentTitle(document ? document->path() : QString(), document && document->isDirty());
+	m_Window->materialPanel()->setSaveMessages(document ? document->saveMessages() : QStringList());
 	updateDiskBar();
 	updateActions();
 }
@@ -444,7 +445,11 @@ void CSessionController::updateDirty(IEditorDocument *document)
 	const bool dirty = document->isDirty();
 	m_Window->setModelState(document->path(), dirty ? ModelDirty : ModelClean, dirty ? QString("Unsaved edits") : QString());
 	if (document == m_Active)
+	{
 		m_Window->setDocumentTitle(document->path(), dirty);
+		// Overwrite needs edits to write
+		updateDiskBar();
+	}
 	updateActions();
 }
 
@@ -487,7 +492,20 @@ void CSessionController::updateActions()
 void CSessionController::updateDiskBar()
 {
 	const bool changed = m_Active && m_Active->isChangedOnDisk();
-	m_Window->materialPanel()->setDiskChanged(changed, m_Active ? fileNameOf(m_Active->path()) : QString());
+	m_Window->materialPanel()->setDiskChanged(changed, m_Active ? fileNameOf(m_Active->path()) : QString(), m_Active && m_Active->isDirty());
+}
+
+void CSessionController::showSaveMessages(IEditorDocument *document)
+{
+	// The one place where what a save said besides its result reaches the user: the status line,
+	// and the messages of the Material panel while the model is shown
+	if (!document)
+		return;
+	const QStringList lines = document->saveMessages();
+	if (document == m_Active)
+		m_Window->materialPanel()->setSaveMessages(lines);
+	if (!lines.isEmpty())
+		m_Window->showError(QString("%1: %2").arg(fileNameOf(document->path()), lines.join(" ")));
 }
 
 void CSessionController::onWindowActivated()
@@ -519,10 +537,13 @@ bool CSessionController::saveDocument(IEditorDocument *document, QString &error)
 		if (document->isChangedOnDisk() && document == m_Active)
 			updateDiskBar();
 		error = QString("%1 was not saved: %2").arg(fileNameOf(document->path()), error);
+		if (document == m_Active)
+			m_Window->materialPanel()->setSaveMessages(document->saveMessages());
 		return false;
 	}
 	m_Window->showHint(QString("%1 saved").arg(fileNameOf(document->path())), 5000);
 	updateDirty(document);
+	showSaveMessages(document);
 	return true;
 }
 
@@ -584,6 +605,7 @@ bool CSessionController::overwriteActive(QString &error)
 	m_Window->showHint(QString("%1 saved over the file on disk").arg(fileNameOf(m_Active->path())), 5000);
 	updateDirty(m_Active);
 	updateDiskBar();
+	showSaveMessages(m_Active);
 	return true;
 }
 

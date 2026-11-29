@@ -45,14 +45,14 @@ QStringList modelFileExtensions()
 	return s_Extensions;
 }
 
-QString materialSidecarSuffix()
+QString nelSidecarSuffix()
 {
-	return QString(".materials.gltf");
+	return QString(".nel.gltf");
 }
 
 bool isModelFileName(const QString &fileName)
 {
-	if (fileName.endsWith(materialSidecarSuffix(), Qt::CaseInsensitive))
+	if (fileName.endsWith(nelSidecarSuffix(), Qt::CaseInsensitive))
 		return false;
 	const int dot = fileName.lastIndexOf('.');
 	if (dot <= 0)
