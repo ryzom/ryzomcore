@@ -368,6 +368,9 @@ public:
 	/// The file's size or time differ from the values at load; checkDisk() looks again.
 	virtual bool isChangedOnDisk() const = 0;
 	virtual void checkDisk() = 0;
+	/// isChangedOnDisk holds because the model, read-only on disk when it was loaded, can be written now: a
+	/// reload opens it for editing (the file itself did not change).
+	virtual bool isWritableAgain() const { return false; }
 
 	/// Increases whenever the whole content is replaced (contentReplaced: a revert, a reload): what was
 	/// read from one load of the model (its lights) holds while it stays.

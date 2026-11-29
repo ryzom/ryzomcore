@@ -714,6 +714,7 @@ CDocumentBindingDocument::CDocumentBindingDocument(NLMTLDOC::CSession *session, 
 	connect(document, &NLMTLDOC::CDocument::reverted, this, &IEditorDocument::storageChanged);
 	connect(document, &NLMTLDOC::CDocument::saveNotesChanged, this, &IEditorDocument::saveNotesChanged);
 	m_ChangedOnDisk = document->changedOnDisk();
+	m_WritableAgain = false;
 }
 
 CDocumentBindingDocument::~CDocumentBindingDocument()
@@ -839,14 +840,22 @@ bool CDocumentBindingDocument::isChangedOnDisk() const
 	return m_ChangedOnDisk;
 }
 
+bool CDocumentBindingDocument::isWritableAgain() const
+{
+	return m_WritableAgain;
+}
+
 void CDocumentBindingDocument::checkDisk()
 {
 	if (!m_Document)
 		return;
-	const bool changed = m_Document->changedOnDisk();
-	if (changed != m_ChangedOnDisk)
+	// a file made writable since it was loaded read-only is a change of the disk too: the bar offers Reload
+	const bool writable = !m_Document->isLoading() && m_Document->writableAgain();
+	const bool changed = m_Document->changedOnDisk() || writable;
+	if (changed != m_ChangedOnDisk || writable != m_WritableAgain)
 	{
 		m_ChangedOnDisk = changed;
+		m_WritableAgain = writable;
 		emit diskStateChanged(changed);
 	}
 }

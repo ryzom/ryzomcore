@@ -387,6 +387,70 @@ TEST(CUTMtledIntegration, aFileChangedOnDiskShowsTheBar)
 	EXPECT_TRUE(QFileInfo::exists(model + ".nel.gltf"));
 }
 
+TEST(CUTMtledIntegration, aReadOnlyMaxFileMadeWritableIsReloadedForEditing)
+{
+	CORPUS_OR_SKIP();
+	CEditorFixture f;
+	COPY_OR_FAIL(f, NLMTLCORPUS::Building);
+	const QString path = f.Project.file(NLMTLCORPUS::Building);
+	const QFile::Permissions writable = QFile::permissions(path);
+	// the scratch copy is writable again whatever the test does, so that it can be removed
+	struct SWritableAtEnd
+	{
+		QString Path;
+		QFile::Permissions Permissions;
+		~SWritableAtEnd() { QFile::setPermissions(Path, Permissions | QFile::WriteOwner | QFile::WriteUser); }
+	} atEnd { path, writable };
+	ASSERT_TRUE(QFile::setPermissions(path, QFile::ReadOwner | QFile::ReadUser | QFile::ReadGroup | QFile::ReadOther));
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, NLMTLCORPUS::Building);
+	NLMTLDOC::CDocument *doc = f.document();
+	ASSERT_TRUE(doc);
+	EXPECT_TRUE(doc->readOnly());
+	EXPECT_TRUE(doc->readOnlyReason().contains("read-only on disk")) << doc->readOnlyReason().toStdString();
+	TMaterialId nel = 0;
+	for (NLMTLDOC::TNodeId id : doc->nodeIds())
+		if (doc->node(id)->kind() == NLMTLDOC::NodeNel && nel == 0)
+			nel = id;
+	ASSERT_NE(nel, 0u);
+	EXPECT_FALSE(doc->canEdit(nel));
+	ASSERT_TRUE(f.controller()->selectMaterial(nel));
+	f.settle();
+	// nothing changed yet: no bar
+	emit f.window()->windowActivated();
+	EXPECT_FALSE(f.window()->materialPanel()->isDiskBarVisible());
+	EXPECT_FALSE(f.active()->isChangedOnDisk());
+
+	// checked out: the window that gets the focus back offers Reload, and nothing to overwrite
+	ASSERT_TRUE(QFile::setPermissions(path, writable | QFile::WriteOwner | QFile::WriteUser));
+	emit f.window()->windowActivated();
+	ASSERT_TRUE(f.window()->materialPanel()->isDiskBarVisible());
+	EXPECT_TRUE(f.active()->isChangedOnDisk());
+	EXPECT_TRUE(f.active()->isWritableAgain());
+	EXPECT_FALSE(f.window()->materialPanel()->overwriteButton()->isVisibleTo(f.window()->materialPanel()));
+	EXPECT_TRUE(f.window()->revertAction()->isEnabled());
+	QString what;
+	EXPECT_TRUE(doc->writableAgain(&what));
+	EXPECT_FALSE(doc->changedOnDisk()) << "the content is the same";
+	clickAt(f.window()->materialPanel()->reloadButton());
+	f.settle();
+	ASSERT_TRUE(waitUntil([&f]() { return f.document() && f.document()->isLoaded() && !f.document()->reloading(); }, 120000));
+	doc = f.document();
+	EXPECT_FALSE(doc->readOnly()) << doc->readOnlyReason().toStdString();
+	EXPECT_FALSE(f.window()->materialPanel()->isDiskBarVisible());
+	EXPECT_FALSE(f.active()->isChangedOnDisk());
+	// the materials take edits now
+	TMaterialId again = 0;
+	for (NLMTLDOC::TNodeId id : doc->nodeIds())
+		if (doc->node(id)->kind() == NLMTLDOC::NodeNel && again == 0)
+			again = id;
+	ASSERT_NE(again, 0u);
+	EXPECT_TRUE(doc->canEdit(again));
+	ASSERT_TRUE(f.controller()->selectMaterial(again));
+	f.settle();
+	EXPECT_TRUE(f.target()->readOnlyReason().isEmpty()) << f.target()->readOnlyReason().toStdString();
+}
+
 TEST(CUTMtledIntegration, closingAsksOnceForEveryUnsavedModel)
 {
 	CEditorFixture f;

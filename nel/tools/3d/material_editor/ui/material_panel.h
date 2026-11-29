@@ -80,8 +80,9 @@ public:
 	void setSaveNotes(const QStringList &lines);
 	const QStringList &saveNotes() const { return m_SaveNotes; }
 
-	/// The bar of a file that changed on disk since it was loaded; Overwrite needs edits to write.
-	void setDiskChanged(bool changed, const QString &fileName = QString(), bool hasEdits = true);
+	/// The bar of a file that changed on disk since it was loaded; Overwrite needs edits to write. writableAgain: the
+	/// file did not change but was made writable since it was loaded read-only: the bar offers Reload alone.
+	void setDiskChanged(bool changed, const QString &fileName = QString(), bool hasEdits = true, bool writableAgain = false);
 	bool isDiskBarVisible() const;
 	QPushButton *reloadButton() const { return m_Reload; }
 	QPushButton *overwriteButton() const { return m_Overwrite; }

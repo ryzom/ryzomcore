@@ -540,7 +540,8 @@ void CSessionController::updateActions()
 void CSessionController::updateDiskBar()
 {
 	const bool changed = m_Active && m_Active->isChangedOnDisk();
-	m_Window->materialPanel()->setDiskChanged(changed, m_Active ? fileNameOf(m_Active->path()) : QString(), m_Active && m_Active->isDirty());
+	m_Window->materialPanel()->setDiskChanged(changed, m_Active ? fileNameOf(m_Active->path()) : QString(), m_Active && m_Active->isDirty(),
+	    m_Active && m_Active->isWritableAgain());
 }
 
 void CSessionController::showSaveNotes(IEditorDocument *document)

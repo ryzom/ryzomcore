@@ -148,6 +148,7 @@ public:
 	bool overwrite(QString &error) override;
 	bool revert(QString &error) override;
 	bool isChangedOnDisk() const override;
+	bool isWritableAgain() const override;
 	void checkDisk() override;
 	std::vector<SPreviewNode> previewNodes() const override;
 	NL3D::CAnimation *buildNodeAnimation(quint32 node) const override;
@@ -173,6 +174,7 @@ private:
 	CDocumentMaterialList *m_List;
 	std::map<NLMTLDOC::TNodeId, std::unique_ptr<CDocumentEditTarget>> m_Targets;
 	bool m_ChangedOnDisk = false;
+	bool m_WritableAgain = false;
 	quint64 m_ContentRevision = 1;
 
 	struct SWaterView

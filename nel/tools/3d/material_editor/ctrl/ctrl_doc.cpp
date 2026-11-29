@@ -481,7 +481,10 @@ void methodCheckDisk(CEditorCtrl &ctrl, CCtrlCall &call)
 	if (!document)
 		return;
 	document->checkDisk();
-	call.reply(CJsonValue::object().set("path", toJson(relativeToGraphics(ctrl, document->path()))).set("changed_on_disk", document->isChangedOnDisk()));
+	call.reply(CJsonValue::object()
+	        .set("path", toJson(relativeToGraphics(ctrl, document->path())))
+	        .set("changed_on_disk", document->isChangedOnDisk())
+	        .set("writable_again", document->isWritableAgain()));
 }
 
 void methodUndoRedo(CEditorCtrl &ctrl, CCtrlCall &call, bool undo)
@@ -672,7 +675,8 @@ void registerDocMethods(CEditorCtrl &ctrl)
 	    documentArgs().choice("action", "reload|overwrite", "What to do with the file that changed.", true).integer("timeout_ms", "reload: how long to wait for the load, 0 to 600000 ms (50000 by default).", 0, 600000), MethodPrivileged, [c](CCtrlCall &call) { methodResolveDisk(*c, call); }, [c](CCtrlCall &call) { pollRevert(*c, call); });
 	addMethod(ctrl, "doc.check_disk",
 	    "Looks again whether the file of a model changed on disk since it was loaded, as the window does when it gets the focus back; a change shows the bar of the Material "
-	    "panel.",
+	    "panel. writable_again: the file did not change, but it was read-only on disk when it was loaded and can be written now; the bar offers Reload "
+	    "(doc.resolve_disk_change reload), which opens it for editing.",
 	    documentArgs(), 0, [c](CCtrlCall &call) { methodCheckDisk(*c, call); });
 	addMethod(ctrl, "doc.undo",
 	    "Undoes the last edits of a model, as Edit > Undo (the shown model) or its own stack (another one); answers with the stack after, and whether the model has "

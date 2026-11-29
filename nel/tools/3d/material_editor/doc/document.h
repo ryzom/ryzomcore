@@ -295,6 +295,9 @@ public:
 	/// A file the document was loaded from (the model, the sidecar) changed on disk since, or appeared
 	/// or went away; what names it.
 	bool changedOnDisk(QString *what = nullptr) const;
+	/// The document is read-only, its model file was read-only on disk when it was loaded and can be written
+	/// now (it was checked out, its attribute changed): a reload opens it for editing. what names it.
+	bool writableAgain(QString *what = nullptr) const;
 	/// Per node that differs from the load: what changed, by catalogue key (what a writer of the file
 	/// needs). New nodes are listed with StructureChanged and every key that differs from a new
 	/// material.

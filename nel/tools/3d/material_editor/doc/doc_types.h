@@ -352,17 +352,21 @@ struct SDocumentOptions
 	bool operator!=(const SDocumentOptions &o) const { return !(*this == o); }
 };
 
-/// The size and modification time of a file as they were when it was read (or that it was absent).
+/// The size and modification time of a file as they were when it was read (or that it was absent), and
+/// whether it could be written then. The comparison is of the content: a file made writable or read-only
+/// is the same file (CDocument::writableAgain tells the first).
 struct SFileStamp
 {
 	bool Exists;
 	qint64 Size;
 	qint64 Modified; ///< milliseconds since the epoch
+	bool Writable;
 
 	SFileStamp()
 	    : Exists(false)
 	    , Size(0)
 	    , Modified(0)
+	    , Writable(false)
 	{
 	}
 	static SFileStamp of(const QString &path);

@@ -1615,6 +1615,21 @@ bool CDocument::changedOnDisk(QString *what) const
 	return false;
 }
 
+bool CDocument::writableAgain(QString *what) const
+{
+	if (!readOnly())
+		return false;
+	std::map<QString, SFileStamp>::const_iterator loaded = m_Stamps.find(m_Path);
+	if (loaded == m_Stamps.end() || !loaded->second.Exists || loaded->second.Writable)
+		return false;
+	const SFileStamp now = SFileStamp::of(m_Path);
+	if (!now.Exists || !now.Writable)
+		return false;
+	if (what)
+		*what = QString("'%1' was read-only on disk when it was loaded and can be written now.").arg(m_Path);
+	return true;
+}
+
 std::vector<SNodeChanges> CDocument::changesSinceLoad() const
 {
 	std::vector<SNodeChanges> result;

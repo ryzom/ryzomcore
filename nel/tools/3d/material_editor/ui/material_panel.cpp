@@ -285,9 +285,20 @@ QString CMaterialPanel::messageText() const
 	return m_Message->isHidden() ? QString() : m_MessageText;
 }
 
-void CMaterialPanel::setDiskChanged(bool changed, const QString &fileName, bool hasEdits)
+void CMaterialPanel::setDiskChanged(bool changed, const QString &fileName, bool hasEdits, bool writableAgain)
 {
 	const QString name = fileName.isEmpty() ? QString("The file") : fileName;
+	if (writableAgain)
+	{
+		// the read-only file was made writable (checked out): a reload opens it for editing
+		m_DiskText->setText(QString("%1 can be written now: it was read-only on disk when it was loaded. Reload it to edit its materials.").arg(name));
+		m_Reload->setToolTip("Load the file again from disk: it opens for editing");
+		m_Overwrite->hide();
+		m_DiskBar->setVisible(changed);
+		return;
+	}
+	m_Reload->setToolTip("Load the file again from disk; the edits made here are dropped");
+	m_Overwrite->show();
 	m_DiskText->setText(hasEdits ? QString("%1 changed on disk since it was loaded.").arg(name)
 	                             : QString("%1 changed on disk since it was loaded; it has no edits here.").arg(name));
 	// without edits there is nothing to write over the file: Reload takes it as it is now
