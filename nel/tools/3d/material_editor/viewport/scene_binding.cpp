@@ -148,6 +148,13 @@ void CSceneBinding::setDocument(IEditorDocument *document)
 		connect(list, &IMaterialList::listChanged, this, &CSceneBinding::refreshMaterials);
 		connect(document, &IEditorDocument::nodesRebuilt, this, &CSceneBinding::onNodesRebuilt);
 		connect(document, &IEditorDocument::contentReplaced, this, &CSceneBinding::load);
+		connect(document, &IEditorDocument::animationsChanged, this, [this]() {
+			// taken again from the document, which read them again
+			const bool taken = !m_Animations.empty();
+			releaseAnimations();
+			if (taken || m_Playing)
+				setupAnimations();
+		});
 		connect(document, &QObject::destroyed, this, [this]() {
 			m_Document = nullptr;
 			unload();
@@ -232,8 +239,9 @@ bool CSceneBinding::setLightmappedShape(quint32 node, const NLMISC::CSmartPtr<NL
 	}
 	if (entry.Lightmapped == shape)
 		return true;
-	const bool playing = m_Playing;
-	releaseAnimations();
+	// the node's animation stays: its mixer goes with the instance it refers to, and a new one follows the
+	// instance shown now
+	unbindAnimation(node);
 	if (entry.LightmappedInstance)
 		m_Core->removeInstance(entry.LightmappedInstance);
 	entry.LightmappedInstance = 0;
@@ -250,8 +258,8 @@ bool CSceneBinding::setLightmappedShape(quint32 node, const NLMISC::CSmartPtr<NL
 	}
 	for (TMaterialId id : touched)
 		buildMaterial(id);
-	if (playing)
-		setupAnimations();
+	if (SAnimation *animation = animationOf(node))
+		bindAnimation(*animation);
 	return true;
 }
 
@@ -459,7 +467,13 @@ void CSceneBinding::refreshMaterials()
 	}
 	for (TMaterialId id : ids)
 		buildMaterial(id);
-	if (m_Playing)
+	// the instances may be new ones under the same ids (the driver came again): the mixers are made again
+	for (std::unique_ptr<SAnimation> &entry : m_Animations)
+	{
+		entry->Mixer = nullptr;
+		entry->Instance = 0;
+	}
+	if (m_Playing || !m_Animations.empty())
 		setupAnimations();
 }
 
@@ -470,17 +484,31 @@ void CSceneBinding::onMaterialChanged(TMaterialId id)
 		stopFlash();
 	if (!placesOf(id).isEmpty())
 		buildMaterial(id);
+	// the animations of the nodes that show it are taken again: a generic model's come from the keys of its
+	// materials
+	bool dropped = false;
+	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end() && id != 0; ++it)
+	{
+		if (std::find(it->second.Materials.begin(), it->second.Materials.end(), id) != it->second.Materials.end() && animationOf(it->first))
+		{
+			eraseAnimation(it->first);
+			dropped = true;
+		}
+	}
+	// taken again at once when the others are there (playing or not: the timeline evaluates them)
+	if (dropped && (m_Playing || !m_Animations.empty()))
+		setupAnimations();
 }
 
 void CSceneBinding::onNodesRebuilt(const QVector<quint32> &rebuilt)
 {
 	if (!m_Document)
 		return;
-	const bool playing = m_Playing;
-	releaseAnimations();
-	// the instances of the rebuilt nodes go, also those whose node now gives no shape
+	// the instances of the rebuilt nodes go, also those whose node now gives no shape; their animations go
+	// first (their mixers refer to the instances) and are taken again from the shapes built now
 	for (quint32 id : rebuilt)
 	{
+		eraseAnimation(id);
 		std::map<quint32, SNodeInstance>::iterator it = m_Nodes.find(id);
 		if (it != m_Nodes.end())
 		{
@@ -508,7 +536,7 @@ void CSceneBinding::onNodesRebuilt(const QVector<quint32> &rebuilt)
 		m_BuiltLightmap.remove(id);
 		buildMaterial(id);
 	}
-	if (playing)
+	if (m_Playing || !m_Animations.empty())
 		setupAnimations();
 }
 
@@ -698,36 +726,92 @@ void CSceneBinding::releaseAnimations()
 	m_Animations.clear();
 }
 
+CSceneBinding::SAnimation *CSceneBinding::animationOf(quint32 node)
+{
+	for (std::unique_ptr<SAnimation> &entry : m_Animations)
+	{
+		if (entry->Node == node)
+			return entry.get();
+	}
+	return nullptr;
+}
+
+void CSceneBinding::unbindAnimation(quint32 node)
+{
+	if (SAnimation *entry = animationOf(node))
+	{
+		entry->Mixer = nullptr;
+		entry->Instance = 0;
+	}
+}
+
+void CSceneBinding::eraseAnimation(quint32 node)
+{
+	for (size_t i = 0; i < m_Animations.size(); ++i)
+	{
+		if (m_Animations[i]->Node == node)
+		{
+			// the mixer before the set it plays
+			m_Animations[i]->Mixer = nullptr;
+			m_Animations.erase(m_Animations.begin() + i);
+			return;
+		}
+	}
+}
+
+void CSceneBinding::bindAnimation(SAnimation &entry)
+{
+	const uint32 shown = instanceOfNode(entry.Node);
+	if (entry.Mixer && entry.Instance == shown)
+		return;
+	entry.Mixer = nullptr;
+	entry.Instance = 0;
+	NL3D::UInstance handle = m_Core->instance(shown);
+	if (!entry.Set || handle.empty())
+		return;
+	entry.Mixer = new NL3D::CChannelMixer();
+	entry.Mixer->setAnimationSet(entry.Set.get());
+	// the material tracks reach the animated materials of the instance (the transform keeps the matrix
+	// the view placed it with)
+	handle.getObjectPtr()->registerToChannelMixer(entry.Mixer, "");
+	entry.Mixer->setSlotAnimation(0, entry.AnimationId);
+	entry.Instance = shown;
+	++m_AnimationBinds;
+}
+
 void CSceneBinding::setupAnimations()
 {
-	releaseAnimations();
 	if (!m_Document)
+	{
+		releaseAnimations();
 		return;
+	}
 	const std::vector<SPreviewNode> nodes = m_Document->previewNodes();
 	for (const SPreviewNode &node : nodes)
 	{
-		if (!node.HasAnimation)
+		if (!node.HasAnimation || m_Nodes.find(node.Id) == m_Nodes.end())
 			continue;
-		NL3D::UInstance handle = m_Core->instance(instanceOfNode(node.Id));
-		if (handle.empty())
-			continue;
-		NL3D::CAnimation *animation = m_Document->buildNodeAnimation(node.Id);
-		if (!animation)
-			continue;
-		std::unique_ptr<SAnimation> entry(new SAnimation());
-		entry->Node = node.Id;
-		entry->Begin = animation->getBeginTime();
-		entry->End = animation->getEndTime();
-		entry->Set.reset(new NL3D::CAnimationSet());
-		const uint id = entry->Set->addAnimation(node.Name.toUtf8().constData(), animation);
-		entry->Set->build();
-		entry->Mixer = new NL3D::CChannelMixer();
-		entry->Mixer->setAnimationSet(entry->Set.get());
-		// the material tracks reach the animated materials of the instance (the transform keeps the
-		// matrix the view placed it with)
-		handle.getObjectPtr()->registerToChannelMixer(entry->Mixer, "");
-		entry->Mixer->setSlotAnimation(0, id);
-		m_Animations.push_back(std::move(entry));
+		SAnimation *entry = animationOf(node.Id);
+		if (!entry)
+		{
+			// once per node and load of the model (also when it gives none): the document gives what its
+			// load read
+			NL3D::CAnimation *animation = m_Document->buildNodeAnimation(node.Id);
+			++m_AnimationBuilds;
+			std::unique_ptr<SAnimation> made(new SAnimation());
+			made->Node = node.Id;
+			if (animation)
+			{
+				made->Begin = animation->getBeginTime();
+				made->End = animation->getEndTime();
+				made->Set.reset(new NL3D::CAnimationSet());
+				made->AnimationId = made->Set->addAnimation(node.Name.toUtf8().constData(), animation);
+				made->Set->build();
+			}
+			entry = made.get();
+			m_Animations.push_back(std::move(made));
+		}
+		bindAnimation(*entry);
 	}
 }
 
@@ -756,6 +840,8 @@ bool CSceneBinding::animationRange(double &begin, double &end)
 	bool any = false;
 	for (const std::unique_ptr<SAnimation> &entry : m_Animations)
 	{
+		if (!entry->Set)
+			continue;
 		begin = any ? std::min(begin, entry->Begin) : entry->Begin;
 		end = any ? std::max(end, entry->End) : entry->End;
 		any = true;
@@ -773,7 +859,10 @@ void CSceneBinding::evaluateAnimation(double seconds)
 	// length that divides it); the others take the time of their slot
 	double period = 0.0;
 	for (const std::unique_ptr<SAnimation> &entry : m_Animations)
-		period = std::max(period, entry->End - entry->Begin);
+	{
+		if (entry->Set)
+			period = std::max(period, entry->End - entry->Begin);
+	}
 	double sceneTime = std::max(0.0, seconds);
 	const double last = m_Core->animationTime();
 	if (period > 0.0 && sceneTime < last)
@@ -781,6 +870,8 @@ void CSceneBinding::evaluateAnimation(double seconds)
 	m_Core->setAnimationTime(std::max(sceneTime, last));
 	for (const std::unique_ptr<SAnimation> &entry : m_Animations)
 	{
+		if (!entry->Mixer)
+			continue;
 		const double length = entry->End - entry->Begin;
 		double time = entry->Begin;
 		if (length > 0.0)

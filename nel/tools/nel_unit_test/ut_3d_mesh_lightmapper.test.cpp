@@ -2,9 +2,10 @@
  * \file ut_3d_mesh_lightmapper.test.cpp
  * \brief NL3D::CLightmapContext on a scene built in code (a room of quads, a pillar, a stained
  * glass pane, lights in two groups and an animated light): the same results for any receiver
- * order and thread count, a prompt cancel that leaves the context usable, a progress that never
- * goes back, contexts one after another, the tool's files written from the in-memory results,
- * the tint of the stained glass and the layer of the animated light.
+ * order, thread count and order of the results, a prompt cancel that leaves the context usable,
+ * a progress that never goes back, contexts one after another, the tool's files written from the
+ * in-memory results, the tint of the stained glass, the layer of the animated light, receivers
+ * sharing a vertex program on many threads, and the lights a receiver's result depends on.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -42,6 +43,7 @@
 #include <nel/3d/lightmap_scene.h>
 #include <nel/3d/material.h>
 #include <nel/3d/mesh_lightmapper.h>
+#include <nel/3d/meshvp_wind_tree.h>
 #include <nel/3d/register_3d.h>
 #include <nel/3d/shape.h>
 #include <nel/3d/texture_file.h>
@@ -475,9 +477,7 @@ public:
 	}
 };
 
-}
-
-TEST_F(CUTLightmapper, CancelReturnsPromptlyAndTheContextStaysUsable)
+void checkCancel(CLightmapContext::TResultOrder order)
 {
 	CLightmapScene scene = makeRoom();
 	CMeshLightmapper::COptions heavy = defaultOptions();
@@ -489,6 +489,7 @@ TEST_F(CUTLightmapper, CancelReturnsPromptlyAndTheContextStaysUsable)
 	context.swapScene(copy);
 	context.setOptions(heavy);
 	context.setThreadCount(2);
+	context.setResultOrder(order);
 	CCancelWhenStarted callback;
 	context.setProgressCallback(&callback);
 	ASSERT_TRUE(context.prepare());
@@ -515,6 +516,10 @@ TEST_F(CUTLightmapper, CancelReturnsPromptlyAndTheContextStaysUsable)
 	for (size_t i = 0; i < cancelled.Status.size(); ++i)
 		nCancelled += (cancelled.Status[i] == CMeshLightmapper::StatusCancelled) ? 1 : 0;
 	EXPECT_GT(nCancelled, 0u);
+	// Every receiver came, cancelled or not, each once
+	std::vector<uint32> came = cancelled.Order;
+	std::sort(came.begin(), came.end());
+	EXPECT_EQ(std::vector<uint32>({ 0, 1, 2 }), came);
 
 	// Usable again, with the results of a context that was never cancelled
 	context.clearCancel();
@@ -525,6 +530,20 @@ TEST_F(CUTLightmapper, CancelReturnsPromptlyAndTheContextStaysUsable)
 	EXPECT_TRUE(context.calculateAll(again));
 	CCollect fresh = calculateAll(scene, light);
 	EXPECT_EQ(fresh.Bytes, again.Bytes);
+}
+
+} // namespace
+
+TEST_F(CUTLightmapper, CancelReturnsPromptlyAndTheContextStaysUsable)
+{
+	{
+		SCOPED_TRACE("in list order");
+		checkCancel(CLightmapContext::ResultsInListOrder);
+	}
+	{
+		SCOPED_TRACE("as finished");
+		checkCancel(CLightmapContext::ResultsAsFinished);
+	}
 }
 
 namespace {
@@ -541,14 +560,17 @@ public:
 TEST_F(CUTLightmapper, ProgressNeverGoesBack)
 {
 	CLightmapScene scene = makeRoom();
-	for (uint32 threads = 1; threads <= 3; threads += 2)
+	// one thread, three in the order of the list, three as the receivers are finished
+	for (uint32 run = 0; run < 3; ++run)
 	{
-		SCOPED_TRACE(threads);
+		const uint32 threads = run == 0 ? 1 : 3;
+		SCOPED_TRACE(run);
 		CLightmapScene copy = scene;
 		CLightmapContext context;
 		context.swapScene(copy);
 		context.setOptions(defaultOptions());
 		context.setThreadCount(threads);
+		context.setResultOrder(run == 2 ? CLightmapContext::ResultsAsFinished : CLightmapContext::ResultsInListOrder);
 		CRecordProgress record;
 		context.setProgressCallback(&record);
 		ASSERT_TRUE(context.prepare());
@@ -853,6 +875,155 @@ TEST_F(CUTLightmapper, UnpreparedOrUnknownReceiverFails)
 	EXPECT_FALSE(result.Error.empty());
 	context.calculate(0, result);
 	EXPECT_EQ(CMeshLightmapper::StatusLit, result.Status);
+}
+
+TEST_F(CUTLightmapper, ResultsInListOrderOrAsFinished)
+{
+	// The floor first in the list and far heavier than the walls (lumels twenty times finer): in the
+	// order of the list the walls wait for it, as the receivers are finished they come before it
+	CLightmapScene scene = makeRoom();
+	scene.Receivers[0].Geoms[0].LumelSizeMul = 0.05f;
+	const std::vector<uint32> list = { 0, 1, 2 };
+	const CCollect reference = calculateAll(scene, defaultOptions(), 1);
+	for (uint32 o = 0; o < 2; ++o)
+	{
+		const CLightmapContext::TResultOrder order = o == 0 ? CLightmapContext::ResultsInListOrder : CLightmapContext::ResultsAsFinished;
+		SCOPED_TRACE(o);
+		CLightmapScene copy = scene;
+		CLightmapContext context;
+		EXPECT_EQ(CLightmapContext::ResultsInListOrder, context.resultOrder());
+		context.swapScene(copy);
+		context.setOptions(defaultOptions());
+		context.setThreadCount(2);
+		context.setResultOrder(order);
+		EXPECT_EQ(order, context.resultOrder());
+		ASSERT_TRUE(context.prepare());
+		CRecordProgress record;
+		context.setProgressCallback(&record);
+		CCollect collect(scene.Receivers.size());
+		ASSERT_TRUE(context.calculate(list, collect));
+		// the same results, whatever the order they came in
+		EXPECT_EQ(reference.Bytes, collect.Bytes);
+		if (order == CLightmapContext::ResultsInListOrder)
+		{
+			EXPECT_EQ(list, collect.Order);
+		}
+		else
+		{
+			ASSERT_EQ(3u, collect.Order.size());
+			EXPECT_EQ(0u, collect.Order.back()) << "the walls came first";
+			std::vector<uint32> came = collect.Order;
+			std::sort(came.begin(), came.end());
+			EXPECT_EQ(list, came);
+		}
+		// the receivers done count up one by one as the results come
+		uint32 done = 0;
+		for (size_t i = 0; i < record.Calls.size(); ++i)
+		{
+			if (record.Calls[i].Phase != CMeshLightmapper::PhaseCalculate)
+				continue;
+			EXPECT_GE(record.Calls[i].ReceiversDone, done);
+			EXPECT_LE(record.Calls[i].ReceiversDone, done + 1);
+			done = record.Calls[i].ReceiversDone;
+		}
+		EXPECT_EQ(3u, done);
+	}
+}
+
+TEST_F(CUTLightmapper, ReceiversSharingAVertexProgramOnManyThreads)
+{
+	// Receivers whose mesh builds share one vertex program, calculated on many threads again and
+	// again, in both orders: no worker touches its reference count (a copy of a mesh build would), so
+	// it counts exactly the references of the scenes and of the results kept, every result has it,
+	// and the results are those of one thread
+	CLightmapScene scene;
+	scene.ProjectName = "row";
+	NLMISC::CSmartPtr<IMeshVertexProgram> program = new CMeshVPWindTree();
+	const uint32 tiles = 48;
+	for (uint32 i = 0; i < tiles; ++i)
+	{
+		const float x = (float)i * 0.6f;
+		addRoomPart(scene, toString("tile_%u", i), CVector(x, 0, 0), CVector(x + 0.5f, 0, 0), CVector(x + 0.5f, 0.5f, 0), CVector(x, 0.5f, 0));
+		scene.Receivers.back().Geoms[0].MeshBuild.MeshVertexProgram = program;
+	}
+	scene.Lights.push_back(pointLight("lamp", CVector(14.f, 0.25f, 3.f), 0, "", 40.f, CRGBA(255, 255, 255)));
+	ASSERT_EQ((sint)(1 + tiles), program->getRefCount());
+	const CCollect reference = calculateAll(scene, defaultOptions(), 1);
+	ASSERT_EQ((sint)(1 + tiles), program->getRefCount());
+	for (uint32 round = 0; round < 40; ++round)
+	{
+		SCOPED_TRACE(round);
+		{
+			CLightmapScene copy = scene;
+			CLightmapContext context;
+			context.swapScene(copy);
+			context.setOptions(defaultOptions());
+			context.setThreadCount(12);
+			context.setResultOrder((round & 1) ? CLightmapContext::ResultsAsFinished : CLightmapContext::ResultsInListOrder);
+			ASSERT_TRUE(context.prepare());
+			CCollect collect(tiles, true);
+			ASSERT_TRUE(context.calculateAll(collect));
+			// ours, the scene's, the context's scene's, the results'
+			EXPECT_EQ((sint)(1 + 3 * tiles), program->getRefCount());
+			for (uint32 i = 0; i < tiles; ++i)
+			{
+				EXPECT_EQ(program.getPtr(), collect.Results[i].MeshBuild.MeshVertexProgram.getPtr()) << i;
+				EXPECT_EQ(program.getPtr(), context.scene().Receivers[i].Geoms[0].MeshBuild.MeshVertexProgram.getPtr()) << i;
+			}
+			EXPECT_EQ(reference.Bytes, collect.Bytes);
+		}
+		ASSERT_EQ((sint)(1 + tiles), program->getRefCount());
+	}
+}
+
+TEST_F(CUTLightmapper, ResultsDependOnTheLightsThatReachTheReceiver)
+{
+	// A small lamp by the back wall, in the layer of the room's lamp, reaches that wall alone: the
+	// scene without it gives the floor and the other wall the same results byte for byte
+	CLightmapScene with = makeRoom();
+	CLightmapLight byTheWall = pointLight("by_the_wall", CVector(3.5f, 3.9f, 2.5f), 0, "", 0.8f, CRGBA(255, 255, 255));
+	byTheWall.rRadiusMin = 0.3f;
+	with.Lights.push_back(byTheWall);
+	const CLightmapScene without = makeRoom();
+
+	CLightmapScene copy = with;
+	CLightmapContext context;
+	context.swapScene(copy);
+	std::vector<uint32> lights;
+	const std::vector<uint32> room = { 0, 1, 2, 3 };
+	const std::vector<uint32> roomAndSmall = { 0, 1, 2, 3, 4 };
+	context.receiverLights(0, lights);
+	EXPECT_EQ(room, lights);
+	context.receiverLights(1, lights);
+	EXPECT_EQ(room, lights);
+	context.receiverLights(2, lights);
+	EXPECT_EQ(roomAndSmall, lights);
+	context.receiverLights(99, lights);
+	EXPECT_TRUE(lights.empty());
+
+	const CCollect a = calculateAll(with, defaultOptions(), 3);
+	const CCollect b = calculateAll(without, defaultOptions(), 3);
+	EXPECT_EQ(a.Bytes[0], b.Bytes[0]);
+	EXPECT_EQ(a.Bytes[1], b.Bytes[1]);
+	EXPECT_NE(a.Bytes[2], b.Bytes[2]);
+
+	// Another colour of the small lamp changes the back wall alone too
+	CLightmapScene tinted = with;
+	tinted.Lights[4].Diffuse = CRGBA(255, 0, 0);
+	const CCollect c = calculateAll(tinted, defaultOptions(), 3);
+	EXPECT_EQ(a.Bytes[0], c.Bytes[0]);
+	EXPECT_EQ(a.Bytes[1], c.Bytes[1]);
+	EXPECT_NE(a.Bytes[2], c.Bytes[2]);
+
+	// A light excluded from a receiver by name does not reach it
+	CLightmapScene excluded = with;
+	excluded.Lights[0].setExclusion.insert("floor");
+	CLightmapContext other;
+	other.swapScene(excluded);
+	other.receiverLights(0, lights);
+	EXPECT_EQ(std::vector<uint32>({ 1, 2, 3 }), lights);
+	other.receiverLights(1, lights);
+	EXPECT_EQ(room, lights);
 }
 
 /* end of file */

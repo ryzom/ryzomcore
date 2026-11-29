@@ -156,15 +156,21 @@ struct SLightmapRun
 	/// with Limit the lightmaps a material draws and F the layer keys of the collected scene, each in a
 	/// layer of its own when 3 more fit, all in one shared layer when 1 more fits, none otherwise. Their
 	/// groups start above the file's and above 2 (the compression colours of a node are for 0 to 2). The
-	/// context prepares again then.
+	/// lights are set even when the run is cancelled; the context prepares again before a receiver is
+	/// calculated.
 	bool SetLights = false;
 	std::vector<std::pair<std::string, uint32>> ExcludedFileLights;
 	std::vector<SLightmapEditorLight> EditorLights;
 	uint32 Limit = 4;
 	NL3D::CMeshLightmapper::COptions Options;
 	uint32 Threads = 1;
-	/// The receivers to calculate; empty for every receiver of the scene.
+	/// The receivers to calculate; empty for every receiver of the scene. A run that sets the lights
+	/// calculates every receiver but those it keeps (Held).
 	std::vector<uint32> Receivers;
+	/// With SetLights and no source: the receivers whose results the view holds, of the work's last state.
+	/// Those that the same lights reach as before, with the same layers, keep their results
+	/// (SLightmapMessage::Kept): their calculation would give the same (CLightmapContext::receiverLights).
+	std::vector<uint32> Held;
 	/// The view, for the order: the receivers in view first, then the largest.
 	NLMISC::CMatrix Camera;
 	NL3D::CFrustum Frustum;
@@ -203,6 +209,9 @@ struct SLightmapMessage
 	uint32 EditorGroup = 0;
 	std::vector<SLightmapLayerInfo> LayerTable;
 	std::vector<SLightmapReceiverInfo> Receivers;
+	/// Layers: the receivers of SLightmapRun::Held whose results stay; every other result the view holds is
+	/// of an older state.
+	std::vector<uint32> Kept;
 	int Phase = 0;
 	float Fraction = 0.f;
 	uint32 Done = 0;
@@ -225,7 +234,8 @@ public:
  * The calculation of one document. A run goes on a thread of its own (start); one run at a time:
  * the next one starts after the Finished message of the last (join). The context, the collected
  * scene and its lights stay from run to run, so a run after a change of the lights prepares again
- * without collecting, and one after a pause calculates only the receivers that were missing.
+ * without collecting and calculates only the receivers the change reaches, and one after a pause
+ * calculates only the receivers that were missing.
  *
  * Threads (mesh_lightmapper.h): the thread of a run is the only one that uses the context and the
  * scene while it runs; the view gets nothing of them. A result is built into a shape there, its
@@ -253,7 +263,8 @@ public:
 	void cancel();
 	/// Ends the thread after its Finished message (it has nothing left to do then).
 	void join();
-	/// The scene was collected and its lights set: a run without a source calculates it.
+	/// The scene was collected and the lights of the last run's state set (prepared or not: a run prepares
+	/// the context when it is not): a run without a source calculates it.
 	bool hasScene() const { return m_HasScene; }
 
 private:
@@ -266,6 +277,10 @@ private:
 	void run();
 	void post(SLightmapMessage *message);
 	void buildResult(NL3D::CMeshLightmapper::CReceiverResult &result, SLightmapResult &out, uint64 generation);
+	/// The lights of the context's scene, each as the bytes of its record.
+	std::vector<std::vector<uint8>> lightRecords() const;
+	/// The records of the lights of the context's scene that reach a receiver, in order.
+	std::vector<std::vector<uint8>> reachingLights(uint32 receiver, const std::vector<std::vector<uint8>> &records) const;
 
 	ILightmapListener *m_Listener;
 	/// The listener as a Qt object, which the messages are posted to; it outlives the thread (it joins it).
@@ -302,8 +317,8 @@ private:
 	NLMISC::CBitmap m_Source;
 };
 
-/// The order of a calculation: the receivers in view first, then the largest first; equal ones in
-/// the order of the scene.
+/// The order the receivers of a calculation start in (their results come as they are finished): the
+/// receivers in view first, then the largest first; equal ones in the order of the scene.
 std::vector<uint32> lightmapOrder(const std::vector<SLightmapReceiverInfo> &receivers, const std::vector<uint32> &wanted,
     const NLMISC::CMatrix &camera, const NL3D::CFrustum &frustum);
 

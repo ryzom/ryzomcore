@@ -134,6 +134,11 @@ public:
 	void evaluateAnimation(double seconds);
 	/// The times the animations of the shown nodes cover, in seconds; false when there is none.
 	bool animationRange(double &begin, double &end);
+	/// For the tests: the animations taken from the document (once per node and load of the model, again
+	/// for a node built again or a material of it changed), and the times one was bound to an instance (a
+	/// node that shows another instance, a lightmapped shape, is bound again).
+	int animationBuilds() const { return m_AnimationBuilds; }
+	int animationBinds() const { return m_AnimationBinds; }
 
 	/// Before each frame of the view: the flash and the playback move on.
 	void beforeFrame();
@@ -157,11 +162,18 @@ private:
 		uint32 shown() const { return LightmappedInstance ? LightmappedInstance : Instance; }
 	};
 
+	/// The default animation of a node, taken from the document once per load of the model (again when
+	/// its shape is built again or a material it shows changes); its mixer is bound to the instance the
+	/// node shows (the stand-in or its lightmapped shape) and made again when that instance changes.
 	struct SAnimation
 	{
 		quint32 Node = 0;
 		std::unique_ptr<NL3D::CAnimationSet> Set;
+		uint AnimationId = 0;
+		/// Declared after the set, so destroyed before it.
 		NLMISC::CSmartPtr<NL3D::CChannelMixer> Mixer;
+		/// The instance the mixer is bound to, 0 when none.
+		uint32 Instance = 0;
 		double Begin = 0.0;
 		double End = 0.0;
 	};
@@ -183,8 +195,17 @@ private:
 	void onMaterialChanged(TMaterialId id);
 	void onNodesRebuilt(const QVector<quint32> &nodes);
 	void stopFlash();
+	/// Takes the animations of the nodes that have none yet and binds those that are not bound.
 	void setupAnimations();
 	void releaseAnimations();
+	SAnimation *animationOf(quint32 node);
+	/// The mixer of a node's animation goes (before the instance it refers to does).
+	void unbindAnimation(quint32 node);
+	/// A node's animation goes: it is taken from the document again (its shape was built again, a
+	/// material it shows changed).
+	void eraseAnimation(quint32 node);
+	/// A mixer for the instance the node of the animation shows.
+	void bindAnimation(SAnimation &entry);
 
 	CViewportCore *m_Core;
 	QPointer<IEditorDocument> m_Document;
@@ -204,6 +225,8 @@ private:
 	bool m_Playing = false;
 	QElapsedTimer m_PlayClock;
 	std::vector<std::unique_ptr<SAnimation>> m_Animations;
+	int m_AnimationBuilds = 0;
+	int m_AnimationBinds = 0;
 };
 
 #endif // NL_MATERIAL_EDITOR_SCENE_BINDING_H

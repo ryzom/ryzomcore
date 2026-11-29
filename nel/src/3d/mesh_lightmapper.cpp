@@ -1916,7 +1916,7 @@ bool isBoxCanCastShadowOnBoxWithLight( CAABBox &b1, CAABBox &b2, SLightBuild &l 
 }
 
 // -----------------------------------------------------------------------------------------------
-static void supprLightNoInteractOne(vector<SLightBuild> &vLights, CMesh::CMeshBuild *pMB, const CMeshBase::CMeshBaseBuild *pMBB, const string &nodeName, const SLMCalc &ctx)
+static void supprLightNoInteractOne(vector<SLightBuild> &vLights, const CMesh::CMeshBuild *pMB, const CMeshBase::CMeshBaseBuild *pMBB, const string &nodeName, const SLMCalc &ctx)
 {
 	uint32 i;
 
@@ -2108,6 +2108,35 @@ private:
 };
 
 // -----------------------------------------------------------------------------------------------
+// The lights of the scene that reach a receiver geometry, in the frame of its calculation: sets
+// ctx.GlobalPos (the receiver's position rounded down to the metre, subtracted from all positions
+// to get more precision) and gives the lights of the scene less it, without those that do not
+// reach the receiver.
+static void selectReceiverLights(const CLightmapScene &scene, const CMesh::CMeshBuild *pMB, const CMeshBase::CMeshBaseBuild *pMBB,
+    const string &nodeName, SLMCalc &ctx, vector<SLightBuild> &AllLights)
+{
+	CMatrix mtmp = CMeshLightmapper::getObjectToWorldMatrix(pMB, pMBB);
+	ctx.GlobalPos = mtmp.getPos();
+	ctx.GlobalPos.x = (float)((int)ctx.GlobalPos.x);
+	ctx.GlobalPos.y = (float)((int)ctx.GlobalPos.y);
+	ctx.GlobalPos.z = (float)((int)ctx.GlobalPos.z);
+
+	// Select meshes to test for raytrace
+	// Get all lightmap lights from the scene graph. The original converted lights from Max
+	// AFTER vGlobalPos was set, baking the -vGlobalPos translation into every light position
+	// (SLightBuild::convertFromMaxLight: "Position = position - vGlobalPos"); the scene graph
+	// stores world positions, so apply the same translation here.
+	AllLights.resize(scene.Lights.size());
+	for (uint32 i = 0; i < AllLights.size(); ++i)
+	{
+		AllLights[i].init(scene.Lights[i], i);
+		AllLights[i].Position -= ctx.GlobalPos;
+	}
+	// Get all lights L that have influence over the mesh selected
+	supprLightNoInteractOne(AllLights, pMB, pMBB, nodeName, ctx);
+}
+
+// -----------------------------------------------------------------------------------------------
 // -----------------------------------------------------------------------------------------------
 // -----------------------------------------------------------------------------------------------
 // -----------------------------------------------------------------------------------------------
@@ -2154,26 +2183,7 @@ static CMeshLightmapper::TStatus calculateLM(CMesh::CMeshBuild *pZeMeshBuild, co
 	//	return calculateLMRad (pZeMeshBuild, pZeMeshBaseBuild, ZeNode, ip, tvTime, absolutePath, gOptions);
 
 	vector<SLightBuild> AllLights;
-
-	CMatrix mtmp = CMeshLightmapper::getObjectToWorldMatrix (pZeMeshBuild, pZeMeshBaseBuild);
-	ctx.GlobalPos = mtmp.getPos();
-	ctx.GlobalPos.x = (float)((int)ctx.GlobalPos.x);
-	ctx.GlobalPos.y = (float)((int)ctx.GlobalPos.y);
-	ctx.GlobalPos.z = (float)((int)ctx.GlobalPos.z);
-
-	// Select meshes to test for raytrace
-	// Get all lightmap lights from the scene graph. The original converted lights from Max
-	// AFTER vGlobalPos was set, baking the -vGlobalPos translation into every light position
-	// (SLightBuild::convertFromMaxLight: "Position = position - vGlobalPos"); the scene graph
-	// stores world positions, so apply the same translation here.
-	AllLights.resize(scene.Lights.size());
-	for (i = 0; i < AllLights.size(); ++i)
-	{
-		AllLights[i].init(scene.Lights[i], i);
-		AllLights[i].Position -= ctx.GlobalPos;
-	}
-	// Get all lights L that have influence over the mesh selected
-	supprLightNoInteractOne(AllLights, pZeMeshBuild, pZeMeshBaseBuild, geom.NodeName, ctx);
+	selectReceiverLights(scene, pZeMeshBuild, pZeMeshBaseBuild, geom.NodeName, ctx, AllLights);
 	stats.Lights = (uint32)AllLights.size();
 	timer.tick(CMeshLightmapper::StatLights);
 
@@ -2841,8 +2851,9 @@ private:
 	uint32 m_Slot;
 };
 
-// The calculation of one receiver, from the prepared scene
-void computeReceiver(const CRTScene &rtScene, uint32 receiver, const CMeshLightmapper::COptions &options,
+// The calculation of one receiver, from the prepared scene. True when the result's mesh build is
+// the receiver's geometry (lightmapped or as in the scene), false when it has none.
+bool computeReceiver(const CRTScene &rtScene, uint32 receiver, const CMeshLightmapper::COptions &options,
     CMeshLightmapper::CReceiverResult &result, CLightmapJob &job)
 {
 	const CLightmapScene &scene = *rtScene.Scene;
@@ -2852,14 +2863,14 @@ void computeReceiver(const CRTScene &rtScene, uint32 receiver, const CMeshLightm
 	{
 		result.Status = CMeshLightmapper::StatusFailed;
 		result.Error = toString("receiver %u is not in the scene (%u receivers)", receiver, (uint32)scene.Receivers.size());
-		return;
+		return false;
 	}
 	const CLightmapReceiver &recv = scene.Receivers[receiver];
 	result.NodeName = recv.NodeName;
 	if (recv.Geoms.empty())
 	{
 		result.Status = CMeshLightmapper::StatusNoGeometry;
-		return;
+		return false;
 	}
 	if (recv.MultiLod)
 	{
@@ -2868,12 +2879,12 @@ void computeReceiver(const CRTScene &rtScene, uint32 receiver, const CMeshLightm
 		// in-Max; the material interaction with the shared multi-lod base needs its own
 		// validated round). Deferred — the receiver record carries everything needed.
 		result.Status = CMeshLightmapper::StatusMultiLodDeferred;
-		return;
+		return false;
 	}
 	if (job.cancelled())
 	{
 		result.Status = CMeshLightmapper::StatusCancelled;
-		return;
+		return false;
 	}
 
 	const CLightmapReceiverGeom &geom = recv.Geoms[0];
@@ -2902,7 +2913,62 @@ void computeReceiver(const CRTScene &rtScene, uint32 receiver, const CMeshLightm
 		if (result.Status == CMeshLightmapper::StatusCancelled || result.Status == CMeshLightmapper::StatusFailed)
 			result.MeshBuild = geom.MeshBuild;
 	}
+	return true;
 }
+
+/** The vertex programs of the receivers of a calculate call, held by the calling thread while the
+ *	workers copy the receivers' mesh builds: the reference counts of NLMISC::CSmartPtr are not
+ *	atomic, and two receivers may share a vertex program (CLightmapContext's rule: the workers change
+ *	no reference count of the scene's objects). The calling thread gives each result the vertex
+ *	program of its receiver before the sink gets it, and puts them back into the scene at the end.
+ */
+class CHeldVertexPrograms
+{
+public:
+	explicit CHeldVertexPrograms(CLightmapScene &scene)
+	    : m_Scene(scene)
+	{
+	}
+
+	/// Takes the vertex programs out of the mesh builds of the receivers
+	void take(const vector<uint32> &receivers)
+	{
+		m_Held.resize(m_Scene.Receivers.size());
+		for (uint32 i = 0; i < receivers.size(); ++i)
+		{
+			const uint32 r = receivers[i];
+			if (r >= m_Scene.Receivers.size() || m_Scene.Receivers[r].Geoms.empty())
+				continue;
+			CMesh::CMeshBuild &mb = m_Scene.Receivers[r].Geoms[0].MeshBuild;
+			if (mb.MeshVertexProgram == nullptr)
+				continue;
+			m_Held[r] = mb.MeshVertexProgram;
+			mb.MeshVertexProgram = nullptr;
+		}
+	}
+
+	/// A result as computeReceiver gives it: its mesh build gets the receiver's vertex program
+	void give(CMeshLightmapper::CReceiverResult &result, bool geometry) const
+	{
+		if (geometry && result.Receiver < m_Held.size())
+			result.MeshBuild.MeshVertexProgram = m_Held[result.Receiver];
+	}
+
+	/// Puts the vertex programs back into the scene (the workers are done)
+	void restore()
+	{
+		for (uint32 r = 0; r < m_Held.size(); ++r)
+		{
+			if (m_Held[r] != nullptr)
+				m_Scene.Receivers[r].Geoms[0].MeshBuild.MeshVertexProgram = m_Held[r];
+		}
+		m_Held.clear();
+	}
+
+private:
+	CLightmapScene &m_Scene;
+	vector<CSmartPtr<IMeshVertexProgram> > m_Held;
+};
 
 } // namespace
 
@@ -2911,6 +2977,7 @@ struct CLightmapContext::CImpl
 	CLightmapScene Scene;
 	CMeshLightmapper::COptions Options;
 	uint32 Threads;
+	CLightmapContext::TResultOrder Order;
 	CMeshLightmapper::IProgressCallback *Callback;
 	CAtomicInt Cancel;
 	CMutex Mutex;
@@ -2919,6 +2986,7 @@ struct CLightmapContext::CImpl
 
 	CImpl()
 	    : Threads(1)
+	    , Order(CLightmapContext::ResultsInListOrder)
 	    , Callback(nullptr)
 	    , Prepared(false)
 	{
@@ -2938,7 +3006,12 @@ struct CBatch
 	CProgressState *Progress;
 	CAtomicInt Next;
 	vector<CMeshLightmapper::CReceiverResult *> Results;
+	/// Per slot: whether the result's mesh build is the receiver's geometry (set before Done)
+	vector<uint8> Geometry;
 	CAtomicInt *Done; // per slot: 1 when its result is in Results
+	/// The slots in the order they were finished: entry k is the slot + 1 of the k-th finished, 0 until then
+	CAtomicInt Finished;
+	CAtomicInt *FinishedSlots;
 
 	CBatch()
 	    : RT(nullptr)
@@ -2947,9 +3020,15 @@ struct CBatch
 	    , Cancel(nullptr)
 	    , Progress(nullptr)
 	    , Done(nullptr)
+	    , FinishedSlots(nullptr)
 	{
+		Finished.store(0);
 	}
-	~CBatch() { delete[] Done; }
+	~CBatch()
+	{
+		delete[] Done;
+		delete[] FinishedSlots;
+	}
 
 	// Calculate receivers until none is left
 	void work()
@@ -2961,9 +3040,11 @@ struct CBatch
 				return;
 			CMeshLightmapper::CReceiverResult *result = new CMeshLightmapper::CReceiverResult();
 			CReceiverJob job(*Cancel, Progress, (uint32)slot);
-			computeReceiver(*RT, (*Receivers)[slot], *Options, *result, job);
+			Geometry[slot] = computeReceiver(*RT, (*Receivers)[slot], *Options, *result, job) ? 1 : 0;
 			Results[slot] = result;
 			Done[slot].store(1);
+			const int place = Finished.fetchAdd(1);
+			FinishedSlots[place].store(slot + 1);
 		}
 	}
 };
@@ -3026,6 +3107,16 @@ void CLightmapContext::setThreadCount(uint32 threads)
 uint32 CLightmapContext::threadCount() const
 {
 	return m_Impl->Threads;
+}
+
+void CLightmapContext::setResultOrder(TResultOrder order)
+{
+	m_Impl->Order = order;
+}
+
+CLightmapContext::TResultOrder CLightmapContext::resultOrder() const
+{
+	return m_Impl->Order;
 }
 
 void CLightmapContext::setProgressCallback(CMeshLightmapper::IProgressCallback *callback)
@@ -3116,9 +3207,18 @@ bool CLightmapContext::calculate(const vector<uint32> &receivers, CMeshLightmapp
 		batch.Progress = &progress;
 		batch.Next.store(0);
 		batch.Results.resize(receivers.size(), nullptr);
+		batch.Geometry.resize(receivers.size(), 0);
 		batch.Done = new CAtomicInt[receivers.size()];
+		batch.FinishedSlots = new CAtomicInt[receivers.size()];
 		for (uint32 i = 0; i < receivers.size(); ++i)
+		{
 			batch.Done[i].store(0);
+			batch.FinishedSlots[i].store(0);
+		}
+
+		// The workers copy the receivers' mesh builds: their vertex programs stay with this thread
+		CHeldVertexPrograms held(d.Scene);
+		held.take(receivers);
 
 		uint32 threads = std::min(d.Threads, (uint32)receivers.size());
 		vector<CBatchRunnable *> runnables;
@@ -3130,14 +3230,24 @@ bool CLightmapContext::calculate(const vector<uint32> &receivers, CMeshLightmapp
 			workers.back()->start();
 		}
 
-		// Hand the results over in order as they are finished
+		// Hand the results over one at a time, in the order of the list or as they are finished
+		const bool asFinished = d.Order == ResultsAsFinished;
 		for (uint32 i = 0; i < receivers.size(); ++i)
 		{
-			while (!batch.Done[i].load())
+			uint32 slot = i;
+			if (asFinished)
+			{
+				int finished;
+				while ((finished = batch.FinishedSlots[i].load()) == 0)
+					nlSleep(1);
+				slot = (uint32)(finished - 1);
+			}
+			while (!batch.Done[slot].load())
 				nlSleep(1);
-			CMeshLightmapper::CReceiverResult *result = batch.Results[i];
-			batch.Results[i] = nullptr;
-			progress.receiverDone(i);
+			CMeshLightmapper::CReceiverResult *result = batch.Results[slot];
+			batch.Results[slot] = nullptr;
+			held.give(*result, batch.Geometry[slot] != 0);
+			progress.receiverDone(slot);
 			sink.receiverDone(*result);
 			delete result;
 		}
@@ -3148,6 +3258,7 @@ bool CLightmapContext::calculate(const vector<uint32> &receivers, CMeshLightmapp
 			delete workers[t];
 			delete runnables[t];
 		}
+		held.restore();
 	}
 	progress.finish();
 	return d.Cancel.load() == 0;
@@ -3159,6 +3270,27 @@ bool CLightmapContext::calculateAll(CMeshLightmapper::IResultSink &sink)
 	for (uint32 i = 0; i < receivers.size(); ++i)
 		receivers[i] = i;
 	return calculate(receivers, sink);
+}
+
+void CLightmapContext::receiverLights(uint32 receiver, std::vector<uint32> &lights) const
+{
+	lights.clear();
+	const CLightmapScene &scene = m_Impl->Scene;
+	if (receiver >= scene.Receivers.size())
+		return;
+	const CLightmapReceiver &recv = scene.Receivers[receiver];
+	// as computeReceiver: these give no lit result
+	if (recv.Geoms.empty() || recv.MultiLod)
+		return;
+	// as calculateLM selects them
+	const CLightmapReceiverGeom &geom = recv.Geoms[0];
+	SLMCalc ctx;
+	ctx.Options = m_Impl->Options;
+	ctx.Job = nullptr;
+	vector<SLightBuild> reaching;
+	selectReceiverLights(scene, &geom.MeshBuild, &recv.BaseBuild, geom.NodeName, ctx, reaching);
+	for (uint32 i = 0; i < reaching.size(); ++i)
+		lights.push_back(reaching[i].SceneIndex);
 }
 
 void CLightmapContext::cancel()

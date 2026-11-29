@@ -432,12 +432,16 @@ CLightmapPreview::SBake CLightmapPreview::wantedBake(const SDoc &doc) const
 void CLightmapPreview::invalidate(SDoc &doc, bool collect)
 {
 	++doc.Generation;
-	if (collect)
-		doc.NeedsCollect = true;
 	doc.Bake = wantedBake(doc);
-	doc.Results.clear();
-	if (doc.Document == m_Shown)
-		restoreStandIns();
+	if (collect)
+	{
+		doc.NeedsCollect = true;
+		doc.Results.clear();
+		if (doc.Document == m_Shown)
+			restoreStandIns();
+	}
+	// a change of the lights: the results stay shown until the next run says which of them it leaves as
+	// they are (SLightmapMessage::Kept)
 	if (doc.Running)
 		doc.Work->cancel();
 	doc.Pending = true;
@@ -582,8 +586,21 @@ void CLightmapPreview::startRun(SDoc &doc)
 		doc.SharedBuildReleased = source.SharedBuildReleased;
 		doc.NeedsCollect = false;
 		computeFingerprints(doc);
+		// a new scene: nothing calculated before is of it
+		doc.Results.clear();
+		if (doc.Document == m_Shown)
+			restoreStandIns();
 	}
 	run.SetLights = collect || doc.WorkGeneration != doc.Generation;
+	if (run.SetLights && !collect)
+	{
+		// the results it may keep: those of the work's last state (a failed one is tried again)
+		for (std::map<uint32, SResultView>::const_iterator it = doc.Results.begin(); it != doc.Results.end(); ++it)
+		{
+			if (it->second.Result && it->second.Result->Status != NL3D::CMeshLightmapper::StatusFailed)
+				run.Held.push_back(it->first);
+		}
+	}
 	doc.Bake = wantedBake(doc);
 	run.ExcludedFileLights = doc.Bake.Excluded;
 	for (const SEditorLight &editor : doc.Bake.Editor)
@@ -708,7 +725,10 @@ void CLightmapPreview::lightmapMessage(uint64 work, const std::shared_ptr<SLight
 		}
 		break;
 	case SLightmapMessage::KindLayers:
-		// what the work's scene holds now, whatever generation asked for it
+		// what the work's scene holds now, whatever generation asked for it: the results the change of the
+		// lights left as they are stay, the others are of an older state
+		dropResults(*doc, message->Kept);
+		m_Counters.Kept += (uint)message->Kept.size();
 		doc->LayerTable = message->LayerTable;
 		doc->Receivers = message->Receivers;
 		doc->FileKeys = message->FileKeys;
@@ -870,6 +890,22 @@ void CLightmapPreview::applyResults(SDoc &doc)
 		else if (!result.Note.empty())
 			view.Problem = fromStd(result.Note);
 		++m_Counters.Applied;
+	}
+}
+
+void CLightmapPreview::dropResults(SDoc &doc, const std::vector<uint32> &kept)
+{
+	for (std::map<uint32, SResultView>::iterator it = doc.Results.begin(); it != doc.Results.end();)
+	{
+		if (std::find(kept.begin(), kept.end(), it->first) != kept.end())
+		{
+			++it;
+			continue;
+		}
+		// the node shows its stand-in again
+		if (doc.Document == m_Shown && m_Scene && it->second.Applied && it->second.Node && m_Scene->isLightmapped(it->second.Node))
+			m_Scene->setLightmappedShape(it->second.Node, nullptr);
+		it = doc.Results.erase(it);
 	}
 }
 
@@ -1069,7 +1105,7 @@ SLightmapLightUse CLightmapPreview::lightUse(const SLight &light) const
 		if (!light.Enabled)
 			use.Tip += " Switched off, alone in its layer: the layer is not drawn, without a calculation.";
 		else if (layer->LightIds.size() > 1 && !layer->Editor)
-			use.Tip += " It shares the layer: its check calculates the layer again (the lightmapper recalculates whole receivers).";
+			use.Tip += " It shares the layer: its check calculates again the receivers it reaches (the lightmapper recalculates them whole).";
 		else if (layer->Editor && layer->Id != "scene")
 			use.Tip += " Its check switches the layer and its diffuse colour tints it without a calculation (it is baked white); its ambient and specular "
 			           "colours do not reach lightmaps. A change of its direction or distance calculates again.";

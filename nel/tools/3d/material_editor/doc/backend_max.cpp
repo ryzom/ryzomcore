@@ -32,6 +32,7 @@
 
 #include <nel/misc/atomic.h>
 #include <nel/misc/file.h>
+#include <nel/misc/mem_stream.h>
 #include <nel/misc/path.h>
 #include <nel/misc/ucstring.h>
 #include <nel/misc/utf_string_view.h>
@@ -40,6 +41,7 @@
 #include <nel/3d/mesh.h>
 #include <nel/3d/mesh_mrm.h>
 #include <nel/3d/mesh_multi_lod.h>
+#include <nel/3d/register_3d.h>
 #include <nel/3d/seg_remanence_shape.h>
 
 #include <algorithm>
@@ -52,6 +54,10 @@
 
 #include "../../pipeline_max/max_document.h"
 #include "../../pipeline_max/builtin/multi_mtl.h"
+#include "../../pipeline_max/builtin/node_impl.h"
+#include "../../pipeline_max_export_common/appdata_util.h"
+#include "../../pipeline_max_export_common/export_ids.h"
+#include "../../pipeline_max_export_shape/lm_scene_build.h"
 #include "../../pipeline_max_export_shape/max_shape_build.h"
 #include "../../pipeline_max_export_shape/material_scene.h"
 #include "../../pipeline_max_export_shape/scene_lib.h"
@@ -303,6 +309,83 @@ void CMaxBackend::freeScene()
 	m_Scene = PMAXLOAD::SLoadedMax();
 }
 
+namespace {
+
+/// The superclass of lights.
+const PIPELINE::MAX::TSClassId s_LightSuperClass = 0x30;
+/// The class of an XRef whose referenced file is missing (the resolver warned about it).
+const uint32 s_UnresolvedXRef = 0x92aab38c;
+
+} // namespace
+
+void CMaxBackend::readSceneData()
+{
+	// under the shared build: an XRef resolves through the process-wide cache of referenced scenes
+	m_FileLights.clear();
+	m_FileLightsError.clear();
+	m_FileLightsRead = false;
+	if (!m_Scene.Scene)
+	{
+		m_FileLightsError = "the .max scene of the model is not loaded";
+		return;
+	}
+	PIPELINE::MAX::CSceneClassContainer *container = m_Scene.Scene->container();
+	// the decode resolves the exclusion lists of the lightmapper by node handles
+	std::map<uint32, std::string> nodeByHandle;
+	for (PIPELINE::MAX::CStorageContainer::TStorageObjectConstIt it = container->chunks().begin(); it != container->chunks().end(); ++it)
+	{
+		PIPELINE::MAX::BUILTIN::CNodeImpl *node = dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(it->second);
+		uint32 handle = 0;
+		if (node && LMSCENE::nodeHandle(node, handle))
+			nodeByHandle[handle] = SCENELIB::nodeName(*node);
+	}
+	SCENELIB::SNodeTMCache tmCache;
+	for (PIPELINE::MAX::CStorageContainer::TStorageObjectConstIt it = container->chunks().begin(); it != container->chunks().end(); ++it)
+	{
+		PIPELINE::MAX::BUILTIN::CNodeImpl *node = dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(it->second);
+		if (!node)
+			continue;
+		// an XRef wrapper reports another superclass: resolve first, then look for lights
+		CSceneClass *object = SCENELIB::baseObjectOf(*node, nullptr, nullptr);
+		if (!object || object->classDesc()->classId().a() == s_UnresolvedXRef || object->classDesc()->superClassId() != s_LightSuperClass)
+			continue;
+		SFileLight light;
+		light.Name = SCENELIB::nodeName(*node);
+		light.Realtime = APPDATA::getScriptAppDataInt(node, NEL3D_APPDATA_EXPORT_REALTIME_LIGHT, 1) == 1;
+		light.Lightmapped = APPDATA::getScriptAppDataInt(node, NEL3D_APPDATA_EXPORT_LIGHTMAP_LIGHT, 1) == 1;
+		light.Sun = APPDATA::getScriptAppDataInt(node, NEL3D_APPDATA_EXPORT_AS_SUN_LIGHT, 0) == 1;
+		light.Decoded = LMSCENE::convertLightmapLight(light.Light, *node, tmCache, nodeByHandle);
+		if (!light.Decoded)
+			light.Light = NL3D::CLightmapLight();
+		m_FileLights.push_back(light);
+	}
+	m_FileLightsRead = true;
+
+	// the default animations of the shapes as the shape process writes them (transform, texture matrices
+	// of its animated materials, morphs), from the scene as it was loaded or saved: keys edited since are
+	// not in them
+	m_Animations.assign(m_ShapeNodes.size(), std::vector<uint8>());
+	for (size_t i = 0; i < m_ShapeNodes.size() && i < m_ShapeAnimated.size(); ++i)
+	{
+		if (!m_ShapeAnimated[i] || !m_ShapeNodes[i])
+			continue;
+		NL3D::CAnimation animation;
+		if (MAXSHAPE::buildNodeAnimation(*m_ShapeNodes[i], animation) == 0)
+			continue;
+		NLMISC::CMemStream stream(false);
+		animation.serial(stream);
+		m_Animations[i].assign(stream.buffer(), stream.buffer() + stream.length());
+	}
+}
+
+bool CMaxBackend::fileLights(std::vector<SFileLight> &lights, std::string &error) const
+{
+	lights = m_FileLights;
+	if (!m_FileLightsRead)
+		error = m_FileLightsError.empty() ? std::string("the lights of the scene were not read") : m_FileLightsError;
+	return m_FileLightsRead;
+}
+
 void CMaxBackend::mapNodes(PIPELINE::MAX::CSceneClassContainer *container)
 {
 	// The objects of another load of the same file, by storage index
@@ -359,6 +442,11 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	m_LoadedNodes.clear();
 	m_Written.clear();
 	m_SaveNotes.clear();
+	m_FileLights.clear();
+	m_FileLightsRead = false;
+	m_FileLightsError = "the model did not load";
+	m_ShapeAnimated.clear();
+	m_Animations.clear();
 	m_Context = context;
 	result = SLoadResult();
 	result.Files << context.Path;
@@ -476,6 +564,7 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 		std::sort(d.UsedNodes.begin(), d.UsedNodes.end());
 		d.UsedNodes.erase(std::unique(d.UsedNodes.begin(), d.UsedNodes.end()), d.UsedNodes.end());
 		m_ShapeNodes.push_back(s.Node);
+		m_ShapeAnimated.push_back(s.HasDefaultAnimation);
 		result.Shapes.push_back(d);
 	}
 	for (size_t i = 0; i < shapes.Skipped.size(); ++i)
@@ -508,6 +597,8 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 		n.SubSlots = result.Nodes[i].subSlots();
 		m_LoadedNodes[result.Nodes[i].id()] = n;
 	}
+	// what the window takes from the scene, read here under the shared build
+	readSceneData();
 	result.Ok = true;
 	return true;
 }
@@ -911,6 +1002,8 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 		m_Scene = view;
 		MAXSHAPE::dropChangedSceneCaches();
 		mapNodes(m_Scene.Scene->container());
+		// the save holds the shared build
+		readSceneData();
 	}
 	else
 	{
@@ -1064,15 +1157,24 @@ void CMaxBackend::setLoadHookForTests(void (*hook)())
 NL3D::CAnimation *CMaxBackend::buildAnimation(const CDocument &document, int shape) const
 {
 	(void)document;
-	// the tracks of the node as the shape process writes them (transform, texture matrices of its
-	// animated materials, morphs), read from the scene as it was loaded or last saved: keys edited since
-	// are not in it
-	if (shape < 0 || shape >= (int)m_ShapeNodes.size() || !m_ShapeNodes[shape])
+	// the tracks the load read (readSceneData): the window never waits for the shared build here
+	if (shape < 0 || shape >= (int)m_Animations.size() || m_Animations[shape].empty())
 		return nullptr;
-	std::lock_guard<std::mutex> lock(s_SharedBuild);
+	const std::vector<uint8> &bytes = m_Animations[shape];
 	NL3D::CAnimation *animation = new NL3D::CAnimation();
-	if (MAXSHAPE::buildNodeAnimation(*m_ShapeNodes[shape], *animation) == 0)
+	try
 	{
+		// the classes of the tracks
+		NL3D::registerSerial3d();
+		NLMISC::CMemStream stream(true);
+		stream.fill(&bytes[0], (uint32)bytes.size());
+		animation->serial(stream);
+	}
+	catch (const NLMISC::Exception &e)
+	{
+		// a stream error, a class of track not registered
+		nlwarning("Material editor: the default animation of shape %d of '%s', read by the load, does not read back (%s): it does not play.", shape,
+		    toUtf8(m_Context.Path).c_str(), e.what());
 		delete animation;
 		return nullptr;
 	}

@@ -77,7 +77,7 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
 | Materials | `CMaterialGridModel` over `IMaterialList` in the grid; a Multi/Sub-Object opens its slots under the view; the selected (sub-)material's `IMaterialEditTarget` goes to the Material panel. A left click in the view selects the material under the cursor (`CSceneBinding::pick`). |
 | Material panel | `CMaterialRollouts` builds the script's rollouts from the catalogue and binds them to the target; a control the document cannot change is disabled with the reason as tooltip (`IMaterialEditTarget::canEditParam`). For a model file (a generic model, a glTF of the `.max` converter) what is part of its mesh is disabled so: the map channel of each stage, its crop, the placement when the texture matrix is not exported, the vertex colour and vertex alpha, the lightmap channel ("change it in the modelling tool and export again"; for a converter glTF, in the `.max` file); a `.max` file builds its meshes from these parameters and keeps them editable. The animation keys of a converter glTF are not edited either (its animation is a built blob). Select Texture opens with the session's folders (`ITextureChooser`). Problems are listed under the title, coloured by level; a LightMap material has the information line that the view shows it without its lightmaps. |
 | Multi/Sub-Object | The slots with their stored material ids and on/off switches. The number of slots, their order and the switches are not editable: in a `.max` file they change with new objects of the scene, which the editor does not write; a generic model has no Multi/Sub-Object. |
-| View | `CSceneBinding`: the document's nodes, live materials, texture sets, the flash of the selection (View > Highlight Selection). View > Play Animation plays the default animations of the nodes, texture matrix tracks included, as the game does; a generic model's tracks are kept, not played (the game does not play them either). Water shapes are built again from the edited parameters, so water edits show; the exporter's output is unchanged. |
+| View | `CSceneBinding`: the document's nodes, live materials, texture sets, the flash of the selection (View > Highlight Selection). View > Play Animation plays the default animations of the nodes, texture matrix tracks included, as the game does; a generic model's tracks are kept, not played (the game does not play them either). The animations are taken from the document once per load (a `.max` file's are read by its load, in its thread, and again by a save), and a node that shows another instance (a rebuild, a lightmapped shape) gets its animation bound to it again: playing never waits for a load or a lightmap calculation. Water shapes are built again from the edited parameters, so water edits show; the exporter's output is unchanged. |
 | Saving | Save, Save All and Revert act on the documents, disabled with the reason as tooltip; dirty models have a star in Models and in the title bar; closing asks once for every unsaved model (Save All, Discard, Cancel); a file changed on disk shows a bar at the top of the Material panel (Reload, Overwrite). Revert and Reload load in the background as an open does, into a new backend: the last load stays shown, read-only, until the new one replaces it; a file that no longer loads leaves the model as one that failed to open, which a selection opens again. What a save kept as it was, or could not keep in step, is listed under the Material panel's title and in the status bar (`IBackend::saveNotes`). A sidecar keeps what the editor does not own (other glTF members, foreign keys of an entry) through a save; a read-only sidecar is not replaced; a damaged one makes the model read-only. |
 | NeL data | The header of the Material panel has the selector "NeL data: in file / sidecar" of the shown model (`IEditorDocument::storageState`, over the backend's `IBackend::metadataStorage` and `setMetadataStorage`; a `.max` file has no choice). A glTF saves where its data is: in its own material extras, in the sidecar, or, with both, in the sidecar (which overrides the file; a note says so); with neither, where the setting says (`CEditorSettings::nelDataInFile`, the last choice, the sidecar by default). Switching is one undo step; the next save writes the data to the new place and takes it out of the old one (a sidecar left with nothing but an empty shell is removed, one with other content keeps it). A save into the file replaces only the extras of the written materials (`NLGLTF::CGltfExtrasPatch`); every other byte, the buffers and a `.glb`'s binary chunk stay. Another format keeps its data in the sidecar (the selector disabled, with the reason). A glTF of the `.max` converter keeps it in the file (its exact route reads no sidecar); the materials of its lightmapped shapes are read-only. |
 | Errors | `showError(text)` keeps a message in the status bar (and the log) until dismissed; `showHint(text)` is a passing message. |
@@ -173,8 +173,9 @@ The Lighting panel's Lightmaps switch (View > Lighting > Lightmaps; the settings
   scene's materials are looked for in the texture folders of `nel.cfg` and beside the file (as the
   standalone lightmapper's `--texture-path`); the process-wide search paths stay as they are. One
   `NL3D::CLightmapContext` per open model (`viewport/lightmap_job.h`) prepares the scene once and
-  calculates the receivers on the machine's cores but one, those in view first, then the largest
-  ones, with the options of `shape_lightmapper` without options (shadows, 0.25 m lumels, no
+  calculates the receivers on the machine's cores but one, those in view started first, then the
+  largest ones, each result taken as soon as it is finished (`CLightmapContext::ResultsAsFinished`),
+  with the options of `shape_lightmapper` without options (shadows, 0.25 m lumels, no
   oversampling, normal lighting; the nodes' lumel size multipliers and compression settings are in
   the scene). Nothing is written: the results come to the window as queued events, each receiver's
   lightmapped shape built as the standalone lightmapper builds it, stripped of every texture of the
@@ -186,8 +187,9 @@ The Lighting panel's Lightmaps switch (View > Lighting > Lightmaps; the settings
   view gives each layer a light group of its own and switches and tints it through the scene's group
   colours (`CScene::setLightGroupColor`), as the game switches its groups: no calculation. The Lighting
   panel lists them under Lightmap layers (a check, and for a layer of the file a colour). A light of
-  the file alone in its layer switches with the layer; one that shares it calculates the scene again
-  (the lightmapper recalculates whole receivers).
+  the file alone in its layer switches with the layer; one that shares it calculates again the
+  receivers it reaches (`CLightmapContext::receiverLights`: a receiver's result depends only on the
+  lights that reach it), whole, while the others keep their lightmaps.
 - **The Scene lights** enter the lightmaps when they are switched on, each in a layer of its own (a
   light group above the file's and above 2) when the file's layers leave room for three more in the
   lightmaps a material of the view's driver draws (Direct3D 4, OpenGL and OpenGL 3 256), all in one
@@ -201,7 +203,9 @@ The Lighting panel's Lightmaps switch (View > Lighting > Lightmaps; the settings
   (it comes in with the calculation that runs), dynamic, reaches LM, not used, no room.
 - **What calculates again.** A material edit that changes what the lightmapper reads (shader, blend,
   alpha test, opacity, diffuse, double sided, stained glass, the texture of stage 0) or the shapes,
-  a revert or a reload collect the scene again; a change of the baked lights prepares it again;
+  a revert or a reload collect the scene again; a change of the baked lights prepares it again and
+  calculates the receivers it reaches (all of them when the layers change, or for a directional
+  light, which reaches every receiver), the others keeping their lightmaps shown;
   edits that change only how a lightmapped material is drawn show at once. A calculation starts when
   the changes settle; one that runs is cancelled, and a result of an older state is never applied.
   A model that is no longer shown pauses its calculation (it goes on when it is shown again); one that

@@ -330,7 +330,9 @@ public:
 	}
 
 	/// The default animation of a shape (SDocShape::HasAnimation) as the game plays it: the tracks the
-	/// shape process writes for its node. NULL when it has none; the caller owns it.
+	/// shape process writes for its node. NULL when it has none; the caller owns it. Called on the thread
+	/// of the window, while an animation plays: it waits for nothing (the .max backend gives what its
+	/// load read).
 	virtual NL3D::CAnimation *buildAnimation(const CDocument &document, int shape) const
 	{
 		(void)document;
