@@ -728,6 +728,8 @@ CMeshVPWindTree::CMeshVPWindTree()
 		Bias[i]= 0;
 		// Init currentTime.
 		_CurrentTime[i]= 0;
+		// No wind until the scene time moves (setupPerMesh): the instances are drawn as they are before
+		_MaxDeltaPos[i] = CVector::Null;
 	}
 	SpecularLighting= false;
 
