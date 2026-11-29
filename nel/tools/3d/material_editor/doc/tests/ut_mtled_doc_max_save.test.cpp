@@ -2008,7 +2008,7 @@ TEST(CUTMtledDocMaxSaveSample, TheFileVersionsTheWriterEdits)
 	ASSERT_TRUE(writer.fileWritable(reason)) << reason;
 	EXPECT_FALSE(writer.materialWritable(0, reason));
 	EXPECT_EQ(0u, reason.find("This file was last saved by 3ds Max 3 (Scene version 0x2004)")) << reason;
-	EXPECT_NE(std::string::npos, reason.find("open the file in 3ds Max 9 or 2010 and save it there")) << reason;
+	EXPECT_NE(std::string::npos, reason.find("files last saved by 3ds Max 9 or 3ds Max 2010 only. To edit them here, open the file in 3ds Max 9 or 3ds Max 2010 and save it there")) << reason;
 	EXPECT_NE(std::string::npos, reason.find(why)) << reason;
 }
 

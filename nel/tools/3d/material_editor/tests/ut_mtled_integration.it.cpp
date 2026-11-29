@@ -528,7 +528,7 @@ TEST(CUTMtledIntegration, messagesOfAMaxFileSayWhatToDo)
 	COPY_OR_FAIL(f, NLMTLCORPUS::Waterfall);
 	START_OR_FAIL(f);
 
-	// an empty map slot of a .max file: no map yet, added in 3ds Max for now
+	// an empty map slot of a .max file: no map yet, added in the modelling program for now
 	OPEN_OR_FAIL(f, NLMTLCORPUS::Building);
 	NLMTLDOC::CDocument *doc = f.document();
 	TMaterialId material = 0;
@@ -555,12 +555,12 @@ TEST(CUTMtledIntegration, messagesOfAMaxFileSayWhatToDo)
 	EXPECT_TRUE(reason.startsWith(QString("Texture %1 has no map yet").arg(empty + 1))) << reason.toStdString();
 	EXPECT_TRUE(reason.contains("added to the slot in 3ds Max")) << reason.toStdString();
 	EXPECT_EQ(f.rollouts()->mapButton(empty)->toolTip(), reason);
-	// a click on its button says so in the status bar (when the slot is switched on, its button takes clicks)
-	if (f.rollouts()->mapButton(empty)->isEnabled())
-	{
-		f.rollouts()->mapButton(empty)->click();
-		EXPECT_TRUE(f.window()->statusBar()->currentMessage().contains("has no map yet")) << f.window()->statusBar()->currentMessage().toStdString();
-	}
+	// a click on its button says so in the status bar (the click as the button sends it: a slot that is switched off
+	// leaves its button disabled)
+	f.window()->statusBar()->clearMessage();
+	emit f.rollouts()->mapButton(empty)->selectRequested();
+	f.settle();
+	EXPECT_EQ(f.window()->statusBar()->currentMessage(), reason);
 
 	// an animated placement: shown and played, its keys not edited yet; no timeline is promised
 	OPEN_OR_FAIL(f, NLMTLCORPUS::Waterfall);

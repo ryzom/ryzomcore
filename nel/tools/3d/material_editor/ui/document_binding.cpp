@@ -340,8 +340,9 @@ bool CDocumentEditTarget::canChangeTexture(uint slot, STextureChange::TKind kind
 		}
 		if (!doc->canEditParam(m_Node, NLMTL::CParamKey(NLMTL::textureParam(slot), NLMTL::TexFieldFile), &reason))
 		{
-			// an empty slot of a .max file takes no new map (the writer's reason says it in its terms)
-			if (texture.Kind == NLMTL::TexMapNone && doc->kind() == NLMTLDOC::DocumentMax)
+			// an empty slot of a .max file takes no new map: the writer's refusal of that (max_writer.cpp, "the slot holds
+			// no texmap") in the words of an artist; another refusal stays as it is
+			if (texture.Kind == NLMTL::TexMapNone && doc->kind() == NLMTLDOC::DocumentMax && reason.contains("the slot holds no texmap"))
 				reason = QString("Texture %1 has no map yet. For now a map is added to the slot in 3ds Max: the editor does not add maps to .max files "
 				                 "yet. Once the slot has a map, its file can be chosen here.")
 				             .arg(slot + 1);

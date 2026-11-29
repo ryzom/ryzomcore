@@ -274,15 +274,36 @@ const char *savedBy(uint16 version)
 	}
 }
 
+/// The releases whose stored layouts the library edits (CSceneClass::layoutVersionKnown), as "A or B"
+std::string editedReleases()
+{
+	static const uint16 s_Versions[] = { Version3, Version4, Version5, Version6, Version7, Version8, Version9, Version2008, Version2010 };
+	std::vector<std::string> known;
+	for (uint16 version : s_Versions)
+	{
+		std::string reason;
+		if (CSceneClass::layoutVersionKnown(version, reason))
+			known.push_back(savedBy(version));
+	}
+	std::string text;
+	for (size_t i = 0; i < known.size(); ++i)
+	{
+		if (i > 0)
+			text += i + 1 == known.size() ? " or " : ", ";
+		text += known[i];
+	}
+	return text;
+}
+
 /// The refusal of a file version for an artist, the library's own sentence after it
 std::string versionRefusal(uint16 version, const std::string &libraryReason)
 {
 	const std::string by = savedBy(version);
 	const std::string saved = by.empty() ? NLMISC::toString("This file was last saved by a version of 3ds Max the editor does not know (Scene version 0x%04x)", (uint32)version)
 	                                     : NLMISC::toString("This file was last saved by %s (Scene version 0x%04x)", by.c_str(), (uint32)version);
-	return saved + ", and this version of the editor edits the materials of files last saved by 3ds Max 9 or 3ds Max 2010 only. To edit them here, "
-	               "open the file in 3ds Max 9 or 2010 and save it there (the .max library: "
-	    + libraryReason + ").";
+	const std::string releases = editedReleases();
+	return saved + ", and this version of the editor edits the materials of files last saved by " + releases + " only. To edit them here, open the file in "
+	    + releases + " and save it there (the .max library: " + libraryReason + ").";
 }
 
 } // namespace
