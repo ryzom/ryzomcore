@@ -86,8 +86,9 @@ NL3D::ITexture *previewOf(NL3D::ITexture *texture)
 	}
 	if (NL3D::CTextureMultiFile *multi = dynamic_cast<NL3D::CTextureMultiFile *>(texture))
 	{
-		// an empty entry is a set without a file or a file that does not resolve: the document lists
-		// the latter as a problem of the material
+		// An empty entry is a set without a file or a file that does not resolve: either way the view
+		// draws the file of ID 1 for that set (CTextureMultiFile::getTexIndex), as the game does; the
+		// slot names the missing file and says so, and the document lists it as a problem
 		std::vector<std::string> paths(multi->getNumFileName());
 		for (uint i = 0; i < paths.size(); ++i)
 			paths[i] = multi->getFileName(i);
@@ -859,8 +860,8 @@ QString CDocumentBindingDocument::loadSummary() const
 	}
 	const int textures = files.size();
 	if (textures)
-		parts << QString("%1 %2 of %3 %4 not found: the view shows the placeholder for them, the Material panel says what was looked for "
-		                 "(check the texture folders of graphics/nel.cfg).")
+		parts << QString("%1 %2 of %3 %4 not found: the view shows the placeholder for them (for a texture set of a Multi Bitmap, the file of ID 1), "
+		                 "the Material panel says what was looked for (check the texture folders of graphics/nel.cfg).")
 		             .arg(textures)
 		             .arg(textures == 1 ? QString("texture") : QString("textures"))
 		             .arg(materials)
@@ -1052,6 +1053,13 @@ void CDocumentSessionBinding::open(const QString &path)
 	}
 	emit loadStarted(path);
 	emit loadProgress(path, document->loadStageText());
+	// a model asked for again while it still opens is watched once: one end of its load is told
+	if (m_Watched.contains(document))
+		return;
+	m_Watched.insert(document);
+	connect(document, &QObject::destroyed, this, [this, document]() { m_Watched.remove(document); });
+	connect(document, &NLMTLDOC::CDocument::loaded, this, [this, document]() { m_Watched.remove(document); });
+	connect(document, &NLMTLDOC::CDocument::loadFailed, this, [this, document]() { m_Watched.remove(document); });
 	QPointer<NLMTLDOC::CDocument> guarded(document);
 	connect(document, &NLMTLDOC::CDocument::loaded, this, [this, guarded, path]() {
 		if (!guarded)

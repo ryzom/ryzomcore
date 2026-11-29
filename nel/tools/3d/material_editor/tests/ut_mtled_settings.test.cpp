@@ -109,10 +109,40 @@ TEST(CUTMtledSettings, unreadableValues)
 	store.setValue("viewport/background", "not a colour");
 	store.setValue("viewport/driver", "vulkan");
 	store.setValue("view/theme", 17);
+	store.setValue("viewport/keyLight", "maybe");
+	store.setValue("viewport/lightAzimuth", "north");
+	store.setValue("viewport/lightElevation", 400);
 	CEditorSettings settings(&store);
-	EXPECT_TRUE(settings.viewportOptions().Background == SViewportOptions().Background);
+	const SViewportOptions options = settings.viewportOptions();
+	EXPECT_TRUE(options.Background == SViewportOptions().Background);
+	EXPECT_EQ(options.KeyLight, SViewportOptions().KeyLight);
+	EXPECT_EQ(options.LightAzimuth, SViewportOptions().LightAzimuth);
+	EXPECT_EQ(options.LightElevation, SViewportOptions().LightElevation);
 	EXPECT_EQ(settings.driver(), ViewportOpenGl);
 	EXPECT_EQ(settings.theme(), ThemeSystem);
+	// each value that could not be used is told once, with its key, its value and the file
+	settings.viewportOptions();
+	const QStringList problems = settings.takeProblems();
+	EXPECT_EQ(6, problems.size()) << problems.join("\n").toStdString();
+	const char *keys[] = { "viewport/background", "viewport/keyLight", "viewport/lightAzimuth", "viewport/lightElevation", "vulkan", "theme 17" };
+	for (const char *key : keys)
+	{
+		bool found = false;
+		for (const QString &problem : problems)
+			found = found || (problem.contains(key) && problem.contains("broken.ini"));
+		EXPECT_TRUE(found) << key;
+	}
+	EXPECT_TRUE(settings.takeProblems().isEmpty());
+	// usable values are no problem
+	store.setValue("viewport/keyLight", "false");
+	store.setValue("viewport/lightAzimuth", -45);
+	store.setValue("viewport/lightElevation", 30);
+	store.remove("viewport/background");
+	store.remove("viewport/driver");
+	store.remove("view/theme");
+	EXPECT_FALSE(settings.viewportOptions().KeyLight);
+	EXPECT_FLOAT_EQ(-45.f, settings.viewportOptions().LightAzimuth);
+	EXPECT_TRUE(settings.takeProblems().isEmpty());
 }
 
 TEST(CUTMtledSettings, windowLayoutAndFolderRoundTrip)

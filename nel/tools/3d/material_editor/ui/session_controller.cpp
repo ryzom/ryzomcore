@@ -579,6 +579,32 @@ bool CSessionController::revertActive(QString &error)
 		return false;
 	}
 	IEditorDocument *document = m_Active;
+	if (document->isDirty())
+	{
+		// the edits and their undo steps go: asked once, as closing asks
+		QUndoStack *stack = document->undoStack();
+		const int steps = stack ? (stack->cleanIndex() >= 0 ? qAbs(stack->index() - stack->cleanIndex()) : stack->count()) : 0;
+		bool drop = false;
+		if (m_RevertQuestion)
+		{
+			drop = m_RevertQuestion(fileNameOf(document->path()), steps);
+		}
+		else
+		{
+			QMessageBox box(QMessageBox::Warning, "NeL Material Editor",
+			    QString("Drop the unsaved edits of %1 (%2 %3) and load the file again? This cannot be undone.")
+			        .arg(fileNameOf(document->path()))
+			        .arg(steps)
+			        .arg(steps == 1 ? QString("step") : QString("steps")),
+			    QMessageBox::NoButton, m_Window);
+			QPushButton *dropButton = box.addButton("Drop the Edits", QMessageBox::DestructiveRole);
+			box.addButton(QMessageBox::Cancel);
+			box.exec();
+			drop = box.clickedButton() == dropButton;
+		}
+		if (!drop)
+			return true;
+	}
 	if (!document->revert(error))
 	{
 		error = QString("%1 was not loaded again: %2").arg(fileNameOf(document->path()), error);
@@ -648,13 +674,23 @@ bool CSessionController::confirmClose()
 // ---------------------------------------------------------------------------------------------
 // Textures
 
+void CSessionController::setThumbnailFolder(const QString &folder)
+{
+	m_ThumbnailFolder = folder;
+	m_Thumbnails.reset();
+}
+
 bool CSessionController::chooseTexture(QWidget *parent, const QString &title, const QString &currentFile, QString &chosen)
 {
-	if (!m_Thumbnails)
+	// thumbnails at the display scale of the window, so that they are sharp at 125 and 150 %
+	const int size = qRound(NLMTLUI::CThumbnailCache::DefaultSize * qMax<qreal>(1.0, m_Window->devicePixelRatioF()));
+	if (!m_Thumbnails || m_Thumbnails->thumbnailSize() != size)
 	{
 		// the 2016 rule: the per-user NeL application directory
-		const QString cache = QString::fromUtf8(NLMISC::CPath::getApplicationDirectory("NeL").c_str()) + "cache/thumbnails/";
-		m_Thumbnails.reset(new NLMTLUI::CThumbnailCache(cache));
+		const QString cache = m_ThumbnailFolder.isNull()
+		    ? QString::fromUtf8(NLMISC::CPath::getApplicationDirectory("NeL").c_str()) + "cache/thumbnails/"
+		    : m_ThumbnailFolder;
+		m_Thumbnails.reset(new NLMTLUI::CThumbnailCache(cache, size));
 		connect(m_Thumbnails.get(), &NLMTLUI::CThumbnailCache::cacheError, m_Window, &CMainWindow::showError);
 	}
 	CDialogSettings settings(m_Settings);

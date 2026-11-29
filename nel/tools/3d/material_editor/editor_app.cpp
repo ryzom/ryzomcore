@@ -28,6 +28,7 @@
 #include <QDir>
 
 #include "editor_app.h"
+#include "editor_settings.h"
 #include "ui/document_binding.h"
 #include "ui/main_window.h"
 #include "ui/session_controller.h"
@@ -42,6 +43,14 @@ CEditorApp::CEditorApp(CEditorSettings *settings, TViewportDriver driver, QObjec
 	m_Session.reset(new CDocumentSessionBinding(m_Documents.get()));
 	m_Window.reset(new CMainWindow(settings, driver));
 	m_Window->setSession(m_Session.get());
+	// settings that could not be used are said where they are seen, and logged (a program of the
+	// window system has no console for qWarning)
+	const QStringList settingProblems = settings->takeProblems();
+	for (int i = 0; i < settingProblems.size(); ++i)
+	{
+		qWarning("%s", qPrintable(settingProblems[i]));
+		m_Window->showError(settingProblems[i]);
+	}
 	connect(m_Window.get(), &CMainWindow::projectRequested, this, [this](const QString &root) {
 		QString error;
 		if (!useProject(CProject::discover(QString(), root, QString()), &error) && !error.isEmpty())

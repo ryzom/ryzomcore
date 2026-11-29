@@ -151,6 +151,11 @@ CScriptRunner::CScriptRunner(CMainWindow *window, QObject *parent)
 			print("close-question: " + files.join(", "));
 			return m_CloseAnswer;
 		});
+		// the revert of a script is asked for by the script: its edits go
+		controller->setRevertQuestion([this](const QString &file, int steps) {
+			print(QString("revert-question: %1 (%2 steps)").arg(file).arg(steps));
+			return true;
+		});
 	}
 }
 
@@ -209,7 +214,7 @@ QString CScriptRunner::resolve(const QString &path) const
 {
 	if (QDir::isAbsolutePath(path) || m_Window->project().graphics().isEmpty())
 		return path;
-	return m_Window->project().graphics() + "/" + path;
+	return QDir(m_Window->project().graphics()).filePath(path);
 }
 
 bool CScriptRunner::waitForModel(bool loaded, QString &error)

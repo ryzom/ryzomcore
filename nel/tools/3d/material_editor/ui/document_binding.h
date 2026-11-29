@@ -36,6 +36,7 @@
 #include <QHash>
 #include <QMap>
 #include <QPointer>
+#include <QSet>
 
 #include <map>
 #include <memory>
@@ -209,6 +210,8 @@ private:
 
 	NLMTLDOC::CSession *m_Session;
 	QMap<QString, CDocumentBindingDocument *> m_Documents;
+	/// The documents whose running load is watched (connected once).
+	QSet<NLMTLDOC::CDocument *> m_Watched;
 };
 
 #endif // NL_MATERIAL_EDITOR_DOCUMENT_BINDING_H

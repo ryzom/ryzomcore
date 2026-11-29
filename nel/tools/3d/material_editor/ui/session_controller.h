@@ -105,12 +105,19 @@ public:
 	QStringList dirtyFiles() const;
 
 	void setCloseQuestion(const TCloseQuestion &question) { m_CloseQuestion = question; }
+	/// Asked before Revert or Reload drops the unsaved edits of a model (the file name, the number of
+	/// steps since the last save): true drops them. A message box by default; the tests answer.
+	typedef std::function<bool(const QString &file, int steps)> TRevertQuestion;
+	void setRevertQuestion(const TRevertQuestion &question) { m_RevertQuestion = question; }
 	/// The window is closing: true when it may (nothing unsaved, saved, or discarded).
 	bool confirmClose();
 
 	/// The texture dialog of the Material panel; this controller by default (the Select Texture
 	/// dialog), a fixed answer in the tests. Not owned.
 	void setTextureChooser(ITextureChooser *chooser);
+	/// The folder of the thumbnail cache of the Select Texture dialog; null (the default) is the
+	/// per-user NeL application directory's 'cache/thumbnails/' (the tests give a scratch folder).
+	void setThumbnailFolder(const QString &folder);
 	/// Called with the Select Texture dialog once it runs (the tests drive the real dialog from there).
 	void setTextureDialogObserver(const std::function<void(NLMTLUI::CTextureSelectDialog &)> &observer) { m_DialogObserver = observer; }
 
@@ -153,7 +160,9 @@ private:
 	bool m_Selecting = false;
 	ITextureChooser *m_Chooser;
 	TCloseQuestion m_CloseQuestion;
+	TRevertQuestion m_RevertQuestion;
 	std::unique_ptr<NLMTLUI::CThumbnailCache> m_Thumbnails;
+	QString m_ThumbnailFolder;
 	std::function<void(NLMTLUI::CTextureSelectDialog &)> m_DialogObserver;
 };
 

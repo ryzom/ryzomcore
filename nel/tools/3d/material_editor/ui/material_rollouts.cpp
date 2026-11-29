@@ -1206,6 +1206,7 @@ void CMaterialRollouts::refreshMapButton(uint slot)
 	case NLMTL::TexMapMultiBitmap: {
 		QString first;
 		QStringList errors;
+		bool firstFound = false;
 		for (uint k = 0; k < NLMTL::NumMultiBitmapFiles; ++k)
 		{
 			if (texture.MultiFiles[k].empty())
@@ -1214,8 +1215,15 @@ void CMaterialRollouts::refreshMapButton(uint slot)
 			const QString path = resolvedFile(texture.MultiFiles[k], &fileError);
 			if (first.isEmpty())
 				first = path;
-			if (!fileError.isEmpty())
-				errors << QString("ID %1: %2").arg(k + 1).arg(fileError);
+			if (k == 0)
+				firstFound = fileError.isEmpty();
+			if (fileError.isEmpty())
+				continue;
+			// what the view draws for that texture set instead: as the game, the file of ID 1 (and
+			// NeL's dummy texture when that one is missing too)
+			const QString instead = k == 0 || !firstFound ? QString("The view shows NeL's dummy texture for this set.")
+			                                              : QString("The view shows ID 1 for this set, as the game does.");
+			errors << QString("ID %1: %2 %3").arg(k + 1).arg(fileError, instead);
 		}
 		button->setMap(fromStd(texture.Name), QStringLiteral("Nel Multi Bitmap"), first.isEmpty() ? QString() : QDir::toNativeSeparators(first));
 		button->setError(errors.join("\n"));
