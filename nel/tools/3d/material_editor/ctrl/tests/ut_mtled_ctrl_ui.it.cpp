@@ -231,10 +231,10 @@ TEST(MtledCtrlUi, ControlsByInput)
 		const CJsonValue undone = ok(client, "ui.action", json("{\"action\": \"Edit/Undo\"}"));
 		EXPECT_EQ(ok(client, "doc.undo_stack").get("index").getInt(0), 3) << undone.toString();
 		EXPECT_TRUE(refused(client, "ui.action", json("{\"action\": \"File/Nothing\"}")).find("no menu entry") != std::string::npos);
-		const CJsonValue light = ok(client, "ui.action", json("{\"action\": \"View/Lighting/Key Light\", \"checked\": false}"));
+		const CJsonValue light = ok(client, "ui.action", json("{\"action\": \"View/Lighting/View Lights/Key\", \"checked\": false}"));
 		EXPECT_FALSE(light.get("checked").getBool());
-		EXPECT_FALSE(ok(client, "view.state").get("key_light").getBool());
-		ok(client, "ui.action", json("{\"action\": \"View/Lighting/Key Light\", \"checked\": true}"));
+		EXPECT_EQ(ok(client, "view.state").get("lighting").get("sets").get("view").getString(), "partial");
+		ok(client, "ui.action", json("{\"action\": \"View/Lighting/View Lights/Key\", \"checked\": true}"));
 
 		// a key in the view: Z frames
 		ok(client, "view.orbit", json("{\"dx\": 120}"));

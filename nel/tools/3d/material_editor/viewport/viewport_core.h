@@ -28,6 +28,7 @@
 #ifndef NL_MATERIAL_EDITOR_VIEWPORT_CORE_H
 #define NL_MATERIAL_EDITOR_VIEWPORT_CORE_H
 
+#include "viewport/lighting.h"
 #include "viewport/viewport_options.h"
 
 #include <nel/misc/types_nl.h>
@@ -39,6 +40,7 @@
 #include <nel/3d/frustum.h>
 #include <nel/3d/nav_mouse_listener.h>
 #include <nel/3d/u_instance.h>
+#include <nel/3d/u_point_light.h>
 
 #include <map>
 #include <string>
@@ -63,6 +65,11 @@ class UScene;
  * Navigation is NL3D::CNavMouseListener with the Zone Painter's bindings; the caller feeds it
  * events (see CNavInput). Its scale (closest framing, closest approach) follows the size of the
  * scene, so a model of a few centimetres frames as well as a building.
+ *
+ * Lighting (lighting.h) is the scene's own: the lighting system is on, the global ambient black as
+ * in the game, the sun and the point light models set from the lights before every frame
+ * (realiseLighting with the camera of that frame, so the lights of the View set follow it). After
+ * the frame lightingReport() tells which point lights the engine gave each model drawn.
  */
 class CViewportCore
 {
@@ -124,15 +131,21 @@ public:
 	// --- view options
 	void setOptions(const SViewportOptions &options) { m_Options = options; }
 	const SViewportOptions &options() const { return m_Options; }
+	/// The lights; they are set into the scene before each frame (nothing is rebuilt).
+	void setLighting(const SLighting &lighting);
+	const SLighting &lighting() const { return m_Lighting; }
+	/// The lights as the last frame placed them (the camera and the scene of that frame).
+	const SLightingFrame &lightingFrame() const { return m_LightingFrame; }
+	/// What the engine made of them in the last frame drawn; not valid before a frame after a change.
+	const SLightingReport &lightingReport() const { return m_LightingReport; }
+	/// Where the lights are placed for the current camera and scene.
+	SLightingSpace lightingSpace() const;
 	/// Texture set (multi bitmap) 0..7 on every instance, and on the ones added later.
 	void selectTextureSet(uint index);
 	uint textureSet() const { return m_TextureSet; }
 	/// The time the scene is animated at, in seconds; the timeline drives it.
 	void setAnimationTime(double seconds) { m_AnimationTime = seconds; }
 	double animationTime() const { return m_AnimationTime; }
-
-	/// The direction the key light travels, for a camera.
-	static NLMISC::CVector keyLightDirection(const NLMISC::CMatrix &camera, const SViewportOptions &options);
 
 private:
 	struct SInstance
@@ -147,6 +160,8 @@ private:
 	void destroyInstance(SInstance &entry);
 	void updateScale();
 	void applyLights();
+	void releaseLights();
+	void updateLightingReport();
 	/// Tells the driver the size of a window it did not create.
 	void notifyDriverSize();
 
@@ -168,6 +183,11 @@ private:
 	uint32 m_TestObjectId;
 
 	SViewportOptions m_Options;
+	SLighting m_Lighting;
+	SLightingFrame m_LightingFrame;
+	SLightingReport m_LightingReport;
+	/// The point light models of the scene, by light id.
+	std::map<std::string, NL3D::UPointLight> m_PointLights;
 	uint m_TextureSet;
 	double m_AnimationTime;
 };

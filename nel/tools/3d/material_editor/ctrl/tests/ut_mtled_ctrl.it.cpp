@@ -399,18 +399,136 @@ TEST(MtledCtrl, View)
 		ok(client, "doc.undo");
 		EXPECT_LT(differingPixels(plain, screenshot(client)), 20);
 
-		// background and lights, as the menus of View
-		const CJsonValue lit = ok(client, "view.lighting", json("{\"background\": [200, 30, 30], \"key_light\": false}"));
+		// background and lights, as View > Background Colour and the Lighting panel
+		const CJsonValue lit = ok(client, "view.lighting", json("{\"background\": [200, 30, 30], \"sets\": {\"view\": false}}"));
 		EXPECT_EQ(lit.get("background").toString(), "[200,30,30]");
-		EXPECT_FALSE(lit.get("key_light").getBool());
+		EXPECT_EQ(lit.get("lighting").get("sets").get("view").getString(), "off");
 		const QImage red = screenshot(client);
 		EXPECT_EQ(QColor(red.pixel(1, 1)).red(), 200);
-		ok(client, "view.lighting", json("{\"key_light\": true}"));
+		ok(client, "view.lighting", json("{\"sets\": {\"view\": true}}"));
 		EXPECT_EQ(ok(client, "view.texture_set", json("{\"index\": 3}")).get("texture_set").getInt(0), 3);
 		EXPECT_TRUE(refused(client, "view.animation", json("{\"play\": true}")).find("no animation") != std::string::npos);
 		EXPECT_FALSE(ok(client, "view.highlight", json("{\"enabled\": false}")).get("highlight").getBool());
 		EXPECT_TRUE(refused(client, "view.highlight", json("{\"flash\": 1}")).find("highlight is off") != std::string::npos);
 		EXPECT_FALSE(ok(client, "view.state").get("animation").get("available").getBool());
+	});
+}
+
+/// The light of an id in the lighting of view.state
+const CJsonValue &lightOf(const CJsonValue &lighting, const std::string &id)
+{
+	const CJsonValue &lights = lighting.get("lights");
+	for (uint i = 0; i < lights.size(); ++i)
+	{
+		if (lights.at(i).get("id").getString() == id)
+			return lights.at(i);
+	}
+	return CJsonValue::null();
+}
+
+TEST(MtledCtrl, Lighting)
+{
+	CCtrlFixture f;
+	f.Editor.Project.writeObjModel("models/crate.obj");
+	f.Editor.Project.writeLitGltfModel("models/lamps.gltf");
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "view.lighting", json("{\"reset\": true}"));
+		ok(client, "doc.open", json("{\"path\": \"models/crate.obj\"}"), 70000);
+		ok(client, "view.frame");
+		// the whole lighting: the five built-in lights, none in the crate
+		CJsonValue lighting = ok(client, "view.state").get("lighting");
+		EXPECT_EQ(lighting.get("preset").getString(), "neutral") << lighting.toString();
+		EXPECT_EQ(lighting.get("lights").size(), 5u);
+		EXPECT_EQ(lighting.get("sets").get("view").getString(), "on");
+		EXPECT_EQ(lighting.get("sets").get("file").getString(), "empty");
+		EXPECT_EQ(lighting.get("file_message").getString(), "This file has no lights.");
+		EXPECT_EQ(lighting.get("sun").getString(), "view.key");
+		EXPECT_EQ(lighting.get("lights_per_model").getInt(0), 3);
+		EXPECT_EQ(lightOf(lighting, "view.fill").get("role").getString(), "point");
+		EXPECT_EQ(lightOf(lighting, "scene.sun").get("role").getString(), "off");
+		EXPECT_TRUE(lightOf(lighting, "view.key").get("influences_lightmaps").getBool());
+
+		// the lighting of a picture, set up in one call
+		const QImage neutral = screenshot(client);
+		const char *setup = "{\"preset\": \"day\", \"ambient\": [20, 20, 30], \"lights_per_model\": 4, \"lights\": [{\"id\": \"scene.sun\", \"azimuth\": 200, "
+		                    "\"elevation\": 30, \"diffuse\": [255, 200, 150]}, {\"id\": \"view.fill\", \"enabled\": true, \"azimuth\": -80}]}";
+		CJsonValue lit = ok(client, "view.lighting", json(setup));
+		lighting = lit.get("lighting");
+		EXPECT_EQ(lighting.get("preset").getString(), "custom");
+		EXPECT_EQ(lighting.get("sun").getString(), "scene.sun");
+		EXPECT_EQ(lighting.get("ambient").toString(), "[20,20,30]");
+		EXPECT_EQ(lighting.get("lights_per_model").getInt(0), 4);
+		EXPECT_EQ(lightOf(lighting, "scene.sun").get("diffuse").toString(), "[255,200,150]");
+		EXPECT_EQ(lightOf(lighting, "scene.sun").get("azimuth").getNumber(), 200.0);
+		EXPECT_EQ(lightOf(lighting, "view.fill").get("azimuth").getNumber(), -80.0);
+		EXPECT_TRUE(lightOf(lighting, "view.fill").get("enabled").getBool());
+		const QImage pictured = screenshot(client);
+		EXPECT_GT(differingPixels(neutral, pictured), 100);
+		lighting = ok(client, "view.state").get("lighting");
+		EXPECT_TRUE(lighting.get("engine").get("frame_drawn").getBool()) << lighting.toString();
+		EXPECT_GE(lighting.get("engine").get("models").getInt(0), 1);
+		EXPECT_EQ(lightOf(lighting, "view.fill").get("models_lit").getInt(-1), lighting.get("engine").get("models").getInt(0));
+		// Reset Lighting, then the same call: the same picture
+		lighting = ok(client, "view.lighting", json("{\"reset\": true}")).get("lighting");
+		EXPECT_EQ(lighting.get("preset").getString(), "neutral");
+		EXPECT_LT(differingPixels(neutral, screenshot(client)), 10);
+		ok(client, "view.lighting", json(setup));
+		EXPECT_LT(differingPixels(pictured, screenshot(client)), 10);
+
+		// a refused call applies nothing of itself
+		const std::string before = ok(client, "view.state").get("lighting").get("lights").toString();
+		EXPECT_TRUE(refused(client, "view.lighting", json("{\"preset\": \"flat\", \"lights\": [{\"id\": \"view.rim\"}]}")).find("no light 'view.rim'")
+		    != std::string::npos);
+		EXPECT_TRUE(refused(client, "view.lighting", json("{\"lights\": [{\"id\": \"scene.sun\", \"distance\": 2}]}")).find("directional") != std::string::npos);
+		EXPECT_TRUE(refused(client, "view.lighting", json("{\"lights\": [{\"id\": \"view.key\", \"diffuse\": [1, 2]}]}")).find("[r, g, b]") != std::string::npos);
+		EXPECT_TRUE(refused(client, "view.lighting", json("{\"lights\": [{\"id\": \"view.key\", \"elevation\": 91}]}")).find("-90 to 90") != std::string::npos);
+		EXPECT_TRUE(refused(client, "view.lighting", json("{\"lights\": [{\"id\": \"view.key\", \"glow\": 1}]}")).find("a light takes id") != std::string::npos);
+		EXPECT_TRUE(refused(client, "view.lighting", json("{\"lights\": [{\"enabled\": true}]}")).find("the id of a light") != std::string::npos);
+		EXPECT_TRUE(refused(client, "view.lighting", json("{\"sets\": {\"sky\": true}}")).find("view, scene and file") != std::string::npos);
+		EXPECT_TRUE(refused(client, "view.lighting", json("{\"preset\": \"noon\"}")).find("neutral") != std::string::npos);
+		EXPECT_TRUE(refused(client, "view.lighting", json("{\"lights_per_model\": 7}")).find("1 to 6") != std::string::npos);
+		EXPECT_EQ(ok(client, "view.state").get("lighting").get("lights").toString(), before);
+		// null is an argument not given
+		ok(client, "view.lighting", json("{\"preset\": null, \"lights_per_model\": null, \"ambient\": null, \"background\": null, \"lights\": [{\"id\": \"view.key\", \"diffuse\": null}]}"));
+		EXPECT_EQ(ok(client, "view.state").get("lighting").get("lights").toString(), before);
+		EXPECT_EQ(ok(client, "view.state").get("lighting").get("lights_per_model").getInt(0), 4);
+
+		// the lights of a glTF, switched by their ids
+		ok(client, "doc.open", json("{\"path\": \"models/lamps.gltf\"}"), 70000);
+		lighting = ok(client, "view.state").get("lighting");
+		EXPECT_EQ(lighting.get("sets").get("file").getString(), "on") << lighting.toString();
+		ASSERT_EQ(lighting.get("lights").size(), 7u);
+		std::string red;
+		for (uint i = 0; i < lighting.get("lights").size(); ++i)
+			if (lighting.get("lights").at(i).get("name").getString() == "RedLamp")
+				red = lighting.get("lights").at(i).get("id").getString();
+		ASSERT_FALSE(red.empty());
+		const CJsonValue &lamp = lightOf(lighting, red);
+		EXPECT_EQ(lamp.get("set").getString(), "file");
+		EXPECT_EQ(lamp.get("role").getString(), "point");
+		EXPECT_NEAR(lamp.get("position").at(0).getNumber(), -0.6, 1e-4);
+		EXPECT_NEAR(lamp.get("attenuation").at(1).getNumber(), 1.0, 1e-3);
+		EXPECT_TRUE(lamp.get("static").getBool());
+		CJsonValue change = CJsonValue::object();
+		change.set("sets", json("{\"view\": false, \"scene\": false}"));
+		CJsonValue lamps = CJsonValue::array();
+		lamps.push(CJsonValue::object().set("id", red).set("enabled", false));
+		change.set("lights", lamps);
+		lighting = ok(client, "view.lighting", change).get("lighting");
+		EXPECT_EQ(lighting.get("sets").get("file").getString(), "partial");
+		EXPECT_EQ(lighting.get("sets").get("view").getString(), "off");
+		CJsonValue moved = CJsonValue::object();
+		CJsonValue movedLamps = CJsonValue::array();
+		movedLamps.push(CJsonValue::object().set("id", red).set("azimuth", 10));
+		moved.set("lights", movedLamps);
+		EXPECT_TRUE(refused(client, "view.lighting", moved).find("its place is the file's") != std::string::npos);
+
+		// the settings keep the built-in lights only
+		const CJsonValue kept = ok(client, "app.settings").get("view").get("lighting");
+		EXPECT_EQ(kept.get("lights").size(), 5u) << kept.toString();
+		EXPECT_EQ(kept.get("lights_per_model").getInt(0), 4);
 	});
 }
 

@@ -30,6 +30,7 @@
 #define NL_MATERIAL_EDITOR_MAIN_WINDOW_H
 
 #include "project.h"
+#include "viewport/lighting.h"
 #include "viewport/viewport_options.h"
 
 #include <QImage>
@@ -40,6 +41,8 @@
 
 class CEditorSettings;
 class CFolderTreeModel;
+class CLightingController;
+class CLightingPopup;
 class CSessionController;
 class IDocumentSession;
 class CMaterialPanel;
@@ -144,10 +147,18 @@ public:
 	QAction *playAction() const { return m_PlayAction; }
 	QAction *highlightAction() const { return m_HighlightAction; }
 	QComboBox *textureSetCombo() const { return m_TextureSet; }
-	/// The background and the lights of the view, as View > Background Colour and Lighting set them; a
-	/// change is applied to the view, the menus and the settings as those menus do.
+	/// The background of the view, as View > Background Colour sets it; a change is applied to the
+	/// view and the settings as that menu does.
 	const SViewportOptions &viewportOptions() const { return m_ViewportOptions; }
 	void setViewportOptions(const SViewportOptions &options) { applyViewportOptions(options); }
+	/// The lights of the view: the Lighting panel under the toolbar's lighting button, and View >
+	/// Lighting, its menu for the keyboard, work on it.
+	CLightingController *lighting() const { return m_Lighting; }
+	QToolButton *lightingButton() const { return m_LightingButton; }
+	CLightingPopup *lightingPopup() const { return m_LightingPopup; }
+	QMenu *lightingMenu() const { return m_LightingMenu; }
+	/// Drops the Lighting panel down from the toolbar's button.
+	void showLightingPanel();
 
 	// --- status bar
 	void showHint(const QString &text, int timeout = 0);
@@ -203,8 +214,12 @@ private:
 	void onDriverFailed(const QString &message);
 	void updateRecentRoots();
 	void applyViewportOptions(const SViewportOptions &options);
-	void chooseColour(int which);
-	void setLightDirection(float azimuth, float elevation);
+	void chooseBackground();
+	void createLightingMenu();
+	/// The switches of View > Lighting after the lighting.
+	void updateLightingMenu();
+	/// The entries of the File Lights menu after the lights of the shown model.
+	void rebuildFileLightsMenu();
 	void showAbout();
 	QString projectKey() const;
 	void updateTitle();
@@ -250,10 +265,14 @@ private:
 	QAction *m_ViewUndoAction = nullptr;
 	QAction *m_ViewRedoAction = nullptr;
 	QAction *m_BackgroundAction = nullptr;
-	QAction *m_KeyLightAction = nullptr;
-	QAction *m_KeyColourAction = nullptr;
-	QAction *m_AmbientColourAction = nullptr;
-	QActionGroup *m_LightDirectionGroup = nullptr;
+	CLightingController *m_Lighting = nullptr;
+	QToolButton *m_LightingButton = nullptr;
+	CLightingPopup *m_LightingPopup = nullptr;
+	QMenu *m_LightingMenu = nullptr;
+	QMenu *m_LightSetMenus[LightSetCount] = { nullptr, nullptr, nullptr };
+	QActionGroup *m_PresetGroup = nullptr;
+	QAction *m_ResetLightingAction = nullptr;
+	QAction *m_LightingPanelAction = nullptr;
 	QActionGroup *m_DriverGroup = nullptr;
 	QActionGroup *m_ThemeGroup = nullptr;
 	QAction *m_ResetLayoutAction = nullptr;

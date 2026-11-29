@@ -57,22 +57,49 @@ NLMISC::CRGBA colourValue(const QSettings *store, const QString &key, const NLMI
 	return NLMISC::CRGBA((uint8)colour.red(), (uint8)colour.green(), (uint8)colour.blue());
 }
 
-float angleValue(const QSettings *store, const QString &key, float defaultAngle, float minimum, float maximum, QStringList &problems)
+/// A number within bounds; `what` names it in the problem ("an angle", "a distance").
+float numberValue(const QSettings *store, const QString &key, float defaultValue, float minimum, float maximum, const char *what, const char *unit,
+    QStringList &problems)
 {
 	const QVariant value = store->value(key);
 	if (!value.isValid())
-		return defaultAngle;
+		return defaultValue;
 	bool ok = false;
-	const float angle = value.toFloat(&ok);
-	if (!ok || !std::isfinite(angle) || angle < minimum || angle > maximum)
+	const float number = value.toFloat(&ok);
+	if (!ok || !std::isfinite(number) || number < minimum || number > maximum)
 	{
-		problems << QString("Settings: '%1' in '%2' is '%3', not an angle from %4 to %5 degrees; the default is used until it is set again")
+		problems << QString("Settings: '%1' in '%2' is '%3', not %4 from %5 to %6%7; the default is used until it is set again")
+		                .arg(key, store->fileName(), value.toString(), QString::fromLatin1(what))
+		                .arg(minimum)
+		                .arg(maximum)
+		                .arg(QString::fromLatin1(unit));
+		return defaultValue;
+	}
+	return number;
+}
+
+uint countValue(const QSettings *store, const QString &key, uint defaultValue, uint minimum, uint maximum, QStringList &problems)
+{
+	const QVariant value = store->value(key);
+	if (!value.isValid())
+		return defaultValue;
+	bool ok = false;
+	const int number = value.toString().trimmed().toInt(&ok);
+	if (!ok || number < (int)minimum || number > (int)maximum)
+	{
+		problems << QString("Settings: '%1' in '%2' is '%3', not a whole number from %4 to %5; the default is used until it is set again")
 		                .arg(key, store->fileName(), value.toString())
 		                .arg(minimum)
 		                .arg(maximum);
-		return defaultAngle;
+		return defaultValue;
 	}
-	return angle;
+	return (uint)number;
+}
+
+/// The key of a field of a built-in light: "lighting/<id>/<field>".
+QString lightKey(const SLight &light, const char *field)
+{
+	return QString("lighting/%1/%2").arg(QString::fromStdString(light.Id), QString::fromLatin1(field));
 }
 
 bool switchValue(const QSettings *store, const QString &key, bool defaultValue, QStringList &problems)
@@ -193,22 +220,52 @@ SViewportOptions CEditorSettings::viewportOptions() const
 	const SViewportOptions defaults;
 	SViewportOptions options;
 	options.Background = colourValue(m_Store, "viewport/background", defaults.Background, m_Problems);
-	options.KeyLight = switchValue(m_Store, "viewport/keyLight", defaults.KeyLight, m_Problems);
-	options.KeyColor = colourValue(m_Store, "viewport/keyColor", defaults.KeyColor, m_Problems);
-	options.AmbientColor = colourValue(m_Store, "viewport/ambientColor", defaults.AmbientColor, m_Problems);
-	options.LightAzimuth = angleValue(m_Store, "viewport/lightAzimuth", defaults.LightAzimuth, -360.f, 360.f, m_Problems);
-	options.LightElevation = angleValue(m_Store, "viewport/lightElevation", defaults.LightElevation, -90.f, 90.f, m_Problems);
 	return options;
 }
 
 void CEditorSettings::setViewportOptions(const SViewportOptions &options)
 {
 	m_Store->setValue("viewport/background", colourText(options.Background));
-	m_Store->setValue("viewport/keyLight", options.KeyLight);
-	m_Store->setValue("viewport/keyColor", colourText(options.KeyColor));
-	m_Store->setValue("viewport/ambientColor", colourText(options.AmbientColor));
-	m_Store->setValue("viewport/lightAzimuth", options.LightAzimuth);
-	m_Store->setValue("viewport/lightElevation", options.LightElevation);
+	emit changed();
+}
+
+SLighting CEditorSettings::lighting() const
+{
+	SLighting lighting;
+	lighting.Ambient = colourValue(m_Store, "lighting/ambient", lighting.Ambient, m_Problems);
+	lighting.LightsPerModel = countValue(m_Store, "lighting/lightsPerModel", lighting.LightsPerModel, 1, SLighting::MostLightsPerModel, m_Problems);
+	for (SLight &light : lighting.Lights)
+	{
+		if (!light.builtin())
+			continue;
+		light.Enabled = switchValue(m_Store, lightKey(light, "enabled"), light.Enabled, m_Problems);
+		light.Ambient = colourValue(m_Store, lightKey(light, "ambient"), light.Ambient, m_Problems);
+		light.Diffuse = colourValue(m_Store, lightKey(light, "diffuse"), light.Diffuse, m_Problems);
+		light.Specular = colourValue(m_Store, lightKey(light, "specular"), light.Specular, m_Problems);
+		light.Azimuth = numberValue(m_Store, lightKey(light, "azimuth"), light.Azimuth, -360.f, 360.f, "an angle", " degrees", m_Problems);
+		light.Elevation = numberValue(m_Store, lightKey(light, "elevation"), light.Elevation, -90.f, 90.f, "an angle", " degrees", m_Problems);
+		light.Distance = numberValue(m_Store, lightKey(light, "distance"), light.Distance, MinLightDistance, MaxLightDistance, "a distance",
+		    " scene radii", m_Problems);
+	}
+	return lighting;
+}
+
+void CEditorSettings::setLighting(const SLighting &lighting)
+{
+	m_Store->setValue("lighting/ambient", colourText(lighting.Ambient));
+	m_Store->setValue("lighting/lightsPerModel", (int)lighting.LightsPerModel);
+	for (const SLight &light : lighting.Lights)
+	{
+		if (!light.builtin())
+			continue;
+		m_Store->setValue(lightKey(light, "enabled"), light.Enabled);
+		m_Store->setValue(lightKey(light, "ambient"), colourText(light.Ambient));
+		m_Store->setValue(lightKey(light, "diffuse"), colourText(light.Diffuse));
+		m_Store->setValue(lightKey(light, "specular"), colourText(light.Specular));
+		m_Store->setValue(lightKey(light, "azimuth"), light.Azimuth);
+		m_Store->setValue(lightKey(light, "elevation"), light.Elevation);
+		m_Store->setValue(lightKey(light, "distance"), light.Distance);
+	}
 	emit changed();
 }
 

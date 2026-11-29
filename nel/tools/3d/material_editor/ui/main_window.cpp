@@ -58,6 +58,8 @@
 #include "icons.h"
 #include "theme.h"
 #include "ui/folder_tree_model.h"
+#include "ui/lighting_controller.h"
+#include "ui/lighting_panel.h"
 #include "ui/material_list_model.h"
 #include "ui/material_panel.h"
 #include "ui/materials_panel.h"
@@ -65,6 +67,7 @@
 #include "ui/model_list_model.h"
 #include "ui/panel_frame.h"
 #include "ui/session_controller.h"
+#include "viewport/scene_binding.h"
 #include "viewport/viewport_widget.h"
 #include "widgets/rollout.h"
 
@@ -80,6 +83,9 @@ const char *s_CentreName = "centre";
 /// Proportions of the sketch, in percent.
 const int s_LeftColumn = 25;
 const int s_RightColumn = 30;
+
+/// View > Lighting > File Lights lists this many lights of a file; the panel lists them all.
+const int s_FileLightsInMenu = 40;
 
 QColor toQColor(const NLMISC::CRGBA &colour)
 {
@@ -114,6 +120,8 @@ CMainWindow::CMainWindow(CEditorSettings *settings, TViewportDriver driver, QWid
 	qApp->installEventFilter(this);
 	createActions();
 	createPanels();
+	m_Lighting = new CLightingController(m_Settings, &m_Viewport->core(), this);
+	m_LightingPopup = new CLightingPopup(m_Lighting, this, this);
 	createMenus();
 	createToolBar();
 	createStatusBar();
@@ -138,6 +146,10 @@ void CMainWindow::setSession(IDocumentSession *session)
 {
 	delete m_Controller;
 	m_Controller = session ? new CSessionController(this, session, m_Settings, this) : nullptr;
+	// the lights of the shown model are the File set of the lighting
+	m_Lighting->setDocument(m_Controller ? m_Controller->activeDocument() : nullptr);
+	if (m_Controller)
+		connect(m_Controller->scene(), &CSceneBinding::documentShown, m_Lighting, &CLightingController::setDocument);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -194,44 +206,7 @@ void CMainWindow::createActions()
 
 	m_BackgroundAction = new QAction(Icons::background(), "&Background Colour...", this);
 	m_BackgroundAction->setToolTip("Background colour of the view");
-	connect(m_BackgroundAction, &QAction::triggered, this, [this]() { chooseColour(0); });
-
-	m_KeyLightAction = new QAction(Icons::lighting(), "&Key Light", this);
-	m_KeyLightAction->setCheckable(true);
-	m_KeyLightAction->setToolTip("The key light of the view on or off; the ambient light stays");
-	connect(m_KeyLightAction, &QAction::toggled, this, [this](bool on) {
-		SViewportOptions options = m_ViewportOptions;
-		options.KeyLight = on;
-		applyViewportOptions(options);
-	});
-	m_KeyColourAction = new QAction("Key Light &Colour...", this);
-	connect(m_KeyColourAction, &QAction::triggered, this, [this]() { chooseColour(1); });
-	m_AmbientColourAction = new QAction("&Ambient Colour...", this);
-	connect(m_AmbientColourAction, &QAction::triggered, this, [this]() { chooseColour(2); });
-
-	// where the key light comes from, relative to the camera
-	struct SDirection
-	{
-		const char *Label;
-		float Azimuth;
-		float Elevation;
-	};
-	static const SDirection s_Directions[] = {
-		{ "From the Upper &Left", 40.f, 35.f },
-		{ "From the Upper &Right", -40.f, 35.f },
-		{ "From A&bove", 0.f, 80.f },
-		{ "From the &Camera", 0.f, 0.f },
-	};
-	m_LightDirectionGroup = new QActionGroup(this);
-	for (const SDirection &direction : s_Directions)
-	{
-		QAction *action = new QAction(direction.Label, m_LightDirectionGroup);
-		action->setCheckable(true);
-		const float azimuth = direction.Azimuth;
-		const float elevation = direction.Elevation;
-		action->setData(QPointF(azimuth, elevation));
-		connect(action, &QAction::triggered, this, [this, azimuth, elevation]() { setLightDirection(azimuth, elevation); });
-	}
+	connect(m_BackgroundAction, &QAction::triggered, this, &CMainWindow::chooseBackground);
 
 	m_DriverGroup = new QActionGroup(this);
 	for (int i = 0; i < ViewportDriverCount; ++i)
@@ -409,12 +384,8 @@ void CMainWindow::createMenus()
 	view->addAction(m_PlayAction);
 	view->addSeparator();
 	view->addAction(m_BackgroundAction);
-	QMenu *lighting = view->addMenu(Icons::lighting(), "&Lighting");
-	lighting->addAction(m_KeyLightAction);
-	lighting->addAction(m_KeyColourAction);
-	lighting->addAction(m_AmbientColourAction);
-	lighting->addSeparator();
-	lighting->addActions(m_LightDirectionGroup->actions());
+	m_LightingMenu = view->addMenu(Icons::lighting(), "&Lighting");
+	createLightingMenu();
 	QMenu *drivers = view->addMenu("&Driver");
 	drivers->addActions(m_DriverGroup->actions());
 	QMenu *themes = view->addMenu("&Theme");
@@ -440,7 +411,14 @@ void CMainWindow::createToolBar()
 	toolBar->addSeparator();
 	toolBar->addAction(m_FrameAction);
 	toolBar->addAction(m_BackgroundAction);
-	toolBar->addAction(m_KeyLightAction);
+	m_LightingButton = new QToolButton();
+	m_LightingButton->setObjectName("lightingButton");
+	m_LightingButton->setIcon(Icons::lighting());
+	m_LightingButton->setText("Lighting");
+	m_LightingButton->setToolTip("Lighting: the presets and every light of the view, of the scene and of the file");
+	m_LightingButton->setAutoRaise(true);
+	connect(m_LightingButton, &QToolButton::clicked, this, &CMainWindow::showLightingPanel);
+	toolBar->addWidget(m_LightingButton);
 	toolBar->addAction(m_PlayAction);
 	toolBar->addSeparator();
 	QLabel *label = new QLabel(" Texture set ");
@@ -829,37 +807,132 @@ void CMainWindow::applyViewportOptions(const SViewportOptions &options)
 {
 	m_ViewportOptions = options;
 	m_Viewport->setOptions(options);
-	m_KeyLightAction->blockSignals(true);
-	m_KeyLightAction->setChecked(options.KeyLight);
-	m_KeyLightAction->blockSignals(false);
-	for (QAction *action : m_LightDirectionGroup->actions())
-	{
-		const QPointF direction = action->data().toPointF();
-		action->setChecked(qFuzzyCompare((float)direction.x() + 1000.f, options.LightAzimuth + 1000.f)
-		    && qFuzzyCompare((float)direction.y() + 1000.f, options.LightElevation + 1000.f));
-	}
 	if (m_Settings->viewportOptions() != options)
 		m_Settings->setViewportOptions(options);
 }
 
-void CMainWindow::chooseColour(int which)
+void CMainWindow::chooseBackground()
 {
 	SViewportOptions options = m_ViewportOptions;
-	NLMISC::CRGBA *target = which == 0 ? &options.Background : (which == 1 ? &options.KeyColor : &options.AmbientColor);
-	const char *titles[] = { "Background Colour", "Key Light Colour", "Ambient Colour" };
-	const QColor colour = QColorDialog::getColor(toQColor(*target), this, titles[which]);
+	const QColor colour = QColorDialog::getColor(toQColor(options.Background), this, "Background Colour");
 	if (!colour.isValid())
 		return;
-	*target = toRgba(colour);
+	options.Background = toRgba(colour);
 	applyViewportOptions(options);
 }
 
-void CMainWindow::setLightDirection(float azimuth, float elevation)
+// ---------------------------------------------------------------------------------------------
+// Lighting
+
+void CMainWindow::showLightingPanel()
 {
-	SViewportOptions options = m_ViewportOptions;
-	options.LightAzimuth = azimuth;
-	options.LightElevation = elevation;
-	applyViewportOptions(options);
+	m_LightingPopup->showBelow(m_LightingButton && m_LightingButton->isVisible() ? (QWidget *)m_LightingButton : (QWidget *)m_Viewport);
+}
+
+void CMainWindow::createLightingMenu()
+{
+	QMenu *menu = m_LightingMenu;
+	for (int s = 0; s < LightSetCount; ++s)
+	{
+		const TLightSet set = (TLightSet)s;
+		m_LightSetMenus[set] = menu->addMenu(QString("&%1 Lights").arg(lightSetLabel(set)));
+		m_LightSetMenus[set]->setObjectName(QString("lightingMenu_%1").arg(lightSetName(set)));
+	}
+	// the built-in lights stay; the lights of the file follow the shown model
+	for (int s = LightSetView; s <= LightSetScene; ++s)
+	{
+		const TLightSet set = (TLightSet)s;
+		QMenu *setMenu = m_LightSetMenus[set];
+		const std::vector<const SLight *> lights = m_Lighting->lighting().lightsOf(set);
+		for (const SLight *light : lights)
+		{
+			QAction *action = setMenu->addAction(QString("&%1").arg(QString::fromUtf8(light->Name.c_str())));
+			action->setCheckable(true);
+			action->setData(QString::fromStdString(light->Id));
+			const std::string id = light->Id;
+			connect(action, &QAction::triggered, this, [this, id](bool checked) { m_Lighting->setLightEnabled(id, checked); });
+		}
+		setMenu->addSeparator();
+		connect(setMenu->addAction("All &On"), &QAction::triggered, this, [this, set]() { m_Lighting->setSetEnabled(set, true); });
+		connect(setMenu->addAction("All O&ff"), &QAction::triggered, this, [this, set]() { m_Lighting->setSetEnabled(set, false); });
+	}
+	menu->addSeparator();
+	m_PresetGroup = new QActionGroup(this);
+	for (int i = 0; i < LightingPresetCount; ++i)
+	{
+		const TLightingPreset preset = (TLightingPreset)i;
+		QAction *action = new QAction(QString::fromLatin1(lightingPresetLabel(preset)), m_PresetGroup);
+		action->setCheckable(true);
+		connect(action, &QAction::triggered, this, [this, preset]() { m_Lighting->applyPreset(preset); });
+		menu->addAction(action);
+	}
+	menu->addSeparator();
+	m_ResetLightingAction = menu->addAction("&Reset Lighting");
+	m_ResetLightingAction->setToolTip("The built-in lights in their places with Neutral Studio; the lights of the file switched on");
+	connect(m_ResetLightingAction, &QAction::triggered, m_Lighting, &CLightingController::reset);
+	m_LightingPanelAction = menu->addAction("Lighting &Panel...");
+	connect(m_LightingPanelAction, &QAction::triggered, this, &CMainWindow::showLightingPanel);
+
+	connect(m_Lighting, &CLightingController::lightingChanged, this, &CMainWindow::updateLightingMenu);
+	connect(m_Lighting, &CLightingController::fileLightsChanged, this, &CMainWindow::rebuildFileLightsMenu);
+	rebuildFileLightsMenu();
+}
+
+void CMainWindow::rebuildFileLightsMenu()
+{
+	QMenu *setMenu = m_LightSetMenus[LightSetFile];
+	setMenu->clear();
+	const std::vector<const SLight *> lights = m_Lighting->lighting().lightsOf(LightSetFile);
+	if (lights.empty())
+	{
+		QAction *none = setMenu->addAction(m_Lighting->fileMessage().isEmpty() ? QString("This file has no lights.") : m_Lighting->fileMessage());
+		none->setEnabled(false);
+	}
+	for (size_t i = 0; i < lights.size() && (int)i < s_FileLightsInMenu; ++i)
+	{
+		const SLight *light = lights[i];
+		QString text = QString::fromUtf8(light->Name.c_str());
+		text.replace('&', "&&");
+		QAction *action = setMenu->addAction(text);
+		action->setCheckable(true);
+		action->setEnabled(light->Decoded);
+		action->setData(QString::fromStdString(light->Id));
+		const std::string id = light->Id;
+		connect(action, &QAction::triggered, this, [this, id](bool checked) { m_Lighting->setLightEnabled(id, checked); });
+	}
+	if ((int)lights.size() > s_FileLightsInMenu)
+	{
+		QAction *more = setMenu->addAction(QString("%1 more in the Lighting panel").arg((int)lights.size() - s_FileLightsInMenu));
+		more->setEnabled(false);
+	}
+	if (!lights.empty())
+	{
+		const TLightSet set = LightSetFile;
+		setMenu->addSeparator();
+		connect(setMenu->addAction("All &On"), &QAction::triggered, this, [this, set]() { m_Lighting->setSetEnabled(set, true); });
+		connect(setMenu->addAction("All O&ff"), &QAction::triggered, this, [this, set]() { m_Lighting->setSetEnabled(set, false); });
+	}
+	updateLightingMenu();
+}
+
+void CMainWindow::updateLightingMenu()
+{
+	const SLighting &lighting = m_Lighting->lighting();
+	for (int s = 0; s < LightSetCount; ++s)
+	{
+		for (QAction *action : m_LightSetMenus[s]->actions())
+		{
+			if (!action->isCheckable())
+				continue;
+			const SLight *light = lighting.find(action->data().toString().toStdString());
+			action->setChecked(light && light->Enabled);
+		}
+	}
+	// the preset the lighting matches; none checked when it matches none
+	const int preset = m_Lighting->preset();
+	const QList<QAction *> presets = m_PresetGroup->actions();
+	for (int i = 0; i < presets.size(); ++i)
+		presets[i]->setChecked(i == preset);
 }
 
 void CMainWindow::showAbout()

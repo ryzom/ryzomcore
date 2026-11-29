@@ -48,18 +48,10 @@ const char *viewportDriverLabel(TViewportDriver driver);
 /// The driver of a name; false for an unknown name.
 bool viewportDriverFromName(const std::string &name, TViewportDriver &driver);
 
-/// What the user sets on the view: background and lights.
+/// What the user sets on the view besides its lights (lighting.h): the background.
 struct SViewportOptions
 {
 	NLMISC::CRGBA Background;
-	/// The key light on or off; the ambient light stays.
-	bool KeyLight;
-	NLMISC::CRGBA KeyColor;
-	NLMISC::CRGBA AmbientColor;
-	/// Where the key light comes from, relative to the camera: degrees from behind the camera toward
-	/// its left, and degrees above the view direction. The light follows the view.
-	float LightAzimuth;
-	float LightElevation;
 
 	SViewportOptions();
 	bool operator==(const SViewportOptions &other) const;

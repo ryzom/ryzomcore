@@ -67,16 +67,10 @@ bool viewportDriverFromName(const std::string &name, TViewportDriver &driver)
 
 SViewportOptions::SViewportOptions()
     : Background(78, 80, 84)
-    , KeyLight(true)
-    , KeyColor(255, 250, 240)
-    , AmbientColor(72, 74, 80)
-    , LightAzimuth(40.f)
-    , LightElevation(35.f)
 {
 }
 
 bool SViewportOptions::operator==(const SViewportOptions &other) const
 {
-	return Background == other.Background && KeyLight == other.KeyLight && KeyColor == other.KeyColor
-	    && AmbientColor == other.AmbientColor && LightAzimuth == other.LightAzimuth && LightElevation == other.LightElevation;
+	return Background == other.Background;
 }

@@ -1192,7 +1192,7 @@ QAction *findAction(CEditorCtrl &ctrl, const QString &given, QString &error)
 	}
 	if (matches.size() == 1)
 		return matches.first();
-	error = matches.isEmpty() ? QString("no action '%1': give its text as in the menus (Save, Frame All) or its menu path (View/Lighting/Key Light)").arg(given)
+	error = matches.isEmpty() ? QString("no action '%1': give its text as in the menus (Save, Frame All) or its menu path (View/Lighting/View Lights/Key)").arg(given)
 	                          : QString("several actions are '%1': give the menu path (File/Save)").arg(given);
 	return nullptr;
 }
