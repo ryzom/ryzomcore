@@ -90,3 +90,23 @@ TARGET_COMPILE_DEFINITIONS(zone_painter PRIVATE
 	"ZONE_PAINTER_FONT=\"${NL_GRAPHICS_DIR}/fonts/ingame.ttf\"")
 
 INSTALL(TARGETS zone_painter RUNTIME DESTINATION bin COMPONENT toolsmisc)
+
+# Saves of the painter, run as a program in its headless modes (no window, no 3D driver) over the
+# landscape files of NEL_GRAPHICS_DIR, checked with the document class of the library; skipped
+# when NEL_GRAPHICS_DIR is not set.
+IF(COMMAND add_test_executable)
+	add_test_executable(zone_painter_save_test
+		tests/zone_painter_save.test.cpp
+	)
+	target_link_libraries(zone_painter_save_test
+		PRIVATE
+		pipeline_max
+		NeL::misc
+	)
+	target_compile_definitions(zone_painter_save_test
+		PRIVATE
+		ZONE_PAINTER_EXE="$<TARGET_FILE:zone_painter>"
+		ZONE_PAINTER_TEST_SCRATCH="${CMAKE_CURRENT_BINARY_DIR}/zone_painter_save_test_scratch"
+	)
+	add_dependencies(zone_painter_save_test zone_painter)
+ENDIF()

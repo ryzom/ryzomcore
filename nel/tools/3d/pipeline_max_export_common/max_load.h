@@ -45,6 +45,7 @@ class CClassDirectory3;
 class CConfig;
 class CScene;
 class CSceneClassRegistry;
+class CMaxDocument;
 }
 }
 
@@ -58,11 +59,18 @@ struct SLoadedMax
 	/// Only with loadConfig: the parsed Config stream (scripted plugin definitions), NULL when
 	/// the file has none
 	PIPELINE::MAX::CConfig *Config;
+	/// Only with loadMaxDocument: the document the file was loaded through, which owns Dll, Cd
+	/// and Scene (they point into it) and saves the file; NULL otherwise
+	PIPELINE::MAX::CMaxDocument *Document;
+	/// Only with loadMaxDocument, when the document class did not take the file: why (the file is
+	/// loaded without a document, and cannot be saved)
+	std::string DocumentError;
 	SLoadedMax()
 	    : Dll(nullptr)
 	    , Cd(nullptr)
 	    , Scene(nullptr)
 	    , Config(nullptr)
+	    , Document(nullptr)
 	{
 	}
 };
@@ -76,6 +84,19 @@ PIPELINE::MAX::CSceneClassRegistry *sceneRegistry();
 // CConfig::findScriptClass). Returns false and leaves lm empty on failure. Caller owns the
 // pointers (or use loadMaxFileCached).
 bool loadMaxFile(const std::string &path, SLoadedMax &lm, bool loadConfig = false);
+
+// Load a .max file to edit and save it: through a PIPELINE::MAX::CMaxDocument (no Config), which
+// lm.Document owns along with the parsed streams. A file whose Scene does not rebuild byte for
+// byte loads with its document, whose save says why (CMaxDocument::isWritable). A file the
+// document class does not take (other entries than root streams, stream names it cannot keep, a
+// Scene that cannot be rebuilt) loads as loadMaxFile does, without a document: lm.DocumentError
+// says why, and it cannot be saved. Both print a warning. Returns false with err set when the
+// file cannot be read or parsed at all. Free with freeLoadedMax.
+bool loadMaxDocument(const std::string &path, SLoadedMax &lm, std::string &err);
+
+// Free what loadMaxFile or loadMaxDocument put in lm (not the struct itself) and clear it. Never
+// for the results of loadMaxFileCached (the cache owns those).
+void freeLoadedMax(SLoadedMax &lm);
 
 // Cached load, keyed by path (also caches failure). Used for XRef and interface files.
 SLoadedMax *loadMaxFileCached(const std::string &path);
