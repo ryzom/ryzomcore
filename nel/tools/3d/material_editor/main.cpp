@@ -118,6 +118,10 @@ int main(int argc, char *argv[])
 #endif
 	}
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+	// the offscreen screen of Qt 5 has 100 dpi, the one of Qt 6 has 96: at 96 the window and its pictures are those of a
+	// display at 100 percent (scaled by QT_SCALE_FACTOR only), as with Qt 6
+	if (qgetenv("QT_QPA_PLATFORM").startsWith("offscreen") && qEnvironmentVariableIsEmpty("QT_FONT_DPI"))
+		qputenv("QT_FONT_DPI", "96");
 	// what Qt 6 does by itself: sizes follow the display scale, 125 percent included
 	QCoreApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
 	QCoreApplication::setAttribute(Qt::AA_UseHighDpiPixmaps);

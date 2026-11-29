@@ -60,6 +60,12 @@ public:
 		if (qEnvironmentVariableIsEmpty("QT_QPA_FONTDIR") && !qEnvironmentVariableIsEmpty("WINDIR"))
 			qputenv("QT_QPA_FONTDIR", qgetenv("WINDIR") + "/Fonts");
 #endif
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+		// the offscreen screen of Qt 5 has 100 dpi, the one of Qt 6 has 96: the layout tests measure the texts as a display
+		// at 100 percent shows them
+		if (qEnvironmentVariableIsEmpty("QT_FONT_DPI"))
+			qputenv("QT_FONT_DPI", "96");
+#endif
 		m_Argv[0] = m_Name;
 		m_Argv[1] = nullptr;
 		m_Argc = 1;
