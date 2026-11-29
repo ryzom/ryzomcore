@@ -27,10 +27,33 @@
 #ifndef NL_MATERIAL_EDITOR_MATERIALS_PANEL_H
 #define NL_MATERIAL_EDITOR_MATERIALS_PANEL_H
 
+#include <QStyledItemDelegate>
 #include <QWidget>
 
 class CMaterialListModel;
 class QListView;
+
+/// The sample slot of the legacy material editor: a square with a frame around the sample, white
+/// for the selected slot, the name under it, and a mark in a corner for a Multi/Sub-Object (top
+/// right) and for a material that cannot be edited (bottom right).
+class CSampleSlotDelegate : public QStyledItemDelegate
+{
+	Q_OBJECT
+
+public:
+	explicit CSampleSlotDelegate(QObject *parent = nullptr);
+
+	void setSampleSize(int size) { m_SampleSize = size; }
+	int sampleSize() const { return m_SampleSize; }
+	/// The square of the sample in a cell.
+	QRect slotRect(const QRect &cell) const;
+
+	void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override;
+	QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override;
+
+private:
+	int m_SampleSize = 64;
+};
 
 /// The grid of sample slots. Selecting a slot reports the material id; the model comes from the
 /// document (CMaterialListModel).
@@ -45,6 +68,7 @@ public:
 	void setModel(CMaterialListModel *model);
 	CMaterialListModel *model() const { return m_Model; }
 	QListView *view() const { return m_View; }
+	CSampleSlotDelegate *delegate() const { return m_Delegate; }
 
 	/// The side of the samples, in device independent pixels; the model is told.
 	void setSampleSize(int size);
@@ -64,6 +88,7 @@ private:
 	void onCurrentChanged();
 
 	QListView *m_View;
+	CSampleSlotDelegate *m_Delegate;
 	CMaterialListModel *m_Model = nullptr;
 	int m_SampleSize = 64;
 };

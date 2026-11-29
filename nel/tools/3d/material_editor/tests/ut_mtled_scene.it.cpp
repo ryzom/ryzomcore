@@ -1,0 +1,492 @@
+/**
+ * \file ut_mtled_scene.it.cpp
+ * \brief The document in the view, drawn by each driver in a hidden window: live materials,
+ * textures from the resolved files, texture sets, picking, and the samples of the panels.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include <QApplication>
+#include <QDir>
+#include <QFont>
+#include <QImage>
+#include <QListView>
+#include <QUndoStack>
+
+#include "hidden_window.h"
+#include "review_support.h"
+#include "test_events.h"
+#include "test_tree.h"
+#include "ui/material_list_model.h"
+#include "ui/materials_panel.h"
+#include "ui/memory_document.h"
+#include "ui/multi_sub_panel.h"
+#include "ui/sample_cache.h"
+#include "viewport/preview_material.h"
+#include "viewport/sample_renderer.h"
+#include "viewport/scene_binding.h"
+#include "viewport/test_sphere.h"
+#include "viewport/viewport_core.h"
+
+#include <nel/misc/bitmap.h>
+#include <nel/misc/path.h>
+
+#include <nel/3d/material.h>
+#include <nel/3d/mesh.h>
+
+#include <gtest/gtest.h>
+
+using namespace NLMTL;
+
+namespace {
+
+const uint32 s_Size = 256;
+
+#ifdef NL_OS_WINDOWS
+
+/// A view in a hidden window with a memory document bound to it.
+class CSceneFixture
+{
+public:
+	explicit CSceneFixture(TViewportDriver driver)
+	    : m_Window(s_Size, s_Size)
+	    , Document(m_Scratch.filePath("project/graphics/model.max"))
+	    , Binding(&Core)
+	{
+		makeTestProject(m_Scratch);
+		SViewportOptions options;
+		Core.setOptions(options);
+		if (!m_Window.isValid())
+			Error = "the hidden window could not be made";
+		else
+			Ready = Core.init(driver, m_Window.child(), s_Size, s_Size, Error);
+		Graphics = m_Scratch.filePath("project/graphics");
+		QString error;
+		Document.setGraphicsFolder(Graphics, QStringList() << "textures", error);
+	}
+	~CSceneFixture()
+	{
+		Binding.setDocument(nullptr);
+		Core.release();
+	}
+
+	/// Draws a frame and reads it back.
+	bool frame(NLMISC::CBitmap &bitmap)
+	{
+		if (!Core.render(false))
+			return false;
+		Core.readBack(bitmap);
+		return bitmap.getWidth() == s_Size && bitmap.getHeight() == s_Size;
+	}
+
+	/// The pixel of a point of the scene.
+	QPoint pixelOf(const NLMISC::CVector &world)
+	{
+		Core.updateFrustum();
+		const NLMISC::CMatrix view = Core.navigation().getViewMatrix().inverted();
+		const NLMISC::CVector p = Core.frustum().project(view * world);
+		return QPoint((int)(p.x * (float)s_Size), (int)((1.f - p.y) * (float)s_Size));
+	}
+
+	IMaterialEditTarget *target(TMaterialId id) { return Document.materials()->editTarget(id); }
+	const CScratchDir &scratch() const { return m_Scratch; }
+
+private:
+	CScratchDir m_Scratch;
+	CHiddenWindow m_Window;
+
+public:
+	CViewportCore Core;
+	CMemoryDocument Document;
+	CSceneBinding Binding;
+	QString Graphics;
+	bool Ready = false;
+	std::string Error;
+};
+
+#define SCENE_OR_SKIP(f)                                             \
+	if (!(f).Ready)                                                  \
+	{                                                                \
+		if ((f).Error.find("cannot be loaded") != std::string::npos) \
+			GTEST_SKIP() << (f).Error;                               \
+		FAIL() << (f).Error;                                         \
+	}
+
+#endif
+
+/// An unlit material of a colour, no texture.
+CMaterialParams flatMaterial(const char *name, const CColorF &colour)
+{
+	CMaterialParams params = newMaterialParams(name);
+	params.bUnlighted = true;
+	params.cDiffuse = colour;
+	params.Slots[0].Enabled = false;
+	return params;
+}
+
+int countPixels(const NLMISC::CBitmap &frame, const QRect &area, const std::function<bool(const NLMISC::CRGBA &)> &test)
+{
+	int count = 0;
+	for (int y = area.top(); y <= area.bottom(); ++y)
+	{
+		for (int x = area.left(); x <= area.right(); ++x)
+			count += test(frame.getPixelColor(x, y)) ? 1 : 0;
+	}
+	return count;
+}
+
+void savePicture(const NLMISC::CBitmap &frame, const QString &name)
+{
+	saveReview(CSampleRenderer::toImage(frame), name);
+}
+
+void materialChangeChangesTheImage(TViewportDriver driver)
+{
+#ifdef NL_OS_WINDOWS
+	CSceneFixture f(driver);
+	SCENE_OR_SKIP(f);
+	const TMaterialId id = f.Document.addMaterial(flatMaterial("flat", CColorF(0.5f, 0.5f, 0.5f)));
+	NLMISC::CMatrix matrix;
+	matrix.identity();
+	f.Document.addNode("ball", buildSphereMesh(0.5f, 24, 12, testObjectMaterial()), matrix, std::vector<TMaterialId>(1, id));
+	f.Binding.setDocument(&f.Document);
+	EXPECT_EQ(f.Binding.placesOf(id).size(), 1);
+	NLMISC::CBitmap frame;
+	ASSERT_TRUE(f.frame(frame));
+	const NLMISC::CRGBA before = frame.getPixelColor(s_Size / 2, s_Size / 2);
+	EXPECT_NEAR(before.R, 128, 12);
+	EXPECT_NEAR(before.G, 128, 12);
+
+	// an edit through the target: the view's material follows
+	const int assigned = f.Binding.assignCount();
+	f.target(id)->requestEdit(CParamKey(P_cDiffuse), CParamValue::fromColor(CColorF(1.f, 0.1f, 0.f)), SInteraction::single());
+	EXPECT_GT(f.Binding.assignCount(), assigned);
+	ASSERT_TRUE(f.frame(frame));
+	const NLMISC::CRGBA after = frame.getPixelColor(s_Size / 2, s_Size / 2);
+	EXPECT_GT(after.R, 230);
+	EXPECT_LT(after.G, 50);
+	savePicture(frame, QString("scene_colour_%1.png").arg(viewportDriverName(driver)));
+
+	// undo brings the grey back
+	f.Document.undoStack()->undo();
+	ASSERT_TRUE(f.frame(frame));
+	EXPECT_NEAR(frame.getPixelColor(s_Size / 2, s_Size / 2).G, 128, 12);
+#else
+	(void)driver;
+	GTEST_SKIP() << "the hidden native window of this test is made for Windows only";
+#endif
+}
+
+void textureChangeLoadsTheResolvedFile(TViewportDriver driver)
+{
+#ifdef NL_OS_WINDOWS
+	CSceneFixture f(driver);
+	SCENE_OR_SKIP(f);
+	// the texture, and a file of the same name elsewhere on the search paths of NeL: the view must
+	// take the resolved one, never the other
+	ASSERT_TRUE(writeTestTexture(f.Graphics + "/textures/checks.tga", QColor(220, 20, 20), QColor(255, 255, 255)));
+	ASSERT_TRUE(writeTestTexture(f.Graphics + "/decoy/checks.tga", QColor(20, 200, 20), QColor(0, 0, 0)));
+	ASSERT_TRUE(writeTestTexture(f.Graphics + "/textures/blue.tga", QColor(20, 20, 220), QColor(255, 255, 255)));
+	NLMISC::CPath::addSearchPath((f.Graphics + "/decoy").toUtf8().constData(), false, false);
+
+	CMaterialParams params = flatMaterial("textured", CColorF(1.f, 1.f, 1.f));
+	params.Slots[0].Enabled = true;
+	const TMaterialId id = f.Document.addMaterial(params);
+	NLMISC::CMatrix matrix;
+	matrix.identity();
+	f.Document.addNode("ball", buildSphereMesh(0.5f, 24, 12, testObjectMaterial()), matrix, std::vector<TMaterialId>(1, id));
+	f.Binding.setDocument(&f.Document);
+
+	STextureChange change;
+	change.Kind = STextureChange::SetFile;
+	change.Slot = 0;
+	change.AbsolutePath = f.Graphics + "/textures/checks.tga";
+	f.target(id)->requestTextureChange(change);
+	ASSERT_EQ(f.Document.params(id)->Slots[0].Kind, TexMapBitmap);
+	NLMISC::CBitmap frame;
+	ASSERT_TRUE(f.frame(frame));
+	savePicture(frame, QString("scene_texture_%1.png").arg(viewportDriverName(driver)));
+	const QRect middle(s_Size / 2 - 40, s_Size / 2 - 40, 80, 80);
+	const int red = countPixels(frame, middle, [](const NLMISC::CRGBA &c) { return c.R > 180 && c.G < 80 && c.B < 80; });
+	const int white = countPixels(frame, middle, [](const NLMISC::CRGBA &c) { return c.R > 200 && c.G > 200 && c.B > 200; });
+	const int green = countPixels(frame, middle, [](const NLMISC::CRGBA &c) { return c.G > 150 && c.R < 80; });
+	EXPECT_GT(red, 300);
+	EXPECT_GT(white, 300);
+	EXPECT_EQ(green, 0) << "the file of the same name on the search paths was taken";
+
+	// a texture that does not resolve: the placeholder checks
+	f.target(id)->requestEdit(CParamKey(textureParam(0), TexFieldFile), CParamValue::fromString("R:\\graphics\\textures\\missing.tga"),
+	    SInteraction::single());
+	ASSERT_TRUE(f.frame(frame));
+	const int magenta = countPixels(frame, middle, [](const NLMISC::CRGBA &c) {
+		return std::abs((int)c.R - CPlaceholderTexture::Light.R) < 30 && c.G < 50 && std::abs((int)c.B - CPlaceholderTexture::Light.B) < 30;
+	});
+	EXPECT_GT(magenta, 300);
+	savePicture(frame, QString("scene_placeholder_%1.png").arg(viewportDriverName(driver)));
+
+	// a multi bitmap: the texture set chooses the file
+	f.target(id)->requestEdit(CParamKey(textureParam(0), TexFieldFile), CParamValue::fromString("R:\\graphics\\textures\\checks.tga"),
+	    SInteraction::single());
+	change.Kind = STextureChange::SetKind;
+	change.NewKind = TexMapMultiBitmap;
+	f.target(id)->requestTextureChange(change);
+	change.Kind = STextureChange::SetMultiFile;
+	change.MultiIndex = 1;
+	change.AbsolutePath = f.Graphics + "/textures/blue.tga";
+	f.target(id)->requestTextureChange(change);
+	ASSERT_EQ(f.Document.params(id)->Slots[0].Kind, TexMapMultiBitmap);
+	ASSERT_TRUE(f.frame(frame));
+	EXPECT_GT(countPixels(frame, middle, [](const NLMISC::CRGBA &c) { return c.R > 180 && c.B < 80; }), 300) << "the first set";
+	f.Binding.setTextureSet(1);
+	ASSERT_TRUE(f.frame(frame));
+	EXPECT_GT(countPixels(frame, middle, [](const NLMISC::CRGBA &c) { return c.B > 180 && c.R < 80; }), 300) << "the second set";
+	savePicture(frame, QString("scene_texture_set_%1.png").arg(viewportDriverName(driver)));
+	f.Binding.setTextureSet(5);
+	ASSERT_TRUE(f.frame(frame));
+	EXPECT_GT(countPixels(frame, middle, [](const NLMISC::CRGBA &c) { return c.R > 180 && c.B < 80; }), 300) << "an empty set shows the first";
+	NLMISC::CPath::clearMap();
+#else
+	(void)driver;
+	GTEST_SKIP() << "the hidden native window of this test is made for Windows only";
+#endif
+}
+
+void pickingReturnsTheMaterialUnderAPixel(TViewportDriver driver)
+{
+#ifdef NL_OS_WINDOWS
+	CSceneFixture f(driver);
+	SCENE_OR_SKIP(f);
+	const TMaterialId left = f.Document.addMaterial(flatMaterial("left", CColorF(0.8f, 0.2f, 0.2f)));
+	QVector<CMaterialParams> subs;
+	subs << flatMaterial("top", CColorF(0.2f, 0.8f, 0.2f)) << flatMaterial("bottom", CColorF(0.2f, 0.2f, 0.8f));
+	const TMaterialId multi = f.Document.addMultiSub("right", subs);
+	const QVector<TMaterialId> parts = f.Document.subMaterialIds(multi);
+	NLMISC::CMatrix matrix;
+	matrix.identity();
+	matrix.setPos(NLMISC::CVector(-0.6f, 0.f, 0.f));
+	f.Document.addNode("left_ball", buildSphereMesh(0.5f, 24, 12, testObjectMaterial()), matrix, std::vector<TMaterialId>(1, left));
+	matrix.setPos(NLMISC::CVector(0.6f, 0.f, 0.f));
+	f.Document.addNode("right_ball", buildBandedSphereMesh(0.5f, 24, 12, std::vector<NL3D::CMaterial>(2, testObjectMaterial())), matrix,
+	    std::vector<TMaterialId>(parts.begin(), parts.end()));
+	f.Binding.setDocument(&f.Document);
+
+	const QPoint leftCentre = f.pixelOf(NLMISC::CVector(-0.6f, 0.f, 0.f));
+	const QPoint rightTop = f.pixelOf(NLMISC::CVector(0.6f, -0.2f, 0.3f));
+	const QPoint rightBottom = f.pixelOf(NLMISC::CVector(0.6f, -0.2f, -0.3f));
+	EXPECT_EQ(f.Binding.pick(leftCentre.x(), leftCentre.y()), left);
+	EXPECT_EQ(f.Binding.pick(rightTop.x(), rightTop.y()), parts[0]);
+	EXPECT_EQ(f.Binding.pick(rightBottom.x(), rightBottom.y()), parts[1]);
+	EXPECT_EQ(f.Binding.pick(2, 2), 0u) << "the background";
+	EXPECT_EQ(f.Binding.pick(-1, 10), 0u);
+
+	// the picking pass leaves the view as it was
+	NLMISC::CBitmap frame;
+	ASSERT_TRUE(f.frame(frame));
+	const NLMISC::CRGBA shown = frame.getPixelColor(leftCentre.x(), leftCentre.y());
+	EXPECT_GT(shown.R, 150);
+	EXPECT_LT(shown.G, 90);
+	EXPECT_TRUE(f.Core.options().Background == frame.getPixelColor(2, 2));
+	savePicture(frame, QString("scene_pick_%1.png").arg(viewportDriverName(driver)));
+
+	// the flash of a selection lights the material up for a moment, then puts it back
+	f.Binding.setHighlightEnabled(true);
+	f.Binding.flash(left);
+	EXPECT_TRUE(f.Binding.isFlashing());
+	waitFor(CSceneBinding::FlashDuration / 2);
+	f.Binding.beforeFrame();
+	ASSERT_TRUE(f.frame(frame));
+	const NLMISC::CRGBA flashed = frame.getPixelColor(leftCentre.x(), leftCentre.y());
+	EXPECT_GT(flashed.G, shown.G + 40);
+	waitFor(CSceneBinding::FlashDuration);
+	f.Binding.beforeFrame();
+	EXPECT_FALSE(f.Binding.isFlashing());
+	ASSERT_TRUE(f.frame(frame));
+	EXPECT_EQ(frame.getPixelColor(leftCentre.x(), leftCentre.y()), shown);
+#else
+	(void)driver;
+	GTEST_SKIP() << "the hidden native window of this test is made for Windows only";
+#endif
+}
+
+} // namespace
+
+TEST(CUTMtledScene, materialChangeChangesTheImageOpenGl)
+{
+	materialChangeChangesTheImage(ViewportOpenGl);
+}
+
+TEST(CUTMtledScene, materialChangeChangesTheImageOpenGl3)
+{
+	materialChangeChangesTheImage(ViewportOpenGl3);
+}
+
+TEST(CUTMtledScene, materialChangeChangesTheImageDirect3d)
+{
+	materialChangeChangesTheImage(ViewportDirect3d);
+}
+
+TEST(CUTMtledScene, textureChangeLoadsTheResolvedFileOpenGl)
+{
+	textureChangeLoadsTheResolvedFile(ViewportOpenGl);
+}
+
+TEST(CUTMtledScene, textureChangeLoadsTheResolvedFileOpenGl3)
+{
+	textureChangeLoadsTheResolvedFile(ViewportOpenGl3);
+}
+
+TEST(CUTMtledScene, textureChangeLoadsTheResolvedFileDirect3d)
+{
+	textureChangeLoadsTheResolvedFile(ViewportDirect3d);
+}
+
+TEST(CUTMtledScene, pickingOpenGl)
+{
+	pickingReturnsTheMaterialUnderAPixel(ViewportOpenGl);
+}
+
+TEST(CUTMtledScene, pickingOpenGl3)
+{
+	pickingReturnsTheMaterialUnderAPixel(ViewportOpenGl3);
+}
+
+TEST(CUTMtledScene, pickingDirect3d)
+{
+	pickingReturnsTheMaterialUnderAPixel(ViewportDirect3d);
+}
+
+TEST(CUTMtledScene, previewTexturesWithoutADriver)
+{
+	// the placeholder is a picture of its own; an exact file that cannot be read becomes it
+	NLMISC::CBitmap bitmap;
+	CPlaceholderTexture::makePicture(bitmap);
+	EXPECT_EQ(bitmap.getWidth(), 16u);
+	EXPECT_TRUE(bitmap.getPixelColor(0, 0) == CPlaceholderTexture::Light);
+	std::string error;
+	EXPECT_FALSE(CPreviewTextureFile::loadFile(bitmap, "Z:/nowhere/missing.tga", error));
+	EXPECT_NE(error.find("missing.tga"), std::string::npos);
+
+	// the build of a parameter set: the textures read the resolver's files, a miss the placeholder
+	class CResolver : public IPreviewTextureResolver
+	{
+	public:
+		bool resolvePreviewTexture(const std::string &authored, std::string &path, std::string &message) const override
+		{
+			if (authored == "known.tga")
+			{
+				path = "C:/somewhere/known.tga";
+				return true;
+			}
+			message = "not found: " + authored;
+			return false;
+		}
+	} resolver;
+	CMaterialParams params = newMaterialParams("two");
+	params.Slots[0].Kind = TexMapBitmap;
+	params.Slots[0].File = "known.tga";
+	params.Slots[1].Enabled = true;
+	params.Slots[1].Kind = TexMapBitmap;
+	params.Slots[1].File = "unknown.tga";
+	NL3D::CMaterial material;
+	std::vector<std::string> errors, problems;
+	ASSERT_TRUE(buildPreviewMaterial(params, resolver, material, nullptr, errors, &problems));
+	CPreviewTextureFile *first = dynamic_cast<CPreviewTextureFile *>(material.getTexture(0));
+	ASSERT_TRUE(first);
+	EXPECT_EQ(first->path(), std::string("C:/somewhere/known.tga"));
+	EXPECT_TRUE(dynamic_cast<CPlaceholderTexture *>(material.getTexture(1)));
+	ASSERT_EQ(problems.size(), 1u);
+	EXPECT_NE(problems[0].find("unknown.tga"), std::string::npos);
+
+	// values NeL would stop on are refused with the reason
+	params.iShaderType = 42;
+	NL3D::CMaterial refused;
+	errors.clear();
+	EXPECT_FALSE(buildPreviewMaterial(params, resolver, refused, nullptr, errors, nullptr));
+	EXPECT_FALSE(errors.empty());
+}
+
+TEST(CUTMtledScene, panelsWithDrawnSamples)
+{
+#ifdef NL_OS_WINDOWS
+	CSceneFixture f(ViewportOpenGl);
+	SCENE_OR_SKIP(f);
+	CScratchDir scratch;
+	std::unique_ptr<CMemoryDocument> document(createReviewDocument(scratch, "stuff/house.max"));
+	CSampleRenderer renderer;
+	renderer.setDriver(f.Core.driver(), ViewportOpenGl);
+	CSampleCache cache;
+	cache.setRenderer([&](TMaterialId id, int size, QImage &image, QString &error) {
+		NL3D::CMaterial material;
+		if (!document->materials()->previewMaterial(id, material, error))
+			return false;
+		image = renderer.renderImage(material, size, error);
+		return !image.isNull();
+	});
+
+	for (int percent : { 100, 125 })
+	{
+		const double scale = percent / 100.0;
+		QFont font = QApplication::font();
+		font.setPointSizeF(font.pointSizeF() * scale);
+
+		CMaterialsPanel grid;
+		grid.setFont(font);
+		CMaterialGridModel model(&cache);
+		grid.setModel(&model);
+		grid.setSampleSize(qRound(64 * scale));
+		model.setList(document->materials());
+		grid.resize(qRound(300 * scale), qRound(250 * scale));
+		grid.show();
+		processEvents();
+		grid.selectMaterial(document->findMaterial("building"));
+		processEvents();
+		cache.flush();
+		processEvents();
+		const QImage gridImage = grid.grab().toImage();
+		saveReview(gridImage, QString("materials_grid_%1.png").arg(percent));
+		// drawn samples, not placeholders
+		EXPECT_FALSE(cache.hasPending());
+		EXPECT_TRUE(cache.error(document->findMaterial("stone_wall")).isEmpty()) << cache.error(document->findMaterial("stone_wall")).toStdString();
+
+		CMultiSubPanel multi(&cache);
+		multi.setFont(font);
+		multi.setMaterial(document->materials(), document->findMaterial("building"));
+		multi.setSelectedSlot(1);
+		multi.resize(qRound(480 * scale), qRound(170 * scale));
+		multi.show();
+		processEvents();
+		cache.flush();
+		processEvents();
+		saveReview(multi.grab().toImage(), QString("multi_sub_panel_%1.png").arg(percent));
+		EXPECT_EQ(multi.rowCount(), 3);
+	}
+
+	// the demo model in the view
+	f.Binding.setDocument(document.get());
+	NLMISC::CBitmap frame;
+	ASSERT_TRUE(f.frame(frame));
+	savePicture(frame, "scene_demo_opengl.png");
+	f.Binding.setDocument(nullptr);
+#else
+	GTEST_SKIP() << "the hidden native window of this test is made for Windows only";
+#endif
+}

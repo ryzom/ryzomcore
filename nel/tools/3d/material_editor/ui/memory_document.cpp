@@ -240,6 +240,18 @@ bool CMemoryTextureResolver::resolvePreviewTexture(const std::string &authored, 
 
 STextureResolution CMemoryTextureResolver::resolve(const std::string &authored) const
 {
+	STextureResolution resolution = resolveOnce(authored);
+	if (!resolution.ok() && m_Paths.valid() && !authored.empty())
+	{
+		// the folders may have changed since they were listed
+		m_Paths.clearCache();
+		resolution = resolveOnce(authored);
+	}
+	return resolution;
+}
+
+STextureResolution CMemoryTextureResolver::resolveOnce(const std::string &authored) const
+{
 	STextureResolution resolution;
 	if (authored.empty())
 	{
@@ -278,6 +290,8 @@ std::string CMemoryTextureResolver::authoredOf(const QString &absolutePath) cons
 {
 	if (m_Paths.valid())
 	{
+		// a file chosen now may be newer than the listings
+		m_Paths.clearCache();
 		const NLPIPELINE::CAssetPathResult result = m_Paths.toAuthoredPath(absolutePath.toUtf8().constData());
 		if (result.ok())
 			return result.Authored;

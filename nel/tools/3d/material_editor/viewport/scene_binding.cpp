@@ -1,0 +1,531 @@
+/**
+ * \file scene_binding.cpp
+ * \brief The open document in the view: its shapes, the live materials, the texture set, the
+ * highlight of the selected material, picking, and the playback of the texture animations.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include "viewport/scene_binding.h"
+#include "viewport/preview_material.h"
+#include "viewport/viewport_core.h"
+
+#include <nel/misc/bitmap.h>
+#include <nel/misc/common.h>
+#include <nel/misc/debug.h>
+
+#include <nel/3d/animation.h>
+#include <nel/3d/animation_set.h>
+#include <nel/3d/channel_mixer.h>
+#include <nel/3d/mesh_base.h>
+#include <nel/3d/mesh_base_instance.h>
+#include <nel/3d/texture_mem.h>
+#include <nel/3d/transform_shape.h>
+
+#include <algorithm>
+#include <cmath>
+
+namespace {
+
+/// The colour of the flash.
+const NLMISC::CRGBA s_FlashColour(255, 170, 40);
+
+/// The flat material of a pick code: the colour comes from a texture of one pixel, which no vertex
+/// colour and no light changes.
+NL3D::CMaterial pickMaterial(uint32 code, bool doubleSided)
+{
+	uint8 *pixel = new uint8[4];
+	pixel[0] = (uint8)(code & 0xff);
+	pixel[1] = (uint8)((code >> 8) & 0xff);
+	pixel[2] = (uint8)((code >> 16) & 0xff);
+	pixel[3] = 255;
+	NL3D::CTextureMem *texture = new NL3D::CTextureMem(pixel, 4, true, false, 1, 1);
+	texture->setShareName(NLMISC::toString("nl_material_editor:pick:%u", code));
+	texture->setFilterMode(NL3D::ITexture::Nearest, NL3D::ITexture::NearestMipMapOff);
+	NL3D::CMaterial material;
+	material.initUnlit();
+	material.setColor(NLMISC::CRGBA::White);
+	material.setTexture(0, texture);
+	material.texEnvOpRGB(0, NL3D::CMaterial::Replace);
+	material.texEnvArg0RGB(0, NL3D::CMaterial::Texture, NL3D::CMaterial::SrcColor);
+	material.texEnvOpAlpha(0, NL3D::CMaterial::Replace);
+	material.texEnvArg0Alpha(0, NL3D::CMaterial::Texture, NL3D::CMaterial::SrcAlpha);
+	material.setDoubleSided(doubleSided);
+	material.setZWrite(true);
+	material.setBlend(false);
+	material.setAlphaTest(false);
+	return material;
+}
+
+NLMISC::CRGBA mix(const NLMISC::CRGBA &a, const NLMISC::CRGBA &b, float t)
+{
+	NLMISC::CRGBA result;
+	result.blendFromui(a, b, (uint)(t * 256.f));
+	result.A = a.A;
+	return result;
+}
+
+} // namespace
+
+CSceneBinding::CSceneBinding(CViewportCore *core, QObject *parent)
+    : QObject(parent)
+    , m_Core(core)
+{
+}
+
+CSceneBinding::~CSceneBinding()
+{
+	releaseAnimations();
+}
+
+void CSceneBinding::setDocument(IEditorDocument *document)
+{
+	if (m_Document)
+	{
+		disconnect(m_Document, nullptr, this, nullptr);
+		if (m_Document->materials())
+			disconnect(m_Document->materials(), nullptr, this, nullptr);
+	}
+	m_Document = document;
+	if (document)
+	{
+		IMaterialList *list = document->materials();
+		connect(list, &IMaterialList::materialChanged, this, [this](TMaterialId id) { onMaterialChanged(id); });
+		connect(list, &IMaterialList::listChanged, this, &CSceneBinding::refreshMaterials);
+		connect(document, &IEditorDocument::nodesRebuilt, this, &CSceneBinding::onNodesRebuilt);
+		connect(document, &IEditorDocument::contentReplaced, this, &CSceneBinding::load);
+		connect(document, &QObject::destroyed, this, [this]() {
+			m_Document = nullptr;
+			unload();
+			m_Core->setTestObjectVisible(true);
+		});
+	}
+	load();
+}
+
+void CSceneBinding::unload()
+{
+	releaseAnimations();
+	m_Playing = false;
+	m_Flash = 0;
+	m_Nodes.clear();
+	m_Built.clear();
+	m_Core->clear();
+}
+
+void CSceneBinding::load()
+{
+	unload();
+	if (!m_Document)
+	{
+		m_Core->setTestObjectVisible(true);
+		emit animationAvailable(false);
+		return;
+	}
+	const std::vector<SPreviewNode> nodes = m_Document->previewNodes();
+	for (const SPreviewNode &node : nodes)
+		addNode(node);
+	// a new model: the three-quarter view on all of it
+	m_Core->resetView();
+	refreshMaterials();
+	emit animationAvailable(hasAnimation());
+}
+
+void CSceneBinding::addNode(const SPreviewNode &node)
+{
+	if (!node.Shape)
+		return;
+	SNodeInstance &entry = m_Nodes[node.Id];
+	entry.Instance = m_Core->addInstance(node.Shape, node.Matrix);
+	entry.Materials = node.Materials;
+}
+
+uint32 CSceneBinding::instanceOfNode(quint32 node) const
+{
+	std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.find(node);
+	return it == m_Nodes.end() ? 0 : it->second.Instance;
+}
+
+TMaterialId CSceneBinding::materialAt(uint32 instance, uint index) const
+{
+	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+	{
+		if (it->second.Instance == instance)
+			return index < it->second.Materials.size() ? it->second.Materials[index] : 0;
+	}
+	return 0;
+}
+
+QVector<QPair<uint32, uint>> CSceneBinding::placesOf(TMaterialId id) const
+{
+	QVector<QPair<uint32, uint>> places;
+	if (id == 0)
+		return places;
+	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+	{
+		for (uint i = 0; i < it->second.Materials.size(); ++i)
+		{
+			if (it->second.Materials[i] == id)
+				places.append(qMakePair(it->second.Instance, i));
+		}
+	}
+	return places;
+}
+
+NL3D::CMeshBaseInstance *CSceneBinding::meshInstance(uint32 instance) const
+{
+	NL3D::UInstance handle = m_Core->instance(instance);
+	if (handle.empty())
+		return nullptr;
+	return dynamic_cast<NL3D::CMeshBaseInstance *>(handle.getObjectPtr());
+}
+
+NL3D::CMaterial CSceneBinding::withTextureSet(const NL3D::CMaterial &material) const
+{
+	// as CMeshBaseInstance::selectTextureSet does with the shape's materials
+	NL3D::CMaterial result = material;
+	for (uint stage = 0; stage < NL3D::IDRV_MAT_MAXTEXTURES; ++stage)
+	{
+		NL3D::ITexture *texture = result.getTexture((uint8)stage);
+		if (texture && texture->isSelectable())
+			result.setTexture((uint8)stage, texture->buildNonSelectableVersion(m_TextureSet));
+	}
+	return result;
+}
+
+void CSceneBinding::assign(TMaterialId id, const NL3D::CMaterial &material)
+{
+	const QVector<QPair<uint32, uint>> places = placesOf(id);
+	if (places.isEmpty())
+		return;
+	const NL3D::CMaterial shown = withTextureSet(material);
+	for (const QPair<uint32, uint> &place : places)
+	{
+		NL3D::CMeshBaseInstance *instance = meshInstance(place.first);
+		// a water shape or another class without a material list shows what its build made
+		if (!instance || place.second >= instance->Materials.size())
+			continue;
+		instance->Materials[place.second] = shown;
+		// an animated material puts the defaults of its shape back on every evaluation: they follow the edit
+		NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>((NL3D::IShape *)instance->Shape);
+		if (NL3D::CMaterialBase *animated = mesh ? mesh->getAnimatedMaterial(place.second) : nullptr)
+			animated->copyFromMaterial(&instance->Materials[place.second]);
+		++m_AssignCount;
+	}
+}
+
+void CSceneBinding::buildMaterial(TMaterialId id)
+{
+	if (!m_Document || id == 0)
+		return;
+	NL3D::CMaterial material;
+	QString error;
+	if (!m_Document->materials()->previewMaterial(id, material, error))
+	{
+		// the panel lists why; the view shows that something is wrong
+		NL3D::CMaterial failed;
+		buildErrorMaterial(failed);
+		material = failed;
+	}
+	m_Built[id] = material;
+	assign(id, material);
+}
+
+void CSceneBinding::refreshMaterials()
+{
+	if (!m_Document)
+		return;
+	m_Built.clear();
+	QVector<TMaterialId> ids;
+	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+	{
+		for (TMaterialId id : it->second.Materials)
+		{
+			if (id != 0 && !ids.contains(id))
+				ids.append(id);
+		}
+	}
+	for (TMaterialId id : ids)
+		buildMaterial(id);
+	if (m_Playing)
+		setupAnimations();
+}
+
+void CSceneBinding::onMaterialChanged(TMaterialId id)
+{
+	if (m_Flash == id)
+		stopFlash();
+	if (!placesOf(id).isEmpty())
+		buildMaterial(id);
+}
+
+void CSceneBinding::onNodesRebuilt(const QVector<quint32> &rebuilt)
+{
+	if (!m_Document)
+		return;
+	const bool playing = m_Playing;
+	releaseAnimations();
+	const std::vector<SPreviewNode> nodes = m_Document->previewNodes();
+	QVector<TMaterialId> touched;
+	for (const SPreviewNode &node : nodes)
+	{
+		if (!rebuilt.contains(node.Id))
+			continue;
+		std::map<quint32, SNodeInstance>::iterator it = m_Nodes.find(node.Id);
+		if (it != m_Nodes.end())
+		{
+			m_Core->removeInstance(it->second.Instance);
+			m_Nodes.erase(it);
+		}
+		addNode(node);
+		for (TMaterialId id : node.Materials)
+		{
+			if (id != 0 && !touched.contains(id))
+				touched.append(id);
+		}
+	}
+	for (TMaterialId id : touched)
+		buildMaterial(id);
+	if (playing)
+		setupAnimations();
+}
+
+TMaterialId CSceneBinding::pick(int x, int y)
+{
+	if (!m_Core->isReady() || x < 0 || y < 0 || x >= (int)m_Core->width() || y >= (int)m_Core->height())
+		return 0;
+	// every place of a document material in a colour of its own; the rest hidden
+	struct SSaved
+	{
+		NL3D::CMeshBaseInstance *Instance;
+		uint Index;
+		NL3D::CMaterial Material;
+	};
+	std::vector<SSaved> saved;
+	std::vector<TMaterialId> codes;
+	std::vector<NL3D::UInstance> hidden;
+	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+	{
+		NL3D::CMeshBaseInstance *instance = meshInstance(it->second.Instance);
+		if (!instance)
+		{
+			NL3D::UInstance handle = m_Core->instance(it->second.Instance);
+			if (!handle.empty())
+			{
+				handle.hide();
+				hidden.push_back(handle);
+			}
+			continue;
+		}
+		for (uint i = 0; i < instance->Materials.size(); ++i)
+		{
+			const TMaterialId id = i < it->second.Materials.size() ? it->second.Materials[i] : 0;
+			uint32 code = 0;
+			if (id != 0)
+			{
+				std::vector<TMaterialId>::const_iterator found = std::find(codes.begin(), codes.end(), id);
+				if (found == codes.end())
+				{
+					codes.push_back(id);
+					code = (uint32)codes.size();
+				}
+				else
+				{
+					code = (uint32)(found - codes.begin()) + 1;
+				}
+			}
+			SSaved entry;
+			entry.Instance = instance;
+			entry.Index = i;
+			entry.Material = instance->Materials[i];
+			saved.push_back(entry);
+			instance->Materials[i] = pickMaterial(code, entry.Material.getDoubleSided());
+		}
+	}
+	// the view of the drawing as the user sees it, on black
+	const SViewportOptions options = m_Core->options();
+	SViewportOptions flat = options;
+	flat.Background = NLMISC::CRGBA::Black;
+	m_Core->setOptions(flat);
+	NLMISC::CBitmap frame;
+	if (m_Core->render(false))
+		m_Core->readBack(frame);
+	m_Core->setOptions(options);
+	for (const SSaved &entry : saved)
+		entry.Instance->Materials[entry.Index] = entry.Material;
+	for (NL3D::UInstance &handle : hidden)
+		handle.show();
+	if (frame.getWidth() <= (uint32)x || frame.getHeight() <= (uint32)y)
+		return 0;
+	const NLMISC::CRGBA pixel = frame.getPixelColor((sint)x, (sint)y);
+	const uint32 code = (uint32)pixel.R | ((uint32)pixel.G << 8) | ((uint32)pixel.B << 16);
+	return code >= 1 && code <= codes.size() ? codes[code - 1] : 0;
+}
+
+void CSceneBinding::setHighlightEnabled(bool enabled)
+{
+	m_HighlightEnabled = enabled;
+	if (!enabled)
+		stopFlash();
+}
+
+void CSceneBinding::flash(TMaterialId id)
+{
+	stopFlash();
+	if (!m_HighlightEnabled || id == 0 || !m_Built.contains(id))
+		return;
+	m_Flash = id;
+	m_FlashClock.start();
+}
+
+void CSceneBinding::stopFlash()
+{
+	if (m_Flash == 0)
+		return;
+	const TMaterialId id = m_Flash;
+	m_Flash = 0;
+	if (m_Built.contains(id))
+		assign(id, m_Built[id]);
+}
+
+void CSceneBinding::setTextureSet(uint index)
+{
+	m_TextureSet = index;
+	// the materials no document material is bound to take the set from their shape; the bound ones
+	// from their built material
+	m_Core->selectTextureSet(index);
+	for (QMap<TMaterialId, NL3D::CMaterial>::const_iterator it = m_Built.constBegin(); it != m_Built.constEnd(); ++it)
+		assign(it.key(), it.value());
+}
+
+void CSceneBinding::beforeFrame()
+{
+	if (m_Flash != 0)
+	{
+		const qint64 elapsed = m_FlashClock.elapsed();
+		if (elapsed >= FlashDuration || !m_Built.contains(m_Flash))
+		{
+			stopFlash();
+		}
+		else
+		{
+			// up and down once
+			const float t = sinf((float)NLMISC::Pi * (float)elapsed / (float)FlashDuration);
+			NL3D::CMaterial tinted = m_Built[m_Flash];
+			if (tinted.isLighted())
+				tinted.setEmissive(mix(tinted.getEmissive(), s_FlashColour, t * 0.85f));
+			else
+				tinted.setColor(mix(tinted.getColor(), s_FlashColour, t * 0.85f));
+			assign(m_Flash, tinted);
+		}
+	}
+	if (m_Playing)
+		evaluateAnimation((double)m_PlayClock.elapsed() / 1000.0);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Animation
+
+bool CSceneBinding::hasAnimation() const
+{
+	if (!m_Document)
+		return false;
+	const std::vector<SPreviewNode> nodes = m_Document->previewNodes();
+	for (const SPreviewNode &node : nodes)
+	{
+		if (node.HasAnimation)
+			return true;
+	}
+	return false;
+}
+
+void CSceneBinding::releaseAnimations()
+{
+	// the mixers refer to the values of the instances: they go first
+	m_Animations.clear();
+}
+
+void CSceneBinding::setupAnimations()
+{
+	releaseAnimations();
+	if (!m_Document)
+		return;
+	const std::vector<SPreviewNode> nodes = m_Document->previewNodes();
+	for (const SPreviewNode &node : nodes)
+	{
+		if (!node.HasAnimation)
+			continue;
+		NL3D::UInstance handle = m_Core->instance(instanceOfNode(node.Id));
+		if (handle.empty())
+			continue;
+		NL3D::CAnimation *animation = m_Document->buildNodeAnimation(node.Id);
+		if (!animation)
+			continue;
+		std::unique_ptr<SAnimation> entry(new SAnimation());
+		entry->Node = node.Id;
+		entry->Begin = animation->getBeginTime();
+		entry->End = animation->getEndTime();
+		entry->Set.reset(new NL3D::CAnimationSet());
+		const uint id = entry->Set->addAnimation(node.Name.toUtf8().constData(), animation);
+		entry->Set->build();
+		entry->Mixer = new NL3D::CChannelMixer();
+		entry->Mixer->setAnimationSet(entry->Set.get());
+		// the material tracks reach the animated materials of the instance (the transform keeps the
+		// matrix the view placed it with)
+		handle.getObjectPtr()->registerToChannelMixer(entry->Mixer, "");
+		entry->Mixer->setSlotAnimation(0, id);
+		m_Animations.push_back(std::move(entry));
+	}
+}
+
+void CSceneBinding::setAnimationPlaying(bool playing)
+{
+	if (playing == m_Playing)
+		return;
+	m_Playing = playing;
+	if (playing)
+	{
+		setupAnimations();
+		m_PlayClock.start();
+	}
+	else
+	{
+		// back to the start, as the file shows it
+		evaluateAnimation(0.0);
+		releaseAnimations();
+	}
+}
+
+void CSceneBinding::evaluateAnimation(double seconds)
+{
+	if (m_Animations.empty() && m_Document && hasAnimation())
+		setupAnimations();
+	for (const std::unique_ptr<SAnimation> &entry : m_Animations)
+	{
+		const double length = entry->End - entry->Begin;
+		double time = entry->Begin;
+		if (length > 0.0)
+			time = entry->Begin + std::fmod(std::max(0.0, seconds), length);
+		entry->Mixer->setSlotTime(0, (NL3D::TAnimationTime)time);
+		entry->Mixer->eval(false);
+	}
+}

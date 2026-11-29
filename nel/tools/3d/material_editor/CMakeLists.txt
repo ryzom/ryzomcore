@@ -36,14 +36,20 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   ui/model_formats.h
   ui/model_list_model.cpp
   ui/model_list_model.h
+  ui/multi_sub_panel.cpp
+  ui/multi_sub_panel.h
   ui/panel_frame.cpp
   ui/panel_frame.h
+  ui/sample_cache.cpp
+  ui/sample_cache.h
   viewport/nav_input.cpp
   viewport/nav_input.h
   viewport/preview_material.cpp
   viewport/preview_material.h
   viewport/sample_renderer.cpp
   viewport/sample_renderer.h
+  viewport/scene_binding.cpp
+  viewport/scene_binding.h
   viewport/test_sphere.cpp
   viewport/test_sphere.h
   viewport/viewport_core.cpp

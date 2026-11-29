@@ -83,12 +83,16 @@ public:
 	const NLPIPELINE::CAssetPaths &paths() const { return m_Paths; }
 
 	bool resolvePreviewTexture(const std::string &authored, std::string &path, std::string &message) const NL_OVERRIDE;
+	/// A miss reads the folders again once (a file made since they were listed) before it fails.
 	STextureResolution resolve(const std::string &authored) const;
 	/// The string a file is stored as: 'R:\graphics\...' inside the graphics folder, else the path.
 	std::string authoredOf(const QString &absolutePath) const;
 
 private:
-	NLPIPELINE::CAssetPaths m_Paths;
+	STextureResolution resolveOnce(const std::string &authored) const;
+
+	/// The listings it caches are read again after a miss.
+	mutable NLPIPELINE::CAssetPaths m_Paths;
 };
 
 class CMemoryEditTarget : public IMaterialEditTarget
