@@ -448,7 +448,7 @@ struct CLightTableUBOEntry
 nlctassert(sizeof(CLightTableUBOEntry) == 96);
 
 // ***************************************************************************
-// Per-Object UBO data layout (std140, 304 bytes, matches GLSL NlModel block)
+// Per-Object UBO data layout (std140, 320 bytes, matches GLSL NlModel block)
 // clang-format off
 struct CObjectUBOData
 {
@@ -1438,9 +1438,7 @@ private:
 	/// written and writtenCount are the entries that the block holds: the copy that is kept for this block.
 	void						useLightTableBlock(CUniformBlockGL3 &block, CLightTableUBOEntry *written, uint &writtenCount,
 								    const CLightTableUBOEntry *entries, uint count, uint32 blockSize);
-	// clang-format on
 
-	// clang-format off
 	// Per-object light table selection (set by setLights, used by setupUniforms)
 	sint16						_LightTableObjIndices[MaxLight];
 	float						_LightTableObjFactors[MaxLight];
