@@ -4,6 +4,7 @@
  * \date 2012-08-22 20:01GMT
  * \author Jan Boon (Kaetemi)
  * \author Claude Fable 5
+ * \author Claude Opus 5.5
  * CNodeImpl
  */
 
@@ -31,6 +32,7 @@
 #include <nel/misc/types_nl.h>
 
 // STL includes
+#include <string>
 
 // NeL includes
 
@@ -69,6 +71,9 @@ public:
 	virtual const ISceneClassDesc *classDesc() const NL_OVERRIDE;
 	virtual void toStringLocal(std::ostream &ostream, const std::string &pad = "", uint filter = 0) const NL_OVERRIDE;
 
+	/// The reference slot of the material of a node
+	static const uint MaterialReference = 3;
+
 	// node interface
 	virtual INode *parent() NL_OVERRIDE;
 	virtual void setParent(INode *node) NL_OVERRIDE;
@@ -103,6 +108,29 @@ public:
 	/// The CVector head of 0x096c alone (biped bone dimensions ride this chunk on biped rigs;
 	/// requires only the first 12 bytes where the full ScaleValue read requires 28).
 	bool objectOffsetScaleVec(float s[3]) const;
+	//@}
+
+	//! \name The material of the node: reference 3 (valid between parse and disown). Corpus census of
+	//! the graphics repository: every node stores its references in the sparse 0x2035 form (slot 0 the
+	//! transform controller, 1 the object, 3 the material when it has one, 6 the layer), a node without a
+	//! material has no pair for slot 3; the shape exporter reads the material from this reference.
+	//@{
+	/// The material (a material object, superclass 0xc00, or a Multi/Sub-Object), NULL when the node
+	/// has none
+	CReferenceMaker *material() const;
+	/// Whether setMaterial can give the node this material (NULL: take its material away), with the
+	/// reason when not: the node stores a reference chunk with a place for slot 3 (the sparse form, or
+	/// a flat array that has the slot), it does not show an XRef object, neither its material nor the new
+	/// one is an XRef material (those come from another file), and the material is a material object of
+	/// the same scene
+	bool canSetMaterial(const CReferenceMaker *material, std::string &why) const;
+	/// The object of the node (reference 1), through the modifier wrappers, is an XRef object
+	bool showsXRefObject() const;
+	/// The object is of the XRef material class
+	static bool isXRefMaterial(const CSceneClass *material);
+	/// Sets reference 3 (NULL takes it away). Only the reference chunk changes, rebuilt in the form it
+	/// was read (the sparse form gains or loses the pair of slot 3, a flat array keeps its length)
+	bool setMaterial(CReferenceMaker *material, std::string &why);
 	//@}
 
 protected:

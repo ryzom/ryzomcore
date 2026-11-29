@@ -4,6 +4,7 @@
  * \date 2012-08-22 20:01GMT
  * \author Jan Boon (Kaetemi)
  * \author Claude Fable 5
+ * \author Claude Opus 5.5
  * CNodeImpl
  */
 
@@ -32,11 +33,15 @@
 // STL includes
 #include <cstring>
 #include <iomanip>
+#include <set>
 
 // NeL includes
 // #include <nel/misc/debug.h>
+#include <nel/misc/common.h>
 
 // Project includes
+#include "../scene.h"
+#include "derived_object.h"
 
 using namespace std;
 // using namespace NLMISC;
@@ -56,6 +61,14 @@ namespace BUILTIN {
 #define PMB_NODE_OFFSET_POS_CHUNK_ID 0x096a
 #define PMB_NODE_OFFSET_ROT_CHUNK_ID 0x096b
 #define PMB_NODE_OFFSET_SCALE_CHUNK_ID 0x096c
+
+// The superclass of materials
+#define PMB_NODE_SCLASS_MATERIAL 0x00000c00
+// An XRef object (the object of a node of another file; superclass 0x60 in the corpus), and the XRef
+// material class (a material of another file; no file of the corpus holds one)
+#define PMB_NODE_XREF_OBJECT_CLASS_A 0x92aab38c
+#define PMB_NODE_XREF_MATERIAL_CLASS_A 0x272c0d4b
+#define PMB_NODE_XREF_MATERIAL_CLASS_B 0x432a414b
 
 CNodeImpl::CNodeImpl(CScene *scene) : INode(scene), m_NodeVersion(0), m_ParentFlags(0), m_UserName(ucstring("Untitled Node")),
 	m_HasNodeFlags(false), m_NodeFlags(0), m_HasRenderFlags(false), m_RenderFlags(0),
@@ -199,6 +212,80 @@ bool CNodeImpl::objectOffsetScaleVec(float s[3]) const
 {
 	if (!m_HasObjOffsetScaleVec) return false;
 	s[0] = m_ObjOffsetScaleS[0]; s[1] = m_ObjOffsetScaleS[1]; s[2] = m_ObjOffsetScaleS[2];
+	return true;
+}
+
+CReferenceMaker *CNodeImpl::material() const
+{
+	return getReference(MaterialReference);
+}
+
+bool CNodeImpl::showsXRefObject() const
+{
+	// the object, through the modifier wrappers
+	const CSceneClass *object = getReference(1);
+	std::set<const CSceneClass *> seen;
+	while (object && seen.insert(object).second)
+	{
+		if (object->classDesc()->classId().a() == PMB_NODE_XREF_OBJECT_CLASS_A) return true;
+		const CDerivedObject *derived = dynamic_cast<const CDerivedObject *>(object);
+		if (!derived) return false;
+		object = derived->baseObject();
+	}
+	return false;
+}
+
+bool CNodeImpl::isXRefMaterial(const CSceneClass *material)
+{
+	return material && material->classDesc()->classId() == NLMISC::CClassId(PMB_NODE_XREF_MATERIAL_CLASS_A, PMB_NODE_XREF_MATERIAL_CLASS_B);
+}
+
+bool CNodeImpl::canSetMaterial(const CReferenceMaker *material, std::string &why) const
+{
+	if (!hasReferencesChunk())
+	{
+		why = "the node stores no reference chunk: adding one is a structural edit";
+		return false;
+	}
+	if (!referencesAsMap() && referencesArrayLength() <= MaterialReference)
+	{
+		why = NLMISC::toString("the node stores its references as a flat array of %u, without the slot of a material: a longer array is a layout no file was seen with", referencesArrayLength());
+		return false;
+	}
+	if (showsXRefObject())
+	{
+		why = "the node shows an XRef object of another file, whose material comes with it";
+		return false;
+	}
+	if (isXRefMaterial(this->material()))
+	{
+		why = "the node's material is an XRef material, held by another file";
+		return false;
+	}
+	if (!material) return true;
+	uint32 index;
+	if (material->classDesc()->superClassId() != PMB_NODE_SCLASS_MATERIAL)
+	{
+		why = "the object is not a material";
+		return false;
+	}
+	if (isXRefMaterial(material))
+	{
+		why = "the material is an XRef material, held by another file";
+		return false;
+	}
+	if (material->container() != container() || !container() || !container()->findStorageIndex(material, index))
+	{
+		why = "the material is not an object of this scene";
+		return false;
+	}
+	return true;
+}
+
+bool CNodeImpl::setMaterial(CReferenceMaker *material, std::string &why)
+{
+	if (!canSetMaterial(material, why)) return false;
+	setReference(MaterialReference, material);
 	return true;
 }
 

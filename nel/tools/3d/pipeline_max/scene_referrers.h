@@ -87,6 +87,12 @@ public:
 	static sint32 inlineSlot(uint16 paramId) { return -0x40000000 - (sint32)paramId; }
 	/// The material editor's sample slots and the scene material library
 	static bool isMaterialView(const CSceneClass *sc);
+	/// The material editor's sample slots (corpus census: 25 default Standard materials in every file,
+	/// never a NeL material)
+	static bool isMaterialEditorSlots(const CSceneClass *sc);
+	/// The scene material library (corpus census: the materials on nodes, each once, with its count chunk
+	/// equal to its references)
+	static bool isMaterialLibrary(const CSceneClass *sc);
 
 	explicit CReferrerIndex(CSceneClassContainer *container);
 
