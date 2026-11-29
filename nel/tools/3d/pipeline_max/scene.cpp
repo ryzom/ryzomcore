@@ -4,6 +4,7 @@
  * \date 2012-08-18 19:25GMT
  * \author Jan Boon (Kaetemi)
  * \author Claude Sonnet 5
+ * \author Claude Opus 5.5
  * CScene
  */
 
@@ -191,8 +192,32 @@ CSceneClass *CSceneClassContainer::getByStorageIndex(uint32 index) const
 
 uint32 CSceneClassContainer::getOrCreateStorageIndex(CSceneClass *storageObject)
 {
-	// Temporary 'readonly' implementation, not modifying m_Chunks!
-	return m_StorageObjectToIndex[storageObject];
+	// Temporary 'readonly' implementation, not modifying m_Chunks! An object the container does
+	// not hold (one created in memory and referenced without being inserted) has no index: it
+	// must not silently become a reference to storage index 0.
+	std::map<CSceneClass *, uint32>::const_iterator it = m_StorageObjectToIndex.find(storageObject);
+	if (it == m_StorageObjectToIndex.end())
+	{
+		std::string msg = "Scene build: a reference points at an object that is not in the scene container ("
+		    + (storageObject ? (ucstring(storageObject->classDesc()->displayName()).toUtf8() + " " + storageObject->classDesc()->classId().toString()) : std::string("null"))
+		    + "); objects must be added to the container before they are referenced";
+		nlwarning("%s", msg.c_str());
+		throw EStorage(msg.c_str());
+	}
+	return it->second;
+}
+
+bool CSceneClassContainer::findStorageIndex(const CSceneClass *storageObject, uint32 &index) const
+{
+	for (std::vector<CSceneClass *>::size_type i = 0; i < m_StorageObjectByIndex.size(); ++i)
+	{
+		if (m_StorageObjectByIndex[i] == storageObject)
+		{
+			index = (uint32)i;
+			return true;
+		}
+	}
+	return false;
 }
 
 IStorageObject *CSceneClassContainer::createChunkById(uint16 id, bool container)
