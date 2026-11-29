@@ -370,6 +370,7 @@ public:
 	const CLight  &getDriverLight(sint index) const
 	{
 		nlassert(index >= 0 && index < NL3D_MAX_LIGHT_CONTRIBUTION+1);
+		buildPendingDriverLights();
 		return _DriverLight[index];
 	}
 
@@ -440,8 +441,18 @@ private:
 
 	CVector						_SunDirection;
 
+	// clang-format off
 	// driver Lights setuped in changeLightSetup()
-	CLight						_DriverLight[NL3D_MAX_LIGHT_CONTRIBUTION+1];
+	mutable CLight				_DriverLight[NL3D_MAX_LIGHT_CONTRIBUTION+1];
+	// The light table sets _DriverLight up only when the vertex program light setup reads it: until then,
+	// what it is set up from (changeLightSetupTable)
+	mutable bool				m_DriverLightsPending;
+	const CLightContribution	*m_PendingLightContribution;
+	bool						m_PendingLocalAttenuation;
+	NLMISC::CRGBA				m_PendingAmbient;
+	/// Sets _DriverLight up from what changeLightSetupTable() left pending, if anything
+	void						buildPendingDriverLights() const;
+	// clang-format on
 
 	// index of the strongest light (when used)
 	mutable uint				_StrongestLightIndex;
