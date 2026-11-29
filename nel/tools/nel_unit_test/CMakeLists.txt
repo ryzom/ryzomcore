@@ -60,6 +60,21 @@ if (WITH_3D)
 endif ()
 
 
+# The tests of the tool libraries: a library its feature builds must be there, else the configuration stops
+set(NL_UT_TOOLS_3D OFF)
+if (WITH_NEL_TOOLS AND WITH_3D)
+    set(NL_UT_TOOLS_3D ON)
+endif ()
+set(NL_UT_MAX_LIBRARY OFF)
+if (NL_UT_TOOLS_3D AND (WITH_PIPELINE_NATIVE_OLE OR WITH_LIBGSF))
+    set(NL_UT_MAX_LIBRARY ON)
+endif ()
+set(NL_UT_ASSIMP OFF)
+if (NL_UT_TOOLS_3D AND WITH_ASSIMP)
+    set(NL_UT_ASSIMP ON)
+endif ()
+
+require_test_target(nel_pipeline_test nelpipeline WITH_NEL_TOOLS "${WITH_NEL_TOOLS}" "the tests of the project configuration and the asset paths")
 if (TARGET nelpipeline)
     add_test_executable(nel_pipeline_test
             ut_pipeline_asset_paths.test.cpp
@@ -79,6 +94,13 @@ if (TARGET nelpipeline)
 endif ()
 
 # The .max shape build in memory (the shape exporter's shared sources, compiled in as the tools do)
+foreach (NL_UT_TARGET pipeline_max pipeline_max_export_common nel_gltf pipeline_max_export_shape)
+    if (NOT TARGET ${NL_UT_TARGET})
+        require_test_target(nel_max_shape_build_test ${NL_UT_TARGET} "the .max library (WITH_PIPELINE_NATIVE_OLE or WITH_LIBGSF, with the 3D tools)"
+                "${NL_UT_MAX_LIBRARY}" "the tests of the .max shape build")
+        break ()
+    endif ()
+endforeach ()
 if (TARGET pipeline_max AND TARGET pipeline_max_export_common AND TARGET nel_gltf AND TARGET pipeline_max_export_shape)
     set(MAX_SHAPE_SOURCES
             ../3d/pipeline_max_export_shape/scene_lib.cpp
@@ -120,6 +142,7 @@ if (TARGET pipeline_max AND TARGET pipeline_max_export_common AND TARGET nel_glt
 endif ()
 
 # The import / build / export steps of the assimp route (tool library)
+require_test_target(nel_mesh_utils_test mesh_utils "WITH_ASSIMP (with the 3D tools)" "${NL_UT_ASSIMP}" "the tests of the assimp route")
 if (TARGET mesh_utils)
     add_test_executable(nel_mesh_utils_test
             ut_mesh_utils_scene.test.cpp

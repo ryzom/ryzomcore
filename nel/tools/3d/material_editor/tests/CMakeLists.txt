@@ -52,11 +52,14 @@ target_compile_definitions(nl_material_editor_shell_test
   MTLED_EDITOR_EXE="$<TARGET_FILE:nl_material_editor>"
   MTLED_REPO_SOURCE="${CMAKE_SOURCE_DIR}/"
 )
-# the lights of generic models are read with assimp (viewport/file_lights_assimp.h)
+# the lights of generic models are read with assimp (viewport/file_lights_assimp.h); the sidecar the editor writes
+# is read by mesh_export. A build with assimp has both (else the configuration stops), a build without leaves the
+# tests that need them out with a warning
+require_test_target(nl_material_editor_shell_test mesh_utils WITH_ASSIMP "${WITH_ASSIMP}" "the tests of generic models")
+require_test_target(nl_material_editor_shell_test mesh_export WITH_ASSIMP "${WITH_ASSIMP}" "the tests that export the saved sidecars")
 IF(TARGET mesh_utils)
   target_compile_definitions(nl_material_editor_shell_test PRIVATE NL_MTLED_WITH_ASSIMP)
 ENDIF()
-# the sidecar the editor writes is read by mesh_export
 IF(TARGET mesh_export)
   add_dependencies(nl_material_editor_shell_test mesh_export)
   target_compile_definitions(nl_material_editor_shell_test PRIVATE MTLED_MESH_EXPORT_EXE="$<TARGET_FILE:mesh_export>")
