@@ -258,6 +258,9 @@ public:
 	bool setTrack(TNodeId id, uint slot, NLMTL::TTexMatCoord coord, const NLMTL::CParamTrack &track, int interaction = 0, QString *error = nullptr);
 	/// Renames a material (capabilities().CanRename).
 	bool rename(TNodeId id, const QString &name, QString *error = nullptr);
+	/// Whether rename() can take a name for the material at all (the backend can write its name); false with
+	/// the reason. A given name may still be refused (an empty one, one the file cannot store).
+	bool canRename(TNodeId id, QString *reason = nullptr) const;
 
 	// Structural edits (capabilities: CanEditSubMaterials, CanAddMaterial, CanConvertStandard).
 

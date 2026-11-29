@@ -451,6 +451,88 @@ TEST(CUTMtledIntegration, aReadOnlyMaxFileMadeWritableIsReloadedForEditing)
 	EXPECT_TRUE(f.target()->readOnlyReason().isEmpty()) << f.target()->readOnlyReason().toStdString();
 }
 
+TEST(CUTMtledIntegration, theNameFieldOfTheMaterialPanelRenamesAMaterial)
+{
+	CORPUS_OR_SKIP();
+	CEditorFixture f;
+	COPY_OR_FAIL(f, NLMTLCORPUS::Building);
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, NLMTLCORPUS::Building);
+	NLMTLDOC::CDocument *doc = f.document();
+	TMaterialId nel = 0;
+	for (NLMTLDOC::TNodeId id : doc->nodeIds())
+		if (doc->node(id)->kind() == NLMTLDOC::NodeNel && doc->canEdit(id) && nel == 0)
+			nel = id;
+	ASSERT_NE(nel, 0u);
+	ASSERT_TRUE(f.controller()->selectMaterial(nel));
+	f.settle();
+	const QString before = doc->node(nel)->name();
+	QLineEdit *name = f.window()->materialPanel()->nameEdit();
+	ASSERT_TRUE(name);
+	EXPECT_EQ(name->text(), before);
+	EXPECT_FALSE(name->isReadOnly()) << name->toolTip().toStdString();
+	QUndoStack *stack = f.active()->undoStack();
+	const int steps = stack->count();
+
+	// typed and Enter: one undo step, the command of the endpoint's material.rename
+	name->setFocus();
+	name->selectAll();
+	typeText(name, "renamed_here");
+	keyClick(name, Qt::Key_Return);
+	f.settle();
+	EXPECT_EQ(doc->node(nel)->name(), QString("renamed_here"));
+	EXPECT_EQ(stack->count(), steps + 1);
+	EXPECT_EQ(stack->text(stack->count() - 1), QString("Rename '%1' to 'renamed_here'").arg(before));
+	EXPECT_TRUE(f.window()->materialPanel()->title().startsWith("renamed_here")) << f.window()->materialPanel()->title().toStdString();
+	EXPECT_TRUE(f.active()->isDirty());
+	// the Materials grid shows the new name
+	SMaterialEntry entry;
+	ASSERT_TRUE(f.active()->materials()->entry(nel, entry));
+	EXPECT_EQ(entry.Name, QString("renamed_here"));
+
+	// an empty name is refused: the field shows the name the document kept
+	name->selectAll();
+	keyClick(name, Qt::Key_Delete);
+	keyClick(name, Qt::Key_Return);
+	f.settle();
+	EXPECT_EQ(doc->node(nel)->name(), QString("renamed_here"));
+	EXPECT_EQ(name->text(), QString("renamed_here"));
+	EXPECT_EQ(stack->count(), steps + 1);
+
+	// Esc puts the typed name back, nothing is renamed
+	name->selectAll();
+	typeText(name, "dropped");
+	keyClick(name, Qt::Key_Escape);
+	EXPECT_EQ(name->text(), QString("renamed_here"));
+	EXPECT_EQ(stack->count(), steps + 1);
+
+	// undo: the name back, in the field too
+	f.window()->undoAction()->trigger();
+	f.settle();
+	EXPECT_EQ(doc->node(nel)->name(), before);
+	EXPECT_EQ(name->text(), before);
+	EXPECT_FALSE(f.active()->isDirty());
+}
+
+TEST(CUTMtledIntegration, theNameFieldSaysWhyAMaterialOfAModelFileIsNotRenamed)
+{
+	CEditorFixture f;
+	f.Project.writeObjModel("props/crate.obj");
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, "props/crate.obj");
+	ASSERT_TRUE(f.controller()->selectMaterial(f.material("Wood")));
+	f.settle();
+	QLineEdit *name = f.window()->materialPanel()->nameEdit();
+	EXPECT_EQ(name->text(), QString("Wood"));
+	EXPECT_TRUE(name->isReadOnly());
+	EXPECT_TRUE(name->toolTip().contains("bound to its sidecar entry by its name")) << name->toolTip().toStdString();
+	// typing into it does nothing
+	typeText(name, "x");
+	keyClick(name, Qt::Key_Return);
+	EXPECT_EQ(name->text(), QString("Wood"));
+	EXPECT_EQ(f.active()->undoStack()->count(), 0);
+}
+
 TEST(CUTMtledIntegration, closingAsksOnceForEveryUnsavedModel)
 {
 	CEditorFixture f;

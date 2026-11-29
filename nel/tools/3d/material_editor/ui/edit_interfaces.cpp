@@ -76,6 +76,20 @@ void IMaterialEditTarget::requestConvertToNel()
 {
 }
 
+bool IMaterialEditTarget::canRename(QString &reason) const
+{
+	reason = QStringLiteral("This material cannot be renamed here.");
+	return false;
+}
+
+void IMaterialEditTarget::requestRename(const QString &name)
+{
+	Q_UNUSED(name);
+	QString reason;
+	canRename(reason);
+	emit editRefused(reason);
+}
+
 QString SMaterialEntry::kindName(TKind kind)
 {
 	switch (kind)

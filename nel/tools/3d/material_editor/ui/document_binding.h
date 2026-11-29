@@ -80,6 +80,9 @@ public:
 	void requestTextureChange(const STextureChange &change) override;
 	bool canConvertToNel(QString &reason) const override;
 	void requestConvertToNel() override;
+	QString name() const override;
+	bool canRename(QString &reason) const override;
+	void requestRename(const QString &name) override;
 
 private:
 	friend class CDocumentBindingDocument;

@@ -511,6 +511,33 @@ void CDocumentEditTarget::requestConvertToNel()
 		refused(error);
 }
 
+QString CDocumentEditTarget::name() const
+{
+	NLMTLDOC::CDocument *doc = document();
+	const NLMTLDOC::CMaterialNode *node = doc ? doc->node(m_Node) : nullptr;
+	return node ? node->name() : QString();
+}
+
+bool CDocumentEditTarget::canRename(QString &reason) const
+{
+	NLMTLDOC::CDocument *doc = document();
+	if (!doc)
+	{
+		reason = "The model is not open any more.";
+		return false;
+	}
+	return doc->canRename(m_Node, &reason);
+}
+
+void CDocumentEditTarget::requestRename(const QString &name)
+{
+	// the command of the endpoint's material.rename: one undo step
+	NLMTLDOC::CDocument *doc = document();
+	QString error;
+	if (doc && !doc->rename(m_Node, name, &error))
+		refused(error.isEmpty() ? QString("The material was not renamed.") : error);
+}
+
 // ---------------------------------------------------------------------------------------------
 // CDocumentMaterialList
 

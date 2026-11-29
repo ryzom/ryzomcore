@@ -213,6 +213,14 @@ public:
 	virtual bool canConvertToNel(QString &reason) const;
 	virtual void requestConvertToNel();
 
+	/// The name of the material alone (title() says where a sub-material is).
+	virtual QString name() const { return title(); }
+	/// The material can be renamed (the name field of the panel takes edits); false with the reason. The
+	/// default: not available.
+	virtual bool canRename(QString &reason) const;
+	/// Renames the material, one undo step; a refusal comes as editRefused.
+	virtual void requestRename(const QString &name);
+
 signals:
 	/// The values of these keys changed; an empty list means any value may have changed.
 	void paramsChanged(const QVector<NLMTL::CParamKey> &keys);

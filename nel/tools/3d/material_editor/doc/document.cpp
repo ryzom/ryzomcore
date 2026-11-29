@@ -957,6 +957,29 @@ bool CDocument::rename(TNodeId id, const QString &name, QString *error)
 	return true;
 }
 
+bool CDocument::canRename(TNodeId id, QString *reason) const
+{
+	QString why;
+	const CMaterialNode *n = node(id);
+	if (!m_Capabilities.CanRename)
+		why = m_Capabilities.RenameUnavailable;
+	else if (m_LoadState != LoadLoaded)
+		why = "The file is not loaded.";
+	else if (readOnly())
+		why = m_ReadOnlyReason;
+	else if (!n)
+		why = QString("There is no material %1 in the document.").arg(id);
+	else if (!n->readOnlyReason().isEmpty())
+		why = n->readOnlyReason();
+	else if (m_Backend && !m_Backend->canRename(*this, id, n->name(), &why) && why.isEmpty())
+		why = "The name cannot be written back into the file.";
+	if (why.isEmpty())
+		return true;
+	if (reason)
+		*reason = why;
+	return false;
+}
+
 TNodeId CDocument::addSubMaterial(TNodeId multi, int position, const QString &name, QString *error)
 {
 	QString why;
