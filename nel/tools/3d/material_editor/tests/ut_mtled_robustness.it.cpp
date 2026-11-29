@@ -90,6 +90,10 @@ TEST(CUTMtledRobustness, aFolderWithoutAProjectRootOffersNothing)
 {
 	CScratchDir scratch;
 	scratch.make(QStringList() << "bare/graphics/stuff/model.max");
+	// the scratch folder lies in the build tree, and the build tree of a quick start (build_win32/tools) lies in its
+	// project root
+	if (!CProject::findRoot(scratch.path()).isEmpty())
+		GTEST_SKIP() << "a folder above the build tree contains '.nel': " << CProject::findRoot(scratch.path()).toStdString();
 	QSettings store(scratch.filePath("settings.ini"), QSettings::IniFormat);
 	CEditorSettings settings(&store);
 	CEditorApp app(&settings, ViewportOpenGl);
