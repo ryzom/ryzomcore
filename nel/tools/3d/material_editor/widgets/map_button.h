@@ -1,0 +1,116 @@
+/**
+ * \file map_button.h
+ * \brief The wide texture map button: shows the map and its file, selects on click, takes a dropped file.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Sonnet 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#ifndef MTLED_MAP_BUTTON_H
+#define MTLED_MAP_BUTTON_H
+
+#include <QAbstractButton>
+#include <QStringList>
+
+class QMenu;
+class QMimeData;
+
+namespace NLMTLUI {
+
+/// The button of a texture slot: a wide button that shows "Map #1 (wall_stone.png)" (the name of the texmap and its
+/// file) or "None". A click asks for the texture selection (selectRequested; the application opens the dialog). The
+/// context menu offers Clear, Copy, Paste and Show in Folder; a file dragged onto the button is offered like a pasted
+/// one. A texture that could not be found shows the error state: red text and frame, and the reason as the tooltip.
+///
+/// The button decides nothing about the document: it displays what it is given and reports what the user asked for.
+class CMapButton : public QAbstractButton
+{
+	Q_OBJECT
+
+public:
+	explicit CMapButton(QWidget *parent = nullptr);
+
+	/// The name of the map ("Map #1") and the detail in brackets: the file name, or the class of a map that is not a
+	/// bitmap. The file is the path of the texture for the tooltip, the menu and Copy; it may be empty.
+	void setMap(const QString &name, const QString &detail, const QString &file = QString());
+	/// "None"
+	void setNone();
+	bool isNone() const { return m_None; }
+	QString mapName() const { return m_Name; }
+	QString file() const { return m_File; }
+	/// The text on the button as it is drawn before it is cut to the width
+	QString displayText() const;
+
+	/// The shape of the error state: the texture of this map could not be resolved. The message names what was asked,
+	/// the rule that failed and the remedy. An empty message clears the state.
+	void setError(const QString &message);
+	QString errorMessage() const { return m_Error; }
+	bool hasError() const { return !m_Error.isEmpty(); }
+
+	/// The tooltip of a button with no file and no error (the script's "Select the texture 1")
+	void setHint(const QString &hint);
+
+	/// The extensions a dropped or pasted file may have (lower case, without the dot)
+	QStringList acceptedExtensions() const { return m_Extensions; }
+	void setAcceptedExtensions(const QStringList &extensions) { m_Extensions = extensions; }
+
+	/// The context menu as it would open now; the caller owns it. The actions are Clear, Copy, Paste, Show in Folder.
+	QMenu *createMenu();
+
+	QSize sizeHint() const override;
+	QSize minimumSizeHint() const override;
+
+signals:
+	/// The user clicked the button: select a texture for this map
+	void selectRequested();
+	void clearRequested();
+	/// Copy was chosen; the file was put on the clipboard as text
+	void copyRequested();
+	/// A file was dropped on the button, or pasted with the menu
+	void fileDropped(const QString &absolutePath);
+	void showInFolderRequested(const QString &file);
+
+protected:
+	void paintEvent(QPaintEvent *event) override;
+	void contextMenuEvent(QContextMenuEvent *event) override;
+	void dragEnterEvent(QDragEnterEvent *event) override;
+	void dragMoveEvent(QDragMoveEvent *event) override;
+	void dropEvent(QDropEvent *event) override;
+
+private:
+	bool acceptsFile(const QString &path) const;
+	QString droppedFile(const QMimeData *data) const;
+	void updateToolTip();
+	void copyFile();
+	void pasteFile();
+
+	QString m_Name;
+	QString m_Detail;
+	QString m_File;
+	QString m_Error;
+	QString m_Hint;
+	bool m_None = true;
+	QStringList m_Extensions;
+};
+
+} // namespace NLMTLUI
+
+#endif // MTLED_MAP_BUTTON_H
