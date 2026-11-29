@@ -42,11 +42,7 @@
 #include "../pipeline_max/config.h"
 #include "../pipeline_max/scene.h"
 #include "../pipeline_max/scene_class_registry.h"
-#include "../pipeline_max/builtin/builtin.h"
-#include "../pipeline_max/update1/update1.h"
-#include "../pipeline_max/epoly/epoly.h"
-#include "../pipeline_max/biped/biped.h"
-#include "../pipeline_max/nelpatch/nelpatch.h"
+#include "../pipeline_max/full_registry.h"
 
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
@@ -55,17 +51,7 @@ namespace PMAXLOAD {
 
 CSceneClassRegistry *sceneRegistry()
 {
-	static CSceneClassRegistry *registry = nullptr;
-	if (!registry)
-	{
-		registry = new CSceneClassRegistry();
-		CBuiltin::registerClasses(registry);
-		UPDATE1::CUpdate1::registerClasses(registry);
-		EPOLY::CEPoly::registerClasses(registry);
-		BIPED::CBiped::registerClasses(registry);
-		NELPATCH::CNelPatch::registerClasses(registry);
-	}
-	return registry;
+	return fullSceneClassRegistry();
 }
 
 bool loadMaxFile(const std::string &path, SLoadedMax &lm, bool loadConfig)

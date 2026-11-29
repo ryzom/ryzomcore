@@ -41,6 +41,9 @@
 #include "doc_types.h"
 #include "material_node.h"
 
+#include "../../nel_material/material_catalogue.h"
+#include "../../nel_material/material_params.h"
+
 namespace NL3D {
 class CAnimation;
 class CMaterial;
@@ -140,9 +143,67 @@ public:
 	/// checked the capabilities, the dirty state and the files on disk before. False, with the reason,
 	/// when the write or the verification failed; the files on disk are then the ones from before.
 	virtual bool save(const CDocument &document, QString &error) = 0;
+	/// The same, with overwriteChanged when the user chose to write over files that changed on disk
+	/// since the load (the document's SaveOverwrite). The default ignores it: a backend that compares
+	/// the disk itself overrides this one.
+	virtual bool save(const CDocument &document, bool overwriteChanged, QString &error)
+	{
+		(void)overwriteChanged;
+		return save(document, error);
+	}
+	/// Whether a save can write over a file that changed on disk since the load (the user interface
+	/// offers Overwrite only then).
+	virtual bool canOverwriteChanged() const { return true; }
 
 	/// After a successful save: the files that were written (the document records their new stamps).
 	virtual QStringList writtenFiles() const { return QStringList(); }
+	/// After a save: what the user should know about it (what was not kept in step, animations a
+	/// value at tick 0 changed, a view that could not be reloaded), one line each.
+	virtual QStringList saveNotes() const { return QStringList(); }
+
+	//! \name What can be edited, and why not (the document asks before it takes an edit)
+	//@{
+	/// A material as a whole (the document's own rules were checked before).
+	virtual bool canEditMaterial(const CDocument &document, TNodeId id, QString *reason) const
+	{
+		(void)document;
+		(void)id;
+		(void)reason;
+		return true;
+	}
+	/// One parameter or texmap field of a material, whatever its value (for TexFieldKind: clearing
+	/// the slot).
+	virtual bool canEditParam(const CDocument &document, TNodeId id, const NLMTL::CParamKey &key, QString *reason) const
+	{
+		(void)document;
+		(void)id;
+		(void)key;
+		(void)reason;
+		return true;
+	}
+	/// Whether a save writes values a controller drives (their value at tick 0): when not, the
+	/// document shows such a parameter read-only.
+	virtual bool writesControllerValues() const { return false; }
+	/// Whether a save would write the material with these parameters, with the document's other
+	/// materials as they are; reason names what it would refuse.
+	virtual bool canWriteParams(const CDocument &document, TNodeId id, const NLMTL::CMaterialParams &after, QString *reason) const
+	{
+		(void)document;
+		(void)id;
+		(void)after;
+		(void)reason;
+		return true;
+	}
+	/// Whether a save would write the material under a new name.
+	virtual bool canRename(const CDocument &document, TNodeId id, const QString &name, QString *reason) const
+	{
+		(void)document;
+		(void)id;
+		(void)name;
+		(void)reason;
+		return true;
+	}
+	//@}
 
 	/// The default animation of a shape (SDocShape::HasAnimation) as the game plays it: the tracks the
 	/// shape process writes for its node. NULL when it has none; the caller owns it.

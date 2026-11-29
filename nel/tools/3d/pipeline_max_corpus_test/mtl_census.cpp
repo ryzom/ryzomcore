@@ -87,9 +87,7 @@ std::string tok(const std::string &s)
 
 std::string hex(uint32 v)
 {
-	char buf[16];
-	snprintf(buf, sizeof(buf), "0x%x", v);
-	return buf;
+	return NLMISC::toString("0x%x", v);
 }
 
 std::string hexBytes(const std::vector<uint8> &v, size_t max = 32)
@@ -97,9 +95,7 @@ std::string hexBytes(const std::vector<uint8> &v, size_t max = 32)
 	std::string s;
 	for (size_t i = 0; i < v.size() && i < max; ++i)
 	{
-		char buf[4];
-		snprintf(buf, sizeof(buf), "%02x", v[i]);
-		s += buf;
+		s += NLMISC::toString("%02x", (uint32)v[i]);
 	}
 	if (v.size() > max) s += "..";
 	if (s.empty()) s = "-";
@@ -169,7 +165,7 @@ CStorageRaw *orphanRaw(const CSceneClass *sc, uint16 id)
 	return nullptr;
 }
 
-// MAXScript parameter type names (as stored in the Config schema) against the ParamBlock2
+// The script's parameter type names (as stored in the Config schema) against the ParamBlock2
 // record type codes. Names not listed are not checked.
 bool scriptTypeCode(const std::string &name, uint16 &code)
 {
@@ -474,7 +470,7 @@ void censusBitmap(CSceneClass *bmtex)
 		if (stem.size() >= 3)
 		{
 			std::vector<uint8> a = asciiBytes(stem), u = utf16Bytes(stem);
-			std::vector<std::pair<std::string, const CStorageContainer *>> todo;
+			std::vector<std::pair<std::string, const CStorageContainer *> > todo;
 			todo.push_back(std::make_pair(std::string("tex"), (const CStorageContainer *)bmtex));
 			todo.push_back(std::make_pair(std::string("pb2"), (const CStorageContainer *)pb2));
 			while (!todo.empty())

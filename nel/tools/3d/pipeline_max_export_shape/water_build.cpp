@@ -46,6 +46,10 @@
 #include "material_build.h"
 #include "../pipeline_max/builtin/node_impl.h"
 #include "../pipeline_max/builtin/reference_maker.h"
+#include "../pipeline_max/builtin/param_block_2.h"
+#include "../pipeline_max/builtin/bitmap_tex.h"
+#include "../pipeline_max/builtin/nel_mtl.h"
+#include "../pipeline_max/builtin/nel_multi_bitmap.h"
 
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
@@ -61,123 +65,40 @@ using MAXSCENE::convertMatrix;
 namespace WATERBUILD {
 
 // -----------------------------------------------------------------------------
-// The water material's PB2 parameter table — the same v14 NeL-material script the shape
-// exporter reads for generic materials (material_build.cpp NLB_MAIN/NLB_TEXTURES), plus the
-// water-specific slot enables + numeric params introduced by the water shader case.
+// The water values of the material: its parameters by the ids of its script version (the
+// nel_material catalogue), from the blocks a reader by position finds (BUILTIN::CNelMaterial), or
+// the parameters a caller holds for it (MATBUILD::IMaterialParamsSource: the material editor's
+// edited values). A value the material does not store keeps the CWaterShape default.
 
-#define NLB_NLBP 0
-#define NLB_MAIN 1
-#define NLB_TEXTURES 2
-
-#define NLP_BENABLESLOT_1 0
-#define NLP_TTEXTURE_1 0x10
-
-// Water-specific params on the material's PB2 NLB_MAIN block — the reference exporter accesses
-// them by NAME through the v14 script's ParamDef; we identify them by their serialization-stable
-// ids catalogued via PMB_WATER_DUMP on a corpus water material (WaterBassinA02 from
-// watertrykerwhole.max, 2026-07-09). Numeric values in the dump correlate exactly (fBumpU/V
-// scale/speed values match the reference material's bump/displace scroll parameters):
-#define NLP_FBUMPUSCALE 0x09
-#define NLP_FBUMPVSCALE 0x0a
-#define NLP_FBUMPUSPEED 0x0b
-#define NLP_FBUMPVSPEED 0x0c
-#define NLP_FDISPLACEUSCALE 0x0d
-#define NLP_FDISPLACEVSCALE 0x0e
-#define NLP_FDISPLACEUSPEED 0x0f
-#define NLP_FDISPLACEVSPEED 0x10
-#define NLP_FWATERHEIGHTFACTOR 0x11
-#define NLP_IWATERPOOLID 0x12
-// Three water bool flags at consecutive ids — the reference exporter reads them by name as
-// bEnableWaterSplash / bWaterUseSceneEnvMapAbove / bWaterUseSceneEnvMapUnder. Pinned by
-// correlating the tr_water_00 diff-byte pattern (3 booleans all true at consecutive positions)
-// with the PMB_WATER_DUMP block 1 params (three consecutive I=1 entries at 0x19..0x1b).
-#define NLP_BENABLEWATERSPLASH 0x19
-#define NLP_BWATERUSESCENEENVMAPABOVE 0x1a
-#define NLP_BWATERUSESCENEENVMAPUNDER 0x1b
-// v15+ additions — absent on v14 corpus materials; PB2 lookups fail cleanly, keeping the
-// CWaterShape default (fresnel bias=1/scale=0/power=1 gives a flat reflectivity of 1).
-
-static bool pb2Int(const std::vector<SPB2Block> &blocks, uint block, uint16 id, int &out)
+static bool waterInt(CNelMaterial *mtl, NLMTL::TParamId id, int &out)
 {
-	const SPB2Param *p = findPB2Param(blocks, block, id);
+	CParamBlock2 *pb2 = mtl->positionalBlock((uint)NLMTL::paramInfo(id).Block);
+	const CParamBlock2::SParam *p = pb2 ? pb2->findParam(nelParamIdFor(mtl, id)) : nullptr;
 	if (!p || !p->HasConstant) return false;
 	out = p->I;
 	return true;
 }
 
-static bool pb2Float(const std::vector<SPB2Block> &blocks, uint block, uint16 id, float &out)
+static bool waterFloat(CNelMaterial *mtl, const NLMTL::CMaterialParams *held, NLMTL::TParamId id, float &out)
 {
-	const SPB2Param *p = findPB2Param(blocks, block, id);
+	if (held)
+	{
+		out = NLMTL::getParam(*held, id).asFloat();
+		return true;
+	}
+	CParamBlock2 *pb2 = mtl->positionalBlock((uint)NLMTL::paramInfo(id).Block);
+	const CParamBlock2::SParam *p = pb2 ? pb2->findParam(nelParamIdFor(mtl, id)) : nullptr;
 	if (!p || !p->HasConstant) return false;
 	out = p->F[0];
 	return true;
 }
 
-// The BitmapTex's file path — same 0x0003 container decode as material_build's bmtexFileName
-// (which is static there). Duplicated locally, small and self-contained; folding it into a
-// shared helper is a follow-up if a third consumer needs it.
-static bool bmtexFileName(CSceneClass *bmtex, std::string &out)
+// A water texture from the file names of a NeL Multi Bitmap (1..8) or the path of a bitmap
+static ITexture *waterTexture(bool multi, const std::string files[8], const std::string &path, const std::string &nodeName, const char *tag)
 {
-	CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(bmtex);
-	if (!rm) return false;
-	for (uint i = 0; i < rm->nbReferences(); ++i)
+	if (multi)
 	{
-		CSceneClass *r = dynamic_cast<CSceneClass *>(rm->getReference(i));
-		if (!r || r->classDesc()->superClassId() != SCLASS_PBLOCK2) continue;
-		const CStorageContainer::TStorageObjectContainer &orphans = r->orphanedChunks();
-		for (CStorageContainer::TStorageObjectConstIt it = orphans.begin(); it != orphans.end(); ++it)
-		{
-			if (it->first != 0x0003) continue;
-			CStorageContainer *c = dynamic_cast<CStorageContainer *>(it->second);
-			if (!c) continue;
-			uint idx = 0;
-			for (CStorageContainer::TStorageObjectConstIt jt = c->chunks().begin(); jt != c->chunks().end(); ++jt, ++idx)
-			{
-				if (idx != 1) continue;
-				CStorageRaw *raw = dynamic_cast<CStorageRaw *>(jt->second);
-				if (!raw) return false;
-				ucstring us;
-				us.resize(raw->Value.size() / 2);
-				if (!us.empty()) memcpy(&us[0], nlVectorData(raw->Value), us.size() * 2);
-				out = us.toUtf8();
-				while (!out.empty() && out[out.size() - 1] == '\0') out.resize(out.size() - 1);
-				return !out.empty();
-			}
-		}
-	}
-	return false;
-}
-
-// Build a CTextureFile (BitmapTex delegate resolved) or CTextureMultiFile (NeL Multi Bitmap
-// with 1..8 slot filenames from its own PB2) from a texmap reference. Returns NULL if the
-// texmap is neither of these known classes — water requires BitmapTex-compatible sources
-// per the reference exporter's own gating (isClassIdCompatible + BMTEX_CLASS_ID checks).
-static ITexture *waterTextureFromTexmap(CSceneClass *texmap, const std::string &nodeName, const char *tag)
-{
-	if (!texmap) return nullptr;
-	NLMISC::CClassId cid = texmap->classDesc()->classId();
-	CSceneClass *bmtex = texmap;
-	if (cid == CLASSID_NEL_BMTEX)
-	{
-		// NeL Multi Bitmap: slot filenames come from its OWN PB2 (bitmap1FileName ..
-		// bitmap8FileName strings). Same scan the material builder uses. Reference exporter
-		// gates on isClassIdCompatible(*maxDisplaceMap, BMTEX_CLASS_ID) which is TRUE for the
-		// NeL-multi delegate too — water sources in the corpus should include either.
-		std::vector<SPB2Block> blocks;
-		readObjectPB2Blocks(texmap, blocks);
-		std::string files[8];
 		uint numUsed = 0;
-		for (uint b = 0; b < blocks.size(); ++b)
-		{
-			const SPB2Param *p0 = findPB2Param(blocks, b, 0);
-			if (!p0 || (p0->Type & 0x07ff) != PB2_STRING) continue;
-			for (uint k = 0; k < 8; ++k)
-			{
-				const SPB2Param *p = findPB2Param(blocks, b, (uint16)k);
-				if (p && p->HasConstant) files[k] = p->S;
-			}
-			break;
-		}
 		for (uint l = 0; l < 8; ++l)
 			if (!files[l].empty()) numUsed = l + 1;
 		if (!numUsed)
@@ -186,27 +107,54 @@ static ITexture *waterTextureFromTexmap(CSceneClass *texmap, const std::string &
 			        nodeName.c_str(), tag);
 			return nullptr;
 		}
-		CTextureMultiFile *multi = new CTextureMultiFile(numUsed);
+		CTextureMultiFile *mf = new CTextureMultiFile(numUsed);
 		for (uint k = 0; k < numUsed; ++k)
 			if (!files[k].empty())
-				multi->setFileName(k, NLMISC::CFile::getFilename(files[k]).c_str());
-		return multi;
+				mf->setFileName(k, NLMISC::CFile::getFilename(files[k]).c_str());
+		return mf;
 	}
-	if (cid == CLASSID_BMTEX)
+	if (path.empty())
 	{
-		std::string path;
-		if (!bmtexFileName(bmtex, path))
-		{
-			fprintf(stderr, "WARNING: water '%s': %s BitmapTex has no file name\n",
-			        nodeName.c_str(), tag);
-			return nullptr;
-		}
-		CTextureFile *tf = new CTextureFile;
-		tf->setFileName(NLMISC::CFile::getFilename(path));
-		return tf;
+		fprintf(stderr, "WARNING: water '%s': %s BitmapTex has no file name\n",
+		    nodeName.c_str(), tag);
+		return nullptr;
+	}
+	CTextureFile *tf = new CTextureFile;
+	tf->setFileName(NLMISC::CFile::getFilename(path));
+	return tf;
+}
+
+// Build a CTextureFile (bitmap texmap) or CTextureMultiFile (NeL Multi Bitmap with 1..8 file
+// names) from a texmap reference. Returns NULL if the texmap is neither of these classes —
+// water requires bitmap-compatible sources per the reference exporter's own gating
+// (isClassIdCompatible + BMTEX_CLASS_ID checks, TRUE for the NeL Multi Bitmap too).
+static ITexture *waterTextureFromTexmap(CSceneClass *texmap, const std::string &nodeName, const char *tag)
+{
+	if (!texmap) return nullptr;
+	if (CNelMultiBitmap *multi = dynamic_cast<CNelMultiBitmap *>(texmap))
+	{
+		std::string files[8];
+		for (uint k = 0; k < 8; ++k)
+			multi->fileName(k, files[k]);
+		return waterTexture(true, files, std::string(), nodeName, tag);
+	}
+	if (CBitmapTex *bitmap = dynamic_cast<CBitmapTex *>(texmap))
+	{
+		std::string path, err;
+		if (!bitmap->path(path, err)) path.clear();
+		return waterTexture(false, nullptr, path, nodeName, tag);
 	}
 	fprintf(stderr, "WARNING: water '%s': %s texmap class %s not a BitmapTex-compatible source\n",
-	        nodeName.c_str(), tag, cid.toString().c_str());
+	    nodeName.c_str(), tag, texmap->classDesc()->classId().toString().c_str());
+	return nullptr;
+}
+
+// The same from a texture slot of held parameters
+static ITexture *waterTextureFromSlot(const NLMTL::CTextureSlot &slot, const std::string &nodeName, const char *tag)
+{
+	if (slot.Kind == NLMTL::TexMapMultiBitmap) return waterTexture(true, slot.MultiFiles, std::string(), nodeName, tag);
+	if (slot.Kind == NLMTL::TexMapBitmap) return waterTexture(false, nullptr, slot.File, nodeName, tag);
+	fprintf(stderr, "WARNING: water '%s': %s texture slot holds no bitmap\n", nodeName.c_str(), tag);
 	return nullptr;
 }
 
@@ -216,12 +164,13 @@ NL3D::IShape *buildWaterShape(INode &node, SNodeTMCache &tmCache)
 	CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
 
 	// The material must be a NeL material with bWater=1 (caller-gated via hasWaterMaterial).
-	CSceneClass *mtl = materialOf(node);
-	if (!mtl || mtl->classDesc()->classId() != CLASSID_NEL_MTL)
+	CNelMaterial *mtl = dynamic_cast<CNelMaterial *>(materialOf(node));
+	if (!mtl)
 	{
 		fprintf(stderr, "WARNING: water '%s': not a NeL material\n", nodeName.c_str());
 		return nullptr;
 	}
+	const NLMTL::CMaterialParams *held = materialParamsSource() ? materialParamsSource()->materialParams(mtl) : nullptr;
 	std::vector<SPB2Block> mtlBlocks;
 	readObjectPB2Blocks(mtl, mtlBlocks);
 
@@ -264,13 +213,22 @@ NL3D::IShape *buildWaterShape(INode &node, SNodeTMCache &tmCache)
 	// 3=env-below (optional), 4=env-below-alt (optional), 5=bump (required), 6=displace
 	// (required), 7=diffuse/color (optional).
 	int enable[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+	bool present[8] = { false, false, false, false, false, false, false, false };
 	CSceneClass *texmap[8] = { nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr };
 	for (uint s = 0; s < 7; ++s)
 	{
-		pb2Int(mtlBlocks, NLB_TEXTURES, (uint16)(NLP_BENABLESLOT_1 + s), enable[s]);
-		const SPB2Param *pt = findPB2Param(mtlBlocks, NLB_TEXTURES, (uint16)(NLP_TTEXTURE_1 + s));
+		if (held)
+		{
+			enable[s] = held->Slots[s].Enabled ? 1 : 0;
+			present[s] = held->Slots[s].Kind != NLMTL::TexMapNone;
+			continue;
+		}
+		waterInt(mtl, NLMTL::enableSlotParam(s), enable[s]);
+		CParamBlock2 *textures = mtl->positionalBlock((uint)NLMTL::BlockTextures);
+		const CParamBlock2::SParam *pt = textures ? textures->findParam(nelParamIdFor(mtl, NLMTL::textureParam(s))) : nullptr;
 		if (pt)
-			texmap[s] = pb2RefValue(mtlBlocks[NLB_TEXTURES], *pt);
+			texmap[s] = textures->refValue(*pt);
+		present[s] = texmap[s] != nullptr;
 	}
 
 	if (!enable[0] || !enable[4] || !enable[5])
@@ -279,7 +237,7 @@ NL3D::IShape *buildWaterShape(INode &node, SNodeTMCache &tmCache)
 		        nodeName.c_str());
 		return nullptr;
 	}
-	if (!texmap[0] || !texmap[4] || !texmap[5])
+	if (!present[0] || !present[4] || !present[5])
 	{
 		fprintf(stderr, "SKIP water '%s': missing required texmaps (env/bump/displace)\n",
 		        nodeName.c_str());
@@ -356,14 +314,15 @@ NL3D::IShape *buildWaterShape(INode &node, SNodeTMCache &tmCache)
 	// The blend gate is TEXMAP presence (not the enable-slot flag) — the corpus's above-water
 	// envmap on tr_water_00 is `CTextureBlend(waterenvmap.png, water_night_envmap.png)`, i.e.
 	// the day/night blend that CWaterPoolManager::setBlend drives at runtime.
+	const char *tags[7] = { "env", "env-alt", "env-under", "env-under-alt", "bump", "displace", "diffuse" };
 	NLMISC::CSmartPtr<ITexture> envMap = nullptr;
 	{
-		ITexture *t0 = waterTextureFromTexmap(texmap[0], nodeName, "env");
+		ITexture *t0 = held ? waterTextureFromSlot(held->Slots[0], nodeName, tags[0]) : waterTextureFromTexmap(texmap[0], nodeName, tags[0]);
 		if (t0)
 		{
-			if (texmap[1])
+			if (present[1])
 			{
-				ITexture *t1 = waterTextureFromTexmap(texmap[1], nodeName, "env-alt");
+				ITexture *t1 = held ? waterTextureFromSlot(held->Slots[1], nodeName, tags[1]) : waterTextureFromTexmap(texmap[1], nodeName, tags[1]);
 				if (t1)
 				{
 					CTextureBlend *b = new CTextureBlend;
@@ -379,14 +338,14 @@ NL3D::IShape *buildWaterShape(INode &node, SNodeTMCache &tmCache)
 		}
 	}
 	NLMISC::CSmartPtr<ITexture> envMapUnder = nullptr;
-	if (texmap[2])
+	if (present[2])
 	{
-		ITexture *t0 = waterTextureFromTexmap(texmap[2], nodeName, "env-under");
+		ITexture *t0 = held ? waterTextureFromSlot(held->Slots[2], nodeName, tags[2]) : waterTextureFromTexmap(texmap[2], nodeName, tags[2]);
 		if (t0)
 		{
-			if (texmap[3])
+			if (present[3])
 			{
-				ITexture *t1 = waterTextureFromTexmap(texmap[3], nodeName, "env-under-alt");
+				ITexture *t1 = held ? waterTextureFromSlot(held->Slots[3], nodeName, tags[3]) : waterTextureFromTexmap(texmap[3], nodeName, tags[3]);
 				if (t1)
 				{
 					CTextureBlend *b = new CTextureBlend;
@@ -401,11 +360,11 @@ NL3D::IShape *buildWaterShape(INode &node, SNodeTMCache &tmCache)
 				envMapUnder = t0;
 		}
 	}
-	NLMISC::CSmartPtr<ITexture> bumpMap = waterTextureFromTexmap(texmap[4], nodeName, "bump");
-	NLMISC::CSmartPtr<ITexture> displaceMap = waterTextureFromTexmap(texmap[5], nodeName, "displace");
+	NLMISC::CSmartPtr<ITexture> bumpMap = held ? waterTextureFromSlot(held->Slots[4], nodeName, tags[4]) : waterTextureFromTexmap(texmap[4], nodeName, tags[4]);
+	NLMISC::CSmartPtr<ITexture> displaceMap = held ? waterTextureFromSlot(held->Slots[5], nodeName, tags[5]) : waterTextureFromTexmap(texmap[5], nodeName, tags[5]);
 	NLMISC::CSmartPtr<ITexture> colorMap = nullptr;
-	if (enable[6] && texmap[6])
-		colorMap = waterTextureFromTexmap(texmap[6], nodeName, "diffuse");
+	if (enable[6] && present[6])
+		colorMap = held ? waterTextureFromSlot(held->Slots[6], nodeName, tags[6]) : waterTextureFromTexmap(texmap[6], nodeName, tags[6]);
 
 	if (!envMap || !bumpMap || !displaceMap)
 	{
@@ -422,14 +381,14 @@ NL3D::IShape *buildWaterShape(INode &node, SNodeTMCache &tmCache)
 	// Bump/displace map scale + speed. Missing params → keep the CWaterShape defaults.
 	NLMISC::CVector2f bumpScale(1.f, 1.f), bumpSpeed(0.f, 0.f);
 	NLMISC::CVector2f dispScale(1.f, 1.f), dispSpeed(0.f, 0.f);
-	pb2Float(mtlBlocks, NLB_MAIN, NLP_FBUMPUSCALE, bumpScale.x);
-	pb2Float(mtlBlocks, NLB_MAIN, NLP_FBUMPVSCALE, bumpScale.y);
-	pb2Float(mtlBlocks, NLB_MAIN, NLP_FBUMPUSPEED, bumpSpeed.x);
-	pb2Float(mtlBlocks, NLB_MAIN, NLP_FBUMPVSPEED, bumpSpeed.y);
-	pb2Float(mtlBlocks, NLB_MAIN, NLP_FDISPLACEUSCALE, dispScale.x);
-	pb2Float(mtlBlocks, NLB_MAIN, NLP_FDISPLACEVSCALE, dispScale.y);
-	pb2Float(mtlBlocks, NLB_MAIN, NLP_FDISPLACEUSPEED, dispSpeed.x);
-	pb2Float(mtlBlocks, NLB_MAIN, NLP_FDISPLACEVSPEED, dispSpeed.y);
+	waterFloat(mtl, held, NLMTL::P_fBumpUScale, bumpScale.x);
+	waterFloat(mtl, held, NLMTL::P_fBumpVScale, bumpScale.y);
+	waterFloat(mtl, held, NLMTL::P_fBumpUSpeed, bumpSpeed.x);
+	waterFloat(mtl, held, NLMTL::P_fBumpVSpeed, bumpSpeed.y);
+	waterFloat(mtl, held, NLMTL::P_fDisplaceMapUScale, dispScale.x);
+	waterFloat(mtl, held, NLMTL::P_fDisplaceMapVScale, dispScale.y);
+	waterFloat(mtl, held, NLMTL::P_fDisplaceMapUSpeed, dispSpeed.x);
+	waterFloat(mtl, held, NLMTL::P_fDisplaceMapVSpeed, dispSpeed.y);
 	ws->setHeightMapScale(0, dispScale);
 	ws->setHeightMapScale(1, bumpScale);
 	ws->setHeightMapSpeed(0, dispSpeed);
@@ -460,11 +419,12 @@ NL3D::IShape *buildWaterShape(INode &node, SNodeTMCache &tmCache)
 	// scripted plugin's own params. For NEL_MTL these live on the material's PB2 in v14 (the
 	// scripted-plugin dispatch pattern places them there). Keep the material PB2 read.
 	float heightFactor = 1.f;
-	pb2Float(mtlBlocks, NLB_MAIN, NLP_FWATERHEIGHTFACTOR, heightFactor);
+	waterFloat(mtl, held, NLMTL::P_fWaterHeightFactor, heightFactor);
 	ws->setWaveHeightFactor(heightFactor);
 
 	int poolId = 0;
-	pb2Int(mtlBlocks, NLB_MAIN, NLP_IWATERPOOLID, poolId);
+	if (held) poolId = held->iWaterPoolID;
+	else waterInt(mtl, NLMTL::P_iWaterPoolID, poolId);
 	ws->setWaterPoolID((uint32)poolId);
 
 	// Default transformation (same as the mesh path — nodeBasis = local matrix).

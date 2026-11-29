@@ -40,17 +40,23 @@
  * <http://www.gnu.org/licenses/>.
  */
 
+#include <QFile>
 #include <QUndoStack>
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <iostream>
 #include <map>
+#include <mutex>
 #include <random>
 #include <set>
 #include <sstream>
+#include <thread>
 
 #include <nel/misc/common.h>
 #include <nel/misc/file.h>
@@ -80,8 +86,10 @@
 #include "../../../pipeline_max/storage_stream.h"
 #include "../../../pipeline_max/builtin/reference_maker.h"
 #include "../../../pipeline_max/builtin/param_block_2.h"
-#include "../../../pipeline_max_export_common/max_document.h"
-#include "../../../pipeline_max_export_common/max_material_edit.h"
+#include "../../../pipeline_max/max_document.h"
+#include "../../../pipeline_max/builtin/bitmap_tex.h"
+#include "../../../pipeline_max/builtin/control_on_off.h"
+#include "../../../pipeline_max/builtin/nel_mtl.h"
 #include "../../../pipeline_max_export_shape/material_build.h"
 
 using namespace NLMTL;
@@ -104,7 +112,7 @@ std::vector<uint8> bytesOf(const std::string &path)
 {
 	std::vector<uint8> b;
 	std::string err;
-	PMAXDOC::readFileBytes(path, b, err);
+	PIPELINE::MAX::readFileBytes(path, b, err);
 	return b;
 }
 
@@ -155,7 +163,7 @@ bool sameTree(const PIPELINE::MAX::CStorageContainer &a, const PIPELINE::MAX::CS
 bool changedObjects(const std::string &before, const std::string &after, std::set<uint32> &changed, std::string &why)
 {
 	using namespace PIPELINE::MAX;
-	PMAXDOC::CMaxDocument a, b;
+	PIPELINE::MAX::CMaxDocument a, b;
 	if (!a.load(before, why, false) || !b.load(after, why, false)) return false;
 	if (a.streams().size() != b.streams().size())
 	{
@@ -209,7 +217,7 @@ void reachable(const std::string &file, const std::set<uint32> &from, std::set<u
 {
 	using namespace PIPELINE::MAX;
 	using namespace PIPELINE::MAX::BUILTIN;
-	PMAXDOC::CMaxDocument d;
+	PIPELINE::MAX::CMaxDocument d;
 	std::string err;
 	if (!d.load(file, err, false)) return;
 	CSceneClassContainer *c = d.scene()->container();
@@ -577,11 +585,11 @@ TEST(CUTMtledDocMaxSaveSample, StreetNullSaveAndChangedOnDisk)
 		std::vector<uint8> changed = original;
 		changed.back() ^= 0x5a;
 		std::string err;
-		ASSERT_TRUE(PMAXDOC::replaceFileBytes(copy, changed, err)) << err;
+		ASSERT_TRUE(PIPELINE::MAX::replaceFileBytes(copy, changed, err)) << err;
 		EXPECT_FALSE(backend->save(*doc, error));
 		EXPECT_TRUE(error.contains("changed on disk")) << error.toStdString();
 		EXPECT_TRUE(bytesOf(copy) == changed);
-		ASSERT_TRUE(PMAXDOC::replaceFileBytes(copy, original, err)) << err;
+		ASSERT_TRUE(PIPELINE::MAX::replaceFileBytes(copy, original, err)) << err;
 	}
 	ASSERT_TRUE(backend->save(*doc, error)) << error.toStdString();
 	EXPECT_TRUE(bytesOf(copy) == original);
@@ -804,30 +812,34 @@ TEST_F(CUTMtledDocMaxSave, TexturePath)
 	std::string old16, oldPath;
 	bool followed = false;
 	{
-		PMAXDOC::CMaxDocument d;
+		PIPELINE::MAX::CMaxDocument d;
 		std::string err;
 		ASSERT_TRUE(d.load(copy, err, true)) << err;
 		PIPELINE::MAX::SScriptClassDef def;
-		ASSERT_TRUE(PMAXMTL::nelMaterialDefinition(*d.config(), def, err));
-		PIPELINE::MAX::CSceneClass *tex = dynamic_cast<PIPELINE::MAX::CSceneClass *>(PMAXMTL::nelTexture(dynamic_cast<PIPELINE::MAX::BUILTIN::CReferenceMaker *>(d.scene()->container()->getByStorageIndex(index)), def, slot, err));
+		ASSERT_TRUE(PIPELINE::MAX::BUILTIN::CNelMaterial::definition(*d.config(), def, err));
+		PIPELINE::MAX::BUILTIN::CNelMaterial *mtl = dynamic_cast<PIPELINE::MAX::BUILTIN::CNelMaterial *>(d.scene()->container()->getByStorageIndex(index));
+		ASSERT_TRUE(mtl);
+		PIPELINE::MAX::BUILTIN::CBitmapTex *tex = dynamic_cast<PIPELINE::MAX::BUILTIN::CBitmapTex *>(mtl->texture(def, slot, err));
 		ASSERT_TRUE(tex);
-		ASSERT_TRUE(PMAXMTL::getBitmapPath(tex, oldPath, err));
-		PMAXMTL::getBitmapLegacyFileName(tex, old16);
+		ASSERT_TRUE(tex->path(oldPath, err));
+		tex->legacyFileName(old16);
 		followed = !old16.empty() && NLMISC::nlstricmp(old16, oldPath) == 0;
 	}
 	ASSERT_TRUE(doc->setParam(id, CParamKey(textureParam(slot), TexFieldFile), CParamValue::fromString(authored.Authored)));
 	expectSaveOk(doc);
 	{
-		PMAXDOC::CMaxDocument d;
+		PIPELINE::MAX::CMaxDocument d;
 		std::string err, path, now16;
 		ASSERT_TRUE(d.load(copy, err, true)) << err;
 		PIPELINE::MAX::SScriptClassDef def;
-		ASSERT_TRUE(PMAXMTL::nelMaterialDefinition(*d.config(), def, err));
-		PIPELINE::MAX::CSceneClass *tex = dynamic_cast<PIPELINE::MAX::CSceneClass *>(PMAXMTL::nelTexture(dynamic_cast<PIPELINE::MAX::BUILTIN::CReferenceMaker *>(d.scene()->container()->getByStorageIndex(index)), def, slot, err));
+		ASSERT_TRUE(PIPELINE::MAX::BUILTIN::CNelMaterial::definition(*d.config(), def, err));
+		PIPELINE::MAX::BUILTIN::CNelMaterial *mtl = dynamic_cast<PIPELINE::MAX::BUILTIN::CNelMaterial *>(d.scene()->container()->getByStorageIndex(index));
+		ASSERT_TRUE(mtl);
+		PIPELINE::MAX::BUILTIN::CBitmapTex *tex = dynamic_cast<PIPELINE::MAX::BUILTIN::CBitmapTex *>(mtl->texture(def, slot, err));
 		ASSERT_TRUE(tex);
-		ASSERT_TRUE(PMAXMTL::getBitmapPath(tex, path, err));
+		ASSERT_TRUE(tex->path(path, err));
 		EXPECT_EQ(authored.Authored, path);
-		PMAXMTL::getBitmapLegacyFileName(tex, now16);
+		tex->legacyFileName(now16);
 		if (followed) EXPECT_EQ(authored.Authored, now16) << "the legacy file name held the path and follows it";
 		else EXPECT_EQ(old16, now16) << "the legacy file name held another value and stays";
 		std::cout << "legacy file name parameter: " << (followed ? "followed the path" : "kept") << std::endl;
@@ -878,17 +890,17 @@ TEST_F(CUTMtledDocMaxSave, MultiBitmapNamesAndTheAsciiRule)
 	expectReloadEquals(doc);
 	expectExportMatches(doc);
 
-	// A name outside ASCII: the save names the material and the string, the file stays
+	// A name outside ASCII: the model refuses it, naming the material and the string
 	const std::vector<uint8> saved = bytesOf(copy);
 	const std::string name = "caf\xc3\xa9.tga";
-	ASSERT_TRUE(doc->setParam(id, CParamKey(textureParam(slot), (TTexField)(TexFieldMultiFile1 + 1)), CParamValue::fromString(name)));
-	EXPECT_FALSE(backend->unwritableChanges(*doc).isEmpty());
-	EXPECT_EQ(SaveFailed, doc->save(SaveIfUnchangedOnDisk, &error));
+	const int stackIndex = doc->undoStack()->index();
+	EXPECT_FALSE(doc->setParam(id, CParamKey(textureParam(slot), (TTexField)(TexFieldMultiFile1 + 1)), CParamValue::fromString(name), 0, &error));
+	EXPECT_EQ(stackIndex, doc->undoStack()->index());
 	EXPECT_TRUE(error.contains(doc->node(id)->name())) << error.toStdString();
 	EXPECT_TRUE(error.contains(QString::fromUtf8(name.c_str()))) << error.toStdString();
 	EXPECT_TRUE(error.contains("ASCII")) << error.toStdString();
+	EXPECT_TRUE(backend->unwritableChanges(*doc).isEmpty());
 	EXPECT_TRUE(bytesOf(copy) == saved);
-	doc->undoStack()->undo();
 	expectUndoAllGivesOriginal(doc, original);
 }
 
@@ -997,14 +1009,15 @@ TEST_F(CUTMtledDocMaxSave, AnimatedPlacementKeys)
 	ASSERT_TRUE(runExporter(copy, m_Scratch.dir() + "export/", false, after)) << after.Output.toStdString();
 	EXPECT_FALSE(before.Anims == after.Anims) << "the animation of the material did not change in the exported animation";
 	EXPECT_TRUE(before.Shapes == after.Shapes) << "only the animation changes";
-	// A track that is not a linear one, or makes the value constant, is refused
+	// A track that makes the value constant is refused by the model, with the writer's reason
 	CParamTrack empty = track;
 	empty.Keys.clear();
 	empty.HasRange = false;
-	EXPECT_TRUE(doc->setTrack(id, slot, coord, empty, 0, &error));
-	EXPECT_FALSE(backend->unwritableChanges(*doc).isEmpty());
-	EXPECT_EQ(SaveFailed, doc->save(SaveIfUnchangedOnDisk, &error));
-	doc->undoStack()->undo();
+	const int stackIndex = doc->undoStack()->index();
+	EXPECT_FALSE(doc->setTrack(id, slot, coord, empty, 0, &error));
+	EXPECT_TRUE(error.contains("structural")) << error.toStdString();
+	EXPECT_EQ(stackIndex, doc->undoStack()->index());
+	EXPECT_TRUE(backend->unwritableChanges(*doc).isEmpty());
 	expectUndoAllGivesOriginal(doc, original);
 	NLMISC::CFile::deleteFile(originalCopy);
 }
@@ -1034,14 +1047,15 @@ TEST_F(CUTMtledDocMaxSave, DerivedFlagsDrivenByOnOffControllers)
 	expectReloadEquals(doc);
 	// In the file, every On/Off controller of a derived flag holds the shader type's value at tick 0
 	{
-		PMAXDOC::CMaxDocument d;
+		PIPELINE::MAX::CMaxDocument d;
 		std::string err;
 		ASSERT_TRUE(d.load(copy, err, true)) << err;
 		PIPELINE::MAX::SScriptClassDef def;
-		ASSERT_TRUE(PMAXMTL::nelMaterialDefinition(*d.config(), def, err));
+		ASSERT_TRUE(PIPELINE::MAX::BUILTIN::CNelMaterial::definition(*d.config(), def, err));
 		uint32 index;
 		ASSERT_TRUE(backend->storageIndex(id, index));
-		PIPELINE::MAX::BUILTIN::CReferenceMaker *mtl = dynamic_cast<PIPELINE::MAX::BUILTIN::CReferenceMaker *>(d.scene()->container()->getByStorageIndex(index));
+		PIPELINE::MAX::BUILTIN::CNelMaterial *mtl = dynamic_cast<PIPELINE::MAX::BUILTIN::CNelMaterial *>(d.scene()->container()->getByStorageIndex(index));
+		ASSERT_TRUE(mtl);
 		const CDerivedFlags flags = derivedFlags(target);
 		const TParamId derived[] = { P_bLightMap, P_bWater, P_bUserColor, P_bSpecular, P_bNormalShader, P_bPerPixelLightingShader };
 		const bool values[] = { flags.bLightMap, flags.bWater, flags.bUserColor, flags.bSpecular, flags.bNormalShader, flags.bPerPixelLightingShader };
@@ -1050,7 +1064,7 @@ TEST_F(CUTMtledDocMaxSave, DerivedFlagsDrivenByOnOffControllers)
 		{
 			PIPELINE::MAX::BUILTIN::CParamBlock2 *pb2;
 			uint16 pid;
-			ASSERT_TRUE(PMAXMTL::findScriptParam(mtl, def, paramInfo(derived[k]).Name, pb2, pid, err)) << err;
+			ASSERT_TRUE(mtl->findParam(def, paramInfo(derived[k]).Name, pb2, pid, err)) << err;
 			const PIPELINE::MAX::BUILTIN::CParamBlock2::SParam *p = pb2->findParam(pid);
 			ASSERT_TRUE(p);
 			if (p->HasConstant)
@@ -1058,15 +1072,51 @@ TEST_F(CUTMtledDocMaxSave, DerivedFlagsDrivenByOnOffControllers)
 				EXPECT_EQ(values[k], p->I != 0) << paramInfo(derived[k]).Name;
 				continue;
 			}
-			PMAXMTL::COnOffController oo(dynamic_cast<PIPELINE::MAX::CSceneClass *>(pb2->refValue(*p)));
-			ASSERT_TRUE(oo.valid());
-			EXPECT_EQ(values[k], oo.stateAt(0)) << paramInfo(derived[k]).Name;
+			const PIPELINE::MAX::BUILTIN::COnOffController *oo = dynamic_cast<const PIPELINE::MAX::BUILTIN::COnOffController *>(pb2->refValue(*p));
+			ASSERT_TRUE(oo && oo->valid());
+			EXPECT_EQ(values[k], oo->stateAt(0)) << paramInfo(derived[k]).Name;
 			++onOff;
 		}
 		EXPECT_GT(onOff, 0u);
 	}
+	// What the save had to tell reaches the document: in this file the On/Off controller of
+	// bLightMap has a toggle, which the new value at tick 0 inverted
+	EXPECT_TRUE(doc->lastSaveNotes() == backend->saveNotes());
+	EXPECT_TRUE(doc->lastSaveNotes().join("\n").contains("'bLightMap' is driven by an On/Off controller")) << toUtf8(doc->lastSaveNotes().join("\n"));
+	for (int i = 0; i < doc->lastSaveNotes().size(); ++i)
+		std::cout << "  note: " << toUtf8(doc->lastSaveNotes()[i]) << std::endl;
 	expectExportMatches(doc);
 	expectUndoAllGivesOriginal(doc, original);
+}
+
+TEST_F(CUTMtledDocMaxSave, ShaderTypeToAndFromWaterShowsInTheView)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, SAVE_WATER, copy);
+	ASSERT_TRUE(doc);
+	int shape = -1;
+	for (size_t s = 0; s < doc->shapes().size() && shape < 0; ++s)
+		if (doc->shapes()[s].ClassName == "water") shape = (int)s;
+	ASSERT_GE(shape, 0);
+	const TNodeId id = doc->waterMaterial(shape);
+	ASSERT_NE(NoNode, id);
+	ASSERT_EQ(ShaderWater, doc->node(id)->params().iShaderType);
+	// Another shader type the model takes for this material: the shape is a mesh
+	QString why;
+	sint32 other = 0;
+	for (sint32 t = 1; t <= (sint32)paramInfo(P_iShaderType).Items.size() && !other; ++t)
+		if (t != ShaderWater && doc->setShaderType(id, t, &why)) other = t;
+	ASSERT_NE(0, other) << why.toStdString();
+	ASSERT_TRUE(doc->flushRebuild());
+	EXPECT_NE("water", doc->shapes()[shape].ClassName.toStdString());
+	EXPECT_TRUE(doc->shapes()[shape].Shape != nullptr) << doc->shapes()[shape].SkipReason.toStdString();
+	// Back to water: a water shape again, built from the edited parameters
+	ASSERT_TRUE(doc->setShaderType(id, ShaderWater, &why)) << why.toStdString();
+	ASSERT_TRUE(doc->flushRebuild());
+	EXPECT_EQ("water", doc->shapes()[shape].ClassName.toStdString());
+	session.close(doc);
 }
 
 TEST_F(CUTMtledDocMaxSave, ExportTextureMatrixDrivenByOnOff)
@@ -1097,7 +1147,7 @@ TEST_F(CUTMtledDocMaxSave, ExportTextureMatrixDrivenByOnOff)
 	{
 		std::cout << "the model refuses the edit of a controller-backed parameter: " << toUtf8(error) << std::endl;
 		// The writer itself
-		PMAXDOC::CMaxDocument d;
+		PIPELINE::MAX::CMaxDocument d;
 		std::string err;
 		ASSERT_TRUE(d.loadImage(copy, original, err, true)) << err;
 		CMaxMaterialWriter w(d);
@@ -1211,13 +1261,153 @@ TEST_F(CUTMtledDocMaxSave, SaveRefusedWhenTheFileChangedOnDisk)
 	// Another program saves the file meanwhile
 	std::vector<uint8> other = bytesOf(m_Graphics + SAVE_MULTI_SUB);
 	std::string err;
-	ASSERT_TRUE(PMAXDOC::replaceFileBytes(copy, other, err)) << err;
+	ASSERT_TRUE(PIPELINE::MAX::replaceFileBytes(copy, other, err)) << err;
 	QString error;
 	EXPECT_EQ(SaveConflict, doc->save(SaveIfUnchangedOnDisk, &error));
-	EXPECT_EQ(SaveFailed, doc->save(SaveOverwrite, &error));
-	EXPECT_TRUE(error.contains("changed on disk")) << error.toStdString();
 	EXPECT_TRUE(bytesOf(copy) == other) << "the file another program saved stays";
 	EXPECT_TRUE(doc->isDirty());
+	// The backend refuses it too, saying what to do
+	CMaxBackend *backend = maxBackend(doc);
+	EXPECT_FALSE(backend->save(*doc, error));
+	EXPECT_TRUE(error.contains("changed on disk")) << error.toStdString();
+	EXPECT_TRUE(error.contains("Reload")) << error.toStdString();
+	EXPECT_TRUE(bytesOf(copy) == other);
+	// Overwrite: the edits applied to the file as it was loaded replace the other program's version
+	ASSERT_TRUE(doc->canOverwriteChanged());
+	EXPECT_EQ(SaveOk, doc->save(SaveOverwrite, &error)) << error.toStdString();
+	EXPECT_FALSE(doc->isDirty());
+	EXPECT_FALSE(bytesOf(copy) == other);
+	expectReloadEquals(doc);
+	QString what;
+	EXPECT_FALSE(doc->changedOnDisk(&what)) << what.toStdString();
+}
+
+namespace {
+
+std::vector<uint8> s_OtherVersion;
+
+// Another program saves the file while the backend writes it
+void writeOtherVersion(const std::string &target)
+{
+	FILE *f = NLMISC::nlfopen(target, "wb");
+	if (!f) return;
+	fwrite(s_OtherVersion.data(), 1, s_OtherVersion.size(), f);
+	fclose(f);
+}
+
+} // namespace
+
+TEST_F(CUTMtledDocMaxSave, AFileWrittenDuringTheSaveIsLeftToTheOtherProgram)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, SAVE_STATIC, copy);
+	ASSERT_TRUE(doc);
+	const TNodeId id = writableNode(doc);
+	ASSERT_NE(NoNode, id);
+	ASSERT_TRUE(doc->setParam(id, CParamKey(P_bTwoSided), CParamValue::fromBool(!doc->node(id)->params().bTwoSided)));
+	s_OtherVersion = bytesOf(m_Graphics + SAVE_MULTI_SUB);
+	PIPELINE::MAX::CMaxDocument::setBeforeReplaceHookForTests(&writeOtherVersion);
+	QString error;
+	EXPECT_EQ(SaveFailed, doc->save(SaveIfUnchangedOnDisk, &error));
+	PIPELINE::MAX::CMaxDocument::setBeforeReplaceHookForTests(nullptr);
+	EXPECT_TRUE(error.contains("changed on disk")) << error.toStdString();
+	EXPECT_TRUE(bytesOf(copy) == s_OtherVersion) << "the save does not put its old bytes over the other program's version";
+	EXPECT_TRUE(doc->isDirty());
+	QString what;
+	EXPECT_TRUE(doc->changedOnDisk(&what)) << "the document sees the other program's save";
+}
+
+TEST_F(CUTMtledDocMaxSave, AReadOnlyFileOpensReadOnly)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	const std::string copy = m_Scratch.dir() + "files/readonly_" + NLMISC::CFile::getFilename(SAVE_STATIC);
+	ASSERT_TRUE(copyTo(m_Graphics + SAVE_STATIC, copy));
+	const std::vector<uint8> original = bytesOf(copy);
+	QFile(QString::fromStdString(copy)).setPermissions(QFileDevice::ReadOwner | QFileDevice::ReadUser | QFileDevice::ReadGroup | QFileDevice::ReadOther);
+	CDocument *doc = session.open(QString::fromStdString(copy), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded());
+	EXPECT_TRUE(doc->readOnly());
+	EXPECT_TRUE(doc->readOnlyReason().contains("read-only")) << doc->readOnlyReason().toStdString();
+	QString error;
+	EXPECT_FALSE(maxBackend(doc)->save(*doc, error));
+	EXPECT_TRUE(bytesOf(copy) == original);
+	EXPECT_FALSE(NLMISC::CFile::fileExists(copy + ".bak"));
+	session.close(doc);
+	QFile(QString::fromStdString(copy)).setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+}
+
+namespace {
+
+// A load that waits, while it holds the shared build's lock, until the test let it go on
+std::mutex s_HookMutex;
+std::condition_variable s_HookCondition;
+bool s_HookEntered = false;
+bool s_HookRelease = false;
+
+void waitingLoadHook()
+{
+	std::unique_lock<std::mutex> lock(s_HookMutex);
+	s_HookEntered = true;
+	s_HookCondition.notify_all();
+	s_HookCondition.wait(lock, [] { return s_HookRelease; });
+}
+
+} // namespace
+
+TEST_F(CUTMtledDocMaxSave, ASaveWaitsForALoadInAnotherThread)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, SAVE_STATIC, copy);
+	ASSERT_TRUE(doc);
+	const TNodeId id = writableNode(doc);
+	ASSERT_NE(NoNode, id);
+	ASSERT_TRUE(doc->setParam(id, CParamKey(P_bTwoSided), CParamValue::fromBool(!doc->node(id)->params().bTwoSided)));
+	// Another file loads in a thread of its own and stops while it holds the lock
+	CMaxBackend other;
+	SLoadContext context;
+	context.Path = QString::fromStdString(m_Graphics + SAVE_WATERFALL);
+	context.Graphics = QString::fromStdString(m_Graphics.substr(0, m_Graphics.size() - 1));
+	context.AssetPaths = &session.assetPaths();
+	s_HookEntered = false;
+	s_HookRelease = false;
+	CMaxBackend::setLoadHookForTests(&waitingLoadHook);
+	SLoadResult loaded;
+	std::atomic<bool> loadDone(false);
+	std::thread loader([&]() {
+		other.load(context, loaded);
+		loadDone = true;
+	});
+	{
+		std::unique_lock<std::mutex> lock(s_HookMutex);
+		s_HookCondition.wait(lock, [] { return s_HookEntered; });
+	}
+	CMaxBackend::setLoadHookForTests(nullptr);
+	// The save waits for the load: it cannot finish while the load holds the shared state
+	std::atomic<bool> saveDone(false);
+	bool saveOk = false;
+	QString error;
+	std::thread saver([&]() {
+		saveOk = maxBackend(doc)->save(*doc, error);
+		saveDone = true;
+	});
+	for (int i = 0; i < 50 && !saveDone; ++i)
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	EXPECT_FALSE(saveDone) << "the save ran while another load held the shape build's shared state";
+	{
+		std::lock_guard<std::mutex> lock(s_HookMutex);
+		s_HookRelease = true;
+	}
+	s_HookCondition.notify_all();
+	loader.join();
+	saver.join();
+	EXPECT_TRUE(loadDone);
+	EXPECT_TRUE(loaded.Ok) << loaded.Error.toStdString();
+	EXPECT_TRUE(saveOk) << error.toStdString();
 }
 
 TEST_F(CUTMtledDocMaxSave, CapabilitiesAgreeWithTheSave)
@@ -1341,6 +1531,9 @@ TEST_F(CUTMtledDocMaxSave, CapabilitiesAgreeWithTheSave)
 	std::cout << allowedEdits << " allowed edits saved; " << forbiddenTried << " forbidden edits tried, " << forbiddenAccepted << " of them taken by the model and refused by the save; "
 	          << pasteSaved << " pasted texmaps saved, " << pasteRefused << " refused" << std::endl;
 	EXPECT_GT(allowedEdits, 20u);
+	// The model takes no edit the save refuses
+	EXPECT_EQ(0u, forbiddenAccepted);
+	EXPECT_EQ(0u, pasteRefused);
 }
 
 // ---------------------------------------------------------------------------------------------

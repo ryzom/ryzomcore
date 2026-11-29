@@ -61,6 +61,7 @@
 #include "../pipeline_max/builtin/param_block.h"
 #include "../pipeline_max/builtin/param_block_2.h"
 #include "../pipeline_max/builtin/derived_object.h"
+#include "../pipeline_max/builtin/control_on_off.h"
 
 #include "../pipeline_max_export_common/db_path.h"
 
@@ -257,17 +258,15 @@ bool readPB2Block(CSceneClass *pb2, SPB2Block &out)
 
 void readObjectPB2Blocks(CSceneClass *obj, std::vector<SPB2Block> &out)
 {
+	// The blocks a reader by position finds, as the library gives them
 	out.clear();
-	CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(obj);
-	if (!rm) return;
-	for (uint i = 0; i < rm->nbReferences(); ++i)
+	std::vector<CParamBlock2 *> blocks;
+	CParamBlock2::positionalBlocks(dynamic_cast<CReferenceMaker *>(obj), blocks);
+	for (size_t i = 0; i < blocks.size(); ++i)
 	{
-		CSceneClass *r = dynamic_cast<CSceneClass *>(rm->getReference(i));
-		if (!r) continue;
-		if (r->classDesc()->superClassId() != SCLASS_PBLOCK2) continue;
 		SPB2Block block;
-		if (readPB2Block(r, block))
-			out.push_back(block);
+		readPB2Block(blocks[i], block);
+		out.push_back(block);
 	}
 }
 
@@ -287,39 +286,21 @@ CSceneClass *pb2RefValue(const SPB2Block &block, const SPB2Param &param)
 	return dynamic_cast<CSceneClass *>(rm->getReference(param.RefSlot));
 }
 
-bool onOffControllerAt0(CReferenceMaker *ctrl)
-{
-	if (!ctrl) return false;
-	uint32 initState = 0;
-	std::vector<sint32> times;
-	const CStorageContainer::TStorageObjectContainer &orphans = ctrl->orphanedChunks();
-	for (CStorageContainer::TStorageObjectConstIt it = orphans.begin(); it != orphans.end(); ++it)
-	{
-		CStorageRaw *raw = dynamic_cast<CStorageRaw *>(it->second);
-		if (!raw || raw->Value.size() != 4) continue;
-		uint32 v;
-		memcpy(&v, nlVectorData(raw->Value), 4);
-		if (it->first == 0x0100) times.push_back((sint32)v);
-		else if (it->first == 0x0140) initState = v;
-	}
-	bool state = initState != 0;
-	for (uint i = 0; i < times.size(); ++i)
-		if (times[i] <= 0) state = !state;
-	return state;
-}
-
 bool resolveNelBoolAt0(const std::vector<SPB2Block> &blocks, uint block, uint16 id, bool def)
 {
 	const SPB2Param *p = findPB2Param(blocks, block, id);
 	if (!p) return def;
 	if (p->HasConstant) return p->I != 0;
 	// Controller-backed: an On/Off controller keyed onto the flag (bExportTextureMatrix is animated
-	// this way on some materials); evaluate its state at tick 0.
+	// this way on some materials); its state at tick 0.
 	if (p->RefBacked)
 	{
-		CSceneClass *rv = pb2RefValue(blocks[block], *p);
-		if (rv && rv->classDesc()->classId().a() == 0x984b8d27)
-			return onOffControllerAt0(dynamic_cast<CReferenceMaker *>(rv));
+		bool state;
+		COnOffController *onOff = dynamic_cast<COnOffController *>(pb2RefValue(blocks[block], *p));
+		if (onOff && onOff->stateAt(0, state)) return state;
+		if (onOff)
+			fprintf(stderr, "WARNING: an On/Off controller that is not read (%s) drives parameter %u of block %u: the exporter uses %s\n",
+			    onOff->layoutError().c_str(), (uint)id, block, def ? "on" : "off");
 	}
 	return def;
 }

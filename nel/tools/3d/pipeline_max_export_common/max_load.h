@@ -67,10 +67,8 @@ struct SLoadedMax
 	}
 };
 
-// One-time registry construction — the FULL class set (builtin + update1 + epoly + biped +
-// nelpatch). Chunks of unregistered classes parse as raw containers, so the superset is the
-// safe default for every tool (verified byte-stable corpus-wide when the tools that carried
-// partial lists moved here).
+// The library's registry of every class it types (PIPELINE::MAX::fullSceneClassRegistry), the
+// one the loads of the export toolchain parse against.
 PIPELINE::MAX::CSceneClassRegistry *sceneRegistry();
 
 // Load and parse a .max file's DllDirectory/ClassDirectory3/Scene streams (VersionUnknown), and

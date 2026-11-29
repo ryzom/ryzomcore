@@ -9,7 +9,7 @@
  * animated parameters on NeL materials and texture placements, string, name, bitmap path and
  * controller layouts); mtl_census.py adds them up over a corpus. --mtl-null-save and
  * --mtl-edit-test drive the document save helper of pipeline_max_export_common
- * (max_document.h) and the edit helpers (max_material_edit.h) on a scratch copy of the file.
+ * (PIPELINE::MAX::CMaxDocument) and the typed classes of the library on a scratch copy of the file.
  */
 
 /*
