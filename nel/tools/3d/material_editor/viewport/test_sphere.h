@@ -58,4 +58,8 @@ NL3D::CMaterial testObjectMaterial();
 /// A mesh of the sphere with one material; the caller owns it (or hands it to the viewport).
 NL3D::CMesh *buildSphereMesh(float radius, uint slices, uint stacks, const NL3D::CMaterial &material);
 
+/// A mesh of the sphere in bands from the north pole down, one band and material index per
+/// material: the upper half material 0 and the lower half material 1 for two materials.
+NL3D::CMesh *buildBandedSphereMesh(float radius, uint slices, uint stacks, const std::vector<NL3D::CMaterial> &materials);
+
 #endif // NL_MATERIAL_EDITOR_TEST_SPHERE_H

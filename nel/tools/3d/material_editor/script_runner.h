@@ -48,9 +48,21 @@ class CMainWindow;
  *   layout                  prints `layout: <splitter> <size> <size> ...` and
  *                           `window: <width> <height> <device pixel ratio>`
  *   grab <png file>         renders the window into an image (never into the graphics folder)
+ *   demo-model <path>       prepares the demo document of the memory session for a model path
+ *                           (the editor without loaders, the tests); select the model to open it
+ *   wait-loaded             waits until the selected model is shown (or failed to open)
+ *   select-material <name>  selects a material of the shown model, a sub-material included
+ *   expect-material <name>  the material of the Material panel
+ *   edit <param> <value>    an edit of the selected material: a catalogue name and a value
+ *                           (true/false, a number, r,g,b for a colour in 0..1)
+ *   undo, redo              on the shown model's stack
+ *   save                    saves the shown model
+ *   expect-dirty <yes|no>   the shown model has unsaved edits, or not
+ *   open-rollouts           opens every rollout of the Material panel
  *   quit
  *
- * The window signals are printed too: `model-activated: <path>` and `folder-activated: <path>`.
+ * The window and session signals are printed too: `model-activated: <path>`,
+ * `folder-activated: <path>`, `document-ready: <path>`, `document-failed: <path>: <reason>`.
  */
 class CScriptRunner : public QObject
 {

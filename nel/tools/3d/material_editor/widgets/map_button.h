@@ -72,7 +72,28 @@ public:
 	QStringList acceptedExtensions() const { return m_Extensions; }
 	void setAcceptedExtensions(const QStringList &extensions) { m_Extensions = extensions; }
 
-	/// The context menu as it would open now; the caller owns it. The actions are Clear, Copy, Paste, Show in Folder.
+	/// The kind of the map, for the "Bitmap" and "Multi Bitmap" entries of the menu: shown when the map is one of the two;
+	/// they are enabled when the application says the kind can change, else disabled with the reason as their tooltip.
+	enum TKind
+	{
+		KindOther,
+		KindBitmap,
+		KindMultiBitmap
+	};
+	void setKind(TKind kind, bool changeable, const QString &reason = QString());
+	TKind kind() const { return m_Kind; }
+
+	/// A small triangle at the left edge of the button that opens and closes a panel under the button's row (the
+	/// placement of the texture). A click on the triangle toggles it and does not select a texture.
+	void setExpandable(bool expandable);
+	bool isExpandable() const { return m_Expandable; }
+	void setExpanded(bool expanded);
+	bool isExpanded() const { return m_Expanded; }
+	/// The area of the triangle, in widget coordinates; empty when the button is not expandable
+	QRect expanderRect() const;
+
+	/// The context menu as it would open now; the caller owns it. The actions are Clear, Copy, Paste, Show in Folder, and
+	/// Bitmap and Multi Bitmap for a map of one of these kinds.
 	QMenu *createMenu();
 
 	QSize sizeHint() const override;
@@ -87,9 +108,15 @@ signals:
 	/// A file was dropped on the button, or pasted with the menu
 	void fileDropped(const QString &absolutePath);
 	void showInFolderRequested(const QString &file);
+	/// "Bitmap" (false) or "Multi Bitmap" (true) was chosen in the menu, the other kind than the map has
+	void kindRequested(bool multiBitmap);
+	/// The triangle was clicked (the state is already the new one)
+	void expandedChanged(bool expanded);
 
 protected:
 	void paintEvent(QPaintEvent *event) override;
+	void mousePressEvent(QMouseEvent *event) override;
+	void mouseReleaseEvent(QMouseEvent *event) override;
 	void contextMenuEvent(QContextMenuEvent *event) override;
 	void dragEnterEvent(QDragEnterEvent *event) override;
 	void dragMoveEvent(QDragMoveEvent *event) override;
@@ -109,6 +136,12 @@ private:
 	QString m_Hint;
 	bool m_None = true;
 	QStringList m_Extensions;
+	TKind m_Kind = KindOther;
+	bool m_KindChangeable = false;
+	QString m_KindReason;
+	bool m_Expandable = false;
+	bool m_Expanded = false;
+	bool m_ExpanderPressed = false;
 };
 
 } // namespace NLMTLUI

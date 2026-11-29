@@ -237,9 +237,18 @@ void CRollout::setContent(QWidget *content)
 	if (content)
 	{
 		content->setParent(m_Body);
-		m_BodyLayout->addWidget(content, 0, Qt::AlignLeft | Qt::AlignTop);
+		m_BodyLayout->addWidget(content, 0, m_FillWidth ? Qt::Alignment(Qt::AlignTop) : Qt::Alignment(Qt::AlignLeft | Qt::AlignTop));
 		content->show();
 	}
+}
+
+void CRollout::setFillWidth(bool fill)
+{
+	if (fill == m_FillWidth)
+		return;
+	m_FillWidth = fill;
+	if (m_Content)
+		m_BodyLayout->setAlignment(m_Content, fill ? Qt::Alignment(Qt::AlignTop) : Qt::Alignment(Qt::AlignLeft | Qt::AlignTop));
 }
 
 void CRollout::setOpen(bool open)
@@ -272,6 +281,7 @@ CRolloutStack::CRolloutStack(QWidget *parent)
 CRollout *CRolloutStack::addRollout(const QString &title, QWidget *content, bool openByDefault)
 {
 	CRollout *rollout = new CRollout(title, m_Container);
+	rollout->setFillWidth(m_FillWidth);
 	rollout->setContent(content);
 	const bool open = m_Store ? m_Store->isOpen(m_Name, title, openByDefault) : openByDefault;
 	rollout->setOpen(open);
@@ -305,6 +315,11 @@ CRollout *CRolloutStack::rollout(const QString &title) const
 		if (rollout->title() == title)
 			return rollout;
 	return nullptr;
+}
+
+void CRolloutStack::setMaximumContentWidth(int pixels)
+{
+	m_Container->setMaximumWidth(pixels > 0 ? pixels : QWIDGETSIZE_MAX);
 }
 
 void CRolloutStack::onScrollRequested(int delta)

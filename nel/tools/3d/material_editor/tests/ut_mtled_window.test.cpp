@@ -48,6 +48,7 @@
 #include "ui/model_list_model.h"
 #include "ui/main_window.h"
 #include "viewport/viewport_widget.h"
+#include "widgets/rollout.h"
 
 #include <gtest/gtest.h>
 
@@ -221,17 +222,10 @@ TEST(CUTMtledWindow, panelsForTheLaterStages)
 	EXPECT_FALSE(window.viewport()->problem().isEmpty());
 	EXPECT_NE(window.viewportArea()->currentWidget(), (QWidget *)window.viewport());
 
-	// the Material panel: title, rollouts, Revert and Save follow the actions
+	// the Material panel: title, the rollouts of the script, Revert and Save follow the actions
 	CMaterialPanel *panel = window.materialPanel();
 	EXPECT_EQ(panel->title(), QString("No material selected"));
-	panel->setTitle("stone");
-	EXPECT_EQ(panel->title(), QString("stone"));
-	panel->addRollout(new QLabel("NeL Basic Parameters"));
-	panel->addRollout(new QLabel("NeL Material"));
-	EXPECT_EQ(panel->rolloutCount(), 2);
-	EXPECT_EQ(static_cast<QLabel *>(panel->rolloutAt(1))->text(), QString("NeL Material"));
-	panel->clearRollouts();
-	EXPECT_EQ(panel->rolloutCount(), 0);
+	EXPECT_EQ(panel->rolloutStack()->count(), 8);
 	EXPECT_FALSE(panel->saveButton()->isEnabled());
 	EXPECT_FALSE(window.saveAction()->toolTip().isEmpty());
 	int saves = 0;

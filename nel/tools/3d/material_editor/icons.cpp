@@ -361,6 +361,25 @@ QPixmap paintFailed(int size)
 	return paintBadged(size, s_FailedRed);
 }
 
+QPixmap paintLoading(int size)
+{
+	return paintBadged(size, s_ControlBlue);
+}
+
+QPixmap paintPlay(int size)
+{
+	QPixmap pixmap = blank(size);
+	QPainter painter(&pixmap);
+	const qreal unit = size / 16.0;
+	QPainterPath triangle;
+	triangle.moveTo(3.5 * unit, 1.8 * unit);
+	triangle.lineTo(14 * unit, 8 * unit);
+	triangle.lineTo(3.5 * unit, 14.2 * unit);
+	triangle.closeSubpath();
+	paintGlossy(painter, triangle, s_MaterialGreen, unit);
+	return pixmap;
+}
+
 } // namespace
 
 namespace Icons {
@@ -485,6 +504,18 @@ QIcon modelDirty()
 QIcon modelFailed()
 {
 	static const QIcon s_Icon = iconOf(paintFailed);
+	return s_Icon;
+}
+
+QIcon modelLoading()
+{
+	static const QIcon s_Icon = iconOf(paintLoading);
+	return s_Icon;
+}
+
+QIcon play()
+{
+	static const QIcon s_Icon = iconOf(paintPlay);
 	return s_Icon;
 }
 

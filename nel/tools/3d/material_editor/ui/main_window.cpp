@@ -61,7 +61,9 @@
 #include "ui/model_formats.h"
 #include "ui/model_list_model.h"
 #include "ui/panel_frame.h"
+#include "ui/session_controller.h"
 #include "viewport/viewport_widget.h"
+#include "widgets/rollout.h"
 
 #include <nel/misc/debug.h>
 
@@ -123,6 +125,15 @@ CMainWindow::CMainWindow(CEditorSettings *settings, TViewportDriver driver, QWid
 
 CMainWindow::~CMainWindow()
 {
+	// the controller unbinds the panels it fills
+	delete m_Controller;
+	m_Controller = nullptr;
+}
+
+void CMainWindow::setSession(IDocumentSession *session)
+{
+	delete m_Controller;
+	m_Controller = session ? new CSessionController(this, session, m_Settings, this) : nullptr;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -166,6 +177,16 @@ void CMainWindow::createActions()
 	connect(m_ViewUndoAction, &QAction::triggered, this, [this]() { m_Viewport->core().navigation().viewUndo(); });
 	m_ViewRedoAction = new QAction("&Next View\tShift+Y", this);
 	connect(m_ViewRedoAction, &QAction::triggered, this, [this]() { m_Viewport->core().navigation().viewRedo(); });
+
+	m_PlayAction = new QAction(Icons::play(), "&Play Animation", this);
+	m_PlayAction->setCheckable(true);
+	m_PlayAction->setEnabled(false);
+	m_PlayAction->setToolTip("The model has no animation to play");
+
+	m_HighlightAction = new QAction("&Highlight Selection", this);
+	m_HighlightAction->setCheckable(true);
+	m_HighlightAction->setChecked(true);
+	m_HighlightAction->setToolTip("The selected material flashes in the view when the selection changes");
 
 	m_BackgroundAction = new QAction(Icons::background(), "&Background Colour...", this);
 	m_BackgroundAction->setToolTip("Background colour of the view");
@@ -326,7 +347,8 @@ void CMainWindow::createPanels()
 	m_Centre->setStretchFactor(2, 0);
 
 	// right: Material
-	m_MaterialPanel = new CMaterialPanel();
+	m_RolloutStates.reset(new NLMTLUI::CSettingsRolloutStateStore(m_Settings->store()));
+	m_MaterialPanel = new CMaterialPanel(m_RolloutStates.get());
 	m_MaterialPanel->setActions(m_RevertAction, m_SaveAction);
 	m_MaterialFrame = new CPanelFrame("Material", m_MaterialPanel);
 	m_MaterialFrame->setObjectName("materialPanel");
@@ -374,6 +396,9 @@ void CMainWindow::createMenus()
 	view->addAction(m_ViewUndoAction);
 	view->addAction(m_ViewRedoAction);
 	view->addSeparator();
+	view->addAction(m_HighlightAction);
+	view->addAction(m_PlayAction);
+	view->addSeparator();
 	view->addAction(m_BackgroundAction);
 	QMenu *lighting = view->addMenu(Icons::lighting(), "&Lighting");
 	lighting->addAction(m_KeyLightAction);
@@ -407,6 +432,7 @@ void CMainWindow::createToolBar()
 	toolBar->addAction(m_FrameAction);
 	toolBar->addAction(m_BackgroundAction);
 	toolBar->addAction(m_KeyLightAction);
+	toolBar->addAction(m_PlayAction);
 	toolBar->addSeparator();
 	QLabel *label = new QLabel(" Texture set ");
 	toolBar->addWidget(label);
@@ -495,9 +521,43 @@ void CMainWindow::saveLayout()
 
 void CMainWindow::closeEvent(QCloseEvent *event)
 {
+	// one question for every model with unsaved edits
+	if (m_Controller && !m_Controller->confirmClose())
+	{
+		event->ignore();
+		return;
+	}
 	saveLayout();
 	m_Settings->sync();
 	QMainWindow::closeEvent(event);
+}
+
+void CMainWindow::changeEvent(QEvent *event)
+{
+	QMainWindow::changeEvent(event);
+	if (event->type() == QEvent::ActivationChange && isActiveWindow())
+		emit windowActivated();
+}
+
+void CMainWindow::setDocumentTitle(const QString &path, bool modified)
+{
+	m_DocumentPath = path;
+	m_DocumentModified = modified;
+	updateTitle();
+}
+
+void CMainWindow::updateTitle()
+{
+	QString title = "NeL Material Editor";
+	if (m_Project.canBrowse())
+		title += " - " + QDir::toNativeSeparators(projectKey());
+	if (!m_DocumentPath.isEmpty())
+	{
+		const QString relative = m_Project.relativePath(m_DocumentPath);
+		title = QString("%1[*] - %2").arg(QDir::toNativeSeparators(relative.isEmpty() ? QFileInfo(m_DocumentPath).fileName() : relative), title);
+	}
+	setWindowTitle(title);
+	setWindowModified(!m_DocumentPath.isEmpty() && m_DocumentModified);
 }
 
 void CMainWindow::setMultiSubContent(QWidget *content)
@@ -554,7 +614,7 @@ void CMainWindow::setProject(const CProject &project)
 		m_ModelList->setFolder(QString());
 		m_BrowseMessage->setText(project.problem());
 		m_BrowseStack->setCurrentWidget(m_BrowseMessage);
-		setWindowTitle("NeL Material Editor");
+		updateTitle();
 		showError(project.problem());
 		emit projectChanged();
 		return;
@@ -568,7 +628,7 @@ void CMainWindow::setProject(const CProject &project)
 		m_Settings->addRecentRoot(project.root());
 		updateRecentRoots();
 	}
-	setWindowTitle(QString("NeL Material Editor - %1").arg(QDir::toNativeSeparators(projectKey())));
+	updateTitle();
 	const QString last = m_Settings->lastFolder(projectKey());
 	if (last.isEmpty() || !selectFolder(last))
 		selectFolder(project.graphics());

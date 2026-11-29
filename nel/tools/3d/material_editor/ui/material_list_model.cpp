@@ -29,6 +29,8 @@
 #include <QPainter>
 #include <QRadialGradient>
 
+#include "ui/sample_cache.h"
+
 CMaterialListModel::CMaterialListModel(QObject *parent)
     : QAbstractListModel(parent)
 {
@@ -115,6 +117,125 @@ QVariant CPlaceholderMaterialList::data(const QModelIndex &index, int role) cons
 		return entry.Id;
 	case ProblemRole:
 		return entry.Problem;
+	default:
+		return QVariant();
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+
+CMaterialGridModel::CMaterialGridModel(CSampleCache *cache, QObject *parent)
+    : CMaterialListModel(parent)
+    , m_Cache(cache)
+{
+	connect(m_Cache, &CSampleCache::sampleReady, this, &CMaterialGridModel::onSampleReady);
+}
+
+void CMaterialGridModel::setList(IMaterialList *list)
+{
+	if (m_List)
+		disconnect(m_List, nullptr, this, nullptr);
+	m_List = list;
+	if (list)
+	{
+		connect(list, &IMaterialList::listChanged, this, &CMaterialGridModel::reload);
+		connect(list, &IMaterialList::materialChanged, this, [this](TMaterialId id) { onMaterialChanged(id); });
+		connect(list, &QObject::destroyed, this, [this]() {
+			m_List = nullptr;
+			reload();
+		});
+	}
+	reload();
+}
+
+void CMaterialGridModel::setPixelRatio(qreal ratio)
+{
+	if (qFuzzyCompare(ratio, m_PixelRatio) || ratio <= 0.0)
+		return;
+	m_PixelRatio = ratio;
+	if (rowCount() > 0)
+		emit dataChanged(index(0), index(rowCount() - 1));
+}
+
+void CMaterialGridModel::reload()
+{
+	beginResetModel();
+	m_Rows = m_List ? m_List->topLevel() : QVector<TMaterialId>();
+	endResetModel();
+}
+
+void CMaterialGridModel::onMaterialChanged(TMaterialId id)
+{
+	if (!m_List)
+		return;
+	// a sub-material changes the sample of its Multi/Sub-Object
+	SMaterialEntry entry;
+	TMaterialId shown = id;
+	while (m_List->entry(shown, entry) && entry.Parent != 0)
+		shown = entry.Parent;
+	m_Cache->noteEdited(shown);
+	const int row = m_Rows.indexOf(shown);
+	if (row >= 0)
+		emit dataChanged(index(row), index(row));
+}
+
+void CMaterialGridModel::onSampleReady(TMaterialId id)
+{
+	const int row = m_Rows.indexOf(id);
+	if (row >= 0)
+		emit dataChanged(index(row), index(row), QVector<int>() << Qt::DecorationRole << SampleRole);
+}
+
+quint64 CMaterialGridModel::materialIdAt(int row) const
+{
+	return row >= 0 && row < m_Rows.size() ? m_Rows[row] : 0;
+}
+
+int CMaterialGridModel::rowOfMaterial(quint64 id) const
+{
+	return m_Rows.indexOf(id);
+}
+
+int CMaterialGridModel::rowCount(const QModelIndex &parent) const
+{
+	return parent.isValid() ? 0 : m_Rows.size();
+}
+
+QVariant CMaterialGridModel::data(const QModelIndex &index, int role) const
+{
+	if (!m_List || !index.isValid() || index.row() >= m_Rows.size())
+		return QVariant();
+	SMaterialEntry entry;
+	if (!m_List->entry(m_Rows[index.row()], entry))
+		return QVariant();
+	switch (role)
+	{
+	case Qt::DisplayRole:
+		return entry.Name.isEmpty() ? QString("(no name)") : entry.Name;
+	case Qt::DecorationRole:
+	case SampleRole: {
+		const int pixels = qMax(1, qRound(sampleSize() * m_PixelRatio));
+		QImage image = m_Cache->sample(entry.Id, entry.Revision, pixels);
+		image.setDevicePixelRatio(m_PixelRatio);
+		return image;
+	}
+	case Qt::ToolTipRole: {
+		QString text = QString("%1\n%2").arg(entry.Name, SMaterialEntry::kindName(entry.Kind));
+		if (!entry.Problem.isEmpty())
+			text += "\n" + entry.Problem;
+		const QString sampleError = m_Cache->error(entry.Id);
+		if (!sampleError.isEmpty())
+			text += "\nSample: " + sampleError;
+		return text;
+	}
+	case MaterialIdRole:
+		return entry.Id;
+	case ProblemRole:
+		return entry.Problem;
+	case MultiSubRole:
+		return entry.Kind == SMaterialEntry::KindMultiSub;
+	case ReadOnlyRole:
+		return entry.ReadOnly;
 	default:
 		return QVariant();
 	}

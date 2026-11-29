@@ -33,6 +33,10 @@
 #include <QString>
 #include <QVector>
 
+#include "ui/edit_interfaces.h"
+
+class CSampleCache;
+
 /**
  * One row per top level material of the open model (a Multi/Sub-Object is one row). The roles:
  * - Qt::DisplayRole: the material name;
@@ -42,6 +46,8 @@
  *   panel selects and reports materials by this id;
  * - ProblemRole and Qt::ToolTipRole: why the material cannot be edited (no name, a name used twice),
  *   empty when it can.
+ * - MultiSubRole: the material is a Multi/Sub-Object (the slot shows a mark); ReadOnlyRole: it cannot
+ *   be edited (a mark too).
  * The panel tells the model the sample size it shows (setSampleSize); the model draws its samples
  * at that size (CSampleRenderer) and signals dataChanged when one is ready.
  */
@@ -54,7 +60,9 @@ public:
 	{
 		MaterialIdRole = Qt::UserRole + 1,
 		SampleRole,
-		ProblemRole
+		ProblemRole,
+		MultiSubRole,
+		ReadOnlyRole
 	};
 
 	explicit CMaterialListModel(QObject *parent = nullptr);
@@ -105,6 +113,40 @@ public:
 
 private:
 	QVector<SEntry> m_Entries;
+};
+
+/**
+ * The top level materials of an open document (IMaterialList), with their samples from the sample
+ * cache: a row is told changed when its material (or a sub-material of it) changes and again when
+ * its new sample is drawn.
+ */
+class CMaterialGridModel : public CMaterialListModel
+{
+	Q_OBJECT
+
+public:
+	explicit CMaterialGridModel(CSampleCache *cache, QObject *parent = nullptr);
+
+	/// The materials shown; null shows none.
+	void setList(IMaterialList *list);
+	IMaterialList *list() const { return m_List; }
+	/// Samples are drawn at the sample size times this (the device pixel ratio of the view).
+	void setPixelRatio(qreal ratio);
+
+	quint64 materialIdAt(int row) const override;
+	int rowOfMaterial(quint64 id) const override;
+	int rowCount(const QModelIndex &parent = QModelIndex()) const override;
+	QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
+
+private:
+	void reload();
+	void onMaterialChanged(TMaterialId id);
+	void onSampleReady(TMaterialId id);
+
+	CSampleCache *m_Cache;
+	IMaterialList *m_List = nullptr;
+	QVector<TMaterialId> m_Rows;
+	qreal m_PixelRatio = 1.0;
 };
 
 #endif // NL_MATERIAL_EDITOR_MATERIAL_LIST_MODEL_H

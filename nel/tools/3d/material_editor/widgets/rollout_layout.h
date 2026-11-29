@@ -286,6 +286,17 @@ public:
 	int rolloutWidth() const;
 	void setRolloutWidth(int pixels);
 
+	/// With fill width on, the panel takes the width it is given (a wider side bar shows the longer texts of the script
+	/// uncut) and is as high as its rows need at that width; rolloutWidth() is then its minimum width. Off (the
+	/// default), the panel has the fixed size of the arrangement at rolloutWidth().
+	void setFillWidth(bool fill);
+	bool fillWidth() const { return m_FillWidth; }
+
+	/// A collapsed control is left out of the arrangement, as if it was not there, and hidden with its caption (a panel
+	/// that opens under a row). A control that is only hidden keeps its place, as in the script.
+	void setCollapsed(const QString &id, bool collapsed);
+	bool isCollapsed(const QString &id) const;
+
 	/// \name Builder: add controls in the order of the script. Each returns the widget it created.
 	///@{
 	CElidedLabel *addLabel(const QString &id, const QString &text, const SAttrs &a = SAttrs());
@@ -329,6 +340,8 @@ public:
 	QLayoutItem *takeAt(int index) override;
 	QSize sizeHint() const override;
 	QSize minimumSize() const override;
+	bool hasHeightForWidth() const override;
+	int heightForWidth(int width) const override;
 	void setGeometry(const QRect &rect) override;
 	void invalidate() override;
 
@@ -340,6 +353,7 @@ private:
 	struct SCell;
 
 	SNode *newNode(TKind kind, const QString &id, const SAttrs &a);
+	SNode *findNode(const QString &id) const;
 	void registerWidget(const QString &id, QWidget *widget);
 	QWidget *adopt(QWidget *widget);
 	void computeLayout(int totalWidth) const;
@@ -354,6 +368,7 @@ private:
 
 	double m_Scale = 1.0;
 	int m_RolloutWidth = 0;
+	bool m_FillWidth = false;
 	SMetrics m_Metrics;
 
 	std::vector<std::unique_ptr<SNode>> m_Roots;

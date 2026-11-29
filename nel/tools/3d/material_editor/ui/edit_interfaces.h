@@ -1,0 +1,403 @@
+/**
+ * \file edit_interfaces.h
+ * \brief What the panels and the view of the NeL Material Editor need from an open model: the
+ * material being edited, the materials of the model, the model itself and the session of open
+ * models. The document side implements them; CMemorySession is the implementation of the tests
+ * and of --script.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#ifndef NL_MATERIAL_EDITOR_EDIT_INTERFACES_H
+#define NL_MATERIAL_EDITOR_EDIT_INTERFACES_H
+
+#include <QHash>
+#include <QList>
+#include <QObject>
+#include <QString>
+#include <QStringList>
+#include <QVector>
+
+#include <nel/misc/matrix.h>
+#include <nel/misc/smart_ptr.h>
+
+#include "nel_material/material_catalogue.h"
+#include "nel_material/material_logic.h"
+#include "nel_material/material_params.h"
+#include "widgets/texture_select_dialog.h"
+
+#include <string>
+#include <vector>
+
+class QUndoStack;
+
+namespace NL3D {
+class CAnimation;
+class CMaterial;
+class IShape;
+}
+
+namespace NLMTL {
+
+/// A key of the catalogue in a QHash (found by argument dependent lookup).
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+inline size_t qHash(const CParamKey &key, size_t seed = 0)
+#else
+inline uint qHash(const CParamKey &key, uint seed = 0)
+#endif
+{
+	return ::qHash((uint)key.Param * 64u + (uint)key.Field, seed);
+}
+
+} // namespace NLMTL
+
+/// A material inside a document: stable across edits, undo and save, never reused for another
+/// material of the same document. 0 is no material.
+typedef quint64 TMaterialId;
+
+/**
+ * How an edit came about, after the convention of the widgets (widgets/interaction.h). A gesture
+ * (a spinner drag, a session of the colour selector) is one interaction: Begin, any number of
+ * Update, then End (kept) or Cancel (dropped; the panel has sent the value from before the gesture
+ * as an Update first). The edit target makes one undo step of an interaction, whatever the number
+ * of updates and keys in it. A Single edit is an undo step of its own.
+ */
+struct SInteraction
+{
+	enum TPhase
+	{
+		Single,
+		Begin,
+		Update,
+		End,
+		Cancel
+	};
+
+	TPhase Phase = Single;
+	/// The same for every phase of one gesture; 0 for Single.
+	quint64 Id = 0;
+
+	static SInteraction single() { return SInteraction(); }
+	static SInteraction make(TPhase phase, quint64 id)
+	{
+		SInteraction interaction;
+		interaction.Phase = phase;
+		interaction.Id = id;
+		return interaction;
+	}
+	/// A new id for a gesture, never 0, unique in the process.
+	static quint64 newId();
+};
+
+/// The preset buttons of the script, each one undo step.
+enum TPresetKind
+{
+	/// The shader type drop-down: iShaderType with the derived flags (value: the shader type).
+	PresetShaderType,
+	/// "Setup Blend", "Setup Additive", "Setup Alpha Additive" (value: NLMTL::TAlphaPreset).
+	PresetAlpha,
+	/// "Setup Texture Slots" (value: the Setup Stage preset, NLMTL::TStagePreset).
+	PresetStage
+};
+
+/// A change of the texmap of a texture slot. Files are absolute paths of files inside the graphics
+/// folder; the edit target turns them into the strings the file stores.
+struct STextureChange
+{
+	enum TKind
+	{
+		/// The file of the slot's bitmap; an empty slot gets a new bitmap texmap.
+		SetFile,
+		/// The slot holds no texmap any more.
+		Clear,
+		/// Bitmap to Multi Bitmap or back (NewKind).
+		SetKind,
+		/// One of the eight files of a multi bitmap (MultiIndex 0..7).
+		SetMultiFile,
+		ClearMultiFile
+	};
+
+	TKind Kind = SetFile;
+	/// Texture slot 0..7.
+	uint Slot = 0;
+	int MultiIndex = -1;
+	QString AbsolutePath;
+	NLMTL::TTexMapKind NewKind = NLMTL::TexMapBitmap;
+};
+
+/// Where an authored texture string leads: the file, or why there is none.
+struct STextureResolution
+{
+	/// Absolute path of the file; empty when the texture does not resolve.
+	QString Path;
+	/// The resolver's message: what was asked, the rule that failed and the remedy. Set when Path is
+	/// empty, and also when the file was found by another rule than its authored path.
+	QString Message;
+
+	bool ok() const { return !Path.isEmpty(); }
+};
+
+/**
+ * One material as the Material panel edits it. The panel shows params() and sends what the user
+ * does as requests; it never changes the parameters itself. Every change of the parameters,
+ * whoever made it (an edit, undo, redo, a preset, a reload), is announced by paramsChanged(), and
+ * the panel takes the values from params() then.
+ */
+class IMaterialEditTarget : public QObject
+{
+	Q_OBJECT
+
+public:
+	explicit IMaterialEditTarget(QObject *parent = nullptr)
+	    : QObject(parent)
+	{
+	}
+
+	virtual TMaterialId materialId() const = 0;
+	/// The title of the panel: the material name and, for a sub-material, the Multi/Sub-Object and
+	/// the slot it is in.
+	virtual QString title() const = 0;
+	virtual const NLMTL::CMaterialParams &params() const = 0;
+
+	/// Empty when the material can be edited; else why not (a Standard material, a file version
+	/// that opens read-only, a material without a name...). A material that cannot be edited is
+	/// shown with every control disabled and this reason at the top of the panel.
+	virtual QString readOnlyReason() const = 0;
+	/// What is wrong with the material as it is (values the build refuses, textures that do not
+	/// resolve...), one message per problem; shown under the title.
+	virtual QStringList problems() const = 0;
+	/// The controls that take edits. The default is NLMTL::enableState of the parameters, and
+	/// nothing for a material that cannot be edited.
+	virtual NLMTL::CEnableState enableState() const;
+
+	/// The file of an authored texture string.
+	virtual STextureResolution resolveTexture(const std::string &authored) const = 0;
+	/// Whether a texture change of this kind can be made on the slot; false with the reason (a
+	/// file version whose texture paths cannot be written, a structural change the backend cannot
+	/// make yet...).
+	virtual bool canChangeTexture(uint slot, STextureChange::TKind kind, QString &reason) const = 0;
+
+	virtual void requestEdit(const NLMTL::CParamKey &key, const NLMTL::CParamValue &value, const SInteraction &interaction) = 0;
+	virtual void requestPreset(TPresetKind kind, sint32 value) = 0;
+	virtual void requestTextureChange(const STextureChange &change) = 0;
+
+	/// A Standard material can become a NeL Material with the parameters shown for it (a structural
+	/// edit); false with the reason. The default: not available.
+	virtual bool canConvertToNel(QString &reason) const;
+	virtual void requestConvertToNel();
+
+signals:
+	/// The values of these keys changed; an empty list means any value may have changed.
+	void paramsChanged(const QVector<NLMTL::CParamKey> &keys);
+	/// The read-only reason, the problems or the texture resolutions changed.
+	void stateChanged();
+	/// A request was refused; the reason is for the status bar.
+	void editRefused(const QString &reason);
+};
+
+/// One material of the material list.
+struct SMaterialEntry
+{
+	enum TKind
+	{
+		KindNel,
+		/// A material of another class (Standard): shown, not edited.
+		KindStandard,
+		KindMultiSub
+	};
+
+	TMaterialId Id = 0;
+	QString Name;
+	TKind Kind = KindNel;
+	/// The material cannot be edited (readOnlyReason of its edit target).
+	bool ReadOnly = false;
+	/// Why it cannot be edited or is not what it should be, for the tooltip; empty when all is well.
+	QString Problem;
+	/// Changes whenever the material (or a sub-material of a Multi/Sub-Object) changes: the key of
+	/// the sample images.
+	quint64 Revision = 0;
+	/// The Multi/Sub-Object a sub-material belongs to, and its slot there; 0 and -1 at the top.
+	TMaterialId Parent = 0;
+	int ParentSlot = -1;
+
+	/// "NeL Material", "Standard", "Multi/Sub-Object".
+	static QString kindName(TKind kind);
+};
+
+/// One slot of a Multi/Sub-Object, in the exporter's order.
+struct SSubMaterialSlot
+{
+	/// Position from 0.
+	int Slot = 0;
+	/// The id the file stores for the slot, shown as in the legacy panel.
+	int StoredId = 0;
+	/// 0 when the slot is empty.
+	TMaterialId Material = 0;
+	/// The slot's own name (the legacy Name column); may be empty.
+	QString SlotName;
+	/// The slot has an on/off switch.
+	bool HasEnable = false;
+	bool Enabled = true;
+};
+
+/**
+ * The materials of an open model: the top level ones (a Multi/Sub-Object is one of them) for the
+ * Materials grid, the slots of a Multi/Sub-Object for its panel, an edit target per material, and
+ * the NeL material of each for the samples and the view.
+ */
+class IMaterialList : public QObject
+{
+	Q_OBJECT
+
+public:
+	explicit IMaterialList(QObject *parent = nullptr)
+	    : QObject(parent)
+	{
+	}
+
+	virtual QVector<TMaterialId> topLevel() const = 0;
+	/// Any material of the document, sub-materials included; false for an unknown id.
+	virtual bool entry(TMaterialId id, SMaterialEntry &out) const = 0;
+	/// The slots of a Multi/Sub-Object; empty for another material.
+	virtual QVector<SSubMaterialSlot> subMaterials(TMaterialId multi) const = 0;
+	/// Whether slots can be added, removed or switched; false with the reason.
+	virtual bool canEditStructure(TMaterialId multi, QString &reason) const = 0;
+	virtual void requestSubMaterialEnabled(TMaterialId multi, int slot, bool enabled) = 0;
+	/// The edit target of a material, owned by the list; null for an unknown id or a
+	/// Multi/Sub-Object (its slots are edited one by one).
+	virtual IMaterialEditTarget *editTarget(TMaterialId id) = 0;
+	/// The material as the view shows it (buildPreviewMaterial); false with the reason. For a
+	/// Multi/Sub-Object: the material of its first slot, for the sample.
+	virtual bool previewMaterial(TMaterialId id, NL3D::CMaterial &material, QString &error) = 0;
+
+signals:
+	/// Materials were added, removed or renamed, or the structure of a Multi/Sub-Object changed.
+	void listChanged();
+	/// A material changed (its revision did). shapesAffected: the change needs the shapes of the
+	/// nodes that use it built again (the view waits for IEditorDocument::nodesRebuilt then).
+	void materialChanged(TMaterialId id, bool shapesAffected);
+};
+
+/// One node of the model as the view shows it.
+struct SPreviewNode
+{
+	quint32 Id = 0;
+	QString Name;
+	NLMISC::CSmartPtr<NL3D::IShape> Shape;
+	/// Where the shape is drawn.
+	NLMISC::CMatrix Matrix;
+	/// For each material of the shape (CMeshBase material index) the material of the document it
+	/// shows; 0 for an index no document material maps to.
+	std::vector<TMaterialId> Materials;
+	/// The node has a default animation (buildNodeAnimation).
+	bool HasAnimation = false;
+};
+
+/**
+ * One open model. Dirty is the undo stack not being clean: saving sets the clean index, undoing
+ * past it makes the document dirty again.
+ */
+class IEditorDocument : public QObject
+{
+	Q_OBJECT
+
+public:
+	explicit IEditorDocument(QObject *parent = nullptr)
+	    : QObject(parent)
+	{
+	}
+
+	/// The model file, absolute, forward slashes.
+	virtual QString path() const = 0;
+	virtual IMaterialList *materials() = 0;
+	virtual QUndoStack *undoStack() = 0;
+	bool isDirty() const;
+
+	/// Whether the document can be saved; false with the reason (the backend does not write this
+	/// file version, a glTF that belongs to a .max...).
+	virtual bool canSave(QString &reason) const = 0;
+	/// Writes the document when it is dirty. Refuses when the file changed on disk since it was
+	/// loaded (isChangedOnDisk turns true; the user chooses reload or overwrite). False with the
+	/// reason.
+	virtual bool save(QString &error) = 0;
+	/// Saves over a file that changed on disk.
+	virtual bool overwrite(QString &error) = 0;
+	/// Loads the file again, dropping the edits and the undo history (also the answer to a change
+	/// on disk). contentReplaced() follows.
+	virtual bool revert(QString &error) = 0;
+	/// The file's size or time differ from the values at load; checkDisk() looks again.
+	virtual bool isChangedOnDisk() const = 0;
+	virtual void checkDisk() = 0;
+
+	/// The nodes the view shows.
+	virtual std::vector<SPreviewNode> previewNodes() const = 0;
+	/// The default animation of a node (texture matrix tracks included); the caller owns it. Null
+	/// when the node has none.
+	virtual NL3D::CAnimation *buildNodeAnimation(quint32 node) const;
+
+signals:
+	/// The whole content was replaced (revert, reload): materials, nodes and the undo stack.
+	void contentReplaced();
+	void diskStateChanged(bool changed);
+	/// The shapes of these nodes were built again (previewNodes has them).
+	void nodesRebuilt(const QVector<quint32> &nodes);
+};
+
+/**
+ * The models open in a session. Opening runs in the background (a probe child, then the load);
+ * the window stays responsive and follows the signals.
+ */
+class IDocumentSession : public QObject
+{
+	Q_OBJECT
+
+public:
+	explicit IDocumentSession(QObject *parent = nullptr)
+	    : QObject(parent)
+	{
+	}
+
+	/// Starts opening a model; loadFinished or loadFailed follows (also for a model that is open
+	/// already: loadFinished at once).
+	virtual void open(const QString &path) = 0;
+	virtual bool isLoading(const QString &path) const = 0;
+	/// The open document of a path; null when it is not open.
+	virtual IEditorDocument *document(const QString &path) const = 0;
+	virtual QList<IEditorDocument *> documents() const = 0;
+	/// Closes a document (its edits are dropped).
+	virtual void close(const QString &path) = 0;
+
+	/// The folders of the Select Texture dialog for a model: the texture search paths of the
+	/// project (DatabaseTextureSearchPaths of graphics/nel.cfg), then the folder of the model.
+	virtual QList<NLMTLUI::STextureFolder> textureFolders(const QString &modelPath) const = 0;
+	/// The folder the free browse entry of the dialog starts in: the graphics folder.
+	virtual QString textureBrowseBase() const = 0;
+
+signals:
+	void loadStarted(const QString &path);
+	void loadProgress(const QString &path, const QString &message);
+	void loadFinished(const QString &path);
+	void loadFailed(const QString &path, const QString &reason);
+	void documentClosed(const QString &path);
+};
+
+#endif // NL_MATERIAL_EDITOR_EDIT_INTERFACES_H

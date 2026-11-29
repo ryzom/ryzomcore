@@ -193,3 +193,33 @@ void CEditorSettings::sync()
 {
 	m_Store->sync();
 }
+
+QByteArray CEditorSettings::textureDialogGeometry() const
+{
+	return m_Store->value("textureDialog/geometry").toByteArray();
+}
+
+void CEditorSettings::setTextureDialogGeometry(const QByteArray &geometry)
+{
+	m_Store->setValue("textureDialog/geometry", geometry);
+}
+
+QString CEditorSettings::textureDialogFolder() const
+{
+	return m_Store->value("textureDialog/folder").toString();
+}
+
+void CEditorSettings::setTextureDialogFolder(const QString &folder)
+{
+	m_Store->setValue("textureDialog/folder", folder);
+}
+
+bool CEditorSettings::highlightSelection() const
+{
+	return m_Store->value("view/highlightSelection", true).toBool();
+}
+
+void CEditorSettings::setHighlightSelection(bool highlight)
+{
+	m_Store->setValue("view/highlightSelection", highlight);
+}

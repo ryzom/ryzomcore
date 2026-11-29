@@ -40,7 +40,9 @@ enum TModelState
 	/// Edits not saved yet.
 	ModelDirty,
 	/// The last load or save failed; the detail says why.
-	ModelFailed
+	ModelFailed,
+	/// Being opened (the detail says how far).
+	ModelLoading
 };
 
 /**

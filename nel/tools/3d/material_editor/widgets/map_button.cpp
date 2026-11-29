@@ -34,10 +34,14 @@
 #include <QFileInfo>
 #include <QMenu>
 #include <QMimeData>
+#include <QMouseEvent>
 #include <QPainter>
+#include <QPolygonF>
 #include <QStyle>
 #include <QStyleOptionButton>
 #include <QUrl>
+
+#include "widgets/qt_compat.h"
 
 namespace NLMTLUI {
 
@@ -129,8 +133,29 @@ void CMapButton::paintEvent(QPaintEvent *event)
 		option.state = (option.state & ~QStyle::State_Raised) | QStyle::State_Sunken;
 	style()->drawControl(QStyle::CE_PushButtonBevel, &option, &painter, this);
 
-	const QRect inner = rect().adjusted(6, 0, -6, 0);
+	QRect inner = rect().adjusted(6, 0, -6, 0);
 	QColor textColor = palette().color(isEnabled() ? QPalette::Active : QPalette::Disabled, QPalette::ButtonText);
+	if (m_Expandable)
+	{
+		// the triangle of the panel under the row: pointing right when closed, down when open
+		const QRect area = expanderRect();
+		const QPointF c = QRectF(area).center();
+		const qreal s = qMax<qreal>(3.0, area.height() * 0.22);
+		QPolygonF triangle;
+		if (m_Expanded)
+			triangle << QPointF(c.x() - s, c.y() - s * 0.5) << QPointF(c.x() + s, c.y() - s * 0.5) << QPointF(c.x(), c.y() + s * 0.6);
+		else
+			triangle << QPointF(c.x() - s * 0.5, c.y() - s) << QPointF(c.x() + s * 0.6, c.y()) << QPointF(c.x() - s * 0.5, c.y() + s);
+		painter.save();
+		painter.setRenderHint(QPainter::Antialiasing);
+		painter.setPen(Qt::NoPen);
+		painter.setBrush(textColor);
+		painter.drawPolygon(triangle);
+		painter.restore();
+		painter.setPen(palette().color(QPalette::Mid));
+		painter.drawLine(area.right(), area.top() + 4, area.right(), area.bottom() - 4);
+		inner.setLeft(area.right() + 3);
+	}
 	if (hasError())
 	{
 		// a red that reads on both the light and the dark palette
@@ -240,7 +265,91 @@ QMenu *CMapButton::createMenu()
 	QAction *show = menu->addAction(tr("Show in Folder"));
 	show->setEnabled(!m_File.isEmpty());
 	connect(show, &QAction::triggered, this, [this]() { emit showInFolderRequested(m_File); });
+
+	if (m_Kind != KindOther)
+	{
+		menu->addSeparator();
+		QAction *bitmap = menu->addAction(tr("Bitmap"));
+		QAction *multi = menu->addAction(tr("Multi Bitmap"));
+		bitmap->setCheckable(true);
+		multi->setCheckable(true);
+		bitmap->setChecked(m_Kind == KindBitmap);
+		multi->setChecked(m_Kind == KindMultiBitmap);
+		bitmap->setEnabled(m_KindChangeable && m_Kind != KindBitmap);
+		multi->setEnabled(m_KindChangeable && m_Kind != KindMultiBitmap);
+		if (!m_KindChangeable)
+		{
+			bitmap->setToolTip(m_KindReason);
+			multi->setToolTip(m_KindReason);
+			menu->setToolTipsVisible(true);
+		}
+		connect(bitmap, &QAction::triggered, this, [this]() { emit kindRequested(false); });
+		connect(multi, &QAction::triggered, this, [this]() { emit kindRequested(true); });
+	}
 	return menu;
+}
+
+void CMapButton::setKind(TKind kind, bool changeable, const QString &reason)
+{
+	m_Kind = kind;
+	m_KindChangeable = changeable;
+	m_KindReason = reason;
+}
+
+void CMapButton::setExpandable(bool expandable)
+{
+	if (expandable == m_Expandable)
+		return;
+	m_Expandable = expandable;
+	if (!expandable)
+		m_Expanded = false;
+	update();
+}
+
+void CMapButton::setExpanded(bool expanded)
+{
+	if (expanded == m_Expanded || (expanded && !m_Expandable))
+		return;
+	m_Expanded = expanded;
+	update();
+}
+
+QRect CMapButton::expanderRect() const
+{
+	if (!m_Expandable)
+		return QRect();
+	const int side = qMin(height(), qMax(14, height() - 6));
+	return QRect(2, (height() - side) / 2, side, side);
+}
+
+void CMapButton::mousePressEvent(QMouseEvent *event)
+{
+	if (m_Expandable && event->button() == Qt::LeftButton && expanderRect().contains(eventPos(event)))
+	{
+		// the triangle is not part of the button: no press look, no selection
+		m_ExpanderPressed = true;
+		event->accept();
+		return;
+	}
+	m_ExpanderPressed = false;
+	QAbstractButton::mousePressEvent(event);
+}
+
+void CMapButton::mouseReleaseEvent(QMouseEvent *event)
+{
+	if (m_ExpanderPressed && event->button() == Qt::LeftButton)
+	{
+		m_ExpanderPressed = false;
+		event->accept();
+		if (expanderRect().contains(eventPos(event)) && isEnabled())
+		{
+			m_Expanded = !m_Expanded;
+			update();
+			emit expandedChanged(m_Expanded);
+		}
+		return;
+	}
+	QAbstractButton::mouseReleaseEvent(event);
 }
 
 void CMapButton::contextMenuEvent(QContextMenuEvent *event)

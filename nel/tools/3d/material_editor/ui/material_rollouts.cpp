@@ -1,0 +1,1366 @@
+/**
+ * \file material_rollouts.cpp
+ * \brief The rollouts of the NeL Material script, built from the parameter catalogue and a layout
+ * description per rollout, and bound both ways to the material being edited.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include <QAction>
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDir>
+#include <QFileInfo>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMenu>
+#include <QPushButton>
+#include <QScrollBar>
+
+#include "ui/material_rollouts.h"
+#include "widgets/color_swatch.h"
+#include "widgets/elided_label.h"
+#include "widgets/map_button.h"
+#include "widgets/rollout.h"
+#include "widgets/spinner.h"
+
+#include <nel/misc/common.h>
+#include <nel/misc/debug.h>
+
+#include <cmath>
+#include <functional>
+
+using namespace NLMTLUI;
+
+const char *CMaterialRollouts::MultiBitmapTitle = "Additionnal bitmaps";
+
+namespace {
+
+const double s_RadiansToDegrees = 180.0 / 3.14159265358979323846;
+
+/// What a view shows when no material is bound.
+const NLMTL::CMaterialParams &emptyParams()
+{
+	static const NLMTL::CMaterialParams s_Empty;
+	return s_Empty;
+}
+
+QString fromStd(const std::string &text)
+{
+	return QString::fromUtf8(text.c_str());
+}
+
+QColor toQColor(const NLMTL::CColorF &colour)
+{
+	return QColor(qBound(0, (int)std::floor(colour.R * 255.f + 0.5f), 255), qBound(0, (int)std::floor(colour.G * 255.f + 0.5f), 255),
+	    qBound(0, (int)std::floor(colour.B * 255.f + 0.5f), 255));
+}
+
+NLMTL::CColorF toColorF(const QColor &colour)
+{
+	return NLMTL::CColorF((float)colour.red() / 255.f, (float)colour.green() / 255.f, (float)colour.blue() / 255.f);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The layout descriptions: what the catalogue does not say about the controls of a rollout
+
+enum TEntryKind
+{
+	EntryParam, ///< the control of a parameter, captioned with its catalogue label
+	EntryParamNoCaption, ///< the same, where the script's caption is "" (a label in front names it)
+	EntryLabel, ///< a plain label of the script
+	EntryLabelOf, ///< the label in front of a control: the catalogue label of that parameter
+	EntryRowLabelOf, ///< the label heading a row: the catalogue row label of that parameter
+	EntryButton,
+	EntryGroup,
+	EntryEnd,
+	EntryVertexProgram, ///< the "Vertex Program" drop-down, which has no parameter
+	EntryPlacement ///< the placement panel of a texture slot, collapsed until opened
+};
+
+struct SEntry
+{
+	TEntryKind Kind = EntryParam;
+	QString Id;
+	QString Text;
+	QString Of;
+	SAttrs Attrs;
+	uint Slot = 0;
+};
+
+class CDescription
+{
+public:
+	QVector<SEntry> Entries;
+
+	CDescription &param(const QString &id, const SAttrs &a = SAttrs()) { return add(EntryParam, id, QString(), QString(), a); }
+	CDescription &paramNoCaption(const QString &id, const SAttrs &a = SAttrs()) { return add(EntryParamNoCaption, id, QString(), QString(), a); }
+	CDescription &label(const QString &id, const QString &text, const SAttrs &a = SAttrs()) { return add(EntryLabel, id, text, QString(), a); }
+	CDescription &labelOf(const QString &id, const QString &of, const SAttrs &a = SAttrs()) { return add(EntryLabelOf, id, QString(), of, a); }
+	CDescription &rowLabelOf(const QString &id, const QString &of, const SAttrs &a = SAttrs()) { return add(EntryRowLabelOf, id, QString(), of, a); }
+	CDescription &button(const QString &id, const QString &text, const SAttrs &a = SAttrs()) { return add(EntryButton, id, text, QString(), a); }
+	CDescription &group(const QString &title) { return add(EntryGroup, QString(), title, QString(), SAttrs()); }
+	CDescription &end() { return add(EntryEnd, QString(), QString(), QString(), SAttrs()); }
+	CDescription &vertexProgram(const QString &id, const QString &caption, const SAttrs &a) { return add(EntryVertexProgram, id, caption, QString(), a); }
+	CDescription &placement(uint slot)
+	{
+		add(EntryPlacement, QString("placement_%1").arg(slot + 1), QString(), QString(), SAttrs());
+		Entries.last().Slot = slot;
+		return *this;
+	}
+
+private:
+	CDescription &add(TEntryKind kind, const QString &id, const QString &text, const QString &of, const SAttrs &a)
+	{
+		SEntry entry;
+		entry.Kind = kind;
+		entry.Id = id;
+		entry.Text = text;
+		entry.Of = of;
+		entry.Attrs = a;
+		Entries.append(entry);
+		return *this;
+	}
+};
+
+/// "NeL Basic Parameters" (the script's nelBasicParameters)
+CDescription basicDescription()
+{
+	CDescription d;
+	d.label("lblNlbpA", "NeL Material", attrs().center().across(3));
+	d.label("lblNlbpB", "https://wiki.ryzom.dev/", attrs().center());
+	d.param("cbTwoSided", attrs().right());
+	d.group("Standard Lighting");
+	d.param("cpAmbient", attrs().left().across(3));
+	d.param("cpDiffuse", attrs().left());
+	d.param("spOpacity", attrs().left());
+	d.end();
+	d.group("Specular");
+	d.param("cpSpecular", attrs().left().across(3));
+	d.param("spSpecularLevel", attrs().left());
+	d.param("spGlossiness", attrs().left());
+	d.end();
+	d.group("Self Illumination");
+	d.param("cpSelfIllumColor", attrs().left().across(3));
+	d.param("spSelfIllumAmount", attrs().left());
+	d.param("cbUseSelfIllumColor", attrs().right());
+	d.end();
+	return d;
+}
+
+/// "NeL Material" (NelParams)
+CDescription materialDescription()
+{
+	CDescription d;
+	d.param("dlShaderType");
+	d.group("Light");
+	d.param("cbUnlighted");
+	d.labelOf("lLightMapChannel", "ciLightMapChannel", attrs().left().across(2));
+	d.paramNoCaption("ciLightMapChannel", attrs().left().width(50));
+	d.param("cbStainedGlassWindow");
+	d.param("cbColorVertex");
+	d.end();
+	d.group("Alpha");
+	d.param("cbAlphaBlend");
+	d.button("btSetBlend", "Setup Blend", attrs().left().across(3));
+	d.button("btSetAdd", "Setup Additive", attrs().left());
+	d.button("btSetAlphaAdd", "Setup Alpha Additive", attrs().left());
+	d.param("dlBlendSrcFunc", attrs().across(2));
+	d.param("dlBlendDestFunc");
+	d.param("cbAlphaTest");
+	d.param("cbAlphaVertex", attrs().across(2));
+	d.param("ciAlphaVertexChannel", attrs().right());
+	d.end();
+	d.group("Z buffer");
+	d.labelOf("cfZBiasLabel", "cfZBias", attrs().left().across(2));
+	d.paramNoCaption("cfZBias", attrs().left().width(70));
+	d.param("cbForceZWrite", attrs().across(2));
+	d.param("cbForceNoZWrite");
+	d.end();
+	d.group("Water");
+	d.labelOf("lbWaterPoolID", "ciWaterPoolID", attrs().left().across(2));
+	d.paramNoCaption("ciWaterPoolID", attrs().left().width(70));
+	d.labelOf("lbWaterHeightFactor", "cfWaterHeightFactor", attrs().left().across(2));
+	d.paramNoCaption("cfWaterHeightFactor", attrs().left().width(70));
+	d.param("cbWaterUseSceneEnvMapAbove", attrs().across(2));
+	d.param("cbWaterUseSceneEnvMapUnder", attrs().right());
+	d.rowLabelOf("cfBumpScaleLabel", "cfBumpUScale", attrs().left().across(3));
+	d.param("cfBumpUScale", attrs().right().width(70));
+	d.param("cfBumpVScale", attrs().right().width(70));
+	d.rowLabelOf("cfBumpSpeedLabel", "cfBumpUSpeed", attrs().left().across(3));
+	d.param("cfBumpUSpeed", attrs().right().width(70));
+	d.param("cfBumpVSpeed", attrs().right().width(70));
+	d.rowLabelOf("lbDisplaceMapScale", "cfDisplaceMapUScale", attrs().left().across(3));
+	d.param("cfDisplaceMapUScale", attrs().right().width(70));
+	d.param("cfDisplaceMapVScale", attrs().right().width(70));
+	d.rowLabelOf("lbDisplaceMapSpeed", "cfDisplaceMapUSpeed", attrs().left().across(3));
+	d.param("cfDisplaceMapUSpeed", attrs().right().width(70));
+	d.param("cfDisplaceMapVSpeed", attrs().right().width(70));
+	d.param("cbCalcWaterLightmap", attrs().across(2));
+	d.param("cbEnableWaterSplash");
+	d.param("cbWaterRealtimeReflection", attrs().across(2));
+	d.param("cbWaterEnvMapCalcReflectivity");
+	d.rowLabelOf("lbWaterFresnel", "cfWaterFresnelBias", attrs().left().across(4));
+	d.paramNoCaption("cfWaterFresnelBias", attrs().right().width(70));
+	d.paramNoCaption("cfWaterFresnelScale", attrs().right().width(70));
+	d.paramNoCaption("cfWaterFresnelPower", attrs().right().width(70));
+	d.end();
+	d.group("Extended");
+	d.vertexProgram("dlVertexProgram", "Vertex Program", attrs().across(2));
+	d.param("cpUserColor", attrs().right().height(40));
+	d.param("cbExportTextureMatrix");
+	d.end();
+	return d;
+}
+
+/// "NeL Textures" (NelTexture)
+CDescription texturesDescription()
+{
+	CDescription d;
+	d.group("Textures");
+	d.label("lblNttA", "Texture format must be TGA or DDS for ingame usage.", attrs().right());
+	d.label("lblNttBl", "Enabled", attrs().left().across(4));
+	d.label("lblNttBcA", "", attrs().center());
+	d.label("lblNttBcB", "Texture    ", attrs().center());
+	d.label("lblNttBr", "EnvMap", attrs().right());
+	for (uint slot = 0; slot < NLMTL::NumTextureSlots; ++slot)
+	{
+		const QString n = QString::number(slot + 1);
+		d.param("cbEnableSlot_" + n, attrs().width(110).left().across(3));
+		d.param("mbTexture_" + n, attrs().width(160).left());
+		d.paramNoCaption("cbTexGen_" + n, attrs().right());
+		d.placement(slot);
+	}
+	d.end();
+	d.group("Setup Stage");
+	d.rowLabelOf("lblNtssA", "dlShader", attrs().right());
+	d.paramNoCaption("dlShader");
+	d.button("btLoadShader", "Setup Texture Slots", attrs().left());
+	d.end();
+	return d;
+}
+
+/// "NeL Slot N" (NelMultitextureSlotN)
+CDescription slotDescription()
+{
+	CDescription d;
+	const char *channels[2] = { "Rgb", "Alpha" };
+	const char *titles[2] = { "RGB", "Alpha" };
+	for (int c = 0; c < 2; ++c)
+	{
+		const QString p = QString("dl") + channels[c];
+		d.group(titles[c]);
+		d.param(p + "Operation", attrs().across(2));
+		d.param(p + "BlendSource");
+		d.param(p + "Arg0", attrs().across(6));
+		d.param(p + "Arg0Operand");
+		d.param(p + "Arg1");
+		d.param(p + "Arg1Operand");
+		d.param(p + "Arg2");
+		d.param(p + "Arg2Operand");
+		d.end();
+	}
+	d.group("Extended");
+	d.param("dlTextureShader", attrs().width(100).across(2));
+	d.param("cpConstant", attrs().right().height(40));
+	d.labelOf("ldConstantAlpha", "sdConstantAlpha", attrs().left().across(2));
+	d.paramNoCaption("sdConstantAlpha", attrs().left().width(50));
+	d.end();
+	return d;
+}
+
+CDescription descriptionOf(NLMTL::TRollout rollout)
+{
+	switch (rollout)
+	{
+	case NLMTL::RolloutBasic:
+		return basicDescription();
+	case NLMTL::RolloutMaterial:
+		return materialDescription();
+	case NLMTL::RolloutTextures:
+		return texturesDescription();
+	default:
+		return slotDescription();
+	}
+}
+
+/// The parameter whose script control has this name in a rollout; null when none.
+const NLMTL::CParamInfo *paramOfControl(NLMTL::TRollout rollout, const QString &control)
+{
+	const std::string name = control.toUtf8().constData();
+	for (const NLMTL::CParamInfo &info : NLMTL::paramCatalogue())
+	{
+		if (info.Rollout == rollout && info.Control == name)
+			return &info;
+	}
+	return nullptr;
+}
+
+/// The spinner of a parameter: the shown range of a percent is 0..100, a float on an integer
+/// spinner (fWaterHeightFactor) shows whole numbers.
+SSpinnerSpec spinnerSpec(const NLMTL::CParamInfo &info, double &factor, bool &integerFloat)
+{
+	factor = 1.0;
+	integerFloat = false;
+	if (info.Type == NLMTL::ParamPercent)
+	{
+		factor = 100.0;
+		return SSpinnerSpec::integer((int)std::floor(info.RangeMin * 100.f + 0.5f), (int)std::floor(info.RangeMax * 100.f + 0.5f),
+		    (int)std::floor(info.Default.asFloat() * 100.f + 0.5f), std::max(1, (int)std::floor(info.Step * 100.f + 0.5f)));
+	}
+	if (info.Type == NLMTL::ParamInt)
+		return SSpinnerSpec::integer((int)info.RangeMin, (int)info.RangeMax, info.Default.asInt(), std::max(1, (int)info.Step));
+	if ((info.Flags & NLMTL::FlagIntegerSpinner) != 0)
+	{
+		integerFloat = true;
+		return SSpinnerSpec::integer((int)info.RangeMin, (int)info.RangeMax, (int)std::floor(info.Default.asFloat() + 0.5f),
+		    std::max(1, (int)info.Step));
+	}
+	return SSpinnerSpec::floating(info.RangeMin, info.RangeMax, info.Default.asFloat(), info.Step);
+}
+
+QStringList itemsOf(const NLMTL::CParamInfo &info)
+{
+	QStringList items;
+	for (const std::string &item : info.Items)
+		items << fromStd(item);
+	return items;
+}
+
+/// One control made from an entry of a description.
+struct SBuilt
+{
+	const SEntry *Entry = nullptr;
+	QWidget *Widget = nullptr;
+	const NLMTL::CParamInfo *Param = nullptr;
+	double Factor = 1.0;
+	bool IntegerFloat = false;
+};
+
+/// Makes the controls of a description in a layout; the placement panels come from the callback.
+QVector<SBuilt> buildDescription(const CDescription &description, NLMTL::TRollout rollout, CRolloutLayout *layout,
+    const std::function<QWidget *(uint slot)> &placement)
+{
+	QVector<SBuilt> built;
+	for (const SEntry &entry : description.Entries)
+	{
+		SBuilt result;
+		result.Entry = &entry;
+		switch (entry.Kind)
+		{
+		case EntryGroup:
+			layout->beginGroup(entry.Text);
+			break;
+		case EntryEnd:
+			layout->endGroup();
+			break;
+		case EntryLabel:
+			result.Widget = layout->addLabel(entry.Id, entry.Text, entry.Attrs);
+			break;
+		case EntryLabelOf:
+		case EntryRowLabelOf: {
+			const NLMTL::CParamInfo *info = paramOfControl(rollout, entry.Of);
+			nlassert(info);
+			result.Widget = layout->addLabel(entry.Id, fromStd(entry.Kind == EntryLabelOf ? info->Label : info->RowLabel), entry.Attrs);
+			break;
+		}
+		case EntryButton:
+			result.Widget = layout->addButton(entry.Id, entry.Text, entry.Attrs);
+			break;
+		case EntryVertexProgram:
+			// the vertex program is a property of the node: the list only offers Disable, as in the script
+			result.Widget = layout->addDropDown(entry.Id, entry.Text, QStringList() << QStringLiteral("Disable"), entry.Attrs);
+			result.Widget->setToolTip(QStringLiteral("The vertex program is a property of the node, not of the material."));
+			break;
+		case EntryPlacement:
+			if (placement)
+			{
+				result.Widget = layout->addWidget(entry.Id, placement(entry.Slot), entry.Attrs);
+				layout->setCollapsed(entry.Id, true);
+			}
+			break;
+		case EntryParam:
+		case EntryParamNoCaption: {
+			const NLMTL::CParamInfo *info = paramOfControl(rollout, entry.Id);
+			nlassert(info);
+			result.Param = info;
+			QString caption = entry.Kind == EntryParam ? fromStd(info->Label) : QString();
+			const bool enableSlot = info->Id >= NLMTL::P_bEnableSlot_1 && info->Id < NLMTL::P_bEnableSlot_1 + (int)NLMTL::NumTextureSlots;
+			if (enableSlot)
+				caption = fromStd(NLMTL::slotCaption(NLMTL::ShaderNormal, (uint)info->Slot));
+			switch (info->Type)
+			{
+			case NLMTL::ParamBool:
+				result.Widget = layout->addCheckBox(entry.Id, caption, entry.Attrs);
+				break;
+			case NLMTL::ParamColor: {
+				CColorSwatch *swatch = layout->addColorSwatch(entry.Id, caption, toQColor(info->Default.asColor()), entry.Attrs);
+				swatch->setLabel(fromStd(info->Label));
+				result.Widget = swatch;
+				break;
+			}
+			case NLMTL::ParamTexMap: {
+				CMapButton *button = layout->addMapButton(entry.Id, entry.Attrs);
+				button->setHint(fromStd(info->Tooltip));
+				result.Widget = button;
+				break;
+			}
+			default:
+				if (info->isDropDown())
+					result.Widget = layout->addDropDown(entry.Id, caption, itemsOf(*info), entry.Attrs);
+				else
+					result.Widget = layout->addSpinner(entry.Id, caption, spinnerSpec(*info, result.Factor, result.IntegerFloat), entry.Attrs);
+				break;
+			}
+			if (!info->Tooltip.empty() && info->Type != NLMTL::ParamTexMap)
+				result.Widget->setToolTip(fromStd(info->Tooltip));
+			break;
+		}
+		}
+		built.append(result);
+	}
+	return built;
+}
+
+QWidget *newPanel(double scale, CRolloutLayout **layout)
+{
+	QWidget *panel = new QWidget();
+	CRolloutLayout *l = new CRolloutLayout(panel, scale);
+	l->setFillWidth(true);
+	if (layout)
+		*layout = l;
+	return panel;
+}
+
+/// The caption and the file of one of the eight sets of a multi bitmap.
+class CMultiFileField : public QWidget
+{
+public:
+	CMultiFileField(const QString &caption, QWidget *parent = nullptr)
+	    : QWidget(parent)
+	{
+		QHBoxLayout *layout = new QHBoxLayout(this);
+		layout->setContentsMargins(0, 0, 0, 0);
+		layout->setSpacing(4);
+		m_Caption = new QLabel(caption, this);
+		m_Edit = new QLineEdit(this);
+		m_Edit->setReadOnly(true);
+		m_Edit->setContextMenuPolicy(Qt::CustomContextMenu);
+		layout->addWidget(m_Caption);
+		layout->addWidget(m_Edit, 1);
+	}
+
+	QLineEdit *edit() const { return m_Edit; }
+	QSize sizeHint() const override { return QSize(220, m_Edit->sizeHint().height()); }
+	QSize minimumSizeHint() const override { return QSize(80, m_Edit->sizeHint().height()); }
+
+private:
+	QLabel *m_Caption;
+	QLineEdit *m_Edit;
+};
+
+} // namespace
+
+// ---------------------------------------------------------------------------------------------
+
+CMaterialRollouts::CMaterialRollouts(CRolloutStack *stack, double scale, QObject *parent)
+    : QObject(parent)
+{
+	for (uint i = 0; i < NLMTL::NumTextureSlots; ++i)
+	{
+		m_MapButtons[i] = nullptr;
+		m_Placements[i] = nullptr;
+		m_PlacementOpen[i] = false;
+	}
+	for (uint i = 0; i < NLMTL::NumMultiBitmapFiles; ++i)
+	{
+		m_MultiFields[i] = nullptr;
+		m_MultiGet[i] = nullptr;
+		m_MultiView[i] = nullptr;
+	}
+	buildRollouts(stack, scale);
+	setTarget(nullptr);
+}
+
+CMaterialRollouts::~CMaterialRollouts()
+{
+}
+
+QWidget *CMaterialRollouts::buildPanel(NLMTL::TRollout rollout, double scale, CRolloutLayout **layout)
+{
+	CRolloutLayout *l = nullptr;
+	QWidget *panel = newPanel(scale, &l);
+	const CDescription description = descriptionOf(rollout);
+	buildDescription(description, rollout, l, [](uint slot) {
+		QWidget *placement = new QWidget();
+		placement->setObjectName(QString("placement_%1").arg(slot + 1));
+		return placement;
+	});
+	// at the legacy width, as the script lays it out
+	panel->resize(l->sizeHint());
+	l->activate();
+	if (layout)
+		*layout = l;
+	return panel;
+}
+
+void CMaterialRollouts::buildRollouts(CRolloutStack *stack, double scale)
+{
+	const NLMTL::TRollout scriptRollouts[RolloutCount] = { NLMTL::RolloutBasic, NLMTL::RolloutMaterial, NLMTL::RolloutTextures, NLMTL::NumRollouts,
+		NLMTL::RolloutSlot1, NLMTL::RolloutSlot2, NLMTL::RolloutSlot3, NLMTL::RolloutSlot4 };
+	for (int id = 0; id < RolloutCount; ++id)
+	{
+		SRolloutPanel &entry = m_Rollouts[id];
+		entry.Panel = newPanel(scale, &entry.Layout);
+		if (id == RolloutMultiBitmap)
+		{
+			buildMultiBitmap(entry.Layout);
+			entry.Rollout = stack->addRollout(QString::fromLatin1(MultiBitmapTitle), entry.Panel, true);
+			entry.Rollout->hide();
+			continue;
+		}
+		const NLMTL::TRollout rollout = scriptRollouts[id];
+		const CDescription description = descriptionOf(rollout);
+		const QVector<SBuilt> built = buildDescription(description, rollout, entry.Layout, [this, scale](uint slot) {
+			// the placement of each slot: a panel of its own under the slot's row
+			QFrame *frame = new QFrame();
+			frame->setObjectName(QString("placement_%1").arg(slot + 1));
+			frame->setFrameShape(QFrame::StyledPanel);
+			frame->setFrameShadow(QFrame::Sunken);
+			CRolloutLayout *inner = new CRolloutLayout(frame, scale);
+			inner->setFillWidth(true);
+			inner->setRolloutWidth(qRound((CRolloutLayout::LegacyWidth - 24) * inner->scale()));
+			buildPlacement(slot, inner);
+			m_Placements[slot] = frame;
+			return frame;
+		});
+		for (const SBuilt &item : built)
+		{
+			if (item.Param)
+			{
+				SBinding binding;
+				binding.Key = NLMTL::CParamKey(item.Param->Id);
+				binding.Widget = item.Widget;
+				binding.Caption = entry.Layout->caption(item.Entry->Id);
+				binding.Factor = item.Factor;
+				binding.IntegerFloat = item.IntegerFloat;
+				switch (item.Param->Type)
+				{
+				case NLMTL::ParamBool:
+					binding.Kind = BindCheck;
+					break;
+				case NLMTL::ParamColor:
+					binding.Kind = BindColor;
+					break;
+				case NLMTL::ParamTexMap:
+					binding.Kind = BindMapButton;
+					m_MapButtons[item.Param->Slot] = static_cast<CMapButton *>(item.Widget);
+					break;
+				default:
+					if (item.Param->Id == NLMTL::P_iShaderType)
+						binding.Kind = BindShaderType;
+					else
+						binding.Kind = item.Param->isDropDown() ? BindDropDown : BindSpinner;
+					break;
+				}
+				const int index = addBinding(binding);
+				if (binding.Kind == BindMapButton)
+					connectMapButton((uint)item.Param->Slot, m_MapButtons[item.Param->Slot]);
+				else
+					connectBinding(index);
+				continue;
+			}
+			if (!item.Entry || item.Entry->Kind != EntryButton)
+			{
+				if (item.Entry && item.Entry->Kind == EntryVertexProgram)
+					m_VertexProgram = item.Widget;
+				continue;
+			}
+			QPushButton *button = static_cast<QPushButton *>(item.Widget);
+			const QString &buttonId = item.Entry->Id;
+			if (buttonId == QLatin1String("btLoadShader"))
+			{
+				m_StagePreset = button;
+				connect(button, &QPushButton::clicked, this, [this]() {
+					if (m_Target)
+						m_Target->requestPreset(PresetStage, m_Target->params().iShader);
+				});
+				continue;
+			}
+			NLMTL::TAlphaPreset preset = NLMTL::AlphaPresetBlend;
+			if (buttonId == QLatin1String("btSetAdd"))
+				preset = NLMTL::AlphaPresetAdditive;
+			else if (buttonId == QLatin1String("btSetAlphaAdd"))
+				preset = NLMTL::AlphaPresetAlphaAdditive;
+			m_AlphaPresets[preset] = button;
+			connect(button, &QPushButton::clicked, this, [this, preset]() {
+				if (m_Target)
+					m_Target->requestPreset(PresetAlpha, (sint32)preset);
+			});
+		}
+		// the script: the basic parameters open, the others rolled up
+		entry.Rollout = stack->addRollout(QString::fromUtf8(NLMTL::rolloutTitle(rollout)), entry.Panel, rollout == NLMTL::RolloutBasic);
+	}
+}
+
+void CMaterialRollouts::buildPlacement(uint slot, CRolloutLayout *l)
+{
+	// the texmap's Coordinates rollout in compact form, with the crop of its Bitmap Parameters
+	struct SField
+	{
+		NLMTL::TTexField Field;
+		const char *Caption;
+		double Minimum, Maximum, Step;
+		bool Angle;
+	};
+	auto add = [this, slot, l](const QString &id, NLMTL::TTexField field, const QString &caption, double minimum, double maximum, double step,
+	               bool angle, const SAttrs &a) {
+		const NLMTL::CTexFieldInfo &info = NLMTL::texFieldInfo(field);
+		SBinding binding;
+		binding.Key = NLMTL::CParamKey(NLMTL::textureParam(slot), field);
+		if (info.Type == NLMTL::CParamValue::TypeBool)
+		{
+			binding.Kind = BindCheck;
+			binding.Widget = l->addCheckBox(id, caption, a);
+		}
+		else
+		{
+			binding.Kind = BindSpinner;
+			SSpinnerSpec spec;
+			if (info.Type == NLMTL::CParamValue::TypeInt)
+				spec = SSpinnerSpec::integer((int)minimum, (int)maximum, info.Default.asInt(), (int)step);
+			else
+				spec = SSpinnerSpec::floating(minimum, maximum, info.Default.asFloat() * (angle ? s_RadiansToDegrees : 1.0), step, angle ? 1 : 3);
+			binding.Factor = angle ? s_RadiansToDegrees : 1.0;
+			binding.Widget = l->addSpinner(id, caption, spec, a);
+			binding.Caption = l->caption(id);
+		}
+		binding.Widget->setToolTip(fromStd(info.Label) + (angle ? QStringLiteral(" (degrees)") : QString()));
+		connectBinding(addBinding(binding));
+	};
+	const QString n = QString::number(slot + 1);
+	l->addLabel("lblPlaceHead_" + n, QString(), attrs().across(4));
+	l->addLabel("lblOffset_" + n, QStringLiteral("Offset"), attrs().center());
+	l->addLabel("lblTiling_" + n, QStringLiteral("Tiling"), attrs().center());
+	l->addLabel("lblAngle_" + n, QStringLiteral("Angle"), attrs().center());
+	l->addLabel("lblU_" + n, QStringLiteral("U:"), attrs().right().across(4));
+	add("spUOffset_" + n, NLMTL::TexFieldUOffset, QString(), -1000.0, 1000.0, 0.001, false, attrs());
+	add("spUTiling_" + n, NLMTL::TexFieldUTiling, QString(), -1000.0, 1000.0, 0.01, false, attrs());
+	add("spUAngle_" + n, NLMTL::TexFieldUAngle, QString(), -3600.0, 3600.0, 0.1, true, attrs());
+	l->addLabel("lblV_" + n, QStringLiteral("V:"), attrs().right().across(4));
+	add("spVOffset_" + n, NLMTL::TexFieldVOffset, QString(), -1000.0, 1000.0, 0.001, false, attrs());
+	add("spVTiling_" + n, NLMTL::TexFieldVTiling, QString(), -1000.0, 1000.0, 0.01, false, attrs());
+	add("spVAngle_" + n, NLMTL::TexFieldVAngle, QString(), -3600.0, 3600.0, 0.1, true, attrs());
+	l->addLabel("lblW_" + n, QStringLiteral("W:"), attrs().right().across(4));
+	l->addLabel("lblWOffset_" + n, QString(), attrs());
+	l->addLabel("lblWTiling_" + n, QString(), attrs());
+	add("spWAngle_" + n, NLMTL::TexFieldWAngle, QString(), -3600.0, 3600.0, 0.1, true, attrs());
+	add("cbWrapU_" + n, NLMTL::TexFieldWrapU, QStringLiteral("U Tile"), 0, 0, 0, false, attrs().across(3));
+	add("cbWrapV_" + n, NLMTL::TexFieldWrapV, QStringLiteral("V Tile"), 0, 0, 0, false, attrs());
+	add("spMapChannel_" + n, NLMTL::TexFieldMapChannel, QStringLiteral("Map Channel"), 1, 99, 1, false, attrs().right().width(36));
+	add("cbCropApply_" + n, NLMTL::TexFieldCropApply, QStringLiteral("Crop"), 0, 0, 0, false, attrs().across(5));
+	add("spCropU_" + n, NLMTL::TexFieldCropU, QStringLiteral("U"), 0.0, 1.0, 0.001, false, attrs());
+	add("spCropV_" + n, NLMTL::TexFieldCropV, QStringLiteral("V"), 0.0, 1.0, 0.001, false, attrs());
+	add("spCropW_" + n, NLMTL::TexFieldCropW, QStringLiteral("W"), 0.0, 1.0, 0.001, false, attrs());
+	add("spCropH_" + n, NLMTL::TexFieldCropH, QStringLiteral("H"), 0.0, 1.0, 0.001, false, attrs());
+}
+
+void CMaterialRollouts::buildMultiBitmap(CRolloutLayout *l)
+{
+	m_MultiCaption = l->addLabel(QStringLiteral("lblMultiSlot"), QString(), attrs().left());
+	for (uint k = 0; k < NLMTL::NumMultiBitmapFiles; ++k)
+	{
+		const QString n = QString::number(k + 1);
+		CMultiFileField *field = new CMultiFileField(QString("ID %1:").arg(k + 1));
+		l->addWidget("cBitmap" + n + "_FileName", field, attrs().width(220).left().across(3));
+		m_MultiFields[k] = field->edit();
+		m_MultiFields[k]->setObjectName("multiFile_" + n);
+		m_MultiGet[k] = l->addButton("browse" + n, QStringLiteral("Get"), attrs().left().width(34));
+		m_MultiView[k] = l->addButton("view" + n, QStringLiteral("View"), attrs().width(40));
+		m_MultiView[k]->setToolTip(QStringLiteral("Show the file in the file manager of the system"));
+		const int index = (int)k;
+		connect(m_MultiGet[k], &QPushButton::clicked, this, [this, index]() {
+			if (m_MultiSlot >= 0)
+				selectTexture((uint)m_MultiSlot, index);
+		});
+		connect(m_MultiView[k], &QPushButton::clicked, this, [this, index]() {
+			const QString file = m_MultiFields[index]->property("resolvedPath").toString();
+			if (m_Chooser && !file.isEmpty())
+				m_Chooser->showInFolder(file);
+		});
+		connect(m_MultiFields[k], &QWidget::customContextMenuRequested, this, [this, index](const QPoint &pos) {
+			if (m_MultiSlot < 0 || !m_Target)
+				return;
+			QMenu menu;
+			QAction *clear = menu.addAction(QStringLiteral("Clear"));
+			QString reason;
+			clear->setEnabled(!m_MultiFields[index]->text().isEmpty()
+			    && m_Target->canChangeTexture((uint)m_MultiSlot, STextureChange::ClearMultiFile, reason));
+			if (menu.exec(m_MultiFields[index]->mapToGlobal(pos)) == clear)
+			{
+				STextureChange change;
+				change.Kind = STextureChange::ClearMultiFile;
+				change.Slot = (uint)m_MultiSlot;
+				change.MultiIndex = index;
+				changeTexture(change);
+			}
+		});
+	}
+}
+
+int CMaterialRollouts::addBinding(const SBinding &binding)
+{
+	const int index = m_Bindings.size();
+	m_Bindings.append(binding);
+	if (!m_ByKey.contains(binding.Key))
+		m_ByKey.insert(binding.Key, index);
+	return index;
+}
+
+void CMaterialRollouts::sendEdit(int index, const NLMTL::CParamValue &value, const SInteraction &interaction)
+{
+	if (!m_Target)
+		return;
+	m_Target->requestEdit(m_Bindings[index].Key, value, interaction);
+}
+
+NLMTL::CParamValue CMaterialRollouts::valueOfSpinner(const SBinding &binding, double shown) const
+{
+	const NLMTL::CParamValue::TType type = binding.Key.isTexField() ? NLMTL::texFieldInfo(binding.Key.Field).Type
+	                                                                : NLMTL::valueTypeOf(NLMTL::paramInfo(binding.Key.Param).Type);
+	if (type == NLMTL::CParamValue::TypeInt)
+		return NLMTL::CParamValue::fromInt((sint32)std::floor(shown + 0.5));
+	if (binding.IntegerFloat)
+		return NLMTL::CParamValue::fromFloat((float)std::floor(shown + 0.5));
+	return NLMTL::CParamValue::fromFloat((float)(shown / binding.Factor));
+}
+
+void CMaterialRollouts::connectBinding(int index)
+{
+	SBinding &binding = m_Bindings[index];
+	switch (binding.Kind)
+	{
+	case BindCheck:
+		connect(static_cast<QCheckBox *>(binding.Widget), &QCheckBox::clicked, this,
+		    [this, index](bool checked) { sendEdit(index, NLMTL::CParamValue::fromBool(checked), SInteraction::single()); });
+		break;
+	case BindDropDown:
+		connect(static_cast<QComboBox *>(binding.Widget), QOverload<int>::of(&QComboBox::activated), this,
+		    [this, index](int item) { sendEdit(index, NLMTL::CParamValue::fromInt(item + 1), SInteraction::single()); });
+		break;
+	case BindShaderType:
+		connect(static_cast<QComboBox *>(binding.Widget), QOverload<int>::of(&QComboBox::activated), this, [this](int item) {
+			if (m_Target)
+				m_Target->requestPreset(PresetShaderType, item + 1);
+		});
+		break;
+	case BindSpinner: {
+		CSpinner *spinner = static_cast<CSpinner *>(binding.Widget);
+		connect(spinner, &CSpinner::interactionStarted, this, [this, index]() {
+			m_Bindings[index].Gesture = SInteraction::newId();
+			if (m_Target)
+				sendEdit(index, NLMTL::getValue(m_Target->params(), m_Bindings[index].Key), SInteraction::make(SInteraction::Begin, m_Bindings[index].Gesture));
+		});
+		connect(spinner, &CSpinner::valueChanging, this, [this, index](double value) {
+			sendEdit(index, valueOfSpinner(m_Bindings[index], value), SInteraction::make(SInteraction::Update, m_Bindings[index].Gesture));
+		});
+		connect(spinner, &CSpinner::interactionFinished, this, [this, index, spinner](bool committed) {
+			sendEdit(index, valueOfSpinner(m_Bindings[index], spinner->value()),
+			    SInteraction::make(committed ? SInteraction::End : SInteraction::Cancel, m_Bindings[index].Gesture));
+			m_Bindings[index].Gesture = 0;
+		});
+		connect(spinner, &CSpinner::valueEdited, this,
+		    [this, index](double value) { sendEdit(index, valueOfSpinner(m_Bindings[index], value), SInteraction::single()); });
+		break;
+	}
+	case BindColor: {
+		CColorSwatch *swatch = static_cast<CColorSwatch *>(binding.Widget);
+		connect(swatch, &CColorSwatch::interactionStarted, this, [this, index]() {
+			m_Bindings[index].Gesture = SInteraction::newId();
+			if (m_Target)
+				sendEdit(index, NLMTL::getValue(m_Target->params(), m_Bindings[index].Key), SInteraction::make(SInteraction::Begin, m_Bindings[index].Gesture));
+		});
+		connect(swatch, &CColorSwatch::valueChanging, this, [this, index](const QColor &colour) {
+			sendEdit(index, NLMTL::CParamValue::fromColor(toColorF(colour)), SInteraction::make(SInteraction::Update, m_Bindings[index].Gesture));
+		});
+		connect(swatch, &CColorSwatch::interactionFinished, this, [this, index, swatch](bool committed) {
+			sendEdit(index, NLMTL::CParamValue::fromColor(toColorF(swatch->color())),
+			    SInteraction::make(committed ? SInteraction::End : SInteraction::Cancel, m_Bindings[index].Gesture));
+			m_Bindings[index].Gesture = 0;
+		});
+		// a drop (and a swap of two swatches) is one step
+		connect(swatch, &CColorSwatch::dropStarted, this, [this, index]() {
+			m_DropGesture = SInteraction::newId();
+			if (m_Target)
+				sendEdit(index, NLMTL::getValue(m_Target->params(), m_Bindings[index].Key), SInteraction::make(SInteraction::Begin, m_DropGesture));
+		});
+		connect(swatch, &CColorSwatch::valueEdited, this, [this, index](const QColor &colour) {
+			if (m_DropGesture != 0)
+				sendEdit(index, NLMTL::CParamValue::fromColor(toColorF(colour)), SInteraction::make(SInteraction::Update, m_DropGesture));
+			else
+				sendEdit(index, NLMTL::CParamValue::fromColor(toColorF(colour)), SInteraction::single());
+		});
+		connect(swatch, &CColorSwatch::dropFinished, this, [this, index, swatch]() {
+			if (m_DropGesture == 0)
+				return;
+			sendEdit(index, NLMTL::CParamValue::fromColor(toColorF(swatch->color())), SInteraction::make(SInteraction::End, m_DropGesture));
+			m_DropGesture = 0;
+		});
+		break;
+	}
+	default:
+		break;
+	}
+}
+
+void CMaterialRollouts::connectMapButton(uint slot, CMapButton *button)
+{
+	connect(button, &CMapButton::selectRequested, this, [this, slot]() {
+		if (!m_Target)
+			return;
+		if (m_Target->params().Slots[slot].Kind == NLMTL::TexMapMultiBitmap)
+		{
+			// a multi bitmap is edited in its own rollout, as the texmap's rollout opened in the old tooling
+			setMultiBitmapSlot((int)slot);
+			CRollout *rollout = m_Rollouts[RolloutMultiBitmap].Rollout;
+			rollout->setOpen(true);
+			emit hint(QString("Texture %1 is a Multi Bitmap: its files are in the %2 rollout.").arg(slot + 1).arg(QString::fromLatin1(MultiBitmapTitle)));
+			return;
+		}
+		selectTexture(slot, -1);
+	});
+	connect(button, &CMapButton::clearRequested, this, [this, slot]() {
+		STextureChange change;
+		change.Kind = STextureChange::Clear;
+		change.Slot = slot;
+		changeTexture(change);
+	});
+	connect(button, &CMapButton::fileDropped, this, [this, slot](const QString &path) {
+		if (!m_Target)
+			return;
+		if (m_Target->params().Slots[slot].Kind == NLMTL::TexMapMultiBitmap)
+		{
+			emit hint(QString("Texture %1 is a Multi Bitmap: drop the file on one of its IDs with Get in the %2 rollout.")
+			        .arg(slot + 1)
+			        .arg(QString::fromLatin1(MultiBitmapTitle)));
+			return;
+		}
+		STextureChange change;
+		change.Kind = STextureChange::SetFile;
+		change.Slot = slot;
+		change.AbsolutePath = path;
+		changeTexture(change);
+	});
+	connect(button, &CMapButton::kindRequested, this, [this, slot](bool multi) {
+		STextureChange change;
+		change.Kind = STextureChange::SetKind;
+		change.Slot = slot;
+		change.NewKind = multi ? NLMTL::TexMapMultiBitmap : NLMTL::TexMapBitmap;
+		changeTexture(change);
+		if (multi)
+			setMultiBitmapSlot((int)slot);
+	});
+	connect(button, &CMapButton::expandedChanged, this, [this, slot](bool open) { setPlacementOpen(slot, open); });
+	connect(button, &CMapButton::showInFolderRequested, this, [this](const QString &file) {
+		if (m_Chooser)
+			m_Chooser->showInFolder(file);
+	});
+}
+
+void CMaterialRollouts::changeTexture(const STextureChange &change)
+{
+	if (!m_Target)
+		return;
+	QString reason;
+	if (!m_Target->canChangeTexture(change.Slot, change.Kind, reason))
+	{
+		emit hint(reason);
+		return;
+	}
+	m_Target->requestTextureChange(change);
+}
+
+QString CMaterialRollouts::resolvedFile(const std::string &authored, QString *error) const
+{
+	if (!m_Target || authored.empty())
+		return QString();
+	const STextureResolution resolution = m_Target->resolveTexture(authored);
+	if (error)
+		*error = resolution.ok() ? QString() : resolution.Message;
+	return resolution.Path;
+}
+
+void CMaterialRollouts::selectTexture(uint slot, int multiIndex)
+{
+	if (!m_Target)
+		return;
+	const NLMTL::CTextureSlot &texture = m_Target->params().Slots[slot];
+	const STextureChange::TKind kind = multiIndex >= 0 ? STextureChange::SetMultiFile : STextureChange::SetFile;
+	QString reason;
+	if (!m_Target->canChangeTexture(slot, kind, reason))
+	{
+		emit hint(reason);
+		return;
+	}
+	if (!m_Chooser)
+	{
+		emit hint(QStringLiteral("No texture dialog is connected."));
+		return;
+	}
+	const std::string &authored = multiIndex >= 0 ? texture.MultiFiles[multiIndex] : texture.File;
+	const QString current = resolvedFile(authored, nullptr);
+	const QString title = multiIndex >= 0 ? QString("Select Texture: Texture %1, ID %2").arg(slot + 1).arg(multiIndex + 1)
+	                                      : QString("Select Texture: Texture %1").arg(slot + 1);
+	QString chosen;
+	QWidget *parent = m_MapButtons[slot] ? m_MapButtons[slot]->window() : nullptr;
+	if (!m_Chooser->chooseTexture(parent, title, current, chosen) || chosen.isEmpty())
+		return;
+	// the target may have changed while the dialog was open
+	if (!m_Target)
+		return;
+	STextureChange change;
+	change.Kind = kind;
+	change.Slot = slot;
+	change.MultiIndex = multiIndex;
+	change.AbsolutePath = chosen;
+	changeTexture(change);
+}
+
+void CMaterialRollouts::setTarget(IMaterialEditTarget *target)
+{
+	if (m_Target)
+		disconnect(m_Target, nullptr, this, nullptr);
+	m_Target = target;
+	if (target)
+	{
+		connect(target, &IMaterialEditTarget::paramsChanged, this, &CMaterialRollouts::onParamsChanged);
+		connect(target, &IMaterialEditTarget::stateChanged, this, &CMaterialRollouts::onStateChanged);
+		connect(target, &IMaterialEditTarget::editRefused, this, &CMaterialRollouts::hint);
+		connect(target, &QObject::destroyed, this, [this]() { setTarget(nullptr); });
+	}
+	// a slot that holds a multi bitmap: the first one, unless the one shown before still does
+	int multi = -1;
+	if (target)
+	{
+		if (m_MultiSlot >= 0 && target->params().Slots[m_MultiSlot].Kind == NLMTL::TexMapMultiBitmap)
+			multi = m_MultiSlot;
+		for (uint i = 0; i < NLMTL::NumTextureSlots && multi < 0; ++i)
+		{
+			if (target->params().Slots[i].Kind == NLMTL::TexMapMultiBitmap)
+				multi = (int)i;
+		}
+	}
+	m_MultiSlot = multi;
+	refresh();
+}
+
+void CMaterialRollouts::setRolloutsVisible(bool visible)
+{
+	m_RolloutsVisible = visible;
+	for (int id = 0; id < RolloutCount; ++id)
+	{
+		if (id == RolloutMultiBitmap)
+			m_Rollouts[id].Rollout->setVisible(visible && m_MultiSlot >= 0);
+		else
+			m_Rollouts[id].Rollout->setVisible(visible);
+	}
+}
+
+void CMaterialRollouts::refresh()
+{
+	for (const SBinding &binding : m_Bindings)
+		refreshBinding(binding);
+	refreshMultiBitmap();
+	updateEnabled();
+}
+
+void CMaterialRollouts::onParamsChanged(const QVector<NLMTL::CParamKey> &keys)
+{
+	if (keys.isEmpty())
+	{
+		refresh();
+		return;
+	}
+	bool slotFields = false;
+	for (const SBinding &binding : m_Bindings)
+	{
+		for (const NLMTL::CParamKey &key : keys)
+		{
+			if (binding.Key == key || (binding.Kind == BindMapButton && key.Param == binding.Key.Param))
+			{
+				refreshBinding(binding);
+				break;
+			}
+		}
+	}
+	bool shader = false;
+	for (const NLMTL::CParamKey &key : keys)
+	{
+		slotFields = slotFields || key.isTexField();
+		shader = shader || key.Param == NLMTL::P_iShaderType;
+	}
+	if (shader)
+	{
+		// the caption of slot 2 under the user colour shader follows slot 1
+		for (uint slot = 0; slot < NLMTL::NumTextureSlots; ++slot)
+			refreshMapButton(slot);
+	}
+	if (slotFields)
+	{
+		// a slot that became a multi bitmap is shown in its rollout
+		if (m_Target && (m_MultiSlot < 0 || m_Target->params().Slots[m_MultiSlot].Kind != NLMTL::TexMapMultiBitmap))
+		{
+			int multi = -1;
+			for (const NLMTL::CParamKey &key : keys)
+			{
+				const NLMTL::CParamInfo &info = NLMTL::paramInfo(key.Param);
+				if (key.isTexField() && info.Slot >= 0 && m_Target->params().Slots[info.Slot].Kind == NLMTL::TexMapMultiBitmap)
+					multi = info.Slot;
+			}
+			for (uint i = 0; i < NLMTL::NumTextureSlots && multi < 0; ++i)
+			{
+				if (m_Target->params().Slots[i].Kind == NLMTL::TexMapMultiBitmap)
+					multi = (int)i;
+			}
+			m_MultiSlot = multi;
+		}
+		refreshMultiBitmap();
+	}
+	updateEnabled();
+}
+
+void CMaterialRollouts::onStateChanged()
+{
+	for (uint slot = 0; slot < NLMTL::NumTextureSlots; ++slot)
+		refreshMapButton(slot);
+	refreshMultiBitmap();
+	updateEnabled();
+}
+
+void CMaterialRollouts::refreshBinding(const SBinding &binding)
+{
+	if (binding.Kind == BindMapButton)
+	{
+		refreshMapButton((uint)NLMTL::paramInfo(binding.Key.Param).Slot);
+		return;
+	}
+	const NLMTL::CMaterialParams &params = m_Target ? m_Target->params() : emptyParams();
+	const NLMTL::CParamValue value = NLMTL::getValue(params, binding.Key);
+	switch (binding.Kind)
+	{
+	case BindCheck:
+		static_cast<QCheckBox *>(binding.Widget)->setChecked(value.asBool());
+		break;
+	case BindDropDown:
+	case BindShaderType: {
+		QComboBox *combo = static_cast<QComboBox *>(binding.Widget);
+		const int item = value.asInt() - 1;
+		combo->setCurrentIndex(item >= 0 && item < combo->count() ? item : -1);
+		break;
+	}
+	case BindSpinner: {
+		CSpinner *spinner = static_cast<CSpinner *>(binding.Widget);
+		if (value.type() == NLMTL::CParamValue::TypeInt)
+			spinner->setValue(value.asInt());
+		else
+			spinner->setValue(value.asFloat() * binding.Factor);
+		break;
+	}
+	case BindColor:
+		static_cast<CColorSwatch *>(binding.Widget)->setColor(toQColor(value.asColor()));
+		break;
+	default:
+		break;
+	}
+	// a parameter that is not a stored constant says why it cannot be edited
+	if (!binding.Key.isTexField())
+	{
+		QString tooltip = fromStd(NLMTL::paramInfo(binding.Key.Param).Tooltip);
+		for (const NLMTL::CParamNote &note : params.Notes)
+		{
+			if (note.Param == binding.Key.Param)
+				tooltip = fromStd(note.Text);
+		}
+		binding.Widget->setToolTip(tooltip);
+	}
+}
+
+void CMaterialRollouts::refreshMapButton(uint slot)
+{
+	CMapButton *button = m_MapButtons[slot];
+	if (!button)
+		return;
+	if (!m_Target)
+	{
+		button->setNone();
+		button->setError(QString());
+		button->setKind(CMapButton::KindOther, false);
+		button->setExpandable(false);
+		return;
+	}
+	const NLMTL::CMaterialParams &params = m_Target->params();
+	const NLMTL::CTextureSlot &texture = params.Slots[slot];
+	QString error;
+	QString kindReason;
+	const bool kindChangeable = m_Target->canChangeTexture(slot, STextureChange::SetKind, kindReason);
+	switch (texture.Kind)
+	{
+	case NLMTL::TexMapBitmap: {
+		const QString path = resolvedFile(texture.File, &error);
+		const QString authored = fromStd(texture.File);
+		const QString fileName = QFileInfo(QString(authored).replace('\\', '/')).fileName();
+		button->setMap(fromStd(texture.Name), fileName, path.isEmpty() ? QString() : QDir::toNativeSeparators(path));
+		button->setError(texture.File.empty() ? QString("Texture %1 has a bitmap without a file.").arg(slot + 1) : error);
+		button->setKind(CMapButton::KindBitmap, kindChangeable, kindReason);
+		break;
+	}
+	case NLMTL::TexMapMultiBitmap: {
+		QString first;
+		QStringList errors;
+		for (uint k = 0; k < NLMTL::NumMultiBitmapFiles; ++k)
+		{
+			if (texture.MultiFiles[k].empty())
+				continue;
+			QString fileError;
+			const QString path = resolvedFile(texture.MultiFiles[k], &fileError);
+			if (first.isEmpty())
+				first = path;
+			if (!fileError.isEmpty())
+				errors << QString("ID %1: %2").arg(k + 1).arg(fileError);
+		}
+		button->setMap(fromStd(texture.Name), QStringLiteral("Nel Multi Bitmap"), first.isEmpty() ? QString() : QDir::toNativeSeparators(first));
+		button->setError(errors.join("\n"));
+		button->setKind(CMapButton::KindMultiBitmap, kindChangeable, kindReason);
+		break;
+	}
+	case NLMTL::TexMapCube:
+		button->setMap(fromStd(texture.Name), QStringLiteral("Cube Map"));
+		button->setError(QString());
+		button->setKind(CMapButton::KindOther, false);
+		break;
+	case NLMTL::TexMapUnsupported:
+		button->setMap(fromStd(texture.Name), fromStd(texture.ClassName));
+		button->setError(QString("Texture %1 is a %2, which the exporter does not build: the slot draws nothing.").arg(slot + 1).arg(fromStd(texture.ClassName)));
+		button->setKind(CMapButton::KindOther, false);
+		break;
+	default:
+		// the user colour mask of slot 2 is not a texmap: NeL takes it from beside the texture of slot 1
+		if (slot == 1 && params.iShaderType == NLMTL::ShaderUserColor && params.Slots[0].Kind == NLMTL::TexMapBitmap && !params.Slots[0].File.empty())
+		{
+			const QString file = QFileInfo(fromStd(params.Slots[0].File).replace('\\', '/')).fileName();
+			const QString suffix = QFileInfo(file).suffix();
+			const QString mask = QFileInfo(file).completeBaseName() + "_usercolor" + (suffix.isEmpty() ? QString() : "." + suffix);
+			button->setMap(QString(), mask);
+		}
+		else
+		{
+			button->setNone();
+		}
+		button->setError(QString());
+		button->setKind(CMapButton::KindOther, false);
+		break;
+	}
+	const bool placeable = texture.Kind == NLMTL::TexMapBitmap || texture.Kind == NLMTL::TexMapMultiBitmap;
+	button->setExpandable(placeable);
+	button->setExpanded(placeable && m_PlacementOpen[slot]);
+	updatePlacementRows();
+}
+
+void CMaterialRollouts::refreshMultiBitmap()
+{
+	CRollout *rollout = m_Rollouts[RolloutMultiBitmap].Rollout;
+	if (!rollout)
+		return;
+	const bool shown = m_Target && m_MultiSlot >= 0 && m_Target->params().Slots[m_MultiSlot].Kind == NLMTL::TexMapMultiBitmap;
+	rollout->setVisible(shown && m_RolloutsVisible);
+	if (!shown)
+		return;
+	const NLMTL::CTextureSlot &texture = m_Target->params().Slots[m_MultiSlot];
+	static_cast<CElidedLabel *>(m_MultiCaption)->setText(QString("Texture %1: %2").arg(m_MultiSlot + 1).arg(fromStd(texture.Name)));
+	QString reason;
+	const bool editable = m_Target->canChangeTexture((uint)m_MultiSlot, STextureChange::SetMultiFile, reason);
+	for (uint k = 0; k < NLMTL::NumMultiBitmapFiles; ++k)
+	{
+		QLineEdit *field = m_MultiFields[k];
+		const QString authored = fromStd(texture.MultiFiles[k]);
+		field->setText(authored);
+		field->setCursorPosition(0);
+		QString error;
+		const QString path = resolvedFile(texture.MultiFiles[k], &error);
+		field->setProperty("resolvedPath", path);
+		QPalette palette = field->palette();
+		palette.setColor(QPalette::Text, (!authored.isEmpty() && path.isEmpty()) ? QColor(200, 30, 30) : QApplication::palette().color(QPalette::Text));
+		field->setPalette(palette);
+		field->setToolTip(authored.isEmpty() ? QString("ID %1 has no file").arg(k + 1) : (path.isEmpty() ? error : QDir::toNativeSeparators(path)));
+		m_MultiGet[k]->setEnabled(editable);
+		m_MultiGet[k]->setToolTip(editable ? QString("Select the texture of ID %1").arg(k + 1) : reason);
+		m_MultiView[k]->setEnabled(!path.isEmpty());
+	}
+}
+
+void CMaterialRollouts::updatePlacementRows()
+{
+	CRolloutLayout *layout = m_Rollouts[RolloutTextures].Layout;
+	if (!layout)
+		return;
+	for (uint slot = 0; slot < NLMTL::NumTextureSlots; ++slot)
+	{
+		const bool open = m_PlacementOpen[slot] && m_MapButtons[slot] && m_MapButtons[slot]->isExpandable();
+		layout->setCollapsed(QString("placement_%1").arg(slot + 1), !open);
+	}
+}
+
+void CMaterialRollouts::updateEnabled()
+{
+	const NLMTL::CEnableState state = m_Target ? m_Target->enableState() : NLMTL::CEnableState();
+	const NLMTL::CMaterialParams &params = m_Target ? m_Target->params() : emptyParams();
+	for (const SBinding &binding : m_Bindings)
+	{
+		bool enabled;
+		bool visible = true;
+		if (binding.Key.isTexField())
+		{
+			const int slot = NLMTL::paramInfo(binding.Key.Param).Slot;
+			const NLMTL::CTextureSlot &texture = params.Slots[slot];
+			enabled = state.Enabled[binding.Key.Param] && (texture.Kind == NLMTL::TexMapBitmap || texture.Kind == NLMTL::TexMapMultiBitmap);
+			// an animated coordinate is edited on the timeline; its constant is not what plays
+			const sint coord = NLMTL::texFieldInfo(binding.Key.Field).TrackCoord;
+			if (coord >= 0 && !texture.Tracks[coord].Keys.empty())
+			{
+				enabled = false;
+				binding.Widget->setToolTip(QString("%1 is animated (%2 keys); the timeline edits it.")
+				        .arg(fromStd(NLMTL::texFieldInfo(binding.Key.Field).Label))
+				        .arg(texture.Tracks[coord].Keys.size()));
+			}
+		}
+		else
+		{
+			enabled = state.Enabled[binding.Key.Param];
+			visible = state.Visible[binding.Key.Param];
+		}
+		binding.Widget->setEnabled(enabled);
+		if (binding.Caption)
+			binding.Caption->setEnabled(enabled);
+		if (m_Target && binding.Widget->isHidden() == visible)
+		{
+			binding.Widget->setVisible(visible);
+			if (binding.Caption)
+				binding.Caption->setVisible(visible);
+		}
+	}
+	for (uint slot = 0; slot < NLMTL::NumTextureSlots; ++slot)
+	{
+		const int index = m_ByKey.value(NLMTL::CParamKey(NLMTL::enableSlotParam(slot)), -1);
+		if (index >= 0)
+			static_cast<QCheckBox *>(m_Bindings[index].Widget)->setText(fromStd(state.SlotCaption[slot].empty() ? NLMTL::slotCaption(NLMTL::ShaderNormal, slot) : state.SlotCaption[slot]));
+	}
+	for (QPushButton *button : m_AlphaPresets)
+	{
+		if (button)
+			button->setEnabled(state.AlphaPresets);
+	}
+	if (m_StagePreset)
+		m_StagePreset->setEnabled(state.StagePresets);
+	if (m_VertexProgram)
+		m_VertexProgram->setEnabled(state.VertexProgram);
+}
+
+CRollout *CMaterialRollouts::rollout(TRolloutId id) const
+{
+	return id >= 0 && id < RolloutCount ? m_Rollouts[id].Rollout : nullptr;
+}
+
+CRolloutLayout *CMaterialRollouts::layout(TRolloutId id) const
+{
+	return id >= 0 && id < RolloutCount ? m_Rollouts[id].Layout : nullptr;
+}
+
+QWidget *CMaterialRollouts::control(const NLMTL::CParamKey &key) const
+{
+	const int index = m_ByKey.value(key, -1);
+	return index >= 0 ? m_Bindings[index].Widget : nullptr;
+}
+
+int CMaterialRollouts::bindingCount(const NLMTL::CParamKey &key) const
+{
+	int count = 0;
+	for (const SBinding &binding : m_Bindings)
+		count += binding.Key == key ? 1 : 0;
+	return count;
+}
+
+QVector<NLMTL::CParamKey> CMaterialRollouts::boundKeys() const
+{
+	QVector<NLMTL::CParamKey> keys;
+	for (const SBinding &binding : m_Bindings)
+		keys.append(binding.Key);
+	return keys;
+}
+
+QPushButton *CMaterialRollouts::alphaPresetButton(NLMTL::TAlphaPreset preset) const
+{
+	return m_AlphaPresets[preset];
+}
+
+CMapButton *CMaterialRollouts::mapButton(uint slot) const
+{
+	return slot < NLMTL::NumTextureSlots ? m_MapButtons[slot] : nullptr;
+}
+
+QWidget *CMaterialRollouts::placementPanel(uint slot) const
+{
+	return slot < NLMTL::NumTextureSlots ? m_Placements[slot] : nullptr;
+}
+
+bool CMaterialRollouts::isPlacementOpen(uint slot) const
+{
+	return slot < NLMTL::NumTextureSlots && m_PlacementOpen[slot] && m_MapButtons[slot] && m_MapButtons[slot]->isExpandable();
+}
+
+void CMaterialRollouts::setPlacementOpen(uint slot, bool open)
+{
+	if (slot >= NLMTL::NumTextureSlots)
+		return;
+	m_PlacementOpen[slot] = open;
+	if (m_MapButtons[slot])
+		m_MapButtons[slot]->setExpanded(open);
+	updatePlacementRows();
+}
+
+void CMaterialRollouts::setMultiBitmapSlot(int slot)
+{
+	m_MultiSlot = slot;
+	refreshMultiBitmap();
+	updateEnabled();
+}
+
+QLineEdit *CMaterialRollouts::multiFileField(int index) const
+{
+	return index >= 0 && index < (int)NLMTL::NumMultiBitmapFiles ? m_MultiFields[index] : nullptr;
+}
+
+QPushButton *CMaterialRollouts::multiFileGetButton(int index) const
+{
+	return index >= 0 && index < (int)NLMTL::NumMultiBitmapFiles ? m_MultiGet[index] : nullptr;
+}

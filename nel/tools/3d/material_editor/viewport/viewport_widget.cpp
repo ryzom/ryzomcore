@@ -183,6 +183,7 @@ void CViewportWidget::updateTimer()
 
 void CViewportWidget::renderFrame()
 {
+	emit frameStarted();
 	m_Core.render(true);
 }
 
@@ -217,6 +218,11 @@ void CViewportWidget::updateCursor(Qt::MouseButtons buttons, Qt::KeyboardModifie
 void CViewportWidget::mousePressEvent(QMouseEvent *event)
 {
 	setFocus(Qt::MouseFocusReason);
+	// the left button selects; the navigation has the middle one
+	if (event->button() == Qt::LeftButton && event->buttons() == Qt::LeftButton)
+		m_LeftPress = eventPosition(event).toPoint();
+	else
+		m_LeftPress = QPoint(-1, -1);
 	m_Input.mousePress(eventPosition(event), QSizeF(size()), event->button(), event->modifiers());
 	updateCursor(event->buttons(), event->modifiers());
 	event->accept();
@@ -224,6 +230,16 @@ void CViewportWidget::mousePressEvent(QMouseEvent *event)
 
 void CViewportWidget::mouseReleaseEvent(QMouseEvent *event)
 {
+	if (event->button() == Qt::LeftButton && m_LeftPress.x() >= 0)
+	{
+		const QPoint at = eventPosition(event).toPoint();
+		if ((at - m_LeftPress).manhattanLength() <= 3)
+		{
+			const qreal ratio = devicePixelRatioF();
+			emit clicked(QPoint(qRound(at.x() * ratio), qRound(at.y() * ratio)));
+		}
+		m_LeftPress = QPoint(-1, -1);
+	}
 	m_Input.mouseRelease(eventPosition(event), QSizeF(size()), event->button(), event->modifiers());
 	updateCursor(event->buttons(), event->modifiers());
 	event->accept();

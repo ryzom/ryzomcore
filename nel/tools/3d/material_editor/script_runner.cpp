@@ -35,10 +35,17 @@
 #include <QTextStream>
 #include <QTimer>
 
+#include <QElapsedTimer>
+#include <QUndoStack>
+
 #include "script_runner.h"
 #include "project.h"
 #include "ui/main_window.h"
+#include "ui/material_panel.h"
+#include "ui/memory_document.h"
 #include "ui/model_list_model.h"
+#include "ui/session_controller.h"
+#include "widgets/rollout.h"
 
 #include <cstdio>
 
@@ -52,6 +59,12 @@ CScriptRunner::CScriptRunner(CMainWindow *window, QObject *parent)
 	};
 	connect(m_Window, &CMainWindow::modelActivated, this, [this](const QString &path) { print("model-activated: " + path); });
 	connect(m_Window, &CMainWindow::folderActivated, this, [this](const QString &path) { print("folder-activated: " + path); });
+	if (CSessionController *controller = m_Window->controller())
+	{
+		connect(controller->session(), &IDocumentSession::loadFinished, this, [this](const QString &path) { print("document-ready: " + path); });
+		connect(controller->session(), &IDocumentSession::loadFailed, this,
+		    [this](const QString &path, const QString &reason) { print("document-failed: " + path + ": " + reason); });
+	}
 }
 
 bool CScriptRunner::load(const QString &path, QString &error)
@@ -169,7 +182,7 @@ bool CScriptRunner::run(const QString &command, QString &error)
 		for (int row = 0; row < models->rowCount(); ++row)
 		{
 			const QString path = models->pathAt(row);
-			const char *states[] = { "clean", "dirty", "failed" };
+			const char *states[] = { "clean", "dirty", "failed", "loading" };
 			print(QString("model: %1 %2").arg(QFileInfo(path).fileName(), states[models->fileState(path)]));
 		}
 		return true;
@@ -202,6 +215,177 @@ bool CScriptRunner::run(const QString &command, QString &error)
 			error = QString("cannot write '%1'").arg(QDir::toNativeSeparators(target));
 			return false;
 		}
+		return true;
+	}
+
+	CSessionController *controller = m_Window->controller();
+	const QStringList documentCommands = QStringList() << "demo-model"
+	                                                   << "wait-loaded"
+	                                                   << "select-material"
+	                                                   << "expect-material"
+	                                                   << "edit"
+	                                                   << "undo"
+	                                                   << "redo"
+	                                                   << "save"
+	                                                   << "expect-dirty"
+	                                                   << "open-rollouts";
+	if (documentCommands.contains(name) && !controller)
+	{
+		error = "the window has no session of models";
+		return false;
+	}
+
+	if (name == "demo-model")
+	{
+		CMemorySession *memory = qobject_cast<CMemorySession *>(controller->session());
+		if (!memory)
+		{
+			error = "the session is not the memory session";
+			return false;
+		}
+		const QString path = QDir::cleanPath(QFileInfo(resolve(argument)).absoluteFilePath());
+		CMemoryDocument *document = createDemoDocument(path);
+		if (!m_Window->project().graphics().isEmpty())
+		{
+			QString graphicsError;
+			document->setGraphicsFolder(m_Window->project().graphics(), QStringList(), graphicsError);
+		}
+		memory->addDocument(document);
+		return true;
+	}
+
+	if (name == "wait-loaded")
+	{
+		QElapsedTimer timer;
+		timer.start();
+		const QString wanted = QDir::cleanPath(m_Window->currentModel());
+		while (timer.elapsed() < 60000)
+		{
+			IEditorDocument *active = controller->activeDocument();
+			if (active && QDir::cleanPath(active->path()).compare(wanted, Qt::CaseInsensitive) == 0)
+				return true;
+			if (m_Window->modelList()->fileState(wanted) == ModelFailed)
+			{
+				error = "the model failed to open: " + m_Window->modelList()->fileDetail(wanted);
+				return false;
+			}
+			QApplication::processEvents(QEventLoop::AllEvents, 20);
+		}
+		error = "the model did not open within a minute";
+		return false;
+	}
+
+	IEditorDocument *active = controller->activeDocument();
+	if (!active)
+	{
+		error = "no model is shown";
+		return false;
+	}
+
+	if (name == "select-material")
+	{
+		const TMaterialId id = controller->findMaterial(argument);
+		if (id == 0 || !controller->selectMaterial(id))
+		{
+			error = QString("no material '%1' in the shown model").arg(argument);
+			return false;
+		}
+		return true;
+	}
+
+	if (name == "expect-material")
+	{
+		SMaterialEntry entry;
+		if (!active->materials()->entry(controller->editedMaterial(), entry) || entry.Name != argument)
+		{
+			error = QString("the Material panel shows '%1'").arg(entry.Name);
+			return false;
+		}
+		return true;
+	}
+
+	if (name == "edit")
+	{
+		const QStringList parts = argument.split(' ', Qt::SkipEmptyParts);
+		NLMTL::TParamId param;
+		if (parts.size() != 2 || !NLMTL::findParam(parts[0].toUtf8().constData(), param))
+		{
+			error = "expected: edit <parameter name> <value>";
+			return false;
+		}
+		IMaterialEditTarget *target = active->materials()->editTarget(controller->editedMaterial());
+		if (!target)
+		{
+			error = "no material is selected";
+			return false;
+		}
+		NLMTL::CParamValue value;
+		bool ok = true;
+		switch (NLMTL::valueTypeOf(NLMTL::paramInfo(param).Type))
+		{
+		case NLMTL::CParamValue::TypeBool:
+			value = NLMTL::CParamValue::fromBool(parts[1] == "true" || parts[1] == "1");
+			break;
+		case NLMTL::CParamValue::TypeInt:
+			value = NLMTL::CParamValue::fromInt(parts[1].toInt(&ok));
+			break;
+		case NLMTL::CParamValue::TypeFloat:
+			value = NLMTL::CParamValue::fromFloat(parts[1].toFloat(&ok));
+			break;
+		case NLMTL::CParamValue::TypeColor: {
+			const QStringList rgb = parts[1].split(',');
+			ok = rgb.size() == 3;
+			if (ok)
+				value = NLMTL::CParamValue::fromColor(NLMTL::CColorF(rgb[0].toFloat(), rgb[1].toFloat(), rgb[2].toFloat()));
+			break;
+		}
+		default:
+			ok = false;
+			break;
+		}
+		if (!ok)
+		{
+			error = "the value does not fit the parameter";
+			return false;
+		}
+		target->requestEdit(NLMTL::CParamKey(param), value, SInteraction::single());
+		return true;
+	}
+
+	if (name == "undo" || name == "redo")
+	{
+		QUndoStack *stack = active->undoStack();
+		if (name == "undo" ? !stack->canUndo() : !stack->canRedo())
+		{
+			error = "nothing to " + name;
+			return false;
+		}
+		if (name == "undo")
+			stack->undo();
+		else
+			stack->redo();
+		return true;
+	}
+
+	if (name == "save")
+		return controller->saveActive(error);
+
+	if (name == "expect-dirty")
+	{
+		const bool expected = argument == "yes";
+		if (active->isDirty() != expected)
+		{
+			error = active->isDirty() ? "the model has unsaved edits" : "the model has no unsaved edits";
+			return false;
+		}
+		return true;
+	}
+
+	if (name == "open-rollouts")
+	{
+		NLMTLUI::CRolloutStack *stack = m_Window->materialPanel()->rolloutStack();
+		for (int i = 0; i < stack->count(); ++i)
+			stack->rolloutAt(i)->setOpen(true);
 		return true;
 	}
 

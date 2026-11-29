@@ -27,50 +27,86 @@
 #ifndef NL_MATERIAL_EDITOR_MATERIAL_PANEL_H
 #define NL_MATERIAL_EDITOR_MATERIAL_PANEL_H
 
+#include <QPointer>
 #include <QString>
 #include <QWidget>
 
+#include "ui/edit_interfaces.h"
+
+class CMaterialRollouts;
 class QAction;
+class QFrame;
 class QLabel;
 class QPushButton;
-class QScrollArea;
-class QVBoxLayout;
+
+namespace NLMTLUI {
+class CRolloutStack;
+class IRolloutStateStore;
+}
 
 /**
- * The container of the rollouts: a title naming the selected (sub-)material, a scroll area the
- * rollouts stack in from the top, and Revert and Save at the bottom. The buttons trigger the
- * window's actions and follow their enabled state and tooltip.
+ * The container of the rollouts: a title naming the selected (sub-)material, under it the reason
+ * why the material cannot be edited and what is wrong with it, an inline bar when the file changed
+ * on disk (Reload, Overwrite), the rollouts of the NeL Material script in a scroll area, and
+ * Revert and Save at the bottom. The buttons trigger the window's actions and follow their enabled
+ * state and tooltip.
  */
 class CMaterialPanel : public QWidget
 {
 	Q_OBJECT
 
 public:
-	explicit CMaterialPanel(QWidget *parent = nullptr);
+	/// How much wider than the legacy rollout the rollouts become in a wide panel.
+	static constexpr double MaximumWidthFactor = 1.4;
 
-	/// The selected material; an empty title shows that none is.
+	/// The open state of each rollout is kept in the store (not owned; may be null). scale: of the rollout
+	/// layouts; 0 is 1, the display scale being the device pixel ratio Qt applies.
+	explicit CMaterialPanel(NLMTLUI::IRolloutStateStore *store, QWidget *parent = nullptr, double scale = 0.0);
+	~CMaterialPanel() override;
+
+	/// The material shown; null shows none. A Standard material shows its reason and no rollouts.
+	void setTarget(IMaterialEditTarget *target);
+	IMaterialEditTarget *target() const { return m_Target; }
+
+	/// The title, the material's own when one is shown.
 	void setTitle(const QString &title);
 	QString title() const;
+	/// The text under the title: the read-only reason and the problems; empty when none.
+	QString messageText() const;
 
-	/// Adds a rollout under the others; the panel takes it.
-	void addRollout(QWidget *rollout);
-	/// Deletes every rollout.
-	void clearRollouts();
-	int rolloutCount() const;
-	QWidget *rolloutAt(int index) const;
+	/// The bar of a file that changed on disk since it was loaded.
+	void setDiskChanged(bool changed, const QString &fileName = QString());
+	bool isDiskBarVisible() const;
+	QPushButton *reloadButton() const { return m_Reload; }
+	QPushButton *overwriteButton() const { return m_Overwrite; }
+	/// "Convert to NeL Material", shown for a Standard material.
+	QPushButton *convertButton() const { return m_Convert; }
 
-	QScrollArea *scrollArea() const { return m_Scroll; }
+	CMaterialRollouts *rollouts() const { return m_Rollouts; }
+	NLMTLUI::CRolloutStack *rolloutStack() const { return m_Stack; }
 	QPushButton *revertButton() const { return m_Revert; }
 	QPushButton *saveButton() const { return m_Save; }
 
 	/// The buttons trigger these and follow their state; once, by the window that owns the actions.
 	void setActions(QAction *revert, QAction *save);
 
+signals:
+	void reloadRequested();
+	void overwriteRequested();
+
 private:
+	void updateState();
+
+	QPointer<IMaterialEditTarget> m_Target;
 	QLabel *m_Title;
-	QScrollArea *m_Scroll;
-	QWidget *m_Rollouts;
-	QVBoxLayout *m_RolloutLayout;
+	QLabel *m_Message;
+	QFrame *m_DiskBar;
+	QLabel *m_DiskText;
+	QPushButton *m_Reload;
+	QPushButton *m_Overwrite;
+	QPushButton *m_Convert;
+	NLMTLUI::CRolloutStack *m_Stack;
+	CMaterialRollouts *m_Rollouts;
 	QLabel *m_Placeholder;
 	QPushButton *m_Revert;
 	QPushButton *m_Save;

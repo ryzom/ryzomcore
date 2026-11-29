@@ -1,0 +1,167 @@
+/**
+ * \file scene_binding.h
+ * \brief The open document in the view: its shapes, the live materials, the texture set, the
+ * highlight of the selected material, picking, and the playback of the texture animations.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#ifndef NL_MATERIAL_EDITOR_SCENE_BINDING_H
+#define NL_MATERIAL_EDITOR_SCENE_BINDING_H
+
+#include "ui/edit_interfaces.h"
+
+#include <QElapsedTimer>
+#include <QMap>
+#include <QObject>
+#include <QPair>
+#include <QPointer>
+#include <QVector>
+
+#include <nel/misc/smart_ptr.h>
+
+#include <nel/3d/material.h>
+
+#include <map>
+#include <memory>
+
+class CViewportCore;
+
+namespace NL3D {
+class CAnimationSet;
+class CChannelMixer;
+class CMeshBaseInstance;
+}
+
+/**
+ * Shows the nodes of a document in a CViewportCore and keeps their materials live: when a material
+ * of the document changes, its NeL material is built again (IMaterialList::previewMaterial: the
+ * resolver's files, the placeholder for a texture that does not resolve) and assigned to
+ * CMeshBaseInstance::Materials[index] of every instance showing it; nodes the document builds again
+ * replace their instances. The texture set is applied to these materials as the game does
+ * (buildNonSelectableVersion of the selectable textures).
+ *
+ * The selected material can flash for a moment in the view. pick() draws the scene once with one
+ * flat colour per material into the back buffer and reads the pixel. The default animations of the
+ * nodes (texture matrix tracks among them) play through NL3D's channel mixer and the animated
+ * materials of the instances.
+ */
+class CSceneBinding : public QObject
+{
+	Q_OBJECT
+
+public:
+	/// How long a flash of the selection lasts, in milliseconds.
+	static const int FlashDuration = 650;
+
+	explicit CSceneBinding(CViewportCore *core, QObject *parent = nullptr);
+	~CSceneBinding() override;
+
+	/// The document shown; null shows nothing (the view's test object comes back).
+	void setDocument(IEditorDocument *document);
+	IEditorDocument *document() const { return m_Document; }
+
+	/// The view instance of a node; 0 when none.
+	uint32 instanceOfNode(quint32 node) const;
+	/// The material of the document shown at a material index of an instance; 0 when none.
+	TMaterialId materialAt(uint32 instance, uint index) const;
+	/// The instances and material indices that show a material.
+	QVector<QPair<uint32, uint>> placesOf(TMaterialId id) const;
+	/// How many times a material was assigned to instances (tests).
+	int assignCount() const { return m_AssignCount; }
+
+	/// Builds and assigns every material again (the driver came, the list changed).
+	void refreshMaterials();
+
+	/// The material drawn at a pixel of the view (device pixels, top row 0); 0 for the background, a
+	/// shape without a document material, or a view without a driver.
+	TMaterialId pick(int x, int y);
+
+	void setHighlightEnabled(bool enabled);
+	bool highlightEnabled() const { return m_HighlightEnabled; }
+	/// Flashes a material for a moment (when the highlight is on).
+	void flash(TMaterialId id);
+	bool isFlashing() const { return m_Flash != 0; }
+
+	void setTextureSet(uint index);
+	uint textureSet() const { return m_TextureSet; }
+
+	/// Whether a node of the document has a default animation.
+	bool hasAnimation() const;
+	void setAnimationPlaying(bool playing);
+	bool isAnimationPlaying() const { return m_Playing; }
+	/// Evaluates the animations at a time, in seconds (the timeline; the tests).
+	void evaluateAnimation(double seconds);
+
+	/// Before each frame of the view: the flash and the playback move on.
+	void beforeFrame();
+
+signals:
+	void animationAvailable(bool available);
+
+private:
+	struct SNodeInstance
+	{
+		uint32 Instance = 0;
+		std::vector<TMaterialId> Materials;
+	};
+
+	struct SAnimation
+	{
+		quint32 Node = 0;
+		std::unique_ptr<NL3D::CAnimationSet> Set;
+		NLMISC::CSmartPtr<NL3D::CChannelMixer> Mixer;
+		double Begin = 0.0;
+		double End = 0.0;
+	};
+
+	void load();
+	void unload();
+	void addNode(const SPreviewNode &node);
+	void buildMaterial(TMaterialId id);
+	void assign(TMaterialId id, const NL3D::CMaterial &material);
+	NL3D::CMaterial withTextureSet(const NL3D::CMaterial &material) const;
+	NL3D::CMeshBaseInstance *meshInstance(uint32 instance) const;
+	void onMaterialChanged(TMaterialId id);
+	void onNodesRebuilt(const QVector<quint32> &nodes);
+	void stopFlash();
+	void setupAnimations();
+	void releaseAnimations();
+
+	CViewportCore *m_Core;
+	QPointer<IEditorDocument> m_Document;
+	std::map<quint32, SNodeInstance> m_Nodes;
+	/// The built material of each document material, before the texture set.
+	QMap<TMaterialId, NL3D::CMaterial> m_Built;
+	uint m_TextureSet = 0;
+	int m_AssignCount = 0;
+
+	bool m_HighlightEnabled = true;
+	TMaterialId m_Flash = 0;
+	QElapsedTimer m_FlashClock;
+
+	bool m_Playing = false;
+	QElapsedTimer m_PlayClock;
+	std::vector<std::unique_ptr<SAnimation>> m_Animations;
+};
+
+#endif // NL_MATERIAL_EDITOR_SCENE_BINDING_H

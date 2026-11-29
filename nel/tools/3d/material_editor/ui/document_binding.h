@@ -1,0 +1,183 @@
+/**
+ * \file document_binding.h
+ * \brief The editing interfaces of the panels and the view (edit_interfaces.h) on the document
+ * model of doc/: CSession, CDocument and its material nodes.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#ifndef NL_MATERIAL_EDITOR_DOCUMENT_BINDING_H
+#define NL_MATERIAL_EDITOR_DOCUMENT_BINDING_H
+
+#include "ui/edit_interfaces.h"
+
+#include "doc/doc_types.h"
+#include "doc/document.h"
+
+#include <QHash>
+#include <QMap>
+#include <QPointer>
+
+#include <map>
+#include <memory>
+
+namespace NL3D {
+class CMaterial;
+}
+
+namespace NLMTLDOC {
+class CSession;
+}
+
+class CDocumentBindingDocument;
+
+/**
+ * Replaces the textures of a material that CDocument::buildMaterial made with TexturesForPreview
+ * (absolute file names, an empty name for a texture that does not resolve) by the editor's preview
+ * textures: exactly the named file, the placeholder for an empty name.
+ */
+void usePreviewTextures(NL3D::CMaterial &material);
+
+/// One material node as the Material panel edits it.
+class CDocumentEditTarget : public IMaterialEditTarget
+{
+	Q_OBJECT
+
+public:
+	CDocumentEditTarget(CDocumentBindingDocument *owner, NLMTLDOC::TNodeId node);
+
+	TMaterialId materialId() const override { return m_Node; }
+	QString title() const override;
+	const NLMTL::CMaterialParams &params() const override;
+	QString readOnlyReason() const override;
+	QStringList problems() const override;
+	STextureResolution resolveTexture(const std::string &authored) const override;
+	bool canChangeTexture(uint slot, STextureChange::TKind kind, QString &reason) const override;
+	void requestEdit(const NLMTL::CParamKey &key, const NLMTL::CParamValue &value, const SInteraction &interaction) override;
+	void requestPreset(TPresetKind kind, sint32 value) override;
+	void requestTextureChange(const STextureChange &change) override;
+	bool canConvertToNel(QString &reason) const override;
+	void requestConvertToNel() override;
+
+private:
+	friend class CDocumentBindingDocument;
+	NLMTLDOC::CDocument *document() const;
+	/// The string a chosen file is stored as.
+	bool authoredOf(const QString &absolutePath, std::string &authored, QString &error) const;
+	void refused(const QString &error);
+
+	CDocumentBindingDocument *m_Owner;
+	NLMTLDOC::TNodeId m_Node;
+	/// The document's interaction of each gesture of the panel.
+	QHash<quint64, int> m_Interactions;
+};
+
+/// The material tree of a document for the Materials grid and the Multi/Sub-Object panel.
+class CDocumentMaterialList : public IMaterialList
+{
+	Q_OBJECT
+
+public:
+	explicit CDocumentMaterialList(CDocumentBindingDocument *owner);
+
+	QVector<TMaterialId> topLevel() const override;
+	bool entry(TMaterialId id, SMaterialEntry &out) const override;
+	QVector<SSubMaterialSlot> subMaterials(TMaterialId multi) const override;
+	bool canEditStructure(TMaterialId multi, QString &reason) const override;
+	void requestSubMaterialEnabled(TMaterialId multi, int slot, bool enabled) override;
+	IMaterialEditTarget *editTarget(TMaterialId id) override;
+	bool previewMaterial(TMaterialId id, NL3D::CMaterial &material, QString &error) override;
+
+private:
+	friend class CDocumentBindingDocument;
+	CDocumentBindingDocument *m_Owner;
+};
+
+/// One CDocument as the window shows it.
+class CDocumentBindingDocument : public IEditorDocument
+{
+	Q_OBJECT
+
+public:
+	CDocumentBindingDocument(NLMTLDOC::CSession *session, NLMTLDOC::CDocument *document, QObject *parent = nullptr);
+	~CDocumentBindingDocument() override;
+
+	NLMTLDOC::CDocument *document() const { return m_Document; }
+	NLMTLDOC::CSession *docSession() const { return m_Session; }
+	CDocumentEditTarget *target(NLMTLDOC::TNodeId node);
+
+	QString path() const override;
+	IMaterialList *materials() override { return m_List; }
+	QUndoStack *undoStack() override;
+	bool canSave(QString &reason) const override;
+	bool save(QString &error) override;
+	bool overwrite(QString &error) override;
+	bool revert(QString &error) override;
+	bool isChangedOnDisk() const override;
+	void checkDisk() override;
+	std::vector<SPreviewNode> previewNodes() const override;
+
+private:
+	void onMaterialChanged(const NLMTLDOC::SMaterialChange &change);
+	void onStructureChanged();
+	void onShapesRebuilt(const QList<int> &shapes);
+	void onReverted();
+
+	NLMTLDOC::CSession *m_Session;
+	QPointer<NLMTLDOC::CDocument> m_Document;
+	CDocumentMaterialList *m_List;
+	std::map<NLMTLDOC::TNodeId, std::unique_ptr<CDocumentEditTarget>> m_Targets;
+	bool m_ChangedOnDisk = false;
+};
+
+/**
+ * The models of a CSession for the window. Opening goes through the session (the probe child, then
+ * the load); a document is handed to the window once it is loaded.
+ */
+class CDocumentSessionBinding : public IDocumentSession
+{
+	Q_OBJECT
+
+public:
+	/// The session is not owned; it is initialised by the caller (CSession::init).
+	explicit CDocumentSessionBinding(NLMTLDOC::CSession *session, QObject *parent = nullptr);
+	~CDocumentSessionBinding() override;
+
+	NLMTLDOC::CSession *docSession() const { return m_Session; }
+
+	void open(const QString &path) override;
+	bool isLoading(const QString &path) const override;
+	IEditorDocument *document(const QString &path) const override;
+	QList<IEditorDocument *> documents() const override;
+	void close(const QString &path) override;
+	QList<NLMTLUI::STextureFolder> textureFolders(const QString &modelPath) const override;
+	QString textureBrowseBase() const override;
+
+private:
+	CDocumentBindingDocument *wrap(NLMTLDOC::CDocument *document);
+	static QString key(const QString &path);
+
+	NLMTLDOC::CSession *m_Session;
+	QMap<QString, CDocumentBindingDocument *> m_Documents;
+};
+
+#endif // NL_MATERIAL_EDITOR_DOCUMENT_BINDING_H

@@ -6,14 +6,25 @@ IF(NOT COMMAND add_test_executable)
 ENDIF()
 
 add_test_executable(nl_material_editor_shell_test
+  hidden_window.h
   qt_test_environment.cpp
+  review_support.cpp
+  review_support.h
+  test_events.cpp
+  test_events.h
   test_tree.cpp
   test_tree.h
+  ../widgets/tests/test_rollouts.cpp
+  ../widgets/tests/test_rollouts.h
   ut_mtled_browse.test.cpp
   ut_mtled_navigation.test.cpp
   ut_mtled_project.test.cpp
+  ut_mtled_rollouts.test.cpp
+  ut_mtled_scene.it.cpp
+  ut_mtled_session.test.cpp
   ut_mtled_settings.test.cpp
   ut_mtled_window.test.cpp
+  ut_mtled_review.it.cpp
   ut_mtled_script.it.cpp
   ut_mtled_viewport.it.cpp
 )
@@ -21,12 +32,22 @@ target_link_libraries(nl_material_editor_shell_test
   PRIVATE
   nl_material_editor_lib
 )
+# the rollouts transcribed by hand in the widgets tests, which the generated ones are compared with
+target_include_directories(nl_material_editor_shell_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../widgets/tests)
 target_compile_definitions(nl_material_editor_shell_test
   PRIVATE
   MTLED_TEST_SCRATCH="${CMAKE_CURRENT_BINARY_DIR}/scratch"
   MTLED_TEST_OUTPUT="${CMAKE_CURRENT_BINARY_DIR}/screenshots"
+  MTLED_REVIEW_OUTPUT="${CMAKE_BINARY_DIR}/review"
   MTLED_EDITOR_EXE="$<TARGET_FILE:nl_material_editor>"
 )
 # the script test runs the program
 add_dependencies(nl_material_editor_shell_test nl_material_editor)
+# the view tests draw with every driver of the build: they are built with the test, so that an incomplete build
+# cannot skip them
+FOREACH(DRIVER nel_drv_opengl_win nel_drv_opengl3_win nel_drv_direct3d_win nel_drv_opengl nel_drv_opengl3)
+  IF(TARGET ${DRIVER})
+    add_dependencies(nl_material_editor_shell_test ${DRIVER})
+  ENDIF()
+ENDFOREACH()
 set_tests_properties(nl_material_editor_shell_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;NL_REPORT_TOOL=0")

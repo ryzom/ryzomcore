@@ -40,6 +40,13 @@
 #include "script_runner.h"
 #include "theme.h"
 #include "ui/main_window.h"
+#include "ui/memory_document.h"
+#ifdef NL_MTLED_WITH_DOC
+#include "doc/session.h"
+#include "ui/document_binding.h"
+
+#include <nel/misc/path.h>
+#endif
 
 #include <nel/misc/app_context.h>
 
@@ -155,10 +162,31 @@ int main(int argc, char *argv[])
 	if (!commandLine.Driver.isEmpty())
 		viewportDriverFromName(commandLine.Driver.toStdString(), driver);
 
+	// the models open in this run: what --script prepares in memory, everything else through the
+	// document model and its loaders
+	CMemorySession session;
+	const CProject project = CProject::discover(commandLine.Open, commandLine.Root, commandLine.Graphics);
+#ifdef NL_MTLED_WITH_DOC
+	NLMTLDOC::CSession documents;
+	CDocumentSessionBinding documentSession(&documents);
+	QString sessionError;
+	if (project.canBrowse() && !documents.init(project.root(), project.graphics(), &sessionError) && sessionError.isEmpty())
+		sessionError = "The document model could not use the project.";
+	// the probe results are kept beside the thumbnails, in the per-user NeL application directory
+	documents.setProbeCacheFolder(QString::fromUtf8(NLMISC::CPath::getApplicationDirectory("NeL").c_str()) + "cache/probe/");
+	session.setFallback(&documentSession);
+#endif
 	CMainWindow window(&settings, driver);
-	window.setProject(CProject::discover(commandLine.Open, commandLine.Root, commandLine.Graphics));
+	window.setSession(&session);
+	window.setProject(project);
+	// the free entry of the Select Texture dialog browses the graphics folder
+	session.setTextureBrowseBase(project.graphics());
 	if (!logged)
 		window.showError(QString::fromUtf8(logError.c_str()));
+#ifdef NL_MTLED_WITH_DOC
+	if (!sessionError.isEmpty())
+		window.showError(sessionError);
+#endif
 	if (!commandLine.Open.isEmpty() && window.project().canBrowse() && !window.openPath(commandLine.Open, error))
 		window.showError(error);
 

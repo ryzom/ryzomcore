@@ -78,6 +78,11 @@ public:
 signals:
 	void driverReady();
 	void driverFailed(const QString &message);
+	/// Before each frame is drawn.
+	void frameStarted();
+	/// A click of the left button (pressed and released without moving): the pixel, in device
+	/// pixels of the view.
+	void clicked(const QPoint &pixel);
 
 protected:
 	void showEvent(QShowEvent *event) override;
@@ -107,6 +112,8 @@ private:
 	bool m_CreationTried = false;
 	QString m_Problem;
 	QWidget *m_WatchedWindow = nullptr;
+	/// Where the left button went down, (-1, -1) when it is not down.
+	QPoint m_LeftPress = QPoint(-1, -1);
 };
 
 #endif // NL_MATERIAL_EDITOR_VIEWPORT_WIDGET_H

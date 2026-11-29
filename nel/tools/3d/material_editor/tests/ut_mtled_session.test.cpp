@@ -1,0 +1,449 @@
+/**
+ * \file ut_mtled_session.test.cpp
+ * \brief The window with a session of models: opening, the undo stacks, the dirty marks, saving,
+ * reverting, the question on closing, a file changed on disk, the Materials grid, the
+ * Multi/Sub-Object panel and the sample cache.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include <QAction>
+#include <QApplication>
+#include <QCheckBox>
+#include <QCloseEvent>
+#include <QDir>
+#include <QFileInfo>
+#include <QLabel>
+#include <QListView>
+#include <QPushButton>
+#include <QSettings>
+#include <QUndoGroup>
+#include <QUndoStack>
+
+#include "editor_settings.h"
+#include "project.h"
+#include "test_events.h"
+#include "test_tree.h"
+#include "ui/main_window.h"
+#include "ui/material_list_model.h"
+#include "ui/material_panel.h"
+#include "ui/materials_panel.h"
+#include "ui/memory_document.h"
+#include "ui/model_list_model.h"
+#include "ui/multi_sub_panel.h"
+#include "ui/sample_cache.h"
+#include "ui/session_controller.h"
+#include "widgets/spinner.h"
+
+#include <gtest/gtest.h>
+
+using namespace NLMTL;
+
+namespace {
+
+/// A window on a memory session with the demo document prepared for two models of the test project.
+class CSessionFixture
+{
+public:
+	CSessionFixture()
+	    : m_Store(m_Scratch.filePath("settings.ini"), QSettings::IniFormat)
+	    , m_Settings(&m_Store)
+	    , Window(&m_Settings, ViewportOpenGl)
+	{
+		makeTestProject(m_Scratch);
+		PathA = m_Scratch.filePath("project/graphics/characters/fyros/fy_hof_armor.max");
+		PathB = m_Scratch.filePath("project/graphics/characters/fyros/tree.obj");
+		A = createDemoDocument(PathA);
+		B = createDemoDocument(PathB);
+		Session.addDocument(A);
+		Session.addDocument(B);
+		Window.setSession(&Session);
+		Window.setProject(CProject::discover(m_Scratch.filePath("project"), QString(), QString()));
+		Window.resize(1280, 800);
+		Window.show();
+		processEvents();
+		QString error;
+		Window.openPath(m_Scratch.filePath("project/graphics/characters/fyros"), error);
+		processEvents();
+	}
+
+	CSessionController *controller() const { return Window.controller(); }
+	bool open(const QString &path)
+	{
+		if (!Window.selectModel(QFileInfo(path).fileName()))
+			return false;
+		processEvents(6);
+		return controller()->activeDocument() && controller()->activeDocument()->path() == path;
+	}
+	const CScratchDir &scratch() const { return m_Scratch; }
+
+private:
+	CScratchDir m_Scratch;
+	QSettings m_Store;
+	CEditorSettings m_Settings;
+
+public:
+	CMemorySession Session;
+	CMainWindow Window;
+	QString PathA;
+	QString PathB;
+	CMemoryDocument *A = nullptr;
+	CMemoryDocument *B = nullptr;
+};
+
+void editDiffuse(CMemoryDocument *document, float red)
+{
+	IMaterialEditTarget *target = document->materials()->editTarget(document->findMaterial("stone_wall"));
+	target->requestEdit(CParamKey(P_cDiffuse), CParamValue::fromColor(CColorF(red, 0.f, 0.f)), SInteraction::single());
+}
+
+} // namespace
+
+TEST(CUTMtledSession, selectingAModelOpensItAndKeepsItsUndoStack)
+{
+	CSessionFixture f;
+	ASSERT_TRUE(f.Window.selectModel("fy_hof_armor.max"));
+	// opening is in the background: the mark first, the document from the event loop
+	EXPECT_EQ(f.Window.modelList()->fileState(f.PathA), ModelLoading);
+	EXPECT_EQ(f.controller()->activeDocument(), (IEditorDocument *)nullptr);
+	processEvents(6);
+	ASSERT_EQ(f.controller()->activeDocument(), (IEditorDocument *)f.A);
+	EXPECT_EQ(f.Window.modelList()->fileState(f.PathA), ModelClean);
+	EXPECT_EQ(f.Window.materialsPanel()->model()->rowCount(), 6);
+	EXPECT_EQ(f.Window.undoGroup()->activeStack(), f.A->undoStack());
+	EXPECT_TRUE(f.Window.windowTitle().contains("fy_hof_armor.max"));
+	EXPECT_FALSE(f.Window.isWindowModified());
+
+	// an edit: dirty in Models and in the title bar, Save enabled
+	EXPECT_FALSE(f.Window.saveAction()->isEnabled());
+	editDiffuse(f.A, 1.f);
+	EXPECT_EQ(f.Window.modelList()->fileState(f.PathA), ModelDirty);
+	EXPECT_TRUE(f.Window.isWindowModified());
+	EXPECT_TRUE(f.Window.saveAction()->isEnabled());
+	EXPECT_TRUE(f.Window.saveAllAction()->isEnabled());
+	EXPECT_TRUE(f.Window.revertAction()->isEnabled());
+	EXPECT_TRUE(f.Window.modelList()->data(f.Window.modelList()->index(f.Window.modelList()->rowOfPath(f.PathA)), Qt::DisplayRole).toString().endsWith("*"));
+
+	// another model: the first stays open with its stack
+	ASSERT_TRUE(f.open(f.PathB));
+	EXPECT_EQ(f.Window.undoGroup()->activeStack(), f.B->undoStack());
+	EXPECT_EQ(f.Window.undoGroup()->stacks().size(), 2);
+	EXPECT_FALSE(f.Window.isWindowModified());
+	EXPECT_EQ(f.Window.modelList()->fileState(f.PathA), ModelDirty);
+	ASSERT_TRUE(f.open(f.PathA));
+	EXPECT_EQ(f.A->undoStack()->count(), 1);
+	EXPECT_TRUE(f.Window.undoAction()->isEnabled());
+	f.Window.undoAction()->trigger();
+	EXPECT_EQ(f.Window.modelList()->fileState(f.PathA), ModelClean);
+	EXPECT_FALSE(f.Window.isWindowModified());
+	f.Window.setSession(nullptr);
+}
+
+TEST(CUTMtledSession, aModelThatCannotBeOpenedIsMarked)
+{
+	CSessionFixture f;
+	const QString path = f.scratch().filePath("project/graphics/characters/fyros/fy_cape.fbx");
+	ASSERT_TRUE(f.Window.selectModel("fy_cape.fbx"));
+	processEvents(6);
+	EXPECT_EQ(f.Window.modelList()->fileState(path), ModelFailed);
+	EXPECT_FALSE(f.Window.modelList()->fileDetail(path).isEmpty());
+	EXPECT_TRUE(f.Window.errorText().contains("fy_cape.fbx"));
+	EXPECT_EQ(f.controller()->activeDocument(), (IEditorDocument *)nullptr);
+	f.Window.setSession(nullptr);
+}
+
+TEST(CUTMtledSession, saveAndRevert)
+{
+	CSessionFixture f;
+	ASSERT_TRUE(f.open(f.PathA));
+	editDiffuse(f.A, 0.5f);
+	ASSERT_TRUE(f.Window.saveAction()->isEnabled());
+	// the Material panel's buttons follow the actions
+	EXPECT_TRUE(f.Window.materialPanel()->saveButton()->isEnabled());
+	f.Window.saveAction()->trigger();
+	EXPECT_EQ(f.A->saveCount(), 1);
+	EXPECT_FALSE(f.A->isDirty());
+	EXPECT_FALSE(f.Window.saveAction()->isEnabled());
+	EXPECT_EQ(f.Window.modelList()->fileState(f.PathA), ModelClean);
+
+	// undoing past the save makes it dirty again
+	f.Window.undoAction()->trigger();
+	EXPECT_TRUE(f.A->isDirty());
+
+	// a backend that cannot save: disabled, with the reason
+	f.A->setSaveRefusal("this file version opens read-only");
+	editDiffuse(f.A, 0.25f);
+	EXPECT_FALSE(f.Window.saveAction()->isEnabled());
+	EXPECT_TRUE(f.Window.saveAction()->toolTip().contains("read-only"));
+	EXPECT_TRUE(f.Window.materialPanel()->saveButton()->toolTip().contains("read-only"));
+	f.A->setSaveRefusal(QString());
+
+	// revert: loaded again, the stack cleared, the panels follow
+	f.controller()->selectMaterial(f.A->findMaterial("stone_wall"));
+	f.Window.revertAction()->trigger();
+	EXPECT_EQ(f.A->revertCount(), 1);
+	EXPECT_FALSE(f.A->isDirty());
+	EXPECT_EQ(f.A->undoStack()->count(), 0);
+	EXPECT_FLOAT_EQ(f.A->params(f.A->findMaterial("stone_wall"))->cDiffuse.R, 0.62f);
+	f.Window.setSession(nullptr);
+}
+
+TEST(CUTMtledSession, closingAsksOnceForAllUnsavedModels)
+{
+	CSessionFixture f;
+	ASSERT_TRUE(f.open(f.PathA));
+	editDiffuse(f.A, 0.3f);
+	ASSERT_TRUE(f.open(f.PathB));
+	editDiffuse(f.B, 0.4f);
+
+	int asked = 0;
+	QStringList files;
+	CSessionController::TCloseAnswer answer = CSessionController::CloseCancel;
+	f.controller()->setCloseQuestion([&](const QStringList &dirty) {
+		++asked;
+		files = dirty;
+		return answer;
+	});
+	QCloseEvent cancel;
+	QApplication::sendEvent(&f.Window, &cancel);
+	EXPECT_FALSE(cancel.isAccepted());
+	EXPECT_EQ(asked, 1);
+	EXPECT_EQ(files.size(), 2);
+
+	answer = CSessionController::CloseSaveAll;
+	QCloseEvent save;
+	QApplication::sendEvent(&f.Window, &save);
+	EXPECT_TRUE(save.isAccepted());
+	EXPECT_EQ(asked, 2);
+	EXPECT_EQ(f.A->saveCount(), 1);
+	EXPECT_EQ(f.B->saveCount(), 1);
+
+	// nothing unsaved: no question
+	QCloseEvent clean;
+	QApplication::sendEvent(&f.Window, &clean);
+	EXPECT_TRUE(clean.isAccepted());
+	EXPECT_EQ(asked, 2);
+
+	editDiffuse(f.B, 0.9f);
+	answer = CSessionController::CloseDiscard;
+	QCloseEvent discard;
+	QApplication::sendEvent(&f.Window, &discard);
+	EXPECT_TRUE(discard.isAccepted());
+	EXPECT_EQ(f.B->saveCount(), 1);
+	f.Window.setSession(nullptr);
+}
+
+TEST(CUTMtledSession, aFileChangedOnDiskShowsTheBar)
+{
+	CSessionFixture f;
+	ASSERT_TRUE(f.open(f.PathA));
+	EXPECT_FALSE(f.Window.materialPanel()->isDiskBarVisible());
+	editDiffuse(f.A, 0.3f);
+	f.A->simulateDiskChange(true);
+	emit f.Window.windowActivated();
+	EXPECT_TRUE(f.Window.materialPanel()->isDiskBarVisible());
+	// a save does not write over it
+	f.Window.saveAction()->trigger();
+	EXPECT_EQ(f.A->saveCount(), 0);
+	EXPECT_TRUE(f.Window.errorText().contains("changed on disk"));
+	// Overwrite writes the edits
+	clickAt(f.Window.materialPanel()->overwriteButton());
+	EXPECT_EQ(f.A->saveCount(), 1);
+	EXPECT_FALSE(f.Window.materialPanel()->isDiskBarVisible());
+	// Reload drops them
+	editDiffuse(f.A, 0.6f);
+	f.A->simulateDiskChange(true);
+	emit f.Window.windowActivated();
+	ASSERT_TRUE(f.Window.materialPanel()->isDiskBarVisible());
+	clickAt(f.Window.materialPanel()->reloadButton());
+	EXPECT_EQ(f.A->revertCount(), 1);
+	EXPECT_FALSE(f.A->isDirty());
+	EXPECT_FALSE(f.Window.materialPanel()->isDiskBarVisible());
+	f.Window.setSession(nullptr);
+}
+
+TEST(CUTMtledSession, gridAndMultiSubObjectSelection)
+{
+	CSessionFixture f;
+	ASSERT_TRUE(f.open(f.PathA));
+	CMaterialsPanel *grid = f.Window.materialsPanel();
+	CMultiSubPanel *multi = f.controller()->multiSubPanel();
+	const TMaterialId stone = f.A->findMaterial("stone_wall");
+	const TMaterialId building = f.A->findMaterial("building");
+	const QVector<TMaterialId> parts = f.A->subMaterialIds(building);
+
+	// a material of the grid: the Material panel shows it, no Multi/Sub-Object panel
+	ASSERT_TRUE(grid->selectMaterial(stone));
+	EXPECT_EQ(f.controller()->editedMaterial(), stone);
+	EXPECT_EQ(f.Window.materialPanel()->title(), QString("stone_wall"));
+	EXPECT_FALSE(f.Window.isMultiSubVisible());
+
+	// the keyboard moves through the grid
+	grid->view()->setFocus();
+	keyClick(grid->view(), Qt::Key_Right);
+	EXPECT_EQ(f.controller()->editedMaterial(), f.A->findMaterial("glass"));
+
+	// a Multi/Sub-Object: its panel with the slots, the first one edited
+	ASSERT_TRUE(grid->selectMaterial(building));
+	EXPECT_TRUE(f.Window.isMultiSubVisible());
+	ASSERT_EQ(multi->rowCount(), 3);
+	EXPECT_EQ(multi->selectedSlot(), 0);
+	EXPECT_EQ(f.controller()->editedMaterial(), parts[0]);
+	EXPECT_EQ(multi->idLabel(2)->text(), QString("3"));
+	EXPECT_EQ(multi->slotButton(1)->text(), QString("door_wood (NeL Material)"));
+	EXPECT_TRUE(f.Window.materialPanel()->title().contains("building"));
+	// the count takes edits only when the document can change the structure
+	EXPECT_EQ(multi->countSpinner()->value(), 3.0);
+	EXPECT_FALSE(multi->countSpinner()->isEnabled());
+	EXPECT_FALSE(multi->countSpinner()->toolTip().isEmpty());
+	EXPECT_FALSE(multi->enableCheck(0)->isEnabled());
+
+	// a slot's button selects its sub-material
+	clickAt(multi->slotButton(2));
+	EXPECT_EQ(multi->selectedSlot(), 2);
+	EXPECT_TRUE(multi->slotButton(2)->isChecked());
+	EXPECT_FALSE(multi->slotButton(0)->isChecked());
+	EXPECT_EQ(f.controller()->editedMaterial(), parts[2]);
+	EXPECT_EQ(f.Window.materialPanel()->title(), QString("window_trim (building, ID 3)"));
+
+	// selecting a sub-material from elsewhere (the view) marks its Multi/Sub-Object and slot
+	ASSERT_TRUE(grid->selectMaterial(stone));
+	ASSERT_TRUE(f.controller()->selectMaterial(parts[1]));
+	quint64 selected = 0;
+	ASSERT_TRUE(grid->selectedMaterial(selected));
+	EXPECT_EQ(selected, building);
+	EXPECT_EQ(multi->selectedSlot(), 1);
+	EXPECT_EQ(f.controller()->editedMaterial(), parts[1]);
+
+	// the marks of the slots in the grid
+	CMaterialListModel *model = grid->model();
+	EXPECT_TRUE(model->data(model->index(model->rowOfMaterial(building)), CMaterialListModel::MultiSubRole).toBool());
+	EXPECT_TRUE(model->data(model->index(model->rowOfMaterial(f.A->findMaterial("locked_trim"))), CMaterialListModel::ReadOnlyRole).toBool());
+	EXPECT_TRUE(model->data(model->index(model->rowOfMaterial(f.A->findMaterial("legacy_standard"))), CMaterialListModel::ReadOnlyRole).toBool());
+	EXPECT_FALSE(model->data(model->index(model->rowOfMaterial(stone)), CMaterialListModel::ReadOnlyRole).toBool());
+
+	// structural editing: the count and the switches take edits
+	f.A->setStructureEditable(true);
+	ASSERT_TRUE(grid->selectMaterial(stone));
+	ASSERT_TRUE(grid->selectMaterial(building));
+	EXPECT_TRUE(multi->countSpinner()->isEnabled());
+	EXPECT_TRUE(multi->enableCheck(1)->isEnabled());
+	clickAt(multi->enableCheck(1), QPoint(6, multi->enableCheck(1)->height() / 2));
+	EXPECT_EQ(f.A->requests().last().Kind, SEditRequest::KindSubMaterialEnabled);
+	EXPECT_EQ(f.A->requests().last().SubSlot, 1);
+	EXPECT_FALSE(f.A->requests().last().SubEnabled);
+	f.Window.setSession(nullptr);
+}
+
+TEST(CUTMtledSession, samplesFollowTheRevisions)
+{
+	CSampleCache cache;
+	cache.setEditDelay(40);
+	int drawn = 0;
+	QColor colour(200, 0, 0);
+	cache.setRenderer([&](TMaterialId id, int size, QImage &image, QString &error) {
+		Q_UNUSED(id);
+		Q_UNUSED(error);
+		++drawn;
+		image = QImage(size, size, QImage::Format_RGB32);
+		image.fill(colour);
+		return true;
+	});
+	const QImage placeholder = CSampleCache::placeholder(32);
+	// not drawn yet: the placeholder, the drawing scheduled once however often it is asked
+	EXPECT_EQ(cache.sample(7, 1, 32), placeholder);
+	cache.sample(7, 1, 32);
+	cache.sample(7, 1, 32);
+	EXPECT_EQ(drawn, 0) << "drawn from the event loop, not where it is asked";
+	processEvents();
+	EXPECT_EQ(drawn, 1);
+	EXPECT_TRUE(cache.isCurrent(7, 1, 32));
+	EXPECT_EQ(cache.sample(7, 1, 32).pixelColor(1, 1), colour);
+	processEvents();
+	EXPECT_EQ(drawn, 1) << "the same revision is not drawn again";
+
+	// an edit: the old picture until the new one is drawn, after the rest of the edit
+	colour = QColor(0, 0, 200);
+	cache.noteEdited(7);
+	EXPECT_EQ(cache.sample(7, 2, 32).pixelColor(1, 1), QColor(200, 0, 0));
+	processEvents();
+	EXPECT_EQ(drawn, 1) << "an edited material waits for the rest";
+	waitFor(120);
+	EXPECT_EQ(drawn, 2);
+	EXPECT_EQ(cache.sample(7, 2, 32).pixelColor(1, 1), colour);
+
+	// without a driver: the placeholder, and no drawing
+	CSampleCache none;
+	EXPECT_EQ(none.sample(3, 1, 32), placeholder);
+	processEvents();
+	EXPECT_FALSE(none.hasPending());
+
+	// a drawing that fails keeps the placeholder and says why
+	CSampleCache failing;
+	failing.setRenderer([](TMaterialId, int, QImage &, QString &error) {
+		error = "no driver";
+		return false;
+	});
+	EXPECT_EQ(failing.sample(5, 1, 16), CSampleCache::placeholder(16));
+	failing.flush();
+	EXPECT_EQ(failing.error(5), QString("no driver"));
+	EXPECT_EQ(failing.sample(5, 1, 16), CSampleCache::placeholder(16));
+	EXPECT_FALSE(failing.hasPending()) << "no new attempt until the revision changes";
+}
+
+TEST(CUTMtledSession, preparedDocumentsFirstThenTheLoaders)
+{
+	CScratchDir scratch;
+	CMemorySession loaders;
+	CMemoryDocument *loaded = new CMemoryDocument(scratch.filePath("a.max"));
+	loaders.addDocument(loaded);
+	CMemorySession session;
+	CMemoryDocument *prepared = new CMemoryDocument(scratch.filePath("b.max"));
+	session.addDocument(prepared);
+	session.setFallback(&loaders);
+	QStringList finished;
+	QStringList failed;
+	QObject::connect(&session, &IDocumentSession::loadFinished, [&finished](const QString &path) { finished << path; });
+	QObject::connect(&session, &IDocumentSession::loadFailed, [&failed](const QString &path, const QString &) { failed << path; });
+
+	// a model the session prepared is its own; any other goes to the loaders, whose signals pass through
+	session.open(scratch.filePath("b.max"));
+	session.open(scratch.filePath("a.max"));
+	session.open(scratch.filePath("c.max"));
+	processEvents();
+	EXPECT_TRUE(finished.contains(scratch.filePath("a.max")));
+	EXPECT_TRUE(finished.contains(scratch.filePath("b.max")));
+	EXPECT_EQ(failed, QStringList() << scratch.filePath("c.max"));
+	EXPECT_EQ(session.document(scratch.filePath("a.max")), (IEditorDocument *)loaded);
+	EXPECT_EQ(session.document(scratch.filePath("b.max")), (IEditorDocument *)prepared);
+	EXPECT_EQ(session.documents().size(), 2);
+
+	// the folders of the Select Texture dialog: the project's, then the model's own
+	NLMTLUI::STextureFolder folder;
+	folder.AbsolutePath = scratch.filePath("textures");
+	folder.DisplayPath = "textures/";
+	session.setTextureFolders(QList<NLMTLUI::STextureFolder>() << folder);
+	const QList<NLMTLUI::STextureFolder> folders = session.textureFolders(scratch.filePath("b.max"));
+	ASSERT_EQ(folders.size(), 2);
+	EXPECT_EQ(folders[0].AbsolutePath, scratch.filePath("textures"));
+	EXPECT_EQ(QDir::cleanPath(folders[1].AbsolutePath), QDir::cleanPath(scratch.path()));
+}

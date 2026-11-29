@@ -134,7 +134,8 @@ QVariant CModelListModel::data(const QModelIndex &index, int role) const
 	switch (role)
 	{
 	case Qt::DisplayRole:
-		return QFileInfo(path).fileName();
+		// a star marks unsaved edits, as in the title bar
+		return QFileInfo(path).fileName() + (fileState(path) == ModelDirty ? QString(" *") : QString());
 	case Qt::DecorationRole:
 		switch (fileState(path))
 		{
@@ -142,6 +143,8 @@ QVariant CModelListModel::data(const QModelIndex &index, int role) const
 			return Icons::modelDirty();
 		case ModelFailed:
 			return Icons::modelFailed();
+		case ModelLoading:
+			return Icons::modelLoading();
 		default:
 			return Icons::model();
 		}
@@ -154,6 +157,9 @@ QVariant CModelListModel::data(const QModelIndex &index, int role) const
 			break;
 		case ModelFailed:
 			state = "Failed";
+			break;
+		case ModelLoading:
+			state = "Opening";
 			break;
 		default:
 			state = "No unsaved edits";

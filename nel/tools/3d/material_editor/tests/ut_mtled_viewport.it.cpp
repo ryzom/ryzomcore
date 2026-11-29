@@ -29,6 +29,7 @@
 #include <QImage>
 #include <QString>
 
+#include "hidden_window.h"
 #include "test_tree.h"
 #include "viewport/sample_renderer.h"
 #include "viewport/test_sphere.h"
@@ -44,53 +45,7 @@
 
 #include <gtest/gtest.h>
 
-#ifdef NL_OS_WINDOWS
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#endif
-
 namespace {
-
-#ifdef NL_OS_WINDOWS
-
-/// A top level window that is never shown, with a child window the driver draws into: the shape of
-/// the native widget of the view inside the editor's window. The class is the plain kind Qt gives a
-/// native widget (no CS_OWNDC).
-class CHiddenWindow
-{
-public:
-	CHiddenWindow(int width, int height)
-	{
-		WNDCLASSEXW windowClass = {};
-		windowClass.cbSize = sizeof(windowClass);
-		windowClass.style = CS_DBLCLKS;
-		windowClass.lpfnWndProc = DefWindowProcW;
-		windowClass.hInstance = GetModuleHandleW(nullptr);
-		windowClass.lpszClassName = L"nl_material_editor_test_window";
-		RegisterClassExW(&windowClass);
-		// no WS_VISIBLE on the top level window, and nothing ever shows it
-		m_TopLevel = CreateWindowExW(WS_EX_NOACTIVATE, windowClass.lpszClassName, L"", WS_OVERLAPPEDWINDOW, 0, 0, width + 64, height + 64,
-		    nullptr, nullptr, windowClass.hInstance, nullptr);
-		if (m_TopLevel)
-			m_Child = CreateWindowExW(0, windowClass.lpszClassName, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN, 0, 0, width,
-			    height, m_TopLevel, nullptr, windowClass.hInstance, nullptr);
-	}
-	~CHiddenWindow()
-	{
-		if (m_TopLevel)
-			DestroyWindow(m_TopLevel);
-	}
-	bool isValid() const { return m_Child != nullptr && !IsWindowVisible(m_TopLevel); }
-	nlWindow child() const { return m_Child; }
-
-private:
-	HWND m_TopLevel = nullptr;
-	HWND m_Child = nullptr;
-};
-
-#endif
 
 bool samePixel(const NLMISC::CBitmap &bitmap, uint x, uint y, const NLMISC::CRGBA &colour, int tolerance)
 {

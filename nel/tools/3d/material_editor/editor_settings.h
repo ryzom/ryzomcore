@@ -80,8 +80,21 @@ public:
 	TTheme theme() const;
 	void setTheme(TTheme theme);
 
+	/// The Select Texture dialog: its geometry and the folder it showed last.
+	QByteArray textureDialogGeometry() const;
+	void setTextureDialogGeometry(const QByteArray &geometry);
+	QString textureDialogFolder() const;
+	void setTextureDialogFolder(const QString &folder);
+
+	/// The selected material flashes in the view (View > Highlight Selection).
+	bool highlightSelection() const;
+	void setHighlightSelection(bool highlight);
+
 	/// Writes what is pending to the store.
 	void sync();
+
+	/// The store, for the parts that keep their own keys in it (the open rollouts).
+	QSettings *store() const { return m_Store; }
 
 signals:
 	void changed();

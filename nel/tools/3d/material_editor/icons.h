@@ -53,6 +53,10 @@ QIcon folder();
 QIcon model();
 QIcon modelDirty();
 QIcon modelFailed();
+/// A model being opened.
+QIcon modelLoading();
+/// Play the animations.
+QIcon play();
 
 /// A round state light.
 QPixmap light(const QColor &color, int size);

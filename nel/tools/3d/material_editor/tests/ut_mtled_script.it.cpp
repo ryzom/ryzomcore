@@ -31,6 +31,7 @@
 #include <QProcess>
 #include <QProcessEnvironment>
 
+#include "review_support.h"
 #include "test_tree.h"
 
 #include <gtest/gtest.h>
@@ -229,4 +230,66 @@ TEST(CUTMtledScript, probeReportsAFileItCannotLoad)
 	ASSERT_TRUE(process.waitForFinished(60000));
 	EXPECT_EQ(process.exitCode(), 1);
 	EXPECT_TRUE(QString::fromUtf8(process.readAllStandardOutput()).startsWith("PROBE\tfailed\t"));
+}
+
+TEST(CUTMtledScript, demoModelEditUndoSave)
+{
+	CScratchDir scratch;
+	makeTestProject(scratch);
+	const SRun run = runEditor(scratch,
+	    QStringList() << "open characters/fyros"
+	                  << "demo-model characters/fyros/fy_hof_armor.max"
+	                  << "select-model fy_hof_armor.max"
+	                  << "wait-loaded"
+	                  << "select-material door_wood"
+	                  << "expect-material door_wood"
+	                  << "edit pOpacity 0.5"
+	                  << "expect-dirty yes"
+	                  << "list-models"
+	                  << "undo"
+	                  << "expect-dirty no"
+	                  << "redo"
+	                  << "save"
+	                  << "expect-dirty no"
+	                  << "select-model tree.obj"
+	                  << "quit",
+	    QStringList() << scratch.filePath("project/graphics"));
+	ASSERT_EQ(run.ExitCode, 0) << run.Lines.join('\n').toStdString() << run.Errors.toStdString();
+	EXPECT_TRUE(run.Lines.contains("document-ready: " + scratch.filePath("project/graphics/characters/fyros/fy_hof_armor.max")));
+	EXPECT_TRUE(run.Lines.contains("model: fy_hof_armor.max dirty"));
+	EXPECT_TRUE(run.Lines.contains("ok: save"));
+	// a model without a prepared document fails with the reason, and the run goes on
+	bool failed = false;
+	for (const QString &line : run.Lines)
+		failed = failed || line.startsWith("document-failed: " + scratch.filePath("project/graphics/characters/fyros/tree.obj"));
+	EXPECT_TRUE(failed);
+}
+
+TEST(CUTMtledScript, reviewWindowAt125Percent)
+{
+	CScratchDir scratch;
+	makeTestProject(scratch);
+	const QString textures = scratch.filePath("project/graphics/stuff/decors/_textures");
+	writeTestTexture(textures + "/stone_wall.tga", QColor(150, 140, 125), QColor(110, 104, 96));
+	writeTestTexture(textures + "/door_spring.tga", QColor(120, 90, 50), QColor(80, 120, 60));
+	writeTestTexture(textures + "/door_winter.tga", QColor(200, 210, 230), QColor(150, 160, 190));
+	scratch.make(QStringList() << "project/graphics/stuff/decors/house.max");
+	const QString review = reviewDir();
+	const SRun run = runEditor(scratch,
+	    QStringList() << "open stuff/decors"
+	                  << "demo-model stuff/decors/house.max"
+	                  << "select-model house.max"
+	                  << "wait-loaded"
+	                  << "select-material stone_wall"
+	                  << "resize 1280 800"
+	                  << "grab " + review + "/window_1280x800_125.png"
+	                  << "resize 1920 1080"
+	                  << "grab " + review + "/window_1920x1080_125.png"
+	                  << "select-material door_wood"
+	                  << "open-rollouts"
+	                  << "grab " + review + "/window_1920x1080_125_multisub.png"
+	                  << "quit",
+	    QStringList() << scratch.filePath("project/graphics"), "1.25");
+	ASSERT_EQ(run.ExitCode, 0) << run.Lines.join('\n').toStdString() << run.Errors.toStdString();
+	EXPECT_EQ(QImage(review + "/window_1280x800_125.png").size(), QSize(1600, 1000));
 }
