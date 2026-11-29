@@ -838,11 +838,10 @@ sint CDriverGL3::beginLightMapMultiPass()
 // ***************************************************************************
 void CDriverGL3::setupLightMapPass(uint pass)
 {
-	// Under the linked-mega path there is no CPixelProgram object — the mega pixel program
-	// implements the LightMap shader directly (texCoord1 lightmap stages) and this function
-	// stages its state through the material UBO slots / _LightMapUBOOverride below. The
-	// program-object precondition only holds for the SSO/user-program paths.
-	nlassert(getProgram(PixelProgram) || (m_LinkedMegaShaders && m_UseMegaShaders));
+	// No pixel program is needed here: this function stages the state of the pass (material UBO slots,
+	// _LightMapUBOOverride, PPBuiltin) from which setupPass() then sets one up, the combined one or, on the
+	// per-material path, the one generated from PPBuiltin (which is not there yet at the first lightmap pass:
+	// the earlier assert that a pixel program was set failed there).
 	nlassert(!m_UserPixelProgram);
 
 	H_AUTO_OGL(CDriverGL3_setupLightMapPass)
