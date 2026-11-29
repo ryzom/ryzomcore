@@ -6,6 +6,7 @@
  * \author Claude Fable 5
  * \author Claude Opus 4.8
  * \author Claude Opus 4.8 (1M context)
+ * \author Claude Opus 5.5
  */
 // Corpus-level roundtrip tester for pipeline_max.
 //
@@ -29,9 +30,11 @@
 #if defined(_MSC_VER) && _MSC_VER < 1900
 #define snprintf _snprintf
 #endif
+#include <nel/misc/app_context.h>
 #include <nel/misc/common.h>
 #include <nel/misc/file.h>
 #include <nel/misc/mem_stream.h>
+#include <nel/misc/path.h>
 
 #include <cstdio>
 #include <fstream>
@@ -87,6 +90,8 @@
 #include "../pipeline_max/builtin/storage/geom_buffers.h"
 #include "../pipeline_max/builtin/i_node.h"
 #include "../pipeline_max/storage_array.h"
+
+#include "mtl_tests.h"
 
 using namespace PIPELINE::MAX;
 
@@ -2239,6 +2244,10 @@ int main(int argc, char **argv)
 	bool doAppDataModifySave = false;
 	bool doMtlDump = false;
 	bool doUvgenDump = false;
+	bool doMtlCensus = false;
+	bool doMtlNullSave = false;
+	bool doMtlEditTest = false;
+	std::string tempDir;
 	const char *dumpScene = nullptr;
 	const char *maxFile = nullptr;
 	// Accept flags in ANY position (the corpus drivers historically appended --parse after the
@@ -2265,6 +2274,10 @@ int main(int argc, char **argv)
 		else if (a == "--appdata-modify-save-test") doAppDataModifySave = true;
 		else if (a == "--mtl-dump") doMtlDump = true;
 		else if (a == "--uvgen-dump") doUvgenDump = true;
+		else if (a == "--mtl-census") doMtlCensus = true;
+		else if (a == "--mtl-null-save") doMtlNullSave = true;
+		else if (a == "--mtl-edit-test") doMtlEditTest = true;
+		else if (a == "--temp-dir" && i + 1 < argc) tempDir = argv[++i];
 		else if (a == "--dump-scene" && i + 1 < argc) dumpScene = argv[++i];
 		else if (a.size() >= 2 && a[0] == '-' && a[1] == '-')
 		{
@@ -2276,8 +2289,35 @@ int main(int argc, char **argv)
 	}
 	if (!maxFile)
 	{
-		std::cerr << "usage: pipeline_max_corpus_test [--parse] [--verbose] [--pb2-selftest] [--oldpb-selftest] [--shape-selftest] [--derived-selftest] [--meshdelta-selftest] [--mapext-selftest] [--mapchannel-selftest] [--prs-selftest] [--appdata-selftest] [--rpo-selftest] [--rpo-modify-save-test] [--pm-modify-save-test] [--modify-save-test] [--appdata-modify-save-test] <input.max>\n";
+		std::cerr << "usage: pipeline_max_corpus_test [--parse] [--verbose] [--pb2-selftest] [--oldpb-selftest] [--shape-selftest] [--derived-selftest] [--meshdelta-selftest] [--mapext-selftest] [--mapchannel-selftest] [--prs-selftest] [--appdata-selftest] [--rpo-selftest] [--rpo-modify-save-test] [--pm-modify-save-test] [--modify-save-test] [--appdata-modify-save-test] [--mtl-census] [--mtl-null-save] [--mtl-edit-test] [--temp-dir <dir>] <input.max>\n";
 		return 2;
+	}
+	// --temp-dir: where the temporary files of every mode go (default /tmp); the material write
+	// modes require it.
+	std::string tempPrefix = "/tmp/";
+	if (!tempDir.empty())
+	{
+		tempPrefix = tempDir;
+		for (std::string::size_type i = 0; i < tempPrefix.size(); ++i)
+			if (tempPrefix[i] == '\\') tempPrefix[i] = '/';
+		if (tempPrefix[tempPrefix.size() - 1] != '/') tempPrefix += '/';
+		g_tempPath = tempPrefix + "pipeline_max_corpus_test." + NLMISC::toString((sint32)PMCT_GETPID()) + ".tmp";
+	}
+	if (doMtlNullSave || doMtlEditTest)
+	{
+		if (tempDir.empty())
+		{
+			std::cerr << "--mtl-null-save and --mtl-edit-test need --temp-dir <scratch directory>\n";
+			return 2;
+		}
+		// The document helper's file operations (NLMISC::CFile) need a NeL context.
+		NLMISC::CApplicationContext appContext;
+		if (!NLMISC::CFile::isDirectory(tempDir))
+		{
+			std::cerr << "--temp-dir: not a directory: " << tempDir << "\n";
+			return 2;
+		}
+		return doMtlNullSave ? mtlNullSave(maxFile, tempPrefix, verbose) : mtlEditTest(maxFile, tempPrefix, verbose);
 	}
 
 	CStorageOleIn in;
@@ -2289,6 +2329,9 @@ int main(int argc, char **argv)
 	EPOLY::CEPoly::registerClasses(&reg);
 	BIPED::CBiped::registerClasses(&reg);
 	NELPATCH::CNelPatch::registerClasses(&reg);
+
+	if (doMtlCensus)
+		return mtlCensus(maxFile, in, &reg, verbose);
 
 	if (doPb2SelfTest)
 	{
@@ -2362,7 +2405,7 @@ int main(int argc, char **argv)
 
 	if (doRpoModifySave)
 	{
-		std::string tempMax = "/tmp/pipeline_max_rpo_modify_save." + NLMISC::toString((sint32)PMCT_GETPID()) + ".max";
+		std::string tempMax = tempPrefix + "pipeline_max_rpo_modify_save." + NLMISC::toString((sint32)PMCT_GETPID()) + ".max";
 		int rc = rpoModifySaveTest(maxFile, in, &reg, tempMax, verbose);
 		remove(tempMax.c_str());
 		remove(g_tempPath.c_str());
@@ -2378,7 +2421,7 @@ int main(int argc, char **argv)
 
 	if (doPmModifySave)
 	{
-		std::string tempMax = "/tmp/pipeline_max_pm_modify_save." + NLMISC::toString((sint32)PMCT_GETPID()) + ".max";
+		std::string tempMax = tempPrefix + "pipeline_max_pm_modify_save." + NLMISC::toString((sint32)PMCT_GETPID()) + ".max";
 		int rc = pmModifySaveTest(maxFile, in, &reg, tempMax, verbose);
 		remove(tempMax.c_str());
 		remove(g_tempPath.c_str());
@@ -2387,7 +2430,7 @@ int main(int argc, char **argv)
 
 	if (doModifySave || doAppDataModifySave)
 	{
-		std::string tempMax = "/tmp/pipeline_max_modify_save." + NLMISC::toString((sint32)PMCT_GETPID()) + ".max";
+		std::string tempMax = tempPrefix + "pipeline_max_modify_save." + NLMISC::toString((sint32)PMCT_GETPID()) + ".max";
 		int rc = modifySaveTest(in, &reg, tempMax, verbose, doAppDataModifySave);
 		remove(tempMax.c_str());
 		remove(g_tempPath.c_str());
