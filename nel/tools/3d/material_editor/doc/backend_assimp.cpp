@@ -543,7 +543,7 @@ bool CAssimpBackend::save(const CDocument &document, QString &error)
 		error = "This glTF was written by the .max converter: its materials are saved in the .max file.";
 		return false;
 	}
-	// Built in place: a copy of a CMaterial loses its stained glass flag
+	// Built in place
 	const std::vector<TNodeId> &top = document.topLevel();
 	std::vector<SSidecarMaterial> materials;
 	materials.reserve(top.size());

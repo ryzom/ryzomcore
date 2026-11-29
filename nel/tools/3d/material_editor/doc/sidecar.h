@@ -120,8 +120,7 @@ struct SSidecarMaterial
 	std::string Name;
 	/// The authoring record.
 	NLMTL::CMaterialParams Params;
-	/// The material built from Params with the exporters' bare texture names, built in place (a copy
-	/// of a CMaterial loses its stained glass flag, see materialBytes).
+	/// The material built from Params with the exporters' bare texture names
 	NL3D::CMaterial Built;
 };
 
@@ -145,9 +144,7 @@ bool writeFileReplacing(const std::string &path, const std::string &content, std
 bool readFileBytes(const std::string &path, std::string &content);
 
 /// The bytes of NL3D::CMaterial::serial of a material (the comparison of built materials). The stained
-/// glass flag is not in them: the serial leaves it out, and a copy of a CMaterial does not keep it
-/// (CMaterial::operator= does not copy it), so a material keeps it only where it was built; compare it
-/// on its own.
+/// glass flag is not in them (the serial leaves it out): compare it on its own.
 std::string materialBytes(const NL3D::CMaterial &material);
 
 } /* namespace NLMTLDOC */

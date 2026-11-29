@@ -42,7 +42,7 @@ using namespace NLMTLDOC;
 
 namespace {
 
-/// Appends a material built in place (a copy of a CMaterial does not keep its stained glass flag)
+/// Appends a material built in place
 void addMaterial(std::vector<SSidecarMaterial> &materials, const std::string &name, const CMaterialParams &params)
 {
 	materials.reserve(8);
@@ -218,10 +218,12 @@ TEST(CUTMtledDocSidecar, FileHelpers)
 	a.initLighted();
 	b.initLighted();
 	EXPECT_EQ(materialBytes(a), materialBytes(b));
-	// The stained glass flag is in no serial and in no copy of a material (CMaterial::operator=)
+	// The stained glass flag is in no serial; a copy of a material keeps it
 	b.setStainedGlassWindow(true);
 	EXPECT_EQ(materialBytes(a), materialBytes(b));
 	NL3D::CMaterial c;
 	c = b;
-	EXPECT_FALSE(c.getStainedGlassWindow());
+	EXPECT_TRUE(c.getStainedGlassWindow());
+	NL3D::CMaterial d(a);
+	EXPECT_FALSE(d.getStainedGlassWindow());
 }

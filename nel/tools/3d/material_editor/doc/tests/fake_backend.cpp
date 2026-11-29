@@ -183,7 +183,7 @@ bool CFakeBackend::rebuildShapes(const CDocument &document, const std::vector<TN
 
 bool CFakeBackend::text(const CDocument &document, std::string &text, QString &error)
 {
-	// Built in place: a copy of a CMaterial does not keep its stained glass flag
+	// Built in place
 	const std::vector<TNodeId> ids = document.nodeIds();
 	std::vector<SSidecarMaterial> materials;
 	materials.reserve(ids.size());
