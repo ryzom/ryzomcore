@@ -102,6 +102,11 @@ CRenderTrav::CRenderTrav()
 	_LightTableActive= false;
 	_LightTableSize= 0;
 	_MaxLightTableSize= (uint)~0;
+	LightTableLimit = 0;
+	m_DriverLightsPending = false;
+	m_PendingLightContribution = nullptr;
+	m_PendingLocalAttenuation = false;
+	m_PendingAmbient = CRGBA::Black;
 
 	_LayersRenderingOrder= true;
 	_FirstWaterModel = nullptr;
@@ -663,6 +668,10 @@ void		CRenderTrav::removeRenderModel(CTransform *m)
 // ***************************************************************************
 void		CRenderTrav::resetLightSetup()
 {
+	// _DriverLight is set up here: what the light table left pending is no longer what it holds. That is
+	// done at the end of each render traversal, and no light contribution is kept from one to the next
+	m_DriverLightsPending = false;
+
 	// If lighting System disabled, skip
 	if(!LightingSystemEnabled)
 	{
@@ -704,6 +713,12 @@ void		CRenderTrav::resetLightSetup()
 				_LightTablePointLights.clear();
 				_LightTableSize= 1;
 				_MaxLightTableSize= Driver->getMaxLightTableSize();
+				if (LightTableLimit != 0)
+				{
+					// a model must fit in an empty table, or the batches of the opaque models never end
+					const uint limit = std::max(LightTableLimit, Scene->getMaxLightContribution() + 1);
+					_MaxLightTableSize = std::min(_MaxLightTableSize, limit);
+				}
 				_LightTableActive= true;
 
 				// Upload sun as entry 0
@@ -1000,20 +1015,6 @@ void		CRenderTrav::changeLightSetupTable(CLightContribution *lightContribution, 
 		lightFactors[0] = lightContribution->SunContribution;
 		numLights = 1;
 
-		// Also build _DriverLight[] for VP light setup compatibility
-		{
-			uint ufactor = lightContribution->SunContribution;
-			ufactor += ufactor >> 7;
-			CRGBA finalAmbient = lightContribution->computeCurrentAmbient(SunAmbient);
-			if(lightContribution->UseMergedPointLight)
-				finalAmbient.addRGBOnly(finalAmbient, lightContribution->MergedPointLight);
-			finalAmbient.A = 255;
-			CRGBA sunDiffuse, sunSpecular;
-			sunDiffuse.modulateFromuiRGBOnly(SunDiffuse, ufactor);
-			sunSpecular.modulateFromuiRGBOnly(SunSpecular, ufactor);
-			_DriverLight[0].setupDirectional(finalAmbient, sunDiffuse, sunSpecular, _SunDirection);
-		}
-
 		// Point lights
 		uint plId = 0;
 		while(lightContribution->PointLight[plId] != nullptr)
@@ -1044,12 +1045,6 @@ void		CRenderTrav::changeLightSetupTable(CLightContribution *lightContribution, 
 			lightFactors[numLights] = inf;
 			numLights++;
 
-			// Also build _DriverLight[] for VP light setup compatibility
-			if(useLocalAttenuation)
-				pl->setupDriverLight(_DriverLight[plId + 1], inf);
-			else
-				pl->setupDriverLightUserAttenuation(_DriverLight[plId + 1], inf);
-
 			plId++;
 			if(plId >= NL3D_MAX_LIGHT_CONTRIBUTION)
 				break;
@@ -1061,11 +1056,18 @@ void		CRenderTrav::changeLightSetupTable(CLightContribution *lightContribution, 
 			perObjectAmbient.addRGBOnly(perObjectAmbient, lightContribution->MergedPointLight);
 		perObjectAmbient.A = 255;
 
-		// Send to driver
-		Driver->setLights(tableIndices, lightFactors, numLights, 0, perObjectAmbient);
+		// Send to driver. Without local attenuation, AttFactor holds the attenuation by distance and cone
+		Driver->setLights(tableIndices, lightFactors, numLights, 0, perObjectAmbient, !useLocalAttenuation);
 
 		// Update _NumLightEnabled for VP light setup
 		_NumLightEnabled = plId + 1;
+
+		// _DriverLight[] for the VP light setup, set up when it is read (buildPendingDriverLights). Nothing
+		// that it is set up from changes within the render traversal
+		m_DriverLightsPending = true;
+		m_PendingLightContribution = lightContribution;
+		m_PendingLocalAttenuation = useLocalAttenuation;
+		m_PendingAmbient = perObjectAmbient;
 
 		// Cache
 		_CacheLightContribution = lightContribution;
@@ -1074,13 +1076,40 @@ void		CRenderTrav::changeLightSetupTable(CLightContribution *lightContribution, 
 	else
 	{
 		// NULL lightContribution: disable all
-		Driver->setLights(nullptr, nullptr, 0, 0, CRGBA::Black);
+		Driver->setLights(nullptr, nullptr, 0, 0, CRGBA::Black, false);
 
 		_CacheLightContribution = nullptr;
 		_NumLightEnabled = 0;
 	}
 }
 
+// ***************************************************************************
+void CRenderTrav::buildPendingDriverLights() const
+{
+	if (!m_DriverLightsPending)
+		return;
+	m_DriverLightsPending = false;
+
+	// What changeLightSetupTable() set the driver up with, as changeLightSetup() sets the lights up one by one
+	const CLightContribution *lightContribution = m_PendingLightContribution;
+	uint ufactor = lightContribution->SunContribution;
+	ufactor += ufactor >> 7;
+	CRGBA sunDiffuse, sunSpecular;
+	sunDiffuse.modulateFromuiRGBOnly(SunDiffuse, ufactor);
+	sunSpecular.modulateFromuiRGBOnly(SunSpecular, ufactor);
+	_DriverLight[0].setupDirectional(m_PendingAmbient, sunDiffuse, sunSpecular, _SunDirection);
+
+	uint plId = 0;
+	while (plId < NL3D_MAX_LIGHT_CONTRIBUTION && lightContribution->PointLight[plId] != nullptr)
+	{
+		CPointLight *pl = lightContribution->PointLight[plId];
+		if (m_PendingLocalAttenuation)
+			pl->setupDriverLight(_DriverLight[plId + 1], lightContribution->Factor[plId]);
+		else
+			pl->setupDriverLightUserAttenuation(_DriverLight[plId + 1], lightContribution->AttFactor[plId]);
+		plId++;
+	}
+}
 
 // ***************************************************************************
 // ***************************************************************************
@@ -1106,6 +1135,7 @@ void		CRenderTrav::beginVPLightSetup(CVertexProgramLighted *program, const CMatr
 	// _VPSupportSpecular= supportSpecular;
 	_VPCurrent = program;
 	bool supportSpecular = program->featuresLighted().SupportSpecular;
+	buildPendingDriverLights();
 
 	// Prepare Colors (to be multiplied by material)
 	//================

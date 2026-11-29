@@ -281,6 +281,7 @@ CDriverD3D::CDriverD3D()
 	_LightMapDynamicLightDirty= false;
 	_LightMapDynamicLightEnabled= false;
 	_LightTableMode= false;
+	m_NbSetupLightCall = 0;
 	_CurrentMaterialSupportedShader= CMaterial::Normal;
 	// to avoid any problem if light0 never setuped, and ligthmap rendered
 	_UserLight0.setupDirectional(CRGBA::Black, CRGBA::White, CRGBA::White, CVector::K);
@@ -465,6 +466,8 @@ void CDriverD3D::resetRenderVariables()
 	touchRenderVariable (&(_IndexBufferCache));
 	touchRenderVariable (&(_VertexDeclCache));
 
+	// setLights() sets the lights up again
+	forgetLightTableSlots();
 	for (i=0; i<MaxLight; i++)
 	{
 		if (*(uintptr_t*)(&(_LightCache[i].Light)) != 0xcccccccc)
@@ -593,10 +596,12 @@ bool CDriverD3D::initRenderVariables()
 	_IndexBufferCache.IndexBuffer = NULL;
 	_VertexDeclCache.Modified = false;
 	_VertexDeclCache.Decl = NULL;
+	forgetLightTableSlots();
 	for (i=0; i<MaxLight; ++i)
 	{
 		_LightCache[i].LightIndex = uint8(i);
 		*(uintptr_t*)&(_LightCache[i].Light) = 0xcccccccc;
+		_LightCache[i].FollowsCamera = false;
 		_LightCache[i].Modified = false;
 	}
 	_VertexProgramCache.Modified = false;
@@ -1789,6 +1794,7 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 	_PrimitiveProfileOut.reset();
 	_NbSetupMaterialCall= 0;
 	_NbSetupModelMatrixCall= 0;
+	m_NbSetupLightCall = 0;
 	_VBHardProfiling= false;
 	_CurVBHardLockCount= 0;
 	_NumVBHardProfileFrame= 0;
@@ -2254,6 +2260,7 @@ bool CDriverD3D::swapBuffers()
 	_PrimitiveProfileOut.reset();
 	_NbSetupMaterialCall= 0;
 	_NbSetupModelMatrixCall= 0;
+	m_NbSetupLightCall = 0;
 
 	// Reset the texture set
 	_TextureUsed.clear();
@@ -4216,11 +4223,13 @@ void CDriverD3D::CLightState::apply(CDriverD3D *driver)
 		{
 			if (SettingsTouched)
 			{
-				// New position
-				Light.Position.x -= driver->_PZBCameraPos.x;
-				Light.Position.y -= driver->_PZBCameraPos.y;
-				Light.Position.z -= driver->_PZBCameraPos.z;
-				driver->_DeviceInterface->SetLight (LightIndex, &Light);
+				// New position, relative to the camera position. The light keeps its own, for the device to
+				// be given it again when the camera position changes
+				D3DLIGHT9 light = Light;
+				light.Position.x -= driver->_PZBCameraPos.x;
+				light.Position.y -= driver->_PZBCameraPos.y;
+				light.Position.z -= driver->_PZBCameraPos.z;
+				driver->_DeviceInterface->SetLight(LightIndex, &light);
 				SettingsTouched = false;
 			}
 		}

@@ -50,6 +50,13 @@ void computeLight(int lightMode, vec3 dirOrPos, vec4 colDiff, vec4 colSpec, floa
                    inout vec4 lightDiffuse, inout vec4 lightSpecular)
 {
   if (lightMode < 0) return;
+  // The factors may hold the attenuation by distance and cone: a point light without attenuation
+  if (nlAttenuationInFactors != 0 && lightMode != 0) {
+    lightMode = 1;
+    constAttn = 1.0;
+    linAttn = 0.0;
+    quadAttn = 0.0;
+  }
 
   vec3 lightDir;
   float attnFactor = 1.0;

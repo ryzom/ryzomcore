@@ -874,6 +874,7 @@ public:
 
 
 
+	// clang-format off
 	/// \name Profiling.
 	// @{
 	/** Get the number of primitives rendered from the last swapBuffers() call.
@@ -895,6 +896,11 @@ public:
 	/** Get the number of matrix setuped from the last swapBuffers() call.
 	 */
 	virtual	uint32			profileSetupedModelMatrix() const = 0;
+
+	/** Get the number of lights set up in the light slots of the driver (light parameters given to the graphics
+	 *	API) from the last swapBuffers() call. 0 for a driver that does not count them.
+	 */
+	virtual	uint32			profileSetupedLights() const { return 0; }
 
 	/** Enable the sum of texture memory used since last swapBuffers() call. To retrieve the memory used call getUsedTextureMemory().
 	 */
@@ -933,6 +939,7 @@ public:
 	 */
 	void					profileTextureUsage(std::vector<std::string> &result);
 	// @}
+	// clang-format on
 
 
 
@@ -1207,6 +1214,7 @@ public:
 	// @}
 
 
+	// clang-format off
 	/** \name Light Table
 	  *
 	  * The light table is a resizable array of CLight entries in the driver,
@@ -1223,9 +1231,16 @@ public:
 	  *   setLight()/enableLight() work as before.
 	  *
 	  * setLights() applies per-object factor modulation internally: each
-	  * factor (0-255) scales the table entry's diffuse and specular colors.
-	  * The ambient parameter replaces the ambient of slot 0 (sun); point
-	  * light slots receive black ambient.
+	  * factor (0-255) scales the table entry's ambient, diffuse and specular
+	  * colors, as CPointLight::setupDriverLight() does. The ambient parameter
+	  * replaces the ambient of slot 0 (sun), which is the ambient of the object.
+	  *
+	  * The render traversal passes the attenuation of a model without local
+	  * attenuation in its factors (CLightContribution::AttFactor): those
+	  * already hold the attenuation by the distance and by the cone of the
+	  * spot, and the driver lights the point and spot lights of such an object
+	  * as point lights without attenuation, as
+	  * CPointLight::setupDriverLightUserAttenuation() sets them up.
 	  */
 	// @{
 
@@ -1248,15 +1263,21 @@ public:
 	  * \param numLights          Number of entries in tableIndices/factors.
 	  * \param numPerPixelLights  First N lights evaluated per-pixel in PP (0 = all VP).
 	  * \param ambient            Per-object ambient color, written to slot 0's ambient.
+	  * \param attenuationInFactors  The factors hold the attenuation of the point and spot
+	  *                           lights by distance and cone: they are lit as point lights
+	  *                           without attenuation. False: they are attenuated with the
+	  *                           attenuation and the cone of their table entry.
 	  */
 	virtual void setLights(
 		const sint16 *tableIndices,
 		const uint8 *factors,
 		uint numLights,
 		uint numPerPixelLights,
-		NLMISC::CRGBA ambient) = 0;
+		NLMISC::CRGBA ambient,
+		bool attenuationInFactors) = 0;
 
 	// @}
+	// clang-format on
 
 
 

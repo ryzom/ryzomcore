@@ -145,6 +145,9 @@ void CDriverD3D::setupViewMatrix(const CMatrix& mtx)
 	H_AUTO_D3D(CDriverD3D_setupViewMatrix)
 	// Remember the view matrix
 	_UserViewMtx= mtx;
+	// The device has the lights relative to the camera position (CLightState::apply)
+	if (_PZBCameraPos != CVector::Null)
+		lightsFollowCamera();
 	_PZBCameraPos= CVector::Null;
 
 	// Set the driver matrix
@@ -172,6 +175,9 @@ void CDriverD3D::setupViewMatrixEx(const CMatrix& mtx, const CVector &cameraPos)
 	H_AUTO_D3D(CDriverD3D_setupViewMatrixEx)
 	// Remeber the view matrix
 	_UserViewMtx= mtx;
+	// The device has the lights relative to the camera position (CLightState::apply)
+	if (_PZBCameraPos != cameraPos)
+		lightsFollowCamera();
 	_PZBCameraPos= cameraPos;
 
 	// Set the driver matrix

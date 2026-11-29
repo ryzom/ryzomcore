@@ -55,6 +55,8 @@ void CDriverD3D::setLight (uint8 index, const CLight &light)
 		_UserLight0= light;
 		// because the D3D setup change, must dirt lightmap rendering
 		_LightMapDynamicLightDirty= true;
+		// _UserLight0 is no longer a light of the table
+		m_UserLight0Slot.Valid = false;
 	}
 
 	setLightInternal(index, light);
@@ -87,6 +89,10 @@ void CDriverD3D::setLightInternal (uint8 index, const CLight &light)
 	nlassert (_DeviceInterface);
 	if (index<MaxLight)
 	{
+		// The slot no longer holds what setLights() set it up with, unless setLights() is the caller
+		m_LightTableSlot[index].Valid = false;
+		++m_NbSetupLightCall;
+
 		// Ref on the state
 		D3DLIGHT9 &lightRef = _LightCache[index].Light;
 		lightRef.Type = RemapLightTypeNeL2D3D[light.getMode ()];
@@ -119,10 +125,29 @@ void CDriverD3D::setLightInternal (uint8 index, const CLight &light)
 
 		// Settings touched
 		_LightCache[index].SettingsTouched = true;
+		_LightCache[index].FollowsCamera = true;
 
 		// Touch only if enabled
 		if (_LightCache[index].Enabled)
 			touchRenderVariable (&_LightCache[index]);
+	}
+}
+
+// ***************************************************************************
+void CDriverD3D::lightsFollowCamera()
+{
+	H_AUTO_D3D(CDriverD3D_lightsFollowCamera);
+	// A light keeps its position in the world, the device has it relative to the camera position: as a
+	// light set up again, which the device gets at the next draw when the light is enabled
+	for (uint i = 0; i < MaxLight; ++i)
+	{
+		CLightState &light = _LightCache[i];
+		if (light.FollowsCamera && !light.SettingsTouched)
+		{
+			light.SettingsTouched = true;
+			if (light.Enabled)
+				touchRenderVariable(&light);
+		}
 	}
 }
 
@@ -161,6 +186,8 @@ void CDriverD3D::setLightTableSize(uint count)
 {
 	H_AUTO_D3D(CDriverD3D_setLightTableSize);
 	_LightTable.resize(count);
+	// An entry that is added again later may be another light
+	forgetLightTableEntries(count, ~0u);
 }
 
 // ***************************************************************************
@@ -168,19 +195,49 @@ void CDriverD3D::setLightTableEntry(uint index, const CLight &light)
 {
 	H_AUTO_D3D(CDriverD3D_setLightTableEntry);
 	if (index < _LightTable.size())
+	{
 		_LightTable[index] = light;
+		forgetLightTableEntries(index, index + 1);
+	}
+}
+
+// ***************************************************************************
+void CDriverD3D::forgetLightTableEntries(uint first, uint end)
+{
+	for (uint i = 0; i < MaxLight; ++i)
+	{
+		CLightTableSlot &slot = m_LightTableSlot[i];
+		if (slot.Valid && (uint)slot.TableIndex >= first && (uint)slot.TableIndex < end)
+			slot.Valid = false;
+	}
+	if (m_UserLight0Slot.Valid && (uint)m_UserLight0Slot.TableIndex >= first && (uint)m_UserLight0Slot.TableIndex < end)
+		m_UserLight0Slot.Valid = false;
+}
+
+// ***************************************************************************
+void CDriverD3D::forgetLightTableSlots()
+{
+	for (uint i = 0; i < MaxLight; ++i)
+		m_LightTableSlot[i].Valid = false;
+	m_UserLight0Slot.Valid = false;
 }
 
 // ***************************************************************************
 void CDriverD3D::setLights(
-	const sint16 *tableIndices,
-	const uint8 *factors,
-	uint numLights,
-	uint numPerPixelLights,
-	NLMISC::CRGBA ambient)
+    const sint16 *tableIndices,
+    const uint8 *factors,
+    uint numLights,
+    uint numPerPixelLights,
+    NLMISC::CRGBA ambient,
+    bool attenuationInFactors)
 {
 	H_AUTO_D3D(CDriverD3D_setLights);
 
+	// A slot that holds what it would be set up with is left as it is: a model with the lights of the model
+	// before costs comparisons only. Whatever else sets up a slot (setLightInternal, the effects) or changes
+	// an entry of the table it holds (setLightTableEntry, setLightTableSize) clears its Valid. The enable
+	// states are compared with those of the render state cache, which other calls also change.
+	bool changed = false;
 	uint count = min(numLights, (uint)MaxLight);
 
 	for (uint i = 0; i < count; ++i)
@@ -188,10 +245,26 @@ void CDriverD3D::setLights(
 		sint16 tableIndex = tableIndices[i];
 		if (tableIndex < 0 || tableIndex >= (sint16)_LightTable.size())
 		{
-			enableLightInternal(uint8(i), false);
-			_UserLightEnable[i] = false;
+			if (_UserLightEnable[i] || _LightCache[i].Enabled)
+			{
+				enableLightInternal(uint8(i), false);
+				_UserLightEnable[i] = false;
+				changed = true;
+			}
 			continue;
 		}
+
+		if (!_UserLightEnable[i] || !_LightCache[i].Enabled)
+		{
+			_UserLightEnable[i] = true;
+			enableLightInternal(uint8(i), true);
+			changed = true;
+		}
+
+		CLightTableSlot &slot = m_LightTableSlot[i];
+		if (slot.Valid && slot.TableIndex == tableIndex && slot.Factor == factors[i] && slot.AttenuationInFactors == attenuationInFactors
+		    && (i != 0 || slot.Ambient == ambient))
+			continue;
 
 		// Get raw light from table
 		const CLight &rawLight = _LightTable[tableIndex];
@@ -200,13 +273,16 @@ void CDriverD3D::setLights(
 		uint ufactor = factors[i];
 		ufactor += ufactor >> 7; // expand 0..255 to 0..256
 
-		CRGBA slotAmbient;
-		CRGBA diffuse, specular;
+		// the alpha of the colours is the one of the light
+		CRGBA slotAmbient = rawLight.getAmbiant();
+		CRGBA diffuse = rawLight.getDiffuse();
+		CRGBA specular = rawLight.getSpecular();
 
+		// the ambient of slot 0 is the one of the object, the other lights add their own
 		if (i == 0)
 			slotAmbient = ambient;
 		else
-			slotAmbient = CRGBA::Black;
+			slotAmbient.modulateFromuiRGBOnly(rawLight.getAmbiant(), ufactor);
 
 		diffuse.modulateFromuiRGBOnly(rawLight.getDiffuse(), ufactor);
 		specular.modulateFromuiRGBOnly(rawLight.getSpecular(), ufactor);
@@ -218,6 +294,11 @@ void CDriverD3D::setLights(
 		if (mode == CLight::DirectionalLight)
 		{
 			modLight.setupDirectional(slotAmbient, diffuse, specular, rawLight.getDirection());
+		}
+		else if (attenuationInFactors)
+		{
+			// the factor holds the attenuation by distance and cone: a point light without attenuation
+			modLight.setupPointLight(slotAmbient, diffuse, specular, rawLight.getPosition(), CVector::Null, 1, 0, 0);
 		}
 		else if (mode == CLight::SpotLight)
 		{
@@ -237,23 +318,37 @@ void CDriverD3D::setLights(
 				rawLight.getQuadraticAttenuation());
 		}
 
+		setLightInternal(uint8(i), modLight);
+		slot.Valid = true;
+		slot.TableIndex = tableIndex;
+		slot.Factor = factors[i];
+		slot.AttenuationInFactors = attenuationInFactors;
+		slot.Ambient = ambient;
+		changed = true;
+
 		// Track user state for setupLightMapDynamicLighting restore
 		if (i == 0)
+		{
 			_UserLight0 = modLight;
-		_UserLightEnable[i] = true;
-
-		setLightInternal(uint8(i), modLight);
-		enableLightInternal(uint8(i), true);
+			m_UserLight0Slot = slot;
+		}
 	}
 
 	// Disable remaining lights
-	for (uint i = count; i < _MaxLight; ++i)
+	const uint maxLight = min(_MaxLight, (uint)MaxLight);
+	for (uint i = count; i < maxLight; ++i)
 	{
-		_UserLightEnable[i] = false;
-		enableLightInternal(uint8(i), false);
+		if (_UserLightEnable[i] || _LightCache[i].Enabled)
+		{
+			_UserLightEnable[i] = false;
+			enableLightInternal(uint8(i), false);
+			changed = true;
+		}
 	}
 
-	_LightMapDynamicLightDirty = true;
+	// The lightmap lighting sets its light up again over a setup that changed
+	if (changed)
+		_LightMapDynamicLightDirty = true;
 }
 
 // ***************************************************************************
@@ -307,11 +402,19 @@ void			CDriverD3D::setupLightMapDynamicLighting(bool enable)
 	{
 		// restore the light 0
 		setLightInternal(0, _UserLight0);
+		// which is again the light of the table that setLights() set it up with, if it was one
+		m_LightTableSlot[0] = m_UserLight0Slot;
 
 		// restore all standard light enable states
 		for(uint i=0;i<_MaxLight;++i)
 			enableLightInternal(uint8(i), _UserLightEnable[i]);
 	}
+}
+
+// ***************************************************************************
+uint32 CDriverD3D::profileSetupedLights() const
+{
+	return m_NbSetupLightCall;
 }
 
 

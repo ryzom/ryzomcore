@@ -569,20 +569,9 @@ void CDriverGL3::uploadObjectUBO()
 	{
 		sint32 lightIdx;
 		float lightFactor;
-		if (_LightTableMode)
-		{
-			lightIdx = (sint32)_LightTableObjIndices[i];
-			lightFactor = _LightMapUBOOverride.Active && _LightMapUBOOverride.ZeroLightFactors
-			    ? 0.0f
-			    : _LightTableObjFactors[i];
-		}
-		else
-		{
-			lightIdx = _LightEnable[i] ? (sint32)i : -1;
-			lightFactor = _LightMapUBOOverride.Active && _LightMapUBOOverride.ZeroLightFactors
-			    ? 0.0f
-			    : 1.0f;
-		}
+		getDrawLight(i, lightIdx, lightFactor);
+		if (_LightMapUBOOverride.Active && _LightMapUBOOverride.ZeroLightFactors)
+			lightFactor = 0.0f;
 
 		if (i < 4)
 		{
@@ -643,7 +632,7 @@ void CDriverGL3::uploadObjectUBO()
 	data.worldSpacePosition = m_VPWorldSpacePositionOutput ? 1 : 0;
 	data.numPerPixelLights = (sint32)m_VPBuiltinCurrent.NumPerPixelLights;
 	data.fogEnabled = m_VPBuiltinCurrent.Fog ? 1 : 0;
-	data._pad[0] = 0;
+	data.attenuationInFactors = drawLightAttenuationInFactors() ? 1 : 0;
 
 	// Upload. Draws that follow each other often have the same block (the passes of
 	// a material, interface draws with one matrix): the block of the draw before is

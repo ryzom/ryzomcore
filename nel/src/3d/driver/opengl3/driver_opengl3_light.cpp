@@ -193,12 +193,13 @@ void	CDriverGL3::setLightTableEntry(uint index, const CLight &light)
 }
 
 // ***************************************************************************
-void	CDriverGL3::setLights(
-	const sint16 *tableIndices,
-	const uint8 *factors,
-	uint numLights,
-	uint numPerPixelLights,
-	NLMISC::CRGBA ambient)
+void CDriverGL3::setLights(
+    const sint16 *tableIndices,
+    const uint8 *factors,
+    uint numLights,
+    uint numPerPixelLights,
+    NLMISC::CRGBA ambient,
+    bool attenuationInFactors)
 {
 	H_AUTO_OGL(CDriverGL3_setLights)
 
@@ -206,6 +207,9 @@ void	CDriverGL3::setLights(
 	// this call belongs to, nothing reads the mark; a caller in the other mode gets the
 	// block of the user lights brought up to date for it.
 	_UserLightUBODirty = true;
+
+	// The programs that read the table entries are told with the indices and factors
+	m_LightTableAttenuationInFactors = attenuationInFactors;
 
 	// Clear all lights
 	for (uint i = 0; i < MaxLight; ++i)
@@ -239,22 +243,33 @@ void	CDriverGL3::setLights(
 		CRGBA slotAmbient;
 		CRGBA diffuse, specular;
 
+		// the ambient of slot 0 is the one of the object, the other lights add their own
+		// (the ambient of the enabled user lights is summed into selfIllumination)
 		if (i == 0)
 			slotAmbient = ambient;
 		else
-			slotAmbient = CRGBA::Black;
+			slotAmbient.modulateFromuiRGBOnly(rawLight.getAmbiant(), ufactor);
 
 		diffuse.modulateFromuiRGBOnly(rawLight.getDiffuse(), ufactor);
 		specular.modulateFromuiRGBOnly(rawLight.getSpecular(), ufactor);
 
-		// Build modulated CLight
+		// Build modulated CLight. With the attenuation in the factor, a point or spot light is
+		// a point light without attenuation, which also selects that mode in the programs
+		// generated for each material
 		CLight::TLightMode mode = rawLight.getMode();
+		if (attenuationInFactors && mode != CLight::DirectionalLight)
+			mode = CLight::PointLight;
 		_LightMode[i] = mode;
 
 		if (mode == CLight::DirectionalLight)
 		{
 			_UserLight[i].setupDirectional(slotAmbient, diffuse, specular, rawLight.getDirection());
 			_WorldLightDirection[i] = rawLight.getDirection();
+		}
+		else if (attenuationInFactors)
+		{
+			_UserLight[i].setupPointLight(slotAmbient, diffuse, specular, rawLight.getPosition(), CVector::Null, 1, 0, 0);
+			_WorldLightPos[i] = rawLight.getPosition();
 		}
 		else if (mode == CLight::SpotLight)
 		{
@@ -394,19 +409,11 @@ void			CDriverGL3::setupLightMapDynamicLighting(bool enable)
 		// Stage the dynamic light into the dedicated 1-light UBO.
 		// During lightmap passes, uploadLightTableUBO() will bind this
 		// instead of the main light table, avoiding pollution of _LightTable.
-		// The per-object UBO references index 0 in this 1-entry table.
-		for (uint i = 0; i < MaxLight; ++i)
-		{
-			_LightTableObjIndices[i] = -1;
-			_LightTableObjFactors[i] = 0.0f;
-		}
-
+		// The per-object UBO references index 0 in this 1-entry table (getDrawLight),
+		// and the lights of the object stay as setLights() gave them, for the
+		// materials of the object drawn after the lightmap
 		if (_LightMapDynamicLightEnabled)
-		{
 			packLightToEntry(_LightMapDynUBOEntry, _LightMapDynamicLight);
-			_LightTableObjIndices[0] = 0; // Index 0 in the 1-entry table
-			_LightTableObjFactors[0] = 1.0f;
-		}
 
 		_LightMapDynUBODirty = true;
 		_UseLightMapDynUBO = true;
@@ -430,6 +437,36 @@ void			CDriverGL3::setupLightMapDynamicLighting(bool enable)
 		for (uint i = 0; i < MaxLight; ++i)
 			enableLightInternal(i, _UserLightEnable[i]);
 	}
+}
+
+// ***************************************************************************
+void CDriverGL3::getDrawLight(uint slot, sint32 &index, float &factor) const
+{
+	if (_UseLightMapDynUBO)
+	{
+		// The passes of a lightmap: the lightmap light alone, the one entry of its block
+		index = (slot == 0 && _LightMapDynamicLightEnabled) ? 0 : -1;
+		factor = index < 0 ? 0.0f : 1.0f;
+	}
+	else if (_LightTableMode)
+	{
+		// The table mode: the lights of the object, as setLights() gave them
+		index = (sint32)_LightTableObjIndices[slot];
+		factor = _LightTableObjFactors[slot];
+	}
+	else
+	{
+		// The user lights are the entries of their own block, with their colours as they were set up
+		index = _LightEnable[slot] ? (sint32)slot : -1;
+		factor = 1.0f;
+	}
+}
+
+// ***************************************************************************
+bool CDriverGL3::drawLightAttenuationInFactors() const
+{
+	// The lightmap light and the user lights are entries with the attenuation they are lit with
+	return _LightTableMode && !_UseLightMapDynUBO && m_LightTableAttenuationInFactors;
 }
 
 void CDriverGL3::uploadLightTableUBO()

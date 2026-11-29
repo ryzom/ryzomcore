@@ -147,6 +147,7 @@ void megaVPGenerate(std::string &result, bool fogOrPpl, bool hwClip, bool tableU
 				ss << "uniform int nlLightIndex" << i << ";" << std::endl;
 				ss << "uniform float nlLightFactor" << i << ";" << std::endl;
 			}
+			ss << "uniform int nlAttenuationInFactors;" << std::endl;
 		}
 		if (!materialUBO)
 		{
@@ -424,6 +425,10 @@ void megaVPGenerate(std::string &result, bool fogOrPpl, bool hwClip, bool tableU
 		const char *matSpecStr = materialUBO ? "materialSpecular" : "nlMaterialSpecular";
 		const char *matShinStr = materialUBO ? "materialShininess" : "nlMaterialShininess";
 
+		// The factors may hold the attenuation of the point and spot lights by distance and cone
+		// (models without local attenuation): then they are lit as point lights without attenuation
+		ss << "    bool attInFactors = nlAttenuationInFactors != 0;" << std::endl;
+
 		// Unrolled light table lookups
 		// objectUBO: VP and PP share UBO slots, guard with nlNumPerPixelLights
 		// !objectUBO: upload path shifts VP lights to slot 0, no guard needed
@@ -451,11 +456,17 @@ void megaVPGenerate(std::string &result, bool fogOrPpl, bool hwClip, bool tableU
 			ss << "          adjDirOrPos = -li.dirOrPos;" << std::endl;
 			ss << "        else" << std::endl;
 			ss << "          adjDirOrPos = li.dirOrPos - pzbCameraPos;" << std::endl;
-			ss << "        computeLight(li.mode, adjDirOrPos," << std::endl;
+			ss << "        int mode = li.mode;" << std::endl;
+			ss << "        vec3 attn = vec3(li.constAttn, li.linAttn, li.quadAttn);" << std::endl;
+			ss << "        if (attInFactors && mode != " << (int)CLight::DirectionalLight << ") {" << std::endl;
+			ss << "          mode = " << (int)CLight::PointLight << ";" << std::endl;
+			ss << "          attn = vec3(1.0, 0.0, 0.0);" << std::endl;
+			ss << "        }" << std::endl;
+			ss << "        computeLight(mode, adjDirOrPos," << std::endl;
 			ss << "          li.diffuse * factor * " << matDiffStr << "," << std::endl;
 			ss << "          li.specular * factor * " << matSpecStr << "," << std::endl;
 			ss << "          " << matShinStr << "," << std::endl;
-			ss << "          li.constAttn, li.linAttn, li.quadAttn," << std::endl;
+			ss << "          attn.x, attn.y, attn.z," << std::endl;
 			ss << "          li.spotDir, li.spotCutoff, li.spotExp," << std::endl;
 			ss << "          normal3, ecPos3, eyeDir, diffuseVertex, specularVertex);" << std::endl;
 			ss << "      }" << std::endl;

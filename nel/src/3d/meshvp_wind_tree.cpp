@@ -245,6 +245,7 @@ static const char* WindTreeVPCodeGLSL_UBO_VaryingsLinked =
 	"smooth out vec4 worldPos;\n"
 	"#define NL_LINKED_VARYINGS\n";
 
+// clang-format off
 static const char* WindTreeVPCodeGLSL_UBO_Body =
 	"layout (location = 0) in vec4 vposition;\n"
 	"layout (location = 2) in vec4 vnormal;\n"
@@ -261,6 +262,13 @@ static const char* WindTreeVPCodeGLSL_UBO_Body =
 	"                   inout vec4 lightDiffuse, inout vec4 lightSpecular)\n"
 	"{\n"
 	"  if (lightMode < 0) return;\n"
+	"  // The factors may hold the attenuation by distance and cone: a point light without attenuation\n"
+	"  if (nlAttenuationInFactors != 0 && lightMode != 0) {\n"
+	"    lightMode = 1;\n"
+	"    constAttn = 1.0;\n"
+	"    linAttn = 0.0;\n"
+	"    quadAttn = 0.0;\n"
+	"  }\n"
 	"\n"
 	"  vec3 lightDir;\n"
 	"  float attnFactor = 1.0;\n"

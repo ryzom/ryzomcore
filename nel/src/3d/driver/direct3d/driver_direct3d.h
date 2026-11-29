@@ -1022,10 +1022,12 @@ public:
 	virtual	void			flush();
 
 	// Profile
+	// clang-format off
 	virtual	void			profileRenderedPrimitives(CPrimitiveProfile &pIn, CPrimitiveProfile &pOut);
 	virtual	uint32			profileAllocatedTextureMemory();
 	virtual	uint32			profileSetupedMaterials() const;
 	virtual	uint32			profileSetupedModelMatrix() const;
+	virtual	uint32			profileSetupedLights() const;
 	virtual void			enableUsedTextureMemorySum (bool enable);
 	virtual uint32			getUsedTextureMemory() const;
 	virtual	void			startProfileVBHardLock();
@@ -1034,6 +1036,7 @@ public:
 	virtual	void			startProfileIBLock();
 	virtual	void			endProfileIBLock(std::vector<std::string> &result);
 	virtual	void			profileIBAllocation(std::vector<std::string> &result);
+	// clang-format on
 	//virtual	void			profileIBAllocation(std::vector<std::string> &result);
 
 	// Misc
@@ -1067,6 +1070,7 @@ public:
 	// todo hulud d3d light
 	virtual void			setPerPixelLightingLight(CRGBA /* diffuse */, CRGBA /* specular */, float /* shininess */) {}
 
+	// clang-format off
 	virtual void			enableLightTableMode(bool enable);
 	virtual void			setLightTableSize(uint count);
 	virtual void			setLightTableEntry(uint index, const CLight &light);
@@ -1075,7 +1079,9 @@ public:
 		const uint8 *factors,
 		uint numLights,
 		uint numPerPixelLights,
-		NLMISC::CRGBA ambient);
+		NLMISC::CRGBA ambient,
+		bool attenuationInFactors);
+	// clang-format on
 
 	virtual void			setAmbientColor (CRGBA color);
 
@@ -1544,6 +1550,7 @@ public:
 			Enabled = false;
 			SettingsTouched = false;
 			EnabledTouched = true;
+			FollowsCamera = false;
 			Light.Type = D3DLIGHT_POINT;
 			Light.Range = 1;
 			Light.Falloff = 1;
@@ -1559,11 +1566,16 @@ public:
 			Light.Theta = 0;
 			Light.Phi = 0;
 		}
+		// clang-format off
 		uint8				LightIndex;
 		bool				SettingsTouched;
 		bool				EnabledTouched;
 		bool				Enabled;
+		// The light is a light of the driver, with its position in the world: the device has it relative to
+		// the camera position (_PZBCameraPos), and is given it again when that changes
+		bool				FollowsCamera;
 		D3DLIGHT9			Light;
+		// clang-format on
 		virtual void apply(CDriverD3D *driver);
 	};
 
@@ -2524,13 +2536,16 @@ private:
 	uint					_MaxNumPerStageConstantUnlighted;
 
 	// Profiling
+	// clang-format off
 	CPrimitiveProfile									_PrimitiveProfileIn;
 	CPrimitiveProfile									_PrimitiveProfileOut;
 	uint32												_AllocatedTextureMemory;
 	uint32												_NbSetupMaterialCall;
 	uint32												_NbSetupModelMatrixCall;
+	uint32												m_NbSetupLightCall;
 	bool												_SumTextureMemoryUsed;
 	std::set<CTextureDrvInfosD3D*>						_TextureUsed;
+	// clang-format on
 
 	// VBHard Lock Profiling
 	struct	CVBHardProfile
@@ -2776,11 +2791,36 @@ public:
 	// Light table
 	bool						_LightTableMode;
 	std::vector<CLight>			_LightTable;
+	// clang-format off
+	/// What a light slot holds since setLights() set it up from an entry of the table, for setLights() to
+	/// leave a slot that it would set up the same. A setup of the slot by anything else (setLightInternal,
+	/// the effects) and a change of the entry (forgetLightTableEntries) clear Valid.
+	struct CLightTableSlot
+	{
+		bool			Valid;
+		sint16			TableIndex;
+		uint8			Factor;
+		bool			AttenuationInFactors;
+		NLMISC::CRGBA	Ambient;	// the ambient of the object, for slot 0
+		CLightTableSlot() : Valid(false), TableIndex(-1), Factor(0), AttenuationInFactors(false), Ambient(0, 0, 0, 0) { }
+	};
+	CLightTableSlot				m_LightTableSlot[MaxLight];
+	/// The slot that _UserLight0 is, when setLights() set it up: slot 0 holds it again at the end of a lightmap
+	CLightTableSlot				m_UserLight0Slot;
+	/// The slots that hold an entry of the table from first to end (excluded) no longer hold what they did
+	void						forgetLightTableEntries(uint first, uint end);
+	/// No slot holds what setLights() set it up with
+	void						forgetLightTableSlots();
+	// clang-format on
+	// clang-format off
 	// methods to enable / disable DX light, without affecting _LightMapDynamicLight*, or _UserLight0*
 	void			setLightInternal(uint8 num, const CLight& light);
 	void			enableLightInternal(uint8 num, bool enable);
+	// The device is given again the lights that follow the camera, relative to the camera position that is set next
+	void			lightsFollowCamera();
 	// on/off Lights for LightMap mode: only the first light is enabled in lightmap mode
 	void			setupLightMapDynamicLighting(bool enable);
+	// clang-format on
 
 	TCullMode		_CullMode;
 

@@ -373,6 +373,7 @@ CDriverGL::CDriverGL()
 	_LightMapDynamicLightEnabled = false;
 	_LightMapDynamicLightDirty= false;
 	_LightTableMode= false;
+	m_NbSetupLightCall = 0;
 
 	_CurrentMaterialSupportedShader= CMaterial::Normal;
 
@@ -440,6 +441,8 @@ bool CDriverGL::setupDisplay()
 	uint i;
 	for(i=0;i<MaxLight;i++)
 		_UserLightEnable[i]= false;
+	// and no slot holds a light of the table
+	forgetLightTableSlots();
 
 	// init _DriverGLStates
 	_DriverGLStates.init(_Extensions.ARBTextureCubeMap, (_Extensions.NVTextureRectangle || _Extensions.EXTTextureRectangle || _Extensions.ARBTextureRectangle), _MaxDriverLight);
@@ -647,6 +650,7 @@ bool CDriverGL::setupDisplay()
 	_PrimitiveProfileOut.reset();
 	_NbSetupMaterialCall= 0;
 	_NbSetupModelMatrixCall= 0;
+	m_NbSetupLightCall = 0;
 
 	// check whether per pixel lighting shader is supported
 	checkForPerPixelLightingSupport();
@@ -1015,6 +1019,7 @@ bool CDriverGL::swapBuffers()
 	_PrimitiveProfileOut.reset();
 	_NbSetupMaterialCall= 0;
 	_NbSetupModelMatrixCall= 0;
+	m_NbSetupLightCall = 0;
 
 	// Reset the texture set
 	_TextureUsed.clear();
