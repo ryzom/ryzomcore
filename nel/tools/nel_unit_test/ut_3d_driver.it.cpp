@@ -549,7 +549,7 @@ void testClipPlane(CDriverIT<D> &)
 					drv->setLightTableEntry(0, light);
 					sint16 index = 0;
 					uint8 factor = 255;
-					drv->setLights(&index, &factor, 1, 1, CRGBA::Black);
+					drv->setLights(&index, &factor, 1, 1, CRGBA::Black, false);
 				}
 				if (clip)
 				{
@@ -728,7 +728,8 @@ void setupCaseLights(IDriver *drv, const CMaterialCase &mc)
 			indices[i] = (sint16)i;
 			factors[i] = 255;
 		}
-		drv->setLights(indices, factors, (uint)mc.TableLights, mc.TablePerPixel ? (uint)mc.TableLights : 0, CRGBA(30, 30, 30));
+		// the lights keep the attenuation of their entry: the factors hold none
+		drv->setLights(indices, factors, (uint)mc.TableLights, mc.TablePerPixel ? (uint)mc.TableLights : 0, CRGBA(30, 30, 30), false);
 	}
 }
 
