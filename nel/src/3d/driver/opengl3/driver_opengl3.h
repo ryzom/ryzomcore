@@ -2239,6 +2239,10 @@ public:
 	// program's NelvpConstantUB (this variant's own drvinfo has none).
 	NLMISC::CSmartPtr<CVertexProgram> NelvpClipVP;
 
+	// The program object was made with glCreateShaderProgramv (GL_PROGRAM_SEPARABLE) and can be a stage of the
+	// pipeline; a single-stage program of a linked profile cannot (only the programs linked from it are used)
+	bool isSeparable;
+
 	// VP insert program state (glsl3vi profile)
 	bool isInsertProgram;                                 // True if this VP is a VP insert
 	std::string InsertSource;                             // Cached insert GLSL text

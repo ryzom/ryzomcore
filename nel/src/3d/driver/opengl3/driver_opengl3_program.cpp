@@ -407,6 +407,7 @@ bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
 	*it = drvInfo;
 	program->m_DrvInfo = drvInfo;
 	drvInfo->setProgramId(id);
+	drvInfo->isSeparable = (src->Profile != linkedProfile);
 
 	// Set nelvp-converted flag (detected earlier) so getUniformIndex returns
 	// constant register indices instead of querying GL uniform locations.
@@ -709,7 +710,9 @@ bool CDriverGL3::activeVertexProgram(CVertexProgram *program, bool driver)
 
 	// Insert programs have no GL program of their own — the inner variant will be
 	// activated by setupBuiltinVertexProgram. Skip the PPO stage bind here.
-	if (!drvInfo->isInsertProgram)
+	// A program of a linked profile is not separable and cannot be a stage of the pipeline
+	// (GL_INVALID_OPERATION): the program it is linked into is used for the draw instead.
+	if (!drvInfo->isInsertProgram && drvInfo->isSeparable)
 		nglUseProgramStages(ppoId, GL_VERTEX_SHADER_BIT, drvInfo->getProgramId());
 
 	if (!driver) m_UserVertexProgram = program;
@@ -795,7 +798,9 @@ bool CDriverGL3::activePixelProgram(CPixelProgram *program, bool driver)
 	}
 	CProgramDrvInfosGL3 *drvInfo = static_cast<CProgramDrvInfosGL3 *>(di);
 
-	nglUseProgramStages(ppoId, GL_FRAGMENT_SHADER_BIT, drvInfo->getProgramId());
+	// (a program of a linked profile is not separable, see activeVertexProgram)
+	if (drvInfo->isSeparable)
+		nglUseProgramStages(ppoId, GL_FRAGMENT_SHADER_BIT, drvInfo->getProgramId());
 
 	if (!driver) m_UserPixelProgram = program;
 	m_DriverPixelProgram = program;
@@ -3101,6 +3106,7 @@ IProgramDrvInfos(drv, it)
 #endif
 	isNelvpConverted = false;
 	isInsertProgram = false;
+	isSeparable = false;
 }
 
 CProgramDrvInfosGL3::~CProgramDrvInfosGL3()
