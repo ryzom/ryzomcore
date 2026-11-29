@@ -226,11 +226,24 @@ static const char* WindTreeVPCodeGLSL_UBO_VaryingsSSO =
 	"layout(location = 8) smooth out vec4 texCoord0;\n"
 	"layout(location = 0) smooth out vec4 ecPos;\n";
 
+// A linked program pairs this stage with the mega pixel program of the driver, which reads these
+// inputs too (texture stages 1 to 3, and the per-pixel lighting of its fogOrPpl variants). Every
+// input that a fragment shader statically uses must be an output of the vertex shader of the
+// program (OpenGL ES Shading Language 3.00, linking of vertex outputs and fragment inputs): AMD,
+// ANGLE and WebGL refuse the link otherwise. They are written in the body (NL_LINKED_VARYINGS).
+// clang-format off
 static const char* WindTreeVPCodeGLSL_UBO_VaryingsLinked =
 	"smooth out vec4 diffuseColor;\n"
 	"smooth out vec4 specularColor;\n"
 	"smooth out vec4 texCoord0;\n"
-	"smooth out vec4 ecPos;\n";
+	"smooth out vec4 ecPos;\n"
+	"smooth out vec4 texCoord1;\n"
+	"smooth out vec4 texCoord2;\n"
+	"smooth out vec4 texCoord3;\n"
+	"smooth out vec4 normal;\n"
+	"smooth out vec4 vertexColor;\n"
+	"smooth out vec4 worldPos;\n"
+	"#define NL_LINKED_VARYINGS\n";
 
 static const char* WindTreeVPCodeGLSL_UBO_Body =
 	"layout (location = 0) in vec4 vposition;\n"
@@ -359,6 +372,15 @@ static const char* WindTreeVPCodeGLSL_UBO_Body =
 	"  diffuseColor = clamp(diffuseVertex, 0.0, 1.0);\n"
 	"  specularColor = clamp(vec4(specularVertex.rgb, 0.0), 0.0, 1.0);\n"
 	"  texCoord0 = vtexCoord0;\n"
+	"#ifdef NL_LINKED_VARYINGS\n"
+	"  // read by the mega pixel program in stages and lighting that a wind tree does not use\n"
+	"  texCoord1 = vec4(0.0);\n"
+	"  texCoord2 = vec4(0.0);\n"
+	"  texCoord3 = vec4(0.0);\n"
+	"  normal = vec4(0.0);\n"
+	"  vertexColor = vec4(1.0);\n"
+	"  worldPos = vec4(0.0);\n"
+	"#endif\n"
 	"#ifdef USE_CLIP\n"
 	"  // Clip variant (native gl_ClipDistance, desktop linked mode): camera\n"
 	"  // UBO planes dotted with the eye-space position, folded on the UBO\n"
@@ -372,6 +394,7 @@ static const char* WindTreeVPCodeGLSL_UBO_Body =
 	"  if ((nlClipPlaneMask & 32) != 0) gl_ClipDistance[5] = dot(clipPlane5, ecPos4); else gl_ClipDistance[5] = 1.0;\n"
 	"#endif\n"
 	"}\n";
+// clang-format on
 
 static const char*	WindTreeVPCodeWave=
 "!!VP1.0																				\n\
