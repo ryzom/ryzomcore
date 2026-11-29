@@ -735,6 +735,8 @@ public:
 	virtual void			enableClipPlane(uint index, bool enable);
 	virtual void			setClipPlane(uint index, const NLMISC::CPlane &plane);
 	virtual bool			supportVertexProgramClipPlanes() const;
+	/// Why the vertex programs of this context do not clip, NULL when they do (supportVertexProgramClipPlanes)
+	const char *vertexProgramClipPlanesMissing() const;
 
 	GfxMode						_CurrentMode;
 	sint32						_WindowX;

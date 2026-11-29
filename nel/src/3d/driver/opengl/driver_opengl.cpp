@@ -694,6 +694,11 @@ bool CDriverGL::setupDisplay()
 	}
 #endif
 
+	// The planar reflections of the water need vertex programs that clip (CWaterReflectionManager asks
+	// supportVertexProgramClipPlanes): said once, for the context
+	if (const char *clipMissing = vertexProgramClipPlanesMissing())
+		nlinfo("3D: the water reflects its environment map on this context, not the scene: %s", clipMissing);
+
 	// Get initial VBL interval
 	_Interval = getSwapVBLInterval();
 
@@ -3279,10 +3284,15 @@ void CDriverGL::setClipPlane(uint index, const NLMISC::CPlane &plane)
 bool CDriverGL::supportVertexProgramClipPlanes() const
 {
 	H_AUTO_OGL(CDriverGL_supportVertexProgramClipPlanes)
+	return vertexProgramClipPlanesMissing() == NULL;
+}
 
+// ***************************************************************************
+const char *CDriverGL::vertexProgramClipPlanesMissing() const
+{
 #ifdef USE_OPENGLES
 	// no user clip plane support at all in this driver
-	return false;
+	return "this driver has no user clip planes";
 #else
 	// The NV_vertex_program (VP1.0) path ignores user clip planes by spec,
 	// and without NV_vertex_program2_option there is no clip variant either
@@ -3292,17 +3302,18 @@ bool CDriverGL::supportVertexProgramClipPlanes() const
 	// and without any vertex program support the fixed function pipeline clips
 	// everything through glClipPlane.
 	if (_Extensions.NVVertexProgram)
-		return preferARBVertexProgram();
+		return preferARBVertexProgram() ? NULL : "its NV_vertex_program programs ignore the user clip planes, and it has no NV_vertex_program2_option for programs that clip";
 	if (_Extensions.EXTVertexShader && !_Extensions.ARBVertexProgram)
-		return false;
+		return "how its EXT_vertex_shader programs clip is not specified";
 	// ARB_vertex_program does not clip either: "User clipping is not supported in vertex
 	// program mode if the current program is not position-invariant. In this case,
 	// client-defined clip planes are always treated as disabled." (ARB_vertex_program,
 	// section 2.11, issue 20). AMD follows it, NVIDIA clips anyway; the clip variant of
 	// the ARB path needs NV_vertex_program2_option.
 	if (_Extensions.ARBVertexProgram)
-		return preferARBVertexProgram();
-	return true;
+		return preferARBVertexProgram() ? NULL : "its ARB_vertex_program programs treat the user clip planes as disabled (ARB_vertex_program, issue 20), "
+		                                         "and it has no NV_vertex_program2_option for programs that clip";
+	return NULL;
 #endif
 }
 
