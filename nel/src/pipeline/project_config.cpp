@@ -41,6 +41,7 @@ namespace NLPIPELINE {
 
 TPathString CProjectConfig::s_AssetConfigPath;
 TPathString CProjectConfig::s_ProjectConfigPath;
+std::string CProjectConfig::s_ProjectRoot;
 std::vector<NLMISC::CConfigFile *> CProjectConfig::s_ConfigFiles;
 std::vector<TPathString> CProjectConfig::s_ConfigPaths;
 CProjectConfig CProjectConfig::s_Instance;
@@ -49,6 +50,7 @@ uint32 CProjectConfig::s_ProjectConfigModification;
 CProjectConfig::Flags CProjectConfig::s_InitFlags = (CProjectConfig::Flags)0;
 std::string CProjectConfig::s_ProjectName;
 
+// The alternative CPath search paths this configuration added, and removes on release
 static std::set<TPathString> s_SearchPaths;
 
 void CProjectConfig::cleanup()
@@ -174,6 +176,25 @@ bool CProjectConfig::init(const std::string &asset, Flags flags, bool partial)
 	s_ProjectName = projectName;
 	s_ConfigPaths = configRootPaths;
 
+	// The project root: the nearest parent directory of the asset holding a '.nel' directory, independent of
+	// where the walk above found 'nel.cfg' (in the '.nel' layout an asset under graphics finds graphics/nel.cfg first)
+	s_ProjectRoot.clear();
+	{
+		std::string dir = NLMISC::CPath::standardizePath(asset, false);
+		while (!dir.empty())
+		{
+			if (CFile::isDirectory(dir + "/.nel"))
+			{
+				s_ProjectRoot = dir + "/";
+				break;
+			}
+			std::string::size_type sep = CFile::getLastSeparator(dir);
+			if (sep == string::npos)
+				break;
+			dir = dir.substr(0, sep);
+		}
+	}
+
 	std::map<std::string, CConfigFile *> configFiles;
 	for (std::vector<TPathString>::iterator it(configRootPaths.begin()), end(configRootPaths.end()); it != end; ++it)
 	{
@@ -189,6 +210,7 @@ bool CProjectConfig::init(const std::string &asset, Flags flags, bool partial)
 				// Replace config that was already added, asset root gets priority
 				std::vector<NLMISC::CConfigFile *>::iterator old = std::find(s_ConfigFiles.begin(), s_ConfigFiles.end(), configFiles[identifier]);
 				uint idx = old - s_ConfigFiles.begin();
+				delete *old;
 				s_ConfigFiles.erase(old);
 				s_ConfigPaths.erase(s_ConfigPaths.begin() + idx);
 			}
@@ -196,6 +218,7 @@ bool CProjectConfig::init(const std::string &asset, Flags flags, bool partial)
 			{
 				// Skip, first listed config gets priority
 				s_ConfigPaths.erase(s_ConfigPaths.begin() + s_ConfigFiles.size());
+				delete cfgFile;
 				continue;
 			}
 		}
@@ -224,18 +247,21 @@ void CProjectConfig::searchDirectories(const char *var)
 	{
 		CConfigFile *cfg = s_ConfigFiles[i];
 		const TPathString &dir = s_ConfigPaths[i];
-		CConfigFile::CVar *paths = cfg->getVarPtr(var);
-		if (paths)
+		CConfigFile::CVar *pathvar = cfg->getVarPtr(var);
+		if (pathvar)
 		{
-			for (uint i = 0; i < paths->size(); i++)
+			for (uint j = 0; j < pathvar->size(); j++)
 			{
-				TPathString path = paths->asString(i);
+				TPathString path = pathvar->asString(j);
 				if (!CPath::isAbsolutePath(path)) path = dir + path;
 				path = CPath::standardizePath(path);
 				if (s_SearchPaths.find(path) == s_SearchPaths.end())
 				{
+					// Only a directory that was not an alternative search path before is ours to remove on release
+					bool before = CPath::isAlternativeSearchPath(path);
 					CPath::addSearchPath(path);
-					s_SearchPaths.insert(path);
+					if (!before && CPath::isAlternativeSearchPath(path))
+						s_SearchPaths.insert(path);
 				}
 			}
 		}
@@ -244,9 +270,60 @@ void CProjectConfig::searchDirectories(const char *var)
 
 void CProjectConfig::release()
 {
+	// Remove what init added, and nothing else: the search paths of other parts of the process stay
+	for (std::set<TPathString>::iterator it(s_SearchPaths.begin()), end(s_SearchPaths.end()); it != end; ++it)
+		CPath::removeAlternativeSearchPath(*it);
 	s_SearchPaths.clear();
-	CPath::clearMap();
 	cleanup();
+	// Forget the loaded configuration, so the next init loads it again (and adds its paths again)
+	s_AssetConfigPath = TPathString();
+	s_AssetConfigModification = 0;
+	s_ProjectConfigPath = TPathString();
+	s_ProjectConfigModification = 0;
+	s_InitFlags = (CProjectConfig::Flags)0;
+	s_ProjectName.clear();
+	s_ProjectRoot.clear();
+	s_ConfigPaths.clear();
+}
+
+std::string CProjectConfig::getAssetRoot()
+{
+	return CFile::getPath(s_AssetConfigPath);
+}
+
+std::string CProjectConfig::getProjectRoot()
+{
+	return s_ProjectRoot;
+}
+
+void CProjectConfig::getSearchPaths(std::vector<std::string> &paths, const char *var)
+{
+	std::set<std::string> deduplicate;
+	for (uint i = 0; i < s_ConfigFiles.size(); ++i)
+	{
+		CConfigFile *cfg = s_ConfigFiles[i];
+		const TPathString &dir = s_ConfigPaths[i];
+		CConfigFile::CVar *pathvar = cfg->getVarPtr(var);
+		if (pathvar)
+		{
+			for (uint j = 0; j < pathvar->size(); j++)
+			{
+				TPathString path = pathvar->asString(j);
+				if (!CPath::isAbsolutePath(path)) path = dir + path;
+				path = CPath::standardizePath(path);
+				if (deduplicate.find(path) == deduplicate.end())
+				{
+					paths.push_back(path);
+					deduplicate.insert(path);
+				}
+			}
+		}
+	}
+}
+
+void CProjectConfig::getDatabaseTextureSearchPaths(std::vector<std::string> &paths)
+{
+	getSearchPaths(paths, "DatabaseTextureSearchPaths");
 }
 
 } /* namespace NLPIPELINE */

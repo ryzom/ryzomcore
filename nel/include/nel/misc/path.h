@@ -88,6 +88,15 @@ public:
 	/** Remove all search path contains in the alternative directories */
 	void			removeAllAlternativeSearchPath ();
 
+	// clang-format off
+	/** Is the directory one of the alternative directories? Compared as standardizePath() gives it. */
+	bool			isAlternativeSearchPath (const std::string &path);
+
+	/** Remove one directory from the alternative directories, leaving the others. Returns false when it is not one of
+	 * them. A recursive addSearchPath() added each subdirectory as an entry of its own. */
+	bool			removeAlternativeSearchPath (const std::string &path);
+	// clang-format on
+
 	// Remove a set of big file from the search paths (and also from CBigFile)
 	void			removeBigFiles(const std::vector<std::string> &bnpFilenames);
 
@@ -386,6 +395,15 @@ public:
 
 	/** Remove all search path contains in the alternative directories */
 	static void			removeAllAlternativeSearchPath ();
+
+	// clang-format off
+	/** Is the directory one of the alternative directories? Compared as standardizePath() gives it. */
+	static bool			isAlternativeSearchPath (const std::string &path);
+
+	/** Remove one directory from the alternative directories, leaving the others. Returns false when it is not one of
+	 * them. A recursive addSearchPath() added each subdirectory as an entry of its own. */
+	static bool			removeAlternativeSearchPath (const std::string &path);
+	// clang-format on
 
 	// Remove a set of big file from the search paths (and also from CBigFile)
 	static void			removeBigFiles(const std::vector<std::string> &bnpFilenames);

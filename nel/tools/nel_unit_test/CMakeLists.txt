@@ -60,6 +60,23 @@ if (WITH_3D)
 endif ()
 
 
+if (TARGET nelpipeline)
+    add_test_executable(nel_pipeline_test
+            ut_pipeline_project_config.test.cpp
+            ut_pipeline_scratch.h
+    )
+    target_link_libraries(nel_pipeline_test
+            PRIVATE
+            NeL::misc
+            NeL::pipeline
+    )
+    # The tests build their synthetic project trees here
+    target_compile_definitions(nel_pipeline_test
+            PRIVATE
+            NEL_UNIT_SCRATCH="${CMAKE_CURRENT_BINARY_DIR}/nel_pipeline_test_scratch/"
+    )
+endif ()
+
 add_test_executable(nel_net_test
         ut_net_address.test.cpp
         ut_net_layer3.test.cpp

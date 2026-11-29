@@ -1005,6 +1005,33 @@ void CFileContainer::removeAllAlternativeSearchPath ()
 	NL_DISPLAY_PATH("PATH: CPath::RemoveAllAternativeSearchPath(): removed");
 }
 
+bool CPath::isAlternativeSearchPath(const std::string &path)
+{
+	return getInstance()->_FileContainer.isAlternativeSearchPath(path);
+}
+
+bool CFileContainer::isAlternativeSearchPath(const std::string &path)
+{
+	std::string newPath = standardizePath(path);
+	return std::find(_AlternativePaths.begin(), _AlternativePaths.end(), newPath) != _AlternativePaths.end();
+}
+
+bool CPath::removeAlternativeSearchPath(const std::string &path)
+{
+	return getInstance()->_FileContainer.removeAlternativeSearchPath(path);
+}
+
+bool CFileContainer::removeAlternativeSearchPath(const std::string &path)
+{
+	std::string newPath = standardizePath(path);
+	std::vector<std::string>::iterator it = std::find(_AlternativePaths.begin(), _AlternativePaths.end(), newPath);
+	if (it == _AlternativePaths.end())
+		return false;
+	_AlternativePaths.erase(it);
+	NL_DISPLAY_PATH("PATH: CPath::removeAlternativeSearchPath(%s): removed", newPath.c_str());
+	return true;
+}
+
 
 void CPath::addSearchPath (const string &path, bool recurse, bool alternative, class IProgressCallback *progressCallBack)
 {
