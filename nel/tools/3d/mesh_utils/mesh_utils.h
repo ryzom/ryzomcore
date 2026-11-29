@@ -65,6 +65,11 @@ struct CMeshUtilsSettings
 	// exporters. Not owned.
 	IMeshUtilsMaterialHook *MaterialHook;
 
+	// The model's own NeL sidecar ('<model file name>.nel.gltf' beside it, nel_sidecar.h) is read (the
+	// default): its materials after those of MaterialSidecarPaths, so that they win, the properties of
+	// its nodes for the build. A caller that reads the sidecar itself and found it unusable turns it off.
+	bool ModelSidecar;
+
 	// Relative Directories
 	/*std::string ShapeDirectory;
 	std::string IGDirectory;

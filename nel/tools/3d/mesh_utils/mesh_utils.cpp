@@ -33,6 +33,7 @@
 #include <nel/misc/string_common.h>
 
 #include <algorithm>
+#include <set>
 
 #include <nel/3d/shape.h>
 #include <nel/3d/mesh.h>
@@ -51,10 +52,14 @@
 #include "assimp_skel.h"
 #include "gltf_nel_scene.h"
 #include "material_sidecar.h"
+#include "nel_sidecar.h"
+
+#include "../nel_gltf/json_value.h"
 
 CMeshUtilsSettings::CMeshUtilsSettings()
 	: IgnoreNelExtras(false)
 	, MaterialHook(NULL)
+	, ModelSidecar(true)
 {
 	/*ShapeDirectory = "shape";
 	IGDirectory = "ig";
@@ -94,7 +99,17 @@ void importShapes(CMeshUtilsContext &context, const aiNode *node)
 	else if (node != context.InternalScene->mRootNode)
 	{
 		CNodeContext &nodeContext = context.Nodes[node->mName.C_Str()];
-		if (node->mNumMeshes)
+		const CNodeProperties *properties = findNodeProperties(context.NodeProperties, node->mName.C_Str());
+		if (node->mNumMeshes && properties && !properties->Shape)
+		{
+			nldebug("Shape '%s' not built: nel_shape is false in the sidecar", node->mName.C_Str());
+		}
+		else if (node->mNumMeshes && properties && !properties->InstanceName.empty())
+		{
+			nldebug("Shape '%s' not built: it is the instance '%s' (nel_instance_name in the sidecar)", node->mName.C_Str(),
+			    properties->InstanceName.c_str());
+		}
+		else if (node->mNumMeshes)
 		{
 			nldebug("Shape '%s' found containing '%u' meshes", node->mName.C_Str(), node->mNumMeshes);
 			assimpShape(context, nodeContext);
@@ -433,6 +448,47 @@ bool importScene(CMeshUtilsScene &meshUtilsScene, const CMeshUtilsSettings &sett
 		return false;
 	}
 
+	// The model's own NeL sidecar: its materials after those of the libraries (they win), its node
+	// properties. The pipeline learns that the model depends on it from the depend log.
+	if (settings.ModelSidecar)
+	{
+		const std::string own = NLGLTF::nelSidecarPathOf(settings.SourceFilePath);
+		if (NLMISC::CFile::fileExists(own))
+		{
+			context.ToolLogger.writeDepend(NLPIPELINE::BUILD, "*", NLMISC::CPath::standardizePath(own, false).c_str()); // Sidecar input file
+			// What the node part tells is a message of the import (a caller with a material hook reports
+			// the materials itself); a failure says its reason
+			NLGLTF::CJsonValue json;
+			std::vector<std::string> told, materialTold;
+			bool usable = readSidecarJson(own, json, context.ToolLogger, settings.SourceFilePath, &told);
+			if (usable && !addSidecarMaterials(json, own, context.SidecarMaterials, context.ToolLogger, settings.SourceFilePath, false, &materialTold))
+			{
+				usable = false;
+				if (!materialTold.empty())
+					told.push_back(materialTold.back());
+			}
+			if (usable)
+				usable = readNodeSidecar(json, own, context.NodeProperties, context.ToolLogger, settings.SourceFilePath, &told);
+			impl.Messages.insert(impl.Messages.end(), told.begin(), told.end());
+			if (!usable)
+			{
+				impl.Error = NLMISC::toString("The NeL sidecar of '%s' cannot be used: %s", settings.SourceFilePath.c_str(),
+				    told.empty() ? "no reason given" : told.back().c_str());
+				return false;
+			}
+			// over-coverage is fine (a sidecar may serve versions of a model), and said
+			std::set<std::string> sceneNodes;
+			for (TNodeContextMap::const_iterator it = context.Nodes.begin(); it != context.Nodes.end(); ++it)
+				if (it->second.InternalNode)
+					sceneNodes.insert(it->second.InternalNode->mName.C_Str());
+			for (TNodePropertiesMap::const_iterator it = context.NodeProperties.begin(); it != context.NodeProperties.end(); ++it)
+				if (sceneNodes.find(it->first) == sceneNodes.end())
+					tellSidecarProblem(context.ToolLogger, settings.SourceFilePath, false,
+					    NLMISC::toString("The sidecar '%s' has the node '%s', which the model has not: it is not used", own.c_str(), it->first.c_str()),
+					    &impl.Messages);
+		}
+	}
+
 	// -- SKEL FLAG --
 	flagAssimpBones(context);
 	flagExpandedBones(context);
@@ -524,6 +580,9 @@ int exportScene(const CMeshUtilsSettings &settings)
 		if (!settings.MaterialSidecarPaths.empty())
 			nlwarning("Materials sidecar ignored: '%s' carries nel_* extras (exact-tier import; materials ride in-file)",
 			    settings.SourceFilePath.c_str());
+		if (settings.ModelSidecar && NLMISC::CFile::fileExists(NLGLTF::nelSidecarPathOf(settings.SourceFilePath)))
+			nlwarning("NeL sidecar '%s' ignored: '%s' carries nel_* extras (exact-tier import; materials and nodes ride in-file)",
+			    NLGLTF::nelSidecarPathOf(settings.SourceFilePath).c_str(), settings.SourceFilePath.c_str());
 		return exportNelGltfScene(settings);
 	}
 

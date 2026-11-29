@@ -25,6 +25,7 @@
 
 #include "mesh_utils.h"
 #include "material_sidecar.h"
+#include "nel_sidecar.h"
 
 #include <nel/misc/sstring.h>
 #include <nel/pipeline/tool_logger.h>
@@ -83,6 +84,8 @@ struct CMeshUtilsContext
 	// The NeL material of each scene material name, as assimpMaterials bound it (from a sidecar, or
 	// converted from the scene material)
 	TMaterialMap Materials;
+	// The node properties of the model's NeL sidecar (defaults without one)
+	TNodePropertiesMap NodeProperties;
 
 	TNodeContextMap Nodes; // Impl note: Should never end up containing the scene root node.
 

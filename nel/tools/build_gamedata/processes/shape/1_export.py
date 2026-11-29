@@ -60,6 +60,20 @@ printLog(log, "")
 
 AssimpFormats = [ ".blend", ".obj", ".dae", ".gltf", ".glb" ]
 
+# The NeL sidecar of a model, with its materials and node properties: '<model file name>.nel.gltf'
+# beside it, except that a glTF model drops its '.gltf' first ('tree.obj' has 'tree.obj.nel.gltf',
+# 'tree.gltf' has 'tree.nel.gltf'). This is a copy of the rule of the tools
+# (nel/tools/3d/nel_gltf/nel_sidecar_name.cpp, nelSidecarPathOf): keep the two in step
+NelSidecarSuffix = ".nel.gltf"
+def nelSidecarPathOf(modelPath):
+	if len(modelPath) > len(".gltf") and modelPath[-len(".gltf"):].lower() == ".gltf":
+		return modelPath[:-len(".gltf")] + NelSidecarSuffix
+	return modelPath + NelSidecarSuffix
+
+# A sidecar is never a model (any case)
+def isNelSidecarFileName(fileName):
+	return len(fileName) > len(NelSidecarSuffix) and fileName[-len(NelSidecarSuffix):].lower() == NelSidecarSuffix
+
 # Export assimp shapes
 if MeshExport != "":
 	printLog(log, ">>> Export shape assimp <<<")
@@ -73,9 +87,13 @@ if MeshExport != "":
 		for format in AssimpFormats:
 			files = findFilesNoSubdir(log, srcDirectory, format)
 			for file in files:
+				if isNelSidecarFileName(file):
+					continue
 				srcFile = srcDirectory + "/" + file
 				tagFile = tagDirectory + "/" + file + ".tag"
-				if not needUpdate(log, srcFile, tagFile):
+				# mesh_export reads the model's sidecar by itself: a newer sidecar exports the model again
+				sidecarFile = nelSidecarPathOf(srcFile)
+				if not needUpdate(log, srcFile, tagFile) and not (os.path.isfile(sidecarFile) and needUpdate(log, sidecarFile, tagFile)):
 					printLog(log, "SKIP " + srcFile)
 					continue
 				printLog(log, "MESH EXPORT " + srcFile)
