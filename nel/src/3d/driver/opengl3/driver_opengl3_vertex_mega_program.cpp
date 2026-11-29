@@ -511,31 +511,16 @@ void megaVPGenerate(std::string &result, bool fogOrPpl, bool hwClip, bool tableU
 		}
 	}
 
-	// The ambient of the point and spot lights, times the ambient of the material (selfIllumination.w is 0 in the
-	// passes of a lightmap, which have a self illumination of their own)
-	if (objectUBO)
-	{
-		ss << "    diffuseVertex.rgb += ambientVertex * " << (materialUBO ? "materialAmbient" : "nlMaterialAmbient") << ".rgb * selfIllumination.w;"
-		   << std::endl;
-	}
-
 	ss << "    diffuseVertex.a = 1.0;" << std::endl;
 	ss << "    specularVertex.a = 1.0;" << std::endl;
 	ss << std::endl;
 
-	// Secondary color (lighted)
-	ss << "    if ((nlVertexFormat & NL_VP_SECONDARY_COLOR_FLAG) != 0)" << std::endl;
-	ss << "      specularVertex = specularVertex * vsecondaryColor;" << std::endl;
-	ss << std::endl;
-
-	// Add selfIllumination before vertex color multiply so it's also modulated
-	// by vertex color (GL_COLOR_MATERIAL AMBIENT_AND_DIFFUSE behavior)
-	ss << "    diffuseVertex.rgb = diffuseVertex.rgb + selfIllumination.rgb;" << std::endl;
-	ss << std::endl;
-
-	// Primary color × lighting interaction (GL_COLOR_MATERIAL behavior)
-	// When VertexColorLighted: vertex color replaces material diffuse, multiply here.
-	// When PPL active: also pass vertex color to PP via vertexColor for PPL term.
+	// A lit vertex with its colour (VertexColorLighted) has that colour as the diffuse of its material, and only as
+	// that: the diffuse of the lights is multiplied by it, the ambient, emissive and specular terms keep the colours
+	// of the material, as the fixed function lighting with glColorMaterial(GL_FRONT_AND_BACK, GL_DIFFUSE) of legacy
+	// OpenGL and D3DRS_DIFFUSEMATERIALSOURCE = D3DMCS_COLOR1 of Direct3D (its other sources stay D3DMCS_MATERIAL) do.
+	// Its alpha is the one of the vertex colour. With per-pixel lights, the pixel program multiplies their diffuse
+	// by the vertex colour too (vertexColor). The secondary colour of a lit vertex is not used.
 	if (fogOrPpl)
 	{
 		ss << "    if ((nlVertexFormat & NL_VP_PRIMARY_COLOR_FLAG) != 0 && nlVertexColorLighted != 0) {" << std::endl;
@@ -550,6 +535,18 @@ void megaVPGenerate(std::string &result, bool fogOrPpl, bool hwClip, bool tableU
 		ss << "      diffuseVertex = diffuseVertex * vprimaryColor;" << std::endl;
 	}
 	// When lighting && !VertexColorLighted: vprimaryColor is ignored (matDiffuse pre-multiplied on CPU)
+
+	// The ambient of the point and spot lights, times the ambient of the material (selfIllumination.w is 0 in the
+	// passes of a lightmap, which have a self illumination of their own)
+	if (objectUBO)
+	{
+		ss << "    diffuseVertex.rgb += ambientVertex * " << (materialUBO ? "materialAmbient" : "nlMaterialAmbient") << ".rgb * selfIllumination.w;"
+		   << std::endl;
+	}
+
+	// The emissive and the ambient summed on the CPU, times the ambient of the material
+	ss << "    diffuseVertex.rgb = diffuseVertex.rgb + selfIllumination.rgb;" << std::endl;
+	ss << std::endl;
 
 	// Unlit: the vertex color replaces the material color; the secondary color of the vertices is not added (legacy
 	// OpenGL never enables the color sum, Direct3D leaves the specular of unlit materials off)
