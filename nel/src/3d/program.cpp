@@ -391,6 +391,7 @@ const char *CProgramIndex::Names[NUM_UNIFORMS] =
 	"nlMaterialDiffuse",
 	"nlMaterialSpecular",
 	"nlMaterialShininess",
+	"nlMaterialAmbient",
 	"pzbCameraPos",
 	"cameraWorldPos",
 	"nlLightMapScale",

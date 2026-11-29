@@ -492,6 +492,7 @@ struct CProgramIndex
 		NlMaterialDiffuse,
 		NlMaterialSpecular,
 		NlMaterialShininess,
+		NlMaterialAmbient,
 		PzbCameraPos,
 		CameraWorldPos,
 		NlLightMapScale,

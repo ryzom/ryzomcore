@@ -2267,6 +2267,11 @@ void CDriverGL3::setupUniforms(TProgram program)
 			uint mshIdx = p->getUniformIndex(CProgramIndex::NlMaterialShininess);
 			if (mshIdx != ~0u)
 				nglProgramUniform1f(progId, mshIdx, mat.getShininess());
+
+			// the ambient of the point and spot lights is lit with it (see megaVPGenerate)
+			uint maIdx = p->getUniformIndex(CProgramIndex::NlMaterialAmbient);
+			if (maIdx != ~0u)
+				nglProgramUniform4f(progId, maIdx, matUBO.materialAmbient[0], matUBO.materialAmbient[1], matUBO.materialAmbient[2], matUBO.materialAmbient[3]);
 		}
 	}
 	else if (m_ProgramUsesLightTableUBO[program])
