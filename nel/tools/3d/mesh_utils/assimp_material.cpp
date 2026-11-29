@@ -197,7 +197,7 @@ CSmartPtr<CMaterial> assimpMaterial(CMeshUtilsContext &context, const aiMaterial
 static void hookMaterial(CMeshUtilsContext &context, const CMeshUtilsMaterial &info, const char *name)
 {
 	if (context.Settings.MaterialHook)
-		context.Settings.MaterialHook->bindMaterial(info, *context.SceneMeta.Materials[name]);
+		context.Settings.MaterialHook->bindMaterial(info, *context.Materials[name]);
 }
 
 void assimpMaterials(CMeshUtilsContext &context)
@@ -258,17 +258,11 @@ void assimpMaterials(CMeshUtilsContext &context)
 		TMaterialMap::const_iterator sit = context.SidecarMaterials.find(amname.C_Str());
 		if (sit != context.SidecarMaterials.end())
 		{
-			if (context.SceneMeta.Materials.find(amname.C_Str())
-				!= context.SceneMeta.Materials.end())
-			{
-				tlwarning(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
-					"Material '%s' from scene meta overridden by materials sidecar", amname.C_Str());
-			}
 			nlinfo("Material '%s' bound from materials sidecar", amname.C_Str());
 			if (!duplicate)
 				info.Binding = MeshUtilsMaterialSidecar;
 			materialNames.insert(amname.C_Str());
-			context.SceneMeta.Materials[amname.C_Str()] = sit->second;
+			context.Materials[amname.C_Str()] = sit->second;
 			if (!duplicate)
 				hookMaterial(context, info, amname.C_Str());
 			continue;
@@ -279,21 +273,11 @@ void assimpMaterials(CMeshUtilsContext &context)
 				"Material '%s' not found in materials sidecar(s); falling back to source material conversion", amname.C_Str());
 		}
 
-		if (context.SceneMeta.Materials.find(amname.C_Str())
-			== context.SceneMeta.Materials.end())
+		materialNames.insert(amname.C_Str());
+		context.Materials[amname.C_Str()] = assimpMaterial(context, am);
+		if (!duplicate)
 		{
-			materialNames.insert(amname.C_Str());
-			context.SceneMeta.Materials[amname.C_Str()] = assimpMaterial(context, am);
-			if (!duplicate)
-			{
-				info.Binding = MeshUtilsMaterialFallback;
-				hookMaterial(context, info, amname.C_Str());
-			}
-		}
-		else if (!duplicate)
-		{
-			// The model's .nelmeta file has a material of that name
-			info.Binding = MeshUtilsMaterialSceneMeta;
+			info.Binding = MeshUtilsMaterialFallback;
 			hookMaterial(context, info, amname.C_Str());
 		}
 	}

@@ -8,7 +8,7 @@
  *
  * Binding of a named material: the sidecar entry with its name (ASCII case-insensitive, as the shape
  * process's loader binds) gives the parameters from its nel_material_script object (BindingScript),
- * or, without one, from its built keys (BindingImported, as the legacy .nelmeta file does); a
+ * or, without one, from its built keys (BindingImported); a
  * material without an entry gets a new material's parameters seeded from assimp's conversion of the
  * model's material (BindingConverted). Every material of the built shapes is the one its
  * parameters build, so the view shows what the shape process builds once the sidecar is saved. A

@@ -35,14 +35,20 @@
 
 #include <nel/misc/types_nl.h>
 
+#include <map>
 #include <string>
 #include <vector>
 
-#include "scene_meta.h" // TMaterialMap
+#include <nel/misc/smart_ptr.h>
+#include <nel/misc/sstring.h>
+#include <nel/3d/material.h>
 
 namespace NLPIPELINE {
 	class CToolLogger;
 }
+
+/// NeL materials by the name of a scene material.
+typedef std::map<NLMISC::CSString, NLMISC::CSmartPtr<NL3D::CMaterial> > TMaterialMap;
 
 /// Load material sidecar .gltf files into `out` (name -> reconstructed CMaterial). Later files
 /// override earlier ones (info-logged). Entries without a name or without nel_* extras are

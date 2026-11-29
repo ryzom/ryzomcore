@@ -277,16 +277,6 @@ void CAssimpBackend::bindMaterial(const CMeshUtilsMaterial &info, NL3D::CMateria
 		addLines(bound.Problems, SeverityInfo, undetermined);
 		addLines(bound.Problems, SeverityWarning, entry->Warnings);
 	}
-	else if (info.Binding == MeshUtilsMaterialSceneMeta)
-	{
-		std::vector<std::string> undetermined;
-		importFromBuiltMaterial(material, info.Name, bound.Params, undetermined);
-		bound.Binding = BindingImported;
-		bound.Problems.push_back(SProblem(SeverityInfo, ProblemLoad,
-		    "Imported from the model's legacy .nelmeta file: what the built material does not determine has the values of a new material. "
-		    "Saving writes the material into the sidecar, which the shape process prefers."));
-		addLines(bound.Problems, SeverityInfo, undetermined);
-	}
 	else
 	{
 		bound.Params = seedFromConversion(material, info.Name);

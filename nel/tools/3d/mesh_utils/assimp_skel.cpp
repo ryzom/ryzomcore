@@ -53,7 +53,7 @@ static bool nameEqualsCi(const char *a, const char *b)
 }
 
 // Search the aiNode tree for the first node whose name matches (case-insensitive). Used to
-// locate "Bip01" as the skeleton root when scene_meta doesn't declare one.
+// locate "Bip01" as the skeleton root.
 static const aiNode *findByNameCi(const aiNode *node, const char *target)
 {
 	if (node->mName.length && nameEqualsCi(node->mName.C_Str(), target)) return node;
@@ -65,21 +65,11 @@ static const aiNode *findByNameCi(const aiNode *node, const char *target)
 	return NULL;
 }
 
-// Locate the root of the bone hierarchy. Priority: (1) scene_meta node flagged TBoneRoot,
-// (2) case-insensitive "Bip01" descendant of the scene root, (3) NULL (no skeleton to emit).
+// Locate the root of the bone hierarchy: the case-insensitive "Bip01" descendant of the scene root,
+// NULL when there is none (no skeleton to emit).
 static const aiNode *findSkelRoot(CMeshUtilsContext &context)
 {
-	// (1) Explicit TBoneRoot
-	for (TNodeContextMap::iterator it(context.Nodes.begin()), end(context.Nodes.end()); it != end; ++it)
-	{
-		CNodeMeta &meta = context.SceneMeta.Nodes[it->first];
-		if (meta.ExportBone == TBoneRoot && it->second.InternalNode)
-			return it->second.InternalNode;
-	}
-	// (2) Bip01 by name (case-insensitive)
-	const aiNode *bip = findByNameCi(context.InternalScene->mRootNode, "Bip01");
-	if (bip) return bip;
-	return NULL;
+	return findByNameCi(context.InternalScene->mRootNode, "Bip01");
 }
 
 // Extract the basis vectors I, J, K and translation P from an aiMatrix4x4 as NLMISC::CVector.

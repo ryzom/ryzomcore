@@ -62,8 +62,8 @@ enum TBinding
 	/// From the nel_material_script object of the sidecar entry with its name (the authoring record).
 	BindingScript,
 	/// From the built nel_* keys of a sidecar entry that has no nel_material_script object (a sidecar
-	/// another tool wrote), or from the model's legacy .nelmeta file: the parameters the built material
-	/// determines; the rest has the values of a new material. Saving writes the full record.
+	/// another tool wrote): the parameters the built material determines; the rest has the values of a
+	/// new material. Saving writes the full record.
 	BindingImported,
 	/// No sidecar entry: a new material's parameters, seeded from the importer's conversion of the
 	/// model's own material (colours, opacity, two-sided, the diffuse texture). Saving adds the entry.

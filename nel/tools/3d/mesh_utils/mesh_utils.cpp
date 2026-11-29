@@ -38,8 +38,6 @@
 #include <nel/3d/mesh.h>
 #include <nel/3d/texture_file.h>
 
-#include "scene_meta.h"
-
 #include <assimp/postprocess.h>
 #include <assimp/scene.h>
 #include <assimp/Importer.hpp>
@@ -96,14 +94,10 @@ void importShapes(CMeshUtilsContext &context, const aiNode *node)
 	else if (node != context.InternalScene->mRootNode)
 	{
 		CNodeContext &nodeContext = context.Nodes[node->mName.C_Str()];
-		CNodeMeta &nodeMeta = context.SceneMeta.Nodes[node->mName.C_Str()];
-		if (nodeMeta.ExportMesh == TMeshShape && nodeMeta.InstanceName.empty())
+		if (node->mNumMeshes)
 		{
-			if (node->mNumMeshes)
-			{
-				nldebug("Shape '%s' found containing '%u' meshes", node->mName.C_Str(), node->mNumMeshes);
-				assimpShape(context, nodeContext);
-			}
+			nldebug("Shape '%s' found containing '%u' meshes", node->mName.C_Str(), node->mNumMeshes);
+			assimpShape(context, nodeContext);
 		}
 	}
 
@@ -176,33 +170,6 @@ void flagAssimpBones(CMeshUtilsContext &context)
 	// TODO
 }
 
-void flagRecursiveBones(CMeshUtilsContext &context, CNodeContext &nodeContext, bool autoStop = false)
-{
-	nodeContext.IsBone = true;
-	const aiNode *node = nodeContext.InternalNode;
-	nlassert(node);
-	for (unsigned int i = 0; i < node->mNumChildren; ++i)
-	{
-		CNodeContext &ctx = context.Nodes[node->mName.C_Str()];
-		if (autoStop && ctx.IsBone)
-			continue;
-		flagRecursiveBones(context, ctx);
-	}
-}
-
-void flagMetaBones(CMeshUtilsContext &context)
-{
-	for (TNodeContextMap::iterator it(context.Nodes.begin()), end(context.Nodes.end()); it != end; ++it)
-	{
-		CNodeContext &ctx = it->second;
-		CNodeMeta &meta = context.SceneMeta.Nodes[it->first];
-		if (meta.ExportBone == TBoneForce)
-			ctx.IsBone = true;
-		else if (meta.ExportBone == TBoneRoot)
-			flagRecursiveBones(context, ctx);
-	}
-}
-
 void flagLocalParentBones(CMeshUtilsContext &context, CNodeContext &nodeContext)
 {
 	const aiNode *node = nodeContext.InternalNode;
@@ -220,48 +187,14 @@ void flagAllParentBones(CMeshUtilsContext &context, CNodeContext &nodeContext, b
 	}
 }
 
-bool hasIndirectParentBone(CMeshUtilsContext &context, CNodeContext &nodeContext)
-{
-	const aiNode *parent = nodeContext.InternalNode;
-	while (parent = parent->mParent) if (parent->mName.length && parent != context.InternalScene->mRootNode)
-		if (context.Nodes[parent->mName.C_Str()].IsBone) return true;
-	return false;
-}
-
 void flagExpandedBones(CMeshUtilsContext &context)
 {
-	switch (context.SceneMeta.SkeletonMode)
+	// The skeleton reaches from the bones the meshes use up to a direct child of the scene root
+	for (TNodeContextMap::iterator it(context.Nodes.begin()), end(context.Nodes.end()); it != end; ++it)
 	{
-	case TSkelLocal:
-		for (TNodeContextMap::iterator it(context.Nodes.begin()), end(context.Nodes.end()); it != end; ++it)
-		{
-			CNodeContext &nodeContext = it->second;
-			if (nodeContext.IsBone && hasIndirectParentBone(context, nodeContext))
-				flagAllParentBones(context, nodeContext, true);
-		}
-		break;
-	case TSkelRoot:
-		for (TNodeContextMap::iterator it(context.Nodes.begin()), end(context.Nodes.end()); it != end; ++it)
-		{
-			CNodeContext &nodeContext = it->second;
-			if (nodeContext.IsBone)
-				flagAllParentBones(context, nodeContext, true);
-		}
-		break;
-	case TSkelFull:
-		for (TNodeContextMap::iterator it(context.Nodes.begin()), end(context.Nodes.end()); it != end; ++it)
-		{
-			CNodeContext &nodeContext = it->second;
-			if (nodeContext.IsBone)
-				flagAllParentBones(context, nodeContext, true);
-		}
-		for (TNodeContextMap::iterator it(context.Nodes.begin()), end(context.Nodes.end()); it != end; ++it)
-		{
-			CNodeContext &nodeContext = it->second;
-			if (nodeContext.IsBone)
-				flagRecursiveBones(context, nodeContext, true);
-		}
-		break;
+		CNodeContext &nodeContext = it->second;
+		if (nodeContext.IsBone)
+			flagAllParentBones(context, nodeContext, true);
 	}
 }
 
@@ -308,7 +241,7 @@ void exportShapes(CMeshUtilsContext &context)
 								}
 								else
 								{
-									// TODO: Move this warning into nelmeta serialization so it's shown before export
+									// TODO: Warn when the materials are bound, so that it is shown before export
 									tlwarning(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
 										"Texture '%s' referenced in material but not found in the database search paths", fileName.c_str());
 								}
@@ -483,13 +416,11 @@ bool importScene(CMeshUtilsScene &meshUtilsScene, const CMeshUtilsSettings &sett
 	}
 	// aiProcess_Triangulate
 	// aiProcess_ValidateDataStructure: TODO: Catch Assimp error output stream
-	// aiProcess_RemoveRedundantMaterials: Not used because we may override materials with NeL Material from meta
+	// aiProcess_RemoveRedundantMaterials: Not used because a materials sidecar binds NeL materials by name
 	// aiProcess_ImproveCacheLocality: TODO: Verify this does not modify vertex indices
 	//scene->mRootNode->mMetaData
 
 	context.InternalScene = scene;
-	if (context.SceneMeta.load(context.Settings.SourceFilePath))
-		context.ToolLogger.writeDepend(NLPIPELINE::BUILD, "*", context.SceneMeta.metaFilePath().c_str()); // Meta input file
 
 	validateInternalNodeNames(context, context.InternalScene->mRootNode);
 
@@ -504,15 +435,7 @@ bool importScene(CMeshUtilsScene &meshUtilsScene, const CMeshUtilsSettings &sett
 
 	// -- SKEL FLAG --
 	flagAssimpBones(context);
-	flagMetaBones(context);
 	flagExpandedBones(context);
-	// TODO
-	// [
-	// Only necessary in TSkelLocal
-	// For each shape test if all the bones have the same root bones for their skeleton
-	// 1) Iterate each until a different is found
-	// 2) When a different root is found, connect the two to the nearest common bone
-	// ]
 	// -- SKEL FLAG --
 
 	impl.Imported = true;
