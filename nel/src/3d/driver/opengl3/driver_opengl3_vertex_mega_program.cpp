@@ -532,12 +532,17 @@ void megaVPGenerate(std::string &result, bool fogOrPpl, bool hwClip, bool tableU
 	ss << "  specularColor = clamp(vec4(specularVertex.rgb * specularVertex.a, 0.0), 0.0, 1.0);" << std::endl;
 	ss << std::endl;
 
+	// The eye space of the texture coordinate generation is OpenGL's (x right, y up, z towards the viewer), in which
+	// the fixed-function texgen of legacy OpenGL works and for which the cube maps are made (their faces are uploaded in
+	// that basis): ecPos4 and normalMatrix are in the view space of NeL (z up), which _ChangeBasis takes to it.
+	ss << "  vec4 ecPosGL = vec4(ecPos4.x, ecPos4.z, -ecPos4.y, ecPos4.w);" << std::endl;
 	// Compute reflection vector for texgen (shared by reflection/sphere stages)
 	ss << "  vec3 refl_r;" << std::endl;
 	ss << "  if ((nlVertexFormat & NL_VP_NORMAL_FLAG) != 0) {" << std::endl;
 	ss << "    vec3 refl_n = normalize(normalMatrix * nlNorm);" << std::endl;
 	ss << "    vec3 refl_u = normalize(ecPos4.xyz);" << std::endl;
 	ss << "    refl_r = reflect(refl_u, refl_n);" << std::endl;
+	ss << "    refl_r = vec3(refl_r.x, refl_r.z, -refl_r.y);" << std::endl;
 	ss << "  } else {" << std::endl;
 	ss << "    refl_r = vec3(0.0, 0.0, -1.0);" << std::endl;
 	ss << "  }" << std::endl;
@@ -558,7 +563,7 @@ void megaVPGenerate(std::string &result, bool fogOrPpl, bool hwClip, bool tableU
 			ss << "  else if (" << tgmAccess << " == " << TexGenEyeLinear << ")" << std::endl;
 		else
 			ss << "  else if (nlTexGenMode" << i << " == " << TexGenEyeLinear << ")" << std::endl;
-		ss << "    texCoord" << i << " = texMatrix" << i << " * ecPos4;" << std::endl;
+		ss << "    texCoord" << i << " = texMatrix" << i << " * ecPosGL;" << std::endl;
 		if (objectUBO)
 			ss << "  else if (" << tgmAccess << " == " << TexGenReflectionMap << ")" << std::endl;
 		else

@@ -1348,8 +1348,10 @@ private:
 	// Current (OpenGL basis) View matrix.
 	// NB: if setuped with setupViewMatrixEx(), _ViewMtx.Pos()==(0,0,0)
 	CMatrix					_ViewMtx;
-	// Matrix used for specular
+	// Matrix used for specular: from the OpenGL eye space to the world in the OpenGL basis of the cube maps
 	CMatrix					_SpecularTexMtx;
+	// Sets _SpecularTexMtx from _ViewMtx
+	void updateSpecularTexMtx();
 	// Precision ZBuffer: The Current cameraPosition, to remove from each model Position.
 	CVector					_PZBCameraPos;
 

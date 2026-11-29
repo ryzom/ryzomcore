@@ -574,6 +574,7 @@ void vpGenerate(std::string &result, const CVPBuiltin &desc)
 			ss << "vec3 refl_n = normalize(normalMatrix * (v" << g_AttribNames[Normal] << ".xyz / v" << g_AttribNames[Normal] << ".w));" << std::endl;
 			ss << "vec3 refl_u = normalize(ecPos4.xyz);" << std::endl; // incident: eye to vertex
 			ss << "vec3 refl_r = reflect(refl_u, refl_n);" << std::endl;
+			ss << "refl_r = vec3(refl_r.x, refl_r.z, -refl_r.y);" << std::endl; // OpenGL eye space (see the mega program)
 		}
 		else
 		{
@@ -591,8 +592,8 @@ void vpGenerate(std::string &result, const CVPBuiltin &desc)
 		}
 		else if (desc.TexGenMode[i] == TexGenEyeLinear)
 		{
-			// Eye-linear: texCoord = texMatrix * eyePosition (identity eye planes)
-			ss << "texCoord" << i << " = texMatrix" << i << " * ecPos4;" << std::endl;
+			// Eye-linear: texCoord = texMatrix * eyePosition (identity eye planes, OpenGL eye space)
+			ss << "texCoord" << i << " = texMatrix" << i << " * vec4(ecPos4.x, ecPos4.z, -ecPos4.y, ecPos4.w);" << std::endl;
 		}
 		else if (desc.TexGenMode[i] == TexGenReflectionMap)
 		{
