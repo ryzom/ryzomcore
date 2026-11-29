@@ -30,10 +30,13 @@
 #include <QFile>
 #include <QFileInfo>
 
+#include <nel/misc/atomic.h>
+#include <nel/misc/file.h>
 #include <nel/misc/path.h>
 #include <nel/misc/ucstring.h>
 #include <nel/misc/utf_string_view.h>
 #include <nel/3d/animation.h>
+#include <nel/3d/lightmap_scene.h>
 #include <nel/3d/mesh.h>
 #include <nel/3d/mesh_mrm.h>
 #include <nel/3d/mesh_multi_lod.h>
@@ -758,8 +761,8 @@ bool CMaxBackend::save(const CDocument &document, bool overwriteChanged, QString
 	{
 		m_Written.clear();
 		m_SaveNotes.clear();
-		error = QString("'%1' was not saved: another model loads in the background and holds the shared shape build, which the save reloads the view "
-		                "with. Save again when it has opened.")
+		error = QString("'%1' was not saved: a model loads in the background, or the lightmap preview reads a scene, and holds the shared shape build, "
+		                "which the save reloads the view with. Save again when it is done (the status bar says when).")
 		            .arg(m_Context.Path);
 		return false;
 	}
@@ -1074,6 +1077,129 @@ NL3D::CAnimation *CMaxBackend::buildAnimation(const CDocument &document, int sha
 		return nullptr;
 	}
 	return animation;
+}
+
+namespace {
+
+/// The parameters of the edited materials, by the storage index of their objects, for a collection in
+/// another thread: the objects are looked up again there, under the shared build (a save may have
+/// loaded the scene again since).
+class CEditedParams : public MATBUILD::IMaterialParamsSource
+{
+public:
+	std::map<uint32, NLMTL::CMaterialParams> ByIndex;
+	std::map<CSceneClass *, const NLMTL::CMaterialParams *> ByObject;
+
+	void resolve(PIPELINE::MAX::CSceneClassContainer *container)
+	{
+		ByObject.clear();
+		for (std::map<uint32, NLMTL::CMaterialParams>::const_iterator it = ByIndex.begin(); it != ByIndex.end(); ++it)
+		{
+			CSceneClass *object = it->first < container->storageObjectCount() ? container->getByStorageIndex(it->first) : nullptr;
+			if (object)
+				ByObject[object] = &it->second;
+		}
+	}
+	const NLMTL::CMaterialParams *materialParams(CSceneClass *mtl) const override
+	{
+		std::map<CSceneClass *, const NLMTL::CMaterialParams *>::const_iterator it = ByObject.find(mtl);
+		return it != ByObject.end() ? it->second : nullptr;
+	}
+};
+
+class CMaxLightmapSource : public ILightmapSceneSource, public MAXSHAPE::ILightmapSceneProgress
+{
+public:
+	std::shared_ptr<IBackend> Backend;
+	CEditedParams Params;
+	std::string ProjectName;
+	std::string Path;
+	const std::function<void(float)> *Progress = nullptr;
+
+	bool collect(NL3D::CLightmapScene &scene, std::string &error, const NLMISC::CAtomicInt *cancel, const std::function<void(float)> &progress) override
+	{
+		CMaxBackend *backend = static_cast<CMaxBackend *>(Backend.get());
+		std::lock_guard<std::mutex> lock(s_SharedBuild);
+		if (cancel && cancel->load())
+			return false;
+		if (!backend->scene().Scene)
+		{
+			error = "the scene of '" + Path + "' is not loaded";
+			return false;
+		}
+		// as a rebuild of the shapes: what changed on disk among the referenced files is read again
+		MAXSHAPE::dropChangedSceneCaches();
+		Params.resolve(backend->scene().Scene->container());
+		Progress = progress ? &progress : nullptr;
+		MAXSHAPE::SLightmapSceneOptions options;
+		options.ExportLighting = true;
+		options.MaterialParams = &Params;
+		options.Cancel = cancel;
+		options.Progress = this;
+		const bool any = MAXSHAPE::collectLightmapScene(backend->scene(), ProjectName, options, scene);
+		Progress = nullptr;
+		if (any)
+			return true;
+		if (cancel && cancel->load())
+			return false;
+		error = "no node of '" + Path + "' is a lightmap receiver: none that the shape process exports has a material with the LightMap shader, "
+		                                "or those are skinned (a skinned mesh is never lightmapped)";
+		return false;
+	}
+	void steps(uint done, uint total) override
+	{
+		if (Progress && total)
+			(*Progress)((float)done / (float)total);
+	}
+	bool holdsSharedBuild() const override { return true; }
+	std::string limits() const override
+	{
+		return "The scene of the shape exporter's --lm-scene, the receivers built from the materials as edited; multi-LOD receivers are not "
+		       "lightmapped yet by the lightmapper, and a light's cast-shadow switch is read through a provisional decode.";
+	}
+};
+
+} // namespace
+
+std::unique_ptr<ILightmapSceneSource> CMaxBackend::lightmapSceneSource(const CDocument &document, const std::shared_ptr<IBackend> &self,
+    QString &reason) const
+{
+	if (!m_Scene.Scene || self.get() != this)
+	{
+		reason = "The scene of the model is not loaded.";
+		return std::unique_ptr<ILightmapSceneSource>();
+	}
+	// a model without a LightMap material has no receiver: said without a collection
+	bool lightmapped = false;
+	const std::vector<TNodeId> ids = document.nodeIds();
+	for (size_t i = 0; i < ids.size() && !lightmapped; ++i)
+	{
+		const CMaterialNode *node = document.node(ids[i]);
+		lightmapped = node && node->kind() == NodeNel && node->params().iShaderType == NLMTL::ShaderLightMap;
+	}
+	if (!lightmapped)
+	{
+		reason = "No material of the model has the LightMap shader: it has nothing to lightmap.";
+		return std::unique_ptr<ILightmapSceneSource>();
+	}
+	std::unique_ptr<CMaxLightmapSource> source(new CMaxLightmapSource());
+	source->Backend = self;
+	source->Path = toUtf8(m_Context.Path);
+	// the texture names of the lightmaps start with the file's stem, as the exporter names them
+	source->ProjectName = NLMISC::CFile::getFilenameWithoutExtension(source->Path);
+	// the edited materials, as the next build of the shapes reads them
+	for (size_t i = 0; i < ids.size(); ++i)
+	{
+		const CMaterialNode *node = document.node(ids[i]);
+		std::map<TNodeId, uint32>::const_iterator index = m_StorageOf.find(ids[i]);
+		if (!node || node->kind() != NodeNel || index == m_StorageOf.end())
+			continue;
+		const NLMTL::CMaterialParams *loaded = document.loadedParams(ids[i]);
+		if (loaded && *loaded == node->params())
+			continue;
+		source->Params.ByIndex[index->second] = node->params();
+	}
+	return std::unique_ptr<ILightmapSceneSource>(source.release());
 }
 
 CSceneClass *CMaxBackend::sceneMaterial(TNodeId id) const

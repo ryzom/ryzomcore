@@ -34,7 +34,9 @@
 #include <QString>
 #include <QStringList>
 
+#include <functional>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -46,7 +48,12 @@
 
 namespace NL3D {
 class CAnimation;
+class CLightmapScene;
 class CMaterial;
+}
+
+namespace NLMISC {
+class CAtomicInt;
 }
 
 namespace NLPIPELINE {
@@ -120,6 +127,28 @@ struct SLoadResult
 
 /// One rebuilt shape: its index in the document's shapes and its new content.
 typedef std::pair<int, SDocShape> TShapeUpdate;
+
+/**
+ * The lightmap scene of a document as it is when the source is made, for the lightmap preview
+ * (NL3D::CLightmapScene, the standalone lightmapper's input): made on the thread of the window
+ * (IBackend::lightmapSceneSource), collected on a thread of its own. It keeps what the collection
+ * reads alive (the backend, a copy of the edited parameters), so the document may go meanwhile; it is
+ * destroyed on the thread of the window, after the collection.
+ */
+class ILightmapSceneSource
+{
+public:
+	virtual ~ILightmapSceneSource() { }
+	/// Collects the scene, the receivers with the document's parameters; progress (may be empty) gets
+	/// the done part, 0 to 1. False with the reason; false with an empty reason when cancel turned
+	/// non-zero. Called once, from the thread of the collection.
+	virtual bool collect(NL3D::CLightmapScene &scene, std::string &error, const NLMISC::CAtomicInt *cancel, const std::function<void(float)> &progress) = 0;
+	/// The collection holds the shared shape build (backend_max): what waited for it runs again after
+	/// it (CSession::sharedBuildReleased).
+	virtual bool holdsSharedBuild() const { return false; }
+	/// What the scene leaves out or assumes, for the panel; empty when nothing.
+	virtual std::string limits() const { return std::string(); }
+};
 
 class IBackend
 {
@@ -268,6 +297,18 @@ public:
 		return false;
 	}
 	//@}
+
+	/// The lightmap scene of the document for the lightmap preview (ILightmapSceneSource), with self the
+	/// document's ownership of this backend, which the source keeps while it collects. NULL with the reason
+	/// when the model gives none (a kind of file that carries no lightmap scene, nothing loaded).
+	virtual std::unique_ptr<ILightmapSceneSource> lightmapSceneSource(const CDocument &document, const std::shared_ptr<IBackend> &self,
+	    QString &reason) const
+	{
+		(void)document;
+		(void)self;
+		reason = "This kind of model carries no lightmap scene.";
+		return std::unique_ptr<ILightmapSceneSource>();
+	}
 
 	/// The default animation of a shape (SDocShape::HasAnimation) as the game plays it: the tracks the
 	/// shape process writes for its node. NULL when it has none; the caller owns it.

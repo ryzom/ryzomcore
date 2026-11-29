@@ -92,6 +92,11 @@ public:
 	bool save(const CDocument &document, bool overwriteChanged, QString &error) override;
 	bool canOverwriteChanged() const override { return true; }
 	NL3D::CAnimation *buildAnimation(const CDocument &document, int shape) const override;
+	/// The scene the shape exporter's --lm-scene writes for the file (MAXSHAPE::collectLightmapScene),
+	/// with the edited parameters of the document as they are now: collected under the shared shape
+	/// build, in the thread of the caller.
+	std::unique_ptr<ILightmapSceneSource> lightmapSceneSource(const CDocument &document, const std::shared_ptr<IBackend> &self,
+	    QString &reason) const override;
 	QStringList writtenFiles() const override { return m_Written; }
 	QStringList saveNotes() const override { return m_SaveNotes; }
 	bool canEditMaterial(const CDocument &document, TNodeId id, QString *reason) const override;
