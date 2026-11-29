@@ -813,20 +813,25 @@ void CMaterialRollouts::request(QWidget *control, const std::function<void()> &s
 	if (!m_Target)
 		return;
 	// another control is used: a burst of wheel notches or keys of a spinner ends as one step first
-	if (!m_EndingBursts)
-	{
-		m_EndingBursts = true;
-		for (const SBinding &binding : m_Bindings)
-		{
-			if (binding.Kind == BindSpinner && binding.Widget != control)
-				static_cast<CSpinner *>(binding.Widget)->finishBurst();
-		}
-		m_EndingBursts = false;
-	}
+	endBursts(control);
 	const QPointer<QWidget> previous = m_Requesting;
 	m_Requesting = control;
 	send();
 	m_Requesting = previous;
+}
+
+void CMaterialRollouts::endBursts(QWidget *except)
+{
+	// the ends send their edits through request(), which must not end bursts again
+	if (m_EndingBursts)
+		return;
+	m_EndingBursts = true;
+	for (const SBinding &binding : m_Bindings)
+	{
+		if (binding.Kind == BindSpinner && binding.Widget != except)
+			static_cast<CSpinner *>(binding.Widget)->finishBurst();
+	}
+	m_EndingBursts = false;
 }
 
 void CMaterialRollouts::onEditRefused(const QString &error)
@@ -1090,11 +1095,7 @@ void CMaterialRollouts::setTarget(IMaterialEditTarget *target)
 	{
 		finishColourSession();
 		// a burst of a spinner is a step of the material it began on
-		for (const SBinding &binding : m_Bindings)
-		{
-			if (binding.Kind == BindSpinner)
-				static_cast<CSpinner *>(binding.Widget)->finishBurst();
-		}
+		endBursts(nullptr);
 	}
 	if (m_Target)
 		disconnect(m_Target, nullptr, this, nullptr);
@@ -1144,6 +1145,10 @@ void CMaterialRollouts::refresh()
 
 void CMaterialRollouts::onParamsChanged(const QVector<NLMTL::CParamKey> &keys)
 {
+	// a change that no control of the panel asked for (undo, redo, the endpoint, a revert) ends a burst of a spinner
+	// first: its Escape could otherwise take the value back over that change
+	if (!m_Requesting)
+		endBursts(nullptr);
 	if (keys.isEmpty())
 	{
 		refresh();

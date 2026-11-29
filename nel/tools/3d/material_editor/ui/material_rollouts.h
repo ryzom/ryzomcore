@@ -194,6 +194,8 @@ private:
 	/// Sends a request to the target with the control it came from, so that a refusal puts that
 	/// control back and says why on it.
 	void request(QWidget *control, const std::function<void()> &send);
+	/// Ends the bursts of wheel notches or keys of the spinners but one (each a step of its own)
+	void endBursts(QWidget *except);
 	void onEditRefused(const QString &error);
 	/// Ends a running Colour Selector session on a swatch of these rollouts (as Close does).
 	void finishColourSession();

@@ -1040,6 +1040,25 @@ TEST(CUTMtledIntegration, aBurstOfWheelNotchesOrKeysOnASpinnerIsOneUndoStep)
 		f.window()->redoAction()->trigger();
 		ASSERT_TRUE(f.params() == committed[i]) << "redo to the state " << i;
 	}
+
+	// a burst across an undo: the undo ends it, and an Escape after it takes nothing back over the undo
+	NLMTLUI::CSpinner *spinner = spinners[0];
+	spinner->setBurstPause(100000);
+	spinner->lineEdit()->setFocus();
+	processEvents();
+	const int steps = stack->count();
+	const int key = spinner->value() < spinner->maximum() - 2 ? Qt::Key_Up : Qt::Key_Down;
+	keyClick(spinner->lineEdit(), key);
+	keyClick(spinner->lineEdit(), key);
+	ASSERT_TRUE(spinner->isInBurst());
+	ASSERT_EQ(stack->count(), steps + 1);
+	f.window()->undoAction()->trigger();
+	EXPECT_FALSE(spinner->isInBurst());
+	EXPECT_TRUE(f.params() == committed.back());
+	keyClick(spinner->lineEdit(), Qt::Key_Escape);
+	EXPECT_TRUE(f.params() == committed.back());
+	EXPECT_EQ(stack->count(), steps + 1);
+	EXPECT_TRUE(stack->canRedo()) << "the burst can be redone";
 }
 
 TEST(CUTMtledIntegration, twoModelsKeepTheirOwnHistories)
