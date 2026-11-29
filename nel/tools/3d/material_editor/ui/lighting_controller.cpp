@@ -32,6 +32,7 @@
 #include "editor_settings.h"
 #include "ui/edit_interfaces.h"
 #include "viewport/file_lights.h"
+#include "viewport/lightmap_preview.h"
 #include "viewport/viewport_core.h"
 
 #include <nel/misc/debug.h>
@@ -187,6 +188,19 @@ void CLightingController::reset()
 	SLighting next = m_Lighting;
 	resetLighting(next);
 	commit(next);
+}
+
+void CLightingController::setLightmapPreview(CLightmapPreview *preview)
+{
+	if (m_Preview)
+		disconnect(m_Preview, nullptr, this, nullptr);
+	m_Preview = preview;
+	if (preview)
+	{
+		connect(preview, &CLightmapPreview::changed, this, &CLightingController::lightmapsChanged);
+		connect(preview, &CLightmapPreview::finished, this, &CLightingController::lightmapsFinished);
+	}
+	emit lightmapsChanged();
 }
 
 void CLightingController::setDocument(IEditorDocument *document)

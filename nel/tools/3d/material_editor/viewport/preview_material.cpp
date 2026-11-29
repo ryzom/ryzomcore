@@ -370,12 +370,13 @@ void CPlaceholderTexture::serial(NLMISC::IStream &f)
 // ---------------------------------------------------------------------------------------------
 
 bool buildPreviewMaterial(const NLMTL::CMaterialParams &params, const IPreviewTextureResolver &resolver, NL3D::CMaterial &material,
-    NLMTL::SMaterialInfo *info, std::vector<std::string> &errors, std::vector<std::string> *problems)
+    NLMTL::SMaterialInfo *info, std::vector<std::string> &errors, std::vector<std::string> *problems, bool exportLighting)
 {
 	const CAuthoredNames names;
 	NLMTL::CBuildOptions options;
-	// the view has no lightmaps: a lightmapped material shows its diffuse texture with the normal shader
-	options.ExportLighting = false;
+	// without the lightmap preview the view has no lightmaps: a lightmapped material shows its diffuse
+	// texture with the normal shader
+	options.ExportLighting = exportLighting;
 	options.CheckValues = true;
 	NLMTL::SMaterialInfo localInfo;
 	NLMTL::CBuildReport report;

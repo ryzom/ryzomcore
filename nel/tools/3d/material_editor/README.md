@@ -23,7 +23,7 @@ rollouts of the NeL Material script. The panels and the view work on the interfa
 | `doc/` | the documents: `CSession` (open files, project paths, the probe), `CDocument` (material tree, shapes, undo stack, saving), the backends `CMaxBackend` (`.max` through the shape exporter's code) and `CAssimpBackend` (generic models and their sidecar, `sidecar.*`), the probe child (`probe.*`), the water preview (`water_preview.*`); library `nl_material_editor_doc` |
 | `ui/` | `CMainWindow`, `CPanelFrame`, the Browse model (`CFolderTreeModel`), the Models model (`CModelListModel`, `model_formats`), the Materials panel (`CMaterialsPanel`, `CSampleSlotDelegate`, `CMaterialGridModel`), the Material panel (`CMaterialPanel`, `CMaterialRollouts`), the Multi/Sub-Object panel (`CMultiSubPanel`), the samples (`CSampleCache`), the open models in the window (`CSessionController`), the binding to `doc/` (`document_binding.*`), the Lighting panel (`CLightingPanel` in its `CLightingPopup`) and the lighting state it edits (`CLightingController`) |
 | `ui/edit_interfaces.h` | what the panels and the view need from a document: `IMaterialEditTarget` (one material), `IMaterialList` (the materials and the Multi/Sub-Object slots), `IEditorDocument` (one model), `IDocumentSession` (the open models) |
-| `viewport/` | `CViewportCore` (driver, scene, camera, lights, navigation; no Qt), `CViewportWidget` (the native widget, or a hidden native window on the offscreen platform), `CHiddenWindow`, `CNavInput` (Qt input to `NL3D::CNavMouseListener`), `CSampleRenderer`, `CSceneBinding` (a document in the view, picking, the default animations), `buildPreviewMaterial` (textures from exactly the resolved files), the test sphere, the lighting (`lighting.*`: the lights, their sets, the presets and how they map onto NeL), the lights of a model (`file_lights.h`: `IFileLights`; `file_lights_max.*`, `file_lights_assimp.*`) |
+| `viewport/` | `CViewportCore` (driver, scene, camera, lights, navigation; no Qt), `CViewportWidget` (the native widget, or a hidden native window on the offscreen platform), `CHiddenWindow`, `CNavInput` (Qt input to `NL3D::CNavMouseListener`), `CSampleRenderer`, `CSceneBinding` (a document in the view, picking, the default animations), `buildPreviewMaterial` (textures from exactly the resolved files), the test sphere, the lighting (`lighting.*`: the lights, their sets, the presets and how they map onto NeL), the lights of a model (`file_lights.h`: `IFileLights`; `file_lights_max.*`, `file_lights_assimp.*`), the lightmap preview (`lightmap_preview.*`: `CLightmapPreview`; `lightmap_job.*`: the calculation of one model in a thread of its own; `lightmap_source.*`: the lightmap scene of a document) |
 | `widgets/` | the property widgets and dialogs (rollout layout, spinner, colour swatch, map button, Select Texture, Colour Selector) |
 | `ctrl/` | the control endpoint (`--ctrl-listen`, see Control endpoint): `CEditorCtrl`, the method groups, the input for the widgets; library `nl_material_editor_ctrl` |
 | `tests/`, `doc/tests/`, `widgets/tests/`, `ctrl/tests/` | the test programs (see Tests) |
@@ -150,6 +150,60 @@ the same switches, the presets and Reset for the keyboard. The settings keep the
 camera light's radii too), the Ambient and the lights per model (`lighting/...`), never the lights of
 a file.
 
+## Lightmaps
+
+The Lighting panel's Lightmaps switch (View > Lighting > Lightmaps; the settings keep it,
+`lighting/lightmaps`) shows LightMap materials with their lightmaps instead of their Normal stand-ins
+(`viewport/lightmap_preview.h`). Off, the view is exactly what it was before it was switched on.
+
+- **The calculation.** The shown model's document gives its lightmap scene
+  (`NLMTLDOC::ILightmapSceneSource`, `doc/backend.h`): for a `.max` file what
+  `pipeline_max_export_shape --lm-scene` writes (`MAXSHAPE::collectLightmapScene`, under the shared shape
+  build, with the edited materials); for a glTF of the `.max` converter the scene it stores
+  (`asset.extras.nel_lmscene`, as converted: its materials are read-only there). A model read through
+  assimp otherwise carries none: the switch is disabled for it with the reason. The textures of the
+  scene's materials are looked for in the texture folders of `nel.cfg` and beside the file (as the
+  standalone lightmapper's `--texture-path`); the process-wide search paths stay as they are. One
+  `NL3D::CLightmapContext` per open model (`viewport/lightmap_job.h`) prepares the scene once and
+  calculates the receivers on the machine's cores but one, those in view first, then the largest
+  ones, with the options of `shape_lightmapper` without options (shadows, 0.25 m lumels, no
+  oversampling, normal lighting; the nodes' lumel size multipliers and compression settings are in
+  the scene). Nothing is written: the results come to the window as queued events, each receiver's
+  lightmapped shape built as the standalone lightmapper builds it, stripped of every texture of the
+  calculation's scene, its lightmaps made into textures of the view there (`CLightmapTexture`).
+  Each receiver shows its lightmaps when its result lands (`CSceneBinding::setLightmappedShape`; the
+  stand-in stays, hidden, for when the switch goes off). The panel and the status bar say what runs
+  (reading the scene, preparing it, receivers done of all) and what came of it.
+- **Layers.** The lightmapper makes a layer per light group and animated light of the lights; the
+  view gives each layer a light group of its own and switches and tints it through the scene's group
+  colours (`CScene::setLightGroupColor`), as the game switches its groups: no calculation. The Lighting
+  panel lists them under Lightmap layers (a check, and for a layer of the file a colour). A light of
+  the file alone in its layer switches with the layer; one that shares it calculates the scene again
+  (the lightmapper recalculates whole receivers).
+- **The Scene lights** enter the lightmaps when they are switched on, each in a layer of its own (a
+  light group above the file's and above 2) when the file's layers leave room for three more in the
+  lightmaps a material of the view's driver draws (Direct3D 4, OpenGL and OpenGL 3 256), all in one
+  shared layer, baked with their colours, when they leave room for one, not at all otherwise (the panel
+  says which). In a layer of its own a Scene light is baked white: its check and its diffuse colour
+  switch and tint the layer without a calculation, its ambient and specular colours do not reach
+  lightmaps; a change of its direction or distance calculates again.
+- **The View lights** are never baked. A lightmapped surface takes its lightmaps and one dynamic
+  point light, the one flagged to reach lightmaps: the camera light. The others light only what has no
+  lightmaps. Each light's row says what it does in this mode: the layer it is baked into, "baking"
+  (it comes in with the calculation that runs), dynamic, reaches LM, not used, no room.
+- **What calculates again.** A material edit that changes what the lightmapper reads (shader, blend,
+  alpha test, opacity, diffuse, double sided, stained glass, the texture of stage 0) or the shapes,
+  a revert or a reload collect the scene again; a change of the baked lights prepares it again;
+  edits that change only how a lightmapped material is drawn show at once. A calculation starts when
+  the changes settle; one that runs is cancelled, and a result of an older state is never applied.
+  A model that is no longer shown pauses its calculation (it goes on when it is shown again); one that
+  closes, the window that goes and the switch going off cancel it, without waiting for it (the
+  collection of a `.max` scene stops between nodes).
+- **Not lightmapped.** Multi-LOD receivers (the lightmapper defers them: their stand-in stays),
+  receivers without LightMap faces or with lightmap UVs out of range (drawn without lightmaps, black
+  but for the camera light, as in the game), skinned meshes (never receivers): the endpoint's
+  `receiver_notes` and the panel's state name them.
+
 The lights of a model come from its document (`IFileLights`, `createFileLights`): a `.max` scene's
 through the lightmap light decode of the shape exporter with the realtime rules of the game applied
 (`file_lights_max.h` lists what it cannot see: a light checked for realtime but not for lightmaps is
@@ -205,7 +259,7 @@ nl_material_editor --offscreen --root=<root> --settings=<ini> --ctrl-listen[=<na
 `no_project` and `quitting`. The events (`ctrl.events`, nel_mcp's `get_events`, a long poll with
 `wait_ms`): `load_started`, `load_progress`, `document_opened`, `document_failed`, `document_activated`,
 `document_closed`, `document_saved` (with the model's NeL metadata sidecar), `document_reloaded`, `rebuild_failed`,
-`dirty_changed`, `undo_changed`, `material_changed`, `materials_changed`, `disk_changed`,
+`dirty_changed`, `undo_changed`, `material_changed`, `materials_changed`, `disk_changed`, `lightmaps_finished`,
 `selection_changed`, `dialog_opened`, `popup_opened`, `dialog_closed`, `error_shown`, `error_cleared`,
 `status` (the passing message of the status bar), `project_changed`, `program_not_started`, `exit`,
 `exit_refused`, and the endpoint's own `state`. Paths are relative to the graphics folder.
@@ -231,12 +285,21 @@ marks the privileged ones. Besides the endpoint's own (`ctrl.identity`, `ctrl.st
 "ambient", "specular", "azimuth", "elevation", "distance", "attenuation"}`; the ids are `view.key`,
 `view.fill`, `view.camera`, `scene.sun`, `scene.fill`, `scene.back` and `file.<n>`; a light of the file
 keeps the file's place, the camera light takes `attenuation` [begin, end] in metres instead of a place),
-applied in that order, and `background`. Every argument is checked before anything is applied. The
+applied in that order, then `lightmaps` (the switch) and `layers` (a list of `{"id": ..., "enabled",
+"colour"}` of the shown model's lightmap layers as they are, none of which calculates again), and
+`background`. Every argument is checked before anything is applied. The
 answer is `view.state`, whose `lighting` gives the ambient, the lights per model, the matching preset
 (or `custom`), the state of each set, the sun, and per light its id, set, name, kind, switch, role,
 colours, place, attenuation, light group, lightmap data, where the last frame placed it and the models
-it had in reach and lit (`engine` has the counts of that frame); `lightmaps` names the light the panel
-marks LM (`view.camera`) and the engine's rule for lightmapped surfaces.
+it had in reach and lit (`engine` has the counts of that frame) and `lightmap_use`, what it does with
+Lightmaps on; `lightmaps` names the light the panel marks LM (`view.camera`) and the engine's rule for
+lightmapped surfaces, the switch (`enabled`), the state of the calculation (`off`, `no_model`,
+`unavailable` with the reason, `waiting`, `collecting`, `preparing`, `calculating` with
+`receivers_done` of `receivers_total`, `done`, `paused`, `failed` with the reason), the times to the
+first receiver and to the end, the layer rule and how the Scene lights enter (`scene_lights`), the
+layers (id, name, group, animated light, lights, switch, colour, the factor drawn now, receivers) and
+the receivers it did not lightmap with the reason. The event `lightmaps_finished` tells the end of a
+calculation of the shown model (done, paused, failed).
 
 The ui input goes through Qt events on the editor's own widgets, as a user's mouse and keyboard: a
 control in a closed rollout, a disabled one (with its tooltip), one behind a modal dialog or one covered
@@ -308,7 +371,11 @@ does not look). The results of an untrusted editor come in nel_mcp's frame of co
   selection, editing every kind of control, undo, saving, the animation, water, the Multi/Sub-Object
   panel, robustness (`ut_mtled_robustness.it.cpp`), the lighting (`ut_mtled_lighting.it.cpp`: the
   model and its presets, each light on the ball with the three drivers, the engine's limits, the
-  lights of a file, the panel, the menu and the settings), `--script`, and the review pictures. It
+  lights of a file, the panel, the menu and the settings), the lightmap preview
+  (`ut_mtled_lightmaps.it.cpp`: a scene built in code and files of the graphics checkout with the three
+  drivers, the layers, the cancellations, the lightmaps against the standalone lightmapper's, the
+  samples, twenty switches without growth; `NL_MTLED_LIGHTMAP_TIMING` times the largest scenes),
+  `--script`, and the review pictures. It
   depends on the driver libraries of the build and on `nl_material_editor` (the probe) and `mesh_export`.
 - `nl_material_editor_ctrl_test`: the control endpoint. Every method group against the editor in the
   test process (its real session and window on the offscreen platform, the steps on a thread of their
@@ -323,8 +390,9 @@ does not look). The results of an untrusted editor come in nel_mcp's frame of co
 
 Scratch trees are made under `tests/scratch` (`ctrl/tests/scratch`) of the build tree; pictures of the window and of the
 drivers' output go to `tests/screenshots` there, the review pictures of the panels to `review`,
-those of the application on real models to `review_app`, and those of the lighting presets and the
-Lighting panel on real models to `review_lighting`. Tests on files of the graphics checkout
+those of the application on real models to `review_app`, those of the lighting presets and the
+Lighting panel on real models to `review_lighting`, and those of the lightmap preview to
+`review_lightmaps`. Tests on files of the graphics checkout
 read `NEL_GRAPHICS_DIR` (its `graphics` folder) and copy the files into a scratch project; without
 it they are skipped, and the rest runs on generated models and the repository's `street.max`.
 `tests/memory_document.*` (`CMemorySession`) holds documents in memory for the tests of the panels.

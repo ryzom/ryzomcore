@@ -100,6 +100,17 @@ void updatePasses(NL3D::CMeshBaseInstance *instance)
 	instance->setTransparency(transparent);
 }
 
+/// The texture of the first stage of a LightMap material that has none: white, so that the lightmaps
+/// show as they are (the Direct3D driver cannot draw a LightMap material without one).
+NL3D::ITexture *whiteLightmapBase()
+{
+	uint8 *pixel = new uint8[4];
+	pixel[0] = pixel[1] = pixel[2] = pixel[3] = 255;
+	NL3D::CTextureMem *texture = new NL3D::CTextureMem(pixel, 4, true, false, 1, 1);
+	texture->setShareName("nl_material_editor:lightmap:white");
+	return texture;
+}
+
 NLMISC::CRGBA mix(const NLMISC::CRGBA &a, const NLMISC::CRGBA &b, float t)
 {
 	NLMISC::CRGBA result;
@@ -154,6 +165,7 @@ void CSceneBinding::unload()
 	m_Flash = 0;
 	m_Nodes.clear();
 	m_Built.clear();
+	m_BuiltLightmap.clear();
 	m_Core->clear();
 }
 
@@ -194,19 +206,149 @@ void CSceneBinding::addNode(const SPreviewNode &node)
 	SNodeInstance &entry = m_Nodes[node.Id];
 	entry.Instance = m_Core->addInstance(node.Shape, node.Matrix);
 	entry.Materials = node.Materials;
+	entry.Name = node.Name;
+	entry.Matrix = node.Matrix;
+}
+
+bool CSceneBinding::setLightmappedShape(quint32 node, const NLMISC::CSmartPtr<NL3D::IShape> &shape, QString *error)
+{
+	std::map<quint32, SNodeInstance>::iterator it = m_Nodes.find(node);
+	if (it == m_Nodes.end() || !m_Document)
+	{
+		if (error)
+			*error = QString("node %1 is not shown").arg(node);
+		return false;
+	}
+	SNodeInstance &entry = it->second;
+	if (shape)
+	{
+		const NL3D::CMeshBase *mesh = dynamic_cast<const NL3D::CMeshBase *>((const NL3D::IShape *)shape);
+		if (!mesh || mesh->getNbMaterial() != entry.Materials.size())
+		{
+			if (error)
+				*error = QString("the lightmapped shape has %1 materials, the view's %2").arg(mesh ? mesh->getNbMaterial() : 0).arg(entry.Materials.size());
+			return false;
+		}
+	}
+	if (entry.Lightmapped == shape)
+		return true;
+	const bool playing = m_Playing;
+	releaseAnimations();
+	if (entry.LightmappedInstance)
+		m_Core->removeInstance(entry.LightmappedInstance);
+	entry.LightmappedInstance = 0;
+	entry.Lightmapped = shape;
+	// the stand-in stays, hidden, so that it comes back exactly as it was
+	NL3D::UInstance standIn = m_Core->instance(entry.Instance);
+	if (shape)
+	{
+		entry.LightmappedInstance = m_Core->addInstance(shape, entry.Matrix);
+		if (!standIn.empty())
+			standIn.hide();
+	}
+	else if (!standIn.empty())
+	{
+		standIn.show();
+	}
+	QVector<TMaterialId> touched;
+	for (TMaterialId id : entry.Materials)
+	{
+		if (id != 0 && !touched.contains(id))
+			touched.append(id);
+	}
+	for (TMaterialId id : touched)
+		buildMaterial(id);
+	if (playing)
+		setupAnimations();
+	return true;
+}
+
+void CSceneBinding::clearLightmappedShapes()
+{
+	std::vector<quint32> lightmapped;
+	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+	{
+		if (it->second.Lightmapped)
+			lightmapped.push_back(it->first);
+	}
+	for (quint32 node : lightmapped)
+		setLightmappedShape(node, nullptr);
+}
+
+bool CSceneBinding::isLightmapped(quint32 node) const
+{
+	std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.find(node);
+	return it != m_Nodes.end() && it->second.Lightmapped;
+}
+
+std::vector<std::pair<quint32, QString>> CSceneBinding::shownNodes() const
+{
+	std::vector<std::pair<quint32, QString>> nodes;
+	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+		nodes.push_back(std::make_pair(it->first, it->second.Name));
+	return nodes;
+}
+
+const CSceneBinding::SNodeInstance *CSceneBinding::nodeOfInstance(uint32 instance) const
+{
+	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+	{
+		if (it->second.Instance == instance || (it->second.LightmappedInstance != 0 && it->second.LightmappedInstance == instance))
+			return &it->second;
+	}
+	return nullptr;
+}
+
+bool CSceneBinding::lightmappedMaterial(const SNodeInstance &node, uint index, TMaterialId id, NL3D::CMaterial &shown)
+{
+	const NL3D::CMeshBase *mesh = node.Lightmapped ? dynamic_cast<const NL3D::CMeshBase *>((const NL3D::IShape *)node.Lightmapped) : nullptr;
+	if (!mesh || index >= mesh->getNbMaterial() || mesh->getMaterial(index).getShader() != NL3D::CMaterial::LightMap)
+		return false;
+	const NL3D::CMaterial &lightmapped = mesh->getMaterial(index);
+	if (!m_BuiltLightmap.contains(id))
+	{
+		NL3D::CMaterial built;
+		QString error;
+		if (!m_Document->materials()->previewLightmapMaterial(id, built, error))
+		{
+			// the panel lists why; the view shows that something is wrong
+			NL3D::CMaterial failed;
+			buildErrorMaterial(failed);
+			m_BuiltLightmap[id] = failed;
+		}
+		else
+		{
+			m_BuiltLightmap[id] = built;
+		}
+	}
+	shown = withTextureSet(m_BuiltLightmap[id]);
+	if (shown.getShader() != NL3D::CMaterial::LightMap)
+		return true;
+	if (!shown.getTexture(0))
+		shown.setTexture(0, whiteLightmapBase());
+	// the lightmaps of the shape, as the lightmapper set the material up (unlit, white)
+	for (uint stage = 0; stage < lightmapped._LightMaps.size(); ++stage)
+	{
+		shown.setLightMap(stage, lightmapped._LightMaps[stage].Texture);
+		shown.setLMCColors(stage, lightmapped._LightMaps[stage].LMCAmbient, lightmapped._LightMaps[stage].LMCDiffuse);
+	}
+	shown.setLightMapMulx2(lightmapped._LightMapsMulx2);
+	shown.setLighting(false);
+	shown.setColor(NLMISC::CRGBA(255, 255, 255, 255));
+	return true;
 }
 
 uint32 CSceneBinding::instanceOfNode(quint32 node) const
 {
 	std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.find(node);
-	return it == m_Nodes.end() ? 0 : it->second.Instance;
+	return it == m_Nodes.end() ? 0 : it->second.shown();
 }
 
 TMaterialId CSceneBinding::materialAt(uint32 instance, uint index) const
 {
 	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
 	{
-		if (it->second.Instance == instance)
+		if (it->second.shown() == instance)
 			return index < it->second.Materials.size() ? it->second.Materials[index] : 0;
 	}
 	return 0;
@@ -222,7 +364,7 @@ QVector<QPair<uint32, uint>> CSceneBinding::placesOf(TMaterialId id) const
 		for (uint i = 0; i < it->second.Materials.size(); ++i)
 		{
 			if (it->second.Materials[i] == id)
-				places.append(qMakePair(it->second.Instance, i));
+				places.append(qMakePair(it->second.shown(), i));
 		}
 	}
 	return places;
@@ -251,7 +393,20 @@ NL3D::CMaterial CSceneBinding::withTextureSet(const NL3D::CMaterial &material) c
 
 void CSceneBinding::assign(TMaterialId id, const NL3D::CMaterial &material)
 {
-	const QVector<QPair<uint32, uint>> places = placesOf(id);
+	// every instance of the places, the hidden stand-in of a lightmapped node too (it is shown again as
+	// it is)
+	QVector<QPair<uint32, uint>> places;
+	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end() && id != 0; ++it)
+	{
+		for (uint i = 0; i < it->second.Materials.size(); ++i)
+		{
+			if (it->second.Materials[i] != id)
+				continue;
+			places.append(qMakePair(it->second.Instance, i));
+			if (it->second.LightmappedInstance)
+				places.append(qMakePair(it->second.LightmappedInstance, i));
+		}
+	}
 	if (places.isEmpty())
 		return;
 	const NL3D::CMaterial shown = withTextureSet(material);
@@ -261,7 +416,13 @@ void CSceneBinding::assign(TMaterialId id, const NL3D::CMaterial &material)
 		// a water shape or another class without a material list shows what its build made
 		if (!instance || place.second >= instance->Materials.size())
 			continue;
-		instance->Materials[place.second] = shown;
+		// a LightMap material of a lightmapped node: with its lightmaps
+		const SNodeInstance *node = nodeOfInstance(place.first);
+		NL3D::CMaterial lightmapped;
+		if (node && node->LightmappedInstance == place.first && lightmappedMaterial(*node, place.second, id, lightmapped))
+			instance->Materials[place.second] = lightmapped;
+		else
+			instance->Materials[place.second] = shown;
 		// a material that starts or stops blending moves its surfaces to the other pass
 		updatePasses(instance);
 		// an animated material puts the defaults of its shape back on every evaluation: they follow the edit
@@ -294,6 +455,7 @@ void CSceneBinding::refreshMaterials()
 	if (!m_Document)
 		return;
 	m_Built.clear();
+	m_BuiltLightmap.clear();
 	QVector<TMaterialId> ids;
 	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
 	{
@@ -311,6 +473,7 @@ void CSceneBinding::refreshMaterials()
 
 void CSceneBinding::onMaterialChanged(TMaterialId id)
 {
+	m_BuiltLightmap.remove(id);
 	if (m_Flash == id)
 		stopFlash();
 	if (!placesOf(id).isEmpty())
@@ -330,6 +493,8 @@ void CSceneBinding::onNodesRebuilt(const QVector<quint32> &rebuilt)
 		if (it != m_Nodes.end())
 		{
 			m_Core->removeInstance(it->second.Instance);
+			if (it->second.LightmappedInstance)
+				m_Core->removeInstance(it->second.LightmappedInstance);
 			m_Nodes.erase(it);
 		}
 	}
@@ -347,7 +512,10 @@ void CSceneBinding::onNodesRebuilt(const QVector<quint32> &rebuilt)
 		}
 	}
 	for (TMaterialId id : touched)
+	{
+		m_BuiltLightmap.remove(id);
 		buildMaterial(id);
+	}
 	if (playing)
 		setupAnimations();
 }
@@ -399,10 +567,10 @@ bool CSceneBinding::drawPickFrame(NLMISC::CBitmap &frame, std::vector<TMaterialI
 	std::vector<NL3D::UInstance> hidden;
 	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
 	{
-		NL3D::CMeshBaseInstance *instance = meshInstance(it->second.Instance);
+		NL3D::CMeshBaseInstance *instance = meshInstance(it->second.shown());
 		if (!instance)
 		{
-			NL3D::UInstance handle = m_Core->instance(it->second.Instance);
+			NL3D::UInstance handle = m_Core->instance(it->second.shown());
 			if (!handle.empty())
 			{
 				handle.hide();

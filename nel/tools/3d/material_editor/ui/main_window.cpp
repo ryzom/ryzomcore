@@ -60,6 +60,7 @@
 #include "ui/folder_tree_model.h"
 #include "ui/lighting_controller.h"
 #include "ui/lighting_panel.h"
+#include "viewport/lightmap_preview.h"
 #include "ui/material_list_model.h"
 #include "ui/material_panel.h"
 #include "ui/materials_panel.h"
@@ -444,10 +445,21 @@ void CMainWindow::createStatusBar()
 	m_DismissError->setText("Dismiss");
 	m_DismissError->setAutoRaise(true);
 	connect(m_DismissError, &QToolButton::clicked, this, &CMainWindow::clearError);
+	m_LightmapStatus = new QLabel();
+	m_LightmapStatus->setObjectName("lightmapStatus");
+	m_LightmapStatus->hide();
+	statusBar()->addPermanentWidget(m_LightmapStatus);
 	statusBar()->addPermanentWidget(m_ErrorIcon);
 	statusBar()->addPermanentWidget(m_ErrorLabel);
 	statusBar()->addPermanentWidget(m_DismissError);
 	clearError();
+}
+
+void CMainWindow::setLightmapStatus(const QString &text)
+{
+	m_LightmapStatus->setText(m_LightmapStatus->fontMetrics().elidedText(text, Qt::ElideRight, 420));
+	m_LightmapStatus->setToolTip(text);
+	m_LightmapStatus->setVisible(!text.isEmpty());
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -857,6 +869,12 @@ void CMainWindow::createLightingMenu()
 		connect(setMenu->addAction("All O&ff"), &QAction::triggered, this, [this, set]() { m_Lighting->setSetEnabled(set, false); });
 	}
 	menu->addSeparator();
+	m_LightmapsAction = menu->addAction("Light&maps");
+	m_LightmapsAction->setObjectName("lightmapsAction");
+	m_LightmapsAction->setCheckable(true);
+	m_LightmapsAction->setToolTip("LightMap materials with their lightmaps, calculated in the background (off: their Normal stand-ins lit by the lights)");
+	connect(m_LightmapsAction, &QAction::triggered, this, [this](bool checked) { m_Lighting->setLightmaps(checked); });
+	menu->addSeparator();
 	m_PresetGroup = new QActionGroup(this);
 	for (int i = 0; i < LightingPresetCount; ++i)
 	{
@@ -874,6 +892,7 @@ void CMainWindow::createLightingMenu()
 	connect(m_LightingPanelAction, &QAction::triggered, this, &CMainWindow::showLightingPanel);
 
 	connect(m_Lighting, &CLightingController::lightingChanged, this, &CMainWindow::updateLightingMenu);
+	connect(m_Lighting, &CLightingController::lightmapsChanged, this, &CMainWindow::updateLightingMenu);
 	connect(m_Lighting, &CLightingController::fileLightsChanged, this, &CMainWindow::rebuildFileLightsMenu);
 	rebuildFileLightsMenu();
 }
@@ -928,6 +947,11 @@ void CMainWindow::updateLightingMenu()
 			action->setChecked(light && light->Enabled);
 		}
 	}
+	m_LightmapsAction->setChecked(lighting.Lightmaps);
+	QString unavailable;
+	const bool available = !m_Lighting->lightmapPreview() || m_Lighting->lightmapPreview()->available(&unavailable);
+	m_LightmapsAction->setEnabled(available);
+	m_LightmapsAction->setToolTip(available ? QString("LightMap materials with their lightmaps, calculated in the background (off: their Normal stand-ins lit by the lights)") : unavailable);
 	// the preset the lighting matches; none checked when it matches none
 	const int preset = m_Lighting->preset();
 	const QList<QAction *> presets = m_PresetGroup->actions();

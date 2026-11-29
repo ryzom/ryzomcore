@@ -630,6 +630,23 @@ bool CMemoryMaterialList::previewMaterial(TMaterialId id, NL3D::CMaterial &mater
 	return true;
 }
 
+bool CMemoryMaterialList::previewLightmapMaterial(TMaterialId id, NL3D::CMaterial &material, QString &error)
+{
+	const CMemoryDocument::SMaterial *entry = m_Document->material(id);
+	if (!entry || entry->Entry.Kind == SMaterialEntry::KindMultiSub || entry->Params.Kind == NLMTL::MaterialOther)
+	{
+		error = QStringLiteral("There is no NeL material of this id.");
+		return false;
+	}
+	std::vector<std::string> errors;
+	if (!buildPreviewMaterial(entry->Params, m_Document->m_Resolver, material, nullptr, errors, nullptr, true))
+	{
+		error = errors.empty() ? QStringLiteral("The material does not build.") : fromStd(errors.front());
+		return false;
+	}
+	return true;
+}
+
 // ---------------------------------------------------------------------------------------------
 // CMemoryDocument
 

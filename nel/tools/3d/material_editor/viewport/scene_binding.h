@@ -96,6 +96,19 @@ public:
 	/// Builds and assigns every material again (the driver came, the list changed).
 	void refreshMaterials();
 
+	/// The lightmap preview: a node shows a lightmapped shape (its LightMap materials with their
+	/// lightmaps; lightmap_preview.h) instead of the document's stand-in. The shape's material indices are
+	/// the stand-in's; its LightMap materials show the document's material as the lightmapper's build
+	/// makes it (IMaterialList::previewLightmapMaterial) with the shape's lightmap stages, the others the
+	/// view's material. False when the node is not shown or the shape's materials do not match it.
+	bool setLightmappedShape(quint32 node, const NLMISC::CSmartPtr<NL3D::IShape> &shape, QString *error = nullptr);
+	/// Every node back to the document's stand-in: the stand-ins stayed, hidden, with their materials up
+	/// to date, so the view draws exactly as before the preview.
+	void clearLightmappedShapes();
+	bool isLightmapped(quint32 node) const;
+	/// The nodes shown, with their names (the preview finds the receivers' nodes by name).
+	std::vector<std::pair<quint32, QString>> shownNodes() const;
+
 	/// The material drawn at a pixel of the view (device pixels, top row 0); 0 for the background, a
 	/// shape without a document material, or a view without a driver.
 	TMaterialId pick(int x, int y);
@@ -135,6 +148,13 @@ private:
 	{
 		uint32 Instance = 0;
 		std::vector<TMaterialId> Materials;
+		QString Name;
+		NLMISC::CMatrix Matrix;
+		/// The lightmapped shape the node shows and its instance; the stand-in's instance is hidden then.
+		NLMISC::CSmartPtr<NL3D::IShape> Lightmapped;
+		uint32 LightmappedInstance = 0;
+		/// The instance drawn.
+		uint32 shown() const { return LightmappedInstance ? LightmappedInstance : Instance; }
 	};
 
 	struct SAnimation
@@ -154,6 +174,10 @@ private:
 	void addNode(const SPreviewNode &node);
 	void buildMaterial(TMaterialId id);
 	void assign(TMaterialId id, const NL3D::CMaterial &material);
+	/// The material a place of a lightmapped node shows for the document's material: its lightmap build
+	/// with the shape's lightmap stages; false when the place shows the view's material.
+	bool lightmappedMaterial(const SNodeInstance &node, uint index, TMaterialId id, NL3D::CMaterial &shown);
+	const SNodeInstance *nodeOfInstance(uint32 instance) const;
 	NL3D::CMaterial withTextureSet(const NL3D::CMaterial &material) const;
 	NL3D::CMeshBaseInstance *meshInstance(uint32 instance) const;
 	void onMaterialChanged(TMaterialId id);
@@ -167,6 +191,9 @@ private:
 	std::map<quint32, SNodeInstance> m_Nodes;
 	/// The built material of each document material, before the texture set.
 	QMap<TMaterialId, NL3D::CMaterial> m_Built;
+	/// Their lightmap builds (previewLightmapMaterial), for the places of lightmapped nodes; a failed
+	/// build keeps the error material.
+	QMap<TMaterialId, NL3D::CMaterial> m_BuiltLightmap;
 	uint m_TextureSet = 0;
 	int m_AssignCount = 0;
 

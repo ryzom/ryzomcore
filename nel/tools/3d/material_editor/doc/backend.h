@@ -35,6 +35,7 @@
 #include <QStringList>
 
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <utility>
@@ -148,7 +149,25 @@ public:
 	virtual bool holdsSharedBuild() const { return false; }
 	/// What the scene leaves out or assumes, for the panel; empty when nothing.
 	virtual std::string limits() const { return std::string(); }
+	/// After the collection, on the thread of the window: what it found wrong with the scene (textures of
+	/// its materials that are not found), one line each.
+	virtual std::vector<std::string> notes() const { return std::vector<std::string>(); }
 };
+
+/**
+ * The textures of a lightmap scene's materials name the files the build names (bare file names, which
+ * the standalone lightmapper finds through its texture search paths). The lightmapper loads the
+ * transparency textures of the shadow casting materials through NLMISC::CPath, whose search paths the
+ * editor leaves as they are: each name that is not a file is given the file the document's materials
+ * lead to for it (known: the lower case bare name of each texture string of the document, and of the
+ * file it resolves to, to that file), else the file of that name (or of its stem with png, tga, dds or
+ * jpg) in the folders, the first that has it. missing receives the names found nowhere (the
+ * lightmapper uses its dummy texture for them, as the tool does).
+ */
+void resolveLightmapSceneTextures(NL3D::CLightmapScene &scene, const std::map<std::string, std::string> &known, const std::vector<std::string> &folders,
+    std::vector<std::string> &missing);
+/// The files of the texture strings of a document's materials as resolveLightmapSceneTextures knows them.
+void documentTextureFiles(const CDocument &document, std::map<std::string, std::string> &known);
 
 class IBackend
 {

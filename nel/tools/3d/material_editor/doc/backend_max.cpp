@@ -1114,6 +1114,11 @@ public:
 	CEditedParams Params;
 	std::string ProjectName;
 	std::string Path;
+	/// Where the textures of the scene's materials are looked for: the project's texture folders, then
+	/// the folder of the file.
+	std::vector<std::string> TextureFolders;
+	std::map<std::string, std::string> TextureFiles;
+	std::vector<std::string> Missing;
 	const std::function<void(float)> *Progress = nullptr;
 
 	bool collect(NL3D::CLightmapScene &scene, std::string &error, const NLMISC::CAtomicInt *cancel, const std::function<void(float)> &progress) override
@@ -1139,7 +1144,10 @@ public:
 		const bool any = MAXSHAPE::collectLightmapScene(backend->scene(), ProjectName, options, scene);
 		Progress = nullptr;
 		if (any)
+		{
+			resolveLightmapSceneTextures(scene, TextureFiles, TextureFolders, Missing);
 			return true;
+		}
 		if (cancel && cancel->load())
 			return false;
 		error = "no node of '" + Path + "' is a lightmap receiver: none that the shape process exports has a material with the LightMap shader, "
@@ -1152,6 +1160,21 @@ public:
 			(*Progress)((float)done / (float)total);
 	}
 	bool holdsSharedBuild() const override { return true; }
+	std::vector<std::string> notes() const override
+	{
+		std::vector<std::string> notes;
+		if (!Missing.empty())
+		{
+			std::string names;
+			for (size_t i = 0; i < Missing.size(); ++i)
+				names += (i ? ", " : "") + Missing[i];
+			notes.push_back(NLMISC::toString("%u texture(s) of the scene's materials not found (the lightmapper takes its dummy texture for the "
+			                                 "transparency of a shadow casting material): ",
+			                    (uint)Missing.size())
+			    + names);
+		}
+		return notes;
+	}
 	std::string limits() const override
 	{
 		return "The scene of the shape exporter's --lm-scene, the receivers built from the materials as edited; multi-LOD receivers are not "
@@ -1187,6 +1210,10 @@ std::unique_ptr<ILightmapSceneSource> CMaxBackend::lightmapSceneSource(const CDo
 	source->Path = toUtf8(m_Context.Path);
 	// the texture names of the lightmaps start with the file's stem, as the exporter names them
 	source->ProjectName = NLMISC::CFile::getFilenameWithoutExtension(source->Path);
+	if (m_Context.AssetPaths)
+		source->TextureFolders = m_Context.AssetPaths->textureFolders();
+	source->TextureFolders.push_back(NLMISC::CFile::getPath(source->Path));
+	documentTextureFiles(document, source->TextureFiles);
 	// the edited materials, as the next build of the shapes reads them
 	for (size_t i = 0; i < ids.size(); ++i)
 	{

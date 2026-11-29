@@ -140,6 +140,13 @@ public:
 	const SLightingReport &lightingReport() const { return m_LightingReport; }
 	/// Where the lights are placed for the current camera and scene.
 	SLightingSpace lightingSpace() const;
+	/// The colours of the light groups of lightmapped instances (CScene::setLightGroupColor), set before
+	/// every frame: the lightmap preview switches and tints its layers with them (a black one is not drawn).
+	void setLightGroupColors(const std::vector<NLMISC::CRGBA> &colours);
+	const std::vector<NLMISC::CRGBA> &lightGroupColors() const { return m_LightGroupColors; }
+	/// The lightmaps a material of this view's driver draws at once: Direct3D 4 (its lightmap effects
+	/// take 1 to 4), OpenGL and OpenGL 3 256 (NL3D_DRV_MAX_LIGHTMAP).
+	uint lightmapsPerMaterial() const;
 	/// Texture set (multi bitmap) 0..7 on every instance, and on the ones added later.
 	void selectTextureSet(uint index);
 	uint textureSet() const { return m_TextureSet; }
@@ -158,6 +165,12 @@ private:
 
 	bool createInstance(SInstance &entry);
 	void destroyInstance(SInstance &entry);
+	/// The name of a shape in the scene's shape bank: one per shape object, whatever its instances.
+	std::string bankName(NL3D::IShape *shape);
+	/// The shapes no instance shows any more leave the bank once it holds their last reference (the
+	/// bank caches a shape only when its instance goes with that reference, and the view keeps its own
+	/// while it deletes the instance: without this they would stay in the bank with their textures).
+	void releaseRetiredShapes();
 	void updateScale();
 	void applyLights();
 	void releaseLights();
@@ -179,6 +192,10 @@ private:
 	bool m_ViewPlaced;
 
 	std::map<uint32, SInstance> m_Instances;
+	/// The bank name of each shape object in the bank, and the names whose shape no instance shows.
+	std::map<NL3D::IShape *, std::string> m_BankNames;
+	std::vector<std::string> m_Retired;
+	uint32 m_NextBankName = 1;
 	uint32 m_NextId;
 	uint32 m_TestObjectId;
 
@@ -188,6 +205,7 @@ private:
 	SLightingReport m_LightingReport;
 	/// The point light models of the scene, by light id.
 	std::map<std::string, NL3D::UPointLight> m_PointLights;
+	std::vector<NLMISC::CRGBA> m_LightGroupColors;
 	uint m_TextureSet;
 	double m_AnimationTime;
 };

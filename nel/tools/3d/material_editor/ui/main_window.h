@@ -162,6 +162,11 @@ public:
 
 	// --- status bar
 	void showHint(const QString &text, int timeout = 0);
+	/// The line of the lightmap preview in the status bar (its state and progress); empty hides it.
+	void setLightmapStatus(const QString &text);
+	QLabel *lightmapStatusLabel() const { return m_LightmapStatus; }
+	/// View > Lighting > Lightmaps, the switch of the Lighting panel for the keyboard.
+	QAction *lightmapsAction() const { return m_LightmapsAction; }
 	/// Stays until cleared or replaced; also written to the log.
 	void showError(const QString &text);
 	void clearError();
@@ -283,6 +288,8 @@ private:
 	// status bar
 	QLabel *m_ErrorIcon = nullptr;
 	QLabel *m_ErrorLabel = nullptr;
+	QLabel *m_LightmapStatus = nullptr;
+	QAction *m_LightmapsAction = nullptr;
 	QToolButton *m_DismissError = nullptr;
 	QString m_ErrorText;
 

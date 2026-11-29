@@ -161,6 +161,9 @@ class CConverterLightmapSource : public ILightmapSceneSource
 public:
 	std::string Bytes;
 	std::string Path;
+	std::vector<std::string> TextureFolders;
+	std::map<std::string, std::string> TextureFiles;
+	std::vector<std::string> Missing;
 
 	bool collect(NL3D::CLightmapScene &scene, std::string &error, const NLMISC::CAtomicInt *cancel, const std::function<void(float)> &progress) override
 	{
@@ -206,9 +209,22 @@ public:
 			error = "the lightmap scene of '" + Path + "' has no receiver";
 			return false;
 		}
+		resolveLightmapSceneTextures(scene, TextureFiles, TextureFolders, Missing);
 		if (progress)
 			progress(1.f);
 		return true;
+	}
+	std::vector<std::string> notes() const override
+	{
+		std::vector<std::string> notes;
+		if (!Missing.empty())
+		{
+			std::string names;
+			for (size_t i = 0; i < Missing.size(); ++i)
+				names += (i ? ", " : "") + Missing[i];
+			notes.push_back(NLMISC::toString("%u texture(s) of the scene's materials not found: ", (uint)Missing.size()) + names);
+		}
+		return notes;
 	}
 	std::string limits() const override
 	{
@@ -401,7 +417,6 @@ void CAssimpBackend::readModelFile()
 std::unique_ptr<ILightmapSceneSource> CAssimpBackend::lightmapSceneSource(const CDocument &document, const std::shared_ptr<IBackend> &self,
     QString &reason) const
 {
-	(void)document;
 	(void)self;
 	if (!m_NelSource || m_LightmapMaterials.empty())
 	{
@@ -415,6 +430,10 @@ std::unique_ptr<ILightmapSceneSource> CAssimpBackend::lightmapSceneSource(const 
 	std::unique_ptr<CConverterLightmapSource> source(new CConverterLightmapSource());
 	source->Bytes = m_ModelBytes;
 	source->Path = m_Path;
+	if (m_Context.AssetPaths)
+		source->TextureFolders = m_Context.AssetPaths->textureFolders();
+	source->TextureFolders.push_back(NLMISC::CFile::getPath(m_Path));
+	documentTextureFiles(document, source->TextureFiles);
 	return std::unique_ptr<ILightmapSceneSource>(source.release());
 }
 

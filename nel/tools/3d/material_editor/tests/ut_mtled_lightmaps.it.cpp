@@ -1,0 +1,1285 @@
+/**
+ * \file ut_mtled_lightmaps.it.cpp
+ * \brief The lightmap preview of the view: the background calculation, the layers, the stand-ins
+ * shown again exactly, the cancellations, the lightmaps against the standalone lightmapper's, on a
+ * scene built in code and on files of the graphics checkout, with every driver.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include <QAction>
+#include <QApplication>
+#include <QCheckBox>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
+#include <QImage>
+#include <QLabel>
+#include <QSettings>
+
+#include "editor_settings.h"
+#include "integration_support.h"
+#include "memory_document.h"
+#include "review_support.h"
+#include "test_tree.h"
+#include "ui/lighting_controller.h"
+#include "ui/lighting_panel.h"
+#include "ui/main_window.h"
+#include "ui/sample_cache.h"
+#include "ui/session_controller.h"
+#include "viewport/hidden_window.h"
+#include "viewport/lightmap_preview.h"
+#include "viewport/sample_renderer.h"
+#include "viewport/scene_binding.h"
+#include "viewport/viewport_core.h"
+#include "viewport/viewport_widget.h"
+
+#include "doc/backend.h"
+#include "doc/document.h"
+#include "nel_material/material_logic.h"
+#include "shape_lightmapper/lightmap_writer.h"
+
+#include <nel/misc/atomic.h>
+#include <nel/misc/bitmap.h>
+#include <nel/misc/displayer.h>
+#include <nel/misc/log.h>
+#include <nel/misc/file.h>
+#include <nel/misc/mem_stream.h>
+#include <nel/misc/path.h>
+
+#include <nel/3d/driver_user.h>
+#include <nel/3d/lightmap_scene.h>
+#include <nel/3d/mesh.h>
+#include <nel/3d/mesh_lightmapper.h>
+#include <nel/3d/u_driver.h>
+
+#include <atomic>
+#include <condition_variable>
+#include <cmath>
+#include <iostream>
+#include <map>
+#include <mutex>
+
+#ifdef NL_OS_WINDOWS
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <psapi.h>
+#ifdef _MSC_VER
+#pragma comment(lib, "psapi.lib")
+#endif
+#endif
+
+#include <gtest/gtest.h>
+
+using namespace NL3D;
+using NLMISC::CRGBA;
+using NLMISC::CVector;
+
+namespace {
+
+const uint32 s_Size = 320;
+
+/**
+ * Watches the warnings while a driver starts: the OpenGL 3 driver falls back to its per-material shaders
+ * when its mega vertex program does not compile, and then stops on an assertion for every LightMap
+ * material (CDriverGL3::setupLightMapPass, driver_opengl3_material.cpp): the tests that draw lightmaps
+ * with it are skipped then, with that reason.
+ */
+class CDriverFallbackWatch : public NLMISC::IDisplayer
+{
+public:
+	CDriverFallbackWatch()
+	    : NLMISC::IDisplayer("lightmap test driver watch")
+	{
+		// the logs of NeL exist from the first one on
+		NLMISC::createDebug();
+		NLMISC::INelContext::getInstance().getWarningLog()->addDisplayer(this);
+	}
+	~CDriverFallbackWatch() override { NLMISC::INelContext::getInstance().getWarningLog()->removeDisplayer(this); }
+	bool Fallback = false;
+
+protected:
+	void doDisplay(const NLMISC::CLog::TDisplayInfo &args, const char *message) override
+	{
+		(void)args;
+		if (std::string(message).find("Failed to init mega vertex programs") != std::string::npos)
+			Fallback = true;
+	}
+};
+
+const char *s_Gl3Fallback = "the OpenGL 3 driver of this machine runs its per-material shaders (its mega vertex program does not compile here), and "
+                            "with them it stops on an assertion for every LightMap material (CDriverGL3::setupLightMapPass): a driver defect";
+
+QString lightmapReviewDir()
+{
+	const QString dir = QString(MTLED_REVIEW_LIGHTMAPS_OUTPUT);
+	QDir().mkpath(dir);
+	return dir;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The scene built in code: a floor and two walls (receivers), a pillar (an occluder), a sun in group 0
+// shining toward -X and down, a lamp in group 1 by the back wall
+
+void addQuad(CMesh::CMeshBuild &mb, const CVector &p0, const CVector &p1, const CVector &p2, const CVector &p3, sint32 material)
+{
+	const uint32 base = (uint32)mb.Vertices.size();
+	mb.Vertices.push_back(p0);
+	mb.Vertices.push_back(p1);
+	mb.Vertices.push_back(p2);
+	mb.Vertices.push_back(p3);
+	CVector normal = (p1 - p0) ^ (p2 - p0);
+	normal.normalize();
+	const NLMISC::CUV uv[4] = { NLMISC::CUV(0, 0), NLMISC::CUV(1, 0), NLMISC::CUV(1, 1), NLMISC::CUV(0, 1) };
+	const uint32 idx[2][3] = { { 0, 1, 2 }, { 0, 2, 3 } };
+	for (uint f = 0; f < 2; ++f)
+	{
+		CMesh::CFace face;
+		face.MaterialId = material;
+		face.SmoothGroup = 1;
+		for (uint c = 0; c < 3; ++c)
+		{
+			CMesh::CCorner &corner = face.Corner[c];
+			corner.Vertex = base + idx[f][c];
+			corner.Normal = normal;
+			corner.Uvws[0] = NLMISC::CUVW(uv[idx[f][c]].U, uv[idx[f][c]].V, 0.f);
+			corner.Uvws[1] = NLMISC::CUVW(uv[idx[f][c]].U, uv[idx[f][c]].V, 0.f);
+			corner.Color = CRGBA::White;
+			corner.Specular = CRGBA::Black;
+		}
+		mb.Faces.push_back(face);
+	}
+}
+
+void initMeshBuild(CMesh::CMeshBuild &mb, bool lightmapped)
+{
+	mb.VertexFlags = CVertexBuffer::PositionFlag | CVertexBuffer::NormalFlag | CVertexBuffer::TexCoord0Flag | CVertexBuffer::PrimaryColorFlag;
+	if (lightmapped)
+		mb.VertexFlags |= CVertexBuffer::TexCoord1Flag;
+	for (uint i = 0; i < CVertexBuffer::MaxStage; ++i)
+	{
+		mb.NumCoords[i] = 2;
+		mb.UVRouting[i] = (uint8)i;
+	}
+}
+
+CMaterial lightmapMaterial()
+{
+	CMaterial m;
+	m.initLighted();
+	m.setShader(CMaterial::LightMap);
+	m.setDiffuse(CRGBA(255, 255, 255));
+	return m;
+}
+
+void addPart(CLightmapScene &scene, const std::string &name, const CVector &p0, const CVector &p1, const CVector &p2, const CVector &p3)
+{
+	CLightmapReceiver recv;
+	recv.NodeName = name;
+	recv.BaseBuild.Materials.push_back(lightmapMaterial());
+	recv.BaseBuild.bCastShadows = true;
+	recv.BaseBuild.bRcvShadows = true;
+	CLightmapReceiverGeom geom;
+	geom.NodeName = name;
+	initMeshBuild(geom.MeshBuild, true);
+	addQuad(geom.MeshBuild, p0, p1, p2, p3, 0);
+	geom.LumelSizeMul = 1.f;
+	geom.FirstMaterial = 0;
+	recv.Geoms.push_back(geom);
+	recv.DistMax = -1.f;
+	scene.Receivers.push_back(recv);
+	CLightmapSceneMesh occ;
+	occ.NodeName = name;
+	occ.BaseBuild = recv.BaseBuild;
+	occ.MeshBuild = geom.MeshBuild;
+	scene.Occluders.push_back(occ);
+}
+
+/// The pillar: a cube of a metre over the floor at (2, 2, 1).
+const CVector s_PillarMin(1.5f, 1.5f, 0.5f);
+const CVector s_PillarMax(2.5f, 2.5f, 1.5f);
+/// A point of the floor in the pillar's shadow (the sun shines toward -X and down at 45 degrees), and
+/// one in the sun.
+const CVector s_InShadow(0.7f, 2.0f, 0.f);
+const CVector s_InSun(3.4f, 0.8f, 0.f);
+
+CLightmapScene makeRoom()
+{
+	CLightmapScene scene;
+	scene.ProjectName = "room";
+	addPart(scene, "floor", CVector(0, 0, 0), CVector(4, 0, 0), CVector(4, 4, 0), CVector(0, 4, 0));
+	addPart(scene, "wall_x", CVector(0, 0, 0), CVector(0, 4, 0), CVector(0, 4, 3), CVector(0, 0, 3));
+	addPart(scene, "wall_y", CVector(0, 4, 0), CVector(4, 4, 0), CVector(4, 4, 3), CVector(0, 4, 3));
+	{
+		CLightmapSceneMesh occ;
+		occ.NodeName = "pillar";
+		CMaterial m;
+		m.initLighted();
+		occ.BaseBuild.Materials.push_back(m);
+		occ.BaseBuild.bCastShadows = true;
+		initMeshBuild(occ.MeshBuild, false);
+		const CVector &a = s_PillarMin;
+		const CVector &b = s_PillarMax;
+		addQuad(occ.MeshBuild, CVector(a.x, a.y, b.z), CVector(b.x, a.y, b.z), CVector(b.x, b.y, b.z), CVector(a.x, b.y, b.z), 0);
+		addQuad(occ.MeshBuild, CVector(a.x, a.y, a.z), CVector(a.x, b.y, a.z), CVector(b.x, b.y, a.z), CVector(b.x, a.y, a.z), 0);
+		addQuad(occ.MeshBuild, CVector(a.x, a.y, a.z), CVector(b.x, a.y, a.z), CVector(b.x, a.y, b.z), CVector(a.x, a.y, b.z), 0);
+		addQuad(occ.MeshBuild, CVector(b.x, a.y, a.z), CVector(b.x, b.y, a.z), CVector(b.x, b.y, b.z), CVector(b.x, a.y, b.z), 0);
+		addQuad(occ.MeshBuild, CVector(b.x, b.y, a.z), CVector(a.x, b.y, a.z), CVector(a.x, b.y, b.z), CVector(b.x, b.y, b.z), 0);
+		addQuad(occ.MeshBuild, CVector(a.x, b.y, a.z), CVector(a.x, a.y, a.z), CVector(a.x, a.y, b.z), CVector(a.x, b.y, b.z), 0);
+		scene.Occluders.push_back(occ);
+	}
+	CLightmapLight sun;
+	sun.Name = "sun";
+	sun.Type = CLightmapLight::LightDir;
+	sun.Direction = CVector(-1.f, 0.f, -1.f).normed();
+	sun.Diffuse = CRGBA(230, 220, 200);
+	sun.Specular = sun.Diffuse;
+	sun.Ambient = CRGBA(0, 0, 0);
+	sun.bCastShadow = true;
+	sun.LightGroup = 0;
+	scene.Lights.push_back(sun);
+	CLightmapLight lamp;
+	lamp.Name = "lamp";
+	lamp.Type = CLightmapLight::LightPoint;
+	lamp.Position = CVector(2.f, 3.5f, 2.5f);
+	lamp.rRadiusMin = 1.f;
+	lamp.rRadiusMax = 5.f;
+	lamp.Diffuse = CRGBA(120, 150, 255);
+	lamp.Specular = lamp.Diffuse;
+	lamp.Ambient = CRGBA(0, 0, 0);
+	lamp.bCastShadow = true;
+	lamp.LightGroup = 1;
+	scene.Lights.push_back(lamp);
+	return scene;
+}
+
+/// The stand-in of a receiver, as the editor builds it: its geometry with the Normal shader.
+IShape *standIn(const CLightmapReceiver &receiver)
+{
+	CMeshBase::CMeshBaseBuild base = receiver.BaseBuild;
+	for (CMaterial &material : base.Materials)
+		material.setShader(CMaterial::Normal);
+	CMesh::CMeshBuild build = receiver.Geoms[0].MeshBuild;
+	CMesh *mesh = new CMesh();
+	mesh->build(base, build);
+	return mesh;
+}
+
+/// Holds a collection until released (the tests that cancel while it runs); a cancel ends the wait.
+class CGate
+{
+public:
+	void wait(const NLMISC::CAtomicInt *cancel)
+	{
+		std::unique_lock<std::mutex> lock(m_Mutex);
+		++Waiting;
+		while (!m_Open && !(cancel && cancel->load()))
+			m_Released.wait_for(lock, std::chrono::milliseconds(5));
+	}
+	void release()
+	{
+		std::lock_guard<std::mutex> lock(m_Mutex);
+		m_Open = true;
+		m_Released.notify_all();
+	}
+	void close()
+	{
+		std::lock_guard<std::mutex> lock(m_Mutex);
+		m_Open = false;
+		Waiting = 0;
+	}
+	std::atomic<int> Waiting { 0 };
+
+private:
+	std::mutex m_Mutex;
+	std::condition_variable m_Released;
+	bool m_Open = true;
+};
+
+/// A source that gives a copy of a scene, or wraps another source, after its gate.
+class CTestSource : public NLMTLDOC::ILightmapSceneSource
+{
+public:
+	CLightmapScene Scene;
+	std::shared_ptr<NLMTLDOC::ILightmapSceneSource> Inner;
+	CGate *Gate = nullptr;
+	std::atomic<int> *Collections = nullptr;
+
+	bool collect(CLightmapScene &scene, std::string &error, const NLMISC::CAtomicInt *cancel, const std::function<void(float)> &progress) override
+	{
+		if (Collections)
+			++*Collections;
+		if (Gate)
+			Gate->wait(cancel);
+		if (cancel && cancel->load())
+			return false;
+		if (Inner)
+			return Inner->collect(scene, error, cancel, progress);
+		scene = Scene;
+		return true;
+	}
+	bool holdsSharedBuild() const override { return Inner && Inner->holdsSharedBuild(); }
+	std::vector<std::string> notes() const override { return Inner ? Inner->notes() : std::vector<std::string>(); }
+};
+
+#ifdef NL_OS_WINDOWS
+
+/// The view of a memory document of the scene in code, in a hidden window, with its lighting and its
+/// lightmap preview.
+class CCodeView
+{
+public:
+	explicit CCodeView(TViewportDriver driver)
+	    : m_Window(s_Size, s_Size)
+	    , m_Store(m_Scratch.filePath("settings.ini"), QSettings::IniFormat)
+	    , m_Settings(&m_Store)
+	    , Document(m_Scratch.filePath("room.max"))
+	    , Binding(&Core)
+	{
+		Scene = makeRoom();
+		if (!m_Window.isValid())
+		{
+			Error = "the hidden window could not be made";
+		}
+		else
+		{
+			CDriverFallbackWatch watch;
+			Ready = Core.init(driver, m_Window.child(), s_Size, s_Size, Error);
+			if (Ready && driver == ViewportOpenGl3 && watch.Fallback)
+			{
+				Ready = false;
+				Error = std::string(s_Gl3Fallback) + ": cannot be loaded for lightmaps";
+			}
+		}
+		Lighting = new CLightingController(&m_Settings, &Core);
+		Preview = new CLightmapPreview(Lighting, &Binding, &Core);
+		Preview->setSettleDelay(0);
+		Lighting->setLightmapPreview(Preview);
+		QObject::connect(&Binding, &CSceneBinding::documentShown, Preview, &CLightmapPreview::setDocument);
+		Preview->setSourceFactory([this](IEditorDocument *) {
+			SLightmapSource source;
+			std::shared_ptr<CTestSource> test = std::make_shared<CTestSource>();
+			test->Scene = Scene;
+			test->Gate = &Gate;
+			test->Collections = &Collections;
+			source.Source = test;
+			return source;
+		});
+		NLMTL::CMaterialParams params = NLMTL::newMaterialParams("plaster");
+		NLMTL::applyShaderType(params, NLMTL::ShaderLightMap);
+		params.Slots[0].Enabled = false;
+		const TMaterialId plaster = Document.addMaterial(params);
+		NLMISC::CMatrix identity;
+		identity.identity();
+		for (const CLightmapReceiver &receiver : Scene.Receivers)
+			Document.addNode(QString::fromStdString(receiver.NodeName), standIn(receiver), identity, std::vector<TMaterialId>(1, plaster));
+		Binding.setDocument(&Document);
+		// over the floor from +X and -Y: the shadow of the pillar and the sun on the floor in sight
+		const CVector position(7.f, -3.5f, 6.f);
+		const CVector target(1.8f, 2.f, 0.3f);
+		const CVector j = (target - position).normed();
+		const CVector i = (j ^ CVector::K).normed();
+		NLMISC::CMatrix camera;
+		camera.identity();
+		camera.setRot(i, j, i ^ j, true);
+		camera.setPos(position);
+		Core.navigation().setMatrix(camera);
+		Core.navigation().setTarget(target);
+		// the lights of the view off: the stand-ins in an even light, the lightmaps alone
+		SLighting lighting;
+		lighting.Ambient = CRGBA(90, 90, 90);
+		Lighting->setLighting(lighting);
+	}
+	~CCodeView()
+	{
+		Preview->shutdown();
+		Lighting->setLightmapPreview(nullptr);
+		delete Preview;
+		Binding.setDocument(nullptr);
+		Core.release();
+		delete Lighting;
+	}
+
+	bool frame(NLMISC::CBitmap &bitmap)
+	{
+		QApplication::processEvents();
+		if (!Core.render(false))
+			return false;
+		Core.readBack(bitmap);
+		return bitmap.getWidth() == s_Size && bitmap.getHeight() == s_Size;
+	}
+
+	QPoint pixelOf(const CVector &world)
+	{
+		Core.updateFrustum();
+		const NLMISC::CMatrix view = Core.navigation().getViewMatrix().inverted();
+		const CVector p = Core.frustum().project(view * world);
+		return QPoint((int)(p.x * (float)s_Size), (int)((1.f - p.y) * (float)s_Size));
+	}
+
+	float luma(const NLMISC::CBitmap &frame, const CVector &world)
+	{
+		const QPoint centre = pixelOf(world);
+		double sum = 0.0;
+		int count = 0;
+		for (int y = centre.y() - 2; y <= centre.y() + 2; ++y)
+		{
+			for (int x = centre.x() - 2; x <= centre.x() + 2; ++x)
+			{
+				const CRGBA pixel = frame.getPixelColor(x, y);
+				sum += ((double)pixel.R + pixel.G + pixel.B) / 3.0;
+				++count;
+			}
+		}
+		return (float)(sum / count);
+	}
+
+	bool waitDone(int msecs = 120000)
+	{
+		return waitUntil(
+		    [this]() {
+			    const TLightmapState state = Preview->status().State;
+			    return !Preview->runningWorks() && (state == LightmapDone || state == LightmapFailed || state == LightmapPaused);
+		    },
+		    msecs);
+	}
+	bool waitIdle(int msecs = 60000)
+	{
+		return waitUntil([this]() { return Preview->runningWorks() == 0; }, msecs);
+	}
+
+private:
+	CScratchDir m_Scratch;
+	CHiddenWindow m_Window;
+	QSettings m_Store;
+	CEditorSettings m_Settings;
+
+public:
+	CViewportCore Core;
+	CMemoryDocument Document;
+	CSceneBinding Binding;
+	CLightingController *Lighting = nullptr;
+	CLightmapPreview *Preview = nullptr;
+	CLightmapScene Scene;
+	CGate Gate;
+	std::atomic<int> Collections { 0 };
+	bool Ready = false;
+	std::string Error;
+};
+
+bool equalFrames(const NLMISC::CBitmap &a, const NLMISC::CBitmap &b)
+{
+	return a.getWidth() == b.getWidth() && a.getHeight() == b.getHeight() && a.getPixels().size() == b.getPixels().size()
+	    && std::memcmp(&a.getPixels()[0], &b.getPixels()[0], a.getPixels().size()) == 0;
+}
+
+int nodesLightmapped(CSceneBinding &binding)
+{
+	int count = 0;
+	for (const std::pair<quint32, QString> &node : binding.shownNodes())
+		count += binding.isLightmapped(node.first) ? 1 : 0;
+	return count;
+}
+
+void checkCodeScene(TViewportDriver driver)
+{
+	CCodeView v(driver);
+	if (!v.Ready)
+	{
+		if (v.Error.find("cannot be loaded") != std::string::npos)
+			GTEST_SKIP() << v.Error;
+		FAIL() << v.Error;
+	}
+	const QString tag = QString::fromLatin1(viewportDriverName(driver));
+	NLMISC::CBitmap standIn, lit, frame;
+	ASSERT_TRUE(v.frame(standIn));
+	CSampleRenderer::toImage(standIn).save(lightmapReviewDir() + QString("/code_%1_standin.png").arg(tag));
+	// the stand-ins have no shadows: the floor is as bright in the pillar's shadow as in the sun
+	EXPECT_NEAR(v.luma(standIn, s_InShadow), v.luma(standIn, s_InSun), 6.f);
+
+	v.Lighting->setLightmaps(true);
+	ASSERT_TRUE(v.waitDone()) << v.Preview->status().Text.toStdString();
+	ASSERT_EQ(v.Preview->status().State, LightmapDone) << v.Preview->status().Text.toStdString();
+	EXPECT_EQ(v.Preview->status().Lit, 3u);
+	EXPECT_EQ(nodesLightmapped(v.Binding), 3);
+	EXPECT_EQ(v.Preview->counters().Collections, 1u);
+	ASSERT_TRUE(v.frame(lit));
+	CSampleRenderer::toImage(lit).save(lightmapReviewDir() + QString("/code_%1_lightmaps.png").arg(tag));
+	// the shadow of the pillar is in the lightmap
+	const float shadow = v.luma(lit, s_InShadow);
+	const float sun = v.luma(lit, s_InSun);
+	EXPECT_LT(shadow * 2.f, sun) << "shadow " << shadow << " sun " << sun;
+	EXPECT_FALSE(equalFrames(standIn, lit));
+
+	// the layers: the sun's group 0 and the lamp's group 1; the sun's switched off without a calculation
+	const std::vector<SLightmapLayerState> layers = v.Preview->layers();
+	ASSERT_EQ(layers.size(), 2u);
+	EXPECT_EQ(layers[0].Id, "group.0");
+	EXPECT_EQ(layers[1].Id, "group.1");
+	const uint runsBefore = v.Preview->counters().Runs;
+	const uint preparesBefore = v.Preview->counters().Prepares;
+	QString error;
+	const bool off = false, on = true;
+	ASSERT_TRUE(v.Preview->setLayer("group.0", &off, nullptr, error)) << error.toStdString();
+	ASSERT_TRUE(v.frame(frame));
+	EXPECT_LT(v.luma(frame, s_InSun), sun * 0.7f);
+	CSampleRenderer::toImage(frame).save(lightmapReviewDir() + QString("/code_%1_sun_layer_off.png").arg(tag));
+	ASSERT_TRUE(v.Preview->setLayer("group.0", &on, nullptr, error)) << error.toStdString();
+	ASSERT_TRUE(v.frame(frame));
+	EXPECT_TRUE(equalFrames(frame, lit));
+	// a tint of a layer, the day and night of the game
+	const CRGBA red(255, 0, 0);
+	ASSERT_TRUE(v.Preview->setLayer("group.0", nullptr, &red, error)) << error.toStdString();
+	ASSERT_TRUE(v.frame(frame));
+	const CRGBA tinted = frame.getPixelColor(v.pixelOf(s_InSun).x(), v.pixelOf(s_InSun).y());
+	EXPECT_GT((int)tinted.R, (int)tinted.G + 20);
+	const CRGBA white = CRGBA::White;
+	ASSERT_TRUE(v.Preview->setLayer("group.0", nullptr, &white, error));
+	EXPECT_EQ(v.Preview->counters().Runs, runsBefore);
+	EXPECT_EQ(v.Preview->counters().Prepares, preparesBefore);
+	EXPECT_EQ(v.Collections.load(), 1);
+
+	// the Scene sun: switched on it is baked (the scene is prepared again, not collected)
+	SLight sceneSun = *v.Lighting->lighting().find("scene.sun");
+	sceneSun.Enabled = true;
+	sceneSun.Diffuse = CRGBA::White;
+	sceneSun.Azimuth = 0.f;
+	sceneSun.Elevation = 60.f;
+	v.Lighting->updateLight(sceneSun);
+	ASSERT_TRUE(waitUntil([&v]() { return v.Preview->status().State != LightmapDone; }, 5000));
+	ASSERT_TRUE(v.waitDone()) << v.Preview->status().Text.toStdString();
+	EXPECT_EQ(v.Preview->counters().Runs, runsBefore + 1);
+	EXPECT_EQ(v.Collections.load(), 1);
+	const TLightmapSceneMode mode = v.Preview->sceneMode();
+	// OpenGL draws 256 lightmaps of a material, Direct3D 4: two layers of the file leave room for 2
+	EXPECT_EQ(mode, driver == ViewportDirect3d ? SceneModeShared : SceneModeSeparate) << v.Preview->layerRule().toStdString();
+	const std::vector<SLightmapLayerState> withSun = v.Preview->layers();
+	ASSERT_EQ(withSun.size(), 3u);
+	EXPECT_TRUE(withSun[2].Editor);
+	EXPECT_EQ(withSun[2].Id, mode == SceneModeSeparate ? std::string("scene.sun") : std::string("scene"));
+	EXPECT_EQ(v.Preview->lightUse(*v.Lighting->lighting().find("scene.sun")).Use, LightmapUseBaked);
+	ASSERT_TRUE(v.frame(lit));
+	CSampleRenderer::toImage(lit).save(lightmapReviewDir() + QString("/code_%1_scene_sun.png").arg(tag));
+	// its colour: a tint of its layer in a layer of its own, baked in the shared one
+	const uint runs = v.Preview->counters().Runs;
+	sceneSun.Diffuse = CRGBA(255, 60, 60);
+	v.Lighting->updateLight(sceneSun);
+	if (mode == SceneModeSeparate)
+	{
+		QApplication::processEvents();
+		ASSERT_TRUE(v.frame(frame));
+		EXPECT_FALSE(equalFrames(frame, lit));
+		EXPECT_EQ(v.Preview->counters().Runs, runs);
+		// and its check: the layer, without a calculation
+		sceneSun.Enabled = false;
+		v.Lighting->updateLight(sceneSun);
+		QApplication::processEvents();
+		EXPECT_EQ(v.Preview->counters().Runs, runs);
+		EXPECT_EQ(v.Preview->lightUse(*v.Lighting->lighting().find("scene.sun")).Use, LightmapUseBaked);
+		sceneSun.Enabled = true;
+		v.Lighting->updateLight(sceneSun);
+	}
+	else
+	{
+		ASSERT_TRUE(waitUntil([&v, runs]() { return v.Preview->counters().Runs > runs; }, 5000));
+		ASSERT_TRUE(v.waitDone());
+		EXPECT_EQ(v.Preview->counters().Runs, runs + 1);
+	}
+	// its direction calculates again
+	const uint beforeTurn = v.Preview->counters().Runs;
+	sceneSun.Azimuth = 120.f;
+	v.Lighting->updateLight(sceneSun);
+	ASSERT_TRUE(waitUntil([&v, beforeTurn]() { return v.Preview->counters().Runs > beforeTurn; }, 5000));
+	ASSERT_TRUE(v.waitDone());
+	EXPECT_EQ(v.Collections.load(), 1);
+	// the lighting of the stand-ins' picture again
+	SLight defaults;
+	builtinLight("scene.sun", defaults);
+	v.Lighting->updateLight(defaults);
+	ASSERT_TRUE(v.waitDone());
+
+	// off: exactly the picture of before
+	v.Lighting->setLightmaps(false);
+	QApplication::processEvents();
+	ASSERT_TRUE(v.frame(frame));
+	EXPECT_TRUE(equalFrames(frame, standIn));
+	EXPECT_EQ(nodesLightmapped(v.Binding), 0);
+}
+
+#endif
+
+} // namespace
+
+#ifdef NL_OS_WINDOWS
+
+TEST(CUTMtledLightmaps, codeSceneOpenGl)
+{
+	checkCodeScene(ViewportOpenGl);
+}
+
+TEST(CUTMtledLightmaps, codeSceneOpenGl3)
+{
+	checkCodeScene(ViewportOpenGl3);
+}
+
+TEST(CUTMtledLightmaps, codeSceneDirect3d)
+{
+	checkCodeScene(ViewportDirect3d);
+}
+
+TEST(CUTMtledLightmaps, cancellations)
+{
+	CCodeView v(ViewportOpenGl);
+	if (!v.Ready)
+		GTEST_SKIP() << v.Error;
+
+	// off during a calculation: nothing of it is applied, the stand-ins stay
+	v.Gate.close();
+	v.Lighting->setLightmaps(true);
+	ASSERT_TRUE(waitUntil([&v]() { return v.Gate.Waiting.load() > 0; }, 10000));
+	v.Lighting->setLightmaps(false);
+	v.Gate.release();
+	ASSERT_TRUE(v.waitIdle());
+	QApplication::processEvents();
+	EXPECT_EQ(v.Preview->counters().Applied, 0u);
+	EXPECT_EQ(nodesLightmapped(v.Binding), 0);
+	EXPECT_EQ(v.Preview->status().State, LightmapOff);
+
+	// on again: the scene the work kept is prepared again, not collected
+	const int kept = v.Collections.load();
+	v.Lighting->setLightmaps(true);
+	ASSERT_TRUE(waitUntil([&v]() { return v.Preview->status().State != LightmapOff; }, 5000));
+	ASSERT_TRUE(v.waitDone()) << v.Preview->status().Text.toStdString();
+	EXPECT_EQ(v.Preview->status().State, LightmapDone);
+	EXPECT_EQ(nodesLightmapped(v.Binding), 3);
+
+	// an edit that changes what the lightmapper reads: the scene is collected again; a second one during
+	// that collection drops its run, and the next one collects once more
+	const TMaterialId plaster = v.Document.findMaterial("plaster");
+	IMaterialEditTarget *target = v.Document.materials()->editTarget(plaster);
+	ASSERT_NE(target, nullptr);
+	v.Gate.close();
+	target->requestEdit(NLMTL::CParamKey(NLMTL::P_cDiffuse), NLMTL::CParamValue::fromColor(NLMTL::CColorF(0.5f, 0.5f, 0.5f)), SInteraction::single());
+	ASSERT_TRUE(waitUntil([&v]() { return v.Gate.Waiting.load() > 0; }, 10000)) << v.Preview->status().Text.toStdString();
+	EXPECT_EQ(nodesLightmapped(v.Binding), 0);
+	const uint dropped = v.Preview->counters().Applied;
+	target->requestEdit(NLMTL::CParamKey(NLMTL::P_cDiffuse), NLMTL::CParamValue::fromColor(NLMTL::CColorF(0.6f, 0.6f, 0.6f)), SInteraction::single());
+	QApplication::processEvents();
+	v.Gate.release();
+	ASSERT_TRUE(v.waitDone());
+	EXPECT_EQ(v.Preview->status().State, LightmapDone);
+	EXPECT_EQ(v.Collections.load(), kept + 2);
+	EXPECT_EQ(nodesLightmapped(v.Binding), 3);
+	EXPECT_EQ(v.Preview->counters().Applied, dropped + 3);
+	// an edit only drawn (no change of what the lightmapper reads) calculates nothing
+	const uint runs = v.Preview->counters().Runs;
+	target->requestEdit(NLMTL::CParamKey(NLMTL::P_bUnlighted), NLMTL::CParamValue::fromBool(true), SInteraction::single());
+	QApplication::processEvents();
+	QApplication::processEvents();
+	EXPECT_EQ(v.Preview->counters().Runs, runs);
+	EXPECT_EQ(nodesLightmapped(v.Binding), 3);
+
+	// another model shown during a calculation: the first pauses, the second calculates; the first goes
+	// on when it is shown again
+	CMemoryDocument *other = new CMemoryDocument(QDir::tempPath() + "/other.max");
+	{
+		NLMTL::CMaterialParams params = NLMTL::newMaterialParams("plaster");
+		NLMTL::applyShaderType(params, NLMTL::ShaderLightMap);
+		params.Slots[0].Enabled = false;
+		const TMaterialId id = other->addMaterial(params);
+		NLMISC::CMatrix identity;
+		identity.identity();
+		for (const CLightmapReceiver &receiver : v.Scene.Receivers)
+			other->addNode(QString::fromStdString(receiver.NodeName), standIn(receiver), identity, std::vector<TMaterialId>(1, id));
+	}
+	v.Gate.close();
+	v.Binding.setDocument(other);
+	ASSERT_TRUE(waitUntil([&v]() { return v.Gate.Waiting.load() > 0; }, 10000));
+	v.Binding.setDocument(&v.Document);
+	v.Gate.release();
+	ASSERT_TRUE(v.waitIdle());
+	QApplication::processEvents();
+	// the first model's lightmaps came back without a calculation
+	EXPECT_EQ(nodesLightmapped(v.Binding), 3);
+	EXPECT_EQ(v.Preview->status().State, LightmapDone);
+	// closing a model during its calculation
+	v.Gate.close();
+	v.Binding.setDocument(other);
+	ASSERT_TRUE(waitUntil([&v]() { return v.Gate.Waiting.load() > 0; }, 10000));
+	const uint applied = v.Preview->counters().Applied;
+	v.Binding.setDocument(nullptr);
+	delete other;
+	v.Gate.release();
+	ASSERT_TRUE(v.waitIdle());
+	QApplication::processEvents();
+	EXPECT_EQ(v.Preview->counters().Applied, applied);
+	v.Binding.setDocument(&v.Document);
+	ASSERT_TRUE(v.waitDone());
+	EXPECT_EQ(nodesLightmapped(v.Binding), 3);
+}
+
+#endif
+
+// ---------------------------------------------------------------------------------------------
+// Files of the graphics checkout
+
+namespace {
+
+/// An interior (two groups, a night spot), an outdoor building (the Sun and an ambient light in group 1,
+/// lamps in groups 0 and 2), a building with animated lights in groups 0 and 1, an interior with
+/// stained glass.
+const char *s_Interior = "stuff/matis/decors/constructions/ma_mairie_annexe.max";
+const char *s_Atelier = "stuff/generique/decors/constructions/gen_bt_atelier.max";
+const char *s_MultiGroup = "stuff/fyros/decors/constructions/fy_cn_sheriff.max";
+const char *s_StainedGlass = "stuff/fyros/decors/constructions/fy_cn_smokehouse.max";
+
+CLightmapPreview *previewOf(CEditorFixture &f)
+{
+	return f.controller() ? f.controller()->lightmaps() : nullptr;
+}
+
+bool waitForLightmaps(CEditorFixture &f, int msecs = 600000)
+{
+	CLightmapPreview *preview = previewOf(f);
+	return waitUntil(
+	    [preview]() {
+		    const TLightmapState state = preview->status().State;
+		    return !preview->runningWorks() && (state == LightmapDone || state == LightmapFailed || state == LightmapUnavailable || state == LightmapPaused);
+	    },
+	    msecs);
+}
+
+bool openCorpus(CEditorFixture &f, const char *file, QString &error)
+{
+	if (!f.Project.copyCorpusFile(file, error) || !f.start(error))
+		return false;
+	if (!f.viewReady())
+	{
+		error = "no view: " + f.window()->viewport()->problem();
+		return false;
+	}
+	if (!f.open(file, error))
+		return false;
+	f.settle();
+	return true;
+}
+
+/// The bytes of a bitmap as the standalone lightmapper writes it (a 32-bit TGA).
+std::vector<uint8> tgaBytes(const NLMISC::CBitmap &bitmap)
+{
+	NLMISC::CMemStream stream(false);
+	const_cast<NLMISC::CBitmap &>(bitmap).writeTGA(stream, 32);
+	return std::vector<uint8>(stream.buffer(), stream.buffer() + stream.length());
+}
+
+std::vector<uint8> fileBytes(const std::string &path)
+{
+	std::vector<uint8> bytes;
+	NLMISC::CIFile file;
+	if (!file.open(path))
+		return bytes;
+	bytes.resize(file.getFileSize());
+	if (!bytes.empty())
+		file.serialBuffer(&bytes[0], (uint)bytes.size());
+	return bytes;
+}
+
+/// The standalone lightmapper's files of each receiver (its node and the texture names by stage).
+class CToolFiles : public CMeshLightmapper::IResultSink
+{
+public:
+	std::string Dir;
+	std::string Project;
+	std::vector<std::pair<std::string, std::vector<std::string>>> Receivers;
+	void receiverDone(CMeshLightmapper::CReceiverResult &result) override
+	{
+		SLMWRITER::writeLightmapFiles(result, Dir, Project, false);
+		std::vector<std::string> names;
+		for (const CMeshLightmapper::CLayer &layer : result.Layers)
+		{
+			if (names.size() <= layer.Stage)
+				names.resize(layer.Stage + 1);
+			names[layer.Stage] = layer.TextureName;
+		}
+		Receivers.push_back(std::make_pair(result.NodeName, names));
+	}
+};
+
+/// Compares the lightmaps the preview holds with the standalone lightmapper's files for the scene of
+/// the shown model at the tool's settings: through its file (.lmscene) or in memory.
+void compareWithTool(CEditorFixture &f, bool throughFile)
+{
+	CLightmapPreview *preview = previewOf(f);
+	QString reason;
+	std::unique_ptr<NLMTLDOC::ILightmapSceneSource> source = f.document()->lightmapSceneSource(reason);
+	ASSERT_TRUE(source) << reason.toStdString();
+	CLightmapScene scene;
+	std::string error;
+	ASSERT_TRUE(source->collect(scene, error, nullptr, std::function<void(float)>())) << error;
+	const std::string dir = NLMISC::CPath::standardizePath(f.Project.scratch().filePath("tool_lightmaps").toStdString(), true);
+	QDir().mkpath(QString::fromStdString(dir));
+	if (throughFile)
+	{
+		// as pipeline_max_export_shape --lm-scene and shape_lightmapper exchange it
+		const std::string path = dir + "scene.lmscene";
+		scene.save(path);
+		scene = CLightmapScene();
+		scene.load(path);
+	}
+	CLightmapContext context;
+	const std::string project = scene.ProjectName;
+	context.swapScene(scene);
+	CMeshLightmapper::COptions options;
+	options.bShadow = true;
+	options.rLumelSize = 0.25f;
+	options.nOverSampling = 1;
+	context.setOptions(options);
+	ASSERT_TRUE(context.prepare());
+	CToolFiles files;
+	files.Dir = dir;
+	files.Project = project;
+	ASSERT_TRUE(context.calculateAll(files));
+	const std::vector<SLightmapReceiverState> receivers = preview->receivers();
+	ASSERT_EQ(receivers.size(), files.Receivers.size());
+	uint compared = 0;
+	for (size_t r = 0; r < receivers.size(); ++r)
+	{
+		ASSERT_EQ(receivers[r].Node.toStdString(), files.Receivers[r].first);
+		const std::vector<std::string> &names = files.Receivers[r].second;
+		ASSERT_EQ(receivers[r].Bitmaps.size(), names.size()) << files.Receivers[r].first;
+		for (size_t s = 0; s < names.size(); ++s)
+		{
+			const std::vector<uint8> tool = fileBytes(dir + names[s]);
+			ASSERT_FALSE(tool.empty()) << names[s];
+			EXPECT_TRUE(tgaBytes(*receivers[r].Bitmaps[s]) == tool) << files.Receivers[r].first << " stage " << s << " (" << names[s] << ")";
+			++compared;
+		}
+	}
+	EXPECT_GT(compared, 0u);
+	std::cout << "compared " << compared << " lightmaps of " << receivers.size() << " receivers with the standalone lightmapper's" << (throughFile ? " (through its file)" : " (in memory)") << std::endl;
+}
+
+/// checkLayerSwitch false: the picture of a layer switched off is saved, not checked (the Direct3D driver
+/// does not follow the factors of the atelier's lightmaps, see corpusLayerSwitchDirect3d).
+void checkCorpus(const char *file, TViewportDriver driver, bool checkLayerSwitch = true)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	CDriverFallbackWatch watch;
+	CEditorFixture f(driver);
+	QString error;
+	if (!openCorpus(f, file, error))
+	{
+		if (error.startsWith("no view") && error.contains("cannot be loaded"))
+			GTEST_SKIP() << error.toStdString();
+		FAIL() << error.toStdString();
+	}
+	if (driver == ViewportOpenGl3 && watch.Fallback)
+		GTEST_SKIP() << s_Gl3Fallback;
+	CLightmapPreview *preview = previewOf(f);
+	ASSERT_TRUE(preview->available());
+	f.window()->viewport()->frameAll();
+	f.settle();
+	const QImage standIn = f.frame();
+	const QString tag = QString("%1_%2").arg(QFileInfo(file).completeBaseName(), QString::fromLatin1(viewportDriverName(driver)));
+	standIn.save(lightmapReviewDir() + QString("/corpus_%1_standin.png").arg(tag));
+	f.window()->lighting()->setLightmaps(true);
+	ASSERT_TRUE(waitForLightmaps(f)) << preview->status().Text.toStdString();
+	ASSERT_EQ(preview->status().State, LightmapDone) << preview->status().Text.toStdString();
+	std::cout << file << " " << viewportDriverName(driver) << ": " << preview->status().Text.toStdString() << std::endl;
+	EXPECT_GT(preview->status().Lit, 0u);
+	f.settle(100);
+	const QImage lit = f.frame();
+	lit.save(lightmapReviewDir() + QString("/corpus_%1_lightmaps.png").arg(tag));
+	EXPECT_GT(differingPixels(standIn, lit), 200);
+	// a receiver lit has a lightmap with shade in it: lumels well apart in brightness
+	bool shaded = false;
+	for (const SLightmapReceiverState &receiver : preview->receivers())
+	{
+		for (const NLMISC::CBitmap *bitmap : receiver.Bitmaps)
+		{
+			const CRGBA *pixels = (const CRGBA *)&bitmap->getPixels()[0];
+			int low = 255, high = 0;
+			for (uint i = 0; i < bitmap->getWidth() * bitmap->getHeight(); ++i)
+			{
+				if (pixels[i].A == 0)
+					continue;
+				const int l = ((int)pixels[i].R + pixels[i].G + pixels[i].B) / 3;
+				low = std::min(low, l);
+				high = std::max(high, l);
+			}
+			shaded = shaded || high - low > 60;
+		}
+	}
+	EXPECT_TRUE(shaded);
+	// a layer of the file off: the picture changes at once, nothing is calculated
+	const std::vector<SLightmapLayerState> layers = preview->layers();
+	ASSERT_FALSE(layers.empty());
+	const uint runs = preview->counters().Runs;
+	const bool off = false, on = true;
+	QString refused;
+	size_t biggest = 0;
+	for (size_t i = 0; i < layers.size(); ++i)
+		biggest = layers[i].Receivers > layers[biggest].Receivers ? i : biggest;
+	ASSERT_TRUE(preview->setLayer(layers[biggest].Id, &off, nullptr, refused)) << refused.toStdString();
+	const QImage without = f.frame();
+	without.save(lightmapReviewDir() + QString("/corpus_%1_%2_off.png").arg(tag, QString::fromStdString(layers[biggest].Id)));
+	if (checkLayerSwitch)
+		EXPECT_GT(differingPixels(lit, without), 50) << layers[biggest].Id;
+	else
+		std::cout << "the layer " << layers[biggest].Id << " switched off changes " << differingPixels(lit, without) << " pixels (not checked)" << std::endl;
+	ASSERT_TRUE(preview->setLayer(layers[biggest].Id, &on, nullptr, refused));
+	EXPECT_EQ(preview->counters().Runs, runs);
+	if (checkLayerSwitch)
+		EXPECT_EQ(differingPixels(lit, f.frame(), 0), 0);
+	// off again: exactly the stand-ins
+	f.window()->lighting()->setLightmaps(false);
+	f.settle(100);
+	const QImage back = f.frame();
+	back.save(lightmapReviewDir() + QString("/corpus_%1_standin_again.png").arg(tag));
+	EXPECT_EQ(differingPixels(standIn, back, 0), 0);
+}
+
+} // namespace
+
+TEST(CUTMtledLightmaps, corpusInteriorOpenGl)
+{
+	checkCorpus(s_Interior, ViewportOpenGl);
+}
+
+TEST(CUTMtledLightmaps, corpusAtelierOpenGl)
+{
+	checkCorpus(s_Atelier, ViewportOpenGl);
+}
+
+TEST(CUTMtledLightmaps, corpusMultiGroupOpenGl)
+{
+	checkCorpus(s_MultiGroup, ViewportOpenGl);
+}
+
+TEST(CUTMtledLightmaps, corpusStainedGlassOpenGl)
+{
+	checkCorpus(s_StainedGlass, ViewportOpenGl);
+}
+
+TEST(CUTMtledLightmaps, corpusAtelierOpenGl3)
+{
+	checkCorpus(s_Atelier, ViewportOpenGl3);
+}
+
+TEST(CUTMtledLightmaps, corpusInteriorOpenGl3)
+{
+	checkCorpus(s_Interior, ViewportOpenGl3);
+}
+
+TEST(CUTMtledLightmaps, corpusAtelierDirect3d)
+{
+	checkCorpus(s_Atelier, ViewportDirect3d, false);
+}
+
+/// Disabled: with the Direct3D driver the atelier's lightmaps do not follow the factors of their light
+/// groups (a layer switched off changes no pixel), and those of the smokehouse do not come back to the
+/// same picture when a layer is switched on again, while those of the scene built in code follow them
+/// and the OpenGL driver follows all. CDriverD3D::setupMaterial sets the lightmap factors into its effect only
+/// when the material object changes between draws (driver_direct3d_material.cpp, _CurrentMaterial) and
+/// through its effect cache; a defect of the driver to look into there.
+TEST(CUTMtledLightmaps, DISABLED_corpusLayerSwitchDirect3d)
+{
+	checkCorpus(s_Atelier, ViewportDirect3d, true);
+}
+
+TEST(CUTMtledLightmaps, corpusStainedGlassDirect3d)
+{
+	checkCorpus(s_StainedGlass, ViewportDirect3d, false);
+}
+
+TEST(CUTMtledLightmaps, sameLightmapsAsTheStandaloneLightmapper)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const char *throughFile[] = { s_Interior, s_Atelier, s_MultiGroup };
+	for (const char *file : throughFile)
+	{
+		SCOPED_TRACE(file);
+		CEditorFixture f;
+		QString error;
+		ASSERT_TRUE(openCorpus(f, file, error)) << error.toStdString();
+		f.window()->lighting()->setLightmaps(true);
+		ASSERT_TRUE(waitForLightmaps(f));
+		ASSERT_EQ(previewOf(f)->status().State, LightmapDone) << previewOf(f)->status().Text.toStdString();
+		compareWithTool(f, true);
+	}
+	// the file route loses the stained glass flag of the materials: that scene in memory
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(openCorpus(f, s_StainedGlass, error)) << error.toStdString();
+	f.window()->lighting()->setLightmaps(true);
+	ASSERT_TRUE(waitForLightmaps(f));
+	ASSERT_EQ(previewOf(f)->status().State, LightmapDone);
+	compareWithTool(f, false);
+}
+
+TEST(CUTMtledLightmaps, closingDuringACalculation)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	CGate gate;
+	{
+		// the window goes while the scene of a .max file is collected
+		std::unique_ptr<CEditorFixture> f(new CEditorFixture());
+		QString error;
+		ASSERT_TRUE(openCorpus(*f, s_StainedGlass, error)) << error.toStdString();
+		gate.close();
+		previewOf(*f)->setSourceFactory([&gate](IEditorDocument *document) {
+			SLightmapSource real = createLightmapSceneSource(document);
+			if (!real.Source)
+				return real;
+			std::shared_ptr<CTestSource> test = std::make_shared<CTestSource>();
+			test->Inner = real.Source;
+			test->Gate = &gate;
+			real.Source = test;
+			return real;
+		});
+		f->window()->lighting()->setLightmaps(true);
+		ASSERT_TRUE(waitUntil([&gate]() { return gate.Waiting.load() > 0; }, 10000));
+		QElapsedTimer timer;
+		timer.start();
+		f.reset();
+		// the run stopped at the gate on its cancel: the window did not wait for a collection
+		EXPECT_LT(timer.elapsed(), 10000);
+	}
+	gate.release();
+	{
+		// the model closes, then the window, while the receivers are calculated
+		std::unique_ptr<CEditorFixture> f(new CEditorFixture());
+		QString error;
+		ASSERT_TRUE(openCorpus(*f, s_StainedGlass, error)) << error.toStdString();
+		CLightmapPreview *preview = previewOf(*f);
+		preview->setThreadCount(1);
+		f->window()->lighting()->setLightmaps(true);
+		ASSERT_TRUE(waitUntil([preview]() { return preview->status().State == LightmapCalculating && preview->counters().Results > 0; }, 120000));
+		const QString path = f->document()->path();
+		f->controller()->session()->close(path);
+		QApplication::processEvents();
+		ASSERT_TRUE(waitUntil([preview]() { return preview->runningWorks() == 0; }, 60000));
+		EXPECT_EQ(preview->status().State, LightmapNoModel);
+		f.reset();
+	}
+}
+
+TEST(CUTMtledLightmaps, samplesAndMemory)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(openCorpus(f, s_Atelier, error)) << error.toStdString();
+	CLightmapPreview *preview = previewOf(f);
+	// the samples of the Materials panel: the LightMap materials' stand-ins, whatever the switch
+	CSampleCache *samples = f.controller()->samples();
+	std::vector<TMaterialId> ids;
+	for (TMaterialId id : f.active()->materials()->topLevel())
+		ids.push_back(id);
+	ASSERT_FALSE(ids.empty());
+	std::vector<QImage> before;
+	for (TMaterialId id : ids)
+	{
+		SMaterialEntry entry;
+		f.active()->materials()->entry(id, entry);
+		samples->sample(id, entry.Revision, 64);
+	}
+	samples->flush();
+	for (TMaterialId id : ids)
+	{
+		SMaterialEntry entry;
+		f.active()->materials()->entry(id, entry);
+		before.push_back(samples->sample(id, entry.Revision, 64));
+	}
+	f.window()->lighting()->setLightmaps(true);
+	ASSERT_TRUE(waitForLightmaps(f));
+	samples->clear();
+	for (TMaterialId id : ids)
+	{
+		SMaterialEntry entry;
+		f.active()->materials()->entry(id, entry);
+		samples->sample(id, entry.Revision, 64);
+	}
+	samples->flush();
+	for (size_t i = 0; i < ids.size(); ++i)
+	{
+		SMaterialEntry entry;
+		f.active()->materials()->entry(ids[i], entry);
+		EXPECT_EQ(samples->sample(ids[i], entry.Revision, 64), before[i]) << "material " << ids[i];
+	}
+
+	// twenty times on and off: the driver's textures and the process do not grow
+	NL3D::UDriver *driver = f.window()->viewport()->core().driver();
+	auto textures = [driver]() {
+		std::vector<std::string> used;
+		driver->profileTextureUsage(used);
+		return used.size();
+	};
+	auto privateBytes = []() -> uint64 {
+#ifdef NL_OS_WINDOWS
+		PROCESS_MEMORY_COUNTERS_EX counters;
+		if (GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *)&counters, sizeof(counters)))
+			return counters.PrivateUsage;
+#endif
+		return 0;
+	};
+	size_t firstTextures = 0;
+	uint64 firstBytes = 0;
+	for (int cycle = 0; cycle < 20; ++cycle)
+	{
+		f.window()->lighting()->setLightmaps(false);
+		f.settle(20);
+		f.frame();
+		f.window()->lighting()->setLightmaps(true);
+		ASSERT_TRUE(waitForLightmaps(f));
+		ASSERT_EQ(preview->status().State, LightmapDone);
+		f.settle(20);
+		f.frame();
+		if (cycle == 1)
+		{
+			firstTextures = textures();
+			firstBytes = privateBytes();
+		}
+	}
+	const size_t lastTextures = textures();
+	const uint64 lastBytes = privateBytes();
+	std::cout << "textures " << firstTextures << " -> " << lastTextures << ", private bytes " << firstBytes << " -> " << lastBytes << std::endl;
+	EXPECT_EQ(lastTextures, firstTextures);
+	// a few megabytes of the allocators' own slack, not a scene or its lightmaps per cycle
+	EXPECT_LT(lastBytes, firstBytes + 24ull * 1024 * 1024);
+}
+
+TEST(CUTMtledLightmaps, aGenericModelHasNone)
+{
+	CEditorFixture f;
+	f.Project.writeObjModel("props/crate.obj");
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	ASSERT_TRUE(f.open("props/crate.obj", error)) << error.toStdString();
+	f.settle();
+	CLightmapPreview *preview = previewOf(f);
+	QString reason;
+	EXPECT_FALSE(preview->available(&reason));
+	EXPECT_TRUE(reason.contains("carries no lightmap scene")) << reason.toStdString();
+	f.window()->showLightingPanel();
+	QApplication::processEvents();
+	CLightingPanel *panel = f.window()->lightingPopup()->panel();
+	EXPECT_FALSE(panel->lightmapsCheck()->isEnabled());
+	EXPECT_TRUE(panel->lightmapsCheck()->toolTip().contains("carries no lightmap scene"));
+	EXPECT_FALSE(f.window()->lightmapsAction()->isEnabled());
+	f.window()->lighting()->setLightmaps(true);
+	QApplication::processEvents();
+	QApplication::processEvents();
+	EXPECT_EQ(preview->status().State, LightmapUnavailable);
+	EXPECT_TRUE(preview->status().Text.contains("carries no lightmap scene"));
+	f.window()->lightingPopup()->hide();
+}
+
+/// The review pictures: per file the stand-ins, the lightmaps, a group off, the Scene sun baked and the
+/// Lighting panel.
+TEST(CUTMtledLightmaps, reviewPictures)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const char *files[] = { s_Interior, s_Atelier, s_MultiGroup };
+	for (const char *file : files)
+	{
+		SCOPED_TRACE(file);
+		CEditorFixture f;
+		QString error;
+		ASSERT_TRUE(openCorpus(f, file, error)) << error.toStdString();
+		const QString stem = QFileInfo(file).completeBaseName();
+		f.window()->viewport()->frameAll();
+		f.settle(100);
+		f.frame().save(lightmapReviewDir() + QString("/%1_1_standin.png").arg(stem));
+		CLightmapPreview *preview = previewOf(f);
+		f.window()->lighting()->setLightmaps(true);
+		ASSERT_TRUE(waitForLightmaps(f));
+		f.settle(100);
+		f.frame().save(lightmapReviewDir() + QString("/%1_2_lightmaps.png").arg(stem));
+		const std::vector<SLightmapLayerState> layers = preview->layers();
+		ASSERT_FALSE(layers.empty());
+		const bool off = false, on = true;
+		QString refused;
+		preview->setLayer(layers.back().Id, &off, nullptr, refused);
+		f.frame().save(lightmapReviewDir() + QString("/%1_3_%2_off.png").arg(stem, QString::fromStdString(layers.back().Id)));
+		preview->setLayer(layers.back().Id, &on, nullptr, refused);
+		SLight sun = *f.window()->lighting()->lighting().find("scene.sun");
+		sun.Enabled = true;
+		f.window()->lighting()->updateLight(sun);
+		ASSERT_TRUE(waitUntil([preview]() { return preview->status().State != LightmapDone; }, 5000));
+		ASSERT_TRUE(waitForLightmaps(f));
+		f.settle(100);
+		f.frame().save(lightmapReviewDir() + QString("/%1_4_scene_sun.png").arg(stem));
+		f.window()->showLightingPanel();
+		f.settle(400);
+		CLightingPanel *panel = f.window()->lightingPopup()->panel();
+		panel->refresh();
+		QApplication::processEvents();
+		f.window()->lightingPopup()->grab().save(lightmapReviewDir() + QString("/%1_5_panel.png").arg(stem));
+		f.window()->lightingPopup()->hide();
+	}
+}
+
+/// The time to the first receiver and to the end on the largest scenes with lightmaps (only with
+/// NL_MTLED_LIGHTMAP_TIMING set: a run of minutes).
+TEST(CUTMtledLightmaps, timingOfLargeScenes)
+{
+	if (corpusGraphics().isEmpty() || qEnvironmentVariableIsEmpty("NL_MTLED_LIGHTMAP_TIMING"))
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR and NL_MTLED_LIGHTMAP_TIMING are needed";
+	const char *files[] = { "stuff/fyros/city/newpositionville/fy_city.max", "landscape/ligo/desert/max/zonematerial-converted-1_mz_city.max",
+		"stuff/fyros/decors/constructions/fy_cn_forge_clusterized.max", s_StainedGlass, s_Interior };
+	for (const char *file : files)
+	{
+		CEditorFixture f;
+		QString error;
+		if (!openCorpus(f, file, error))
+		{
+			std::cout << "TIMING " << file << ": not opened: " << error.toStdString() << std::endl;
+			continue;
+		}
+		CLightmapPreview *preview = previewOf(f);
+		QElapsedTimer clock;
+		clock.start();
+		f.window()->lighting()->setLightmaps(true);
+		double collected = -1.0;
+		waitUntil(
+		    [preview, &clock, &collected]() {
+			    if (collected < 0.0 && preview->status().State >= LightmapPreparing && preview->status().State != LightmapWaiting)
+				    collected = clock.elapsed() / 1000.0;
+			    const TLightmapState state = preview->status().State;
+			    return !preview->runningWorks() && (state == LightmapDone || state == LightmapFailed);
+		    },
+		    3600000);
+		const SLightmapStatus &s = preview->status();
+		std::cout << "TIMING " << file << ": " << s.Total << " receivers, threads " << preview->threadCount() << ", collected after " << collected
+		          << " s, first receiver shown after " << s.FirstSeconds << " s, done after " << s.DoneSeconds << " s (" << s.Text.toStdString() << ")"
+		          << std::endl;
+	}
+}

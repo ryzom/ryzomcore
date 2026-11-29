@@ -41,6 +41,7 @@
 #include <memory>
 
 class CEditorSettings;
+class CLightmapPreview;
 class CMainWindow;
 class CMaterialGridModel;
 class CMultiSubPanel;
@@ -85,6 +86,8 @@ public:
 	/// The model shown; null while none is (or while the selected one loads).
 	IEditorDocument *activeDocument() const { return m_Active; }
 	CSceneBinding *scene() const { return m_Scene; }
+	/// The lightmap preview of the view (the Lightmaps switch of the lighting).
+	CLightmapPreview *lightmaps() const { return m_Lightmaps; }
 	CSampleCache *samples() const { return m_Samples; }
 	CMaterialGridModel *gridModel() const { return m_Grid; }
 	CMultiSubPanel *multiSubPanel() const { return m_MultiSub; }
@@ -159,6 +162,7 @@ private:
 	CMaterialGridModel *m_Grid;
 	CMultiSubPanel *m_MultiSub;
 	CSceneBinding *m_Scene;
+	CLightmapPreview *m_Lightmaps;
 	QPointer<IEditorDocument> m_Active;
 	QString m_Wanted;
 	TMaterialId m_Edited = 0;

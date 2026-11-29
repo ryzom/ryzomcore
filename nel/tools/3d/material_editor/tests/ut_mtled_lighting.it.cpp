@@ -1230,7 +1230,7 @@ TEST(CUTMtledLighting, aLightMapMaterialSaysItIsShownWithoutItsLightmaps)
 		const QStringList problems = target->problems();
 		const QVector<int> levels = target->problemLevels();
 		for (int i = 0; i < problems.size(); ++i)
-			if (problems[i].contains("The view shows this material without its lightmaps"))
+			if (problems[i].contains("the view shows this material without its lightmaps"))
 				return i < levels.size() ? levels[i] : -1;
 		return -2;
 	};

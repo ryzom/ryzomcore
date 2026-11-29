@@ -143,10 +143,11 @@ public:
  * replaced by one that reads the resolver's file (CPreviewTextureFile, CPreviewMultiTexture, the
  * faces of a cube), or by the placeholder for a texture that does not resolve. False with the
  * reasons in errors when the build refuses the values; problems receives one line per texture that
- * does not resolve. material must be freshly constructed.
+ * does not resolve. material must be freshly constructed. With exportLighting the material is built
+ * as the exporter builds it for the lightmapper: a LightMap material keeps its shader.
  */
 bool buildPreviewMaterial(const NLMTL::CMaterialParams &params, const IPreviewTextureResolver &resolver, NL3D::CMaterial &material,
-    NLMTL::SMaterialInfo *info, std::vector<std::string> &errors, std::vector<std::string> *problems);
+    NLMTL::SMaterialInfo *info, std::vector<std::string> &errors, std::vector<std::string> *problems, bool exportLighting = false);
 
 /// The material shown for a material that cannot be built: unlit, the placeholder checks.
 void buildErrorMaterial(NL3D::CMaterial &material);

@@ -50,6 +50,8 @@
 #include "ui/model_list_model.h"
 #include "ui/multi_sub_panel.h"
 #include "ui/sample_cache.h"
+#include "ui/lighting_controller.h"
+#include "viewport/lightmap_preview.h"
 #include "viewport/scene_binding.h"
 #include "viewport/viewport_widget.h"
 #include "widgets/texture_select_dialog.h"
@@ -99,6 +101,11 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 	m_Window->setMultiSubVisible(false);
 	m_Scene = new CSceneBinding(&m_Window->viewport()->core(), this);
 	m_Scene->setHighlightEnabled(m_Settings->highlightSelection());
+	// the lightmaps of the shown model, as the Lightmaps switch of the lighting asks
+	m_Lightmaps = new CLightmapPreview(m_Window->lighting(), m_Scene, &m_Window->viewport()->core(), this);
+	m_Window->lighting()->setLightmapPreview(m_Lightmaps);
+	connect(m_Scene, &CSceneBinding::documentShown, m_Lightmaps, &CLightmapPreview::setDocument);
+	connect(m_Lightmaps, &CLightmapPreview::changed, this, [this]() { m_Window->setLightmapStatus(m_Lightmaps->enabled() ? m_Lightmaps->status().Text : QString()); });
 	m_Window->materialPanel()->rollouts()->setTextureChooser(this);
 	m_Window->materialsPanel()->setModel(m_Grid);
 	m_Grid->setPixelRatio(m_Window->devicePixelRatioF());
@@ -188,6 +195,10 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 
 CSessionController::~CSessionController()
 {
+	// no calculation runs while the view goes
+	m_Lightmaps->shutdown();
+	m_Window->lighting()->setLightmapPreview(nullptr);
+	m_Window->setLightmapStatus(QString());
 	m_Window->materialPanel()->setTarget(nullptr);
 	m_Window->materialPanel()->rollouts()->setTextureChooser(nullptr);
 	m_Scene->setDocument(nullptr);
