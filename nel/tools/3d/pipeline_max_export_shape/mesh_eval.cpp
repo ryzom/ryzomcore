@@ -674,8 +674,13 @@ static void applyEditMeshEdits(const EDITMESH::SEdits &e, SEvalMesh &mesh, const
 	// pattern the mesh extractor uses for the typed geom buffers → SEvalFace bulk copies).
 	std::vector<NLMISC::CVector> &vertsCV
 		= *reinterpret_cast<std::vector<NLMISC::CVector> *>(&mesh.Verts);
-	EDITMESH::applyEdits<SEvalFace, SEvalFaceFactory>(e, vertsCV, mesh.Faces,
-	                                                  SEvalFaceFactory(), /* facesMode = */ 1);
+	std::vector<bool> createdKept; // the created faces laid down, for their map faces below
+	const uint vertexRecordsNotApplied = EDITMESH::applyEdits<SEvalFace, SEvalFaceFactory>(
+	    e, vertsCV, mesh.Faces, SEvalFaceFactory(), /* facesMode = */ 1, &createdKept);
+	uint createdCount = 0;
+	for (uint i = 0; i < createdKept.size(); ++i)
+		if (createdKept[i])
+			++createdCount;
 
 	// (d) Commit the kept map-face lists, then give the created base faces just appended their map
 	// faces from the channel's group. A channel the delta does not carry (or whose group was not
@@ -690,11 +695,13 @@ static void applyEditMeshEdits(const EDITMESH::SEdits &e, SEvalMesh &mesh, const
 	{
 		SMapChannel &ch = mt->second;
 		std::map<int, SCarried>::const_iterator ct = carried.find(mt->first);
-		if (ct != carried.end() && ch.Faces.size() + ct->second.M->CreatedFaces.size() == mesh.Faces.size())
+		if (ct != carried.end() && ch.Faces.size() + createdCount == mesh.Faces.size())
 		{
 			const std::vector<EDITMESH::SMapFaceIdx> &created = ct->second.M->CreatedFaces;
 			for (uint i = 0; i < created.size(); ++i)
 			{
+				if (!createdKept[i])
+					continue;
 				SMapFace f;
 				for (int c = 0; c < 3; ++c)
 				{
@@ -707,7 +714,7 @@ static void applyEditMeshEdits(const EDITMESH::SEdits &e, SEvalMesh &mesh, const
 			}
 			continue;
 		}
-		if (ch.Faces.size() < mesh.Faces.size() && !e.CreatedFacesA.empty())
+		if (ch.Faces.size() < mesh.Faces.size() && createdCount)
 			placeholders += NLMISC::toString("%s%d", placeholders.empty() ? "" : ", ", mt->first);
 		SMapFace zero;
 		zero.T[0] = zero.T[1] = zero.T[2] = 0;
@@ -716,7 +723,11 @@ static void applyEditMeshEdits(const EDITMESH::SEdits &e, SEvalMesh &mesh, const
 	if (!placeholders.empty())
 		fprintf(stderr, "WARNING: mesh '%s' Edit Mesh appends %u faces without map faces on channel %s; "
 		                "they get map vert 0 there\n",
-		        name.c_str(), (uint)e.CreatedFacesA.size(), placeholders.c_str());
+		    name.c_str(), createdCount, placeholders.c_str());
+	if (vertexRecordsNotApplied)
+		fprintf(stderr, "WARNING: mesh '%s' Edit Mesh has %u clone, face or vertex delete records on vertices the "
+		                "evaluated mesh does not have or still uses; they are not applied\n",
+		    name.c_str(), vertexRecordsNotApplied);
 	if (outOfRange)
 		fprintf(stderr, "WARNING: mesh '%s' Edit Mesh has %u smoothing, map vert or map face records outside "
 		                "the evaluated mesh; they are not applied\n",

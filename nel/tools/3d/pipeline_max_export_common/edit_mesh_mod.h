@@ -225,10 +225,42 @@ bool readModApp(PIPELINE::MAX::CStorageContainer *c2500, SEdits &out);
 ///   1 = append `CreatedFacesA` (0x0208) — cmb's default, corpus-validated against
 ///       `~/pipeline_export/.../FY_hall_reunion.cmb` (input 82 - 2 deleted + 19 from 0x0208 =
 ///       99 for this node; total across nodes matches ref exact).
+///
+/// The delta numbers the vertices as the mesh it was recorded on had them: its input vertices
+/// (`InputVertCount` of them), then its created vertices. The modifier lays the created vertices
+/// down after the vertices the mesh actually has, and does not create a clone of a vertex the mesh
+/// does not have; the face records are translated the same way, so that a delta recorded on
+/// another mesh than the one it is applied to (an unevaluated modifier below, or the object
+/// changed below the Edit Mesh after the edit) still names the created vertices it made. A record
+/// on a vertex the mesh does not have is not applied, so that every face keeps vertices that
+/// exist: such a remapped corner keeps its vertex, such a created face is not created, such a
+/// clone is not created, and a vertex delete on a vertex a remaining face still uses keeps the
+/// vertex. Returns the number of those records, for the caller to report; \a createdKept, when
+/// given, gets one flag per `CreatedFacesA` record, true where the face was created.
 template <typename Face, typename FaceFactory>
-void applyEdits(const SEdits &e, std::vector<NLMISC::CVector> &verts, std::vector<Face> &faces,
-                FaceFactory faceFactory, int facesMode)
+uint applyEdits(const SEdits &e, std::vector<NLMISC::CVector> &verts, std::vector<Face> &faces,
+    FaceFactory faceFactory, int facesMode, std::vector<bool> *createdKept = nullptr)
 {
+	uint notApplied = 0;
+	// Where each recorded vertex index lands in the mesh, -1 for a vertex the mesh does not have. An
+	// Edit Mesh never edited records 0 and 0; its delta is taken as recorded on this mesh.
+	const uint32 inVerts = (uint32)verts.size();
+	const uint32 recVerts = e.HasInputCounts && (e.InputVertCount || e.InputFaceCount) ? e.InputVertCount : inVerts;
+	std::vector<sint64> createdAt(e.CreatedVerts.size(), -1);
+	uint32 createdNum = 0;
+	for (uint i = 0; i < e.CreatedVerts.size(); ++i)
+	{
+		const uint32 src = e.CreatedVerts[i].SrcTag;
+		if (src == 0xFFFFFFFF || src < inVerts)
+			createdAt[i] = inVerts + createdNum++;
+		else
+			++notApplied; // a clone of a vertex the mesh does not have
+	}
+	auto vertexAt = [&](uint32 v) -> sint64 {
+		if (v < recVerts)
+			return v < inVerts ? (sint64)v : -1;
+		return v - recVerts < createdAt.size() ? createdAt[v - recVerts] : -1;
+	};
 	// Clone-source snapshot — a clone record's offset is relative to the source vertex's
 	// PRE-move position (the legacy effect order emits clones at step 3 and moves at step 13,
 	// §L.6; corpus-proven: zo_bt_hall_reunion_vitrine's 25 clones-of-moved-sources land exactly
@@ -252,8 +284,16 @@ void applyEdits(const SEdits &e, std::vector<NLMISC::CVector> &verts, std::vecto
 		const SFaceVertRemap &r = e.FaceRemap[i];
 		if (r.Index >= faces.size()) continue;
 		for (int c = 0; c < 3; ++c)
-			if (r.applyCorner(c))
-				faces[r.Index].V[c] = r.V[c];
+		{
+			if (!r.applyCorner(c)) continue;
+			const sint64 v = vertexAt(r.V[c]);
+			if (v < 0)
+			{
+				++notApplied;
+				continue;
+			}
+			faces[r.Index].V[c] = (uint32)v;
+		}
 	}
 	// Face deletes — bitmap indexes the input face list.
 	if (!e.DelFaces.empty())
@@ -268,9 +308,10 @@ void applyEdits(const SEdits &e, std::vector<NLMISC::CVector> &verts, std::vecto
 	// Created verts appended to input verts — creates the union space that created-face V[3]
 	// references. A clone record (SrcTag != -1) resolves against the source vertex's PRE-move
 	// position (the snapshot above); a fresh record (SrcTag == -1) is an absolute position.
-	verts.reserve(verts.size() + e.CreatedVerts.size());
+	verts.reserve(verts.size() + createdNum);
 	for (uint i = 0; i < e.CreatedVerts.size(); ++i)
 	{
+		if (createdAt[i] < 0) continue;
 		const SCreatedVert &cv = e.CreatedVerts[i];
 		std::map<uint32, NLMISC::CVector>::const_iterator src = cloneSrc.find(cv.SrcTag);
 		if (src != cloneSrc.end())
@@ -281,20 +322,48 @@ void applyEdits(const SEdits &e, std::vector<NLMISC::CVector> &verts, std::vecto
 	// Created faces appended — V[3] is stored in the union space, so vOffset arg = 0.
 	if (facesMode >= 1)
 	{
+		if (createdKept)
+			createdKept->assign(e.CreatedFacesA.size(), false);
 		faces.reserve(faces.size() + e.CreatedFacesA.size());
 		for (uint i = 0; i < e.CreatedFacesA.size(); ++i)
-			faces.push_back(faceFactory(0, e.CreatedFacesA[i]));
+		{
+			SFace cf = e.CreatedFacesA[i];
+			bool exists = true;
+			for (int c = 0; c < 3 && exists; ++c)
+			{
+				const sint64 v = vertexAt(cf.V[c]);
+				exists = v >= 0;
+				cf.V[c] = (uint32)v;
+			}
+			if (!exists)
+			{
+				++notApplied;
+				continue;
+			}
+			faces.push_back(faceFactory(0, cf));
+			if (createdKept)
+				(*createdKept)[i] = true;
+		}
 	}
-	// Vert deletes LAST — remap ALL face indices (input + appended created).
+	// Vert deletes LAST — remap ALL face indices (input + appended created). The bits index the
+	// input vertices.
 	if (!e.DelVerts.empty())
 	{
+		std::vector<bool> used(verts.size(), false);
+		for (uint i = 0; i < faces.size(); ++i)
+			for (int j = 0; j < 3; ++j)
+				if (faces[i].V[j] < used.size())
+					used[faces[i].V[j]] = true;
 		std::vector<uint32> remap(verts.size());
 		std::vector<NLMISC::CVector> kept;
 		kept.reserve(verts.size());
 		for (uint i = 0; i < verts.size(); ++i)
 		{
 			remap[i] = (uint32)kept.size();
-			if (i >= e.DelVerts.size() || !e.DelVerts[i])
+			const bool del = i < inVerts && i < e.DelVerts.size() && e.DelVerts[i];
+			if (del && used[i])
+				++notApplied;
+			if (!del || used[i])
 				kept.push_back(verts[i]);
 		}
 		verts.swap(kept);
@@ -303,6 +372,7 @@ void applyEdits(const SEdits &e, std::vector<NLMISC::CVector> &verts, std::vecto
 				if (faces[i].V[j] < remap.size())
 					faces[i].V[j] = remap[faces[i].V[j]];
 	}
+	return notApplied;
 }
 
 } /* namespace EDITMESH */
