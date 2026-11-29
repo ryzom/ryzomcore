@@ -316,7 +316,12 @@ void CViewportCore::resetView()
 		box.setHalfSize(NLMISC::CVector(0.5f, 0.5f, 0.5f));
 	}
 	const NLMISC::CVector centre = box.getCenter();
-	const float distance = std::max(box.getRadius(), 0.001f) * 2.f;
+	// the bounding sphere fits the narrower of the two angles of view (a view taller than wide is
+	// narrower across), with a little room around it
+	const float aspect = (m_Width != 0 && m_Height != 0) ? (float)m_Width / (float)m_Height : 4.f / 3.f;
+	const float halfVertical = s_VerticalFov * 0.5f;
+	const float halfAngle = std::min(halfVertical, atanf(tanf(halfVertical) * aspect));
+	const float distance = std::max(box.getRadius(), 0.001f) / sinf(halfAngle) * 1.05f;
 	// the Zone Painter's three-quarter view
 	const NLMISC::CVector direction = NLMISC::CVector(-0.55f, -0.65f, 0.55f).normed();
 	const NLMISC::CVector position = centre + direction * distance;

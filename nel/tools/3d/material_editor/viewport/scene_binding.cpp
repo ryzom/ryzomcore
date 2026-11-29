@@ -313,6 +313,38 @@ TMaterialId CSceneBinding::pick(int x, int y)
 {
 	if (!m_Core->isReady() || x < 0 || y < 0 || x >= (int)m_Core->width() || y >= (int)m_Core->height())
 		return 0;
+	NLMISC::CBitmap frame;
+	std::vector<TMaterialId> codes;
+	if (!drawPickFrame(frame, codes) || frame.getWidth() <= (uint32)x || frame.getHeight() <= (uint32)y)
+		return 0;
+	const NLMISC::CRGBA pixel = frame.getPixelColor((sint)x, (sint)y);
+	const uint32 code = (uint32)pixel.R | ((uint32)pixel.G << 8) | ((uint32)pixel.B << 16);
+	return code >= 1 && code <= codes.size() ? codes[code - 1] : 0;
+}
+
+std::vector<TMaterialId> CSceneBinding::pickAll()
+{
+	std::vector<TMaterialId> result;
+	NLMISC::CBitmap frame;
+	std::vector<TMaterialId> codes;
+	if (!m_Core->isReady() || !drawPickFrame(frame, codes))
+		return result;
+	result.resize((size_t)frame.getWidth() * frame.getHeight(), 0);
+	for (uint32 y = 0; y < frame.getHeight(); ++y)
+	{
+		for (uint32 x = 0; x < frame.getWidth(); ++x)
+		{
+			const NLMISC::CRGBA pixel = frame.getPixelColor((sint)x, (sint)y);
+			const uint32 code = (uint32)pixel.R | ((uint32)pixel.G << 8) | ((uint32)pixel.B << 16);
+			result[(size_t)y * frame.getWidth() + x] = code >= 1 && code <= codes.size() ? codes[code - 1] : 0;
+		}
+	}
+	return result;
+}
+
+bool CSceneBinding::drawPickFrame(NLMISC::CBitmap &frame, std::vector<TMaterialId> &codes)
+{
+	codes.clear();
 	// every place of a document material in a colour of its own; the rest hidden
 	struct SSaved
 	{
@@ -321,7 +353,6 @@ TMaterialId CSceneBinding::pick(int x, int y)
 		NL3D::CMaterial Material;
 	};
 	std::vector<SSaved> saved;
-	std::vector<TMaterialId> codes;
 	std::vector<NL3D::UInstance> hidden;
 	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
 	{
@@ -366,19 +397,15 @@ TMaterialId CSceneBinding::pick(int x, int y)
 	SViewportOptions flat = options;
 	flat.Background = NLMISC::CRGBA::Black;
 	m_Core->setOptions(flat);
-	NLMISC::CBitmap frame;
-	if (m_Core->render(false))
+	const bool drawn = m_Core->render(false);
+	if (drawn)
 		m_Core->readBack(frame);
 	m_Core->setOptions(options);
 	for (const SSaved &entry : saved)
 		entry.Instance->Materials[entry.Index] = entry.Material;
 	for (NL3D::UInstance &handle : hidden)
 		handle.show();
-	if (frame.getWidth() <= (uint32)x || frame.getHeight() <= (uint32)y)
-		return 0;
-	const NLMISC::CRGBA pixel = frame.getPixelColor((sint)x, (sint)y);
-	const uint32 code = (uint32)pixel.R | ((uint32)pixel.G << 8) | ((uint32)pixel.B << 16);
-	return code >= 1 && code <= codes.size() ? codes[code - 1] : 0;
+	return drawn;
 }
 
 void CSceneBinding::setHighlightEnabled(bool enabled)

@@ -28,6 +28,7 @@
 // before the NeL headers, which bring the X11 ones on Linux
 #include <QApplication>
 #include <QDir>
+#include <QFont>
 #include <QSettings>
 #include <QTimer>
 
@@ -124,6 +125,12 @@ int main(int argc, char *argv[])
 
 	QApplication app(argc, argv);
 	QApplication::setApplicationName("NeL Material Editor");
+#ifdef Q_OS_WIN
+	// the offscreen platform takes the first font of the folder; the font the windows platform gives,
+	// so that the pictures of a script look as the window does
+	if (hasOffscreenArgument(argc, argv))
+		QApplication::setFont(QFont("Segoe UI", 9));
+#endif
 	QApplication::setWindowIcon(Icons::app());
 
 	SCommandLine commandLine;

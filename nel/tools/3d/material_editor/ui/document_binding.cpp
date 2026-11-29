@@ -175,6 +175,18 @@ QStringList CDocumentEditTarget::problems() const
 	return lines;
 }
 
+QVector<int> CDocumentEditTarget::problemLevels() const
+{
+	QVector<int> levels;
+	NLMTLDOC::CDocument *doc = document();
+	const NLMTLDOC::CMaterialNode *node = doc ? doc->node(m_Node) : nullptr;
+	if (!node)
+		return levels;
+	for (const NLMTLDOC::SProblem &problem : node->problems())
+		levels.append(problem.Severity == NLMTLDOC::SeverityError ? ProblemError : (problem.Severity == NLMTLDOC::SeverityWarning ? ProblemWarning : ProblemInformation));
+	return levels;
+}
+
 STextureResolution CDocumentEditTarget::resolveTexture(const std::string &authored) const
 {
 	STextureResolution resolution;
@@ -183,12 +195,19 @@ STextureResolution CDocumentEditTarget::resolveTexture(const std::string &author
 		resolution.Message = "No file is set.";
 		return resolution;
 	}
-	NLPIPELINE::CAssetPathResult result = m_Owner->docSession()->assetPaths().resolveTexture(authored);
+	NLMTLDOC::CDocument *doc = document();
+	if (!doc)
+	{
+		resolution.Message = "The model is not open any more.";
+		return resolution;
+	}
+	// the rules the document builds the view's materials with (an assimp model's own folder too)
+	NLPIPELINE::CAssetPathResult result = doc->resolveTexture(authored);
 	if (!result.ok())
 	{
 		// the folders may have changed since they were listed
 		m_Owner->docSession()->forgetListings();
-		result = m_Owner->docSession()->assetPaths().resolveTexture(authored);
+		result = doc->resolveTexture(authored);
 	}
 	if (result.ok())
 		resolution.Path = fromStd(result.Path);

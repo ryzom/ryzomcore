@@ -412,6 +412,23 @@ void CDocument::refreshTextureProblems(CMaterialNode &n)
 	n.setProblems(ProblemTexture, problems);
 }
 
+NLPIPELINE::CAssetPathResult CDocument::resolveTexture(const std::string &authored) const
+{
+	if (!m_Session || !m_Session->initialised())
+	{
+		NLPIPELINE::CAssetPathResult result;
+		result.Authored = authored;
+		result.Failure = NLPIPELINE::CAssetPathResult::FailureNotInitialised;
+		result.Message = "The session has no graphics folder.";
+		return result;
+	}
+	std::vector<std::string> extra;
+	if (m_Kind == DocumentAssimp)
+		extra.push_back(NLMISC::CPath::standardizePath(NLMISC::CFile::getPath(toUtf8(m_Path)), true));
+	CAssetTextureResolver resolver(m_Session->assetPaths(), extra);
+	return resolver.resolve(authored);
+}
+
 bool CDocument::buildMaterial(TNodeId id, TTextureNames names, NL3D::CMaterial &material, QString *error)
 {
 	CMaterialNode *n = mutableNode(id);

@@ -25,6 +25,7 @@
  */
 
 #include <QApplication>
+#include <QFont>
 
 #include "theme.h"
 
@@ -58,6 +59,11 @@ public:
 		static char s_Name[] = "nl_material_editor_shell_test";
 		static char *s_Argv[] = { s_Name, nullptr };
 		m_Application.reset(new QApplication(s_Argc, s_Argv));
+#ifdef Q_OS_WIN
+		// the offscreen platform takes the first font of the folder: the one the windows platform
+		// gives, so that the pictures look as the window does
+		QApplication::setFont(QFont("Segoe UI", 9));
+#endif
 		applyStyle();
 	}
 

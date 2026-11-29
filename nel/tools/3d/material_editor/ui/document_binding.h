@@ -70,6 +70,7 @@ public:
 	const NLMTL::CMaterialParams &params() const override;
 	QString readOnlyReason() const override;
 	QStringList problems() const override;
+	QVector<int> problemLevels() const override;
 	STextureResolution resolveTexture(const std::string &authored) const override;
 	bool canChangeTexture(uint slot, STextureChange::TKind kind, QString &reason) const override;
 	bool canEditParam(const NLMTL::CParamKey &key, QString &reason) const override;

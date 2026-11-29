@@ -49,6 +49,8 @@
 #include <set>
 #include <vector>
 
+#include <nel/pipeline/asset_paths.h>
+
 #include "doc_types.h"
 #include "material_node.h"
 
@@ -170,6 +172,9 @@ public:
 	/// problems of the node. False, with the reason, for a Multi/Sub-Object, an unknown id, or
 	/// parameters NeL would stop on (the problems of the node list them).
 	bool buildMaterial(TNodeId id, TTextureNames names, NL3D::CMaterial &material, QString *error = nullptr);
+	/// The file of an authored texture string by the rules the document builds its materials with:
+	/// the project's path rules, and for an assimp model its own folder.
+	NLPIPELINE::CAssetPathResult resolveTexture(const std::string &authored) const;
 
 	// -----------------------------------------------------------------------------------------
 	// Undo and the dirty state

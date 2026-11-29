@@ -21,6 +21,7 @@ add_test_executable(nl_material_editor_shell_test
   ../widgets/tests/test_rollouts.h
   ut_mtled_browse.test.cpp
   ut_mtled_integration.it.cpp
+  ut_mtled_integration_edit.it.cpp
   ut_mtled_navigation.test.cpp
   ut_mtled_project.test.cpp
   ut_mtled_rollouts.test.cpp

@@ -185,6 +185,9 @@ public:
 	/// What is wrong with the material as it is (values the build refuses, textures that do not
 	/// resolve...), one message per problem; shown under the title.
 	virtual QStringList problems() const = 0;
+	/// The TProblemLevel of each line of problems(), in the same order; a line without one is an
+	/// error (the default: every line).
+	virtual QVector<int> problemLevels() const { return QVector<int>(); }
 	/// The controls that take edits. The default is NLMTL::enableState of the parameters, and
 	/// nothing for a material that cannot be edited.
 	virtual NLMTL::CEnableState enableState() const;
@@ -217,6 +220,14 @@ signals:
 	void stateChanged();
 	/// A request was refused; the reason is for the status bar.
 	void editRefused(const QString &reason);
+};
+
+/// How serious a line of IMaterialEditTarget::problems() is.
+enum TProblemLevel
+{
+	ProblemInformation,
+	ProblemWarning,
+	ProblemError
 };
 
 /// One material of the material list.

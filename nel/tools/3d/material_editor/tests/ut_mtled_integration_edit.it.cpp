@@ -1,0 +1,595 @@
+/**
+ * \file ut_mtled_integration_edit.it.cpp
+ * \brief The editor end to end on real files: selecting materials in the grid, in the
+ * Multi/Sub-Object panel and in the view; edits through the controls of the Material panel with the
+ * model, the view and the sample following; shader types, presets, textures; undo and redo across
+ * all of it; two models with their own histories.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include <QAction>
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QKeyEvent>
+#include <QLineEdit>
+#include <QListView>
+#include <QPushButton>
+#include <QUndoGroup>
+#include <QUndoStack>
+
+#include "integration_support.h"
+#include "review_support.h"
+#include "test_events.h"
+#include "ui/main_window.h"
+#include "ui/material_list_model.h"
+#include "ui/material_panel.h"
+#include "ui/materials_panel.h"
+#include "ui/model_list_model.h"
+#include "ui/multi_sub_panel.h"
+#include "ui/sample_cache.h"
+#include "ui/session_controller.h"
+#include "viewport/preview_material.h"
+#include "viewport/scene_binding.h"
+#include "viewport/viewport_widget.h"
+#include "widgets/color_selector_dialog.h"
+#include "widgets/color_swatch.h"
+#include "widgets/map_button.h"
+#include "widgets/spinner.h"
+
+#include "doc/document.h"
+#include "doc/material_node.h"
+#include "doc/session.h"
+
+#include <nel/3d/mesh_base_instance.h>
+
+#include <gtest/gtest.h>
+
+using namespace NLMTL;
+
+namespace {
+
+#define START_OR_FAIL(f)                                                       \
+	{                                                                          \
+		QString startError;                                                    \
+		ASSERT_TRUE((f).start(startError)) << startError.toStdString();        \
+		if (!(f).viewReady())                                                  \
+			GTEST_SKIP() << (f).window()->viewport()->problem().toStdString(); \
+	}
+
+#define OPEN_OR_FAIL(f, file)                                              \
+	{                                                                      \
+		QString openError;                                                 \
+		ASSERT_TRUE((f).open(file, openError)) << openError.toStdString(); \
+	}
+
+/// Clicks a material in the Materials grid.
+bool clickInGrid(CEditorFixture &f, TMaterialId id)
+{
+	CMaterialsPanel *grid = f.window()->materialsPanel();
+	CMaterialListModel *model = grid->model();
+	const int row = model->rowOfMaterial(id);
+	if (row < 0)
+		return false;
+	QListView *view = grid->view();
+	view->scrollTo(model->index(row));
+	clickAt(view->viewport(), view->visualRect(model->index(row)).center());
+	processEvents();
+	return true;
+}
+
+/// The sample of a material at its current revision, drawn.
+QImage sampleOf(CEditorFixture &f, TMaterialId id)
+{
+	SMaterialEntry entry;
+	if (!f.active()->materials()->entry(id, entry))
+		return QImage();
+	CSampleCache *cache = f.controller()->samples();
+	cache->sample(id, entry.Revision, 64);
+	cache->flush();
+	return cache->sample(id, entry.Revision, 64);
+}
+
+/// A pixel of the view where a material is drawn, as near to the middle of its area as found.
+bool pixelOf(CEditorFixture &f, TMaterialId id, QPoint &pixel)
+{
+	const std::vector<TMaterialId> map = f.controller()->scene()->pickAll();
+	const int width = (int)f.window()->viewport()->core().width();
+	if (map.empty() || width <= 0)
+		return false;
+	qint64 sx = 0, sy = 0, count = 0;
+	for (size_t i = 0; i < map.size(); ++i)
+	{
+		if (map[i] == id)
+		{
+			sx += (qint64)i % width;
+			sy += (qint64)i / width;
+			++count;
+		}
+	}
+	if (count == 0)
+		return false;
+	// the pixel of the material nearest to the centre of its pixels
+	const QPoint centre((int)(sx / count), (int)(sy / count));
+	int best = -1;
+	for (size_t i = 0; i < map.size(); ++i)
+	{
+		if (map[i] != id)
+			continue;
+		const QPoint p((int)i % width, (int)i / width);
+		const int distance = (p - centre).manhattanLength();
+		if (best < 0 || distance < best)
+		{
+			best = distance;
+			pixel = p;
+		}
+	}
+	return true;
+}
+
+/// A left click in the view at a pixel (device pixels).
+void clickView(CEditorFixture &f, const QPoint &pixel)
+{
+	CViewportWidget *view = f.window()->viewport();
+	const qreal ratio = view->devicePixelRatioF();
+	const QPoint at(qRound(pixel.x() / ratio), qRound(pixel.y() / ratio));
+	sendMouse(view, QEvent::MouseButtonPress, at, Qt::LeftButton, Qt::LeftButton);
+	sendMouse(view, QEvent::MouseButtonRelease, at, Qt::LeftButton, Qt::NoButton);
+	processEvents();
+}
+
+/// Types a value into a spinner's field and confirms it.
+void typeInto(NLMTLUI::CSpinner *spinner, const QString &text)
+{
+	QLineEdit *edit = spinner->lineEdit();
+	edit->setFocus();
+	edit->selectAll();
+	keyClick(edit, Qt::Key_Delete);
+	typeText(edit, text);
+	keyClick(edit, Qt::Key_Return);
+	processEvents();
+}
+
+/// Moves a drop-down to an item with the keyboard, as a user does.
+void chooseItem(QComboBox *combo, int index)
+{
+	combo->setFocus();
+	while (combo->currentIndex() < index)
+		keyClick(combo, Qt::Key_Down);
+	while (combo->currentIndex() > index)
+		keyClick(combo, Qt::Key_Up);
+	processEvents();
+}
+
+/// The texture the view's material of a document material has in a stage, for its first place.
+NL3D::ITexture *viewTexture(CEditorFixture &f, TMaterialId id, uint stage)
+{
+	const QVector<QPair<uint32, uint>> places = f.controller()->scene()->placesOf(id);
+	if (places.isEmpty())
+		return nullptr;
+	NL3D::UInstance handle = f.window()->viewport()->core().instance(places.first().first);
+	NL3D::CMeshBaseInstance *instance = handle.empty() ? nullptr : dynamic_cast<NL3D::CMeshBaseInstance *>(handle.getObjectPtr());
+	if (!instance || places.first().second >= instance->Materials.size())
+		return nullptr;
+	return instance->Materials[places.first().second].getTexture((uint8)stage);
+}
+
+QString undoText(CEditorFixture &f)
+{
+	QString text = f.window()->undoAction()->text();
+	text.remove('&');
+	return text;
+}
+
+/// The values the controls of the Material panel show for a few keys.
+struct SControlState
+{
+	bool Unlighted = false;
+	double SelfIllum = 0.0;
+	QColor Diffuse;
+	int Operation = -1;
+	QString MapFile;
+
+	bool operator==(const SControlState &o) const
+	{
+		return Unlighted == o.Unlighted && SelfIllum == o.SelfIllum && Diffuse == o.Diffuse && Operation == o.Operation && MapFile == o.MapFile;
+	}
+};
+
+SControlState controls(CEditorFixture &f)
+{
+	CMaterialRollouts *r = f.rollouts();
+	SControlState s;
+	s.Unlighted = static_cast<QCheckBox *>(r->control(CParamKey(P_bUnlighted)))->isChecked();
+	s.SelfIllum = static_cast<NLMTLUI::CSpinner *>(r->control(CParamKey(P_pSelfIllumAmount)))->value();
+	s.Diffuse = static_cast<NLMTLUI::CColorSwatch *>(r->control(CParamKey(P_cDiffuse)))->color();
+	s.Operation = static_cast<QComboBox *>(r->control(CParamKey(stageParam(0, StageRgbOperation))))->currentIndex();
+	s.MapFile = r->mapButton(0)->file();
+	return s;
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------------------------
+// Selection
+
+TEST(CUTMtledIntegration, selectsByTheGridAndByPicking)
+{
+	CEditorFixture f;
+	f.Project.writeObjModel("props/crate.obj");
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, "props/crate.obj");
+	const TMaterialId wood = f.material("Wood");
+	const TMaterialId stone = f.material("Stone");
+	ASSERT_NE(wood, 0u);
+	ASSERT_NE(stone, 0u);
+
+	// the grid
+	ASSERT_TRUE(clickInGrid(f, stone));
+	EXPECT_EQ(f.controller()->editedMaterial(), stone);
+	EXPECT_EQ(f.window()->materialPanel()->title(), QString("Stone"));
+	ASSERT_TRUE(clickInGrid(f, wood));
+	EXPECT_EQ(f.controller()->editedMaterial(), wood);
+	EXPECT_FALSE(f.window()->isMultiSubVisible());
+
+	// the view: a click on the top of the crate selects Stone, on a side Wood
+	QPoint top, side;
+	ASSERT_TRUE(pixelOf(f, stone, top));
+	ASSERT_TRUE(pixelOf(f, wood, side));
+	clickView(f, top);
+	EXPECT_EQ(f.controller()->editedMaterial(), stone);
+	quint64 selected = 0;
+	ASSERT_TRUE(f.window()->materialsPanel()->selectedMaterial(selected));
+	EXPECT_EQ(selected, stone);
+	clickView(f, side);
+	EXPECT_EQ(f.controller()->editedMaterial(), wood);
+	// the background selects nothing new
+	clickView(f, QPoint(2, 2));
+	EXPECT_EQ(f.controller()->editedMaterial(), wood);
+}
+
+TEST(CUTMtledIntegration, selectsTheSlotsOfAMultiSubObject)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(NLMTLCORPUS::Building, error)) << error.toStdString();
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, NLMTLCORPUS::Building);
+	NLMTLDOC::CDocument *doc = f.document();
+	ASSERT_TRUE(doc);
+	ASSERT_EQ(doc->topLevel().size(), 1u);
+	const TMaterialId multi = doc->topLevel()[0];
+	ASSERT_EQ(doc->node(multi)->kind(), NLMTLDOC::NodeMultiSub);
+	const std::vector<NLMTLDOC::SSubSlot> &slots_ = doc->node(multi)->subSlots();
+	ASSERT_GE(slots_.size(), 3u);
+
+	// the grid shows the Multi/Sub-Object; selecting it opens its panel on the first slot
+	ASSERT_TRUE(clickInGrid(f, multi));
+	CMultiSubPanel *panel = f.controller()->multiSubPanel();
+	EXPECT_TRUE(f.window()->isMultiSubVisible());
+	ASSERT_EQ(panel->rowCount(), (int)slots_.size());
+	EXPECT_EQ(f.controller()->editedMaterial(), slots_[0].Child);
+	// the count and the switches wait for structural edits, with the reason
+	EXPECT_FALSE(panel->countSpinner()->isEnabled());
+	EXPECT_FALSE(panel->countSpinner()->toolTip().isEmpty());
+
+	// a slot's button
+	clickAt(panel->slotButton(2));
+	EXPECT_EQ(panel->selectedSlot(), 2);
+	EXPECT_EQ(f.controller()->editedMaterial(), slots_[2].Child);
+	EXPECT_TRUE(f.window()->materialPanel()->title().contains(doc->node(multi)->name()));
+
+	// picking a sub-material in the view marks its Multi/Sub-Object and its slot
+	QPoint pixel;
+	ASSERT_TRUE(pixelOf(f, slots_[1].Child, pixel));
+	clickView(f, pixel);
+	EXPECT_EQ(f.controller()->editedMaterial(), slots_[1].Child);
+	EXPECT_EQ(panel->selectedSlot(), 1);
+	quint64 selected = 0;
+	ASSERT_TRUE(f.window()->materialsPanel()->selectedMaterial(selected));
+	EXPECT_EQ(selected, multi);
+	saveReview(f.window()->grabWindow(), "integration_building_slot.png");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Edits through the controls
+
+TEST(CUTMtledIntegration, everyKindOfControlEditsTheModelTheViewAndTheSample)
+{
+	CEditorFixture f;
+	f.Project.writeObjModel("props/crate.obj");
+	const QString blue = f.Project.writeTexture("textures/blue_checks.png", QColor(30, 60, 220), QColor(240, 240, 250));
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, "props/crate.obj");
+	const TMaterialId wood = f.material("Wood");
+	ASSERT_TRUE(clickInGrid(f, wood));
+	ASSERT_EQ(f.controller()->editedMaterial(), wood);
+	f.settle();
+	CMaterialRollouts *r = f.rollouts();
+	QUndoStack *stack = f.active()->undoStack();
+
+	const CMaterialParams initialParams = f.params();
+	const SControlState initialControls = controls(f);
+	const QImage initialFrame = f.frame();
+	const QImage initialSample = sampleOf(f, wood);
+	ASSERT_FALSE(initialFrame.isNull());
+	ASSERT_FALSE(initialSample.isNull());
+
+	QImage lastFrame = initialFrame;
+	QImage lastSample = initialSample;
+	QStringList steps;
+	auto checkStep = [&](const char *what, const QString &step) {
+		SCOPED_TRACE(what);
+		f.settle();
+		steps << step;
+		EXPECT_EQ(stack->count(), steps.size()) << "one undo step";
+		EXPECT_EQ(undoText(f), "Undo " + step);
+		EXPECT_TRUE(f.active()->isDirty());
+		const QImage frame = f.frame();
+		EXPECT_GT(differingPixels(frame, lastFrame), 200) << "the view follows";
+		const QImage sample = sampleOf(f, wood);
+		EXPECT_GT(differingPixels(sample, lastSample), 20) << "the sample follows";
+		lastFrame = frame;
+		lastSample = sample;
+	};
+
+	// a check box
+	QCheckBox *unlighted = static_cast<QCheckBox *>(r->control(CParamKey(P_bUnlighted)));
+	ASSERT_TRUE(unlighted && unlighted->isEnabled());
+	clickAt(unlighted, QPoint(6, unlighted->height() / 2));
+	EXPECT_TRUE(f.params().bUnlighted);
+	EXPECT_TRUE(unlighted->isChecked());
+	checkStep("check box", "Unlighted");
+	clickAt(unlighted, QPoint(6, unlighted->height() / 2));
+	checkStep("check box back", "Unlighted");
+
+	// a spinner (percent)
+	NLMTLUI::CSpinner *selfIllum = static_cast<NLMTLUI::CSpinner *>(r->control(CParamKey(P_pSelfIllumAmount)));
+	ASSERT_TRUE(selfIllum && selfIllum->isEnabled() && selfIllum->isVisible());
+	typeInto(selfIllum, "70");
+	EXPECT_FLOAT_EQ(f.params().pSelfIllumAmount, 0.7f);
+	EXPECT_DOUBLE_EQ(selfIllum->value(), 70.0);
+	checkStep("spinner", "Self Illum");
+
+	// a colour swatch: the Colour Selector, one step for the whole session
+	NLMTLUI::CColorSwatch *diffuse = static_cast<NLMTLUI::CColorSwatch *>(r->control(CParamKey(P_cDiffuse)));
+	ASSERT_TRUE(diffuse && diffuse->isEnabled());
+	clickAt(diffuse);
+	NLMTLUI::CColorSelectorDialog *selector = NLMTLUI::CColorSelectorDialog::shared(f.window());
+	ASSERT_TRUE(selector->isVisible());
+	EXPECT_EQ(selector->target(), diffuse);
+	typeInto(selector->spinner(0), "30");
+	typeInto(selector->spinner(1), "200");
+	typeInto(selector->spinner(2), "40");
+	clickAt(selector->closeButton());
+	processEvents();
+	EXPECT_FALSE(selector->isVisible());
+	EXPECT_EQ(f.params().cDiffuse, CColorF(30.f / 255.f, 200.f / 255.f, 40.f / 255.f));
+	EXPECT_EQ(diffuse->color(), QColor(30, 200, 40));
+	checkStep("colour swatch", "Diffuse colour");
+
+	// a drop-down
+	QComboBox *operation = static_cast<QComboBox *>(r->control(CParamKey(stageParam(0, StageRgbOperation))));
+	ASSERT_TRUE(operation);
+	ASSERT_TRUE(operation->isEnabled()) << operation->toolTip().toStdString();
+	const int before = operation->currentIndex();
+	chooseItem(operation, before == 1 ? 0 : 1);
+	EXPECT_EQ(f.params().Stages[0].iRgbOperation, operation->currentIndex() + 1);
+	checkStep("drop-down", QString("RGB Operation of NeL Slot 1"));
+
+	// a map button: the texture through the chooser
+	NLMTLUI::CMapButton *map = r->mapButton(0);
+	ASSERT_TRUE(map && map->isEnabled());
+	f.chooser().Answer = blue;
+	clickAt(map, QPoint(map->width() - 12, map->height() / 2));
+	EXPECT_EQ(f.chooser().Asked, 1);
+	EXPECT_TRUE(f.chooser().LastCurrent.endsWith("props/wood.png")) << f.chooser().LastCurrent.toStdString();
+	EXPECT_EQ(f.params().Slots[0].File, std::string("R:\\graphics\\textures\\blue_checks.png"));
+	EXPECT_TRUE(map->file().endsWith("blue_checks.png")) << map->file().toStdString();
+	checkStep("map button", "Bitmap of texture slot 1");
+	// the view's material loads exactly that file
+	CPreviewTextureFile *texture = dynamic_cast<CPreviewTextureFile *>(viewTexture(f, wood, 0));
+	ASSERT_TRUE(texture);
+	EXPECT_EQ(QString::fromStdString(texture->path()).compare(blue, Qt::CaseInsensitive), 0) << texture->path();
+
+	const CMaterialParams finalParams = f.params();
+	const SControlState finalControls = controls(f);
+	const QImage finalFrame = f.frame();
+	saveReview(f.window()->grabWindow(), "integration_crate_edited.png");
+
+	// undo all: the model, the controls and the view as they were
+	for (int i = steps.size() - 1; i >= 0; --i)
+	{
+		EXPECT_EQ(undoText(f), "Undo " + steps[i]);
+		f.window()->undoAction()->trigger();
+	}
+	f.settle();
+	EXPECT_FALSE(f.window()->undoAction()->isEnabled());
+	EXPECT_FALSE(f.active()->isDirty());
+	EXPECT_TRUE(f.params() == initialParams);
+	EXPECT_TRUE(controls(f) == initialControls);
+	EXPECT_EQ(differingPixels(f.frame(), initialFrame, 0), 0) << "the view as it was";
+	EXPECT_EQ(differingPixels(sampleOf(f, wood), initialSample, 0), 0) << "the sample as it was";
+
+	// redo all
+	for (int i = 0; i < steps.size(); ++i)
+		f.window()->redoAction()->trigger();
+	f.settle();
+	EXPECT_TRUE(f.params() == finalParams);
+	EXPECT_TRUE(controls(f) == finalControls);
+	EXPECT_EQ(differingPixels(f.frame(), finalFrame, 0), 0) << "the view as edited";
+}
+
+TEST(CUTMtledIntegration, theShaderTypeEnablesTheRightControls)
+{
+	CEditorFixture f;
+	f.Project.writeObjModel("props/crate.obj");
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, "props/crate.obj");
+	const TMaterialId wood = f.material("Wood");
+	ASSERT_TRUE(clickInGrid(f, wood));
+	CMaterialRollouts *r = f.rollouts();
+	QComboBox *shader = static_cast<QComboBox *>(r->control(CParamKey(P_iShaderType)));
+	ASSERT_TRUE(shader && shader->isEnabled());
+	QUndoStack *stack = f.active()->undoStack();
+	const QVector<CParamKey> keys = r->boundKeys();
+	for (int type = 1; type <= shader->count(); ++type)
+	{
+		SCOPED_TRACE(type);
+		const int steps = stack->count();
+		const bool change = shader->currentIndex() != type - 1;
+		chooseItem(shader, type - 1);
+		f.settle(30);
+		EXPECT_EQ(f.params().iShaderType, type);
+		CMaterialParams expected = f.params();
+		applyShaderType(expected, type);
+		EXPECT_TRUE(expected == f.params()) << "the derived flags follow";
+		EXPECT_EQ(stack->count(), steps + (change ? 1 : 0)) << "one step per shader type";
+		const CEnableState state = enableState(f.params());
+		for (const CParamKey &key : keys)
+		{
+			if (key.isTexField() || paramInfo(key.Param).Type == ParamTexMap)
+				continue;
+			QWidget *control = r->control(key);
+			QString reason;
+			const bool expectedEnabled = state.Enabled[key.Param] && f.target()->canEditParam(key, reason);
+			EXPECT_EQ(control->isEnabled(), expectedEnabled) << paramInfo(key.Param).Name;
+		}
+	}
+	// the water parameters take edits under the water shader only
+	chooseItem(shader, ShaderWater - 1);
+	EXPECT_TRUE(r->control(CParamKey(P_fBumpUScale))->isEnabled());
+	chooseItem(shader, ShaderNormal - 1);
+	EXPECT_FALSE(r->control(CParamKey(P_fBumpUScale))->isEnabled());
+	EXPECT_EQ(undoText(f), QString("Undo Shader type %1").arg(shader->itemText(ShaderNormal - 1)));
+}
+
+TEST(CUTMtledIntegration, everyPresetIsOneStep)
+{
+	CEditorFixture f;
+	f.Project.writeObjModel("props/crate.obj");
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, "props/crate.obj");
+	ASSERT_TRUE(clickInGrid(f, f.material("Stone")));
+	CMaterialRollouts *r = f.rollouts();
+	QUndoStack *stack = f.active()->undoStack();
+	// the alpha presets are for a blended material
+	EXPECT_FALSE(r->alphaPresetButton(AlphaPresetBlend)->isEnabled());
+	QCheckBox *blend = static_cast<QCheckBox *>(r->control(CParamKey(P_bAlphaBlend)));
+	ASSERT_TRUE(blend && blend->isEnabled());
+	clickAt(blend, QPoint(6, blend->height() / 2));
+	EXPECT_TRUE(f.params().bAlphaBlend);
+	const char *names[] = { "Setup Blend", "Setup Additive", "Setup Alpha Additive" };
+	// each one changes what the one before set
+	for (int preset = AlphaPresetAlphaAdditive; preset >= AlphaPresetBlend; --preset)
+	{
+		SCOPED_TRACE(names[preset]);
+		QPushButton *button = r->alphaPresetButton((TAlphaPreset)preset);
+		ASSERT_TRUE(button && button->isEnabled());
+		CMaterialParams expected = f.params();
+		applyAlphaPreset(expected, (TAlphaPreset)preset);
+		const int steps = stack->count();
+		clickAt(button);
+		EXPECT_TRUE(expected == f.params());
+		EXPECT_EQ(stack->count(), steps + 1);
+		EXPECT_EQ(undoText(f), QString("Undo %1").arg(names[preset]));
+	}
+	// the texture slot presets: the drop-down applies one, the button applies it again
+	QComboBox *slotPreset = static_cast<QComboBox *>(r->control(CParamKey(P_iShader)));
+	ASSERT_TRUE(slotPreset && slotPreset->isEnabled());
+	for (int preset = StagePresetSingleTexture + 1; preset <= StagePresetMixTwoTextures; ++preset)
+	{
+		SCOPED_TRACE(preset);
+		CMaterialParams expected = f.params();
+		expected.iShader = preset;
+		applyStagePreset(expected, preset);
+		const int steps = stack->count();
+		chooseItem(slotPreset, preset - 1);
+		EXPECT_TRUE(expected == f.params());
+		EXPECT_EQ(stack->count(), steps + 1);
+		EXPECT_TRUE(undoText(f).startsWith("Undo Setup Texture Slots: ")) << undoText(f).toStdString();
+	}
+	ASSERT_TRUE(r->stagePresetButton() && r->stagePresetButton()->isEnabled());
+	clickAt(r->stagePresetButton());
+	// undo all of it
+	while (f.window()->undoAction()->isEnabled())
+		f.window()->undoAction()->trigger();
+	EXPECT_FALSE(f.active()->isDirty());
+}
+
+// ---------------------------------------------------------------------------------------------
+// Two models
+
+TEST(CUTMtledIntegration, twoModelsKeepTheirOwnHistories)
+{
+	CEditorFixture f;
+	f.Project.writeObjModel("props/crate.obj");
+	f.Project.writeGltfModel("props/pair.gltf");
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, "props/crate.obj");
+	IEditorDocument *crate = f.active();
+	ASSERT_TRUE(clickInGrid(f, f.material("Wood")));
+	typeInto(static_cast<NLMTLUI::CSpinner *>(f.rollouts()->control(CParamKey(P_pSelfIllumAmount))), "40");
+	EXPECT_EQ(undoText(f), QString("Undo Self Illum"));
+
+	OPEN_OR_FAIL(f, "props/pair.gltf");
+	IEditorDocument *pair = f.active();
+	ASSERT_NE(crate, pair);
+	EXPECT_EQ(f.window()->undoGroup()->activeStack(), pair->undoStack());
+	EXPECT_FALSE(f.window()->undoAction()->isEnabled()) << "the pair has no step";
+	ASSERT_TRUE(clickInGrid(f, f.material("Red")));
+	QCheckBox *twoSided = static_cast<QCheckBox *>(f.rollouts()->control(CParamKey(P_bTwoSided)));
+	clickAt(twoSided, QPoint(6, twoSided->height() / 2));
+	EXPECT_EQ(undoText(f), QString("Undo 2-Sided"));
+	// the dirty marks of both in Models; the title names the shown one
+	EXPECT_EQ(f.window()->modelList()->fileState(crate->path()), ModelDirty);
+	EXPECT_EQ(f.window()->modelList()->fileState(pair->path()), ModelDirty);
+	EXPECT_TRUE(f.window()->windowTitle().contains("pair.gltf"));
+	EXPECT_TRUE(f.window()->isWindowModified());
+
+	// the undo keys act on the shown model, also from a spinner's field
+	NLMTLUI::CSpinner *selfIllum = static_cast<NLMTLUI::CSpinner *>(f.rollouts()->control(CParamKey(P_pSelfIllumAmount)));
+	selfIllum->lineEdit()->setFocus();
+	QKeyEvent undoKey(QEvent::ShortcutOverride, Qt::Key_Z, Qt::ControlModifier);
+	QApplication::sendEvent(selfIllum->lineEdit(), &undoKey);
+	EXPECT_FALSE(undoKey.isAccepted()) << "the field does not keep the undo key";
+	f.window()->undoAction()->trigger();
+	EXPECT_FALSE(pair->isDirty());
+	EXPECT_TRUE(crate->isDirty());
+	EXPECT_EQ(f.window()->modelList()->fileState(pair->path()), ModelClean);
+	EXPECT_EQ(f.window()->modelList()->fileState(crate->path()), ModelDirty);
+
+	// back to the crate: its step is there
+	OPEN_OR_FAIL(f, "props/crate.obj");
+	EXPECT_EQ(f.active(), crate);
+	EXPECT_EQ(f.window()->undoGroup()->activeStack(), crate->undoStack());
+	EXPECT_EQ(undoText(f), QString("Undo Self Illum"));
+	f.window()->undoAction()->trigger();
+	EXPECT_FALSE(crate->isDirty());
+	EXPECT_FALSE(f.window()->isWindowModified());
+	f.window()->redoAction()->trigger();
+	EXPECT_TRUE(crate->isDirty());
+	EXPECT_TRUE(f.window()->modelList()->data(f.window()->modelList()->index(f.window()->modelList()->rowOfPath(crate->path())), Qt::DisplayRole).toString().endsWith("*"));
+}
