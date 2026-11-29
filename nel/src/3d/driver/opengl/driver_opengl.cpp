@@ -441,6 +441,8 @@ bool CDriverGL::setupDisplay()
 	uint i;
 	for(i=0;i<MaxLight;i++)
 		_UserLightEnable[i]= false;
+	// and no slot holds a light of the table
+	forgetLightTableSlots();
 
 	// init _DriverGLStates
 	_DriverGLStates.init(_Extensions.ARBTextureCubeMap, (_Extensions.NVTextureRectangle || _Extensions.EXTTextureRectangle || _Extensions.ARBTextureRectangle), _MaxDriverLight);

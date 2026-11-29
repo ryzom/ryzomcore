@@ -1019,6 +1019,27 @@ private:
 	// Light table
 	bool						_LightTableMode;
 	std::vector<CLight>			_LightTable;
+	// clang-format off
+	/// What a light slot holds since setLights() set it up from an entry of the table, for setLights() to
+	/// leave a slot that it would set up the same. A setup of the slot by anything else (setLightInternal)
+	/// and a change of the entry (forgetLightTableEntries) clear Valid.
+	struct CLightTableSlot
+	{
+		bool			Valid;
+		sint16			TableIndex;
+		uint8			Factor;
+		bool			AttenuationInFactors;
+		NLMISC::CRGBA	Ambient;	// the ambient of the object, for slot 0
+		CLightTableSlot() : Valid(false), TableIndex(-1), Factor(0), AttenuationInFactors(false), Ambient(0, 0, 0, 0) { }
+	};
+	CLightTableSlot				m_LightTableSlot[MaxLight];
+	/// The slot that _UserLight0 is, when setLights() set it up: slot 0 holds it again at the end of a lightmap
+	CLightTableSlot				m_UserLight0Slot;
+	/// The slots that hold an entry of the table from first to end (excluded) no longer hold what they did
+	void						forgetLightTableEntries(uint first, uint end);
+	/// No slot holds what setLights() set it up with
+	void						forgetLightTableSlots();
+	// clang-format on
 
 	//\name description of the per pixel light
 	// @{

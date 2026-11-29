@@ -466,6 +466,8 @@ void CDriverD3D::resetRenderVariables()
 	touchRenderVariable (&(_IndexBufferCache));
 	touchRenderVariable (&(_VertexDeclCache));
 
+	// setLights() sets the lights up again
+	forgetLightTableSlots();
 	for (i=0; i<MaxLight; i++)
 	{
 		if (*(uintptr_t*)(&(_LightCache[i].Light)) != 0xcccccccc)
@@ -589,6 +591,7 @@ bool CDriverD3D::initRenderVariables()
 	_IndexBufferCache.IndexBuffer = NULL;
 	_VertexDeclCache.Modified = false;
 	_VertexDeclCache.Decl = NULL;
+	forgetLightTableSlots();
 	for (i=0; i<MaxLight; ++i)
 	{
 		_LightCache[i].LightIndex = uint8(i);
