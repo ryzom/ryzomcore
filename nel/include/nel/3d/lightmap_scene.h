@@ -84,9 +84,6 @@ public:
 	float			rSoftShadowRadius;
 	float			rSoftShadowConeLength;
 
-	// Runtime accelerator state, not serialized (set by the lightmapper per receiver)
-	float			rDirRadius;
-
 	CLightmapLight();
 
 	void serial(NLMISC::IStream &f);

@@ -51,7 +51,6 @@ CLightmapLight::CLightmapLight()
 	mProj.identity();
 	rSoftShadowRadius = 1.4f;
 	rSoftShadowConeLength = 15.f;
-	rDirRadius = 0.f;
 }
 
 // ***************************************************************************

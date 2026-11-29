@@ -21,9 +21,14 @@
 #define NL_MESH_LIGHTMAPPER_H
 
 #include "nel/misc/types_nl.h"
+#include "nel/misc/bitmap.h"
+#include "nel/misc/rgba.h"
+#include "nel/misc/smart_ptr.h"
 #include "nel/3d/lightmap_scene.h"
+#include "nel/3d/texture_file.h"
 
 #include <string>
+#include <vector>
 
 namespace NL3D
 {
@@ -33,17 +38,20 @@ namespace NL3D
  * export time (nel_mesh_lib calc_lm/calc_lm_plane/calc_lm_rt), ported onto pure NeL types.
  * Operates on a CLightmapScene (the 1_export scene-graph intermediate): per receiver
  * geometry, computes the lightmap layers (one per light group/animation), packs them into
- * lightmap textures written to disk, rewrites the receiver's lightmap UV channel to the
- * packed atlas, and sets up the LightMap-shaded materials (textures, LMC compression,
- * light info map). The receiver's CMeshBuild/CMeshBaseBuild come out ready for the normal
- * shape build (CMesh::build & co — which is why the input is pre-build state).
+ * lightmap textures, rewrites the receiver's lightmap UV channel to the packed atlas, and gives
+ * the LightMap-shaded material setup (textures, LMC compression, light info map). The
+ * receiver's CMeshBuild/CMeshBaseBuild come out ready for the normal shape build (CMesh::build
+ * & co — which is why the input is pre-build state).
  *
  * The algorithm is a faithful port of the original: same face grouping (material,
  * smoothing group, planarity), same lumel-space normalization, same plane packing, same
  * two-pass lighting with oversampling, same raytraced shadows with transparency sampling.
  * Do not "improve" it here — its output is validated against the reference export data.
  *
- * Not thread-safe (module-level state, like the original).
+ * A calculation runs in a CLightmapContext, in memory: nothing is read from or written to disk
+ * except the transparency textures of the shadow-casting materials, which the calculation loads
+ * through NLMISC::CPath at their first hit, as the original did. The writing of the lightmap
+ * textures and logs is the caller's (shape_lightmapper writes exactly the files of the export).
  */
 class CMeshLightmapper
 {
@@ -58,13 +66,9 @@ public:
 		/// Oversampling factor (1, 2, 4 or 8)
 		sint32			nOverSampling;
 		/// Lighting mode: 0 = normal, 1 = soft shadows on directional lights
-		sint32			nExportLighting;
-		/// Output directory for the generated lightmap textures
-		std::string		sExportLighting;
+		sint32 nExportLighting;
 		/// Nearest-filter debug mode flag stored on the generated textures
-		bool			bShowLumel;
-		/// Write the per-lightmap light-list log file next to the textures
-		bool			OutputLightmapLog;
+		bool bShowLumel;
 
 		COptions()
 		{
@@ -73,22 +77,158 @@ public:
 			nOverSampling = 1;
 			nExportLighting = 0;
 			bShowLumel = false;
-			OutputLightmapLog = false;
 		}
 	};
 
-	/** Compute and apply the lightmap of one receiver geometry.
-	 *	\param pMB the geometry's mesh build (UV channel 1 in, atlas UVs out)
-	 *	\param pMBB the receiver's base build (LightMap materials set up in place)
-	 *	\param scene the scene-graph intermediate (lights + occluders)
-	 *	\param geom the receiver geometry entry of pMB (per-node appdata, RT exclusions)
-	 *	\param options the build-step options
-	 *	\return true if a lightmap was computed and applied, false if the geometry has no
-	 *	lightmapped faces or no valid lightmap mapping (same conditions as the original).
-	 */
-	static bool calculateLM(CMesh::CMeshBuild *pMB, CMeshBase::CMeshBaseBuild *pMBB,
-		const CLightmapScene &scene, const CLightmapReceiverGeom &geom,
-		const COptions &options);
+	/// What a context is doing
+	enum TPhase
+	{
+		PhasePrepare = 0, ///< building the scene-wide data (CLightmapContext::prepare)
+		PhaseCalculate, ///< calculating receivers
+		PhaseDone ///< finished (or cancelled)
+	};
+
+	struct CProgress
+	{
+		TPhase Phase;
+		/// Done part of the phase, 0 to 1. Within a phase it never decreases, and the phases come
+		/// in the order of TPhase.
+		float Fraction;
+		/// Receivers finished and to calculate in the calculate call (0 when preparing)
+		uint32 ReceiversDone;
+		uint32 ReceiversTotal;
+	};
+
+	/// Progress of a context
+	class IProgressCallback
+	{
+	public:
+		virtual ~IProgressCallback() { }
+		/** Called by the threads that prepare and calculate, never by two at the same time.
+		 *	Keep it short; do not call the context from it except CLightmapContext::cancel.
+		 */
+		virtual void progress(const CProgress &progress) = 0;
+	};
+
+	enum TStatus
+	{
+		StatusLit = 0, ///< lightmaps computed
+		StatusNoLightmapFaces, ///< no face has a LightMap material: the shape builds unlit
+		StatusNoMapping, ///< the lightmap UVs are missing or out of range: the shape builds unlit
+		StatusMultiLodDeferred, ///< a multi-LOD receiver: not lightmapped yet
+		StatusNoGeometry, ///< the receiver has no geometry
+		StatusCancelled, ///< the calculation was cancelled
+		StatusFailed ///< the calculation failed, Error says why
+	};
+
+	/// Short name of a status ("lit", "no-lightmap-faces", ...)
+	static const char *statusName(TStatus status);
+
+	/// A light of a layer, in the order of the light list log
+	struct CLayerLight
+	{
+		std::string Name;
+		uint32 LightGroup;
+		std::string AnimatedLight;
+	};
+
+	/// A kept lightmap layer of a receiver (layers that are black everywhere are dropped)
+	struct CLayer
+	{
+		/// Index of the layer among the receiver's light keys (dropped layers count)
+		uint32 Layer;
+		/// The lightmap stage the layer has on the receiver's LightMap materials
+		uint32 Stage;
+		/// The layer key: the light group and animated light of its first light. HasLights is
+		/// false only for a layer without lights (then the materials get no light info).
+		bool HasLights;
+		uint32 LightGroup;
+		std::string AnimatedLight;
+		std::vector<CLayerLight> Lights;
+		/// Name of the lightmap texture (the file the export writes, without directory)
+		std::string TextureName;
+		/// 8-bit compressed layer and its colours (ambient as set on the material, halved)
+		bool Compressed;
+		NLMISC::CRGBA LmcAmbient;
+		NLMISC::CRGBA LmcDiffuse;
+		/// The pixels, RGBA (the alpha is the coverage mask): the content of the texture file
+		NLMISC::CBitmap Bitmap;
+		/// The texture the materials get: its name and upload settings, no pixels. A viewer gives
+		/// the materials its own texture of Bitmap instead.
+		NLMISC::CSmartPtr<CTextureFile> Texture;
+
+		CLayer();
+	};
+
+	/// Time spent per phase of a receiver and its sizes
+	enum TStat
+	{
+		StatLights = 0, ///< the lights that reach the receiver
+		StatWorld, ///< the receiver's raytrace world
+		StatFaces, ///< lightmapped faces, mapping check, light keys
+		StatSmooth, ///< grouping the faces by smoothing
+		StatPlanes, ///< the charts (planes) and their per-layer copies
+		StatLight1, ///< lighting the chart interiors (rays)
+		StatLight2, ///< lighting the chart borders (rays)
+		StatOverSample, ///< the oversampling passes
+		StatUniform, ///< collapsing uniform charts
+		StatPack, ///< packing the charts in the atlas
+		StatOutput, ///< the layer bitmaps and the material setup
+		StatCount
+	};
+
+	struct CStats
+	{
+		double Seconds[StatCount];
+		double Total;
+		uint64 Rays;
+		uint64 Tested; ///< triangles tested by the point and spot light rays
+		uint32 Faces;
+		uint32 Lights;
+		uint32 Layers;
+		uint32 Planes;
+		uint32 WorldMeshes;
+		uint32 AtlasWidth;
+		uint32 AtlasHeight;
+
+		CStats();
+		static const char *name(TStat stat);
+	};
+
+	/// The result of one receiver
+	struct CReceiverResult
+	{
+		/// Index in CLightmapScene::Receivers
+		uint32 Receiver;
+		std::string NodeName;
+		TStatus Status;
+		std::string Error;
+		/// The receiver's geometry (its first geom), lightmapped when Status is StatusLit, else as
+		/// in the scene: the mesh build of the shape
+		CMesh::CMeshBuild MeshBuild;
+		/// Kept layers, in stage order
+		std::vector<CLayer> Layers;
+		/// First material of the geometry's span (CLightmapReceiverGeom::FirstMaterial)
+		uint32 FirstMaterial;
+		CStats Stats;
+
+		CReceiverResult();
+		/** Sets up the LightMap materials of a copy of the receiver's base build as the export
+		 *	did (lightmap stages, compression colours, light info map, unlit and white). Does
+		 *	nothing unless Status is StatusLit.
+		 */
+		void applyToBaseBuild(CMeshBase::CMeshBaseBuild &baseBuild) const;
+	};
+
+	/// Receives the results of CLightmapContext::calculate
+	class IResultSink
+	{
+	public:
+		virtual ~IResultSink() { }
+		/// Called on the thread that called calculate, in the order of the receivers. The result
+		/// may be swapped out; it is destroyed after the call.
+		virtual void receiverDone(CReceiverResult &result) = 0;
+	};
 
 	/// The object-to-world matrix of a mesh build (default transform composition)
 	static NLMISC::CMatrix getObjectToWorldMatrix(const CMesh::CMeshBuild *pMB,
@@ -98,6 +238,80 @@ public:
 	static void convertToWorldCoordinate(CMesh::CMeshBuild *pMB,
 		CMeshBase::CMeshBaseBuild *pMBB,
 		const NLMISC::CVector &translation = NLMISC::CVector(0.0f, 0.0f, 0.0f));
+};
+
+/**
+ * One lightmap calculation over one scene, in memory.
+ *
+ * The context owns its scene (swapScene). prepare() builds the scene-wide data once: the
+ * occluders, the exclusions of the lights, the triangle hierarchy of the raytrace. Then
+ * calculate() computes receivers, one or a set, on one or several threads; a receiver's result
+ * depends only on the scene and the options, never on the receivers calculated before it, their
+ * order or the thread count. The scene is only read: a receiver can be calculated again, with
+ * other options; another scene needs swapScene and prepare again.
+ *
+ * Threads: a context is used from one thread at a time (cancel() from any thread). While it
+ * prepares or calculates, the other threads must not change its scene, nor touch the textures
+ * of the scene's materials (no driver upload or release of them: keep them out of any rendered
+ * shape; the calculation generates the transparency textures and reads their pixels), nor the
+ * mesh vertex programs of the receivers' mesh builds (a result's mesh build is a copy that
+ * shares them), nor change the NLMISC::CPath search paths (the textures are looked up while
+ * calculating). The workers change no reference count of the scene's objects; the results'
+ * lightmap textures are new objects. The context keeps no other state shared with NL3D: no
+ * driver, scene or texture manager is used, and two contexts may run at the same time on
+ * different scenes.
+ */
+class CLightmapContext
+{
+public:
+	CLightmapContext();
+	~CLightmapContext();
+
+	/// Gives the context a scene, swapped in (scene gets the previous one). The context is no
+	/// longer prepared.
+	void swapScene(CLightmapScene &scene);
+	const CLightmapScene &scene() const;
+
+	void setOptions(const CMeshLightmapper::COptions &options);
+	const CMeshLightmapper::COptions &options() const;
+
+	/// Threads of a calculate call over several receivers (0 or 1: the calling thread)
+	void setThreadCount(uint32 threads);
+	uint32 threadCount() const;
+
+	/// Progress callback (nullptr for none); the context does not own it
+	void setProgressCallback(CMeshLightmapper::IProgressCallback *callback);
+
+	/** Builds the scene-wide data. Returns false when cancelled (the context is then not
+	 *	prepared). Again only after the scene changed.
+	 */
+	bool prepare();
+	bool isPrepared() const;
+
+	/// One receiver, on the calling thread; the context must be prepared
+	void calculate(uint32 receiver, CMeshLightmapper::CReceiverResult &result);
+
+	/** Several receivers (indices into the scene's receivers), on threadCount() threads. The
+	 *	results go to the sink on the calling thread, in the order of the list. When cancelled,
+	 *	the receivers not finished come with StatusCancelled and it returns false.
+	 */
+	bool calculate(const std::vector<uint32> &receivers, CMeshLightmapper::IResultSink &sink);
+	/// Every receiver of the scene, in order
+	bool calculateAll(CMeshLightmapper::IResultSink &sink);
+
+	/** Stops prepare or calculate as soon as possible (a fraction of a second); from any thread.
+	 *	The context stays usable: clearCancel() before the next call.
+	 */
+	void cancel();
+	void clearCancel();
+	bool isCancelled() const;
+
+private:
+	CLightmapContext(const CLightmapContext &);
+	CLightmapContext &operator=(const CLightmapContext &);
+
+	struct CImpl;
+	CImpl *m_Impl;
 };
 
 } // NL3D
