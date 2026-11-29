@@ -27,6 +27,7 @@
 #include "document.h"
 
 #include <QFileInfo>
+#include <QPointer>
 #include <QTimer>
 #include <QUndoStack>
 
@@ -38,6 +39,7 @@
 #include <nel/3d/water_shape.h>
 
 #include <algorithm>
+#include <thread>
 
 #include "backend.h"
 #include "commands.h"
@@ -122,6 +124,20 @@ bool containsError(const std::vector<std::string> &list, const std::string &erro
 
 } // namespace
 
+/// A load in a thread of its own (startBackgroundLoad).
+struct CDocument::SLoadJob
+{
+	SLoadContext Context;
+	SLoadResult Result;
+	bool Ok;
+	std::thread Thread;
+
+	SLoadJob()
+	    : Ok(false)
+	{
+	}
+};
+
 CDocument::CDocument(CSession *session, const QString &path, TDocumentKind kind, std::unique_ptr<IBackend> backend)
     : QObject(session)
     , m_Session(session)
@@ -146,6 +162,9 @@ CDocument::CDocument(CSession *session, const QString &path, TDocumentKind kind,
 
 CDocument::~CDocument()
 {
+	// a load in the background uses the backend: it ends first
+	if (m_Job && m_Job->Thread.joinable())
+		m_Job->Thread.join();
 	// The commands refer to the document
 	m_UndoStack->clear();
 }
@@ -1050,6 +1069,15 @@ void CDocument::setProbing()
 	m_LoadState = LoadProbing;
 }
 
+QString CDocument::loadStageText() const
+{
+	if (m_LoadState == LoadProbing)
+		return "Loading in a child process";
+	if (m_LoadState == LoadLoading)
+		return "Reading the scene and building its shapes";
+	return QString();
+}
+
 void CDocument::setFailed(const QString &message, const std::vector<SProblem> &messages)
 {
 	m_LoadState = LoadFailed;
@@ -1091,6 +1119,19 @@ void CDocument::takeLoadResult(SLoadResult &result)
 	m_LoadState = LoadLoaded;
 }
 
+SLoadContext CDocument::loadContext() const
+{
+	SLoadContext context;
+	context.Path = m_Path;
+	if (m_Session)
+	{
+		context.Graphics = m_Session->graphics();
+		context.AssetPaths = &m_Session->assetPaths();
+		context.Options = m_Session->options();
+	}
+	return context;
+}
+
 bool CDocument::loadNow(QString *error)
 {
 	if (!m_Backend)
@@ -1101,16 +1142,14 @@ bool CDocument::loadNow(QString *error)
 			*error = message;
 		return false;
 	}
-	SLoadContext context;
-	context.Path = m_Path;
-	if (m_Session)
-	{
-		context.Graphics = m_Session->graphics();
-		context.AssetPaths = &m_Session->assetPaths();
-		context.Options = m_Session->options();
-	}
 	SLoadResult result;
-	if (!m_Backend->load(context, result))
+	const bool ok = m_Backend->load(loadContext(), result);
+	return finishLoad(ok, result, error);
+}
+
+bool CDocument::finishLoad(bool ok, SLoadResult &result, QString *error)
+{
+	if (!ok)
 	{
 		const QString message = result.Error.isEmpty() ? QString("'%1' does not load.").arg(m_Path) : result.Error;
 		setFailed(message, result.Messages);
@@ -1121,6 +1160,54 @@ bool CDocument::loadNow(QString *error)
 	takeLoadResult(result);
 	emit loaded();
 	return true;
+}
+
+void CDocument::startBackgroundLoad()
+{
+	if (!m_Backend)
+	{
+		loadNow(nullptr);
+		return;
+	}
+	m_LoadState = LoadLoading;
+	emit loadStage(loadStageText());
+	std::shared_ptr<SLoadJob> job(new SLoadJob());
+	job->Context = loadContext();
+	m_Job = job;
+	IBackend *backend = m_Backend.get();
+	QPointer<CDocument> self(this);
+	QObject *receiver = m_Session ? (QObject *)m_Session : (QObject *)this;
+	job->Thread = std::thread([job, backend, self, receiver]() {
+		try
+		{
+			job->Ok = backend->load(job->Context, job->Result);
+		}
+		catch (const std::exception &e)
+		{
+			// an exception must not leave the thread
+			job->Ok = false;
+			job->Result.Error = QString("Loading '%1' stopped: %2").arg(job->Context.Path, QString::fromUtf8(e.what()));
+		}
+		// back in the thread of the window
+		QMetaObject::invokeMethod(
+		    receiver, [job, self]() {
+			    if (self)
+				    self->finishBackgroundLoad(job);
+		    },
+		    Qt::QueuedConnection);
+	});
+}
+
+void CDocument::finishBackgroundLoad(const std::shared_ptr<SLoadJob> &job)
+{
+	if (job->Thread.joinable())
+		job->Thread.join();
+	if (m_Job != job)
+		return;
+	m_Job.reset();
+	if (m_LoadState != LoadLoading)
+		return;
+	finishLoad(job->Ok, job->Result, nullptr);
 }
 
 // ---------------------------------------------------------------------------------------------

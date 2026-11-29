@@ -37,6 +37,7 @@
 #include <nel/3d/mesh_base.h>
 #include <nel/3d/texture_file.h>
 #include <nel/3d/track_keyframer.h>
+#include <nel/misc/config_file.h>
 #include <nel/pipeline/project_config.h>
 #include <nel/pipeline/tool_logger.h>
 
@@ -329,9 +330,18 @@ bool CAssimpBackend::importAndBuild(CMeshUtilsScene &scene, QString &error)
 	{
 		imported = importScene(scene, settings);
 	}
+	catch (const NLMISC::EConfigFile &e)
+	{
+		// The import reads the project configuration (nel.cfg) first, and its reader throws on a damaged
+		// file (a missing Identifier, a syntax error): no generic model imports until it is repaired
+		NLPIPELINE::CProjectConfig::release();
+		error = QString("Importing '%1' stopped, because the project configuration cannot be read: %2. The import of a model reads "
+		                "graphics/nel.cfg: repair the file.")
+		            .arg(fromUtf8(m_Path), QString::fromUtf8(e.what()));
+		return false;
+	}
 	catch (const NLMISC::Exception &e)
 	{
-		// The import reads the project configuration (nel.cfg), whose reader throws on a damaged file
 		NLPIPELINE::CProjectConfig::release();
 		error = QString("Importing '%1' stopped: %2").arg(fromUtf8(m_Path), QString::fromUtf8(e.what()));
 		return false;
@@ -635,6 +645,15 @@ bool CAssimpBackend::save(const CDocument &document, QString &error)
 	if (!writeSidecarText(materials, m_KeptEntries, text, err, m_Sidecar.RootJson))
 	{
 		error = fromUtf8(err);
+		return false;
+	}
+
+	// A read-only sidecar is one that is not to be changed (not checked out): the replace would go
+	// through, so the save stops here
+	const QFileInfo target(fromUtf8(m_SidecarPath));
+	if (target.exists() && !target.isWritable())
+	{
+		error = QString("The sidecar '%1' is read-only: make it writable (or check it out), then save again.").arg(target.filePath());
 		return false;
 	}
 

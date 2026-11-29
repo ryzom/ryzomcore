@@ -70,6 +70,7 @@ CSession::CSession(QObject *parent)
     : QObject(parent)
     , m_Probe(new CProbe(this))
     , m_Probing(true)
+    , m_BackgroundLoads(true)
 {
 	qRegisterMetaType<NLMTLDOC::SMaterialChange>();
 	qRegisterMetaType<NLMTLDOC::SProbeResult>();
@@ -226,12 +227,12 @@ CDocument *CSession::open(const QString &path, TOpenMode mode, QString *error)
 
 	if (!m_Probing)
 	{
-		loadDocument(doc);
+		loadDocument(doc, mode == OpenBlocking);
 		return doc;
 	}
 	doc->setProbing();
 	if (mode == OpenBlocking)
-		onProbeFinished(clean, m_Probe->run(clean));
+		takeProbeResult(clean, m_Probe->run(clean), true);
 	else
 		m_Probe->start(clean);
 	return doc;
@@ -256,18 +257,23 @@ CDocument *CSession::openWithBackend(const QString &path, std::unique_ptr<IBacke
 	CDocument *doc = new CDocument(this, clean, kind, std::move(backend));
 	m_Documents.push_back(doc);
 	emit documentOpened(doc);
-	loadDocument(doc);
+	loadDocument(doc, true);
 	return doc;
 }
 
 void CSession::onProbeFinished(const QString &file, const SProbeResult &result)
+{
+	takeProbeResult(file, result, false);
+}
+
+void CSession::takeProbeResult(const QString &file, const SProbeResult &result, bool blocking)
 {
 	CDocument *doc = document(file);
 	if (!doc || doc->loadState() != LoadProbing)
 		return;
 	if (result.ok())
 	{
-		loadDocument(doc);
+		loadDocument(doc, blocking);
 		return;
 	}
 	QString message;
@@ -289,11 +295,16 @@ void CSession::onProbeFinished(const QString &file, const SProbeResult &result)
 	doc->setFailed(message, std::vector<SProblem>());
 }
 
-void CSession::loadDocument(CDocument *doc)
+void CSession::loadDocument(CDocument *doc, bool blocking)
 {
 	forgetListings();
 	prepareSharedState();
-	doc->loadNow(nullptr);
+	// a .max scene takes seconds to read and build; a model assimp reads is small, and its import
+	// sets process-wide configuration the window's thread uses: it loads at once
+	if (!blocking && m_BackgroundLoads && doc->kind() == DocumentMax)
+		doc->startBackgroundLoad();
+	else
+		doc->loadNow(nullptr);
 }
 
 void CSession::prepareSharedState()

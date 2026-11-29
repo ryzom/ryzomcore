@@ -49,6 +49,8 @@
 #include <set>
 #include <vector>
 
+#include "backend.h"
+
 #include <nel/pipeline/asset_paths.h>
 
 #include "doc_types.h"
@@ -118,6 +120,10 @@ public:
 	const std::vector<SProblem> &messages() const { return m_Messages; }
 	/// The last error message, or the last message when there is no error (for a status bar).
 	QString lastMessage() const;
+	/// The probe runs or the file loads in the background.
+	bool isLoading() const { return m_LoadState == LoadProbing || m_LoadState == LoadLoading; }
+	/// What the load does now (loadStage()), empty when the document is not loading.
+	QString loadStageText() const;
 
 	/// A read-only document can be viewed and its nodes built, but not edited or saved.
 	bool readOnly() const { return !m_ReadOnlyReason.isEmpty(); }
@@ -278,6 +284,8 @@ signals:
 	void loaded();
 	/// The probe or the load failed.
 	void loadFailed(const QString &message);
+	/// What the load does now, for a status bar ("Reading the scene and building its shapes").
+	void loadStage(const QString &what);
 	/// A material changed (a command was done or undone).
 	void materialChanged(const NLMTLDOC::SMaterialChange &change);
 	/// Nodes were added or removed, a Multi/Sub-Object's slots or a node's kind changed, or the whole
@@ -301,7 +309,14 @@ private:
 	// Loading (CSession)
 	void setProbing();
 	void setFailed(const QString &message, const std::vector<SProblem> &messages);
+	SLoadContext loadContext() const;
 	bool loadNow(QString *error);
+	/// Reads and builds the file in a thread of its own: the window stays alive while a large scene
+	/// loads. loaded() or loadFailed() follow from the event loop.
+	void startBackgroundLoad();
+	bool finishLoad(bool ok, SLoadResult &result, QString *error);
+	struct SLoadJob;
+	void finishBackgroundLoad(const std::shared_ptr<SLoadJob> &job);
 	void takeLoadResult(SLoadResult &result);
 
 	// Mutators (CDocumentCommand)
@@ -343,6 +358,8 @@ private:
 	int m_LastInteraction;
 	std::set<TNodeId> m_PendingRebuild;
 	QTimer *m_RebuildTimer;
+	/// The load in the background; the document waits for it before it goes.
+	std::shared_ptr<SLoadJob> m_Job;
 };
 
 } /* namespace NLMTLDOC */

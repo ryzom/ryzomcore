@@ -369,6 +369,10 @@ public:
 	/// The default animation of a node (texture matrix tracks included); the caller owns it. Null
 	/// when the node has none.
 	virtual NL3D::CAnimation *buildNodeAnimation(quint32 node) const;
+	/// One line about what is wrong with the model as a whole after it opened (the textures that
+	/// are not found, counted); empty when nothing is. The window shows it once, the materials say
+	/// the rest.
+	virtual QString loadSummary() const { return QString(); }
 
 signals:
 	/// The whole content was replaced (revert, reload): materials, nodes and the undo stack.

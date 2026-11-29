@@ -66,6 +66,8 @@ enum TLoadState
 	LoadNone,
 	/// The child process (--probe) is loading the file.
 	LoadProbing,
+	/// The editor reads and builds the file in a thread of its own (after the probe).
+	LoadLoading,
 	/// Loaded: the material tree and the shapes are there.
 	LoadLoaded,
 	/// The probe or the load failed; messages() says why. The document has no materials.

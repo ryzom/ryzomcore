@@ -36,6 +36,7 @@
 #include <nel/3d/seg_remanence_shape.h>
 
 #include <algorithm>
+#include <mutex>
 #include <set>
 
 #include "document.h"
@@ -60,6 +61,8 @@ namespace {
 // graphics folder loads, else only what changed on disk is dropped from its caches.
 std::string s_DatabaseRoot;
 bool s_DatabaseRootSet = false;
+/// One user of the shared shape build at a time (loads run in threads of their own).
+std::mutex s_SharedBuild;
 
 void prepareSharedState(const std::string &graphics)
 {
@@ -309,6 +312,9 @@ SBackendCapabilities CMaxBackend::capabilities() const
 
 bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 {
+	// the shared shape build keeps process-wide state (the database root, the cached referenced
+	// scenes): one load or rebuild at a time, a load may run in a thread of its own
+	std::lock_guard<std::mutex> lock(s_SharedBuild);
 	freeScene();
 	m_NodeOf.clear();
 	m_MaterialOf.clear();
@@ -477,6 +483,7 @@ bool CMaxBackend::rebuildShapes(const CDocument &document, const std::vector<TNo
 	if (indices.empty())
 		return true;
 
+	std::lock_guard<std::mutex> lock(s_SharedBuild);
 	MAXSHAPE::dropChangedSceneCaches();
 	MAXSHAPE::SSceneShapes shapes;
 	m_Building = &document;
@@ -550,6 +557,7 @@ NL3D::CAnimation *CMaxBackend::buildAnimation(const CDocument &document, int sha
 	// animated materials, morphs), read from the scene: edits of animation keys are not in it yet
 	if (shape < 0 || shape >= (int)m_ShapeNodes.size() || !m_ShapeNodes[shape])
 		return nullptr;
+	std::lock_guard<std::mutex> lock(s_SharedBuild);
 	NL3D::CAnimation *animation = new NL3D::CAnimation();
 	if (MAXSHAPE::buildNodeAnimation(*m_ShapeNodes[shape], *animation) == 0)
 	{

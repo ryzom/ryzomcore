@@ -83,6 +83,8 @@ public:
 private:
 	friend class CDocumentBindingDocument;
 	NLMTLDOC::CDocument *document() const;
+	/// The lines of problems() with their TProblemLevel.
+	void collectProblems(QStringList &lines, QVector<int> &levels) const;
 	/// The string a chosen file is stored as.
 	bool authoredOf(const QString &absolutePath, std::string &authored, QString &error) const;
 	void refused(const QString &error);
@@ -138,6 +140,7 @@ public:
 	void checkDisk() override;
 	std::vector<SPreviewNode> previewNodes() const override;
 	NL3D::CAnimation *buildNodeAnimation(quint32 node) const override;
+	QString loadSummary() const override;
 
 private:
 	void onMaterialChanged(const NLMTLDOC::SMaterialChange &change);

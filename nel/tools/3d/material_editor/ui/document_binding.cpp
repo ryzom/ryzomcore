@@ -175,39 +175,54 @@ QString CDocumentEditTarget::readOnlyReason() const
 	return reason.isEmpty() ? QString("The material cannot be edited.") : reason;
 }
 
-QStringList CDocumentEditTarget::problems() const
+void CDocumentEditTarget::collectProblems(QStringList &lines, QVector<int> &levels) const
 {
-	QStringList lines;
 	NLMTLDOC::CDocument *doc = document();
 	const NLMTLDOC::CMaterialNode *node = doc ? doc->node(m_Node) : nullptr;
 	if (!node)
-		return lines;
+		return;
+	// what keeps a read-only model from being edited (a damaged sidecar) is told with each material
+	if (doc->readOnly())
+	{
+		for (const NLMTLDOC::SProblem &problem : doc->messages())
+		{
+			if (problem.Severity == NLMTLDOC::SeverityError)
+			{
+				lines << problemText(problem);
+				levels.append(ProblemError);
+			}
+		}
+	}
 	// information too
 	for (const NLMTLDOC::SProblem &problem : node->problems())
+	{
 		lines << problemText(problem);
+		levels.append(problem.Severity == NLMTLDOC::SeverityError ? ProblemError : (problem.Severity == NLMTLDOC::SeverityWarning ? ProblemWarning : ProblemInformation));
+	}
 	// a water shape the parameters give none for
 	for (std::map<int, CDocumentBindingDocument::SWaterView>::const_iterator it = m_Owner->m_Water.begin(); it != m_Owner->m_Water.end(); ++it)
 	{
 		if (!it->second.Error.isEmpty() && doc->waterMaterial(it->first) == m_Node)
+		{
 			lines << QString("The water of node '%1' is not built: %2").arg(doc->shapes()[it->first].Name, it->second.Error);
+			levels.append(ProblemError);
+		}
 	}
+}
+
+QStringList CDocumentEditTarget::problems() const
+{
+	QStringList lines;
+	QVector<int> levels;
+	collectProblems(lines, levels);
 	return lines;
 }
 
 QVector<int> CDocumentEditTarget::problemLevels() const
 {
+	QStringList lines;
 	QVector<int> levels;
-	NLMTLDOC::CDocument *doc = document();
-	const NLMTLDOC::CMaterialNode *node = doc ? doc->node(m_Node) : nullptr;
-	if (!node)
-		return levels;
-	for (const NLMTLDOC::SProblem &problem : node->problems())
-		levels.append(problem.Severity == NLMTLDOC::SeverityError ? ProblemError : (problem.Severity == NLMTLDOC::SeverityWarning ? ProblemWarning : ProblemInformation));
-	for (std::map<int, CDocumentBindingDocument::SWaterView>::const_iterator it = m_Owner->m_Water.begin(); it != m_Owner->m_Water.end(); ++it)
-	{
-		if (!it->second.Error.isEmpty() && doc->waterMaterial(it->first) == m_Node)
-			levels.append(ProblemError);
-	}
+	collectProblems(lines, levels);
 	return levels;
 }
 
@@ -773,6 +788,47 @@ std::vector<SPreviewNode> CDocumentBindingDocument::previewNodes() const
 	return nodes;
 }
 
+QString CDocumentBindingDocument::loadSummary() const
+{
+	if (!m_Document)
+		return QString();
+	QStringList parts;
+	// the first error about the model as a whole (a damaged sidecar), the count of the others
+	int errors = 0;
+	for (const NLMTLDOC::SProblem &problem : m_Document->messages())
+	{
+		if (problem.Severity != NLMTLDOC::SeverityError)
+			continue;
+		if (errors++ == 0)
+			parts << problemText(problem);
+	}
+	if (errors > 1)
+		parts << QString("(%1 more errors, shown with each material)").arg(errors - 1);
+	int textures = 0;
+	int materials = 0;
+	for (NLMTLDOC::TNodeId id : m_Document->nodeIds())
+	{
+		int missing = 0;
+		for (const NLMTLDOC::SProblem &problem : m_Document->node(id)->problems())
+		{
+			if (problem.Source == NLMTLDOC::ProblemTexture && problem.Severity == NLMTLDOC::SeverityError)
+				++missing;
+		}
+		textures += missing;
+		materials += missing ? 1 : 0;
+	}
+	if (textures)
+		parts << QString("%1 %2 of %3 %4 not found: the view shows the placeholder for them, the Material panel says what was looked for "
+		                 "(check the texture folders of graphics/nel.cfg).")
+		             .arg(textures)
+		             .arg(textures == 1 ? QString("texture") : QString("textures"))
+		             .arg(materials)
+		             .arg(materials == 1 ? QString("material is") : QString("materials are"));
+	if (parts.isEmpty())
+		return QString();
+	return QString("%1: %2").arg(QFileInfo(path()).fileName(), parts.join(' '));
+}
+
 NLMISC::CSmartPtr<NL3D::IShape> CDocumentBindingDocument::waterShape(int shape) const
 {
 	const NLMTLDOC::TNodeId material = m_Document->waterMaterial(shape);
@@ -952,7 +1008,7 @@ void CDocumentSessionBinding::open(const QString &path)
 		return;
 	}
 	emit loadStarted(path);
-	emit loadProgress(path, "Loading in a child process");
+	emit loadProgress(path, document->loadStageText());
 	QPointer<NLMTLDOC::CDocument> guarded(document);
 	connect(document, &NLMTLDOC::CDocument::loaded, this, [this, guarded, path]() {
 		if (!guarded)
@@ -961,12 +1017,13 @@ void CDocumentSessionBinding::open(const QString &path)
 		emit loadFinished(path);
 	});
 	connect(document, &NLMTLDOC::CDocument::loadFailed, this, [this, path](const QString &message) { emit loadFailed(path, message); });
+	connect(document, &NLMTLDOC::CDocument::loadStage, this, [this, path](const QString &what) { emit loadProgress(path, what); });
 }
 
 bool CDocumentSessionBinding::isLoading(const QString &path) const
 {
 	NLMTLDOC::CDocument *document = m_Session->document(path);
-	return document && document->loadState() == NLMTLDOC::LoadProbing;
+	return document && document->isLoading();
 }
 
 IEditorDocument *CDocumentSessionBinding::document(const QString &path) const
