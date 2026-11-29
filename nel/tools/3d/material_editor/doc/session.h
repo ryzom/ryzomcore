@@ -85,7 +85,11 @@ public:
 	const NLPIPELINE::CAssetPaths &assetPaths() const { return m_AssetPaths; }
 	/// The texture folders in use (absolute, as CAssetPaths uses them).
 	QStringList textureFolders() const;
+	/// The folders of nel.cfg that are left out, and a nel.cfg that is missing or cannot be read.
 	QStringList textureFolderErrors() const;
+	/// The path rules read every folder once: call this when files may have been added, removed or
+	/// renamed (the window has the focus again, a texture was copied in). open() does it before a load.
+	void forgetListings() { m_AssetPaths.clearCache(); }
 
 	/// How documents build their shapes. A change applies to documents opened afterwards.
 	const SDocumentOptions &options() const { return m_Options; }
@@ -148,6 +152,7 @@ private:
 	QString m_Root;
 	QString m_Graphics;
 	NLPIPELINE::CAssetPaths m_AssetPaths;
+	QString m_ConfigError;
 	SDocumentOptions m_Options;
 	CProbe *m_Probe;
 	QString m_ProbeExecutable;

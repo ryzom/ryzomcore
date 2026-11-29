@@ -120,7 +120,8 @@ struct SSidecarMaterial
 	std::string Name;
 	/// The authoring record.
 	NLMTL::CMaterialParams Params;
-	/// The material built from Params with the exporters' bare texture names.
+	/// The material built from Params with the exporters' bare texture names, built in place (a copy
+	/// of a CMaterial loses its stained glass flag, see materialBytes).
 	NL3D::CMaterial Built;
 };
 
@@ -131,15 +132,22 @@ struct SSidecarMaterial
 bool writeSidecarText(const std::vector<SSidecarMaterial> &materials, const std::vector<std::string> &keptEntries, std::string &text,
     std::string &error);
 
-/// Writes content to a temporary file in the directory of path, then replaces path with it
-/// (NLMISC::CFile::replaceFile). False, with the reason, when either step fails; path is then as
-/// before.
+/// Writes content to a temporary file in the directory of path ('<path>.savingN', a name no file
+/// has); temp receives its name. False, with the reason, when it cannot be written (nothing is left
+/// behind).
+bool writeTempBeside(const std::string &path, const std::string &content, std::string &temp, std::string &error);
+/// Replaces path with the temporary file (NLMISC::CFile::replaceFile); the temporary file is
+/// removed when that fails, and path is then as before.
+bool replaceWithTemp(const std::string &path, const std::string &temp, std::string &error);
+/// Both steps.
 bool writeFileReplacing(const std::string &path, const std::string &content, std::string &error);
 /// The bytes of a file; false when it cannot be read.
 bool readFileBytes(const std::string &path, std::string &content);
 
-/// The bytes of NL3D::CMaterial::serial of a material (the comparison of built materials), with the
-/// stained glass flag, which the serial leaves out, appended.
+/// The bytes of NL3D::CMaterial::serial of a material (the comparison of built materials). The stained
+/// glass flag is not in them: the serial leaves it out, and a copy of a CMaterial does not keep it
+/// (CMaterial::operator= does not copy it), so a material keeps it only where it was built; compare it
+/// on its own.
 std::string materialBytes(const NL3D::CMaterial &material);
 
 } /* namespace NLMTLDOC */

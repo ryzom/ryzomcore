@@ -106,7 +106,8 @@ public:
 	virtual TDocumentKind kind() const = 0;
 	virtual SBackendCapabilities capabilities() const = 0;
 
-	/// Reads and builds the file. Called once per backend object (a revert makes a new one).
+	/// Reads and builds the file. A revert calls it again; it then drops everything an earlier load
+	/// held (the node ids start at 1 again).
 	virtual bool load(const SLoadContext &context, SLoadResult &result) = 0;
 
 	/// The material of a node that is not built from its parameters (a Standard material as the

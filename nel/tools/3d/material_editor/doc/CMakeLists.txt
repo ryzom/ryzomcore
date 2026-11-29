@@ -1,21 +1,28 @@
-﻿# nl_material_editor_doc: the document model of the NeL Material Editor: the session (project, path rules, open
+# nl_material_editor_doc: the document model of the NeL Material Editor: the session (project, path rules, open
 # documents, undo group), documents with their material trees and undo commands, the probe child process, and the
 # backends that load, build and save the model files. Qt Core and Gui only (QUndoStack is in Qt Gui in Qt 6 and in
 # Qt Widgets in Qt 5); nothing of ui/ or viewport/. Consumers include the headers as "doc/<name>.h".
 
 SET(NL_MATERIAL_EDITOR_DOC_SOURCES
+  backend.cpp
   backend.h
+  commands.cpp
   commands.h
   doc_types.cpp
   doc_types.h
+  document.cpp
   document.h
   material_node.cpp
   material_node.h
   param_diff.cpp
   param_diff.h
+  probe.cpp
   probe.h
+  session.cpp
   session.h
+  sidecar.cpp
   sidecar.h
+  texture_resolver.cpp
   texture_resolver.h
 )
 SET(NL_MATERIAL_EDITOR_DOC_LIBS nel_material nel_gltf NeL::misc NeL::3d NeL::pipeline Qt::Core Qt::Gui)
@@ -28,6 +35,8 @@ SET(NL_MATERIAL_EDITOR_DOC_DEFINITIONS)
 IF(TARGET pipeline_max AND TARGET pipeline_max_export_common)
   SET(_SHP ${CMAKE_CURRENT_SOURCE_DIR}/../../pipeline_max_export_shape)
   LIST(APPEND NL_MATERIAL_EDITOR_DOC_SOURCES
+    backend_max.cpp
+    backend_max.h
     ${_SHP}/scene_lib.cpp
     ${_SHP}/mesh_eval.cpp
     ${_SHP}/material_build.cpp
@@ -47,6 +56,10 @@ ENDIF()
 
 # Files assimp reads, with their materials sidecar
 IF(TARGET mesh_utils)
+  LIST(APPEND NL_MATERIAL_EDITOR_DOC_SOURCES
+    backend_assimp.cpp
+    backend_assimp.h
+  )
   LIST(APPEND NL_MATERIAL_EDITOR_DOC_LIBS mesh_utils)
   LIST(APPEND NL_MATERIAL_EDITOR_DOC_DEFINITIONS NL_MTLED_WITH_ASSIMP)
 ENDIF()
@@ -57,6 +70,11 @@ TARGET_LINK_LIBRARIES(nl_material_editor_doc PUBLIC ${NL_MATERIAL_EDITOR_DOC_LIB
 TARGET_COMPILE_DEFINITIONS(nl_material_editor_doc PRIVATE ${NL_MATERIAL_EDITOR_DOC_DEFINITIONS})
 TARGET_COMPILE_FEATURES(nl_material_editor_doc PUBLIC cxx_std_17)
 NL_DEFAULT_PROPS(nl_material_editor_doc "NeL, Tools, 3D: Material Editor Document")
+
+# The editor's --probe mode runs the document backends
+IF(TARGET nl_material_editor)
+  TARGET_LINK_LIBRARIES(nl_material_editor PRIVATE nl_material_editor_doc)
+ENDIF()
 
 IF(WITH_NEL_TESTS AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/CMakeLists.txt)
   ADD_SUBDIRECTORY(tests)

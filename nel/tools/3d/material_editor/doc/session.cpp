@@ -1,0 +1,334 @@
+/**
+ * \file session.cpp
+ * \brief See session.h.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include "session.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QFileInfo>
+#include <QUndoGroup>
+#include <QUndoStack>
+
+#include <nel/misc/common.h>
+#include <nel/misc/path.h>
+#include <nel/3d/register_3d.h>
+#include <nel/pipeline/project_config.h>
+
+#include <algorithm>
+
+#include "backend.h"
+#include "document.h"
+#include "sidecar.h"
+
+namespace NLMTLDOC {
+
+namespace {
+
+QString cleanPath(const QString &path)
+{
+	if (path.isEmpty())
+		return QString();
+	QString result = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+	if (result.size() > 1 && result.endsWith('/') && !result.endsWith(":/"))
+		result.chop(1);
+	return result;
+}
+
+bool samePath(const QString &a, const QString &b)
+{
+#ifdef Q_OS_WIN
+	return a.compare(b, Qt::CaseInsensitive) == 0;
+#else
+	return a == b;
+#endif
+}
+
+} // namespace
+
+CSession::CSession(QObject *parent)
+    : QObject(parent)
+    , m_Probe(new CProbe(this))
+    , m_Probing(true)
+    , m_UndoGroup(new QUndoGroup(this))
+{
+	qRegisterMetaType<NLMTLDOC::SMaterialChange>();
+	qRegisterMetaType<NLMTLDOC::SProbeResult>();
+	NL3D::registerSerial3d();
+	if (QCoreApplication::instance())
+		m_ProbeExecutable = QCoreApplication::applicationFilePath();
+	connect(m_Probe, &CProbe::finished, this, &CSession::onProbeFinished);
+	connect(m_Probe, &CProbe::cacheProblem, this, &CSession::probeCacheProblem);
+	updateProbeSettings();
+}
+
+CSession::~CSession()
+{
+	std::vector<CDocument *> documents;
+	documents.swap(m_Documents);
+	for (size_t i = 0; i < documents.size(); ++i)
+	{
+		m_UndoGroup->removeStack(documents[i]->undoStack());
+		delete documents[i];
+	}
+}
+
+bool CSession::init(const QString &root, const QString &graphics, QString *error)
+{
+	m_Root = cleanPath(root);
+	m_Graphics = cleanPath(graphics.isEmpty() && !root.isEmpty() ? root + "/graphics" : graphics);
+	m_AssetPaths = NLPIPELINE::CAssetPaths();
+	std::string err;
+	bool ok;
+	if (!m_Root.isEmpty() && samePath(m_Graphics, m_Root + "/graphics"))
+		ok = m_AssetPaths.initFromRoot(toUtf8(m_Root), err);
+	else
+		ok = m_AssetPaths.initFromGraphicsFolder(toUtf8(m_Graphics), err);
+	if (!ok)
+	{
+		if (error)
+			*error = fromUtf8(err);
+		updateProbeSettings();
+		return false;
+	}
+
+	// The texture folders of graphics/nel.cfg; the configuration is released at once, so that nothing
+	// of it stays in the process-wide search paths
+	std::vector<std::string> folders;
+	m_ConfigError.clear();
+	const std::string config = toUtf8(m_Graphics) + "/nel.cfg";
+	try
+	{
+		if (NLPIPELINE::CProjectConfig::init(config, (NLPIPELINE::CProjectConfig::Flags)0, true))
+			NLPIPELINE::CProjectConfig::getDatabaseTextureSearchPaths(folders);
+		else
+			m_ConfigError = QString("'%1' does not exist: textures are found by their paths only, not by their names in the texture folders.")
+			                    .arg(fromUtf8(config));
+	}
+	catch (const NLMISC::Exception &e)
+	{
+		m_ConfigError = QString("'%1' cannot be read (%2): textures are found by their paths only. Repair the file.")
+		                    .arg(fromUtf8(config), QString::fromUtf8(e.what()));
+	}
+	NLPIPELINE::CProjectConfig::release();
+	m_AssetPaths.setTextureFolders(folders);
+	updateProbeSettings();
+	return true;
+}
+
+QStringList CSession::textureFolders() const
+{
+	QStringList list;
+	const std::vector<std::string> &folders = m_AssetPaths.textureFolders();
+	for (size_t i = 0; i < folders.size(); ++i)
+		list << fromUtf8(folders[i]);
+	return list;
+}
+
+QStringList CSession::textureFolderErrors() const
+{
+	QStringList list;
+	if (!m_ConfigError.isEmpty())
+		list << m_ConfigError;
+	const std::vector<std::string> &errors = m_AssetPaths.textureFolderErrors();
+	for (size_t i = 0; i < errors.size(); ++i)
+		list << fromUtf8(errors[i]);
+	return list;
+}
+
+void CSession::setOptions(const SDocumentOptions &options)
+{
+	m_Options = options;
+	updateProbeSettings();
+}
+
+void CSession::setProbeExecutable(const QString &executable)
+{
+	m_ProbeExecutable = executable;
+	updateProbeSettings();
+}
+
+void CSession::setProbeCacheFolder(const QString &folder)
+{
+	m_Probe->setCacheFolder(folder);
+}
+
+void CSession::updateProbeSettings()
+{
+	SProbeSettings settings = m_Probe->settings();
+	settings.Executable = m_ProbeExecutable;
+	settings.Root = m_Root;
+	settings.Graphics = m_Graphics;
+	settings.AllGeometryNodes = m_Options.AllGeometryNodes;
+	m_Probe->setSettings(settings);
+}
+
+bool CSession::isModelFile(const QString &path)
+{
+	TDocumentKind kind;
+	return modelFileKind(path, kind) && !isSidecarFileName(toUtf8(path));
+}
+
+CDocument *CSession::document(const QString &path) const
+{
+	const QString clean = cleanPath(path);
+	for (size_t i = 0; i < m_Documents.size(); ++i)
+		if (samePath(m_Documents[i]->path(), clean))
+			return m_Documents[i];
+	return nullptr;
+}
+
+CDocument *CSession::open(const QString &path, TOpenMode mode, QString *error)
+{
+	if (!initialised())
+	{
+		if (error)
+			*error = "No project: the session has no graphics folder.";
+		return nullptr;
+	}
+	const QString clean = cleanPath(path);
+	if (CDocument *open = document(clean))
+		return open;
+	TDocumentKind kind;
+	if (!isModelFile(clean) || !modelFileKind(clean, kind))
+	{
+		if (error)
+			*error = QString("'%1' is not a model file the editor opens (a .max file, or a format assimp reads; not a materials sidecar).").arg(clean);
+		return nullptr;
+	}
+	QString err;
+	std::unique_ptr<IBackend> backend = createBackend(clean, &err);
+	if (!backend)
+	{
+		if (error)
+			*error = err;
+		return nullptr;
+	}
+	CDocument *doc = new CDocument(this, clean, kind, std::move(backend));
+	m_Documents.push_back(doc);
+	m_UndoGroup->addStack(doc->undoStack());
+	emit documentOpened(doc);
+
+	if (!m_Probing)
+	{
+		loadDocument(doc);
+		return doc;
+	}
+	doc->setProbing();
+	if (mode == OpenBlocking)
+		onProbeFinished(clean, m_Probe->run(clean));
+	else
+		m_Probe->start(clean);
+	return doc;
+}
+
+CDocument *CSession::openWithBackend(const QString &path, std::unique_ptr<IBackend> backend, QString *error)
+{
+	if (!backend)
+	{
+		if (error)
+			*error = "No backend.";
+		return nullptr;
+	}
+	const QString clean = cleanPath(path);
+	if (document(clean))
+	{
+		if (error)
+			*error = QString("'%1' is open already.").arg(clean);
+		return nullptr;
+	}
+	const TDocumentKind kind = backend->kind();
+	CDocument *doc = new CDocument(this, clean, kind, std::move(backend));
+	m_Documents.push_back(doc);
+	m_UndoGroup->addStack(doc->undoStack());
+	emit documentOpened(doc);
+	loadDocument(doc);
+	return doc;
+}
+
+void CSession::onProbeFinished(const QString &file, const SProbeResult &result)
+{
+	CDocument *doc = document(file);
+	if (!doc || doc->loadState() != LoadProbing)
+		return;
+	if (result.ok())
+	{
+		loadDocument(doc);
+		return;
+	}
+	QString message;
+	switch (result.Outcome)
+	{
+	case SProbeResult::Failed:
+		message = result.Message;
+		break;
+	case SProbeResult::Crashed:
+		message = QString("Loading '%1' stopped the probe process (%2): the editor does not open it.").arg(file, result.Message);
+		break;
+	case SProbeResult::TimedOut:
+		message = result.Message;
+		break;
+	default:
+		message = QString("The probe process could not run for '%1': %2").arg(file, result.Message);
+		break;
+	}
+	doc->setFailed(message, std::vector<SProblem>());
+}
+
+void CSession::loadDocument(CDocument *doc)
+{
+	forgetListings();
+	prepareSharedState();
+	doc->loadNow(nullptr);
+}
+
+void CSession::prepareSharedState()
+{
+	// The backends reset the shared exporter state they use themselves (backend_max: the database
+	// root and the cached referenced scenes; backend_assimp: the project configuration of the import)
+}
+
+void CSession::close(CDocument *doc)
+{
+	std::vector<CDocument *>::iterator it = std::find(m_Documents.begin(), m_Documents.end(), doc);
+	if (it == m_Documents.end())
+		return;
+	emit documentClosed(doc);
+	m_Documents.erase(it);
+	m_UndoGroup->removeStack(doc->undoStack());
+	delete doc;
+}
+
+bool CSession::anyDirty() const
+{
+	for (size_t i = 0; i < m_Documents.size(); ++i)
+		if (m_Documents[i]->isDirty())
+			return true;
+	return false;
+}
+
+} /* namespace NLMTLDOC */
+
+/* end of file */
