@@ -103,6 +103,7 @@ if (TARGET pipeline_max AND TARGET pipeline_max_export_common AND TARGET nel_glt
             PRIVATE
             pipeline_max
             pipeline_max_export_common
+            nel_material
             nel_gltf
             NeL::misc
             NeL::3d

@@ -150,19 +150,21 @@ uint16 nelParamIdFor(CSceneClass *mtl, NLMTL::TParamId id)
 	return pid < 0 ? (uint16)0xffff : (uint16)pid;
 }
 
-static bool isMultiMaterial(CSceneClass *mtl)
+bool isMultiMaterial(CSceneClass *mtl)
 {
 	return mtl && mtl->classDesc()->classId() == CLASSID_MULTI_MTL;
 }
 
-// Sub-materials of a Multi/Sub-Object: reference 0 = its PB2, references 1..N = sub-materials.
-static void getSubMaterials(CSceneClass *mtl, std::vector<CSceneClass *> &subs)
+uint compactSubMaterials(CSceneClass *multi, std::vector<CSceneClass *> &subs, std::vector<sint> *slots)
 {
 	subs.clear();
-	CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(mtl);
-	if (!rm) return;
+	if (slots)
+		slots->clear();
+	CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(multi);
+	if (!rm)
+		return 0;
 	uint count = 0;
-	CStorageRaw *raw = findRawChunk(mtl, 0x4002);
+	CStorageRaw *raw = findRawChunk(multi, 0x4002);
 	if (raw && raw->Value.size() >= 4)
 	{
 		uint32 n;
@@ -174,8 +176,24 @@ static void getSubMaterials(CSceneClass *mtl, std::vector<CSceneClass *> &subs)
 		CSceneClass *r = dynamic_cast<CSceneClass *>(rm->getReference(i));
 		TSClassId scid = r ? r->classDesc()->superClassId() : 0;
 		if (r && scid == 0xc00)
+		{
 			subs.push_back(r);
+			if (slots)
+				slots->push_back((sint)i - 1);
+		}
 	}
+	return count;
+}
+
+// The sub-materials of a Multi/Sub-Object for the build, with the warning about missing ones
+static void getSubMaterials(CSceneClass *mtl, std::vector<CSceneClass *> &subs)
+{
+	if (!dynamic_cast<CReferenceMaker *>(mtl))
+	{
+		subs.clear();
+		return;
+	}
+	uint count = compactSubMaterials(mtl, subs, nullptr);
 	if (subs.size() != count)
 		fprintf(stderr, "WARNING: multi material '%s' with %u/%u sub materials\n",
 		        materialName(mtl).c_str(), (uint)subs.size(), count);

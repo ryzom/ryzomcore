@@ -31,46 +31,22 @@
 
 #include "../pipeline_max/builtin/reference_maker.h"
 
+#include "material_build.h"
+
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
 
 namespace MATSCENE {
 
+// One rule for both: the material build's own (material_build.cpp)
 bool isMultiMaterial(CSceneClass *mtl)
 {
-	return mtl && mtl->classDesc()->classId() == CLASSID_MULTI_MTL;
+	return MATBUILD::isMultiMaterial(mtl);
 }
 
 uint compactSubMaterials(CSceneClass *multi, std::vector<CSceneClass *> &subs, std::vector<sint> *slots)
 {
-	// The rule of the material build (material_build.cpp getSubMaterials): reference 0 of a
-	// Multi/Sub-Object is its ParamBlock2, references 1..N its sub-materials.
-	subs.clear();
-	if (slots)
-		slots->clear();
-	CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(multi);
-	if (!rm)
-		return 0;
-	uint count = 0;
-	CStorageRaw *raw = findRawChunk(multi, 0x4002);
-	if (raw && raw->Value.size() >= 4)
-	{
-		uint32 n;
-		memcpy(&n, nlVectorData(raw->Value), 4);
-		count = n;
-	}
-	for (uint i = 1; i < rm->nbReferences() && subs.size() < count; ++i)
-	{
-		CSceneClass *r = dynamic_cast<CSceneClass *>(rm->getReference(i));
-		TSClassId scid = r ? r->classDesc()->superClassId() : 0;
-		if (r && scid == 0xc00)
-		{
-			subs.push_back(r);
-			if (slots)
-				slots->push_back((sint)i - 1);
-		}
-	}
-	return count;
+	return MATBUILD::compactSubMaterials(multi, subs, slots);
 }
 
 void nodeSceneMaterials(INode &node, std::vector<SSceneMaterial> &out)

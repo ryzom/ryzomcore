@@ -91,6 +91,16 @@ void buildSceneMaterial(NL3D::CMaterial &material, SMaterialInfo &materialInfo, 
 // Material name (0x4001 chunk on the material scene object, UTF-16)
 std::string materialName(CSceneClass *mtl);
 
+// Is this scene object a Multi/Sub-Object material?
+bool isMultiMaterial(CSceneClass *mtl);
+
+// The sub-materials of a Multi/Sub-Object as the build uses them: reference 0 is its ParamBlock2,
+// the references after it that are materials (superclass 0xc00) are the sub-materials, until the
+// count stored in the Multi (chunk 0x4002) is reached. When slots is not NULL it receives the slot
+// of each sub-material. Returns the stored count, which is larger than subs.size() when slots are
+// empty or do not hold materials.
+uint compactSubMaterials(CSceneClass *multi, std::vector<CSceneClass *> &subs, std::vector<sint> *slots);
+
 // Is this material scene object a NeL Material?
 bool isNelMaterialObject(CSceneClass *mtl);
 
