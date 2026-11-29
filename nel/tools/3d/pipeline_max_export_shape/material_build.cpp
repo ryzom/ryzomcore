@@ -418,8 +418,38 @@ static void extractTexMap(CSceneClass *texmap, NLMTL::CTextureSlot &slot, std::v
 	readUVGen(uvgenObj, slot);
 }
 
+void extractTexMapObject(CSceneClass *texmap, NLMTL::CTextureSlot &slot, std::vector<std::string> &messages)
+{
+	extractTexMap(texmap, slot, messages);
+}
+
 // ---------------------------------------------------------------------------------------------
 // NeL material extraction
+
+bool nelControllerValueAt0(NLMTL::TParamId id, CSceneClass *controller, NLMTL::CParamValue &value)
+{
+	if (!controller || (uint)id >= (uint)NLMTL::ParamCount) return false;
+	const NLMTL::CParamInfo &r = NLMTL::paramInfo(id);
+	if (r.Flags & NLMTL::FlagDerived) return false;
+	switch (r.Type)
+	{
+	case NLMTL::ParamBool:
+		if (controller->classDesc()->classId().a() != 0x984b8d27) return false; // On/Off
+		value = NLMTL::CParamValue::fromBool(onOffControllerAt0(dynamic_cast<CReferenceMaker *>(controller)));
+		return true;
+	case NLMTL::ParamInt:
+	case NLMTL::ParamFloat:
+	case NLMTL::ParamPercent: {
+		if (!dynamic_cast<CControlFloatLinear *>(controller) && !dynamic_cast<CControlFloatBezier *>(controller)) return false;
+		float f;
+		if (!dynamic_cast<CControlKeyFramerBase *>(controller)->floatValueAt0(f)) return false;
+		value = r.Type == NLMTL::ParamInt ? NLMTL::CParamValue::fromInt((sint32)floor(f + 0.5f)) : NLMTL::CParamValue::fromFloat(f);
+		return true;
+	}
+	default:
+		return false;
+	}
+}
 
 static void readScalarParam(const std::vector<SPB2Block> &blocks, uint32 version, NLMTL::TParamId id, NLMTL::CMaterialParams &params)
 {
@@ -427,9 +457,22 @@ static void readScalarParam(const std::vector<SPB2Block> &blocks, uint32 version
 	sint pid = NLMTL::scriptParamId(id, version);
 	if (pid < 0) return; // not in this script version: the catalogue default stays
 	const SPB2Param *p = findPB2Param(blocks, (uint)r.Block, (uint16)pid);
+	if (p && !p->HasConstant && p->RefBacked)
+	{
+		// Driven by a controller: its value at tick 0, as the reference exporter reads every
+		// parameter, where the controller is one that is evaluated here.
+		CSceneClass *controller = pb2RefValue(blocks[r.Block], *p);
+		NLMTL::CParamValue v;
+		if (nelControllerValueAt0(id, controller, v))
+		{
+			NLMTL::setParam(params, id, v);
+			params.addNote(id, "controller-backed (" + ucstring(controller->classDesc()->displayName()).toUtf8() + " controller): its value at tick 0 is used");
+			return;
+		}
+	}
 	if (!p || !p->HasConstant)
 	{
-		// The builder only ever read constants; anything else takes its fallback.
+		// Anything else takes the fallback the material builder always used.
 		NLMTL::setParam(params, id, r.ExportFallback);
 		params.addNote(id, std::string(p ? "controller-backed (animated): its value at tick 0 is not read, the exporter uses " : "not stored in the file: the exporter uses ") + r.ExportFallback.toString());
 		return;
@@ -459,23 +502,14 @@ bool extractNelMaterialBlocks(const std::vector<SPB2Block> &blocks, uint32 versi
 	params.Kind = NLMTL::MaterialNel;
 	params.Version = version;
 
+	// bExportTextureMatrix is keyed with an On/Off controller on some materials (combes_plateaux
+	// waterfalls): its state at tick 0 is read like that of every other controller-backed parameter.
+	// Otherwise enableUserTexMat is skipped and the material carries no user texture matrix for the
+	// anim to drive (the "waterfall not moving" class).
 	const std::vector<NLMTL::CParamInfo> &rows = NLMTL::paramCatalogue();
 	for (uint i = 0; i < rows.size(); ++i)
-		if (rows[i].Type != NLMTL::ParamTexMap && rows[i].Id != NLMTL::P_bExportTextureMatrix)
+		if (rows[i].Type != NLMTL::ParamTexMap)
 			readScalarParam(blocks, version, rows[i].Id, params);
-
-	// bExportTextureMatrix may be an inline constant OR controller-backed (the artist keyed the
-	// flag with an On/Off controller on some materials, combes_plateaux waterfalls); the reference
-	// reads the live value at t=0, so the controller is resolved here too. Otherwise
-	// enableUserTexMat is skipped and the material carries no user texture matrix for the anim to
-	// drive (the "waterfall not moving" class).
-	{
-		sint pid = NLMTL::scriptParamId(NLMTL::P_bExportTextureMatrix, version);
-		params.bExportTextureMatrix = resolveNelBoolAt0(blocks, NLMTL::BlockMain, (uint16)pid, false);
-		const SPB2Param *p = findPB2Param(blocks, NLMTL::BlockMain, (uint16)pid);
-		if (p && !p->HasConstant)
-			params.addNote(NLMTL::P_bExportTextureMatrix, "controller-backed: the state of its On/Off controller at tick 0 is used");
-	}
 
 	// Texmaps of the eight slots
 	for (uint i = 0; i < NLMTL::NumTextureSlots; ++i)

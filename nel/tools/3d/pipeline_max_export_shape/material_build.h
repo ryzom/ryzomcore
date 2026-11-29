@@ -42,6 +42,7 @@
 #include "scene_lib.h"
 
 #include "../nel_material/material_params.h"
+#include "../nel_material/material_catalogue.h"
 #include "../nel_material/material_build.h"
 
 namespace MATBUILD {
@@ -124,13 +125,26 @@ bool isNelMaterialObject(CSceneClass *mtl);
 // The NeL Material script version of a material object (chunk 0x0010), 0 when absent.
 uint32 nelMaterialScriptVersion(CSceneClass *mtl);
 
-// Read a NeL Material (script version 14 or 15) into its parameter set: every parameter as a
-// constant, as the material builder always read them (a parameter that is not a stored constant
-// takes the exporter's fallback and gets a note; bExportTextureMatrix resolves an On/Off
-// controller at tick 0), the texmaps of all eight slots, and the animation tracks of the texture
-// placement coordinates. False, with the reason in messages, for another class or script version.
-// messages also receives the warnings of the read.
+// Read a NeL Material (script version 14 or 15) into its parameter set: the stored constants, the
+// texmaps of all eight slots, and the animation tracks of the texture placement coordinates. A
+// parameter that is not a stored constant gets a note; its value is its controller's at tick 0
+// where nelControllerValueAt0 evaluates it, else the exporter's fallback. False, with the reason in
+// messages, for another class or script version. messages also receives the warnings of the read.
 bool extractNelMaterial(CSceneClass *mtl, NLMTL::CMaterialParams &params, std::vector<std::string> &messages);
+
+// The value at tick 0 of a NeL Material parameter that a controller drives, as the extraction reads
+// it: a boolean driven by an On/Off controller (the state before the first toggle, toggled by every
+// toggle at or before tick 0), or an integer, float or percent driven by a Linear or Bezier Float
+// controller (CControlKeyFramerBase::floatValueAt0; an integer is the nearest one). The flags derived
+// from the shader type are not evaluated: their stored animation is not kept in step with the
+// shader type in the files, and the exporter does not build from them. False for any other
+// parameter or controller (the extraction then uses the parameter's export fallback).
+bool nelControllerValueAt0(NLMTL::TParamId id, CSceneClass *controller, NLMTL::CParamValue &value);
+
+// The texmap fields of one texmap object as a texture slot of a NeL material reads them (kind,
+// name, files, placement, crop, tracks; the slot's enable and texgen flags are left as they are).
+// NULL gives an empty slot.
+void extractTexMapObject(CSceneClass *texmap, NLMTL::CTextureSlot &slot, std::vector<std::string> &messages);
 
 // The same from the material's decoded ParamBlock2 blocks (reference order) and script version;
 // the name is left empty.

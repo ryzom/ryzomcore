@@ -73,7 +73,9 @@ struct CDerivedFlags
 
 CDerivedFlags derivedFlags(sint32 shaderType);
 
-/// The assignments that set iShaderType and every derived flag (only those that change).
+/// The assignments that set iShaderType and every derived flag (only those that change). A derived
+/// flag that the parameters note as not a stored constant keeps its value (the exporter's reading
+/// of it); the .max writer sets its controller from the shader type.
 std::vector<CParamChange> shaderTypeChanges(const CMaterialParams &params, sint32 shaderType);
 void applyShaderType(CMaterialParams &params, sint32 shaderType);
 
