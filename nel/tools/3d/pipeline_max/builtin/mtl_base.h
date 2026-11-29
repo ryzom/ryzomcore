@@ -33,6 +33,7 @@
 
 // STL includes
 #include <string>
+#include <vector>
 
 // NeL includes
 
@@ -98,6 +99,11 @@ public:
 	/// Refused (err set) when the object has no name chunk (adding one is a structural edit), or
 	/// when \a utf8 is not valid UTF-8 or holds a NUL character.
 	bool setName(const std::string &utf8, std::string &err);
+	/// The name chunk's bytes as stored (UTF-16 code units, no terminator), NULL when absent
+	const std::vector<uint8> *nameBytes() const;
+	/// Put back name bytes read from the same file (nameBytes), whatever they hold. Refused (err
+	/// set) when the object has no name chunk.
+	bool setNameRaw(const std::vector<uint8> &bytes, std::string &err);
 
 protected:
 	// inherited

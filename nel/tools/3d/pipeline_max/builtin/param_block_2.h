@@ -224,6 +224,16 @@ public:
 	/// absent. Resolves through the PB2 object's own reference slots.
 	CReferenceMaker *refValue(const SParam &param) const;
 	CReferenceMaker *refValue(uint16 id) const;
+	/// The scene object element \a index of a reference-kind tab parameter stores (an inline scene
+	/// storage index); NULL for -1, an index the scene does not hold, an element that is not decoded
+	/// or a parameter of another kind.
+	CSceneClass *tabReference(uint16 id, uint index) const;
+
+	/// The ParamBlock2 references of an object that hold a declared parameter count or a record,
+	/// in reference order: the blocks a reader that takes them by position finds.
+	static void positionalBlocks(const CReferenceMaker *obj, std::vector<CParamBlock2 *> &out);
+	/// The first positional block of an object with a header and that block id, NULL when none.
+	static CParamBlock2 *positionalBlockById(const CReferenceMaker *obj, uint16 blockId);
 	//@}
 
 	//! \name In-place modify (rewrites the owning record's payload bytes; returns false on a
@@ -251,7 +261,8 @@ public:
 
 	/// Fixed-size tab elements, written in place (the element must be stored as an inline
 	/// constant, flag 0x40). BOOL tabs take 0/1, reference kinds (TEXMAP/MTL/NODE/REFTARG tabs,
-	/// stored as raw scene storage indices) take a storage index or -1 for none.
+	/// stored as raw scene storage indices) take a storage index of an object of the scene, or -1
+	/// for none.
 	bool setTabBool(uint16 id, uint index, bool v);
 	bool setTabInt(uint16 id, uint index, sint32 v);
 	bool setTabFloat(uint16 id, uint index, float v);

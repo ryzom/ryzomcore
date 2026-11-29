@@ -110,15 +110,18 @@ static bool writeWholeFile(const std::string &path, const std::vector<uint8> &da
 
 namespace {
 
+// clang-format off
 struct SCfbDirEntry
 {
 	std::string Name;   // decoded from UTF-16LE (streams here are ASCII, incl. a \05 control prefix)
+	bool WideName;      // a code unit of the name is above 0xff: Name holds only the low bytes
 	uint8 Type;         // 0 unallocated, 1 storage, 2 stream, 5 root storage
 	uint32 Left, Right, Child;
 	uint8 Clsid[16];
 	uint32 StartSector; // big-sector chain start, or mini-sector chain start when size < cutoff
 	uint64 Size;
 };
+// clang-format on
 
 // -------------------------------------------------------------------------------------------
 // Reader
@@ -245,8 +248,13 @@ bool CCfbReader::parse()
 		uint16 nChars = nameLen >= 2 ? (uint16)(nameLen / 2 - 1) : 0;
 		if (nChars > 31) nChars = 31;
 		d.Name.resize(nChars);
+		d.WideName = false;
 		for (uint16 c = 0; c < nChars; ++c)
-			d.Name[c] = (char)(uint8)rdU16(e + c * 2); // low byte (ASCII / control)
+		{
+			const uint16 unit = rdU16(e + c * 2);
+			d.Name[c] = (char)(uint8)unit; // low byte (ASCII / control)
+			if (unit > 0xff) d.WideName = true;
+		}
 		d.Type = e[66];
 		d.Left = rdU32(e + 68);
 		d.Right = rdU32(e + 72);
@@ -322,7 +330,10 @@ void CCfbReader::collectRootStreams(uint32 nodeId)
 		uint32 n = stack.back();
 		stack.pop_back();
 		const SCfbDirEntry &d = Dir[n];
-		if (d.Type == 2) // stream
+		// A stream whose name does not fit the 8-bit names kept here is not read as a root stream:
+		// it stays among the other entries, which a tool that rewrites the file refuses, instead of
+		// being written back under another name
+		if (d.Type == 2 && !d.WideName) // stream
 		{
 			if (NameIdx.find(d.Name) == NameIdx.end())
 			{

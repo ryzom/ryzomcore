@@ -198,6 +198,11 @@ public:
 	virtual void serial(NLMISC::IStream &stream) NL_OVERRIDE;
 	virtual void toString(std::ostream &ostream, const std::string &pad = "") const NL_OVERRIDE;
 
+	/// The value of a leaf of exactly 4 bytes, little endian; false for a leaf of another size
+	bool getU32(uint32 &v) const;
+	/// Make the leaf one little-endian 4-byte value
+	void setU32(uint32 v);
+
 public: // should be protected but that doesn't compile, nice c++!
 	// Sets size when reading
 	virtual void setSize(sint32 size) NL_OVERRIDE;

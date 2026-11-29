@@ -7,10 +7,12 @@
  *
  * The synthetic tests build the chunk bytes of one object, read them through the library, edit
  * through the typed API, write the object back and compare with the bytes the edit must give.
- * The sample file tests (nel/samples/3d/cluster_viewer/max/street.max, a file of the oldest
- * gated version, scene 0x2004) save through PMAXDOC::CMaxDocument into a scratch folder with a
- * non-ASCII name. Edits that need a whole scene with texmaps (bitmap paths, texture slots) are
- * covered by the corpus tests (mtl_write_corpus.py, NEL_GRAPHICS_DIR).
+ * The sample file tests (nel/samples/3d/cluster_viewer/max/street.max, a file of the Scene version
+ * 0x2004, with names and null strings and no material of the edited kinds) save through
+ * PIPELINE::MAX::CMaxDocument into a scratch folder with a non-ASCII name: the saves, and the name
+ * and string edits on that version. The edits whose layouts differ between versions refuse files
+ * other than 0x200e and 0x2012 (CSceneClass::layoutVersionKnown); they are covered by the corpus
+ * tests (mtl_write_corpus.py, NEL_GRAPHICS_DIR), whose files are all of those versions.
  */
 
 /*
@@ -56,8 +58,19 @@
 #include "../../pipeline_max/builtin/param_block_2.h"
 #include "../../pipeline_max/builtin/reference_target.h"
 #include "../../pipeline_max/builtin/control_keyframer.h"
-#include "../../pipeline_max_export_common/max_document.h"
-#include "../../pipeline_max_export_common/max_material_edit.h"
+#include "../../pipeline_max/builtin/control_on_off.h"
+#include "../../pipeline_max/builtin/std_uv_gen.h"
+#include "../../pipeline_max/builtin/nel_mtl.h"
+#include "../../pipeline_max/max_document.h"
+
+#ifdef NL_OS_WINDOWS
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <sys/stat.h>
+#endif
 
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
@@ -451,9 +464,9 @@ TEST(PipelineMaxWrite, OnOffController)
 	std::vector<std::pair<uint32, uint32>> keys;
 	keys.push_back(std::make_pair(4800u, 1u));
 	TBytes bytes = onOffObject(1, keys);
-	CSceneClassUnknown<CReferenceTarget> c(nullptr, NLMISC::CClassId(0x984b8d27, 0x938f3e43), 0x9003, ucstring("On/Off"), "OnOff", ucstring("test"), ucstring("test"));
+	COnOffController c(nullptr);
 	readObject(c, bytes);
-	PMAXMTL::COnOffController oo(&c);
+	COnOffController &oo = c;
 	ASSERT_TRUE(oo.valid());
 	EXPECT_TRUE(oo.initialState());
 	EXPECT_TRUE(oo.stateAt(0));
@@ -474,12 +487,35 @@ TEST(PipelineMaxWrite, OnOffController)
 	TBytes edited = writeObject(c);
 	EXPECT_EQ(edited, onOffObject(0, want));
 
-	CSceneClassUnknown<CReferenceTarget> d(nullptr, NLMISC::CClassId(0x984b8d27, 0x938f3e43), 0x9003, ucstring("On/Off"), "OnOff", ucstring("test"), ucstring("test"));
+	COnOffController d(nullptr);
 	readObject(d, edited);
-	PMAXMTL::COnOffController od(&d);
+	COnOffController &od = d;
 	EXPECT_TRUE(od.setToggleTimes(std::vector<sint32>(), err));
 	EXPECT_TRUE(od.setInitialState(true, err));
 	EXPECT_EQ(writeObject(d), onOffObject(1, std::vector<std::pair<uint32, uint32>>()));
+
+	// The keys put back with their flags give the bytes back
+	COnOffController e(nullptr);
+	readObject(e, bytes);
+	const std::vector<sint32> times = e.toggleTimes();
+	const std::vector<uint32> flags = e.keyFlags();
+	ASSERT_EQ(flags.size(), 1u);
+	EXPECT_EQ(flags[0], 1u);
+	EXPECT_TRUE(e.setToggleTimes(t, err));
+	EXPECT_TRUE(e.setToggleKeys(times, flags, err)) << err;
+	EXPECT_FALSE(e.setToggleKeys(times, std::vector<uint32>(), err));
+	EXPECT_EQ(writeObject(e), bytes);
+
+	// Chunks of another layout are not read, and say why
+	TBytes broken = concat({ leaf(0x0130, TBytes(4, 1)), leaf(0x0140, TBytes(4, 0)) });
+	COnOffController b(nullptr);
+	readObject(b, broken);
+	EXPECT_FALSE(b.valid());
+	EXPECT_FALSE(b.layoutError().empty());
+	bool state;
+	EXPECT_FALSE(b.stateAt(0, state));
+	EXPECT_FALSE(b.setStateAt0(true, err));
+	EXPECT_EQ(writeObject(b), broken);
 }
 
 TEST(PipelineMaxWrite, PlacementValues)
@@ -498,22 +534,22 @@ TEST(PipelineMaxWrite, PlacementValues)
 	put32(flags, 0x50000003);
 	put32(chan, 1);
 	TBytes uvBytes = concat({ leaf(0x9002, flags), leaf(0x900b, chan) });
-	CSceneClassUnknown<CReferenceTarget> uv(nullptr, NLMISC::CClassId(0x100, 0), 0xc20, ucstring("Placement"), "UVGen", ucstring("test"), ucstring("test"));
+	CStdUVGen uv(nullptr);
 	readObject(uv, uvBytes);
 	uv.setReference(0, &pb);
-	PMAXMTL::CUVGenPlacement pl(&uv);
+	CStdUVGen &pl = uv;
 	ASSERT_TRUE(pl.valid());
 	EXPECT_TRUE(pl.wrapU());
-	EXPECT_TRUE(pl.isAnimated(PMAXMTL::CUVGenPlacement::VOffset));
+	EXPECT_TRUE(pl.isAnimated(CStdUVGen::VOffset));
 	std::string err;
-	EXPECT_FALSE(pl.setValue(PMAXMTL::CUVGenPlacement::VOffset, 1.0f, err));
-	EXPECT_FALSE(pl.setValue(PMAXMTL::CUVGenPlacement::WAngle, 1.0f, err));
+	EXPECT_FALSE(pl.setValue(CStdUVGen::VOffset, 1.0f, err));
+	EXPECT_FALSE(pl.setValue(CStdUVGen::WAngle, 1.0f, err));
 	EXPECT_FALSE(pl.setMapChannel(100, err));
-	EXPECT_TRUE(pl.setValue(PMAXMTL::CUVGenPlacement::UOffset, 0.75f, err));
+	EXPECT_TRUE(pl.setValue(CStdUVGen::UOffset, 0.75f, err));
 	EXPECT_TRUE(pl.setWrap(false, true, err));
 	EXPECT_TRUE(pl.setMapChannel(2, err));
 	float v;
-	ASSERT_TRUE(pl.value(PMAXMTL::CUVGenPlacement::UOffset, v));
+	ASSERT_TRUE(pl.value(CStdUVGen::UOffset, v));
 	EXPECT_EQ(v, 0.75f);
 	// The placement's own chunks (its reference would need a scene to be written back).
 	TBytes flags2, chan2, f1;
@@ -573,7 +609,7 @@ TEST(PipelineMaxWrite, ConfigScriptSchema)
 	readObject(config, bytes);
 	SScriptClassDef def;
 	std::string err;
-	ASSERT_TRUE(PMAXMTL::nelMaterialDefinition(config, def, err)) << err;
+	ASSERT_TRUE(CNelMaterial::definition(config, def, err)) << err;
 	ASSERT_EQ(def.Blocks.size(), 1u);
 	EXPECT_EQ(def.Blocks[0].Name, "main");
 	EXPECT_EQ(def.Blocks[0].BlockId, 1);
@@ -596,8 +632,113 @@ TEST(PipelineMaxWrite, ConfigScriptSchema)
 	std::vector<SScriptClassDef> all;
 	EXPECT_TRUE(empty.scriptClasses(all, err));
 	EXPECT_TRUE(all.empty());
-	EXPECT_FALSE(PMAXMTL::nelMaterialDefinition(empty, def, err));
+	EXPECT_FALSE(CNelMaterial::definition(empty, def, err));
 	EXPECT_FALSE(err.empty());
+}
+
+TEST(PipelineMaxWrite, ParamBlock2TabSetters)
+{
+	TBytes intTab, floatTab, colorTab, refTab;
+	put32(intTab, 2);
+	intTab.push_back(0x40);
+	put32(intTab, 7);
+	intTab.push_back(0x00); // not stored as a constant
+	put32(intTab, 8);
+	put32(floatTab, 1);
+	floatTab.push_back(0x40);
+	putF(floatTab, 0.5f);
+	put32(colorTab, 1);
+	colorTab.push_back(0x40);
+	putF(colorTab, 0.1f);
+	putF(colorTab, 0.2f);
+	putF(colorTab, 0.3f);
+	put32(refTab, 1);
+	refTab.push_back(0x40);
+	put32(refTab, 0xffffffffu);
+	TBytes bytes = concat({ pb2Header(0, 4), record(0, CParamBlock2::TYPE_INT | CParamBlock2::TYPE_TAB_FLAG, 0x40, intTab),
+	    record(1, CParamBlock2::TYPE_FLOAT | CParamBlock2::TYPE_TAB_FLAG, 0x40, floatTab), record(2, CParamBlock2::TYPE_RGBA | CParamBlock2::TYPE_TAB_FLAG, 0x40, colorTab),
+	    record(3, CParamBlock2::TYPE_TEXMAP | CParamBlock2::TYPE_TAB_FLAG, 0x40, refTab) });
+	CParamBlock2 pb(nullptr);
+	readObject(pb, bytes);
+	EXPECT_TRUE(pb.setTabInt(0, 0, 9));
+	EXPECT_FALSE(pb.setTabInt(0, 1, 9)); // not an inline constant element
+	EXPECT_FALSE(pb.setTabInt(0, 2, 9)); // no such element
+	EXPECT_FALSE(pb.setTabInt(1, 0, 9)); // a float tab
+	EXPECT_TRUE(pb.setTabFloat(1, 0, 1.5f));
+	EXPECT_FALSE(pb.setTabFloat(0, 0, 1.5f));
+	const float c[3] = { 0.7f, 0.8f, 0.9f };
+	EXPECT_TRUE(pb.setTabColor(2, 0, c));
+	EXPECT_FALSE(pb.setTabColor(1, 0, c));
+	// A storage index needs a scene that holds the object; -1 (none) is always taken
+	EXPECT_FALSE(pb.setTabRefIndex(3, 0, 5));
+	EXPECT_FALSE(pb.setTabRefIndex(3, 0, -2));
+	EXPECT_TRUE(pb.setTabRefIndex(3, 0, -1));
+	EXPECT_EQ(pb.tabReference(3, 0), nullptr);
+	TBytes intTab2 = intTab, floatTab2, colorTab2;
+	intTab2[5] = 9;
+	put32(floatTab2, 1);
+	floatTab2.push_back(0x40);
+	putF(floatTab2, 1.5f);
+	put32(colorTab2, 1);
+	colorTab2.push_back(0x40);
+	putF(colorTab2, 0.7f);
+	putF(colorTab2, 0.8f);
+	putF(colorTab2, 0.9f);
+	EXPECT_EQ(writeObject(pb), concat({ pb2Header(0, 4), record(0, CParamBlock2::TYPE_INT | CParamBlock2::TYPE_TAB_FLAG, 0x40, intTab2),
+	                               record(1, CParamBlock2::TYPE_FLOAT | CParamBlock2::TYPE_TAB_FLAG, 0x40, floatTab2),
+	                               record(2, CParamBlock2::TYPE_RGBA | CParamBlock2::TYPE_TAB_FLAG, 0x40, colorTab2),
+	                               record(3, CParamBlock2::TYPE_TEXMAP | CParamBlock2::TYPE_TAB_FLAG, 0x40, refTab) }));
+}
+
+TEST(PipelineMaxWrite, LinearKeysOfAnUnknownLayoutAreRefused)
+{
+	std::vector<CStorageLinFloatKey> keys;
+	keys.push_back(lk(0, 0, 1.0f));
+	TBytes bytes = linearFloatObject(keys, 0, 0);
+	// One byte more in the key table (chunk 0x2511 is the 8th chunk)
+	TBytes table;
+	put32(table, 0);
+	put32(table, 0);
+	putF(table, 1.0f);
+	table.push_back(0);
+	TBytes def, r, z8(8, 0), one, k3005;
+	putF(def, 0.0f);
+	put32(r, 0);
+	put32(r, 0);
+	put32(one, 1);
+	put32(k3005, 0x186);
+	TBytes odd = concat({ leaf(0x2501, def), leaf(0x2500, z8), leaf(0x3002, one), leaf(0x3003, r), cont(0x2532, {}), cont(0x2533, {}), cont(0x2534, {}),
+	    leaf(0x2511, table), leaf(0x3005, k3005) });
+	CControlFloatLinear c(nullptr);
+	readObject(c, odd);
+	EXPECT_EQ(c.keyCount(), 0u);
+	std::string err;
+	EXPECT_FALSE(c.setKeys(keys, err));
+	EXPECT_NE(err.find("not a whole number of keys"), std::string::npos) << err;
+	EXPECT_EQ(writeObject(c), odd);
+	// One key at tick 0 holds the value at tick 0
+	CControlFloatLinear k(nullptr);
+	readObject(k, bytes);
+	EXPECT_TRUE(k.canSetValueAt0(err)) << err;
+	EXPECT_TRUE(k.setValueAt0(2.0f, err)) << err;
+	float v;
+	ASSERT_TRUE(k.floatValueAt0(v));
+	EXPECT_EQ(v, 2.0f);
+}
+
+TEST(PipelineMaxWrite, MtlBaseNameRaw)
+{
+	TBytes odd = utf16("Map");
+	odd.push_back(0x41); // an odd byte
+	TBytes bare = concat({ leaf(0x4001, odd) });
+	CMtlBase m(nullptr);
+	readObject(m, bare);
+	ASSERT_TRUE(m.nameBytes());
+	const TBytes stored = *m.nameBytes();
+	std::string err;
+	EXPECT_TRUE(m.setName("X", err));
+	EXPECT_TRUE(m.setNameRaw(stored, err));
+	EXPECT_EQ(writeObject(m), bare);
 }
 
 TEST(PipelineMaxWrite, ClassDirectoryKeysOnSuperclass)
@@ -692,7 +833,7 @@ protected:
 
 TEST_F(CSampleFile, NullSaveIsIdentical)
 {
-	PMAXDOC::CMaxDocument doc;
+	CMaxDocument doc;
 	std::string err;
 	ASSERT_TRUE(doc.load(m_File, err)) << err;
 	EXPECT_EQ(doc.sceneVersion(), 0x2004);
@@ -705,16 +846,43 @@ TEST_F(CSampleFile, NullSaveIsIdentical)
 	EXPECT_TRUE(readStreams(m_File + ".bak") == m_Orig);
 	std::string why;
 	EXPECT_FALSE(doc.changedOnDisk(why)) << why;
-	// A second save still writes the same streams, and the backup is not replaced.
+	// A second save still writes the same streams.
 	ASSERT_TRUE(doc.save(err)) << err;
 	EXPECT_TRUE(readStreams(m_File) == m_Orig);
 	ASSERT_TRUE(doc.saveCopy(m_Dir + "copy.max", err)) << err;
 	EXPECT_TRUE(readStreams(m_Dir + "copy.max") == m_Orig);
+	// A save of an edit keeps the backup of the file as it was before the first save
+	CSceneClassContainer *c = doc.scene()->container();
+	bool edited = false;
+	for (uint32 i = 0; i < c->storageObjectCount() && !edited; ++i)
+	{
+		CMtlBase *mb = dynamic_cast<CMtlBase *>(c->getByStorageIndex(i));
+		if (mb && mb->hasName() && !mb->name().empty()) edited = mb->setName(mb->name() + "_b", err);
+	}
+	ASSERT_TRUE(edited);
+	ASSERT_TRUE(doc.save(err)) << err;
+	EXPECT_FALSE(readStreams(m_File) == m_Orig);
+	EXPECT_TRUE(readStreams(m_File + ".bak") == m_Orig);
+	EXPECT_EQ(doc.lastSaveReport().Backup, CMaxDocument::SSaveReport::BackupNone);
+	// The same file under another spelling is not a copy
+	std::string other = m_File;
+	for (size_t i = 0; i < other.size(); ++i)
+		if (other[i] >= 'a' && other[i] <= 'z') other[i] = (char)(other[i] - 'a' + 'A');
+#ifdef NL_OS_WINDOWS
+	EXPECT_FALSE(doc.saveCopy(other, err));
+	// and with letters outside ASCII in another case (the folder's "\xc3\xa9" as "\xc3\x89")
+	std::string upper = m_File;
+	for (size_t at = upper.find("\xc3\xa9"); at != std::string::npos; at = upper.find("\xc3\xa9"))
+		upper.replace(at, 2, "\xc3\x89");
+	EXPECT_TRUE(CMaxDocument::samePath(m_File, upper));
+	EXPECT_FALSE(doc.saveCopy(upper, err));
+#endif
+	EXPECT_FALSE(doc.saveCopy(m_Dir + "./street.max", err));
 }
 
 TEST_F(CSampleFile, ChangedOnDiskIsNotOverwritten)
 {
-	PMAXDOC::CMaxDocument doc;
+	CMaxDocument doc;
 	std::string err, why;
 	ASSERT_TRUE(doc.load(m_File, err)) << err;
 	// Another program writes the file.
@@ -728,10 +896,74 @@ TEST_F(CSampleFile, ChangedOnDiskIsNotOverwritten)
 	EXPECT_FALSE(doc.save(err));
 	EXPECT_NE(err.find("changed on disk"), std::string::npos) << err;
 	EXPECT_EQ(NLMISC::CFile::getFileSize(m_File), NLMISC::CFile::getFileSize(m_Sample) + 1);
-	PMAXDOC::CMaxDocument::SSaveOptions opt;
+	CMaxDocument::SSaveOptions opt;
 	opt.OverwriteChanged = true;
 	ASSERT_TRUE(doc.save(err, opt)) << err;
 	EXPECT_TRUE(readStreams(m_File) == m_Orig);
+}
+
+namespace {
+
+std::vector<uint8> s_OtherVersion;
+
+// Another program saves the file while the document writes it
+void writeOtherVersion(const std::string &target)
+{
+	FILE *f = NLMISC::nlfopen(target, "wb");
+	if (!f) return;
+	fwrite(&s_OtherVersion[0], 1, s_OtherVersion.size(), f);
+	fclose(f);
+}
+
+} /* anonymous namespace */
+
+TEST_F(CSampleFile, ChangedWhileItIsSavedIsNotReplaced)
+{
+	CMaxDocument doc;
+	std::string err;
+	ASSERT_TRUE(doc.load(m_File, err)) << err;
+	CSceneClassContainer *c = doc.scene()->container();
+	bool edited = false;
+	for (uint32 i = 0; i < c->storageObjectCount() && !edited; ++i)
+	{
+		CMtlBase *mb = dynamic_cast<CMtlBase *>(c->getByStorageIndex(i));
+		if (mb && mb->hasName() && !mb->name().empty()) edited = mb->setName(mb->name() + "_c", err);
+	}
+	ASSERT_TRUE(edited);
+	std::vector<uint8> loaded, now;
+	ASSERT_TRUE(readFileBytes(m_File, loaded, err)) << err;
+	s_OtherVersion = loaded;
+	s_OtherVersion.push_back(0);
+
+	// The document's own comparison with the file as it loaded it
+	CMaxDocument::setBeforeReplaceHookForTests(&writeOtherVersion);
+	EXPECT_FALSE(doc.save(err));
+	CMaxDocument::setBeforeReplaceHookForTests(nullptr);
+	EXPECT_NE(err.find("changed on disk while it was saved"), std::string::npos) << err;
+	EXPECT_FALSE(doc.lastSaveReport().Replaced);
+	ASSERT_TRUE(readFileBytes(m_File, now, err)) << err;
+	EXPECT_TRUE(now == s_OtherVersion) << "the other program's version stays";
+	EXPECT_TRUE(readStreams(m_File + ".bak") == m_Orig) << "the backup holds the file as it was loaded";
+
+	// The comparison with the bytes the caller gives
+	CMaxDocument::SSaveOptions opt;
+	opt.ExpectedBytes = &loaded;
+	ASSERT_TRUE(replaceFileBytes(m_File, loaded, err)) << err;
+	CMaxDocument::setBeforeReplaceHookForTests(&writeOtherVersion);
+	EXPECT_FALSE(doc.save(err, opt));
+	CMaxDocument::setBeforeReplaceHookForTests(nullptr);
+	EXPECT_FALSE(doc.lastSaveReport().Replaced);
+	ASSERT_TRUE(readFileBytes(m_File, now, err)) << err;
+	EXPECT_TRUE(now == s_OtherVersion);
+
+	// Without the other program the save goes through; the backup, which no failed save took, is
+	// the one there
+	ASSERT_TRUE(replaceFileBytes(m_File, loaded, err)) << err;
+	ASSERT_TRUE(doc.save(err, opt)) << err;
+	EXPECT_TRUE(doc.lastSaveReport().Replaced);
+	EXPECT_EQ(doc.lastSaveReport().Backup, CMaxDocument::SSaveReport::BackupKept);
+	EXPECT_TRUE(readStreams(m_File + ".bak") == m_Orig);
+	EXPECT_FALSE(readStreams(m_File) == m_Orig);
 }
 
 TEST_F(CSampleFile, UnknownStreamIsCarried)
@@ -748,7 +980,7 @@ TEST_F(CSampleFile, UnknownStreamIsCarried)
 		ASSERT_TRUE(out.write(m_File));
 	}
 	SStreams before = readStreams(m_File);
-	PMAXDOC::CMaxDocument doc;
+	CMaxDocument doc;
 	std::string err;
 	ASSERT_TRUE(doc.load(m_File, err)) << err;
 	ASSERT_TRUE(doc.save(err)) << err;
@@ -762,7 +994,7 @@ TEST_F(CSampleFile, NameAndStringEdits)
 	uint16 strId = 0;
 	std::string oldName;
 	{
-		PMAXDOC::CMaxDocument doc;
+		CMaxDocument doc;
 		ASSERT_TRUE(doc.load(m_File, err)) << err;
 		CSceneClassContainer *c = doc.scene()->container();
 		bool haveName = false, haveStr = false;
@@ -803,7 +1035,7 @@ TEST_F(CSampleFile, NameAndStringEdits)
 		else EXPECT_EQ(edited.S[i].second, m_Orig.S[i].second) << m_Orig.S[i].first;
 	}
 	{
-		PMAXDOC::CMaxDocument doc;
+		CMaxDocument doc;
 		ASSERT_TRUE(doc.load(m_File, err)) << err;
 		CMtlBase *mb = dynamic_cast<CMtlBase *>(doc.scene()->container()->getByStorageIndex(mtlIndex));
 		CParamBlock2 *pb = dynamic_cast<CParamBlock2 *>(doc.scene()->container()->getByStorageIndex(pbIndex));
@@ -817,6 +1049,205 @@ TEST_F(CSampleFile, NameAndStringEdits)
 		ASSERT_TRUE(doc.save(err)) << err;
 	}
 	EXPECT_TRUE(readStreams(m_File) == m_Orig);
+}
+
+namespace {
+
+// The first leaf with this id and at least minSize bytes in a chunk stream (walking containers), its
+// payload offset and size
+bool findLeaf(const TBytes &b, size_t pos, size_t end, uint16 id, size_t minSize, size_t &off, size_t &size)
+{
+	while (pos + 6 <= end)
+	{
+		uint16 cid = (uint16)(b[pos] | (b[pos + 1] << 8));
+		uint32 s = (uint32)b[pos + 2] | ((uint32)b[pos + 3] << 8) | ((uint32)b[pos + 4] << 16) | ((uint32)b[pos + 5] << 24);
+		size_t hdr = 6;
+		bool container = (s & 0x80000000u) != 0;
+		uint64 total = s & 0x7fffffffu;
+		if (s == 0)
+		{
+			uint64 s64 = 0;
+			for (int i = 0; i < 8; ++i) s64 |= (uint64)b[pos + 6 + i] << (8 * i);
+			hdr = 14;
+			container = (s64 >> 63) != 0;
+			total = s64 & 0x7fffffffffffffffull;
+		}
+		if (total < hdr || pos + total > end) return false;
+		if (container)
+		{
+			if (findLeaf(b, pos + hdr, pos + (size_t)total, id, minSize, off, size)) return true;
+		}
+		else if (cid == id && (size_t)total - hdr >= minSize)
+		{
+			off = pos + hdr;
+			size = (size_t)total - hdr;
+			return true;
+		}
+		pos += (size_t)total;
+	}
+	return false;
+}
+
+void setReadOnly(const std::string &path, bool readOnly)
+{
+#ifdef NL_OS_WINDOWS
+	const std::wstring w = NLMISC::utf8ToWide(path);
+	const DWORD a = GetFileAttributesW(w.c_str());
+	SetFileAttributesW(w.c_str(), readOnly ? (a | FILE_ATTRIBUTE_READONLY) : (a & ~(DWORD)FILE_ATTRIBUTE_READONLY));
+#else
+	chmod(path.c_str(), readOnly ? 0444 : 0644);
+#endif
+}
+
+void writeStreams(const std::string &path, const SStreams &s, const std::string &classIdFrom)
+{
+	CStorageOleIn in;
+	ASSERT_TRUE(in.open(classIdFrom));
+	CStorageOleOut out;
+	for (size_t i = 0; i < s.S.size(); ++i) out.addStream(s.S[i].first, s.S[i].second);
+	uint8 id[16];
+	if (in.getClassId(id)) out.setClassId(id);
+	ASSERT_TRUE(out.write(path));
+}
+
+} /* anonymous namespace */
+
+TEST_F(CSampleFile, AFileWhoseSceneDoesNotRebuildIsNotWritable)
+{
+	// The pairs of the first 0x2035 reference chunk swapped: the same references once parsed, other
+	// bytes once rebuilt (the rebuild writes the pairs in slot order)
+	SStreams s = m_Orig;
+	TBytes *scene = nullptr;
+	for (size_t i = 0; i < s.S.size(); ++i)
+		if (s.S[i].first == "Scene") scene = &s.S[i].second;
+	ASSERT_TRUE(scene);
+	size_t off = 0, size = 0;
+	ASSERT_TRUE(findLeaf(*scene, 0, scene->size(), 0x2035, 4 + 16, off, size));
+	ASSERT_GE(size, 4u + 16u);
+	TBytes first(scene->begin() + off + 4, scene->begin() + off + 12);
+	std::copy(scene->begin() + off + 12, scene->begin() + off + 20, scene->begin() + off + 4);
+	std::copy(first.begin(), first.end(), scene->begin() + off + 12);
+	writeStreams(m_File, s, m_Sample);
+	CMaxDocument doc;
+	std::string err, why;
+	ASSERT_TRUE(doc.load(m_File, err)) << err;
+	EXPECT_FALSE(doc.isWritable(why));
+	EXPECT_NE(why.find("differs from byte"), std::string::npos) << why;
+	const SStreams before = readStreams(m_File);
+	EXPECT_FALSE(doc.save(err));
+	EXPECT_FALSE(doc.saveCopy(m_Dir + "copy.max", err));
+	EXPECT_TRUE(readStreams(m_File) == before);
+	EXPECT_FALSE(NLMISC::CFile::fileExists(m_Dir + "copy.max"));
+}
+
+TEST_F(CSampleFile, AReadOnlyFileIsNotReplaced)
+{
+	CMaxDocument doc;
+	std::string err;
+	ASSERT_TRUE(doc.load(m_File, err)) << err;
+	setReadOnly(m_File, true);
+	EXPECT_FALSE(doc.save(err));
+	EXPECT_NE(err.find("read-only"), std::string::npos) << err;
+	EXPECT_FALSE(NLMISC::CFile::fileExists(m_File + ".bak"));
+	std::vector<uint8> bytes, back;
+	ASSERT_TRUE(readFileBytes(m_Sample, bytes, err));
+	EXPECT_FALSE(replaceFileBytes(m_File, bytes, err));
+	setReadOnly(m_File, false);
+	ASSERT_TRUE(doc.save(err)) << err;
+}
+
+TEST_F(CSampleFile, AnIncompleteBackupIsWrittenAgain)
+{
+	std::vector<uint8> bytes;
+	std::string err;
+	ASSERT_TRUE(readFileBytes(m_Sample, bytes, err));
+	// A backup cut short (a copy that failed part-way)
+	std::vector<uint8> partial(bytes.begin(), bytes.begin() + bytes.size() / 3);
+	{
+		FILE *f = NLMISC::nlfopen(m_File + ".bak", "wb");
+		ASSERT_TRUE(f);
+		fwrite(&partial[0], 1, partial.size(), f);
+		fclose(f);
+	}
+	CMaxDocument doc;
+	ASSERT_TRUE(doc.load(m_File, err)) << err;
+	ASSERT_TRUE(doc.save(err)) << err;
+	EXPECT_EQ(doc.lastSaveReport().Backup, CMaxDocument::SSaveReport::BackupReplaced);
+	std::vector<uint8> bak;
+	ASSERT_TRUE(readFileBytes(m_File + ".bak", bak, err));
+	EXPECT_TRUE(bak == bytes);
+	// A complete one is kept, whatever version it holds
+	CMaxDocument other;
+	ASSERT_TRUE(other.load(m_File, err)) << err;
+	ASSERT_TRUE(other.save(err)) << err;
+	EXPECT_EQ(other.lastSaveReport().Backup, CMaxDocument::SSaveReport::BackupKept);
+	// No temporary file is left beside the file
+	std::vector<std::string> files;
+	NLMISC::CPath::getPathContent(m_Dir, false, false, true, files);
+	for (size_t i = 0; i < files.size(); ++i)
+		EXPECT_FALSE(NLMISC::CFile::isTemporaryOutputFilename(files[i])) << files[i];
+}
+
+TEST_F(CSampleFile, AssembledSavesAndAReplacedStream)
+{
+	CMaxDocument doc;
+	std::string err;
+	ASSERT_TRUE(doc.load(m_File, err)) << err;
+	CMaxDocument::SSaveOptions opt;
+	opt.Assemble = true;
+	ASSERT_TRUE(doc.saveCopy(m_Dir + "a.max", err, opt)) << err;
+	EXPECT_TRUE(doc.lastSaveReport().Assembled);
+	EXPECT_TRUE(readStreams(m_Dir + "a.max") == m_Orig);
+	// The same save again: the same bytes (this library's layout)
+	ASSERT_TRUE(doc.saveCopy(m_Dir + "b.max", err, opt)) << err;
+	std::vector<uint8> a, b;
+	ASSERT_TRUE(readFileBytes(m_Dir + "a.max", a, err));
+	ASSERT_TRUE(readFileBytes(m_Dir + "b.max", b, err));
+	EXPECT_TRUE(a == b);
+	// A stream given for the save takes the place of the stored one; one the file has not is added
+	opt.ReplaceStreams.push_back(CMaxDocument::TStream("\05SummaryInformation", TBytes(100, 7)));
+	opt.ReplaceStreams.push_back(CMaxDocument::TStream("NelTestExtra", TBytes(10, 1)));
+	ASSERT_TRUE(doc.save(err, opt)) << err;
+	SStreams now = readStreams(m_File);
+	ASSERT_EQ(now.S.size(), m_Orig.S.size() + 1);
+	for (size_t i = 0; i < now.S.size(); ++i)
+	{
+		if (now.S[i].first == "\05SummaryInformation") EXPECT_EQ(now.S[i].second, TBytes(100, 7));
+		else if (now.S[i].first == "NelTestExtra") EXPECT_EQ(now.S[i].second, TBytes(10, 1));
+	}
+	// The document's streams are the ones written: a save without them writes them again
+	ASSERT_TRUE(doc.save(err)) << err;
+	EXPECT_TRUE(readStreams(m_File) == now);
+	// The parsed streams cannot be replaced
+	CMaxDocument::SSaveOptions bad;
+	bad.ReplaceStreams.push_back(CMaxDocument::TStream("Scene", TBytes(10, 0)));
+	EXPECT_FALSE(doc.save(err, bad));
+}
+
+TEST_F(CSampleFile, AStreamNameThisLibraryCannotKeepIsRefused)
+{
+	// A stream named "Nel" with a last code unit above 0xff
+	SStreams s = m_Orig;
+	s.S.push_back(std::make_pair(std::string("Nel"), TBytes(10, 3)));
+	writeStreams(m_File, s, m_Sample);
+	std::vector<uint8> bytes;
+	std::string err;
+	ASSERT_TRUE(readFileBytes(m_File, bytes, err));
+	const uint8 name[8] = { 'N', 0, 'e', 0, 'l', 0, 0, 0 };
+	size_t at = 0;
+	for (; at + 8 <= bytes.size(); ++at)
+		if (memcmp(&bytes[at], name, 8) == 0) break;
+	ASSERT_LT(at + 8, bytes.size());
+	bytes[at + 5] = 0x01; // 'l' becomes U+016C
+	{
+		FILE *f = NLMISC::nlfopen(m_File, "wb");
+		ASSERT_TRUE(f);
+		fwrite(&bytes[0], 1, bytes.size(), f);
+		fclose(f);
+	}
+	CMaxDocument doc;
+	EXPECT_FALSE(doc.load(m_File, err));
+	EXPECT_NE(err.find("8-bit names"), std::string::npos) << err;
 }
 
 /* end of file */

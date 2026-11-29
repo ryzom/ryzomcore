@@ -142,8 +142,13 @@ public:
 	inline BUILTIN::CSceneImpl *scene() const { return m_Scene->container()->scene(); }
 	/// Return the scene version
 	inline uint16 version() const { return m_Scene->version(); }
-	/// Return the scene container
-	inline CSceneClassContainer *container() const { return m_Scene->container(); }
+	/// Whether the stored layouts that differ between file versions (text encodings, record forms)
+	/// are known for this object's file: the typed edits were checked on files of the Scene
+	/// versions 0x200e and 0x2012 only. True for an object made without a scene. False with why
+	/// set otherwise.
+	bool layoutVersionKnown(std::string &why) const;
+	/// Return the scene container, NULL for an object made without a scene
+	inline CSceneClassContainer *container() const { return m_Scene ? m_Scene->container() : nullptr; }
 	//@}
 
 	//! \name Container-bit preservation
@@ -171,6 +176,11 @@ protected:
 	void putChunkValue(uint16 id, const T &value);
 	/// See the next chunk id
 	uint16 peekChunk();
+	/// For the classes that decode over their orphans without claiming them: the first orphaned
+	/// chunk with that id that is a leaf, NULL when there is none
+	CStorageRaw *findOrphanRaw(uint16 id) const;
+	/// The first orphaned chunk with that id that is a container, NULL when there is none
+	CStorageContainer *findOrphanContainer(uint16 id) const;
 	//@}
 
 protected:
