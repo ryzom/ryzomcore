@@ -73,6 +73,9 @@ namespace {
 
 /// The workshop of the construction project: a building with lights of its own, exported by a project of the workspace
 const char *s_Workshop = "stuff/generique/decors/constructions/gen_bt_atelier.max";
+/// A building of a continent: its project names the folder of its constructions with the name of the continent
+/// ("stuff/" + ContinentName + "/decors/constructions")
+const char *s_ContinentBuilding = "stuff/fyros/decors/constructions/fy_cn_sheriff.max";
 
 QString guideDir()
 {
@@ -238,26 +241,6 @@ TEST(CUTMtledReviewGuide, workshopPanelsAndDialogs)
 	save(materialFrame(f)->grab().toImage(), "map_button_placement.png");
 	f.rollouts()->setPlacementOpen(0, false);
 
-	// the Select Texture dialog of the map button, with the groups of the build workspace
-	f.controller()->setTextureChooser(nullptr);
-	const auto shown = [](QDialog *dialog) {
-		NLMTLUI::CTextureSelectDialog *select = qobject_cast<NLMTLUI::CTextureSelectDialog *>(dialog);
-		if (!select)
-			return true;
-		// another project open beside the model's: its marks, a folder that is missing
-		for (int i = 0; i < select->folderList()->topLevelItemCount(); ++i)
-		{
-			if (select->folderList()->topLevelItem(i)->text(0) == "common/characters_maps_hr")
-				select->folderList()->topLevelItem(i)->setExpanded(true);
-		}
-		const int total = select->browser()->textureModel()->rowCount();
-		return select->browser()->textureModel()->loadedCount() >= std::min(total, 12);
-	};
-	grabNextModal("select_texture_workspace.png", shown, 15000);
-	clickAt(map, QPoint(map->width() - 12, map->height() / 2));
-	f.settle(50);
-	EXPECT_FALSE(f.active()->isDirty()) << "the dialog was cancelled";
-
 	// the Color Selector from the Diffuse swatch
 	openRollouts(f, QStringList() << "NeL Basic Parameters");
 	f.settle(50);
@@ -328,6 +311,52 @@ TEST(CUTMtledReviewGuide, workshopPanelsAndDialogs)
 		save(f.frame(), QString("preset_%1.png").arg(QString::fromLatin1(preset.Name)));
 	}
 	lighting->reset();
+}
+
+TEST(CUTMtledReviewGuide, selectTextureOfAContinentBuilding)
+{
+	CEditorFixture f;
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	{
+		QString error;
+		ASSERT_TRUE(copyWorkspace(f, error)) << error.toStdString();
+	}
+	GUIDE_SETUP(f, s_ContinentBuilding);
+	f.window()->resize(1280, 1000);
+	const TMaterialId material = texturedMaterial(f);
+	ASSERT_NE(material, 0u);
+	ASSERT_TRUE(f.controller()->selectMaterial(material));
+	f.settle(300);
+	NLMTLUI::CMapButton *map = f.rollouts()->mapButton(0);
+	ASSERT_TRUE(map && map->isEnabled());
+
+	// the Select Texture dialog of the map button, with the groups of the build workspace: the continent's project first
+	f.controller()->setTextureChooser(nullptr);
+	QString firstGroup;
+	QString firstMark;
+	QString notes;
+	const auto shown = [&firstGroup, &firstMark, &notes](QDialog *dialog) {
+		NLMTLUI::CTextureSelectDialog *select = qobject_cast<NLMTLUI::CTextureSelectDialog *>(dialog);
+		if (!select)
+			return true;
+		if (select->folderList()->topLevelItemCount() > 0)
+		{
+			firstGroup = select->folderList()->topLevelItem(0)->text(0);
+			firstMark = select->folderList()->topLevelItem(0)->text(1);
+		}
+		notes = select->notes().join(" | ");
+		const int total = select->browser()->textureModel()->rowCount();
+		return select->browser()->textureModel()->loadedCount() >= std::min(total, 12);
+	};
+	grabNextModal("select_texture_workspace.png", shown, 15000);
+	clickAt(map, QPoint(map->width() - 12, map->height() / 2));
+	f.settle(50);
+	EXPECT_FALSE(f.active()->isDirty()) << "the dialog was cancelled";
+	EXPECT_EQ(firstGroup, QString("continents/fyros"));
+	EXPECT_EQ(firstMark, QString("this model's project"));
+	// every entry of the workspace is understood
+	EXPECT_FALSE(notes.contains("not understood")) << notes.toStdString();
 }
 
 TEST(CUTMtledReviewGuide, readOnlyMaterial)
