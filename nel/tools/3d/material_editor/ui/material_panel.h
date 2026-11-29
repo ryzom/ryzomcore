@@ -77,6 +77,8 @@ public:
 	QString title() const;
 	/// The name of the shown material, which renames it when the target can be renamed.
 	QLineEdit *nameEdit() const { return m_NameEdit; }
+	/// Where a sub-material is, after its name ("(Multi, ID 2)"); hidden for a top-level material.
+	QLabel *titleContext() const { return m_TitleContext; }
 	/// The text under the title: the read-only reason, the problems and the notes of the last save;
 	/// empty when none.
 	QString messageText() const;
@@ -111,6 +113,7 @@ public:
 
 protected:
 	bool eventFilter(QObject *watched, QEvent *event) override;
+	void changeEvent(QEvent *event) override;
 
 signals:
 	void reloadRequested();

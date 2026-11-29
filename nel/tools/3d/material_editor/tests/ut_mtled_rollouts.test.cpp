@@ -32,6 +32,7 @@
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFile>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMimeData>
@@ -606,6 +607,41 @@ TEST(CUTMtledRollouts, textureSlotFlows)
 	EXPECT_FALSE(button->isExpandable());
 	EXPECT_FALSE(r->placementPanel(0)->isVisibleTo(&f.Panel));
 	EXPECT_FALSE(r->rollout(CMaterialRollouts::RolloutMultiBitmap)->isVisibleTo(&f.Panel));
+}
+
+TEST(CUTMtledRollouts, aReadOnlyStandardMaterialSaysItsReasonOnce)
+{
+	CPanelFixture f;
+	const QString reason("The model is read-only on disk in this test.");
+	f.Document.setReadOnly(f.Standard, reason);
+	f.select(f.Standard);
+	QString convert;
+	ASSERT_FALSE(f.Document.materials()->editTarget(f.Standard)->canConvertToNel(convert));
+	ASSERT_EQ(convert, reason);
+	EXPECT_EQ(f.Panel.messageText().count(reason), 1) << f.Panel.messageText().toStdString();
+	EXPECT_FALSE(f.Panel.convertButton()->isVisibleTo(&f.Panel));
+}
+
+TEST(CUTMtledRollouts, theTitleSaysWhereASubMaterialWithoutANameIs)
+{
+	CPanelFixture f;
+	QVector<CMaterialParams> subs;
+	subs << newMaterialParams("") << newMaterialParams("named");
+	const TMaterialId multi = f.Document.addMultiSub("multi", subs);
+	const QVector<TMaterialId> ids = f.Document.subMaterialIds(multi);
+	ASSERT_EQ(ids.size(), 2);
+	f.select(ids[0]);
+	EXPECT_EQ(f.Panel.title(), QString("(no name) (multi, ID 1)"));
+	EXPECT_TRUE(f.Panel.nameEdit()->text().isEmpty());
+	EXPECT_EQ(f.Panel.nameEdit()->placeholderText(), QString("(no name)"));
+	EXPECT_EQ(f.Panel.titleContext()->text(), QString("(multi, ID 1)"));
+	EXPECT_FALSE(f.Panel.titleContext()->isHidden());
+	f.select(ids[1]);
+	EXPECT_EQ(f.Panel.nameEdit()->text(), QString("named"));
+	EXPECT_EQ(f.Panel.titleContext()->text(), QString("(multi, ID 2)"));
+	f.select(f.Stone);
+	EXPECT_EQ(f.Panel.nameEdit()->text(), QString("stone"));
+	EXPECT_TRUE(f.Panel.titleContext()->isHidden());
 }
 
 TEST(CUTMtledRollouts, widerPanelsShowTheLongerTexts)

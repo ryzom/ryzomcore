@@ -104,6 +104,8 @@ public:
 
 	TMaterialId materialId() const override { return m_Id; }
 	QString title() const override;
+	QString name() const override;
+	bool canConvertToNel(QString &reason) const override;
 	const NLMTL::CMaterialParams &params() const override;
 	QString readOnlyReason() const override;
 	QStringList problems() const override;

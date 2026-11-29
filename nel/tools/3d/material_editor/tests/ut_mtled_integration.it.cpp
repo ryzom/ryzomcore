@@ -491,7 +491,8 @@ TEST(CUTMtledIntegration, theNameFieldOfTheMaterialPanelRenamesAMaterial)
 	ASSERT_TRUE(f.active()->materials()->entry(nel, entry));
 	EXPECT_EQ(entry.Name, QString("renamed_here"));
 
-	// an empty name is refused: the field shows the name the document kept
+	// an empty name is refused: the field shows the name the document kept, the status bar says why
+	f.window()->statusBar()->clearMessage();
 	name->selectAll();
 	keyClick(name, Qt::Key_Delete);
 	keyClick(name, Qt::Key_Return);
@@ -499,6 +500,10 @@ TEST(CUTMtledIntegration, theNameFieldOfTheMaterialPanelRenamesAMaterial)
 	EXPECT_EQ(doc->node(nel)->name(), QString("renamed_here"));
 	EXPECT_EQ(name->text(), QString("renamed_here"));
 	EXPECT_EQ(stack->count(), steps + 1);
+	EXPECT_FALSE(f.window()->statusBar()->currentMessage().isEmpty()) << "the reason of the refusal";
+	QString refusal;
+	EXPECT_FALSE(doc->rename(nel, QString(), &refusal));
+	EXPECT_EQ(f.window()->statusBar()->currentMessage(), refusal) << refusal.toStdString();
 
 	// Esc puts the typed name back, nothing is renamed
 	name->selectAll();

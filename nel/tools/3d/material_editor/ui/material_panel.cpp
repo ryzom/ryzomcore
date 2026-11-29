@@ -256,9 +256,9 @@ void CMaterialPanel::updateState()
 			html << QString("<span style=\"color:%1\">%2</span>").arg(amber, reason.toHtmlEscaped());
 		}
 		// a material of another class that cannot become a NeL Material here: what to do instead, in place of a
-		// button that could never be used
+		// button that could never be used (once: a read-only document gives its own reason for both)
 		QString why;
-		if (m_Target->params().Kind != NLMTL::MaterialNel && !m_Target->canConvertToNel(why) && !why.isEmpty())
+		if (m_Target->params().Kind != NLMTL::MaterialNel && !m_Target->canConvertToNel(why) && !why.isEmpty() && why != reason)
 		{
 			lines << why;
 			html << why.toHtmlEscaped();
@@ -321,8 +321,9 @@ void CMaterialPanel::setTitle(const QString &title)
 	m_NameEdit->setPlaceholderText(m_Target ? QString("(no name)") : QString("No material selected"));
 	if (!m_Target)
 		setNameEditable(false, QString());
-	// where a sub-material is: what the title says after the name
-	const QString context = m_Target && !name.isEmpty() && title.startsWith(name) ? title.mid(name.size()).trimmed() : QString();
+	// where a sub-material is: what the title says after the name (after "(no name)" for one without)
+	const QString lead = name.isEmpty() ? QString("(no name)") : name;
+	const QString context = m_Target && title.startsWith(lead) ? title.mid(lead.size()).trimmed() : QString();
 	m_TitleContext->setText(context);
 	m_TitleContext->setVisible(!context.isEmpty());
 }
@@ -356,6 +357,14 @@ void CMaterialPanel::commitName()
 	m_Target->requestRename(text);
 	m_Renaming = false;
 	updateState();
+}
+
+void CMaterialPanel::changeEvent(QEvent *event)
+{
+	QWidget::changeEvent(event);
+	// another theme: the name field takes the colours of the new palette
+	if (event->type() == QEvent::PaletteChange)
+		updateState();
 }
 
 bool CMaterialPanel::eventFilter(QObject *watched, QEvent *event)
