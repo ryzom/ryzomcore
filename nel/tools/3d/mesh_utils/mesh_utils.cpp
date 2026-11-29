@@ -356,6 +356,7 @@ struct CMeshUtilsScene::CImpl
 	std::vector<std::string> Messages;
 	std::vector<CMeshUtilsShape> Shapes;
 	std::vector<CMeshUtilsLight> Lights;
+	std::vector<CMeshUtilsNode> Nodes;
 
 	CImpl()
 	    : Context(Settings)
@@ -408,6 +409,51 @@ const std::string &CMeshUtilsScene::modelFileUnpaired() const
 const std::vector<CMeshUtilsLight> &CMeshUtilsScene::lights() const
 {
 	return m_Impl->Lights;
+}
+
+const std::vector<CMeshUtilsNode> &CMeshUtilsScene::nodes() const
+{
+	return m_Impl->Nodes;
+}
+
+/// The nodes of the scene as data, in pre-order (CMeshUtilsNode); parent is the index of the parent in nodes, -1
+static void collectNodes(const CMeshUtilsContext &context, const aiNode *node, sint parent, std::vector<CMeshUtilsNode> &nodes)
+{
+	const aiScene *scene = context.InternalScene;
+	const bool root = node == scene->mRootNode;
+	sint self = parent;
+	if (!root || node->mNumMeshes)
+	{
+		CMeshUtilsNode n;
+		n.Name = node->mName.C_Str();
+		if (root && n.Name.empty())
+			n.Name = NLMISC::CFile::getFilenameWithoutExtension(context.Settings.SourceFilePath);
+		n.Parent = parent;
+		for (uint m = 0; m < node->mNumMeshes; ++m)
+		{
+			n.Meshes.push_back(node->mMeshes[m]);
+			n.MeshMaterials.push_back(node->mMeshes[m] < scene->mNumMeshes ? scene->mMeshes[node->mMeshes[m]]->mMaterialIndex : 0);
+		}
+		for (uint l = 0; l < scene->mNumLights && node->mName.length; ++l)
+			n.Light = n.Light || scene->mLights[l]->mName == node->mName;
+		for (uint c = 0; c < scene->mNumCameras && node->mName.length; ++c)
+			n.Camera = n.Camera || scene->mCameras[c]->mName == node->mName;
+		TNodeContextMap::const_iterator nc = context.Nodes.find(node->mName.C_Str());
+		n.Bone = nc != context.Nodes.end() && nc->second.InternalNode == node && nc->second.IsBone;
+		std::map<const void *, uint>::const_iterator fileNode = context.ModelFileNodeIndex.find(node);
+		if (fileNode != context.ModelFileNodeIndex.end())
+		{
+			n.FileNode = (sint)fileNode->second;
+			if (fileNode->second < context.ModelExtras.Nodes.size())
+				n.FileMesh = context.ModelExtras.Nodes[fileNode->second].Mesh;
+		}
+		self = (sint)nodes.size();
+		if (parent >= 0)
+			nodes[parent].Children.push_back((uint)self);
+		nodes.push_back(n);
+	}
+	for (uint i = 0; i < node->mNumChildren; ++i)
+		collectNodes(context, node->mChildren[i], self, nodes);
 }
 
 const std::vector<CMeshUtilsMaterial> &CMeshUtilsScene::materials() const
@@ -742,6 +788,10 @@ bool importScene(CMeshUtilsScene &meshUtilsScene, const CMeshUtilsSettings &sett
 	flagAssimpBones(context);
 	flagExpandedBones(context);
 	// -- SKEL FLAG --
+
+	// the tree, for a caller that shows it
+	impl.Nodes.clear();
+	collectNodes(context, scene->mRootNode, -1, impl.Nodes);
 
 	impl.Imported = true;
 	return true;
