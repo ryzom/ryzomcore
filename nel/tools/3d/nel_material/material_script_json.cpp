@@ -627,14 +627,24 @@ void importFromBuiltMaterial(const CMaterial &material, const std::string &name,
 			slot.TexGen = m.getTexCoordGen(i);
 		if (m.isUserTexMatEnabled(i))
 		{
+			// The inverse of the placement matrix with its U and V angles at 0: the NeL matrix back in
+			// the modelling program's convention (the V flip undoes itself), then the tiling, the W
+			// angle and the offset from its rows. CMaterial::decompUserTexMat is the runtime's
+			// decomposition, which is not that inverse.
 			anyUserTexMat = true;
-			float uTrans, vTrans, wRot, uScale, vScale;
-			m.decompUserTexMat(i, uTrans, vTrans, wRot, uScale, vScale);
-			slot.UOffset = uTrans;
-			slot.VOffset = vTrans;
-			slot.WAngle = wRot;
-			slot.UTiling = uScale;
-			slot.VTiling = vScale;
+			NLMISC::CMatrix convert;
+			convert.setRot(CVector::I, -CVector::J, CVector::K);
+			convert.setPos(CVector::J);
+			NLMISC::CMatrix d = convert * m.getUserTexMat(i) * convert;
+			CVector ri = d.getI(), rj = d.getJ(), rp = d.getPos();
+			slot.UTiling = sqrtf(ri.x * ri.x + ri.y * ri.y);
+			slot.VTiling = sqrtf(rj.x * rj.x + rj.y * rj.y);
+			slot.WAngle = atan2f(ri.y, ri.x);
+			slot.UOffset = rp.x;
+			slot.VOffset = rp.y;
+			char buf[96];
+			snprintf(buf, sizeof(buf), "tTexture_%u placement: U and V angles are imported as 0, a negative tiling as positive", i + 1);
+			undetermined.push_back(buf);
 		}
 		else
 		{
