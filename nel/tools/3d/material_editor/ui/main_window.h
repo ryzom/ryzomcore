@@ -144,6 +144,10 @@ public:
 	QAction *playAction() const { return m_PlayAction; }
 	QAction *highlightAction() const { return m_HighlightAction; }
 	QComboBox *textureSetCombo() const { return m_TextureSet; }
+	/// The background and the lights of the view, as View > Background Colour and Lighting set them; a
+	/// change is applied to the view, the menus and the settings as those menus do.
+	const SViewportOptions &viewportOptions() const { return m_ViewportOptions; }
+	void setViewportOptions(const SViewportOptions &options) { applyViewportOptions(options); }
 
 	// --- status bar
 	void showHint(const QString &text, int timeout = 0);

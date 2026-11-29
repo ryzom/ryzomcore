@@ -52,11 +52,21 @@ struct SCommandLine
 	QString Settings;
 	/// --probe-all-nodes: the probe builds every geometry node, not only the exporter's selection
 	bool ProbeAllNodes = false;
+	/// --ctrl-listen[=<name>]: the control endpoint for a tool on this machine (ctrl/editor_ctrl.h), under
+	/// CtrlName; the name is taken with '=' only, so the file to open is never read as it
+	bool CtrlListen = false;
+	QString CtrlName;
+	/// --ctrl-trusted: the endpoint runs its privileged methods (saving, dropping edits, input to every
+	/// control); nothing but this option says so
+	bool CtrlTrusted = false;
 	/// --offscreen: the offscreen Qt platform; read from the raw arguments before the application exists
 	bool Offscreen = false;
 	/// --help
 	bool Help = false;
 };
+
+/// The name of the control endpoint when --ctrl-listen has none.
+extern const char *const DefaultCtrlName;
 
 /// Parses the arguments (the first one is the program). False with a message naming the argument
 /// when the command line cannot be used.

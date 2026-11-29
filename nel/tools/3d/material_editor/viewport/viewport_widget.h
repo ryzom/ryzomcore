@@ -76,6 +76,10 @@ public:
 	/// Draws a frame and reads it back, in device pixels; a null image, with the reason, without a
 	/// driver.
 	QImage grabFrame(QString *error = nullptr);
+	/// A frame drawn at another size than the view's, in device pixels, when the driver draws into the
+	/// hidden window (the view keeps its size: the window is sized back after the frame); a null image
+	/// with the reason otherwise. The size of the view itself is grabFrame().
+	QImage grabFrameAt(const QSize &size, QString *error = nullptr);
 
 	CViewportCore &core() { return m_Core; }
 	CSampleRenderer &samples() { return m_Samples; }

@@ -24,16 +24,19 @@ rollouts of the NeL Material script. The panels and the view work on the interfa
 | `ui/edit_interfaces.h` | what the panels and the view need from a document: `IMaterialEditTarget` (one material), `IMaterialList` (the materials and the Multi/Sub-Object slots), `IEditorDocument` (one model), `IDocumentSession` (the open models) |
 | `viewport/` | `CViewportCore` (driver, scene, camera, lights, navigation; no Qt), `CViewportWidget` (the native widget, or a hidden native window on the offscreen platform), `CHiddenWindow`, `CNavInput` (Qt input to `NL3D::CNavMouseListener`), `CSampleRenderer`, `CSceneBinding` (a document in the view, picking, the default animations), `buildPreviewMaterial` (textures from exactly the resolved files), the test sphere |
 | `widgets/` | the property widgets and dialogs (rollout layout, spinner, colour swatch, map button, Select Texture, Colour Selector) |
-| `tests/`, `doc/tests/`, `widgets/tests/` | the three test programs (see Tests) |
+| `ctrl/` | the control endpoint (`--ctrl-listen`, see Control endpoint): `CEditorCtrl`, the method groups, the input for the widgets; library `nl_material_editor_ctrl` |
+| `tests/`, `doc/tests/`, `widgets/tests/`, `ctrl/tests/` | the test programs (see Tests) |
 
-Everything except `main.cpp` is the static library `nl_material_editor_lib`, which the tests link.
+Everything except `main.cpp` and `ctrl/` is the static library `nl_material_editor_lib`, which the tests
+link.
 
 ## Command line
 
 ```
 nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|direct3d]
                    [--script <file>] [--offscreen] [--settings <ini>] [--probe <file>]
-                   [--write-icon <dir>] [file or folder]
+                   [--write-icon <dir>] [--ctrl-listen[=<name>]] [--ctrl-trusted]
+                   [file or folder]
 ```
 
 - The project root is the nearest folder containing a `.nel` directory, searched upward from
@@ -55,6 +58,7 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
   `PROBE` line (ok, or failed with the reason) and exits with 0 or 1; a file the libraries stop on
   ends it with their exit code. The editor reads the result before it loads the file itself, so a
   file that would stop the editor fails to open with the reason instead.
+- `--ctrl-listen` and `--ctrl-trusted`: the control endpoint (see Control endpoint).
 - `--write-icon <dir>` writes the application icon at the sizes of the `.ico`. The `.ico` is packed
   from them with Pillow (the externals' Python):
   `Image.open("nl_material_editor_256.png").save("nl_material_editor.ico", sizes=[(16,16), (20,20), (24,24), (32,32), (40,40), (48,48), (64,64), (128,128), (256,256)])`.
@@ -93,9 +97,132 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
 - The key light follows the camera (View > Lighting sets its direction and colour, and the ambient
   colour); the background colour is in View > Background Colour.
 
+## Control endpoint
+
+`--ctrl-listen` gives the editor the control endpoint of NeL (`nel/misc/ctrl_endpoint.h`), the one the
+game client has (`development/client_control` on the wiki): a tool on the same machine, `nel_mcp` for a
+model session or a test, drives the editor and sees what the user would see, without input of the
+system or pictures of the desktop. The code is `ctrl/`, the library `nl_material_editor_ctrl` the program
+links: `CEditorCtrl` (`editor_ctrl.*`), the method groups (`ctrl_app`, `ctrl_project`, `ctrl_doc`,
+`ctrl_material`, `ctrl_view`, `ctrl_ui`), the input for the widgets (`ctrl_input.*`) and the method helper
+with its argument schemas (`ctrl_method.*`).
+
+```
+nl_material_editor --offscreen --root=<root> --settings=<ini> --ctrl-listen[=<name>] [--ctrl-trusted]
+```
+
+- `--ctrl-listen` listens under `nl_material_editor`, `--ctrl-listen=<name>` under a name of its own
+  (letters, digits, `_`, `-`, `.`, 64 at most), so several editors run at once. The name is taken with `=`
+  only: the argument after the option is the file to open. A name in use, or an endpoint that cannot
+  start, stops the editor with the reason (exit code 1, on its standard error and in its record): the
+  editor never runs without the endpoint it was asked for. It does not go with `--script`, `--probe` or
+  `--write-icon`.
+- The endpoint exists in every build, as the editor is a development tool; without `--ctrl-listen`
+  nothing of it is created.
+- Transport and registry are the client's: a named pipe of the user (`\\.\pipe\nel.ctrl.<name>.<pid>`,
+  remote clients refused, the user's access list), elsewhere a Unix socket of mode 0600 in
+  `$XDG_RUNTIME_DIR/nel.ctrl`; nothing listens on a network socket. The record goes to
+  `%LOCALAPPDATA%\nel\ctrl` (`$XDG_RUNTIME_DIR/nel.ctrl`) with the kind `nl_material_editor`, the
+  program, the project and the log. `NEL_CTRL_REGISTRY`, an absolute folder, replaces that folder for a
+  run that must not meet the user's running clients and editors, as the tests do; the programs it starts
+  inherit it.
+- It is served from a timer of the Qt event loop on the GUI thread (every 5 ms), also while a dialog runs
+  its own loop; the channel thread answers `ctrl.state`, the log and the events while the GUI thread is
+  busy. A method never waits on the GUI thread: a load is a call that answers later (`doc.open` with its
+  `timeout_ms`), and input for the widgets is delivered from the event loop after the call, so a dialog
+  it opens runs outside the endpoint and the call answers with that dialog. While a modal dialog is open,
+  the methods that act as the window would are refused with its title, as the window behind it takes no
+  input; the read-only methods and those that answer dialogs run.
+- Every method checks its arguments against its schema first (the names it has, their types, the bounds
+  of every number, the length of texts and lists) and refuses with what the argument must be. The
+  methods that change something take the lease of the endpoint: one connection drives, the others read.
+
+### State and events
+
+`ctrl.state` and `ctrl.wait_state` (nel_mcp's `get_state`, `wait_for_state`) know `starting`, `ready`,
+`loading` (a model is probed or loaded: its path and stage), `dialog` (a modal dialog: its title),
+`no_project` and `quitting`. The events (`ctrl.events`, nel_mcp's `get_events`, a long poll with
+`wait_ms`): `load_started`, `load_progress`, `document_opened`, `document_failed`, `document_activated`,
+`document_closed`, `document_saved` (with the model's NeL metadata sidecar), `document_reloaded`, `rebuild_failed`,
+`dirty_changed`, `undo_changed`, `material_changed`, `materials_changed`, `disk_changed`,
+`selection_changed`, `dialog_opened`, `popup_opened`, `dialog_closed`, `error_shown`, `error_cleared`,
+`status` (the passing message of the status bar), `project_changed`, `program_not_started`, `exit`,
+`exit_refused`, and the endpoint's own `state`. Paths are relative to the graphics folder.
+
+### Methods
+
+`ctrl.methods` (nel_mcp's `list_methods`) lists them with their descriptions and argument schemas; (P)
+marks the privileged ones. Besides the endpoint's own (`ctrl.identity`, `ctrl.state`, `ctrl.wait_state`,
+`ctrl.log`, `ctrl.events`, `ctrl.methods`, `ctrl.lease`, `ctrl.commands`, `ctrl.run_command` (P)):
+
+| Group | Methods |
+|---|---|
+| `app` | `info` (version, build, Qt, endpoint, trust, view), `state` (project, documents, shown model, selection, busy, dirty models, error, status line, dialog), `settings`, `window_size`, `dismiss_error`, `quit` (refused with the list of unsaved models), `quit_discarding` (P) |
+| `project` | `info` (root, graphics folder, the texture folders of `nel.cfg`), `list` (the folders and models of a folder with their state), `search` (models by name pattern, in slices), `texture_folders`, `browse` (selects a folder in Browse) |
+| `doc` | `list`, `open` (answers when loaded or failed, with the messages, or after `timeout_ms`), `close` (a model without unsaved edits), `activate`, `save` (P), `save_all` (P), `revert` (P), `resolve_disk_change` (reload or overwrite, P), `check_disk`, `undo`, `redo`, `undo_stack` (entries, index, clean index), `capabilities` (with the reasons) |
+| `material` | `tree` (ids, names, kinds, Multi/Sub-Object slots, problems), `select`, `get` (every parameter by the catalogue's names: value, enabled now or why not, range, items; the texture slots), `set` (several values, one undo step, the refusals of the panel), `preset`, `shader`, `texture` (a file, none, the kind, the files of a multi bitmap), `rename`, `tracks`, `set_track`, `convert`, `sub_material_enabled`, `built` (the NeL material the view shows) |
+| `view` | `screenshot` (the driver's frame, at the view's size, or another with `--offscreen`), `state`, `camera`, `set_camera`, `frame`, `history`, `orbit`, `pan`, `dolly`, `zoom` (through the view's own input), `pick`, `click`, `lighting`, `texture_set`, `animation`, `highlight` |
+| `ui` | `tree` (the widgets with ids, values, enabled state and tooltips; the controls of the Material panel with their parameter and script control id), `panel_controls`, `grab` (the window with the view's frame in its place, a panel, a dialog), `sample`, `dialogs`, `rollout`; `click`, `type`, `spinner_drag`, `choose`, `key`, `action`, `menu` (P); `texture_dialog`, `texture_dialog_do` (P), `color_dialog`, `color_dialog_do` (P) |
+
+The ui input goes through Qt events on the editor's own widgets, as a user's mouse and keyboard: a
+control in a closed rollout, a disabled one (with its tooltip), one behind a modal dialog or one covered
+at the point is refused with the reason; a control of a scroll area is scrolled to first. A drag is
+pressed, moved and released in one call, so nothing is left held, and input whose caller went away
+before it was delivered is dropped. Pictures come as PNG (or JPEG) data of the answer, which nel_mcp
+turns into MCP images.
+
+### Trust
+
+Whoever opens the endpoint acts as the user. What the editor shows (material and texture names, paths,
+messages) comes from the files of the graphics folder, which others wrote, so it is untrusted unless the
+command line says otherwise: `--ctrl-trusted`, given alone (a value stops the editor), only with
+`--ctrl-listen` and with the project on the command line (`--root` or `--graphics`), so that the folder a
+trusted endpoint saves into is never chosen by a file to open. Nothing else sets it: not the settings, a
+variable, a method, nor nel_mcp's `launch`.
+
+The privileged methods, which an untrusted endpoint refuses with the reason, are those that write the
+model files or drop unsaved work, and those that reach every control of the window (Save and the
+question on closing among them): `doc.save`, `doc.save_all`, `doc.revert`, `doc.resolve_disk_change`,
+`app.quit_discarding`, the ui input (`ui.click`, `ui.type`, `ui.spinner_drag`, `ui.choose`, `ui.key`,
+`ui.action`, `ui.menu`, `ui.texture_dialog_do`, `ui.color_dialog_do`) and `ctrl.run_command`. An
+untrusted endpoint still looks at everything (state, parameters, pictures, the widget tree), opens and
+closes models, and edits in memory through the API (`material.*`, undo and redo), which no file sees
+until a trusted session or the user saves. The settings store is written as the window always writes it
+(layout, last folder, view options). What the window would start outside itself, the file manager of
+Show in Folder, is not started for input of the endpoint nor in a run with `--offscreen`; the status bar,
+the log and the event `program_not_started` say so.
+
+### Under nel_mcp
+
+A program entry of nel_mcp's profile starts the editor: `launch` adds `--ctrl-listen=<name>` and waits for
+the endpoint, `call_method` calls the methods, and the pictures come back as images. Editors started for
+automated work run with `--offscreen`: the window is the real one on Qt's offscreen platform and the view
+draws into a native window that is never shown (Windows; elsewhere the view says that it has no window
+to draw into, and the pictures of the view are refused with that reason), so nothing appears on the
+desktop. `--settings` keeps their settings out of the user's store; the log and the caches go to the
+per-user NeL application directory, as for every run of the editor.
+
+```json
+{
+ "programs": {
+  "material_editor": {
+   "program": "C:/ryzomcore/build/bin/Release/nl_material_editor.exe",
+   "cwd": "C:/ryzomcore/project",
+   "args": ["--offscreen", "--root=C:/ryzomcore/project", "--settings=C:/ryzomcore/test/material_editor.ini", "--ctrl-trusted"],
+   "env": { "PATH": "C:/ryzomcore/build/bin/Release;C:/external/bin;${PATH}", "QT_QPA_PLATFORM": "offscreen" }
+  }
+ }
+}
+```
+
+A program entry is trusted when its `args` hold `--ctrl-trusted` exactly. nel_mcp refuses an entry with
+another form of it, `--ctrl-trusted` in the `args` of a `launch`, an option among those `args` for a
+trusted entry, and an `env` that sets `NEL_CTRL_REGISTRY` (the program would record itself where nel_mcp
+does not look). The results of an untrusted editor come in nel_mcp's frame of content.
+
 ## Tests
 
-`ctest -R nl_material_editor` runs the three programs (with the externals and Qt on `PATH`):
+`ctest -R nl_material_editor` runs the four programs (with the externals and Qt on `PATH`):
 
 - `nl_material_editor_widgets_test`: the widgets and dialogs.
 - `nl_material_editor_doc_test`: documents, commands, backends, sidecar, probe.
@@ -104,8 +231,18 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
   selection, editing every kind of control, undo, saving, the animation, water, the Multi/Sub-Object
   panel, robustness (`ut_mtled_robustness.it.cpp`), `--script`, and the review pictures. It depends
   on the driver libraries of the build and on `nl_material_editor` (the probe) and `mesh_export`.
+- `nl_material_editor_ctrl_test`: the control endpoint. Every method group against the editor in the
+  test process (its real session and window on the offscreen platform, the steps on a thread of their
+  own reaching the editor through the pipe only, as a tool does), on generated models, the repository's
+  `street.max` and, with `NEL_GRAPHICS_DIR`, files of the graphics checkout; the trust gate, the lease,
+  the argument checks, a call during a load; and the editor as a program: driven through `nel_mcp` over
+  its standard input and output (initialize, tools/list, launch, call_method, pictures, save, quit),
+  nel_mcp's trust rules, two editors at once, a caller that goes away during a call, malformed and
+  oversized requests, and what the command line refuses. The endpoints are recorded in `registry/` of
+  the test's build folder (`NEL_CTRL_REGISTRY`), never in the user's registry, and every program a test
+  starts is killed when the test ends. It depends on `nl_material_editor`, `nel_mcp` and the drivers.
 
-Scratch trees are made under `tests/scratch` of the build tree; pictures of the window and of the
+Scratch trees are made under `tests/scratch` (`ctrl/tests/scratch`) of the build tree; pictures of the window and of the
 drivers' output go to `tests/screenshots` there, the review pictures of the panels to `review`, and
 those of the application on real models to `review_app`. Tests on files of the graphics checkout
 read `NEL_GRAPHICS_DIR` (its `graphics` folder) and copy the files into a scratch project; without

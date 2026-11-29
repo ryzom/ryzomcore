@@ -1,0 +1,47 @@
+# nl_material_editor_ctrl_test: the control endpoint of the editor, in the test process (the editor of the
+# integration tests with its endpoint, driven through the pipe) and as programs (the editor with --ctrl-listen,
+# and nel_mcp speaking MCP). The endpoints of the tests are recorded in registry/ of this folder, never in the
+# user's registry. Scratch trees go under scratch/ here.
+
+IF(NOT COMMAND add_test_executable)
+  RETURN()
+ENDIF()
+
+SET(MTLED_SHELL_TESTS ${CMAKE_CURRENT_SOURCE_DIR}/../../tests)
+
+add_test_executable(nl_material_editor_ctrl_test
+  ctrl_test_client.cpp
+  ctrl_test_client.h
+  ctrl_test_support.cpp
+  ctrl_test_support.h
+  ut_mtled_ctrl.it.cpp
+  ut_mtled_ctrl_ui.it.cpp
+  ut_mtled_ctrl_process.it.cpp
+  ${MTLED_SHELL_TESTS}/integration_support.cpp
+  ${MTLED_SHELL_TESTS}/integration_support.h
+  ${MTLED_SHELL_TESTS}/qt_test_environment.cpp
+  ${MTLED_SHELL_TESTS}/test_tree.cpp
+  ${MTLED_SHELL_TESTS}/test_tree.h
+)
+target_link_libraries(nl_material_editor_ctrl_test PRIVATE nl_material_editor_ctrl)
+target_include_directories(nl_material_editor_ctrl_test PRIVATE ${MTLED_SHELL_TESTS})
+target_compile_definitions(nl_material_editor_ctrl_test
+  PRIVATE
+  MTLED_TEST_SCRATCH="${CMAKE_CURRENT_BINARY_DIR}/scratch"
+  MTLED_TEST_OUTPUT="${CMAKE_CURRENT_BINARY_DIR}/screenshots"
+  MTLED_CTRL_REGISTRY="${CMAKE_CURRENT_BINARY_DIR}/registry"
+  MTLED_EDITOR_EXE="$<TARGET_FILE:nl_material_editor>"
+  MTLED_REPO_SOURCE="${CMAKE_SOURCE_DIR}/"
+)
+# the programs the tests start
+add_dependencies(nl_material_editor_ctrl_test nl_material_editor)
+IF(TARGET nel_mcp)
+  add_dependencies(nl_material_editor_ctrl_test nel_mcp)
+  target_compile_definitions(nl_material_editor_ctrl_test PRIVATE MTLED_NEL_MCP_EXE="$<TARGET_FILE:nel_mcp>")
+ENDIF()
+FOREACH(DRIVER nel_drv_opengl_win nel_drv_opengl3_win nel_drv_direct3d_win nel_drv_opengl nel_drv_opengl3)
+  IF(TARGET ${DRIVER})
+    add_dependencies(nl_material_editor_ctrl_test ${DRIVER})
+  ENDIF()
+ENDFOREACH()
+set_tests_properties(nl_material_editor_ctrl_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;NL_REPORT_TOOL=0")

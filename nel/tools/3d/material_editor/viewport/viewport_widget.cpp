@@ -237,6 +237,38 @@ QImage CViewportWidget::grabFrame(QString *error)
 	return CSampleRenderer::toImage(frame);
 }
 
+QImage CViewportWidget::grabFrameAt(const QSize &size, QString *error)
+{
+	const QSize own = devicePixelSize();
+	if (size == own)
+		return grabFrame(error);
+	if (!m_Hidden || !m_Core.isReady())
+	{
+		if (error)
+			*error = m_Core.isReady() ? QString("The 3D view draws into its window on the screen, whose size is the view's: resize the window, or run the editor with "
+			                                    "--offscreen to draw frames of another size.")
+			                          : (m_Problem.isEmpty() ? QString("The 3D view has no driver yet.") : m_Problem);
+		return QImage();
+	}
+	// the hidden window takes the size for one frame, as a resize of the view would, then the view's again
+	m_Hidden->resize(size.width(), size.height());
+	m_Core.resize((uint32)size.width(), (uint32)size.height());
+	emit frameStarted();
+	const bool drawn = m_Core.render(false);
+	NLMISC::CBitmap frame;
+	if (drawn)
+		m_Core.readBack(frame);
+	m_Hidden->resize(own.width(), own.height());
+	m_Core.resize((uint32)own.width(), (uint32)own.height());
+	if (!drawn)
+	{
+		if (error)
+			*error = QString("The 3D view could not draw a frame of %1x%2 (a lost device, or a size the driver refuses).").arg(size.width()).arg(size.height());
+		return QImage();
+	}
+	return CSampleRenderer::toImage(frame);
+}
+
 void CViewportWidget::paintEvent(QPaintEvent *event)
 {
 	// the next frame of the timer covers it
