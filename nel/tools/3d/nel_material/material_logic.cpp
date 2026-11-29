@@ -124,10 +124,15 @@ std::vector<CParamChange> shaderTypeChanges(const CMaterialParams &params, sint3
 	addDerivedChange(changes, params, P_bLightMap, f.bLightMap);
 	addDerivedChange(changes, params, P_bSpecular, f.bSpecular);
 	addDerivedChange(changes, params, P_bWater, f.bWater);
-	// When the water shader is selected the script also unchecks the Unlighted, stained glass,
-	// Alpha Test and both Force ZWrite check boxes; whether that wrote the bound parameters is not
-	// known (analysis question Q-9). Those parameters are left as they are: their controls are
-	// disabled under the water shader (enableState).
+	// The water shader also clears the Unlighted, stained glass, Alpha Test and both Force ZWrite
+	// flags, as the script unchecks their boxes; their controls are disabled under it (enableState).
+	// A flag an On/Off controller drives keeps what the exporter reads for it.
+	if (shaderType == ShaderWater)
+	{
+		const TParamId cleared[] = { P_bUnlighted, P_bStainedGlassWindow, P_bAlphaTest, P_bForceZWrite, P_bForceNoZWrite };
+		for (uint i = 0; i < sizeof(cleared) / sizeof(cleared[0]); ++i)
+			addDerivedChange(changes, params, cleared[i], false);
+	}
 	return changes;
 }
 

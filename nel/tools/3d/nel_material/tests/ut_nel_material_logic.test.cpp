@@ -163,11 +163,31 @@ TEST(NelMaterialLogic, ShaderTypeChangeListsOnlyChanges)
 	EXPECT_EQ(c[0], CParamChange(CParamKey(P_iShaderType), CParamValue::fromInt(ShaderWater)));
 	EXPECT_EQ(c[1], CParamChange(CParamKey(P_bNormalShader), CParamValue::fromBool(false)));
 	EXPECT_EQ(c[2], CParamChange(CParamKey(P_bWater), CParamValue::fromBool(true)));
-	// The water shader leaves the light, alpha and Z flags as they are
+	// The water shader clears the Unlighted, stained glass, Alpha Test and Force ZWrite flags in the
+	// same change; the other shaders leave them
 	p.bAlphaTest = true;
 	p.bUnlighted = true;
+	p.bStainedGlassWindow = true;
+	p.bForceZWrite = true;
+	p.bForceNoZWrite = true;
+	p.bAlphaBlend = true;
+	applyShaderType(p, ShaderSpecular);
+	EXPECT_TRUE(p.bAlphaTest && p.bUnlighted && p.bStainedGlassWindow && p.bForceZWrite && p.bForceNoZWrite);
+	c = shaderTypeChanges(p, ShaderWater);
+	EXPECT_EQ(c.size(), 8u);
 	applyShaderType(p, ShaderWater);
-	EXPECT_TRUE(p.bAlphaTest);
+	EXPECT_FALSE(p.bAlphaTest);
+	EXPECT_FALSE(p.bUnlighted);
+	EXPECT_FALSE(p.bStainedGlassWindow);
+	EXPECT_FALSE(p.bForceZWrite);
+	EXPECT_FALSE(p.bForceNoZWrite);
+	EXPECT_TRUE(p.bAlphaBlend) << "the blend flag is not one of them";
+	EXPECT_TRUE(shaderTypeChanges(p, ShaderWater).empty());
+	// a flag a controller drives keeps its value
+	p.bUnlighted = true;
+	p.addNote(P_bUnlighted, "an On/Off controller drives it");
+	applyShaderType(p, ShaderNormal);
+	applyShaderType(p, ShaderWater);
 	EXPECT_TRUE(p.bUnlighted);
 }
 
