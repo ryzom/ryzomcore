@@ -288,7 +288,7 @@ static const char* WindTreeVPCodeGLSL_UBO_Body =
 	"    if (lightMode == 2) {\n"  // SpotLight
 	"      vec3 spotDirView = normalize(mat3(viewMatrix) * spotDir);\n"
 	"      float spotDot = dot(-lightDir, spotDirView);\n"
-	"      attnFactor *= (spotDot >= spotCutoff) ? pow(spotDot, spotExp) : 0.0;\n"
+	"      attnFactor *= (spotDot >= spotCutoff) ? pow(max(spotDot, 0.0), spotExp) : 0.0;\n"
 	"    }\n"
 	"  }\n"
 	"\n"

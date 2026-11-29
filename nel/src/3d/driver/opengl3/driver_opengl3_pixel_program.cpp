@@ -630,7 +630,7 @@ void ppGenerate(std::string &result, const CPPBuiltin &desc, CGlExtensions &glex
 		ss << "    attnFactor = 1.0 / (constAttn + linAttn * d + quadAttn * d * d);" << std::endl;
 		ss << "    if (lightMode == " << (int)CLight::SpotLight << ") {" << std::endl;
 		ss << "      float sd = dot(-lightDir, normalize(spotDir));" << std::endl;
-		ss << "      attnFactor *= (sd >= spotCutoff) ? pow(sd, spotExp) : 0.0;" << std::endl;
+		ss << "      attnFactor *= (sd >= spotCutoff) ? pow(max(sd, 0.0), spotExp) : 0.0;" << std::endl;
 		ss << "    }" << std::endl;
 		ss << "  }" << std::endl;
 		ss << "  float diff = max(0.0, dot(lightDir, wsNormal));" << std::endl;
