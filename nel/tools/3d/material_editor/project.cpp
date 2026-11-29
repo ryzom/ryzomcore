@@ -1,0 +1,151 @@
+/**
+ * \file project.cpp
+ * \brief The project the editor works in: its root and its graphics folder.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include "project.h"
+
+#include <QDir>
+#include <QFileInfo>
+
+namespace {
+
+/// The rule and the two ways out, for every message about a missing root.
+const char *s_RootRule = "The project root is the nearest folder that contains a '.nel' folder, searched upward from "
+                         "--root, else from the opened file or folder, else from the current directory. Start the "
+                         "editor inside a project, pass --root <project folder>, or pass --graphics <graphics folder> "
+                         "for a graphics folder outside a project.";
+
+Qt::CaseSensitivity pathCase()
+{
+#ifdef Q_OS_WIN
+	return Qt::CaseInsensitive;
+#else
+	return Qt::CaseSensitive;
+#endif
+}
+
+} // namespace
+
+QString CProject::normalisePath(const QString &path)
+{
+	if (path.isEmpty())
+		return QString();
+	QString result = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+	// cleanPath keeps the slash of a drive or file system root only
+	if (result.size() > 1 && result.endsWith('/') && !result.endsWith(":/"))
+		result.chop(1);
+	return result;
+}
+
+QString CProject::findRoot(const QString &start)
+{
+	if (start.isEmpty())
+		return QString();
+	QFileInfo info(normalisePath(start));
+	QDir dir = info.isDir() ? QDir(info.absoluteFilePath()) : info.absoluteDir();
+	for (;;)
+	{
+		if (QFileInfo(dir.filePath(".nel")).isDir())
+			return normalisePath(dir.absolutePath());
+		if (!dir.cdUp())
+			return QString();
+	}
+}
+
+CProject CProject::discover(const QString &openPath, const QString &rootOption, const QString &graphicsOption)
+{
+	CProject project;
+	QString startOption;
+	if (!rootOption.isEmpty())
+	{
+		project.m_SearchStart = normalisePath(rootOption);
+		startOption = "--root";
+	}
+	else if (!openPath.isEmpty())
+	{
+		project.m_SearchStart = normalisePath(openPath);
+		startOption = "the opened path";
+	}
+	else
+	{
+		project.m_SearchStart = normalisePath(QDir::currentPath());
+		startOption = "the current directory";
+	}
+
+	if (!QFileInfo::exists(project.m_SearchStart))
+	{
+		project.m_Problem = QString("'%1' (%2) does not exist. %3").arg(project.m_SearchStart, startOption, s_RootRule);
+		return project;
+	}
+	project.m_Root = findRoot(project.m_SearchStart);
+
+	if (!graphicsOption.isEmpty())
+	{
+		project.m_Graphics = normalisePath(graphicsOption);
+		if (!QFileInfo(project.m_Graphics).isDir())
+		{
+			project.m_Problem = QString("The graphics folder '%1' given with --graphics is not a folder.").arg(project.m_Graphics);
+			project.m_Graphics.clear();
+		}
+		return project;
+	}
+
+	if (project.m_Root.isEmpty())
+	{
+		project.m_Problem = QString("No project root above '%1': no folder from there upward contains a '.nel' folder. %2")
+		                        .arg(project.m_SearchStart, s_RootRule);
+		return project;
+	}
+
+	project.m_Graphics = project.m_Root + "/graphics";
+	if (!QFileInfo(project.m_Graphics).isDir())
+	{
+		project.m_Problem = QString("The project root '%1' has no graphics folder: '%2' does not exist. Check out the graphics "
+		                            "into it, or pass --graphics <graphics folder>.")
+		                        .arg(project.m_Root, project.m_Graphics);
+		project.m_Graphics.clear();
+	}
+	return project;
+}
+
+bool CProject::containsPath(const QString &path) const
+{
+	if (m_Graphics.isEmpty() || path.isEmpty())
+		return false;
+	const QString normalised = normalisePath(path);
+	if (normalised.compare(m_Graphics, pathCase()) == 0)
+		return true;
+	return normalised.startsWith(m_Graphics + "/", pathCase());
+}
+
+QString CProject::relativePath(const QString &path) const
+{
+	if (!containsPath(path))
+		return QString();
+	const QString normalised = normalisePath(path);
+	if (normalised.size() == m_Graphics.size())
+		return QString("");
+	return normalised.mid(m_Graphics.size() + 1);
+}

@@ -1,0 +1,67 @@
+# nl_material_editor: the NeL Material Editor (README.md). Everything but main() is a static library,
+# so the tests link the objects the program runs.
+
+SET(NL_MATERIAL_EDITOR_SOURCES
+  app_log.cpp
+  app_log.h
+  command_line.cpp
+  command_line.h
+  editor_settings.cpp
+  editor_settings.h
+  icons.cpp
+  icons.h
+  project.cpp
+  project.h
+  script_runner.cpp
+  script_runner.h
+  theme.cpp
+  theme.h
+  ui/folder_tree_model.cpp
+  ui/folder_tree_model.h
+  ui/main_window.cpp
+  ui/main_window.h
+  ui/material_list_model.cpp
+  ui/material_list_model.h
+  ui/material_panel.cpp
+  ui/material_panel.h
+  ui/materials_panel.cpp
+  ui/materials_panel.h
+  ui/model_formats.cpp
+  ui/model_formats.h
+  ui/model_list_model.cpp
+  ui/model_list_model.h
+  ui/panel_frame.cpp
+  ui/panel_frame.h
+  viewport/nav_input.cpp
+  viewport/nav_input.h
+  viewport/sample_renderer.cpp
+  viewport/sample_renderer.h
+  viewport/test_sphere.cpp
+  viewport/test_sphere.h
+  viewport/viewport_core.cpp
+  viewport/viewport_core.h
+  viewport/viewport_options.cpp
+  viewport/viewport_options.h
+  viewport/viewport_widget.cpp
+  viewport/viewport_widget.h
+)
+
+ADD_LIBRARY(nl_material_editor_lib STATIC ${NL_MATERIAL_EDITOR_SOURCES})
+TARGET_INCLUDE_DIRECTORIES(nl_material_editor_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+TARGET_LINK_LIBRARIES(nl_material_editor_lib PUBLIC NeL::misc NeL::3d Qt::Core Qt::Gui Qt::Widgets)
+TARGET_COMPILE_FEATURES(nl_material_editor_lib PUBLIC cxx_std_17)
+NL_DEFAULT_PROPS(nl_material_editor_lib "NeL, Tools, 3D: Material Editor Library")
+
+ADD_EXECUTABLE(nl_material_editor WIN32 main.cpp)
+IF(WIN32)
+  TARGET_SOURCES(nl_material_editor PRIVATE nl_material_editor.rc)
+ENDIF()
+TARGET_LINK_LIBRARIES(nl_material_editor PRIVATE nl_material_editor_lib)
+NL_DEFAULT_PROPS(nl_material_editor "NeL, Tools, 3D: Material Editor")
+NL_ADD_RUNTIME_FLAGS(nl_material_editor)
+INSTALL(TARGETS nl_material_editor RUNTIME DESTINATION ${NL_BIN_PREFIX} COMPONENT tools3d)
+
+# the property widgets and the dialogs, a directory of their own
+IF(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/widgets/CMakeLists.txt)
+  ADD_SUBDIRECTORY(widgets)
+ENDIF()

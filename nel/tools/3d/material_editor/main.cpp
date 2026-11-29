@@ -1,0 +1,179 @@
+/**
+ * \file main.cpp
+ * \brief The NeL Material Editor: edits the NeL materials of the models in the graphics folder of a
+ * project.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+// before the NeL headers, which bring the X11 ones on Linux
+#include <QApplication>
+#include <QDir>
+#include <QSettings>
+#include <QTimer>
+
+#include "app_log.h"
+#include "command_line.h"
+#include "editor_settings.h"
+#include "icons.h"
+#include "project.h"
+#include "script_runner.h"
+#include "theme.h"
+#include "ui/main_window.h"
+
+#include <nel/misc/app_context.h>
+
+#include <cstdio>
+
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+namespace {
+
+/// The editor is a program without a console; what its command line modes print goes to the console
+/// of the shell that started it, unless the output is redirected already (a parent process, a test).
+void attachParentConsole()
+{
+#ifdef Q_OS_WIN
+	if (GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) != FILE_TYPE_UNKNOWN)
+		return;
+	if (AttachConsole(ATTACH_PARENT_PROCESS))
+	{
+		FILE *stream = nullptr;
+		freopen_s(&stream, "CONOUT$", "w", stdout);
+		freopen_s(&stream, "CONOUT$", "w", stderr);
+	}
+#endif
+}
+
+void printLine(FILE *stream, const QString &text)
+{
+	attachParentConsole();
+	fprintf(stream, "%s\n", text.toUtf8().constData());
+	fflush(stream);
+}
+
+int writeIcons(const QString &directory)
+{
+	// the PNG sizes the .ico of the executable is packed from
+	for (int size : { 16, 20, 24, 32, 40, 48, 64, 128, 256 })
+	{
+		const QString path = QDir(directory).filePath(QString("nl_material_editor_%1.png").arg(size));
+		if (!Icons::appPixmap(size).save(path, "PNG"))
+		{
+			printLine(stderr, QString("Cannot write '%1'.").arg(QDir::toNativeSeparators(path)));
+			return 1;
+		}
+	}
+	return 0;
+}
+
+} // namespace
+
+int main(int argc, char *argv[])
+{
+	NLMISC::CApplicationContext applicationContext;
+
+	// the platform is chosen when the application is made
+	if (hasOffscreenArgument(argc, argv))
+		qputenv("QT_QPA_PLATFORM", "offscreen");
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+	// what Qt 6 does by itself: sizes follow the display scale, 125 percent included
+	QCoreApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
+	QCoreApplication::setAttribute(Qt::AA_UseHighDpiPixmaps);
+	QGuiApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
+#endif
+	// only the view has a native window
+	QCoreApplication::setAttribute(Qt::AA_DontCreateNativeWidgetSiblings);
+
+	QApplication app(argc, argv);
+	QApplication::setApplicationName("NeL Material Editor");
+	QApplication::setWindowIcon(Icons::app());
+
+	SCommandLine commandLine;
+	QString error;
+	if (!parseCommandLine(QApplication::arguments(), commandLine, error))
+	{
+		printLine(stderr, error);
+		return 1;
+	}
+	if (commandLine.Help)
+	{
+		printLine(stdout, commandLineUsage());
+		return 0;
+	}
+	if (!commandLine.WriteIcon.isEmpty())
+		return writeIcons(commandLine.WriteIcon);
+	if (!commandLine.Probe.isEmpty())
+	{
+		// the child process that loads a file for the editor comes with the loaders
+		printLine(stdout, "probe not implemented");
+		return 2;
+	}
+
+	std::string logPath;
+	std::string logError;
+	const bool logged = setupApplicationLog(logPath, logError);
+
+	applyStyle();
+	QSettings *store = commandLine.Settings.isEmpty() ? CEditorSettings::createUserStore(&app)
+	                                                  : new QSettings(commandLine.Settings, QSettings::IniFormat, &app);
+	CEditorSettings settings(store);
+	applyTheme(settings.theme());
+
+	TViewportDriver driver = settings.driver();
+	if (!commandLine.Driver.isEmpty())
+		viewportDriverFromName(commandLine.Driver.toStdString(), driver);
+
+	CMainWindow window(&settings, driver);
+	window.setProject(CProject::discover(commandLine.Open, commandLine.Root, commandLine.Graphics));
+	if (!logged)
+		window.showError(QString::fromUtf8(logError.c_str()));
+	if (!commandLine.Open.isEmpty() && window.project().canBrowse() && !window.openPath(commandLine.Open, error))
+		window.showError(error);
+
+	if (!commandLine.Script.isEmpty())
+	{
+		CScriptRunner runner(&window);
+		if (!runner.load(commandLine.Script, error))
+		{
+			printLine(stderr, error);
+			return 1;
+		}
+		attachParentConsole();
+		// laid out and painted as when shown, but never on a screen
+		window.setAttribute(Qt::WA_DontShowOnScreen, true);
+		window.show();
+		QObject::connect(&runner, &CScriptRunner::finished, &app, [](int exitCode) { QApplication::exit(exitCode); });
+		runner.start();
+		const int exitCode = app.exec();
+		window.close();
+		return exitCode;
+	}
+
+	window.show();
+	return app.exec();
+}

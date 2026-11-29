@@ -1,0 +1,112 @@
+/**
+ * \file viewport_widget.h
+ * \brief The 3D view: a native widget the NeL driver draws into, with the Zone Painter's navigation.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#ifndef NL_MATERIAL_EDITOR_VIEWPORT_WIDGET_H
+#define NL_MATERIAL_EDITOR_VIEWPORT_WIDGET_H
+
+#include "viewport/nav_input.h"
+#include "viewport/sample_renderer.h"
+#include "viewport/viewport_core.h"
+
+#include <QString>
+#include <QTimer>
+#include <QWidget>
+
+/**
+ * A plain widget with a native window that the driver binds its own context to (no Qt GL surface).
+ * The driver is created when the widget is first shown, with the driver chosen before; until then,
+ * and when it fails, driver() is null and problem() says why. Frames are drawn on a timer while the
+ * widget is shown and its window is not minimised: losing the focus does not slow the view, as in
+ * the game.
+ *
+ * Input comes from Qt only: mouse, wheel and keys are handed to the navigation through CNavInput,
+ * with the modifier state Qt reports. Native messages are not passed to the driver; the driver is
+ * told the size of the window when it changes (CViewportCore::resize).
+ */
+class CViewportWidget : public QWidget
+{
+	Q_OBJECT
+
+public:
+	explicit CViewportWidget(QWidget *parent = nullptr);
+	~CViewportWidget() override;
+
+	/// Whether windows of this Qt platform are native windows a driver can draw into.
+	static bool nativePlatform();
+
+	/// The driver the view is created with when first shown.
+	void setDriverChoice(TViewportDriver driver) { m_DriverChoice = driver; }
+	TViewportDriver driverChoice() const { return m_DriverChoice; }
+
+	CViewportCore &core() { return m_Core; }
+	CSampleRenderer &samples() { return m_Samples; }
+	bool isReady() const { return m_Core.isReady(); }
+	/// Why there is no 3D view; empty while it works and before it was first shown.
+	const QString &problem() const { return m_Problem; }
+	/// Whether the frame timer runs.
+	bool isRendering() const { return m_Timer.isActive(); }
+
+	void setOptions(const SViewportOptions &options) { m_Core.setOptions(options); }
+	void frameAll() { m_Core.frameAll(); }
+
+	QPaintEngine *paintEngine() const override;
+	QSize sizeHint() const override;
+
+signals:
+	void driverReady();
+	void driverFailed(const QString &message);
+
+protected:
+	void showEvent(QShowEvent *event) override;
+	void hideEvent(QHideEvent *event) override;
+	void resizeEvent(QResizeEvent *event) override;
+	void paintEvent(QPaintEvent *event) override;
+	void mousePressEvent(QMouseEvent *event) override;
+	void mouseReleaseEvent(QMouseEvent *event) override;
+	void mouseMoveEvent(QMouseEvent *event) override;
+	void wheelEvent(QWheelEvent *event) override;
+	void keyPressEvent(QKeyEvent *event) override;
+	bool eventFilter(QObject *watched, QEvent *event) override;
+
+private:
+	void createDriver();
+	void updateTimer();
+	void renderFrame();
+	QSize devicePixelSize() const;
+	void updateCursor(Qt::MouseButtons buttons, Qt::KeyboardModifiers modifiers);
+
+	CViewportCore m_Core;
+	CNavInput m_Input;
+	CSampleRenderer m_Samples;
+	QTimer m_Timer;
+	TViewportDriver m_DriverChoice = ViewportOpenGl;
+	bool m_Native = false;
+	bool m_CreationTried = false;
+	QString m_Problem;
+	QWidget *m_WatchedWindow = nullptr;
+};
+
+#endif // NL_MATERIAL_EDITOR_VIEWPORT_WIDGET_H

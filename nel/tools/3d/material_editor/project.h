@@ -1,0 +1,83 @@
+/**
+ * \file project.h
+ * \brief The project the editor works in: its root and its graphics folder.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#ifndef NL_MATERIAL_EDITOR_PROJECT_H
+#define NL_MATERIAL_EDITOR_PROJECT_H
+
+#include <QString>
+
+/**
+ * The project root is the nearest folder, from the start of the search upward, that contains a
+ * directory named `.nel`; the graphics folder is `<root>/graphics`. The search starts at --root when
+ * given, else at the opened file or folder, else at the current directory. --graphics names the
+ * graphics folder of a layout without a project root (a bare graphics checkout, a test tree) and is
+ * the only other way to set it. Nothing is created: a missing `.nel` is reported, never made.
+ *
+ * Paths are absolute, with forward slashes and without a trailing slash.
+ */
+class CProject
+{
+public:
+	/// Finds the project. `openPath` is the file or folder the editor was asked to open (may be empty),
+	/// `rootOption` and `graphicsOption` are --root and --graphics (may be empty).
+	static CProject discover(const QString &openPath, const QString &rootOption, const QString &graphicsOption);
+
+	/// The nearest folder from `start` upward that contains a `.nel` directory; empty when there is none.
+	static QString findRoot(const QString &start);
+
+	/// Absolute, forward slashes, no trailing slash.
+	static QString normalisePath(const QString &path);
+
+	/// True when there is a graphics folder to browse; problem() says why not otherwise.
+	bool canBrowse() const { return m_Problem.isEmpty(); }
+	/// What is missing, the rule, and the two remedies; empty when the project can be browsed.
+	const QString &problem() const { return m_Problem; }
+
+	/// The project root (the folder with `.nel`); empty with --graphics outside a project.
+	const QString &root() const { return m_Root; }
+	/// The graphics folder.
+	const QString &graphics() const { return m_Graphics; }
+	/// Where the search for the root started.
+	const QString &searchStart() const { return m_SearchStart; }
+
+	/// Whether a path lies in the graphics folder (the folder itself included).
+	bool containsPath(const QString &path) const;
+	/// A path inside the graphics folder relative to it ("" for the folder itself); empty when outside.
+	QString relativePath(const QString &path) const;
+
+	// Seam for the project configuration: graphics/nel.cfg (DatabaseTextureSearchPaths,
+	// RemapExtensions) is read through NLPIPELINE::CProjectConfig once that class has the accessors
+	// the editor needs (getAssetRoot, getDatabaseTextureSearchPaths). The texture dialog and the
+	// loaders take the paths from here. Nothing else is read for now.
+
+private:
+	QString m_Root;
+	QString m_Graphics;
+	QString m_SearchStart;
+	QString m_Problem;
+};
+
+#endif // NL_MATERIAL_EDITOR_PROJECT_H

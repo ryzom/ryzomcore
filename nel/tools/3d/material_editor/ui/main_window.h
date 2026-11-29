@@ -1,0 +1,231 @@
+/**
+ * \file main_window.h
+ * \brief The main window of the NeL Material Editor, laid out as the sketch: Browse, Models and
+ * Materials on the left, the view and the Multi/Sub-Object panel in the centre, the Material panel
+ * on the right.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#ifndef NL_MATERIAL_EDITOR_MAIN_WINDOW_H
+#define NL_MATERIAL_EDITOR_MAIN_WINDOW_H
+
+#include "project.h"
+#include "viewport/viewport_options.h"
+
+#include <QMainWindow>
+#include <QString>
+
+class CEditorSettings;
+class CFolderTreeModel;
+class CMaterialPanel;
+class CMaterialsPanel;
+class CModelListModel;
+class CPanelFrame;
+class CPlaceholderMaterialList;
+class CViewportWidget;
+class QAction;
+class QActionGroup;
+class QComboBox;
+class QLabel;
+class QListView;
+class QMenu;
+class QModelIndex;
+class QSplitter;
+class QStackedWidget;
+class QToolButton;
+class QTreeView;
+class QUndoGroup;
+
+/**
+ * The window owns the panels and the actions; the later stages fill the panels through the
+ * accessors below and connect to the signals:
+ * - a model selected in Models: modelActivated(path) (nothing is loaded by the window itself);
+ * - the open model's materials: materialsPanel()->setModel(), materialSelected(id);
+ * - the rollouts of the selected material: materialPanel()->setTitle(), addRollout(), clearRollouts();
+ * - Multi/Sub-Object: setMultiSubContent(), setMultiSubVisible(); timeline: setTimelineContent(),
+ *   setTimelineVisible();
+ * - undo: one QUndoStack per document added to undoGroup(), the active one set on it;
+ * - saving: enable saveAction(), saveAllAction(), revertAction() and connect saveRequested(),
+ *   saveAllRequested(), revertRequested(); setModelState() marks files in Models;
+ * - the scene: viewport()->core() (CViewportCore), samples through viewport()->samples().
+ */
+class CMainWindow : public QMainWindow
+{
+	Q_OBJECT
+
+public:
+	/// `driver` is the driver of this run: the saved choice, or --driver.
+	CMainWindow(CEditorSettings *settings, TViewportDriver driver, QWidget *parent = nullptr);
+	~CMainWindow() override;
+
+	// --- project and selection
+	void setProject(const CProject &project);
+	const CProject &project() const { return m_Project; }
+	/// Opens a folder or a model file of the graphics folder: the folder is selected in Browse, a
+	/// model also in Models. False with the reason in `error`.
+	bool openPath(const QString &path, QString &error);
+	/// Selects a folder of the graphics folder in Browse; false when it is not one.
+	bool selectFolder(const QString &folder);
+	/// Selects a model of the current folder by its file name; false when there is none.
+	bool selectModel(const QString &fileName);
+	QString currentFolder() const;
+	QString currentModel() const;
+
+	// --- panels
+	CViewportWidget *viewport() const { return m_Viewport; }
+	CFolderTreeModel *folderModel() const { return m_FolderModel; }
+	CModelListModel *modelList() const { return m_ModelList; }
+	QTreeView *browseView() const { return m_BrowseView; }
+	QListView *modelsView() const { return m_ModelsView; }
+	CMaterialsPanel *materialsPanel() const { return m_MaterialsPanel; }
+	CPlaceholderMaterialList *placeholderMaterials() const { return m_PlaceholderMaterials; }
+	CMaterialPanel *materialPanel() const { return m_MaterialPanel; }
+	QUndoGroup *undoGroup() const { return m_UndoGroup; }
+	QSplitter *columnsSplitter() const { return m_Columns; }
+	QSplitter *leftSplitter() const { return m_Left; }
+	QSplitter *centreSplitter() const { return m_Centre; }
+	/// The view and the message shown in its place when there is no 3D view.
+	QStackedWidget *viewportArea() const { return m_ViewportStack; }
+	QLabel *browseMessage() const { return m_BrowseMessage; }
+
+	void setMultiSubContent(QWidget *content);
+	void setMultiSubVisible(bool visible);
+	bool isMultiSubVisible() const;
+	void setTimelineContent(QWidget *content);
+	void setTimelineVisible(bool visible);
+	bool isTimelineVisible() const;
+
+	/// The mark of a file in Models (clean, dirty, failed) and its explanation.
+	void setModelState(const QString &path, int state, const QString &detail);
+
+	// --- actions
+	QAction *saveAction() const { return m_SaveAction; }
+	QAction *saveAllAction() const { return m_SaveAllAction; }
+	QAction *revertAction() const { return m_RevertAction; }
+	QAction *undoAction() const { return m_UndoAction; }
+	QAction *redoAction() const { return m_RedoAction; }
+	QAction *frameAction() const { return m_FrameAction; }
+	QComboBox *textureSetCombo() const { return m_TextureSet; }
+
+	// --- status bar
+	void showHint(const QString &text, int timeout = 0);
+	/// Stays until cleared or replaced; also written to the log.
+	void showError(const QString &text);
+	void clearError();
+	QString errorText() const;
+
+	// --- layout
+	/// The proportions of the sketch at the current size: left a quarter, right 30 percent.
+	void resetLayout();
+	/// Writes the geometry and the splitter sizes to the settings.
+	void saveLayout();
+
+signals:
+	void modelActivated(const QString &path);
+	void folderActivated(const QString &path);
+	void materialSelected(quint64 id);
+	void saveRequested();
+	void saveAllRequested();
+	void revertRequested();
+	void projectChanged();
+
+protected:
+	void closeEvent(QCloseEvent *event) override;
+	void showEvent(QShowEvent *event) override;
+
+private:
+	void createActions();
+	void createPanels();
+	void createMenus();
+	void createToolBar();
+	void createStatusBar();
+	void restoreLayout();
+	void applyDefaultSizes();
+	void onFolderChanged(const QModelIndex &current);
+	void onModelChanged(const QModelIndex &current);
+	void onDriverReady();
+	void onDriverFailed(const QString &message);
+	void updateRecentRoots();
+	void applyViewportOptions(const SViewportOptions &options);
+	void chooseColour(int which);
+	void setLightDirection(float azimuth, float elevation);
+	void showAbout();
+	QString projectKey() const;
+
+	CEditorSettings *m_Settings;
+	TViewportDriver m_ActiveDriver;
+	CProject m_Project;
+	SViewportOptions m_ViewportOptions;
+	bool m_LayoutRestored = false;
+
+	// panels
+	QSplitter *m_Columns = nullptr;
+	QSplitter *m_Left = nullptr;
+	QSplitter *m_Centre = nullptr;
+	CFolderTreeModel *m_FolderModel = nullptr;
+	QTreeView *m_BrowseView = nullptr;
+	QLabel *m_BrowseMessage = nullptr;
+	QStackedWidget *m_BrowseStack = nullptr;
+	CModelListModel *m_ModelList = nullptr;
+	QListView *m_ModelsView = nullptr;
+	CMaterialsPanel *m_MaterialsPanel = nullptr;
+	CPlaceholderMaterialList *m_PlaceholderMaterials = nullptr;
+	CViewportWidget *m_Viewport = nullptr;
+	QLabel *m_ViewportMessage = nullptr;
+	QStackedWidget *m_ViewportStack = nullptr;
+	CPanelFrame *m_TimelineFrame = nullptr;
+	CPanelFrame *m_MultiSubFrame = nullptr;
+	CMaterialPanel *m_MaterialPanel = nullptr;
+	CPanelFrame *m_MaterialFrame = nullptr;
+
+	// actions
+	QUndoGroup *m_UndoGroup = nullptr;
+	QAction *m_SaveAction = nullptr;
+	QAction *m_SaveAllAction = nullptr;
+	QAction *m_RevertAction = nullptr;
+	QAction *m_ExitAction = nullptr;
+	QAction *m_UndoAction = nullptr;
+	QAction *m_RedoAction = nullptr;
+	QAction *m_FrameAction = nullptr;
+	QAction *m_ViewUndoAction = nullptr;
+	QAction *m_ViewRedoAction = nullptr;
+	QAction *m_BackgroundAction = nullptr;
+	QAction *m_KeyLightAction = nullptr;
+	QAction *m_KeyColourAction = nullptr;
+	QAction *m_AmbientColourAction = nullptr;
+	QActionGroup *m_LightDirectionGroup = nullptr;
+	QActionGroup *m_DriverGroup = nullptr;
+	QActionGroup *m_ThemeGroup = nullptr;
+	QAction *m_ResetLayoutAction = nullptr;
+	QAction *m_AboutAction = nullptr;
+	QMenu *m_RecentMenu = nullptr;
+	QComboBox *m_TextureSet = nullptr;
+
+	// status bar
+	QLabel *m_ErrorIcon = nullptr;
+	QLabel *m_ErrorLabel = nullptr;
+	QToolButton *m_DismissError = nullptr;
+	QString m_ErrorText;
+};
+
+#endif // NL_MATERIAL_EDITOR_MAIN_WINDOW_H

@@ -1,0 +1,150 @@
+/**
+ * \file command_line.cpp
+ * \brief The command line of the NeL Material Editor.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include "command_line.h"
+
+#include <cstring>
+
+namespace {
+
+/// The options that take a value, and where the value goes.
+QString *valueOption(SCommandLine &result, const QString &name)
+{
+	if (name == "--root")
+		return &result.Root;
+	if (name == "--graphics")
+		return &result.Graphics;
+	if (name == "--driver")
+		return &result.Driver;
+	if (name == "--probe")
+		return &result.Probe;
+	if (name == "--script")
+		return &result.Script;
+	if (name == "--write-icon")
+		return &result.WriteIcon;
+	if (name == "--settings")
+		return &result.Settings;
+	return nullptr;
+}
+
+} // namespace
+
+bool parseCommandLine(const QStringList &arguments, SCommandLine &result, QString &error)
+{
+	result = SCommandLine();
+	for (int i = 1; i < arguments.size(); ++i)
+	{
+		const QString &argument = arguments[i];
+		if (!argument.startsWith("--"))
+		{
+			if (!result.Open.isEmpty())
+			{
+				error = QString("Only one file or folder can be opened: '%1' and '%2' were given.").arg(result.Open, argument);
+				return false;
+			}
+			result.Open = argument;
+			continue;
+		}
+		if (argument == "--offscreen")
+		{
+			result.Offscreen = true;
+			continue;
+		}
+		if (argument == "--help")
+		{
+			result.Help = true;
+			continue;
+		}
+		// --name value and --name=value
+		QString name = argument;
+		QString value;
+		bool hasValue = false;
+		const int equals = argument.indexOf('=');
+		if (equals > 0)
+		{
+			name = argument.left(equals);
+			value = argument.mid(equals + 1);
+			hasValue = true;
+		}
+		QString *target = valueOption(result, name);
+		if (!target)
+		{
+			error = QString("Unknown option '%1'. See --help.").arg(argument);
+			return false;
+		}
+		if (!hasValue)
+		{
+			if (i + 1 >= arguments.size())
+			{
+				error = QString("The option '%1' needs a value. See --help.").arg(name);
+				return false;
+			}
+			value = arguments[++i];
+		}
+		if (value.isEmpty())
+		{
+			error = QString("The option '%1' was given an empty value.").arg(name);
+			return false;
+		}
+		*target = value;
+	}
+	if (!result.Driver.isEmpty() && result.Driver != "opengl" && result.Driver != "opengl3" && result.Driver != "direct3d")
+	{
+		error = QString("Unknown driver '%1': the drivers are opengl, opengl3 and direct3d.").arg(result.Driver);
+		return false;
+	}
+	return true;
+}
+
+QString commandLineUsage()
+{
+	return QString(
+	    "nl_material_editor [options] [file or folder]\n"
+	    "\n"
+	    "Edits the NeL materials of the models in the graphics folder of a project. The project root is\n"
+	    "the nearest folder that contains a '.nel' folder, searched upward from --root, else from the\n"
+	    "opened file or folder, else from the current directory; the graphics folder is <root>/graphics.\n"
+	    "\n"
+	    "  --root <dir>        start the search for the project root here\n"
+	    "  --graphics <dir>    the graphics folder, for a layout without a project root\n"
+	    "  --driver <name>     the 3D driver of this run: opengl, opengl3 or direct3d\n"
+	    "  --probe <file>      load one file and report on it (the editor runs this itself)\n"
+	    "  --script <file>     run the commands of a file without showing the window (tests)\n"
+	    "  --offscreen         use the offscreen Qt platform (tests)\n"
+	    "  --settings <file>   keep the settings in this ini file, not in the user's (tests)\n"
+	    "  --write-icon <dir>  write the application icon as PNG files\n"
+	    "  --help              show this text\n");
+}
+
+bool hasOffscreenArgument(int argc, char *argv[])
+{
+	for (int i = 1; i < argc; ++i)
+	{
+		if (std::strcmp(argv[i], "--offscreen") == 0)
+			return true;
+	}
+	return false;
+}

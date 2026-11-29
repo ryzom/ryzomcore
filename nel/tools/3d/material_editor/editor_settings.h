@@ -1,0 +1,93 @@
+/**
+ * \file editor_settings.h
+ * \brief What the editor remembers per user: layout, folders, driver, view options, theme.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#ifndef NL_MATERIAL_EDITOR_EDITOR_SETTINGS_H
+#define NL_MATERIAL_EDITOR_EDITOR_SETTINGS_H
+
+#include "theme.h"
+#include "viewport/viewport_options.h"
+
+#include <QByteArray>
+#include <QList>
+#include <QObject>
+#include <QString>
+#include <QStringList>
+
+class QSettings;
+
+/**
+ * The settings live in a QSettings the caller owns: the per-user store of the application
+ * (createUserStore, QSettings("Ryzom Core", "nl_material_editor")), or a file of a test. Every
+ * setter writes through.
+ */
+class CEditorSettings : public QObject
+{
+	Q_OBJECT
+
+public:
+	explicit CEditorSettings(QSettings *store, QObject *parent = nullptr);
+
+	/// QSettings("Ryzom Core", "nl_material_editor").
+	static QSettings *createUserStore(QObject *parent);
+
+	static const int MaxRecentRoots = 8;
+
+	QByteArray windowGeometry() const;
+	void setWindowGeometry(const QByteArray &geometry);
+	/// Sizes of a splitter by its name; empty when none were saved.
+	QList<int> splitterSizes(const QString &splitter) const;
+	void setSplitterSizes(const QString &splitter, const QList<int> &sizes);
+	/// Forgets the geometry and the splitter sizes.
+	void clearLayout();
+
+	/// The folder last selected in a project (keyed by its root, or its graphics folder without one).
+	QString lastFolder(const QString &project) const;
+	void setLastFolder(const QString &project, const QString &folder);
+
+	/// Project roots, the last opened first.
+	QStringList recentRoots() const;
+	void addRecentRoot(const QString &root);
+
+	TViewportDriver driver() const;
+	void setDriver(TViewportDriver driver);
+
+	SViewportOptions viewportOptions() const;
+	void setViewportOptions(const SViewportOptions &options);
+
+	TTheme theme() const;
+	void setTheme(TTheme theme);
+
+	/// Writes what is pending to the store.
+	void sync();
+
+signals:
+	void changed();
+
+private:
+	QSettings *m_Store;
+};
+
+#endif // NL_MATERIAL_EDITOR_EDITOR_SETTINGS_H

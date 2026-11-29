@@ -1,0 +1,256 @@
+/**
+ * \file viewport_widget.cpp
+ * \brief The 3D view: a native widget the NeL driver draws into, with the Zone Painter's navigation.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+// before the NeL headers, which bring the X11 ones on Linux
+#include <QGuiApplication>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QResizeEvent>
+#include <QSurfaceFormat>
+#include <QWheelEvent>
+#include <QWindow>
+
+#include "viewport/viewport_widget.h"
+
+#include <nel/misc/debug.h>
+#include <nel/misc/events.h>
+
+namespace {
+
+QPointF eventPosition(const QMouseEvent *event)
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+	return event->position();
+#else
+	return event->localPos();
+#endif
+}
+
+} // namespace
+
+CViewportWidget::CViewportWidget(QWidget *parent)
+    : QWidget(parent)
+    , m_Input(m_Core.navigation())
+{
+	setObjectName("viewport");
+	setFocusPolicy(Qt::StrongFocus);
+	setMinimumSize(64, 64);
+	m_Native = nativePlatform();
+	if (m_Native)
+	{
+		// the driver binds its own context to the native window of this widget, and draws all of it
+		setAttribute(Qt::WA_NativeWindow, true);
+		setAttribute(Qt::WA_PaintOnScreen, true);
+		setAttribute(Qt::WA_OpaquePaintEvent, true);
+		setAttribute(Qt::WA_NoSystemBackground, true);
+#if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
+		// on X11 the driver draws with the visual of the window: depth and stencil are asked for
+		// before the window exists
+		if (QWindow *window = windowHandle())
+		{
+			QSurfaceFormat format = window->requestedFormat();
+			format.setDepthBufferSize(24);
+			format.setStencilBufferSize(8);
+			window->setFormat(format);
+		}
+#endif
+	}
+	m_Timer.setInterval(16);
+	connect(&m_Timer, &QTimer::timeout, this, &CViewportWidget::renderFrame);
+}
+
+CViewportWidget::~CViewportWidget()
+{
+	m_Timer.stop();
+	m_Samples.setDriver(nullptr, m_DriverChoice);
+	m_Core.release();
+}
+
+bool CViewportWidget::nativePlatform()
+{
+	const QString platform = QGuiApplication::platformName();
+	return platform == "windows" || platform == "xcb" || platform == "cocoa";
+}
+
+QPaintEngine *CViewportWidget::paintEngine() const
+{
+	// the driver draws the native window; Qt painting into it would flicker over the frames
+	return m_Native ? nullptr : QWidget::paintEngine();
+}
+
+QSize CViewportWidget::sizeHint() const
+{
+	return QSize(640, 480);
+}
+
+QSize CViewportWidget::devicePixelSize() const
+{
+	const qreal ratio = devicePixelRatioF();
+	return QSize(qRound(width() * ratio), qRound(height() * ratio));
+}
+
+void CViewportWidget::showEvent(QShowEvent *event)
+{
+	QWidget::showEvent(event);
+	// follow the minimised state of the window the view is in
+	if (window() != m_WatchedWindow)
+	{
+		if (m_WatchedWindow)
+			m_WatchedWindow->removeEventFilter(this);
+		m_WatchedWindow = window();
+		m_WatchedWindow->installEventFilter(this);
+	}
+	if (!m_CreationTried)
+	{
+		// once the window has its place and size
+		QTimer::singleShot(0, this, [this]() {
+			if (!m_CreationTried && isVisible())
+				createDriver();
+		});
+	}
+	updateTimer();
+}
+
+void CViewportWidget::hideEvent(QHideEvent *event)
+{
+	QWidget::hideEvent(event);
+	updateTimer();
+}
+
+bool CViewportWidget::eventFilter(QObject *watched, QEvent *event)
+{
+	if (watched == m_WatchedWindow && event->type() == QEvent::WindowStateChange)
+		updateTimer();
+	return QWidget::eventFilter(watched, event);
+}
+
+void CViewportWidget::createDriver()
+{
+	m_CreationTried = true;
+	if (!m_Native)
+	{
+		m_Problem = QString("The 3D view needs a native window, and the '%1' platform has none.").arg(QGuiApplication::platformName());
+		emit driverFailed(m_Problem);
+		return;
+	}
+	const QSize size = devicePixelSize();
+	std::string error;
+	if (!m_Core.init(m_DriverChoice, (nlWindow)winId(), (uint32)size.width(), (uint32)size.height(), error))
+	{
+		nlwarning("Material editor: %s", error.c_str());
+		m_Problem = QString::fromUtf8(error.c_str());
+		emit driverFailed(m_Problem);
+		return;
+	}
+	m_Problem.clear();
+	m_Samples.setDriver(m_Core.driver(), m_DriverChoice);
+	updateTimer();
+	emit driverReady();
+}
+
+void CViewportWidget::updateTimer()
+{
+	const bool minimised = m_WatchedWindow && (m_WatchedWindow->windowState() & Qt::WindowMinimized);
+	const bool run = m_Core.isReady() && isVisible() && !minimised;
+	if (run && !m_Timer.isActive())
+		m_Timer.start();
+	else if (!run && m_Timer.isActive())
+		m_Timer.stop();
+}
+
+void CViewportWidget::renderFrame()
+{
+	m_Core.render(true);
+}
+
+void CViewportWidget::resizeEvent(QResizeEvent *event)
+{
+	QWidget::resizeEvent(event);
+	const QSize size = devicePixelSize();
+	m_Core.resize((uint32)size.width(), (uint32)size.height());
+}
+
+void CViewportWidget::paintEvent(QPaintEvent *event)
+{
+	// the next frame of the timer covers it
+	Q_UNUSED(event);
+}
+
+void CViewportWidget::updateCursor(Qt::MouseButtons buttons, Qt::KeyboardModifiers modifiers)
+{
+	// the drag in flight, as the navigation classifies it
+	const uint32 mask = CNavInput::buttonMask(buttons, modifiers);
+	const uint32 middle = NLMISC::middleButton;
+	if (mask == middle || mask == (middle | NLMISC::ctrlButton) || mask == (middle | NLMISC::shiftButton))
+		setCursor(Qt::ClosedHandCursor);
+	else if (mask == (middle | NLMISC::altButton))
+		setCursor(Qt::SizeAllCursor);
+	else if (mask == (middle | NLMISC::ctrlButton | NLMISC::altButton))
+		setCursor(Qt::SizeVerCursor);
+	else
+		unsetCursor();
+}
+
+void CViewportWidget::mousePressEvent(QMouseEvent *event)
+{
+	setFocus(Qt::MouseFocusReason);
+	m_Input.mousePress(eventPosition(event), QSizeF(size()), event->button(), event->modifiers());
+	updateCursor(event->buttons(), event->modifiers());
+	event->accept();
+}
+
+void CViewportWidget::mouseReleaseEvent(QMouseEvent *event)
+{
+	m_Input.mouseRelease(eventPosition(event), QSizeF(size()), event->button(), event->modifiers());
+	updateCursor(event->buttons(), event->modifiers());
+	event->accept();
+}
+
+void CViewportWidget::mouseMoveEvent(QMouseEvent *event)
+{
+	m_Input.mouseMove(eventPosition(event), QSizeF(size()), event->buttons(), event->modifiers());
+	updateCursor(event->buttons(), event->modifiers());
+	event->accept();
+}
+
+void CViewportWidget::wheelEvent(QWheelEvent *event)
+{
+	m_Input.wheel(event->position(), QSizeF(size()), event->angleDelta().y(), event->buttons(), event->modifiers());
+	event->accept();
+}
+
+void CViewportWidget::keyPressEvent(QKeyEvent *event)
+{
+	const CNavInput::TKeyAction action = m_Input.key(event->key(), event->modifiers());
+	if (action == CNavInput::KeyFrame)
+		m_Core.frameAll();
+	if (action != CNavInput::KeyNone)
+	{
+		event->accept();
+		return;
+	}
+	QWidget::keyPressEvent(event);
+}

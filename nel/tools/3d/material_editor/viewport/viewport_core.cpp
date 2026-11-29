@@ -1,0 +1,470 @@
+/**
+ * \file viewport_core.cpp
+ * \brief The NeL side of the viewport: driver, scene, camera, lights and navigation, for a native
+ * window owned by someone else (the Qt widget, or a test).
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include "viewport/viewport_core.h"
+#include "viewport/test_sphere.h"
+
+#include <nel/misc/bitmap.h>
+#include <nel/misc/debug.h>
+
+#include <nel/3d/driver.h>
+#include <nel/3d/driver_user.h>
+#include <nel/3d/init_3d.h>
+#include <nel/3d/mesh.h>
+#include <nel/3d/scene_user.h>
+#include <nel/3d/shape.h>
+#include <nel/3d/shape_bank.h>
+#include <nel/3d/u_camera.h>
+#include <nel/3d/u_driver.h>
+#include <nel/3d/u_scene.h>
+#include <nel/3d/viewport.h>
+
+#include <algorithm>
+#include <cmath>
+
+#ifdef NL_OS_WINDOWS
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+namespace {
+
+/// The shape cache of the instances of the viewport: no room, so a shape leaves the bank with its
+/// last instance (the viewport holds its own reference for as long as it shows it).
+const char *s_ShapeCache = "nl_material_editor";
+
+/// Vertical field of view; with the framing distance of the navigation (twice the radius) the
+/// bounding sphere of what is framed fits the height of the view.
+const float s_VerticalFov = (float)(60.0 * NLMISC::Pi / 180.0);
+
+/// The test object: a ball of a metre.
+const float s_TestObjectRadius = 0.5f;
+
+NL3D::UDriver::TDriver nelDriver(TViewportDriver driver)
+{
+	switch (driver)
+	{
+	case ViewportOpenGl3:
+		return NL3D::UDriver::OpenGl3;
+	case ViewportDirect3d:
+		return NL3D::UDriver::Direct3d;
+	default:
+		return NL3D::UDriver::OpenGl;
+	}
+}
+
+} // namespace
+
+CViewportCore::CViewportCore()
+    : m_Driver(nullptr)
+    , m_Scene(nullptr)
+    , m_Window(EmptyWindow)
+    , m_DriverType(ViewportOpenGl)
+    , m_Width(0)
+    , m_Height(0)
+    , m_SceneCentre(NLMISC::CVector::Null)
+    , m_SceneRadius(1.f)
+    , m_ViewPlaced(false)
+    , m_NextId(1)
+    , m_TestObjectId(0)
+    , m_TextureSet(0)
+    , m_AnimationTime(0.0)
+{
+	// the shapes and materials are made before the driver
+	NL3D::init3d();
+	updateScale();
+	updateFrustum();
+}
+
+CViewportCore::~CViewportCore()
+{
+	release();
+}
+
+bool CViewportCore::init(TViewportDriver driverType, nlWindow window, uint32 width, uint32 height, std::string &error)
+{
+	release();
+	NL3D::init3d();
+
+	NL3D::UDriver *driver = nullptr;
+	try
+	{
+		driver = NL3D::UDriver::createDriver(0, nelDriver(driverType));
+	}
+	catch (const NLMISC::Exception &e)
+	{
+		error = NLMISC::toString("The %s driver cannot be loaded: %s. Choose another driver in View > Driver, or start with --driver.",
+		    viewportDriverLabel(driverType), e.what());
+		return false;
+	}
+	if (!driver)
+	{
+		error = NLMISC::toString("The %s driver cannot be created. Choose another driver in View > Driver, or start with --driver.",
+		    viewportDriverLabel(driverType));
+		return false;
+	}
+	// the window belongs to the caller, which shows it: the driver does not
+	if (!driver->setDisplay(window, NL3D::UDriver::CMode((uint16)width, (uint16)height, 32, true), false, true))
+	{
+		error = NLMISC::toString("The %s driver cannot render into the window of the view (its log says why). Choose another driver in "
+		                         "View > Driver, or start with --driver.",
+		    viewportDriverLabel(driverType));
+		driver->release();
+		delete driver;
+		return false;
+	}
+
+	m_Driver = driver;
+	m_Window = window;
+	m_DriverType = driverType;
+	m_Width = width;
+	m_Height = height;
+	notifyDriverSize();
+
+	m_Scene = m_Driver->createScene(false);
+	m_Scene->enableLightingSystem(true);
+	m_Scene->setViewport(NL3D::CViewport());
+	NL3D::CShapeBank *bank = static_cast<NL3D::CSceneUser *>(m_Scene)->getScene().getShapeBank();
+	bank->addShapeCache(s_ShapeCache);
+	bank->setShapeCacheSize(s_ShapeCache, 0);
+
+	for (std::map<uint32, SInstance>::iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
+		createInstance(it->second);
+	if (!m_ViewPlaced)
+		resetView();
+	updateFrustum();
+	return true;
+}
+
+void CViewportCore::release()
+{
+	if (!m_Driver)
+		return;
+	for (std::map<uint32, SInstance>::iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
+		destroyInstance(it->second);
+	if (m_Scene)
+	{
+		m_Driver->deleteScene(m_Scene);
+		m_Scene = nullptr;
+	}
+	m_Driver->release();
+	delete m_Driver;
+	m_Driver = nullptr;
+	m_Window = EmptyWindow;
+}
+
+void CViewportCore::resize(uint32 width, uint32 height)
+{
+	m_Width = width;
+	m_Height = height;
+	if (m_Driver)
+		notifyDriverSize();
+	updateFrustum();
+}
+
+void CViewportCore::notifyDriverSize()
+{
+	if (!m_Driver || m_Width == 0 || m_Height == 0)
+		return;
+#if defined(NL_OS_WINDOWS)
+	// The driver learns the size of a window it did not create from WM_SIZE, which reaches it only
+	// through its window procedure; the messages of the host's window are not passed on (the input
+	// comes from the host's own events), so the size change is handed over here. The procedure reads
+	// the client area of the window itself.
+	NL3D::IDriver *driver = static_cast<NL3D::CDriverUser *>(m_Driver)->getDriver();
+	typedef void (*TWindowProc)(NL3D::IDriver *, HWND, UINT, WPARAM, LPARAM);
+	TWindowProc proc = (TWindowProc)driver->getWindowProc();
+	if (proc)
+		proc(driver, (HWND)m_Window, WM_SIZE, SIZE_RESTORED, MAKELPARAM(m_Width, m_Height));
+#elif defined(NL_OS_UNIX) && !defined(NL_OS_MAC)
+	// on X11 the driver gets no events of such a window: its owner gives the size through setMode
+	m_Driver->setMode(NL3D::UDriver::CMode((uint16)m_Width, (uint16)m_Height, 32, true));
+#endif
+}
+
+bool CViewportCore::render(bool swap)
+{
+	if (!m_Driver || !m_Scene || m_Width == 0 || m_Height == 0)
+		return false;
+	// the context of this view (a process may hold several drivers)
+	m_Driver->activate();
+	bool drawn = false;
+	if (!m_Driver->isLost())
+	{
+		updateFrustum();
+		NL3D::UCamera camera = m_Scene->getCam();
+		camera.setTransformMode(NL3D::UTransformable::DirectMatrix);
+		camera.setMatrix(m_Navigation.getViewMatrix());
+		camera.setFrustum(m_Frustum);
+		applyLights();
+		m_Driver->clearBuffers(m_Options.Background);
+		m_Scene->animate(m_AnimationTime);
+		m_Scene->render();
+		drawn = true;
+	}
+	if (swap)
+		m_Driver->swapBuffers();
+	return drawn;
+}
+
+void CViewportCore::readBack(NLMISC::CBitmap &bitmap)
+{
+	bitmap.reset();
+	if (m_Driver)
+		m_Driver->getBuffer(bitmap);
+}
+
+NLMISC::CVector CViewportCore::keyLightDirection(const NLMISC::CMatrix &camera, const SViewportOptions &options)
+{
+	const float azimuth = options.LightAzimuth * (float)NLMISC::Pi / 180.f;
+	const float elevation = options.LightElevation * (float)NLMISC::Pi / 180.f;
+	// toward the light, in the axes of the camera (I right, J forward, K up): from behind the camera,
+	// turned to its left by the azimuth, raised by the elevation
+	const NLMISC::CVector towardLight = camera.getI() * (-sinf(azimuth) * cosf(elevation))
+	    + camera.getJ() * (-cosf(azimuth) * cosf(elevation)) + camera.getK() * sinf(elevation);
+	NLMISC::CVector direction = -towardLight;
+	direction.normalize();
+	return direction;
+}
+
+void CViewportCore::applyLights()
+{
+	m_Scene->setSunAmbient(m_Options.AmbientColor);
+	const NLMISC::CRGBA key = m_Options.KeyLight ? m_Options.KeyColor : NLMISC::CRGBA::Black;
+	m_Scene->setSunDiffuse(key);
+	m_Scene->setSunSpecular(key);
+	m_Scene->setSunDirection(keyLightDirection(m_Navigation.getViewMatrix(), m_Options));
+}
+
+void CViewportCore::updateFrustum()
+{
+	const float aspect = (m_Width != 0 && m_Height != 0) ? (float)m_Width / (float)m_Height : 4.f / 3.f;
+	// CFrustum takes the horizontal angle
+	const float horizontalFov = 2.f * atanf(tanf(s_VerticalFov * 0.5f) * aspect);
+	// near and far around what can be seen of the scene from where the camera is
+	const float distance = (m_Navigation.getViewMatrix().getPos() - m_SceneCentre).norm();
+	const float nearest = distance - m_SceneRadius;
+	float nearPlane = nearest > 0.f ? nearest * 0.5f : 0.f;
+	nearPlane = std::max(nearPlane, m_Navigation.targetDistance() * 0.01f);
+	nearPlane = std::max(nearPlane, m_SceneRadius * 0.0005f);
+	nearPlane = std::max(nearPlane, 0.0001f);
+	const float farPlane = std::max((distance + m_SceneRadius) * 2.f, nearPlane * 100.f);
+	m_Frustum.initPerspective(horizontalFov, aspect, nearPlane, farPlane);
+	m_Navigation.setFrustrum(m_Frustum);
+}
+
+void CViewportCore::updateScale()
+{
+	NLMISC::CAABBox box;
+	if (sceneBounds(box))
+	{
+		m_SceneCentre = box.getCenter();
+		m_SceneRadius = std::max(box.getRadius(), 0.001f);
+	}
+	else
+	{
+		m_SceneCentre = NLMISC::CVector::Null;
+		m_SceneRadius = 1.f;
+	}
+	// close-ups of a hundredth of the scene, whatever its size
+	m_Navigation.setMinFrameRadius(m_SceneRadius * 0.01f);
+	m_Navigation.setMinTargetDistance(m_SceneRadius * 0.01f);
+}
+
+void CViewportCore::resetView()
+{
+	NLMISC::CAABBox box;
+	if (!sceneBounds(box))
+	{
+		box.setCenter(NLMISC::CVector::Null);
+		box.setHalfSize(NLMISC::CVector(0.5f, 0.5f, 0.5f));
+	}
+	const NLMISC::CVector centre = box.getCenter();
+	const float distance = std::max(box.getRadius(), 0.001f) * 2.f;
+	// the Zone Painter's three-quarter view
+	const NLMISC::CVector direction = NLMISC::CVector(-0.55f, -0.65f, 0.55f).normed();
+	const NLMISC::CVector position = centre + direction * distance;
+	const NLMISC::CVector j = (centre - position).normed();
+	const NLMISC::CVector i = (j ^ NLMISC::CVector::K).normed();
+	const NLMISC::CVector k = i ^ j;
+	NLMISC::CMatrix camera;
+	camera.identity();
+	camera.setRot(i, j, k, true);
+	camera.setPos(position);
+	m_Navigation.setMatrix(camera);
+	m_Navigation.setTarget(centre);
+	m_ViewPlaced = true;
+	updateFrustum();
+}
+
+void CViewportCore::frameAll()
+{
+	NLMISC::CAABBox box;
+	if (sceneBounds(box))
+		frameBox(box);
+}
+
+void CViewportCore::frameBox(const NLMISC::CAABBox &box)
+{
+	m_Navigation.frameBox(box);
+	m_ViewPlaced = true;
+	updateFrustum();
+}
+
+bool CViewportCore::sceneBounds(NLMISC::CAABBox &box) const
+{
+	bool any = false;
+	for (std::map<uint32, SInstance>::const_iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
+	{
+		NLMISC::CAABBox local;
+		it->second.Shape->getAABBox(local);
+		const NLMISC::CAABBox world = NLMISC::CAABBox::transformAABBox(it->second.Matrix, local);
+		if (!any)
+		{
+			box = world;
+			any = true;
+		}
+		else
+		{
+			box = NLMISC::CAABBox::computeAABBoxUnion(box, world);
+		}
+	}
+	return any;
+}
+
+bool CViewportCore::createInstance(SInstance &entry)
+{
+	if (!m_Scene)
+		return false;
+	NL3D::CShapeBank *bank = static_cast<NL3D::CSceneUser *>(m_Scene)->getScene().getShapeBank();
+	bank->linkShapeToShapeCache(entry.BankName, s_ShapeCache);
+	bank->add(entry.BankName, entry.Shape);
+	entry.Instance = m_Scene->createInstance(entry.BankName);
+	if (entry.Instance.empty())
+	{
+		nlwarning("Material editor: the scene made no instance of the shape '%s'", entry.BankName.c_str());
+		return false;
+	}
+	entry.Instance.setTransformMode(NL3D::UTransformable::DirectMatrix);
+	entry.Instance.setMatrix(entry.Matrix);
+	entry.Instance.selectTextureSet(m_TextureSet);
+	return true;
+}
+
+void CViewportCore::destroyInstance(SInstance &entry)
+{
+	if (m_Scene && !entry.Instance.empty())
+		m_Scene->deleteInstance(entry.Instance);
+	entry.Instance = NL3D::UInstance();
+}
+
+void CViewportCore::clear()
+{
+	for (std::map<uint32, SInstance>::iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
+		destroyInstance(it->second);
+	m_Instances.clear();
+	m_TestObjectId = 0;
+	updateScale();
+}
+
+uint32 CViewportCore::addInstance(NL3D::IShape *shape, const NLMISC::CMatrix &matrix)
+{
+	nlassert(shape);
+	const uint32 id = m_NextId++;
+	SInstance &entry = m_Instances[id];
+	entry.Shape = shape;
+	entry.Matrix = matrix;
+	entry.BankName = NLMISC::toString("nl_material_editor_instance_%u", id);
+	createInstance(entry);
+	updateScale();
+	return id;
+}
+
+bool CViewportCore::removeInstance(uint32 id)
+{
+	std::map<uint32, SInstance>::iterator it = m_Instances.find(id);
+	if (it == m_Instances.end())
+		return false;
+	destroyInstance(it->second);
+	m_Instances.erase(it);
+	if (id == m_TestObjectId)
+		m_TestObjectId = 0;
+	updateScale();
+	return true;
+}
+
+NL3D::UInstance CViewportCore::instance(uint32 id) const
+{
+	std::map<uint32, SInstance>::const_iterator it = m_Instances.find(id);
+	if (it == m_Instances.end())
+		return NL3D::UInstance();
+	return it->second.Instance;
+}
+
+NL3D::IShape *CViewportCore::shape(uint32 id) const
+{
+	std::map<uint32, SInstance>::const_iterator it = m_Instances.find(id);
+	if (it == m_Instances.end())
+		return nullptr;
+	return it->second.Shape;
+}
+
+std::vector<uint32> CViewportCore::instanceIds() const
+{
+	std::vector<uint32> ids;
+	for (std::map<uint32, SInstance>::const_iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
+		ids.push_back(it->first);
+	return ids;
+}
+
+void CViewportCore::setTestObjectVisible(bool visible)
+{
+	if (visible == testObjectVisible())
+		return;
+	if (visible)
+	{
+		NLMISC::CMatrix matrix;
+		matrix.identity();
+		m_TestObjectId = addInstance(buildSphereMesh(s_TestObjectRadius, 48, 24, testObjectMaterial()), matrix);
+	}
+	else
+	{
+		removeInstance(m_TestObjectId);
+	}
+}
+
+void CViewportCore::selectTextureSet(uint index)
+{
+	m_TextureSet = index;
+	for (std::map<uint32, SInstance>::iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
+	{
+		if (!it->second.Instance.empty())
+			it->second.Instance.selectTextureSet(index);
+	}
+}

@@ -1,0 +1,175 @@
+/**
+ * \file viewport_core.h
+ * \brief The NeL side of the viewport: driver, scene, camera, lights and navigation, for a native
+ * window owned by someone else (the Qt widget, or a test).
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#ifndef NL_MATERIAL_EDITOR_VIEWPORT_CORE_H
+#define NL_MATERIAL_EDITOR_VIEWPORT_CORE_H
+
+#include "viewport/viewport_options.h"
+
+#include <nel/misc/types_nl.h>
+#include <nel/misc/aabbox.h>
+#include <nel/misc/common.h>
+#include <nel/misc/matrix.h>
+#include <nel/misc/smart_ptr.h>
+
+#include <nel/3d/frustum.h>
+#include <nel/3d/nav_mouse_listener.h>
+#include <nel/3d/u_instance.h>
+
+#include <map>
+#include <string>
+#include <vector>
+
+namespace NLMISC {
+class CBitmap;
+}
+
+namespace NL3D {
+class IShape;
+class UDriver;
+class UScene;
+}
+
+/**
+ * The scene API the later stages use (load a model: clear, add one instance per node, frameAll;
+ * a material edit: instance(id) and its materials) works before the driver exists: instances added
+ * then are created when init() succeeds. The driver is created by init() for a native window the
+ * caller owns and keeps alive until release().
+ *
+ * Navigation is NL3D::CNavMouseListener with the Zone Painter's bindings; the caller feeds it
+ * events (see CNavInput). Its scale (closest framing, closest approach) follows the size of the
+ * scene, so a model of a few centimetres frames as well as a building.
+ */
+class CViewportCore
+{
+public:
+	CViewportCore();
+	~CViewportCore();
+
+	/// Creates the driver for `window` (device pixels). False with the reason, the driver and the
+	/// remedy in `error`; nothing is kept then.
+	bool init(TViewportDriver driver, nlWindow window, uint32 width, uint32 height, std::string &error);
+	/// Deletes the scene and the driver; the instances are kept and come back with the next init().
+	void release();
+	bool isReady() const { return m_Scene != nullptr; }
+	TViewportDriver driverType() const { return m_DriverType; }
+	NL3D::UDriver *driver() const { return m_Driver; }
+	NL3D::UScene *scene() const { return m_Scene; }
+
+	/// The size of the native window in device pixels.
+	void resize(uint32 width, uint32 height);
+	uint32 width() const { return m_Width; }
+	uint32 height() const { return m_Height; }
+
+	/// Draws one frame. With swap false the frame stays in the back buffer for readBack(). False when
+	/// nothing could be drawn (no driver, a window without area, a lost device).
+	bool render(bool swap = true);
+	/// The back buffer, top row first: call after render(false).
+	void readBack(NLMISC::CBitmap &bitmap);
+
+	// --- navigation
+	NL3D::CNavMouseListener &navigation() { return m_Navigation; }
+	const NL3D::CFrustum &frustum() const { return m_Frustum; }
+	/// The three-quarter view of the Zone Painter on the whole scene; clears nothing of the view history.
+	void resetView();
+	/// Frames the whole scene (Z), keeping the view direction; a view history step.
+	void frameAll();
+	/// Frames a box (a selection), keeping the view direction; a view history step.
+	void frameBox(const NLMISC::CAABBox &box);
+	/// The box of everything in the scene; false when the scene is empty.
+	bool sceneBounds(NLMISC::CAABBox &box) const;
+	/// Recomputes the projection from the window size and the scene; render() does it every frame.
+	void updateFrustum();
+
+	// --- scene
+	/// Removes every instance, the test object included.
+	void clear();
+	/// Shows `shape` at `matrix`. The viewport takes the shape (it is reference counted) and keeps it
+	/// in the driver's shape bank under a name of its own while an instance uses it. Returns the id.
+	uint32 addInstance(NL3D::IShape *shape, const NLMISC::CMatrix &matrix);
+	bool removeInstance(uint32 id);
+	/// The instance of an id; empty before init() or for an unknown id.
+	NL3D::UInstance instance(uint32 id) const;
+	/// The shape of an id; null for an unknown id.
+	NL3D::IShape *shape(uint32 id) const;
+	std::vector<uint32> instanceIds() const;
+	/// The sphere shown while nothing is loaded.
+	void setTestObjectVisible(bool visible);
+	bool testObjectVisible() const { return m_TestObjectId != 0; }
+
+	// --- view options
+	void setOptions(const SViewportOptions &options) { m_Options = options; }
+	const SViewportOptions &options() const { return m_Options; }
+	/// Texture set (multi bitmap) 0..7 on every instance, and on the ones added later.
+	void selectTextureSet(uint index);
+	uint textureSet() const { return m_TextureSet; }
+	/// The time the scene is animated at, in seconds; the timeline drives it.
+	void setAnimationTime(double seconds) { m_AnimationTime = seconds; }
+	double animationTime() const { return m_AnimationTime; }
+
+	/// The direction the key light travels, for a camera.
+	static NLMISC::CVector keyLightDirection(const NLMISC::CMatrix &camera, const SViewportOptions &options);
+
+private:
+	struct SInstance
+	{
+		NLMISC::CSmartPtr<NL3D::IShape> Shape;
+		NLMISC::CMatrix Matrix;
+		std::string BankName;
+		NL3D::UInstance Instance;
+	};
+
+	bool createInstance(SInstance &entry);
+	void destroyInstance(SInstance &entry);
+	void updateScale();
+	void applyLights();
+	/// Tells the driver the size of a window it did not create.
+	void notifyDriverSize();
+
+	NL3D::UDriver *m_Driver;
+	NL3D::UScene *m_Scene;
+	nlWindow m_Window;
+	TViewportDriver m_DriverType;
+	uint32 m_Width;
+	uint32 m_Height;
+
+	NL3D::CNavMouseListener m_Navigation;
+	NL3D::CFrustum m_Frustum;
+	NLMISC::CVector m_SceneCentre;
+	float m_SceneRadius;
+	bool m_ViewPlaced;
+
+	std::map<uint32, SInstance> m_Instances;
+	uint32 m_NextId;
+	uint32 m_TestObjectId;
+
+	SViewportOptions m_Options;
+	uint m_TextureSet;
+	double m_AnimationTime;
+};
+
+#endif // NL_MATERIAL_EDITOR_VIEWPORT_CORE_H

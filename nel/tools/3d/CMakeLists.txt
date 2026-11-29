@@ -105,6 +105,7 @@ IF(WITH_NEL_TOOLS AND WITH_3D)
   IF(WITH_QT5 OR WITH_QT6)
     ADD_SUBDIRECTORY(shared_widgets)
     ADD_SUBDIRECTORY(panoply_preview)
+    ADD_SUBDIRECTORY(material_editor)
   ENDIF()
 
   IF(WITH_NEL_TOOLS)
