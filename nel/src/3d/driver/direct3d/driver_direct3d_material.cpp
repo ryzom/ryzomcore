@@ -1163,7 +1163,11 @@ bool CDriverD3D::setupMaterial(CMaterial &mat)
 		case CMaterial::Cloud:
 			{
 				H_AUTO_D3D(CDriverD3D_setupMaterial_setupCloudShader)
-				activeShader (&_ShaderCloud);
+				// clang-format off
+				// the effect is there where the scene draws clouds with it (initInternalShaders)
+				if (!activeShader(&_ShaderCloud))
+					return false;
+				// clang-format on
 
 				// Get the shader
 				nlassert (_CurrentShader);
@@ -1191,8 +1195,11 @@ bool CDriverD3D::setupMaterial(CMaterial &mat)
 					activeShader(mat.getTexture(3) ? &_ShaderWaterCalcDiffuse : &_ShaderWaterCalcNoDiffuse);
 				else
 					activeShader(mat.getTexture(3) ? &_ShaderWaterDiffuse : &_ShaderWaterNoDiffuse);
-				// Get the shader
-				nlassert (_CurrentShader);
+				// clang-format off
+				// the effects are there where the scene draws water with them (initInternalShaders)
+				if (!_CurrentShader)
+					return false;
+				// clang-format on
 //				CShaderDrvInfosD3D *shaderInfo = static_cast<CShaderDrvInfosD3D*>((IShaderDrvInfos*)_CurrentShader->_DrvInfo);
 				// Set the textures
 				if (_PixelShaderVersion >= D3DPS_VERSION(1, 4))

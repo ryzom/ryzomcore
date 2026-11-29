@@ -172,6 +172,9 @@ CDriverD3D::CDriverD3D()
 	_HWnd = NULL;
 	_DeviceInterface = NULL;
 	_DestroyWindow = false;
+	m_LastEffectNotCreated = false;
+	m_InternalEffectNotCreated = false;
+	m_QuietEffectErrors = false;
 	_CurrentMode.Width = 640;
 	_CurrentMode.Height = 480;
 	_WindowX = 0;
@@ -1752,16 +1755,29 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 	// Reset render state cache
 	if (!initRenderVariables())
 	{
-		// Without its internal effects the driver cannot draw lightmaps, clouds or water
+		// Without its internal effects the driver cannot draw what they draw: one message, by the cause.
 		// d3dx9_42.dll and d3dx9_43.dll load the effect compiler from a DLL of its own when it is first needed;
 		// the versions before them have it built in.
+		std::string remedy;
+		if (m_InternalEffectNotCreated)
+		{
 #if defined(D3DX_SDK_VERSION) && (D3DX_SDK_VERSION >= 42)
-		nlwarning("Can't create the internal effects of the Direct3D driver. d3dx9_%d.dll compiles them with D3DCompiler_%d.dll, which the DirectX end-user runtime installs: check that it is there", D3DX_SDK_VERSION, D3DX_SDK_VERSION);
+			remedy = NLMISC::toString("d3dx9_%d.dll compiles the effects with D3DCompiler_%d.dll, which the DirectX end-user runtime installs: "
+			                          "install it, or use another 3D driver",
+			    D3DX_SDK_VERSION, D3DX_SDK_VERSION);
 #elif defined(D3DX_SDK_VERSION)
-		nlwarning("Can't create the internal effects of the Direct3D driver (compiled by d3dx9_%d.dll)", D3DX_SDK_VERSION);
+			remedy = NLMISC::toString("d3dx9_%d.dll compiles the effects: install the DirectX end-user runtime, or use another 3D driver", D3DX_SDK_VERSION);
 #else
-		nlwarning("Can't create the internal effects of the Direct3D driver");
+			remedy = "install the DirectX end-user runtime, or use another 3D driver";
 #endif
+		}
+		else
+		{
+			remedy = "update the graphics driver, or use another 3D driver";
+		}
+		nlwarning("3D: The display is refused: the internal effect %s, on the device of %s. Without it the Direct3D driver cannot draw "
+		          "what it draws; %s",
+		    m_InternalEffectError.empty() ? "(unnamed) failed" : m_InternalEffectError.c_str(), getVideocardInformation(), remedy.c_str());
 		release();
 		return false;
 	}

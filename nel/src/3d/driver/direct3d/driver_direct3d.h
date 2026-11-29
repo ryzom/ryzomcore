@@ -2240,8 +2240,19 @@ public:
 
 	// *** Multipass helpers
 
-	// false when an effect could not be created or has no technique this device can run (the log names it)
+	/** Creates the internal effects that this device draws with: the ones of the lightmaps, and those of the
+	 * clouds and the water where the scene uses them (supportCloudRenderSinglePass, supportWaterShader). False
+	 * when one cannot be created or has no technique this device can run: m_InternalEffectError says which and
+	 * why, for the one message of the refused display. */
 	bool initInternalShaders();
+	// The first internal effect that failed, and why, in the words of the refusal of the display
+	std::string m_InternalEffectError;
+	bool m_InternalEffectNotCreated;
+	// What made the last effect fail in activeShader (its creation or its techniques), and whether it was its creation
+	std::string m_LastEffectError;
+	bool m_LastEffectNotCreated;
+	// While the internal effects are created: a failure is said once, by the refusal of the display
+	bool m_QuietEffectErrors;
 	void releaseInternalShaders();
 	bool setShaderTexture (uint textureHandle, ITexture *texture, CFXCache *cache);
 

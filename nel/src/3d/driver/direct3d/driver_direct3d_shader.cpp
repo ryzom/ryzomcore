@@ -392,7 +392,10 @@ bool CDriverD3D::validateShader(CD3DShaderFX *shader)
 			HRESULT hr = shaderInfo->Effect->FindNextValidTechnique(hCurrentTechnique, &hCurrentTechnique);
 			if (hr != D3D_OK || !hCurrentTechnique)
 			{
-				nlwarning("3D: No technique of the effect '%s' is valid on this device (FindNextValidTechnique 0x%x)", shader->getName(), (uint)hr);
+				m_LastEffectError = NLMISC::toString("has no technique that this device can draw (FindNextValidTechnique 0x%x)", (uint)hr);
+				m_LastEffectNotCreated = false;
+				if (!m_QuietEffectErrors)
+					nlwarning("3D: The effect '%s' %s", shader->getName(), m_LastEffectError.c_str());
 				return false;
 			}
 
@@ -504,12 +507,21 @@ bool CDriverD3D::activeShader(CD3DShaderFX *shd)
 		}
 		else
 		{
-			nlwarning ("Can't create shader '%s' (0x%x):", shd->getName(), hr);
-			if (pErrorMsgs)
+			// the first line of the text of the compiler, if it gave one
+			std::string compiler = pErrorMsgs ? std::string((const char *)pErrorMsgs->GetBufferPointer()) : std::string();
+			const std::string::size_type lineEnd = compiler.find_first_of("\r\n");
+			if (lineEnd != std::string::npos)
+				compiler.resize(lineEnd);
+			m_LastEffectError = NLMISC::toString("cannot be created (D3DXCreateEffect 0x%x%s%s)", (uint)hr, compiler.empty() ? "" : ": ", compiler.c_str());
+			m_LastEffectNotCreated = true;
+			if (!m_QuietEffectErrors)
 			{
-				nlwarning ("%s", (const char*)pErrorMsgs->GetBufferPointer());
-				pErrorMsgs->Release();
+				nlwarning("3D: The effect '%s' %s", shd->getName(), m_LastEffectError.c_str());
+				if (pErrorMsgs)
+					nlwarning("%s", (const char *)pErrorMsgs->GetBufferPointer());
 			}
+			if (pErrorMsgs)
+				pErrorMsgs->Release();
 			// The shader stays without an effect: it is not created again, and every later activeShader fails
 			shaderInfo->Effect = NULL;
 			shd->_ShaderChanged = false;
@@ -548,8 +560,19 @@ static bool setFX(CD3DShaderFX &s, const char *name, const char *prog, CDriverD3
 	return drv->activeShader (&s);
 }
 
-// allOk is the result of the function that sets the effects up
-#define setFx(a,b,c) { if (!setFX(a, b, c, this)) allOk = false; }
+// allOk is the result of the function that sets the effects up, m_InternalEffectError names the first that fails
+#define setFx(a, b, c)                                                                   \
+	{                                                                                    \
+		if (!setFX(a, b, c, this))                                                       \
+		{                                                                                \
+			allOk = false;                                                               \
+			if (m_InternalEffectError.empty())                                           \
+			{                                                                            \
+				m_InternalEffectError = std::string("'") + b + "' " + m_LastEffectError; \
+				m_InternalEffectNotCreated = m_LastEffectNotCreated;                     \
+			}                                                                            \
+		}                                                                                \
+	}
 
 static const char *CloudFx =  
 "																	\n\
@@ -3513,8 +3536,11 @@ technique technique_water_calc_no_diffuse_1_1							\n\
 bool CDriverD3D::initInternalShaders()
 {
 	H_AUTO_D3D(CDriverD3D_initInternalShaders)
-	// every effect is tried, so that the log names each one that fails
+	// every effect is tried, the refusal of the display names the first one that fails
 	bool allOk = true;
+	m_InternalEffectError.clear();
+	m_InternalEffectNotCreated = false;
+	m_QuietEffectErrors = true;
 	setFx(_ShaderLightmap0,"lightmap0Fx", Lightmap0Fx);
 	setFx(_ShaderLightmap1,"lightmap1Fx", Lightmap1Fx);
 	setFx(_ShaderLightmap2,"lightmap2Fx", Lightmap2Fx);
@@ -3535,11 +3561,27 @@ bool CDriverD3D::initInternalShaders()
 	setFx(_ShaderLightmap2BlendX2,"lightmap2blend_x2Fx", Lightmap2blend_x2Fx);
 	setFx(_ShaderLightmap3BlendX2,"lightmap3blend_x2Fx", Lightmap3blend_x2Fx);
 	setFx(_ShaderLightmap4BlendX2,"lightmap4blend_x2Fx", Lightmap4blend_x2Fx);
-	setFx(_ShaderCloud, "cloudFx", CloudFx);
-	setFx(_ShaderWaterNoDiffuse,"water_no_diffuseFx", Water_no_diffuseFx);
-	setFx(_ShaderWaterDiffuse, "water_diffuseFx", Water_diffuseFx);
-	setFx(_ShaderWaterCalcNoDiffuse,"water_calc_no_diffuseFx", Water_calc_no_diffuseFx);
-	setFx(_ShaderWaterCalcDiffuse, "water_calc_diffuseFx", Water_calc_diffuseFx);
+	// The clouds and the water have effects where the scene draws them with one (CMaterial::Cloud and
+	// CMaterial::Water materials): a device without the pixel shaders they need has the scene draw them
+	// otherwise, and the effects are not created
+	if (supportCloudRenderSinglePass())
+	{
+		setFx(_ShaderCloud, "cloudFx", CloudFx);
+	}
+	else
+	{
+		nlinfo("D3D: the cloud effect is not created, the device has no pixel shaders: the clouds are drawn in two passes");
+	}
+	if (supportWaterShader())
+	{
+		setFx(_ShaderWaterNoDiffuse, "water_no_diffuseFx", Water_no_diffuseFx);
+		setFx(_ShaderWaterDiffuse, "water_diffuseFx", Water_diffuseFx);
+		setFx(_ShaderWaterCalcNoDiffuse, "water_calc_no_diffuseFx", Water_calc_no_diffuseFx);
+		setFx(_ShaderWaterCalcDiffuse, "water_calc_diffuseFx", Water_calc_diffuseFx);
+	}
+	else
+		nlinfo("D3D: the water effects are not created, the device has no pixel shaders 1.1: the water is drawn without them");
+	m_QuietEffectErrors = false;
 	return allOk;
 }
 
