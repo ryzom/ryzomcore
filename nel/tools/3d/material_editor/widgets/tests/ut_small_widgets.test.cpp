@@ -27,6 +27,7 @@
 #include <gtest/gtest.h>
 
 #include "test_support.h"
+#include "widgets/elided_controls.h"
 #include "widgets/elided_label.h"
 #include "widgets/group_box.h"
 
@@ -69,4 +70,31 @@ TEST(CUTMtlSmallWidgets, groupBoxPaintsItsCaption)
 	EXPECT_GE(box.minimumSizeHint().width(), box.fontMetrics().horizontalAdvance(box.title()));
 	EXPECT_GT(box.titleHeight(), 0);
 	NLMTLTEST::saveWidget(&box, QStringLiteral("group_box"));
+}
+
+TEST(CUTMtlSmallWidgets, elidedCheckBoxCutsItsText)
+{
+	CElidedCheckBox box(QStringLiteral("Calc reflectivity on envmap"));
+	box.resize(box.sizeHint());
+	EXPECT_FALSE(box.isElided());
+	box.resize(80, box.sizeHint().height());
+	EXPECT_TRUE(box.isElided());
+	EXPECT_LT(box.minimumSizeHint().width(), box.sizeHint().width());
+	box.setChecked(true);
+	EXPECT_TRUE(box.isChecked()) << "still an ordinary check box";
+	NLMTLTEST::saveWidget(&box, QStringLiteral("elided_check_box"));
+}
+
+TEST(CUTMtlSmallWidgets, elidedPushButtonCutsItsText)
+{
+	CElidedPushButton button(QStringLiteral("Setup Alpha Additive"));
+	button.resize(button.sizeHint());
+	EXPECT_FALSE(button.isElided());
+	button.resize(60, button.sizeHint().height());
+	EXPECT_TRUE(button.isElided());
+	EXPECT_LT(button.minimumSizeHint().width(), button.sizeHint().width());
+	int clicks = 0;
+	QObject::connect(&button, &QPushButton::clicked, [&clicks]() { ++clicks; });
+	button.click();
+	EXPECT_EQ(1, clicks);
 }

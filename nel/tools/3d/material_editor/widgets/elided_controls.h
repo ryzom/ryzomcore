@@ -1,0 +1,70 @@
+/**
+ * \file elided_controls.h
+ * \brief A check box and a push button whose text is cut with an ellipsis instead of being clipped.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Sonnet 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#ifndef MTLED_ELIDED_CONTROLS_H
+#define MTLED_ELIDED_CONTROLS_H
+
+#include <QCheckBox>
+#include <QPushButton>
+
+namespace NLMTLUI {
+
+/// A check box that cuts its text with an ellipsis when the box is narrower than the text (the rollouts give a control
+/// the width of its column, and the old panels cut the text of what did not fit). The tooltip shows the whole text
+/// while it is cut, unless a tooltip was set.
+class CElidedCheckBox : public QCheckBox
+{
+public:
+	explicit CElidedCheckBox(const QString &text, QWidget *parent = nullptr);
+
+	/// \return true when the text does not fit the width of the box and is shown cut
+	bool isElided() const;
+
+	QSize minimumSizeHint() const override;
+
+protected:
+	void paintEvent(QPaintEvent *event) override;
+	bool event(QEvent *event) override;
+};
+
+/// A push button that cuts its text with an ellipsis instead of clipping it
+class CElidedPushButton : public QPushButton
+{
+public:
+	explicit CElidedPushButton(const QString &text, QWidget *parent = nullptr);
+
+	bool isElided() const;
+
+	QSize minimumSizeHint() const override;
+
+protected:
+	void paintEvent(QPaintEvent *event) override;
+	bool event(QEvent *event) override;
+};
+
+} // namespace NLMTLUI
+
+#endif // MTLED_ELIDED_CONTROLS_H
