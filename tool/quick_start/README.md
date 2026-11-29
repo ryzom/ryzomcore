@@ -41,6 +41,19 @@ debug launchers start their client in the same directories, under the same names
 `.mcp.json` also registers `_client_mcp.bat`, nel_mcp, the Model Context Protocol server over every
 such client, so an agent can follow the state and the log of a client, run its commands and drive it.
 
+The tools target is configured with one Qt, the first of `Toolchain/Native/Qt` (qt5, qt4, qt6)
+that the externals have, and the tools terminal (cmd_tools.bat) runs the tools where they are
+built: its PATH has the tools build, the externals and that Qt, and its QT_PLUGIN_PATH the plugins
+of that Qt (`RC_QT_PLUGIN_DIR`). The NeL Material Editor (`nl_material_editor`) and the other Qt
+tools start there by their name, nothing is copied; started without arguments, the editor finds
+the project from the folder of the terminal. Started with `--ctrl-listen`, it is one more instance
+for nel_mcp (`_client_mcp.bat`), whose content is not trusted unless it is started with
+`--ctrl-trusted` and `--root`. `check_tools.py` checks a configured and built root: that the
+tools target has one Qt, that its tree builds the editor, and that the terminal finds every
+module the Qt tools load at run time (the Qt libraries and plugins, the NeL drivers of the
+editor), from their import tables, without starting them; `--debug` checks the Debug build and
+cmd_tools_debug.bat.
+
 Toolchains come from three scans: `find_vstudio.py` for the Visual Studio installations of the
 native drive, `find_gcc.py` for GCC on the host and in every Docker image under `docker/`, and
 `find_wine.py` for Windows toolchains under Wine, which asks each Docker image labelled
