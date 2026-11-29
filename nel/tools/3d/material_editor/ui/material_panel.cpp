@@ -238,15 +238,30 @@ void CMaterialPanel::updateState()
 	const QString red = dark ? QString("#ff9090") : QString("#b02020");
 	QStringList lines;
 	QStringList html;
+	QStringList tips;
 	if (m_Target)
 	{
 		const QString reason = m_Target->readOnlyReason();
 		const QStringList problems = m_Target->problems();
 		const QVector<int> levels = m_Target->problemLevels();
+		// the full messages of the path rules go to the tooltip
+		for (const QString &detail : m_Target->problemDetails())
+		{
+			if (!detail.isEmpty())
+				tips << detail;
+		}
 		if (!reason.isEmpty())
 		{
 			lines << reason;
 			html << QString("<span style=\"color:%1\">%2</span>").arg(amber, reason.toHtmlEscaped());
+		}
+		// a material of another class that cannot become a NeL Material here: what to do instead, in place of a
+		// button that could never be used
+		QString why;
+		if (m_Target->params().Kind != NLMTL::MaterialNel && !m_Target->canConvertToNel(why) && !why.isEmpty())
+		{
+			lines << why;
+			html << why.toHtmlEscaped();
 		}
 		for (int i = 0; i < problems.size(); ++i)
 		{
@@ -266,6 +281,7 @@ void CMaterialPanel::updateState()
 	}
 	m_MessageText = lines.join("\n");
 	m_Message->setText(html.join("<br>"));
+	m_Message->setToolTip(tips.join("\n"));
 	m_Message->setVisible(!lines.isEmpty());
 	if (!m_Target)
 	{
@@ -285,14 +301,12 @@ void CMaterialPanel::updateState()
 	// a material of another class has no NeL parameters to show
 	const bool nel = m_Target->params().Kind == NLMTL::MaterialNel;
 	m_Rollouts->setRolloutsVisible(nel);
-	m_Convert->setVisible(!nel);
-	if (!nel)
-	{
-		QString why;
-		const bool convertible = m_Target->canConvertToNel(why);
-		m_Convert->setEnabled(convertible);
-		m_Convert->setToolTip(convertible ? QString("Make it a NeL Material with the values it shows") : why);
-	}
+	// the conversion where the document can make it; its reason is in the message area otherwise
+	QString why;
+	const bool convertible = !nel && m_Target->canConvertToNel(why);
+	m_Convert->setVisible(convertible);
+	m_Convert->setEnabled(convertible);
+	m_Convert->setToolTip(convertible ? QString("Make it a NeL Material with the values it shows") : QString());
 }
 
 void CMaterialPanel::setTitle(const QString &title)

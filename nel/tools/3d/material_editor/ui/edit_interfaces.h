@@ -188,6 +188,9 @@ public:
 	/// The TProblemLevel of each line of problems(), in the same order; a line without one is an
 	/// error (the default: every line).
 	virtual QVector<int> problemLevels() const { return QVector<int>(); }
+	/// The full message behind each line of problems() (what the path rules said of a texture: the rule,
+	/// the graphics folder), in the same order, for the tooltip; an empty entry when the line says it all.
+	virtual QStringList problemDetails() const { return QStringList(); }
 	/// The controls that take edits. The default is NLMTL::enableState of the parameters, and
 	/// nothing for a material that cannot be edited.
 	virtual NLMTL::CEnableState enableState() const;
@@ -390,8 +393,9 @@ public:
 	/// when the node has none.
 	virtual NL3D::CAnimation *buildNodeAnimation(quint32 node) const;
 	/// One line about what is wrong with the model as a whole after it opened (the textures that
-	/// are not found, counted); empty when nothing is. The window shows it once, the materials say
-	/// the rest.
+	/// are not found, counted, the first one in plain words); empty when nothing is. Lines after it hold
+	/// the details (what the path rules said), for the tooltip of the status bar and the log. The window
+	/// shows it once, the materials say the rest.
 	virtual QString loadSummary() const { return QString(); }
 	/// What the last save said besides its result, one line each, whether it wrote or failed (what it
 	/// kept as it was and why, what it could not keep in step); empty before a save, after one with

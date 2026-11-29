@@ -26,6 +26,7 @@
 
 #include "document.h"
 
+#include <QDir>
 #include <QFileInfo>
 #include <QPointer>
 #include <QTimer>
@@ -429,6 +430,69 @@ NL3D::CAnimation *CDocument::buildDefaultAnimation(int shape) const
 // ---------------------------------------------------------------------------------------------
 // Materials for the view
 
+namespace {
+
+/// A texture that the path rules do not find (or find by another rule than its path), in the words of an artist:
+/// the file, where it was looked for, what to do. What the rules said in full is the detail.
+void plainTextureProblem(const NLPIPELINE::CAssetPathResult &r, const QString &authored, int textureFolders, bool besideModel, QString &text, QString &remedy)
+{
+	const QString name = QFileInfo(QString(authored).replace('\\', '/')).fileName();
+	const bool path = authored.contains('/') || authored.contains('\\');
+	const QString inFolders = textureFolders == 0 ? QString("no texture folder is given in graphics/nel.cfg to look for its name in")
+	                                              : QString("no file of that name is in the %1 texture %2 of graphics/nel.cfg%3")
+	                                                    .arg(textureFolders)
+	                                                    .arg(textureFolders == 1 ? QString("folder") : QString("folders"))
+	                                                    .arg(besideModel ? QString(" or beside the model") : QString());
+	if (r.ok())
+	{
+		if (r.Rule == NLPIPELINE::CAssetPathResult::RuleOtherExtension)
+			text = QString("'%1' is not at the path the material stores; '%2' beside it, another extension of it, is used.").arg(name, fromUtf8(NLMISC::CFile::getFilename(r.Path)));
+		else
+			text = QString("'%1' is not at the path the material stores; it is found by its name: '%2'.").arg(name, QDir::toNativeSeparators(fromUtf8(r.Relative.empty() ? r.Path : r.Relative)));
+		remedy.clear();
+		return;
+	}
+	switch (r.Failure)
+	{
+	case NLPIPELINE::CAssetPathResult::FailureAmbiguous:
+		text = QString("'%1' is found as different files in several texture folders of graphics/nel.cfg.").arg(name);
+		remedy = "Remove or rename the duplicates, or choose the texture by its path.";
+		break;
+	case NLPIPELINE::CAssetPathResult::FailureAmbiguousCase:
+		text = QString("'%1': the graphics folder holds several entries on its path whose names differ only in letter case.").arg(name);
+		remedy = "Rename them so that their names differ by more than case.";
+		break;
+	case NLPIPELINE::CAssetPathResult::FailureOutsideGraphics:
+		text = QString("'%1' is not looked for: the material stores a path outside the graphics folder (%2).").arg(name, QDir::toNativeSeparators(authored));
+		remedy = "Copy the file into the graphics folder and choose it again.";
+		break;
+	case NLPIPELINE::CAssetPathResult::FailureParentComponent:
+		text = QString("'%1' is not looked for: the path the material stores goes up a folder ('..').").arg(name);
+		remedy = "Choose the texture again.";
+		break;
+	case NLPIPELINE::CAssetPathResult::FailureEmpty:
+		text = "The material stores no file name for it.";
+		remedy = "Choose its texture.";
+		break;
+	case NLPIPELINE::CAssetPathResult::FailureNotFound:
+	case NLPIPELINE::CAssetPathResult::FailureUnknownPrefix:
+		if (r.PathFailure == NLPIPELINE::CAssetPathResult::FailureUnknownPrefix)
+			text = QString("'%1' is not found: the material stores a path the editor cannot place in the graphics folder (%2), and %3.").arg(name, QDir::toNativeSeparators(authored), inFolders);
+		else if (path)
+			text = QString("'%1' is not found: it is not at the path the material stores (%2), and %3.").arg(name, QDir::toNativeSeparators(authored), inFolders);
+		else
+			text = QString("'%1' is not found: the material stores its name only, and %2.").arg(name, inFolders);
+		remedy = "Choose the texture again, or add the file to a texture folder.";
+		break;
+	default:
+		text = fromUtf8(r.Message);
+		remedy = fromUtf8(r.Remedy);
+		break;
+	}
+}
+
+} // namespace
+
 void CDocument::refreshTextureProblems(CMaterialNode &n)
 {
 	std::vector<SProblem> problems;
@@ -481,7 +545,7 @@ void CDocument::refreshTextureProblems(CMaterialNode &n)
 				if (files[f].second.empty())
 				{
 					problem.Severity = slot.Enabled ? SeverityWarning : SeverityInfo;
-					problem.Text = QString("Texture slot %1 has a bitmap without a file.").arg(s + 1);
+					problem.Text = QString("Texture %1 of '%2' has a bitmap without a file.").arg(s + 1).arg(n.name());
 					problem.Remedy = "Choose its texture.";
 					problems.push_back(problem);
 					continue;
@@ -491,8 +555,14 @@ void CDocument::refreshTextureProblems(CMaterialNode &n)
 					continue;
 				problem.Severity = !r.ok() ? (slot.Enabled ? SeverityError : SeverityWarning) : SeverityInfo;
 				problem.File = fromUtf8(files[f].second);
-				problem.Text = QString("Texture slot %1%2, '%3': %4").arg(s + 1).arg(where[f], problem.File, fromUtf8(r.Message));
-				problem.Remedy = fromUtf8(r.Remedy);
+				// in plain words for the panel and the status bar; the rules' own message for the tooltip and the log
+				QString text, remedy;
+				plainTextureProblem(r, problem.File, (int)m_Session->assetPaths().textureFolders().size(), m_Kind == DocumentAssimp, text, remedy);
+				problem.Text = QString("Texture %1%2 of '%3': %4").arg(s + 1).arg(where[f], n.name(), text);
+				problem.Remedy = remedy;
+				problem.Detail = QString("Texture slot %1%2, '%3': %4").arg(s + 1).arg(where[f], problem.File, fromUtf8(r.Message));
+				if (!r.Remedy.empty())
+					problem.Detail += " (" + fromUtf8(r.Remedy) + ")";
 				problems.push_back(problem);
 			}
 		}

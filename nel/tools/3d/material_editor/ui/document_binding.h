@@ -72,6 +72,7 @@ public:
 	QString readOnlyReason() const override;
 	QStringList problems() const override;
 	QVector<int> problemLevels() const override;
+	QStringList problemDetails() const override;
 	STextureResolution resolveTexture(const std::string &authored) const override;
 	bool canChangeTexture(uint slot, STextureChange::TKind kind, QString &reason) const override;
 	bool canEditParam(const NLMTL::CParamKey &key, QString &reason) const override;
@@ -88,7 +89,7 @@ private:
 	friend class CDocumentBindingDocument;
 	NLMTLDOC::CDocument *document() const;
 	/// The lines of problems() with their TProblemLevel.
-	void collectProblems(QStringList &lines, QVector<int> &levels) const;
+	void collectProblems(QStringList &lines, QVector<int> &levels, QStringList *details = nullptr) const;
 	/// The string a chosen file is stored as.
 	bool authoredOf(const QString &absolutePath, std::string &authored, QString &error) const;
 	void refused(const QString &error);

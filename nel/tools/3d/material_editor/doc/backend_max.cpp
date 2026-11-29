@@ -332,8 +332,8 @@ SBackendCapabilities CMaxBackend::capabilities() const
 	c.AddMaterialUnavailable = "The editor edits the materials a .max file has and creates none: add the material in the modelling program and "
 	                           "assign it to its objects there.";
 	c.CanConvertStandard = false;
-	c.ConvertStandardUnavailable = "The editor does not turn a Standard material of a .max file into a NeL Material, as it writes no new "
-	                               "material: make it a NeL Material in the modelling program.";
+	c.ConvertStandardUnavailable = "To edit this material here, make it a NeL Material in 3ds Max: the editor does not convert a Standard material "
+	                               "of a .max file yet, as it writes no new material into the file.";
 	c.CanChooseStorage = false;
 	c.ChooseStorageUnavailable = "A .max file holds its NeL materials itself.";
 	return c;

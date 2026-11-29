@@ -1276,6 +1276,10 @@ void CMaterialRollouts::refreshMapButton(uint slot)
 		button->setKind(CMapButton::KindOther, false);
 		break;
 	}
+	// an empty slot that takes no file (one of a .max file) says why on its button, the others the hint of the script
+	QString why;
+	const bool explain = texture.Kind == NLMTL::TexMapNone && m_Target->readOnlyReason().isEmpty() && !m_Target->canChangeTexture(slot, STextureChange::SetFile, why);
+	button->setHint(explain ? why : fromStd(NLMTL::paramInfo(NLMTL::textureParam(slot)).Tooltip));
 	const bool placeable = texture.Kind == NLMTL::TexMapBitmap || texture.Kind == NLMTL::TexMapMultiBitmap;
 	button->setExpandable(placeable);
 	button->setExpanded(placeable && m_PlacementOpen[slot]);
@@ -1346,7 +1350,7 @@ void CMaterialRollouts::updateEnabled()
 			if (coord >= 0 && !texture.Tracks[coord].Keys.empty())
 			{
 				enabled = false;
-				reason = QString("%1 is animated (%2 keys); the timeline edits it.")
+				reason = QString("%1 is animated in the file (%2 keys): the editor shows it and plays it (Play Animation), but does not edit its keys yet.")
 				             .arg(fromStd(NLMTL::texFieldInfo(binding.Key.Field).Label))
 				             .arg(texture.Tracks[coord].Keys.size());
 			}

@@ -39,6 +39,7 @@
 #include <QListView>
 #include <QProcess>
 #include <QPushButton>
+#include <QStatusBar>
 #include <QUndoGroup>
 #include <QUndoStack>
 
@@ -512,6 +513,86 @@ TEST(CUTMtledIntegration, theNameFieldOfTheMaterialPanelRenamesAMaterial)
 	EXPECT_EQ(doc->node(nel)->name(), before);
 	EXPECT_EQ(name->text(), before);
 	EXPECT_FALSE(f.active()->isDirty());
+}
+
+TEST(CUTMtledIntegration, messagesOfAMaxFileSayWhatToDo)
+{
+	CORPUS_OR_SKIP();
+	CEditorFixture f;
+	COPY_OR_FAIL(f, NLMTLCORPUS::Building);
+	COPY_OR_FAIL(f, NLMTLCORPUS::Waterfall);
+	START_OR_FAIL(f);
+
+	// an empty map slot of a .max file: no map yet, added in 3ds Max for now
+	OPEN_OR_FAIL(f, NLMTLCORPUS::Building);
+	NLMTLDOC::CDocument *doc = f.document();
+	TMaterialId material = 0;
+	uint empty = 0;
+	for (NLMTLDOC::TNodeId id : doc->nodeIds())
+	{
+		const NLMTLDOC::CMaterialNode *node = doc->node(id);
+		if (node->kind() != NLMTLDOC::NodeNel || !doc->canEdit(id) || material != 0)
+			continue;
+		for (uint s = 0; s < NumTextureSlots && material == 0; ++s)
+		{
+			if (node->params().Slots[s].Kind == TexMapNone)
+			{
+				material = id;
+				empty = s;
+			}
+		}
+	}
+	ASSERT_NE(material, 0u);
+	ASSERT_TRUE(f.controller()->selectMaterial(material));
+	f.settle();
+	QString reason;
+	EXPECT_FALSE(f.target()->canChangeTexture(empty, STextureChange::SetFile, reason));
+	EXPECT_TRUE(reason.startsWith(QString("Texture %1 has no map yet").arg(empty + 1))) << reason.toStdString();
+	EXPECT_TRUE(reason.contains("added to the slot in 3ds Max")) << reason.toStdString();
+	EXPECT_EQ(f.rollouts()->mapButton(empty)->toolTip(), reason);
+	// a click on its button says so in the status bar (when the slot is switched on, its button takes clicks)
+	if (f.rollouts()->mapButton(empty)->isEnabled())
+	{
+		f.rollouts()->mapButton(empty)->click();
+		EXPECT_TRUE(f.window()->statusBar()->currentMessage().contains("has no map yet")) << f.window()->statusBar()->currentMessage().toStdString();
+	}
+
+	// an animated placement: shown and played, its keys not edited yet; no timeline is promised
+	OPEN_OR_FAIL(f, NLMTLCORPUS::Waterfall);
+	doc = f.document();
+	TMaterialId animated = 0;
+	uint slot = 0;
+	int coord = -1;
+	for (NLMTLDOC::TNodeId id : doc->nodeIds())
+	{
+		const NLMTLDOC::CMaterialNode *node = doc->node(id);
+		for (uint s = 0; s < NumTextureSlots && animated == 0; ++s)
+		{
+			for (int c = 0; c < (int)NumTexMatCoords && animated == 0; ++c)
+			{
+				if (node->kind() == NLMTLDOC::NodeNel && !node->params().Slots[s].Tracks[c].Keys.empty())
+				{
+					animated = id;
+					slot = s;
+					coord = c;
+				}
+			}
+		}
+	}
+	ASSERT_NE(animated, 0u);
+	ASSERT_TRUE(f.controller()->selectMaterial(animated));
+	f.settle();
+	QWidget *animatedSpinner = nullptr;
+	for (int field = 0; field < (int)NumTexFields && !animatedSpinner; ++field)
+	{
+		if (texFieldInfo((TTexField)field).TrackCoord == coord)
+			animatedSpinner = f.rollouts()->control(CParamKey(textureParam(slot), (TTexField)field));
+	}
+	ASSERT_TRUE(animatedSpinner);
+	EXPECT_FALSE(animatedSpinner->isEnabled());
+	EXPECT_TRUE(animatedSpinner->toolTip().contains("is animated in the file")) << animatedSpinner->toolTip().toStdString();
+	EXPECT_TRUE(animatedSpinner->toolTip().contains("does not edit its keys yet")) << animatedSpinner->toolTip().toStdString();
+	EXPECT_FALSE(animatedSpinner->toolTip().contains("timeline")) << animatedSpinner->toolTip().toStdString();
 }
 
 TEST(CUTMtledIntegration, theNameFieldSaysWhyAMaterialOfAModelFileIsNotRenamed)

@@ -177,12 +177,21 @@ QString CDocumentEditTarget::readOnlyReason() const
 	return reason.isEmpty() ? QString("The material cannot be edited.") : reason;
 }
 
-void CDocumentEditTarget::collectProblems(QStringList &lines, QVector<int> &levels) const
+void CDocumentEditTarget::collectProblems(QStringList &lines, QVector<int> &levels, QStringList *details) const
 {
 	NLMTLDOC::CDocument *doc = document();
 	const NLMTLDOC::CMaterialNode *node = doc ? doc->node(m_Node) : nullptr;
 	if (!node)
 		return;
+	// the full message behind a line (the rules of a texture path), one entry per line
+	const auto detail = [details, &lines](const QString &text) {
+		if (details)
+		{
+			while (details->size() < lines.size() - 1)
+				details->append(QString());
+			details->append(text);
+		}
+	};
 	// what keeps a read-only model from being edited (a damaged sidecar) is told with each material
 	if (doc->readOnly())
 	{
@@ -192,6 +201,7 @@ void CDocumentEditTarget::collectProblems(QStringList &lines, QVector<int> &leve
 			{
 				lines << problemText(problem);
 				levels.append(ProblemError);
+				detail(problem.Detail);
 			}
 		}
 	}
@@ -200,6 +210,7 @@ void CDocumentEditTarget::collectProblems(QStringList &lines, QVector<int> &leve
 	{
 		lines << problemText(problem);
 		levels.append(problem.Severity == NLMTLDOC::SeverityError ? ProblemError : (problem.Severity == NLMTLDOC::SeverityWarning ? ProblemWarning : ProblemInformation));
+		detail(problem.Detail);
 	}
 	// without the lightmap preview the view draws a LightMap material with its Normal stand-in (doc/:
 	// lightmaps built with the normal shader), lit by the lights of the view
@@ -223,6 +234,11 @@ void CDocumentEditTarget::collectProblems(QStringList &lines, QVector<int> &leve
 			levels.append(ProblemError);
 		}
 	}
+	if (details)
+	{
+		while (details->size() < lines.size())
+			details->append(QString());
+	}
 }
 
 QStringList CDocumentEditTarget::problems() const
@@ -239,6 +255,15 @@ QVector<int> CDocumentEditTarget::problemLevels() const
 	QVector<int> levels;
 	collectProblems(lines, levels);
 	return levels;
+}
+
+QStringList CDocumentEditTarget::problemDetails() const
+{
+	QStringList lines;
+	QVector<int> levels;
+	QStringList details;
+	collectProblems(lines, levels, &details);
+	return details;
 }
 
 STextureResolution CDocumentEditTarget::resolveTexture(const std::string &authored) const
@@ -313,7 +338,16 @@ bool CDocumentEditTarget::canChangeTexture(uint slot, STextureChange::TKind kind
 			reason = "The slot holds a texmap of another kind; clear it first.";
 			return false;
 		}
-		return doc->canEditParam(m_Node, NLMTL::CParamKey(NLMTL::textureParam(slot), NLMTL::TexFieldFile), &reason);
+		if (!doc->canEditParam(m_Node, NLMTL::CParamKey(NLMTL::textureParam(slot), NLMTL::TexFieldFile), &reason))
+		{
+			// an empty slot of a .max file takes no new map (the writer's reason says it in its terms)
+			if (texture.Kind == NLMTL::TexMapNone && doc->kind() == NLMTLDOC::DocumentMax)
+				reason = QString("Texture %1 has no map yet. For now a map is added to the slot in 3ds Max: the editor does not add maps to .max files "
+				                 "yet. Once the slot has a map, its file can be chosen here.")
+				             .arg(slot + 1);
+			return false;
+		}
+		return true;
 	}
 }
 
@@ -934,9 +968,12 @@ QString CDocumentBindingDocument::loadSummary() const
 	}
 	if (errors > 1)
 		parts << QString("(%1 more errors, shown with each material)").arg(errors - 1);
-	// files, each counted once however many fields and materials name it
+	// files, each counted once however many fields and materials name it; the first in plain words, the rules'
+	// own messages of all of them under the line (the tooltip of the status bar and the log)
 	QSet<QString> files;
 	int materials = 0;
+	QString first;
+	QStringList details;
 	for (NLMTLDOC::TNodeId id : m_Document->nodeIds())
 	{
 		bool missing = false;
@@ -944,6 +981,13 @@ QString CDocumentBindingDocument::loadSummary() const
 		{
 			if (problem.Source == NLMTLDOC::ProblemTexture && problem.Severity == NLMTLDOC::SeverityError && !problem.File.isEmpty())
 			{
+				if (!files.contains(problem.File.toLower()))
+				{
+					if (first.isEmpty())
+						first = problemText(problem);
+					if (!problem.Detail.isEmpty())
+						details << problem.Detail;
+				}
 				files.insert(problem.File.toLower());
 				missing = true;
 			}
@@ -951,16 +995,18 @@ QString CDocumentBindingDocument::loadSummary() const
 		materials += missing ? 1 : 0;
 	}
 	const int textures = files.size();
-	if (textures)
-		parts << QString("%1 %2 of %3 %4 not found: the view shows the placeholder for them (for a texture set of a Multi Bitmap, the file of ID 1), "
-		                 "the Material panel says what was looked for (check the texture folders of graphics/nel.cfg).")
+	if (textures == 1)
+		parts << QString("%1 The view shows a placeholder for it.").arg(first);
+	else if (textures > 1)
+		parts << QString("%1 textures of %2 %3 not found: the view shows placeholders for them, the Material panel lists them. The first: %4")
 		             .arg(textures)
-		             .arg(textures == 1 ? QString("texture") : QString("textures"))
 		             .arg(materials)
-		             .arg(materials == 1 ? QString("material is") : QString("materials are"));
+		             .arg(materials == 1 ? QString("material are") : QString("materials are"))
+		             .arg(first);
 	if (parts.isEmpty())
 		return QString();
-	return QString("%1: %2").arg(QFileInfo(path()).fileName(), parts.join(' '));
+	const QString line = QString("%1: %2").arg(QFileInfo(path()).fileName(), parts.join(' '));
+	return details.isEmpty() ? line : line + "\n" + details.join("\n");
 }
 
 NLMISC::CSmartPtr<NL3D::IShape> CDocumentBindingDocument::waterShape(int shape) const

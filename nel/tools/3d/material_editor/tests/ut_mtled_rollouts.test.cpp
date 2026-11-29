@@ -430,13 +430,15 @@ TEST(CUTMtledRollouts, readOnlyAndStandardMaterials)
 		EXPECT_FALSE(f.rollouts()->control(key)->isEnabled()) << paramInfo(key.Param).Name;
 	EXPECT_TRUE(f.rollouts()->rollout(CMaterialRollouts::RolloutMaterial)->isVisibleTo(&f.Panel));
 
-	// a Standard material: its reason, no rollouts, and the conversion disabled with the reason
+	// a Standard material: its reason, no rollouts, and no conversion where the document cannot make it: why not
+	// is in the message area instead
 	f.select(f.Standard);
 	EXPECT_TRUE(f.Panel.messageText().contains("Standard"));
 	EXPECT_FALSE(f.rollouts()->rollout(CMaterialRollouts::RolloutBasic)->isVisibleTo(&f.Panel));
-	EXPECT_TRUE(f.Panel.convertButton()->isVisibleTo(&f.Panel));
-	EXPECT_FALSE(f.Panel.convertButton()->isEnabled());
-	EXPECT_FALSE(f.Panel.convertButton()->toolTip().isEmpty());
+	EXPECT_FALSE(f.Panel.convertButton()->isVisibleTo(&f.Panel));
+	QString convertReason;
+	ASSERT_FALSE(f.Document.materials()->editTarget(f.Standard)->canConvertToNel(convertReason));
+	EXPECT_TRUE(f.Panel.messageText().contains(convertReason)) << f.Panel.messageText().toStdString();
 
 	// back to a NeL material
 	f.select(f.Stone);

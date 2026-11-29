@@ -962,8 +962,10 @@ void CMainWindow::updateLightingMenu()
 void CMainWindow::showAbout()
 {
 	QMessageBox::about(this, "About NeL Material Editor",
-	    QString("<b>NeL Material Editor</b><p>Edits the NeL materials of the models in the graphics folder of a Ryzom Core project: "
-	            ".max files in place, and models of the other formats through a materials file beside them.</p>"
+	    QString("<b>NeL Material Editor</b><p>Edits the NeL materials of the models in the graphics folder of a Ryzom Core project. "
+	            "A .max file keeps them in itself: a save writes the edited NeL Materials into the .max file. A glTF model keeps them in "
+	            "its own file or in the model's sidecar <i>&lt;model&gt;.nel.gltf</i> beside it, and a model of another format in its "
+	            "sidecar.</p>"
 	            "<p>View: %1</p>")
 	        .arg(viewportDriverLabel(m_ActiveDriver)));
 }
