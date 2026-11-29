@@ -1201,6 +1201,69 @@ TEST(CUTMtledLightmaps, aGenericModelHasNone)
 	f.window()->lightingPopup()->hide();
 }
 
+/// A glTF of the .max converter gives the lightmap scene it stores: the same receivers as the .max file,
+/// found by the names of its nodes.
+TEST(CUTMtledLightmaps, aConverterGltfGivesItsScene)
+{
+	const QString samples = qEnvironmentVariable("NEL_GLTF_SAMPLE_DIR");
+	const QString folder = samples + "/stuff/matis/decors/constructions/ma_mairie_annexe.max";
+	if (samples.isEmpty() || !QFileInfo(folder + "/ma_mairie_annexe.gltf").exists())
+		GTEST_SKIP() << "NEL_GLTF_SAMPLE_DIR with the glTF of ma_mairie_annexe.max is needed";
+	CEditorFixture f;
+	QDir().mkpath(f.Project.file("converted"));
+	ASSERT_TRUE(QFile::copy(folder + "/ma_mairie_annexe.gltf", f.Project.file("converted/ma_mairie_annexe.gltf")));
+	ASSERT_TRUE(QFile::copy(folder + "/ma_mairie_annexe.bin", f.Project.file("converted/ma_mairie_annexe.bin")));
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open("converted/ma_mairie_annexe.gltf", error)) << error.toStdString();
+	f.settle();
+	CLightmapPreview *preview = previewOf(f);
+	QString reason;
+	ASSERT_TRUE(preview->available(&reason)) << reason.toStdString();
+	const QImage standIn = f.frame();
+	f.window()->lighting()->setLightmaps(true);
+	ASSERT_TRUE(waitForLightmaps(f)) << preview->status().Text.toStdString();
+	std::cout << "converter glTF: " << preview->status().Text.toStdString() << std::endl;
+	EXPECT_EQ(preview->status().State, LightmapDone) << preview->status().Text.toStdString();
+	uint shown = 0;
+	for (const SLightmapReceiverState &receiver : preview->receivers())
+	{
+		shown += receiver.Shown ? 1 : 0;
+		if (!receiver.Reason.isEmpty())
+			std::cout << "  " << receiver.Node.toStdString() << ": " << receiver.Reason.toStdString() << std::endl;
+	}
+	EXPECT_EQ(shown, (uint)preview->receivers().size());
+	f.settle(100);
+	const QImage lit = f.frame();
+	lit.save(lightmapReviewDir() + "/converter_gltf_ma_mairie_annexe_lightmaps.png");
+	standIn.save(lightmapReviewDir() + "/converter_gltf_ma_mairie_annexe_standin.png");
+	// the receivers are inside the building, which the view shows from outside: the picture changes little
+	EXPECT_GT(differingPixels(standIn, lit), 0);
+	// each lightmapped shape is where its stand-in is: the same box in the space of the node
+	CSceneBinding *binding = f.controller()->scene();
+	CViewportCore &core = f.window()->viewport()->core();
+	uint compared = 0;
+	for (const SPreviewNode &node : f.active()->previewNodes())
+	{
+		if (!binding->isLightmapped(node.Id))
+			continue;
+		NLMISC::CAABBox standInBox, lightmappedBox;
+		node.Shape->getAABBox(standInBox);
+		NL3D::IShape *lightmapped = core.shape(binding->instanceOfNode(node.Id));
+		ASSERT_NE(lightmapped, nullptr);
+		lightmapped->getAABBox(lightmappedBox);
+		EXPECT_LT((standInBox.getMin() - lightmappedBox.getMin()).norm(), 0.01f) << node.Name.toStdString();
+		EXPECT_LT((standInBox.getMax() - lightmappedBox.getMax()).norm(), 0.01f) << node.Name.toStdString();
+		++compared;
+	}
+	EXPECT_EQ(compared, shown);
+	f.window()->lighting()->setLightmaps(false);
+	f.settle(100);
+	EXPECT_EQ(differingPixels(standIn, f.frame(), 0), 0);
+}
+
 /// The review pictures: per file the stand-ins, the lightmaps, a group off, the Scene sun baked and the
 /// Lighting panel.
 TEST(CUTMtledLightmaps, reviewPictures)
