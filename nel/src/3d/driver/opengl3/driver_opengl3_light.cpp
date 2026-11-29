@@ -240,8 +240,9 @@ void CDriverGL3::setLights(
 		uint ufactor = factors[i];
 		ufactor += ufactor >> 7; // expand 0..255 to 0..256
 
-		CRGBA slotAmbient;
-		CRGBA diffuse, specular;
+		// the colours are opaque, as the ones of CPointLight::setupDriverLight
+		CRGBA slotAmbient(0, 0, 0, 255);
+		CRGBA diffuse(0, 0, 0, 255), specular(0, 0, 0, 255);
 
 		// the ambient of slot 0 is the one of the object, the other lights add their own: the combined
 		// programs attenuate the ambient of a point or spot light with the light (uploadObjectUBO)

@@ -815,8 +815,8 @@ void		CRenderTrav::changeLightSetup(CLightContribution	*lightContribution, bool 
 
 				// expand to 0..256.
 				ufactor+= ufactor>>7;	// add 0 or 1.
-				// modulate color with factor of the lightContribution.
-				CRGBA	sunDiffuse, sunSpecular;
+				// modulate color with factor of the lightContribution (the alpha is opaque).
+				CRGBA sunDiffuse(0, 0, 0, 255), sunSpecular(0, 0, 0, 255);
 				sunDiffuse.modulateFromuiRGBOnly(SunDiffuse, ufactor);
 				sunSpecular.modulateFromuiRGBOnly(SunSpecular, ufactor);
 				// setup driver light
@@ -1094,7 +1094,7 @@ void CRenderTrav::buildPendingDriverLights() const
 	const CLightContribution *lightContribution = m_PendingLightContribution;
 	uint ufactor = lightContribution->SunContribution;
 	ufactor += ufactor >> 7;
-	CRGBA sunDiffuse, sunSpecular;
+	CRGBA sunDiffuse(0, 0, 0, 255), sunSpecular(0, 0, 0, 255);
 	sunDiffuse.modulateFromuiRGBOnly(SunDiffuse, ufactor);
 	sunSpecular.modulateFromuiRGBOnly(SunSpecular, ufactor);
 	_DriverLight[0].setupDirectional(m_PendingAmbient, sunDiffuse, sunSpecular, _SunDirection);
