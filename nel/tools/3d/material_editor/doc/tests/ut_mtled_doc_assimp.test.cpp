@@ -630,6 +630,11 @@ TEST_F(CUTMtledDocAssimp, AnEntryThatDoesNotBuildIsKeptAndTheOthersAreSaved)
 	ASSERT_FALSE(doc->readOnly()) << doc->readOnlyReason().toStdString();
 	// Stone, keyed by its script object, is written from it on a save: it cannot be
 	ASSERT_TRUE(doc->setParam(named(doc, "Wood"), CParamKey(P_bTwoSided), CParamValue::fromBool(true)));
+	// the notes of the save come through the backend's one list, once, before saved()
+	QList<QStringList> told;
+	int savedAfterNotes = -1;
+	QObject::connect(doc, &CDocument::saveNotesChanged, [&told](const QStringList &notes) { told.append(notes); });
+	QObject::connect(doc, &CDocument::saved, [&told, &savedAfterNotes]() { savedAfterNotes = told.size(); });
 	QString error;
 	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
 	SSidecarContent content;
@@ -642,10 +647,102 @@ TEST_F(CUTMtledDocAssimp, AnEntryThatDoesNotBuildIsKeptAndTheOthersAreSaved)
 	std::string expectedText;
 	expected.write(expectedText);
 	EXPECT_EQ(expectedText, content.find("Stone")->Json) << "the entry is as it was";
-	bool told = false;
-	for (int i = 0; i < doc->lastSaveMessages().size(); ++i)
-		told = told || doc->lastSaveMessages()[i].contains("'Stone' was not written");
-	EXPECT_TRUE(told) << doc->lastSaveMessages().join("\n").toStdString();
+	EXPECT_TRUE(doc->saveNotes() == doc->backend()->saveNotes());
+	bool stone = false;
+	for (int i = 0; i < doc->saveNotes().size(); ++i)
+		stone = stone || doc->saveNotes()[i].contains("'Stone' was not written");
+	EXPECT_TRUE(stone) << doc->saveNotes().join("\n").toStdString();
+	ASSERT_EQ(1, told.size());
+	EXPECT_TRUE(told[0] == doc->saveNotes());
+	EXPECT_EQ(1, savedAfterNotes);
+	// a revert ends them
+	ASSERT_TRUE(doc->revert(&error)) << error.toStdString();
+	EXPECT_TRUE(doc->saveNotes().isEmpty());
+	ASSERT_EQ(2, told.size());
+	EXPECT_TRUE(told[1].isEmpty());
+}
+
+namespace {
+
+/// What the mesh build of a model file does not take from the parameters is refused, with what to do
+/// instead; the rest of the material takes edits
+void expectTheMeshIsTheFiles(CDocument *doc, TNodeId id)
+{
+	const CParamKey baked[] = { CParamKey(textureParam(0), TexFieldMapChannel), CParamKey(textureParam(1), TexFieldMapChannel),
+		CParamKey(textureParam(0), TexFieldCropApply), CParamKey(textureParam(0), TexFieldCropU), CParamKey(textureParam(0), TexFieldCropH),
+		CParamKey(P_bColorVertex), CParamKey(P_bAlphaVertex), CParamKey(P_iAlphaVertexChannel), CParamKey(P_iLightMapChannel) };
+	for (size_t i = 0; i < sizeof(baked) / sizeof(baked[0]); ++i)
+	{
+		QString reason;
+		EXPECT_FALSE(doc->canEditParam(id, baked[i], &reason)) << i;
+		EXPECT_TRUE(reason.contains("This is part of the mesh") && reason.contains("change it in the modelling tool and export again")) << reason.toStdString();
+	}
+	const int steps = doc->undoStack()->count();
+	QString error;
+	EXPECT_FALSE(doc->setParam(id, CParamKey(textureParam(0), TexFieldMapChannel), CParamValue::fromInt(2), 0, &error));
+	EXPECT_TRUE(error.contains("map channel")) << error.toStdString();
+	EXPECT_FALSE(doc->setParam(id, CParamKey(P_bColorVertex), CParamValue::fromBool(!doc->node(id)->params().bColorVertex), 0, &error));
+	EXPECT_EQ(steps, doc->undoStack()->count());
+	// what builds the material is edited
+	EXPECT_TRUE(doc->canEditParam(id, CParamKey(P_bTwoSided)));
+	EXPECT_TRUE(doc->canEditParam(id, CParamKey(P_cDiffuse)));
+	EXPECT_TRUE(doc->canEditParam(id, CParamKey(textureParam(0), TexFieldWrapU)));
+	EXPECT_TRUE(doc->canEditParam(id, CParamKey(P_bExportTextureMatrix)));
+	// the placement is baked into the UVs without the texture matrix, a texture matrix with it
+	ASSERT_FALSE(doc->node(id)->params().bExportTextureMatrix);
+	if (doc->node(id)->params().Slots[0].Kind == TexMapNone)
+		ASSERT_TRUE(doc->setTexMapKind(id, 0, TexMapBitmap, &error)) << error.toStdString();
+	EXPECT_FALSE(doc->canEditParam(id, CParamKey(textureParam(0), TexFieldUOffset), &error));
+	EXPECT_TRUE(error.contains("Export texture matrix")) << error.toStdString();
+	ASSERT_TRUE(doc->setParam(id, CParamKey(P_bExportTextureMatrix), CParamValue::fromBool(true), 0, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->setParam(id, CParamKey(textureParam(0), TexFieldUOffset), CParamValue::fromFloat(0.25f), 0, &error)) << error.toStdString();
+	EXPECT_FALSE(doc->setParam(id, CParamKey(P_bExportTextureMatrix), CParamValue::fromBool(false), 0, &error));
+	EXPECT_TRUE(error.contains("back to their defaults")) << error.toStdString();
+	ASSERT_TRUE(doc->setParam(id, CParamKey(textureParam(0), TexFieldUOffset), CParamValue::fromFloat(0.f), 0, &error)) << error.toStdString();
+	EXPECT_TRUE(doc->setParam(id, CParamKey(P_bExportTextureMatrix), CParamValue::fromBool(false), 0, &error)) << error.toStdString();
+	// the tracks of a generic model are its sidecar's
+	EXPECT_TRUE(doc->canEditTrack(id, 0, TexMatUOffset));
+	// as it was
+	doc->undoStack()->setIndex(steps);
+}
+
+} // namespace
+
+TEST_F(CUTMtledDocAssimp, ThePartsOfTheMeshAreNotEditable)
+{
+	// converted (no NeL data) and imported (built keys only): the mesh of the shapes comes from the model
+	// file whatever the binding
+	m_Project.write("props/model.obj.nel.gltf",
+	    "{\"asset\":{\"version\":\"2.0\"},\"materials\":[{\"name\":\"Stone\",\"extras\":{\"nel_mtl\":1,\"nel_flags\":4,\"nel_lighted\":false}}]}");
+	{
+		CSession session;
+		CDocument *doc = open(session);
+		ASSERT_TRUE(doc && doc->isLoaded());
+		const TNodeId wood = named(doc, "Wood");
+		const TNodeId stone = named(doc, "Stone");
+		ASSERT_EQ(BindingConverted, doc->node(wood)->binding());
+		ASSERT_EQ(BindingImported, doc->node(stone)->binding());
+		{
+			SCOPED_TRACE("converted");
+			expectTheMeshIsTheFiles(doc, wood);
+		}
+		{
+			SCOPED_TRACE("imported");
+			expectTheMeshIsTheFiles(doc, stone);
+		}
+		// saved, the two have their authoring record
+		ASSERT_TRUE(doc->setParam(wood, CParamKey(P_bTwoSided), CParamValue::fromBool(true)));
+		ASSERT_TRUE(doc->setParam(stone, CParamKey(P_bTwoSided), CParamValue::fromBool(true)));
+		QString error;
+		ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	}
+	CSession session;
+	CDocument *doc = open(session);
+	ASSERT_TRUE(doc && doc->isLoaded());
+	const TNodeId wood = named(doc, "Wood");
+	ASSERT_EQ(BindingScript, doc->node(wood)->binding());
+	SCOPED_TRACE("script");
+	expectTheMeshIsTheFiles(doc, wood);
 }
 
 TEST_F(CUTMtledDocAssimp, ATrackOfAGenericModelIsKeptButNotPlayed)

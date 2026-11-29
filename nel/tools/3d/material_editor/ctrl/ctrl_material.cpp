@@ -151,8 +151,10 @@ bool controlState(const IMaterialEditTarget *target, const NLMTL::CParamKey &key
 		reason = target->readOnlyReason();
 		return false;
 	}
+	// what the document refuses lasts (a part of the mesh of a model file, the file version): its reason
+	// goes before that of the script's rules for the current values
 	QString refused;
-	if (enabled && !target->canEditParam(key, refused))
+	if (!target->canEditParam(key, refused))
 	{
 		enabled = false;
 		reason = refused;
@@ -874,14 +876,19 @@ void methodRename(CEditorCtrl &ctrl, CCtrlCall &call)
 	call.reply(r);
 }
 
-CJsonValue trackJson(uint slot, uint coord, const NLMTL::CParamTrack &track)
+CJsonValue trackJson(uint slot, uint coord, const NLMTL::CParamTrack &track, const NLMTLDOC::CDocument *doc, TMaterialId id)
 {
 	CJsonValue t = CJsonValue::object();
 	t.set("slot", slot + 1);
 	t.set("coord", s_CoordNames[coord]);
 	t.set("field", NLMTL::texFieldInfo(NLMTL::texMatCoordField((NLMTL::TTexMatCoord)coord)).Name);
 	t.set("interpolation", track.Interpolation == NLMTL::CParamTrack::Linear ? "linear" : (track.Interpolation == NLMTL::CParamTrack::Bezier ? "bezier" : "other"));
-	t.set("editable", track.Interpolation == NLMTL::CParamTrack::Linear);
+	// what the document says of its keys (a linear track, a file that can take the edit), with the reason
+	QString reason;
+	const bool editable = doc ? doc->canEditTrack((NLMTLDOC::TNodeId)id, slot, (NLMTL::TTexMatCoord)coord, &reason) : track.Interpolation == NLMTL::CParamTrack::Linear;
+	t.set("editable", editable);
+	if (!editable && !reason.isEmpty())
+		t.set("reason", toJson(reason));
 	if (!track.ControllerClass.empty())
 		t.set("controller", track.ControllerClass);
 	if (track.HasRange)
@@ -911,6 +918,7 @@ void methodTracks(CEditorCtrl &ctrl, CCtrlCall &call)
 	IMaterialEditTarget *target = callTarget(ctrl, call, document, id);
 	if (!target)
 		return;
+	const NLMTLDOC::CDocument *doc = docOf(ctrl, document);
 	CJsonValue tracks = CJsonValue::array();
 	for (uint slot = 0; slot < NLMTL::NumTextureSlots; ++slot)
 	{
@@ -918,7 +926,7 @@ void methodTracks(CEditorCtrl &ctrl, CCtrlCall &call)
 		{
 			const NLMTL::CParamTrack &track = target->params().Slots[slot].Tracks[coord];
 			if (!track.empty())
-				tracks.push(trackJson(slot, coord, track));
+				tracks.push(trackJson(slot, coord, track, doc, id));
 		}
 	}
 	CJsonValue r = CJsonValue::object().set("material", (uint64)id).set("tracks", tracks).set("ticks_per_second", s_TicksPerSecond);
@@ -946,6 +954,12 @@ void methodSetTrack(CEditorCtrl &ctrl, CCtrlCall &call)
 	if (current.Interpolation != NLMTL::CParamTrack::Linear)
 	{
 		call.fail("the track is not linear: its keys are kept as information and not edited");
+		return;
+	}
+	QString why;
+	if (!doc->canEditTrack((NLMTLDOC::TNodeId)id, slot, (NLMTL::TTexMatCoord)coord, &why))
+	{
+		call.fail(toUtf8("the keys of the track cannot be edited: " + why));
 		return;
 	}
 	NLMTL::CParamTrack track = current;
@@ -977,7 +991,7 @@ void methodSetTrack(CEditorCtrl &ctrl, CCtrlCall &call)
 		call.fail(toUtf8("the keys were refused: " + error));
 		return;
 	}
-	CJsonValue r = trackJson(slot, coord, target->params().Slots[slot].Tracks[coord]);
+	CJsonValue r = trackJson(slot, coord, target->params().Slots[slot].Tracks[coord], doc, id);
 	r.set("undo_text", toJson(document->undoStack()->undoText()));
 	r.set("dirty", document->isDirty());
 	call.reply(r);
@@ -1190,8 +1204,10 @@ void registerMaterialMethods(CEditorCtrl &ctrl)
 	addMethod(ctrl, "material.get",
 	    "The parameters of a material by the catalogue's names: each with its value (stored units: percent as a fraction, colours [r, g, b] 0 to 1, drop-downs their "
 	    "item from 1 with its text), whether its control takes edits now and the reason when not (the script's rules for the current values, the document, the file "
-	    "version), its label, rollout, range, items and tooltip; the eight texture slots with their texmap, files and how they resolve, placement, animated "
-	    "coordinates, and which texture changes are possible. keys narrows it to some names, rollout to one rollout; details false leaves out labels and ranges.",
+	    "version, a part of the mesh of a model file: the map channel, the crop, the placement without an exported texture matrix, the vertex colour and alpha, the "
+	    "lightmap channel, with what to do instead), its label, rollout, range, items and tooltip; the eight texture slots with their texmap, files and how they "
+	    "resolve, placement, animated coordinates, and which texture changes are possible; the problems of the material, the information that the view shows a "
+	    "LightMap material without its lightmaps among them. keys narrows it to some names, rollout to one rollout; details false leaves out labels and ranges.",
 	    materialArgs()
 	        .strings("keys", "Only these parameters: names of the catalogue, or <texture parameter>.<field> (tTexture_1.uOffset).", 400)
 	        .str("rollout", "Only the parameters of this rollout, by its title (NeL Basic Parameters...).", false, 128)
@@ -1228,7 +1244,8 @@ void registerMaterialMethods(CEditorCtrl &ctrl)
 	    materialArgs().str("new_name", "The new name.", true, 256), 0, [c](CCtrlCall &call) { methodRename(*c, call); });
 	addMethod(ctrl, "material.tracks",
 	    "The animation keys of the texture matrix coordinates of a material (u_offset, v_offset, u_tiling, v_tiling, w_angle per texture slot): interpolation, "
-	    "whether they can be edited (linear tracks), the controller of the others, the range, and each key in ticks (4800 a second), seconds and value.",
+	    "whether they can be edited and the reason when not (a track that is not linear, a .max file that cannot write it, a glTF of the .max converter, whose "
+	    "animation is a built blob an edit does not build again), the controller of the others, the range, and each key in ticks (4800 a second), seconds and value.",
 	    materialArgs(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodTracks(*c, call); });
 	addMethod(ctrl, "material.set_track",
 	    "Replaces the keys of a linear animation track of a texture slot coordinate, one undo step: keys as [[ticks, value], ...], ticks 4800 a second; an empty list "
@@ -1239,8 +1256,8 @@ void registerMaterialMethods(CEditorCtrl &ctrl)
 	        .list("keys", "The keys, [[ticks, value], ...].", 10000, true),
 	    0, [c](CCtrlCall &call) { methodSetTrack(*c, call); });
 	addMethod(ctrl, "material.convert",
-	    "Turns a Standard material into a NeL Material with the parameters shown for it, as Convert to NeL Material, one undo step; refused with the reason where it "
-	    "cannot be done yet.",
+	    "Turns a Standard material into a NeL Material with the parameters shown for it, as Convert to NeL Material, one undo step; refused with the reason where the "
+	    "backend does not (a .max file, where the editor writes no new material; a model file, whose materials are NeL Materials already).",
 	    materialArgs(), 0, [c](CCtrlCall &call) { methodConvert(*c, call); });
 	addMethod(ctrl, "material.sub_material_enabled",
 	    "Switches a slot of a Multi/Sub-Object on or off, as its check box in the Multi/Sub-Object panel; refused with the reason where the structure cannot be edited.",

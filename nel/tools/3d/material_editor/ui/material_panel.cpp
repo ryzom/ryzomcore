@@ -204,9 +204,9 @@ void CMaterialPanel::setTarget(IMaterialEditTarget *target)
 	updateState();
 }
 
-void CMaterialPanel::setSaveMessages(const QStringList &lines)
+void CMaterialPanel::setSaveNotes(const QStringList &lines)
 {
-	m_SaveMessages = lines;
+	m_SaveNotes = lines;
 	updateState();
 }
 
@@ -239,7 +239,7 @@ void CMaterialPanel::updateState()
 		}
 	}
 	// what the last save of the model said, whichever material is shown
-	for (const QString &line : m_SaveMessages)
+	for (const QString &line : m_SaveNotes)
 	{
 		lines << "Last save: " + line;
 		html << QString("<span style=\"color:%1\"><b>Last save:</b> %2</span>").arg(amber, line.toHtmlEscaped());

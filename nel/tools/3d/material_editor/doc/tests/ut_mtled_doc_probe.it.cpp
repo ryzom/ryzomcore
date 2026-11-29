@@ -282,7 +282,9 @@ TEST_F(CUTMtledDocProbe, TheSessionProbesBeforeItLoads)
 	ASSERT_TRUE(async);
 	EXPECT_EQ(LoadProbing, async->loadState());
 	EXPECT_TRUE(session.probe()->running(async->path()));
+	// the probe, then the load in a thread of its own, as for a .max file
 	EXPECT_TRUE(waitFor([async]() { return async->loadState() != LoadProbing; }, 120000));
+	EXPECT_TRUE(waitFor([async]() { return !async->isLoading(); }, 120000));
 	EXPECT_TRUE(async->isLoaded()) << async->lastMessage().toStdString();
 }
 

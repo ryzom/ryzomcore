@@ -151,7 +151,8 @@ public:
 	std::vector<SPreviewNode> previewNodes() const override;
 	NL3D::CAnimation *buildNodeAnimation(quint32 node) const override;
 	QString loadSummary() const override;
-	QStringList saveMessages() const override;
+	QStringList saveNotes() const override;
+	quint64 contentRevision() const override { return m_ContentRevision; }
 	SStorageState storageState() const override;
 	bool setStorageInFile(bool inFile, QString &error) override;
 
@@ -171,6 +172,7 @@ private:
 	CDocumentMaterialList *m_List;
 	std::map<NLMTLDOC::TNodeId, std::unique_ptr<CDocumentEditTarget>> m_Targets;
 	bool m_ChangedOnDisk = false;
+	quint64 m_ContentRevision = 1;
 
 	struct SWaterView
 	{
@@ -185,7 +187,9 @@ private:
 
 /**
  * The models of a CSession for the window. Opening goes through the session (the probe child, then
- * the load); a document is handed to the window once it is loaded.
+ * the load); a document is handed to the window once it is loaded. A revert (CDocument::startRevert)
+ * tells its progress and its failure as an open does (loadProgress, loadFailed); a model whose revert
+ * failed is no open document any more, and opening it again opens it as a model that failed to open.
  */
 class CDocumentSessionBinding : public IDocumentSession
 {
@@ -209,6 +213,8 @@ public:
 
 private:
 	CDocumentBindingDocument *wrap(NLMTLDOC::CDocument *document);
+	/// The wrapper of an open model; NULL for one whose revert failed.
+	CDocumentBindingDocument *shown(const QString &path) const;
 	static QString key(const QString &path);
 
 	NLMTLDOC::CSession *m_Session;

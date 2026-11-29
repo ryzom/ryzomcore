@@ -324,11 +324,15 @@ SBackendCapabilities CMaxBackend::capabilities() const
 	c.CanRename = true;
 	c.CanEditSubMaterials = false;
 	c.SubMaterialsUnavailable = "The slots of a Multi/Sub-Object in a .max file (their number, order and on/off switches) change with new objects in "
-	                            "the scene, which the editor does not write yet: change them in the modelling program.";
+	                            "the scene, which the editor does not write: change them in the modelling program.";
 	c.CanAddMaterial = false;
-	c.AddMaterialUnavailable = "New materials in a .max file are not available yet.";
+	c.AddMaterialUnavailable = "The editor edits the materials a .max file has and creates none: add the material in the modelling program and "
+	                           "assign it to its objects there.";
 	c.CanConvertStandard = false;
-	c.ConvertStandardUnavailable = "Converting a material of a .max file to a NeL Material is not available yet.";
+	c.ConvertStandardUnavailable = "The editor does not turn a Standard material of a .max file into a NeL Material, as it writes no new "
+	                               "material: make it a NeL Material in the modelling program.";
+	c.CanChooseStorage = false;
+	c.ChooseStorageUnavailable = "A .max file holds its NeL materials itself.";
 	return c;
 }
 
@@ -551,11 +555,23 @@ const NLMTL::CMaterialParams *CMaxBackend::materialParams(CSceneClass *mtl) cons
 bool CMaxBackend::rebuildShapes(const CDocument &document, const std::vector<TNodeId> &nodes, std::vector<TShapeUpdate> &updates,
     QString &error)
 {
+	return rebuild(document, nodes, updates, error, true) == RebuildDone;
+}
+
+TRebuildOutcome CMaxBackend::tryRebuildShapes(const CDocument &document, const std::vector<TNodeId> &nodes, std::vector<TShapeUpdate> &updates,
+    QString &error)
+{
+	return rebuild(document, nodes, updates, error, false);
+}
+
+TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const std::vector<TNodeId> &nodes, std::vector<TShapeUpdate> &updates, QString &error,
+    bool wait)
+{
 	updates.clear();
 	if (!m_Scene.Scene)
 	{
 		error = "The scene is not loaded.";
-		return false;
+		return RebuildFailed;
 	}
 	std::set<TNodeId> wanted(nodes.begin(), nodes.end());
 	for (size_t i = 0; i < nodes.size(); ++i)
@@ -583,9 +599,18 @@ bool CMaxBackend::rebuildShapes(const CDocument &document, const std::vector<TNo
 		}
 	}
 	if (indices.empty())
-		return true;
+		return RebuildDone;
 
-	std::lock_guard<std::mutex> lock(s_SharedBuild);
+	std::unique_lock<std::mutex> lock(s_SharedBuild, std::defer_lock);
+	if (wait)
+	{
+		lock.lock();
+	}
+	else if (!lock.try_lock())
+	{
+		error = "Another model loads in the background and holds the shared shape build: the shapes are built again when it has loaded.";
+		return RebuildBusy;
+	}
 	MAXSHAPE::dropChangedSceneCaches();
 	MAXSHAPE::SSceneShapes shapes;
 	m_Building = &document;
@@ -642,7 +667,7 @@ bool CMaxBackend::rebuildShapes(const CDocument &document, const std::vector<TNo
 		}
 		updates.push_back(TShapeUpdate(index, d));
 	}
-	return true;
+	return RebuildDone;
 }
 
 void CMaxBackend::collectChanges(const CDocument &document, CMaxMaterialWriter &writer, bool apply, QStringList &problems, QStringList &notes,
@@ -727,8 +752,17 @@ bool CMaxBackend::save(const CDocument &document, QString &error)
 bool CMaxBackend::save(const CDocument &document, bool overwriteChanged, QString &error)
 {
 	// The view reload and the caches of referenced scenes are the shape build's shared state, which
-	// a load in a thread of its own may be filling: one at a time
-	std::lock_guard<std::mutex> lock(s_SharedBuild);
+	// a load in a thread of its own may be filling: one at a time, and the window does not wait
+	std::unique_lock<std::mutex> lock(s_SharedBuild, std::try_to_lock);
+	if (!lock.owns_lock())
+	{
+		m_Written.clear();
+		m_SaveNotes.clear();
+		error = QString("'%1' was not saved: another model loads in the background and holds the shared shape build, which the save reloads the view "
+		                "with. Save again when it has opened.")
+		            .arg(m_Context.Path);
+		return false;
+	}
 	return saveLocked(document, overwriteChanged, error);
 }
 
@@ -971,6 +1005,12 @@ bool CMaxBackend::canEditParam(const CDocument &document, TNodeId id, const NLMT
 	return paramWritable(id, key, reason);
 }
 
+bool CMaxBackend::canEditTrack(const CDocument &document, TNodeId id, uint slot, NLMTL::TTexMatCoord coord, QString *reason) const
+{
+	(void)document;
+	return trackWritable(id, slot, coord, reason);
+}
+
 bool CMaxBackend::canWriteParams(const CDocument &document, TNodeId id, const NLMTL::CMaterialParams &after, QString *reason) const
 {
 	if (!m_SaveUnavailable.isEmpty() || !m_LoadedWriter)
@@ -1022,7 +1062,8 @@ NL3D::CAnimation *CMaxBackend::buildAnimation(const CDocument &document, int sha
 {
 	(void)document;
 	// the tracks of the node as the shape process writes them (transform, texture matrices of its
-	// animated materials, morphs), read from the scene: edits of animation keys are not in it yet
+	// animated materials, morphs), read from the scene as it was loaded or last saved: keys edited since
+	// are not in it
 	if (shape < 0 || shape >= (int)m_ShapeNodes.size() || !m_ShapeNodes[shape])
 		return nullptr;
 	std::lock_guard<std::mutex> lock(s_SharedBuild);

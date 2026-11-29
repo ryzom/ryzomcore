@@ -31,6 +31,7 @@
 #include <QTimer>
 #include <QUndoStack>
 
+#include <nel/misc/debug.h>
 #include <nel/misc/path.h>
 #include <nel/3d/material.h>
 #include <nel/3d/texture_cube.h>
@@ -39,12 +40,10 @@
 #include <nel/3d/water_shape.h>
 
 #include <algorithm>
+#include <atomic>
 #include <thread>
 
 #include "backend.h"
-#ifdef NL_MTLED_WITH_ASSIMP
-#include "backend_assimp.h"
-#endif
 #include "commands.h"
 #include "param_diff.h"
 #include "session.h"
@@ -152,6 +151,8 @@ CDocument::CDocument(CSession *session, const QString &path, TDocumentKind kind,
     , m_UndoStack(new QUndoStack(this))
     , m_LastInteraction(0)
     , m_RebuildTimer(new QTimer(this))
+    , m_WaitingForBuild(false)
+    , m_Reloading(false)
 {
 	if (m_Backend)
 		m_Capabilities = m_Backend->capabilities();
@@ -165,11 +166,20 @@ CDocument::CDocument(CSession *session, const QString &path, TDocumentKind kind,
 
 CDocument::~CDocument()
 {
-	// a load in the background uses the backend: it ends first
-	if (m_Job && m_Job->Thread.joinable())
-		m_Job->Thread.join();
+	// a load in the background uses the backend: it ends first, and what waited for the shared build
+	// it held may run
+	const bool running = m_Job && m_Job->Thread.joinable();
+	waitForLoadThread();
+	if (running && m_Session)
+		m_Session->sharedBuildReleased();
 	// The commands refer to the document
 	m_UndoStack->clear();
+}
+
+void CDocument::waitForLoadThread()
+{
+	if (m_Job && m_Job->Thread.joinable())
+		m_Job->Thread.join();
 }
 
 QString CDocument::lastMessage() const
@@ -227,7 +237,9 @@ bool CDocument::canEdit(TNodeId id, QString *reason) const
 {
 	QString why;
 	const CMaterialNode *n = node(id);
-	if (m_LoadState != LoadLoaded)
+	if (m_Reloading)
+		why = "The file is being loaded again: it takes edits when the load is done.";
+	else if (m_LoadState != LoadLoaded)
 		why = "The file is not loaded.";
 	else if (readOnly())
 		why = m_ReadOnlyReason;
@@ -329,6 +341,15 @@ void CDocument::runScheduledRebuild()
 	flushRebuild(nullptr);
 }
 
+void CDocument::retryQueuedRebuild()
+{
+	if (!m_WaitingForBuild)
+		return;
+	m_WaitingForBuild = false;
+	if (!m_PendingRebuild.empty() && !m_RebuildTimer->isActive())
+		m_RebuildTimer->start();
+}
+
 bool CDocument::flushRebuild(QString *error)
 {
 	m_RebuildTimer->stop();
@@ -336,6 +357,7 @@ bool CDocument::flushRebuild(QString *error)
 		return true;
 	std::vector<TNodeId> nodes(m_PendingRebuild.begin(), m_PendingRebuild.end());
 	m_PendingRebuild.clear();
+	m_WaitingForBuild = false;
 	if (!m_Backend || m_LoadState != LoadLoaded)
 		return true;
 
@@ -358,8 +380,22 @@ bool CDocument::flushRebuild(QString *error)
 			failure = QString("The shapes of '%1' are not built again: %2").arg(n->name(), fromUtf8(errors[0]));
 	}
 	std::vector<TShapeUpdate> updates;
-	if (failure.isEmpty() && !m_Backend->rebuildShapes(*this, nodes, updates, failure) && failure.isEmpty())
-		failure = "The shapes cannot be built again.";
+	if (failure.isEmpty())
+	{
+		const TRebuildOutcome outcome = m_Backend->tryRebuildShapes(*this, nodes, updates, failure);
+		if (outcome == RebuildBusy)
+		{
+			// another document's load holds the shared build: the rebuild waits for its end, and the view
+			// shows the shapes as they are meanwhile (the window never waits for the load)
+			m_PendingRebuild.insert(nodes.begin(), nodes.end());
+			m_WaitingForBuild = true;
+			if (error)
+				*error = failure;
+			return false;
+		}
+		if (outcome == RebuildFailed && failure.isEmpty())
+			failure = "The shapes cannot be built again.";
+	}
 	if (!failure.isEmpty())
 	{
 		if (error)
@@ -826,16 +862,30 @@ bool CDocument::setTexMapKind(TNodeId id, uint slot, TTexMapKind kind, QString *
 	return pushParamsCommand(id, after, 0, QString("Texture slot %1: %2").arg(slot + 1).arg(names[kind]), true, error);
 }
 
-bool CDocument::setTrack(TNodeId id, uint slot, TTexMatCoord coord, const CParamTrack &track, int interaction, QString *error)
+bool CDocument::canEditTrack(TNodeId id, uint slot, TTexMatCoord coord, QString *reason) const
 {
-	if (!checkEditable(id, error))
+	if (!canEdit(id, reason))
 		return false;
 	QString why;
 	if (slot >= NumTextureSlots || (uint)coord >= (uint)NumTexMatCoords)
 		why = "There is no such animation track.";
 	else if (node(id)->params().Slots[slot].Tracks[coord].Interpolation != CParamTrack::Linear)
 		why = "Only linear tracks can be edited; the keys of other controllers are shown for information.";
-	else if (track.Interpolation != CParamTrack::Linear || !track.ControllerClass.empty())
+	else if (m_Backend && !m_Backend->canEditTrack(*this, id, slot, coord, &why) && why.isEmpty())
+		why = "The keys of the track cannot be written back into the file.";
+	if (why.isEmpty())
+		return true;
+	if (reason)
+		*reason = why;
+	return false;
+}
+
+bool CDocument::setTrack(TNodeId id, uint slot, TTexMatCoord coord, const CParamTrack &track, int interaction, QString *error)
+{
+	if (!canEditTrack(id, slot, coord, error))
+		return false;
+	QString why;
+	if (track.Interpolation != CParamTrack::Linear || !track.ControllerClass.empty())
 		why = "An edited track is a linear track.";
 	else
 	{
@@ -1096,27 +1146,26 @@ void CDocument::notifyStructure()
 }
 
 // ---------------------------------------------------------------------------------------------
-// Where the NeL data of an assimp model is saved. The backend interface has no notion of it: the
-// assimp backend's own functions hold it.
+// Where the NeL data of the materials is saved (IBackend::metadataStorage)
+
+namespace {
+
+/// The editor's setting for the models loaded after it changes (SLoadContext::PreferStorageInFile).
+std::atomic<bool> s_PreferStorageInFile(false);
+
+} // namespace
 
 SMetadataStorage CDocument::metadataStorage() const
 {
 	SMetadataStorage s;
-#ifdef NL_MTLED_WITH_ASSIMP
-	const CAssimpBackend *assimp = dynamic_cast<const CAssimpBackend *>(m_Backend.get());
-	if (!assimp || m_LoadState != LoadLoaded)
+	if (!m_Backend || !m_Capabilities.CanChooseStorage || m_LoadState != LoadLoaded)
 		return s;
-	s.Applies = true;
-	s.InFile = assimp->storage() == CAssimpBackend::StorageModelFile;
-	const CAssimpBackend::TStorage other = s.InFile ? CAssimpBackend::StorageSidecar : CAssimpBackend::StorageModelFile;
-	s.CanChoose = assimp->canStoreIn(other, &s.Reason);
-	if (s.CanChoose && readOnly())
+	s = m_Backend->metadataStorage();
+	if (s.Applies && s.CanChoose && readOnly())
 	{
 		s.CanChoose = false;
 		s.Reason = m_ReadOnlyReason;
 	}
-	s.Note = assimp->storageNote();
-#endif
 	return s;
 }
 
@@ -1124,8 +1173,11 @@ bool CDocument::setMetadataStorage(bool inFile, QString *error)
 {
 	const SMetadataStorage s = metadataStorage();
 	QString why;
-	if (!s.Applies)
-		why = "A .max file holds its NeL materials itself.";
+	if (!m_Capabilities.CanChooseStorage)
+		why = m_Capabilities.ChooseStorageUnavailable.isEmpty() ? QString("This model has no choice of where its NeL data is kept.")
+		                                                        : m_Capabilities.ChooseStorageUnavailable;
+	else if (!s.Applies)
+		why = "The file is not loaded.";
 	else if (s.InFile == inFile)
 		return true;
 	else if (!s.CanChoose)
@@ -1142,21 +1194,20 @@ bool CDocument::setMetadataStorage(bool inFile, QString *error)
 
 void setPreferredMetadataStorage(bool inFile)
 {
-#ifdef NL_MTLED_WITH_ASSIMP
-	CAssimpBackend::setPreferredStorage(inFile ? CAssimpBackend::StorageModelFile : CAssimpBackend::StorageSidecar);
-#else
-	(void)inFile;
-#endif
+	s_PreferStorageInFile = inFile;
+}
+
+bool preferredMetadataStorage()
+{
+	return s_PreferStorageInFile.load();
 }
 
 void CDocument::applyMetadataStorage(bool inFile)
 {
-#ifdef NL_MTLED_WITH_ASSIMP
-	if (CAssimpBackend *assimp = dynamic_cast<CAssimpBackend *>(m_Backend.get()))
-		assimp->setStorage(inFile ? CAssimpBackend::StorageModelFile : CAssimpBackend::StorageSidecar);
-#else
-	(void)inFile;
-#endif
+	// the command's do was allowed by metadataStorage(), its undo goes back to where the data is
+	QString why;
+	if (m_Backend && !m_Backend->setMetadataStorage(inFile, &why))
+		nlwarning("The NeL data of '%s' cannot be put %s: %s", toUtf8(m_Path).c_str(), inFile ? "into the model file" : "into the sidecar", toUtf8(why).c_str());
 	emit metadataStorageChanged();
 }
 
@@ -1179,8 +1230,15 @@ QString CDocument::loadStageText() const
 
 void CDocument::setFailed(const QString &message, const std::vector<SProblem> &messages)
 {
+	// a revert that fails ends as an open that fails: the content of the last load goes too
+	const bool reloading = m_Reloading;
+	m_Reloading = false;
+	m_ReloadBackend.reset();
+	if (reloading)
+		m_Messages.clear();
 	m_LoadState = LoadFailed;
 	m_PendingRebuild.clear();
+	m_WaitingForBuild = false;
 	m_RebuildTimer->stop();
 	m_Nodes.clear();
 	m_LoadedNodes.clear();
@@ -1188,6 +1246,8 @@ void CDocument::setFailed(const QString &message, const std::vector<SProblem> &m
 	m_Shapes.clear();
 	m_Messages.insert(m_Messages.end(), messages.begin(), messages.end());
 	m_Messages.push_back(SProblem(SeverityError, ProblemLoad, message));
+	if (reloading)
+		emit structureChanged();
 	emit loadFailed(message);
 }
 
@@ -1233,7 +1293,9 @@ SLoadContext CDocument::loadContext() const
 		context.Graphics = m_Session->graphics();
 		context.AssetPaths = &m_Session->assetPaths();
 		context.Options = m_Session->options();
+		context.ConfigMessages = m_Session->configurationMessages();
 	}
+	context.PreferStorageInFile = preferredMetadataStorage();
 	return context;
 }
 
@@ -1290,7 +1352,8 @@ void CDocument::startBackgroundLoad()
 	job->Context = loadContext();
 	stampBeforeRead();
 	m_Job = job;
-	IBackend *backend = m_Backend.get();
+	// a revert loads into a new backend: the window keeps using this one until the load is done
+	IBackend *backend = m_Reloading && m_ReloadBackend ? m_ReloadBackend.get() : m_Backend.get();
 	QPointer<CDocument> self(this);
 	QObject *receiver = m_Session ? (QObject *)m_Session : (QObject *)this;
 	job->Thread = std::thread([job, backend, self, receiver]() {
@@ -1321,9 +1384,34 @@ void CDocument::finishBackgroundLoad(const std::shared_ptr<SLoadJob> &job)
 	if (m_Job != job)
 		return;
 	m_Job.reset();
-	if (m_LoadState != LoadLoading)
+	if (m_LoadState == LoadLoading)
+	{
+		if (m_Reloading)
+			finishReload(job->Ok, job->Result);
+		else
+			finishLoad(job->Ok, job->Result, nullptr);
+	}
+	// the load no longer holds the shared build: what waited for it runs
+	if (m_Session)
+		m_Session->sharedBuildReleased();
+}
+
+void CDocument::finishReload(bool ok, SLoadResult &result)
+{
+	if (!ok)
+	{
+		setFailed(result.Error.isEmpty() ? QString("'%1' does not load.").arg(m_Path) : result.Error, result.Messages);
 		return;
-	finishLoad(job->Ok, job->Result, nullptr);
+	}
+	m_Reloading = false;
+	// the backend of the new load, its content and its capabilities
+	m_Backend = std::move(m_ReloadBackend);
+	m_Capabilities = m_Backend->capabilities();
+	m_Messages.clear();
+	takeLoadResult(result);
+	emit structureChanged();
+	emit metadataStorageChanged();
+	emit reverted();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1359,15 +1447,10 @@ TSaveResult CDocument::save(TSaveMode mode, QString *error)
 	for (std::map<TNodeId, CMaterialNode>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
 		if (isEditedSinceLoad(it->first))
 			edited.insert(it->first);
-	m_SaveMessages.clear();
 	QString failure;
-	m_LastSaveNotes.clear();
 	const bool done = m_Backend->save(*this, mode == SaveOverwrite, failure);
-	// what the save said besides its result
-#ifdef NL_MTLED_WITH_ASSIMP
-	if (CAssimpBackend *assimp = dynamic_cast<CAssimpBackend *>(m_Backend.get()))
-		m_SaveMessages = assimp->saveMessages();
-#endif
+	// what the save said besides its result, whether it wrote or not
+	setSaveNotes(m_Backend->saveNotes());
 	if (!done)
 	{
 		if (error)
@@ -1402,12 +1485,7 @@ TSaveResult CDocument::save(TSaveMode mode, QString *error)
 	}
 	m_LoadedNodes = m_Nodes;
 	m_UndoStack->setClean();
-	m_LastSaveNotes = m_Backend->saveNotes();
-	// one list for the user: the notes of the backend join the messages of the save
-	m_SaveMessages += m_LastSaveNotes;
 	emit saved();
-	if (!m_LastSaveNotes.isEmpty())
-		emit savedWithNotes(m_LastSaveNotes);
 	// the place of the data is the saved one now (a move is done)
 	emit metadataStorageChanged();
 	return SaveOk;
@@ -1418,8 +1496,58 @@ bool CDocument::canOverwriteChanged() const
 	return m_Backend && m_Backend->canOverwriteChanged();
 }
 
+void CDocument::setSaveNotes(const QStringList &notes)
+{
+	m_SaveNotes = notes;
+	emit saveNotesChanged(m_SaveNotes);
+}
+
+bool CDocument::startRevert(QString *error)
+{
+	if (isLoading())
+	{
+		if (error)
+			*error = m_Reloading ? QString("'%1' is being loaded again already.").arg(m_Path)
+			                     : QString("'%1' is still loading: it can be loaded again once it opened or failed.").arg(m_Path);
+		return false;
+	}
+	std::unique_ptr<IBackend> fresh = m_Backend ? m_Backend->newInstance() : std::unique_ptr<IBackend>();
+	// as an open without the session's background loads, at once
+	if (!m_Session || !m_Session->backgroundLoads() || !fresh)
+		return revert(error);
+	// the edits go now (the user chose to drop them); the content of the last load stays shown,
+	// read-only, until the new load replaces it
+	m_UndoStack->clear();
+	if (!m_SaveNotes.isEmpty())
+		setSaveNotes(QStringList());
+	m_Reloading = true;
+	m_ReloadBackend = std::move(fresh);
+	m_PendingRebuild.clear();
+	m_WaitingForBuild = false;
+	m_RebuildTimer->stop();
+	emit structureChanged();
+	if (m_Session->probing() && m_Session->probe())
+	{
+		// the probe child first, as an open does (CSession::takeProbeResult goes on with the load)
+		m_LoadState = LoadProbing;
+		emit loadStage(loadStageText());
+		m_Session->probe()->start(m_Path);
+	}
+	else
+	{
+		m_Session->loadDocument(this, false);
+	}
+	return true;
+}
+
 bool CDocument::revert(QString *error)
 {
+	if (isLoading())
+	{
+		if (error)
+			*error = QString("'%1' is still loading: it can be loaded again once it opened or failed.").arg(m_Path);
+		return false;
+	}
 	if (m_Session && m_Session->probing() && m_Session->probe())
 	{
 		SProbeResult probe = m_Session->probe()->run(m_Path);
@@ -1432,7 +1560,8 @@ bool CDocument::revert(QString *error)
 	}
 	m_UndoStack->clear();
 	m_Messages.clear();
-	m_SaveMessages.clear();
+	if (!m_SaveNotes.isEmpty())
+		setSaveNotes(QStringList());
 	if (!loadNow(error))
 	{
 		emit structureChanged();

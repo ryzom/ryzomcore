@@ -101,6 +101,9 @@ public:
 	bool saveAll(QString &error);
 	bool revertActive(QString &error);
 	bool overwriteActive(QString &error);
+	/// Where the shown model keeps its NeL data, as its selector in the Material panel chooses: one undo
+	/// step of the model, and the default of the next glTF that holds none (the settings).
+	bool chooseStorage(bool inFile, QString &error);
 	/// The unsaved models.
 	QStringList dirtyFiles() const;
 
@@ -142,9 +145,9 @@ private:
 	void updateDiskBar();
 	/// The NeL data selector of the Material panel, for the shown model.
 	void updateStorage();
-	/// What the last save of a document said besides its result: the status line, and the Material
-	/// panel while the document is shown.
-	void showSaveMessages(IEditorDocument *document);
+	/// What the last save of a document said besides its result (IEditorDocument::saveNotes), in the
+	/// status line; the Material panel follows saveNotesChanged.
+	void showSaveNotes(IEditorDocument *document);
 	void onWindowActivated();
 	void onDriverReady();
 	bool saveDocument(IEditorDocument *document, QString &error);

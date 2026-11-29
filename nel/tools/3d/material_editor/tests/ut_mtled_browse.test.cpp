@@ -29,8 +29,10 @@
 #include <QImage>
 #include <QList>
 #include <QListView>
+#include <QMap>
 
 #include "icons.h"
+#include "project.h"
 #include "test_tree.h"
 #include "ui/folder_tree_model.h"
 #include "ui/material_list_model.h"
@@ -126,6 +128,56 @@ TEST(CUTMtledBrowse, folderTreeFindsAPath)
 #endif
 	model.setRootFolder(QString(), QString());
 	EXPECT_EQ(model.rowCount(), 0);
+}
+
+TEST(CUTMtledBrowse, folderTreeAtTheTopOfADrive)
+{
+	// --graphics X:/: a graphics folder that is the top of a drive, with a drive letter none of this
+	// machine's drives has; the folders are given as values, and every path the tree asks for is
+	// recorded
+	QMap<QString, QStringList> folders;
+	folders.insert("Q:/", QStringList() << "landscape"
+	                                    << "stuff");
+	folders.insert("Q:/stuff", QStringList() << "fyros");
+	folders.insert("Q:/stuff/fyros", QStringList());
+	folders.insert("Q:/landscape", QStringList());
+	QStringList asked;
+	CFolderTreeModel model;
+	model.setLister([&folders, &asked](const QString &folder) {
+		asked << folder;
+		return folders.value(folder);
+	});
+	model.setRootFolder("Q:/", "Q:");
+	const QModelIndex top = model.index(0, 0);
+	EXPECT_EQ(model.pathOf(top), QString("Q:/"));
+	EXPECT_TRUE(model.hasChildren(top));
+	EXPECT_EQ(childNames(model, top), QStringList() << "landscape"
+	                                                << "stuff");
+	const QModelIndex stuff = model.index(1, 0, top);
+	EXPECT_EQ(model.pathOf(stuff), QString("Q:/stuff"));
+	EXPECT_EQ(childNames(model, stuff), QStringList() << "fyros");
+	EXPECT_EQ(model.pathOf(model.index(0, 0, stuff)), QString("Q:/stuff/fyros"));
+	EXPECT_FALSE(model.hasChildren(model.index(0, 0, top)));
+
+	// a path inside the drive finds its item; one of another drive, or the drive's own path, as given
+	const QModelIndex fyros = model.indexOf("Q:/stuff/fyros");
+	ASSERT_TRUE(fyros.isValid());
+	EXPECT_EQ(model.pathOf(fyros), QString("Q:/stuff/fyros"));
+	EXPECT_EQ(model.indexOf("Q:/"), top);
+#ifdef Q_OS_WIN
+	EXPECT_EQ(model.indexOf("Q:\\stuff\\fyros"), fyros);
+#endif
+	EXPECT_FALSE(model.indexOf("P:/stuff/fyros").isValid());
+	EXPECT_FALSE(model.indexOf("Q:/nowhere").isValid());
+	for (const QString &folder : asked)
+		EXPECT_FALSE(folder.mid(2).contains("//")) << folder.toStdString();
+
+	// the same rule as the project's paths
+	EXPECT_EQ(CProject::childPath("Q:/", "stuff"), QString("Q:/stuff"));
+	EXPECT_EQ(CProject::childPath("Q:/stuff", "fyros"), QString("Q:/stuff/fyros"));
+	EXPECT_EQ(CProject::relativeTo("Q:/", "Q:/stuff/fyros"), QString("stuff/fyros"));
+	EXPECT_EQ(CProject::relativeTo("Q:/", "Q:/"), QString(""));
+	EXPECT_TRUE(CProject::relativeTo("Q:/stuff", "Q:/stuffing").isNull());
 }
 
 TEST(CUTMtledBrowse, modelsOfAFolder)

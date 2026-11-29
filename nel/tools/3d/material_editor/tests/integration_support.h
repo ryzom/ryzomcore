@@ -173,7 +173,8 @@ public:
 	QImage frame();
 	bool viewReady() const;
 
-	/// Waits for the posted work of the window (rebuilds, samples) to be done.
+	/// Waits for the loads of the open models (a revert in the background) and the posted work of the
+	/// window (rebuilds, samples) to be done.
 	void settle(int msecs = 300);
 
 private:

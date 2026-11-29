@@ -165,6 +165,8 @@ bool CFolderTreeModel::hasChildren(const QModelIndex &parent) const
 	const SNode *node = nodeOf(parent);
 	if (node->Listed)
 		return !node->Children.empty();
+	if (m_Lister)
+		return !m_Lister(node->Path).isEmpty();
 	// a quick look for one folder that is not hidden, without listing the branch
 	QDirIterator it(node->Path, QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden);
 	while (it.hasNext())
@@ -191,7 +193,7 @@ void CFolderTreeModel::list(SNode *node)
 	if (node->Listed)
 		return;
 	node->Listed = true;
-	const QStringList names = subfolders(node->Path);
+	const QStringList names = m_Lister ? m_Lister(node->Path) : subfolders(node->Path);
 	if (names.isEmpty())
 		return;
 	beginInsertRows(indexOfNode(node), 0, names.size() - 1);
@@ -199,7 +201,7 @@ void CFolderTreeModel::list(SNode *node)
 	{
 		std::unique_ptr<SNode> child(new SNode());
 		child->Name = names[i];
-		child->Path = node->Path + "/" + names[i];
+		child->Path = CProject::childPath(node->Path, names[i]);
 		child->Parent = node;
 		child->Row = i;
 		node->Children.push_back(std::move(child));
@@ -226,13 +228,11 @@ QModelIndex CFolderTreeModel::indexOf(const QString &path)
 {
 	if (m_RootFolder.isEmpty() || m_Top->Children.empty())
 		return QModelIndex();
-	const QString target = CProject::normalisePath(path);
 	SNode *node = m_Top->Children[0].get();
-	if (target.compare(m_RootFolder, pathCase()) == 0)
-		return indexOfNode(node);
-	if (!target.startsWith(m_RootFolder + "/", pathCase()))
+	const QString relative = CProject::relativeTo(m_RootFolder, path);
+	if (relative.isNull())
 		return QModelIndex();
-	const QStringList parts = target.mid(m_RootFolder.size() + 1).split('/', Qt::SkipEmptyParts);
+	const QStringList parts = relative.split('/', Qt::SkipEmptyParts);
 	for (const QString &part : parts)
 	{
 		list(node);

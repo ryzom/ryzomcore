@@ -760,8 +760,8 @@ std::vector<int> oneMeshPerMaterial(int count)
 	return meshes;
 }
 
-/// Nodes N0..N<count-1>, node i with mesh i, and a node without a mesh: a scene of one root node makes that
-/// node assimp's scene root, which gives no shape
+/// Nodes N0..N<count-1>, node i with mesh i, and a node without a mesh, all at the top of the scene: a scene
+/// of one root node makes that node assimp's scene root instead (AModelOfOneObject)
 std::string nodesWithMeshes(int count, const std::vector<std::string> &extras = std::vector<std::string>())
 {
 	std::string out;
@@ -1170,6 +1170,110 @@ TEST_F(CUTMeshUtilsScene, AFolderWithAGltfAndAnObjModelOfOneName)
 	ASSERT_TRUE(importAndBuild(scene, settingsFor("tree.obj"))) << scene.error();
 	ASSERT_EQ(1u, scene.shapes().size());
 	EXPECT_TRUE(findShape(scene, "Leaves"));
+}
+
+TEST_F(CUTMeshUtilsScene, AModelOfOneObject)
+{
+	// one node at the top of the scene: assimp makes it the root of its scene, which is built too, under
+	// its name; the file is exported as it is built
+	const std::string one = gltf("{\"name\":\"Cube\",\"mesh\":0,\"translation\":[1,2,3]}", "{\"name\":\"M\"}", oneMeshPerMaterial(1), "0");
+	m_Scratch.write("cube.gltf", one);
+	m_Scratch.write("cube.glb", glbOf(one));
+	m_Scratch.write("cube.obj", "o Cube\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0 1\nf 1//1 2//1 3//1\n");
+	m_Scratch.write("plain.obj", "v 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0 1\nf 1//1 2//1 3//1\n");
+	const char *files[] = { "cube.gltf", "cube.glb", "cube.obj", "plain.obj" };
+	for (size_t f = 0; f < sizeof(files) / sizeof(files[0]); ++f)
+	{
+		SCOPED_TRACE(files[f]);
+		CMeshUtilsSettings settings = settingsFor(files[f]);
+		settings.DestinationDirectoryPath = m_Scratch.dir() + "out_" + NLMISC::CFile::getFilenameWithoutExtension(files[f]) + "_"
+		    + NLMISC::CFile::getExtension(files[f]) + "/";
+		CMeshUtilsScene scene;
+		ASSERT_TRUE(importAndBuild(scene, settings)) << scene.error();
+		ASSERT_EQ(1u, scene.shapes().size());
+		const CMeshUtilsShape &shape = scene.shapes()[0];
+		ASSERT_TRUE(shape.Shape);
+		ASSERT_EQ(1u, shape.Slots.size());
+		EXPECT_TRUE(scene.materials()[shape.Slots[0].MaterialIndex].Used);
+		EXPECT_TRUE(scene.nodeIssues().empty());
+		if (NLMISC::CFile::getExtension(files[f]) != "obj")
+		{
+			EXPECT_EQ("Cube", shape.Name);
+			EXPECT_EQ("M", shape.Slots[0].MaterialName);
+			EXPECT_LT((shape.WorldMatrix.getPos() - NLMISC::CVector(1.f, 2.f, 3.f)).norm(), 1e-5f);
+		}
+		ASSERT_TRUE(exportSceneFiles(scene));
+		EXPECT_TRUE(NLMISC::CFile::fileExists(settings.DestinationDirectoryPath + shape.Name + ".shape")) << shape.Name;
+	}
+}
+
+TEST_F(CUTMeshUtilsScene, TheRootNodeOfTheScene)
+{
+	// a glTF node without a name is named by assimp ('nodes[0]')
+	m_Scratch.write("unnamed_node.gltf", gltf("{\"mesh\":0}", "{\"name\":\"M\"}", oneMeshPerMaterial(1), "0"));
+	{
+		CMeshUtilsScene scene;
+		ASSERT_TRUE(importAndBuild(scene, settingsFor("unnamed_node.gltf"))) << scene.error();
+		ASSERT_EQ(1u, scene.shapes().size());
+		EXPECT_FALSE(scene.shapes()[0].Name.empty());
+	}
+	// a root node without a name (a PLY file is one mesh on the root): the shape is named after the model
+	// file, and a message says so
+	m_Scratch.write("unnamed_root.ply", "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\n"
+	                                    "element face 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n");
+	{
+		CMeshUtilsScene scene;
+		ASSERT_TRUE(importAndBuild(scene, settingsFor("unnamed_root.ply"))) << scene.error();
+		ASSERT_EQ(1u, scene.shapes().size());
+		EXPECT_EQ("unnamed_root", scene.shapes()[0].Name);
+		EXPECT_TRUE(hasMessage(scene, "named after the model file, 'unnamed_root'")) << (scene.messages().empty() ? std::string() : scene.messages()[0]);
+		CMeshUtilsSettings settings = settingsFor("unnamed_root.ply");
+		settings.DestinationDirectoryPath = m_Scratch.dir() + "out_unnamed_root/";
+		EXPECT_EQ(EXIT_SUCCESS, exportScene(settings));
+		EXPECT_TRUE(NLMISC::CFile::fileExists(settings.DestinationDirectoryPath + "unnamed_root.shape"));
+	}
+	// the node properties of the sidecar reach it by its name
+	m_Scratch.write("hidden.gltf", gltf("{\"name\":\"Hidden\",\"mesh\":0}", "{\"name\":\"M\"}", oneMeshPerMaterial(1), "0"));
+	m_Scratch.write("hidden.nel.gltf", "{\"nodes\":[{\"name\":\"Hidden\",\"extras\":{\"nel_shape\":false}}]}");
+	{
+		CMeshUtilsScene scene;
+		ASSERT_TRUE(importAndBuild(scene, settingsFor("hidden.gltf"))) << scene.error();
+		EXPECT_TRUE(scene.shapes().empty());
+	}
+	// a root of the name of a node below it: that node keeps the shape of the name, the root's meshes are
+	// told and not built
+	m_Scratch.write("twice.gltf", gltf("{\"name\":\"A\",\"mesh\":0,\"children\":[1]},{\"name\":\"A\",\"mesh\":1}", "{\"name\":\"M\"},{\"name\":\"N\"}", oneMeshPerMaterial(2), "0"));
+	CMeshUtilsScene scene;
+	ASSERT_TRUE(importAndBuild(scene, settingsFor("twice.gltf"))) << scene.error();
+	ASSERT_EQ(1u, scene.shapes().size());
+	EXPECT_EQ("A", scene.shapes()[0].Name);
+	EXPECT_EQ("N", scene.shapes()[0].Slots[0].MaterialName);
+	ASSERT_EQ(1u, scene.nodeIssues().size());
+	EXPECT_EQ(CMeshUtilsNodeIssue::DuplicateName, scene.nodeIssues()[0].Kind);
+	EXPECT_NE(std::string::npos, scene.nodeIssues()[0].Message.find("root node")) << scene.nodeIssues()[0].Message;
+}
+
+TEST_F(CUTMeshUtilsScene, TheWrapModesOfATextureAreTheSamplers)
+{
+	// a converted material takes the U mode from wrapS and the V mode from wrapT of the glTF sampler
+	const int modes[][2] = { { 10497, 33071 }, { 33071, 10497 }, { 33071, 33071 }, { 10497, 10497 } };
+	for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); ++i)
+	{
+		SCOPED_TRACE(i);
+		std::string json = gltf(nodesWithMeshes(1), "{\"name\":\"M\",\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":0}}}", oneMeshPerMaterial(1),
+		    sceneNodes(1));
+		json.insert(json.size() - 1, NLMISC::toString(",\"textures\":[{\"sampler\":0,\"source\":0}],\"images\":[{\"uri\":\"wrap.png\"}],"
+		                                              "\"samplers\":[{\"wrapS\":%d,\"wrapT\":%d}]",
+		                                 modes[i][0], modes[i][1]));
+		m_Scratch.write("wrap.gltf", json);
+		CMeshUtilsScene scene;
+		ASSERT_TRUE(importAndBuild(scene, settingsFor("wrap.gltf"))) << scene.error();
+		const NL3D::CMaterial material = shapeMaterial(scene, "N0");
+		const NL3D::ITexture *texture = const_cast<NL3D::CMaterial &>(material).getTexture(0);
+		ASSERT_TRUE(texture);
+		EXPECT_EQ(modes[i][0] == 33071 ? NL3D::ITexture::Clamp : NL3D::ITexture::Repeat, texture->getWrapS());
+		EXPECT_EQ(modes[i][1] == 33071 ? NL3D::ITexture::Clamp : NL3D::ITexture::Repeat, texture->getWrapT());
+	}
 }
 
 /* end of file */

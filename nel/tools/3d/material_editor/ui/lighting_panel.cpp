@@ -421,6 +421,24 @@ CLightingPanel::SRow CLightingPanel::makeRow(const SLight &light, QGridLayout *g
 	entry.Check->setEnabled(light.Decoded);
 	grid->addWidget(entry.Check, line, ColumnName, Qt::AlignLeft);
 	connect(entry.Check, &QCheckBox::clicked, this, [this, lightId](bool checked) { m_Controller->setLightEnabled(lightId, checked); });
+	// the one light that reaches lightmapped surfaces in the engine: a small marker at the end of the name
+	// column, which the elided name leaves free
+	if (light.InfluencesLightmaps)
+	{
+		entry.Lightmaps = new QLabel("LM");
+		entry.Lightmaps->setObjectName("light_" + id + "_lightmaps");
+		QFont small = entry.Lightmaps->font();
+		if (small.pointSizeF() > 0.0)
+			small.setPointSizeF(small.pointSizeF() * 0.8);
+		else
+			small.setPixelSize(qMax(8, small.pixelSize() * 4 / 5));
+		small.setBold(true);
+		entry.Lightmaps->setFont(small);
+		const std::string note = lightmapLightNote(light);
+		entry.Lightmaps->setToolTip(QString::fromLatin1(lightmapLightRule()) + (note.empty() ? QString() : "\n\n" + QString::fromStdString(note)));
+		mute(entry.Lightmaps);
+		grid->addWidget(entry.Lightmaps, line, ColumnName, Qt::AlignRight);
+	}
 
 	// the swatch of the row shows the colour the light lights with: the ambient one of an ambient light
 	const int shown = light.Kind == LightAmbient ? 1 : 0;
@@ -553,6 +571,12 @@ QLabel *CLightingPanel::roleLabel(const std::string &id) const
 {
 	const SRow *entry = row(id);
 	return entry ? entry->Role : nullptr;
+}
+
+QLabel *CLightingPanel::lightmapMarker(const std::string &id) const
+{
+	const SRow *entry = row(id);
+	return entry ? entry->Lightmaps : nullptr;
 }
 
 NLMTLUI::CSpinner *CLightingPanel::azimuthSpinner(const std::string &id) const

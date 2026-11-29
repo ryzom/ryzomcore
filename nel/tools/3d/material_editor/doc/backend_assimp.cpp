@@ -39,12 +39,9 @@
 #include <nel/3d/mesh_base.h>
 #include <nel/3d/texture_file.h>
 #include <nel/3d/track_keyframer.h>
-#include <nel/misc/config_file.h>
-#include <nel/pipeline/project_config.h>
 #include <nel/pipeline/tool_logger.h>
 
 #include <algorithm>
-#include <atomic>
 #include <memory>
 #include <set>
 
@@ -124,9 +121,6 @@ void addLines(std::vector<SProblem> &problems, TSeverity severity, const std::ve
 	for (size_t i = 0; i < lines.size(); ++i)
 		problems.push_back(SProblem(severity, ProblemLoad, fromUtf8(lines[i])));
 }
-
-/// The place the editor's setting prefers for a glTF model that holds NeL data in neither place.
-std::atomic<int> s_PreferredStorage(CAssimpBackend::StorageSidecar);
 
 /// The materials of a glTF of the .max converter that the lightmapper builds into shapes from the
 /// lightmap scene stored in the file (asset.extras.nel_lmscene): those of the meshes of the nodes with
@@ -238,6 +232,8 @@ SBackendCapabilities CAssimpBackend::capabilities() const
 	c.AddMaterialUnavailable = "A sidecar entry belongs to a material of the model: add the material in the source file.";
 	c.CanConvertStandard = false;
 	c.ConvertStandardUnavailable = "The materials of a model file read through assimp are NeL Materials already.";
+	// a glTF in itself or in its sidecar: metadataStorage says per model
+	c.CanChooseStorage = true;
 	return c;
 }
 
@@ -275,16 +271,6 @@ bool CAssimpBackend::buildForStorage(const CMaterialParams &params, NL3D::CMater
 		return false;
 	}
 	return true;
-}
-
-void CAssimpBackend::setPreferredStorage(TStorage s)
-{
-	s_PreferredStorage = (int)s;
-}
-
-CAssimpBackend::TStorage CAssimpBackend::preferredStorage()
-{
-	return (TStorage)s_PreferredStorage.load();
 }
 
 const SSidecarEntry *CAssimpBackend::inFileEntry(uint index) const
@@ -407,6 +393,26 @@ QString CAssimpBackend::storageNote() const
 		return "The sidecar and the model file both hold NeL data: where a material has both, the sidecar's entry overrides the file's own "
 		       "data. Saving writes to the sidecar.";
 	return QString();
+}
+
+SMetadataStorage CAssimpBackend::metadataStorage() const
+{
+	SMetadataStorage s;
+	s.Applies = true;
+	s.InFile = m_Storage == StorageModelFile;
+	s.CanChoose = canStoreIn(s.InFile ? StorageSidecar : StorageModelFile, &s.Reason);
+	s.Note = storageNote();
+	return s;
+}
+
+bool CAssimpBackend::setMetadataStorage(bool inFile, QString *reason)
+{
+	const TStorage s = inFile ? StorageModelFile : StorageSidecar;
+	// back to where the data is on disk (an undo) needs no check: nothing was written yet
+	if (s != m_Storage && s != m_SavedStorage && !canStoreIn(s, reason))
+		return false;
+	m_Storage = s;
+	return true;
 }
 
 void CAssimpBackend::bindMaterial(const CMeshUtilsMaterial &info, NL3D::CMaterial &material)
@@ -532,21 +538,22 @@ bool CAssimpBackend::importAndBuild(CMeshUtilsScene &scene, QString &error)
 	// properties decide which nodes give shapes); what is damaged is left out (load() said why)
 	settings.ModelSidecar = m_UseModelSidecar;
 	settings.ModelExtras = m_UseModelExtras;
+	// The session read the project configuration (graphics/nel.cfg): the import applies none of its own,
+	// which would change process-wide state from the thread of the load, and tells what the session's
+	// cannot give (scene.messages()); the textures are found by the session's path rules
+	settings.ProjectConfiguration = false;
+	for (int i = 0; i < m_Context.ConfigMessages.size(); ++i)
+		settings.ConfigurationMessages.push_back(toUtf8(m_Context.ConfigMessages[i]));
 	bool imported = false;
 	try
 	{
-		// what the project configuration (nel.cfg) cannot give does not stop the import: scene.messages()
 		imported = importScene(scene, settings);
 	}
 	catch (const NLMISC::Exception &e)
 	{
-		NLPIPELINE::CProjectConfig::release();
 		error = QString("Importing '%1' stopped: %2").arg(fromUtf8(m_Path), QString::fromUtf8(e.what()));
 		return false;
 	}
-	// The import configures the texture search paths of the project for its own messages; the
-	// session keeps its own path rules
-	NLPIPELINE::CProjectConfig::release();
 	if (!imported)
 	{
 		error = QString("Assimp cannot read '%1': %2").arg(fromUtf8(m_Path), fromUtf8(scene.error()));
@@ -569,6 +576,7 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 	m_Sidecar = SSidecarContent();
 	m_KeptEntries.clear();
 	m_Materials.clear();
+	m_Lights.clear();
 	m_Bound.clear();
 	m_Building = nullptr;
 	result = SLoadResult();
@@ -694,6 +702,7 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 	for (size_t i = 0; i < scene.messages().size(); ++i)
 		result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad, fromUtf8(scene.messages()[i])));
 	m_Materials = scene.materials();
+	m_Lights = scene.lights();
 	// the editor writes into the material of the file a scene material is: the import's pairing gives it
 	if (m_Gltf && m_FileUnwritable.empty() && !m_UseModelExtras)
 		m_FileUnwritable = "its NeL data cannot be used";
@@ -714,7 +723,7 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 		else if (fileHas)
 			m_Storage = StorageModelFile;
 		else
-			m_Storage = preferredStorage() == StorageModelFile && m_FileUnwritable.empty() ? StorageModelFile : StorageSidecar;
+			m_Storage = context.PreferStorageInFile && m_FileUnwritable.empty() ? StorageModelFile : StorageSidecar;
 		m_SavedStorage = m_Storage;
 	}
 
@@ -859,6 +868,151 @@ uint32 CAssimpBackend::refineRebuild(const CDocument &document, const SMaterialC
 	return generic & ~(uint32)RebuildShape;
 }
 
+// ---------------------------------------------------------------------------------------------
+// What is part of the mesh. The .max shape build takes it from the parameters (NLMTL::buildMaterial's
+// SMaterialInfo: the UV channel of each stage and its crop, the placement baked into the UVs without an
+// exported texture matrix, the vertex colour and vertex alpha use, the lightmap channel); mesh_utils
+// builds the meshes of a model file from the file (every UV set to the stage of its number, the
+// colours as they are), and a glTF of the .max converter carries the meshes the converter built.
+
+namespace {
+
+bool isPlacementField(TTexField field)
+{
+	return field == TexFieldUOffset || field == TexFieldVOffset || field == TexFieldUTiling || field == TexFieldVTiling || field == TexFieldUAngle
+	    || field == TexFieldVAngle || field == TexFieldWAngle;
+}
+
+bool isCropField(TTexField field)
+{
+	return field == TexFieldCropApply || field == TexFieldCropU || field == TexFieldCropV || field == TexFieldCropW || field == TexFieldCropH;
+}
+
+bool defaultPlacement(const CTextureSlot &slot)
+{
+	const CTextureSlot defaults;
+	return slot.UOffset == defaults.UOffset && slot.VOffset == defaults.VOffset && slot.UTiling == defaults.UTiling && slot.VTiling == defaults.VTiling
+	    && slot.UAngle == defaults.UAngle && slot.VAngle == defaults.VAngle && slot.WAngle == defaults.WAngle;
+}
+
+} // namespace
+
+QString CAssimpBackend::meshRemedy() const
+{
+	return m_NelSource ? QString("This is part of the mesh the .max converter stored in this glTF: change it in the .max file and convert it again.")
+	                   : QString("This is part of the mesh, which the shape process builds from the model file and not from its NeL data: change it in "
+	                             "the modelling tool and export again.");
+}
+
+QString CAssimpBackend::meshSideReason(const CMaterialParams &params, const CParamKey &key) const
+{
+	QString what;
+	if (key.isTexField())
+	{
+		const int slot = paramInfo(key.Param).Slot + 1;
+		if (key.Field == TexFieldMapChannel)
+			what = QString("The map channel of texture slot %1 chooses the UVs of the mesh the stage reads").arg(slot);
+		else if (isCropField(key.Field))
+			what = QString("The crop of texture slot %1 is baked into the UVs of the mesh").arg(slot);
+		else if (isPlacementField(key.Field) && !params.bExportTextureMatrix)
+			what = QString("Without an exported texture matrix (Export texture matrix), the offset, tiling and angles of texture slot %1 are baked into "
+			               "the UVs of the mesh")
+			           .arg(slot);
+	}
+	else
+	{
+		switch (key.Param)
+		{
+		case P_bColorVertex:
+			what = "Whether the material uses the vertex colours is decided when the mesh is built";
+			break;
+		case P_bAlphaVertex:
+		case P_iAlphaVertexChannel:
+			what = "The vertex alpha and the channel it comes from are baked into the vertices of the mesh";
+			break;
+		case P_iLightMapChannel:
+			what = "The lightmap channel chooses the UVs of the mesh the lightmap reads";
+			break;
+		case P_bExportTextureMatrix:
+			if (m_NelSource)
+				what = "Whether the texture matrix is exported decided whether the .max converter baked the placements into the UVs of the mesh";
+			break;
+		default:
+			break;
+		}
+	}
+	return what.isEmpty() ? QString() : what + ". " + meshRemedy();
+}
+
+bool CAssimpBackend::canEditParam(const CDocument &document, TNodeId id, const CParamKey &key, QString *reason) const
+{
+	const CMaterialNode *node = document.node(id);
+	if (!node)
+		return true;
+	const QString why = meshSideReason(node->params(), key);
+	if (why.isEmpty())
+		return true;
+	if (reason)
+		*reason = why;
+	return false;
+}
+
+bool CAssimpBackend::canEditTrack(const CDocument &document, TNodeId id, uint slot, TTexMatCoord coord, QString *reason) const
+{
+	(void)document;
+	(void)id;
+	(void)slot;
+	(void)coord;
+	if (!m_NelSource)
+		return true;
+	if (reason)
+		*reason = "This glTF of the .max converter carries the animation the game plays as it was built (nel_anim): an edit of the keys does not "
+		          "build it again. Edit the animation in the .max file and convert it again.";
+	return false;
+}
+
+bool CAssimpBackend::canWriteParams(const CDocument &document, TNodeId id, const CMaterialParams &after, QString *reason) const
+{
+	const CMaterialNode *node = document.node(id);
+	if (!node)
+		return true;
+	const CMaterialParams &before = node->params();
+	const SParamsDiff diff = diffParams(before, after);
+	QString why;
+	for (size_t i = 0; i < diff.Edits.size() && why.isEmpty(); ++i)
+	{
+		const CParamKey &key = diff.Edits[i].Key;
+		if (key.isTexField())
+		{
+			// a texmap given to an empty slot or taken from one brings or takes its fields
+			const uint slot = (uint)paramInfo(key.Param).Slot;
+			if (before.Slots[slot].Kind == TexMapNone || after.Slots[slot].Kind == TexMapNone)
+				continue;
+		}
+		why = meshSideReason(before, key);
+		if (why.isEmpty())
+			why = meshSideReason(after, key);
+	}
+	if (why.isEmpty() && !m_NelSource && before.bExportTextureMatrix && !after.bExportTextureMatrix)
+	{
+		for (uint s = 0; s < NumTextureSlots && why.isEmpty(); ++s)
+		{
+			const CTextureSlot &slot = after.Slots[s];
+			if (slot.Kind != TexMapNone && !defaultPlacement(slot))
+				why = QString("Without the texture matrix the offset, tiling and angles of texture slot %1 would have to be baked into the UVs of the mesh, "
+				              "which the shape process builds from the model file: set them back to their defaults first, or keep the texture matrix.")
+				          .arg(s + 1);
+		}
+	}
+	if (why.isEmpty() && !diff.Tracks.empty())
+		canEditTrack(document, id, diff.Tracks[0].Track.Slot, diff.Tracks[0].Track.Coord, &why);
+	if (why.isEmpty())
+		return true;
+	if (reason)
+		*reason = why;
+	return false;
+}
+
 bool CAssimpBackend::rebuildShapes(const CDocument &document, const std::vector<TNodeId> &nodes, std::vector<TShapeUpdate> &updates,
     QString &error)
 {
@@ -915,7 +1069,7 @@ bool CAssimpBackend::rebuildShapes(const CDocument &document, const std::vector<
 
 bool CAssimpBackend::save(const CDocument &document, QString &error)
 {
-	m_SaveMessages.clear();
+	m_SaveNotes.clear();
 	m_Written.clear();
 	// The data goes into the model file, or out of it: the file is written; else the sidecar alone
 	if (m_Storage == StorageModelFile || m_SavedStorage == StorageModelFile)
@@ -979,15 +1133,15 @@ bool CAssimpBackend::saveSidecarOnly(const CDocument &document, QString &error)
 			{
 				m.Verbatim = true;
 				materials.push_back(m);
-				m_SaveMessages << QString("The material '%1' was not written: its parameters do not build (%2). Its entry in the sidecar is "
-				                          "kept as it was; repair the entry in the sidecar.")
-				                      .arg(node->name(), why);
+				m_SaveNotes << QString("The material '%1' was not written: its parameters do not build (%2). Its entry in the sidecar is "
+				                       "kept as it was; repair the entry in the sidecar.")
+				                   .arg(node->name(), why);
 			}
 			else
 			{
-				m_SaveMessages << QString("The material '%1' was not written: its parameters do not build (%2). It has no entry in the "
-				                          "sidecar; the shape process converts the model's material.")
-				                      .arg(node->name(), why);
+				m_SaveNotes << QString("The material '%1' was not written: its parameters do not build (%2). It has no entry in the "
+				                       "sidecar; the shape process converts the model's material.")
+				                   .arg(node->name(), why);
 			}
 			continue;
 		}
@@ -1273,8 +1427,8 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 				std::vector<std::string> errors;
 				if (!buildForStorage(node->params(), built, errors))
 				{
-					m_SaveMessages << QString("The material '%1' was not written: its parameters do not build (%2). Its NeL data is kept as it was.")
-					                      .arg(node->name(), fromUtf8(errors.empty() ? std::string() : errors[0]));
+					m_SaveNotes << QString("The material '%1' was not written: its parameters do not build (%2). Its NeL data is kept as it was.")
+					                   .arg(node->name(), fromUtf8(errors.empty() ? std::string() : errors[0]));
 					if (entry)
 						sidecarMaterials.push_back(keep);
 					continue;
@@ -1312,7 +1466,7 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 			if (!fileProblem.empty() || index >= patch.numMaterials() || !patch.setNelKeys(index, members, err))
 			{
 				const QString why = fromUtf8(!fileProblem.empty() ? fileProblem : err);
-				m_SaveMessages << QString("The material '%1' was not written into the model file: %2. Its NeL data is kept where it was.").arg(node->name(), why);
+				m_SaveNotes << QString("The material '%1' was not written into the model file: %2. Its NeL data is kept where it was.").arg(node->name(), why);
 				if (entry)
 					sidecarMaterials.push_back(keep);
 				continue;
@@ -1335,8 +1489,8 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 				std::vector<std::string> errors;
 				if (!buildForShapes(m.Params, m.Built, errors))
 				{
-					m_SaveMessages << QString("The material '%1' was not written: its parameters do not build (%2). Its NeL data is kept as it was.")
-					                      .arg(node->name(), fromUtf8(errors.empty() ? std::string() : errors[0]));
+					m_SaveNotes << QString("The material '%1' was not written: its parameters do not build (%2). Its NeL data is kept as it was.")
+					                   .arg(node->name(), fromUtf8(errors.empty() ? std::string() : errors[0]));
 					if (entry)
 					{
 						m.Verbatim = true;
@@ -1367,7 +1521,7 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 			{
 				if (!patch.setNelKeys(index, NLGLTF::CJsonValue(NLGLTF::CJsonValue::Object), err))
 				{
-					m_SaveMessages << QString("The NeL data of '%1' stays in the model file too (%2); the sidecar's entry overrides it.").arg(node->name(), fromUtf8(err));
+					m_SaveNotes << QString("The NeL data of '%1' stays in the model file too (%2); the sidecar's entry overrides it.").arg(node->name(), fromUtf8(err));
 					continue;
 				}
 				SExpect stripped;
@@ -1600,19 +1754,19 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 		if (deleteSidecar)
 		{
 			m_Sidecar = SSidecarContent();
-			m_SaveMessages << QString("The sidecar '%1' held nothing else and was removed.").arg(target.fileName());
+			m_SaveNotes << QString("The sidecar '%1' held nothing else and was removed.").arg(target.fileName());
 		}
 		else
 		{
 			parseSidecarText(sidecarText, "the sidecar '" + m_SidecarPath + "'", m_Sidecar);
 			if (toFile)
-				m_SaveMessages << QString("The sidecar '%1' keeps what else it holds; the entries of the model's materials moved into the model file.")
-				                      .arg(target.fileName());
+				m_SaveNotes << QString("The sidecar '%1' keeps what else it holds; the entries of the model's materials moved into the model file.")
+				                   .arg(target.fileName());
 		}
 		m_Written << target.filePath();
 	}
 	if (!toFile && m_SavedStorage == StorageModelFile && modelChanged)
-		m_SaveMessages << QString("The NeL data of the materials moved into the sidecar '%1' and out of '%2'.").arg(target.fileName(), fileNameOf(m_Path));
+		m_SaveNotes << QString("The NeL data of the materials moved into the sidecar '%1' and out of '%2'.").arg(target.fileName(), fileNameOf(m_Path));
 	m_SavedStorage = m_Storage;
 	bool fileHas = false;
 	for (size_t e = 0; e < m_InFile.Entries.size(); ++e)

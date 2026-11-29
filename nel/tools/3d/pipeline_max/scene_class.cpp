@@ -67,9 +67,13 @@ namespace MAX {
 bool CSceneClass::layoutVersionKnown(std::string &why) const
 {
 	if (!m_Scene) return true;
-	const uint16 v = m_Scene->version();
-	if (v == Version9 || v == Version2010) return true;
-	why = NLMISC::toString("the edits were checked on files of the Scene versions 0x200e and 0x2012, this file is 0x%04x", (uint32)v);
+	return layoutVersionKnown(m_Scene->version(), why);
+}
+
+bool CSceneClass::layoutVersionKnown(uint16 version, std::string &why)
+{
+	if (version == Version9 || version == Version2010) return true;
+	why = NLMISC::toString("the edits were checked on files of the Scene versions 0x200e and 0x2012, this file is 0x%04x", (uint32)version);
 	return false;
 }
 

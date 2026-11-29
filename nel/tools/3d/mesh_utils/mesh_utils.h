@@ -75,6 +75,16 @@ struct CMeshUtilsSettings
 	// reads it itself and found it unusable turns it off.
 	bool ModelExtras;
 
+	// The import applies the project configuration found from the source file (the default):
+	// NLPIPELINE::CProjectConfig::init with DatabaseTextureSearchPaths, which is process-wide state (the
+	// configuration, the alternative NLMISC::CPath search paths, the environment variables of the
+	// configurations' Identifier), tells what it cannot use in the messages, and warns of the textures it
+	// does not find in those paths. Off, the import changes no process-wide state, so that imports can run
+	// in threads of their own: the caller has read its configuration itself (the material editor's
+	// session) and gives its messages with ConfigurationMessages, and no texture is looked up.
+	bool ProjectConfiguration;
+	std::vector<std::string> ConfigurationMessages;
+
 	// Relative Directories
 	/*std::string ShapeDirectory;
 	std::string IGDirectory;
@@ -206,6 +216,46 @@ struct CMeshUtilsNodeIssue
 	}
 };
 
+/// A light of the assimp scene as assimp gives it (aiLight): its parameters in the space of the node that carries
+/// it, and that node's transform in the scene (the shapes are placed the same way, CMeshUtilsShape::WorldMatrix).
+struct CMeshUtilsLight
+{
+	enum TType
+	{
+		TypeUndefined, ///< assimp gives it no type (AssimpType holds what it gives)
+		TypeDirectional,
+		TypePoint,
+		TypeSpot,
+		TypeAmbient,
+		TypeArea
+	};
+	std::string Name; ///< empty when the light has none
+	TType Type;
+	sint AssimpType; ///< aiLightSourceType
+	/// The node of the light's name; false when no node carries it (NodeWorld is the identity then).
+	bool HasNode;
+	NLMISC::CMatrix NodeWorld;
+	NLMISC::CVector Position;
+	NLMISC::CVector Direction;
+	/// 1 / (constant + linear d + quadratic d^2)
+	float AttenuationConstant, AttenuationLinear, AttenuationQuadratic;
+	/// Colours as assimp gives them, which may exceed 1 (a glTF light's colour times its intensity): r, g, b.
+	float Diffuse[3], Specular[3], Ambient[3];
+	/// Spot cones, radians, as assimp gives them.
+	float AngleInnerCone, AngleOuterCone;
+	/// An area light's size.
+	float SizeX, SizeY;
+	/// The glTF range of the light, which assimp keeps in the metadata of its node (PBR_LightRange).
+	bool HasRange;
+	float Range;
+
+	CMeshUtilsLight();
+};
+
+/// The lights of a model file, read with assimp without importing its meshes. False, with assimp's reason, when it
+/// cannot read the file.
+bool readSceneLights(const std::string &path, std::vector<CMeshUtilsLight> &lights, std::string &error);
+
 /// An imported model, owned by the caller: the assimp importer and its scene, a copy of the settings, and after
 /// buildScene the shapes and the skeleton. Not copyable.
 class CMeshUtilsScene
@@ -227,6 +277,8 @@ public:
 	/// materials have no CMeshUtilsMaterial::FileIndex); empty when it is paired or the file is not read.
 	/// A file with NeL data that cannot be paired stops the import.
 	const std::string &modelFileUnpaired() const;
+	/// After importScene: the lights of the scene, in the order assimp gives them.
+	const std::vector<CMeshUtilsLight> &lights() const;
 
 	/// After buildScene.
 	const std::vector<CMeshUtilsMaterial> &materials() const;

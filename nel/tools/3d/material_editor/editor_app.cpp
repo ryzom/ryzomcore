@@ -60,7 +60,10 @@ CEditorApp::CEditorApp(CEditorSettings *settings, TViewportDriver driver, QObjec
 
 CEditorApp::~CEditorApp()
 {
-	// the window lets go of the session's documents before they go
+	// a load in a thread of its own ends first: it builds shapes with NeL while the window would destroy
+	// its view and driver; then the window lets go of the session's documents before they go
+	if (m_Documents)
+		m_Documents->waitForLoadThreads();
 	m_Window.reset();
 	m_Session.reset();
 	m_Documents.reset();

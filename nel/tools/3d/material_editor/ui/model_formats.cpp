@@ -28,7 +28,7 @@
 
 QStringList modelFileExtensions()
 {
-	// provisional importer list (see the header): the common interchange formats
+	// the common interchange formats of the importer (see the header)
 	static const QStringList s_Extensions = QStringList() << "max"
 	                                                      << "3ds"
 	                                                      << "ase"

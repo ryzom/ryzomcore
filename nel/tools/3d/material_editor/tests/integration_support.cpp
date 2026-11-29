@@ -451,6 +451,16 @@ QImage CEditorFixture::frame()
 
 void CEditorFixture::settle(int msecs)
 {
+	// a revert loads in the background as an open does: it ends first
+	waitUntil(
+	    [this]() {
+		    IDocumentSession *session = controller()->session();
+		    for (IEditorDocument *open : session->documents())
+			    if (session->isLoading(open->path()))
+				    return false;
+		    return true;
+	    },
+	    120000);
 	QElapsedTimer timer;
 	timer.start();
 	while (timer.elapsed() < msecs)

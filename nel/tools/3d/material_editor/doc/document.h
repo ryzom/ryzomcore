@@ -123,6 +123,10 @@ public:
 	QString lastMessage() const;
 	/// The probe runs or the file loads in the background.
 	bool isLoading() const { return m_LoadState == LoadProbing || m_LoadState == LoadLoading; }
+	/// Waits until the thread of a load in the background has ended (nothing when none runs); the load is
+	/// taken from the event loop as always. For a window that goes: nothing reads or builds while its
+	/// view and driver are destroyed.
+	void waitForLoadThread();
 	/// What the load does now (loadStage()), empty when the document is not loading.
 	QString loadStageText() const;
 
@@ -152,6 +156,9 @@ public:
 	/// shader type. NLMTL::enableState tells in addition which controls the script enables for the
 	/// current values; the document does not refuse an edit for that.
 	bool canEditParam(TNodeId id, const NLMTL::CParamKey &key, QString *reason = nullptr) const;
+	/// Whether the key list of the animation track of a texture slot coordinate accepts edits: canEdit,
+	/// a linear track, and what the backend says (IBackend::canEditTrack).
+	bool canEditTrack(TNodeId id, uint slot, NLMTL::TTexMatCoord coord, QString *reason = nullptr) const;
 
 	// -----------------------------------------------------------------------------------------
 	// Shapes
@@ -167,7 +174,12 @@ public:
 	std::vector<int> shapesUsing(TNodeId id) const;
 	/// A shape rebuild is scheduled (it runs from the event loop).
 	bool rebuildPending() const { return !m_PendingRebuild.empty(); }
-	/// Runs a scheduled shape rebuild now. False when it failed (rebuildFailed was emitted too).
+	/// The scheduled rebuild waits for the shared build another document's load holds in its thread
+	/// (IBackend::tryRebuildShapes): the shapes stay as they are, and it runs when a load ends
+	/// (CSession::sharedBuildReleased). The edit, its undo step and the panels are there already.
+	bool rebuildQueued() const { return m_WaitingForBuild; }
+	/// Runs a scheduled shape rebuild now. False when it failed (rebuildFailed was emitted too), or when it
+	/// is queued (rebuildQueued; the error says why) without waiting on the thread of the window.
 	bool flushRebuild(QString *error = nullptr);
 	/// The default animation of a shape (SDocShape::HasAnimation): what the shape process writes for
 	/// its node, the texture matrix tracks of its animated materials among them. NULL when there is
@@ -261,8 +273,18 @@ public:
 	/// Writes the document through its backend and verifies what was written by reading it back
 	/// (TSaveResult). On success the stack's clean index is set and saved() is emitted.
 	TSaveResult save(TSaveMode mode = SaveIfUnchangedOnDisk, QString *error = nullptr);
-	/// Loads the document again from disk and clears its undo stack (the node ids start again).
+	/// Loads the document again from disk and clears its undo stack (the node ids start again), in the
+	/// thread of the window: the probe child first (when the session probes), then the load in place.
 	bool revert(QString *error = nullptr);
+	/// The same as opening does it: the undo stack is cleared, the probe child runs, and the file is read
+	/// and built in a thread of its own into a new backend while the content of the last load stays shown
+	/// and takes no edit (isLoading, reloading; loadStage tells the stage). reverted() follows, or
+	/// loadFailed() with the document in LoadFailed and its materials gone, as after a failed open. Without
+	/// the session's background loads, or with a backend that cannot make a new one, it is revert().
+	/// False, with the reason, when it cannot start (the document loads already).
+	bool startRevert(QString *error = nullptr);
+	/// A revert started by startRevert is running.
+	bool reloading() const { return m_Reloading; }
 	/// A file the document was loaded from (the model, the sidecar) changed on disk since, or appeared
 	/// or went away; what names it.
 	bool changedOnDisk(QString *what = nullptr) const;
@@ -275,15 +297,17 @@ public:
 	/// The parameters or the name of a node differ from the load or the last save (undoing every edit
 	/// makes it unedited again); a node that was not loaded is edited.
 	bool isEditedSinceLoad(TNodeId id) const;
-	/// What the last save said besides success or failure, one line each: what it kept as it was and
-	/// why (a sidecar entry whose parameters do not build). Empty before a save.
-	const QStringList &lastSaveMessages() const { return m_SaveMessages; }
+	/// What the last save said besides its result, one line each, whether it wrote or failed: the
+	/// backend's IBackend::saveNotes (a material kept as it was and why, what was not kept in step, a
+	/// sidecar removed). Empty before a save and after a revert; saveNotesChanged tells a change.
+	const QStringList &saveNotes() const { return m_SaveNotes; }
 
-	/// Where the NeL data of the materials of an assimp model is saved: in the glTF model file itself or
-	/// in its sidecar (SMetadataStorage; Applies false for a .max file).
+	/// Where the NeL data of the materials is saved: in the glTF model file itself or in its sidecar, as
+	/// the backend says (IBackend::metadataStorage; Applies false for a backend without the capability
+	/// CanChooseStorage, a .max file, and before the load), not choosable for a read-only document.
 	SMetadataStorage metadataStorage() const;
 	/// Moves the data to the other place on the next save (one undo step; nothing when it is there).
-	/// False, with the reason, when the document cannot (SMetadataStorage::CanChoose and Reason).
+	/// False, with the reason, when the document cannot (the capability's reason, SMetadataStorage::Reason).
 	bool setMetadataStorage(bool inFile, QString *error = nullptr);
 
 	/// The material trees of two documents compared field by field (CMaterialNode::sameContent),
@@ -295,9 +319,6 @@ public:
 	/// Whether save(SaveOverwrite) can write over a file that changed on disk (the user interface
 	/// offers Overwrite only then).
 	bool canOverwriteChanged() const;
-	/// What the last successful save had to tell (IBackend::saveNotes), empty when nothing; the
-	/// notes are also sent with savedWithNotes.
-	const QStringList &lastSaveNotes() const { return m_LastSaveNotes; }
 
 signals:
 	/// The load finished: the tree and the shapes are there.
@@ -317,8 +338,9 @@ signals:
 	void rebuildFailed(const QString &message);
 	void dirtyChanged(bool dirty);
 	void saved();
-	/// After saved(), when the save had something to tell the user (lastSaveNotes).
-	void savedWithNotes(const QStringList &notes);
+	/// saveNotes() was set: after every save that reached the backend (before saved() for one that
+	/// wrote), and when a revert cleared them.
+	void saveNotesChanged(const QStringList &notes);
 	/// revert() reloaded the document.
 	void reverted();
 	/// Where the NeL data is saved changed (setMetadataStorage, its undo and redo).
@@ -343,7 +365,11 @@ private:
 	void stampBeforeRead();
 	struct SLoadJob;
 	void finishBackgroundLoad(const std::shared_ptr<SLoadJob> &job);
+	/// The end of a revert of startRevert: the new backend and its content, or the failure.
+	void finishReload(bool ok, SLoadResult &result);
 	void takeLoadResult(SLoadResult &result);
+	/// A load in another thread ended (CSession::sharedBuildReleased): a queued rebuild runs again.
+	void retryQueuedRebuild();
 
 	// Mutators (CDocumentCommand)
 	CMaterialNode *mutableNode(TNodeId id);
@@ -363,6 +389,7 @@ private:
 	void refreshTextureProblems(CMaterialNode &node);
 	void scheduleRebuild(TNodeId id);
 	void runScheduledRebuild();
+	void setSaveNotes(const QStringList &notes);
 
 	CSession *m_Session;
 	QString m_Path;
@@ -372,7 +399,7 @@ private:
 	SBackendCapabilities m_Capabilities;
 	TLoadState m_LoadState;
 	std::vector<SProblem> m_Messages;
-	QStringList m_LastSaveNotes;
+	QStringList m_SaveNotes;
 	QString m_ReadOnlyReason;
 
 	std::map<TNodeId, CMaterialNode> m_Nodes;
@@ -384,19 +411,25 @@ private:
 	std::map<QString, SFileStamp> m_Stamps;
 	/// Taken before the backend reads the files, given to m_Stamps when the load ends.
 	std::map<QString, SFileStamp> m_ReadStamps;
-	QStringList m_SaveMessages;
 
 	QUndoStack *m_UndoStack;
 	int m_LastInteraction;
 	std::set<TNodeId> m_PendingRebuild;
 	QTimer *m_RebuildTimer;
+	/// The pending rebuild waits for the shared build (rebuildQueued).
+	bool m_WaitingForBuild;
 	/// The load in the background; the document waits for it before it goes.
 	std::shared_ptr<SLoadJob> m_Job;
+	/// A revert of startRevert runs, into m_ReloadBackend (the window keeps m_Backend until it is done).
+	bool m_Reloading;
+	std::unique_ptr<IBackend> m_ReloadBackend;
 };
 
 /// Where a glTF model that holds NeL data in neither place keeps it, for the documents loaded after the
-/// call (the editor's setting): in the file itself, else in its sidecar (the default).
+/// call (the editor's setting; SLoadContext::PreferStorageInFile): in the file itself, else in its sidecar
+/// (the default: it never rewrites the artist's file).
 void setPreferredMetadataStorage(bool inFile);
+bool preferredMetadataStorage();
 
 } /* namespace NLMTLDOC */
 

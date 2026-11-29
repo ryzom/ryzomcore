@@ -164,17 +164,8 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 	m_Session->setPreferredStorage(m_Settings->nelDataInFile());
 	connect(m_Window->materialPanel(), &CMaterialPanel::storageRequested, this, [this](bool inFile) {
 		QString error;
-		if (!m_Active || !m_Active->setStorageInFile(inFile, error))
-		{
-			if (!error.isEmpty())
-				m_Window->showError(error);
-		}
-		else
-		{
-			m_Settings->setNelDataInFile(inFile);
-			m_Session->setPreferredStorage(inFile);
-		}
-		updateStorage();
+		if (!chooseStorage(inFile, error) && !error.isEmpty())
+			m_Window->showError(error);
 	});
 	connect(m_Window->textureSetCombo(), QOverload<int>::of(&QComboBox::currentIndexChanged), this,
 	    [this](int index) { m_Scene->setTextureSet((uint)qMax(0, index)); });
@@ -257,6 +248,7 @@ void CSessionController::onLoadProgress(const QString &path, const QString &mess
 {
 	m_Window->setModelState(path, ModelLoading, message);
 	m_Window->showHint(QString("%1: %2").arg(fileNameOf(path), message));
+	updateActions();
 }
 
 void CSessionController::onLoadFinished(const QString &path)
@@ -282,6 +274,10 @@ void CSessionController::onLoadFailed(const QString &path, const QString &reason
 {
 	m_Window->setModelState(path, ModelFailed, reason);
 	m_Window->showError(QString("%1 cannot be opened: %2").arg(fileNameOf(path), reason));
+	// the shown model whose revert failed: shown no more, as a model that failed to open
+	if (m_Active && QDir::cleanPath(m_Active->path()).compare(QDir::cleanPath(path), Qt::CaseInsensitive) == 0)
+		activate(nullptr);
+	updateActions();
 }
 
 void CSessionController::adopt(IEditorDocument *document)
@@ -306,12 +302,22 @@ void CSessionController::adopt(IEditorDocument *document)
 		updateActions();
 	});
 	connect(document, &IEditorDocument::contentReplaced, this, [this, guarded]() {
-		if (guarded && guarded == m_Active)
+		if (!guarded)
+			return;
+		// a revert or a reload is done: the model's mark, and the panels on its new content
+		updateDirty(guarded);
+		m_Window->showHint(QString("%1 loaded again from disk").arg(fileNameOf(guarded->path())), 5000);
+		if (guarded == m_Active)
 			activate(guarded);
 	});
 	connect(document, &IEditorDocument::storageChanged, this, [this, guarded]() {
 		if (guarded && guarded == m_Active)
 			updateStorage();
+	});
+	// what a save said, whoever saved (Save, Save All, the control endpoint), and its end at a revert
+	connect(document, &IEditorDocument::saveNotesChanged, this, [this, guarded]() {
+		if (guarded && guarded == m_Active)
+			m_Window->materialPanel()->setSaveNotes(guarded->saveNotes());
 	});
 	connect(document, &QObject::destroyed, this, [this]() { updateActions(); });
 }
@@ -338,7 +344,7 @@ void CSessionController::activate(IEditorDocument *document)
 		m_Window->undoGroup()->setActiveStack(nullptr);
 	}
 	m_Window->setDocumentTitle(document ? document->path() : QString(), document && document->isDirty());
-	m_Window->materialPanel()->setSaveMessages(document ? document->saveMessages() : QStringList());
+	m_Window->materialPanel()->setSaveNotes(document ? document->saveNotes() : QStringList());
 	updateStorage();
 	updateDiskBar();
 	updateActions();
@@ -506,10 +512,12 @@ void CSessionController::updateActions()
 	}
 	if (m_Active)
 	{
-		const bool revertable = m_Active->isDirty() || m_Active->isChangedOnDisk();
+		const bool loading = m_Session->isLoading(m_Active->path());
+		const bool revertable = !loading && (m_Active->isDirty() || m_Active->isChangedOnDisk());
 		revert->setEnabled(revertable);
-		revert->setToolTip(revertable ? QString("Load %1 again from disk, dropping its edits").arg(fileNameOf(m_Active->path()))
-		                              : QString("%1 has no edits to drop").arg(fileNameOf(m_Active->path())));
+		revert->setToolTip(loading ? QString("%1 is being loaded").arg(fileNameOf(m_Active->path()))
+		        : revertable       ? QString("Load %1 again from disk, dropping its edits").arg(fileNameOf(m_Active->path()))
+		                           : QString("%1 has no edits to drop").arg(fileNameOf(m_Active->path())));
 	}
 	const QStringList dirty = dirtyFiles();
 	saveAllAction->setEnabled(!dirty.isEmpty());
@@ -522,15 +530,13 @@ void CSessionController::updateDiskBar()
 	m_Window->materialPanel()->setDiskChanged(changed, m_Active ? fileNameOf(m_Active->path()) : QString(), m_Active && m_Active->isDirty());
 }
 
-void CSessionController::showSaveMessages(IEditorDocument *document)
+void CSessionController::showSaveNotes(IEditorDocument *document)
 {
-	// The one place where what a save said besides its result reaches the user: the status line,
-	// and the messages of the Material panel while the model is shown
+	// What a save of the window said besides its result reaches the status line too; the Material
+	// panel lists the notes of the shown model whoever saved (saveNotesChanged)
 	if (!document)
 		return;
-	const QStringList lines = document->saveMessages();
-	if (document == m_Active)
-		m_Window->materialPanel()->setSaveMessages(lines);
+	const QStringList lines = document->saveNotes();
 	if (!lines.isEmpty())
 		m_Window->showError(QString("%1: %2").arg(fileNameOf(document->path()), lines.join(" ")));
 }
@@ -564,13 +570,11 @@ bool CSessionController::saveDocument(IEditorDocument *document, QString &error)
 		if (document->isChangedOnDisk() && document == m_Active)
 			updateDiskBar();
 		error = QString("%1 was not saved: %2").arg(fileNameOf(document->path()), error);
-		if (document == m_Active)
-			m_Window->materialPanel()->setSaveMessages(document->saveMessages());
 		return false;
 	}
 	m_Window->showHint(QString("%1 saved").arg(fileNameOf(document->path())), 5000);
 	updateDirty(document);
-	showSaveMessages(document);
+	showSaveNotes(document);
 	return true;
 }
 
@@ -632,14 +636,15 @@ bool CSessionController::revertActive(QString &error)
 		if (!drop)
 			return true;
 	}
+	// as the model opened: in the background, the progress in Models and the status bar; contentReplaced
+	// (or the failure of the load) follows
 	if (!document->revert(error))
 	{
 		error = QString("%1 was not loaded again: %2").arg(fileNameOf(document->path()), error);
 		return false;
 	}
-	m_Window->showHint(QString("%1 loaded again from disk").arg(fileNameOf(document->path())), 5000);
-	updateDirty(document);
 	updateDiskBar();
+	updateActions();
 	return true;
 }
 
@@ -658,8 +663,22 @@ bool CSessionController::overwriteActive(QString &error)
 	m_Window->showHint(QString("%1 saved over the file on disk").arg(fileNameOf(m_Active->path())), 5000);
 	updateDirty(m_Active);
 	updateDiskBar();
-	showSaveMessages(m_Active);
+	showSaveNotes(m_Active);
 	return true;
+}
+
+bool CSessionController::chooseStorage(bool inFile, QString &error)
+{
+	const bool chosen = m_Active ? m_Active->setStorageInFile(inFile, error) : false;
+	if (!m_Active)
+		error = "No model is open.";
+	if (chosen)
+	{
+		m_Settings->setNelDataInFile(inFile);
+		m_Session->setPreferredStorage(inFile);
+	}
+	updateStorage();
+	return chosen;
 }
 
 bool CSessionController::confirmClose()

@@ -1081,10 +1081,10 @@ TEST_F(CUTMtledDocMaxSave, DerivedFlagsDrivenByOnOffControllers)
 	}
 	// What the save had to tell reaches the document: in this file the On/Off controller of
 	// bLightMap has a toggle, which the new value at tick 0 inverted
-	EXPECT_TRUE(doc->lastSaveNotes() == backend->saveNotes());
-	EXPECT_TRUE(doc->lastSaveNotes().join("\n").contains("'bLightMap' is driven by an On/Off controller")) << toUtf8(doc->lastSaveNotes().join("\n"));
-	for (int i = 0; i < doc->lastSaveNotes().size(); ++i)
-		std::cout << "  note: " << toUtf8(doc->lastSaveNotes()[i]) << std::endl;
+	EXPECT_TRUE(doc->saveNotes() == backend->saveNotes());
+	EXPECT_TRUE(doc->saveNotes().join("\n").contains("'bLightMap' is driven by an On/Off controller")) << toUtf8(doc->saveNotes().join("\n"));
+	for (int i = 0; i < doc->saveNotes().size(); ++i)
+		std::cout << "  note: " << toUtf8(doc->saveNotes()[i]) << std::endl;
 	expectExportMatches(doc);
 	expectUndoAllGivesOriginal(doc, original);
 }
@@ -1357,7 +1357,7 @@ void waitingLoadHook()
 
 } // namespace
 
-TEST_F(CUTMtledDocMaxSave, ASaveWaitsForALoadInAnotherThread)
+TEST_F(CUTMtledDocMaxSave, ASaveDuringALoadInAnotherThreadIsRefused)
 {
 	CSession session;
 	ASSERT_TRUE(init(session));
@@ -1387,27 +1387,25 @@ TEST_F(CUTMtledDocMaxSave, ASaveWaitsForALoadInAnotherThread)
 		s_HookCondition.wait(lock, [] { return s_HookEntered; });
 	}
 	CMaxBackend::setLoadHookForTests(nullptr);
-	// The save waits for the load: it cannot finish while the load holds the shared state
-	std::atomic<bool> saveDone(false);
-	bool saveOk = false;
+	// The save does not wait for the load (the window would freeze): it is refused with the reason, and
+	// nothing is written while the load holds the shared state
+	const std::vector<uint8> before = bytesOf(copy);
 	QString error;
-	std::thread saver([&]() {
-		saveOk = maxBackend(doc)->save(*doc, error);
-		saveDone = true;
-	});
-	for (int i = 0; i < 50 && !saveDone; ++i)
-		std::this_thread::sleep_for(std::chrono::milliseconds(10));
-	EXPECT_FALSE(saveDone) << "the save ran while another load held the shape build's shared state";
+	EXPECT_FALSE(maxBackend(doc)->save(*doc, error));
+	EXPECT_TRUE(error.contains("another model loads in the background")) << error.toStdString();
+	EXPECT_TRUE(bytesOf(copy) == before);
+	EXPECT_FALSE(loadDone);
 	{
 		std::lock_guard<std::mutex> lock(s_HookMutex);
 		s_HookRelease = true;
 	}
 	s_HookCondition.notify_all();
 	loader.join();
-	saver.join();
 	EXPECT_TRUE(loadDone);
 	EXPECT_TRUE(loaded.Ok) << loaded.Error.toStdString();
-	EXPECT_TRUE(saveOk) << error.toStdString();
+	// once the load is done, the save goes through
+	EXPECT_TRUE(maxBackend(doc)->save(*doc, error)) << error.toStdString();
+	EXPECT_FALSE(bytesOf(copy) == before);
 }
 
 TEST_F(CUTMtledDocMaxSave, CapabilitiesAgreeWithTheSave)
@@ -1984,6 +1982,32 @@ TEST_F(CUTMtledDocMaxSave, DISABLED_CorpusWritability)
 		for (std::map<std::string, uint>::const_iterator r = it->second.Reasons.begin(); r != it->second.Reasons.end(); ++r)
 			std::cout << "WRITABILITY   " << r->second << " x " << r->first << std::endl;
 	}
+}
+
+TEST(CUTMtledDocMaxSaveSample, TheFileVersionsTheWriterEdits)
+{
+	// the writer takes the library's rule: the Scene versions whose stored layouts the typed edits know
+	std::string why;
+	EXPECT_TRUE(PIPELINE::MAX::CSceneClass::layoutVersionKnown(PIPELINE::MAX::Version9, why));
+	EXPECT_TRUE(PIPELINE::MAX::CSceneClass::layoutVersionKnown(PIPELINE::MAX::Version2010, why));
+	EXPECT_TRUE(why.empty()) << why;
+	EXPECT_FALSE(PIPELINE::MAX::CSceneClass::layoutVersionKnown(0x2004, why));
+	EXPECT_NE(std::string::npos, why.find("0x200e and 0x2012, this file is 0x2004")) << why;
+	// the street sample is a file of the Scene version 0x2004: the writer refuses to edit its materials
+	// with the library's reason
+	CScratchProject project("doc_max_save_version");
+	const std::string copy = project.scratch().dir() + "street.max";
+	ASSERT_TRUE(copyTo(s_Street, copy));
+	PIPELINE::MAX::CMaxDocument d;
+	std::string error;
+	ASSERT_TRUE(d.load(copy, error)) << error;
+	ASSERT_EQ(0x2004, d.sceneVersion());
+	EXPECT_FALSE(PIPELINE::MAX::CSceneClass::layoutVersionKnown(d.sceneVersion(), why));
+	CMaxMaterialWriter writer(d);
+	std::string reason;
+	ASSERT_TRUE(writer.fileWritable(reason)) << reason;
+	EXPECT_FALSE(writer.materialWritable(0, reason));
+	EXPECT_EQ(why, reason);
 }
 
 #endif

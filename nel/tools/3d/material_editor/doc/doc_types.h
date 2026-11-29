@@ -85,7 +85,8 @@ enum TRebuildFlag
 	/// into the UVs, vertex colours modulated by the material, shape class). The document does that by
 	/// itself from the event loop (CDocument::shapesRebuilt), or at once with flushRebuild().
 	RebuildShape = 0x2,
-	/// The default animation of the nodes changes (animation tracks); nothing is built for it yet.
+	/// The default animation of the nodes changes (animation tracks); no material and no shape is built
+	/// again for it.
 	RebuildAnimation = 0x4
 };
 
@@ -296,6 +297,10 @@ struct SBackendCapabilities
 	/// Turn a Standard material into a NeL material.
 	bool CanConvertStandard;
 	QString ConvertStandardUnavailable;
+	/// Choose where the NeL data of the materials is kept (IBackend::metadataStorage: a glTF model in
+	/// itself or in its sidecar; the query says per model whether it can move and why not).
+	bool CanChooseStorage;
+	QString ChooseStorageUnavailable;
 
 	SBackendCapabilities()
 	    : CanSave(false)
@@ -303,15 +308,17 @@ struct SBackendCapabilities
 	    , CanEditSubMaterials(false)
 	    , CanAddMaterial(false)
 	    , CanConvertStandard(false)
+	    , CanChooseStorage(false)
 	{
 	}
 };
 
-/// Where an assimp model keeps the NeL data of its materials (CDocument::metadataStorage): in the glTF
-/// model file itself or in its sidecar.
+/// Where a model keeps the NeL data of its materials (IBackend::metadataStorage, CDocument::metadataStorage):
+/// in the glTF model file itself or in its sidecar.
 struct SMetadataStorage
 {
-	/// The model has a choice to show (an assimp model; a .max file holds its materials itself).
+	/// The model has a choice to show (a backend with SBackendCapabilities::CanChooseStorage: an assimp
+	/// model; a .max file holds its materials itself).
 	bool Applies;
 	/// The next save writes into the model file (else into the sidecar).
 	bool InFile;

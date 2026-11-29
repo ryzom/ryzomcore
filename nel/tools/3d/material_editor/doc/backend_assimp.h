@@ -17,10 +17,15 @@
  * Where a save writes (storage): a glTF model (.gltf, .glb) keeps its NeL data in the file itself or in
  * the sidecar, every other format in the sidecar. The place is where the data is at the load (in the
  * file: the file; in a sidecar that holds materials: the sidecar; in both: the sidecar, which overrides
- * the file), or, with neither, the place the editor's setting prefers (preferredStorage). The document
- * can move the data from one place to the other (CDocument::setMetadataStorage); the save after the
+ * the file), or, with neither, the place the editor's setting prefers (SLoadContext::PreferStorageInFile).
+ * The document can move the data from one place to the other (IBackend::metadataStorage and
+ * setMetadataStorage, through CDocument::setMetadataStorage); the save after the
  * move writes it to the new place and takes it out of the old one. A write into the model file replaces
  * only the extras of the materials it writes (NLGLTF::CGltfExtrasPatch): every other byte stays.
+ *
+ * The import changes no process-wide state (CMeshUtilsSettings::ProjectConfiguration off: the session
+ * read graphics/nel.cfg, and what it cannot give comes with SLoadContext::ConfigMessages), so that a load
+ * runs in a thread of its own as a .max load does.
  *
  * A glTF written by the .max converter (asset.extras.nel_source) keeps its data in the file: the shape
  * process builds it through its exact route, which reads the file's own materials and no sidecar. Its
@@ -79,7 +84,28 @@ public:
 	    QString &error) override;
 	bool save(const CDocument &document, QString &error) override;
 	QStringList writtenFiles() const override;
+	QStringList saveNotes() const override { return m_SaveNotes; }
+	std::unique_ptr<IBackend> newInstance() const override { return std::unique_ptr<IBackend>(new CAssimpBackend()); }
 	NL3D::CAnimation *buildAnimation(const CDocument &document, int shape) const override;
+	/// In the model file or in the sidecar: where the data is at the load (both: the sidecar, which
+	/// overrides the file), else SLoadContext::PreferStorageInFile; not a glTF: the sidecar.
+	SMetadataStorage metadataStorage() const override;
+	bool setMetadataStorage(bool inFile, QString *reason) override;
+	/// What the mesh build consumes is part of the meshes, which are built from the model file and not
+	/// from the parameters (mesh_utils; a glTF of the .max converter carries the meshes the converter
+	/// built): the map channel and the crop of a texture slot, its placement while the texture matrix is
+	/// not exported (baked into the UVs), the vertex colour and vertex alpha flags and channel, the
+	/// lightmap channel; for a glTF of the converter whether the texture matrix is exported too (it
+	/// decided whether the placement was baked into the stored UVs). Refused with what to do instead.
+	bool canEditParam(const CDocument &document, TNodeId id, const NLMTL::CParamKey &key, QString *reason) const override;
+	/// A glTF of the .max converter carries the animation the game plays as a built blob, which an edit of
+	/// a key list does not regenerate: refused there.
+	bool canEditTrack(const CDocument &document, TNodeId id, uint slot, NLMTL::TTexMatCoord coord, QString *reason) const override;
+	/// The same rules for the result of any edit (presets, several values at once): no part of the mesh
+	/// changes (a texmap given or taken takes its fields with it), the texture matrix is not turned off
+	/// while a placement it would bake differs from the default, no track of a glTF of the converter
+	/// changes.
+	bool canWriteParams(const CDocument &document, TNodeId id, const NLMTL::CMaterialParams &after, QString *reason) const override;
 
 	// IMeshUtilsMaterialHook
 	void bindMaterial(const CMeshUtilsMaterial &info, NL3D::CMaterial &material) override;
@@ -87,9 +113,11 @@ public:
 	/// The node id of an assimp material index.
 	static TNodeId nodeIdOf(uint materialIndex) { return (TNodeId)(materialIndex + 1); }
 
-	/// What the last save kept as it was and why, one line per material (CDocument::lastSaveMessages).
-	const QStringList &saveMessages() const { return m_SaveMessages; }
+	/// The lights of the scene the last load imported (the import the document shows), as assimp gave
+	/// them; empty before a load and for a model without lights.
+	const std::vector<CMeshUtilsLight> &importLights() const { return m_Lights; }
 
+private:
 	/// Where the NeL data of the model's materials is saved.
 	enum TStorage
 	{
@@ -98,24 +126,17 @@ public:
 		/// The extras of the materials of the glTF model file itself.
 		StorageModelFile
 	};
-	/// Where the next save writes.
-	TStorage storage() const { return m_Storage; }
-	/// Where the data was at the load, or the last save.
-	TStorage savedStorage() const { return m_SavedStorage; }
 	/// Whether the data may be saved in place s; false with the reason (not a glTF, a glTF of the .max
 	/// converter, material data the other place cannot hold, a file the editor cannot write into).
 	bool canStoreIn(TStorage s, QString *reason = nullptr) const;
-	/// For the document's storage command (CDocument::setMetadataStorage), which checked canStoreIn.
-	void setStorage(TStorage s) { m_Storage = s; }
 	/// What to know about the place (both places hold data and the sidecar wins, the data is moving);
 	/// empty when there is nothing to say.
 	QString storageNote() const;
-	/// The place of a glTF model that holds NeL data in neither place, for the loads after the call (the
-	/// editor's setting). The sidecar by default: it never rewrites the artist's file.
-	static void setPreferredStorage(TStorage s);
-	static TStorage preferredStorage();
+	/// Why a key is part of the mesh for parameters like these (canEditParam); empty when it is not.
+	QString meshSideReason(const NLMTL::CMaterialParams &params, const NLMTL::CParamKey &key) const;
+	/// The end of a reason of meshSideReason and canEditTrack: where the data comes from, what to do.
+	QString meshRemedy() const;
 
-private:
 	/// What the load decided for one named material.
 	struct SBound
 	{
@@ -183,10 +204,12 @@ private:
 	/// The entries of the sidecar that match no material of the model (written back as they were).
 	std::vector<std::string> m_KeptEntries;
 	std::vector<CMeshUtilsMaterial> m_Materials;
+	std::vector<CMeshUtilsLight> m_Lights;
 	std::map<uint, SBound> m_Bound;
 	/// During a rebuild: the document whose parameters the hook gives the build.
 	const CDocument *m_Building;
-	QStringList m_SaveMessages;
+	/// What the last save kept as it was and why, the sidecar it removed (saveNotes).
+	QStringList m_SaveNotes;
 };
 
 } /* namespace NLMTLDOC */

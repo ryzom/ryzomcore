@@ -55,10 +55,18 @@
 
 #include "doc/document.h"
 #include "doc/session.h"
+#ifdef NL_MTLED_WITH_MAX
+#include "doc/backend_max.h"
+#endif
 
 #include <nel/3d/mesh_base_instance.h>
 
 #include <gtest/gtest.h>
+
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 
 using namespace NLMTL;
 
@@ -282,6 +290,141 @@ TEST(CUTMtledRobustness, theWindowClosedWhileAModelLoads)
 		QApplication::processEvents();
 	}
 }
+
+#ifdef NL_MTLED_WITH_MAX
+namespace {
+
+/// A load that stops in the shared build of the .max backend until the test lets it go on (a hook,
+/// not a timing)
+std::mutex s_SlowMutex;
+std::condition_variable s_SlowCondition;
+int s_SlowEntered = 0;
+bool s_SlowRelease = false;
+
+void slowLoadHook()
+{
+	std::unique_lock<std::mutex> lock(s_SlowMutex);
+	++s_SlowEntered;
+	s_SlowCondition.notify_all();
+	s_SlowCondition.wait(lock, [] { return s_SlowRelease; });
+}
+
+void releaseSlowLoads()
+{
+	{
+		std::lock_guard<std::mutex> lock(s_SlowMutex);
+		s_SlowRelease = true;
+	}
+	s_SlowCondition.notify_all();
+}
+
+bool slowLoadsEntered(int count)
+{
+	std::lock_guard<std::mutex> lock(s_SlowMutex);
+	return s_SlowEntered >= count;
+}
+
+} // namespace
+
+TEST(CUTMtledRobustness, theWindowClosedDuringASlowLoadAndASlowRevert)
+{
+	// round 0: the window closes while an open loads in its thread; round 1: while a revert does, after
+	// the window showed its progress as for an open. The close waits for the load, which the test lets go
+	// on once the close began
+	for (int round = 0; round < 2; ++round)
+	{
+		SCOPED_TRACE(round);
+		std::unique_ptr<CEditorFixture> f(new CEditorFixture());
+		const QString street = f->Project.file("props/street.max");
+		QDir().mkpath(f->Project.file("props"));
+		ASSERT_TRUE(QFile::copy(QString(MTLED_REPO_SOURCE) + "nel/samples/3d/cluster_viewer/max/street.max", street));
+		START_OR_FAIL(*f);
+		s_SlowEntered = 0;
+		s_SlowRelease = false;
+		QString error;
+		if (round == 1)
+		{
+			OPEN_OR_FAIL(*f, "props/street.max");
+			NLMTLDOC::CMaxBackend::setLoadHookForTests(&slowLoadHook);
+			ASSERT_TRUE(f->controller()->revertActive(error)) << error.toStdString();
+		}
+		else
+		{
+			NLMTLDOC::CMaxBackend::setLoadHookForTests(&slowLoadHook);
+			ASSERT_TRUE(f->window()->openPath(street, error)) << error.toStdString();
+		}
+		ASSERT_TRUE(waitUntil([]() { return slowLoadsEntered(1); }, 60000));
+		NLMTLDOC::CMaxBackend::setLoadHookForTests(nullptr);
+		// the window turns, and shows the load as an open
+		int ticks = 0;
+		QTimer timer;
+		QObject::connect(&timer, &QTimer::timeout, [&ticks]() { ++ticks; });
+		timer.start(5);
+		EXPECT_TRUE(waitUntil([&ticks]() { return ticks >= 5; }, 5000));
+		timer.stop();
+		EXPECT_EQ(f->window()->modelList()->fileState(street), ModelLoading);
+		EXPECT_TRUE(f->app()->session()->isLoading(street));
+		if (round == 1)
+		{
+			EXPECT_FALSE(f->window()->revertAction()->isEnabled());
+			ASSERT_TRUE(f->target() == nullptr || !f->target()->readOnlyReason().isEmpty());
+		}
+		std::atomic<bool> closing(false);
+		std::thread releaser([&closing]() {
+			while (!closing)
+				std::this_thread::yield();
+			releaseSlowLoads();
+		});
+		closing = true;
+		f->window()->close();
+		f.reset();
+		releaser.join();
+		QApplication::processEvents();
+	}
+}
+
+TEST(CUTMtledRobustness, aRevertLoadsInTheBackgroundAsAnOpen)
+{
+	CEditorFixture f;
+	const QString street = f.Project.file("props/street.max");
+	QDir().mkpath(f.Project.file("props"));
+	ASSERT_TRUE(QFile::copy(QString(MTLED_REPO_SOURCE) + "nel/samples/3d/cluster_viewer/max/street.max", street));
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, "props/street.max");
+	IEditorDocument *shown = f.active();
+	QStringList stages;
+	QObject::connect(f.app()->session(), &IDocumentSession::loadProgress, [&stages](const QString &, const QString &what) { stages << what; });
+	s_SlowEntered = 0;
+	s_SlowRelease = false;
+	NLMTLDOC::CMaxBackend::setLoadHookForTests(&slowLoadHook);
+	QString error;
+	ASSERT_TRUE(shown->revert(error)) << error.toStdString();
+	ASSERT_TRUE(waitUntil([]() { return slowLoadsEntered(1); }, 60000));
+	NLMTLDOC::CMaxBackend::setLoadHookForTests(nullptr);
+	EXPECT_FALSE(stages.isEmpty());
+	EXPECT_EQ(f.window()->modelList()->fileState(street), ModelLoading);
+	EXPECT_EQ(f.active(), shown) << "the last load stays shown";
+	releaseSlowLoads();
+	f.settle();
+	EXPECT_EQ(f.active(), shown);
+	EXPECT_EQ(f.window()->modelList()->fileState(street), ModelClean);
+	EXPECT_TRUE(f.document()->isLoaded());
+	// a file that does not load any more: the model fails as an open does, and a selection opens it again
+	QFile file(street);
+	ASSERT_TRUE(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+	file.write("not a scene");
+	file.close();
+	ASSERT_TRUE(shown->revert(error)) << error.toStdString();
+	ASSERT_TRUE(waitUntil([&f, &street]() { return f.window()->modelList()->fileState(street) == ModelFailed; }, 60000));
+	EXPECT_EQ(f.active(), nullptr);
+	EXPECT_EQ(f.app()->session()->document(street), nullptr);
+	EXPECT_TRUE(f.window()->errorText().contains("street.max")) << f.window()->errorText().toStdString();
+	ASSERT_TRUE(QFile::remove(street));
+	ASSERT_TRUE(QFile::copy(QString(MTLED_REPO_SOURCE) + "nel/samples/3d/cluster_viewer/max/street.max", street));
+	OPEN_OR_FAIL(f, "props/street.max");
+	EXPECT_TRUE(f.document()->isLoaded());
+}
+#endif
 
 TEST(CUTMtledRobustness, aSceneLoadsWhileTheWindowStaysAlive)
 {

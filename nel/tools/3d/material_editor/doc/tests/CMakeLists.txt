@@ -30,7 +30,22 @@ target_compile_definitions(nl_material_editor_doc_test
   NEL_UNIT_SCRATCH="${CMAKE_CURRENT_BINARY_DIR}/scratch/"
   NEL_REPO_SOURCE="${CMAKE_SOURCE_DIR}/"
 )
-# The probe runs the editor, the sidecar is checked with mesh_export
+# The probe runs the editor, the sidecar is checked with mesh_export, the .max save tests run the shape exporter.
+# A target its feature builds must be there (else the configuration stops); a feature that is off leaves its tests
+# out with a warning
+SET(MTLED_DOC_MAX_LIBRARY OFF)
+IF(WITH_PIPELINE_NATIVE_OLE OR WITH_LIBGSF)
+  SET(MTLED_DOC_MAX_LIBRARY ON)
+ENDIF()
+require_test_target(nl_material_editor_doc_test nl_material_editor "the NeL Material Editor" ON "the tests of the probe")
+require_test_target(nl_material_editor_doc_test mesh_utils WITH_ASSIMP "${WITH_ASSIMP}" "the tests of generic models")
+require_test_target(nl_material_editor_doc_test mesh_export WITH_ASSIMP "${WITH_ASSIMP}" "the tests that export the saved sidecars")
+FOREACH(MTLED_TARGET pipeline_max pipeline_max_export_common pipeline_max_export_shape)
+  IF(NOT TARGET ${MTLED_TARGET})
+    require_test_target(nl_material_editor_doc_test ${MTLED_TARGET} "WITH_PIPELINE_NATIVE_OLE or WITH_LIBGSF" "${MTLED_DOC_MAX_LIBRARY}" "the tests of .max files")
+    BREAK()
+  ENDIF()
+ENDFOREACH()
 IF(TARGET nl_material_editor)
   add_dependencies(nl_material_editor_doc_test nl_material_editor)
   target_compile_definitions(nl_material_editor_doc_test PRIVATE MTLED_EDITOR_EXE="$<TARGET_FILE:nl_material_editor>")

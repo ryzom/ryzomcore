@@ -66,11 +66,30 @@ struct SLoadContext
 	QString Graphics;
 	const NLPIPELINE::CAssetPaths *AssetPaths;
 	SDocumentOptions Options;
+	/// The place a model that holds NeL data in neither place starts with (IBackend::metadataStorage):
+	/// the model file itself, else its sidecar (the editor's setting, setPreferredMetadataStorage).
+	bool PreferStorageInFile;
+	/// What the project configuration (graphics/nel.cfg, CSession::configurationMessages) cannot give,
+	/// one line each: a load tells it with the model's messages instead of applying the configuration
+	/// itself (which is process-wide state; loads run in threads of their own).
+	QStringList ConfigMessages;
 
 	SLoadContext()
 	    : AssetPaths(nullptr)
+	    , PreferStorageInFile(false)
 	{
 	}
+};
+
+/// What tryRebuildShapes did.
+enum TRebuildOutcome
+{
+	RebuildDone,
+	/// Nothing could be built (the error says why).
+	RebuildFailed,
+	/// The build waits for state another document's load holds in its thread: nothing was done, the
+	/// document asks again when a load ends (CSession::sharedBuildReleased).
+	RebuildBusy
 };
 
 /// What a backend loaded; the document takes it over.
@@ -138,6 +157,19 @@ public:
 	virtual bool rebuildShapes(const CDocument &document, const std::vector<TNodeId> &nodes, std::vector<TShapeUpdate> &updates,
 	    QString &error)
 	    = 0;
+	/// rebuildShapes without waiting on the thread of the window: RebuildBusy when the build would wait
+	/// for state a load in another thread holds (backend_max: the shared shape build). The default never
+	/// waits.
+	virtual TRebuildOutcome tryRebuildShapes(const CDocument &document, const std::vector<TNodeId> &nodes, std::vector<TShapeUpdate> &updates,
+	    QString &error)
+	{
+		return rebuildShapes(document, nodes, updates, error) ? RebuildDone : RebuildFailed;
+	}
+	/// A backend of the same kind with nothing loaded, for a load beside this one: a revert loads the file
+	/// into it in a thread of its own while the window keeps using this one, and the document takes it
+	/// when the load is done. NULL when the backend cannot make one (the document then loads again in
+	/// place, in the thread of the window).
+	virtual std::unique_ptr<IBackend> newInstance() const { return std::unique_ptr<IBackend>(); }
 
 	/// Writes the document's materials and verifies what was written by reading it back. The document
 	/// checked the capabilities, the dirty state and the files on disk before. False, with the reason,
@@ -157,8 +189,11 @@ public:
 
 	/// After a successful save: the files that were written (the document records their new stamps).
 	virtual QStringList writtenFiles() const { return QStringList(); }
-	/// After a save: what the user should know about it (what was not kept in step, animations a
-	/// value at tick 0 changed, a view that could not be reloaded), one line each.
+	/// After a save, whether it wrote or failed: what the user should know about it besides its result,
+	/// one line each (a material kept as it was and why, what was not kept in step, animations a value
+	/// at tick 0 changed, a sidecar removed or left with other content, a view that could not be
+	/// reloaded). Every backend tells it here only; the document reads it after each save
+	/// (CDocument::saveNotes).
 	virtual QStringList saveNotes() const { return QStringList(); }
 
 	//! \name What can be edited, and why not (the document asks before it takes an edit)
@@ -178,6 +213,16 @@ public:
 		(void)document;
 		(void)id;
 		(void)key;
+		(void)reason;
+		return true;
+	}
+	/// The key list of the animation track of a texture slot coordinate (0..7, TTexMatCoord).
+	virtual bool canEditTrack(const CDocument &document, TNodeId id, uint slot, NLMTL::TTexMatCoord coord, QString *reason) const
+	{
+		(void)document;
+		(void)id;
+		(void)slot;
+		(void)coord;
 		(void)reason;
 		return true;
 	}
@@ -202,6 +247,25 @@ public:
 		(void)name;
 		(void)reason;
 		return true;
+	}
+	//@}
+
+	//! \name Where the NeL data of the materials is kept (SBackendCapabilities::CanChooseStorage)
+	//@{
+	/// The place the next save writes the NeL data of the materials to, whether the user can move it to
+	/// the other place and the reason when not, and what to know about it (SMetadataStorage). Applies is
+	/// false for a backend without the capability; the document adds its own rules (loaded, read-only).
+	virtual SMetadataStorage metadataStorage() const { return SMetadataStorage(); }
+	/// Writes the data into the model file (inFile) or into the sidecar from the next save on. The
+	/// document's command calls it after metadataStorage() allowed the move, and again to undo it (back
+	/// to the place the data is in on disk, which is always allowed). False, with the reason, when the
+	/// backend cannot.
+	virtual bool setMetadataStorage(bool inFile, QString *reason)
+	{
+		(void)inFile;
+		if (reason)
+			*reason = "This model has no choice of where its NeL data is kept.";
+		return false;
 	}
 	//@}
 

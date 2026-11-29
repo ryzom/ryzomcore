@@ -18,8 +18,10 @@
  * applied to the file as it was loaded, never to another program's version of it, so overwriting
  * writes that over the changed file. The capability queries (IBackend's and the ones below) tell
  * before an edit what a save can write, per material and per parameter, with the reason; the
- * document takes no edit a save would refuse. A save and a load (in a thread of its own) take
- * turns on the shape build's shared state.
+ * document takes no edit a save would refuse. Loads (in threads of their own), rebuilds and saves take
+ * turns on the shape build's shared state (the database root, the cached referenced scenes); on the
+ * thread of the window a rebuild or a save never waits for a load that holds it: the rebuild is queued
+ * (tryRebuildShapes is busy) and the save refused with the reason.
  */
 
 /*
@@ -80,6 +82,12 @@ public:
 	uint32 refineRebuild(const CDocument &document, const SMaterialChange &change, uint32 generic) const override;
 	bool rebuildShapes(const CDocument &document, const std::vector<TNodeId> &nodes, std::vector<TShapeUpdate> &updates,
 	    QString &error) override;
+	/// Busy while a load in another thread holds the shared build (it does not wait for it).
+	TRebuildOutcome tryRebuildShapes(const CDocument &document, const std::vector<TNodeId> &nodes, std::vector<TShapeUpdate> &updates,
+	    QString &error) override;
+	std::unique_ptr<IBackend> newInstance() const override { return std::unique_ptr<IBackend>(new CMaxBackend()); }
+	/// Refused, with the reason, while a load in another thread holds the shared build (the save loads
+	/// the saved file for the view with it): it does not wait for it.
 	bool save(const CDocument &document, QString &error) override;
 	bool save(const CDocument &document, bool overwriteChanged, QString &error) override;
 	bool canOverwriteChanged() const override { return true; }
@@ -88,6 +96,7 @@ public:
 	QStringList saveNotes() const override { return m_SaveNotes; }
 	bool canEditMaterial(const CDocument &document, TNodeId id, QString *reason) const override;
 	bool canEditParam(const CDocument &document, TNodeId id, const NLMTL::CParamKey &key, QString *reason) const override;
+	bool canEditTrack(const CDocument &document, TNodeId id, uint slot, NLMTL::TTexMatCoord coord, QString *reason) const override;
 	bool writesControllerValues() const override { return true; }
 	bool canWriteParams(const CDocument &document, TNodeId id, const NLMTL::CMaterialParams &after, QString *reason) const override;
 	bool canRename(const CDocument &document, TNodeId id, const QString &name, QString *reason) const override;
@@ -141,6 +150,8 @@ private:
 	void collectChanges(const CDocument &document, CMaxMaterialWriter &writer, bool apply, QStringList &problems, QStringList &notes,
 	    TNodeId overrideId = NoNode, const NLMTL::CMaterialParams *overrideParams = nullptr) const;
 	bool saveLocked(const CDocument &document, bool overwriteChanged, QString &error);
+	/// rebuildShapes and tryRebuildShapes: wait for the shared build, or Busy when it is held.
+	TRebuildOutcome rebuild(const CDocument &document, const std::vector<TNodeId> &nodes, std::vector<TShapeUpdate> &updates, QString &error, bool wait);
 
 	PMAXLOAD::SLoadedMax m_Scene;
 	/// The file as loaded (every save writes it with the document's changes) and as it should be on

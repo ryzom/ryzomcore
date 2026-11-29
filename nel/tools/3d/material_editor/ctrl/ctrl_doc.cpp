@@ -278,20 +278,53 @@ void methodActivate(CEditorCtrl &ctrl, CCtrlCall &call)
 	call.reply(CJsonValue::object().set("active", shown).set("path", toJson(relativeToGraphics(ctrl, path))));
 }
 
+/// Where the NeL data is kept, as the selector of the Material panel shows it
+CJsonValue storageJson(IEditorDocument *document)
+{
+	const IEditorDocument::SStorageState storage = document->storageState();
+	CJsonValue s = CJsonValue::object().set("shown", storage.Shown);
+	if (storage.Shown)
+	{
+		s.set("place", storage.InFile ? "file" : "sidecar");
+		s.set("can_switch", storage.Enabled);
+		if (!storage.Enabled && !storage.Reason.isEmpty())
+			s.set("reason", toJson(storage.Reason));
+		if (!storage.Note.isEmpty())
+			s.set("note", toJson(storage.Note));
+	}
+	return s;
+}
+
+/// What the last save said besides its result (IEditorDocument::saveNotes), one line each
+CJsonValue saveNotesJson(IEditorDocument *document)
+{
+	CJsonValue notes = CJsonValue::array();
+	for (const QString &line : document->saveNotes())
+		notes.push(toJson(line));
+	return notes;
+}
+
 CJsonValue savedJson(CEditorCtrl &ctrl, IEditorDocument *document, bool wasDirty)
 {
 	CJsonValue r = CJsonValue::object();
 	r.set("path", toJson(relativeToGraphics(ctrl, document->path())));
 	r.set("written", wasDirty);
 	r.set("dirty", document->isDirty());
+	r.set("notes", saveNotesJson(document));
 	if (NLMTLDOC::CDocument *doc = docOf(ctrl, document))
 	{
-		// the file the document saves into, as it names it: the .max file itself, or the model's NeL metadata sidecar
-		const QString file = doc->kind() == NLMTLDOC::DocumentMax ? doc->path() : doc->sidecarPath();
+		// the files the save wrote (or removed: a sidecar left with nothing), as the backend names them: the
+		// .max file itself, a generic model's NeL metadata sidecar, a glTF model whose NeL data is in it
 		CJsonValue files = CJsonValue::array();
-		if (wasDirty && !file.isEmpty())
-			files.push(toJson(relativeToGraphics(ctrl, file)));
+		if (wasDirty && doc->backend())
+		{
+			for (const QString &file : doc->backend()->writtenFiles())
+				files.push(toJson(relativeToGraphics(ctrl, file)));
+		}
 		r.set("files", files);
+		const NLMTLDOC::SMetadataStorage storage = doc->metadataStorage();
+		if (storage.Applies)
+			r.set("storage", storage.InFile ? "file" : "sidecar");
 		if (!doc->sidecarPath().isEmpty())
 			r.set("sidecar", toJson(relativeToGraphics(ctrl, doc->sidecarPath())));
 	}
@@ -324,7 +357,7 @@ void methodSave(CEditorCtrl &ctrl, CCtrlCall &call)
 	}
 	if (!ok)
 	{
-		CJsonValue details = CJsonValue::object().set("changed_on_disk", document->isChangedOnDisk());
+		CJsonValue details = CJsonValue::object().set("changed_on_disk", document->isChangedOnDisk()).set("notes", saveNotesJson(document));
 		if (document->isChangedOnDisk())
 			error += " The file changed on disk since it was loaded: doc.resolve_disk_change reloads it or writes over it.";
 		call.fail(toUtf8(error), details);
@@ -350,8 +383,20 @@ void methodSaveAll(CEditorCtrl &ctrl, CCtrlCall &call)
 	call.reply(CJsonValue::object().set("written", toJson(dirty)));
 }
 
+/// The state of a revert (call): it loads in the background as an open does
+struct SRevert
+{
+	QString Path;
+	bool WasDirty = false;
+	int FailuresBefore = 0;
+	qint64 TimeoutMs = 0;
+	QElapsedTimer Timer;
+};
+
 void methodRevert(CEditorCtrl &ctrl, CCtrlCall &call, bool needChange)
 {
+	SRevert &state = callState<SRevert>(call);
+	state.Timer.start();
 	IEditorDocument *document = callDocument(ctrl, call);
 	if (!document)
 		return;
@@ -360,20 +405,47 @@ void methodRevert(CEditorCtrl &ctrl, CCtrlCall &call, bool needChange)
 		call.fail("the file did not change on disk since it was loaded (doc.check_disk looks again): there is nothing to decide");
 		return;
 	}
-	const bool wasDirty = document->isDirty();
+	state.Path = document->path();
+	state.WasDirty = document->isDirty();
+	state.FailuresBefore = ctrl.failureCount(state.Path);
+	state.TimeoutMs = argInt(call, "timeout_ms", 50000);
 	QString error;
 	const bool ok = (ctrl.controller() && document == ctrl.controller()->activeDocument()) ? ctrl.controller()->revertActive(error) : document->revert(error);
 	if (!ok)
-	{
 		call.fail(toUtf8(error));
+}
+
+void pollRevert(CEditorCtrl &ctrl, CCtrlCall &call)
+{
+	SRevert &state = callState<SRevert>(call);
+	if (state.Path.isEmpty())
+		return;
+	if (ctrl.failureCount(state.Path) > state.FailuresBefore)
+	{
+		CJsonValue details = CJsonValue::object();
+		details.set("path", toJson(relativeToGraphics(ctrl, state.Path)));
+		if (NLMTLDOC::CDocument *doc = ctrl.documents()->document(state.Path))
+			details.set("messages", messagesJson(doc->messages()));
+		call.fail(toUtf8(QString("'%1' was not loaded again: %2").arg(relativeToGraphics(ctrl, state.Path), ctrl.failureReason(state.Path))), details);
 		return;
 	}
-	CJsonValue r = CJsonValue::object();
-	r.set("path", toJson(relativeToGraphics(ctrl, document->path())));
-	r.set("dropped_edits", wasDirty);
-	// the material ids start again after a reload
-	r.set("materials", (uint32)document->materials()->topLevel().size());
-	call.reply(r);
+	IEditorDocument *document = ctrl.session()->document(state.Path);
+	if (document && !ctrl.session()->isLoading(state.Path))
+	{
+		CJsonValue r = CJsonValue::object();
+		r.set("path", toJson(relativeToGraphics(ctrl, document->path())));
+		r.set("dropped_edits", state.WasDirty);
+		// the material ids start again after a reload
+		r.set("materials", (uint32)document->materials()->topLevel().size());
+		r.set("waited_ms", (sint64)state.Timer.elapsed());
+		call.reply(r);
+		return;
+	}
+	if (state.Timer.elapsed() >= state.TimeoutMs)
+		call.fail(toUtf8(QString("'%1' did not finish loading again within %2 ms; the load goes on: wait for its document_reloaded or document_failed event, "
+		                         "or call doc.list to see its state")
+		        .arg(relativeToGraphics(ctrl, state.Path))
+		        .arg(state.TimeoutMs)));
 }
 
 void methodResolveDisk(CEditorCtrl &ctrl, CCtrlCall &call)
@@ -384,6 +456,7 @@ void methodResolveDisk(CEditorCtrl &ctrl, CCtrlCall &call)
 		methodRevert(ctrl, call, true);
 		return;
 	}
+	callState<SRevert>(call).Path.clear();
 	IEditorDocument *document = callDocument(ctrl, call);
 	if (!document)
 		return;
@@ -482,7 +555,7 @@ void methodCapabilities(CEditorCtrl &ctrl, CCtrlCall &call)
 		};
 		const SCapability capabilities[] = { { "backend_save", c.CanSave, &c.SaveUnavailable }, { "rename", c.CanRename, &c.RenameUnavailable },
 			{ "edit_sub_materials", c.CanEditSubMaterials, &c.SubMaterialsUnavailable }, { "add_material", c.CanAddMaterial, &c.AddMaterialUnavailable },
-			{ "convert_standard", c.CanConvertStandard, &c.ConvertStandardUnavailable } };
+			{ "convert_standard", c.CanConvertStandard, &c.ConvertStandardUnavailable }, { "choose_storage", c.CanChooseStorage, &c.ChooseStorageUnavailable } };
 		CJsonValue list = CJsonValue::object();
 		for (const SCapability &capability : capabilities)
 		{
@@ -494,6 +567,30 @@ void methodCapabilities(CEditorCtrl &ctrl, CCtrlCall &call)
 		r.set("capabilities", list);
 		r.set("messages", messagesJson(doc->messages()));
 	}
+	r.set("storage", storageJson(document));
+	call.reply(r);
+}
+
+void methodStorage(CEditorCtrl &ctrl, CCtrlCall &call)
+{
+	IEditorDocument *document = callDocument(ctrl, call);
+	if (!document)
+		return;
+	const bool inFile = argText(call, "place") == "file";
+	QString error;
+	// the shown model as its selector does (the choice is also the default of the next glTF); another one
+	// by its own document
+	const bool shown = ctrl.controller() && document == ctrl.controller()->activeDocument();
+	const bool chosen = shown ? ctrl.controller()->chooseStorage(inFile, error) : document->setStorageInFile(inFile, error);
+	if (!chosen)
+	{
+		call.fail(toUtf8(error.isEmpty() ? QString("the place of the NeL data was not changed") : error), CJsonValue::object().set("storage", storageJson(document)));
+		return;
+	}
+	CJsonValue r = CJsonValue::object();
+	r.set("path", toJson(relativeToGraphics(ctrl, document->path())));
+	r.set("storage", storageJson(document));
+	r.set("dirty", document->isDirty());
 	call.reply(r);
 }
 
@@ -556,20 +653,23 @@ void registerDocMethods(CEditorCtrl &ctrl)
 			methodActivate(*c, call);
 	});
 	addMethod(ctrl, "doc.save",
-	    "Saves a model as Save does: a .max file in place (its .bak on the first save of the session), a generic model's NeL metadata sidecar beside it; written and read back, the files in the answer. "
-	    "Refused with the reason when the model cannot be saved, and when its file changed on disk since the load (then doc.resolve_disk_change). Privileged: it writes "
-	    "the model files.",
+	    "Saves a model as Save does: a .max file in place (its .bak on the first save of the session), a generic model's NeL metadata sidecar beside it, a glTF's NeL "
+	    "data in the glTF itself or in its sidecar as the storage selector has it (doc.capabilities storage; doc.storage changes it, one undo step); "
+	    "written and read back, the files the backend wrote or removed in the answer (files) with the place of the NeL data (storage) where a choice applies. "
+	    "The answer (or the details of a refusal) has the notes of the save, as the Material panel lists them: what it kept as it was and why, what it could not keep in "
+	    "step, where the NeL data moved. Refused with the reason when the model cannot be saved, when its file changed on disk since the load (then "
+	    "doc.resolve_disk_change), and for a .max file while another model loads in the background (save again when it has opened). Privileged: it writes the model "
+	    "files.",
 	    documentArgs(), MethodPrivileged, [c](CCtrlCall &call) { methodSave(*c, call); });
 	addMethod(ctrl, "doc.save_all", "Saves every model with unsaved edits, as Save All does; the answer lists them. Privileged: it writes the model files.", CSchema(),
 	    MethodPrivileged, [c](CCtrlCall &call) { methodSaveAll(*c, call); });
-	addMethod(ctrl, "doc.revert",
-	    "Loads a model again from disk as Revert does, dropping its edits and its undo history; its material ids start again. Privileged: unsaved work is lost.",
-	    documentArgs(), MethodPrivileged, [c](CCtrlCall &call) { methodRevert(*c, call, false); });
-	addMethod(ctrl, "doc.resolve_disk_change",
-	    "The answer to a model whose file changed on disk since it was loaded, as the bar of the Material panel: reload (drop the edits, read the file again) or "
-	    "overwrite (write the edited model over the file). Privileged: it writes the model files or drops unsaved work.",
-	    documentArgs().choice("action", "reload|overwrite", "What to do with the file that changed.", true), MethodPrivileged,
-	    [c](CCtrlCall &call) { methodResolveDisk(*c, call); });
+	addMethod(ctrl, "doc.revert", "Loads a model again from disk as Revert does, dropping its edits and its undo history: in the background as an open (the probe child, then a thread of "
+	                              "its own; the window stays alive and shows the last load read-only meanwhile), and answers when it is loaded again or failed (a failed reload leaves "
+	                              "the model as one that failed to open), or after timeout_ms with the load still going; its material ids start again. Privileged: unsaved work is lost.",
+	    documentArgs().integer("timeout_ms", "How long to wait for the load, 0 to 600000 ms (50000 by default).", 0, 600000), MethodPrivileged, [c](CCtrlCall &call) { methodRevert(*c, call, false); }, [c](CCtrlCall &call) { pollRevert(*c, call); });
+	addMethod(ctrl, "doc.resolve_disk_change", "The answer to a model whose file changed on disk since it was loaded, as the bar of the Material panel: reload (drop the edits, read the file again, as "
+	                                           "doc.revert) or overwrite (write the edited model over the file). Privileged: it writes the model files or drops unsaved work.",
+	    documentArgs().choice("action", "reload|overwrite", "What to do with the file that changed.", true).integer("timeout_ms", "reload: how long to wait for the load, 0 to 600000 ms (50000 by default).", 0, 600000), MethodPrivileged, [c](CCtrlCall &call) { methodResolveDisk(*c, call); }, [c](CCtrlCall &call) { pollRevert(*c, call); });
 	addMethod(ctrl, "doc.check_disk",
 	    "Looks again whether the file of a model changed on disk since it was loaded, as the window does when it gets the focus back; a change shows the bar of the Material "
 	    "panel.",
@@ -590,9 +690,18 @@ void registerDocMethods(CEditorCtrl &ctrl)
 			    call.reply(stackJson(document, (uint)argInt(call, "max_entries", 200)));
 	    });
 	addMethod(ctrl, "doc.capabilities",
-	    "What a model can do, each with the reason when it cannot: saving, renaming materials, editing sub-materials, adding materials, converting Standard materials; "
-	    "whether it is read-only and why, its kind and NeL metadata sidecar, and the messages of its load.",
+	    "What a model can do, each with the reason when it cannot: saving, renaming materials, editing sub-materials, adding materials, converting Standard materials, "
+	    "choosing where the NeL data is kept (choose_storage: the backend's, a .max file holds its materials itself; storage says it per model, a glTF that is "
+	    "not one of the .max converter can switch); whether it is read-only and why, its kind "
+	    "and NeL metadata sidecar, the messages of its load, and the storage selector of the Material panel (shown, the place the next save writes to: file or "
+	    "sidecar, whether it can switch and why not, its note; doc.storage switches it).",
 	    documentArgs(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodCapabilities(*c, call); });
+	addMethod(ctrl, "doc.storage",
+	    "Chooses where a glTF keeps the NeL data of its materials, as the storage selector of the Material panel: in the glTF file itself or in its sidecar. One undo "
+	    "step; the next save moves the data (its notes say so). For the shown model the choice is also the default of the next glTF that holds none, as the "
+	    "selector's. Refused with the reason where the model cannot switch (not a glTF, a glTF of the .max converter, a material the sidecar cannot bind by "
+	    "name, a file the editor cannot write); answers with the storage state of doc.capabilities.",
+	    documentArgs().choice("place", "file|sidecar", "Where the NeL data goes.", true), 0, [c](CCtrlCall &call) { methodStorage(*c, call); });
 }
 
 } // namespace NLMTLCTRL

@@ -33,8 +33,9 @@ target_compile_definitions(nl_material_editor_ctrl_test
   MTLED_EDITOR_EXE="$<TARGET_FILE:nl_material_editor>"
   MTLED_REPO_SOURCE="${CMAKE_SOURCE_DIR}/"
 )
-# the programs the tests start
+# the programs the tests start (nel_mcp is built with the tools)
 add_dependencies(nl_material_editor_ctrl_test nl_material_editor)
+require_test_target(nl_material_editor_ctrl_test nel_mcp WITH_NEL_TOOLS "${WITH_NEL_TOOLS}" "the tests of the editor driven through nel_mcp")
 IF(TARGET nel_mcp)
   add_dependencies(nl_material_editor_ctrl_test nel_mcp)
   target_compile_definitions(nl_material_editor_ctrl_test PRIVATE MTLED_NEL_MCP_EXE="$<TARGET_FILE:nel_mcp>")

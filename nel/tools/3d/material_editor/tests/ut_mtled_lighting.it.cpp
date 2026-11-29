@@ -46,6 +46,7 @@
 #include "ui/lighting_controller.h"
 #include "ui/lighting_panel.h"
 #include "ui/main_window.h"
+#include "ui/material_panel.h"
 #include "ui/session_controller.h"
 #include "viewport/file_lights.h"
 #include "viewport/hidden_window.h"
@@ -59,6 +60,7 @@
 #include "widgets/spinner.h"
 
 #ifdef NL_MTLED_WITH_ASSIMP
+#include "doc/document.h"
 #include "viewport/file_lights_assimp.h"
 #endif
 
@@ -820,6 +822,47 @@ TEST(CUTMtledLighting, assimpLightsOfAGltf)
 	EXPECT_FALSE(missing.readLights(lights, error));
 	EXPECT_NE(error.find("none.gltf"), std::string::npos);
 }
+
+TEST(CUTMtledLighting, assimpLightsAreThoseOfTheShownLoad)
+{
+	// the lights of an open model come from the import its document shows: the same lights as a read of
+	// the file, and the file is not read again; a file changed on disk keeps the lights of the load until
+	// the model is loaded again
+	CEditorFixture f;
+	const QString path = f.Project.writeLitGltfModel("models/lamps.gltf");
+	std::vector<SLight> fromFile;
+	std::string error;
+	ASSERT_TRUE(CAssimpFileLights(path.toUtf8().constData()).readLights(fromFile, error)) << error;
+	QString message;
+	ASSERT_TRUE(f.start(message)) << message.toStdString();
+	ASSERT_TRUE(f.open("models/lamps.gltf", message)) << message.toStdString();
+	std::unique_ptr<IFileLights> provider = createFileLights(f.active());
+	ASSERT_TRUE(provider);
+	std::vector<SLight> fromLoad;
+	ASSERT_TRUE(provider->readLights(fromLoad, error)) << error;
+	ASSERT_EQ(fromFile.size(), 2u);
+	EXPECT_TRUE(fromLoad == fromFile);
+	EXPECT_EQ(provider->limits(), CAssimpFileLights(path.toUtf8().constData()).limits());
+
+	// another file in its place: the shown load keeps its lights, also in the lighting of the window
+	QFile::remove(path);
+	f.Project.writeGltfModel("models/lamps.gltf");
+	std::vector<SLight> again;
+	ASSERT_TRUE(createFileLights(f.active())->readLights(again, error)) << error;
+	EXPECT_TRUE(again == fromFile);
+	CLightingController *lighting = f.window()->lighting();
+	lighting->setDocument(f.active());
+	EXPECT_EQ(lighting->lighting().lightsOf(LightSetFile).size(), 2u);
+	// loaded again: the lights of the new load, none
+	QString revertError;
+	ASSERT_TRUE(f.active()->revert(revertError)) << revertError.toStdString();
+	ASSERT_TRUE(waitUntil([&f]() { return f.document() && f.document()->isLoaded(); }, 60000));
+	f.settle();
+	ASSERT_TRUE(createFileLights(f.active())->readLights(again, error)) << error;
+	EXPECT_TRUE(again.empty());
+	EXPECT_EQ(lighting->lighting().lightsOf(LightSetFile).size(), 0u);
+	EXPECT_EQ(lighting->fileMessage(), QString("This file has no lights."));
+}
 #endif
 
 TEST(CUTMtledLighting, fileLightsLightTheModel)
@@ -1116,4 +1159,66 @@ TEST(CUTMtledLighting, panelMenuAndSettings)
 		EXPECT_TRUE(back->Diffuse == NLMISC::CRGBA(1, 100, 200));
 		EXPECT_EQ(window.lightingPopup()->panel()->lightCheck("scene.back")->isChecked(), true);
 	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// LightMap materials, which the view shows without their lightmaps
+
+TEST(CUTMtledLighting, theLightThatReachesLightmaps)
+{
+	// the panel marks the one light the engine would let reach lightmapped surfaces, with the rule
+	CScratchDir scratch;
+	QSettings store(scratch.filePath("window.ini"), QSettings::IniFormat);
+	CEditorSettings settings(&store);
+	CMainWindow window(&settings, ViewportOpenGl);
+	window.resize(900, 600);
+	window.show();
+	processEvents();
+	window.showLightingPanel();
+	processEvents();
+	CLightingPanel *panel = window.lightingPopup()->panel();
+	QLabel *marker = panel->lightmapMarker("view.key");
+	ASSERT_NE(marker, nullptr);
+	EXPECT_TRUE(marker->isVisibleTo(panel));
+	EXPECT_TRUE(marker->toolTip().startsWith(QString::fromLatin1(lightmapLightRule()))) << marker->toolTip().toStdString();
+	EXPECT_TRUE(marker->toolTip().contains("at most one dynamic point light")) << marker->toolTip().toStdString();
+	EXPECT_TRUE(marker->toolTip().contains("the sun never reaches it")) << marker->toolTip().toStdString();
+	// the key is the directional light of the View set: flagged, it reaches none as it is
+	EXPECT_TRUE(marker->toolTip().contains("Key is flagged to reach lightmaps, but it is a directional light here")) << marker->toolTip().toStdString();
+	for (const SLight &light : window.lighting()->lighting().Lights)
+		EXPECT_EQ(panel->lightmapMarker(light.Id) != nullptr, light.InfluencesLightmaps) << light.Id;
+	EXPECT_EQ(panel->lightmapMarker("scene.sun"), nullptr);
+	window.lightingPopup()->hide();
+}
+
+TEST(CUTMtledLighting, aLightMapMaterialSaysItIsShownWithoutItsLightmaps)
+{
+	CEditorFixture f;
+	f.Project.writeObjModel("props/crate.obj");
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	ASSERT_TRUE(f.open("props/crate.obj", error)) << error.toStdString();
+	const TMaterialId wood = f.material("Wood");
+	ASSERT_NE(wood, 0u);
+	ASSERT_TRUE(f.controller()->selectMaterial(wood));
+	IMaterialEditTarget *target = f.target();
+	ASSERT_NE(target, nullptr);
+	const auto lightmapLine = [target]() {
+		const QStringList problems = target->problems();
+		const QVector<int> levels = target->problemLevels();
+		for (int i = 0; i < problems.size(); ++i)
+			if (problems[i].contains("The view shows this material without its lightmaps"))
+				return i < levels.size() ? levels[i] : -1;
+		return -2;
+	};
+	EXPECT_EQ(lightmapLine(), -2);
+	target->requestPreset(PresetShaderType, NLMTL::ShaderLightMap);
+	f.settle();
+	ASSERT_EQ(f.params().iShaderType, (sint32)NLMTL::ShaderLightMap);
+	EXPECT_EQ(lightmapLine(), (int)ProblemInformation);
+	EXPECT_TRUE(f.window()->materialPanel()->messageText().contains("without its lightmaps")) << f.window()->materialPanel()->messageText().toStdString();
+	target->requestPreset(PresetShaderType, NLMTL::ShaderNormal);
+	f.settle();
+	EXPECT_EQ(lightmapLine(), -2);
+	EXPECT_FALSE(f.window()->materialPanel()->messageText().contains("without its lightmaps"));
 }
