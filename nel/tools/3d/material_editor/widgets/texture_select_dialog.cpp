@@ -538,6 +538,17 @@ void CTextureSelectDialog::setCurrentFolderRow(int row)
 	if (item->parent())
 		item->parent()->setExpanded(true);
 	m_FolderList->setCurrentItem(item);
+	scrollToCurrentFolder();
+}
+
+void CTextureSelectDialog::scrollToCurrentFolder()
+{
+	QTreeWidgetItem *item = m_FolderList->currentItem();
+	if (!item)
+		return;
+	// the header of the group first (its name and its mark, "this model's project"), then the folder
+	if (item->parent())
+		m_FolderList->scrollToItem(item->parent());
 	m_FolderList->scrollToItem(item);
 }
 
@@ -727,8 +738,7 @@ void CTextureSelectDialog::applyFolderFilter()
 	if (restore)
 	{
 		m_OpenBeforeFilter.clear();
-		if (m_FolderList->currentItem())
-			m_FolderList->scrollToItem(m_FolderList->currentItem());
+		scrollToCurrentFolder();
 	}
 }
 
@@ -784,6 +794,13 @@ void CTextureSelectDialog::updateStatus()
 		text += tr(", %1 thumbnails made").arg(loaded);
 	m_Status->setText(text);
 	m_Status->setToolTip(QDir::toNativeSeparators(m_Browser->directory()));
+}
+
+void CTextureSelectDialog::showEvent(QShowEvent *event)
+{
+	QDialog::showEvent(event);
+	// the folder was placed before the list had its size: in view again with the size it has now
+	scrollToCurrentFolder();
 }
 
 void CTextureSelectDialog::done(int result)
