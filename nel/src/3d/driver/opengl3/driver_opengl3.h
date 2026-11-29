@@ -411,7 +411,7 @@ private:
 };
 
 // ***************************************************************************
-// Camera UBO data layout (std140, 288 bytes, matches GLSL NlCamera block)
+// Camera UBO data layout (std140, 352 bytes, matches GLSL NlCamera block)
 struct CCameraUBOData
 {
 	float viewMatrix[16];    // 64
@@ -424,7 +424,7 @@ struct CCameraUBOData
 	float clipPlane[6][4];   // 96
 	float cameraWorldPos[3]; // 12  (inverse view translation: actual camera world position)
 	float _pad0;             //  4
-	float specularTexMtx[16]; // 64  (inverse view rotation: eye-space reflection → world-space cubemap lookup)
+	float specularTexMtx[16]; // 64  (OpenGL eye-space reflection to the world in the OpenGL basis of the cube faces, see updateSpecularTexMtx)
 	float inverseProjectionBasis[16]; // 64  inv(Projection * ChangeBasis): clip-space → NeL eye-space for nelvp ecPos
 };                           // 352
 nlctassert(sizeof(CCameraUBOData) == 352);

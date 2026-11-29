@@ -1056,9 +1056,9 @@ enum TCaseClass
  *  (CRGBA::modulateFromuiRGBOnly, which truncates) and a factor of 1. For each light whose factor is below 255,
  *  each of its diffuse and specular colours is then up to 1/255 brighter through the table, and so is its
  *  ambient for a light after the first slot (the first slot has the ambient of the object). Before it reaches a
- *  pixel, each term is scaled by the colour of the material, the angle and the attenuation, all at most 1. The
- *  bound is 2 + 3 (n - 1) steps for n lights with the sun, the six steps of six lights without ambients that the
- *  review counted; the truncated parts are spread between 0 and 1/255 and scaled down, so that they add up to far
+ *  pixel, each term is scaled by the colour of the material, the angle and the attenuation, all at most 1. For n
+ *  lights, the sun among them, the bound is then 2 + 3 (n - 1) steps of 1/255: two for the first slot, three for
+ *  each other one; the truncated parts are spread between 0 and 1/255 and scaled down, so that they add up to far
  *  less. Measured on AMD Radeon 610M and NVIDIA GeForce RTX 5070 Laptop GPU, the same on both, case by case:
  *  - scene cases: 0 for the sun alone and with local attenuation where the factors are 255, 1 for one point or
  *    spot light, 2 for one light with an ambient and for three to seven lights;
