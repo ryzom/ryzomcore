@@ -3370,6 +3370,12 @@ uint CProgramDrvInfosGL3::getUniformIndex(const char *name) const
 		return ~0;
 	}
 
+	// An insert has no GL program of its own (compileInsertVertexProgram): its data comes in the
+	// uniform blocks of the vertex program it is spliced into. Looking a name up in program 0 is an
+	// INVALID_VALUE error.
+	if (isInsertProgram)
+		return ~0;
+
 	int idx = nglGetUniformLocation(programId, name);
 	if (idx == -1)
 		return ~0;
