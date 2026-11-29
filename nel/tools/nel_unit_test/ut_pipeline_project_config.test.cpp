@@ -143,6 +143,9 @@ TEST_F(CUTProjectConfig, RootsOfTheNelLayout)
 
 TEST_F(CUTProjectConfig, RootsWithoutNel)
 {
+	const std::string enclosing = NLUTPIPELINE::enclosingProject(m_Scratch.dir());
+	if (!enclosing.empty())
+		GTEST_SKIP() << "the scratch folder lies in the project " << enclosing << ", whose root every layout here finds";
 	ASSERT_TRUE(CProjectConfig::init(m_Flat + "model.max", s_TextureFlags, true));
 	EXPECT_EQ(m_Flat, CProjectConfig::getAssetRoot());
 	EXPECT_EQ(std::string(), CProjectConfig::getProjectRoot());
@@ -155,7 +158,9 @@ TEST_F(CUTProjectConfig, NoConfiguration)
 	m_Scratch.write("empty/graphics/model.max", "max");
 	EXPECT_FALSE(CProjectConfig::init(m_Scratch.dir() + "empty/graphics/model.max", s_TextureFlags, true));
 	m_Scratch.write("none/model.max", "max");
-	// (an ancestor of the scratch folder holding .nel or nel.cfg would make this pass)
+	const std::string enclosing = NLUTPIPELINE::enclosingProject(m_Scratch.dir());
+	if (!enclosing.empty())
+		GTEST_SKIP() << "the scratch folder lies in the project " << enclosing << ", whose configuration a tree without one finds";
 	EXPECT_FALSE(CProjectConfig::init(m_Scratch.dir() + "none/model.max", s_TextureFlags, true));
 }
 
@@ -251,12 +256,31 @@ TEST_F(CUTProjectConfig, APathSomebodyElseAddedStays)
 TEST_F(CUTProjectConfig, SameConfigIsNotReloaded)
 {
 	ASSERT_TRUE(CProjectConfig::init(m_A + "graphics/stuff/model.max", s_TextureFlags, true));
-	// A second asset of the same project: unchanged configuration, same paths
+	// One of its folders is taken out behind its back: a reload would put it in again
+	ASSERT_TRUE(NLMISC::CPath::removeAlternativeSearchPath(m_A + "graphics/textures/two"));
+	EXPECT_TRUE(lookup("ut_pc_two.tga").empty());
+	// A second asset of the same project: unchanged configuration, nothing read again
 	ASSERT_TRUE(CProjectConfig::init(m_A + "graphics/model.max", s_TextureFlags, true));
 	EXPECT_FALSE(lookup("ut_pc_one.tga").empty());
+	EXPECT_TRUE(lookup("ut_pc_two.tga").empty()) << "the configuration was loaded again";
 	CProjectConfig::release();
 	EXPECT_TRUE(lookup("ut_pc_one.tga").empty());
 	expectUnrelatedIntact();
+}
+
+TEST(CUTPipelineScratch, TheProjectAroundAFolder)
+{
+	// what the tests that expect no project around their scratch folder skip on
+	CScratchDir scratch("enclosing_project");
+	scratch.mkdir("p/.nel");
+	scratch.mkdir("p/graphics/stuff");
+	scratch.write("q/nel.cfg", "Identifier = \"NL_UT_Q\";\n");
+	scratch.mkdir("q/a/b");
+	EXPECT_EQ(scratch.dir() + "p/", NLUTPIPELINE::enclosingProject(scratch.dir() + "p/graphics/stuff"));
+	EXPECT_EQ(scratch.dir() + "p/", NLUTPIPELINE::enclosingProject(scratch.dir() + "p/graphics"));
+	EXPECT_EQ(scratch.dir() + "q/", NLUTPIPELINE::enclosingProject(scratch.dir() + "q/a/b/"));
+	// the folder itself does not count
+	EXPECT_EQ(NLUTPIPELINE::enclosingProject(scratch.dir()), NLUTPIPELINE::enclosingProject(scratch.dir() + "p"));
 }
 
 TEST(CUTPathAlternative, RemoveOneAlternativeSearchPath)
