@@ -126,6 +126,8 @@ public:
 
 	TTestDriver type() const { return m_Type; }
 	NL3D::IDriver *driver() const { return m_Driver; }
+	/// The window the driver draws into, when the test made it (Windows), else EmptyWindow
+	nlWindow window() const { return m_Window ? m_Window->child() : EmptyWindow; }
 	uint32 width() const { return m_Width; }
 	uint32 height() const { return m_Height; }
 	/// The log, attached from before the driver was created to its release

@@ -476,7 +476,9 @@ void CDriverD3D::resetRenderVariables()
 	{
 		if (*(uintptr_t*)(&(_LightCache[i].Light)) != 0xcccccccc)
 		{
+			// a reset device has lost its lights: their settings and their enable states are given to it again
 			_LightCache[i].EnabledTouched = true;
+			_LightCache[i].SettingsTouched = true;
 			touchRenderVariable (&(_LightCache[i]));
 		}
 	}

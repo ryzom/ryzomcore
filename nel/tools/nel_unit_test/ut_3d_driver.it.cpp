@@ -2360,7 +2360,8 @@ void testUnlinkablePair(CDriverIT<D> &fixture)
 }
 
 // The lights of the device. A device that lights fewer lights at a time than the driver has slots (simulated through
-// the diagnostics of the driver) has the slots after them neither enabled nor left enabled.
+// the diagnostics of the driver) has the slots after them neither enabled nor left enabled; a device that is reset
+// is given the settings of its lights again, as it lost them.
 
 /// Two frames of a lit rectangle that faces the lights, with what the frame sets up before the draw; the colour in
 /// the middle of the second
@@ -2389,6 +2390,11 @@ struct CSetupTableLights
 		const uint8 factors[5] = { 255, 255, 255, 255, 255 };
 		drv->setLights(indices, factors, Count, 0, CRGBA::Black, false);
 	}
+};
+
+struct CSetupNothing
+{
+	void operator()(IDriver *) const { }
 };
 
 template <TTestDriver D>
@@ -2440,6 +2446,41 @@ void testDeviceLights(CDriverIT<D> &)
 		}
 		drv->enableLightTableMode(false);
 	}
+
+#ifdef NL_OS_WINDOWS
+	// a light set up once, then the device reset to another size of its window
+	{
+		CTestDriver own;
+		std::string skip, error;
+		if (!own.open(D, s_Size, s_Size, skip, error))
+		{
+			if (!skip.empty())
+				GTEST_SKIP() << skip;
+			FAIL() << error;
+		}
+		IDriver *drv = own.driver();
+		const HWND child = (HWND)own.window();
+		ASSERT_TRUE(child != nullptr);
+		typedef void (*TWindowProc)(IDriver *, HWND, UINT, WPARAM, LPARAM);
+		TWindowProc proc = (TWindowProc)drv->getWindowProc();
+		ASSERT_TRUE(proc != nullptr);
+		const CRGBA colour(200, 120, 60);
+		CLight light;
+		light.setupDirectional(CRGBA::Black, colour, CRGBA::Black, CVector(0.f, 1.f, 0.f));
+		drv->setLight(0, light);
+		drv->enableLight(0, true);
+		for (uint i = 1; i < 8; ++i)
+			drv->enableLight((uint8)i, false);
+		const CRGBA before = drawLitRect(drv, vb, ib, mat, CSetupNothing());
+		EXPECT_TRUE(nearColor(before, colour, 3)) << before.toString();
+		// the window of the test is never shown, its parent is hidden
+		const int size = (int)s_Size + 32;
+		ASSERT_TRUE(SetWindowPos(child, nullptr, 0, 0, size, size, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) != FALSE);
+		proc(drv, child, WM_SIZE, SIZE_RESTORED, MAKELPARAM(size, size));
+		const CRGBA after = drawLitRect(drv, vb, ib, mat, CSetupNothing());
+		EXPECT_TRUE(nearColor(after, before, 3)) << "after the reset of the device " << after.toString() << ", before it " << before.toString();
+	}
+#endif
 }
 
 // The #version line of a source of a linked profile, as the preprocessor allows it: spaces and tabs between the
