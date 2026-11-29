@@ -1113,8 +1113,7 @@ void testOcclusionQuery(CDriverIT<D> &)
 #ifdef NL_OS_WINDOWS
 /** Runs one test in a process of its own, with the tests of the other drivers out of its way: the vertex
  * programs of the engine (the wind tree's among them) are static and belong to the first driver that compiles
- * them, and a test may need a driver whose state no test before it has touched. Returns RunHere when this is that
- * process, RanElsewhere or SkippedElsewhere when the test ran in its own. */
+ * them. Returns RunHere when this is that process, RanElsewhere or SkippedElsewhere when the test ran in its own. */
 enum TOwnProcess
 {
 	RunHere,
@@ -1216,38 +1215,19 @@ void checkRenderTarget(IDriver *drv, TTestDriver d, const char *name)
 template <TTestDriver D>
 void testRenderTarget(CDriverIT<D> &)
 {
-	// a driver of its own: what the tests before it leave in the driver's state is not the render target's matter
-	// (see stateAfterLightmap)
-#ifndef NL_OS_WINDOWS
-	GTEST_SKIP() << "the hidden window of the driver tests is made on Windows only";
-#else
-	const TOwnProcess own = runInOwnProcess(testing::UnitTest::GetInstance()->current_test_info()->test_suite_name(), "renderTarget");
-	if (own == SkippedElsewhere)
-		GTEST_SKIP() << "skipped in its own process";
-	if (own == RanElsewhere)
-		return;
 	checkRenderTarget(CDriverIT<D>::s_Driver->driver(), D, "render_target");
-#endif
 }
 
 // ***************************************************************************
-// Drawing after a specular material and then a material of one lightmap. The Direct3D driver did not draw right after
-// this sequence (unlit colours far too dark and with another alpha, nothing at all into a render target), until other
-// materials had been drawn: cube_reflect_stage0 before lightmap_1 does the same, lightmap_1 alone or before the
-// specular material does not.
+// Drawing after a specular material and then a material of one lightmap. The Direct3D driver drew wrong after this
+// sequence (unlit colours far too dark and with another alpha, nothing at all into a render target), until other
+// materials had been drawn: the lightmap effect, validated over the state the specular material left, had no technique
+// and no state manager, and set the device behind the state cache (cube_reflect_stage0 before lightmap_1 did the same).
+// The material cases run this sequence too, before the tests after them.
 
 template <TTestDriver D>
 void testStateAfterLightmap(CDriverIT<D> &)
 {
-	// a driver of its own: the state this leaves is not for the tests after it
-#ifndef NL_OS_WINDOWS
-	GTEST_SKIP() << "the hidden window of the driver tests is made on Windows only";
-#else
-	const TOwnProcess own = runInOwnProcess(testing::UnitTest::GetInstance()->current_test_info()->test_suite_name(), "stateAfterLightmap");
-	if (own == SkippedElsewhere)
-		GTEST_SKIP() << "skipped in its own process";
-	if (own == RanElsewhere)
-		return;
 	IDriver *drv = CDriverIT<D>::s_Driver->driver();
 	const char *sequence[] = { "specular_shader", "lightmap_1" };
 	for (uint s = 0; s < 2; ++s)
@@ -1276,7 +1256,6 @@ void testStateAfterLightmap(CDriverIT<D> &)
 	EXPECT_TRUE(nearColor(middle, CRGBA(220, 20, 20), 3)) << middle.toString();
 	// and into a render target
 	checkRenderTarget(drv, D, "render_target_after_lightmap");
-#endif
 }
 
 // ***************************************************************************
