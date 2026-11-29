@@ -417,8 +417,9 @@ does not look). The results of an untrusted editor come in nel_mcp's frame of co
 Scratch trees are made under `tests/scratch` (`ctrl/tests/scratch`) of the build tree; pictures of the window and of the
 drivers' output go to `tests/screenshots` there, the review pictures of the panels to `review`,
 those of the application on real models to `review_app`, those of the lighting presets and the
-Lighting panel on real models to `review_lighting`, and those of the lightmap preview to
-`review_lightmaps`. Tests on files of the graphics checkout
+Lighting panel on real models to `review_lighting`, those of the lightmap preview to
+`review_lightmaps`, and the panels and dialogs the artists' guide shows to `review_guide`
+(`ut_mtled_review_guide.it.cpp`). Tests on files of the graphics checkout
 read `NEL_GRAPHICS_DIR` (its `graphics` folder) and copy the files into a scratch project; without
 it they are skipped, and the rest runs on generated models and the repository's `street.max`.
 `tests/memory_document.*` (`CMemorySession`) holds documents in memory for the tests of the panels.

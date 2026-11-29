@@ -528,9 +528,10 @@ void CSessionController::updateActions()
 		const bool loading = m_Session->isLoading(m_Active->path());
 		const bool revertable = !loading && (m_Active->isDirty() || m_Active->isChangedOnDisk());
 		revert->setEnabled(revertable);
-		revert->setToolTip(loading ? QString("%1 is being loaded").arg(fileNameOf(m_Active->path()))
-		        : revertable       ? QString("Load %1 again from disk, dropping its edits").arg(fileNameOf(m_Active->path()))
-		                           : QString("%1 has no edits to drop").arg(fileNameOf(m_Active->path())));
+		revert->setToolTip(loading                          ? QString("%1 is being loaded").arg(fileNameOf(m_Active->path()))
+		        : revertable && m_Active->isWritableAgain() ? QString("Load %1 again from disk: it can be written now and opens for editing").arg(fileNameOf(m_Active->path()))
+		        : revertable                                ? QString("Load %1 again from disk, dropping its edits").arg(fileNameOf(m_Active->path()))
+		                                                    : QString("%1 has no edits to drop").arg(fileNameOf(m_Active->path())));
 	}
 	const QStringList dirty = dirtyFiles();
 	saveAllAction->setEnabled(!dirty.isEmpty());
