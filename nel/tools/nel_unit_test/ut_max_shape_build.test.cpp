@@ -1,0 +1,946 @@
+/**
+ * \file ut_max_shape_build.test.cpp
+ * \brief MAXSHAPE::buildSceneShapes: the shapes of a .max scene built in memory, their material
+ * mapping back to the scene, equality with what the shape exporter writes, and the reset of the
+ * cached referenced scenes. The in-repository sample always runs; the corpus files need
+ * NEL_GRAPHICS_DIR. With NEL_SHAPE_PROBE_FILE set, the probe test prints a machine-readable
+ * summary of one file for pipeline_max_corpus_test/shape_build_survey.py.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026  by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE.  If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include <gtest/gtest.h>
+
+#include <nel/misc/types_nl.h>
+#include <nel/misc/app_context.h>
+#include <nel/misc/common.h>
+#include <nel/misc/file.h>
+#include <nel/misc/mem_stream.h>
+#include <nel/misc/path.h>
+#include <nel/misc/ucstring.h>
+
+#include <nel/3d/animation.h>
+#include <nel/3d/material.h>
+#include <nel/3d/mesh_base.h>
+#include <nel/3d/register_3d.h>
+#include <nel/3d/seg_remanence_shape.h>
+
+#include <nel/pipeline/asset_paths.h>
+#include <nel/pipeline/project_config.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+#ifdef NL_OS_WINDOWS
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+#include "../3d/pipeline_max_export_shape/max_shape_build.h"
+#include "../3d/pipeline_max_export_shape/material_scene.h"
+#include "../3d/pipeline_max_export_shape/material_build.h"
+#include "../3d/pipeline_max_export_common/max_load.h"
+#include "../3d/pipeline_max_export_common/db_path.h"
+#include "../3d/nel_gltf/shape_export_bytes.h"
+#include "../3d/pipeline_max/scene.h"
+#include "../3d/pipeline_max/builtin/i_node.h"
+#include "../3d/pipeline_max/builtin/reference_maker.h"
+
+#include "ut_pipeline_scratch.h"
+
+using namespace PIPELINE::MAX;
+using namespace PIPELINE::MAX::BUILTIN;
+using NLUTPIPELINE::CScratchDir;
+
+namespace {
+
+// A crash of the code under test ends this process without the system's crash dialog
+struct CNoCrashDialog
+{
+	CNoCrashDialog()
+	{
+#ifdef NL_OS_WINDOWS
+		SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+		_set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+#endif
+	}
+};
+CNoCrashDialog s_NoCrashDialog;
+
+NLMISC::CApplicationContext s_Context;
+
+class CRegister3d : public testing::Environment
+{
+public:
+	void SetUp() override { NL3D::registerSerial3d(); }
+};
+testing::Environment *const s_Register3d = testing::AddGlobalTestEnvironment(new CRegister3d);
+
+std::string envString(const char *name)
+{
+	const char *v = getenv(name);
+	return v ? std::string(v) : std::string();
+}
+
+std::vector<uint8> materialBytes(const NL3D::CMaterial &material)
+{
+	NL3D::CMaterial copy = material;
+	NLMISC::CMemStream s(false);
+	copy.serial(s);
+	return std::vector<uint8>(s.buffer(), s.buffer() + s.length());
+}
+
+std::vector<uint8> fileBytes(const std::string &path)
+{
+	std::vector<uint8> res;
+	FILE *f = NLMISC::nlfopen(path, "rb");
+	if (!f)
+		return res;
+	uint8 buffer[65536];
+	size_t n;
+	while ((n = fread(buffer, 1, sizeof(buffer), f)) > 0)
+		res.insert(res.end(), buffer, buffer + n);
+	fclose(f);
+	return res;
+}
+
+bool isMeshClass(MAXSHAPE::TShapeClass c)
+{
+	return c == MAXSHAPE::ShapeMesh || c == MAXSHAPE::ShapeMeshMRM || c == MAXSHAPE::ShapeMeshMRMSkinned
+	    || c == MAXSHAPE::ShapeMultiLod;
+}
+
+/// The material mapping of one built shape, checked against the scene and the shape. Returns the problems.
+std::vector<std::string> checkShape(const MAXSHAPE::SBuiltShape &s)
+{
+	std::vector<std::string> problems;
+	const std::string where = "node '" + s.NodeName + "': ";
+	if (!s.Shape)
+	{
+		problems.push_back(where + "no shape");
+		return problems;
+	}
+	if (MAXSHAPE::classOfShape(s.Shape) != s.Class)
+		problems.push_back(where + "class does not match the shape");
+
+	// Scene side: the node material, or the compacted sub-materials of its Multi/Sub-Object
+	CSceneClass *nodeMaterial = SCENELIB::materialOf(*s.Node);
+	std::vector<CSceneClass *> subs;
+	std::vector<sint> slots;
+	if (MATSCENE::isMultiMaterial(nodeMaterial))
+		MATSCENE::compactSubMaterials(nodeMaterial, subs, &slots);
+	if (s.Class != MAXSHAPE::ShapeFlare)
+	{
+		size_t expected = !nodeMaterial ? 1 : (subs.empty() ? 1 : subs.size());
+		if (s.Materials.size() != expected)
+			problems.push_back(where + NLMISC::toString("%u built materials, the scene gives %u", (uint)s.Materials.size(), (uint)expected));
+	}
+	for (size_t k = 0; k < s.Materials.size(); ++k)
+	{
+		const MAXSHAPE::SBuiltMaterial &m = s.Materials[k];
+		std::string mk = where + NLMISC::toString("material %u: ", (uint)k);
+		if (!nodeMaterial)
+		{
+			if (m.SceneMaterial || m.MultiMaterial || m.SubMaterialSlot != -1 || m.Name != "Default")
+				problems.push_back(mk + "a node without a material maps to the default material only");
+		}
+		else if (!subs.empty())
+		{
+			if (m.MultiMaterial != nodeMaterial)
+				problems.push_back(mk + "not mapped to the node's Multi/Sub-Object");
+			else if (k >= subs.size() || m.SceneMaterial != subs[k] || m.SubMaterialSlot != slots[k])
+				problems.push_back(mk + "not the compacted sub-material of its build index");
+			else if (dynamic_cast<CReferenceMaker *>(nodeMaterial)->getReference(m.SubMaterialSlot + 1) != dynamic_cast<CReferenceMaker *>(m.SceneMaterial))
+				problems.push_back(mk + "the slot does not hold the scene material");
+		}
+		else if (m.SceneMaterial != nodeMaterial || m.MultiMaterial || m.SubMaterialSlot != -1)
+		{
+			problems.push_back(mk + "not mapped to the node material");
+		}
+		if (m.SceneMaterial && m.SceneMaterial->classDesc()->superClassId() != 0xc00)
+			problems.push_back(mk + "the scene object is not a material");
+	}
+
+	// Shape side: applying the mapping gives the shape's material list
+	if (isMeshClass(s.Class))
+	{
+		NL3D::CMeshBase *mb = dynamic_cast<NL3D::CMeshBase *>(s.Shape.getPtr());
+		uint nb = mb->getNbMaterial();
+		std::vector<uint> hits(nb, 0);
+		for (size_t k = 0; k < s.Materials.size(); ++k)
+		{
+			sint sm = s.Materials[k].ShapeMaterial;
+			if (sm < -1 || sm >= (sint)nb)
+			{
+				problems.push_back(where + NLMISC::toString("material %u maps to %d, the shape has %u", (uint)k, sm, nb));
+				continue;
+			}
+			if (sm < 0)
+				continue;
+			++hits[sm];
+			if (materialBytes(mb->getMaterial(sm)) != materialBytes(s.Materials[k].Material))
+				problems.push_back(where + NLMISC::toString("material %u differs from shape material %d", (uint)k, sm));
+		}
+		for (uint i = 0; i < nb; ++i)
+			if (hits[i] != 1)
+				problems.push_back(where + NLMISC::toString("shape material %u comes from %u built materials", i, hits[i]));
+	}
+	else if (s.Class == MAXSHAPE::ShapeRemanence)
+	{
+		NL3D::CSegRemanenceShape *srs = dynamic_cast<NL3D::CSegRemanenceShape *>(s.Shape.getPtr());
+		if (s.Materials.size() != 1 || s.Materials[0].ShapeMaterial != 0
+		    || materialBytes(srs->getMaterial()) != materialBytes(s.Materials[0].Material))
+			problems.push_back(where + "remanence material mapping");
+	}
+	else if (s.Class == MAXSHAPE::ShapeWater)
+	{
+		if (s.Materials.size() != 1 || s.Materials[0].ShapeMaterial != -1 || !s.Materials[0].SceneMaterial)
+			problems.push_back(where + "water material mapping");
+	}
+	else if (s.Class == MAXSHAPE::ShapeFlare)
+	{
+		if (!s.Materials.empty())
+			problems.push_back(where + "a flare has no material");
+	}
+	return problems;
+}
+
+/// Loads a .max file, or fails the test
+bool load(const std::string &path, PMAXLOAD::SLoadedMax &lm)
+{
+	return PMAXLOAD::loadMaxFile(path, lm);
+}
+
+void freeScene(PMAXLOAD::SLoadedMax &lm)
+{
+	delete lm.Scene;
+	delete lm.Cd;
+	delete lm.Dll;
+	lm = PMAXLOAD::SLoadedMax();
+}
+
+/// Runs the shape exporter on a file into a folder; returns its exit code
+int runExporter(const std::string &maxPath, const std::string &outDir, const std::string &db)
+{
+	std::string args;
+	if (!db.empty())
+		args += "--db \"" + db + "\" ";
+	args += "\"" + maxPath + "\" \"" + outDir + "\"";
+	return NLMISC::launchProgramAndWaitForResult(PMB_SHAPE_EXPORTER, args, false);
+}
+
+/// Compares the in-memory shapes of a file with the files the exporter writes for it
+void expectSameAsExporter(const std::string &maxPath, const std::string &db, const CScratchDir &scratch, const std::string &sub)
+{
+	std::string outDir = scratch.mkdir(sub);
+	ASSERT_EQ(0, runExporter(maxPath, outDir, db)) << maxPath;
+	MAXSHAPE::setDatabaseRoot(db);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(maxPath, lm)) << maxPath;
+	MAXSHAPE::SSceneShapes shapes;
+	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), shapes);
+	std::vector<std::string> written;
+	NLMISC::CPath::getPathContent(outDir, false, false, true, written, nullptr, true);
+	EXPECT_EQ(written.size(), shapes.Shapes.size()) << maxPath;
+	for (size_t i = 0; i < shapes.Shapes.size(); ++i)
+	{
+		const MAXSHAPE::SBuiltShape &s = shapes.Shapes[i];
+		EXPECT_TRUE(s.ExportedByShapeProcess);
+		std::vector<uint8> bytes;
+		std::string err;
+		ASSERT_TRUE(NLGLTF::shapeToExportFileBytes(s.Shape, bytes, &err)) << err;
+		std::vector<uint8> file = fileBytes(outDir + NLMISC::toLowerAscii(s.NodeName) + ".shape");
+		EXPECT_FALSE(file.empty()) << maxPath << ": " << s.NodeName;
+		EXPECT_TRUE(bytes == file) << maxPath << ": " << s.NodeName << " differs from the exported file";
+	}
+	freeScene(lm);
+}
+
+const std::string s_Street = std::string(NEL_REPO_SOURCE) + "nel/samples/3d/cluster_viewer/max/street.max";
+
+} // namespace
+
+// ---------------------------------------------------------------------------------------------
+// The in-repository sample
+
+TEST(CUTMaxShapeBuild, StreetSampleBuildsWithAConsistentMapping)
+{
+	MAXSHAPE::setDatabaseRoot("");
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(s_Street, lm));
+	MAXSHAPE::SSceneShapes shapes;
+	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), shapes);
+	ASSERT_FALSE(shapes.Shapes.empty());
+	uint materials = 0;
+	for (size_t i = 0; i < shapes.Shapes.size(); ++i)
+	{
+		const MAXSHAPE::SBuiltShape &s = shapes.Shapes[i];
+		std::vector<std::string> problems = checkShape(s);
+		for (size_t p = 0; p < problems.size(); ++p)
+			ADD_FAILURE() << problems[p];
+		EXPECT_FALSE(s.NodeName.empty());
+		EXPECT_EQ(SCENELIB::nodeName(*s.Node), s.NodeName);
+		materials += (uint)s.Materials.size();
+		// The world matrix is the node's at tick 0
+		SCENELIB::SNodeTMCache cache;
+		cache.SceneRoot = nullptr;
+		NLMISC::CMatrix m;
+		MAXSCENE::convertMatrix(m, SCENELIB::getNodeTM(s.Node, cache));
+		EXPECT_EQ(m.getPos(), s.WorldMatrix.getPos());
+	}
+	EXPECT_GT(materials, 0u);
+	freeScene(lm);
+}
+
+TEST(CUTMaxShapeBuild, StreetSampleIsWhatTheExporterWrites)
+{
+	CScratchDir scratch("max_shape_build_street");
+	expectSameAsExporter(s_Street, "", scratch, "out");
+}
+
+TEST(CUTMaxShapeBuild, OnlyNodes)
+{
+	MAXSHAPE::setDatabaseRoot("");
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(s_Street, lm));
+	MAXSHAPE::SSceneShapes all;
+	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), all);
+	ASSERT_GE(all.Shapes.size(), 2u);
+	MAXSHAPE::SSceneBuildOptions options;
+	options.OnlyNodes.push_back(all.Shapes[1].Node);
+	MAXSHAPE::SSceneShapes one;
+	MAXSHAPE::buildSceneShapes(lm, options, one);
+	ASSERT_EQ(1u, one.Shapes.size());
+	EXPECT_EQ(all.Shapes[1].NodeName, one.Shapes[0].NodeName);
+	std::vector<uint8> a, b;
+	std::string err;
+	ASSERT_TRUE(NLGLTF::shapeToExportFileBytes(all.Shapes[1].Shape, a, &err));
+	ASSERT_TRUE(NLGLTF::shapeToExportFileBytes(one.Shapes[0].Shape, b, &err));
+	EXPECT_TRUE(a == b);
+	freeScene(lm);
+}
+
+TEST(CUTMaxShapeBuild, SceneCaches)
+{
+	// The cache of referenced scenes: a load is kept until the file changes or the caller drops it
+	CScratchDir scratch("max_shape_build_cache");
+	std::string a = scratch.dir() + "a.max";
+	ASSERT_TRUE(NLMISC::CFile::copyFile(a, s_Street));
+	MAXSHAPE::resetSceneCaches();
+	PMAXLOAD::SLoadedMax *first = PMAXLOAD::loadMaxFileCached(a);
+	ASSERT_TRUE(first != nullptr);
+	EXPECT_TRUE(PMAXLOAD::isCachedFile(a));
+	EXPECT_EQ(first, PMAXLOAD::loadMaxFileCached(a));
+	EXPECT_EQ(0u, MAXSHAPE::dropChangedSceneCaches());
+	// A changed modification time drops it
+	uint32 mtime = NLMISC::CFile::getFileModificationDate(a);
+	ASSERT_TRUE(NLMISC::CFile::setFileModificationDate(a, mtime + 10));
+	EXPECT_EQ(1u, MAXSHAPE::dropChangedSceneCaches());
+	EXPECT_FALSE(PMAXLOAD::isCachedFile(a));
+	ASSERT_TRUE(PMAXLOAD::loadMaxFileCached(a) != nullptr);
+	// A cached failure is dropped when the file appears
+	std::string missing = scratch.dir() + "missing.max";
+	EXPECT_TRUE(PMAXLOAD::loadMaxFileCached(missing) == nullptr);
+	EXPECT_TRUE(PMAXLOAD::isCachedFile(missing));
+	ASSERT_TRUE(NLMISC::CFile::copyFile(missing, s_Street));
+	EXPECT_EQ(1u, MAXSHAPE::dropChangedSceneCaches());
+	EXPECT_TRUE(PMAXLOAD::loadMaxFileCached(missing) != nullptr);
+	// One file by name, in another spelling of its path
+	std::string other = a;
+	for (size_t i = 0; i < other.size(); ++i)
+		if (other[i] == '/')
+			other[i] = '\\';
+#ifdef NL_OS_WINDOWS
+	other = NLMISC::toUpperAscii(other);
+#endif
+	EXPECT_EQ(1u, MAXSHAPE::dropCachedScene(other));
+	EXPECT_FALSE(PMAXLOAD::isCachedFile(a));
+	EXPECT_TRUE(PMAXLOAD::isCachedFile(missing));
+	// Everything
+	MAXSHAPE::resetSceneCaches();
+	std::vector<std::string> cached;
+	PMAXLOAD::cachedFiles(cached);
+	EXPECT_TRUE(cached.empty());
+}
+
+TEST(CUTMaxShapeBuild, DatabaseRootIsReset)
+{
+	// Two roots with a file each, and an alias into a third folder
+	CScratchDir scratch("max_shape_build_dbroot");
+	scratch.write("first/stuff/in_first.max", "x");
+	scratch.write("second/stuff/in_second.max", "x");
+	scratch.write("aliased/in_alias.max", "x");
+	std::string out;
+	MAXSHAPE::setDatabaseRoot(scratch.dir() + "first");
+	DBPATH::addAlias("Q:\\somewhere", scratch.dir() + "aliased");
+	EXPECT_TRUE(DBPATH::resolve("R:\\graphics\\stuff\\in_first.max", out));
+	EXPECT_TRUE(DBPATH::resolve("Q:\\somewhere\\in_alias.max", out));
+	// Another root: the first root and the alias are gone
+	MAXSHAPE::setDatabaseRoot(scratch.dir() + "second");
+	EXPECT_EQ(scratch.dir() + "second", DBPATH::defaultRoot());
+	EXPECT_FALSE(DBPATH::resolve("R:\\graphics\\stuff\\in_first.max", out));
+	EXPECT_FALSE(DBPATH::resolve("Q:\\somewhere\\in_alias.max", out));
+	EXPECT_TRUE(DBPATH::resolve("R:\\graphics\\stuff\\in_second.max", out));
+	MAXSHAPE::setDatabaseRoot("");
+	EXPECT_TRUE(DBPATH::defaultRoot().empty());
+}
+
+TEST(CUTMaxShapeBuild, OpenOtherFileThenTheFirstAgainAfterItChanged)
+{
+	// File A, file B, then A again after it was rewritten: each build reads the scene it is given and
+	// nothing of the one before
+	CScratchDir scratch("max_shape_build_reopen");
+	std::string a = scratch.dir() + "a.max";
+	ASSERT_TRUE(NLMISC::CFile::copyFile(a, s_Street));
+	MAXSHAPE::setDatabaseRoot(scratch.dir());
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(a, lm));
+	MAXSHAPE::SSceneShapes shapesA;
+	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), shapesA);
+	ASSERT_FALSE(shapesA.Shapes.empty());
+	std::vector<uint8> firstA;
+	std::string err;
+	ASSERT_TRUE(NLGLTF::shapeToExportFileBytes(shapesA.Shapes[0].Shape, firstA, &err));
+	// B: a scene with one node removed from the build (the first node built from A), i.e. other content
+	MAXSHAPE::SSceneBuildOptions bOptions;
+	for (size_t i = 1; i < shapesA.Shapes.size(); ++i)
+		bOptions.OnlyNodes.push_back(shapesA.Shapes[i].Node);
+	MAXSHAPE::SSceneShapes shapesB;
+	MAXSHAPE::buildSceneShapes(lm, bOptions, shapesB);
+	EXPECT_EQ(shapesA.Shapes.size() - 1, shapesB.Shapes.size());
+	freeScene(lm);
+	// A changes on disk (here: a corrupt copy), the caches are checked, A is loaded again
+	{
+		std::vector<uint8> bytes = fileBytes(s_Street);
+		FILE *f = NLMISC::nlfopen(a, "wb");
+		ASSERT_TRUE(f != NULL);
+		fwrite(&bytes[0], 1, bytes.size() / 2, f);
+		fclose(f);
+		uint32 mtime = NLMISC::CFile::getFileModificationDate(a);
+		NLMISC::CFile::setFileModificationDate(a, mtime + 10);
+	}
+	MAXSHAPE::dropChangedSceneCaches();
+	PMAXLOAD::SLoadedMax lm2;
+	EXPECT_FALSE(load(a, lm2)) << "a truncated file must not load";
+	// Restored: the same shapes as the first time
+	ASSERT_TRUE(NLMISC::CFile::copyFile(a, s_Street));
+	MAXSHAPE::dropChangedSceneCaches();
+	ASSERT_TRUE(load(a, lm2));
+	MAXSHAPE::SSceneShapes again;
+	MAXSHAPE::buildSceneShapes(lm2, MAXSHAPE::SSceneBuildOptions(), again);
+	ASSERT_EQ(shapesA.Shapes.size(), again.Shapes.size());
+	std::vector<uint8> secondA;
+	ASSERT_TRUE(NLGLTF::shapeToExportFileBytes(again.Shapes[0].Shape, secondA, &err));
+	EXPECT_TRUE(firstA == secondA);
+	freeScene(lm2);
+	MAXSHAPE::setDatabaseRoot("");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Corpus files (NEL_GRAPHICS_DIR)
+
+namespace {
+
+// Representative files of the public graphics repository, relative to the graphics folder
+#define CORPUS_STATIC_MESH "landscape/water/datasreusable/chute/chutea.max"
+#define CORPUS_MULTI_SUB "stuff/fyros/decors/constructions/ambassadekalab/fy_cn_ambassykalab_a_nocluster.max"
+#define CORPUS_SKINNED "stuff/fyros/agents/actors/male/fy_hom_armor01.max"
+#define CORPUS_MULTI_LOD "stuff/fyros/decors/vegetations/fy_s1_baobab_a.max"
+#define CORPUS_WATER "landscape/water/meshes/desert/waterfyrosoasis.max"
+#define CORPUS_WATERFALL "landscape/ligo/jungle/max/zonematerial-jungle-2_waterfall.max"
+#define CORPUS_XREF "stuff/fyros/decors/constructions/fy_cn_hall_conseil/fy_hall_conseil.max"
+
+struct SCorpusFile
+{
+	const char *Path; ///< relative to the graphics folder
+	const char *Why;
+	MAXSHAPE::TShapeClass Class; ///< a shape of this class is expected
+};
+
+// clang-format off
+const SCorpusFile s_CorpusFiles[] = {
+	{ CORPUS_STATIC_MESH, "static mesh", MAXSHAPE::ShapeMesh },
+	{ CORPUS_MULTI_SUB, "Multi/Sub-Object materials", MAXSHAPE::ShapeMesh },
+	{ CORPUS_SKINNED, "skinned character part", MAXSHAPE::ShapeMeshMRMSkinned },
+	{ CORPUS_MULTI_LOD, "multi-LOD", MAXSHAPE::ShapeMultiLod },
+	{ CORPUS_WATER, "water", MAXSHAPE::ShapeWater },
+	{ CORPUS_WATERFALL, "waterfall with texture matrix animation", MAXSHAPE::ShapeMesh },
+	{ CORPUS_XREF, "XRef objects", MAXSHAPE::ShapeMesh },
+};
+// clang-format on
+
+class CUTMaxShapeCorpus : public testing::Test
+{
+protected:
+	void SetUp() override
+	{
+		m_Graphics = envString("NEL_GRAPHICS_DIR");
+		if (m_Graphics.empty())
+			GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+		m_Graphics = NLMISC::CPath::standardizePath(m_Graphics, true);
+	}
+	void TearDown() override { MAXSHAPE::setDatabaseRoot(""); }
+	std::string m_Graphics;
+};
+
+} // namespace
+
+TEST_F(CUTMaxShapeCorpus, RepresentativeFiles)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	for (size_t f = 0; f < sizeof(s_CorpusFiles) / sizeof(s_CorpusFiles[0]); ++f)
+	{
+		const SCorpusFile &cf = s_CorpusFiles[f];
+		SCOPED_TRACE(std::string(cf.Path) + " (" + cf.Why + ")");
+		PMAXLOAD::SLoadedMax lm;
+		ASSERT_TRUE(load(m_Graphics + cf.Path, lm));
+		MAXSHAPE::SSceneShapes shapes;
+		MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), shapes);
+		EXPECT_FALSE(shapes.Shapes.empty());
+		bool haveClass = false;
+		for (size_t i = 0; i < shapes.Shapes.size(); ++i)
+		{
+			haveClass |= shapes.Shapes[i].Class == cf.Class;
+			std::vector<std::string> problems = checkShape(shapes.Shapes[i]);
+			for (size_t p = 0; p < problems.size(); ++p)
+				ADD_FAILURE() << problems[p];
+		}
+		EXPECT_TRUE(haveClass) << "no shape of class " << MAXSHAPE::shapeClassName(cf.Class);
+		freeScene(lm);
+	}
+}
+
+TEST_F(CUTMaxShapeCorpus, RepresentativeFilesAreWhatTheExporterWrites)
+{
+	CScratchDir scratch("max_shape_build_corpus");
+	for (size_t f = 0; f < sizeof(s_CorpusFiles) / sizeof(s_CorpusFiles[0]); ++f)
+	{
+		SCOPED_TRACE(s_CorpusFiles[f].Path);
+		expectSameAsExporter(m_Graphics + s_CorpusFiles[f].Path, m_Graphics, scratch, NLMISC::toString("out%u", (uint)f));
+	}
+}
+
+TEST_F(CUTMaxShapeCorpus, MultiSubSlotsAndNames)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(m_Graphics + CORPUS_MULTI_SUB, lm));
+	MAXSHAPE::SSceneShapes shapes;
+	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), shapes);
+	uint subMaterials = 0;
+	for (size_t i = 0; i < shapes.Shapes.size(); ++i)
+		for (size_t k = 0; k < shapes.Shapes[i].Materials.size(); ++k)
+		{
+			const MAXSHAPE::SBuiltMaterial &m = shapes.Shapes[i].Materials[k];
+			if (!m.MultiMaterial)
+				continue;
+			++subMaterials;
+			EXPECT_GE(m.SubMaterialSlot, 0);
+			// The build names a NeL or Standard sub-material by its own name
+			EXPECT_EQ(MATBUILD::materialName(m.SceneMaterial), m.Name);
+		}
+	EXPECT_GT(subMaterials, 1u);
+	freeScene(lm);
+}
+
+TEST_F(CUTMaxShapeCorpus, SkinnedRigid)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(m_Graphics + CORPUS_SKINNED, lm));
+	MAXSHAPE::SSceneShapes skinned, rigid;
+	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), skinned);
+	MAXSHAPE::SSceneBuildOptions options;
+	options.SkinnedRigid = true;
+	MAXSHAPE::buildSceneShapes(lm, options, rigid);
+	ASSERT_EQ(skinned.Shapes.size(), rigid.Shapes.size());
+	uint skins = 0;
+	for (size_t i = 0; i < skinned.Shapes.size(); ++i)
+	{
+		if (!skinned.Shapes[i].Skinned)
+			continue;
+		++skins;
+		EXPECT_FALSE(rigid.Shapes[i].Skinned);
+		EXPECT_NE(MAXSHAPE::ShapeMeshMRMSkinned, rigid.Shapes[i].Class);
+		std::vector<std::string> problems = checkShape(rigid.Shapes[i]);
+		for (size_t p = 0; p < problems.size(); ++p)
+			ADD_FAILURE() << problems[p];
+		// The same materials either way
+		ASSERT_EQ(skinned.Shapes[i].Materials.size(), rigid.Shapes[i].Materials.size());
+		for (size_t k = 0; k < skinned.Shapes[i].Materials.size(); ++k)
+			EXPECT_EQ(skinned.Shapes[i].Materials[k].SceneMaterial, rigid.Shapes[i].Materials[k].SceneMaterial);
+	}
+	EXPECT_GT(skins, 0u);
+	freeScene(lm);
+}
+
+TEST_F(CUTMaxShapeCorpus, WaterfallAnimation)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(m_Graphics + CORPUS_WATERFALL, lm));
+	MAXSHAPE::SSceneShapes shapes;
+	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), shapes);
+	uint animated = 0;
+	for (size_t i = 0; i < shapes.Shapes.size(); ++i)
+	{
+		if (!shapes.Shapes[i].HasDefaultAnimation)
+			continue;
+		NL3D::CAnimation anim;
+		MAXSHAPE::buildNodeAnimation(*shapes.Shapes[i].Node, anim);
+		std::set<std::string> names;
+		anim.getTrackNames(names);
+		// Texture matrix tracks of an animated material: "<material>.UTrans<i>" and the like
+		for (std::set<std::string>::const_iterator it = names.begin(); it != names.end(); ++it)
+			if (it->find("Trans") != std::string::npos || it->find("Scale") != std::string::npos || it->find("Rot") != std::string::npos)
+				if (it->find('.') != std::string::npos)
+					++animated;
+	}
+	EXPECT_GT(animated, 0u);
+	freeScene(lm);
+}
+
+TEST_F(CUTMaxShapeCorpus, AllGeometryNodes)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(m_Graphics + CORPUS_MULTI_LOD, lm));
+	MAXSHAPE::SSceneShapes exported, all;
+	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), exported);
+	MAXSHAPE::SSceneBuildOptions options;
+	options.AllGeometryNodes = true;
+	MAXSHAPE::buildSceneShapes(lm, options, all);
+	// The LOD slaves come as shapes of their own
+	EXPECT_GT(all.Shapes.size(), exported.Shapes.size());
+	uint notExported = 0;
+	for (size_t i = 0; i < all.Shapes.size(); ++i)
+		if (!all.Shapes[i].ExportedByShapeProcess)
+			++notExported;
+	EXPECT_EQ(all.Shapes.size() - exported.Shapes.size(), notExported);
+	freeScene(lm);
+}
+
+TEST_F(CUTMaxShapeCorpus, XRefCacheFollowsTheReferencedFile)
+{
+	// A copy of the XRef file and the files it references under a scratch graphics folder: the referenced
+	// scenes are cached by the build, dropped when they change on disk, and a removed one is noticed
+	CScratchDir scratch("max_shape_build_xref");
+	std::string root = scratch.mkdir("graphics");
+	std::string target = root + CORPUS_XREF;
+	NLMISC::CFile::createDirectoryTree(NLMISC::CFile::getPath(target));
+	ASSERT_TRUE(NLMISC::CFile::copyFile(target, m_Graphics + CORPUS_XREF));
+	// First a build against the real folder, to learn which files it references
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(target, lm));
+	MAXSHAPE::SSceneShapes reference;
+	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), reference);
+	std::vector<std::string> referenced;
+	PMAXLOAD::cachedFiles(referenced);
+	ASSERT_FALSE(referenced.empty()) << "the build loads no referenced file";
+	// Copy them under the scratch root, at the same relative paths
+	for (size_t i = 0; i < referenced.size(); ++i)
+	{
+		ASSERT_EQ(0u, NLMISC::toLowerAscii(referenced[i]).find(NLMISC::toLowerAscii(m_Graphics))) << referenced[i];
+		std::string copy = root + referenced[i].substr(m_Graphics.size());
+		NLMISC::CFile::createDirectoryTree(NLMISC::CFile::getPath(copy));
+		ASSERT_TRUE(NLMISC::CFile::copyFile(copy, referenced[i]));
+	}
+	// Against the scratch root: the same shapes, from the copies
+	MAXSHAPE::setDatabaseRoot(root);
+	MAXSHAPE::SSceneShapes fromCopies;
+	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), fromCopies);
+	EXPECT_EQ(reference.Shapes.size(), fromCopies.Shapes.size());
+	std::vector<std::string> cached;
+	PMAXLOAD::cachedFiles(cached);
+	ASSERT_EQ(referenced.size(), cached.size());
+	for (size_t i = 0; i < cached.size(); ++i)
+		EXPECT_EQ(0u, cached[i].find(root)) << cached[i];
+	// Unchanged files stay cached
+	EXPECT_EQ(0u, MAXSHAPE::dropChangedSceneCaches());
+	// A referenced file is removed: the cache notices, and the rebuild does not use the scene it had (the
+	// authored path no longer resolves, so the file is not asked for)
+	std::string removed = cached[0];
+	std::vector<uint8> saved = fileBytes(removed);
+	ASSERT_TRUE(NLMISC::CFile::deleteFile(removed));
+	EXPECT_EQ(1u, MAXSHAPE::dropChangedSceneCaches());
+	EXPECT_FALSE(PMAXLOAD::isCachedFile(removed));
+	MAXSHAPE::SSceneShapes without;
+	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), without);
+	EXPECT_FALSE(PMAXLOAD::isCachedFile(removed));
+	// Put back: loaded again by the next build, the same shapes as before
+	{
+		FILE *f = NLMISC::nlfopen(removed, "wb");
+		ASSERT_TRUE(f != NULL);
+		fwrite(&saved[0], 1, saved.size(), f);
+		fclose(f);
+	}
+	EXPECT_EQ(0u, MAXSHAPE::dropChangedSceneCaches());
+	MAXSHAPE::SSceneShapes back;
+	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), back);
+	EXPECT_TRUE(PMAXLOAD::isCachedFile(removed));
+	EXPECT_TRUE(PMAXLOAD::loadMaxFileCached(removed) != nullptr);
+	ASSERT_EQ(fromCopies.Shapes.size(), back.Shapes.size());
+	for (size_t i = 0; i < back.Shapes.size(); ++i)
+	{
+		std::vector<uint8> a, b;
+		std::string err;
+		ASSERT_TRUE(NLGLTF::shapeToExportFileBytes(fromCopies.Shapes[i].Shape, a, &err));
+		ASSERT_TRUE(NLGLTF::shapeToExportFileBytes(back.Shapes[i].Shape, b, &err));
+		EXPECT_TRUE(a == b) << back.Shapes[i].NodeName;
+	}
+	freeScene(lm);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Probe of one file for the corpus survey (NEL_SHAPE_PROBE_FILE; skipped otherwise)
+
+namespace {
+
+void out(const std::string &line)
+{
+	fputs(line.c_str(), stdout);
+	fputs("\n", stdout);
+	fflush(stdout);
+}
+
+std::string utf16Raw(CStorageRaw *raw)
+{
+	ucstring us;
+	us.resize(raw->Value.size() / 2);
+	if (!us.empty())
+		memcpy(&us[0], nlVectorData(raw->Value), us.size() * 2);
+	std::string s = us.toUtf8();
+	while (!s.empty() && s[s.size() - 1] == '\0')
+		s.resize(s.size() - 1);
+	return s;
+}
+
+// The file path of a BitmapTex: the PBBitmap value's trailing 0x0003 container, child 1 (as the material build reads it)
+bool bitmapTexPath(CSceneClass *bmtex, std::string &path)
+{
+	CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(bmtex);
+	for (uint i = 0; rm && i < rm->nbReferences(); ++i)
+	{
+		CSceneClass *r = dynamic_cast<CSceneClass *>(rm->getReference(i));
+		if (!r || r->classDesc()->superClassId() != SCENELIB::SCLASS_PBLOCK2)
+			continue;
+		const CStorageContainer::TStorageObjectContainer &orphans = r->orphanedChunks();
+		for (CStorageContainer::TStorageObjectConstIt it = orphans.begin(); it != orphans.end(); ++it)
+		{
+			if (it->first != 0x0003)
+				continue;
+			CStorageContainer *c = dynamic_cast<CStorageContainer *>(it->second);
+			if (!c)
+				continue;
+			uint idx = 0;
+			for (CStorageContainer::TStorageObjectConstIt jt = c->chunks().begin(); jt != c->chunks().end(); ++jt, ++idx)
+			{
+				if (idx != 1)
+					continue;
+				CStorageRaw *raw = dynamic_cast<CStorageRaw *>(jt->second);
+				if (!raw)
+					return false;
+				path = utf16Raw(raw);
+				return !path.empty();
+			}
+		}
+	}
+	return false;
+}
+
+// The texture strings of a NeL material: every BitmapTex path and NeL Multi Bitmap string it reaches
+void textureStrings(CSceneClass *obj, std::set<CSceneClass *> &visited, std::vector<std::string> &strings, uint depth)
+{
+	if (!obj || depth > 12 || !visited.insert(obj).second)
+		return;
+	if (dynamic_cast<INode *>(obj))
+		return;
+	const NLMISC::CClassId cid = obj->classDesc()->classId();
+	if (cid == SCENELIB::CLASSID_NEL_BMTEX)
+	{
+		// Its own string parameters bitmap1FileName..bitmap8FileName; the delegate BitmapTex is not exported
+		std::vector<SCENELIB::SPB2Block> blocks;
+		SCENELIB::readObjectPB2Blocks(obj, blocks);
+		for (uint b = 0; b < blocks.size(); ++b)
+		{
+			const SCENELIB::SPB2Param *p0 = SCENELIB::findPB2Param(blocks, b, 0);
+			if (!p0 || (p0->Type & 0x07ff) != SCENELIB::PB2_STRING)
+				continue;
+			for (uint k = 0; k < 8; ++k)
+			{
+				const SCENELIB::SPB2Param *p = SCENELIB::findPB2Param(blocks, b, (uint16)k);
+				if (p && p->HasConstant && !std::string(p->S.c_str()).empty())
+					strings.push_back(p->S.c_str());
+			}
+			break;
+		}
+		return;
+	}
+	if (cid == SCENELIB::CLASSID_BMTEX)
+	{
+		std::string path;
+		if (bitmapTexPath(obj, path))
+			strings.push_back(path);
+		else
+			strings.push_back(std::string());
+		return;
+	}
+	CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(obj);
+	for (uint i = 0; rm && i < rm->nbReferences(); ++i)
+		textureStrings(dynamic_cast<CSceneClass *>(rm->getReference(i)), visited, strings, depth + 1);
+}
+
+std::string tabSafe(const std::string &s)
+{
+	std::string r = s;
+	for (size_t i = 0; i < r.size(); ++i)
+		if (r[i] == '\t' || r[i] == '\n' || r[i] == '\r')
+			r[i] = ' ';
+	return r;
+}
+
+void printShapes(const char *mode, const MAXSHAPE::SSceneShapes &shapes)
+{
+	for (size_t i = 0; i < shapes.Shapes.size(); ++i)
+	{
+		const MAXSHAPE::SBuiltShape &s = shapes.Shapes[i];
+		uint multi = 0, dropped = 0, nomat = 0;
+		for (size_t k = 0; k < s.Materials.size(); ++k)
+		{
+			if (s.Materials[k].MultiMaterial)
+				++multi;
+			if (s.Materials[k].ShapeMaterial < 0)
+				++dropped;
+			if (!s.Materials[k].SceneMaterial)
+				++nomat;
+		}
+		std::vector<std::string> problems = checkShape(s);
+		out(NLMISC::toString("SHAPE\t%s\t%s\t%s\t%d\t%u\t%u\t%u\t%u\t%d\t%u", mode, tabSafe(s.NodeName).c_str(),
+		    MAXSHAPE::shapeClassName(s.Class), s.Skinned ? 1 : 0, (uint)s.Materials.size(), multi, dropped, nomat,
+		    s.HasDefaultAnimation ? 1 : 0, (uint)problems.size()));
+		for (size_t p = 0; p < problems.size(); ++p)
+			out(NLMISC::toString("PROBLEM\t%s\t%s", mode, tabSafe(problems[p]).c_str()));
+	}
+	for (size_t i = 0; i < shapes.Skipped.size(); ++i)
+		out(NLMISC::toString("SKIP\t%s\t%s\t%s", mode, tabSafe(shapes.Skipped[i].NodeName).c_str(), shapes.Skipped[i].Reason.c_str()));
+}
+
+} // namespace
+
+TEST(CUTMaxShapeProbe, File)
+{
+	std::string file = envString("NEL_SHAPE_PROBE_FILE");
+	if (file.empty())
+		GTEST_SKIP() << "probe mode: run by pipeline_max_corpus_test/shape_build_survey.py with NEL_SHAPE_PROBE_FILE";
+	std::string graphics = envString("NEL_GRAPHICS_DIR");
+	ASSERT_FALSE(graphics.empty()) << "the probe needs NEL_GRAPHICS_DIR";
+	graphics = NLMISC::CPath::standardizePath(graphics, true);
+	MAXSHAPE::setDatabaseRoot(graphics);
+
+	PMAXLOAD::SLoadedMax lm;
+	if (!load(file, lm))
+	{
+		out("LOAD\tfail");
+		return;
+	}
+	out("LOAD\tok");
+
+	// Texture strings of the NeL materials, through the path rules of the project
+	{
+		NLPIPELINE::CAssetPaths paths;
+		std::string error;
+		std::string root = NLPIPELINE::CAssetPaths::findProjectRoot(graphics);
+		bool ok = root.empty() ? paths.initFromGraphicsFolder(graphics, error) : paths.initFromRoot(root, error);
+		ASSERT_TRUE(ok) << error;
+		std::vector<std::string> folders;
+		if (NLPIPELINE::CProjectConfig::init(graphics + "nel.cfg", (NLPIPELINE::CProjectConfig::Flags)0, true))
+			NLPIPELINE::CProjectConfig::getDatabaseTextureSearchPaths(folders);
+		NLPIPELINE::CProjectConfig::release();
+		paths.setTextureFolders(folders);
+		CSceneClassContainer *ssc = lm.Scene->container();
+		std::set<std::string> seen;
+		for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
+		{
+			CSceneClass *sc = dynamic_cast<CSceneClass *>(it->second);
+			if (!sc || sc->classDesc()->classId() != SCENELIB::CLASSID_NEL_MTL)
+				continue;
+			std::set<CSceneClass *> visited;
+			std::vector<std::string> strings;
+			textureStrings(sc, visited, strings, 0);
+			for (size_t i = 0; i < strings.size(); ++i)
+			{
+				if (!seen.insert(strings[i]).second)
+					continue;
+				NLPIPELINE::CAssetPathResult r = paths.resolveTexture(strings[i]);
+				out(NLMISC::toString("TEX\t%s\t%s\t%s\t%s\t%s", NLPIPELINE::CAssetPathResult::ruleName(r.Rule),
+				    NLPIPELINE::CAssetPathResult::failureName(r.Failure), NLPIPELINE::CAssetPathResult::failureName(r.PathFailure),
+				    NLPIPELINE::CAssetPathResult::ruleName(r.PathRule), tabSafe(strings[i]).c_str()));
+			}
+		}
+		uint xrefs = 0;
+		for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
+		{
+			CSceneClass *sc = dynamic_cast<CSceneClass *>(it->second);
+			if (sc && sc->classDesc()->classId().a() == 0x92aab38c)
+				++xrefs;
+		}
+		out(NLMISC::toString("XREFOBJ\t%u", xrefs));
+	}
+	if (!envString("NEL_SHAPE_PROBE_TEXTURES_ONLY").empty())
+	{
+		freeScene(lm);
+		out("PROBE\tdone");
+		return;
+	}
+
+	// The exporter's selection, then every geometry node rigid without lightmaps (the editor's view)
+	out("BUILD\texport\tstart");
+	MAXSHAPE::SSceneShapes shapes;
+	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), shapes);
+	printShapes("export", shapes);
+	{
+		std::vector<std::string> cached;
+		PMAXLOAD::cachedFiles(cached);
+		out(NLMISC::toString("CACHED\t%u", (uint)cached.size()));
+	}
+	out("BUILD\texport\tdone");
+	out("BUILD\tviewer\tstart");
+	MAXSHAPE::SSceneBuildOptions viewer;
+	viewer.AllGeometryNodes = true;
+	viewer.SkinnedRigid = true;
+	viewer.ExportLighting = false;
+	MAXSHAPE::SSceneShapes all;
+	MAXSHAPE::buildSceneShapes(lm, viewer, all);
+	printShapes("viewer", all);
+	out("BUILD\tviewer\tdone");
+	freeScene(lm);
+	out("PROBE\tdone");
+}
+
+/* end of file */

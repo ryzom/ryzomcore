@@ -78,6 +78,46 @@ if (TARGET nelpipeline)
     )
 endif ()
 
+# The .max shape build in memory (the shape exporter's shared sources, compiled in as the tools do)
+if (TARGET pipeline_max AND TARGET pipeline_max_export_common AND TARGET nel_gltf AND TARGET pipeline_max_export_shape)
+    set(MAX_SHAPE_SOURCES
+            ../3d/pipeline_max_export_shape/scene_lib.cpp
+            ../3d/pipeline_max_export_shape/mesh_eval.cpp
+            ../3d/pipeline_max_export_shape/material_build.cpp
+            ../3d/pipeline_max_export_shape/mesh_build.cpp
+            ../3d/pipeline_max_export_shape/interface_build.cpp
+            ../3d/pipeline_max_export_shape/water_build.cpp
+            ../3d/pipeline_max_export_shape/remanence_build.cpp
+            ../3d/pipeline_max_export_shape/flare_build.cpp
+            ../3d/pipeline_max_export_shape/anim_build.cpp
+            ../3d/pipeline_max_export_shape/lm_scene_build.cpp
+            ../3d/pipeline_max_export_shape/material_scene.cpp
+            ../3d/pipeline_max_export_shape/max_shape_build.cpp
+    )
+    add_test_executable(nel_max_shape_build_test
+            ut_max_shape_build.test.cpp
+            ut_pipeline_scratch.h
+            ${MAX_SHAPE_SOURCES}
+    )
+    target_link_libraries(nel_max_shape_build_test
+            PRIVATE
+            pipeline_max
+            pipeline_max_export_common
+            nel_gltf
+            NeL::misc
+            NeL::3d
+            NeL::pipeline
+    )
+    # The exporter the in-memory build is compared with, and the in-repository sample scene
+    add_dependencies(nel_max_shape_build_test pipeline_max_export_shape)
+    target_compile_definitions(nel_max_shape_build_test
+            PRIVATE
+            NEL_UNIT_SCRATCH="${CMAKE_CURRENT_BINARY_DIR}/nel_max_shape_build_test_scratch/"
+            PMB_SHAPE_EXPORTER="$<TARGET_FILE:pipeline_max_export_shape>"
+            NEL_REPO_SOURCE="${CMAKE_SOURCE_DIR}/"
+    )
+endif ()
+
 # The import / build / export steps of the assimp route (tool library)
 if (TARGET mesh_utils)
     add_test_executable(nel_mesh_utils_test

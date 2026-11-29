@@ -35,6 +35,7 @@
 #include <nel/misc/types_nl.h>
 
 #include <string>
+#include <vector>
 
 namespace PIPELINE {
 namespace MAX {
@@ -73,6 +74,9 @@ SLoadedMax *loadMaxFileCached(const std::string &path);
 
 // Is this path's load in the cache (a success or a cached failure)?
 bool isCachedFile(const std::string &path);
+
+// The paths in the cache (successes and cached failures), in key order.
+void cachedFiles(std::vector<std::string> &paths);
 
 // Drops the cached load of one file, for a caller that has just written it. The path is compared
 // with the cache keys as a standardized path, case-insensitively on Windows. Returns the number of

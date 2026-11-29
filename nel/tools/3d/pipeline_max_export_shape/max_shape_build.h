@@ -78,6 +78,9 @@ enum TShapeClass
 /// "remanence", "other").
 const char *shapeClassName(TShapeClass c);
 
+/// The class of a shape.
+TShapeClass classOfShape(NL3D::IShape *shape);
+
 /// Nodes that produced no shape, counted per reason (the exporter's SKIPCLASS lines).
 struct SBuildStats
 {

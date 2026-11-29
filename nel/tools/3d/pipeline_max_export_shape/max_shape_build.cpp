@@ -105,7 +105,7 @@ void SBuildStats::skip(const std::string &reason)
 	LastSkipReason = reason;
 }
 
-static TShapeClass classOfShape(NL3D::IShape *shape)
+TShapeClass classOfShape(NL3D::IShape *shape)
 {
 	// Most derived first: CMeshMRMSkinned and CMeshMRM are not CMesh, but test them first anyway.
 	if (dynamic_cast<NL3D::CMeshMRMSkinned *>(shape))

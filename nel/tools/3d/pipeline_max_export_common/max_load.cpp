@@ -130,6 +130,13 @@ bool isCachedFile(const std::string &path)
 	return g_loadedScenes.find(path) != g_loadedScenes.end();
 }
 
+void cachedFiles(std::vector<std::string> &paths)
+{
+	paths.clear();
+	for (std::map<std::string, SLoadedMax>::const_iterator it = g_loadedScenes.begin(); it != g_loadedScenes.end(); ++it)
+		paths.push_back(it->first);
+}
+
 static void dropEntry(std::map<std::string, SLoadedMax>::iterator it)
 {
 	delete it->second.Scene;
