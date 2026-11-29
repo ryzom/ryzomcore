@@ -157,6 +157,18 @@ public:
 		static bool typeIsRefKind(uint16 type);
 	};
 
+	/// Value kinds of the base types (type & 0x07ff), as the typed setters take them: setFloat,
+	/// setInt, setColor, setBool.
+	static bool typeIsFloat(uint16 type);
+	static bool typeIsInt(uint16 type);
+	static bool typeIsColor(uint16 type);
+	static bool typeIsBool(uint16 type) { return (type & 0x07ff) == TYPE_BOOL; }
+	/// The record type of a parameter type keyword as a scripted plugin definition stores it
+	/// ("boolean", "integer", "float", "color", "percent", "texturemap", "string", "filename",
+	/// "worldunits", "angle", "point3", "material", "node", "bitmap", "maxobject", each also with
+	/// "tab"). False for another keyword.
+	static bool typeOfScriptKeyword(const std::string &keyword, uint16 &type);
+
 	CParamBlock2(CScene *scene);
 	virtual ~CParamBlock2() NL_OVERRIDE;
 

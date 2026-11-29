@@ -40,14 +40,18 @@
 #include <set>
 
 #include "document.h"
+#include "max_writer.h"
 #include "param_diff.h"
 
+#include "../../pipeline_max_export_common/max_document.h"
 #include "../../pipeline_max_export_shape/max_shape_build.h"
 #include "../../pipeline_max_export_shape/material_scene.h"
 #include "../../pipeline_max_export_shape/scene_lib.h"
 #include "../../pipeline_max/class_directory_3.h"
+#include "../../pipeline_max/config.h"
 #include "../../pipeline_max/dll_directory.h"
 #include "../../pipeline_max/scene.h"
+#include "../../pipeline_max/builtin/mtl_base.h"
 #include "../../nel_material/material_script_json.h"
 
 using PIPELINE::MAX::CSceneClass;
@@ -291,14 +295,31 @@ void CMaxBackend::freeScene()
 	delete m_Scene.Scene;
 	delete m_Scene.Cd;
 	delete m_Scene.Dll;
+	delete m_Scene.Config;
 	m_Scene = PMAXLOAD::SLoadedMax();
+}
+
+void CMaxBackend::mapNodes(PIPELINE::MAX::CSceneClassContainer *container)
+{
+	// The objects of another load of the same file, by storage index
+	m_NodeOf.clear();
+	m_MaterialOf.clear();
+	for (std::map<TNodeId, uint32>::const_iterator it = m_StorageOf.begin(); it != m_StorageOf.end(); ++it)
+	{
+		CSceneClass *sc = it->second < container->storageObjectCount() ? container->getByStorageIndex(it->second) : nullptr;
+		if (!sc)
+			continue;
+		m_NodeOf[sc] = it->first;
+		m_MaterialOf[it->first] = sc;
+	}
+	for (size_t i = 0; i < m_ShapeNodes.size() && i < m_ShapeNodeIndex.size(); ++i)
+		m_ShapeNodes[i] = m_ShapeNodeIndex[i] < container->storageObjectCount() ? dynamic_cast<INode *>(container->getByStorageIndex(m_ShapeNodeIndex[i])) : nullptr;
 }
 
 SBackendCapabilities CMaxBackend::capabilities() const
 {
 	SBackendCapabilities c;
-	c.CanSave = false;
-	c.SaveUnavailable = "Saving .max files is not available yet: a later stage of the editor writes the materials into the file.";
+	c.CanSave = true;
 	c.CanRename = true;
 	c.CanEditSubMaterials = false;
 	c.SubMaterialsUnavailable = "The slots of a Multi/Sub-Object in a .max file (their number, order and on/off switches) change with new objects in "
@@ -320,6 +341,16 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	m_MaterialOf.clear();
 	m_Fixed.clear();
 	m_ShapeNodes.clear();
+	m_LoadedWriter.reset();
+	m_Loaded.reset();
+	m_LoadedImage.clear();
+	m_DiskImage.clear();
+	m_SaveUnavailable.clear();
+	m_StorageOf.clear();
+	m_ShapeNodeIndex.clear();
+	m_LoadedNodes.clear();
+	m_Written.clear();
+	m_SaveNotes.clear();
 	m_Context = context;
 	result = SLoadResult();
 	result.Files << context.Path;
@@ -330,12 +361,48 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 		return false;
 	}
 	prepareSharedState(NLMISC::CPath::standardizePath(toUtf8(context.Graphics), true));
-	if (!PMAXLOAD::loadMaxFile(toUtf8(context.Path), m_Scene))
+	const std::string path = toUtf8(context.Path);
+	std::string readError;
+	if (!PMAXDOC::readFileBytes(path, m_LoadedImage, readError))
+	{
+		result.Error = QString("'%1' cannot be read: %2.").arg(context.Path, fromUtf8(readError));
+		return false;
+	}
+	if (!PMAXLOAD::loadMaxFile(path, m_Scene))
 	{
 		result.Error = QString("'%1' cannot be read as a .max file: the .max library finds no scene in it (a file of another kind, or a "
 		                       "damaged one).")
 		                   .arg(context.Path);
 		return false;
+	}
+	// The scene and the image a save starts from must be the same file
+	{
+		std::vector<uint8> again;
+		if (!PMAXDOC::readFileBytes(path, again, readError) || again != m_LoadedImage)
+		{
+			freeScene();
+			result.Error = QString("'%1' changed while it was read; open it again.").arg(context.Path);
+			return false;
+		}
+	}
+	m_DiskImage = m_LoadedImage;
+	// The file as loaded, parsed again for the writer's capability queries
+	{
+		std::unique_ptr<PMAXDOC::CMaxDocument> loaded(new PMAXDOC::CMaxDocument());
+		std::string err;
+		if (!loaded->loadImage(path, m_LoadedImage, err, true))
+		{
+			m_SaveUnavailable = QString("Saving '%1' is not available: %2.").arg(context.Path, fromUtf8(err));
+		}
+		else
+		{
+			m_Loaded = std::move(loaded);
+			m_LoadedWriter.reset(new CMaxMaterialWriter(*m_Loaded));
+			if (!m_LoadedWriter->fileWritable(err))
+				m_SaveUnavailable = QString("Saving '%1' is not available: %2.").arg(context.Path, fromUtf8(err));
+		}
+		if (!m_SaveUnavailable.isEmpty())
+			result.ReadOnlyReason = m_SaveUnavailable;
 	}
 
 	MAXSHAPE::SSceneBuildOptions options;
@@ -399,6 +466,33 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	for (size_t i = 0; i < shapes.Skipped.size(); ++i)
 		result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad,
 		    QString("Node '%1' gives no shape (%2).").arg(fromUtf8(shapes.Skipped[i].NodeName), fromUtf8(shapes.Skipped[i].Reason))));
+
+	// Storage indices: a save and the reload after it find the same objects by them
+	{
+		PIPELINE::MAX::CSceneClassContainer *container = m_Scene.Scene->container();
+		std::map<const CSceneClass *, uint32> indexOf;
+		for (uint32 i = 0; i < container->storageObjectCount(); ++i)
+			indexOf[container->getByStorageIndex(i)] = i;
+		for (std::map<TNodeId, CSceneClass *>::const_iterator it = m_MaterialOf.begin(); it != m_MaterialOf.end(); ++it)
+		{
+			std::map<const CSceneClass *, uint32>::const_iterator found = indexOf.find(it->second);
+			if (found != indexOf.end())
+				m_StorageOf[it->first] = found->second;
+		}
+		for (size_t i = 0; i < m_ShapeNodes.size(); ++i)
+		{
+			std::map<const CSceneClass *, uint32>::const_iterator found = indexOf.find(m_ShapeNodes[i]);
+			m_ShapeNodeIndex.push_back(found != indexOf.end() ? found->second : 0xffffffff);
+		}
+	}
+	for (size_t i = 0; i < result.Nodes.size(); ++i)
+	{
+		SLoadedNode n;
+		n.Kind = result.Nodes[i].kind();
+		n.Name = result.Nodes[i].name();
+		n.SubSlots = result.Nodes[i].subSlots();
+		m_LoadedNodes[result.Nodes[i].id()] = n;
+	}
 	result.Ok = true;
 	return true;
 }
@@ -543,11 +637,270 @@ bool CMaxBackend::rebuildShapes(const CDocument &document, const std::vector<TNo
 	return true;
 }
 
+void CMaxBackend::collectChanges(const CDocument &document, CMaxMaterialWriter &writer, bool apply, QStringList &problems, QStringList &notes) const
+{
+	writer.beginPass();
+	// Structure: the nodes of the load, each of its kind and with its sub-materials
+	const std::vector<TNodeId> ids = document.nodeIds();
+	for (size_t i = 0; i < ids.size(); ++i)
+	{
+		const CMaterialNode *n = document.node(ids[i]);
+		std::map<TNodeId, SLoadedNode>::const_iterator loaded = m_LoadedNodes.find(ids[i]);
+		if (loaded == m_LoadedNodes.end())
+			problems << QString("'%1' is a new material: adding materials to a .max file is not available.").arg(n->name());
+		else if (loaded->second.Kind != n->kind())
+			problems << QString("'%1' was converted to another kind of material: that is not available for .max files.").arg(n->name());
+		else if (loaded->second.SubSlots != n->subSlots())
+			problems << QString("The sub-materials of '%1' were added, removed or moved: that is not available for .max files.").arg(n->name());
+	}
+	for (std::map<TNodeId, SLoadedNode>::const_iterator it = m_LoadedNodes.begin(); it != m_LoadedNodes.end(); ++it)
+		if (!document.node(it->first))
+			problems << QString("'%1' was removed: removing materials from a .max file is not available.").arg(it->second.Name);
+
+	// Values
+	std::vector<std::string> wp, wn;
+	for (size_t i = 0; i < ids.size(); ++i)
+	{
+		const CMaterialNode *n = document.node(ids[i]);
+		std::map<TNodeId, uint32>::const_iterator si = m_StorageOf.find(ids[i]);
+		std::map<TNodeId, SLoadedNode>::const_iterator loaded = m_LoadedNodes.find(ids[i]);
+		if (si == m_StorageOf.end() || loaded == m_LoadedNodes.end() || loaded->second.Kind != n->kind())
+			continue;
+		if (n->kind() == NodeNel)
+		{
+			NLMTL::CMaterialParams file;
+			std::string err;
+			if (!writer.fileParams(si->second, file, err))
+			{
+				wp.push_back("material '" + toUtf8(n->name()) + "': " + err);
+				continue;
+			}
+			if (paramDifferences(file, n->params()).empty())
+				continue;
+			writer.writeMaterial(si->second, n->params(), apply, wp, wn);
+		}
+		else if (n->name() != loaded->second.Name)
+		{
+			if (n->kind() == NodeMultiSub)
+				writer.writeName(si->second, toUtf8(n->name()), apply, wp);
+			else
+				wp.push_back("material '" + toUtf8(loaded->second.Name) + "': only NeL materials and Multi/Sub-Objects are renamed here");
+		}
+	}
+	for (size_t i = 0; i < wp.size(); ++i)
+		problems << fromUtf8(wp[i]);
+	for (size_t i = 0; i < wn.size(); ++i)
+		notes << fromUtf8(wn[i]);
+}
+
 bool CMaxBackend::save(const CDocument &document, QString &error)
 {
-	(void)document;
-	error = capabilities().SaveUnavailable;
-	return false;
+	m_Written.clear();
+	m_SaveNotes.clear();
+	if (!m_SaveUnavailable.isEmpty() || !m_Loaded)
+	{
+		error = m_SaveUnavailable.isEmpty() ? QString("The file is not loaded.") : m_SaveUnavailable;
+		return false;
+	}
+	const std::string path = toUtf8(m_Context.Path);
+
+	// The file on disk must be the one this backend loaded or last wrote: the materials are found
+	// by their storage index in it
+	std::vector<uint8> disk;
+	std::string err;
+	if (!PMAXDOC::readFileBytes(path, disk, err) || disk != m_DiskImage)
+	{
+		error = QString("'%1' changed on disk since it was loaded or saved: the document's materials cannot be matched with the objects of "
+		                "that file. Revert to load it again; the edits of the document are lost then.")
+		            .arg(m_Context.Path);
+		return false;
+	}
+
+	// A load of its own: the file as it was loaded, with every change of the document
+	PMAXDOC::CMaxDocument fresh;
+	if (!fresh.loadImage(path, m_LoadedImage, err, true))
+	{
+		error = QString("Saving '%1' failed: the file as loaded does not parse again: %2.").arg(m_Context.Path, fromUtf8(err));
+		return false;
+	}
+	QStringList problems, notes;
+	{
+		CMaxMaterialWriter writer(fresh);
+		collectChanges(document, writer, false, problems, notes);
+		if (problems.isEmpty())
+		{
+			notes.clear();
+			collectChanges(document, writer, true, problems, notes);
+		}
+	}
+	if (!problems.isEmpty())
+	{
+		error = QString("Nothing was written: %1 change(s) of '%2' cannot be written into the file:\n- %3")
+		            .arg(problems.size())
+		            .arg(m_Context.Path, problems.join("\n- "));
+		return false;
+	}
+	PMAXDOC::CMaxDocument::SSaveOptions options;
+	options.KeepBackup = true;
+	// Compared with the disk above (the document helper compares with the image it parsed)
+	options.OverwriteChanged = true;
+	if (!fresh.save(err, options))
+	{
+		// The helper leaves the file as it was, unless its last comparison failed after the replace
+		std::vector<uint8> now;
+		std::string restoreError;
+		bool restored = true;
+		if (!PMAXDOC::readFileBytes(path, now, restoreError) || now != disk)
+			restored = PMAXDOC::replaceFileBytes(path, disk, restoreError);
+		error = QString("Saving '%1' failed: %2.%3")
+		            .arg(m_Context.Path, fromUtf8(err),
+		                restored ? QString() : QString(" The file could not be put back (%1): the copy from before the first save is '%2.bak'.").arg(fromUtf8(restoreError), m_Context.Path));
+		return false;
+	}
+
+	// The saved file read again by the exporter's extraction: every material as the document has it
+	QStringList differences;
+	PMAXDOC::CMaxDocument saved;
+	if (!saved.load(path, err, false))
+	{
+		differences << QString("the saved file does not load: %1").arg(fromUtf8(err));
+	}
+	else
+	{
+		PIPELINE::MAX::CSceneClassContainer *container = saved.scene()->container();
+		const std::vector<TNodeId> ids = document.nodeIds();
+		for (size_t i = 0; i < ids.size(); ++i)
+		{
+			const CMaterialNode *n = document.node(ids[i]);
+			std::map<TNodeId, uint32>::const_iterator si = m_StorageOf.find(ids[i]);
+			CSceneClass *sc = si != m_StorageOf.end() && si->second < container->storageObjectCount() ? container->getByStorageIndex(si->second) : nullptr;
+			if (!sc)
+			{
+				differences << QString("'%1': no object at its storage index").arg(n->name());
+				continue;
+			}
+			if (fromUtf8(MATBUILD::materialName(sc)) != n->name())
+				differences << QString("'%1': the name reads back as '%2'").arg(n->name(), fromUtf8(MATBUILD::materialName(sc)));
+			if (n->kind() != NodeNel)
+				continue;
+			NLMTL::CMaterialParams read;
+			std::vector<std::string> messages;
+			if (!MATBUILD::extractNelMaterial(sc, read, messages))
+			{
+				differences << QString("'%1': the material does not read back").arg(n->name());
+				continue;
+			}
+			std::vector<std::string> d = paramDifferences(read, n->params());
+			for (size_t k = 0; k < d.size(); ++k)
+				differences << QString("'%1': %2").arg(n->name(), fromUtf8(d[k]));
+		}
+	}
+	if (!differences.isEmpty())
+	{
+		std::string restoreError;
+		const bool restored = PMAXDOC::replaceFileBytes(path, disk, restoreError);
+		error = QString("Saving '%1' failed: the saved file does not read back as the document:\n- %2\n%3")
+		            .arg(m_Context.Path, differences.join("\n- "),
+		                restored ? QString("The file was put back as it was before the save.")
+		                         : QString("The file could not be put back (%1): the copy from before the first save is '%2.bak'.")
+		                               .arg(fromUtf8(restoreError), m_Context.Path));
+		return false;
+	}
+
+	// The saved file is now the one on disk; the view reads it from now on
+	m_DiskImage = saved.fileBytes();
+	m_Written << m_Context.Path;
+	m_SaveNotes = notes;
+	PMAXLOAD::SLoadedMax view;
+	if (PMAXLOAD::loadMaxFile(path, view))
+	{
+		freeScene();
+		m_Scene = view;
+		MAXSHAPE::dropChangedSceneCaches();
+		mapNodes(m_Scene.Scene->container());
+	}
+	else
+	{
+		m_SaveNotes << QString("The saved file was written and verified, but the view could not load it again; revert to view it.");
+	}
+	return true;
+}
+
+bool CMaxBackend::storageIndex(TNodeId id, uint32 &index) const
+{
+	std::map<TNodeId, uint32>::const_iterator it = m_StorageOf.find(id);
+	if (it == m_StorageOf.end())
+		return false;
+	index = it->second;
+	return true;
+}
+
+namespace {
+
+bool answer(bool ok, const std::string &why, QString *reason)
+{
+	if (!ok && reason)
+		*reason = fromUtf8(why);
+	return ok;
+}
+
+} // namespace
+
+bool CMaxBackend::materialWritable(TNodeId id, QString *reason) const
+{
+	uint32 index;
+	std::string why = m_SaveUnavailable.isEmpty() ? std::string("the material is not one the file was loaded with") : toUtf8(m_SaveUnavailable);
+	if (!m_LoadedWriter || !m_SaveUnavailable.isEmpty() || !storageIndex(id, index))
+		return answer(false, why, reason);
+	return answer(m_LoadedWriter->materialWritable(index, why), why, reason);
+}
+
+bool CMaxBackend::paramWritable(TNodeId id, const NLMTL::CParamKey &key, QString *reason) const
+{
+	uint32 index;
+	std::string why = m_SaveUnavailable.isEmpty() ? std::string("the material is not one the file was loaded with") : toUtf8(m_SaveUnavailable);
+	if (!m_LoadedWriter || !m_SaveUnavailable.isEmpty() || !storageIndex(id, index))
+		return answer(false, why, reason);
+	return answer(m_LoadedWriter->paramWritable(index, key, why), why, reason);
+}
+
+bool CMaxBackend::texMapKindWritable(TNodeId id, uint slot, NLMTL::TTexMapKind kind, QString *reason) const
+{
+	uint32 index;
+	std::string why = m_SaveUnavailable.isEmpty() ? std::string("the material is not one the file was loaded with") : toUtf8(m_SaveUnavailable);
+	if (!m_LoadedWriter || !m_SaveUnavailable.isEmpty() || !storageIndex(id, index))
+		return answer(false, why, reason);
+	return answer(m_LoadedWriter->texMapKindWritable(index, slot, kind, why), why, reason);
+}
+
+bool CMaxBackend::trackWritable(TNodeId id, uint slot, NLMTL::TTexMatCoord coord, QString *reason) const
+{
+	uint32 index;
+	std::string why = m_SaveUnavailable.isEmpty() ? std::string("the material is not one the file was loaded with") : toUtf8(m_SaveUnavailable);
+	if (!m_LoadedWriter || !m_SaveUnavailable.isEmpty() || !storageIndex(id, index))
+		return answer(false, why, reason);
+	return answer(m_LoadedWriter->trackWritable(index, slot, coord, why), why, reason);
+}
+
+bool CMaxBackend::nameWritable(TNodeId id, QString *reason) const
+{
+	uint32 index;
+	std::string why = m_SaveUnavailable.isEmpty() ? std::string("the material is not one the file was loaded with") : toUtf8(m_SaveUnavailable);
+	if (!m_LoadedWriter || !m_SaveUnavailable.isEmpty() || !storageIndex(id, index))
+		return answer(false, why, reason);
+	return answer(m_LoadedWriter->nameWritable(index, why), why, reason);
+}
+
+QStringList CMaxBackend::unwritableChanges(const CDocument &document) const
+{
+	QStringList problems, notes;
+	if (!m_SaveUnavailable.isEmpty() || !m_LoadedWriter)
+	{
+		problems << (m_SaveUnavailable.isEmpty() ? QString("The file is not loaded.") : m_SaveUnavailable);
+		return problems;
+	}
+	collectChanges(document, *m_LoadedWriter, false, problems, notes);
+	return problems;
 }
 
 NL3D::CAnimation *CMaxBackend::buildAnimation(const CDocument &document, int shape) const

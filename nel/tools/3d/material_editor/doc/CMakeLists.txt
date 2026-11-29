@@ -39,6 +39,8 @@ IF(TARGET pipeline_max AND TARGET pipeline_max_export_common)
   LIST(APPEND NL_MATERIAL_EDITOR_DOC_SOURCES
     backend_max.cpp
     backend_max.h
+    max_writer.cpp
+    max_writer.h
     ${_SHP}/scene_lib.cpp
     ${_SHP}/mesh_eval.cpp
     ${_SHP}/material_build.cpp

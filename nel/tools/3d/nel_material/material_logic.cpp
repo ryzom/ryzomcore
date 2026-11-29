@@ -104,17 +104,26 @@ static void addChange(std::vector<CParamChange> &changes, const CMaterialParams 
 	addChange(changes, params, CParamKey(id), value);
 }
 
+// A derived flag that the file does not store as a constant (an On/Off controller drives it in
+// many files, in states that do not follow the shader type) keeps the value the exporter reads for
+// it; the writer of the file sets its controller from the shader type.
+static void addDerivedChange(std::vector<CParamChange> &changes, const CMaterialParams &params, TParamId id, bool value)
+{
+	if (params.isConstant(id))
+		addChange(changes, params, id, CParamValue::fromBool(value));
+}
+
 std::vector<CParamChange> shaderTypeChanges(const CMaterialParams &params, sint32 shaderType)
 {
 	std::vector<CParamChange> changes;
 	CDerivedFlags f = derivedFlags(shaderType);
 	addChange(changes, params, P_iShaderType, CParamValue::fromInt(shaderType));
-	addChange(changes, params, P_bNormalShader, CParamValue::fromBool(f.bNormalShader));
-	addChange(changes, params, P_bPerPixelLightingShader, CParamValue::fromBool(f.bPerPixelLightingShader));
-	addChange(changes, params, P_bUserColor, CParamValue::fromBool(f.bUserColor));
-	addChange(changes, params, P_bLightMap, CParamValue::fromBool(f.bLightMap));
-	addChange(changes, params, P_bSpecular, CParamValue::fromBool(f.bSpecular));
-	addChange(changes, params, P_bWater, CParamValue::fromBool(f.bWater));
+	addDerivedChange(changes, params, P_bNormalShader, f.bNormalShader);
+	addDerivedChange(changes, params, P_bPerPixelLightingShader, f.bPerPixelLightingShader);
+	addDerivedChange(changes, params, P_bUserColor, f.bUserColor);
+	addDerivedChange(changes, params, P_bLightMap, f.bLightMap);
+	addDerivedChange(changes, params, P_bSpecular, f.bSpecular);
+	addDerivedChange(changes, params, P_bWater, f.bWater);
 	// When the water shader is selected the script also unchecks the Unlighted, stained glass,
 	// Alpha Test and both Force ZWrite check boxes; whether that wrote the bound parameters is not
 	// known (analysis question Q-9). Those parameters are left as they are: their controls are

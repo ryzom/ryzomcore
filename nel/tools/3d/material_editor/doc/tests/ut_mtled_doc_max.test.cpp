@@ -179,11 +179,10 @@ TEST(CUTMtledDocMax, StreetSample)
 		for (size_t m = 0; m < doc->shapes()[s].Materials.size(); ++m)
 			EXPECT_EQ(NoNode, doc->shapes()[s].Materials[m]);
 	}
-	// Saving .max files comes with a later stage
-	EXPECT_FALSE(doc->capabilities().CanSave);
+	// The file can be saved; without an edit there is nothing to write
+	EXPECT_TRUE(doc->capabilities().CanSave);
 	QString error;
-	EXPECT_EQ(SaveUnavailable, doc->save(SaveOverwrite, &error));
-	EXPECT_TRUE(error.contains("not available yet"));
+	EXPECT_EQ(SaveNothingToDo, doc->save(SaveOverwrite, &error));
 	// A revert loads it again
 	ASSERT_TRUE(doc->revert(&error)) << error.toStdString();
 	EXPECT_TRUE(doc->isLoaded());

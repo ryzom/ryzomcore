@@ -46,8 +46,6 @@ using namespace PIPELINE::MAX;
 
 namespace PMAXDOC {
 
-namespace {
-
 bool readFileBytes(const std::string &path, std::vector<uint8> &out, std::string &err)
 {
 	out.clear();
@@ -69,6 +67,8 @@ bool readFileBytes(const std::string &path, std::vector<uint8> &out, std::string
 	if (!ok) err = "cannot read '" + path + "'";
 	return ok;
 }
+
+namespace {
 
 bool writeFileBytes(const std::string &path, const std::vector<uint8> &data, std::string &err)
 {
@@ -121,9 +121,36 @@ bool readStreams(const std::vector<uint8> &file, std::vector<CMaxDocument::TStre
 
 } /* anonymous namespace */
 
-bool isWritableSceneVersion(uint16 version)
+bool replaceFileBytes(const std::string &target, const std::vector<uint8> &bytes, std::string &err)
 {
-	return version == 0x200e || version == 0x2004;
+	std::string temp;
+	NLMISC::CFile::getTemporaryOutputFilename(target, temp);
+	if (!writeFileBytes(temp, bytes, err))
+	{
+		NLMISC::CFile::deleteFile(temp);
+		return false;
+	}
+	std::vector<uint8> back;
+	std::string rerr;
+	if (!readFileBytes(temp, back, rerr) || back != bytes)
+	{
+		NLMISC::CFile::deleteFile(temp);
+		err = "'" + temp + "' does not read back as written" + (rerr.empty() ? std::string() : ": " + rerr) + "; '" + target + "' is unchanged";
+		return false;
+	}
+	if (!NLMISC::CFile::replaceFile(target, temp))
+	{
+		NLMISC::CFile::deleteFile(temp);
+		err = "cannot replace '" + target + "' (in use or read-only directory?); it is unchanged";
+		return false;
+	}
+	std::vector<uint8> placed;
+	if (!readFileBytes(target, placed, rerr) || placed != bytes)
+	{
+		err = "'" + target + "' does not hold the written bytes after the replace" + (rerr.empty() ? std::string() : ": " + rerr);
+		return false;
+	}
+	return true;
 }
 
 CMaxDocument::CMaxDocument()
@@ -136,6 +163,7 @@ CMaxDocument::CMaxDocument()
     , m_Config(nullptr)
     , m_BackupDone(false)
     , m_Broken(false)
+    , m_Rebuilds(false)
 {
 	memset(m_ClassId, 0, sizeof(m_ClassId));
 }
@@ -164,6 +192,8 @@ void CMaxDocument::clear()
 	m_FileTime = 0;
 	m_BackupDone = false;
 	m_Broken = false;
+	m_Rebuilds = false;
+	m_RebuildError.clear();
 }
 
 const std::vector<uint8> *CMaxDocument::stream(const std::string &name) const
@@ -186,6 +216,13 @@ bool CMaxDocument::load(const std::string &path, std::string &err, bool loadConf
 		err = "'" + path + "' changed while it was read; load it again";
 		return false;
 	}
+	return loadImage(path, file, err, loadConfig);
+}
+
+bool CMaxDocument::loadImage(const std::string &path, const std::vector<uint8> &file, std::string &err, bool loadConfig)
+{
+	clear();
+	const uint32 time1 = NLMISC::CFile::fileExists(path) ? NLMISC::CFile::getFileModificationDate(path) : 0;
 	std::vector<TStream> streams;
 	uint8 classId[16];
 	bool haveClassId = false;
@@ -246,7 +283,7 @@ bool CMaxDocument::load(const std::string &path, std::string &err, bool loadConf
 	m_HaveClassId = haveClassId;
 	m_FileSize = (uint32)file.size();
 	m_FileTime = time1;
-	m_FileBytes.swap(file);
+	m_FileBytes = file;
 	m_Dll = dll;
 	m_ClassDirectory = cd;
 	m_Scene = scene;
@@ -272,6 +309,38 @@ bool CMaxDocument::load(const std::string &path, std::string &err, bool loadConf
 			}
 		}
 	}
+
+	// A save of this file writes the Scene rebuilt from the parsed graph: it must give the stored
+	// bytes back before an edit can be saved
+	{
+		std::vector<uint8> rebuilt;
+		try
+		{
+			m_Scene->clean();
+			m_Scene->build(VersionUnknown);
+			m_Scene->disown();
+			CStorageStream ss;
+			m_Scene->serial(ss);
+			ss.swapBuffer(rebuilt);
+			m_Scene->parse(VersionUnknown);
+		}
+		catch (const std::exception &e)
+		{
+			err = "'" + path + "': the Scene cannot be rebuilt from its parsed objects: " + e.what();
+			clear();
+			return false;
+		}
+		const std::vector<uint8> *stored = stream("Scene");
+		m_Rebuilds = stored && rebuilt == *stored;
+		if (!m_Rebuilds)
+		{
+			size_t at = 0;
+			while (stored && at < rebuilt.size() && at < stored->size() && rebuilt[at] == (*stored)[at])
+				++at;
+			m_RebuildError = "a save would not give this file's Scene stream back: rebuilt from its parsed objects it differs from byte "
+			    + NLMISC::toString((uint32)at) + " (" + NLMISC::toString((uint32)rebuilt.size()) + " bytes rebuilt, " + NLMISC::toString((uint32)(stored ? stored->size() : 0)) + " stored)";
+		}
+	}
 	return true;
 }
 
@@ -292,9 +361,9 @@ bool CMaxDocument::isWritable(std::string &why) const
 		why = "a failed save left the document unusable; load the file again";
 		return false;
 	}
-	if (!isWritableSceneVersion(sceneVersion()))
+	if (!m_Rebuilds)
 	{
-		why = "saving is only enabled for the file versions the write tests cover (scene 0x200e and 0x2004); this file is " + NLMISC::toString("0x%04x", (uint32)sceneVersion());
+		why = m_RebuildError;
 		return false;
 	}
 	return true;
@@ -362,6 +431,13 @@ bool CMaxDocument::buildStreams(std::vector<TStream> &out, std::string &err)
 bool CMaxDocument::writeVerified(const std::string &target, const std::vector<TStream> &streams, std::string &err, bool keepBackup)
 {
 	std::vector<uint8> image;
+	if (streams == m_Streams && !m_FileBytes.empty())
+	{
+		// Nothing changed: the file as loaded or last saved, byte for byte (the container this
+		// library assembles lays the streams out in other sectors than the modelling program)
+		image = m_FileBytes;
+	}
+	else
 	{
 		CStorageOleOut out;
 		for (size_t i = 0; i < streams.size(); ++i)
