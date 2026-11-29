@@ -231,8 +231,9 @@ public:
 	{
 	public:
 		virtual ~IResultSink() { }
-		/// Called on the thread that called calculate, in the order of the receivers. The result
-		/// may be swapped out; it is destroyed after the call.
+		/// Called on the thread that called calculate, one result at a time, in the order of the
+		/// list or as the receivers are finished (CLightmapContext::setResultOrder). The result may
+		/// be swapped out; it is destroyed after the call.
 		virtual void receiverDone(CReceiverResult &result) = 0;
 	};
 
@@ -262,8 +263,11 @@ public:
  * shape; the calculation generates the transparency textures and reads their pixels), nor the
  * mesh vertex programs of the receivers' mesh builds (a result's mesh build is a copy that
  * shares them), nor change the NLMISC::CPath search paths (the textures are looked up while
- * calculating). The workers change no reference count of the scene's objects; the results'
- * lightmap textures are new objects. The context keeps no other state shared with NL3D: no
+ * calculating). The workers change no reference count of the scene's objects: a calculate call
+ * on several threads takes the vertex programs out of the receivers' mesh builds before its
+ * workers start, gives each result its receiver's on the calling thread before the sink gets it,
+ * and puts them back when the workers are done; the results' lightmap textures are new objects.
+ * The context keeps no other state shared with NL3D: no
  * driver, scene or texture manager is used, and two contexts may run at the same time on scenes
  * that share no texture object (a copy of a CLightmapScene shares the textures of its materials,
  * which a context generates: collect or load each scene apart). The texture files are found
@@ -272,6 +276,16 @@ public:
 class CLightmapContext
 {
 public:
+	/// The order the results of a calculate call over several receivers reach the sink in
+	enum TResultOrder
+	{
+		/// The order of the list (the default: a tool's outputs and logs keep their order)
+		ResultsInListOrder = 0,
+		/// As the receivers are finished (a view that shows each result as soon as it can): a large
+		/// receiver early in the list holds back no other
+		ResultsAsFinished
+	};
+
 	CLightmapContext();
 	~CLightmapContext();
 
@@ -287,6 +301,11 @@ public:
 	void setThreadCount(uint32 threads);
 	uint32 threadCount() const;
 
+	/// The order of the results of a calculate call over several receivers (on one thread both are
+	/// the order of the list). The results are the same in either order.
+	void setResultOrder(TResultOrder order);
+	TResultOrder resultOrder() const;
+
 	/// Progress callback (nullptr for none); the context does not own it
 	void setProgressCallback(CMeshLightmapper::IProgressCallback *callback);
 
@@ -300,12 +319,23 @@ public:
 	void calculate(uint32 receiver, CMeshLightmapper::CReceiverResult &result);
 
 	/** Several receivers (indices into the scene's receivers), on threadCount() threads. The
-	 *	results go to the sink on the calling thread, in the order of the list. When cancelled,
-	 *	the receivers not finished come with StatusCancelled and it returns false.
+	 *	results go to the sink on the calling thread, one at a time, in the order resultOrder()
+	 *	says. When cancelled, the receivers not finished come with StatusCancelled and it returns
+	 *	false.
 	 */
 	bool calculate(const std::vector<uint32> &receivers, CMeshLightmapper::IResultSink &sink);
-	/// Every receiver of the scene, in order
+	/// Every receiver of the scene, listed in order
 	bool calculateAll(CMeshLightmapper::IResultSink &sink);
+
+	/** The lights of the scene that reach a receiver, as its calculation selects them (indices
+	 *	into the scene's lights, in their order): not excluded from the receiver by name, and an
+	 *	ambient or directional light, or a point or spot light whose range meets the receiver's
+	 *	box. A receiver's result depends on these lights only, with the occluders and the options:
+	 *	when another light of the scene is added, removed or changed, its result stays the same.
+	 *	Empty for a receiver the calculation does not light (no geometry, multi-LOD). Needs no
+	 *	prepare; not while the context calculates.
+	 */
+	void receiverLights(uint32 receiver, std::vector<uint32> &lights) const;
 
 	/** Stops prepare or calculate as soon as possible (a fraction of a second); from any thread.
 	 *	The context stays usable: clearCancel() before the next call.
