@@ -105,6 +105,11 @@ public:
 	// Serialization. Floats (Double) are written %.9g with a forced decimal marker; strings are
 	// escaped minimally (", \, control chars).
 	void write(std::string &out) const;
+	// The same values over several lines, for files people read and keep in version control: one
+	// object member or array element per line, indented by indent per level, "key": value; an array
+	// that holds only numbers, strings, booleans and nulls stays on one line ([1.0, 0.5]); an empty
+	// object or array is {} or []. Lines end with '\n'; there is none after the last one.
+	void writePretty(std::string &out, const std::string &indent = "  ") const;
 
 	// Strict-enough parser for glTF JSON. Returns false on malformed input; *this becomes the
 	// root value on success.
@@ -125,6 +130,7 @@ private:
 	std::vector<std::pair<std::string, CJsonValue *> > m_Object;
 
 	bool parseValue(const char *&p, const char *end, std::string *err, int depth);
+	void writePrettyAt(std::string &out, const std::string &indent, uint depth) const;
 };
 
 // %.9g with forced decimal marker — the canonical float-for-JSON formatting of the NeL glTF

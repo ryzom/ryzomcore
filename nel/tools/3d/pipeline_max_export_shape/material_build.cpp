@@ -880,11 +880,41 @@ static void buildDefaultMaterial(CMaterial &material, SMaterialInfo &materialInf
 	materialInfo.MaterialName = name;
 }
 
+static const IMaterialParamsSource *s_ParamsSource = nullptr;
+
+void setMaterialParamsSource(const IMaterialParamsSource *source)
+{
+	s_ParamsSource = source;
+}
+
+const IMaterialParamsSource *materialParamsSource()
+{
+	return s_ParamsSource;
+}
+
+// The parameters the caller holds for a NeL material object, NULL when it holds none.
+static const NLMTL::CMaterialParams *sourceParams(CSceneClass *mtl)
+{
+	return s_ParamsSource && isNelMaterial(mtl) ? s_ParamsSource->materialParams(mtl) : nullptr;
+}
+
 void buildSceneMaterial(CMaterial &material, SMaterialInfo &materialInfo, CSceneClass *mtl, bool exportLighting)
 {
 	if (!isNelMaterial(mtl))
 	{
 		buildAStdMaterial(material, materialInfo, mtl, exportLighting);
+		return;
+	}
+
+	if (const NLMTL::CMaterialParams *held = sourceParams(mtl))
+	{
+		// Built as the parameters read from the object would be
+		NLMTL::CBuildOptions options;
+		options.ExportLighting = exportLighting;
+		options.CheckValues = false;
+		NLMTL::CBuildReport report;
+		NLMTL::buildMaterial(*held, NLMTL::CBaseNameResolver(), options, material, materialInfo, &report);
+		printMessages(held->Name, report.Warnings);
 		return;
 	}
 
@@ -967,7 +997,8 @@ static bool needVP(CSceneClass *mtl, NL3D::CMaterial::TShader &shader)
 		return false;
 	}
 	if (!isNelMaterial(mtl)) return false;
-	switch (nelIntParam(mtl, NLMTL::P_iShaderType, 0))
+	const NLMTL::CMaterialParams *held = sourceParams(mtl);
+	switch (held ? held->iShaderType : nelIntParam(mtl, NLMTL::P_iShaderType, 0))
 	{
 	case NLMTL::ShaderPerPixelLighting:
 		shader = CMaterial::PerPixelLighting;

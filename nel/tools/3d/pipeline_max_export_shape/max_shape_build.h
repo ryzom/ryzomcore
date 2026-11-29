@@ -55,6 +55,7 @@ struct SCollector;
 
 namespace MATBUILD {
 struct SMaxMeshBaseBuild;
+class IMaterialParamsSource;
 }
 
 namespace MAXSHAPE {
@@ -256,9 +257,14 @@ struct SSceneBuildOptions : public SBuildOptions
 	bool AllGeometryNodes;
 	/// Build only these nodes (empty: every node). For a rebuild after an edit.
 	std::vector<INode *> OnlyNodes;
+	/// Parameters the caller holds for NeL materials it edited: the build uses them instead of the
+	/// material objects' own (MATBUILD::IMaterialParamsSource; the water shape builder still reads
+	/// the objects). NULL builds every material from the scene.
+	const MATBUILD::IMaterialParamsSource *MaterialParams;
 
 	SSceneBuildOptions()
 	    : AllGeometryNodes(false)
+	    , MaterialParams(nullptr)
 	{
 	}
 };

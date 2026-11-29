@@ -55,6 +55,7 @@
 
 CMeshUtilsSettings::CMeshUtilsSettings()
 	: IgnoreNelExtras(false)
+	, MaterialHook(NULL)
 {
 	/*ShapeDirectory = "shape";
 	IGDirectory = "ig";

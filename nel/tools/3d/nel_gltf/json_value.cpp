@@ -255,6 +255,74 @@ void CJsonValue::write(std::string &out) const
 	}
 }
 
+static void writeIndent(std::string &out, const std::string &indent, uint depth)
+{
+	for (uint i = 0; i < depth; ++i)
+		out += indent;
+}
+
+void CJsonValue::writePretty(std::string &out, const std::string &indent) const
+{
+	writePrettyAt(out, indent, 0);
+}
+
+void CJsonValue::writePrettyAt(std::string &out, const std::string &indent, uint depth) const
+{
+	if (m_Type == Array)
+	{
+		if (m_Array.empty())
+		{
+			out += "[]";
+			return;
+		}
+		bool scalars = true;
+		for (size_t i = 0; i < m_Array.size() && scalars; ++i)
+			scalars = m_Array[i]->m_Type != Array && m_Array[i]->m_Type != Object;
+		if (scalars)
+		{
+			out += '[';
+			for (size_t i = 0; i < m_Array.size(); ++i)
+			{
+				if (i) out += ", ";
+				m_Array[i]->write(out);
+			}
+			out += ']';
+			return;
+		}
+		out += "[\n";
+		for (size_t i = 0; i < m_Array.size(); ++i)
+		{
+			writeIndent(out, indent, depth + 1);
+			m_Array[i]->writePrettyAt(out, indent, depth + 1);
+			out += i + 1 < m_Array.size() ? ",\n" : "\n";
+		}
+		writeIndent(out, indent, depth);
+		out += ']';
+		return;
+	}
+	if (m_Type == Object)
+	{
+		if (m_Object.empty())
+		{
+			out += "{}";
+			return;
+		}
+		out += "{\n";
+		for (size_t i = 0; i < m_Object.size(); ++i)
+		{
+			writeIndent(out, indent, depth + 1);
+			writeEscaped(m_Object[i].first, out);
+			out += ": ";
+			m_Object[i].second->writePrettyAt(out, indent, depth + 1);
+			out += i + 1 < m_Object.size() ? ",\n" : "\n";
+		}
+		writeIndent(out, indent, depth);
+		out += '}';
+		return;
+	}
+	write(out);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Parser
 

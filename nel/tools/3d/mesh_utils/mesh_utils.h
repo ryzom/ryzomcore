@@ -27,7 +27,10 @@
 
 namespace NL3D {
 class IShape;
+class CMaterial;
 }
+
+class IMeshUtilsMaterialHook;
 
 struct CMeshUtilsSettings
 {
@@ -57,6 +60,10 @@ struct CMeshUtilsSettings
 	// working skeleton, and to measure the accuracy floor of that path.
 	// See wiki: nel_gltf_extras.md.
 	bool IgnoreNelExtras;
+
+	// A caller that decides the NeL materials of the scene itself (see IMeshUtilsMaterialHook); NULL for the
+	// exporters. Not owned.
+	IMeshUtilsMaterialHook *MaterialHook;
 
 	// Relative Directories
 	/*std::string ShapeDirectory;
@@ -101,6 +108,18 @@ struct CMeshUtilsMaterial
 	    , Used(false)
 	{
 	}
+};
+
+/// A caller that decides the NeL material of the scene's materials itself (the material editor, which holds the
+/// materials of a model and their sidecar). buildScene calls it once for every named material that is not a
+/// duplicate, after the binding, with the material the build bound to it (from a sidecar, the .nelmeta file or the
+/// fallback conversion, as info.Binding says); every slot that uses the name gets the material as the hook leaves
+/// it. Materials without a name are converted at each use and not passed.
+class IMeshUtilsMaterialHook
+{
+public:
+	virtual ~IMeshUtilsMaterialHook() { }
+	virtual void bindMaterial(const CMeshUtilsMaterial &info, NL3D::CMaterial &material) = 0;
 };
 
 /// One material slot of a built shape (the CMeshBase material index).

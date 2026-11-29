@@ -88,6 +88,23 @@ void buildMaterials(std::vector<NL3D::CMaterial> &materials, SMaxMeshBaseBuild &
 // material editor shows the result of the latter read-only.
 void buildSceneMaterial(NL3D::CMaterial &material, SMaterialInfo &materialInfo, CSceneClass *mtl, bool exportLighting);
 
+// Parameters a caller holds for NeL material scene objects (the material editor, for the materials
+// it edited): buildSceneMaterial builds such a material from them instead of reading the object,
+// and hasMaterialWithShaderForVP reads its shader type from them. The water shape builder still
+// reads the object. The exporters set no source.
+class IMaterialParamsSource
+{
+public:
+	virtual ~IMaterialParamsSource() { }
+	// The parameters to build the NeL material object from, NULL to read the object.
+	virtual const NLMTL::CMaterialParams *materialParams(CSceneClass *mtl) const = 0;
+};
+
+// The source the builds read until it is set again (NULL: none, the default). Process-wide, for the
+// thread that builds: MAXSHAPE::buildSceneShapes sets it from its options for one build.
+void setMaterialParamsSource(const IMaterialParamsSource *source);
+const IMaterialParamsSource *materialParamsSource();
+
 // Material name (0x4001 chunk on the material scene object, UTF-16)
 std::string materialName(CSceneClass *mtl);
 
