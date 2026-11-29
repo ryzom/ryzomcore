@@ -33,6 +33,7 @@ add_test_executable(nl_material_editor_shell_test
   ut_mtled_window.test.cpp
   ut_mtled_review.it.cpp
   ut_mtled_review_app.it.cpp
+  ut_mtled_review_guide.it.cpp
   ut_mtled_robustness.it.cpp
   ut_mtled_script.it.cpp
   ut_mtled_viewport.it.cpp
@@ -49,6 +50,7 @@ target_compile_definitions(nl_material_editor_shell_test
   MTLED_TEST_OUTPUT="${CMAKE_CURRENT_BINARY_DIR}/screenshots"
   MTLED_REVIEW_OUTPUT="${CMAKE_BINARY_DIR}/review"
   MTLED_REVIEW_APP_OUTPUT="${CMAKE_BINARY_DIR}/review_app"
+  MTLED_REVIEW_GUIDE_OUTPUT="${CMAKE_BINARY_DIR}/review_guide"
   MTLED_REVIEW_LIGHTING_OUTPUT="${CMAKE_BINARY_DIR}/review_lighting"
   MTLED_REVIEW_LIGHTMAPS_OUTPUT="${CMAKE_BINARY_DIR}/review_lightmaps"
   MTLED_EDITOR_EXE="$<TARGET_FILE:nl_material_editor>"
