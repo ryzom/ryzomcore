@@ -3,6 +3,7 @@
  * \brief CConfig
  * \date 2012-08-18 19:25GMT
  * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
  * CConfig
  */
 
@@ -30,6 +31,9 @@
 #include <nel/misc/types_nl.h>
 
 // STL includes
+#include <string>
+#include <utility>
+#include <vector>
 
 // NeL includes
 #include <nel/misc/class_id.h>
@@ -41,10 +45,62 @@
 namespace PIPELINE {
 namespace MAX {
 
+/// One parameter of a scripted plugin's parameter block, as stored in the file's Config stream.
+/// The parameter id the ParamBlock2 records carry is the position of the parameter in its block.
+struct SScriptParamDef
+{
+	std::string Name;
+	/// The "type" keyword as written by the script (case as stored: "boolean", "Boolean", "color", ...)
+	std::string Type;
+};
+
+/// One parameter block of a scripted plugin definition.
+struct SScriptBlockDef
+{
+	std::string Name;
+	/// The block id written in the ParamBlock2 header (0x0009 chunk)
+	sint32 BlockId;
+	/// The reference index of the block's ParamBlock2 on the scripted object
+	sint32 RefIndex;
+	/// Block keywords (for example "rollout" and the rollout name), in stored order
+	std::vector<std::pair<std::string, std::string> > Keywords;
+	/// Parameters in declaration order: Params[id] is the parameter with id `id`
+	std::vector<SScriptParamDef> Params;
+
+	SScriptBlockDef()
+	    : BlockId(-1)
+	    , RefIndex(-1)
+	{
+	}
+	/// Parameter id for a name (case-insensitive, as script names are), -1 when absent
+	sint32 findParam(const std::string &name) const;
+};
+
+/// The definition of one scripted plugin class (scripted material, texmap, ...) that the file
+/// was saved with: the 0x2180 ConfigScript entry of the Config stream.
+struct SScriptClassDef
+{
+	uint32 SuperClassId;
+	NLMISC::CClassId ClassId;
+	std::vector<SScriptBlockDef> Blocks;
+
+	SScriptClassDef()
+	    : SuperClassId(0)
+	    , ClassId(NLMISC::CClassId::Null)
+	{
+	}
+	/// Index of a block in Blocks by name (case-insensitive), -1 when absent
+	sint32 findBlock(const std::string &name) const;
+	/// Locate a parameter by name over all blocks (names are unique over a scripted plugin's
+	/// blocks). Returns false when the name is absent.
+	bool findParam(const std::string &name, uint &blockIndex, uint16 &paramId) const;
+};
+
 /**
  * \brief CConfig
  * \date 2012-08-18 19:25GMT
  * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
  * CConfig
  */
 class CConfig : public CStorageContainer
@@ -60,6 +116,15 @@ public:
 	virtual void clean() NL_OVERRIDE;
 	virtual void build(uint16 version, uint filter = 0) NL_OVERRIDE;
 	virtual void disown() NL_OVERRIDE;
+
+	/// Decode the stored definition of the scripted plugin class (superClassId, classId). Valid
+	/// after serial (and parse). Returns false when the file carries no definition for that class
+	/// (err is then empty) or when the stored definition does not have the expected layout (err
+	/// says where).
+	bool findScriptClass(uint32 superClassId, const NLMISC::CClassId &classId, SScriptClassDef &out, std::string &err) const;
+	/// Every scripted plugin class definition the file carries, in stored order. Returns false
+	/// and fills err on the first definition that does not have the expected layout.
+	bool scriptClasses(std::vector<SScriptClassDef> &out, std::string &err) const;
 
 protected:
 	virtual IStorageObject *createChunkById(uint16 id, bool container) NL_OVERRIDE;
