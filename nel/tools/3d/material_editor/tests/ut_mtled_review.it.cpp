@@ -89,7 +89,7 @@ void reviewRollouts(double scale)
 		NLMTLUI::CRollout *rollout = stack->rolloutAt(i);
 		if (rollout->isHidden())
 			continue;
-		saveReview(rollout->grab().toImage(), QString("rollout_%1_%2.png").arg(fileTitle(rollout->title()), percent));
+		saveReview(rollout->grab().toImage(), QString("generated_rollout_%1_%2.png").arg(fileTitle(rollout->title()), percent));
 	}
 
 	// a multi bitmap: its rollout under the textures
@@ -98,8 +98,8 @@ void reviewRollouts(double scale)
 	processEvents(6);
 	NLMTLUI::CRollout *multi = panel.rollouts()->rollout(CMaterialRollouts::RolloutMultiBitmap);
 	EXPECT_FALSE(multi->isHidden());
-	saveReview(multi->grab().toImage(), QString("rollout_Additionnal_bitmaps_%1.png").arg(percent));
-	saveReview(panel.rollouts()->rollout(CMaterialRollouts::RolloutTextures)->grab().toImage(), QString("rollout_NeL_Textures_multi_%1.png").arg(percent));
+	saveReview(multi->grab().toImage(), QString("generated_rollout_Additionnal_bitmaps_%1.png").arg(percent));
+	saveReview(panel.rollouts()->rollout(CMaterialRollouts::RolloutTextures)->grab().toImage(), QString("generated_rollout_NeL_Textures_multi_%1.png").arg(percent));
 
 	// read-only and Standard presentations
 	panel.resize(qRound(360 * scale), qRound(700 * scale));
