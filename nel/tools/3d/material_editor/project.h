@@ -100,10 +100,10 @@ public:
 	static CProject discover(const QString &openPath, const QString &rootOption, const QString &graphicsOption, const SFileSystem &fileSystem);
 	static QString findRoot(const QString &start, const SFileSystem &fileSystem);
 
-	// Seam for the project configuration: graphics/nel.cfg (DatabaseTextureSearchPaths,
-	// RemapExtensions) is read through NLPIPELINE::CProjectConfig once that class has the accessors
-	// the editor needs (getAssetRoot, getDatabaseTextureSearchPaths). The texture dialog and the
-	// loaders take the paths from here. Nothing else is read for now.
+	// The project configuration, graphics/nel.cfg, is not read here: NLMTLDOC::CSession::init reads its
+	// DatabaseTextureSearchPaths through NLPIPELINE::CProjectConfig (and releases it at once), the
+	// texture dialog and the loaders take the folders from the session, and what the file lacks is a
+	// message of every load (CSession::configurationMessages).
 
 private:
 	QString m_Root;

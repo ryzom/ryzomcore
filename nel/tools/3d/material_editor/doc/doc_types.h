@@ -85,7 +85,8 @@ enum TRebuildFlag
 	/// into the UVs, vertex colours modulated by the material, shape class). The document does that by
 	/// itself from the event loop (CDocument::shapesRebuilt), or at once with flushRebuild().
 	RebuildShape = 0x2,
-	/// The default animation of the nodes changes (animation tracks); nothing is built for it yet.
+	/// The default animation of the nodes changes (animation tracks); no material and no shape is built
+	/// again for it.
 	RebuildAnimation = 0x4
 };
 

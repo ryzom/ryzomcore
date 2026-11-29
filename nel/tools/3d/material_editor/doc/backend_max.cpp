@@ -324,11 +324,13 @@ SBackendCapabilities CMaxBackend::capabilities() const
 	c.CanRename = true;
 	c.CanEditSubMaterials = false;
 	c.SubMaterialsUnavailable = "The slots of a Multi/Sub-Object in a .max file (their number, order and on/off switches) change with new objects in "
-	                            "the scene, which the editor does not write yet: change them in the modelling program.";
+	                            "the scene, which the editor does not write: change them in the modelling program.";
 	c.CanAddMaterial = false;
-	c.AddMaterialUnavailable = "New materials in a .max file are not available yet.";
+	c.AddMaterialUnavailable = "The editor edits the materials a .max file has and creates none: add the material in the modelling program and "
+	                           "assign it to its objects there.";
 	c.CanConvertStandard = false;
-	c.ConvertStandardUnavailable = "Converting a material of a .max file to a NeL Material is not available yet.";
+	c.ConvertStandardUnavailable = "The editor does not turn a Standard material of a .max file into a NeL Material, as it writes no new "
+	                               "material: make it a NeL Material in the modelling program.";
 	c.CanChooseStorage = false;
 	c.ChooseStorageUnavailable = "A .max file holds its NeL materials itself.";
 	return c;
@@ -1060,7 +1062,8 @@ NL3D::CAnimation *CMaxBackend::buildAnimation(const CDocument &document, int sha
 {
 	(void)document;
 	// the tracks of the node as the shape process writes them (transform, texture matrices of its
-	// animated materials, morphs), read from the scene: edits of animation keys are not in it yet
+	// animated materials, morphs), read from the scene as it was loaded or last saved: keys edited since
+	// are not in it
 	if (shape < 0 || shape >= (int)m_ShapeNodes.size() || !m_ShapeNodes[shape])
 		return nullptr;
 	std::lock_guard<std::mutex> lock(s_SharedBuild);

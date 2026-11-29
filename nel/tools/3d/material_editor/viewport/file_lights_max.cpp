@@ -61,7 +61,7 @@ CMaxFileLights::CMaxFileLights(NLMTLDOC::CDocument *document)
 
 std::string CMaxFileLights::limits() const
 {
-	return "Read with the lightmap light decode of the shape exporter (the realtime decode of the instance group exporter cannot be called yet), "
+	return "Read with the lightmap light decode of the shape exporter (the realtime decode of the instance group exporter is not callable from the editor), "
 	       "with the realtime rules applied: a light checked for realtime but not for lightmaps is listed but not decoded, a light with an "
 	       "animated colour is skipped by both decodes, the multiplier is not applied (as in the game), a directional light lights in realtime "
 	       "only when marked as the sun, and the static light setups the game computes for instance groups are not used.";

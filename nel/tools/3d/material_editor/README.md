@@ -48,8 +48,10 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
 - The texture folders come from `DatabaseTextureSearchPaths` of `graphics/nel.cfg` (that file, not
   one of a folder above). Without the file, or with one its reader refuses, the window says so once
   and textures are found by their paths only; a file without `Identifier` is used and the missing
-  line is named. The import of a generic model reads `nel.cfg` too: what it cannot use is a load
-  message of the model, which opens.
+  line is named. The session reads the file once (`CSession::init`); what it lacks is also a load
+  message of every generic model, which opens. The import of a generic model applies no project
+  configuration of its own (`CMeshUtilsSettings::ProjectConfiguration` off): it changes no
+  process-wide state, so that it can run in a thread while the window draws.
 - `--driver` chooses the driver of this run; View > Driver saves the choice for the next start (the
   driver is not switched at run time).
 - `--script` and `--offscreen` are for tests: the window is the real one, never shown; the view
@@ -69,14 +71,15 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
 
 | Part | What happens |
 |---|---|
-| Opening | A folder lists its models without reading them; a model selected in Models opens in the background: the probe child first, then a `.max` scene is read and built in a thread of its own (the status bar says which), a generic model at once. Models marks it opening, then clean, or failed with the reason as tooltip. What is wrong with the model as a whole (textures not found, counted; a damaged sidecar) is said once in the status bar, the details with each material. Models opened before stay open with their undo stacks. |
+| Opening | A folder lists its models without reading them; a model selected in Models opens in the background: the probe child first, then the model is read and built in a thread of its own (the status bar says which stage). Models marks it opening, then clean, or failed with the reason as tooltip. What is wrong with the model as a whole (textures not found, counted; a damaged sidecar) is said once in the status bar, the details with each material. Models opened before stay open with their undo stacks. A model file whose scene has a single root node with a mesh gives that node's shape, named as the file names the node (the file's name when the node has none, with a load message). |
+| Loads and the shared build | The `.max` loads and shape builds share the shape exporter's code, which one thread runs at a time. An edit of an open `.max` file that needs its shapes built again while another model loads does not wait: the view keeps its shapes, the rebuild is queued and runs when the load ends (`CDocument::rebuildQueued`). A save of a `.max` file during such a load is refused with the reason (save again when the model has opened). |
 | Undo | One `QUndoGroup` in the window, one `QUndoStack` per document, the shown model's active; Edit > Undo and Redo, the toolbar and the shortcuts act on it, named after the edit ("Undo Diffuse colour"). An edit request with an interaction id merges into one step (`SInteraction`). |
 | Materials | `CMaterialGridModel` over `IMaterialList` in the grid; a Multi/Sub-Object opens its slots under the view; the selected (sub-)material's `IMaterialEditTarget` goes to the Material panel. A left click in the view selects the material under the cursor (`CSceneBinding::pick`). |
-| Material panel | `CMaterialRollouts` builds the script's rollouts from the catalogue and binds them to the target; a control the document cannot change is disabled with the reason as tooltip (`IMaterialEditTarget::canEditParam`). Select Texture opens with the session's folders (`ITextureChooser`). Problems are listed under the title, coloured by level. |
+| Material panel | `CMaterialRollouts` builds the script's rollouts from the catalogue and binds them to the target; a control the document cannot change is disabled with the reason as tooltip (`IMaterialEditTarget::canEditParam`). For a model file (a generic model, a glTF of the `.max` converter) what is part of its mesh is disabled so: the map channel of each stage, its crop, the placement when the texture matrix is not exported, the vertex colour and vertex alpha, the lightmap channel ("change it in the modelling tool and export again"; for a converter glTF, in the `.max` file); a `.max` file builds its meshes from these parameters and keeps them editable. The animation keys of a converter glTF are not edited either (its animation is a built blob). Select Texture opens with the session's folders (`ITextureChooser`). Problems are listed under the title, coloured by level; a LightMap material has the information line that the view shows it without its lightmaps. |
 | Multi/Sub-Object | The slots with their stored material ids and on/off switches. The number of slots, their order and the switches are not editable: in a `.max` file they change with new objects of the scene, which the editor does not write; a generic model has no Multi/Sub-Object. |
 | View | `CSceneBinding`: the document's nodes, live materials, texture sets, the flash of the selection (View > Highlight Selection). View > Play Animation plays the default animations of the nodes, texture matrix tracks included, as the game does; a generic model's tracks are kept, not played (the game does not play them either). Water shapes are built again from the edited parameters, so water edits show; the exporter's output is unchanged. |
-| Saving | Save, Save All and Revert act on the documents, disabled with the reason as tooltip; dirty models have a star in Models and in the title bar; closing asks once for every unsaved model (Save All, Discard, Cancel); a file changed on disk shows a bar at the top of the Material panel (Reload, Overwrite). A sidecar keeps what the editor does not own (other glTF members, foreign keys of an entry) through a save; a read-only sidecar is not replaced; a damaged one makes the model read-only. |
-| NeL data | The header of the Material panel has the selector "NeL data: in file / sidecar" of the shown model (`IEditorDocument::storageState`). A glTF saves where its data is: in its own material extras, in the sidecar, or, with both, in the sidecar (which overrides the file; a note says so); with neither, where the setting says (`CEditorSettings::nelDataInFile`, the last choice, the sidecar by default). Switching is one undo step; the next save writes the data to the new place and takes it out of the old one (a sidecar left with nothing but an empty shell is removed, one with other content keeps it). A save into the file replaces only the extras of the written materials (`NLGLTF::CGltfExtrasPatch`); every other byte, the buffers and a `.glb`'s binary chunk stay. Another format keeps its data in the sidecar (the selector disabled, with the reason). A glTF of the `.max` converter keeps it in the file (its exact route reads no sidecar); the materials of its lightmapped shapes are read-only. |
+| Saving | Save, Save All and Revert act on the documents, disabled with the reason as tooltip; dirty models have a star in Models and in the title bar; closing asks once for every unsaved model (Save All, Discard, Cancel); a file changed on disk shows a bar at the top of the Material panel (Reload, Overwrite). Revert and Reload load in the background as an open does, into a new backend: the last load stays shown, read-only, until the new one replaces it; a file that no longer loads leaves the model as one that failed to open, which a selection opens again. What a save kept as it was, or could not keep in step, is listed under the Material panel's title and in the status bar (`IBackend::saveNotes`). A sidecar keeps what the editor does not own (other glTF members, foreign keys of an entry) through a save; a read-only sidecar is not replaced; a damaged one makes the model read-only. |
+| NeL data | The header of the Material panel has the selector "NeL data: in file / sidecar" of the shown model (`IEditorDocument::storageState`, over the backend's `IBackend::metadataStorage` and `setMetadataStorage`; a `.max` file has no choice). A glTF saves where its data is: in its own material extras, in the sidecar, or, with both, in the sidecar (which overrides the file; a note says so); with neither, where the setting says (`CEditorSettings::nelDataInFile`, the last choice, the sidecar by default). Switching is one undo step; the next save writes the data to the new place and takes it out of the old one (a sidecar left with nothing but an empty shell is removed, one with other content keeps it). A save into the file replaces only the extras of the written materials (`NLGLTF::CGltfExtrasPatch`); every other byte, the buffers and a `.glb`'s binary chunk stay. Another format keeps its data in the sidecar (the selector disabled, with the reason). A glTF of the `.max` converter keeps it in the file (its exact route reads no sidecar); the materials of its lightmapped shapes are read-only. |
 | Errors | `showError(text)` keeps a message in the status bar (and the log) until dismissed; `showHint(text)` is a passing message. |
 
 ## The view
@@ -128,7 +131,11 @@ How each light reaches NeL (`TLightRole`):
   colour is added to the sun's ambient.
 - **Lightmap only**: a light of a `.max` file not exported as a realtime light, and a directional one
   not marked as the sun, lights nothing dynamically in the game, nor here.
-- LightMap materials are shown with their stand-in Normal material (`doc/`), lit as above. The
+- LightMap materials are shown with their stand-in Normal material (`doc/`), lit as above, without
+  their lightmaps (the Material panel says so for such a material). In the game a lightmapped
+  surface takes its lightmaps and at most one dynamic point light flagged to reach lightmaps, never
+  the sun: the Lighting panel marks the flagged light LM with that rule as tooltip. The View key is
+  flagged, but it is a directional light, so the tooltip adds that as it is it would reach none. The
   material samples keep their own light.
 
 The toolbar's lighting button drops the Lighting panel down: the preset (Neutral Studio; Day, Dusk
@@ -144,9 +151,10 @@ Ambient and the lights per model (`lighting/...`), never the lights of a file.
 The lights of a model come from its document (`IFileLights`, `createFileLights`): a `.max` scene's
 through the lightmap light decode of the shape exporter with the realtime rules of the game applied
 (`file_lights_max.h` lists what it cannot see: a light checked for realtime but not for lightmaps is
-listed and not decoded); a generic model's read with assimp from the file (`file_lights_assimp.h`:
-glTF punctual lights and the lights of the other formats, their falloff turned into NeL's two
-radii).
+listed and not decoded); a generic model's from the document's own import of the file (the
+backend's `importLights`, mesh_utils' `CMeshUtilsScene::lights`; `file_lights_assimp.h`: glTF
+punctual lights and the lights of the other formats, their falloff turned into NeL's two radii), so
+the file is read once and the lights are those of the load the view shows.
 
 ## Control endpoint
 
@@ -290,8 +298,9 @@ does not look). The results of an untrusted editor come in nel_mcp's frame of co
 
 - `nl_material_editor_widgets_test`: the widgets and dialogs.
 - `nl_material_editor_doc_test`: documents, commands, backends, sidecar, the NeL data in a glTF model
-  file, probe. The tests on the files of the `.max` converter read them from `NEL_GLTF_SAMPLE_DIR` and are
-  skipped without it.
+  file, probe, loads and reverts in the background (a test hook holds a `.max` load in the shared
+  build: `CMaxBackend::setLoadHookForTests`). The tests on the files of the `.max` converter read them
+  from `NEL_GLTF_SAMPLE_DIR` and are skipped without it.
 - `nl_material_editor_shell_test`: the window on the offscreen Qt platform with the real documents
   and real drivers drawing into a hidden native window (Windows): opening every kind of model,
   selection, editing every kind of control, undo, saving, the animation, water, the Multi/Sub-Object

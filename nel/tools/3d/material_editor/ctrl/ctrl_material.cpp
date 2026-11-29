@@ -1256,8 +1256,8 @@ void registerMaterialMethods(CEditorCtrl &ctrl)
 	        .list("keys", "The keys, [[ticks, value], ...].", 10000, true),
 	    0, [c](CCtrlCall &call) { methodSetTrack(*c, call); });
 	addMethod(ctrl, "material.convert",
-	    "Turns a Standard material into a NeL Material with the parameters shown for it, as Convert to NeL Material, one undo step; refused with the reason where it "
-	    "cannot be done yet.",
+	    "Turns a Standard material into a NeL Material with the parameters shown for it, as Convert to NeL Material, one undo step; refused with the reason where the "
+	    "backend does not (a .max file, where the editor writes no new material; a model file, whose materials are NeL Materials already).",
 	    materialArgs(), 0, [c](CCtrlCall &call) { methodConvert(*c, call); });
 	addMethod(ctrl, "material.sub_material_enabled",
 	    "Switches a slot of a Multi/Sub-Object on or off, as its check box in the Multi/Sub-Object panel; refused with the reason where the structure cannot be edited.",

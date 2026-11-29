@@ -32,11 +32,12 @@
 
 /**
  * The extensions (lower case, without the dot) of the files the Models panel lists: `max`, then the
- * formats of the model importer.
+ * interchange formats that the generic backend opens through assimp (doc/backend_assimp.h).
  *
- * Provisional: the importer formats are a fixed list until the assimp loader is in; the loader
- * replaces the body of this function with the list the importer itself reports. Nothing else
- * lists model extensions.
+ * A fixed list, not the importer's own: assimp reads more formats, among them extensions as
+ * common as `.xml`, `.txt` or `.raw`, which would list files of the graphics folder that are no
+ * models. A listed format the build's assimp does not read fails to open with assimp's reason.
+ * Nothing else lists model extensions.
  */
 QStringList modelFileExtensions();
 

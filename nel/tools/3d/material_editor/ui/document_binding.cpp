@@ -624,8 +624,8 @@ bool CDocumentMaterialList::canEditStructure(TMaterialId multi, QString &reason)
 
 void CDocumentMaterialList::requestSubMaterialEnabled(TMaterialId multi, int slot, bool enabled)
 {
-	// the switches take edits only with structural edits (canEditStructure), which no backend makes
-	// yet; the panel offers none before
+	// the switches take edits only with structural edits (canEditStructure), which no backend makes:
+	// the panel offers none
 	Q_UNUSED(multi);
 	Q_UNUSED(slot);
 	Q_UNUSED(enabled);

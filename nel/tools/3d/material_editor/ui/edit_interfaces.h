@@ -200,8 +200,8 @@ public:
 	/// The file of an authored texture string.
 	virtual STextureResolution resolveTexture(const std::string &authored) const = 0;
 	/// Whether a texture change of this kind can be made on the slot; false with the reason (a
-	/// file version whose texture paths cannot be written, a structural change the backend cannot
-	/// make yet...).
+	/// file version whose texture paths cannot be written, a structural change the backend does not
+	/// make...).
 	virtual bool canChangeTexture(uint slot, STextureChange::TKind kind, QString &reason) const = 0;
 
 	virtual void requestEdit(const NLMTL::CParamKey &key, const NLMTL::CParamValue &value, const SInteraction &interaction) = 0;
