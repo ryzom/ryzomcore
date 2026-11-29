@@ -147,6 +147,9 @@ public:
 	/// versions 0x200e and 0x2012 only. True for an object made without a scene. False with why
 	/// set otherwise.
 	bool layoutVersionKnown(std::string &why) const;
+	/// The same rule for a Scene version, for a caller that has the file and no object of it yet
+	/// (the editor's material writer). False with why set for a version whose layouts are not known.
+	static bool layoutVersionKnown(uint16 version, std::string &why);
 	/// Return the scene container, NULL for an object made without a scene
 	inline CSceneClassContainer *container() const { return m_Scene ? m_Scene->container() : nullptr; }
 	//@}

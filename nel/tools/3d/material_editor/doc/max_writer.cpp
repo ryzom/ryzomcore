@@ -275,9 +275,10 @@ CMaxMaterialWriter::CMaxMaterialWriter(CMaxDocument &document)
 		return;
 	}
 	// The stored layouts the writer edits differ between file versions: a file of another version
-	// saves as it was loaded, its materials are not edited
-	if (document.sceneVersion() != PIPELINE::MAX::Version9 && document.sceneVersion() != PIPELINE::MAX::Version2010)
-		m_EditReason = NLMISC::toString("the editor edits files of the Scene versions 0x200e and 0x2012, this file is 0x%04x", (uint32)document.sceneVersion());
+	// saves as it was loaded, its materials are not edited (the library's rule and its reason)
+	std::string versionReason;
+	if (!CSceneClass::layoutVersionKnown(document.sceneVersion(), versionReason))
+		m_EditReason = versionReason;
 	if (!document.config())
 	{
 		m_NelDefError = document.configError().empty() ? std::string("the file has no Config stream, which holds the NeL Material definition") : document.configError();

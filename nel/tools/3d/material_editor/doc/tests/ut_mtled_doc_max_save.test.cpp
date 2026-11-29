@@ -1984,4 +1984,30 @@ TEST_F(CUTMtledDocMaxSave, DISABLED_CorpusWritability)
 	}
 }
 
+TEST(CUTMtledDocMaxSaveSample, TheFileVersionsTheWriterEdits)
+{
+	// the writer takes the library's rule: the Scene versions whose stored layouts the typed edits know
+	std::string why;
+	EXPECT_TRUE(PIPELINE::MAX::CSceneClass::layoutVersionKnown(PIPELINE::MAX::Version9, why));
+	EXPECT_TRUE(PIPELINE::MAX::CSceneClass::layoutVersionKnown(PIPELINE::MAX::Version2010, why));
+	EXPECT_TRUE(why.empty()) << why;
+	EXPECT_FALSE(PIPELINE::MAX::CSceneClass::layoutVersionKnown(0x2004, why));
+	EXPECT_NE(std::string::npos, why.find("0x200e and 0x2012, this file is 0x2004")) << why;
+	// the street sample is a file of the Scene version 0x2004: the writer refuses to edit its materials
+	// with the library's reason
+	CScratchProject project("doc_max_save_version");
+	const std::string copy = project.scratch().dir() + "street.max";
+	ASSERT_TRUE(copyTo(s_Street, copy));
+	PIPELINE::MAX::CMaxDocument d;
+	std::string error;
+	ASSERT_TRUE(d.load(copy, error)) << error;
+	ASSERT_EQ(0x2004, d.sceneVersion());
+	EXPECT_FALSE(PIPELINE::MAX::CSceneClass::layoutVersionKnown(d.sceneVersion(), why));
+	CMaxMaterialWriter writer(d);
+	std::string reason;
+	ASSERT_TRUE(writer.fileWritable(reason)) << reason;
+	EXPECT_FALSE(writer.materialWritable(0, reason));
+	EXPECT_EQ(why, reason);
+}
+
 #endif
