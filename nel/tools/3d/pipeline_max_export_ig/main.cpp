@@ -1290,14 +1290,18 @@ struct SMeshTriFromCreated
 // faces (ig's cluster-containment link test operates on vertices only; appending faces would
 // change its cluster volumes — see edit_mesh_mod.h). Byte-preserving vs the pre-refactor
 // inline decode.
-static void applyEditMeshEdits(const SEditMeshEdits &e, std::vector<NLMISC::CVector> &verts, std::vector<SMeshTri> &tris)
+static void applyEditMeshEdits(const SEditMeshEdits &e, std::vector<NLMISC::CVector> &verts, std::vector<SMeshTri> &tris, const std::string &nodeName)
 {
 	std::vector<SMeshTriAdapter> adapted(tris.size());
 	for (size_t i = 0; i < tris.size(); ++i)
 	{
 		adapted[i].V[0] = tris[i].A; adapted[i].V[1] = tris[i].B; adapted[i].V[2] = tris[i].C;
 	}
-	EDITMESH::applyEdits(e, verts, adapted, SMeshTriFromCreated(), 0);
+	const uint notApplied = EDITMESH::applyEdits(e, verts, adapted, SMeshTriFromCreated(), 0);
+	if (notApplied)
+		fprintf(stderr, "WARNING: mesh '%s' Edit Mesh has %u clone, face or vertex delete records on vertices the "
+		                "evaluated mesh does not have or still uses; they are not applied\n",
+		    nodeName.c_str(), notApplied);
 	tris.resize(adapted.size());
 	for (size_t i = 0; i < adapted.size(); ++i)
 	{
@@ -1395,7 +1399,7 @@ static bool nodeWorldMesh(INode &node, SNodeTMCache &tmCache, SMeshData &out)
 	for (uint i = (uint)opStack.size(); i > 0; --i)
 	{
 		if (opStack[i - 1].Type == 0)
-			applyEditMeshEdits(opStack[i - 1].Edits, objVerts, out.Tris);
+			applyEditMeshEdits(opStack[i - 1].Edits, objVerts, out.Tris, ucstring(n->userName()).toUtf8());
 		else
 			applyMirror(opStack[i - 1], objVerts, out.Tris);
 		if (dbgThis)

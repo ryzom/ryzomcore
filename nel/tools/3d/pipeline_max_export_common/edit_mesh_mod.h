@@ -237,6 +237,27 @@ bool readModApp(PIPELINE::MAX::CStorageContainer *c2500, SEdits &out);
 /// clone is not created, and a vertex delete on a vertex a remaining face still uses keeps the
 /// vertex. Returns the number of those records, for the caller to report; \a createdKept, when
 /// given, gets one flag per `CreatedFacesA` record, true where the face was created.
+/// Where a recorded vertex index of a delta lands in the mesh (see applyEdits), -1 for a vertex the
+/// mesh does not have.
+struct SVertexMap
+{
+	uint32 RecVerts;
+	uint32 InVerts;
+	const std::vector<sint64> &CreatedAt;
+	SVertexMap(uint32 recVerts, uint32 inVerts, const std::vector<sint64> &createdAt)
+	    : RecVerts(recVerts)
+	    , InVerts(inVerts)
+	    , CreatedAt(createdAt)
+	{
+	}
+	sint64 operator()(uint32 v) const
+	{
+		if (v < RecVerts)
+			return v < InVerts ? (sint64)v : -1;
+		return v - RecVerts < CreatedAt.size() ? CreatedAt[v - RecVerts] : -1;
+	}
+};
+
 template <typename Face, typename FaceFactory>
 uint applyEdits(const SEdits &e, std::vector<NLMISC::CVector> &verts, std::vector<Face> &faces,
     FaceFactory faceFactory, int facesMode, std::vector<bool> *createdKept = nullptr)
@@ -256,11 +277,7 @@ uint applyEdits(const SEdits &e, std::vector<NLMISC::CVector> &verts, std::vecto
 		else
 			++notApplied; // a clone of a vertex the mesh does not have
 	}
-	auto vertexAt = [&](uint32 v) -> sint64 {
-		if (v < recVerts)
-			return v < inVerts ? (sint64)v : -1;
-		return v - recVerts < createdAt.size() ? createdAt[v - recVerts] : -1;
-	};
+	const SVertexMap vertexAt(recVerts, inVerts, createdAt);
 	// Clone-source snapshot — a clone record's offset is relative to the source vertex's
 	// PRE-move position (the legacy effect order emits clones at step 3 and moves at step 13,
 	// §L.6; corpus-proven: zo_bt_hall_reunion_vitrine's 25 clones-of-moved-sources land exactly
