@@ -1037,18 +1037,39 @@ private:
 	bool m_MoveCamera;
 };
 
-/** The largest difference of a channel between the two ways, for a driver: none where the driver sets
- *  up the lights of a draw from the same values both ways, as the fixed function drivers and the
- *  programs the OpenGL 3 driver generates for each material do. The combined programs of the OpenGL 3
- *  driver read a table light and multiply its colour by the factor in floating point, where a light set
- *  up alone has its colour multiplied by the factor in 8 bits (CRGBA::modulateFromuiRGBOnly) and a factor
- *  of 1: each light that adds to a pixel adds less than 1/255 more to each of its ambient, diffuse and
- *  specular terms, the material, the angle and the attenuation of the light scaling that down. The cases,
- *  with up to seven lights, stay within three steps of 8 bits.
- */
-uint tolerance(NL3D::UDriver::TDriver driver)
+/// The kinds of cases, which differ in what their lights have
+enum TCaseClass
 {
-	return driver == NL3D::UDriver::OpenGl3 ? 3 : 0;
+	// the cases of models in a scene: the sun and up to seven lights, at most one of them with an ambient
+	SceneCases,
+	// the lights set up by the driver test of the slots: three lights besides the sun, with ambients and factors
+	// from 90 to 255
+	DriverSlotCases
+};
+
+/** The largest difference of a channel between the two ways, for a driver and a class of cases: none where the
+ *  driver sets up the lights of a draw from the same values both ways, as the fixed function drivers and the
+ *  programs the OpenGL 3 driver generates for each material do.
+ *
+ *  The combined programs of the OpenGL 3 driver read a table light and multiply its colour by the factor in
+ *  floating point, where a light set up alone has its colour multiplied by the factor in 8 bits
+ *  (CRGBA::modulateFromuiRGBOnly, which truncates) and a factor of 1. For each light whose factor is below 255,
+ *  each of its diffuse and specular colours is then up to 1/255 brighter through the table, and so is its
+ *  ambient for a light after the first slot (the first slot has the ambient of the object). Before it reaches a
+ *  pixel, each term is scaled by the colour of the material, the angle and the attenuation, all at most 1. The
+ *  bound is 2 + 3 (n - 1) steps for n lights with the sun, the six steps of six lights without ambients that the
+ *  review counted; the truncated parts are spread between 0 and 1/255 and scaled down, so that they add up to far
+ *  less. Measured on AMD Radeon 780M and NVIDIA GeForce RTX 5070 (Laptop GPU), the same on both, case by case:
+ *  - scene cases: 0 for the sun alone and with local attenuation where the factors are 255, 1 for one point or
+ *    spot light, 2 for one light with an ambient and for three to seven lights;
+ *  - the driver test of the slots: 3, its three lights having ambients and factors as low as 90.
+ *  The tolerance is the measured largest difference of the class.
+ */
+uint tolerance(NL3D::UDriver::TDriver driver, TCaseClass caseClass = SceneCases)
+{
+	if (driver != NL3D::UDriver::OpenGl3)
+		return 0;
+	return caseClass == DriverSlotCases ? 3 : 2;
 }
 
 /** The OpenGL 3 driver draws with its combined programs: the programs it generates for each material are a
@@ -1480,7 +1501,8 @@ TEST_P(CUT3DLightTable, driverSlotChanges)
 			printf("LTSLOTS|%s|%s|%u|%u|%u\n", driverName(driverType), name, diff.MaxDiff, diff.PixelsDiffering, uploads);
 			savePicture(table, std::string(driverName(driverType)) + "_slots_" + name + "_table");
 			EXPECT_GT(diff.MeanFirst, 1.0) << "the sphere is not drawn";
-			EXPECT_LE(diff.MaxDiff, tolerance(driverType)) << name << ": " << diff.PixelsDiffering << " pixels differ, by up to " << diff.MaxDiff;
+			EXPECT_LE(diff.MaxDiff, tolerance(driverType, DriverSlotCases))
+			    << name << ": " << diff.PixelsDiffering << " pixels differ, by up to " << diff.MaxDiff;
 		}
 	};
 
@@ -1552,12 +1574,13 @@ TEST_P(CUT3DLightTable, driverSlotChanges)
 
 /** The largest difference of a channel between a driver and the legacy OpenGL driver, for the same lights set up
  *  the same way: their lighting is computed by other means (the fixed function lighting of each API, the programs
- *  of the OpenGL 3 driver in floating point), which round apart by a step at most where the cases have the fixed
- *  function drivers agree; the light table of the OpenGL 3 driver adds its own difference (tolerance()).
+ *  of the OpenGL 3 driver in floating point), which round apart by a step, measured on both graphics cards of
+ *  tolerance() for Direct3D and OpenGL 3, the lights set up one by one. The light table of the OpenGL 3 driver has
+ *  a difference of its own (tolerance()), which the cases here stay within: 2 measured.
  */
 uint crossDriverTolerance(NL3D::UDriver::TDriver driver, bool lightTable)
 {
-	return 1 + (lightTable ? tolerance(driver) : 0);
+	return lightTable ? std::max(1u, tolerance(driver)) : 1;
 }
 
 /// Why a driver lights a case of the cross driver comparison otherwise than legacy OpenGL, if it is known to
