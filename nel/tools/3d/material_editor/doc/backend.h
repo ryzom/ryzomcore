@@ -188,6 +188,16 @@ public:
 		(void)reason;
 		return true;
 	}
+	/// The key list of the animation track of a texture slot coordinate (0..7, TTexMatCoord).
+	virtual bool canEditTrack(const CDocument &document, TNodeId id, uint slot, NLMTL::TTexMatCoord coord, QString *reason) const
+	{
+		(void)document;
+		(void)id;
+		(void)slot;
+		(void)coord;
+		(void)reason;
+		return true;
+	}
 	/// Whether a save writes values a controller drives (their value at tick 0): when not, the
 	/// document shows such a parameter read-only.
 	virtual bool writesControllerValues() const { return false; }

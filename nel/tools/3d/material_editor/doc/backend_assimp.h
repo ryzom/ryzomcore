@@ -86,6 +86,21 @@ public:
 	/// overrides the file), else SLoadContext::PreferStorageInFile; not a glTF: the sidecar.
 	SMetadataStorage metadataStorage() const override;
 	bool setMetadataStorage(bool inFile, QString *reason) override;
+	/// What the mesh build consumes is part of the meshes, which are built from the model file and not
+	/// from the parameters (mesh_utils; a glTF of the .max converter carries the meshes the converter
+	/// built): the map channel and the crop of a texture slot, its placement while the texture matrix is
+	/// not exported (baked into the UVs), the vertex colour and vertex alpha flags and channel, the
+	/// lightmap channel; for a glTF of the converter whether the texture matrix is exported too (it
+	/// decided whether the placement was baked into the stored UVs). Refused with what to do instead.
+	bool canEditParam(const CDocument &document, TNodeId id, const NLMTL::CParamKey &key, QString *reason) const override;
+	/// A glTF of the .max converter carries the animation the game plays as a built blob, which an edit of
+	/// a key list does not regenerate: refused there.
+	bool canEditTrack(const CDocument &document, TNodeId id, uint slot, NLMTL::TTexMatCoord coord, QString *reason) const override;
+	/// The same rules for the result of any edit (presets, several values at once): no part of the mesh
+	/// changes (a texmap given or taken takes its fields with it), the texture matrix is not turned off
+	/// while a placement it would bake differs from the default, no track of a glTF of the converter
+	/// changes.
+	bool canWriteParams(const CDocument &document, TNodeId id, const NLMTL::CMaterialParams &after, QString *reason) const override;
 
 	// IMeshUtilsMaterialHook
 	void bindMaterial(const CMeshUtilsMaterial &info, NL3D::CMaterial &material) override;
@@ -108,6 +123,10 @@ private:
 	/// What to know about the place (both places hold data and the sidecar wins, the data is moving);
 	/// empty when there is nothing to say.
 	QString storageNote() const;
+	/// Why a key is part of the mesh for parameters like these (canEditParam); empty when it is not.
+	QString meshSideReason(const NLMTL::CMaterialParams &params, const NLMTL::CParamKey &key) const;
+	/// The end of a reason of meshSideReason and canEditTrack: where the data comes from, what to do.
+	QString meshRemedy() const;
 
 	/// What the load decided for one named material.
 	struct SBound

@@ -88,6 +88,7 @@ public:
 	QStringList saveNotes() const override { return m_SaveNotes; }
 	bool canEditMaterial(const CDocument &document, TNodeId id, QString *reason) const override;
 	bool canEditParam(const CDocument &document, TNodeId id, const NLMTL::CParamKey &key, QString *reason) const override;
+	bool canEditTrack(const CDocument &document, TNodeId id, uint slot, NLMTL::TTexMatCoord coord, QString *reason) const override;
 	bool writesControllerValues() const override { return true; }
 	bool canWriteParams(const CDocument &document, TNodeId id, const NLMTL::CMaterialParams &after, QString *reason) const override;
 	bool canRename(const CDocument &document, TNodeId id, const QString &name, QString *reason) const override;

@@ -973,6 +973,12 @@ bool CMaxBackend::canEditParam(const CDocument &document, TNodeId id, const NLMT
 	return paramWritable(id, key, reason);
 }
 
+bool CMaxBackend::canEditTrack(const CDocument &document, TNodeId id, uint slot, NLMTL::TTexMatCoord coord, QString *reason) const
+{
+	(void)document;
+	return trackWritable(id, slot, coord, reason);
+}
+
 bool CMaxBackend::canWriteParams(const CDocument &document, TNodeId id, const NLMTL::CMaterialParams &after, QString *reason) const
 {
 	if (!m_SaveUnavailable.isEmpty() || !m_LoadedWriter)

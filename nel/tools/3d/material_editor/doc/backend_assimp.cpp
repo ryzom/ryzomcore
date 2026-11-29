@@ -867,6 +867,151 @@ uint32 CAssimpBackend::refineRebuild(const CDocument &document, const SMaterialC
 	return generic & ~(uint32)RebuildShape;
 }
 
+// ---------------------------------------------------------------------------------------------
+// What is part of the mesh. The .max shape build takes it from the parameters (NLMTL::buildMaterial's
+// SMaterialInfo: the UV channel of each stage and its crop, the placement baked into the UVs without an
+// exported texture matrix, the vertex colour and vertex alpha use, the lightmap channel); mesh_utils
+// builds the meshes of a model file from the file (every UV set to the stage of its number, the
+// colours as they are), and a glTF of the .max converter carries the meshes the converter built.
+
+namespace {
+
+bool isPlacementField(TTexField field)
+{
+	return field == TexFieldUOffset || field == TexFieldVOffset || field == TexFieldUTiling || field == TexFieldVTiling || field == TexFieldUAngle
+	    || field == TexFieldVAngle || field == TexFieldWAngle;
+}
+
+bool isCropField(TTexField field)
+{
+	return field == TexFieldCropApply || field == TexFieldCropU || field == TexFieldCropV || field == TexFieldCropW || field == TexFieldCropH;
+}
+
+bool defaultPlacement(const CTextureSlot &slot)
+{
+	const CTextureSlot defaults;
+	return slot.UOffset == defaults.UOffset && slot.VOffset == defaults.VOffset && slot.UTiling == defaults.UTiling && slot.VTiling == defaults.VTiling
+	    && slot.UAngle == defaults.UAngle && slot.VAngle == defaults.VAngle && slot.WAngle == defaults.WAngle;
+}
+
+} // namespace
+
+QString CAssimpBackend::meshRemedy() const
+{
+	return m_NelSource ? QString("This is part of the mesh the .max converter stored in this glTF: change it in the .max file and convert it again.")
+	                   : QString("This is part of the mesh, which the shape process builds from the model file and not from its NeL data: change it in "
+	                             "the modelling tool and export again.");
+}
+
+QString CAssimpBackend::meshSideReason(const CMaterialParams &params, const CParamKey &key) const
+{
+	QString what;
+	if (key.isTexField())
+	{
+		const int slot = paramInfo(key.Param).Slot + 1;
+		if (key.Field == TexFieldMapChannel)
+			what = QString("The map channel of texture slot %1 chooses the UVs of the mesh the stage reads").arg(slot);
+		else if (isCropField(key.Field))
+			what = QString("The crop of texture slot %1 is baked into the UVs of the mesh").arg(slot);
+		else if (isPlacementField(key.Field) && !params.bExportTextureMatrix)
+			what = QString("Without an exported texture matrix (Export texture matrix), the offset, tiling and angles of texture slot %1 are baked into "
+			               "the UVs of the mesh")
+			           .arg(slot);
+	}
+	else
+	{
+		switch (key.Param)
+		{
+		case P_bColorVertex:
+			what = "Whether the material uses the vertex colours is decided when the mesh is built";
+			break;
+		case P_bAlphaVertex:
+		case P_iAlphaVertexChannel:
+			what = "The vertex alpha and the channel it comes from are baked into the vertices of the mesh";
+			break;
+		case P_iLightMapChannel:
+			what = "The lightmap channel chooses the UVs of the mesh the lightmap reads";
+			break;
+		case P_bExportTextureMatrix:
+			if (m_NelSource)
+				what = "Whether the texture matrix is exported decided whether the .max converter baked the placements into the UVs of the mesh";
+			break;
+		default:
+			break;
+		}
+	}
+	return what.isEmpty() ? QString() : what + ". " + meshRemedy();
+}
+
+bool CAssimpBackend::canEditParam(const CDocument &document, TNodeId id, const CParamKey &key, QString *reason) const
+{
+	const CMaterialNode *node = document.node(id);
+	if (!node)
+		return true;
+	const QString why = meshSideReason(node->params(), key);
+	if (why.isEmpty())
+		return true;
+	if (reason)
+		*reason = why;
+	return false;
+}
+
+bool CAssimpBackend::canEditTrack(const CDocument &document, TNodeId id, uint slot, TTexMatCoord coord, QString *reason) const
+{
+	(void)document;
+	(void)id;
+	(void)slot;
+	(void)coord;
+	if (!m_NelSource)
+		return true;
+	if (reason)
+		*reason = "This glTF of the .max converter carries the animation the game plays as it was built (nel_anim): an edit of the keys does not "
+		          "build it again. Edit the animation in the .max file and convert it again.";
+	return false;
+}
+
+bool CAssimpBackend::canWriteParams(const CDocument &document, TNodeId id, const CMaterialParams &after, QString *reason) const
+{
+	const CMaterialNode *node = document.node(id);
+	if (!node)
+		return true;
+	const CMaterialParams &before = node->params();
+	const SParamsDiff diff = diffParams(before, after);
+	QString why;
+	for (size_t i = 0; i < diff.Edits.size() && why.isEmpty(); ++i)
+	{
+		const CParamKey &key = diff.Edits[i].Key;
+		if (key.isTexField())
+		{
+			// a texmap given to an empty slot or taken from one brings or takes its fields
+			const uint slot = (uint)paramInfo(key.Param).Slot;
+			if (before.Slots[slot].Kind == TexMapNone || after.Slots[slot].Kind == TexMapNone)
+				continue;
+		}
+		why = meshSideReason(before, key);
+		if (why.isEmpty())
+			why = meshSideReason(after, key);
+	}
+	if (why.isEmpty() && !m_NelSource && before.bExportTextureMatrix && !after.bExportTextureMatrix)
+	{
+		for (uint s = 0; s < NumTextureSlots && why.isEmpty(); ++s)
+		{
+			const CTextureSlot &slot = after.Slots[s];
+			if (slot.Kind != TexMapNone && !defaultPlacement(slot))
+				why = QString("Without the texture matrix the offset, tiling and angles of texture slot %1 would have to be baked into the UVs of the mesh, "
+				              "which the shape process builds from the model file: set them back to their defaults first, or keep the texture matrix.")
+				          .arg(s + 1);
+		}
+	}
+	if (why.isEmpty() && !diff.Tracks.empty())
+		canEditTrack(document, id, diff.Tracks[0].Track.Slot, diff.Tracks[0].Track.Coord, &why);
+	if (why.isEmpty())
+		return true;
+	if (reason)
+		*reason = why;
+	return false;
+}
+
 bool CAssimpBackend::rebuildShapes(const CDocument &document, const std::vector<TNodeId> &nodes, std::vector<TShapeUpdate> &updates,
     QString &error)
 {

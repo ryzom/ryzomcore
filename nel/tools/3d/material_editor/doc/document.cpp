@@ -825,16 +825,30 @@ bool CDocument::setTexMapKind(TNodeId id, uint slot, TTexMapKind kind, QString *
 	return pushParamsCommand(id, after, 0, QString("Texture slot %1: %2").arg(slot + 1).arg(names[kind]), true, error);
 }
 
-bool CDocument::setTrack(TNodeId id, uint slot, TTexMatCoord coord, const CParamTrack &track, int interaction, QString *error)
+bool CDocument::canEditTrack(TNodeId id, uint slot, TTexMatCoord coord, QString *reason) const
 {
-	if (!checkEditable(id, error))
+	if (!canEdit(id, reason))
 		return false;
 	QString why;
 	if (slot >= NumTextureSlots || (uint)coord >= (uint)NumTexMatCoords)
 		why = "There is no such animation track.";
 	else if (node(id)->params().Slots[slot].Tracks[coord].Interpolation != CParamTrack::Linear)
 		why = "Only linear tracks can be edited; the keys of other controllers are shown for information.";
-	else if (track.Interpolation != CParamTrack::Linear || !track.ControllerClass.empty())
+	else if (m_Backend && !m_Backend->canEditTrack(*this, id, slot, coord, &why) && why.isEmpty())
+		why = "The keys of the track cannot be written back into the file.";
+	if (why.isEmpty())
+		return true;
+	if (reason)
+		*reason = why;
+	return false;
+}
+
+bool CDocument::setTrack(TNodeId id, uint slot, TTexMatCoord coord, const CParamTrack &track, int interaction, QString *error)
+{
+	if (!canEditTrack(id, slot, coord, error))
+		return false;
+	QString why;
+	if (track.Interpolation != CParamTrack::Linear || !track.ControllerClass.empty())
 		why = "An edited track is a linear track.";
 	else
 	{

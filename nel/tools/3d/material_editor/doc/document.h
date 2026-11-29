@@ -152,6 +152,9 @@ public:
 	/// shader type. NLMTL::enableState tells in addition which controls the script enables for the
 	/// current values; the document does not refuse an edit for that.
 	bool canEditParam(TNodeId id, const NLMTL::CParamKey &key, QString *reason = nullptr) const;
+	/// Whether the key list of the animation track of a texture slot coordinate accepts edits: canEdit,
+	/// a linear track, and what the backend says (IBackend::canEditTrack).
+	bool canEditTrack(TNodeId id, uint slot, NLMTL::TTexMatCoord coord, QString *reason = nullptr) const;
 
 	// -----------------------------------------------------------------------------------------
 	// Shapes
