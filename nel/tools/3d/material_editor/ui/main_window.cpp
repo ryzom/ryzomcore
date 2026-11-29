@@ -374,6 +374,11 @@ void CMainWindow::createPanels()
 	    [this](const QModelIndex &current) { onFolderChanged(current); });
 	connect(m_ModelsView->selectionModel(), &QItemSelectionModel::currentChanged, this,
 	    [this](const QModelIndex &current) { onModelChanged(current); });
+	// a click on the selected model asks for it again (it was closed, or it failed to open)
+	connect(m_ModelsView, &QListView::clicked, this, [this](const QModelIndex &index) {
+		if (index.row() == m_ModelsView->currentIndex().row())
+			onModelChanged(index);
+	});
 	connect(m_MaterialsPanel, &CMaterialsPanel::materialSelected, this, &CMainWindow::materialSelected);
 	connect(m_Viewport, &CViewportWidget::driverReady, this, &CMainWindow::onDriverReady);
 	connect(m_Viewport, &CViewportWidget::driverFailed, this, &CMainWindow::onDriverFailed);
@@ -700,7 +705,11 @@ bool CMainWindow::selectModel(const QString &fileName)
 	const int row = m_ModelList->rowOfName(fileName);
 	if (row < 0)
 		return false;
-	m_ModelsView->setCurrentIndex(m_ModelList->index(row));
+	// the selected model asked for again opens again (it was closed, or it failed)
+	if (m_ModelsView->currentIndex().row() == row)
+		onModelChanged(m_ModelList->index(row));
+	else
+		m_ModelsView->setCurrentIndex(m_ModelList->index(row));
 	return true;
 }
 

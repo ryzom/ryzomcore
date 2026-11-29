@@ -1112,6 +1112,13 @@ TSaveResult CDocument::save(TSaveMode mode, QString *error)
 	const QStringList written = m_Backend->writtenFiles();
 	for (int i = 0; i < written.size(); ++i)
 		m_Stamps[written[i]] = SFileStamp::of(written[i]);
+	// Overwriting is the answer to a change on disk: the files as they are now are the ones the edits
+	// were saved over (the model of an assimp sidecar too)
+	if (mode == SaveOverwrite)
+	{
+		for (std::map<QString, SFileStamp>::iterator it = m_Stamps.begin(); it != m_Stamps.end(); ++it)
+			it->second = SFileStamp::of(it->first);
+	}
 	// The file holds the full record of every material now
 	for (std::map<TNodeId, CMaterialNode>::iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
 	{

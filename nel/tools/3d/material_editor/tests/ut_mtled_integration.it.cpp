@@ -64,8 +64,12 @@
 #include "doc/document.h"
 #include "doc/material_node.h"
 #include "doc/session.h"
+#include "doc/sidecar.h"
 
 #include <gtest/gtest.h>
+#include <nel/misc/file.h>
+#include <nel/3d/mesh_base.h>
+#include <nel/3d/shape.h>
 
 using namespace NLMTL;
 
@@ -198,4 +202,215 @@ TEST(CUTMtledIntegration, aFileTheLibrariesStopOnLeavesTheSessionAlive)
 	// the session goes on: the next model opens
 	OPEN_OR_FAIL(f, QFileInfo(NLMTLCORPUS::Crash).path() + "/crate.obj");
 	EXPECT_NE(f.material("Wood"), 0u);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Saving, reverting, the disk, closing
+
+namespace {
+
+void editSelfIllum(CEditorFixture &f, const char *material, float value)
+{
+	const TMaterialId id = f.material(material);
+	ASSERT_TRUE(f.controller()->selectMaterial(id));
+	IMaterialEditTarget *target = f.target();
+	ASSERT_TRUE(target);
+	target->requestEdit(CParamKey(P_pSelfIllumAmount), CParamValue::fromFloat(value), SInteraction::single());
+	f.settle(30);
+}
+
+NLMISC::CSmartPtr<NL3D::IShape> readShape(const QString &path)
+{
+	NLMISC::CIFile file;
+	if (!file.open(path.toUtf8().constData()))
+		return nullptr;
+	NL3D::CShapeStream stream;
+	stream.serial(file);
+	return stream.getShapePointer();
+}
+
+} // namespace
+
+TEST(CUTMtledIntegration, savesTheSidecarAndMeshExportReadsIt)
+{
+	CEditorFixture f;
+	const QString model = f.Project.writeObjModel("props/crate.obj");
+	const QString sidecar = model + ".materials.gltf";
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, "props/crate.obj");
+	editSelfIllum(f, "Wood", 0.35f);
+	ASSERT_TRUE(f.window()->saveAction()->isEnabled()) << f.window()->saveAction()->toolTip().toStdString();
+	EXPECT_EQ(f.window()->modelList()->fileState(model), ModelDirty);
+	f.window()->saveAction()->trigger();
+	EXPECT_TRUE(QFileInfo::exists(sidecar));
+	EXPECT_FALSE(f.active()->isDirty());
+	EXPECT_EQ(f.window()->modelList()->fileState(model), ModelClean);
+	EXPECT_FALSE(f.window()->isWindowModified());
+	EXPECT_FALSE(f.window()->saveAction()->isEnabled());
+	// undoing past the save makes it dirty again, redoing clean
+	f.window()->undoAction()->trigger();
+	EXPECT_TRUE(f.active()->isDirty());
+	EXPECT_EQ(f.window()->modelList()->fileState(model), ModelDirty);
+	f.window()->redoAction()->trigger();
+	EXPECT_FALSE(f.active()->isDirty());
+
+	// loaded again by another session: the same materials
+	{
+		NLMTLDOC::CSession other;
+		other.setProbing(false);
+		QString error;
+		ASSERT_TRUE(other.init(f.Project.root(), f.Project.graphics(), &error)) << error.toStdString();
+		NLMTLDOC::CDocument *again = other.open(model, NLMTLDOC::OpenBlocking, &error);
+		ASSERT_TRUE(again && again->isLoaded()) << error.toStdString();
+		QString difference;
+		EXPECT_TRUE(again->contentEquals(*f.document(), &difference)) << difference.toStdString();
+	}
+	// closed and opened again in the window: the saved value
+	f.app()->session()->close(model);
+	EXPECT_EQ(f.active(), (IEditorDocument *)nullptr);
+	OPEN_OR_FAIL(f, "props/crate.obj");
+	ASSERT_TRUE(f.controller()->selectMaterial(f.material("Wood")));
+	EXPECT_FLOAT_EQ(f.params().pSelfIllumAmount, 0.35f);
+
+#ifdef MTLED_MESH_EXPORT_EXE
+	// mesh_export builds the model with the sidecar: the materials the editor built
+	const QString out = f.Project.scratch().filePath("mesh_export");
+	QDir().mkpath(out);
+	QProcess process;
+	process.setProcessChannelMode(QProcess::MergedChannels);
+	process.start(MTLED_MESH_EXPORT_EXE, QStringList() << "-d" << out << "--materials" << sidecar << model);
+	ASSERT_TRUE(process.waitForFinished(120000));
+	ASSERT_EQ(process.exitCode(), 0) << QString::fromUtf8(process.readAll()).toStdString();
+	NLMISC::CSmartPtr<NL3D::IShape> shape = readShape(out + "/Crate.shape");
+	NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>((NL3D::IShape *)shape);
+	ASSERT_TRUE(mesh);
+	NLMTLDOC::CDocument *document = f.document();
+	const NLMTLDOC::SDocShape *crate = nullptr;
+	for (const NLMTLDOC::SDocShape &s : document->shapes())
+		if (s.Name == "Crate")
+			crate = &s;
+	ASSERT_TRUE(crate);
+	ASSERT_EQ(crate->Materials.size(), (size_t)mesh->getNbMaterial());
+	for (uint m = 0; m < mesh->getNbMaterial(); ++m)
+	{
+		NL3D::CMaterial built;
+		ASSERT_TRUE(document->buildMaterial(crate->Materials[m], NLMTLDOC::TexturesAsExported, built));
+		EXPECT_EQ(NLMTLDOC::materialBytes(built), NLMTLDOC::materialBytes(mesh->getMaterial(m))) << "material " << m;
+	}
+#endif
+}
+
+TEST(CUTMtledIntegration, revertDropsTheEdits)
+{
+	CEditorFixture f;
+	f.Project.writeObjModel("props/crate.obj");
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, "props/crate.obj");
+	ASSERT_TRUE(f.controller()->selectMaterial(f.material("Wood")));
+	const CMaterialParams loaded = f.params();
+	const QImage before = f.frame();
+	EXPECT_FALSE(f.window()->revertAction()->isEnabled());
+	editSelfIllum(f, "Wood", 0.8f);
+	EXPECT_GT(differingPixels(f.frame(), before), 200);
+	ASSERT_TRUE(f.window()->revertAction()->isEnabled());
+	f.window()->revertAction()->trigger();
+	f.settle();
+	EXPECT_FALSE(f.active()->isDirty());
+	EXPECT_EQ(f.active()->undoStack()->count(), 0);
+	ASSERT_TRUE(f.controller()->selectMaterial(f.material("Wood")));
+	EXPECT_TRUE(f.params() == loaded);
+	EXPECT_EQ(differingPixels(f.frame(), before, 0), 0);
+	EXPECT_FALSE(f.window()->revertAction()->isEnabled());
+}
+
+TEST(CUTMtledIntegration, aFileChangedOnDiskShowsTheBar)
+{
+	CEditorFixture f;
+	const QString model = f.Project.writeObjModel("props/crate.obj");
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, "props/crate.obj");
+	editSelfIllum(f, "Wood", 0.5f);
+	EXPECT_FALSE(f.window()->materialPanel()->isDiskBarVisible());
+	auto touch = [&model]() {
+		QFile file(model);
+		if (file.open(QIODevice::Append))
+			file.write("# changed by another program\n");
+	};
+	touch();
+	emit f.window()->windowActivated();
+	EXPECT_TRUE(f.window()->materialPanel()->isDiskBarVisible());
+	// a save does not write over it
+	f.window()->saveAction()->trigger();
+	EXPECT_TRUE(f.active()->isDirty());
+	EXPECT_TRUE(f.window()->errorText().contains("changed on disk")) << f.window()->errorText().toStdString();
+	EXPECT_FALSE(QFileInfo::exists(model + ".materials.gltf"));
+	// Reload drops the edits and takes the file as it is
+	clickAt(f.window()->materialPanel()->reloadButton());
+	f.settle();
+	EXPECT_FALSE(f.active()->isDirty()) << f.window()->errorText().toStdString();
+	{
+		QString what;
+		EXPECT_FALSE(f.document()->changedOnDisk(&what)) << what.toStdString();
+		EXPECT_FALSE(f.active()->isChangedOnDisk());
+	}
+	EXPECT_FALSE(f.window()->materialPanel()->isDiskBarVisible()) << f.window()->errorText().toStdString();
+	// Overwrite writes the edits over it
+	editSelfIllum(f, "Wood", 0.6f);
+	touch();
+	emit f.window()->windowActivated();
+	ASSERT_TRUE(f.window()->materialPanel()->isDiskBarVisible());
+	clickAt(f.window()->materialPanel()->overwriteButton());
+	EXPECT_FALSE(f.active()->isDirty());
+	EXPECT_FALSE(f.window()->materialPanel()->isDiskBarVisible());
+	EXPECT_TRUE(QFileInfo::exists(model + ".materials.gltf"));
+}
+
+TEST(CUTMtledIntegration, closingAsksOnceForEveryUnsavedModel)
+{
+	CEditorFixture f;
+	const QString crate = f.Project.writeObjModel("props/crate.obj");
+	const QString pair = f.Project.writeGltfModel("props/pair.gltf");
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, "props/crate.obj");
+	editSelfIllum(f, "Wood", 0.3f);
+	OPEN_OR_FAIL(f, "props/pair.gltf");
+	editSelfIllum(f, "Red", 0.4f);
+
+	int asked = 0;
+	QStringList files;
+	CSessionController::TCloseAnswer answer = CSessionController::CloseCancel;
+	f.controller()->setCloseQuestion([&](const QStringList &dirty) {
+		++asked;
+		files = dirty;
+		return answer;
+	});
+	// Cancel: the window stays, the edits too
+	QCloseEvent cancel;
+	QApplication::sendEvent(f.window(), &cancel);
+	EXPECT_FALSE(cancel.isAccepted());
+	EXPECT_EQ(asked, 1);
+	EXPECT_EQ(files.size(), 2);
+	EXPECT_TRUE(f.app()->documents()->anyDirty());
+	// Discard: closes without writing
+	answer = CSessionController::CloseDiscard;
+	QCloseEvent discard;
+	QApplication::sendEvent(f.window(), &discard);
+	EXPECT_TRUE(discard.isAccepted());
+	EXPECT_EQ(asked, 2);
+	EXPECT_FALSE(QFileInfo::exists(crate + ".materials.gltf"));
+	EXPECT_FALSE(QFileInfo::exists(pair + ".materials.gltf"));
+	// Save All: both are written, then it closes
+	answer = CSessionController::CloseSaveAll;
+	QCloseEvent save;
+	QApplication::sendEvent(f.window(), &save);
+	EXPECT_TRUE(save.isAccepted());
+	EXPECT_EQ(asked, 3);
+	EXPECT_TRUE(QFileInfo::exists(crate + ".materials.gltf"));
+	EXPECT_TRUE(QFileInfo::exists(pair + ".materials.gltf"));
+	EXPECT_FALSE(f.app()->documents()->anyDirty());
+	// nothing unsaved: no question
+	QCloseEvent clean;
+	QApplication::sendEvent(f.window(), &clean);
+	EXPECT_TRUE(clean.isAccepted());
+	EXPECT_EQ(asked, 3);
 }

@@ -114,6 +114,13 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 	connect(m_Session, &IDocumentSession::loadProgress, this, &CSessionController::onLoadProgress);
 	connect(m_Session, &IDocumentSession::loadFinished, this, &CSessionController::onLoadFinished);
 	connect(m_Session, &IDocumentSession::loadFailed, this, &CSessionController::onLoadFailed);
+	connect(m_Session, &IDocumentSession::documentClosed, this, [this](const QString &path) {
+		// a closed model has no edits left to mark; the panels let go of the shown one
+		m_Window->setModelState(path, ModelClean, QString());
+		if (!m_Active)
+			activate(nullptr);
+		updateActions();
+	});
 
 	connect(m_Window, &CMainWindow::modelActivated, this, &CSessionController::onModelActivated);
 	connect(m_Window, &CMainWindow::materialSelected, this, [this](quint64 id) { onGridSelected(id); });
@@ -204,12 +211,18 @@ void CSessionController::onDriverReady()
 
 void CSessionController::onModelActivated(const QString &path)
 {
+	const bool again = QDir::cleanPath(path).compare(QDir::cleanPath(m_Wanted), Qt::CaseInsensitive) == 0;
 	m_Wanted = path;
 	if (IEditorDocument *document = m_Session->document(path))
 	{
-		activate(document);
+		// the shown model asked for again keeps its selection
+		if (document != m_Active)
+			activate(document);
 		return;
 	}
+	// asked for again while it opens
+	if (again && m_Session->isLoading(path))
+		return;
 	activate(nullptr);
 	m_Session->open(path);
 }
