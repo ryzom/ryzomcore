@@ -217,8 +217,9 @@ void assimpMaterials(CMeshUtilsContext &context)
 		const aiMaterial *am = scene->mMaterials[mi];
 		CMeshUtilsMaterial &info = context.MaterialInfo[mi];
 		info.Index = mi;
-		// scene material mi is material mi of a glTF file (pairModelFileMaterials checked it)
-		const CSmartPtr<CMaterial> fileMaterial = mi < fileMaterials.size() ? fileMaterials[mi].Built : CSmartPtr<CMaterial>();
+		// the material of a glTF file that scene material mi is (mapModelFileMaterials)
+		info.FileIndex = mi < context.ModelFileMaterialIndex.size() ? context.ModelFileMaterialIndex[mi] : -1;
+		const CSmartPtr<CMaterial> fileMaterial = info.FileIndex >= 0 && (size_t)info.FileIndex < fileMaterials.size() ? fileMaterials[info.FileIndex].Built : CSmartPtr<CMaterial>();
 		info.InModelFile = fileMaterial != NULL;
 
 		for (unsigned int pi = 0; pi < am->mNumProperties; ++pi) // DEBUG

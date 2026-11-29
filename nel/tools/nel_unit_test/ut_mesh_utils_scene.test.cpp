@@ -887,6 +887,35 @@ TEST_F(CUTMeshUtilsScene, ModelFileMaterialsAreBoundByTheirPlace)
 	}
 }
 
+TEST_F(CUTMeshUtilsScene, ModelFileMaterialsAssimpReordersOrLeavesOut)
+{
+	// assimp makes scene materials only of the materials the primitives use, in the order it meets them:
+	// Unused is none, B (used by the first mesh) is scene material 0, C scene material 1
+	std::vector<int> meshMaterials;
+	meshMaterials.push_back(2);
+	meshMaterials.push_back(1);
+	const std::string materials = namedMaterial("Unused", extrasOf(litMaterial(9, 9, 9))) + "," + namedMaterial("C", extrasOf(unlitMaterial())) + ","
+	    + namedMaterial("B", extrasOf(litMaterial(4, 5, 6)));
+	m_Scratch.write("order.gltf", gltf(nodesWithMeshes(2), materials, meshMaterials, sceneNodes(2)));
+	CMeshUtilsScene scene;
+	ASSERT_TRUE(importAndBuild(scene, settingsFor("order.gltf"))) << scene.error();
+	EXPECT_TRUE(scene.modelFileUnpaired().empty()) << scene.modelFileUnpaired();
+	const CMeshUtilsMaterial *b = findMaterial(scene, "B");
+	const CMeshUtilsMaterial *c = findMaterial(scene, "C");
+	ASSERT_TRUE(b && c);
+	EXPECT_EQ(2, b->FileIndex);
+	EXPECT_EQ(1, c->FileIndex);
+	EXPECT_FALSE(findMaterial(scene, "Unused"));
+	EXPECT_EQ(materialBytes(litMaterial(4, 5, 6)), materialBytes(shapeMaterial(scene, "N0")));
+	EXPECT_EQ(materialBytes(unlitMaterial()), materialBytes(shapeMaterial(scene, "N1")));
+	// a file without NeL data pairs too: a writer knows where each material goes
+	m_Scratch.write("plain_order.gltf", gltf(nodesWithMeshes(2), "{\"name\":\"X\"},{\"name\":\"Y\"},{\"name\":\"Z\"}", meshMaterials, sceneNodes(2)));
+	CMeshUtilsScene plain;
+	ASSERT_TRUE(importAndBuild(plain, settingsFor("plain_order.gltf"))) << plain.error();
+	EXPECT_EQ(2, findMaterial(plain, "Z")->FileIndex);
+	EXPECT_EQ(1, findMaterial(plain, "Y")->FileIndex);
+}
+
 TEST_F(CUTMeshUtilsScene, ModelFileMaterialsInEveryPairOfPlaces)
 {
 	// Stone: the library unlit, the model file lit 1 2 3, the sidecar lit 4 5 6, each pair and all three

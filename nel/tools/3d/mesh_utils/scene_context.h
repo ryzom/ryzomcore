@@ -88,6 +88,9 @@ struct CMeshUtilsContext
 	// read), and the index in the file of each node of the assimp scene that has node keys there.
 	CModelExtras ModelExtras;
 	std::map<const void *, uint> ModelFileNodeIndex;
+	// The index in the file of each scene material (-1: none), and why the scene is not paired with it
+	std::vector<sint> ModelFileMaterialIndex;
+	std::string ModelFileUnpaired;
 	// The NeL material of each scene material name, as assimpMaterials bound it (from a sidecar, or
 	// converted from the scene material)
 	TMaterialMap Materials;

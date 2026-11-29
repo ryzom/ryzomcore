@@ -8,10 +8,13 @@
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  *
- * Binding to the assimp scene: assimp's glTF importer makes material i of the file the scene material
- * i (and appends a default material without a name), and makes the nodes of the scene the file names
- * (one root node: that node is the scene root; several: a root above them) in the file's order. The
- * pairing checks this, by the names and the child counts, and refuses to bind when they differ.
+ * Binding to the assimp scene: assimp's glTF importer makes the nodes of the scene the file names (one
+ * root node: that node is the scene root; several: a root above them) in the file's order, and a node's
+ * scene meshes are the primitives of its glTF mesh in their order. It makes a scene material only of a
+ * material a primitive uses, in the order it meets them (and adds a default material without a name for
+ * a primitive without one), so a scene material is not bound by its index: the pairing of the nodes gives,
+ * through the primitives, the file's material of each scene material. Both pairings check the names and
+ * the counts, and refuse to bind when assimp's scene differs from the file.
  */
 
 /*
@@ -81,9 +84,12 @@ struct CModelFileNode
 	/// The node keys of its extras.
 	CNodeProperties Properties;
 	std::vector<uint> Children;
+	/// Its glTF mesh, -1 without one.
+	sint Mesh;
 
 	CModelFileNode()
 	    : HasName(false)
+	    , Mesh(-1)
 	{
 	}
 };
@@ -97,6 +103,8 @@ struct CModelExtras
 	bool NelSource;
 	std::vector<CModelFileMaterial> Materials;
 	std::vector<CModelFileNode> Nodes;
+	/// Per glTF mesh, per primitive: the material it uses, -1 for none.
+	std::vector<std::vector<sint> > MeshMaterials;
 	/// The root nodes of the scene the importer reads (the "scene" one, else the first).
 	std::vector<uint> SceneNodes;
 	/// The nel_* keys of asset.extras.
@@ -134,9 +142,12 @@ bool readModelExtrasBytes(const std::string &bytes, const std::string &path, CMo
 /// problem, when the scene's tree is not the file's (another root, child count or name).
 bool pairModelFileNodes(const CModelExtras &extras, const aiScene *scene, std::map<const void *, uint> &nodeIndex, std::string &problem);
 
-/// Whether scene material i is material i of the file: false, with the reason, when assimp's list does
-/// not follow the file's (fewer materials, another name).
-bool pairModelFileMaterials(const CModelExtras &extras, const aiScene *scene, std::string &problem);
+/// The material of the file of each scene material (sceneToFile, by scene material index; -1 for one no
+/// primitive of a paired node gives, the default material among them), through the primitives of the
+/// paired nodes (nodeIndex of pairModelFileNodes). False, with the reason, when the scene meshes of a node
+/// are not the primitives of its mesh, or one scene material would be two of the file, or a name differs.
+bool mapModelFileMaterials(const CModelExtras &extras, const aiScene *scene, const std::map<const void *, uint> &nodeIndex,
+    std::vector<sint> &sceneToFile, std::string &problem);
 
 #endif /* NL_MESH_UTILS_MODEL_EXTRAS_H */
 

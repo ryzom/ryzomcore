@@ -340,6 +340,11 @@ const std::vector<std::string> &CMeshUtilsScene::messages() const
 	return m_Impl->Messages;
 }
 
+const std::string &CMeshUtilsScene::modelFileUnpaired() const
+{
+	return m_Impl->Context.ModelFileUnpaired;
+}
+
 const std::vector<CMeshUtilsMaterial> &CMeshUtilsScene::materials() const
 {
 	return m_Impl->Context.MaterialInfo;
@@ -513,20 +518,21 @@ bool importScene(CMeshUtilsScene &meshUtilsScene, const CMeshUtilsSettings &sett
 			    impl.Messages.empty() ? "no reason given" : impl.Messages.back().c_str());
 			return false;
 		}
+		// the nodes pair along the tree, the materials through the primitives of the paired nodes; a file
+		// without NeL data keeps the reason for a caller that would write some
 		std::string problem;
-		if (context.ModelExtras.hasMaterials() && !pairModelFileMaterials(context.ModelExtras, scene, problem))
+		if (!pairModelFileNodes(context.ModelExtras, scene, context.ModelFileNodeIndex, problem)
+		    || !mapModelFileMaterials(context.ModelExtras, scene, context.ModelFileNodeIndex, context.ModelFileMaterialIndex, problem))
 		{
-			impl.Error = NLMISC::toString("The NeL data of the materials in '%s' cannot be bound to the materials assimp reads: %s", settings.SourceFilePath.c_str(),
-			    problem.c_str());
-			tlerror(context.ToolLogger, settings.SourceFilePath.c_str(), "%s", impl.Error.c_str());
-			return false;
-		}
-		if (context.ModelExtras.hasNodes() && !pairModelFileNodes(context.ModelExtras, scene, context.ModelFileNodeIndex, problem))
-		{
-			impl.Error = NLMISC::toString("The NeL data of the nodes in '%s' cannot be bound to the nodes assimp reads: %s", settings.SourceFilePath.c_str(),
-			    problem.c_str());
-			tlerror(context.ToolLogger, settings.SourceFilePath.c_str(), "%s", impl.Error.c_str());
-			return false;
+			context.ModelFileNodeIndex.clear();
+			context.ModelFileMaterialIndex.clear();
+			if (context.ModelExtras.hasMaterials() || context.ModelExtras.hasNodes())
+			{
+				impl.Error = NLMISC::toString("The NeL data in '%s' cannot be bound to the scene assimp reads: %s", settings.SourceFilePath.c_str(), problem.c_str());
+				tlerror(context.ToolLogger, settings.SourceFilePath.c_str(), "%s", impl.Error.c_str());
+				return false;
+			}
+			context.ModelFileUnpaired = problem;
 		}
 	}
 

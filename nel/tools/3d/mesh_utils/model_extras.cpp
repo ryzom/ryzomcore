@@ -284,6 +284,9 @@ bool readModelExtrasBytes(const std::string &bytes, const std::string &path, CMo
 			node.HasName = true;
 			node.Name = name->asString();
 		}
+		const CJsonValue *mesh = n->get("mesh");
+		if (mesh && mesh->isInt() && mesh->asInt() >= 0)
+			node.Mesh = (sint)mesh->asInt();
 		const CJsonValue *children = n->get("children");
 		for (size_t c = 0; children && children->isArray() && c < children->size(); ++c)
 		{
@@ -318,6 +321,19 @@ bool readModelExtrasBytes(const std::string &bytes, const std::string &path, CMo
 				return false;
 			}
 			root0 = (sint)i;
+		}
+	}
+
+	// The material of each primitive of each mesh
+	const CJsonValue *meshes = root.get("meshes");
+	for (size_t m = 0; meshes && meshes->isArray() && m < meshes->size(); ++m)
+	{
+		extras.MeshMaterials.push_back(std::vector<sint>());
+		const CJsonValue *primitives = meshes->at(m)->isObject() ? meshes->at(m)->get("primitives") : NULL;
+		for (size_t p = 0; primitives && primitives->isArray() && p < primitives->size(); ++p)
+		{
+			const CJsonValue *material = primitives->at(p)->isObject() ? primitives->at(p)->get("material") : NULL;
+			extras.MeshMaterials.back().push_back(material && material->isInt() && material->asInt() >= 0 ? (sint)material->asInt() : -1);
 		}
 	}
 
@@ -373,22 +389,73 @@ bool pairModelFileNodes(const CModelExtras &extras, const aiScene *scene, std::m
 	return true;
 }
 
-bool pairModelFileMaterials(const CModelExtras &extras, const aiScene *scene, std::string &problem)
+bool mapModelFileMaterials(const CModelExtras &extras, const aiScene *scene, const std::map<const void *, uint> &nodeIndex,
+    std::vector<sint> &sceneToFile, std::string &problem)
 {
-	if (!scene || (size_t)scene->mNumMaterials < extras.Materials.size())
+	sceneToFile.assign(scene ? scene->mNumMaterials : 0, -1);
+	if (!scene)
 	{
-		problem = toString("the file has %u materials, the scene assimp made of it %u", (uint)extras.Materials.size(), scene ? scene->mNumMaterials : 0);
+		problem = "there is no scene";
 		return false;
 	}
-	for (uint i = 0; i < (uint)extras.Materials.size(); ++i)
+	for (std::map<const void *, uint>::const_iterator it = nodeIndex.begin(); it != nodeIndex.end(); ++it)
 	{
-		const CModelFileMaterial &m = extras.Materials[i];
-		if (!m.HasName || m.Name.empty())
-			continue;
-		aiString name;
-		if (scene->mMaterials[i]->Get(AI_MATKEY_NAME, name) != aiReturn_SUCCESS || m.Name != name.C_Str())
+		const aiNode *node = static_cast<const aiNode *>(it->first);
+		const CModelFileNode &fileNode = extras.Nodes[it->second];
+		const uint primitives = fileNode.Mesh >= 0 && (size_t)fileNode.Mesh < extras.MeshMaterials.size() ? (uint)extras.MeshMaterials[fileNode.Mesh].size() : 0;
+		if (fileNode.Mesh >= 0 && (size_t)fileNode.Mesh >= extras.MeshMaterials.size())
 		{
-			problem = toString("material %u of the file is named '%s', scene material %u '%s'", i, m.Name.c_str(), i, name.C_Str());
+			problem = toString("node %u of the file names mesh %d, which it does not have", it->second, fileNode.Mesh);
+			return false;
+		}
+		if (node->mNumMeshes != primitives)
+		{
+			problem = toString("node %u of the file has %u primitives, the node assimp made of it %u meshes", it->second, primitives, node->mNumMeshes);
+			return false;
+		}
+		for (uint k = 0; k < node->mNumMeshes; ++k)
+		{
+			const uint meshIndex = node->mMeshes[k];
+			if (meshIndex >= scene->mNumMeshes || scene->mMeshes[meshIndex]->mMaterialIndex >= scene->mNumMaterials)
+			{
+				problem = toString("the scene mesh %u of node %u is out of range", meshIndex, it->second);
+				return false;
+			}
+			const uint material = scene->mMeshes[meshIndex]->mMaterialIndex;
+			const sint file = extras.MeshMaterials[fileNode.Mesh][k];
+			if (file >= (sint)extras.Materials.size())
+			{
+				problem = toString("primitive %u of mesh %d uses material %d, which the file does not have", k, fileNode.Mesh, file);
+				return false;
+			}
+			if (file < 0)
+				continue;
+			if (sceneToFile[material] >= 0 && sceneToFile[material] != file)
+			{
+				problem = toString("scene material %u is both material %d and material %d of the file", material, sceneToFile[material], file);
+				return false;
+			}
+			sceneToFile[material] = file;
+		}
+	}
+	// one scene material for one material of the file, of the same name
+	std::map<sint, uint> fileToScene;
+	for (uint i = 0; i < (uint)sceneToFile.size(); ++i)
+	{
+		if (sceneToFile[i] < 0)
+			continue;
+		if (fileToScene.find(sceneToFile[i]) != fileToScene.end())
+		{
+			problem = toString("material %d of the file is both scene material %u and %u", sceneToFile[i], fileToScene[sceneToFile[i]], i);
+			return false;
+		}
+		fileToScene[sceneToFile[i]] = i;
+		const CModelFileMaterial &m = extras.Materials[sceneToFile[i]];
+		aiString name;
+		const bool named = scene->mMaterials[i]->Get(AI_MATKEY_NAME, name) == aiReturn_SUCCESS;
+		if (m.HasName && !m.Name.empty() && (!named || m.Name != name.C_Str()))
+		{
+			problem = toString("material %d of the file is named '%s', the scene material assimp made of it '%s'", sceneToFile[i], m.Name.c_str(), name.C_Str());
 			return false;
 		}
 	}

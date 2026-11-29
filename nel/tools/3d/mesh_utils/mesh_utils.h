@@ -129,6 +129,7 @@ struct CMeshUtilsMaterial
 	TMeshUtilsMaterialSource Source; ///< where the material of its slots comes from
 	bool InModelFile; ///< its own extras in the glTF model file carry built nel_* keys
 	bool InModelSidecar; ///< the model's own sidecar has an entry of its name
+	sint FileIndex; ///< its index in the "materials" array of the glTF model file, -1 when it has none there or the file is not read (CMeshUtilsScene::modelFileUnpaired)
 	sint DuplicateOf; ///< MeshUtilsMaterialDuplicate: index of the first material with the name, else -1
 	bool Used; ///< a slot of a built shape uses it
 
@@ -139,6 +140,7 @@ struct CMeshUtilsMaterial
 	    , Source(MeshUtilsSourceConversion)
 	    , InModelFile(false)
 	    , InModelSidecar(false)
+	    , FileIndex(-1)
 	    , DuplicateOf(-1)
 	    , Used(false)
 	{
@@ -221,6 +223,10 @@ public:
 	/// project configuration (nel.cfg) cannot give, a configuration its reader refuses, what the sidecar or the
 	/// NeL data of the model file holds that is not used, a material whose NeL data is in both.
 	const std::vector<std::string> &messages() const;
+	/// Why the scene of a glTF model without NeL data of its own cannot be paired with the file (its
+	/// materials have no CMeshUtilsMaterial::FileIndex); empty when it is paired or the file is not read.
+	/// A file with NeL data that cannot be paired stops the import.
+	const std::string &modelFileUnpaired() const;
 
 	/// After buildScene.
 	const std::vector<CMeshUtilsMaterial> &materials() const;
