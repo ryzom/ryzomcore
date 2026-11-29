@@ -186,6 +186,14 @@ void CDriverD3D::enableLightInternal (uint8 index, bool enable)
 }
 
 // ***************************************************************************
+uint32 CDriverD3D::setDiagnostics(uint32 options)
+{
+	const uint32 supported = DiagnosticFewerLights;
+	m_Diagnostics = options & supported;
+	return supported;
+}
+
+// ***************************************************************************
 uint CDriverD3D::getMaxLight () const
 {
 	H_AUTO_D3D(CDriverD3D_getMaxLight);
@@ -256,7 +264,9 @@ void CDriverD3D::setLights(
 	// an entry of the table it holds (setLightTableEntry, setLightTableSize) clears its Valid. The enable
 	// states are compared with those of the render state cache, which other calls also change.
 	bool changed = false;
-	uint count = min(numLights, (uint)MaxLight);
+	// the lights of the device, which getMaxLight() tells the engine: the slots after them are never enabled
+	const uint maxLight = _MaxLight;
+	const uint count = min(numLights, maxLight);
 
 	for (uint i = 0; i < count; ++i)
 	{
@@ -353,7 +363,6 @@ void CDriverD3D::setLights(
 	}
 
 	// Disable remaining lights
-	const uint maxLight = min(_MaxLight, (uint)MaxLight);
 	for (uint i = count; i < maxLight; ++i)
 	{
 		if (_UserLightEnable[i] || _LightCache[i].Enabled)

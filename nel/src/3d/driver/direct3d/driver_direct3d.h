@@ -1067,7 +1067,11 @@ public:
 	// Change default scale for all cursors
 	virtual void			setCursorScale(float scale);
 
+	// clang-format off
 	// Lights
+	/// IDriver::DiagnosticFewerLights
+	virtual uint32			setDiagnostics(uint32 options);
+	/// The lights the device lights at a time, as far as the driver has slots for them (MaxLight)
 	virtual uint			getMaxLight () const;
 	virtual void			setLight (uint8 num, const CLight& light);
 	virtual void			enableLight (uint8 num, bool enable=true);
@@ -1075,7 +1079,6 @@ public:
 	// todo hulud d3d light
 	virtual void			setPerPixelLightingLight(CRGBA /* diffuse */, CRGBA /* specular */, float /* shininess */) {}
 
-	// clang-format off
 	virtual void			enableLightTableMode(bool enable);
 	virtual void			setLightTableSize(uint count);
 	virtual void			setLightTableEntry(uint index, const CLight &light);
@@ -2822,6 +2825,8 @@ public:
 		CLightTableSlot() : Valid(false), TableIndex(-1), Factor(0), AttenuationInFactors(false), Ambient(0, 0, 0, 0) { }
 	};
 	CLightTableSlot				m_LightTableSlot[MaxLight];
+	// IDriver::TDiagnostic bits (setDiagnostics), taken when the device is created
+	uint32						m_Diagnostics;
 	/// The slot that _UserLight0 is, when setLights() set it up: slot 0 holds it again at the end of a lightmap
 	CLightTableSlot				m_UserLight0Slot;
 	/// The slots that hold an entry of the table from first to end (excluded) no longer hold what they did

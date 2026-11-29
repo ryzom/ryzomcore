@@ -1651,7 +1651,10 @@ public:
 		DiagnosticFailCombinedVertexProgram = 0x10,
 		/// For tests of the paths of a lesser context: the first linked pair of combined programs the context needs
 		/// does not link
-		DiagnosticFailLinkedProgram = 0x20
+		DiagnosticFailLinkedProgram = 0x20,
+		/// For tests of the paths of a lesser device: the driver does as on a device that lights three lights at a
+		/// time, fewer than the driver has slots for
+		DiagnosticFewerLights = 0x40
 	};
 	/** Sets the diagnostic options (TDiagnostic bits). Call it before setDisplay(): they take effect when the
 	  * display is set. Returns the options the driver has, the others are ignored.

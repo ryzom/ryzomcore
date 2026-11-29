@@ -2359,6 +2359,89 @@ void testUnlinkablePair(CDriverIT<D> &fixture)
 	fixture.m_StatsBefore.FailedDraws = after.FailedDraws;
 }
 
+// The lights of the device. A device that lights fewer lights at a time than the driver has slots (simulated through
+// the diagnostics of the driver) has the slots after them neither enabled nor left enabled.
+
+/// Two frames of a lit rectangle that faces the lights, with what the frame sets up before the draw; the colour in
+/// the middle of the second
+template <typename TSetup>
+CRGBA drawLitRect(IDriver *drv, CVertexBuffer &vb, CIndexBuffer &ib, CMaterial &mat, const TSetup &setup)
+{
+	CBitmap picture;
+	for (uint frame = 0; frame < 2; ++frame)
+	{
+		beginFrame(drv);
+		setupFrontView(drv, s_Size, s_Size);
+		drv->setAmbientColor(CRGBA::Black);
+		setup(drv);
+		drawMesh(drv, vb, ib, mat);
+		endFrame(drv, picture);
+	}
+	return pixelAt(picture, picture.getWidth() / 2, picture.getHeight() / 2);
+}
+
+struct CSetupTableLights
+{
+	uint Count;
+	void operator()(IDriver *drv) const
+	{
+		const sint16 indices[5] = { 0, 1, 2, 3, 4 };
+		const uint8 factors[5] = { 255, 255, 255, 255, 255 };
+		drv->setLights(indices, factors, Count, 0, CRGBA::Black, false);
+	}
+};
+
+template <TTestDriver D>
+void testDeviceLights(CDriverIT<D> &)
+{
+	if (D != TestDriverDirect3d)
+		GTEST_SKIP() << "the lights of the " << testDriverName(D) << " driver are the ones of its context, the test is of the device of the Direct3D driver";
+	CVertexBuffer vb;
+	CIndexBuffer ib;
+	buildRect(vb, ib, -1.f, -1.f, 1.f, 1.f, 0.f, 1, TestVertexNormal);
+	CMaterial mat;
+	mat.initLighted();
+	mat.setDiffuse(CRGBA::White);
+	mat.setAmbient(CRGBA::Black);
+	mat.setEmissive(CRGBA::Black);
+	mat.setSpecular(CRGBA::Black);
+
+	// five lights of the table on a device that lights three
+	{
+		CTestDriver own;
+		std::string skip, error;
+		if (!own.open(D, s_Size, s_Size, skip, error, -1, IDriver::DiagnosticFewerLights))
+		{
+			if (!skip.empty())
+				GTEST_SKIP() << skip;
+			FAIL() << error;
+		}
+		ASSERT_TRUE((own.diagnostics() & IDriver::DiagnosticFewerLights) != 0);
+		IDriver *drv = own.driver();
+		ASSERT_EQ(drv->getMaxLight(), 3u);
+		drv->enableLightTableMode(true);
+		drv->setLightTableSize(5);
+		const uint8 step = 40;
+		for (uint i = 0; i < 5; ++i)
+		{
+			CLight light;
+			light.setupDirectional(CRGBA::Black, CRGBA(step, step, step), CRGBA::Black, CVector(0.f, 1.f, 0.f));
+			drv->setLightTableEntry(i, light);
+		}
+		// five, then two: the slots of the device only, and none left enabled after them
+		const uint counts[3] = { 5, 2, 5 };
+		for (uint c = 0; c < 3; ++c)
+		{
+			CSetupTableLights setup;
+			setup.Count = counts[c];
+			const CRGBA middle = drawLitRect(drv, vb, ib, mat, setup);
+			const uint8 lit = (uint8)(step * std::min(counts[c], 3u));
+			EXPECT_TRUE(nearColor(middle, CRGBA(lit, lit, lit), 3)) << counts[c] << " lights: " << middle.toString() << ", the lights of the device give " << (uint)lit;
+		}
+		drv->enableLightTableMode(false);
+	}
+}
+
 // The #version line of a source of a linked profile, as the preprocessor allows it: spaces and tabs between the
 // words, a comment after them that ends on the line. A desktop context that compiles the linked programs as GLSL 3.30
 // takes each of these as OpenGL ES 3.00, and refuses a source whose #version line is another, with a warning.
@@ -2542,6 +2625,7 @@ NL_DRIVER_TEST(programVariants, testProgramVariants)
 NL_DRIVER_TEST(lesserContexts, testLesserContexts)
 NL_DRIVER_TEST(unlinkablePair, testUnlinkablePair)
 NL_DRIVER_TEST(linkedVersionLines, testLinkedVersionLines)
+NL_DRIVER_TEST(deviceLights, testDeviceLights)
 NL_DRIVER_TEST(readBack, testReadBack)
 NL_DRIVER_TEST(clipPlane, testClipPlane)
 NL_DRIVER_TEST(materialCases, testMaterialCases)

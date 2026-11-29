@@ -172,6 +172,7 @@ CDriverD3D::CDriverD3D()
 	_HWnd = NULL;
 	_DeviceInterface = NULL;
 	_DestroyWindow = false;
+	m_Diagnostics = 0;
 	m_LastEffectNotCreated = false;
 	m_InternalEffectNotCreated = false;
 	m_QuietEffectErrors = false;
@@ -1712,6 +1713,15 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 	_MaxLight = caps.MaxActiveLights;
 
 	if(_MaxLight > 0xFF) _MaxLight = 3;
+	// the driver has slots for MaxLight lights: setLights() and the other calls enable and disable lights up to
+	// this bound, and the engine is told it
+	if (_MaxLight > MaxLight)
+		_MaxLight = MaxLight;
+	if ((m_Diagnostics & DiagnosticFewerLights) && _MaxLight > 3)
+	{
+		_MaxLight = 3;
+		nlinfo("D3D: the device lights 3 lights at a time, as the diagnostics of the driver ask (it lights %u)", (uint)caps.MaxActiveLights);
+	}
 
 	if (_PixelProgram)
 	{
