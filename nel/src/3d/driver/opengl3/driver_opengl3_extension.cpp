@@ -732,6 +732,10 @@ bool	registerGlExtensions(CGlExtensions &ext)
 	// Check GL_ARB_separate_shader_objects
 	ext.ARBSeparateShaderObjects = setupARBSeparateShaderObjects(glext);
 
+	// The OpenGL ES 3.00 shading language (#version 300 es) is in the core since OpenGL 4.3, an
+	// extension before that. A context of an older version may well give more than it is asked for.
+	ext.ARBES3Compatibility = (a > 4) || (a == 4 && b >= 3) || checkExt2(glext, "GL_ARB_ES3_compatibility");
+
 	// Compression S3TC
 	ext.EXTTextureCompressionS3TC = setupEXTTextureCompressionS3TC(glext);
 
@@ -959,6 +963,9 @@ bool	registerGlExtensions(CGlExtensions &ext)
 
 	// SSO not available in GLES 3.0 core
 	ext.ARBSeparateShaderObjects = false;
+
+	// The shading language of the linked programs is the one of the context
+	ext.ARBES3Compatibility = true;
 
 	// S3TC may be available as extension on some ES implementations
 	ext.EXTTextureCompressionS3TC = false;

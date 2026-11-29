@@ -485,6 +485,17 @@ bool CDriverGL3::setupDisplay()
 		nlwarning("Missing required GL 3.30 Core features. Update your driver");
 		throw EBadDisplay("Missing required GL 3.30 Core features. Update your driver");
 	}
+#ifndef USE_OPENGLES3
+	// The linked programs are written in the OpenGL ES 3.00 shading language, the language of the
+	// OpenGL ES and WebGL builds of this driver. A context without it (OpenGL 4.1 on macOS) compiles
+	// none of them: the combined programs are then the separable ones only.
+	m_LinkedMegaShaders = true;
+	if (!_Extensions.ARBES3Compatibility)
+	{
+		nlwarning("3D: The context has no OpenGL ES 3.00 shading language (OpenGL 4.3 or GL_ARB_ES3_compatibility): the combined programs are separable programs only, none is linked");
+		m_LinkedMegaShaders = false;
+	}
+#endif
 	if (m_SupportSSO)
 	{
 		if (!_Extensions.ARBSeparateShaderObjects)
@@ -501,6 +512,30 @@ bool CDriverGL3::setupDisplay()
 			}
 		}
 	}
+#ifndef USE_OPENGLES3
+	if (!m_SupportSSO && !m_LinkedMegaShaders)
+	{
+		nlwarning("3D: The context has neither GL_ARB_separate_shader_objects nor the OpenGL ES 3.00 shading language, the driver has no programs it can use. Update your driver");
+		throw EBadDisplay("The context has neither GL_ARB_separate_shader_objects nor the OpenGL ES 3.00 shading language. Update your driver");
+	}
+
+	// Clip planes. The separable programs (#version 330) write gl_ClipDistance, which the language has.
+	// An OpenGL ES 3.00 shader has it only from GL_EXT_clip_cull_distance, an OpenGL ES extension:
+	// GL_ARB_ES3_compatibility says nothing of the ES extensions, so whether a desktop context gives it
+	// to the ES shaders it compiles is up to the implementation (AMD's does not). With "enable", a
+	// missing extension is only a warning, and the shader then fails on gl_ClipDistance. Where it is
+	// missing, the programs clip in their pixel stage, as under OpenGL ES: one way for the whole
+	// context, which the vertex programs of the engine follow through needVertexProgramClipVariant().
+	m_PPClipPlanes = m_LinkedMegaShaders && !supportESShaderClipDistance();
+	_DriverGLStates.setPPClipPlanes(m_PPClipPlanes);
+	if (m_LinkedMegaShaders)
+	{
+		if (m_PPClipPlanes)
+			nlinfo("3D: clip planes in the pixel programs, the OpenGL ES 3.00 shaders of this context have no GL_EXT_clip_cull_distance (gl_ClipDistance)");
+		else
+			nlinfo("3D: clip planes through gl_ClipDistance, also in the OpenGL ES 3.00 shaders (GL_EXT_clip_cull_distance)");
+	}
+#endif
 
 	// All User Light are disabled by Default
 	for (uint i = 0; i < MaxLight; ++i)

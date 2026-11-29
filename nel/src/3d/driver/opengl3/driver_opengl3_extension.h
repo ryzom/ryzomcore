@@ -42,6 +42,11 @@ struct	CGlExtensions
 	bool	GLCore;
 	bool	ARBSeparateShaderObjects;
 	GLint	MaxFragmentTextureImageUnits;
+	// The OpenGL ES 3.00 shading language of the linked programs: OpenGL 4.3 or GL_ARB_ES3_compatibility
+	// on a desktop context, always under OpenGL ES
+	// clang-format off
+	bool	ARBES3Compatibility;
+	// clang-format on
 
 	// Platform/driver detection
 	bool	IsANGLE;           // ANGLE renderer detected (via GL_RENDERER)
@@ -84,6 +89,7 @@ public:
 		GLCore = false;
 		ARBSeparateShaderObjects = false;
 		MaxFragmentTextureImageUnits = 0;
+		ARBES3Compatibility = false;
 
 		IsANGLE = false;
 #ifdef NL_OS_WINDOWS
@@ -130,6 +136,7 @@ public:
 
 		result += "\n  Programs: ";
 		result += ARBSeparateShaderObjects ? "ARBSeparateShaderObjects " : "";
+		result += ARBES3Compatibility ? "ARBES3Compatibility " : "";
 
 		result += "\n  Texturing: ";
 		result += ARBMultiTexture ? "ARBMultiTexture " : "";

@@ -3042,6 +3042,31 @@ bool CDriverGL3::setupMegaLinkedPrograms()
 	return true;
 }
 
+#ifndef USE_OPENGLES3
+bool CDriverGL3::supportESShaderClipDistance()
+{
+	// "require" makes a missing extension a compile error (OpenGL ES Shading Language 3.00, 3.5),
+	// where "enable" would only warn and leave gl_ClipDistance undeclared
+	static const char *const s_Source = "#version 300 es\n"
+	                                    "#extension GL_EXT_clip_cull_distance : require\n"
+	                                    "void main()\n"
+	                                    "{\n"
+	                                    "\tgl_Position = vec4(0.0, 0.0, 0.0, 1.0);\n"
+	                                    "\tgl_ClipDistance[0] = 1.0;\n"
+	                                    "}\n";
+	GLuint shader = nglCreateShader(GL_VERTEX_SHADER);
+	if (shader == 0)
+		return false;
+	const char *source = s_Source;
+	nglShaderSource(shader, 1, &source, nullptr);
+	nglCompileShader(shader);
+	GLint compiled = 0;
+	nglGetShaderiv(shader, GL_COMPILE_STATUS, &compiled);
+	nglDeleteShader(shader);
+	return compiled != 0;
+}
+#endif
+
 bool CDriverGL3::initProgramPipeline()
 {
 	ppoId = 0;

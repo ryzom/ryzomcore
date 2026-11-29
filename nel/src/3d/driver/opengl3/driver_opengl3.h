@@ -762,6 +762,11 @@ public:
 	void					setupMegaVPUniforms();
 	void					setupMegaPPUniforms();
 	int						getMegaCubeVariant(CMaterial::TShader shader, uint64 texSamplerMode);
+#ifndef USE_OPENGLES3
+	/// Whether an OpenGL ES 3.00 vertex shader of this desktop context can write gl_ClipDistance
+	/// (GL_EXT_clip_cull_distance): a shader that requires the extension is compiled
+	bool					supportESShaderClipDistance();
+#endif
 	// clang-format on
 
 	virtual void			startSpecularBatch() NL_OVERRIDE { }
