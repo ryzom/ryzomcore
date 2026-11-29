@@ -46,7 +46,13 @@ namespace NL3D
  * The algorithm is a faithful port of the original: same face grouping (material,
  * smoothing group, planarity), same lumel-space normalization, same plane packing, same
  * two-pass lighting with oversampling, same raytraced shadows with transparency sampling.
- * Do not "improve" it here — its output is validated against the reference export data.
+ * Do not "improve" it here. What was validated: the output of the port, through the lightmap
+ * scene files of the headless exporter, against the lightmaps of the reference exporter plugin
+ * over 108 scenes and 1012 receivers (pipeline_max_corpus_test/lightmap_corpus.py, July 2026: of
+ * the lightmap textures 445 byte-identical, 97 within its tolerance, 615 the same once repacked
+ * and 865 beyond it; the light lists of 837 of 870 logs the same). The stained glass tint was
+ * missing from the port's side of that comparison: the scene files carry the flag from version 1.
+ * Later changes keep the output of the port byte for byte, but for corrected defects.
  *
  * A calculation runs in a CLightmapContext, in memory: nothing is read from or written to disk
  * except the transparency textures of the shadow-casting materials, which the calculation loads
@@ -258,8 +264,10 @@ public:
  * shares them), nor change the NLMISC::CPath search paths (the textures are looked up while
  * calculating). The workers change no reference count of the scene's objects; the results'
  * lightmap textures are new objects. The context keeps no other state shared with NL3D: no
- * driver, scene or texture manager is used, and two contexts may run at the same time on
- * different scenes.
+ * driver, scene or texture manager is used, and two contexts may run at the same time on scenes
+ * that share no texture object (a copy of a CLightmapScene shares the textures of its materials,
+ * which a context generates: collect or load each scene apart). The texture files are found
+ * through NLMISC::CPath and read as by the asynchronous loading, which allows it.
  */
 class CLightmapContext
 {
