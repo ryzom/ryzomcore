@@ -702,6 +702,8 @@ public:
 		H_AUTO_D3D(CMaterialDrvInfosD3D_CMaterialDrvInfosD3D);
 		PixelShader = NULL;
 		PixelShaderUnlightedNoVertexColor = NULL;
+		SpecularEnabled = FALSE;
+		memset(&Material, 0, sizeof(Material));
 		std::fill(RGBPipe, RGBPipe + IDRV_MAT_MAXTEXTURES, true);
 		std::fill(AlphaPipe, AlphaPipe + IDRV_MAT_MAXTEXTURES, true);
 		FXCache = NULL;

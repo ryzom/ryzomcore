@@ -443,7 +443,13 @@ bool CDriverD3D::setupMaterial(CMaterial &mat)
 							pShader->Material.Power = mat.getShininess();
 						}
 						else
-							setRenderState (D3DRS_SPECULARENABLE, FALSE);
+						{
+							// D3DRS_SPECULARENABLE is set from this at each setup of the material: it was left as it
+							// was, uninitialised for a new material, which then had the specular of whatever memory
+							NL_D3DCOLORVALUE_RGBA(pShader->Material.Specular, CRGBA::Black);
+							pShader->SpecularEnabled = FALSE;
+							pShader->Material.Power = 0.f;
+						}
 					}
 					else
 					{
