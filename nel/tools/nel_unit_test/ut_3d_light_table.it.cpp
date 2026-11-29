@@ -1630,18 +1630,10 @@ uint crossDriverTolerance(NL3D::UDriver::TDriver driver, bool lightTable)
 	return lightTable ? std::max(1u, tolerance(driver)) : 1;
 }
 
-/// Why a driver lights a case of the cross driver comparison otherwise than legacy OpenGL, if it is known to
-const char *crossDriverDifference(NL3D::UDriver::TDriver driver, const std::string &caseName)
-{
-	if (driver == NL3D::UDriver::Direct3d && caseName == "spot_with_ambient_local")
-		return "the Direct3D driver lights a spot through a cone of half the angle (D3DLIGHT9::Phi is the whole angle of the cone, the cutoff of "
-		       "CLight the half), and with its own falloff";
-	return nullptr;
-}
-
 // The ambient of a point or spot light is attenuated with the light by distance and cone, as the fixed function
 // lighting of legacy OpenGL and Direct3D does it: the OpenGL 3 driver gives a model with local attenuation the
-// lighting of the others
+// lighting of the others. A spot of a scene, a cone of a half space with a spot exponent, is lit by Direct3D as by
+// legacy OpenGL
 TEST_P(CUT3DLightTable, ambientLikeLegacyOpenGl)
 {
 #ifndef NL_OS_WINDOWS
@@ -1717,12 +1709,6 @@ TEST_P(CUT3DLightTable, ambientLikeLegacyOpenGl)
 			printf("LTCROSS|%s|%s|%s|%u|%u|%.2f|%.2f\n", driverName(driverType), cases[c].Name.c_str(), wayName, diff.MaxDiff, diff.PixelsDiffering,
 			    diff.MeanFirst, diff.MeanSecond);
 			savePicture(picture, std::string(driverName(driverType)) + "_cross_" + cases[c].Name + (lightTable ? "_table" : "_one_by_one"));
-			const char *difference = crossDriverDifference(driverType, cases[c].Name);
-			if (difference)
-			{
-				printf("LTCROSS|%s|%s|%s|known difference: %s\n", driverName(driverType), cases[c].Name.c_str(), wayName, difference);
-				continue;
-			}
 			EXPECT_LE(diff.MaxDiff, crossDriverTolerance(driverType, lightTable))
 			    << wayName << ": " << diff.PixelsDiffering << " pixels differ from legacy OpenGL, by up to " << diff.MaxDiff << "; the mean of the channels is "
 			    << diff.MeanFirst << " with legacy OpenGL and " << diff.MeanSecond << " with " << driverName(driverType);

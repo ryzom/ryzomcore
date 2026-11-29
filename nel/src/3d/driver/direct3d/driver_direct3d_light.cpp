@@ -110,12 +110,30 @@ void CDriverD3D::setLightInternal (uint8 index, const CLight &light)
 		lightRef.Attenuation2 = light.getQuadraticAttenuation();
 		if (lightRef.Type == D3DLIGHT_SPOT)
 		{
-			lightRef.Phi = light.getCutoff();
-			float divid=light.getExponent();
-			if (divid==0.f)
-				divid=0.0001f;
-			float hotSpotAngle = (float)acos(exp(log (0.9)/divid));
-			lightRef.Theta = hotSpotAngle;
+			// The cutoff of CLight is the angle between the axis of the spot and the edge of its cone, as OpenGL's;
+			// Phi and Theta are the whole angles of the cones of D3DLIGHT9, and the light falls off between them
+			// as the power Falloff of (cos - cos(Phi / 2)) / (cos(Theta / 2) - cos(Phi / 2))
+			const float cutoff = light.getCutoff();
+			const float exponent = light.getExponent();
+			if (cutoff >= (float)(NLMISC::Pi / 2))
+			{
+				// A cone of a half space with no inner cone falls off as cos to the power Falloff: the spot exponent
+				// of OpenGL, exactly. The spots of a scene are such (CPointLight::setupDriverLight).
+				lightRef.Phi = (float)NLMISC::Pi;
+				lightRef.Theta = 0.f;
+				lightRef.Falloff = exponent;
+			}
+			else
+			{
+				// The cone of OpenGL, with an inner cone where its light is still 0.9 of the one on the axis and a
+				// linear falloff to the edge, where the light of OpenGL ends at once
+				lightRef.Phi = 2.f * cutoff;
+				float divid = exponent;
+				if (divid == 0.f)
+					divid = 0.0001f;
+				const float hotSpotAngle = (float)acos(exp(log(0.9) / divid));
+				lightRef.Theta = std::min(2.f * hotSpotAngle, lightRef.Phi);
+			}
 		}
 		else
 		{

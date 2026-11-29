@@ -851,7 +851,7 @@ const char *legacyDifference(TTestDriver d, const std::string &name)
 		return "lit vertices without normals: legacy OpenGL lights them with its current normal (0, 0, 1), the others with none (the drivers but legacy OpenGL are compared with OpenGL 3)";
 	if (d == TestDriverDirect3d)
 	{
-		if (name == "lit_spot" || name == "user_color")
+		if (name == "user_color")
 			return "Direct3D differs: not analysed";
 	}
 	else if (name == "tex_one_uv_two_stages" || name == "tex4_stages")
