@@ -15,6 +15,7 @@ add_test_executable(nl_material_editor_doc_test
   ut_mtled_doc_assimp.test.cpp
   ut_mtled_doc_commands.test.cpp
   ut_mtled_doc_max.test.cpp
+  ut_mtled_doc_max_save.test.cpp
   ut_mtled_doc_probe.it.cpp
   ut_mtled_doc_property.test.cpp
   ut_mtled_doc_sidecar.test.cpp
@@ -39,6 +40,11 @@ IF(TARGET mesh_export)
 ENDIF()
 IF(TARGET pipeline_max AND TARGET pipeline_max_export_common)
   target_compile_definitions(nl_material_editor_doc_test PRIVATE NL_MTLED_WITH_MAX)
+ENDIF()
+# The .max save tests run the shape exporter on the saved files
+IF(TARGET pipeline_max_export_shape)
+  add_dependencies(nl_material_editor_doc_test pipeline_max_export_shape)
+  target_compile_definitions(nl_material_editor_doc_test PRIVATE MTLED_SHAPE_EXPORT_EXE="$<TARGET_FILE:pipeline_max_export_shape>")
 ENDIF()
 IF(TARGET mesh_utils)
   target_compile_definitions(nl_material_editor_doc_test PRIVATE NL_MTLED_WITH_ASSIMP)
