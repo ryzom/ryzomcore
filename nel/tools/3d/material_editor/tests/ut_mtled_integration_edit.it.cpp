@@ -36,6 +36,7 @@
 #include <QLineEdit>
 #include <QListView>
 #include <QPushButton>
+#include <QSortFilterProxyModel>
 #include <QUndoGroup>
 #include <QUndoStack>
 
@@ -57,6 +58,8 @@
 #include "widgets/color_swatch.h"
 #include "widgets/map_button.h"
 #include "widgets/spinner.h"
+#include "widgets/texture_browser.h"
+#include "widgets/texture_select_dialog.h"
 
 #include "doc/document.h"
 #include "doc/material_node.h"
@@ -655,6 +658,145 @@ TEST(CUTMtledIntegration, aMaterialThatStartsOrStopsBlendingStaysInTheView)
 
 // ---------------------------------------------------------------------------------------------
 // Two models
+
+TEST(CUTMtledIntegration, aCancelledSpinnerDragLeavesTheDocumentAsItWas)
+{
+	CEditorFixture f;
+	f.Project.writeObjModel("props/crate.obj");
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, "props/crate.obj");
+	const TMaterialId wood = f.material("Wood");
+	ASSERT_TRUE(clickInGrid(f, wood));
+	f.settle();
+	NLMTLUI::CSpinner *selfIllum = static_cast<NLMTLUI::CSpinner *>(f.rollouts()->control(CParamKey(P_pSelfIllumAmount)));
+	ASSERT_TRUE(selfIllum && selfIllum->isEnabled() && selfIllum->isVisible());
+	const CMaterialParams before = f.params();
+	const double shownBefore = selfIllum->value();
+	QUndoStack *stack = f.active()->undoStack();
+
+	// a drag up the arrows edits the document as it goes
+	const QPoint arrow = selfIllum->arrowRect().center();
+	sendMouse(selfIllum, QEvent::MouseButtonPress, arrow, Qt::LeftButton, Qt::LeftButton);
+	for (int i = 1; i <= 8; ++i)
+		sendMouse(selfIllum, QEvent::MouseMove, arrow - QPoint(0, 6 * i), Qt::NoButton, Qt::LeftButton);
+	processEvents();
+	EXPECT_NE(before.pSelfIllumAmount, f.params().pSelfIllumAmount) << "the drag edits live";
+	// Escape cancels it: the document, the stack and the control as before
+	keyClick(selfIllum, Qt::Key_Escape);
+	sendMouse(selfIllum, QEvent::MouseButtonRelease, arrow - QPoint(0, 48), Qt::LeftButton, Qt::NoButton);
+	f.settle();
+	EXPECT_TRUE(f.params() == before) << "exactly the parameters from before the drag";
+	EXPECT_EQ(0, stack->count());
+	EXPECT_FALSE(f.active()->isDirty());
+	EXPECT_DOUBLE_EQ(shownBefore, selfIllum->value());
+}
+
+TEST(CUTMtledIntegration, theColourSelectorEndsWithItsMaterialAsOneStep)
+{
+	CEditorFixture f;
+	f.Project.writeObjModel("props/crate.obj");
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, "props/crate.obj");
+	const TMaterialId wood = f.material("Wood");
+	const TMaterialId stone = f.material("Stone");
+	ASSERT_TRUE(clickInGrid(f, stone));
+	f.settle();
+	const CMaterialParams stoneBefore = f.params();
+	ASSERT_TRUE(clickInGrid(f, wood));
+	f.settle();
+	const CMaterialParams woodBefore = f.params();
+	QUndoStack *stack = f.active()->undoStack();
+
+	// Reset puts the opening colour back exactly, and the session leaves nothing behind
+	NLMTLUI::CColorSwatch *diffuse = static_cast<NLMTLUI::CColorSwatch *>(f.rollouts()->control(CParamKey(P_cDiffuse)));
+	ASSERT_TRUE(diffuse && diffuse->isEnabled());
+	clickAt(diffuse);
+	NLMTLUI::CColorSelectorDialog *selector = NLMTLUI::CColorSelectorDialog::shared(f.window());
+	ASSERT_TRUE(selector->isVisible());
+	typeInto(selector->spinner(0), "11");
+	typeInto(selector->spinner(1), "22");
+	EXPECT_NE(woodBefore.cDiffuse, f.params().cDiffuse) << "the session edits live";
+	clickAt(selector->resetButton());
+	EXPECT_EQ(woodBefore.cDiffuse, f.params().cDiffuse);
+	clickAt(selector->closeButton());
+	f.settle();
+	EXPECT_TRUE(f.params() == woodBefore);
+	EXPECT_FALSE(f.active()->isDirty());
+	EXPECT_EQ(0, stack->count()) << "a session that ends where it began leaves no step";
+
+	// another material chosen while the selector is open: the session ends as one step of Wood, and
+	// Stone is not touched
+	const int steps = stack->count();
+	clickAt(diffuse);
+	ASSERT_TRUE(selector->isVisible());
+	typeInto(selector->spinner(0), "30");
+	typeInto(selector->spinner(1), "200");
+	typeInto(selector->spinner(2), "40");
+	ASSERT_TRUE(clickInGrid(f, stone));
+	f.settle();
+	EXPECT_FALSE(selector->isVisible()) << "the selector does not edit the newly chosen material";
+	EXPECT_TRUE(f.params() == stoneBefore);
+	EXPECT_EQ(steps + 1, stack->count());
+	EXPECT_EQ(undoText(f), QString("Undo Diffuse colour"));
+	ASSERT_TRUE(clickInGrid(f, wood));
+	f.settle();
+	EXPECT_EQ(CColorF(30.f / 255.f, 200.f / 255.f, 40.f / 255.f), f.params().cDiffuse);
+	f.window()->undoAction()->trigger();
+	f.settle();
+	EXPECT_TRUE(f.params() == woodBefore);
+}
+
+TEST(CUTMtledIntegration, theSelectTextureDialogOfTheSessionChoosesByAClick)
+{
+	CEditorFixture f;
+	f.Project.writeObjModel("props/crate.obj");
+	f.Project.writeTexture("props/stone.png", QColor(120, 120, 120), QColor(200, 200, 200));
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, "props/crate.obj");
+	const TMaterialId wood = f.material("Wood");
+	ASSERT_TRUE(clickInGrid(f, wood));
+	f.settle();
+	// the session's own chooser: the real Select Texture dialog, driven by a mouse click on a thumbnail
+	f.controller()->setTextureChooser(nullptr);
+	int shown = 0;
+	QString clicked;
+	f.controller()->setTextureDialogObserver([&](NLMTLUI::CTextureSelectDialog &dialog) {
+		++shown;
+		NLMTLUI::CTextureBrowser *browser = dialog.browser();
+		QAbstractItemModel *model = browser->filterModel();
+		QModelIndex target;
+		const auto listed = [&]() {
+			for (int row = 0; row < model->rowCount() && !target.isValid(); ++row)
+				if (model->index(row, 0).data(Qt::DisplayRole).toString() == "stone.png")
+					target = model->index(row, 0);
+			return target.isValid() && !browser->visualRect(target).isEmpty();
+		};
+		waitUntil(listed, 20000);
+		if (!target.isValid())
+		{
+			dialog.reject();
+			return;
+		}
+		const QPoint at = browser->visualRect(target).center();
+		sendMouse(browser->viewport(), QEvent::MouseButtonPress, at, Qt::LeftButton, Qt::LeftButton);
+		sendMouse(browser->viewport(), QEvent::MouseButtonRelease, at, Qt::LeftButton, Qt::NoButton);
+		clicked = browser->selectedFile();
+		if (dialog.selectButton()->isEnabled())
+			dialog.selectButton()->click();
+		else
+			dialog.reject();
+	});
+	NLMTLUI::CMapButton *map = f.rollouts()->mapButton(0);
+	ASSERT_TRUE(map && map->isEnabled());
+	clickAt(map, QPoint(map->width() - 12, map->height() / 2));
+	f.settle();
+	f.controller()->setTextureDialogObserver(nullptr);
+	EXPECT_EQ(1, shown);
+	EXPECT_TRUE(clicked.endsWith("props/stone.png")) << clicked.toStdString();
+	EXPECT_TRUE(map->file().endsWith("stone.png")) << map->file().toStdString();
+	EXPECT_TRUE(QString::fromStdString(f.params().Slots[0].File).endsWith("props\\stone.png")) << f.params().Slots[0].File;
+	EXPECT_EQ(undoText(f), QString("Undo Bitmap of texture slot 1"));
+}
 
 TEST(CUTMtledIntegration, twoModelsKeepTheirOwnHistories)
 {

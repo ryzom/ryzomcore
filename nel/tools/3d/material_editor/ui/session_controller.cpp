@@ -36,6 +36,7 @@
 #include <QMessageBox>
 #include <QProcess>
 #include <QPushButton>
+#include <QTimer>
 #include <QUndoGroup>
 #include <QUndoStack>
 #include <QUrl>
@@ -643,6 +644,8 @@ bool CSessionController::chooseTexture(QWidget *parent, const QString &title, co
 	dialog.setSettings(&settings);
 	if (!currentFile.isEmpty())
 		dialog.setCurrentFile(currentFile);
+	if (m_DialogObserver)
+		QTimer::singleShot(0, &dialog, [this, &dialog]() { m_DialogObserver(dialog); });
 	if (dialog.exec() != QDialog::Accepted)
 		return false;
 	chosen = dialog.selectedFile();

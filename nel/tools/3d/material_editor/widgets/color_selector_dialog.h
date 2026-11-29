@@ -69,6 +69,8 @@ public:
 	/// The dialog the swatches of a window share: it is created at the first call, with the parent given then, and
 	/// lives as long as that parent
 	static CColorSelectorDialog *shared(QWidget *parent);
+	/// That dialog when it was made; null before (it is not made here)
+	static CColorSelectorDialog *current();
 
 	/// Points the dialog at a swatch ("Color Selector: <label>") and shows it. A swatch the dialog edited before is
 	/// finished first. The colour the swatch has now is the colour Reset returns to.

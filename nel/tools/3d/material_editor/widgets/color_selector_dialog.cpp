@@ -71,6 +71,11 @@ CColorSelectorDialog *CColorSelectorDialog::shared(QWidget *parent)
 	return s_Shared.data();
 }
 
+CColorSelectorDialog *CColorSelectorDialog::current()
+{
+	return s_Shared.data();
+}
+
 void CColorSelectorDialog::buildUi()
 {
 	setWindowFlags(Qt::Tool | Qt::CustomizeWindowHint | Qt::WindowTitleHint | Qt::WindowCloseButtonHint);

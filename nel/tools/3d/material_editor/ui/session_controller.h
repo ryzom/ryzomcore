@@ -48,6 +48,7 @@ class CSampleCache;
 class CSceneBinding;
 
 namespace NLMTLUI {
+class CTextureSelectDialog;
 class CThumbnailCache;
 }
 
@@ -110,6 +111,8 @@ public:
 	/// The texture dialog of the Material panel; this controller by default (the Select Texture
 	/// dialog), a fixed answer in the tests. Not owned.
 	void setTextureChooser(ITextureChooser *chooser);
+	/// Called with the Select Texture dialog once it runs (the tests drive the real dialog from there).
+	void setTextureDialogObserver(const std::function<void(NLMTLUI::CTextureSelectDialog &)> &observer) { m_DialogObserver = observer; }
 
 	// ITextureChooser: the Select Texture dialog with the folders of the session
 	bool chooseTexture(QWidget *parent, const QString &title, const QString &currentFile, QString &chosen) override;
@@ -148,6 +151,7 @@ private:
 	ITextureChooser *m_Chooser;
 	TCloseQuestion m_CloseQuestion;
 	std::unique_ptr<NLMTLUI::CThumbnailCache> m_Thumbnails;
+	std::function<void(NLMTLUI::CTextureSelectDialog &)> m_DialogObserver;
 };
 
 #endif // NL_MATERIAL_EDITOR_SESSION_CONTROLLER_H

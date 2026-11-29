@@ -330,23 +330,35 @@ void CDocumentEditTarget::requestEdit(const NLMTL::CParamKey &key, const NLMTL::
 	QString error;
 	switch (interaction.Phase)
 	{
-	case SInteraction::Begin:
-		m_Interactions.insert(interaction.Id, doc->newInteraction());
+	case SInteraction::Begin: {
+		SGesture gesture;
+		gesture.Interaction = doc->newInteraction();
+		gesture.Key = key;
+		gesture.Start = NLMTL::getValue(params(), key);
+		gesture.HasStart = true;
+		m_Interactions.insert(interaction.Id, gesture);
 		return;
+	}
 	case SInteraction::End:
-	case SInteraction::Cancel:
-		// the panel sent the value from before a cancelled gesture as its last update: the document
-		// removes a merged command that ends where it started
 		m_Interactions.remove(interaction.Id);
 		return;
+	case SInteraction::Cancel: {
+		// The value stored when the gesture began goes back through the gesture's interaction: the
+		// command it merged into ends where it started and leaves the stack (no step, the clean state
+		// back), whatever the control showed of the value
+		const SGesture gesture = m_Interactions.take(interaction.Id);
+		if (gesture.HasStart && !doc->setParam(m_Node, gesture.Key, gesture.Start, gesture.Interaction, &error))
+			refused(error);
+		return;
+	}
 	case SInteraction::Update: {
-		int id = m_Interactions.value(interaction.Id, 0);
-		if (id == 0)
+		SGesture &gesture = m_Interactions[interaction.Id];
+		if (gesture.Interaction == 0)
 		{
-			id = doc->newInteraction();
-			m_Interactions.insert(interaction.Id, id);
+			gesture.Interaction = doc->newInteraction();
+			gesture.Key = key;
 		}
-		if (!doc->setParam(m_Node, key, value, id, &error))
+		if (!doc->setParam(m_Node, key, value, gesture.Interaction, &error))
 			refused(error);
 		return;
 	}
