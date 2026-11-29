@@ -985,7 +985,8 @@ STextureFolderList CWorkspaceFolders::list(const QString &modelPath)
 	{
 		STextureFolderEntry e;
 		e.ModelFolder = true;
-		e.Display = graphics.relativeFilePath(modelFolder) + "/ (folder of the model)";
+		e.Display = graphics.relativeFilePath(modelFolder) + "/";
+		e.Marks << "folder of the model";
 		e.Absolute = modelFolder;
 		e.Sources << "the folder of the model";
 		result.Entries.push_back(e);

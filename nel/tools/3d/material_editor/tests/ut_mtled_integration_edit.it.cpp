@@ -931,8 +931,9 @@ TEST(CUTMtledIntegration, withoutABuildWorkspaceTheDialogSaysSoOnce)
 	ASSERT_EQ(seen.Shown, 1);
 	EXPECT_TRUE(seen.Groups.isEmpty());
 	EXPECT_EQ(seen.Texts, QStringList() << "textures/"
-	                                    << "props/ (folder of the model)"
+	                                    << "props/"
 	                                    << "Browse folders...");
+	EXPECT_EQ(seen.Marks[1], QString("folder of the model"));
 	EXPECT_TRUE(seen.Notes.contains("No build workspace")) << seen.Notes.toStdString();
 	EXPECT_TRUE(seen.Notes.contains(QDir::toNativeSeparators(f.Project.root() + "/leveldesign/workspace"))) << seen.Notes.toStdString();
 	EXPECT_EQ(seen.Notes.count('\n'), 0) << "one message";

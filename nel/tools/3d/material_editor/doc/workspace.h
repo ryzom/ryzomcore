@@ -167,7 +167,7 @@ struct STextureFolderEntry
 	/// The folder, absolute, without a final separator: in the case of the disk, or as written when it is
 	/// missing.
 	QString Absolute;
-	/// The kinds of the lists that name it in the project ("map", "water").
+	/// The kinds of the lists that name it in the project ("map", "water"); "folder of the model" for that one.
 	QStringList Marks;
 	bool Missing = false;
 	/// Why it is missing (the path rules' message).

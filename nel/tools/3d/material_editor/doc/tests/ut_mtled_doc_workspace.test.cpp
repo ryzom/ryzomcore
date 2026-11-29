@@ -304,7 +304,8 @@ TEST(CUTMtledDocWorkspace, foldersGroupedByProjectWithTheModelsFirst)
 		EXPECT_TRUE(list.Entries[0].ModelProject);
 		EXPECT_FALSE(list.Entries[2].ModelProject);
 		EXPECT_TRUE(list.Entries[6].ModelFolder);
-		EXPECT_EQ(list.Entries[6].Display, QString("stuff/Alpha/Shapes/ (folder of the model)"));
+		EXPECT_EQ(list.Entries[6].Display, QString("stuff/Alpha/Shapes/"));
+		EXPECT_EQ(list.Entries[6].Marks, QStringList() << "folder of the model");
 	}
 	// a model of a folder the projects list for nothing: as without one, and its folder
 	{

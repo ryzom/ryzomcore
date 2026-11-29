@@ -142,7 +142,7 @@ CTextureSelectDialog::CTextureSelectDialog(CThumbnailCache *cache, QWidget *pare
     : QDialog(parent)
 {
 	setWindowTitle(tr("Select Texture"));
-	resize(980, 600);
+	resize(1080, 620);
 
 	m_Provider = new CThumbnailProvider(cache, 0, this);
 
@@ -238,7 +238,7 @@ CTextureSelectDialog::CTextureSelectDialog(CThumbnailCache *cache, QWidget *pare
 	splitter->addWidget(right);
 	splitter->setStretchFactor(0, 0);
 	splitter->setStretchFactor(1, 1);
-	splitter->setSizes(QList<int>() << 330 << 650);
+	splitter->setSizes(QList<int>() << 420 << 660);
 
 	// the buttons
 	QHBoxLayout *buttons = new QHBoxLayout;
