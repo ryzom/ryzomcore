@@ -449,6 +449,7 @@ nlctassert(sizeof(CLightTableUBOEntry) == 96);
 
 // ***************************************************************************
 // Per-Object UBO data layout (std140, 304 bytes, matches GLSL NlModel block)
+// clang-format off
 struct CObjectUBOData
 {
 	float modelViewProjection[16]; // 64
@@ -468,8 +469,9 @@ struct CObjectUBOData
 	sint32 worldSpacePosition;     // 4
 	sint32 numPerPixelLights;      // 4
 	sint32 fogEnabled;             // 4
-	sint32 _pad[1];                // 4
+	sint32 attenuationInFactors;   // 4 (the point and spot lights are lit as point lights without attenuation)
 };                                 // 320
+// clang-format on
 nlctassert(sizeof(CObjectUBOData) == 320);
 
 // ***************************************************************************
@@ -981,6 +983,7 @@ public:
 
 	virtual void			setLightMapDynamicLight (bool enable, const CLight& light) NL_OVERRIDE;
 
+	// clang-format off
 	virtual uint			getMaxLightTableSize() const NL_OVERRIDE;
 	virtual void			enableLightTableMode(bool enable) NL_OVERRIDE;
 	virtual void			setLightTableSize(uint count) NL_OVERRIDE;
@@ -990,7 +993,9 @@ public:
 		const uint8 *factors,
 		uint numLights,
 		uint numPerPixelLights,
-		NLMISC::CRGBA ambient) NL_OVERRIDE;
+		NLMISC::CRGBA ambient,
+		bool attenuationInFactors) NL_OVERRIDE;
+	// clang-format on
 
 	virtual void			setAmbientColor (CRGBA color) NL_OVERRIDE;
 
@@ -1435,11 +1440,17 @@ private:
 								    const CLightTableUBOEntry *entries, uint count, uint32 blockSize);
 	// clang-format on
 
+	// clang-format off
 	// Per-object light table selection (set by setLights, used by setupUniforms)
 	sint16						_LightTableObjIndices[MaxLight];
 	float						_LightTableObjFactors[MaxLight];
 	uint						_LightTableObjCount;
 	uint						_NumPerPixelLights; // First N lights evaluated per-pixel in PP (0 = all VP)
+	// The factors of the object hold the attenuation of its point and spot lights (setLights)
+	bool						m_LightTableAttenuationInFactors;
+	/// Whether the programs of the draw light its point and spot lights as point lights without attenuation
+	bool						drawLightAttenuationInFactors() const;
+	// clang-format on
 
 	// Camera/global state UBO (viewMatrix, fog, clipPlanes, pzbCameraPos)
 	CUniformBlockGL3			_CameraUBOBlock;        // Where the driver has the block

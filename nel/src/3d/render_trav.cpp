@@ -1061,8 +1061,8 @@ void		CRenderTrav::changeLightSetupTable(CLightContribution *lightContribution, 
 			perObjectAmbient.addRGBOnly(perObjectAmbient, lightContribution->MergedPointLight);
 		perObjectAmbient.A = 255;
 
-		// Send to driver
-		Driver->setLights(tableIndices, lightFactors, numLights, 0, perObjectAmbient);
+		// Send to driver. Without local attenuation, AttFactor holds the attenuation by distance and cone
+		Driver->setLights(tableIndices, lightFactors, numLights, 0, perObjectAmbient, !useLocalAttenuation);
 
 		// Update _NumLightEnabled for VP light setup
 		_NumLightEnabled = plId + 1;
@@ -1074,7 +1074,7 @@ void		CRenderTrav::changeLightSetupTable(CLightContribution *lightContribution, 
 	else
 	{
 		// NULL lightContribution: disable all
-		Driver->setLights(nullptr, nullptr, 0, 0, CRGBA::Black);
+		Driver->setLights(nullptr, nullptr, 0, 0, CRGBA::Black, false);
 
 		_CacheLightContribution = nullptr;
 		_NumLightEnabled = 0;

@@ -679,7 +679,7 @@ void CPPLDemo::renderOneFrame()
 
 		CRGBA ambient(20, 20, 25);
 
-		drv->setLights(indices, factors, numTotal, numPPL, ambient);
+		drv->setLights(indices, factors, numTotal, numPPL, ambient, false);
 
 		// Render sphere at position (-3, 0, 1.5)
 		{

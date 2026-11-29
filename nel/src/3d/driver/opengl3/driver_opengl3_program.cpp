@@ -2117,6 +2117,10 @@ void CDriverGL3::setupUniforms(TProgram program)
 				nglProgramUniform1f(progId, factIdx, lightFactor);
 		}
 
+		uint attIdx = p->getUniformIndex(CProgramIndex::NlAttenuationInFactors);
+		if (attIdx != ~0u)
+			nglProgramUniform1i(progId, attIdx, drawLightAttenuationInFactors() ? 1 : 0);
+
 		if (!m_ProgramUsesMaterialUBO[program])
 		{
 			// Material properties for GPU-side light×material multiply.

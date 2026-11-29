@@ -193,12 +193,13 @@ void	CDriverGL3::setLightTableEntry(uint index, const CLight &light)
 }
 
 // ***************************************************************************
-void	CDriverGL3::setLights(
-	const sint16 *tableIndices,
-	const uint8 *factors,
-	uint numLights,
-	uint numPerPixelLights,
-	NLMISC::CRGBA ambient)
+void CDriverGL3::setLights(
+    const sint16 *tableIndices,
+    const uint8 *factors,
+    uint numLights,
+    uint numPerPixelLights,
+    NLMISC::CRGBA ambient,
+    bool attenuationInFactors)
 {
 	H_AUTO_OGL(CDriverGL3_setLights)
 
@@ -206,6 +207,9 @@ void	CDriverGL3::setLights(
 	// this call belongs to, nothing reads the mark; a caller in the other mode gets the
 	// block of the user lights brought up to date for it.
 	_UserLightUBODirty = true;
+
+	// The programs that read the table entries are told with the indices and factors
+	m_LightTableAttenuationInFactors = attenuationInFactors;
 
 	// Clear all lights
 	for (uint i = 0; i < MaxLight; ++i)
@@ -239,22 +243,33 @@ void	CDriverGL3::setLights(
 		CRGBA slotAmbient;
 		CRGBA diffuse, specular;
 
+		// the ambient of slot 0 is the one of the object, the other lights add their own
+		// (the ambient of the enabled user lights is summed into selfIllumination)
 		if (i == 0)
 			slotAmbient = ambient;
 		else
-			slotAmbient = CRGBA::Black;
+			slotAmbient.modulateFromuiRGBOnly(rawLight.getAmbiant(), ufactor);
 
 		diffuse.modulateFromuiRGBOnly(rawLight.getDiffuse(), ufactor);
 		specular.modulateFromuiRGBOnly(rawLight.getSpecular(), ufactor);
 
-		// Build modulated CLight
+		// Build modulated CLight. With the attenuation in the factor, a point or spot light is
+		// a point light without attenuation, which also selects that mode in the programs
+		// generated for each material
 		CLight::TLightMode mode = rawLight.getMode();
+		if (attenuationInFactors && mode != CLight::DirectionalLight)
+			mode = CLight::PointLight;
 		_LightMode[i] = mode;
 
 		if (mode == CLight::DirectionalLight)
 		{
 			_UserLight[i].setupDirectional(slotAmbient, diffuse, specular, rawLight.getDirection());
 			_WorldLightDirection[i] = rawLight.getDirection();
+		}
+		else if (attenuationInFactors)
+		{
+			_UserLight[i].setupPointLight(slotAmbient, diffuse, specular, rawLight.getPosition(), CVector::Null, 1, 0, 0);
+			_WorldLightPos[i] = rawLight.getPosition();
 		}
 		else if (mode == CLight::SpotLight)
 		{
@@ -430,6 +445,13 @@ void			CDriverGL3::setupLightMapDynamicLighting(bool enable)
 		for (uint i = 0; i < MaxLight; ++i)
 			enableLightInternal(i, _UserLightEnable[i]);
 	}
+}
+
+// ***************************************************************************
+bool CDriverGL3::drawLightAttenuationInFactors() const
+{
+	// The lightmap light and the user lights are entries with the attenuation they are lit with
+	return _LightTableMode && !_UseLightMapDynUBO && m_LightTableAttenuationInFactors;
 }
 
 void CDriverGL3::uploadLightTableUBO()

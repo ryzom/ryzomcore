@@ -173,11 +173,12 @@ void CDriverD3D::setLightTableEntry(uint index, const CLight &light)
 
 // ***************************************************************************
 void CDriverD3D::setLights(
-	const sint16 *tableIndices,
-	const uint8 *factors,
-	uint numLights,
-	uint numPerPixelLights,
-	NLMISC::CRGBA ambient)
+    const sint16 *tableIndices,
+    const uint8 *factors,
+    uint numLights,
+    uint numPerPixelLights,
+    NLMISC::CRGBA ambient,
+    bool attenuationInFactors)
 {
 	H_AUTO_D3D(CDriverD3D_setLights);
 
@@ -203,10 +204,11 @@ void CDriverD3D::setLights(
 		CRGBA slotAmbient;
 		CRGBA diffuse, specular;
 
+		// the ambient of slot 0 is the one of the object, the other lights add their own
 		if (i == 0)
 			slotAmbient = ambient;
 		else
-			slotAmbient = CRGBA::Black;
+			slotAmbient.modulateFromuiRGBOnly(rawLight.getAmbiant(), ufactor);
 
 		diffuse.modulateFromuiRGBOnly(rawLight.getDiffuse(), ufactor);
 		specular.modulateFromuiRGBOnly(rawLight.getSpecular(), ufactor);
@@ -218,6 +220,11 @@ void CDriverD3D::setLights(
 		if (mode == CLight::DirectionalLight)
 		{
 			modLight.setupDirectional(slotAmbient, diffuse, specular, rawLight.getDirection());
+		}
+		else if (attenuationInFactors)
+		{
+			// the factor holds the attenuation by distance and cone: a point light without attenuation
+			modLight.setupPointLight(slotAmbient, diffuse, specular, rawLight.getPosition(), CVector::Null, 1, 0, 0);
 		}
 		else if (mode == CLight::SpotLight)
 		{

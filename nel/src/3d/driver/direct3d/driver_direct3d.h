@@ -1063,6 +1063,7 @@ public:
 	// todo hulud d3d light
 	virtual void			setPerPixelLightingLight(CRGBA /* diffuse */, CRGBA /* specular */, float /* shininess */) {}
 
+	// clang-format off
 	virtual void			enableLightTableMode(bool enable);
 	virtual void			setLightTableSize(uint count);
 	virtual void			setLightTableEntry(uint index, const CLight &light);
@@ -1071,7 +1072,9 @@ public:
 		const uint8 *factors,
 		uint numLights,
 		uint numPerPixelLights,
-		NLMISC::CRGBA ambient);
+		NLMISC::CRGBA ambient,
+		bool attenuationInFactors);
+	// clang-format on
 
 	virtual void			setAmbientColor (CRGBA color);
 

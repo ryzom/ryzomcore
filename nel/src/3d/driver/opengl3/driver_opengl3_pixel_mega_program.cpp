@@ -250,6 +250,7 @@ void megaPPGenerate(std::string &result, bool fogOrPpl, int cube, bool specular,
 					ss << "uniform int nlLightIndex" << i << ";" << std::endl;
 					ss << "uniform float nlLightFactor" << i << ";" << std::endl;
 				}
+				ss << "uniform int nlAttenuationInFactors;" << std::endl;
 			}
 			if (!materialUBO)
 			{
@@ -465,7 +466,9 @@ void megaPPGenerate(std::string &result, bool fogOrPpl, int cube, bool specular,
 
 		if (tableUBO)
 		{
-			// Table PPL: light data from nlLights[idx] UBO
+			// Table PPL: light data from nlLights[idx] UBO. The factors may hold the attenuation of the
+			// point and spot lights by distance and cone: then they are lit as point lights without attenuation
+			ss << "    bool attInFactors = nlAttenuationInFactors != 0;" << std::endl;
 			for (int i = 0; i < NL_OPENGL3_MAX_LIGHT; ++i)
 			{
 				const char *idxAccess = objectUBO ? s_LightIdxAccess[i] : nullptr;
@@ -482,11 +485,17 @@ void megaPPGenerate(std::string &result, bool fogOrPpl, int cube, bool specular,
 					ss << "        float factor = " << facAccess << ";" << std::endl;
 				else
 					ss << "        float factor = nlLightFactor" << i << ";" << std::endl;
-				ss << "        computeLightPP(li.mode, li.dirOrPos," << std::endl;
+				ss << "        int mode = li.mode;" << std::endl;
+				ss << "        vec3 attn = vec3(li.constAttn, li.linAttn, li.quadAttn);" << std::endl;
+				ss << "        if (attInFactors && mode != " << (int)CLight::DirectionalLight << ") {" << std::endl;
+				ss << "          mode = " << (int)CLight::PointLight << ";" << std::endl;
+				ss << "          attn = vec3(1.0, 0.0, 0.0);" << std::endl;
+				ss << "        }" << std::endl;
+				ss << "        computeLightPP(mode, li.dirOrPos," << std::endl;
 				ss << "          li.diffuse * factor * pplMatDiff," << std::endl;
 				ss << "          li.specular * factor * " << matSpecStr << "," << std::endl;
 				ss << "          " << matShinStr << "," << std::endl;
-				ss << "          li.constAttn, li.linAttn, li.quadAttn," << std::endl;
+				ss << "          attn.x, attn.y, attn.z," << std::endl;
 				ss << "          li.spotDir, li.spotCutoff, li.spotExp," << std::endl;
 				ss << "          wsNormal, wsPos, eyeDir, pzbCameraPos," << std::endl;
 				ss << "          pplDiff, pplSpecAccum);" << std::endl;

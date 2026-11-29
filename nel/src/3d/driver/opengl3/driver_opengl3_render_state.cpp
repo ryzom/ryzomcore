@@ -643,7 +643,7 @@ void CDriverGL3::uploadObjectUBO()
 	data.worldSpacePosition = m_VPWorldSpacePositionOutput ? 1 : 0;
 	data.numPerPixelLights = (sint32)m_VPBuiltinCurrent.NumPerPixelLights;
 	data.fogEnabled = m_VPBuiltinCurrent.Fog ? 1 : 0;
-	data._pad[0] = 0;
+	data.attenuationInFactors = drawLightAttenuationInFactors() ? 1 : 0;
 
 	// Upload. Draws that follow each other often have the same block (the passes of
 	// a material, interface draws with one matrix): the block of the draw before is

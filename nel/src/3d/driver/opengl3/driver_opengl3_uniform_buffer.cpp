@@ -77,6 +77,7 @@ const char *GLSLCameraHeader =
 	"    mat4  inverseProjectionBasis;\n" // inv(Projection * ChangeBasis): clip-space → NeL eye-space
 	"};\n";
 
+// clang-format off
 const char *GLSLObjectHeader =
 	// Per-object UBO: matrices, light indices/factors, and per-draw-call state.
 	// Uploaded every draw call. Binding point set via glUniformBlockBinding in setupInitialUniforms.
@@ -98,8 +99,9 @@ const char *GLSLObjectHeader =
 	"    int   nlWorldSpacePosition;\n"
 	"    int   nlNumPerPixelLights;\n"
 	"    int   nlFogEnabled;\n"
-	"    int   _nlObjPad0;\n"
+	"    int   nlAttenuationInFactors;\n" // the point and spot lights are lit as point lights without attenuation
 	"};\n";
+// clang-format on
 
 const char *GLSLMaterialHeader =
 	// Per-material UBO: material colors, alpha test, shader type, texenv modes,

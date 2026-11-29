@@ -361,6 +361,7 @@ CDriverGL3::CDriverGL3()
 	_CameraUBOUploadDirty = false;
 	_LightTableObjCount = 0;
 	_NumPerPixelLights = 0;
+	m_LightTableAttenuationInFactors = false;
 	for (uint i = 0; i < MaxLight; ++i)
 	{
 		_LightTableObjIndices[i] = -1;
