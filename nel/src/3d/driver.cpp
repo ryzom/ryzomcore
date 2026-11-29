@@ -46,7 +46,7 @@ namespace NL3D
 {
 
 // ***************************************************************************
-const uint32 IDriver::InterfaceVersion = 0x79; // setLights takes attenuationInFactors
+const uint32 IDriver::InterfaceVersion = 0x7A; // profileSetupedLights
 
 // ***************************************************************************
 IDriver::IDriver() : _SyncTexDrvInfos( "IDriver::_SyncTexDrvInfos" )

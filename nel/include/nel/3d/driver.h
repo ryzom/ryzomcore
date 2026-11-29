@@ -874,6 +874,7 @@ public:
 
 
 
+	// clang-format off
 	/// \name Profiling.
 	// @{
 	/** Get the number of primitives rendered from the last swapBuffers() call.
@@ -895,6 +896,11 @@ public:
 	/** Get the number of matrix setuped from the last swapBuffers() call.
 	 */
 	virtual	uint32			profileSetupedModelMatrix() const = 0;
+
+	/** Get the number of lights set up in the light slots of the driver (light parameters given to the graphics
+	 *	API) from the last swapBuffers() call. 0 for a driver that does not count them.
+	 */
+	virtual	uint32			profileSetupedLights() const { return 0; }
 
 	/** Enable the sum of texture memory used since last swapBuffers() call. To retrieve the memory used call getUsedTextureMemory().
 	 */
@@ -933,6 +939,7 @@ public:
 	 */
 	void					profileTextureUsage(std::vector<std::string> &result);
 	// @}
+	// clang-format on
 
 
 

@@ -87,6 +87,8 @@ void CDriverD3D::setLightInternal (uint8 index, const CLight &light)
 	nlassert (_DeviceInterface);
 	if (index<MaxLight)
 	{
+		++m_NbSetupLightCall;
+
 		// Ref on the state
 		D3DLIGHT9 &lightRef = _LightCache[index].Light;
 		lightRef.Type = RemapLightTypeNeL2D3D[light.getMode ()];
@@ -319,6 +321,12 @@ void			CDriverD3D::setupLightMapDynamicLighting(bool enable)
 		for(uint i=0;i<_MaxLight;++i)
 			enableLightInternal(uint8(i), _UserLightEnable[i]);
 	}
+}
+
+// ***************************************************************************
+uint32 CDriverD3D::profileSetupedLights() const
+{
+	return m_NbSetupLightCall;
 }
 
 

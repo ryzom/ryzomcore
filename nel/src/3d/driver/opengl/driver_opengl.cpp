@@ -373,6 +373,7 @@ CDriverGL::CDriverGL()
 	_LightMapDynamicLightEnabled = false;
 	_LightMapDynamicLightDirty= false;
 	_LightTableMode= false;
+	m_NbSetupLightCall = 0;
 
 	_CurrentMaterialSupportedShader= CMaterial::Normal;
 
@@ -647,6 +648,7 @@ bool CDriverGL::setupDisplay()
 	_PrimitiveProfileOut.reset();
 	_NbSetupMaterialCall= 0;
 	_NbSetupModelMatrixCall= 0;
+	m_NbSetupLightCall = 0;
 
 	// check whether per pixel lighting shader is supported
 	checkForPerPixelLightingSupport();
@@ -1015,6 +1017,7 @@ bool CDriverGL::swapBuffers()
 	_PrimitiveProfileOut.reset();
 	_NbSetupMaterialCall= 0;
 	_NbSetupModelMatrixCall= 0;
+	m_NbSetupLightCall = 0;
 
 	// Reset the texture set
 	_TextureUsed.clear();

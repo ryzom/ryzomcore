@@ -485,7 +485,10 @@ public:
 
 	virtual	uint32			profileSetupedMaterials() const;
 
+	// clang-format off
 	virtual	uint32			profileSetupedModelMatrix() const;
+	virtual	uint32			profileSetupedLights() const;
+	// clang-format on
 
 	void					enableUsedTextureMemorySum (bool enable);
 
@@ -1399,7 +1402,10 @@ private:
 	CPrimitiveProfile									_PrimitiveProfileOut;
 	uint32												_AllocatedTextureMemory;
 	uint32												_NbSetupMaterialCall;
+	// clang-format off
 	uint32												_NbSetupModelMatrixCall;
+	uint32												m_NbSetupLightCall;
+	// clang-format on
 	bool												_SumTextureMemoryUsed;
 	std::vector<CTextureDrvInfosGL *>					_TextureUsed;
 	uint							computeMipMapMemoryUsage(uint w, uint h, GLint glfmt) const;

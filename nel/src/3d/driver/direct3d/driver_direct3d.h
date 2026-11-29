@@ -1018,10 +1018,12 @@ public:
 	virtual	void			flush();
 
 	// Profile
+	// clang-format off
 	virtual	void			profileRenderedPrimitives(CPrimitiveProfile &pIn, CPrimitiveProfile &pOut);
 	virtual	uint32			profileAllocatedTextureMemory();
 	virtual	uint32			profileSetupedMaterials() const;
 	virtual	uint32			profileSetupedModelMatrix() const;
+	virtual	uint32			profileSetupedLights() const;
 	virtual void			enableUsedTextureMemorySum (bool enable);
 	virtual uint32			getUsedTextureMemory() const;
 	virtual	void			startProfileVBHardLock();
@@ -1030,6 +1032,7 @@ public:
 	virtual	void			startProfileIBLock();
 	virtual	void			endProfileIBLock(std::vector<std::string> &result);
 	virtual	void			profileIBAllocation(std::vector<std::string> &result);
+	// clang-format on
 	//virtual	void			profileIBAllocation(std::vector<std::string> &result);
 
 	// Misc
@@ -2523,13 +2526,16 @@ private:
 	uint					_MaxNumPerStageConstantUnlighted;
 
 	// Profiling
+	// clang-format off
 	CPrimitiveProfile									_PrimitiveProfileIn;
 	CPrimitiveProfile									_PrimitiveProfileOut;
 	uint32												_AllocatedTextureMemory;
 	uint32												_NbSetupMaterialCall;
 	uint32												_NbSetupModelMatrixCall;
+	uint32												m_NbSetupLightCall;
 	bool												_SumTextureMemoryUsed;
 	std::set<CTextureDrvInfosD3D*>						_TextureUsed;
+	// clang-format on
 
 	// VBHard Lock Profiling
 	struct	CVBHardProfile

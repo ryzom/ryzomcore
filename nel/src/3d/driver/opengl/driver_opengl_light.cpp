@@ -68,6 +68,8 @@ void	CDriverGL::setLightInternal(uint8 num, const CLight& light)
 	// Set the light
 	if (num<_MaxDriverLight)
 	{
+		++m_NbSetupLightCall;
+
 		// GL light number
 		GLenum lightNum=(GLenum)(GL_LIGHT0+num);
 
@@ -480,6 +482,13 @@ void			CDriverGL::setupLightMapDynamicLighting(bool enable)
 
 	// in all case, must refresh render setup, cause lighting may be modified
 	refreshRenderSetup();
+}
+
+// ***************************************************************************
+uint32			CDriverGL::profileSetupedLights() const
+{
+	H_AUTO_OGL(CDriverGL_profileSetupedLights)
+	return m_NbSetupLightCall;
 }
 
 #ifdef NL_STATIC
