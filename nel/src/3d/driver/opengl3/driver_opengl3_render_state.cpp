@@ -585,17 +585,23 @@ void CDriverGL3::uploadObjectUBO()
 		}
 	}
 
-	// Self illumination (precomputed on CPU, or overridden for lightmap passes)
+	// Self illumination (precomputed on CPU, or overridden for lightmap passes). The ambient of a point or spot
+	// light is attenuated with the light, by distance and cone, as the fixed function lighting does: the programs
+	// that read this block light it with the light, times the ambient of the material, in the slots after the
+	// first that they light per vertex (w = 1). The ambient of the global ambient, of the first slot (the ambient
+	// of the object with the light table), of a directional light and of a light lit per pixel is summed here.
+	// A lightmap pass has its own (w = 0).
 	if (_LightMapUBOOverride.Active)
 	{
 		memcpy(data.selfIllumination, _LightMapUBOOverride.SelfIllumination, sizeof(data.selfIllumination));
+		data.selfIllumination[3] = 0.0f;
 	}
 	else
 	{
 		NLMISC::CRGBAF selfIllumination = NLMISC::CRGBAF(_AmbientGlobal);
 		for (uint i = 0; i < NL_OPENGL3_MAX_LIGHT; ++i)
 		{
-			if (_LightEnable[i])
+			if (_LightEnable[i] && (i == 0 || _LightMode[i] == CLight::DirectionalLight || i < m_VPBuiltinCurrent.NumPerPixelLights))
 				selfIllumination += NLMISC::CRGBAF(_UserLight[i].getAmbiant());
 		}
 		selfIllumination *= matDrv->Ambient;
@@ -604,7 +610,7 @@ void CDriverGL3::uploadObjectUBO()
 		data.selfIllumination[0] = selfIllumination.R;
 		data.selfIllumination[1] = selfIllumination.G;
 		data.selfIllumination[2] = selfIllumination.B;
-		data.selfIllumination[3] = 0.0f;
+		data.selfIllumination[3] = 1.0f;
 	}
 
 	// UV routing (from vertex buffer, only first 4 stages used by materials)

@@ -243,8 +243,8 @@ void CDriverGL3::setLights(
 		CRGBA slotAmbient;
 		CRGBA diffuse, specular;
 
-		// the ambient of slot 0 is the one of the object, the other lights add their own
-		// (the ambient of the enabled user lights is summed into selfIllumination)
+		// the ambient of slot 0 is the one of the object, the other lights add their own: the combined
+		// programs attenuate the ambient of a point or spot light with the light (uploadObjectUBO)
 		if (i == 0)
 			slotAmbient = ambient;
 		else

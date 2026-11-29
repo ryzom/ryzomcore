@@ -154,6 +154,8 @@ void megaVPGenerate(std::string &result, bool fogOrPpl, bool hwClip, bool tableU
 			ss << "uniform vec4 nlMaterialDiffuse;" << std::endl;
 			ss << "uniform vec4 nlMaterialSpecular;" << std::endl;
 			ss << "uniform float nlMaterialShininess;" << std::endl;
+			if (objectUBO)
+				ss << "uniform vec4 nlMaterialAmbient;" << std::endl;
 		}
 		if (!cameraUBO)
 			ss << "uniform vec3 pzbCameraPos;" << std::endl;
@@ -289,12 +291,13 @@ void megaVPGenerate(std::string &result, bool fogOrPpl, bool hwClip, bool tableU
 		ss << std::endl;
 	}
 
-	// Light computation function (handles all modes via switch)
-	ss << "void computeLight(int lightMode, vec3 dirOrPos, vec4 colDiff, vec4 colSpec, float shininess," << std::endl;
+	// Light computation function (handles all modes via switch). The ambient of the light (colAmb) is attenuated
+	// with it by distance and cone, as the fixed function lighting does, not by the angle
+	ss << "void computeLight(int lightMode, vec3 dirOrPos, vec4 colDiff, vec4 colSpec, vec3 colAmb, float shininess," << std::endl;
 	ss << "                   float constAttn, float linAttn, float quadAttn," << std::endl;
 	ss << "                   vec3 spotDir, float spotCutoff, float spotExp," << std::endl;
 	ss << "                   vec3 normal3, vec3 ecPos3, vec3 eyeDir," << std::endl;
-	ss << "                   inout vec4 lightDiffuse, inout vec4 lightSpecular)" << std::endl;
+	ss << "                   inout vec4 lightDiffuse, inout vec4 lightSpecular, inout vec3 lightAmbient)" << std::endl;
 	ss << "{" << std::endl;
 	ss << "  if (lightMode < 0) return;" << std::endl;
 	ss << std::endl;
@@ -319,6 +322,7 @@ void megaVPGenerate(std::string &result, bool fogOrPpl, bool hwClip, bool tableU
 	ss << "    }" << std::endl;
 	ss << "  }" << std::endl;
 	ss << std::endl;
+	ss << "  lightAmbient += attnFactor * colAmb;" << std::endl;
 	ss << "  float diffAngle = max(0.0, dot(lightDir, normal3));" << std::endl;
 	ss << "  lightDiffuse += diffAngle * attnFactor * colDiff;" << std::endl;
 	ss << std::endl;
@@ -411,6 +415,7 @@ void megaVPGenerate(std::string &result, bool fogOrPpl, bool hwClip, bool tableU
 	ss << "    vec3 eyeDir = normalize(-ecPos3);" << std::endl;
 	ss << "    diffuseVertex = vec4(0.0);" << std::endl;
 	ss << "    specularVertex = vec4(0.0);" << std::endl;
+	ss << "    vec3 ambientVertex = vec3(0.0);" << std::endl;
 
 	// When materialUBO is active, compute effective diffuse from UBO members
 	if (materialUBO)
@@ -462,13 +467,20 @@ void megaVPGenerate(std::string &result, bool fogOrPpl, bool hwClip, bool tableU
 			ss << "          mode = " << (int)CLight::PointLight << ";" << std::endl;
 			ss << "          attn = vec3(1.0, 0.0, 0.0);" << std::endl;
 			ss << "        }" << std::endl;
+			// The ambient of a point or spot light after the first slot, which the object block leaves out of the
+			// self illumination (uploadObjectUBO)
+			if (objectUBO && i > 0)
+				ss << "        vec3 ambient = (mode != " << (int)CLight::DirectionalLight << ") ? li.ambient.rgb * factor : vec3(0.0);" << std::endl;
+			else
+				ss << "        vec3 ambient = vec3(0.0);" << std::endl;
 			ss << "        computeLight(mode, adjDirOrPos," << std::endl;
 			ss << "          li.diffuse * factor * " << matDiffStr << "," << std::endl;
 			ss << "          li.specular * factor * " << matSpecStr << "," << std::endl;
+			ss << "          ambient," << std::endl;
 			ss << "          " << matShinStr << "," << std::endl;
 			ss << "          attn.x, attn.y, attn.z," << std::endl;
 			ss << "          li.spotDir, li.spotCutoff, li.spotExp," << std::endl;
-			ss << "          normal3, ecPos3, eyeDir, diffuseVertex, specularVertex);" << std::endl;
+			ss << "          normal3, ecPos3, eyeDir, diffuseVertex, specularVertex, ambientVertex);" << std::endl;
 			ss << "      }" << std::endl;
 			ss << "    }" << std::endl;
 			if (objectUBO)
@@ -481,10 +493,12 @@ void megaVPGenerate(std::string &result, bool fogOrPpl, bool hwClip, bool tableU
 		// Upload path shifts VP lights to slot 0, no guard needed
 		for (int i = 0; i < NL_OPENGL3_MAX_LIGHT; ++i)
 		{
+			// clang-format off
 			ss << "    computeLight(nlLightMode" << i
 				<< ", light" << i << "DirOrPos"
 				<< ", light" << i << "ColDiff"
 				<< ", light" << i << "ColSpec"
+				<< ", vec3(0.0)"
 				<< ", light" << i << "Shininess"
 				<< ", light" << i << "ConstAttn"
 				<< ", light" << i << "LinAttn"
@@ -492,8 +506,17 @@ void megaVPGenerate(std::string &result, bool fogOrPpl, bool hwClip, bool tableU
 				<< ", light" << i << "SpotDir"
 				<< ", light" << i << "SpotCutoff"
 				<< ", light" << i << "SpotExp"
-				<< ", normal3, ecPos3, eyeDir, diffuseVertex, specularVertex);" << std::endl;
+				<< ", normal3, ecPos3, eyeDir, diffuseVertex, specularVertex, ambientVertex);" << std::endl;
+			// clang-format on
 		}
+	}
+
+	// The ambient of the point and spot lights, times the ambient of the material (selfIllumination.w is 0 in the
+	// passes of a lightmap, which have a self illumination of their own)
+	if (objectUBO)
+	{
+		ss << "    diffuseVertex.rgb += ambientVertex * " << (materialUBO ? "materialAmbient" : "nlMaterialAmbient") << ".rgb * selfIllumination.w;"
+		   << std::endl;
 	}
 
 	ss << "    diffuseVertex.a = 1.0;" << std::endl;

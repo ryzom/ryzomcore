@@ -42,12 +42,15 @@ uniform vec3 windLevel3[4];
 uniform vec4 nlMaterialDiffuse;
 uniform vec4 nlMaterialSpecular;
 uniform float nlMaterialShininess;
+uniform vec4 nlMaterialAmbient;
 
-void computeLight(int lightMode, vec3 dirOrPos, vec4 colDiff, vec4 colSpec, float shininess,
+// The ambient of a point or spot light (colAmb) is attenuated with it by distance and cone, as the
+// fixed function lighting does; the self illumination of the object block leaves it out
+void computeLight(int lightMode, vec3 dirOrPos, vec4 colDiff, vec4 colSpec, vec3 colAmb, float shininess,
                    float constAttn, float linAttn, float quadAttn,
                    vec3 spotDir, float spotCutoff, float spotExp,
                    vec3 normal3, vec3 ecPos3, vec3 eyeDir,
-                   inout vec4 lightDiffuse, inout vec4 lightSpecular)
+                   inout vec4 lightDiffuse, inout vec4 lightSpecular, inout vec3 lightAmbient)
 {
   if (lightMode < 0) return;
   // The factors may hold the attenuation by distance and cone: a point light without attenuation
@@ -79,6 +82,8 @@ void computeLight(int lightMode, vec3 dirOrPos, vec4 colDiff, vec4 colSpec, floa
     }
   }
 
+  if (lightMode != 0)
+    lightAmbient += attnFactor * colAmb;
   float diffAngle = max(0.0, dot(lightDir, normal3));
   lightDiffuse += diffAngle * attnFactor * colDiff;
 
@@ -111,59 +116,60 @@ void main()
   vec3 eyeDir = normalize(-ecPos3);
   vec4 diffuseVertex = vec4(0.0);
   vec4 specularVertex = vec4(0.0);
+  vec3 ambientVertex = vec3(0.0);
 
-  // Unrolled 8 light slots from NlModel UBO
+  // Unrolled 8 light slots from NlModel UBO; the ambient of the first slot is in the self illumination
   { int idx = nlLightIndices01.x;
     if (idx >= 0) { NlLightInfo li = nlLights[idx]; float factor = nlLightFactors01.x;
       vec3 adjDirOrPos = (li.mode == 0) ? -li.dirOrPos : li.dirOrPos - pzbCameraPos;
-      computeLight(li.mode, adjDirOrPos, li.diffuse * factor * nlMaterialDiffuse, li.specular * factor * nlMaterialSpecular, nlMaterialShininess,
-        li.constAttn, li.linAttn, li.quadAttn, li.spotDir, li.spotCutoff, li.spotExp, normal3, ecPos3, eyeDir, diffuseVertex, specularVertex);
+      computeLight(li.mode, adjDirOrPos, li.diffuse * factor * nlMaterialDiffuse, li.specular * factor * nlMaterialSpecular, vec3(0.0), nlMaterialShininess,
+        li.constAttn, li.linAttn, li.quadAttn, li.spotDir, li.spotCutoff, li.spotExp, normal3, ecPos3, eyeDir, diffuseVertex, specularVertex, ambientVertex);
   } }
   { int idx = nlLightIndices01.y;
     if (idx >= 0) { NlLightInfo li = nlLights[idx]; float factor = nlLightFactors01.y;
       vec3 adjDirOrPos = (li.mode == 0) ? -li.dirOrPos : li.dirOrPos - pzbCameraPos;
-      computeLight(li.mode, adjDirOrPos, li.diffuse * factor * nlMaterialDiffuse, li.specular * factor * nlMaterialSpecular, nlMaterialShininess,
-        li.constAttn, li.linAttn, li.quadAttn, li.spotDir, li.spotCutoff, li.spotExp, normal3, ecPos3, eyeDir, diffuseVertex, specularVertex);
+      computeLight(li.mode, adjDirOrPos, li.diffuse * factor * nlMaterialDiffuse, li.specular * factor * nlMaterialSpecular, li.ambient.rgb * factor, nlMaterialShininess,
+        li.constAttn, li.linAttn, li.quadAttn, li.spotDir, li.spotCutoff, li.spotExp, normal3, ecPos3, eyeDir, diffuseVertex, specularVertex, ambientVertex);
   } }
   { int idx = nlLightIndices01.z;
     if (idx >= 0) { NlLightInfo li = nlLights[idx]; float factor = nlLightFactors01.z;
       vec3 adjDirOrPos = (li.mode == 0) ? -li.dirOrPos : li.dirOrPos - pzbCameraPos;
-      computeLight(li.mode, adjDirOrPos, li.diffuse * factor * nlMaterialDiffuse, li.specular * factor * nlMaterialSpecular, nlMaterialShininess,
-        li.constAttn, li.linAttn, li.quadAttn, li.spotDir, li.spotCutoff, li.spotExp, normal3, ecPos3, eyeDir, diffuseVertex, specularVertex);
+      computeLight(li.mode, adjDirOrPos, li.diffuse * factor * nlMaterialDiffuse, li.specular * factor * nlMaterialSpecular, li.ambient.rgb * factor, nlMaterialShininess,
+        li.constAttn, li.linAttn, li.quadAttn, li.spotDir, li.spotCutoff, li.spotExp, normal3, ecPos3, eyeDir, diffuseVertex, specularVertex, ambientVertex);
   } }
   { int idx = nlLightIndices01.w;
     if (idx >= 0) { NlLightInfo li = nlLights[idx]; float factor = nlLightFactors01.w;
       vec3 adjDirOrPos = (li.mode == 0) ? -li.dirOrPos : li.dirOrPos - pzbCameraPos;
-      computeLight(li.mode, adjDirOrPos, li.diffuse * factor * nlMaterialDiffuse, li.specular * factor * nlMaterialSpecular, nlMaterialShininess,
-        li.constAttn, li.linAttn, li.quadAttn, li.spotDir, li.spotCutoff, li.spotExp, normal3, ecPos3, eyeDir, diffuseVertex, specularVertex);
+      computeLight(li.mode, adjDirOrPos, li.diffuse * factor * nlMaterialDiffuse, li.specular * factor * nlMaterialSpecular, li.ambient.rgb * factor, nlMaterialShininess,
+        li.constAttn, li.linAttn, li.quadAttn, li.spotDir, li.spotCutoff, li.spotExp, normal3, ecPos3, eyeDir, diffuseVertex, specularVertex, ambientVertex);
   } }
   { int idx = nlLightIndices45.x;
     if (idx >= 0) { NlLightInfo li = nlLights[idx]; float factor = nlLightFactors45.x;
       vec3 adjDirOrPos = (li.mode == 0) ? -li.dirOrPos : li.dirOrPos - pzbCameraPos;
-      computeLight(li.mode, adjDirOrPos, li.diffuse * factor * nlMaterialDiffuse, li.specular * factor * nlMaterialSpecular, nlMaterialShininess,
-        li.constAttn, li.linAttn, li.quadAttn, li.spotDir, li.spotCutoff, li.spotExp, normal3, ecPos3, eyeDir, diffuseVertex, specularVertex);
+      computeLight(li.mode, adjDirOrPos, li.diffuse * factor * nlMaterialDiffuse, li.specular * factor * nlMaterialSpecular, li.ambient.rgb * factor, nlMaterialShininess,
+        li.constAttn, li.linAttn, li.quadAttn, li.spotDir, li.spotCutoff, li.spotExp, normal3, ecPos3, eyeDir, diffuseVertex, specularVertex, ambientVertex);
   } }
   { int idx = nlLightIndices45.y;
     if (idx >= 0) { NlLightInfo li = nlLights[idx]; float factor = nlLightFactors45.y;
       vec3 adjDirOrPos = (li.mode == 0) ? -li.dirOrPos : li.dirOrPos - pzbCameraPos;
-      computeLight(li.mode, adjDirOrPos, li.diffuse * factor * nlMaterialDiffuse, li.specular * factor * nlMaterialSpecular, nlMaterialShininess,
-        li.constAttn, li.linAttn, li.quadAttn, li.spotDir, li.spotCutoff, li.spotExp, normal3, ecPos3, eyeDir, diffuseVertex, specularVertex);
+      computeLight(li.mode, adjDirOrPos, li.diffuse * factor * nlMaterialDiffuse, li.specular * factor * nlMaterialSpecular, li.ambient.rgb * factor, nlMaterialShininess,
+        li.constAttn, li.linAttn, li.quadAttn, li.spotDir, li.spotCutoff, li.spotExp, normal3, ecPos3, eyeDir, diffuseVertex, specularVertex, ambientVertex);
   } }
   { int idx = nlLightIndices45.z;
     if (idx >= 0) { NlLightInfo li = nlLights[idx]; float factor = nlLightFactors45.z;
       vec3 adjDirOrPos = (li.mode == 0) ? -li.dirOrPos : li.dirOrPos - pzbCameraPos;
-      computeLight(li.mode, adjDirOrPos, li.diffuse * factor * nlMaterialDiffuse, li.specular * factor * nlMaterialSpecular, nlMaterialShininess,
-        li.constAttn, li.linAttn, li.quadAttn, li.spotDir, li.spotCutoff, li.spotExp, normal3, ecPos3, eyeDir, diffuseVertex, specularVertex);
+      computeLight(li.mode, adjDirOrPos, li.diffuse * factor * nlMaterialDiffuse, li.specular * factor * nlMaterialSpecular, li.ambient.rgb * factor, nlMaterialShininess,
+        li.constAttn, li.linAttn, li.quadAttn, li.spotDir, li.spotCutoff, li.spotExp, normal3, ecPos3, eyeDir, diffuseVertex, specularVertex, ambientVertex);
   } }
   { int idx = nlLightIndices45.w;
     if (idx >= 0) { NlLightInfo li = nlLights[idx]; float factor = nlLightFactors45.w;
       vec3 adjDirOrPos = (li.mode == 0) ? -li.dirOrPos : li.dirOrPos - pzbCameraPos;
-      computeLight(li.mode, adjDirOrPos, li.diffuse * factor * nlMaterialDiffuse, li.specular * factor * nlMaterialSpecular, nlMaterialShininess,
-        li.constAttn, li.linAttn, li.quadAttn, li.spotDir, li.spotCutoff, li.spotExp, normal3, ecPos3, eyeDir, diffuseVertex, specularVertex);
+      computeLight(li.mode, adjDirOrPos, li.diffuse * factor * nlMaterialDiffuse, li.specular * factor * nlMaterialSpecular, li.ambient.rgb * factor, nlMaterialShininess,
+        li.constAttn, li.linAttn, li.quadAttn, li.spotDir, li.spotCutoff, li.spotExp, normal3, ecPos3, eyeDir, diffuseVertex, specularVertex, ambientVertex);
   } }
 
-  // Self-illumination from NlModel UBO
-  diffuseVertex.rgb += selfIllumination.rgb;
+  // Self-illumination from NlModel UBO, and the ambient of the point and spot lights
+  diffuseVertex.rgb += selfIllumination.rgb + ambientVertex * nlMaterialAmbient.rgb * selfIllumination.w;
   diffuseVertex.a = 1.0;
 
   vertexColor = clamp(diffuseVertex, 0.0, 1.0);

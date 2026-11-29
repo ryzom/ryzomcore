@@ -475,7 +475,8 @@ struct CObjectUBOData
 nlctassert(sizeof(CObjectUBOData) == 320);
 
 // ***************************************************************************
-// Per-Material UBO data layout (std140, 96 bytes, matches GLSL NlMaterial block)
+// Per-Material UBO data layout (std140, 496 bytes, matches GLSL NlMaterial block)
+// clang-format off
 struct CMaterialUBOData
 {
 	float materialColor[4];        // 16 (from materialSetup)
@@ -495,8 +496,10 @@ struct CMaterialUBOData
 	//               — mutually exclusive by shader type, so they share the same slots
 	float constant[IDRV_PROGRAM_MAXSAMPLERS][4]; // 128
 	float texMatrix[4][16];        // 256 (texture matrices, VP — mat4 stored column-major)
-};                                 // 480
-nlctassert(sizeof(CMaterialUBOData) == 480);
+	float materialAmbient[4];      // 16 (from materialSetup; the combined programs light with the ambient of the point and spot lights)
+};                                 // 496
+// clang-format on
+nlctassert(sizeof(CMaterialUBOData) == 496);
 
 // ***************************************************************************
 namespace /* anonymous */ {

@@ -372,6 +372,7 @@ bool CDriverGL3::setupMaterial(CMaterial &mat)
 			{
 				matDrv->Ambient = NLMISC::CRGBAF(mat.getAmbient()); // Object UBO
 				matDrv->Emissive = NLMISC::CRGBAF(mat.getEmissive()); // Object UBO
+				convColor(mat.getAmbient(), matUBO.materialAmbient);
 				convColor(mat.getDiffuse(), matUBO.materialDiffuse);
 				convColor(mat.getSpecular(), matUBO.materialSpecular);
 				matUBO.materialShininess = mat.getShininess();

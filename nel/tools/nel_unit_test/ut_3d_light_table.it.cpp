@@ -816,6 +816,8 @@ public:
 		if (proc)
 			proc(driver, (HWND)window, WM_SIZE, SIZE_RESTORED, MAKELPARAM(s_Size, s_Size));
 #endif
+		// the graphics card the pictures and the tolerances are from
+		printf("LTDRIVER|%s|%s\n", driverName(driverType), idriver().getVideocardInformation());
 		m_Scene = m_Driver->createScene(false);
 		// the shapes of the models of the cases, and only those: a shape is compiled when its instance is made
 		NL3D::CScene &scene = this->scene();
@@ -1040,12 +1042,13 @@ private:
  *  programs the OpenGL 3 driver generates for each material do. The combined programs of the OpenGL 3
  *  driver read a table light and multiply its colour by the factor in floating point, where a light set
  *  up alone has its colour multiplied by the factor in 8 bits (CRGBA::modulateFromuiRGBOnly) and a factor
- *  of 1: each light that adds to a pixel adds less than 1/255 more, the material and the angle of the
- *  light scaling that down. The cases, with up to seven lights, stay within two steps of 8 bits.
+ *  of 1: each light that adds to a pixel adds less than 1/255 more to each of its ambient, diffuse and
+ *  specular terms, the material, the angle and the attenuation of the light scaling that down. The cases,
+ *  with up to seven lights, stay within three steps of 8 bits.
  */
 uint tolerance(NL3D::UDriver::TDriver driver)
 {
-	return driver == NL3D::UDriver::OpenGl3 ? 2 : 0;
+	return driver == NL3D::UDriver::OpenGl3 ? 3 : 0;
 }
 
 /** The OpenGL 3 driver draws with its combined programs: the programs it generates for each material are a
@@ -1543,6 +1546,119 @@ TEST_P(CUT3DLightTable, driverSlotChanges)
 
 	drv.enableLightTableMode(false);
 	checkCombinedPrograms(lit, driverType, true);
+	fflush(stdout);
+#endif
+}
+
+/** The largest difference of a channel between a driver and the legacy OpenGL driver, for the same lights set up
+ *  the same way: their lighting is computed by other means (the fixed function lighting of each API, the programs
+ *  of the OpenGL 3 driver in floating point), which round apart by a step at most where the cases have the fixed
+ *  function drivers agree; the light table of the OpenGL 3 driver adds its own difference (tolerance()).
+ */
+uint crossDriverTolerance(NL3D::UDriver::TDriver driver, bool lightTable)
+{
+	return 1 + (lightTable ? tolerance(driver) : 0);
+}
+
+/// Why a driver lights a case of the cross driver comparison otherwise than legacy OpenGL, if it is known to
+const char *crossDriverDifference(NL3D::UDriver::TDriver driver, const std::string &caseName)
+{
+	if (driver == NL3D::UDriver::Direct3d && caseName == "spot_with_ambient_local")
+		return "the Direct3D driver lights a spot through a cone of half the angle (D3DLIGHT9::Phi is the whole angle of the cone, the cutoff of "
+		       "CLight the half), and with its own falloff";
+	return nullptr;
+}
+
+// The ambient of a point or spot light is attenuated with the light by distance and cone, as the fixed function
+// lighting of legacy OpenGL and Direct3D does it: the OpenGL 3 driver gives a model with local attenuation the
+// lighting of the others
+TEST_P(CUT3DLightTable, ambientLikeLegacyOpenGl)
+{
+#ifndef NL_OS_WINDOWS
+	GTEST_SKIP() << "the hidden native window of this test is made on Windows only";
+#else
+	const NL3D::UDriver::TDriver driverType = GetParam();
+	if (!driverBuilt(driverType))
+		GTEST_SKIP() << "this build has no " << driverName(driverType) << " driver";
+	if (driverType == NL3D::UDriver::OpenGl)
+		GTEST_SKIP() << "the legacy OpenGL driver is the reference";
+	if (!driverBuilt(NL3D::UDriver::OpenGl))
+		GTEST_SKIP() << "this build has no legacy OpenGL driver, the reference";
+
+	// a point light and a spot near the edge of its cone, with an ambient, without and with local attenuation; the
+	// lights and the sun have no specular, which the legacy OpenGL driver lights for a viewer at infinity
+	// (GL_LIGHT_MODEL_LOCAL_VIEWER is left false) where the others light it for the viewer where it is
+	std::vector<CCaseDesc> cases;
+	const TModel models[2] = { SphereModel, SphereLocalModel };
+	const char *suffix[2] = { "", "_local" };
+	for (uint m = 0; m < 2; ++m)
+	{
+		CCaseDesc c;
+		c.setModel(models[m]);
+		c.Name = std::string("point_with_ambient") + suffix[m];
+		c.Lights.assign(1, CLightDesc());
+		c.Lights[0].Pos = lightAt(3.f);
+		c.Lights[0].Ambient = NLMISC::CRGBA(90, 60, 30);
+		c.Lights[0].Specular = NLMISC::CRGBA::Black;
+		cases.push_back(c);
+
+		c.Name = std::string("spot_with_ambient") + suffix[m];
+		c.Lights[0].Pos = lightAt(4.f);
+		c.Lights[0].Spot = true;
+		c.Lights[0].SpotTurn = (float)NLMISC::Pi * 37.f / 180.f;
+		cases.push_back(c);
+	}
+
+	// the reference
+	std::vector<NLMISC::CBitmap> reference(cases.size());
+	{
+		CHiddenRenderWindow window(s_Size, s_Size);
+		ASSERT_TRUE(window.isValid()) << window.error();
+		CLitScene scene;
+		std::string error;
+		ASSERT_TRUE(scene.init(NL3D::UDriver::OpenGl, window.child(), cases, error)) << error;
+		scene.uscene().setSunSpecular(NLMISC::CRGBA::Black);
+		for (uint c = 0; c < cases.size(); ++c)
+		{
+			scene.setup(cases[c]);
+			EXPECT_TRUE(scene.draw(false, reference[c])) << "the render traversal drew with the light table";
+		}
+	}
+
+	CHiddenRenderWindow window(s_Size, s_Size);
+	ASSERT_TRUE(window.isValid()) << window.error();
+	CLitScene scene;
+	std::string error;
+	ASSERT_TRUE(scene.init(driverType, window.child(), cases, error)) << error;
+	ASSERT_TRUE(checkCombinedPrograms(scene, driverType, false));
+	scene.uscene().setSunSpecular(NLMISC::CRGBA::Black);
+	printf("LTCROSS|driver|case|way|max diff|pixels differing|mean legacy OpenGL|mean driver\n");
+	for (uint c = 0; c < cases.size(); ++c)
+	{
+		SCOPED_TRACE(cases[c].Name);
+		scene.setup(cases[c]);
+		for (uint way = 0; way < 2; ++way)
+		{
+			const bool lightTable = way == 1;
+			NLMISC::CBitmap picture;
+			EXPECT_TRUE(scene.draw(lightTable, picture)) << "the render traversal did not draw the way it was asked to";
+			const CPictureDiff diff = comparePictures(reference[c], picture);
+			const char *wayName = lightTable ? "light table" : "one by one";
+			printf("LTCROSS|%s|%s|%s|%u|%u|%.2f|%.2f\n", driverName(driverType), cases[c].Name.c_str(), wayName, diff.MaxDiff, diff.PixelsDiffering,
+			    diff.MeanFirst, diff.MeanSecond);
+			savePicture(picture, std::string(driverName(driverType)) + "_cross_" + cases[c].Name + (lightTable ? "_table" : "_one_by_one"));
+			const char *difference = crossDriverDifference(driverType, cases[c].Name);
+			if (difference)
+			{
+				printf("LTCROSS|%s|%s|%s|known difference: %s\n", driverName(driverType), cases[c].Name.c_str(), wayName, difference);
+				continue;
+			}
+			EXPECT_LE(diff.MaxDiff, crossDriverTolerance(driverType, lightTable))
+			    << wayName << ": " << diff.PixelsDiffering << " pixels differ from legacy OpenGL, by up to " << diff.MaxDiff << "; the mean of the channels is "
+			    << diff.MeanFirst << " with legacy OpenGL and " << diff.MeanSecond << " with " << driverName(driverType);
+		}
+	}
+	checkCombinedPrograms(scene, driverType, true);
 	fflush(stdout);
 #endif
 }
