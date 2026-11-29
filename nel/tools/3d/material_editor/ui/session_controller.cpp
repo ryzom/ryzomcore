@@ -251,9 +251,8 @@ void CSessionController::onLoadFinished(const QString &path)
 	updateDirty(document);
 	// what is wrong with the model as a whole, in one line (no dialog per texture)
 	const QString summary = document->loadSummary();
-	if (summary.isEmpty())
-		m_Window->showHint(QString("%1 open").arg(fileNameOf(path)), 5000);
-	else
+	m_Window->showHint(QString("%1 open").arg(fileNameOf(path)), 5000);
+	if (!summary.isEmpty())
 		m_Window->showError(summary);
 	if (QDir::cleanPath(path).compare(QDir::cleanPath(m_Wanted), Qt::CaseInsensitive) == 0)
 		activate(document);

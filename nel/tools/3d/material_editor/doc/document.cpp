@@ -399,19 +399,34 @@ void CDocument::refreshTextureProblems(CMaterialNode &n)
 		{
 			const CTextureSlot &slot = p.Slots[s];
 			std::vector<std::pair<TTexField, std::string>> files;
+			// which file of a multi bitmap or a cube, in the message
+			std::vector<QString> where;
 			if (slot.Kind == TexMapBitmap)
+			{
 				files.push_back(std::make_pair(TexFieldFile, slot.File));
+				where.push_back(QString());
+			}
 			else if (slot.Kind == TexMapMultiBitmap)
 			{
 				for (uint k = 0; k < NumMultiBitmapFiles; ++k)
+				{
 					if (!slot.MultiFiles[k].empty())
+					{
 						files.push_back(std::make_pair((TTexField)(TexFieldMultiFile1 + k), slot.MultiFiles[k]));
+						where.push_back(QString(" ID %1").arg(k + 1));
+					}
+				}
 			}
 			else if (slot.Kind == TexMapCube)
 			{
 				for (uint k = 0; k < NumCubeFaces; ++k)
+				{
 					if (!slot.CubeFiles[k].empty())
+					{
 						files.push_back(std::make_pair((TTexField)(TexFieldCubeFile1 + k), slot.CubeFiles[k]));
+						where.push_back(QString(" face %1").arg(k + 1));
+					}
+				}
 			}
 			for (size_t f = 0; f < files.size(); ++f)
 			{
@@ -431,7 +446,8 @@ void CDocument::refreshTextureProblems(CMaterialNode &n)
 				if (r.ok() && r.Message.empty())
 					continue;
 				problem.Severity = !r.ok() ? (slot.Enabled ? SeverityError : SeverityWarning) : SeverityInfo;
-				problem.Text = QString("Texture slot %1, '%2': %3").arg(s + 1).arg(fromUtf8(files[f].second), fromUtf8(r.Message));
+				problem.File = fromUtf8(files[f].second);
+				problem.Text = QString("Texture slot %1%2, '%3': %4").arg(s + 1).arg(where[f], problem.File, fromUtf8(r.Message));
 				problem.Remedy = fromUtf8(r.Remedy);
 				problems.push_back(problem);
 			}

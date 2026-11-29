@@ -27,6 +27,7 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QSet>
 #include <QUndoStack>
 
 #include "ui/document_binding.h"
@@ -639,6 +640,19 @@ bool CDocumentMaterialList::previewMaterial(TMaterialId id, NL3D::CMaterial &mat
 	if (!doc->buildMaterial(node->id(), NLMTLDOC::TexturesForPreview, material, &error))
 		return false;
 	usePreviewTextures(material);
+	// The material of a water shape is not drawn as a material: the water shape takes its maps. Its
+	// stages modulated together (as a water material in a Multi/Sub-Object is drawn) are near black,
+	// so the sample shows the day environment map the water reflects, unlit.
+	for (int shape = 0; shape < (int)doc->shapes().size(); ++shape)
+	{
+		if (doc->waterMaterial(shape) != node->id())
+			continue;
+		NLMISC::CSmartPtr<NL3D::ITexture> day = material.getTexture(0);
+		material.initUnlit();
+		material.setAlphaTest(false);
+		material.setTexture(0, day);
+		break;
+	}
 	return true;
 }
 
@@ -804,19 +818,23 @@ QString CDocumentBindingDocument::loadSummary() const
 	}
 	if (errors > 1)
 		parts << QString("(%1 more errors, shown with each material)").arg(errors - 1);
-	int textures = 0;
+	// files, each counted once however many fields and materials name it
+	QSet<QString> files;
 	int materials = 0;
 	for (NLMTLDOC::TNodeId id : m_Document->nodeIds())
 	{
-		int missing = 0;
+		bool missing = false;
 		for (const NLMTLDOC::SProblem &problem : m_Document->node(id)->problems())
 		{
-			if (problem.Source == NLMTLDOC::ProblemTexture && problem.Severity == NLMTLDOC::SeverityError)
-				++missing;
+			if (problem.Source == NLMTLDOC::ProblemTexture && problem.Severity == NLMTLDOC::SeverityError && !problem.File.isEmpty())
+			{
+				files.insert(problem.File.toLower());
+				missing = true;
+			}
 		}
-		textures += missing;
 		materials += missing ? 1 : 0;
 	}
+	const int textures = files.size();
 	if (textures)
 		parts << QString("%1 %2 of %3 %4 not found: the view shows the placeholder for them, the Material panel says what was looked for "
 		                 "(check the texture folders of graphics/nel.cfg).")

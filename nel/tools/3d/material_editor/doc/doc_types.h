@@ -118,6 +118,9 @@ struct SProblem
 	/// The parameter or texmap field it is about, when HasKey.
 	bool HasKey;
 	NLMTL::CParamKey Key;
+	/// The texture file a ProblemTexture is about, as authored (the same file may be named by several
+	/// fields).
+	QString File;
 
 	SProblem()
 	    : Severity(SeverityInfo)
@@ -136,7 +139,7 @@ struct SProblem
 	bool operator==(const SProblem &o) const
 	{
 		return Severity == o.Severity && Source == o.Source && Text == o.Text && Remedy == o.Remedy && HasKey == o.HasKey
-		    && (!HasKey || Key == o.Key);
+		    && (!HasKey || Key == o.Key) && File == o.File;
 	}
 };
 

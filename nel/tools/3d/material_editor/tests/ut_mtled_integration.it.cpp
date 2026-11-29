@@ -550,6 +550,20 @@ TEST(CUTMtledIntegration, waterEditsShowInTheView)
 	    || dynamic_cast<CPreviewMultiTexture *>(shown->getHeightMap(1)));
 	EXPECT_TRUE(f.target()->problems().filter("not built").isEmpty()) << f.target()->problems().join("\n").toStdString();
 
+	// the sample shows the environment map of the water, not its stages modulated to black
+	{
+		SMaterialEntry entry;
+		ASSERT_TRUE(f.active()->materials()->entry(material, entry));
+		CSampleCache *cache = f.controller()->samples();
+		cache->sample(material, entry.Revision, 64);
+		cache->flush();
+		const QImage sample = cache->sample(material, entry.Revision, 64).convertToFormat(QImage::Format_RGB32);
+		ASSERT_FALSE(sample.isNull());
+		// the middle of the sphere
+		const QColor middle = sample.pixelColor(sample.width() / 2, sample.height() / 2);
+		EXPECT_GT(middle.red() + middle.green() + middle.blue(), 60) << "the water's sample is near black";
+	}
+
 	// an edit of the bump map's scale reaches the view's shape
 	const float before = shown->getHeightMapScale(1).x;
 	f.target()->requestEdit(CParamKey(P_fBumpUScale), CParamValue::fromFloat(before * 3.f + 0.5f), SInteraction::single());
