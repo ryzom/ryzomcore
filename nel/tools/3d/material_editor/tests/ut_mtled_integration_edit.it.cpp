@@ -66,6 +66,8 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+
 using namespace NLMTL;
 
 namespace {
@@ -547,6 +549,107 @@ TEST(CUTMtledIntegration, everyPresetIsOneStep)
 	// undo all of it
 	while (f.window()->undoAction()->isEnabled())
 		f.window()->undoAction()->trigger();
+	EXPECT_FALSE(f.active()->isDirty());
+}
+
+// ---------------------------------------------------------------------------------------------
+// Blending: the passes of the view
+
+namespace {
+
+int pixelsOf(const std::vector<TMaterialId> &map, TMaterialId id)
+{
+	return (int)std::count(map.begin(), map.end(), id);
+}
+
+/// Of the pixels where a pick map had a material, how many a frame shows in the background colour:
+/// the surfaces of the material that are gone from the view.
+int vanishedPixels(const QImage &frame, const std::vector<TMaterialId> &map, TMaterialId id, const QColor &background)
+{
+	int count = 0;
+	for (size_t i = 0; i < map.size(); ++i)
+	{
+		if (map[i] != id)
+			continue;
+		const QColor p = frame.pixelColor((int)(i % (size_t)frame.width()), (int)(i / (size_t)frame.width()));
+		if (qAbs(p.red() - background.red()) <= 6 && qAbs(p.green() - background.green()) <= 6 && qAbs(p.blue() - background.blue()) <= 6)
+			++count;
+	}
+	return count;
+}
+
+} // namespace
+
+TEST(CUTMtledIntegration, aMaterialThatStartsOrStopsBlendingStaysInTheView)
+{
+	// NL3D puts an instance in the opaque pass for the materials that do not blend and in the
+	// transparent pass for those that do, when it makes the instance: a material that starts or
+	// stops blending in the editor must move its surfaces to the other pass, and picking must hit a
+	// mesh whose materials all blend
+	CEditorFixture f;
+	f.Project.writeObjModel("props/crate.obj");
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, "props/crate.obj");
+	const TMaterialId wood = f.material("Wood");
+	const TMaterialId stone = f.material("Stone");
+	CSceneBinding *scene = f.controller()->scene();
+	const NLMISC::CRGBA backgroundColour = f.window()->viewport()->core().options().Background;
+	const QColor background(backgroundColour.R, backgroundColour.G, backgroundColour.B);
+	ASSERT_TRUE(clickInGrid(f, stone));
+	f.settle();
+	CMaterialRollouts *r = f.rollouts();
+	QCheckBox *blend = static_cast<QCheckBox *>(r->control(CParamKey(P_bAlphaBlend)));
+	ASSERT_TRUE(blend && blend->isEnabled());
+	const QImage before = f.frame();
+	const std::vector<TMaterialId> beforeMap = scene->pickAll();
+	const int stonePixels = pixelsOf(beforeMap, stone);
+	const int woodPixels = pixelsOf(beforeMap, wood);
+	ASSERT_GT(stonePixels, 200);
+	ASSERT_GT(woodPixels, 200);
+	ASSERT_EQ(vanishedPixels(before, beforeMap, stone, background), 0);
+
+	// Stone blends (with the blend functions of a new NeL Material, one and one: it adds to what is
+	// behind): its surfaces are drawn, in the transparent pass
+	clickAt(blend, QPoint(6, blend->height() / 2));
+	ASSERT_TRUE(f.params().bAlphaBlend);
+	f.settle();
+	const QImage stoneBlended = f.frame();
+	saveReview(stoneBlended, "integration_blend_stone.png");
+	EXPECT_LT(vanishedPixels(stoneBlended, beforeMap, stone, background), stonePixels / 100)
+	    << "the surfaces of a material that starts blending stay in the view";
+	EXPECT_EQ(pixelsOf(scene->pickAll(), stone), stonePixels) << "picking hits a blended material";
+	// Setup Blend (source alpha, inverse source alpha) at full opacity: the picture of before
+	clickAt(r->alphaPresetButton(AlphaPresetBlend));
+	f.settle();
+	EXPECT_LT(differingPixels(before, f.frame()), stonePixels / 50);
+
+	// Wood too: every material of the mesh blends, the instance is in the transparent pass only
+	ASSERT_TRUE(clickInGrid(f, wood));
+	clickAt(blend, QPoint(6, blend->height() / 2));
+	ASSERT_TRUE(f.params().bAlphaBlend);
+	clickAt(r->alphaPresetButton(AlphaPresetBlend));
+	f.settle();
+	const QImage allBlended = f.frame();
+	saveReview(allBlended, "integration_blend_all.png");
+	EXPECT_LT(vanishedPixels(allBlended, beforeMap, wood, background), woodPixels / 100);
+	EXPECT_LT(differingPixels(before, allBlended), (stonePixels + woodPixels) / 50);
+	const std::vector<TMaterialId> map = scene->pickAll();
+	EXPECT_EQ(pixelsOf(map, stone), stonePixels) << "picking hits a mesh whose materials all blend";
+	EXPECT_EQ(pixelsOf(map, wood), woodPixels);
+	QPoint top;
+	ASSERT_TRUE(pixelOf(f, stone, top));
+	clickView(f, top);
+	EXPECT_EQ(f.controller()->editedMaterial(), stone);
+
+	// Wood stops blending again (undo), then Stone: the view as it was
+	f.window()->undoAction()->trigger();
+	f.window()->undoAction()->trigger();
+	f.settle();
+	EXPECT_LT(vanishedPixels(f.frame(), beforeMap, wood, background), woodPixels / 100) << "the surfaces of a material that stops blending stay in the view";
+	f.window()->undoAction()->trigger();
+	f.window()->undoAction()->trigger();
+	f.settle();
+	EXPECT_EQ(differingPixels(before, f.frame(), 0), 0);
 	EXPECT_FALSE(f.active()->isDirty());
 }
 

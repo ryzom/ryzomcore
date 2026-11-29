@@ -181,6 +181,9 @@ CTextureSelectDialog::CTextureSelectDialog(CThumbnailCache *cache, QWidget *pare
 	m_Filter->setClearButtonEnabled(true);
 	rightLayout->addWidget(m_Filter);
 	m_Browser = new CTextureBrowser(m_Provider, right);
+	// a cache made at the display scale (a size above the grid's 128 pixels) is drawn at its logical size
+	if (cache)
+		m_Browser->textureModel()->setThumbnailPixelRatio(qMax(1.0, (qreal)cache->thumbnailSize() / (qreal)CThumbnailCache::DefaultSize));
 	rightLayout->addWidget(m_Browser, 1);
 	splitter->addWidget(right);
 	splitter->setStretchFactor(0, 0);

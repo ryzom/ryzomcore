@@ -108,6 +108,8 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 		onDriverReady();
 	connect(viewport, &CViewportWidget::driverReady, this, &CSessionController::onDriverReady);
 	connect(viewport, &CViewportWidget::frameStarted, m_Scene, &CSceneBinding::beforeFrame);
+	// the samples are drawn at the display scale of the window, which can change while it runs
+	connect(viewport, &CViewportWidget::pixelRatioChanged, this, [this](qreal ratio) { m_Grid->setPixelRatio(ratio); });
 	connect(viewport, &CViewportWidget::clicked, this, &CSessionController::onViewClicked);
 
 	connect(m_Session, &IDocumentSession::loadStarted, this, &CSessionController::onLoadStarted);

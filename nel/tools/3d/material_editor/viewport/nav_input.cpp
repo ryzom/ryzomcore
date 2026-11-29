@@ -123,6 +123,13 @@ void CNavInput::mouseMove(const QPointF &position, const QSizeF &size, Qt::Mouse
 	m_Listener(NLMISC::CEventMouseMove(x, y, (NLMISC::TMouseButton)buttonMask(buttons, modifiers), nullptr));
 }
 
+int CNavInput::wheelDelta(const QPoint &angleDelta, Qt::KeyboardModifiers modifiers)
+{
+	if (angleDelta.y() == 0 && (modifiers & Qt::AltModifier))
+		return angleDelta.x();
+	return angleDelta.y();
+}
+
 void CNavInput::wheel(const QPointF &position, const QSizeF &size, int angleDelta, Qt::MouseButtons buttons, Qt::KeyboardModifiers modifiers)
 {
 	if (angleDelta == 0)

@@ -38,6 +38,7 @@
 #include <nel/3d/channel_mixer.h>
 #include <nel/3d/mesh_base.h>
 #include <nel/3d/mesh_base_instance.h>
+#include <nel/3d/mesh_multi_lod_instance.h>
 #include <nel/3d/texture_mem.h>
 #include <nel/3d/transform_shape.h>
 
@@ -74,6 +75,29 @@ NL3D::CMaterial pickMaterial(uint32 code, bool doubleSided)
 	material.setBlend(false);
 	material.setAlphaTest(false);
 	return material;
+}
+
+/// The render passes of an instance from the materials it has now, by the rule NL3D sets them with
+/// when it makes the instance from its shape (CMeshBase::compileRunTime): in the opaque pass when
+/// one of its materials does not blend, in the transparent pass when one blends; each pass then
+/// draws the materials whose blend flag matches it. The flag is CMaterial::getBlend() alone (Alpha
+/// Blend of the NeL Material; opacity, blend functions and alpha test do not move a material to
+/// another pass). A multi LOD instance keeps the passes the view gives it (both).
+void updatePasses(NL3D::CMeshBaseInstance *instance)
+{
+	if (!instance || dynamic_cast<NL3D::CMeshMultiLodInstance *>(instance))
+		return;
+	bool opaque = false;
+	bool transparent = false;
+	for (uint i = 0; i < instance->Materials.size(); ++i)
+	{
+		if (instance->Materials[i].getBlend())
+			transparent = true;
+		else
+			opaque = true;
+	}
+	instance->setOpacity(opaque);
+	instance->setTransparency(transparent);
 }
 
 NLMISC::CRGBA mix(const NLMISC::CRGBA &a, const NLMISC::CRGBA &b, float t)
@@ -134,6 +158,9 @@ void CSceneBinding::unload()
 
 void CSceneBinding::load()
 {
+	// playing goes on with what comes (another model, the file again after a revert), so that Play
+	// says what the view does
+	const bool playing = m_Playing;
 	unload();
 	if (!m_Document)
 	{
@@ -147,7 +174,14 @@ void CSceneBinding::load()
 	// a new model: the three-quarter view on all of it
 	m_Core->resetView();
 	refreshMaterials();
-	emit animationAvailable(hasAnimation());
+	const bool animated = hasAnimation();
+	if (playing && animated)
+	{
+		m_Playing = true;
+		setupAnimations();
+		m_PlayClock.start();
+	}
+	emit animationAvailable(animated);
 }
 
 void CSceneBinding::addNode(const SPreviewNode &node)
@@ -225,6 +259,8 @@ void CSceneBinding::assign(TMaterialId id, const NL3D::CMaterial &material)
 		if (!instance || place.second >= instance->Materials.size())
 			continue;
 		instance->Materials[place.second] = shown;
+		// a material that starts or stops blending moves its surfaces to the other pass
+		updatePasses(instance);
 		// an animated material puts the defaults of its shape back on every evaluation: they follow the edit
 		NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>((NL3D::IShape *)instance->Shape);
 		if (NL3D::CMaterialBase *animated = mesh ? mesh->getAnimatedMaterial(place.second) : nullptr)
@@ -395,6 +431,8 @@ bool CSceneBinding::drawPickFrame(NLMISC::CBitmap &frame, std::vector<TMaterialI
 			saved.push_back(entry);
 			instance->Materials[i] = pickMaterial(code, entry.Material.getDoubleSided());
 		}
+		// the pick colours are opaque: a mesh whose materials all blend is drawn in the opaque pass too
+		updatePasses(instance);
 	}
 	// the view of the drawing as the user sees it, on black
 	const SViewportOptions options = m_Core->options();
@@ -407,6 +445,8 @@ bool CSceneBinding::drawPickFrame(NLMISC::CBitmap &frame, std::vector<TMaterialI
 	m_Core->setOptions(options);
 	for (const SSaved &entry : saved)
 		entry.Instance->Materials[entry.Index] = entry.Material;
+	for (const SSaved &entry : saved)
+		updatePasses(entry.Instance);
 	for (NL3D::UInstance &handle : hidden)
 		handle.show();
 	return drawn;

@@ -124,7 +124,13 @@ void CViewportWidget::showEvent(QShowEvent *event)
 			m_WatchedWindow->removeEventFilter(this);
 		m_WatchedWindow = window();
 		m_WatchedWindow->installEventFilter(this);
+#if QT_VERSION < QT_VERSION_CHECK(6, 6, 0)
+		// before Qt 6.6 a widget gets no event of its own when the display scale changes
+		if (QWindow *handle = m_WatchedWindow->windowHandle())
+			connect(handle, &QWindow::screenChanged, this, [this]() { updateDrawingSize(); }, Qt::UniqueConnection);
+#endif
 	}
+	m_PixelRatio = devicePixelRatioF();
 	if (!m_CreationTried)
 	{
 		// once the window has its place and size
@@ -211,10 +217,34 @@ void CViewportWidget::renderFrame()
 void CViewportWidget::resizeEvent(QResizeEvent *event)
 {
 	QWidget::resizeEvent(event);
+	updateDrawingSize();
+}
+
+void CViewportWidget::updateDrawingSize()
+{
 	const QSize size = devicePixelSize();
 	if (m_Hidden)
 		m_Hidden->resize(size.width(), size.height());
 	m_Core.resize((uint32)size.width(), (uint32)size.height());
+	if (devicePixelRatioF() != m_PixelRatio)
+	{
+		m_PixelRatio = devicePixelRatioF();
+		emit pixelRatioChanged(m_PixelRatio);
+	}
+}
+
+bool CViewportWidget::event(QEvent *event)
+{
+	const bool result = QWidget::event(event);
+	// Another display scale (the window moved to another monitor, the scale of the system changed)
+	// keeps the logical size, so no resize comes: the drawing size of the driver follows here
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+	if (event->type() == QEvent::DevicePixelRatioChange)
+		updateDrawingSize();
+#endif
+	if (event->type() == QEvent::ScreenChangeInternal)
+		updateDrawingSize();
+	return result;
 }
 
 QImage CViewportWidget::grabFrame(QString *error)
@@ -297,7 +327,7 @@ void CViewportWidget::mouseMoveEvent(QMouseEvent *event)
 
 void CViewportWidget::wheelEvent(QWheelEvent *event)
 {
-	m_Input.wheel(event->position(), QSizeF(size()), event->angleDelta().y(), event->buttons(), event->modifiers());
+	m_Input.wheel(event->position(), QSizeF(size()), CNavInput::wheelDelta(event->angleDelta(), event->modifiers()), event->buttons(), event->modifiers());
 	event->accept();
 }
 

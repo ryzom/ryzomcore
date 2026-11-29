@@ -30,6 +30,7 @@
 
 #include <nel/misc/types_nl.h>
 
+#include <QPoint>
 #include <QPointF>
 #include <QSizeF>
 #include <Qt>
@@ -71,6 +72,9 @@ public:
 	static void viewPosition(const QPointF &position, const QSizeF &size, float &x, float &y);
 	/// The action of a key with exactly these modifiers (keypad and group switch do not count).
 	static TKeyAction keyAction(int key, Qt::KeyboardModifiers modifiers);
+	/// The wheel steps of a wheel event: its vertical angle; with Alt held, the platform of Windows
+	/// reports a vertical wheel as horizontal, so the horizontal angle when there is no vertical one.
+	static int wheelDelta(const QPoint &angleDelta, Qt::KeyboardModifiers modifiers);
 
 	/// `button` is the one that changed, `buttons` all held after the change.
 	void mousePress(const QPointF &position, const QSizeF &size, Qt::MouseButton button, Qt::KeyboardModifiers modifiers);
