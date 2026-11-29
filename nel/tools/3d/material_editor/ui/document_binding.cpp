@@ -169,11 +169,9 @@ QStringList CDocumentEditTarget::problems() const
 	const NLMTLDOC::CMaterialNode *node = doc ? doc->node(m_Node) : nullptr;
 	if (!node)
 		return lines;
+	// information too: what the view does not show of the material (a water material) is said there
 	for (const NLMTLDOC::SProblem &problem : node->problems())
-	{
-		if (problem.Severity != NLMTLDOC::SeverityInfo)
-			lines << problemText(problem);
-	}
+		lines << problemText(problem);
 	return lines;
 }
 
@@ -185,7 +183,13 @@ STextureResolution CDocumentEditTarget::resolveTexture(const std::string &author
 		resolution.Message = "No file is set.";
 		return resolution;
 	}
-	const NLPIPELINE::CAssetPathResult result = m_Owner->docSession()->assetPaths().resolveTexture(authored);
+	NLPIPELINE::CAssetPathResult result = m_Owner->docSession()->assetPaths().resolveTexture(authored);
+	if (!result.ok())
+	{
+		// the folders may have changed since they were listed
+		m_Owner->docSession()->forgetListings();
+		result = m_Owner->docSession()->assetPaths().resolveTexture(authored);
+	}
 	if (result.ok())
 		resolution.Path = fromStd(result.Path);
 	resolution.Message = fromStd(result.Message);
@@ -306,7 +310,9 @@ void CDocumentEditTarget::requestPreset(TPresetKind kind, sint32 value)
 
 bool CDocumentEditTarget::authoredOf(const QString &absolutePath, std::string &authored, QString &error) const
 {
-	// the string a .max file stores: 'R:\graphics\<relative path>' with the case of the file system
+	// the string a .max file stores: 'R:\graphics\<relative path>' with the case of the file system; a file
+	// chosen now may be newer than the folder listings
+	m_Owner->docSession()->forgetListings();
 	const NLPIPELINE::CAssetPathResult result = m_Owner->docSession()->assetPaths().toAuthoredPath(NLMTLDOC::toUtf8(absolutePath));
 	if (!result.ok())
 	{

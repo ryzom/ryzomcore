@@ -45,8 +45,10 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
 - `--script` and `--offscreen` are for tests; `--settings` keeps the settings in an ini file instead
   of the user's store, so a test leaves the user's settings alone. The commands are listed in
   `script_runner.h`.
-- `--probe` is reserved for the child process that loads a file for the editor: it prints
-  "probe not implemented" and exits with code 2 until the loaders are in.
+- `--probe <file>` is the child process that loads a file for the editor (`doc/probe.h`): it loads
+  and builds the file as the document backends do, without a window or a driver, prints one
+  `PROBE` line (ok, or failed with the reason) and exits with 0 or 1; a file the libraries stop on
+  ends it with their exit code. The editor reads the result before it loads the file itself.
 - `--write-icon <dir>` writes the application icon at the sizes of the `.ico`. The `.ico` is packed
   from them with Pillow (the externals' Python):
   `Image.open("nl_material_editor_256.png").save("nl_material_editor.ico", sizes=[(16,16), (20,20), (24,24), (32,32), (40,40), (48,48), (64,64), (128,128), (256,256)])`.
