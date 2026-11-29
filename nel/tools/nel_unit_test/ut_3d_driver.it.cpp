@@ -29,7 +29,11 @@
 #include <nel/misc/plane.h>
 #include <nel/misc/time_nl.h>
 
+#include <nel/3d/bloom_effect.h>
 #include <nel/3d/driver_user.h>
+#include <nel/3d/gpu_skin_vp.h>
+#include <nel/3d/landscapevb_allocator.h>
+#include <nel/3d/vegetable_def.h>
 #include <nel/3d/light.h>
 #include <nel/3d/material.h>
 #include <nel/3d/mesh.h>
@@ -1104,12 +1108,55 @@ void testOcclusionQuery(CDriverIT<D> &)
 }
 
 // ***************************************************************************
+// Tests in a process of their own
+
+#ifdef NL_OS_WINDOWS
+/** Runs one test in a process of its own, with the tests of the other drivers out of its way: the vertex
+ * programs of the engine (the wind tree's among them) are static and belong to the first driver that compiles
+ * them, and a test may need a driver whose state no test before it has touched. Returns RunHere when this is that
+ * process, RanElsewhere or SkippedElsewhere when the test ran in its own. */
+enum TOwnProcess
+{
+	RunHere,
+	RanElsewhere,
+	SkippedElsewhere
+};
+
+TOwnProcess runInOwnProcess(const char *suite, const char *test)
+{
+	char value[8];
+	if (GetEnvironmentVariableA("NL_3D_DRIVER_IT_OWN_PROCESS", value, sizeof(value)) > 0)
+		return RunHere;
+	char exe[MAX_PATH];
+	GetModuleFileNameA(nullptr, exe, MAX_PATH);
+	std::string command = toString("\"\"%s\" --gtest_filter=%s.%s\"", exe, suite, test);
+	SetEnvironmentVariableA("NL_3D_DRIVER_IT_OWN_PROCESS", "1");
+	FILE *child = _popen(command.c_str(), "r");
+	SetEnvironmentVariableA("NL_3D_DRIVER_IT_OWN_PROCESS", nullptr);
+	if (!child)
+	{
+		ADD_FAILURE() << "the process of " << suite << "." << test << " cannot be started";
+		return RanElsewhere;
+	}
+	std::string output;
+	char buffer[512];
+	while (fgets(buffer, sizeof(buffer), child))
+		output += buffer;
+	const int code = _pclose(child);
+	std::cout << output;
+	if (output.find("[  SKIPPED ]") != std::string::npos && code == 0)
+		return SkippedElsewhere;
+	EXPECT_EQ(code, 0) << suite << "." << test << " failed in its own process";
+	return RanElsewhere;
+}
+#endif
+
+// ***************************************************************************
 // A texture as render target, then drawn
 
-template <TTestDriver D>
-void testRenderTarget(CDriverIT<D> &)
+/// Draws into a texture target, then the target full screen; name says what came before, for the pictures
+void checkRenderTarget(IDriver *drv, TTestDriver d, const char *name)
 {
-	IDriver *drv = CDriverIT<D>::s_Driver->driver();
 	// a frame buffer object target, as the render target manager of the engine makes them
 	CSmartPtr<CTextureOffscreen> target = new CTextureOffscreen();
 	target->setRenderTarget(true);
@@ -1118,7 +1165,7 @@ void testRenderTarget(CDriverIT<D> &)
 	target->setFilterMode(ITexture::Nearest, ITexture::NearestMipMapOff);
 	target->setWrapS(ITexture::Clamp);
 	target->setWrapT(ITexture::Clamp);
-	ASSERT_TRUE(drv->setupTexture(*target));
+	EXPECT_TRUE(drv->setupTexture(*target));
 
 	CVertexBuffer upperVb, quadVb;
 	CIndexBuffer upperIb, quadIb;
@@ -1135,7 +1182,10 @@ void testRenderTarget(CDriverIT<D> &)
 	CBitmap picture;
 	for (uint frame = 0; frame < 2; ++frame)
 	{
-		ASSERT_TRUE(drv->setRenderTarget(target, 0, 0, 64, 64));
+		const bool set = drv->setRenderTarget(target, 0, 0, 64, 64);
+		EXPECT_TRUE(set) << "no render target";
+		if (!set)
+			return;
 		drv->clear2D(CRGBA(200, 30, 160));
 		drv->clearZBuffer();
 		setupFrontView(drv, 64, 64);
@@ -1143,14 +1193,14 @@ void testRenderTarget(CDriverIT<D> &)
 		CBitmap targetPicture;
 		drv->getBuffer(targetPicture);
 		if (frame == 1)
-			savePicture(targetPicture, toString("%s_render_target_itself.tga", testDriverName(D)));
+			savePicture(targetPicture, toString("%s_%s_itself.tga", testDriverName(d), name));
 		drv->setRenderTarget(nullptr);
 		beginFrame(drv);
 		setupFrontView(drv, s_Size, s_Size);
 		drawMesh(drv, quadVb, quadIb, textured);
 		endFrame(drv, picture);
 	}
-	savePicture(picture, toString("%s_render_target.tga", testDriverName(D)));
+	savePicture(picture, toString("%s_%s.tga", testDriverName(d), name));
 	// the target was drawn with its upper half green and lower half magenta, then shown full screen: which half
 	// comes on top depends on where the driver has the first row of a render target (textureCoordinateAlternativeMode)
 	const CRGBA upper = pixelAt(picture, s_Size / 2, s_Size / 4);
@@ -1161,6 +1211,72 @@ void testRenderTarget(CDriverIT<D> &)
 	std::cout << "  the render target shows " << (upright ? "upright" : (flipped ? "upside down" : "neither way")) << " through texture coordinates from the top, alternative mode "
 	          << (drv->textureCoordinateAlternativeMode() ? "on" : "off") << std::endl;
 	EXPECT_TRUE(upright || flipped) << "upper " << upper.toString() << ", lower " << lower.toString();
+}
+
+template <TTestDriver D>
+void testRenderTarget(CDriverIT<D> &)
+{
+	// a driver of its own: what the tests before it leave in the driver's state is not the render target's matter
+	// (see stateAfterLightmap)
+#ifndef NL_OS_WINDOWS
+	GTEST_SKIP() << "the hidden window of the driver tests is made on Windows only";
+#else
+	const TOwnProcess own = runInOwnProcess(testing::UnitTest::GetInstance()->current_test_info()->test_suite_name(), "renderTarget");
+	if (own == SkippedElsewhere)
+		GTEST_SKIP() << "skipped in its own process";
+	if (own == RanElsewhere)
+		return;
+	checkRenderTarget(CDriverIT<D>::s_Driver->driver(), D, "render_target");
+#endif
+}
+
+// ***************************************************************************
+// Drawing after a specular material and then a material of one lightmap. The Direct3D driver did not draw right after
+// this sequence (unlit colours far too dark and with another alpha, nothing at all into a render target), until other
+// materials had been drawn: cube_reflect_stage0 before lightmap_1 does the same, lightmap_1 alone or before the
+// specular material does not.
+
+template <TTestDriver D>
+void testStateAfterLightmap(CDriverIT<D> &)
+{
+	// a driver of its own: the state this leaves is not for the tests after it
+#ifndef NL_OS_WINDOWS
+	GTEST_SKIP() << "the hidden window of the driver tests is made on Windows only";
+#else
+	const TOwnProcess own = runInOwnProcess(testing::UnitTest::GetInstance()->current_test_info()->test_suite_name(), "stateAfterLightmap");
+	if (own == SkippedElsewhere)
+		GTEST_SKIP() << "skipped in its own process";
+	if (own == RanElsewhere)
+		return;
+	IDriver *drv = CDriverIT<D>::s_Driver->driver();
+	const char *sequence[] = { "specular_shader", "lightmap_1" };
+	for (uint s = 0; s < 2; ++s)
+		for (uint c = 0; c < sizeof(s_MaterialCases) / sizeof(s_MaterialCases[0]); ++c)
+			if (strcmp(s_MaterialCases[c].Name, sequence[s]) == 0)
+			{
+				CBitmap before;
+				renderMaterialCase(drv, s_MaterialCases[c], before);
+			}
+	// an unlit rectangle of one colour
+	CVertexBuffer vb;
+	CIndexBuffer ib;
+	buildRect(vb, ib, -0.5f, -0.5f, 0.5f, 0.5f, 0.f, 1, 0);
+	CMaterial colour;
+	colour.initUnlit();
+	colour.setDoubleSided(true);
+	colour.setColor(CRGBA(220, 20, 20));
+	beginFrame(drv);
+	setupFrontView(drv, s_Size, s_Size);
+	drawMesh(drv, vb, ib, colour);
+	CBitmap picture;
+	endFrame(drv, picture);
+	savePicture(picture, toString("%s_after_lightmap.tga", testDriverName(D)));
+	const CRGBA middle = pixelAt(picture, s_Size / 2, s_Size / 2);
+	std::cout << "  an unlit rectangle after a specular and a lightmap material: " << middle.toString() << std::endl;
+	EXPECT_TRUE(nearColor(middle, CRGBA(220, 20, 20), 3)) << middle.toString();
+	// and into a render target
+	checkRenderTarget(drv, D, "render_target_after_lightmap");
+#endif
 }
 
 // ***************************************************************************
@@ -1456,46 +1572,6 @@ CMesh *buildWindTreeMesh()
 	return mesh;
 }
 
-#ifdef NL_OS_WINDOWS
-/** Runs one test in a process of its own, with the tests of the other drivers out of its way: the vertex
- * programs of the engine (the wind tree's among them) are static and belong to the first driver that compiles
- * them. Returns RunHere when this is that process, RanElsewhere or SkippedElsewhere when the test ran in its own. */
-enum TOwnProcess
-{
-	RunHere,
-	RanElsewhere,
-	SkippedElsewhere
-};
-
-TOwnProcess runInOwnProcess(const char *suite, const char *test)
-{
-	char value[8];
-	if (GetEnvironmentVariableA("NL_3D_DRIVER_IT_OWN_PROCESS", value, sizeof(value)) > 0)
-		return RunHere;
-	char exe[MAX_PATH];
-	GetModuleFileNameA(nullptr, exe, MAX_PATH);
-	std::string command = toString("\"\"%s\" --gtest_filter=%s.%s\"", exe, suite, test);
-	SetEnvironmentVariableA("NL_3D_DRIVER_IT_OWN_PROCESS", "1");
-	FILE *child = _popen(command.c_str(), "r");
-	SetEnvironmentVariableA("NL_3D_DRIVER_IT_OWN_PROCESS", nullptr);
-	if (!child)
-	{
-		ADD_FAILURE() << "the process of " << suite << "." << test << " cannot be started";
-		return RanElsewhere;
-	}
-	std::string output;
-	char buffer[512];
-	while (fgets(buffer, sizeof(buffer), child))
-		output += buffer;
-	const int code = _pclose(child);
-	std::cout << output;
-	if (output.find("[  SKIPPED ]") != std::string::npos && code == 0)
-		return SkippedElsewhere;
-	EXPECT_EQ(code, 0) << suite << "." << test << " failed in its own process";
-	return RanElsewhere;
-}
-#endif
-
 template <TTestDriver D>
 void testWindTree(CDriverIT<D> &)
 {
@@ -1585,11 +1661,268 @@ void testWindTree(CDriverIT<D> &)
 		EXPECT_EQ(stats.FailedDraws, 0u);
 		EXPECT_EQ(stats.UnlinkedDraws, 0u);
 	}
+
+	// the same scene with the bloom of the client: its blur vertex program with the driver's pixel programs
+	if (idrv->supportBloomEffect())
+	{
+		const size_t bloomLogStart = log.size();
+		CBloomEffect::getInstance().setDriver(drv);
+		CBloomEffect::getInstance().setScene(scene);
+		CBloomEffect::getInstance().init();
+		CBitmap bloomed;
+		for (uint frame = 0; frame < 4; ++frame)
+		{
+			const bool target = drv->beginDefaultRenderTarget();
+			ASSERT_TRUE(target) << "no render target for the bloom";
+			drv->clearBuffers(s_Background);
+			scene->animate((TGlobalAnimationTime)frame * 0.1);
+			scene->render();
+			CBloomEffect::getInstance().applyBloom();
+			drv->endDefaultRenderTarget(scene);
+			drv->getBuffer(bloomed);
+			drv->swapBuffers();
+		}
+		savePicture(bloomed, toString("%s_wind_tree_bloom.tga", testDriverName(D)));
+		const std::vector<std::string> bloomProblems = problemLines(log.lines(bloomLogStart));
+		for (size_t i = 0; i < bloomProblems.size(); ++i)
+			std::cout << "  [" << testDriverName(D) << " bloom] " << bloomProblems[i] << std::endl;
+		EXPECT_TRUE(bloomProblems.empty());
+		uint drawn = 0;
+		for (uint y = 0; y < s_Size; ++y)
+			for (uint x = 0; x < s_Size; ++x)
+				drawn += nearColor(pixelAt(bloomed, x, y), s_Background, 3) ? 0 : 1;
+		std::cout << "  with bloom: " << drawn << " pixels besides the background" << std::endl;
+		EXPECT_GT(drawn, 200u) << "nothing drawn with the bloom";
+		if (idrv->getProgramStats(stats))
+		{
+			std::cout << "  programs: " << formatProgramStats(stats) << std::endl;
+			EXPECT_EQ(stats.FailedDraws, 0u);
+			EXPECT_EQ(stats.UnlinkedDraws, 0u);
+			EXPECT_EQ(stats.PerMaterialDraws, 0u);
+		}
+	}
 	scene->deleteInstance(tree);
 	drv->deleteScene(scene);
 	drv->release();
 	delete drv;
 	log.detach();
+#endif
+}
+
+// ***************************************************************************
+// The other vertex programs of the engine that the driver links with its pixel programs: the landscape and the
+// vegetables (NeL vertex programs, translated by the driver) and the inserts of the GPU skinning (spliced into the
+// driver's vertex program). The per-pixel lighting of the meshes is a NeL vertex program too, which the OpenGL 3
+// driver does not take (supportPerPixelLighting); the water's programs come with pixel programs of their own. Their
+// uniforms are left as they are: this is about compiling, linking and drawing, not about the picture.
+
+} // namespace
+
+namespace NL3D {
+// the parts of the vegetable programs (vegetable_manager.cpp)
+extern const char *NL3D_FastBendProgram;
+extern const char *NL3D_BendProgramP0;
+extern const char *NL3D_BendProgramP1;
+extern const char *NL3D_LightedStartVegetableProgram;
+extern const char *NL3D_UnlitVegetableProgram;
+extern const char *NL3D_UnlitAlphaBlendVegetableProgram;
+extern const char *NL3D_CommonEndVegetableProgram;
+extern const char *NL3D_VegetableProgramFog;
+}
+
+namespace {
+
+// The program of CVegetableManager, which keeps its class to itself: the same text and the same parameter indices as
+// CVertexProgramVeget
+class CTestVegetableProgram : public CVertexProgram
+{
+public:
+	CTestVegetableProgram(uint vpType, bool fogEnabled)
+	{
+		CSource *source = new CSource();
+		source->Profile = nelvp;
+		source->DisplayName = "nelvp/Veget";
+		std::string text;
+		const bool lighted = vpType == NL3D_VEGETABLE_RDRPASS_LIGHTED || vpType == NL3D_VEGETABLE_RDRPASS_LIGHTED_2SIDED;
+		if (lighted)
+		{
+			source->DisplayName += "/Bend";
+			text = std::string(NL3D_BendProgramP0) + NL3D_BendProgramP1;
+		}
+		else
+		{
+			source->DisplayName += "/FastBend";
+			text = NL3D_FastBendProgram;
+		}
+		switch (vpType)
+		{
+		case NL3D_VEGETABLE_RDRPASS_LIGHTED:
+		case NL3D_VEGETABLE_RDRPASS_LIGHTED_2SIDED:
+			source->DisplayName += "/Lighted";
+			text += NL3D_LightedStartVegetableProgram;
+			break;
+		case NL3D_VEGETABLE_RDRPASS_UNLIT:
+		case NL3D_VEGETABLE_RDRPASS_UNLIT_2SIDED:
+			source->DisplayName += "/Unlit";
+			text += NL3D_UnlitVegetableProgram;
+			break;
+		case NL3D_VEGETABLE_RDRPASS_UNLIT_2SIDED_ZSORT:
+			source->DisplayName += "/UnlitAlphaBlend";
+			text += NL3D_UnlitAlphaBlendVegetableProgram;
+			break;
+		}
+		text += NL3D_CommonEndVegetableProgram;
+		if (fogEnabled)
+		{
+			source->DisplayName += "/Fog";
+			text += NL3D_VegetableProgramFog;
+		}
+		text += "\nEND\n";
+		source->setSource(text);
+		source->ParamIndices["modelViewProjection"] = 0;
+		source->ParamIndices["fog"] = 6;
+		source->ParamIndices["programConstants0"] = 8;
+		source->ParamIndices["directionalLight"] = 9;
+		source->ParamIndices["viewCenter"] = 10;
+		source->ParamIndices["negInvTransDist"] = 11;
+		source->ParamIndices["angleAxis"] = 16;
+		source->ParamIndices["wind"] = 17;
+		source->ParamIndices["cosCoeff0"] = 18;
+		source->ParamIndices["cosCoeff1"] = 19;
+		source->ParamIndices["cosCoeff2"] = 20;
+		source->ParamIndices["quatConstants"] = 21;
+		source->ParamIndices["piConstants"] = 22;
+		source->ParamIndices["lutSize"] = 23;
+		for (uint i = 0; i < NL3D_VEGETABLE_VP_LUT_SIZE; ++i)
+			source->ParamIndices[toString("lut[%i]", i)] = 32 + i;
+		addSource(source);
+	}
+};
+
+template <TTestDriver D>
+void testEngineVertexPrograms(CDriverIT<D> &)
+{
+#ifndef NL_OS_WINDOWS
+	GTEST_SKIP() << "the hidden window of the driver tests is made on Windows only";
+#else
+	// the skinning inserts are static programs of the engine (see runInOwnProcess)
+	const TOwnProcess own = runInOwnProcess(testing::UnitTest::GetInstance()->current_test_info()->test_suite_name(), "engineVertexPrograms");
+	if (own == SkippedElsewhere)
+		GTEST_SKIP() << "skipped in its own process";
+	if (own == RanElsewhere)
+		return;
+	IDriver *drv = CDriverIT<D>::s_Driver->driver();
+	struct CProgram
+	{
+		const char *Name;
+		CSmartPtr<CVertexProgram> Program;
+		bool Insert;
+	};
+	std::vector<CProgram> programs;
+	if (drv->supportVertexProgram(IProgram::nelvp))
+	{
+		CProgram p;
+		p.Insert = false;
+		p.Name = "landscape far 0";
+		p.Program = new CVertexProgramLandscape(CLandscapeVBAllocator::Far0);
+		programs.push_back(p);
+		p.Name = "landscape far 1";
+		p.Program = new CVertexProgramLandscape(CLandscapeVBAllocator::Far1);
+		programs.push_back(p);
+		p.Name = "landscape tile";
+		p.Program = new CVertexProgramLandscape(CLandscapeVBAllocator::Tile);
+		programs.push_back(p);
+		p.Name = "landscape tile with lightmap";
+		p.Program = new CVertexProgramLandscape(CLandscapeVBAllocator::Tile, true);
+		programs.push_back(p);
+		p.Name = "vegetable, lighted";
+		p.Program = new CTestVegetableProgram(NL3D_VEGETABLE_RDRPASS_LIGHTED, false);
+		programs.push_back(p);
+		p.Name = "vegetable, lighted, fog";
+		p.Program = new CTestVegetableProgram(NL3D_VEGETABLE_RDRPASS_LIGHTED, true);
+		programs.push_back(p);
+		p.Name = "vegetable, unlit";
+		p.Program = new CTestVegetableProgram(NL3D_VEGETABLE_RDRPASS_UNLIT, false);
+		programs.push_back(p);
+		p.Name = "vegetable, unlit, fog";
+		p.Program = new CTestVegetableProgram(NL3D_VEGETABLE_RDRPASS_UNLIT, true);
+		programs.push_back(p);
+		p.Name = "vegetable, unlit, blended";
+		p.Program = new CTestVegetableProgram(NL3D_VEGETABLE_RDRPASS_UNLIT_2SIDED_ZSORT, false);
+		programs.push_back(p);
+		p.Name = "vegetable, unlit, blended, fog";
+		p.Program = new CTestVegetableProgram(NL3D_VEGETABLE_RDRPASS_UNLIT_2SIDED_ZSORT, true);
+		programs.push_back(p);
+	}
+	if (drv->supportVertexProgram(IProgram::glsl3vi))
+	{
+		CProgram p;
+		p.Insert = true;
+		p.Name = "GPU skinning insert";
+		p.Program = getGPUSkinInsertVP();
+		programs.push_back(p);
+		p.Name = "GPU skinning insert, simple";
+		p.Program = getGPUSkinSimpleInsertVP();
+		programs.push_back(p);
+	}
+	if (programs.empty())
+		GTEST_SKIP() << "the driver has neither NeL vertex programs nor vertex program inserts";
+
+	CVertexBuffer vb;
+	CIndexBuffer ib;
+	buildRect(vb, ib, -0.8f, -0.8f, 0.8f, 0.8f, 0.f, 2, TestVertexNormal | TestVertexColor | TestVertexUV0 | TestVertexUV1);
+	CSmartPtr<ITexture> texture = makeChecker(CRGBA(200, 120, 40), CRGBA::White);
+	CMaterial mat;
+	mat.initUnlit();
+	mat.setDoubleSided(true);
+	mat.setTexture(0, texture);
+	CTestDriver *d = CDriverIT<D>::s_Driver;
+	for (size_t i = 0; i < programs.size(); ++i)
+	{
+		const size_t logStart = d->log().size();
+		IDriver::CProgramStats before;
+		drv->getProgramStats(before);
+		// with and without fog, with and without a clip plane: the variants the driver links them into
+		for (uint pass = 0; pass < 4; ++pass)
+		{
+			beginFrame(drv);
+			setupFrontView(drv, s_Size, s_Size);
+			drv->enableFog((pass & 1) != 0);
+			if (pass & 2)
+			{
+				CPlane plane;
+				plane.make(CVector::K, CVector::Null);
+				drv->setClipPlane(0, plane);
+				drv->enableClipPlane(0, true);
+			}
+			if (programs[i].Insert)
+				drv->bindUniformBuffer(UBBindingSkeleton, getGPUSkinBoneUBO());
+			EXPECT_TRUE(drv->activeVertexProgram(programs[i].Program)) << programs[i].Name;
+			drawMesh(drv, vb, ib, mat);
+			drv->activeVertexProgram(nullptr);
+			drv->enableClipPlane(0, false);
+			drv->enableFog(false);
+			CBitmap picture;
+			endFrame(drv, picture);
+		}
+		const std::vector<std::string> problems = problemLines(d->log().lines(logStart));
+		for (size_t k = 0; k < problems.size(); ++k)
+			std::cout << "  [" << testDriverName(D) << " " << programs[i].Name << "] " << problems[k] << std::endl;
+		EXPECT_TRUE(problems.empty()) << programs[i].Name;
+		IDriver::CProgramStats stats;
+		if (drv->getProgramStats(stats))
+		{
+			EXPECT_EQ(stats.FailedDraws, before.FailedDraws) << programs[i].Name << ": " << formatProgramStats(stats);
+			EXPECT_EQ(stats.UnlinkedDraws, before.UnlinkedDraws) << programs[i].Name << ": " << formatProgramStats(stats);
+			EXPECT_EQ(stats.PerMaterialDraws, before.PerMaterialDraws) << programs[i].Name << ": " << formatProgramStats(stats);
+			std::cout << "  " << programs[i].Name << ": " << (stats.LinkedDraws - before.LinkedDraws) << " linked draws, "
+			          << (stats.SeparableDraws - before.SeparableDraws) << " separable" << std::endl;
+		}
+		else
+		{
+			std::cout << "  " << programs[i].Name << ": drawn" << std::endl;
+		}
+	}
 #endif
 }
 
@@ -1772,5 +2105,7 @@ NL_DRIVER_TEST(compressedTextures, testCompressedTextures)
 NL_DRIVER_TEST(states, testStates)
 NL_DRIVER_TEST(streamedVertices, testStreamedVertices)
 NL_DRIVER_TEST(antiAlias, testAntiAlias)
+NL_DRIVER_TEST(stateAfterLightmap, testStateAfterLightmap)
 NL_DRIVER_TEST(windTree, testWindTree)
+NL_DRIVER_TEST(engineVertexPrograms, testEngineVertexPrograms)
 NL_DRIVER_TEST(drawCost, testDrawCost)
