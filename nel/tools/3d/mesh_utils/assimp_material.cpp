@@ -120,13 +120,15 @@ void assimpMaterial(NL3D::CMaterial &mat, CMeshUtilsContext &context, const aiMa
 	
 	for (unsigned int ti = 0; ti < texCount; ++ti)
 	{
+		// GetTexture writes only what the material has (a glTF material has no texture operation), and
+		// one mapping mode per axis
 		aiString path;
-		aiTextureMapping mapping;
-		unsigned int uvindex;
-		float blend; // Partially supported
-		aiTextureOp op;
-		aiTextureMapMode mapmode;
-		if (am->GetTexture(aiTextureType_DIFFUSE, ti, &path, &mapping, &uvindex, &blend, &op, &mapmode) != aiReturn_SUCCESS)
+		aiTextureMapping mapping = aiTextureMapping_UV;
+		unsigned int uvindex = 0;
+		float blend = 1.0f; // Partially supported
+		aiTextureOp op = aiTextureOp_Multiply;
+		aiTextureMapMode mapmode[3] = { aiTextureMapMode_Wrap, aiTextureMapMode_Wrap, aiTextureMapMode_Wrap };
+		if (am->GetTexture(aiTextureType_DIFFUSE, ti, &path, &mapping, &uvindex, &blend, &op, mapmode) != aiReturn_SUCCESS)
 		{
 			tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
 				"Failed to get texture %i in material '%s'", ti, amname.C_Str());
@@ -145,8 +147,9 @@ void assimpMaterial(NL3D::CMaterial &mat, CMeshUtilsContext &context, const aiMa
 		// NeL also has fancy multi-bitmap thing to switch between summer and winter and so on. Same story
 		CSmartPtr<CTextureFile> tex = new CTextureFile();
 		tex->setFileName(fileName);
-		tex->setWrapS(mapmode == aiTextureMapMode_Clamp ? ITexture::Clamp : ITexture::Repeat);
-		tex->setWrapT(mapmode == aiTextureMapMode_Clamp ? ITexture::Clamp : ITexture::Repeat);
+		// TODO: T takes the mode of U, as it always did; the V mode is mapmode[1]
+		tex->setWrapS(mapmode[0] == aiTextureMapMode_Clamp ? ITexture::Clamp : ITexture::Repeat);
+		tex->setWrapT(mapmode[0] == aiTextureMapMode_Clamp ? ITexture::Clamp : ITexture::Repeat);
 		mat.setTexture(ti, tex);
 
 		// TODO uvindex for uv routing (probably necessary during shape import - if so also need to also ask the uv channel in the editor and store in meta)
