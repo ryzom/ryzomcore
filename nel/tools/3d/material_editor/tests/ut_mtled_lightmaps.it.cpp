@@ -74,11 +74,13 @@
 #include <nel/3d/u_driver.h>
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cmath>
 #include <iostream>
 #include <map>
 #include <mutex>
+#include <thread>
 
 #ifdef NL_OS_WINDOWS
 #ifndef NOMINMAX
@@ -318,13 +320,16 @@ private:
 	bool m_Open = true;
 };
 
-/// A source that gives a copy of a scene, or wraps another source, after its gate.
+/// A source that gives a copy of a scene, or wraps another source, after its gate. GateUnderLock holds
+/// the wrapped source at its first progress, inside its collection (a .max file's holds the shared shape
+/// build then).
 class CTestSource : public NLMTLDOC::ILightmapSceneSource
 {
 public:
 	CLightmapScene Scene;
 	std::shared_ptr<NLMTLDOC::ILightmapSceneSource> Inner;
 	CGate *Gate = nullptr;
+	CGate *GateUnderLock = nullptr;
 	std::atomic<int> *Collections = nullptr;
 
 	bool collect(CLightmapScene &scene, std::string &error, const NLMISC::CAtomicInt *cancel, const std::function<void(float)> &progress) override
@@ -335,6 +340,20 @@ public:
 			Gate->wait(cancel);
 		if (cancel && cancel->load())
 			return false;
+		if (Inner && GateUnderLock)
+		{
+			bool held = false;
+			const std::function<void(float)> gated = [this, cancel, &progress, &held](float fraction) {
+				if (!held)
+				{
+					held = true;
+					GateUnderLock->wait(cancel);
+				}
+				if (progress)
+					progress(fraction);
+			};
+			return Inner->collect(scene, error, cancel, gated);
+		}
 		if (Inner)
 			return Inner->collect(scene, error, cancel, progress);
 		scene = Scene;
@@ -1112,6 +1131,134 @@ TEST(CUTMtledLightmaps, closingDuringACalculation)
 		EXPECT_EQ(preview->status().State, LightmapNoModel);
 		f.reset();
 	}
+}
+
+namespace {
+
+/// Opens a gate after a while unless told to stop first: a window that would wait for what the gate holds
+/// fails the test instead of waiting for ever.
+class CGateOpener
+{
+public:
+	CGateOpener(CGate &gate, int msecs)
+	    : m_Thread([this, &gate, msecs]() {
+		    for (int waited = 0; waited < msecs && !m_Stop.load(); waited += 20)
+			    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+		    gate.release();
+	    })
+	{
+	}
+	~CGateOpener()
+	{
+		m_Stop = true;
+		m_Thread.join();
+	}
+
+private:
+	std::atomic<bool> m_Stop { false };
+	std::thread m_Thread;
+};
+
+} // namespace
+
+/// A model with animated receivers of lightmaps (the rotors of a tavern): its animation plays while the
+/// scene is collected and while the results land. The window never waits for the shared shape build the
+/// collection holds (the animations come from the load), and a lightmapped shape that replaces a stand-in
+/// gets the node's animation bound again, not taken again.
+TEST(CUTMtledLightmaps, animationPlaysWhileTheLightmapsCome)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const char *file = "stuff/fyros/decors/constructions/fy_cn_taverne_clusterized.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(openCorpus(f, file, error)) << error.toStdString();
+	CSceneBinding *binding = f.controller()->scene();
+	ASSERT_TRUE(binding->hasAnimation());
+	CLightmapPreview *preview = previewOf(f);
+	ASSERT_TRUE(preview->available());
+	f.window()->viewport()->frameAll();
+	CGate gate;
+	gate.close();
+	preview->setSourceFactory([&gate](IEditorDocument *document) {
+		SLightmapSource real = createLightmapSceneSource(document);
+		if (!real.Source)
+			return real;
+		std::shared_ptr<CTestSource> test = std::make_shared<CTestSource>();
+		test->Inner = real.Source;
+		test->GateUnderLock = &gate;
+		real.Source = test;
+		return real;
+	});
+	CGateOpener opener(gate, 30000);
+	f.window()->lighting()->setLightmaps(true);
+	ASSERT_TRUE(waitUntil([&gate]() { return gate.Waiting.load() > 0; }, 30000));
+
+	// the collection holds the shared shape build: playing starts at once, and the frames move on
+	QElapsedTimer clock;
+	clock.start();
+	binding->setAnimationPlaying(true);
+	const qint64 started = clock.elapsed();
+	EXPECT_LT(started, 2000) << "playing waited for the shared shape build";
+	ASSERT_TRUE(binding->isAnimationPlaying());
+	const int builds = binding->animationBuilds();
+	EXPECT_GT(builds, 0);
+	CViewportCore &core = f.window()->viewport()->core();
+	f.frame();
+	const double before = core.animationTime();
+	f.settle(200);
+	f.frame();
+	EXPECT_GT(core.animationTime(), before);
+	EXPECT_GT(gate.Waiting.load(), 0);
+	EXPECT_EQ(preview->status().State, LightmapCollecting);
+
+	// the results land while the frames are drawn
+	const int binds = binding->animationBinds();
+	gate.release();
+	qint64 longest = 0;
+	int frames = 0;
+	bool forward = true;
+	double last = core.animationTime();
+	QElapsedTimer total;
+	total.start();
+	while (total.elapsed() < 120000)
+	{
+		QElapsedTimer turn;
+		turn.start();
+		QApplication::processEvents(QEventLoop::AllEvents, 20);
+		f.frame();
+		longest = std::max(longest, turn.elapsed());
+		++frames;
+		forward = forward && core.animationTime() >= last;
+		last = core.animationTime();
+		if (!preview->runningWorks() && preview->status().State == LightmapDone)
+			break;
+	}
+	ASSERT_EQ(preview->status().State, LightmapDone) << preview->status().Text.toStdString();
+	uint animatedLit = 0;
+	for (const SPreviewNode &node : f.active()->previewNodes())
+		animatedLit += node.HasAnimation && binding->isLightmapped(node.Id) ? 1 : 0;
+	const auto lightmapped = [binding]() {
+		int count = 0;
+		for (const std::pair<quint32, QString> &node : binding->shownNodes())
+			count += binding->isLightmapped(node.first) ? 1 : 0;
+		return count;
+	};
+	std::cout << "animation: played after " << started << " ms with the shared build held; " << frames << " frames while the results landed, the longest turn "
+	          << longest << " ms; " << animatedLit << " animated node(s) lightmapped, " << builds << " animation(s) taken, "
+	          << binding->animationBinds() - binds << " bound again" << std::endl;
+	EXPECT_GT(lightmapped(), 0);
+	EXPECT_GT(animatedLit, 0u);
+	EXPECT_TRUE(forward);
+	EXPECT_EQ(binding->animationBuilds(), builds) << "the animations were taken again";
+	EXPECT_GE(binding->animationBinds() - binds, (int)animatedLit);
+	EXPECT_LT(longest, 1000) << "a turn of the event loop took long while the results landed";
+	// and back: the stand-ins with their animations bound again, still not taken again
+	f.window()->lighting()->setLightmaps(false);
+	f.settle(100);
+	EXPECT_EQ(lightmapped(), 0);
+	EXPECT_EQ(binding->animationBuilds(), builds);
+	binding->setAnimationPlaying(false);
 }
 
 TEST(CUTMtledLightmaps, samplesAndMemory)

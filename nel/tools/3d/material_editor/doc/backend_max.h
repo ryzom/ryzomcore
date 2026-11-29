@@ -108,6 +108,8 @@ public:
 	bool save(const CDocument &document, QString &error) override;
 	bool save(const CDocument &document, bool overwriteChanged, QString &error) override;
 	bool canOverwriteChanged() const override { return true; }
+	/// From the animation the load read (in its thread, under the shared build; a save reads it again):
+	/// no lock, the scene is not read.
 	NL3D::CAnimation *buildAnimation(const CDocument &document, int shape) const override;
 	/// The scene the shape exporter's --lm-scene writes for the file (MAXSHAPE::collectLightmapScene),
 	/// with the edited parameters of the document as they are now: collected under the shared shape
@@ -181,13 +183,18 @@ private:
 	/// rebuildShapes and tryRebuildShapes: wait for the shared build, or Busy when it is held.
 	TRebuildOutcome rebuild(const CDocument &document, const std::vector<TNodeId> &nodes, std::vector<TShapeUpdate> &updates, QString &error, bool wait);
 	/// What the thread of the window takes as data from the scene, read under the shared build (the load,
-	/// the reload of a save): the light nodes.
+	/// the reload of a save): the light nodes and the default animations of the shapes.
 	void readSceneData();
 
 	PMAXLOAD::SLoadedMax m_Scene;
 	std::vector<SFileLight> m_FileLights;
 	std::string m_FileLightsError;
 	bool m_FileLightsRead = false;
+	/// Per shape of the document: whether its node exports a default animation (a flag of the node,
+	/// which no edit changes), and that animation (MAXSHAPE::buildNodeAnimation) as the bytes of
+	/// NL3D::CAnimation::serial, empty when it has no track.
+	std::vector<bool> m_ShapeAnimated;
+	std::vector<std::vector<uint8>> m_Animations;
 	/// The file as loaded (every save writes it with the document's changes) and as it should be on
 	/// disk now (as loaded or last saved).
 	std::vector<uint8> m_LoadedImage;

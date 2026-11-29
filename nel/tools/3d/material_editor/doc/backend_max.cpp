@@ -32,6 +32,7 @@
 
 #include <nel/misc/atomic.h>
 #include <nel/misc/file.h>
+#include <nel/misc/mem_stream.h>
 #include <nel/misc/path.h>
 #include <nel/misc/ucstring.h>
 #include <nel/misc/utf_string_view.h>
@@ -40,6 +41,7 @@
 #include <nel/3d/mesh.h>
 #include <nel/3d/mesh_mrm.h>
 #include <nel/3d/mesh_multi_lod.h>
+#include <nel/3d/register_3d.h>
 #include <nel/3d/seg_remanence_shape.h>
 
 #include <algorithm>
@@ -358,6 +360,22 @@ void CMaxBackend::readSceneData()
 		m_FileLights.push_back(light);
 	}
 	m_FileLightsRead = true;
+
+	// the default animations of the shapes as the shape process writes them (transform, texture matrices
+	// of its animated materials, morphs), from the scene as it was loaded or saved: keys edited since are
+	// not in them
+	m_Animations.assign(m_ShapeNodes.size(), std::vector<uint8>());
+	for (size_t i = 0; i < m_ShapeNodes.size() && i < m_ShapeAnimated.size(); ++i)
+	{
+		if (!m_ShapeAnimated[i] || !m_ShapeNodes[i])
+			continue;
+		NL3D::CAnimation animation;
+		if (MAXSHAPE::buildNodeAnimation(*m_ShapeNodes[i], animation) == 0)
+			continue;
+		NLMISC::CMemStream stream(false);
+		animation.serial(stream);
+		m_Animations[i].assign(stream.buffer(), stream.buffer() + stream.length());
+	}
 }
 
 bool CMaxBackend::fileLights(std::vector<SFileLight> &lights, std::string &error) const
@@ -427,6 +445,8 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	m_FileLights.clear();
 	m_FileLightsRead = false;
 	m_FileLightsError = "the model did not load";
+	m_ShapeAnimated.clear();
+	m_Animations.clear();
 	m_Context = context;
 	result = SLoadResult();
 	result.Files << context.Path;
@@ -544,6 +564,7 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 		std::sort(d.UsedNodes.begin(), d.UsedNodes.end());
 		d.UsedNodes.erase(std::unique(d.UsedNodes.begin(), d.UsedNodes.end()), d.UsedNodes.end());
 		m_ShapeNodes.push_back(s.Node);
+		m_ShapeAnimated.push_back(s.HasDefaultAnimation);
 		result.Shapes.push_back(d);
 	}
 	for (size_t i = 0; i < shapes.Skipped.size(); ++i)
@@ -1136,15 +1157,23 @@ void CMaxBackend::setLoadHookForTests(void (*hook)())
 NL3D::CAnimation *CMaxBackend::buildAnimation(const CDocument &document, int shape) const
 {
 	(void)document;
-	// the tracks of the node as the shape process writes them (transform, texture matrices of its
-	// animated materials, morphs), read from the scene as it was loaded or last saved: keys edited since
-	// are not in it
-	if (shape < 0 || shape >= (int)m_ShapeNodes.size() || !m_ShapeNodes[shape])
+	// the tracks the load read (readSceneData): the window never waits for the shared build here
+	if (shape < 0 || shape >= (int)m_Animations.size() || m_Animations[shape].empty())
 		return nullptr;
-	std::lock_guard<std::mutex> lock(s_SharedBuild);
+	const std::vector<uint8> &bytes = m_Animations[shape];
 	NL3D::CAnimation *animation = new NL3D::CAnimation();
-	if (MAXSHAPE::buildNodeAnimation(*m_ShapeNodes[shape], *animation) == 0)
+	try
 	{
+		// the classes of the tracks
+		NL3D::registerSerial3d();
+		NLMISC::CMemStream stream(true);
+		stream.fill(&bytes[0], (uint32)bytes.size());
+		animation->serial(stream);
+	}
+	catch (const NLMISC::EStream &e)
+	{
+		nlwarning("Material editor: the default animation of shape %d of '%s', read by the load, does not read back (%s): it does not play.", shape,
+		    toUtf8(m_Context.Path).c_str(), e.what());
 		delete animation;
 		return nullptr;
 	}
