@@ -249,6 +249,9 @@ void parseSidecarText(const std::string &text, const std::string &where, SSideca
 					list += (k ? ", " : "") + e.ScriptReport.MissingKeys[k];
 				e.Warnings.push_back(at + ": " + NLMTL::ScriptJsonKey + " has no value for " + list + ": the default is used");
 			}
+			for (size_t k = 0; k < e.ScriptReport.OutOfRange.size(); ++k)
+				e.Warnings.push_back(at + ": " + NLMTL::ScriptJsonKey + ": " + e.ScriptReport.OutOfRange[k]
+				    + ", which the NeL Material script does not offer: it is kept as it is until it is edited");
 		}
 		const CJsonValue *flags = extras ? extras->get("nel_flags") : nullptr;
 		if (flags)

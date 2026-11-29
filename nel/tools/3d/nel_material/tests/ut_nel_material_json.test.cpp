@@ -28,10 +28,15 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <clocale>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <random>
 #include <string>
 #include <vector>
 
+#include <nel/misc/common.h>
 #include <nel/misc/mem_stream.h>
 #include <nel/3d/material.h>
 #include <nel/3d/register_3d.h>
@@ -324,7 +329,21 @@ CMaterialParams importableNormal()
 	return p;
 }
 
-void expectImportRebuildsTheSameMaterial(const CMaterialParams &p)
+/// Whether one line of the list starts with the text.
+bool hasLine(const std::vector<std::string> &lines, const std::string &start)
+{
+	for (size_t i = 0; i < lines.size(); ++i)
+	{
+		if (lines[i].compare(0, start.size(), start) == 0)
+			return true;
+	}
+	return false;
+}
+
+/// The material is imported back from its build to the same build; the lines of what the build
+/// does not determine name the parameters given in present (by the start of the line) and none of
+/// those in absent.
+void expectImportRebuildsTheSameMaterial(const CMaterialParams &p, const std::vector<std::string> &present, const std::vector<std::string> &absent)
 {
 	CMaterial m;
 	SMaterialInfo info;
@@ -332,7 +351,13 @@ void expectImportRebuildsTheSameMaterial(const CMaterialParams &p)
 	CMaterialParams q;
 	std::vector<std::string> undetermined;
 	importFromBuiltMaterial(m, p.Name, q, undetermined);
-	EXPECT_FALSE(undetermined.empty());
+	std::string all;
+	for (size_t i = 0; i < undetermined.size(); ++i)
+		all += "\n  " + undetermined[i];
+	for (size_t i = 0; i < present.size(); ++i)
+		EXPECT_TRUE(hasLine(undetermined, present[i])) << "no line for " << present[i] << " in:" << all;
+	for (size_t i = 0; i < absent.size(); ++i)
+		EXPECT_FALSE(hasLine(undetermined, absent[i])) << "a line for " << absent[i] << " in:" << all;
 	EXPECT_EQ(q.Name, p.Name);
 	CMaterial n;
 	SMaterialInfo ninfo;
@@ -347,7 +372,11 @@ void expectImportRebuildsTheSameMaterial(const CMaterialParams &p)
 TEST(NelMaterialJson, ImportFromBuiltNormal)
 {
 	CMaterialParams p = importableNormal();
-	expectImportRebuildsTheSameMaterial(p);
+	expectImportRebuildsTheSameMaterial(p,
+	    { "iShaderType:", "bForceNoZWrite:", "bAlphaVertex, iAlphaVertexChannel:", "bUseSelfIllumColor, pSelfIllumAmount:", "cSpecular, pSpecularLevel:",
+	        "cUserColor:", "tTexture_1 placement", "tTexture_3 placement", "iRgbBlendSource_N, iAlphaBlendSource_N:", "iTextureShader_N:",
+	        "iLightMapChannel:", "iShader:" },
+	    { "bForceZWrite:", "bUnlighted:", "bColorVertex:", "iBlendSrcFunc, iBlendDestFunc:", "slot1..slot4 combiner", "tTexture_4 placement" });
 
 	CMaterial m;
 	SMaterialInfo info;
@@ -387,7 +416,8 @@ TEST(NelMaterialJson, ImportFromBuiltOtherShaders)
 	u.cUserColor = CColorF(1.f, 0.f, 0.f);
 	u.Slots[0].Kind = TexMapBitmap;
 	u.Slots[0].File = "skin.tga";
-	expectImportRebuildsTheSameMaterial(u);
+	expectImportRebuildsTheSameMaterial(u, { "slot1..slot4 combiner", "bForceZWrite:", "tTexture_1 placement" },
+	    { "cUserColor:", "iShaderType:", "bForceNoZWrite:", "iRgbBlendSource_N, iAlphaBlendSource_N:" });
 
 	CMaterialParams s = newMaterialParams("s");
 	applyShaderType(s, ShaderSpecular);
@@ -396,20 +426,23 @@ TEST(NelMaterialJson, ImportFromBuiltOtherShaders)
 	s.Slots[1].Enabled = true;
 	s.Slots[1].Kind = TexMapBitmap;
 	s.Slots[1].File = "spec.tga";
-	expectImportRebuildsTheSameMaterial(s);
+	expectImportRebuildsTheSameMaterial(s, { "slot1..slot4 combiner", "cUserColor:", "tTexture_1 placement", "tTexture_2 placement" },
+	    { "iShaderType:", "tTexture_3 placement" });
 
 	CMaterialParams l = newMaterialParams("l");
 	applyShaderType(l, ShaderLightMap);
 	l.Slots[0].Kind = TexMapBitmap;
 	l.Slots[0].File = "lm.tga";
-	expectImportRebuildsTheSameMaterial(l);
+	// the light map shader builds unlit: the colour vertex flag is not kept either
+	expectImportRebuildsTheSameMaterial(l, { "bUnlighted:", "bColorVertex:", "iBlendSrcFunc, iBlendDestFunc:", "slot1..slot4 combiner" },
+	    { "iShaderType:", "bForceNoZWrite:" });
 
 	CMaterialParams b = newMaterialParams("b");
 	applyShaderType(b, ShaderPerPixelLightingNoSpec);
 	b.bUnlighted = true;
 	b.Slots[0].Kind = TexMapBitmap;
 	b.Slots[0].File = "n.tga";
-	expectImportRebuildsTheSameMaterial(b);
+	expectImportRebuildsTheSameMaterial(b, { "bColorVertex:", "slot1..slot4 combiner" }, { "bUnlighted:", "iBlendSrcFunc, iBlendDestFunc:" });
 }
 
 TEST(NelMaterialJson, ImportTextureMatrix)
@@ -443,4 +476,292 @@ TEST(NelMaterialJson, ImportTextureMatrix)
 	const float *b = n.getUserTexMat(0).get();
 	for (uint k = 0; k < 16; ++k)
 		EXPECT_NEAR(a[k], b[k], 1e-5f) << k;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Numbers
+
+namespace {
+
+/// A numeric locale whose decimal separator is a comma, for the life of the object (the names of
+/// the Windows runtime first, then those of the C libraries of other systems).
+class CCommaDecimalLocale
+{
+public:
+	CCommaDecimalLocale()
+	{
+		const char *previous = setlocale(LC_NUMERIC, nullptr);
+		m_Previous = previous ? previous : "C";
+		static const char *s_Names[] = { "de-DE", "fr-FR", "nl-BE", "German_Germany.1252", "French_France.1252", "de_DE.UTF-8", "de_DE.utf8",
+			"fr_FR.UTF-8", "fr_FR.utf8", "nl_NL.UTF-8", "de_DE", "fr_FR" };
+		for (const char *name : s_Names)
+		{
+			m_Tried += std::string(m_Tried.empty() ? "" : ", ") + name;
+			if (!setlocale(LC_NUMERIC, name))
+				continue;
+			char buf[16];
+			snprintf(buf, sizeof(buf), "%.1f", 0.5);
+			if (std::string(buf) == "0,5")
+			{
+				m_Name = name;
+				return;
+			}
+		}
+		setlocale(LC_NUMERIC, m_Previous.c_str());
+	}
+	~CCommaDecimalLocale() { setlocale(LC_NUMERIC, m_Previous.c_str()); }
+
+	bool active() const { return !m_Name.empty(); }
+	const std::string &name() const { return m_Name; }
+	const std::string &tried() const { return m_Tried; }
+
+private:
+	std::string m_Previous;
+	std::string m_Name;
+	std::string m_Tried;
+};
+
+/// The bits of a double, to compare two of them exactly (-0.0 and 0.0 differ).
+uint64 bitsOf(double d)
+{
+	uint64 bits;
+	memcpy(&bits, &d, sizeof(bits));
+	return bits;
+}
+
+/// Floats over the whole range of exponents, the small integers and the values the editor writes.
+std::vector<float> sampleFloats()
+{
+	std::vector<float> values = { 0.f, -0.f, 0.5f, 0.1f, 0.100000001f, 1.f, 3.f, -1.25e-7f, 1e-38f, 1e-45f, 3.4e38f, 123456789.f, 0.01f, 63.f / 255.f };
+	std::mt19937 rng(20261129);
+	std::uniform_int_distribution<uint32> bits;
+	while (values.size() < 4000)
+	{
+		const uint32 b = bits(rng);
+		float f;
+		memcpy(&f, &b, sizeof(f));
+		if (f == f && f - f == 0.f)
+			values.push_back(f);
+	}
+	return values;
+}
+
+} // namespace
+
+TEST(NelMaterialJson, NumbersReadAsTheCRuntimeReadsThemInTheCLocale)
+{
+	// The parser hands strtod the number without its radix: the same decimal value gives the same
+	// double, for every float as written and for doubles of 17 digits
+	std::mt19937_64 rng(20261129);
+	for (int i = 0; i < 20000; ++i)
+	{
+		const uint64 b = rng();
+		double d;
+		memcpy(&d, &b, sizeof(d));
+		if (d != d || d - d != 0.0)
+			continue;
+		const int digits = i % 2 ? 17 : 9;
+		char text[64];
+		snprintf(text, sizeof(text), "%.*g", digits, d);
+		CJsonValue v;
+		std::string err;
+		ASSERT_TRUE(v.parse(text, &err)) << text << ": " << err;
+		ASSERT_EQ(bitsOf(v.asDouble()), bitsOf(strtod(text, nullptr))) << text;
+	}
+	for (float f : sampleFloats())
+	{
+		const std::string text = NLGLTF::formatJsonFloat(f);
+		CJsonValue v;
+		ASSERT_TRUE(v.parse(text)) << text;
+		ASSERT_TRUE(v.type() == CJsonValue::Double) << text << ": a float is written so that it reads back as a number with a fraction";
+		ASSERT_EQ(bitsOf(v.asDouble()), bitsOf(strtod(text.c_str(), nullptr))) << text;
+		ASSERT_EQ(v.asFloat(), f) << text;
+	}
+	// integers stay integers while they fit in 64 bits
+	CJsonValue v;
+	ASSERT_TRUE(v.parse("9223372036854775807"));
+	EXPECT_TRUE(v.isInt());
+	EXPECT_EQ(v.asInt(), SINT64_CONSTANT(9223372036854775807));
+	ASSERT_TRUE(v.parse("-9223372036854775808"));
+	EXPECT_TRUE(v.isInt());
+	EXPECT_EQ(v.asInt(), SINT64_CONSTANT(-9223372036854775807) - 1);
+	ASSERT_TRUE(v.parse("9223372036854775808"));
+	EXPECT_EQ(v.type(), CJsonValue::Double);
+	EXPECT_EQ(v.asDouble(), 9223372036854775808.0);
+	ASSERT_TRUE(v.parse("-0"));
+	EXPECT_TRUE(v.isInt());
+	EXPECT_EQ(v.asInt(), 0);
+	ASSERT_TRUE(v.parse("-0.0"));
+	EXPECT_EQ(bitsOf(v.asDouble()), bitsOf(-0.0));
+	ASSERT_TRUE(v.parse("1E+2"));
+	EXPECT_EQ(v.asDouble(), 100.0);
+}
+
+TEST(NelMaterialJson, MalformedNumbersAreRefused)
+{
+	const char *cases[] = { "01", "-01", "1.", ".5", "+1", "1e", "1e+", "--1", "-", "1.2.3", "0x10", "1,5", "[1.e3]", "{\"a\":-.5}" };
+	for (const char *c : cases)
+	{
+		SCOPED_TRACE(c);
+		CJsonValue v;
+		std::string err;
+		EXPECT_FALSE(v.parse(c, &err));
+		EXPECT_FALSE(err.empty());
+	}
+	CJsonValue v;
+	std::string err;
+	ASSERT_FALSE(v.parse("[1, 2.5e, 3]", &err));
+	EXPECT_EQ(err, "bad number '2.5e'");
+}
+
+TEST(NelMaterialJson, NumbersDoNotFollowTheNumericLocale)
+{
+	// what the C locale writes and reads, then the same under a locale with a decimal comma
+	const std::vector<float> values = sampleFloats();
+	std::vector<std::string> written;
+	for (float f : values)
+		written.push_back(NLGLTF::formatJsonFloat(f));
+	std::mt19937 rng(20261129);
+	std::vector<CMaterialParams> materials;
+	std::vector<std::string> texts;
+	for (int i = 0; i < 40; ++i)
+	{
+		materials.push_back(randomParams(rng));
+		CJsonValue obj;
+		scriptParamsToJson(materials.back(), obj);
+		std::string text;
+		obj.write(text);
+		texts.push_back(text);
+	}
+
+	CCommaDecimalLocale locale;
+	if (!locale.active())
+		GTEST_SKIP() << "no numeric locale with a decimal comma on this machine (tried " << locale.tried() << ")";
+	SCOPED_TRACE(locale.name());
+	char probe[16];
+	snprintf(probe, sizeof(probe), "%.1f", 0.5);
+	ASSERT_EQ(std::string(probe), "0,5") << "the C runtime writes the comma of the locale";
+
+	for (size_t i = 0; i < values.size(); ++i)
+	{
+		ASSERT_EQ(NLGLTF::formatJsonFloat(values[i]), written[i]);
+		CJsonValue v;
+		std::string err;
+		ASSERT_TRUE(v.parse(written[i], &err)) << written[i] << ": " << err;
+		ASSERT_EQ(v.asFloat(), values[i]) << written[i];
+	}
+	EXPECT_EQ(NLGLTF::formatJsonFloat(0.5f), "0.5");
+	EXPECT_EQ(NLGLTF::formatJsonFloat(3.f), "3.0");
+	EXPECT_EQ(NLGLTF::formatJsonDouble(0.25), "0.25");
+	CJsonValue v;
+	ASSERT_TRUE(v.parse("[0.100000001, -12.5e3, 1e-3]"));
+	EXPECT_EQ(v.at(0)->asFloat(), 0.100000001f);
+	EXPECT_EQ(v.at(1)->asDouble(), -12500.0);
+	EXPECT_EQ(v.at(2)->asDouble(), 1e-3);
+
+	// the codec: the same text, and the same parameters back
+	for (size_t i = 0; i < materials.size(); ++i)
+	{
+		SCOPED_TRACE(i);
+		CMaterialParams q;
+		CScriptJsonReport report;
+		std::string text;
+		ASSERT_TRUE(roundTrip(materials[i], q, report, text)) << (report.Errors.empty() ? std::string() : report.Errors[0]);
+		EXPECT_EQ(text, texts[i]);
+		ASSERT_TRUE(q == materials[i]);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// What the reader reports
+
+TEST(NelMaterialJson, AKeyGivenTwiceIsAnError)
+{
+	const char *cases[] = {
+		"{\"version\":15,\"bTwoSided\":true,\"bTwoSided\":false}",
+		"{\"version\":15,\"version\":14}",
+		"{\"version\":15,\"tTexture_1\":{\"kind\":\"bitmap\",\"file\":\"a.tga\",\"file\":\"b.tga\"}}",
+		"{\"version\":15,\"tTexture_1\":{\"tracks\":{\"uOffset\":{\"keys\":[]},\"uOffset\":{\"keys\":[]}}}}",
+		"{\"version\":15,\"tTexture_1\":{\"tracks\":{\"uOffset\":{\"keys\":[],\"keys\":[[0,1.0]]}}}}",
+		"{\"version\":15,\"tTexture_1\":{\"tracks\":{}},\"tTexture_1\":null}",
+	};
+	const char *keys[] = { "bTwoSided", "version", "tTexture_1.file", "tTexture_1.tracks.uOffset", "tTexture_1.tracks.uOffset.keys", "tTexture_1" };
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+	{
+		SCOPED_TRACE(cases[i]);
+		CJsonValue obj;
+		ASSERT_TRUE(obj.parse(cases[i]));
+		CMaterialParams p;
+		CScriptJsonReport report;
+		EXPECT_FALSE(scriptParamsFromJson(obj, p, report));
+		ASSERT_EQ(report.Errors.size(), 1u);
+		EXPECT_EQ(report.Errors[0], std::string(keys[i]) + " is given twice: remove one of them");
+	}
+}
+
+TEST(NelMaterialJson, ValuesBeyondTheirTypeAreErrors)
+{
+	struct SCase
+	{
+		const char *Json;
+		const char *Error;
+	};
+	const SCase cases[] = {
+		{ "{\"version\":4294967310}", "version is 4294967310, not 14 or 15, the script versions this tool knows" },
+		{ "{\"version\":-1}", "version is -1, not 14 or 15, the script versions this tool knows" },
+		{ "{\"version\":15,\"iWaterPoolID\":4294967297}", "iWaterPoolID is 4294967297, not an integer of 32 bits" },
+		{ "{\"version\":15,\"fZBias\":1e39}", "fZBias is 1e+39, beyond what a float holds" },
+		{ "{\"version\":15,\"tTexture_1\":{\"tracks\":{\"uOffset\":{\"keys\":[[4294967301,1.0]]}}}}",
+		    "tTexture_1.tracks.uOffset.keys[0]: a value is 4294967301, beyond 32 bits" },
+		{ "{\"version\":15,\"tTexture_1\":{\"tracks\":{\"uOffset\":{\"keys\":[[0,1e40]]}}}}",
+		    "tTexture_1.tracks.uOffset.keys[0]: a value is 1e+40, beyond what a float holds" },
+		{ "{\"version\":15,\"tTexture_1\":{\"tracks\":{\"uOffset\":{\"range\":[0,4294967296],\"keys\":[]}}}}",
+		    "tTexture_1.tracks.uOffset.range [begin, end] in ticks: a value is 4294967296, beyond 32 bits" },
+	};
+	for (const SCase &c : cases)
+	{
+		SCOPED_TRACE(c.Json);
+		CJsonValue obj;
+		ASSERT_TRUE(obj.parse(c.Json));
+		CMaterialParams p;
+		CScriptJsonReport report;
+		EXPECT_FALSE(scriptParamsFromJson(obj, p, report));
+		ASSERT_EQ(report.Errors.size(), 1u);
+		EXPECT_EQ(report.Errors[0], c.Error);
+	}
+}
+
+TEST(NelMaterialJson, ValuesOutsideTheCatalogueAreListedAndKept)
+{
+	CJsonValue obj;
+	ASSERT_TRUE(obj.parse("{\"version\":15,\"iWaterPoolID\":9,\"pOpacity\":5,\"iBlendSrcFunc\":40,\"fZBias\":-0.25,"
+	                      "\"tTexture_1\":{\"kind\":\"bitmap\",\"file\":\"a.tga\",\"mapChannel\":0}}"));
+	CMaterialParams p;
+	CScriptJsonReport report;
+	ASSERT_TRUE(scriptParamsFromJson(obj, p, report)) << (report.Errors.empty() ? "" : report.Errors[0]);
+	const CParamInfo &blend = paramInfo(P_iBlendSrcFunc);
+	const std::vector<std::string> expected = { "iWaterPoolID is 9, outside 0 to 3", "pOpacity is 5.0, outside 0.0 to 1.0",
+		"iBlendSrcFunc is 40, outside its list (1 to " + NLMISC::toString((uint)blend.Items.size()) + ")", "tTexture_1.mapChannel is 0, outside 1 to 99" };
+	EXPECT_EQ(report.OutOfRange, expected);
+	// read as written: a save gives them back
+	EXPECT_EQ(p.iWaterPoolID, 9);
+	EXPECT_EQ(p.pOpacity, 5.f);
+	EXPECT_EQ(p.iBlendSrcFunc, 40);
+	EXPECT_EQ(p.Slots[0].MapChannel, 0);
+	EXPECT_EQ(p.fZBias, -0.25f);
+}
+
+TEST(NelMaterialJson, TheDefaultsAreInsideTheCatalogue)
+{
+	// what the editor writes for a new material and for the parameters a file leaves out reads back
+	// without a line
+	const CMaterialParams materials[] = { newMaterialParams("m"), CMaterialParams() };
+	for (const CMaterialParams &p : materials)
+	{
+		CMaterialParams q;
+		CScriptJsonReport report;
+		std::string text;
+		ASSERT_TRUE(roundTrip(p, q, report, text));
+		EXPECT_TRUE(report.OutOfRange.empty()) << report.OutOfRange[0];
+	}
 }

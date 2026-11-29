@@ -26,10 +26,9 @@
 
 #include <nel/misc/types_nl.h>
 
-// MSVC 9.0 (VS2008) has no C99 snprintf/strtoll; the MS spellings are equivalent here.
+// MSVC 9.0 (VS2008) has no C99 snprintf; the MS spelling is equivalent here.
 #if defined(_MSC_VER) && _MSC_VER < 1900
 #define snprintf _snprintf
-#define strtoll _strtoi64
 #endif
 #include "json_value.h"
 
@@ -40,23 +39,168 @@
 
 namespace NLGLTF {
 
-std::string formatJsonFloat(float v)
+// %.<digits>g with '.' as the radix and a forced decimal marker
+static std::string formatWithDot(double v, int digits)
 {
 	char buf[48];
+	snprintf(buf, sizeof(buf), "%.*g", digits, v);
+	// The radix character of %g is the one of the process's numeric locale ("0,5" under a German
+	// one, a character of several bytes in some locales). The digits, the sign and the exponent are
+	// the same in every locale: whatever else stands between them is the radix, which JSON writes '.'.
+	std::string out;
+	bool radix = false;
+	bool exponent = false;
+	for (const char *p = buf; *p; ++p)
+	{
+		const char c = *p;
+		if ((c >= '0' && c <= '9') || c == '-' || c == '+')
+		{
+			out += c;
+		}
+		else if (c == 'e' || c == 'E')
+		{
+			out += c;
+			exponent = true;
+		}
+		else if (!radix)
+		{
+			out += '.';
+			radix = true;
+		}
+	}
+	if (!radix && !exponent)
+		out += ".0";
+	return out;
+}
+
+std::string formatJsonFloat(float v)
+{
 	// glTF JSON forbids NaN/Inf tokens; 0.0 keeps the file valid (callers should not feed these).
 	// Compared as double: the 3.5e38 bound exceeds FLT_MAX (only ±Inf can reach it), and VC90
 	// rejects an out-of-range float literal outright.
 	if (v != v || (double)v > 3.5e38 || (double)v < -3.5e38)
 		return "0.0";
-	snprintf(buf, sizeof(buf), "%.9g", (double)v);
-	if (!strchr(buf, '.') && !strchr(buf, 'e') && !strchr(buf, 'E'))
+	return formatWithDot((double)v, 9);
+}
+
+std::string formatJsonDouble(double v)
+{
+	// NaN, and the infinities (whose difference with themselves is NaN)
+	if (v != v || v - v != 0.0)
+		return "0.0";
+	// the fewest digits that read back as the same double ("1e+39", not "9.9999999999999994e+38")
+	for (int digits = 15; digits < 17; ++digits)
 	{
-		size_t n = strlen(buf);
-		buf[n] = '.';
-		buf[n + 1] = '0';
-		buf[n + 2] = 0;
+		const std::string text = formatWithDot(v, digits);
+		const char *p = text.c_str();
+		bool isInt = false;
+		sint64 intValue = 0;
+		double back = 0.0;
+		if (parseJsonNumber(p, text.c_str() + text.size(), isInt, intValue, back, nullptr) && !isInt && back == v)
+			return text;
 	}
-	return buf;
+	return formatWithDot(v, 17);
+}
+
+bool parseJsonNumber(const char *&p, const char *end, bool &isInt, sint64 &intValue, double &doubleValue, std::string *err)
+{
+	// -?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?
+	const char *start = p;
+	const char *q = p;
+	const bool negative = q < end && *q == '-';
+	if (negative)
+		++q;
+	const char *intBegin = q;
+	while (q < end && *q >= '0' && *q <= '9')
+		++q;
+	const char *intEnd = q;
+	const char *fracBegin = q;
+	const char *fracEnd = q;
+	bool bad = intBegin == intEnd || (intEnd - intBegin > 1 && *intBegin == '0');
+	if (!bad && q < end && *q == '.')
+	{
+		fracBegin = ++q;
+		while (q < end && *q >= '0' && *q <= '9')
+			++q;
+		fracEnd = q;
+		bad = fracBegin == fracEnd;
+	}
+	bool hasExponent = false;
+	long exponent = 0;
+	if (!bad && q < end && (*q == 'e' || *q == 'E'))
+	{
+		hasExponent = true;
+		++q;
+		bool negativeExponent = false;
+		if (q < end && (*q == '+' || *q == '-'))
+			negativeExponent = *q++ == '-';
+		const char *expBegin = q;
+		while (q < end && *q >= '0' && *q <= '9')
+		{
+			// beyond this the number is 0 or infinite anyway
+			if (exponent < 100000000L)
+				exponent = exponent * 10 + (*q - '0');
+			++q;
+		}
+		bad = expBegin == q;
+		if (negativeExponent)
+			exponent = -exponent;
+	}
+	if (bad)
+	{
+		while (q < end && ((*q >= '0' && *q <= '9') || *q == '.' || *q == 'e' || *q == 'E' || *q == '-' || *q == '+'))
+			++q;
+		if (err)
+			*err = "bad number '" + std::string(start, q) + "'";
+		return false;
+	}
+	p = q;
+
+	if (fracBegin == fracEnd && !hasExponent)
+	{
+		// an integer, unless it does not fit in 64 bits
+		uint64 magnitude = 0;
+		bool fits = true;
+		for (const char *d = intBegin; d < intEnd && fits; ++d)
+		{
+			const uint64 digit = (uint64)(*d - '0');
+			if (magnitude > (UINT64_CONSTANT(0xffffffffffffffff) - digit) / 10)
+				fits = false;
+			else
+				magnitude = magnitude * 10 + digit;
+		}
+		const uint64 limit = negative ? UINT64_CONSTANT(0x8000000000000000) : UINT64_CONSTANT(0x7fffffffffffffff);
+		if (fits && magnitude <= limit)
+		{
+			isInt = true;
+			intValue = negative ? (sint64)(0 - magnitude) : (sint64)magnitude;
+			return true;
+		}
+	}
+
+	// The same decimal number without a radix character, which is the only part of a number strtod
+	// reads after the numeric locale of the process: "-12.5e3" as "-125e2"; strtod rounds the same
+	// decimal value to the same double.
+	std::string digits;
+	if (negative)
+		digits += '-';
+	digits.append(intBegin, intEnd);
+	digits.append(fracBegin, fracEnd);
+	exponent -= (long)(fracEnd - fracBegin);
+	char tail[24];
+	snprintf(tail, sizeof(tail), "e%ld", exponent);
+	digits += tail;
+	char *stop = nullptr;
+	const double value = strtod(digits.c_str(), &stop);
+	if (stop != digits.c_str() + digits.size())
+	{
+		if (err)
+			*err = "number '" + std::string(start, q) + "' not read";
+		return false;
+	}
+	isInt = false;
+	doubleValue = value;
+	return true;
 }
 
 CJsonValue::~CJsonValue()
@@ -509,33 +653,16 @@ bool CJsonValue::parseValue(const char *&p, const char *end, std::string *err, i
 		return true;
 	}
 	// number
+	if (c != '-' && (c < '0' || c > '9'))
 	{
-		const char *start = p;
-		if (p < end && (*p == '-' || *p == '+')) ++p;
-		bool isFloat = false;
-		while (p < end && ((*p >= '0' && *p <= '9') || *p == '.' || *p == 'e' || *p == 'E' || *p == '-' || *p == '+'))
-		{
-			if (*p == '.' || *p == 'e' || *p == 'E') isFloat = true;
-			++p;
-		}
-		if (p == start)
-		{
-			if (err) *err = "unexpected character";
-			return false;
-		}
-		std::string tok(start, p);
-		if (isFloat)
-		{
-			m_Type = Double;
-			m_Double = strtod(tok.c_str(), nullptr);
-		}
-		else
-		{
-			m_Type = Int;
-			m_Int = (sint64)strtoll(tok.c_str(), nullptr, 10);
-		}
-		return true;
+		if (err) *err = "unexpected character";
+		return false;
 	}
+	bool isInt = false;
+	if (!parseJsonNumber(p, end, isInt, m_Int, m_Double, err))
+		return false;
+	m_Type = isInt ? Int : Double;
+	return true;
 }
 
 bool CJsonValue::parse(const std::string &in, std::string *err)

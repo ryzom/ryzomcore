@@ -128,6 +128,64 @@ const char *jsonTypeName(const CJsonValue &v)
 	return "";
 }
 
+// A number as the file writes it, for the reports.
+std::string numberText(const CJsonValue &v)
+{
+	if (v.isInt())
+	{
+		std::string text;
+		v.write(text);
+		return text;
+	}
+	return NLGLTF::formatJsonDouble(v.asDouble());
+}
+
+// A JSON integer that fits 32 bits; false with the reason in err.
+bool int32FromJson(const CJsonValue &v, sint32 &out, std::string &err)
+{
+	if (!v.isInt())
+	{
+		err = "is " + std::string(jsonTypeName(v)) + ", expected an integer";
+		return false;
+	}
+	if (v.asInt() < -2147483647 - 1 || v.asInt() > 2147483647)
+	{
+		err = "is " + numberText(v) + ", beyond 32 bits";
+		return false;
+	}
+	out = (sint32)v.asInt();
+	return true;
+}
+
+// A value inside the catalogue range of its parameter or texmap field, or a line that says why not.
+void checkRange(const std::string &where, const CParamValue &value, bool dropDown, uint items, bool hasRange, float rangeMin,
+    float rangeMax, CScriptJsonReport &report)
+{
+	char buf[256];
+	if (dropDown)
+	{
+		if (value.asInt() < 1 || value.asInt() > (sint32)items)
+		{
+			snprintf(buf, sizeof(buf), " is %d, outside its list (1 to %u)", (int)value.asInt(), items);
+			report.OutOfRange.push_back(where + buf);
+		}
+		return;
+	}
+	if (!hasRange)
+		return;
+	if (value.type() == CParamValue::TypeInt && (value.asInt() < rangeMin || value.asInt() > rangeMax))
+	{
+		// the ranges of integer parameters are whole numbers
+		snprintf(buf, sizeof(buf), " is %d, outside %d to %d", (int)value.asInt(), (int)rangeMin, (int)rangeMax);
+		report.OutOfRange.push_back(where + buf);
+	}
+	else if (value.type() == CParamValue::TypeFloat && (value.asFloat() < rangeMin || value.asFloat() > rangeMax))
+	{
+		report.OutOfRange.push_back(where + " is " + NLGLTF::formatJsonFloat(value.asFloat()) + ", outside " + NLGLTF::formatJsonFloat(rangeMin) + " to "
+		    + NLGLTF::formatJsonFloat(rangeMax));
+	}
+}
+
 // Reads a JSON value as a value of the given type; false with the reason in err.
 bool valueFromJson(const CJsonValue &src, CParamValue::TType type, CParamValue &out, std::string &err)
 {
@@ -142,16 +200,23 @@ bool valueFromJson(const CJsonValue &src, CParamValue::TType type, CParamValue &
 		double d = src.asDouble();
 		if (d != floor(d) || d < -2147483648.0 || d > 2147483647.0)
 		{
-			err = "is not an integer";
+			err = "is " + numberText(src) + ", not an integer of 32 bits";
 			return false;
 		}
 		out = CParamValue::fromInt((sint32)d);
 		return true;
 	}
-	case CParamValue::TypeFloat:
+	case CParamValue::TypeFloat: {
 		if (!src.isNumber()) break;
-		out = CParamValue::fromFloat(src.asFloat());
+		double d = src.asDouble();
+		if (d > 3.4028234663852886e38 || d < -3.4028234663852886e38)
+		{
+			err = "is " + numberText(src) + ", beyond what a float holds";
+			return false;
+		}
+		out = CParamValue::fromFloat((float)d);
 		return true;
+	}
 	case CParamValue::TypeColor: {
 		if (!src.isString()) break;
 		CColorF c;
@@ -204,10 +269,17 @@ bool trackFromJson(const CJsonValue &src, const std::string &where, CParamTrack 
 		return false;
 	}
 	bool ok = true;
+	std::set<std::string> seen;
 	for (uint m = 0; m < src.members().size(); ++m)
 	{
 		const std::string &key = src.members()[m].first;
 		const CJsonValue &v = *src.members()[m].second;
+		if (!seen.insert(key).second)
+		{
+			report.Errors.push_back(where + "." + key + " is given twice: remove one of them");
+			ok = false;
+			continue;
+		}
 		if (key == "interpolation")
 		{
 			bool found = false;
@@ -227,15 +299,21 @@ bool trackFromJson(const CJsonValue &src, const std::string &where, CParamTrack 
 		}
 		else if (key == "range")
 		{
-			if (!v.isArray() || v.size() != 2 || !v.at(0)->isInt() || !v.at(1)->isInt())
+			std::string err;
+			sint32 begin = 0, end = 0;
+			if (!v.isArray() || v.size() != 2)
+				err = "is not [begin, end] in ticks";
+			else if (int32FromJson(*v.at(0), begin, err))
+				int32FromJson(*v.at(1), end, err);
+			if (!err.empty())
 			{
-				report.Errors.push_back(where + ".range is not [begin, end] in ticks");
+				report.Errors.push_back(where + ".range " + (v.isArray() && v.size() == 2 ? "[begin, end] in ticks: a value " : "") + err);
 				ok = false;
 				continue;
 			}
 			t.HasRange = true;
-			t.RangeBegin = (sint32)v.at(0)->asInt();
-			t.RangeEnd = (sint32)v.at(1)->asInt();
+			t.RangeBegin = begin;
+			t.RangeEnd = end;
 		}
 		else if (key == "controllerClass")
 		{
@@ -258,15 +336,24 @@ bool trackFromJson(const CJsonValue &src, const std::string &where, CParamTrack 
 			for (uint i = 0; i < v.size(); ++i)
 			{
 				const CJsonValue *k = v.at(i);
+				char buf[32];
+				snprintf(buf, sizeof(buf), "%u", i);
 				if (!k->isArray() || k->size() != 2 || !k->at(0)->isInt() || !k->at(1)->isNumber())
 				{
-					char buf[32];
-					snprintf(buf, sizeof(buf), "%u", i);
 					report.Errors.push_back(where + ".keys[" + buf + "] is not [ticks, value]");
 					ok = false;
 					continue;
 				}
-				t.Keys.push_back(CTrackKey((sint32)k->at(0)->asInt(), k->at(1)->asFloat()));
+				std::string err;
+				sint32 ticks = 0;
+				CParamValue value;
+				if (!int32FromJson(*k->at(0), ticks, err) || !valueFromJson(*k->at(1), CParamValue::TypeFloat, value, err))
+				{
+					report.Errors.push_back(where + ".keys[" + buf + "]: a value " + err);
+					ok = false;
+					continue;
+				}
+				t.Keys.push_back(CTrackKey(ticks, value.asFloat()));
 			}
 		}
 		else
@@ -318,6 +405,12 @@ bool texMapFromJson(const CJsonValue &src, const std::string &paramName, CTextur
 		const std::string &key = src.members()[m].first;
 		const CJsonValue &v = *src.members()[m].second;
 		std::string where = paramName + "." + key;
+		if (!seen.insert(key).second)
+		{
+			report.Errors.push_back(where + " is given twice: remove one of them");
+			ok = false;
+			continue;
+		}
 		if (key == "tracks")
 		{
 			if (!v.isObject())
@@ -326,9 +419,16 @@ bool texMapFromJson(const CJsonValue &src, const std::string &paramName, CTextur
 				ok = false;
 				continue;
 			}
+			std::set<std::string> coords;
 			for (uint t = 0; t < v.members().size(); ++t)
 			{
 				const std::string &coordName = v.members()[t].first;
+				if (!coords.insert(coordName).second)
+				{
+					report.Errors.push_back(where + "." + coordName + " is given twice: remove one of them");
+					ok = false;
+					continue;
+				}
 				TTexField field;
 				sint coord = -1;
 				if (findTexField(coordName, field))
@@ -348,7 +448,6 @@ bool texMapFromJson(const CJsonValue &src, const std::string &paramName, CTextur
 			report.UnknownKeys.push_back(where);
 			continue;
 		}
-		seen.insert(key);
 		const CTexFieldInfo &fi = texFieldInfo(field);
 		CParamValue value;
 		if (field == TexFieldKind)
@@ -373,6 +472,7 @@ bool texMapFromJson(const CJsonValue &src, const std::string &paramName, CTextur
 				ok = false;
 				continue;
 			}
+			checkRange(where, value, false, 0, fi.HasRange, fi.RangeMin, fi.RangeMax, report);
 		}
 		setTexField(slot, field, value);
 	}
@@ -421,12 +521,19 @@ bool scriptParamsFromJson(const CJsonValue &obj, CMaterialParams &params, CScrip
 	{
 		const std::string &key = obj.members()[m].first;
 		const CJsonValue &v = *obj.members()[m].second;
+		if (!seen.insert(key).second)
+		{
+			report.Errors.push_back(key + " is given twice: remove one of them");
+			ok = false;
+			continue;
+		}
 		if (key == "version")
 		{
 			versionSeen = true;
-			if (!v.isInt() || !hasParamTable((uint32)v.asInt()))
+			if (!v.isInt() || v.asInt() < 0 || v.asInt() > SINT64_CONSTANT(0xffffffff) || !hasParamTable((uint32)v.asInt()))
 			{
-				report.Errors.push_back("version is not 14 or 15, the script versions this tool knows");
+				report.Errors.push_back("version is " + (v.isNumber() ? numberText(v) : std::string(jsonTypeName(v)))
+				    + ", not 14 or 15, the script versions this tool knows");
 				ok = false;
 				continue;
 			}
@@ -439,7 +546,6 @@ bool scriptParamsFromJson(const CJsonValue &obj, CMaterialParams &params, CScrip
 			report.UnknownKeys.push_back(key);
 			continue;
 		}
-		seen.insert(key);
 		const CParamInfo &r = paramInfo(id);
 		if (r.Type == ParamTexMap)
 		{
@@ -454,6 +560,7 @@ bool scriptParamsFromJson(const CJsonValue &obj, CMaterialParams &params, CScrip
 			ok = false;
 			continue;
 		}
+		checkRange(key, value, r.isDropDown(), (uint)r.Items.size(), r.HasRange, r.RangeMin, r.RangeMax, report);
 		setParam(params, id, value);
 	}
 	if (!versionSeen)
