@@ -80,8 +80,7 @@ public:
 	SBackendCapabilities capabilities() const override;
 	bool load(const SLoadContext &context, SLoadResult &result) override;
 	uint32 refineRebuild(const CDocument &document, const SMaterialChange &change, uint32 generic) const override;
-	bool rebuildShapes(const CDocument &document, const std::vector<TNodeId> &nodes, std::vector<TShapeUpdate> &updates,
-	    QString &error) override;
+	bool rebuildShapes(const CDocument &document, const SRebuildRequest &request, std::vector<TShapeUpdate> &updates, QString &error) override;
 	bool save(const CDocument &document, QString &error) override;
 	QStringList writtenFiles() const override;
 	QStringList saveNotes() const override { return m_SaveNotes; }

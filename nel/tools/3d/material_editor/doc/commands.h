@@ -42,6 +42,7 @@
 #include "doc_types.h"
 #include "material_node.h"
 #include "param_diff.h"
+#include "scene_node.h"
 
 namespace NLMTLDOC {
 
@@ -71,6 +72,7 @@ protected:
 	void setSubSlots(TNodeId multi, const std::vector<SSubSlot> &subSlots);
 	void notifyStructure();
 	void applyMetadataStorage(bool inFile);
+	void applyAssignments(const std::vector<SMaterialAssignment> &assignments);
 
 private:
 	CDocument *m_Document;
@@ -213,6 +215,22 @@ public:
 
 private:
 	bool m_InFile;
+};
+
+/// Materials assigned to nodes or primitives (CDocument::assignMaterial): redo sets the new materials, undo
+/// the old ones.
+class CAssignMaterialCommand : public CDocumentCommand
+{
+public:
+	/// before and after name the same nodes and primitives, in the same order.
+	CAssignMaterialCommand(CDocument *document, const std::vector<SMaterialAssignment> &before, const std::vector<SMaterialAssignment> &after,
+	    const QString &text);
+	const std::vector<SMaterialAssignment> &assignments() const { return m_After; }
+	void redo() override;
+	void undo() override;
+
+private:
+	std::vector<SMaterialAssignment> m_Before, m_After;
 };
 
 /// A Standard material becomes a NeL material with the parameters shown for it.

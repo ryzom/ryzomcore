@@ -67,6 +67,10 @@ class CMaxDocument;
 }
 }
 
+namespace MAXSHAPE {
+struct SSceneShapes;
+}
+
 namespace NLMTLDOC {
 
 class CMaxMaterialWriter;
@@ -89,6 +93,9 @@ public:
 		NL3D::CLightmapLight Light;
 	};
 
+	/// No object of the scene (a node without material).
+	static const uint32 NoStorageIndex = 0xffffffff;
+
 	CMaxBackend();
 	~CMaxBackend() override;
 
@@ -97,11 +104,15 @@ public:
 	bool load(const SLoadContext &context, SLoadResult &result) override;
 	bool fixedMaterial(TNodeId id, NL3D::CMaterial &material) const override;
 	uint32 refineRebuild(const CDocument &document, const SMaterialChange &change, uint32 generic) const override;
-	bool rebuildShapes(const CDocument &document, const std::vector<TNodeId> &nodes, std::vector<TShapeUpdate> &updates,
-	    QString &error) override;
+	/// The shapes are built from the loaded scene with the document's assignments put into its nodes first
+	/// (under the shared build): the build reads them as it reads a saved file.
+	bool rebuildShapes(const CDocument &document, const SRebuildRequest &request, std::vector<TShapeUpdate> &updates, QString &error) override;
 	/// Busy while a load in another thread holds the shared build (it does not wait for it).
-	TRebuildOutcome tryRebuildShapes(const CDocument &document, const std::vector<TNodeId> &nodes, std::vector<TShapeUpdate> &updates,
+	TRebuildOutcome tryRebuildShapes(const CDocument &document, const SRebuildRequest &request, std::vector<TShapeUpdate> &updates,
 	    QString &error) override;
+	/// What the writer can write for the node (CMaxMaterialWriter::nodeMaterialWritable): primitives are
+	/// not a part of a .max node.
+	bool canAssignMaterial(const CDocument &document, TSceneNodeId node, sint primitive, TNodeId material, QString *reason) const override;
 	std::unique_ptr<IBackend> newInstance() const override { return std::unique_ptr<IBackend>(new CMaxBackend()); }
 	/// Refused, with the reason, while a load in another thread holds the shared build (the save loads
 	/// the saved file for the view with it): it does not wait for it.
@@ -143,8 +154,17 @@ public:
 	/// when the load did not read them.
 	bool fileLights(std::vector<SFileLight> &lights, std::string &error) const;
 	/// The storage index of a node's material in the file (the same in every load of it); false for
-	/// an id the load did not make.
+	/// an id the load did not make. A material's id is its storage index + 1.
 	bool storageIndex(TNodeId id, uint32 &index) const;
+	/// The storage index of a node of the scene; false for an id the load did not make.
+	bool sceneNodeStorageIndex(TSceneNodeId id, uint32 &index) const;
+	/// The materials the document assigns, by the storage index of the node (the material's storage
+	/// index, or NoStorageIndex for none), for every node of the scene.
+	std::map<uint32, uint32> assignmentsByIndex(const CDocument &document) const;
+	/// Puts assignments into the nodes of the loaded scene, which the shape build and the lightmap scene
+	/// collection read (only under the shared shape build); the nodes whose material changed go to changed
+	/// when it is given.
+	void putAssignments(const std::map<uint32, uint32> &assignments, std::vector<PIPELINE::MAX::BUILTIN::INode *> *changed = nullptr);
 
 	// -----------------------------------------------------------------------------------------
 	// What a save can write (CMaxMaterialWriter on the file as loaded), with the reason when not
@@ -181,10 +201,12 @@ private:
 	    TNodeId overrideId = NoNode, const NLMTL::CMaterialParams *overrideParams = nullptr) const;
 	bool saveLocked(const CDocument &document, bool overwriteChanged, QString &error);
 	/// rebuildShapes and tryRebuildShapes: wait for the shared build, or Busy when it is held.
-	TRebuildOutcome rebuild(const CDocument &document, const std::vector<TNodeId> &nodes, std::vector<TShapeUpdate> &updates, QString &error, bool wait);
+	TRebuildOutcome rebuild(const CDocument &document, const SRebuildRequest &request, std::vector<TShapeUpdate> &updates, QString &error, bool wait);
 	/// What the thread of the window takes as data from the scene, read under the shared build (the load,
 	/// the reload of a save): the light nodes and the default animations of the shapes.
 	void readSceneData();
+	/// The nodes of the scene as document data (load, under the shared build).
+	void readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShapes &shapes);
 
 	PMAXLOAD::SLoadedMax m_Scene;
 	std::vector<SFileLight> m_FileLights;
@@ -214,6 +236,11 @@ private:
 	std::map<TNodeId, NL3D::CMaterial> m_Fixed;
 	/// Per shape of the document: the scene node it was built from.
 	std::vector<PIPELINE::MAX::BUILTIN::INode *> m_ShapeNodes;
+	/// Per node of the scene (id - 1): its object in the loaded scene, its storage index, and its material as
+	/// the file was loaded (every save writes the file as loaded with the document's changes).
+	std::vector<PIPELINE::MAX::BUILTIN::INode *> m_SceneNodeObjects;
+	std::vector<uint32> m_SceneNodeIndex;
+	std::vector<TNodeId> m_LoadedAssignment;
 	/// During a rebuild: the document whose parameters the build reads.
 	const CDocument *m_Building;
 };

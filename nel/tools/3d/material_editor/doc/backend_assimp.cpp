@@ -1120,9 +1120,9 @@ bool CAssimpBackend::canWriteParams(const CDocument &document, TNodeId id, const
 	return false;
 }
 
-bool CAssimpBackend::rebuildShapes(const CDocument &document, const std::vector<TNodeId> &nodes, std::vector<TShapeUpdate> &updates,
-    QString &error)
+bool CAssimpBackend::rebuildShapes(const CDocument &document, const SRebuildRequest &request, std::vector<TShapeUpdate> &updates, QString &error)
 {
+	const std::vector<TNodeId> &nodes = request.Materials;
 	updates.clear();
 	if (SFileStamp::of(fromUtf8(m_Path)) != m_ModelStamp)
 	{

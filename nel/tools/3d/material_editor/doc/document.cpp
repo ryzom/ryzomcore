@@ -41,6 +41,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <functional>
 #include <thread>
 
 #include "backend.h"
@@ -148,6 +149,8 @@ CDocument::CDocument(CSession *session, const QString &path, TDocumentKind kind,
     , m_Backend(std::move(backend))
     , m_LoadState(LoadNone)
     , m_LastId(0)
+    , m_TopLevelFromNodes(false)
+    , m_CurrentMaterial(NoNode)
     , m_UndoStack(new QUndoStack(this))
     , m_LastInteraction(0)
     , m_RebuildTimer(new QTimer(this))
@@ -346,17 +349,21 @@ void CDocument::retryQueuedRebuild()
 	if (!m_WaitingForBuild)
 		return;
 	m_WaitingForBuild = false;
-	if (!m_PendingRebuild.empty() && !m_RebuildTimer->isActive())
+	if (rebuildPending() && !m_RebuildTimer->isActive())
 		m_RebuildTimer->start();
 }
 
 bool CDocument::flushRebuild(QString *error)
 {
 	m_RebuildTimer->stop();
-	if (m_PendingRebuild.empty())
+	if (m_PendingRebuild.empty() && m_PendingSceneRebuild.empty())
 		return true;
-	std::vector<TNodeId> nodes(m_PendingRebuild.begin(), m_PendingRebuild.end());
+	SRebuildRequest request;
+	request.Materials.assign(m_PendingRebuild.begin(), m_PendingRebuild.end());
+	request.SceneNodes.assign(m_PendingSceneRebuild.begin(), m_PendingSceneRebuild.end());
+	const std::vector<TNodeId> &nodes = request.Materials;
 	m_PendingRebuild.clear();
+	m_PendingSceneRebuild.clear();
 	m_WaitingForBuild = false;
 	if (!m_Backend || m_LoadState != LoadLoaded)
 		return true;
@@ -382,12 +389,13 @@ bool CDocument::flushRebuild(QString *error)
 	std::vector<TShapeUpdate> updates;
 	if (failure.isEmpty())
 	{
-		const TRebuildOutcome outcome = m_Backend->tryRebuildShapes(*this, nodes, updates, failure);
+		const TRebuildOutcome outcome = m_Backend->tryRebuildShapes(*this, request, updates, failure);
 		if (outcome == RebuildBusy)
 		{
 			// another document's load holds the shared build: the rebuild waits for its end, and the view
 			// shows the shapes as they are meanwhile (the window never waits for the load)
 			m_PendingRebuild.insert(nodes.begin(), nodes.end());
+			m_PendingSceneRebuild.insert(request.SceneNodes.begin(), request.SceneNodes.end());
 			m_WaitingForBuild = true;
 			if (error)
 				*error = failure;
@@ -1081,6 +1089,466 @@ bool CDocument::convertStandard(TNodeId id, QString *error)
 }
 
 // ---------------------------------------------------------------------------------------------
+// The material list and the uses of a material
+
+std::vector<TNodeId> CDocument::materialList() const
+{
+	std::vector<TNodeId> list;
+	std::set<TNodeId> seen;
+	// a Multi/Sub-Object, then its sub-materials, depth first (a nested one with its own)
+	std::function<void(TNodeId)> add = [&](TNodeId id) {
+		const CMaterialNode *n = node(id);
+		if (!n || !seen.insert(id).second)
+			return;
+		list.push_back(id);
+		if (n->kind() == NodeMultiSub)
+			for (const SSubSlot &slot : n->subSlots())
+				add(slot.Child);
+	};
+	for (TNodeId id : m_TopLevel)
+		add(id);
+	for (std::map<TNodeId, CMaterialNode>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+		add(it->first);
+	return list;
+}
+
+std::vector<SMaterialUse> CDocument::materialUses(TNodeId id) const
+{
+	std::vector<SMaterialUse> uses;
+	if (id == NoNode)
+		return uses;
+	for (std::map<TSceneNodeId, SSceneNode>::const_iterator it = m_SceneNodes.begin(); it != m_SceneNodes.end(); ++it)
+	{
+		const SSceneNode &n = it->second;
+		if (n.Material == id)
+		{
+			SMaterialUse use;
+			use.Kind = SMaterialUse::UseNode;
+			use.Node = n.Id;
+			uses.push_back(use);
+		}
+		for (size_t k = 0; k < n.Primitives.size(); ++k)
+		{
+			if (n.Primitives[k].Material != id)
+				continue;
+			SMaterialUse use;
+			use.Kind = SMaterialUse::UseNode;
+			use.Node = n.Id;
+			use.Primitive = (sint)k;
+			uses.push_back(use);
+		}
+	}
+	for (std::map<TNodeId, CMaterialNode>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+	{
+		if (it->second.kind() != NodeMultiSub)
+			continue;
+		const std::vector<SSubSlot> &subSlots = it->second.subSlots();
+		for (size_t p = 0; p < subSlots.size(); ++p)
+		{
+			if (subSlots[p].Child != id)
+				continue;
+			SMaterialUse use;
+			use.Kind = SMaterialUse::UseSubMaterial;
+			use.Multi = it->first;
+			use.Position = (sint)p;
+			use.Slot = subSlots[p].Slot;
+			uses.push_back(use);
+		}
+	}
+	std::map<TNodeId, QStringList>::const_iterator held = m_Holders.find(id);
+	if (held != m_Holders.end())
+	{
+		for (const QString &holder : held->second)
+		{
+			SMaterialUse use;
+			use.Kind = SMaterialUse::UseHeld;
+			use.Holder = holder;
+			uses.push_back(use);
+		}
+	}
+	return uses;
+}
+
+QString CDocument::materialUseText(TNodeId id) const
+{
+	const std::vector<SMaterialUse> uses = materialUses(id);
+	std::set<TSceneNodeId> nodes;
+	QStringList subs, holders;
+	for (const SMaterialUse &use : uses)
+	{
+		if (use.Kind == SMaterialUse::UseNode)
+			nodes.insert(use.Node);
+		else if (use.Kind == SMaterialUse::UseSubMaterial)
+			subs << QString("sub-material %1 of '%2'").arg(use.Position + 1).arg(node(use.Multi) ? node(use.Multi)->name() : QString());
+		else
+			holders << use.Holder;
+	}
+	QStringList parts;
+	if (nodes.size() == 1)
+		parts << QString("on '%1'").arg(sceneNode(*nodes.begin())->Name);
+	else if (!nodes.empty())
+		parts << QString("on %1 nodes").arg(nodes.size());
+	parts << subs;
+	if (parts.isEmpty())
+		return holders.isEmpty() ? QString("not used: nothing in the file holds it") : QString("not on a node: held by %1").arg(holders.join(", "));
+	return parts.join("; ");
+}
+
+// ---------------------------------------------------------------------------------------------
+// The scene
+
+std::vector<TSceneNodeId> CDocument::sceneNodeIds() const
+{
+	std::vector<TSceneNodeId> ids;
+	for (std::map<TSceneNodeId, SSceneNode>::const_iterator it = m_SceneNodes.begin(); it != m_SceneNodes.end(); ++it)
+		ids.push_back(it->first);
+	return ids;
+}
+
+const SSceneNode *CDocument::sceneNode(TSceneNodeId id) const
+{
+	std::map<TSceneNodeId, SSceneNode>::const_iterator it = m_SceneNodes.find(id);
+	return it != m_SceneNodes.end() ? &it->second : nullptr;
+}
+
+const SSceneNode *CDocument::loadedSceneNode(TSceneNodeId id) const
+{
+	std::map<TSceneNodeId, SSceneNode>::const_iterator it = m_LoadedSceneNodes.find(id);
+	return it != m_LoadedSceneNodes.end() ? &it->second : nullptr;
+}
+
+std::vector<TSceneNodeId> CDocument::nodesOfShape(int shape) const
+{
+	std::vector<TSceneNodeId> ids;
+	for (std::map<TSceneNodeId, SSceneNode>::const_iterator it = m_SceneNodes.begin(); it != m_SceneNodes.end(); ++it)
+		if (std::find(it->second.Shapes.begin(), it->second.Shapes.end(), shape) != it->second.Shapes.end())
+			ids.push_back(it->first);
+	return ids;
+}
+
+TSceneNodeId CDocument::nodeOfShape(int shape) const
+{
+	for (std::map<TSceneNodeId, SSceneNode>::const_iterator it = m_SceneNodes.begin(); it != m_SceneNodes.end(); ++it)
+		if (it->second.LodOf == NoSceneNode && std::find(it->second.Shapes.begin(), it->second.Shapes.end(), shape) != it->second.Shapes.end())
+			return it->first;
+	return NoSceneNode;
+}
+
+bool CDocument::sceneEquals(const CDocument &other, QString *difference) const
+{
+	if (m_SceneTopLevel != other.m_SceneTopLevel || m_SceneNodes.size() != other.m_SceneNodes.size())
+	{
+		if (difference)
+			*difference = QString("the scenes differ: %1 nodes (%2 at the top) and %3 (%4 at the top)")
+			                  .arg(m_SceneNodes.size())
+			                  .arg(m_SceneTopLevel.size())
+			                  .arg(other.m_SceneNodes.size())
+			                  .arg(other.m_SceneTopLevel.size());
+		return false;
+	}
+	for (std::map<TSceneNodeId, SSceneNode>::const_iterator it = m_SceneNodes.begin(); it != m_SceneNodes.end(); ++it)
+	{
+		const SSceneNode *o = other.sceneNode(it->first);
+		if (!o)
+		{
+			if (difference)
+				*difference = QString("node %1 is in one scene only").arg(it->first);
+			return false;
+		}
+		if (!it->second.sameContent(*o, difference))
+			return false;
+	}
+	return true;
+}
+
+std::vector<TNodeId> CDocument::topLevelFromNodes() const
+{
+	std::vector<TNodeId> top;
+	std::set<TNodeId> seen;
+	for (std::map<TSceneNodeId, SSceneNode>::const_iterator it = m_SceneNodes.begin(); it != m_SceneNodes.end(); ++it)
+		for (TNodeId id : it->second.materials())
+			if (node(id) && seen.insert(id).second)
+				top.push_back(id);
+	return top;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The selection
+
+bool CDocument::isSelected(TSceneNodeId id) const
+{
+	return std::find(m_Selection.begin(), m_Selection.end(), id) != m_Selection.end();
+}
+
+void CDocument::selectNodes(const std::vector<TSceneNodeId> &nodes, TNodeId material)
+{
+	std::vector<TSceneNodeId> selection;
+	for (TSceneNodeId id : nodes)
+		if (sceneNode(id) && std::find(selection.begin(), selection.end(), id) == selection.end())
+			selection.push_back(id);
+	const bool changed = selection != m_Selection;
+	m_Selection = selection;
+	TNodeId current = m_CurrentMaterial;
+	if (material != NoNode && node(material))
+	{
+		current = material;
+	}
+	else
+	{
+		for (TSceneNodeId id : m_Selection)
+		{
+			const std::vector<TNodeId> materials = sceneNode(id)->materials();
+			if (!materials.empty())
+			{
+				current = materials[0];
+				break;
+			}
+		}
+	}
+	if (changed)
+		emit selectionChanged();
+	if (current != m_CurrentMaterial)
+	{
+		m_CurrentMaterial = current;
+		emit currentMaterialChanged(current);
+	}
+}
+
+void CDocument::setCurrentMaterial(TNodeId id)
+{
+	if (id != NoNode && !node(id))
+		return;
+	if (id == m_CurrentMaterial)
+		return;
+	m_CurrentMaterial = id;
+	emit currentMaterialChanged(id);
+}
+
+void CDocument::clearSelection()
+{
+	if (!m_Selection.empty())
+	{
+		m_Selection.clear();
+		emit selectionChanged();
+	}
+	if (m_CurrentMaterial != NoNode)
+	{
+		m_CurrentMaterial = NoNode;
+		emit currentMaterialChanged(NoNode);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// Assigning materials
+
+bool CDocument::expandAssignment(TSceneNodeId id, sint primitive, TNodeId material, std::vector<SMaterialAssignment> &out, QString *error) const
+{
+	const SSceneNode *n = sceneNode(id);
+	QString why;
+	if (!n)
+		why = QString("There is no node %1 in the scene.").arg(id);
+	else if (!n->TakesMaterial)
+		why = n->MaterialUnavailable.isEmpty() ? QString("'%1' takes no material.").arg(n->Name) : n->MaterialUnavailable;
+	else if (n->Primitives.empty() && primitive >= 0)
+		why = QString("'%1' has one material, not one per primitive.").arg(n->Name);
+	else if (primitive >= (sint)n->Primitives.size())
+		why = QString("'%1' has %2 primitives: there is no primitive %3.").arg(n->Name).arg(n->Primitives.size()).arg(primitive);
+	if (!why.isEmpty())
+	{
+		if (error)
+			*error = why;
+		return false;
+	}
+	if (n->Primitives.empty())
+	{
+		out.push_back(SMaterialAssignment(id, -1, material));
+		return true;
+	}
+	for (size_t k = 0; k < n->Primitives.size(); ++k)
+	{
+		if (primitive >= 0 && (sint)k != primitive)
+			continue;
+		const SScenePrimitive &p = n->Primitives[k];
+		// the material is a part of the mesh: every node that shows the same primitive takes it
+		for (std::map<TSceneNodeId, SSceneNode>::const_iterator it = m_SceneNodes.begin(); it != m_SceneNodes.end(); ++it)
+		{
+			for (size_t j = 0; j < it->second.Primitives.size(); ++j)
+			{
+				const SScenePrimitive &q = it->second.Primitives[j];
+				const bool same = (it->first == id && j == k)
+				    || (p.FileMesh >= 0 ? (q.FileMesh == p.FileMesh && q.FilePrimitive == p.FilePrimitive) : (p.SceneMesh >= 0 && q.SceneMesh == p.SceneMesh));
+				if (!same)
+					continue;
+				SMaterialAssignment a(it->first, (sint)j, material);
+				bool known = false;
+				for (const SMaterialAssignment &o : out)
+					known = known || (o.Node == a.Node && o.Primitive == a.Primitive);
+				if (!known)
+					out.push_back(a);
+			}
+		}
+	}
+	return true;
+}
+
+bool CDocument::canAssignMaterial(TSceneNodeId id, sint primitive, TNodeId material, QString *reason) const
+{
+	QString why;
+	if (m_Reloading)
+		why = "The file is being loaded again: it takes edits when the load is done.";
+	else if (m_LoadState != LoadLoaded)
+		why = "The file is not loaded.";
+	else if (readOnly())
+		why = m_ReadOnlyReason;
+	else if (material != NoNode && !node(material))
+		why = QString("There is no material %1 in the document.").arg(material);
+	std::vector<SMaterialAssignment> expanded;
+	if (why.isEmpty() && !expandAssignment(id, primitive, material, expanded, &why) && why.isEmpty())
+		why = "The node takes no material.";
+	for (size_t i = 0; i < expanded.size() && why.isEmpty(); ++i)
+	{
+		if (m_Backend && !m_Backend->canAssignMaterial(*this, expanded[i].Node, expanded[i].Primitive, material, &why) && why.isEmpty())
+			why = "The material cannot be written to the node in the file.";
+		if (!m_Backend)
+			why = "The document has no backend.";
+	}
+	if (why.isEmpty())
+		return true;
+	if (reason)
+		*reason = why;
+	return false;
+}
+
+bool CDocument::assignMaterial(const std::vector<TSceneNodeId> &nodes, TNodeId material, sint primitive, QString *error)
+{
+	std::vector<SMaterialAssignment> expanded;
+	for (TSceneNodeId id : nodes)
+	{
+		QString why;
+		if (!canAssignMaterial(id, primitive, material, &why))
+		{
+			if (error)
+			{
+				const SSceneNode *n = sceneNode(id);
+				*error = n ? QString("'%1': %2").arg(n->Name, why) : why;
+			}
+			return false;
+		}
+		std::vector<SMaterialAssignment> one;
+		expandAssignment(id, primitive, material, one, nullptr);
+		for (const SMaterialAssignment &a : one)
+		{
+			bool known = false;
+			for (const SMaterialAssignment &o : expanded)
+				known = known || (o.Node == a.Node && o.Primitive == a.Primitive);
+			if (!known)
+				expanded.push_back(a);
+		}
+	}
+	std::vector<SMaterialAssignment> before, after;
+	for (const SMaterialAssignment &a : expanded)
+	{
+		const SSceneNode *n = sceneNode(a.Node);
+		const TNodeId current = a.Primitive < 0 ? n->Material : n->Primitives[a.Primitive].Material;
+		if (current == material)
+			continue;
+		before.push_back(SMaterialAssignment(a.Node, a.Primitive, current));
+		after.push_back(a);
+	}
+	if (after.empty())
+		return true;
+	// the undo text: the material and the nodes asked for, the nodes that share their mesh
+	std::set<TSceneNodeId> asked(nodes.begin(), nodes.end()), touched;
+	QStringList sharing;
+	for (const SMaterialAssignment &a : after)
+	{
+		if (touched.insert(a.Node).second && !asked.count(a.Node))
+			sharing << QString("'%1'").arg(sceneNode(a.Node)->Name);
+	}
+	QString target;
+	std::set<TSceneNodeId> askedTouched;
+	for (const SMaterialAssignment &a : after)
+		if (asked.count(a.Node))
+			askedTouched.insert(a.Node);
+	if (askedTouched.size() == 1)
+		target = QString("'%1'").arg(sceneNode(*askedTouched.begin())->Name);
+	else
+		target = QString("%1 nodes").arg(askedTouched.size());
+	if (primitive >= 0)
+		target = QString("primitive %1 of %2").arg(primitive).arg(target);
+	QString text = material == NoNode ? QString("Remove the material of %1").arg(target) : QString("Assign '%1' to %2").arg(node(material)->name(), target);
+	if (!sharing.isEmpty())
+		text += QString(" (the mesh is shared: %1 take%2 it too)").arg(sharing.join(", ")).arg(sharing.size() == 1 ? "s" : "");
+	m_UndoStack->push(new CAssignMaterialCommand(this, before, after, text));
+	return true;
+}
+
+std::vector<SMaterialAssignment> CDocument::assignmentsSinceLoad() const
+{
+	std::vector<SMaterialAssignment> result;
+	for (std::map<TSceneNodeId, SSceneNode>::const_iterator it = m_SceneNodes.begin(); it != m_SceneNodes.end(); ++it)
+	{
+		const SSceneNode *loaded = loadedSceneNode(it->first);
+		if (!loaded)
+			continue;
+		if (it->second.Material != loaded->Material)
+			result.push_back(SMaterialAssignment(it->first, -1, it->second.Material));
+		for (size_t k = 0; k < it->second.Primitives.size() && k < loaded->Primitives.size(); ++k)
+			if (it->second.Primitives[k].Material != loaded->Primitives[k].Material)
+				result.push_back(SMaterialAssignment(it->first, (sint)k, it->second.Primitives[k].Material));
+	}
+	return result;
+}
+
+void CDocument::scheduleSceneRebuild(TSceneNodeId id)
+{
+	m_PendingSceneRebuild.insert(id);
+	if (!m_RebuildTimer->isActive())
+		m_RebuildTimer->start();
+}
+
+void CDocument::applyAssignments(const std::vector<SMaterialAssignment> &assignments)
+{
+	std::set<TNodeId> materials;
+	QList<quint32> nodes;
+	for (const SMaterialAssignment &a : assignments)
+	{
+		std::map<TSceneNodeId, SSceneNode>::iterator it = m_SceneNodes.find(a.Node);
+		if (it == m_SceneNodes.end())
+			continue;
+		SSceneNode &n = it->second;
+		if (a.Primitive >= (sint)n.Primitives.size())
+			continue;
+		TNodeId &slot = a.Primitive < 0 ? n.Material : n.Primitives[(size_t)a.Primitive].Material;
+		materials.insert(slot);
+		materials.insert(a.Material);
+		slot = a.Material;
+		if (!nodes.contains(a.Node))
+			nodes.append(a.Node);
+		scheduleSceneRebuild(a.Node);
+	}
+	materials.erase(NoNode);
+	bool topChanged = false;
+	if (m_TopLevelFromNodes)
+	{
+		const std::vector<TNodeId> top = topLevelFromNodes();
+		topChanged = top != m_TopLevel;
+		m_TopLevel = top;
+	}
+	// the uses of these materials changed, and the shapes that show them are built again
+	for (TNodeId id : materials)
+	{
+		SMaterialChange change;
+		change.Node = id;
+		change.Rebuild = RebuildShape;
+		emit materialChanged(change);
+	}
+	emit assignmentChanged(nodes);
+	if (topChanged)
+		emit structureChanged();
+}
+
+// ---------------------------------------------------------------------------------------------
 // Mutators
 
 void CDocument::applyEdit(TNodeId id, const CMaterialParams &before, const CMaterialParams &after)
@@ -1127,6 +1595,11 @@ CMaterialNode CDocument::removeNode(TNodeId id)
 	m_Nodes.erase(it);
 	m_TopLevel.erase(std::remove(m_TopLevel.begin(), m_TopLevel.end(), id), m_TopLevel.end());
 	m_PendingRebuild.erase(id);
+	if (m_CurrentMaterial == id)
+	{
+		m_CurrentMaterial = NoNode;
+		emit currentMaterialChanged(NoNode);
+	}
 	return removed;
 }
 
@@ -1266,6 +1739,12 @@ void CDocument::setFailed(const QString &message, const std::vector<SProblem> &m
 	m_LoadedNodes.clear();
 	m_TopLevel.clear();
 	m_Shapes.clear();
+	m_SceneNodes.clear();
+	m_LoadedSceneNodes.clear();
+	m_SceneTopLevel.clear();
+	m_Holders.clear();
+	m_PendingSceneRebuild.clear();
+	clearSelection();
 	m_Messages.insert(m_Messages.end(), messages.begin(), messages.end());
 	m_Messages.push_back(SProblem(SeverityError, ProblemLoad, message));
 	if (reloading)
@@ -1287,6 +1766,18 @@ void CDocument::takeLoadResult(SLoadResult &result)
 	}
 	m_TopLevel = result.TopLevel;
 	m_Shapes = result.Shapes;
+	m_SceneNodes.clear();
+	for (size_t i = 0; i < result.SceneNodes.size(); ++i)
+		m_SceneNodes[result.SceneNodes[i].Id] = result.SceneNodes[i];
+	m_LoadedSceneNodes = m_SceneNodes;
+	m_SceneTopLevel = result.SceneTopLevel;
+	m_Holders = result.Holders;
+	m_TopLevelFromNodes = result.TopLevelFromNodes;
+	// the same rule as after an assignment
+	if (m_TopLevelFromNodes)
+		m_TopLevel = topLevelFromNodes();
+	m_PendingSceneRebuild.clear();
+	clearSelection();
 	m_Messages.insert(m_Messages.end(), result.Messages.begin(), result.Messages.end());
 	m_ReadOnlyReason = result.ReadOnlyReason;
 	if (!result.SidecarPath.isEmpty())
@@ -1506,6 +1997,7 @@ TSaveResult CDocument::save(TSaveMode mode, QString *error)
 		}
 	}
 	m_LoadedNodes = m_Nodes;
+	m_LoadedSceneNodes = m_SceneNodes;
 	m_UndoStack->setClean();
 	emit saved();
 	// the place of the data is the saved one now (a move is done)

@@ -56,6 +56,7 @@
 
 #include "doc_types.h"
 #include "material_node.h"
+#include "scene_node.h"
 
 #include "../../nel_material/material_logic.h"
 
@@ -160,6 +161,70 @@ public:
 	/// a linear track, and what the backend says (IBackend::canEditTrack).
 	bool canEditTrack(TNodeId id, uint slot, NLMTL::TTexMatCoord coord, QString *reason = nullptr) const;
 
+	/// Every material of the file, for the Materials panel: the top-level materials, each Multi/Sub-Object
+	/// followed by its sub-materials (depth first, each material once), then the materials no node uses
+	/// (held by something else, see materialUses), in the order of their ids. Every entry is the material
+	/// node itself: a sub-material listed here is the object of its slot.
+	std::vector<TNodeId> materialList() const;
+	/// Where a material is used now: on nodes (the assignments as the document has them), as a
+	/// sub-material of Multi/Sub-Objects, held by something else. Empty for a material nothing uses.
+	std::vector<SMaterialUse> materialUses(TNodeId id) const;
+	/// materialUses in words, for a list ("on 3 nodes; sub-material 2 of 'Body'"; "not on a node: in the
+	/// material editor's sample slots").
+	QString materialUseText(TNodeId id) const;
+
+	// -----------------------------------------------------------------------------------------
+	// The scene
+
+	/// The nodes at the top of the scene, in the order of the file.
+	const std::vector<TSceneNodeId> &sceneTopLevel() const { return m_SceneTopLevel; }
+	/// Every node, ascending ids (the order of the file).
+	std::vector<TSceneNodeId> sceneNodeIds() const;
+	/// NULL for an id that is not in the document. Material and Primitives are the assignments as they are
+	/// now.
+	const SSceneNode *sceneNode(TSceneNodeId id) const;
+	/// The node as the load (or the last save) had it.
+	const SSceneNode *loadedSceneNode(TSceneNodeId id) const;
+	/// The nodes whose shapes include a shape of shapes() (its own node, and the LODs of a multi-LOD shape).
+	std::vector<TSceneNodeId> nodesOfShape(int shape) const;
+	/// The node that owns a shape (the node it was built for), NoSceneNode when none.
+	TSceneNodeId nodeOfShape(int shape) const;
+	/// The scene trees of two documents compared field by field (SSceneNode::sameContent).
+	bool sceneEquals(const CDocument &other, QString *difference = nullptr) const;
+
+	// -----------------------------------------------------------------------------------------
+	// The selection of nodes and the current material (state of the document, not undone, not saved)
+
+	/// The selected nodes, in the order they were selected.
+	const std::vector<TSceneNodeId> &selectedNodes() const { return m_Selection; }
+	bool isSelected(TSceneNodeId id) const;
+	/// Selects these nodes (unknown ids are left out; empty selects none). The current material follows:
+	/// material when given (a pick on a face of a Multi/Sub-Object node gives the sub-material of the face),
+	/// else the material of the first selected node that has one (its first primitive's for an import),
+	/// else it stays. selectionChanged and currentMaterialChanged tell what changed.
+	void selectNodes(const std::vector<TSceneNodeId> &nodes, TNodeId material = NoNode);
+	/// The material the panels show; NoNode for none.
+	TNodeId currentMaterial() const { return m_CurrentMaterial; }
+	/// Sets the current material (NoNode: none); the selection of nodes stays.
+	void setCurrentMaterial(TNodeId id);
+
+	// -----------------------------------------------------------------------------------------
+	// Assigning materials to nodes (undoable commands)
+
+	/// Whether a node (a primitive of it; -1: the node's material or all its primitives) can take a
+	/// material (NoNode: none): the document takes edits, the node takes materials, the material is one of
+	/// the document, and the backend can write it (IBackend::canAssignMaterial). reason says why not.
+	bool canAssignMaterial(TSceneNodeId node, sint primitive, TNodeId material, QString *reason = nullptr) const;
+	/// Assigns a material (NoNode: none) to nodes as one command (a primitive of each when primitive is not
+	/// -1). A node read through assimp that shares a mesh with others changes them too (the material is a
+	/// part of the mesh); the description of the command names them. Nothing when every node has the
+	/// material already; false, with the reason of the first refusal, when one of them is refused (nothing is
+	/// assigned then).
+	bool assignMaterial(const std::vector<TSceneNodeId> &nodes, TNodeId material, sint primitive = -1, QString *error = nullptr);
+	/// Every node and primitive whose material differs from the load (or the last save), with the material
+	/// it has now.
+	std::vector<SMaterialAssignment> assignmentsSinceLoad() const;
+
 	// -----------------------------------------------------------------------------------------
 	// Shapes
 
@@ -173,7 +238,7 @@ public:
 	/// The shapes whose build read the node (SDocShape::UsedNodes).
 	std::vector<int> shapesUsing(TNodeId id) const;
 	/// A shape rebuild is scheduled (it runs from the event loop).
-	bool rebuildPending() const { return !m_PendingRebuild.empty(); }
+	bool rebuildPending() const { return !m_PendingRebuild.empty() || !m_PendingSceneRebuild.empty(); }
 	/// The scheduled rebuild waits for the shared build another document's load holds in its thread
 	/// (IBackend::tryRebuildShapes): the shapes stay as they are, and it runs when a load ends
 	/// (CSession::sharedBuildReleased). The edit, its undo step and the panels are there already.
@@ -352,6 +417,13 @@ signals:
 	void reverted();
 	/// Where the NeL data is saved changed (setMetadataStorage, its undo and redo).
 	void metadataStorageChanged();
+	/// The selection of nodes changed (selectNodes).
+	void selectionChanged();
+	/// The current material changed (selectNodes, setCurrentMaterial; NoNode for none).
+	void currentMaterialChanged(NLMTLDOC::TNodeId id);
+	/// The materials of these nodes changed (an assignment, its undo or redo): their shapes are built again
+	/// (shapesRebuilt follows), materialChanged tells each material whose uses changed.
+	void assignmentChanged(const QList<quint32> &nodes);
 
 private:
 	friend class CSession;
@@ -389,6 +461,17 @@ private:
 	void notifyStructure();
 	/// The place of the NeL data (CMetadataStorageCommand).
 	void applyMetadataStorage(bool inFile);
+	/// Sets the materials of nodes and primitives (CAssignMaterialCommand): the top level follows, the
+	/// shapes are scheduled for a rebuild.
+	void applyAssignments(const std::vector<SMaterialAssignment> &assignments);
+	/// The materials of the nodes in the order of the nodes (SLoadResult::TopLevelFromNodes)
+	std::vector<TNodeId> topLevelFromNodes() const;
+	void scheduleSceneRebuild(TSceneNodeId id);
+	/// No node selected and no current material (a load, a failed load), with the signals when something was.
+	void clearSelection();
+	/// The concrete assignments of an assignMaterial: per node, its material or each of its primitives
+	/// (and those of the nodes that share a glTF mesh with it), with the material they would take.
+	bool expandAssignment(TSceneNodeId node, sint primitive, TNodeId material, std::vector<SMaterialAssignment> &out, QString *error) const;
 
 	bool pushParamsCommand(TNodeId id, const NLMTL::CMaterialParams &after, int interaction, const QString &text, bool macro, QString *error);
 	bool buildMaterialFor(TNodeId id, TTextureNames names, NL3D::CMaterial &material, QString *error, bool exportLighting);
@@ -416,6 +499,15 @@ private:
 	std::map<TNodeId, CMaterialNode> m_LoadedNodes;
 	std::vector<SDocShape> m_Shapes;
 	TNodeId m_LastId;
+	/// The scene, as it is now and as the load or the last save had it
+	std::map<TSceneNodeId, SSceneNode> m_SceneNodes;
+	std::map<TSceneNodeId, SSceneNode> m_LoadedSceneNodes;
+	std::vector<TSceneNodeId> m_SceneTopLevel;
+	std::map<TNodeId, QStringList> m_Holders;
+	bool m_TopLevelFromNodes;
+	std::vector<TSceneNodeId> m_Selection;
+	TNodeId m_CurrentMaterial;
+	std::set<TSceneNodeId> m_PendingSceneRebuild;
 
 	std::map<QString, SFileStamp> m_Stamps;
 	/// Taken before the backend reads the files, given to m_Stamps when the load ends.

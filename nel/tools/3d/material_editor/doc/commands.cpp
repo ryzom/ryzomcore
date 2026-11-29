@@ -88,6 +88,11 @@ void CDocumentCommand::applyMetadataStorage(bool inFile)
 	m_Document->applyMetadataStorage(inFile);
 }
 
+void CDocumentCommand::applyAssignments(const std::vector<SMaterialAssignment> &assignments)
+{
+	m_Document->applyAssignments(assignments);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Parameters
 
@@ -362,6 +367,26 @@ void CNewMaterialCommand::undo()
 	m_Node = removeNode(m_Node.id());
 	notifyStructure();
 }
+
+CAssignMaterialCommand::CAssignMaterialCommand(CDocument *document, const std::vector<SMaterialAssignment> &before,
+    const std::vector<SMaterialAssignment> &after, const QString &text)
+    : CDocumentCommand(document, text)
+    , m_Before(before)
+    , m_After(after)
+{
+}
+
+void CAssignMaterialCommand::redo()
+{
+	applyAssignments(m_After);
+}
+
+void CAssignMaterialCommand::undo()
+{
+	applyAssignments(m_Before);
+}
+
+// ---------------------------------------------------------------------------------------------
 
 CConvertStandardCommand::CConvertStandardCommand(CDocument *document, const CMaterialNode &before, const CMaterialNode &after)
     : CDocumentCommand(document, QString("Convert '%1' to a NeL Material").arg(before.name()))

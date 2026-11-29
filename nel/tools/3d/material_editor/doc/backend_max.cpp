@@ -65,7 +65,10 @@
 #include "../../pipeline_max/config.h"
 #include "../../pipeline_max/dll_directory.h"
 #include "../../pipeline_max/scene.h"
+#include "../../pipeline_max/scene_referrers.h"
+#include "../../pipeline_max/builtin/derived_object.h"
 #include "../../pipeline_max/builtin/mtl_base.h"
+#include "../../pipeline_max/builtin/nel_mtl.h"
 #include "../../nel_material/material_script_json.h"
 
 using PIPELINE::MAX::CSceneClass;
@@ -138,23 +141,39 @@ uint shapeMaterialCount(NL3D::IShape *shape)
 
 const char *s_StandardReadOnly = "A material of another class than the NeL Material, shown as the exporter builds it: it cannot be edited here.";
 
-/// Makes the nodes of the material scene objects, once per object, in the order they are met.
+const char *s_NestedMulti = "Inside another Multi/Sub-Object the exporter builds this Multi/Sub-Object as one material of another class (its "
+                            "sub-materials are not exported there).";
+
+/// Makes the nodes of the material scene objects, once per object; a material's id is its storage index + 1
+/// (the same in every load of the file, whatever the order the materials are met in).
 struct CNodeMaker
 {
 	SLoadResult &Result;
 	std::map<CSceneClass *, TNodeId> &NodeOf;
 	std::map<TNodeId, CSceneClass *> &MaterialOf;
 	std::map<TNodeId, NL3D::CMaterial> &Fixed;
-	TNodeId NextId;
+	const std::map<const CSceneClass *, uint32> &IndexOf;
 
 	CNodeMaker(SLoadResult &result, std::map<CSceneClass *, TNodeId> &nodeOf, std::map<TNodeId, CSceneClass *> &materialOf,
-	    std::map<TNodeId, NL3D::CMaterial> &fixed)
+	    std::map<TNodeId, NL3D::CMaterial> &fixed, const std::map<const CSceneClass *, uint32> &indexOf)
 	    : Result(result)
 	    , NodeOf(nodeOf)
 	    , MaterialOf(materialOf)
 	    , Fixed(fixed)
-	    , NextId(1)
+	    , IndexOf(indexOf)
 	{
+	}
+
+	/// A Multi/Sub-Object met inside another one: the exporter builds it as one material there
+	void markNested(CMaterialNode &node, CSceneClass *mtl)
+	{
+		if (Fixed.count(node.id()))
+			return;
+		NL3D::CMaterial material;
+		MATBUILD::SMaterialInfo info;
+		MATBUILD::buildSceneMaterial(material, info, mtl, false);
+		Fixed[node.id()] = material;
+		node.addProblem(SProblem(SeverityInfo, ProblemLoad, s_NestedMulti));
 	}
 
 	/// A material as the exporter builds it through its Standard path, shown read-only.
@@ -178,22 +197,24 @@ struct CNodeMaker
 	{
 		std::map<CSceneClass *, TNodeId>::const_iterator found = NodeOf.find(mtl);
 		if (found != NodeOf.end())
+		{
+			if (inMulti && MATSCENE::isMultiMaterial(mtl))
+				if (CMaterialNode *known = nodeById(found->second))
+					markNested(*known, mtl);
 			return found->second;
-		const TNodeId id = NextId++;
+		}
+		std::map<const CSceneClass *, uint32>::const_iterator index = IndexOf.find(mtl);
+		nlassert(index != IndexOf.end());
+		const TNodeId id = (TNodeId)index->second + 1;
 		NodeOf[mtl] = id;
 		MaterialOf[id] = mtl;
-		const size_t index = Result.Nodes.size();
+		const size_t at = Result.Nodes.size();
 		Result.Nodes.push_back(CMaterialNode());
 
 		CMaterialNode node;
 		node.setId(id);
 		node.setName(fromUtf8(MATBUILD::materialName(mtl)));
-		if (MATSCENE::isMultiMaterial(mtl) && inMulti)
-		{
-			// The build reads a Multi/Sub-Object inside another one as one material
-			makeStandard(node, mtl, "A Multi/Sub-Object inside a Multi/Sub-Object: the exporter builds it as one material of another class, shown read-only.");
-		}
-		else if (MATSCENE::isMultiMaterial(mtl))
+		if (MATSCENE::isMultiMaterial(mtl))
 		{
 			node.setKind(NodeMultiSub);
 			std::vector<CSceneClass *> subs;
@@ -232,6 +253,8 @@ struct CNodeMaker
 				    QString("%1 of the %2 sub-material slots are empty or hold no material; the exporter leaves them out.")
 				        .arg(node.storedSubCount() - (uint)subs.size())
 				        .arg(node.storedSubCount())));
+			if (inMulti)
+				markNested(node, mtl);
 		}
 		else if (MATBUILD::isNelMaterialObject(mtl))
 		{
@@ -275,7 +298,7 @@ struct CNodeMaker
 		{
 			makeStandard(node, mtl, s_StandardReadOnly);
 		}
-		Result.Nodes[index] = node;
+		Result.Nodes[at] = node;
 		return id;
 	}
 
@@ -313,6 +336,8 @@ namespace {
 
 /// The superclass of lights.
 const PIPELINE::MAX::TSClassId s_LightSuperClass = 0x30;
+/// The superclass of materials.
+const PIPELINE::MAX::TSClassId s_MaterialSuperClass = 0xc00;
 /// The class of an XRef whose referenced file is missing (the resolver warned about it).
 const uint32 s_UnresolvedXRef = 0x92aab38c;
 
@@ -401,6 +426,334 @@ void CMaxBackend::mapNodes(PIPELINE::MAX::CSceneClassContainer *container)
 	}
 	for (size_t i = 0; i < m_ShapeNodes.size() && i < m_ShapeNodeIndex.size(); ++i)
 		m_ShapeNodes[i] = m_ShapeNodeIndex[i] < container->storageObjectCount() ? dynamic_cast<INode *>(container->getByStorageIndex(m_ShapeNodeIndex[i])) : nullptr;
+	for (size_t i = 0; i < m_SceneNodeObjects.size() && i < m_SceneNodeIndex.size(); ++i)
+		m_SceneNodeObjects[i] = m_SceneNodeIndex[i] < container->storageObjectCount() ? dynamic_cast<INode *>(container->getByStorageIndex(m_SceneNodeIndex[i])) : nullptr;
+}
+
+namespace {
+
+/// A part of a biped.
+const NLMISC::CClassId s_BipedObjectClass(0x00009125, 0x00000000);
+
+QString classNameOf(PIPELINE::MAX::CClassDirectory3 *cd, const CSceneClass *sc)
+{
+	if (!sc)
+		return QString();
+	uint16 index;
+	if (cd && cd->findIndex(sc->classDesc()->superClassId(), sc->classDesc()->classId(), index) && cd->get(index))
+		return fromUtf8(cd->get(index)->displayName().toUtf8());
+	return fromUtf8(ucstring(sc->classDesc()->displayName()).toUtf8());
+}
+
+/// The object a node shows, through the modifier wrappers, without resolving an XRef
+CSceneClass *shownObject(INode &node)
+{
+	CSceneClass *object = SCENELIB::objectRefOf(node);
+	std::set<CSceneClass *> seen;
+	while (object && seen.insert(object).second)
+	{
+		PIPELINE::MAX::BUILTIN::CDerivedObject *d = dynamic_cast<PIPELINE::MAX::BUILTIN::CDerivedObject *>(object);
+		if (!d)
+			break;
+		object = d->baseObject();
+	}
+	return object;
+}
+
+TSceneNodeKind kindOf(const CSceneClass *object, bool xref)
+{
+	if (xref)
+		return SceneNodeXRef;
+	if (!object)
+		return SceneNodeOther;
+	const NLMISC::CClassId id = object->classDesc()->classId();
+	switch (object->classDesc()->superClassId())
+	{
+	case SCENELIB::SCLASS_GEOMOBJECT:
+		if (id == s_BipedObjectClass)
+			return SceneNodeBone;
+		if (id == SCENELIB::CLASSID_RPO)
+			return SceneNodePatch;
+		if (id.a() == CLASSID_PARTA_NEL_PS)
+			return SceneNodeParticles;
+		if (id.a() == CLASSID_PARTA_NEL_FLARE || id == PMAX_EXPORT_IDS::CLASSID_PACS_BOX || id == PMAX_EXPORT_IDS::CLASSID_PACS_CYL)
+			return SceneNodeNelObject;
+		if (id == SCENELIB::CLASSID_TARGET)
+			return SceneNodeTarget;
+		return SceneNodeMesh;
+	case SCENELIB::SCLASS_SHAPE: return SceneNodeShape;
+	case SCENELIB::SCLASS_LIGHT: return SceneNodeLight;
+	case SCENELIB::SCLASS_CAMERA: return SceneNodeCamera;
+	case SCENELIB::SCLASS_HELPER: return SceneNodeHelper;
+	default: return SceneNodeOther;
+	}
+}
+
+const char *kindWords(TSceneNodeKind kind)
+{
+	switch (kind)
+	{
+	case SceneNodeMesh: return "a mesh";
+	case SceneNodePatch: return "a patch";
+	case SceneNodeShape: return "a shape";
+	case SceneNodeLight: return "a light";
+	case SceneNodeCamera: return "a camera";
+	case SceneNodeHelper: return "a helper";
+	case SceneNodeBone: return "a bone";
+	case SceneNodeParticles: return "a particle system";
+	case SceneNodeTarget: return "a target";
+	case SceneNodeXRef: return "an XRef";
+	case SceneNodeNelObject: return "a NeL object";
+	default: return "a node of another kind";
+	}
+}
+
+} // namespace
+
+void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShapes &shapes)
+{
+	using PIPELINE::MAX::BUILTIN::CNodeImpl;
+	m_SceneNodeObjects.clear();
+	m_SceneNodeIndex.clear();
+	m_LoadedAssignment.clear();
+	PIPELINE::MAX::CSceneClassContainer *container = m_Scene.Scene->container();
+	MAXSHAPE::SSceneNodes nodes;
+	MAXSHAPE::collectSceneNodes(container, nodes);
+	std::map<const INode *, TSceneNodeId> idOf;
+	for (size_t i = 0; i < nodes.AllNodes.size(); ++i)
+		idOf[nodes.AllNodes[i]] = (TSceneNodeId)i + 1;
+	// what the shape build made of the nodes
+	std::map<const INode *, std::vector<int>> shapesOf;
+	for (size_t s = 0; s < m_ShapeNodes.size(); ++s)
+		shapesOf[m_ShapeNodes[s]].push_back((int)s);
+	std::map<const INode *, std::string> skipped;
+	for (size_t i = 0; i < shapes.Skipped.size(); ++i)
+		skipped[shapes.Skipped[i].Node] = shapes.Skipped[i].Reason;
+	std::map<const INode *, const MAXSHAPE::SBuiltShape *> built;
+	for (size_t i = 0; i < shapes.Shapes.size(); ++i)
+		built[shapes.Shapes[i].Node] = &shapes.Shapes[i];
+	// the LOD slaves, by the names their parents give them
+	std::map<const INode *, std::pair<const INode *, uint>> lodOf;
+	for (size_t i = 0; i < nodes.AllNodes.size(); ++i)
+	{
+		CNodeImpl *n = dynamic_cast<CNodeImpl *>(nodes.AllNodes[i]);
+		const uint count = (uint)APPDATA::getScriptAppDataInt(n, NEL3D_APPDATA_LOD_NAME_COUNT, 0);
+		for (uint l = 0; l < count && l < 10; ++l)
+		{
+			const std::string name = APPDATA::getScriptAppDataStr(n, NEL3D_APPDATA_LOD_NAME + l, "");
+			std::map<std::string, INode *>::const_iterator slave = name.empty() ? nodes.NodesByName.end() : nodes.NodesByName.find(NLMISC::toLowerAscii(name));
+			if (slave != nodes.NodesByName.end() && !lodOf.count(slave->second))
+				lodOf[slave->second] = std::make_pair(nodes.AllNodes[i], l + 1);
+		}
+	}
+
+	std::map<const CSceneClass *, uint32> indexOf;
+	for (uint32 i = 0; i < container->storageObjectCount(); ++i)
+		indexOf[container->getByStorageIndex(i)] = i;
+	for (size_t i = 0; i < nodes.AllNodes.size(); ++i)
+	{
+		INode *node = nodes.AllNodes[i];
+		CNodeImpl *n = dynamic_cast<CNodeImpl *>(node);
+		SSceneNode s;
+		s.Id = (TSceneNodeId)i + 1;
+		std::map<const INode *, TSceneNodeId>::const_iterator parent = idOf.find(node->parent());
+		s.Parent = parent != idOf.end() ? parent->second : NoSceneNode;
+		s.Name = fromUtf8(SCENELIB::nodeName(*node));
+		CSceneClass *object = shownObject(*node);
+		s.Kind = kindOf(object, n && n->showsXRefObject());
+		s.ClassName = classNameOf(m_Scene.Cd, object);
+		s.Hidden = n && n->isHidden();
+		CSceneClass *mtl = SCENELIB::materialOf(*node);
+		std::map<CSceneClass *, TNodeId>::const_iterator m = mtl ? m_NodeOf.find(mtl) : m_NodeOf.end();
+		s.Material = m != m_NodeOf.end() ? m->second : NoNode;
+		std::map<const INode *, std::vector<int>>::const_iterator own = shapesOf.find(node);
+		if (own != shapesOf.end())
+			s.Shapes = own->second;
+
+		// what the export makes of it
+		QStringList what;
+		std::map<const INode *, const MAXSHAPE::SBuiltShape *>::const_iterator b = built.find(node);
+		if (b != built.end())
+		{
+			// the class of the shape follows the material (a water material gives a water shape): the shape says it
+			if (b->second->ExportedByShapeProcess)
+				s.Export |= ExportShape;
+			what << (b->second->ExportedByShapeProcess ? QString("a shape") : QString("a shape built for the view (the shape process does not write it)"));
+		}
+		std::map<const INode *, std::pair<const INode *, uint>>::const_iterator lod = lodOf.find(node);
+		if (lod != lodOf.end())
+		{
+			s.Export |= ExportLod;
+			s.LodOf = idOf[lod->second.first];
+			s.Lod = lod->second.second;
+			what << QString("LOD %1 of '%2', with its materials").arg(s.Lod).arg(fromUtf8(SCENELIB::nodeName(*(INode *)lod->second.first)));
+			std::map<const INode *, std::vector<int>>::const_iterator parentShapes = shapesOf.find(lod->second.first);
+			if (parentShapes != shapesOf.end())
+				s.Shapes.insert(s.Shapes.end(), parentShapes->second.begin(), parentShapes->second.end());
+		}
+		std::map<const INode *, std::string>::const_iterator skip = skipped.find(node);
+		if (skip != skipped.end())
+		{
+			s.Export |= ExportNoShape;
+			what << QString("no shape (%1)").arg(fromUtf8(skip->second));
+		}
+		if (s.Kind == SceneNodeLight)
+		{
+			if (APPDATA::getScriptAppDataInt(n, NEL3D_APPDATA_EXPORT_LIGHTMAP_LIGHT, 1) == 1)
+			{
+				s.Export |= ExportLightmapLight;
+				what << QString("a lightmap light of group %1").arg(APPDATA::getScriptAppDataInt(n, NEL3D_APPDATA_LM_LIGHT_GROUP, 0));
+			}
+			if (APPDATA::getScriptAppDataInt(n, NEL3D_APPDATA_EXPORT_REALTIME_LIGHT, 1) == 1)
+			{
+				s.Export |= ExportRealtimeLight;
+				what << "a realtime light";
+			}
+			if (APPDATA::getScriptAppDataInt(n, NEL3D_APPDATA_EXPORT_AS_SUN_LIGHT, 0) == 1)
+			{
+				s.Export |= ExportSun;
+				what << "the sun";
+			}
+		}
+		else if (s.Kind != SceneNodeHelper && s.Kind != SceneNodeCamera && s.Kind != SceneNodeOther)
+		{
+			if (APPDATA::getScriptAppDataStr(n, NEL3D_APPDATA_DONOTEXPORT, "") == "1")
+			{
+				s.Export |= ExportFlaggedOff;
+				what << "flagged not to export";
+			}
+			if (APPDATA::getScriptAppDataStr(n, NEL3D_APPDATA_COLLISION, "") == "1" || APPDATA::getScriptAppDataStr(n, NEL3D_APPDATA_COLLISION_EXTERIOR, "") == "1")
+			{
+				s.Export |= ExportCollision;
+				what << "a collision mesh";
+			}
+			const std::string accel = APPDATA::getScriptAppDataStr(n, NEL3D_APPDATA_ACCEL, "");
+			if (!accel.empty() && accel != "0" && accel != "32")
+			{
+				s.Export |= ExportAccelerator;
+				what << "a portal or cluster";
+			}
+			if (SCENELIB::startsWithBip(SCENELIB::nodeName(*node)) || SCENELIB::startsWithBip(SCENELIB::nodeName(*SCENELIB::rootOf(node))))
+			{
+				s.Export |= ExportSkeleton;
+				what << "a part of a skeleton";
+			}
+			if (s.Kind == SceneNodePatch)
+			{
+				s.Export |= ExportZone;
+				what << "a landscape zone";
+			}
+			if (s.Kind == SceneNodeParticles)
+			{
+				s.Export |= ExportParticles;
+				what << "a particle system";
+			}
+			if (object && (object->classDesc()->classId() == PMAX_EXPORT_IDS::CLASSID_PACS_BOX || object->classDesc()->classId() == PMAX_EXPORT_IDS::CLASSID_PACS_CYL))
+			{
+				s.Export |= ExportPacs;
+				what << "a PACS primitive";
+			}
+		}
+		const std::string ig = APPDATA::getScriptAppDataStr(n, NEL3D_APPDATA_IGNAME, "");
+		if (!ig.empty())
+		{
+			s.Export |= ExportInstanceGroup;
+			s.InstanceGroup = fromUtf8(ig);
+			what << QString("in the instance group '%1'").arg(s.InstanceGroup);
+		}
+		s.ExportText = what.isEmpty() ? QString("not exported") : what.join(", ");
+
+		// what can take a material: the geometry and the shapes of this file
+		switch (s.Kind)
+		{
+		case SceneNodeMesh:
+		case SceneNodePatch:
+		case SceneNodeShape:
+		case SceneNodeBone:
+		case SceneNodeParticles:
+		case SceneNodeNelObject:
+			s.TakesMaterial = true;
+			break;
+		case SceneNodeXRef:
+			s.MaterialUnavailable = QString("'%1' shows an object of another file (an XRef): the editor does not change what it shows. Change the material in "
+			                                "the referenced file.")
+			                            .arg(s.Name);
+			break;
+		default:
+			s.MaterialUnavailable = QString("'%1' is %2 (%3): it has no surface to take a material.").arg(s.Name, kindWords(s.Kind), s.ClassName);
+			break;
+		}
+		result.SceneNodes.push_back(s);
+		m_SceneNodeObjects.push_back(node);
+		std::map<const CSceneClass *, uint32>::const_iterator index = indexOf.find(node);
+		m_SceneNodeIndex.push_back(index != indexOf.end() ? index->second : NoStorageIndex);
+		m_LoadedAssignment.push_back(s.Material);
+	}
+	// the children in the order of the file, and the top of the scene
+	for (size_t i = 0; i < result.SceneNodes.size(); ++i)
+	{
+		const TSceneNodeId parent = result.SceneNodes[i].Parent;
+		if (parent == NoSceneNode)
+			result.SceneTopLevel.push_back(result.SceneNodes[i].Id);
+		else
+			result.SceneNodes[parent - 1].Children.push_back(result.SceneNodes[i].Id);
+	}
+}
+
+bool CMaxBackend::sceneNodeStorageIndex(TSceneNodeId id, uint32 &index) const
+{
+	if (id == NoSceneNode || id > m_SceneNodeIndex.size() || m_SceneNodeIndex[id - 1] == NoStorageIndex)
+		return false;
+	index = m_SceneNodeIndex[id - 1];
+	return true;
+}
+
+std::map<uint32, uint32> CMaxBackend::assignmentsByIndex(const CDocument &document) const
+{
+	std::map<uint32, uint32> result;
+	for (size_t i = 0; i < m_SceneNodeIndex.size(); ++i)
+	{
+		const SSceneNode *s = document.sceneNode((TSceneNodeId)i + 1);
+		if (!s || m_SceneNodeIndex[i] == NoStorageIndex)
+			continue;
+		uint32 material = NoStorageIndex;
+		if (s->Material != NoNode && !storageIndex(s->Material, material))
+			continue;
+		result[m_SceneNodeIndex[i]] = material;
+	}
+	return result;
+}
+
+void CMaxBackend::putAssignments(const std::map<uint32, uint32> &assignments, std::vector<INode *> *changed)
+{
+	using PIPELINE::MAX::BUILTIN::CNodeImpl;
+	if (!m_Scene.Scene)
+		return;
+	PIPELINE::MAX::CSceneClassContainer *container = m_Scene.Scene->container();
+	for (std::map<uint32, uint32>::const_iterator it = assignments.begin(); it != assignments.end(); ++it)
+	{
+		CNodeImpl *node = it->first < container->storageObjectCount() ? dynamic_cast<CNodeImpl *>(container->getByStorageIndex(it->first)) : nullptr;
+		if (!node)
+			continue;
+		PIPELINE::MAX::BUILTIN::CReferenceMaker *want = nullptr;
+		if (it->second != NoStorageIndex)
+		{
+			want = it->second < container->storageObjectCount() ? dynamic_cast<PIPELINE::MAX::BUILTIN::CReferenceMaker *>(container->getByStorageIndex(it->second)) : nullptr;
+			if (!want)
+				continue;
+		}
+		if (node->material() == want)
+			continue;
+		std::string why;
+		if (!node->setMaterial(want, why))
+		{
+			nlwarning("Material editor: the material of node '%s' of '%s' is not given to the shape build: %s", SCENELIB::nodeName(*node).c_str(),
+			    toUtf8(m_Context.Path).c_str(), why.c_str());
+			continue;
+		}
+		if (changed)
+			changed->push_back(node);
+	}
 }
 
 SBackendCapabilities CMaxBackend::capabilities() const
@@ -447,6 +800,9 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	m_FileLightsError = "the model did not load";
 	m_ShapeAnimated.clear();
 	m_Animations.clear();
+	m_SceneNodeObjects.clear();
+	m_SceneNodeIndex.clear();
+	m_LoadedAssignment.clear();
 	m_Context = context;
 	result = SLoadResult();
 	result.Files << context.Path;
@@ -515,20 +871,21 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	MAXSHAPE::SSceneShapes shapes;
 	MAXSHAPE::buildSceneShapes(m_Scene, options, shapes);
 
-	// The materials of the nodes that were built or tried, in node order
-	CNodeMaker maker(result, m_NodeOf, m_MaterialOf, m_Fixed);
+	// Every object by its storage index: a material's id is its index + 1, a save and the reload after it
+	// find the same objects by them
+	PIPELINE::MAX::CSceneClassContainer *container = m_Scene.Scene->container();
+	std::map<const CSceneClass *, uint32> indexOf;
+	for (uint32 i = 0; i < container->storageObjectCount(); ++i)
+		indexOf[container->getByStorageIndex(i)] = i;
+
+	// The materials of every node, in node order (the top level)
+	CNodeMaker maker(result, m_NodeOf, m_MaterialOf, m_Fixed, indexOf);
+	result.TopLevelFromNodes = true;
 	{
-		std::set<INode *> considered;
-		for (size_t i = 0; i < shapes.Shapes.size(); ++i)
-			considered.insert(shapes.Shapes[i].Node);
-		for (size_t i = 0; i < shapes.Skipped.size(); ++i)
-			considered.insert(shapes.Skipped[i].Node);
 		MAXSHAPE::SSceneNodes nodes;
-		MAXSHAPE::collectSceneNodes(m_Scene.Scene->container(), nodes);
+		MAXSHAPE::collectSceneNodes(container, nodes);
 		for (size_t i = 0; i < nodes.AllNodes.size(); ++i)
 		{
-			if (!considered.count(nodes.AllNodes[i]))
-				continue;
 			CSceneClass *mtl = SCENELIB::materialOf(*nodes.AllNodes[i]);
 			if (!mtl)
 				continue;
@@ -571,12 +928,56 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 		result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad,
 		    QString("Node '%1' gives no shape (%2).").arg(fromUtf8(shapes.Skipped[i].NodeName), fromUtf8(shapes.Skipped[i].Reason))));
 
-	// Storage indices: a save and the reload after it find the same objects by them
+	// The materials no node uses: what holds every material (the material editor's sample slots, the scene
+	// material library, other objects), and the materials held only by those, in storage order. The
+	// Standard material inside a NeL material is a part of it, not a material of the file.
 	{
-		PIPELINE::MAX::CSceneClassContainer *container = m_Scene.Scene->container();
-		std::map<const CSceneClass *, uint32> indexOf;
+		PIPELINE::MAX::CReferrerIndex uses(container);
+		std::set<const CSceneClass *> delegates;
 		for (uint32 i = 0; i < container->storageObjectCount(); ++i)
-			indexOf[container->getByStorageIndex(i)] = i;
+			if (PIPELINE::MAX::BUILTIN::CNelMaterial *nel = dynamic_cast<PIPELINE::MAX::BUILTIN::CNelMaterial *>(container->getByStorageIndex(i)))
+				if (nel->delegate())
+					delegates.insert(nel->delegate());
+		for (uint32 i = 0; i < container->storageObjectCount(); ++i)
+		{
+			CSceneClass *sc = container->getByStorageIndex(i);
+			if (!sc || sc->classDesc()->superClassId() != s_MaterialSuperClass || delegates.count(sc) || m_NodeOf.count(sc))
+				continue;
+			if (uses.referrers(sc).empty())
+				continue;
+			maker.add(sc, false);
+		}
+		for (std::map<TNodeId, CSceneClass *>::const_iterator it = m_MaterialOf.begin(); it != m_MaterialOf.end(); ++it)
+		{
+			const std::vector<PIPELINE::MAX::SReferrer> &refs = uses.referrers(it->second);
+			QStringList holders;
+			for (size_t r = 0; r < refs.size(); ++r)
+			{
+				const CSceneClass *owner = refs[r].Owner;
+				QString holder;
+				if (dynamic_cast<const PIPELINE::MAX::BUILTIN::CNodeImpl *>(owner) || dynamic_cast<const PIPELINE::MAX::BUILTIN::CMultiMtl *>(owner))
+					continue;
+				if (PIPELINE::MAX::CReferrerIndex::isMaterialEditorSlots(owner))
+					holder = "the material editor's sample slots";
+				else if (PIPELINE::MAX::CReferrerIndex::isMaterialLibrary(owner))
+					holder = "the scene material library";
+				else
+				{
+					// a parameter block of a Multi/Sub-Object lists its slots again: the slots are the uses
+					const std::vector<PIPELINE::MAX::SReferrer> &up = uses.referrers(owner);
+					if (!up.empty() && dynamic_cast<const PIPELINE::MAX::BUILTIN::CMultiMtl *>(up[0].Owner))
+						continue;
+					holder = QString("an object of the class %1").arg(fromUtf8(uses.describe(refs[r])));
+				}
+				if (!holders.contains(holder))
+					holders << holder;
+			}
+			if (!holders.isEmpty())
+				result.Holders[it->first] = holders;
+		}
+	}
+
+	{
 		for (std::map<TNodeId, CSceneClass *>::const_iterator it = m_MaterialOf.begin(); it != m_MaterialOf.end(); ++it)
 		{
 			std::map<const CSceneClass *, uint32>::const_iterator found = indexOf.find(it->second);
@@ -597,7 +998,8 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 		n.SubSlots = result.Nodes[i].subSlots();
 		m_LoadedNodes[result.Nodes[i].id()] = n;
 	}
-	// what the window takes from the scene, read here under the shared build
+	// the nodes of the scene, and what the window takes from the scene, read here under the shared build
+	readSceneNodes(result, shapes);
 	readSceneData();
 	result.Ok = true;
 	return true;
@@ -646,19 +1048,18 @@ const NLMTL::CMaterialParams *CMaxBackend::materialParams(CSceneClass *mtl) cons
 	return &node->params();
 }
 
-bool CMaxBackend::rebuildShapes(const CDocument &document, const std::vector<TNodeId> &nodes, std::vector<TShapeUpdate> &updates,
-    QString &error)
+bool CMaxBackend::rebuildShapes(const CDocument &document, const SRebuildRequest &request, std::vector<TShapeUpdate> &updates, QString &error)
 {
-	return rebuild(document, nodes, updates, error, true) == RebuildDone;
+	return rebuild(document, request, updates, error, true) == RebuildDone;
 }
 
-TRebuildOutcome CMaxBackend::tryRebuildShapes(const CDocument &document, const std::vector<TNodeId> &nodes, std::vector<TShapeUpdate> &updates,
+TRebuildOutcome CMaxBackend::tryRebuildShapes(const CDocument &document, const SRebuildRequest &request, std::vector<TShapeUpdate> &updates,
     QString &error)
 {
-	return rebuild(document, nodes, updates, error, false);
+	return rebuild(document, request, updates, error, false);
 }
 
-TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const std::vector<TNodeId> &nodes, std::vector<TShapeUpdate> &updates, QString &error,
+TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRequest &request, std::vector<TShapeUpdate> &updates, QString &error,
     bool wait)
 {
 	updates.clear();
@@ -667,6 +1068,12 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const std::vecto
 		error = "The scene is not loaded.";
 		return RebuildFailed;
 	}
+	const std::vector<TNodeId> &nodes = request.Materials;
+	// the shapes of the nodes whose material changed (a LOD's: the multi-LOD shape it is a part of)
+	std::set<int> assigned;
+	for (size_t i = 0; i < request.SceneNodes.size(); ++i)
+		if (const SSceneNode *s = document.sceneNode(request.SceneNodes[i]))
+			assigned.insert(s->Shapes.begin(), s->Shapes.end());
 	std::set<TNodeId> wanted(nodes.begin(), nodes.end());
 	for (size_t i = 0; i < nodes.size(); ++i)
 	{
@@ -682,14 +1089,13 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const std::vecto
 	const std::vector<SDocShape> &current = document.shapes();
 	for (size_t i = 0; i < current.size() && i < m_ShapeNodes.size(); ++i)
 	{
-		for (size_t k = 0; k < current[i].UsedNodes.size(); ++k)
+		bool use = assigned.count((int)i) != 0;
+		for (size_t k = 0; k < current[i].UsedNodes.size() && !use; ++k)
+			use = wanted.count(current[i].UsedNodes[k]) != 0;
+		if (use)
 		{
-			if (wanted.count(current[i].UsedNodes[k]))
-			{
-				indices.push_back((int)i);
-				options.OnlyNodes.push_back(m_ShapeNodes[i]);
-				break;
-			}
+			indices.push_back((int)i);
+			options.OnlyNodes.push_back(m_ShapeNodes[i]);
 		}
 	}
 	if (indices.empty())
@@ -706,10 +1112,26 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const std::vecto
 		return RebuildBusy;
 	}
 	MAXSHAPE::dropChangedSceneCaches();
+	// the scene the build reads has the materials the document assigns, as a saved file would
+	putAssignments(assignmentsByIndex(document));
 	MAXSHAPE::SSceneShapes shapes;
 	m_Building = &document;
 	MAXSHAPE::buildSceneShapes(m_Scene, options, shapes);
 	m_Building = nullptr;
+	// the default animation of a node follows its material (the texture matrix tracks of an animated one)
+	for (std::set<int>::const_iterator it = assigned.begin(); it != assigned.end(); ++it)
+	{
+		const int index = *it;
+		if (index < 0 || index >= (int)m_ShapeNodes.size() || !m_ShapeNodes[index] || index >= (int)m_Animations.size())
+			continue;
+		NL3D::CAnimation animation;
+		m_Animations[index].clear();
+		if (index >= (int)m_ShapeAnimated.size() || !m_ShapeAnimated[index] || MAXSHAPE::buildNodeAnimation(*m_ShapeNodes[index], animation) == 0)
+			continue;
+		NLMISC::CMemStream stream(false);
+		animation.serial(stream);
+		m_Animations[index].assign(stream.buffer(), stream.buffer() + stream.length());
+	}
 
 	for (size_t i = 0; i < indices.size(); ++i)
 	{
@@ -815,6 +1237,20 @@ void CMaxBackend::collectChanges(const CDocument &document, CMaxMaterialWriter &
 			else
 				wp.push_back("material '" + toUtf8(loaded->second.Name) + "': only NeL materials and Multi/Sub-Objects are renamed here");
 		}
+	}
+	// The materials of the nodes, against the file as loaded
+	for (size_t i = 0; i < m_SceneNodeIndex.size() && i < m_LoadedAssignment.size(); ++i)
+	{
+		const SSceneNode *s = document.sceneNode((TSceneNodeId)i + 1);
+		if (!s || s->Material == m_LoadedAssignment[i])
+			continue;
+		uint32 material = NoStorageIndex;
+		if (s->Material != NoNode && !storageIndex(s->Material, material))
+		{
+			wp.push_back("node '" + toUtf8(s->Name) + "': its material is not one the file was loaded with");
+			continue;
+		}
+		writer.writeNodeMaterial(m_SceneNodeIndex[i], material, apply, wp);
 	}
 	for (size_t i = 0; i < wp.size(); ++i)
 		problems << fromUtf8(wp[i]);
@@ -966,6 +1402,26 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 			std::vector<std::string> d = paramDifferences(read, n->params());
 			for (size_t k = 0; k < d.size(); ++k)
 				differences << QString("'%1': %2").arg(n->name(), fromUtf8(d[k]));
+		}
+		// every node has the material of the document, as the exporter reads it
+		const std::map<uint32, uint32> assignments = assignmentsByIndex(document);
+		for (std::map<uint32, uint32>::const_iterator it = assignments.begin(); it != assignments.end(); ++it)
+		{
+			INode *node = it->first < container->storageObjectCount() ? dynamic_cast<INode *>(container->getByStorageIndex(it->first)) : nullptr;
+			if (!node)
+			{
+				differences << QString("no node at storage index %1").arg(it->first);
+				continue;
+			}
+			CSceneClass *read = SCENELIB::materialOf(*node);
+			uint32 readIndex = NoStorageIndex;
+			if (read && !container->findStorageIndex(read, readIndex))
+				readIndex = NoStorageIndex - 1;
+			if (readIndex != it->second)
+				differences << QString("node '%1': its material reads back as %2, not %3")
+				                   .arg(fromUtf8(SCENELIB::nodeName(*node)))
+				                   .arg(read ? fromUtf8(MATBUILD::materialName(read)) : QString("none"))
+				                   .arg(it->second == NoStorageIndex ? QString("none") : QString("storage index %1").arg(it->second));
 		}
 	}
 	if (!differences.isEmpty())
@@ -1149,6 +1605,28 @@ bool CMaxBackend::canRename(const CDocument &document, TNodeId id, const QString
 	return true;
 }
 
+bool CMaxBackend::canAssignMaterial(const CDocument &document, TSceneNodeId node, sint primitive, TNodeId material, QString *reason) const
+{
+	(void)document;
+	uint32 nodeIndex, materialIndex = NoStorageIndex;
+	std::string why;
+	if (primitive >= 0)
+		why = "a node of a .max file has one material (a Multi/Sub-Object gives its faces theirs)";
+	else if (!m_SaveUnavailable.isEmpty())
+		why = toUtf8(m_SaveUnavailable);
+	else if (!m_LoadedWriter)
+		why = "the file is not loaded";
+	else if (!sceneNodeStorageIndex(node, nodeIndex))
+		why = "the node is not one the file was loaded with";
+	else if (material != NoNode && !storageIndex(material, materialIndex))
+		why = "the material is not one the file was loaded with";
+	else if (m_LoadedWriter->nodeMaterialWritable(nodeIndex, materialIndex, why))
+		return true;
+	if (reason)
+		*reason = fromUtf8(why);
+	return false;
+}
+
 void CMaxBackend::setLoadHookForTests(void (*hook)())
 {
 	s_LoadHook = hook;
@@ -1214,6 +1692,8 @@ class CMaxLightmapSource : public ILightmapSceneSource, public MAXSHAPE::ILightm
 public:
 	std::shared_ptr<IBackend> Backend;
 	CEditedParams Params;
+	/// The materials of the nodes, by storage index (CMaxBackend::assignmentsByIndex)
+	std::map<uint32, uint32> Assignments;
 	std::string ProjectName;
 	std::string Path;
 	/// Where the textures of the scene's materials are looked for: the project's texture folders, then
@@ -1234,8 +1714,10 @@ public:
 			error = "the scene of '" + Path + "' is not loaded";
 			return false;
 		}
-		// as a rebuild of the shapes: what changed on disk among the referenced files is read again
+		// as a rebuild of the shapes: what changed on disk among the referenced files is read again, the
+		// nodes have the materials the document assigns
 		MAXSHAPE::dropChangedSceneCaches();
+		backend->putAssignments(Assignments);
 		Params.resolve(backend->scene().Scene->container());
 		Progress = progress ? &progress : nullptr;
 		MAXSHAPE::SLightmapSceneOptions options;
@@ -1316,6 +1798,7 @@ std::unique_ptr<ILightmapSceneSource> CMaxBackend::lightmapSceneSource(const CDo
 		source->TextureFolders = m_Context.AssetPaths->textureFolders();
 	source->TextureFolders.push_back(NLMISC::CFile::getPath(source->Path));
 	documentTextureFiles(document, source->TextureFiles);
+	source->Assignments = assignmentsByIndex(document);
 	// the edited materials, as the next build of the shapes reads them
 	for (size_t i = 0; i < ids.size(); ++i)
 	{

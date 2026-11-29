@@ -132,6 +132,18 @@ bool CFakeBackend::load(const SLoadContext &context, SLoadResult &result)
 	const TNodeId top[] = { NodeWood, NodeStone, NodeGlass, NodeWater, NodeMulti, NodeStandard };
 	for (size_t i = 0; i < sizeof(top) / sizeof(top[0]); ++i)
 	{
+		SSceneNode node;
+		node.Id = (TSceneNodeId)i + 1;
+		node.Name = QString("node%1").arg(i);
+		node.Kind = SceneNodeMesh;
+		node.ClassName = "mesh";
+		node.Export = ExportShape;
+		node.ExportText = "a shape";
+		node.Material = top[i];
+		node.Shapes.push_back((int)i);
+		node.TakesMaterial = true;
+		node.Parent = i == 0 ? (TSceneNodeId)SceneHelper : NoSceneNode;
+		result.SceneNodes.push_back(node);
 		result.TopLevel.push_back(top[i]);
 		SDocShape shape;
 		shape.Name = QString("shape%1").arg(i);
@@ -151,7 +163,54 @@ bool CFakeBackend::load(const SLoadContext &context, SLoadResult &result)
 		}
 		result.Shapes.push_back(shape);
 	}
+	{
+		SSceneNode helper;
+		helper.Id = SceneHelper;
+		helper.Name = "Helper";
+		helper.Kind = SceneNodeHelper;
+		helper.ClassName = "Dummy";
+		helper.ExportText = "not exported";
+		helper.Children.push_back(1);
+		helper.MaterialUnavailable = "'Helper' is a helper: it has no surface to take a material.";
+		result.SceneNodes.push_back(helper);
+		for (TSceneNodeId id = SceneShareA; id <= SceneShareB; ++id)
+		{
+			SSceneNode shared;
+			shared.Id = id;
+			shared.Name = id == SceneShareA ? "shareA" : "shareB";
+			shared.Kind = SceneNodeMesh;
+			shared.ClassName = "mesh";
+			shared.TakesMaterial = true;
+			for (sint p = 0; p < 2; ++p)
+			{
+				SScenePrimitive primitive;
+				primitive.SceneMesh = p;
+				primitive.FileMesh = 0;
+				primitive.FilePrimitive = p;
+				primitive.Material = p == 0 ? (TNodeId)NodeWood : (TNodeId)NodeStone;
+				shared.Primitives.push_back(primitive);
+			}
+			result.SceneNodes.push_back(shared);
+		}
+		// node 1 is the Helper's child, which the scene lists after it: the top is the others in order
+		const TSceneNodeId sceneTop[] = { 2, 3, 4, 5, 6, SceneHelper, SceneShareA, SceneShareB };
+		result.SceneTopLevel.assign(sceneTop, sceneTop + sizeof(sceneTop) / sizeof(sceneTop[0]));
+		result.Holders[NodeStandard] << "the fake material editor";
+	}
 	result.Ok = true;
+	return true;
+}
+
+bool CFakeBackend::canAssignMaterial(const CDocument &document, TSceneNodeId node, sint primitive, TNodeId material, QString *reason) const
+{
+	(void)document;
+	(void)primitive;
+	if (node == 1 && material == NodeStandard)
+	{
+		if (reason)
+			*reason = "the fake file does not take the Standard material on node0";
+		return false;
+	}
 	return true;
 }
 
@@ -163,11 +222,13 @@ bool CFakeBackend::fixedMaterial(TNodeId id, NL3D::CMaterial &material) const
 	return true;
 }
 
-bool CFakeBackend::rebuildShapes(const CDocument &document, const std::vector<TNodeId> &nodes, std::vector<TShapeUpdate> &updates, QString &error)
+bool CFakeBackend::rebuildShapes(const CDocument &document, const SRebuildRequest &request, std::vector<TShapeUpdate> &updates, QString &error)
 {
 	(void)error;
 	++Rebuilds;
+	const std::vector<TNodeId> &nodes = request.Materials;
 	LastRebuildNodes = nodes;
+	LastRebuildSceneNodes = request.SceneNodes;
 	updates.clear();
 	const std::vector<SDocShape> &shapes = document.shapes();
 	for (size_t i = 0; i < shapes.size(); ++i)
@@ -175,8 +236,34 @@ bool CFakeBackend::rebuildShapes(const CDocument &document, const std::vector<TN
 		bool used = false;
 		for (size_t k = 0; k < nodes.size() && !used; ++k)
 			used = std::find(shapes[i].UsedNodes.begin(), shapes[i].UsedNodes.end(), nodes[k]) != shapes[i].UsedNodes.end();
-		if (used)
-			updates.push_back(TShapeUpdate((int)i, shapes[i]));
+		// a node of the shape takes another material: the shape shows it (a Multi/Sub-Object its slots)
+		const SSceneNode *node = document.sceneNode((TSceneNodeId)i + 1);
+		const bool assigned = node && std::find(request.SceneNodes.begin(), request.SceneNodes.end(), node->Id) != request.SceneNodes.end();
+		if (!used && !assigned)
+			continue;
+		SDocShape shape = shapes[i];
+		if (assigned)
+		{
+			shape.Materials.clear();
+			shape.UsedNodes.clear();
+			const CMaterialNode *material = document.node(node->Material);
+			if (material && material->kind() == NodeMultiSub)
+			{
+				shape.UsedNodes.push_back(material->id());
+				for (size_t s = 0; s < material->subSlots().size(); ++s)
+				{
+					shape.Materials.push_back(material->subSlots()[s].Child);
+					shape.UsedNodes.push_back(material->subSlots()[s].Child);
+				}
+			}
+			else
+			{
+				shape.Materials.push_back(node->Material);
+				if (node->Material != NoNode)
+					shape.UsedNodes.push_back(node->Material);
+			}
+		}
+		updates.push_back(TShapeUpdate((int)i, shape));
 	}
 	return true;
 }
