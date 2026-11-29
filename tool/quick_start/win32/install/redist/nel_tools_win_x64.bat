@@ -86,6 +86,7 @@ copy %RC_ROOT%\build_win32\tools\bin\Release\textures_optimizer.exe textures_opt
 copy %RC_ROOT%\build_win32\tools\bin\Release\textures_tool.exe textures_tool.exe
 
 copy %RC_ROOT%\build_win32\tools\bin\Release\nl_panoply_preview.exe nl_panoply_preview.exe
+copy %RC_ROOT%\build_win32\tools\bin\Release\nl_material_editor.exe nl_material_editor.exe
 copy %RC_ROOT%\build_win32\tools\bin\Release\crash_report.exe crash_report.exe
 
 copy %RC_ROOT%\build_win32\tools\bin\Release\tile_edit_qt.exe tile_edit_qt.exe
@@ -94,6 +95,7 @@ copy %RC_ROOT%\build_win32\tools\bin\Release\message_box_qt.exe message_box_qt.e
 
 copy %RC_ROOT%\build_win32\tools\bin\Release\nel_drv_direct3d_win_r.dll nel_drv_direct3d_win_r.dll
 copy %RC_ROOT%\build_win32\tools\bin\Release\nel_drv_opengl_win_r.dll nel_drv_opengl_win_r.dll
+copy %RC_ROOT%\build_win32\tools\bin\Release\nel_drv_opengl3_win_r.dll nel_drv_opengl3_win_r.dll
 copy %RC_ROOT%\build_win32\tools\bin\Release\nel_drv_openal_win_r.dll nel_drv_openal_win_r.dll
 copy %RC_ROOT%\build_win32\tools\bin\Release\nel_drv_fmod_win_r.dll nel_drv_fmod_win_r.dll
 copy %RC_ROOT%\build_win32\tools\bin\Release\nel_drv_xaudio2_win_r.dll nel_drv_xaudio2_win_r.dll
@@ -147,6 +149,8 @@ rmdir /s /q platforms
 mkdir platforms
 cd platforms
 copy C:\2026q4_external_v143_x64\qt5\plugins\platforms\qwindows.dll qwindows.dll
+rem the load child of nl_material_editor runs on the offscreen platform
+copy C:\2026q4_external_v143_x64\qt5\plugins\platforms\qoffscreen.dll qoffscreen.dll
 cd ..
 
 rmdir /s /q styles
