@@ -192,6 +192,43 @@ QString CIntegrationProject::writeGltfModel(const QString &relative)
 	return path;
 }
 
+QString CIntegrationProject::writeLitGltfModel(const QString &relative)
+{
+	const QString path = file(relative);
+	QDir().mkpath(QFileInfo(path).absolutePath());
+	// one quad around its node's origin, shared by both nodes
+	std::vector<float> positions = { -0.5f, 0.f, 0.f, 0.5f, 0.f, 0.f, 0.5f, 0.f, 1.f, -0.5f, 0.f, 1.f };
+	std::vector<float> normals;
+	for (int i = 0; i < 4; ++i)
+		normals.insert(normals.end(), { 0.f, -1.f, 0.f });
+	const quint16 indices[] = { 0, 1, 2, 0, 2, 3 };
+	QByteArray buffer = floats(positions) + floats(normals) + QByteArray((const char *)indices, sizeof(indices));
+	const QString json = QString("{\"asset\":{\"version\":\"2.0\"},\"extensionsUsed\":[\"KHR_lights_punctual\"],"
+	                             "\"extensions\":{\"KHR_lights_punctual\":{\"lights\":["
+	                             "{\"name\":\"RedLamp\",\"type\":\"point\",\"color\":[1.0,0.1,0.1],\"intensity\":2.0,\"range\":1.0},"
+	                             "{\"name\":\"BlueLamp\",\"type\":\"point\",\"color\":[0.1,0.2,1.0],\"intensity\":2.0,\"range\":1.0}]}},"
+	                             "\"scene\":0,\"scenes\":[{\"nodes\":[0,1,2,3]}],"
+	                             "\"nodes\":[{\"name\":\"Left\",\"mesh\":0,\"translation\":[-0.6,0,0]},{\"name\":\"Right\",\"mesh\":1,\"translation\":[0.6,0,0]},"
+	                             "{\"name\":\"RedLamp\",\"translation\":[-0.6,-0.4,0.5],\"extensions\":{\"KHR_lights_punctual\":{\"light\":0}}},"
+	                             "{\"name\":\"BlueLamp\",\"translation\":[0.6,-0.4,0.5],\"extensions\":{\"KHR_lights_punctual\":{\"light\":1}}}],"
+	                             "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1},\"indices\":2,\"material\":0}]},"
+	                             "{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1},\"indices\":2,\"material\":1}]}],"
+	                             "\"materials\":[{\"name\":\"PaleLeft\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.9,0.9,0.9,1.0]},\"doubleSided\":true},"
+	                             "{\"name\":\"PaleRight\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.9,0.9,0.9,1.0]},\"doubleSided\":true}],"
+	                             "\"buffers\":[{\"byteLength\":%1,\"uri\":\"data:application/octet-stream;base64,%2\"}],"
+	                             "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":48},{\"buffer\":0,\"byteOffset\":48,\"byteLength\":48},"
+	                             "{\"buffer\":0,\"byteOffset\":96,\"byteLength\":12}],"
+	                             "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\",\"min\":[-0.5,0,0],\"max\":[0.5,0,1]},"
+	                             "{\"bufferView\":1,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\"},"
+	                             "{\"bufferView\":2,\"componentType\":5123,\"count\":6,\"type\":\"SCALAR\"}]}")
+	                         .arg(buffer.size())
+	                         .arg(QString::fromLatin1(buffer.toBase64()));
+	QFile out(path);
+	if (out.open(QIODevice::WriteOnly | QIODevice::Truncate))
+		out.write(json.toUtf8());
+	return path;
+}
+
 bool CIntegrationProject::copyCorpusFile(const QString &relative, QString &error)
 {
 	const QString corpus = corpusGraphics();

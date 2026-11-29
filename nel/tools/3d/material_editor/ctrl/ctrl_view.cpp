@@ -1,8 +1,8 @@
 /**
  * \file ctrl_view.cpp
  * \brief The view methods of the control endpoint: frames of the 3D view, the camera and its
- * navigation through the view's own input, picking, the background, the lights, the texture set,
- * the animation and the highlight of the selection.
+ * navigation through the view's own input, picking, the background, the lighting (every light of
+ * the three sets, the presets), the texture set, the animation and the highlight of the selection.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -34,6 +34,7 @@
 #include "ctrl/ctrl_method.h"
 #include "ctrl/editor_ctrl.h"
 
+#include "ui/lighting_controller.h"
 #include "ui/main_window.h"
 #include "ui/session_controller.h"
 #include "viewport/scene_binding.h"
@@ -77,6 +78,126 @@ CJsonValue colourJson(const NLMISC::CRGBA &colour)
 NLMISC::CRGBA colourOf(const CJsonValue &a)
 {
 	return NLMISC::CRGBA((uint8)a.at(0).getInt(0), (uint8)a.at(1).getInt(0), (uint8)a.at(2).getInt(0));
+}
+
+double rounded(float value)
+{
+	return QString::number(value, 'g', 6).toDouble();
+}
+
+const char *setStateName(TLightSetState state)
+{
+	switch (state)
+	{
+	case SetOn:
+		return "on";
+	case SetOff:
+		return "off";
+	case SetPartial:
+		return "partial";
+	default:
+		return "empty";
+	}
+}
+
+/// The lighting as the Lighting panel shows it, with what the engine made of it in the last frame
+CJsonValue lightingJson(CEditorCtrl &ctrl)
+{
+	CLightingController *controller = ctrl.window()->lighting();
+	const SLighting &lighting = controller->lighting();
+	const std::vector<TLightRole> roles = controller->roles();
+	const SLightingReport &report = controller->report();
+	const SLightingFrame &frame = ctrl.window()->viewport()->core().lightingFrame();
+	const bool reportUsable = report.Valid && report.Reached.size() == lighting.Lights.size() && report.InReach.size() == lighting.Lights.size();
+	CJsonValue r = CJsonValue::object();
+	r.set("ambient", colourJson(lighting.Ambient));
+	r.set("lights_per_model", (uint32)lighting.LightsPerModel);
+	const int preset = controller->preset();
+	r.set("preset", preset >= 0 ? lightingPresetName((TLightingPreset)preset) : "custom");
+	CJsonValue sets = CJsonValue::object();
+	for (int s = 0; s < LightSetCount; ++s)
+		sets.set(lightSetName((TLightSet)s), setStateName(lighting.setState((TLightSet)s)));
+	r.set("sets", sets);
+	std::string sun;
+	CJsonValue lights = CJsonValue::array();
+	for (size_t i = 0; i < lighting.Lights.size(); ++i)
+	{
+		const SLight &light = lighting.Lights[i];
+		if (roles[i] == RoleSun)
+			sun = light.Id;
+		CJsonValue l = CJsonValue::object();
+		l.set("id", light.Id);
+		l.set("set", lightSetName(light.Set));
+		l.set("name", light.Name);
+		l.set("kind", lightKindName(light.Kind));
+		l.set("enabled", light.Enabled);
+		l.set("role", lightRoleName(roles[i]));
+		l.set("ambient", colourJson(light.Ambient));
+		l.set("diffuse", colourJson(light.Diffuse));
+		l.set("specular", colourJson(light.Specular));
+		if (light.builtin())
+		{
+			l.set("azimuth", rounded(light.Azimuth));
+			l.set("elevation", rounded(light.Elevation));
+			if (light.Kind != LightDirectional)
+				l.set("distance", rounded(light.Distance));
+		}
+		else
+		{
+			l.set("position", vectorJson(light.Position));
+			l.set("direction", vectorJson(light.Direction));
+			l.set("decoded", light.Decoded);
+			l.set("realtime", light.Realtime);
+			l.set("sun", light.Sun);
+		}
+		if (light.AttenuationEnd > 0.f)
+		{
+			CJsonValue attenuation = CJsonValue::array();
+			attenuation.push(CJsonValue(rounded(light.AttenuationBegin)));
+			attenuation.push(CJsonValue(rounded(light.AttenuationEnd)));
+			l.set("attenuation", attenuation);
+		}
+		if (light.Kind == LightSpot)
+		{
+			CJsonValue spot = CJsonValue::array();
+			spot.push(CJsonValue(rounded(light.SpotAngleBegin)));
+			spot.push(CJsonValue(rounded(light.SpotAngleEnd)));
+			l.set("spot_radians", spot);
+		}
+		l.set("light_group", (uint32)light.LightGroup);
+		l.set("animated_light", light.AnimatedLight);
+		l.set("multiplier", rounded(light.Multiplier));
+		l.set("static", light.Static);
+		l.set("influences_lightmaps", light.InfluencesLightmaps);
+		if (!light.Note.empty())
+			l.set("note", light.Note);
+		// where the last frame placed it
+		if (i < frame.Lights.size() && frame.Lights[i].Id == light.Id && frame.Lights[i].isPointLightModel())
+			l.set("world_position", vectorJson(frame.Lights[i].Position));
+		if (roles[i] == RoleSun && frame.SunId == light.Id)
+			l.set("world_direction", vectorJson(frame.SunDirection));
+		if (reportUsable)
+		{
+			l.set("models_lit", (uint32)report.Reached[i]);
+			l.set("models_in_reach", (uint32)report.InReach[i]);
+		}
+		lights.push(l);
+	}
+	r.set("sun", sun.empty() ? CJsonValue() : CJsonValue(sun));
+	r.set("lights", lights);
+	r.set("file_message", toJson(controller->fileMessage()));
+	r.set("file_limits", toJson(controller->fileLimits()));
+	CJsonValue engine = CJsonValue::object();
+	engine.set("frame_drawn", reportUsable);
+	if (reportUsable)
+	{
+		engine.set("models", (uint32)report.Models);
+		engine.set("models_merging", (uint32)report.ModelsMerging);
+	}
+	engine.set("sun_ambient", colourJson(frame.SunAmbient));
+	engine.set("point_light_models", (uint32)frame.pointLightModels());
+	r.set("engine", engine);
+	return r;
 }
 
 CViewportWidget *viewport(CEditorCtrl &ctrl)
@@ -310,11 +431,7 @@ CJsonValue stateJson(CEditorCtrl &ctrl)
 	const SViewportOptions &options = window->viewportOptions();
 	CJsonValue r = CJsonValue::object();
 	r.set("background", colourJson(options.Background));
-	r.set("key_light", options.KeyLight);
-	r.set("key_color", colourJson(options.KeyColor));
-	r.set("ambient_color", colourJson(options.AmbientColor));
-	r.set("light_azimuth", (double)options.LightAzimuth);
-	r.set("light_elevation", (double)options.LightElevation);
+	r.set("lighting", lightingJson(ctrl));
 	r.set("texture_set", (sint32)window->textureSetCombo()->currentIndex());
 	r.set("highlight", window->highlightAction()->isChecked());
 	CJsonValue animation = CJsonValue::object();
@@ -337,24 +454,173 @@ CJsonValue stateJson(CEditorCtrl &ctrl)
 	return r;
 }
 
+/// A colour argument [r, g, b] of whole numbers 0 to 255; false with the error
+bool colourArg(const CJsonValue &value, const std::string &what, NLMISC::CRGBA &colour, std::string &error)
+{
+	if (!value.isArray() || value.size() != 3)
+	{
+		error = what + " must be a colour [r, g, b] of whole numbers 0 to 255";
+		return false;
+	}
+	for (uint c = 0; c < 3; ++c)
+	{
+		const double channel = value.at(c).getNumber(-1.0);
+		if (!value.at(c).isNumber() || channel < 0.0 || channel > 255.0 || channel != std::floor(channel))
+		{
+			error = what + " must be a colour [r, g, b] of whole numbers 0 to 255";
+			return false;
+		}
+	}
+	colour = colourOf(value);
+	return true;
+}
+
+bool numberArg(const CJsonValue &value, const std::string &what, double minimum, double maximum, float &number, std::string &error)
+{
+	if (!value.isNumber() || value.getNumber() < minimum || value.getNumber() > maximum)
+	{
+		error = NLMISC::toString("%s must be a number from %g to %g", what.c_str(), minimum, maximum);
+		return false;
+	}
+	number = (float)value.getNumber();
+	return true;
+}
+
+/// One entry of "lights" applied to the lighting; false with the error (nothing of the call is applied then)
+bool applyLightChange(SLighting &lighting, const CJsonValue &change, uint index, std::string &error)
+{
+	const std::string where = NLMISC::toString("lights[%u]", index);
+	if (!change.isObject() || !change.get("id").isString())
+	{
+		error = where + " must be an object with the id of a light (view.state lists them)";
+		return false;
+	}
+	const std::string id = change.get("id").getString();
+	SLight *light = lighting.find(id);
+	if (!light)
+	{
+		std::string known;
+		for (const SLight &candidate : lighting.Lights)
+			known += (known.empty() ? "" : ", ") + candidate.Id;
+		error = where + ": there is no light '" + id + "'; the lights are " + known;
+		return false;
+	}
+	const std::string name = where + " (" + id + ")";
+	for (const CJsonValue::TMember &member : change.members())
+	{
+		const std::string &key = member.first;
+		const CJsonValue &value = member.second;
+		// a null member is not given
+		if (key == "id" || value.isNull())
+			continue;
+		if (key == "enabled")
+		{
+			if (!value.isBool())
+			{
+				error = name + ".enabled must be true or false";
+				return false;
+			}
+			if (value.getBool() && !light->Decoded)
+			{
+				error = name + " was not decoded from the file and cannot be switched on: " + light->Note;
+				return false;
+			}
+			light->Enabled = value.getBool();
+		}
+		else if (key == "diffuse" || key == "ambient" || key == "specular")
+		{
+			NLMISC::CRGBA colour;
+			if (!colourArg(value, name + "." + key, colour, error))
+				return false;
+			(key == "diffuse" ? light->Diffuse : (key == "ambient" ? light->Ambient : light->Specular)) = colour;
+		}
+		else if (key == "azimuth" || key == "elevation" || key == "distance")
+		{
+			if (!light->builtin())
+			{
+				error = name + " is a light of the file: its place is the file's";
+				return false;
+			}
+			if (key == "distance" && light->Kind == LightDirectional)
+			{
+				error = name + " is a directional light: it has no distance";
+				return false;
+			}
+			const bool azimuth = key == "azimuth";
+			const bool elevation = key == "elevation";
+			float number = 0.f;
+			if (!numberArg(value, name + "." + key, azimuth ? -360.0 : (elevation ? -90.0 : MinLightDistance), azimuth ? 360.0 : (elevation ? 90.0 : MaxLightDistance),
+			        number, error))
+				return false;
+			(azimuth ? light->Azimuth : (elevation ? light->Elevation : light->Distance)) = number;
+		}
+		else
+		{
+			error = name + " has '" + key + "': a light takes id, enabled, diffuse, ambient, specular, azimuth, elevation, distance";
+			return false;
+		}
+	}
+	return true;
+}
+
 void methodLighting(CEditorCtrl &ctrl, CCtrlCall &call)
 {
-	SViewportOptions options = ctrl.window()->viewportOptions();
 	const CJsonValue &args = call.getArgs();
-	if (args.has("background"))
+	CLightingController *controller = ctrl.window()->lighting();
+	// everything is checked before anything is applied; null stands for an argument not given, as for
+	// the schema
+	SLighting next = controller->lighting();
+	std::string error;
+	if (args.get("reset").getBool(false))
+		resetLighting(next);
+	if (!args.get("preset").isNull())
+	{
+		TLightingPreset preset = PresetNeutralStudio;
+		if (!lightingPresetFromName(args.get("preset").getString(std::string()), preset))
+		{
+			call.fail("preset must be one of neutral, day, dusk, night, flat");
+			return;
+		}
+		applyLightingPreset(next, preset);
+	}
+	if (!args.get("ambient").isNull() && !colourArg(args.get("ambient"), "ambient", next.Ambient, error))
+	{
+		call.fail(error);
+		return;
+	}
+	if (!args.get("lights_per_model").isNull())
+		next.LightsPerModel = (uint)argInt(call, "lights_per_model", SLighting::GameLightsPerModel);
+	if (!args.get("sets").isNull())
+	{
+		for (const CJsonValue::TMember &member : args.get("sets").members())
+		{
+			TLightSet set = LightSetView;
+			if (!lightSetFromName(member.first, set) || !member.second.isBool())
+			{
+				call.fail("sets takes view, scene and file, each true (all its lights on) or false (all off)");
+				return;
+			}
+			next.setSetEnabled(set, member.second.getBool());
+		}
+	}
+	const CJsonValue &changes = args.get("lights");
+	for (uint i = 0; i < changes.size(); ++i)
+	{
+		if (!applyLightChange(next, changes.at(i), i, error))
+		{
+			call.fail(error);
+			return;
+		}
+	}
+	if (!args.get("background").isNull())
+	{
+		SViewportOptions options = ctrl.window()->viewportOptions();
 		options.Background = colourOf(args.get("background"));
-	if (args.has("key_light"))
-		options.KeyLight = args.get("key_light").getBool();
-	if (args.has("key_color"))
-		options.KeyColor = colourOf(args.get("key_color"));
-	if (args.has("ambient_color"))
-		options.AmbientColor = colourOf(args.get("ambient_color"));
-	if (args.has("azimuth"))
-		options.LightAzimuth = (float)args.get("azimuth").getNumber();
-	if (args.has("elevation"))
-		options.LightElevation = (float)args.get("elevation").getNumber();
-	// as the menus of View apply them: the view, the menus and the settings
-	ctrl.window()->setViewportOptions(options);
+		// as View > Background Colour applies it: the view and the settings
+		ctrl.window()->setViewportOptions(options);
+	}
+	// as the Lighting panel applies them: the view, the panel and the menu, the settings
+	controller->setLighting(next);
 	call.reply(stateJson(ctrl));
 }
 
@@ -444,8 +710,9 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	    imageArgs().integer("width", "The width of the frame, 16 to 4096.", 16, 4096).integer("height", "The height of the frame, 16 to 4096.", 16, 4096),
 	    MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodScreenshot(*c, call); });
 	addMethod(ctrl, "view.state",
-	    "The view: background, key light on or off with its colour and direction, ambient colour (colours [r, g, b] 0 to 255), the texture set, the highlight of "
-	    "the selection, the animation (available, playing, its range and time in seconds) and the camera.",
+	    "The view: background (colours [r, g, b] 0 to 255), the lighting (ambient, lights per model, the matching preset or custom, the state of each set, the sun, "
+	    "and every light: id, set, name, kind, switch, role in the NeL scene, colours, place, attenuation, the models it lit in the last frame), the texture set, the "
+	    "highlight of the selection, the animation (available, playing, its range and time in seconds) and the camera.",
 	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { call.reply(stateJson(*c)); });
 	addMethod(ctrl, "view.camera",
 	    "The camera: position, direction, up, the target the navigation orbits and its distance, the projection, the size of the view, and the box of the scene.",
@@ -483,15 +750,21 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	addMethod(ctrl, "view.click", "A left click at a point of the view, as in the window: it selects the material under it for the Material panel.", pointArgs(), 0,
 	    [c](CCtrlCall &call) { methodClick(*c, call); });
 	addMethod(ctrl, "view.lighting",
-	    "Sets the background and the lights of the view as View > Background Colour and Lighting do (the settings keep them): any of background, key_light, key_color, "
-	    "ambient_color (colours [r, g, b] 0 to 255), azimuth (degrees from behind the camera toward its left) and elevation (degrees above the view direction).",
+	    "Sets the background and the lighting of the view as View > Background Colour and the Lighting panel do (the settings keep the built-in lights; the lights of "
+	    "the file are on whenever a model opens), in this order: reset, preset, ambient, lights_per_model, sets, lights. Everything is checked first: a refused "
+	    "argument applies nothing. Answers with view.state.",
 	    CSchema()
-	        .numbers("background", "The background colour.", 3, 3, 0, 255)
-	        .boolean("key_light", "The key light on or off.")
-	        .numbers("key_color", "The colour of the key light.", 3, 3, 0, 255)
-	        .numbers("ambient_color", "The ambient colour.", 3, 3, 0, 255)
-	        .number("azimuth", "Degrees, -180 to 180.", -180, 180)
-	        .number("elevation", "Degrees, -90 to 90.", -90, 90),
+	        .numbers("background", "The background colour [r, g, b], 0 to 255.", 3, 3, 0, 255)
+	        .boolean("reset", "Reset Lighting first: the built-in lights in their places with Neutral Studio, the ambient, 3 lights per model; the lights of the file on.")
+	        .choice("preset", "neutral|day|dusk|night|flat", "Sets the switches and colours of the built-in lights and the ambient together.")
+	        .numbers("ambient", "The ambient of the scene [r, g, b], 0 to 255.", 3, 3, 0, 255)
+	        .integer("lights_per_model", "The point lights NeL gives one model (the game keeps 3), 1 to 6.", 1, 6)
+	        .object("sets", "Every light of sets on or off: {\"view\": true, \"scene\": false, \"file\": true}.")
+	        .list("lights",
+	            "Changes of single lights: objects with the id of a light (view.key, view.fill, scene.sun, scene.fill, scene.back, file.<n>) and any of enabled, "
+	            "diffuse, ambient, specular ([r, g, b] 0 to 255), and for the built-in lights azimuth (-360 to 360), elevation (-90 to 90) in degrees and, for their "
+	            "point lights, distance (0.5 to 10 scene radii).",
+	            256),
 	    0, [c](CCtrlCall &call) { methodLighting(*c, call); });
 	addMethod(ctrl, "view.texture_set", "Chooses the texture set the multi bitmap textures show (the season of vegetation), as the Texture set drop-down of the toolbar.",
 	    CSchema().integer("index", "The set, 0 to 7.", 0, 7, true), 0, [c](CCtrlCall &call) { methodTextureSet(*c, call); });

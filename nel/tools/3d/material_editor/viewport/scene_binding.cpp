@@ -141,6 +141,7 @@ void CSceneBinding::setDocument(IEditorDocument *document)
 			m_Document = nullptr;
 			unload();
 			m_Core->setTestObjectVisible(true);
+			emit documentShown(nullptr);
 		});
 	}
 	load();
@@ -166,6 +167,7 @@ void CSceneBinding::load()
 	{
 		m_Core->setTestObjectVisible(true);
 		emit animationAvailable(false);
+		emit documentShown(nullptr);
 		return;
 	}
 	const std::vector<SPreviewNode> nodes = m_Document->previewNodes();
@@ -182,6 +184,7 @@ void CSceneBinding::load()
 		m_PlayClock.start();
 	}
 	emit animationAvailable(animated);
+	emit documentShown(m_Document);
 }
 
 void CSceneBinding::addNode(const SPreviewNode &node)

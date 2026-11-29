@@ -21,9 +21,9 @@ rollouts of the NeL Material script. The panels and the view work on the interfa
 | `app_log.*` | the log file in the per-user NeL application directory |
 | `script_runner.*` | `--script`: commands on the real window without showing it |
 | `doc/` | the documents: `CSession` (open files, project paths, the probe), `CDocument` (material tree, shapes, undo stack, saving), the backends `CMaxBackend` (`.max` through the shape exporter's code) and `CAssimpBackend` (generic models and their sidecar, `sidecar.*`), the probe child (`probe.*`), the water preview (`water_preview.*`); library `nl_material_editor_doc` |
-| `ui/` | `CMainWindow`, `CPanelFrame`, the Browse model (`CFolderTreeModel`), the Models model (`CModelListModel`, `model_formats`), the Materials panel (`CMaterialsPanel`, `CSampleSlotDelegate`, `CMaterialGridModel`), the Material panel (`CMaterialPanel`, `CMaterialRollouts`), the Multi/Sub-Object panel (`CMultiSubPanel`), the samples (`CSampleCache`), the open models in the window (`CSessionController`), the binding to `doc/` (`document_binding.*`) |
+| `ui/` | `CMainWindow`, `CPanelFrame`, the Browse model (`CFolderTreeModel`), the Models model (`CModelListModel`, `model_formats`), the Materials panel (`CMaterialsPanel`, `CSampleSlotDelegate`, `CMaterialGridModel`), the Material panel (`CMaterialPanel`, `CMaterialRollouts`), the Multi/Sub-Object panel (`CMultiSubPanel`), the samples (`CSampleCache`), the open models in the window (`CSessionController`), the binding to `doc/` (`document_binding.*`), the Lighting panel (`CLightingPanel` in its `CLightingPopup`) and the lighting state it edits (`CLightingController`) |
 | `ui/edit_interfaces.h` | what the panels and the view need from a document: `IMaterialEditTarget` (one material), `IMaterialList` (the materials and the Multi/Sub-Object slots), `IEditorDocument` (one model), `IDocumentSession` (the open models) |
-| `viewport/` | `CViewportCore` (driver, scene, camera, lights, navigation; no Qt), `CViewportWidget` (the native widget, or a hidden native window on the offscreen platform), `CHiddenWindow`, `CNavInput` (Qt input to `NL3D::CNavMouseListener`), `CSampleRenderer`, `CSceneBinding` (a document in the view, picking, the default animations), `buildPreviewMaterial` (textures from exactly the resolved files), the test sphere |
+| `viewport/` | `CViewportCore` (driver, scene, camera, lights, navigation; no Qt), `CViewportWidget` (the native widget, or a hidden native window on the offscreen platform), `CHiddenWindow`, `CNavInput` (Qt input to `NL3D::CNavMouseListener`), `CSampleRenderer`, `CSceneBinding` (a document in the view, picking, the default animations), `buildPreviewMaterial` (textures from exactly the resolved files), the test sphere, the lighting (`lighting.*`: the lights, their sets, the presets and how they map onto NeL), the lights of a model (`file_lights.h`: `IFileLights`; `file_lights_max.*`, `file_lights_assimp.*`) |
 | `widgets/` | the property widgets and dialogs (rollout layout, spinner, colour swatch, map button, Select Texture, Colour Selector) |
 | `ctrl/` | the control endpoint (`--ctrl-listen`, see Control endpoint): `CEditorCtrl`, the method groups, the input for the widgets; library `nl_material_editor_ctrl` |
 | `tests/`, `doc/tests/`, `widgets/tests/`, `ctrl/tests/` | the test programs (see Tests) |
@@ -97,8 +97,56 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
   (`CNavMouseListener::setMinFrameRadius`, `setMinTargetDistance`), so small models frame closely.
 - Frames are drawn on a timer while the view is shown and its window not minimised; losing the
   focus does not slow it.
-- The key light follows the camera (View > Lighting sets its direction and colour, and the ambient
-  colour); the background colour is in View > Background Colour.
+- The background colour is in View > Background Colour; the lights are in the Lighting panel.
+
+## Lighting
+
+The view is lit as a NeL scene lights models in the game (`viewport/lighting.h`, set into the scene
+by `CViewportCore` before every frame; a change of a light rebuilds nothing). The lights come in
+three sets, and every light is switched on its own:
+
+| Set | Lights | Where they are |
+|---|---|---|
+| View | Key (directional), Fill (point) | attached to the camera: azimuth from behind the camera toward its left, elevation above the view direction; the fill at a distance in scene radii from the target the camera orbits |
+| Scene | Sun (directional), Fill and Back (point) | static in the world around the model's box: azimuth from +X toward +Y, elevation above the horizontal plane, distance in scene radii from the box's centre |
+| File | the lights stored in the model | as the file gives them; all on whenever a model opens (what is switched off stays off while the editor runs) |
+
+How each light reaches NeL (`TLightRole`):
+
+- **Sun**: a NeL scene has one directional light, light 0 of every model. The first directional light
+  switched on is it: the Scene set first, then the File set, then the View set. The sun's ambient is
+  the panel's Ambient plus the ambient of every light without attenuation; the driver's global
+  ambient is black, as in the game.
+- **Far point**: another directional light switched on is a point light without attenuation, 20 scene
+  radii away along its direction (its rays differ by at most 3 degrees across the model).
+- **Point, spot**: point light models. The lighting manager gives a model at most *lights per model*
+  of them (the scene's MaxLightContribution: 3 in the game, 6 at most), those of the highest influence
+  at the model's pivot, and merges the light of the others into the model's ambient; a light reaches a
+  model only when its attenuation end holds the model's pivot. Lights of equal influence (the
+  built-in ones have no attenuation) beyond the limit are all merged.
+- **Ambient**: an ambient-only light with radii is an ambient point light model; without radii its
+  colour is added to the sun's ambient.
+- **Lightmap only**: a light of a `.max` file not exported as a realtime light, and a directional one
+  not marked as the sun, lights nothing dynamically in the game, nor here.
+- LightMap materials are shown with their stand-in Normal material (`doc/`), lit as above. The
+  material samples keep their own light.
+
+The toolbar's lighting button drops the Lighting panel down: the preset (Neutral Studio; Day, Dusk
+and Night, the sun of the game's continents; Flat, the ambient alone, for unlit and self-illuminated
+materials), Reset, the Ambient, the lights per model, and per set a check box (all, none or some on)
+with a row per light: its switch, its colour (the Colour Selector; the row's menu has the ambient and
+the specular colours), what the engine made of it in the last frame (sun, point, far point, merged,
+out of reach, lightmap only, not decoded) and, for the built-in lights, azimuth and elevation. The
+line at the bottom names the sun and counts the models whose lights were merged. View > Lighting has
+the same switches, the presets and Reset for the keyboard. The settings keep the built-in lights, the
+Ambient and the lights per model (`lighting/...`), never the lights of a file.
+
+The lights of a model come from its document (`IFileLights`, `createFileLights`): a `.max` scene's
+through the lightmap light decode of the shape exporter with the realtime rules of the game applied
+(`file_lights_max.h` lists what it cannot see: a light checked for realtime but not for lightmaps is
+listed and not decoded); a generic model's read with assimp from the file (`file_lights_assimp.h`:
+glTF punctual lights and the lights of the other formats, their falloff turned into NeL's two
+radii).
 
 ## Control endpoint
 
@@ -164,8 +212,19 @@ marks the privileged ones. Besides the endpoint's own (`ctrl.identity`, `ctrl.st
 | `project` | `info` (root, graphics folder, the texture folders of `nel.cfg`), `list` (the folders and models of a folder with their state), `search` (models by name pattern, in slices), `texture_folders`, `browse` (selects a folder in Browse) |
 | `doc` | `list`, `open` (answers when loaded or failed, with the messages, or after `timeout_ms`), `close` (a model without unsaved edits), `activate`, `save` (P), `save_all` (P), `revert` (P), `resolve_disk_change` (reload or overwrite, P), `check_disk`, `undo`, `redo`, `undo_stack` (entries, index, clean index), `capabilities` (with the reasons) |
 | `material` | `tree` (ids, names, kinds, Multi/Sub-Object slots, problems), `select`, `get` (every parameter by the catalogue's names: value, enabled now or why not, range, items; the texture slots), `set` (several values, one undo step, the refusals of the panel), `preset`, `shader`, `texture` (a file, none, the kind, the files of a multi bitmap), `rename`, `tracks`, `set_track`, `convert`, `sub_material_enabled`, `built` (the NeL material the view shows) |
-| `view` | `screenshot` (the driver's frame, at the view's size, or another with `--offscreen`), `state`, `camera`, `set_camera`, `frame`, `history`, `orbit`, `pan`, `dolly`, `zoom` (through the view's own input), `pick`, `click`, `lighting`, `texture_set`, `animation`, `highlight` |
+| `view` | `screenshot` (the driver's frame, at the view's size, or another with `--offscreen`), `state` (with the whole lighting), `camera`, `set_camera`, `frame`, `history`, `orbit`, `pan`, `dolly`, `zoom` (through the view's own input), `pick`, `click`, `lighting` (below), `texture_set`, `animation`, `highlight` |
 | `ui` | `tree` (the widgets with ids, values, enabled state and tooltips; the controls of the Material panel with their parameter and script control id), `panel_controls`, `grab` (the window with the view's frame in its place, a panel, a dialog), `sample`, `dialogs`, `rollout`; `click`, `type`, `spinner_drag`, `choose`, `key`, `action`, `menu` (P); `texture_dialog`, `texture_dialog_do` (P), `color_dialog`, `color_dialog_do` (P) |
+
+`view.lighting` sets up the lighting of a picture in one call, as the Lighting panel would: `reset`,
+`preset` (neutral, day, dusk, night, flat), `ambient`, `lights_per_model`, `sets` (`{"view": true,
+"file": false}`: every light of a set) and `lights` (a list of `{"id": ..., "enabled", "diffuse",
+"ambient", "specular", "azimuth", "elevation", "distance"}`; the ids are `view.key`, `view.fill`,
+`scene.sun`, `scene.fill`, `scene.back` and `file.<n>`; a light of the file keeps the file's place),
+applied in that order, and `background`. Every argument is checked before anything is applied. The
+answer is `view.state`, whose `lighting` gives the ambient, the lights per model, the matching preset
+(or `custom`), the state of each set, the sun, and per light its id, set, name, kind, switch, role,
+colours, place, attenuation, light group, lightmap data, where the last frame placed it and the models
+it had in reach and lit (`engine` has the counts of that frame).
 
 The ui input goes through Qt events on the editor's own widgets, as a user's mouse and keyboard: a
 control in a closed rollout, a disabled one (with its tooltip), one behind a modal dialog or one covered
@@ -234,8 +293,10 @@ does not look). The results of an untrusted editor come in nel_mcp's frame of co
 - `nl_material_editor_shell_test`: the window on the offscreen Qt platform with the real documents
   and real drivers drawing into a hidden native window (Windows): opening every kind of model,
   selection, editing every kind of control, undo, saving, the animation, water, the Multi/Sub-Object
-  panel, robustness (`ut_mtled_robustness.it.cpp`), `--script`, and the review pictures. It depends
-  on the driver libraries of the build and on `nl_material_editor` (the probe) and `mesh_export`.
+  panel, robustness (`ut_mtled_robustness.it.cpp`), the lighting (`ut_mtled_lighting.it.cpp`: the
+  model and its presets, each light on the ball with the three drivers, the engine's limits, the
+  lights of a file, the panel, the menu and the settings), `--script`, and the review pictures. It
+  depends on the driver libraries of the build and on `nl_material_editor` (the probe) and `mesh_export`.
 - `nl_material_editor_ctrl_test`: the control endpoint. Every method group against the editor in the
   test process (its real session and window on the offscreen platform, the steps on a thread of their
   own reaching the editor through the pipe only, as a tool does), on generated models, the repository's
@@ -248,8 +309,9 @@ does not look). The results of an untrusted editor come in nel_mcp's frame of co
   starts is killed when the test ends. It depends on `nl_material_editor`, `nel_mcp` and the drivers.
 
 Scratch trees are made under `tests/scratch` (`ctrl/tests/scratch`) of the build tree; pictures of the window and of the
-drivers' output go to `tests/screenshots` there, the review pictures of the panels to `review`, and
-those of the application on real models to `review_app`. Tests on files of the graphics checkout
+drivers' output go to `tests/screenshots` there, the review pictures of the panels to `review`,
+those of the application on real models to `review_app`, and those of the lighting presets and the
+Lighting panel on real models to `review_lighting`. Tests on files of the graphics checkout
 read `NEL_GRAPHICS_DIR` (its `graphics` folder) and copy the files into a scratch project; without
 it they are skipped, and the rest runs on generated models and the repository's `street.max`.
 `tests/memory_document.*` (`CMemorySession`) holds documents in memory for the tests of the panels.

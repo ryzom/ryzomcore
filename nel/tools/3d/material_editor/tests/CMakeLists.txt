@@ -22,6 +22,7 @@ add_test_executable(nl_material_editor_shell_test
   ut_mtled_browse.test.cpp
   ut_mtled_integration.it.cpp
   ut_mtled_integration_edit.it.cpp
+  ut_mtled_lighting.it.cpp
   ut_mtled_navigation.test.cpp
   ut_mtled_project.test.cpp
   ut_mtled_rollouts.test.cpp
@@ -47,9 +48,14 @@ target_compile_definitions(nl_material_editor_shell_test
   MTLED_TEST_OUTPUT="${CMAKE_CURRENT_BINARY_DIR}/screenshots"
   MTLED_REVIEW_OUTPUT="${CMAKE_BINARY_DIR}/review"
   MTLED_REVIEW_APP_OUTPUT="${CMAKE_BINARY_DIR}/review_app"
+  MTLED_REVIEW_LIGHTING_OUTPUT="${CMAKE_BINARY_DIR}/review_lighting"
   MTLED_EDITOR_EXE="$<TARGET_FILE:nl_material_editor>"
   MTLED_REPO_SOURCE="${CMAKE_SOURCE_DIR}/"
 )
+# the lights of generic models are read with assimp (viewport/file_lights_assimp.h)
+IF(TARGET mesh_utils)
+  target_compile_definitions(nl_material_editor_shell_test PRIVATE NL_MTLED_WITH_ASSIMP)
+ENDIF()
 # the sidecar the editor writes is read by mesh_export
 IF(TARGET mesh_export)
   add_dependencies(nl_material_editor_shell_test mesh_export)

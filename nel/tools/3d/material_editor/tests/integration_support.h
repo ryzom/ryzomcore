@@ -94,6 +94,11 @@ public:
 	QString writeObjModel(const QString &relative);
 	/// A glTF of two quads, materials 'Red' (double-sided) and 'Blue'; returns its path.
 	QString writeGltfModel(const QString &relative);
+	/// A glTF of two pale quads standing side by side (nodes 'Left' at x -0.6 and 'Right' at x 0.6,
+	/// facing -Y, 1 m wide and high) and two point lights of KHR_lights_punctual in front of them:
+	/// 'RedLamp' at (-0.6, -0.4, 0.5) and 'BlueLamp' at (0.6, -0.4, 0.5), intensity 2, range 1 (each
+	/// reaches the pivot of its own quad only); returns its path.
+	QString writeLitGltfModel(const QString &relative);
 	/// A texture of two colours in checks (TGA or PNG by the extension); returns its path.
 	QString writeTexture(const QString &relative, const QColor &a, const QColor &b);
 

@@ -34,8 +34,10 @@
 #include <nel/3d/driver.h>
 #include <nel/3d/driver_user.h>
 #include <nel/3d/init_3d.h>
+#include <nel/3d/light_contribution.h>
 #include <nel/3d/mesh.h>
 #include <nel/3d/mesh_multi_lod.h>
+#include <nel/3d/point_light_model.h>
 #include <nel/3d/scene_user.h>
 #include <nel/3d/shape.h>
 #include <nel/3d/shape_bank.h>
@@ -46,6 +48,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <set>
 
 #ifdef NL_OS_WINDOWS
 #ifndef NOMINMAX
@@ -157,6 +160,9 @@ bool CViewportCore::init(TViewportDriver driverType, nlWindow window, uint32 wid
 
 	m_Scene = m_Driver->createScene(false);
 	m_Scene->enableLightingSystem(true);
+	// as the game's scenes: the ambient of a model is the sun's (and what its lights merge into it),
+	// not the driver's global ambient on top (50 grey by default)
+	m_Scene->setAmbientGlobal(NLMISC::CRGBA::Black);
 	m_Scene->setViewport(NL3D::CViewport());
 	NL3D::CShapeBank *bank = static_cast<NL3D::CSceneUser *>(m_Scene)->getScene().getShapeBank();
 	bank->addShapeCache(s_ShapeCache);
@@ -178,6 +184,7 @@ void CViewportCore::release()
 		return;
 	for (std::map<uint32, SInstance>::iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
 		destroyInstance(it->second);
+	releaseLights();
 	if (m_Scene)
 	{
 		m_Driver->deleteScene(m_Scene);
@@ -236,6 +243,7 @@ bool CViewportCore::render(bool swap)
 		m_Driver->clearBuffers(m_Options.Background);
 		m_Scene->animate(m_AnimationTime);
 		m_Scene->render();
+		updateLightingReport();
 		drawn = true;
 	}
 	if (swap)
@@ -250,26 +258,167 @@ void CViewportCore::readBack(NLMISC::CBitmap &bitmap)
 		m_Driver->getBuffer(bitmap);
 }
 
-NLMISC::CVector CViewportCore::keyLightDirection(const NLMISC::CMatrix &camera, const SViewportOptions &options)
+void CViewportCore::setLighting(const SLighting &lighting)
 {
-	const float azimuth = options.LightAzimuth * (float)NLMISC::Pi / 180.f;
-	const float elevation = options.LightElevation * (float)NLMISC::Pi / 180.f;
-	// toward the light, in the axes of the camera (I right, J forward, K up): from behind the camera,
-	// turned to its left by the azimuth, raised by the elevation
-	const NLMISC::CVector towardLight = camera.getI() * (-sinf(azimuth) * cosf(elevation))
-	    + camera.getJ() * (-cosf(azimuth) * cosf(elevation)) + camera.getK() * sinf(elevation);
-	NLMISC::CVector direction = -towardLight;
-	direction.normalize();
-	return direction;
+	if (lighting == m_Lighting)
+		return;
+	m_Lighting = lighting;
+	// what the engine makes of the new lights is known after the next frame
+	m_LightingReport.Valid = false;
+}
+
+SLightingSpace CViewportCore::lightingSpace() const
+{
+	SLightingSpace space;
+	space.Camera = m_Navigation.getViewMatrix();
+	space.Target = m_Navigation.target();
+	space.SceneCentre = m_SceneCentre;
+	space.SceneRadius = m_SceneRadius;
+	return space;
 }
 
 void CViewportCore::applyLights()
 {
-	m_Scene->setSunAmbient(m_Options.AmbientColor);
-	const NLMISC::CRGBA key = m_Options.KeyLight ? m_Options.KeyColor : NLMISC::CRGBA::Black;
-	m_Scene->setSunDiffuse(key);
-	m_Scene->setSunSpecular(key);
-	m_Scene->setSunDirection(keyLightDirection(m_Navigation.getViewMatrix(), m_Options));
+	realiseLighting(m_Lighting, lightingSpace(), m_LightingFrame);
+	const SLightingFrame &frame = m_LightingFrame;
+
+	// the sun: one directional light per scene, driver light 0 of every model
+	m_Scene->setSunAmbient(frame.SunAmbient);
+	m_Scene->setSunDiffuse(frame.SunDiffuse);
+	m_Scene->setSunSpecular(frame.SunSpecular);
+	m_Scene->setSunDirection(frame.SunDirection);
+	m_Scene->setMaxLightContribution(frame.LightsPerModel);
+	NL3D::CScene &scene = static_cast<NL3D::CSceneUser *>(m_Scene)->getScene();
+	scene.getLightTrav().LightingManager.setNoAttLightRadius(frame.NoAttenuationRadius);
+
+	// the point light models, made and removed as the lights come and go
+	std::set<std::string> wanted;
+	for (const SRealisedLight &light : frame.Lights)
+	{
+		if (!light.isPointLightModel())
+			continue;
+		wanted.insert(light.Id);
+		NL3D::UPointLight &handle = m_PointLights[light.Id];
+		if (handle.empty())
+		{
+			handle = m_Scene->createPointLight();
+			handle.setTransformMode(NL3D::UTransformable::DirectMatrix);
+		}
+		NL3D::CPointLightModel *model = static_cast<NL3D::CPointLightModel *>(handle.getObjectPtr());
+		NL3D::CPointLight &point = model->PointLight;
+		switch (light.Role)
+		{
+		case RoleSpot:
+			point.setType(NL3D::CPointLight::SpotLight);
+			point.setupSpotAngle(light.SpotAngleBegin, light.SpotAngleEnd);
+			break;
+		case RoleAmbientPoint:
+			point.setType(NL3D::CPointLight::AmbientLight);
+			break;
+		default:
+			point.setType(NL3D::CPointLight::PointLight);
+			break;
+		}
+		NLMISC::CRGBA ambient = light.Ambient;
+		ambient.A = 255;
+		point.setAmbient(ambient);
+		point.setDiffuse(light.Diffuse);
+		point.setSpecular(light.Specular);
+		point.setupAttenuation(light.AttenuationBegin, light.AttenuationEnd);
+		// the spot shines along the J axis of the model
+		NLMISC::CVector j = light.Direction.normed();
+		NLMISC::CVector i = j ^ NLMISC::CVector::K;
+		if (i.norm() < 1e-4f)
+			i = j ^ NLMISC::CVector::J;
+		i.normalize();
+		const NLMISC::CVector k = (i ^ j).normed();
+		NLMISC::CMatrix matrix;
+		matrix.identity();
+		matrix.setRot(i, j, k, true);
+		matrix.setPos(light.Position);
+		handle.setMatrix(matrix);
+	}
+	for (std::map<std::string, NL3D::UPointLight>::iterator it = m_PointLights.begin(); it != m_PointLights.end();)
+	{
+		if (wanted.count(it->first) == 0)
+		{
+			m_Scene->deletePointLight(it->second);
+			it = m_PointLights.erase(it);
+		}
+		else
+		{
+			++it;
+		}
+	}
+}
+
+void CViewportCore::releaseLights()
+{
+	if (m_Scene)
+	{
+		for (std::map<std::string, NL3D::UPointLight>::iterator it = m_PointLights.begin(); it != m_PointLights.end(); ++it)
+			m_Scene->deletePointLight(it->second);
+	}
+	m_PointLights.clear();
+	m_LightingReport = SLightingReport();
+}
+
+void CViewportCore::updateLightingReport()
+{
+	SLightingReport report;
+	report.Valid = true;
+	report.LightsPerModel = m_LightingFrame.LightsPerModel;
+	report.Reached.assign(m_LightingFrame.Lights.size(), 0);
+	report.InReach.assign(m_LightingFrame.Lights.size(), 0);
+	std::map<const NL3D::CPointLight *, size_t> indexOf;
+	for (size_t i = 0; i < m_LightingFrame.Lights.size(); ++i)
+	{
+		std::map<std::string, NL3D::UPointLight>::const_iterator found = m_PointLights.find(m_LightingFrame.Lights[i].Id);
+		if (found != m_PointLights.end() && m_LightingFrame.Lights[i].isPointLightModel())
+			indexOf[&static_cast<NL3D::CPointLightModel *>(found->second.getObjectPtr())->PointLight] = i;
+	}
+	for (std::map<uint32, SInstance>::const_iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
+	{
+		const NL3D::CTransform *model = it->second.Instance.empty() ? nullptr : it->second.Instance.getObjectPtr();
+		// the models the lighting computed this frame: those drawn that take dynamic light
+		if (!model || !model->isLightable() || !model->isClipVisible())
+			continue;
+		++report.Models;
+		// the lights whose sphere holds the model's hot spot (CLightingManager::getDynamicPointLightList)
+		// with an influence above zero there (its distance and spot attenuation, as the manager weighs
+		// them): those the manager gives the model, or merges into its ambient when they are too many
+		NLMISC::CVector hotSpot;
+		float hotSpotRadius = 0.f;
+		model->getLightHotSpotInWorld(hotSpot, hotSpotRadius);
+		for (std::map<const NL3D::CPointLight *, size_t>::const_iterator light = indexOf.begin(); light != indexOf.end(); ++light)
+		{
+			const NL3D::CPointLight &point = *light->first;
+			const float reach = point.getAttenuationEnd() > 0.f ? point.getAttenuationEnd() : m_LightingFrame.NoAttenuationRadius;
+			const float distance = (point.getPosition() - hotSpot).norm();
+			if (distance <= reach && point.computeLinearAttenuation(hotSpot, distance, hotSpotRadius) > 0.f)
+				++report.InReach[light->second];
+		}
+		const NL3D::CLightContribution &contribution = model->getLightContribution();
+		for (uint k = 0; k < NL3D_MAX_LIGHT_CONTRIBUTION && contribution.PointLight[k]; ++k)
+		{
+			std::map<const NL3D::CPointLight *, size_t>::const_iterator found = indexOf.find(contribution.PointLight[k]);
+			if (found != indexOf.end() && contribution.Factor[k] > 0)
+				++report.Reached[found->second];
+		}
+		if (contribution.UseMergedPointLight)
+			++report.ModelsMerging;
+	}
+	// the sun and the ambient lights reach every model that takes light
+	for (size_t i = 0; i < m_LightingFrame.Lights.size(); ++i)
+	{
+		const TLightRole role = m_LightingFrame.Lights[i].Role;
+		if (role == RoleSun || role == RoleAmbient)
+		{
+			report.Reached[i] = report.Models;
+			report.InReach[i] = report.Models;
+		}
+	}
+	m_LightingReport = report;
 }
 
 void CViewportCore::updateFrustum()

@@ -34,10 +34,13 @@
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QPushButton>
+#include <QPainter>
 #include <QTimer>
 
 #include "integration_support.h"
 #include "test_events.h"
+#include "ui/lighting_controller.h"
+#include "ui/lighting_panel.h"
 #include "ui/main_window.h"
 #include "ui/material_panel.h"
 #include "ui/materials_panel.h"
@@ -131,6 +134,73 @@ void grabNextModal(const QString &name, int settleMs)
 	timer->start();
 }
 
+QString reviewLightingDir()
+{
+	const QString dir = QString::fromUtf8(MTLED_REVIEW_LIGHTING_OUTPUT);
+	QDir().mkpath(dir);
+	return dir;
+}
+
+void saveLighting(const QImage &image, const QString &name)
+{
+	EXPECT_FALSE(image.isNull()) << name.toStdString();
+	EXPECT_TRUE(image.save(reviewLightingDir() + "/" + name, "PNG")) << name.toStdString();
+}
+
+/// The lighting setups of the review: the presets and the three-point rig of the Scene set, with the
+/// lights of the file off (they are on whenever a model opens), then the presets' default with them.
+void reviewLighting(CEditorFixture &f, const QString &model)
+{
+	CLightingController *lighting = f.window()->lighting();
+	struct SSetup
+	{
+		const char *Name;
+		int Preset;
+		bool FileLights;
+	};
+	const SSetup setups[] = { { "neutral", PresetNeutralStudio, false }, { "day", PresetDay, false }, { "dusk", PresetDusk, false }, { "night", PresetNight, false },
+		{ "flat", PresetFlat, false }, { "three_point", -1, false }, { "neutral_with_file_lights", PresetNeutralStudio, true } };
+	f.window()->resize(1280, 800);
+	for (const SSetup &setup : setups)
+	{
+		lighting->reset();
+		if (setup.Preset >= 0)
+			lighting->applyPreset((TLightingPreset)setup.Preset);
+		SLighting next = lighting->lighting();
+		if (setup.Preset < 0)
+		{
+			next.setSetEnabled(LightSetView, false);
+			next.setSetEnabled(LightSetScene, true);
+		}
+		next.setSetEnabled(LightSetFile, setup.FileLights);
+		lighting->setLighting(next);
+		f.settle(150);
+		QString viewError;
+		const QImage image = f.window()->grabWindow(&viewError);
+		EXPECT_TRUE(viewError.isEmpty()) << viewError.toStdString();
+		saveLighting(image, QString("%1_%2.png").arg(model, QString::fromLatin1(setup.Name)));
+	}
+	// the panel as it drops down, after a frame of the lights it lists
+	lighting->reset();
+	f.settle(100);
+	f.frame();
+	f.window()->showLightingPanel();
+	CLightingPopup *popup = f.window()->lightingPopup();
+	popup->panel()->refresh();
+	f.settle(100);
+	const QImage panel = popup->grab().toImage();
+	saveLighting(panel, QString("%1_panel.png").arg(model));
+	// the window with the panel where it drops down (a popup is a window of its own, which a grab of
+	// the main window leaves out)
+	QImage window = f.window()->grabWindow();
+	{
+		QPainter painter(&window);
+		painter.drawImage(popup->mapToGlobal(QPoint(0, 0)) - f.window()->mapToGlobal(QPoint(0, 0)), panel);
+	}
+	saveLighting(window, QString("%1_window_with_panel.png").arg(model));
+	popup->hide();
+}
+
 #define REVIEW_SETUP(f, file)                                                                  \
 	if (corpusGraphics().isEmpty())                                                            \
 		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";        \
@@ -205,6 +275,44 @@ TEST(CUTMtledReviewApp, building)
 	clickAt(selector->closeButton());
 	f.settle(50);
 	EXPECT_FALSE(f.active()->isDirty()) << "an unchanged colour is no step";
+}
+
+TEST(CUTMtledReviewApp, lightingBuilding)
+{
+	CEditorFixture f;
+	REVIEW_SETUP(f, NLMTLCORPUS::Building);
+	reviewLighting(f, "building");
+}
+
+TEST(CUTMtledReviewApp, lightingCharacter)
+{
+	CEditorFixture f;
+	REVIEW_SETUP(f, NLMTLCORPUS::Character);
+	reviewLighting(f, "character");
+}
+
+TEST(CUTMtledReviewApp, lightingFileLights)
+{
+	// an outdoor building with a sun, an ambient light and lamps of its own
+	CEditorFixture f;
+	REVIEW_SETUP(f, "stuff/generique/decors/constructions/gen_bt_atelier.max");
+	reviewLighting(f, "atelier");
+	// the lights of the file alone
+	CLightingController *lighting = f.window()->lighting();
+	SLighting own = lighting->lighting();
+	own.setSetEnabled(LightSetView, false);
+	own.setSetEnabled(LightSetScene, false);
+	own.Ambient = NLMISC::CRGBA::Black;
+	lighting->setLighting(own);
+	f.settle(150);
+	saveLighting(f.window()->grabWindow(), "atelier_file_lights_only.png");
+	f.window()->showLightingPanel();
+	lighting->setLighting(own);
+	f.frame();
+	f.window()->lightingPopup()->panel()->refresh();
+	f.settle(100);
+	saveLighting(f.window()->lightingPopup()->grab().toImage(), "atelier_panel_file_lights_only.png");
+	f.window()->lightingPopup()->hide();
 }
 
 TEST(CUTMtledReviewApp, characterPart)

@@ -127,6 +127,8 @@ public:
 
 signals:
 	void animationAvailable(bool available);
+	/// The document shown, or none: after setDocument, a revert or a reload, and when it goes.
+	void documentShown(IEditorDocument *document);
 
 private:
 	struct SNodeInstance

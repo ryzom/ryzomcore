@@ -22,6 +22,10 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   ui/edit_interfaces.h
   ui/folder_tree_model.cpp
   ui/folder_tree_model.h
+  ui/lighting_controller.cpp
+  ui/lighting_controller.h
+  ui/lighting_panel.cpp
+  ui/lighting_panel.h
   ui/main_window.cpp
   ui/main_window.h
   ui/material_list_model.cpp
@@ -44,8 +48,12 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   ui/sample_cache.h
   ui/session_controller.cpp
   ui/session_controller.h
+  viewport/file_lights.cpp
+  viewport/file_lights.h
   viewport/hidden_window.cpp
   viewport/hidden_window.h
+  viewport/lighting.cpp
+  viewport/lighting.h
   viewport/nav_input.cpp
   viewport/nav_input.h
   viewport/preview_material.cpp
@@ -87,6 +95,17 @@ ADD_SUBDIRECTORY(widgets)
 ADD_SUBDIRECTORY(doc)
 TARGET_SOURCES(nl_material_editor_lib PRIVATE ui/document_binding.cpp ui/document_binding.h)
 TARGET_LINK_LIBRARIES(nl_material_editor_lib PUBLIC nl_material_editor_doc)
+
+# the lights of the open model, read as each kind of file allows (viewport/file_lights.h)
+IF(TARGET pipeline_max AND TARGET pipeline_max_export_common)
+  TARGET_SOURCES(nl_material_editor_lib PRIVATE viewport/file_lights_max.cpp viewport/file_lights_max.h)
+  TARGET_COMPILE_DEFINITIONS(nl_material_editor_lib PRIVATE NL_MTLED_WITH_MAX)
+ENDIF()
+IF(TARGET mesh_utils)
+  TARGET_SOURCES(nl_material_editor_lib PRIVATE viewport/file_lights_assimp.cpp viewport/file_lights_assimp.h)
+  TARGET_INCLUDE_DIRECTORIES(nl_material_editor_lib PRIVATE ${ASSIMP_INCLUDE_DIRS})
+  TARGET_COMPILE_DEFINITIONS(nl_material_editor_lib PRIVATE NL_MTLED_WITH_ASSIMP)
+ENDIF()
 
 # the control endpoint (--ctrl-listen), for nel_mcp and the tests that drive the editor
 ADD_SUBDIRECTORY(ctrl)

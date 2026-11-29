@@ -249,26 +249,6 @@ TEST(CUTMtledViewport, sceneApiWithoutADriver)
 	EXPECT_DOUBLE_EQ(core.animationTime(), 2.5);
 }
 
-TEST(CUTMtledViewport, keyLightFollowsTheCamera)
-{
-	NLMISC::CMatrix camera;
-	camera.identity();
-	SViewportOptions options;
-	options.LightAzimuth = 0.f;
-	options.LightElevation = 0.f;
-	// from the camera: the light travels along the view
-	EXPECT_LT((CViewportCore::keyLightDirection(camera, options) - camera.getJ()).norm(), 1e-5f);
-	options.LightElevation = 90.f;
-	EXPECT_LT((CViewportCore::keyLightDirection(camera, options) - NLMISC::CVector(0.f, 0.f, -1.f)).norm(), 1e-5f);
-	// from the upper left: to the right, forward and down
-	options.LightAzimuth = 40.f;
-	options.LightElevation = 35.f;
-	const NLMISC::CVector direction = CViewportCore::keyLightDirection(camera, options);
-	EXPECT_GT(direction.x, 0.f);
-	EXPECT_GT(direction.y, 0.f);
-	EXPECT_LT(direction.z, 0.f);
-}
-
 TEST(CUTMtledViewport, sampleRendererWithoutADriver)
 {
 	CSampleRenderer samples;

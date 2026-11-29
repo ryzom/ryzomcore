@@ -183,11 +183,27 @@ void methodSettings(CEditorCtrl &ctrl, CCtrlCall &call)
 	const SViewportOptions options = settings->viewportOptions();
 	CJsonValue view = CJsonValue::object();
 	view.set("background", colourJson(options.Background));
-	view.set("key_light", options.KeyLight);
-	view.set("key_color", colourJson(options.KeyColor));
-	view.set("ambient_color", colourJson(options.AmbientColor));
-	view.set("light_azimuth", (double)options.LightAzimuth);
-	view.set("light_elevation", (double)options.LightElevation);
+	// the lighting the settings keep: the built-in lights, the ambient, the per-model limit
+	const SLighting lighting = settings->lighting();
+	CJsonValue kept = CJsonValue::object();
+	kept.set("ambient", colourJson(lighting.Ambient));
+	kept.set("lights_per_model", (uint32)lighting.LightsPerModel);
+	CJsonValue lights = CJsonValue::array();
+	for (const SLight &light : lighting.Lights)
+	{
+		CJsonValue l = CJsonValue::object();
+		l.set("id", light.Id);
+		l.set("enabled", light.Enabled);
+		l.set("ambient", colourJson(light.Ambient));
+		l.set("diffuse", colourJson(light.Diffuse));
+		l.set("specular", colourJson(light.Specular));
+		l.set("azimuth", (double)light.Azimuth);
+		l.set("elevation", (double)light.Elevation);
+		l.set("distance", (double)light.Distance);
+		lights.push(l);
+	}
+	kept.set("lights", lights);
+	view.set("lighting", kept);
 	r.set("view", view);
 	r.set("recent_roots", toJson(settings->recentRoots()));
 	const CProject &project = ctrl.window()->project();
