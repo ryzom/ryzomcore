@@ -7,12 +7,16 @@
  * \author Claude Opus 5.5
  *
  * Each directories.py is one workspace project, named by its folder below the workspace
- * ("common/construction"). The reader takes the string literals assigned (=) or appended (+=) to the
- * source lists it knows, one or several per bracket, across lines, with comments and both quote kinds.
- * A list assigned with itself in front (NAME = NAME + [...]) keeps what it held. Anything else that
- * changes one of those lists (a concatenation with a variable, a list named by another variable, an
- * assignment inside a loop or a condition, a method call, a deletion, the list passed to a function) is
- * not evaluated: it is skipped and listed with its file and line. A string or a bracket that does not
+ * ("common/construction"). The reader follows the assignments of the file in their order, as far as they
+ * are strings and lists of strings: a string is string literals and names the file assigned before,
+ * joined with + (in parentheses or not), a name having the value of its last assignment above the line;
+ * a list is list literals of such strings, assigned (=) or appended (+=), and the list itself
+ * (NAME = NAME + [...]). The one loop it follows is `for NAME in LIST:` over a list the file built, whose
+ * body only appends to lists (OTHER += [ NAME ], or the variable in a concatenation). Nothing runs: no
+ * function call, no % or method, no subscript, no import (a name of `from module import *` is unknown).
+ * An entry of the source lists it knows that is not understood (a name it does not know, a construct it
+ * does not evaluate, a change in another block or loop, a method call, a deletion, the list passed to a
+ * function) is skipped and listed with its file, line and reason. A string or a bracket that does not
  * close stops the reader in that file, with the line.
  */
 
@@ -117,8 +121,8 @@ struct SWorkspaceProject
 	QString Name;
 	/// directories.py, absolute.
 	QString File;
-	/// The folders of the lists the reader takes, in the order of the file (an assignment with = drops what
-	/// the list held before, as Python does).
+	/// The folders of the lists the reader takes, in the order of the lines that write them (an assignment
+	/// with = drops what the list held before, as Python does; a loop's copy has the line of its body).
 	std::vector<SWorkspaceEntry> Entries;
 };
 

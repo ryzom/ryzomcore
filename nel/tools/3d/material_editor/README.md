@@ -54,18 +54,24 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
   process-wide state, so that it can run in a thread while the window draws.
 - The Select Texture dialog lists the texture folders of the build workspace of the project
   (`doc/workspace.h`): every `<root>/leveldesign/workspace/**/directories.py` is a workspace project,
-  named by its folder (`common/construction`). No Python runs: a reader takes the string literals
-  assigned (`=`) or appended (`+=`) to `MapSourceDirectories`, `MapUncompressedSourceDirectories`,
-  `MapPanoplySourceDirectories` (the third entry of each panoply, its folder of textures; the folder of
-  its masks is not a material texture folder) and `WaterMapSourceDirectories` (the marks map,
-  uncompressed, panoply, water), and of the lists of `.max` files exported with their materials
+  named by its folder (`common/construction`). No Python runs: a reader follows the assignments of
+  each file in their order. A string is string literals and names the file assigned above, joined
+  with `+` (`"stuff/" + ContinentName + "/decors/constructions"`, `CommonName = ContinentName`), a
+  name having the value of its last assignment above the line; a list is list literals of such
+  strings, assigned (`=`) or appended (`+=`), and the list itself (`NAME = NAME + [...]`). The
+  lists read are `MapSourceDirectories`, `MapUncompressedSourceDirectories`,
+  `MapPanoplySourceDirectories` (the third entry of each panoply, its folder of textures; the folder
+  of its masks is not a material texture folder) and `WaterMapSourceDirectories` (the marks map,
+  uncompressed, panoply, water), and the lists of `.max` files exported with their materials
   (`ShapeSourceDirectories`, `VegetSourceDirectories`, `IgOtherSourceDirectories`,
-  `IgLandSourceDirectories`, `ClodSourceDirectories`), one or several literals per bracket, across
-  lines, with comments and both quote kinds; `NAME = NAME + [...]` keeps what the list held. Anything
-  else that changes one of them (a concatenation with a name, a list named by another, an assignment
-  in a loop or a condition, a method call, a deletion, the list passed to a function) is not
-  evaluated: it is left out and listed with its file and line (in the dialog, the endpoint and the
-  log). The tile, displace and interface lists are landscape and interface data, not material
+  `IgLandSourceDirectories`, `ClodSourceDirectories`). The one loop it follows is `for x in LIST:`
+  over a list the file built, whose body only appends (`OTHER += [ x ]`, or `x` in a
+  concatenation): the indoors project copies its shape folders that way. Anything else (a name the
+  file does not assign, such as one of `from buildsite import *`, a function call, `%` or a method,
+  a subscript, a change in another block or loop, a deletion, the list passed to a function) is
+  not evaluated: it is left out and listed with its file, line and reason (in the dialog, the
+  endpoint and the log). On the Ryzom workspace every entry is understood (322 folders). The tile,
+  displace and interface lists are landscape and interface data, not material
   textures, and are not read. The dialog groups the folders by project (a folder two projects name is
   under each), the projects that list the folder of the model among their `.max` files first and
   marked, with the kinds of the lists as marks and a folder that does not resolve by the path rules
@@ -73,8 +79,8 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
   search paths of `nel.cfg` no project names, then the folder of the model. Without a workspace (none
   at that path, or `--graphics` without a project root) it says so once with the path and lists the
   texture search paths as before. The workspace is read at the first opening of the dialog (about
-  10 ms for the 48 projects of the Ryzom workspace, 25 ms with the folders resolved) and again by
-  the dialog's Refresh. Name resolution when a model loads is unchanged: `nel.cfg`'s folders.
+  20 ms for the 48 projects of the Ryzom workspace, 50 ms with its 96 folders resolved) and again
+  by the dialog's Refresh. Name resolution when a model loads is unchanged: `nel.cfg`'s folders.
 - `--driver` chooses the driver of this run; View > Driver saves the choice for the next start (the
   driver is not switched at run time).
 - `--script` and `--offscreen` are for tests: the window is the real one, never shown; the view

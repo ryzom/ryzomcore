@@ -896,7 +896,7 @@ TEST(CUTMtlTextureSelectDialog, notesAboveTheFoldersAndTheirDetails)
 	EXPECT_EQ(dialog.folderText(0), QStringLiteral("a/"));
 
 	// entries not understood: the count, and each with its file and line under the link
-	const QStringList details = QStringList() << QStringLiteral("continents/fyros/directories.py:57: MapSourceDirectories: \"stuff/\" + ContinentName: not a plain string literal")
+	const QStringList details = QStringList() << QStringLiteral("continents/fyros/directories.py:57: MapSourceDirectories: \"stuff/\" + EcosystemName: EcosystemName is unknown: this file does not assign it before line 57")
 	                                          << QStringLiteral("continents/fyros/directories.py:73: WaterMapSourceDirectories: ...");
 	dialog.setNotes(QStringList() << QStringLiteral("2 entries of the build workspace were not understood and left out."), details);
 	EXPECT_TRUE(dialog.notesLabel()->text().contains(QStringLiteral("Show them")));
