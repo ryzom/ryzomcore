@@ -1085,8 +1085,8 @@ bool	CMeshVPWindTree::isMBRVpOk(IDriver *driver) const
 		return false;
 	}
 	bool res = false;
-	// Try to compile UBO program
-	if (_VertexProgramUBO)
+	// Try to compile UBO program, on a driver that has the builtin uniform blocks it reads (as begin() checks)
+	if (_VertexProgramUBO && driver->supportBuiltinUBO())
 	{
 		// only log on the first real compile attempt; afterwards
 		// compileVertexProgram returns the cached failure
