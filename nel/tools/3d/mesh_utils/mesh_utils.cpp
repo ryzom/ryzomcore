@@ -80,9 +80,60 @@ TMeshUtilsMaterialSource meshUtilsMaterialSource(bool inModelSidecar, bool inMod
 	return MeshUtilsSourceConversion;
 }
 
+/// The scene root node with meshes: a file with one node at the top of its scene (a glTF of one object),
+/// which assimp makes the root. Its shape is named after the node, or after the model file when the node
+/// has no name (a load message says so).
+static void importRootShape(CMeshUtilsContext &context, const aiNode *node)
+{
+	std::string name = node->mName.C_Str();
+	if (name.empty())
+	{
+		name = NLMISC::CFile::getFilenameWithoutExtension(context.Settings.SourceFilePath);
+		const std::string message = NLMISC::toString("The root node of the scene holds meshes (%u) and has no name: its shape is named after the model file, '%s'. "
+		                                             "Name the node in the source file to give the shape another name.",
+		    node->mNumMeshes, name.c_str());
+		tlwarning(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "%s", message.c_str());
+		context.BuildMessages.push_back(message);
+	}
+	TNodeContextMap::const_iterator other = context.Nodes.find(name);
+	if (other != context.Nodes.end() && other->second.InternalNode)
+	{
+		// another node gives the shape of this name (validateInternalNodeNames kept the nodes below the root)
+		CMeshUtilsNodeIssue issue;
+		issue.Kind = CMeshUtilsNodeIssue::DuplicateName;
+		issue.Name = name;
+		issue.NumMeshes = node->mNumMeshes;
+		issue.Message = NLMISC::toString("The root node of the scene has the name '%s' of another node: its meshes (%u) are not built, the other node's shape has "
+		                                 "the name. Give the nodes different names in the source file.",
+		    name.c_str(), node->mNumMeshes);
+		context.NodeIssues.push_back(issue);
+		tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "%s", issue.Message.c_str());
+		return;
+	}
+	const CNodeProperties properties = nodePropertiesOf(context, node, name);
+	if (!properties.Shape)
+	{
+		nldebug("Shape '%s' not built: nel_shape is false", name.c_str());
+		return;
+	}
+	if (!properties.InstanceName.empty())
+	{
+		nldebug("Shape '%s' not built: it is the instance '%s' (nel_instance_name)", name.c_str(), properties.InstanceName.c_str());
+		return;
+	}
+	nldebug("Shape '%s' found containing '%u' meshes on the root node", name.c_str(), node->mNumMeshes);
+	context.RootNode.InternalNode = node;
+	context.RootName = name;
+	assimpShape(context, context.RootNode);
+}
+
 void importShapes(CMeshUtilsContext &context, const aiNode *node)
 {
-	if (node != context.InternalScene->mRootNode && node->mName.length == 0)
+	if (node == context.InternalScene->mRootNode && node->mNumMeshes)
+	{
+		importRootShape(context, node);
+	}
+	else if (node != context.InternalScene->mRootNode && node->mName.length == 0)
 	{
 		// A shape is named after its node: a node without a name gives none (validateInternalNodeNames
 		// leaves it out of context.Nodes)
@@ -226,54 +277,59 @@ void flagExpandedBones(CMeshUtilsContext &context)
 	}
 }
 
+static void exportShape(CMeshUtilsContext &context, const std::string &name, CNodeContext &nodeContext);
+
 void exportShapes(CMeshUtilsContext &context)
 {
 	for (TNodeContextMap::iterator it(context.Nodes.begin()), end(context.Nodes.end()); it != end; ++it)
+		exportShape(context, it->first, it->second);
+	if (context.RootNode.Shape)
+		exportShape(context, context.RootName, context.RootNode);
+}
+
+static void exportShape(CMeshUtilsContext &context, const std::string &name, CNodeContext &nodeContext)
+{
+	if (!nodeContext.Shape)
+		return;
+	std::string shapePath = NLMISC::CPath::standardizePath(context.Settings.DestinationDirectoryPath, true) + name + ".shape";
+	context.ToolLogger.writeDepend(NLPIPELINE::BUILD, shapePath.c_str(), "*");
+	NLMISC::COFile f;
+	if (f.open(shapePath, false, false, true))
 	{
-		CNodeContext &nodeContext = it->second;
-		if (nodeContext.Shape)
+		try
 		{
-			std::string shapePath = NLMISC::CPath::standardizePath(context.Settings.DestinationDirectoryPath, true) + it->first + ".shape";
-			context.ToolLogger.writeDepend(NLPIPELINE::BUILD, shapePath.c_str(), "*");
-			NLMISC::COFile f;
-			if (f.open(shapePath, false, false, true))
+			NL3D::CShapeStream shapeStream(nodeContext.Shape);
+			shapeStream.serial(f);
+			f.close();
+		}
+		catch (...)
+		{
+			tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
+			    "Shape '%s' serialization failed!", name.c_str());
+		}
+	}
+	if (NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>(nodeContext.Shape.getPtr()))
+	{
+		for (uint mi = 0; mi < mesh->getNbMaterial(); ++mi)
+		{
+			NL3D::CMaterial &mat = mesh->getMaterial(mi);
+			for (uint ti = 0; ti < NL3D::IDRV_MAT_MAXTEXTURES; ++ti)
 			{
-				try
+				if (NL3D::ITexture *itex = mat.getTexture(ti))
 				{
-					NL3D::CShapeStream shapeStream(nodeContext.Shape);
-					shapeStream.serial(f);
-					f.close();
-				}
-				catch (...)
-				{
-					tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
-						"Shape '%s' serialization failed!", it->first.c_str());
-				}
-			}
-			if (NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>(nodeContext.Shape.getPtr()))
-			{
-				for (uint mi = 0; mi < mesh->getNbMaterial(); ++mi)
-				{
-					NL3D::CMaterial &mat = mesh->getMaterial(mi);
-					for (uint ti = 0; ti < NL3D::IDRV_MAT_MAXTEXTURES; ++ti)
+					if (NL3D::CTextureFile *tex = dynamic_cast<NL3D::CTextureFile *>(itex))
 					{
-						if (NL3D::ITexture *itex = mat.getTexture(ti))
+						std::string fileName = tex->getFileName();
+						std::string knownPath = NLMISC::CPath::lookup(fileName, false, false, false);
+						if (!knownPath.empty())
 						{
-							if (NL3D::CTextureFile *tex = dynamic_cast<NL3D::CTextureFile *>(itex))
-							{
-								std::string fileName = tex->getFileName();
-								std::string knownPath = NLMISC::CPath::lookup(fileName, false, false, false);
-								if (!knownPath.empty())
-								{
-									context.ToolLogger.writeDepend(NLPIPELINE::RUNTIME, shapePath.c_str(), knownPath.c_str());
-								}
-								else
-								{
-									// TODO: Warn when the materials are bound, so that it is shown before export
-									tlwarning(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
-										"Texture '%s' referenced in material but not found in the database search paths", fileName.c_str());
-								}
-							}
+							context.ToolLogger.writeDepend(NLPIPELINE::RUNTIME, shapePath.c_str(), knownPath.c_str());
+						}
+						else
+						{
+							// TODO: Warn when the materials are bound, so that it is shown before export
+							tlwarning(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
+							    "Texture '%s' referenced in material but not found in the database search paths", fileName.c_str());
 						}
 					}
 				}
@@ -568,6 +624,36 @@ bool importScene(CMeshUtilsScene &meshUtilsScene, const CMeshUtilsSettings &sett
 	return true;
 }
 
+/// The caller's view of a built shape (nothing for a node without one).
+static void addBuiltShape(CMeshUtilsScene::CImpl &impl, const std::string &name, CNodeContext &nodeContext)
+{
+	if (!nodeContext.Shape)
+		return;
+	CMeshUtilsContext &context = impl.Context;
+	impl.Shapes.push_back(CMeshUtilsShape());
+	CMeshUtilsShape &shape = impl.Shapes.back();
+	shape.Name = name;
+	shape.Shape = nodeContext.Shape;
+	shape.LocalMatrix = convMatrix(nodeContext.InternalNode->mTransformation);
+	aiMatrix4x4 world = nodeContext.InternalNode->mTransformation;
+	for (const aiNode *parent = nodeContext.InternalNode->mParent; parent; parent = parent->mParent)
+		world = parent->mTransformation * world;
+	shape.WorldMatrix = convMatrix(world);
+	for (uint si = 0; si < nodeContext.SlotMaterials.size(); ++si)
+	{
+		CMeshUtilsShapeSlot slot;
+		slot.MaterialIndex = nodeContext.SlotMaterials[si];
+		if (slot.MaterialIndex < context.MaterialInfo.size())
+		{
+			CMeshUtilsMaterial &info = context.MaterialInfo[slot.MaterialIndex];
+			slot.MaterialName = info.Name;
+			slot.Binding = info.Binding;
+			info.Used = true;
+		}
+		shape.Slots.push_back(slot);
+	}
+}
+
 bool buildScene(CMeshUtilsScene &meshUtilsScene)
 {
 	CMeshUtilsScene::CImpl &impl = *meshUtilsScene.impl();
@@ -581,10 +667,10 @@ bool buildScene(CMeshUtilsScene &meshUtilsScene)
 	// First import materials
 	context.BuildMessages.clear();
 	assimpMaterials(context);
-	impl.Messages.insert(impl.Messages.end(), context.BuildMessages.begin(), context.BuildMessages.end());
 
 	// Import shapes
 	importShapes(context, context.InternalScene->mRootNode);
+	impl.Messages.insert(impl.Messages.end(), context.BuildMessages.begin(), context.BuildMessages.end());
 
 	// Build skeletons
 	buildSkels(context);
@@ -592,33 +678,8 @@ bool buildScene(CMeshUtilsScene &meshUtilsScene)
 	// The caller's view of the built shapes, in the order exportShapes writes them
 	impl.Shapes.clear();
 	for (TNodeContextMap::iterator it(context.Nodes.begin()), end(context.Nodes.end()); it != end; ++it)
-	{
-		CNodeContext &nodeContext = it->second;
-		if (!nodeContext.Shape)
-			continue;
-		impl.Shapes.push_back(CMeshUtilsShape());
-		CMeshUtilsShape &shape = impl.Shapes.back();
-		shape.Name = it->first;
-		shape.Shape = nodeContext.Shape;
-		shape.LocalMatrix = convMatrix(nodeContext.InternalNode->mTransformation);
-		aiMatrix4x4 world = nodeContext.InternalNode->mTransformation;
-		for (const aiNode *parent = nodeContext.InternalNode->mParent; parent; parent = parent->mParent)
-			world = parent->mTransformation * world;
-		shape.WorldMatrix = convMatrix(world);
-		for (uint si = 0; si < nodeContext.SlotMaterials.size(); ++si)
-		{
-			CMeshUtilsShapeSlot slot;
-			slot.MaterialIndex = nodeContext.SlotMaterials[si];
-			if (slot.MaterialIndex < context.MaterialInfo.size())
-			{
-				CMeshUtilsMaterial &info = context.MaterialInfo[slot.MaterialIndex];
-				slot.MaterialName = info.Name;
-				slot.Binding = info.Binding;
-				info.Used = true;
-			}
-			shape.Slots.push_back(slot);
-		}
-	}
+		addBuiltShape(impl, it->first, it->second);
+	addBuiltShape(impl, context.RootName, context.RootNode);
 
 	impl.Built = true;
 	return true;

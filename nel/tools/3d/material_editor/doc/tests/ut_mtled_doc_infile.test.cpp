@@ -654,6 +654,50 @@ TEST_F(CUTMtledDocInFile, WhereTheChoiceIsNotGiven)
 	}
 }
 
+TEST_F(CUTMtledDocInFile, AModelOfOneObjectGivesItsShape)
+{
+	// one node at the top of the scene, which assimp makes the scene's root: its shape is built under its
+	// name (a root without a name: after the model file, and the load says so)
+	std::vector<int> meshMaterials(1, 0);
+	const std::string one = gltfText("{\"name\":\"Cube\",\"mesh\":0}", "{\"name\":\"Paint\"}", meshMaterials, "0");
+	struct SCase
+	{
+		std::string Model;
+		const char *Shape;
+	};
+	const SCase cases[] = {
+		{ m_Project.write("props/cube.gltf", one), "Cube" },
+		{ m_Project.write("props/cube.glb", glbOf(one)), "Cube" },
+		{ m_Project.write("props/cube.obj", "o Cube\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0 1\nf 1//1 2//1 3//1\n"), "Cube" },
+		{ m_Project.write("props/lone.ply", "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nelement face 1\n"
+		                                    "property list uchar int vertex_indices\nend_header\n0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n"),
+		    "lone" },
+	};
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+	{
+		SCOPED_TRACE(cases[i].Model);
+		CSession session;
+		CDocument *doc = open(session, cases[i].Model);
+		ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+		ASSERT_EQ(1u, doc->shapes().size());
+		EXPECT_TRUE(doc->shapes()[0].Shape);
+		EXPECT_EQ(QString(cases[i].Shape), doc->shapes()[0].Name);
+		ASSERT_EQ(1u, doc->shapes()[0].Materials.size());
+		const TNodeId material = doc->shapes()[0].Materials[0];
+		ASSERT_NE(NoNode, material);
+		EXPECT_EQ(1u, doc->places(material).size());
+		EXPECT_EQ(std::string(cases[i].Shape) == "lone", hasProblem(doc->messages(), "named after the model file, 'lone'"));
+		// an edit that builds the shape again keeps it (the material of the PLY file has no name: it is not
+		// edited)
+		if (!doc->canEdit(material))
+			continue;
+		ASSERT_TRUE(doc->setParam(material, CParamKey(P_bUnlighted), CParamValue::fromBool(!doc->node(material)->params().bUnlighted)));
+		QString error;
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		EXPECT_TRUE(doc->shapes()[0].Shape);
+	}
+}
+
 TEST_F(CUTMtledDocInFile, ASyntheticFileOfTheMaxConverter)
 {
 	std::vector<int> meshMaterials;
@@ -825,10 +869,28 @@ TEST_F(CUTMtledDocInFile, FilesOfTheMaxConverter)
 		}
 #ifdef MTLED_MESH_EXPORT_EXE
 		// the export of the file as it was, then the edit
+		// the material of the file the edited one is: the one of its name (assimp may order the materials of
+		// its scene otherwise); a file whose names repeat is left for another
+		uint index = 0;
+		{
+			NLGLTF::CJsonValue was;
+			ASSERT_TRUE(was.parse(original));
+			const NLGLTF::CJsonValue *materials = was.get("materials");
+			uint found = 0;
+			for (size_t m = 0; materials && m < materials->size(); ++m)
+			{
+				if (materials->at(m)->getString("name", "") == toUtf8(doc->node(target)->name()))
+				{
+					index = (uint)m;
+					++found;
+				}
+			}
+			if (found != 1)
+				continue;
+		}
 		std::map<std::string, std::string> before, after;
 		std::string output;
 		ASSERT_TRUE(meshExport(model, folder + "/out_before/", before, output)) << output;
-		const uint index = (uint)(target - 1);
 		ASSERT_TRUE(doc->setParam(target, CParamKey(P_cDiffuse), CParamValue::fromColor(CColorF(12.f / 255.f, 34.f / 255.f, 56.f / 255.f))));
 		ASSERT_TRUE(doc->setParam(target, CParamKey(P_bTwoSided), CParamValue::fromBool(!doc->node(target)->params().bTwoSided)));
 		QString error;

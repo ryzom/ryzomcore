@@ -102,6 +102,10 @@ struct CMeshUtilsContext
 	TNodePropertiesMap NodeProperties;
 
 	TNodeContextMap Nodes; // Impl note: Should never end up containing the scene root node.
+	// The scene root node when it carries meshes (a file with one node at the top of its scene, which
+	// assimp makes the root), built under RootName: the node's name, or the model's file stem without one
+	CNodeContext RootNode;
+	std::string RootName;
 
 	// Per assimp material: its name and how assimpMaterials bound it
 	std::vector<CMeshUtilsMaterial> MaterialInfo;
