@@ -70,6 +70,7 @@ protected:
 	void replaceNode(const CMaterialNode &node);
 	void setSubSlots(TNodeId multi, const std::vector<SSubSlot> &subSlots);
 	void notifyStructure();
+	void applyMetadataStorage(bool inFile);
 
 private:
 	CDocument *m_Document;
@@ -199,6 +200,19 @@ public:
 private:
 	CMaterialNode m_Node;
 	int m_Position;
+};
+
+/// Where an assimp model's NeL data is saved: in the model file or in the sidecar (the save after it
+/// moves the data).
+class CMetadataStorageCommand : public CDocumentCommand
+{
+public:
+	CMetadataStorageCommand(CDocument *document, bool inFile);
+	void redo() override;
+	void undo() override;
+
+private:
+	bool m_InFile;
 };
 
 /// A Standard material becomes a NeL material with the parameters shown for it.

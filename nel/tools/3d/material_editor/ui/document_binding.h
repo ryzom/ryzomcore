@@ -152,6 +152,8 @@ public:
 	NL3D::CAnimation *buildNodeAnimation(quint32 node) const override;
 	QString loadSummary() const override;
 	QStringList saveMessages() const override;
+	SStorageState storageState() const override;
+	bool setStorageInFile(bool inFile, QString &error) override;
 
 private:
 	void onMaterialChanged(const NLMTLDOC::SMaterialChange &change);
@@ -203,6 +205,7 @@ public:
 	void close(const QString &path) override;
 	QList<NLMTLUI::STextureFolder> textureFolders(const QString &modelPath) const override;
 	QString textureBrowseBase() const override;
+	void setPreferredStorage(bool inFile) override;
 
 private:
 	CDocumentBindingDocument *wrap(NLMTLDOC::CDocument *document);

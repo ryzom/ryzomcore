@@ -52,6 +52,10 @@
 #include "../../nel_material/material_params.h"
 #include "../../nel_material/material_script_json.h"
 
+namespace NLGLTF {
+class CJsonValue;
+}
+
 namespace NLMTLDOC {
 
 /// The file name of the sidecar of a model (NLGLTF::nelSidecarPathOf: the model's path + ".nel.gltf",
@@ -74,6 +78,8 @@ struct SSidecarEntry
 	/// The entry has built keys (extras.nel_flags); Built is the decoded material when BuiltError is
 	/// empty.
 	bool HasBuilt;
+	/// Its extras hold some nel_* key (built keys, the script object, or keys of another NeL tool).
+	bool HasNelKeys;
 	NLMISC::CSmartPtr<NL3D::CMaterial> Built;
 	std::string BuiltError;
 	/// The entry as compact JSON (written back unchanged when no material of the model has its name).
@@ -86,6 +92,7 @@ struct SSidecarEntry
 	    : Index(0)
 	    , HasScript(false)
 	    , HasBuilt(false)
+	    , HasNelKeys(false)
 	{
 	}
 };
@@ -120,6 +127,29 @@ struct SSidecarContent
 void readSidecarFile(const std::string &path, SSidecarContent &content);
 /// Reads sidecar text (where names the file in the messages).
 void parseSidecarText(const std::string &text, const std::string &where, SSidecarContent &content);
+
+/// The NeL data a glTF model holds in its own materials (the root object of its JSON): one entry per
+/// element of its "materials" array, Index its place, read like the entries of a sidecar. What differs
+/// from a sidecar: two materials of one name are no error (the file binds its data by place), and an
+/// extras that is not an object is data of another tool (no NeL data, no error). find() is not used on it.
+void parseModelMaterials(const NLGLTF::CJsonValue &root, const std::string &where, SSidecarContent &content);
+
+/// The nel_* members of the extras of an entry (SSidecarEntry::Json), in their order, as an object.
+void nelMembersOf(const std::string &entryJson, NLGLTF::CJsonValue &members);
+
+/// Adds the NeL members the editor writes for a material to an object: the built keys of built
+/// (NLGLTF::materialToExtras), then nel_material_script with params. False, with the reason, for a
+/// material the codec refuses or a colour that is not a whole number of 255ths per channel.
+bool addNelMembers(const NL3D::CMaterial &built, const NLMTL::CMaterialParams &params, NLGLTF::CJsonValue &object, std::string &error);
+
+/// A sidecar entry for a material whose NeL data comes from elsewhere as it is (the model file's own
+/// data moving into the sidecar): its name, the PBR view of built when given, and extras holding
+/// nelMembers. Compact JSON, for SSidecarMaterial::Previous with Verbatim.
+std::string entryJsonOf(const std::string &name, const NL3D::CMaterial *built, const NLGLTF::CJsonValue &nelMembers);
+
+/// Whether sidecar text holds nothing but an empty shell: an "asset" with at most a version and a
+/// generator, and no other member (a file a save may delete).
+bool isEmptySidecarShell(const std::string &text);
 
 /// One material the editor writes.
 struct SSidecarMaterial

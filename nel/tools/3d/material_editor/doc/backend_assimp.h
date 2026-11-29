@@ -6,14 +6,27 @@
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  *
- * Binding of a named material: the sidecar entry with its name (ASCII case-insensitive, as the shape
- * process's loader binds) gives the parameters from its nel_material_script object (BindingScript),
- * or, without one, from its built keys (BindingImported); a
- * material without an entry gets a new material's parameters seeded from assimp's conversion of the
- * model's material (BindingConverted). Every material of the built shapes is the one its
- * parameters build, so the view shows what the shape process builds once the sidecar is saved. A
- * glTF written by the .max converter (asset.extras.nel_source) opens read-only: its materials belong
- * to the .max file.
+ * Binding of a named material, in the order of the shape process (meshUtilsMaterialSource): the
+ * sidecar entry with its name (ASCII case-insensitive, as the shape process's loader binds), else the
+ * NeL data of the material in a glTF model file itself (by its place in the file), gives the
+ * parameters from its nel_material_script object (BindingScript), or, without one, from its built keys
+ * (BindingImported); a material with neither gets a new material's parameters seeded from assimp's
+ * conversion of the model's material (BindingConverted). Every material of the built shapes is the one
+ * its parameters build, so the view shows what the shape process builds once the document is saved.
+ *
+ * Where a save writes (storage): a glTF model (.gltf, .glb) keeps its NeL data in the file itself or in
+ * the sidecar, every other format in the sidecar. The place is where the data is at the load (in the
+ * file: the file; in a sidecar that holds materials: the sidecar; in both: the sidecar, which overrides
+ * the file), or, with neither, the place the editor's setting prefers (preferredStorage). The document
+ * can move the data from one place to the other (CDocument::setMetadataStorage); the save after the
+ * move writes it to the new place and takes it out of the old one. A write into the model file replaces
+ * only the extras of the materials it writes (NLGLTF::CGltfExtrasPatch): every other byte stays.
+ *
+ * A glTF written by the .max converter (asset.extras.nel_source) keeps its data in the file: the shape
+ * process builds it through its exact route, which reads the file's own materials and no sidecar. Its
+ * edited materials get the built keys the shape exporter builds (lightmaps keep the LightMap shader),
+ * and the materials of a shape the lightmapper builds from the lightmap scene stored in the file are
+ * read-only (the scene holds them as they were converted).
  */
 
 /*
@@ -41,6 +54,7 @@
 #include <nel/misc/types_nl.h>
 
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -76,6 +90,31 @@ public:
 	/// What the last save kept as it was and why, one line per material (CDocument::lastSaveMessages).
 	const QStringList &saveMessages() const { return m_SaveMessages; }
 
+	/// Where the NeL data of the model's materials is saved.
+	enum TStorage
+	{
+		/// '<model file name>.nel.gltf' beside the model.
+		StorageSidecar,
+		/// The extras of the materials of the glTF model file itself.
+		StorageModelFile
+	};
+	/// Where the next save writes.
+	TStorage storage() const { return m_Storage; }
+	/// Where the data was at the load, or the last save.
+	TStorage savedStorage() const { return m_SavedStorage; }
+	/// Whether the data may be saved in place s; false with the reason (not a glTF, a glTF of the .max
+	/// converter, material data the other place cannot hold, a file the editor cannot write into).
+	bool canStoreIn(TStorage s, QString *reason = nullptr) const;
+	/// For the document's storage command (CDocument::setMetadataStorage), which checked canStoreIn.
+	void setStorage(TStorage s) { m_Storage = s; }
+	/// What to know about the place (both places hold data and the sidecar wins, the data is moving);
+	/// empty when there is nothing to say.
+	QString storageNote() const;
+	/// The place of a glTF model that holds NeL data in neither place, for the loads after the call (the
+	/// editor's setting). The sidecar by default: it never rewrites the artist's file.
+	static void setPreferredStorage(TStorage s);
+	static TStorage preferredStorage();
+
 private:
 	/// What the load decided for one named material.
 	struct SBound
@@ -97,16 +136,50 @@ private:
 	/// when not
 	bool nodePartUsable(std::string &problem) const;
 	bool buildForShapes(const NLMTL::CMaterialParams &params, NL3D::CMaterial &material, std::vector<std::string> &errors) const;
+	/// The material the built keys written for the parameters hold: as the shape process builds them for
+	/// the place (a glTF of the .max converter: as the shape exporter does, lightmaps with their shader).
+	bool buildForStorage(const NLMTL::CMaterialParams &params, NL3D::CMaterial &material, std::vector<std::string> &errors) const;
+	/// Reads the model's own NeL data from its bytes (m_ModelBytes): m_InFile, m_NelSource,
+	/// m_FileUnwritable, m_FileMaterialProblems, m_LightmapMaterials.
+	void readModelFile();
+	/// The material index of a top-level node (its id - 1).
+	static uint indexOf(TNodeId id) { return (uint)(id - 1); }
+	/// The model file's own NeL data of a material (NULL without an entry).
+	const SSidecarEntry *inFileEntry(uint index) const;
+	/// The save to the sidecar alone, when the data stays there.
+	bool saveSidecarOnly(const CDocument &document, QString &error);
+	/// A save that writes into the model file, or moves the data between the places.
+	bool saveWithModelFile(const CDocument &document, QString &error);
 
 	SLoadContext m_Context;
 	std::string m_Path;
 	std::string m_SidecarPath;
 	SFileStamp m_ModelStamp;
-	/// The model is a glTF the .max converter wrote: read-only, its materials come from its own extras.
+	/// The model is a glTF the .max converter wrote: its materials are in its own extras.
 	bool m_NelSource;
 	SSidecarContent m_Sidecar;
 	/// The import reads the model's sidecar (its node properties) as the shape process does
 	bool m_UseModelSidecar = true;
+	/// The model is a .gltf or .glb: it may hold its NeL data itself.
+	bool m_Gltf = false;
+	/// Its bytes as loaded (or last saved), and its own NeL data read from them.
+	std::string m_ModelBytes;
+	SSidecarContent m_InFile;
+	/// The import reads the model's own NeL data as the shape process does (off when it is damaged).
+	bool m_UseModelExtras = true;
+	/// Why the editor cannot write into the model file (its JSON, a .glb it cannot rewrite); empty when
+	/// it can.
+	std::string m_FileUnwritable;
+	/// Per material of the file: why its extras cannot take NeL data (an extras of another type than an
+	/// object, given twice); empty when they can.
+	std::vector<std::string> m_FileMaterialProblems;
+	/// Materials of a glTF of the .max converter that a shape of its lightmap scene uses (read-only).
+	std::set<uint> m_LightmapMaterials;
+	TStorage m_Storage = StorageSidecar;
+	TStorage m_SavedStorage = StorageSidecar;
+	/// The sidecar holds materials while the file holds its own data too.
+	bool m_BothPlaces = false;
+	QStringList m_Written;
 	/// The entries of the sidecar that match no material of the model (written back as they were).
 	std::vector<std::string> m_KeptEntries;
 	std::vector<CMeshUtilsMaterial> m_Materials;

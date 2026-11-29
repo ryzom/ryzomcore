@@ -31,6 +31,7 @@
 
 #include <nel/misc/types_nl.h>
 #include <nel/misc/app_context.h>
+#include <nel/misc/base64.h>
 #include <nel/misc/common.h>
 #include <nel/misc/file.h>
 #include <nel/misc/mem_stream.h>
@@ -727,6 +728,420 @@ TEST_F(CUTMeshUtilsScene, SidecarErrorsStopTheImportWithTheirReason)
 	EXPECT_TRUE(hasMessage(scene, "node 0, has no name"));
 	EXPECT_TRUE(hasMessage(scene, "node keys the assimp route does not read: nel_cast_shadows, nel_shape_name"));
 	EXPECT_TRUE(hasMessage(scene, "scene keys the assimp route does not read: nel_skeleton_mode"));
+}
+
+namespace {
+
+/// The extras of a material: its built nel_* keys
+std::string extrasOf(const NL3D::CMaterial &material)
+{
+	NLGLTF::CJsonValue extras(NLGLTF::CJsonValue::Object);
+	std::string err;
+	if (!NLGLTF::materialToExtras(material, extras, &err))
+		return std::string();
+	std::string text;
+	extras.write(text);
+	return text;
+}
+
+std::string namedMaterial(const std::string &name, const std::string &extras)
+{
+	std::string out = "{\"name\":\"" + name + "\"";
+	if (!extras.empty())
+		out += ",\"extras\":" + extras;
+	return out + "}";
+}
+
+std::vector<int> oneMeshPerMaterial(int count)
+{
+	std::vector<int> meshes;
+	for (int i = 0; i < count; ++i)
+		meshes.push_back(i);
+	return meshes;
+}
+
+/// Nodes N0..N<count-1>, node i with mesh i, and a node without a mesh: a scene of one root node makes that
+/// node assimp's scene root, which gives no shape
+std::string nodesWithMeshes(int count, const std::vector<std::string> &extras = std::vector<std::string>())
+{
+	std::string out;
+	for (int i = 0; i < count; ++i)
+	{
+		out += NLMISC::toString("{\"name\":\"N%d\",\"mesh\":%d", i, i);
+		if (i < (int)extras.size() && !extras[i].empty())
+			out += ",\"extras\":" + extras[i];
+		out += "},";
+	}
+	return out + "{\"name\":\"Empty\"}";
+}
+
+/// The roots of the scene of nodesWithMeshes(count)
+std::string sceneNodes(int count)
+{
+	std::string out;
+	for (int i = 0; i <= count; ++i)
+		out += (i ? "," : "") + NLMISC::toString("%d", i);
+	return out;
+}
+
+NL3D::CMaterial shapeMaterial(const CMeshUtilsScene &scene, const std::string &node)
+{
+	const CMeshUtilsShape *shape = findShape(scene, node);
+	NL3D::CMeshBase *mesh = shape ? dynamic_cast<NL3D::CMeshBase *>(shape->Shape.getPtr()) : nullptr;
+	return mesh && mesh->getNbMaterial() ? mesh->getMaterial(0) : NL3D::CMaterial();
+}
+
+std::string glbOf(const std::string &json)
+{
+	// the buffer goes into the binary chunk
+	std::string text = json;
+	const std::string uri = std::string(",\"uri\":\"data:application/octet-stream;base64,") + s_TriangleBuffer + "\"";
+	text.replace(text.find(uri), uri.size(), "");
+	while (text.size() % 4)
+		text += ' ';
+	std::string bin = NLMISC::base64::decode(s_TriangleBuffer);
+	while (bin.size() % 4)
+		bin += '\0';
+	// the header (magic, version, total length), the JSON chunk and the binary chunk (length, type, data)
+	std::string out = "glTF";
+	const uint32 values[] = { 2, (uint32)(12 + 8 + text.size() + 8 + bin.size()), (uint32)text.size(), 0x4E4F534A };
+	for (size_t v = 0; v < 4; ++v)
+		for (int b = 0; b < 4; ++b)
+			out += (char)((values[v] >> (8 * b)) & 0xff);
+	out += text;
+	const uint32 chunk[] = { (uint32)bin.size(), 0x004E4942 };
+	for (size_t v = 0; v < 2; ++v)
+		for (int b = 0; b < 4; ++b)
+			out += (char)((chunk[v] >> (8 * b)) & 0xff);
+	return out + bin;
+}
+
+} // namespace
+
+TEST(CUTMeshUtilsSource, TheOrderOfThePlaces)
+{
+	// the model's sidecar, then the model file, then a library, then the conversion: every combination
+	for (int mask = 0; mask < 8; ++mask)
+	{
+		const bool sidecar = (mask & 1) != 0, file = (mask & 2) != 0, library = (mask & 4) != 0;
+		const TMeshUtilsMaterialSource expected = sidecar ? MeshUtilsSourceModelSidecar
+		    : file                                        ? MeshUtilsSourceModelFile
+		    : library                                     ? MeshUtilsSourceLibrary
+		                                                  : MeshUtilsSourceConversion;
+		EXPECT_EQ(expected, meshUtilsMaterialSource(sidecar, file, library)) << mask;
+	}
+}
+
+TEST_F(CUTMeshUtilsScene, ModelFileMaterialsAreBoundByTheirPlace)
+{
+	// A has its own data, material 1 has no name but data, Dup has none, dup repeats the name with data of
+	// its own, Plain has none
+	const std::string materials = namedMaterial("A", extrasOf(litMaterial(10, 20, 30))) + ",{\"extras\":" + extrasOf(unlitMaterial()) + "},"
+	    + namedMaterial("Dup", "") + "," + namedMaterial("dup", extrasOf(litMaterial(1, 2, 3))) + "," + namedMaterial("Plain", "{\"blender\":1}");
+	m_Scratch.write("own.gltf", gltf(nodesWithMeshes(5), materials, oneMeshPerMaterial(5), sceneNodes(5)));
+	CMeshUtilsScene scene;
+	ASSERT_TRUE(importAndBuild(scene, settingsFor("own.gltf"))) << scene.error();
+	EXPECT_TRUE(scene.messages().empty()) << scene.messages()[0];
+	const std::vector<CMeshUtilsMaterial> &m = scene.materials();
+	ASSERT_GE(m.size(), 5u);
+	EXPECT_EQ(MeshUtilsMaterialModelFile, m[0].Binding);
+	EXPECT_EQ(MeshUtilsSourceModelFile, m[0].Source);
+	EXPECT_TRUE(m[0].InModelFile);
+	EXPECT_EQ(MeshUtilsMaterialUnnamed, m[1].Binding);
+	EXPECT_EQ(MeshUtilsSourceModelFile, m[1].Source);
+	EXPECT_EQ(MeshUtilsMaterialFallback, m[2].Binding);
+	EXPECT_EQ(MeshUtilsSourceConversion, m[2].Source);
+	EXPECT_EQ(MeshUtilsMaterialDuplicate, m[3].Binding);
+	EXPECT_EQ(MeshUtilsSourceModelFile, m[3].Source);
+	EXPECT_EQ(MeshUtilsMaterialFallback, m[4].Binding);
+	EXPECT_FALSE(m[4].InModelFile) << "extras without nel_* keys are no NeL data";
+	EXPECT_EQ(materialBytes(litMaterial(10, 20, 30)), materialBytes(shapeMaterial(scene, "N0")));
+	EXPECT_EQ(materialBytes(unlitMaterial()), materialBytes(shapeMaterial(scene, "N1")));
+	EXPECT_TRUE(shapeMaterial(scene, "N2").isLighted());
+	// the duplicate has its own material, not Dup's
+	EXPECT_EQ(materialBytes(litMaterial(1, 2, 3)), materialBytes(shapeMaterial(scene, "N3")));
+
+	// exportScene writes the same shapes
+	CMeshUtilsSettings settings = settingsFor("own.gltf");
+	settings.DestinationDirectoryPath = m_Scratch.dir() + "own_out/";
+	ASSERT_EQ(EXIT_SUCCESS, exportScene(settings));
+	for (int i = 0; i < 5; ++i)
+	{
+		const std::string name = NLMISC::toString("N%d", i);
+		EXPECT_EQ(fileBytes(settings.DestinationDirectoryPath + name + ".shape"), shapeBytes(findShape(scene, name)->Shape)) << name;
+	}
+
+	// --no-nel-extras and a caller that reads the data itself leave it out
+	for (int pass = 0; pass < 2; ++pass)
+	{
+		CMeshUtilsSettings off = settingsFor("own.gltf");
+		if (pass)
+			off.ModelExtras = false;
+		else
+			off.IgnoreNelExtras = true;
+		CMeshUtilsScene without;
+		ASSERT_TRUE(importAndBuild(without, off)) << without.error();
+		EXPECT_EQ(MeshUtilsMaterialFallback, without.materials()[0].Binding);
+		EXPECT_FALSE(without.materials()[0].InModelFile);
+		EXPECT_TRUE(shapeMaterial(without, "N1").isLighted()) << "converted";
+	}
+}
+
+TEST_F(CUTMeshUtilsScene, ModelFileMaterialsAssimpReordersOrLeavesOut)
+{
+	// assimp makes scene materials only of the materials the primitives use, in the order it meets them:
+	// Unused is none, B (used by the first mesh) is scene material 0, C scene material 1
+	std::vector<int> meshMaterials;
+	meshMaterials.push_back(2);
+	meshMaterials.push_back(1);
+	const std::string materials = namedMaterial("Unused", extrasOf(litMaterial(9, 9, 9))) + "," + namedMaterial("C", extrasOf(unlitMaterial())) + ","
+	    + namedMaterial("B", extrasOf(litMaterial(4, 5, 6)));
+	m_Scratch.write("order.gltf", gltf(nodesWithMeshes(2), materials, meshMaterials, sceneNodes(2)));
+	CMeshUtilsScene scene;
+	ASSERT_TRUE(importAndBuild(scene, settingsFor("order.gltf"))) << scene.error();
+	EXPECT_TRUE(scene.modelFileUnpaired().empty()) << scene.modelFileUnpaired();
+	const CMeshUtilsMaterial *b = findMaterial(scene, "B");
+	const CMeshUtilsMaterial *c = findMaterial(scene, "C");
+	ASSERT_TRUE(b && c);
+	EXPECT_EQ(2, b->FileIndex);
+	EXPECT_EQ(1, c->FileIndex);
+	EXPECT_FALSE(findMaterial(scene, "Unused"));
+	EXPECT_EQ(materialBytes(litMaterial(4, 5, 6)), materialBytes(shapeMaterial(scene, "N0")));
+	EXPECT_EQ(materialBytes(unlitMaterial()), materialBytes(shapeMaterial(scene, "N1")));
+	// a file without NeL data pairs too: a writer knows where each material goes
+	m_Scratch.write("plain_order.gltf", gltf(nodesWithMeshes(2), "{\"name\":\"X\"},{\"name\":\"Y\"},{\"name\":\"Z\"}", meshMaterials, sceneNodes(2)));
+	CMeshUtilsScene plain;
+	ASSERT_TRUE(importAndBuild(plain, settingsFor("plain_order.gltf"))) << plain.error();
+	EXPECT_EQ(2, findMaterial(plain, "Z")->FileIndex);
+	EXPECT_EQ(1, findMaterial(plain, "Y")->FileIndex);
+}
+
+TEST_F(CUTMeshUtilsScene, ModelFileMaterialsInEveryPairOfPlaces)
+{
+	// Stone: the library unlit, the model file lit 1 2 3, the sidecar lit 4 5 6, each pair and all three
+	struct SCase
+	{
+		bool Library, File, Sidecar;
+		TMeshUtilsMaterialSource Expected;
+	};
+	const SCase cases[] = {
+		{ true, true, false, MeshUtilsSourceModelFile },
+		{ true, false, true, MeshUtilsSourceModelSidecar },
+		{ false, true, true, MeshUtilsSourceModelSidecar },
+		{ true, true, true, MeshUtilsSourceModelSidecar },
+		{ true, false, false, MeshUtilsSourceLibrary },
+		{ false, true, false, MeshUtilsSourceModelFile },
+		{ false, false, true, MeshUtilsSourceModelSidecar },
+	};
+	m_Scratch.write("library.gltf", "{\"asset\":{\"version\":\"2.0\"},\"materials\":[" + materialEntry("Stone", unlitMaterial()) + "]}");
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+	{
+		const SCase &c = cases[i];
+		m_Scratch.write("pair.gltf",
+		    gltf(nodesWithMeshes(1), namedMaterial("Stone", c.File ? extrasOf(litMaterial(1, 2, 3)) : std::string()), oneMeshPerMaterial(1), sceneNodes(1)));
+		const std::string sidecar = m_Scratch.dir() + "pair.nel.gltf";
+		if (c.Sidecar)
+			m_Scratch.write("pair.nel.gltf", "{\"materials\":[" + materialEntry("Stone", litMaterial(4, 5, 6)) + "]}");
+		else
+			NLMISC::CFile::deleteFile(sidecar);
+		CMeshUtilsSettings settings = settingsFor("pair.gltf");
+		if (c.Library)
+			settings.MaterialSidecarPaths.push_back(m_Scratch.dir() + "library.gltf");
+		CMeshUtilsScene scene;
+		ASSERT_TRUE(importAndBuild(scene, settings)) << i << ": " << scene.error();
+		EXPECT_EQ(c.Expected, scene.materials()[0].Source) << i;
+		const NL3D::CMaterial expected = c.Expected == MeshUtilsSourceModelSidecar ? litMaterial(4, 5, 6)
+		    : c.Expected == MeshUtilsSourceModelFile                               ? litMaterial(1, 2, 3)
+		                                                                           : unlitMaterial();
+		EXPECT_EQ(materialBytes(expected), materialBytes(shapeMaterial(scene, "N0"))) << i;
+		// both in the sidecar and in the file: told once, not an error
+		uint told = 0;
+		for (size_t k = 0; k < scene.messages().size(); ++k)
+			if (scene.messages()[k].find("both in the model's sidecar and in the model file") != std::string::npos)
+				++told;
+		EXPECT_EQ(c.File && c.Sidecar ? 1u : 0u, told) << i;
+	}
+	NLMISC::CFile::deleteFile(m_Scratch.dir() + "pair.nel.gltf");
+}
+
+TEST_F(CUTMeshUtilsScene, ModelFileMaterialsThatCannotBeUsed)
+{
+	struct SCase
+	{
+		std::string Extras;
+		const char *Reason;
+	};
+	NL3D::CMaterial lit = litMaterial(1, 2, 3);
+	std::string badFlags = extrasOf(lit);
+	const size_t flags = badFlags.find("\"nel_flags\":") + 12;
+	badFlags.replace(flags, badFlags.find(',', flags) - flags, "1.5");
+	std::string badVersion = extrasOf(lit);
+	badVersion.replace(badVersion.find("\"nel_mtl\":1"), 11, "\"nel_mtl\":2");
+	const SCase cases[] = {
+		{ badFlags, "nel_flags is not an integer" },
+		{ badVersion, "the built nel_* keys do not reconstruct" },
+	};
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+	{
+		m_Scratch.write("damaged.gltf", gltf(nodesWithMeshes(1), namedMaterial("M", cases[i].Extras), oneMeshPerMaterial(1), sceneNodes(1)));
+		CMeshUtilsScene scene;
+		EXPECT_FALSE(importScene(scene, settingsFor("damaged.gltf"))) << i;
+		EXPECT_NE(std::string::npos, scene.error().find(cases[i].Reason)) << i << ": " << scene.error();
+		EXPECT_NE(std::string::npos, scene.error().find("material 0 'M'")) << scene.error();
+	}
+	// only an authoring record: told, the material is converted; extras that are no object: data of another tool
+	m_Scratch.write("record.gltf",
+	    gltf(nodesWithMeshes(2), namedMaterial("M", "{\"nel_material_script\":{\"version\":15}}") + "," + namedMaterial("O", "[1,2]"),
+	        oneMeshPerMaterial(2), sceneNodes(2)));
+	CMeshUtilsScene scene;
+	ASSERT_TRUE(importAndBuild(scene, settingsFor("record.gltf"))) << scene.error();
+	EXPECT_EQ(MeshUtilsSourceConversion, scene.materials()[0].Source);
+	EXPECT_EQ(MeshUtilsSourceConversion, scene.materials()[1].Source);
+	EXPECT_TRUE(hasMessage(scene, "material 0 'M' has nel_* extras without built keys (nel_flags)"));
+	EXPECT_EQ(1u, scene.messages().size());
+}
+
+TEST_F(CUTMeshUtilsScene, ModelFileNodes)
+{
+	// N0 is no shape, N1 an instance, N2 a shape the sidecar turns off; N3's own nel_shape false is turned on
+	// again by the sidecar; keys the route does not read are told, the transform keys of the skeleton
+	// exporter are not
+	std::vector<std::string> extras;
+	extras.push_back("{\"nel_shape\":false}");
+	extras.push_back("{\"nel_instance_name\":\"inst\",\"nel_tx\":1.0}");
+	extras.push_back("{\"nel_cast_shadows\":true}");
+	extras.push_back("{\"nel_shape\":false}");
+	std::string json = gltf(nodesWithMeshes(5, extras), "{\"name\":\"M\"}", std::vector<int>(5, 0), sceneNodes(5));
+	json.replace(json.find("{\"version\":\"2.0\"}"), 17, "{\"version\":\"2.0\",\"extras\":{\"nel_skeleton_mode\":\"full\"}}");
+	m_Scratch.write("nodes.gltf", json);
+	{
+		CMeshUtilsScene scene;
+		ASSERT_TRUE(importAndBuild(scene, settingsFor("nodes.gltf"))) << scene.error();
+		EXPECT_FALSE(findShape(scene, "N0"));
+		EXPECT_FALSE(findShape(scene, "N1"));
+		EXPECT_TRUE(findShape(scene, "N2"));
+		EXPECT_FALSE(findShape(scene, "N3"));
+		EXPECT_TRUE(findShape(scene, "N4"));
+		EXPECT_TRUE(hasMessage(scene, "has node keys the assimp route does not read: nel_cast_shadows"));
+		EXPECT_FALSE(hasMessage(scene, "nel_tx"));
+		EXPECT_TRUE(hasMessage(scene, "has scene keys the assimp route does not read: nel_skeleton_mode"));
+	}
+	m_Scratch.write("nodes.nel.gltf", "{\"nodes\":[{\"name\":\"N2\",\"extras\":{\"nel_shape\":false}},{\"name\":\"N3\",\"extras\":{\"nel_shape\":true}}]}");
+	{
+		CMeshUtilsScene scene;
+		ASSERT_TRUE(importAndBuild(scene, settingsFor("nodes.gltf"))) << scene.error();
+		EXPECT_FALSE(findShape(scene, "N2"));
+		EXPECT_TRUE(findShape(scene, "N3"));
+		EXPECT_FALSE(findShape(scene, "N1")) << "the sidecar gives no instance name: the file's stays";
+	}
+	NLMISC::CFile::deleteFile(m_Scratch.dir() + "nodes.nel.gltf");
+	// without reading the model's data, every node with a mesh is a shape
+	CMeshUtilsSettings off = settingsFor("nodes.gltf");
+	off.IgnoreNelExtras = true;
+	CMeshUtilsScene all;
+	ASSERT_TRUE(importAndBuild(all, off)) << all.error();
+	EXPECT_EQ(5u, all.shapes().size());
+}
+
+TEST_F(CUTMeshUtilsScene, ModelFileSkeletonRootAndErrors)
+{
+	// The root and a bone key in the model file; the sidecar's bone key wins
+	m_Scratch.write("rig.gltf",
+	    gltf("{\"name\":\"Hips\",\"children\":[1],\"extras\":{\"nel_skeleton_root\":true}},{\"name\":\"Spine\",\"translation\":[0,0,1],"
+	         "\"extras\":{\"nel_lodDisableDistance\":5,\"nel_unheritScale\":true}},{\"name\":\"Body\",\"mesh\":0}",
+	        "{\"name\":\"M0\"}", oneMeshPerMaterial(1), "0,2"));
+	{
+		CMeshUtilsScene scene;
+		ASSERT_TRUE(importAndBuild(scene, settingsFor("rig.gltf"))) << scene.error();
+		ASSERT_TRUE(scene.skeleton());
+		std::vector<NL3D::CBoneBase> bones;
+		dynamic_cast<NL3D::CSkeletonShape *>(scene.skeleton().getPtr())->retrieve(bones);
+		ASSERT_EQ(2u, bones.size());
+		EXPECT_FLOAT_EQ(5.f, findBone(bones, "Spine")->LodDisableDistance);
+		EXPECT_TRUE(findBone(bones, "Spine")->UnheritScale);
+	}
+	m_Scratch.write("rig.nel.gltf", "{\"nodes\":[{\"name\":\"Spine\",\"extras\":{\"nel_lodDisableDistance\":7.5}}]}");
+	{
+		CMeshUtilsScene scene;
+		ASSERT_TRUE(importAndBuild(scene, settingsFor("rig.gltf"))) << scene.error();
+		std::vector<NL3D::CBoneBase> bones;
+		dynamic_cast<NL3D::CSkeletonShape *>(scene.skeleton().getPtr())->retrieve(bones);
+		EXPECT_FLOAT_EQ(7.5f, findBone(bones, "Spine")->LodDisableDistance);
+		EXPECT_TRUE(findBone(bones, "Spine")->UnheritScale) << "the file's key, the sidecar has none";
+	}
+	// a second root in the sidecar: refused, with both places
+	m_Scratch.write("rig.nel.gltf", "{\"nodes\":[{\"name\":\"Body\",\"extras\":{\"nel_skeleton_root\":true}}]}");
+	{
+		CMeshUtilsScene scene;
+		EXPECT_FALSE(importScene(scene, settingsFor("rig.gltf")));
+		EXPECT_NE(std::string::npos, scene.error().find("are both the skeleton root")) << scene.error();
+		EXPECT_NE(std::string::npos, scene.error().find("(by the model file)")) << scene.error();
+		EXPECT_NE(std::string::npos, scene.error().find("(by the sidecar)")) << scene.error();
+	}
+	// the sidecar takes the root back: fine
+	m_Scratch.write("rig.nel.gltf", "{\"nodes\":[{\"name\":\"Hips\",\"extras\":{\"nel_skeleton_root\":false}},{\"name\":\"Body\",\"extras\":{\"nel_skeleton_root\":true}}]}");
+	{
+		CMeshUtilsScene scene;
+		ASSERT_TRUE(importAndBuild(scene, settingsFor("rig.gltf"))) << scene.error();
+		std::vector<NL3D::CBoneBase> bones;
+		dynamic_cast<NL3D::CSkeletonShape *>(scene.skeleton().getPtr())->retrieve(bones);
+		ASSERT_EQ(1u, bones.size());
+		EXPECT_EQ("Body", bones[0].Name);
+	}
+	NLMISC::CFile::deleteFile(m_Scratch.dir() + "rig.nel.gltf");
+	// a key of the wrong type, two roots in the file
+	struct SCase
+	{
+		const char *Nodes;
+		const char *Reason;
+	};
+	const SCase cases[] = {
+		{ "{\"name\":\"N0\",\"mesh\":0,\"extras\":{\"nel_shape\":\"no\"}}", "node 0 'N0': nel_shape is not true or false" },
+		{ "{\"name\":\"N0\",\"mesh\":0,\"extras\":{\"nel_skeleton_root\":true}},{\"extras\":{\"nel_skeleton_root\":true}}",
+		    "makes both node 0 and node 1 the skeleton root" },
+	};
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+	{
+		m_Scratch.write("bad_nodes.gltf", gltf(cases[i].Nodes, "{\"name\":\"M\"}", oneMeshPerMaterial(1), i ? "0,1" : "0"));
+		CMeshUtilsScene scene;
+		EXPECT_FALSE(importScene(scene, settingsFor("bad_nodes.gltf"))) << i;
+		EXPECT_NE(std::string::npos, scene.error().find(cases[i].Reason)) << i << ": " << scene.error();
+	}
+}
+
+TEST_F(CUTMeshUtilsScene, BinaryGltfCarriesItsData)
+{
+	// the JSON chunk of a .glb is read the same way
+	std::vector<std::string> extras(1, "{\"nel_shape\":false}");
+	const std::string json = gltf(nodesWithMeshes(2, extras), namedMaterial("A", extrasOf(unlitMaterial())) + "," + namedMaterial("B", ""),
+	    oneMeshPerMaterial(2), sceneNodes(2));
+	m_Scratch.write("model.glb", glbOf(json));
+	CMeshUtilsScene scene;
+	ASSERT_TRUE(importAndBuild(scene, settingsFor("model.glb"))) << scene.error();
+	EXPECT_FALSE(findShape(scene, "N0"));
+	ASSERT_TRUE(findShape(scene, "N1"));
+	EXPECT_EQ(MeshUtilsSourceModelFile, scene.materials()[0].Source);
+	EXPECT_EQ(MeshUtilsSourceConversion, scene.materials()[1].Source);
+	// a .glb whose sidecar is 'model.glb.nel.gltf' wins over the file
+	m_Scratch.write("model.glb.nel.gltf", "{\"materials\":[" + materialEntry("A", litMaterial(9, 9, 9)) + "]}");
+	CMeshUtilsScene withSidecar;
+	ASSERT_TRUE(importAndBuild(withSidecar, settingsFor("model.glb"))) << withSidecar.error();
+	EXPECT_EQ(MeshUtilsSourceModelSidecar, withSidecar.materials()[0].Source);
+	NLMISC::CFile::deleteFile(m_Scratch.dir() + "model.glb.nel.gltf");
+}
+
+TEST_F(CUTMeshUtilsScene, FileOfTheMaxConverterThroughTheAssimpImport)
+{
+	// asset.extras.nel_source: the exact route reads the other keys, the assimp import tells nothing of them
+	std::vector<std::string> extras(1, "{\"nel_shape\":true,\"nel_cast_shadows\":true,\"nel_lod_dist_max\":300.0}");
+	std::string json = gltf(nodesWithMeshes(1, extras), namedMaterial("A", extrasOf(unlitMaterial())), oneMeshPerMaterial(1), sceneNodes(1));
+	json.replace(json.find("{\"version\":\"2.0\"}"), 17, "{\"version\":\"2.0\",\"extras\":{\"nel_source\":\"a.max\",\"nel_igs\":[]}}");
+	m_Scratch.write("converted.gltf", json);
+	CMeshUtilsScene scene;
+	ASSERT_TRUE(importAndBuild(scene, settingsFor("converted.gltf"))) << scene.error();
+	EXPECT_TRUE(scene.messages().empty()) << scene.messages()[0];
+	EXPECT_EQ(MeshUtilsSourceModelFile, scene.materials()[0].Source);
+	EXPECT_EQ(materialBytes(unlitMaterial()), materialBytes(shapeMaterial(scene, "N0")));
 }
 
 TEST_F(CUTMeshUtilsScene, AFolderWithAGltfAndAnObjModelOfOneName)

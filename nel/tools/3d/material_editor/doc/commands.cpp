@@ -83,6 +83,11 @@ void CDocumentCommand::notifyStructure()
 	m_Document->notifyStructure();
 }
 
+void CDocumentCommand::applyMetadataStorage(bool inFile)
+{
+	m_Document->applyMetadataStorage(inFile);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Parameters
 
@@ -375,6 +380,22 @@ void CConvertStandardCommand::undo()
 {
 	replaceNode(m_Before);
 	notifyStructure();
+}
+
+CMetadataStorageCommand::CMetadataStorageCommand(CDocument *document, bool inFile)
+    : CDocumentCommand(document, inFile ? QString("NeL data in the model file") : QString("NeL data in the sidecar"))
+    , m_InFile(inFile)
+{
+}
+
+void CMetadataStorageCommand::redo()
+{
+	applyMetadataStorage(m_InFile);
+}
+
+void CMetadataStorageCommand::undo()
+{
+	applyMetadataStorage(!m_InFile);
 }
 
 } /* namespace NLMTLDOC */

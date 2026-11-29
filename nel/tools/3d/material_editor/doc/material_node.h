@@ -59,14 +59,15 @@ enum TBinding
 {
 	/// A .max material: the scene object itself.
 	BindingNone,
-	/// From the nel_material_script object of the sidecar entry with its name (the authoring record).
+	/// From the nel_material_script object of the sidecar entry with its name, or of the material's own
+	/// NeL data in a glTF model file (the authoring record).
 	BindingScript,
-	/// From the built nel_* keys of a sidecar entry that has no nel_material_script object (a sidecar
-	/// another tool wrote): the parameters the built material determines; the rest has the values of a
-	/// new material. Saving writes the full record.
+	/// From the built nel_* keys of such an entry that has no nel_material_script object (written by
+	/// another tool, the .max converter among them): the parameters the built material determines; the
+	/// rest has the values of a new material. Saving an edit writes the full record.
 	BindingImported,
-	/// No sidecar entry: a new material's parameters, seeded from the importer's conversion of the
-	/// model's own material (colours, opacity, two-sided, the diffuse texture). Saving adds the entry.
+	/// No NeL data: a new material's parameters, seeded from the importer's conversion of the model's
+	/// own material (colours, opacity, two-sided, the diffuse texture). Saving an edit writes its data.
 	BindingConverted,
 	/// The model's material has no name: a sidecar binds by name, so it cannot be edited until it is
 	/// named in the source file.

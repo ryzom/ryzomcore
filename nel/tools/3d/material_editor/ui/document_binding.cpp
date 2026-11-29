@@ -682,6 +682,8 @@ CDocumentBindingDocument::CDocumentBindingDocument(NLMTLDOC::CSession *session, 
 	connect(document, &NLMTLDOC::CDocument::structureChanged, this, &CDocumentBindingDocument::onStructureChanged);
 	connect(document, &NLMTLDOC::CDocument::shapesRebuilt, this, &CDocumentBindingDocument::onShapesRebuilt);
 	connect(document, &NLMTLDOC::CDocument::reverted, this, &CDocumentBindingDocument::onReverted);
+	connect(document, &NLMTLDOC::CDocument::metadataStorageChanged, this, &IEditorDocument::storageChanged);
+	connect(document, &NLMTLDOC::CDocument::reverted, this, &IEditorDocument::storageChanged);
 	m_ChangedOnDisk = document->changedOnDisk();
 }
 
@@ -771,6 +773,30 @@ bool CDocumentBindingDocument::overwrite(QString &error)
 QStringList CDocumentBindingDocument::saveMessages() const
 {
 	return m_Document ? m_Document->lastSaveMessages() : QStringList();
+}
+
+IEditorDocument::SStorageState CDocumentBindingDocument::storageState() const
+{
+	SStorageState state;
+	if (!m_Document)
+		return state;
+	const NLMTLDOC::SMetadataStorage s = m_Document->metadataStorage();
+	state.Shown = s.Applies;
+	state.InFile = s.InFile;
+	state.Enabled = s.CanChoose;
+	state.Reason = s.Reason;
+	state.Note = s.Note;
+	return state;
+}
+
+bool CDocumentBindingDocument::setStorageInFile(bool inFile, QString &error)
+{
+	if (!m_Document)
+	{
+		error = "The model is closed.";
+		return false;
+	}
+	return m_Document->setMetadataStorage(inFile, &error);
 }
 
 bool CDocumentBindingDocument::revert(QString &error)
@@ -1124,4 +1150,9 @@ QList<NLMTLUI::STextureFolder> CDocumentSessionBinding::textureFolders(const QSt
 QString CDocumentSessionBinding::textureBrowseBase() const
 {
 	return m_Session->graphics();
+}
+
+void CDocumentSessionBinding::setPreferredStorage(bool inFile)
+{
+	NLMTLDOC::setPreferredMetadataStorage(inFile);
 }

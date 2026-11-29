@@ -25,6 +25,7 @@
 
 #include "mesh_utils.h"
 #include "material_sidecar.h"
+#include "model_extras.h"
 #include "nel_sidecar.h"
 
 #include <nel/misc/sstring.h>
@@ -78,12 +79,25 @@ struct CMeshUtilsContext
 
 	const NL_SCENE_INTERNAL_TYPE *InternalScene;
 
-	// Materials sidecar entries (name -> reconstructed CMaterial), from --materials files.
-	// Named scene materials resolve here first; see material_sidecar.h.
+	// Materials library entries (name -> reconstructed CMaterial), from --materials files, later files
+	// over earlier ones; see material_sidecar.h.
+	TMaterialMap LibraryMaterials;
+	// The materials of the model's own NeL sidecar (name -> reconstructed CMaterial).
 	TMaterialMap SidecarMaterials;
+	// The NeL data of a glTF model itself (model_extras.h; Read false for another file or when it is not
+	// read), and the index in the file of each node of the assimp scene that has node keys there.
+	CModelExtras ModelExtras;
+	std::map<const void *, uint> ModelFileNodeIndex;
+	// The index in the file of each scene material (-1: none), and why the scene is not paired with it
+	std::vector<sint> ModelFileMaterialIndex;
+	std::string ModelFileUnpaired;
 	// The NeL material of each scene material name, as assimpMaterials bound it (from a sidecar, or
 	// converted from the scene material)
 	TMaterialMap Materials;
+	// The NeL material of each scene material index as assimpMaterials bound it (the source order of
+	// meshUtilsMaterialSource); NULL: converted at each use (a material without a name and without NeL
+	// data of its own in the file)
+	std::vector<NLMISC::CSmartPtr<NL3D::CMaterial> > IndexMaterials;
 	// The node properties of the model's NeL sidecar (defaults without one)
 	TNodePropertiesMap NodeProperties;
 
@@ -91,6 +105,8 @@ struct CMeshUtilsContext
 
 	// Per assimp material: its name and how assimpMaterials bound it
 	std::vector<CMeshUtilsMaterial> MaterialInfo;
+	// What the build tells that does not stop it (CMeshUtilsScene::messages)
+	std::vector<std::string> BuildMessages;
 	// Nodes with meshes importShapes did not build
 	std::vector<CMeshUtilsNodeIssue> NodeIssues;
 	// The skeleton built by buildSkels (a CSkeletonShape) and its file name, written by writeSkels
@@ -98,6 +114,10 @@ struct CMeshUtilsContext
 	std::string SkeletonFileName;
 	// std::map<const aiMesh *, NLMISC::CSString> MeshNames; // Maps meshes to a node name ********************* todo ***************
 };
+
+/// The properties of a node of the assimp scene (its pointer and name): those of its own extras in the
+/// model file, with the keys of the model's sidecar entry of its name over them (mergeNodeProperties).
+CNodeProperties nodePropertiesOf(const CMeshUtilsContext &context, const void *node, const std::string &name);
 
 #endif /* NL_SCENE_CONTEXT_H */
 

@@ -55,8 +55,8 @@ enum TDocumentKind
 {
 	/// A .max scene: its materials are edited inside the file.
 	DocumentMax,
-	/// Any model file assimp reads: the file stays untouched, its materials are saved in the sidecar
-	/// '<model file name>.nel.gltf' beside it.
+	/// Any model file assimp reads: its materials are saved in the sidecar '<model file name>.nel.gltf'
+	/// beside it, or, for a glTF, in the extras of its own materials (CDocument::metadataStorage).
 	DocumentAssimp
 };
 
@@ -303,6 +303,29 @@ struct SBackendCapabilities
 	    , CanEditSubMaterials(false)
 	    , CanAddMaterial(false)
 	    , CanConvertStandard(false)
+	{
+	}
+};
+
+/// Where an assimp model keeps the NeL data of its materials (CDocument::metadataStorage): in the glTF
+/// model file itself or in its sidecar.
+struct SMetadataStorage
+{
+	/// The model has a choice to show (an assimp model; a .max file holds its materials itself).
+	bool Applies;
+	/// The next save writes into the model file (else into the sidecar).
+	bool InFile;
+	/// The user may switch the place; Reason says why not.
+	bool CanChoose;
+	QString Reason;
+	/// What to know about the place: both places hold data and the sidecar wins, the data moves on the
+	/// next save. Empty when there is nothing to say.
+	QString Note;
+
+	SMetadataStorage()
+	    : Applies(false)
+	    , InFile(false)
+	    , CanChoose(false)
 	{
 	}
 };

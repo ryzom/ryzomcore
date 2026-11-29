@@ -86,10 +86,96 @@ bool isOwnedPbrMember(const std::string &key)
 	return key == "baseColorFactor" || key == "metallicFactor" || key == "roughnessFactor";
 }
 
+bool isMaterialsMember(const std::string &key)
+{
+	return key == "materials";
+}
+
 /// The built keys and nel_material_script.
 bool isOwnedExtrasKey(const std::string &key)
 {
 	return key.compare(0, 4, "nel_") == 0;
+}
+
+/// The NeL data of an entry's extras (an object, or none): the script object and the built keys, each
+/// problem with the place at; stops says what the shape process does with built keys that do not decode.
+void readEntryExtras(const CJsonValue *extras, const std::string &at, const std::string &stops, SSidecarEntry &e)
+{
+	for (size_t k = 0; extras && k < extras->members().size() && !e.HasNelKeys; ++k)
+		e.HasNelKeys = isOwnedExtrasKey(extras->members()[k].first);
+	const CJsonValue *script = extras ? extras->get(NLMTL::ScriptJsonKey) : nullptr;
+	if (script)
+	{
+		e.HasScript = true;
+		if (!NLMTL::scriptParamsFromJson(*script, e.ScriptParams, e.ScriptReport))
+			addPrefixed(e.Errors, at + ": " + NLMTL::ScriptJsonKey + ": ", e.ScriptReport.Errors);
+		e.ScriptParams.Name = e.Name;
+		for (size_t k = 0; k < e.ScriptReport.UnknownKeys.size(); ++k)
+			e.Warnings.push_back(at + ": " + NLMTL::ScriptJsonKey + " has the key '" + e.ScriptReport.UnknownKeys[k]
+			    + "', which is no parameter of the NeL Material: it is not read and not written back");
+		if (!e.ScriptReport.MissingKeys.empty())
+		{
+			std::string list;
+			for (size_t k = 0; k < e.ScriptReport.MissingKeys.size(); ++k)
+				list += (k ? ", " : "") + e.ScriptReport.MissingKeys[k];
+			e.Warnings.push_back(at + ": " + NLMTL::ScriptJsonKey + " has no value for " + list + ": the default is used");
+		}
+		for (size_t k = 0; k < e.ScriptReport.OutOfRange.size(); ++k)
+			e.Warnings.push_back(at + ": " + NLMTL::ScriptJsonKey + ": " + e.ScriptReport.OutOfRange[k]
+			    + ", which the NeL Material script does not offer: it is kept as it is until it is edited");
+	}
+	const CJsonValue *flags = extras ? extras->get("nel_flags") : nullptr;
+	if (flags)
+	{
+		e.HasBuilt = true;
+		if (!flags->isInt())
+		{
+			e.BuiltError = "nel_flags is not an integer, so the loader would not verify the material";
+			e.Errors.push_back(at + ": " + e.BuiltError + ": write the flags of the material as an integer");
+		}
+		else
+		{
+			e.Built = new NL3D::CMaterial();
+			std::string builtErr;
+			if (!NLGLTF::materialFromExtras(*extras, *e.Built, &builtErr))
+			{
+				e.BuiltError = builtErr;
+				e.Built = nullptr;
+				e.Errors.push_back(at + ": the built nel_* keys do not decode (" + builtErr + "), and " + stops
+				    + ": repair the keys, or remove them to keep only the " + NLMTL::ScriptJsonKey + " object");
+			}
+		}
+	}
+}
+
+/// The standard PBR view of a built material, as the .max converter writes it (textures left out, see
+/// sidecar.h), then what other tools put into the view of previous (an entry, or NULL): the factors of
+/// "pbrMetallicRoughness", "alphaMode" and "alphaCutoff" when they apply, "doubleSided" when true.
+void addPbrView(const NL3D::CMaterial &built, CJsonValue &entry, const CJsonValue *previous)
+{
+	NL3D::CMaterial &m = const_cast<NL3D::CMaterial &>(built);
+	NLMISC::CRGBA base = m.isLighted() ? m.getDiffuse() : m.getColor();
+	CJsonValue *pbr = entry.setObject("pbrMetallicRoughness");
+	CJsonValue *factor = pbr->setArray("baseColorFactor");
+	factor->pushDouble(base.R / 255.0f);
+	factor->pushDouble(base.G / 255.0f);
+	factor->pushDouble(base.B / 255.0f);
+	factor->pushDouble(base.A / 255.0f);
+	pbr->setDouble("metallicFactor", 0.0f);
+	pbr->setDouble("roughnessFactor", 1.0f);
+	if (const CJsonValue *previousPbr = previous ? previous->get("pbrMetallicRoughness") : nullptr)
+		copyMembers(*previousPbr, *pbr, isOwnedPbrMember);
+	if (m.getBlend())
+	{
+		entry.setString("alphaMode", "BLEND");
+	}
+	else if (m.getAlphaTest())
+	{
+		entry.setString("alphaMode", "MASK");
+		entry.setDouble("alphaCutoff", m.getAlphaTestThreshold());
+	}
+	if (m.getDoubleSided())
+		entry.setBool("doubleSided", true);
 }
 
 } // namespace
@@ -233,54 +319,119 @@ void parseSidecarText(const std::string &text, const std::string &where, SSideca
 			content.Entries.push_back(e);
 			continue;
 		}
-		const CJsonValue *script = extras ? extras->get(NLMTL::ScriptJsonKey) : nullptr;
-		if (script)
-		{
-			e.HasScript = true;
-			if (!NLMTL::scriptParamsFromJson(*script, e.ScriptParams, e.ScriptReport))
-				addPrefixed(e.Errors, at + ": " + NLMTL::ScriptJsonKey + ": ", e.ScriptReport.Errors);
-			e.ScriptParams.Name = e.Name;
-			for (size_t k = 0; k < e.ScriptReport.UnknownKeys.size(); ++k)
-				e.Warnings.push_back(at + ": " + NLMTL::ScriptJsonKey + " has the key '" + e.ScriptReport.UnknownKeys[k]
-				    + "', which is no parameter of the NeL Material: it is not read and not written back");
-			if (!e.ScriptReport.MissingKeys.empty())
-			{
-				std::string list;
-				for (size_t k = 0; k < e.ScriptReport.MissingKeys.size(); ++k)
-					list += (k ? ", " : "") + e.ScriptReport.MissingKeys[k];
-				e.Warnings.push_back(at + ": " + NLMTL::ScriptJsonKey + " has no value for " + list + ": the default is used");
-			}
-			for (size_t k = 0; k < e.ScriptReport.OutOfRange.size(); ++k)
-				e.Warnings.push_back(at + ": " + NLMTL::ScriptJsonKey + ": " + e.ScriptReport.OutOfRange[k]
-				    + ", which the NeL Material script does not offer: it is kept as it is until it is edited");
-		}
-		const CJsonValue *flags = extras ? extras->get("nel_flags") : nullptr;
-		if (flags)
-		{
-			e.HasBuilt = true;
-			if (!flags->isInt())
-			{
-				e.BuiltError = "nel_flags is not an integer, so the loader would not verify the material";
-				e.Errors.push_back(at + ": " + e.BuiltError + ": write the flags of the material as an integer");
-			}
-			else
-			{
-				e.Built = new NL3D::CMaterial();
-				std::string builtErr;
-				if (!NLGLTF::materialFromExtras(*extras, *e.Built, &builtErr))
-				{
-					e.BuiltError = builtErr;
-					e.Built = nullptr;
-					e.Errors.push_back(at + ": the built nel_* keys do not decode (" + builtErr
-					    + "), and the shape process's loader stops on them: repair the keys, or remove them to keep only the "
-					    + NLMTL::ScriptJsonKey + " object");
-				}
-			}
-		}
+		readEntryExtras(extras, at, "the shape process's loader stops on them", e);
 		if (!e.HasScript && !e.HasBuilt)
 			e.Warnings.push_back(at + " has no nel_* extras: the loader ignores it, and the material is converted from the model");
 		content.Entries.push_back(e);
 	}
+}
+
+void parseModelMaterials(const CJsonValue &root, const std::string &where, SSidecarContent &content)
+{
+	content = SSidecarContent();
+	content.Exists = true;
+	const CJsonValue *mats = root.isObject() ? root.get("materials") : nullptr;
+	if (!mats)
+		return;
+	if (!mats->isArray())
+	{
+		content.Errors.push_back(where + " has a \"materials\" member that is not an array: repair the file");
+		return;
+	}
+	for (size_t i = 0; i < mats->size(); ++i)
+	{
+		const CJsonValue *m = mats->at(i);
+		SSidecarEntry e;
+		e.Index = (uint)i;
+		if (!m->isObject())
+		{
+			content.Errors.push_back(toString("%s, material %u is not an object: repair the file", where.c_str(), (uint)i));
+			content.Entries.push_back(e);
+			continue;
+		}
+		m->write(e.Json);
+		const CJsonValue *name = m->get("name");
+		if (name && name->isString())
+			e.Name = name->asString();
+		// extras of another type than an object are another tool's: no NeL data
+		const CJsonValue *extras = m->get("extras");
+		if (extras && extras->isObject())
+			readEntryExtras(extras, entryWhere(where, (uint)i, e.Name), "the shape process stops on them", e);
+		content.Entries.push_back(e);
+	}
+}
+
+void nelMembersOf(const std::string &entryJson, CJsonValue &members)
+{
+	members.parse("{}");
+	CJsonValue entry;
+	if (!entry.parse(entryJson))
+		return;
+	const CJsonValue *extras = entry.get("extras");
+	if (!extras || !extras->isObject())
+		return;
+	for (size_t i = 0; i < extras->members().size(); ++i)
+	{
+		const std::pair<std::string, CJsonValue *> &member = extras->members()[i];
+		if (!isOwnedExtrasKey(member.first))
+			continue;
+		std::string value;
+		member.second->write(value);
+		members.set(member.first.c_str())->parse(value);
+	}
+}
+
+bool addNelMembers(const NL3D::CMaterial &built, const NLMTL::CMaterialParams &params, CJsonValue &object, std::string &error)
+{
+	std::string err;
+	if (!NLGLTF::materialToExtras(built, object, &err))
+	{
+		error = "it cannot be written as nel_* keys: " + err;
+		return false;
+	}
+	std::vector<std::string> warnings;
+	NLMTL::scriptParamsToJson(params, *object.setObject(NLMTL::ScriptJsonKey), &warnings);
+	if (!warnings.empty())
+	{
+		error = warnings[0];
+		return false;
+	}
+	return true;
+}
+
+std::string entryJsonOf(const std::string &name, const NL3D::CMaterial *built, const CJsonValue &nelMembers)
+{
+	CJsonValue entry(CJsonValue::Object);
+	entry.setString("name", name);
+	if (built)
+		addPbrView(*built, entry, nullptr);
+	CJsonValue *extras = entry.setObject("extras");
+	for (size_t i = 0; i < nelMembers.members().size(); ++i)
+	{
+		std::string value;
+		nelMembers.members()[i].second->write(value);
+		extras->set(nelMembers.members()[i].first.c_str())->parse(value);
+	}
+	std::string text;
+	entry.write(text);
+	return text;
+}
+
+bool isEmptySidecarShell(const std::string &text)
+{
+	CJsonValue root;
+	if (!root.parse(text) || !root.isObject())
+		return false;
+	for (size_t i = 0; i < root.members().size(); ++i)
+	{
+		const std::pair<std::string, CJsonValue *> &member = root.members()[i];
+		if (member.first != "asset" || !member.second->isObject())
+			return false;
+		for (size_t k = 0; k < member.second->members().size(); ++k)
+			if (member.second->members()[k].first != "version" && member.second->members()[k].first != "generator")
+				return false;
+	}
+	return true;
 }
 
 bool writeSidecarText(const std::vector<SSidecarMaterial> &materials, const std::vector<std::string> &keptEntries, std::string &text,
@@ -353,29 +504,7 @@ bool writeSidecarText(const std::vector<SSidecarMaterial> &materials, const std:
 
 		// The standard PBR view, as the .max converter writes it (textures left out, see sidecar.h),
 		// then what other tools put into it
-		NL3D::CMaterial &m = const_cast<NL3D::CMaterial &>(material.Built);
-		NLMISC::CRGBA base = m.isLighted() ? m.getDiffuse() : m.getColor();
-		CJsonValue *pbr = entry->setObject("pbrMetallicRoughness");
-		CJsonValue *factor = pbr->setArray("baseColorFactor");
-		factor->pushDouble(base.R / 255.0f);
-		factor->pushDouble(base.G / 255.0f);
-		factor->pushDouble(base.B / 255.0f);
-		factor->pushDouble(base.A / 255.0f);
-		pbr->setDouble("metallicFactor", 0.0f);
-		pbr->setDouble("roughnessFactor", 1.0f);
-		if (const CJsonValue *previousPbr = previous.get("pbrMetallicRoughness"))
-			copyMembers(*previousPbr, *pbr, isOwnedPbrMember);
-		if (m.getBlend())
-		{
-			entry->setString("alphaMode", "BLEND");
-		}
-		else if (m.getAlphaTest())
-		{
-			entry->setString("alphaMode", "MASK");
-			entry->setDouble("alphaCutoff", m.getAlphaTestThreshold());
-		}
-		if (m.getDoubleSided())
-			entry->setBool("doubleSided", true);
+		addPbrView(material.Built, *entry, &previous);
 
 		// the extras keys of other tools, then the editor's own
 		CJsonValue *extras = entry->setObject("extras");
@@ -405,7 +534,17 @@ bool writeSidecarText(const std::vector<SSidecarMaterial> &materials, const std:
 			return false;
 		}
 	}
-	root.writePretty(text, "  ");
+	// a sidecar whose materials all went elsewhere has no materials array
+	if (materials.empty() && keptEntries.empty())
+	{
+		CJsonValue without(CJsonValue::Object);
+		copyMembers(root, without, isMaterialsMember);
+		without.writePretty(text, "  ");
+	}
+	else
+	{
+		root.writePretty(text, "  ");
+	}
 	text += "\n";
 	return true;
 }

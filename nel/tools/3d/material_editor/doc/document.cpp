@@ -1096,6 +1096,71 @@ void CDocument::notifyStructure()
 }
 
 // ---------------------------------------------------------------------------------------------
+// Where the NeL data of an assimp model is saved. The backend interface has no notion of it: the
+// assimp backend's own functions hold it.
+
+SMetadataStorage CDocument::metadataStorage() const
+{
+	SMetadataStorage s;
+#ifdef NL_MTLED_WITH_ASSIMP
+	const CAssimpBackend *assimp = dynamic_cast<const CAssimpBackend *>(m_Backend.get());
+	if (!assimp || m_LoadState != LoadLoaded)
+		return s;
+	s.Applies = true;
+	s.InFile = assimp->storage() == CAssimpBackend::StorageModelFile;
+	const CAssimpBackend::TStorage other = s.InFile ? CAssimpBackend::StorageSidecar : CAssimpBackend::StorageModelFile;
+	s.CanChoose = assimp->canStoreIn(other, &s.Reason);
+	if (s.CanChoose && readOnly())
+	{
+		s.CanChoose = false;
+		s.Reason = m_ReadOnlyReason;
+	}
+	s.Note = assimp->storageNote();
+#endif
+	return s;
+}
+
+bool CDocument::setMetadataStorage(bool inFile, QString *error)
+{
+	const SMetadataStorage s = metadataStorage();
+	QString why;
+	if (!s.Applies)
+		why = "A .max file holds its NeL materials itself.";
+	else if (s.InFile == inFile)
+		return true;
+	else if (!s.CanChoose)
+		why = s.Reason;
+	if (!why.isEmpty())
+	{
+		if (error)
+			*error = why;
+		return false;
+	}
+	m_UndoStack->push(new CMetadataStorageCommand(this, inFile));
+	return true;
+}
+
+void setPreferredMetadataStorage(bool inFile)
+{
+#ifdef NL_MTLED_WITH_ASSIMP
+	CAssimpBackend::setPreferredStorage(inFile ? CAssimpBackend::StorageModelFile : CAssimpBackend::StorageSidecar);
+#else
+	(void)inFile;
+#endif
+}
+
+void CDocument::applyMetadataStorage(bool inFile)
+{
+#ifdef NL_MTLED_WITH_ASSIMP
+	if (CAssimpBackend *assimp = dynamic_cast<CAssimpBackend *>(m_Backend.get()))
+		assimp->setStorage(inFile ? CAssimpBackend::StorageModelFile : CAssimpBackend::StorageSidecar);
+#else
+	(void)inFile;
+#endif
+	emit metadataStorageChanged();
+}
+
+// ---------------------------------------------------------------------------------------------
 // Loading
 
 void CDocument::setProbing()
@@ -1343,6 +1408,8 @@ TSaveResult CDocument::save(TSaveMode mode, QString *error)
 	emit saved();
 	if (!m_LastSaveNotes.isEmpty())
 		emit savedWithNotes(m_LastSaveNotes);
+	// the place of the data is the saved one now (a move is done)
+	emit metadataStorageChanged();
 	return SaveOk;
 }
 

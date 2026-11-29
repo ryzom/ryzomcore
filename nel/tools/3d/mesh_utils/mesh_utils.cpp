@@ -57,13 +57,27 @@
 #include "../nel_gltf/json_value.h"
 
 CMeshUtilsSettings::CMeshUtilsSettings()
-	: IgnoreNelExtras(false)
-	, MaterialHook(NULL)
-	, ModelSidecar(true)
+    : IgnoreNelExtras(false)
+    , MaterialHook(NULL)
+    , ModelSidecar(true)
+    , ModelExtras(true)
 {
 	/*ShapeDirectory = "shape";
 	IGDirectory = "ig";
 	SkelDirectory = "skel";*/
+}
+
+TMeshUtilsMaterialSource meshUtilsMaterialSource(bool inModelSidecar, bool inModelFile, bool inLibrary)
+{
+	// From the most specific place to the least: the sidecar written beside this one model on purpose,
+	// the model's own data in its file, a library shared by many models, then nothing
+	if (inModelSidecar)
+		return MeshUtilsSourceModelSidecar;
+	if (inModelFile)
+		return MeshUtilsSourceModelFile;
+	if (inLibrary)
+		return MeshUtilsSourceLibrary;
+	return MeshUtilsSourceConversion;
 }
 
 void importShapes(CMeshUtilsContext &context, const aiNode *node)
@@ -99,15 +113,14 @@ void importShapes(CMeshUtilsContext &context, const aiNode *node)
 	else if (node != context.InternalScene->mRootNode)
 	{
 		CNodeContext &nodeContext = context.Nodes[node->mName.C_Str()];
-		const CNodeProperties *properties = findNodeProperties(context.NodeProperties, node->mName.C_Str());
-		if (node->mNumMeshes && properties && !properties->Shape)
+		const CNodeProperties properties = nodePropertiesOf(context, node, node->mName.C_Str());
+		if (node->mNumMeshes && !properties.Shape)
 		{
-			nldebug("Shape '%s' not built: nel_shape is false in the sidecar", node->mName.C_Str());
+			nldebug("Shape '%s' not built: nel_shape is false", node->mName.C_Str());
 		}
-		else if (node->mNumMeshes && properties && !properties->InstanceName.empty())
+		else if (node->mNumMeshes && !properties.InstanceName.empty())
 		{
-			nldebug("Shape '%s' not built: it is the instance '%s' (nel_instance_name in the sidecar)", node->mName.C_Str(),
-			    properties->InstanceName.c_str());
+			nldebug("Shape '%s' not built: it is the instance '%s' (nel_instance_name)", node->mName.C_Str(), properties.InstanceName.c_str());
 		}
 		else if (node->mNumMeshes)
 		{
@@ -327,6 +340,11 @@ const std::vector<std::string> &CMeshUtilsScene::messages() const
 	return m_Impl->Messages;
 }
 
+const std::string &CMeshUtilsScene::modelFileUnpaired() const
+{
+	return m_Impl->Context.ModelFileUnpaired;
+}
+
 const std::vector<CMeshUtilsMaterial> &CMeshUtilsScene::materials() const
 {
 	return m_Impl->Context.MaterialInfo;
@@ -439,17 +457,18 @@ bool importScene(CMeshUtilsScene &meshUtilsScene, const CMeshUtilsSettings &sett
 
 	validateInternalNodeNames(context, context.InternalScene->mRootNode);
 
-	// Materials sidecar (name-bound exact NeL materials for artist-provided model files)
+	// Materials libraries (name-bound exact NeL materials for artist-provided model files)
 	if (!settings.MaterialSidecarPaths.empty()
-		&& !loadMaterialSidecars(settings.MaterialSidecarPaths, context.SidecarMaterials,
-			context.ToolLogger, settings.SourceFilePath))
+	    && !loadMaterialSidecars(settings.MaterialSidecarPaths, context.LibraryMaterials,
+	        context.ToolLogger, settings.SourceFilePath))
 	{
 		impl.Error = NLMISC::toString("A materials sidecar of '%s' cannot be loaded (the log says which and why)", settings.SourceFilePath.c_str());
 		return false;
 	}
 
-	// The model's own NeL sidecar: its materials after those of the libraries (they win), its node
-	// properties. The pipeline learns that the model depends on it from the depend log.
+	// The model's own NeL sidecar: its materials, which win over those of the libraries and of the model
+	// file (meshUtilsMaterialSource), its node properties. The pipeline learns that the model depends on
+	// it from the depend log.
 	if (settings.ModelSidecar)
 	{
 		const std::string own = NLGLTF::nelSidecarPathOf(settings.SourceFilePath);
@@ -489,6 +508,57 @@ bool importScene(CMeshUtilsScene &meshUtilsScene, const CMeshUtilsSettings &sett
 		}
 	}
 
+	// The NeL data of a glTF model itself: its materials and nodes, bound by their place in the file.
+	// --no-nel-extras reads none of it (the validation route of artist files without our data)
+	if (settings.ModelExtras && !settings.IgnoreNelExtras && isGltfModelFile(settings.SourceFilePath))
+	{
+		if (!readModelExtras(settings.SourceFilePath, context.ModelExtras, context.ToolLogger, settings.SourceFilePath, &impl.Messages))
+		{
+			impl.Error = NLMISC::toString("The NeL data in '%s' cannot be used: %s", settings.SourceFilePath.c_str(),
+			    impl.Messages.empty() ? "no reason given" : impl.Messages.back().c_str());
+			return false;
+		}
+		// the nodes pair along the tree, the materials through the primitives of the paired nodes; a file
+		// without NeL data keeps the reason for a caller that would write some
+		std::string problem;
+		if (!pairModelFileNodes(context.ModelExtras, scene, context.ModelFileNodeIndex, problem)
+		    || !mapModelFileMaterials(context.ModelExtras, scene, context.ModelFileNodeIndex, context.ModelFileMaterialIndex, problem))
+		{
+			context.ModelFileNodeIndex.clear();
+			context.ModelFileMaterialIndex.clear();
+			if (context.ModelExtras.hasMaterials() || context.ModelExtras.hasNodes())
+			{
+				impl.Error = NLMISC::toString("The NeL data in '%s' cannot be bound to the scene assimp reads: %s", settings.SourceFilePath.c_str(), problem.c_str());
+				tlerror(context.ToolLogger, settings.SourceFilePath.c_str(), "%s", impl.Error.c_str());
+				return false;
+			}
+			context.ModelFileUnpaired = problem;
+		}
+	}
+
+	// One skeleton root, whatever gives it
+	{
+		std::string first, firstWhere;
+		for (TNodeContextMap::const_iterator it = context.Nodes.begin(); it != context.Nodes.end(); ++it)
+		{
+			const aiNode *node = it->second.InternalNode;
+			if (!node || !nodePropertiesOf(context, node, node->mName.C_Str()).SkeletonRoot)
+				continue;
+			const CNodeProperties *sidecar = findNodeProperties(context.NodeProperties, node->mName.C_Str());
+			const std::string where = sidecar && sidecar->HasSkeletonRoot ? "the sidecar" : "the model file";
+			if (first.empty())
+			{
+				first = node->mName.C_Str();
+				firstWhere = where;
+				continue;
+			}
+			impl.Error = NLMISC::toString("'%s' (by %s) and '%s' (by %s) are both the skeleton root of '%s': keep nel_skeleton_root on one of them",
+			    first.c_str(), firstWhere.c_str(), node->mName.C_Str(), where.c_str(), settings.SourceFilePath.c_str());
+			tlerror(context.ToolLogger, settings.SourceFilePath.c_str(), "%s", impl.Error.c_str());
+			return false;
+		}
+	}
+
 	// -- SKEL FLAG --
 	flagAssimpBones(context);
 	flagExpandedBones(context);
@@ -509,7 +579,9 @@ bool buildScene(CMeshUtilsScene &meshUtilsScene)
 	CMeshUtilsContext &context = impl.Context;
 
 	// First import materials
+	context.BuildMessages.clear();
 	assimpMaterials(context);
+	impl.Messages.insert(impl.Messages.end(), context.BuildMessages.begin(), context.BuildMessages.end());
 
 	// Import shapes
 	importShapes(context, context.InternalScene->mRootNode);

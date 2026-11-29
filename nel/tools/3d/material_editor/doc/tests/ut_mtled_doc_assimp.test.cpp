@@ -489,29 +489,6 @@ TEST_F(CUTMtledDocAssimp, FilesChangedOnDisk)
 	EXPECT_FALSE(doc->changedOnDisk());
 }
 
-TEST_F(CUTMtledDocAssimp, AGltfOfTheMaxConverterIsReadOnly)
-{
-	std::vector<int> meshMaterials;
-	meshMaterials.push_back(0);
-	std::string text = gltfText("{\"name\":\"A\",\"mesh\":0}", "{\"name\":\"M0\",\"extras\":{\"nel_mtl\":1,\"nel_flags\":4,\"nel_lighted\":false}}",
-	    meshMaterials, "0");
-	const std::string asset = "{\"asset\":{\"version\":\"2.0\"}";
-	ASSERT_EQ(0u, text.find(asset));
-	text = "{\"asset\":{\"version\":\"2.0\",\"extras\":{\"nel_source\":\"stuff/thing.max\"}}" + text.substr(asset.size());
-	m_Model = m_Project.write("props/converted.gltf", text);
-	CSession session;
-	CDocument *doc = open(session);
-	ASSERT_TRUE(doc && doc->isLoaded());
-	EXPECT_TRUE(doc->readOnly());
-	EXPECT_TRUE(doc->readOnlyReason().contains("stuff/thing.max"));
-	const TNodeId m0 = named(doc, "M0");
-	ASSERT_NE(NoNode, m0);
-	EXPECT_EQ(BindingImported, doc->node(m0)->binding());
-	EXPECT_TRUE(doc->node(m0)->params().bUnlighted);
-	QString error;
-	EXPECT_EQ(SaveUnavailable, doc->save(SaveOverwrite, &error));
-}
-
 TEST_F(CUTMtledDocAssimp, ASaveKeepsWhatTheEditorDoesNotOwn)
 {
 	// a sidecar that also holds node properties, scene properties and an extension

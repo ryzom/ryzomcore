@@ -31,10 +31,12 @@
 #include "widgets/rollout_layout.h"
 
 #include <QAction>
+#include <QComboBox>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QVBoxLayout>
 
 namespace {
@@ -63,6 +65,32 @@ CMaterialPanel::CMaterialPanel(NLMTLUI::IRolloutStateStore *store, QWidget *pare
 	QVBoxLayout *layout = new QVBoxLayout(this);
 	layout->setContentsMargins(4, 4, 4, 4);
 	layout->setSpacing(4);
+
+	// where the model keeps its NeL data: a choice of the model, in the header
+	m_StorageRow = new QWidget(this);
+	m_StorageRow->setObjectName("storageRow");
+	QHBoxLayout *storage = new QHBoxLayout(m_StorageRow);
+	storage->setContentsMargins(0, 0, 0, 0);
+	storage->setSpacing(4);
+	QLabel *storageLabel = new QLabel("NeL data:", m_StorageRow);
+	m_StorageSelector = new QComboBox(m_StorageRow);
+	m_StorageSelector->setObjectName("storageSelector");
+	m_StorageSelector->addItem("in file");
+	m_StorageSelector->addItem("sidecar");
+	m_StorageSelector->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+	storageLabel->setBuddy(m_StorageSelector);
+	storage->addWidget(storageLabel);
+	storage->addWidget(m_StorageSelector);
+	storage->addStretch(1);
+	layout->addWidget(m_StorageRow);
+	connect(m_StorageSelector, QOverload<int>::of(&QComboBox::activated), this, [this](int index) { emit storageRequested(index == 0); });
+	m_StorageNote = new QLabel(this);
+	m_StorageNote->setObjectName("storageNote");
+	m_StorageNote->setWordWrap(true);
+	m_StorageNote->setTextInteractionFlags(Qt::TextSelectableByMouse);
+	layout->addWidget(m_StorageNote);
+	m_StorageRow->hide();
+	m_StorageNote->hide();
 
 	m_Title = new QLabel(this);
 	m_Title->setObjectName("materialTitle");
@@ -278,4 +306,20 @@ void CMaterialPanel::setActions(QAction *revert, QAction *save)
 {
 	bindButton(m_Revert, revert);
 	bindButton(m_Save, save);
+}
+
+void CMaterialPanel::setStorage(const IEditorDocument::SStorageState &state)
+{
+	m_StorageRow->setVisible(state.Shown);
+	{
+		const QSignalBlocker blocker(m_StorageSelector);
+		m_StorageSelector->setCurrentIndex(state.InFile ? 0 : 1);
+	}
+	m_StorageSelector->setEnabled(state.Shown && state.Enabled);
+	m_StorageSelector->setToolTip(state.Enabled ? QString("Where saving writes the NeL data of the model's materials: into the extras of the "
+	                                                      "glTF file itself, or into its sidecar '<model>.nel.gltf'. Switching moves the data "
+	                                                      "on the next save.")
+	                                            : state.Reason);
+	m_StorageNote->setText(state.Note);
+	m_StorageNote->setVisible(state.Shown && !state.Note.isEmpty());
 }

@@ -207,13 +207,20 @@ void assimpMaterials(CMeshUtilsContext &context)
 	map<CSString, uint> firstIndex;
 
 	const aiScene *scene = context.InternalScene;
+	const std::vector<CModelFileMaterial> &fileMaterials = context.ModelExtras.Materials;
 	context.MaterialInfo.clear();
 	context.MaterialInfo.resize(scene->mNumMaterials);
+	context.IndexMaterials.clear();
+	context.IndexMaterials.resize(scene->mNumMaterials);
 	for (unsigned int mi = 0; mi < scene->mNumMaterials; ++mi)
 	{
 		const aiMaterial *am = scene->mMaterials[mi];
 		CMeshUtilsMaterial &info = context.MaterialInfo[mi];
 		info.Index = mi;
+		// the material of a glTF file that scene material mi is (mapModelFileMaterials)
+		info.FileIndex = mi < context.ModelFileMaterialIndex.size() ? context.ModelFileMaterialIndex[mi] : -1;
+		const CSmartPtr<CMaterial> fileMaterial = info.FileIndex >= 0 && (size_t)info.FileIndex < fileMaterials.size() ? fileMaterials[info.FileIndex].Built : CSmartPtr<CMaterial>();
+		info.InModelFile = fileMaterial != NULL;
 
 		for (unsigned int pi = 0; pi < am->mNumProperties; ++pi) // DEBUG
 		{ // DEBUG
@@ -228,10 +235,25 @@ void assimpMaterials(CMeshUtilsContext &context)
 			info.Binding = MeshUtilsMaterialUnnamed;
 			tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
 				"Material has no name");
+			// the model file binds its own data by the place of the material: a name is not needed
+			if (fileMaterial)
+			{
+				info.Source = MeshUtilsSourceModelFile;
+				context.IndexMaterials[mi] = fileMaterial;
+			}
 			continue;
 		}
 		info.HasName = true;
 		info.Name = amname.C_Str();
+		const bool inSidecar = context.SidecarMaterials.find(amname.C_Str()) != context.SidecarMaterials.end();
+		const bool inLibrary = context.LibraryMaterials.find(amname.C_Str()) != context.LibraryMaterials.end();
+		info.InModelSidecar = inSidecar;
+		const TMeshUtilsMaterialSource source = meshUtilsMaterialSource(inSidecar, fileMaterial != NULL, inLibrary);
+		if (inSidecar && fileMaterial)
+			tellSidecarProblem(context.ToolLogger, context.Settings.SourceFilePath, false,
+			    NLMISC::toString("Material %u '%s' has NeL data both in the model's sidecar and in the model file: the sidecar's entry is used", mi,
+			        amname.C_Str()),
+			    &context.BuildMessages);
 		bool duplicate = false;
 		{
 			map<CSString, uint>::iterator first = firstIndex.find(amname.C_Str());
@@ -251,33 +273,58 @@ void assimpMaterials(CMeshUtilsContext &context)
 		{
 			tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
 				"Material name '%s' used more than once", amname.C_Str());
+			// Its own data in the model file is bound by its place; else its slots share the material of the
+			// first one of the name (what a sidecar or a library gives the name included)
+			if (source == MeshUtilsSourceModelFile)
+			{
+				info.Source = MeshUtilsSourceModelFile;
+				context.IndexMaterials[mi] = fileMaterial;
+			}
+			else
+			{
+				info.Source = info.DuplicateOf >= 0 ? context.MaterialInfo[info.DuplicateOf].Source : MeshUtilsSourceConversion;
+				context.IndexMaterials[mi] = context.Materials[amname.C_Str()];
+			}
 			continue;
 		}
 
-		// Sidecar binding first (exact NeL material by name; see material_sidecar.h)
-		TMaterialMap::const_iterator sit = context.SidecarMaterials.find(amname.C_Str());
-		if (sit != context.SidecarMaterials.end())
+		info.Source = source;
+		CSmartPtr<CMaterial> material;
+		switch (source)
 		{
-			nlinfo("Material '%s' bound from materials sidecar", amname.C_Str());
-			if (!duplicate)
-				info.Binding = MeshUtilsMaterialSidecar;
-			materialNames.insert(amname.C_Str());
-			context.Materials[amname.C_Str()] = sit->second;
-			if (!duplicate)
-				hookMaterial(context, info, amname.C_Str());
-			continue;
-		}
-		if (!context.SidecarMaterials.empty())
-		{
-			tlwarning(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
-				"Material '%s' not found in materials sidecar(s); falling back to source material conversion", amname.C_Str());
+		case MeshUtilsSourceModelSidecar:
+			nlinfo("Material '%s' bound from the model's sidecar", amname.C_Str());
+			material = context.SidecarMaterials[amname.C_Str()];
+			break;
+		case MeshUtilsSourceModelFile:
+			nlinfo("Material '%s' bound from its own extras in the model file", amname.C_Str());
+			material = fileMaterial;
+			break;
+		case MeshUtilsSourceLibrary:
+			nlinfo("Material '%s' bound from a materials library", amname.C_Str());
+			material = context.LibraryMaterials[amname.C_Str()];
+			break;
+		default:
+			if (!context.LibraryMaterials.empty() || !context.SidecarMaterials.empty())
+			{
+				tlwarning(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
+				    "Material '%s' not found in materials sidecar(s); falling back to source material conversion", amname.C_Str());
+			}
+			material = assimpMaterial(context, am);
+			break;
 		}
 
 		materialNames.insert(amname.C_Str());
-		context.Materials[amname.C_Str()] = assimpMaterial(context, am);
+		context.Materials[amname.C_Str()] = material;
+		context.IndexMaterials[mi] = material;
 		if (!duplicate)
 		{
-			info.Binding = MeshUtilsMaterialFallback;
+			if (source == MeshUtilsSourceConversion)
+				info.Binding = MeshUtilsMaterialFallback;
+			else if (source == MeshUtilsSourceModelFile)
+				info.Binding = MeshUtilsMaterialModelFile;
+			else
+				info.Binding = MeshUtilsMaterialSidecar;
 			hookMaterial(context, info, amname.C_Str());
 		}
 	}
