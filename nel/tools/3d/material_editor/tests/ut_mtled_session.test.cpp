@@ -30,6 +30,8 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QCloseEvent>
+#include <QDir>
+#include <QFileInfo>
 #include <QLabel>
 #include <QListView>
 #include <QPushButton>
@@ -406,4 +408,42 @@ TEST(CUTMtledSession, samplesFollowTheRevisions)
 	EXPECT_EQ(failing.error(5), QString("no driver"));
 	EXPECT_EQ(failing.sample(5, 1, 16), CSampleCache::placeholder(16));
 	EXPECT_FALSE(failing.hasPending()) << "no new attempt until the revision changes";
+}
+
+TEST(CUTMtledSession, preparedDocumentsFirstThenTheLoaders)
+{
+	CScratchDir scratch;
+	CMemorySession loaders;
+	CMemoryDocument *loaded = new CMemoryDocument(scratch.filePath("a.max"));
+	loaders.addDocument(loaded);
+	CMemorySession session;
+	CMemoryDocument *prepared = new CMemoryDocument(scratch.filePath("b.max"));
+	session.addDocument(prepared);
+	session.setFallback(&loaders);
+	QStringList finished;
+	QStringList failed;
+	QObject::connect(&session, &IDocumentSession::loadFinished, [&finished](const QString &path) { finished << path; });
+	QObject::connect(&session, &IDocumentSession::loadFailed, [&failed](const QString &path, const QString &) { failed << path; });
+
+	// a model the session prepared is its own; any other goes to the loaders, whose signals pass through
+	session.open(scratch.filePath("b.max"));
+	session.open(scratch.filePath("a.max"));
+	session.open(scratch.filePath("c.max"));
+	processEvents();
+	EXPECT_TRUE(finished.contains(scratch.filePath("a.max")));
+	EXPECT_TRUE(finished.contains(scratch.filePath("b.max")));
+	EXPECT_EQ(failed, QStringList() << scratch.filePath("c.max"));
+	EXPECT_EQ(session.document(scratch.filePath("a.max")), (IEditorDocument *)loaded);
+	EXPECT_EQ(session.document(scratch.filePath("b.max")), (IEditorDocument *)prepared);
+	EXPECT_EQ(session.documents().size(), 2);
+
+	// the folders of the Select Texture dialog: the project's, then the model's own
+	NLMTLUI::STextureFolder folder;
+	folder.AbsolutePath = scratch.filePath("textures");
+	folder.DisplayPath = "textures/";
+	session.setTextureFolders(QList<NLMTLUI::STextureFolder>() << folder);
+	const QList<NLMTLUI::STextureFolder> folders = session.textureFolders(scratch.filePath("b.max"));
+	ASSERT_EQ(folders.size(), 2);
+	EXPECT_EQ(folders[0].AbsolutePath, scratch.filePath("textures"));
+	EXPECT_EQ(QDir::cleanPath(folders[1].AbsolutePath), QDir::cleanPath(scratch.path()));
 }

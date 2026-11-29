@@ -956,6 +956,7 @@ void CMaterialRollouts::setTarget(IMaterialEditTarget *target)
 	{
 		connect(target, &IMaterialEditTarget::paramsChanged, this, &CMaterialRollouts::onParamsChanged);
 		connect(target, &IMaterialEditTarget::stateChanged, this, &CMaterialRollouts::onStateChanged);
+		connect(target, &IMaterialEditTarget::editRefused, this, &CMaterialRollouts::hint);
 		connect(target, &QObject::destroyed, this, [this]() { setTarget(nullptr); });
 	}
 	// a slot that holds a multi bitmap: the first one, unless the one shown before still does

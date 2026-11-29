@@ -205,6 +205,8 @@ signals:
 	void paramsChanged(const QVector<NLMTL::CParamKey> &keys);
 	/// The read-only reason, the problems or the texture resolutions changed.
 	void stateChanged();
+	/// A request was refused; the reason is for the status bar.
+	void editRefused(const QString &reason);
 };
 
 /// One material of the material list.

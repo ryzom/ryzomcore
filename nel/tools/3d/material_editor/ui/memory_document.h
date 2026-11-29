@@ -263,7 +263,8 @@ private:
 
 /**
  * The session of the memory documents. A document is opened when one was prepared for its path
- * (addDocument); opening anything else fails with the reason that this build has no loader.
+ * (addDocument); anything else goes to the fallback session (the loaders), or fails with the reason
+ * that this build has no loader when there is none.
  */
 class CMemorySession : public IDocumentSession
 {
@@ -279,8 +280,11 @@ public:
 	void setLoadFailure(const QString &path, const QString &reason);
 	void setTextureFolders(const QList<NLMTLUI::STextureFolder> &folders) { m_TextureFolders = folders; }
 	void setTextureBrowseBase(const QString &base) { m_BrowseBase = base; }
-	/// The message of a model without a prepared document.
+	/// The message of a model without a prepared document and without a fallback.
 	void setNoLoaderReason(const QString &reason) { m_NoLoader = reason; }
+	/// The session of the models that were not prepared (not owned); its signals pass through.
+	void setFallback(IDocumentSession *fallback);
+	IDocumentSession *fallback() const { return m_Fallback; }
 
 	void open(const QString &path) override;
 	bool isLoading(const QString &path) const override;
@@ -304,6 +308,7 @@ private:
 	QList<NLMTLUI::STextureFolder> m_TextureFolders;
 	QString m_BrowseBase;
 	QString m_NoLoader;
+	QPointer<IDocumentSession> m_Fallback;
 };
 
 /**

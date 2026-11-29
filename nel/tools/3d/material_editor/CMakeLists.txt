@@ -81,6 +81,16 @@ INSTALL(TARGETS nl_material_editor RUNTIME DESTINATION ${NL_BIN_PREFIX} COMPONEN
 # the property widgets and the dialogs, a directory of their own
 ADD_SUBDIRECTORY(widgets)
 
+# the document model (doc/), and the panels and the view bound to it (ui/document_binding.*)
+IF(EXISTS /doc/CMakeLists.txt)
+  IF(NOT TARGET nl_material_editor_doc)
+    ADD_SUBDIRECTORY(doc)
+  ENDIF()
+  TARGET_SOURCES(nl_material_editor_lib PRIVATE ui/document_binding.cpp ui/document_binding.h)
+  TARGET_LINK_LIBRARIES(nl_material_editor_lib PUBLIC nl_material_editor_doc)
+  TARGET_COMPILE_DEFINITIONS(nl_material_editor_lib PUBLIC NL_MTLED_WITH_DOC)
+ENDIF()
+
 IF(WITH_NEL_TESTS)
   ADD_SUBDIRECTORY(tests)
 ENDIF()

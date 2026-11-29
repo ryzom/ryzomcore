@@ -1007,6 +1007,20 @@ QString CMemorySession::key(const QString &path)
 	return normalised;
 }
 
+void CMemorySession::setFallback(IDocumentSession *fallback)
+{
+	if (m_Fallback)
+		disconnect(m_Fallback, nullptr, this, nullptr);
+	m_Fallback = fallback;
+	if (!fallback)
+		return;
+	connect(fallback, &IDocumentSession::loadStarted, this, &IDocumentSession::loadStarted);
+	connect(fallback, &IDocumentSession::loadProgress, this, &IDocumentSession::loadProgress);
+	connect(fallback, &IDocumentSession::loadFinished, this, &IDocumentSession::loadFinished);
+	connect(fallback, &IDocumentSession::loadFailed, this, &IDocumentSession::loadFailed);
+	connect(fallback, &IDocumentSession::documentClosed, this, &IDocumentSession::documentClosed);
+}
+
 void CMemorySession::addDocument(CMemoryDocument *document)
 {
 	document->setParent(this);
@@ -1033,6 +1047,11 @@ void CMemorySession::open(const QString &path)
 	}
 	if (m_Loading.contains(k))
 		return;
+	if (m_Fallback && !m_Prepared.contains(k) && !m_Failures.contains(k))
+	{
+		m_Fallback->open(path);
+		return;
+	}
 	m_Loading.append(k);
 	emit loadStarted(path);
 	// the answer comes from the event loop, as from a real load in the background
@@ -1061,13 +1080,15 @@ void CMemorySession::finishOpen(const QString &path)
 
 bool CMemorySession::isLoading(const QString &path) const
 {
-	return m_Loading.contains(key(path));
+	return m_Loading.contains(key(path)) || (m_Fallback && m_Fallback->isLoading(path));
 }
 
 IEditorDocument *CMemorySession::document(const QString &path) const
 {
 	const QString k = key(path);
-	return m_Open.contains(k) ? m_Prepared.value(k, nullptr) : nullptr;
+	if (m_Open.contains(k))
+		return m_Prepared.value(k, nullptr);
+	return m_Fallback ? m_Fallback->document(path) : nullptr;
 }
 
 QList<IEditorDocument *> CMemorySession::documents() const
@@ -1075,6 +1096,8 @@ QList<IEditorDocument *> CMemorySession::documents() const
 	QList<IEditorDocument *> list;
 	for (const QString &k : m_Open)
 		list.append(m_Prepared.value(k));
+	if (m_Fallback)
+		list.append(m_Fallback->documents());
 	return list;
 }
 
@@ -1082,10 +1105,14 @@ void CMemorySession::close(const QString &path)
 {
 	if (m_Open.removeOne(key(path)))
 		emit documentClosed(path);
+	else if (m_Fallback)
+		m_Fallback->close(path);
 }
 
 QList<NLMTLUI::STextureFolder> CMemorySession::textureFolders(const QString &modelPath) const
 {
+	if (m_Fallback && !m_Prepared.contains(key(modelPath)))
+		return m_Fallback->textureFolders(modelPath);
 	QList<NLMTLUI::STextureFolder> folders = m_TextureFolders;
 	if (!modelPath.isEmpty())
 	{
