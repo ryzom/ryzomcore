@@ -20,3 +20,7 @@ ADD_LIBRARY(nl_material_editor_ctrl STATIC ${NL_MATERIAL_EDITOR_CTRL_SOURCES})
 TARGET_LINK_LIBRARIES(nl_material_editor_ctrl PUBLIC nl_material_editor_lib)
 TARGET_COMPILE_FEATURES(nl_material_editor_ctrl PUBLIC cxx_std_17)
 NL_DEFAULT_PROPS(nl_material_editor_ctrl "NeL, Tools, 3D: Material Editor Control Endpoint")
+
+IF(WITH_NEL_TESTS)
+  ADD_SUBDIRECTORY(tests)
+ENDIF()

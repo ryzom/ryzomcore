@@ -1,0 +1,577 @@
+/**
+ * \file ut_mtled_ctrl.it.cpp
+ * \brief The method groups app, project, doc, material and view of the control endpoint, its events,
+ * its trust gate and its lease, on the editor running in the test process with a real session:
+ * generated models, the repository's street.max, and with NEL_GRAPHICS_DIR files of the graphics
+ * checkout. Every step goes through the endpoint, from a client on a thread of its own.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include <QColor>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QThread>
+
+#include "ctrl_test_support.h"
+
+#include <nel/misc/common.h>
+#include <nel/misc/json.h>
+#include <nel/misc/time_nl.h>
+
+#include <gtest/gtest.h>
+
+#include <set>
+
+using NLMISC::CJsonValue;
+
+namespace {
+
+/// A call that must succeed; its result
+CJsonValue ok(CCtrlTestClient &client, const std::string &method, const CJsonValue &args = CJsonValue(), int timeoutMs = 60000)
+{
+	const SCtrlAnswer answer = client.call(method, args, timeoutMs);
+	EXPECT_TRUE(answer.Ok) << method << " " << args.toString() << ": " << answer.Error;
+	return answer.Result;
+}
+
+/// A call that must fail; its error
+std::string refused(CCtrlTestClient &client, const std::string &method, const CJsonValue &args = CJsonValue())
+{
+	const SCtrlAnswer answer = client.call(method, args);
+	EXPECT_FALSE(answer.Ok) << method << " " << args.toString() << " was not refused: " << answer.Result.toString();
+	return answer.Error;
+}
+
+/// The material of a name in material.tree
+uint64 materialId(const CJsonValue &tree, const std::string &name)
+{
+	const CJsonValue &materials = tree.get("materials");
+	for (uint i = 0; i < materials.size(); ++i)
+	{
+		if (materials.at(i).get("name").getString() == name)
+			return (uint64)materials.at(i).get("id").getInt(0);
+	}
+	return 0;
+}
+
+const CJsonValue &paramOf(const CJsonValue &get, const std::string &name)
+{
+	const CJsonValue &params = get.get("params");
+	for (uint i = 0; i < params.size(); ++i)
+	{
+		if (params.at(i).get("name").getString() == name)
+			return params.at(i);
+	}
+	return CJsonValue::null();
+}
+
+/// The events of kinds since an index, waiting up to waitMs for a first one
+CJsonValue events(CCtrlTestClient &client, const std::vector<std::string> &kinds, uint64 from, int waitMs)
+{
+	CJsonValue args = CJsonValue::object();
+	CJsonValue list = CJsonValue::array();
+	for (const std::string &kind : kinds)
+		list.push(CJsonValue(kind));
+	args.set("kinds", list);
+	args.set("from_idx", from);
+	args.set("wait_ms", (sint32)waitMs);
+	return ok(client, "ctrl.events", args, waitMs + 10000).get("events");
+}
+
+uint64 nextEvent(CCtrlTestClient &client)
+{
+	return (uint64)ok(client, "ctrl.events", json("{\"last\": 1}")).get("next_idx").getInt(1);
+}
+
+bool hasEvent(const CJsonValue &list, const std::string &kind, const std::string &contains = std::string())
+{
+	for (uint i = 0; i < list.size(); ++i)
+	{
+		if (list.at(i).get("kind").getString() == kind && (contains.empty() || list.at(i).get("data").toString().find(contains) != std::string::npos))
+			return true;
+	}
+	return false;
+}
+
+QImage screenshot(CCtrlTestClient &client, const CJsonValue &args = CJsonValue())
+{
+	const SCtrlAnswer answer = client.call("view.screenshot", args);
+	EXPECT_TRUE(answer.Ok) << answer.Error;
+	if (!answer.Ok || answer.Data.empty())
+		return QImage();
+	EXPECT_EQ(answer.Data[0].first, "image/png");
+	return decodeImage(answer.Data[0].second);
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------------------------
+
+TEST(MtledCtrl, AppProjectAndDocuments)
+{
+	CCtrlFixture f;
+	f.Editor.Project.writeObjModel("models/crate.obj");
+	f.Editor.Project.writeGltfModel("models/quads.gltf");
+	f.Editor.Project.writeTexture("textures/stone.png", QColor(90, 90, 90), QColor(140, 140, 140));
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		EXPECT_EQ(client.hello().get("kind").getString(), "nl_material_editor");
+		EXPECT_TRUE(client.hello().get("trusted").getBool());
+
+		const CJsonValue info = ok(client, "app.info");
+		EXPECT_EQ(info.get("program").getString(), "nl_material_editor");
+		EXPECT_TRUE(info.get("trusted").getBool());
+		EXPECT_TRUE(info.get("offscreen").getBool());
+		CJsonValue state = ok(client, "app.state");
+		EXPECT_EQ(state.get("documents").size(), 0u);
+		EXPECT_FALSE(state.get("busy").getBool());
+		EXPECT_FALSE(state.get("project").get("graphics").getString().empty());
+		EXPECT_TRUE(ok(client, "app.settings").get("store").getString().find("settings.ini") != std::string::npos);
+
+		EXPECT_EQ(ok(client, "project.info").get("problem").getString(), "");
+		const CJsonValue list = ok(client, "project.list", json("{\"folder\": \"models\"}"));
+		ASSERT_EQ(list.get("models").size(), 2u) << list.toString();
+		EXPECT_EQ(list.get("models").at(0).get("state").getString(), "closed");
+		const CJsonValue found = ok(client, "project.search", json("{\"pattern\": \"crate\"}"));
+		ASSERT_EQ(found.get("models").size(), 1u) << found.toString();
+		EXPECT_EQ(found.get("models").at(0).get("path").getString(), "models/crate.obj");
+		EXPECT_TRUE(found.get("complete").getBool());
+		EXPECT_EQ(ok(client, "project.search", json("{\"pattern\": \"*.gltf\"}")).get("models").size(), 1u);
+		EXPECT_TRUE(refused(client, "project.list", json("{\"folder\": \"../..\"}")).find("outside the graphics folder") != std::string::npos);
+
+		const uint64 from = nextEvent(client);
+		const CJsonValue opened = ok(client, "doc.open", json("{\"path\": \"models/crate.obj\", \"timeout_ms\": 60000}"), 70000);
+		EXPECT_TRUE(opened.get("loaded").getBool());
+		EXPECT_TRUE(opened.get("active").getBool());
+		// Wood and Stone, and the importer's default material
+		EXPECT_GE(opened.get("materials").getInt(0), 2);
+		const CJsonValue seen = events(client, std::vector<std::string> { "load_started", "document_opened", "document_activated" }, from, 0);
+		EXPECT_TRUE(hasEvent(seen, "document_opened", "crate.obj")) << seen.toString();
+		EXPECT_TRUE(hasEvent(seen, "document_activated", "crate.obj")) << seen.toString();
+
+		state = ok(client, "app.state");
+		EXPECT_EQ(state.get("active").getString(), "models/crate.obj");
+		EXPECT_EQ(ok(client, "doc.list").get("documents").at(0).get("state").getString(), "loaded");
+		const CJsonValue capabilities = ok(client, "doc.capabilities");
+		EXPECT_TRUE(capabilities.get("can_save").getBool()) << capabilities.toString();
+		EXPECT_FALSE(capabilities.get("capabilities").get("rename").get("available").getBool());
+		EXPECT_EQ(ok(client, "doc.undo_stack").get("count").getInt(-1), 0);
+		EXPECT_TRUE(refused(client, "doc.undo").find("nothing to undo") != std::string::npos);
+		EXPECT_TRUE(refused(client, "doc.open", json("{\"path\": \"models/none.obj\"}")).find("is not a file") != std::string::npos);
+		EXPECT_TRUE(refused(client, "doc.open", json("{\"path\": \"textures/stone.png\"}")).find("not a model file") != std::string::npos);
+
+		// the second model in the background, then shown
+		const CJsonValue background = ok(client, "doc.open", json("{\"path\": \"models/quads.gltf\", \"activate\": false}"), 70000);
+		EXPECT_FALSE(background.get("active").getBool());
+		EXPECT_EQ(ok(client, "app.state").get("active").getString(), "models/crate.obj");
+		EXPECT_TRUE(ok(client, "doc.activate", json("{\"path\": \"models/quads.gltf\"}")).get("active").getBool());
+		EXPECT_TRUE(ok(client, "doc.close", json("{\"path\": \"models/quads.gltf\"}")).has("closed"));
+		ok(client, "doc.activate", json("{\"path\": \"models/crate.obj\"}"));
+
+		// an edit, saved into the scratch project
+		const CJsonValue tree = ok(client, "material.tree");
+		const uint64 wood = materialId(tree, "Wood");
+		ASSERT_NE(wood, 0u) << tree.toString();
+		CJsonValue args = CJsonValue::object().set("material", wood).set("values", json("{\"cDiffuse\": [1, 0, 0]}"));
+		const uint64 dirtyFrom = nextEvent(client);
+		ok(client, "material.set", args);
+		EXPECT_TRUE(hasEvent(events(client, std::vector<std::string> { "dirty_changed" }, dirtyFrom, 5000), "dirty_changed", "true"));
+		EXPECT_TRUE(ok(client, "doc.list").get("documents").at(0).get("dirty").getBool());
+		// the model's NeL metadata sidecar, as the document names it
+		const std::string sidecarName = ok(client, "doc.capabilities").get("sidecar").getString();
+		ASSERT_FALSE(sidecarName.empty());
+		const QString sidecar = f.Editor.Project.file(QString::fromStdString(sidecarName));
+		EXPECT_FALSE(QFileInfo::exists(sidecar));
+		const CJsonValue saved = ok(client, "doc.save");
+		EXPECT_TRUE(saved.get("written").getBool()) << saved.toString();
+		EXPECT_FALSE(saved.get("dirty").getBool());
+		EXPECT_EQ(saved.get("sidecar").getString(), sidecarName);
+		EXPECT_EQ(saved.get("files").at(0).getString(), sidecarName) << saved.toString();
+		EXPECT_TRUE(QFileInfo::exists(sidecar));
+		EXPECT_EQ(ok(client, "doc.undo_stack").get("clean_index").getInt(-1), 1);
+
+		// the file changed on disk: the window's question, answered through the endpoint
+		EXPECT_FALSE(ok(client, "doc.check_disk").get("changed_on_disk").getBool());
+		QThread::msleep(1100);
+		{
+			QFile file(sidecar);
+			ASSERT_TRUE(file.open(QIODevice::Append));
+			file.write("\n");
+		}
+		EXPECT_TRUE(ok(client, "doc.check_disk").get("changed_on_disk").getBool());
+		const CJsonValue reloaded = ok(client, "doc.resolve_disk_change", json("{\"action\": \"reload\"}"));
+		EXPECT_FALSE(reloaded.get("dropped_edits").getBool());
+		EXPECT_FALSE(ok(client, "doc.check_disk").get("changed_on_disk").getBool());
+		EXPECT_TRUE(refused(client, "doc.resolve_disk_change", json("{\"action\": \"overwrite\"}")).find("did not change on disk") != std::string::npos);
+		EXPECT_TRUE(ok(client, "doc.close", json("{\"path\": \"models/crate.obj\"}")).has("closed"));
+		EXPECT_EQ(ok(client, "app.state").get("active").toString(), "null");
+	});
+}
+
+TEST(MtledCtrl, MaterialEdits)
+{
+	CCtrlFixture f;
+	f.Editor.Project.writeObjModel("models/crate.obj");
+	f.Editor.Project.writeTexture("textures/stone.png", QColor(90, 90, 90), QColor(140, 140, 140));
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "doc.open", json("{\"path\": \"models/crate.obj\"}"), 70000);
+		const CJsonValue tree = ok(client, "material.tree");
+		const uint64 wood = materialId(tree, "Wood");
+		const uint64 stone = materialId(tree, "Stone");
+		ASSERT_NE(wood, 0u);
+		ASSERT_NE(stone, 0u);
+
+		// the selection, as a click on the slot of the grid
+		EXPECT_TRUE(refused(client, "material.get").find("no material is selected") != std::string::npos);
+		EXPECT_EQ((uint64)ok(client, "material.select", json("{\"name\": \"Stone\"}")).get("selected").getInt(0), stone);
+		const CJsonValue get = ok(client, "material.get");
+		EXPECT_EQ(get.get("name").getString(), "Stone");
+		const CJsonValue &diffuse = paramOf(get, "cDiffuse");
+		ASSERT_TRUE(diffuse.isObject()) << get.toString().substr(0, 400);
+		EXPECT_TRUE(diffuse.get("enabled").getBool()) << diffuse.toString();
+		EXPECT_EQ(diffuse.get("type").getString(), "color");
+		EXPECT_EQ(get.get("slots").size(), 8u);
+		const CJsonValue compact = ok(client, "material.get", json("{\"keys\": [\"pOpacity\", \"tTexture_1.uOffset\"], \"details\": false}"));
+		ASSERT_EQ(compact.get("params").size(), 2u);
+		EXPECT_FALSE(compact.get("params").at(0).has("label"));
+
+		// several values, one undo step; a refusal keeps nothing of the call
+		ok(client, "material.set", json("{\"values\": {\"cDiffuse\": [0, 1, 0], \"bTwoSided\": true, \"pOpacity\": 0.5}}"));
+		CJsonValue stack = ok(client, "doc.undo_stack");
+		EXPECT_EQ(stack.get("count").getInt(0), 1) << stack.toString();
+		const CJsonValue after = ok(client, "material.get", json("{\"keys\": [\"cDiffuse\", \"bTwoSided\", \"pOpacity\"], \"details\": false}"));
+		EXPECT_EQ(after.get("params").at(0).get("value").toString(), "[0,1,0]");
+		EXPECT_TRUE(after.get("params").at(1).get("value").getBool());
+		EXPECT_NEAR(after.get("params").at(2).get("value").getNumber(), 0.5, 1e-6);
+		EXPECT_TRUE(refused(client, "material.set", json("{\"values\": {\"cNothing\": 1}}")).find("no parameter 'cNothing'") != std::string::npos);
+		EXPECT_TRUE(refused(client, "material.set", json("{\"values\": {\"bTwoSided\": 3}}")).find("true or false") != std::string::npos);
+		EXPECT_TRUE(refused(client, "material.set", json("{\"values\": {\"cDiffuse\": [1, 1]}}")).find("[red, green, blue]") != std::string::npos);
+		EXPECT_TRUE(refused(client, "material.set", json("{\"values\": {\"tTexture_1\": 1}}")).find("material.texture") != std::string::npos);
+		EXPECT_TRUE(refused(client, "material.set", json("{\"values\": {\"bLightMap\": true}}")).size() > 0);
+		EXPECT_TRUE(refused(client, "material.set", json("{\"values\": {\"cDiffuse\": [1, 1, 1]}, \"colour\": 1}")).find("no argument 'colour'") != std::string::npos);
+		EXPECT_EQ(ok(client, "doc.undo_stack").get("count").getInt(0), 1);
+
+		// what the edit built
+		CJsonValue built = ok(client, "material.built");
+		EXPECT_EQ(built.get("diffuse").at(1).getInt(0), 255) << built.toString();
+		EXPECT_TRUE(built.get("double_sided").getBool());
+
+		// the shader type and the presets, as their controls
+		const CJsonValue shader = ok(client, "material.shader", json("{\"shader\": 3}"));
+		EXPECT_FALSE(shader.get("shader").getString().empty());
+		ok(client, "material.shader", json("{\"shader\": 1}"));
+		EXPECT_TRUE(refused(client, "material.shader", json("{\"shader\": 42}")).size() > 0);
+		ok(client, "material.set", json("{\"values\": {\"bAlphaBlend\": true}}"));
+		const CJsonValue preset = ok(client, "material.preset", json("{\"kind\": \"alpha\", \"preset\": \"additive\"}"));
+		EXPECT_TRUE(preset.has("values")) << preset.toString();
+		EXPECT_TRUE(refused(client, "material.preset", json("{\"kind\": \"alpha\", \"preset\": \"glow\"}")).find("blend, additive") != std::string::npos);
+		ok(client, "material.preset", json("{\"kind\": \"stage\", \"preset\": \"single_texture\"}"));
+
+		// a texture of the graphics folder in slot 1, then none
+		const CJsonValue texture = ok(client, "material.texture", json("{\"slot\": 1, \"action\": \"set_file\", \"file\": \"textures/stone.png\"}"));
+		EXPECT_EQ(texture.get("file").get("resolved").getString(), "textures/stone.png") << texture.toString();
+		EXPECT_TRUE(refused(client, "material.texture", json("{\"slot\": 1, \"action\": \"set_file\", \"file\": \"C:/Windows/win.ini\"}")).find("outside the graphics folder")
+		    != std::string::npos);
+		EXPECT_EQ(ok(client, "material.texture", json("{\"slot\": 1, \"action\": \"clear\"}")).get("kind").getString(), "none");
+		ok(client, "material.texture", json("{\"slot\": 2, \"action\": \"set_file\", \"file\": \"textures/stone.png\"}"));
+		const CJsonValue multi = ok(client, "material.texture", json("{\"slot\": 2, \"action\": \"set_kind\", \"kind\": \"multi_bitmap\"}"));
+		EXPECT_EQ(multi.get("kind").getString(), "multi_bitmap");
+		ok(client, "material.texture", json("{\"slot\": 2, \"action\": \"set_multi_file\", \"index\": 3, \"file\": \"models/wood.png\"}"));
+		EXPECT_TRUE(refused(client, "material.texture", json("{\"slot\": 1, \"action\": \"set_multi_file\", \"index\": 1, \"file\": \"models/wood.png\"}"))
+		                .find("not a Multi Bitmap")
+		    != std::string::npos);
+
+		// a generic model binds its materials by name
+		EXPECT_TRUE(refused(client, "material.rename", json("{\"new_name\": \"Rock\"}")).find("not renamed") != std::string::npos);
+		EXPECT_EQ(ok(client, "material.tracks").get("tracks").size(), 0u);
+		EXPECT_TRUE(refused(client, "material.convert").size() > 0);
+
+		// undo it all through Edit > Undo: the model is clean again
+		stack = ok(client, "doc.undo_stack");
+		const sint64 steps = stack.get("index").getInt(0);
+		EXPECT_GE(steps, 8);
+		const CJsonValue undone = ok(client, "doc.undo", CJsonValue::object().set("steps", (sint32)steps));
+		EXPECT_FALSE(undone.get("dirty").getBool()) << undone.toString();
+		EXPECT_EQ(ok(client, "material.get", json("{\"keys\": [\"bTwoSided\"], \"details\": false}")).get("params").at(0).get("value").getBool(), false);
+		EXPECT_EQ(ok(client, "doc.redo").get("steps").getInt(0), 1);
+		EXPECT_TRUE(ok(client, "app.state").get("dirty").size() == 1);
+		EXPECT_TRUE(refused(client, "app.quit").find("unsaved edits") != std::string::npos);
+		ok(client, "doc.undo");
+	});
+}
+
+TEST(MtledCtrl, View)
+{
+	CCtrlFixture f;
+	f.Editor.Project.writeObjModel("models/crate.obj");
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "doc.open", json("{\"path\": \"models/crate.obj\"}"), 70000);
+		const CJsonValue camera = ok(client, "view.camera");
+		const int width = (int)camera.get("view_width").getInt(0);
+		const int height = (int)camera.get("view_height").getInt(0);
+		ASSERT_GT(width, 64);
+		const QImage first = screenshot(client);
+		ASSERT_FALSE(first.isNull());
+		EXPECT_EQ(first.width(), width);
+		EXPECT_EQ(first.height(), height);
+		const QImage sized = screenshot(client, json("{\"width\": 320, \"height\": 200}"));
+		EXPECT_EQ(sized.width(), 320);
+		EXPECT_EQ(sized.height(), 200);
+		const QImage small = screenshot(client, json("{\"max_size\": 100}"));
+		EXPECT_LE(qMax(small.width(), small.height()), 100);
+		EXPECT_TRUE(refused(client, "view.screenshot", json("{\"width\": 320}")).find("both width and height") != std::string::npos);
+		EXPECT_TRUE(refused(client, "view.screenshot", json("{\"width\": 100000, \"height\": 100}")).find("16 to 4096") != std::string::npos);
+
+		// the crate is in the middle of the framed view
+		ok(client, "view.frame");
+		const CJsonValue picked = ok(client, "view.pick", CJsonValue::object().set("x", width / 2).set("y", height / 2));
+		EXPECT_NE(picked.get("material").getInt(0), 0) << picked.toString();
+		const CJsonValue clicked = ok(client, "view.click", CJsonValue::object().set("x", width / 2).set("y", height / 2));
+		EXPECT_EQ(clicked.get("selected").getInt(0), picked.get("material").getInt(0));
+		EXPECT_EQ(ok(client, "view.pick", json("{\"x\": 1, \"y\": 1}")).get("material").getInt(-1), 0);
+		EXPECT_TRUE(refused(client, "view.pick", json("{\"x\": 9000, \"y\": 1}")).find("outside the view") != std::string::npos);
+
+		// the navigation moves the camera through the view's own input
+		const QImage framed = screenshot(client);
+		const std::string before = ok(client, "view.camera").get("position").toString();
+		EXPECT_NE(ok(client, "view.orbit", json("{\"dx\": 80, \"dy\": 20}")).get("position").toString(), before);
+		EXPECT_NE(ok(client, "view.zoom", json("{\"steps\": 2}")).get("target_distance").toString(), "");
+		ok(client, "view.pan", json("{\"dx\": 30}"));
+		ok(client, "view.dolly", json("{\"dy\": 10}"));
+		ok(client, "view.history", json("{\"step\": \"previous\"}"));
+		const CJsonValue placed = ok(client, "view.set_camera", json("{\"position\": [3, -3, 2], \"target\": [0, 0, 0.5]}"));
+		EXPECT_NEAR(placed.get("position").at(0).getNumber(), 3.0, 1e-3);
+		EXPECT_NEAR(placed.get("target").at(2).getNumber(), 0.5, 1e-3);
+		EXPECT_TRUE(refused(client, "view.set_camera", json("{\"position\": [1, 1, 1], \"target\": [1, 1, 1]}")).find("the same point") != std::string::npos);
+		EXPECT_GT(differingPixels(framed, screenshot(client)), 100);
+
+		// an edit shows in the frame
+		ok(client, "view.frame");
+		ok(client, "material.select", json("{\"name\": \"Wood\"}"));
+		const QImage plain = screenshot(client);
+		ok(client, "material.set", json("{\"values\": {\"cDiffuse\": [0, 0, 1]}}"));
+		const QImage blue = screenshot(client);
+		EXPECT_GT(differingPixels(plain, blue), 50);
+		ok(client, "doc.undo");
+		EXPECT_LT(differingPixels(plain, screenshot(client)), 20);
+
+		// background and lights, as the menus of View
+		const CJsonValue lit = ok(client, "view.lighting", json("{\"background\": [200, 30, 30], \"key_light\": false}"));
+		EXPECT_EQ(lit.get("background").toString(), "[200,30,30]");
+		EXPECT_FALSE(lit.get("key_light").getBool());
+		const QImage red = screenshot(client);
+		EXPECT_EQ(QColor(red.pixel(1, 1)).red(), 200);
+		ok(client, "view.lighting", json("{\"key_light\": true}"));
+		EXPECT_EQ(ok(client, "view.texture_set", json("{\"index\": 3}")).get("texture_set").getInt(0), 3);
+		EXPECT_TRUE(refused(client, "view.animation", json("{\"play\": true}")).find("no animation") != std::string::npos);
+		EXPECT_FALSE(ok(client, "view.highlight", json("{\"enabled\": false}")).get("highlight").getBool());
+		EXPECT_TRUE(refused(client, "view.highlight", json("{\"flash\": 1}")).find("highlight is off") != std::string::npos);
+		EXPECT_FALSE(ok(client, "view.state").get("animation").get("available").getBool());
+	});
+}
+
+TEST(MtledCtrl, LoadInProgress)
+{
+	CCtrlFixture f;
+	const QString street = QString::fromUtf8(MTLED_REPO_SOURCE) + "nel/samples/3d/cluster_viewer/max/street.max";
+	ASSERT_TRUE(QFileInfo(street).isFile()) << street.toStdString();
+	QDir().mkpath(f.Editor.Project.file("max"));
+	ASSERT_TRUE(QFile::copy(street, f.Editor.Project.file("max/street.max")));
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		const uint64 from = nextEvent(client);
+		// no time to wait: the load goes on after the answer
+		const std::string late = refused(client, "doc.open", json("{\"path\": \"max/street.max\", \"timeout_ms\": 0}"));
+		EXPECT_TRUE(late.find("did not finish loading within 0 ms") != std::string::npos) << late;
+		// while it loads, the other methods answer, and what needs the model says it loads
+		const CJsonValue state = ok(client, "app.state");
+		const std::string tree = client.call("material.tree", json("{\"path\": \"max/street.max\"}")).Error;
+		if (state.get("busy").getBool())
+		{
+			EXPECT_TRUE(tree.find("still loading") != std::string::npos) << tree;
+			EXPECT_EQ(ok(client, "ctrl.state").get("state").getString(), "loading");
+		}
+		const CJsonValue waited = ok(client, "ctrl.wait_state", json("{\"state\": \"ready\", \"timeout_ms\": 90000}"), 100000);
+		EXPECT_TRUE(waited.get("matched").getBool()) << waited.toString();
+		const CJsonValue opened = events(client, std::vector<std::string> { "document_opened", "document_failed" }, from, 60000);
+		EXPECT_TRUE(hasEvent(opened, "document_opened", "street.max")) << opened.toString();
+		EXPECT_TRUE(ok(client, "material.tree", json("{\"path\": \"max/street.max\"}")).get("materials").isArray());
+		EXPECT_EQ(ok(client, "doc.list").get("documents").at(0).get("state").getString(), "loaded");
+		// open already: at once
+		EXPECT_TRUE(ok(client, "doc.open", json("{\"path\": \"max/street.max\", \"timeout_ms\": 0}")).get("loaded").getBool());
+		EXPECT_FALSE(ok(client, "doc.capabilities").get("kind").getString().empty());
+	});
+}
+
+TEST(MtledCtrl, TrustGate)
+{
+	// what an endpoint without --ctrl-trusted refuses, and that it still looks and edits in memory
+	std::set<std::string> privileged;
+	{
+		CCtrlFixture f(false);
+		f.Editor.Project.writeObjModel("models/crate.obj");
+		QString error;
+		ASSERT_TRUE(f.start(error)) << error.toStdString();
+		f.run([&](CCtrlTestClient &client) {
+			EXPECT_FALSE(client.hello().get("trusted").getBool());
+			const CJsonValue methods = ok(client, "ctrl.methods");
+			EXPECT_FALSE(methods.get("trusted").getBool());
+			for (uint i = 0; i < methods.get("methods").size(); ++i)
+			{
+				const CJsonValue &m = methods.get("methods").at(i);
+				if (m.get("privileged").getBool())
+				{
+					privileged.insert(m.get("name").getString());
+					EXPECT_FALSE(m.get("available").getBool()) << m.get("name").getString();
+				}
+			}
+			for (const char *name : { "doc.save", "doc.save_all", "doc.revert", "doc.resolve_disk_change", "app.quit_discarding", "ui.click", "ui.type", "ui.spinner_drag",
+			         "ui.choose", "ui.key", "ui.action", "ui.menu", "ui.texture_dialog_do", "ui.color_dialog_do", "ctrl.run_command" })
+				EXPECT_TRUE(privileged.count(name)) << name << " is not privileged";
+			for (const std::string &name : privileged)
+			{
+				const std::string error = refused(client, name, CJsonValue::object());
+				EXPECT_TRUE(error.find("runs only in a process started with --ctrl-trusted") != std::string::npos) << name << ": " << error;
+			}
+			// looking, and editing in memory, need no trust
+			ok(client, "doc.open", json("{\"path\": \"models/crate.obj\"}"), 70000);
+			ok(client, "material.select", json("{\"name\": \"Wood\"}"));
+			ok(client, "material.set", json("{\"values\": {\"bTwoSided\": true}}"));
+			EXPECT_FALSE(screenshot(client).isNull());
+			EXPECT_TRUE(ok(client, "ui.tree", json("{\"depth\": 1}")).has("tree"));
+			EXPECT_TRUE(ok(client, "ui.rollout", json("{\"title\": \"NeL Textures\", \"open\": true}")).get("open").getBool());
+			ok(client, "doc.undo");
+		});
+	}
+	ASSERT_FALSE(privileged.empty());
+	// the same methods are not refused for trust in a trusted endpoint (they may want other arguments)
+	CCtrlFixture f(true);
+	f.Editor.Project.writeObjModel("models/crate.obj");
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		EXPECT_TRUE(ok(client, "ctrl.methods").get("trusted").getBool());
+		for (const std::string &name : privileged)
+		{
+			if (name == "app.quit_discarding" || name == "ctrl.run_command")
+				continue;
+			const SCtrlAnswer answer = client.call(name, CJsonValue::object());
+			EXPECT_TRUE(answer.Error.find("--ctrl-trusted") == std::string::npos) << name << ": " << answer.Error;
+		}
+		const SCtrlAnswer command = client.call("ctrl.run_command", json("{\"command\": \"help\"}"));
+		EXPECT_TRUE(command.Error.find("--ctrl-trusted") == std::string::npos) << command.Error;
+	});
+}
+
+TEST(MtledCtrl, LeaseAndArguments)
+{
+	CCtrlFixture f;
+	f.Editor.Project.writeObjModel("models/crate.obj");
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	const std::string name = f.name();
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "doc.open", json("{\"path\": \"models/crate.obj\"}"), 70000);
+		EXPECT_TRUE(ok(client, "ctrl.lease", json("{\"action\": \"status\"}")).get("yours").getBool());
+		CCtrlTestClient other;
+		std::string connectError;
+		ASSERT_TRUE(other.connect(name, connectError)) << connectError;
+		// another connection reads, and does not drive
+		EXPECT_FALSE(screenshot(other).isNull());
+		EXPECT_GE(ok(other, "material.tree").get("materials").size(), 2u);
+		const std::string held = refused(other, "material.select", json("{\"name\": \"Wood\"}"));
+		EXPECT_TRUE(held.find("the lease is held by") != std::string::npos) << held;
+		ok(client, "ctrl.lease", json("{\"action\": \"release\"}"));
+		ok(other, "material.select", json("{\"name\": \"Wood\"}"));
+		other.close();
+		// the lease goes with the connection that held it, once the endpoint saw it close
+		bool mine = false;
+		for (int i = 0; i < 200 && !mine; ++i)
+		{
+			mine = client.call("ctrl.lease", json("{\"action\": \"take\"}")).Ok;
+			if (!mine)
+				QThread::msleep(10);
+		}
+		EXPECT_TRUE(mine);
+
+		// arguments are checked against the schema before a method runs
+		EXPECT_TRUE(refused(client, "doc.undo", json("{\"steps\": 0}")).find("1 to 1000") != std::string::npos);
+		EXPECT_TRUE(refused(client, "doc.undo", json("{\"steps\": 1.5}")).find("whole number") != std::string::npos);
+		EXPECT_TRUE(refused(client, "doc.undo", json("{\"steps\": \"2\"}")).find("whole number") != std::string::npos);
+		EXPECT_TRUE(refused(client, "view.zoom", json("{\"steps\": 1e300}")).find("-50 to 50") != std::string::npos);
+		EXPECT_TRUE(refused(client, "view.zoom").find("needs the argument 'steps'") != std::string::npos);
+		EXPECT_TRUE(refused(client, "view.lighting", json("{\"background\": [1, 2]}")).find("3 to 3 items") != std::string::npos);
+		EXPECT_TRUE(refused(client, "view.lighting", json("{\"background\": [1, 2, 300]}")).find("0 to 255") != std::string::npos);
+		EXPECT_TRUE(refused(client, "material.preset", json("{\"kind\": \"glow\", \"preset\": \"x\"}")).find("one of alpha, stage") != std::string::npos);
+		EXPECT_TRUE(refused(client, "no.such").find("no method 'no.such'") != std::string::npos);
+		EXPECT_TRUE(refused(client, "project.search", CJsonValue::object().set("pattern", std::string(300, 'a'))).find("at most 256 characters") != std::string::npos);
+	});
+}
+
+TEST(MtledCtrl, GraphicsCheckout)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR does not name the graphics checkout";
+	CCtrlFixture f;
+	QString error;
+	ASSERT_TRUE(f.Editor.Project.copyCorpusFile(NLMTLCORPUS::Building, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	const std::string building = NLMTLCORPUS::Building;
+	f.run([&](CCtrlTestClient &client) {
+		const CJsonValue opened = ok(client, "doc.open", CJsonValue::object().set("path", building).set("timeout_ms", 150000), 160000);
+		EXPECT_EQ(opened.get("kind").getString(), "max");
+		const CJsonValue tree = ok(client, "material.tree");
+		uint64 multi = 0;
+		uint64 sub = 0;
+		for (uint i = 0; i < tree.get("materials").size(); ++i)
+		{
+			const CJsonValue &m = tree.get("materials").at(i);
+			if (m.get("kind").getString() == "Multi/Sub-Object" && multi == 0)
+			{
+				multi = (uint64)m.get("id").getInt(0);
+				for (uint k = 0; k < m.get("slots").size() && sub == 0; ++k)
+					sub = (uint64)m.get("slots").at(k).get("material").getInt(0);
+			}
+		}
+		ASSERT_NE(multi, 0u) << tree.toString().substr(0, 600);
+		ASSERT_NE(sub, 0u);
+		ok(client, "material.select", CJsonValue::object().set("material", sub));
+		const CJsonValue get = ok(client, "material.get", CJsonValue::object().set("material", sub));
+		EXPECT_EQ(get.get("kind").getString(), "nel");
+		const CJsonValue slot = get.get("slots").at(0);
+		EXPECT_FALSE(slot.get("file").get("authored").getString().empty()) << slot.toString();
+		EXPECT_TRUE(refused(client, "material.get", CJsonValue::object().set("material", multi)).find("Multi/Sub-Object") != std::string::npos);
+		const QImage frame = screenshot(client);
+		EXPECT_GT(foregroundPixels(frame, QColor(frame.pixel(0, 0))), 200);
+		const CJsonValue built = ok(client, "material.built", CJsonValue::object().set("material", sub));
+		EXPECT_GT(built.get("stages").size(), 0u) << built.toString();
+		EXPECT_TRUE(ok(client, "doc.capabilities").has("capabilities"));
+	});
+}
