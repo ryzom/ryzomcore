@@ -21,6 +21,7 @@
 
 #include "nel/3d/lightmap_scene.h"
 
+#include "nel/misc/common.h"
 #include "nel/misc/file.h"
 
 using namespace NLMISC;
@@ -237,16 +238,51 @@ void CLightmapReceiver::serial(NLMISC::IStream &f)
 // CLightmapScene
 // ***************************************************************************
 
+// The state of a mesh's materials CMaterial::serial does not store, which the lightmap
+// computation reads. Block version 0: the stained glass window flag of each material.
+static void serialMaterialState(NLMISC::IStream &f, CMeshBase::CMeshBaseBuild &baseBuild)
+{
+	uint32 count = (uint32)baseBuild.Materials.size();
+	f.serial(count);
+	if (f.isReading() && count != baseBuild.Materials.size())
+		throw NLMISC::EStream(f, NLMISC::toString("lightmap scene: state of %u materials for a mesh of %u", count, (uint32)baseBuild.Materials.size()));
+	for (uint32 i = 0; i < count; ++i)
+	{
+		bool stainedGlassWindow = baseBuild.Materials[i].getStainedGlassWindow();
+		f.serial(stainedGlassWindow);
+		if (f.isReading())
+			baseBuild.Materials[i].setStainedGlassWindow(stainedGlassWindow);
+	}
+}
+
+// ***************************************************************************
 void CLightmapScene::serial(NLMISC::IStream &f)
 {
+	/*
+	Version 1:
+	    - the material state CMaterial::serial does not store, after the receivers: a block
+	      version, then the state of the materials of each occluder, then of each receiver
+	Version 0:
+	    - base version
+	*/
+
 	// File magic + container version
 	f.serialCheck(NELID("SMLN")); // "NLMS" on disk
-	(void)f.serialVersion(0);
+	sint ver = f.serialVersion(1);
 
 	f.serial(ProjectName);
 	f.serialCont(Lights);
 	f.serialCont(Occluders);
 	f.serialCont(Receivers);
+
+	if (ver >= 1)
+	{
+		(void)f.serialVersion(0);
+		for (size_t i = 0; i < Occluders.size(); ++i)
+			serialMaterialState(f, Occluders[i].BaseBuild);
+		for (size_t i = 0; i < Receivers.size(); ++i)
+			serialMaterialState(f, Receivers[i].BaseBuild);
+	}
 }
 
 // ***************************************************************************

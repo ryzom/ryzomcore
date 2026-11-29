@@ -45,6 +45,8 @@
 #include <nel/3d/seg_remanence_shape.h>
 #include <nel/3d/lightmap_scene.h>
 #include <nel/3d/mesh_lightmapper.h>
+#include <nel/3d/texture_file.h>
+#include <nel/3d/texture_multi_file.h>
 
 #include <nel/pipeline/asset_paths.h>
 #include <nel/pipeline/project_config.h>
@@ -54,6 +56,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <typeinfo>
 #include <vector>
 
 #ifdef NL_OS_WINDOWS
@@ -881,6 +884,205 @@ public:
 	}
 };
 
+/// The bytes of an object's serial (on a copy: serial is not const)
+template <class T>
+std::vector<uint8> serialBytes(const T &object)
+{
+	T copy = object;
+	NLMISC::CMemStream s(false);
+	copy.serial(s);
+	return std::vector<uint8>(s.buffer(), s.buffer() + s.length());
+}
+
+void diffTexture(const NL3D::ITexture *a, const NL3D::ITexture *b, const std::string &where, std::vector<std::string> &out)
+{
+	if (!a || !b)
+	{
+		if (a != b)
+			out.push_back(where + ": one has no texture");
+		return;
+	}
+	if (typeid(*a) != typeid(*b))
+	{
+		out.push_back(where + ": texture class");
+		return;
+	}
+	if (a->getShareName() != b->getShareName())
+		out.push_back(where + ": share name");
+	if (a->getUploadFormat() != b->getUploadFormat() || a->getWrapS() != b->getWrapS() || a->getWrapT() != b->getWrapT()
+	    || a->getMinFilter() != b->getMinFilter() || a->getMagFilter() != b->getMagFilter())
+		out.push_back(where + ": format, wrap or filter");
+	if (a->allowDegradation() != b->allowDegradation() || a->supportSharing() != b->supportSharing())
+		out.push_back(where + ": degradation or sharing");
+	const NL3D::CTextureFile *fa = dynamic_cast<const NL3D::CTextureFile *>(a);
+	const NL3D::CTextureFile *fb = dynamic_cast<const NL3D::CTextureFile *>(b);
+	if (fa && fb)
+	{
+		if (fa->getFileName() != fb->getFileName())
+			out.push_back(where + ": file name");
+		if (fa->getMipMapSkipAtLoad() != fb->getMipMapSkipAtLoad())
+			out.push_back(where + ": mipmap skip at load");
+		if (fa->getEnlargeCanvasNonPOW2Tex() != fb->getEnlargeCanvasNonPOW2Tex())
+			out.push_back(where + ": enlarge canvas");
+		if (fa->getUntrustedMaxSize() != fb->getUntrustedMaxSize())
+			out.push_back(where + ": untrusted max size");
+		if (fa->isInAsyncShareGroup() != fb->isInAsyncShareGroup())
+			out.push_back(where + ": async share group");
+	}
+	const NL3D::CTextureMultiFile *ma = dynamic_cast<const NL3D::CTextureMultiFile *>(a);
+	const NL3D::CTextureMultiFile *mb = dynamic_cast<const NL3D::CTextureMultiFile *>(b);
+	if (ma && mb)
+	{
+		if (ma->getNumFileName() != mb->getNumFileName())
+			out.push_back(where + ": multi file count");
+		else
+			for (uint i = 0; i < ma->getNumFileName(); ++i)
+				if (ma->getFileName(i) != mb->getFileName(i))
+					out.push_back(where + ": multi file name");
+	}
+}
+
+bool sameMatrix(const NLMISC::CMatrix &a, const NLMISC::CMatrix &b)
+{
+	float ma[16], mb[16];
+	a.get(ma);
+	b.get(mb);
+	return memcmp(ma, mb, sizeof(ma)) == 0;
+}
+
+bool samePixels(const NLMISC::CObjectVector<uint8> &a, const NLMISC::CObjectVector<uint8> &b)
+{
+	return a.size() == b.size() && (a.size() == 0 || memcmp(a.getPtr(), b.getPtr(), a.size()) == 0);
+}
+
+void diffMaterial(const NL3D::CMaterial &a, const NL3D::CMaterial &b, const std::string &where, std::vector<std::string> &out)
+{
+	if (a.getShader() != b.getShader())
+		out.push_back(where + ": shader");
+	if (a.getFlags() != b.getFlags())
+		out.push_back(where + ": flags");
+	if (a.getSrcBlend() != b.getSrcBlend() || a.getDstBlend() != b.getDstBlend() || a.getZFunc() != b.getZFunc() || a.getZBias() != b.getZBias())
+		out.push_back(where + ": blend or z");
+	if (a.getColor() != b.getColor() || a.getEmissive() != b.getEmissive() || a.getAmbient() != b.getAmbient() || a.getDiffuse() != b.getDiffuse()
+	    || a.getSpecular() != b.getSpecular() || a.getShininess() != b.getShininess())
+		out.push_back(where + ": colors");
+	if (a.getAlphaTestThreshold() != b.getAlphaTestThreshold())
+		out.push_back(where + ": alpha test threshold");
+	if (a.getStainedGlassWindow() != b.getStainedGlassWindow())
+		out.push_back(where + ": stained glass window");
+	for (uint i = 0; i < NL3D::IDRV_MAT_MAXTEXTURES; ++i)
+	{
+		const std::string stage = where + NLMISC::toString(" stage %u", i);
+		diffTexture(a.getTexture((uint8)i), b.getTexture((uint8)i), stage, out);
+		if (a._TexEnvs[i].EnvPacked != b._TexEnvs[i].EnvPacked || a._TexEnvs[i].ConstantColor != b._TexEnvs[i].ConstantColor)
+			out.push_back(stage + ": texture environment");
+		// The addressing modes mean something (and are initialized and serialized) only with the flag
+		if ((a.getFlags() & NL3D::IDRV_MAT_TEX_ADDR) && a._TexAddrMode[i] != b._TexAddrMode[i])
+			out.push_back(stage + ": texture addressing");
+		if (a.getTexCoordGenMode(i) != b.getTexCoordGenMode(i))
+			out.push_back(stage + ": texture coordinate generation");
+		if (a.isUserTexMatEnabled(i) != b.isUserTexMatEnabled(i)
+		    || (a.isUserTexMatEnabled(i) && !sameMatrix(a.getUserTexMat(i), b.getUserTexMat(i))))
+			out.push_back(stage + ": user texture matrix");
+	}
+	if (a._LightMaps.size() != b._LightMaps.size() || a._LightMapsMulx2 != b._LightMapsMulx2)
+		out.push_back(where + ": lightmaps");
+	else
+		for (size_t i = 0; i < a._LightMaps.size(); ++i)
+		{
+			if (a._LightMaps[i].Factor != b._LightMaps[i].Factor || a._LightMaps[i].LMCAmbient != b._LightMaps[i].LMCAmbient
+			    || a._LightMaps[i].LMCDiffuse != b._LightMaps[i].LMCDiffuse)
+				out.push_back(where + ": lightmap colors");
+			diffTexture(a._LightMaps[i].Texture, b._LightMaps[i].Texture, where + " lightmap", out);
+		}
+}
+
+void diffBaseBuild(const NL3D::CMeshBase::CMeshBaseBuild &a, const NL3D::CMeshBase::CMeshBaseBuild &b, const std::string &where,
+    std::vector<std::string> &out)
+{
+	// Every member but the materials is serialized unconditionally: their bytes tell
+	if (serialBytes(a) != serialBytes(b))
+		out.push_back(where + ": base build bytes");
+	if (a.Materials.size() != b.Materials.size())
+	{
+		out.push_back(where + ": material count");
+		return;
+	}
+	for (size_t m = 0; m < a.Materials.size(); ++m)
+		diffMaterial(a.Materials[m], b.Materials[m], where + NLMISC::toString(" material %u", (uint)m), out);
+}
+
+void diffMeshBuild(const NL3D::CMesh::CMeshBuild &a, const NL3D::CMesh::CMeshBuild &b, const std::string &where,
+    std::vector<std::string> &out)
+{
+	// Every member is serialized unconditionally (the vertex program polymorphically)
+	if (serialBytes(a) != serialBytes(b))
+		out.push_back(where + ": mesh build bytes");
+	if ((a.MeshVertexProgram == nullptr) != (b.MeshVertexProgram == nullptr)
+	    || (a.MeshVertexProgram && typeid(*a.MeshVertexProgram) != typeid(*b.MeshVertexProgram)))
+		out.push_back(where + ": mesh vertex program");
+}
+
+/** What a lightmap scene loses through its file: the differences, field by field, between a
+ *	scene and the same scene saved and loaded again. Members a serial writes unconditionally
+ *	compare by their bytes; the materials, textures and light projectors (whose serials leave
+ *	state out or write it on conditions) compare by their fields.
+ */
+void diffLightmapScenes(const NL3D::CLightmapScene &a, const NL3D::CLightmapScene &b, std::vector<std::string> &out)
+{
+	if (a.ProjectName != b.ProjectName)
+		out.push_back("project name");
+	if (a.Lights.size() != b.Lights.size() || a.Occluders.size() != b.Occluders.size() || a.Receivers.size() != b.Receivers.size())
+	{
+		out.push_back("counts");
+		return;
+	}
+	for (size_t i = 0; i < a.Lights.size(); ++i)
+	{
+		const NL3D::CLightmapLight &la = a.Lights[i];
+		const NL3D::CLightmapLight &lb = b.Lights[i];
+		const std::string where = "light " + la.Name;
+		if (serialBytes(la) != serialBytes(lb))
+			out.push_back(where + ": bytes");
+		if (la.ProjBitmap.getWidth() != lb.ProjBitmap.getWidth() || la.ProjBitmap.getHeight() != lb.ProjBitmap.getHeight()
+		    || (la.ProjBitmap.getWidth() && (la.ProjBitmap.PixelFormat != lb.ProjBitmap.PixelFormat || !samePixels(la.ProjBitmap.getPixels(0), lb.ProjBitmap.getPixels(0)))))
+			out.push_back(where + ": projector");
+	}
+	for (size_t i = 0; i < a.Occluders.size(); ++i)
+	{
+		const std::string where = "occluder " + a.Occluders[i].NodeName;
+		if (a.Occluders[i].NodeName != b.Occluders[i].NodeName)
+			out.push_back(where + ": name");
+		diffMeshBuild(a.Occluders[i].MeshBuild, b.Occluders[i].MeshBuild, where, out);
+		diffBaseBuild(a.Occluders[i].BaseBuild, b.Occluders[i].BaseBuild, where, out);
+	}
+	for (size_t i = 0; i < a.Receivers.size(); ++i)
+	{
+		const NL3D::CLightmapReceiver &ra = a.Receivers[i];
+		const NL3D::CLightmapReceiver &rb = b.Receivers[i];
+		const std::string where = "receiver " + ra.NodeName;
+		if (serialBytes(ra) != serialBytes(rb))
+			out.push_back(where + ": bytes");
+		diffBaseBuild(ra.BaseBuild, rb.BaseBuild, where, out);
+		if (ra.Geoms.size() != rb.Geoms.size())
+		{
+			out.push_back(where + ": geom count");
+			continue;
+		}
+		for (size_t g = 0; g < ra.Geoms.size(); ++g)
+			diffMeshBuild(ra.Geoms[g].MeshBuild, rb.Geoms[g].MeshBuild, where + NLMISC::toString(" geom %u", (uint)g), out);
+	}
+}
+
+/// The scene as its file gives it back
+void saveAndLoad(const NL3D::CLightmapScene &scene, const std::string &path, NL3D::CLightmapScene &out)
+{
+	NL3D::CLightmapScene copy = scene;
+	copy.save(path);
+	out = NL3D::CLightmapScene();
+	out.load(path);
+}
+
 } // namespace
 
 TEST_F(CUTMaxShapeCorpus, LightmapSceneIsWhatTheExporterWrites)
@@ -989,6 +1191,61 @@ TEST_F(CUTMaxShapeCorpus, LightmapsDoNotDependOnReceiverOrderOrThreads)
 	}
 	EXPECT_TRUE(runs[0] == runs[1]) << "one thread and three differ";
 	EXPECT_TRUE(runs[0] == runs[2]) << "the receiver order changes the results";
+}
+
+TEST_F(CUTMaxShapeCorpus, LightmapSceneLoadsBackAsCollected)
+{
+	CScratchDir scratch("max_shape_build_lmscene_back");
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	std::vector<std::string> files(s_LightmapFiles, s_LightmapFiles + sizeof(s_LightmapFiles) / sizeof(s_LightmapFiles[0]));
+	files.push_back("stuff/tryker/decors/constructions/villagec/villagec.max"); // stained glass windows
+	const char *list = getenv("NEL_LM_SCENE_LIST"); // the files of a corpus survey instead, one per line
+	if (list)
+	{
+		files.clear();
+		FILE *f = fopen(list, "r");
+		ASSERT_TRUE(f != nullptr);
+		char buffer[1024];
+		while (fgets(buffer, sizeof(buffer), f))
+		{
+			std::string line(buffer);
+			while (!line.empty() && (line.back() == '\n' || line.back() == '\r' || line.back() == ' '))
+				line.pop_back();
+			if (!line.empty())
+				files.push_back(line);
+		}
+		fclose(f);
+	}
+	uint stained = 0;
+	for (size_t f = 0; f < files.size(); ++f)
+	{
+		SCOPED_TRACE(files[f]);
+		NL3D::CLightmapScene collected;
+		ASSERT_TRUE(collectedLightmapScene(m_Graphics + files[f], collected));
+		NL3D::CLightmapScene loaded;
+		saveAndLoad(collected, scratch.dir() + "back.lmscene", loaded);
+		std::vector<std::string> diffs;
+		diffLightmapScenes(collected, loaded, diffs);
+		// Every difference by its kind (the text after the object), with the first object
+		std::map<std::string, std::pair<uint, std::string>> kinds;
+		for (size_t i = 0; i < diffs.size(); ++i)
+		{
+			const std::string::size_type colon = diffs[i].rfind(": ");
+			std::pair<uint, std::string> &k = kinds[colon == std::string::npos ? diffs[i] : diffs[i].substr(colon + 2)];
+			if (k.first++ == 0)
+				k.second = diffs[i];
+		}
+		std::string text;
+		for (std::map<std::string, std::pair<uint, std::string>>::const_iterator it = kinds.begin(); it != kinds.end(); ++it)
+			text += NLMISC::toString("%u x %s (first: %s)\n", it->second.first, it->first.c_str(), it->second.second.c_str());
+		EXPECT_TRUE(diffs.empty()) << diffs.size() << " differences:\n"
+		                           << text;
+		for (size_t i = 0; i < collected.Occluders.size(); ++i)
+			for (size_t m = 0; m < collected.Occluders[i].BaseBuild.Materials.size(); ++m)
+				stained += collected.Occluders[i].BaseBuild.Materials[m].getStainedGlassWindow() ? 1 : 0;
+	}
+	if (!list)
+		EXPECT_GT(stained, 0u) << "no stained glass window in the files: the test lost its point";
 }
 
 // ---------------------------------------------------------------------------------------------

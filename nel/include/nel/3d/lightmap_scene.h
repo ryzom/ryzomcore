@@ -52,6 +52,9 @@ namespace NL3D
  *
  * Serialization is NeL versioned-binary; every record is versioned independently so the
  * format can evolve without breaking old files (this is a long-lived pipeline contract).
+ * The materials go through CMaterial::serial, the shape format's, which leaves out state the
+ * lightmap computation reads: the container carries that state itself (from version 1, the
+ * stained glass window flag, which tints the light through a transparent occluder).
  */
 
 // ***************************************************************************
@@ -197,6 +200,9 @@ public:
 	std::vector<CLightmapSceneMesh>	Occluders;
 	std::vector<CLightmapReceiver>	Receivers;
 
+	/** Version 1 adds the material state CMaterial::serial does not store (see the file
+	 *	comment); a version 0 file loads with that state at its defaults (no stained glass).
+	 */
 	void serial(NLMISC::IStream &f);
 
 	/// File helpers (throw NLMISC::Exception on failure)

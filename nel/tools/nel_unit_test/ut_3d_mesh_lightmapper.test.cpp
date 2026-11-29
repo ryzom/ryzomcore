@@ -616,6 +616,46 @@ TEST_F(CUTLightmapper, StainedGlassTints)
 			redMinusGreen[k] += (double)px[i] - (double)px[i + 1];
 	}
 	EXPECT_GT(redMinusGreen[0], redMinusGreen[1] + 100.0);
+
+	// The scene file keeps the flag (from version 1 of the lightmap scene): the same results
+	// through it
+	CLightmapScene room = makeRoom(true);
+	room.save(m_Scratch->dir() + "stained.lmscene");
+	CLightmapScene loaded;
+	loaded.load(m_Scratch->dir() + "stained.lmscene");
+	CCollect through = calculateAll(loaded, defaultOptions(), 1);
+	EXPECT_EQ(stained.Bytes, through.Bytes);
+}
+
+TEST_F(CUTLightmapper, VersionZeroSceneFilesLoadWithoutStainedGlass)
+{
+	// A version 0 file: the version 1 bytes with the version 0 container byte and without the
+	// material state block at the end (its version byte, then per occluder and per receiver a
+	// count and one flag per material)
+	CLightmapScene room = makeRoom(true);
+	NLMISC::CMemStream out(false);
+	room.serial(out);
+	std::vector<uint8> bytes(out.buffer(), out.buffer() + out.length());
+	size_t block = 1;
+	for (size_t i = 0; i < room.Occluders.size(); ++i)
+		block += 4 + room.Occluders[i].BaseBuild.Materials.size();
+	for (size_t i = 0; i < room.Receivers.size(); ++i)
+		block += 4 + room.Receivers[i].BaseBuild.Materials.size();
+	ASSERT_GT(bytes.size(), block + 5);
+	ASSERT_EQ(0, memcmp(&bytes[0], "NLMS", 4));
+	ASSERT_EQ(1, bytes[4]);
+	bytes[4] = 0;
+	bytes.resize(bytes.size() - block);
+
+	NLMISC::CMemStream in(true);
+	in.fill(&bytes[0], (uint32)bytes.size());
+	CLightmapScene old;
+	old.serial(in);
+	for (size_t i = 0; i < old.Occluders.size(); ++i)
+		for (size_t m = 0; m < old.Occluders[i].BaseBuild.Materials.size(); ++m)
+			EXPECT_FALSE(old.Occluders[i].BaseBuild.Materials[m].getStainedGlassWindow());
+	// Everything else is in a version 0 file: the results of the room without stained glass
+	EXPECT_EQ(calculateAll(makeRoom(false), defaultOptions()).Bytes, calculateAll(old, defaultOptions()).Bytes);
 }
 
 TEST_F(CUTLightmapper, AnimatedLightHasItsOwnLayer)
@@ -704,20 +744,17 @@ TEST_F(CUTLightmapper, InMemoryResultsWriteTheToolsFiles)
 	    + scenePath + "\" \"" + toolShapes + "\"";
 	ASSERT_EQ(0, NLMISC::launchProgramAndWaitForResult(SLM_TOOL, args, false));
 
-	// The same through the in-memory results, of the scene as the tool reads it (the file does not
-	// keep everything: CMaterial::serial leaves out the stained glass flag)
-	CLightmapScene loaded;
-	loaded.load(scenePath);
+	// The same through the in-memory results
 	const std::string memShapes = m_Scratch->mkdir("mem_shapes");
 	const std::string memLightmaps = m_Scratch->mkdir("mem_lightmaps");
-	CCollect r = calculateAll(loaded, defaultOptions(), 2, true);
-	for (size_t i = 0; i < loaded.Receivers.size(); ++i)
+	CCollect r = calculateAll(scene, defaultOptions(), 2, true);
+	for (size_t i = 0; i < scene.Receivers.size(); ++i)
 	{
-		SLMWRITER::writeLightmapFiles(r.Results[i], memLightmaps, loaded.ProjectName, true);
+		SLMWRITER::writeLightmapFiles(r.Results[i], memLightmaps, scene.ProjectName, true);
 		std::string error;
-		NL3D::IShape *shape = SLMWRITER::buildReceiverShape(loaded.Receivers[i], r.Results[i], error);
+		NL3D::IShape *shape = SLMWRITER::buildReceiverShape(scene.Receivers[i], r.Results[i], error);
 		ASSERT_NE(nullptr, shape) << error;
-		EXPECT_TRUE(SLMWRITER::writeShapeCompat(shape, SLMWRITER::receiverShapePath(loaded.Receivers[i], memShapes, memShapes),
+		EXPECT_TRUE(SLMWRITER::writeShapeCompat(shape, SLMWRITER::receiverShapePath(scene.Receivers[i], memShapes, memShapes),
 		    m_Scratch->dir() + "shape.tmp"));
 		delete shape;
 	}
