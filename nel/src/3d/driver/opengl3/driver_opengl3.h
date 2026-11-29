@@ -1448,6 +1448,8 @@ private:
 	uint						_NumPerPixelLights; // First N lights evaluated per-pixel in PP (0 = all VP)
 	// The factors of the object hold the attenuation of its point and spot lights (setLights)
 	bool						m_LightTableAttenuationInFactors;
+	/// The entry of the light block bound for the draw and the factor of a light slot of the draw
+	void						getDrawLight(uint slot, sint32 &index, float &factor) const;
 	/// Whether the programs of the draw light its point and spot lights as point lights without attenuation
 	bool						drawLightAttenuationInFactors() const;
 	// clang-format on

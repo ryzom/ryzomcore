@@ -569,20 +569,9 @@ void CDriverGL3::uploadObjectUBO()
 	{
 		sint32 lightIdx;
 		float lightFactor;
-		if (_LightTableMode)
-		{
-			lightIdx = (sint32)_LightTableObjIndices[i];
-			lightFactor = _LightMapUBOOverride.Active && _LightMapUBOOverride.ZeroLightFactors
-			    ? 0.0f
-			    : _LightTableObjFactors[i];
-		}
-		else
-		{
-			lightIdx = _LightEnable[i] ? (sint32)i : -1;
-			lightFactor = _LightMapUBOOverride.Active && _LightMapUBOOverride.ZeroLightFactors
-			    ? 0.0f
-			    : 1.0f;
-		}
+		getDrawLight(i, lightIdx, lightFactor);
+		if (_LightMapUBOOverride.Active && _LightMapUBOOverride.ZeroLightFactors)
+			lightFactor = 0.0f;
 
 		if (i < 4)
 		{

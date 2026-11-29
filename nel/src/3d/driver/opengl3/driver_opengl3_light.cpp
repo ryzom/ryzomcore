@@ -409,19 +409,11 @@ void			CDriverGL3::setupLightMapDynamicLighting(bool enable)
 		// Stage the dynamic light into the dedicated 1-light UBO.
 		// During lightmap passes, uploadLightTableUBO() will bind this
 		// instead of the main light table, avoiding pollution of _LightTable.
-		// The per-object UBO references index 0 in this 1-entry table.
-		for (uint i = 0; i < MaxLight; ++i)
-		{
-			_LightTableObjIndices[i] = -1;
-			_LightTableObjFactors[i] = 0.0f;
-		}
-
+		// The per-object UBO references index 0 in this 1-entry table (getDrawLight),
+		// and the lights of the object stay as setLights() gave them, for the
+		// materials of the object drawn after the lightmap
 		if (_LightMapDynamicLightEnabled)
-		{
 			packLightToEntry(_LightMapDynUBOEntry, _LightMapDynamicLight);
-			_LightTableObjIndices[0] = 0; // Index 0 in the 1-entry table
-			_LightTableObjFactors[0] = 1.0f;
-		}
 
 		_LightMapDynUBODirty = true;
 		_UseLightMapDynUBO = true;
@@ -444,6 +436,29 @@ void			CDriverGL3::setupLightMapDynamicLighting(bool enable)
 		// (which is never modified by enableLightInternal, only by the public enableLight API)
 		for (uint i = 0; i < MaxLight; ++i)
 			enableLightInternal(i, _UserLightEnable[i]);
+	}
+}
+
+// ***************************************************************************
+void CDriverGL3::getDrawLight(uint slot, sint32 &index, float &factor) const
+{
+	if (_UseLightMapDynUBO)
+	{
+		// The passes of a lightmap: the lightmap light alone, the one entry of its block
+		index = (slot == 0 && _LightMapDynamicLightEnabled) ? 0 : -1;
+		factor = index < 0 ? 0.0f : 1.0f;
+	}
+	else if (_LightTableMode)
+	{
+		// The table mode: the lights of the object, as setLights() gave them
+		index = (sint32)_LightTableObjIndices[slot];
+		factor = _LightTableObjFactors[slot];
+	}
+	else
+	{
+		// The user lights are the entries of their own block, with their colours as they were set up
+		index = _LightEnable[slot] ? (sint32)slot : -1;
+		factor = 1.0f;
 	}
 }
 

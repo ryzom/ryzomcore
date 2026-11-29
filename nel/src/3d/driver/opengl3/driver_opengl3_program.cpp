@@ -2091,17 +2091,11 @@ void CDriverGL3::setupUniforms(TProgram program)
 				lightIdx = -1;
 				lightFactor = 0.0f;
 			}
-			else if (_LightTableMode)
-			{
-				// Table mode: indices and factors from setLights()
-				lightIdx = (sint32)_LightTableObjIndices[src];
-				lightFactor = _LightTableObjFactors[src];
-			}
 			else
 			{
-				// Non-table mode: trivial mapping, slot src → UBO entry src
-				lightIdx = _LightEnable[src] ? (sint32)src : -1;
-				lightFactor = 1.0f;
+				// Table mode: indices and factors from setLights(); without a table the user
+				// lights, slot src as entry src; the lightmap light during lightmap passes
+				getDrawLight(src, lightIdx, lightFactor);
 			}
 
 			// Lightmap pass > 0: zero all light factors (light added only on pass 0)
