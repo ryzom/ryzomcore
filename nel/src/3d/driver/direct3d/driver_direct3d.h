@@ -982,6 +982,8 @@ public:
 	virtual float			getClipSpaceZMin() const { return 0.f; }
 	virtual void			setupViewMatrix(const CMatrix& mtx);
 	virtual void			setupViewMatrixEx(const CMatrix& mtx, const CVector &cameraPos);
+	// Sets _D3DSpecularWorldTex for the view mtx (the parameter of setupViewMatrix and setupViewMatrixEx)
+	void setupSpecularWorldTex(const CMatrix &mtx);
 	virtual void			setupModelMatrix(const CMatrix& mtx);
 	virtual CMatrix			getViewMatrix() const;
 	virtual	void			forceNormalize(bool normalize);

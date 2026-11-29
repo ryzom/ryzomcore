@@ -160,11 +160,7 @@ void CDriverD3D::setupViewMatrix(const CMatrix& mtx)
 	setMatrix (D3DTS_VIEW, view);
 
 	// Set the spacular matrix
-	CMatrix specularTex;
-	specularTex = mtx;
-	specularTex.setPos(CVector(0.0f,0.0f,0.0f));
-	specularTex.invert();
-	NL_D3D_MATRIX (_D3DSpecularWorldTex, specularTex);
+	setupSpecularWorldTex(mtx);
 
 	updateMatrices ();
 }
@@ -196,24 +192,34 @@ void CDriverD3D::setupViewMatrixEx(const CMatrix& mtx, const CVector &cameraPos)
 	setMatrix (D3DTS_VIEW, view);
 
 	// Set the spacular matrix
-	CMatrix specularTex;
-	specularTex = mtx;
-	NL_D3D_MATRIX (_D3DSpecularWorldTex, specularTex);
-	swap (_D3DSpecularWorldTex._12, _D3DSpecularWorldTex._13);
-	swap (_D3DSpecularWorldTex._22, _D3DSpecularWorldTex._23);
-	swap (_D3DSpecularWorldTex._32, _D3DSpecularWorldTex._33);
-	swap (_D3DSpecularWorldTex._42, _D3DSpecularWorldTex._43);
-	_D3DSpecularWorldTex._41 = 0;
-	_D3DSpecularWorldTex._42 = 0;
-	_D3DSpecularWorldTex._43 = 0;
-
-	D3DXMatrixInverse ( &_D3DSpecularWorldTex, NULL, &_D3DSpecularWorldTex);
-	swap (_D3DSpecularWorldTex._12, _D3DSpecularWorldTex._13);
-	swap (_D3DSpecularWorldTex._22, _D3DSpecularWorldTex._23);
-	swap (_D3DSpecularWorldTex._32, _D3DSpecularWorldTex._33);
-	swap (_D3DSpecularWorldTex._42, _D3DSpecularWorldTex._43);
+	setupSpecularWorldTex(mtx);
 
 	updateMatrices ();
+}
+
+// ***************************************************************************
+
+void CDriverD3D::setupSpecularWorldTex(const CMatrix &mtx)
+{
+	// The reflection vectors of the texture coordinate generation are in the camera space of Direct3D, whose y and z
+	// are the z and y of the view space of NeL; the cube maps are the world's in the same basis (RemapCubeFaceTypeNeL2D3D).
+	// So: swap y and z, the inverse rotation of the view, swap y and z again. setupViewMatrix used the inverse rotation
+	// alone, which matched only views whose rotation keeps y and z apart: a camera set up with setupViewMatrix
+	// reflected otherwise than with setupViewMatrixEx, which the scene uses and which already did this.
+	D3DXMATRIX swapYZ;
+	D3DXMatrixIdentity(&swapYZ);
+	swapYZ._22 = 0;
+	swapYZ._23 = 1;
+	swapYZ._32 = 1;
+	swapYZ._33 = 0;
+	CMatrix invRot = mtx;
+	invRot.setPos(CVector::Null);
+	invRot.invert();
+	D3DXMATRIX invView;
+	NL_D3D_MATRIX(invView, invRot);
+	// row vectors: swap, inverse rotation, swap
+	D3DXMatrixMultiply(&_D3DSpecularWorldTex, &swapYZ, &invView);
+	D3DXMatrixMultiply(&_D3DSpecularWorldTex, &_D3DSpecularWorldTex, &swapYZ);
 }
 
 // ***************************************************************************
