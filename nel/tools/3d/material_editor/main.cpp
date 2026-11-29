@@ -34,6 +34,7 @@
 
 #include "app_log.h"
 #include "command_line.h"
+#include "ctrl/editor_ctrl.h"
 #include "doc/probe.h"
 #include "doc/session.h"
 #include "editor_app.h"
@@ -46,9 +47,11 @@
 #include "viewport/viewport_widget.h"
 
 #include <nel/misc/app_context.h>
+#include <nel/misc/debug.h>
 #include <nel/misc/path.h>
 
 #include <cstdio>
+#include <memory>
 
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
@@ -186,6 +189,29 @@ int main(int argc, char *argv[])
 	editor.useProject(CProject::discover(commandLine.Open, commandLine.Root, commandLine.Graphics));
 	if (!logged)
 		window.showError(QString::fromUtf8(logError.c_str()));
+
+	// the control endpoint, once the window and the session exist; the editor does not run without the
+	// endpoint it was asked for
+	std::unique_ptr<NLMTLCTRL::CEditorCtrl> ctrl;
+	if (commandLine.CtrlListen)
+	{
+		NLMTLCTRL::SCtrlOptions options;
+		options.Name = commandLine.CtrlName;
+		options.Trusted = commandLine.CtrlTrusted;
+		options.Offscreen = commandLine.Offscreen;
+		options.LogPath = logged ? QString::fromUtf8(logPath.c_str()) : QString();
+		ctrl.reset(new NLMTLCTRL::CEditorCtrl(&editor, &settings));
+		if (!ctrl->start(options, error))
+		{
+			const QString message = QString("The control endpoint '%1' (--ctrl-listen) could not start: %2. The editor does not run without the endpoint it was "
+			                                "asked for: start it with another name (--ctrl-listen=<name>) or without the option.")
+			                            .arg(options.Name, error);
+			nlwarning("Material editor: %s", message.toUtf8().constData());
+			printLine(stderr, message);
+			return 1;
+		}
+		QObject::connect(ctrl.get(), &NLMTLCTRL::CEditorCtrl::quitRequested, &app, []() { QApplication::exit(0); });
+	}
 	if (!commandLine.Open.isEmpty() && window.project().canBrowse() && !window.openPath(commandLine.Open, error))
 		window.showError(error);
 
@@ -210,5 +236,8 @@ int main(int argc, char *argv[])
 	}
 
 	window.show();
-	return app.exec();
+	const int exitCode = app.exec();
+	if (ctrl)
+		ctrl->stop(ctrl->exitReason().isEmpty() ? QString("the window was closed") : ctrl->exitReason());
+	return exitCode;
 }

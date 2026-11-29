@@ -88,6 +88,10 @@ ADD_SUBDIRECTORY(doc)
 TARGET_SOURCES(nl_material_editor_lib PRIVATE ui/document_binding.cpp ui/document_binding.h)
 TARGET_LINK_LIBRARIES(nl_material_editor_lib PUBLIC nl_material_editor_doc)
 
+# the control endpoint (--ctrl-listen), for nel_mcp and the tests that drive the editor
+ADD_SUBDIRECTORY(ctrl)
+TARGET_LINK_LIBRARIES(nl_material_editor PRIVATE nl_material_editor_ctrl)
+
 IF(WITH_NEL_TESTS)
   ADD_SUBDIRECTORY(tests)
 ENDIF()

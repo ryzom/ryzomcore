@@ -1,0 +1,285 @@
+/**
+ * \file ctrl_app.cpp
+ * \brief The app methods of the control endpoint: what the editor is, its state, its settings, the
+ * size of its window, and quitting.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+// before the NeL headers, which bring the X11 ones on Linux
+#include <QApplication>
+#include <QDir>
+#include <QGuiApplication>
+#include <QSettings>
+#include <QStatusBar>
+
+#include "ctrl/ctrl_method.h"
+#include "ctrl/editor_ctrl.h"
+
+#include "doc/document.h"
+#include "doc/session.h"
+#include "editor_settings.h"
+#include "project.h"
+#include "theme.h"
+#include "ui/main_window.h"
+#include "ui/session_controller.h"
+#include "viewport/viewport_widget.h"
+
+#include <nel/misc/ctrl_endpoint.h>
+
+#ifdef HAVE_CONFIG_H
+#include "config.h"
+#endif
+
+using NLMISC::CCtrlCall;
+using NLMISC::CJsonValue;
+
+namespace NLMTLCTRL {
+
+namespace {
+
+CJsonValue colourJson(const NLMISC::CRGBA &colour)
+{
+	CJsonValue rgb = CJsonValue::array();
+	rgb.push(CJsonValue((uint32)colour.R));
+	rgb.push(CJsonValue((uint32)colour.G));
+	rgb.push(CJsonValue((uint32)colour.B));
+	return rgb;
+}
+
+const char *themeName(TTheme theme)
+{
+	switch (theme)
+	{
+	case ThemeLight: return "light";
+	case ThemeDark: return "dark";
+	default: return "system";
+	}
+}
+
+CJsonValue viewJson(CEditorCtrl &ctrl)
+{
+	CViewportWidget *viewport = ctrl.window()->viewport();
+	CJsonValue view = CJsonValue::object();
+	view.set("ready", viewport->isReady());
+	view.set("driver", viewportDriverName(viewport->driverChoice()));
+	view.set("hidden_window", viewport->drawsIntoHiddenWindow());
+	if (!viewport->problem().isEmpty())
+		view.set("problem", toJson(viewport->problem()));
+	view.set("width", (uint32)viewport->core().width());
+	view.set("height", (uint32)viewport->core().height());
+	view.set("frame", (uint64)ctrl.frame());
+	return view;
+}
+
+void methodInfo(CEditorCtrl &ctrl, CCtrlCall &call)
+{
+	CJsonValue r = CJsonValue::object();
+	r.set("program", "nl_material_editor");
+#ifdef NL_VERSION
+	r.set("version", NL_VERSION);
+#endif
+#ifdef REVISION
+	r.set("build", REVISION);
+#endif
+#ifdef BUILD_DATE
+	r.set("build_date", BUILD_DATE);
+#endif
+	r.set("qt", qVersion());
+	r.set("platform", toJson(QGuiApplication::platformName()));
+	r.set("executable", toJson(QDir::toNativeSeparators(QCoreApplication::applicationFilePath())));
+	r.set("endpoint", toJson(ctrl.options().Name));
+	r.set("trusted", ctrl.isTrusted());
+	r.set("offscreen", ctrl.options().Offscreen);
+	if (!ctrl.options().LogPath.isEmpty())
+		r.set("log", toJson(QDir::toNativeSeparators(ctrl.options().LogPath)));
+	r.set("view", viewJson(ctrl));
+	call.reply(r);
+}
+
+void methodState(CEditorCtrl &ctrl, CCtrlCall &call)
+{
+	CMainWindow *window = ctrl.window();
+	const CProject &project = window->project();
+	CJsonValue r = CJsonValue::object();
+	CJsonValue p = CJsonValue::object();
+	p.set("root", toJson(project.root()));
+	p.set("graphics", toJson(project.graphics()));
+	if (!project.canBrowse())
+		p.set("problem", toJson(project.problem()));
+	p.set("folder", toJson(relativeToGraphics(ctrl, window->currentFolder())));
+	p.set("model", toJson(relativeToGraphics(ctrl, window->currentModel())));
+	r.set("project", p);
+
+	r.set("documents", documentsJson(ctrl));
+	CSessionController *controller = ctrl.controller();
+	IEditorDocument *active = controller ? controller->activeDocument() : nullptr;
+	r.set("active", active ? toJson(relativeToGraphics(ctrl, active->path())) : CJsonValue());
+	CJsonValue selection = CJsonValue();
+	SMaterialEntry entry;
+	if (active && controller->editedMaterial() != 0 && active->materials()->entry(controller->editedMaterial(), entry))
+	{
+		selection = CJsonValue::object();
+		selection.set("material", (uint64)entry.Id);
+		selection.set("name", toJson(entry.Name));
+		selection.set("kind", toJson(SMaterialEntry::kindName(entry.Kind)));
+		if (entry.Parent != 0)
+		{
+			selection.set("parent", (uint64)entry.Parent);
+			selection.set("slot", (sint32)(entry.ParentSlot + 1));
+		}
+	}
+	r.set("selection", selection);
+	QStringList loading;
+	QStringList dirty;
+	for (NLMTLDOC::CDocument *document : ctrl.documents()->documents())
+	{
+		if (document->isLoading())
+			loading << relativeToGraphics(ctrl, document->path());
+		if (document->isDirty())
+			dirty << relativeToGraphics(ctrl, document->path());
+	}
+	r.set("loading", toJson(loading));
+	r.set("busy", !loading.isEmpty());
+	r.set("dirty", toJson(dirty));
+	r.set("error", toJson(window->errorText()));
+	r.set("status", toJson(window->statusBar()->currentMessage()));
+	r.set("title", toJson(window->windowTitle()));
+	QWidget *modal = CEditorCtrl::modalDialog();
+	r.set("dialog", modal ? toJson(CEditorCtrl::describe(modal)) : CJsonValue());
+	r.set("view", viewJson(ctrl));
+	r.set("quitting", ctrl.isQuitting());
+	call.reply(r);
+}
+
+void methodSettings(CEditorCtrl &ctrl, CCtrlCall &call)
+{
+	CEditorSettings *settings = ctrl.settings();
+	CJsonValue r = CJsonValue::object();
+	r.set("store", toJson(QDir::toNativeSeparators(settings->store()->fileName())));
+	r.set("driver", viewportDriverName(settings->driver()));
+	r.set("driver_of_this_run", viewportDriverName(ctrl.window()->viewport()->driverChoice()));
+	r.set("theme", themeName(settings->theme()));
+	r.set("highlight_selection", settings->highlightSelection());
+	const SViewportOptions options = settings->viewportOptions();
+	CJsonValue view = CJsonValue::object();
+	view.set("background", colourJson(options.Background));
+	view.set("key_light", options.KeyLight);
+	view.set("key_color", colourJson(options.KeyColor));
+	view.set("ambient_color", colourJson(options.AmbientColor));
+	view.set("light_azimuth", (double)options.LightAzimuth);
+	view.set("light_elevation", (double)options.LightElevation);
+	r.set("view", view);
+	r.set("recent_roots", toJson(settings->recentRoots()));
+	const CProject &project = ctrl.window()->project();
+	const QString key = project.root().isEmpty() ? project.graphics() : project.root();
+	r.set("last_folder", toJson(settings->lastFolder(key)));
+	r.set("texture_dialog_folder", toJson(settings->textureDialogFolder()));
+	call.reply(r);
+}
+
+/// Answers once the window had a turn of the event loop to lay itself out at its new size
+struct SResize
+{
+	bool Asked = false;
+};
+
+void methodWindowSize(CEditorCtrl &ctrl, CCtrlCall &call)
+{
+	CMainWindow *window = ctrl.window();
+	if (window->isMaximized() || window->isFullScreen())
+	{
+		call.fail("the window is maximised or full screen: its size is the screen's");
+		return;
+	}
+	window->resize((int)argInt(call, "width", window->width()), (int)argInt(call, "height", window->height()));
+	callState<SResize>(call).Asked = true;
+}
+
+void pollWindowSize(CEditorCtrl &ctrl, CCtrlCall &call)
+{
+	CMainWindow *window = ctrl.window();
+	CJsonValue r = CJsonValue::object();
+	r.set("width", (sint32)window->width());
+	r.set("height", (sint32)window->height());
+	r.set("device_pixel_ratio", window->devicePixelRatioF());
+	r.set("view", viewJson(ctrl));
+	call.reply(r);
+}
+
+void methodQuit(CEditorCtrl &ctrl, CCtrlCall &call, bool discard)
+{
+	const QStringList dirty = ctrl.controller() ? ctrl.controller()->dirtyFiles() : QStringList();
+	if (!dirty.isEmpty() && !discard)
+	{
+		call.fail(toUtf8(QString("%1 %2 unsaved edits: save them (doc.save, doc.save_all), drop them (doc.revert), or quit with app.quit_discarding")
+		                  .arg(dirty.join(", "), dirty.size() == 1 ? "has" : "have")),
+		    CJsonValue::object().set("unsaved", toJson(dirty)));
+		return;
+	}
+	const QString who = fromUtf8(NLMISC::toString("connection %u", ctrl.endpoint()->getCallingConnection()));
+	ctrl.requestQuit(QString("%1 was called by %2").arg(fromUtf8(call.getMethod()), who), discard);
+	CJsonValue r = CJsonValue::object();
+	r.set("quitting", true);
+	r.set("discarded", toJson(discard ? dirty : QStringList()));
+	call.reply(r);
+}
+
+} // namespace
+
+void registerAppMethods(CEditorCtrl &ctrl)
+{
+	CEditorCtrl *c = &ctrl;
+	addMethod(ctrl, "app.info",
+	    "What runs: the program, its version and build, Qt and its platform, the name of the endpoint, whether it is trusted (--ctrl-trusted), whether it runs without a "
+	    "screen (--offscreen), its log file, and the 3D view (driver, ready or why not, size in pixels).",
+	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodInfo(*c, call); });
+	addMethod(ctrl, "app.state",
+	    "The state of the editor: the project (root, graphics folder, or why there is none; the folder of Browse and the model of Models), the open documents with "
+	    "their state (probing, loading with its stage, loaded, failed), the shown one, the material of the Material panel, what loads (busy), the models with unsaved "
+	    "edits, the error of the status bar and its passing message, the title, a dialog that takes the input, the view, and whether the editor is quitting. Paths are "
+	    "relative to the graphics folder.",
+	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodState(*c, call); });
+	addMethod(ctrl, "app.settings",
+	    "The settings of the editor as it keeps them: the store (the user's, or --settings), the driver saved for the next start and the one of this run, the theme, "
+	    "the highlight of the selection, the view (background, key light, its colour and direction, ambient colour; colours as [r, g, b] 0 to 255), the recent roots, "
+	    "the last folder of the project, the last folder of the Select Texture dialog.",
+	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodSettings(*c, call); });
+	addMethod(ctrl, "app.window_size", "Resizes the window as a user drags its border, for pictures of the window at a size (ui.grab) and of the view (view.screenshot); answers with the sizes once it "
+	                                   "is laid out. The size is the window's own, so it is saved as the window's geometry when the editor closes.",
+	    CSchema().integer("width", "The width in pixels, 640 to 7680.", 640, 7680, true).integer("height", "The height in pixels, 400 to 4320.", 400, 4320, true), 0, [c](CCtrlCall &call) { methodWindowSize(*c, call); }, [c](CCtrlCall &call) { pollWindowSize(*c, call); });
+	addMethod(ctrl, "app.dismiss_error",
+	    "Clears the error of the status bar, as its Dismiss button does; the log keeps it.", CSchema(), 0, [c](CCtrlCall &call) {
+		    c->window()->clearError();
+		    call.reply(CJsonValue::object().set("error", ""));
+	    });
+	addMethod(ctrl, "app.quit",
+	    "Closes the window and ends the editor, as its close button does, when no model has unsaved edits; it refuses with their list otherwise (save them, revert them, "
+	    "or app.quit_discarding). The answer comes before the window closes; the endpoint's record says why it ended.",
+	    CSchema(), 0, [c](CCtrlCall &call) { methodQuit(*c, call, false); });
+	addMethod(ctrl, "app.quit_discarding",
+	    "Closes the window and ends the editor, dropping the unsaved edits of every model, as Discard in the question on closing; the answer lists what was dropped. "
+	    "Privileged: unsaved work is lost.",
+	    CSchema(), MethodPrivileged, [c](CCtrlCall &call) { methodQuit(*c, call, true); });
+}
+
+} // namespace NLMTLCTRL

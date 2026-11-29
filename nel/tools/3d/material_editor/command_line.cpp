@@ -26,7 +26,11 @@
 
 #include "command_line.h"
 
+#include <nel/misc/ctrl_protocol.h>
+
 #include <cstring>
+
+const char *const DefaultCtrlName = "nl_material_editor";
 
 namespace {
 
@@ -83,6 +87,33 @@ bool parseCommandLine(const QStringList &arguments, SCommandLine &result, QStrin
 			result.ProbeAllNodes = true;
 			continue;
 		}
+		// the endpoint's name only with '=': the argument after the option is the file to open
+		if (argument == "--ctrl-listen" || argument.startsWith("--ctrl-listen="))
+		{
+			result.CtrlListen = true;
+			result.CtrlName = argument == "--ctrl-listen" ? QString::fromLatin1(DefaultCtrlName) : argument.mid(14);
+			if (result.CtrlName.isEmpty())
+			{
+				error = QString("--ctrl-listen= has an empty name: give --ctrl-listen=<name>, or --ctrl-listen alone for the name %1.").arg(QString::fromLatin1(DefaultCtrlName));
+				return false;
+			}
+			if (!NLMISC::CCtrlRegistry::isValidName(result.CtrlName.toUtf8().constData()))
+			{
+				error = QString("'%1' is not a name for the control endpoint (--ctrl-listen): letters, digits, '_', '-' and '.', 64 at most.").arg(result.CtrlName);
+				return false;
+			}
+			continue;
+		}
+		if (argument == "--ctrl-trusted")
+		{
+			result.CtrlTrusted = true;
+			continue;
+		}
+		if (argument.startsWith("--ctrl-trusted="))
+		{
+			error = "--ctrl-trusted takes no value: give it alone for an endpoint whose privileged methods run, or leave it out.";
+			return false;
+		}
 		// --name value and --name=value
 		QString name = argument;
 		QString value;
@@ -121,6 +152,22 @@ bool parseCommandLine(const QStringList &arguments, SCommandLine &result, QStrin
 		error = QString("Unknown driver '%1': the drivers are opengl, opengl3 and direct3d.").arg(result.Driver);
 		return false;
 	}
+	if (result.CtrlTrusted && !result.CtrlListen)
+	{
+		error = "--ctrl-trusted is about the control endpoint: give --ctrl-listen too, or leave it out.";
+		return false;
+	}
+	if (result.CtrlListen && (!result.Script.isEmpty() || !result.Probe.isEmpty() || !result.WriteIcon.isEmpty()))
+	{
+		error = "--ctrl-listen runs with the window and its event loop: it does not go with --script, --probe or --write-icon.";
+		return false;
+	}
+	// what a trusted endpoint may write is the graphics folder its command line names, never one a file to open chooses
+	if (result.CtrlTrusted && result.Root.isEmpty() && result.Graphics.isEmpty())
+	{
+		error = "--ctrl-trusted needs the project on the command line (--root or --graphics): the folder a trusted endpoint saves into is not chosen by a file to open.";
+		return false;
+	}
 	return true;
 }
 
@@ -141,6 +188,11 @@ QString commandLineUsage()
 	    "  --script <file>     run the commands of a file without showing the window (tests)\n"
 	    "  --offscreen         use the offscreen Qt platform (tests)\n"
 	    "  --settings <file>   keep the settings in this ini file, not in the user's (tests)\n"
+	    "  --ctrl-listen[=<name>]  listen for a control tool on this machine (nel_mcp) on a local pipe of the\n"
+	    "                      user, under this name (nl_material_editor by default); whoever opens it acts\n"
+	    "                      as you in this editor\n"
+	    "  --ctrl-trusted      the control tool may save, drop edits and use every control of the window\n"
+	    "                      (with --ctrl-listen, and --root or --graphics)\n"
 	    "  --write-icon <dir>  write the application icon as PNG files\n"
 	    "  --help              show this text\n");
 }
