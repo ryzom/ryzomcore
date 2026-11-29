@@ -1059,7 +1059,7 @@ enum TCaseClass
  *  pixel, each term is scaled by the colour of the material, the angle and the attenuation, all at most 1. The
  *  bound is 2 + 3 (n - 1) steps for n lights with the sun, the six steps of six lights without ambients that the
  *  review counted; the truncated parts are spread between 0 and 1/255 and scaled down, so that they add up to far
- *  less. Measured on AMD Radeon 780M and NVIDIA GeForce RTX 5070 (Laptop GPU), the same on both, case by case:
+ *  less. Measured on AMD Radeon 610M and NVIDIA GeForce RTX 5070 Laptop GPU, the same on both, case by case:
  *  - scene cases: 0 for the sun alone and with local attenuation where the factors are 255, 1 for one point or
  *    spot light, 2 for one light with an ambient and for three to seven lights;
  *  - the driver test of the slots: 3, its three lights having ambients and factors as low as 90.
