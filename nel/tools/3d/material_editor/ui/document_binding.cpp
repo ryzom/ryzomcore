@@ -1185,27 +1185,41 @@ void CDocumentSessionBinding::close(const QString &path)
 
 QList<NLMTLUI::STextureFolder> CDocumentSessionBinding::textureFolders(const QString &modelPath) const
 {
+	// the workspace projects that export the model first, the others by name, the texture search paths of
+	// nel.cfg no project names, the folder of the model (doc/workspace.h)
 	QList<NLMTLUI::STextureFolder> folders;
-	const QDir graphics(m_Session->graphics());
-	QStringList seen;
-	for (const QString &folder : m_Session->textureFolders())
+	const NLMTLDOC::STextureFolderList list = m_Session->textureFolderList(modelPath);
+	for (const NLMTLDOC::STextureFolderEntry &entry : list.Entries)
 	{
-		NLMTLUI::STextureFolder entry;
-		entry.AbsolutePath = QDir::cleanPath(folder);
-		// DatabaseTextureSearchPaths as nel.cfg lists them: relative to the graphics folder
-		entry.DisplayPath = graphics.relativeFilePath(entry.AbsolutePath) + "/";
-		seen << key(entry.AbsolutePath);
-		folders.append(entry);
-	}
-	if (!modelPath.isEmpty())
-	{
-		NLMTLUI::STextureFolder own;
-		own.AbsolutePath = QFileInfo(modelPath).absolutePath();
-		own.DisplayPath = graphics.relativeFilePath(own.AbsolutePath) + "/ (folder of the model)";
-		if (!seen.contains(key(own.AbsolutePath)))
-			folders.append(own);
+		NLMTLUI::STextureFolder folder;
+		folder.DisplayPath = entry.Display;
+		folder.AbsolutePath = entry.Absolute;
+		folder.Group = entry.Group;
+		folder.ModelProject = entry.ModelProject;
+		folder.Marks = entry.Marks;
+		folder.Missing = entry.Missing;
+		QStringList tip;
+		tip << QString("Named by %1").arg(entry.Sources.join("; "));
+		if (entry.Missing)
+			tip << QString("This folder does not exist: %1").arg(entry.Reason);
+		folder.ToolTip = tip.join("\n");
+		folders.append(folder);
 	}
 	return folders;
+}
+
+IDocumentSession::STextureFolderNotes CDocumentSessionBinding::textureFolderNotes() const
+{
+	const NLMTLDOC::STextureFolderList list = m_Session->textureFolderList(QString());
+	STextureFolderNotes notes;
+	notes.Messages = list.Messages;
+	notes.Details = list.Details;
+	return notes;
+}
+
+void CDocumentSessionBinding::refreshTextureFolders()
+{
+	m_Session->reloadTextureFolders();
 }
 
 QString CDocumentSessionBinding::textureBrowseBase() const

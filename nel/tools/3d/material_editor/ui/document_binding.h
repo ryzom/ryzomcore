@@ -209,6 +209,8 @@ public:
 	QList<IEditorDocument *> documents() const override;
 	void close(const QString &path) override;
 	QList<NLMTLUI::STextureFolder> textureFolders(const QString &modelPath) const override;
+	STextureFolderNotes textureFolderNotes() const override;
+	void refreshTextureFolders() override;
 	QString textureBrowseBase() const override;
 	void setPreferredStorage(bool inFile) override;
 

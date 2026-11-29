@@ -117,6 +117,7 @@ bool CSession::init(const QString &root, const QString &graphics, QString *error
 	{
 		if (error)
 			*error = fromUtf8(err);
+		m_WorkspaceFolders.setProject(m_Root, QString(), QStringList());
 		updateProbeSettings();
 		return false;
 	}
@@ -158,6 +159,7 @@ bool CSession::init(const QString &root, const QString &graphics, QString *error
 	}
 	NLPIPELINE::CProjectConfig::release();
 	m_AssetPaths.setTextureFolders(folders);
+	m_WorkspaceFolders.setProject(m_Root, m_Graphics, textureFolders());
 	updateProbeSettings();
 	return true;
 }

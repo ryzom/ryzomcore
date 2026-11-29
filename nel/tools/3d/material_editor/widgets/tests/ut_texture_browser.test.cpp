@@ -44,7 +44,11 @@
 #include <QMouseEvent>
 #include <QPushButton>
 #include <QSortFilterProxyModel>
+#include <QLabel>
+#include <QPlainTextEdit>
+#include <QToolButton>
 #include <QTreeView>
+#include <QTreeWidget>
 
 #include "test_images.h"
 #include "test_support.h"
@@ -112,9 +116,12 @@ public:
 	void setDialogGeometry(const QByteArray &geometry) override { Geometry = geometry; }
 	QString lastFolder() const override { return Folder; }
 	void setLastFolder(const QString &absoluteFolder) override { Folder = absoluteFolder; }
+	QString lastGroup() const override { return Group; }
+	void setLastGroup(const QString &group) override { Group = group; }
 
 	QByteArray Geometry;
 	QString Folder;
+	QString Group;
 };
 
 /// What a double click on an item does, as the platform sends it
@@ -453,14 +460,14 @@ TEST(CUTMtlTextureSelectDialog, listsTheFoldersAndShowsTheFirst)
 	CTextureSelectDialog dialog(&cache);
 	dialog.setFolders(QList<STextureFolder>() << STextureFolder { QStringLiteral("stuff/a/"), a } << STextureFolder { QStringLiteral("stuff/b/"), b });
 
-	ASSERT_EQ(2, dialog.folderList()->count());
-	EXPECT_EQ(QStringLiteral("stuff/a/"), dialog.folderList()->item(0)->text());
-	EXPECT_EQ(QStringLiteral("stuff/b/"), dialog.folderList()->item(1)->text());
-	EXPECT_EQ(0, dialog.folderList()->currentRow()) << "the first folder is shown";
+	ASSERT_EQ(2, dialog.folderRowCount());
+	EXPECT_EQ(QStringLiteral("stuff/a/"), dialog.folderText(0));
+	EXPECT_EQ(QStringLiteral("stuff/b/"), dialog.folderText(1));
+	EXPECT_EQ(0, dialog.currentFolderRow()) << "the first folder is shown";
 	EXPECT_EQ(a, dialog.currentDirectory());
 	EXPECT_EQ(2, dialog.browser()->fileCount());
 
-	dialog.folderList()->setCurrentRow(1);
+	dialog.setCurrentFolderRow(1);
 	EXPECT_EQ(b, dialog.currentDirectory());
 	EXPECT_EQ(1, dialog.browser()->fileCount());
 	EXPECT_EQ(QStringLiteral("Select Texture"), dialog.windowTitle());
@@ -480,13 +487,13 @@ TEST(CUTMtlTextureSelectDialog, browseEntryOpensAFolderTreeUnderTheBase)
 	dialog.show();
 	QCoreApplication::processEvents();
 
-	ASSERT_EQ(2, dialog.folderList()->count());
+	ASSERT_EQ(2, dialog.folderRowCount());
 	EXPECT_EQ(1, dialog.browseRow());
-	EXPECT_EQ(QStringLiteral("Other folder..."), dialog.folderList()->item(1)->text());
+	EXPECT_EQ(QStringLiteral("Other folder..."), dialog.folderText(1));
 	EXPECT_EQ(QDir::cleanPath(base), dialog.browseBase());
 	EXPECT_FALSE(dialog.folderTree()->isVisibleTo(&dialog)) << "the tree is there when the entry is chosen";
 
-	dialog.folderList()->setCurrentRow(1);
+	dialog.setCurrentFolderRow(1);
 	EXPECT_TRUE(dialog.folderTree()->isVisibleTo(&dialog));
 	EXPECT_EQ(base, dialog.currentDirectory()) << "the base folder is shown first";
 
@@ -498,13 +505,13 @@ TEST(CUTMtlTextureSelectDialog, browseEntryOpensAFolderTreeUnderTheBase)
 	EXPECT_EQ(deep, dialog.currentDirectory()) << "a folder of the tree is shown";
 	EXPECT_EQ(2, dialog.browser()->fileCount());
 
-	dialog.folderList()->setCurrentRow(0);
+	dialog.setCurrentFolderRow(0);
 	EXPECT_EQ(a, dialog.currentDirectory());
 	EXPECT_FALSE(dialog.folderTree()->isVisibleTo(&dialog));
 
 	// without a base there is no entry
 	dialog.setBrowseBase(QString());
-	EXPECT_EQ(1, dialog.folderList()->count());
+	EXPECT_EQ(1, dialog.folderRowCount());
 	EXPECT_EQ(-1, dialog.browseRow());
 }
 
@@ -627,7 +634,7 @@ TEST(CUTMtlTextureSelectDialog, rememberSizeAndLastFolderThroughTheSettings)
 		dialog.setSettings(&settings);
 		EXPECT_EQ(a, dialog.currentDirectory()) << "no last folder yet: the first one";
 		dialog.show();
-		dialog.folderList()->setCurrentRow(1);
+		dialog.setCurrentFolderRow(1);
 		dialog.resize(777, 555);
 		QCoreApplication::processEvents();
 		dialog.cancelButton()->click();
@@ -651,7 +658,7 @@ TEST(CUTMtlTextureSelectDialog, rememberSizeAndLastFolderThroughTheSettings)
 			dialog.setSettings(&settings);
 		}
 		EXPECT_EQ(b, dialog.currentDirectory()) << "the folder shown last";
-		EXPECT_EQ(1, dialog.folderList()->currentRow());
+		EXPECT_EQ(1, dialog.currentFolderRow());
 		dialog.show();
 		QCoreApplication::processEvents();
 		EXPECT_EQ(777, dialog.width());
@@ -695,12 +702,12 @@ TEST(CUTMtlTextureSelectDialog, currentFileSelectsItsFolderAndItself)
 
 	dialog.setCurrentFile(b + QStringLiteral("/b2.png"));
 	EXPECT_EQ(b, dialog.currentDirectory());
-	EXPECT_EQ(1, dialog.folderList()->currentRow());
+	EXPECT_EQ(1, dialog.currentFolderRow());
 	EXPECT_EQ(b + QStringLiteral("/b2.png"), dialog.browser()->selectedFile());
 
 	dialog.setCurrentFile(under + QStringLiteral("/u1.png"));
 	EXPECT_EQ(under, dialog.currentDirectory());
-	EXPECT_EQ(dialog.browseRow(), dialog.folderList()->currentRow()) << "a folder under the base is found in the tree";
+	EXPECT_EQ(dialog.browseRow(), dialog.currentFolderRow()) << "a folder under the base is found in the tree";
 	EXPECT_EQ(under + QStringLiteral("/u1.png"), dialog.browser()->selectedFile());
 
 	// a folder that has no place in the dialog is still shown
@@ -718,6 +725,204 @@ TEST(CUTMtlTextureSelectDialog, aFolderThatIsGoneShowsAnErrorAndAnEmptyGrid)
 	EXPECT_EQ(0, dialog.browser()->fileCount());
 	EXPECT_TRUE(dialog.currentDirectory().isEmpty());
 	EXPECT_FALSE(dialog.selectButton()->isEnabled());
+}
+
+namespace {
+
+/// The folders of two workspace projects (the model's first), one folder in both, a missing one, and a search path
+QList<STextureFolder> groupedFolders(const QString &a, const QString &b, const QString &c, const QString &gone)
+{
+	QList<STextureFolder> folders;
+	STextureFolder f;
+	f.DisplayPath = QStringLiteral("stuff/a/");
+	f.AbsolutePath = a;
+	f.Group = QStringLiteral("common/alpha");
+	f.ModelProject = true;
+	f.Marks = QStringList() << QStringLiteral("map") << QStringLiteral("water");
+	folders << f;
+	f.DisplayPath = QStringLiteral("shared/");
+	f.AbsolutePath = c;
+	f.Marks = QStringList() << QStringLiteral("map");
+	folders << f;
+	f.Group = QStringLiteral("continents/beta");
+	f.ModelProject = false;
+	f.DisplayPath = QStringLiteral("stuff/b/");
+	f.AbsolutePath = b;
+	f.Marks = QStringList() << QStringLiteral("uncompressed");
+	folders << f;
+	f.DisplayPath = QStringLiteral("shared/");
+	f.AbsolutePath = c;
+	f.Marks = QStringList() << QStringLiteral("panoply");
+	folders << f;
+	f.DisplayPath = QStringLiteral("stuff/gone/");
+	f.AbsolutePath = gone;
+	f.Marks = QStringList() << QStringLiteral("map");
+	f.Missing = true;
+	f.ToolTip = QStringLiteral("This folder does not exist: 'stuff/gone': folder 'gone' not found");
+	folders << f;
+	STextureFolder searchPath;
+	searchPath.DisplayPath = QStringLiteral("cfg/");
+	searchPath.AbsolutePath = c;
+	searchPath.Group = QStringLiteral("Texture search paths of nel.cfg");
+	folders << searchPath;
+	return folders;
+}
+
+} // namespace
+
+TEST(CUTMtlTextureSelectDialog, theFoldersOfTheWorkspaceInTheirGroups)
+{
+	CScratchDir dir;
+	const QString a = makeFolder(dir, QStringLiteral("a"), QStringList() << QStringLiteral("a1.png"));
+	const QString b = makeFolder(dir, QStringLiteral("b"), QStringList() << QStringLiteral("b1.png") << QStringLiteral("b2.png"));
+	const QString c = makeFolder(dir, QStringLiteral("c"), QStringList() << QStringLiteral("c1.png"));
+	CThumbnailCache cache(dir.file(QStringLiteral("cache")));
+	CTextureSelectDialog dialog(&cache);
+	dialog.setFolders(groupedFolders(a, b, c, dir.file(QStringLiteral("gone"))));
+	dialog.show();
+	QCoreApplication::processEvents();
+
+	// the groups in the order given, the model's project first and marked
+	EXPECT_EQ(dialog.groups(), QStringList() << QStringLiteral("common/alpha") << QStringLiteral("continents/beta") << QStringLiteral("Texture search paths of nel.cfg"));
+	QTreeWidget *list = dialog.folderList();
+	ASSERT_EQ(list->topLevelItemCount(), 3);
+	EXPECT_EQ(list->topLevelItem(0)->text(1), QStringLiteral("this model's project"));
+	EXPECT_TRUE(list->topLevelItem(0)->isExpanded());
+	EXPECT_FALSE(list->topLevelItem(1)->isExpanded()) << "another project stays closed";
+	EXPECT_EQ(list->topLevelItem(1)->text(1), QString());
+	ASSERT_EQ(dialog.folderRowCount(), 6);
+	EXPECT_EQ(dialog.folderText(0), QStringLiteral("stuff/a/"));
+	EXPECT_EQ(dialog.folderMarks(0), QStringLiteral("map, water"));
+	// a folder two projects name is under each
+	EXPECT_EQ(dialog.folderGroup(1), QStringLiteral("common/alpha"));
+	EXPECT_EQ(dialog.folderGroup(3), QStringLiteral("continents/beta"));
+	// a missing folder says so, greyed, with the reason as tooltip
+	EXPECT_EQ(dialog.folderMarks(4), QStringLiteral("map, missing"));
+	EXPECT_TRUE(dialog.folderItem(4)->font(0).italic());
+	EXPECT_TRUE(dialog.folderItem(4)->toolTip(0).contains(QStringLiteral("does not exist"))) << dialog.folderItem(4)->toolTip(0).toStdString();
+	// the first folder is shown
+	EXPECT_EQ(dialog.currentFolderRow(), 0);
+	EXPECT_EQ(dialog.currentDirectory(), a);
+
+	// a folder of a closed group opens it
+	dialog.setCurrentFolderRow(2);
+	EXPECT_TRUE(list->topLevelItem(1)->isExpanded());
+	EXPECT_EQ(dialog.currentDirectory(), b);
+	EXPECT_EQ(dialog.browser()->fileCount(), 2);
+	// a missing folder: the grid is empty and the status line says why
+	dialog.setCurrentFolderRow(4);
+	EXPECT_EQ(dialog.browser()->fileCount(), 0);
+	EXPECT_EQ(dialog.currentFolderRow(), 4);
+
+	// the filter of the folders: by folder, by mark, by project
+	dialog.setCurrentFolderRow(0);
+	list->topLevelItem(1)->setExpanded(false);
+	dialog.folderFilterEdit()->setText(QStringLiteral("shared"));
+	EXPECT_FALSE(dialog.isFolderRowHidden(1));
+	EXPECT_FALSE(dialog.isFolderRowHidden(3));
+	EXPECT_TRUE(dialog.isFolderRowHidden(0));
+	EXPECT_TRUE(dialog.isFolderRowHidden(2));
+	EXPECT_TRUE(dialog.isFolderRowHidden(5));
+	EXPECT_TRUE(list->topLevelItem(1)->isExpanded()) << "a group with a match opens";
+	dialog.folderFilterEdit()->setText(QStringLiteral("panoply"));
+	EXPECT_FALSE(dialog.isFolderRowHidden(3));
+	EXPECT_TRUE(dialog.isFolderRowHidden(1));
+	dialog.folderFilterEdit()->setText(QStringLiteral("BETA"));
+	EXPECT_FALSE(dialog.isFolderRowHidden(2));
+	EXPECT_FALSE(dialog.isFolderRowHidden(4));
+	EXPECT_TRUE(dialog.isFolderRowHidden(0));
+	// cleared: everything again, the groups open as they were
+	dialog.folderFilterEdit()->clear();
+	for (int row = 0; row < dialog.folderRowCount(); ++row)
+		EXPECT_FALSE(dialog.folderItem(row)->isHidden()) << row;
+	EXPECT_TRUE(list->topLevelItem(0)->isExpanded());
+	EXPECT_FALSE(list->topLevelItem(1)->isExpanded());
+
+	// Refresh asks the application
+	int refreshes = 0;
+	QObject::connect(&dialog, &CTextureSelectDialog::refreshRequested, [&refreshes]() { ++refreshes; });
+	dialog.refreshButton()->click();
+	EXPECT_EQ(refreshes, 1);
+	// new folders keep the folder and its group shown
+	dialog.setCurrentFolderRow(3);
+	QList<STextureFolder> again = groupedFolders(a, b, c, dir.file(QStringLiteral("gone")));
+	again.removeAt(0);
+	dialog.replaceFolders(again);
+	EXPECT_EQ(dialog.currentFolderRow(), 2) << "the shared folder of beta";
+	EXPECT_EQ(dialog.folderGroup(dialog.currentFolderRow()), QStringLiteral("continents/beta"));
+	EXPECT_EQ(dialog.currentDirectory(), c);
+}
+
+TEST(CUTMtlTextureSelectDialog, notesAboveTheFoldersAndTheirDetails)
+{
+	CScratchDir dir;
+	const QString a = makeFolder(dir, QStringLiteral("a"), QStringList() << QStringLiteral("a1.png"));
+	CThumbnailCache cache(dir.file(QStringLiteral("cache")));
+	CTextureSelectDialog dialog(&cache);
+	dialog.setFolders(QList<STextureFolder>() << STextureFolder { QStringLiteral("a/"), a });
+	dialog.show();
+	QCoreApplication::processEvents();
+	EXPECT_FALSE(dialog.notesLabel()->isVisible()) << "nothing to say";
+
+	// no workspace: said once, the folders without groups
+	dialog.setNotes(QStringList() << QStringLiteral("No build workspace: 'R:\\leveldesign\\workspace' does not exist."));
+	EXPECT_TRUE(dialog.notesLabel()->isVisible());
+	EXPECT_TRUE(dialog.notesLabel()->text().contains(QStringLiteral("does not exist")));
+	EXPECT_FALSE(dialog.notesLabel()->text().contains(QStringLiteral("Show them")));
+	EXPECT_TRUE(dialog.groups().isEmpty());
+	EXPECT_EQ(dialog.folderText(0), QStringLiteral("a/"));
+
+	// entries not understood: the count, and each with its file and line under the link
+	const QStringList details = QStringList() << QStringLiteral("continents/fyros/directories.py:57: MapSourceDirectories: \"stuff/\" + ContinentName: not a plain string literal")
+	                                          << QStringLiteral("continents/fyros/directories.py:73: WaterMapSourceDirectories: ...");
+	dialog.setNotes(QStringList() << QStringLiteral("2 entries of the build workspace were not understood and left out."), details);
+	EXPECT_TRUE(dialog.notesLabel()->text().contains(QStringLiteral("Show them")));
+	EXPECT_TRUE(dialog.notesLabel()->toolTip().contains(QStringLiteral("directories.py:57"))) << dialog.notesLabel()->toolTip().toStdString();
+	EXPECT_FALSE(dialog.notesDetails()->isVisible());
+	emit dialog.notesLabel()->linkActivated(QStringLiteral("details"));
+	EXPECT_TRUE(dialog.notesDetails()->isVisible());
+	EXPECT_TRUE(dialog.notesDetails()->toPlainText().contains(QStringLiteral("directories.py:73")));
+	EXPECT_TRUE(dialog.notesLabel()->text().contains(QStringLiteral("Hide them")));
+	emit dialog.notesLabel()->linkActivated(QStringLiteral("details"));
+	EXPECT_FALSE(dialog.notesDetails()->isVisible());
+}
+
+TEST(CUTMtlTextureSelectDialog, theGroupShownLastIsRemembered)
+{
+	CScratchDir dir;
+	const QString a = makeFolder(dir, QStringLiteral("a"), QStringList() << QStringLiteral("a1.png"));
+	const QString b = makeFolder(dir, QStringLiteral("b"), QStringList() << QStringLiteral("b1.png"));
+	const QString c = makeFolder(dir, QStringLiteral("c"), QStringList() << QStringLiteral("c1.png"));
+	CThumbnailCache cache(dir.file(QStringLiteral("cache")));
+	CMemorySettings settings;
+	const QList<STextureFolder> folders = groupedFolders(a, b, c, dir.file(QStringLiteral("gone")));
+	{
+		CTextureSelectDialog dialog(&cache);
+		dialog.setFolders(folders);
+		dialog.setSettings(&settings);
+		dialog.setCurrentFolderRow(3);
+		dialog.cancelButton()->click();
+	}
+	EXPECT_EQ(settings.Folder, c);
+	EXPECT_EQ(settings.Group, QStringLiteral("continents/beta"));
+	{
+		// the shared folder is in both projects: the one of the settings
+		CTextureSelectDialog dialog(&cache);
+		dialog.setFolders(folders);
+		dialog.setSettings(&settings);
+		EXPECT_EQ(dialog.currentFolderRow(), 3);
+		EXPECT_TRUE(dialog.folderList()->topLevelItem(1)->isExpanded());
+	}
+	{
+		// the file of the slot in that folder, without a group: where it comes first, the model's project
+		settings.Group.clear();
+		CTextureSelectDialog dialog(&cache);
+		dialog.setFolders(folders);
+		dialog.setSettings(&settings);
+		dialog.setCurrentFile(c + QStringLiteral("/c1.png"));
+		EXPECT_EQ(dialog.currentFolderRow(), 1);
+		EXPECT_EQ(dialog.browser()->selectedFile(), c + QStringLiteral("/c1.png"));
+	}
 }
 
 TEST(CUTMtlTextureSelectDialog, reviewImages)
@@ -740,7 +945,8 @@ TEST(CUTMtlTextureSelectDialog, reviewImages)
 		CTextureSelectDialog dialog(&cache);
 		dialog.setFolders(QList<STextureFolder>() << STextureFolder { QStringLiteral("stuff/fyros/decors/"), decors } << STextureFolder { QStringLiteral("stuff/fyros/agents/"), base + QStringLiteral("/stuff/fyros/agents") } << STextureFolder { QStringLiteral("sfx/maps/"), base + QStringLiteral("/sfx/maps") });
 		dialog.setBrowseBase(base, QStringLiteral("Other folder..."));
-		dialog.resize(900, 520);
+		// the grid of 4 by 3 thumbnails beside the folders
+		dialog.resize(1000, 560);
 		dialog.show();
 		QCoreApplication::processEvents();
 		// the thumbnails of the files on the screen are made, the others when they are scrolled to
@@ -753,7 +959,7 @@ TEST(CUTMtlTextureSelectDialog, reviewImages)
 		ASSERT_GE(broken, 0);
 		EXPECT_TRUE(dialog.browser()->textureModel()->index(broken, 0).data(CTextureListModel::BrokenRole).toBool());
 
-		dialog.folderList()->setCurrentRow(dialog.browseRow());
+		dialog.setCurrentFolderRow(dialog.browseRow());
 		QCoreApplication::processEvents();
 		saveWidget(&dialog, QStringLiteral("texture_select_dialog_tree"));
 	}
@@ -779,7 +985,7 @@ TEST(CUTMtlTextureSelectDialog, reviewImages)
 		folders << STextureFolder { stuff >= 0 ? path.mid(stuff + 1) + QStringLiteral("/") : path, path };
 	}
 	dialog.setFolders(folders);
-	dialog.resize(900, 580);
+	dialog.resize(1000, 600);
 	dialog.show();
 	QCoreApplication::processEvents();
 	const int expected = dialog.browser()->textureModel()->rowCount();

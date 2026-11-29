@@ -20,6 +20,7 @@ add_test_executable(nl_material_editor_doc_test
   ut_mtled_doc_probe.it.cpp
   ut_mtled_doc_property.test.cpp
   ut_mtled_doc_sidecar.test.cpp
+  ut_mtled_doc_workspace.test.cpp
 )
 target_link_libraries(nl_material_editor_doc_test
   PRIVATE

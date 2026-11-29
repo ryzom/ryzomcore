@@ -39,6 +39,8 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QToolButton>
+#include <QTreeWidget>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -1364,18 +1366,27 @@ void methodTextureDialog(CEditorCtrl &ctrl, CCtrlCall &call)
 	CJsonValue r = CJsonValue::object();
 	r.set("title", toJson(dialog->windowTitle()));
 	CJsonValue folders = CJsonValue::array();
-	QListWidget *list = dialog->folderList();
-	for (int row = 0; row < list->count(); ++row)
+	for (int row = 0; row < dialog->folderRowCount(); ++row)
 	{
 		CJsonValue f = CJsonValue::object();
 		f.set("row", (sint32)row);
-		f.set("text", toJson(list->item(row)->text()));
+		f.set("text", toJson(dialog->folderText(row)));
+		if (!dialog->folderGroup(row).isEmpty())
+			f.set("group", toJson(dialog->folderGroup(row)));
+		if (!dialog->folderMarks(row).isEmpty())
+			f.set("marks", toJson(dialog->folderMarks(row)));
+		if (dialog->isFolderRowHidden(row))
+			f.set("hidden", true);
 		if (row == dialog->browseRow())
 			f.set("browse", true);
 		folders.push(f);
 	}
+	r.set("groups", toJson(dialog->groups()));
 	r.set("folders", folders);
-	r.set("current_folder_row", (sint32)list->currentRow());
+	r.set("current_folder_row", (sint32)dialog->currentFolderRow());
+	r.set("folder_filter", toJson(dialog->folderFilterEdit()->text()));
+	r.set("notes", toJson(dialog->notes()));
+	r.set("not_understood", (sint32)dialog->noteDetails().size());
 	r.set("directory", toJson(relativeToGraphics(ctrl, dialog->currentDirectory())));
 	r.set("filter", toJson(dialog->filterEdit()->text()));
 	NLMTLUI::CTextureBrowser *browser = dialog->browser();
@@ -1417,13 +1428,31 @@ void methodTextureDialogDo(CEditorCtrl &ctrl, CCtrlCall &call)
 	if (action == "folder")
 	{
 		const int row = (int)argInt(call, "row", -1);
-		QListWidget *list = dialog->folderList();
-		if (row < 0 || row >= list->count())
+		QTreeWidget *list = dialog->folderList();
+		if (row < 0 || row >= dialog->folderRowCount())
 		{
-			call.fail(NLMISC::toString("row is 0 to %d (ui.texture_dialog lists the folders)", list->count() - 1));
+			call.fail(NLMISC::toString("row is 0 to %d (ui.texture_dialog lists the folders)", dialog->folderRowCount() - 1));
 			return;
 		}
-		job = clickJob(ctrl, list->viewport(), list->visualItemRect(list->item(row)).center(), Qt::LeftButton, Qt::NoModifier, false);
+		if (dialog->isFolderRowHidden(row))
+		{
+			call.fail("the filter of the folders hides that row: clear it first (action folder_filter with an empty text)");
+			return;
+		}
+		// its group opened and the row scrolled to, as a user opens and scrolls the list first
+		QTreeWidgetItem *item = dialog->folderItem(row);
+		if (item->parent())
+			item->parent()->setExpanded(true);
+		list->scrollToItem(item);
+		job = clickJob(ctrl, list->viewport(), list->visualItemRect(item).center(), Qt::LeftButton, Qt::NoModifier, false);
+	}
+	else if (action == "folder_filter")
+	{
+		typeSteps(*job, dialog->folderFilterEdit(), argText(call, "text"), true, false);
+	}
+	else if (action == "refresh")
+	{
+		job = clickJob(ctrl, dialog->refreshButton(), dialog->refreshButton()->rect().center(), Qt::LeftButton, Qt::NoModifier, false);
 	}
 	else if (action == "file" || action == "open_file")
 	{
@@ -1625,12 +1654,15 @@ void registerUiMethods(CEditorCtrl &ctrl)
 	    CSchema().str("title", "The title of the rollout (NeL Textures...).", true, 128).boolean("open", "Open (true, the default) or closed.", false), 0,
 	    [c](CCtrlCall &call) { methodRollout(*c, call); });
 	addMethod(ctrl, "ui.texture_dialog",
-	    "The Select Texture dialog that is open: its folders (the row of the free browse entry marked), the folder shown, the filter, the files of the grid (broken "
-	    "ones marked), the selected file, and whether Select is enabled.",
+	    "The Select Texture dialog that is open: its groups (the projects of the build workspace, the one that exports the model first; the texture search paths "
+	    "of nel.cfg), its folders by row with their group, their marks (map, uncompressed, panoply, water, missing) and whether the filter of the folders hides "
+	    "them (the row of the free browse entry marked), what it says about the folders (notes; the number of workspace entries not understood), the folder "
+	    "shown, the filters, the files of the grid (broken ones marked), the selected file, and whether Select is enabled.",
 	    CSchema().integer("max", "The most files listed, 1 to 5000 (500 by default).", 1, 5000), looking, [c](CCtrlCall &call) { methodTextureDialog(*c, call); });
-	addMethod(ctrl, "ui.texture_dialog_do", "Acts in the Select Texture dialog as a user does: folder (a click on a row of the folder list), file (a click on a file of the grid), open_file (a double "
-	                                        "click: select and close), filter (typed into the filter field), accept (Select), cancel (Cancel). Privileged.",
-	    CSchema().choice("action", "folder|file|open_file|filter|accept|cancel", "What to do.", true).integer("row", "The row of the folder list, from 0.", 0, 1000).str("file", "The file of the grid by its name.", false, 256).str("text", "The filter.", false, 256), input, [c](CCtrlCall &call) { methodTextureDialogDo(*c, call); }, pollInputStep, cancelInputStep);
+	addMethod(ctrl, "ui.texture_dialog_do", "Acts in the Select Texture dialog as a user does: folder (a click on a row of the folder list, its group opened), folder_filter (typed into the filter of "
+	                                        "the folders), refresh (Refresh: the folders read again), file (a click on a file of the grid), open_file (a double click: "
+	                                        "select and close), filter (typed into the filter of the file names), accept (Select), cancel (Cancel). Privileged.",
+	    CSchema().choice("action", "folder|folder_filter|refresh|file|open_file|filter|accept|cancel", "What to do.", true).integer("row", "The row of the folder list, from 0 (ui.texture_dialog lists them).", 0, 10000).str("file", "The file of the grid by its name.", false, 256).str("text", "The filter.", false, 256), input, [c](CCtrlCall &call) { methodTextureDialogDo(*c, call); }, pollInputStep, cancelInputStep);
 	addMethod(ctrl, "ui.color_dialog",
 	    "The Colour Selector that is open: the swatch it edits, its colour and the one it opened with ([r, g, b] 0 to 255), and the values of its six spinners.",
 	    CSchema(), looking, [c](CCtrlCall &call) { methodColorDialog(*c, call); });

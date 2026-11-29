@@ -264,18 +264,44 @@ void methodTextureFolders(CEditorCtrl &ctrl, CCtrlCall &call)
 	}
 	CJsonValue r = CJsonValue::object();
 	CJsonValue folders = CJsonValue::array();
+	QStringList groups;
 	for (const NLMTLUI::STextureFolder &folder : ctrl.session()->textureFolders(model))
 	{
 		CJsonValue f = CJsonValue::object();
 		f.set("display", toJson(folder.DisplayPath));
 		f.set("path", toJson(relativeToGraphics(ctrl, folder.AbsolutePath)));
 		f.set("exists", QFileInfo(folder.AbsolutePath).isDir());
+		f.set("group", toJson(folder.Group));
+		if (folder.ModelProject)
+			f.set("model_project", true);
+		f.set("marks", toJson(folder.Marks));
+		if (folder.Missing)
+			f.set("missing", true);
+		f.set("where", toJson(folder.ToolTip));
 		folders.push(f);
+		if (!folder.Group.isEmpty() && !groups.contains(folder.Group))
+			groups << folder.Group;
 	}
 	r.set("model", model.isEmpty() ? CJsonValue() : toJson(relativeToGraphics(ctrl, model)));
+	r.set("groups", toJson(groups));
 	r.set("folders", folders);
 	r.set("browse_base", toJson(relativeToGraphics(ctrl, ctrl.session()->textureBrowseBase())));
 	r.set("errors", toJson(ctrl.documents()->textureFolderErrors()));
+	// the build workspace the groups come from, and what the dialog says about it
+	const NLMTLDOC::SWorkspace &workspace = ctrl.documents()->workspaceFolders().workspace();
+	CJsonValue w = CJsonValue::object();
+	w.set("folder", toJson(workspace.Folder));
+	w.set("exists", workspace.Exists);
+	w.set("projects", (sint32)workspace.Projects.size());
+	CJsonValue counts = CJsonValue::object();
+	for (int i = 0; i < NLMTLDOC::WorkspaceListCount; ++i)
+		counts.set(NLMTLDOC::workspaceListName((NLMTLDOC::TWorkspaceList)i), (sint32)workspace.count((NLMTLDOC::TWorkspaceList)i));
+	w.set("folders_per_list", counts);
+	w.set("read_ms", (sint64)workspace.ReadMs);
+	r.set("workspace", w);
+	const IDocumentSession::STextureFolderNotes notes = ctrl.session()->textureFolderNotes();
+	r.set("messages", toJson(notes.Messages));
+	r.set("not_understood", toJson(notes.Details));
 	call.reply(r);
 }
 
@@ -314,8 +340,11 @@ void registerProjectMethods(CEditorCtrl &ctrl)
 	                                  "timeout_ms, and says so.",
 	    CSchema().str("pattern", "The pattern of the file name (wood*.max), or a part of it (armor).", true, 256).str("folder", "Where to search, relative to the graphics folder (the whole graphics folder by default).", false, 1024).integer("max", "The most models found, 1 to 1000 (200 by default).", 1, 1000).integer("timeout_ms", "How long the walk may take, 100 to 300000 ms (20000 by default).", 100, 300000), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodSearch(*c, call); }, [c](CCtrlCall &call) { searchSlice(*c, call); });
 	addMethod(ctrl, "project.texture_folders",
-	    "The folders the Select Texture dialog offers for a model (the shown one by default): the texture search paths of nel.cfg, then the folder of the model; and "
-	    "the folder its free browse entry starts in.",
+	    "The folders the Select Texture dialog offers for a model (the shown one by default), in its groups: the texture folders of the projects of the build "
+	    "workspace (<root>/leveldesign/workspace, the lists of each directories.py; the projects that export the model first, model_project), each with the marks of "
+	    "its lists (map, uncompressed, panoply, water) and missing when it is not on disk; the texture search paths of nel.cfg no project names; the folder of the "
+	    "model. Also the folder its free browse entry starts in, the workspace read, and what the dialog says about it (messages; not_understood: each entry of "
+	    "the workspace that is not a plain string literal, with its file and line).",
 	    documentArgs(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodTextureFolders(*c, call); });
 	addMethod(ctrl, "project.browse", "Selects a folder in Browse, as a user clicks it: Models lists its models.",
 	    CSchema().str("folder", "The folder, relative to the graphics folder.", true, 1024), 0, [c](CCtrlCall &call) { methodBrowse(*c, call); });

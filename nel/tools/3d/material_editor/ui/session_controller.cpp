@@ -75,6 +75,8 @@ public:
 	void setDialogGeometry(const QByteArray &geometry) override { m_Settings->setTextureDialogGeometry(geometry); }
 	QString lastFolder() const override { return m_Settings->textureDialogFolder(); }
 	void setLastFolder(const QString &folder) override { m_Settings->setTextureDialogFolder(folder); }
+	QString lastGroup() const override { return m_Settings->textureDialogGroup(); }
+	void setLastGroup(const QString &group) override { m_Settings->setTextureDialogGroup(group); }
 
 private:
 	CEditorSettings *m_Settings;
@@ -755,8 +757,17 @@ bool CSessionController::chooseTexture(QWidget *parent, const QString &title, co
 	dialog.setWindowTitle(title);
 	const QString model = m_Active ? m_Active->path() : QString();
 	dialog.setFolders(m_Session->textureFolders(model));
+	const IDocumentSession::STextureFolderNotes notes = m_Session->textureFolderNotes();
+	dialog.setNotes(notes.Messages, notes.Details);
 	dialog.setBrowseBase(m_Session->textureBrowseBase());
 	dialog.setSettings(&settings);
+	connect(&dialog, &NLMTLUI::CTextureSelectDialog::refreshRequested, &dialog, [this, &dialog, model]() {
+		// the workspace and the folders read again, the folder shown listed again
+		m_Session->refreshTextureFolders();
+		dialog.replaceFolders(m_Session->textureFolders(model));
+		const IDocumentSession::STextureFolderNotes again = m_Session->textureFolderNotes();
+		dialog.setNotes(again.Messages, again.Details);
+	});
 	if (!currentFile.isEmpty())
 		dialog.setCurrentFile(currentFile);
 	if (m_DialogObserver)

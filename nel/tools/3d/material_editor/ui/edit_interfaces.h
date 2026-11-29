@@ -445,9 +445,21 @@ public:
 	/// Closes a document (its edits are dropped).
 	virtual void close(const QString &path) = 0;
 
-	/// The folders of the Select Texture dialog for a model: the texture search paths of the
-	/// project (DatabaseTextureSearchPaths of graphics/nel.cfg), then the folder of the model.
+	/// The folders of the Select Texture dialog for a model: the texture folders of the projects of
+	/// the build workspace, grouped by project (those that export the model first), the texture search
+	/// paths of the project (DatabaseTextureSearchPaths of graphics/nel.cfg) no project names, then
+	/// the folder of the model.
 	virtual QList<NLMTLUI::STextureFolder> textureFolders(const QString &modelPath) const = 0;
+	/// What the dialog says about its folders once: why there is no workspace, how many entries of it
+	/// were not understood (Details: each of them, with its file and line).
+	struct STextureFolderNotes
+	{
+		QStringList Messages;
+		QStringList Details;
+	};
+	virtual STextureFolderNotes textureFolderNotes() const { return STextureFolderNotes(); }
+	/// Reads the folders again (the Refresh of the dialog).
+	virtual void refreshTextureFolders() { }
 	/// The folder the free browse entry of the dialog starts in: the graphics folder.
 	virtual QString textureBrowseBase() const = 0;
 	/// Where a glTF model that holds NeL data in neither place keeps it, for the models opened after the

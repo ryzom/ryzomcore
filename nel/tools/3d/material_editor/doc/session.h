@@ -53,6 +53,7 @@
 
 #include "doc_types.h"
 #include "probe.h"
+#include "workspace.h"
 
 namespace NLMTLDOC {
 
@@ -98,6 +99,13 @@ public:
 	/// load tells it with the messages of a model (SLoadContext::ConfigMessages): the loads apply no
 	/// configuration of their own.
 	const QStringList &configurationMessages() const { return m_ConfigMessages; }
+	/// The folders of the Select Texture dialog for a model (an absolute path, empty for none): the texture
+	/// folders the build workspace of the project names (<root>/leveldesign/workspace), the texture search
+	/// paths of nel.cfg, the folder of the model; and what the dialog says about them (CWorkspaceFolders).
+	/// The workspace is read at the first call, again after reloadTextureFolders().
+	STextureFolderList textureFolderList(const QString &modelPath) { return m_WorkspaceFolders.list(modelPath); }
+	void reloadTextureFolders() { m_WorkspaceFolders.reload(); }
+	CWorkspaceFolders &workspaceFolders() { return m_WorkspaceFolders; }
 	/// The path rules read every folder once: call this when files may have been added, removed or
 	/// renamed (the window has the focus again, a texture was copied in). open() does it before a load.
 	void forgetListings() { m_AssetPaths.clearCache(); }
@@ -175,6 +183,7 @@ private:
 	NLPIPELINE::CAssetPaths m_AssetPaths;
 	QString m_ConfigError;
 	QStringList m_ConfigMessages;
+	CWorkspaceFolders m_WorkspaceFolders;
 	SDocumentOptions m_Options;
 	CProbe *m_Probe;
 	QString m_ProbeExecutable;
