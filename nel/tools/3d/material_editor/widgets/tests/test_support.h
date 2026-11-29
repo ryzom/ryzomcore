@@ -54,6 +54,8 @@ namespace NLMTLTEST {
 /// Events are sent to the widget directly (QApplication::sendEvent) and never go through the platform: nothing here
 /// can move the real cursor or type into a real window, whatever the platform plugin is.
 void sendMouse(QWidget *widget, QEvent::Type type, const QPoint &pos, Qt::MouseButton button, Qt::MouseButtons buttons, Qt::KeyboardModifiers modifiers = Qt::NoModifier);
+/// The same with a screen position given: for widgets that move under the pointer while they are dragged
+void sendMouseGlobal(QWidget *widget, QEvent::Type type, const QPoint &pos, const QPoint &globalPos, Qt::MouseButton button, Qt::MouseButtons buttons, Qt::KeyboardModifiers modifiers = Qt::NoModifier);
 void mousePress(QWidget *widget, const QPoint &pos, Qt::MouseButton button = Qt::LeftButton, Qt::KeyboardModifiers modifiers = Qt::NoModifier);
 void mouseMove(QWidget *widget, const QPoint &pos, Qt::MouseButtons buttons = Qt::LeftButton, Qt::KeyboardModifiers modifiers = Qt::NoModifier);
 void mouseRelease(QWidget *widget, const QPoint &pos, Qt::MouseButton button = Qt::LeftButton, Qt::KeyboardModifiers modifiers = Qt::NoModifier);

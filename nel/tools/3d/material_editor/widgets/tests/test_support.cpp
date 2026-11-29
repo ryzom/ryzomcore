@@ -44,6 +44,12 @@ void sendMouse(QWidget *widget, QEvent::Type type, const QPoint &pos, Qt::MouseB
 	QApplication::sendEvent(widget, &event);
 }
 
+void sendMouseGlobal(QWidget *widget, QEvent::Type type, const QPoint &pos, const QPoint &globalPos, Qt::MouseButton button, Qt::MouseButtons buttons, Qt::KeyboardModifiers modifiers)
+{
+	QMouseEvent event(type, QPointF(pos), QPointF(globalPos), button, buttons, modifiers);
+	QApplication::sendEvent(widget, &event);
+}
+
 void mousePress(QWidget *widget, const QPoint &pos, Qt::MouseButton button, Qt::KeyboardModifiers modifiers)
 {
 	sendMouse(widget, QEvent::MouseButtonPress, pos, button, button, modifiers);
