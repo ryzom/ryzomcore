@@ -59,52 +59,75 @@ QString CProject::normalisePath(const QString &path)
 	return result;
 }
 
+CProject::SFileSystem CProject::realFileSystem()
+{
+	SFileSystem fileSystem;
+	fileSystem.CurrentDirectory = QDir::currentPath();
+	fileSystem.Exists = [](const QString &path) { return QFileInfo::exists(path); };
+	fileSystem.IsDirectory = [](const QString &path) { return QFileInfo(path).isDir(); };
+	return fileSystem;
+}
+
 QString CProject::findRoot(const QString &start)
+{
+	return findRoot(start, realFileSystem());
+}
+
+QString CProject::findRoot(const QString &start, const SFileSystem &fileSystem)
 {
 	if (start.isEmpty())
 		return QString();
-	QFileInfo info(normalisePath(start));
-	QDir dir = info.isDir() ? QDir(info.absoluteFilePath()) : info.absoluteDir();
+	const QString path = normalisePath(QDir(fileSystem.CurrentDirectory).absoluteFilePath(start));
+	QString dir = fileSystem.IsDirectory(path) ? path : normalisePath(QFileInfo(path).absolutePath());
 	for (;;)
 	{
-		if (QFileInfo(dir.filePath(".nel")).isDir())
-			return normalisePath(dir.absolutePath());
-		if (!dir.cdUp())
+		if (fileSystem.IsDirectory(QDir(dir).filePath(".nel")))
+			return dir;
+		// up by the names, where QDir::cdUp goes: not above the top of a drive, nor to a parent that is no folder
+		const QString parent = normalisePath(QFileInfo(dir).absolutePath());
+		if (QDir(dir).isRoot() || parent == dir || !fileSystem.IsDirectory(parent))
 			return QString();
+		dir = parent;
 	}
 }
 
 CProject CProject::discover(const QString &openPath, const QString &rootOption, const QString &graphicsOption)
 {
+	return discover(openPath, rootOption, graphicsOption, realFileSystem());
+}
+
+CProject CProject::discover(const QString &openPath, const QString &rootOption, const QString &graphicsOption, const SFileSystem &fileSystem)
+{
+	const auto absolute = [&fileSystem](const QString &path) { return normalisePath(QDir(fileSystem.CurrentDirectory).absoluteFilePath(path)); };
 	CProject project;
 	QString startOption;
 	if (!rootOption.isEmpty())
 	{
-		project.m_SearchStart = normalisePath(rootOption);
+		project.m_SearchStart = absolute(rootOption);
 		startOption = "--root";
 	}
 	else if (!openPath.isEmpty())
 	{
-		project.m_SearchStart = normalisePath(openPath);
+		project.m_SearchStart = absolute(openPath);
 		startOption = "the opened path";
 	}
 	else
 	{
-		project.m_SearchStart = normalisePath(QDir::currentPath());
+		project.m_SearchStart = absolute(fileSystem.CurrentDirectory);
 		startOption = "the current directory";
 	}
 
-	if (!QFileInfo::exists(project.m_SearchStart))
+	if (!fileSystem.Exists(project.m_SearchStart))
 	{
 		project.m_Problem = QString("'%1' (%2) does not exist. %3").arg(project.m_SearchStart, startOption, s_RootRule);
 		return project;
 	}
-	project.m_Root = findRoot(project.m_SearchStart);
+	project.m_Root = findRoot(project.m_SearchStart, fileSystem);
 
 	if (!graphicsOption.isEmpty())
 	{
-		project.m_Graphics = normalisePath(graphicsOption);
-		if (!QFileInfo(project.m_Graphics).isDir())
+		project.m_Graphics = absolute(graphicsOption);
+		if (!fileSystem.IsDirectory(project.m_Graphics))
 		{
 			project.m_Problem = QString("The graphics folder '%1' given with --graphics is not a folder.").arg(project.m_Graphics);
 			project.m_Graphics.clear();
@@ -120,7 +143,7 @@ CProject CProject::discover(const QString &openPath, const QString &rootOption, 
 	}
 
 	project.m_Graphics = graphicsOfRoot(project.m_Root);
-	if (!QFileInfo(project.m_Graphics).isDir())
+	if (!fileSystem.IsDirectory(project.m_Graphics))
 	{
 		project.m_Problem = QString("The project root '%1' has no graphics folder: '%2' does not exist. Check out the graphics "
 		                            "into it, or pass --graphics <graphics folder>.")

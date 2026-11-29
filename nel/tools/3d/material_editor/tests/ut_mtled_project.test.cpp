@@ -85,6 +85,99 @@ TEST(CUTMtledProject, rootFromCurrentDirectory)
 	EXPECT_EQ(project.searchStart(), scratch.filePath("project/graphics/characters"));
 }
 
+TEST(CUTMtledProject, rootFromTheFolderOfTheToolsTerminal)
+{
+	// the tools terminal of the quick start (cmd_tools.bat) starts in <root>/.nel/tools, on the real path of the root
+	CScratchDir scratch;
+	makeTestProject(scratch);
+	scratch.make(QStringList() << "project/.nel/tools/");
+	CCurrentDirectory current(scratch.filePath("project/.nel/tools"));
+	const CProject project = CProject::discover(QString(), QString(), QString());
+	EXPECT_TRUE(project.canBrowse()) << project.problem().toStdString();
+	EXPECT_EQ(project.root(), scratch.filePath("project"));
+	EXPECT_EQ(project.graphics(), scratch.filePath("project/graphics"));
+	EXPECT_EQ(project.relativePath(scratch.filePath("project/graphics/landscape/canopy.max")), QString("landscape/canopy.max"));
+}
+
+namespace {
+
+/// The folders (ending with '/') and files given, and that current directory: the disk of a drive this machine does
+/// not have, for CProject::discover
+CProject::SFileSystem givenFileSystem(const QStringList &entries, const QString &currentDirectory)
+{
+	QStringList all;
+	QStringList folders;
+	for (const QString &entry : entries)
+	{
+		all << CProject::normalisePath(entry);
+		if (entry.endsWith('/'))
+			folders << CProject::normalisePath(entry);
+	}
+	CProject::SFileSystem fileSystem;
+	fileSystem.CurrentDirectory = currentDirectory;
+	fileSystem.Exists = [all](const QString &path) { return all.contains(CProject::normalisePath(path), Qt::CaseInsensitive); };
+	fileSystem.IsDirectory = [folders](const QString &path) { return folders.contains(CProject::normalisePath(path), Qt::CaseInsensitive); };
+	return fileSystem;
+}
+
+} // namespace
+
+TEST(CUTMtledProject, noArgumentsBelowARootAtTheTopOfADrive)
+{
+	// The quick start maps its root to a drive (R:, _r_init.bat): in the tools terminal a developer goes to a folder of
+	// the graphics there and starts the editor without arguments. The folders are those of a drive letter no drive of
+	// this machine has, given as values.
+	const QStringList tree = QStringList() << "Q:/"
+	                                       << "Q:/.nel/"
+	                                       << "Q:/.nel/tools/"
+	                                       << "Q:/graphics/"
+	                                       << "Q:/graphics/stuff/"
+	                                       << "Q:/graphics/stuff/fyros/"
+	                                       << "Q:/graphics/stuff/fyros/fy_hof_armor.max";
+	CProject::SFileSystem fileSystem = givenFileSystem(tree, "Q:/graphics/stuff/fyros");
+	const CProject project = CProject::discover(QString(), QString(), QString(), fileSystem);
+	EXPECT_TRUE(project.canBrowse()) << project.problem().toStdString();
+	EXPECT_EQ(project.searchStart(), QString("Q:/graphics/stuff/fyros"));
+	EXPECT_EQ(project.root(), QString("Q:/"));
+	EXPECT_EQ(project.graphics(), QString("Q:/graphics"));
+	EXPECT_EQ(project.relativePath("Q:/graphics/stuff/fyros/fy_hof_armor.max"), QString("stuff/fyros/fy_hof_armor.max"));
+
+	// a file named from there, the start folder of the terminal on the drive, and the top of the drive
+	const CProject opened = CProject::discover("fy_hof_armor.max", QString(), QString(), fileSystem);
+	EXPECT_EQ(opened.searchStart(), QString("Q:/graphics/stuff/fyros/fy_hof_armor.max"));
+	EXPECT_EQ(opened.root(), QString("Q:/"));
+	fileSystem.CurrentDirectory = "Q:/.nel/tools";
+	EXPECT_EQ(CProject::discover(QString(), QString(), QString(), fileSystem).graphics(), QString("Q:/graphics"));
+	fileSystem.CurrentDirectory = "Q:/";
+	EXPECT_EQ(CProject::discover(QString(), QString(), QString(), fileSystem).root(), QString("Q:/"));
+	EXPECT_EQ(CProject::discover(QString(), "Q:/", QString(), fileSystem).graphics(), QString("Q:/graphics"));
+
+	// the same project at the real path of the root gives the same paths inside the graphics folder
+	const QStringList real = QStringList() << "P:/"
+	                                       << "P:/work/"
+	                                       << "P:/work/ryzomcore/"
+	                                       << "P:/work/ryzomcore/.nel/"
+	                                       << "P:/work/ryzomcore/graphics/"
+	                                       << "P:/work/ryzomcore/graphics/stuff/"
+	                                       << "P:/work/ryzomcore/graphics/stuff/fyros/";
+	const CProject atRealPath = CProject::discover(QString(), QString(), QString(), givenFileSystem(real, "P:/work/ryzomcore/graphics/stuff/fyros"));
+	EXPECT_EQ(atRealPath.root(), QString("P:/work/ryzomcore"));
+	EXPECT_EQ(atRealPath.relativePath("P:/work/ryzomcore/graphics/stuff/fyros/fy_hof_armor.max"), QString("stuff/fyros/fy_hof_armor.max"));
+}
+
+TEST(CUTMtledProject, theSearchStopsAtTheTopOfADrive)
+{
+	CProject::SFileSystem fileSystem = givenFileSystem(QStringList() << "Q:/"
+	                                                                 << "Q:/graphics/"
+	                                                                 << "Q:/graphics/stuff/",
+	    "Q:/graphics/stuff");
+	const CProject project = CProject::discover(QString(), QString(), QString(), fileSystem);
+	EXPECT_FALSE(project.canBrowse());
+	EXPECT_TRUE(project.root().isEmpty());
+	EXPECT_TRUE(project.problem().contains("Q:/graphics/stuff")) << project.problem().toStdString();
+	EXPECT_TRUE(project.problem().contains(".nel")) << project.problem().toStdString();
+}
+
 TEST(CUTMtledProject, rootOptionComesFirst)
 {
 	CScratchDir scratch;

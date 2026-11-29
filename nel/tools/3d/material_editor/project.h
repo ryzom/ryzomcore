@@ -29,6 +29,8 @@
 
 #include <QString>
 
+#include <functional>
+
 /**
  * The project root is the nearest folder, from the start of the search upward, that contains a
  * directory named `.nel`; the graphics folder is `<root>/graphics`. The search starts at --root when
@@ -74,6 +76,21 @@ public:
 	bool containsPath(const QString &path) const;
 	/// A path inside the graphics folder relative to it ("" for the folder itself); empty when outside.
 	QString relativePath(const QString &path) const;
+
+	/// What the search reads from the process and the disk: the current directory, whether a path exists
+	/// and whether it is a folder.
+	struct SFileSystem
+	{
+		QString CurrentDirectory;
+		std::function<bool(const QString &)> Exists;
+		std::function<bool(const QString &)> IsDirectory;
+	};
+	/// The current directory of the process and its disk, what discover() and findRoot() read.
+	static SFileSystem realFileSystem();
+	/// discover() and findRoot() on folders given as values (relative paths are relative to its current
+	/// directory): for the tests, on a root at the top of a drive that cannot be made here.
+	static CProject discover(const QString &openPath, const QString &rootOption, const QString &graphicsOption, const SFileSystem &fileSystem);
+	static QString findRoot(const QString &start, const SFileSystem &fileSystem);
 
 	// Seam for the project configuration: graphics/nel.cfg (DatabaseTextureSearchPaths,
 	// RemapExtensions) is read through NLPIPELINE::CProjectConfig once that class has the accessors
