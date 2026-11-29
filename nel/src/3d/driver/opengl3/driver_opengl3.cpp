@@ -390,6 +390,7 @@ CDriverGL3::CDriverGL3()
 #ifdef USE_OPENGLES3
 	m_PPClipPlanes = true; // GL ES 3.0: PP-based clip plane discard, unless setupDisplay finds gl_ClipDistance
 	m_LinkedMegaShaders = true; // GL ES 3.0: always use linked VP+PP programs, SSO not available
+	m_LinkedDesktopGLSL = false; // GL ES 3.0: the linked programs are in the shading language of the context
 	m_SupportSSO = false; // GL ES 3.0: SSO not available (no GL_ARB_separate_shader_objects)
 #else
 	m_PPClipPlanes = false; // GL 3.3: use native gl_ClipDistance (in GLSL 3.30 where ES shaders lack it)

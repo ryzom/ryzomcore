@@ -299,7 +299,7 @@ static const char* WindTreeVPCodeGLSL_UBO_Body =
 	"\n"
 	"  vec3 halfVector = normalize(lightDir + eyeDir);\n"
 	"  float specAngle = max(0.0, dot(normal3, halfVector));\n"
-	"  float specPow = pow(specAngle, shininess);\n"
+	"  float specPow = diffAngle > 0.0 ? pow(specAngle, shininess) : 0.0; // as the LIT of fixed-function OpenGL: no specular where the surface faces away from the light\n"
 	"  lightSpecular += specPow * attnFactor * colSpec;\n"
 	"}\n"
 	"\n"
