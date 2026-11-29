@@ -1194,7 +1194,9 @@ TEST(CUTMtledLightmaps, sameLightmapsAsTheStandaloneLightmapper)
 {
 	if (corpusGraphics().isEmpty())
 		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
-	const char *throughFile[] = { s_Interior, s_Atelier, s_MultiGroup };
+	// through the scene file (from version 1 it keeps the stained glass flag of the materials), and the
+	// stained glass in memory too
+	const char *throughFile[] = { s_Interior, s_Atelier, s_MultiGroup, s_StainedGlass };
 	for (const char *file : throughFile)
 	{
 		SCOPED_TRACE(file);
@@ -1205,15 +1207,9 @@ TEST(CUTMtledLightmaps, sameLightmapsAsTheStandaloneLightmapper)
 		ASSERT_TRUE(waitForLightmaps(f));
 		ASSERT_EQ(previewOf(f)->status().State, LightmapDone) << previewOf(f)->status().Text.toStdString();
 		compareWithTool(f, true);
+		if (file == s_StainedGlass)
+			compareWithTool(f, false);
 	}
-	// the file route loses the stained glass flag of the materials: that scene in memory
-	CEditorFixture f;
-	QString error;
-	ASSERT_TRUE(openCorpus(f, s_StainedGlass, error)) << error.toStdString();
-	f.window()->lighting()->setLightmaps(true);
-	ASSERT_TRUE(waitForLightmaps(f));
-	ASSERT_EQ(previewOf(f)->status().State, LightmapDone);
-	compareWithTool(f, false);
 }
 
 TEST(CUTMtledLightmaps, closingDuringACalculation)
