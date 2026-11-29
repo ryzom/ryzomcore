@@ -48,9 +48,9 @@ class IEditorDocument;
  * Every change goes through here: the lights are given to the view at once (the next frame shows
  * them; nothing is rebuilt), the built-in lights, the ambient and the per-model limit are written
  * to the settings, and lightingChanged() lets the panel and the menu follow. The lights of the
- * shown model (the File set) are read when it is shown (createFileLights; again only when the file
- * changed) and are all on the first time a model is shown in a run; switched off ones stay off while
- * the editor runs, never longer.
+ * shown model (the File set) are those of the load its document shows (createFileLights), read when
+ * it is first shown and again only when it is loaded again (a revert, a reload), and are all on the
+ * first time a model is shown in a run; switched off ones stay off while the editor runs, never longer.
  */
 class CLightingController : public QObject
 {
@@ -107,16 +107,16 @@ private:
 	QString m_DocumentPath;
 	/// Per model of this run: the lights switched off, by "<index>|<name>".
 	QHash<QString, QSet<QString>> m_FileOff;
-	/// The lights read per model file, kept while the file's size and time stay (showing another open
-	/// model and coming back reads nothing again).
+	/// The lights read per open model, kept while its document shows the same load (showing another open
+	/// model and coming back reads nothing again; a revert or a reload reads the new load's lights).
 	struct SFileRead
 	{
-		qint64 Size = -1;
-		QDateTime Modified;
+		/// IEditorDocument::contentRevision of the load they were read from.
+		quint64 Content = 0;
 		std::vector<SLight> Lights;
 		QString Limits;
 	};
-	QHash<QString, SFileRead> m_FileReads;
+	QHash<IEditorDocument *, SFileRead> m_FileReads;
 };
 
 #endif // NL_MATERIAL_EDITOR_LIGHTING_CONTROLLER_H

@@ -30,12 +30,21 @@
 
 #include "viewport/file_lights.h"
 
+#include <QPointer>
+
 #include <string>
 
+struct CMeshUtilsLight;
+
+namespace NLMTLDOC {
+class CDocument;
+}
+
 /**
- * Reads the model file with assimp once more, for its lights only: the document's import is not kept
- * after the load (the backend builds its shapes from it and lets it go), and the backend is not
- * this package's to change. The lights are placed by the transforms of their nodes as the shapes are
+ * The lights of an open model are those of the import its document shows (CAssimpBackend::importLights):
+ * the file is read once, by the load, and a file changed on disk since gives the lights it had then,
+ * until the model is loaded again. Without a document, the lights are read from a file with assimp
+ * (mesh_utils' readSceneLights). They are placed by the transforms of their nodes as the shapes are
  * (mesh_utils: the node's transform times those of its parents, no change of axes).
  *
  * NeL lights fall off linearly between two radii and carry colours of 0 to 1; assimp gives
@@ -52,12 +61,22 @@ public:
 	/// The brightness at which a light that falls off with distance ends.
 	static constexpr float EndFraction = 0.125f;
 
+	/// The lights of the import of an assimp document.
+	explicit CAssimpFileLights(NLMTLDOC::CDocument *document);
+	/// The lights of a model file, read from it.
 	explicit CAssimpFileLights(const std::string &path);
 
 	bool readLights(std::vector<SLight> &lights, std::string &error) override;
 	std::string limits() const override;
 
+	/// The lights of the File set for the lights of an import (path: the model, whose kind decides the
+	/// ambient term).
+	static void convert(const std::vector<CMeshUtilsLight> &source, const std::string &path, std::vector<SLight> &lights);
+
 private:
+	QPointer<NLMTLDOC::CDocument> m_Document;
+	/// The lights are the document's: they are never read from the file instead.
+	bool m_ForDocument;
 	std::string m_Path;
 };
 

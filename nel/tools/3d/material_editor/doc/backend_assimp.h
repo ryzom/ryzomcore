@@ -108,6 +108,10 @@ public:
 	/// The node id of an assimp material index.
 	static TNodeId nodeIdOf(uint materialIndex) { return (TNodeId)(materialIndex + 1); }
 
+	/// The lights of the scene the last load imported (the import the document shows), as assimp gave
+	/// them; empty before a load and for a model without lights.
+	const std::vector<CMeshUtilsLight> &importLights() const { return m_Lights; }
+
 private:
 	/// Where the NeL data of the model's materials is saved.
 	enum TStorage
@@ -195,6 +199,7 @@ private:
 	/// The entries of the sidecar that match no material of the model (written back as they were).
 	std::vector<std::string> m_KeptEntries;
 	std::vector<CMeshUtilsMaterial> m_Materials;
+	std::vector<CMeshUtilsLight> m_Lights;
 	std::map<uint, SBound> m_Bound;
 	/// During a rebuild: the document whose parameters the hook gives the build.
 	const CDocument *m_Building;

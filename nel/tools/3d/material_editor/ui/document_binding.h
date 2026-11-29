@@ -152,6 +152,7 @@ public:
 	NL3D::CAnimation *buildNodeAnimation(quint32 node) const override;
 	QString loadSummary() const override;
 	QStringList saveNotes() const override;
+	quint64 contentRevision() const override { return m_ContentRevision; }
 	SStorageState storageState() const override;
 	bool setStorageInFile(bool inFile, QString &error) override;
 
@@ -171,6 +172,7 @@ private:
 	CDocumentMaterialList *m_List;
 	std::map<NLMTLDOC::TNodeId, std::unique_ptr<CDocumentEditTarget>> m_Targets;
 	bool m_ChangedOnDisk = false;
+	quint64 m_ContentRevision = 1;
 
 	struct SWaterView
 	{

@@ -51,7 +51,7 @@ std::unique_ptr<IFileLights> createFileLights(IEditorDocument *document)
 #endif
 #ifdef NL_MTLED_WITH_ASSIMP
 	case NLMTLDOC::DocumentAssimp:
-		return std::unique_ptr<IFileLights>(new CAssimpFileLights(model->path().toUtf8().constData()));
+		return std::unique_ptr<IFileLights>(new CAssimpFileLights(model));
 #endif
 	default:
 		return std::unique_ptr<IFileLights>();

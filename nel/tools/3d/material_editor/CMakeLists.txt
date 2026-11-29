@@ -103,7 +103,6 @@ IF(TARGET pipeline_max AND TARGET pipeline_max_export_common)
 ENDIF()
 IF(TARGET mesh_utils)
   TARGET_SOURCES(nl_material_editor_lib PRIVATE viewport/file_lights_assimp.cpp viewport/file_lights_assimp.h)
-  TARGET_INCLUDE_DIRECTORIES(nl_material_editor_lib PRIVATE ${ASSIMP_INCLUDE_DIRS})
   TARGET_COMPILE_DEFINITIONS(nl_material_editor_lib PRIVATE NL_MTLED_WITH_ASSIMP)
 ENDIF()
 

@@ -577,6 +577,7 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 	m_Sidecar = SSidecarContent();
 	m_KeptEntries.clear();
 	m_Materials.clear();
+	m_Lights.clear();
 	m_Bound.clear();
 	m_Building = nullptr;
 	result = SLoadResult();
@@ -702,6 +703,7 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 	for (size_t i = 0; i < scene.messages().size(); ++i)
 		result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad, fromUtf8(scene.messages()[i])));
 	m_Materials = scene.materials();
+	m_Lights = scene.lights();
 	// the editor writes into the material of the file a scene material is: the import's pairing gives it
 	if (m_Gltf && m_FileUnwritable.empty() && !m_UseModelExtras)
 		m_FileUnwritable = "its NeL data cannot be used";

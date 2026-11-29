@@ -59,6 +59,7 @@
 #include "widgets/spinner.h"
 
 #ifdef NL_MTLED_WITH_ASSIMP
+#include "doc/document.h"
 #include "viewport/file_lights_assimp.h"
 #endif
 
@@ -819,6 +820,47 @@ TEST(CUTMtledLighting, assimpLightsOfAGltf)
 	CAssimpFileLights missing(project.file("models/none.gltf").toUtf8().constData());
 	EXPECT_FALSE(missing.readLights(lights, error));
 	EXPECT_NE(error.find("none.gltf"), std::string::npos);
+}
+
+TEST(CUTMtledLighting, assimpLightsAreThoseOfTheShownLoad)
+{
+	// the lights of an open model come from the import its document shows: the same lights as a read of
+	// the file, and the file is not read again; a file changed on disk keeps the lights of the load until
+	// the model is loaded again
+	CEditorFixture f;
+	const QString path = f.Project.writeLitGltfModel("models/lamps.gltf");
+	std::vector<SLight> fromFile;
+	std::string error;
+	ASSERT_TRUE(CAssimpFileLights(path.toUtf8().constData()).readLights(fromFile, error)) << error;
+	QString message;
+	ASSERT_TRUE(f.start(message)) << message.toStdString();
+	ASSERT_TRUE(f.open("models/lamps.gltf", message)) << message.toStdString();
+	std::unique_ptr<IFileLights> provider = createFileLights(f.active());
+	ASSERT_TRUE(provider);
+	std::vector<SLight> fromLoad;
+	ASSERT_TRUE(provider->readLights(fromLoad, error)) << error;
+	ASSERT_EQ(fromFile.size(), 2u);
+	EXPECT_TRUE(fromLoad == fromFile);
+	EXPECT_EQ(provider->limits(), CAssimpFileLights(path.toUtf8().constData()).limits());
+
+	// another file in its place: the shown load keeps its lights, also in the lighting of the window
+	QFile::remove(path);
+	f.Project.writeGltfModel("models/lamps.gltf");
+	std::vector<SLight> again;
+	ASSERT_TRUE(createFileLights(f.active())->readLights(again, error)) << error;
+	EXPECT_TRUE(again == fromFile);
+	CLightingController *lighting = f.window()->lighting();
+	lighting->setDocument(f.active());
+	EXPECT_EQ(lighting->lighting().lightsOf(LightSetFile).size(), 2u);
+	// loaded again: the lights of the new load, none
+	QString revertError;
+	ASSERT_TRUE(f.active()->revert(revertError)) << revertError.toStdString();
+	ASSERT_TRUE(waitUntil([&f]() { return f.document() && f.document()->isLoaded(); }, 60000));
+	f.settle();
+	ASSERT_TRUE(createFileLights(f.active())->readLights(again, error)) << error;
+	EXPECT_TRUE(again.empty());
+	EXPECT_EQ(lighting->lighting().lightsOf(LightSetFile).size(), 0u);
+	EXPECT_EQ(lighting->fileMessage(), QString("This file has no lights."));
 }
 #endif
 

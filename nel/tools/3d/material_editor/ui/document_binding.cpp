@@ -998,6 +998,7 @@ void CDocumentBindingDocument::onReverted()
 	// the node ids start again from 1: no target holds a valid node any more
 	m_Targets.clear();
 	m_Water.clear();
+	++m_ContentRevision;
 	checkDisk();
 	emit m_List->listChanged();
 	emit contentReplaced();

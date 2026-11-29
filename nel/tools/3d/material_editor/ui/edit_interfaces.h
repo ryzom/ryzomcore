@@ -364,6 +364,10 @@ public:
 	virtual bool isChangedOnDisk() const = 0;
 	virtual void checkDisk() = 0;
 
+	/// Increases whenever the whole content is replaced (contentReplaced: a revert, a reload): what was
+	/// read from one load of the model (its lights) holds while it stays.
+	virtual quint64 contentRevision() const { return 0; }
+
 	/// The nodes the view shows.
 	virtual std::vector<SPreviewNode> previewNodes() const = 0;
 	/// The default animation of a node (texture matrix tracks included); the caller owns it. Null

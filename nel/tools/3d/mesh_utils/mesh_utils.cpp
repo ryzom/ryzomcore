@@ -39,6 +39,8 @@
 #include <nel/3d/mesh.h>
 #include <nel/3d/texture_file.h>
 
+#include <assimp/light.h>
+#include <assimp/metadata.h>
 #include <assimp/postprocess.h>
 #include <assimp/scene.h>
 #include <assimp/Importer.hpp>
@@ -352,6 +354,7 @@ struct CMeshUtilsScene::CImpl
 	std::string Error;
 	std::vector<std::string> Messages;
 	std::vector<CMeshUtilsShape> Shapes;
+	std::vector<CMeshUtilsLight> Lights;
 
 	CImpl()
 	    : Context(Settings)
@@ -401,6 +404,11 @@ const std::string &CMeshUtilsScene::modelFileUnpaired() const
 	return m_Impl->Context.ModelFileUnpaired;
 }
 
+const std::vector<CMeshUtilsLight> &CMeshUtilsScene::lights() const
+{
+	return m_Impl->Lights;
+}
+
 const std::vector<CMeshUtilsMaterial> &CMeshUtilsScene::materials() const
 {
 	return m_Impl->Context.MaterialInfo;
@@ -438,6 +446,109 @@ static NLMISC::CMatrix convMatrix(const aiMatrix4x4 &m)
 	NLMISC::CMatrix res;
 	res.set(cm);
 	return res;
+}
+
+CMeshUtilsLight::CMeshUtilsLight()
+    : Type(TypeUndefined)
+    , AssimpType(0)
+    , HasNode(false)
+    , Position(NLMISC::CVector::Null)
+    , Direction(0.f, 0.f, -1.f)
+    , AttenuationConstant(1.f)
+    , AttenuationLinear(0.f)
+    , AttenuationQuadratic(0.f)
+    , AngleInnerCone(0.f)
+    , AngleOuterCone(0.f)
+    , SizeX(0.f)
+    , SizeY(0.f)
+    , HasRange(false)
+    , Range(0.f)
+{
+	for (uint i = 0; i < 3; ++i)
+		Diffuse[i] = Specular[i] = Ambient[i] = 0.f;
+}
+
+/// The lights of an assimp scene, placed by the transforms of their nodes (the node's own times those of
+/// its parents up to the root, as the shapes are)
+static void collectLights(const aiScene *scene, std::vector<CMeshUtilsLight> &lights)
+{
+	lights.clear();
+	for (uint i = 0; scene && i < scene->mNumLights; ++i)
+	{
+		const aiLight *source = scene->mLights[i];
+		CMeshUtilsLight light;
+		light.Name = source->mName.C_Str();
+		light.AssimpType = (sint)source->mType;
+		switch (source->mType)
+		{
+		case aiLightSource_DIRECTIONAL: light.Type = CMeshUtilsLight::TypeDirectional; break;
+		case aiLightSource_POINT: light.Type = CMeshUtilsLight::TypePoint; break;
+		case aiLightSource_SPOT: light.Type = CMeshUtilsLight::TypeSpot; break;
+		case aiLightSource_AMBIENT: light.Type = CMeshUtilsLight::TypeAmbient; break;
+		case aiLightSource_AREA: light.Type = CMeshUtilsLight::TypeArea; break;
+		default: light.Type = CMeshUtilsLight::TypeUndefined; break;
+		}
+		const aiNode *node = source->mName.length && scene->mRootNode ? scene->mRootNode->FindNode(source->mName) : NULL;
+		light.NodeWorld.identity();
+		if (node)
+		{
+			light.HasNode = true;
+			aiMatrix4x4 world = node->mTransformation;
+			for (const aiNode *parent = node->mParent; parent; parent = parent->mParent)
+				world = parent->mTransformation * world;
+			light.NodeWorld = convMatrix(world);
+			// glTF punctual lights: their range
+			if (node->mMetaData)
+			{
+				float single = 0.f;
+				double twice = 0.0;
+				if (node->mMetaData->Get("PBR_LightRange", single))
+				{
+					light.HasRange = true;
+					light.Range = single;
+				}
+				else if (node->mMetaData->Get("PBR_LightRange", twice))
+				{
+					light.HasRange = true;
+					light.Range = (float)twice;
+				}
+			}
+		}
+		light.Position = NLMISC::CVector(source->mPosition.x, source->mPosition.y, source->mPosition.z);
+		light.Direction = NLMISC::CVector(source->mDirection.x, source->mDirection.y, source->mDirection.z);
+		light.AttenuationConstant = source->mAttenuationConstant;
+		light.AttenuationLinear = source->mAttenuationLinear;
+		light.AttenuationQuadratic = source->mAttenuationQuadratic;
+		const aiColor3D *colours[3] = { &source->mColorDiffuse, &source->mColorSpecular, &source->mColorAmbient };
+		float *targets[3] = { light.Diffuse, light.Specular, light.Ambient };
+		for (uint c = 0; c < 3; ++c)
+		{
+			targets[c][0] = colours[c]->r;
+			targets[c][1] = colours[c]->g;
+			targets[c][2] = colours[c]->b;
+		}
+		light.AngleInnerCone = source->mAngleInnerCone;
+		light.AngleOuterCone = source->mAngleOuterCone;
+		light.SizeX = source->mSize.x;
+		light.SizeY = source->mSize.y;
+		lights.push_back(light);
+	}
+}
+
+bool readSceneLights(const std::string &path, std::vector<CMeshUtilsLight> &lights, std::string &error)
+{
+	lights.clear();
+	Assimp::Importer importer;
+	// the lights need no processing of the meshes
+	const aiScene *scene = importer.ReadFile(path, 0);
+	if (!scene)
+	{
+		const char *reason = importer.GetErrorString();
+		error = reason && reason[0] ? reason : "it gives no reason";
+		return false;
+	}
+	collectLights(scene, lights);
+	return true;
 }
 
 bool importScene(CMeshUtilsScene &meshUtilsScene, const CMeshUtilsSettings &settings)
@@ -510,6 +621,7 @@ bool importScene(CMeshUtilsScene &meshUtilsScene, const CMeshUtilsSettings &sett
 	//scene->mRootNode->mMetaData
 
 	context.InternalScene = scene;
+	collectLights(scene, impl.Lights);
 
 	validateInternalNodeNames(context, context.InternalScene->mRootNode);
 

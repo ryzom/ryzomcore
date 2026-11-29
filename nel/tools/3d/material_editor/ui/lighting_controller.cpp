@@ -184,9 +184,8 @@ void CLightingController::setDocument(IEditorDocument *document)
 	else
 	{
 		const QString path = document->path();
-		const QFileInfo file(path);
-		QHash<QString, SFileRead>::const_iterator cached = m_FileReads.constFind(path);
-		if (cached != m_FileReads.constEnd() && cached->Size == file.size() && cached->Modified == file.lastModified())
+		QHash<IEditorDocument *, SFileRead>::const_iterator cached = m_FileReads.constFind(document);
+		if (cached != m_FileReads.constEnd() && cached->Content == document->contentRevision())
 		{
 			lights = cached->Lights;
 			m_FileLimits = cached->Limits;
@@ -205,9 +204,11 @@ void CLightingController::setDocument(IEditorDocument *document)
 			else
 			{
 				m_FileMessage = lights.empty() ? QString("This file has no lights.") : QString();
-				SFileRead &read = m_FileReads[path];
-				read.Size = file.size();
-				read.Modified = file.lastModified();
+				// the lights of this load of the model, until it is loaded again or closed
+				if (!m_FileReads.contains(document))
+					connect(document, &QObject::destroyed, this, [this, document]() { m_FileReads.remove(document); });
+				SFileRead &read = m_FileReads[document];
+				read.Content = document->contentRevision();
 				read.Lights = lights;
 				read.Limits = m_FileLimits;
 			}
