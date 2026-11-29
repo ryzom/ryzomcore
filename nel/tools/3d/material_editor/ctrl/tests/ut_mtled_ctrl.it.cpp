@@ -41,6 +41,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdio>
 #include <set>
 
 using NLMISC::CJsonValue;
@@ -225,6 +226,23 @@ TEST(MtledCtrl, AppProjectAndDocuments)
 		EXPECT_FALSE(reloaded.get("dropped_edits").getBool());
 		EXPECT_FALSE(ok(client, "doc.check_disk").get("changed_on_disk").getBool());
 		EXPECT_TRUE(refused(client, "doc.resolve_disk_change", json("{\"action\": \"overwrite\"}")).find("did not change on disk") != std::string::npos);
+
+		// an edit over a file that changed since: the save refuses, the overwrite writes it
+		const uint64 woodAgain = materialId(ok(client, "material.tree"), "Wood");
+		ok(client, "material.set", CJsonValue::object().set("material", woodAgain).set("values", json("{\"bTwoSided\": true}")));
+		QThread::msleep(1100);
+		{
+			QFile file(sidecar);
+			ASSERT_TRUE(file.open(QIODevice::Append));
+			file.write("\n");
+		}
+		const SCtrlAnswer conflict = client.call("doc.save");
+		EXPECT_FALSE(conflict.Ok);
+		EXPECT_TRUE(conflict.Error.find("doc.resolve_disk_change") != std::string::npos) << conflict.Error;
+		EXPECT_TRUE(conflict.Result.get("changed_on_disk").getBool()) << conflict.Result.toString();
+		const CJsonValue overwritten = ok(client, "doc.resolve_disk_change", json("{\"action\": \"overwrite\"}"));
+		EXPECT_FALSE(overwritten.get("dirty").getBool()) << overwritten.toString();
+		EXPECT_FALSE(ok(client, "doc.check_disk").get("changed_on_disk").getBool());
 		EXPECT_TRUE(ok(client, "doc.close", json("{\"path\": \"models/crate.obj\"}")).has("closed"));
 		EXPECT_EQ(ok(client, "app.state").get("active").toString(), "null");
 	});
@@ -573,5 +591,78 @@ TEST(MtledCtrl, GraphicsCheckout)
 		const CJsonValue built = ok(client, "material.built", CJsonValue::object().set("material", sub));
 		EXPECT_GT(built.get("stages").size(), 0u) << built.toString();
 		EXPECT_TRUE(ok(client, "doc.capabilities").has("capabilities"));
+	});
+}
+
+TEST(MtledCtrl, AnimationKeys)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR does not name the graphics checkout";
+	CCtrlFixture f;
+	QString error;
+	ASSERT_TRUE(f.Editor.Project.copyCorpusFile(NLMTLCORPUS::Waterfall, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	const std::string waterfall = NLMTLCORPUS::Waterfall;
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "doc.open", CJsonValue::object().set("path", waterfall).set("timeout_ms", 150000), 160000);
+		// the material with an animated texture matrix
+		const CJsonValue tree = ok(client, "material.tree");
+		uint64 animated = 0;
+		CJsonValue track;
+		for (uint i = 0; i < tree.get("materials").size() && animated == 0; ++i)
+		{
+			const CJsonValue &m = tree.get("materials").at(i);
+			if (m.get("kind").getString() == "Multi/Sub-Object")
+				continue;
+			const SCtrlAnswer tracks = client.call("material.tracks", CJsonValue::object().set("material", m.get("id")));
+			if (tracks.Ok && tracks.Result.get("tracks").size() > 0)
+			{
+				animated = (uint64)m.get("id").getInt(0);
+				track = tracks.Result.get("tracks").at(0);
+			}
+		}
+		ASSERT_NE(animated, 0u) << "no material of the waterfall has animation keys: " << tree.toString().substr(0, 400);
+		ASSERT_GT(track.get("keys").size(), 0u) << track.toString();
+
+		// the view plays the default animations
+		EXPECT_TRUE(ok(client, "view.state").get("animation").get("available").getBool());
+		EXPECT_TRUE(ok(client, "view.animation", json("{\"play\": true}")).get("animation").get("playing").getBool());
+		EXPECT_TRUE(refused(client, "view.animation", json("{\"time\": 0.5}")).find("stop it first") != std::string::npos);
+		ok(client, "view.animation", json("{\"play\": false}"));
+		ok(client, "view.animation", json("{\"time\": 0.5}"));
+
+		// the keys replaced as one undo step, then taken back
+		CJsonValue keys = CJsonValue::array();
+		for (uint i = 0; i < track.get("keys").size(); ++i)
+		{
+			CJsonValue key = CJsonValue::array();
+			key.push(track.get("keys").at(i).get("ticks"));
+			key.push(CJsonValue(track.get("keys").at(i).get("value").getNumber() + 0.25));
+			keys.push(key);
+		}
+		CJsonValue args = CJsonValue::object();
+		args.set("material", animated);
+		args.set("slot", track.get("slot"));
+		args.set("coord", track.get("coord"));
+		args.set("keys", keys);
+		std::printf("[ INFO     ] the first track of the waterfall is %s\n", track.get("interpolation").getString().c_str());
+		if (!track.get("editable").getBool())
+		{
+			EXPECT_TRUE(refused(client, "material.set_track", args).find("not linear") != std::string::npos);
+			return;
+		}
+		const sint64 before = ok(client, "doc.undo_stack").get("count").getInt(0);
+		const CJsonValue set = ok(client, "material.set_track", args);
+		EXPECT_NEAR(set.get("keys").at(0).get("value").getNumber(), track.get("keys").at(0).get("value").getNumber() + 0.25, 1e-4) << set.toString();
+		EXPECT_EQ(ok(client, "doc.undo_stack").get("count").getInt(0), before + 1);
+		CJsonValue twice = args;
+		CJsonValue same = CJsonValue::array();
+		same.push(keys.at(0));
+		same.push(keys.at(0));
+		twice.set("keys", same);
+		EXPECT_TRUE(refused(client, "material.set_track", twice).find("two keys at") != std::string::npos);
+		ok(client, "doc.undo");
+		const CJsonValue back = ok(client, "material.tracks", CJsonValue::object().set("material", animated)).get("tracks").at(0);
+		EXPECT_EQ(back.get("keys").toString(), track.get("keys").toString());
 	});
 }
