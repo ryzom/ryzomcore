@@ -302,8 +302,8 @@ private:
 	NLMISC::CBitmap m_Source;
 };
 
-/// The order of a calculation: the receivers in view first, then the largest first; equal ones in
-/// the order of the scene.
+/// The order the receivers of a calculation start in (their results come as they are finished): the
+/// receivers in view first, then the largest first; equal ones in the order of the scene.
 std::vector<uint32> lightmapOrder(const std::vector<SLightmapReceiverInfo> &receivers, const std::vector<uint32> &wanted,
     const NLMISC::CMatrix &camera, const NL3D::CFrustum &frustum);
 

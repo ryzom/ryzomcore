@@ -217,6 +217,8 @@ CLightmapWork::CLightmapWork(ILightmapListener *listener, QObject *context, uint
     , m_HasScene(false)
 {
 	m_Cancel.store(0);
+	// each result is shown as soon as it is there: a large receiver holds back no other
+	m_Lightmapper.setResultOrder(NL3D::CLightmapContext::ResultsAsFinished);
 }
 
 CLightmapWork::~CLightmapWork()
