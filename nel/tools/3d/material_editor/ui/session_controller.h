@@ -142,9 +142,9 @@ private:
 	void updateDiskBar();
 	/// The NeL data selector of the Material panel, for the shown model.
 	void updateStorage();
-	/// What the last save of a document said besides its result: the status line, and the Material
-	/// panel while the document is shown.
-	void showSaveMessages(IEditorDocument *document);
+	/// What the last save of a document said besides its result (IEditorDocument::saveNotes), in the
+	/// status line; the Material panel follows saveNotesChanged.
+	void showSaveNotes(IEditorDocument *document);
 	void onWindowActivated();
 	void onDriverReady();
 	bool saveDocument(IEditorDocument *document, QString &error);

@@ -151,7 +151,7 @@ public:
 	std::vector<SPreviewNode> previewNodes() const override;
 	NL3D::CAnimation *buildNodeAnimation(quint32 node) const override;
 	QString loadSummary() const override;
-	QStringList saveMessages() const override;
+	QStringList saveNotes() const override;
 	SStorageState storageState() const override;
 	bool setStorageInFile(bool inFile, QString &error) override;
 

@@ -684,6 +684,7 @@ CDocumentBindingDocument::CDocumentBindingDocument(NLMTLDOC::CSession *session, 
 	connect(document, &NLMTLDOC::CDocument::reverted, this, &CDocumentBindingDocument::onReverted);
 	connect(document, &NLMTLDOC::CDocument::metadataStorageChanged, this, &IEditorDocument::storageChanged);
 	connect(document, &NLMTLDOC::CDocument::reverted, this, &IEditorDocument::storageChanged);
+	connect(document, &NLMTLDOC::CDocument::saveNotesChanged, this, &IEditorDocument::saveNotesChanged);
 	m_ChangedOnDisk = document->changedOnDisk();
 }
 
@@ -770,9 +771,9 @@ bool CDocumentBindingDocument::overwrite(QString &error)
 	return true;
 }
 
-QStringList CDocumentBindingDocument::saveMessages() const
+QStringList CDocumentBindingDocument::saveNotes() const
 {
-	return m_Document ? m_Document->lastSaveMessages() : QStringList();
+	return m_Document ? m_Document->saveNotes() : QStringList();
 }
 
 IEditorDocument::SStorageState CDocumentBindingDocument::storageState() const

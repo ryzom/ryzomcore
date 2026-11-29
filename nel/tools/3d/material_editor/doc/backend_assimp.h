@@ -79,6 +79,7 @@ public:
 	    QString &error) override;
 	bool save(const CDocument &document, QString &error) override;
 	QStringList writtenFiles() const override;
+	QStringList saveNotes() const override { return m_SaveNotes; }
 	NL3D::CAnimation *buildAnimation(const CDocument &document, int shape) const override;
 
 	// IMeshUtilsMaterialHook
@@ -86,9 +87,6 @@ public:
 
 	/// The node id of an assimp material index.
 	static TNodeId nodeIdOf(uint materialIndex) { return (TNodeId)(materialIndex + 1); }
-
-	/// What the last save kept as it was and why, one line per material (CDocument::lastSaveMessages).
-	const QStringList &saveMessages() const { return m_SaveMessages; }
 
 	/// Where the NeL data of the model's materials is saved.
 	enum TStorage
@@ -186,7 +184,8 @@ private:
 	std::map<uint, SBound> m_Bound;
 	/// During a rebuild: the document whose parameters the hook gives the build.
 	const CDocument *m_Building;
-	QStringList m_SaveMessages;
+	/// What the last save kept as it was and why, the sidecar it removed (saveNotes).
+	QStringList m_SaveNotes;
 };
 
 } /* namespace NLMTLDOC */

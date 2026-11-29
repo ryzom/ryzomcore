@@ -1081,10 +1081,10 @@ TEST_F(CUTMtledDocMaxSave, DerivedFlagsDrivenByOnOffControllers)
 	}
 	// What the save had to tell reaches the document: in this file the On/Off controller of
 	// bLightMap has a toggle, which the new value at tick 0 inverted
-	EXPECT_TRUE(doc->lastSaveNotes() == backend->saveNotes());
-	EXPECT_TRUE(doc->lastSaveNotes().join("\n").contains("'bLightMap' is driven by an On/Off controller")) << toUtf8(doc->lastSaveNotes().join("\n"));
-	for (int i = 0; i < doc->lastSaveNotes().size(); ++i)
-		std::cout << "  note: " << toUtf8(doc->lastSaveNotes()[i]) << std::endl;
+	EXPECT_TRUE(doc->saveNotes() == backend->saveNotes());
+	EXPECT_TRUE(doc->saveNotes().join("\n").contains("'bLightMap' is driven by an On/Off controller")) << toUtf8(doc->saveNotes().join("\n"));
+	for (int i = 0; i < doc->saveNotes().size(); ++i)
+		std::cout << "  note: " << toUtf8(doc->saveNotes()[i]) << std::endl;
 	expectExportMatches(doc);
 	expectUndoAllGivesOriginal(doc, original);
 }

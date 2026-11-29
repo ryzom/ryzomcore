@@ -1359,15 +1359,10 @@ TSaveResult CDocument::save(TSaveMode mode, QString *error)
 	for (std::map<TNodeId, CMaterialNode>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
 		if (isEditedSinceLoad(it->first))
 			edited.insert(it->first);
-	m_SaveMessages.clear();
 	QString failure;
-	m_LastSaveNotes.clear();
 	const bool done = m_Backend->save(*this, mode == SaveOverwrite, failure);
-	// what the save said besides its result
-#ifdef NL_MTLED_WITH_ASSIMP
-	if (CAssimpBackend *assimp = dynamic_cast<CAssimpBackend *>(m_Backend.get()))
-		m_SaveMessages = assimp->saveMessages();
-#endif
+	// what the save said besides its result, whether it wrote or not
+	setSaveNotes(m_Backend->saveNotes());
 	if (!done)
 	{
 		if (error)
@@ -1402,12 +1397,7 @@ TSaveResult CDocument::save(TSaveMode mode, QString *error)
 	}
 	m_LoadedNodes = m_Nodes;
 	m_UndoStack->setClean();
-	m_LastSaveNotes = m_Backend->saveNotes();
-	// one list for the user: the notes of the backend join the messages of the save
-	m_SaveMessages += m_LastSaveNotes;
 	emit saved();
-	if (!m_LastSaveNotes.isEmpty())
-		emit savedWithNotes(m_LastSaveNotes);
 	// the place of the data is the saved one now (a move is done)
 	emit metadataStorageChanged();
 	return SaveOk;
@@ -1416,6 +1406,12 @@ TSaveResult CDocument::save(TSaveMode mode, QString *error)
 bool CDocument::canOverwriteChanged() const
 {
 	return m_Backend && m_Backend->canOverwriteChanged();
+}
+
+void CDocument::setSaveNotes(const QStringList &notes)
+{
+	m_SaveNotes = notes;
+	emit saveNotesChanged(m_SaveNotes);
 }
 
 bool CDocument::revert(QString *error)
@@ -1432,7 +1428,8 @@ bool CDocument::revert(QString *error)
 	}
 	m_UndoStack->clear();
 	m_Messages.clear();
-	m_SaveMessages.clear();
+	if (!m_SaveNotes.isEmpty())
+		setSaveNotes(QStringList());
 	if (!loadNow(error))
 	{
 		emit structureChanged();

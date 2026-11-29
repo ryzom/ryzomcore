@@ -373,9 +373,10 @@ public:
 	/// are not found, counted); empty when nothing is. The window shows it once, the materials say
 	/// the rest.
 	virtual QString loadSummary() const { return QString(); }
-	/// What the last save said besides its result, one line each (what it kept as it was and why,
-	/// what it could not keep in step); empty before a save and after one with nothing to say.
-	virtual QStringList saveMessages() const { return QStringList(); }
+	/// What the last save said besides its result, one line each, whether it wrote or failed (what it
+	/// kept as it was and why, what it could not keep in step); empty before a save, after one with
+	/// nothing to say and after a revert. saveNotesChanged() tells a change.
+	virtual QStringList saveNotes() const { return QStringList(); }
 
 	/// Where a model keeps the NeL data of its materials: the selector of the Material panel.
 	struct SStorageState
@@ -404,6 +405,8 @@ signals:
 	void contentReplaced();
 	/// storageState() changed.
 	void storageChanged();
+	/// saveNotes() was set (a save reached the file, a revert cleared them).
+	void saveNotesChanged();
 	void diskStateChanged(bool changed);
 	/// The shapes of these nodes were built again (previewNodes has them).
 	void nodesRebuilt(const QVector<quint32> &nodes);

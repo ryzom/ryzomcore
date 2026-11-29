@@ -630,6 +630,11 @@ TEST_F(CUTMtledDocAssimp, AnEntryThatDoesNotBuildIsKeptAndTheOthersAreSaved)
 	ASSERT_FALSE(doc->readOnly()) << doc->readOnlyReason().toStdString();
 	// Stone, keyed by its script object, is written from it on a save: it cannot be
 	ASSERT_TRUE(doc->setParam(named(doc, "Wood"), CParamKey(P_bTwoSided), CParamValue::fromBool(true)));
+	// the notes of the save come through the backend's one list, once, before saved()
+	QList<QStringList> told;
+	int savedAfterNotes = -1;
+	QObject::connect(doc, &CDocument::saveNotesChanged, [&told](const QStringList &notes) { told.append(notes); });
+	QObject::connect(doc, &CDocument::saved, [&told, &savedAfterNotes]() { savedAfterNotes = told.size(); });
 	QString error;
 	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
 	SSidecarContent content;
@@ -642,10 +647,19 @@ TEST_F(CUTMtledDocAssimp, AnEntryThatDoesNotBuildIsKeptAndTheOthersAreSaved)
 	std::string expectedText;
 	expected.write(expectedText);
 	EXPECT_EQ(expectedText, content.find("Stone")->Json) << "the entry is as it was";
-	bool told = false;
-	for (int i = 0; i < doc->lastSaveMessages().size(); ++i)
-		told = told || doc->lastSaveMessages()[i].contains("'Stone' was not written");
-	EXPECT_TRUE(told) << doc->lastSaveMessages().join("\n").toStdString();
+	EXPECT_TRUE(doc->saveNotes() == doc->backend()->saveNotes());
+	bool stone = false;
+	for (int i = 0; i < doc->saveNotes().size(); ++i)
+		stone = stone || doc->saveNotes()[i].contains("'Stone' was not written");
+	EXPECT_TRUE(stone) << doc->saveNotes().join("\n").toStdString();
+	ASSERT_EQ(1, told.size());
+	EXPECT_TRUE(told[0] == doc->saveNotes());
+	EXPECT_EQ(1, savedAfterNotes);
+	// a revert ends them
+	ASSERT_TRUE(doc->revert(&error)) << error.toStdString();
+	EXPECT_TRUE(doc->saveNotes().isEmpty());
+	ASSERT_EQ(2, told.size());
+	EXPECT_TRUE(told[1].isEmpty());
 }
 
 TEST_F(CUTMtledDocAssimp, ATrackOfAGenericModelIsKeptButNotPlayed)

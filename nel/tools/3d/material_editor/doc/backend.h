@@ -157,8 +157,11 @@ public:
 
 	/// After a successful save: the files that were written (the document records their new stamps).
 	virtual QStringList writtenFiles() const { return QStringList(); }
-	/// After a save: what the user should know about it (what was not kept in step, animations a
-	/// value at tick 0 changed, a view that could not be reloaded), one line each.
+	/// After a save, whether it wrote or failed: what the user should know about it besides its result,
+	/// one line each (a material kept as it was and why, what was not kept in step, animations a value
+	/// at tick 0 changed, a sidecar removed or left with other content, a view that could not be
+	/// reloaded). Every backend tells it here only; the document reads it after each save
+	/// (CDocument::saveNotes).
 	virtual QStringList saveNotes() const { return QStringList(); }
 
 	//! \name What can be edited, and why not (the document asks before it takes an edit)

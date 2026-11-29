@@ -915,7 +915,7 @@ bool CAssimpBackend::rebuildShapes(const CDocument &document, const std::vector<
 
 bool CAssimpBackend::save(const CDocument &document, QString &error)
 {
-	m_SaveMessages.clear();
+	m_SaveNotes.clear();
 	m_Written.clear();
 	// The data goes into the model file, or out of it: the file is written; else the sidecar alone
 	if (m_Storage == StorageModelFile || m_SavedStorage == StorageModelFile)
@@ -979,15 +979,15 @@ bool CAssimpBackend::saveSidecarOnly(const CDocument &document, QString &error)
 			{
 				m.Verbatim = true;
 				materials.push_back(m);
-				m_SaveMessages << QString("The material '%1' was not written: its parameters do not build (%2). Its entry in the sidecar is "
-				                          "kept as it was; repair the entry in the sidecar.")
-				                      .arg(node->name(), why);
+				m_SaveNotes << QString("The material '%1' was not written: its parameters do not build (%2). Its entry in the sidecar is "
+				                       "kept as it was; repair the entry in the sidecar.")
+				                   .arg(node->name(), why);
 			}
 			else
 			{
-				m_SaveMessages << QString("The material '%1' was not written: its parameters do not build (%2). It has no entry in the "
-				                          "sidecar; the shape process converts the model's material.")
-				                      .arg(node->name(), why);
+				m_SaveNotes << QString("The material '%1' was not written: its parameters do not build (%2). It has no entry in the "
+				                       "sidecar; the shape process converts the model's material.")
+				                   .arg(node->name(), why);
 			}
 			continue;
 		}
@@ -1273,8 +1273,8 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 				std::vector<std::string> errors;
 				if (!buildForStorage(node->params(), built, errors))
 				{
-					m_SaveMessages << QString("The material '%1' was not written: its parameters do not build (%2). Its NeL data is kept as it was.")
-					                      .arg(node->name(), fromUtf8(errors.empty() ? std::string() : errors[0]));
+					m_SaveNotes << QString("The material '%1' was not written: its parameters do not build (%2). Its NeL data is kept as it was.")
+					                   .arg(node->name(), fromUtf8(errors.empty() ? std::string() : errors[0]));
 					if (entry)
 						sidecarMaterials.push_back(keep);
 					continue;
@@ -1312,7 +1312,7 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 			if (!fileProblem.empty() || index >= patch.numMaterials() || !patch.setNelKeys(index, members, err))
 			{
 				const QString why = fromUtf8(!fileProblem.empty() ? fileProblem : err);
-				m_SaveMessages << QString("The material '%1' was not written into the model file: %2. Its NeL data is kept where it was.").arg(node->name(), why);
+				m_SaveNotes << QString("The material '%1' was not written into the model file: %2. Its NeL data is kept where it was.").arg(node->name(), why);
 				if (entry)
 					sidecarMaterials.push_back(keep);
 				continue;
@@ -1335,8 +1335,8 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 				std::vector<std::string> errors;
 				if (!buildForShapes(m.Params, m.Built, errors))
 				{
-					m_SaveMessages << QString("The material '%1' was not written: its parameters do not build (%2). Its NeL data is kept as it was.")
-					                      .arg(node->name(), fromUtf8(errors.empty() ? std::string() : errors[0]));
+					m_SaveNotes << QString("The material '%1' was not written: its parameters do not build (%2). Its NeL data is kept as it was.")
+					                   .arg(node->name(), fromUtf8(errors.empty() ? std::string() : errors[0]));
 					if (entry)
 					{
 						m.Verbatim = true;
@@ -1367,7 +1367,7 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 			{
 				if (!patch.setNelKeys(index, NLGLTF::CJsonValue(NLGLTF::CJsonValue::Object), err))
 				{
-					m_SaveMessages << QString("The NeL data of '%1' stays in the model file too (%2); the sidecar's entry overrides it.").arg(node->name(), fromUtf8(err));
+					m_SaveNotes << QString("The NeL data of '%1' stays in the model file too (%2); the sidecar's entry overrides it.").arg(node->name(), fromUtf8(err));
 					continue;
 				}
 				SExpect stripped;
@@ -1600,19 +1600,19 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 		if (deleteSidecar)
 		{
 			m_Sidecar = SSidecarContent();
-			m_SaveMessages << QString("The sidecar '%1' held nothing else and was removed.").arg(target.fileName());
+			m_SaveNotes << QString("The sidecar '%1' held nothing else and was removed.").arg(target.fileName());
 		}
 		else
 		{
 			parseSidecarText(sidecarText, "the sidecar '" + m_SidecarPath + "'", m_Sidecar);
 			if (toFile)
-				m_SaveMessages << QString("The sidecar '%1' keeps what else it holds; the entries of the model's materials moved into the model file.")
-				                      .arg(target.fileName());
+				m_SaveNotes << QString("The sidecar '%1' keeps what else it holds; the entries of the model's materials moved into the model file.")
+				                   .arg(target.fileName());
 		}
 		m_Written << target.filePath();
 	}
 	if (!toFile && m_SavedStorage == StorageModelFile && modelChanged)
-		m_SaveMessages << QString("The NeL data of the materials moved into the sidecar '%1' and out of '%2'.").arg(target.fileName(), fileNameOf(m_Path));
+		m_SaveNotes << QString("The NeL data of the materials moved into the sidecar '%1' and out of '%2'.").arg(target.fileName(), fileNameOf(m_Path));
 	m_SavedStorage = m_Storage;
 	bool fileHas = false;
 	for (size_t e = 0; e < m_InFile.Entries.size(); ++e)

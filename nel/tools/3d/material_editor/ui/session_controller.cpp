@@ -313,6 +313,11 @@ void CSessionController::adopt(IEditorDocument *document)
 		if (guarded && guarded == m_Active)
 			updateStorage();
 	});
+	// what a save said, whoever saved (Save, Save All, the control endpoint), and its end at a revert
+	connect(document, &IEditorDocument::saveNotesChanged, this, [this, guarded]() {
+		if (guarded && guarded == m_Active)
+			m_Window->materialPanel()->setSaveNotes(guarded->saveNotes());
+	});
 	connect(document, &QObject::destroyed, this, [this]() { updateActions(); });
 }
 
@@ -338,7 +343,7 @@ void CSessionController::activate(IEditorDocument *document)
 		m_Window->undoGroup()->setActiveStack(nullptr);
 	}
 	m_Window->setDocumentTitle(document ? document->path() : QString(), document && document->isDirty());
-	m_Window->materialPanel()->setSaveMessages(document ? document->saveMessages() : QStringList());
+	m_Window->materialPanel()->setSaveNotes(document ? document->saveNotes() : QStringList());
 	updateStorage();
 	updateDiskBar();
 	updateActions();
@@ -522,15 +527,13 @@ void CSessionController::updateDiskBar()
 	m_Window->materialPanel()->setDiskChanged(changed, m_Active ? fileNameOf(m_Active->path()) : QString(), m_Active && m_Active->isDirty());
 }
 
-void CSessionController::showSaveMessages(IEditorDocument *document)
+void CSessionController::showSaveNotes(IEditorDocument *document)
 {
-	// The one place where what a save said besides its result reaches the user: the status line,
-	// and the messages of the Material panel while the model is shown
+	// What a save of the window said besides its result reaches the status line too; the Material
+	// panel lists the notes of the shown model whoever saved (saveNotesChanged)
 	if (!document)
 		return;
-	const QStringList lines = document->saveMessages();
-	if (document == m_Active)
-		m_Window->materialPanel()->setSaveMessages(lines);
+	const QStringList lines = document->saveNotes();
 	if (!lines.isEmpty())
 		m_Window->showError(QString("%1: %2").arg(fileNameOf(document->path()), lines.join(" ")));
 }
@@ -564,13 +567,11 @@ bool CSessionController::saveDocument(IEditorDocument *document, QString &error)
 		if (document->isChangedOnDisk() && document == m_Active)
 			updateDiskBar();
 		error = QString("%1 was not saved: %2").arg(fileNameOf(document->path()), error);
-		if (document == m_Active)
-			m_Window->materialPanel()->setSaveMessages(document->saveMessages());
 		return false;
 	}
 	m_Window->showHint(QString("%1 saved").arg(fileNameOf(document->path())), 5000);
 	updateDirty(document);
-	showSaveMessages(document);
+	showSaveNotes(document);
 	return true;
 }
 
@@ -658,7 +659,7 @@ bool CSessionController::overwriteActive(QString &error)
 	m_Window->showHint(QString("%1 saved over the file on disk").arg(fileNameOf(m_Active->path())), 5000);
 	updateDirty(m_Active);
 	updateDiskBar();
-	showSaveMessages(m_Active);
+	showSaveNotes(m_Active);
 	return true;
 }
 

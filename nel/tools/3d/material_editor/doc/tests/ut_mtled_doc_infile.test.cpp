@@ -458,8 +458,8 @@ TEST_F(CUTMtledDocInFile, TheDataMovesBetweenTheFileAndTheSidecar)
 		ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
 		EXPECT_FALSE(NLMISC::CFile::fileExists(sidecar));
 		bool told = false;
-		for (int i = 0; i < doc->lastSaveMessages().size(); ++i)
-			told = told || doc->lastSaveMessages()[i].contains("was removed");
+		for (int i = 0; i < doc->saveNotes().size(); ++i)
+			told = told || doc->saveNotes()[i].contains("was removed");
 		EXPECT_TRUE(told);
 		EXPECT_EQ(inFile, fileText(model)) << "the same record as the first save into the file";
 	}

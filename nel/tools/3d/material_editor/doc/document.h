@@ -275,9 +275,10 @@ public:
 	/// The parameters or the name of a node differ from the load or the last save (undoing every edit
 	/// makes it unedited again); a node that was not loaded is edited.
 	bool isEditedSinceLoad(TNodeId id) const;
-	/// What the last save said besides success or failure, one line each: what it kept as it was and
-	/// why (a sidecar entry whose parameters do not build). Empty before a save.
-	const QStringList &lastSaveMessages() const { return m_SaveMessages; }
+	/// What the last save said besides its result, one line each, whether it wrote or failed: the
+	/// backend's IBackend::saveNotes (a material kept as it was and why, what was not kept in step, a
+	/// sidecar removed). Empty before a save and after a revert; saveNotesChanged tells a change.
+	const QStringList &saveNotes() const { return m_SaveNotes; }
 
 	/// Where the NeL data of the materials of an assimp model is saved: in the glTF model file itself or
 	/// in its sidecar (SMetadataStorage; Applies false for a .max file).
@@ -295,9 +296,6 @@ public:
 	/// Whether save(SaveOverwrite) can write over a file that changed on disk (the user interface
 	/// offers Overwrite only then).
 	bool canOverwriteChanged() const;
-	/// What the last successful save had to tell (IBackend::saveNotes), empty when nothing; the
-	/// notes are also sent with savedWithNotes.
-	const QStringList &lastSaveNotes() const { return m_LastSaveNotes; }
 
 signals:
 	/// The load finished: the tree and the shapes are there.
@@ -317,8 +315,9 @@ signals:
 	void rebuildFailed(const QString &message);
 	void dirtyChanged(bool dirty);
 	void saved();
-	/// After saved(), when the save had something to tell the user (lastSaveNotes).
-	void savedWithNotes(const QStringList &notes);
+	/// saveNotes() was set: after every save that reached the backend (before saved() for one that
+	/// wrote), and when a revert cleared them.
+	void saveNotesChanged(const QStringList &notes);
 	/// revert() reloaded the document.
 	void reverted();
 	/// Where the NeL data is saved changed (setMetadataStorage, its undo and redo).
@@ -363,6 +362,7 @@ private:
 	void refreshTextureProblems(CMaterialNode &node);
 	void scheduleRebuild(TNodeId id);
 	void runScheduledRebuild();
+	void setSaveNotes(const QStringList &notes);
 
 	CSession *m_Session;
 	QString m_Path;
@@ -372,7 +372,7 @@ private:
 	SBackendCapabilities m_Capabilities;
 	TLoadState m_LoadState;
 	std::vector<SProblem> m_Messages;
-	QStringList m_LastSaveNotes;
+	QStringList m_SaveNotes;
 	QString m_ReadOnlyReason;
 
 	std::map<TNodeId, CMaterialNode> m_Nodes;
@@ -384,7 +384,6 @@ private:
 	std::map<QString, SFileStamp> m_Stamps;
 	/// Taken before the backend reads the files, given to m_Stamps when the load ends.
 	std::map<QString, SFileStamp> m_ReadStamps;
-	QStringList m_SaveMessages;
 
 	QUndoStack *m_UndoStack;
 	int m_LastInteraction;

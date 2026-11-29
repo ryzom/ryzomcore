@@ -278,12 +278,22 @@ void methodActivate(CEditorCtrl &ctrl, CCtrlCall &call)
 	call.reply(CJsonValue::object().set("active", shown).set("path", toJson(relativeToGraphics(ctrl, path))));
 }
 
+/// What the last save said besides its result (IEditorDocument::saveNotes), one line each
+CJsonValue saveNotesJson(IEditorDocument *document)
+{
+	CJsonValue notes = CJsonValue::array();
+	for (const QString &line : document->saveNotes())
+		notes.push(toJson(line));
+	return notes;
+}
+
 CJsonValue savedJson(CEditorCtrl &ctrl, IEditorDocument *document, bool wasDirty)
 {
 	CJsonValue r = CJsonValue::object();
 	r.set("path", toJson(relativeToGraphics(ctrl, document->path())));
 	r.set("written", wasDirty);
 	r.set("dirty", document->isDirty());
+	r.set("notes", saveNotesJson(document));
 	if (NLMTLDOC::CDocument *doc = docOf(ctrl, document))
 	{
 		// the file the document saves into, as it names it: the .max file itself, or the model's NeL metadata sidecar
@@ -324,7 +334,7 @@ void methodSave(CEditorCtrl &ctrl, CCtrlCall &call)
 	}
 	if (!ok)
 	{
-		CJsonValue details = CJsonValue::object().set("changed_on_disk", document->isChangedOnDisk());
+		CJsonValue details = CJsonValue::object().set("changed_on_disk", document->isChangedOnDisk()).set("notes", saveNotesJson(document));
 		if (document->isChangedOnDisk())
 			error += " The file changed on disk since it was loaded: doc.resolve_disk_change reloads it or writes over it.";
 		call.fail(toUtf8(error), details);
@@ -557,6 +567,7 @@ void registerDocMethods(CEditorCtrl &ctrl)
 	});
 	addMethod(ctrl, "doc.save",
 	    "Saves a model as Save does: a .max file in place (its .bak on the first save of the session), a generic model's NeL metadata sidecar beside it; written and read back, the files in the answer. "
+	    "The answer (or the details of a refusal) has the notes of the save, as the Material panel lists them: what it kept as it was and why, what it could not keep in step. "
 	    "Refused with the reason when the model cannot be saved, and when its file changed on disk since the load (then doc.resolve_disk_change). Privileged: it writes "
 	    "the model files.",
 	    documentArgs(), MethodPrivileged, [c](CCtrlCall &call) { methodSave(*c, call); });
