@@ -173,8 +173,9 @@ The Lighting panel's Lightmaps switch (View > Lighting > Lightmaps; the settings
   scene's materials are looked for in the texture folders of `nel.cfg` and beside the file (as the
   standalone lightmapper's `--texture-path`); the process-wide search paths stay as they are. One
   `NL3D::CLightmapContext` per open model (`viewport/lightmap_job.h`) prepares the scene once and
-  calculates the receivers on the machine's cores but one, those in view first, then the largest
-  ones, with the options of `shape_lightmapper` without options (shadows, 0.25 m lumels, no
+  calculates the receivers on the machine's cores but one, those in view started first, then the
+  largest ones, each result taken as soon as it is finished (`CLightmapContext::ResultsAsFinished`),
+  with the options of `shape_lightmapper` without options (shadows, 0.25 m lumels, no
   oversampling, normal lighting; the nodes' lumel size multipliers and compression settings are in
   the scene). Nothing is written: the results come to the window as queued events, each receiver's
   lightmapped shape built as the standalone lightmapper builds it, stripped of every texture of the
@@ -186,8 +187,9 @@ The Lighting panel's Lightmaps switch (View > Lighting > Lightmaps; the settings
   view gives each layer a light group of its own and switches and tints it through the scene's group
   colours (`CScene::setLightGroupColor`), as the game switches its groups: no calculation. The Lighting
   panel lists them under Lightmap layers (a check, and for a layer of the file a colour). A light of
-  the file alone in its layer switches with the layer; one that shares it calculates the scene again
-  (the lightmapper recalculates whole receivers).
+  the file alone in its layer switches with the layer; one that shares it calculates again the
+  receivers it reaches (`CLightmapContext::receiverLights`: a receiver's result depends only on the
+  lights that reach it), whole, while the others keep their lightmaps.
 - **The Scene lights** enter the lightmaps when they are switched on, each in a layer of its own (a
   light group above the file's and above 2) when the file's layers leave room for three more in the
   lightmaps a material of the view's driver draws (Direct3D 4, OpenGL and OpenGL 3 256), all in one
@@ -201,7 +203,9 @@ The Lighting panel's Lightmaps switch (View > Lighting > Lightmaps; the settings
   (it comes in with the calculation that runs), dynamic, reaches LM, not used, no room.
 - **What calculates again.** A material edit that changes what the lightmapper reads (shader, blend,
   alpha test, opacity, diffuse, double sided, stained glass, the texture of stage 0) or the shapes,
-  a revert or a reload collect the scene again; a change of the baked lights prepares it again;
+  a revert or a reload collect the scene again; a change of the baked lights prepares it again and
+  calculates the receivers it reaches (all of them when the layers change, or for a directional
+  light, which reaches every receiver), the others keeping their lightmaps shown;
   edits that change only how a lightmapped material is drawn show at once. A calculation starts when
   the changes settle; one that runs is cancelled, and a result of an older state is never applied.
   A model that is no longer shown pauses its calculation (it goes on when it is shown again); one that

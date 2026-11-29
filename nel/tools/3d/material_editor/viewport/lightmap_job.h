@@ -163,8 +163,13 @@ struct SLightmapRun
 	uint32 Limit = 4;
 	NL3D::CMeshLightmapper::COptions Options;
 	uint32 Threads = 1;
-	/// The receivers to calculate; empty for every receiver of the scene.
+	/// The receivers to calculate; empty for every receiver of the scene. A run that sets the lights
+	/// calculates every receiver but those it keeps (Held).
 	std::vector<uint32> Receivers;
+	/// With SetLights and no source: the receivers whose results the view holds, of the work's last state.
+	/// Those that the same lights reach as before, with the same layers, keep their results
+	/// (SLightmapMessage::Kept): their calculation would give the same (CLightmapContext::receiverLights).
+	std::vector<uint32> Held;
 	/// The view, for the order: the receivers in view first, then the largest.
 	NLMISC::CMatrix Camera;
 	NL3D::CFrustum Frustum;
@@ -203,6 +208,9 @@ struct SLightmapMessage
 	uint32 EditorGroup = 0;
 	std::vector<SLightmapLayerInfo> LayerTable;
 	std::vector<SLightmapReceiverInfo> Receivers;
+	/// Layers: the receivers of SLightmapRun::Held whose results stay; every other result the view holds is
+	/// of an older state.
+	std::vector<uint32> Kept;
 	int Phase = 0;
 	float Fraction = 0.f;
 	uint32 Done = 0;
@@ -225,7 +233,8 @@ public:
  * The calculation of one document. A run goes on a thread of its own (start); one run at a time:
  * the next one starts after the Finished message of the last (join). The context, the collected
  * scene and its lights stay from run to run, so a run after a change of the lights prepares again
- * without collecting, and one after a pause calculates only the receivers that were missing.
+ * without collecting and calculates only the receivers the change reaches, and one after a pause
+ * calculates only the receivers that were missing.
  *
  * Threads (mesh_lightmapper.h): the thread of a run is the only one that uses the context and the
  * scene while it runs; the view gets nothing of them. A result is built into a shape there, its
@@ -266,6 +275,8 @@ private:
 	void run();
 	void post(SLightmapMessage *message);
 	void buildResult(NL3D::CMeshLightmapper::CReceiverResult &result, SLightmapResult &out, uint64 generation);
+	/// The lights of the context's scene that reach a receiver, in order, each as the bytes of its record.
+	std::vector<std::vector<uint8>> reachingLights(uint32 receiver) const;
 
 	ILightmapListener *m_Listener;
 	/// The listener as a Qt object, which the messages are posted to; it outlives the thread (it joins it).

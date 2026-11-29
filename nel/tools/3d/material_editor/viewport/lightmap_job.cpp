@@ -34,6 +34,7 @@
 #include "doc/backend.h"
 
 #include <nel/misc/debug.h>
+#include <nel/misc/mem_stream.h>
 #include <nel/misc/time_nl.h>
 
 #include <nel/3d/material.h>
@@ -270,6 +271,21 @@ void CLightmapWork::run()
 	std::string failure;
 	bool prepared = false;
 
+	// A change of the lights leaves the results of the receivers the change does not reach: a result
+	// depends on the lights that reach its receiver only (CLightmapContext::receiverLights), so the same
+	// lights in the same order and the same layers give the same lightmaps
+	const bool keepable = !run.Source && run.SetLights && m_HasScene && !run.Held.empty();
+	std::vector<std::vector<std::vector<uint8>>> heldLights;
+	std::vector<SLightmapLayerKey> heldKeys;
+	if (keepable)
+	{
+		for (uint32 receiver : run.Held)
+			heldLights.push_back(reachingLights(receiver));
+		for (const SLightmapLayerInfo &layer : m_Layers)
+			heldKeys.push_back(layer.Key);
+	}
+	std::vector<uint32> kept;
+
 	// a new scene: the source collects it (the shared shape build, for a .max file)
 	if (run.Source)
 	{
@@ -423,11 +439,23 @@ void CLightmapWork::run()
 			m_Layers[index].Indices.push_back(indices[i]);
 		}
 		m_Lightmapper.swapScene(scene);
+		if (keepable)
+		{
+			bool sameLayers = heldKeys.size() == m_Layers.size();
+			for (size_t i = 0; sameLayers && i < m_Layers.size(); ++i)
+				sameLayers = heldKeys[i] == m_Layers[i].Key;
+			for (size_t i = 0; sameLayers && i < run.Held.size(); ++i)
+			{
+				if (reachingLights(run.Held[i]) == heldLights[i])
+					kept.push_back(run.Held[i]);
+			}
+		}
 		SLightmapMessage *layers = new SLightmapMessage();
 		layers->Kind = SLightmapMessage::KindLayers;
 		layers->Generation = run.Generation;
 		layers->LayerTable = m_Layers;
 		layers->Receivers = m_Receivers;
+		layers->Kept = kept;
 		layers->EditorMode = mode;
 		layers->FileKeys = (uint32)fileKeys.size();
 		layers->EditorGroup = editorGroup;
@@ -451,12 +479,28 @@ void CLightmapWork::run()
 		}
 	}
 
+	// the receivers to calculate: after the lights were set, every one but those kept
+	std::vector<uint32> wanted = run.Receivers;
+	if (run.SetLights)
+	{
+		wanted.clear();
+		for (uint32 receiver = 0; receiver < (uint32)m_Receivers.size(); ++receiver)
+		{
+			if (std::find(kept.begin(), kept.end(), receiver) == kept.end())
+				wanted.push_back(receiver);
+		}
+	}
 	bool calculated = false;
-	if (m_HasScene && !(m_Cancel.load() != 0))
+	if (m_HasScene && !(m_Cancel.load() != 0) && run.SetLights && wanted.empty())
+	{
+		// the change of the lights reaches no receiver
+		calculated = true;
+	}
+	else if (m_HasScene && !(m_Cancel.load() != 0))
 	{
 		m_Lightmapper.setOptions(run.Options);
 		m_Lightmapper.setThreadCount(run.Threads);
-		const std::vector<uint32> order = lightmapOrder(m_Receivers, run.Receivers, run.Camera, run.Frustum);
+		const std::vector<uint32> order = lightmapOrder(m_Receivers, wanted, run.Camera, run.Frustum);
 		CProgress progress(*this, run.Generation);
 		CSink sink(*this, run.Generation);
 		m_Lightmapper.setProgressCallback(&progress);
@@ -484,6 +528,23 @@ void CLightmapWork::run()
 	finished->Prepared = prepared;
 	finished->Seconds = NLMISC::CTime::ticksToSecond(NLMISC::CTime::getPerformanceTime() - started);
 	post(finished);
+}
+
+std::vector<std::vector<uint8>> CLightmapWork::reachingLights(uint32 receiver) const
+{
+	std::vector<uint32> indices;
+	m_Lightmapper.receiverLights(receiver, indices);
+	const NL3D::CLightmapScene &scene = m_Lightmapper.scene();
+	std::vector<std::vector<uint8>> lights;
+	for (uint32 index : indices)
+	{
+		// every field of the light, as the scene stream keeps it
+		NL3D::CLightmapLight light = scene.Lights[index];
+		NLMISC::CMemStream stream(false);
+		light.serial(stream);
+		lights.push_back(std::vector<uint8>(stream.buffer(), stream.buffer() + stream.length()));
+	}
+	return lights;
 }
 
 void CLightmapWork::buildResult(NL3D::CMeshLightmapper::CReceiverResult &result, SLightmapResult &out, uint64 generation)

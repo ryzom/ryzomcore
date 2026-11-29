@@ -211,8 +211,9 @@ struct SLightmapReceiverState
  * Layers: the lightmapper makes a layer per light group and animated light; the view gives each layer
  * a light group of its own and switches and tints it with the scene's group colours, without a
  * calculation. The lights of the file the lightmapper takes (its lightmap lights) are baked in their
- * groups; a light alone in its layer switches with the layer, one that shares it calculates the scene
- * again (the lightmapper recalculates whole receivers). The Scene lights enter the bake when switched
+ * groups; a light alone in its layer switches with the layer, one that shares it calculates again the
+ * receivers it reaches (the lightmapper recalculates them whole; the others keep their results, as a
+ * result depends only on the lights that reach its receiver). The Scene lights enter the bake when switched
  * on, each with a light group of its own (above the file's) when the layers fit the lightmaps a
  * material of the view's driver draws (CViewportCore::lightmapsPerMaterial; the file's layers count
  * fully), in one shared layer when only one more fits, not at all when none does. A Scene light in a
@@ -223,7 +224,9 @@ struct SLightmapReceiverState
  *
  * Recalculation: a material edit that changes what the lightmapper reads of it (shader, blend, alpha
  * test, opacity, diffuse, double sided, stained glass, the texture of stage 0) or the shapes, a revert
- * or a reload collect the scene again; a change of the baked lights prepares it again. Edits that only
+ * or a reload collect the scene again; a change of the baked lights prepares it again and calculates
+ * the receivers the change reaches (with the same layers; a change of the layers, every receiver), the
+ * others keeping their results shown. Edits that only
  * change how a lightmapped material is drawn (its other textures, its texture matrices) show at once
  * (the binding builds the material again). A calculation starts when the changes settle; one that runs
  * is cancelled first, and every run has a generation: a result of another generation is never applied.
@@ -273,7 +276,8 @@ public:
 	std::vector<SLightmapReceiverState> receivers() const;
 
 	/// Counters for the tests: runs started, scenes collected, contexts prepared, results received,
-	/// results dropped (another generation), receivers shown with their lightmaps.
+	/// results dropped (another generation), receivers shown with their lightmaps, results kept through a
+	/// change of the lights (receivers it does not reach).
 	struct SCounters
 	{
 		uint Runs = 0;
@@ -282,6 +286,7 @@ public:
 		uint Results = 0;
 		uint Dropped = 0;
 		uint Applied = 0;
+		uint Kept = 0;
 	};
 	const SCounters &counters() const { return m_Counters; }
 	/// The runs whose threads are running (also those of closed models).
@@ -380,6 +385,8 @@ private:
 	void startPending();
 	void applyResults(SDoc &doc);
 	void applyFactors(const SDoc &doc);
+	/// The results of a model but those of the kept receivers go; their nodes show their stand-ins again.
+	void dropResults(SDoc &doc, const std::vector<uint32> &kept = std::vector<uint32>());
 	void restoreStandIns();
 	void updateStatus(SDoc &doc);
 	QByteArray fingerprint(IEditorDocument *document, quint64 material) const;

@@ -784,6 +784,137 @@ TEST(CUTMtledLightmaps, cancellations)
 	EXPECT_EQ(nodesLightmapped(v.Binding), 3);
 }
 
+namespace {
+
+/// The lightmaps the preview holds, by receiver and stage.
+std::vector<std::vector<NLMISC::CBitmap>> heldLightmaps(CLightmapPreview &preview)
+{
+	std::vector<std::vector<NLMISC::CBitmap>> held;
+	for (const SLightmapReceiverState &receiver : preview.receivers())
+	{
+		held.push_back(std::vector<NLMISC::CBitmap>());
+		for (const NLMISC::CBitmap *bitmap : receiver.Bitmaps)
+			held.back().push_back(*bitmap);
+	}
+	return held;
+}
+
+bool sameBitmap(const NLMISC::CBitmap &a, const NLMISC::CBitmap &b)
+{
+	return a.getWidth() == b.getWidth() && a.getHeight() == b.getHeight() && a.getPixels().size() == b.getPixels().size()
+	    && (a.getPixels().empty() || std::memcmp(&a.getPixels()[0], &b.getPixels()[0], a.getPixels().size()) == 0);
+}
+
+bool sameLightmaps(const std::vector<NLMISC::CBitmap> &a, const std::vector<NLMISC::CBitmap> &b)
+{
+	if (a.size() != b.size())
+		return false;
+	for (size_t i = 0; i < a.size(); ++i)
+	{
+		if (!sameBitmap(a[i], b[i]))
+			return false;
+	}
+	return true;
+}
+
+} // namespace
+
+/// A light of the file that shares its layer: its check calculates again the receivers it reaches, and
+/// only those; the others keep their lightmaps, byte for byte those of a calculation of every receiver.
+TEST(CUTMtledLightmaps, aSharedLayerLightCalculatesTheReceiversItReaches)
+{
+	CCodeView v(ViewportOpenGl);
+	if (!v.Ready)
+		GTEST_SKIP() << v.Error;
+	// a small lamp by the back wall, in the group of the room's lamp: it reaches that wall alone
+	CLightmapLight wallLamp = v.Scene.Lights[1];
+	wallLamp.Name = "wall_lamp";
+	wallLamp.Position = CVector(3.5f, 3.9f, 2.5f);
+	wallLamp.rRadiusMin = 0.3f;
+	wallLamp.rRadiusMax = 0.8f;
+	wallLamp.Diffuse = CRGBA(255, 255, 255);
+	v.Scene.Lights.push_back(wallLamp);
+	// the File set lists the lights of the scene (the memory document reads none of its own)
+	std::vector<SLight> fileLights;
+	for (const CLightmapLight &light : v.Scene.Lights)
+	{
+		SLight file;
+		file.Name = light.Name;
+		file.Kind = light.Type == CLightmapLight::LightDir ? LightDirectional : LightPoint;
+		file.Decoded = true;
+		file.Enabled = true;
+		file.Static = true;
+		file.Realtime = false;
+		file.LightGroup = light.LightGroup;
+		fileLights.push_back(file);
+	}
+	SLighting lighting = v.Lighting->lighting();
+	lighting.setFileLights(fileLights);
+	v.Lighting->setLighting(lighting);
+
+	v.Lighting->setLightmaps(true);
+	ASSERT_TRUE(v.waitDone()) << v.Preview->status().Text.toStdString();
+	ASSERT_EQ(v.Preview->status().State, LightmapDone);
+	ASSERT_EQ(v.Preview->layers().size(), 2u);
+	const std::vector<std::vector<NLMISC::CBitmap>> all = heldLightmaps(*v.Preview);
+	ASSERT_EQ(all.size(), 3u);
+	const uint results = v.Preview->counters().Results;
+	const uint kept = v.Preview->counters().Kept;
+	const uint prepares = v.Preview->counters().Prepares;
+
+	// the wall lamp off: the back wall alone is calculated again, the floor and the other wall keep theirs
+	SLight off = *v.Lighting->lighting().find("file.2");
+	ASSERT_EQ(off.Name, "wall_lamp");
+	off.Enabled = false;
+	v.Lighting->updateLight(off);
+	ASSERT_TRUE(waitUntil([&v]() { return v.Preview->status().State != LightmapDone; }, 5000));
+	ASSERT_TRUE(v.waitDone()) << v.Preview->status().Text.toStdString();
+	ASSERT_EQ(v.Preview->status().State, LightmapDone);
+	EXPECT_EQ(v.Preview->counters().Results, results + 1);
+	EXPECT_EQ(v.Preview->counters().Kept, kept + 2);
+	EXPECT_EQ(v.Preview->counters().Prepares, prepares + 1);
+	EXPECT_EQ(v.Collections.load(), 1);
+	EXPECT_EQ(nodesLightmapped(v.Binding), 3);
+	const std::vector<std::vector<NLMISC::CBitmap>> partial = heldLightmaps(*v.Preview);
+	ASSERT_EQ(partial.size(), 3u);
+	EXPECT_TRUE(sameLightmaps(partial[0], all[0]));
+	EXPECT_TRUE(sameLightmaps(partial[1], all[1]));
+	EXPECT_FALSE(sameLightmaps(partial[2], all[2]));
+
+	// the same lightmaps as a calculation of every receiver in this state: off and on again
+	v.Lighting->setLightmaps(false);
+	ASSERT_TRUE(v.waitIdle());
+	QApplication::processEvents();
+	const uint before = v.Preview->counters().Results;
+	v.Lighting->setLightmaps(true);
+	ASSERT_TRUE(waitUntil([&v]() { return v.Preview->status().State != LightmapOff; }, 5000));
+	ASSERT_TRUE(v.waitDone()) << v.Preview->status().Text.toStdString();
+	EXPECT_EQ(v.Preview->counters().Results, before + 3);
+	const std::vector<std::vector<NLMISC::CBitmap>> full = heldLightmaps(*v.Preview);
+	ASSERT_EQ(full.size(), 3u);
+	for (size_t r = 0; r < 3; ++r)
+		EXPECT_TRUE(sameLightmaps(full[r], partial[r])) << "receiver " << r;
+
+	// on again: the back wall alone once more, its lightmaps those of the first calculation
+	off.Enabled = true;
+	v.Lighting->updateLight(off);
+	ASSERT_TRUE(waitUntil([&v]() { return v.Preview->status().State != LightmapDone; }, 5000));
+	ASSERT_TRUE(v.waitDone());
+	EXPECT_EQ(v.Preview->counters().Results, before + 4);
+	const std::vector<std::vector<NLMISC::CBitmap>> again = heldLightmaps(*v.Preview);
+	for (size_t r = 0; r < 3; ++r)
+		EXPECT_TRUE(sameLightmaps(again[r], all[r])) << "receiver " << r;
+
+	// the room's lamp, which reaches every receiver: all of them
+	SLight lamp = *v.Lighting->lighting().find("file.1");
+	lamp.Enabled = false;
+	v.Lighting->updateLight(lamp);
+	ASSERT_TRUE(waitUntil([&v]() { return v.Preview->status().State != LightmapDone; }, 5000));
+	ASSERT_TRUE(v.waitDone());
+	EXPECT_EQ(v.Preview->counters().Results, before + 7);
+	EXPECT_EQ(nodesLightmapped(v.Binding), 3);
+}
+
 #endif
 
 // ---------------------------------------------------------------------------------------------
