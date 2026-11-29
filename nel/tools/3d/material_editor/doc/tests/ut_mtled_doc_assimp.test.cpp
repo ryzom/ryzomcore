@@ -27,6 +27,7 @@
  * <http://www.gnu.org/licenses/>.
  */
 
+#include <QFile>
 #include <QStringList>
 #include <QUndoStack>
 
@@ -446,6 +447,20 @@ TEST_F(CUTMtledDocAssimp, DamagedSidecarsOpenReadOnly)
 		EXPECT_FALSE(doc->setParam(named(doc, "Wood"), CParamKey(P_bTwoSided), CParamValue::fromBool(true), 0, &error));
 		EXPECT_EQ(SaveUnavailable, doc->save(SaveOverwrite, &error));
 		EXPECT_EQ(before, fileText(m_Sidecar));
+	}
+	// a model read-only for its damaged sidecar is not offered a reload when its file becomes writable: the reload
+	// would leave it read-only
+	{
+		m_Project.write("props/model.obj.nel.gltf", "{ not json");
+		const QString model = QString::fromStdString(m_Model);
+		const QFile::Permissions writable = QFile::permissions(model);
+		ASSERT_TRUE(QFile::setPermissions(model, QFile::ReadOwner | QFile::ReadUser | QFile::ReadGroup | QFile::ReadOther));
+		CSession session;
+		CDocument *doc = open(session);
+		ASSERT_TRUE(QFile::setPermissions(model, writable | QFile::WriteOwner | QFile::WriteUser));
+		ASSERT_TRUE(doc && doc->isLoaded());
+		EXPECT_TRUE(doc->readOnly());
+		EXPECT_FALSE(doc->writableAgain());
 	}
 	// Missing keys in a script object take the defaults, and the model stays editable
 	m_Project.write("props/model.obj.nel.gltf",

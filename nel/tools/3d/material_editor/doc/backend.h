@@ -110,6 +110,9 @@ struct SLoadResult
 	std::vector<SProblem> Messages;
 	/// Not empty: the document opens read-only for this reason.
 	QString ReadOnlyReason;
+	/// The reason is the model file being read-only on disk, and nothing else: once the file can be written,
+	/// a reload opens it for editing (CDocument::writableAgain).
+	bool ReadOnlyOnDisk;
 	/// The sidecar of an assimp file.
 	QString SidecarPath;
 	/// The nodes, with ids from 1 (CMaterialNode::id); TopLevel in order.
@@ -122,6 +125,7 @@ struct SLoadResult
 
 	SLoadResult()
 	    : Ok(false)
+	    , ReadOnlyOnDisk(false)
 	{
 	}
 };

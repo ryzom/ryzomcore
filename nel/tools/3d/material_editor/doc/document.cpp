@@ -1385,6 +1385,7 @@ void CDocument::takeLoadResult(SLoadResult &result)
 	m_Shapes = result.Shapes;
 	m_Messages.insert(m_Messages.end(), result.Messages.begin(), result.Messages.end());
 	m_ReadOnlyReason = result.ReadOnlyReason;
+	m_ReadOnlyOnDisk = !m_ReadOnlyReason.isEmpty() && result.ReadOnlyOnDisk;
 	if (!result.SidecarPath.isEmpty())
 		m_SidecarPath = result.SidecarPath;
 	// The stamps of the files as they were before the backend read them: a change while the load runs
@@ -1713,7 +1714,7 @@ bool CDocument::changedOnDisk(QString *what) const
 
 bool CDocument::writableAgain(QString *what) const
 {
-	if (!readOnly())
+	if (!readOnly() || !m_ReadOnlyOnDisk)
 		return false;
 	std::map<QString, SFileStamp>::const_iterator loaded = m_Stamps.find(m_Path);
 	if (loaded == m_Stamps.end() || !loaded->second.Exists || loaded->second.Writable)

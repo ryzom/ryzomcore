@@ -413,9 +413,12 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 		}
 		// A file that is read-only is not to be changed (not checked out): a save would refuse it
 		if (m_SaveUnavailable.isEmpty() && !QFileInfo(context.Path).isWritable())
+		{
 			m_SaveUnavailable = QString("'%1' is read-only on disk (not checked out?): it is opened read-only. Make it writable (check it out): the "
 			                            "Material panel then offers Reload, which opens it for editing.")
 			                        .arg(context.Path);
+			result.ReadOnlyOnDisk = true;
+		}
 		if (!m_SaveUnavailable.isEmpty())
 			result.ReadOnlyReason = m_SaveUnavailable;
 	}
