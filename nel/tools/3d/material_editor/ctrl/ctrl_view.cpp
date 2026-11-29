@@ -566,7 +566,7 @@ bool colourArg(const CJsonValue &value, const std::string &what, NLMISC::CRGBA &
 {
 	if (!value.isArray() || value.size() != 3)
 	{
-		error = what + " must be a colour [r, g, b] of whole numbers 0 to 255";
+		error = what + " must be a color [r, g, b] of whole numbers 0 to 255";
 		return false;
 	}
 	for (uint c = 0; c < 3; ++c)
@@ -574,7 +574,7 @@ bool colourArg(const CJsonValue &value, const std::string &what, NLMISC::CRGBA &
 		const double channel = value.at(c).getNumber(-1.0);
 		if (!value.at(c).isNumber() || channel < 0.0 || channel > 255.0 || channel != std::floor(channel))
 		{
-			error = what + " must be a colour [r, g, b] of whole numbers 0 to 255";
+			error = what + " must be a color [r, g, b] of whole numbers 0 to 255";
 			return false;
 		}
 	}
@@ -784,7 +784,7 @@ void methodLighting(CEditorCtrl &ctrl, CCtrlCall &call)
 				found = found || layer.Id == id;
 				if (layer.Id == id && layer.Editor && id == "scene")
 				{
-					call.fail(where + ": the Scene lights share one layer here, baked with their colours: switch or tint the Scene lights themselves "
+					call.fail(where + ": the Scene lights share one layer here, baked with their colors: switch or tint the Scene lights themselves "
 					                  "(lights), which calculates it again");
 					return;
 				}
@@ -813,7 +813,7 @@ void methodLighting(CEditorCtrl &ctrl, CCtrlCall &call)
 				}
 				else
 				{
-					call.fail(where + " has '" + member.first + "': a layer takes id, enabled (true or false), colour ([r, g, b] 0 to 255)");
+					call.fail(where + " has '" + member.first + "': a layer takes id, enabled (true or false), colour (its color, [r, g, b] 0 to 255)");
 					return;
 				}
 			}
@@ -930,10 +930,10 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	    imageArgs().integer("width", "The width of the frame, 16 to 4096.", 16, 4096).integer("height", "The height of the frame, 16 to 4096.", 16, 4096),
 	    MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodScreenshot(*c, call); });
 	addMethod(ctrl, "view.state",
-	    "The view: background (colours [r, g, b] 0 to 255), the lighting (ambient, lights per model, the matching preset or custom, the state of each set, the sun, "
+	    "The view: background (colors [r, g, b] 0 to 255), the lighting (ambient, lights per model, the matching preset or custom, the state of each set, the sun, "
 	    "the light the Lighting panel marks as the one that would reach lightmapped surfaces with the engine's rule and, for one that is no point light, why it "
 	    "reaches none as it is (lightmaps: light, rule, note), and every light: id, set, name, "
-	    "kind, switch, role in the NeL scene, colours, place, attenuation, the models it lit in the last frame), the texture set (texture_set: the engine's index "
+	    "kind, switch, role in the NeL scene, colors, place, attenuation, the models it lit in the last frame), the texture set (texture_set: the engine's index "
 	    "from 0; texture_set_shown: as the toolbar shows it, from 1), the highlight of the selection, "
 	    "the animation (available, playing, its range and time in seconds) and the camera.",
 	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { call.reply(stateJson(*c)); });
@@ -973,17 +973,17 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	addMethod(ctrl, "view.click", "A left click at a point of the view, as in the window: it selects the material under it for the Material panel.", pointArgs(), 0,
 	    [c](CCtrlCall &call) { methodClick(*c, call); });
 	addMethod(ctrl, "view.lighting",
-	    "Sets the background and the lighting of the view as View > Background Colour and the Lighting panel do (the settings keep the built-in lights and the "
+	    "Sets the background and the lighting of the view as View > Background Color and the Lighting panel do (the settings keep the built-in lights and the "
 	    "Lightmaps switch; the lights of the file are on whenever a model opens), in this order: reset, preset, ambient, lights_per_model, sets, lights, "
 	    "lightmaps, layers. Everything is checked first: a refused argument applies nothing. Answers with view.state, whose lighting.lightmaps has the light that "
 	    "reaches lightmapped surfaces (the panel's LM marker) and the engine's rule, the switch, the state of the calculation (off, no_model, unavailable with "
 	    "the reason, waiting, collecting, preparing, calculating with receivers done and total, done, paused, failed with the reason), the layer rule, the "
-	    "layers (id, name, group, animated light, lights, on or off, colour, the factor drawn now) and the receivers shown; every light has its lightmap_use "
+	    "layers (id, name, group, animated light, lights, on or off, colour (its color), the factor drawn now) and the receivers shown; every light has its lightmap_use "
 	    "(baked into a layer, baking, dynamic, reaches_lightmaps, not_used, no_room, off). The event lightmaps_finished tells the end of a calculation.",
 	    CSchema()
-	        .numbers("background", "The background colour [r, g, b], 0 to 255.", 3, 3, 0, 255)
+	        .numbers("background", "The background color [r, g, b], 0 to 255.", 3, 3, 0, 255)
 	        .boolean("reset", "Reset Lighting first: the built-in lights in their places with Neutral Studio, the ambient, 3 lights per model; the lights of the file on.")
-	        .choice("preset", "neutral|day|dusk|night|flat", "Sets the switches and colours of the built-in lights and the ambient together.")
+	        .choice("preset", "neutral|day|dusk|night|flat", "Sets the switches and colors of the built-in lights and the ambient together.")
 	        .numbers("ambient", "The ambient of the scene [r, g, b], 0 to 255.", 3, 3, 0, 255)
 	        .integer("lights_per_model", "The point lights NeL gives one model (the game keeps 3), 1 to 6.", 1, 6)
 	        .object("sets", "Every light of sets on or off: {\"view\": true, \"scene\": false, \"file\": true}.")
@@ -995,8 +995,8 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	            256)
 	        .boolean("lightmaps", "The Lightmaps switch: LightMap materials with their lightmaps, calculated in the background (false: their Normal stand-ins).")
 	        .list("layers",
-	            "Switches and colours of the layers of the shown model's lightmaps as they are now: objects with the id of a layer (lighting.lightmaps.layers) "
-	            "and enabled (true or false) and/or colour ([r, g, b] 0 to 255); a Scene light's layer is its light (its check and diffuse colour). None of them "
+	            "Switches and colors of the layers of the shown model's lightmaps as they are now: objects with the id of a layer (lighting.lightmaps.layers) "
+	            "and enabled (true or false) and/or colour (its color, [r, g, b] 0 to 255); a Scene light's layer is its light (its check and diffuse color). None of them "
 	            "calculates the lightmaps again.",
 	            64),
 	    0, [c](CCtrlCall &call) { methodLighting(*c, call); });

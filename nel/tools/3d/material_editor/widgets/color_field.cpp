@@ -226,7 +226,7 @@ CColorCompare::CColorCompare(QWidget *parent)
     : QWidget(parent)
 {
 	setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-	setToolTip(tr("The colour as it is now (left) and the colour the dialog opened with (right). Click the original to get it back."));
+	setToolTip(tr("The color as it is now (left) and the color the dialog opened with (right). Click the original to get it back."));
 }
 
 void CColorCompare::setNewColor(const QColor &color)

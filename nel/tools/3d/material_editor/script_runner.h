@@ -64,7 +64,7 @@ class CMainWindow;
  *                             (true/false, a number, r,g,b for a colour in 0..1)
  *   expect-param <param> <value>  the selected material's value, as edit writes it
  *   undo, redo                Edit > Undo and Edit > Redo of the window
- *   expect-undo <text>        the text of Edit > Undo ("Undo Diffuse colour"); `-` when disabled
+ *   expect-undo <text>        the text of Edit > Undo ("Undo Diffuse color"); `-` when disabled
  *   save, save-all, revert    the actions of the window
  *   expect-dirty <yes|no>     the shown model has unsaved edits, or not
  *   expect-file <path>        the file exists

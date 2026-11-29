@@ -411,7 +411,7 @@ TEST(CUTMtledIntegration, everyKindOfControlEditsTheModelTheViewAndTheSample)
 	EXPECT_FALSE(selector->isVisible());
 	EXPECT_EQ(f.params().cDiffuse, CColorF(30.f / 255.f, 200.f / 255.f, 40.f / 255.f));
 	EXPECT_EQ(diffuse->color(), QColor(30, 200, 40));
-	checkStep("colour swatch", "Diffuse colour");
+	checkStep("colour swatch", "Diffuse color");
 
 	// a drop-down
 	QComboBox *operation = static_cast<QComboBox *>(r->control(CParamKey(stageParam(0, StageRgbOperation))));
@@ -744,7 +744,7 @@ TEST(CUTMtledIntegration, theColourSelectorEndsWithItsMaterialAsOneStep)
 	EXPECT_FALSE(selector->isVisible()) << "the selector does not edit the newly chosen material";
 	EXPECT_TRUE(f.params() == stoneBefore);
 	EXPECT_EQ(steps + 1, stack->count());
-	EXPECT_EQ(undoText(f), QString("Undo Diffuse colour"));
+	EXPECT_EQ(undoText(f), QString("Undo Diffuse color"));
 	ASSERT_TRUE(clickInGrid(f, wood));
 	f.settle();
 	EXPECT_EQ(CColorF(30.f / 255.f, 200.f / 255.f, 40.f / 255.f), f.params().cDiffuse);

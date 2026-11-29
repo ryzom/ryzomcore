@@ -1017,7 +1017,7 @@ bool CLightmapPreview::setLayer(const std::string &id, const bool *enabled, cons
 	{
 		if (layer->Id == "scene")
 		{
-			error = "the Scene lights share one layer here, baked with their colours: switch or tint the Scene lights themselves (that calculates it again)";
+			error = "the Scene lights share one layer here, baked with their colors: switch or tint the Scene lights themselves (that calculates it again)";
 			return false;
 		}
 		// a Scene light's layer is the light: its check and its diffuse colour
@@ -1071,8 +1071,8 @@ SLightmapLightUse CLightmapPreview::lightUse(const SLight &light) const
 		else if (layer->LightIds.size() > 1 && !layer->Editor)
 			use.Tip += " It shares the layer: its check calculates the layer again (the lightmapper recalculates whole receivers).";
 		else if (layer->Editor && layer->Id != "scene")
-			use.Tip += " Its check switches the layer and its diffuse colour tints it without a calculation (it is baked white); its ambient and specular "
-			           "colours do not reach lightmaps. A change of its direction or distance calculates again.";
+			use.Tip += " Its check switches the layer and its diffuse color tints it without a calculation (it is baked white); its ambient and specular "
+			           "colors do not reach lightmaps. A change of its direction or distance calculates again.";
 		if (light.Set == LightSetFile && light.Realtime && light.Enabled)
 			use.Tip += " As a realtime light it also lights dynamically what has no lightmaps.";
 		else if (light.Set == LightSetScene && light.Enabled)
@@ -1180,7 +1180,7 @@ QString CLightmapPreview::layerRule() const
 	case SceneModeSeparate:
 		return QString("%1; the file has %2 layer%3, so each Scene light switched on gets a layer of its own.").arg(draws).arg(keys).arg(keys == 1 ? "" : "s");
 	case SceneModeShared:
-		return QString("%1; the file has %2 layers, so the Scene lights switched on share one layer, baked with their colours (their checks and colours "
+		return QString("%1; the file has %2 layers, so the Scene lights switched on share one layer, baked with their colors (their checks and colors "
 		               "calculate it again).")
 		    .arg(draws)
 		    .arg(keys);

@@ -69,8 +69,8 @@ QString keyName(const CParamKey &key)
 	return fromUtf8(name);
 }
 
-/// The name of an edit of one key, as Edit > Undo shows it ("Undo Diffuse colour"): the label of
-/// its control with what heads its row, "colour" for a colour, the rollout of a combiner stage.
+/// The name of an edit of one key, as Edit > Undo shows it ("Undo Diffuse color"): the label of
+/// its control with what heads its row, "color" for a color, the rollout of a combiner stage.
 QString keyLabel(const CParamKey &key)
 {
 	if (key.isTexField())
@@ -84,7 +84,7 @@ QString keyLabel(const CParamKey &key)
 	else if (!info.Group.empty() && (info.Rollout == RolloutSlot1 || info.Rollout == RolloutSlot2 || info.Rollout == RolloutSlot3 || info.Rollout == RolloutSlot4))
 		label = fromUtf8(info.Group) + " " + label;
 	if (info.Type == ParamColor && !label.endsWith("Color", Qt::CaseInsensitive))
-		label += " colour";
+		label += " color";
 	if (info.Rollout == RolloutSlot1 || info.Rollout == RolloutSlot2 || info.Rollout == RolloutSlot3 || info.Rollout == RolloutSlot4)
 		label = QString("%1 of NeL Slot %2").arg(label).arg(info.Slot + 1);
 	return label;

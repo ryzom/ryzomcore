@@ -1539,7 +1539,7 @@ void methodColorDialog(CEditorCtrl &ctrl, CCtrlCall &call)
 	NLMTLUI::CColorSelectorDialog *dialog = colorDialog();
 	if (!dialog)
 	{
-		call.fail("the Colour Selector is not open: a click on a colour swatch opens it (ui.click param cDiffuse)");
+		call.fail("the Color Selector is not open: a click on a color swatch opens it (ui.click param cDiffuse)");
 		return;
 	}
 	call.reply(colorDialogJson(dialog));
@@ -1550,7 +1550,7 @@ void methodColorDialogDo(CEditorCtrl &ctrl, CCtrlCall &call)
 	NLMTLUI::CColorSelectorDialog *dialog = colorDialog();
 	if (!dialog)
 	{
-		call.fail("the Colour Selector is not open");
+		call.fail("the Color Selector is not open");
 		return;
 	}
 	const QString action = argText(call, "action");
@@ -1664,10 +1664,10 @@ void registerUiMethods(CEditorCtrl &ctrl)
 	                                        "select and close), filter (typed into the filter of the file names), accept (Select), cancel (Cancel). Privileged.",
 	    CSchema().choice("action", "folder|folder_filter|refresh|file|open_file|filter|accept|cancel", "What to do.", true).integer("row", "The row of the folder list, from 0 (ui.texture_dialog lists them).", 0, 10000).str("file", "The file of the grid by its name.", false, 256).str("text", "The filter.", false, 256), input, [c](CCtrlCall &call) { methodTextureDialogDo(*c, call); }, pollInputStep, cancelInputStep);
 	addMethod(ctrl, "ui.color_dialog",
-	    "The Colour Selector that is open: the swatch it edits, its colour and the one it opened with ([r, g, b] 0 to 255), and the values of its six spinners.",
+	    "The Color Selector that is open: the swatch it edits, its color and the one it opened with ([r, g, b] 0 to 255), and the values of its six spinners.",
 	    CSchema(), looking, [c](CCtrlCall &call) { methodColorDialog(*c, call); });
-	addMethod(ctrl, "ui.color_dialog_do", "Acts in the Colour Selector as a user does: rgb or hsv (the three values typed into its spinners; the material follows live), reset (Reset), original (a "
-	                                      "click on the colour it opened with), close (Close: the session is one undo step). Privileged.",
+	addMethod(ctrl, "ui.color_dialog_do", "Acts in the Color Selector as a user does: rgb or hsv (the three values typed into its spinners; the material follows live), reset (Reset), original (a "
+	                                      "click on the color it opened with), close (Close: the session is one undo step). Privileged.",
 	    CSchema().choice("action", "rgb|hsv|reset|original|close", "What to do.", true).numbers("value", "Three values 0 to 255 for rgb and hsv.", 3, 3, 0, 255), input, [c](CCtrlCall &call) { methodColorDialogDo(*c, call); }, pollInputStep, cancelInputStep);
 }
 

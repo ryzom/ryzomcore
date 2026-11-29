@@ -76,12 +76,12 @@ void mergeUserColor(NLMISC::CBitmap &dest, const std::string &path)
 	bitmap.loadGrayscaleAsAlpha(true);
 	if (!bitmap.loadUntrusted(file, CPreviewTextureFile::MaxSize))
 	{
-		nlwarning("Material editor: the user colour mask '%s' cannot be read", mask.c_str());
+		nlwarning("Material editor: the user color mask '%s' cannot be read", mask.c_str());
 		return;
 	}
 	if (dest.getWidth() != bitmap.getWidth() || dest.getHeight() != bitmap.getHeight() || !bitmap.convertToType(NLMISC::CBitmap::Alpha))
 	{
-		nlwarning("Material editor: the user colour mask '%s' is not the size of its texture", mask.c_str());
+		nlwarning("Material editor: the user color mask '%s' is not the size of its texture", mask.c_str());
 		return;
 	}
 	const uint8 *userColor = &bitmap.getPixels()[0];

@@ -205,8 +205,8 @@ void CMainWindow::createActions()
 	m_HighlightAction->setChecked(true);
 	m_HighlightAction->setToolTip("The selected material flashes in the view when the selection changes");
 
-	m_BackgroundAction = new QAction(Icons::background(), "&Background Colour...", this);
-	m_BackgroundAction->setToolTip("Background colour of the view");
+	m_BackgroundAction = new QAction(Icons::background(), "&Background Color...", this);
+	m_BackgroundAction->setToolTip("Background color of the view");
 	connect(m_BackgroundAction, &QAction::triggered, this, &CMainWindow::chooseBackground);
 
 	m_DriverGroup = new QActionGroup(this);
@@ -829,7 +829,7 @@ void CMainWindow::applyViewportOptions(const SViewportOptions &options)
 void CMainWindow::chooseBackground()
 {
 	SViewportOptions options = m_ViewportOptions;
-	const QColor colour = QColorDialog::getColor(toQColor(options.Background), this, "Background Colour");
+	const QColor colour = QColorDialog::getColor(toQColor(options.Background), this, "Background Color");
 	if (!colour.isValid())
 		return;
 	options.Background = toRgba(colour);

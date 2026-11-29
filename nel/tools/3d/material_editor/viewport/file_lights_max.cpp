@@ -63,7 +63,7 @@ std::string CMaxFileLights::limits() const
 {
 	return "Read with the lightmap light decode of the shape exporter (the realtime decode of the instance group exporter is not callable from the editor), "
 	       "with the realtime rules applied: a light checked for realtime but not for lightmaps is listed but not decoded, a light with an "
-	       "animated colour is skipped by both decodes, the multiplier is not applied (as in the game), a directional light lights in realtime "
+	       "animated color is skipped by both decodes, the multiplier is not applied (as in the game), a directional light lights in realtime "
 	       "only when marked as the sun, and the static light setups the game computes for instance groups are not used.";
 }
 
@@ -115,7 +115,7 @@ bool CMaxFileLights::readLights(std::vector<SLight> &lights, std::string &error)
 			light.Enabled = false;
 			light.Realtime = realtime;
 			if (lightmapped)
-				light.Note = "the light decode cannot read this light (an animated colour, or a light class it does not know)";
+				light.Note = "the light decode cannot read this light (an animated color, or a light class it does not know)";
 			else if (realtime)
 				light.Note = "checked for realtime but not for lightmaps: the editor reads .max lights through the lightmap decode, which skips it";
 			else
@@ -161,7 +161,7 @@ bool CMaxFileLights::readLights(std::vector<SLight> &lights, std::string &error)
 		{
 			// the game's instance groups take a directional light only as their sun
 			light.Realtime = light.Sun;
-			light.Note = light.Sun ? "marked as the sun: the game lights with the continent's sun in its place; the view takes the colour and the direction of "
+			light.Note = light.Sun ? "marked as the sun: the game lights with the continent's sun in its place; the view takes the color and the direction of "
 			                         "the file"
 			                       : "a directional light not marked as the sun: the game has no dynamic light for it";
 		}

@@ -576,7 +576,7 @@ void CAssimpBackend::bindMaterial(const CMeshUtilsMaterial &info, NL3D::CMateria
 		bound.Params = seedFromConversion(material, info.Name);
 		bound.Binding = BindingConverted;
 		bound.Problems.push_back(SProblem(SeverityInfo, ProblemLoad,
-		    "No NeL data: a new NeL Material with the colours, the opacity and the diffuse texture of the model's material. Saving an edit "
+		    "No NeL data: a new NeL Material with the colors, the opacity and the diffuse texture of the model's material. Saving an edit "
 		    "writes its NeL data."));
 		if (sidecar)
 			addLines(bound.Problems, SeverityWarning, sidecar->Warnings);
@@ -1031,7 +1031,7 @@ QString CAssimpBackend::meshSideReason(const CMaterialParams &params, const CPar
 		switch (key.Param)
 		{
 		case P_bColorVertex:
-			what = "Whether the material uses the vertex colours is decided when the mesh is built";
+			what = "Whether the material uses the vertex colors is decided when the mesh is built";
 			break;
 		case P_bAlphaVertex:
 		case P_iAlphaVertexChannel:
@@ -1542,8 +1542,8 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 				}
 				if (!addNelMembers(built, node->params(), members, err))
 				{
-					error = QString("The material '%1' cannot be written: %2. NeL data stores colours with 8 bits per channel: pick the colour "
-					                "again in the colour selector.")
+					error = QString("The material '%1' cannot be written: %2. NeL data stores colors with 8 bits per channel: pick the color "
+					                "again in the color selector.")
 					            .arg(node->name(), fromUtf8(err));
 					return false;
 				}
