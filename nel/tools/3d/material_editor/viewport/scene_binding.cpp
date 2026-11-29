@@ -284,18 +284,22 @@ void CSceneBinding::onNodesRebuilt(const QVector<quint32> &rebuilt)
 		return;
 	const bool playing = m_Playing;
 	releaseAnimations();
+	// the instances of the rebuilt nodes go, also those whose node now gives no shape
+	for (quint32 id : rebuilt)
+	{
+		std::map<quint32, SNodeInstance>::iterator it = m_Nodes.find(id);
+		if (it != m_Nodes.end())
+		{
+			m_Core->removeInstance(it->second.Instance);
+			m_Nodes.erase(it);
+		}
+	}
 	const std::vector<SPreviewNode> nodes = m_Document->previewNodes();
 	QVector<TMaterialId> touched;
 	for (const SPreviewNode &node : nodes)
 	{
 		if (!rebuilt.contains(node.Id))
 			continue;
-		std::map<quint32, SNodeInstance>::iterator it = m_Nodes.find(node.Id);
-		if (it != m_Nodes.end())
-		{
-			m_Core->removeInstance(it->second.Instance);
-			m_Nodes.erase(it);
-		}
 		addNode(node);
 		for (TMaterialId id : node.Materials)
 		{

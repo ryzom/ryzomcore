@@ -37,6 +37,7 @@
 #include <nel/3d/material.h>
 #include <nel/3d/mesh_base.h>
 #include <nel/3d/seg_remanence_shape.h>
+#include <nel/3d/water_shape.h>
 #include <nel/pipeline/asset_paths.h>
 
 #include "doc/document.h"
@@ -385,6 +386,56 @@ TEST_F(CUTMtledDocMaxCorpus, VertexColorsAndAllGeometryNodes)
 	}
 	if (!found)
 		std::cout << "note: no shape with vertex colours among the files, the vertex colour rule is not exercised here" << std::endl;
+}
+
+TEST_F(CUTMtledDocMaxCorpus, WaterShapesFromTheParameters)
+{
+	// the shape the view shows for a water, made from the parameters, is the shape process's water
+	// shape byte for byte while the parameters are as loaded; an edit reaches it
+	const char *files[] = { "landscape/water/meshes/lacustre/r2_lacustre/water_r2_lacustre.max", CORPUS_WATERFALL };
+	uint waters = 0;
+	for (const char *file : files)
+	{
+		SCOPED_TRACE(file);
+		CSession session;
+		ASSERT_TRUE(init(session));
+		CDocument *doc = open(session, file);
+		ASSERT_TRUE(doc);
+		for (size_t s = 0; s < doc->shapes().size(); ++s)
+		{
+			if (doc->shapes()[s].ClassName != "water")
+				continue;
+			SCOPED_TRACE(doc->shapes()[s].Name.toStdString());
+			const TNodeId material = doc->waterMaterial((int)s);
+			ASSERT_NE(NoNode, material);
+			NLMISC::CSmartPtr<NL3D::IShape> rebuilt;
+			QString error;
+			ASSERT_TRUE(doc->buildWaterShape((int)s, TexturesAsExported, rebuilt, &error)) << error.toStdString();
+			EXPECT_TRUE(shapeBytes(rebuilt) == shapeBytes(doc->shapes()[s].Shape)) << "the water shape differs from the shape process's";
+			++waters;
+		}
+		// an edit of the scale of the bump map, and a required map switched off
+		for (size_t s = 0; s < doc->shapes().size(); ++s)
+		{
+			const TNodeId material = doc->waterMaterial((int)s);
+			if (material == NoNode)
+				continue;
+			ASSERT_TRUE(doc->setParam(material, CParamKey(P_fBumpUScale), CParamValue::fromFloat(0.25f)));
+			NLMISC::CSmartPtr<NL3D::IShape> edited;
+			ASSERT_TRUE(doc->buildWaterShape((int)s, TexturesAsExported, edited));
+			NL3D::CWaterShape *water = dynamic_cast<NL3D::CWaterShape *>((NL3D::IShape *)edited);
+			ASSERT_TRUE(water);
+			EXPECT_FLOAT_EQ(0.25f, water->getHeightMapScale(1).x);
+			ASSERT_TRUE(doc->setParam(material, CParamKey(enableSlotParam(4)), CParamValue::fromBool(false)));
+			QString error;
+			EXPECT_FALSE(doc->buildWaterShape((int)s, TexturesAsExported, edited, &error));
+			EXPECT_TRUE(error.contains("slot 5")) << error.toStdString();
+			doc->undoStack()->undo();
+			doc->undoStack()->undo();
+			break;
+		}
+	}
+	EXPECT_GE(waters, 9u);
 }
 
 #endif

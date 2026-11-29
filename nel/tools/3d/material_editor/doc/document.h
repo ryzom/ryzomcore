@@ -181,6 +181,15 @@ public:
 	/// the project's path rules, and for an assimp model its own folder.
 	NLPIPELINE::CAssetPathResult resolveTexture(const std::string &authored) const;
 
+	/// The material a water shape (SDocShape::ClassName "water") is built from; NoNode for another
+	/// shape.
+	TNodeId waterMaterial(int shape) const;
+	/// A water shape made again from the current parameters of its material (water_preview.h): the
+	/// shape the view shows, while shapes() keeps what the shape process builds from the file. The
+	/// files are named as names says. False, with the reason, for another shape, or when the
+	/// parameters give no water shape.
+	bool buildWaterShape(int shape, TTextureNames names, NLMISC::CSmartPtr<NL3D::IShape> &out, QString *error = nullptr) const;
+
 	// -----------------------------------------------------------------------------------------
 	// Undo and the dirty state
 

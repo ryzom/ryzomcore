@@ -24,6 +24,8 @@ SET(NL_MATERIAL_EDITOR_DOC_SOURCES
   sidecar.h
   texture_resolver.cpp
   texture_resolver.h
+  water_preview.cpp
+  water_preview.h
 )
 SET(NL_MATERIAL_EDITOR_DOC_LIBS nel_material nel_gltf NeL::misc NeL::3d NeL::pipeline Qt::Core Qt::Gui)
 IF(QT_VERSION_MAJOR EQUAL 5)

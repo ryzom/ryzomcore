@@ -39,7 +39,9 @@
 #include <nel/misc/path.h>
 
 #include <nel/3d/material.h>
+#include <nel/3d/texture_blend.h>
 #include <nel/3d/texture_cube.h>
+#include <nel/3d/water_shape.h>
 #include <nel/3d/texture_file.h>
 #include <nel/3d/texture_multi_file.h>
 
@@ -60,6 +62,17 @@ NL3D::ITexture *previewOf(NL3D::ITexture *texture)
 {
 	if (!texture)
 		return nullptr;
+	if (NL3D::CTextureBlend *blend = dynamic_cast<NL3D::CTextureBlend *>(texture))
+	{
+		// the day and night maps of a water
+		for (uint k = 0; k < 2; ++k)
+		{
+			NL3D::ITexture *part = blend->getBlendtexture(k);
+			if (part)
+				blend->setBlendTexture(k, previewOf(part));
+		}
+		return blend;
+	}
 	if (NL3D::CTextureCube *cube = dynamic_cast<NL3D::CTextureCube *>(texture))
 	{
 		for (uint face = 0; face < 6; ++face)
@@ -169,9 +182,15 @@ QStringList CDocumentEditTarget::problems() const
 	const NLMTLDOC::CMaterialNode *node = doc ? doc->node(m_Node) : nullptr;
 	if (!node)
 		return lines;
-	// information too: what the view does not show of the material (a water material) is said there
+	// information too
 	for (const NLMTLDOC::SProblem &problem : node->problems())
 		lines << problemText(problem);
+	// a water shape the parameters give none for
+	for (std::map<int, CDocumentBindingDocument::SWaterView>::const_iterator it = m_Owner->m_Water.begin(); it != m_Owner->m_Water.end(); ++it)
+	{
+		if (!it->second.Error.isEmpty() && doc->waterMaterial(it->first) == m_Node)
+			lines << QString("The water of node '%1' is not built: %2").arg(doc->shapes()[it->first].Name, it->second.Error);
+	}
 	return lines;
 }
 
@@ -184,6 +203,11 @@ QVector<int> CDocumentEditTarget::problemLevels() const
 		return levels;
 	for (const NLMTLDOC::SProblem &problem : node->problems())
 		levels.append(problem.Severity == NLMTLDOC::SeverityError ? ProblemError : (problem.Severity == NLMTLDOC::SeverityWarning ? ProblemWarning : ProblemInformation));
+	for (std::map<int, CDocumentBindingDocument::SWaterView>::const_iterator it = m_Owner->m_Water.begin(); it != m_Owner->m_Water.end(); ++it)
+	{
+		if (!it->second.Error.isEmpty() && doc->waterMaterial(it->first) == m_Node)
+			levels.append(ProblemError);
+	}
 	return levels;
 }
 
@@ -730,6 +754,13 @@ std::vector<SPreviewNode> CDocumentBindingDocument::previewNodes() const
 		node.Id = (quint32)i + 1;
 		node.Name = shapes[i].Name;
 		node.Shape = shapes[i].Shape;
+		// a water shows the parameters of its material, as edited
+		if (m_Document->waterMaterial((int)i) != NLMTLDOC::NoNode)
+		{
+			node.Shape = waterShape((int)i);
+			if (!node.Shape)
+				continue;
+		}
 		node.Matrix = shapes[i].WorldMatrix;
 		node.HasAnimation = shapes[i].HasAnimation;
 		for (NLMTLDOC::TNodeId material : shapes[i].Materials)
@@ -737,6 +768,38 @@ std::vector<SPreviewNode> CDocumentBindingDocument::previewNodes() const
 		nodes.push_back(node);
 	}
 	return nodes;
+}
+
+NLMISC::CSmartPtr<NL3D::IShape> CDocumentBindingDocument::waterShape(int shape) const
+{
+	const NLMTLDOC::TNodeId material = m_Document->waterMaterial(shape);
+	const NLMTLDOC::CMaterialNode *node = m_Document->node(material);
+	if (!node)
+		return nullptr;
+	SWaterView &view = m_Water[shape];
+	const uint32 shapeRevision = m_Document->shapes()[shape].Revision;
+	if (view.Shape && view.MaterialRevision == node->revision() && view.ShapeRevision == shapeRevision)
+		return view.Shape;
+	view.MaterialRevision = node->revision();
+	view.ShapeRevision = shapeRevision;
+	view.Shape = nullptr;
+	view.Error.clear();
+	NLMISC::CSmartPtr<NL3D::IShape> built;
+	if (!m_Document->buildWaterShape(shape, NLMTLDOC::TexturesForPreview, built, &view.Error))
+		return nullptr;
+	// exactly the files the path rules find, the placeholder for a miss
+	NL3D::CWaterShape *water = static_cast<NL3D::CWaterShape *>((NL3D::IShape *)built);
+	for (uint k = 0; k < 2; ++k)
+	{
+		if (water->getEnvMap(k))
+			water->setEnvMap(k, previewOf(water->getEnvMap(k)));
+		if (water->getHeightMap(k))
+			water->setHeightMap(k, previewOf(water->getHeightMap(k)));
+	}
+	if (water->getColorMap())
+		water->setColorMap(previewOf(water->getColorMap()));
+	view.Shape = built;
+	return built;
 }
 
 NL3D::CAnimation *CDocumentBindingDocument::buildNodeAnimation(quint32 node) const
@@ -764,6 +827,15 @@ void CDocumentBindingDocument::onMaterialChanged(const NLMTLDOC::SMaterialChange
 	{
 		for (NLMTLDOC::TNodeId parent : m_Document->parents(change.Node))
 			emit m_List->materialChanged(parent, false);
+		// the waters of the material show the change: their nodes come again
+		QVector<quint32> waters;
+		for (size_t i = 0; i < m_Document->shapes().size(); ++i)
+		{
+			if (m_Document->waterMaterial((int)i) == change.Node)
+				waters.append((quint32)i + 1);
+		}
+		if (!waters.isEmpty())
+			emit nodesRebuilt(waters);
 	}
 	if (change.NameChanged)
 		emit m_List->listChanged();
@@ -797,6 +869,7 @@ void CDocumentBindingDocument::onReverted()
 {
 	// the node ids start again from 1: no target holds a valid node any more
 	m_Targets.clear();
+	m_Water.clear();
 	checkDisk();
 	emit m_List->listChanged();
 	emit contentReplaced();

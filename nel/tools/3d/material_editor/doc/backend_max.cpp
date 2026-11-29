@@ -363,13 +363,6 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 				d.UsedNodes.push_back(id);
 			if (m.ShapeMaterial >= 0 && m.ShapeMaterial < (sint)d.Materials.size())
 				d.Materials[m.ShapeMaterial] = id;
-			if (s.Class == MAXSHAPE::ShapeWater && id != NoNode)
-			{
-				if (CMaterialNode *n = maker.nodeById(id))
-					n->addProblem(SProblem(SeverityInfo, ProblemLoad,
-					    QString("The water shape of node '%1' is built from the values in the file: the view does not show edits of this material.")
-					        .arg(d.Name)));
-			}
 		}
 		std::sort(d.UsedNodes.begin(), d.UsedNodes.end());
 		d.UsedNodes.erase(std::unique(d.UsedNodes.begin(), d.UsedNodes.end()), d.UsedNodes.end());

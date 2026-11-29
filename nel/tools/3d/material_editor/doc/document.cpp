@@ -35,6 +35,7 @@
 #include <nel/3d/texture_cube.h>
 #include <nel/3d/texture_file.h>
 #include <nel/3d/texture_multi_file.h>
+#include <nel/3d/water_shape.h>
 
 #include <algorithm>
 
@@ -44,6 +45,7 @@
 #include "session.h"
 #include "sidecar.h"
 #include "texture_resolver.h"
+#include "water_preview.h"
 
 #include "../../nel_material/material_build.h"
 #include "../../nel_material/material_catalogue.h"
@@ -417,6 +419,45 @@ void CDocument::refreshTextureProblems(CMaterialNode &n)
 		}
 	}
 	n.setProblems(ProblemTexture, problems);
+}
+
+TNodeId CDocument::waterMaterial(int shape) const
+{
+	if (shape < 0 || shape >= (int)m_Shapes.size() || m_Shapes[shape].ClassName != "water")
+		return NoNode;
+	for (size_t i = 0; i < m_Shapes[shape].UsedNodes.size(); ++i)
+	{
+		const CMaterialNode *n = node(m_Shapes[shape].UsedNodes[i]);
+		if (n && n->kind() == NodeNel)
+			return n->id();
+	}
+	return NoNode;
+}
+
+bool CDocument::buildWaterShape(int shape, TTextureNames names, NLMISC::CSmartPtr<NL3D::IShape> &out, QString *error) const
+{
+	out = nullptr;
+	const TNodeId material = waterMaterial(shape);
+	const NL3D::CWaterShape *built = material != NoNode ? dynamic_cast<const NL3D::CWaterShape *>((const NL3D::IShape *)m_Shapes[shape].Shape) : nullptr;
+	if (!built)
+	{
+		if (error)
+			*error = "The shape is no water shape built from a NeL Material.";
+		return false;
+	}
+	CBaseNameResolver exported;
+	std::unique_ptr<CAssetTextureResolver> preview;
+	if (names == TexturesForPreview && m_Session && m_Session->initialised())
+		preview.reset(new CAssetTextureResolver(m_Session->assetPaths(), std::vector<std::string>()));
+	const ITextureResolver &resolver = preview ? (const ITextureResolver &)*preview : (const ITextureResolver &)exported;
+	std::string why;
+	if (!rebuildWaterShape(*built, node(material)->params(), resolver, out, why))
+	{
+		if (error)
+			*error = fromUtf8(why);
+		return false;
+	}
+	return true;
 }
 
 NLPIPELINE::CAssetPathResult CDocument::resolveTexture(const std::string &authored) const

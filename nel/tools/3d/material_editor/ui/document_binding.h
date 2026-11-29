@@ -144,12 +144,27 @@ private:
 	void onStructureChanged();
 	void onShapesRebuilt(const QList<int> &shapes);
 	void onReverted();
+	/// The shape the view shows for a water shape: made again from the material's parameters, with
+	/// the editor's preview textures; NULL with the reason when the parameters give none.
+	NLMISC::CSmartPtr<NL3D::IShape> waterShape(int shape) const;
+
+	friend class CDocumentEditTarget;
 
 	NLMTLDOC::CSession *m_Session;
 	QPointer<NLMTLDOC::CDocument> m_Document;
 	CDocumentMaterialList *m_List;
 	std::map<NLMTLDOC::TNodeId, std::unique_ptr<CDocumentEditTarget>> m_Targets;
 	bool m_ChangedOnDisk = false;
+
+	struct SWaterView
+	{
+		uint32 MaterialRevision = 0;
+		uint32 ShapeRevision = 0;
+		NLMISC::CSmartPtr<NL3D::IShape> Shape;
+		QString Error;
+	};
+	/// The view's water shapes by shape index, made again when the material or the shape changes.
+	mutable std::map<int, SWaterView> m_Water;
 };
 
 /**

@@ -55,6 +55,7 @@
 #include "ui/sample_cache.h"
 #include "ui/session_controller.h"
 #include "viewport/scene_binding.h"
+#include "viewport/preview_material.h"
 #include "viewport/viewport_widget.h"
 #include "widgets/color_selector_dialog.h"
 #include "widgets/color_swatch.h"
@@ -517,4 +518,60 @@ TEST(CUTMtledIntegration, aModelWithoutAnimationCannotPlay)
 	EXPECT_FALSE(f.window()->playAction()->toolTip().isEmpty());
 	double begin = 0.0, end = 0.0;
 	EXPECT_FALSE(f.controller()->scene()->animationRange(begin, end));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Water
+
+TEST(CUTMtledIntegration, waterEditsShowInTheView)
+{
+	CORPUS_OR_SKIP();
+	CEditorFixture f;
+	COPY_OR_FAIL(f, NLMTLCORPUS::Water);
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, NLMTLCORPUS::Water);
+	NLMTLDOC::CDocument *doc = f.document();
+	int waterShape = -1;
+	for (size_t s = 0; s < doc->shapes().size() && waterShape < 0; ++s)
+		if (doc->waterMaterial((int)s) != NLMTLDOC::NoNode)
+			waterShape = (int)s;
+	ASSERT_GE(waterShape, 0);
+	const TMaterialId material = doc->waterMaterial(waterShape);
+	ASSERT_TRUE(f.controller()->selectMaterial(material));
+	// the view shows the shape made from the parameters, with the files the path rules find
+	CSceneBinding *scene = f.controller()->scene();
+	CViewportCore &core = f.window()->viewport()->core();
+	const uint32 instance = scene->instanceOfNode((quint32)waterShape + 1);
+	ASSERT_NE(instance, 0u);
+	NL3D::CWaterShape *shown = dynamic_cast<NL3D::CWaterShape *>(core.shape(instance));
+	ASSERT_TRUE(shown);
+	EXPECT_NE(shown, (NL3D::IShape *)doc->shapes()[waterShape].Shape) << "a shape of the view's own";
+	EXPECT_TRUE(dynamic_cast<CPreviewTextureFile *>(shown->getHeightMap(1)) || dynamic_cast<CPlaceholderTexture *>(shown->getHeightMap(1))
+	    || dynamic_cast<CPreviewMultiTexture *>(shown->getHeightMap(1)));
+	EXPECT_TRUE(f.target()->problems().filter("not built").isEmpty()) << f.target()->problems().join("\n").toStdString();
+
+	// an edit of the bump map's scale reaches the view's shape
+	const float before = shown->getHeightMapScale(1).x;
+	f.target()->requestEdit(CParamKey(P_fBumpUScale), CParamValue::fromFloat(before * 3.f + 0.5f), SInteraction::single());
+	f.settle();
+	NL3D::CWaterShape *edited = dynamic_cast<NL3D::CWaterShape *>(core.shape(scene->instanceOfNode((quint32)waterShape + 1)));
+	ASSERT_TRUE(edited);
+	EXPECT_FLOAT_EQ(edited->getHeightMapScale(1).x, before * 3.f + 0.5f);
+	// a required map switched off: no water, and the panel says why
+	QString refused;
+	QObject::connect(f.target(), &IMaterialEditTarget::editRefused, [&refused](const QString &reason) { refused = reason; });
+	f.target()->requestEdit(CParamKey(enableSlotParam(5)), CParamValue::fromBool(false), SInteraction::single());
+	f.settle();
+	EXPECT_TRUE(refused.isEmpty()) << refused.toStdString();
+	EXPECT_FALSE(f.params().Slots[5].Enabled);
+	EXPECT_EQ(scene->instanceOfNode((quint32)waterShape + 1), 0u);
+	EXPECT_FALSE(f.target()->problems().filter("not built").isEmpty());
+	// undone: the water is back as loaded
+	f.window()->undoAction()->trigger();
+	f.window()->undoAction()->trigger();
+	f.settle();
+	edited = dynamic_cast<NL3D::CWaterShape *>(core.shape(scene->instanceOfNode((quint32)waterShape + 1)));
+	ASSERT_TRUE(edited);
+	EXPECT_FLOAT_EQ(edited->getHeightMapScale(1).x, before);
+	saveReview(f.window()->grabWindow(), "integration_water.png");
 }
