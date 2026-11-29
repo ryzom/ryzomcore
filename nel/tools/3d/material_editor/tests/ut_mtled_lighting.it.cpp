@@ -63,6 +63,12 @@
 #include "doc/document.h"
 #include "viewport/file_lights_assimp.h"
 #endif
+#ifdef NL_MTLED_WITH_MAX
+#include "doc/backend_max.h"
+#include "doc/document.h"
+
+#include "../../pipeline_max/scene.h"
+#endif
 
 #include <nel/misc/bitmap.h>
 
@@ -1006,6 +1012,22 @@ TEST(CUTMtledLighting, maxFileLights)
 	for (size_t i = 0; i < lighting->lighting().Lights.size(); ++i)
 		EXPECT_NE(QString::fromLatin1(lightRoleName(roles[i])), QString());
 	f.frame();
+#ifdef NL_MTLED_WITH_MAX
+	// the lights come from the load, read in its thread under the shared shape build: the thread of the
+	// window reads them with the scene out of its reach, the same lights
+	NLMTLDOC::CMaxBackend *backend = dynamic_cast<NLMTLDOC::CMaxBackend *>(f.document()->backend());
+	ASSERT_NE(backend, nullptr);
+	std::vector<SLight> before, without;
+	std::string readError;
+	ASSERT_TRUE(createFileLights(f.active())->readLights(before, readError)) << readError;
+	PIPELINE::MAX::CScene *scene = backend->scene().Scene;
+	backend->scene().Scene = nullptr;
+	const bool read = createFileLights(f.active())->readLights(without, readError);
+	backend->scene().Scene = scene;
+	ASSERT_TRUE(read) << readError;
+	EXPECT_EQ(before.size(), lights.size());
+	EXPECT_TRUE(without == before);
+#endif
 }
 
 // ---------------------------------------------------------------------------------------------

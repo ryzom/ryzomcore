@@ -37,8 +37,11 @@ class CDocument;
 }
 
 /**
- * The lights of the scene the .max backend loaded (CMaxBackend::scene()), every light node of the
- * scene in storage order (as the Zone Painter walks them, XRefs resolved). Their values come from
+ * The lights of the scene the .max backend loaded, every light node of the scene in storage order (as
+ * the Zone Painter walks them, XRefs resolved), read by the load in its thread under the shared shape
+ * build (CMaxBackend::fileLights): the thread of the window never reads the scene, whose XRefs resolve
+ * through the process-wide cache of referenced scenes that a lightmap collection or a load in another
+ * thread fills and drops. Their values come from
  * the lightmap decode of the shape exporter, LMSCENE::convertLightmapLight, the only light decode
  * the editor can call: the realtime decode the game's instance groups are built with
  * (convertMaxLight) is file-static in the instance group exporter. The two decodes read the same

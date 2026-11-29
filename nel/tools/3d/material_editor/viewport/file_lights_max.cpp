@@ -33,27 +33,6 @@
 #include <nel/misc/common.h>
 #include <nel/3d/lightmap_scene.h>
 
-#include "../../pipeline_max/scene.h"
-#include "../../pipeline_max/builtin/node_impl.h"
-#include "../../pipeline_max_export_common/appdata_util.h"
-#include "../../pipeline_max_export_common/export_ids.h"
-#include "../../pipeline_max_export_shape/lm_scene_build.h"
-#include "../../pipeline_max_export_shape/scene_lib.h"
-
-#include <map>
-
-using namespace PIPELINE::MAX;
-using namespace PIPELINE::MAX::BUILTIN;
-
-namespace {
-
-/// The superclass of lights.
-const TSClassId s_LightSuperClass = 0x30;
-/// The class of an XRef whose referenced file is missing (the resolver warned about it).
-const uint32 s_UnresolvedXRef = 0x92aab38c;
-
-} // namespace
-
 CMaxFileLights::CMaxFileLights(NLMTLDOC::CDocument *document)
     : m_Document(document)
 {
@@ -71,44 +50,29 @@ bool CMaxFileLights::readLights(std::vector<SLight> &lights, std::string &error)
 {
 	lights.clear();
 	NLMTLDOC::CMaxBackend *backend = m_Document ? dynamic_cast<NLMTLDOC::CMaxBackend *>(m_Document->backend()) : nullptr;
-	if (!backend || !backend->scene().Scene)
+	if (!backend)
 	{
 		error = "the .max scene of the model is not loaded";
 		return false;
 	}
-	CSceneClassContainer *container = backend->scene().Scene->container();
+	// read by the load, in its thread: the scene itself is not read here (its XRefs resolve through the
+	// cache of referenced scenes, which another thread may be filling)
+	std::vector<NLMTLDOC::CMaxBackend::SFileLight> read;
+	if (!backend->fileLights(read, error))
+		return false;
 
-	// the decode resolves the exclusion lists of the lightmapper by node handles
-	std::map<uint32, std::string> nodeByHandle;
-	for (CStorageContainer::TStorageObjectConstIt it = container->chunks().begin(); it != container->chunks().end(); ++it)
+	for (const NLMTLDOC::CMaxBackend::SFileLight &file : read)
 	{
-		CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
-		uint32 handle = 0;
-		if (node && LMSCENE::nodeHandle(node, handle))
-			nodeByHandle[handle] = SCENELIB::nodeName(*node);
-	}
-
-	SCENELIB::SNodeTMCache tmCache;
-	for (CStorageContainer::TStorageObjectConstIt it = container->chunks().begin(); it != container->chunks().end(); ++it)
-	{
-		CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
-		if (!node)
-			continue;
-		// an XRef wrapper reports another superclass: resolve first, then look for lights
-		CSceneClass *object = SCENELIB::baseObjectOf(*node, nullptr, nullptr);
-		if (!object || object->classDesc()->classId().a() == s_UnresolvedXRef || object->classDesc()->superClassId() != s_LightSuperClass)
-			continue;
-
 		SLight light;
 		light.Set = LightSetFile;
-		light.Name = SCENELIB::nodeName(*node);
+		light.Name = file.Name;
 		light.Static = true;
-		const bool realtime = APPDATA::getScriptAppDataInt(node, NEL3D_APPDATA_EXPORT_REALTIME_LIGHT, 1) == 1;
-		const bool lightmapped = APPDATA::getScriptAppDataInt(node, NEL3D_APPDATA_EXPORT_LIGHTMAP_LIGHT, 1) == 1;
-		const bool sun = APPDATA::getScriptAppDataInt(node, NEL3D_APPDATA_EXPORT_AS_SUN_LIGHT, 0) == 1;
+		const bool realtime = file.Realtime;
+		const bool lightmapped = file.Lightmapped;
+		const bool sun = file.Sun;
 
-		NL3D::CLightmapLight decoded;
-		if (!LMSCENE::convertLightmapLight(decoded, *node, tmCache, nodeByHandle))
+		const NL3D::CLightmapLight &decoded = file.Light;
+		if (!file.Decoded)
 		{
 			light.Kind = LightPoint;
 			light.Decoded = false;

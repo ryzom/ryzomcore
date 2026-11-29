@@ -47,10 +47,12 @@
 #define NLMTLDOC_BACKEND_MAX_H
 
 #include <nel/misc/types_nl.h>
+#include <nel/3d/lightmap_scene.h>
 #include <nel/3d/material.h>
 
 #include <map>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "backend.h"
@@ -72,6 +74,21 @@ class CMaxMaterialWriter;
 class CMaxBackend : public IBackend, public MATBUILD::IMaterialParamsSource
 {
 public:
+	/// A light node of the scene as the load read it, for the File set of the view's lighting: the
+	/// lightmap decode of the shape exporter (LMSCENE::convertLightmapLight) and the export switches of
+	/// the node.
+	struct SFileLight
+	{
+		std::string Name;
+		/// The decode read the light; Light holds nothing otherwise.
+		bool Decoded = false;
+		/// Checked for realtime, for lightmaps, marked as the sun.
+		bool Realtime = true;
+		bool Lightmapped = true;
+		bool Sun = false;
+		NL3D::CLightmapLight Light;
+	};
+
 	CMaxBackend();
 	~CMaxBackend() override;
 
@@ -115,8 +132,14 @@ public:
 
 	/// The material scene object of a node (NULL for an unknown id).
 	PIPELINE::MAX::CSceneClass *sceneMaterial(TNodeId id) const;
-	/// The loaded scene; valid as long as the backend (a save loads the saved file into it again).
+	/// The loaded scene; valid as long as the backend (a save loads the saved file into it again). Only
+	/// under the shared shape build: its XRefs resolve through the process-wide cache of referenced
+	/// scenes, which a load, a rebuild or a lightmap collection in another thread fills and drops.
 	PMAXLOAD::SLoadedMax &scene() { return m_Scene; }
+	/// The light nodes of the scene in storage order (XRefs resolved), read by the load in its thread
+	/// under the shared shape build: the thread of the window takes them as data. False with the reason
+	/// when the load did not read them.
+	bool fileLights(std::vector<SFileLight> &lights, std::string &error) const;
 	/// The storage index of a node's material in the file (the same in every load of it); false for
 	/// an id the load did not make.
 	bool storageIndex(TNodeId id, uint32 &index) const;
@@ -157,8 +180,14 @@ private:
 	bool saveLocked(const CDocument &document, bool overwriteChanged, QString &error);
 	/// rebuildShapes and tryRebuildShapes: wait for the shared build, or Busy when it is held.
 	TRebuildOutcome rebuild(const CDocument &document, const std::vector<TNodeId> &nodes, std::vector<TShapeUpdate> &updates, QString &error, bool wait);
+	/// What the thread of the window takes as data from the scene, read under the shared build (the load,
+	/// the reload of a save): the light nodes.
+	void readSceneData();
 
 	PMAXLOAD::SLoadedMax m_Scene;
+	std::vector<SFileLight> m_FileLights;
+	std::string m_FileLightsError;
+	bool m_FileLightsRead = false;
 	/// The file as loaded (every save writes it with the document's changes) and as it should be on
 	/// disk now (as loaded or last saved).
 	std::vector<uint8> m_LoadedImage;

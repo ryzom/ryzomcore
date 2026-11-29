@@ -52,6 +52,10 @@
 
 #include "../../pipeline_max/max_document.h"
 #include "../../pipeline_max/builtin/multi_mtl.h"
+#include "../../pipeline_max/builtin/node_impl.h"
+#include "../../pipeline_max_export_common/appdata_util.h"
+#include "../../pipeline_max_export_common/export_ids.h"
+#include "../../pipeline_max_export_shape/lm_scene_build.h"
 #include "../../pipeline_max_export_shape/max_shape_build.h"
 #include "../../pipeline_max_export_shape/material_scene.h"
 #include "../../pipeline_max_export_shape/scene_lib.h"
@@ -303,6 +307,67 @@ void CMaxBackend::freeScene()
 	m_Scene = PMAXLOAD::SLoadedMax();
 }
 
+namespace {
+
+/// The superclass of lights.
+const PIPELINE::MAX::TSClassId s_LightSuperClass = 0x30;
+/// The class of an XRef whose referenced file is missing (the resolver warned about it).
+const uint32 s_UnresolvedXRef = 0x92aab38c;
+
+} // namespace
+
+void CMaxBackend::readSceneData()
+{
+	// under the shared build: an XRef resolves through the process-wide cache of referenced scenes
+	m_FileLights.clear();
+	m_FileLightsError.clear();
+	m_FileLightsRead = false;
+	if (!m_Scene.Scene)
+	{
+		m_FileLightsError = "the .max scene of the model is not loaded";
+		return;
+	}
+	PIPELINE::MAX::CSceneClassContainer *container = m_Scene.Scene->container();
+	// the decode resolves the exclusion lists of the lightmapper by node handles
+	std::map<uint32, std::string> nodeByHandle;
+	for (PIPELINE::MAX::CStorageContainer::TStorageObjectConstIt it = container->chunks().begin(); it != container->chunks().end(); ++it)
+	{
+		PIPELINE::MAX::BUILTIN::CNodeImpl *node = dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(it->second);
+		uint32 handle = 0;
+		if (node && LMSCENE::nodeHandle(node, handle))
+			nodeByHandle[handle] = SCENELIB::nodeName(*node);
+	}
+	SCENELIB::SNodeTMCache tmCache;
+	for (PIPELINE::MAX::CStorageContainer::TStorageObjectConstIt it = container->chunks().begin(); it != container->chunks().end(); ++it)
+	{
+		PIPELINE::MAX::BUILTIN::CNodeImpl *node = dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(it->second);
+		if (!node)
+			continue;
+		// an XRef wrapper reports another superclass: resolve first, then look for lights
+		CSceneClass *object = SCENELIB::baseObjectOf(*node, nullptr, nullptr);
+		if (!object || object->classDesc()->classId().a() == s_UnresolvedXRef || object->classDesc()->superClassId() != s_LightSuperClass)
+			continue;
+		SFileLight light;
+		light.Name = SCENELIB::nodeName(*node);
+		light.Realtime = APPDATA::getScriptAppDataInt(node, NEL3D_APPDATA_EXPORT_REALTIME_LIGHT, 1) == 1;
+		light.Lightmapped = APPDATA::getScriptAppDataInt(node, NEL3D_APPDATA_EXPORT_LIGHTMAP_LIGHT, 1) == 1;
+		light.Sun = APPDATA::getScriptAppDataInt(node, NEL3D_APPDATA_EXPORT_AS_SUN_LIGHT, 0) == 1;
+		light.Decoded = LMSCENE::convertLightmapLight(light.Light, *node, tmCache, nodeByHandle);
+		if (!light.Decoded)
+			light.Light = NL3D::CLightmapLight();
+		m_FileLights.push_back(light);
+	}
+	m_FileLightsRead = true;
+}
+
+bool CMaxBackend::fileLights(std::vector<SFileLight> &lights, std::string &error) const
+{
+	lights = m_FileLights;
+	if (!m_FileLightsRead)
+		error = m_FileLightsError.empty() ? std::string("the lights of the scene were not read") : m_FileLightsError;
+	return m_FileLightsRead;
+}
+
 void CMaxBackend::mapNodes(PIPELINE::MAX::CSceneClassContainer *container)
 {
 	// The objects of another load of the same file, by storage index
@@ -359,6 +424,9 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	m_LoadedNodes.clear();
 	m_Written.clear();
 	m_SaveNotes.clear();
+	m_FileLights.clear();
+	m_FileLightsRead = false;
+	m_FileLightsError = "the model did not load";
 	m_Context = context;
 	result = SLoadResult();
 	result.Files << context.Path;
@@ -508,6 +576,8 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 		n.SubSlots = result.Nodes[i].subSlots();
 		m_LoadedNodes[result.Nodes[i].id()] = n;
 	}
+	// what the window takes from the scene, read here under the shared build
+	readSceneData();
 	result.Ok = true;
 	return true;
 }
@@ -911,6 +981,8 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 		m_Scene = view;
 		MAXSHAPE::dropChangedSceneCaches();
 		mapNodes(m_Scene.Scene->container());
+		// the save holds the shared build
+		readSceneData();
 	}
 	else
 	{
