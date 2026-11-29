@@ -434,7 +434,8 @@ CLightingPanel::SRow CLightingPanel::makeRow(const SLight &light, QGridLayout *g
 			small.setPixelSize(qMax(8, small.pixelSize() * 4 / 5));
 		small.setBold(true);
 		entry.Lightmaps->setFont(small);
-		entry.Lightmaps->setToolTip(QString::fromLatin1(lightmapLightRule()));
+		const std::string note = lightmapLightNote(light);
+		entry.Lightmaps->setToolTip(QString::fromLatin1(lightmapLightRule()) + (note.empty() ? QString() : "\n\n" + QString::fromStdString(note)));
 		mute(entry.Lightmaps);
 		grid->addWidget(entry.Lightmaps, line, ColumnName, Qt::AlignRight);
 	}

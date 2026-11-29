@@ -449,6 +449,12 @@ TEST(MtledCtrl, Lighting)
 		EXPECT_EQ(lightOf(lighting, "view.fill").get("role").getString(), "point");
 		EXPECT_EQ(lightOf(lighting, "scene.sun").get("role").getString(), "off");
 		EXPECT_TRUE(lightOf(lighting, "view.key").get("influences_lightmaps").getBool());
+		// the light the Lighting panel marks as the one that would reach lightmapped surfaces, and the rule
+		const CJsonValue lightmaps = lighting.get("lightmaps");
+		EXPECT_EQ(lightmaps.get("light").getString(), "view.key") << lightmaps.toString();
+		EXPECT_TRUE(lightmaps.get("rule").getString().find("lightmap") != std::string::npos) << lightmaps.toString();
+		// the key is the sun of the view, a directional light: the game would let it reach none
+		EXPECT_TRUE(lightmaps.get("note").getString().find("directional") != std::string::npos) << lightmaps.toString();
 
 		// the lighting of a picture, set up in one call
 		const QImage neutral = screenshot(client);
@@ -563,6 +569,78 @@ TEST(MtledCtrl, LoadInProgress)
 		// open already: at once
 		EXPECT_TRUE(ok(client, "doc.open", json("{\"path\": \"max/street.max\", \"timeout_ms\": 0}")).get("loaded").getBool());
 		EXPECT_FALSE(ok(client, "doc.capabilities").get("kind").getString().empty());
+		EXPECT_FALSE(ok(client, "doc.capabilities").get("capabilities").get("choose_storage").get("available").getBool());
+
+		// a revert loads in the background as an open: with no time to wait, the answer says that the load goes on
+		const sint64 materials = ok(client, "doc.list").get("documents").at(0).get("materials").getInt(-1);
+		const uint64 revertFrom = nextEvent(client);
+		const std::string revertLate = refused(client, "doc.revert", json("{\"path\": \"max/street.max\", \"timeout_ms\": 0}"));
+		EXPECT_TRUE(revertLate.find("did not finish loading again within 0 ms") != std::string::npos) << revertLate;
+		const CJsonValue reloaded = events(client, std::vector<std::string> { "document_reloaded", "document_failed" }, revertFrom, 60000);
+		EXPECT_TRUE(hasEvent(reloaded, "document_reloaded", "street.max")) << reloaded.toString();
+		ok(client, "ctrl.wait_state", json("{\"state\": \"ready\", \"timeout_ms\": 90000}"), 100000);
+		const CJsonValue reverted = ok(client, "doc.revert", json("{\"path\": \"max/street.max\", \"timeout_ms\": 90000}"), 100000);
+		EXPECT_FALSE(reverted.get("dropped_edits").getBool());
+		EXPECT_EQ(reverted.get("materials").getInt(-2), materials) << reverted.toString();
+		EXPECT_EQ(ok(client, "doc.list").get("documents").at(0).get("state").getString(), "loaded");
+	});
+}
+
+TEST(MtledCtrl, TheNelDataOfAGltfAndTheMesh)
+{
+	CCtrlFixture f;
+	f.Editor.Project.writeGltfModel("models/quads.gltf");
+	f.Editor.Project.writeObjModel("models/crate.obj");
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "doc.open", json("{\"path\": \"models/quads.gltf\"}"), 70000);
+		ok(client, "material.select", json("{\"name\": \"Red\"}"));
+		const CJsonValue capabilities = ok(client, "doc.capabilities");
+		EXPECT_TRUE(capabilities.get("capabilities").get("choose_storage").get("available").getBool()) << capabilities.toString();
+		const CJsonValue storage = capabilities.get("storage");
+		ASSERT_TRUE(storage.get("shown").getBool()) << storage.toString();
+		EXPECT_TRUE(storage.get("can_switch").getBool()) << storage.toString();
+		const std::string sidecar = capabilities.get("sidecar").getString();
+		ASSERT_FALSE(sidecar.empty());
+
+		// the selector of the Material panel: one undo step, the place the next save writes to
+		const bool wasInFile = storage.get("place").getString() == "file";
+		const std::string place = wasInFile ? "sidecar" : "file";
+		const CJsonValue chosen = ok(client, "doc.storage", CJsonValue::object().set("place", place));
+		EXPECT_EQ(chosen.get("storage").get("place").getString(), place) << chosen.toString();
+		EXPECT_EQ(ok(client, "doc.capabilities").get("storage").get("place").getString(), place);
+		EXPECT_EQ(ok(client, "doc.undo_stack").get("count").getInt(-1), 1);
+		ok(client, "material.set", json("{\"values\": {\"bTwoSided\": false}}"));
+		const CJsonValue saved = ok(client, "doc.save");
+		EXPECT_TRUE(saved.get("written").getBool()) << saved.toString();
+		EXPECT_EQ(saved.get("storage").getString(), place) << saved.toString();
+		EXPECT_TRUE(saved.get("notes").isArray()) << saved.toString();
+		bool wroteThePlace = false;
+		for (uint i = 0; i < saved.get("files").size(); ++i)
+			wroteThePlace = wroteThePlace || saved.get("files").at(i).getString() == (wasInFile ? sidecar : std::string("models/quads.gltf"));
+		EXPECT_TRUE(wroteThePlace) << saved.toString();
+
+		// what is part of the mesh of a model file: refused, with what to do instead
+		const CJsonValue mesh = ok(client, "material.get", json("{\"keys\": [\"bColorVertex\", \"iLightMapChannel\", \"tTexture_1.mapChannel\"], \"details\": false}"));
+		ASSERT_EQ(mesh.get("params").size(), 3u) << mesh.toString();
+		for (uint i = 0; i < 3; ++i)
+		{
+			const CJsonValue &p = mesh.get("params").at(i);
+			EXPECT_FALSE(p.get("enabled").getBool()) << p.toString();
+			EXPECT_TRUE(p.get("reason").getString().find("part of the mesh") != std::string::npos) << p.toString();
+			EXPECT_TRUE(p.get("reason").getString().find("export again") != std::string::npos) << p.toString();
+		}
+		EXPECT_TRUE(refused(client, "material.set", json("{\"values\": {\"bColorVertex\": true}}")).find("part of the mesh") != std::string::npos);
+		// what is not: taken
+		const CJsonValue colour = ok(client, "material.get", json("{\"keys\": [\"cDiffuse\"], \"details\": false}"));
+		EXPECT_TRUE(colour.get("params").at(0).get("enabled").getBool()) << colour.toString();
+
+		// a model that is not a glTF keeps its NeL data in its sidecar
+		ok(client, "doc.open", json("{\"path\": \"models/crate.obj\"}"), 70000);
+		EXPECT_FALSE(ok(client, "doc.capabilities").get("storage").get("can_switch").getBool());
+		EXPECT_TRUE(refused(client, "doc.storage", json("{\"place\": \"file\"}")).find("Only a glTF model") != std::string::npos);
+		EXPECT_EQ(ok(client, "doc.undo_stack").get("count").getInt(-1), 0);
 	});
 }
 

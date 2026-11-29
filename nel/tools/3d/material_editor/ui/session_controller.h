@@ -101,6 +101,9 @@ public:
 	bool saveAll(QString &error);
 	bool revertActive(QString &error);
 	bool overwriteActive(QString &error);
+	/// Where the shown model keeps its NeL data, as its selector in the Material panel chooses: one undo
+	/// step of the model, and the default of the next glTF that holds none (the settings).
+	bool chooseStorage(bool inFile, QString &error);
 	/// The unsaved models.
 	QStringList dirtyFiles() const;
 

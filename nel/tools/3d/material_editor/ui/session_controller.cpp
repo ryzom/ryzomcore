@@ -164,17 +164,8 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 	m_Session->setPreferredStorage(m_Settings->nelDataInFile());
 	connect(m_Window->materialPanel(), &CMaterialPanel::storageRequested, this, [this](bool inFile) {
 		QString error;
-		if (!m_Active || !m_Active->setStorageInFile(inFile, error))
-		{
-			if (!error.isEmpty())
-				m_Window->showError(error);
-		}
-		else
-		{
-			m_Settings->setNelDataInFile(inFile);
-			m_Session->setPreferredStorage(inFile);
-		}
-		updateStorage();
+		if (!chooseStorage(inFile, error) && !error.isEmpty())
+			m_Window->showError(error);
 	});
 	connect(m_Window->textureSetCombo(), QOverload<int>::of(&QComboBox::currentIndexChanged), this,
 	    [this](int index) { m_Scene->setTextureSet((uint)qMax(0, index)); });
@@ -674,6 +665,20 @@ bool CSessionController::overwriteActive(QString &error)
 	updateDiskBar();
 	showSaveNotes(m_Active);
 	return true;
+}
+
+bool CSessionController::chooseStorage(bool inFile, QString &error)
+{
+	const bool chosen = m_Active ? m_Active->setStorageInFile(inFile, error) : false;
+	if (!m_Active)
+		error = "No model is open.";
+	if (chosen)
+	{
+		m_Settings->setNelDataInFile(inFile);
+		m_Session->setPreferredStorage(inFile);
+	}
+	updateStorage();
+	return chosen;
 }
 
 bool CSessionController::confirmClose()

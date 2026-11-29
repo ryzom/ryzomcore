@@ -1180,9 +1180,11 @@ TEST(CUTMtledLighting, theLightThatReachesLightmaps)
 	QLabel *marker = panel->lightmapMarker("view.key");
 	ASSERT_NE(marker, nullptr);
 	EXPECT_TRUE(marker->isVisibleTo(panel));
-	EXPECT_EQ(marker->toolTip(), QString::fromLatin1(lightmapLightRule()));
+	EXPECT_TRUE(marker->toolTip().startsWith(QString::fromLatin1(lightmapLightRule()))) << marker->toolTip().toStdString();
 	EXPECT_TRUE(marker->toolTip().contains("at most one dynamic point light")) << marker->toolTip().toStdString();
 	EXPECT_TRUE(marker->toolTip().contains("the sun never reaches it")) << marker->toolTip().toStdString();
+	// the key is the directional light of the View set: flagged, it reaches none as it is
+	EXPECT_TRUE(marker->toolTip().contains("Key is flagged to reach lightmaps, but it is a directional light here")) << marker->toolTip().toStdString();
 	for (const SLight &light : window.lighting()->lighting().Lights)
 		EXPECT_EQ(panel->lightmapMarker(light.Id) != nullptr, light.InfluencesLightmaps) << light.Id;
 	EXPECT_EQ(panel->lightmapMarker("scene.sun"), nullptr);

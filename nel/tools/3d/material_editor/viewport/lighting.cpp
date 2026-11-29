@@ -184,6 +184,14 @@ const char *lightmapLightRule()
 	       "without their lightmaps, lit as Normal materials by the lights here.";
 }
 
+std::string lightmapLightNote(const SLight &light)
+{
+	if (!light.InfluencesLightmaps || light.Kind == LightPoint || light.Kind == LightSpot)
+		return std::string();
+	return light.Name + " is flagged to reach lightmaps, but it is " + (light.Kind == LightDirectional ? "a directional light" : "an ambient light")
+	    + " here: the game lets only a point light reach lightmapped surfaces, so as it is now it reaches none.";
+}
+
 const char *lightRoleLabel(TLightRole role)
 {
 	switch (role)

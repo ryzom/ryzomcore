@@ -278,6 +278,23 @@ void methodActivate(CEditorCtrl &ctrl, CCtrlCall &call)
 	call.reply(CJsonValue::object().set("active", shown).set("path", toJson(relativeToGraphics(ctrl, path))));
 }
 
+/// Where the NeL data is kept, as the selector of the Material panel shows it
+CJsonValue storageJson(IEditorDocument *document)
+{
+	const IEditorDocument::SStorageState storage = document->storageState();
+	CJsonValue s = CJsonValue::object().set("shown", storage.Shown);
+	if (storage.Shown)
+	{
+		s.set("place", storage.InFile ? "file" : "sidecar");
+		s.set("can_switch", storage.Enabled);
+		if (!storage.Enabled && !storage.Reason.isEmpty())
+			s.set("reason", toJson(storage.Reason));
+		if (!storage.Note.isEmpty())
+			s.set("note", toJson(storage.Note));
+	}
+	return s;
+}
+
 /// What the last save said besides its result (IEditorDocument::saveNotes), one line each
 CJsonValue saveNotesJson(IEditorDocument *document)
 {
@@ -296,12 +313,18 @@ CJsonValue savedJson(CEditorCtrl &ctrl, IEditorDocument *document, bool wasDirty
 	r.set("notes", saveNotesJson(document));
 	if (NLMTLDOC::CDocument *doc = docOf(ctrl, document))
 	{
-		// the file the document saves into, as it names it: the .max file itself, or the model's NeL metadata sidecar
-		const QString file = doc->kind() == NLMTLDOC::DocumentMax ? doc->path() : doc->sidecarPath();
+		// the files the save wrote (or removed: a sidecar left with nothing), as the backend names them: the
+		// .max file itself, a generic model's NeL metadata sidecar, a glTF model whose NeL data is in it
 		CJsonValue files = CJsonValue::array();
-		if (wasDirty && !file.isEmpty())
-			files.push(toJson(relativeToGraphics(ctrl, file)));
+		if (wasDirty && doc->backend())
+		{
+			for (const QString &file : doc->backend()->writtenFiles())
+				files.push(toJson(relativeToGraphics(ctrl, file)));
+		}
 		r.set("files", files);
+		const NLMTLDOC::SMetadataStorage storage = doc->metadataStorage();
+		if (storage.Applies)
+			r.set("storage", storage.InFile ? "file" : "sidecar");
 		if (!doc->sidecarPath().isEmpty())
 			r.set("sidecar", toJson(relativeToGraphics(ctrl, doc->sidecarPath())));
 	}
@@ -544,19 +567,30 @@ void methodCapabilities(CEditorCtrl &ctrl, CCtrlCall &call)
 		r.set("capabilities", list);
 		r.set("messages", messagesJson(doc->messages()));
 	}
-	// where the NeL data is kept, as the selector of the Material panel shows it
-	const IEditorDocument::SStorageState storage = document->storageState();
-	CJsonValue s = CJsonValue::object().set("shown", storage.Shown);
-	if (storage.Shown)
+	r.set("storage", storageJson(document));
+	call.reply(r);
+}
+
+void methodStorage(CEditorCtrl &ctrl, CCtrlCall &call)
+{
+	IEditorDocument *document = callDocument(ctrl, call);
+	if (!document)
+		return;
+	const bool inFile = argText(call, "place") == "file";
+	QString error;
+	// the shown model as its selector does (the choice is also the default of the next glTF); another one
+	// by its own document
+	const bool shown = ctrl.controller() && document == ctrl.controller()->activeDocument();
+	const bool chosen = shown ? ctrl.controller()->chooseStorage(inFile, error) : document->setStorageInFile(inFile, error);
+	if (!chosen)
 	{
-		s.set("place", storage.InFile ? "file" : "sidecar");
-		s.set("can_switch", storage.Enabled);
-		if (!storage.Enabled && !storage.Reason.isEmpty())
-			s.set("reason", toJson(storage.Reason));
-		if (!storage.Note.isEmpty())
-			s.set("note", toJson(storage.Note));
+		call.fail(toUtf8(error.isEmpty() ? QString("the place of the NeL data was not changed") : error), CJsonValue::object().set("storage", storageJson(document)));
+		return;
 	}
-	r.set("storage", s);
+	CJsonValue r = CJsonValue::object();
+	r.set("path", toJson(relativeToGraphics(ctrl, document->path())));
+	r.set("storage", storageJson(document));
+	r.set("dirty", document->isDirty());
 	call.reply(r);
 }
 
@@ -619,10 +653,13 @@ void registerDocMethods(CEditorCtrl &ctrl)
 			methodActivate(*c, call);
 	});
 	addMethod(ctrl, "doc.save",
-	    "Saves a model as Save does: a .max file in place (its .bak on the first save of the session), a generic model's NeL metadata sidecar beside it; written and read back, the files in the answer. "
-	    "The answer (or the details of a refusal) has the notes of the save, as the Material panel lists them: what it kept as it was and why, what it could not keep in step. "
-	    "Refused with the reason when the model cannot be saved, and when its file changed on disk since the load (then doc.resolve_disk_change). Privileged: it writes "
-	    "the model files.",
+	    "Saves a model as Save does: a .max file in place (its .bak on the first save of the session), a generic model's NeL metadata sidecar beside it, a glTF's NeL "
+	    "data in the glTF itself or in its sidecar as the storage selector has it (doc.capabilities storage; doc.storage changes it, one undo step); "
+	    "written and read back, the files the backend wrote or removed in the answer (files) with the place of the NeL data (storage) where a choice applies. "
+	    "The answer (or the details of a refusal) has the notes of the save, as the Material panel lists them: what it kept as it was and why, what it could not keep in "
+	    "step, where the NeL data moved. Refused with the reason when the model cannot be saved, when its file changed on disk since the load (then "
+	    "doc.resolve_disk_change), and for a .max file while another model loads in the background (save again when it has opened). Privileged: it writes the model "
+	    "files.",
 	    documentArgs(), MethodPrivileged, [c](CCtrlCall &call) { methodSave(*c, call); });
 	addMethod(ctrl, "doc.save_all", "Saves every model with unsaved edits, as Save All does; the answer lists them. Privileged: it writes the model files.", CSchema(),
 	    MethodPrivileged, [c](CCtrlCall &call) { methodSaveAll(*c, call); });
@@ -654,9 +691,17 @@ void registerDocMethods(CEditorCtrl &ctrl)
 	    });
 	addMethod(ctrl, "doc.capabilities",
 	    "What a model can do, each with the reason when it cannot: saving, renaming materials, editing sub-materials, adding materials, converting Standard materials, "
-	    "choosing where the NeL data is kept; whether it is read-only and why, its kind and NeL metadata sidecar, the messages of its load, and the storage "
-	    "selector of the Material panel (shown, the place the next save writes to: file or sidecar, whether it can switch and why not, its note).",
+	    "choosing where the NeL data is kept (choose_storage: the backend's, a .max file holds its materials itself; storage says it per model, a glTF that is "
+	    "not one of the .max converter can switch); whether it is read-only and why, its kind "
+	    "and NeL metadata sidecar, the messages of its load, and the storage selector of the Material panel (shown, the place the next save writes to: file or "
+	    "sidecar, whether it can switch and why not, its note; doc.storage switches it).",
 	    documentArgs(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodCapabilities(*c, call); });
+	addMethod(ctrl, "doc.storage",
+	    "Chooses where a glTF keeps the NeL data of its materials, as the storage selector of the Material panel: in the glTF file itself or in its sidecar. One undo "
+	    "step; the next save moves the data (its notes say so). For the shown model the choice is also the default of the next glTF that holds none, as the "
+	    "selector's. Refused with the reason where the model cannot switch (not a glTF, a glTF of the .max converter, a material the sidecar cannot bind by "
+	    "name, a file the editor cannot write); answers with the storage state of doc.capabilities.",
+	    documentArgs().choice("place", "file|sidecar", "Where the NeL data goes.", true), 0, [c](CCtrlCall &call) { methodStorage(*c, call); });
 }
 
 } // namespace NLMTLCTRL

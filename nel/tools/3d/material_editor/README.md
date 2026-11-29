@@ -179,8 +179,8 @@ nl_material_editor --offscreen --root=<root> --settings=<ini> --ctrl-listen[=<na
   inherit it.
 - It is served from a timer of the Qt event loop on the GUI thread (every 5 ms), also while a dialog runs
   its own loop; the channel thread answers `ctrl.state`, the log and the events while the GUI thread is
-  busy. A method never waits on the GUI thread: a load is a call that answers later (`doc.open` with its
-  `timeout_ms`), and input for the widgets is delivered from the event loop after the call, so a dialog
+  busy. A method never waits on the GUI thread: a load is a call that answers later (`doc.open`,
+  `doc.revert` and the reload of `doc.resolve_disk_change`, with their `timeout_ms`), and input for the widgets is delivered from the event loop after the call, so a dialog
   it opens runs outside the endpoint and the call answers with that dialog. While a modal dialog is open,
   the methods that act as the window would are refused with its title, as the window behind it takes no
   input; the read-only methods and those that answer dialogs run.
@@ -210,9 +210,9 @@ marks the privileged ones. Besides the endpoint's own (`ctrl.identity`, `ctrl.st
 |---|---|
 | `app` | `info` (version, build, Qt, endpoint, trust, view), `state` (project, documents, shown model, selection, busy, dirty models, error, status line, dialog), `settings`, `window_size`, `dismiss_error`, `quit` (refused with the list of unsaved models), `quit_discarding` (P) |
 | `project` | `info` (root, graphics folder, the texture folders of `nel.cfg`), `list` (the folders and models of a folder with their state), `search` (models by name pattern, in slices), `texture_folders`, `browse` (selects a folder in Browse) |
-| `doc` | `list`, `open` (answers when loaded or failed, with the messages, or after `timeout_ms`), `close` (a model without unsaved edits), `activate`, `save` (P), `save_all` (P), `revert` (P), `resolve_disk_change` (reload or overwrite, P), `check_disk`, `undo`, `redo`, `undo_stack` (entries, index, clean index), `capabilities` (with the reasons) |
-| `material` | `tree` (ids, names, kinds, Multi/Sub-Object slots, problems), `select`, `get` (every parameter by the catalogue's names: value, enabled now or why not, range, items; the texture slots), `set` (several values, one undo step, the refusals of the panel), `preset`, `shader`, `texture` (a file, none, the kind, the files of a multi bitmap), `rename`, `tracks`, `set_track`, `convert`, `sub_material_enabled`, `built` (the NeL material the view shows) |
-| `view` | `screenshot` (the driver's frame, at the view's size, or another with `--offscreen`), `state` (with the whole lighting), `camera`, `set_camera`, `frame`, `history`, `orbit`, `pan`, `dolly`, `zoom` (through the view's own input), `pick`, `click`, `lighting` (below), `texture_set`, `animation`, `highlight` |
+| `doc` | `list`, `open` (answers when loaded or failed, with the messages, or after `timeout_ms`), `close` (a model without unsaved edits), `activate`, `save` (P: the files the backend wrote, the place of the NeL data, the notes of the save as the Material panel lists them), `save_all` (P), `revert` (P: loads in the background as an open, answers when loaded again or failed, or after `timeout_ms`), `resolve_disk_change` (reload or overwrite, P), `check_disk`, `undo`, `redo`, `undo_stack` (entries, index, clean index), `capabilities` (with the reasons; the storage selector of the Material panel), `storage` (where a glTF keeps its NeL data, as that selector: one undo step) |
+| `material` | `tree` (ids, names, kinds, Multi/Sub-Object slots, problems), `select`, `get` (every parameter by the catalogue's names: value, enabled now or why not, a part of the mesh of a model file among the reasons, range, items; the texture slots; the problems, the line that the view shows a LightMap material without its lightmaps among them), `set` (several values, one undo step, the refusals of the panel), `preset`, `shader`, `texture` (a file, none, the kind, the files of a multi bitmap), `rename`, `tracks` (whether each track can be edited, the reason when not), `set_track`, `convert`, `sub_material_enabled`, `built` (the NeL material the view shows) |
+| `view` | `screenshot` (the driver's frame, at the view's size, or another with `--offscreen`), `state` (with the whole lighting and the light the Lighting panel marks for lightmaps), `camera`, `set_camera`, `frame`, `history`, `orbit`, `pan`, `dolly`, `zoom` (through the view's own input), `pick`, `click`, `lighting` (below), `texture_set`, `animation`, `highlight` |
 | `ui` | `tree` (the widgets with ids, values, enabled state and tooltips; the controls of the Material panel with their parameter and script control id), `panel_controls`, `grab` (the window with the view's frame in its place, a panel, a dialog), `sample`, `dialogs`, `rollout`; `click`, `type`, `spinner_drag`, `choose`, `key`, `action`, `menu` (P); `texture_dialog`, `texture_dialog_do` (P), `color_dialog`, `color_dialog_do` (P) |
 
 `view.lighting` sets up the lighting of a picture in one call, as the Lighting panel would: `reset`,
@@ -224,7 +224,9 @@ applied in that order, and `background`. Every argument is checked before anythi
 answer is `view.state`, whose `lighting` gives the ambient, the lights per model, the matching preset
 (or `custom`), the state of each set, the sun, and per light its id, set, name, kind, switch, role,
 colours, place, attenuation, light group, lightmap data, where the last frame placed it and the models
-it had in reach and lit (`engine` has the counts of that frame).
+it had in reach and lit (`engine` has the counts of that frame); `lightmaps` names the light the panel
+marks LM, the engine's rule for lightmapped surfaces and, for a marked light that is no point light, why
+it reaches none as it is.
 
 The ui input goes through Qt events on the editor's own widgets, as a user's mouse and keyboard: a
 control in a closed rollout, a disabled one (with its tooltip), one behind a modal dialog or one covered

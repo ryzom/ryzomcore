@@ -120,6 +120,7 @@ CJsonValue lightingJson(CEditorCtrl &ctrl)
 	r.set("sets", sets);
 	std::string sun;
 	std::string lightmapLight;
+	std::string lightmapNote;
 	CJsonValue lights = CJsonValue::array();
 	for (size_t i = 0; i < lighting.Lights.size(); ++i)
 	{
@@ -127,7 +128,10 @@ CJsonValue lightingJson(CEditorCtrl &ctrl)
 		if (roles[i] == RoleSun)
 			sun = light.Id;
 		if (light.InfluencesLightmaps && lightmapLight.empty())
+		{
 			lightmapLight = light.Id;
+			lightmapNote = lightmapLightNote(light);
+		}
 		CJsonValue l = CJsonValue::object();
 		l.set("id", light.Id);
 		l.set("set", lightSetName(light.Set));
@@ -191,6 +195,8 @@ CJsonValue lightingJson(CEditorCtrl &ctrl)
 	CJsonValue lightmaps = CJsonValue::object();
 	lightmaps.set("light", lightmapLight.empty() ? CJsonValue() : CJsonValue(lightmapLight));
 	lightmaps.set("rule", lightmapLightRule());
+	if (!lightmapNote.empty())
+		lightmaps.set("note", lightmapNote);
 	r.set("lightmaps", lightmaps);
 	r.set("lights", lights);
 	r.set("file_message", toJson(controller->fileMessage()));
@@ -719,7 +725,8 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	    MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodScreenshot(*c, call); });
 	addMethod(ctrl, "view.state",
 	    "The view: background (colours [r, g, b] 0 to 255), the lighting (ambient, lights per model, the matching preset or custom, the state of each set, the sun, "
-	    "the light the Lighting panel marks as the one that would reach lightmapped surfaces with the engine's rule (lightmaps), and every light: id, set, name, "
+	    "the light the Lighting panel marks as the one that would reach lightmapped surfaces with the engine's rule and, for one that is no point light, why it "
+	    "reaches none as it is (lightmaps: light, rule, note), and every light: id, set, name, "
 	    "kind, switch, role in the NeL scene, colours, place, attenuation, the models it lit in the last frame), the texture set, the highlight of the selection, "
 	    "the animation (available, playing, its range and time in seconds) and the camera.",
 	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { call.reply(stateJson(*c)); });
