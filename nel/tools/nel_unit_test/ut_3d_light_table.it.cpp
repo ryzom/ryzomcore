@@ -1,0 +1,1049 @@
+/**
+ * \file ut_3d_light_table.it.cpp
+ * \brief The light table of the render traversal lights a model as the lights set up one by one in the
+ * driver do, drawn with the drivers of the build into a window that is never shown.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ *
+ * The render traversal has two ways to give the lights of a model to the driver. The first sets up each
+ * light of the model in a driver light slot (CRenderTrav::changeLightSetup): for a model without local
+ * attenuation the lighting manager has put the attenuation by the distance and the cone of the light in
+ * its factor, and the light is a point light without attenuation; a model with local attenuation gets the
+ * light with its own attenuation and cone. The light table uploads each light once per frame and each
+ * model selects lights by index with a factor (CRenderTrav::changeLightSetupTable, IDriver::setLights).
+ * The two must light a model the same: each case is drawn both ways and the pictures are compared. The
+ * first way is selected with the public switch of the traversal, CRenderTrav::_LightTableMode.
+ *
+ * A case is one model in front of the camera with the sun and the point lights of the case: one point
+ * light at several distances, a spot light with the model inside its cone and near its edge, a point
+ * light with an ambient colour, several lights up to the number a model takes and beyond it, the sun
+ * alone; on a model without and with local attenuation, a model drawn by the wind tree vertex program,
+ * and a model with a lightmapped material drawn before a lit one. With NL_UT_LIGHT_TABLE_PICTURES set to
+ * a directory, the pictures of both ways are written there.
+ *
+ * A disabled test measures what drawing many lit models with many lights costs both ways.
+ */
+
+// NeL - MMORPG Framework <https://wiki.ryzom.dev/>
+// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <vector>
+
+#include <nel/misc/types_nl.h>
+#include <nel/misc/app_context.h>
+#include <nel/misc/bitmap.h>
+#include <nel/misc/common.h>
+#include <nel/misc/file.h>
+#include <nel/misc/matrix.h>
+#include <nel/misc/rgba.h>
+#include <nel/misc/time_nl.h>
+#include <nel/misc/uv.h>
+#include <nel/misc/vector.h>
+
+#include <nel/3d/driver.h>
+#include <nel/3d/driver_user.h>
+#include <nel/3d/material.h>
+#include <nel/3d/mesh.h>
+#include <nel/3d/meshvp_wind_tree.h>
+#include <nel/3d/render_trav.h>
+#include <nel/3d/scene.h>
+#include <nel/3d/scene_user.h>
+#include <nel/3d/shape_bank.h>
+#include <nel/3d/texture_mem.h>
+#include <nel/3d/u_camera.h>
+#include <nel/3d/u_driver.h>
+#include <nel/3d/u_instance.h>
+#include <nel/3d/u_point_light.h>
+#include <nel/3d/u_scene.h>
+
+#ifdef NL_OS_WINDOWS
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+namespace {
+
+const uint32 s_Size = 160;
+// The camera looks along +Y at the model, which is at the origin
+const float s_CameraDistance = 4.5f;
+const float s_Fov = (float)NLMISC::Pi / 3.5f;
+const float s_SphereRadius = 1.f;
+// The point lights are on this side of the model, which the camera sees
+const NLMISC::CVector s_LightSide(0.6f, -1.f, 0.7f);
+const float s_AttenuationBegin = 1.f;
+const float s_AttenuationEnd = 8.f;
+const NLMISC::CRGBA s_Background(0, 0, 0, 255);
+
+class CNelEnvironment : public ::testing::Environment
+{
+public:
+	void SetUp() override
+	{
+		if (!NLMISC::INelContext::isContextInitialised())
+			m_Context = new NLMISC::CApplicationContext();
+	}
+	void TearDown() override
+	{
+		delete m_Context;
+		m_Context = nullptr;
+	}
+
+private:
+	NLMISC::CApplicationContext *m_Context = nullptr;
+};
+
+::testing::Environment *const s_NelEnvironment = ::testing::AddGlobalTestEnvironment(new CNelEnvironment());
+
+#ifdef NL_OS_WINDOWS
+/// A top level window that is never shown, with a child window the driver draws into
+class CHiddenRenderWindow
+{
+public:
+	CHiddenRenderWindow(int width, int height)
+	{
+		WNDCLASSEXW windowClass = {};
+		windowClass.cbSize = sizeof(windowClass);
+		windowClass.lpfnWndProc = DefWindowProcW;
+		windowClass.hInstance = GetModuleHandleW(nullptr);
+		windowClass.lpszClassName = L"nl_ut_3d_light_table";
+		RegisterClassExW(&windowClass);
+		// the top level window has no WS_VISIBLE, and nothing shows it
+		m_TopLevel = CreateWindowExW(WS_EX_NOACTIVATE, windowClass.lpszClassName, L"", WS_OVERLAPPEDWINDOW, 0, 0, width + 64, height + 64,
+		    nullptr, nullptr, windowClass.hInstance, nullptr);
+		if (m_TopLevel)
+			m_Child = CreateWindowExW(0, windowClass.lpszClassName, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN, 0, 0, width,
+			    height, m_TopLevel, nullptr, windowClass.hInstance, nullptr);
+		if (!m_Child)
+			m_Error = NLMISC::toString("The hidden window could not be made (error %u).", (uint)GetLastError());
+	}
+	~CHiddenRenderWindow()
+	{
+		if (m_TopLevel)
+			DestroyWindow(m_TopLevel);
+	}
+	bool isValid() const { return m_Child != nullptr && !IsWindowVisible(m_TopLevel); }
+	const std::string &error() const { return m_Error; }
+	nlWindow child() const { return m_Child; }
+
+private:
+	HWND m_TopLevel = nullptr;
+	HWND m_Child = nullptr;
+	std::string m_Error;
+};
+#endif
+
+const char *driverName(NL3D::UDriver::TDriver driver)
+{
+	switch (driver)
+	{
+	case NL3D::UDriver::OpenGl:
+		return "OpenGl";
+	case NL3D::UDriver::OpenGl3:
+		return "OpenGl3";
+	case NL3D::UDriver::Direct3d:
+		return "Direct3d";
+	default:
+		return "Other";
+	}
+}
+
+/// Whether this build has the driver; the test depends on the drivers it has, so a missing library is a fault
+bool driverBuilt(NL3D::UDriver::TDriver driver)
+{
+	switch (driver)
+	{
+	case NL3D::UDriver::OpenGl:
+#ifdef NL_UT_DRIVER_OPENGL
+		return true;
+#else
+		return false;
+#endif
+	case NL3D::UDriver::OpenGl3:
+#ifdef NL_UT_DRIVER_OPENGL3
+		return true;
+#else
+		return false;
+#endif
+	case NL3D::UDriver::Direct3d:
+#ifdef NL_UT_DRIVER_DIRECT3D
+		return true;
+#else
+		return false;
+#endif
+	default:
+		return false;
+	}
+}
+
+/// The models of the cases, each a shape of its own
+enum TModel
+{
+	SphereModel, // lit, without local attenuation
+	SphereLocalModel, // lit, with local attenuation
+	WindTreeModel, // lit by the wind tree vertex program, without local attenuation
+	LightmapModel, // a lightmapped half drawn before a lit half, without local attenuation
+	NumModels
+};
+
+const char *s_ShapeNames[NumModels] = { "ut_lt_sphere.shape", "ut_lt_sphere_local.shape", "ut_lt_wind_tree.shape", "ut_lt_lightmap.shape" };
+
+struct CLightDesc
+{
+	NLMISC::CVector Pos;
+	NLMISC::CRGBA Ambient;
+	NLMISC::CRGBA Diffuse;
+	NLMISC::CRGBA Specular;
+	bool Spot;
+	// the spot points at the model, turned away from it by this angle
+	float SpotTurn;
+	bool InfluenceLightMap;
+
+	CLightDesc()
+	    : Ambient(NLMISC::CRGBA::Black)
+	    , Diffuse(255, 225, 170)
+	    , Specular(200, 200, 200)
+	    , Spot(false)
+	    , SpotTurn(0.f)
+	    , InfluenceLightMap(false)
+	{
+	}
+};
+
+struct CCaseDesc
+{
+	std::string Name;
+	TModel Model;
+	uint MaxLightContribution;
+	std::vector<CLightDesc> Lights;
+};
+
+NLMISC::CVector lightAt(float distance)
+{
+	return s_LightSide.normed() * distance;
+}
+
+/// The lights around the model, on a ring on its side towards the camera
+std::vector<CLightDesc> ringOfLights(uint count)
+{
+	static const NLMISC::CRGBA colours[6] = { NLMISC::CRGBA(255, 60, 60), NLMISC::CRGBA(60, 255, 60), NLMISC::CRGBA(60, 60, 255),
+		NLMISC::CRGBA(255, 255, 60), NLMISC::CRGBA(60, 255, 255), NLMISC::CRGBA(255, 60, 255) };
+	std::vector<CLightDesc> lights;
+	for (uint i = 0; i < count; ++i)
+	{
+		const float angle = 2.f * (float)NLMISC::Pi * (float)i / (float)count + 0.3f;
+		CLightDesc light;
+		// at several distances, so that the lighting manager orders them
+		const float distance = 2.2f + 0.35f * (float)i;
+		light.Pos = NLMISC::CVector(cosf(angle) * 0.8f, -0.9f, sinf(angle) * 0.8f).normed() * distance;
+		light.Diffuse = colours[i % 6];
+		light.Specular = NLMISC::CRGBA(colours[i % 6].R / 2, colours[i % 6].G / 2, colours[i % 6].B / 2);
+		lights.push_back(light);
+	}
+	return lights;
+}
+
+/// The cases of the lit models, without and with local attenuation
+std::vector<CCaseDesc> litCases()
+{
+	std::vector<CCaseDesc> cases;
+	const TModel litModels[2] = { SphereModel, SphereLocalModel };
+	const char *suffix[2] = { "", "_local" };
+	for (uint m = 0; m < 2; ++m)
+	{
+		CCaseDesc c;
+		c.Model = litModels[m];
+		c.MaxLightContribution = 3;
+
+		c.Name = std::string("sun_only") + suffix[m];
+		c.Lights.clear();
+		cases.push_back(c);
+
+		const float distances[4] = { 1.5f, 3.f, 5.f, 7.f };
+		for (uint d = 0; d < 4; ++d)
+		{
+			c.Name = NLMISC::toString("point_at_%.1f", distances[d]) + suffix[m];
+			c.Lights.assign(1, CLightDesc());
+			c.Lights[0].Pos = lightAt(distances[d]);
+			cases.push_back(c);
+		}
+
+		c.Name = std::string("spot_inside") + suffix[m];
+		c.Lights.assign(1, CLightDesc());
+		c.Lights[0].Pos = lightAt(4.f);
+		c.Lights[0].Spot = true;
+		cases.push_back(c);
+
+		c.Name = std::string("spot_near_edge") + suffix[m];
+		// the cone is from 22.5 to 45 degrees: the model centre is at 37 degrees off the axis
+		c.Lights[0].SpotTurn = (float)NLMISC::Pi * 37.f / 180.f;
+		cases.push_back(c);
+
+		c.Name = std::string("point_with_ambient") + suffix[m];
+		c.Lights.assign(1, CLightDesc());
+		c.Lights[0].Pos = lightAt(3.f);
+		c.Lights[0].Ambient = NLMISC::CRGBA(90, 60, 30);
+		cases.push_back(c);
+
+		c.Name = std::string("lights_3_of_3") + suffix[m];
+		c.Lights = ringOfLights(3);
+		cases.push_back(c);
+
+		c.Name = std::string("lights_5_of_3") + suffix[m];
+		c.Lights = ringOfLights(5);
+		cases.push_back(c);
+
+		c.Name = std::string("lights_6_of_6") + suffix[m];
+		c.MaxLightContribution = 6;
+		c.Lights = ringOfLights(6);
+		cases.push_back(c);
+
+		c.Name = std::string("lights_8_of_6") + suffix[m];
+		c.Lights = ringOfLights(8);
+		cases.push_back(c);
+	}
+	return cases;
+}
+
+/// The cases of the model drawn by the vertex program of the wind tree
+std::vector<CCaseDesc> windTreeCases()
+{
+	std::vector<CCaseDesc> cases;
+	CCaseDesc c;
+	c.MaxLightContribution = 3;
+	c.Model = WindTreeModel;
+	c.Name = "wind_tree_point_at_3.0";
+	c.Lights.assign(1, CLightDesc());
+	c.Lights[0].Pos = lightAt(3.f);
+	cases.push_back(c);
+
+	c.Name = "wind_tree_lights_3_of_3";
+	c.Lights = ringOfLights(3);
+	cases.push_back(c);
+	return cases;
+}
+
+/// The cases of the model with a lightmapped material, which is drawn before its lit material
+std::vector<CCaseDesc> lightmapCases()
+{
+	std::vector<CCaseDesc> cases;
+	CCaseDesc c;
+	c.MaxLightContribution = 3;
+	c.Model = LightmapModel;
+	c.Name = "lightmap_then_lit_point_at_3.0";
+	c.Lights.assign(1, CLightDesc());
+	c.Lights[0].Pos = lightAt(3.f);
+	cases.push_back(c);
+
+	c.Name = "lightmap_dynamic_light_then_lit";
+	c.Lights[0].InfluenceLightMap = true;
+	cases.push_back(c);
+
+	return cases;
+}
+
+/// What a face of the sphere is made of: the index of its material
+typedef uint (*TFaceMaterial)(const NLMISC::CVector &centre);
+
+uint singleMaterial(const NLMISC::CVector & /* centre */)
+{
+	return 0;
+}
+
+/// The half of the sphere on the left of the camera is lightmapped (material 0, drawn first)
+uint lightmapLeftHalf(const NLMISC::CVector &centre)
+{
+	return centre.x < 0.f ? 0 : 1;
+}
+
+void buildSphere(NL3D::CMesh::CMeshBuild &mb, uint rings, uint segments, TFaceMaterial faceMaterial)
+{
+	const uint row = segments + 1;
+	for (uint r = 0; r <= rings; ++r)
+	{
+		const float theta = (float)NLMISC::Pi * (float)r / (float)rings;
+		for (uint s = 0; s <= segments; ++s)
+		{
+			const float phi = 2.f * (float)NLMISC::Pi * (float)s / (float)segments;
+			mb.Vertices.push_back(NLMISC::CVector(sinf(theta) * cosf(phi), sinf(theta) * sinf(phi), cosf(theta)) * s_SphereRadius);
+		}
+	}
+	for (uint r = 0; r < rings; ++r)
+	{
+		for (uint s = 0; s < segments; ++s)
+		{
+			const uint quad[4] = { r * row + s, r * row + s + 1, (r + 1) * row + s + 1, (r + 1) * row + s };
+			const uint tri[2][3] = { { quad[0], quad[1], quad[2] }, { quad[0], quad[2], quad[3] } };
+			for (uint t = 0; t < 2; ++t)
+			{
+				NL3D::CMesh::CFace face;
+				NLMISC::CVector centre = NLMISC::CVector::Null;
+				for (uint k = 0; k < 3; ++k)
+				{
+					const uint v = tri[t][k];
+					face.Corner[k].Vertex = (sint32)v;
+					face.Corner[k].Normal = mb.Vertices[v].normed();
+					const float u = (float)(v % row) / (float)segments;
+					const float w = (float)(v / row) / (float)rings;
+					face.Corner[k].Uvws[0] = NLMISC::CUVW(u, w, 0.f);
+					face.Corner[k].Uvws[1] = NLMISC::CUVW(u, w, 0.f);
+					// no wind for the wind tree vertex program: its levels come from the colour
+					face.Corner[k].Color = NLMISC::CRGBA(0, 0, 0, 255);
+					centre += mb.Vertices[v];
+				}
+				face.MaterialId = (sint32)faceMaterial(centre / 3.f);
+				face.SmoothGroup = 0;
+				mb.Faces.push_back(face);
+			}
+		}
+	}
+}
+
+NL3D::CMaterial litMaterial()
+{
+	NL3D::CMaterial mat;
+	mat.initLighted();
+	mat.setLighting(true, NLMISC::CRGBA::Black, NLMISC::CRGBA(255, 255, 255), NLMISC::CRGBA(230, 230, 230), NLMISC::CRGBA(120, 120, 120), 20.f);
+	// the face nearest to the camera is drawn whatever the winding
+	mat.setDoubleSided(true);
+	return mat;
+}
+
+NL3D::CTextureMem *plainTexture(NLMISC::CRGBA colour)
+{
+	const uint side = 8;
+	uint8 *data = new uint8[side * side * 4];
+	for (uint i = 0; i < side * side; ++i)
+	{
+		data[i * 4 + 0] = colour.R;
+		data[i * 4 + 1] = colour.G;
+		data[i * 4 + 2] = colour.B;
+		data[i * 4 + 3] = colour.A;
+	}
+	NL3D::CTextureMem *texture = new NL3D::CTextureMem(data, side * side * 4, true, false, side, side);
+	return texture;
+}
+
+NL3D::CMesh *buildShape(TModel model)
+{
+	NL3D::CMesh::CMeshBuild mb;
+	NL3D::CMeshBase::CMeshBaseBuild mbb;
+	mb.VertexFlags = NL3D::CVertexBuffer::PositionFlag | NL3D::CVertexBuffer::NormalFlag;
+	switch (model)
+	{
+	case SphereModel:
+	case SphereLocalModel:
+		buildSphere(mb, 24, 48, singleMaterial);
+		mbb.Materials.push_back(litMaterial());
+		mbb.UseLightingLocalAttenuation = model == SphereLocalModel;
+		break;
+	case WindTreeModel: {
+		mb.VertexFlags |= NL3D::CVertexBuffer::PrimaryColorFlag;
+		buildSphere(mb, 24, 48, singleMaterial);
+		mbb.Materials.push_back(litMaterial());
+		NL3D::CMeshVPWindTree *windTree = new NL3D::CMeshVPWindTree();
+		for (uint i = 0; i < NL3D::CMeshVPWindTree::HrcDepth; ++i)
+		{
+			windTree->Frequency[i] = 0.f;
+			windTree->FrequencyWindFactor[i] = 0.f;
+			windTree->PowerXY[i] = 0.f;
+			windTree->PowerZ[i] = 0.f;
+			windTree->Bias[i] = 0.f;
+		}
+		windTree->SpecularLighting = true;
+		mb.MeshVertexProgram = windTree;
+		break;
+	}
+	case LightmapModel: {
+		mb.VertexFlags |= NL3D::CVertexBuffer::TexCoord0Flag | NL3D::CVertexBuffer::TexCoord1Flag;
+		buildSphere(mb, 24, 48, lightmapLeftHalf);
+		NL3D::CMaterial lightmapped;
+		lightmapped.setShader(NL3D::CMaterial::LightMap);
+		lightmapped.setTexture(0, plainTexture(NLMISC::CRGBA(200, 200, 200, 255)));
+		lightmapped.setLightMap(0, plainTexture(NLMISC::CRGBA(90, 90, 90, 255)));
+		lightmapped.setLightMapFactor(0, NLMISC::CRGBA::White);
+		lightmapped.setLighting(true, NLMISC::CRGBA::Black, NLMISC::CRGBA(255, 255, 255), NLMISC::CRGBA(230, 230, 230));
+		lightmapped.setDoubleSided(true);
+		mbb.Materials.push_back(lightmapped);
+		NL3D::CMaterial lit = litMaterial();
+		lit.setTexture(0, plainTexture(NLMISC::CRGBA(200, 200, 200, 255)));
+		mbb.Materials.push_back(lit);
+		break;
+	}
+	default:
+		break;
+	}
+	NL3D::CMesh *mesh = new NL3D::CMesh();
+	mesh->build(mbb, mb);
+	return mesh;
+}
+
+/// How two pictures of a case differ, over the colour channels of all pixels
+struct CPictureDiff
+{
+	uint MaxDiff = 0; // the largest difference of a channel
+	uint PixelsDiffering = 0; // the pixels with a channel that differs
+	double MeanFirst = 0.0; // the mean of the channels of each picture
+	double MeanSecond = 0.0;
+};
+
+CPictureDiff comparePictures(const NLMISC::CBitmap &first, const NLMISC::CBitmap &second)
+{
+	CPictureDiff diff;
+	const uint width = std::min(first.getWidth(), second.getWidth());
+	const uint height = std::min(first.getHeight(), second.getHeight());
+	double sumFirst = 0.0, sumSecond = 0.0;
+	for (uint y = 0; y < height; ++y)
+	{
+		for (uint x = 0; x < width; ++x)
+		{
+			const NLMISC::CRGBA a = first.getPixelColor(x, y);
+			const NLMISC::CRGBA b = second.getPixelColor(x, y);
+			const uint dr = (uint)std::abs((int)a.R - (int)b.R);
+			const uint dg = (uint)std::abs((int)a.G - (int)b.G);
+			const uint db = (uint)std::abs((int)a.B - (int)b.B);
+			const uint d = std::max(dr, std::max(dg, db));
+			diff.MaxDiff = std::max(diff.MaxDiff, d);
+			if (d)
+				++diff.PixelsDiffering;
+			sumFirst += (double)a.R + a.G + a.B;
+			sumSecond += (double)b.R + b.G + b.B;
+		}
+	}
+	const double channels = 3.0 * (double)width * (double)height;
+	if (channels > 0.0)
+	{
+		diff.MeanFirst = sumFirst / channels;
+		diff.MeanSecond = sumSecond / channels;
+	}
+	return diff;
+}
+
+/// Where the pictures of the cases go, when the environment says so
+std::string pictureDir()
+{
+	const char *dir = getenv("NL_UT_LIGHT_TABLE_PICTURES");
+	return dir ? std::string(dir) : std::string();
+}
+
+void savePicture(const NLMISC::CBitmap &picture, const std::string &name)
+{
+	const std::string dir = pictureDir();
+	if (dir.empty())
+		return;
+	NLMISC::CBitmap copy = picture;
+	NLMISC::COFile file;
+	const std::string path = dir + "/" + name + ".png";
+	if (file.open(path))
+		copy.writePNG(file, 24);
+	else
+		ADD_FAILURE() << "The picture " << path << " cannot be written.";
+}
+
+class CLitScene
+{
+public:
+	CLitScene()
+	    : m_Driver(nullptr)
+	    , m_Scene(nullptr)
+	{
+	}
+	~CLitScene() { release(); }
+
+	/// Driver, scene and the shapes of the cases; false with the reason when the driver cannot draw here
+	bool init(NL3D::UDriver::TDriver driverType, nlWindow window, const std::vector<CCaseDesc> &cases, std::string &error)
+	{
+		try
+		{
+			m_Driver = NL3D::UDriver::createDriver(0, driverType);
+		}
+		catch (const NLMISC::Exception &e)
+		{
+			error = NLMISC::toString("The %s driver cannot be loaded: %s", driverName(driverType), e.what());
+			m_Driver = nullptr;
+			return false;
+		}
+		if (!m_Driver)
+		{
+			error = NLMISC::toString("The %s driver cannot be loaded.", driverName(driverType));
+			return false;
+		}
+		if (!m_Driver->setDisplay(window, NL3D::UDriver::CMode((uint16)s_Size, (uint16)s_Size, 32, true), false, true))
+		{
+			error = NLMISC::toString("The %s driver cannot draw into the hidden window (its log says why).", driverName(driverType));
+			return false;
+		}
+#ifdef NL_OS_WINDOWS
+		// The driver learns the size of a window it did not create from WM_SIZE, which reaches it only
+		// through its window procedure: nothing passes the messages of the hidden window on
+		NL3D::IDriver *driver = static_cast<NL3D::CDriverUser *>(m_Driver)->getDriver();
+		typedef void (*TWindowProc)(NL3D::IDriver *, HWND, UINT, WPARAM, LPARAM);
+		TWindowProc proc = (TWindowProc)driver->getWindowProc();
+		if (proc)
+			proc(driver, (HWND)window, WM_SIZE, SIZE_RESTORED, MAKELPARAM(s_Size, s_Size));
+#endif
+		m_Scene = m_Driver->createScene(false);
+		NL3D::CScene &scene = this->scene();
+		for (uint m = 0; m < NumModels; ++m)
+		{
+			bool used = false;
+			for (uint c = 0; c < cases.size(); ++c)
+				used = used || cases[c].Model == (TModel)m;
+			if (!used)
+				continue;
+			scene.getShapeBank()->add(s_ShapeNames[m], buildShape((TModel)m));
+			m_Instances[m] = m_Scene->createInstance(s_ShapeNames[m]);
+			if (m_Instances[m].empty())
+			{
+				error = NLMISC::toString("The shape %s has no instance.", s_ShapeNames[m]);
+				return false;
+			}
+			m_Instances[m].setTransformMode(NL3D::UTransformable::DirectMatrix);
+			m_Instances[m].setMatrix(NLMISC::CMatrix::Identity);
+			m_Instances[m].hide();
+		}
+		NLMISC::CMatrix camera;
+		camera.identity();
+		camera.setPos(NLMISC::CVector(0.f, -s_CameraDistance, 0.f));
+		m_Camera = m_Scene->getCam();
+		m_Camera.setTransformMode(NL3D::UTransformable::DirectMatrix);
+		m_Camera.setMatrix(camera);
+		m_Camera.setPerspective(s_Fov, 1.f, 0.1f, 100.f);
+
+		// a weak sun from the camera side and above, so that the point lights show
+		m_Scene->enableLightingSystem(true);
+		m_Scene->setAmbientGlobal(NLMISC::CRGBA(8, 8, 8));
+		m_Scene->setSunAmbient(NLMISC::CRGBA(25, 25, 30));
+		m_Scene->setSunDiffuse(NLMISC::CRGBA(70, 65, 60));
+		m_Scene->setSunSpecular(NLMISC::CRGBA(70, 65, 60));
+		m_Scene->setSunDirection(NLMISC::CVector(-0.4f, 1.f, -0.8f));
+		return true;
+	}
+
+	void release()
+	{
+		clearLights();
+		if (m_Scene)
+		{
+			for (uint m = 0; m < NumModels; ++m)
+			{
+				if (!m_Instances[m].empty())
+					m_Scene->deleteInstance(m_Instances[m]);
+			}
+			m_Driver->deleteScene(m_Scene);
+			m_Scene = nullptr;
+		}
+		if (m_Driver)
+		{
+			m_Driver->release();
+			delete m_Driver;
+			m_Driver = nullptr;
+		}
+	}
+
+	NL3D::UDriver &driver() { return *m_Driver; }
+	NL3D::UScene &uscene() { return *m_Scene; }
+	NL3D::CScene &scene() { return static_cast<NL3D::CSceneUser *>(m_Scene)->getScene(); }
+
+	/// The model and the lights of a case
+	void setup(const CCaseDesc &c)
+	{
+		clearLights();
+		for (uint m = 0; m < NumModels; ++m)
+		{
+			if (m_Instances[m].empty())
+				continue;
+			if (m == (uint)c.Model)
+				m_Instances[m].show();
+			else
+				m_Instances[m].hide();
+		}
+		m_Scene->setMaxLightContribution(c.MaxLightContribution);
+		for (uint i = 0; i < c.Lights.size(); ++i)
+		{
+			const CLightDesc &desc = c.Lights[i];
+			NL3D::UPointLight light = m_Scene->createPointLight();
+			light.setAmbient(desc.Ambient);
+			light.setDiffuse(desc.Diffuse);
+			light.setSpecular(desc.Specular);
+			light.setupAttenuation(s_AttenuationBegin, s_AttenuationEnd);
+			light.setInfluenceLightMap(desc.InfluenceLightMap);
+			// the light points along its J vector
+			NLMISC::CVector j = (-desc.Pos).normed();
+			NLMISC::CVector i0 = (j ^ NLMISC::CVector::K).normed();
+			NLMISC::CVector k = i0 ^ j;
+			if (desc.SpotTurn != 0.f)
+			{
+				// turn the axis away from the model about K
+				NLMISC::CMatrix turn;
+				turn.identity();
+				turn.rotate(NLMISC::CVector(0.f, 0.f, desc.SpotTurn), NLMISC::CMatrix::XYZ);
+				NLMISC::CMatrix basis;
+				basis.identity();
+				basis.setRot(i0, j, k);
+				basis = basis * turn;
+				i0 = basis.getI();
+				j = basis.getJ();
+				k = basis.getK();
+			}
+			NLMISC::CMatrix m;
+			m.identity();
+			m.setRot(i0, j, k);
+			m.setPos(desc.Pos);
+			light.setTransformMode(NL3D::UTransformable::DirectMatrix);
+			light.setMatrix(m);
+			if (desc.Spot)
+			{
+				light.enableSpotlight(true);
+				light.setupSpotAngle((float)NLMISC::Pi / 8.f, (float)NLMISC::Pi / 4.f);
+			}
+			m_Lights.push_back(light);
+		}
+	}
+
+	void clearLights()
+	{
+		for (uint i = 0; i < m_Lights.size(); ++i)
+			m_Scene->deletePointLight(m_Lights[i]);
+		m_Lights.clear();
+	}
+
+	/// The picture of the current case through the light table or through the lights set up one by one
+	void draw(bool lightTable, NLMISC::CBitmap &picture)
+	{
+		scene().getRenderTrav()._LightTableMode = lightTable;
+		// the second frame is the one that is read: the lights of the first are set up while it is drawn
+		for (uint frame = 0; frame < 2; ++frame)
+		{
+			m_Driver->clearBuffers(s_Background);
+			m_Scene->render();
+			if (frame == 1)
+				m_Driver->getBuffer(picture);
+			m_Driver->swapBuffers();
+		}
+		scene().getRenderTrav()._LightTableMode = true;
+	}
+
+private:
+	NL3D::UDriver *m_Driver;
+	NL3D::UScene *m_Scene;
+	NL3D::UInstance m_Instances[NumModels];
+	NL3D::UCamera m_Camera;
+	std::vector<NL3D::UPointLight> m_Lights;
+};
+
+/** The largest difference of a channel between the two ways, for a driver: none where the driver sets
+ *  up the lights of a draw from the same values both ways, as the fixed function drivers and the
+ *  programs the OpenGL 3 driver generates for each material do. The combined programs of the OpenGL 3
+ *  driver read a table light and multiply its colour by the factor in floating point, where a light set
+ *  up alone has its colour multiplied by the factor in 8 bits (CRGBA::modulateFromuiRGBOnly) and a factor
+ *  of 1: each light that adds to a pixel adds less than 1/255 more, the material and the angle of the
+ *  light scaling that down. The cases, with up to seven lights, stay within two steps of 8 bits.
+ */
+uint tolerance(NL3D::UDriver::TDriver driver)
+{
+	return driver == NL3D::UDriver::OpenGl3 ? 2 : 0;
+}
+
+#ifdef NL_OS_WINDOWS
+/// Each case drawn with the lights set up one by one and with the light table, and the pictures compared
+void checkCases(NL3D::UDriver::TDriver driverType, const std::vector<CCaseDesc> &cases)
+{
+	CHiddenRenderWindow window(s_Size, s_Size);
+	ASSERT_TRUE(window.isValid()) << window.error();
+	CLitScene scene;
+	std::string error;
+	ASSERT_TRUE(scene.init(driverType, window.child(), cases, error)) << error;
+
+	printf("LT|driver|case|max diff|pixels differing|mean one by one|mean table|light shows (pixels)\n");
+	for (uint c = 0; c < cases.size(); ++c)
+	{
+		const CCaseDesc &desc = cases[c];
+		SCOPED_TRACE(desc.Name);
+
+		// without the lights of the case: the lights must show in the picture
+		CCaseDesc unlit = desc;
+		unlit.Lights.clear();
+		scene.setup(unlit);
+		NLMISC::CBitmap sunOnly;
+		scene.draw(false, sunOnly);
+
+		scene.setup(desc);
+		NLMISC::CBitmap oneByOne, table, oneByOneAgain;
+		scene.draw(false, oneByOne);
+		scene.draw(true, table);
+		scene.draw(false, oneByOneAgain);
+		ASSERT_EQ(oneByOne.getWidth(), s_Size);
+		ASSERT_EQ(oneByOne.getHeight(), s_Size);
+		ASSERT_EQ(table.getWidth(), s_Size);
+		ASSERT_EQ(table.getHeight(), s_Size);
+
+		const std::string pictureName = std::string(driverName(driverType)) + "_" + desc.Name;
+		savePicture(oneByOne, pictureName + "_one_by_one");
+		savePicture(table, pictureName + "_table");
+
+		// the model is drawn, and the lights of the case light it
+		const CPictureDiff lightShows = comparePictures(oneByOne, sunOnly);
+		EXPECT_GT(lightShows.MeanSecond, 1.0) << "the model is not drawn";
+		if (!desc.Lights.empty())
+			EXPECT_GT(lightShows.PixelsDiffering, 200u) << "the lights of the case do not show on the model";
+		// the lights set up one by one give the same picture each time
+		const CPictureDiff again = comparePictures(oneByOne, oneByOneAgain);
+		EXPECT_EQ(again.MaxDiff, 0u) << "the lights set up one by one give another picture when drawn again";
+
+		const CPictureDiff diff = comparePictures(oneByOne, table);
+		printf("LT|%s|%s|%u|%u|%.2f|%.2f|%u\n", driverName(driverType), desc.Name.c_str(), diff.MaxDiff, diff.PixelsDiffering, diff.MeanFirst,
+		    diff.MeanSecond, lightShows.PixelsDiffering);
+		EXPECT_LE(diff.MaxDiff, tolerance(driverType)) << pictureName << ": " << diff.PixelsDiffering << " pixels differ, by up to "
+		                                               << diff.MaxDiff << "; the mean of the channels is " << diff.MeanFirst
+		                                               << " with the lights set up one by one and " << diff.MeanSecond << " with the light table";
+	}
+	fflush(stdout);
+}
+#endif
+
+class CUT3DLightTable : public ::testing::TestWithParam<NL3D::UDriver::TDriver>
+{
+};
+
+TEST_P(CUT3DLightTable, litModels)
+{
+#ifndef NL_OS_WINDOWS
+	GTEST_SKIP() << "the hidden native window of this test is made on Windows only";
+#else
+	const NL3D::UDriver::TDriver driverType = GetParam();
+	if (!driverBuilt(driverType))
+		GTEST_SKIP() << "this build has no " << driverName(driverType) << " driver";
+	checkCases(driverType, litCases());
+#endif
+}
+
+// Where its combined programs do not compile, the OpenGL 3 driver falls back to programs generated for each
+// material, which draw nothing with the program of the wind tree (its source for linked programs is made a
+// stage of a pipeline) and stop at an assertion in the first lightmap pass. The test cannot tell from here
+// which programs the driver draws with.
+const char *s_OpenGl3FallbackReason = "the OpenGL 3 driver cannot tell the test whether it draws with its combined programs, without which "
+                                      "it draws neither the wind tree nor a lightmap";
+
+// The vertex programs of the wind tree are statics that outlive the driver that compiled them: the OpenGL 3
+// driver adds a source of its own to them, which a program that another driver compiled does not allow, and
+// the OpenGL driver does not draw a program the OpenGL 3 driver compiled. Only the first driver of the
+// process draws the wind tree; ctest runs the test once more for each driver alone.
+bool s_WindTreeDrawn = false;
+NL3D::UDriver::TDriver s_WindTreeDriver = NL3D::UDriver::OpenGl;
+
+TEST_P(CUT3DLightTable, windTreeModels)
+{
+#ifndef NL_OS_WINDOWS
+	GTEST_SKIP() << "the hidden native window of this test is made on Windows only";
+#else
+	const NL3D::UDriver::TDriver driverType = GetParam();
+	if (!driverBuilt(driverType))
+		GTEST_SKIP() << "this build has no " << driverName(driverType) << " driver";
+	if (driverType == NL3D::UDriver::OpenGl3)
+		GTEST_SKIP() << s_OpenGl3FallbackReason;
+	if (s_WindTreeDrawn && s_WindTreeDriver != driverType)
+		GTEST_SKIP() << "the " << driverName(s_WindTreeDriver) << " driver drew the wind tree in this process; run the test alone for the "
+		             << driverName(driverType) << " driver: --gtest_filter=*/" << driverName(driverType);
+	s_WindTreeDrawn = true;
+	s_WindTreeDriver = driverType;
+	checkCases(driverType, windTreeCases());
+#endif
+}
+
+TEST_P(CUT3DLightTable, lightmapModels)
+{
+#ifndef NL_OS_WINDOWS
+	GTEST_SKIP() << "the hidden native window of this test is made on Windows only";
+#else
+	const NL3D::UDriver::TDriver driverType = GetParam();
+	if (!driverBuilt(driverType))
+		GTEST_SKIP() << "this build has no " << driverName(driverType) << " driver";
+	if (driverType == NL3D::UDriver::OpenGl3)
+		GTEST_SKIP() << s_OpenGl3FallbackReason;
+	checkCases(driverType, lightmapCases());
+#endif
+}
+
+#ifdef NL_OS_WINDOWS
+/// The mean milliseconds of the render call and of the whole frame, over a number of frames
+void timeFrames(CLitScene &lit, bool lightTable, uint numFrames, double &renderMs, double &frameMs)
+{
+	lit.scene().getRenderTrav()._LightTableMode = lightTable;
+	for (uint f = 0; f < 10; ++f)
+	{
+		lit.driver().clearBuffers(s_Background);
+		lit.uscene().render();
+		lit.driver().swapBuffers();
+	}
+	lit.driver().finish();
+	NLMISC::TTicks render = 0, frame = 0;
+	for (uint f = 0; f < numFrames; ++f)
+	{
+		lit.driver().clearBuffers(s_Background);
+		const NLMISC::TTicks start = NLMISC::CTime::getPerformanceTime();
+		lit.uscene().render();
+		const NLMISC::TTicks rendered = NLMISC::CTime::getPerformanceTime();
+		lit.driver().finish();
+		const NLMISC::TTicks finished = NLMISC::CTime::getPerformanceTime();
+		render += rendered - start;
+		frame += finished - start;
+		lit.driver().swapBuffers();
+	}
+	renderMs = NLMISC::CTime::ticksToSecond(render) * 1000.0 / (double)numFrames;
+	frameMs = NLMISC::CTime::ticksToSecond(frame) * 1000.0 / (double)numFrames;
+	lit.scene().getRenderTrav()._LightTableMode = true;
+}
+#endif
+
+// What the drawing of many lit models with many lights costs both ways: a measure, not a check, so it is
+// disabled. Run it alone with --gtest_also_run_disabled_tests --gtest_filter=*submissionCost*
+TEST_P(CUT3DLightTable, DISABLED_submissionCost)
+{
+#ifndef NL_OS_WINDOWS
+	GTEST_SKIP() << "the hidden native window of this test is made on Windows only";
+#else
+	const NL3D::UDriver::TDriver driverType = GetParam();
+	if (!driverBuilt(driverType))
+		GTEST_SKIP() << "this build has no " << driverName(driverType) << " driver";
+
+	CHiddenRenderWindow window(s_Size, s_Size);
+	ASSERT_TRUE(window.isValid()) << window.error();
+	CLitScene lit;
+	std::string error;
+	ASSERT_TRUE(lit.init(driverType, window.child(), std::vector<CCaseDesc>(), error)) << error;
+
+	// a grid of small spheres in front of the camera, without and with local attenuation
+	const uint side = 24;
+	const float spacing = 2.5f;
+	const float gridDistance = 45.f;
+	std::vector<NL3D::UInstance> instances[2];
+	for (uint local = 0; local < 2; ++local)
+	{
+		NL3D::CMesh::CMeshBuild mb;
+		NL3D::CMeshBase::CMeshBaseBuild mbb;
+		mb.VertexFlags = NL3D::CVertexBuffer::PositionFlag | NL3D::CVertexBuffer::NormalFlag;
+		buildSphere(mb, 6, 12, singleMaterial);
+		mbb.Materials.push_back(litMaterial());
+		mbb.UseLightingLocalAttenuation = local != 0;
+		NL3D::CMesh *mesh = new NL3D::CMesh();
+		mesh->build(mbb, mb);
+		const std::string name = NLMISC::toString("ut_lt_cost_%u.shape", local);
+		lit.scene().getShapeBank()->add(name, mesh);
+		for (uint z = 0; z < side; ++z)
+		{
+			for (uint x = 0; x < side; ++x)
+			{
+				NL3D::UInstance instance = lit.uscene().createInstance(name);
+				ASSERT_FALSE(instance.empty());
+				NLMISC::CMatrix m;
+				m.identity();
+				m.setPos(NLMISC::CVector(((float)x - 0.5f * (float)(side - 1)) * spacing, gridDistance, ((float)z - 0.5f * (float)(side - 1)) * spacing));
+				instance.setTransformMode(NL3D::UTransformable::DirectMatrix);
+				instance.setMatrix(m);
+				instances[local].push_back(instance);
+			}
+		}
+	}
+
+	// point lights spread over the grid, a few of them spots
+	const uint numLights = 96;
+	std::vector<NL3D::UPointLight> lights;
+	uint seed = 12345;
+	for (uint i = 0; i < numLights; ++i)
+	{
+		float r[3];
+		for (uint k = 0; k < 3; ++k)
+		{
+			seed = seed * 1103515245u + 12345u;
+			r[k] = (float)((seed >> 8) & 0xffff) / 65535.f;
+		}
+		const float halfWidth = 0.5f * (float)side * spacing;
+		NL3D::UPointLight light = lit.uscene().createPointLight();
+		light.setDiffuse(NLMISC::CRGBA((uint8)(128 + 127 * r[0]), (uint8)(128 + 127 * r[1]), (uint8)(128 + 127 * r[2])));
+		light.setupAttenuation(1.f, 6.f);
+		NLMISC::CMatrix m;
+		m.identity();
+		m.setPos(NLMISC::CVector((2.f * r[0] - 1.f) * halfWidth, gridDistance - 2.f + 4.f * r[1], (2.f * r[2] - 1.f) * halfWidth));
+		light.setTransformMode(NL3D::UTransformable::DirectMatrix);
+		light.setMatrix(m);
+		if (i % 4 == 0)
+			light.enableSpotlight(true);
+		lights.push_back(light);
+	}
+
+	NL3D::UCamera camera = lit.uscene().getCam();
+	camera.setPerspective((float)NLMISC::Pi / 2.2f, 1.f, 0.1f, 200.f);
+
+	// Blocks of frames one way and the other in turn; the fastest block and the median of each way are
+	// kept, as the machine does other work meanwhile
+	const uint numFrames = 50;
+	const uint numBlocks = 9;
+	for (uint local = 0; local < 2; ++local)
+	{
+		for (uint i = 0; i < instances[local].size(); ++i)
+			instances[local][i].show();
+		for (uint i = 0; i < instances[1 - local].size(); ++i)
+			instances[1 - local][i].hide();
+		std::vector<double> renderMs[2], frameMs[2];
+		for (uint block = 0; block < numBlocks; ++block)
+		{
+			for (uint table = 0; table < 2; ++table)
+			{
+				double render, frame;
+				timeFrames(lit, table != 0, numFrames, render, frame);
+				renderMs[table].push_back(render);
+				frameMs[table].push_back(frame);
+			}
+		}
+		for (uint table = 0; table < 2; ++table)
+		{
+			std::sort(renderMs[table].begin(), renderMs[table].end());
+			std::sort(frameMs[table].begin(), frameMs[table].end());
+			printf("LTCOST|%s|%s|%s|render min %.3f median %.3f ms|frame min %.3f median %.3f ms\n", driverName(driverType),
+			    local ? "local attenuation" : "attenuation in factors", table ? "light table" : "one by one", renderMs[table].front(),
+			    renderMs[table][numBlocks / 2], frameMs[table].front(), frameMs[table][numBlocks / 2]);
+		}
+	}
+	fflush(stdout);
+
+	for (uint i = 0; i < lights.size(); ++i)
+		lit.uscene().deletePointLight(lights[i]);
+	for (uint local = 0; local < 2; ++local)
+	{
+		for (uint i = 0; i < instances[local].size(); ++i)
+			lit.uscene().deleteInstance(instances[local][i]);
+	}
+#endif
+}
+
+std::string caseName(const ::testing::TestParamInfo<NL3D::UDriver::TDriver> &info)
+{
+	return driverName(info.param);
+}
+
+INSTANTIATE_TEST_SUITE_P(Drivers, CUT3DLightTable, ::testing::Values(NL3D::UDriver::OpenGl, NL3D::UDriver::OpenGl3, NL3D::UDriver::Direct3d),
+    caseName);
+
+} // namespace

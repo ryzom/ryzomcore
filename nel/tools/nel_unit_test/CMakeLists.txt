@@ -57,6 +57,34 @@ if (WITH_3D)
             PRIVATE
             NeL::3d
     )
+
+    # Draws with every 3D driver of the build, in a window that is never shown. The drivers are built with the test,
+    # so that an incomplete build cannot leave a driver out.
+    add_test_executable(nel_3d_light_table_it
+            ut_3d_light_table.it.cpp
+    )
+    target_link_libraries(nel_3d_light_table_it
+            PRIVATE
+            NeL::3d
+    )
+    if (WITH_DRIVER_OPENGL)
+        target_compile_definitions(nel_3d_light_table_it PRIVATE NL_UT_DRIVER_OPENGL)
+    endif ()
+    if (WITH_DRIVER_OPENGL3)
+        target_compile_definitions(nel_3d_light_table_it PRIVATE NL_UT_DRIVER_OPENGL3)
+    endif ()
+    if (WIN32 AND WITH_DRIVER_DIRECT3D)
+        target_compile_definitions(nel_3d_light_table_it PRIVATE NL_UT_DRIVER_DIRECT3D)
+    endif ()
+    foreach (driver nel_drv_opengl_win nel_drv_opengl3_win nel_drv_direct3d_win nel_drv_opengl nel_drv_opengl3)
+        if (TARGET ${driver})
+            add_dependencies(nel_3d_light_table_it ${driver})
+        endif ()
+    endforeach ()
+    # Once more for each driver alone: the vertex programs of the wind tree are drawn by one driver of a process only
+    foreach (driver OpenGl OpenGl3 Direct3d)
+        add_test(NAME nel_3d_light_table_it_${driver} COMMAND nel_3d_light_table_it --gtest_filter=*/${driver})
+    endforeach ()
 endif ()
 
 
