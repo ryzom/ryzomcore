@@ -46,6 +46,7 @@
 #include "ui/lighting_controller.h"
 #include "ui/lighting_panel.h"
 #include "ui/main_window.h"
+#include "ui/material_panel.h"
 #include "ui/session_controller.h"
 #include "viewport/file_lights.h"
 #include "viewport/hidden_window.h"
@@ -1158,4 +1159,64 @@ TEST(CUTMtledLighting, panelMenuAndSettings)
 		EXPECT_TRUE(back->Diffuse == NLMISC::CRGBA(1, 100, 200));
 		EXPECT_EQ(window.lightingPopup()->panel()->lightCheck("scene.back")->isChecked(), true);
 	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// LightMap materials, which the view shows without their lightmaps
+
+TEST(CUTMtledLighting, theLightThatReachesLightmaps)
+{
+	// the panel marks the one light the engine would let reach lightmapped surfaces, with the rule
+	CScratchDir scratch;
+	QSettings store(scratch.filePath("window.ini"), QSettings::IniFormat);
+	CEditorSettings settings(&store);
+	CMainWindow window(&settings, ViewportOpenGl);
+	window.resize(900, 600);
+	window.show();
+	processEvents();
+	window.showLightingPanel();
+	processEvents();
+	CLightingPanel *panel = window.lightingPopup()->panel();
+	QLabel *marker = panel->lightmapMarker("view.key");
+	ASSERT_NE(marker, nullptr);
+	EXPECT_TRUE(marker->isVisibleTo(panel));
+	EXPECT_EQ(marker->toolTip(), QString::fromLatin1(lightmapLightRule()));
+	EXPECT_TRUE(marker->toolTip().contains("at most one dynamic point light")) << marker->toolTip().toStdString();
+	EXPECT_TRUE(marker->toolTip().contains("the sun never reaches it")) << marker->toolTip().toStdString();
+	for (const SLight &light : window.lighting()->lighting().Lights)
+		EXPECT_EQ(panel->lightmapMarker(light.Id) != nullptr, light.InfluencesLightmaps) << light.Id;
+	EXPECT_EQ(panel->lightmapMarker("scene.sun"), nullptr);
+	window.lightingPopup()->hide();
+}
+
+TEST(CUTMtledLighting, aLightMapMaterialSaysItIsShownWithoutItsLightmaps)
+{
+	CEditorFixture f;
+	f.Project.writeObjModel("props/crate.obj");
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	ASSERT_TRUE(f.open("props/crate.obj", error)) << error.toStdString();
+	const TMaterialId wood = f.material("Wood");
+	ASSERT_NE(wood, 0u);
+	ASSERT_TRUE(f.controller()->selectMaterial(wood));
+	IMaterialEditTarget *target = f.target();
+	ASSERT_NE(target, nullptr);
+	const auto lightmapLine = [target]() {
+		const QStringList problems = target->problems();
+		const QVector<int> levels = target->problemLevels();
+		for (int i = 0; i < problems.size(); ++i)
+			if (problems[i].contains("The view shows this material without its lightmaps"))
+				return i < levels.size() ? levels[i] : -1;
+		return -2;
+	};
+	EXPECT_EQ(lightmapLine(), -2);
+	target->requestPreset(PresetShaderType, NLMTL::ShaderLightMap);
+	f.settle();
+	ASSERT_EQ(f.params().iShaderType, (sint32)NLMTL::ShaderLightMap);
+	EXPECT_EQ(lightmapLine(), (int)ProblemInformation);
+	EXPECT_TRUE(f.window()->materialPanel()->messageText().contains("without its lightmaps")) << f.window()->materialPanel()->messageText().toStdString();
+	target->requestPreset(PresetShaderType, NLMTL::ShaderNormal);
+	f.settle();
+	EXPECT_EQ(lightmapLine(), -2);
+	EXPECT_FALSE(f.window()->materialPanel()->messageText().contains("without its lightmaps"));
 }

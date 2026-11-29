@@ -201,6 +201,14 @@ void CDocumentEditTarget::collectProblems(QStringList &lines, QVector<int> &leve
 		lines << problemText(problem);
 		levels.append(problem.Severity == NLMTLDOC::SeverityError ? ProblemError : (problem.Severity == NLMTLDOC::SeverityWarning ? ProblemWarning : ProblemInformation));
 	}
+	// the view draws a LightMap material with its Normal stand-in (doc/: lightmaps built with the
+	// normal shader), lit by the lights of the view
+	if (node->kind() == NLMTLDOC::NodeNel && node->params().iShaderType == NLMTL::ShaderLightMap)
+	{
+		lines << QString("The view shows this material without its lightmaps: it draws it as a Normal material, lit by the lights of the view "
+		                 "(the Lighting panel marks the one light that would reach it in the game).");
+		levels.append(ProblemInformation);
+	}
 	// a water shape the parameters give none for
 	for (std::map<int, CDocumentBindingDocument::SWaterView>::const_iterator it = m_Owner->m_Water.begin(); it != m_Owner->m_Water.end(); ++it)
 	{

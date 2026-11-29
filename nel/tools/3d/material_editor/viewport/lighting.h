@@ -105,6 +105,11 @@ enum TLightRole
 
 /// "off", "sun", "far_point", "point", "spot", "ambient_point", "ambient", "lightmap_only", "undecoded".
 const char *lightRoleName(TLightRole role);
+
+/// What reaches a lightmapped surface in the engine, for the marker of the light that would
+/// (SLight::InfluencesLightmaps): its lightmaps and at most one dynamic point light flagged to reach
+/// lightmaps; the sun never does. Says that the view shows lightmapped materials without their lightmaps.
+const char *lightmapLightRule();
 /// A few words for the panel: "sun", "far point", "point", ... ("" for off).
 const char *lightRoleLabel(TLightRole role);
 

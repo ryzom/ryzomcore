@@ -71,8 +71,10 @@ protected:
  * diffuse colour (a click opens the Colour Selector; the row's menu opens it for the ambient and the
  * specular colours), what the engine makes of it (sun, point, far point...; after a frame "merged"
  * when the engine merged it into the ambient of every model it reaches, "out of reach" when it reaches
- * no model's pivot), and for the built-in lights the azimuth and elevation spinners. All sets share
- * their columns. The lines at the bottom say which light is the sun and what the per-model limit does.
+ * no model's pivot), and for the built-in lights the azimuth and elevation spinners. The light that would
+ * reach lightmapped surfaces in the engine has a small "LM" marker after its name, the engine's rule as
+ * its tooltip. All sets share their columns. The lines at the bottom say which light is the sun and what
+ * the per-model limit does.
  */
 class CLightingPanel : public QFrame
 {
@@ -97,6 +99,9 @@ public:
 	NLMTLUI::CColorSwatch *lightSwatch(const std::string &id, int which = 0) const;
 	QToolButton *lightMenuButton(const std::string &id) const;
 	QLabel *roleLabel(const std::string &id) const;
+	/// The marker of the light that would reach lightmapped surfaces (SLight::InfluencesLightmaps), its
+	/// tooltip the engine's rule (lightmapLightRule); null for the other lights.
+	QLabel *lightmapMarker(const std::string &id) const;
 	NLMTLUI::CSpinner *azimuthSpinner(const std::string &id) const;
 	NLMTLUI::CSpinner *elevationSpinner(const std::string &id) const;
 	QLabel *fileMessage() const { return m_FileMessage; }
@@ -121,6 +126,7 @@ private:
 		NLMTLUI::CColorSwatch *Swatches[3] = { nullptr, nullptr, nullptr };
 		QToolButton *Menu = nullptr;
 		QLabel *Role = nullptr;
+		QLabel *Lightmaps = nullptr;
 		QLabel *Details = nullptr;
 		NLMTLUI::CSpinner *Azimuth = nullptr;
 		NLMTLUI::CSpinner *Elevation = nullptr;

@@ -177,6 +177,13 @@ const char *lightRoleName(TLightRole role)
 	}
 }
 
+const char *lightmapLightRule()
+{
+	return "The one light that reaches lightmapped surfaces: in the game a surface with a LightMap material takes its lightmaps and at most one "
+	       "dynamic point light, one flagged to reach lightmaps; the sun never reaches it, nor any other light. The view shows LightMap materials "
+	       "without their lightmaps, lit as Normal materials by the lights here.";
+}
+
 const char *lightRoleLabel(TLightRole role)
 {
 	switch (role)

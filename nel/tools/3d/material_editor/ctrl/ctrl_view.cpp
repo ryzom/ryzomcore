@@ -119,12 +119,15 @@ CJsonValue lightingJson(CEditorCtrl &ctrl)
 		sets.set(lightSetName((TLightSet)s), setStateName(lighting.setState((TLightSet)s)));
 	r.set("sets", sets);
 	std::string sun;
+	std::string lightmapLight;
 	CJsonValue lights = CJsonValue::array();
 	for (size_t i = 0; i < lighting.Lights.size(); ++i)
 	{
 		const SLight &light = lighting.Lights[i];
 		if (roles[i] == RoleSun)
 			sun = light.Id;
+		if (light.InfluencesLightmaps && lightmapLight.empty())
+			lightmapLight = light.Id;
 		CJsonValue l = CJsonValue::object();
 		l.set("id", light.Id);
 		l.set("set", lightSetName(light.Set));
@@ -184,6 +187,11 @@ CJsonValue lightingJson(CEditorCtrl &ctrl)
 		lights.push(l);
 	}
 	r.set("sun", sun.empty() ? CJsonValue() : CJsonValue(sun));
+	// the marker of the Lighting panel: the light that would reach lightmapped surfaces, and the rule
+	CJsonValue lightmaps = CJsonValue::object();
+	lightmaps.set("light", lightmapLight.empty() ? CJsonValue() : CJsonValue(lightmapLight));
+	lightmaps.set("rule", lightmapLightRule());
+	r.set("lightmaps", lightmaps);
 	r.set("lights", lights);
 	r.set("file_message", toJson(controller->fileMessage()));
 	r.set("file_limits", toJson(controller->fileLimits()));
@@ -711,8 +719,9 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	    MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodScreenshot(*c, call); });
 	addMethod(ctrl, "view.state",
 	    "The view: background (colours [r, g, b] 0 to 255), the lighting (ambient, lights per model, the matching preset or custom, the state of each set, the sun, "
-	    "and every light: id, set, name, kind, switch, role in the NeL scene, colours, place, attenuation, the models it lit in the last frame), the texture set, the "
-	    "highlight of the selection, the animation (available, playing, its range and time in seconds) and the camera.",
+	    "the light the Lighting panel marks as the one that would reach lightmapped surfaces with the engine's rule (lightmaps), and every light: id, set, name, "
+	    "kind, switch, role in the NeL scene, colours, place, attenuation, the models it lit in the last frame), the texture set, the highlight of the selection, "
+	    "the animation (available, playing, its range and time in seconds) and the camera.",
 	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { call.reply(stateJson(*c)); });
 	addMethod(ctrl, "view.camera",
 	    "The camera: position, direction, up, the target the navigation orbits and its distance, the projection, the size of the view, and the box of the scene.",
@@ -752,7 +761,8 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	addMethod(ctrl, "view.lighting",
 	    "Sets the background and the lighting of the view as View > Background Colour and the Lighting panel do (the settings keep the built-in lights; the lights of "
 	    "the file are on whenever a model opens), in this order: reset, preset, ambient, lights_per_model, sets, lights. Everything is checked first: a refused "
-	    "argument applies nothing. Answers with view.state.",
+	    "argument applies nothing. Answers with view.state, whose lighting.lightmaps names the light that would reach lightmapped surfaces (the panel's LM marker) "
+	    "and the rule (the view shows LightMap materials without their lightmaps).",
 	    CSchema()
 	        .numbers("background", "The background colour [r, g, b], 0 to 255.", 3, 3, 0, 255)
 	        .boolean("reset", "Reset Lighting first: the built-in lights in their places with Neutral Studio, the ambient, 3 lights per model; the lights of the file on.")
