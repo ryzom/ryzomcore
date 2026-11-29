@@ -78,6 +78,27 @@ if (TARGET nelpipeline)
     )
 endif ()
 
+# The lightmap calculation in memory on a scene built in code, and its files against the tool's
+if (WITH_3D AND TARGET shape_lightmapper)
+    add_test_executable(nel_3d_lightmapper_test
+            ut_3d_mesh_lightmapper.test.cpp
+            ut_pipeline_scratch.h
+            ../3d/shape_lightmapper/lightmap_writer.cpp
+            ../3d/shape_lightmapper/lightmap_writer.h
+    )
+    target_link_libraries(nel_3d_lightmapper_test
+            PRIVATE
+            NeL::misc
+            NeL::3d
+    )
+    add_dependencies(nel_3d_lightmapper_test shape_lightmapper)
+    target_compile_definitions(nel_3d_lightmapper_test
+            PRIVATE
+            NEL_UNIT_SCRATCH="${CMAKE_CURRENT_BINARY_DIR}/nel_3d_lightmapper_test_scratch/"
+            SLM_TOOL="$<TARGET_FILE:shape_lightmapper>"
+    )
+endif ()
+
 # The .max shape build in memory (the shape exporter's shared sources, compiled in as the tools do)
 if (TARGET pipeline_max AND TARGET pipeline_max_export_common AND TARGET nel_gltf AND TARGET pipeline_max_export_shape)
     set(MAX_SHAPE_SOURCES

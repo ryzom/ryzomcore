@@ -1,0 +1,767 @@
+/**
+ * \file ut_3d_mesh_lightmapper.test.cpp
+ * \brief NL3D::CLightmapContext on a scene built in code (a room of quads, a pillar, a stained
+ * glass pane, lights in two groups and an animated light): the same results for any receiver
+ * order and thread count, a prompt cancel that leaves the context usable, a progress that never
+ * goes back, contexts one after another, the tool's files written from the in-memory results,
+ * the tint of the stained glass and the layer of the animated light.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026  by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE.  If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include <gtest/gtest.h>
+
+#include <nel/misc/types_nl.h>
+#include <nel/misc/app_context.h>
+#include <nel/misc/bitmap.h>
+#include <nel/misc/common.h>
+#include <nel/misc/file.h>
+#include <nel/misc/mem_stream.h>
+#include <nel/misc/path.h>
+
+#include <nel/3d/index_buffer.h>
+#include <nel/3d/lightmap_scene.h>
+#include <nel/3d/material.h>
+#include <nel/3d/mesh_lightmapper.h>
+#include <nel/3d/register_3d.h>
+#include <nel/3d/shape.h>
+#include <nel/3d/texture_file.h>
+#include <nel/3d/vertex_buffer.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+#ifdef NL_OS_WINDOWS
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+#include "../3d/shape_lightmapper/lightmap_writer.h"
+#include "ut_pipeline_scratch.h"
+
+using namespace NLMISC;
+using namespace NL3D;
+using NLUTPIPELINE::CScratchDir;
+
+namespace {
+
+// A crash of the code under test ends this process without the system's crash dialog
+struct CNoCrashDialog
+{
+	CNoCrashDialog()
+	{
+#ifdef NL_OS_WINDOWS
+		SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+		_set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+#endif
+	}
+};
+CNoCrashDialog s_NoCrashDialog;
+
+NLMISC::CApplicationContext s_Context;
+
+class CRegister3d : public testing::Environment
+{
+public:
+	void SetUp() override
+	{
+		NL3D::registerSerial3d();
+		// The tool writes the export-era stream versions
+		NL3D::CVertexBuffer::SerialOldPreferredMemory = true;
+		NL3D::CIndexBuffer::SerialOldPreferredMemory = true;
+	}
+};
+testing::Environment *const s_Register3d = testing::AddGlobalTestEnvironment(new CRegister3d);
+
+// ---------------------------------------------------------------------------------------------
+// The scene
+
+/// A quad of two faces with its own four vertices; the lightmap UVs (channel 1) fill uvMin..uvMax
+void addQuad(CMesh::CMeshBuild &mb, const CVector &p0, const CVector &p1, const CVector &p2, const CVector &p3,
+    const CUV &uvMin, const CUV &uvMax, sint32 material)
+{
+	const uint32 base = (uint32)mb.Vertices.size();
+	mb.Vertices.push_back(p0);
+	mb.Vertices.push_back(p1);
+	mb.Vertices.push_back(p2);
+	mb.Vertices.push_back(p3);
+	CVector normal = (p1 - p0) ^ (p2 - p0);
+	normal.normalize();
+	const CUV uv[4] = { CUV(uvMin.U, uvMin.V), CUV(uvMax.U, uvMin.V), CUV(uvMax.U, uvMax.V), CUV(uvMin.U, uvMax.V) };
+	const uint32 idx[2][3] = { { 0, 1, 2 }, { 0, 2, 3 } };
+	for (uint f = 0; f < 2; ++f)
+	{
+		CMesh::CFace face;
+		face.MaterialId = material;
+		face.SmoothGroup = 1;
+		for (uint c = 0; c < 3; ++c)
+		{
+			CMesh::CCorner &corner = face.Corner[c];
+			corner.Vertex = base + idx[f][c];
+			corner.Normal = normal;
+			corner.Uvws[0] = CUVW(uv[idx[f][c]].U, uv[idx[f][c]].V, 0.f);
+			corner.Uvws[1] = CUVW(uv[idx[f][c]].U, uv[idx[f][c]].V, 0.f);
+			corner.Color = CRGBA::White;
+			corner.Specular = CRGBA::Black;
+		}
+		mb.Faces.push_back(face);
+	}
+}
+
+void initMeshBuild(CMesh::CMeshBuild &mb)
+{
+	mb.VertexFlags = CVertexBuffer::PositionFlag | CVertexBuffer::NormalFlag | CVertexBuffer::TexCoord0Flag
+	    | CVertexBuffer::PrimaryColorFlag;
+	for (uint i = 0; i < CVertexBuffer::MaxStage; ++i)
+	{
+		mb.NumCoords[i] = 2;
+		mb.UVRouting[i] = (uint8)i;
+	}
+}
+
+CMaterial lightmapMaterial()
+{
+	CMaterial m;
+	m.initLighted();
+	m.setShader(CMaterial::LightMap);
+	m.setDiffuse(CRGBA(255, 255, 255));
+	return m;
+}
+
+CMaterial opaqueMaterial()
+{
+	CMaterial m;
+	m.initLighted();
+	m.setShader(CMaterial::Normal);
+	return m;
+}
+
+/// A quad in a receiver of its own (lightmapped), and the same quad as an occluder (the export
+/// collects the root-level geometry as occluders too)
+void addRoomPart(CLightmapScene &scene, const std::string &name, const CVector &p0, const CVector &p1, const CVector &p2,
+    const CVector &p3)
+{
+	CLightmapReceiver recv;
+	recv.NodeName = name;
+	recv.BaseBuild.Materials.push_back(lightmapMaterial());
+	recv.BaseBuild.bCastShadows = true;
+	recv.BaseBuild.bRcvShadows = true;
+	CLightmapReceiverGeom geom;
+	geom.NodeName = name;
+	initMeshBuild(geom.MeshBuild);
+	addQuad(geom.MeshBuild, p0, p1, p2, p3, CUV(0.f, 0.f), CUV(1.f, 1.f), 0);
+	geom.LumelSizeMul = 1.f;
+	geom.FirstMaterial = 0;
+	recv.Geoms.push_back(geom);
+	scene.Receivers.push_back(recv);
+
+	CLightmapSceneMesh occ;
+	occ.NodeName = name;
+	occ.BaseBuild = recv.BaseBuild;
+	occ.MeshBuild = geom.MeshBuild;
+	scene.Occluders.push_back(occ);
+}
+
+CLightmapLight pointLight(const std::string &name, const CVector &pos, uint32 group, const std::string &animated,
+    float radius, CRGBA color)
+{
+	CLightmapLight l;
+	l.Name = name;
+	l.Type = CLightmapLight::LightPoint;
+	l.Position = pos;
+	l.rRadiusMin = 1.f;
+	l.rRadiusMax = radius;
+	l.Diffuse = color;
+	l.Specular = color;
+	l.Ambient = CRGBA(0, 0, 0);
+	l.bCastShadow = true;
+	l.LightGroup = group;
+	l.AnimatedLight = animated;
+	return l;
+}
+
+/// The test room: a floor and two walls (one receiver each), a pillar and a pane of red stained
+/// glass above the floor, a lamp in group 0, a lamp and the sun in group 1 above the glass, an
+/// animated light in group 0. stainedGlass false makes the pane plain transparent.
+CLightmapScene makeRoom(bool stainedGlass = true)
+{
+	CLightmapScene scene;
+	scene.ProjectName = "room";
+	addRoomPart(scene, "floor", CVector(0, 0, 0), CVector(4, 0, 0), CVector(4, 4, 0), CVector(0, 4, 0));
+	addRoomPart(scene, "wall_x", CVector(0, 0, 0), CVector(0, 4, 0), CVector(0, 4, 3), CVector(0, 0, 3));
+	addRoomPart(scene, "wall_y", CVector(0, 4, 0), CVector(4, 4, 0), CVector(4, 4, 3), CVector(0, 4, 3));
+
+	// A pillar: a cube of 1 m
+	{
+		CLightmapSceneMesh occ;
+		occ.NodeName = "pillar";
+		occ.BaseBuild.Materials.push_back(opaqueMaterial());
+		occ.BaseBuild.bCastShadows = true;
+		initMeshBuild(occ.MeshBuild);
+		const float x0 = 1.5f, x1 = 2.5f, y0 = 1.5f, y1 = 2.5f, z0 = 0.5f, z1 = 1.5f;
+		CUV a(0, 0), b(1, 1);
+		addQuad(occ.MeshBuild, CVector(x0, y0, z1), CVector(x1, y0, z1), CVector(x1, y1, z1), CVector(x0, y1, z1), a, b, 0);
+		addQuad(occ.MeshBuild, CVector(x0, y0, z0), CVector(x0, y1, z0), CVector(x1, y1, z0), CVector(x1, y0, z0), a, b, 0);
+		addQuad(occ.MeshBuild, CVector(x0, y0, z0), CVector(x1, y0, z0), CVector(x1, y0, z1), CVector(x0, y0, z1), a, b, 0);
+		addQuad(occ.MeshBuild, CVector(x1, y0, z0), CVector(x1, y1, z0), CVector(x1, y1, z1), CVector(x1, y0, z1), a, b, 0);
+		addQuad(occ.MeshBuild, CVector(x1, y1, z0), CVector(x0, y1, z0), CVector(x0, y1, z1), CVector(x1, y1, z1), a, b, 0);
+		addQuad(occ.MeshBuild, CVector(x0, y1, z0), CVector(x0, y0, z0), CVector(x0, y0, z1), CVector(x0, y1, z1), a, b, 0);
+		scene.Occluders.push_back(occ);
+	}
+
+	// A pane of glass, blending, its texture red and half transparent
+	{
+		CLightmapSceneMesh occ;
+		occ.NodeName = "glass";
+		CMaterial m;
+		m.initLighted();
+		m.setShader(CMaterial::Normal);
+		m.setBlend(true);
+		// The light through the pane takes the texel colour times the diffuse, with the texel alpha times the opacity
+		m.setDiffuse(CRGBA(255, 255, 255, 255));
+		m.setStainedGlassWindow(stainedGlass);
+		m.setTexture(0, new CTextureFile("ut_stained.tga"));
+		occ.BaseBuild.Materials.push_back(m);
+		occ.BaseBuild.bCastShadows = true;
+		initMeshBuild(occ.MeshBuild);
+		addQuad(occ.MeshBuild, CVector(2.6f, 0.4f, 2.f), CVector(3.6f, 0.4f, 2.f), CVector(3.6f, 1.6f, 2.f),
+		    CVector(2.6f, 1.6f, 2.f), CUV(0, 0), CUV(1, 1), 0);
+		scene.Occluders.push_back(occ);
+	}
+
+	scene.Lights.push_back(pointLight("lamp", CVector(2.f, 2.f, 2.8f), 0, "", 8.f, CRGBA(255, 240, 200)));
+	scene.Lights.push_back(pointLight("lamp_glass", CVector(3.1f, 1.f, 2.9f), 1, "", 6.f, CRGBA(255, 255, 255)));
+	{
+		CLightmapLight sun;
+		sun.Name = "sun";
+		sun.Type = CLightmapLight::LightDir;
+		sun.Direction = CVector(-0.3f, 0.2f, -1.f).normed();
+		sun.Diffuse = CRGBA(120, 120, 100);
+		sun.Specular = sun.Diffuse;
+		sun.Ambient = CRGBA(0, 0, 0);
+		sun.bCastShadow = true;
+		sun.LightGroup = 1;
+		scene.Lights.push_back(sun);
+	}
+	scene.Lights.push_back(pointLight("flame", CVector(0.5f, 3.5f, 1.f), 0, "flicker", 5.f, CRGBA(255, 160, 60)));
+	return scene;
+}
+
+/// The stained glass texture the scene's pane samples (the tool and the in-memory calculation
+/// find it through the search paths)
+void writeStainedTexture(const std::string &dir)
+{
+	CBitmap b;
+	b.resize(2, 2, CBitmap::RGBA);
+	CObjectVector<uint8> &px = b.getPixels();
+	for (uint i = 0; i < 4; ++i)
+	{
+		px[i * 4 + 0] = 255;
+		px[i * 4 + 1] = 40;
+		px[i * 4 + 2] = 40;
+		px[i * 4 + 3] = 128;
+	}
+	COFile f(dir + "ut_stained.tga");
+	b.writeTGA(f, 32);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Results
+
+/// Everything a result gives, as bytes (equal results give equal bytes)
+std::vector<uint8> resultBytes(const CMeshLightmapper::CReceiverResult &r)
+{
+	CMemStream s(false);
+	uint32 receiver = r.Receiver;
+	std::string name = r.NodeName;
+	uint32 status = (uint32)r.Status;
+	uint32 first = r.FirstMaterial;
+	s.serial(receiver);
+	s.serial(name);
+	s.serial(status);
+	s.serial(first);
+	CMesh::CMeshBuild mb = r.MeshBuild;
+	mb.serial(s);
+	uint32 n = (uint32)r.Layers.size();
+	s.serial(n);
+	for (uint32 i = 0; i < n; ++i)
+	{
+		CMeshLightmapper::CLayer l = r.Layers[i];
+		s.serial(l.Layer);
+		s.serial(l.Stage);
+		s.serial(l.HasLights);
+		s.serial(l.LightGroup);
+		s.serial(l.AnimatedLight);
+		s.serial(l.TextureName);
+		s.serial(l.Compressed);
+		s.serial(l.LmcAmbient);
+		s.serial(l.LmcDiffuse);
+		uint32 w = l.Bitmap.getWidth(), h = l.Bitmap.getHeight();
+		s.serial(w);
+		s.serial(h);
+		if (w && h)
+			s.serialBuffer(&l.Bitmap.getPixels()[0], w * h * 4);
+		uint32 nl = (uint32)l.Lights.size();
+		s.serial(nl);
+		for (uint32 k = 0; k < nl; ++k)
+		{
+			s.serial(l.Lights[k].Name);
+			s.serial(l.Lights[k].LightGroup);
+			s.serial(l.Lights[k].AnimatedLight);
+		}
+	}
+	return std::vector<uint8>(s.buffer(), s.buffer() + s.length());
+}
+
+/// Keeps the results of a calculate call, by receiver
+class CCollect : public CMeshLightmapper::IResultSink
+{
+public:
+	std::vector<std::vector<uint8>> Bytes;
+	std::vector<CMeshLightmapper::TStatus> Status;
+	std::vector<CMeshLightmapper::CReceiverResult> Results;
+	std::vector<uint32> Order;
+	bool Keep;
+
+	explicit CCollect(size_t receivers, bool keep = false)
+	    : Bytes(receivers)
+	    , Status(receivers, CMeshLightmapper::StatusFailed)
+	    , Results(keep ? receivers : 0)
+	    , Keep(keep)
+	{
+	}
+	void receiverDone(CMeshLightmapper::CReceiverResult &result) override
+	{
+		Order.push_back(result.Receiver);
+		Bytes[result.Receiver] = resultBytes(result);
+		Status[result.Receiver] = result.Status;
+		if (Keep)
+			std::swap(Results[result.Receiver], result);
+	}
+};
+
+/// The results of every receiver in order, on one thread
+CCollect calculateAll(const CLightmapScene &scene, const CMeshLightmapper::COptions &options, uint32 threads = 1,
+    bool keep = false)
+{
+	CLightmapScene copy = scene;
+	CLightmapContext context;
+	context.swapScene(copy);
+	context.setOptions(options);
+	context.setThreadCount(threads);
+	EXPECT_TRUE(context.prepare());
+	CCollect collect(scene.Receivers.size(), keep);
+	EXPECT_TRUE(context.calculateAll(collect));
+	return collect;
+}
+
+CMeshLightmapper::COptions defaultOptions()
+{
+	CMeshLightmapper::COptions o;
+	o.bShadow = true;
+	return o;
+}
+
+class CUTLightmapper : public testing::Test
+{
+protected:
+	void SetUp() override
+	{
+		m_Scratch.reset(new CScratchDir("lightmapper"));
+		m_TextureDir = m_Scratch->mkdir("textures");
+		writeStainedTexture(m_TextureDir);
+		CPath::addSearchPath(m_TextureDir, false, false);
+	}
+	void TearDown() override
+	{
+		CPath::removeAllAlternativeSearchPath();
+		CPath::clearMap();
+		m_Scratch.reset();
+	}
+	std::unique_ptr<CScratchDir> m_Scratch;
+	std::string m_TextureDir;
+};
+
+} // namespace
+
+// ---------------------------------------------------------------------------------------------
+
+TEST_F(CUTLightmapper, EveryReceiverIsLit)
+{
+	CLightmapScene scene = makeRoom();
+	CCollect r = calculateAll(scene, defaultOptions());
+	for (size_t i = 0; i < scene.Receivers.size(); ++i)
+		EXPECT_EQ(CMeshLightmapper::StatusLit, r.Status[i]) << scene.Receivers[i].NodeName;
+}
+
+TEST_F(CUTLightmapper, SameResultsForAnyOrderAndThreadCount)
+{
+	CLightmapScene scene = makeRoom();
+	CMeshLightmapper::COptions variants[2] = { defaultOptions(), defaultOptions() };
+	// Oversampling and the soft shadows of the directional lights take their own paths
+	variants[1].nOverSampling = 2;
+	variants[1].nExportLighting = 1;
+	for (uint v = 0; v < 2; ++v)
+	{
+		SCOPED_TRACE(v);
+		CCollect one = calculateAll(scene, variants[v], 1);
+		CCollect four = calculateAll(scene, variants[v], 4);
+		EXPECT_EQ(one.Bytes, four.Bytes);
+
+		// Reversed, and each receiver alone in a context of its own
+		CLightmapScene copy = scene;
+		CLightmapContext context;
+		context.swapScene(copy);
+		context.setOptions(variants[v]);
+		ASSERT_TRUE(context.prepare());
+		std::vector<uint32> reversed;
+		for (uint32 i = (uint32)scene.Receivers.size(); i > 0; --i)
+			reversed.push_back(i - 1);
+		CCollect back(scene.Receivers.size());
+		ASSERT_TRUE(context.calculate(reversed, back));
+		EXPECT_EQ(reversed, back.Order);
+		EXPECT_EQ(one.Bytes, back.Bytes);
+		for (uint32 i = 0; i < scene.Receivers.size(); ++i)
+		{
+			CMeshLightmapper::CReceiverResult alone;
+			context.calculate(i, alone);
+			EXPECT_EQ(one.Bytes[i], resultBytes(alone)) << i;
+		}
+	}
+}
+
+namespace {
+
+// Cancels the calculation from another thread once it has started
+class CCancelWhenStarted : public CMeshLightmapper::IProgressCallback
+{
+public:
+	std::atomic<bool> Started;
+	CCancelWhenStarted()
+	    : Started(false)
+	{
+	}
+	void progress(const CMeshLightmapper::CProgress &p) override
+	{
+		if (p.Phase == CMeshLightmapper::PhaseCalculate && p.Fraction > 0.f)
+			Started = true;
+	}
+};
+
+}
+
+TEST_F(CUTLightmapper, CancelReturnsPromptlyAndTheContextStaysUsable)
+{
+	CLightmapScene scene = makeRoom();
+	CMeshLightmapper::COptions heavy = defaultOptions();
+	heavy.rLumelSize = 0.01f; // 400 x 400 lumels per receiver
+	heavy.nOverSampling = 2;
+
+	CLightmapScene copy = scene;
+	CLightmapContext context;
+	context.swapScene(copy);
+	context.setOptions(heavy);
+	context.setThreadCount(2);
+	CCancelWhenStarted callback;
+	context.setProgressCallback(&callback);
+	ASSERT_TRUE(context.prepare());
+
+	CCollect cancelled(scene.Receivers.size());
+	std::atomic<bool> finished(false);
+	bool result = true;
+	std::thread worker([&]() {
+		result = context.calculateAll(cancelled);
+		finished = true;
+	});
+	while (!callback.Started && !finished)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	std::this_thread::sleep_for(std::chrono::milliseconds(20));
+	ASSERT_FALSE(finished) << "the calculation is too short to be cancelled";
+	std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+	context.cancel();
+	worker.join();
+	double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+	EXPECT_LT(seconds, 0.5);
+	EXPECT_FALSE(result);
+	EXPECT_TRUE(context.isCancelled());
+	uint32 nCancelled = 0;
+	for (size_t i = 0; i < cancelled.Status.size(); ++i)
+		nCancelled += (cancelled.Status[i] == CMeshLightmapper::StatusCancelled) ? 1 : 0;
+	EXPECT_GT(nCancelled, 0u);
+
+	// Usable again, with the results of a context that was never cancelled
+	context.clearCancel();
+	context.setProgressCallback(nullptr);
+	CMeshLightmapper::COptions light = defaultOptions();
+	context.setOptions(light);
+	CCollect again(scene.Receivers.size());
+	EXPECT_TRUE(context.calculateAll(again));
+	CCollect fresh = calculateAll(scene, light);
+	EXPECT_EQ(fresh.Bytes, again.Bytes);
+}
+
+namespace {
+
+class CRecordProgress : public CMeshLightmapper::IProgressCallback
+{
+public:
+	std::vector<CMeshLightmapper::CProgress> Calls;
+	void progress(const CMeshLightmapper::CProgress &p) override { Calls.push_back(p); }
+};
+
+}
+
+TEST_F(CUTLightmapper, ProgressNeverGoesBack)
+{
+	CLightmapScene scene = makeRoom();
+	for (uint32 threads = 1; threads <= 3; threads += 2)
+	{
+		SCOPED_TRACE(threads);
+		CLightmapScene copy = scene;
+		CLightmapContext context;
+		context.swapScene(copy);
+		context.setOptions(defaultOptions());
+		context.setThreadCount(threads);
+		CRecordProgress record;
+		context.setProgressCallback(&record);
+		ASSERT_TRUE(context.prepare());
+		CCollect collect(scene.Receivers.size());
+		ASSERT_TRUE(context.calculateAll(collect));
+		ASSERT_GE(record.Calls.size(), 3u);
+		EXPECT_EQ(CMeshLightmapper::PhasePrepare, record.Calls.front().Phase);
+		EXPECT_EQ(CMeshLightmapper::PhaseDone, record.Calls.back().Phase);
+		EXPECT_EQ(1.f, record.Calls.back().Fraction);
+		EXPECT_EQ((uint32)scene.Receivers.size(), record.Calls.back().ReceiversDone);
+		bool sawCalculate = false;
+		for (size_t i = 1; i < record.Calls.size(); ++i)
+		{
+			const CMeshLightmapper::CProgress &a = record.Calls[i - 1], &b = record.Calls[i];
+			sawCalculate |= b.Phase == CMeshLightmapper::PhaseCalculate;
+			ASSERT_GE((int)b.Phase, (int)a.Phase) << i;
+			if (a.Phase == b.Phase)
+			{
+				EXPECT_GE(b.Fraction, a.Fraction) << i;
+				EXPECT_GE(b.ReceiversDone, a.ReceiversDone) << i;
+			}
+			EXPECT_GE(b.Fraction, 0.f);
+			EXPECT_LE(b.Fraction, 1.f);
+		}
+		EXPECT_TRUE(sawCalculate);
+	}
+}
+
+TEST_F(CUTLightmapper, TwoContextsInSequence)
+{
+	CLightmapScene room = makeRoom();
+	CLightmapScene other = makeRoom(false);
+	other.Lights.pop_back();
+	CCollect first = calculateAll(room, defaultOptions());
+	CCollect second = calculateAll(other, defaultOptions());
+	CCollect third = calculateAll(room, defaultOptions());
+	EXPECT_EQ(first.Bytes, third.Bytes);
+	EXPECT_NE(first.Bytes, second.Bytes);
+}
+
+TEST_F(CUTLightmapper, StainedGlassTints)
+{
+	// The floor under the pane: the light of the lamp above the glass comes through red with
+	// stained glass, white without
+	CCollect stained = calculateAll(makeRoom(true), defaultOptions(), 1, true);
+	CCollect plain = calculateAll(makeRoom(false), defaultOptions(), 1, true);
+	const CMeshLightmapper::CReceiverResult &a = stained.Results[0], &b = plain.Results[0];
+	ASSERT_EQ(CMeshLightmapper::StatusLit, a.Status);
+	ASSERT_EQ(CMeshLightmapper::StatusLit, b.Status);
+	// The layer of group 1 (the lamp above the glass and the sun)
+	const CMeshLightmapper::CLayer *la = nullptr, *lb = nullptr;
+	for (size_t i = 0; i < a.Layers.size(); ++i)
+		if (a.Layers[i].LightGroup == 1)
+			la = &a.Layers[i];
+	for (size_t i = 0; i < b.Layers.size(); ++i)
+		if (b.Layers[i].LightGroup == 1)
+			lb = &b.Layers[i];
+	ASSERT_TRUE(la && lb);
+	double redMinusGreen[2] = { 0, 0 };
+	const CMeshLightmapper::CLayer *layers[2] = { la, lb };
+	for (uint k = 0; k < 2; ++k)
+	{
+		const CObjectVector<uint8> &px = layers[k]->Bitmap.getPixels();
+		for (uint32 i = 0; i + 3 < px.size(); i += 4)
+			redMinusGreen[k] += (double)px[i] - (double)px[i + 1];
+	}
+	EXPECT_GT(redMinusGreen[0], redMinusGreen[1] + 100.0);
+}
+
+TEST_F(CUTLightmapper, AnimatedLightHasItsOwnLayer)
+{
+	CCollect r = calculateAll(makeRoom(), defaultOptions(), 1, true);
+	// The back wall sees the flame
+	const CMeshLightmapper::CReceiverResult &wall = r.Results[2];
+	ASSERT_EQ(CMeshLightmapper::StatusLit, wall.Status);
+	const CMeshLightmapper::CLayer *flame = nullptr;
+	for (size_t i = 0; i < wall.Layers.size(); ++i)
+	{
+		if (wall.Layers[i].AnimatedLight == "flicker")
+		{
+			EXPECT_EQ(nullptr, flame) << "two layers of the animated light";
+			flame = &wall.Layers[i];
+		}
+	}
+	ASSERT_NE(nullptr, flame);
+	ASSERT_EQ(1u, flame->Lights.size());
+	EXPECT_EQ("flame", flame->Lights[0].Name);
+	EXPECT_EQ(0u, flame->LightGroup);
+
+	// The material setup gives the layer its light info under the animated name
+	CMeshBase::CMeshBaseBuild baseBuild = makeRoom().Receivers[2].BaseBuild;
+	wall.applyToBaseBuild(baseBuild);
+	bool found = false;
+	for (size_t i = 0; i < baseBuild.LightInfoMap.size(); ++i)
+	{
+		if (baseBuild.LightInfoMap[i].AnimatedLight == "flicker")
+		{
+			found = true;
+			ASSERT_EQ(1u, baseBuild.LightInfoMap[i].StageList.size());
+			EXPECT_EQ(flame->Stage, (uint32)baseBuild.LightInfoMap[i].StageList.front().StageId);
+		}
+	}
+	EXPECT_TRUE(found);
+	EXPECT_EQ(flame->Texture.getPtr(), baseBuild.Materials[0].getLightMap(flame->Stage));
+	EXPECT_FALSE(baseBuild.Materials[0].isLighted());
+}
+
+namespace {
+
+std::vector<uint8> fileBytes(const std::string &path)
+{
+	std::vector<uint8> res;
+	FILE *f = NLMISC::nlfopen(path, "rb");
+	if (!f)
+		return res;
+	uint8 buffer[65536];
+	size_t n;
+	while ((n = fread(buffer, 1, sizeof(buffer), f)) > 0)
+		res.insert(res.end(), buffer, buffer + n);
+	fclose(f);
+	return res;
+}
+
+std::vector<std::string> filesOf(const std::string &dir)
+{
+	std::vector<std::string> files;
+	CPath::getPathContent(dir, false, false, true, files, nullptr, true);
+	for (size_t i = 0; i < files.size(); ++i)
+		files[i] = CFile::getFilename(files[i]);
+	std::sort(files.begin(), files.end());
+	return files;
+}
+
+std::string replaceAll(std::string s, const std::string &from, const std::string &to)
+{
+	for (std::string::size_type p = s.find(from); p != std::string::npos; p = s.find(from, p + to.size()))
+		s.replace(p, from.size(), to);
+	return s;
+}
+
+}
+
+TEST_F(CUTLightmapper, InMemoryResultsWriteTheToolsFiles)
+{
+	CLightmapScene scene = makeRoom();
+	const std::string scenePath = m_Scratch->dir() + "room.lmscene";
+	scene.save(scenePath);
+
+	// The tool on the scene file
+	const std::string toolShapes = m_Scratch->mkdir("tool_shapes");
+	const std::string toolLightmaps = m_Scratch->mkdir("tool_lightmaps");
+	std::string args = "--lightmap-log --lightmaps \"" + toolLightmaps + "\" --texture-path \"" + m_TextureDir + "\" \""
+	    + scenePath + "\" \"" + toolShapes + "\"";
+	ASSERT_EQ(0, NLMISC::launchProgramAndWaitForResult(SLM_TOOL, args, false));
+
+	// The same through the in-memory results, of the scene as the tool reads it (the file does not
+	// keep everything: CMaterial::serial leaves out the stained glass flag)
+	CLightmapScene loaded;
+	loaded.load(scenePath);
+	const std::string memShapes = m_Scratch->mkdir("mem_shapes");
+	const std::string memLightmaps = m_Scratch->mkdir("mem_lightmaps");
+	CCollect r = calculateAll(loaded, defaultOptions(), 2, true);
+	for (size_t i = 0; i < loaded.Receivers.size(); ++i)
+	{
+		SLMWRITER::writeLightmapFiles(r.Results[i], memLightmaps, loaded.ProjectName, true);
+		std::string error;
+		NL3D::IShape *shape = SLMWRITER::buildReceiverShape(loaded.Receivers[i], r.Results[i], error);
+		ASSERT_NE(nullptr, shape) << error;
+		EXPECT_TRUE(SLMWRITER::writeShapeCompat(shape, SLMWRITER::receiverShapePath(loaded.Receivers[i], memShapes, memShapes),
+		    m_Scratch->dir() + "shape.tmp"));
+		delete shape;
+	}
+
+	const std::string dirs[2][2] = { { toolShapes, memShapes }, { toolLightmaps, memLightmaps } };
+	for (uint d = 0; d < 2; ++d)
+	{
+		std::vector<std::string> a = filesOf(dirs[d][0]), b = filesOf(dirs[d][1]);
+		EXPECT_EQ(a, b);
+		EXPECT_FALSE(a.empty());
+		for (size_t i = 0; i < a.size() && i < b.size(); ++i)
+		{
+			std::vector<uint8> fa = fileBytes(dirs[d][0] + a[i]), fb = fileBytes(dirs[d][1] + b[i]);
+			if (CFile::getExtension(a[i]) == "txt")
+			{
+				// The light list log names the lightmaps with their directory
+				std::string ta(fa.begin(), fa.end()), tb(fb.begin(), fb.end());
+				EXPECT_EQ(replaceAll(ta, CPath::standardizePath(dirs[d][0], true), "<dir>"),
+				    replaceAll(tb, CPath::standardizePath(dirs[d][1], true), "<dir>"))
+				    << a[i];
+			}
+			else
+			{
+				EXPECT_TRUE(fa == fb) << a[i];
+			}
+		}
+	}
+}
+
+TEST_F(CUTLightmapper, UnpreparedOrUnknownReceiverFails)
+{
+	CLightmapScene copy = makeRoom();
+	CLightmapContext context;
+	context.swapScene(copy);
+	CMeshLightmapper::CReceiverResult result;
+	context.calculate(0, result);
+	EXPECT_EQ(CMeshLightmapper::StatusFailed, result.Status);
+	EXPECT_FALSE(result.Error.empty());
+	ASSERT_TRUE(context.prepare());
+	context.calculate(99, result);
+	EXPECT_EQ(CMeshLightmapper::StatusFailed, result.Status);
+	EXPECT_FALSE(result.Error.empty());
+	context.calculate(0, result);
+	EXPECT_EQ(CMeshLightmapper::StatusLit, result.Status);
+}
+
+/* end of file */
