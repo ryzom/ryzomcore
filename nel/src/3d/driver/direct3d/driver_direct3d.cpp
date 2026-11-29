@@ -551,6 +551,8 @@ bool CDriverD3D::initRenderVariables()
 			_TextureStateCache[i][j].StageID = i;
 			_TextureStateCache[i][j].StateID = (D3DTEXTURESTAGESTATETYPE)j;
 			_TextureStateCache[i][j].Value = 0xcccccccc;
+			// what a device made before this one had is not this device's state
+			_TextureStateCache[i][j].DeviceValue = 0xcccccccc;
 			_TextureStateCache[i][j].Modified = false;
 		}
 	}
