@@ -1560,6 +1560,18 @@ void CDriverGL3::getZBufferPart (std::vector<float>  &zbuffer, NLMISC::CRect &re
 	H_AUTO_OGL(CDriverGL3_getZBufferPart)
 	zbuffer.clear();
 
+#ifdef USE_OPENGLES3
+	// glReadPixels of OpenGL ES 3.0 reads the colour buffer only (OpenGL ES 3.0, section 4.3.2):
+	// GL_DEPTH_COMPONENT is a GL error there (ANGLE: "Invalid format and type combination") and
+	// returns nothing
+	static bool s_Warned = false;
+	if (!s_Warned)
+	{
+		nlwarning("3D: The depth buffer cannot be read back under OpenGL ES 3.0, getZBuffer returns no values");
+		s_Warned = true;
+	}
+	(void)rect;
+#else
 	if (clipRect(rect))
 	{
 		zbuffer.resize(rect.Width*rect.Height);
@@ -1568,6 +1580,7 @@ void CDriverGL3::getZBufferPart (std::vector<float>  &zbuffer, NLMISC::CRect &re
 		// in GL 3.3 core profile. Depth readback returns raw values without transfer.
 		glReadPixels (rect.X, rect.Y, rect.Width, rect.Height, GL_DEPTH_COMPONENT , GL_FLOAT, &(zbuffer[0]));
 	}
+#endif
 }
 
 void CDriverGL3::getZBuffer (std::vector<float>  &zbuffer)
