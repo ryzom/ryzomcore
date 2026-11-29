@@ -40,6 +40,7 @@
 #include <nel/3d/register_3d.h>
 #include <nel/3d/scene.h>
 #include <nel/3d/shape.h>
+#include <nel/pipeline/project_config.h>
 
 #include <algorithm>
 #include <string>
@@ -243,6 +244,33 @@ TEST_F(CUTMeshUtilsScene, ImportFailureIsReported)
 	CMeshUtilsScene missing;
 	EXPECT_FALSE(importScene(missing, settingsFor("missing.obj")));
 	EXPECT_NE(std::string::npos, missing.error().find("missing.obj")) << missing.error();
+}
+
+TEST_F(CUTMeshUtilsScene, AConfigurationItCannotUseIsToldAndTheImportGoesOn)
+{
+	// a project whose nel.cfg has no Identifier: its texture folders are used, the missing identifier is told
+	m_Scratch.mkdir("project/.nel");
+	m_Scratch.write("project/graphics/nel.cfg", "DatabaseTextureSearchPaths = { \"maps\" };\n");
+	m_Scratch.write("project/graphics/maps/ut_mu_cfg.tga", "t");
+	m_Scratch.write("project/graphics/model.obj", "o Tri\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
+	{
+		CMeshUtilsScene scene;
+		ASSERT_TRUE(importAndBuild(scene, settingsFor("project/graphics/model.obj"))) << scene.error();
+		EXPECT_EQ(1u, scene.shapes().size());
+		ASSERT_EQ(1u, scene.messages().size());
+		EXPECT_NE(std::string::npos, scene.messages()[0].find("project/graphics/nel.cfg' has no Identifier")) << scene.messages()[0];
+		EXPECT_FALSE(NLMISC::CPath::lookup("ut_mu_cfg.tga", false, false, false).empty()) << "the texture folders of the file are used";
+		NLPIPELINE::CProjectConfig::release();
+	}
+	// one its reader refuses: the import goes on without it
+	m_Scratch.write("project/graphics/nel.cfg", "Identifier = \"NL_UT_MU\"\nDatabaseTextureSearchPaths = { \"maps\" ;\n");
+	CMeshUtilsScene scene;
+	ASSERT_TRUE(importAndBuild(scene, settingsFor("project/graphics/model.obj"))) << scene.error();
+	EXPECT_EQ(1u, scene.shapes().size());
+	ASSERT_EQ(1u, scene.messages().size());
+	EXPECT_EQ(0u, scene.messages()[0].find("The project configuration cannot be read (")) << scene.messages()[0];
+	EXPECT_TRUE(NLMISC::CPath::lookup("ut_mu_cfg.tga", false, false, false).empty());
+	NLPIPELINE::CProjectConfig::release();
 }
 
 TEST_F(CUTMeshUtilsScene, ObjSlotsAndMaterials)

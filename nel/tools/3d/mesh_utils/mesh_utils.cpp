@@ -22,6 +22,7 @@
 #include <nel/misc/types_nl.h>
 #include "mesh_utils.h"
 
+#include <nel/misc/config_file.h>
 #include <nel/misc/debug.h>
 #include <nel/pipeline/tool_logger.h>
 #include <nel/pipeline/project_config.h>
@@ -332,6 +333,7 @@ struct CMeshUtilsScene::CImpl
 	bool Imported;
 	bool Built;
 	std::string Error;
+	std::vector<std::string> Messages;
 	std::vector<CMeshUtilsShape> Shapes;
 
 	CImpl()
@@ -370,6 +372,11 @@ const CMeshUtilsSettings &CMeshUtilsScene::settings() const
 const std::string &CMeshUtilsScene::error() const
 {
 	return m_Impl->Error;
+}
+
+const std::vector<std::string> &CMeshUtilsScene::messages() const
+{
+	return m_Impl->Messages;
 }
 
 const std::vector<CMeshUtilsMaterial> &CMeshUtilsScene::materials() const
@@ -431,13 +438,33 @@ bool importScene(CMeshUtilsScene &meshUtilsScene, const CMeshUtilsSettings &sett
 		context.ToolLogger.initError(settings.ToolErrorLog);
 	context.ToolLogger.writeDepend(NLPIPELINE::BUILD, "*", NLMISC::CPath::standardizePath(context.Settings.SourceFilePath, false).c_str()); // Base input file
 
-	// Apply database configuration
-	if (!NLPIPELINE::CProjectConfig::init(settings.SourceFilePath, 
-		NLPIPELINE::CProjectConfig::DatabaseTextureSearchPaths,
-		true))
+	// Apply database configuration. What it cannot use, and a configuration its reader refuses, is told;
+	// the import goes on without it
+	try
 	{
-		tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "Unable to find database.cfg in input path or any of its parents.");
-		// return EXIT_FAILURE; We can continue but the output will not be guaranteed...
+		if (!NLPIPELINE::CProjectConfig::init(settings.SourceFilePath,
+		        NLPIPELINE::CProjectConfig::DatabaseTextureSearchPaths,
+		        true))
+		{
+			tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "Unable to find database.cfg in input path or any of its parents.");
+			// return EXIT_FAILURE; We can continue but the output will not be guaranteed...
+		}
+		std::vector<std::string> problems;
+		NLPIPELINE::CProjectConfig::getProblems(problems);
+		for (uint i = 0; i < problems.size(); ++i)
+		{
+			tlwarning(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "%s", problems[i].c_str());
+			impl.Messages.push_back(problems[i]);
+		}
+	}
+	catch (const NLMISC::EConfigFile &e)
+	{
+		NLPIPELINE::CProjectConfig::release();
+		std::string message = NLMISC::toString("The project configuration cannot be read (%s): the textures are looked up without "
+		                                       "its texture folders; repair the file",
+		    e.what());
+		tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "%s", message.c_str());
+		impl.Messages.push_back(message);
 	}
 
 	Assimp::Importer &importer = impl.Importer;

@@ -619,4 +619,60 @@ TEST_F(CUTMtledDocAssimp, TheSessionOpensModelFilesOnly)
 	EXPECT_TRUE(missing->lastMessage().contains("does not exist"));
 }
 
+TEST_F(CUTMtledDocAssimp, AConfigurationWithoutIdentifierStillOpensModels)
+{
+	// nel.cfg with its texture folders and no Identifier: the folders are used, what is missing is said
+	// once by the session and with the model, and the model opens
+	m_Project.write("nel.cfg", "DatabaseTextureSearchPaths = { \"textures\" };\n");
+	m_Project.write("textures/ut_noid.png", "x");
+	CSession session;
+	ASSERT_TRUE(m_Project.initSession(session));
+	ASSERT_EQ(1, session.textureFolders().size());
+	EXPECT_TRUE(session.textureFolders()[0].endsWith("graphics/textures/")) << session.textureFolders()[0].toStdString();
+	ASSERT_FALSE(session.textureFolderErrors().isEmpty());
+	EXPECT_TRUE(session.textureFolderErrors()[0].contains("nel.cfg' has no Identifier")) << session.textureFolderErrors()[0].toStdString();
+	CDocument *doc = session.open(QString::fromStdString(m_Model), OpenBlocking);
+	ASSERT_TRUE(doc);
+	ASSERT_TRUE(doc->isLoaded()) << doc->lastMessage().toStdString();
+	EXPECT_FALSE(doc->readOnly());
+	EXPECT_TRUE(hasProblem(doc->messages(), "nel.cfg' has no Identifier"));
+	EXPECT_NE(NoNode, named(doc, "Wood"));
+
+	// a configuration its reader refuses: the model opens without it, and says so
+	m_Project.write("nel.cfg", "Identifier = \"NL_MTLED_BROKEN\"\nDatabaseTextureSearchPaths = { \"textures\" ;\n");
+	CSession broken;
+	ASSERT_TRUE(m_Project.initSession(broken));
+	EXPECT_TRUE(broken.textureFolders().isEmpty());
+	ASSERT_FALSE(broken.textureFolderErrors().isEmpty());
+	EXPECT_TRUE(broken.textureFolderErrors()[0].contains("cannot be read")) << broken.textureFolderErrors()[0].toStdString();
+	CDocument *again = broken.open(QString::fromStdString(m_Model), OpenBlocking);
+	ASSERT_TRUE(again);
+	ASSERT_TRUE(again->isLoaded()) << again->lastMessage().toStdString();
+	EXPECT_TRUE(hasProblem(again->messages(), "The project configuration cannot be read"));
+}
+
+TEST(CUTMtledDocSession, AGraphicsFolderWithoutConfigurationReadsNoOtherOne)
+{
+	// --graphics names a folder without nel.cfg inside another project's graphics folder: the other
+	// project's configuration is not read
+	CScratchDir scratch("mtled_doc_session_graphics");
+	scratch.mkdir("other/.nel");
+	scratch.write("other/graphics/nel.cfg", "Identifier = \"NL_MTLED_OTHER\";\nDatabaseTextureSearchPaths = { \"textures\" };\n");
+	scratch.write("other/graphics/textures/other.png", "x");
+	const std::string inner = scratch.mkdir("other/graphics/checkout");
+	CSession session;
+	session.setProbing(false);
+	QString error;
+	ASSERT_TRUE(session.init(QString(), QString::fromStdString(inner), &error)) << error.toStdString();
+	EXPECT_TRUE(session.textureFolders().isEmpty()) << session.textureFolders().join(", ").toStdString();
+	ASSERT_EQ(1, session.textureFolderErrors().size());
+	EXPECT_TRUE(session.textureFolderErrors()[0].contains("checkout/nel.cfg' does not exist")) << session.textureFolderErrors()[0].toStdString();
+	// the project's own graphics folder reads its own
+	CSession own;
+	own.setProbing(false);
+	ASSERT_TRUE(own.init(QString::fromStdString(scratch.dir() + "other"), QString(), &error)) << error.toStdString();
+	EXPECT_EQ(1, own.textureFolders().size());
+	EXPECT_TRUE(own.textureFolderErrors().isEmpty()) << own.textureFolderErrors().join(", ").toStdString();
+}
+
 #endif

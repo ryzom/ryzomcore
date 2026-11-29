@@ -181,6 +181,9 @@ public:
 	const CMeshUtilsSettings &settings() const;
 	/// Why importScene or buildScene failed.
 	const std::string &error() const;
+	/// What importScene found that does not stop the import, one line each with the remedy: what the project
+	/// configuration (nel.cfg) cannot give, a configuration its reader refuses.
+	const std::vector<std::string> &messages() const;
 
 	/// After buildScene.
 	const std::vector<CMeshUtilsMaterial> &materials() const;
@@ -203,7 +206,8 @@ private:
 /// Reads the model with assimp and prepares it: the texture search paths of the project (CProjectConfig), the
 /// .nelmeta file, the node names, the materials sidecars, the bones. Writes nothing unless the settings name a
 /// destination folder (created) and logs (opened). False, with the reason in scene.error(), when assimp cannot read
-/// the file or a sidecar is invalid. A scene imports once.
+/// the file or a sidecar is invalid; what the project configuration cannot give is in scene.messages() and does not
+/// stop it. A scene imports once.
 bool importScene(CMeshUtilsScene &scene, const CMeshUtilsSettings &settings);
 
 /// Binds the materials and builds the shapes and the skeleton in memory.

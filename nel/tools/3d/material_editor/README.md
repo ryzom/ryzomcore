@@ -41,10 +41,11 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
   folder is `<root>/graphics`, or `--graphics`. No root: the window says so and offers nothing to
   browse. Nothing is created: no `.nel`, nothing in the graphics folder. File > Recent Roots
   switches the project (the open models are closed first, with the question about unsaved ones).
-- The texture folders come from `DatabaseTextureSearchPaths` of `graphics/nel.cfg`. Without the
-  file, or with one its reader refuses, the window says so once and textures are found by their
-  paths only; the import of a generic model reads `nel.cfg` itself and does not open while the file
-  is damaged (the message names the file to repair).
+- The texture folders come from `DatabaseTextureSearchPaths` of `graphics/nel.cfg` (that file, not
+  one of a folder above). Without the file, or with one its reader refuses, the window says so once
+  and textures are found by their paths only; a file without `Identifier` is used and the missing
+  line is named. The import of a generic model reads `nel.cfg` too: what it cannot use is a load
+  message of the model, which opens.
 - `--driver` chooses the driver of this run; View > Driver saves the choice for the next start (the
   driver is not switched at run time).
 - `--script` and `--offscreen` are for tests: the window is the real one, never shown; the view

@@ -328,17 +328,8 @@ bool CAssimpBackend::importAndBuild(CMeshUtilsScene &scene, QString &error)
 	bool imported = false;
 	try
 	{
+		// what the project configuration (nel.cfg) cannot give does not stop the import: scene.messages()
 		imported = importScene(scene, settings);
-	}
-	catch (const NLMISC::EConfigFile &e)
-	{
-		// The import reads the project configuration (nel.cfg) first, and its reader throws on a damaged
-		// file (a missing Identifier, a syntax error): no generic model imports until it is repaired
-		NLPIPELINE::CProjectConfig::release();
-		error = QString("Importing '%1' stopped, because the project configuration cannot be read: %2. The import of a model reads "
-		                "graphics/nel.cfg: repair the file.")
-		            .arg(fromUtf8(m_Path), QString::fromUtf8(e.what()));
-		return false;
 	}
 	catch (const NLMISC::Exception &e)
 	{
@@ -414,6 +405,8 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 	CMeshUtilsScene scene;
 	if (!importAndBuild(scene, result.Error))
 		return false;
+	for (size_t i = 0; i < scene.messages().size(); ++i)
+		result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad, fromUtf8(scene.messages()[i])));
 	m_Materials = scene.materials();
 
 	// The nodes: one per material of the model, in its order; the id is the material index + 1

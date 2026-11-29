@@ -79,8 +79,9 @@ public:
 
 	/// Uses a project: root is the folder that holds '.nel' (may be empty), graphics the graphics
 	/// folder ('<root>/graphics', or --graphics). Reads DatabaseTextureSearchPaths of graphics/nel.cfg
-	/// for the texture folders. False, with the reason, when the folders cannot be used; a texture
-	/// folder that does not exist is listed in textureFolderErrors() and does not fail.
+	/// (that file only, not one of a parent folder) for the texture folders. False, with the reason,
+	/// when the folders cannot be used; a texture folder that does not exist, a missing nel.cfg and
+	/// what the configuration cannot give are listed in textureFolderErrors() and do not fail.
 	bool init(const QString &root, const QString &graphics, QString *error = nullptr);
 	bool initialised() const { return m_AssetPaths.valid(); }
 	/// Absolute, '/' separators, no trailing slash; empty without a project root.

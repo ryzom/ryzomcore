@@ -194,6 +194,39 @@ TEST_F(CUTProjectConfig, DatabaseTextureSearchPaths)
 #endif
 }
 
+TEST_F(CUTProjectConfig, AConfigurationWithoutIdentifierIsUsedAndTold)
+{
+	m_Scratch.mkdir("noid/.nel");
+	m_Scratch.write("noid/graphics/nel.cfg", "DatabaseTextureSearchPaths = { \"tex\" };\n");
+	m_Scratch.write("noid/graphics/tex/ut_pc_noid.tga", "n");
+	m_Scratch.write("noid/graphics/model.max", "max");
+	const std::string config = m_Scratch.dir() + "noid/graphics/nel.cfg";
+	ASSERT_TRUE(CProjectConfig::init(m_Scratch.dir() + "noid/graphics/model.max", s_TextureFlags, true));
+	EXPECT_FALSE(lookup("ut_pc_noid.tga").empty()) << "the rest of the file is used";
+	std::vector<std::string> paths, problems;
+	CProjectConfig::getDatabaseTextureSearchPaths(paths);
+	ASSERT_EQ(1u, paths.size());
+	CProjectConfig::getProblems(problems);
+	ASSERT_EQ(1u, problems.size());
+	EXPECT_EQ("'" + config + "' has no Identifier, so the environment variable that names its folder is not set; "
+	                         "add a line Identifier = \"<project name>\"; to the file",
+	    problems[0]);
+	// the same configuration again: not reloaded, still told
+	ASSERT_TRUE(CProjectConfig::init(m_Scratch.dir() + "noid/graphics/model.max", s_TextureFlags, true));
+	problems.clear();
+	CProjectConfig::getProblems(problems);
+	EXPECT_EQ(1u, problems.size());
+	// a project with one: nothing to tell
+	ASSERT_TRUE(CProjectConfig::init(m_A + "graphics/stuff/model.max", s_TextureFlags, true));
+	problems.clear();
+	CProjectConfig::getProblems(problems);
+	EXPECT_TRUE(problems.empty());
+	CProjectConfig::release();
+	problems.clear();
+	CProjectConfig::getProblems(problems);
+	EXPECT_TRUE(problems.empty());
+}
+
 TEST_F(CUTProjectConfig, ListedWithoutTheFlag)
 {
 	ASSERT_TRUE(CProjectConfig::init(m_A + "graphics/stuff/model.max", (CProjectConfig::Flags)0, true));
