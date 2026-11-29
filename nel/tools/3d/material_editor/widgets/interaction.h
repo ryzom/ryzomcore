@@ -15,7 +15,9 @@
  *
  * Two kinds of user action exist and never mix:
  *
- *  1. A gesture: a drag, a click and hold on an arrow, a session of the colour selector. It is bracketed:
+ *  1. A gesture: a drag, a click and hold on an arrow, a session of the colour selector, a burst of wheel notches
+ *     or arrow keys on a spinner (CSpinner: it ends after a short pause, when the focus leaves, or when another
+ *     control is used, CSpinner::finishBurst). It is bracketed:
  *
  *         interactionStarted()
  *         valueChanging(v)       zero or more times, every time the value the user sees changes
@@ -26,8 +28,8 @@
  *     interactionFinished(false). The application throws away what it collected for the gesture. A kept gesture
  *     ends with the value of its last valueChanging(); there is no valueEdited() for it.
  *
- *  2. A single committed change that is not part of a gesture: a typed value confirmed with Enter or Tab, a wheel
- *     notch, a keyboard step, a reset, a drop. It emits valueEdited(v) once, with no bracket.
+ *  2. A single committed change that is not part of a gesture: a typed value confirmed with Enter or Tab, a reset, a
+ *     drop. It emits valueEdited(v) once, with no bracket.
  *
  * The application merges by these rules: the undo command of a gesture starts at interactionStarted(), absorbs every
  * valueChanging(), is dropped at interactionFinished(false) and is closed at interactionFinished(true). A

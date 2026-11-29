@@ -752,6 +752,17 @@ void CMaterialRollouts::request(QWidget *control, const std::function<void()> &s
 {
 	if (!m_Target)
 		return;
+	// another control is used: a burst of wheel notches or keys of a spinner ends as one step first
+	if (!m_EndingBursts)
+	{
+		m_EndingBursts = true;
+		for (const SBinding &binding : m_Bindings)
+		{
+			if (binding.Kind == BindSpinner && binding.Widget != control)
+				static_cast<CSpinner *>(binding.Widget)->finishBurst();
+		}
+		m_EndingBursts = false;
+	}
 	const QPointer<QWidget> previous = m_Requesting;
 	m_Requesting = control;
 	send();
@@ -1016,7 +1027,15 @@ void CMaterialRollouts::setTarget(IMaterialEditTarget *target)
 	// to another material (or to none), the session ends first, as Close ends it, so that it never
 	// edits the next material and stays one step of its own
 	if (target != m_Target || !target)
+	{
 		finishColourSession();
+		// a burst of a spinner is a step of the material it began on
+		for (const SBinding &binding : m_Bindings)
+		{
+			if (binding.Kind == BindSpinner)
+				static_cast<CSpinner *>(binding.Widget)->finishBurst();
+		}
+	}
 	if (m_Target)
 		disconnect(m_Target, nullptr, this, nullptr);
 	m_Target = target;

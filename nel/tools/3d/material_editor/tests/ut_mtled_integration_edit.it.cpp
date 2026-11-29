@@ -43,6 +43,7 @@
 #include <QTreeWidget>
 #include <QUndoGroup>
 #include <QUndoStack>
+#include <QWheelEvent>
 
 #include "integration_support.h"
 #include "review_support.h"
@@ -935,6 +936,109 @@ TEST(CUTMtledIntegration, withoutABuildWorkspaceTheDialogSaysSoOnce)
 	EXPECT_TRUE(seen.Notes.contains("No build workspace")) << seen.Notes.toStdString();
 	EXPECT_TRUE(seen.Notes.contains(QDir::toNativeSeparators(f.Project.root() + "/leveldesign/workspace"))) << seen.Notes.toStdString();
 	EXPECT_EQ(seen.Notes.count('\n'), 0) << "one message";
+}
+
+TEST(CUTMtledIntegration, aBurstOfWheelNotchesOrKeysOnASpinnerIsOneUndoStep)
+{
+	CEditorFixture f;
+	f.Project.writeObjModel("props/crate.obj");
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, "props/crate.obj");
+	ASSERT_TRUE(clickInGrid(f, f.material("Wood")));
+	f.settle();
+	NLMTLUI::CSpinner *spinners[2] = { static_cast<NLMTLUI::CSpinner *>(f.rollouts()->control(CParamKey(P_pOpacity))),
+		static_cast<NLMTLUI::CSpinner *>(f.rollouts()->control(CParamKey(P_pSpecularLevel))) };
+	QCheckBox *twoSided = static_cast<QCheckBox *>(f.rollouts()->control(CParamKey(P_bTwoSided)));
+	ASSERT_TRUE(spinners[0] && spinners[1] && twoSided);
+	for (NLMTLUI::CSpinner *spinner : spinners)
+	{
+		ASSERT_TRUE(spinner->isEnabled());
+		spinner->setBurstPause(30);
+	}
+	QUndoStack *stack = f.active()->undoStack();
+	ASSERT_EQ(stack->count(), 0);
+	f.window()->activateWindow();
+	processEvents();
+
+	// bursts of random steps on one spinner or the other, each ended by a pause, by the focus going to the other
+	// spinner, or by another control (a check box, a step of its own); every committed state is kept
+	std::vector<CMaterialParams> committed;
+	committed.push_back(f.params());
+	const auto commit = [&]() {
+		if (!(f.params() == committed.back()))
+			committed.push_back(f.params());
+	};
+	quint32 seed = 20261130u;
+	const auto random = [&seed](quint32 range) {
+		seed = seed * 1664525u + 1013904223u;
+		return (seed >> 8) % range;
+	};
+	int current = 0;
+	spinners[current]->lineEdit()->setFocus();
+	processEvents();
+	for (int burst = 0; burst < 30; ++burst)
+	{
+		SCOPED_TRACE(burst);
+		NLMTLUI::CSpinner *spinner = spinners[current];
+		ASSERT_TRUE(spinner->hasFocus());
+		const int steps = 1 + (int)random(5);
+		for (int step = 0; step < steps; ++step)
+		{
+			const int direction = random(3) == 0 ? -1 : 1;
+			if (random(2) == 0)
+			{
+				const QPointF at(spinner->width() / 2, spinner->height() / 2);
+				QWheelEvent wheel(at, spinner->mapToGlobal(at.toPoint()), QPoint(), QPoint(0, 120 * direction), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+				QCoreApplication::sendEvent(spinner, &wheel);
+			}
+			else
+			{
+				keyClick(spinner->lineEdit(), direction > 0 ? Qt::Key_Up : Qt::Key_Down);
+			}
+		}
+		// the edits of a burst land at once, as one step that grows
+		EXPECT_LE(stack->count(), (int)committed.size());
+		switch (random(3))
+		{
+		case 0:
+			// a pause
+			ASSERT_TRUE(waitUntil([spinner]() { return !spinner->isInBurst(); }, 2000));
+			commit();
+			break;
+		case 1:
+			// the other spinner
+			current = 1 - current;
+			spinners[current]->lineEdit()->setFocus();
+			processEvents();
+			EXPECT_FALSE(spinner->isInBurst());
+			commit();
+			break;
+		default: {
+			// another control, which keeps the focus where it was: the burst and the check box are two steps
+			CMaterialParams afterBurst = f.params();
+			emit twoSided->clicked(!twoSided->isChecked());
+			EXPECT_FALSE(spinner->isInBurst());
+			if (!(afterBurst == committed.back()))
+				committed.push_back(afterBurst);
+			commit();
+			break;
+		}
+		}
+		ASSERT_EQ(stack->count(), (int)committed.size() - 1);
+	}
+	ASSERT_GT(committed.size(), 10u);
+	// undo returns every committed state in order, redo goes forth again
+	for (int i = (int)committed.size() - 2; i >= 0; --i)
+	{
+		f.window()->undoAction()->trigger();
+		ASSERT_TRUE(f.params() == committed[i]) << "undo to the state " << i;
+	}
+	EXPECT_FALSE(f.active()->isDirty());
+	for (size_t i = 1; i < committed.size(); ++i)
+	{
+		f.window()->redoAction()->trigger();
+		ASSERT_TRUE(f.params() == committed[i]) << "redo to the state " << i;
+	}
 }
 
 TEST(CUTMtledIntegration, twoModelsKeepTheirOwnHistories)

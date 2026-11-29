@@ -232,6 +232,8 @@ private:
 	bool m_RolloutsVisible = true;
 	/// The control of the request being sent (a refusal arrives during the send).
 	QPointer<QWidget> m_Requesting;
+	/// The bursts of the other spinners are being ended (a request of another control)
+	bool m_EndingBursts = false;
 };
 
 #endif // NL_MATERIAL_EDITOR_MATERIAL_ROLLOUTS_H
