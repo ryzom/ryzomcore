@@ -849,10 +849,7 @@ const char *legacyDifference(TTestDriver d, const std::string &name)
 {
 	if (name == "lit_no_normal")
 		return "lit vertices without normals: legacy OpenGL lights them with its current normal (0, 0, 1), the others with none (the drivers but legacy OpenGL are compared with OpenGL 3)";
-	if (d != TestDriverDirect3d && (name == "tex_one_uv_two_stages" || name == "tex4_stages"))
-	{
-		return "a texture stage without texture coordinates in the vertex buffer: legacy OpenGL and Direct3D agree on something the OpenGL 3 programs do not do, not settled";
-	}
+	(void)d; // the difference left is the one of every driver
 	return nullptr;
 }
 

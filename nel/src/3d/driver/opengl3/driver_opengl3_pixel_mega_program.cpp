@@ -567,8 +567,10 @@ void megaPPGenerate(std::string &result, bool fogOrPpl, int cube, bool specular,
 				else
 					ss << "      tc = texCoord0.st;" << std::endl;
 				ss << "    } else {" << std::endl;
-				// Non-lightmap: use texCoordN, fallback to texCoord0
-				ss << "      tc = ((nlVertexFormat & NL_PP_TEXCOORD" << std::min(i, (int)IDRV_MAT_MAXTEXTURES - 1) << "_FLAG) != 0) ? texCoord" << i << ".st : texCoord0.st;" << std::endl;
+				// Non-lightmap: the coordinates of the stage, as the vertex program gives them: those the stage is
+				// routed to, or generated, or for a vertex buffer without them the default (0, 0, 0, 1) through the
+				// texture matrix, as the fixed function texture units of legacy OpenGL and Direct3D have them
+				ss << "      tc = texCoord" << i << ".st;" << std::endl;
 				ss << "    }" << std::endl;
 			}
 		}
@@ -622,7 +624,7 @@ void megaPPGenerate(std::string &result, bool fogOrPpl, int cube, bool specular,
 		ss << "      if (prevEMBM) {" << std::endl;
 		if (i < IDRV_MAT_MAXTEXTURES)
 		{
-			ss << "        vec2 rtc = ((nlVertexFormat & NL_PP_TEXCOORD" << i << "_FLAG) != 0) ? texCoord" << i << ".st : texCoord0.st;" << std::endl;
+			ss << "        vec2 rtc = texCoord" << i << ".st;" << std::endl;
 		}
 		else
 		{
