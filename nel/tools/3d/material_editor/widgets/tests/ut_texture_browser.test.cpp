@@ -408,11 +408,15 @@ TEST(CUTMtlTextureBrowser, selectionIsClearedWhenTheFolderChanges)
 	const QString b = makeFolder(dir, QStringLiteral("b"), QStringList() << QStringLiteral("b.png"));
 	CThumbnailProvider provider([](const QString &) { return flatThumbnail(); }, 1);
 	CTextureBrowser browser(&provider);
+	QStringList changes;
+	QObject::connect(&browser, &CTextureBrowser::currentFileChanged, [&changes](const QString &path) { changes << path; });
 	browser.setDirectory(a);
 	ASSERT_TRUE(browser.selectFile(a + QStringLiteral("/a.png")));
 	browser.setDirectory(b);
 	EXPECT_EQ(QString(), browser.selectedFile());
 	EXPECT_EQ(b, browser.directory());
+	// the selection went with the folder, and the browser says so
+	EXPECT_EQ(QStringList() << a + QStringLiteral("/a.png") << QString(), changes);
 }
 
 TEST(CUTMtlTextureBrowser, doubleClickChoosesTheFileUnderThePointer)
@@ -526,6 +530,40 @@ TEST(CUTMtlTextureSelectDialog, doubleClickChoosesAndTheResultIsAnAbsolutePath)
 	EXPECT_EQ(a + QStringLiteral("/a3.png"), dialog.selectedFile());
 	EXPECT_TRUE(QDir::isAbsolutePath(dialog.selectedFile()));
 	EXPECT_TRUE(QFileInfo(dialog.selectedFile()).isFile());
+}
+
+TEST(CUTMtlTextureSelectDialog, aSingleClickEnablesSelectForTheFileUnderThePointer)
+{
+	// A mouse press moves the current item before it selects it: the button follows the selection
+	CScratchDir dir;
+	const QString a = makeFolder(dir, QStringLiteral("a"), QStringList() << QStringLiteral("a1.png") << QStringLiteral("a2.png") << QStringLiteral("a3.png"));
+	CThumbnailCache cache(dir.file(QStringLiteral("cache")));
+	CTextureSelectDialog dialog(&cache);
+	dialog.setFolders(QList<STextureFolder>() << STextureFolder { QStringLiteral("a/"), a });
+	dialog.show();
+	QCoreApplication::processEvents();
+	EXPECT_FALSE(dialog.selectButton()->isEnabled());
+
+	CTextureBrowser *browser = dialog.browser();
+	const QModelIndex second = browser->filterModel()->index(1, 0);
+	ASSERT_TRUE(waitFor([&]() { return !browser->visualRect(second).isEmpty(); })) << "the grid is laid out";
+	const QPoint at = browser->visualRect(second).center();
+	mousePress(browser->viewport(), at);
+	EXPECT_TRUE(dialog.selectButton()->isEnabled()) << "the press selects";
+	mouseRelease(browser->viewport(), at);
+	EXPECT_TRUE(dialog.selectButton()->isEnabled());
+	EXPECT_EQ(a + QStringLiteral("/a2.png"), browser->selectedFile());
+	EXPECT_TRUE(dialog.isVisible()) << "a single click does not choose";
+
+	// another file by a click, then Select
+	const QModelIndex third = browser->filterModel()->index(2, 0);
+	const QPoint other = browser->visualRect(third).center();
+	mousePress(browser->viewport(), other);
+	mouseRelease(browser->viewport(), other);
+	ASSERT_TRUE(dialog.selectButton()->isEnabled());
+	dialog.selectButton()->click();
+	EXPECT_EQ(QDialog::Accepted, dialog.result());
+	EXPECT_EQ(a + QStringLiteral("/a3.png"), dialog.selectedFile());
 }
 
 TEST(CUTMtlTextureSelectDialog, selectNeedsASelectionAndCancelLeavesNothing)

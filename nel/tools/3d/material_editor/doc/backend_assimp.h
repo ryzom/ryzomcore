@@ -2,13 +2,13 @@
  * \file backend_assimp.h
  * \brief The backend of the model files assimp reads: the shapes through the mesh_utils import and
  * build steps, the materials by the assimp material names, their authoring record in the sidecar
- * '<model file name>.materials.gltf' beside the model, which saving writes.
+ * '<model file name>.nel.gltf' beside the model, which saving writes.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  *
  * Binding of a named material: the sidecar entry with its name (ASCII case-insensitive, as the shape
  * process's loader binds) gives the parameters from its nel_material_script object (BindingScript),
- * or, without one, from its built keys (BindingImported, as the legacy .nelmeta file does); a
+ * or, without one, from its built keys (BindingImported); a
  * material without an entry gets a new material's parameters seeded from assimp's conversion of the
  * model's material (BindingConverted). Every material of the built shapes is the one its
  * parameters build, so the view shows what the shape process builds once the sidecar is saved. A
@@ -73,6 +73,9 @@ public:
 	/// The node id of an assimp material index.
 	static TNodeId nodeIdOf(uint materialIndex) { return (TNodeId)(materialIndex + 1); }
 
+	/// What the last save kept as it was and why, one line per material (CDocument::lastSaveMessages).
+	const QStringList &saveMessages() const { return m_SaveMessages; }
+
 private:
 	/// What the load decided for one named material.
 	struct SBound
@@ -90,6 +93,9 @@ private:
 	};
 
 	bool importAndBuild(CMeshUtilsScene &scene, QString &error);
+	/// Whether the shape process can use the node part of the sidecar (a clean one, read); the reason
+	/// when not
+	bool nodePartUsable(std::string &problem) const;
 	bool buildForShapes(const NLMTL::CMaterialParams &params, NL3D::CMaterial &material, std::vector<std::string> &errors) const;
 
 	SLoadContext m_Context;
@@ -99,12 +105,15 @@ private:
 	/// The model is a glTF the .max converter wrote: read-only, its materials come from its own extras.
 	bool m_NelSource;
 	SSidecarContent m_Sidecar;
+	/// The import reads the model's sidecar (its node properties) as the shape process does
+	bool m_UseModelSidecar = true;
 	/// The entries of the sidecar that match no material of the model (written back as they were).
 	std::vector<std::string> m_KeptEntries;
 	std::vector<CMeshUtilsMaterial> m_Materials;
 	std::map<uint, SBound> m_Bound;
 	/// During a rebuild: the document whose parameters the hook gives the build.
 	const CDocument *m_Building;
+	QStringList m_SaveMessages;
 };
 
 } /* namespace NLMTLDOC */

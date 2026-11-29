@@ -267,6 +267,7 @@ void CTextureListModel::onThumbnail(quint64 generation, const QString &file, con
 	entry.Error = thumbnail.Error;
 	entry.SourceSize = thumbnail.SourceSize;
 	entry.Pixmap = QPixmap::fromImage(thumbnail.Image);
+	entry.Pixmap.setDevicePixelRatio(m_PixelRatio);
 	const QModelIndex changed = index(row, 0);
 	emit dataChanged(changed, changed);
 }
@@ -300,7 +301,13 @@ CTextureBrowser::CTextureBrowser(CThumbnailProvider *provider, QWidget *parent)
 	setItemDelegate(new CThumbnailDelegate(this));
 
 	connect(this, &QAbstractItemView::doubleClicked, this, &CTextureBrowser::onDoubleClicked);
-	connect(selectionModel(), &QItemSelectionModel::currentChanged, this, &CTextureBrowser::onCurrentChanged);
+	// The selected file follows the selection, not the current item: a mouse press moves the current
+	// item before it selects it. A new folder or the filter can take the selection away without a
+	// selection signal.
+	connect(selectionModel(), &QItemSelectionModel::selectionChanged, this, &CTextureBrowser::onSelectionChanged);
+	connect(m_Proxy, &QAbstractItemModel::modelReset, this, &CTextureBrowser::onSelectionChanged);
+	connect(m_Proxy, &QAbstractItemModel::rowsRemoved, this, &CTextureBrowser::onSelectionChanged);
+	connect(m_Proxy, &QAbstractItemModel::layoutChanged, this, &CTextureBrowser::onSelectionChanged);
 	connect(m_Model, &CTextureListModel::errorOccurred, this, &CTextureBrowser::errorOccurred);
 }
 
@@ -356,9 +363,13 @@ void CTextureBrowser::onDoubleClicked(const QModelIndex &index)
 		emit fileActivated(path);
 }
 
-void CTextureBrowser::onCurrentChanged()
+void CTextureBrowser::onSelectionChanged()
 {
-	emit currentFileChanged(selectedFile());
+	const QString file = selectedFile();
+	if (file == m_SelectedFile)
+		return;
+	m_SelectedFile = file;
+	emit currentFileChanged(file);
 }
 
 void CTextureBrowser::keyPressEvent(QKeyEvent *event)

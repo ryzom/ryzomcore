@@ -86,8 +86,9 @@ NL3D::ITexture *previewOf(NL3D::ITexture *texture)
 	}
 	if (NL3D::CTextureMultiFile *multi = dynamic_cast<NL3D::CTextureMultiFile *>(texture))
 	{
-		// an empty entry is a set without a file or a file that does not resolve: the document lists
-		// the latter as a problem of the material
+		// An empty entry is a set without a file or a file that does not resolve: either way the view
+		// draws the file of ID 1 for that set (CTextureMultiFile::getTexIndex), as the game does; the
+		// slot names the missing file and says so, and the document lists it as a problem
 		std::vector<std::string> paths(multi->getNumFileName());
 		for (uint i = 0; i < paths.size(); ++i)
 			paths[i] = multi->getFileName(i);
@@ -330,23 +331,35 @@ void CDocumentEditTarget::requestEdit(const NLMTL::CParamKey &key, const NLMTL::
 	QString error;
 	switch (interaction.Phase)
 	{
-	case SInteraction::Begin:
-		m_Interactions.insert(interaction.Id, doc->newInteraction());
+	case SInteraction::Begin: {
+		SGesture gesture;
+		gesture.Interaction = doc->newInteraction();
+		gesture.Key = key;
+		gesture.Start = NLMTL::getValue(params(), key);
+		gesture.HasStart = true;
+		m_Interactions.insert(interaction.Id, gesture);
 		return;
+	}
 	case SInteraction::End:
-	case SInteraction::Cancel:
-		// the panel sent the value from before a cancelled gesture as its last update: the document
-		// removes a merged command that ends where it started
 		m_Interactions.remove(interaction.Id);
 		return;
+	case SInteraction::Cancel: {
+		// The value stored when the gesture began goes back through the gesture's interaction: the
+		// command it merged into ends where it started and leaves the stack (no step, the clean state
+		// back), whatever the control showed of the value
+		const SGesture gesture = m_Interactions.take(interaction.Id);
+		if (gesture.HasStart && !doc->setParam(m_Node, gesture.Key, gesture.Start, gesture.Interaction, &error))
+			refused(error);
+		return;
+	}
 	case SInteraction::Update: {
-		int id = m_Interactions.value(interaction.Id, 0);
-		if (id == 0)
+		SGesture &gesture = m_Interactions[interaction.Id];
+		if (gesture.Interaction == 0)
 		{
-			id = doc->newInteraction();
-			m_Interactions.insert(interaction.Id, id);
+			gesture.Interaction = doc->newInteraction();
+			gesture.Key = key;
 		}
-		if (!doc->setParam(m_Node, key, value, id, &error))
+		if (!doc->setParam(m_Node, key, value, gesture.Interaction, &error))
 			refused(error);
 		return;
 	}
@@ -743,10 +756,21 @@ bool CDocumentBindingDocument::overwrite(QString &error)
 	if (!m_Document)
 		return false;
 	const NLMTLDOC::TSaveResult result = m_Document->save(NLMTLDOC::SaveOverwrite, &error);
-	if (result != NLMTLDOC::SaveOk && result != NLMTLDOC::SaveNothingToDo)
+	if (result == NLMTLDOC::SaveNothingToDo)
+	{
+		// nothing was written: the file on disk stays the newer one
+		error = "There are no edits to write over the file; Reload takes the file as it is now.";
+		return false;
+	}
+	if (result != NLMTLDOC::SaveOk)
 		return false;
 	checkDisk();
 	return true;
+}
+
+QStringList CDocumentBindingDocument::saveMessages() const
+{
+	return m_Document ? m_Document->lastSaveMessages() : QStringList();
 }
 
 bool CDocumentBindingDocument::revert(QString &error)
@@ -836,8 +860,8 @@ QString CDocumentBindingDocument::loadSummary() const
 	}
 	const int textures = files.size();
 	if (textures)
-		parts << QString("%1 %2 of %3 %4 not found: the view shows the placeholder for them, the Material panel says what was looked for "
-		                 "(check the texture folders of graphics/nel.cfg).")
+		parts << QString("%1 %2 of %3 %4 not found: the view shows the placeholder for them (for a texture set of a Multi Bitmap, the file of ID 1), "
+		                 "the Material panel says what was looked for (check the texture folders of graphics/nel.cfg).")
 		             .arg(textures)
 		             .arg(textures == 1 ? QString("texture") : QString("textures"))
 		             .arg(materials)
@@ -1008,7 +1032,9 @@ void CDocumentSessionBinding::open(const QString &path)
 	NLMTLDOC::CDocument *document = m_Session->document(path);
 	if (document && document->loadState() == NLMTLDOC::LoadFailed)
 	{
-		// a model that failed before is tried again
+		// a model that failed before is tried again, its probe too (what failed may have passed)
+		if (m_Session->probe())
+			m_Session->probe()->forget(path);
 		m_Session->close(document);
 		document = nullptr;
 	}
@@ -1027,6 +1053,13 @@ void CDocumentSessionBinding::open(const QString &path)
 	}
 	emit loadStarted(path);
 	emit loadProgress(path, document->loadStageText());
+	// a model asked for again while it still opens is watched once: one end of its load is told
+	if (m_Watched.contains(document))
+		return;
+	m_Watched.insert(document);
+	connect(document, &QObject::destroyed, this, [this, document]() { m_Watched.remove(document); });
+	connect(document, &NLMTLDOC::CDocument::loaded, this, [this, document]() { m_Watched.remove(document); });
+	connect(document, &NLMTLDOC::CDocument::loadFailed, this, [this, document]() { m_Watched.remove(document); });
 	QPointer<NLMTLDOC::CDocument> guarded(document);
 	connect(document, &NLMTLDOC::CDocument::loaded, this, [this, guarded, path]() {
 		if (!guarded)

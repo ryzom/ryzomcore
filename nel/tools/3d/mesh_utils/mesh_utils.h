@@ -65,6 +65,11 @@ struct CMeshUtilsSettings
 	// exporters. Not owned.
 	IMeshUtilsMaterialHook *MaterialHook;
 
+	// The model's own NeL sidecar ('<model file name>.nel.gltf' beside it, nel_sidecar.h) is read (the
+	// default): its materials after those of MaterialSidecarPaths, so that they win, the properties of
+	// its nodes for the build. A caller that reads the sidecar itself and found it unusable turns it off.
+	bool ModelSidecar;
+
 	// Relative Directories
 	/*std::string ShapeDirectory;
 	std::string IGDirectory;
@@ -84,7 +89,6 @@ int exportScene(const CMeshUtilsSettings &settings);
 enum TMeshUtilsMaterialBinding
 {
 	MeshUtilsMaterialSidecar, ///< bound by name from a materials sidecar
-	MeshUtilsMaterialSceneMeta, ///< bound by name from the model's .nelmeta file
 	MeshUtilsMaterialFallback, ///< no sidecar entry: converted from the assimp material
 	MeshUtilsMaterialUnnamed, ///< the material has no name: converted, it cannot be bound
 	MeshUtilsMaterialDuplicate ///< an earlier material has the same name (ASCII case-insensitive): it shares that one's material and cannot be bound on its own
@@ -112,8 +116,8 @@ struct CMeshUtilsMaterial
 
 /// A caller that decides the NeL material of the scene's materials itself (the material editor, which holds the
 /// materials of a model and their sidecar). buildScene calls it once for every named material that is not a
-/// duplicate, after the binding, with the material the build bound to it (from a sidecar, the .nelmeta file or the
-/// fallback conversion, as info.Binding says); every slot that uses the name gets the material as the hook leaves
+/// duplicate, after the binding, with the material the build bound to it (from a sidecar or the fallback
+/// conversion, as info.Binding says); every slot that uses the name gets the material as the hook leaves
 /// it. Materials without a name are converted at each use and not passed.
 class IMeshUtilsMaterialHook
 {
@@ -181,6 +185,9 @@ public:
 	const CMeshUtilsSettings &settings() const;
 	/// Why importScene or buildScene failed.
 	const std::string &error() const;
+	/// What importScene found that does not stop the import, one line each with the remedy: what the project
+	/// configuration (nel.cfg) cannot give, a configuration its reader refuses.
+	const std::vector<std::string> &messages() const;
 
 	/// After buildScene.
 	const std::vector<CMeshUtilsMaterial> &materials() const;
@@ -201,9 +208,10 @@ private:
 };
 
 /// Reads the model with assimp and prepares it: the texture search paths of the project (CProjectConfig), the
-/// .nelmeta file, the node names, the materials sidecars, the bones. Writes nothing unless the settings name a
-/// destination folder (created) and logs (opened). False, with the reason in scene.error(), when assimp cannot read
-/// the file or a sidecar is invalid. A scene imports once.
+/// node names, the materials sidecars, the bones. Writes nothing unless the settings name a destination folder
+/// (created) and logs (opened). False, with the reason in scene.error(), when assimp cannot read the file or a
+/// sidecar is invalid; what the project configuration cannot give is in scene.messages() and does not stop it.
+/// A scene imports once.
 bool importScene(CMeshUtilsScene &scene, const CMeshUtilsSettings &settings);
 
 /// Binds the materials and builds the shapes and the skeleton in memory.

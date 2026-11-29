@@ -150,7 +150,7 @@ bool CThumbnailCache::prepareCache()
 			return true;
 		}
 	}
-	fail(tr("The thumbnail cache folder '%1' is not usable: %2 The thumbnails are made in memory only, and again at every start, until this is fixed. Make the folder writable, or give the application another cache folder.").arg(QDir::toNativeSeparators(m_Directory), problem));
+	fail(tr("The thumbnail cache folder '%1' is not usable: %2 The thumbnails are made in memory only, and again at every start, until this is fixed. Make the folder writable.").arg(QDir::toNativeSeparators(m_Directory), problem));
 	return false;
 }
 
@@ -213,7 +213,10 @@ void CThumbnailCache::writeCached(const QString &cacheFile, const SThumbnail &th
 			return;
 		QThread::msleep(25);
 	}
-	fail(tr("The thumbnail cache file '%1' cannot be written: %2. The thumbnails are made in memory only, and again at every start, until this is fixed. Make the folder writable, or give the application another cache folder.").arg(QDir::toNativeSeparators(cacheFile), problem));
+	// One file held by another program says nothing of the others: the cache stays on, the file is named
+	emit cacheError(tr("The thumbnail cache file '%1' cannot be written: %2. This thumbnail is made again when it is shown next; "
+	                   "if the file stays locked, close the program that holds it.")
+	        .arg(QDir::toNativeSeparators(cacheFile), problem));
 }
 
 SThumbnail CThumbnailCache::generate(const QString &sourceFile) const

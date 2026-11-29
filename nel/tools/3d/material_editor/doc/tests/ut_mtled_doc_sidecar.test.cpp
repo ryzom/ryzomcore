@@ -161,10 +161,18 @@ TEST(CUTMtledDocSidecar, DamagedSidecars)
 	EXPECT_NE(std::string::npos, c.Errors[0].find("not valid JSON"));
 	parseSidecarText("\xef\xbb\xbf{\"materials\":[]}", "s", c);
 	EXPECT_TRUE(hasLineContaining(c.Errors, "byte order mark"));
-	parseSidecarText("{\"asset\":{}}", "s", c);
-	EXPECT_TRUE(hasLineContaining(c.Errors, "no \"materials\""));
+	// a sidecar may hold no material: only the nodes, or nothing yet
+	parseSidecarText("{\"asset\":{},\"nodes\":[{\"name\":\"N\",\"extras\":{\"nel_shape\":false}}]}", "s", c);
+	EXPECT_TRUE(c.clean());
+	EXPECT_TRUE(c.Errors.empty());
+	EXPECT_TRUE(c.Entries.empty());
 	parseSidecarText("{\"materials\":[]}", "s", c);
-	EXPECT_TRUE(hasLineContaining(c.Errors, "empty"));
+	EXPECT_TRUE(c.clean());
+	EXPECT_TRUE(c.Entries.empty());
+	parseSidecarText("{\"materials\":5}", "s", c);
+	EXPECT_TRUE(hasLineContaining(c.Errors, "not an array"));
+	parseSidecarText("[{\"name\":\"A\"}]", "s", c);
+	EXPECT_TRUE(hasLineContaining(c.Errors, "not a glTF object"));
 	parseSidecarText("{\"materials\":[{\"name\":\"A\"},{\"name\":\"a\"}]}", "s", c);
 	EXPECT_TRUE(hasLineContaining(c.Errors, "only in case"));
 	parseSidecarText("{\"materials\":[{\"name\":\"A\"},{\"name\":\"A\"}]}", "s", c);
@@ -202,7 +210,7 @@ TEST(CUTMtledDocSidecar, DamagedSidecars)
 TEST(CUTMtledDocSidecar, FileHelpers)
 {
 	MTLEDTEST::CScratchDir scratch("doc_sidecar_files");
-	const std::string path = scratch.dir() + "a.obj.materials.gltf";
+	const std::string path = scratch.dir() + "a.obj.nel.gltf";
 	std::string error;
 	ASSERT_TRUE(writeFileReplacing(path, "one", error)) << error;
 	ASSERT_TRUE(writeFileReplacing(path, "two", error)) << error;
@@ -211,9 +219,16 @@ TEST(CUTMtledDocSidecar, FileHelpers)
 	NLMISC::CPath::getPathContent(scratch.dir(), false, false, true, files);
 	EXPECT_EQ(1u, files.size());
 	EXPECT_FALSE(writeFileReplacing(scratch.dir() + "missing/x.gltf", "x", error));
-	EXPECT_TRUE(isSidecarFileName("C:/a/Tree.OBJ.Materials.GLTF"));
+	// the NeL sidecar of a model: its full name and '.nel.gltf', a glTF model without its '.gltf'
+	EXPECT_TRUE(isSidecarFileName("C:/a/Tree.OBJ.NEL.GLTF"));
+	EXPECT_TRUE(isSidecarFileName("C:/a/tree.nel.gltf"));
 	EXPECT_FALSE(isSidecarFileName("C:/a/tree.gltf"));
-	EXPECT_EQ("C:/a/tree.obj.materials.gltf", sidecarPathOf("C:/a/tree.obj"));
+	EXPECT_FALSE(isSidecarFileName("C:/a/tree.obj.materials.gltf"));
+	EXPECT_EQ("C:/a/tree.obj.nel.gltf", sidecarPathOf("C:/a/tree.obj"));
+	EXPECT_EQ("C:/a/tree.glb.nel.gltf", sidecarPathOf("C:/a/tree.glb"));
+	EXPECT_EQ("C:/a/tree.nel.gltf", sidecarPathOf("C:/a/tree.gltf"));
+	EXPECT_EQ("C:/a/Tree.nel.gltf", sidecarPathOf("C:/a/Tree.GLTF"));
+	EXPECT_TRUE(isSidecarFileName(sidecarPathOf("C:/a/tree.gltf")));
 	NL3D::CMaterial a, b;
 	a.initLighted();
 	b.initLighted();

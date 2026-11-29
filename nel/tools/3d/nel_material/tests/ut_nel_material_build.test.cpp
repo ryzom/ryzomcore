@@ -416,8 +416,9 @@ TEST(NelMaterialBuild, UnsupportedAndCubeTexMaps)
 	CBuildReport report;
 	ASSERT_TRUE(build(p, m, info, &report));
 	EXPECT_EQ(m.getTexture(0), nullptr);
-	ASSERT_EQ(report.Warnings.size(), 1u);
+	ASSERT_EQ(report.Warnings.size(), 2u);
 	EXPECT_EQ(report.Warnings[0], "texmap class (0x7, 0x0) not supported");
+	EXPECT_EQ(report.Warnings[1], "cube texture with 4 of its 6 faces without a file name");
 	// An unsupported texmap has no UV channel: texgen, as the exporter always did
 	EXPECT_TRUE(m.getTexCoordGen(0));
 	ASSERT_EQ(info.RemapChannel.size(), 2u);
@@ -429,6 +430,36 @@ TEST(NelMaterialBuild, UnsupportedAndCubeTexMaps)
 	EXPECT_EQ(cube->getTexture(NL3D::CTextureCube::negative_x), nullptr);
 	EXPECT_EQ(cube->getWrapS(), NL3D::ITexture::Clamp);
 	EXPECT_EQ(cube->getMinFilter(), NL3D::ITexture::LinearMipMapOff);
+}
+
+TEST(NelMaterialBuild, TexMapsWithoutFilesWarn)
+{
+	// a bitmap, a multi bitmap and a cube without a file each say so, as the one texmap of a slot
+	const NLMTL::TTexMapKind kinds[] = { TexMapBitmap, TexMapMultiBitmap, TexMapCube };
+	const char *warnings[] = { "bitmap texture without file name", "multi bitmap texture without file names", "cube texture without file names" };
+	for (uint k = 0; k < 3; ++k)
+	{
+		SCOPED_TRACE(warnings[k]);
+		CMaterialParams p = bitmapMaterial(ShaderNormal);
+		p.Slots[0].resetTexMap();
+		p.Slots[0].Kind = kinds[k];
+		CMaterial m;
+		SMaterialInfo info;
+		CBuildReport report;
+		ASSERT_TRUE(build(p, m, info, &report));
+		ASSERT_EQ(report.Warnings.size(), 1u);
+		EXPECT_EQ(report.Warnings[0], warnings[k]);
+	}
+	// a multi bitmap with one file set builds without a word
+	CMaterialParams p = bitmapMaterial(ShaderNormal);
+	p.Slots[0].resetTexMap();
+	p.Slots[0].Kind = TexMapMultiBitmap;
+	p.Slots[0].MultiFiles[2] = "c.tga";
+	CMaterial m;
+	SMaterialInfo info;
+	CBuildReport report;
+	ASSERT_TRUE(build(p, m, info, &report));
+	EXPECT_TRUE(report.Warnings.empty()) << report.Warnings[0];
 }
 
 TEST(NelMaterialBuild, CheckValues)

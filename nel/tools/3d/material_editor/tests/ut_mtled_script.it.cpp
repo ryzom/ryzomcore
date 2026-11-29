@@ -261,7 +261,7 @@ TEST(CUTMtledScript, realModelEditUndoSave)
 	                  << "expect-param pOpacity 0.5"
 	                  << "save"
 	                  << "expect-dirty no"
-	                  << "expect-file props/crate.obj.materials.gltf"
+	                  << "expect-file props/crate.obj.nel.gltf"
 	                  << "select-model broken.fbx"
 	                  << "wait-failed"
 	                  << "quit",
@@ -275,7 +275,7 @@ TEST(CUTMtledScript, realModelEditUndoSave)
 	for (const QString &line : run.Lines)
 		failed = failed || line.startsWith("document-failed: " + project.file("props/broken.fbx"));
 	EXPECT_TRUE(failed);
-	EXPECT_TRUE(QFileInfo::exists(project.file("props/crate.obj.materials.gltf")));
+	EXPECT_TRUE(QFileInfo::exists(project.file("props/crate.obj.nel.gltf")));
 }
 
 TEST(CUTMtledScript, closingWithUnsavedEditsAsksTheScript)
@@ -299,7 +299,7 @@ TEST(CUTMtledScript, closingWithUnsavedEditsAsksTheScript)
 	EXPECT_EQ(run.Lines.count("close-question: crate.obj"), 2);
 	EXPECT_TRUE(run.Lines.contains("closed: no"));
 	EXPECT_TRUE(run.Lines.contains("closed: yes"));
-	EXPECT_TRUE(QFileInfo::exists(project.file("props/crate.obj.materials.gltf")));
+	EXPECT_TRUE(QFileInfo::exists(project.file("props/crate.obj.nel.gltf")));
 }
 
 TEST(CUTMtledScript, reviewWindowAt125Percent)

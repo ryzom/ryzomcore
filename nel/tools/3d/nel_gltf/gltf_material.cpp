@@ -35,6 +35,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include <nel/misc/common.h>
 #include <nel/misc/mem_stream.h>
 #include <nel/3d/texture_file.h>
 #include <nel/3d/texture_multi_file.h>
@@ -216,17 +217,40 @@ static bool textureToExtras(const ITexture *tex, CJsonValue &extras, const std::
 		// duplication in buildATexture). Verify that invariant and encode the single source.
 		CTextureCube *ncc = const_cast<CTextureCube *>(tc);
 		const ITexture *face0 = ncc->getTexture((CTextureCube::TFace)0);
-		if (!face0)
-		{
-			if (err) *err = "cube texture with empty face";
-			return false;
-		}
-		for (uint i = 1; i < 6; ++i)
+		static const char *s_Remedy = ": the nel_* keys hold one texture for all six faces of a cube; give the six faces the same file";
+		for (uint i = 0; i < 6; ++i)
 		{
 			ITexture *fi = ncc->getTexture((CTextureCube::TFace)i);
-			if (!fi || fi->getClassName() != const_cast<ITexture *>(face0)->getClassName())
+			if (!fi)
 			{
-				if (err) *err = "cube texture faces are not uniform";
+				if (err) *err = NLMISC::toString("cube texture whose face %u has no texture", i) + s_Remedy;
+				return false;
+			}
+			if (fi->getClassName() != const_cast<ITexture *>(face0)->getClassName())
+			{
+				if (err) *err = NLMISC::toString("cube texture whose face %u is a texture of another class than face 0", i) + s_Remedy;
+				return false;
+			}
+			std::vector<std::string> names, names0;
+			if (const CTextureFile *file = dynamic_cast<const CTextureFile *>(fi))
+			{
+				names.push_back(file->getFileName());
+				names0.push_back(static_cast<const CTextureFile *>(face0)->getFileName());
+			}
+			else if (const CTextureMultiFile *multi = dynamic_cast<const CTextureMultiFile *>(fi))
+			{
+				const CTextureMultiFile *multi0 = static_cast<const CTextureMultiFile *>(face0);
+				for (uint k = 0; k < multi->getNumFileName(); ++k)
+					names.push_back(multi->getFileName(k));
+				for (uint k = 0; k < multi0->getNumFileName(); ++k)
+					names0.push_back(multi0->getFileName(k));
+			}
+			if (names != names0)
+			{
+				if (err)
+					*err = NLMISC::toString("cube texture whose face %u is '%s' and face 0 '%s'", i, names.empty() ? "" : names[0].c_str(),
+					           names0.empty() ? "" : names0[0].c_str())
+					    + s_Remedy;
 				return false;
 			}
 		}

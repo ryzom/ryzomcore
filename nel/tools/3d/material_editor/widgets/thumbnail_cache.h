@@ -60,7 +60,8 @@ struct SThumbnail
 ///    be read, is made again and replaced. Cache files are written whole or not at all.
 ///  - A cache folder that cannot be created or written is reported once through cacheError() with the path, what
 ///    failed and the remedy. From then on thumbnails are made in memory only; no other location is tried. An empty
-///    folder name means no cache, which is no error.
+///    folder name means no cache, which is no error. One cache file that cannot be written (another program holds
+///    it) is reported with its name, and the cache stays on for the others.
 ///  - Pictures are read with NLMISC::CBitmap::loadUntrusted(), so a corrupt file is refused instead of ending the
 ///    process. Compressed (DDS) and 8 bit pictures are converted to RGBA before they are resampled. A file that cannot
 ///    be read gets a broken thumbnail and the reason; broken thumbnails are not cached.

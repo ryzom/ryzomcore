@@ -96,11 +96,16 @@ public:
 	/// The store, for the parts that keep their own keys in it (the open rollouts).
 	QSettings *store() const { return m_Store; }
 
+	/// The values read so far that were not usable (the key, the file, the value, what is used
+	/// instead), once each; the list is empty afterwards. The window shows them.
+	QStringList takeProblems();
+
 signals:
 	void changed();
 
 private:
 	QSettings *m_Store;
+	mutable QStringList m_Problems;
 };
 
 #endif // NL_MATERIAL_EDITOR_EDITOR_SETTINGS_H

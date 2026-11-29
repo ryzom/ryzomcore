@@ -282,6 +282,16 @@ TEST(CUTMtledNavigation, wheelStepsTowardTheTarget)
 	}
 }
 
+TEST(CUTMtledNavigation, altWheelZoomsAsTheWheel)
+{
+	// With Alt held, the platform turns the vertical wheel into a horizontal one: its x is the step
+	EXPECT_EQ(120, CNavInput::wheelDelta(QPoint(0, 120), Qt::NoModifier));
+	EXPECT_EQ(-120, CNavInput::wheelDelta(QPoint(-120, 0), Qt::AltModifier));
+	EXPECT_EQ(120, CNavInput::wheelDelta(QPoint(120, 0), Qt::AltModifier | Qt::ControlModifier));
+	EXPECT_EQ(60, CNavInput::wheelDelta(QPoint(30, 60), Qt::AltModifier)) << "a vertical step is the step, Alt or not";
+	EXPECT_EQ(0, CNavInput::wheelDelta(QPoint(120, 0), Qt::NoModifier)) << "a horizontal scroll without Alt is no zoom";
+}
+
 TEST(CUTMtledNavigation, keysFrameAndStepThroughTheViews)
 {
 	CNavPair pair;

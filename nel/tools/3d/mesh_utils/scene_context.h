@@ -24,7 +24,8 @@
 #include <nel/misc/types_nl.h>
 
 #include "mesh_utils.h"
-#include "scene_meta.h"
+#include "material_sidecar.h"
+#include "nel_sidecar.h"
 
 #include <nel/misc/sstring.h>
 #include <nel/pipeline/tool_logger.h>
@@ -76,11 +77,15 @@ struct CMeshUtilsContext
 	NLPIPELINE::CToolLogger ToolLogger;
 
 	const NL_SCENE_INTERNAL_TYPE *InternalScene;
-	CSceneMeta SceneMeta;
 
 	// Materials sidecar entries (name -> reconstructed CMaterial), from --materials files.
 	// Named scene materials resolve here first; see material_sidecar.h.
 	TMaterialMap SidecarMaterials;
+	// The NeL material of each scene material name, as assimpMaterials bound it (from a sidecar, or
+	// converted from the scene material)
+	TMaterialMap Materials;
+	// The node properties of the model's NeL sidecar (defaults without one)
+	TNodePropertiesMap NodeProperties;
 
 	TNodeContextMap Nodes; // Impl note: Should never end up containing the scene root node.
 

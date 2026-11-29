@@ -30,6 +30,7 @@
 
 #include <algorithm>
 
+#include <nel/misc/common.h>
 #include <nel/misc/debug.h>
 #include <nel/misc/path.h>
 #include <nel/misc/config_file.h>
@@ -44,6 +45,7 @@ TPathString CProjectConfig::s_ProjectConfigPath;
 std::string CProjectConfig::s_ProjectRoot;
 std::vector<NLMISC::CConfigFile *> CProjectConfig::s_ConfigFiles;
 std::vector<TPathString> CProjectConfig::s_ConfigPaths;
+std::vector<std::string> CProjectConfig::s_Problems;
 CProjectConfig CProjectConfig::s_Instance;
 uint32 CProjectConfig::s_AssetConfigModification;
 uint32 CProjectConfig::s_ProjectConfigModification;
@@ -202,7 +204,20 @@ bool CProjectConfig::init(const std::string &asset, Flags flags, bool partial)
 		const std::string &cfgPath = *it + "nel.cfg";
 		CConfigFile *cfgFile = new CConfigFile();
 		cfgFile->load(cfgPath);
-		std::string identifier = cfgFile->getVar("Identifier").asString();
+		CConfigFile::CVar *identifierVar = cfgFile->getVarPtr("Identifier");
+		std::string identifier;
+		if (identifierVar && identifierVar->Type == CConfigFile::CVar::T_STRING && identifierVar->size() == 1)
+			identifier = identifierVar->asString();
+		if (identifier.empty())
+		{
+			// The rest of the file is used; only what the identifier is for cannot be done
+			s_Problems.push_back(toString("'%s' has no Identifier, so the environment variable that names its folder is not set; "
+			                              "add a line Identifier = \"<project name>\"; to the file",
+			    cfgPath.c_str()));
+			nlwarning("%s", s_Problems.back().c_str());
+			s_ConfigFiles.push_back(cfgFile);
+			continue;
+		}
 		if (configFiles.find(identifier) != configFiles.end()) // Identifier already exists
 		{
 			if (dir == rootPath)
@@ -284,6 +299,12 @@ void CProjectConfig::release()
 	s_ProjectName.clear();
 	s_ProjectRoot.clear();
 	s_ConfigPaths.clear();
+	s_Problems.clear();
+}
+
+void CProjectConfig::getProblems(std::vector<std::string> &problems)
+{
+	problems.insert(problems.end(), s_Problems.begin(), s_Problems.end());
 }
 
 std::string CProjectConfig::getAssetRoot()

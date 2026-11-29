@@ -410,10 +410,11 @@ TEST(CUTMaxShapeBuild, DatabaseRootIsReset)
 	EXPECT_TRUE(DBPATH::defaultRoot().empty());
 }
 
-TEST(CUTMaxShapeBuild, OpenOtherFileThenTheFirstAgainAfterItChanged)
+TEST(CUTMaxShapeBuild, BuildsANodeSubsetAgainAndRefusesATruncatedFile)
 {
-	// File A, file B, then A again after it was rewritten: each build reads the scene it is given and
-	// nothing of the one before
+	// One scene built whole and then without its first node; the file truncated on disk does not
+	// load, and once restored it builds the same shapes as the first time (two different files and
+	// the caches: AnotherFileThenTheFirstAgainAfterItChanged)
 	CScratchDir scratch("max_shape_build_reopen");
 	std::string a = scratch.dir() + "a.max";
 	ASSERT_TRUE(NLMISC::CFile::copyFile(a, s_Street));
@@ -426,7 +427,7 @@ TEST(CUTMaxShapeBuild, OpenOtherFileThenTheFirstAgainAfterItChanged)
 	std::vector<uint8> firstA;
 	std::string err;
 	ASSERT_TRUE(NLGLTF::shapeToExportFileBytes(shapesA.Shapes[0].Shape, firstA, &err));
-	// B: a scene with one node removed from the build (the first node built from A), i.e. other content
+	// The same scene without its first node
 	MAXSHAPE::SSceneBuildOptions bOptions;
 	for (size_t i = 1; i < shapesA.Shapes.size(); ++i)
 		bOptions.OnlyNodes.push_back(shapesA.Shapes[i].Node);
@@ -715,6 +716,92 @@ TEST_F(CUTMaxShapeCorpus, XRefCacheFollowsTheReferencedFile)
 		EXPECT_TRUE(a == b) << back.Shapes[i].NodeName;
 	}
 	freeScene(lm);
+}
+
+namespace {
+
+/// The bytes of every shape of a build, by node name.
+std::map<std::string, std::vector<uint8>> shapeBytesByNode(const MAXSHAPE::SSceneShapes &shapes)
+{
+	std::map<std::string, std::vector<uint8>> bytes;
+	for (size_t i = 0; i < shapes.Shapes.size(); ++i)
+	{
+		std::string err;
+		EXPECT_TRUE(NLGLTF::shapeToExportFileBytes(shapes.Shapes[i].Shape, bytes[shapes.Shapes[i].NodeName], &err)) << err;
+	}
+	return bytes;
+}
+
+/// Loads a file, builds it whole and frees the scene; the shapes by node name.
+bool buildFile(const std::string &path, std::map<std::string, std::vector<uint8>> &bytes)
+{
+	PMAXLOAD::SLoadedMax lm;
+	if (!load(path, lm))
+		return false;
+	MAXSHAPE::SSceneShapes shapes;
+	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), shapes);
+	bytes = shapeBytesByNode(shapes);
+	freeScene(lm);
+	return true;
+}
+
+/// Writes bytes over a file and moves its modification time on, as a save does.
+void rewrite(const std::string &path, const std::vector<uint8> &bytes)
+{
+	const uint32 mtime = NLMISC::CFile::getFileModificationDate(path);
+	FILE *f = NLMISC::nlfopen(path, "wb");
+	ASSERT_TRUE(f != NULL);
+	fwrite(&bytes[0], 1, bytes.size(), f);
+	fclose(f);
+	NLMISC::CFile::setFileModificationDate(path, mtime + 10);
+}
+
+} // namespace
+
+TEST_F(CUTMaxShapeCorpus, AnotherFileThenTheFirstAgainAfterItChanged)
+{
+	// A, a scene with XRef objects (their scenes go into the cache), is built and freed; B, another
+	// file, is built and holds nothing of A; then A is rewritten in place (with B's content) and
+	// opened again: it builds what the file now holds, and once restored what it held at first,
+	// while the scenes A references stay cached
+	CScratchDir scratch("max_shape_build_two_files");
+	const std::string a = scratch.mkdir("graphics") + CORPUS_XREF;
+	NLMISC::CFile::createDirectoryTree(NLMISC::CFile::getPath(a));
+	ASSERT_TRUE(NLMISC::CFile::copyFile(a, m_Graphics + CORPUS_XREF));
+	const std::string b = m_Graphics + CORPUS_STATIC_MESH;
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	MAXSHAPE::resetSceneCaches();
+
+	std::map<std::string, std::vector<uint8>> firstA, fromB, aAsB, aAgain, bAlone;
+	ASSERT_TRUE(buildFile(a, firstA));
+	ASSERT_FALSE(firstA.empty());
+	std::vector<std::string> referenced;
+	PMAXLOAD::cachedFiles(referenced);
+	ASSERT_FALSE(referenced.empty()) << "A references no other scene";
+
+	ASSERT_TRUE(buildFile(b, fromB));
+	ASSERT_FALSE(fromB.empty());
+	for (std::map<std::string, std::vector<uint8>>::const_iterator it = fromB.begin(); it != fromB.end(); ++it)
+		EXPECT_TRUE(firstA.find(it->first) == firstA.end()) << it->first << ": a node of A in the build of B";
+	// B built with nothing cached gives the same shapes
+	MAXSHAPE::resetSceneCaches();
+	ASSERT_TRUE(buildFile(b, bAlone));
+	EXPECT_TRUE(bAlone == fromB) << "the build of B depends on what was built before";
+	ASSERT_TRUE(buildFile(a, firstA));
+
+	// A holds B's content now; the scenes A referenced did not change and stay
+	const std::vector<uint8> original = fileBytes(a);
+	rewrite(a, fileBytes(b));
+	EXPECT_EQ(0u, MAXSHAPE::dropChangedSceneCaches());
+	for (size_t i = 0; i < referenced.size(); ++i)
+		EXPECT_TRUE(PMAXLOAD::isCachedFile(referenced[i])) << referenced[i];
+	ASSERT_TRUE(buildFile(a, aAsB));
+	EXPECT_TRUE(aAsB == fromB) << "A opened again builds what the file holds now";
+
+	// restored: what A held at first
+	rewrite(a, original);
+	ASSERT_TRUE(buildFile(a, aAgain));
+	EXPECT_TRUE(aAgain == firstA);
 }
 
 // ---------------------------------------------------------------------------------------------

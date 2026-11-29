@@ -71,11 +71,16 @@ public:
 	/// The title, the material's own when one is shown.
 	void setTitle(const QString &title);
 	QString title() const;
-	/// The text under the title: the read-only reason and the problems; empty when none.
+	/// The text under the title: the read-only reason, the problems and the messages of the last save;
+	/// empty when none.
 	QString messageText() const;
+	/// What the last save of the shown model reported (what it kept as it was and why, what it could
+	/// not keep in step): listed under the material's own messages until the next save or another model.
+	void setSaveMessages(const QStringList &lines);
+	const QStringList &saveMessages() const { return m_SaveMessages; }
 
-	/// The bar of a file that changed on disk since it was loaded.
-	void setDiskChanged(bool changed, const QString &fileName = QString());
+	/// The bar of a file that changed on disk since it was loaded; Overwrite needs edits to write.
+	void setDiskChanged(bool changed, const QString &fileName = QString(), bool hasEdits = true);
 	bool isDiskBarVisible() const;
 	QPushButton *reloadButton() const { return m_Reload; }
 	QPushButton *overwriteButton() const { return m_Overwrite; }
@@ -102,6 +107,7 @@ private:
 	QLabel *m_Message;
 	/// The text of m_Message without its colours.
 	QString m_MessageText;
+	QStringList m_SaveMessages;
 	QFrame *m_DiskBar;
 	QLabel *m_DiskText;
 	QPushButton *m_Reload;

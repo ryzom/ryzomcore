@@ -35,14 +35,24 @@
 
 #include <nel/misc/types_nl.h>
 
+#include <map>
 #include <string>
 #include <vector>
 
-#include "scene_meta.h" // TMaterialMap
+#include <nel/misc/smart_ptr.h>
+#include <nel/misc/sstring.h>
+#include <nel/3d/material.h>
 
 namespace NLPIPELINE {
 	class CToolLogger;
 }
+
+namespace NLGLTF {
+class CJsonValue;
+}
+
+/// NeL materials by the name of a scene material.
+typedef std::map<NLMISC::CSString, NLMISC::CSmartPtr<NL3D::CMaterial> > TMaterialMap;
 
 /// Load material sidecar .gltf files into `out` (name -> reconstructed CMaterial). Later files
 /// override earlier ones (info-logged). Entries without a name or without nel_* extras are
@@ -50,6 +60,13 @@ namespace NLPIPELINE {
 /// hard error — the sidecar is corrupt or outdated. Returns false on hard error.
 bool loadMaterialSidecars(const std::vector<std::string> &paths, TMaterialMap &out,
                           NLPIPELINE::CToolLogger &logger, const std::string &sourceFilePath);
+
+/// The same for one sidecar read already (json), its entries over those in out; what it tells goes in
+/// messages too when given. Without required, a sidecar without materials (no "materials" member, or
+/// an empty one) adds nothing and is fine: the NeL sidecar of a model may hold only nodes.
+bool addSidecarMaterials(const NLGLTF::CJsonValue &json, const std::string &path, TMaterialMap &out,
+    NLPIPELINE::CToolLogger &logger, const std::string &sourceFilePath, bool required,
+    std::vector<std::string> *messages = NULL);
 
 #endif /* NL_MESH_UTILS_MATERIAL_SIDECAR_H */
 

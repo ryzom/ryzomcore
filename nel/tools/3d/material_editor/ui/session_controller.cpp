@@ -36,6 +36,7 @@
 #include <QMessageBox>
 #include <QProcess>
 #include <QPushButton>
+#include <QTimer>
 #include <QUndoGroup>
 #include <QUndoStack>
 #include <QUrl>
@@ -108,6 +109,8 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 		onDriverReady();
 	connect(viewport, &CViewportWidget::driverReady, this, &CSessionController::onDriverReady);
 	connect(viewport, &CViewportWidget::frameStarted, m_Scene, &CSceneBinding::beforeFrame);
+	// the samples are drawn at the display scale of the window, which can change while it runs
+	connect(viewport, &CViewportWidget::pixelRatioChanged, this, [this](qreal ratio) { m_Grid->setPixelRatio(ratio); });
 	connect(viewport, &CViewportWidget::clicked, this, &CSessionController::onViewClicked);
 
 	connect(m_Session, &IDocumentSession::loadStarted, this, &CSessionController::onLoadStarted);
@@ -314,6 +317,7 @@ void CSessionController::activate(IEditorDocument *document)
 		m_Window->undoGroup()->setActiveStack(nullptr);
 	}
 	m_Window->setDocumentTitle(document ? document->path() : QString(), document && document->isDirty());
+	m_Window->materialPanel()->setSaveMessages(document ? document->saveMessages() : QStringList());
 	updateDiskBar();
 	updateActions();
 }
@@ -441,7 +445,11 @@ void CSessionController::updateDirty(IEditorDocument *document)
 	const bool dirty = document->isDirty();
 	m_Window->setModelState(document->path(), dirty ? ModelDirty : ModelClean, dirty ? QString("Unsaved edits") : QString());
 	if (document == m_Active)
+	{
 		m_Window->setDocumentTitle(document->path(), dirty);
+		// Overwrite needs edits to write
+		updateDiskBar();
+	}
 	updateActions();
 }
 
@@ -484,7 +492,20 @@ void CSessionController::updateActions()
 void CSessionController::updateDiskBar()
 {
 	const bool changed = m_Active && m_Active->isChangedOnDisk();
-	m_Window->materialPanel()->setDiskChanged(changed, m_Active ? fileNameOf(m_Active->path()) : QString());
+	m_Window->materialPanel()->setDiskChanged(changed, m_Active ? fileNameOf(m_Active->path()) : QString(), m_Active && m_Active->isDirty());
+}
+
+void CSessionController::showSaveMessages(IEditorDocument *document)
+{
+	// The one place where what a save said besides its result reaches the user: the status line,
+	// and the messages of the Material panel while the model is shown
+	if (!document)
+		return;
+	const QStringList lines = document->saveMessages();
+	if (document == m_Active)
+		m_Window->materialPanel()->setSaveMessages(lines);
+	if (!lines.isEmpty())
+		m_Window->showError(QString("%1: %2").arg(fileNameOf(document->path()), lines.join(" ")));
 }
 
 void CSessionController::onWindowActivated()
@@ -516,10 +537,13 @@ bool CSessionController::saveDocument(IEditorDocument *document, QString &error)
 		if (document->isChangedOnDisk() && document == m_Active)
 			updateDiskBar();
 		error = QString("%1 was not saved: %2").arg(fileNameOf(document->path()), error);
+		if (document == m_Active)
+			m_Window->materialPanel()->setSaveMessages(document->saveMessages());
 		return false;
 	}
 	m_Window->showHint(QString("%1 saved").arg(fileNameOf(document->path())), 5000);
 	updateDirty(document);
+	showSaveMessages(document);
 	return true;
 }
 
@@ -555,6 +579,32 @@ bool CSessionController::revertActive(QString &error)
 		return false;
 	}
 	IEditorDocument *document = m_Active;
+	if (document->isDirty())
+	{
+		// the edits and their undo steps go: asked once, as closing asks
+		QUndoStack *stack = document->undoStack();
+		const int steps = stack ? (stack->cleanIndex() >= 0 ? qAbs(stack->index() - stack->cleanIndex()) : stack->count()) : 0;
+		bool drop = false;
+		if (m_RevertQuestion)
+		{
+			drop = m_RevertQuestion(fileNameOf(document->path()), steps);
+		}
+		else
+		{
+			QMessageBox box(QMessageBox::Warning, "NeL Material Editor",
+			    QString("Drop the unsaved edits of %1 (%2 %3) and load the file again? This cannot be undone.")
+			        .arg(fileNameOf(document->path()))
+			        .arg(steps)
+			        .arg(steps == 1 ? QString("step") : QString("steps")),
+			    QMessageBox::NoButton, m_Window);
+			QPushButton *dropButton = box.addButton("Drop the Edits", QMessageBox::DestructiveRole);
+			box.addButton(QMessageBox::Cancel);
+			box.exec();
+			drop = box.clickedButton() == dropButton;
+		}
+		if (!drop)
+			return true;
+	}
 	if (!document->revert(error))
 	{
 		error = QString("%1 was not loaded again: %2").arg(fileNameOf(document->path()), error);
@@ -581,6 +631,7 @@ bool CSessionController::overwriteActive(QString &error)
 	m_Window->showHint(QString("%1 saved over the file on disk").arg(fileNameOf(m_Active->path())), 5000);
 	updateDirty(m_Active);
 	updateDiskBar();
+	showSaveMessages(m_Active);
 	return true;
 }
 
@@ -623,13 +674,23 @@ bool CSessionController::confirmClose()
 // ---------------------------------------------------------------------------------------------
 // Textures
 
+void CSessionController::setThumbnailFolder(const QString &folder)
+{
+	m_ThumbnailFolder = folder;
+	m_Thumbnails.reset();
+}
+
 bool CSessionController::chooseTexture(QWidget *parent, const QString &title, const QString &currentFile, QString &chosen)
 {
-	if (!m_Thumbnails)
+	// thumbnails at the display scale of the window, so that they are sharp at 125 and 150 %
+	const int size = qRound(NLMTLUI::CThumbnailCache::DefaultSize * qMax<qreal>(1.0, m_Window->devicePixelRatioF()));
+	if (!m_Thumbnails || m_Thumbnails->thumbnailSize() != size)
 	{
 		// the 2016 rule: the per-user NeL application directory
-		const QString cache = QString::fromUtf8(NLMISC::CPath::getApplicationDirectory("NeL").c_str()) + "cache/thumbnails/";
-		m_Thumbnails.reset(new NLMTLUI::CThumbnailCache(cache));
+		const QString cache = m_ThumbnailFolder.isNull()
+		    ? QString::fromUtf8(NLMISC::CPath::getApplicationDirectory("NeL").c_str()) + "cache/thumbnails/"
+		    : m_ThumbnailFolder;
+		m_Thumbnails.reset(new NLMTLUI::CThumbnailCache(cache, size));
 		connect(m_Thumbnails.get(), &NLMTLUI::CThumbnailCache::cacheError, m_Window, &CMainWindow::showError);
 	}
 	CDialogSettings settings(m_Settings);
@@ -641,6 +702,8 @@ bool CSessionController::chooseTexture(QWidget *parent, const QString &title, co
 	dialog.setSettings(&settings);
 	if (!currentFile.isEmpty())
 		dialog.setCurrentFile(currentFile);
+	if (m_DialogObserver)
+		QTimer::singleShot(0, &dialog, [this, &dialog]() { m_DialogObserver(dialog); });
 	if (dialog.exec() != QDialog::Accepted)
 		return false;
 	chosen = dialog.selectedFile();

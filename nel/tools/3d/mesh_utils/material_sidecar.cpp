@@ -29,12 +29,14 @@
 
 #include <set>
 
+#include <nel/misc/common.h>
 #include <nel/misc/debug.h>
 #include <nel/misc/file.h>
 #include <nel/pipeline/tool_logger.h>
 
 #include "../nel_gltf/json_value.h"
 #include "../nel_gltf/gltf_material.h"
+#include "nel_sidecar.h"
 
 using namespace NLMISC;
 using namespace NL3D;
@@ -70,14 +72,29 @@ bool loadMaterialSidecars(const std::vector<std::string> &paths, TMaterialMap &o
 			return false;
 		}
 
+		if (!addSidecarMaterials(json, path, out, logger, sourceFilePath, true))
+			return false;
+	}
+	return true;
+}
+
+bool addSidecarMaterials(const CJsonValue &json, const std::string &path, TMaterialMap &out,
+    NLPIPELINE::CToolLogger &logger, const std::string &sourceFilePath, bool required,
+    std::vector<std::string> *messages)
+{
+	{
 		const CJsonValue *mats = json.get("materials");
+		// the NeL sidecar of a model may hold no material (its nodes only)
+		if (!required && (!mats || (mats->isArray() && !mats->size())))
+			return true;
 		if (!mats || !mats->isArray() || !mats->size())
 		{
-			tlerror(logger, sourceFilePath.c_str(),
-				"Materials sidecar '%s' has no materials array", path.c_str());
+			tellSidecarProblem(logger, sourceFilePath, true,
+			    toString("Materials sidecar '%s' has no materials array", path.c_str()), messages);
 			return false;
 		}
 
+		std::string err;
 		std::set<std::string> seenInFile;
 		for (size_t i = 0; i < mats->size(); ++i)
 		{
@@ -85,31 +102,34 @@ bool loadMaterialSidecars(const std::vector<std::string> &paths, TMaterialMap &o
 			std::string name = m->getString("name", "");
 			if (name.empty())
 			{
-				tlwarning(logger, sourceFilePath.c_str(),
-					"Materials sidecar '%s' entry %u has no name; entry ignored (binding is by name, never positional)",
-					path.c_str(), (uint)i);
+				tellSidecarProblem(logger, sourceFilePath, false,
+				    toString("Materials sidecar '%s' entry %u has no name; entry ignored (binding is by name, never positional)",
+				        path.c_str(), (uint)i),
+				    messages);
 				continue;
 			}
 			if (!seenInFile.insert(name).second)
 			{
-				tlerror(logger, sourceFilePath.c_str(),
-					"Materials sidecar '%s' has duplicate material name '%s'", path.c_str(), name.c_str());
+				tellSidecarProblem(logger, sourceFilePath, true,
+				    toString("Materials sidecar '%s' has duplicate material name '%s'", path.c_str(), name.c_str()), messages);
 				return false;
 			}
 			const CJsonValue *ex = m->get("extras");
 			if (!ex || !ex->get("nel_flags"))
 			{
-				tlwarning(logger, sourceFilePath.c_str(),
-					"Materials sidecar '%s' material '%s' has no nel_* extras; entry ignored",
-					path.c_str(), name.c_str());
+				tellSidecarProblem(logger, sourceFilePath, false,
+				    toString("Materials sidecar '%s' material '%s' has no nel_* extras; entry ignored",
+				        path.c_str(), name.c_str()),
+				    messages);
 				continue;
 			}
 			CSmartPtr<CMaterial> mat = new CMaterial();
 			if (!materialFromExtras(*ex, *mat, &err))
 			{
-				tlerror(logger, sourceFilePath.c_str(),
-					"Materials sidecar '%s' material '%s' failed to reconstruct: %s",
-					path.c_str(), name.c_str(), err.c_str());
+				tellSidecarProblem(logger, sourceFilePath, true,
+				    toString("Materials sidecar '%s' material '%s' failed to reconstruct: %s",
+				        path.c_str(), name.c_str(), err.c_str()),
+				    messages);
 				return false;
 			}
 			TMaterialMap::iterator it = out.find(name);

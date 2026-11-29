@@ -22,6 +22,7 @@
 #include <nel/misc/types_nl.h>
 #include "mesh_utils.h"
 
+#include <nel/misc/config_file.h>
 #include <nel/misc/debug.h>
 #include <nel/pipeline/tool_logger.h>
 #include <nel/pipeline/project_config.h>
@@ -32,12 +33,11 @@
 #include <nel/misc/string_common.h>
 
 #include <algorithm>
+#include <set>
 
 #include <nel/3d/shape.h>
 #include <nel/3d/mesh.h>
 #include <nel/3d/texture_file.h>
-
-#include "scene_meta.h"
 
 #include <assimp/postprocess.h>
 #include <assimp/scene.h>
@@ -52,10 +52,14 @@
 #include "assimp_skel.h"
 #include "gltf_nel_scene.h"
 #include "material_sidecar.h"
+#include "nel_sidecar.h"
+
+#include "../nel_gltf/json_value.h"
 
 CMeshUtilsSettings::CMeshUtilsSettings()
 	: IgnoreNelExtras(false)
 	, MaterialHook(NULL)
+	, ModelSidecar(true)
 {
 	/*ShapeDirectory = "shape";
 	IGDirectory = "ig";
@@ -95,14 +99,20 @@ void importShapes(CMeshUtilsContext &context, const aiNode *node)
 	else if (node != context.InternalScene->mRootNode)
 	{
 		CNodeContext &nodeContext = context.Nodes[node->mName.C_Str()];
-		CNodeMeta &nodeMeta = context.SceneMeta.Nodes[node->mName.C_Str()];
-		if (nodeMeta.ExportMesh == TMeshShape && nodeMeta.InstanceName.empty())
+		const CNodeProperties *properties = findNodeProperties(context.NodeProperties, node->mName.C_Str());
+		if (node->mNumMeshes && properties && !properties->Shape)
 		{
-			if (node->mNumMeshes)
-			{
-				nldebug("Shape '%s' found containing '%u' meshes", node->mName.C_Str(), node->mNumMeshes);
-				assimpShape(context, nodeContext);
-			}
+			nldebug("Shape '%s' not built: nel_shape is false in the sidecar", node->mName.C_Str());
+		}
+		else if (node->mNumMeshes && properties && !properties->InstanceName.empty())
+		{
+			nldebug("Shape '%s' not built: it is the instance '%s' (nel_instance_name in the sidecar)", node->mName.C_Str(),
+			    properties->InstanceName.c_str());
+		}
+		else if (node->mNumMeshes)
+		{
+			nldebug("Shape '%s' found containing '%u' meshes", node->mName.C_Str(), node->mNumMeshes);
+			assimpShape(context, nodeContext);
 		}
 	}
 
@@ -175,33 +185,6 @@ void flagAssimpBones(CMeshUtilsContext &context)
 	// TODO
 }
 
-void flagRecursiveBones(CMeshUtilsContext &context, CNodeContext &nodeContext, bool autoStop = false)
-{
-	nodeContext.IsBone = true;
-	const aiNode *node = nodeContext.InternalNode;
-	nlassert(node);
-	for (unsigned int i = 0; i < node->mNumChildren; ++i)
-	{
-		CNodeContext &ctx = context.Nodes[node->mName.C_Str()];
-		if (autoStop && ctx.IsBone)
-			continue;
-		flagRecursiveBones(context, ctx);
-	}
-}
-
-void flagMetaBones(CMeshUtilsContext &context)
-{
-	for (TNodeContextMap::iterator it(context.Nodes.begin()), end(context.Nodes.end()); it != end; ++it)
-	{
-		CNodeContext &ctx = it->second;
-		CNodeMeta &meta = context.SceneMeta.Nodes[it->first];
-		if (meta.ExportBone == TBoneForce)
-			ctx.IsBone = true;
-		else if (meta.ExportBone == TBoneRoot)
-			flagRecursiveBones(context, ctx);
-	}
-}
-
 void flagLocalParentBones(CMeshUtilsContext &context, CNodeContext &nodeContext)
 {
 	const aiNode *node = nodeContext.InternalNode;
@@ -219,48 +202,14 @@ void flagAllParentBones(CMeshUtilsContext &context, CNodeContext &nodeContext, b
 	}
 }
 
-bool hasIndirectParentBone(CMeshUtilsContext &context, CNodeContext &nodeContext)
-{
-	const aiNode *parent = nodeContext.InternalNode;
-	while (parent = parent->mParent) if (parent->mName.length && parent != context.InternalScene->mRootNode)
-		if (context.Nodes[parent->mName.C_Str()].IsBone) return true;
-	return false;
-}
-
 void flagExpandedBones(CMeshUtilsContext &context)
 {
-	switch (context.SceneMeta.SkeletonMode)
+	// The skeleton reaches from the bones the meshes use up to a direct child of the scene root
+	for (TNodeContextMap::iterator it(context.Nodes.begin()), end(context.Nodes.end()); it != end; ++it)
 	{
-	case TSkelLocal:
-		for (TNodeContextMap::iterator it(context.Nodes.begin()), end(context.Nodes.end()); it != end; ++it)
-		{
-			CNodeContext &nodeContext = it->second;
-			if (nodeContext.IsBone && hasIndirectParentBone(context, nodeContext))
-				flagAllParentBones(context, nodeContext, true);
-		}
-		break;
-	case TSkelRoot:
-		for (TNodeContextMap::iterator it(context.Nodes.begin()), end(context.Nodes.end()); it != end; ++it)
-		{
-			CNodeContext &nodeContext = it->second;
-			if (nodeContext.IsBone)
-				flagAllParentBones(context, nodeContext, true);
-		}
-		break;
-	case TSkelFull:
-		for (TNodeContextMap::iterator it(context.Nodes.begin()), end(context.Nodes.end()); it != end; ++it)
-		{
-			CNodeContext &nodeContext = it->second;
-			if (nodeContext.IsBone)
-				flagAllParentBones(context, nodeContext, true);
-		}
-		for (TNodeContextMap::iterator it(context.Nodes.begin()), end(context.Nodes.end()); it != end; ++it)
-		{
-			CNodeContext &nodeContext = it->second;
-			if (nodeContext.IsBone)
-				flagRecursiveBones(context, nodeContext, true);
-		}
-		break;
+		CNodeContext &nodeContext = it->second;
+		if (nodeContext.IsBone)
+			flagAllParentBones(context, nodeContext, true);
 	}
 }
 
@@ -307,7 +256,7 @@ void exportShapes(CMeshUtilsContext &context)
 								}
 								else
 								{
-									// TODO: Move this warning into nelmeta serialization so it's shown before export
+									// TODO: Warn when the materials are bound, so that it is shown before export
 									tlwarning(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
 										"Texture '%s' referenced in material but not found in the database search paths", fileName.c_str());
 								}
@@ -332,6 +281,7 @@ struct CMeshUtilsScene::CImpl
 	bool Imported;
 	bool Built;
 	std::string Error;
+	std::vector<std::string> Messages;
 	std::vector<CMeshUtilsShape> Shapes;
 
 	CImpl()
@@ -370,6 +320,11 @@ const CMeshUtilsSettings &CMeshUtilsScene::settings() const
 const std::string &CMeshUtilsScene::error() const
 {
 	return m_Impl->Error;
+}
+
+const std::vector<std::string> &CMeshUtilsScene::messages() const
+{
+	return m_Impl->Messages;
 }
 
 const std::vector<CMeshUtilsMaterial> &CMeshUtilsScene::materials() const
@@ -431,13 +386,33 @@ bool importScene(CMeshUtilsScene &meshUtilsScene, const CMeshUtilsSettings &sett
 		context.ToolLogger.initError(settings.ToolErrorLog);
 	context.ToolLogger.writeDepend(NLPIPELINE::BUILD, "*", NLMISC::CPath::standardizePath(context.Settings.SourceFilePath, false).c_str()); // Base input file
 
-	// Apply database configuration
-	if (!NLPIPELINE::CProjectConfig::init(settings.SourceFilePath, 
-		NLPIPELINE::CProjectConfig::DatabaseTextureSearchPaths,
-		true))
+	// Apply database configuration. What it cannot use, and a configuration its reader refuses, is told;
+	// the import goes on without it
+	try
 	{
-		tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "Unable to find database.cfg in input path or any of its parents.");
-		// return EXIT_FAILURE; We can continue but the output will not be guaranteed...
+		if (!NLPIPELINE::CProjectConfig::init(settings.SourceFilePath,
+		        NLPIPELINE::CProjectConfig::DatabaseTextureSearchPaths,
+		        true))
+		{
+			tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "Unable to find database.cfg in input path or any of its parents.");
+			// return EXIT_FAILURE; We can continue but the output will not be guaranteed...
+		}
+		std::vector<std::string> problems;
+		NLPIPELINE::CProjectConfig::getProblems(problems);
+		for (uint i = 0; i < problems.size(); ++i)
+		{
+			tlwarning(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "%s", problems[i].c_str());
+			impl.Messages.push_back(problems[i]);
+		}
+	}
+	catch (const NLMISC::EConfigFile &e)
+	{
+		NLPIPELINE::CProjectConfig::release();
+		std::string message = NLMISC::toString("The project configuration cannot be read (%s): the textures are looked up without "
+		                                       "its texture folders; repair the file",
+		    e.what());
+		tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "%s", message.c_str());
+		impl.Messages.push_back(message);
 	}
 
 	Assimp::Importer &importer = impl.Importer;
@@ -456,13 +431,11 @@ bool importScene(CMeshUtilsScene &meshUtilsScene, const CMeshUtilsSettings &sett
 	}
 	// aiProcess_Triangulate
 	// aiProcess_ValidateDataStructure: TODO: Catch Assimp error output stream
-	// aiProcess_RemoveRedundantMaterials: Not used because we may override materials with NeL Material from meta
+	// aiProcess_RemoveRedundantMaterials: Not used because a materials sidecar binds NeL materials by name
 	// aiProcess_ImproveCacheLocality: TODO: Verify this does not modify vertex indices
 	//scene->mRootNode->mMetaData
 
 	context.InternalScene = scene;
-	if (context.SceneMeta.load(context.Settings.SourceFilePath))
-		context.ToolLogger.writeDepend(NLPIPELINE::BUILD, "*", context.SceneMeta.metaFilePath().c_str()); // Meta input file
 
 	validateInternalNodeNames(context, context.InternalScene->mRootNode);
 
@@ -475,17 +448,50 @@ bool importScene(CMeshUtilsScene &meshUtilsScene, const CMeshUtilsSettings &sett
 		return false;
 	}
 
+	// The model's own NeL sidecar: its materials after those of the libraries (they win), its node
+	// properties. The pipeline learns that the model depends on it from the depend log.
+	if (settings.ModelSidecar)
+	{
+		const std::string own = NLGLTF::nelSidecarPathOf(settings.SourceFilePath);
+		if (NLMISC::CFile::fileExists(own))
+		{
+			context.ToolLogger.writeDepend(NLPIPELINE::BUILD, "*", NLMISC::CPath::standardizePath(own, false).c_str()); // Sidecar input file
+			// What the node part tells is a message of the import (a caller with a material hook reports
+			// the materials itself); a failure says its reason
+			NLGLTF::CJsonValue json;
+			std::vector<std::string> told, materialTold;
+			bool usable = readSidecarJson(own, json, context.ToolLogger, settings.SourceFilePath, &told);
+			if (usable && !addSidecarMaterials(json, own, context.SidecarMaterials, context.ToolLogger, settings.SourceFilePath, false, &materialTold))
+			{
+				usable = false;
+				if (!materialTold.empty())
+					told.push_back(materialTold.back());
+			}
+			if (usable)
+				usable = readNodeSidecar(json, own, context.NodeProperties, context.ToolLogger, settings.SourceFilePath, &told);
+			impl.Messages.insert(impl.Messages.end(), told.begin(), told.end());
+			if (!usable)
+			{
+				impl.Error = NLMISC::toString("The NeL sidecar of '%s' cannot be used: %s", settings.SourceFilePath.c_str(),
+				    told.empty() ? "no reason given" : told.back().c_str());
+				return false;
+			}
+			// over-coverage is fine (a sidecar may serve versions of a model), and said
+			std::set<std::string> sceneNodes;
+			for (TNodeContextMap::const_iterator it = context.Nodes.begin(); it != context.Nodes.end(); ++it)
+				if (it->second.InternalNode)
+					sceneNodes.insert(it->second.InternalNode->mName.C_Str());
+			for (TNodePropertiesMap::const_iterator it = context.NodeProperties.begin(); it != context.NodeProperties.end(); ++it)
+				if (sceneNodes.find(it->first) == sceneNodes.end())
+					tellSidecarProblem(context.ToolLogger, settings.SourceFilePath, false,
+					    NLMISC::toString("The sidecar '%s' has the node '%s', which the model has not: it is not used", own.c_str(), it->first.c_str()),
+					    &impl.Messages);
+		}
+	}
+
 	// -- SKEL FLAG --
 	flagAssimpBones(context);
-	flagMetaBones(context);
 	flagExpandedBones(context);
-	// TODO
-	// [
-	// Only necessary in TSkelLocal
-	// For each shape test if all the bones have the same root bones for their skeleton
-	// 1) Iterate each until a different is found
-	// 2) When a different root is found, connect the two to the nearest common bone
-	// ]
 	// -- SKEL FLAG --
 
 	impl.Imported = true;
@@ -574,6 +580,9 @@ int exportScene(const CMeshUtilsSettings &settings)
 		if (!settings.MaterialSidecarPaths.empty())
 			nlwarning("Materials sidecar ignored: '%s' carries nel_* extras (exact-tier import; materials ride in-file)",
 			    settings.SourceFilePath.c_str());
+		if (settings.ModelSidecar && NLMISC::CFile::fileExists(NLGLTF::nelSidecarPathOf(settings.SourceFilePath)))
+			nlwarning("NeL sidecar '%s' ignored: '%s' carries nel_* extras (exact-tier import; materials and nodes ride in-file)",
+			    NLGLTF::nelSidecarPathOf(settings.SourceFilePath).c_str(), settings.SourceFilePath.c_str());
 		return exportNelGltfScene(settings);
 	}
 

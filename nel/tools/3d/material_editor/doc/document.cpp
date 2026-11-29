@@ -42,6 +42,9 @@
 #include <thread>
 
 #include "backend.h"
+#ifdef NL_MTLED_WITH_ASSIMP
+#include "backend_assimp.h"
+#endif
 #include "commands.h"
 #include "param_diff.h"
 #include "session.h"
@@ -1126,9 +1129,15 @@ void CDocument::takeLoadResult(SLoadResult &result)
 	m_ReadOnlyReason = result.ReadOnlyReason;
 	if (!result.SidecarPath.isEmpty())
 		m_SidecarPath = result.SidecarPath;
+	// The stamps of the files as they were before the backend read them: a change while the load runs
+	// is a change since the load (the next save sees it), not taken for what was read
 	m_Stamps.clear();
 	for (int i = 0; i < result.Files.size(); ++i)
-		m_Stamps[result.Files[i]] = SFileStamp::of(result.Files[i]);
+	{
+		std::map<QString, SFileStamp>::const_iterator before = m_ReadStamps.find(result.Files[i]);
+		m_Stamps[result.Files[i]] = before != m_ReadStamps.end() ? before->second : SFileStamp::of(result.Files[i]);
+	}
+	m_ReadStamps.clear();
 	for (std::map<TNodeId, CMaterialNode>::iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
 		refreshTextureProblems(it->second);
 	m_LoadedNodes = m_Nodes;
@@ -1159,8 +1168,18 @@ bool CDocument::loadNow(QString *error)
 		return false;
 	}
 	SLoadResult result;
+	stampBeforeRead();
 	const bool ok = m_Backend->load(loadContext(), result);
 	return finishLoad(ok, result, error);
+}
+
+void CDocument::stampBeforeRead()
+{
+	// the model, and the sidecar of an assimp model, which the backends read first
+	m_ReadStamps.clear();
+	m_ReadStamps[m_Path] = SFileStamp::of(m_Path);
+	if (!m_SidecarPath.isEmpty())
+		m_ReadStamps[m_SidecarPath] = SFileStamp::of(m_SidecarPath);
 }
 
 bool CDocument::finishLoad(bool ok, SLoadResult &result, QString *error)
@@ -1189,6 +1208,7 @@ void CDocument::startBackgroundLoad()
 	emit loadStage(loadStageText());
 	std::shared_ptr<SLoadJob> job(new SLoadJob());
 	job->Context = loadContext();
+	stampBeforeRead();
 	m_Job = job;
 	IBackend *backend = m_Backend.get();
 	QPointer<CDocument> self(this);
@@ -1253,8 +1273,21 @@ TSaveResult CDocument::save(TSaveMode mode, QString *error)
 			*error = what;
 		return SaveConflict;
 	}
+	// The materials edited since the load: the save writes their full record (and keeps the others'
+	// meaning, CAssimpBackend::save)
+	std::set<TNodeId> edited;
+	for (std::map<TNodeId, CMaterialNode>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+		if (isEditedSinceLoad(it->first))
+			edited.insert(it->first);
+	m_SaveMessages.clear();
 	QString failure;
-	if (!m_Backend->save(*this, failure))
+	const bool done = m_Backend->save(*this, failure);
+	// what the save said besides its result (the notes of the .max backend join here)
+#ifdef NL_MTLED_WITH_ASSIMP
+	if (CAssimpBackend *assimp = dynamic_cast<CAssimpBackend *>(m_Backend.get()))
+		m_SaveMessages = assimp->saveMessages();
+#endif
+	if (!done)
 	{
 		if (error)
 			*error = failure.isEmpty() ? QString("Saving '%1' failed.").arg(m_Path) : failure;
@@ -1270,11 +1303,12 @@ TSaveResult CDocument::save(TSaveMode mode, QString *error)
 		for (std::map<QString, SFileStamp>::iterator it = m_Stamps.begin(); it != m_Stamps.end(); ++it)
 			it->second = SFileStamp::of(it->first);
 	}
-	// The file holds the full record of every material now
+	// The file holds the full record of the edited materials now; the others keep where their
+	// parameters come from (no entry, or the entry as it was)
 	for (std::map<TNodeId, CMaterialNode>::iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
 	{
 		CMaterialNode &n = it->second;
-		if (n.binding() == BindingImported || n.binding() == BindingConverted)
+		if ((n.binding() == BindingImported || n.binding() == BindingConverted) && edited.count(it->first))
 		{
 			// The notes about where the parameters came from no longer hold
 			n.setBinding(BindingScript);
@@ -1305,6 +1339,7 @@ bool CDocument::revert(QString *error)
 	}
 	m_UndoStack->clear();
 	m_Messages.clear();
+	m_SaveMessages.clear();
 	if (!loadNow(error))
 	{
 		emit structureChanged();
@@ -1375,6 +1410,17 @@ std::vector<SNodeChanges> CDocument::changesSinceLoad() const
 		result.push_back(c);
 	}
 	return result;
+}
+
+bool CDocument::isEditedSinceLoad(TNodeId id) const
+{
+	std::map<TNodeId, CMaterialNode>::const_iterator now = m_Nodes.find(id);
+	std::map<TNodeId, CMaterialNode>::const_iterator loaded = m_LoadedNodes.find(id);
+	if (now == m_Nodes.end())
+		return false;
+	if (loaded == m_LoadedNodes.end())
+		return true;
+	return now->second.name() != loaded->second.name() || !diffParams(loaded->second.params(), now->second.params()).empty();
 }
 
 const CMaterialParams *CDocument::loadedParams(TNodeId id) const

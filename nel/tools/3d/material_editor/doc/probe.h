@@ -46,6 +46,8 @@ namespace NLMTLDOC {
 /// The line the child prints, then a tab, "ok" or "failed", a tab and the summary or the reason:
 /// "PROBE\tok\t3 shapes, 5 materials" / "PROBE\tfailed\t<message>".
 extern const char *ProbeLinePrefix; // "PROBE"
+/// Before it, one line per file the load read besides the opened one: "PROBEUSES\t<path>".
+extern const char *ProbeUsesPrefix; // "PROBEUSES"
 
 /// Exit codes of the --probe mode; any other code is the libraries stopping the process.
 const int ProbeExitOk = 0;
@@ -74,6 +76,10 @@ struct SProbeResult
 	QString Message;
 	/// Everything the child printed (standard output, then standard error). Empty for a cached result.
 	QString Output;
+	/// The files the load read besides the opened one (the XRef and interface scenes of a .max file,
+	/// the sidecar of a generic model, also when it does not exist), as the child listed them: a
+	/// cached result holds while they are as they were.
+	QStringList Uses;
 	/// The result came from the cache.
 	bool FromCache;
 
@@ -124,9 +130,16 @@ public:
 	void setCacheFolder(const QString &folder);
 	const QString &cacheFolder() const { return m_CacheFolder; }
 	const QString &cacheError() const { return m_CacheError; }
+	/// The working folder of the child, where what the libraries write when they stop (their crash
+	/// files) goes; never the editor's current folder, which may be the graphics folder. Empty: the
+	/// per-user NeL application directory's 'cache/probe/'.
+	void setWorkingFolder(const QString &folder) { m_WorkingFolder = folder; }
+	QString workingFolder() const;
 
 	/// The cached result for a file whose path, size and modification time (and the settings and the
-	/// executable) are those of the record.
+	/// executable) are those of the record, and whose used files are as they were. A load that
+	/// succeeded is kept on disk; a failure for the session only (in memory), since its cause may pass
+	/// (a file locked for a moment), and timeouts and children that did not start not at all.
 	bool cachedResult(const QString &file, SProbeResult &result) const;
 	/// Drops the result of a file (memory and disk).
 	void forget(const QString &file);
@@ -156,10 +169,15 @@ private:
 	{
 		QString Key;
 		SProbeResult Result;
+		/// The stamps of Result.Uses when it was stored.
+		QStringList UseStamps;
 	};
+	/// Whether the used files of a record are as they were.
+	static bool usesUnchanged(const QStringList &uses, const QStringList &stamps);
 
 	SProbeSettings m_Settings;
 	QString m_CacheFolder;
+	QString m_WorkingFolder;
 	QString m_CacheError;
 	bool m_CacheUsable;
 	std::map<QString, SMemoryRecord> m_Memory;

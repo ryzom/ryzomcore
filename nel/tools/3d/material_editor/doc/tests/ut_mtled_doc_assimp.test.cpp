@@ -33,10 +33,12 @@
 #include <gtest/gtest.h>
 
 #include <nel/misc/file.h>
+#include <nel/misc/mem_stream.h>
 #include <nel/3d/material.h>
 #include <nel/3d/mesh_base.h>
 #include <nel/3d/shape.h>
 #include <nel/3d/texture_file.h>
+#include <nel/pipeline/project_config.h>
 #include <nel/pipeline/tool_logger.h>
 
 #include "doc/backend.h"
@@ -45,6 +47,7 @@
 #include "doc/sidecar.h"
 
 #include "../../../mesh_utils/material_sidecar.h"
+#include "../../../mesh_utils/mesh_utils.h"
 #include "../../../nel_gltf/json_value.h"
 #include "../../../nel_material/material_logic.h"
 
@@ -268,7 +271,8 @@ TEST_F(CUTMtledDocAssimp, EditSaveAndLoadAgain)
 	TMaterialMap loaded;
 	NLPIPELINE::CToolLogger logger;
 	ASSERT_TRUE(loadMaterialSidecars(std::vector<std::string>(1, m_Sidecar), loaded, logger, m_Model));
-	ASSERT_EQ(doc->topLevel().size(), loaded.size());
+	// the two edited materials; the default material assimp adds, which nobody edited, has no entry
+	ASSERT_EQ(2u, loaded.size());
 	TMaterialMap::const_iterator w = loaded.find("Wood");
 	ASSERT_TRUE(w != loaded.end());
 	EXPECT_EQ(exportedMaterial(doc, wood), materialBytes(*w->second));
@@ -367,28 +371,22 @@ TEST_F(CUTMtledDocAssimp, UnnamedAndDuplicateNames)
 		ASSERT_TRUE(mesh);
 		EXPECT_FALSE(mesh->getMaterial(places[i].Material).isLighted());
 	}
-	// Saved: only the materials a name binds
+	// Saved: the edited material a name binds; Plain, which nobody edited, gets no entry
 	ASSERT_EQ(SaveOk, doc->save());
 	SSidecarContent content;
 	readSidecarFile(m_Sidecar, content);
 	EXPECT_TRUE(content.clean());
-	size_t bindable = 0;
-	for (size_t i = 0; i < doc->topLevel().size(); ++i)
-	{
-		const TBinding binding = doc->node(doc->topLevel()[i])->binding();
-		if (binding != BindingUnnamed && binding != BindingDuplicate)
-			++bindable;
-	}
-	EXPECT_GE(bindable, 2u);
-	ASSERT_EQ(bindable, content.Entries.size());
+	ASSERT_EQ(1u, content.Entries.size());
 	ASSERT_TRUE(content.find("Dup"));
 	EXPECT_EQ("Dup", content.find("Dup")->Name);
-	EXPECT_TRUE(content.find("Plain"));
+	EXPECT_FALSE(content.find("Plain"));
+	EXPECT_EQ(BindingScript, doc->node(first)->binding());
+	EXPECT_EQ(BindingConverted, doc->node(named(doc, "Plain"))->binding());
 }
 
 TEST_F(CUTMtledDocAssimp, SidecarWithBuiltKeysOnly)
 {
-	m_Project.write("props/model.obj.materials.gltf",
+	m_Project.write("props/model.obj.nel.gltf",
 	    "{\"asset\":{\"version\":\"2.0\"},\"materials\":[{\"name\":\"Stone\",\"extras\":{\"nel_mtl\":1,\"nel_flags\":4,\"nel_lighted\":false}},"
 	    "{\"name\":\"Library\",\"extras\":{\"nel_mtl\":1,\"nel_flags\":20,\"nel_lighted\":true}}]}");
 	CSession session;
@@ -402,14 +400,17 @@ TEST_F(CUTMtledDocAssimp, SidecarWithBuiltKeysOnly)
 	EXPECT_TRUE(hasProblem(doc->messages(), "Library"));
 	ASSERT_TRUE(doc->setParam(stone, CParamKey(P_bTwoSided), CParamValue::fromBool(true)));
 	ASSERT_EQ(SaveOk, doc->save());
-	// The entry has its script object now, the entry of no material is kept
+	// The edited entry has its script object now, the entry of no material is kept, Wood (converted,
+	// not edited) has none
 	SSidecarContent content;
 	readSidecarFile(m_Sidecar, content);
 	EXPECT_TRUE(content.clean());
-	ASSERT_EQ(doc->topLevel().size() + 1, content.Entries.size());
+	ASSERT_EQ(2u, content.Entries.size());
 	EXPECT_TRUE(content.find("Stone")->HasScript);
-	EXPECT_TRUE(content.find("Wood")->HasScript);
+	EXPECT_FALSE(content.find("Wood"));
 	EXPECT_FALSE(content.find("Library")->HasScript);
+	EXPECT_EQ(BindingScript, doc->node(stone)->binding());
+	EXPECT_EQ(BindingConverted, doc->node(named(doc, "Wood"))->binding());
 	CSession other;
 	CDocument *again = open(other);
 	ASSERT_TRUE(again && again->isLoaded());
@@ -434,7 +435,7 @@ TEST_F(CUTMtledDocAssimp, DamagedSidecarsOpenReadOnly)
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
 	{
 		SCOPED_TRACE(cases[i].Text);
-		m_Project.write("props/model.obj.materials.gltf", cases[i].Text);
+		m_Project.write("props/model.obj.nel.gltf", cases[i].Text);
 		const std::string before = fileText(m_Sidecar);
 		CSession session;
 		CDocument *doc = open(session);
@@ -447,7 +448,7 @@ TEST_F(CUTMtledDocAssimp, DamagedSidecarsOpenReadOnly)
 		EXPECT_EQ(before, fileText(m_Sidecar));
 	}
 	// Missing keys in a script object take the defaults, and the model stays editable
-	m_Project.write("props/model.obj.materials.gltf",
+	m_Project.write("props/model.obj.nel.gltf",
 	    "{\"materials\":[{\"name\":\"Wood\",\"extras\":{\"nel_material_script\":{\"version\":15,\"bTwoSided\":true}}}]}");
 	CSession session;
 	CDocument *doc = open(session);
@@ -467,7 +468,7 @@ TEST_F(CUTMtledDocAssimp, FilesChangedOnDisk)
 	const TNodeId wood = named(doc, "Wood");
 	ASSERT_TRUE(doc->setParam(wood, CParamKey(P_bTwoSided), CParamValue::fromBool(true)));
 	// The sidecar appears meanwhile: not written over unless asked
-	m_Project.write("props/model.obj.materials.gltf", "{\"materials\":[{\"name\":\"Other\"}]}");
+	m_Project.write("props/model.obj.nel.gltf", "{\"materials\":[{\"name\":\"Other\"}]}");
 	QString what;
 	EXPECT_TRUE(doc->changedOnDisk(&what));
 	EXPECT_TRUE(what.contains("appeared"));
@@ -479,7 +480,7 @@ TEST_F(CUTMtledDocAssimp, FilesChangedOnDisk)
 	// Changed again after the save
 	ASSERT_TRUE(doc->setParam(wood, CParamKey(P_bTwoSided), CParamValue::fromBool(false)));
 	const std::string saved = fileText(m_Sidecar);
-	m_Project.write("props/model.obj.materials.gltf", saved + " ");
+	m_Project.write("props/model.obj.nel.gltf", saved + " ");
 	EXPECT_EQ(SaveConflict, doc->save(SaveIfUnchangedOnDisk, &error));
 	// Revert: the file as it is on disk, the stack cleared
 	ASSERT_TRUE(doc->revert(&error)) << error.toStdString();
@@ -519,7 +520,7 @@ TEST_F(CUTMtledDocAssimp, ASaveKeepsWhatTheEditorDoesNotOwn)
 	                             "\"nodes\":[{\"name\":\"Box\",\"extras\":{\"nel_collision\":true}}],"
 	                             "\"materials\":[{\"name\":\"Wood\",\"extensions\":{\"EXT_example\":{\"k\":1}},"
 	                             "\"extras\":{\"author_note\":\"keep me\"}}]}";
-	m_Project.write("props/model.obj.materials.gltf", original);
+	m_Project.write("props/model.obj.nel.gltf", original);
 	CSession session;
 	CDocument *doc = open(session);
 	ASSERT_TRUE(doc && doc->isLoaded());
@@ -571,6 +572,105 @@ TEST_F(CUTMtledDocAssimp, ASaveKeepsWhatTheEditorDoesNotOwn)
 	}
 }
 
+namespace {
+
+/// The serial bytes of the shape materials an import of the model builds for a scene material name
+std::vector<std::string> exportedMaterials(const std::string &model, const std::string &name, bool sidecar)
+{
+	std::vector<std::string> res;
+	CMeshUtilsSettings settings;
+	settings.SourceFilePath = model;
+	settings.ModelSidecar = sidecar;
+	CMeshUtilsScene scene;
+	if (!importScene(scene, settings) || !buildScene(scene))
+		return res;
+	NLPIPELINE::CProjectConfig::release();
+	for (size_t s = 0; s < scene.shapes().size(); ++s)
+	{
+		const CMeshUtilsShape &shape = scene.shapes()[s];
+		NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>(shape.Shape.getPtr());
+		for (size_t i = 0; mesh && i < shape.Slots.size(); ++i)
+		{
+			if (shape.Slots[i].MaterialName != name)
+				continue;
+			NL3D::CMaterial copy = mesh->getMaterial((uint)i);
+			NLMISC::CMemStream stream(false);
+			copy.serial(stream);
+			res.push_back(std::string((const char *)stream.buffer(), stream.length()));
+		}
+	}
+	return res;
+}
+
+} // namespace
+
+TEST_F(CUTMtledDocAssimp, OnlyWhatIsEditedSinceTheLoadGetsAnEntry)
+{
+	CSession session;
+	CDocument *doc = open(session);
+	ASSERT_TRUE(doc && doc->isLoaded());
+	const TNodeId wood = named(doc, "Wood");
+	const TNodeId stone = named(doc, "Stone");
+	const std::vector<std::string> woodBefore = exportedMaterials(m_Model, "Wood", true);
+	ASSERT_FALSE(woodBefore.empty());
+	// an edit undone back to what was loaded is no edit
+	ASSERT_TRUE(doc->setParam(wood, CParamKey(P_bTwoSided), CParamValue::fromBool(true)));
+	doc->undoStack()->undo();
+	EXPECT_FALSE(doc->isEditedSinceLoad(wood));
+	ASSERT_TRUE(doc->setParam(stone, CParamKey(P_bTwoSided), CParamValue::fromBool(true)));
+	QString error;
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	SSidecarContent content;
+	readSidecarFile(m_Sidecar, content);
+	ASSERT_EQ(1u, content.Entries.size());
+	ASSERT_TRUE(content.find("Stone"));
+	EXPECT_TRUE(content.find("Stone")->HasScript);
+	EXPECT_FALSE(content.find("Wood"));
+	// the shape process builds the untouched material as it did without the sidecar
+	EXPECT_EQ(woodBefore, exportedMaterials(m_Model, "Wood", true));
+
+	// after the save the entry is the material's: an edit undone back to it keeps the entry
+	ASSERT_TRUE(doc->setParam(stone, CParamKey(P_bTwoSided), CParamValue::fromBool(false)));
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->setParam(wood, CParamKey(P_bTwoSided), CParamValue::fromBool(true)));
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	readSidecarFile(m_Sidecar, content);
+	EXPECT_EQ(2u, content.Entries.size());
+	ASSERT_TRUE(content.find("Stone") && content.find("Wood"));
+	EXPECT_TRUE(content.find("Stone")->HasScript);
+	EXPECT_TRUE(content.find("Wood")->HasScript);
+	EXPECT_NE(woodBefore, exportedMaterials(m_Model, "Wood", true)) << "the edited material is the sidecar's now";
+}
+
+TEST_F(CUTMtledDocAssimp, AnEntryThatDoesNotBuildIsKeptAndTheOthersAreSaved)
+{
+	// an alpha argument that takes RGB: the script object reads, the material does not build
+	const std::string broken = "{\"name\":\"Stone\",\"extras\":{\"nel_material_script\":{\"version\":15,\"iAlphaArg0Operand_1\":1}}}";
+	m_Project.write("props/model.obj.nel.gltf", "{\"asset\":{\"version\":\"2.0\"},\"materials\":[" + broken + "]}");
+	CSession session;
+	CDocument *doc = open(session);
+	ASSERT_TRUE(doc && doc->isLoaded());
+	ASSERT_FALSE(doc->readOnly()) << doc->readOnlyReason().toStdString();
+	// Stone, keyed by its script object, is written from it on a save: it cannot be
+	ASSERT_TRUE(doc->setParam(named(doc, "Wood"), CParamKey(P_bTwoSided), CParamValue::fromBool(true)));
+	QString error;
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	SSidecarContent content;
+	readSidecarFile(m_Sidecar, content);
+	ASSERT_TRUE(content.find("Wood"));
+	EXPECT_TRUE(content.find("Wood")->HasScript);
+	ASSERT_TRUE(content.find("Stone"));
+	NLGLTF::CJsonValue expected;
+	ASSERT_TRUE(expected.parse(broken));
+	std::string expectedText;
+	expected.write(expectedText);
+	EXPECT_EQ(expectedText, content.find("Stone")->Json) << "the entry is as it was";
+	bool told = false;
+	for (int i = 0; i < doc->lastSaveMessages().size(); ++i)
+		told = told || doc->lastSaveMessages()[i].contains("'Stone' was not written");
+	EXPECT_TRUE(told) << doc->lastSaveMessages().join("\n").toStdString();
+}
+
 TEST_F(CUTMtledDocAssimp, ATrackOfAGenericModelIsKeptButNotPlayed)
 {
 	// The shape process builds the materials of a model assimp reads without animated materials (only
@@ -601,10 +701,10 @@ TEST_F(CUTMtledDocAssimp, TheSessionOpensModelFilesOnly)
 	QString error;
 	EXPECT_FALSE(session.open(QString::fromStdString(m_Project.write("props/notes.txt", "x")), OpenBlocking, &error));
 	EXPECT_FALSE(error.isEmpty());
-	EXPECT_FALSE(session.open(QString::fromStdString(m_Project.write("props/x.obj.materials.gltf", "{}")), OpenBlocking, &error));
+	EXPECT_FALSE(session.open(QString::fromStdString(m_Project.write("props/x.obj.nel.gltf", "{}")), OpenBlocking, &error));
 	EXPECT_TRUE(CSession::isModelFile("a/b.max"));
 	EXPECT_TRUE(CSession::isModelFile("a/b.OBJ"));
-	EXPECT_FALSE(CSession::isModelFile("a/b.obj.materials.gltf"));
+	EXPECT_FALSE(CSession::isModelFile("a/b.obj.nel.gltf"));
 	// The same file twice is one document
 	CDocument *a = session.open(QString::fromStdString(m_Model), OpenBlocking);
 	CDocument *b = session.open(QString::fromStdString(m_Model), OpenBlocking);
@@ -617,6 +717,76 @@ TEST_F(CUTMtledDocAssimp, TheSessionOpensModelFilesOnly)
 	ASSERT_TRUE(missing);
 	EXPECT_EQ(LoadFailed, missing->loadState());
 	EXPECT_TRUE(missing->lastMessage().contains("does not exist"));
+}
+
+TEST_F(CUTMtledDocAssimp, AConfigurationWithoutIdentifierStillOpensModels)
+{
+	// nel.cfg with its texture folders and no Identifier: the folders are used, what is missing is said
+	// once by the session and with the model, and the model opens
+	m_Project.write("nel.cfg", "DatabaseTextureSearchPaths = { \"textures\" };\n");
+	m_Project.write("textures/ut_noid.png", "x");
+	CSession session;
+	ASSERT_TRUE(m_Project.initSession(session));
+	ASSERT_EQ(1, session.textureFolders().size());
+	EXPECT_TRUE(session.textureFolders()[0].endsWith("graphics/textures/")) << session.textureFolders()[0].toStdString();
+	ASSERT_FALSE(session.textureFolderErrors().isEmpty());
+	EXPECT_TRUE(session.textureFolderErrors()[0].contains("nel.cfg' has no Identifier")) << session.textureFolderErrors()[0].toStdString();
+	CDocument *doc = session.open(QString::fromStdString(m_Model), OpenBlocking);
+	ASSERT_TRUE(doc);
+	ASSERT_TRUE(doc->isLoaded()) << doc->lastMessage().toStdString();
+	EXPECT_FALSE(doc->readOnly());
+	EXPECT_TRUE(hasProblem(doc->messages(), "nel.cfg' has no Identifier"));
+	EXPECT_NE(NoNode, named(doc, "Wood"));
+
+	// a configuration its reader refuses: the model opens without it, and says so
+	m_Project.write("nel.cfg", "Identifier = \"NL_MTLED_BROKEN\"\nDatabaseTextureSearchPaths = { \"textures\" ;\n");
+	CSession broken;
+	ASSERT_TRUE(m_Project.initSession(broken));
+	EXPECT_TRUE(broken.textureFolders().isEmpty());
+	ASSERT_FALSE(broken.textureFolderErrors().isEmpty());
+	EXPECT_TRUE(broken.textureFolderErrors()[0].contains("cannot be read")) << broken.textureFolderErrors()[0].toStdString();
+	CDocument *again = broken.open(QString::fromStdString(m_Model), OpenBlocking);
+	ASSERT_TRUE(again);
+	ASSERT_TRUE(again->isLoaded()) << again->lastMessage().toStdString();
+	EXPECT_TRUE(hasProblem(again->messages(), "The project configuration cannot be read"));
+}
+
+TEST(CUTMtledDocSession, AGraphicsFolderWithoutConfigurationReadsNoOtherOne)
+{
+	// --graphics names a folder without nel.cfg inside another project's graphics folder: the other
+	// project's configuration is not read
+	CScratchDir scratch("mtled_doc_session_graphics");
+	scratch.mkdir("other/.nel");
+	scratch.write("other/graphics/nel.cfg", "Identifier = \"NL_MTLED_OTHER\";\nDatabaseTextureSearchPaths = { \"textures\" };\n");
+	scratch.write("other/graphics/textures/other.png", "x");
+	const std::string inner = scratch.mkdir("other/graphics/checkout");
+	CSession session;
+	session.setProbing(false);
+	QString error;
+	ASSERT_TRUE(session.init(QString(), QString::fromStdString(inner), &error)) << error.toStdString();
+	EXPECT_TRUE(session.textureFolders().isEmpty()) << session.textureFolders().join(", ").toStdString();
+	ASSERT_EQ(1, session.textureFolderErrors().size());
+	EXPECT_TRUE(session.textureFolderErrors()[0].contains("checkout/nel.cfg' does not exist")) << session.textureFolderErrors()[0].toStdString();
+	// the project's own graphics folder reads its own
+	CSession own;
+	own.setProbing(false);
+	ASSERT_TRUE(own.init(QString::fromStdString(scratch.dir() + "other"), QString(), &error)) << error.toStdString();
+	EXPECT_EQ(1, own.textureFolders().size());
+	EXPECT_TRUE(own.textureFolderErrors().isEmpty()) << own.textureFolderErrors().join(", ").toStdString();
+}
+
+TEST(CUTMtledDocSession, TheGraphicsFolderOfARootAtTheTopOfADrive)
+{
+	// A drive mapped to the project root (R: at NeL level; a letter no drive of this machine has here):
+	// its graphics folder is 'Q:/graphics', which init compares with the folder it is given to take
+	// the root's rules (not the ones of a bare graphics folder). Nothing here looks at the disk.
+	EXPECT_EQ(QString("Q:/graphics"), CSession::graphicsOfRoot("Q:/"));
+	EXPECT_EQ(QString("X:/projects/ryzom/graphics"), CSession::graphicsOfRoot("X:/projects/ryzom/"));
+	EXPECT_EQ(QString("X:/projects/ryzom/graphics"), CSession::graphicsOfRoot("X:/projects/ryzom"));
+	EXPECT_TRUE(CSession::graphicsOfRoot(QString()).isEmpty());
+#ifndef Q_OS_WIN
+	EXPECT_EQ(QString("/graphics"), CSession::graphicsOfRoot("/"));
+#endif
 }
 
 #endif

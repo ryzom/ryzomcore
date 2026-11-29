@@ -373,6 +373,9 @@ public:
 	/// are not found, counted); empty when nothing is. The window shows it once, the materials say
 	/// the rest.
 	virtual QString loadSummary() const { return QString(); }
+	/// What the last save said besides its result, one line each (what it kept as it was and why,
+	/// what it could not keep in step); empty before a save and after one with nothing to say.
+	virtual QStringList saveMessages() const { return QStringList(); }
 
 signals:
 	/// The whole content was replaced (revert, reload): materials, nodes and the undo stack.

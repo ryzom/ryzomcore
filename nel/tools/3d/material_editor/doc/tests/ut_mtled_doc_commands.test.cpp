@@ -291,6 +291,32 @@ TEST_F(CUTMtledDocCommands, ShaderTypeIsOneCommandWithTheDerivedFlags)
 	EXPECT_EQ(0, stack()->index());
 }
 
+TEST_F(CUTMtledDocCommands, TheWaterShaderClearsTheFlagsItDisablesInTheSameStep)
+{
+	ASSERT_TRUE(m_Doc->setParam(CFakeBackend::NodeWood, CParamKey(P_bAlphaTest), CParamValue::fromBool(true)));
+	ASSERT_TRUE(m_Doc->setParam(CFakeBackend::NodeWood, CParamKey(P_bUnlighted), CParamValue::fromBool(true)));
+	ASSERT_TRUE(m_Doc->setParam(CFakeBackend::NodeWood, CParamKey(P_bStainedGlassWindow), CParamValue::fromBool(true)));
+	const int before = stack()->count();
+	ASSERT_TRUE(m_Doc->setShaderType(CFakeBackend::NodeWood, ShaderWater));
+	EXPECT_EQ(before + 1, stack()->count()) << "one undo step";
+	EXPECT_TRUE(params(CFakeBackend::NodeWood).bWater);
+	EXPECT_FALSE(params(CFakeBackend::NodeWood).bAlphaTest);
+	EXPECT_FALSE(params(CFakeBackend::NodeWood).bUnlighted);
+	EXPECT_FALSE(params(CFakeBackend::NodeWood).bStainedGlassWindow);
+	// and their controls are disabled
+	const CEnableState enable = enableState(params(CFakeBackend::NodeWood));
+	EXPECT_FALSE(enable.Enabled[P_bAlphaTest]);
+	EXPECT_FALSE(enable.Enabled[P_bUnlighted]);
+	EXPECT_FALSE(enable.Enabled[P_bStainedGlassWindow]);
+	EXPECT_FALSE(enable.Enabled[P_bForceZWrite]);
+	EXPECT_FALSE(enable.Enabled[P_bForceNoZWrite]);
+	stack()->undo();
+	EXPECT_FALSE(params(CFakeBackend::NodeWood).bWater);
+	EXPECT_TRUE(params(CFakeBackend::NodeWood).bAlphaTest);
+	EXPECT_TRUE(params(CFakeBackend::NodeWood).bUnlighted);
+	EXPECT_TRUE(params(CFakeBackend::NodeWood).bStainedGlassWindow);
+}
+
 TEST_F(CUTMtledDocCommands, PresetsAreOneCommand)
 {
 	// A new material blends One, One: "Setup Blend" changes both factors, "Setup Additive" then too

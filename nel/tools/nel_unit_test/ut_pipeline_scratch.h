@@ -60,6 +60,23 @@ inline void removeTree(const std::string &dir)
 	NLMISC::CFile::deleteDirectory(dir);
 }
 
+/// The nearest folder above dir that holds a '.nel' folder or a 'nel.cfg' file (with a final
+/// slash), empty when there is none. A build tree inside a project root puts the scratch folders
+/// inside that project: what a test expects of a folder outside every project does not hold there.
+inline std::string enclosingProject(const std::string &dir)
+{
+	std::string current = NLMISC::CPath::standardizePath(dir, true);
+	for (;;)
+	{
+		const std::string parent = NLMISC::CFile::getPath(current.substr(0, current.size() - 1));
+		if (parent.empty() || parent.size() >= current.size())
+			return std::string();
+		if (NLMISC::CFile::isDirectory(parent + ".nel") || NLMISC::CFile::fileExists(parent + "nel.cfg"))
+			return parent;
+		current = parent;
+	}
+}
+
 /// A fresh scratch directory NEL_UNIT_SCRATCH/<name>/, removed by the destructor.
 class CScratchDir
 {

@@ -1,8 +1,10 @@
 /**
  * \file sidecar.h
- * \brief The materials sidecar of an assimp model ('<model file name>.materials.gltf'): reading it
- * the way the editor needs (the nel_material_script authoring record, the built nel_* keys, every
- * problem precisely), and writing it: a valid materials-only glTF, deterministic, one key per line.
+ * \brief The materials of the NeL sidecar of an assimp model ('<model file name>.nel.gltf',
+ * NLGLTF::nelSidecarPathOf): reading them the way the editor needs (the nel_material_script
+ * authoring record, the built nel_* keys, every problem precisely), and writing them: a valid glTF,
+ * deterministic, one key per line. The editor owns the "materials" array; everything else of the
+ * file (its "nodes" with the node properties, asset.extras, the members of other tools) is kept.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  *
@@ -52,9 +54,10 @@
 
 namespace NLMTLDOC {
 
-/// The file name of the sidecar of a model: the model's path + ".materials.gltf".
+/// The file name of the sidecar of a model (NLGLTF::nelSidecarPathOf: the model's path + ".nel.gltf",
+/// a glTF model without its ".gltf").
 std::string sidecarPathOf(const std::string &modelPath);
-/// Whether a file name is a sidecar ("*.materials.gltf", ASCII case-insensitive).
+/// Whether a file name is a sidecar ("*.nel.gltf", ASCII case-insensitive): never a model.
 bool isSidecarFileName(const std::string &path);
 
 /// One entry of a sidecar as read.
@@ -129,6 +132,9 @@ struct SSidecarMaterial
 	/// The entry the material was read from (SSidecarEntry::Json), empty for a new entry: the members
 	/// the writer does not own are kept from it.
 	std::string Previous;
+	/// Previous is written as it is, in the material's place (an entry nobody edited, or one whose
+	/// parameters do not build); Params and Built are not used.
+	bool Verbatim = false;
 };
 
 /**

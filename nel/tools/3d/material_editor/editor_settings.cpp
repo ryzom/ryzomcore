@@ -33,6 +33,7 @@
 #include <QVariantMap>
 
 #include <algorithm>
+#include <cmath>
 
 namespace {
 
@@ -41,7 +42,7 @@ QString colourText(const NLMISC::CRGBA &colour)
 	return QColor(colour.R, colour.G, colour.B).name();
 }
 
-NLMISC::CRGBA colourValue(const QSettings *store, const QString &key, const NLMISC::CRGBA &defaultColour)
+NLMISC::CRGBA colourValue(const QSettings *store, const QString &key, const NLMISC::CRGBA &defaultColour, QStringList &problems)
 {
 	const QVariant value = store->value(key);
 	if (!value.isValid())
@@ -49,14 +50,55 @@ NLMISC::CRGBA colourValue(const QSettings *store, const QString &key, const NLMI
 	const QColor colour(value.toString());
 	if (!colour.isValid())
 	{
-		qWarning("Settings: '%s' in '%s' is not a colour (#rrggbb); the default is used until it is set again", qPrintable(key),
-		    qPrintable(store->fileName()));
+		problems << QString("Settings: '%1' in '%2' is '%3', not a colour (#rrggbb); the default is used until it is set again")
+		                .arg(key, store->fileName(), value.toString());
 		return defaultColour;
 	}
 	return NLMISC::CRGBA((uint8)colour.red(), (uint8)colour.green(), (uint8)colour.blue());
 }
 
+float angleValue(const QSettings *store, const QString &key, float defaultAngle, float minimum, float maximum, QStringList &problems)
+{
+	const QVariant value = store->value(key);
+	if (!value.isValid())
+		return defaultAngle;
+	bool ok = false;
+	const float angle = value.toFloat(&ok);
+	if (!ok || !std::isfinite(angle) || angle < minimum || angle > maximum)
+	{
+		problems << QString("Settings: '%1' in '%2' is '%3', not an angle from %4 to %5 degrees; the default is used until it is set again")
+		                .arg(key, store->fileName(), value.toString())
+		                .arg(minimum)
+		                .arg(maximum);
+		return defaultAngle;
+	}
+	return angle;
+}
+
+bool switchValue(const QSettings *store, const QString &key, bool defaultValue, QStringList &problems)
+{
+	const QVariant value = store->value(key);
+	if (!value.isValid())
+		return defaultValue;
+	const QString text = value.toString().trimmed().toLower();
+	if (text == QLatin1String("true") || text == QLatin1String("1"))
+		return true;
+	if (text == QLatin1String("false") || text == QLatin1String("0"))
+		return false;
+	problems << QString("Settings: '%1' in '%2' is '%3', not true or false; the default is used until it is set again")
+	                .arg(key, store->fileName(), value.toString());
+	return defaultValue;
+}
+
 } // namespace
+
+QStringList CEditorSettings::takeProblems()
+{
+	QStringList problems = m_Problems;
+	m_Problems.clear();
+	problems.removeDuplicates();
+	return problems;
+}
 
 CEditorSettings::CEditorSettings(QSettings *store, QObject *parent)
     : QObject(parent)
@@ -135,8 +177,8 @@ TViewportDriver CEditorSettings::driver() const
 	TViewportDriver driver = ViewportOpenGl;
 	const QString name = m_Store->value("viewport/driver", "opengl").toString();
 	if (!viewportDriverFromName(name.toStdString(), driver))
-		qWarning("Settings: the driver '%s' in '%s' is not one of opengl, opengl3, direct3d; OpenGL is used until one is chosen",
-		    qPrintable(name), qPrintable(m_Store->fileName()));
+		m_Problems << QString("Settings: the driver '%1' in '%2' is not one of opengl, opengl3, direct3d; OpenGL is used until one is chosen")
+		                  .arg(name, m_Store->fileName());
 	return driver;
 }
 
@@ -150,12 +192,12 @@ SViewportOptions CEditorSettings::viewportOptions() const
 {
 	const SViewportOptions defaults;
 	SViewportOptions options;
-	options.Background = colourValue(m_Store, "viewport/background", defaults.Background);
-	options.KeyLight = m_Store->value("viewport/keyLight", defaults.KeyLight).toBool();
-	options.KeyColor = colourValue(m_Store, "viewport/keyColor", defaults.KeyColor);
-	options.AmbientColor = colourValue(m_Store, "viewport/ambientColor", defaults.AmbientColor);
-	options.LightAzimuth = m_Store->value("viewport/lightAzimuth", defaults.LightAzimuth).toFloat();
-	options.LightElevation = m_Store->value("viewport/lightElevation", defaults.LightElevation).toFloat();
+	options.Background = colourValue(m_Store, "viewport/background", defaults.Background, m_Problems);
+	options.KeyLight = switchValue(m_Store, "viewport/keyLight", defaults.KeyLight, m_Problems);
+	options.KeyColor = colourValue(m_Store, "viewport/keyColor", defaults.KeyColor, m_Problems);
+	options.AmbientColor = colourValue(m_Store, "viewport/ambientColor", defaults.AmbientColor, m_Problems);
+	options.LightAzimuth = angleValue(m_Store, "viewport/lightAzimuth", defaults.LightAzimuth, -360.f, 360.f, m_Problems);
+	options.LightElevation = angleValue(m_Store, "viewport/lightElevation", defaults.LightElevation, -90.f, 90.f, m_Problems);
 	return options;
 }
 
@@ -175,9 +217,10 @@ TTheme CEditorSettings::theme() const
 	const int theme = m_Store->value("view/theme", (int)ThemeSystem).toInt();
 	if (theme < ThemeSystem || theme > ThemeDark)
 	{
-		qWarning("Settings: the theme %d in '%s' is not one of 0 (system), 1 (light), 2 (dark); the system theme is used until one is "
-		         "chosen",
-		    theme, qPrintable(m_Store->fileName()));
+		m_Problems << QString("Settings: the theme %1 in '%2' is not one of 0 (system), 1 (light), 2 (dark); the system theme is used "
+		                      "until one is chosen")
+		                  .arg(theme)
+		                  .arg(m_Store->fileName());
 		return ThemeSystem;
 	}
 	return (TTheme)theme;
