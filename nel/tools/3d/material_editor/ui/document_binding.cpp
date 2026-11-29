@@ -27,6 +27,7 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QSet>
 #include <QUndoStack>
 
 #include "ui/document_binding.h"
@@ -39,7 +40,9 @@
 #include <nel/misc/path.h>
 
 #include <nel/3d/material.h>
+#include <nel/3d/texture_blend.h>
 #include <nel/3d/texture_cube.h>
+#include <nel/3d/water_shape.h>
 #include <nel/3d/texture_file.h>
 #include <nel/3d/texture_multi_file.h>
 
@@ -60,6 +63,17 @@ NL3D::ITexture *previewOf(NL3D::ITexture *texture)
 {
 	if (!texture)
 		return nullptr;
+	if (NL3D::CTextureBlend *blend = dynamic_cast<NL3D::CTextureBlend *>(texture))
+	{
+		// the day and night maps of a water
+		for (uint k = 0; k < 2; ++k)
+		{
+			NL3D::ITexture *part = blend->getBlendtexture(k);
+			if (part)
+				blend->setBlendTexture(k, previewOf(part));
+		}
+		return blend;
+	}
 	if (NL3D::CTextureCube *cube = dynamic_cast<NL3D::CTextureCube *>(texture))
 	{
 		for (uint face = 0; face < 6; ++face)
@@ -162,17 +176,55 @@ QString CDocumentEditTarget::readOnlyReason() const
 	return reason.isEmpty() ? QString("The material cannot be edited.") : reason;
 }
 
-QStringList CDocumentEditTarget::problems() const
+void CDocumentEditTarget::collectProblems(QStringList &lines, QVector<int> &levels) const
 {
-	QStringList lines;
 	NLMTLDOC::CDocument *doc = document();
 	const NLMTLDOC::CMaterialNode *node = doc ? doc->node(m_Node) : nullptr;
 	if (!node)
-		return lines;
-	// information too: what the view does not show of the material (a water material) is said there
+		return;
+	// what keeps a read-only model from being edited (a damaged sidecar) is told with each material
+	if (doc->readOnly())
+	{
+		for (const NLMTLDOC::SProblem &problem : doc->messages())
+		{
+			if (problem.Severity == NLMTLDOC::SeverityError)
+			{
+				lines << problemText(problem);
+				levels.append(ProblemError);
+			}
+		}
+	}
+	// information too
 	for (const NLMTLDOC::SProblem &problem : node->problems())
+	{
 		lines << problemText(problem);
+		levels.append(problem.Severity == NLMTLDOC::SeverityError ? ProblemError : (problem.Severity == NLMTLDOC::SeverityWarning ? ProblemWarning : ProblemInformation));
+	}
+	// a water shape the parameters give none for
+	for (std::map<int, CDocumentBindingDocument::SWaterView>::const_iterator it = m_Owner->m_Water.begin(); it != m_Owner->m_Water.end(); ++it)
+	{
+		if (!it->second.Error.isEmpty() && doc->waterMaterial(it->first) == m_Node)
+		{
+			lines << QString("The water of node '%1' is not built: %2").arg(doc->shapes()[it->first].Name, it->second.Error);
+			levels.append(ProblemError);
+		}
+	}
+}
+
+QStringList CDocumentEditTarget::problems() const
+{
+	QStringList lines;
+	QVector<int> levels;
+	collectProblems(lines, levels);
 	return lines;
+}
+
+QVector<int> CDocumentEditTarget::problemLevels() const
+{
+	QStringList lines;
+	QVector<int> levels;
+	collectProblems(lines, levels);
+	return levels;
 }
 
 STextureResolution CDocumentEditTarget::resolveTexture(const std::string &authored) const
@@ -183,12 +235,19 @@ STextureResolution CDocumentEditTarget::resolveTexture(const std::string &author
 		resolution.Message = "No file is set.";
 		return resolution;
 	}
-	NLPIPELINE::CAssetPathResult result = m_Owner->docSession()->assetPaths().resolveTexture(authored);
+	NLMTLDOC::CDocument *doc = document();
+	if (!doc)
+	{
+		resolution.Message = "The model is not open any more.";
+		return resolution;
+	}
+	// the rules the document builds the view's materials with (an assimp model's own folder too)
+	NLPIPELINE::CAssetPathResult result = doc->resolveTexture(authored);
 	if (!result.ok())
 	{
 		// the folders may have changed since they were listed
 		m_Owner->docSession()->forgetListings();
-		result = m_Owner->docSession()->assetPaths().resolveTexture(authored);
+		result = doc->resolveTexture(authored);
 	}
 	if (result.ok())
 		resolution.Path = fromStd(result.Path);
@@ -242,6 +301,19 @@ bool CDocumentEditTarget::canChangeTexture(uint slot, STextureChange::TKind kind
 		}
 		return doc->canEditParam(m_Node, NLMTL::CParamKey(NLMTL::textureParam(slot), NLMTL::TexFieldFile), &reason);
 	}
+}
+
+bool CDocumentEditTarget::canEditParam(const NLMTL::CParamKey &key, QString &reason) const
+{
+	// the document says it per parameter: its script version, an animation in the file, what the
+	// backend can write
+	NLMTLDOC::CDocument *doc = document();
+	if (!doc)
+	{
+		reason = "The model is not open any more.";
+		return false;
+	}
+	return doc->canEditParam(m_Node, key, &reason);
 }
 
 void CDocumentEditTarget::refused(const QString &error)
@@ -500,9 +572,11 @@ QVector<SSubMaterialSlot> CDocumentMaterialList::subMaterials(TMaterialId multi)
 	{
 		SSubMaterialSlot slot;
 		slot.Slot = (int)i;
-		// the ids the legacy panel shows count from 1
-		slot.StoredId = slots_[i].Slot + 1;
+		// the ids the legacy panel shows count from 1: the stored material id, else the stored slot
+		slot.StoredId = (slots_[i].MaterialId >= 0 ? slots_[i].MaterialId : slots_[i].Slot) + 1;
 		slot.Material = slots_[i].Child;
+		slot.HasEnable = slots_[i].HasEnable;
+		slot.Enabled = slots_[i].Enabled;
 		result.append(slot);
 	}
 	return result;
@@ -529,7 +603,8 @@ bool CDocumentMaterialList::canEditStructure(TMaterialId multi, QString &reason)
 
 void CDocumentMaterialList::requestSubMaterialEnabled(TMaterialId multi, int slot, bool enabled)
 {
-	// the document's Multi/Sub-Object slots have no on/off switch (SSubMaterialSlot::HasEnable)
+	// the switches take edits only with structural edits (canEditStructure), which no backend makes
+	// yet; the panel offers none before
 	Q_UNUSED(multi);
 	Q_UNUSED(slot);
 	Q_UNUSED(enabled);
@@ -565,6 +640,19 @@ bool CDocumentMaterialList::previewMaterial(TMaterialId id, NL3D::CMaterial &mat
 	if (!doc->buildMaterial(node->id(), NLMTLDOC::TexturesForPreview, material, &error))
 		return false;
 	usePreviewTextures(material);
+	// The material of a water shape is not drawn as a material: the water shape takes its maps. Its
+	// stages modulated together (as a water material in a Multi/Sub-Object is drawn) are near black,
+	// so the sample shows the day environment map the water reflects, unlit.
+	for (int shape = 0; shape < (int)doc->shapes().size(); ++shape)
+	{
+		if (doc->waterMaterial(shape) != node->id())
+			continue;
+		NLMISC::CSmartPtr<NL3D::ITexture> day = material.getTexture(0);
+		material.initUnlit();
+		material.setAlphaTest(false);
+		material.setTexture(0, day);
+		break;
+	}
 	return true;
 }
 
@@ -698,12 +786,103 @@ std::vector<SPreviewNode> CDocumentBindingDocument::previewNodes() const
 		node.Id = (quint32)i + 1;
 		node.Name = shapes[i].Name;
 		node.Shape = shapes[i].Shape;
+		// a water shows the parameters of its material, as edited
+		if (m_Document->waterMaterial((int)i) != NLMTLDOC::NoNode)
+		{
+			node.Shape = waterShape((int)i);
+			if (!node.Shape)
+				continue;
+		}
 		node.Matrix = shapes[i].WorldMatrix;
+		node.HasAnimation = shapes[i].HasAnimation;
 		for (NLMTLDOC::TNodeId material : shapes[i].Materials)
 			node.Materials.push_back(material);
 		nodes.push_back(node);
 	}
 	return nodes;
+}
+
+QString CDocumentBindingDocument::loadSummary() const
+{
+	if (!m_Document)
+		return QString();
+	QStringList parts;
+	// the first error about the model as a whole (a damaged sidecar), the count of the others
+	int errors = 0;
+	for (const NLMTLDOC::SProblem &problem : m_Document->messages())
+	{
+		if (problem.Severity != NLMTLDOC::SeverityError)
+			continue;
+		if (errors++ == 0)
+			parts << problemText(problem);
+	}
+	if (errors > 1)
+		parts << QString("(%1 more errors, shown with each material)").arg(errors - 1);
+	// files, each counted once however many fields and materials name it
+	QSet<QString> files;
+	int materials = 0;
+	for (NLMTLDOC::TNodeId id : m_Document->nodeIds())
+	{
+		bool missing = false;
+		for (const NLMTLDOC::SProblem &problem : m_Document->node(id)->problems())
+		{
+			if (problem.Source == NLMTLDOC::ProblemTexture && problem.Severity == NLMTLDOC::SeverityError && !problem.File.isEmpty())
+			{
+				files.insert(problem.File.toLower());
+				missing = true;
+			}
+		}
+		materials += missing ? 1 : 0;
+	}
+	const int textures = files.size();
+	if (textures)
+		parts << QString("%1 %2 of %3 %4 not found: the view shows the placeholder for them, the Material panel says what was looked for "
+		                 "(check the texture folders of graphics/nel.cfg).")
+		             .arg(textures)
+		             .arg(textures == 1 ? QString("texture") : QString("textures"))
+		             .arg(materials)
+		             .arg(materials == 1 ? QString("material is") : QString("materials are"));
+	if (parts.isEmpty())
+		return QString();
+	return QString("%1: %2").arg(QFileInfo(path()).fileName(), parts.join(' '));
+}
+
+NLMISC::CSmartPtr<NL3D::IShape> CDocumentBindingDocument::waterShape(int shape) const
+{
+	const NLMTLDOC::TNodeId material = m_Document->waterMaterial(shape);
+	const NLMTLDOC::CMaterialNode *node = m_Document->node(material);
+	if (!node)
+		return nullptr;
+	SWaterView &view = m_Water[shape];
+	const uint32 shapeRevision = m_Document->shapes()[shape].Revision;
+	if (view.Shape && view.MaterialRevision == node->revision() && view.ShapeRevision == shapeRevision)
+		return view.Shape;
+	view.MaterialRevision = node->revision();
+	view.ShapeRevision = shapeRevision;
+	view.Shape = nullptr;
+	view.Error.clear();
+	NLMISC::CSmartPtr<NL3D::IShape> built;
+	if (!m_Document->buildWaterShape(shape, NLMTLDOC::TexturesForPreview, built, &view.Error))
+		return nullptr;
+	// exactly the files the path rules find, the placeholder for a miss
+	NL3D::CWaterShape *water = static_cast<NL3D::CWaterShape *>((NL3D::IShape *)built);
+	for (uint k = 0; k < 2; ++k)
+	{
+		if (water->getEnvMap(k))
+			water->setEnvMap(k, previewOf(water->getEnvMap(k)));
+		if (water->getHeightMap(k))
+			water->setHeightMap(k, previewOf(water->getHeightMap(k)));
+	}
+	if (water->getColorMap())
+		water->setColorMap(previewOf(water->getColorMap()));
+	view.Shape = built;
+	return built;
+}
+
+NL3D::CAnimation *CDocumentBindingDocument::buildNodeAnimation(quint32 node) const
+{
+	// the node ids of previewNodes are the shape indices + 1
+	return m_Document && node > 0 ? m_Document->buildDefaultAnimation((int)node - 1) : nullptr;
 }
 
 void CDocumentBindingDocument::onMaterialChanged(const NLMTLDOC::SMaterialChange &change)
@@ -725,6 +904,15 @@ void CDocumentBindingDocument::onMaterialChanged(const NLMTLDOC::SMaterialChange
 	{
 		for (NLMTLDOC::TNodeId parent : m_Document->parents(change.Node))
 			emit m_List->materialChanged(parent, false);
+		// the waters of the material show the change: their nodes come again
+		QVector<quint32> waters;
+		for (size_t i = 0; i < m_Document->shapes().size(); ++i)
+		{
+			if (m_Document->waterMaterial((int)i) == change.Node)
+				waters.append((quint32)i + 1);
+		}
+		if (!waters.isEmpty())
+			emit nodesRebuilt(waters);
 	}
 	if (change.NameChanged)
 		emit m_List->listChanged();
@@ -758,6 +946,7 @@ void CDocumentBindingDocument::onReverted()
 {
 	// the node ids start again from 1: no target holds a valid node any more
 	m_Targets.clear();
+	m_Water.clear();
 	checkDisk();
 	emit m_List->listChanged();
 	emit contentReplaced();
@@ -837,7 +1026,7 @@ void CDocumentSessionBinding::open(const QString &path)
 		return;
 	}
 	emit loadStarted(path);
-	emit loadProgress(path, "Loading in a child process");
+	emit loadProgress(path, document->loadStageText());
 	QPointer<NLMTLDOC::CDocument> guarded(document);
 	connect(document, &NLMTLDOC::CDocument::loaded, this, [this, guarded, path]() {
 		if (!guarded)
@@ -846,12 +1035,13 @@ void CDocumentSessionBinding::open(const QString &path)
 		emit loadFinished(path);
 	});
 	connect(document, &NLMTLDOC::CDocument::loadFailed, this, [this, path](const QString &message) { emit loadFailed(path, message); });
+	connect(document, &NLMTLDOC::CDocument::loadStage, this, [this, path](const QString &what) { emit loadProgress(path, what); });
 }
 
 bool CDocumentSessionBinding::isLoading(const QString &path) const
 {
 	NLMTLDOC::CDocument *document = m_Session->document(path);
-	return document && document->loadState() == NLMTLDOC::LoadProbing;
+	return document && document->isLoading();
 }
 
 IEditorDocument *CDocumentSessionBinding::document(const QString &path) const

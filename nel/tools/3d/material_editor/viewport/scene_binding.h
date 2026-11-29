@@ -46,6 +46,10 @@
 
 class CViewportCore;
 
+namespace NLMISC {
+class CBitmap;
+}
+
 namespace NL3D {
 class CAnimationSet;
 class CChannelMixer;
@@ -95,6 +99,9 @@ public:
 	/// The material drawn at a pixel of the view (device pixels, top row 0); 0 for the background, a
 	/// shape without a document material, or a view without a driver.
 	TMaterialId pick(int x, int y);
+	/// The material drawn at every pixel of the view, row by row from the top, from one drawing;
+	/// empty without a driver.
+	std::vector<TMaterialId> pickAll();
 
 	void setHighlightEnabled(bool enabled);
 	bool highlightEnabled() const { return m_HighlightEnabled; }
@@ -109,8 +116,11 @@ public:
 	bool hasAnimation() const;
 	void setAnimationPlaying(bool playing);
 	bool isAnimationPlaying() const { return m_Playing; }
-	/// Evaluates the animations at a time, in seconds (the timeline; the tests).
+	/// Evaluates the animations at a time, in seconds (the timeline; the tests); the time loops over
+	/// the length of each animation.
 	void evaluateAnimation(double seconds);
+	/// The times the animations of the shown nodes cover, in seconds; false when there is none.
+	bool animationRange(double &begin, double &end);
 
 	/// Before each frame of the view: the flash and the playback move on.
 	void beforeFrame();
@@ -136,6 +146,9 @@ private:
 
 	void load();
 	void unload();
+	/// Draws the scene with one flat colour per material and reads it back; codes receives the
+	/// material of each colour (colour c is codes[c - 1]).
+	bool drawPickFrame(NLMISC::CBitmap &frame, std::vector<TMaterialId> &codes);
 	void addNode(const SPreviewNode &node);
 	void buildMaterial(TMaterialId id);
 	void assign(TMaterialId id, const NL3D::CMaterial &material);

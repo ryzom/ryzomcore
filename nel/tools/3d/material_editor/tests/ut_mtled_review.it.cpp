@@ -34,7 +34,7 @@
 #include <QSettings>
 
 #include "editor_settings.h"
-#include "hidden_window.h"
+#include "viewport/hidden_window.h"
 #include "project.h"
 #include "review_support.h"
 #include "test_events.h"
@@ -42,7 +42,7 @@
 #include "ui/main_window.h"
 #include "ui/material_panel.h"
 #include "ui/material_rollouts.h"
-#include "ui/memory_document.h"
+#include "memory_document.h"
 #include "ui/sample_cache.h"
 #include "ui/session_controller.h"
 #include "viewport/sample_renderer.h"

@@ -47,7 +47,7 @@
 #include "ui/material_list_model.h"
 #include "ui/material_panel.h"
 #include "ui/materials_panel.h"
-#include "ui/memory_document.h"
+#include "memory_document.h"
 #include "ui/model_list_model.h"
 #include "ui/multi_sub_panel.h"
 #include "ui/sample_cache.h"

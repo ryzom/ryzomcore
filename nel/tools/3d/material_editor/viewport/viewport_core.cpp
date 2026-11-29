@@ -35,6 +35,7 @@
 #include <nel/3d/driver_user.h>
 #include <nel/3d/init_3d.h>
 #include <nel/3d/mesh.h>
+#include <nel/3d/mesh_multi_lod.h>
 #include <nel/3d/scene_user.h>
 #include <nel/3d/shape.h>
 #include <nel/3d/shape_bank.h>
@@ -58,6 +59,13 @@ namespace {
 /// The shape cache of the instances of the viewport: no room, so a shape leaves the bank with its
 /// last instance (the viewport holds its own reference for as long as it shows it).
 const char *s_ShapeCache = "nl_material_editor";
+
+/// The load balancing group of the instances: a budget no model reaches, with balancing on, so that
+/// every model is drawn at its finest level (the first slot of a multi LOD mesh, the full MRM
+/// detail) however far the camera is. Coarse meshes would need the build's coarse texture, which the
+/// graphics folder does not have.
+const char *s_LoadBalancingGroup = "nl_material_editor";
+const uint s_LoadBalancingFaces = 0x7fffffff;
 
 /// Vertical field of view; with the framing distance of the navigation (twice the radius) the
 /// bounding sphere of what is framed fits the height of the view.
@@ -153,6 +161,8 @@ bool CViewportCore::init(TViewportDriver driverType, nlWindow window, uint32 wid
 	NL3D::CShapeBank *bank = static_cast<NL3D::CSceneUser *>(m_Scene)->getScene().getShapeBank();
 	bank->addShapeCache(s_ShapeCache);
 	bank->setShapeCacheSize(s_ShapeCache, 0);
+	m_Scene->setPolygonBalancingMode(NL3D::UScene::PolygonBalancingOn);
+	m_Scene->setGroupLoadMaxPolygon(s_LoadBalancingGroup, s_LoadBalancingFaces);
 
 	for (std::map<uint32, SInstance>::iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
 		createInstance(it->second);
@@ -306,7 +316,12 @@ void CViewportCore::resetView()
 		box.setHalfSize(NLMISC::CVector(0.5f, 0.5f, 0.5f));
 	}
 	const NLMISC::CVector centre = box.getCenter();
-	const float distance = std::max(box.getRadius(), 0.001f) * 2.f;
+	// the bounding sphere fits the narrower of the two angles of view (a view taller than wide is
+	// narrower across), with a little room around it
+	const float aspect = (m_Width != 0 && m_Height != 0) ? (float)m_Width / (float)m_Height : 4.f / 3.f;
+	const float halfVertical = s_VerticalFov * 0.5f;
+	const float halfAngle = std::min(halfVertical, atanf(tanf(halfVertical) * aspect));
+	const float distance = std::max(box.getRadius(), 0.001f) / sinf(halfAngle) * 1.05f;
 	// the Zone Painter's three-quarter view
 	const NLMISC::CVector direction = NLMISC::CVector(-0.55f, -0.65f, 0.55f).normed();
 	const NLMISC::CVector position = centre + direction * distance;
@@ -343,7 +358,15 @@ bool CViewportCore::sceneBounds(NLMISC::CAABBox &box) const
 	for (std::map<uint32, SInstance>::const_iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
 	{
 		NLMISC::CAABBox local;
-		it->second.Shape->getAABBox(local);
+		// a multi LOD mesh is drawn at its first level (see s_LoadBalancingGroup): its box, not the
+		// one of every level
+		NL3D::CMeshMultiLod *multiLod = dynamic_cast<NL3D::CMeshMultiLod *>((NL3D::IShape *)it->second.Shape);
+		bool coarse = false;
+		NL3D::IMeshGeom *first = multiLod && multiLod->getNumSlotMesh() > 0 ? multiLod->getSlotMesh(0, coarse) : nullptr;
+		if (first)
+			local = first->getBoundingBox().getAABBox();
+		else
+			it->second.Shape->getAABBox(local);
 		const NLMISC::CAABBox world = NLMISC::CAABBox::transformAABBox(it->second.Matrix, local);
 		if (!any)
 		{
@@ -374,6 +397,17 @@ bool CViewportCore::createInstance(SInstance &entry)
 	entry.Instance.setTransformMode(NL3D::UTransformable::DirectMatrix);
 	entry.Instance.setMatrix(entry.Matrix);
 	entry.Instance.selectTextureSet(m_TextureSet);
+	entry.Instance.setLoadBalancingGroup(s_LoadBalancingGroup);
+	if (dynamic_cast<NL3D::CMeshMultiLod *>((NL3D::IShape *)entry.Shape))
+	{
+		// A multi LOD mesh puts its instance in the opaque and the transparent pass after the flags of
+		// the slot it draws. The headless shape build leaves both flags off (the reference exporter
+		// set them from the materials), which would draw it in neither pass: the view draws it in
+		// both, and the mesh draws each material in its own pass.
+		entry.Instance.setBypassLODOpacityFlag(true);
+		entry.Instance.setOpacity(true);
+		entry.Instance.setTransparency(true);
+	}
 	return true;
 }
 

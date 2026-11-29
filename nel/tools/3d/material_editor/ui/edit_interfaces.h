@@ -2,8 +2,8 @@
  * \file edit_interfaces.h
  * \brief What the panels and the view of the NeL Material Editor need from an open model: the
  * material being edited, the materials of the model, the model itself and the session of open
- * models. The document side implements them; CMemorySession is the implementation of the tests
- * and of --script.
+ * models. ui/document_binding.h implements them over the documents of doc/; the tests of the
+ * panels have one in memory (tests/memory_document.h).
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -185,9 +185,17 @@ public:
 	/// What is wrong with the material as it is (values the build refuses, textures that do not
 	/// resolve...), one message per problem; shown under the title.
 	virtual QStringList problems() const = 0;
+	/// The TProblemLevel of each line of problems(), in the same order; a line without one is an
+	/// error (the default: every line).
+	virtual QVector<int> problemLevels() const { return QVector<int>(); }
 	/// The controls that take edits. The default is NLMTL::enableState of the parameters, and
 	/// nothing for a material that cannot be edited.
 	virtual NLMTL::CEnableState enableState() const;
+	/// Whether one parameter (or texmap field) of an editable material takes edits; false with the
+	/// reason (the script version of the material lacks it, the file holds an animation for it, the
+	/// backend cannot write it...). The control is disabled with the reason as its tooltip. The
+	/// default: every parameter.
+	virtual bool canEditParam(const NLMTL::CParamKey &key, QString &reason) const;
 
 	/// The file of an authored texture string.
 	virtual STextureResolution resolveTexture(const std::string &authored) const = 0;
@@ -212,6 +220,14 @@ signals:
 	void stateChanged();
 	/// A request was refused; the reason is for the status bar.
 	void editRefused(const QString &reason);
+};
+
+/// How serious a line of IMaterialEditTarget::problems() is.
+enum TProblemLevel
+{
+	ProblemInformation,
+	ProblemWarning,
+	ProblemError
 };
 
 /// One material of the material list.
@@ -353,6 +369,10 @@ public:
 	/// The default animation of a node (texture matrix tracks included); the caller owns it. Null
 	/// when the node has none.
 	virtual NL3D::CAnimation *buildNodeAnimation(quint32 node) const;
+	/// One line about what is wrong with the model as a whole after it opened (the textures that
+	/// are not found, counted); empty when nothing is. The window shows it once, the materials say
+	/// the rest.
+	virtual QString loadSummary() const { return QString(); }
 
 signals:
 	/// The whole content was replaced (revert, reload): materials, nodes and the undo stack.

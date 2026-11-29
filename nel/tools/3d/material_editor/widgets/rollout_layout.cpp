@@ -356,7 +356,7 @@ CColorSwatch *CRolloutLayout::addColorSwatch(const QString &id, const QString &c
 
 QComboBox *CRolloutLayout::addDropDown(const QString &id, const QString &caption, const QStringList &items, const SAttrs &a)
 {
-	QComboBox *combo = new QComboBox(parentWidget());
+	QComboBox *combo = new CElidedComboBox(parentWidget());
 	combo->setCursor(Qt::ArrowCursor);
 	combo->setFocusPolicy(Qt::StrongFocus);
 	combo->addItems(items);

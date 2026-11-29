@@ -29,7 +29,7 @@
 
 #include "review_support.h"
 #include "test_tree.h"
-#include "ui/memory_document.h"
+#include "memory_document.h"
 
 #include <nel/misc/bitmap.h>
 #include <nel/misc/file.h>

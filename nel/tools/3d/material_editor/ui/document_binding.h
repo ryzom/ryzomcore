@@ -70,8 +70,10 @@ public:
 	const NLMTL::CMaterialParams &params() const override;
 	QString readOnlyReason() const override;
 	QStringList problems() const override;
+	QVector<int> problemLevels() const override;
 	STextureResolution resolveTexture(const std::string &authored) const override;
 	bool canChangeTexture(uint slot, STextureChange::TKind kind, QString &reason) const override;
+	bool canEditParam(const NLMTL::CParamKey &key, QString &reason) const override;
 	void requestEdit(const NLMTL::CParamKey &key, const NLMTL::CParamValue &value, const SInteraction &interaction) override;
 	void requestPreset(TPresetKind kind, sint32 value) override;
 	void requestTextureChange(const STextureChange &change) override;
@@ -81,6 +83,8 @@ public:
 private:
 	friend class CDocumentBindingDocument;
 	NLMTLDOC::CDocument *document() const;
+	/// The lines of problems() with their TProblemLevel.
+	void collectProblems(QStringList &lines, QVector<int> &levels) const;
 	/// The string a chosen file is stored as.
 	bool authoredOf(const QString &absolutePath, std::string &authored, QString &error) const;
 	void refused(const QString &error);
@@ -135,18 +139,35 @@ public:
 	bool isChangedOnDisk() const override;
 	void checkDisk() override;
 	std::vector<SPreviewNode> previewNodes() const override;
+	NL3D::CAnimation *buildNodeAnimation(quint32 node) const override;
+	QString loadSummary() const override;
 
 private:
 	void onMaterialChanged(const NLMTLDOC::SMaterialChange &change);
 	void onStructureChanged();
 	void onShapesRebuilt(const QList<int> &shapes);
 	void onReverted();
+	/// The shape the view shows for a water shape: made again from the material's parameters, with
+	/// the editor's preview textures; NULL with the reason when the parameters give none.
+	NLMISC::CSmartPtr<NL3D::IShape> waterShape(int shape) const;
+
+	friend class CDocumentEditTarget;
 
 	NLMTLDOC::CSession *m_Session;
 	QPointer<NLMTLDOC::CDocument> m_Document;
 	CDocumentMaterialList *m_List;
 	std::map<NLMTLDOC::TNodeId, std::unique_ptr<CDocumentEditTarget>> m_Targets;
 	bool m_ChangedOnDisk = false;
+
+	struct SWaterView
+	{
+		uint32 MaterialRevision = 0;
+		uint32 ShapeRevision = 0;
+		NLMISC::CSmartPtr<NL3D::IShape> Shape;
+		QString Error;
+	};
+	/// The view's water shapes by shape index, made again when the material or the shape changes.
+	mutable std::map<int, SWaterView> m_Water;
 };
 
 /**

@@ -6,6 +6,8 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   app_log.h
   command_line.cpp
   command_line.h
+  editor_app.cpp
+  editor_app.h
   editor_settings.cpp
   editor_settings.h
   icons.cpp
@@ -30,8 +32,6 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   ui/material_rollouts.h
   ui/materials_panel.cpp
   ui/materials_panel.h
-  ui/memory_document.cpp
-  ui/memory_document.h
   ui/model_formats.cpp
   ui/model_formats.h
   ui/model_list_model.cpp
@@ -44,6 +44,8 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   ui/sample_cache.h
   ui/session_controller.cpp
   ui/session_controller.h
+  viewport/hidden_window.cpp
+  viewport/hidden_window.h
   viewport/nav_input.cpp
   viewport/nav_input.h
   viewport/preview_material.cpp
@@ -85,7 +87,6 @@ ADD_SUBDIRECTORY(widgets)
 ADD_SUBDIRECTORY(doc)
 TARGET_SOURCES(nl_material_editor_lib PRIVATE ui/document_binding.cpp ui/document_binding.h)
 TARGET_LINK_LIBRARIES(nl_material_editor_lib PUBLIC nl_material_editor_doc)
-TARGET_COMPILE_DEFINITIONS(nl_material_editor_lib PUBLIC NL_MTLED_WITH_DOC)
 
 IF(WITH_NEL_TESTS)
   ADD_SUBDIRECTORY(tests)

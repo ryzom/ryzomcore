@@ -31,7 +31,7 @@
 #include <QUndoCommand>
 #include <QUndoStack>
 
-#include "ui/memory_document.h"
+#include "memory_document.h"
 #include "viewport/test_sphere.h"
 
 #include "nel_material/material_build.h"

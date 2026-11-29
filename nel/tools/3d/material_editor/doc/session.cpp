@@ -29,8 +29,6 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
-#include <QUndoGroup>
-#include <QUndoStack>
 
 #include <nel/misc/common.h>
 #include <nel/misc/path.h>
@@ -72,7 +70,7 @@ CSession::CSession(QObject *parent)
     : QObject(parent)
     , m_Probe(new CProbe(this))
     , m_Probing(true)
-    , m_UndoGroup(new QUndoGroup(this))
+    , m_BackgroundLoads(true)
 {
 	qRegisterMetaType<NLMTLDOC::SMaterialChange>();
 	qRegisterMetaType<NLMTLDOC::SProbeResult>();
@@ -89,10 +87,7 @@ CSession::~CSession()
 	std::vector<CDocument *> documents;
 	documents.swap(m_Documents);
 	for (size_t i = 0; i < documents.size(); ++i)
-	{
-		m_UndoGroup->removeStack(documents[i]->undoStack());
 		delete documents[i];
-	}
 }
 
 bool CSession::init(const QString &root, const QString &graphics, QString *error)
@@ -228,17 +223,16 @@ CDocument *CSession::open(const QString &path, TOpenMode mode, QString *error)
 	}
 	CDocument *doc = new CDocument(this, clean, kind, std::move(backend));
 	m_Documents.push_back(doc);
-	m_UndoGroup->addStack(doc->undoStack());
 	emit documentOpened(doc);
 
 	if (!m_Probing)
 	{
-		loadDocument(doc);
+		loadDocument(doc, mode == OpenBlocking);
 		return doc;
 	}
 	doc->setProbing();
 	if (mode == OpenBlocking)
-		onProbeFinished(clean, m_Probe->run(clean));
+		takeProbeResult(clean, m_Probe->run(clean), true);
 	else
 		m_Probe->start(clean);
 	return doc;
@@ -262,20 +256,24 @@ CDocument *CSession::openWithBackend(const QString &path, std::unique_ptr<IBacke
 	const TDocumentKind kind = backend->kind();
 	CDocument *doc = new CDocument(this, clean, kind, std::move(backend));
 	m_Documents.push_back(doc);
-	m_UndoGroup->addStack(doc->undoStack());
 	emit documentOpened(doc);
-	loadDocument(doc);
+	loadDocument(doc, true);
 	return doc;
 }
 
 void CSession::onProbeFinished(const QString &file, const SProbeResult &result)
+{
+	takeProbeResult(file, result, false);
+}
+
+void CSession::takeProbeResult(const QString &file, const SProbeResult &result, bool blocking)
 {
 	CDocument *doc = document(file);
 	if (!doc || doc->loadState() != LoadProbing)
 		return;
 	if (result.ok())
 	{
-		loadDocument(doc);
+		loadDocument(doc, blocking);
 		return;
 	}
 	QString message;
@@ -297,11 +295,16 @@ void CSession::onProbeFinished(const QString &file, const SProbeResult &result)
 	doc->setFailed(message, std::vector<SProblem>());
 }
 
-void CSession::loadDocument(CDocument *doc)
+void CSession::loadDocument(CDocument *doc, bool blocking)
 {
 	forgetListings();
 	prepareSharedState();
-	doc->loadNow(nullptr);
+	// a .max scene takes seconds to read and build; a model assimp reads is small, and its import
+	// sets process-wide configuration the window's thread uses: it loads at once
+	if (!blocking && m_BackgroundLoads && doc->kind() == DocumentMax)
+		doc->startBackgroundLoad();
+	else
+		doc->loadNow(nullptr);
 }
 
 void CSession::prepareSharedState()
@@ -317,7 +320,7 @@ void CSession::close(CDocument *doc)
 		return;
 	emit documentClosed(doc);
 	m_Documents.erase(it);
-	m_UndoGroup->removeStack(doc->undoStack());
+	// the stack leaves the window's undo group as it is deleted
 	delete doc;
 }
 

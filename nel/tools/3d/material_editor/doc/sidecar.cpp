@@ -60,6 +60,39 @@ void addPrefixed(std::vector<std::string> &dst, const std::string &prefix, const
 		dst.push_back(prefix + src[i]);
 }
 
+/// Copies the members of an object for which owned does not hold, in their order, into another.
+void copyMembers(const CJsonValue &from, CJsonValue &to, bool (*owned)(const std::string &))
+{
+	if (!from.isObject())
+		return;
+	for (size_t i = 0; i < from.members().size(); ++i)
+	{
+		const std::pair<std::string, CJsonValue *> &member = from.members()[i];
+		if (owned(member.first))
+			continue;
+		std::string value;
+		member.second->write(value);
+		to.set(member.first.c_str())->parse(value);
+	}
+}
+
+/// The members of a material entry the writer writes (sidecar.h).
+bool isOwnedEntryMember(const std::string &key)
+{
+	return key == "name" || key == "pbrMetallicRoughness" || key == "alphaMode" || key == "alphaCutoff" || key == "doubleSided" || key == "extras";
+}
+
+bool isOwnedPbrMember(const std::string &key)
+{
+	return key == "baseColorFactor" || key == "metallicFactor" || key == "roughnessFactor";
+}
+
+/// The built keys and nel_material_script.
+bool isOwnedExtrasKey(const std::string &key)
+{
+	return key.compare(0, 4, "nel_") == 0;
+}
+
 } // namespace
 
 std::string sidecarPathOf(const std::string &modelPath)
@@ -141,6 +174,8 @@ void parseSidecarText(const std::string &text, const std::string &where, SSideca
 		content.Errors.push_back(where + " is not valid JSON (" + err + "): repair it, or move it away to start the materials again");
 		return;
 	}
+	if (root.isObject())
+		root.write(content.RootJson);
 	const CJsonValue *mats = root.isObject() ? root.get("materials") : nullptr;
 	if (!mats || !mats->isArray())
 	{
@@ -245,11 +280,22 @@ void parseSidecarText(const std::string &text, const std::string &where, SSideca
 }
 
 bool writeSidecarText(const std::vector<SSidecarMaterial> &materials, const std::vector<std::string> &keptEntries, std::string &text,
-    std::string &error)
+    std::string &error, const std::string &previousRoot)
 {
 	text.clear();
+	// What the file held besides the materials stays: other top-level members, the other members of
+	// asset (its extras among them)
 	CJsonValue root(CJsonValue::Object);
-	CJsonValue *asset = root.setObject("asset");
+	if (!previousRoot.empty())
+	{
+		std::string err;
+		if (!root.parse(previousRoot, &err) || !root.isObject())
+		{
+			error = "The sidecar read before does not parse again (" + err + ")";
+			return false;
+		}
+	}
+	CJsonValue *asset = root.ensureObject("asset");
 	asset->setString("version", "2.0");
 	asset->setString("generator", "NeL Material Editor");
 	CJsonValue *array = root.setArray("materials");
@@ -272,10 +318,26 @@ bool writeSidecarText(const std::vector<SSidecarMaterial> &materials, const std:
 		}
 		names[lower] = material.Name;
 
+		// The entry it was read from: what the writer does not own is kept
+		CJsonValue previous(CJsonValue::Object);
+		if (!material.Previous.empty())
+		{
+			std::string err;
+			if (!previous.parse(material.Previous, &err) || !previous.isObject())
+			{
+				error = "The sidecar entry of '" + material.Name + "' read before does not parse again (" + err + ")";
+				return false;
+			}
+		}
+
+		// One layout, so that what a save wrote is written again byte for byte: the name, the members
+		// of other tools in their order, the PBR view, the alpha mode, the sides, the extras
 		CJsonValue *entry = array->push();
 		entry->setString("name", material.Name);
+		copyMembers(previous, *entry, isOwnedEntryMember);
 
-		// The standard PBR view, as the .max converter writes it (textures left out, see sidecar.h)
+		// The standard PBR view, as the .max converter writes it (textures left out, see sidecar.h),
+		// then what other tools put into it
 		NL3D::CMaterial &m = const_cast<NL3D::CMaterial &>(material.Built);
 		NLMISC::CRGBA base = m.isLighted() ? m.getDiffuse() : m.getColor();
 		CJsonValue *pbr = entry->setObject("pbrMetallicRoughness");
@@ -286,6 +348,8 @@ bool writeSidecarText(const std::vector<SSidecarMaterial> &materials, const std:
 		factor->pushDouble(base.A / 255.0f);
 		pbr->setDouble("metallicFactor", 0.0f);
 		pbr->setDouble("roughnessFactor", 1.0f);
+		if (const CJsonValue *previousPbr = previous.get("pbrMetallicRoughness"))
+			copyMembers(*previousPbr, *pbr, isOwnedPbrMember);
 		if (m.getBlend())
 		{
 			entry->setString("alphaMode", "BLEND");
@@ -298,7 +362,10 @@ bool writeSidecarText(const std::vector<SSidecarMaterial> &materials, const std:
 		if (m.getDoubleSided())
 			entry->setBool("doubleSided", true);
 
+		// the extras keys of other tools, then the editor's own
 		CJsonValue *extras = entry->setObject("extras");
+		if (const CJsonValue *previousExtras = previous.get("extras"))
+			copyMembers(*previousExtras, *extras, isOwnedExtrasKey);
 		std::string err;
 		if (!NLGLTF::materialToExtras(material.Built, *extras, &err))
 		{

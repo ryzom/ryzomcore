@@ -100,6 +100,8 @@ private:
 	QPointer<IMaterialEditTarget> m_Target;
 	QLabel *m_Title;
 	QLabel *m_Message;
+	/// The text of m_Message without its colours.
+	QString m_MessageText;
 	QFrame *m_DiskBar;
 	QLabel *m_DiskText;
 	QPushButton *m_Reload;

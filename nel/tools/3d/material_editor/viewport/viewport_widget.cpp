@@ -34,7 +34,9 @@
 #include <QWindow>
 
 #include "viewport/viewport_widget.h"
+#include "viewport/hidden_window.h"
 
+#include <nel/misc/bitmap.h>
 #include <nel/misc/debug.h>
 #include <nel/misc/events.h>
 
@@ -150,18 +152,37 @@ bool CViewportWidget::eventFilter(QObject *watched, QEvent *event)
 void CViewportWidget::createDriver()
 {
 	m_CreationTried = true;
-	if (!m_Native)
+	const QSize size = devicePixelSize();
+	nlWindow window;
+	if (m_Native)
+	{
+		window = (nlWindow)winId();
+	}
+	else if (m_HiddenFallback)
+	{
+		m_Hidden.reset(new CHiddenWindow(qMax(size.width(), 1), qMax(size.height(), 1)));
+		if (!m_Hidden->isValid())
+		{
+			m_Problem = QString("The 3D view needs a native window, and the '%1' platform has none. %2")
+			                .arg(QGuiApplication::platformName(), QString::fromUtf8(m_Hidden->error().c_str()));
+			m_Hidden.reset();
+			emit driverFailed(m_Problem);
+			return;
+		}
+		window = m_Hidden->child();
+	}
+	else
 	{
 		m_Problem = QString("The 3D view needs a native window, and the '%1' platform has none.").arg(QGuiApplication::platformName());
 		emit driverFailed(m_Problem);
 		return;
 	}
-	const QSize size = devicePixelSize();
 	std::string error;
-	if (!m_Core.init(m_DriverChoice, (nlWindow)winId(), (uint32)size.width(), (uint32)size.height(), error))
+	if (!m_Core.init(m_DriverChoice, window, (uint32)size.width(), (uint32)size.height(), error))
 	{
 		nlwarning("Material editor: %s", error.c_str());
 		m_Problem = QString::fromUtf8(error.c_str());
+		m_Hidden.reset();
 		emit driverFailed(m_Problem);
 		return;
 	}
@@ -191,7 +212,29 @@ void CViewportWidget::resizeEvent(QResizeEvent *event)
 {
 	QWidget::resizeEvent(event);
 	const QSize size = devicePixelSize();
+	if (m_Hidden)
+		m_Hidden->resize(size.width(), size.height());
 	m_Core.resize((uint32)size.width(), (uint32)size.height());
+}
+
+QImage CViewportWidget::grabFrame(QString *error)
+{
+	if (!m_Core.isReady())
+	{
+		if (error)
+			*error = m_Problem.isEmpty() ? QString("The 3D view has no driver yet.") : m_Problem;
+		return QImage();
+	}
+	emit frameStarted();
+	if (!m_Core.render(false))
+	{
+		if (error)
+			*error = "The 3D view could not draw a frame (a window without area, or a lost device).";
+		return QImage();
+	}
+	NLMISC::CBitmap frame;
+	m_Core.readBack(frame);
+	return CSampleRenderer::toImage(frame);
 }
 
 void CViewportWidget::paintEvent(QPaintEvent *event)

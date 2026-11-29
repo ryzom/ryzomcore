@@ -65,6 +65,7 @@ public:
 	    QString &error) override;
 	bool save(const CDocument &document, QString &error) override;
 	QStringList writtenFiles() const override;
+	NL3D::CAnimation *buildAnimation(const CDocument &document, int shape) const override;
 
 	// IMeshUtilsMaterialHook
 	void bindMaterial(const CMeshUtilsMaterial &info, NL3D::CMaterial &material) override;

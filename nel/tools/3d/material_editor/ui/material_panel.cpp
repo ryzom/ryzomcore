@@ -76,7 +76,7 @@ CMaterialPanel::CMaterialPanel(NLMTLUI::IRolloutStateStore *store, QWidget *pare
 	m_Message->setObjectName("materialMessage");
 	m_Message->setWordWrap(true);
 	m_Message->setTextInteractionFlags(Qt::TextSelectableByMouse);
-	m_Message->setTextFormat(Qt::PlainText);
+	m_Message->setTextFormat(Qt::RichText);
 	m_Message->hide();
 	layout->addWidget(m_Message);
 
@@ -183,6 +183,7 @@ void CMaterialPanel::updateState()
 		setTitle(QString());
 		m_Message->hide();
 		m_Message->clear();
+		m_MessageText.clear();
 		m_Placeholder->show();
 		m_Convert->hide();
 		m_Rollouts->setRolloutsVisible(false);
@@ -192,17 +193,30 @@ void CMaterialPanel::updateState()
 	setTitle(m_Target->title());
 	const QString reason = m_Target->readOnlyReason();
 	const QStringList problems = m_Target->problems();
-	QStringList lines;
-	if (!reason.isEmpty())
-		lines << reason;
-	lines << problems;
-	m_Message->setText(lines.join("\n"));
-	m_Message->setVisible(!lines.isEmpty());
+	const QVector<int> levels = m_Target->problemLevels();
+	// the reason and the warnings in amber, the errors in red, information in the text colour
 	const bool dark = palette().color(QPalette::Window).lightness() < 128;
-	QPalette messagePalette = m_Message->palette();
-	messagePalette.setColor(QPalette::WindowText,
-	    !reason.isEmpty() ? (dark ? QColor(0xF0, 0xC0, 0x60) : QColor(0x90, 0x58, 0x00)) : (dark ? QColor(0xFF, 0x90, 0x90) : QColor(0xB0, 0x20, 0x20)));
-	m_Message->setPalette(messagePalette);
+	const QString amber = dark ? QString("#f0c060") : QString("#905800");
+	const QString red = dark ? QString("#ff9090") : QString("#b02020");
+	QStringList lines;
+	QStringList html;
+	if (!reason.isEmpty())
+	{
+		lines << reason;
+		html << QString("<span style=\"color:%1\">%2</span>").arg(amber, reason.toHtmlEscaped());
+	}
+	for (int i = 0; i < problems.size(); ++i)
+	{
+		const int level = i < levels.size() ? levels[i] : (int)ProblemError;
+		lines << problems[i];
+		if (level == ProblemInformation)
+			html << problems[i].toHtmlEscaped();
+		else
+			html << QString("<span style=\"color:%1\">%2</span>").arg(level == ProblemWarning ? amber : red, problems[i].toHtmlEscaped());
+	}
+	m_MessageText = lines.join("\n");
+	m_Message->setText(html.join("<br>"));
+	m_Message->setVisible(!lines.isEmpty());
 	// a material of another class has no NeL parameters to show
 	const bool nel = m_Target->params().Kind == NLMTL::MaterialNel;
 	m_Rollouts->setRolloutsVisible(nel);
@@ -228,7 +242,7 @@ QString CMaterialPanel::title() const
 
 QString CMaterialPanel::messageText() const
 {
-	return m_Message->isHidden() ? QString() : m_Message->text();
+	return m_Message->isHidden() ? QString() : m_MessageText;
 }
 
 void CMaterialPanel::setDiskChanged(bool changed, const QString &fileName)

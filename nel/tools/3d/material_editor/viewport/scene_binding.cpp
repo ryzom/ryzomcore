@@ -284,18 +284,22 @@ void CSceneBinding::onNodesRebuilt(const QVector<quint32> &rebuilt)
 		return;
 	const bool playing = m_Playing;
 	releaseAnimations();
+	// the instances of the rebuilt nodes go, also those whose node now gives no shape
+	for (quint32 id : rebuilt)
+	{
+		std::map<quint32, SNodeInstance>::iterator it = m_Nodes.find(id);
+		if (it != m_Nodes.end())
+		{
+			m_Core->removeInstance(it->second.Instance);
+			m_Nodes.erase(it);
+		}
+	}
 	const std::vector<SPreviewNode> nodes = m_Document->previewNodes();
 	QVector<TMaterialId> touched;
 	for (const SPreviewNode &node : nodes)
 	{
 		if (!rebuilt.contains(node.Id))
 			continue;
-		std::map<quint32, SNodeInstance>::iterator it = m_Nodes.find(node.Id);
-		if (it != m_Nodes.end())
-		{
-			m_Core->removeInstance(it->second.Instance);
-			m_Nodes.erase(it);
-		}
 		addNode(node);
 		for (TMaterialId id : node.Materials)
 		{
@@ -313,6 +317,38 @@ TMaterialId CSceneBinding::pick(int x, int y)
 {
 	if (!m_Core->isReady() || x < 0 || y < 0 || x >= (int)m_Core->width() || y >= (int)m_Core->height())
 		return 0;
+	NLMISC::CBitmap frame;
+	std::vector<TMaterialId> codes;
+	if (!drawPickFrame(frame, codes) || frame.getWidth() <= (uint32)x || frame.getHeight() <= (uint32)y)
+		return 0;
+	const NLMISC::CRGBA pixel = frame.getPixelColor((sint)x, (sint)y);
+	const uint32 code = (uint32)pixel.R | ((uint32)pixel.G << 8) | ((uint32)pixel.B << 16);
+	return code >= 1 && code <= codes.size() ? codes[code - 1] : 0;
+}
+
+std::vector<TMaterialId> CSceneBinding::pickAll()
+{
+	std::vector<TMaterialId> result;
+	NLMISC::CBitmap frame;
+	std::vector<TMaterialId> codes;
+	if (!m_Core->isReady() || !drawPickFrame(frame, codes))
+		return result;
+	result.resize((size_t)frame.getWidth() * frame.getHeight(), 0);
+	for (uint32 y = 0; y < frame.getHeight(); ++y)
+	{
+		for (uint32 x = 0; x < frame.getWidth(); ++x)
+		{
+			const NLMISC::CRGBA pixel = frame.getPixelColor((sint)x, (sint)y);
+			const uint32 code = (uint32)pixel.R | ((uint32)pixel.G << 8) | ((uint32)pixel.B << 16);
+			result[(size_t)y * frame.getWidth() + x] = code >= 1 && code <= codes.size() ? codes[code - 1] : 0;
+		}
+	}
+	return result;
+}
+
+bool CSceneBinding::drawPickFrame(NLMISC::CBitmap &frame, std::vector<TMaterialId> &codes)
+{
+	codes.clear();
 	// every place of a document material in a colour of its own; the rest hidden
 	struct SSaved
 	{
@@ -321,7 +357,6 @@ TMaterialId CSceneBinding::pick(int x, int y)
 		NL3D::CMaterial Material;
 	};
 	std::vector<SSaved> saved;
-	std::vector<TMaterialId> codes;
 	std::vector<NL3D::UInstance> hidden;
 	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
 	{
@@ -366,19 +401,15 @@ TMaterialId CSceneBinding::pick(int x, int y)
 	SViewportOptions flat = options;
 	flat.Background = NLMISC::CRGBA::Black;
 	m_Core->setOptions(flat);
-	NLMISC::CBitmap frame;
-	if (m_Core->render(false))
+	const bool drawn = m_Core->render(false);
+	if (drawn)
 		m_Core->readBack(frame);
 	m_Core->setOptions(options);
 	for (const SSaved &entry : saved)
 		entry.Instance->Materials[entry.Index] = entry.Material;
 	for (NL3D::UInstance &handle : hidden)
 		handle.show();
-	if (frame.getWidth() <= (uint32)x || frame.getHeight() <= (uint32)y)
-		return 0;
-	const NLMISC::CRGBA pixel = frame.getPixelColor((sint)x, (sint)y);
-	const uint32 code = (uint32)pixel.R | ((uint32)pixel.G << 8) | ((uint32)pixel.B << 16);
-	return code >= 1 && code <= codes.size() ? codes[code - 1] : 0;
+	return drawn;
 }
 
 void CSceneBinding::setHighlightEnabled(bool enabled)
@@ -509,16 +540,42 @@ void CSceneBinding::setAnimationPlaying(bool playing)
 	}
 	else
 	{
-		// back to the start, as the file shows it
+		// back to the start, as the file shows it: the next frame draws it (the mixers stay until
+		// the nodes change)
 		evaluateAnimation(0.0);
-		releaseAnimations();
 	}
+}
+
+bool CSceneBinding::animationRange(double &begin, double &end)
+{
+	if (m_Animations.empty() && m_Document && hasAnimation())
+		setupAnimations();
+	bool any = false;
+	for (const std::unique_ptr<SAnimation> &entry : m_Animations)
+	{
+		begin = any ? std::min(begin, entry->Begin) : entry->Begin;
+		end = any ? std::max(end, entry->End) : entry->End;
+		any = true;
+	}
+	return any;
 }
 
 void CSceneBinding::evaluateAnimation(double seconds)
 {
 	if (m_Animations.empty() && m_Document && hasAnimation())
 		setupAnimations();
+	// A shape that plays its animation by itself (the automatic animation of a waterfall) takes the
+	// time of the scene, which only goes forward: a time before the last one is reached a whole
+	// number of the longest animation later, the same place in an animation of that length (or of a
+	// length that divides it); the others take the time of their slot
+	double period = 0.0;
+	for (const std::unique_ptr<SAnimation> &entry : m_Animations)
+		period = std::max(period, entry->End - entry->Begin);
+	double sceneTime = std::max(0.0, seconds);
+	const double last = m_Core->animationTime();
+	if (period > 0.0 && sceneTime < last)
+		sceneTime += std::ceil((last - sceneTime) / period - 1e-9) * period;
+	m_Core->setAnimationTime(std::max(sceneTime, last));
 	for (const std::unique_ptr<SAnimation> &entry : m_Animations)
 	{
 		const double length = entry->End - entry->Begin;
@@ -526,6 +583,8 @@ void CSceneBinding::evaluateAnimation(double seconds)
 		if (length > 0.0)
 			time = entry->Begin + std::fmod(std::max(0.0, seconds), length);
 		entry->Mixer->setSlotTime(0, (NL3D::TAnimationTime)time);
+		// the transform channels; the detail ones (the animated materials) are evaluated by the scene
+		// for the instances it draws
 		entry->Mixer->eval(false);
 	}
 }

@@ -59,6 +59,7 @@ public:
 	bool rebuildShapes(const CDocument &document, const std::vector<TNodeId> &nodes, std::vector<TShapeUpdate> &updates,
 	    QString &error) override;
 	bool save(const CDocument &document, QString &error) override;
+	NL3D::CAnimation *buildAnimation(const CDocument &document, int shape) const override;
 
 	// MATBUILD::IMaterialParamsSource: the current parameters of an edited NeL material during a rebuild
 	const NLMTL::CMaterialParams *materialParams(PIPELINE::MAX::CSceneClass *mtl) const override;

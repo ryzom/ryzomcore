@@ -733,6 +733,8 @@ int CMaterialRollouts::addBinding(const SBinding &binding)
 {
 	const int index = m_Bindings.size();
 	m_Bindings.append(binding);
+	if (binding.Widget)
+		m_Bindings.last().ToolTip = binding.Widget->toolTip();
 	if (!m_ByKey.contains(binding.Key))
 		m_ByKey.insert(binding.Key, index);
 	return index;
@@ -1205,7 +1207,8 @@ void CMaterialRollouts::refreshMultiBitmap()
 		QLineEdit *field = m_MultiFields[k];
 		const QString authored = fromStd(texture.MultiFiles[k]);
 		field->setText(authored);
-		field->setCursorPosition(0);
+		// the files of a multi bitmap share their folder: the field shows the end, the file name
+		field->setCursorPosition(authored.size());
 		QString error;
 		const QString path = resolvedFile(texture.MultiFiles[k], &error);
 		field->setProperty("resolvedPath", path);
@@ -1239,6 +1242,7 @@ void CMaterialRollouts::updateEnabled()
 	{
 		bool enabled;
 		bool visible = true;
+		QString reason;
 		if (binding.Key.isTexField())
 		{
 			const int slot = NLMTL::paramInfo(binding.Key.Param).Slot;
@@ -1249,9 +1253,9 @@ void CMaterialRollouts::updateEnabled()
 			if (coord >= 0 && !texture.Tracks[coord].Keys.empty())
 			{
 				enabled = false;
-				binding.Widget->setToolTip(QString("%1 is animated (%2 keys); the timeline edits it.")
-				        .arg(fromStd(NLMTL::texFieldInfo(binding.Key.Field).Label))
-				        .arg(texture.Tracks[coord].Keys.size()));
+				reason = QString("%1 is animated (%2 keys); the timeline edits it.")
+				             .arg(fromStd(NLMTL::texFieldInfo(binding.Key.Field).Label))
+				             .arg(texture.Tracks[coord].Keys.size());
 			}
 		}
 		else
@@ -1259,6 +1263,15 @@ void CMaterialRollouts::updateEnabled()
 			enabled = state.Enabled[binding.Key.Param];
 			visible = state.Visible[binding.Key.Param];
 		}
+		// what the document or its backend refuses for this parameter, with the reason
+		// (a map button asks canChangeTexture for each of its actions)
+		const bool mapButton = !binding.Key.isTexField() && NLMTL::paramInfo(binding.Key.Param).Type == NLMTL::ParamTexMap;
+		if (enabled && m_Target && !mapButton && !m_Target->canEditParam(binding.Key, reason))
+			enabled = false;
+		if (!reason.isEmpty())
+			binding.Widget->setToolTip(reason);
+		else if (binding.Key.isTexField())
+			binding.Widget->setToolTip(binding.ToolTip);
 		binding.Widget->setEnabled(enabled);
 		if (binding.Caption)
 			binding.Caption->setEnabled(enabled);

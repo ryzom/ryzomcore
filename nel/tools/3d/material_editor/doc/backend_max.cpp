@@ -29,12 +29,14 @@
 #include <QFileInfo>
 
 #include <nel/misc/path.h>
+#include <nel/3d/animation.h>
 #include <nel/3d/mesh.h>
 #include <nel/3d/mesh_mrm.h>
 #include <nel/3d/mesh_multi_lod.h>
 #include <nel/3d/seg_remanence_shape.h>
 
 #include <algorithm>
+#include <mutex>
 #include <set>
 
 #include "document.h"
@@ -59,6 +61,8 @@ namespace {
 // graphics folder loads, else only what changed on disk is dropped from its caches.
 std::string s_DatabaseRoot;
 bool s_DatabaseRootSet = false;
+/// One user of the shared shape build at a time (loads run in threads of their own).
+std::mutex s_SharedBuild;
 
 void prepareSharedState(const std::string &graphics)
 {
@@ -185,9 +189,29 @@ struct CNodeMaker
 				    "The Multi/Sub-Object has no sub-material the exporter can use: it builds it as one material of another class.",
 				    "Put materials into its slots in the modelling program."));
 			}
+			// the on/off switches and the material ids of the slots: a tab of booleans (1) and one of
+			// integers (3) of the Multi/Sub-Object's own parameter block, by stored slot
+			std::vector<SCENELIB::SPB2Block> blocks;
+			SCENELIB::readObjectPB2Blocks(mtl, blocks);
+			const SCENELIB::SPB2Param *enables = SCENELIB::findPB2Param(blocks, 0, 1);
+			const SCENELIB::SPB2Param *ids = SCENELIB::findPB2Param(blocks, 0, 3);
+			if (enables && (!enables->IsTab || (enables->Type & 0x7ff) != SCENELIB::PB2_BOOL))
+				enables = nullptr;
+			if (ids && (!ids->IsTab || (ids->Type & 0x7ff) != SCENELIB::PB2_INT))
+				ids = nullptr;
 			std::vector<SSubSlot> subSlots;
 			for (size_t i = 0; i < subs.size(); ++i)
-				subSlots.push_back(SSubSlot(slotIndices[i], add(subs[i], true)));
+			{
+				SSubSlot slot(slotIndices[i], add(subs[i], true));
+				if (enables && slotIndices[i] >= 0 && slotIndices[i] < (sint)enables->TabI.size())
+				{
+					slot.HasEnable = true;
+					slot.Enabled = enables->TabI[slotIndices[i]] != 0;
+				}
+				if (ids && slotIndices[i] >= 0 && slotIndices[i] < (sint)ids->TabI.size())
+					slot.MaterialId = ids->TabI[slotIndices[i]];
+				subSlots.push_back(slot);
+			}
 			node.setSubSlots(subSlots);
 			if (subs.size() < node.storedSubCount())
 				node.addProblem(SProblem(SeverityInfo, ProblemLoad,
@@ -277,7 +301,8 @@ SBackendCapabilities CMaxBackend::capabilities() const
 	c.SaveUnavailable = "Saving .max files is not available yet: a later stage of the editor writes the materials into the file.";
 	c.CanRename = true;
 	c.CanEditSubMaterials = false;
-	c.SubMaterialsUnavailable = "Adding, removing and reordering sub-materials of a .max file is not available yet.";
+	c.SubMaterialsUnavailable = "The slots of a Multi/Sub-Object in a .max file (their number, order and on/off switches) change with new objects in "
+	                            "the scene, which the editor does not write yet: change them in the modelling program.";
 	c.CanAddMaterial = false;
 	c.AddMaterialUnavailable = "New materials in a .max file are not available yet.";
 	c.CanConvertStandard = false;
@@ -287,6 +312,9 @@ SBackendCapabilities CMaxBackend::capabilities() const
 
 bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 {
+	// the shared shape build keeps process-wide state (the database root, the cached referenced
+	// scenes): one load or rebuild at a time, a load may run in a thread of its own
+	std::lock_guard<std::mutex> lock(s_SharedBuild);
 	freeScene();
 	m_NodeOf.clear();
 	m_MaterialOf.clear();
@@ -350,6 +378,7 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 		d.Skinned = s.Skinned;
 		d.ClassName = MAXSHAPE::shapeClassName(s.Class);
 		d.VertexColors = hasVertexColors(s.Shape);
+		d.HasAnimation = s.HasDefaultAnimation;
 		d.Materials.assign(shapeMaterialCount(s.Shape), NoNode);
 		for (size_t k = 0; k < s.Materials.size(); ++k)
 		{
@@ -361,13 +390,6 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 				d.UsedNodes.push_back(id);
 			if (m.ShapeMaterial >= 0 && m.ShapeMaterial < (sint)d.Materials.size())
 				d.Materials[m.ShapeMaterial] = id;
-			if (s.Class == MAXSHAPE::ShapeWater && id != NoNode)
-			{
-				if (CMaterialNode *n = maker.nodeById(id))
-					n->addProblem(SProblem(SeverityInfo, ProblemLoad,
-					    QString("The water shape of node '%1' is built from the values in the file: the view does not show edits of this material.")
-					        .arg(d.Name)));
-			}
 		}
 		std::sort(d.UsedNodes.begin(), d.UsedNodes.end());
 		d.UsedNodes.erase(std::unique(d.UsedNodes.begin(), d.UsedNodes.end()), d.UsedNodes.end());
@@ -461,6 +483,7 @@ bool CMaxBackend::rebuildShapes(const CDocument &document, const std::vector<TNo
 	if (indices.empty())
 		return true;
 
+	std::lock_guard<std::mutex> lock(s_SharedBuild);
 	MAXSHAPE::dropChangedSceneCaches();
 	MAXSHAPE::SSceneShapes shapes;
 	m_Building = &document;
@@ -486,6 +509,7 @@ bool CMaxBackend::rebuildShapes(const CDocument &document, const std::vector<TNo
 			d.Skinned = b.Skinned;
 			d.ClassName = MAXSHAPE::shapeClassName(b.Class);
 			d.VertexColors = hasVertexColors(b.Shape);
+			d.HasAnimation = b.HasDefaultAnimation;
 			d.Materials.assign(shapeMaterialCount(b.Shape), NoNode);
 			d.UsedNodes.clear();
 			for (size_t k = 0; k < b.Materials.size(); ++k)
@@ -524,6 +548,23 @@ bool CMaxBackend::save(const CDocument &document, QString &error)
 	(void)document;
 	error = capabilities().SaveUnavailable;
 	return false;
+}
+
+NL3D::CAnimation *CMaxBackend::buildAnimation(const CDocument &document, int shape) const
+{
+	(void)document;
+	// the tracks of the node as the shape process writes them (transform, texture matrices of its
+	// animated materials, morphs), read from the scene: edits of animation keys are not in it yet
+	if (shape < 0 || shape >= (int)m_ShapeNodes.size() || !m_ShapeNodes[shape])
+		return nullptr;
+	std::lock_guard<std::mutex> lock(s_SharedBuild);
+	NL3D::CAnimation *animation = new NL3D::CAnimation();
+	if (MAXSHAPE::buildNodeAnimation(*m_ShapeNodes[shape], *animation) == 0)
+	{
+		delete animation;
+		return nullptr;
+	}
+	return animation;
 }
 
 CSceneClass *CMaxBackend::sceneMaterial(TNodeId id) const

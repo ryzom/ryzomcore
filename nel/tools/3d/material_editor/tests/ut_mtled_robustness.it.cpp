@@ -1,0 +1,311 @@
+/**
+ * \file ut_mtled_robustness.it.cpp
+ * \brief What a first-time user meets: no project root, a graphics folder without nel.cfg or with
+ * a damaged one, a folder of hundreds of models, a model whose textures are all missing, a sidecar
+ * that cannot be written or read, models selected one after the other while they open, the window
+ * closed while a model loads, and a large scene loading while the window stays alive.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include <QAction>
+#include <QApplication>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
+#include <QLabel>
+#include <QListView>
+#include <QSettings>
+#include <QTimer>
+
+#include "editor_app.h"
+#include "editor_settings.h"
+#include "integration_support.h"
+#include "project.h"
+#include "test_events.h"
+#include "ui/document_binding.h"
+#include "ui/main_window.h"
+#include "ui/material_panel.h"
+#include "ui/model_list_model.h"
+#include "ui/session_controller.h"
+#include "viewport/preview_material.h"
+#include "viewport/scene_binding.h"
+#include "viewport/viewport_widget.h"
+#include "widgets/map_button.h"
+
+#include "doc/document.h"
+#include "doc/session.h"
+
+#include <nel/3d/mesh_base_instance.h>
+
+#include <gtest/gtest.h>
+
+using namespace NLMTL;
+
+namespace {
+
+#define START_OR_FAIL(f)                                                \
+	{                                                                   \
+		QString startError;                                             \
+		ASSERT_TRUE((f).start(startError)) << startError.toStdString(); \
+	}
+
+#define OPEN_OR_FAIL(f, file)                                              \
+	{                                                                      \
+		QString openError;                                                 \
+		ASSERT_TRUE((f).open(file, openError)) << openError.toStdString(); \
+	}
+
+void writeFile(const QString &path, const QByteArray &content)
+{
+	QDir().mkpath(QFileInfo(path).absolutePath());
+	QFile file(path);
+	if (file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+		file.write(content);
+}
+
+} // namespace
+
+TEST(CUTMtledRobustness, aFolderWithoutAProjectRootOffersNothing)
+{
+	CScratchDir scratch;
+	scratch.make(QStringList() << "bare/graphics/stuff/model.max");
+	QSettings store(scratch.filePath("settings.ini"), QSettings::IniFormat);
+	CEditorSettings settings(&store);
+	CEditorApp app(&settings, ViewportOpenGl);
+	QString error;
+	EXPECT_FALSE(app.useProject(CProject::discover(scratch.filePath("bare/graphics/stuff/model.max"), QString(), QString()), &error));
+	EXPECT_TRUE(error.contains(".nel")) << error.toStdString();
+	EXPECT_EQ(app.window()->browseMessage()->text(), error);
+	EXPECT_TRUE(app.window()->errorText().contains(".nel"));
+	EXPECT_FALSE(app.documents()->initialised());
+	EXPECT_EQ(app.window()->modelList()->rowCount(), 0);
+	// nothing is made
+	EXPECT_EQ(scratch.countNelDirectories(), 0);
+}
+
+TEST(CUTMtledRobustness, aGraphicsFolderWithoutNelCfg)
+{
+	CEditorFixture f;
+	f.Project.writeObjModel("props/crate.obj");
+	QFile::remove(f.Project.file("nel.cfg"));
+	START_OR_FAIL(f);
+	// said once; the models open, their textures found by their paths
+	EXPECT_TRUE(f.window()->errorText().contains("nel.cfg' does not exist")) << f.window()->errorText().toStdString();
+	OPEN_OR_FAIL(f, "props/crate.obj");
+	ASSERT_TRUE(f.controller()->selectMaterial(f.material("Wood")));
+	EXPECT_TRUE(f.target()->resolveTexture("wood.png").ok());
+}
+
+TEST(CUTMtledRobustness, aNelCfgWithoutIdentifier)
+{
+	CEditorFixture f;
+	f.Project.writeObjModel("props/crate.obj");
+	writeFile(f.Project.file("nel.cfg"), "DatabaseTextureSearchPaths = {\n\t\"textures\",\n};\n");
+	QDir().mkpath(f.Project.file("props"));
+	ASSERT_TRUE(QFile::copy(QString(MTLED_REPO_SOURCE) + "nel/samples/3d/cluster_viewer/max/street.max", f.Project.file("props/street.max")));
+	START_OR_FAIL(f);
+	EXPECT_TRUE(f.window()->errorText().contains("cannot be read")) << f.window()->errorText().toStdString();
+	EXPECT_TRUE(f.window()->errorText().contains("Repair the file")) << f.window()->errorText().toStdString();
+	// the import of a generic model reads nel.cfg and its reader stops on the damaged file: the model
+	// does not open, and the message says which file to repair
+	QString error;
+	EXPECT_FALSE(f.open("props/crate.obj", error));
+	EXPECT_TRUE(error.contains("graphics/nel.cfg: repair the file")) << error.toStdString();
+	EXPECT_TRUE(error.contains("Identifier")) << error.toStdString();
+	// a .max scene opens
+	OPEN_OR_FAIL(f, "props/street.max");
+	EXPECT_FALSE(f.document()->shapes().empty());
+}
+
+TEST(CUTMtledRobustness, aFolderOfHundredsOfModels)
+{
+	CEditorFixture f;
+	for (int i = 0; i < 600; ++i)
+		writeFile(f.Project.file(QString("crowd/model_%1.obj").arg(i, 3, 10, QChar('0'))), "o nothing\n");
+	f.Project.writeObjModel("crowd/zz_crate.obj");
+	START_OR_FAIL(f);
+	QElapsedTimer timer;
+	timer.start();
+	QString error;
+	ASSERT_TRUE(f.window()->openPath(f.Project.file("crowd"), error)) << error.toStdString();
+	processEvents();
+	EXPECT_LT(timer.elapsed(), 2000) << "listing a folder reads no model";
+	EXPECT_EQ(f.window()->modelList()->rowCount(), 601);
+	EXPECT_TRUE(f.app()->documents()->documents().empty()) << "no model is loaded before it is selected";
+	OPEN_OR_FAIL(f, "crowd/zz_crate.obj");
+	EXPECT_EQ(f.app()->documents()->documents().size(), 1u);
+}
+
+TEST(CUTMtledRobustness, aModelWhoseTexturesAreAllMissing)
+{
+	CEditorFixture f;
+	writeFile(f.Project.file("props/lost.mtl"), "newmtl Bark\nKd 0.5 0.4 0.3\nmap_Kd bark_lost.png\n\nnewmtl Moss\nKd 0.2 0.5 0.2\nmap_Kd moss_lost.png\n");
+	writeFile(f.Project.file("props/lost.obj"), "mtllib lost.mtl\no Stump\nv 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\nvt 0 0\nvt 1 0\nvt 0 1\n"
+	                                            "vn 0 0 1\nusemtl Bark\nf 1/1/1 2/2/1 3/3/1\nusemtl Moss\nf 1/1/1 3/3/1 4/1/1\n");
+	START_OR_FAIL(f);
+	f.window()->clearError();
+	OPEN_OR_FAIL(f, "props/lost.obj");
+	// one line, no dialog per texture
+	EXPECT_TRUE(f.window()->errorText().contains("2 textures of 2 materials are not found")) << f.window()->errorText().toStdString();
+	EXPECT_FALSE(f.window()->errorText().contains('\n'));
+	const TMaterialId bark = f.material("Bark");
+	ASSERT_TRUE(f.controller()->selectMaterial(bark));
+	// the mark on the map button, the reason in the panel, the placeholder in the view
+	EXPECT_TRUE(f.rollouts()->mapButton(0)->hasError());
+	EXPECT_TRUE(f.window()->materialPanel()->messageText().contains("bark_lost.png")) << f.window()->materialPanel()->messageText().toStdString();
+	const QVector<QPair<uint32, uint>> places = f.controller()->scene()->placesOf(bark);
+	ASSERT_FALSE(places.isEmpty());
+	NL3D::UInstance handle = f.window()->viewport()->core().instance(places.first().first);
+	NL3D::CMeshBaseInstance *instance = dynamic_cast<NL3D::CMeshBaseInstance *>(handle.getObjectPtr());
+	ASSERT_TRUE(instance);
+	EXPECT_TRUE(dynamic_cast<CPlaceholderTexture *>(instance->Materials[places.first().second].getTexture(0)));
+}
+
+TEST(CUTMtledRobustness, aSidecarThatCannotBeWritten)
+{
+	CEditorFixture f;
+	const QString model = f.Project.writeObjModel("props/crate.obj");
+	const QString sidecar = model + ".materials.gltf";
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, "props/crate.obj");
+	ASSERT_TRUE(f.controller()->selectMaterial(f.material("Wood")));
+	f.target()->requestEdit(CParamKey(P_bTwoSided), CParamValue::fromBool(true), SInteraction::single());
+	f.window()->saveAction()->trigger();
+	ASSERT_TRUE(QFileInfo::exists(sidecar));
+	// read-only now: the save says so and keeps the edits
+	ASSERT_TRUE(QFile::setPermissions(sidecar, QFile::ReadOwner | QFile::ReadUser | QFile::ReadGroup | QFile::ReadOther));
+	f.target()->requestEdit(CParamKey(P_bTwoSided), CParamValue::fromBool(false), SInteraction::single());
+	f.window()->clearError();
+	f.window()->saveAction()->trigger();
+	EXPECT_TRUE(f.active()->isDirty());
+	EXPECT_TRUE(f.window()->errorText().contains("read-only")) << f.window()->errorText().toStdString();
+	EXPECT_EQ(f.window()->modelList()->fileState(model), ModelDirty);
+	// writable again: the save goes through
+	ASSERT_TRUE(QFile::setPermissions(sidecar, QFile::ReadOwner | QFile::WriteOwner));
+	f.window()->saveAction()->trigger();
+	EXPECT_FALSE(f.active()->isDirty());
+}
+
+TEST(CUTMtledRobustness, aSidecarThatIsNotJson)
+{
+	CEditorFixture f;
+	const QString model = f.Project.writeObjModel("props/crate.obj");
+	writeFile(model + ".materials.gltf", "{ \"materials\": [ this is not json");
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, "props/crate.obj");
+	ASSERT_TRUE(f.controller()->selectMaterial(f.material("Wood")));
+	// the reason and what is wrong, with every material and once in the window
+	EXPECT_TRUE(f.window()->materialPanel()->messageText().contains("does not write over it")) << f.window()->materialPanel()->messageText().toStdString();
+	EXPECT_TRUE(f.window()->materialPanel()->messageText().contains("is not valid JSON")) << f.window()->materialPanel()->messageText().toStdString();
+	EXPECT_TRUE(f.window()->errorText().contains("is not valid JSON")) << f.window()->errorText().toStdString();
+	QString reason;
+	EXPECT_FALSE(f.active()->canSave(reason));
+	EXPECT_FALSE(reason.isEmpty());
+	EXPECT_FALSE(f.window()->saveAction()->isEnabled());
+	// nothing is written over the damaged file
+	EXPECT_EQ(QFileInfo(model + ".materials.gltf").size(), (qint64)QByteArray("{ \"materials\": [ this is not json").size());
+}
+
+TEST(CUTMtledRobustness, modelsSelectedOneAfterTheOtherWhileTheyOpen)
+{
+	CEditorFixture f;
+	f.Project.writeObjModel("props/a_crate.obj");
+	f.Project.writeObjModel("props/b_crate.obj");
+	f.Project.writeObjModel("props/c_crate.obj");
+	QDir().mkpath(f.Project.file("props"));
+	ASSERT_TRUE(QFile::copy(QString(MTLED_REPO_SOURCE) + "nel/samples/3d/cluster_viewer/max/street.max", f.Project.file("props/d_street.max")));
+	START_OR_FAIL(f);
+	QString error;
+	ASSERT_TRUE(f.window()->openPath(f.Project.file("props"), error));
+	// one after the other without waiting: the last one is shown, the others open in the background
+	const char *names[] = { "a_crate.obj", "d_street.max", "b_crate.obj", "c_crate.obj", "d_street.max", "a_crate.obj", "c_crate.obj" };
+	for (const char *name : names)
+	{
+		ASSERT_TRUE(f.window()->selectModel(name));
+		QApplication::processEvents();
+	}
+	const QString last = f.Project.file("props/c_crate.obj");
+	ASSERT_TRUE(waitUntil([&f, &last]() { return f.active() && f.active()->path() == last; }, 60000));
+	f.settle(500);
+	EXPECT_EQ(f.active()->path(), last);
+	EXPECT_EQ(f.window()->modelList()->fileState(f.Project.file("props/d_street.max")), ModelClean);
+	EXPECT_FALSE(f.window()->windowTitle().contains("street"));
+}
+
+TEST(CUTMtledRobustness, theWindowClosedWhileAModelLoads)
+{
+	// a probe child running, and a .max scene loading in its thread: both end with the editor
+	for (int round = 0; round < 2; ++round)
+	{
+		SCOPED_TRACE(round);
+		std::unique_ptr<CEditorFixture> f(new CEditorFixture());
+		f->Project.writeObjModel("props/crate.obj");
+		QDir().mkpath(f->Project.file("props"));
+		ASSERT_TRUE(QFile::copy(QString(MTLED_REPO_SOURCE) + "nel/samples/3d/cluster_viewer/max/street.max", f->Project.file("props/street.max")));
+		if (round == 1)
+			f->app()->documents()->setProbing(false);
+		START_OR_FAIL(*f);
+		QString error;
+		ASSERT_TRUE(f->window()->openPath(f->Project.file(round == 0 ? "props/crate.obj" : "props/street.max"), error));
+		QApplication::processEvents();
+		f->window()->close();
+		f.reset();
+		QApplication::processEvents();
+	}
+}
+
+TEST(CUTMtledRobustness, aSceneLoadsWhileTheWindowStaysAlive)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(NLMTLCORPUS::Character, error)) << error.toStdString();
+	START_OR_FAIL(f);
+	// the scene is read and built in a thread of its own: the event loop runs meanwhile, and the
+	// window says what is done
+	f.app()->documents()->setProbing(false);
+	int ticks = 0;
+	bool sawLoading = false;
+	QString stage;
+	QObject::connect(f.app()->session(), &IDocumentSession::loadProgress, [&stage](const QString &, const QString &what) { stage = what; });
+	QTimer timer;
+	timer.setInterval(5);
+	QObject::connect(&timer, &QTimer::timeout, [&]() {
+		NLMTLDOC::CDocument *doc = f.app()->documents()->document(f.Project.file(NLMTLCORPUS::Character));
+		if (doc && doc->loadState() == NLMTLDOC::LoadLoading)
+		{
+			sawLoading = true;
+			++ticks;
+		}
+	});
+	timer.start();
+	ASSERT_TRUE(f.open(NLMTLCORPUS::Character, error)) << error.toStdString();
+	timer.stop();
+	EXPECT_TRUE(sawLoading);
+	EXPECT_TRUE(f.window()->modelList()->fileState(f.Project.file(NLMTLCORPUS::Character)) == ModelClean);
+	EXPECT_GT(ticks, 3) << "the window's events ran while the scene loaded";
+	EXPECT_TRUE(stage.contains("building")) << stage.toStdString();
+	EXPECT_TRUE(f.document()->isLoaded());
+}

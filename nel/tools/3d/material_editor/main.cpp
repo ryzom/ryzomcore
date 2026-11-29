@@ -28,27 +28,25 @@
 // before the NeL headers, which bring the X11 ones on Linux
 #include <QApplication>
 #include <QDir>
+#include <QFont>
 #include <QSettings>
 #include <QTimer>
 
 #include "app_log.h"
 #include "command_line.h"
 #include "doc/probe.h"
+#include "doc/session.h"
+#include "editor_app.h"
 #include "editor_settings.h"
 #include "icons.h"
 #include "project.h"
 #include "script_runner.h"
 #include "theme.h"
 #include "ui/main_window.h"
-#include "ui/memory_document.h"
-#ifdef NL_MTLED_WITH_DOC
-#include "doc/session.h"
-#include "ui/document_binding.h"
-
-#include <nel/misc/path.h>
-#endif
+#include "viewport/viewport_widget.h"
 
 #include <nel/misc/app_context.h>
+#include <nel/misc/path.h>
 
 #include <cstdio>
 
@@ -107,7 +105,15 @@ int main(int argc, char *argv[])
 
 	// the platform is chosen when the application is made
 	if (hasOffscreenArgument(argc, argv))
+	{
 		qputenv("QT_QPA_PLATFORM", "offscreen");
+#ifdef Q_OS_WIN
+		// the offscreen platform finds no font by itself: the system's, so that the pictures of a
+		// script can be read
+		if (qEnvironmentVariableIsEmpty("QT_QPA_FONTDIR"))
+			qputenv("QT_QPA_FONTDIR", qgetenv("SystemRoot") + "\\Fonts");
+#endif
+	}
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
 	// what Qt 6 does by itself: sizes follow the display scale, 125 percent included
 	QCoreApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
@@ -119,6 +125,12 @@ int main(int argc, char *argv[])
 
 	QApplication app(argc, argv);
 	QApplication::setApplicationName("NeL Material Editor");
+#ifdef Q_OS_WIN
+	// the offscreen platform takes the first font of the folder; the font the windows platform gives,
+	// so that the pictures of a script look as the window does
+	if (hasOffscreenArgument(argc, argv))
+		QApplication::setFont(QFont("Segoe UI", 9));
+#endif
 	QApplication::setWindowIcon(Icons::app());
 
 	SCommandLine commandLine;
@@ -162,31 +174,18 @@ int main(int argc, char *argv[])
 	if (!commandLine.Driver.isEmpty())
 		viewportDriverFromName(commandLine.Driver.toStdString(), driver);
 
-	// the models open in this run: what --script prepares in memory, everything else through the
-	// document model and its loaders
-	CMemorySession session;
-	const CProject project = CProject::discover(commandLine.Open, commandLine.Root, commandLine.Graphics);
-#ifdef NL_MTLED_WITH_DOC
-	NLMTLDOC::CSession documents;
-	CDocumentSessionBinding documentSession(&documents);
-	QString sessionError;
-	if (project.canBrowse() && !documents.init(project.root(), project.graphics(), &sessionError) && sessionError.isEmpty())
-		sessionError = "The document model could not use the project.";
+	// the models open in this run, through the document model and its loaders
+	CEditorApp editor(&settings, driver);
+	CMainWindow &window = *editor.window();
 	// the probe results are kept beside the thumbnails, in the per-user NeL application directory
-	documents.setProbeCacheFolder(QString::fromUtf8(NLMISC::CPath::getApplicationDirectory("NeL").c_str()) + "cache/probe/");
-	session.setFallback(&documentSession);
-#endif
-	CMainWindow window(&settings, driver);
-	window.setSession(&session);
-	window.setProject(project);
-	// the free entry of the Select Texture dialog browses the graphics folder
-	session.setTextureBrowseBase(project.graphics());
+	editor.documents()->setProbeCacheFolder(QString::fromUtf8(NLMISC::CPath::getApplicationDirectory("NeL").c_str()) + "cache/probe/");
+	// without native windows (--offscreen) the view draws into a window that is never shown, so that
+	// a script can look at its frames
+	if (commandLine.Offscreen)
+		window.viewport()->setHiddenWindowFallback(true);
+	editor.useProject(CProject::discover(commandLine.Open, commandLine.Root, commandLine.Graphics));
 	if (!logged)
 		window.showError(QString::fromUtf8(logError.c_str()));
-#ifdef NL_MTLED_WITH_DOC
-	if (!sessionError.isEmpty())
-		window.showError(sessionError);
-#endif
 	if (!commandLine.Open.isEmpty() && window.project().canBrowse() && !window.openPath(commandLine.Open, error))
 		window.showError(error);
 
@@ -205,6 +204,7 @@ int main(int argc, char *argv[])
 		QObject::connect(&runner, &CScriptRunner::finished, &app, [](int exitCode) { QApplication::exit(exitCode); });
 		runner.start();
 		const int exitCode = app.exec();
+		// the closing question is the script's to answer (close-answer), never a dialog
 		window.close();
 		return exitCode;
 	}

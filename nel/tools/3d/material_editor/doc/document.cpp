@@ -27,6 +27,7 @@
 #include "document.h"
 
 #include <QFileInfo>
+#include <QPointer>
 #include <QTimer>
 #include <QUndoStack>
 
@@ -35,8 +36,10 @@
 #include <nel/3d/texture_cube.h>
 #include <nel/3d/texture_file.h>
 #include <nel/3d/texture_multi_file.h>
+#include <nel/3d/water_shape.h>
 
 #include <algorithm>
+#include <thread>
 
 #include "backend.h"
 #include "commands.h"
@@ -44,6 +47,7 @@
 #include "session.h"
 #include "sidecar.h"
 #include "texture_resolver.h"
+#include "water_preview.h"
 
 #include "../../nel_material/material_build.h"
 #include "../../nel_material/material_catalogue.h"
@@ -62,15 +66,25 @@ QString keyName(const CParamKey &key)
 	return fromUtf8(name);
 }
 
+/// The name of an edit of one key, as Edit > Undo shows it ("Undo Diffuse colour"): the label of
+/// its control with what heads its row, "colour" for a colour, the rollout of a combiner stage.
 QString keyLabel(const CParamKey &key)
 {
 	if (key.isTexField())
 		return QString("%1 of texture slot %2").arg(fromUtf8(texFieldInfo(key.Field).Label)).arg(paramInfo(key.Param).Slot + 1);
 	const CParamInfo &info = paramInfo(key.Param);
 	QString label = fromUtf8(info.Label);
+	if (label.isEmpty())
+		return fromUtf8(info.Name);
 	if (!info.RowLabel.empty())
 		label = fromUtf8(info.RowLabel) + " " + label;
-	return label.isEmpty() ? fromUtf8(info.Name) : label;
+	else if (!info.Group.empty() && (info.Rollout == RolloutSlot1 || info.Rollout == RolloutSlot2 || info.Rollout == RolloutSlot3 || info.Rollout == RolloutSlot4))
+		label = fromUtf8(info.Group) + " " + label;
+	if (info.Type == ParamColor && !label.endsWith("Color", Qt::CaseInsensitive))
+		label += " colour";
+	if (info.Rollout == RolloutSlot1 || info.Rollout == RolloutSlot2 || info.Rollout == RolloutSlot3 || info.Rollout == RolloutSlot4)
+		label = QString("%1 of NeL Slot %2").arg(label).arg(info.Slot + 1);
+	return label;
 }
 
 /// The texture of a stage with its files given by the resolver (copies; the material's own textures
@@ -110,6 +124,20 @@ bool containsError(const std::vector<std::string> &list, const std::string &erro
 
 } // namespace
 
+/// A load in a thread of its own (startBackgroundLoad).
+struct CDocument::SLoadJob
+{
+	SLoadContext Context;
+	SLoadResult Result;
+	bool Ok;
+	std::thread Thread;
+
+	SLoadJob()
+	    : Ok(false)
+	{
+	}
+};
+
 CDocument::CDocument(CSession *session, const QString &path, TDocumentKind kind, std::unique_ptr<IBackend> backend)
     : QObject(session)
     , m_Session(session)
@@ -134,6 +162,9 @@ CDocument::CDocument(CSession *session, const QString &path, TDocumentKind kind,
 
 CDocument::~CDocument()
 {
+	// a load in the background uses the backend: it ends first
+	if (m_Job && m_Job->Thread.joinable())
+		m_Job->Thread.join();
 	// The commands refer to the document
 	m_UndoStack->clear();
 }
@@ -344,6 +375,13 @@ bool CDocument::flushRebuild(QString *error)
 	return true;
 }
 
+NL3D::CAnimation *CDocument::buildDefaultAnimation(int shape) const
+{
+	if (!m_Backend || m_LoadState != LoadLoaded || shape < 0 || shape >= (int)m_Shapes.size() || !m_Shapes[shape].HasAnimation)
+		return nullptr;
+	return m_Backend->buildAnimation(*this, shape);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Materials for the view
 
@@ -361,19 +399,34 @@ void CDocument::refreshTextureProblems(CMaterialNode &n)
 		{
 			const CTextureSlot &slot = p.Slots[s];
 			std::vector<std::pair<TTexField, std::string>> files;
+			// which file of a multi bitmap or a cube, in the message
+			std::vector<QString> where;
 			if (slot.Kind == TexMapBitmap)
+			{
 				files.push_back(std::make_pair(TexFieldFile, slot.File));
+				where.push_back(QString());
+			}
 			else if (slot.Kind == TexMapMultiBitmap)
 			{
 				for (uint k = 0; k < NumMultiBitmapFiles; ++k)
+				{
 					if (!slot.MultiFiles[k].empty())
+					{
 						files.push_back(std::make_pair((TTexField)(TexFieldMultiFile1 + k), slot.MultiFiles[k]));
+						where.push_back(QString(" ID %1").arg(k + 1));
+					}
+				}
 			}
 			else if (slot.Kind == TexMapCube)
 			{
 				for (uint k = 0; k < NumCubeFaces; ++k)
+				{
 					if (!slot.CubeFiles[k].empty())
+					{
 						files.push_back(std::make_pair((TTexField)(TexFieldCubeFile1 + k), slot.CubeFiles[k]));
+						where.push_back(QString(" face %1").arg(k + 1));
+					}
+				}
 			}
 			for (size_t f = 0; f < files.size(); ++f)
 			{
@@ -393,13 +446,70 @@ void CDocument::refreshTextureProblems(CMaterialNode &n)
 				if (r.ok() && r.Message.empty())
 					continue;
 				problem.Severity = !r.ok() ? (slot.Enabled ? SeverityError : SeverityWarning) : SeverityInfo;
-				problem.Text = QString("Texture slot %1, '%2': %3").arg(s + 1).arg(fromUtf8(files[f].second), fromUtf8(r.Message));
+				problem.File = fromUtf8(files[f].second);
+				problem.Text = QString("Texture slot %1%2, '%3': %4").arg(s + 1).arg(where[f], problem.File, fromUtf8(r.Message));
 				problem.Remedy = fromUtf8(r.Remedy);
 				problems.push_back(problem);
 			}
 		}
 	}
 	n.setProblems(ProblemTexture, problems);
+}
+
+TNodeId CDocument::waterMaterial(int shape) const
+{
+	if (shape < 0 || shape >= (int)m_Shapes.size() || m_Shapes[shape].ClassName != "water")
+		return NoNode;
+	for (size_t i = 0; i < m_Shapes[shape].UsedNodes.size(); ++i)
+	{
+		const CMaterialNode *n = node(m_Shapes[shape].UsedNodes[i]);
+		if (n && n->kind() == NodeNel)
+			return n->id();
+	}
+	return NoNode;
+}
+
+bool CDocument::buildWaterShape(int shape, TTextureNames names, NLMISC::CSmartPtr<NL3D::IShape> &out, QString *error) const
+{
+	out = nullptr;
+	const TNodeId material = waterMaterial(shape);
+	const NL3D::CWaterShape *built = material != NoNode ? dynamic_cast<const NL3D::CWaterShape *>((const NL3D::IShape *)m_Shapes[shape].Shape) : nullptr;
+	if (!built)
+	{
+		if (error)
+			*error = "The shape is no water shape built from a NeL Material.";
+		return false;
+	}
+	CBaseNameResolver exported;
+	std::unique_ptr<CAssetTextureResolver> preview;
+	if (names == TexturesForPreview && m_Session && m_Session->initialised())
+		preview.reset(new CAssetTextureResolver(m_Session->assetPaths(), std::vector<std::string>()));
+	const ITextureResolver &resolver = preview ? (const ITextureResolver &)*preview : (const ITextureResolver &)exported;
+	std::string why;
+	if (!rebuildWaterShape(*built, node(material)->params(), resolver, out, why))
+	{
+		if (error)
+			*error = fromUtf8(why);
+		return false;
+	}
+	return true;
+}
+
+NLPIPELINE::CAssetPathResult CDocument::resolveTexture(const std::string &authored) const
+{
+	if (!m_Session || !m_Session->initialised())
+	{
+		NLPIPELINE::CAssetPathResult result;
+		result.Authored = authored;
+		result.Failure = NLPIPELINE::CAssetPathResult::FailureNotInitialised;
+		result.Message = "The session has no graphics folder.";
+		return result;
+	}
+	std::vector<std::string> extra;
+	if (m_Kind == DocumentAssimp)
+		extra.push_back(NLMISC::CPath::standardizePath(NLMISC::CFile::getPath(toUtf8(m_Path)), true));
+	CAssetTextureResolver resolver(m_Session->assetPaths(), extra);
+	return resolver.resolve(authored);
 }
 
 bool CDocument::buildMaterial(TNodeId id, TTextureNames names, NL3D::CMaterial &material, QString *error)
@@ -567,7 +677,7 @@ bool CDocument::setParam(TNodeId id, const CParamKey &key, const CParamValue &va
 	if (key.isTexField() && key.Field == TexFieldKind && (uint)key.Param < (uint)ParamCount && paramInfo(key.Param).Type == ParamTexMap)
 		return setTexMapKind(id, (uint)paramInfo(key.Param).Slot, (TTexMapKind)value.asInt(), error);
 	std::vector<CParamChange> changes(1, CParamChange(key, value));
-	return setParams(id, changes, interaction, QString("Set %1").arg(keyLabel(key)), error);
+	return setParams(id, changes, interaction, keyLabel(key), error);
 }
 
 bool CDocument::setParams(TNodeId id, const std::vector<CParamChange> &changes, int interaction, const QString &text, QString *error)
@@ -598,7 +708,7 @@ bool CDocument::setParams(TNodeId id, const std::vector<CParamChange> &changes, 
 	}
 	QString undoText = text;
 	if (undoText.isEmpty())
-		undoText = changes.size() == 1 ? QString("Set %1").arg(keyLabel(changes[0].Key)) : QString("Set %1 parameters").arg(changes.size());
+		undoText = changes.size() == 1 ? keyLabel(changes[0].Key) : QString("%1 parameters").arg(changes.size());
 	return pushParamsCommand(id, after, interaction, undoText, false, error);
 }
 
@@ -975,6 +1085,15 @@ void CDocument::setProbing()
 	m_LoadState = LoadProbing;
 }
 
+QString CDocument::loadStageText() const
+{
+	if (m_LoadState == LoadProbing)
+		return "Loading in a child process";
+	if (m_LoadState == LoadLoading)
+		return "Reading the scene and building its shapes";
+	return QString();
+}
+
 void CDocument::setFailed(const QString &message, const std::vector<SProblem> &messages)
 {
 	m_LoadState = LoadFailed;
@@ -1016,6 +1135,19 @@ void CDocument::takeLoadResult(SLoadResult &result)
 	m_LoadState = LoadLoaded;
 }
 
+SLoadContext CDocument::loadContext() const
+{
+	SLoadContext context;
+	context.Path = m_Path;
+	if (m_Session)
+	{
+		context.Graphics = m_Session->graphics();
+		context.AssetPaths = &m_Session->assetPaths();
+		context.Options = m_Session->options();
+	}
+	return context;
+}
+
 bool CDocument::loadNow(QString *error)
 {
 	if (!m_Backend)
@@ -1026,16 +1158,14 @@ bool CDocument::loadNow(QString *error)
 			*error = message;
 		return false;
 	}
-	SLoadContext context;
-	context.Path = m_Path;
-	if (m_Session)
-	{
-		context.Graphics = m_Session->graphics();
-		context.AssetPaths = &m_Session->assetPaths();
-		context.Options = m_Session->options();
-	}
 	SLoadResult result;
-	if (!m_Backend->load(context, result))
+	const bool ok = m_Backend->load(loadContext(), result);
+	return finishLoad(ok, result, error);
+}
+
+bool CDocument::finishLoad(bool ok, SLoadResult &result, QString *error)
+{
+	if (!ok)
 	{
 		const QString message = result.Error.isEmpty() ? QString("'%1' does not load.").arg(m_Path) : result.Error;
 		setFailed(message, result.Messages);
@@ -1046,6 +1176,54 @@ bool CDocument::loadNow(QString *error)
 	takeLoadResult(result);
 	emit loaded();
 	return true;
+}
+
+void CDocument::startBackgroundLoad()
+{
+	if (!m_Backend)
+	{
+		loadNow(nullptr);
+		return;
+	}
+	m_LoadState = LoadLoading;
+	emit loadStage(loadStageText());
+	std::shared_ptr<SLoadJob> job(new SLoadJob());
+	job->Context = loadContext();
+	m_Job = job;
+	IBackend *backend = m_Backend.get();
+	QPointer<CDocument> self(this);
+	QObject *receiver = m_Session ? (QObject *)m_Session : (QObject *)this;
+	job->Thread = std::thread([job, backend, self, receiver]() {
+		try
+		{
+			job->Ok = backend->load(job->Context, job->Result);
+		}
+		catch (const std::exception &e)
+		{
+			// an exception must not leave the thread
+			job->Ok = false;
+			job->Result.Error = QString("Loading '%1' stopped: %2").arg(job->Context.Path, QString::fromUtf8(e.what()));
+		}
+		// back in the thread of the window
+		QMetaObject::invokeMethod(
+		    receiver, [job, self]() {
+			    if (self)
+				    self->finishBackgroundLoad(job);
+		    },
+		    Qt::QueuedConnection);
+	});
+}
+
+void CDocument::finishBackgroundLoad(const std::shared_ptr<SLoadJob> &job)
+{
+	if (job->Thread.joinable())
+		job->Thread.join();
+	if (m_Job != job)
+		return;
+	m_Job.reset();
+	if (m_LoadState != LoadLoading)
+		return;
+	finishLoad(job->Ok, job->Result, nullptr);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1085,6 +1263,13 @@ TSaveResult CDocument::save(TSaveMode mode, QString *error)
 	const QStringList written = m_Backend->writtenFiles();
 	for (int i = 0; i < written.size(); ++i)
 		m_Stamps[written[i]] = SFileStamp::of(written[i]);
+	// Overwriting is the answer to a change on disk: the files as they are now are the ones the edits
+	// were saved over (the model of an assimp sidecar too)
+	if (mode == SaveOverwrite)
+	{
+		for (std::map<QString, SFileStamp>::iterator it = m_Stamps.begin(); it != m_Stamps.end(); ++it)
+			it->second = SFileStamp::of(it->first);
+	}
 	// The file holds the full record of every material now
 	for (std::map<TNodeId, CMaterialNode>::iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
 	{

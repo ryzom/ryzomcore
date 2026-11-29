@@ -45,6 +45,7 @@
 #include "doc/sidecar.h"
 
 #include "../../../mesh_utils/material_sidecar.h"
+#include "../../../nel_gltf/json_value.h"
 #include "../../../nel_material/material_logic.h"
 
 #include "doc_test_util.h"
@@ -508,6 +509,89 @@ TEST_F(CUTMtledDocAssimp, AGltfOfTheMaxConverterIsReadOnly)
 	EXPECT_TRUE(doc->node(m0)->params().bUnlighted);
 	QString error;
 	EXPECT_EQ(SaveUnavailable, doc->save(SaveOverwrite, &error));
+}
+
+TEST_F(CUTMtledDocAssimp, ASaveKeepsWhatTheEditorDoesNotOwn)
+{
+	// a sidecar that also holds node properties, scene properties and an extension
+	const std::string original = "{\"asset\":{\"version\":\"2.0\",\"extras\":{\"scene_fog\":0.25}},"
+	                             "\"extensionsUsed\":[\"EXT_example\"],"
+	                             "\"nodes\":[{\"name\":\"Box\",\"extras\":{\"nel_collision\":true}}],"
+	                             "\"materials\":[{\"name\":\"Wood\",\"extensions\":{\"EXT_example\":{\"k\":1}},"
+	                             "\"extras\":{\"author_note\":\"keep me\"}}]}";
+	m_Project.write("props/model.obj.materials.gltf", original);
+	CSession session;
+	CDocument *doc = open(session);
+	ASSERT_TRUE(doc && doc->isLoaded());
+	const TNodeId wood = named(doc, "Wood");
+	ASSERT_NE(NoNode, wood);
+	ASSERT_TRUE(doc->setParam(wood, CParamKey(P_cDiffuse), CParamValue::fromColor(CColorF(10.f / 255.f, 20.f / 255.f, 30.f / 255.f))));
+	QString error;
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	const std::string saved = fileText(m_Sidecar);
+	NLGLTF::CJsonValue before, after;
+	ASSERT_TRUE(before.parse(original));
+	ASSERT_TRUE(after.parse(saved));
+	std::string a, b;
+	before.get("nodes")->write(a);
+	after.get("nodes")->write(b);
+	EXPECT_EQ(a, b);
+	before.get("extensionsUsed")->write(a);
+	after.get("extensionsUsed")->write(b);
+	EXPECT_EQ(a, b);
+	before.get("asset")->get("extras")->write(a);
+	after.get("asset")->get("extras")->write(b);
+	EXPECT_EQ(a, b);
+	const NLGLTF::CJsonValue *entry = nullptr;
+	for (size_t i = 0; i < after.get("materials")->size(); ++i)
+		if (after.get("materials")->at(i)->getString("name", "") == "Wood")
+			entry = after.get("materials")->at(i);
+	ASSERT_TRUE(entry);
+	before.get("materials")->at(0)->get("extensions")->write(a);
+	ASSERT_TRUE(entry->get("extensions"));
+	entry->get("extensions")->write(b);
+	EXPECT_EQ(a, b);
+	EXPECT_EQ("keep me", entry->get("extras")->getString("author_note", ""));
+	EXPECT_EQ("0a141eff", entry->get("extras")->getString("nel_diffuse", ""));
+
+	// saved again: the same bytes
+	ASSERT_TRUE(doc->backend()->save(*doc, error)) << error.toStdString();
+	EXPECT_EQ(saved, fileText(m_Sidecar));
+	// loaded again, a null edit saved: the same bytes
+	{
+		CSession other;
+		CDocument *again = open(other);
+		ASSERT_TRUE(again && again->isLoaded());
+		const TNodeId w = named(again, "Wood");
+		ASSERT_TRUE(again->setParam(w, CParamKey(P_bTwoSided), CParamValue::fromBool(true)));
+		ASSERT_TRUE(again->setParam(w, CParamKey(P_bTwoSided), CParamValue::fromBool(false)));
+		ASSERT_TRUE(again->isDirty());
+		ASSERT_EQ(SaveOk, again->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+		EXPECT_EQ(saved, fileText(m_Sidecar));
+	}
+}
+
+TEST_F(CUTMtledDocAssimp, ATrackOfAGenericModelIsKeptButNotPlayed)
+{
+	// The shape process builds the materials of a model assimp reads without animated materials (only
+	// the glTF files of the .max converter carry them): a texture matrix track is stored in the sidecar,
+	// and the shapes, as mesh_export builds them, have no default animation to play it.
+	CSession session;
+	CDocument *doc = open(session);
+	ASSERT_TRUE(doc && doc->isLoaded());
+	const TNodeId wood = named(doc, "Wood");
+	CParamTrack track;
+	track.Keys.push_back(CTrackKey(0, 0.f));
+	track.Keys.push_back(CTrackKey(9600, -1.f));
+	ASSERT_TRUE(doc->setTrack(wood, 0, TexMatVOffset, track));
+	ASSERT_TRUE(doc->setParam(wood, CParamKey(P_bExportTextureMatrix), CParamValue::fromBool(true)));
+	doc->flushRebuild();
+	for (size_t s = 0; s < doc->shapes().size(); ++s)
+	{
+		EXPECT_FALSE(doc->shapes()[s].HasAnimation) << doc->shapes()[s].Name.toStdString();
+		EXPECT_EQ(nullptr, doc->buildDefaultAnimation((int)s));
+	}
+	EXPECT_EQ(track, doc->node(wood)->params().Slots[0].Tracks[TexMatVOffset]);
 }
 
 TEST_F(CUTMtledDocAssimp, TheSessionOpensModelFilesOnly)

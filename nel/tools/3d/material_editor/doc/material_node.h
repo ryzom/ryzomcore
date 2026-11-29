@@ -86,18 +86,34 @@ struct SSubSlot
 	sint Slot;
 	/// The sub-material.
 	TNodeId Child;
+	/// The material id the file stores for the slot (the id of the faces in the modelling program,
+	/// from 0); -1 when it stores none. The exporter maps the faces by position, not by this id.
+	sint MaterialId;
+	/// The file stores an on/off switch for the slot, and its state. The exporter builds the
+	/// sub-material whether it is on or off.
+	bool HasEnable;
+	bool Enabled;
 
 	SSubSlot()
 	    : Slot(-1)
 	    , Child(NoNode)
+	    , MaterialId(-1)
+	    , HasEnable(false)
+	    , Enabled(true)
 	{
 	}
 	SSubSlot(sint slot, TNodeId child)
 	    : Slot(slot)
 	    , Child(child)
+	    , MaterialId(-1)
+	    , HasEnable(false)
+	    , Enabled(true)
 	{
 	}
-	bool operator==(const SSubSlot &o) const { return Slot == o.Slot && Child == o.Child; }
+	bool operator==(const SSubSlot &o) const
+	{
+		return Slot == o.Slot && Child == o.Child && MaterialId == o.MaterialId && HasEnable == o.HasEnable && Enabled == o.Enabled;
+	}
 	bool operator!=(const SSubSlot &o) const { return !(*this == o); }
 };
 

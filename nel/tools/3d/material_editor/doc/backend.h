@@ -42,6 +42,7 @@
 #include "material_node.h"
 
 namespace NL3D {
+class CAnimation;
 class CMaterial;
 }
 
@@ -142,6 +143,15 @@ public:
 
 	/// After a successful save: the files that were written (the document records their new stamps).
 	virtual QStringList writtenFiles() const { return QStringList(); }
+
+	/// The default animation of a shape (SDocShape::HasAnimation) as the game plays it: the tracks the
+	/// shape process writes for its node. NULL when it has none; the caller owns it.
+	virtual NL3D::CAnimation *buildAnimation(const CDocument &document, int shape) const
+	{
+		(void)document;
+		(void)shape;
+		return nullptr;
+	}
 };
 
 /// The backend for a model file by its extension: .max, or one the assimp importer reads. NULL, with

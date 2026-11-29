@@ -49,6 +49,10 @@
 #include <set>
 #include <vector>
 
+#include "backend.h"
+
+#include <nel/pipeline/asset_paths.h>
+
 #include "doc_types.h"
 #include "material_node.h"
 
@@ -58,6 +62,7 @@ class QUndoStack;
 class QTimer;
 
 namespace NL3D {
+class CAnimation;
 class CMaterial;
 }
 
@@ -115,6 +120,10 @@ public:
 	const std::vector<SProblem> &messages() const { return m_Messages; }
 	/// The last error message, or the last message when there is no error (for a status bar).
 	QString lastMessage() const;
+	/// The probe runs or the file loads in the background.
+	bool isLoading() const { return m_LoadState == LoadProbing || m_LoadState == LoadLoading; }
+	/// What the load does now (loadStage()), empty when the document is not loading.
+	QString loadStageText() const;
 
 	/// A read-only document can be viewed and its nodes built, but not edited or saved.
 	bool readOnly() const { return !m_ReadOnlyReason.isEmpty(); }
@@ -159,6 +168,10 @@ public:
 	bool rebuildPending() const { return !m_PendingRebuild.empty(); }
 	/// Runs a scheduled shape rebuild now. False when it failed (rebuildFailed was emitted too).
 	bool flushRebuild(QString *error = nullptr);
+	/// The default animation of a shape (SDocShape::HasAnimation): what the shape process writes for
+	/// its node, the texture matrix tracks of its animated materials among them. NULL when there is
+	/// none; the caller owns it.
+	NL3D::CAnimation *buildDefaultAnimation(int shape) const;
 
 	// -----------------------------------------------------------------------------------------
 	// Materials for the view
@@ -170,6 +183,18 @@ public:
 	/// problems of the node. False, with the reason, for a Multi/Sub-Object, an unknown id, or
 	/// parameters NeL would stop on (the problems of the node list them).
 	bool buildMaterial(TNodeId id, TTextureNames names, NL3D::CMaterial &material, QString *error = nullptr);
+	/// The file of an authored texture string by the rules the document builds its materials with:
+	/// the project's path rules, and for an assimp model its own folder.
+	NLPIPELINE::CAssetPathResult resolveTexture(const std::string &authored) const;
+
+	/// The material a water shape (SDocShape::ClassName "water") is built from; NoNode for another
+	/// shape.
+	TNodeId waterMaterial(int shape) const;
+	/// A water shape made again from the current parameters of its material (water_preview.h): the
+	/// shape the view shows, while shapes() keeps what the shape process builds from the file. The
+	/// files are named as names says. False, with the reason, for another shape, or when the
+	/// parameters give no water shape.
+	bool buildWaterShape(int shape, TTextureNames names, NLMISC::CSmartPtr<NL3D::IShape> &out, QString *error = nullptr) const;
 
 	// -----------------------------------------------------------------------------------------
 	// Undo and the dirty state
@@ -259,6 +284,8 @@ signals:
 	void loaded();
 	/// The probe or the load failed.
 	void loadFailed(const QString &message);
+	/// What the load does now, for a status bar ("Reading the scene and building its shapes").
+	void loadStage(const QString &what);
 	/// A material changed (a command was done or undone).
 	void materialChanged(const NLMTLDOC::SMaterialChange &change);
 	/// Nodes were added or removed, a Multi/Sub-Object's slots or a node's kind changed, or the whole
@@ -282,7 +309,14 @@ private:
 	// Loading (CSession)
 	void setProbing();
 	void setFailed(const QString &message, const std::vector<SProblem> &messages);
+	SLoadContext loadContext() const;
 	bool loadNow(QString *error);
+	/// Reads and builds the file in a thread of its own: the window stays alive while a large scene
+	/// loads. loaded() or loadFailed() follow from the event loop.
+	void startBackgroundLoad();
+	bool finishLoad(bool ok, SLoadResult &result, QString *error);
+	struct SLoadJob;
+	void finishBackgroundLoad(const std::shared_ptr<SLoadJob> &job);
 	void takeLoadResult(SLoadResult &result);
 
 	// Mutators (CDocumentCommand)
@@ -324,6 +358,8 @@ private:
 	int m_LastInteraction;
 	std::set<TNodeId> m_PendingRebuild;
 	QTimer *m_RebuildTimer;
+	/// The load in the background; the document waits for it before it goes.
+	std::shared_ptr<SLoadJob> m_Job;
 };
 
 } /* namespace NLMTLDOC */

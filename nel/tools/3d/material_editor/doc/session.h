@@ -2,8 +2,8 @@
  * \file session.h
  * \brief The project the NeL Material Editor works in and the model files open in it: the project
  * root and graphics folder, the path rules (NLPIPELINE::CAssetPaths) with the texture folders of
- * graphics/nel.cfg, the open documents and their undo group, and the probe that loads a file in a
- * child process before the editor loads it itself.
+ * graphics/nel.cfg, the open documents, and the probe that loads a file in a child process before
+ * the editor loads it itself.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  *
@@ -11,6 +11,11 @@
  * keeps process-wide caches (the database root of the .max build, cached referenced scenes); the
  * session resets them when it loads a file of another root and drops what changed on disk before
  * every load.
+ *
+ * Each document has its own undo stack (CDocument::undoStack). The stacks are gathered in one
+ * QUndoGroup by the window that shows the documents (a stack belongs to one group at a time): the
+ * group's active stack is the shown document's, so Edit > Undo, the toolbar and the shortcuts act on
+ * it. The session keeps no group of its own.
  */
 
 /*
@@ -49,8 +54,6 @@
 #include "doc_types.h"
 #include "probe.h"
 
-class QUndoGroup;
-
 namespace NLMTLDOC {
 
 class CDocument;
@@ -59,7 +62,8 @@ class IBackend;
 enum TOpenMode
 {
 	/// open() returns at once with the document in LoadProbing (or loaded, when the probe result was
-	/// cached); loaded() or loadFailed() follow from the event loop.
+	/// cached); a .max scene then reads and builds in a thread of its own (LoadLoading, see
+	/// setBackgroundLoads()); loaded() or loadFailed() follow from the event loop.
 	OpenAsync,
 	/// open() probes and loads before it returns.
 	OpenBlocking
@@ -109,6 +113,10 @@ public:
 	/// backends, and for backends that need no child process (openWithBackend).
 	void setProbing(bool enabled) { m_Probing = enabled; }
 	bool probing() const { return m_Probing; }
+	/// An asynchronous open reads and builds a .max file in a thread of its own after the probe (the
+	/// default), so the window stays alive while a large scene loads; off loads it in the thread of
+	/// the window. A blocking open always loads at once.
+	void setBackgroundLoads(bool enabled) { m_BackgroundLoads = enabled; }
 
 	// -----------------------------------------------------------------------------------------
 	// Documents
@@ -132,8 +140,6 @@ public:
 	/// Some document has unsaved edits.
 	bool anyDirty() const;
 
-	QUndoGroup *undoGroup() const { return m_UndoGroup; }
-
 signals:
 	void documentOpened(NLMTLDOC::CDocument *document);
 	void documentClosed(NLMTLDOC::CDocument *document);
@@ -144,7 +150,8 @@ private:
 	friend class CDocument;
 
 	void onProbeFinished(const QString &file, const NLMTLDOC::SProbeResult &result);
-	void loadDocument(CDocument *document);
+	void takeProbeResult(const QString &file, const NLMTLDOC::SProbeResult &result, bool blocking);
+	void loadDocument(CDocument *document, bool blocking);
 	/// Before a document loads: the process-wide state of the shared exporter code for this session.
 	void prepareSharedState();
 	void updateProbeSettings();
@@ -157,8 +164,8 @@ private:
 	CProbe *m_Probe;
 	QString m_ProbeExecutable;
 	bool m_Probing;
+	bool m_BackgroundLoads;
 	std::vector<CDocument *> m_Documents;
-	QUndoGroup *m_UndoGroup;
 };
 
 } /* namespace NLMTLDOC */
