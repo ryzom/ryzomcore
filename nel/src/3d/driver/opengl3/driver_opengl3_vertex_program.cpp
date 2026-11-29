@@ -386,7 +386,7 @@ void vpGenerate(std::string &result, const CVPBuiltin &desc)
 			ss << "layout(location = " << (TexCoord0 + i) << ") smooth out vec4 texCoord" << i << "; // texgen" << std::endl;
 			needTexGen = true;
 			if (desc.TexGenMode[i] == TexGenObjectLinear || desc.TexGenMode[i] == TexGenEyeLinear
-				|| desc.TexGenMode[i] == TexGenSphereMap)
+			    || desc.TexGenMode[i] == TexGenSphereMap || desc.TexGenMode[i] == TexGenReflectionMap)
 				ss << "uniform mat4 texMatrix" << i << ";" << std::endl;
 			if (desc.TexGenMode[i] == TexGenEyeLinear)
 				needEyeLinear = true;
@@ -597,8 +597,8 @@ void vpGenerate(std::string &result, const CVPBuiltin &desc)
 		}
 		else if (desc.TexGenMode[i] == TexGenReflectionMap)
 		{
-			// Reflection map (cubemap): eye-space reflection vector, transformed by specularTexMtx (inverse view rotation)
-			ss << "texCoord" << i << " = specularTexMtx * vec4(refl_r, 0.0);" << std::endl;
+			// Reflection map (cubemap): eye-space reflection vector, to the world by specularTexMtx, then the texture matrix
+			ss << "texCoord" << i << " = texMatrix" << i << " * (specularTexMtx * vec4(refl_r, 1.0));" << std::endl;
 		}
 		else if (desc.TexGenMode[i] == TexGenSphereMap)
 		{

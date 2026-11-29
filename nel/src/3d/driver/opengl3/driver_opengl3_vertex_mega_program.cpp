@@ -568,7 +568,9 @@ void megaVPGenerate(std::string &result, bool fogOrPpl, bool hwClip, bool tableU
 			ss << "  else if (" << tgmAccess << " == " << TexGenReflectionMap << ")" << std::endl;
 		else
 			ss << "  else if (nlTexGenMode" << i << " == " << TexGenReflectionMap << ")" << std::endl;
-		ss << "    texCoord" << i << " = specularTexMtx * vec4(refl_r, 0.0);" << std::endl;
+		// from the eye space to the world, then the texture matrix of the stage (Direct3D's order; identity unless a
+		// Normal material has a user matrix on the stage), with w = 1 as the fixed-function texgen
+		ss << "    texCoord" << i << " = texMatrix" << i << " * (specularTexMtx * vec4(refl_r, 1.0));" << std::endl;
 		if (objectUBO)
 			ss << "  else if (" << tgmAccess << " == " << TexGenSphereMap << ") {" << std::endl;
 		else
