@@ -4,6 +4,7 @@
  * \date 2012-08-22 08:53GMT
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 4.8
+ * \author Claude Opus 5.5
  * CMtlBase
  */
 
@@ -34,6 +35,7 @@
 
 // NeL includes
 #include <nel/misc/ucstring.h>
+#include <nel/misc/utf_string_view.h>
 
 // Project includes
 
@@ -46,7 +48,10 @@ namespace PIPELINE {
 namespace MAX {
 namespace BUILTIN {
 
-CMtlBase::CMtlBase(CScene *scene) : CReferenceTarget(scene), m_NameChunk(nullptr)
+CMtlBase::CMtlBase(CScene *scene)
+    : CReferenceTarget(scene)
+    , m_NameChunk(nullptr)
+    , m_NameIsBare(false)
 {
 
 }
@@ -84,6 +89,7 @@ void CMtlBase::build(uint16 version, uint filter)
 void CMtlBase::disown()
 {
 	m_NameChunk = nullptr;
+	m_NameIsBare = false;
 	CReferenceTarget::disown();
 }
 
@@ -108,13 +114,18 @@ const ISceneClassDesc *CMtlBase::classDesc() const
 void CMtlBase::decodeName()
 {
 	m_NameChunk = nullptr;
+	m_NameIsBare = false;
 	const TStorageObjectContainer &orphans = orphanedChunks();
 	for (TStorageObjectConstIt it = orphans.begin(); it != orphans.end(); ++it)
 	{
 		if (it->first == PMB_MTL_NAME_CHUNK_ID)
 		{
 			m_NameChunk = dynamic_cast<CStorageRaw *>(it->second);
-			if (m_NameChunk) return;
+			if (m_NameChunk)
+			{
+				m_NameIsBare = true;
+				return;
+			}
 		}
 	}
 	for (TStorageObjectConstIt it = orphans.begin(); it != orphans.end(); ++it)
@@ -139,6 +150,39 @@ std::string CMtlBase::name() const
 	us.resize(m_NameChunk->Value.size() / 2);
 	memcpy(&us[0], nlVectorData(m_NameChunk->Value), us.size() * 2);
 	return us.toUtf8();
+}
+
+bool CMtlBase::setName(const std::string &utf8, std::string &err)
+{
+	if (!m_NameChunk)
+	{
+		err = "the object has no name chunk (0x4001); adding one is a structural edit";
+		return false;
+	}
+	// Strict UTF-8: decoding and encoding again must give the same bytes (invalid sequences
+	// decode to replacement characters and would not).
+	ucstring us = NLMISC::CUtfStringView(utf8).toUtf16();
+	if (NLMISC::CUtfStringView(us).toUtf8() != utf8)
+	{
+		err = "the name is not valid UTF-8";
+		return false;
+	}
+	for (ucstring::size_type i = 0; i < us.size(); ++i)
+	{
+		if (us[i] == 0)
+		{
+			err = "the name contains a NUL character";
+			return false;
+		}
+	}
+	std::vector<uint8> &v = m_NameChunk->Value;
+	v.resize(us.size() * 2);
+	for (ucstring::size_type i = 0; i < us.size(); ++i)
+	{
+		v[i * 2] = (uint8)(us[i] & 0xff);
+		v[i * 2 + 1] = (uint8)((us[i] >> 8) & 0xff);
+	}
+	return true;
 }
 
 void CMtlBase::toStringLocal(std::ostream &ostream, const std::string &pad, uint filter) const
