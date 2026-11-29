@@ -244,6 +244,19 @@ bool CDocumentEditTarget::canChangeTexture(uint slot, STextureChange::TKind kind
 	}
 }
 
+bool CDocumentEditTarget::canEditParam(const NLMTL::CParamKey &key, QString &reason) const
+{
+	// the document says it per parameter: its script version, an animation in the file, what the
+	// backend can write
+	NLMTLDOC::CDocument *doc = document();
+	if (!doc)
+	{
+		reason = "The model is not open any more.";
+		return false;
+	}
+	return doc->canEditParam(m_Node, key, &reason);
+}
+
 void CDocumentEditTarget::refused(const QString &error)
 {
 	if (!error.isEmpty())

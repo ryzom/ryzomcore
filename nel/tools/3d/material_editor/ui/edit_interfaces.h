@@ -188,6 +188,11 @@ public:
 	/// The controls that take edits. The default is NLMTL::enableState of the parameters, and
 	/// nothing for a material that cannot be edited.
 	virtual NLMTL::CEnableState enableState() const;
+	/// Whether one parameter (or texmap field) of an editable material takes edits; false with the
+	/// reason (the script version of the material lacks it, the file holds an animation for it, the
+	/// backend cannot write it...). The control is disabled with the reason as its tooltip. The
+	/// default: every parameter.
+	virtual bool canEditParam(const NLMTL::CParamKey &key, QString &reason) const;
 
 	/// The file of an authored texture string.
 	virtual STextureResolution resolveTexture(const std::string &authored) const = 0;

@@ -162,6 +162,9 @@ private:
 		/// A float parameter on an integer spinner.
 		bool IntegerFloat = false;
 		quint64 Gesture = 0;
+		/// The tooltip of the control as it was made (a reason replaces it while the control cannot
+		/// be used).
+		QString ToolTip;
 	};
 
 	struct SRolloutPanel

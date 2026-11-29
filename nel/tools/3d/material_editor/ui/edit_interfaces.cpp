@@ -51,6 +51,13 @@ NLMTL::CEnableState IMaterialEditTarget::enableState() const
 	return NLMTL::enableState(params());
 }
 
+bool IMaterialEditTarget::canEditParam(const NLMTL::CParamKey &key, QString &reason) const
+{
+	Q_UNUSED(key);
+	Q_UNUSED(reason);
+	return true;
+}
+
 bool IMaterialEditTarget::canConvertToNel(QString &reason) const
 {
 	reason = QStringLiteral("Converting a Standard material comes with the structural edits of the model files.");

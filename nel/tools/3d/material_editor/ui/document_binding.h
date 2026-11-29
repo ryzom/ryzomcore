@@ -72,6 +72,7 @@ public:
 	QStringList problems() const override;
 	STextureResolution resolveTexture(const std::string &authored) const override;
 	bool canChangeTexture(uint slot, STextureChange::TKind kind, QString &reason) const override;
+	bool canEditParam(const NLMTL::CParamKey &key, QString &reason) const override;
 	void requestEdit(const NLMTL::CParamKey &key, const NLMTL::CParamValue &value, const SInteraction &interaction) override;
 	void requestPreset(TPresetKind kind, sint32 value) override;
 	void requestTextureChange(const STextureChange &change) override;
