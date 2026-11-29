@@ -28,6 +28,10 @@
 #include <nel/misc/sstring.h>
 #include <nel/misc/file.h>
 #include <nel/misc/path.h>
+#include <nel/misc/common.h>
+#include <nel/misc/string_common.h>
+
+#include <algorithm>
 
 #include <nel/3d/shape.h>
 #include <nel/3d/mesh.h>
@@ -59,7 +63,35 @@ CMeshUtilsSettings::CMeshUtilsSettings()
 
 void importShapes(CMeshUtilsContext &context, const aiNode *node)
 {
-	if (node != context.InternalScene->mRootNode)
+	if (node != context.InternalScene->mRootNode && node->mName.length == 0)
+	{
+		// A shape is named after its node: a node without a name gives none (validateInternalNodeNames
+		// leaves it out of context.Nodes)
+		if (node->mNumMeshes)
+		{
+			CMeshUtilsNodeIssue issue;
+			issue.Kind = CMeshUtilsNodeIssue::Unnamed;
+			issue.NumMeshes = node->mNumMeshes;
+			issue.Message = NLMISC::toString("A node without a name has %u meshes: no shape is built for it, a shape is named after its node. Name the node in the source file.", node->mNumMeshes);
+			context.NodeIssues.push_back(issue);
+			tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "%s", issue.Message.c_str());
+		}
+	}
+	else if (node != context.InternalScene->mRootNode && context.Nodes[node->mName.C_Str()].InternalNode != node)
+	{
+		// An earlier node has this name (validateInternalNodeNames reported it and kept that one): only that
+		// node is built, this one's meshes would be written to the same file
+		if (node->mNumMeshes)
+		{
+			CMeshUtilsNodeIssue issue;
+			issue.Kind = CMeshUtilsNodeIssue::DuplicateName;
+			issue.Name = node->mName.C_Str();
+			issue.NumMeshes = node->mNumMeshes;
+			issue.Message = NLMISC::toString("Node name '%s' appears multiple times: the %u meshes of a later node of that name are not built. Give the nodes different names in the source file.", node->mName.C_Str(), node->mNumMeshes);
+			context.NodeIssues.push_back(issue);
+		}
+	}
+	else if (node != context.InternalScene->mRootNode)
 	{
 		CNodeContext &nodeContext = context.Nodes[node->mName.C_Str()];
 		CNodeMeta &nodeMeta = context.SceneMeta.Nodes[node->mName.C_Str()];
@@ -287,21 +319,110 @@ void exportShapes(CMeshUtilsContext &context)
 	}
 }
 
-// TODO: Separate load scene and save scene functions
-int exportScene(const CMeshUtilsSettings &settings)
-{
-	// nel-extras glTF (max2gltf output): exact-tier import through the glTF JSON directly, no
-	// assimp — see gltf_nel_scene.h. --no-nel-extras forces the generic assimp route.
-	if (!settings.IgnoreNelExtras && isNelGltfFile(settings.SourceFilePath))
-	{
-		if (!settings.MaterialSidecarPaths.empty())
-			nlwarning("Materials sidecar ignored: '%s' carries nel_* extras (exact-tier import; materials ride in-file)",
-				settings.SourceFilePath.c_str());
-		return exportNelGltfScene(settings);
-	}
+// ---------------------------------------------------------------------------------------------
+// The scene a caller keeps: the importer owns the assimp scene, the context refers to the copy of
+// the settings
 
-	CMeshUtilsContext context(settings);
-	NLMISC::CFile::createDirectoryTree(settings.DestinationDirectoryPath);
+struct CMeshUtilsScene::CImpl
+{
+	CMeshUtilsSettings Settings;
+	CMeshUtilsContext Context;
+	Assimp::Importer Importer;
+	bool Imported;
+	bool Built;
+	std::string Error;
+	std::vector<CMeshUtilsShape> Shapes;
+
+	CImpl()
+	    : Context(Settings)
+	    , Imported(false)
+	    , Built(false)
+	{
+	}
+};
+
+CMeshUtilsScene::CMeshUtilsScene()
+    : m_Impl(new CImpl())
+{
+}
+
+CMeshUtilsScene::~CMeshUtilsScene()
+{
+	delete m_Impl;
+}
+
+bool CMeshUtilsScene::imported() const
+{
+	return m_Impl->Imported;
+}
+
+bool CMeshUtilsScene::built() const
+{
+	return m_Impl->Built;
+}
+
+const CMeshUtilsSettings &CMeshUtilsScene::settings() const
+{
+	return m_Impl->Settings;
+}
+
+const std::string &CMeshUtilsScene::error() const
+{
+	return m_Impl->Error;
+}
+
+const std::vector<CMeshUtilsMaterial> &CMeshUtilsScene::materials() const
+{
+	return m_Impl->Context.MaterialInfo;
+}
+
+const std::vector<CMeshUtilsShape> &CMeshUtilsScene::shapes() const
+{
+	return m_Impl->Shapes;
+}
+
+const std::vector<CMeshUtilsNodeIssue> &CMeshUtilsScene::nodeIssues() const
+{
+	return m_Impl->Context.NodeIssues;
+}
+
+const NLMISC::CSmartPtr<NL3D::IShape> &CMeshUtilsScene::skeleton() const
+{
+	return m_Impl->Context.Skeleton;
+}
+
+const std::string &CMeshUtilsScene::skeletonFileName() const
+{
+	return m_Impl->Context.SkeletonFileName;
+}
+
+static NLMISC::CMatrix convMatrix(const aiMatrix4x4 &m)
+{
+	// aiMatrix4x4 is row major with the translation in the fourth column; CMatrix takes column major
+	float cm[16] = {
+		m.a1, m.b1, m.c1, m.d1,
+		m.a2, m.b2, m.c2, m.d2,
+		m.a3, m.b3, m.c3, m.d3,
+		m.a4, m.b4, m.c4, m.d4
+	};
+	NLMISC::CMatrix res;
+	res.set(cm);
+	return res;
+}
+
+bool importScene(CMeshUtilsScene &meshUtilsScene, const CMeshUtilsSettings &settings)
+{
+	CMeshUtilsScene::CImpl &impl = *meshUtilsScene.impl();
+	if (impl.Imported)
+	{
+		impl.Error = "The scene is imported already; import into a new CMeshUtilsScene";
+		return false;
+	}
+	impl.Settings = settings;
+	CMeshUtilsContext &context = impl.Context;
+
+	if (!settings.DestinationDirectoryPath.empty())
+		NLMISC::CFile::createDirectoryTree(settings.DestinationDirectoryPath);
 
 	if (!settings.ToolDependLog.empty())
 		context.ToolLogger.initDepend(settings.ToolDependLog);
@@ -318,7 +439,7 @@ int exportScene(const CMeshUtilsSettings &settings)
 		// return EXIT_FAILURE; We can continue but the output will not be guaranteed...
 	}
 
-	Assimp::Importer importer;
+	Assimp::Importer &importer = impl.Importer;
 	const aiScene *scene = importer.ReadFile(settings.SourceFilePath, 0
 		| aiProcess_Triangulate 
 		| aiProcess_ValidateDataStructure
@@ -329,7 +450,8 @@ int exportScene(const CMeshUtilsSettings &settings)
 		const char *errs = importer.GetErrorString();
 		if (errs) tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "Assimp failed to load the scene: '%s'", errs);
 		else tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "Unable to load scene");
-		return EXIT_FAILURE;
+		impl.Error = NLMISC::toString("Assimp cannot read '%s': %s", settings.SourceFilePath.c_str(), errs ? errs : "no reason given");
+		return false;
 	}
 	// aiProcess_Triangulate
 	// aiProcess_ValidateDataStructure: TODO: Catch Assimp error output stream
@@ -347,7 +469,10 @@ int exportScene(const CMeshUtilsSettings &settings)
 	if (!settings.MaterialSidecarPaths.empty()
 		&& !loadMaterialSidecars(settings.MaterialSidecarPaths, context.SidecarMaterials,
 			context.ToolLogger, settings.SourceFilePath))
-		return EXIT_FAILURE;
+	{
+		impl.Error = NLMISC::toString("A materials sidecar of '%s' cannot be loaded (the log says which and why)", settings.SourceFilePath.c_str());
+		return false;
+	}
 
 	// -- SKEL FLAG --
 	flagAssimpBones(context);
@@ -362,19 +487,124 @@ int exportScene(const CMeshUtilsSettings &settings)
 	// ]
 	// -- SKEL FLAG --
 
+	impl.Imported = true;
+	return true;
+}
+
+bool buildScene(CMeshUtilsScene &meshUtilsScene)
+{
+	CMeshUtilsScene::CImpl &impl = *meshUtilsScene.impl();
+	if (!impl.Imported || impl.Built)
+	{
+		impl.Error = impl.Built ? "The scene is built already" : "The scene is not imported";
+		return false;
+	}
+	CMeshUtilsContext &context = impl.Context;
+
 	// First import materials
 	assimpMaterials(context);
 
 	// Import shapes
 	importShapes(context, context.InternalScene->mRootNode);
 
+	// Build skeletons
+	buildSkels(context);
+
+	// The caller's view of the built shapes, in the order exportShapes writes them
+	impl.Shapes.clear();
+	for (TNodeContextMap::iterator it(context.Nodes.begin()), end(context.Nodes.end()); it != end; ++it)
+	{
+		CNodeContext &nodeContext = it->second;
+		if (!nodeContext.Shape)
+			continue;
+		impl.Shapes.push_back(CMeshUtilsShape());
+		CMeshUtilsShape &shape = impl.Shapes.back();
+		shape.Name = it->first;
+		shape.Shape = nodeContext.Shape;
+		shape.LocalMatrix = convMatrix(nodeContext.InternalNode->mTransformation);
+		aiMatrix4x4 world = nodeContext.InternalNode->mTransformation;
+		for (const aiNode *parent = nodeContext.InternalNode->mParent; parent; parent = parent->mParent)
+			world = parent->mTransformation * world;
+		shape.WorldMatrix = convMatrix(world);
+		for (uint si = 0; si < nodeContext.SlotMaterials.size(); ++si)
+		{
+			CMeshUtilsShapeSlot slot;
+			slot.MaterialIndex = nodeContext.SlotMaterials[si];
+			if (slot.MaterialIndex < context.MaterialInfo.size())
+			{
+				CMeshUtilsMaterial &info = context.MaterialInfo[slot.MaterialIndex];
+				slot.MaterialName = info.Name;
+				slot.Binding = info.Binding;
+				info.Used = true;
+			}
+			shape.Slots.push_back(slot);
+		}
+	}
+
+	impl.Built = true;
+	return true;
+}
+
+bool exportSceneFiles(CMeshUtilsScene &meshUtilsScene)
+{
+	CMeshUtilsScene::CImpl &impl = *meshUtilsScene.impl();
+	if (!impl.Built)
+	{
+		impl.Error = "The scene is not built";
+		return false;
+	}
+	CMeshUtilsContext &context = impl.Context;
+
 	// Export shapes
 	exportShapes(context);
 
 	// Export skeletons
-	exportSkels(context);
+	writeSkels(context);
 
+	return true;
+}
+
+int exportScene(const CMeshUtilsSettings &settings)
+{
+	// nel-extras glTF (max2gltf output): exact-tier import through the glTF JSON directly, no
+	// assimp — see gltf_nel_scene.h. --no-nel-extras forces the generic assimp route.
+	if (!settings.IgnoreNelExtras && isNelGltfFile(settings.SourceFilePath))
+	{
+		if (!settings.MaterialSidecarPaths.empty())
+			nlwarning("Materials sidecar ignored: '%s' carries nel_* extras (exact-tier import; materials ride in-file)",
+			    settings.SourceFilePath.c_str());
+		return exportNelGltfScene(settings);
+	}
+
+	CMeshUtilsScene scene;
+	if (!importScene(scene, settings))
+		return EXIT_FAILURE;
+	if (!buildScene(scene))
+		return EXIT_FAILURE;
+	if (!exportSceneFiles(scene))
+		return EXIT_FAILURE;
 	return EXIT_SUCCESS;
+}
+
+void getImportExtensions(std::vector<std::string> &extensions)
+{
+	extensions.clear();
+	Assimp::Importer importer;
+	aiString list;
+	importer.GetExtensionList(list); // "*.3ds;*.obj;..."
+	std::vector<std::string> parts;
+	NLMISC::explode(std::string(list.C_Str()), std::string(";"), parts, true);
+	for (uint i = 0; i < parts.size(); ++i)
+	{
+		std::string ext = NLMISC::toLowerAscii(parts[i]);
+		std::string::size_type dot = ext.find_last_of('.');
+		if (dot != std::string::npos)
+			ext = ext.substr(dot + 1);
+		if (!ext.empty())
+			extensions.push_back(ext);
+	}
+	std::sort(extensions.begin(), extensions.end());
+	extensions.erase(std::unique(extensions.begin(), extensions.end()), extensions.end());
 }
 
 /* end of file */

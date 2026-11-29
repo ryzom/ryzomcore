@@ -1,0 +1,282 @@
+/**
+ * \file ut_pipeline_project_config.test.cpp
+ * \brief NLPIPELINE::CProjectConfig on synthetic project roots: '.nel' discovery, the asset and
+ * project roots, DatabaseTextureSearchPaths, and that release and a re-init for another project
+ * remove only the search paths the configuration added.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026  by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE.  If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include <gtest/gtest.h>
+
+#include <nel/misc/types_nl.h>
+#include <nel/misc/app_context.h>
+#include <nel/misc/file.h>
+#include <nel/misc/path.h>
+#include <nel/pipeline/project_config.h>
+
+#include <cstdlib>
+#include <string>
+#include <vector>
+
+#ifdef NL_OS_WINDOWS
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+#include "ut_pipeline_scratch.h"
+
+using NLPIPELINE::CProjectConfig;
+using NLUTPIPELINE::CScratchDir;
+
+// One NeL context for the whole executable
+static NLMISC::CApplicationContext s_Context;
+
+namespace {
+
+const CProjectConfig::Flags s_TextureFlags = CProjectConfig::DatabaseTextureSearchPaths;
+
+std::string lookup(const std::string &name)
+{
+	return NLMISC::CPath::lookup(name, false, false, false);
+}
+
+class CUTProjectConfig : public testing::Test
+{
+protected:
+	CUTProjectConfig()
+	    : m_Scratch("project_config")
+	{
+	}
+
+	void SetUp() override
+	{
+		// Project A: <a>/.nel, <a>/graphics/nel.cfg with relative entries (one twice, one missing)
+		m_Scratch.mkdir("a/.nel");
+		m_Scratch.write("a/graphics/nel.cfg",
+		    "Identifier = \"NL_UT_PROJECT_A\";\n"
+		    "DatabaseTextureSearchPaths = {\n"
+		    "\t\"textures/one\",\n"
+		    "\t\"textures/two\",\n"
+		    "\t\"textures/one\",\n"
+		    "\t\"textures/missing\",\n"
+		    "};\n");
+		m_Scratch.write("a/graphics/textures/one/ut_pc_one.tga", "1");
+		m_Scratch.write("a/graphics/textures/two/ut_pc_two.tga", "2");
+		m_Scratch.write("a/graphics/stuff/model.max", "max");
+		m_Scratch.write("a/leveldesign/sheet.txt", "sheet");
+		// Project B
+		m_Scratch.mkdir("b/.nel");
+		m_Scratch.write("b/graphics/nel.cfg",
+		    "Identifier = \"NL_UT_PROJECT_B\";\n"
+		    "DatabaseTextureSearchPaths = { \"maps\" };\n");
+		m_Scratch.write("b/graphics/maps/ut_pc_b.tga", "b");
+		m_Scratch.write("b/graphics/model.max", "max");
+		// A layout without .nel: nel.cfg in the asset tree itself
+		m_Scratch.write("flat/nel.cfg",
+		    "Identifier = \"NL_UT_PROJECT_FLAT\";\n"
+		    "DatabaseTextureSearchPaths = { \"tex\" };\n");
+		m_Scratch.write("flat/tex/ut_pc_flat.tga", "f");
+		m_Scratch.write("flat/model.max", "max");
+		// Somebody else's search paths: an alternative one and an indexed one
+		m_Scratch.write("unrelated/alt/ut_pc_unrelated_alt.tga", "u");
+		m_Scratch.write("unrelated/map/ut_pc_unrelated_map.tga", "m");
+		m_A = m_Scratch.dir() + "a/";
+		m_B = m_Scratch.dir() + "b/";
+		m_Flat = m_Scratch.dir() + "flat/";
+		CProjectConfig::release();
+		NLMISC::CPath::addSearchPath(m_Scratch.dir() + "unrelated/alt", false, true);
+		NLMISC::CPath::addSearchPath(m_Scratch.dir() + "unrelated/map", false, false);
+	}
+
+	void TearDown() override
+	{
+		CProjectConfig::release();
+		NLMISC::CPath::removeAlternativeSearchPath(m_Scratch.dir() + "unrelated/alt");
+		NLMISC::CPath::clearMap();
+	}
+
+	void expectUnrelatedIntact()
+	{
+		EXPECT_FALSE(lookup("ut_pc_unrelated_alt.tga").empty());
+		EXPECT_FALSE(lookup("ut_pc_unrelated_map.tga").empty());
+		EXPECT_TRUE(NLMISC::CPath::isAlternativeSearchPath(m_Scratch.dir() + "unrelated/alt"));
+	}
+
+	CScratchDir m_Scratch;
+	std::string m_A, m_B, m_Flat;
+};
+
+} // namespace
+
+TEST_F(CUTProjectConfig, RootsOfTheNelLayout)
+{
+	ASSERT_TRUE(CProjectConfig::init(m_A + "graphics/stuff/model.max", s_TextureFlags, true));
+	EXPECT_EQ(m_A + "graphics/", CProjectConfig::getAssetRoot());
+	EXPECT_EQ(m_A, CProjectConfig::getProjectRoot());
+	// An asset outside graphics finds the root by .nel, and the same graphics/nel.cfg
+	ASSERT_TRUE(CProjectConfig::init(m_A + "leveldesign/sheet.txt", s_TextureFlags, true));
+	EXPECT_EQ(m_A + "graphics/", CProjectConfig::getAssetRoot());
+	EXPECT_EQ(m_A, CProjectConfig::getProjectRoot());
+}
+
+TEST_F(CUTProjectConfig, RootsWithoutNel)
+{
+	ASSERT_TRUE(CProjectConfig::init(m_Flat + "model.max", s_TextureFlags, true));
+	EXPECT_EQ(m_Flat, CProjectConfig::getAssetRoot());
+	EXPECT_EQ(std::string(), CProjectConfig::getProjectRoot());
+}
+
+TEST_F(CUTProjectConfig, NoConfiguration)
+{
+	// A .nel root without graphics/nel.cfg, and a tree with neither
+	m_Scratch.mkdir("empty/.nel");
+	m_Scratch.write("empty/graphics/model.max", "max");
+	EXPECT_FALSE(CProjectConfig::init(m_Scratch.dir() + "empty/graphics/model.max", s_TextureFlags, true));
+	m_Scratch.write("none/model.max", "max");
+	// (an ancestor of the scratch folder holding .nel or nel.cfg would make this pass)
+	EXPECT_FALSE(CProjectConfig::init(m_Scratch.dir() + "none/model.max", s_TextureFlags, true));
+}
+
+TEST_F(CUTProjectConfig, DatabaseTextureSearchPaths)
+{
+	ASSERT_TRUE(CProjectConfig::init(m_A + "graphics/stuff/model.max", s_TextureFlags, true));
+	std::vector<std::string> paths;
+	CProjectConfig::getDatabaseTextureSearchPaths(paths);
+	// In order, each once, absolute, relative to the nel.cfg folder; a missing folder is listed too
+	ASSERT_EQ(3u, paths.size());
+	EXPECT_EQ(m_A + "graphics/textures/one/", paths[0]);
+	EXPECT_EQ(m_A + "graphics/textures/two/", paths[1]);
+	EXPECT_EQ(m_A + "graphics/textures/missing/", paths[2]);
+	// They are search paths of CPath now
+	EXPECT_FALSE(lookup("ut_pc_one.tga").empty());
+	EXPECT_FALSE(lookup("ut_pc_two.tga").empty());
+	EXPECT_TRUE(NLMISC::CPath::isAlternativeSearchPath(m_A + "graphics/textures/one"));
+	EXPECT_FALSE(NLMISC::CPath::isAlternativeSearchPath(m_A + "graphics/textures/missing"));
+	// The environment variable named by the identifier
+	const char *env = getenv("NL_UT_PROJECT_A");
+#ifdef NL_OS_WINDOWS
+	// SetEnvironmentVariable does not update the C runtime's copy
+	char buffer[1024];
+	DWORD n = GetEnvironmentVariableA("NL_UT_PROJECT_A", buffer, sizeof(buffer));
+	ASSERT_GT(n, 0u);
+	EXPECT_EQ(m_A + "graphics/", std::string(buffer, n));
+	(void)env;
+#else
+	ASSERT_TRUE(env != NULL);
+	EXPECT_EQ(m_A + "graphics/", std::string(env));
+#endif
+}
+
+TEST_F(CUTProjectConfig, ListedWithoutTheFlag)
+{
+	ASSERT_TRUE(CProjectConfig::init(m_A + "graphics/stuff/model.max", (CProjectConfig::Flags)0, true));
+	std::vector<std::string> paths;
+	CProjectConfig::getDatabaseTextureSearchPaths(paths);
+	EXPECT_EQ(3u, paths.size());
+	// Nothing added to CPath without the flag
+	EXPECT_TRUE(lookup("ut_pc_one.tga").empty());
+	expectUnrelatedIntact();
+}
+
+TEST_F(CUTProjectConfig, ReleaseRemovesOnlyItsOwnPaths)
+{
+	expectUnrelatedIntact();
+	ASSERT_TRUE(CProjectConfig::init(m_A + "graphics/stuff/model.max", s_TextureFlags, true));
+	EXPECT_FALSE(lookup("ut_pc_one.tga").empty());
+	expectUnrelatedIntact();
+	CProjectConfig::release();
+	EXPECT_TRUE(lookup("ut_pc_one.tga").empty());
+	EXPECT_TRUE(lookup("ut_pc_two.tga").empty());
+	EXPECT_FALSE(NLMISC::CPath::isAlternativeSearchPath(m_A + "graphics/textures/one"));
+	expectUnrelatedIntact();
+	EXPECT_EQ(std::string(), CProjectConfig::getAssetRoot());
+	std::vector<std::string> paths;
+	CProjectConfig::getDatabaseTextureSearchPaths(paths);
+	EXPECT_TRUE(paths.empty());
+}
+
+TEST_F(CUTProjectConfig, ReinitForAnotherProject)
+{
+	ASSERT_TRUE(CProjectConfig::init(m_A + "graphics/stuff/model.max", s_TextureFlags, true));
+	EXPECT_FALSE(lookup("ut_pc_one.tga").empty());
+	ASSERT_TRUE(CProjectConfig::init(m_B + "graphics/model.max", s_TextureFlags, true));
+	EXPECT_EQ(m_B + "graphics/", CProjectConfig::getAssetRoot());
+	EXPECT_EQ(m_B, CProjectConfig::getProjectRoot());
+	// A's paths are gone, B's are there, the unrelated ones stayed
+	EXPECT_TRUE(lookup("ut_pc_one.tga").empty());
+	EXPECT_FALSE(lookup("ut_pc_b.tga").empty());
+	expectUnrelatedIntact();
+	// And back
+	ASSERT_TRUE(CProjectConfig::init(m_A + "graphics/stuff/model.max", s_TextureFlags, true));
+	EXPECT_FALSE(lookup("ut_pc_one.tga").empty());
+	EXPECT_TRUE(lookup("ut_pc_b.tga").empty());
+	expectUnrelatedIntact();
+}
+
+TEST_F(CUTProjectConfig, APathSomebodyElseAddedStays)
+{
+	// The same folder added by another part of the process before init is not removed by release
+	std::string one = m_A + "graphics/textures/one";
+	NLMISC::CPath::addSearchPath(one, false, true);
+	ASSERT_TRUE(CProjectConfig::init(m_A + "graphics/stuff/model.max", s_TextureFlags, true));
+	CProjectConfig::release();
+	EXPECT_TRUE(NLMISC::CPath::isAlternativeSearchPath(one));
+	EXPECT_FALSE(lookup("ut_pc_one.tga").empty());
+	EXPECT_TRUE(lookup("ut_pc_two.tga").empty());
+	NLMISC::CPath::removeAlternativeSearchPath(one);
+}
+
+TEST_F(CUTProjectConfig, SameConfigIsNotReloaded)
+{
+	ASSERT_TRUE(CProjectConfig::init(m_A + "graphics/stuff/model.max", s_TextureFlags, true));
+	// A second asset of the same project: unchanged configuration, same paths
+	ASSERT_TRUE(CProjectConfig::init(m_A + "graphics/model.max", s_TextureFlags, true));
+	EXPECT_FALSE(lookup("ut_pc_one.tga").empty());
+	CProjectConfig::release();
+	EXPECT_TRUE(lookup("ut_pc_one.tga").empty());
+	expectUnrelatedIntact();
+}
+
+TEST(CUTPathAlternative, RemoveOneAlternativeSearchPath)
+{
+	CScratchDir scratch("path_alternative");
+	scratch.write("x/ut_alt_x.tga", "x");
+	scratch.write("y/ut_alt_y.tga", "y");
+	std::string x = scratch.dir() + "x";
+	std::string y = scratch.dir() + "y/";
+	NLMISC::CPath::addSearchPath(x, false, true);
+	NLMISC::CPath::addSearchPath(y, false, true);
+	EXPECT_TRUE(NLMISC::CPath::isAlternativeSearchPath(x));
+	EXPECT_TRUE(NLMISC::CPath::isAlternativeSearchPath(scratch.dir() + "x/"));
+	EXPECT_TRUE(NLMISC::CPath::removeAlternativeSearchPath(x + "/"));
+	EXPECT_FALSE(NLMISC::CPath::isAlternativeSearchPath(x));
+	EXPECT_FALSE(NLMISC::CPath::removeAlternativeSearchPath(x));
+	EXPECT_TRUE(lookup("ut_alt_x.tga").empty());
+	EXPECT_FALSE(lookup("ut_alt_y.tga").empty());
+	EXPECT_TRUE(NLMISC::CPath::removeAlternativeSearchPath(y));
+	EXPECT_TRUE(lookup("ut_alt_y.tga").empty());
+}
+
+/* end of file */

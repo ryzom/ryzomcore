@@ -60,6 +60,82 @@ if (WITH_3D)
 endif ()
 
 
+if (TARGET nelpipeline)
+    add_test_executable(nel_pipeline_test
+            ut_pipeline_asset_paths.test.cpp
+            ut_pipeline_project_config.test.cpp
+            ut_pipeline_scratch.h
+    )
+    target_link_libraries(nel_pipeline_test
+            PRIVATE
+            NeL::misc
+            NeL::pipeline
+    )
+    # The tests build their synthetic project trees here
+    target_compile_definitions(nel_pipeline_test
+            PRIVATE
+            NEL_UNIT_SCRATCH="${CMAKE_CURRENT_BINARY_DIR}/nel_pipeline_test_scratch/"
+    )
+endif ()
+
+# The .max shape build in memory (the shape exporter's shared sources, compiled in as the tools do)
+if (TARGET pipeline_max AND TARGET pipeline_max_export_common AND TARGET nel_gltf AND TARGET pipeline_max_export_shape)
+    set(MAX_SHAPE_SOURCES
+            ../3d/pipeline_max_export_shape/scene_lib.cpp
+            ../3d/pipeline_max_export_shape/mesh_eval.cpp
+            ../3d/pipeline_max_export_shape/material_build.cpp
+            ../3d/pipeline_max_export_shape/mesh_build.cpp
+            ../3d/pipeline_max_export_shape/interface_build.cpp
+            ../3d/pipeline_max_export_shape/water_build.cpp
+            ../3d/pipeline_max_export_shape/remanence_build.cpp
+            ../3d/pipeline_max_export_shape/flare_build.cpp
+            ../3d/pipeline_max_export_shape/anim_build.cpp
+            ../3d/pipeline_max_export_shape/lm_scene_build.cpp
+            ../3d/pipeline_max_export_shape/material_scene.cpp
+            ../3d/pipeline_max_export_shape/max_shape_build.cpp
+    )
+    add_test_executable(nel_max_shape_build_test
+            ut_max_shape_build.test.cpp
+            ut_pipeline_scratch.h
+            ${MAX_SHAPE_SOURCES}
+    )
+    target_link_libraries(nel_max_shape_build_test
+            PRIVATE
+            pipeline_max
+            pipeline_max_export_common
+            nel_gltf
+            NeL::misc
+            NeL::3d
+            NeL::pipeline
+    )
+    # The exporter the in-memory build is compared with, and the in-repository sample scene
+    add_dependencies(nel_max_shape_build_test pipeline_max_export_shape)
+    target_compile_definitions(nel_max_shape_build_test
+            PRIVATE
+            NEL_UNIT_SCRATCH="${CMAKE_CURRENT_BINARY_DIR}/nel_max_shape_build_test_scratch/"
+            PMB_SHAPE_EXPORTER="$<TARGET_FILE:pipeline_max_export_shape>"
+            NEL_REPO_SOURCE="${CMAKE_SOURCE_DIR}/"
+    )
+endif ()
+
+# The import / build / export steps of the assimp route (tool library)
+if (TARGET mesh_utils)
+    add_test_executable(nel_mesh_utils_test
+            ut_mesh_utils_scene.test.cpp
+            ut_pipeline_scratch.h
+    )
+    target_link_libraries(nel_mesh_utils_test
+            PRIVATE
+            mesh_utils
+            NeL::misc
+            NeL::3d
+    )
+    target_compile_definitions(nel_mesh_utils_test
+            PRIVATE
+            NEL_UNIT_SCRATCH="${CMAKE_CURRENT_BINARY_DIR}/nel_mesh_utils_test_scratch/"
+    )
+endif ()
+
 add_test_executable(nel_net_test
         ut_net_address.test.cpp
         ut_net_layer3.test.cpp

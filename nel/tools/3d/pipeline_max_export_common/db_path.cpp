@@ -112,6 +112,12 @@ void addAlias(const std::string &windowsPrefix, const std::string &replacementRo
 	g_aliases.push_back(a);
 }
 
+void reset()
+{
+	g_defaultRoot.clear();
+	g_aliases.clear();
+}
+
 bool resolve(const std::string &authoredPath, std::string &out)
 {
 	std::string norm = normalizeSlashes(authoredPath);
