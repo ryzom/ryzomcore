@@ -50,7 +50,7 @@ NLMISC::CRGBA colourValue(const QSettings *store, const QString &key, const NLMI
 	const QColor colour(value.toString());
 	if (!colour.isValid())
 	{
-		problems << QString("Settings: '%1' in '%2' is '%3', not a colour (#rrggbb); the default is used until it is set again")
+		problems << QString("Settings: '%1' in '%2' is '%3', not a color (#rrggbb); the default is used until it is set again")
 		                .arg(key, store->fileName(), value.toString());
 		return defaultColour;
 	}
@@ -328,6 +328,16 @@ QString CEditorSettings::textureDialogFolder() const
 void CEditorSettings::setTextureDialogFolder(const QString &folder)
 {
 	m_Store->setValue("textureDialog/folder", folder);
+}
+
+QString CEditorSettings::textureDialogGroup() const
+{
+	return m_Store->value("textureDialog/group").toString();
+}
+
+void CEditorSettings::setTextureDialogGroup(const QString &group)
+{
+	m_Store->setValue("textureDialog/group", group);
 }
 
 bool CEditorSettings::highlightSelection() const

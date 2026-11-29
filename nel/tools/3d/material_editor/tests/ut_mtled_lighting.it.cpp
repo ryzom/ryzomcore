@@ -57,6 +57,7 @@
 #include "viewport/viewport_widget.h"
 #include "widgets/color_selector_dialog.h"
 #include "widgets/color_swatch.h"
+#include "widgets/gradient_slider.h"
 #include "widgets/spinner.h"
 
 #ifdef NL_MTLED_WITH_ASSIMP
@@ -526,8 +527,26 @@ TEST(CUTMtledLighting, presetsSetSwitchesAndColoursOnly)
 	lighting.find("view.key")->Diffuse = NLMISC::CRGBA(1, 2, 3);
 	EXPECT_EQ(matchingLightingPreset(lighting), -1);
 
-	// Reset Lighting: the defaults, the light of the file kept and switched on
+	// the camera light is a working light: on, with a colour and radii of its own, it stays as it is through every
+	// preset, which is still recognised
+	SLight *camera = lighting.find("view.camera");
+	ASSERT_NE(camera, nullptr);
+	camera->Enabled = true;
+	camera->Diffuse = NLMISC::CRGBA(200, 100, 50);
+	camera->AttenuationEnd = 9.f;
+	for (int p = 0; p < LightingPresetCount; ++p)
+	{
+		applyLightingPreset(lighting, (TLightingPreset)p);
+		EXPECT_TRUE(lighting.find("view.camera")->Enabled) << lightingPresetName((TLightingPreset)p);
+		EXPECT_TRUE(lighting.find("view.camera")->Diffuse == NLMISC::CRGBA(200, 100, 50));
+		EXPECT_EQ(lighting.find("view.camera")->AttenuationEnd, 9.f);
+		EXPECT_EQ(matchingLightingPreset(lighting), p) << lightingPresetName((TLightingPreset)p);
+	}
+
+	// Reset Lighting: the defaults, the light of the file kept and switched on, the camera light off again
 	resetLighting(lighting);
+	EXPECT_FALSE(lighting.find("view.camera")->Enabled);
+	EXPECT_TRUE(lighting.find("view.camera")->Diffuse == SLighting().find("view.camera")->Diffuse);
 	EXPECT_EQ(matchingLightingPreset(lighting), (int)PresetNeutralStudio);
 	ASSERT_NE(lighting.find("file.0"), nullptr);
 	EXPECT_TRUE(lighting.find("file.0")->Enabled);
@@ -1191,6 +1210,76 @@ TEST(CUTMtledLighting, panelMenuAndSettings)
 		EXPECT_TRUE(back->Diffuse == NLMISC::CRGBA(1, 100, 200));
 		EXPECT_EQ(window.lightingPopup()->panel()->lightCheck("scene.back")->isChecked(), true);
 	}
+}
+
+TEST(CUTMtledLighting, thePanelStaysOpenWhileTheColorSelectorEditsOneOfItsColors)
+{
+	CScratchDir scratch;
+	QSettings store(scratch.filePath("window.ini"), QSettings::IniFormat);
+	CEditorSettings settings(&store);
+	CMainWindow window(&settings, ViewportOpenGl);
+	window.resize(900, 600);
+	window.show();
+	processEvents();
+	CLightingController *lighting = window.lighting();
+	lighting->applyPreset(PresetNeutralStudio);
+	window.showLightingPanel();
+	processEvents();
+	CLightingPopup *popup = window.lightingPopup();
+	ASSERT_TRUE(popup->isVisible());
+	EXPECT_TRUE(popup->property("dropDownPanel").toBool());
+	CLightingPanel *panel = popup->panel();
+
+	// a swatch of the panel opens the Color Selector on the light
+	clickAt(panel->lightSwatch("view.key"));
+	NLMTLUI::CColorSelectorDialog *selector = NLMTLUI::CColorSelectorDialog::current();
+	ASSERT_NE(selector, nullptr);
+	ASSERT_TRUE(selector->isVisible());
+	ASSERT_EQ(selector->target(), panel->lightSwatch("view.key"));
+	// the selector in use, by presses in it: the panel stays open and the light follows live
+	NLMTLUI::CGradientSlider *red = selector->findChildren<NLMTLUI::CGradientSlider *>().value(1);
+	ASSERT_NE(red, nullptr);
+	EXPECT_FALSE(popup->closesOnPressAt(red));
+	const NLMISC::CRGBA before = lighting->lighting().find("view.key")->Diffuse;
+	sendMouse(red, QEvent::MouseButtonPress, QPoint(red->width() / 5, red->height() / 2), Qt::LeftButton, Qt::LeftButton);
+	sendMouse(red, QEvent::MouseButtonRelease, QPoint(red->width() / 5, red->height() / 2), Qt::LeftButton, Qt::NoButton);
+	processEvents();
+	EXPECT_TRUE(popup->isVisible()) << "a press in the Color Selector that edits a colour of the panel keeps it open";
+	EXPECT_FALSE(lighting->lighting().find("view.key")->Diffuse == before) << "the light follows the selector";
+	EXPECT_EQ(panel->lightSwatch("view.key")->color(), selector->color());
+	selector->setColor(QColor(12, 34, 56));
+	EXPECT_TRUE(lighting->lighting().find("view.key")->Diffuse == NLMISC::CRGBA(12, 34, 56));
+	EXPECT_TRUE(popup->isVisible());
+	// a press elsewhere in the window closes it, as a drop-down
+	QWidget *outside = window.findChild<QWidget *>("materialPanel");
+	ASSERT_NE(outside, nullptr);
+	EXPECT_TRUE(popup->closesOnPressAt(outside));
+	clickAt(outside, QPoint(10, 10));
+	processEvents();
+	EXPECT_FALSE(popup->isVisible());
+	selector->close();
+	processEvents();
+
+	// the Color Selector of another swatch (a material's) does not keep it open
+	window.showLightingPanel();
+	processEvents();
+	ASSERT_TRUE(popup->isVisible());
+	NLMTLUI::CColorSwatch elsewhere(&window);
+	NLMTLUI::CColorSelectorDialog::shared(&window)->edit(&elsewhere);
+	EXPECT_TRUE(popup->closesOnPressAt(red));
+	NLMTLUI::CColorSelectorDialog::shared(&window)->close();
+	processEvents();
+	// the press on the toolbar's button closes it without opening it again
+	ASSERT_TRUE(popup->isVisible());
+	clickAt(window.lightingButton());
+	processEvents();
+	EXPECT_FALSE(popup->isVisible());
+	// Escape closes it
+	window.showLightingPanel();
+	processEvents();
+	ASSERT_TRUE(popup->isVisible());
+	keyClick(popup, Qt::Key_Escape);
+	EXPECT_FALSE(popup->isVisible());
 }
 
 // ---------------------------------------------------------------------------------------------

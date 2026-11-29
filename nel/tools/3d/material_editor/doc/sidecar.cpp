@@ -521,7 +521,7 @@ bool writeSidecarText(const std::vector<SSidecarMaterial> &materials, const std:
 		if (!warnings.empty())
 		{
 			error = "The material '" + material.Name + "': " + warnings[0]
-			    + ". The sidecar stores colours with 8 bits per channel: pick the colour again in the colour selector";
+			    + ". The sidecar stores colors with 8 bits per channel: pick the color again in the color selector";
 			return false;
 		}
 	}

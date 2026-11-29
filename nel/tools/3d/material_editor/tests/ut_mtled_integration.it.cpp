@@ -39,6 +39,7 @@
 #include <QListView>
 #include <QProcess>
 #include <QPushButton>
+#include <QStatusBar>
 #include <QUndoGroup>
 #include <QUndoStack>
 
@@ -385,6 +386,237 @@ TEST(CUTMtledIntegration, aFileChangedOnDiskShowsTheBar)
 	EXPECT_FALSE(f.active()->isDirty());
 	EXPECT_FALSE(f.window()->materialPanel()->isDiskBarVisible());
 	EXPECT_TRUE(QFileInfo::exists(model + ".nel.gltf"));
+}
+
+TEST(CUTMtledIntegration, aReadOnlyMaxFileMadeWritableIsReloadedForEditing)
+{
+	CORPUS_OR_SKIP();
+	CEditorFixture f;
+	COPY_OR_FAIL(f, NLMTLCORPUS::Building);
+	const QString path = f.Project.file(NLMTLCORPUS::Building);
+	const QFile::Permissions writable = QFile::permissions(path);
+	// the scratch copy is writable again whatever the test does, so that it can be removed
+	struct SWritableAtEnd
+	{
+		QString Path;
+		QFile::Permissions Permissions;
+		~SWritableAtEnd() { QFile::setPermissions(Path, Permissions | QFile::WriteOwner | QFile::WriteUser); }
+	} atEnd { path, writable };
+	ASSERT_TRUE(QFile::setPermissions(path, QFile::ReadOwner | QFile::ReadUser | QFile::ReadGroup | QFile::ReadOther));
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, NLMTLCORPUS::Building);
+	NLMTLDOC::CDocument *doc = f.document();
+	ASSERT_TRUE(doc);
+	EXPECT_TRUE(doc->readOnly());
+	EXPECT_TRUE(doc->readOnlyReason().contains("read-only on disk")) << doc->readOnlyReason().toStdString();
+	TMaterialId nel = 0;
+	for (NLMTLDOC::TNodeId id : doc->nodeIds())
+		if (doc->node(id)->kind() == NLMTLDOC::NodeNel && nel == 0)
+			nel = id;
+	ASSERT_NE(nel, 0u);
+	EXPECT_FALSE(doc->canEdit(nel));
+	ASSERT_TRUE(f.controller()->selectMaterial(nel));
+	f.settle();
+	// nothing changed yet: no bar
+	emit f.window()->windowActivated();
+	EXPECT_FALSE(f.window()->materialPanel()->isDiskBarVisible());
+	EXPECT_FALSE(f.active()->isChangedOnDisk());
+
+	// checked out: the window that gets the focus back offers Reload, and nothing to overwrite
+	ASSERT_TRUE(QFile::setPermissions(path, writable | QFile::WriteOwner | QFile::WriteUser));
+	emit f.window()->windowActivated();
+	ASSERT_TRUE(f.window()->materialPanel()->isDiskBarVisible());
+	EXPECT_TRUE(f.active()->isChangedOnDisk());
+	EXPECT_TRUE(f.active()->isWritableAgain());
+	EXPECT_FALSE(f.window()->materialPanel()->overwriteButton()->isVisibleTo(f.window()->materialPanel()));
+	EXPECT_TRUE(f.window()->revertAction()->isEnabled());
+	QString what;
+	EXPECT_TRUE(doc->writableAgain(&what));
+	EXPECT_FALSE(doc->changedOnDisk()) << "the content is the same";
+	clickAt(f.window()->materialPanel()->reloadButton());
+	f.settle();
+	ASSERT_TRUE(waitUntil([&f]() { return f.document() && f.document()->isLoaded() && !f.document()->reloading(); }, 120000));
+	doc = f.document();
+	EXPECT_FALSE(doc->readOnly()) << doc->readOnlyReason().toStdString();
+	EXPECT_FALSE(f.window()->materialPanel()->isDiskBarVisible());
+	EXPECT_FALSE(f.active()->isChangedOnDisk());
+	// the materials take edits now
+	TMaterialId again = 0;
+	for (NLMTLDOC::TNodeId id : doc->nodeIds())
+		if (doc->node(id)->kind() == NLMTLDOC::NodeNel && again == 0)
+			again = id;
+	ASSERT_NE(again, 0u);
+	EXPECT_TRUE(doc->canEdit(again));
+	ASSERT_TRUE(f.controller()->selectMaterial(again));
+	f.settle();
+	EXPECT_TRUE(f.target()->readOnlyReason().isEmpty()) << f.target()->readOnlyReason().toStdString();
+}
+
+TEST(CUTMtledIntegration, theNameFieldOfTheMaterialPanelRenamesAMaterial)
+{
+	CORPUS_OR_SKIP();
+	CEditorFixture f;
+	COPY_OR_FAIL(f, NLMTLCORPUS::Building);
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, NLMTLCORPUS::Building);
+	NLMTLDOC::CDocument *doc = f.document();
+	TMaterialId nel = 0;
+	for (NLMTLDOC::TNodeId id : doc->nodeIds())
+		if (doc->node(id)->kind() == NLMTLDOC::NodeNel && doc->canEdit(id) && nel == 0)
+			nel = id;
+	ASSERT_NE(nel, 0u);
+	ASSERT_TRUE(f.controller()->selectMaterial(nel));
+	f.settle();
+	const QString before = doc->node(nel)->name();
+	QLineEdit *name = f.window()->materialPanel()->nameEdit();
+	ASSERT_TRUE(name);
+	EXPECT_EQ(name->text(), before);
+	EXPECT_FALSE(name->isReadOnly()) << name->toolTip().toStdString();
+	QUndoStack *stack = f.active()->undoStack();
+	const int steps = stack->count();
+
+	// typed and Enter: one undo step, the command of the endpoint's material.rename
+	name->setFocus();
+	name->selectAll();
+	typeText(name, "renamed_here");
+	keyClick(name, Qt::Key_Return);
+	f.settle();
+	EXPECT_EQ(doc->node(nel)->name(), QString("renamed_here"));
+	EXPECT_EQ(stack->count(), steps + 1);
+	EXPECT_EQ(stack->text(stack->count() - 1), QString("Rename '%1' to 'renamed_here'").arg(before));
+	EXPECT_TRUE(f.window()->materialPanel()->title().startsWith("renamed_here")) << f.window()->materialPanel()->title().toStdString();
+	EXPECT_TRUE(f.active()->isDirty());
+	// the Materials grid shows the new name
+	SMaterialEntry entry;
+	ASSERT_TRUE(f.active()->materials()->entry(nel, entry));
+	EXPECT_EQ(entry.Name, QString("renamed_here"));
+
+	// an empty name is refused: the field shows the name the document kept, the status bar says why
+	f.window()->statusBar()->clearMessage();
+	name->selectAll();
+	keyClick(name, Qt::Key_Delete);
+	keyClick(name, Qt::Key_Return);
+	f.settle();
+	EXPECT_EQ(doc->node(nel)->name(), QString("renamed_here"));
+	EXPECT_EQ(name->text(), QString("renamed_here"));
+	EXPECT_EQ(stack->count(), steps + 1);
+	EXPECT_FALSE(f.window()->statusBar()->currentMessage().isEmpty()) << "the reason of the refusal";
+	QString refusal;
+	EXPECT_FALSE(doc->rename(nel, QString(), &refusal));
+	EXPECT_EQ(f.window()->statusBar()->currentMessage(), refusal) << refusal.toStdString();
+
+	// Esc puts the typed name back, nothing is renamed
+	name->selectAll();
+	typeText(name, "dropped");
+	keyClick(name, Qt::Key_Escape);
+	EXPECT_EQ(name->text(), QString("renamed_here"));
+	EXPECT_EQ(stack->count(), steps + 1);
+
+	// undo: the name back, in the field too
+	f.window()->undoAction()->trigger();
+	f.settle();
+	EXPECT_EQ(doc->node(nel)->name(), before);
+	EXPECT_EQ(name->text(), before);
+	EXPECT_FALSE(f.active()->isDirty());
+}
+
+TEST(CUTMtledIntegration, messagesOfAMaxFileSayWhatToDo)
+{
+	CORPUS_OR_SKIP();
+	CEditorFixture f;
+	COPY_OR_FAIL(f, NLMTLCORPUS::Building);
+	COPY_OR_FAIL(f, NLMTLCORPUS::Waterfall);
+	START_OR_FAIL(f);
+
+	// an empty map slot of a .max file: no map yet, added in the modelling program for now
+	OPEN_OR_FAIL(f, NLMTLCORPUS::Building);
+	NLMTLDOC::CDocument *doc = f.document();
+	TMaterialId material = 0;
+	uint empty = 0;
+	for (NLMTLDOC::TNodeId id : doc->nodeIds())
+	{
+		const NLMTLDOC::CMaterialNode *node = doc->node(id);
+		if (node->kind() != NLMTLDOC::NodeNel || !doc->canEdit(id) || material != 0)
+			continue;
+		for (uint s = 0; s < NumTextureSlots && material == 0; ++s)
+		{
+			if (node->params().Slots[s].Kind == TexMapNone)
+			{
+				material = id;
+				empty = s;
+			}
+		}
+	}
+	ASSERT_NE(material, 0u);
+	ASSERT_TRUE(f.controller()->selectMaterial(material));
+	f.settle();
+	QString reason;
+	EXPECT_FALSE(f.target()->canChangeTexture(empty, STextureChange::SetFile, reason));
+	EXPECT_TRUE(reason.startsWith(QString("Texture %1 has no map yet").arg(empty + 1))) << reason.toStdString();
+	EXPECT_TRUE(reason.contains("added to the slot in 3ds Max")) << reason.toStdString();
+	EXPECT_EQ(f.rollouts()->mapButton(empty)->toolTip(), reason);
+	// a click on its button says so in the status bar (the click as the button sends it: a slot that is switched off
+	// leaves its button disabled)
+	f.window()->statusBar()->clearMessage();
+	emit f.rollouts()->mapButton(empty)->selectRequested();
+	f.settle();
+	EXPECT_EQ(f.window()->statusBar()->currentMessage(), reason);
+
+	// an animated placement: shown and played, its keys not edited yet; no timeline is promised
+	OPEN_OR_FAIL(f, NLMTLCORPUS::Waterfall);
+	doc = f.document();
+	TMaterialId animated = 0;
+	uint slot = 0;
+	int coord = -1;
+	for (NLMTLDOC::TNodeId id : doc->nodeIds())
+	{
+		const NLMTLDOC::CMaterialNode *node = doc->node(id);
+		for (uint s = 0; s < NumTextureSlots && animated == 0; ++s)
+		{
+			for (int c = 0; c < (int)NumTexMatCoords && animated == 0; ++c)
+			{
+				if (node->kind() == NLMTLDOC::NodeNel && !node->params().Slots[s].Tracks[c].Keys.empty())
+				{
+					animated = id;
+					slot = s;
+					coord = c;
+				}
+			}
+		}
+	}
+	ASSERT_NE(animated, 0u);
+	ASSERT_TRUE(f.controller()->selectMaterial(animated));
+	f.settle();
+	QWidget *animatedSpinner = nullptr;
+	for (int field = 0; field < (int)NumTexFields && !animatedSpinner; ++field)
+	{
+		if (texFieldInfo((TTexField)field).TrackCoord == coord)
+			animatedSpinner = f.rollouts()->control(CParamKey(textureParam(slot), (TTexField)field));
+	}
+	ASSERT_TRUE(animatedSpinner);
+	EXPECT_FALSE(animatedSpinner->isEnabled());
+	EXPECT_TRUE(animatedSpinner->toolTip().contains("is animated in the file")) << animatedSpinner->toolTip().toStdString();
+	EXPECT_TRUE(animatedSpinner->toolTip().contains("does not edit its keys yet")) << animatedSpinner->toolTip().toStdString();
+	EXPECT_FALSE(animatedSpinner->toolTip().contains("timeline")) << animatedSpinner->toolTip().toStdString();
+}
+
+TEST(CUTMtledIntegration, theNameFieldSaysWhyAMaterialOfAModelFileIsNotRenamed)
+{
+	CEditorFixture f;
+	f.Project.writeObjModel("props/crate.obj");
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, "props/crate.obj");
+	ASSERT_TRUE(f.controller()->selectMaterial(f.material("Wood")));
+	f.settle();
+	QLineEdit *name = f.window()->materialPanel()->nameEdit();
+	EXPECT_EQ(name->text(), QString("Wood"));
+	EXPECT_TRUE(name->isReadOnly());
+	EXPECT_TRUE(name->toolTip().contains("bound to its sidecar entry by its name")) << name->toolTip().toStdString();
+	// typing into it does nothing
+	typeText(name, "x");
+	keyClick(name, Qt::Key_Return);
+	EXPECT_EQ(name->text(), QString("Wood"));
+	EXPECT_EQ(f.active()->undoStack()->count(), 0);
 }
 
 TEST(CUTMtledIntegration, closingAsksOnceForEveryUnsavedModel)

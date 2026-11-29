@@ -45,9 +45,14 @@
 
 namespace NLMTLUI {
 
+QStringList CMapButton::defaultExtensions()
+{
+	return QStringList({ QStringLiteral("tga"), QStringLiteral("png"), QStringLiteral("dds"), QStringLiteral("jpg"), QStringLiteral("jpeg") });
+}
+
 CMapButton::CMapButton(QWidget *parent)
     : QAbstractButton(parent)
-    , m_Extensions({ QStringLiteral("tga"), QStringLiteral("png"), QStringLiteral("dds"), QStringLiteral("jpg"), QStringLiteral("jpeg") })
+    , m_Extensions(defaultExtensions())
 {
 	setAcceptDrops(true);
 	setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);

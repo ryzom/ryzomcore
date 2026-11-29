@@ -31,6 +31,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QKeyEvent>
@@ -39,12 +40,15 @@
 #include <QListView>
 #include <QPushButton>
 #include <QSortFilterProxyModel>
+#include <QTreeWidget>
 #include <QUndoGroup>
 #include <QUndoStack>
+#include <QWheelEvent>
 
 #include "integration_support.h"
 #include "review_support.h"
 #include "test_events.h"
+#include "ui/document_binding.h"
 #include "ui/main_window.h"
 #include "ui/material_list_model.h"
 #include "ui/material_panel.h"
@@ -72,6 +76,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <functional>
 
 using namespace NLMTL;
 
@@ -406,7 +411,7 @@ TEST(CUTMtledIntegration, everyKindOfControlEditsTheModelTheViewAndTheSample)
 	EXPECT_FALSE(selector->isVisible());
 	EXPECT_EQ(f.params().cDiffuse, CColorF(30.f / 255.f, 200.f / 255.f, 40.f / 255.f));
 	EXPECT_EQ(diffuse->color(), QColor(30, 200, 40));
-	checkStep("colour swatch", "Diffuse colour");
+	checkStep("colour swatch", "Diffuse color");
 
 	// a drop-down
 	QComboBox *operation = static_cast<QComboBox *>(r->control(CParamKey(stageParam(0, StageRgbOperation))));
@@ -739,7 +744,7 @@ TEST(CUTMtledIntegration, theColourSelectorEndsWithItsMaterialAsOneStep)
 	EXPECT_FALSE(selector->isVisible()) << "the selector does not edit the newly chosen material";
 	EXPECT_TRUE(f.params() == stoneBefore);
 	EXPECT_EQ(steps + 1, stack->count());
-	EXPECT_EQ(undoText(f), QString("Undo Diffuse colour"));
+	EXPECT_EQ(undoText(f), QString("Undo Diffuse color"));
 	ASSERT_TRUE(clickInGrid(f, wood));
 	f.settle();
 	EXPECT_EQ(CColorF(30.f / 255.f, 200.f / 255.f, 40.f / 255.f), f.params().cDiffuse);
@@ -798,6 +803,262 @@ TEST(CUTMtledIntegration, theSelectTextureDialogOfTheSessionChoosesByAClick)
 	EXPECT_TRUE(map->file().endsWith("stone.png")) << map->file().toStdString();
 	EXPECT_TRUE(QString::fromStdString(f.params().Slots[0].File).endsWith("props\\stone.png")) << f.params().Slots[0].File;
 	EXPECT_EQ(undoText(f), QString("Undo Bitmap of texture slot 1"));
+}
+
+namespace {
+
+/// What the session's Select Texture dialog showed when a map button opened it (it is cancelled then).
+struct SDialogSeen
+{
+	int Shown = 0;
+	QStringList Groups;
+	QStringList Texts;
+	QStringList Marks;
+	QStringList RowGroups;
+	QString FirstGroupMark;
+	QString Notes;
+	QStringList Details;
+	int Current = -1;
+	QString Directory;
+};
+
+SDialogSeen seeTheDialog(CEditorFixture &f, const std::function<void(NLMTLUI::CTextureSelectDialog &)> &more = nullptr)
+{
+	SDialogSeen seen;
+	f.controller()->setTextureChooser(nullptr);
+	f.controller()->setTextureDialogObserver([&](NLMTLUI::CTextureSelectDialog &dialog) {
+		++seen.Shown;
+		seen.Groups = dialog.groups();
+		for (int row = 0; row < dialog.folderRowCount(); ++row)
+		{
+			seen.Texts << dialog.folderText(row);
+			seen.Marks << dialog.folderMarks(row);
+			seen.RowGroups << dialog.folderGroup(row);
+		}
+		if (dialog.folderList()->topLevelItemCount() > 0)
+			seen.FirstGroupMark = dialog.folderList()->topLevelItem(0)->text(1);
+		seen.Notes = dialog.notes().join("\n");
+		seen.Details = dialog.noteDetails();
+		seen.Current = dialog.currentFolderRow();
+		seen.Directory = dialog.currentDirectory();
+		if (more)
+			more(dialog);
+		dialog.reject();
+	});
+	NLMTLUI::CMapButton *map = f.rollouts()->mapButton(0);
+	if (map && map->isEnabled())
+		clickAt(map, QPoint(map->width() - 12, map->height() / 2));
+	f.settle();
+	f.controller()->setTextureDialogObserver(nullptr);
+	return seen;
+}
+
+} // namespace
+
+TEST(CUTMtledIntegration, theSelectTextureDialogListsTheFoldersOfTheBuildWorkspace)
+{
+	CEditorFixture f;
+	f.Project.writeObjModel("props/crate.obj");
+	f.Project.writeTexture("Maps/Shared/m.png", QColor(10, 20, 30), QColor(40, 50, 60));
+	// the project that exports the model, another one, the case of the disk resolved by the path rules
+	f.Project.writeWorkspaceProject("common/props", "ShapeSourceDirectories = [ ]\n"
+	                                                "ShapeSourceDirectories += [ \"PROPS\" ]\n"
+	                                                "MapSourceDirectories = [ \"props\", \"maps/shared\" ]\n"
+	                                                "MapUncompressedSourceDirectories = [ \"stuff/gone\" ]\n");
+	f.Project.writeWorkspaceProject("common/another", "MapSourceDirectories = [ \"maps/shared\" ]\n"
+	                                                  "WaterMapSourceDirectories = [ \"maps/\" + EcosystemName ]\n");
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, "props/crate.obj");
+	ASSERT_TRUE(clickInGrid(f, f.material("Wood")));
+	f.settle();
+
+	QStringList filtered;
+	const SDialogSeen seen = seeTheDialog(f, [&filtered](NLMTLUI::CTextureSelectDialog &dialog) {
+		// the filter of the folders: by the name of a project
+		dialog.folderFilterEdit()->setText("another");
+		for (int row = 0; row < dialog.folderRowCount(); ++row)
+			if (!dialog.isFolderRowHidden(row))
+				filtered << dialog.folderGroup(row) + ":" + dialog.folderText(row);
+		dialog.folderFilterEdit()->clear();
+	});
+	ASSERT_EQ(seen.Shown, 1);
+	EXPECT_EQ(filtered, QStringList() << "common/another:Maps/Shared/"
+	                                  << ":Browse folders...");
+	// the model's project first and marked, then the other projects, then the texture search paths of nel.cfg
+	EXPECT_EQ(seen.Groups, QStringList() << "common/props"
+	                                     << "common/another"
+	                                     << "Texture search paths of nel.cfg");
+	EXPECT_EQ(seen.FirstGroupMark, QString("this model's project"));
+	ASSERT_GE(seen.Texts.size(), 6) << seen.Texts.join(" | ").toStdString();
+	EXPECT_EQ(seen.Texts[0], QString("props/"));
+	EXPECT_EQ(seen.Marks[0], QString("map"));
+	EXPECT_EQ(seen.Texts[1], QString("Maps/Shared/")) << "the case of the disk";
+	EXPECT_EQ(seen.Texts[2], QString("stuff/gone/"));
+	EXPECT_EQ(seen.Marks[2], QString("uncompressed, missing"));
+	EXPECT_EQ(seen.RowGroups[3], QString("common/another"));
+	EXPECT_EQ(seen.Texts[3], QString("Maps/Shared/")) << "a folder of two projects is under each";
+	EXPECT_EQ(seen.Texts[4], QString("textures/"));
+	EXPECT_EQ(seen.RowGroups[4], QString("Texture search paths of nel.cfg"));
+	// the folder of the model is one of the project's: no entry of its own; the browse entry last
+	EXPECT_EQ(seen.Texts.size(), 6);
+	EXPECT_EQ(seen.Texts[5], QString("Browse folders..."));
+	// the entry that is not a literal, said once with its file and line
+	EXPECT_TRUE(seen.Notes.contains("1 entry of the build workspace was not understood")) << seen.Notes.toStdString();
+	ASSERT_EQ(seen.Details.size(), 1);
+	EXPECT_TRUE(seen.Details[0].startsWith("common/another/directories.py:2: WaterMapSourceDirectories")) << seen.Details[0].toStdString();
+	// the slot has no file: the first folder of the list
+	EXPECT_EQ(seen.Current, 0);
+
+	// the endpoint's listing reports the same groups
+	const QList<NLMTLUI::STextureFolder> folders = f.app()->session()->textureFolders(f.active()->path());
+	ASSERT_EQ(folders.size(), 5);
+	EXPECT_EQ(folders[0].Group, QString("common/props"));
+	EXPECT_TRUE(folders[0].ModelProject);
+	EXPECT_TRUE(folders[2].Missing);
+	EXPECT_TRUE(folders[2].ToolTip.contains("cannot be used")) << folders[2].ToolTip.toStdString();
+	EXPECT_TRUE(folders[0].ToolTip.contains("common/props/directories.py:3, MapSourceDirectories")) << folders[0].ToolTip.toStdString();
+}
+
+TEST(CUTMtledIntegration, withoutABuildWorkspaceTheDialogSaysSoOnce)
+{
+	CEditorFixture f;
+	f.Project.writeObjModel("props/crate.obj");
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, "props/crate.obj");
+	ASSERT_TRUE(clickInGrid(f, f.material("Wood")));
+	f.settle();
+	const SDialogSeen seen = seeTheDialog(f);
+	ASSERT_EQ(seen.Shown, 1);
+	EXPECT_TRUE(seen.Groups.isEmpty());
+	EXPECT_EQ(seen.Texts, QStringList() << "textures/"
+	                                    << "props/"
+	                                    << "Browse folders...");
+	EXPECT_EQ(seen.Marks[1], QString("folder of the model"));
+	EXPECT_TRUE(seen.Notes.contains("No build workspace")) << seen.Notes.toStdString();
+	EXPECT_TRUE(seen.Notes.contains(QDir::toNativeSeparators(f.Project.root() + "/leveldesign/workspace"))) << seen.Notes.toStdString();
+	EXPECT_EQ(seen.Notes.count('\n'), 0) << "one message";
+}
+
+TEST(CUTMtledIntegration, aBurstOfWheelNotchesOrKeysOnASpinnerIsOneUndoStep)
+{
+	CEditorFixture f;
+	f.Project.writeObjModel("props/crate.obj");
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, "props/crate.obj");
+	ASSERT_TRUE(clickInGrid(f, f.material("Wood")));
+	f.settle();
+	NLMTLUI::CSpinner *spinners[2] = { static_cast<NLMTLUI::CSpinner *>(f.rollouts()->control(CParamKey(P_pOpacity))),
+		static_cast<NLMTLUI::CSpinner *>(f.rollouts()->control(CParamKey(P_pSpecularLevel))) };
+	QCheckBox *twoSided = static_cast<QCheckBox *>(f.rollouts()->control(CParamKey(P_bTwoSided)));
+	ASSERT_TRUE(spinners[0] && spinners[1] && twoSided);
+	for (NLMTLUI::CSpinner *spinner : spinners)
+	{
+		ASSERT_TRUE(spinner->isEnabled());
+		spinner->setBurstPause(30);
+	}
+	QUndoStack *stack = f.active()->undoStack();
+	ASSERT_EQ(stack->count(), 0);
+	f.window()->activateWindow();
+	processEvents();
+
+	// bursts of random steps on one spinner or the other, each ended by a pause, by the focus going to the other
+	// spinner, or by another control (a check box, a step of its own); every committed state is kept
+	std::vector<CMaterialParams> committed;
+	committed.push_back(f.params());
+	const auto commit = [&]() {
+		if (!(f.params() == committed.back()))
+			committed.push_back(f.params());
+	};
+	quint32 seed = 20261130u;
+	const auto random = [&seed](quint32 range) {
+		seed = seed * 1664525u + 1013904223u;
+		return (seed >> 8) % range;
+	};
+	int current = 0;
+	spinners[current]->lineEdit()->setFocus();
+	processEvents();
+	for (int burst = 0; burst < 30; ++burst)
+	{
+		SCOPED_TRACE(burst);
+		NLMTLUI::CSpinner *spinner = spinners[current];
+		ASSERT_TRUE(spinner->hasFocus());
+		const int steps = 1 + (int)random(5);
+		for (int step = 0; step < steps; ++step)
+		{
+			const int direction = random(3) == 0 ? -1 : 1;
+			if (random(2) == 0)
+			{
+				const QPointF at(spinner->width() / 2, spinner->height() / 2);
+				QWheelEvent wheel(at, spinner->mapToGlobal(at.toPoint()), QPoint(), QPoint(0, 120 * direction), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+				QCoreApplication::sendEvent(spinner, &wheel);
+			}
+			else
+			{
+				keyClick(spinner->lineEdit(), direction > 0 ? Qt::Key_Up : Qt::Key_Down);
+			}
+		}
+		// the edits of a burst land at once, as one step that grows
+		EXPECT_LE(stack->count(), (int)committed.size());
+		switch (random(3))
+		{
+		case 0:
+			// a pause
+			ASSERT_TRUE(waitUntil([spinner]() { return !spinner->isInBurst(); }, 2000));
+			commit();
+			break;
+		case 1:
+			// the other spinner
+			current = 1 - current;
+			spinners[current]->lineEdit()->setFocus();
+			processEvents();
+			EXPECT_FALSE(spinner->isInBurst());
+			commit();
+			break;
+		default: {
+			// another control, which keeps the focus where it was: the burst and the check box are two steps
+			CMaterialParams afterBurst = f.params();
+			emit twoSided->clicked(!twoSided->isChecked());
+			EXPECT_FALSE(spinner->isInBurst());
+			if (!(afterBurst == committed.back()))
+				committed.push_back(afterBurst);
+			commit();
+			break;
+		}
+		}
+		ASSERT_EQ(stack->count(), (int)committed.size() - 1);
+	}
+	ASSERT_GT(committed.size(), 10u);
+	// undo returns every committed state in order, redo goes forth again
+	for (int i = (int)committed.size() - 2; i >= 0; --i)
+	{
+		f.window()->undoAction()->trigger();
+		ASSERT_TRUE(f.params() == committed[i]) << "undo to the state " << i;
+	}
+	EXPECT_FALSE(f.active()->isDirty());
+	for (size_t i = 1; i < committed.size(); ++i)
+	{
+		f.window()->redoAction()->trigger();
+		ASSERT_TRUE(f.params() == committed[i]) << "redo to the state " << i;
+	}
+
+	// a burst across an undo: the undo ends it, and an Escape after it takes nothing back over the undo
+	NLMTLUI::CSpinner *spinner = spinners[0];
+	spinner->setBurstPause(100000);
+	spinner->lineEdit()->setFocus();
+	processEvents();
+	const int steps = stack->count();
+	const int key = spinner->value() < spinner->maximum() - 2 ? Qt::Key_Up : Qt::Key_Down;
+	keyClick(spinner->lineEdit(), key);
+	keyClick(spinner->lineEdit(), key);
+	ASSERT_TRUE(spinner->isInBurst());
+	ASSERT_EQ(stack->count(), steps + 1);
+	f.window()->undoAction()->trigger();
+	EXPECT_FALSE(spinner->isInBurst());
+	EXPECT_TRUE(f.params() == committed.back());
+	keyClick(spinner->lineEdit(), Qt::Key_Escape);
+	EXPECT_TRUE(f.params() == committed.back());
+	EXPECT_EQ(stack->count(), steps + 1);
+	EXPECT_TRUE(stack->canRedo()) << "the burst can be redone";
 }
 
 TEST(CUTMtledIntegration, twoModelsKeepTheirOwnHistories)

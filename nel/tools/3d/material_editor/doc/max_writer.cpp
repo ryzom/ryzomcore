@@ -255,6 +255,57 @@ const char *kindName(TTexMapKind kind)
 	}
 }
 
+/// The release of the modelling program that writes a Scene version, by the version table of the .max library;
+/// empty for a version the table does not name
+const char *savedBy(uint16 version)
+{
+	switch (version)
+	{
+	case Version3: return "3ds Max 3";
+	case Version4: return "3ds Max 4";
+	case Version5: return "3ds Max 5";
+	case Version6: return "3ds Max 6";
+	case Version7: return "3ds Max 7";
+	case Version8: return "3ds Max 8";
+	case Version9: return "3ds Max 9";
+	case Version2008: return "3ds Max 2008";
+	case Version2010: return "3ds Max 2010";
+	default: return "";
+	}
+}
+
+/// The releases whose stored layouts the library edits (CSceneClass::layoutVersionKnown), as "A or B"
+std::string editedReleases()
+{
+	static const uint16 s_Versions[] = { Version3, Version4, Version5, Version6, Version7, Version8, Version9, Version2008, Version2010 };
+	std::vector<std::string> known;
+	for (uint16 version : s_Versions)
+	{
+		std::string reason;
+		if (CSceneClass::layoutVersionKnown(version, reason))
+			known.push_back(savedBy(version));
+	}
+	std::string text;
+	for (size_t i = 0; i < known.size(); ++i)
+	{
+		if (i > 0)
+			text += i + 1 == known.size() ? " or " : ", ";
+		text += known[i];
+	}
+	return text;
+}
+
+/// The refusal of a file version for an artist, the library's own sentence after it
+std::string versionRefusal(uint16 version, const std::string &libraryReason)
+{
+	const std::string by = savedBy(version);
+	const std::string saved = by.empty() ? NLMISC::toString("This file was last saved by a version of 3ds Max the editor does not know (Scene version 0x%04x)", (uint32)version)
+	                                     : NLMISC::toString("This file was last saved by %s (Scene version 0x%04x)", by.c_str(), (uint32)version);
+	const std::string releases = editedReleases();
+	return saved + ", and this version of the editor edits the materials of files last saved by " + releases + " only. To edit them here, open the file in "
+	    + releases + " and save it there (the .max library: " + libraryReason + ").";
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------------------------
@@ -275,10 +326,11 @@ CMaxMaterialWriter::CMaxMaterialWriter(CMaxDocument &document)
 		return;
 	}
 	// The stored layouts the writer edits differ between file versions: a file of another version
-	// saves as it was loaded, its materials are not edited (the library's rule and its reason)
+	// saves as it was loaded, its materials are not edited (the library's rule, its reason after the
+	// artist's)
 	std::string versionReason;
 	if (!CSceneClass::layoutVersionKnown(document.sceneVersion(), versionReason))
-		m_EditReason = versionReason;
+		m_EditReason = versionRefusal(document.sceneVersion(), versionReason);
 	if (!document.config())
 	{
 		m_NelDefError = document.configError().empty() ? std::string("the file has no Config stream, which holds the NeL Material definition") : document.configError();

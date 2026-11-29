@@ -40,6 +40,7 @@ SFileStamp SFileStamp::of(const QString &path)
 	stamp.Exists = true;
 	stamp.Size = info.size();
 	stamp.Modified = info.lastModified().toMSecsSinceEpoch();
+	stamp.Writable = info.isWritable();
 	return stamp;
 }
 

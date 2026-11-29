@@ -182,14 +182,22 @@ TEST(CUTMtledRobustness, aModelWhoseTexturesAreAllMissing)
 	START_OR_FAIL(f);
 	f.window()->clearError();
 	OPEN_OR_FAIL(f, "props/lost.obj");
-	// one line, no dialog per texture
-	EXPECT_TRUE(f.window()->errorText().contains("2 textures of 2 materials are not found")) << f.window()->errorText().toStdString();
-	EXPECT_FALSE(f.window()->errorText().contains('\n'));
+	// one line in plain words, no dialog per texture; the rules' own messages under it, for the tooltip and the log
+	const QString firstLine = f.window()->errorText().section('\n', 0, 0);
+	EXPECT_TRUE(firstLine.contains("2 textures of 2 materials are not found")) << firstLine.toStdString();
+	EXPECT_TRUE(firstLine.contains("Texture 1 of 'Bark': 'bark_lost.png' is not found")) << firstLine.toStdString();
+	EXPECT_FALSE(firstLine.contains("[rule")) << firstLine.toStdString();
+	EXPECT_EQ(f.window()->errorText().count('\n'), 2) << f.window()->errorText().toStdString();
+	EXPECT_TRUE(f.window()->errorText().section('\n', 1).contains("[rule")) << f.window()->errorText().toStdString();
 	const TMaterialId bark = f.material("Bark");
 	ASSERT_TRUE(f.controller()->selectMaterial(bark));
 	// the mark on the map button, the reason in the panel, the placeholder in the view
 	EXPECT_TRUE(f.rollouts()->mapButton(0)->hasError());
 	EXPECT_TRUE(f.window()->materialPanel()->messageText().contains("bark_lost.png")) << f.window()->materialPanel()->messageText().toStdString();
+	EXPECT_FALSE(f.window()->materialPanel()->messageText().contains("[rule")) << f.window()->materialPanel()->messageText().toStdString();
+	QLabel *message = f.window()->materialPanel()->findChild<QLabel *>("materialMessage");
+	ASSERT_TRUE(message);
+	EXPECT_TRUE(message->toolTip().contains("[rule")) << message->toolTip().toStdString();
 	const QVector<QPair<uint32, uint>> places = f.controller()->scene()->placesOf(bark);
 	ASSERT_FALSE(places.isEmpty());
 	NL3D::UInstance handle = f.window()->viewport()->core().instance(places.first().first);

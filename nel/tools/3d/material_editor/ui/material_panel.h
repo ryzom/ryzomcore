@@ -38,6 +38,7 @@ class QAction;
 class QComboBox;
 class QFrame;
 class QLabel;
+class QLineEdit;
 class QPushButton;
 
 namespace NLMTLUI {
@@ -46,7 +47,9 @@ class IRolloutStateStore;
 }
 
 /**
- * The container of the rollouts: a title naming the selected (sub-)material, under it the reason
+ * The container of the rollouts: the name of the selected (sub-)material, a field that renames it
+ * where the document allows it (one undo step; read-only with the reason as tooltip otherwise), with
+ * the Multi/Sub-Object and slot of a sub-material beside it; under it the reason
  * why the material cannot be edited and what is wrong with it, an inline bar when the file changed
  * on disk (Reload, Overwrite), the rollouts of the NeL Material script in a scroll area, and
  * Revert and Save at the bottom. The buttons trigger the window's actions and follow their enabled
@@ -69,9 +72,13 @@ public:
 	void setTarget(IMaterialEditTarget *target);
 	IMaterialEditTarget *target() const { return m_Target; }
 
-	/// The title, the material's own when one is shown.
+	/// The title, the material's own when one is shown (its name and where a sub-material is).
 	void setTitle(const QString &title);
 	QString title() const;
+	/// The name of the shown material, which renames it when the target can be renamed.
+	QLineEdit *nameEdit() const { return m_NameEdit; }
+	/// Where a sub-material is, after its name ("(Multi, ID 2)"); hidden for a top-level material.
+	QLabel *titleContext() const { return m_TitleContext; }
 	/// The text under the title: the read-only reason, the problems and the notes of the last save;
 	/// empty when none.
 	QString messageText() const;
@@ -80,8 +87,9 @@ public:
 	void setSaveNotes(const QStringList &lines);
 	const QStringList &saveNotes() const { return m_SaveNotes; }
 
-	/// The bar of a file that changed on disk since it was loaded; Overwrite needs edits to write.
-	void setDiskChanged(bool changed, const QString &fileName = QString(), bool hasEdits = true);
+	/// The bar of a file that changed on disk since it was loaded; Overwrite needs edits to write. writableAgain: the
+	/// file did not change but was made writable since it was loaded read-only: the bar offers Reload alone.
+	void setDiskChanged(bool changed, const QString &fileName = QString(), bool hasEdits = true, bool writableAgain = false);
 	bool isDiskBarVisible() const;
 	QPushButton *reloadButton() const { return m_Reload; }
 	QPushButton *overwriteButton() const { return m_Overwrite; }
@@ -103,6 +111,10 @@ public:
 	QComboBox *storageSelector() const { return m_StorageSelector; }
 	QLabel *storageNote() const { return m_StorageNote; }
 
+protected:
+	bool eventFilter(QObject *watched, QEvent *event) override;
+	void changeEvent(QEvent *event) override;
+
 signals:
 	void reloadRequested();
 	void overwriteRequested();
@@ -111,12 +123,19 @@ signals:
 
 private:
 	void updateState();
+	/// The name typed into the field, to the target
+	void commitName();
+	/// The name field takes a name, or shows the name as a title with the reason as its tooltip
+	void setNameEditable(bool editable, const QString &toolTip);
 
 	QPointer<IMaterialEditTarget> m_Target;
 	QWidget *m_StorageRow;
 	QComboBox *m_StorageSelector;
 	QLabel *m_StorageNote;
-	QLabel *m_Title;
+	QLineEdit *m_NameEdit;
+	QLabel *m_TitleContext;
+	QString m_TitleText;
+	bool m_Renaming = false;
 	QLabel *m_Message;
 	/// The text of m_Message without its colours.
 	QString m_MessageText;

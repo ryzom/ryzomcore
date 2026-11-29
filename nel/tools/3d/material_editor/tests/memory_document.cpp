@@ -309,6 +309,24 @@ CMemoryEditTarget::CMemoryEditTarget(CMemoryDocument *document, TMaterialId id)
 {
 }
 
+QString CMemoryEditTarget::name() const
+{
+	const CMemoryDocument::SMaterial *material = m_Document->material(m_Id);
+	return material ? material->Entry.Name : QString();
+}
+
+bool CMemoryEditTarget::canConvertToNel(QString &reason) const
+{
+	// a read-only material gives its reason for the conversion too, as a read-only document does
+	const CMemoryDocument::SMaterial *material = m_Document->material(m_Id);
+	if (material && !material->ReadOnlyReason.isEmpty())
+	{
+		reason = material->ReadOnlyReason;
+		return false;
+	}
+	return IMaterialEditTarget::canConvertToNel(reason);
+}
+
 QString CMemoryEditTarget::title() const
 {
 	const CMemoryDocument::SMaterial *material = m_Document->material(m_Id);
@@ -338,6 +356,9 @@ QString CMemoryEditTarget::readOnlyReason() const
 	const CMemoryDocument::SMaterial *material = m_Document->material(m_Id);
 	if (!material)
 		return QStringLiteral("The material is not in the document any more.");
+	// as a document read-only as a whole: its reason before the class of the material
+	if (!material->ReadOnlyReason.isEmpty())
+		return material->ReadOnlyReason;
 	if (material->Params.Kind == NLMTL::MaterialOther)
 		return QStringLiteral("A Standard material: the editor edits NeL materials. Convert it to a NeL Material in the modelling program (Convert to "
 		                      "NeL Material comes with the structural edits).");

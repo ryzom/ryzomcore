@@ -68,6 +68,15 @@ struct SFixture
 	QPoint downArrow() const { return Spinner.downArrowRect().center(); }
 };
 
+/// Runs the event loop for a while: the pause that ends a burst
+void waitMs(int milliseconds)
+{
+	QElapsedTimer timer;
+	timer.start();
+	while (timer.elapsed() < milliseconds)
+		QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+}
+
 } // namespace
 
 TEST(CUTMtlSpinner, rangeLimitsTheValueWithoutSignals)
@@ -451,18 +460,25 @@ TEST(CUTMtlSpinner, escapeInTheFieldDropsTheTypedText)
 	EXPECT_TRUE(f.Log.lines.isEmpty());
 }
 
-TEST(CUTMtlSpinner, upAndDownInTheFieldStep)
+TEST(CUTMtlSpinner, upAndDownInTheFieldStepAsOneBurst)
 {
 	SFixture f;
+	f.Spinner.setBurstPause(40);
 	QLineEdit *edit = f.Spinner.lineEdit();
 	keyClick(edit, Qt::Key_Up);
 	keyClick(edit, Qt::Key_Down);
 	keyClick(edit, Qt::Key_Down);
 	keyClick(edit, Qt::Key_PageUp);
-	EXPECT_EQ(QStringLiteral("edited(11) edited(10) edited(9) edited(19)"), f.Log.joined()) << "single changes, no gesture";
+	EXPECT_TRUE(f.Spinner.isInBurst());
+	EXPECT_EQ(QStringLiteral("start changing(11) changing(10) changing(9) changing(19)"), f.Log.joined()) << "one gesture";
+	// a pause ends it
+	waitMs(120);
+	EXPECT_FALSE(f.Spinner.isInBurst());
+	EXPECT_EQ(QStringLiteral("start changing(11) changing(10) changing(9) changing(19) finish(true)"), f.Log.joined());
 	f.Log.clear();
 	keyClick(edit, Qt::Key_Up, Qt::ControlModifier);
-	EXPECT_EQ(QStringLiteral("edited(19.1)"), f.Log.joined());
+	f.Spinner.finishBurst();
+	EXPECT_EQ(QStringLiteral("start changing(19.1) finish(true)"), f.Log.joined());
 }
 
 TEST(CUTMtlSpinner, aStepWhileTypingTakesTheTypedValueFirst)
@@ -473,7 +489,48 @@ TEST(CUTMtlSpinner, aStepWhileTypingTakesTheTypedValueFirst)
 	typeText(edit, QStringLiteral("50"));
 	keyClick(edit, Qt::Key_Up);
 	EXPECT_EQ(51.0, f.Spinner.value());
-	EXPECT_EQ(QStringLiteral("edited(50) edited(51)"), f.Log.joined());
+	EXPECT_EQ(QStringLiteral("edited(50) start changing(51)"), f.Log.joined());
+	f.Spinner.finishBurst();
+}
+
+TEST(CUTMtlSpinner, aBurstEndsWithEnterTheArrowsAndEscapePutsItBack)
+{
+	SFixture f;
+	f.Spinner.setBurstPause(100000);
+	QLineEdit *edit = f.Spinner.lineEdit();
+	// Enter ends it
+	keyClick(edit, Qt::Key_Up);
+	keyClick(edit, Qt::Key_Up);
+	keyClick(edit, Qt::Key_Return);
+	EXPECT_EQ(QStringLiteral("start changing(11) changing(12) finish(true)"), f.Log.joined());
+	f.Log.clear();
+	// a press on the arrows ends it before the click's own gesture
+	keyClick(edit, Qt::Key_Down);
+	mousePress(&f.Spinner, f.upArrow());
+	mouseRelease(&f.Spinner, f.upArrow());
+	EXPECT_EQ(QStringLiteral("start changing(11) finish(true) start changing(12) finish(true)"), f.Log.joined());
+	f.Log.clear();
+	// Escape puts the value from before the burst back
+	keyClick(edit, Qt::Key_Up);
+	keyClick(edit, Qt::Key_Up);
+	keyClick(edit, Qt::Key_Escape);
+	EXPECT_EQ(12.0, f.Spinner.value());
+	EXPECT_EQ(QStringLiteral("start changing(13) changing(14) changing(12) finish(false)"), f.Log.joined());
+	f.Log.clear();
+	// the application ends it (another control is used), and a hidden spinner ends its own
+	keyClick(edit, Qt::Key_Up);
+	f.Spinner.finishBurst();
+	keyClick(edit, Qt::Key_Up);
+	f.Spinner.show();
+	f.Spinner.hide();
+	EXPECT_EQ(QStringLiteral("start changing(13) finish(true) start changing(14) finish(true)"), f.Log.joined());
+	EXPECT_FALSE(f.Spinner.isInBurst());
+	// a step at the limit starts and ends the bracket without a change
+	f.Log.clear();
+	f.Spinner.setValue(100);
+	keyClick(edit, Qt::Key_Up);
+	f.Spinner.finishBurst();
+	EXPECT_EQ(QStringLiteral("start finish(true)"), f.Log.joined());
 }
 
 TEST(CUTMtlSpinner, wheelStepsOnlyWhileTheSpinnerHasTheFocus)
@@ -501,15 +558,22 @@ TEST(CUTMtlSpinner, wheelStepsOnlyWhileTheSpinnerHasTheFocus)
 	QCoreApplication::processEvents();
 	ASSERT_TRUE(spinner->hasFocus()) << "the offscreen window takes the focus";
 
+	spinner->setBurstPause(40);
 	sendWheel(spinner, QPoint(20, 8), 1);
 	sendWheel(spinner, QPoint(20, 8), -1);
 	sendWheel(spinner, QPoint(20, 8), -1);
 	EXPECT_EQ(9.0, spinner->value());
-	EXPECT_EQ(QStringLiteral("edited(11) edited(10) edited(9)"), log.joined()) << "single changes, no gesture";
+	EXPECT_EQ(QStringLiteral("start changing(11) changing(10) changing(9)"), log.joined()) << "one gesture";
+	waitMs(120);
+	EXPECT_EQ(QStringLiteral("start changing(11) changing(10) changing(9) finish(true)"), log.joined()) << "ended by the pause";
 
 	log.clear();
 	sendWheel(spinner, QPoint(20, 8), 1, Qt::ControlModifier);
 	EXPECT_DOUBLE_EQ(9.1, spinner->value());
+	// the focus that leaves ends the burst
+	first->setFocus();
+	QCoreApplication::processEvents();
+	EXPECT_EQ(QStringLiteral("start changing(9.1) finish(true)"), log.joined());
 }
 
 TEST(CUTMtlSpinner, wheelEventIsLeftAloneWithoutTheFocus)

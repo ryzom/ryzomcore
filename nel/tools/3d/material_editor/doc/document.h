@@ -258,6 +258,9 @@ public:
 	bool setTrack(TNodeId id, uint slot, NLMTL::TTexMatCoord coord, const NLMTL::CParamTrack &track, int interaction = 0, QString *error = nullptr);
 	/// Renames a material (capabilities().CanRename).
 	bool rename(TNodeId id, const QString &name, QString *error = nullptr);
+	/// Whether rename() can take a name for the material at all (the backend can write its name); false with
+	/// the reason. A given name may still be refused (an empty one, one the file cannot store).
+	bool canRename(TNodeId id, QString *reason = nullptr) const;
 
 	// Structural edits (capabilities: CanEditSubMaterials, CanAddMaterial, CanConvertStandard).
 
@@ -295,6 +298,10 @@ public:
 	/// A file the document was loaded from (the model, the sidecar) changed on disk since, or appeared
 	/// or went away; what names it.
 	bool changedOnDisk(QString *what = nullptr) const;
+	/// The document is read-only because its model file was read-only on disk when it was loaded, for no other
+	/// reason (SLoadResult::ReadOnlyOnDisk), and the file can be written now (it was checked out, its attribute
+	/// changed): a reload opens it for editing. what names it.
+	bool writableAgain(QString *what = nullptr) const;
 	/// Per node that differs from the load: what changed, by catalogue key (what a writer of the file
 	/// needs). New nodes are listed with StructureChanged and every key that differs from a new
 	/// material.
@@ -410,6 +417,8 @@ private:
 	std::vector<SProblem> m_Messages;
 	QStringList m_SaveNotes;
 	QString m_ReadOnlyReason;
+	/// m_ReadOnlyReason is the model file being read-only on disk alone (SLoadResult::ReadOnlyOnDisk).
+	bool m_ReadOnlyOnDisk = false;
 
 	std::map<TNodeId, CMaterialNode> m_Nodes;
 	std::vector<TNodeId> m_TopLevel;

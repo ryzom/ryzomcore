@@ -49,6 +49,9 @@ namespace {
 /// Pixels the pointer has to move from the press before the press is a drag and no longer a hold
 const int s_DragThreshold = 2;
 
+/// The pause that ends a burst of wheel notches or key steps
+int s_BurstPauseMs = 600;
+
 /// The width of the pair of arrows for a spinner of this height
 int spinnerArrowWidth(int height)
 {
@@ -70,6 +73,9 @@ CSpinner::CSpinner(QWidget *parent)
 
 	m_RepeatTimer.setSingleShot(false);
 	connect(&m_RepeatTimer, &QTimer::timeout, this, &CSpinner::onRepeat);
+	m_BurstPauseMs = s_BurstPauseMs;
+	m_BurstTimer.setSingleShot(true);
+	connect(&m_BurstTimer, &QTimer::timeout, this, &CSpinner::finishBurst);
 
 	setKind(Float);
 	updateText();
@@ -118,6 +124,21 @@ void CSpinner::setDecimals(int decimals)
 void CSpinner::setValue(double value)
 {
 	setValueInternal(normalised(value));
+}
+
+void CSpinner::setBurstPause(int milliseconds)
+{
+	m_BurstPauseMs = std::max(1, milliseconds);
+}
+
+void CSpinner::setDefaultBurstPause(int milliseconds)
+{
+	s_BurstPauseMs = std::max(1, milliseconds);
+}
+
+int CSpinner::defaultBurstPause()
+{
+	return s_BurstPauseMs;
 }
 
 void CSpinner::setRepeatTiming(int delayMs, int intervalMs)
@@ -224,11 +245,36 @@ void CSpinner::endGesture(bool committed)
 		emit interactionFinished(committed);
 }
 
+void CSpinner::burstStep(int direction, double factor)
+{
+	if (!m_Burst)
+	{
+		if (m_Phase.active())
+			return;
+		m_Burst = true;
+		beginGesture();
+	}
+	if (stepBy(direction, factor))
+		emit valueChanging(m_Value);
+	m_BurstTimer.start(m_BurstPauseMs);
+}
+
+void CSpinner::finishBurst()
+{
+	if (!m_Burst)
+		return;
+	m_BurstTimer.stop();
+	m_Burst = false;
+	endGesture(true);
+}
+
 void CSpinner::cancelGesture()
 {
 	if (!m_Phase.active())
 		return;
 	m_RepeatTimer.stop();
+	m_BurstTimer.stop();
+	m_Burst = false;
 	if (m_Value != m_StartValue)
 	{
 		setValueInternal(m_StartValue);
@@ -311,8 +357,17 @@ void CSpinner::resizeEvent(QResizeEvent *event)
 	m_Edit->setGeometry(0, 0, width() - arrowRect().width(), height());
 }
 
+void CSpinner::hideEvent(QHideEvent *event)
+{
+	// a burst does not outlive the spinner on the screen (a rollout closes, the panel shows another material)
+	finishBurst();
+	QWidget::hideEvent(event);
+}
+
 void CSpinner::changeEvent(QEvent *event)
 {
+	if (event->type() == QEvent::EnabledChange && !isEnabled())
+		finishBurst();
 	QWidget::changeEvent(event);
 	if (event->type() == QEvent::EnabledChange || event->type() == QEvent::FontChange)
 	{
@@ -368,6 +423,8 @@ void CSpinner::mousePressEvent(QMouseEvent *event)
 		return;
 	}
 	event->accept();
+	// the arrows end a burst of the wheel or the keys
+	finishBurst();
 
 	if (event->button() == Qt::RightButton)
 	{
@@ -443,7 +500,7 @@ void CSpinner::mouseReleaseEvent(QMouseEvent *event)
 
 void CSpinner::wheelEvent(QWheelEvent *event)
 {
-	if (!isEnabled() || !hasFocus() || m_Phase.active())
+	if (!isEnabled() || !hasFocus() || (m_Phase.active() && !m_Burst))
 	{
 		event->ignore();
 		return;
@@ -461,13 +518,15 @@ void CSpinner::wheelEvent(QWheelEvent *event)
 	if (notches == 0)
 		return;
 
-	commitText();
+	if (m_TextDirty)
+	{
+		// a typed value is taken first, as a change of its own
+		finishBurst();
+		commitText();
+	}
 	const int direction = notches > 0 ? 1 : -1;
 	for (int i = 0; i < std::abs(notches); ++i)
-	{
-		if (stepBy(direction, modifierFactor(event->modifiers())))
-			emit valueEdited(m_Value);
-	}
+		burstStep(direction, modifierFactor(event->modifiers()));
 }
 
 void CSpinner::keyPressEvent(QKeyEvent *event)
@@ -508,6 +567,7 @@ bool CSpinner::eventFilter(QObject *watched, QEvent *event)
 		case Qt::Key_Return:
 		case Qt::Key_Enter:
 			// consumed: Enter must not reach the default button of a dialog the spinner is in
+			finishBurst();
 			commitText();
 			m_Edit->selectAll();
 			return true;
@@ -515,11 +575,15 @@ bool CSpinner::eventFilter(QObject *watched, QEvent *event)
 		case Qt::Key_Down:
 		case Qt::Key_PageUp:
 		case Qt::Key_PageDown: {
-			commitText();
+			if (m_TextDirty)
+			{
+				// a typed value is taken first, as a change of its own
+				finishBurst();
+				commitText();
+			}
 			const bool up = key->key() == Qt::Key_Up || key->key() == Qt::Key_PageUp;
 			const double page = (key->key() == Qt::Key_PageUp || key->key() == Qt::Key_PageDown) ? 10.0 : 1.0;
-			if (stepBy(up ? 1 : -1, modifierFactor(key->modifiers()) * page))
-				emit valueEdited(m_Value);
+			burstStep(up ? 1 : -1, modifierFactor(key->modifiers()) * page);
 			return true;
 		}
 		default:
@@ -527,6 +591,7 @@ bool CSpinner::eventFilter(QObject *watched, QEvent *event)
 		}
 	}
 	case QEvent::FocusOut:
+		finishBurst();
 		commitText();
 		return false;
 	case QEvent::FocusIn: {

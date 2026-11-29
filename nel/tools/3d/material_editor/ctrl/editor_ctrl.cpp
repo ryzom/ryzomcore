@@ -490,13 +490,14 @@ void CEditorCtrl::trackDialogs()
 	{
 		if (widget == window() || !widget->isVisible())
 			continue;
-		if (qobject_cast<QDialog *>(widget) || widget->windowType() == Qt::Popup || widget->windowType() == Qt::Dialog)
+		// the Lighting panel is a drop-down window of its own (ui/lighting_panel.h), told as a popup
+		if (qobject_cast<QDialog *>(widget) || widget->windowType() == Qt::Popup || widget->windowType() == Qt::Dialog || widget->property("dropDownPanel").toBool())
 			shown.append(widget);
 	}
 	for (const QPointer<QWidget> &widget : shown)
 	{
 		if (!m_Dialogs.contains(widget))
-			addEvent(widget->windowType() == Qt::Popup ? "popup_opened" : "dialog_opened",
+			addEvent(widget->windowType() == Qt::Popup || widget->property("dropDownPanel").toBool() ? "popup_opened" : "dialog_opened",
 			    CJsonValue::object().set("dialog", toJson(describe(widget))).set("modal", widget->isModal() || widget == modalDialog()));
 	}
 	for (const QPointer<QWidget> &widget : m_Dialogs)

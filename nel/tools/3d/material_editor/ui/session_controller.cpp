@@ -75,6 +75,8 @@ public:
 	void setDialogGeometry(const QByteArray &geometry) override { m_Settings->setTextureDialogGeometry(geometry); }
 	QString lastFolder() const override { return m_Settings->textureDialogFolder(); }
 	void setLastFolder(const QString &folder) override { m_Settings->setTextureDialogFolder(folder); }
+	QString lastGroup() const override { return m_Settings->textureDialogGroup(); }
+	void setLastGroup(const QString &group) override { m_Settings->setTextureDialogGroup(group); }
 
 private:
 	CEditorSettings *m_Settings;
@@ -526,9 +528,10 @@ void CSessionController::updateActions()
 		const bool loading = m_Session->isLoading(m_Active->path());
 		const bool revertable = !loading && (m_Active->isDirty() || m_Active->isChangedOnDisk());
 		revert->setEnabled(revertable);
-		revert->setToolTip(loading ? QString("%1 is being loaded").arg(fileNameOf(m_Active->path()))
-		        : revertable       ? QString("Load %1 again from disk, dropping its edits").arg(fileNameOf(m_Active->path()))
-		                           : QString("%1 has no edits to drop").arg(fileNameOf(m_Active->path())));
+		revert->setToolTip(loading                          ? QString("%1 is being loaded").arg(fileNameOf(m_Active->path()))
+		        : revertable && m_Active->isWritableAgain() ? QString("Load %1 again from disk: it can be written now and opens for editing").arg(fileNameOf(m_Active->path()))
+		        : revertable                                ? QString("Load %1 again from disk, dropping its edits").arg(fileNameOf(m_Active->path()))
+		                                                    : QString("%1 has no edits to drop").arg(fileNameOf(m_Active->path())));
 	}
 	const QStringList dirty = dirtyFiles();
 	saveAllAction->setEnabled(!dirty.isEmpty());
@@ -538,7 +541,8 @@ void CSessionController::updateActions()
 void CSessionController::updateDiskBar()
 {
 	const bool changed = m_Active && m_Active->isChangedOnDisk();
-	m_Window->materialPanel()->setDiskChanged(changed, m_Active ? fileNameOf(m_Active->path()) : QString(), m_Active && m_Active->isDirty());
+	m_Window->materialPanel()->setDiskChanged(changed, m_Active ? fileNameOf(m_Active->path()) : QString(), m_Active && m_Active->isDirty(),
+	    m_Active && m_Active->isWritableAgain());
 }
 
 void CSessionController::showSaveNotes(IEditorDocument *document)
@@ -755,8 +759,17 @@ bool CSessionController::chooseTexture(QWidget *parent, const QString &title, co
 	dialog.setWindowTitle(title);
 	const QString model = m_Active ? m_Active->path() : QString();
 	dialog.setFolders(m_Session->textureFolders(model));
+	const IDocumentSession::STextureFolderNotes notes = m_Session->textureFolderNotes();
+	dialog.setNotes(notes.Messages, notes.Details);
 	dialog.setBrowseBase(m_Session->textureBrowseBase());
 	dialog.setSettings(&settings);
+	connect(&dialog, &NLMTLUI::CTextureSelectDialog::refreshRequested, &dialog, [this, &dialog, model]() {
+		// the workspace and the folders read again, the folder shown listed again
+		m_Session->refreshTextureFolders();
+		dialog.replaceFolders(m_Session->textureFolders(model));
+		const IDocumentSession::STextureFolderNotes again = m_Session->textureFolderNotes();
+		dialog.setNotes(again.Messages, again.Details);
+	});
 	if (!currentFile.isEmpty())
 		dialog.setCurrentFile(currentFile);
 	if (m_DialogObserver)

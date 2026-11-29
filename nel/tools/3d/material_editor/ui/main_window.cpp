@@ -205,8 +205,8 @@ void CMainWindow::createActions()
 	m_HighlightAction->setChecked(true);
 	m_HighlightAction->setToolTip("The selected material flashes in the view when the selection changes");
 
-	m_BackgroundAction = new QAction(Icons::background(), "&Background Colour...", this);
-	m_BackgroundAction->setToolTip("Background colour of the view");
+	m_BackgroundAction = new QAction(Icons::background(), "&Background Color...", this);
+	m_BackgroundAction->setToolTip("Background color of the view");
 	connect(m_BackgroundAction, &QAction::triggered, this, &CMainWindow::chooseBackground);
 
 	m_DriverGroup = new QActionGroup(this);
@@ -426,9 +426,12 @@ void CMainWindow::createToolBar()
 	toolBar->addWidget(label);
 	m_TextureSet = new QComboBox();
 	m_TextureSet->setObjectName("textureSetCombo");
-	m_TextureSet->setToolTip("The texture set the multi bitmap textures show (the season, for vegetation)");
+	m_TextureSet->setToolTip("The texture set the Multi Bitmap textures show (the season, for vegetation): set 1 shows the file of ID 1 of each "
+	                         "Multi Bitmap, set 2 the file of ID 2, and so on; a set without a file shows ID 1, as in the game");
+	// counted as the IDs of the Multi Bitmap rollout and the set macros of the script count them: from 1 (the index of the
+	// engine's set is one less)
 	for (int i = 0; i < 8; ++i)
-		m_TextureSet->addItem(QString::number(i));
+		m_TextureSet->addItem(QString::number(i + 1));
 	toolBar->addWidget(m_TextureSet);
 	connect(m_TextureSet, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
 	    [this](int index) { m_Viewport->core().selectTextureSet((uint)qMax(0, index)); });
@@ -826,7 +829,7 @@ void CMainWindow::applyViewportOptions(const SViewportOptions &options)
 void CMainWindow::chooseBackground()
 {
 	SViewportOptions options = m_ViewportOptions;
-	const QColor colour = QColorDialog::getColor(toQColor(options.Background), this, "Background Colour");
+	const QColor colour = QColorDialog::getColor(toQColor(options.Background), this, "Background Color");
 	if (!colour.isValid())
 		return;
 	options.Background = toRgba(colour);
@@ -962,8 +965,10 @@ void CMainWindow::updateLightingMenu()
 void CMainWindow::showAbout()
 {
 	QMessageBox::about(this, "About NeL Material Editor",
-	    QString("<b>NeL Material Editor</b><p>Edits the NeL materials of the models in the graphics folder of a Ryzom Core project: "
-	            ".max files in place, and models of the other formats through a materials file beside them.</p>"
+	    QString("<b>NeL Material Editor</b><p>Edits the NeL materials of the models in the graphics folder of a Ryzom Core project. "
+	            "A .max file keeps them in itself: a save writes the edited NeL Materials into the .max file. A glTF model keeps them in "
+	            "its own file or in the model's sidecar <i>&lt;model&gt;.nel.gltf</i> beside it, and a model of another format in its "
+	            "sidecar.</p>"
 	            "<p>View: %1</p>")
 	        .arg(viewportDriverLabel(m_ActiveDriver)));
 }

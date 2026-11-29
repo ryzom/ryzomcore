@@ -87,11 +87,13 @@ public:
 	TTheme theme() const;
 	void setTheme(TTheme theme);
 
-	/// The Select Texture dialog: its geometry and the folder it showed last.
+	/// The Select Texture dialog: its geometry, the folder it showed last and the group it was shown in.
 	QByteArray textureDialogGeometry() const;
 	void setTextureDialogGeometry(const QByteArray &geometry);
 	QString textureDialogFolder() const;
 	void setTextureDialogFolder(const QString &folder);
+	QString textureDialogGroup() const;
+	void setTextureDialogGroup(const QString &group);
 
 	/// The selected material flashes in the view (View > Highlight Selection).
 	bool highlightSelection() const;

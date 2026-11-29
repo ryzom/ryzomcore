@@ -45,10 +45,13 @@ namespace NLMTLUI {
 ///  - A right click on the arrows sets the minimum.
 ///  - The wheel steps the value while the spinner has the focus; otherwise it scrolls the panel the spinner is in.
 ///  - A number typed into the field is taken at Enter, Tab or when the focus leaves. A text that is not a number is
-///    replaced by the current value. Up and Down in the field step the value.
+///    replaced by the current value. Up and Down (Page Up and Page Down ten times as far) in the field step the value.
 ///
 /// The signals follow the convention of interaction.h: a drag or a hold on the arrows is a gesture (started, changing,
-/// finished); a typed value, a wheel notch, a key step and a reset are single `valueEdited` changes.
+/// finished), and so is a burst of wheel notches and key steps: it starts with the first of them and ends after a
+/// pause of burstPause() without another, when the focus leaves, when the arrows, the field or another control are
+/// used (finishBurst), or with Escape, which puts the value from before the burst back. A typed value and a reset
+/// are single `valueEdited` changes.
 /// An integer spinner shows whole numbers and never steps by less than 1.
 class CSpinner : public QWidget
 {
@@ -98,8 +101,19 @@ public:
 	QRect downArrowRect() const;
 	QRect arrowRect() const;
 
-	/// \return true while a gesture (a drag, a hold on an arrow) runs
+	/// \return true while a gesture (a drag, a hold on an arrow, a burst of wheel notches or key steps) runs
 	bool isInteracting() const { return m_Phase.active(); }
+	/// \return true while a burst of wheel notches or key steps runs
+	bool isInBurst() const { return m_Burst; }
+	/// Ends a burst of wheel notches or key steps now (kept); nothing when none runs. The application calls it when
+	/// another control is used.
+	void finishBurst();
+	/// The pause after which a burst ends, in milliseconds
+	int burstPause() const { return m_BurstPauseMs; }
+	void setBurstPause(int milliseconds);
+	/// The pause of a burst for the spinners made from now on (tests shorten it)
+	static void setDefaultBurstPause(int milliseconds);
+	static int defaultBurstPause();
 
 	/// The delay before a held arrow repeats, and the time between repeats, in milliseconds
 	void setRepeatTiming(int delayMs, int intervalMs);
@@ -125,6 +139,7 @@ protected:
 	void wheelEvent(QWheelEvent *event) override;
 	void keyPressEvent(QKeyEvent *event) override;
 	void changeEvent(QEvent *event) override;
+	void hideEvent(QHideEvent *event) override;
 	bool eventFilter(QObject *watched, QEvent *event) override;
 
 private slots:
@@ -145,10 +160,15 @@ private:
 	void endGesture(bool committed);
 	void cancelGesture();
 	void applyDrag(int y, Qt::KeyboardModifiers modifiers);
+	/// A wheel notch or a key step: one step of the burst, which starts with it when none runs
+	void burstStep(int direction, double factor);
 
 	QLineEdit *m_Edit = nullptr;
 	QTimer m_RepeatTimer;
+	QTimer m_BurstTimer;
 	CInteractionPhase m_Phase;
+	bool m_Burst = false;
+	int m_BurstPauseMs = 600;
 
 	TKind m_Kind = Float;
 	double m_Minimum = 0.0;

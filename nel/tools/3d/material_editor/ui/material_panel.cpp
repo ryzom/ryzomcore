@@ -34,9 +34,12 @@
 #include <QComboBox>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QToolTip>
 #include <QVBoxLayout>
 
 namespace {
@@ -92,13 +95,22 @@ CMaterialPanel::CMaterialPanel(NLMTLUI::IRolloutStateStore *store, QWidget *pare
 	m_StorageRow->hide();
 	m_StorageNote->hide();
 
-	m_Title = new QLabel(this);
-	m_Title->setObjectName("materialTitle");
-	m_Title->setTextInteractionFlags(Qt::TextSelectableByMouse);
-	QFont font = m_Title->font();
+	// the name of the material, which renames it where the document allows it, and where a sub-material is
+	QHBoxLayout *titleRow = new QHBoxLayout();
+	titleRow->setSpacing(4);
+	m_NameEdit = new QLineEdit(this);
+	m_NameEdit->setObjectName("materialName");
+	QFont font = m_NameEdit->font();
 	font.setBold(true);
-	m_Title->setFont(font);
-	layout->addWidget(m_Title);
+	m_NameEdit->setFont(font);
+	m_NameEdit->installEventFilter(this);
+	m_TitleContext = new QLabel(this);
+	m_TitleContext->setObjectName("materialTitleContext");
+	m_TitleContext->setTextInteractionFlags(Qt::TextSelectableByMouse);
+	titleRow->addWidget(m_NameEdit, 1);
+	titleRow->addWidget(m_TitleContext);
+	layout->addLayout(titleRow);
+	connect(m_NameEdit, &QLineEdit::editingFinished, this, &CMaterialPanel::commitName);
 
 	m_Message = new QLabel(this);
 	m_Message->setObjectName("materialMessage");
@@ -193,11 +205,19 @@ void CMaterialPanel::setTarget(IMaterialEditTarget *target)
 {
 	if (m_Target)
 		disconnect(m_Target, nullptr, this, nullptr);
+	// a name typed for another material is not this one's
+	if (target != m_Target)
+		m_NameEdit->setModified(false);
 	m_Target = target;
 	if (target)
 	{
 		connect(target, &IMaterialEditTarget::stateChanged, this, &CMaterialPanel::updateState);
 		connect(target, &IMaterialEditTarget::paramsChanged, this, &CMaterialPanel::updateState);
+		connect(target, &IMaterialEditTarget::editRefused, this, [this](const QString &reason) {
+			// a name the document refused: the field says why beside it
+			if (m_Renaming && m_NameEdit->isVisible() && !reason.isEmpty())
+				QToolTip::showText(m_NameEdit->mapToGlobal(m_NameEdit->rect().bottomLeft()), reason, m_NameEdit);
+		});
 		connect(target, &QObject::destroyed, this, [this]() { setTarget(nullptr); });
 	}
 	m_Rollouts->setTarget(target);
@@ -218,15 +238,30 @@ void CMaterialPanel::updateState()
 	const QString red = dark ? QString("#ff9090") : QString("#b02020");
 	QStringList lines;
 	QStringList html;
+	QStringList tips;
 	if (m_Target)
 	{
 		const QString reason = m_Target->readOnlyReason();
 		const QStringList problems = m_Target->problems();
 		const QVector<int> levels = m_Target->problemLevels();
+		// the full messages of the path rules go to the tooltip
+		for (const QString &detail : m_Target->problemDetails())
+		{
+			if (!detail.isEmpty())
+				tips << detail;
+		}
 		if (!reason.isEmpty())
 		{
 			lines << reason;
 			html << QString("<span style=\"color:%1\">%2</span>").arg(amber, reason.toHtmlEscaped());
+		}
+		// a material of another class that cannot become a NeL Material here: what to do instead, in place of a
+		// button that could never be used (once: a read-only document gives its own reason for both)
+		QString why;
+		if (m_Target->params().Kind != NLMTL::MaterialNel && !m_Target->canConvertToNel(why) && !why.isEmpty() && why != reason)
+		{
+			lines << why;
+			html << why.toHtmlEscaped();
 		}
 		for (int i = 0; i < problems.size(); ++i)
 		{
@@ -246,6 +281,7 @@ void CMaterialPanel::updateState()
 	}
 	m_MessageText = lines.join("\n");
 	m_Message->setText(html.join("<br>"));
+	m_Message->setToolTip(tips.join("\n"));
 	m_Message->setVisible(!lines.isEmpty());
 	if (!m_Target)
 	{
@@ -257,27 +293,90 @@ void CMaterialPanel::updateState()
 	}
 	m_Placeholder->hide();
 	setTitle(m_Target->title());
+	QString renameReason;
+	const bool renamable = m_Target->canRename(renameReason);
+	setNameEditable(renamable, renamable ? QString("The name of the material: type another one and press Enter to rename it (one undo step)") : renameReason);
 	// a material of another class has no NeL parameters to show
 	const bool nel = m_Target->params().Kind == NLMTL::MaterialNel;
 	m_Rollouts->setRolloutsVisible(nel);
-	m_Convert->setVisible(!nel);
-	if (!nel)
-	{
-		QString why;
-		const bool convertible = m_Target->canConvertToNel(why);
-		m_Convert->setEnabled(convertible);
-		m_Convert->setToolTip(convertible ? QString("Make it a NeL Material with the values it shows") : why);
-	}
+	// the conversion where the document can make it; its reason is in the message area otherwise
+	QString why;
+	const bool convertible = !nel && m_Target->canConvertToNel(why);
+	m_Convert->setVisible(convertible);
+	m_Convert->setEnabled(convertible);
+	m_Convert->setToolTip(convertible ? QString("Make it a NeL Material with the values it shows") : QString());
 }
 
 void CMaterialPanel::setTitle(const QString &title)
 {
-	m_Title->setText(title.isEmpty() ? QString("No material selected") : title);
+	m_TitleText = title.isEmpty() ? QString("No material selected") : title;
+	const QString name = m_Target ? m_Target->name() : QString();
+	// a name being typed stays until it is taken or dropped
+	if (!(m_NameEdit->hasFocus() && m_NameEdit->isModified()))
+	{
+		m_NameEdit->setText(m_Target ? name : QString());
+		m_NameEdit->setModified(false);
+		m_NameEdit->setCursorPosition(0);
+	}
+	m_NameEdit->setPlaceholderText(m_Target ? QString("(no name)") : QString("No material selected"));
+	if (!m_Target)
+		setNameEditable(false, QString());
+	// where a sub-material is: what the title says after the name (after "(no name)" for one without)
+	const QString lead = name.isEmpty() ? QString("(no name)") : name;
+	const QString context = m_Target && title.startsWith(lead) ? title.mid(lead.size()).trimmed() : QString();
+	m_TitleContext->setText(context);
+	m_TitleContext->setVisible(!context.isEmpty());
 }
 
 QString CMaterialPanel::title() const
 {
-	return m_Title->text();
+	return m_TitleText;
+}
+
+void CMaterialPanel::setNameEditable(bool editable, const QString &toolTip)
+{
+	m_NameEdit->setReadOnly(!editable);
+	m_NameEdit->setFrame(editable);
+	// a name that cannot be edited reads as a title, on the panel's own background
+	QPalette names = m_NameEdit->palette();
+	names.setColor(QPalette::Base, editable ? palette().color(QPalette::Base) : palette().color(QPalette::Window));
+	m_NameEdit->setPalette(names);
+	m_NameEdit->setToolTip(toolTip);
+}
+
+void CMaterialPanel::commitName()
+{
+	if (!m_Target || m_NameEdit->isReadOnly())
+		return;
+	const QString text = m_NameEdit->text();
+	m_NameEdit->setModified(false);
+	if (text == m_Target->name())
+		return;
+	// the command of the endpoint's material.rename; the field shows what the document kept
+	m_Renaming = true;
+	m_Target->requestRename(text);
+	m_Renaming = false;
+	updateState();
+}
+
+void CMaterialPanel::changeEvent(QEvent *event)
+{
+	QWidget::changeEvent(event);
+	// another theme: the name field takes the colours of the new palette
+	if (event->type() == QEvent::PaletteChange)
+		updateState();
+}
+
+bool CMaterialPanel::eventFilter(QObject *watched, QEvent *event)
+{
+	if (watched == m_NameEdit && event->type() == QEvent::KeyPress && static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape && m_NameEdit->isModified())
+	{
+		// Esc puts the name back
+		m_NameEdit->setModified(false);
+		updateState();
+		return true;
+	}
+	return QWidget::eventFilter(watched, event);
 }
 
 QString CMaterialPanel::messageText() const
@@ -285,9 +384,20 @@ QString CMaterialPanel::messageText() const
 	return m_Message->isHidden() ? QString() : m_MessageText;
 }
 
-void CMaterialPanel::setDiskChanged(bool changed, const QString &fileName, bool hasEdits)
+void CMaterialPanel::setDiskChanged(bool changed, const QString &fileName, bool hasEdits, bool writableAgain)
 {
 	const QString name = fileName.isEmpty() ? QString("The file") : fileName;
+	if (writableAgain)
+	{
+		// the read-only file was made writable (checked out): a reload opens it for editing
+		m_DiskText->setText(QString("%1 can be written now: it was read-only on disk when it was loaded. Reload it to edit its materials.").arg(name));
+		m_Reload->setToolTip("Load the file again from disk: it opens for editing");
+		m_Overwrite->hide();
+		m_DiskBar->setVisible(changed);
+		return;
+	}
+	m_Reload->setToolTip("Load the file again from disk; the edits made here are dropped");
+	m_Overwrite->show();
 	m_DiskText->setText(hasEdits ? QString("%1 changed on disk since it was loaded.").arg(name)
 	                             : QString("%1 changed on disk since it was loaded; it has no edits here.").arg(name));
 	// without edits there is nothing to write over the file: Reload takes it as it is now

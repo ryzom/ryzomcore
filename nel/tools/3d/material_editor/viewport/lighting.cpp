@@ -479,10 +479,13 @@ const char *lightingPresetLabel(TLightingPreset preset)
 
 void applyLightingPreset(SLighting &lighting, TLightingPreset preset)
 {
-	// every built-in light at its default colours and off, then what the preset turns on
+	// every built-in light at its default colours and off, then what the preset turns on; the camera light is a
+	// working light (the one that reaches lightmaps), not a part of a look: a preset leaves it as it is
 	const std::vector<SLight> defaults = builtinLights();
 	for (const SLight &base : defaults)
 	{
+		if (base.AtCamera)
+			continue;
 		SLight *light = lighting.find(base.Id);
 		if (!light)
 		{

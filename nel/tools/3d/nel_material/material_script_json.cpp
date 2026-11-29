@@ -222,7 +222,7 @@ bool valueFromJson(const CJsonValue &src, CParamValue::TType type, CParamValue &
 		CColorF c;
 		if (!hexToColor(src.asString(), c))
 		{
-			err = "is \"" + src.asString() + "\", not an rrggbb hex colour";
+			err = "is \"" + src.asString() + "\", not an rrggbb hex color";
 			return false;
 		}
 		out = CParamValue::fromColor(c);
@@ -647,7 +647,7 @@ void importFromBuiltMaterial(const CMaterial &material, const std::string &name,
 	if (m.isLighted())
 		params.bColorVertex = m.isLightedVertexColor();
 	else
-		undetermined.push_back("bColorVertex: an unlit material keeps no colour vertex flag (it only selects the mesh's vertex colours)");
+		undetermined.push_back("bColorVertex: an unlit material keeps no color vertex flag (it only selects the mesh's vertex colors)");
 
 	// Alpha and Z
 	params.bAlphaBlend = m.getBlend();
@@ -682,14 +682,14 @@ void importFromBuiltMaterial(const CMaterial &material, const std::string &name,
 	{
 		params.bUseSelfIllumColor = true;
 		params.cSelfIllumColor = colorFrom8(emissive);
-		undetermined.push_back("bUseSelfIllumColor, pSelfIllumAmount: only the resulting self illumination colour is stored, imported as a colour");
+		undetermined.push_back("bUseSelfIllumColor, pSelfIllumAmount: only the resulting self illumination color is stored, imported as a color");
 	}
 	CRGBA specular = m.getSpecular();
 	if (specular.R || specular.G || specular.B)
 	{
 		params.cSpecular = colorFrom8(specular);
 		params.pSpecularLevel = 1.f;
-		undetermined.push_back("cSpecular, pSpecularLevel: only their product is stored, imported as the colour at level 100 %");
+		undetermined.push_back("cSpecular, pSpecularLevel: only their product is stored, imported as the color at level 100 %");
 	}
 	else
 	{

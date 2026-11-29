@@ -29,9 +29,14 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QFile>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMimeData>
+#include <QUrl>
 #include <QPushButton>
 #include <QSettings>
 #include <QUndoStack>
@@ -430,13 +435,15 @@ TEST(CUTMtledRollouts, readOnlyAndStandardMaterials)
 		EXPECT_FALSE(f.rollouts()->control(key)->isEnabled()) << paramInfo(key.Param).Name;
 	EXPECT_TRUE(f.rollouts()->rollout(CMaterialRollouts::RolloutMaterial)->isVisibleTo(&f.Panel));
 
-	// a Standard material: its reason, no rollouts, and the conversion disabled with the reason
+	// a Standard material: its reason, no rollouts, and no conversion where the document cannot make it: why not
+	// is in the message area instead
 	f.select(f.Standard);
 	EXPECT_TRUE(f.Panel.messageText().contains("Standard"));
 	EXPECT_FALSE(f.rollouts()->rollout(CMaterialRollouts::RolloutBasic)->isVisibleTo(&f.Panel));
-	EXPECT_TRUE(f.Panel.convertButton()->isVisibleTo(&f.Panel));
-	EXPECT_FALSE(f.Panel.convertButton()->isEnabled());
-	EXPECT_FALSE(f.Panel.convertButton()->toolTip().isEmpty());
+	EXPECT_FALSE(f.Panel.convertButton()->isVisibleTo(&f.Panel));
+	QString convertReason;
+	ASSERT_FALSE(f.Document.materials()->editTarget(f.Standard)->canConvertToNel(convertReason));
+	EXPECT_TRUE(f.Panel.messageText().contains(convertReason)) << f.Panel.messageText().toStdString();
 
 	// back to a NeL material
 	f.select(f.Stone);
@@ -525,6 +532,31 @@ TEST(CUTMtledRollouts, textureSlotFlows)
 	EXPECT_EQ(QString::fromUtf8(f.params(f.Stone).Slots[0].MultiFiles[2].c_str()), QString("R:\\graphics\\textures\\moss.png"));
 	EXPECT_EQ(r->multiFileField(2)->text(), QString("R:\\graphics\\textures\\moss.png"));
 
+	// a texture file dropped on the field of an ID is that ID's, as Get makes it; another file is not taken
+	{
+		QWidget *field = r->multiFileField(3)->parentWidget();
+		ASSERT_TRUE(field);
+		const auto drop = [field](const QString &path) {
+			QMimeData data;
+			data.setUrls(QList<QUrl>() << QUrl::fromLocalFile(path));
+			QDragEnterEvent enter(QPoint(5, 5), Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+			QApplication::sendEvent(field, &enter);
+			if (!enter.isAccepted())
+				return false;
+			QDropEvent dropped(QPointF(5, 5), Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+			QApplication::sendEvent(field, &dropped);
+			return dropped.isAccepted();
+		};
+		f.Document.clearRequests();
+		EXPECT_FALSE(drop(graphics + "/textures/notes.txt"));
+		EXPECT_TRUE(f.Document.requests().isEmpty());
+		EXPECT_TRUE(drop(graphics + "/textures/moss.png"));
+		ASSERT_FALSE(f.Document.requests().isEmpty());
+		EXPECT_EQ(f.Document.requests().last().Texture.Kind, STextureChange::SetMultiFile);
+		EXPECT_EQ(f.Document.requests().last().Texture.MultiIndex, 3);
+		EXPECT_EQ(r->multiFileField(3)->text(), QString("R:\\graphics\\textures\\moss.png"));
+	}
+
 	// the backend says the kind cannot change: the entries are disabled with the reason
 	f.Document.setTextureKindChangeable(false);
 	emit target->stateChanged();
@@ -575,6 +607,41 @@ TEST(CUTMtledRollouts, textureSlotFlows)
 	EXPECT_FALSE(button->isExpandable());
 	EXPECT_FALSE(r->placementPanel(0)->isVisibleTo(&f.Panel));
 	EXPECT_FALSE(r->rollout(CMaterialRollouts::RolloutMultiBitmap)->isVisibleTo(&f.Panel));
+}
+
+TEST(CUTMtledRollouts, aReadOnlyStandardMaterialSaysItsReasonOnce)
+{
+	CPanelFixture f;
+	const QString reason("The model is read-only on disk in this test.");
+	f.Document.setReadOnly(f.Standard, reason);
+	f.select(f.Standard);
+	QString convert;
+	ASSERT_FALSE(f.Document.materials()->editTarget(f.Standard)->canConvertToNel(convert));
+	ASSERT_EQ(convert, reason);
+	EXPECT_EQ(f.Panel.messageText().count(reason), 1) << f.Panel.messageText().toStdString();
+	EXPECT_FALSE(f.Panel.convertButton()->isVisibleTo(&f.Panel));
+}
+
+TEST(CUTMtledRollouts, theTitleSaysWhereASubMaterialWithoutANameIs)
+{
+	CPanelFixture f;
+	QVector<CMaterialParams> subs;
+	subs << newMaterialParams("") << newMaterialParams("named");
+	const TMaterialId multi = f.Document.addMultiSub("multi", subs);
+	const QVector<TMaterialId> ids = f.Document.subMaterialIds(multi);
+	ASSERT_EQ(ids.size(), 2);
+	f.select(ids[0]);
+	EXPECT_EQ(f.Panel.title(), QString("(no name) (multi, ID 1)"));
+	EXPECT_TRUE(f.Panel.nameEdit()->text().isEmpty());
+	EXPECT_EQ(f.Panel.nameEdit()->placeholderText(), QString("(no name)"));
+	EXPECT_EQ(f.Panel.titleContext()->text(), QString("(multi, ID 1)"));
+	EXPECT_FALSE(f.Panel.titleContext()->isHidden());
+	f.select(ids[1]);
+	EXPECT_EQ(f.Panel.nameEdit()->text(), QString("named"));
+	EXPECT_EQ(f.Panel.titleContext()->text(), QString("(multi, ID 2)"));
+	f.select(f.Stone);
+	EXPECT_EQ(f.Panel.nameEdit()->text(), QString("stone"));
+	EXPECT_TRUE(f.Panel.titleContext()->isHidden());
 }
 
 TEST(CUTMtledRollouts, widerPanelsShowTheLongerTexts)

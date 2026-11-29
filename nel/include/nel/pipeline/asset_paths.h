@@ -182,6 +182,13 @@ public:
 	/// file name as given.
 	static std::string bareName(const std::string &file);
 
+	/// A folder, absolute or relative to the graphics folder (as the texture folders are given), to the
+	/// folder on disk: each component matched as rule 3 matches it. out receives it absolute, with the
+	/// case of the file system and a final slash. False, with the reason in error, for a folder outside
+	/// the graphics folder, with a '..' component, missing, or matching several entries that differ only
+	/// in case.
+	bool resolveFolder(const std::string &folder, std::string &out, std::string &error) const;
+
 	/// Forgets the directory listings read so far (after files were added, removed or renamed).
 	void clearCache();
 
@@ -208,8 +215,6 @@ private:
 	bool classify(const std::string &authored, CAssetPathResult &result, std::vector<std::string> &components) const;
 	/// Rule 3 on components relative to the graphics folder, the last one a file.
 	bool matchComponents(const std::vector<std::string> &components, CAssetPathResult &result) const;
-	/// Resolves a folder (absolute or relative to the graphics folder) to its real path.
-	bool resolveFolder(const std::string &folder, std::string &out, std::string &error) const;
 	void fail(CAssetPathResult &result, CAssetPathResult::TFailure failure, const std::string &message,
 	    const std::string &remedy) const;
 

@@ -111,6 +111,8 @@ public:
 
 	/// nel.cfg with Identifier and the texture folders ("textures" and the folders of copied textures).
 	void writeConfig();
+	/// A project of the build workspace: '<root>/leveldesign/workspace/<project>/directories.py' with the text.
+	void writeWorkspaceProject(const QString &project, const QString &text);
 
 private:
 	CScratchDir m_Scratch;

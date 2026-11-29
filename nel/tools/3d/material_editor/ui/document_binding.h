@@ -72,6 +72,7 @@ public:
 	QString readOnlyReason() const override;
 	QStringList problems() const override;
 	QVector<int> problemLevels() const override;
+	QStringList problemDetails() const override;
 	STextureResolution resolveTexture(const std::string &authored) const override;
 	bool canChangeTexture(uint slot, STextureChange::TKind kind, QString &reason) const override;
 	bool canEditParam(const NLMTL::CParamKey &key, QString &reason) const override;
@@ -80,12 +81,15 @@ public:
 	void requestTextureChange(const STextureChange &change) override;
 	bool canConvertToNel(QString &reason) const override;
 	void requestConvertToNel() override;
+	QString name() const override;
+	bool canRename(QString &reason) const override;
+	void requestRename(const QString &name) override;
 
 private:
 	friend class CDocumentBindingDocument;
 	NLMTLDOC::CDocument *document() const;
 	/// The lines of problems() with their TProblemLevel.
-	void collectProblems(QStringList &lines, QVector<int> &levels) const;
+	void collectProblems(QStringList &lines, QVector<int> &levels, QStringList *details = nullptr) const;
 	/// The string a chosen file is stored as.
 	bool authoredOf(const QString &absolutePath, std::string &authored, QString &error) const;
 	void refused(const QString &error);
@@ -148,6 +152,7 @@ public:
 	bool overwrite(QString &error) override;
 	bool revert(QString &error) override;
 	bool isChangedOnDisk() const override;
+	bool isWritableAgain() const override;
 	void checkDisk() override;
 	std::vector<SPreviewNode> previewNodes() const override;
 	NL3D::CAnimation *buildNodeAnimation(quint32 node) const override;
@@ -173,6 +178,7 @@ private:
 	CDocumentMaterialList *m_List;
 	std::map<NLMTLDOC::TNodeId, std::unique_ptr<CDocumentEditTarget>> m_Targets;
 	bool m_ChangedOnDisk = false;
+	bool m_WritableAgain = false;
 	quint64 m_ContentRevision = 1;
 
 	struct SWaterView
@@ -209,6 +215,8 @@ public:
 	QList<IEditorDocument *> documents() const override;
 	void close(const QString &path) override;
 	QList<NLMTLUI::STextureFolder> textureFolders(const QString &modelPath) const override;
+	STextureFolderNotes textureFolderNotes() const override;
+	void refreshTextureFolders() override;
 	QString textureBrowseBase() const override;
 	void setPreferredStorage(bool inFile) override;
 

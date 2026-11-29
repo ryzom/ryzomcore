@@ -115,6 +115,15 @@ void CIntegrationProject::writeConfig()
 		out.write(text.toUtf8());
 }
 
+void CIntegrationProject::writeWorkspaceProject(const QString &project, const QString &text)
+{
+	const QString path = root() + "/leveldesign/workspace/" + project + "/directories.py";
+	QDir().mkpath(QFileInfo(path).absolutePath());
+	QFile out(path);
+	if (out.open(QIODevice::WriteOnly | QIODevice::Truncate))
+		out.write(text.toUtf8());
+}
+
 QString CIntegrationProject::writeTexture(const QString &relative, const QColor &a, const QColor &b)
 {
 	const QString path = file(relative);

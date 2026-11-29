@@ -194,6 +194,8 @@ private:
 	/// Sends a request to the target with the control it came from, so that a refusal puts that
 	/// control back and says why on it.
 	void request(QWidget *control, const std::function<void()> &send);
+	/// Ends the bursts of wheel notches or keys of the spinners but one (each a step of its own)
+	void endBursts(QWidget *except);
 	void onEditRefused(const QString &error);
 	/// Ends a running Colour Selector session on a swatch of these rollouts (as Close does).
 	void finishColourSession();
@@ -232,6 +234,8 @@ private:
 	bool m_RolloutsVisible = true;
 	/// The control of the request being sent (a refusal arrives during the send).
 	QPointer<QWidget> m_Requesting;
+	/// The bursts of the other spinners are being ended (a request of another control)
+	bool m_EndingBursts = false;
 };
 
 #endif // NL_MATERIAL_EDITOR_MATERIAL_ROLLOUTS_H

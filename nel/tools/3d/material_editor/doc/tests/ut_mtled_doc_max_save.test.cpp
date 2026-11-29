@@ -1993,8 +1993,8 @@ TEST(CUTMtledDocMaxSaveSample, TheFileVersionsTheWriterEdits)
 	EXPECT_TRUE(why.empty()) << why;
 	EXPECT_FALSE(PIPELINE::MAX::CSceneClass::layoutVersionKnown(0x2004, why));
 	EXPECT_NE(std::string::npos, why.find("0x200e and 0x2012, this file is 0x2004")) << why;
-	// the street sample is a file of the Scene version 0x2004: the writer refuses to edit its materials
-	// with the library's reason
+	// the street sample is a file of the Scene version 0x2004: the writer refuses to edit its materials,
+	// naming the release that saved it and what to do, with the library's reason after it
 	CScratchProject project("doc_max_save_version");
 	const std::string copy = project.scratch().dir() + "street.max";
 	ASSERT_TRUE(copyTo(s_Street, copy));
@@ -2007,7 +2007,9 @@ TEST(CUTMtledDocMaxSaveSample, TheFileVersionsTheWriterEdits)
 	std::string reason;
 	ASSERT_TRUE(writer.fileWritable(reason)) << reason;
 	EXPECT_FALSE(writer.materialWritable(0, reason));
-	EXPECT_EQ(why, reason);
+	EXPECT_EQ(0u, reason.find("This file was last saved by 3ds Max 3 (Scene version 0x2004)")) << reason;
+	EXPECT_NE(std::string::npos, reason.find("files last saved by 3ds Max 9 or 3ds Max 2010 only. To edit them here, open the file in 3ds Max 9 or 3ds Max 2010 and save it there")) << reason;
+	EXPECT_NE(std::string::npos, reason.find(why)) << reason;
 }
 
 #endif

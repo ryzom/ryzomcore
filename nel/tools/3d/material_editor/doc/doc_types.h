@@ -122,6 +122,9 @@ struct SProblem
 	/// The texture file a ProblemTexture is about, as authored (the same file may be named by several
 	/// fields).
 	QString File;
+	/// What the path rules said in full (the rule, the graphics folder, the folders looked in), for a
+	/// tooltip and the log; Text says it in plain words.
+	QString Detail;
 
 	SProblem()
 	    : Severity(SeverityInfo)
@@ -140,7 +143,7 @@ struct SProblem
 	bool operator==(const SProblem &o) const
 	{
 		return Severity == o.Severity && Source == o.Source && Text == o.Text && Remedy == o.Remedy && HasKey == o.HasKey
-		    && (!HasKey || Key == o.Key) && File == o.File;
+		    && (!HasKey || Key == o.Key) && File == o.File && Detail == o.Detail;
 	}
 };
 
@@ -352,17 +355,21 @@ struct SDocumentOptions
 	bool operator!=(const SDocumentOptions &o) const { return !(*this == o); }
 };
 
-/// The size and modification time of a file as they were when it was read (or that it was absent).
+/// The size and modification time of a file as they were when it was read (or that it was absent), and
+/// whether it could be written then. The comparison is of the content: a file made writable or read-only
+/// is the same file (CDocument::writableAgain tells the first).
 struct SFileStamp
 {
 	bool Exists;
 	qint64 Size;
 	qint64 Modified; ///< milliseconds since the epoch
+	bool Writable;
 
 	SFileStamp()
 	    : Exists(false)
 	    , Size(0)
 	    , Modified(0)
+	    , Writable(false)
 	{
 	}
 	static SFileStamp of(const QString &path);

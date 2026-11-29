@@ -738,7 +738,7 @@ bool valueFromJson(const NLMTL::CParamKey &key, const CJsonValue &json, NLMTL::C
 			ok = json.at(i).isNumber() && std::fabs(json.at(i).getNumber()) <= 1.0e6;
 		if (!ok)
 		{
-			error = name + " takes a colour as [red, green, blue], 0 to 1 each";
+			error = name + " takes a color as [red, green, blue], 0 to 1 each";
 			return false;
 		}
 		value = NLMTL::CParamValue::fromColor(NLMTL::CColorF((float)json.at(0).getNumber(), (float)json.at(1).getNumber(), (float)json.at(2).getNumber()));

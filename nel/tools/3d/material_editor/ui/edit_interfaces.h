@@ -188,6 +188,9 @@ public:
 	/// The TProblemLevel of each line of problems(), in the same order; a line without one is an
 	/// error (the default: every line).
 	virtual QVector<int> problemLevels() const { return QVector<int>(); }
+	/// The full message behind each line of problems() (what the path rules said of a texture: the rule,
+	/// the graphics folder), in the same order, for the tooltip; an empty entry when the line says it all.
+	virtual QStringList problemDetails() const { return QStringList(); }
 	/// The controls that take edits. The default is NLMTL::enableState of the parameters, and
 	/// nothing for a material that cannot be edited.
 	virtual NLMTL::CEnableState enableState() const;
@@ -212,6 +215,14 @@ public:
 	/// edit); false with the reason. The default: not available.
 	virtual bool canConvertToNel(QString &reason) const;
 	virtual void requestConvertToNel();
+
+	/// The name of the material alone (title() says where a sub-material is).
+	virtual QString name() const { return title(); }
+	/// The material can be renamed (the name field of the panel takes edits); false with the reason. The
+	/// default: not available.
+	virtual bool canRename(QString &reason) const;
+	/// Renames the material, one undo step; a refusal comes as editRefused.
+	virtual void requestRename(const QString &name);
 
 signals:
 	/// The values of these keys changed; an empty list means any value may have changed.
@@ -368,6 +379,9 @@ public:
 	/// The file's size or time differ from the values at load; checkDisk() looks again.
 	virtual bool isChangedOnDisk() const = 0;
 	virtual void checkDisk() = 0;
+	/// isChangedOnDisk holds because the model, read-only on disk when it was loaded, can be written now: a
+	/// reload opens it for editing (the file itself did not change).
+	virtual bool isWritableAgain() const { return false; }
 
 	/// Increases whenever the whole content is replaced (contentReplaced: a revert, a reload): what was
 	/// read from one load of the model (its lights) holds while it stays.
@@ -379,8 +393,9 @@ public:
 	/// when the node has none.
 	virtual NL3D::CAnimation *buildNodeAnimation(quint32 node) const;
 	/// One line about what is wrong with the model as a whole after it opened (the textures that
-	/// are not found, counted); empty when nothing is. The window shows it once, the materials say
-	/// the rest.
+	/// are not found, counted, the first one in plain words); empty when nothing is. Lines after it hold
+	/// the details (what the path rules said), for the tooltip of the status bar and the log. The window
+	/// shows it once, the materials say the rest.
 	virtual QString loadSummary() const { return QString(); }
 	/// What the last save said besides its result, one line each, whether it wrote or failed (what it
 	/// kept as it was and why, what it could not keep in step); empty before a save, after one with
@@ -448,9 +463,21 @@ public:
 	/// Closes a document (its edits are dropped).
 	virtual void close(const QString &path) = 0;
 
-	/// The folders of the Select Texture dialog for a model: the texture search paths of the
-	/// project (DatabaseTextureSearchPaths of graphics/nel.cfg), then the folder of the model.
+	/// The folders of the Select Texture dialog for a model: the texture folders of the projects of
+	/// the build workspace, grouped by project (those that export the model first), the texture search
+	/// paths of the project (DatabaseTextureSearchPaths of graphics/nel.cfg) no project names, then
+	/// the folder of the model.
 	virtual QList<NLMTLUI::STextureFolder> textureFolders(const QString &modelPath) const = 0;
+	/// What the dialog says about its folders once: why there is no workspace, how many entries of it
+	/// were not understood (Details: each of them, with its file and line).
+	struct STextureFolderNotes
+	{
+		QStringList Messages;
+		QStringList Details;
+	};
+	virtual STextureFolderNotes textureFolderNotes() const { return STextureFolderNotes(); }
+	/// Reads the folders again (the Refresh of the dialog).
+	virtual void refreshTextureFolders() { }
 	/// The folder the free browse entry of the dialog starts in: the graphics folder.
 	virtual QString textureBrowseBase() const = 0;
 	/// Where a glTF model that holds NeL data in neither place keeps it, for the models opened after the

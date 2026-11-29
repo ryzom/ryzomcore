@@ -29,6 +29,7 @@
 // before the NeL headers, which bring the X11 ones on Linux
 #include <QApplication>
 #include <QComboBox>
+#include <QKeyEvent>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -136,10 +137,10 @@ QString roleText(TLightRole role)
 	case RoleSpot:
 		return "A spot light model: the lighting manager gives it to the models whose pivot it reaches, up to the lights per model.";
 	case RoleAmbientPoint:
-		return "An ambient-only point light model: its colour goes to the ambient of what it reaches (in the engine's light table mode only through "
+		return "An ambient-only point light model: its color goes to the ambient of what it reaches (in the engine's light table mode only through "
 		       "the lights it merges).";
 	case RoleAmbient:
-		return "An ambient light without position: its colour is added to the ambient of the sun.";
+		return "An ambient light without position: its color is added to the ambient of the sun.";
 	case RoleLightmapOnly:
 		return "The game lights nothing with it dynamically: it takes part in lightmaps only.";
 	case RoleUndecoded:
@@ -234,7 +235,7 @@ CLightingPanel::CLightingPanel(CLightingController *controller, QWidget *colourP
 	m_Preset->addItem("Custom");
 	if (QStandardItemModel *items = qobject_cast<QStandardItemModel *>(m_Preset->model()))
 		items->item(LightingPresetCount)->setEnabled(false);
-	m_Preset->setToolTip("Sets the switches and the colours of the built-in lights and the ambient together; their places and the lights of the "
+	m_Preset->setToolTip("Sets the switches and the colors of the built-in lights and the ambient together; their places and the lights of the "
 	                     "file stay. Day, Dusk and Night are the sun of the game's continents.");
 	presetLabel->setBuddy(m_Preset);
 	top->addWidget(m_Preset, 1);
@@ -492,8 +493,8 @@ CLightingPanel::SRow CLightingPanel::makeRow(const SLight &light, QGridLayout *g
 		if (which == shown)
 		{
 			swatch->setFixedSize(s_SwatchWidth, 16);
-			swatch->setToolTip(which == 0 ? "Diffuse colour (the row's menu has the ambient and the specular ones)"
-			                              : "Ambient colour: an ambient light lights with it (the row's menu has the others)");
+			swatch->setToolTip(which == 0 ? "Diffuse color (the row's menu has the ambient and the specular ones)"
+			                              : "Ambient color: an ambient light lights with it (the row's menu has the others)");
 			connect(swatch, &NLMTLUI::CColorSwatch::clicked, this, [this, lightId, which]() { editColour(lightId, which); });
 			grid->addWidget(swatch, line, ColumnSwatch);
 		}
@@ -514,7 +515,7 @@ CLightingPanel::SRow CLightingPanel::makeRow(const SLight &light, QGridLayout *g
 	QMenu *menu = new QMenu(entry.Menu);
 	for (int which = 0; which < 3; ++which)
 	{
-		QAction *action = menu->addAction(QString("%1 Colour...").arg(QString::fromLatin1(s_ColourNames[which])));
+		QAction *action = menu->addAction(QString("%1 Color...").arg(QString::fromLatin1(s_ColourNames[which])));
 		connect(action, &QAction::triggered, this, [this, lightId, which]() { editColour(lightId, which); });
 	}
 	if (light.builtin())
@@ -845,7 +846,7 @@ void CLightingPanel::refreshLightmaps()
 				row.Swatch->setLabel(QString("Lightmap layer %1").arg(layer.Name));
 				row.Swatch->setOpensSelectorOnClick(false);
 				row.Swatch->setFixedSize(s_SwatchWidth, 16);
-				row.Swatch->setToolTip("The colour the layer is multiplied with, as the game's light group colours (the day and night cycle)");
+				row.Swatch->setToolTip("The color the layer is multiplied with, as the game's light group colors (the day and night cycle)");
 				NLMTLUI::CColorSwatch *swatch = row.Swatch;
 				connect(swatch, &NLMTLUI::CColorSwatch::clicked, this,
 				    [this, swatch]() { NLMTLUI::CColorSelectorDialog::shared(m_ColourParent ? m_ColourParent.data() : window())->edit(swatch); });
@@ -991,9 +992,10 @@ void CLightingPanel::hideEvent(QHideEvent *event)
 // CLightingPopup
 
 CLightingPopup::CLightingPopup(CLightingController *controller, QWidget *colourParent, QWidget *parent)
-    : QFrame(parent, Qt::Popup)
+    : QFrame(parent, Qt::Tool | Qt::FramelessWindowHint)
 {
 	setObjectName("lightingPopup");
+	setProperty("dropDownPanel", true);
 	setFrameShape(QFrame::StyledPanel);
 	QVBoxLayout *layout = new QVBoxLayout(this);
 	layout->setContentsMargins(0, 0, 0, 0);
@@ -1010,6 +1012,72 @@ void CLightingPopup::showBelow(QWidget *anchor)
 	place();
 	show();
 	raise();
+	// the keys go to it, as to a popup (Escape closes it)
+	activateWindow();
+	m_Panel->setFocus(Qt::PopupFocusReason);
+}
+
+bool CLightingPopup::closesOnPressAt(QWidget *widget) const
+{
+	if (!widget || widget->window() == this)
+		return false;
+	// a menu or a drop-down list (of the panel's rows, its preset) handles the presses while it is open
+	if (QApplication::activePopupWidget())
+		return false;
+	// the Color Selector while it edits a colour of the panel
+	NLMTLUI::CColorSelectorDialog *selector = NLMTLUI::CColorSelectorDialog::current();
+	if (selector && selector->isVisible() && widget->window() == selector && selector->target() && isAncestorOf(selector->target()))
+		return false;
+	return true;
+}
+
+void CLightingPopup::showEvent(QShowEvent *event)
+{
+	QFrame::showEvent(event);
+	qApp->installEventFilter(this);
+}
+
+void CLightingPopup::hideEvent(QHideEvent *event)
+{
+	qApp->removeEventFilter(this);
+	QFrame::hideEvent(event);
+}
+
+void CLightingPopup::keyPressEvent(QKeyEvent *event)
+{
+	if (event->key() == Qt::Key_Escape)
+	{
+		hide();
+		event->accept();
+		return;
+	}
+	QFrame::keyPressEvent(event);
+}
+
+bool CLightingPopup::eventFilter(QObject *watched, QEvent *event)
+{
+	switch (event->type())
+	{
+	case QEvent::MouseButtonPress:
+	case QEvent::MouseButtonDblClick:
+	case QEvent::NonClientAreaMouseButtonPress: {
+		QWidget *widget = qobject_cast<QWidget *>(watched);
+		if (!isVisible() || !widget || !closesOnPressAt(widget))
+			break;
+		hide();
+		// the press on the toolbar's button closes the drop-down and does not open it again
+		if (m_Anchor && (widget == m_Anchor || m_Anchor->isAncestorOf(widget)))
+			return true;
+		break;
+	}
+	case QEvent::ApplicationStateChange:
+		if (QGuiApplication::applicationState() != Qt::ApplicationActive)
+			hide();
+		break;
+	default:
+		break;
+	}
+	return QFrame::eventFilter(watched, event);
 }
 
 void CLightingPopup::place()

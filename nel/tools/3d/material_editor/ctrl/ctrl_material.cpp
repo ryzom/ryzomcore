@@ -1202,9 +1202,9 @@ void registerMaterialMethods(CEditorCtrl &ctrl)
 	    "it and the view flashes it when the highlight is on.",
 	    materialArgs(), 0, [c](CCtrlCall &call) { methodSelect(*c, call); });
 	addMethod(ctrl, "material.get",
-	    "The parameters of a material by the catalogue's names: each with its value (stored units: percent as a fraction, colours [r, g, b] 0 to 1, drop-downs their "
+	    "The parameters of a material by the catalogue's names: each with its value (stored units: percent as a fraction, colors [r, g, b] 0 to 1, drop-downs their "
 	    "item from 1 with its text), whether its control takes edits now and the reason when not (the script's rules for the current values, the document, the file "
-	    "version, a part of the mesh of a model file: the map channel, the crop, the placement without an exported texture matrix, the vertex colour and alpha, the "
+	    "version, a part of the mesh of a model file: the map channel, the crop, the placement without an exported texture matrix, the vertex color and alpha, the "
 	    "lightmap channel, with what to do instead), its label, rollout, range, items and tooltip; the eight texture slots with their texmap, files and how they "
 	    "resolve, placement, animated coordinates, and which texture changes are possible; the problems of the material, the information that the view shows a "
 	    "LightMap material without its lightmaps among them. keys narrows it to some names, rollout to one rollout; details false leaves out labels and ranges.",
@@ -1238,7 +1238,7 @@ void registerMaterialMethods(CEditorCtrl &ctrl)
 	        .choice("action", "set_file|clear|set_kind|set_multi_file|clear_multi_file", "What to do.", true)
 	        .str("file", "The texture file: relative to the graphics folder, or absolute inside it.", false, 1024)
 	        .choice("kind", "bitmap|multi_bitmap", "The kind of texmap, for set_kind.")
-	        .integer("index", "The ID of the file of a multi bitmap, 1 to 8.", 1, 8),
+	        .integer("index", "The ID of the file of a multi bitmap, 1 to 8, as the Multi Bitmap rollout counts them (the engine's set index is one less).", 1, 8),
 	    0, [c](CCtrlCall &call) { methodTexture(*c, call); });
 	addMethod(ctrl, "material.rename", "Renames a material, one undo step; refused with the reason where the backend cannot (a generic model binds materials by name).",
 	    materialArgs().str("new_name", "The new name.", true, 256), 0, [c](CCtrlCall &call) { methodRename(*c, call); });
@@ -1265,7 +1265,7 @@ void registerMaterialMethods(CEditorCtrl &ctrl)
 	    [c](CCtrlCall &call) { methodSubEnabled(*c, call); });
 	addMethod(ctrl, "material.built",
 	    "The NeL material the view shows for a material, built from its current parameters: shader, lighting, sides, blend and its factors, alpha test, z write and "
-	    "bias, the colours ([r, g, b, a] 0 to 255), opacity, shininess and the texture of each stage (the file loaded, or the placeholder of a texture that does not "
+	    "bias, the colors ([r, g, b, a] 0 to 255), opacity, shininess and the texture of each stage (the file loaded, or the placeholder of a texture that does not "
 	    "resolve), so a caller can check what an edit did.",
 	    materialArgs(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodBuilt(*c, call); });
 }

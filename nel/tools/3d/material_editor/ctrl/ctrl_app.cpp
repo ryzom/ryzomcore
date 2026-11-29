@@ -286,7 +286,7 @@ void registerAppMethods(CEditorCtrl &ctrl)
 	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodState(*c, call); });
 	addMethod(ctrl, "app.settings",
 	    "The settings of the editor as it keeps them: the store (the user's, or --settings), the driver saved for the next start and the one of this run, the theme, "
-	    "the highlight of the selection, the view (background, key light, its colour and direction, ambient colour; colours as [r, g, b] 0 to 255), the recent roots, "
+	    "the highlight of the selection, the view (background, key light, its color and direction, ambient color; colors as [r, g, b] 0 to 255), the recent roots, "
 	    "the last folder of the project, the last folder of the Select Texture dialog.",
 	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodSettings(*c, call); });
 	addMethod(ctrl, "app.window_size", "Resizes the window as a user drags its border, for pictures of the window at a size (ui.grab) and of the view (view.screenshot); answers with the sizes once it "

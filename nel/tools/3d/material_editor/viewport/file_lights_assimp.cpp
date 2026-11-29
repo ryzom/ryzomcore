@@ -94,7 +94,7 @@ CAssimpFileLights::CAssimpFileLights(const std::string &path)
 
 std::string CAssimpFileLights::limits() const
 {
-	return "Read with assimp from the model file. Light falloff becomes NeL's linear falloff (full colour until the light's brightness drops to 1, "
+	return "Read with assimp from the model file. Light falloff becomes NeL's linear falloff (full color until the light's brightness drops to 1, "
 	       "nothing beyond an eighth or the glTF range); brightness above 1 without falloff is clamped; spot cone angles are taken as half-angles; "
 	       "the formats give no light groups, no realtime or lightmap switches and no shadow flags.";
 }
@@ -215,7 +215,7 @@ void CAssimpFileLights::convert(const std::vector<CMeshUtilsLight> &source, cons
 		}
 		if (!falls && brightness > 1.f)
 		{
-			const std::string clamped = NLMISC::toString("its brightness of %.3g is clamped to 1 (NeL colours end at 1)", brightness);
+			const std::string clamped = NLMISC::toString("its brightness of %.3g is clamped to 1 (NeL colors end at 1)", brightness);
 			light.Note = light.Note.empty() ? clamped : light.Note + "; " + clamped;
 		}
 		lights.push_back(light);

@@ -415,8 +415,8 @@ SBackendCapabilities CMaxBackend::capabilities() const
 	c.AddMaterialUnavailable = "The editor edits the materials a .max file has and creates none: add the material in the modelling program and "
 	                           "assign it to its objects there.";
 	c.CanConvertStandard = false;
-	c.ConvertStandardUnavailable = "The editor does not turn a Standard material of a .max file into a NeL Material, as it writes no new "
-	                               "material: make it a NeL Material in the modelling program.";
+	c.ConvertStandardUnavailable = "To edit this material here, make it a NeL Material in 3ds Max: the editor does not convert a Standard material "
+	                               "of a .max file yet, as it writes no new material into the file.";
 	c.CanChooseStorage = false;
 	c.ChooseStorageUnavailable = "A .max file holds its NeL materials itself.";
 	return c;
@@ -501,9 +501,12 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 		}
 		// A file that is read-only is not to be changed (not checked out): a save would refuse it
 		if (m_SaveUnavailable.isEmpty() && !QFileInfo(context.Path).isWritable())
-			m_SaveUnavailable = QString("'%1' is read-only (not checked out?): it is opened read-only; make it writable and open it again to edit "
-			                            "it, or save it under another name in the modelling program.")
+		{
+			m_SaveUnavailable = QString("'%1' is read-only on disk (not checked out?): it is opened read-only. Make it writable (check it out): the "
+			                            "Material panel then offers Reload, which opens it for editing.")
 			                        .arg(context.Path);
+			result.ReadOnlyOnDisk = true;
+		}
 		if (!m_SaveUnavailable.isEmpty())
 			result.ReadOnlyReason = m_SaveUnavailable;
 	}
