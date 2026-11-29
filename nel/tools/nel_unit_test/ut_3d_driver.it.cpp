@@ -75,6 +75,8 @@ const CRGBA s_Background(20, 30, 40, 255);
 
 /// The pictures of the legacy OpenGL driver, by case, for the other drivers to compare with
 std::map<std::string, CBitmap> s_Reference;
+/// The pictures of the OpenGL 3 driver, by case, for the cases legacy OpenGL draws otherwise (see legacyDifference)
+std::map<std::string, CBitmap> s_ReferenceGl3;
 
 /// A NeL context for the whole run
 class CDriverTestEnvironment : public testing::Environment
@@ -596,8 +598,8 @@ void testClipPlane(CDriverIT<D> &)
 				unclippedTop = top;
 				EXPECT_FALSE(nearColor(top, s_Background, 3)) << cc.Name << " unclipped: nothing above the plane";
 				EXPECT_TRUE(nearColor(bottom, top, 3)) << cc.Name << " unclipped: below the plane " << bottom.toString() << ", above it " << top.toString();
-				if (!nearColor(top, drawn, 12))
-					std::cout << "  clip case " << cc.Name << ": drawn " << top.toString() << " where the legacy OpenGL driver draws " << drawn.toString() << std::endl;
+				// every case is made to draw this colour
+				EXPECT_TRUE(nearColor(top, drawn, 12)) << cc.Name << ": drawn " << top.toString() << ", made to draw " << drawn.toString();
 			}
 		}
 	}
@@ -826,6 +828,29 @@ void setupCaseMaterial(CMaterial &mat, const CMaterialCase &mc, std::vector<CSma
 		mat.setLightMapMulx2(true);
 }
 
+/** Why a driver draws a material case otherwise than legacy OpenGL, or null when it draws it the same: within a
+ * mean difference of 2 and 3 % of the pixels that differ by more than 24 (rasterisation, precision, and the edges of
+ * the faces of cube maps, which OpenGL ES always filters seamlessly) */
+const char *legacyDifference(TTestDriver d, const std::string &name)
+{
+	if (name == "lit_no_normal")
+		return "lit vertices without normals: legacy OpenGL lights them with its current normal (0, 0, 1), the others with none (the drivers but legacy OpenGL are compared with OpenGL 3)";
+	if (name == "cube_reflect_stage0")
+		return "a cube map with reflection coordinates on a Normal material: legacy OpenGL looks it up in the eye space, the others in the world";
+	if (d == TestDriverDirect3d)
+	{
+		if (name == "specular_shader")
+			return "Direct3D builds the matrix of its cube map reflection otherwise in setupViewMatrix and setupViewMatrixEx: not settled";
+		if (name == "lit_spot" || name == "lit_all_specular" || name == "lit_vertex_color" || name == "user_color" || name == "table_lights_pixel_vcl")
+			return "Direct3D differs: not analysed";
+	}
+	else if (name == "tex_one_uv_two_stages" || name == "tex4_stages")
+	{
+		return "a texture stage without texture coordinates in the vertex buffer: legacy OpenGL and Direct3D agree on something the OpenGL 3 programs do not do, not settled";
+	}
+	return nullptr;
+}
+
 /// Draws a case and reads it back
 void renderMaterialCase(IDriver *drv, const CMaterialCase &mc, CBitmap &picture)
 {
@@ -894,6 +919,8 @@ void testMaterialCases(CDriverIT<D> &)
 			s_Reference[mc.Name] = picture;
 			continue;
 		}
+		if (D == TestDriverOpenGl3)
+			s_ReferenceGl3[mc.Name] = picture;
 		std::map<std::string, CBitmap>::const_iterator ref = s_Reference.find(mc.Name);
 		if (ref == s_Reference.end())
 		{
@@ -903,6 +930,28 @@ void testMaterialCases(CDriverIT<D> &)
 		double mean, share;
 		compareBitmaps(picture, ref->second, 24, mean, share);
 		report << toString("  %-26s mean difference %6.2f, %5.1f %% of the pixels differ by more than 24", mc.Name, mean, share * 100.0) << "\n";
+		const char *difference = legacyDifference(D, mc.Name);
+		if (!difference)
+		{
+			EXPECT_LE(mean, 2.0) << mc.Name << " is drawn otherwise than by legacy OpenGL";
+			EXPECT_LE(share, 0.03) << mc.Name << " is drawn otherwise than by legacy OpenGL";
+		}
+		else
+		{
+			report << "    (" << difference << ")\n";
+		}
+		// lit vertices without normals: the drivers but legacy OpenGL agree
+		if (mc.Name == std::string("lit_no_normal") && D != TestDriverOpenGl3)
+		{
+			std::map<std::string, CBitmap>::const_iterator gl3 = s_ReferenceGl3.find(mc.Name);
+			if (gl3 != s_ReferenceGl3.end())
+			{
+				compareBitmaps(picture, gl3->second, 24, mean, share);
+				report << toString("  %-26s compared with OpenGL 3: mean difference %6.2f, %5.1f %%", mc.Name, mean, share * 100.0) << "\n";
+				EXPECT_LE(mean, 2.0) << mc.Name << " is drawn otherwise than by OpenGL 3";
+				EXPECT_LE(share, 0.03) << mc.Name << " is drawn otherwise than by OpenGL 3";
+			}
+		}
 	}
 	std::cout << report.str();
 	saveText(report.str(), toString("%s_cases.txt", testDriverName(D)));
