@@ -77,6 +77,12 @@ public:
 		Session.addDocument(A);
 		Session.addDocument(B);
 		Window.setSession(&Session);
+		// Revert and Reload drop the edits without the question (the tests of the question set their own)
+		if (controller())
+			controller()->setRevertQuestion([this](const QString &, int) {
+				++RevertQuestions;
+				return RevertAnswer;
+			});
 		Window.setProject(CProject::discover(m_Scratch.filePath("project"), QString(), QString()));
 		Window.resize(1280, 800);
 		Window.show();
@@ -108,6 +114,8 @@ public:
 	QString PathB;
 	CMemoryDocument *A = nullptr;
 	CMemoryDocument *B = nullptr;
+	int RevertQuestions = 0;
+	bool RevertAnswer = true;
 };
 
 void editDiffuse(CMemoryDocument *document, float red)
@@ -274,7 +282,15 @@ TEST(CUTMtledSession, aFileChangedOnDiskShowsTheBar)
 	f.A->simulateDiskChange(true);
 	emit f.Window.windowActivated();
 	ASSERT_TRUE(f.Window.materialPanel()->isDiskBarVisible());
+	// the edits go only once the question is answered with yes
+	f.RevertAnswer = false;
 	clickAt(f.Window.materialPanel()->reloadButton());
+	EXPECT_EQ(f.RevertQuestions, 1);
+	EXPECT_EQ(f.A->revertCount(), 0);
+	EXPECT_TRUE(f.A->isDirty());
+	f.RevertAnswer = true;
+	clickAt(f.Window.materialPanel()->reloadButton());
+	EXPECT_EQ(f.RevertQuestions, 2);
 	EXPECT_EQ(f.A->revertCount(), 1);
 	EXPECT_FALSE(f.A->isDirty());
 	EXPECT_FALSE(f.Window.materialPanel()->isDiskBarVisible());

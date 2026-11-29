@@ -200,13 +200,6 @@ std::string CBaseNameResolver::textureFileName(const std::string &authored) cons
 // ---------------------------------------------------------------------------------------------
 // Checks
 
-static std::string fmt(const char *format, const std::string &a, sint32 b)
-{
-	char buf[512];
-	snprintf(buf, sizeof(buf), format, a.c_str(), (int)b);
-	return buf;
-}
-
 static void checkItem(const CMaterialParams &params, TParamId id, std::vector<std::string> &errors)
 {
 	const CParamInfo &r = paramInfo(id);
@@ -224,7 +217,7 @@ void checkBuildValues(const CMaterialParams &params, const CBuildOptions &option
 {
 	sint32 shaderType = params.iShaderType;
 	if (shaderType < ShaderNormal || shaderType > ShaderPerPixelLightingNoSpec)
-		errors.push_back(fmt("%s is %d, not a shader type: choose a shader type", paramInfo(P_iShaderType).Name, shaderType));
+		errors.push_back(NLMISC::toString("%s is %d, not a shader type: choose a shader type", paramInfo(P_iShaderType).Name.c_str(), (int)shaderType));
 	if (shaderType == ShaderLightMap && !options.ExportLighting)
 		shaderType = ShaderNormal;
 	checkItem(params, P_iBlendSrcFunc, errors);
@@ -246,13 +239,14 @@ void checkBuildValues(const CMaterialParams &params, const CBuildOptions &option
 			TParamId id = stageParam(s, alphaOperands[k]);
 			sint32 v = getParam(params, id).asInt();
 			if (v >= 1 && v <= 2)
-				errors.push_back(fmt("%s is %d (RGB or Inv RGB): an alpha argument takes Alpha or Inv Alpha, NeL stops on this material; choose Alpha or Inv Alpha",
-				    paramInfo(id).Name, v));
+				errors.push_back(NLMISC::toString("%s is %d (RGB or Inv RGB): an alpha argument takes Alpha or Inv Alpha, NeL stops on this material; "
+				                                  "choose Alpha or Inv Alpha",
+				    paramInfo(id).Name.c_str(), (int)v));
 		}
 		TParamId ca = stageParam(s, StageConstantAlpha);
 		sint32 a = getParam(params, ca).asInt();
 		if (a < 0 || a > 255)
-			errors.push_back(fmt("%s is %d, outside 0 to 255: set a value in that range", paramInfo(ca).Name, a));
+			errors.push_back(NLMISC::toString("%s is %d, outside 0 to 255: set a value in that range", paramInfo(ca).Name.c_str(), (int)a));
 	}
 }
 
@@ -301,6 +295,8 @@ ITexture *buildSlotTexture(const CTextureSlot &slot, SMaterialDesc &remap, bool 
 			uint numUsedSlots = 0;
 			for (uint l = 0; l < NumMultiBitmapFiles; ++l)
 				if (!slot.MultiFiles[l].empty()) numUsedSlots = l + 1;
+			if (numUsedSlots == 0)
+				warn(report, "multi bitmap texture without file names");
 			CTextureMultiFile *multi = new CTextureMultiFile(numUsedSlots);
 			for (uint k = 0; k < numUsedSlots; ++k)
 				if (!slot.MultiFiles[k].empty())
@@ -343,6 +339,13 @@ ITexture *buildSlotTexture(const CTextureSlot &slot, SMaterialDesc &remap, bool 
 		cube->setWrapS(ITexture::Clamp);
 		cube->setWrapT(ITexture::Clamp);
 		cube->setFilterMode(ITexture::Linear, ITexture::LinearMipMapOff);
+		uint emptyFaces = 0;
+		for (uint face = 0; face < NumCubeFaces; ++face)
+			emptyFaces += slot.CubeFiles[face].empty() ? 1 : 0;
+		if (emptyFaces == NumCubeFaces)
+			warn(report, "cube texture without file names");
+		else if (emptyFaces != 0)
+			warn(report, NLMISC::toString("cube texture with %u of its %u faces without a file name", emptyFaces, (uint)NumCubeFaces));
 		for (uint face = 0; face < NumCubeFaces; ++face)
 		{
 			if (slot.CubeFiles[face].empty()) continue;

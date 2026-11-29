@@ -296,7 +296,11 @@ CEditorFixture::CEditorFixture(TViewportDriver driver)
 	window()->viewport()->setHiddenWindowFallback(true);
 	m_App->documents()->setProbeExecutable(MTLED_EDITOR_EXE);
 	m_App->documents()->setProbeCacheFolder(QString());
+	m_App->documents()->probe()->setWorkingFolder(Project.scratch().filePath("probe_work/"));
 	controller()->setTextureChooser(&m_Chooser);
+	// Revert and Reload drop the edits as asked; the thumbnails of the real dialog go to the scratch
+	controller()->setRevertQuestion([](const QString &, int) { return true; });
+	controller()->setThumbnailFolder(Project.scratch().filePath("thumbnails/"));
 }
 
 CEditorFixture::~CEditorFixture()

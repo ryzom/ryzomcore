@@ -40,12 +40,12 @@
  */
 QStringList modelFileExtensions();
 
-/// The suffix of the material sidecar of an imported model (`tree.obj.materials.gltf`): such a file
-/// belongs to its model and is not a model itself.
-QString materialSidecarSuffix();
+/// The suffix of the NeL sidecar of an imported model (`tree.obj.nel.gltf`, `tree.nel.gltf` for
+/// `tree.gltf`, NLGLTF::nelSidecarPathOf): such a file belongs to its model and is never a model.
+QString nelSidecarSuffix();
 
 /// Whether a file name is a model the editor opens: one of the extensions, any case, and not a
-/// material sidecar.
+/// NeL sidecar.
 bool isModelFileName(const QString &fileName);
 
 #endif // NL_MATERIAL_EDITOR_MODEL_FORMATS_H

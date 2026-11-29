@@ -1,8 +1,9 @@
 /**
  * \file ut_mesh_utils_scene.test.cpp
  * \brief The import / build / export steps of mesh_utils on small models written by the test (OBJ,
- * glTF, STL): material binding and its report, unnamed and duplicate names, node transforms, the
- * written files, and the extension list of the importer.
+ * glTF, STL): material binding and its report, the NeL sidecar of a model (its name, its materials
+ * and node properties, its errors), unnamed and duplicate names, node transforms, the written files,
+ * and the extension list of the importer.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -40,6 +41,8 @@
 #include <nel/3d/register_3d.h>
 #include <nel/3d/scene.h>
 #include <nel/3d/shape.h>
+#include <nel/3d/skeleton_shape.h>
+#include <nel/pipeline/project_config.h>
 
 #include <algorithm>
 #include <string>
@@ -53,6 +56,9 @@
 #endif
 
 #include "../3d/mesh_utils/mesh_utils.h"
+#include "../3d/nel_gltf/gltf_material.h"
+#include "../3d/nel_gltf/json_value.h"
+#include "../3d/nel_gltf/nel_sidecar_name.h"
 #include "ut_pipeline_scratch.h"
 
 using NLUTPIPELINE::CScratchDir;
@@ -142,6 +148,55 @@ std::vector<uint8> fileBytes(const std::string &path)
 		res.insert(res.end(), buffer, buffer + n);
 	fclose(f);
 	return res;
+}
+
+/// A sidecar material entry: the name and the built nel_* keys of a material
+std::string materialEntry(const std::string &name, const NL3D::CMaterial &material)
+{
+	NLGLTF::CJsonValue extras(NLGLTF::CJsonValue::Object);
+	std::string err;
+	if (!NLGLTF::materialToExtras(material, extras, &err))
+		return std::string();
+	std::string text;
+	extras.write(text);
+	return "{\"name\":\"" + name + "\",\"extras\":" + text + "}";
+}
+
+NL3D::CMaterial litMaterial(uint8 r, uint8 g, uint8 b)
+{
+	NL3D::CMaterial m;
+	m.initLighted();
+	m.setDiffuse(NLMISC::CRGBA(r, g, b));
+	return m;
+}
+
+NL3D::CMaterial unlitMaterial()
+{
+	NL3D::CMaterial m;
+	m.initUnlit();
+	return m;
+}
+
+std::string fileText(const std::string &path)
+{
+	std::vector<uint8> bytes = fileBytes(path);
+	return std::string(bytes.begin(), bytes.end());
+}
+
+bool hasMessage(const CMeshUtilsScene &scene, const std::string &part)
+{
+	for (size_t i = 0; i < scene.messages().size(); ++i)
+		if (scene.messages()[i].find(part) != std::string::npos)
+			return true;
+	return false;
+}
+
+const NL3D::CBoneBase *findBone(const std::vector<NL3D::CBoneBase> &bones, const std::string &name)
+{
+	for (size_t i = 0; i < bones.size(); ++i)
+		if (bones[i].Name == name)
+			return &bones[i];
+	return nullptr;
 }
 
 const CMeshUtilsShape *findShape(const CMeshUtilsScene &scene, const std::string &name)
@@ -245,6 +300,33 @@ TEST_F(CUTMeshUtilsScene, ImportFailureIsReported)
 	EXPECT_NE(std::string::npos, missing.error().find("missing.obj")) << missing.error();
 }
 
+TEST_F(CUTMeshUtilsScene, AConfigurationItCannotUseIsToldAndTheImportGoesOn)
+{
+	// a project whose nel.cfg has no Identifier: its texture folders are used, the missing identifier is told
+	m_Scratch.mkdir("project/.nel");
+	m_Scratch.write("project/graphics/nel.cfg", "DatabaseTextureSearchPaths = { \"maps\" };\n");
+	m_Scratch.write("project/graphics/maps/ut_mu_cfg.tga", "t");
+	m_Scratch.write("project/graphics/model.obj", "o Tri\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
+	{
+		CMeshUtilsScene scene;
+		ASSERT_TRUE(importAndBuild(scene, settingsFor("project/graphics/model.obj"))) << scene.error();
+		EXPECT_EQ(1u, scene.shapes().size());
+		ASSERT_EQ(1u, scene.messages().size());
+		EXPECT_NE(std::string::npos, scene.messages()[0].find("project/graphics/nel.cfg' has no Identifier")) << scene.messages()[0];
+		EXPECT_FALSE(NLMISC::CPath::lookup("ut_mu_cfg.tga", false, false, false).empty()) << "the texture folders of the file are used";
+		NLPIPELINE::CProjectConfig::release();
+	}
+	// one its reader refuses: the import goes on without it
+	m_Scratch.write("project/graphics/nel.cfg", "Identifier = \"NL_UT_MU\"\nDatabaseTextureSearchPaths = { \"maps\" ;\n");
+	CMeshUtilsScene scene;
+	ASSERT_TRUE(importAndBuild(scene, settingsFor("project/graphics/model.obj"))) << scene.error();
+	EXPECT_EQ(1u, scene.shapes().size());
+	ASSERT_EQ(1u, scene.messages().size());
+	EXPECT_EQ(0u, scene.messages()[0].find("The project configuration cannot be read (")) << scene.messages()[0];
+	EXPECT_TRUE(NLMISC::CPath::lookup("ut_mu_cfg.tga", false, false, false).empty());
+	NLPIPELINE::CProjectConfig::release();
+}
+
 TEST_F(CUTMeshUtilsScene, ObjSlotsAndMaterials)
 {
 	CMeshUtilsScene scene;
@@ -286,11 +368,11 @@ TEST_F(CUTMeshUtilsScene, ObjSlotsAndMaterials)
 
 TEST_F(CUTMeshUtilsScene, SidecarBinding)
 {
-	// Stone from a sidecar: an unlit material, so it differs from the fallback conversion
-	m_Scratch.write("model.obj.materials.gltf",
+	// Stone from a material library: an unlit material, so it differs from the fallback conversion
+	m_Scratch.write("library.gltf",
 	    "{\"asset\":{\"version\":\"2.0\"},\"materials\":[{\"name\":\"Stone\",\"extras\":{\"nel_mtl\":1,\"nel_flags\":4,\"nel_lighted\":false}}]}");
 	CMeshUtilsSettings settings = settingsFor("model.obj");
-	settings.MaterialSidecarPaths.push_back(m_Scratch.dir() + "model.obj.materials.gltf");
+	settings.MaterialSidecarPaths.push_back(m_Scratch.dir() + "library.gltf");
 	CMeshUtilsScene scene;
 	ASSERT_TRUE(importAndBuild(scene, settings)) << scene.error();
 	const CMeshUtilsShape *box = findShape(scene, "Box");
@@ -305,9 +387,9 @@ TEST_F(CUTMeshUtilsScene, SidecarBinding)
 	EXPECT_TRUE(boxMesh->getMaterial(0).isLighted());
 
 	// A broken sidecar fails the import, with the reason
-	m_Scratch.write("bad.materials.gltf", "{ not json");
+	m_Scratch.write("bad_library.gltf", "{ not json");
 	CMeshUtilsSettings bad = settingsFor("model.obj");
-	bad.MaterialSidecarPaths.push_back(m_Scratch.dir() + "bad.materials.gltf");
+	bad.MaterialSidecarPaths.push_back(m_Scratch.dir() + "bad_library.gltf");
 	CMeshUtilsScene failed;
 	EXPECT_FALSE(importScene(failed, bad));
 	EXPECT_FALSE(failed.error().empty());
@@ -470,6 +552,209 @@ TEST_F(CUTMeshUtilsScene, Skeleton)
 	ASSERT_TRUE(exportSceneFiles(scene));
 	std::vector<uint8> written = fileBytes(settings.DestinationDirectoryPath + "rig.skel");
 	EXPECT_EQ(written, shapeBytes(scene.skeleton()));
+}
+
+TEST(CUTMeshUtilsSidecar, NameOfTheSidecar)
+{
+	// the model's full name and .nel.gltf; a glTF model drops its .gltf (any case)
+	EXPECT_EQ("C:/a/tree.obj.nel.gltf", NLGLTF::nelSidecarPathOf("C:/a/tree.obj"));
+	EXPECT_EQ("C:/a/tree.glb.nel.gltf", NLGLTF::nelSidecarPathOf("C:/a/tree.glb"));
+	EXPECT_EQ("C:/a/tree.nel.gltf", NLGLTF::nelSidecarPathOf("C:/a/tree.gltf"));
+	EXPECT_EQ("C:/a/Tree.nel.gltf", NLGLTF::nelSidecarPathOf("C:/a/Tree.GLTF"));
+	EXPECT_EQ("tree.Gltf.obj.nel.gltf", NLGLTF::nelSidecarPathOf("tree.Gltf.obj"));
+	// a sidecar is never a model
+	EXPECT_TRUE(NLGLTF::isNelSidecarFileName("C:/a/tree.nel.gltf"));
+	EXPECT_TRUE(NLGLTF::isNelSidecarFileName("C:/a/TREE.OBJ.NEL.GLTF"));
+	EXPECT_FALSE(NLGLTF::isNelSidecarFileName("C:/a/tree.gltf"));
+	EXPECT_FALSE(NLGLTF::isNelSidecarFileName(".nel.gltf"));
+}
+
+TEST_F(CUTMeshUtilsScene, OwnSidecarMaterialsWinOverTheLibraries)
+{
+	// Stone of the library is unlit; Stone of the model's own sidecar is lit, with its diffuse colour
+	m_Scratch.write("library.gltf", "{\"asset\":{\"version\":\"2.0\"},\"materials\":[" + materialEntry("Stone", unlitMaterial()) + "]}");
+	m_Scratch.write("model.obj.nel.gltf", "{\"asset\":{\"version\":\"2.0\"},\"materials\":[" + materialEntry("Stone", litMaterial(10, 20, 30)) + "]}");
+	CMeshUtilsSettings settings = settingsFor("model.obj");
+	settings.MaterialSidecarPaths.push_back(m_Scratch.dir() + "library.gltf");
+	settings.ToolDependLog = m_Scratch.dir() + "depend.log";
+	{
+		CMeshUtilsScene scene;
+		ASSERT_TRUE(importAndBuild(scene, settings)) << scene.error();
+		const CMeshUtilsShape *box = findShape(scene, "Box");
+		ASSERT_TRUE(box);
+		EXPECT_EQ(MeshUtilsMaterialSidecar, box->Slots[1].Binding);
+		NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>(box->Shape.getPtr());
+		ASSERT_TRUE(mesh);
+		EXPECT_TRUE(mesh->getMaterial(1).isLighted());
+		EXPECT_EQ(NLMISC::CRGBA(10, 20, 30), mesh->getMaterial(1).getDiffuse());
+		EXPECT_TRUE(scene.messages().empty());
+	}
+	// the pipeline learns from the depend log that the model depends on its sidecar
+	EXPECT_NE(std::string::npos, fileText(settings.ToolDependLog).find("model.obj.nel.gltf")) << fileText(settings.ToolDependLog);
+
+	// a caller that leaves the sidecar out gets the library's
+	settings.ModelSidecar = false;
+	settings.ToolDependLog.clear();
+	CMeshUtilsScene without;
+	ASSERT_TRUE(importAndBuild(without, settings)) << without.error();
+	NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>(findShape(without, "Box")->Shape.getPtr());
+	ASSERT_TRUE(mesh);
+	EXPECT_FALSE(mesh->getMaterial(1).isLighted());
+}
+
+TEST_F(CUTMeshUtilsScene, SidecarWithNodesOnly)
+{
+	// nel_shape false and an instance name keep a node from building a shape; a node without an
+	// entry builds as before; an entry the model has not is told
+	m_Scratch.write("model.obj.nel.gltf",
+	    "{\"asset\":{\"version\":\"2.0\"},\"nodes\":[{\"name\":\"Plane\",\"extras\":{\"nel_shape\":false}},"
+	    "{\"name\":\"Gone\",\"extras\":{\"nel_shape\":false}}]}");
+	{
+		CMeshUtilsScene scene;
+		ASSERT_TRUE(importAndBuild(scene, settingsFor("model.obj"))) << scene.error();
+		EXPECT_TRUE(findShape(scene, "Box"));
+		EXPECT_FALSE(findShape(scene, "Plane"));
+		EXPECT_EQ(1u, scene.shapes().size());
+		ASSERT_EQ(1u, scene.messages().size());
+		EXPECT_TRUE(hasMessage(scene, "has the node 'Gone', which the model has not")) << scene.messages()[0];
+	}
+	m_Scratch.write("model.obj.nel.gltf",
+	    "{\"asset\":{\"version\":\"2.0\"},\"nodes\":[{\"name\":\"Box\",\"extras\":{\"nel_instance_name\":\"box_01\"}},"
+	    "{\"name\":\"Plane\",\"extras\":{\"nel_shape\":true}}]}");
+	{
+		CMeshUtilsScene scene;
+		ASSERT_TRUE(importAndBuild(scene, settingsFor("model.obj"))) << scene.error();
+		EXPECT_FALSE(findShape(scene, "Box"));
+		EXPECT_TRUE(findShape(scene, "Plane"));
+		EXPECT_TRUE(scene.messages().empty());
+	}
+	// exact names: "box" is not "Box"
+	m_Scratch.write("model.obj.nel.gltf", "{\"nodes\":[{\"name\":\"box\",\"extras\":{\"nel_shape\":false}}]}");
+	CMeshUtilsScene scene;
+	ASSERT_TRUE(importAndBuild(scene, settingsFor("model.obj"))) << scene.error();
+	EXPECT_EQ(2u, scene.shapes().size());
+	EXPECT_TRUE(hasMessage(scene, "has the node 'box'"));
+}
+
+TEST_F(CUTMeshUtilsScene, SidecarWithMaterialsAndNodes)
+{
+	m_Scratch.write("model.obj.nel.gltf",
+	    "{\"asset\":{\"version\":\"2.0\"},\"materials\":[" + materialEntry("Wood", unlitMaterial()) + "],"
+	        + "\"nodes\":[{\"name\":\"Box\",\"extras\":{\"nel_shape\":false}}]}");
+	CMeshUtilsScene scene;
+	ASSERT_TRUE(importAndBuild(scene, settingsFor("model.obj"))) << scene.error();
+	ASSERT_EQ(1u, scene.shapes().size());
+	const CMeshUtilsShape *plane = findShape(scene, "Plane");
+	ASSERT_TRUE(plane);
+	// Plane's "wood" is a case duplicate of "Wood": it takes Wood's material, the sidecar's
+	EXPECT_EQ(MeshUtilsMaterialSidecar, findMaterial(scene, "Wood")->Binding);
+	NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>(plane->Shape.getPtr());
+	ASSERT_TRUE(mesh);
+	EXPECT_FALSE(mesh->getMaterial(0).isLighted());
+}
+
+TEST_F(CUTMeshUtilsScene, SidecarSkeletonRootAndBoneKeys)
+{
+	// No Bip01: the sidecar names the skeleton root; the bone keys of the sidecar win over those of the
+	// node's own extras
+	std::vector<int> meshMaterials;
+	meshMaterials.push_back(0);
+	m_Scratch.write("rig.gltf",
+	    gltf("{\"name\":\"Hips\",\"children\":[1]},{\"name\":\"Spine\",\"translation\":[0,0,1],\"children\":[2],"
+	         "\"extras\":{\"nel_unheritScale\":true,\"nel_lodDisableDistance\":5}},{\"name\":\"Head\",\"translation\":[0,0,1]},"
+	         "{\"name\":\"Body\",\"mesh\":0}",
+	        "{\"name\":\"M0\"}", meshMaterials, "0,3"));
+	{
+		CMeshUtilsScene scene;
+		ASSERT_TRUE(importAndBuild(scene, settingsFor("rig.gltf"))) << scene.error();
+		EXPECT_FALSE(scene.skeleton()) << "without the sidecar there is no skeleton root";
+	}
+	m_Scratch.write("rig.nel.gltf",
+	    "{\"nodes\":[{\"name\":\"Hips\",\"extras\":{\"nel_skeleton_root\":true}},"
+	    "{\"name\":\"Spine\",\"extras\":{\"nel_lodDisableDistance\":12.5}},{\"name\":\"Head\",\"extras\":{\"nel_unheritScale\":true}}]}");
+	CMeshUtilsScene scene;
+	ASSERT_TRUE(importAndBuild(scene, settingsFor("rig.gltf"))) << scene.error();
+	ASSERT_TRUE(scene.skeleton());
+	EXPECT_EQ("rig.skel", scene.skeletonFileName());
+	NL3D::CSkeletonShape *skel = dynamic_cast<NL3D::CSkeletonShape *>(scene.skeleton().getPtr());
+	ASSERT_TRUE(skel);
+	std::vector<NL3D::CBoneBase> bones;
+	skel->retrieve(bones);
+	EXPECT_EQ(3u, bones.size());
+	const NL3D::CBoneBase *spine = findBone(bones, "Spine");
+	const NL3D::CBoneBase *head = findBone(bones, "Head");
+	ASSERT_TRUE(spine && head && findBone(bones, "Hips"));
+	EXPECT_TRUE(spine->UnheritScale) << "the node's own extras, the sidecar has no value";
+	EXPECT_FLOAT_EQ(12.5f, spine->LodDisableDistance) << "the sidecar over the node's own extras";
+	EXPECT_TRUE(head->UnheritScale);
+	EXPECT_TRUE(findShape(scene, "Body"));
+}
+
+TEST_F(CUTMeshUtilsScene, SidecarErrorsStopTheImportWithTheirReason)
+{
+	struct SCase
+	{
+		const char *Text;
+		const char *Reason;
+	};
+	const SCase cases[] = {
+		{ "{ not json", "is not a glTF JSON object" },
+		{ "[1,2]", "is not a glTF JSON object" },
+		{ "{\"nodes\":{}}", "\"nodes\" member that is not an array" },
+		{ "{\"nodes\":[5]}", "node 0, is not an object" },
+		{ "{\"nodes\":[{\"name\":\"Box\"},{\"name\":\"Box\"}]}", "two nodes named 'Box'" },
+		{ "{\"nodes\":[{\"name\":\"Box\",\"extras\":{\"nel_shape\":1}}]}", "nel_shape is not true or false" },
+		{ "{\"nodes\":[{\"name\":\"Box\",\"extras\":{\"nel_lodDisableDistance\":\"far\"}}]}", "nel_lodDisableDistance is not a number" },
+		{ "{\"nodes\":[{\"name\":\"Box\",\"extras\":{\"nel_skeleton_root\":true}},{\"name\":\"Plane\",\"extras\":{\"nel_skeleton_root\":true}}]}",
+		    "both 'Box' and 'Plane' the skeleton root" },
+		{ "{\"materials\":[{\"name\":\"Stone\"},{\"name\":\"Stone\"}]}", "duplicate material name 'Stone'" },
+	};
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+	{
+		m_Scratch.write("model.obj.nel.gltf", cases[i].Text);
+		CMeshUtilsScene scene;
+		EXPECT_FALSE(importScene(scene, settingsFor("model.obj"))) << cases[i].Text;
+		EXPECT_NE(std::string::npos, scene.error().find(cases[i].Reason)) << cases[i].Text << ": " << scene.error();
+		EXPECT_NE(std::string::npos, scene.error().find("The NeL sidecar of")) << scene.error();
+	}
+	// warned, not refused: a node without a name, nel_* keys the assimp route does not read
+	m_Scratch.write("model.obj.nel.gltf",
+	    "{\"asset\":{\"extras\":{\"nel_skeleton_mode\":\"full\"}},\"nodes\":[{\"extras\":{\"nel_shape\":false}},"
+	    "{\"name\":\"Box\",\"extras\":{\"nel_shape_name\":\"crate\",\"nel_cast_shadows\":true,\"other\":1}}]}");
+	CMeshUtilsScene scene;
+	ASSERT_TRUE(importAndBuild(scene, settingsFor("model.obj"))) << scene.error();
+	EXPECT_EQ(2u, scene.shapes().size());
+	EXPECT_TRUE(hasMessage(scene, "node 0, has no name"));
+	EXPECT_TRUE(hasMessage(scene, "node keys the assimp route does not read: nel_cast_shadows, nel_shape_name"));
+	EXPECT_TRUE(hasMessage(scene, "scene keys the assimp route does not read: nel_skeleton_mode"));
+}
+
+TEST_F(CUTMeshUtilsScene, AFolderWithAGltfAndAnObjModelOfOneName)
+{
+	// tree.gltf has tree.nel.gltf, tree.obj has tree.obj.nel.gltf: each import reads its own
+	std::vector<int> meshMaterials;
+	meshMaterials.push_back(0);
+	m_Scratch.write("tree.gltf", gltf("{\"name\":\"Trunk\",\"mesh\":0},{\"name\":\"Leaves\",\"mesh\":0}", "{\"name\":\"Bark\"}", meshMaterials, "0,1"));
+	m_Scratch.write("tree.obj", "o Trunk\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\no Leaves\nv 0 0 1\nv 1 0 1\nv 0 1 1\nf 4 5 6\n");
+	m_Scratch.write("tree.nel.gltf", "{\"nodes\":[{\"name\":\"Leaves\",\"extras\":{\"nel_shape\":false}}]}");
+	m_Scratch.write("tree.obj.nel.gltf", "{\"nodes\":[{\"name\":\"Trunk\",\"extras\":{\"nel_shape\":false}}]}");
+
+	CMeshUtilsSettings gltfSettings = settingsFor("tree.gltf");
+	gltfSettings.ToolDependLog = m_Scratch.dir() + "gltf_depend.log";
+	{
+		CMeshUtilsScene scene;
+		ASSERT_TRUE(importAndBuild(scene, gltfSettings)) << scene.error();
+		ASSERT_EQ(1u, scene.shapes().size());
+		EXPECT_TRUE(findShape(scene, "Trunk"));
+	}
+	const std::string gltfDepend = fileText(gltfSettings.ToolDependLog);
+	EXPECT_NE(std::string::npos, gltfDepend.find("/tree.nel.gltf")) << gltfDepend;
+	EXPECT_EQ(std::string::npos, gltfDepend.find("tree.obj.nel.gltf")) << gltfDepend;
+
+	CMeshUtilsScene scene;
+	ASSERT_TRUE(importAndBuild(scene, settingsFor("tree.obj"))) << scene.error();
+	ASSERT_EQ(1u, scene.shapes().size());
+	EXPECT_TRUE(findShape(scene, "Leaves"));
 }
 
 /* end of file */

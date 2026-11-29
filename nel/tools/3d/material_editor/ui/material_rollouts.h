@@ -31,11 +31,14 @@
 #include "ui/edit_interfaces.h"
 #include "widgets/rollout_layout.h"
 
+#include <QColor>
 #include <QHash>
 #include <QObject>
 #include <QPointer>
 #include <QString>
 #include <QVector>
+
+#include <functional>
 
 class QLineEdit;
 class QPushButton;
@@ -162,6 +165,12 @@ private:
 		/// A float parameter on an integer spinner.
 		bool IntegerFloat = false;
 		quint64 Gesture = 0;
+		/// The value stored when the gesture began, and what the control showed of it: a value the
+		/// control shows as it was then (a drag back, a cancel, Reset of the colour selector) is
+		/// sent as the stored one, not as the rounded value of the control.
+		NLMTL::CParamValue GestureStart;
+		double GestureShown = 0.0;
+		QColor GestureColour;
 		/// The tooltip of the control as it was made (a reason replaces it while the control cannot
 		/// be used).
 		QString ToolTip;
@@ -182,7 +191,16 @@ private:
 	void connectMapButton(uint slot, NLMTLUI::CMapButton *button);
 
 	void sendEdit(int index, const NLMTL::CParamValue &value, const SInteraction &interaction);
+	/// Sends a request to the target with the control it came from, so that a refusal puts that
+	/// control back and says why on it.
+	void request(QWidget *control, const std::function<void()> &send);
+	void onEditRefused(const QString &error);
+	/// Ends a running Colour Selector session on a swatch of these rollouts (as Close does).
+	void finishColourSession();
 	NLMTL::CParamValue valueOfSpinner(const SBinding &binding, double shown) const;
+	/// The value of a spinner during its gesture: the stored start value while it shows the start.
+	NLMTL::CParamValue gestureValueOfSpinner(const SBinding &binding, double shown) const;
+	NLMTL::CParamValue gestureValueOfColour(const SBinding &binding, const QColor &colour) const;
 	void refreshBinding(const SBinding &binding);
 	void refreshMapButton(uint slot);
 	void refreshMultiBitmap();
@@ -212,6 +230,8 @@ private:
 	QPushButton *m_MultiView[NLMTL::NumMultiBitmapFiles];
 	quint64 m_DropGesture = 0;
 	bool m_RolloutsVisible = true;
+	/// The control of the request being sent (a refusal arrives during the send).
+	QPointer<QWidget> m_Requesting;
 };
 
 #endif // NL_MATERIAL_EDITOR_MATERIAL_ROLLOUTS_H

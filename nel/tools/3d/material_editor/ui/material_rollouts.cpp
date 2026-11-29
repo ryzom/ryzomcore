@@ -37,8 +37,10 @@
 #include <QMenu>
 #include <QPushButton>
 #include <QScrollBar>
+#include <QToolTip>
 
 #include "ui/material_rollouts.h"
+#include "widgets/color_selector_dialog.h"
 #include "widgets/color_swatch.h"
 #include "widgets/elided_label.h"
 #include "widgets/map_button.h"
@@ -602,9 +604,8 @@ void CMaterialRollouts::buildRollouts(CRolloutStack *stack, double scale)
 			if (buttonId == QLatin1String("btLoadShader"))
 			{
 				m_StagePreset = button;
-				connect(button, &QPushButton::clicked, this, [this]() {
-					if (m_Target)
-						m_Target->requestPreset(PresetStage, m_Target->params().iShader);
+				connect(button, &QPushButton::clicked, this, [this, button]() {
+					request(button, [this]() { m_Target->requestPreset(PresetStage, m_Target->params().iShader); });
 				});
 				continue;
 			}
@@ -614,9 +615,8 @@ void CMaterialRollouts::buildRollouts(CRolloutStack *stack, double scale)
 			else if (buttonId == QLatin1String("btSetAlphaAdd"))
 				preset = NLMTL::AlphaPresetAlphaAdditive;
 			m_AlphaPresets[preset] = button;
-			connect(button, &QPushButton::clicked, this, [this, preset]() {
-				if (m_Target)
-					m_Target->requestPreset(PresetAlpha, (sint32)preset);
+			connect(button, &QPushButton::clicked, this, [this, preset, button]() {
+				request(button, [this, preset]() { m_Target->requestPreset(PresetAlpha, (sint32)preset); });
 			});
 		}
 		// the script: the basic parameters open, the others rolled up
@@ -744,7 +744,59 @@ void CMaterialRollouts::sendEdit(int index, const NLMTL::CParamValue &value, con
 {
 	if (!m_Target)
 		return;
-	m_Target->requestEdit(m_Bindings[index].Key, value, interaction);
+	const NLMTL::CParamKey key = m_Bindings[index].Key;
+	request(m_Bindings[index].Widget, [this, key, value, interaction]() { m_Target->requestEdit(key, value, interaction); });
+}
+
+void CMaterialRollouts::request(QWidget *control, const std::function<void()> &send)
+{
+	if (!m_Target)
+		return;
+	const QPointer<QWidget> previous = m_Requesting;
+	m_Requesting = control;
+	send();
+	m_Requesting = previous;
+}
+
+void CMaterialRollouts::onEditRefused(const QString &error)
+{
+	emit hint(error);
+	// the controls show what the document kept (a refused value is not left on its control), and
+	// the control that asked says why
+	const QPointer<QWidget> control = m_Requesting;
+	refresh();
+	if (control && control->isVisible() && !error.isEmpty())
+		QToolTip::showText(control->mapToGlobal(control->rect().center()), error, control);
+}
+
+void CMaterialRollouts::finishColourSession()
+{
+	NLMTLUI::CColorSelectorDialog *dialog = NLMTLUI::CColorSelectorDialog::current();
+	if (!dialog || !dialog->target())
+		return;
+	for (const SBinding &binding : m_Bindings)
+	{
+		if (binding.Kind == BindColor && binding.Widget == dialog->target())
+		{
+			// as Close: what the session changed stays, as one step of the material it was opened for
+			dialog->accept();
+			return;
+		}
+	}
+}
+
+NLMTL::CParamValue CMaterialRollouts::gestureValueOfSpinner(const SBinding &binding, double shown) const
+{
+	if (binding.Gesture != 0 && binding.GestureStart.type() != NLMTL::CParamValue::TypeNone && shown == binding.GestureShown)
+		return binding.GestureStart;
+	return valueOfSpinner(binding, shown);
+}
+
+NLMTL::CParamValue CMaterialRollouts::gestureValueOfColour(const SBinding &binding, const QColor &colour) const
+{
+	if (binding.Gesture != 0 && binding.GestureStart.type() == NLMTL::CParamValue::TypeColor && colour == binding.GestureColour)
+		return binding.GestureStart;
+	return NLMTL::CParamValue::fromColor(toColorF(colour));
 }
 
 NLMTL::CParamValue CMaterialRollouts::valueOfSpinner(const SBinding &binding, double shown) const
@@ -771,26 +823,31 @@ void CMaterialRollouts::connectBinding(int index)
 		connect(static_cast<QComboBox *>(binding.Widget), QOverload<int>::of(&QComboBox::activated), this,
 		    [this, index](int item) { sendEdit(index, NLMTL::CParamValue::fromInt(item + 1), SInteraction::single()); });
 		break;
-	case BindShaderType:
-		connect(static_cast<QComboBox *>(binding.Widget), QOverload<int>::of(&QComboBox::activated), this, [this](int item) {
-			if (m_Target)
-				m_Target->requestPreset(PresetShaderType, item + 1);
+	case BindShaderType: {
+		QComboBox *combo = static_cast<QComboBox *>(binding.Widget);
+		connect(combo, QOverload<int>::of(&QComboBox::activated), this, [this, combo](int item) {
+			request(combo, [this, item]() { m_Target->requestPreset(PresetShaderType, item + 1); });
 		});
 		break;
+	}
 	case BindSpinner: {
 		CSpinner *spinner = static_cast<CSpinner *>(binding.Widget);
-		connect(spinner, &CSpinner::interactionStarted, this, [this, index]() {
-			m_Bindings[index].Gesture = SInteraction::newId();
+		connect(spinner, &CSpinner::interactionStarted, this, [this, index, spinner]() {
+			SBinding &b = m_Bindings[index];
+			b.Gesture = SInteraction::newId();
+			b.GestureStart = m_Target ? NLMTL::getValue(m_Target->params(), b.Key) : NLMTL::CParamValue();
+			b.GestureShown = spinner->value();
 			if (m_Target)
-				sendEdit(index, NLMTL::getValue(m_Target->params(), m_Bindings[index].Key), SInteraction::make(SInteraction::Begin, m_Bindings[index].Gesture));
+				sendEdit(index, b.GestureStart, SInteraction::make(SInteraction::Begin, b.Gesture));
 		});
 		connect(spinner, &CSpinner::valueChanging, this, [this, index](double value) {
-			sendEdit(index, valueOfSpinner(m_Bindings[index], value), SInteraction::make(SInteraction::Update, m_Bindings[index].Gesture));
+			sendEdit(index, gestureValueOfSpinner(m_Bindings[index], value), SInteraction::make(SInteraction::Update, m_Bindings[index].Gesture));
 		});
 		connect(spinner, &CSpinner::interactionFinished, this, [this, index, spinner](bool committed) {
-			sendEdit(index, valueOfSpinner(m_Bindings[index], spinner->value()),
+			sendEdit(index, gestureValueOfSpinner(m_Bindings[index], spinner->value()),
 			    SInteraction::make(committed ? SInteraction::End : SInteraction::Cancel, m_Bindings[index].Gesture));
 			m_Bindings[index].Gesture = 0;
+			m_Bindings[index].GestureStart = NLMTL::CParamValue();
 		});
 		connect(spinner, &CSpinner::valueEdited, this,
 		    [this, index](double value) { sendEdit(index, valueOfSpinner(m_Bindings[index], value), SInteraction::single()); });
@@ -798,18 +855,22 @@ void CMaterialRollouts::connectBinding(int index)
 	}
 	case BindColor: {
 		CColorSwatch *swatch = static_cast<CColorSwatch *>(binding.Widget);
-		connect(swatch, &CColorSwatch::interactionStarted, this, [this, index]() {
-			m_Bindings[index].Gesture = SInteraction::newId();
+		connect(swatch, &CColorSwatch::interactionStarted, this, [this, index, swatch]() {
+			SBinding &b = m_Bindings[index];
+			b.Gesture = SInteraction::newId();
+			b.GestureStart = m_Target ? NLMTL::getValue(m_Target->params(), b.Key) : NLMTL::CParamValue();
+			b.GestureColour = swatch->color();
 			if (m_Target)
-				sendEdit(index, NLMTL::getValue(m_Target->params(), m_Bindings[index].Key), SInteraction::make(SInteraction::Begin, m_Bindings[index].Gesture));
+				sendEdit(index, b.GestureStart, SInteraction::make(SInteraction::Begin, b.Gesture));
 		});
 		connect(swatch, &CColorSwatch::valueChanging, this, [this, index](const QColor &colour) {
-			sendEdit(index, NLMTL::CParamValue::fromColor(toColorF(colour)), SInteraction::make(SInteraction::Update, m_Bindings[index].Gesture));
+			sendEdit(index, gestureValueOfColour(m_Bindings[index], colour), SInteraction::make(SInteraction::Update, m_Bindings[index].Gesture));
 		});
 		connect(swatch, &CColorSwatch::interactionFinished, this, [this, index, swatch](bool committed) {
-			sendEdit(index, NLMTL::CParamValue::fromColor(toColorF(swatch->color())),
+			sendEdit(index, gestureValueOfColour(m_Bindings[index], swatch->color()),
 			    SInteraction::make(committed ? SInteraction::End : SInteraction::Cancel, m_Bindings[index].Gesture));
 			m_Bindings[index].Gesture = 0;
+			m_Bindings[index].GestureStart = NLMTL::CParamValue();
 		});
 		// a drop (and a swap of two swatches) is one step
 		connect(swatch, &CColorSwatch::dropStarted, this, [this, index]() {
@@ -900,7 +961,7 @@ void CMaterialRollouts::changeTexture(const STextureChange &change)
 		emit hint(reason);
 		return;
 	}
-	m_Target->requestTextureChange(change);
+	request(m_MapButtons[change.Slot], [this, change]() { m_Target->requestTextureChange(change); });
 }
 
 QString CMaterialRollouts::resolvedFile(const std::string &authored, QString *error) const
@@ -951,6 +1012,11 @@ void CMaterialRollouts::selectTexture(uint slot, int multiIndex)
 
 void CMaterialRollouts::setTarget(IMaterialEditTarget *target)
 {
+	// The Colour Selector edits a swatch of the material it was opened for: when the panel moves on
+	// to another material (or to none), the session ends first, as Close ends it, so that it never
+	// edits the next material and stays one step of its own
+	if (target != m_Target || !target)
+		finishColourSession();
 	if (m_Target)
 		disconnect(m_Target, nullptr, this, nullptr);
 	m_Target = target;
@@ -958,7 +1024,7 @@ void CMaterialRollouts::setTarget(IMaterialEditTarget *target)
 	{
 		connect(target, &IMaterialEditTarget::paramsChanged, this, &CMaterialRollouts::onParamsChanged);
 		connect(target, &IMaterialEditTarget::stateChanged, this, &CMaterialRollouts::onStateChanged);
-		connect(target, &IMaterialEditTarget::editRefused, this, &CMaterialRollouts::hint);
+		connect(target, &IMaterialEditTarget::editRefused, this, &CMaterialRollouts::onEditRefused);
 		connect(target, &QObject::destroyed, this, [this]() { setTarget(nullptr); });
 	}
 	// a slot that holds a multi bitmap: the first one, unless the one shown before still does
@@ -1140,6 +1206,7 @@ void CMaterialRollouts::refreshMapButton(uint slot)
 	case NLMTL::TexMapMultiBitmap: {
 		QString first;
 		QStringList errors;
+		bool firstFound = false;
 		for (uint k = 0; k < NLMTL::NumMultiBitmapFiles; ++k)
 		{
 			if (texture.MultiFiles[k].empty())
@@ -1148,8 +1215,15 @@ void CMaterialRollouts::refreshMapButton(uint slot)
 			const QString path = resolvedFile(texture.MultiFiles[k], &fileError);
 			if (first.isEmpty())
 				first = path;
-			if (!fileError.isEmpty())
-				errors << QString("ID %1: %2").arg(k + 1).arg(fileError);
+			if (k == 0)
+				firstFound = fileError.isEmpty();
+			if (fileError.isEmpty())
+				continue;
+			// what the view draws for that texture set instead: as the game, the file of ID 1 (and
+			// NeL's dummy texture when that one is missing too)
+			const QString instead = k == 0 || !firstFound ? QString("The view shows NeL's dummy texture for this set.")
+			                                              : QString("The view shows ID 1 for this set, as the game does.");
+			errors << QString("ID %1: %2 %3").arg(k + 1).arg(fileError, instead);
 		}
 		button->setMap(fromStd(texture.Name), QStringLiteral("Nel Multi Bitmap"), first.isEmpty() ? QString() : QDir::toNativeSeparators(first));
 		button->setError(errors.join("\n"));

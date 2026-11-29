@@ -69,12 +69,16 @@ struct CScriptJsonReport
 	std::vector<std::string> UnknownKeys;
 	/// Catalogue names without a key; those take the catalogue default.
 	std::vector<std::string> MissingKeys;
-	/// Values that cannot be read (wrong type, malformed colour, unknown keyword or version).
+	/// Values that cannot be read (wrong type, malformed colour, unknown keyword or version, a key
+	/// given twice, a number that does not fit the parameter's type).
 	std::vector<std::string> Errors;
+	/// Values read as they are written that lie outside the catalogue range or item list of their
+	/// parameter (the script offers no control for them), one line each with the value and the range.
+	std::vector<std::string> OutOfRange;
 };
 
 /// Read a parameter set (Kind MaterialNel, Name left empty). Returns false when Errors is not
-/// empty; unknown and missing keys alone do not fail the read.
+/// empty; unknown and missing keys and values out of range alone do not fail the read.
 bool scriptParamsFromJson(const NLGLTF::CJsonValue &obj, CMaterialParams &params, CScriptJsonReport &report);
 
 /// The parameters a built material determines, for sidecars without a nel_material_script object

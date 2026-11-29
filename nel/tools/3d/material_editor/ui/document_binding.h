@@ -36,6 +36,7 @@
 #include <QHash>
 #include <QMap>
 #include <QPointer>
+#include <QSet>
 
 #include <map>
 #include <memory>
@@ -89,10 +90,19 @@ private:
 	bool authoredOf(const QString &absolutePath, std::string &authored, QString &error) const;
 	void refused(const QString &error);
 
+	/// A gesture of the panel: the document's interaction, and the key's stored value when it began
+	/// (a cancelled gesture puts exactly that back).
+	struct SGesture
+	{
+		int Interaction = 0;
+		NLMTL::CParamKey Key;
+		NLMTL::CParamValue Start;
+		bool HasStart = false;
+	};
+
 	CDocumentBindingDocument *m_Owner;
 	NLMTLDOC::TNodeId m_Node;
-	/// The document's interaction of each gesture of the panel.
-	QHash<quint64, int> m_Interactions;
+	QHash<quint64, SGesture> m_Interactions;
 };
 
 /// The material tree of a document for the Materials grid and the Multi/Sub-Object panel.
@@ -141,6 +151,7 @@ public:
 	std::vector<SPreviewNode> previewNodes() const override;
 	NL3D::CAnimation *buildNodeAnimation(quint32 node) const override;
 	QString loadSummary() const override;
+	QStringList saveMessages() const override;
 
 private:
 	void onMaterialChanged(const NLMTLDOC::SMaterialChange &change);
@@ -199,6 +210,8 @@ private:
 
 	NLMTLDOC::CSession *m_Session;
 	QMap<QString, CDocumentBindingDocument *> m_Documents;
+	/// The documents whose running load is watched (connected once).
+	QSet<NLMTLDOC::CDocument *> m_Watched;
 };
 
 #endif // NL_MATERIAL_EDITOR_DOCUMENT_BINDING_H

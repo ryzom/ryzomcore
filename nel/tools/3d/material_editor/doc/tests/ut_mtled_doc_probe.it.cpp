@@ -41,6 +41,7 @@
 #include "doc/document.h"
 #include "doc/probe.h"
 #include "doc/session.h"
+#include "doc/sidecar.h"
 
 #include "doc_test_util.h"
 
@@ -75,6 +76,7 @@ protected:
 		settings.Root = QString::fromStdString(root);
 		settings.TimeoutMs = 120000;
 		probe.setSettings(settings);
+		probe.setWorkingFolder(QString::fromStdString(m_Project.scratch().dir() + "probe_work/"));
 	}
 
 	CScratchProject m_Project;
@@ -148,12 +150,86 @@ TEST_F(CUTMtledDocProbe, CacheByPathSizeAndTime)
 	EXPECT_TRUE(probe.run(good).FromCache);
 	probe.forget(good);
 	EXPECT_FALSE(probe.cachedResult(good, cached));
-	// Failures are cached too
+	// A failure is kept for the session (its cause may pass): not on disk
 	EXPECT_FALSE(probe.run(QString::fromStdString(m_Bad)).FromCache);
 	SProbeResult badAgain = probe.run(QString::fromStdString(m_Bad));
 	EXPECT_TRUE(badAgain.FromCache);
 	EXPECT_EQ(SProbeResult::Failed, badAgain.Outcome);
+	{
+		CProbe other;
+		configure(other, m_Project.graphics(), m_Project.root());
+		other.setCacheFolder(QString::fromStdString(m_Cache));
+		SProbeResult notKept;
+		EXPECT_FALSE(other.cachedResult(QString::fromStdString(m_Bad), notKept)) << "a failure is not kept for the next session";
+	}
 	EXPECT_TRUE(probe.cacheError().isEmpty());
+}
+
+TEST_F(CUTMtledDocProbe, AResultHoldsWhileTheFilesTheLoadUsedAreAsTheyWere)
+{
+	// the sidecar of a generic model is read with it: a sidecar that appears or changes is another load
+	CProbe probe;
+	configure(probe, m_Project.graphics(), m_Project.root());
+	probe.setCacheFolder(QString::fromStdString(m_Cache));
+	const QString good = QString::fromStdString(m_Good);
+	SProbeResult first = probe.run(good);
+	ASSERT_TRUE(first.ok()) << first.Message.toStdString();
+	ASSERT_EQ(1, first.Uses.size());
+	EXPECT_EQ(QString::fromStdString(sidecarPathOf(m_Good)), first.Uses[0]);
+	EXPECT_TRUE(probe.run(good).FromCache);
+	{
+		QFile sidecar(QString::fromStdString(sidecarPathOf(m_Good)));
+		ASSERT_TRUE(sidecar.open(QIODevice::WriteOnly));
+		sidecar.write("{\"asset\":{\"version\":\"2.0\"},\"materials\":[{\"name\":\"Wood\"}]}");
+	}
+	SProbeResult cached;
+	EXPECT_FALSE(probe.cachedResult(good, cached)) << "the sidecar appeared";
+	{
+		CProbe other;
+		configure(other, m_Project.graphics(), m_Project.root());
+		other.setCacheFolder(QString::fromStdString(m_Cache));
+		EXPECT_FALSE(other.cachedResult(good, cached)) << "the record on disk checks the sidecar too";
+	}
+	SProbeResult again = probe.run(good);
+	EXPECT_TRUE(again.ok()) << again.Message.toStdString();
+	EXPECT_FALSE(again.FromCache);
+	EXPECT_TRUE(probe.run(good).FromCache);
+}
+
+TEST_F(CUTMtledDocProbe, TheChildWritesNothingBesideTheModelOrInTheCurrentFolder)
+{
+	// the editor's current folder may be the folder of the model it opens (the graphics folder): the
+	// child neither logs there nor leaves the files of a stop of the libraries there
+	const QString models = QString::fromStdString(m_Project.graphics() + "/props");
+	QStringList files = QStringList() << QString::fromStdString(m_Good);
+	if (!graphicsDir().empty())
+	{
+		const std::string crash = graphicsDir() + "stuff/matis/agents/actors/female/ma_hof_armor01.max";
+		if (NLMISC::CFile::fileExists(crash))
+		{
+			const std::string copy = m_Project.graphics() + "/props/crash.max";
+			ASSERT_TRUE(NLMISC::CFile::copyFile(copy, crash));
+			files << QString::fromStdString(copy);
+		}
+	}
+	const QStringList before = QDir(models).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden, QDir::Name);
+	const QString current = QDir::currentPath();
+	ASSERT_TRUE(QDir::setCurrent(models));
+	CProbe probe;
+	configure(probe, m_Project.graphics(), m_Project.root());
+	for (const QString &file : files)
+	{
+		SProbeResult result = probe.run(file);
+		if (file.endsWith("crash.max"))
+			EXPECT_EQ(SProbeResult::Crashed, result.Outcome) << result.Message.toStdString();
+		else
+			EXPECT_TRUE(result.ok()) << result.Message.toStdString();
+	}
+	QDir::setCurrent(current);
+	EXPECT_EQ(before, QDir(models).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden, QDir::Name))
+	    << "files appeared beside the model";
+	if (files.size() < 2)
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the file the libraries stop on was not tried";
 }
 
 TEST_F(CUTMtledDocProbe, ACacheFolderThatCannotBeWritten)

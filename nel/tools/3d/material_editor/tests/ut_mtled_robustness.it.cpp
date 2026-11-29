@@ -129,14 +129,18 @@ TEST(CUTMtledRobustness, aNelCfgWithoutIdentifier)
 	QDir().mkpath(f.Project.file("props"));
 	ASSERT_TRUE(QFile::copy(QString(MTLED_REPO_SOURCE) + "nel/samples/3d/cluster_viewer/max/street.max", f.Project.file("props/street.max")));
 	START_OR_FAIL(f);
-	EXPECT_TRUE(f.window()->errorText().contains("cannot be read")) << f.window()->errorText().toStdString();
-	EXPECT_TRUE(f.window()->errorText().contains("Repair the file")) << f.window()->errorText().toStdString();
-	// the import of a generic model reads nel.cfg and its reader stops on the damaged file: the model
-	// does not open, and the message says which file to repair
-	QString error;
-	EXPECT_FALSE(f.open("props/crate.obj", error));
-	EXPECT_TRUE(error.contains("graphics/nel.cfg: repair the file")) << error.toStdString();
-	EXPECT_TRUE(error.contains("Identifier")) << error.toStdString();
+	// the rest of the file is used: its texture folders, and the missing line is named once
+	EXPECT_TRUE(f.window()->errorText().contains("has no Identifier")) << f.window()->errorText().toStdString();
+	EXPECT_EQ(f.app()->documents()->textureFolders().size(), 1);
+	// a generic model opens, and says the same with its load messages
+	OPEN_OR_FAIL(f, "props/crate.obj");
+	bool told = false;
+	for (const NLMTLDOC::SProblem &problem : f.document()->messages())
+		told = told || problem.Text.contains("has no Identifier");
+	EXPECT_TRUE(told);
+	EXPECT_FALSE(f.document()->readOnly());
+	ASSERT_TRUE(f.controller()->selectMaterial(f.material("Wood")));
+	EXPECT_TRUE(f.target()->resolveTexture("wood.png").ok());
 	// a .max scene opens
 	OPEN_OR_FAIL(f, "props/street.max");
 	EXPECT_FALSE(f.document()->shapes().empty());
@@ -190,7 +194,7 @@ TEST(CUTMtledRobustness, aSidecarThatCannotBeWritten)
 {
 	CEditorFixture f;
 	const QString model = f.Project.writeObjModel("props/crate.obj");
-	const QString sidecar = model + ".materials.gltf";
+	const QString sidecar = model + ".nel.gltf";
 	START_OR_FAIL(f);
 	OPEN_OR_FAIL(f, "props/crate.obj");
 	ASSERT_TRUE(f.controller()->selectMaterial(f.material("Wood")));
@@ -215,7 +219,7 @@ TEST(CUTMtledRobustness, aSidecarThatIsNotJson)
 {
 	CEditorFixture f;
 	const QString model = f.Project.writeObjModel("props/crate.obj");
-	writeFile(model + ".materials.gltf", "{ \"materials\": [ this is not json");
+	writeFile(model + ".nel.gltf", "{ \"materials\": [ this is not json");
 	START_OR_FAIL(f);
 	OPEN_OR_FAIL(f, "props/crate.obj");
 	ASSERT_TRUE(f.controller()->selectMaterial(f.material("Wood")));
@@ -228,7 +232,7 @@ TEST(CUTMtledRobustness, aSidecarThatIsNotJson)
 	EXPECT_FALSE(reason.isEmpty());
 	EXPECT_FALSE(f.window()->saveAction()->isEnabled());
 	// nothing is written over the damaged file
-	EXPECT_EQ(QFileInfo(model + ".materials.gltf").size(), (qint64)QByteArray("{ \"materials\": [ this is not json").size());
+	EXPECT_EQ(QFileInfo(model + ".nel.gltf").size(), (qint64)QByteArray("{ \"materials\": [ this is not json").size());
 }
 
 TEST(CUTMtledRobustness, modelsSelectedOneAfterTheOtherWhileTheyOpen)

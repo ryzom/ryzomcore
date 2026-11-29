@@ -134,8 +134,19 @@ private:
 };
 
 // %.9g with forced decimal marker — the canonical float-for-JSON formatting of the NeL glTF
-// convention (round-trips float32 exactly; the token reads back as a floating-point type).
+// convention (round-trips float32 exactly; the token reads back as a floating-point type). The
+// marker is '.' whatever the numeric locale of the process.
 std::string formatJsonFloat(float v);
+
+// The same for a double, with the 17 digits that give it back exactly (for messages that quote a
+// value of a file; the writer writes floats).
+std::string formatJsonDouble(double v);
+
+// Reads one JSON number at p (the strict JSON grammar, no leading '+' or zeros, digits after a '.'
+// and in an exponent) and moves p past it. A number without fraction or exponent that fits in 64
+// bits is an integer (isInt, intValue), any other a double (doubleValue). The result does not
+// depend on the numeric locale of the process. False with the reason in err on a malformed number.
+bool parseJsonNumber(const char *&p, const char *end, bool &isInt, sint64 &intValue, double &doubleValue, std::string *err);
 
 } /* namespace NLGLTF */
 

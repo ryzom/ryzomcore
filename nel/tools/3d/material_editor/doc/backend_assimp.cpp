@@ -26,6 +26,8 @@
 
 #include "backend_assimp.h"
 
+#include <QDateTime>
+#include <QFile>
 #include <QFileInfo>
 
 #include <nel/misc/common.h>
@@ -48,6 +50,7 @@
 #include "param_diff.h"
 
 #include "../../mesh_utils/material_sidecar.h"
+#include "../../mesh_utils/nel_sidecar.h"
 #include "../../nel_gltf/json_value.h"
 #include "../../nel_material/material_build.h"
 #include "../../nel_material/material_logic.h"
@@ -58,6 +61,15 @@ using namespace NLMTL;
 namespace NLMTLDOC {
 
 namespace {
+
+/// Gives a file the modification time it had (milliseconds since the epoch).
+bool setModificationTime(const QString &path, qint64 msecs)
+{
+	QFile file(path);
+	if (!file.open(QIODevice::ReadWrite))
+		return false;
+	return file.setFileTime(QDateTime::fromMSecsSinceEpoch(msecs), QFileDevice::FileModificationTime);
+}
 
 CColorF colorFrom8(NLMISC::CRGBA c)
 {
@@ -277,16 +289,6 @@ void CAssimpBackend::bindMaterial(const CMeshUtilsMaterial &info, NL3D::CMateria
 		addLines(bound.Problems, SeverityInfo, undetermined);
 		addLines(bound.Problems, SeverityWarning, entry->Warnings);
 	}
-	else if (info.Binding == MeshUtilsMaterialSceneMeta)
-	{
-		std::vector<std::string> undetermined;
-		importFromBuiltMaterial(material, info.Name, bound.Params, undetermined);
-		bound.Binding = BindingImported;
-		bound.Problems.push_back(SProblem(SeverityInfo, ProblemLoad,
-		    "Imported from the model's legacy .nelmeta file: what the built material does not determine has the values of a new material. "
-		    "Saving writes the material into the sidecar, which the shape process prefers."));
-		addLines(bound.Problems, SeverityInfo, undetermined);
-	}
 	else
 	{
 		bound.Params = seedFromConversion(material, info.Name);
@@ -308,6 +310,10 @@ void CAssimpBackend::bindMaterial(const CMeshUtilsMaterial &info, NL3D::CMateria
 			bound.Problems.push_back(SProblem(SeverityWarning, ProblemLoad,
 			    "The built nel_* keys of the sidecar entry differ from what its nel_material_script object builds (the sidecar was changed "
 			    "outside the editor): the view shows what the script object builds, and saving writes the built keys from it."));
+		if (bound.Binding == BindingConverted && materialBytes(built) != materialBytes(material))
+			bound.Problems.push_back(SProblem(SeverityInfo, ProblemLoad,
+			    "The view shows the NeL Material made from the model's material. Until it is edited and saved, the shape process "
+			    "converts the model's material itself, which builds a different material."));
 		material = built;
 		bound.Ok = true;
 	}
@@ -320,25 +326,36 @@ void CAssimpBackend::bindMaterial(const CMeshUtilsMaterial &info, NL3D::CMateria
 	m_Bound[info.Index] = bound;
 }
 
+bool CAssimpBackend::nodePartUsable(std::string &problem) const
+{
+	NLGLTF::CJsonValue json;
+	if (!json.parse(m_Sidecar.RootJson))
+	{
+		problem = "it does not parse again";
+		return false;
+	}
+	NLPIPELINE::CToolLogger quiet;
+	TNodePropertiesMap nodes;
+	std::vector<std::string> told;
+	if (readNodeSidecar(json, m_SidecarPath, nodes, quiet, m_Path, &told))
+		return true;
+	problem = told.empty() ? std::string("no reason given") : told.back();
+	return false;
+}
+
 bool CAssimpBackend::importAndBuild(CMeshUtilsScene &scene, QString &error)
 {
 	CMeshUtilsSettings settings;
 	settings.SourceFilePath = m_Path;
 	settings.MaterialHook = this;
+	// The import reads the model's sidecar as the shape process does (its node properties decide which
+	// nodes give shapes); one that is damaged is left out (load() said why)
+	settings.ModelSidecar = m_UseModelSidecar;
 	bool imported = false;
 	try
 	{
+		// what the project configuration (nel.cfg) cannot give does not stop the import: scene.messages()
 		imported = importScene(scene, settings);
-	}
-	catch (const NLMISC::EConfigFile &e)
-	{
-		// The import reads the project configuration (nel.cfg) first, and its reader throws on a damaged
-		// file (a missing Identifier, a syntax error): no generic model imports until it is repaired
-		NLPIPELINE::CProjectConfig::release();
-		error = QString("Importing '%1' stopped, because the project configuration cannot be read: %2. The import of a model reads "
-		                "graphics/nel.cfg: repair the file.")
-		            .arg(fromUtf8(m_Path), QString::fromUtf8(e.what()));
-		return false;
 	}
 	catch (const NLMISC::Exception &e)
 	{
@@ -410,10 +427,22 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 			                                "or move it away, then open the model again.")
 			                            .arg(result.SidecarPath);
 	}
+	m_UseModelSidecar = m_NelSource || m_Sidecar.clean();
+	std::string nodeProblem;
+	if (!m_NelSource && m_Sidecar.Exists && m_Sidecar.clean() && !nodePartUsable(nodeProblem))
+	{
+		// The editor does not own the nodes: they stay as they are when it saves
+		m_UseModelSidecar = false;
+		result.Messages.push_back(SProblem(SeverityError, ProblemLoad,
+		    QString("The shape process cannot use the sidecar: %1").arg(fromUtf8(nodeProblem)),
+		    "Repair the node part of the sidecar; the view shows the model without the properties of its nodes until then."));
+	}
 
 	CMeshUtilsScene scene;
 	if (!importAndBuild(scene, result.Error))
 		return false;
+	for (size_t i = 0; i < scene.messages().size(); ++i)
+		result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad, fromUtf8(scene.messages()[i])));
 	m_Materials = scene.materials();
 
 	// The nodes: one per material of the model, in its order; the id is the material index + 1
@@ -612,33 +641,81 @@ bool CAssimpBackend::save(const CDocument &document, QString &error)
 		error = "This glTF was written by the .max converter: its materials are saved in the .max file.";
 		return false;
 	}
-	// Built in place
+	m_SaveMessages.clear();
+	// The sidecar as the save found it: the one it replaces, and what is put back when the replace
+	// cannot be verified
+	const QFileInfo target(fromUtf8(m_SidecarPath));
+	const bool existed = target.exists();
+	std::string before;
+	if (existed && !readFileBytes(m_SidecarPath, before))
+	{
+		error = QString("The sidecar '%1' cannot be read: check that it is not locked, then save again.").arg(target.filePath());
+		return false;
+	}
+	const SFileStamp beforeStamp = SFileStamp::of(target.filePath());
+
+	// A load and a save never change the meaning of a material nobody edited. An edited material, and
+	// one whose entry has the authoring record already, is written with its record and freshly built
+	// keys; a converted one nobody edited gets no entry (the shape process converts it as before); an
+	// imported entry nobody edited is written back as it was, as is the entry of a material whose
+	// parameters do not build (it is never written wrong, and the others are saved)
 	const std::vector<TNodeId> &top = document.topLevel();
 	std::vector<SSidecarMaterial> materials;
 	materials.reserve(top.size());
+	bool bindable = false;
 	for (size_t i = 0; i < top.size(); ++i)
 	{
 		const CMaterialNode *node = document.node(top[i]);
 		if (!node || node->binding() == BindingUnnamed || node->binding() == BindingDuplicate)
 			continue;
-		materials.push_back(SSidecarMaterial());
-		SSidecarMaterial &m = materials.back();
+		bindable = true;
+		const bool edited = document.isEditedSinceLoad(top[i]);
+		if (!edited && node->binding() == BindingConverted)
+			continue;
+		SSidecarMaterial m;
 		m.Name = toUtf8(node->name());
 		m.Params = node->params();
 		// what the entry holds besides what the editor writes stays
-		if (const SSidecarEntry *entry = m_Sidecar.find(m.Name))
+		const SSidecarEntry *entry = m_Sidecar.find(m.Name);
+		if (entry)
 			m.Previous = entry->Json;
+		if (!edited && node->binding() == BindingImported && entry)
+		{
+			m.Verbatim = true;
+			materials.push_back(m);
+			continue;
+		}
 		std::vector<std::string> errors;
 		if (!buildForShapes(m.Params, m.Built, errors))
 		{
-			error = QString("The material '%1' does not build: %2").arg(node->name(), fromUtf8(errors.empty() ? std::string() : errors[0]));
-			return false;
+			const QString why = fromUtf8(errors.empty() ? std::string() : errors[0]);
+			if (entry)
+			{
+				m.Verbatim = true;
+				materials.push_back(m);
+				m_SaveMessages << QString("The material '%1' was not written: its parameters do not build (%2). Its entry in the sidecar is "
+				                          "kept as it was; repair the entry in the sidecar.")
+				                      .arg(node->name(), why);
+			}
+			else
+			{
+				m_SaveMessages << QString("The material '%1' was not written: its parameters do not build (%2). It has no entry in the "
+				                          "sidecar; the shape process converts the model's material.")
+				                      .arg(node->name(), why);
+			}
+			continue;
 		}
+		materials.push_back(m);
 	}
-	if (materials.empty())
+	if (!bindable)
 	{
 		error = "The model has no material a sidecar entry can be bound to (they have no name, or names that repeat): nothing to save.";
 		return false;
+	}
+	if (materials.empty() && m_KeptEntries.empty() && !existed)
+	{
+		// no edit changes a material, and there is no sidecar: there is nothing to write
+		return true;
 	}
 
 	std::string text, err;
@@ -650,8 +727,7 @@ bool CAssimpBackend::save(const CDocument &document, QString &error)
 
 	// A read-only sidecar is one that is not to be changed (not checked out): the replace would go
 	// through, so the save stops here
-	const QFileInfo target(fromUtf8(m_SidecarPath));
-	if (target.exists() && !target.isWritable())
+	if (existed && !target.isWritable())
 	{
 		error = QString("The sidecar '%1' is read-only: make it writable (or check it out), then save again.").arg(target.filePath());
 		return false;
@@ -679,7 +755,16 @@ bool CAssimpBackend::save(const CDocument &document, QString &error)
 			for (size_t i = 0; i < materials.size() && mismatch.isEmpty(); ++i)
 			{
 				TMaterialMap::const_iterator it = loaded.find(materials[i].Name);
-				if (it == loaded.end())
+				const SSidecarEntry *entry = m_Sidecar.find(materials[i].Name);
+				if (materials[i].Verbatim)
+				{
+					// an entry written back as it was builds what it built before (one without built
+					// keys, which the loader skips, too)
+					if (entry && entry->Built
+					    && (it == loaded.end() || materialBytes(*it->second) != materialBytes(*entry->Built)))
+						mismatch = QString("the shape process's loader builds another material for '%1' than before").arg(fromUtf8(materials[i].Name));
+				}
+				else if (it == loaded.end())
 					mismatch = QString("the shape process's loader does not find the material '%1' in it").arg(fromUtf8(materials[i].Name));
 				else if (materialBytes(*it->second) != materialBytes(materials[i].Built))
 					mismatch = QString("the shape process's loader builds another material for '%1' than the editor").arg(fromUtf8(materials[i].Name));
@@ -708,6 +793,13 @@ bool CAssimpBackend::save(const CDocument &document, QString &error)
 		for (size_t i = 0; i < materials.size() && mismatch.isEmpty(); ++i)
 		{
 			const SSidecarEntry *entry = back.find(materials[i].Name);
+			if (materials[i].Verbatim)
+			{
+				const SSidecarEntry *was = m_Sidecar.find(materials[i].Name);
+				if (!entry || !was || entry->Json != was->Json)
+					mismatch = QString("the entry of '%1' is not as it was").arg(fromUtf8(materials[i].Name));
+				continue;
+			}
 			if (!entry || !entry->HasScript)
 			{
 				mismatch = QString("the material '%1' has no nel_material_script object in it").arg(fromUtf8(materials[i].Name));
@@ -727,6 +819,14 @@ bool CAssimpBackend::save(const CDocument &document, QString &error)
 			}
 		}
 	}
+	// the sidecar has not changed since the save began (another program may have saved it meanwhile)
+	if (mismatch.isEmpty())
+	{
+		std::string now;
+		const bool exists = QFileInfo::exists(target.filePath());
+		if (exists != existed || (exists && (!readFileBytes(m_SidecarPath, now) || now != before)))
+			mismatch = "it changed on disk while it was being saved (another program saved it); reload it, or save again to overwrite it";
+	}
 	if (!mismatch.isEmpty())
 	{
 		NLMISC::CFile::deleteFile(temp);
@@ -741,7 +841,25 @@ bool CAssimpBackend::save(const CDocument &document, QString &error)
 	std::string onDisk;
 	if (!readFileBytes(m_SidecarPath, onDisk) || onDisk != text)
 	{
-		error = QString("'%1' does not hold what was written after the save: check the disk and save again.").arg(fromUtf8(m_SidecarPath));
+		// the file from before goes back, with its time, so that the document does not take it for a
+		// change by another program
+		std::string restoreError;
+		bool restored;
+		if (existed)
+		{
+			restored = writeFileReplacing(m_SidecarPath, before, restoreError);
+			if (restored && beforeStamp.Exists)
+				restored = setModificationTime(target.filePath(), beforeStamp.Modified);
+		}
+		else
+		{
+			restored = NLMISC::CFile::deleteFile(m_SidecarPath) || !QFileInfo::exists(target.filePath());
+		}
+		error = restored ? QString("'%1' did not hold what was written after the save, and is as before now: check the disk and save again.")
+		                       .arg(fromUtf8(m_SidecarPath))
+		                 : QString("'%1' does not hold what was written after the save, and the file from before could not be put back (%2): "
+		                           "check the disk, then save again.")
+		                       .arg(fromUtf8(m_SidecarPath), fromUtf8(restoreError));
 		return false;
 	}
 	// the next save starts from what is on disk now

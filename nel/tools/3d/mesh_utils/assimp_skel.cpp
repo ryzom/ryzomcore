@@ -53,7 +53,7 @@ static bool nameEqualsCi(const char *a, const char *b)
 }
 
 // Search the aiNode tree for the first node whose name matches (case-insensitive). Used to
-// locate "Bip01" as the skeleton root when scene_meta doesn't declare one.
+// locate "Bip01" as the skeleton root.
 static const aiNode *findByNameCi(const aiNode *node, const char *target)
 {
 	if (node->mName.length && nameEqualsCi(node->mName.C_Str(), target)) return node;
@@ -65,21 +65,18 @@ static const aiNode *findByNameCi(const aiNode *node, const char *target)
 	return NULL;
 }
 
-// Locate the root of the bone hierarchy. Priority: (1) scene_meta node flagged TBoneRoot,
-// (2) case-insensitive "Bip01" descendant of the scene root, (3) NULL (no skeleton to emit).
+// Locate the root of the bone hierarchy. Priority: (1) the node the sidecar makes the root
+// (nel_skeleton_root), (2) case-insensitive "Bip01" descendant of the scene root, (3) NULL (no
+// skeleton to emit).
 static const aiNode *findSkelRoot(CMeshUtilsContext &context)
 {
-	// (1) Explicit TBoneRoot
 	for (TNodeContextMap::iterator it(context.Nodes.begin()), end(context.Nodes.end()); it != end; ++it)
 	{
-		CNodeMeta &meta = context.SceneMeta.Nodes[it->first];
-		if (meta.ExportBone == TBoneRoot && it->second.InternalNode)
+		const CNodeProperties *properties = findNodeProperties(context.NodeProperties, it->first);
+		if (properties && properties->SkeletonRoot && it->second.InternalNode)
 			return it->second.InternalNode;
 	}
-	// (2) Bip01 by name (case-insensitive)
-	const aiNode *bip = findByNameCi(context.InternalScene->mRootNode, "Bip01");
-	if (bip) return bip;
-	return NULL;
+	return findByNameCi(context.InternalScene->mRootNode, "Bip01");
 }
 
 // Extract the basis vectors I, J, K and translation P from an aiMatrix4x4 as NLMISC::CVector.
@@ -191,13 +188,19 @@ static void walkSkelNode(CMeshUtilsContext &context, const aiNode *node,
 	}
 	realRot.normalize();
 
-	// Read NeL-specific per-bone flags from extras when present (also gated by IgnoreNelExtras).
+	// Read NeL-specific per-bone flags from extras when present (also gated by IgnoreNelExtras), then
+	// from the sidecar, which wins
 	if (!context.Settings.IgnoreNelExtras)
 	{
 		bool metaUnherit;
 		if (getNelBoolMeta(node, "nel_unheritScale", metaUnherit)) b.UnheritScale = metaUnherit;
 		float metaLod;
 		if (getNelFloatMeta(node, "nel_lodDisableDistance", metaLod)) b.LodDisableDistance = metaLod;
+	}
+	if (const CNodeProperties *properties = findNodeProperties(context.NodeProperties, node->mName.C_Str()))
+	{
+		if (properties->HasUnheritScale) b.UnheritScale = properties->UnheritScale;
+		if (properties->HasLodDisableDistance) b.LodDisableDistance = properties->LodDisableDistance;
 	}
 
 	// Build local matrix and accumulate world (float, matching pipeline_max_export_skel default).

@@ -101,7 +101,7 @@ void makeTestProject(const CScratchDir &scratch)
 	                           << "project/graphics/characters/fyros/fy_cape.fbx"
 	                           << "project/graphics/characters/fyros/notes.txt"
 	                           << "project/graphics/characters/fyros/tree.obj"
-	                           << "project/graphics/characters/fyros/tree.obj.materials.gltf"
+	                           << "project/graphics/characters/fyros/tree.obj.nel.gltf"
 	                           << "project/graphics/characters/matis/"
 	                           << "project/graphics/landscape/canopy.max"
 	                           << "project/graphics/.svn/entries"

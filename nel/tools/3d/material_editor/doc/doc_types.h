@@ -56,7 +56,7 @@ enum TDocumentKind
 	/// A .max scene: its materials are edited inside the file.
 	DocumentMax,
 	/// Any model file assimp reads: the file stays untouched, its materials are saved in the sidecar
-	/// '<model file name>.materials.gltf' beside it.
+	/// '<model file name>.nel.gltf' beside it.
 	DocumentAssimp
 };
 

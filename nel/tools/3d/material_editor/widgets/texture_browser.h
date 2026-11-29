@@ -83,6 +83,9 @@ public:
 	int loadedCount() const;
 	/// The generation of the work for the folder shown
 	quint64 generation() const { return m_Generation; }
+	/// Device pixels per pixel of the thumbnails (their size over the 128 pixels of the grid's box): a
+	/// thumbnail made at the display scale is drawn sharp at its logical size
+	void setThumbnailPixelRatio(qreal ratio) { m_PixelRatio = ratio; }
 
 	int rowCount(const QModelIndex &parent = QModelIndex()) const override;
 	QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
@@ -111,6 +114,7 @@ private:
 	CThumbnailProvider *m_Provider;
 	QString m_Directory;
 	quint64 m_Generation = 0;
+	qreal m_PixelRatio = 1.0;
 	mutable QVector<SEntry> m_Entries;
 	QHash<QString, int> m_Rows;
 };
@@ -149,7 +153,7 @@ public:
 signals:
 	/// A file was chosen with a double click or Enter
 	void fileActivated(const QString &absolutePath);
-	/// The selection changed; the path is empty when nothing is selected
+	/// The selected file changed, by any means (the path is empty when nothing is selected)
 	void currentFileChanged(const QString &absolutePath);
 	void errorOccurred(const QString &message);
 
@@ -158,7 +162,7 @@ protected:
 
 private slots:
 	void onDoubleClicked(const QModelIndex &index);
-	void onCurrentChanged();
+	void onSelectionChanged();
 
 private:
 	QString pathOf(const QModelIndex &proxyIndex) const;
@@ -166,6 +170,7 @@ private:
 	CTextureListModel *m_Model = nullptr;
 	QSortFilterProxyModel *m_Proxy = nullptr;
 	QString m_Filter;
+	QString m_SelectedFile; ///< what currentFileChanged last said
 };
 
 } // namespace NLMTLUI

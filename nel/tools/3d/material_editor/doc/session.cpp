@@ -119,14 +119,25 @@ bool CSession::init(const QString &root, const QString &graphics, QString *error
 	// of it stays in the process-wide search paths
 	std::vector<std::string> folders;
 	m_ConfigError.clear();
-	const std::string config = toUtf8(m_Graphics) + "/nel.cfg";
+	const QString configPath = QDir(m_Graphics).filePath("nel.cfg");
+	const std::string config = toUtf8(configPath);
 	try
 	{
-		if (NLPIPELINE::CProjectConfig::init(config, (NLPIPELINE::CProjectConfig::Flags)0, true))
+		// Exactly this file: the configuration reader looks in the parent folders for one when the file is
+		// not there, and a folder above the graphics folder may belong to another project
+		std::vector<std::string> problems;
+		if (QFileInfo(configPath).isFile() && NLPIPELINE::CProjectConfig::init(config, (NLPIPELINE::CProjectConfig::Flags)0, true))
+		{
 			NLPIPELINE::CProjectConfig::getDatabaseTextureSearchPaths(folders);
+			NLPIPELINE::CProjectConfig::getProblems(problems);
+		}
 		else
+		{
 			m_ConfigError = QString("'%1' does not exist: textures are found by their paths only, not by their names in the texture folders.")
 			                    .arg(fromUtf8(config));
+		}
+		for (size_t i = 0; i < problems.size(); ++i)
+			m_ConfigError += (m_ConfigError.isEmpty() ? QString() : QString(" ")) + fromUtf8(problems[i]) + ".";
 	}
 	catch (const NLMISC::Exception &e)
 	{

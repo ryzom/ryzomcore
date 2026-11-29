@@ -103,8 +103,11 @@ signals:
 	/// A click of the left button (pressed and released without moving): the pixel, in device
 	/// pixels of the view.
 	void clicked(const QPoint &pixel);
+	/// The display scale of the view changed (another monitor, the scale of the system).
+	void pixelRatioChanged(qreal ratio);
 
 protected:
+	bool event(QEvent *event) override;
 	void showEvent(QShowEvent *event) override;
 	void hideEvent(QHideEvent *event) override;
 	void resizeEvent(QResizeEvent *event) override;
@@ -121,6 +124,8 @@ private:
 	void updateTimer();
 	void renderFrame();
 	QSize devicePixelSize() const;
+	/// The drawing size of the driver, and of the hidden window, after the size and the display scale.
+	void updateDrawingSize();
 	void updateCursor(Qt::MouseButtons buttons, Qt::KeyboardModifiers modifiers);
 
 	/// Before m_Core: the core releases its driver while the window still exists.
@@ -135,6 +140,7 @@ private:
 	bool m_CreationTried = false;
 	QString m_Problem;
 	QWidget *m_WatchedWindow = nullptr;
+	qreal m_PixelRatio = 1.0;
 	/// Where the left button went down, (-1, -1) when it is not down.
 	QPoint m_LeftPress = QPoint(-1, -1);
 };

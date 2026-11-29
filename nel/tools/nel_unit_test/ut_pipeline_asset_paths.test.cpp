@@ -95,6 +95,9 @@ TEST_F(CUTAssetPaths, FindProjectRoot)
 	EXPECT_EQ(m_Root, CAssetPaths::findProjectRoot(m_Graphics + "Stuff/Fyros/Max/house.max"));
 	EXPECT_EQ(m_Root, CAssetPaths::findProjectRoot(m_Graphics + "Stuff/Fyros"));
 	EXPECT_EQ(m_Root, CAssetPaths::findProjectRoot(m_Root));
+	const std::string enclosing = NLUTPIPELINE::enclosingProject(m_Scratch.dir());
+	if (!enclosing.empty())
+		GTEST_SKIP() << "the scratch folder lies in the project " << enclosing << ", so a folder outside every project cannot be tried";
 	EXPECT_EQ(std::string(), CAssetPaths::findProjectRoot(m_Scratch.dir()));
 }
 

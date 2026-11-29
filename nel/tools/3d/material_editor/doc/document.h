@@ -43,6 +43,7 @@
 #include <QList>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 
 #include <map>
 #include <memory>
@@ -110,7 +111,7 @@ public:
 	/// The model file, absolute, '/' separators.
 	const QString &path() const { return m_Path; }
 	TDocumentKind kind() const { return m_Kind; }
-	/// Assimp files: the sidecar '<model file name>.materials.gltf' beside the model (it may not exist
+	/// Assimp files: the sidecar '<model file name>.nel.gltf' beside the model (it may not exist
 	/// yet). Empty for .max files.
 	const QString &sidecarPath() const { return m_SidecarPath; }
 
@@ -271,6 +272,12 @@ public:
 	std::vector<SNodeChanges> changesSinceLoad() const;
 	/// The parameters of a node as they were loaded (NULL for a node that was not loaded).
 	const NLMTL::CMaterialParams *loadedParams(TNodeId id) const;
+	/// The parameters or the name of a node differ from the load or the last save (undoing every edit
+	/// makes it unedited again); a node that was not loaded is edited.
+	bool isEditedSinceLoad(TNodeId id) const;
+	/// What the last save said besides success or failure, one line each: what it kept as it was and
+	/// why (a sidecar entry whose parameters do not build). Empty before a save.
+	const QStringList &lastSaveMessages() const { return m_SaveMessages; }
 
 	/// The material trees of two documents compared field by field (CMaterialNode::sameContent),
 	/// the top-level order included; difference receives the first difference.
@@ -315,6 +322,8 @@ private:
 	/// loads. loaded() or loadFailed() follow from the event loop.
 	void startBackgroundLoad();
 	bool finishLoad(bool ok, SLoadResult &result, QString *error);
+	/// The stamps of the files the backend is about to read (m_ReadStamps).
+	void stampBeforeRead();
 	struct SLoadJob;
 	void finishBackgroundLoad(const std::shared_ptr<SLoadJob> &job);
 	void takeLoadResult(SLoadResult &result);
@@ -353,6 +362,9 @@ private:
 	TNodeId m_LastId;
 
 	std::map<QString, SFileStamp> m_Stamps;
+	/// Taken before the backend reads the files, given to m_Stamps when the load ends.
+	std::map<QString, SFileStamp> m_ReadStamps;
+	QStringList m_SaveMessages;
 
 	QUndoStack *m_UndoStack;
 	int m_LastInteraction;

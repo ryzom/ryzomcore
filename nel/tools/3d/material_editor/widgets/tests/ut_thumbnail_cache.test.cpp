@@ -424,25 +424,27 @@ TEST(CUTMtlThumbnailCache, aFolderThatCannotBeCreatedIsReportedOnceAndThumbnails
 	EXPECT_EQ((QStringList() << QStringLiteral("a.png") << QStringLiteral("b.png") << QStringLiteral("blocked")), files);
 }
 
-TEST(CUTMtlThumbnailCache, aCacheFileThatCannotBeWrittenIsReportedOnceAndTheCacheIsOff)
+TEST(CUTMtlThumbnailCache, aCacheFileThatCannotBeWrittenIsReportedAndTheCacheStaysOn)
 {
 	SFixture f;
 	ASSERT_TRUE(writePng(f.source(QStringLiteral("a.png")), 50, 50, 1));
 	ASSERT_TRUE(writePng(f.source(QStringLiteral("b.png")), 60, 60, 2));
-	// the folder exists, and a folder sits where the cache file of a.png has to be
+	// the folder exists, and a folder sits where the cache file of a.png has to be (as a file another
+	// program holds)
 	ASSERT_TRUE(QDir().mkpath(f.Cache.cacheFilePath(f.source(QStringLiteral("a.png")))));
 
 	const SThumbnail first = f.Cache.thumbnail(f.source(QStringLiteral("a.png")));
 	EXPECT_FALSE(first.Broken);
 	ASSERT_EQ(1, f.Errors.size());
 	EXPECT_TRUE(f.Errors[0].contains(QDir::toNativeSeparators(f.Cache.cacheFilePath(f.source(QStringLiteral("a.png")))))) << "it names the file: " << qPrintable(f.Errors[0]);
-	EXPECT_FALSE(f.Cache.isCacheUsable());
+	EXPECT_FALSE(f.Errors[0].contains(QStringLiteral("another cache folder"))) << "no remedy the tool does not offer";
+	EXPECT_TRUE(f.Cache.isCacheUsable()) << "one file says nothing of the others";
 
 	const SThumbnail second = f.Cache.thumbnail(f.source(QStringLiteral("b.png")));
 	EXPECT_FALSE(second.Broken);
-	EXPECT_FALSE(second.FromCache);
-	EXPECT_EQ(1, f.Errors.size()) << "no second report";
-	EXPECT_FALSE(QFileInfo(f.Cache.cacheFilePath(f.source(QStringLiteral("b.png")))).isFile()) << "after the failure nothing more is written";
+	EXPECT_EQ(1, f.Errors.size());
+	EXPECT_TRUE(QFileInfo(f.Cache.cacheFilePath(f.source(QStringLiteral("b.png")))).isFile()) << "the other thumbnails are cached";
+	EXPECT_TRUE(f.Cache.thumbnail(f.source(QStringLiteral("b.png"))).FromCache);
 }
 
 TEST(CUTMtlThumbnailCache, noCacheFolderMeansMemoryOnlyWithoutAnError)

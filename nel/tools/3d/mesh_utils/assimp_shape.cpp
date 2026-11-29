@@ -108,7 +108,7 @@ void assimpBuildBaseMesh(CMeshBase::CMeshBaseBuild &buildBaseMesh, CMeshUtilsCon
 		}
 		else
 		{
-			buildBaseMesh.Materials[mi] = *context.SceneMeta.Materials[amname.C_Str()];
+			buildBaseMesh.Materials[mi] = *context.Materials[amname.C_Str()];
 		}
 	}
 

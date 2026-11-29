@@ -67,6 +67,9 @@ public:
 	static std::string getProjectRoot();
 	/// The entries of DatabaseTextureSearchPaths of every loaded configuration, in order, as absolute standardized directories (relative entries are relative to the directory of their 'nel.cfg'), each once. Whether init was given the DatabaseTextureSearchPaths flag does not matter.
 	static void getDatabaseTextureSearchPaths(std::vector<std::string> &paths);
+	/// What the last init found in the loaded configurations and could not use, one line per problem naming the file and the remedy:
+	/// a 'nel.cfg' without a string Identifier is used for everything else, but sets no environment variable and is merged with no other configuration. Empty after release.
+	static void getProblems(std::vector<std::string> &problems);
 
 private:
 	static void cleanup();
@@ -87,6 +90,7 @@ private:
 
 	static std::vector<TPathString> s_ConfigPaths;
 	static std::vector<NLMISC::CConfigFile *> s_ConfigFiles;
+	static std::vector<std::string> s_Problems;
 
 };
 
