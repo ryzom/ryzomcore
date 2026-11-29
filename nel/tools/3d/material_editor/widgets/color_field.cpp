@@ -33,29 +33,10 @@
 #include <QPainter>
 
 #include "widgets/color_math.h"
+#include "widgets/paint_util.h"
 #include "widgets/qt_compat.h"
 
 namespace NLMTLUI {
-
-namespace {
-
-int clampByte(int value)
-{
-	return std::max(0, std::min(255, value));
-}
-
-void drawSunkenFrame(QPainter &painter, const QRect &inner, const QPalette &palette)
-{
-	const QRect frame = inner.adjusted(-1, -1, 1, 1);
-	painter.setPen(palette.color(QPalette::Mid));
-	painter.drawLine(frame.topLeft(), frame.topRight());
-	painter.drawLine(frame.topLeft(), frame.bottomLeft());
-	painter.setPen(palette.color(QPalette::Light));
-	painter.drawLine(frame.bottomLeft(), frame.bottomRight());
-	painter.drawLine(frame.topRight(), frame.bottomRight());
-}
-
-} // namespace
 
 CColorField::CColorField(QWidget *parent)
     : QWidget(parent)
@@ -73,8 +54,8 @@ QRect CColorField::fieldRect() const
 QPoint CColorField::positionOf(int hue, int blackness) const
 {
 	const QRect field = fieldRect();
-	const int x = field.left() + int(clampByte(hue) / 255.0 * (field.width() - 1) + 0.5);
-	const int y = field.top() + int(clampByte(blackness) / 255.0 * (field.height() - 1) + 0.5);
+	const int x = field.left() + int(ColorMath::clamp255(hue) / 255.0 * (field.width() - 1) + 0.5);
+	const int y = field.top() + int(ColorMath::clamp255(blackness) / 255.0 * (field.height() - 1) + 0.5);
 	return QPoint(x, y);
 }
 
@@ -83,14 +64,14 @@ void CColorField::valuesAt(const QPoint &pos, int &hue, int &blackness) const
 	const QRect field = fieldRect();
 	const double unitX = field.width() <= 1 ? 0.0 : double(pos.x() - field.left()) / (field.width() - 1);
 	const double unitY = field.height() <= 1 ? 0.0 : double(pos.y() - field.top()) / (field.height() - 1);
-	hue = clampByte(int(std::max(0.0, std::min(1.0, unitX)) * 255.0 + 0.5));
-	blackness = clampByte(int(std::max(0.0, std::min(1.0, unitY)) * 255.0 + 0.5));
+	hue = ColorMath::clamp255(int(std::max(0.0, std::min(1.0, unitX)) * 255.0 + 0.5));
+	blackness = ColorMath::clamp255(int(std::max(0.0, std::min(1.0, unitY)) * 255.0 + 0.5));
 }
 
 void CColorField::setPosition(int hue, int blackness)
 {
-	hue = clampByte(hue);
-	blackness = clampByte(blackness);
+	hue = ColorMath::clamp255(hue);
+	blackness = ColorMath::clamp255(blackness);
 	if (hue == m_Hue && blackness == m_Blackness)
 		return;
 	m_Hue = hue;
@@ -100,7 +81,7 @@ void CColorField::setPosition(int hue, int blackness)
 
 void CColorField::setWhiteness(int whiteness)
 {
-	whiteness = clampByte(whiteness);
+	whiteness = ColorMath::clamp255(whiteness);
 	if (whiteness == m_Whiteness)
 		return;
 	m_Whiteness = whiteness;

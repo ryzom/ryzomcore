@@ -34,6 +34,7 @@
 #include <QPainter>
 #include <QPolygon>
 
+#include "widgets/paint_util.h"
 #include "widgets/qt_compat.h"
 
 namespace NLMTLUI {
@@ -148,14 +149,7 @@ void CGradientSlider::paintEvent(QPaintEvent *event)
 	}
 	painter.drawImage(strip.topLeft(), image);
 
-	// sunken frame around the strip
-	const QRect frame = strip.adjusted(-1, -1, 1, 1);
-	painter.setPen(palette().color(QPalette::Mid));
-	painter.drawLine(frame.topLeft(), frame.topRight());
-	painter.drawLine(frame.topLeft(), frame.bottomLeft());
-	painter.setPen(palette().color(QPalette::Light));
-	painter.drawLine(frame.bottomLeft(), frame.bottomRight());
-	painter.drawLine(frame.topRight(), frame.bottomRight());
+	drawSunkenFrame(painter, strip, palette());
 
 	// the marker: a small triangle pointing at the value from below (horizontal) or from the right (vertical)
 	const int position = positionOf(m_Value);
