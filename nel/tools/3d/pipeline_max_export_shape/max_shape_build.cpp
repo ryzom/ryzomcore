@@ -28,6 +28,7 @@
 #include <nel/misc/types_nl.h>
 #include "max_shape_build.h"
 
+#include <nel/misc/atomic.h>
 #include <nel/misc/common.h>
 
 #include <nel/3d/mesh.h>
@@ -969,7 +970,8 @@ void beginLightmapScene(const SSceneNodes &nodes, LMSCENE::SCollector &collector
 }
 
 void finishLightmapScene(CSceneClassContainer *ssc, const SSceneNodes &nodes, SNodeTMCache &tmCache,
-    bool exportLighting, const std::string &projectName, LMSCENE::SCollector &collector)
+    bool exportLighting, const std::string &projectName, LMSCENE::SCollector &collector,
+    const NLMISC::CAtomicInt *cancel, ILightmapSceneProgress *progress, uint stepBase, uint stepTotal)
 {
 	const std::vector<INode *> &allNodes = nodes.AllNodes;
 
@@ -1024,6 +1026,10 @@ void finishLightmapScene(CSceneClassContainer *ssc, const SSceneNodes &nodes, SN
 	SBuildStats occStats; // throwaway (occluder eval failures don't count as skips)
 	for (uint i = 0; i < allNodes.size(); ++i)
 	{
+		if (cancel && cancel->load())
+			break;
+		if (progress)
+			progress->steps(stepBase + i, stepTotal);
 		INode &node = *allNodes[i];
 		CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
 		if (!n) continue;
@@ -1083,8 +1089,13 @@ bool collectLightmapScene(PMAXLOAD::SLoadedMax &scene, const std::string &projec
 	SBuildOptions buildOptions;
 	buildOptions.ExportLighting = options.ExportLighting;
 	SBuildStats stats;
+	const uint steps = (uint)nodes.AllNodes.size() * 2;
 	for (uint i = 0; i < nodes.AllNodes.size(); ++i)
 	{
+		if (options.Cancel && options.Cancel->load())
+			return false;
+		if (options.Progress)
+			options.Progress->steps(i, steps);
 		INode &node = *nodes.AllNodes[i];
 		if (!shapeProcessExportsNode(node, nodes))
 			continue;
@@ -1094,7 +1105,12 @@ bool collectLightmapScene(PMAXLOAD::SLoadedMax &scene, const std::string &projec
 	}
 	if (collector.Scene.Receivers.empty())
 		return false;
-	finishLightmapScene(ssc, nodes, tmCache, options.ExportLighting, projectName, collector);
+	finishLightmapScene(ssc, nodes, tmCache, options.ExportLighting, projectName, collector, options.Cancel, options.Progress,
+	    (uint)nodes.AllNodes.size(), steps);
+	if (options.Cancel && options.Cancel->load())
+		return false;
+	if (options.Progress)
+		options.Progress->steps(steps, steps);
 
 	std::swap(out.ProjectName, collector.Scene.ProjectName);
 	out.Lights.swap(collector.Scene.Lights);
