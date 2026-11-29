@@ -2,8 +2,8 @@
  * \file edit_interfaces.h
  * \brief What the panels and the view of the NeL Material Editor need from an open model: the
  * material being edited, the materials of the model, the model itself and the session of open
- * models. The document side implements them; CMemorySession is the implementation of the tests
- * and of --script.
+ * models. ui/document_binding.h implements them over the documents of doc/; the tests of the
+ * panels have one in memory (tests/memory_document.h).
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
