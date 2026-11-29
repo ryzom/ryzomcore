@@ -90,6 +90,12 @@ public:
 	bool highlightSelection() const;
 	void setHighlightSelection(bool highlight);
 
+	/// Where a glTF model that holds NeL data in neither place keeps it: in the file itself, or in its
+	/// sidecar (the default, which never rewrites the artist's file). The last choice of the Material
+	/// panel's selector.
+	bool nelDataInFile() const;
+	void setNelDataInFile(bool inFile);
+
 	/// Writes what is pending to the store.
 	void sync();
 

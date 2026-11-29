@@ -377,9 +377,33 @@ public:
 	/// what it could not keep in step); empty before a save and after one with nothing to say.
 	virtual QStringList saveMessages() const { return QStringList(); }
 
+	/// Where a model keeps the NeL data of its materials: the selector of the Material panel.
+	struct SStorageState
+	{
+		/// The model has the choice (a model read through assimp; a .max file holds its materials).
+		bool Shown = false;
+		/// The next save writes into the model file, else into the sidecar.
+		bool InFile = false;
+		/// The user may switch it; Reason says why not.
+		bool Enabled = false;
+		QString Reason;
+		/// What to know about the place (both hold data, the data moves on the next save).
+		QString Note;
+	};
+	virtual SStorageState storageState() const { return SStorageState(); }
+	/// Puts the data in the other place on the next save (one undo step). False with the reason.
+	virtual bool setStorageInFile(bool inFile, QString &error)
+	{
+		Q_UNUSED(inFile);
+		error = "This model has no choice of where its NeL data is saved.";
+		return false;
+	}
+
 signals:
 	/// The whole content was replaced (revert, reload): materials, nodes and the undo stack.
 	void contentReplaced();
+	/// storageState() changed.
+	void storageChanged();
 	void diskStateChanged(bool changed);
 	/// The shapes of these nodes were built again (previewNodes has them).
 	void nodesRebuilt(const QVector<quint32> &nodes);
@@ -414,6 +438,9 @@ public:
 	virtual QList<NLMTLUI::STextureFolder> textureFolders(const QString &modelPath) const = 0;
 	/// The folder the free browse entry of the dialog starts in: the graphics folder.
 	virtual QString textureBrowseBase() const = 0;
+	/// Where a glTF model that holds NeL data in neither place keeps it, for the models opened after the
+	/// call (the editor's setting): in the file itself, else in its sidecar.
+	virtual void setPreferredStorage(bool inFile) { Q_UNUSED(inFile); }
 
 signals:
 	void loadStarted(const QString &path);

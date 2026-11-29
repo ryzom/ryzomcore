@@ -35,6 +35,7 @@
 
 class CMaterialRollouts;
 class QAction;
+class QComboBox;
 class QFrame;
 class QLabel;
 class QPushButton;
@@ -95,14 +96,26 @@ public:
 	/// The buttons trigger these and follow their state; once, by the window that owns the actions.
 	void setActions(QAction *revert, QAction *save);
 
+	/// Where the shown model keeps its NeL data: the small selector of the header ("NeL data: in file /
+	/// sidecar"), disabled with the reason as its tooltip when the model has no choice, and the note under
+	/// it; hidden for a model without the choice (a .max file) and without a model.
+	void setStorage(const IEditorDocument::SStorageState &state);
+	QComboBox *storageSelector() const { return m_StorageSelector; }
+	QLabel *storageNote() const { return m_StorageNote; }
+
 signals:
 	void reloadRequested();
 	void overwriteRequested();
+	/// The user chose where the NeL data goes.
+	void storageRequested(bool inFile);
 
 private:
 	void updateState();
 
 	QPointer<IMaterialEditTarget> m_Target;
+	QWidget *m_StorageRow;
+	QComboBox *m_StorageSelector;
+	QLabel *m_StorageNote;
 	QLabel *m_Title;
 	QLabel *m_Message;
 	/// The text of m_Message without its colours.

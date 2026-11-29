@@ -279,6 +279,13 @@ public:
 	/// why (a sidecar entry whose parameters do not build). Empty before a save.
 	const QStringList &lastSaveMessages() const { return m_SaveMessages; }
 
+	/// Where the NeL data of the materials of an assimp model is saved: in the glTF model file itself or
+	/// in its sidecar (SMetadataStorage; Applies false for a .max file).
+	SMetadataStorage metadataStorage() const;
+	/// Moves the data to the other place on the next save (one undo step; nothing when it is there).
+	/// False, with the reason, when the document cannot (SMetadataStorage::CanChoose and Reason).
+	bool setMetadataStorage(bool inFile, QString *error = nullptr);
+
 	/// The material trees of two documents compared field by field (CMaterialNode::sameContent),
 	/// the top-level order included; difference receives the first difference.
 	bool contentEquals(const CDocument &other, QString *difference = nullptr) const;
@@ -306,6 +313,8 @@ signals:
 	void saved();
 	/// revert() reloaded the document.
 	void reverted();
+	/// Where the NeL data is saved changed (setMetadataStorage, its undo and redo).
+	void metadataStorageChanged();
 
 private:
 	friend class CSession;
@@ -337,6 +346,8 @@ private:
 	void setSubSlots(TNodeId multi, const std::vector<SSubSlot> &subSlots);
 	TNodeId allocateId() { return ++m_LastId; }
 	void notifyStructure();
+	/// The place of the NeL data (CMetadataStorageCommand).
+	void applyMetadataStorage(bool inFile);
 
 	bool pushParamsCommand(TNodeId id, const NLMTL::CMaterialParams &after, int interaction, const QString &text, bool macro, QString *error);
 	bool checkEditable(TNodeId id, QString *error) const;
@@ -373,6 +384,10 @@ private:
 	/// The load in the background; the document waits for it before it goes.
 	std::shared_ptr<SLoadJob> m_Job;
 };
+
+/// Where a glTF model that holds NeL data in neither place keeps it, for the documents loaded after the
+/// call (the editor's setting): in the file itself, else in its sidecar (the default).
+void setPreferredMetadataStorage(bool inFile);
 
 } /* namespace NLMTLDOC */
 

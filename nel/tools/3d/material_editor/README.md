@@ -2,7 +2,8 @@
 
 A Qt application that edits the NeL materials of the models in the graphics folder of a project:
 `.max` files in place, models of the other formats through a materials sidecar beside them
-(`<model>.nel.gltf`). The window has the Browse and Models panels, the NeL view with the Zone
+(`<model>.nel.gltf`), and a glTF model (`.gltf`, `.glb`) also in the extras of its own materials. The
+window has the Browse and Models panels, the NeL view with the Zone
 Painter's navigation, the Materials grid, the Multi/Sub-Object panel and the Material panel with the
 rollouts of the NeL Material script. The panels and the view work on the interfaces of
 `ui/edit_interfaces.h`; `ui/document_binding.*` implements them over the documents of `doc/`.
@@ -75,6 +76,7 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
 | Multi/Sub-Object | The slots with their stored material ids and on/off switches. The number of slots, their order and the switches are not editable: in a `.max` file they change with new objects of the scene, which the editor does not write; a generic model has no Multi/Sub-Object. |
 | View | `CSceneBinding`: the document's nodes, live materials, texture sets, the flash of the selection (View > Highlight Selection). View > Play Animation plays the default animations of the nodes, texture matrix tracks included, as the game does; a generic model's tracks are kept, not played (the game does not play them either). Water shapes are built again from the edited parameters, so water edits show; the exporter's output is unchanged. |
 | Saving | Save, Save All and Revert act on the documents, disabled with the reason as tooltip; dirty models have a star in Models and in the title bar; closing asks once for every unsaved model (Save All, Discard, Cancel); a file changed on disk shows a bar at the top of the Material panel (Reload, Overwrite). A sidecar keeps what the editor does not own (other glTF members, foreign keys of an entry) through a save; a read-only sidecar is not replaced; a damaged one makes the model read-only. |
+| NeL data | The header of the Material panel has the selector "NeL data: in file / sidecar" of the shown model (`IEditorDocument::storageState`). A glTF saves where its data is: in its own material extras, in the sidecar, or, with both, in the sidecar (which overrides the file; a note says so); with neither, where the setting says (`CEditorSettings::nelDataInFile`, the last choice, the sidecar by default). Switching is one undo step; the next save writes the data to the new place and takes it out of the old one (a sidecar left with nothing but an empty shell is removed, one with other content keeps it). A save into the file replaces only the extras of the written materials (`NLGLTF::CGltfExtrasPatch`); every other byte, the buffers and a `.glb`'s binary chunk stay. Another format keeps its data in the sidecar (the selector disabled, with the reason). A glTF of the `.max` converter keeps it in the file (its exact route reads no sidecar); the materials of its lightmapped shapes are read-only. |
 | Errors | `showError(text)` keeps a message in the status bar (and the log) until dismissed; `showHint(text)` is a passing message. |
 
 ## The view
@@ -226,7 +228,9 @@ does not look). The results of an untrusted editor come in nel_mcp's frame of co
 `ctest -R nl_material_editor` runs the four programs (with the externals and Qt on `PATH`):
 
 - `nl_material_editor_widgets_test`: the widgets and dialogs.
-- `nl_material_editor_doc_test`: documents, commands, backends, sidecar, probe.
+- `nl_material_editor_doc_test`: documents, commands, backends, sidecar, the NeL data in a glTF model
+  file, probe. The tests on the files of the `.max` converter read them from `NEL_GLTF_SAMPLE_DIR` and are
+  skipped without it.
 - `nl_material_editor_shell_test`: the window on the offscreen Qt platform with the real documents
   and real drivers drawing into a hidden native window (Windows): opening every kind of model,
   selection, editing every kind of control, undo, saving, the animation, water, the Multi/Sub-Object

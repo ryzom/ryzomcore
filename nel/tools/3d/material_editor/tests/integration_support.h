@@ -143,6 +143,8 @@ public:
 	bool start(QString &error);
 
 	CEditorApp *app() const { return m_App.get(); }
+	/// The settings of the run (a file of the scratch folder).
+	CEditorSettings &settings() { return m_Settings; }
 	CMainWindow *window() const;
 	CSessionController *controller() const;
 	CFakeTextureChooser &chooser() { return m_Chooser; }

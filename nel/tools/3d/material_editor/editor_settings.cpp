@@ -266,3 +266,14 @@ void CEditorSettings::setHighlightSelection(bool highlight)
 {
 	m_Store->setValue("view/highlightSelection", highlight);
 }
+
+bool CEditorSettings::nelDataInFile() const
+{
+	return switchValue(m_Store, "models/nelDataInFile", false, m_Problems);
+}
+
+void CEditorSettings::setNelDataInFile(bool inFile)
+{
+	m_Store->setValue("models/nelDataInFile", inFile);
+	emit changed();
+}

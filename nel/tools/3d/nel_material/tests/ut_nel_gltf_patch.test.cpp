@@ -566,7 +566,7 @@ TEST(NelGltfPatch, LayoutOfWhatIsInserted)
 	          "        \"nel_mtl\": 1,\r\n        \"nel_zbias\": 0.0\r\n      }\r\n    }\r\n  ]\r\n}\r\n",
 	    out);
 
-	// compact with the separators of the .max converter
+	// compact, with a space after each separator
 	const std::string compact = "{\"asset\": {\"version\": \"2.0\"}, \"materials\": [{\"name\": \"A\", \"extras\": {\"nel_mtl\": 1, \"nel_flags\": 4}}, {}]}";
 	CGltfExtrasPatch b;
 	ASSERT_TRUE(b.init(compact, err)) << err;

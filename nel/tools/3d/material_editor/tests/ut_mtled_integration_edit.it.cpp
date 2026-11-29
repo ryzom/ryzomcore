@@ -31,6 +31,8 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QFile>
+#include <QFileInfo>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -848,4 +850,58 @@ TEST(CUTMtledIntegration, twoModelsKeepTheirOwnHistories)
 	f.window()->redoAction()->trigger();
 	EXPECT_TRUE(crate->isDirty());
 	EXPECT_TRUE(f.window()->modelList()->data(f.window()->modelList()->index(f.window()->modelList()->rowOfPath(crate->path())), Qt::DisplayRole).toString().endsWith("*"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Where the NeL data is saved
+
+TEST(CUTMtledIntegration, theNelDataSelectorOfTheMaterialPanel)
+{
+	CEditorFixture f;
+	const QString gltf = f.Project.writeGltfModel("props/quads.gltf");
+	f.Project.writeObjModel("props/crate.obj");
+	START_OR_FAIL(f);
+	// a glTF without NeL data starts with the setting's place, the sidecar by default
+	EXPECT_FALSE(f.settings().nelDataInFile());
+	OPEN_OR_FAIL(f, "props/quads.gltf");
+	CMaterialPanel *panel = f.window()->materialPanel();
+	QComboBox *selector = panel->storageSelector();
+	ASSERT_TRUE(selector->isVisibleTo(panel));
+	EXPECT_TRUE(selector->isEnabled()) << selector->toolTip().toStdString();
+	EXPECT_EQ(1, selector->currentIndex());
+	EXPECT_FALSE(f.document()->metadataStorage().InFile);
+
+	// the user chooses the file: one step of the model, remembered for the next glTF
+	selector->setCurrentIndex(0);
+	emit selector->activated(0);
+	EXPECT_TRUE(f.document()->metadataStorage().InFile);
+	EXPECT_TRUE(f.document()->isDirty());
+	EXPECT_TRUE(f.settings().nelDataInFile());
+	EXPECT_TRUE(panel->storageNote()->isVisibleTo(panel));
+	EXPECT_TRUE(panel->storageNote()->text().contains("into the model file")) << panel->storageNote()->text().toStdString();
+	// undone: the selector follows the model
+	f.window()->undoAction()->trigger();
+	EXPECT_EQ(1, selector->currentIndex());
+	EXPECT_FALSE(f.document()->isDirty());
+	f.window()->redoAction()->trigger();
+	EXPECT_EQ(0, selector->currentIndex());
+
+	// an edit saved goes into the file, not into a sidecar
+	const TMaterialId red = f.material("Red");
+	ASSERT_NE(0u, red);
+	QString error;
+	ASSERT_TRUE(f.document()->setParam((NLMTLDOC::TNodeId)red, CParamKey(P_bUnlighted), CParamValue::fromBool(true), 0, &error)) << error.toStdString();
+	ASSERT_TRUE(f.controller()->saveActive(error)) << error.toStdString();
+	QFile file(gltf);
+	ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+	EXPECT_TRUE(file.readAll().contains("nel_material_script"));
+	EXPECT_FALSE(QFileInfo::exists(f.Project.file("props/quads.nel.gltf")));
+	EXPECT_FALSE(panel->storageNote()->isVisibleTo(panel)) << panel->storageNote()->text().toStdString();
+
+	// an OBJ keeps its data in the sidecar: the selector is shown disabled, with the reason
+	OPEN_OR_FAIL(f, "props/crate.obj");
+	ASSERT_TRUE(selector->isVisibleTo(panel));
+	EXPECT_FALSE(selector->isEnabled());
+	EXPECT_EQ(1, selector->currentIndex());
+	EXPECT_TRUE(selector->toolTip().contains("Only a glTF model")) << selector->toolTip().toStdString();
 }
