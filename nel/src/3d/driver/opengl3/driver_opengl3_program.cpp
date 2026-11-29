@@ -1512,11 +1512,26 @@ bool CDriverGL3::setupBuiltinPrograms()
 			++(done ? m_ProgramStats.LinkedDraws : m_ProgramStats.FailedDraws);
 			return done;
 		}
-		// Fall through to SSO if linking not possible (setupUserLinkedPrograms said why, once)
+		// The separable route, when both programs have a separable form: a program of a linked profile is not
+		// a stage of the pipeline, and the draw would take the stage that the draw before left there
 		unlinked = true;
+		const char *notSeparable = nullptr;
 #ifdef USE_OPENGLES3
-		nlwarning("GL3: GLES3 unreachable: setupUserLinkedPrograms failed, no SSO fallback available");
+		notSeparable = "OpenGL ES has no separable programs";
+#else
+		if (!m_SupportSSO)
+			notSeparable = "this context has no separable programs";
+		else if (effectiveVP && !isSeparableProgram(effectiveVP))
+			notSeparable = "the vertex program is of a linked profile, which has no separable form";
+		else if (effectivePP && !isSeparableProgram(effectivePP))
+			notSeparable = "the pixel program is of a linked profile, which has no separable form";
 #endif
+		warnUnlinked(effectiveVP, effectivePP, notSeparable);
+		if (notSeparable)
+		{
+			++m_ProgramStats.FailedDraws;
+			return false;
+		}
 	}
 
 	const bool done = setupBuiltinVertexProgram(effectiveVP, effectivePP)
@@ -2789,6 +2804,7 @@ bool CDriverGL3::setupUserLinkedPrograms(CVertexProgram *vpProg, CPixelProgram *
 {
 	nlassert(vpProg || ppProg); // At least one must be set
 	nlassert(_CurrentMaterial);
+	m_UnlinkedReason = "they could not be linked";
 
 	CMaterial &mat = *_CurrentMaterial;
 	CMaterialDrvInfosGL3 *matDrv = static_cast<CMaterialDrvInfosGL3 *>((IMaterialDrvInfos *)(mat._MatDrvInfo));
@@ -2878,19 +2894,19 @@ bool CDriverGL3::setupUserLinkedPrograms(CVertexProgram *vpProg, CPixelProgram *
 	if (!vpLinkable && !ppLinkable)
 	{
 		// Neither program is linkable, fall back to SSO
-		warnUnlinked(vpProg, ppProg, "neither program has an OpenGL ES 3.00 source");
+		m_UnlinkedReason = "neither program has an OpenGL ES 3.00 source";
 		return false;
 	}
 
 	// If only one side is linkable and the other is a non-mega program that's not, fall back
 	if (vpProg && !vpLinkable)
 	{
-		warnUnlinked(vpProg, ppProg, "the vertex program has no OpenGL ES 3.00 source");
+		m_UnlinkedReason = "the vertex program has no OpenGL ES 3.00 source";
 		return false;
 	}
 	if (ppProg && !ppLinkable)
 	{
-		warnUnlinked(vpProg, ppProg, "the pixel program has no OpenGL ES 3.00 source");
+		m_UnlinkedReason = "the pixel program has no OpenGL ES 3.00 source";
 		return false;
 	}
 
@@ -2899,7 +2915,7 @@ bool CDriverGL3::setupUserLinkedPrograms(CVertexProgram *vpProg, CPixelProgram *
 	{
 		if (!compileVertexProgram(vpProg))
 		{
-			warnUnlinked(vpProg, ppProg, "the vertex program did not compile");
+			m_UnlinkedReason = "the vertex program did not compile";
 			return false;
 		}
 	}
@@ -2907,7 +2923,7 @@ bool CDriverGL3::setupUserLinkedPrograms(CVertexProgram *vpProg, CPixelProgram *
 	{
 		if (!compilePixelProgram(ppProg))
 		{
-			warnUnlinked(vpProg, ppProg, "the pixel program did not compile");
+			m_UnlinkedReason = "the pixel program did not compile";
 			return false;
 		}
 	}
@@ -2948,26 +2964,32 @@ bool CDriverGL3::setupUserLinkedPrograms(CVertexProgram *vpProg, CPixelProgram *
 		// stale hwClip pairing stick across passes on desktop).
 		CProgramDrvInfosGL3 *vpDrv = static_cast<CProgramDrvInfosGL3 *>((IProgramDrvInfos *)vpProg->m_DrvInfo);
 		sp = vpDrv->InsertLinkedVPMegaPP[fogOrPpl][cube][specular][clip];
+		if (!sp && vpDrv->InsertLinkedVPMegaPPFailed[fogOrPpl][cube][specular][clip])
+		{
+			m_UnlinkedReason = "linking them failed";
+			return false;
+		}
 		if (!sp)
 		{
 			CVertexProgram *innerVP = vpDrv->InsertMegaVP[1][fogOrPpl][hwClip];
 			if (!innerVP || !innerVP->m_DrvInfo)
 			{
-				warnUnlinked(vpProg, ppProg, NLMISC::toString("the linked variant of the insert for fogOrPpl=%d, hwClip=%d did not compile", fogOrPpl, hwClip).c_str());
+				m_UnlinkedReason = NLMISC::toString("the linked variant of the insert for fogOrPpl=%d, hwClip=%d did not compile", fogOrPpl, hwClip);
 				return false;
 			}
 			int ppTableUBO = fogOrPpl ? 1 : 0;
 			CPixelProgram *megaPP = m_MegaPP[1][fogOrPpl][cube][specular][ppClip][ppTableUBO][1][1][1];
 			if (!megaPP || !megaPP->m_DrvInfo)
 			{
-				warnUnlinked(vpProg, ppProg, "the linked combined pixel program of the pass is missing");
+				m_UnlinkedReason = "the linked combined pixel program of the pass is missing";
 				return false;
 			}
 			sp = linkPrograms(innerVP, innerVP->source()->Features,
 				megaPP, megaPP->source()->Features);
 			if (!sp)
 			{
-				warnUnlinked(vpProg, ppProg, "linking them failed");
+				vpDrv->InsertLinkedVPMegaPPFailed[fogOrPpl][cube][specular][clip] = true;
+				m_UnlinkedReason = "linking them failed";
 				return false;
 			}
 			vpDrv->InsertLinkedVPMegaPP[fogOrPpl][cube][specular][clip] = sp;
@@ -2979,20 +3001,26 @@ bool CDriverGL3::setupUserLinkedPrograms(CVertexProgram *vpProg, CPixelProgram *
 		// nelvp-converted programs, mega PP by ppClip — combined clip axis)
 		CProgramDrvInfosGL3 *vpDrv = static_cast<CProgramDrvInfosGL3 *>((IProgramDrvInfos *)vpProg->m_DrvInfo);
 		sp = vpDrv->LinkedVPMegaPP[fogOrPpl][cube][specular][clip];
+		if (!sp && vpDrv->LinkedVPMegaPPFailed[fogOrPpl][cube][specular][clip])
+		{
+			m_UnlinkedReason = "linking them failed";
+			return false;
+		}
 		if (!sp)
 		{
 			int ppTableUBO = fogOrPpl ? 1 : 0;
 			CPixelProgram *megaPP = m_MegaPP[1][fogOrPpl][cube][specular][ppClip][ppTableUBO][1][1][1];
 			if (!megaPP || !megaPP->m_DrvInfo)
 			{
-				warnUnlinked(vpProg, ppProg, "the linked combined pixel program of the pass is missing");
+				m_UnlinkedReason = "the linked combined pixel program of the pass is missing";
 				return false;
 			}
 			sp = linkPrograms(vpStage, vpProg->source()->Features,
 				megaPP, megaPP->source()->Features);
 			if (!sp)
 			{
-				warnUnlinked(vpProg, ppProg, "linking them failed");
+				vpDrv->LinkedVPMegaPPFailed[fogOrPpl][cube][specular][clip] = true;
+				m_UnlinkedReason = "linking them failed";
 				return false;
 			}
 			vpDrv->LinkedVPMegaPP[fogOrPpl][cube][specular][clip] = sp;
@@ -3003,19 +3031,25 @@ bool CDriverGL3::setupUserLinkedPrograms(CVertexProgram *vpProg, CPixelProgram *
 		// Case B: Mega VP + User/Material PP
 		CProgramDrvInfosGL3 *ppDrv = static_cast<CProgramDrvInfosGL3 *>((IProgramDrvInfos *)ppProg->m_DrvInfo);
 		sp = ppDrv->LinkedMegaVPPP[fogOrPpl][hwClip];
+		if (!sp && ppDrv->LinkedMegaVPPPFailed[fogOrPpl][hwClip])
+		{
+			m_UnlinkedReason = "linking them failed";
+			return false;
+		}
 		if (!sp)
 		{
 			CVertexProgram *megaVP = m_MegaVP[1][fogOrPpl][hwClip][1][1][1][1];
 			if (!megaVP || !megaVP->m_DrvInfo)
 			{
-				warnUnlinked(vpProg, ppProg, "the linked combined vertex program of the pass is missing");
+				m_UnlinkedReason = "the linked combined vertex program of the pass is missing";
 				return false;
 			}
 			sp = linkPrograms(megaVP, megaVP->source()->Features,
 				ppProg, ppProg->source()->Features);
 			if (!sp)
 			{
-				warnUnlinked(vpProg, ppProg, "linking them failed");
+				ppDrv->LinkedMegaVPPPFailed[fogOrPpl][hwClip] = true;
+				m_UnlinkedReason = "linking them failed";
 				return false;
 			}
 			ppDrv->LinkedMegaVPPP[fogOrPpl][hwClip] = sp;
@@ -3031,6 +3065,11 @@ bool CDriverGL3::setupUserLinkedPrograms(CVertexProgram *vpProg, CPixelProgram *
 		if (it != vpDrv->LinkedUserVPPP[clip].end())
 		{
 			sp = it->second;
+			if (!sp)
+			{
+				m_UnlinkedReason = "linking them failed";
+				return false;
+			}
 		}
 		else
 		{
@@ -3038,7 +3077,8 @@ bool CDriverGL3::setupUserLinkedPrograms(CVertexProgram *vpProg, CPixelProgram *
 				ppProg, ppProg->source()->Features);
 			if (!sp)
 			{
-				warnUnlinked(vpProg, ppProg, "linking them failed");
+				vpDrv->LinkedUserVPPP[clip][ppDrv] = nullptr;
+				m_UnlinkedReason = "linking them failed";
 				return false;
 			}
 			vpDrv->LinkedUserVPPP[clip][ppDrv] = sp;
@@ -3101,15 +3141,32 @@ bool CDriverGL3::setupUserLinkedPrograms(CVertexProgram *vpProg, CPixelProgram *
 	return true;
 }
 
-void CDriverGL3::warnUnlinked(CVertexProgram *vpProg, CPixelProgram *ppProg, const char *reason)
+bool CDriverGL3::isSeparableProgram(IProgram *program)
+{
+	if (!program || !program->m_DrvInfo)
+		return false;
+	const CProgramDrvInfosGL3 *drvInfo = static_cast<const CProgramDrvInfosGL3 *>((const IProgramDrvInfos *)program->m_DrvInfo);
+	// an insert is spliced into the separable combined vertex program
+	return drvInfo->isSeparable || drvInfo->isInsertProgram;
+}
+
+void CDriverGL3::warnUnlinked(CVertexProgram *vpProg, CPixelProgram *ppProg, const char *notSeparable)
 {
 	// once for each pair: this is called for every draw of the pair
 	if (!m_UnlinkedWarned.insert(TProgramPair(vpProg, ppProg)).second)
 		return;
-	nlwarning("GL3: The programs '%s' and '%s' are not linked and are drawn as separable programs: %s",
-	    vpProg ? (vpProg->source() ? vpProg->source()->DisplayName.c_str() : "a vertex program") : "the combined vertex program",
-	    ppProg ? (ppProg->source() ? ppProg->source()->DisplayName.c_str() : "a pixel program") : "the combined pixel program",
-	    reason);
+	const char *vpName = vpProg ? (vpProg->source() ? vpProg->source()->DisplayName.c_str() : "a vertex program") : "the combined vertex program";
+	const char *ppName = ppProg ? (ppProg->source() ? ppProg->source()->DisplayName.c_str() : "a pixel program") : "the combined pixel program";
+	if (notSeparable)
+	{
+		nlwarning("GL3: The programs '%s' and '%s' are not drawn: they are not linked (%s), and %s", vpName, ppName,
+		    m_UnlinkedReason.c_str(), notSeparable);
+	}
+	else
+	{
+		nlwarning("GL3: The programs '%s' and '%s' are not linked and are drawn as separable programs: %s", vpName, ppName,
+		    m_UnlinkedReason.c_str());
+	}
 }
 
 bool CDriverGL3::initMegaLinkedPrograms()
@@ -3366,6 +3423,9 @@ IProgramDrvInfos(drv, it)
 	isNelvpConverted = false;
 	isInsertProgram = false;
 	isSeparable = false;
+	memset(LinkedVPMegaPPFailed, 0, sizeof(LinkedVPMegaPPFailed));
+	memset(LinkedMegaVPPPFailed, 0, sizeof(LinkedMegaVPPPFailed));
+	memset(InsertLinkedVPMegaPPFailed, 0, sizeof(InsertLinkedVPMegaPPFailed));
 }
 
 CProgramDrvInfosGL3::~CProgramDrvInfosGL3()

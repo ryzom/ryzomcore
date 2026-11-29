@@ -2004,8 +2004,15 @@ private:
 		IProgram *vpProg, const CProgramFeatures &vpFeatures,
 		IProgram *ppProg, const CProgramFeatures &ppFeatures);
 	bool setupUserLinkedPrograms(CVertexProgram *vpProg, CPixelProgram *ppProg);
-	/// Says once, for each pair of programs, why setupUserLinkedPrograms() could not link them
-	void warnUnlinked(CVertexProgram *vpProg, CPixelProgram *ppProg, const char *reason);
+	/// Why setupUserLinkedPrograms() could not link the programs of the draw (setupBuiltinPrograms says it)
+	std::string m_UnlinkedReason;
+	/** Says once, for each pair of programs, that they are not linked and why: drawn as separable programs, or
+	 * not drawn, when one of them has no separable form (notSeparable names it) */
+	void warnUnlinked(CVertexProgram *vpProg, CPixelProgram *ppProg, const char *notSeparable);
+	/// Whether the program can be a stage of the program pipeline
+	static bool isSeparableProgram(IProgram *program);
+	typedef std::pair<const void *, const void *> TProgramPair;
+	std::set<TProgramPair> m_UnlinkedWarned;
 	// Logs the info log of a program that failed to compile or link, and keeps its first lines in m_LastProgramError
 	void noteProgramError(const std::string &what, const std::string &infoLog);
 	// The compiler's or linker's text of the last program that failed (see noteProgramError)
@@ -2017,8 +2024,6 @@ private:
 	// The warning of setupDisplay when a combined program this context needs cannot be built and the context
 	// draws otherwise
 	void reportCombinedProgramError(const char *kind, const char *consequence);
-	typedef std::pair<const void *, const void *> TProgramPair;
-	std::set<TProgramPair> m_UnlinkedWarned;
 	// The error of setupDisplay when a combined program this context needs cannot be built and the context has
 	// nothing else to draw with
 	void refuseDisplayForCombinedProgram(const char *kind);
@@ -2274,13 +2279,16 @@ public:
 	// Indexed by [fogOrPpl][cube][specular][clip] (clip = hwClip|ppClip,
 	// mutually exclusive by m_PPClipPlanes — the pass-level clip toggle)
 	NLMISC::CSmartPtr<CShaderProgram> LinkedVPMegaPP[2][MegaCubeVariants][2][2];
+	// The combinations of the caches that did not link: they are not linked again for each draw
+	bool LinkedVPMegaPPFailed[2][MegaCubeVariants][2][2];
 
 	// Linked program cache for mega VP + user PP combinations
 	// Indexed by [fogOrPpl][hwClip]
 	NLMISC::CSmartPtr<CShaderProgram> LinkedMegaVPPP[2][2];
+	bool LinkedMegaVPPPFailed[2][2];
 
 	// Linked program cache for user VP + user PP combinations
-	// Keyed by the other program's drvinfo pointer, indexed by clip
+	// Keyed by the other program's drvinfo pointer, indexed by clip; null for a pair that did not link
 	std::map<CProgramDrvInfosGL3*, NLMISC::CSmartPtr<CShaderProgram> > LinkedUserVPPP[2];
 
 	// nelvp-converted program state
@@ -2307,6 +2315,7 @@ public:
 	// Linked combos: insert mega VP + mega PP
 	// [fogOrPpl][cube][specular][ppClip]
 	NLMISC::CSmartPtr<CShaderProgram> InsertLinkedVPMegaPP[2][MegaCubeVariants][2][2];
+	bool InsertLinkedVPMegaPPFailed[2][MegaCubeVariants][2][2];
 
 private:
 	GLuint programId;

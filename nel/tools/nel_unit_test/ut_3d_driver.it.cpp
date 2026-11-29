@@ -2282,6 +2282,83 @@ void testLesserContexts(CDriverIT<D> &)
 	}
 }
 
+// A pair of programs of the user that cannot be linked, one of them of a linked profile, which has no separable form:
+// it is not drawn (the pipeline would draw with the stage the draw before left there), the driver counts the draws
+// as failed and says once why
+template <TTestDriver D>
+void testUnlinkablePair(CDriverIT<D> &fixture)
+{
+	if (D != TestDriverOpenGl3 && D != TestDriverOpenGlEs3)
+		GTEST_SKIP() << "the " << testDriverName(D) << " driver has no programs of its own";
+	IDriver *drv = CDriverIT<D>::s_Driver->driver();
+	NLMISC::CSmartPtr<CVertexProgram> vp = new CVertexProgram();
+	{
+		IProgram::CSource *source = new IProgram::CSource();
+		source->Profile = IProgram::glsl300esv;
+		source->DisplayName = "test vertex program of a linked profile";
+		source->Features.NoUniforms = true;
+		source->setSource("#version 300 es\nprecision highp float;\nlayout(location = 0) in vec4 vposition;\n"
+		                  "void main()\n{\n\tgl_Position = vec4(vposition.xz * 0.5, 0.0, 1.0);\n}\n");
+		vp->addSource(source);
+	}
+	NLMISC::CSmartPtr<CPixelProgram> pp = new CPixelProgram();
+	{
+		IProgram::CSource *source = new IProgram::CSource();
+		source->Features.NoUniforms = true;
+		if (D == TestDriverOpenGlEs3)
+		{
+			// the pixel program reads a varying that the vertex program does not write: the linker of OpenGL ES
+			// refuses the pair (the desktop linkers of some drivers take it)
+			source->Profile = IProgram::glsl300esf;
+			source->DisplayName = "test pixel program that reads what the vertex program does not write";
+			source->setSource("#version 300 es\nprecision highp float;\nin vec4 vMissing;\nout vec4 fragColor;\n"
+			                  "void main()\n{\n\tfragColor = vMissing;\n}\n");
+		}
+		else
+		{
+			// a pixel program without an OpenGL ES 3.00 source: the pair has nothing to link
+			source->Profile = IProgram::glsl330f;
+			source->DisplayName = "test pixel program without a source to link";
+			source->setSource("#version 330\nout vec4 fragColor;\nvoid main()\n{\n\tfragColor = vec4(1.0, 0.0, 0.0, 1.0);\n}\n");
+		}
+		pp->addSource(source);
+	}
+	CVertexBuffer vb;
+	CIndexBuffer ib;
+	buildRect(vb, ib, -1.f, -1.f, 1.f, 1.f, 0.f, 1, 0);
+	CMaterial mat;
+	mat.initUnlit();
+	mat.setColor(CRGBA(0, 255, 0));
+	IDriver::CProgramStats before, after;
+	drv->getProgramStats(before);
+	const size_t logStart = CDriverIT<D>::s_Driver->log().size();
+	CBitmap cleared, picture;
+	for (uint frame = 0; frame < 2; ++frame)
+	{
+		beginFrame(drv);
+		setupFrontView(drv, s_Size, s_Size);
+		endFrame(drv, cleared);
+		beginFrame(drv);
+		setupFrontView(drv, s_Size, s_Size);
+		EXPECT_TRUE(drv->activeVertexProgram(vp));
+		EXPECT_TRUE(drv->activePixelProgram(pp));
+		drawMesh(drv, vb, ib, mat);
+		drv->activeVertexProgram(nullptr);
+		drv->activePixelProgram(nullptr);
+		endFrame(drv, picture);
+	}
+	drv->getProgramStats(after);
+	const std::vector<CLogCapture::CLine> lines = CDriverIT<D>::s_Driver->log().lines(logStart);
+	EXPECT_EQ(after.FailedDraws - before.FailedDraws, 2u) << "the two draws of the pair are not counted as failed";
+	EXPECT_EQ(countLines(lines, CLog::LOG_WARNING, "are not drawn"), 1u) << "one warning says why the pair is not drawn";
+	EXPECT_EQ(countLines(lines, CLog::LOG_WARNING, "drawn as separable"), 0u);
+	if (D == TestDriverOpenGlEs3)
+		EXPECT_EQ(countLines(lines, CLog::LOG_WARNING, "Linked program link failed"), 1u) << "the pair is linked again for each draw";
+	EXPECT_EQ(countDiffering(picture, cleared, 0), 0u) << "something was drawn with the stages of the pipeline";
+	// the failed draws are the ones the test made: the checks of the fixture count from after them
+	fixture.m_StatsBefore.FailedDraws = after.FailedDraws;
+}
+
 // ***************************************************************************
 // Every variant of the driver's own programs compiles and links, without a warning
 
@@ -2379,6 +2456,7 @@ void testProgramVariants(CDriverIT<D> &)
 NL_DRIVER_TEST(startup, testStartup)
 NL_DRIVER_TEST(programVariants, testProgramVariants)
 NL_DRIVER_TEST(lesserContexts, testLesserContexts)
+NL_DRIVER_TEST(unlinkablePair, testUnlinkablePair)
 NL_DRIVER_TEST(readBack, testReadBack)
 NL_DRIVER_TEST(clipPlane, testClipPlane)
 NL_DRIVER_TEST(materialCases, testMaterialCases)
