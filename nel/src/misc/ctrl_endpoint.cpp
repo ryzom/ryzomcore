@@ -55,6 +55,10 @@ const size_t s_MaxInLine = 8 * 1024 * 1024;
 // long, or lets it grow past the size after it, is closed, and nobody else waits on it meanwhile
 const TTime s_StallTimeoutMs = 10000;
 const size_t s_MaxQueuedBytes = 128 * 1024 * 1024;
+// what a connection is read and served while it has answers it did not take, and how much of it at a time
+const size_t s_MaxQueuedBeforeRead = 8 * 1024 * 1024;
+const size_t s_ReadChunk = 1024 * 1024;
+const uint s_MaxMessagesPerRead = 256;
 // the last answers when the endpoint stops: a reader that does not take them at once does not hold up the exit
 const TTime s_FinalFlushMs = 500;
 // the data that goes with one answer, at most
@@ -1033,13 +1037,28 @@ public:
 	{
 		if (!c.Pipe->isOpen())
 			return false;
-		size_t before = c.Reader.buffer().size();
-		c.Pipe->readAvailable(c.Reader.buffer(), 1024 * 1024);
-		bool got = c.Reader.buffer().size() != before;
+		// a peer that does not take its answers is not served more of them meanwhile: what it sends waits, in the reader
+		// up to a line and a read more, then in the pipe
+		if (c.Pipe->getQueuedBytes() > s_MaxQueuedBeforeRead)
+			return false;
+		bool got = false;
+		if (c.Reader.buffer().size() <= s_MaxInLine + s_ReadChunk)
+		{
+			size_t before = c.Reader.buffer().size();
+			c.Pipe->readAvailable(c.Reader.buffer(), s_ReadChunk);
+			got = c.Reader.buffer().size() != before;
+		}
 		CCtrlMessage message;
 		std::string error;
-		while (c.Pipe->isOpen() && c.Reader.next(message, error))
+		uint handled = 0;
+		while (c.Pipe->isOpen() && handled < s_MaxMessagesPerRead && c.Pipe->getQueuedBytes() <= s_MaxQueuedBeforeRead && c.Reader.next(message, error))
+		{
 			handleMessage(c, message);
+			++handled;
+		}
+		// more messages may wait in the reader: the next turn takes them without a pause
+		if (handled >= s_MaxMessagesPerRead)
+			got = true;
 		if (!error.empty())
 		{
 			nlwarning("CTRL: %s sent %s, closing it", c.Name.c_str(), error.c_str());
@@ -1193,7 +1212,7 @@ public:
 		// never reaches the main thread, nor takes the lease
 		if (privileged && !m_Trusted)
 		{
-			sendError(c, id, method + " runs only in a client started with --ctrl-trusted: the content of this one is not trusted");
+			sendError(c, id, method + " runs only in a process started with --ctrl-trusted: the content of this one is not trusted");
 			return;
 		}
 		uint waiters;
@@ -1910,7 +1929,7 @@ CCtrlEndpoint::CCtrlEndpoint()
 	info.Name = "ctrl.methods";
 	info.Description = "The methods of this endpoint, filtered by name prefix or a word of the name or description; schemas only when asked. Each says whether it is read-only, whether it "
 	                   "is privileged (Lua, action handlers, commands, database writes), and whether it is available: a privileged method runs only when the endpoint is trusted "
-	                   "(trusted in the answer; a client started with --ctrl-trusted).";
+	                   "(trusted in the answer; a process started with --ctrl-trusted).";
 	info.Schema = CCtrlSchema().str("prefix", "Only names starting with this.").str("contains", "Only methods whose name or description contains this.").boolean("schemas", "Include the argument schemas.");
 	m_Impl->m_Methods.push_back(info);
 	info.Name = "ctrl.lease";
@@ -2304,6 +2323,13 @@ void CCtrlEndpoint::addMethod(ICtrlMethod *method)
 	nlassert(method != nullptr);
 	std::map<std::string, ICtrlMethod *>::iterator it = m_Methods.find(method->getName());
 	nlassertex(it == m_Methods.end(), ("CTRL: the method '%s' is added twice", method->getName().c_str()));
+	if (it != m_Methods.end())
+	{
+		// the first one stays, with the flags the channel thread knows it by
+		nlwarning("CTRL: the method '%s' is added twice; the second one is dropped", method->getName().c_str());
+		delete method;
+		return;
+	}
 	m_Methods[method->getName()] = method;
 	CMethodInfo info;
 	info.Name = method->getName();
@@ -2477,6 +2503,12 @@ void CCtrlEndpoint::update(bool allowControl)
 		{
 			// the channel thread checks the name against the same table; the call is answered all the same
 			m_Impl->postError(in.Connection, in.Id, "no method '" + in.Method + "' on the main thread");
+			continue;
+		}
+		// the channel thread refused it already; the method itself is asked again, as it is now
+		if (it->second->isPrivileged() && !m_Impl->m_Trusted)
+		{
+			m_Impl->postError(in.Connection, in.Id, in.Method + " runs only in a process started with --ctrl-trusted: the content of this one is not trusted");
 			continue;
 		}
 		if (!allowControl && (!it->second->isReadOnly() || held.find(in.Connection) != held.end()))
