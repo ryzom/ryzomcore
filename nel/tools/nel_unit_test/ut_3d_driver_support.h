@@ -164,8 +164,9 @@ private:
 
 /// A view of the square x and z from -1 to 1 at y = 0, seen from y < 0, x to the right, z up (orthographic)
 void setupFrontView(NL3D::IDriver *drv, uint32 width, uint32 height);
-/// A perspective view of the origin from the front, above and to the left
-void setupPerspectiveView(NL3D::IDriver *drv, uint32 width, uint32 height);
+/// A perspective view of the origin from the front, above and to the left; extended: set up as the scene does, with
+/// setupViewMatrixEx and the camera position
+void setupPerspectiveView(NL3D::IDriver *drv, uint32 width, uint32 height, bool extended = false);
 
 /// Vertex format bits for the geometry builders
 enum TTestVertexFormat

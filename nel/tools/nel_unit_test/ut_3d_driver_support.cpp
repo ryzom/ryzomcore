@@ -476,13 +476,17 @@ void setupFrontView(IDriver *drv, uint32 width, uint32 height)
 	drv->setupModelMatrix(model);
 }
 
-void setupPerspectiveView(IDriver *drv, uint32 width, uint32 height)
+void setupPerspectiveView(IDriver *drv, uint32 width, uint32 height, bool extended)
 {
 	fullViewport(drv);
 	CFrustum frustum;
 	frustum.initPerspective(float(Pi / 3.0), float(width) / float(height), 0.5f, 50.f);
 	drv->setFrustum(frustum.Left, frustum.Right, frustum.Bottom, frustum.Top, frustum.Near, frustum.Far, frustum.Perspective);
-	drv->setupViewMatrix(lookAt(CVector(-3.f, -4.f, 2.5f), CVector::Null, CVector::K));
+	const CVector eye(-3.f, -4.f, 2.5f);
+	if (extended)
+		drv->setupViewMatrixEx(lookAt(eye, CVector::Null, CVector::K), eye);
+	else
+		drv->setupViewMatrix(lookAt(eye, CVector::Null, CVector::K));
 	CMatrix model;
 	model.identity();
 	drv->setupModelMatrix(model);

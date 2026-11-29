@@ -359,6 +359,9 @@ CSmartPtr<ITexture> makeCube()
 		static_cast<CTextureMem *>((ITexture *)face)->setShareName(toString("nl_3d_driver_it_cube_face_%u", f));
 		cube->setTexture((CTextureCube::TFace)f, face);
 	}
+	// sharp edges between the faces: OpenGL ES and Direct3D filter across them, desktop OpenGL does not, and the
+	// comparisons are about the directions looked up
+	cube->setFilterMode(ITexture::Nearest, ITexture::NearestMipMapOff);
 	return cube;
 }
 
@@ -621,7 +624,7 @@ struct CMaterialCase
 	int TexEnv; // 0 default modulate, 1 add on stage 1, 2 interpolate constant, 3 add signed, 4 mad, 5 replace diffuse alpha
 	int TexGen; // -1 none, else CMaterial::TTexCoordGenMode on stage 0
 	bool UserTexMat;
-	int Cube; // 0 none, 1 stage 1 (specular shader), 2 stage 0 with reflection texgen
+	int Cube; // 0 none, 1 stage 1 (specular shader), 2 stage 0 with reflection texgen, 3 stage 1 with reflection texgen
 	int Fog; // -1 none, else IDriver::TFogMode
 	bool AlphaTest;
 	bool Blend;
@@ -658,6 +661,8 @@ const CMaterialCase s_MaterialCases[] = {
 	{ "texgen_eye",               0,                                                true,  CMaterial::Normal,     0,     false, false, 1,  0,  CMaterial::TexCoordGenEyeSpace, false, 0, -1, false, false, 0, false, 0, false },
 	{ "user_tex_matrix",          TestVertexUV0,                                    true,  CMaterial::Normal,     0,     false, false, 1,  0,  -1, true,  0,   -1,  false, false, 0, false, 0,    false },
 	{ "cube_reflect_stage0",      TestVertexNormal,                                 true,  CMaterial::Normal,     0,     false, false, 0,  0,  CMaterial::TexCoordGenReflect, false, 2, -1, false, false, 0, false, 0, false },
+	{ "cube_reflect_user_matrix", TestVertexNormal,                                 true,  CMaterial::Normal,     0,     false, false, 0,  0,  CMaterial::TexCoordGenReflect, true,  2, -1, false, false, 0, false, 0, false },
+	{ "cube_reflect_stage1",      TestVertexNormal | TestVertexUV0,                 true,  CMaterial::Normal,     0,     false, false, 1,  0,  -1, false, 3,   -1,  false, false, 0, false, 0,    false },
 	{ "specular_shader",          TestVertexNormal | TestVertexUV0,                 true,  CMaterial::Specular,   1,     false, false, 1,  0,  -1, false, 1,   -1,  false, false, 0, false, 0,    false },
 	{ "user_color",               TestVertexUV0,                                    true,  CMaterial::UserColor,  0,     false, false, 1,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
 	{ "lightmap_1",               TestVertexUV0 | TestVertexUV1,                    true,  CMaterial::LightMap,   0,     false, false, 1,  0,  -1, false, 0,   -1,  false, false, 1, false, 0,    false },
@@ -766,6 +771,14 @@ void setupCaseMaterial(CMaterial &mat, const CMaterialCase &mc, std::vector<CSma
 		keep.push_back(cube);
 		mat.setTexture(0, cube);
 	}
+	else if (mc.Cube == 3)
+	{
+		CSmartPtr<ITexture> cube = makeCube();
+		keep.push_back(cube);
+		mat.setTexture(1, cube);
+		mat.setTexCoordGen(1, true);
+		mat.setTexCoordGenMode(1, CMaterial::TexCoordGenReflect);
+	}
 	switch (mc.TexEnv)
 	{
 	case 1:
@@ -835,12 +848,8 @@ const char *legacyDifference(TTestDriver d, const std::string &name)
 {
 	if (name == "lit_no_normal")
 		return "lit vertices without normals: legacy OpenGL lights them with its current normal (0, 0, 1), the others with none (the drivers but legacy OpenGL are compared with OpenGL 3)";
-	if (name == "cube_reflect_stage0")
-		return "a cube map with reflection coordinates on a Normal material: legacy OpenGL looks it up in the eye space, the others in the world";
 	if (d == TestDriverDirect3d)
 	{
-		if (name == "specular_shader")
-			return "Direct3D builds the matrix of its cube map reflection otherwise in setupViewMatrix and setupViewMatrixEx: not settled";
 		if (name == "lit_spot" || name == "lit_all_specular" || name == "lit_vertex_color" || name == "user_color" || name == "table_lights_pixel_vcl")
 			return "Direct3D differs: not analysed";
 	}
@@ -852,7 +861,7 @@ const char *legacyDifference(TTestDriver d, const std::string &name)
 }
 
 /// Draws a case and reads it back
-void renderMaterialCase(IDriver *drv, const CMaterialCase &mc, CBitmap &picture)
+void renderMaterialCase(IDriver *drv, const CMaterialCase &mc, CBitmap &picture, bool extendedView = false)
 {
 	CVertexBuffer vb;
 	CIndexBuffer ib;
@@ -873,7 +882,7 @@ void renderMaterialCase(IDriver *drv, const CMaterialCase &mc, CBitmap &picture)
 	for (uint frame = 0; frame < 2; ++frame)
 	{
 		beginFrame(drv);
-		setupPerspectiveView(drv, s_Size, s_Size);
+		setupPerspectiveView(drv, s_Size, s_Size, extendedView);
 		if (mc.Fog >= 0)
 		{
 			drv->enableFog(true);
@@ -955,6 +964,33 @@ void testMaterialCases(CDriverIT<D> &)
 	}
 	std::cout << report.str();
 	saveText(report.str(), toString("%s_cases.txt", testDriverName(D)));
+}
+
+// ***************************************************************************
+// The generated texture coordinates with the view set up as the scene does it (setupViewMatrixEx, with the camera
+// position): the same picture as with setupViewMatrix. Direct3D reflected otherwise with setupViewMatrix.
+
+template <TTestDriver D>
+void testViewSetup(CDriverIT<D> &)
+{
+	IDriver *drv = CDriverIT<D>::s_Driver->driver();
+	const char *names[] = { "specular_shader", "cube_reflect_stage0", "cube_reflect_user_matrix", "cube_reflect_stage1", "texgen_sphere", "texgen_eye" };
+	for (uint n = 0; n < sizeof(names) / sizeof(names[0]); ++n)
+		for (uint c = 0; c < sizeof(s_MaterialCases) / sizeof(s_MaterialCases[0]); ++c)
+		{
+			const CMaterialCase &mc = s_MaterialCases[c];
+			if (strcmp(mc.Name, names[n]) != 0)
+				continue;
+			CBitmap plain, extended;
+			renderMaterialCase(drv, mc, plain);
+			renderMaterialCase(drv, mc, extended, true);
+			savePicture(extended, toString("%s_view_ex_%s.tga", testDriverName(D), mc.Name));
+			double mean, share;
+			compareBitmaps(extended, plain, 24, mean, share);
+			std::cout << toString("  %-26s with setupViewMatrixEx: mean difference %6.2f, %5.1f %%", mc.Name, mean, share * 100.0) << std::endl;
+			EXPECT_LE(mean, 2.0) << mc.Name << " is drawn otherwise with setupViewMatrixEx";
+			EXPECT_LE(share, 0.03) << mc.Name << " is drawn otherwise with setupViewMatrixEx";
+		}
 }
 
 // ***************************************************************************
@@ -2134,6 +2170,7 @@ NL_DRIVER_TEST(states, testStates)
 NL_DRIVER_TEST(streamedVertices, testStreamedVertices)
 NL_DRIVER_TEST(antiAlias, testAntiAlias)
 NL_DRIVER_TEST(stateAfterLightmap, testStateAfterLightmap)
+NL_DRIVER_TEST(viewSetup, testViewSetup)
 NL_DRIVER_TEST(windTree, testWindTree)
 NL_DRIVER_TEST(engineVertexPrograms, testEngineVertexPrograms)
 NL_DRIVER_TEST(drawCost, testDrawCost)
