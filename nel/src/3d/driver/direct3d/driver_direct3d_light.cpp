@@ -121,10 +121,29 @@ void CDriverD3D::setLightInternal (uint8 index, const CLight &light)
 
 		// Settings touched
 		_LightCache[index].SettingsTouched = true;
+		_LightCache[index].FollowsCamera = true;
 
 		// Touch only if enabled
 		if (_LightCache[index].Enabled)
 			touchRenderVariable (&_LightCache[index]);
+	}
+}
+
+// ***************************************************************************
+void CDriverD3D::lightsFollowCamera()
+{
+	H_AUTO_D3D(CDriverD3D_lightsFollowCamera);
+	// A light keeps its position in the world, the device has it relative to the camera position: as a
+	// light set up again, which the device gets at the next draw when the light is enabled
+	for (uint i = 0; i < MaxLight; ++i)
+	{
+		CLightState &light = _LightCache[i];
+		if (light.FollowsCamera && !light.SettingsTouched)
+		{
+			light.SettingsTouched = true;
+			if (light.Enabled)
+				touchRenderVariable(&light);
+		}
 	}
 }
 

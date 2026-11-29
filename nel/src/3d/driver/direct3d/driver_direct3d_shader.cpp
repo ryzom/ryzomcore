@@ -174,6 +174,7 @@ HRESULT CDriverD3D::SetLight(DWORD Index, CONST D3DLIGHT9* pLight)
 {
 	H_AUTO_D3D(CDriverD3D_SetLight)
 	_LightCache[Index].Light = *pLight;
+	_LightCache[Index].FollowsCamera = false;
 	touchRenderVariable (&_LightCache[Index]);
 	return D3D_OK;
 }
@@ -3659,6 +3660,7 @@ public:
 	virtual void apply(class CDriverD3D &drv)
 	{
 		drv._LightCache[Index].Light = Light;
+		drv._LightCache[Index].FollowsCamera = false;
 		drv.touchRenderVariable (&drv._LightCache[Index]);
 	}
 };

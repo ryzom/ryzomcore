@@ -1546,6 +1546,7 @@ public:
 			Enabled = false;
 			SettingsTouched = false;
 			EnabledTouched = true;
+			FollowsCamera = false;
 			Light.Type = D3DLIGHT_POINT;
 			Light.Range = 1;
 			Light.Falloff = 1;
@@ -1561,11 +1562,16 @@ public:
 			Light.Theta = 0;
 			Light.Phi = 0;
 		}
+		// clang-format off
 		uint8				LightIndex;
 		bool				SettingsTouched;
 		bool				EnabledTouched;
 		bool				Enabled;
+		// The light is a light of the driver, with its position in the world: the device has it relative to
+		// the camera position (_PZBCameraPos), and is given it again when that changes
+		bool				FollowsCamera;
 		D3DLIGHT9			Light;
+		// clang-format on
 		virtual void apply(CDriverD3D *driver);
 	};
 
@@ -2781,11 +2787,15 @@ public:
 	// Light table
 	bool						_LightTableMode;
 	std::vector<CLight>			_LightTable;
+	// clang-format off
 	// methods to enable / disable DX light, without affecting _LightMapDynamicLight*, or _UserLight0*
 	void			setLightInternal(uint8 num, const CLight& light);
 	void			enableLightInternal(uint8 num, bool enable);
+	// The device is given again the lights that follow the camera, relative to the camera position that is set next
+	void			lightsFollowCamera();
 	// on/off Lights for LightMap mode: only the first light is enabled in lightmap mode
 	void			setupLightMapDynamicLighting(bool enable);
+	// clang-format on
 
 	TCullMode		_CullMode;
 

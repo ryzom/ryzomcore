@@ -593,6 +593,7 @@ bool CDriverD3D::initRenderVariables()
 	{
 		_LightCache[i].LightIndex = uint8(i);
 		*(uintptr_t*)&(_LightCache[i].Light) = 0xcccccccc;
+		_LightCache[i].FollowsCamera = false;
 		_LightCache[i].Modified = false;
 	}
 	_VertexProgramCache.Modified = false;
@@ -4217,11 +4218,13 @@ void CDriverD3D::CLightState::apply(CDriverD3D *driver)
 		{
 			if (SettingsTouched)
 			{
-				// New position
-				Light.Position.x -= driver->_PZBCameraPos.x;
-				Light.Position.y -= driver->_PZBCameraPos.y;
-				Light.Position.z -= driver->_PZBCameraPos.z;
-				driver->_DeviceInterface->SetLight (LightIndex, &Light);
+				// New position, relative to the camera position. The light keeps its own, for the device to
+				// be given it again when the camera position changes
+				D3DLIGHT9 light = Light;
+				light.Position.x -= driver->_PZBCameraPos.x;
+				light.Position.y -= driver->_PZBCameraPos.y;
+				light.Position.z -= driver->_PZBCameraPos.z;
+				driver->_DeviceInterface->SetLight(LightIndex, &light);
 				SettingsTouched = false;
 			}
 		}
