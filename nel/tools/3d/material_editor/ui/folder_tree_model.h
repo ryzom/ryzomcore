@@ -31,6 +31,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -38,7 +39,8 @@
  * Folders only, listed when a branch is opened (the graphics checkout has thousands), sorted by name
  * without regard to case. Folders whose name starts with a dot are left out. The root folder is the
  * one item at the top, so the files directly in it can be selected too. Nothing is watched: refresh()
- * lists a branch again.
+ * lists a branch again. The paths of the items are made with the project's path rules
+ * (CProject::childPath, relativeTo), so a root at the top of a drive ('X:/') gives 'X:/name'.
  */
 class CFolderTreeModel : public QAbstractItemModel
 {
@@ -66,6 +68,11 @@ public:
 
 	/// The folders directly in a folder, in the order of the tree.
 	static QStringList subfolders(const QString &folder);
+	/// What lists the folders directly in a folder (their names, in the order of the tree): subfolders()
+	/// on the disk by default; the tests give folders as values. Applies to the branches listed after
+	/// the call.
+	typedef std::function<QStringList(const QString &folder)> TLister;
+	void setLister(const TLister &lister) { m_Lister = lister; }
 	/// The order of names in the editor's lists: without regard to case, then with.
 	static bool lessName(const QString &left, const QString &right);
 
@@ -96,6 +103,7 @@ private:
 	/// Holds the one top item.
 	std::unique_ptr<SNode> m_Top;
 	QString m_RootFolder;
+	TLister m_Lister;
 };
 
 #endif // NL_MATERIAL_EDITOR_FOLDER_TREE_MODEL_H

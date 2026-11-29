@@ -56,6 +56,14 @@ public:
 	static QString normalisePath(const QString &path);
 	/// The graphics folder of a project root: '<root>/graphics', 'R:/graphics' for the root 'R:/'.
 	static QString graphicsOfRoot(const QString &root);
+	/// A name inside a folder: '<folder>/<name>', with one separator also for a folder at the top of a
+	/// drive or of the file system ('X:/' and 'name' give 'X:/name'). Nothing looks at the disk.
+	static QString childPath(const QString &folder, const QString &name);
+	/// The folder with one final separator, the start of every path inside it ('X:/' stays 'X:/').
+	static QString folderPrefix(const QString &folder);
+	/// A path inside a folder relative to it ("" for the folder itself); a null string when it is
+	/// outside. Both are compared as normalisePath gives them, without regard to case on Windows.
+	static QString relativeTo(const QString &folder, const QString &path);
 	/// A project of these folders as given, without looking at the disk (for a caller that found them
 	/// already, and for the tests of the path functions on roots that cannot be made here).
 	static CProject forFolders(const QString &root, const QString &graphics);
@@ -98,9 +106,6 @@ public:
 	// loaders take the paths from here. Nothing else is read for now.
 
 private:
-	/// The graphics folder with one final separator.
-	QString graphicsPrefix() const;
-
 	QString m_Root;
 	QString m_Graphics;
 	QString m_SearchStart;

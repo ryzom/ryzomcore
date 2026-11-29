@@ -46,6 +46,25 @@ Qt::CaseSensitivity pathCase()
 #endif
 }
 
+/// Whether a path lies in a folder (the folder itself included), and where in it ("" for the folder).
+bool insideFolder(const QString &folder, const QString &path, QString &relative)
+{
+	if (folder.isEmpty() || path.isEmpty())
+		return false;
+	const QString base = CProject::normalisePath(folder);
+	const QString normalised = CProject::normalisePath(path);
+	if (normalised.compare(base, pathCase()) == 0)
+	{
+		relative = QString("");
+		return true;
+	}
+	const QString prefix = CProject::folderPrefix(base);
+	if (!normalised.startsWith(prefix, pathCase()))
+		return false;
+	relative = normalised.mid(prefix.size());
+	return true;
+}
+
 } // namespace
 
 QString CProject::normalisePath(const QString &path)
@@ -155,8 +174,24 @@ CProject CProject::discover(const QString &openPath, const QString &rootOption, 
 
 QString CProject::graphicsOfRoot(const QString &root)
 {
-	// a root at the top of a drive ('R:/') or of the file system ('/') ends with its separator
-	return root.isEmpty() ? QString() : normalisePath(QDir(root).filePath("graphics"));
+	return root.isEmpty() ? QString() : normalisePath(childPath(root, "graphics"));
+}
+
+QString CProject::childPath(const QString &folder, const QString &name)
+{
+	// a folder at the top of a drive ('R:/') or of the file system ('/') ends with its separator
+	return QDir(folder).filePath(name);
+}
+
+QString CProject::folderPrefix(const QString &folder)
+{
+	return folder.endsWith('/') ? folder : folder + "/";
+}
+
+QString CProject::relativeTo(const QString &folder, const QString &path)
+{
+	QString relative;
+	return insideFolder(folder, path, relative) ? relative : QString();
 }
 
 CProject CProject::forFolders(const QString &root, const QString &graphics)
@@ -168,28 +203,13 @@ CProject CProject::forFolders(const QString &root, const QString &graphics)
 	return project;
 }
 
-QString CProject::graphicsPrefix() const
-{
-	// the graphics folder at the top of a drive keeps its separator ('X:/')
-	return m_Graphics.endsWith('/') ? m_Graphics : m_Graphics + "/";
-}
-
 bool CProject::containsPath(const QString &path) const
 {
-	if (m_Graphics.isEmpty() || path.isEmpty())
-		return false;
-	const QString normalised = normalisePath(path);
-	if (normalised.compare(m_Graphics, pathCase()) == 0)
-		return true;
-	return normalised.startsWith(graphicsPrefix(), pathCase());
+	QString relative;
+	return insideFolder(m_Graphics, path, relative);
 }
 
 QString CProject::relativePath(const QString &path) const
 {
-	if (!containsPath(path))
-		return QString();
-	const QString normalised = normalisePath(path);
-	if (normalised.compare(m_Graphics, pathCase()) == 0)
-		return QString("");
-	return normalised.mid(graphicsPrefix().size());
+	return relativeTo(m_Graphics, path);
 }
