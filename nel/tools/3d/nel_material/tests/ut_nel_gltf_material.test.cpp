@@ -141,6 +141,43 @@ TEST(NelGltfMaterial, UserColorRoundTrip)
 	expectCodecRoundTrip(p);
 }
 
+namespace {
+
+CMaterialParams cubeMaterial(const char *const files[6])
+{
+	CMaterialParams p = newMaterialParams("cube");
+	p.Slots[0].Kind = TexMapCube;
+	for (uint f = 0; f < 6; ++f)
+		p.Slots[0].CubeFiles[f] = files[f];
+	return p;
+}
+
+} // namespace
+
+// The keys hold one texture for the six faces of a cube: a cube of one file goes through, one of
+// several files or with an empty face is refused with the face and the remedy.
+TEST(NelGltfMaterial, ACubeIsOneTextureOnSixFaces)
+{
+	const char *same[6] = { "sky.tga", "sky.tga", "sky.tga", "sky.tga", "sky.tga", "sky.tga" };
+	expectCodecRoundTrip(cubeMaterial(same));
+
+	const char *different[6] = { "px.tga", "px.tga", "nx.tga", "px.tga", "px.tga", "px.tga" };
+	const char *empty[6] = { "px.tga", "px.tga", "px.tga", "", "px.tga", "px.tga" };
+	const char *expected[2] = { "cube texture whose face 2 is 'nx.tga' and face 0 'px.tga'", "cube texture whose face 3 has no texture" };
+	const char *const *cases[2] = { different, empty };
+	for (uint c = 0; c < 2; ++c)
+	{
+		SCOPED_TRACE(expected[c]);
+		CMaterial built;
+		SMaterialInfo info;
+		ASSERT_TRUE(buildMaterial(cubeMaterial(cases[c]), CBaseNameResolver(), CBuildOptions(), built, info));
+		CJsonValue extras;
+		std::string err;
+		EXPECT_FALSE(NLGLTF::materialToExtras(built, extras, &err));
+		EXPECT_EQ(err, std::string(expected[c]) + ": the nel_* keys hold one texture for all six faces of a cube; give the six faces the same file");
+	}
+}
+
 // A UserColor material whose stage 1 does not repeat stage 0 cannot come from NL3D: refused.
 TEST(NelGltfMaterial, UserColorStage1MustMirrorStage0)
 {

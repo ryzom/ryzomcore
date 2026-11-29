@@ -34,6 +34,7 @@
 #include <cstdio>
 #include <map>
 
+#include <nel/misc/common.h>
 #include <nel/misc/debug.h>
 
 namespace NLMTL {
@@ -252,13 +253,6 @@ std::string formatName(const char *base, uint number)
 {
 	char buf[64];
 	snprintf(buf, sizeof(buf), "%s_%u", base, number);
-	return buf;
-}
-
-std::string formatText(const char *fmt, uint number)
-{
-	char buf[128];
-	snprintf(buf, sizeof(buf), fmt, number);
 	return buf;
 }
 
@@ -546,7 +540,7 @@ private:
 			CParamInfo &e = add(enableSlotParam(i), formatName("bEnableSlot", i + 1), BlockTextures, ParamBool, 4);
 			e.Default = CParamValue::fromBool(false);
 			e.ExportFallback = e.Default;
-			e.Label = formatText("Texture %u", i + 1);
+			e.Label = NLMISC::toString("Texture %u", i + 1);
 			e.Group = "Textures";
 			e.Control = formatName("cbEnableSlot", i + 1);
 			e.Slot = (sint)i;
@@ -572,7 +566,7 @@ private:
 			CParamInfo &e = add(textureParam(i), formatName("tTexture", i + 1), BlockTextures, ParamTexMap, 4);
 			e.Group = "Textures";
 			e.Control = formatName("mbTexture", i + 1);
-			e.Tooltip = formatText("Select the texture %u", i + 1);
+			e.Tooltip = NLMISC::toString("Select the texture %u", i + 1);
 			e.Flags |= FlagNoDeclaredDefault;
 			e.Slot = (sint)i;
 			Access[e.Id].Owner = CParamAccess::OwnerSlot;
@@ -686,7 +680,7 @@ private:
 		for (uint k = 0; k < NumMultiBitmapFiles; ++k)
 		{
 			TTexField id = (TTexField)(TexFieldMultiFile1 + k);
-			addField(id, formatText("multiFile%u", k + 1), formatText("ID %u:", k + 1), CParamValue::fromString(""));
+			addField(id, NLMISC::toString("multiFile%u", k + 1), NLMISC::toString("ID %u:", k + 1), CParamValue::fromString(""));
 			TexAccess[id].Multi = &CTextureSlot::MultiFiles;
 			TexAccess[id].Index = k;
 		}
