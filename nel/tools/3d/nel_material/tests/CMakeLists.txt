@@ -4,6 +4,7 @@ add_test_executable(nel_material_test
         ut_nel_material_build.test.cpp
         ut_nel_material_json.test.cpp
         ut_nel_gltf_material.test.cpp
+        ut_nel_gltf_patch.test.cpp
 )
 target_link_libraries(nel_material_test
         PRIVATE
