@@ -356,7 +356,12 @@ void CLightmapWork::run()
 		run.SetLights = true;
 	}
 
-	if (run.SetLights && !(m_Cancel.load() != 0))
+	if (run.SetLights && m_Cancel.load() != 0)
+	{
+		// the lights of this state were not set: the context does not hold it
+		m_HasScene = false;
+	}
+	else if (run.SetLights)
 	{
 		NL3D::CLightmapScene scene;
 		m_Lightmapper.swapScene(scene);

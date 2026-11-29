@@ -150,6 +150,14 @@ the same switches, the presets and Reset for the keyboard. The settings keep the
 camera light's radii too), the Ambient and the lights per model (`lighting/...`), never the lights of
 a file.
 
+The lights of a model come from its document (`IFileLights`, `createFileLights`): a `.max` scene's
+through the lightmap light decode of the shape exporter with the realtime rules of the game applied
+(`file_lights_max.h` lists what it cannot see: a light checked for realtime but not for lightmaps is
+listed and not decoded); a generic model's from the document's own import of the file (the
+backend's `importLights`, mesh_utils' `CMeshUtilsScene::lights`; `file_lights_assimp.h`: glTF
+punctual lights and the lights of the other formats, their falloff turned into NeL's two radii), so
+the file is read once and the lights are those of the load the view shows.
+
 ## Lightmaps
 
 The Lighting panel's Lightmaps switch (View > Lighting > Lightmaps; the settings keep it,
@@ -203,14 +211,6 @@ The Lighting panel's Lightmaps switch (View > Lighting > Lightmaps; the settings
   receivers without LightMap faces or with lightmap UVs out of range (drawn without lightmaps, black
   but for the camera light, as in the game), skinned meshes (never receivers): the endpoint's
   `receiver_notes` and the panel's state name them.
-
-The lights of a model come from its document (`IFileLights`, `createFileLights`): a `.max` scene's
-through the lightmap light decode of the shape exporter with the realtime rules of the game applied
-(`file_lights_max.h` lists what it cannot see: a light checked for realtime but not for lightmaps is
-listed and not decoded); a generic model's from the document's own import of the file (the
-backend's `importLights`, mesh_utils' `CMeshUtilsScene::lights`; `file_lights_assimp.h`: glTF
-punctual lights and the lights of the other formats, their falloff turned into NeL's two radii), so
-the file is read once and the lights are those of the load the view shows.
 
 ## Control endpoint
 

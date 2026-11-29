@@ -655,7 +655,32 @@ TEST(CUTMtledLightmaps, cancellations)
 	if (!v.Ready)
 		GTEST_SKIP() << v.Error;
 
+	// off and on again while the cancelled run still ends: the next run starts when it has
+	v.Gate.close();
+	v.Lighting->setLightmaps(true);
+	ASSERT_TRUE(waitUntil([&v]() { return v.Gate.Waiting.load() > 0; }, 10000));
+	v.Lighting->setLightmaps(false);
+	QApplication::processEvents();
+	v.Lighting->setLightmaps(true);
+	QApplication::processEvents();
+	EXPECT_EQ(v.Preview->runningWorks(), 1u);
+	v.Gate.release();
+	ASSERT_TRUE(v.waitDone()) << v.Preview->status().Text.toStdString();
+	EXPECT_EQ(v.Preview->status().State, LightmapDone);
+	EXPECT_EQ(nodesLightmapped(v.Binding), 3);
+	v.Lighting->setLightmaps(false);
+	ASSERT_TRUE(v.waitIdle());
+	QApplication::processEvents();
+	EXPECT_EQ(nodesLightmapped(v.Binding), 0);
+	// an edit of what the lightmapper reads while off: the next calculation collects the scene again
+	{
+		IMaterialEditTarget *plaster = v.Document.materials()->editTarget(v.Document.findMaterial("plaster"));
+		plaster->requestEdit(NLMTL::CParamKey(NLMTL::P_cDiffuse), NLMTL::CParamValue::fromColor(NLMTL::CColorF(0.9f, 0.9f, 0.9f)), SInteraction::single());
+		QApplication::processEvents();
+	}
+
 	// off during a calculation: nothing of it is applied, the stand-ins stay
+	const uint appliedBefore = v.Preview->counters().Applied;
 	v.Gate.close();
 	v.Lighting->setLightmaps(true);
 	ASSERT_TRUE(waitUntil([&v]() { return v.Gate.Waiting.load() > 0; }, 10000));
@@ -663,7 +688,7 @@ TEST(CUTMtledLightmaps, cancellations)
 	v.Gate.release();
 	ASSERT_TRUE(v.waitIdle());
 	QApplication::processEvents();
-	EXPECT_EQ(v.Preview->counters().Applied, 0u);
+	EXPECT_EQ(v.Preview->counters().Applied, appliedBefore);
 	EXPECT_EQ(nodesLightmapped(v.Binding), 0);
 	EXPECT_EQ(v.Preview->status().State, LightmapOff);
 

@@ -568,6 +568,8 @@ bool CViewportCore::createInstance(SInstance &entry)
 	}
 	entry.Instance.setTransformMode(NL3D::UTransformable::DirectMatrix);
 	entry.Instance.setMatrix(entry.Matrix);
+	if (entry.Hidden)
+		entry.Instance.hide();
 	entry.Instance.selectTextureSet(m_TextureSet);
 	entry.Instance.setLoadBalancingGroup(s_LoadBalancingGroup);
 	if (dynamic_cast<NL3D::CMeshMultiLod *>((NL3D::IShape *)entry.Shape))
@@ -687,6 +689,20 @@ NL3D::UInstance CViewportCore::instance(uint32 id) const
 	if (it == m_Instances.end())
 		return NL3D::UInstance();
 	return it->second.Instance;
+}
+
+void CViewportCore::setInstanceVisible(uint32 id, bool visible)
+{
+	std::map<uint32, SInstance>::iterator it = m_Instances.find(id);
+	if (it == m_Instances.end())
+		return;
+	it->second.Hidden = !visible;
+	if (it->second.Instance.empty())
+		return;
+	if (visible)
+		it->second.Instance.show();
+	else
+		it->second.Instance.hide();
 }
 
 NL3D::IShape *CViewportCore::shape(uint32 id) const

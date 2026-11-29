@@ -781,6 +781,12 @@ void methodLighting(CEditorCtrl &ctrl, CCtrlCall &call)
 			{
 				names += (names.empty() ? "" : ", ") + layer.Id;
 				found = found || layer.Id == id;
+				if (layer.Id == id && layer.Editor && id == "scene")
+				{
+					call.fail(where + ": the Scene lights share one layer here, baked with their colours: switch or tint the Scene lights themselves "
+					                  "(lights), which calculates it again");
+					return;
+				}
 			}
 			if (!found)
 			{

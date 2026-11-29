@@ -121,6 +121,8 @@ public:
 	bool removeInstance(uint32 id);
 	/// The instance of an id; empty before init() or for an unknown id.
 	NL3D::UInstance instance(uint32 id) const;
+	/// Hides or shows an instance; it stays so when the driver comes again (init).
+	void setInstanceVisible(uint32 id, bool visible);
 	/// The shape of an id; null for an unknown id.
 	NL3D::IShape *shape(uint32 id) const;
 	std::vector<uint32> instanceIds() const;
@@ -161,6 +163,7 @@ private:
 		NLMISC::CMatrix Matrix;
 		std::string BankName;
 		NL3D::UInstance Instance;
+		bool Hidden = false;
 	};
 
 	bool createInstance(SInstance &entry);

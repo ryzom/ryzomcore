@@ -239,17 +239,9 @@ bool CSceneBinding::setLightmappedShape(quint32 node, const NLMISC::CSmartPtr<NL
 	entry.LightmappedInstance = 0;
 	entry.Lightmapped = shape;
 	// the stand-in stays, hidden, so that it comes back exactly as it was
-	NL3D::UInstance standIn = m_Core->instance(entry.Instance);
 	if (shape)
-	{
 		entry.LightmappedInstance = m_Core->addInstance(shape, entry.Matrix);
-		if (!standIn.empty())
-			standIn.hide();
-	}
-	else if (!standIn.empty())
-	{
-		standIn.show();
-	}
+	m_Core->setInstanceVisible(entry.Instance, !shape);
 	QVector<TMaterialId> touched;
 	for (TMaterialId id : entry.Materials)
 	{

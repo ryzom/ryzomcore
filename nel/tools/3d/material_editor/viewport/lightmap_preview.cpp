@@ -533,10 +533,13 @@ void CLightmapPreview::update()
 		invalidate(doc, false);
 	// a calculation to start, or to go on after a pause
 	const bool missing = !doc.SceneKnown || doc.Results.size() < doc.Receivers.size() || doc.NeedsCollect || doc.WorkGeneration != doc.Generation;
-	if (!doc.Running && missing && doc.Status.State != LightmapFailed)
+	if (missing && doc.Status.State != LightmapFailed)
 	{
+		// a run that still ends (cancelled by a pause or the switch) starts the next one when it does
 		doc.Pending = true;
-		if (!m_Settle.isActive())
+		if (doc.Status.State == LightmapOff || doc.Status.State == LightmapPaused)
+			doc.Status.State = LightmapWaiting;
+		if (!doc.Running && !m_Settle.isActive())
 			startRun(doc);
 	}
 	applyResults(doc);
@@ -633,7 +636,23 @@ void CLightmapPreview::startRun(SDoc &doc)
 void CLightmapPreview::lightmapMessage(uint64 work, const std::shared_ptr<SLightmapMessage> &message)
 {
 	if (m_ShuttingDown)
+	{
+		// nothing is applied any more, but what waited for the shared build may run
+		if (message->Kind == SLightmapMessage::KindCollected && message->Source && message->Source->holdsSharedBuild())
+		{
+			if (SDoc *owner = docOfWork(work))
+			{
+				if (owner->SharedBuildReleased)
+					owner->SharedBuildReleased();
+			}
+			for (SOrphan &orphan : m_Orphans)
+			{
+				if (orphan.Work->id() == work && orphan.SharedBuildReleased)
+					orphan.SharedBuildReleased();
+			}
+		}
 		return;
+	}
 	SDoc *doc = docOfWork(work);
 	if (!doc)
 	{
@@ -663,6 +682,9 @@ void CLightmapPreview::lightmapMessage(uint64 work, const std::shared_ptr<SLight
 		++m_Counters.Collections;
 		if (message->Source && message->Source->holdsSharedBuild() && doc->SharedBuildReleased)
 			doc->SharedBuildReleased();
+		// a collection cancelled or failed: the next run collects again
+		if (!message->Ok)
+			doc->NeedsCollect = true;
 		if (message->Ok)
 		{
 			doc->SceneLights = message->SceneLights;
@@ -758,6 +780,8 @@ void CLightmapPreview::lightmapMessage(uint64 work, const std::shared_ptr<SLight
 			if (current && !doc->Running && !doc->Pending)
 				emit finished(QString::fromLatin1(lightmapStateName(doc->Status.State)));
 		}
+		// what changed while it ran is looked at again
+		schedule();
 		break;
 	}
 	}
@@ -1327,7 +1351,17 @@ void CLightmapPreview::computeFingerprints(SDoc &doc)
 void CLightmapPreview::onMaterialChanged(IEditorDocument *document, quint64 material, bool shapesAffected)
 {
 	SDoc *doc = docOf(document);
-	if (!doc || doc->Fingerprints.isEmpty())
+	if (!doc)
+		return;
+	if (!doc->Unavailable.isEmpty())
+	{
+		// a LightMap shader may have come: the model is asked again
+		doc->Probed = false;
+		doc->Unavailable.clear();
+		schedule();
+		return;
+	}
+	if (doc->Fingerprints.isEmpty())
 		return;
 	// the shapes built again (their UVs, their vertex format): the scene too
 	if (shapesAffected || doc->Fingerprints.value(material) != fingerprint(document, material))
