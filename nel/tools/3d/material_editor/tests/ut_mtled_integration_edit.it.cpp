@@ -915,7 +915,7 @@ TEST(CUTMtledIntegration, theSelectTextureDialogListsTheFoldersOfTheBuildWorkspa
 	EXPECT_EQ(folders[0].Group, QString("common/props"));
 	EXPECT_TRUE(folders[0].ModelProject);
 	EXPECT_TRUE(folders[2].Missing);
-	EXPECT_TRUE(folders[2].ToolTip.contains("does not exist")) << folders[2].ToolTip.toStdString();
+	EXPECT_TRUE(folders[2].ToolTip.contains("cannot be used")) << folders[2].ToolTip.toStdString();
 	EXPECT_TRUE(folders[0].ToolTip.contains("common/props/directories.py:3, MapSourceDirectories")) << folders[0].ToolTip.toStdString();
 }
 

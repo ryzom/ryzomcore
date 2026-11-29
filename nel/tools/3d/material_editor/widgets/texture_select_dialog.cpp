@@ -388,26 +388,44 @@ void CTextureSelectDialog::setFolders(const QList<STextureFolder> &folders)
 void CTextureSelectDialog::replaceFolders(const QList<STextureFolder> &folders)
 {
 	const QString directory = m_Browser->directory();
+	const QString selected = m_Browser->selectedFile();
 	const int row = currentFolderRow();
 	const QString group = row >= 0 && row < m_Folders.size() ? m_Folders[row].Group : QString();
-	const bool browse = row >= 0 && row == m_BrowseRow;
+	// the groups the user opened, not those a filter of the folders opened
+	QSet<QString> open = m_OpenBeforeFilter;
+	if (!m_Filtering)
+	{
+		open.clear();
+		for (QHash<QString, QTreeWidgetItem *>::const_iterator it = m_GroupItems.constBegin(); it != m_GroupItems.constEnd(); ++it)
+		{
+			if (it.value()->isExpanded())
+				open.insert(it.key());
+		}
+	}
 	m_Folders = folders;
 	rebuildFolderList();
+	if (m_Filtering)
+	{
+		m_OpenBeforeFilter = open;
+	}
+	else
+	{
+		for (QHash<QString, QTreeWidgetItem *>::const_iterator it = m_GroupItems.constBegin(); it != m_GroupItems.constEnd(); ++it)
+			it.value()->setExpanded(open.contains(it.key()));
+	}
+	// the folder in the group it was shown in
 	const QString previousGroup = m_PreferredGroup;
 	m_PreferredGroup = group;
-	if (browse && m_BrowseItem)
-		m_FolderList->setCurrentItem(m_BrowseItem);
+	const quint64 listed = m_Browser->textureModel()->generation();
 	if (directory.isEmpty() || !showFolder(directory))
 		applyInitialSelection();
 	m_PreferredGroup = previousGroup;
-	// the files of the folder shown, listed again
-	if (!m_Browser->directory().isEmpty())
-	{
-		const QString selected = m_Browser->selectedFile();
+	// the files of the folder read again once (placing the folder may have listed it already), the texture that was
+	// selected selected again
+	if (!m_Browser->directory().isEmpty() && m_Browser->textureModel()->generation() == listed)
 		m_Browser->setDirectory(m_Browser->directory());
-		if (!selected.isEmpty())
-			m_Browser->selectFile(selected);
-	}
+	if (!selected.isEmpty())
+		m_Browser->selectFile(selected);
 	updateStatus();
 }
 
@@ -752,7 +770,7 @@ void CTextureSelectDialog::updateStatus()
 	{
 		// a folder of the list that is missing says why, from its entry
 		const int row = currentFolderRow();
-		const QString text = row >= 0 && row < m_Folders.size() && m_Folders[row].Missing ? tr("This folder does not exist: %1").arg(QDir::toNativeSeparators(m_Folders[row].AbsolutePath)) : m_Error;
+		const QString text = row >= 0 && row < m_Folders.size() && m_Folders[row].Missing ? tr("This folder cannot be used (its tooltip in the list says why): %1").arg(QDir::toNativeSeparators(m_Folders[row].AbsolutePath)) : m_Error;
 		m_Status->setText(text);
 		m_Status->setToolTip(row >= 0 && row < m_Folders.size() && !m_Folders[row].ToolTip.isEmpty() ? m_Folders[row].ToolTip : m_Error);
 		return;

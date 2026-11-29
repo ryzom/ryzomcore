@@ -165,10 +165,11 @@ bool readString(const QString &text, int &i, int &line, bool raw, QString &value
 		if (c == QLatin1Char('\\') && i + 1 < n)
 		{
 			const QChar e = text[i + 1];
-			if (e == QLatin1Char('\n'))
+			// a backslash at the end of a line goes on with the next one (a file with \r\n as with \n)
+			if (e == QLatin1Char('\n') || (e == QLatin1Char('\r') && i + 2 < n && text[i + 2] == QLatin1Char('\n')))
 			{
 				++line;
-				i += 2;
+				i += e == QLatin1Char('\r') ? 3 : 2;
 				continue;
 			}
 			if (raw)
@@ -213,6 +214,8 @@ bool tokenize(const QString &text, std::vector<SToken> &tokens, QString &error)
 	int i = 0;
 	int line = 1;
 	int depth = 0;
+	/// The line of the outermost bracket that is open
+	int openedAt = 0;
 	int indent = 0;
 	bool lineStart = true;
 	bool lineHasTokens = false;
@@ -331,7 +334,10 @@ bool tokenize(const QString &text, std::vector<SToken> &tokens, QString &error)
 				}
 			}
 			if (op == QLatin1String("[") || op == QLatin1String("(") || op == QLatin1String("{"))
-				++depth;
+			{
+				if (depth++ == 0)
+					openedAt = line;
+			}
 			else if ((op == QLatin1String("]") || op == QLatin1String(")") || op == QLatin1String("}")) && depth > 0)
 				--depth;
 			token.Text = op;
@@ -340,6 +346,12 @@ bool tokenize(const QString &text, std::vector<SToken> &tokens, QString &error)
 		token.End = i;
 		tokens.push_back(token);
 		lineHasTokens = true;
+	}
+	if (depth > 0)
+	{
+		// the rest of the file would be one statement
+		error = QString("line %1: a bracket that does not close").arg(openedAt);
+		return false;
 	}
 	newline();
 	return true;
@@ -446,12 +458,38 @@ public:
 		int list = begin->Kind == TokenName ? listOf(begin->Text) : -1;
 		if (list < 0)
 		{
-			// one of the lists as another target of the statement (a chained assignment, a tuple)
+			// one of the lists as another target of the statement (a chained assignment, a tuple), deleted from, or
+			// passed to a function, which may change it; a list only read (the value of another name) is not changed
+			const bool deletion = begin->Kind == TokenName && begin->Text == QLatin1String("del");
+			std::vector<bool> calls;
 			for (TTokenIt it = begin; it != end; ++it)
 			{
-				if (it->Kind == TokenName && listOf(it->Text) >= 0 && it + 1 != end && isAssignment(*(it + 1)))
+				if (isOp(*it, "(") || isOp(*it, "[") || isOp(*it, "{"))
+				{
+					const bool call = isOp(*it, "(") && it != begin && ((it - 1)->Kind == TokenName || isOp(*(it - 1), ")") || isOp(*(it - 1), "]"));
+					calls.push_back(call);
+					continue;
+				}
+				if (depthChange(*it) < 0 && !calls.empty())
+				{
+					calls.pop_back();
+					continue;
+				}
+				if (it->Kind != TokenName || listOf(it->Text) < 0)
+					continue;
+				if (it + 1 != end && isAssignment(*(it + 1)))
 				{
 					skip(begin, end, it->Text, "not of the form NAME = [...] or NAME += [...]");
+					return;
+				}
+				if (deletion)
+				{
+					skip(begin, end, it->Text, "a deletion from the list, which the reader does not follow");
+					return;
+				}
+				if (std::find(calls.begin(), calls.end(), true) != calls.end())
+				{
+					skip(begin, end, it->Text, "the list is passed to a function, which may change it: the reader does not run it");
 					return;
 				}
 			}
@@ -468,9 +506,12 @@ public:
 			skip(begin, end, name, "not an assignment with = or += (a method call, a subscript or another operator)");
 			return;
 		}
-		if (isOp(*(begin + 1), "="))
+		// the list assigned anew drops what it held, unless the new value is made of it (NAME = NAME + [...])
+		bool ofItself = false;
+		for (const std::pair<TTokenIt, TTokenIt> &term : splitAt(begin + 2, end, "+"))
+			ofItself = ofItself || (term.second - term.first == 1 && term.first->Kind == TokenName && term.first->Text == name);
+		if (isOp(*(begin + 1), "=") && !ofItself)
 		{
-			// the list is assigned anew: what it held goes
 			std::vector<SWorkspaceEntry> &entries = m_Project.Entries;
 			entries.erase(std::remove_if(entries.begin(), entries.end(), [list](const SWorkspaceEntry &e) { return e.List == (TWorkspaceList)list; }), entries.end());
 		}
@@ -622,6 +663,9 @@ private:
 			}
 			if (!isListLiteral(term.first, term.second))
 			{
+				// the list itself (NAME = NAME + [...]): what it holds stays, the rest is added after it
+				if (term.second - term.first == 1 && term.first->Kind == TokenName && term.first->Text == name)
+					continue;
 				if (term.second - term.first == 1 && term.first->Kind == TokenName)
 					skip(term.first, term.second, name, QString("the list %1, which the reader does not follow").arg(term.first->Text));
 				else if (term.second - term.first == 1 && term.first->Kind == TokenString)
@@ -848,7 +892,8 @@ const CWorkspaceFolders::SResolved &CWorkspaceFolders::resolve(const QString &fo
 	{
 		r.Ok = true;
 		r.Absolute = cleanFolder(fromStd(real));
-		r.Relative = cleanFolder(fromStd(real).mid((int)m_Paths->graphicsFolder().size()));
+		// cut in bytes of the UTF-8 path, then converted: a graphics folder with other letters than ASCII
+		r.Relative = cleanFolder(fromStd(real.substr(m_Paths->graphicsFolder().size())));
 	}
 	else
 	{

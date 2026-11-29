@@ -758,7 +758,7 @@ QList<STextureFolder> groupedFolders(const QString &a, const QString &b, const Q
 	f.AbsolutePath = gone;
 	f.Marks = QStringList() << QStringLiteral("map");
 	f.Missing = true;
-	f.ToolTip = QStringLiteral("This folder does not exist: 'stuff/gone': folder 'gone' not found");
+	f.ToolTip = QStringLiteral("This folder cannot be used: 'stuff/gone': folder 'gone' not found");
 	folders << f;
 	STextureFolder searchPath;
 	searchPath.DisplayPath = QStringLiteral("cfg/");
@@ -799,7 +799,7 @@ TEST(CUTMtlTextureSelectDialog, theFoldersOfTheWorkspaceInTheirGroups)
 	// a missing folder says so, greyed, with the reason as tooltip
 	EXPECT_EQ(dialog.folderMarks(4), QStringLiteral("map, missing"));
 	EXPECT_TRUE(dialog.folderItem(4)->font(0).italic());
-	EXPECT_TRUE(dialog.folderItem(4)->toolTip(0).contains(QStringLiteral("does not exist"))) << dialog.folderItem(4)->toolTip(0).toStdString();
+	EXPECT_TRUE(dialog.folderItem(4)->toolTip(0).contains(QStringLiteral("cannot be used"))) << dialog.folderItem(4)->toolTip(0).toStdString();
 	// the first folder is shown
 	EXPECT_EQ(dialog.currentFolderRow(), 0);
 	EXPECT_EQ(dialog.currentDirectory(), a);
@@ -845,12 +845,35 @@ TEST(CUTMtlTextureSelectDialog, theFoldersOfTheWorkspaceInTheirGroups)
 	EXPECT_EQ(refreshes, 1);
 	// new folders keep the folder and its group shown
 	dialog.setCurrentFolderRow(3);
+	ASSERT_TRUE(dialog.browser()->selectFile(c + QStringLiteral("/c1.png")));
+	// the user's own open groups: beta closed, alpha open
+	list->topLevelItem(1)->setExpanded(false);
+	list->topLevelItem(0)->setExpanded(true);
 	QList<STextureFolder> again = groupedFolders(a, b, c, dir.file(QStringLiteral("gone")));
 	again.removeAt(0);
+	// a file that appeared is listed
+	makeFolder(dir, QStringLiteral("c"), QStringList() << QStringLiteral("c2.png"));
+	const quint64 before = dialog.browser()->textureModel()->generation();
 	dialog.replaceFolders(again);
 	EXPECT_EQ(dialog.currentFolderRow(), 2) << "the shared folder of beta";
 	EXPECT_EQ(dialog.folderGroup(dialog.currentFolderRow()), QStringLiteral("continents/beta"));
 	EXPECT_EQ(dialog.currentDirectory(), c);
+	EXPECT_EQ(dialog.browser()->textureModel()->generation(), before + 1) << "the folder is read once";
+	EXPECT_EQ(dialog.browser()->fileCount(), 2);
+	// the texture that was selected stays selected
+	EXPECT_EQ(dialog.browser()->selectedFile(), c + QStringLiteral("/c1.png"));
+	EXPECT_TRUE(dialog.selectButton()->isEnabled());
+	// alpha stays open; beta opens as the group of the folder shown
+	EXPECT_TRUE(list->topLevelItem(0)->isExpanded());
+	EXPECT_TRUE(list->topLevelItem(1)->isExpanded());
+
+	// with a filter of the folders: the groups the user had open come back when it is cleared
+	list->topLevelItem(0)->setExpanded(false);
+	dialog.folderFilterEdit()->setText(QStringLiteral("shared"));
+	dialog.replaceFolders(again);
+	dialog.folderFilterEdit()->clear();
+	EXPECT_FALSE(list->topLevelItem(0)->isExpanded()) << "alpha was closed before the filter";
+	EXPECT_TRUE(list->topLevelItem(1)->isExpanded());
 }
 
 TEST(CUTMtlTextureSelectDialog, notesAboveTheFoldersAndTheirDetails)

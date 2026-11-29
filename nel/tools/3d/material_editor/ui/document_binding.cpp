@@ -1283,7 +1283,7 @@ QList<NLMTLUI::STextureFolder> CDocumentSessionBinding::textureFolders(const QSt
 		QStringList tip;
 		tip << QString("Named by %1").arg(entry.Sources.join("; "));
 		if (entry.Missing)
-			tip << QString("This folder does not exist: %1").arg(entry.Reason);
+			tip << QString("This folder cannot be used: %1").arg(entry.Reason);
 		folder.ToolTip = tip.join("\n");
 		folders.append(folder);
 	}

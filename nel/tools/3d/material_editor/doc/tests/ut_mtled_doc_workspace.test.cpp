@@ -214,6 +214,45 @@ TEST(CUTMtledDocWorkspace, aPanoplyGivesItsFolderOfTextures)
 	EXPECT_TRUE(p.Skipped[2].Reason.contains("Race")) << p.Skipped[2].Reason.toStdString();
 }
 
+TEST(CUTMtledDocWorkspace, aListAssignedWithItselfKeepsWhatItHeld)
+{
+	const SParsed p = parse("MapSourceDirectories = [ \"stuff/a\" ]\n"
+	                        "MapSourceDirectories = MapSourceDirectories + [ \"stuff/b\" ]\n"
+	                        "MapSourceDirectories = [ \"stuff/c\" ] + MapSourceDirectories\n");
+	EXPECT_TRUE(p.Skipped.empty()) << skipsText(p.Skipped).toStdString();
+	EXPECT_EQ(folders(p, WorkspaceMap), QStringList() << "stuff/a"
+	                                                  << "stuff/b"
+	                                                  << "stuff/c");
+}
+
+TEST(CUTMtledDocWorkspace, deletionsAndCallsAreListedReadsAreNot)
+{
+	const SParsed p = parse("MapSourceDirectories = [ \"stuff/a\", \"stuff/b\" ]\n"
+	                        "del MapSourceDirectories[0]\n"
+	                        "addDirectories(MapSourceDirectories, \"stuff/c\")\n"
+	                        "Lookup = MapSourceDirectories + [ \"other\" ]\n"
+	                        "Count = len(Other)\n");
+	EXPECT_EQ(folders(p, WorkspaceMap), QStringList() << "stuff/a"
+	                                                  << "stuff/b");
+	ASSERT_EQ(p.Skipped.size(), 2u) << skipsText(p.Skipped).toStdString();
+	EXPECT_EQ(p.Skipped[0].Line, 2);
+	EXPECT_TRUE(p.Skipped[0].Reason.contains("deletion")) << p.Skipped[0].Reason.toStdString();
+	EXPECT_EQ(p.Skipped[1].Line, 3);
+	EXPECT_TRUE(p.Skipped[1].Reason.contains("passed to a function")) << p.Skipped[1].Reason.toStdString();
+}
+
+TEST(CUTMtledDocWorkspace, aBracketThatDoesNotCloseStopsTheReader)
+{
+	const SParsed p = parse("MapSourceDirectories = [ \"stuff/before\" ]\n"
+	                        "MapSourceDirectories += [ \"stuff/open\"\n"
+	                        "WaterMapSourceDirectories = [ \"stuff/after\" ]\n");
+	EXPECT_FALSE(p.Complete);
+	EXPECT_TRUE(p.Error.contains("line 2")) << p.Error.toStdString();
+	EXPECT_TRUE(p.Error.contains("bracket")) << p.Error.toStdString();
+	EXPECT_EQ(folders(p, WorkspaceMap), QStringList() << "stuff/before");
+	EXPECT_TRUE(folders(p, WorkspaceWaterMap).isEmpty());
+}
+
 TEST(CUTMtledDocWorkspace, aStringThatDoesNotEndStopsTheReader)
 {
 	const SParsed p = parse("MapSourceDirectories = [ \"stuff/before\" ]\n"
@@ -233,6 +272,12 @@ TEST(CUTMtledDocWorkspace, triplesAndCarriageReturns)
 	EXPECT_TRUE(p.Complete) << p.Error.toStdString();
 	EXPECT_EQ(folders(p, WorkspaceMap), QStringList() << "stuff/triple"
 	                                                  << "stuff/last");
+	// a backslash at the end of a line in a string goes on with the next line, \r\n as \n
+	const SParsed continued = parse("MapSourceDirectories = [ \"stuff/\\\r\ngone/on\" ]\r\nMapUncompressedSourceDirectories = [ 'stuff/u' ]\r\n");
+	EXPECT_TRUE(continued.Complete) << continued.Error.toStdString();
+	EXPECT_EQ(folders(continued, WorkspaceMap), QStringList() << "stuff/gone/on");
+	ASSERT_EQ(continued.Project.Entries.size(), 2u);
+	EXPECT_EQ(continued.Project.Entries[1].Line, 3);
 	ASSERT_EQ(p.Project.Entries.size(), 2u);
 	EXPECT_EQ(p.Project.Entries[1].Line, 6);
 }
@@ -351,6 +396,23 @@ TEST(CUTMtledDocWorkspace, withoutAWorkspaceTheSearchPathsAndOneMessage)
 	EXPECT_TRUE(again.Messages.isEmpty()) << again.Messages.join("\n").toStdString();
 	ASSERT_EQ(again.Entries.size(), 1u);
 	EXPECT_EQ(again.Entries[0].Group, QString("p"));
+}
+
+TEST(CUTMtledDocWorkspace, aGraphicsFolderWithOtherLettersThanAscii)
+{
+	MTLEDTEST::CScratchProject project("workspace_letters");
+	const QString root = QString::fromStdString(project.root());
+	// a folder name with accented letters (U+00E1, U+00E9, U+00E0)
+	const QString graphics = root + QString("/gr") + QChar(0xe1) + QString("ficos d") + QChar(0xe9) + QString("j") + QChar(0xe0);
+	QDir().mkpath(graphics + "/stuff/Maps");
+	writeText(root + "/leveldesign/workspace/p/directories.py", "MapSourceDirectories = [ \"stuff/maps\" ]\n");
+	CWorkspaceFolders folders;
+	folders.setProject(root, graphics, QStringList());
+	const STextureFolderList list = folders.list(QString());
+	ASSERT_EQ(list.Entries.size(), 1u);
+	EXPECT_FALSE(list.Entries[0].Missing) << list.Entries[0].Reason.toStdString();
+	EXPECT_EQ(list.Entries[0].Display, QString("stuff/Maps/"));
+	EXPECT_EQ(list.Entries[0].Absolute, graphics + "/stuff/Maps");
 }
 
 TEST(CUTMtledDocWorkspace, theSessionReadsTheWorkspaceOfItsRoot)

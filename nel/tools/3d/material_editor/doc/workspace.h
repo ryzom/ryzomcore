@@ -9,9 +9,11 @@
  * Each directories.py is one workspace project, named by its folder below the workspace
  * ("common/construction"). The reader takes the string literals assigned (=) or appended (+=) to the
  * source lists it knows, one or several per bracket, across lines, with comments and both quote kinds.
- * Anything else that changes one of those lists (a concatenation with a variable, a list named by
- * another variable, an assignment inside a loop or a condition, a method call) is not evaluated: it is
- * skipped and listed with its file and line.
+ * A list assigned with itself in front (NAME = NAME + [...]) keeps what it held. Anything else that
+ * changes one of those lists (a concatenation with a variable, a list named by another variable, an
+ * assignment inside a loop or a condition, a method call, a deletion, the list passed to a function) is
+ * not evaluated: it is skipped and listed with its file and line. A string or a bracket that does not
+ * close stops the reader in that file, with the line.
  */
 
 /*

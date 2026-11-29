@@ -61,8 +61,9 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
   uncompressed, panoply, water), and of the lists of `.max` files exported with their materials
   (`ShapeSourceDirectories`, `VegetSourceDirectories`, `IgOtherSourceDirectories`,
   `IgLandSourceDirectories`, `ClodSourceDirectories`), one or several literals per bracket, across
-  lines, with comments and both quote kinds. Anything else that changes one of them (a concatenation
-  with a name, a list named by another, an assignment in a loop or a condition, a method call) is not
+  lines, with comments and both quote kinds; `NAME = NAME + [...]` keeps what the list held. Anything
+  else that changes one of them (a concatenation with a name, a list named by another, an assignment
+  in a loop or a condition, a method call, a deletion, the list passed to a function) is not
   evaluated: it is left out and listed with its file and line (in the dialog, the endpoint and the
   log). The tile, displace and interface lists are landscape and interface data, not material
   textures, and are not read. The dialog groups the folders by project (a folder two projects name is
