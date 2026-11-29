@@ -45,7 +45,8 @@ class CMainWindow;
  *   resize <width> <height> the window
  *   expect-models <count>   the number of models listed for the current folder
  *   list-models             prints `model: <file name> <state>` per model
- *   layout                  prints `layout: <splitter> <size> <size> ...` and `window: <w> <h>`
+ *   layout                  prints `layout: <splitter> <size> <size> ...` and
+ *                           `window: <width> <height> <device pixel ratio>`
  *   grab <png file>         renders the window into an image (never into the graphics folder)
  *   quit
  *

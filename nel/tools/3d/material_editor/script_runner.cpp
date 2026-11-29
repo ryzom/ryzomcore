@@ -185,7 +185,7 @@ bool CScriptRunner::run(const QString &command, QString &error)
 				sizes.append(QString::number(size));
 			print(QString("layout: %1 %2").arg(splitter->objectName(), sizes.join(' ')));
 		}
-		print(QString("window: %1 %2").arg(m_Window->width()).arg(m_Window->height()));
+		print(QString("window: %1 %2 %3").arg(m_Window->width()).arg(m_Window->height()).arg(m_Window->devicePixelRatioF()));
 		return true;
 	}
 

@@ -92,6 +92,33 @@ QList<int> numbers(const QStringList &lines, const QString &prefix)
 	return values;
 }
 
+/// The window line: logical size and device pixel ratio; zeros when it is missing.
+void windowLine(const SRun &run, int &width, int &height, double &ratio)
+{
+	width = height = 0;
+	ratio = 0.0;
+	for (const QString &line : run.Lines)
+	{
+		const QStringList parts = line.split(' ', Qt::SkipEmptyParts);
+		if (parts.size() == 4 && parts[0] == "window:")
+		{
+			width = parts[1].toInt();
+			height = parts[2].toInt();
+			ratio = parts[3].toDouble();
+		}
+	}
+}
+
+/// A picture of the window is in device pixels.
+void checkPicture(const SRun &run, const QString &picture)
+{
+	int width, height;
+	double ratio;
+	windowLine(run, width, height, ratio);
+	const QImage image(picture);
+	EXPECT_EQ(image.size(), QSize(qRound(width * ratio), qRound(height * ratio)));
+}
+
 void checkSketchLayout(const SRun &run)
 {
 	const QList<int> columns = numbers(run.Lines, "layout: columnsSplitter ");
@@ -125,11 +152,16 @@ TEST(CUTMtledScript, openSelectResizeQuit)
 	EXPECT_TRUE(run.Lines.contains("model: fy_cape.fbx clean"));
 	EXPECT_TRUE(run.Lines.contains("model: tree.obj clean"));
 	EXPECT_TRUE(run.Lines.contains("model-activated: " + scratch.filePath("project/graphics/characters/fyros/fy_hom_armor.MAX")));
-	EXPECT_TRUE(run.Lines.contains("window: 1280 800"));
 	EXPECT_TRUE(run.Lines.contains("ok: quit"));
 	checkSketchLayout(run);
-	const QImage image(picture);
-	EXPECT_EQ(image.size(), QSize(1280, 800));
+	int width, height;
+	double ratio;
+	windowLine(run, width, height, ratio);
+	EXPECT_EQ(width, 1280);
+	EXPECT_EQ(height, 800);
+	// the offscreen platform of Qt 6 is at 96 dots per inch, the one of Qt 5 at 100
+	EXPECT_GE(ratio, 1.0);
+	checkPicture(run, picture);
 }
 
 TEST(CUTMtledScript, firstErrorEndsTheRun)
@@ -172,11 +204,15 @@ TEST(CUTMtledScript, layoutAtAScaleOf125Percent)
 	                  << "grab " + picture,
 	    QStringList() << scratch.filePath("project/graphics"), "1.25");
 	ASSERT_EQ(run.ExitCode, 0) << run.Lines.join('\n').toStdString() << run.Errors.toStdString();
-	EXPECT_TRUE(run.Lines.contains("window: 1280 800"));
 	checkSketchLayout(run);
-	// the picture is in device pixels
-	const QImage image(picture);
-	EXPECT_EQ(image.size(), QSize(1600, 1000));
+	// the layout is in device independent pixels, the picture in device pixels
+	int width, height;
+	double ratio;
+	windowLine(run, width, height, ratio);
+	EXPECT_EQ(width, 1280);
+	EXPECT_EQ(height, 800);
+	EXPECT_GE(ratio, 1.25 - 1e-6);
+	checkPicture(run, picture);
 }
 
 TEST(CUTMtledScript, probeIsReserved)
