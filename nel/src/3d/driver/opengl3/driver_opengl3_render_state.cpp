@@ -590,6 +590,9 @@ void CDriverGL3::uploadObjectUBO()
 	// that read this block light it with the light, times the ambient of the material, in the slots after the
 	// first that they light per vertex (w = 1). The ambient of the global ambient, of the first slot (the ambient
 	// of the object with the light table), of a directional light and of a light lit per pixel is summed here.
+	// Two of these are added without the attenuation of their light, where the fixed function lighting attenuates
+	// them: the ambient of a point or spot light lit per pixel, also one with the local attenuation of the light
+	// table, and that of a point or spot light that the user put in the first slot without the light table.
 	// A lightmap pass has its own (w = 0).
 	if (_LightMapUBOOverride.Active)
 	{
