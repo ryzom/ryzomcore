@@ -443,6 +443,23 @@ CDriverGL3::~CDriverGL3()
 }
 
 // --------------------------------------------------
+// The text of the compiler of a shader that setupDisplay compiles to learn what the context has, a log line for each of
+// its lines
+static void logProbeText(const std::string &text)
+{
+	std::vector<std::string> lines;
+	explode(text, std::string("\n"), lines, true);
+	for (size_t i = 0; i < lines.size(); ++i)
+	{
+		std::string line = lines[i];
+		while (!line.empty() && (line[line.size() - 1] == '\r' || line[line.size() - 1] == ' '))
+			line.resize(line.size() - 1);
+		if (!line.empty())
+			nlinfo("3D:   %s", line.c_str());
+	}
+}
+
+// --------------------------------------------------
 void CDriverGL3::reportCombinedProgramError(const char *kind, const char *consequence)
 {
 	const char *renderer = (const char *)glGetString(GL_RENDERER);
@@ -573,8 +590,9 @@ bool CDriverGL3::setupDisplay()
 		else if (!supportESShaderClipDistance(esLog))
 		{
 			m_LinkedDesktopGLSL = true;
-			nlinfo("3D: the linked programs are compiled as GLSL 3.30, the OpenGL ES 3.00 shaders of this context have no gl_ClipDistance (GL_EXT_clip_cull_distance): %s",
-			    esLog.empty() ? "a shader that requires it does not compile" : esLog.c_str());
+			nlinfo("3D: the linked programs are compiled as GLSL 3.30, the OpenGL ES 3.00 shaders of this context have no gl_ClipDistance (GL_EXT_clip_cull_distance): a shader that requires it does not compile%s",
+			    esLog.empty() ? ", the compiler gives no text" : ", the compiler says:");
+			logProbeText(esLog);
 		}
 		else
 		{
@@ -591,8 +609,11 @@ bool CDriverGL3::setupDisplay()
 		m_PPClipPlanes = !supportESShaderClipDistance(esLog);
 		_DriverGLStates.setPPClipPlanes(m_PPClipPlanes);
 		if (m_PPClipPlanes)
-			nlinfo("3D: clip planes in the pixel programs, the shaders of this context have no gl_ClipDistance (GL_EXT_clip_cull_distance): %s",
-			    esLog.empty() ? "a shader that requires it does not compile" : esLog.c_str());
+		{
+			nlinfo("3D: clip planes in the pixel programs, the shaders of this context have no gl_ClipDistance (GL_EXT_clip_cull_distance): a shader that requires it does not compile%s",
+			    esLog.empty() ? ", the compiler gives no text" : ", the compiler says:");
+			logProbeText(esLog);
+		}
 		else
 			nlinfo("3D: clip planes through gl_ClipDistance (GL_EXT_clip_cull_distance)");
 	}
