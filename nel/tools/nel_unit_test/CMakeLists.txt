@@ -62,6 +62,7 @@ endif ()
 
 if (TARGET nelpipeline)
     add_test_executable(nel_pipeline_test
+            ut_pipeline_asset_paths.test.cpp
             ut_pipeline_project_config.test.cpp
             ut_pipeline_scratch.h
     )
