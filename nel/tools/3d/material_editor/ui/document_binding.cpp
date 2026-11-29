@@ -713,6 +713,8 @@ CDocumentBindingDocument::CDocumentBindingDocument(NLMTLDOC::CSession *session, 
 	connect(document, &NLMTLDOC::CDocument::metadataStorageChanged, this, &IEditorDocument::storageChanged);
 	connect(document, &NLMTLDOC::CDocument::reverted, this, &IEditorDocument::storageChanged);
 	connect(document, &NLMTLDOC::CDocument::saveNotesChanged, this, &IEditorDocument::saveNotesChanged);
+	// a .max file's save reads the saved file again, its animations with it
+	connect(document, &NLMTLDOC::CDocument::saved, this, &IEditorDocument::animationsChanged);
 	m_ChangedOnDisk = document->changedOnDisk();
 }
 

@@ -279,8 +279,9 @@ void CLightmapWork::run()
 	std::vector<SLightmapLayerKey> heldKeys;
 	if (keepable)
 	{
+		const std::vector<std::vector<uint8>> records = lightRecords();
 		for (uint32 receiver : run.Held)
-			heldLights.push_back(reachingLights(receiver));
+			heldLights.push_back(reachingLights(receiver, records));
 		for (const SLightmapLayerInfo &layer : m_Layers)
 			heldKeys.push_back(layer.Key);
 	}
@@ -374,12 +375,9 @@ void CLightmapWork::run()
 		run.SetLights = true;
 	}
 
-	if (run.SetLights && m_Cancel.load() != 0)
-	{
-		// the lights of this state were not set: the context does not hold it
-		m_HasScene = false;
-	}
-	else if (run.SetLights)
+	// the lights are set also when the run is cancelled (it takes no time): the context holds the state of
+	// the run then, prepared or not, and a run after it calculates without collecting
+	if (run.SetLights)
 	{
 		NL3D::CLightmapScene scene;
 		m_Lightmapper.swapScene(scene);
@@ -439,14 +437,16 @@ void CLightmapWork::run()
 			m_Layers[index].Indices.push_back(indices[i]);
 		}
 		m_Lightmapper.swapScene(scene);
+		m_HasScene = true;
 		if (keepable)
 		{
 			bool sameLayers = heldKeys.size() == m_Layers.size();
 			for (size_t i = 0; sameLayers && i < m_Layers.size(); ++i)
 				sameLayers = heldKeys[i] == m_Layers[i].Key;
+			const std::vector<std::vector<uint8>> records = lightRecords();
 			for (size_t i = 0; sameLayers && i < run.Held.size(); ++i)
 			{
-				if (reachingLights(run.Held[i]) == heldLights[i])
+				if (reachingLights(run.Held[i], records) == heldLights[i])
 					kept.push_back(run.Held[i]);
 			}
 		}
@@ -460,23 +460,6 @@ void CLightmapWork::run()
 		layers->FileKeys = (uint32)fileKeys.size();
 		layers->EditorGroup = editorGroup;
 		post(layers);
-
-		CProgress progress(*this, run.Generation);
-		m_Lightmapper.setProgressCallback(&progress);
-		const bool ok = m_Lightmapper.prepare();
-		m_Lightmapper.setProgressCallback(nullptr);
-		m_HasScene = ok;
-		prepared = ok;
-		if (!ok)
-		{
-			SLightmapMessage *finished = new SLightmapMessage();
-			finished->Kind = SLightmapMessage::KindFinished;
-			finished->Generation = run.Generation;
-			finished->Ok = false;
-			finished->Cancelled = true;
-			post(finished);
-			return;
-		}
 	}
 
 	// the receivers to calculate: after the lights were set, every one but those kept
@@ -498,19 +481,29 @@ void CLightmapWork::run()
 	}
 	else if (m_HasScene && !(m_Cancel.load() != 0))
 	{
-		m_Lightmapper.setOptions(run.Options);
-		m_Lightmapper.setThreadCount(run.Threads);
-		const std::vector<uint32> order = lightmapOrder(m_Receivers, wanted, run.Camera, run.Frustum);
 		CProgress progress(*this, run.Generation);
-		CSink sink(*this, run.Generation);
 		m_Lightmapper.setProgressCallback(&progress);
-		try
+		// the scene-wide data, once per state of the lights (a cancelled run leaves the state unprepared)
+		bool ready = m_Lightmapper.isPrepared();
+		if (!ready)
 		{
-			calculated = m_Lightmapper.calculate(order, sink);
+			ready = m_Lightmapper.prepare();
+			prepared = ready;
 		}
-		catch (const std::exception &e)
+		if (ready)
 		{
-			failure = std::string("the calculation stopped: ") + e.what();
+			m_Lightmapper.setOptions(run.Options);
+			m_Lightmapper.setThreadCount(run.Threads);
+			const std::vector<uint32> order = lightmapOrder(m_Receivers, wanted, run.Camera, run.Frustum);
+			CSink sink(*this, run.Generation);
+			try
+			{
+				calculated = m_Lightmapper.calculate(order, sink);
+			}
+			catch (const std::exception &e)
+			{
+				failure = std::string("the calculation stopped: ") + e.what();
+			}
 		}
 		m_Lightmapper.setProgressCallback(nullptr);
 	}
@@ -530,20 +523,27 @@ void CLightmapWork::run()
 	post(finished);
 }
 
-std::vector<std::vector<uint8>> CLightmapWork::reachingLights(uint32 receiver) const
+std::vector<std::vector<uint8>> CLightmapWork::lightRecords() const
+{
+	std::vector<std::vector<uint8>> records;
+	for (const NL3D::CLightmapLight &light : m_Lightmapper.scene().Lights)
+	{
+		// every field of the light, as the scene stream keeps it
+		NL3D::CLightmapLight copy = light;
+		NLMISC::CMemStream stream(false);
+		copy.serial(stream);
+		records.push_back(std::vector<uint8>(stream.buffer(), stream.buffer() + stream.length()));
+	}
+	return records;
+}
+
+std::vector<std::vector<uint8>> CLightmapWork::reachingLights(uint32 receiver, const std::vector<std::vector<uint8>> &records) const
 {
 	std::vector<uint32> indices;
 	m_Lightmapper.receiverLights(receiver, indices);
-	const NL3D::CLightmapScene &scene = m_Lightmapper.scene();
 	std::vector<std::vector<uint8>> lights;
 	for (uint32 index : indices)
-	{
-		// every field of the light, as the scene stream keeps it
-		NL3D::CLightmapLight light = scene.Lights[index];
-		NLMISC::CMemStream stream(false);
-		light.serial(stream);
-		lights.push_back(std::vector<uint8>(stream.buffer(), stream.buffer() + stream.length()));
-	}
+		lights.push_back(index < records.size() ? records[index] : std::vector<uint8>());
 	return lights;
 }
 

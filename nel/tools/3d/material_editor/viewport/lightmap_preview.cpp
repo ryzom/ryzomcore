@@ -594,9 +594,12 @@ void CLightmapPreview::startRun(SDoc &doc)
 	run.SetLights = collect || doc.WorkGeneration != doc.Generation;
 	if (run.SetLights && !collect)
 	{
-		// the results it may keep: those of the work's last state
+		// the results it may keep: those of the work's last state (a failed one is tried again)
 		for (std::map<uint32, SResultView>::const_iterator it = doc.Results.begin(); it != doc.Results.end(); ++it)
-			run.Held.push_back(it->first);
+		{
+			if (it->second.Result && it->second.Result->Status != NL3D::CMeshLightmapper::StatusFailed)
+				run.Held.push_back(it->first);
+		}
 	}
 	doc.Bake = wantedBake(doc);
 	run.ExcludedFileLights = doc.Bake.Excluded;

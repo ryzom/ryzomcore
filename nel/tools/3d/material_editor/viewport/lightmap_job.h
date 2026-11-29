@@ -156,7 +156,8 @@ struct SLightmapRun
 	/// with Limit the lightmaps a material draws and F the layer keys of the collected scene, each in a
 	/// layer of its own when 3 more fit, all in one shared layer when 1 more fits, none otherwise. Their
 	/// groups start above the file's and above 2 (the compression colours of a node are for 0 to 2). The
-	/// context prepares again then.
+	/// lights are set even when the run is cancelled; the context prepares again before a receiver is
+	/// calculated.
 	bool SetLights = false;
 	std::vector<std::pair<std::string, uint32>> ExcludedFileLights;
 	std::vector<SLightmapEditorLight> EditorLights;
@@ -262,7 +263,8 @@ public:
 	void cancel();
 	/// Ends the thread after its Finished message (it has nothing left to do then).
 	void join();
-	/// The scene was collected and its lights set: a run without a source calculates it.
+	/// The scene was collected and the lights of the last run's state set (prepared or not: a run prepares
+	/// the context when it is not): a run without a source calculates it.
 	bool hasScene() const { return m_HasScene; }
 
 private:
@@ -275,8 +277,10 @@ private:
 	void run();
 	void post(SLightmapMessage *message);
 	void buildResult(NL3D::CMeshLightmapper::CReceiverResult &result, SLightmapResult &out, uint64 generation);
-	/// The lights of the context's scene that reach a receiver, in order, each as the bytes of its record.
-	std::vector<std::vector<uint8>> reachingLights(uint32 receiver) const;
+	/// The lights of the context's scene, each as the bytes of its record.
+	std::vector<std::vector<uint8>> lightRecords() const;
+	/// The records of the lights of the context's scene that reach a receiver, in order.
+	std::vector<std::vector<uint8>> reachingLights(uint32 receiver, const std::vector<std::vector<uint8>> &records) const;
 
 	ILightmapListener *m_Listener;
 	/// The listener as a Qt object, which the messages are posted to; it outlives the thread (it joins it).

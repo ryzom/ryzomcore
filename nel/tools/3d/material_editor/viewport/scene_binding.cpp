@@ -148,6 +148,13 @@ void CSceneBinding::setDocument(IEditorDocument *document)
 		connect(list, &IMaterialList::listChanged, this, &CSceneBinding::refreshMaterials);
 		connect(document, &IEditorDocument::nodesRebuilt, this, &CSceneBinding::onNodesRebuilt);
 		connect(document, &IEditorDocument::contentReplaced, this, &CSceneBinding::load);
+		connect(document, &IEditorDocument::animationsChanged, this, [this]() {
+			// taken again from the document, which read them again
+			const bool taken = !m_Animations.empty();
+			releaseAnimations();
+			if (taken || m_Playing)
+				setupAnimations();
+		});
 		connect(document, &QObject::destroyed, this, [this]() {
 			m_Document = nullptr;
 			unload();
@@ -460,7 +467,13 @@ void CSceneBinding::refreshMaterials()
 	}
 	for (TMaterialId id : ids)
 		buildMaterial(id);
-	if (m_Playing)
+	// the instances may be new ones under the same ids (the driver came again): the mixers are made again
+	for (std::unique_ptr<SAnimation> &entry : m_Animations)
+	{
+		entry->Mixer = nullptr;
+		entry->Instance = 0;
+	}
+	if (m_Playing || !m_Animations.empty())
 		setupAnimations();
 }
 
@@ -482,7 +495,8 @@ void CSceneBinding::onMaterialChanged(TMaterialId id)
 			dropped = true;
 		}
 	}
-	if (dropped && m_Playing)
+	// taken again at once when the others are there (playing or not: the timeline evaluates them)
+	if (dropped && (m_Playing || !m_Animations.empty()))
 		setupAnimations();
 }
 
@@ -522,7 +536,7 @@ void CSceneBinding::onNodesRebuilt(const QVector<quint32> &rebuilt)
 		m_BuiltLightmap.remove(id);
 		buildMaterial(id);
 	}
-	if (m_Playing)
+	if (m_Playing || !m_Animations.empty())
 		setupAnimations();
 }
 

@@ -1401,6 +1401,9 @@ TEST(CUTMtledLightmaps, animationPlaysWhileTheLightmapsCome)
 	EXPECT_EQ(lightmapped(), 0);
 	EXPECT_EQ(binding->animationBuilds(), builds);
 	binding->setAnimationPlaying(false);
+	// a save reads the file again, its animations with it: they are taken again
+	emit f.active()->animationsChanged();
+	EXPECT_EQ(binding->animationBuilds(), 2 * builds);
 }
 
 TEST(CUTMtledLightmaps, samplesAndMemory)

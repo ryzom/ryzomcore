@@ -1170,8 +1170,9 @@ NL3D::CAnimation *CMaxBackend::buildAnimation(const CDocument &document, int sha
 		stream.fill(&bytes[0], (uint32)bytes.size());
 		animation->serial(stream);
 	}
-	catch (const NLMISC::EStream &e)
+	catch (const NLMISC::Exception &e)
 	{
+		// a stream error, a class of track not registered
 		nlwarning("Material editor: the default animation of shape %d of '%s', read by the load, does not read back (%s): it does not play.", shape,
 		    toUtf8(m_Context.Path).c_str(), e.what());
 		delete animation;

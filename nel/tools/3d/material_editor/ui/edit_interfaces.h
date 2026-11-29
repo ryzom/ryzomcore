@@ -419,6 +419,9 @@ signals:
 	void diskStateChanged(bool changed);
 	/// The shapes of these nodes were built again (previewNodes has them).
 	void nodesRebuilt(const QVector<quint32> &nodes);
+	/// The default animations of the nodes (buildNodeAnimation) are those of another reading of the file:
+	/// a save read the saved file again.
+	void animationsChanged();
 };
 
 /**
