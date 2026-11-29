@@ -39,10 +39,15 @@
 
 #include <cstdio>
 
+#include <nel/misc/path.h>
 #include <nel/3d/material.h>
 
 #include "document.h"
 #include "session.h"
+
+#ifdef NL_MTLED_WITH_MAX
+#include "../../pipeline_max_export_common/max_load.h"
+#endif
 
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
@@ -55,10 +60,11 @@
 namespace NLMTLDOC {
 
 const char *ProbeLinePrefix = "PROBE";
+const char *ProbeUsesPrefix = "PROBEUSES";
 
 namespace {
 
-const char *s_RecordHeader = "nl_material_editor probe 1";
+const char *s_RecordHeader = "nl_material_editor probe 2";
 
 QString stampText(const QString &path)
 {
@@ -201,6 +207,25 @@ QString CProbe::recordPath(const QString &file) const
 	return QDir(m_CacheFolder).filePath(QString::fromLatin1(hash) + ".probe");
 }
 
+bool CProbe::usesUnchanged(const QStringList &uses, const QStringList &stamps)
+{
+	if (uses.size() != stamps.size())
+		return false;
+	for (int i = 0; i < uses.size(); ++i)
+	{
+		if (stampText(uses[i]) != stamps[i])
+			return false;
+	}
+	return true;
+}
+
+QString CProbe::workingFolder() const
+{
+	if (!m_WorkingFolder.isEmpty())
+		return m_WorkingFolder;
+	return QString::fromUtf8(NLMISC::CPath::getApplicationDirectory("NeL").c_str()) + "cache/probe/";
+}
+
 bool CProbe::cachedResult(const QString &file, SProbeResult &result) const
 {
 	if (!QFileInfo(file).isFile())
@@ -209,7 +234,7 @@ bool CProbe::cachedResult(const QString &file, SProbeResult &result) const
 	std::map<QString, SMemoryRecord>::const_iterator it = m_Memory.find(normalised(file));
 	if (it != m_Memory.end())
 	{
-		if (it->second.Key != key)
+		if (it->second.Key != key || !usesUnchanged(it->second.Result.Uses, it->second.UseStamps))
 			return false;
 		result = it->second.Result;
 		result.FromCache = true;
@@ -221,8 +246,10 @@ bool CProbe::cachedResult(const QString &file, SProbeResult &result) const
 	QFile record(recordPath(file));
 	if (!record.open(QIODevice::ReadOnly))
 		return false;
+	// the header, the key, the outcome, the exit code, the message, the number of used files, then
+	// each used file and its stamp
 	const QStringList lines = QString::fromUtf8(record.readAll()).split('\n');
-	if (lines.size() < 5 || lines[0] != s_RecordHeader || unescapeLine(lines[1]) != key)
+	if (lines.size() < 6 || lines[0] != s_RecordHeader || unescapeLine(lines[1]) != key)
 		return false;
 	SProbeResult r;
 	bool exitOk = false;
@@ -232,10 +259,23 @@ bool CProbe::cachedResult(const QString &file, SProbeResult &result) const
 	if (!exitOk)
 		return false;
 	r.Message = unescapeLine(lines[4]);
+	bool countOk = false;
+	const int uses = lines[5].toInt(&countOk);
+	if (!countOk || uses < 0 || lines.size() < 6 + 2 * uses)
+		return false;
+	QStringList stamps;
+	for (int i = 0; i < uses; ++i)
+	{
+		r.Uses << unescapeLine(lines[6 + 2 * i]);
+		stamps << unescapeLine(lines[7 + 2 * i]);
+	}
+	if (!usesUnchanged(r.Uses, stamps))
+		return false;
 	r.FromCache = true;
 	SMemoryRecord memory;
 	memory.Key = key;
 	memory.Result = r;
+	memory.UseStamps = stamps;
 	const_cast<CProbe *>(this)->m_Memory[normalised(file)] = memory;
 	result = r;
 	return true;
@@ -266,8 +306,12 @@ void CProbe::store(const QString &file, const SProbeResult &result)
 	memory.Key = cacheKey(file);
 	memory.Result = result;
 	memory.Result.Output.clear();
+	for (int i = 0; i < result.Uses.size(); ++i)
+		memory.UseStamps << stampText(result.Uses[i]);
 	m_Memory[normalised(file)] = memory;
-	if (m_CacheFolder.isEmpty() || !m_CacheUsable)
+	// A failure is kept for this session only: its cause may pass (a file locked by a backup or a
+	// scan, a child that was stopped), and a later session tries again
+	if (!result.ok() || m_CacheFolder.isEmpty() || !m_CacheUsable)
 		return;
 	if (!QDir().mkpath(m_CacheFolder))
 	{
@@ -281,7 +325,9 @@ void CProbe::store(const QString &file, const SProbeResult &result)
 	if (ok)
 	{
 		QString text = QString(s_RecordHeader) + "\n" + escapeLine(memory.Key) + "\n" + outcomeName(result.Outcome) + "\n"
-		    + QString::number(result.ExitCode) + "\n" + escapeLine(result.Message) + "\n";
+		    + QString::number(result.ExitCode) + "\n" + escapeLine(result.Message) + "\n" + QString::number(result.Uses.size()) + "\n";
+		for (int i = 0; i < result.Uses.size(); ++i)
+			text += escapeLine(result.Uses[i]) + "\n" + escapeLine(memory.UseStamps[i]) + "\n";
 		ok = record.write(text.toUtf8()) >= 0 && record.commit();
 	}
 	if (!ok)
@@ -303,7 +349,7 @@ QStringList CProbe::arguments(const QString &file) const
 	return args;
 }
 
-static void prepareProcess(QProcess &process, const SProbeSettings &settings, const QStringList &args)
+static void prepareProcess(QProcess &process, const SProbeSettings &settings, const QStringList &args, const QString &workingFolder)
 {
 	QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
 	// The child shows nothing: no crash report tool, no window system
@@ -312,6 +358,10 @@ static void prepareProcess(QProcess &process, const SProbeSettings &settings, co
 	process.setProcessEnvironment(env);
 	process.setProgram(settings.Executable);
 	process.setArguments(args);
+	// What the libraries write when they stop (their dump and report files) goes into the current
+	// folder of the child: a folder of the probe's own, never the editor's current folder
+	QDir().mkpath(workingFolder);
+	process.setWorkingDirectory(workingFolder);
 }
 
 SProbeResult CProbe::resultOf(QProcess &process, bool timedOut) const
@@ -334,9 +384,18 @@ SProbeResult CProbe::resultOf(QProcess &process, bool timedOut) const
 		return r;
 	}
 	r.ExitCode = process.exitCode();
-	// The probe's own line, the last one
+	// The probe's own line, the last one, and the files the load read before it
 	const QString prefix = QString(ProbeLinePrefix) + "\t";
+	const QString usesPrefix = QString(ProbeUsesPrefix) + "\t";
 	const QStringList lines = out.split('\n');
+	for (int i = 0; i < lines.size(); ++i)
+	{
+		QString line = lines[i];
+		if (line.endsWith('\r'))
+			line.chop(1);
+		if (line.startsWith(usesPrefix))
+			r.Uses << line.mid(usesPrefix.size());
+	}
 	for (int i = lines.size() - 1; i >= 0; --i)
 	{
 		QString line = lines[i];
@@ -396,7 +455,7 @@ void CProbe::start(const QString &file)
 		return;
 	}
 	QProcess *process = new QProcess(this);
-	prepareProcess(*process, m_Settings, arguments(file));
+	prepareProcess(*process, m_Settings, arguments(file), workingFolder());
 	m_Running[normalised(file)] = process;
 	QTimer *timer = new QTimer(process);
 	timer->setSingleShot(true);
@@ -434,7 +493,7 @@ SProbeResult CProbe::run(const QString &file)
 	if (cachedResult(file, result))
 		return result;
 	QProcess process;
-	prepareProcess(process, m_Settings, arguments(file));
+	prepareProcess(process, m_Settings, arguments(file), workingFolder());
 	process.start();
 	if (!process.waitForStarted(30000))
 		return resultOf(process, false);
@@ -524,6 +583,19 @@ int runProbeMode(const QString &file, const QString &root, const QString &graphi
 	for (size_t i = 0; i < doc->shapes().size(); ++i)
 		if (doc->shapes()[i].Shape)
 			++shapes;
+	// What the load read besides the file: a change there changes what loading the file does (an XRef
+	// scene the libraries stop on, another sidecar)
+	QStringList uses;
+	if (!doc->sidecarPath().isEmpty())
+		uses << doc->sidecarPath();
+#ifdef NL_MTLED_WITH_MAX
+	std::vector<std::string> cached;
+	PMAXLOAD::cachedFiles(cached);
+	for (size_t i = 0; i < cached.size(); ++i)
+		uses << QString::fromUtf8(cached[i].c_str());
+#endif
+	for (int i = 0; i < uses.size(); ++i)
+		fprintf(stdout, "%s\t%s\n", ProbeUsesPrefix, uses[i].toUtf8().constData());
 	printProbeLine(true, QString("%1 shapes, %2 materials, %3 built").arg(shapes).arg(ids.size()).arg(built));
 	return ProbeExitOk;
 }

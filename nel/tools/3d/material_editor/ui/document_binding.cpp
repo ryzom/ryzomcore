@@ -1008,7 +1008,9 @@ void CDocumentSessionBinding::open(const QString &path)
 	NLMTLDOC::CDocument *document = m_Session->document(path);
 	if (document && document->loadState() == NLMTLDOC::LoadFailed)
 	{
-		// a model that failed before is tried again
+		// a model that failed before is tried again, its probe too (what failed may have passed)
+		if (m_Session->probe())
+			m_Session->probe()->forget(path);
 		m_Session->close(document);
 		document = nullptr;
 	}

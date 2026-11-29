@@ -46,6 +46,7 @@
 #include "viewport/viewport_widget.h"
 
 #include <nel/misc/app_context.h>
+#include <nel/misc/debug.h>
 #include <nel/misc/path.h>
 
 #include <cstdio>
@@ -149,7 +150,10 @@ int main(int argc, char *argv[])
 		return writeIcons(commandLine.WriteIcon);
 	if (!commandLine.Probe.isEmpty())
 	{
-		// the child process that loads a file for the editor (doc/probe.h)
+		// the child process that loads a file for the editor (doc/probe.h); it writes no log (the first
+		// message would make log.log in the current folder): what it says goes to the editor through
+		// its output
+		NLMISC::createDebug(nullptr, false);
 		attachParentConsole();
 		const CProject project = CProject::discover(commandLine.Probe, commandLine.Root, commandLine.Graphics);
 		if (!project.canBrowse())
