@@ -4186,9 +4186,15 @@ void CFXCache::setConstants(CShaderDrvInfosD3D *si)
 	}
 }
 
-void CFXCache::begin(CShaderDrvInfosD3D *si, CDriverD3D *driver)
+uint CFXCache::begin(CShaderDrvInfosD3D *si, CDriverD3D *driver)
 {
 	nlassert(driver);
+	// The passes that the draw is to apply: those of the technique of the effect, which the passes are begun
+	// with or recorded from below
+	D3DXTECHNIQUE_DESC technique;
+	HRESULT desc = si->Effect->GetTechniqueDesc(si->Effect->GetCurrentTechnique(), &technique);
+	nlassert(desc == D3D_OK);
+	const uint passes = technique.Passes;
 	// amortize cost of caching for animated material -> ensure that the parameters don't change for
 	// a few number of display before doing caching
 	if (Params.Touched)
@@ -4197,7 +4203,7 @@ void CFXCache::begin(CShaderDrvInfosD3D *si, CDriverD3D *driver)
 		Passes.clear();
 		NumPasses = 0;
 		Params.Touched = false;
-		return;
+		return passes;
 	}
 	if (!Params.Touched)
 	{
@@ -4207,7 +4213,7 @@ void CFXCache::begin(CShaderDrvInfosD3D *si, CDriverD3D *driver)
 	{
 		NumPasses = 0;
 		Passes.clear();
-		return;
+		return passes;
 	}
 	if (Passes.empty()) // must record shader ?
 	{
@@ -4237,6 +4243,7 @@ void CFXCache::begin(CShaderDrvInfosD3D *si, CDriverD3D *driver)
 		NumPasses = numPasses;
 		si->Effect->SetStateManager(driver);
 	}
+	return passes;
 }
 
 void CFXCache::applyPass(class CDriverD3D &drv, CShaderDrvInfosD3D *si, uint passIndex)

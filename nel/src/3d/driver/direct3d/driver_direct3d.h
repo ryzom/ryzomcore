@@ -608,8 +608,13 @@ public:
 	uint					   Steadyness;
 	uint					   NumPasses;
 public:
-	CFXCache() : Steadyness(0) {}
-	void begin(CShaderDrvInfosD3D *si, class CDriverD3D *driver);
+	CFXCache()
+	    : Steadyness(0)
+	    , NumPasses(0)
+	{
+	}
+	/// Returns the number of passes of the technique of the effect, which the draw applies
+	uint begin(CShaderDrvInfosD3D *si, class CDriverD3D *driver);
 	void applyPass(class CDriverD3D &drv, CShaderDrvInfosD3D *si, uint passIndex);
 	void end(CShaderDrvInfosD3D *si);
 	void reset();
@@ -2291,7 +2296,8 @@ public:
 			if (_CurrentMaterialInfo->FXCache)
 			{
 				nlassert(_CurrentMaterialInfo);
-				_CurrentMaterialInfo->FXCache->begin(drvInfo, this);
+				// the draw applies the passes of this effect, not those of the effect before
+				_CurrentShaderPassCount = _CurrentMaterialInfo->FXCache->begin(drvInfo, this);
 			}
 			else
 			{
