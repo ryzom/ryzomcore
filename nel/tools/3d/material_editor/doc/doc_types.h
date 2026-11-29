@@ -1,0 +1,348 @@
+/**
+ * \file doc_types.h
+ * \brief The small value types of the document model of the NeL Material Editor: node ids, problems,
+ * the description of a material change and what it needs rebuilt, the built shapes of a document and
+ * where a material is used in them, the capabilities of a backend.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#ifndef NLMTLDOC_DOC_TYPES_H
+#define NLMTLDOC_DOC_TYPES_H
+
+#include <nel/misc/types_nl.h>
+#include <nel/misc/matrix.h>
+#include <nel/misc/smart_ptr.h>
+
+#include <nel/3d/shape.h>
+
+#include <QMetaType>
+#include <QString>
+
+#include <vector>
+
+#include "../../nel_material/material_catalogue.h"
+#include "../../nel_material/material_params.h"
+
+namespace NLMTLDOC {
+
+/// A material node of a document. Ids start at 1, are stable for the life of the document (undo and
+/// redo included) and are never reused within it; a revert or reload gives new ids from 1 again.
+typedef uint32 TNodeId;
+const TNodeId NoNode = 0;
+
+/// The two kinds of model file.
+enum TDocumentKind
+{
+	/// A .max scene: its materials are edited inside the file.
+	DocumentMax,
+	/// Any model file assimp reads: the file stays untouched, its materials are saved in the sidecar
+	/// '<model file name>.materials.gltf' beside it.
+	DocumentAssimp
+};
+
+enum TLoadState
+{
+	/// Not loaded yet.
+	LoadNone,
+	/// The child process (--probe) is loading the file.
+	LoadProbing,
+	/// Loaded: the material tree and the shapes are there.
+	LoadLoaded,
+	/// The probe or the load failed; messages() says why. The document has no materials.
+	LoadFailed
+};
+
+/// What an edit needs before the view shows it (a mask).
+enum TRebuildFlag
+{
+	RebuildNone = 0,
+	/// Build the material again (CDocument::buildMaterial) and give it to every place that uses it
+	/// (CDocument::places); the shapes stay as they are.
+	RebuildMaterial = 0x1,
+	/// The shapes that use the material must be built again (vertex format, UV routing or crop baked
+	/// into the UVs, vertex colours modulated by the material, shape class). The document does that by
+	/// itself from the event loop (CDocument::shapesRebuilt), or at once with flushRebuild().
+	RebuildShape = 0x2,
+	/// The default animation of the nodes changes (animation tracks); nothing is built for it yet.
+	RebuildAnimation = 0x4
+};
+
+enum TSeverity
+{
+	SeverityInfo,
+	SeverityWarning,
+	SeverityError
+};
+
+/// Where a problem comes from; the document replaces the problems of one source at a time.
+enum TProblemSource
+{
+	/// Reading the file or the sidecar.
+	ProblemLoad,
+	/// A texture string that does not resolve to a file (refreshed after every change of the node).
+	ProblemTexture,
+	/// Building the material or its shapes from the current parameters.
+	ProblemBuild
+};
+
+/// A message about a document or a node: what, where and what to do about it.
+struct SProblem
+{
+	TSeverity Severity;
+	TProblemSource Source;
+	QString Text;
+	/// What to do about it; may be empty for information.
+	QString Remedy;
+	/// The parameter or texmap field it is about, when HasKey.
+	bool HasKey;
+	NLMTL::CParamKey Key;
+
+	SProblem()
+	    : Severity(SeverityInfo)
+	    , Source(ProblemLoad)
+	    , HasKey(false)
+	{
+	}
+	SProblem(TSeverity severity, TProblemSource source, const QString &text, const QString &remedy = QString())
+	    : Severity(severity)
+	    , Source(source)
+	    , Text(text)
+	    , Remedy(remedy)
+	    , HasKey(false)
+	{
+	}
+	bool operator==(const SProblem &o) const
+	{
+		return Severity == o.Severity && Source == o.Source && Text == o.Text && Remedy == o.Remedy && HasKey == o.HasKey
+		    && (!HasKey || Key == o.Key);
+	}
+};
+
+/// One animation track of a material: a texture matrix coordinate of a texture slot (0..7).
+struct STrackRef
+{
+	uint Slot;
+	NLMTL::TTexMatCoord Coord;
+
+	STrackRef()
+	    : Slot(0)
+	    , Coord(NLMTL::TexMatUOffset)
+	{
+	}
+	STrackRef(uint slot, NLMTL::TTexMatCoord coord)
+	    : Slot(slot)
+	    , Coord(coord)
+	{
+	}
+	bool operator==(const STrackRef &o) const { return Slot == o.Slot && Coord == o.Coord; }
+	bool operator<(const STrackRef &o) const { return Slot != o.Slot ? Slot < o.Slot : Coord < o.Coord; }
+};
+
+/// What one step of the model changed in one material node (CDocument::materialChanged). Emitted for
+/// every redo and undo of a command; Keys and Tracks list what differs between before and after.
+struct SMaterialChange
+{
+	TNodeId Node;
+	/// Script parameters and texmap fields (CParamKey with a field) whose value changed, in catalogue
+	/// order.
+	std::vector<NLMTL::CParamKey> Keys;
+	/// Animation tracks whose key list changed.
+	std::vector<STrackRef> Tracks;
+	bool NameChanged;
+	/// TRebuildFlag mask.
+	uint32 Rebuild;
+
+	SMaterialChange()
+	    : Node(NoNode)
+	    , NameChanged(false)
+	    , Rebuild(RebuildNone)
+	{
+	}
+	bool empty() const { return Keys.empty() && Tracks.empty() && !NameChanged; }
+};
+
+/// What differs in a node between the load and now (CDocument::changesSinceLoad): what a writer of
+/// the file has to change, by catalogue key.
+struct SNodeChanges
+{
+	TNodeId Node;
+	bool NameChanged;
+	std::vector<NLMTL::CParamKey> Keys;
+	std::vector<STrackRef> Tracks;
+	/// The kind or the sub-material slots changed, or the node is new.
+	bool StructureChanged;
+
+	SNodeChanges()
+	    : Node(NoNode)
+	    , NameChanged(false)
+	    , StructureChanged(false)
+	{
+	}
+};
+
+/// One place a material is used: material index Material of the shape shapes()[Shape] (the material
+/// list of a CMeshBase, 0 for the material of a remanence shape). An instance of that shape takes the
+/// material in CMeshBaseInstance::Materials[Material].
+struct SMaterialPlace
+{
+	int Shape;
+	uint Material;
+
+	SMaterialPlace()
+	    : Shape(-1)
+	    , Material(0)
+	{
+	}
+	SMaterialPlace(int shape, uint material)
+	    : Shape(shape)
+	    , Material(material)
+	{
+	}
+	bool operator==(const SMaterialPlace &o) const { return Shape == o.Shape && Material == o.Material; }
+	bool operator<(const SMaterialPlace &o) const { return Shape != o.Shape ? Shape < o.Shape : Material < o.Material; }
+};
+
+/// One built shape of a document: a node of the scene with its shape in memory. The index of a shape
+/// in CDocument::shapes() is stable for the life of the document; a rebuild replaces Shape.
+struct SDocShape
+{
+	/// The node name (also the file stem the exporters write it under).
+	QString Name;
+	/// The shape, NULL when the last rebuild gave none (SkipReason says why). A rebuild makes a new
+	/// object; the old one is not changed.
+	NLMISC::CSmartPtr<NL3D::IShape> Shape;
+	/// The matrix to display the shape with (identity for a Skinned shape, whose vertices are in world
+	/// space).
+	NLMISC::CMatrix WorldMatrix;
+	bool Skinned;
+	/// "mesh", "mrm", "mrm_skinned", "multi_lod", "water", "flare", "remanence", "other".
+	QString ClassName;
+	/// The vertex buffer carries colours: the .max mesh build bakes the material's diffuse (or colour)
+	/// and opacity into them, so changing those rebuilds the shape.
+	bool VertexColors;
+	/// Per material index of the shape (SMaterialPlace::Material): the node it was built from, NoNode
+	/// for the "Default" material of a node without one.
+	std::vector<TNodeId> Materials;
+	/// Every node the build of this shape read, also those that give no material index (a material the
+	/// optimisation dropped, the material of a water shape, which is built from its parameters).
+	std::vector<TNodeId> UsedNodes;
+	/// Increases with every rebuild of this shape.
+	uint32 Revision;
+	/// Why the last rebuild gave no shape ("mesh-eval", "water", ...).
+	QString SkipReason;
+
+	SDocShape()
+	    : Skinned(false)
+	    , VertexColors(false)
+	    , Revision(0)
+	{
+	}
+};
+
+/// Which texture file names a built material carries (CDocument::buildMaterial).
+enum TTextureNames
+{
+	/// The file to load, absolute, found through the project's path rules (NLPIPELINE::CAssetPaths);
+	/// an unresolved texture gets an empty name (NeL shows its placeholder) and a problem on the node.
+	TexturesForPreview,
+	/// The bare file names the exporters write (the material in the shapes, the sidecar's built keys).
+	TexturesAsExported
+};
+
+/// What the backend of a document can do; the user interface offers an action only when its flag is
+/// set and shows the reason otherwise.
+struct SBackendCapabilities
+{
+	bool CanSave;
+	QString SaveUnavailable;
+	/// Rename a material (the assimp route binds materials by name, so it cannot).
+	bool CanRename;
+	QString RenameUnavailable;
+	/// Add, remove and reorder the sub-materials of a Multi/Sub-Object.
+	bool CanEditSubMaterials;
+	QString SubMaterialsUnavailable;
+	/// Create a new top-level NeL material.
+	bool CanAddMaterial;
+	QString AddMaterialUnavailable;
+	/// Turn a Standard material into a NeL material.
+	bool CanConvertStandard;
+	QString ConvertStandardUnavailable;
+
+	SBackendCapabilities()
+	    : CanSave(false)
+	    , CanRename(false)
+	    , CanEditSubMaterials(false)
+	    , CanAddMaterial(false)
+	    , CanConvertStandard(false)
+	{
+	}
+};
+
+/// How the documents of a session build their shapes.
+struct SDocumentOptions
+{
+	/// .max: build every geometry node (collision meshes, LOD slaves as shapes of their own, nodes
+	/// flagged not to export...), not only the nodes the shape exporter writes.
+	bool AllGeometryNodes;
+
+	SDocumentOptions()
+	    : AllGeometryNodes(false)
+	{
+	}
+	bool operator==(const SDocumentOptions &o) const { return AllGeometryNodes == o.AllGeometryNodes; }
+	bool operator!=(const SDocumentOptions &o) const { return !(*this == o); }
+};
+
+/// The size and modification time of a file as they were when it was read (or that it was absent).
+struct SFileStamp
+{
+	bool Exists;
+	qint64 Size;
+	qint64 Modified; ///< milliseconds since the epoch
+
+	SFileStamp()
+	    : Exists(false)
+	    , Size(0)
+	    , Modified(0)
+	{
+	}
+	static SFileStamp of(const QString &path);
+	bool operator==(const SFileStamp &o) const { return Exists == o.Exists && (!Exists || (Size == o.Size && Modified == o.Modified)); }
+	bool operator!=(const SFileStamp &o) const { return !(*this == o); }
+};
+
+/// UTF-8 text of NeL (std::string) to Qt and back.
+inline QString fromUtf8(const std::string &s) { return QString::fromUtf8(s.c_str(), (int)s.size()); }
+inline std::string toUtf8(const QString &s)
+{
+	QByteArray b = s.toUtf8();
+	return std::string(b.constData(), (size_t)b.size());
+}
+
+} /* namespace NLMTLDOC */
+
+Q_DECLARE_METATYPE(NLMTLDOC::SMaterialChange)
+
+#endif /* NLMTLDOC_DOC_TYPES_H */
+
+/* end of file */

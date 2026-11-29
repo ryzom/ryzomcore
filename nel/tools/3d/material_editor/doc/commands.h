@@ -1,0 +1,220 @@
+/**
+ * \file commands.h
+ * \brief The undo commands of a document: every change of the model is one of these on the
+ * document's QUndoStack. They hold node ids and values, never pointers into the objects of a backend.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ *
+ * The edit functions of CDocument make and push them; a caller may also make one and push it on
+ * CDocument::undoStack() itself (the document checks the edit when the function makes it, not when a
+ * command is pushed directly).
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#ifndef NLMTLDOC_COMMANDS_H
+#define NLMTLDOC_COMMANDS_H
+
+#include <nel/misc/types_nl.h>
+
+#include <QString>
+#include <QUndoCommand>
+
+#include <vector>
+
+#include "doc_types.h"
+#include "material_node.h"
+#include "param_diff.h"
+
+namespace NLMTLDOC {
+
+class CDocument;
+
+/// Command ids (QUndoCommand::id) of the commands that merge.
+enum TCommandId
+{
+	CommandSetParams = 0x4d01
+};
+
+/// The base of every command of a document.
+class CDocumentCommand : public QUndoCommand
+{
+public:
+	CDocumentCommand(CDocument *document, const QString &text, QUndoCommand *parent = nullptr);
+	CDocument *document() const { return m_Document; }
+
+protected:
+	// The document's mutators, for the commands
+	void applyParams(TNodeId id, const NLMTL::CMaterialParams &before, const NLMTL::CMaterialParams &after);
+	const CMaterialNode *node(TNodeId id) const;
+	CMaterialNode *mutableNode(TNodeId id);
+	void insertNode(const CMaterialNode &node, bool topLevel, int topLevelPosition);
+	CMaterialNode removeNode(TNodeId id);
+	void replaceNode(const CMaterialNode &node);
+	void setSubSlots(TNodeId multi, const std::vector<SSubSlot> &subSlots);
+	void notifyStructure();
+
+private:
+	CDocument *m_Document;
+};
+
+/// A step of the parameters of one node: scalar parameters and texmap fields (key, old, new) and whole
+/// animation tracks. Redo sets the new values, undo the old ones.
+class CParamsCommand : public CDocumentCommand
+{
+public:
+	/// The step from before to after (only what differs is kept; names are not part of it).
+	CParamsCommand(CDocument *document, TNodeId node, const NLMTL::CMaterialParams &before, const NLMTL::CMaterialParams &after,
+	    const QString &text, QUndoCommand *parent = nullptr);
+
+	TNodeId node() const { return m_Node; }
+	const SParamsDiff &diff() const { return m_Diff; }
+	/// Nothing changes.
+	bool empty() const { return m_Diff.Edits.empty() && m_Diff.Tracks.empty(); }
+
+	void redo() override;
+	void undo() override;
+
+protected:
+	void apply(bool forward);
+
+	TNodeId m_Node;
+	SParamsDiff m_Diff;
+};
+
+/// Parameter edits of one gesture or one committed value (CDocument::setParam, setParams, setTrack):
+/// commands with the same node and the same non-zero interaction id merge; the merged command keeps
+/// the first old values and the last new ones, and becomes obsolete (Qt removes it) when they are
+/// equal again.
+class CSetParamsCommand : public CParamsCommand
+{
+public:
+	CSetParamsCommand(CDocument *document, TNodeId node, const NLMTL::CMaterialParams &before, const NLMTL::CMaterialParams &after,
+	    int interaction, const QString &text);
+
+	int interaction() const { return m_Interaction; }
+	int id() const override;
+	bool mergeWith(const QUndoCommand *other) override;
+
+private:
+	int m_Interaction;
+};
+
+/// A preset, a shader type or a texmap kind: every parameter it sets as one command; never merges.
+class CParamMacroCommand : public CParamsCommand
+{
+public:
+	CParamMacroCommand(CDocument *document, TNodeId node, const NLMTL::CMaterialParams &before, const NLMTL::CMaterialParams &after,
+	    const QString &text);
+};
+
+/// The name of a material.
+class CRenameCommand : public CDocumentCommand
+{
+public:
+	CRenameCommand(CDocument *document, TNodeId node, const QString &oldName, const QString &newName);
+	TNodeId node() const { return m_Node; }
+	void redo() override;
+	void undo() override;
+
+private:
+	void apply(const QString &name);
+	TNodeId m_Node;
+	QString m_Old, m_New;
+};
+
+/// A new sub-material at a position of a Multi/Sub-Object; undo removes it again (the command keeps
+/// the node).
+class CInsertSubMaterialCommand : public CDocumentCommand
+{
+public:
+	CInsertSubMaterialCommand(CDocument *document, TNodeId multi, int position, const CMaterialNode &child);
+	TNodeId child() const { return m_Child.id(); }
+	void redo() override;
+	void undo() override;
+
+private:
+	TNodeId m_Multi;
+	int m_Position;
+	CMaterialNode m_Child;
+	std::vector<SSubSlot> m_Before;
+};
+
+/// Removes the sub-material at a position; a node no other place holds leaves the document and the
+/// command keeps it for undo.
+class CRemoveSubMaterialCommand : public CDocumentCommand
+{
+public:
+	CRemoveSubMaterialCommand(CDocument *document, TNodeId multi, int position);
+	void redo() override;
+	void undo() override;
+
+private:
+	TNodeId m_Multi;
+	int m_Position;
+	std::vector<SSubSlot> m_Before;
+	bool m_NodeRemoved;
+	CMaterialNode m_Removed;
+};
+
+/// Moves a sub-material from one position to another.
+class CMoveSubMaterialCommand : public CDocumentCommand
+{
+public:
+	CMoveSubMaterialCommand(CDocument *document, TNodeId multi, int from, int to);
+	void redo() override;
+	void undo() override;
+
+private:
+	TNodeId m_Multi;
+	std::vector<SSubSlot> m_Before, m_After;
+};
+
+/// A new top-level material.
+class CNewMaterialCommand : public CDocumentCommand
+{
+public:
+	CNewMaterialCommand(CDocument *document, const CMaterialNode &node);
+	TNodeId node() const { return m_Node.id(); }
+	void redo() override;
+	void undo() override;
+
+private:
+	CMaterialNode m_Node;
+	int m_Position;
+};
+
+/// A Standard material becomes a NeL material with the parameters shown for it.
+class CConvertStandardCommand : public CDocumentCommand
+{
+public:
+	CConvertStandardCommand(CDocument *document, const CMaterialNode &before, const CMaterialNode &after);
+	void redo() override;
+	void undo() override;
+
+private:
+	CMaterialNode m_Before, m_After;
+};
+
+} /* namespace NLMTLDOC */
+
+#endif /* NLMTLDOC_COMMANDS_H */
+
+/* end of file */
