@@ -190,7 +190,14 @@ NLMISC::CRGBA pixelAt(const NLMISC::CBitmap &bitmap, uint x, uint y);
 bool nearColor(const NLMISC::CRGBA &a, const NLMISC::CRGBA &b, int tolerance);
 /// Mean absolute difference per channel (RGB) over the picture, and the share of pixels that differ by more than tolerance
 void compareBitmaps(const NLMISC::CBitmap &a, const NLMISC::CBitmap &b, int tolerance, double &meanDifference, double &differingShare);
+/** The largest difference of a channel that more than share of the pixels have: with 0, the largest difference of
+ * all the pixels; with 0.005, the difference that at most 0.5 % of the pixels exceed. 255 for pictures of other sizes. */
+int differenceOverShare(const NLMISC::CBitmap &a, const NLMISC::CBitmap &b, double share);
+/// The pixels of which a channel differs by more than tolerance
+uint countDiffering(const NLMISC::CBitmap &a, const NLMISC::CBitmap &b, int tolerance);
 bool isUniform(const NLMISC::CBitmap &bitmap);
+/// Whether this build makes the module of the driver (the test is built with it): a module it makes must load
+bool testDriverBuilt(TTestDriver driver);
 /// Saves a picture as TGA in the output directory
 void savePicture(const NLMISC::CBitmap &bitmap, const std::string &name);
 /// Writes text into a file of the output directory

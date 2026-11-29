@@ -73,11 +73,6 @@ namespace {
 const uint32 s_Size = 128;
 const CRGBA s_Background(20, 30, 40, 255);
 
-/// The pictures of the legacy OpenGL driver, by case, for the other drivers to compare with
-std::map<std::string, CBitmap> s_Reference;
-/// The pictures of the OpenGL 3 driver, by case, for the cases legacy OpenGL draws otherwise (see legacyDifference)
-std::map<std::string, CBitmap> s_ReferenceGl3;
-
 /// A NeL context for the whole run
 class CDriverTestEnvironment : public testing::Environment
 {
@@ -853,8 +848,8 @@ const char *legacyDifference(TTestDriver d, const std::string &name)
 	return nullptr;
 }
 
-/// Draws a case and reads it back
-void renderMaterialCase(IDriver *drv, const CMaterialCase &mc, CBitmap &picture, bool extendedView = false)
+/// Draws a case and reads it back; without the sphere, the floor of the case alone
+void renderMaterialCase(IDriver *drv, const CMaterialCase &mc, CBitmap &picture, bool extendedView = false, bool sphere = true)
 {
 	CVertexBuffer vb;
 	CIndexBuffer ib;
@@ -889,10 +884,13 @@ void renderMaterialCase(IDriver *drv, const CMaterialCase &mc, CBitmap &picture,
 		drv->activeVertexBuffer(floorVb);
 		drv->activeIndexBuffer(floorIb);
 		drv->renderTriangles(floorMat, 0, floorIb.getNumIndexes() / 3);
-		drv->setupModelMatrix(model);
-		drv->activeVertexBuffer(vb);
-		drv->activeIndexBuffer(ib);
-		drv->renderTriangles(mat, 0, ib.getNumIndexes() / 3);
+		if (sphere)
+		{
+			drv->setupModelMatrix(model);
+			drv->activeVertexBuffer(vb);
+			drv->activeIndexBuffer(ib);
+			drv->renderTriangles(mat, 0, ib.getNumIndexes() / 3);
+		}
 		if (mc.TableLights > 0)
 			drv->enableLightTableMode(false);
 		drv->enableFog(false);
@@ -900,63 +898,207 @@ void renderMaterialCase(IDriver *drv, const CMaterialCase &mc, CBitmap &picture,
 	}
 }
 
+const uint s_NumMaterialCases = sizeof(s_MaterialCases) / sizeof(s_MaterialCases[0]);
+
+/// The pictures of the material cases, by driver and case: drawn by the test of the driver, or by a driver of its own
+/// when a test compares with a driver whose test does not run in the process
+std::map<std::string, CBitmap> s_CasePictures[TestDriverCount];
+/// The floor of the cases alone, by driver
+CBitmap s_FloorPicture[TestDriverCount];
+
+void renderCasePictures(IDriver *drv, TTestDriver d)
+{
+	for (uint c = 0; c < s_NumMaterialCases; ++c)
+		renderMaterialCase(drv, s_MaterialCases[c], s_CasePictures[d][s_MaterialCases[c].Name]);
+	renderMaterialCase(drv, s_MaterialCases[0], s_FloorPicture[d], false, false);
+}
+
+/** The pictures of a driver to compare with: the ones its test drew, or drawn now by a driver of its own. False with
+ * the reason when the build has no such driver or the driver cannot draw here. */
+bool casePictures(TTestDriver d, std::string &reason)
+{
+	if (s_CasePictures[d].size() == s_NumMaterialCases)
+		return true;
+	if (!testDriverBuilt(d))
+	{
+		reason = toString("this build has no %s driver to compare with", testDriverName(d));
+		return false;
+	}
+	CTestDriver own;
+	std::string skip, error;
+	if (!own.open(d, s_Size, s_Size, skip, error))
+	{
+		reason = toString("the %s driver, to compare with, cannot draw here: %s", testDriverName(d), (skip.empty() ? error : skip).c_str());
+		return false;
+	}
+	renderCasePictures(own.driver(), d);
+	return true;
+}
+
+/** How far a driver may draw a case from the picture it is compared with: a mean difference of the channels, and a
+ * largest difference of a channel that at most a share of the pixels exceed (rasterisation and precision differ
+ * between drivers at the edges of the faces and in the gradients). */
+struct CCaseBound
+{
+	double Mean;
+	int Difference;
+	double Share;
+};
+
+/** The bound of a case for a driver compared with legacy OpenGL (or legacy OpenGL with Direct3D), by class of case, from
+ * the differences measured on an AMD and an NVIDIA card. At most 0.5 % of the pixels may exceed the difference: those are
+ * the pixels at the edges of the faces, which drivers rasterise and filter otherwise (OpenGL ES filters across the faces
+ * of cube maps, its texels at the edge of the sphere differ by up to the whole range). */
+CCaseBound caseBound(TTestDriver d, const CMaterialCase &mc)
+{
+	const std::string name = mc.Name;
+	CCaseBound bound;
+	bound.Share = 0.005;
+	// the same colours: rounding
+	bound.Mean = 0.25;
+	bound.Difference = 2;
+	if (mc.Specular && (mc.Lights > 0 || mc.TableLights > 0))
+	{
+		// a specular light: legacy OpenGL lights the specular for a viewer at infinity (it leaves
+		// GL_LIGHT_MODEL_LOCAL_VIEWER false), the others for the viewer where it is; the OpenGL 3 programs light
+		// the per-pixel lights per pixel
+		bound.Mean = 1.0;
+		bound.Difference = 32;
+	}
+	else if (mc.TablePerPixel)
+	{
+		// lights lit per pixel by the OpenGL 3 programs, per vertex by the others
+		bound.Mean = 0.2;
+		bound.Difference = 8;
+	}
+	else if (mc.LightMapX2)
+	{
+		// lightmaps doubled: the fixed function texture stages double and clamp at 8 bits
+		bound.Mean = 0.2;
+		bound.Difference = 12;
+	}
+	if (d == TestDriverDirect3d)
+	{
+		if (mc.Fog >= 0)
+		{
+			// Direct3D computes the fog per vertex (D3DRS_FOGVERTEXMODE) and interpolates it
+			bound.Mean = 1.0;
+			bound.Difference = 12;
+		}
+		else if (name == "lit_spot")
+		{
+			// a spot cone narrower than a half space: Direct3D falls off linearly from an inner cone (CDriverD3D::setLightInternal)
+			bound.Mean = 0.5;
+			bound.Difference = 28;
+		}
+	}
+	return bound;
+}
+
+/// The colours that a case has at known pixels in every driver: the background, the floor, and the colour of an unlit
+/// sphere at its middle
+void checkKnownPixels(const CMaterialCase &mc, const CBitmap &picture, const char *driver)
+{
+	EXPECT_TRUE(nearColor(pixelAt(picture, s_Size - 4, s_Size - 4), s_Background, 1))
+	    << driver << " " << mc.Name << ": the background is " << pixelAt(picture, s_Size - 4, s_Size - 4).toString();
+	if (mc.Fog < 0)
+	{
+		EXPECT_TRUE(nearColor(pixelAt(picture, 12, 12), CRGBA(90, 90, 90), 1))
+		    << driver << " " << mc.Name << ": the floor is " << pixelAt(picture, 12, 12).toString();
+	}
+	if (std::string(mc.Name) == "unlit_color")
+	{
+		EXPECT_TRUE(nearColor(pixelAt(picture, s_Size / 2, s_Size / 2), CRGBA(200, 180, 120), 1))
+		    << driver << " " << mc.Name << ": the middle of the sphere is " << pixelAt(picture, s_Size / 2, s_Size / 2).toString();
+	}
+}
+
+/// Compares the pictures of a case, reports it, and checks it against its bound
+void compareCase(TTestDriver d, const CMaterialCase &mc, const CBitmap &picture, const CBitmap &reference, const char *with, std::stringstream &report)
+{
+	double mean, share;
+	compareBitmaps(picture, reference, 24, mean, share);
+	const CCaseBound bound = caseBound(d, mc);
+	const int largest = differenceOverShare(picture, reference, 0.0);
+	const int overShare = differenceOverShare(picture, reference, bound.Share);
+	const int over1 = differenceOverShare(picture, reference, 0.01);
+	const int over01 = differenceOverShare(picture, reference, 0.001);
+	report << toString("  %-26s with %s: mean %6.2f, largest %3d, over 1 %% %3d, over 0.1 %% %3d, over %.1f %% %3d (bound %3d)", mc.Name, with, mean,
+	    largest, over1, over01, bound.Share * 100.0, overShare, bound.Difference)
+	       << "\n";
+	EXPECT_LE(mean, bound.Mean) << mc.Name << " is drawn otherwise than by " << with;
+	EXPECT_LE(overShare, bound.Difference) << mc.Name << " is drawn otherwise than by " << with << ": more than " << bound.Share * 100.0
+	                                       << " % of the pixels differ by more than " << bound.Difference;
+}
+
 template <TTestDriver D>
 void testMaterialCases(CDriverIT<D> &)
 {
 	IDriver *drv = CDriverIT<D>::s_Driver->driver();
 	std::stringstream report;
-	for (uint c = 0; c < sizeof(s_MaterialCases) / sizeof(s_MaterialCases[0]); ++c)
+	s_CasePictures[D].clear();
+	for (uint c = 0; c < s_NumMaterialCases; ++c)
 	{
 		const CMaterialCase &mc = s_MaterialCases[c];
 		const size_t logStart = CDriverIT<D>::s_Driver->log().size();
-		CBitmap picture;
+		CBitmap &picture = s_CasePictures[D][mc.Name];
 		renderMaterialCase(drv, mc, picture);
 		savePicture(picture, toString("%s_case_%s.tga", testDriverName(D), mc.Name));
-		EXPECT_FALSE(isUniform(picture)) << mc.Name << ": nothing drawn";
 		std::vector<std::string> problems = problemLines(CDriverIT<D>::s_Driver->log().lines(logStart));
 		for (size_t i = 0; i < problems.size(); ++i)
 			report << "  " << mc.Name << " log: " << problems[i] << "\n";
-		if (D == TestDriverOpenGl)
+	}
+	renderMaterialCase(drv, s_MaterialCases[0], s_FloorPicture[D], false, false);
+
+	// every case draws its sphere in front of the floor, with the colours the case gives some of its pixels
+	for (uint c = 0; c < s_NumMaterialCases; ++c)
+	{
+		const CMaterialCase &mc = s_MaterialCases[c];
+		const CBitmap &picture = s_CasePictures[D][mc.Name];
+		EXPECT_GT(countDiffering(picture, s_FloorPicture[D], 8), 300u) << mc.Name << ": the sphere is not drawn";
+		checkKnownPixels(mc, picture, testDriverName(D));
+	}
+
+	// legacy OpenGL is the reference of the others, and Direct3D its second witness; a driver whose test does not run
+	// in the process draws the pictures to compare with now
+	const TTestDriver with = D == TestDriverOpenGl ? TestDriverDirect3d : TestDriverOpenGl;
+	std::string reason;
+	const bool compared = casePictures(with, reason);
+	drv->activate();
+	if (compared)
+	{
+		for (uint c = 0; c < s_NumMaterialCases; ++c)
 		{
-			s_Reference[mc.Name] = picture;
-			continue;
-		}
-		if (D == TestDriverOpenGl3)
-			s_ReferenceGl3[mc.Name] = picture;
-		std::map<std::string, CBitmap>::const_iterator ref = s_Reference.find(mc.Name);
-		if (ref == s_Reference.end())
-		{
-			report << "  " << mc.Name << ": no picture of the legacy OpenGL driver to compare with\n";
-			continue;
-		}
-		double mean, share;
-		compareBitmaps(picture, ref->second, 24, mean, share);
-		report << toString("  %-26s mean difference %6.2f, %5.1f %% of the pixels differ by more than 24", mc.Name, mean, share * 100.0) << "\n";
-		const char *difference = legacyDifference(D, mc.Name);
-		if (!difference)
-		{
-			EXPECT_LE(mean, 2.0) << mc.Name << " is drawn otherwise than by legacy OpenGL";
-			EXPECT_LE(share, 0.03) << mc.Name << " is drawn otherwise than by legacy OpenGL";
-		}
-		else
-		{
-			report << "    (" << difference << ")\n";
-		}
-		// lit vertices without normals: the drivers but legacy OpenGL agree
-		if (mc.Name == std::string("lit_no_normal") && D != TestDriverOpenGl3)
-		{
-			std::map<std::string, CBitmap>::const_iterator gl3 = s_ReferenceGl3.find(mc.Name);
-			if (gl3 != s_ReferenceGl3.end())
+			const CMaterialCase &mc = s_MaterialCases[c];
+			const char *difference = legacyDifference(D == TestDriverOpenGl ? with : D, mc.Name);
+			if (difference)
 			{
-				compareBitmaps(picture, gl3->second, 24, mean, share);
-				report << toString("  %-26s compared with OpenGL 3: mean difference %6.2f, %5.1f %%", mc.Name, mean, share * 100.0) << "\n";
-				EXPECT_LE(mean, 2.0) << mc.Name << " is drawn otherwise than by OpenGL 3";
-				EXPECT_LE(share, 0.03) << mc.Name << " is drawn otherwise than by OpenGL 3";
+				report << "  " << mc.Name << ": not compared with " << testDriverName(with) << " (" << difference << ")\n";
+				continue;
 			}
+			compareCase(D == TestDriverOpenGl ? with : D, mc, s_CasePictures[D][mc.Name], s_CasePictures[with][mc.Name], testDriverName(with), report);
 		}
+	}
+
+	// lit vertices without normals: the drivers but legacy OpenGL agree, with OpenGL 3 as the reference
+	if (D != TestDriverOpenGl && D != TestDriverOpenGl3)
+	{
+		std::string reasonGl3;
+		const bool gl3 = casePictures(TestDriverOpenGl3, reasonGl3);
+		drv->activate();
+		for (uint c = 0; gl3 && c < s_NumMaterialCases; ++c)
+		{
+			const CMaterialCase &mc = s_MaterialCases[c];
+			if (std::string(mc.Name) == "lit_no_normal")
+				compareCase(D, mc, s_CasePictures[D][mc.Name], s_CasePictures[TestDriverOpenGl3][mc.Name], testDriverName(TestDriverOpenGl3), report);
+		}
+		if (!gl3)
+			report << "  lit_no_normal: not compared (" << reasonGl3 << ")\n";
 	}
 	std::cout << report.str();
 	saveText(report.str(), toString("%s_cases.txt", testDriverName(D)));
+	if (!compared)
+		GTEST_SKIP() << "the cases are not compared: " << reason;
 }
 
 // ***************************************************************************

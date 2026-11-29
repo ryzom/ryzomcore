@@ -286,12 +286,19 @@ bool CTestDriver::open(TTestDriver type, uint32 width, uint32 height, std::strin
 	}
 	catch (const Exception &e)
 	{
-		skipReason = toString("the %s driver cannot be loaded: %s", testDriverName(type), e.what());
+		// a module that this build makes must load: one that is not there is a fault of the build or of its setup
+		if (testDriverBuilt(type))
+			error = toString("the %s driver, which this build makes, cannot be loaded: %s", testDriverName(type), e.what());
+		else
+			skipReason = toString("this build has no %s driver: %s", testDriverName(type), e.what());
 		return false;
 	}
 	if (!m_Driver)
 	{
-		skipReason = toString("this build has no %s driver", testDriverName(type));
+		if (testDriverBuilt(type))
+			error = toString("the %s driver, which this build makes, gives no driver", testDriverName(type));
+		else
+			skipReason = toString("this build has no %s driver", testDriverName(type));
 		return false;
 	}
 	if (!m_Driver->init())
@@ -660,6 +667,82 @@ void compareBitmaps(const CBitmap &a, const CBitmap &b, int tolerance, double &m
 	double count = (double)a.getWidth() * (double)a.getHeight();
 	meanDifference = sum / count;
 	differingShare = (double)differing / count;
+}
+
+int differenceOverShare(const CBitmap &a, const CBitmap &b, double share)
+{
+	if (a.getWidth() != b.getWidth() || a.getHeight() != b.getHeight() || a.getWidth() == 0)
+		return 255;
+	// the pixels by the largest difference of their channels
+	uint histogram[256] = { 0 };
+	for (uint y = 0; y < a.getHeight(); ++y)
+	{
+		for (uint x = 0; x < a.getWidth(); ++x)
+		{
+			CRGBA pa = pixelAt(a, x, y);
+			CRGBA pb = pixelAt(b, x, y);
+			int d = std::max(std::abs((int)pa.R - (int)pb.R), std::max(std::abs((int)pa.G - (int)pb.G), std::abs((int)pa.B - (int)pb.B)));
+			++histogram[d];
+		}
+	}
+	const double allowed = share * (double)a.getWidth() * (double)a.getHeight();
+	uint above = 0;
+	for (int d = 255; d > 0; --d)
+	{
+		above += histogram[d];
+		if ((double)above > allowed)
+			return d;
+	}
+	return 0;
+}
+
+uint countDiffering(const CBitmap &a, const CBitmap &b, int tolerance)
+{
+	if (a.getWidth() != b.getWidth() || a.getHeight() != b.getHeight())
+		return a.getWidth() * a.getHeight();
+	uint count = 0;
+	for (uint y = 0; y < a.getHeight(); ++y)
+	{
+		for (uint x = 0; x < a.getWidth(); ++x)
+		{
+			if (!nearColor(pixelAt(a, x, y), pixelAt(b, x, y), tolerance))
+				++count;
+		}
+	}
+	return count;
+}
+
+bool testDriverBuilt(TTestDriver driver)
+{
+	switch (driver)
+	{
+	case TestDriverOpenGl:
+#ifdef NL_UT_DRIVER_OPENGL
+		return true;
+#else
+		return false;
+#endif
+	case TestDriverOpenGl3:
+#ifdef NL_UT_DRIVER_OPENGL3
+		return true;
+#else
+		return false;
+#endif
+	case TestDriverDirect3d:
+#ifdef NL_UT_DRIVER_DIRECT3D
+		return true;
+#else
+		return false;
+#endif
+	case TestDriverOpenGlEs3:
+#ifdef NL_UT_DRIVER_OPENGLES3
+		return true;
+#else
+		return false;
+#endif
+	default:
+		return false;
+	}
 }
 
 bool isUniform(const CBitmap &bitmap)

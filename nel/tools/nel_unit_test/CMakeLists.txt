@@ -59,7 +59,8 @@ if (WITH_3D)
             NeL::3d
     )
 
-    # The 3D drivers on the graphics card of the machine: a driver this build or machine does not have is skipped
+    # The 3D drivers on the graphics card of the machine: a driver this build does not have is skipped, a driver it
+    # has must load
     add_test_executable(nel_3d_driver_it
             ut_3d_driver.it.cpp
             ut_3d_driver_support.cpp
@@ -70,6 +71,18 @@ if (WITH_3D)
             NeL::misc
             NeL::3d
     )
+    if (WITH_DRIVER_OPENGL)
+        target_compile_definitions(nel_3d_driver_it PRIVATE NL_UT_DRIVER_OPENGL)
+    endif ()
+    if (WITH_DRIVER_OPENGL3)
+        target_compile_definitions(nel_3d_driver_it PRIVATE NL_UT_DRIVER_OPENGL3)
+    endif ()
+    if (WIN32 AND WITH_DRIVER_DIRECT3D)
+        target_compile_definitions(nel_3d_driver_it PRIVATE NL_UT_DRIVER_DIRECT3D)
+    endif ()
+    if (WITH_DRIVER_OPENGLES3)
+        target_compile_definitions(nel_3d_driver_it PRIVATE NL_UT_DRIVER_OPENGLES3)
+    endif ()
     if (WITH_STATIC_DRIVERS)
         nl_add_static_vid_drivers(nel_3d_driver_it)
     else ()
