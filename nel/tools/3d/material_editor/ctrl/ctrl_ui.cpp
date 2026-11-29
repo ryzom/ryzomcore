@@ -796,7 +796,7 @@ void methodDialogs(CEditorCtrl &ctrl, CCtrlCall &call)
 			}
 			d.set("items", items);
 		}
-		else if (top->windowType() == Qt::Popup)
+		else if (top->windowType() == Qt::Popup || top->property("dropDownPanel").toBool())
 			d.set("kind", "popup");
 		else
 			d.set("kind", "dialog");

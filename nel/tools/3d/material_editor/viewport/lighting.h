@@ -269,10 +269,12 @@ const char *lightingPresetName(TLightingPreset preset);
 bool lightingPresetFromName(const std::string &name, TLightingPreset &preset);
 /// "Neutral Studio", "Day", "Dusk", "Night", "Flat".
 const char *lightingPresetLabel(TLightingPreset preset);
+/// The switches and colours of the built-in lights and the ambient of a preset. The View camera light is left as it
+/// is: it is a working light (the one that reaches lightmapped surfaces), not a part of a look.
 void applyLightingPreset(SLighting &lighting, TLightingPreset preset);
-/// The preset whose switches and colours the lighting has; -1 when none.
+/// The preset whose switches and colours the lighting has, whatever the camera light; -1 when none.
 int matchingLightingPreset(const SLighting &lighting);
-/// Reset Lighting: the defaults; the lights of the file stay, switched on.
+/// Reset Lighting: the defaults, the camera light off among them; the lights of the file stay, switched on.
 void resetLighting(SLighting &lighting);
 
 // ---------------------------------------------------------------------------------------------

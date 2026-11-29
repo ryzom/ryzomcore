@@ -29,6 +29,7 @@
 // before the NeL headers, which bring the X11 ones on Linux
 #include <QApplication>
 #include <QComboBox>
+#include <QKeyEvent>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -991,9 +992,10 @@ void CLightingPanel::hideEvent(QHideEvent *event)
 // CLightingPopup
 
 CLightingPopup::CLightingPopup(CLightingController *controller, QWidget *colourParent, QWidget *parent)
-    : QFrame(parent, Qt::Popup)
+    : QFrame(parent, Qt::Tool | Qt::FramelessWindowHint)
 {
 	setObjectName("lightingPopup");
+	setProperty("dropDownPanel", true);
 	setFrameShape(QFrame::StyledPanel);
 	QVBoxLayout *layout = new QVBoxLayout(this);
 	layout->setContentsMargins(0, 0, 0, 0);
@@ -1010,6 +1012,72 @@ void CLightingPopup::showBelow(QWidget *anchor)
 	place();
 	show();
 	raise();
+	// the keys go to it, as to a popup (Escape closes it)
+	activateWindow();
+	m_Panel->setFocus(Qt::PopupFocusReason);
+}
+
+bool CLightingPopup::closesOnPressAt(QWidget *widget) const
+{
+	if (!widget || widget->window() == this)
+		return false;
+	// a menu or a drop-down list (of the panel's rows, its preset) handles the presses while it is open
+	if (QApplication::activePopupWidget())
+		return false;
+	// the Color Selector while it edits a colour of the panel
+	NLMTLUI::CColorSelectorDialog *selector = NLMTLUI::CColorSelectorDialog::current();
+	if (selector && selector->isVisible() && widget->window() == selector && selector->target() && isAncestorOf(selector->target()))
+		return false;
+	return true;
+}
+
+void CLightingPopup::showEvent(QShowEvent *event)
+{
+	QFrame::showEvent(event);
+	qApp->installEventFilter(this);
+}
+
+void CLightingPopup::hideEvent(QHideEvent *event)
+{
+	qApp->removeEventFilter(this);
+	QFrame::hideEvent(event);
+}
+
+void CLightingPopup::keyPressEvent(QKeyEvent *event)
+{
+	if (event->key() == Qt::Key_Escape)
+	{
+		hide();
+		event->accept();
+		return;
+	}
+	QFrame::keyPressEvent(event);
+}
+
+bool CLightingPopup::eventFilter(QObject *watched, QEvent *event)
+{
+	switch (event->type())
+	{
+	case QEvent::MouseButtonPress:
+	case QEvent::MouseButtonDblClick:
+	case QEvent::NonClientAreaMouseButtonPress: {
+		QWidget *widget = qobject_cast<QWidget *>(watched);
+		if (!isVisible() || !widget || !closesOnPressAt(widget))
+			break;
+		hide();
+		// the press on the toolbar's button closes the drop-down and does not open it again
+		if (m_Anchor && (widget == m_Anchor || m_Anchor->isAncestorOf(widget)))
+			return true;
+		break;
+	}
+	case QEvent::ApplicationStateChange:
+		if (QGuiApplication::applicationState() != Qt::ApplicationActive)
+			hide();
+		break;
+	default:
+		break;
+	}
+	return QFrame::eventFilter(watched, event);
 }
 
 void CLightingPopup::place()

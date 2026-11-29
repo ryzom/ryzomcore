@@ -161,9 +161,12 @@ How each light reaches NeL (`TLightRole`):
   model `setInfluenceLightMap`), and the Lighting panel marks it LM with that rule as tooltip. The
   material samples keep their own light.
 
-The toolbar's lighting button drops the Lighting panel down: the preset (Neutral Studio; Day, Dusk
+The toolbar's lighting button drops the Lighting panel down (`CLightingPopup`: a frameless window over the main window that a press
+outside it, Escape or the application losing the focus closes, as a popup; unlike a popup window it stays open while
+the Color Selector edits one of its colours, which the light follows live): the preset (Neutral Studio; Day, Dusk
 and Night, the sun of the game's continents; Flat, the ambient alone, for unlit and self-illuminated
-materials), Reset, the Ambient, the lights per model, and per set a check box (all, none or some on)
+materials; a preset leaves the View camera light as it is, a working light for lightmaps rather than a
+part of a look), Reset (the camera light off with the rest), the Ambient, the lights per model, and per set a check box (all, none or some on)
 with a row per light: its switch, its colour (the Colour Selector; the row's menu has the ambient and
 the specular colours), what the engine made of it in the last frame (sun, point, far point, merged,
 out of reach, lightmap only, not decoded) and, for the built-in lights, azimuth and elevation (for the
