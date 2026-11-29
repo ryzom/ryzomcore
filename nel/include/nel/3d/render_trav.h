@@ -264,12 +264,19 @@ public:
 	/// \name Render Lighting Setup. FOR MODEL TRAVERSING ONLY.
 	// @{
 
+	// clang-format off
 	// Light table mode
 	bool					_LightTableMode;
 	bool					_LightTableActive;        // True between init and teardown within a frame
 	std::vector<CPointLight*>	_LightTablePointLights; // For resetting _TableIndex at frame end
 	uint					_LightTableSize;          // Current table size in driver
 	uint					_MaxLightTableSize;       // Queried from driver via getMaxLightTableSize()
+	/** For tests: a light table of at most this many entries, when that is fewer than the driver has; 0 for
+	 *	the driver's. The traversal flushes the table within a frame as it does when the table of a driver is
+	 *	full. Raised to the most lights a model takes, plus the sun.
+	 */
+	uint					LightTableLimit;
+	// clang-format on
 
 	void		changeLightSetupTable(CLightContribution *lightContribution, bool useLocalAttenuation);
 	void		flushLightTable();

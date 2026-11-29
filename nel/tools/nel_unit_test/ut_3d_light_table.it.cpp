@@ -62,6 +62,8 @@
 
 #include <nel/3d/driver.h>
 #include <nel/3d/driver_user.h>
+#include <nel/3d/frustum.h>
+#include <nel/3d/index_buffer.h>
 #include <nel/3d/material.h>
 #include <nel/3d/mesh.h>
 #include <nel/3d/meshvp_wind_tree.h>
@@ -75,6 +77,8 @@
 #include <nel/3d/u_instance.h>
 #include <nel/3d/u_point_light.h>
 #include <nel/3d/u_scene.h>
+#include <nel/3d/vertex_buffer.h>
+#include <nel/3d/viewport.h>
 
 #ifdef NL_OS_WINDOWS
 #ifndef NOMINMAX
@@ -204,10 +208,12 @@ enum TModel
 	SphereLocalModel, // lit, with local attenuation
 	WindTreeModel, // lit by the wind tree vertex program, without local attenuation
 	LightmapModel, // a lightmapped half drawn before a lit half, without local attenuation
+	LightmapLastModel, // a lit half drawn before a lightmapped half, without local attenuation
 	NumModels
 };
 
-const char *s_ShapeNames[NumModels] = { "ut_lt_sphere.shape", "ut_lt_sphere_local.shape", "ut_lt_wind_tree.shape", "ut_lt_lightmap.shape" };
+const char *s_ShapeNames[NumModels] = { "ut_lt_sphere.shape", "ut_lt_sphere_local.shape", "ut_lt_wind_tree.shape", "ut_lt_lightmap.shape",
+	"ut_lt_lightmap_last.shape" };
 
 struct CLightDesc
 {
@@ -216,9 +222,11 @@ struct CLightDesc
 	NLMISC::CRGBA Diffuse;
 	NLMISC::CRGBA Specular;
 	bool Spot;
-	// the spot points at the model, turned away from it by this angle
+	// the spot points at the origin, turned away from it by this angle
 	float SpotTurn;
 	bool InfluenceLightMap;
+	float AttenuationBegin;
+	float AttenuationEnd;
 
 	CLightDesc()
 	    : Ambient(NLMISC::CRGBA::Black)
@@ -227,6 +235,20 @@ struct CLightDesc
 	    , Spot(false)
 	    , SpotTurn(0.f)
 	    , InfluenceLightMap(false)
+	    , AttenuationBegin(s_AttenuationBegin)
+	    , AttenuationEnd(s_AttenuationEnd)
+	{
+	}
+};
+
+struct CModelDesc
+{
+	TModel Model;
+	NLMISC::CVector Pos;
+
+	CModelDesc(TModel model, const NLMISC::CVector &pos)
+	    : Model(model)
+	    , Pos(pos)
 	{
 	}
 };
@@ -234,9 +256,29 @@ struct CLightDesc
 struct CCaseDesc
 {
 	std::string Name;
-	TModel Model;
+	std::vector<CModelDesc> Models;
 	uint MaxLightContribution;
 	std::vector<CLightDesc> Lights;
+	// the distance of the camera from the origin, on the -Y side
+	float CameraDistance;
+	// the frame before the one that is read has the camera elsewhere
+	bool MoveCamera;
+	// a light table of this many entries, smaller than the one of the driver (CRenderTrav::LightTableLimit)
+	uint TableLimit;
+
+	CCaseDesc()
+	    : MaxLightContribution(3)
+	    , CameraDistance(s_CameraDistance)
+	    , MoveCamera(false)
+	    , TableLimit(0)
+	{
+	}
+
+	/// One model of the case, at the origin
+	void setModel(TModel model)
+	{
+		Models.assign(1, CModelDesc(model, NLMISC::CVector::Null));
+	}
 };
 
 NLMISC::CVector lightAt(float distance)
@@ -273,8 +315,7 @@ std::vector<CCaseDesc> litCases()
 	for (uint m = 0; m < 2; ++m)
 	{
 		CCaseDesc c;
-		c.Model = litModels[m];
-		c.MaxLightContribution = 3;
+		c.setModel(litModels[m]);
 
 		c.Name = std::string("sun_only") + suffix[m];
 		c.Lights.clear();
@@ -331,8 +372,7 @@ std::vector<CCaseDesc> windTreeCases()
 {
 	std::vector<CCaseDesc> cases;
 	CCaseDesc c;
-	c.MaxLightContribution = 3;
-	c.Model = WindTreeModel;
+	c.setModel(WindTreeModel);
 	c.Name = "wind_tree_point_at_3.0";
 	c.Lights.assign(1, CLightDesc());
 	c.Lights[0].Pos = lightAt(3.f);
@@ -349,8 +389,7 @@ std::vector<CCaseDesc> lightmapCases()
 {
 	std::vector<CCaseDesc> cases;
 	CCaseDesc c;
-	c.MaxLightContribution = 3;
-	c.Model = LightmapModel;
+	c.setModel(LightmapModel);
 	c.Name = "lightmap_then_lit_point_at_3.0";
 	c.Lights.assign(1, CLightDesc());
 	c.Lights[0].Pos = lightAt(3.f);
@@ -359,6 +398,125 @@ std::vector<CCaseDesc> lightmapCases()
 	c.Name = "lightmap_dynamic_light_then_lit";
 	c.Lights[0].InfluenceLightMap = true;
 	cases.push_back(c);
+
+	// lit models before, between and after models with a lightmap, which leave the lighting of the
+	// driver to the lightmap (the last material of the second model is lightmapped)
+	c.Name = "models_lightmaps_between_lit_models";
+	c.CameraDistance = 10.f;
+	c.Models.clear();
+	c.Models.push_back(CModelDesc(SphereModel, NLMISC::CVector(-3.6f, -1.5f, 0.f)));
+	c.Models.push_back(CModelDesc(LightmapLastModel, NLMISC::CVector(-1.2f, -0.5f, 0.f)));
+	c.Models.push_back(CModelDesc(SphereModel, NLMISC::CVector(1.2f, 0.5f, 0.f)));
+	c.Models.push_back(CModelDesc(LightmapModel, NLMISC::CVector(3.6f, 1.5f, 0.f)));
+	c.Models.push_back(CModelDesc(SphereModel, NLMISC::CVector(0.f, 3.f, 2.5f)));
+	c.Lights.assign(1, CLightDesc());
+	c.Lights[0].Pos = NLMISC::CVector(0.f, -3.f, 1.5f);
+	c.Lights[0].AttenuationBegin = 9.f;
+	c.Lights[0].AttenuationEnd = 18.f;
+	c.Lights[0].InfluenceLightMap = true;
+	cases.push_back(c);
+
+	return cases;
+}
+
+/// The cases of several models in a frame, which the light table sets up one after the other
+std::vector<CCaseDesc> severalModelCases()
+{
+	std::vector<CCaseDesc> cases;
+	const float row[4] = { -3.6f, -1.2f, 1.2f, 3.6f };
+	CCaseDesc c;
+	c.CameraDistance = 10.f;
+	for (uint i = 0; i < 4; ++i)
+		c.Models.push_back(CModelDesc(SphereModel, NLMISC::CVector(row[i], 0.f, 0.f)));
+
+	// one light that reaches the four models before its attenuation begins: one light setup for them all
+	c.Name = "models_same_lights";
+	c.Lights.assign(1, CLightDesc());
+	c.Lights[0].Pos = NLMISC::CVector(0.f, -3.f, 1.5f);
+	c.Lights[0].AttenuationBegin = 8.f;
+	c.Lights[0].AttenuationEnd = 16.f;
+	cases.push_back(c);
+
+	// small lights: three for the first and the third model, one for the second and none for the last,
+	// so that slots are disabled and enabled again from one model to the next
+	std::vector<CLightDesc> smallLights;
+	{
+		CLightDesc light;
+		light.AttenuationBegin = 0.5f;
+		light.AttenuationEnd = 2.f;
+		const NLMISC::CVector offsets[3] = { NLMISC::CVector(-0.6f, -1.3f, 0.6f), NLMISC::CVector(0.6f, -1.3f, 0.6f),
+			NLMISC::CVector(0.f, -1.3f, -0.7f) };
+		const NLMISC::CRGBA colours[3] = { NLMISC::CRGBA(255, 80, 80), NLMISC::CRGBA(80, 255, 80), NLMISC::CRGBA(80, 80, 255) };
+		for (uint k = 0; k < 3; ++k)
+		{
+			light.Diffuse = colours[k];
+			light.Pos = NLMISC::CVector(row[0], 0.f, 0.f) + offsets[k];
+			smallLights.push_back(light);
+			light.Pos = NLMISC::CVector(row[2], 0.f, 0.f) + offsets[k];
+			smallLights.push_back(light);
+		}
+		light.Diffuse = NLMISC::CRGBA(255, 255, 120);
+		light.Pos = NLMISC::CVector(row[1], -1.3f, 0.5f);
+		smallLights.push_back(light);
+	}
+	c.Name = "models_light_counts";
+	c.Lights = smallLights;
+	cases.push_back(c);
+
+	// one light at several distances from the models: the same entry of the table at other factors
+	c.Name = "models_same_light_other_factors";
+	c.Lights.assign(1, CLightDesc());
+	c.Lights[0].Pos = NLMISC::CVector(row[0] - 1.f, -1.5f, 0.5f);
+	c.Lights[0].AttenuationBegin = 1.f;
+	c.Lights[0].AttenuationEnd = 9.f;
+	cases.push_back(c);
+
+	// models without and with local attenuation in turn, in the same two lights
+	c.Name = "models_local_attenuation_in_turn";
+	for (uint i = 0; i < 4; ++i)
+		c.Models[i].Model = (i % 2) ? SphereLocalModel : SphereModel;
+	c.Lights.assign(2, CLightDesc());
+	c.Lights[0].Pos = NLMISC::CVector(-2.f, -2.5f, 1.f);
+	c.Lights[0].AttenuationEnd = 9.f;
+	c.Lights[1].Pos = NLMISC::CVector(2.5f, -2.f, -1.f);
+	c.Lights[1].Diffuse = NLMISC::CRGBA(120, 160, 255);
+	c.Lights[1].AttenuationEnd = 9.f;
+	cases.push_back(c);
+	for (uint i = 0; i < 4; ++i)
+		c.Models[i].Model = SphereModel;
+
+	// the camera somewhere else in the frame before, with the lights of the models as they were
+	c.Name = "models_camera_moved";
+	c.MoveCamera = true;
+	c.Lights = smallLights;
+	cases.push_back(c);
+	c.MoveCamera = false;
+
+	// a table of four entries, which the traversal flushes within the frame: an entry holds another light after
+	c.Name = "models_table_flushed";
+	c.TableLimit = 4;
+	c.Lights.clear();
+	{
+		CLightDesc shared;
+		shared.Pos = NLMISC::CVector(0.f, -3.f, 2.f);
+		shared.AttenuationBegin = 8.f;
+		shared.AttenuationEnd = 16.f;
+		shared.Diffuse = NLMISC::CRGBA(120, 120, 120);
+		c.Lights.push_back(shared);
+		const NLMISC::CRGBA colours[4] = { NLMISC::CRGBA(255, 80, 80), NLMISC::CRGBA(80, 255, 80), NLMISC::CRGBA(80, 80, 255),
+			NLMISC::CRGBA(255, 255, 80) };
+		for (uint i = 0; i < 4; ++i)
+		{
+			CLightDesc own;
+			own.Pos = NLMISC::CVector(row[i] + 0.5f, -1.3f, 0.5f);
+			own.AttenuationBegin = 0.5f;
+			own.AttenuationEnd = 2.f;
+			own.Diffuse = colours[i];
+			c.Lights.push_back(own);
+		}
+	}
+	cases.push_back(c);
+	c.TableLimit = 0;
 
 	return cases;
 }
@@ -375,6 +533,12 @@ uint singleMaterial(const NLMISC::CVector & /* centre */)
 uint lightmapLeftHalf(const NLMISC::CVector &centre)
 {
 	return centre.x < 0.f ? 0 : 1;
+}
+
+/// The half of the sphere on the left of the camera is lightmapped (material 1, drawn last)
+uint lightmapLeftHalfLast(const NLMISC::CVector &centre)
+{
+	return centre.x < 0.f ? 1 : 0;
 }
 
 void buildSphere(NL3D::CMesh::CMeshBuild &mb, uint rings, uint segments, TFaceMaterial faceMaterial)
@@ -445,6 +609,18 @@ NL3D::CTextureMem *plainTexture(NLMISC::CRGBA colour)
 	return texture;
 }
 
+NL3D::CMaterial lightmappedMaterial()
+{
+	NL3D::CMaterial lightmapped;
+	lightmapped.setShader(NL3D::CMaterial::LightMap);
+	lightmapped.setTexture(0, plainTexture(NLMISC::CRGBA(200, 200, 200, 255)));
+	lightmapped.setLightMap(0, plainTexture(NLMISC::CRGBA(90, 90, 90, 255)));
+	lightmapped.setLightMapFactor(0, NLMISC::CRGBA::White);
+	lightmapped.setLighting(true, NLMISC::CRGBA::Black, NLMISC::CRGBA(255, 255, 255), NLMISC::CRGBA(230, 230, 230));
+	lightmapped.setDoubleSided(true);
+	return lightmapped;
+}
+
 NL3D::CMesh *buildShape(TModel model)
 {
 	NL3D::CMesh::CMeshBuild mb;
@@ -475,20 +651,15 @@ NL3D::CMesh *buildShape(TModel model)
 		mb.MeshVertexProgram = windTree;
 		break;
 	}
-	case LightmapModel: {
+	case LightmapModel:
+	case LightmapLastModel: {
 		mb.VertexFlags |= NL3D::CVertexBuffer::TexCoord0Flag | NL3D::CVertexBuffer::TexCoord1Flag;
-		buildSphere(mb, 24, 48, lightmapLeftHalf);
-		NL3D::CMaterial lightmapped;
-		lightmapped.setShader(NL3D::CMaterial::LightMap);
-		lightmapped.setTexture(0, plainTexture(NLMISC::CRGBA(200, 200, 200, 255)));
-		lightmapped.setLightMap(0, plainTexture(NLMISC::CRGBA(90, 90, 90, 255)));
-		lightmapped.setLightMapFactor(0, NLMISC::CRGBA::White);
-		lightmapped.setLighting(true, NLMISC::CRGBA::Black, NLMISC::CRGBA(255, 255, 255), NLMISC::CRGBA(230, 230, 230));
-		lightmapped.setDoubleSided(true);
-		mbb.Materials.push_back(lightmapped);
+		const bool last = model == LightmapLastModel;
+		buildSphere(mb, 24, 48, last ? lightmapLeftHalfLast : lightmapLeftHalf);
 		NL3D::CMaterial lit = litMaterial();
 		lit.setTexture(0, plainTexture(NLMISC::CRGBA(200, 200, 200, 255)));
-		mbb.Materials.push_back(lit);
+		mbb.Materials.push_back(last ? lit : lightmappedMaterial());
+		mbb.Materials.push_back(last ? lightmappedMaterial() : lit);
 		break;
 	}
 	default:
@@ -561,12 +732,39 @@ void savePicture(const NLMISC::CBitmap &picture, const std::string &name)
 		ADD_FAILURE() << "The picture " << path << " cannot be written.";
 }
 
+/// Sees, while a frame is drawn, whether the render traversal draws with the light table: the scene calls it
+/// in the opaque part of each render, between the start and the end of the light setup of the traversal
+class CLightPathObserver : public NL3D::ILandscapePolyDrawingCallback
+{
+public:
+	CLightPathObserver()
+	    : RenderTrav(nullptr)
+	    , TableActive(0)
+	    , TableInactive(0)
+	{
+	}
+	void beginPolyDrawing() override
+	{
+		if (RenderTrav->_LightTableActive)
+			++TableActive;
+		else
+			++TableInactive;
+	}
+	void endPolyDrawing() override { }
+
+	NL3D::CRenderTrav *RenderTrav;
+	uint TableActive;
+	uint TableInactive;
+};
+
 class CLitScene
 {
 public:
 	CLitScene()
 	    : m_Driver(nullptr)
 	    , m_Scene(nullptr)
+	    , m_CameraDistance(s_CameraDistance)
+	    , m_MoveCamera(false)
 	{
 	}
 	~CLitScene() { release(); }
@@ -604,32 +802,33 @@ public:
 			proc(driver, (HWND)window, WM_SIZE, SIZE_RESTORED, MAKELPARAM(s_Size, s_Size));
 #endif
 		m_Scene = m_Driver->createScene(false);
+		// the shapes of the models of the cases, and only those: a shape is compiled when its instance is made
 		NL3D::CScene &scene = this->scene();
 		for (uint m = 0; m < NumModels; ++m)
 		{
 			bool used = false;
 			for (uint c = 0; c < cases.size(); ++c)
-				used = used || cases[c].Model == (TModel)m;
+			{
+				for (uint i = 0; i < cases[c].Models.size(); ++i)
+					used = used || cases[c].Models[i].Model == (TModel)m;
+			}
 			if (!used)
 				continue;
 			scene.getShapeBank()->add(s_ShapeNames[m], buildShape((TModel)m));
-			m_Instances[m] = m_Scene->createInstance(s_ShapeNames[m]);
-			if (m_Instances[m].empty())
+			// a hidden instance keeps the shape in the bank, which releases a shape without instances
+			NL3D::UInstance anchor = m_Scene->createInstance(s_ShapeNames[m]);
+			if (anchor.empty())
 			{
 				error = NLMISC::toString("The shape %s has no instance.", s_ShapeNames[m]);
 				return false;
 			}
-			m_Instances[m].setTransformMode(NL3D::UTransformable::DirectMatrix);
-			m_Instances[m].setMatrix(NLMISC::CMatrix::Identity);
-			m_Instances[m].hide();
+			anchor.hide();
+			m_Anchors.push_back(anchor);
 		}
-		NLMISC::CMatrix camera;
-		camera.identity();
-		camera.setPos(NLMISC::CVector(0.f, -s_CameraDistance, 0.f));
 		m_Camera = m_Scene->getCam();
 		m_Camera.setTransformMode(NL3D::UTransformable::DirectMatrix);
-		m_Camera.setMatrix(camera);
 		m_Camera.setPerspective(s_Fov, 1.f, 0.1f, 100.f);
+		placeCamera(false);
 
 		// a weak sun from the camera side and above, so that the point lights show
 		m_Scene->enableLightingSystem(true);
@@ -638,19 +837,21 @@ public:
 		m_Scene->setSunDiffuse(NLMISC::CRGBA(70, 65, 60));
 		m_Scene->setSunSpecular(NLMISC::CRGBA(70, 65, 60));
 		m_Scene->setSunDirection(NLMISC::CVector(-0.4f, 1.f, -0.8f));
+
+		m_Observer.RenderTrav = &scene.getRenderTrav();
+		m_Scene->setLandscapePolyDrawingCallback(&m_Observer);
 		return true;
 	}
 
 	void release()
 	{
-		clearLights();
+		clear();
 		if (m_Scene)
 		{
-			for (uint m = 0; m < NumModels; ++m)
-			{
-				if (!m_Instances[m].empty())
-					m_Scene->deleteInstance(m_Instances[m]);
-			}
+			for (uint i = 0; i < m_Anchors.size(); ++i)
+				m_Scene->deleteInstance(m_Anchors[i]);
+			m_Anchors.clear();
+			m_Scene->setLandscapePolyDrawingCallback(nullptr);
 			m_Driver->deleteScene(m_Scene);
 			m_Scene = nullptr;
 		}
@@ -663,22 +864,33 @@ public:
 	}
 
 	NL3D::UDriver &driver() { return *m_Driver; }
+	NL3D::IDriver &idriver() { return *static_cast<NL3D::CDriverUser *>(m_Driver)->getDriver(); }
 	NL3D::UScene &uscene() { return *m_Scene; }
 	NL3D::CScene &scene() { return static_cast<NL3D::CSceneUser *>(m_Scene)->getScene(); }
 
-	/// The model and the lights of a case
+	/// The models and the lights of a case
 	void setup(const CCaseDesc &c)
 	{
-		clearLights();
-		for (uint m = 0; m < NumModels; ++m)
+		clear();
+		for (uint i = 0; i < c.Models.size(); ++i)
 		{
-			if (m_Instances[m].empty())
+			NL3D::UInstance instance = m_Scene->createInstance(s_ShapeNames[c.Models[i].Model]);
+			if (instance.empty())
+			{
+				ADD_FAILURE() << "The shape " << s_ShapeNames[c.Models[i].Model] << " has no instance.";
 				continue;
-			if (m == (uint)c.Model)
-				m_Instances[m].show();
-			else
-				m_Instances[m].hide();
+			}
+			NLMISC::CMatrix m;
+			m.identity();
+			m.setPos(c.Models[i].Pos);
+			instance.setTransformMode(NL3D::UTransformable::DirectMatrix);
+			instance.setMatrix(m);
+			m_Instances.push_back(instance);
 		}
+		m_CameraDistance = c.CameraDistance;
+		m_MoveCamera = c.MoveCamera;
+		placeCamera(false);
+		scene().getRenderTrav().LightTableLimit = c.TableLimit;
 		m_Scene->setMaxLightContribution(c.MaxLightContribution);
 		for (uint i = 0; i < c.Lights.size(); ++i)
 		{
@@ -687,15 +899,15 @@ public:
 			light.setAmbient(desc.Ambient);
 			light.setDiffuse(desc.Diffuse);
 			light.setSpecular(desc.Specular);
-			light.setupAttenuation(s_AttenuationBegin, s_AttenuationEnd);
+			light.setupAttenuation(desc.AttenuationBegin, desc.AttenuationEnd);
 			light.setInfluenceLightMap(desc.InfluenceLightMap);
-			// the light points along its J vector
+			// the light points along its J vector, at the origin
 			NLMISC::CVector j = (-desc.Pos).normed();
 			NLMISC::CVector i0 = (j ^ NLMISC::CVector::K).normed();
 			NLMISC::CVector k = i0 ^ j;
 			if (desc.SpotTurn != 0.f)
 			{
-				// turn the axis away from the model about K
+				// turn the axis away from the origin about K
 				NLMISC::CMatrix turn;
 				turn.identity();
 				turn.rotate(NLMISC::CVector(0.f, 0.f, desc.SpotTurn), NLMISC::CMatrix::XYZ);
@@ -722,20 +934,32 @@ public:
 		}
 	}
 
-	void clearLights()
+	/// No model and no light
+	void clear()
 	{
+		if (!m_Scene)
+			return;
 		for (uint i = 0; i < m_Lights.size(); ++i)
 			m_Scene->deletePointLight(m_Lights[i]);
 		m_Lights.clear();
+		for (uint i = 0; i < m_Instances.size(); ++i)
+			m_Scene->deleteInstance(m_Instances[i]);
+		m_Instances.clear();
+		scene().getRenderTrav().LightTableLimit = 0;
 	}
 
-	/// The picture of the current case through the light table or through the lights set up one by one
-	void draw(bool lightTable, NLMISC::CBitmap &picture)
+	/** The picture of the current case through the light table or through the lights set up one by one.
+	 *  False when a render of the frames did not draw the way it was asked to.
+	 */
+	bool draw(bool lightTable, NLMISC::CBitmap &picture)
 	{
 		scene().getRenderTrav()._LightTableMode = lightTable;
+		m_Observer.TableActive = 0;
+		m_Observer.TableInactive = 0;
 		// the second frame is the one that is read: the lights of the first are set up while it is drawn
 		for (uint frame = 0; frame < 2; ++frame)
 		{
+			placeCamera(m_MoveCamera && frame == 0);
 			m_Driver->clearBuffers(s_Background);
 			m_Scene->render();
 			if (frame == 1)
@@ -743,14 +967,46 @@ public:
 			m_Driver->swapBuffers();
 		}
 		scene().getRenderTrav()._LightTableMode = true;
+		return lightTable ? (m_Observer.TableActive > 0 && m_Observer.TableInactive == 0)
+		                  : (m_Observer.TableActive == 0 && m_Observer.TableInactive > 0);
+	}
+
+	/// The light uploads of the driver for one frame of the current case, drawn through the light table or not
+	uint32 countLightUploads(bool lightTable)
+	{
+		scene().getRenderTrav()._LightTableMode = lightTable;
+		uint32 uploads = 0;
+		for (uint frame = 0; frame < 2; ++frame)
+		{
+			placeCamera(false);
+			m_Driver->clearBuffers(s_Background);
+			m_Scene->render();
+			uploads = idriver().profileSetupedLights();
+			m_Driver->swapBuffers();
+		}
+		scene().getRenderTrav()._LightTableMode = true;
+		return uploads;
 	}
 
 private:
+	/// The camera looks along +Y; elsewhere, it is to the side and above
+	void placeCamera(bool elsewhere)
+	{
+		NLMISC::CMatrix camera;
+		camera.identity();
+		camera.setPos(elsewhere ? NLMISC::CVector(2.f, -m_CameraDistance - 1.5f, 1.f) : NLMISC::CVector(0.f, -m_CameraDistance, 0.f));
+		m_Camera.setMatrix(camera);
+	}
+
 	NL3D::UDriver *m_Driver;
 	NL3D::UScene *m_Scene;
-	NL3D::UInstance m_Instances[NumModels];
+	std::vector<NL3D::UInstance> m_Instances;
+	std::vector<NL3D::UInstance> m_Anchors;
 	NL3D::UCamera m_Camera;
 	std::vector<NL3D::UPointLight> m_Lights;
+	CLightPathObserver m_Observer;
+	float m_CameraDistance;
+	bool m_MoveCamera;
 };
 
 /** The largest difference of a channel between the two ways, for a driver: none where the driver sets
@@ -787,13 +1043,14 @@ void checkCases(NL3D::UDriver::TDriver driverType, const std::vector<CCaseDesc> 
 		unlit.Lights.clear();
 		scene.setup(unlit);
 		NLMISC::CBitmap sunOnly;
-		scene.draw(false, sunOnly);
+		EXPECT_TRUE(scene.draw(false, sunOnly)) << "the render traversal drew with the light table";
 
+		// each way is the one that drew: the light table is active while the table frames are drawn only
 		scene.setup(desc);
 		NLMISC::CBitmap oneByOne, table, oneByOneAgain;
-		scene.draw(false, oneByOne);
-		scene.draw(true, table);
-		scene.draw(false, oneByOneAgain);
+		EXPECT_TRUE(scene.draw(false, oneByOne)) << "the render traversal drew with the light table";
+		EXPECT_TRUE(scene.draw(true, table)) << "the render traversal did not draw with the light table";
+		EXPECT_TRUE(scene.draw(false, oneByOneAgain)) << "the render traversal drew with the light table";
 		ASSERT_EQ(oneByOne.getWidth(), s_Size);
 		ASSERT_EQ(oneByOne.getHeight(), s_Size);
 		ASSERT_EQ(table.getWidth(), s_Size);
@@ -883,6 +1140,357 @@ TEST_P(CUT3DLightTable, lightmapModels)
 	if (driverType == NL3D::UDriver::OpenGl3)
 		GTEST_SKIP() << s_OpenGl3FallbackReason;
 	checkCases(driverType, lightmapCases());
+#endif
+}
+
+TEST_P(CUT3DLightTable, severalModels)
+{
+#ifndef NL_OS_WINDOWS
+	GTEST_SKIP() << "the hidden native window of this test is made on Windows only";
+#else
+	const NL3D::UDriver::TDriver driverType = GetParam();
+	if (!driverBuilt(driverType))
+		GTEST_SKIP() << "this build has no " << driverName(driverType) << " driver";
+	checkCases(driverType, severalModelCases());
+#endif
+}
+
+// Models in one light setup cost the driver the light uploads of one model: it leaves a light slot that
+// already holds what it would be set up with
+TEST_P(CUT3DLightTable, sharedLightSetupUploads)
+{
+#ifndef NL_OS_WINDOWS
+	GTEST_SKIP() << "the hidden native window of this test is made on Windows only";
+#else
+	const NL3D::UDriver::TDriver driverType = GetParam();
+	if (!driverBuilt(driverType))
+		GTEST_SKIP() << "this build has no " << driverName(driverType) << " driver";
+	if (driverType == NL3D::UDriver::OpenGl3)
+		GTEST_SKIP() << "the OpenGL 3 driver does not count light uploads: its lights go to uniform blocks";
+
+	// one light that reaches every model before its attenuation begins: the same factors for all
+	CCaseDesc one;
+	one.Name = "one_model";
+	one.CameraDistance = 10.f;
+	one.Lights.assign(1, CLightDesc());
+	one.Lights[0].Pos = NLMISC::CVector(0.f, -3.f, 1.5f);
+	one.Lights[0].AttenuationBegin = 8.f;
+	one.Lights[0].AttenuationEnd = 16.f;
+	CCaseDesc eight = one;
+	eight.Name = "eight_models";
+	for (uint i = 0; i < 8; ++i)
+		eight.Models.push_back(CModelDesc(SphereModel, NLMISC::CVector(-3.6f + 2.4f * (float)(i % 4), 0.f, i < 4 ? -1.3f : 1.3f)));
+	one.Models.assign(1, eight.Models[0]);
+	std::vector<CCaseDesc> cases;
+	cases.push_back(one);
+	cases.push_back(eight);
+
+	CHiddenRenderWindow window(s_Size, s_Size);
+	ASSERT_TRUE(window.isValid()) << window.error();
+	CLitScene scene;
+	std::string error;
+	ASSERT_TRUE(scene.init(driverType, window.child(), cases, error)) << error;
+
+	uint32 uploads[2][2]; // [one way or the table][one model or eight]
+	for (uint c = 0; c < 2; ++c)
+	{
+		scene.setup(cases[c]);
+		uploads[0][c] = scene.countLightUploads(false);
+		uploads[1][c] = scene.countLightUploads(true);
+	}
+	printf("LTUPLOADS|%s|one by one: %u for one model, %u for eight|light table: %u for one model, %u for eight\n", driverName(driverType),
+	    uploads[0][0], uploads[0][1], uploads[1][0], uploads[1][1]);
+	fflush(stdout);
+	EXPECT_GT(uploads[1][0], 0u) << "the driver counts no light upload";
+	EXPECT_EQ(uploads[1][1], uploads[1][0]) << "eight models in one light setup cost more light uploads than one through the light table";
+	EXPECT_EQ(uploads[0][1], uploads[0][0]) << "eight models in one light setup cost more light uploads than one with the lights set up one by one";
+#endif
+}
+
+#ifdef NL_OS_WINDOWS
+/// A lit sphere drawn with the driver alone, without a scene
+class CDriverSphere
+{
+public:
+	CDriverSphere()
+	    : m_NumTriangles(0)
+	{
+		const uint rings = 24, segments = 48, row = segments + 1;
+		m_VB.setVertexFormat(NL3D::CVertexBuffer::PositionFlag | NL3D::CVertexBuffer::NormalFlag);
+		m_VB.setNumVertices((rings + 1) * row);
+		{
+			NL3D::CVertexBufferReadWrite vba;
+			m_VB.lock(vba);
+			for (uint r = 0; r <= rings; ++r)
+			{
+				const float theta = (float)NLMISC::Pi * (float)r / (float)rings;
+				for (uint s = 0; s <= segments; ++s)
+				{
+					const float phi = 2.f * (float)NLMISC::Pi * (float)s / (float)segments;
+					const NLMISC::CVector n(sinf(theta) * cosf(phi), sinf(theta) * sinf(phi), cosf(theta));
+					vba.setVertexCoord(r * row + s, n);
+					vba.setNormalCoord(r * row + s, n);
+				}
+			}
+		}
+		m_NumTriangles = rings * segments * 2;
+		m_IB.setFormat(NL3D::CIndexBuffer::Indices16);
+		m_IB.setNumIndexes(m_NumTriangles * 3);
+		{
+			NL3D::CIndexBufferReadWrite iba;
+			m_IB.lock(iba);
+			uint tri = 0;
+			for (uint r = 0; r < rings; ++r)
+			{
+				for (uint s = 0; s < segments; ++s)
+				{
+					const uint a = r * row + s;
+					const uint b = a + row;
+					iba.setTri(tri++ * 3, a, a + 1, b + 1);
+					iba.setTri(tri++ * 3, a, b + 1, b);
+				}
+			}
+		}
+		m_Material = litMaterial();
+	}
+
+	/// The sphere at the origin, seen from a camera at cameraPos that looks along +Y
+	void draw(NL3D::UDriver &udriver, NL3D::IDriver &drv, const NLMISC::CVector &cameraPos, NLMISC::CBitmap &picture)
+	{
+		udriver.clearBuffers(s_Background);
+		NL3D::CViewport viewport;
+		viewport.initFullScreen();
+		drv.setupViewport(viewport);
+		NL3D::CFrustum frustum;
+		frustum.initPerspective(s_Fov, 1.f, 0.1f, 100.f);
+		drv.setFrustum(frustum.Left, frustum.Right, frustum.Bottom, frustum.Top, frustum.Near, frustum.Far, frustum.Perspective);
+		NLMISC::CMatrix camera;
+		camera.identity();
+		camera.setPos(cameraPos);
+		drv.setupViewMatrixEx(camera.inverted(), cameraPos);
+		drv.setupModelMatrix(NLMISC::CMatrix::Identity);
+		drv.setAmbientColor(NLMISC::CRGBA(8, 8, 8));
+		drv.activeVertexBuffer(m_VB);
+		drv.activeIndexBuffer(m_IB);
+		drv.renderTriangles(m_Material, 0, m_NumTriangles);
+		udriver.getBuffer(picture);
+		udriver.swapBuffers();
+	}
+
+private:
+	NL3D::CVertexBuffer m_VB;
+	NL3D::CIndexBuffer m_IB;
+	NL3D::CMaterial m_Material;
+	uint m_NumTriangles;
+};
+
+/// The lights of a model for setLights()
+struct CSlotSetup
+{
+	sint16 Indices[4];
+	uint8 Factors[4];
+	uint Count;
+	NLMISC::CRGBA Ambient;
+	bool AttenuationInFactors;
+};
+
+/** The light a slot is set up with when the lights are set up one by one, from a light of the table: the
+ *  colours times the factor in 8 bits, the ambient of the object for slot 0, and without local attenuation
+ *  a point light without attenuation (CPointLight::setupDriverLight and setupDriverLightUserAttenuation)
+ */
+NL3D::CLight lightOfSlot(const NL3D::CLight &raw, uint8 factor, uint slot, NLMISC::CRGBA ambient, bool attenuationInFactors)
+{
+	const uint ufactor = factor + (factor >> 7);
+	NLMISC::CRGBA amb = raw.getAmbiant(), diffuse = raw.getDiffuse(), specular = raw.getSpecular();
+	amb.modulateFromuiRGBOnly(raw.getAmbiant(), ufactor);
+	if (slot == 0)
+		amb = ambient;
+	diffuse.modulateFromuiRGBOnly(raw.getDiffuse(), ufactor);
+	specular.modulateFromuiRGBOnly(raw.getSpecular(), ufactor);
+	NL3D::CLight light;
+	if (raw.getMode() == NL3D::CLight::DirectionalLight)
+		light.setupDirectional(amb, diffuse, specular, raw.getDirection());
+	else if (attenuationInFactors)
+		light.setupPointLight(amb, diffuse, specular, raw.getPosition(), NLMISC::CVector::Null, 1.f, 0.f, 0.f);
+	else if (raw.getMode() == NL3D::CLight::SpotLight)
+		light.setupSpotLight(amb, diffuse, specular, raw.getPosition(), raw.getDirection(), raw.getExponent(), raw.getCutoff(),
+		    raw.getConstantAttenuation(), raw.getLinearAttenuation(), raw.getQuadraticAttenuation());
+	else
+		light.setupPointLight(amb, diffuse, specular, raw.getPosition(), NLMISC::CVector::Null, raw.getConstantAttenuation(),
+		    raw.getLinearAttenuation(), raw.getQuadraticAttenuation());
+	return light;
+}
+#endif
+
+// The slots the driver keeps from one setLights() to the next follow what else changes them: the camera, an
+// entry of the table, the size of the table, a light or an enable state set by other code, the factor, the
+// mode of attenuation, the ambient of the object, the number of lights. After each change the sphere drawn
+// with setLights() is compared with the sphere drawn with the same lights set up one by one.
+TEST_P(CUT3DLightTable, driverSlotChanges)
+{
+#ifndef NL_OS_WINDOWS
+	GTEST_SKIP() << "the hidden native window of this test is made on Windows only";
+#else
+	const NL3D::UDriver::TDriver driverType = GetParam();
+	if (!driverBuilt(driverType))
+		GTEST_SKIP() << "this build has no " << driverName(driverType) << " driver";
+
+	CHiddenRenderWindow window(s_Size, s_Size);
+	ASSERT_TRUE(window.isValid()) << window.error();
+	CLitScene lit;
+	std::string error;
+	ASSERT_TRUE(lit.init(driverType, window.child(), std::vector<CCaseDesc>(), error)) << error;
+	NL3D::IDriver &drv = lit.idriver();
+	CDriverSphere sphere;
+
+	std::vector<NL3D::CLight> table(4);
+	table[0].setupDirectional(NLMISC::CRGBA(25, 25, 30), NLMISC::CRGBA(70, 65, 60), NLMISC::CRGBA(70, 65, 60), NLMISC::CVector(-0.4f, 1.f, -0.8f).normed());
+	table[1].setupPointLight(NLMISC::CRGBA(40, 20, 10), NLMISC::CRGBA(255, 210, 160), NLMISC::CRGBA(200, 200, 200), NLMISC::CVector(1.3f, -2.f, 1.f),
+	    NLMISC::CVector::Null);
+	table[1].setupAttenuation(1.f, 6.f);
+	table[2].setupSpotLight(NLMISC::CRGBA::Black, NLMISC::CRGBA(120, 160, 255), NLMISC::CRGBA(100, 100, 200), NLMISC::CVector(-1.5f, -2.5f, -0.5f),
+	    NLMISC::CVector(1.5f, 2.5f, 0.5f).normed(), 3.f, (float)NLMISC::Pi / 2.f);
+	table[2].setupAttenuation(1.f, 7.f);
+	table[3].setupPointLight(NLMISC::CRGBA::Black, NLMISC::CRGBA(90, 255, 90), NLMISC::CRGBA(60, 200, 60), NLMISC::CVector(0.f, -2.f, -1.5f),
+	    NLMISC::CVector::Null);
+	table[3].setupAttenuation(1.f, 5.f);
+	// another light for an entry that changes
+	NL3D::CLight other;
+	other.setupPointLight(NLMISC::CRGBA::Black, NLMISC::CRGBA(255, 80, 255), NLMISC::CRGBA(255, 80, 255), NLMISC::CVector(-1.f, -1.8f, 1.2f),
+	    NLMISC::CVector::Null);
+	other.setupAttenuation(1.f, 6.f);
+
+	const NLMISC::CVector cameraA(0.f, -s_CameraDistance, 0.f);
+	const NLMISC::CVector cameraB(1.5f, -s_CameraDistance - 1.f, 0.8f);
+
+	CSlotSetup base;
+	base.Indices[0] = 0;
+	base.Indices[1] = 1;
+	base.Indices[2] = 2;
+	base.Indices[3] = 3;
+	base.Factors[0] = 230;
+	base.Factors[1] = 200;
+	base.Factors[2] = 255;
+	base.Factors[3] = 150;
+	base.Count = 3;
+	base.Ambient = NLMISC::CRGBA(30, 28, 34, 255);
+	base.AttenuationInFactors = true;
+
+	// The table as the driver has it, and the picture of a setup through setLights() and one by one
+	std::vector<NL3D::CLight> driverTable;
+	struct CStep
+	{
+		static void uploadTable(NL3D::IDriver &drv, std::vector<NL3D::CLight> &driverTable, const std::vector<NL3D::CLight> &table)
+		{
+			drv.setLightTableSize((uint)table.size());
+			for (uint i = 0; i < table.size(); ++i)
+				drv.setLightTableEntry(i, table[i]);
+			driverTable = table;
+		}
+	};
+	drv.enableLightTableMode(true);
+	CStep::uploadTable(drv, driverTable, table);
+
+	printf("LTSLOTS|driver|step|max diff|pixels differing|light uploads of the setLights() that is checked\n");
+	// draws the setup through setLights() (after what the caller did since the last draw), then the same lights
+	// set up one by one, and compares
+	struct CCheck
+	{
+		static void run(CLitScene &lit, NL3D::IDriver &drv, CDriverSphere &sphere, const std::vector<NL3D::CLight> &driverTable, const CSlotSetup &setup,
+		    const NLMISC::CVector &camera, NL3D::UDriver::TDriver driverType, const char *name, uint32 uploadsBefore)
+		{
+			SCOPED_TRACE(name);
+			NLMISC::CBitmap table, oneByOne;
+			drv.setLights(setup.Indices, setup.Factors, setup.Count, 0, setup.Ambient, setup.AttenuationInFactors);
+			const uint32 uploads = drv.profileSetupedLights() - uploadsBefore;
+			sphere.draw(lit.driver(), drv, camera, table);
+
+			drv.enableLightTableMode(false);
+			for (uint i = 0; i < drv.getMaxLight(); ++i)
+			{
+				if (i < setup.Count)
+				{
+					drv.setLight((uint8)i, lightOfSlot(driverTable[setup.Indices[i]], setup.Factors[i], i, setup.Ambient, setup.AttenuationInFactors));
+					drv.enableLight((uint8)i, true);
+				}
+				else
+				{
+					drv.enableLight((uint8)i, false);
+				}
+			}
+			sphere.draw(lit.driver(), drv, camera, oneByOne);
+			drv.enableLightTableMode(true);
+
+			const CPictureDiff diff = comparePictures(oneByOne, table);
+			printf("LTSLOTS|%s|%s|%u|%u|%u\n", driverName(driverType), name, diff.MaxDiff, diff.PixelsDiffering, uploads);
+			savePicture(table, std::string(driverName(driverType)) + "_slots_" + name + "_table");
+			EXPECT_GT(diff.MeanFirst, 1.0) << "the sphere is not drawn";
+			EXPECT_LE(diff.MaxDiff, tolerance(driverType)) << name << ": " << diff.PixelsDiffering << " pixels differ, by up to " << diff.MaxDiff;
+		}
+	};
+
+	// a first setup, then the same again: the slots hold it already
+	drv.setLights(base.Indices, base.Factors, base.Count, 0, base.Ambient, base.AttenuationInFactors);
+	CCheck::run(lit, drv, sphere, driverTable, base, cameraA, driverType, "same_setup_again", drv.profileSetupedLights());
+
+	// the camera moves; the lights of the slots do not
+	drv.setLights(base.Indices, base.Factors, base.Count, 0, base.Ambient, base.AttenuationInFactors);
+	NLMISC::CBitmap unused;
+	sphere.draw(lit.driver(), drv, cameraA, unused);
+	CCheck::run(lit, drv, sphere, driverTable, base, cameraB, driverType, "camera_moved", drv.profileSetupedLights());
+
+	// an entry in use holds another light
+	drv.setLights(base.Indices, base.Factors, base.Count, 0, base.Ambient, base.AttenuationInFactors);
+	drv.setLightTableEntry(1, other);
+	driverTable[1] = other;
+	CCheck::run(lit, drv, sphere, driverTable, base, cameraA, driverType, "entry_changed", drv.profileSetupedLights());
+	drv.setLightTableEntry(1, table[1]);
+	driverTable[1] = table[1];
+
+	// the table is flushed and filled again with other lights at the same entries
+	drv.setLights(base.Indices, base.Factors, base.Count, 0, base.Ambient, base.AttenuationInFactors);
+	drv.setLightTableSize(1);
+	drv.setLightTableSize(4);
+	drv.setLightTableEntry(1, table[2]);
+	drv.setLightTableEntry(2, table[1]);
+	drv.setLightTableEntry(3, table[3]);
+	driverTable[1] = table[2];
+	driverTable[2] = table[1];
+	CCheck::run(lit, drv, sphere, driverTable, base, cameraA, driverType, "table_flushed", drv.profileSetupedLights());
+	CStep::uploadTable(drv, driverTable, table);
+
+	// other code sets a slot up, or disables it
+	drv.setLights(base.Indices, base.Factors, base.Count, 0, base.Ambient, base.AttenuationInFactors);
+	drv.setLight(1, other);
+	CCheck::run(lit, drv, sphere, driverTable, base, cameraA, driverType, "slot_set_up_by_other_code", drv.profileSetupedLights());
+	drv.setLights(base.Indices, base.Factors, base.Count, 0, base.Ambient, base.AttenuationInFactors);
+	drv.enableLight(1, false);
+	CCheck::run(lit, drv, sphere, driverTable, base, cameraA, driverType, "slot_disabled_by_other_code", drv.profileSetupedLights());
+	drv.setLights(base.Indices, base.Factors, base.Count, 0, base.Ambient, base.AttenuationInFactors);
+	drv.setLight(0, other);
+	CCheck::run(lit, drv, sphere, driverTable, base, cameraA, driverType, "slot_0_set_up_by_other_code", drv.profileSetupedLights());
+
+	// another factor, the other mode of attenuation, another ambient of the object
+	CSlotSetup setup = base;
+	drv.setLights(base.Indices, base.Factors, base.Count, 0, base.Ambient, base.AttenuationInFactors);
+	setup.Factors[1] = 90;
+	CCheck::run(lit, drv, sphere, driverTable, setup, cameraA, driverType, "other_factor", drv.profileSetupedLights());
+	setup.AttenuationInFactors = false;
+	CCheck::run(lit, drv, sphere, driverTable, setup, cameraA, driverType, "local_attenuation", drv.profileSetupedLights());
+	setup.Ambient = NLMISC::CRGBA(60, 20, 20, 255);
+	CCheck::run(lit, drv, sphere, driverTable, setup, cameraA, driverType, "other_ambient", drv.profileSetupedLights());
+
+	// fewer lights, then more
+	setup = base;
+	drv.setLights(base.Indices, base.Factors, base.Count, 0, base.Ambient, base.AttenuationInFactors);
+	setup.Count = 1;
+	CCheck::run(lit, drv, sphere, driverTable, setup, cameraA, driverType, "fewer_lights", drv.profileSetupedLights());
+	drv.setLights(setup.Indices, setup.Factors, setup.Count, 0, setup.Ambient, setup.AttenuationInFactors);
+	setup.Count = 4;
+	CCheck::run(lit, drv, sphere, driverTable, setup, cameraA, driverType, "more_lights", drv.profileSetupedLights());
+
+	drv.enableLightTableMode(false);
+	fflush(stdout);
 #endif
 }
 

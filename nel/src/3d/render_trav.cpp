@@ -102,6 +102,7 @@ CRenderTrav::CRenderTrav()
 	_LightTableActive= false;
 	_LightTableSize= 0;
 	_MaxLightTableSize= (uint)~0;
+	LightTableLimit = 0;
 
 	_LayersRenderingOrder= true;
 	_FirstWaterModel = nullptr;
@@ -704,6 +705,12 @@ void		CRenderTrav::resetLightSetup()
 				_LightTablePointLights.clear();
 				_LightTableSize= 1;
 				_MaxLightTableSize= Driver->getMaxLightTableSize();
+				if (LightTableLimit != 0)
+				{
+					// a model must fit in an empty table, or the batches of the opaque models never end
+					const uint limit = std::max(LightTableLimit, Scene->getMaxLightContribution() + 1);
+					_MaxLightTableSize = std::min(_MaxLightTableSize, limit);
+				}
 				_LightTableActive= true;
 
 				// Upload sun as entry 0
