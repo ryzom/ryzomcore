@@ -100,7 +100,12 @@ void assimpBuildBaseMesh(CMeshBase::CMeshBaseBuild &buildBaseMesh, CMeshUtilsCon
 		nodeContext.SlotMaterials.push_back(mesh->mMaterialIndex);
 
 		aiString amname;
-		if (am->Get(AI_MATKEY_NAME, amname) != aiReturn_SUCCESS)
+		if (mesh->mMaterialIndex < context.IndexMaterials.size() && context.IndexMaterials[mesh->mMaterialIndex])
+		{
+			// as assimpMaterials bound it, by its index (a material without a name that the model file gives)
+			buildBaseMesh.Materials[mi] = *context.IndexMaterials[mesh->mMaterialIndex];
+		}
+		else if (am->Get(AI_MATKEY_NAME, amname) != aiReturn_SUCCESS)
 		{
 			tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
 				"Material used by node '%s' has no name", node->mName.C_Str()); // TODO: Maybe autogen names by index in mesh or node if this is actually a thing

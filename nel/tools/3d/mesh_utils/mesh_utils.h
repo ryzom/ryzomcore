@@ -70,6 +70,11 @@ struct CMeshUtilsSettings
 	// its nodes for the build. A caller that reads the sidecar itself and found it unusable turns it off.
 	bool ModelSidecar;
 
+	// The NeL data a glTF model carries in itself (model_extras.h: the built nel_* keys of its materials,
+	// the node keys of its nodes) is read (the default; IgnoreNelExtras turns it off too). A caller that
+	// reads it itself and found it unusable turns it off.
+	bool ModelExtras;
+
 	// Relative Directories
 	/*std::string ShapeDirectory;
 	std::string IGDirectory;
@@ -88,11 +93,31 @@ int exportScene(const CMeshUtilsSettings &settings);
 /// How a scene material became the NeL material of the built shapes.
 enum TMeshUtilsMaterialBinding
 {
-	MeshUtilsMaterialSidecar, ///< bound by name from a materials sidecar
+	MeshUtilsMaterialSidecar, ///< bound by name from a materials sidecar (the model's own, or a library)
 	MeshUtilsMaterialFallback, ///< no sidecar entry: converted from the assimp material
-	MeshUtilsMaterialUnnamed, ///< the material has no name: converted, it cannot be bound
-	MeshUtilsMaterialDuplicate ///< an earlier material has the same name (ASCII case-insensitive): it shares that one's material and cannot be bound on its own
+	MeshUtilsMaterialUnnamed, ///< the material has no name: it cannot be bound by name; converted, unless its own extras in the model file give it (Source)
+	MeshUtilsMaterialDuplicate, ///< an earlier material has the same name (ASCII case-insensitive): it cannot be bound on its own by name and shares that one's material, unless its own extras in the model file give it one (Source)
+	MeshUtilsMaterialModelFile ///< bound from its own extras in the glTF model file (by its place in the file)
 };
+
+/// Where the NeL material of a scene material comes from: the one rule of precedence of the assimp route,
+/// from the most specific place to the least.
+enum TMeshUtilsMaterialSource
+{
+	/// An entry of its name in the model's own sidecar ('<model file name>.nel.gltf'): written beside the
+	/// model on purpose, it wins over everything.
+	MeshUtilsSourceModelSidecar,
+	/// Its own extras in the glTF model file, bound by its place in the file.
+	MeshUtilsSourceModelFile,
+	/// An entry of its name in a materials library given with --materials (of several, the last given).
+	MeshUtilsSourceLibrary,
+	/// None of these: the scene material converted.
+	MeshUtilsSourceConversion
+};
+
+/// The source of a material from what each place has for it (meshUtilsMaterialSource is the only place the
+/// order is written; the binding of mesh_utils and the material editor follow it).
+TMeshUtilsMaterialSource meshUtilsMaterialSource(bool inModelSidecar, bool inModelFile, bool inLibrary);
 
 /// One material of the assimp scene, in scene order.
 struct CMeshUtilsMaterial
@@ -101,6 +126,9 @@ struct CMeshUtilsMaterial
 	bool HasName; ///< false: the material has no name property
 	std::string Name; ///< as stored (empty without a name, or for a name stored empty)
 	TMeshUtilsMaterialBinding Binding;
+	TMeshUtilsMaterialSource Source; ///< where the material of its slots comes from
+	bool InModelFile; ///< its own extras in the glTF model file carry built nel_* keys
+	bool InModelSidecar; ///< the model's own sidecar has an entry of its name
 	sint DuplicateOf; ///< MeshUtilsMaterialDuplicate: index of the first material with the name, else -1
 	bool Used; ///< a slot of a built shape uses it
 
@@ -108,6 +136,9 @@ struct CMeshUtilsMaterial
 	    : Index(0)
 	    , HasName(false)
 	    , Binding(MeshUtilsMaterialFallback)
+	    , Source(MeshUtilsSourceConversion)
+	    , InModelFile(false)
+	    , InModelSidecar(false)
 	    , DuplicateOf(-1)
 	    , Used(false)
 	{
@@ -116,9 +147,10 @@ struct CMeshUtilsMaterial
 
 /// A caller that decides the NeL material of the scene's materials itself (the material editor, which holds the
 /// materials of a model and their sidecar). buildScene calls it once for every named material that is not a
-/// duplicate, after the binding, with the material the build bound to it (from a sidecar or the fallback
-/// conversion, as info.Binding says); every slot that uses the name gets the material as the hook leaves
-/// it. Materials without a name are converted at each use and not passed.
+/// duplicate, after the binding, with the material the build bound to it (from a sidecar, the model file or
+/// the fallback conversion, as info.Source says); every slot that uses the name gets the material as the
+/// hook leaves it. Materials without a name, and duplicates with NeL data of their own in the model file,
+/// are not passed (they get that data, or are converted at each use).
 class IMeshUtilsMaterialHook
 {
 public:
@@ -185,8 +217,9 @@ public:
 	const CMeshUtilsSettings &settings() const;
 	/// Why importScene or buildScene failed.
 	const std::string &error() const;
-	/// What importScene found that does not stop the import, one line each with the remedy: what the project
-	/// configuration (nel.cfg) cannot give, a configuration its reader refuses.
+	/// What importScene and buildScene found that does not stop them, one line each with the remedy: what the
+	/// project configuration (nel.cfg) cannot give, a configuration its reader refuses, what the sidecar or the
+	/// NeL data of the model file holds that is not used, a material whose NeL data is in both.
 	const std::vector<std::string> &messages() const;
 
 	/// After buildScene.

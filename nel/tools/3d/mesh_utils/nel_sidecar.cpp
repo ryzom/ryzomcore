@@ -55,6 +55,113 @@ const CNodeProperties *findNodeProperties(const TNodePropertiesMap &nodes, const
 	return it == nodes.end() ? NULL : &it->second;
 }
 
+bool readNodeKeys(const CJsonValue &extras, CNodeProperties &properties, std::set<std::string> &notRead, std::string &key, std::string &expected)
+{
+	for (uint m = 0; m < (uint)extras.members().size(); ++m)
+	{
+		key = extras.members()[m].first;
+		const CJsonValue &value = *extras.members()[m].second;
+		expected.clear();
+		if (key == "nel_shape")
+		{
+			if (value.isBool())
+			{
+				properties.HasShape = true;
+				properties.Shape = value.asBool();
+			}
+			else
+			{
+				expected = "true or false";
+			}
+		}
+		else if (key == "nel_instance_name")
+		{
+			if (value.isString())
+			{
+				properties.HasInstanceName = true;
+				properties.InstanceName = value.asString();
+			}
+			else
+			{
+				expected = "a string";
+			}
+		}
+		else if (key == "nel_skeleton_root")
+		{
+			if (value.isBool())
+			{
+				properties.HasSkeletonRoot = true;
+				properties.SkeletonRoot = value.asBool();
+			}
+			else
+			{
+				expected = "true or false";
+			}
+		}
+		else if (key == "nel_unheritScale")
+		{
+			if (value.isBool())
+			{
+				properties.HasUnheritScale = true;
+				properties.UnheritScale = value.asBool();
+			}
+			else
+			{
+				expected = "true or false";
+			}
+		}
+		else if (key == "nel_lodDisableDistance")
+		{
+			if (value.isNumber())
+			{
+				properties.HasLodDisableDistance = true;
+				properties.LodDisableDistance = value.asFloat();
+			}
+			else
+			{
+				expected = "a number";
+			}
+		}
+		else if (key.compare(0, 4, "nel_") == 0)
+		{
+			notRead.insert(key);
+		}
+		if (!expected.empty())
+			return false;
+	}
+	key.clear();
+	return true;
+}
+
+void mergeNodeProperties(const CNodeProperties &over, CNodeProperties &into)
+{
+	if (over.HasShape)
+	{
+		into.HasShape = true;
+		into.Shape = over.Shape;
+	}
+	if (over.HasInstanceName)
+	{
+		into.HasInstanceName = true;
+		into.InstanceName = over.InstanceName;
+	}
+	if (over.HasSkeletonRoot)
+	{
+		into.HasSkeletonRoot = true;
+		into.SkeletonRoot = over.SkeletonRoot;
+	}
+	if (over.HasUnheritScale)
+	{
+		into.HasUnheritScale = true;
+		into.UnheritScale = over.UnheritScale;
+	}
+	if (over.HasLodDisableDistance)
+	{
+		into.HasLodDisableDistance = true;
+		into.LodDisableDistance = over.LodDisableDistance;
+	}
+}
+
 bool readSidecarJson(const std::string &path, CJsonValue &json, NLPIPELINE::CToolLogger &logger, const std::string &sourceFilePath,
     std::vector<std::string> *messages)
 {
@@ -116,65 +223,11 @@ bool readNodeSidecar(const CJsonValue &json, const std::string &path, TNodePrope
 			tellSidecarProblem(logger, sourceFilePath, true, toString("The sidecar '%s', node '%s': \"extras\" is not an object: repair it", path.c_str(), name.c_str()), messages);
 			return false;
 		}
-		for (uint m = 0; extras && m < (uint)extras->members().size(); ++m)
+		std::string key, expected;
+		if (extras && !readNodeKeys(*extras, properties, notRead, key, expected))
 		{
-			const std::string &key = extras->members()[m].first;
-			const CJsonValue &value = *extras->members()[m].second;
-			std::string expected;
-			if (key == "nel_shape")
-			{
-				if (value.isBool())
-					properties.Shape = value.asBool();
-				else
-					expected = "true or false";
-			}
-			else if (key == "nel_instance_name")
-			{
-				if (value.isString())
-					properties.InstanceName = value.asString();
-				else
-					expected = "a string";
-			}
-			else if (key == "nel_skeleton_root")
-			{
-				if (value.isBool())
-					properties.SkeletonRoot = value.asBool();
-				else
-					expected = "true or false";
-			}
-			else if (key == "nel_unheritScale")
-			{
-				if (value.isBool())
-				{
-					properties.HasUnheritScale = true;
-					properties.UnheritScale = value.asBool();
-				}
-				else
-				{
-					expected = "true or false";
-				}
-			}
-			else if (key == "nel_lodDisableDistance")
-			{
-				if (value.isNumber())
-				{
-					properties.HasLodDisableDistance = true;
-					properties.LodDisableDistance = value.asFloat();
-				}
-				else
-				{
-					expected = "a number";
-				}
-			}
-			else if (key.compare(0, 4, "nel_") == 0)
-			{
-				notRead.insert(key);
-			}
-			if (!expected.empty())
-			{
-				tellSidecarProblem(logger, sourceFilePath, true, toString("The sidecar '%s', node '%s': %s is not %s: repair it", path.c_str(), name.c_str(), key.c_str(), expected.c_str()), messages);
-				return false;
-			}
+			tellSidecarProblem(logger, sourceFilePath, true, toString("The sidecar '%s', node '%s': %s is not %s: repair it", path.c_str(), name.c_str(), key.c_str(), expected.c_str()), messages);
+			return false;
 		}
 		if (properties.SkeletonRoot)
 		{

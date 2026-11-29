@@ -31,4 +31,15 @@ using namespace NLMISC;
 
 void dummy_scene_context_cpp();
 
+CNodeProperties nodePropertiesOf(const CMeshUtilsContext &context, const void *node, const std::string &name)
+{
+	CNodeProperties properties;
+	std::map<const void *, uint>::const_iterator index = context.ModelFileNodeIndex.find(node);
+	if (index != context.ModelFileNodeIndex.end() && index->second < context.ModelExtras.Nodes.size())
+		properties = context.ModelExtras.Nodes[index->second].Properties;
+	if (const CNodeProperties *sidecar = findNodeProperties(context.NodeProperties, name))
+		mergeNodeProperties(*sidecar, properties);
+	return properties;
+}
+
 /* end of file */

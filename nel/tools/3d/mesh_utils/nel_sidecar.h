@@ -5,7 +5,8 @@
  * bound to the scene materials by name (as a materials sidecar given with --materials), its "nodes"
  * are dummy nodes bound to the scene nodes by exact name, each with per-node nel_* extras of the same
  * vocabulary the .max converter writes. Its asset.extras may hold properties of the scene; the assimp
- * route reads none yet.
+ * route reads none yet. A glTF model may carry the same keys in its own nodes (model_extras.h): the
+ * sidecar's keys win over them.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -35,6 +36,7 @@
 #include <nel/misc/types_nl.h>
 
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -50,25 +52,31 @@ class CJsonValue;
 
 // The name of the sidecar: NLGLTF::nelSidecarPathOf, NLGLTF::isNelSidecarFileName
 
-/// The properties a sidecar gives one node (the defaults are those of a node without an entry).
+/// The properties a sidecar entry, or the node's own extras in a glTF model, gives one node (the
+/// defaults are those of a node without any). Each Has flag says that the place gave the key.
 struct CNodeProperties
 {
 	/// nel_shape: the meshes of the node build a shape (default true).
+	bool HasShape;
 	bool Shape;
 	/// nel_instance_name: the node is an instance placed by its name, not a shape of its own.
+	bool HasInstanceName;
 	std::string InstanceName;
 	/// nel_skeleton_root: the skeleton is this node and every node under it (without one, the node
 	/// named Bip01, any case).
+	bool HasSkeletonRoot;
 	bool SkeletonRoot;
-	/// nel_unheritScale, nel_lodDisableDistance of a bone, when the entry has them (over the in-file
-	/// extras of the node).
+	/// nel_unheritScale, nel_lodDisableDistance of a bone.
 	bool HasUnheritScale;
 	bool UnheritScale;
 	bool HasLodDisableDistance;
 	float LodDisableDistance;
 
 	CNodeProperties()
-	    : Shape(true)
+	    : HasShape(false)
+	    , Shape(true)
+	    , HasInstanceName(false)
+	    , HasSkeletonRoot(false)
 	    , SkeletonRoot(false)
 	    , HasUnheritScale(false)
 	    , UnheritScale(false)
@@ -76,7 +84,20 @@ struct CNodeProperties
 	    , LodDisableDistance(0.f)
 	{
 	}
+	/// The place gave at least one key.
+	bool any() const { return HasShape || HasInstanceName || HasSkeletonRoot || HasUnheritScale || HasLodDisableDistance; }
 };
+
+/// Reads the node keys of one extras object: the keys of the vocabulary above it has, with their Has
+/// flags; its other nel_* keys go to notRead. False for a key of the wrong type: key receives it and
+/// expected what it takes.
+bool readNodeKeys(const NLGLTF::CJsonValue &extras, CNodeProperties &properties, std::set<std::string> &notRead, std::string &key,
+    std::string &expected);
+
+/// The properties of a node that two places give: every key over has replaces the one of into. The order
+/// of the places is the rule of mesh_utils.h (meshUtilsMaterialSource): the model's sidecar over the
+/// node's own extras in the model file.
+void mergeNodeProperties(const CNodeProperties &over, CNodeProperties &into);
 
 /// By exact node name.
 typedef std::map<std::string, CNodeProperties> TNodePropertiesMap;

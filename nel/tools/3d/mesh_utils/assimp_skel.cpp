@@ -65,16 +65,16 @@ static const aiNode *findByNameCi(const aiNode *node, const char *target)
 	return NULL;
 }
 
-// Locate the root of the bone hierarchy. Priority: (1) the node the sidecar makes the root
-// (nel_skeleton_root), (2) case-insensitive "Bip01" descendant of the scene root, (3) NULL (no
-// skeleton to emit).
+// Locate the root of the bone hierarchy. Priority: (1) the node the sidecar or the node's own extras
+// in the model file make the root (nel_skeleton_root; importScene refuses two), (2) case-insensitive
+// "Bip01" descendant of the scene root, (3) NULL (no skeleton to emit).
 static const aiNode *findSkelRoot(CMeshUtilsContext &context)
 {
 	for (TNodeContextMap::iterator it(context.Nodes.begin()), end(context.Nodes.end()); it != end; ++it)
 	{
-		const CNodeProperties *properties = findNodeProperties(context.NodeProperties, it->first);
-		if (properties && properties->SkeletonRoot && it->second.InternalNode)
-			return it->second.InternalNode;
+		const aiNode *node = it->second.InternalNode;
+		if (node && nodePropertiesOf(context, node, node->mName.C_Str()).SkeletonRoot)
+			return node;
 	}
 	return findByNameCi(context.InternalScene->mRootNode, "Bip01");
 }
@@ -189,18 +189,19 @@ static void walkSkelNode(CMeshUtilsContext &context, const aiNode *node,
 	realRot.normalize();
 
 	// Read NeL-specific per-bone flags from extras when present (also gated by IgnoreNelExtras), then
-	// from the sidecar, which wins
-	if (!context.Settings.IgnoreNelExtras)
+	// from the sidecar, which wins. The extras of a glTF are read from its JSON (model_extras.h), those
+	// of another format from assimp's metadata of the node
+	if (!context.Settings.IgnoreNelExtras && !context.ModelExtras.Read)
 	{
 		bool metaUnherit;
 		if (getNelBoolMeta(node, "nel_unheritScale", metaUnherit)) b.UnheritScale = metaUnherit;
 		float metaLod;
 		if (getNelFloatMeta(node, "nel_lodDisableDistance", metaLod)) b.LodDisableDistance = metaLod;
 	}
-	if (const CNodeProperties *properties = findNodeProperties(context.NodeProperties, node->mName.C_Str()))
 	{
-		if (properties->HasUnheritScale) b.UnheritScale = properties->UnheritScale;
-		if (properties->HasLodDisableDistance) b.LodDisableDistance = properties->LodDisableDistance;
+		const CNodeProperties properties = nodePropertiesOf(context, node, node->mName.C_Str());
+		if (properties.HasUnheritScale) b.UnheritScale = properties.UnheritScale;
+		if (properties.HasLodDisableDistance) b.LodDisableDistance = properties.LodDisableDistance;
 	}
 
 	// Build local matrix and accumulate world (float, matching pipeline_max_export_skel default).
