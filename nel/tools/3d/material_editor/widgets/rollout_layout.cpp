@@ -468,7 +468,7 @@ void CRolloutLayout::forget(QWidget *widget)
 		}
 	};
 	SForgetter::run(m_Roots, widget);
-	for (auto it = m_ById.begin(); it != m_ById.end();)
+	for (QHash<QString, QWidget *>::iterator it = m_ById.begin(); it != m_ById.end();)
 	{
 		if (it.value() == widget)
 			it = m_ById.erase(it);

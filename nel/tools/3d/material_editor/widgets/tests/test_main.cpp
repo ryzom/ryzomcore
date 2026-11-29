@@ -31,6 +31,7 @@
 #include <nel/misc/types_nl.h>
 
 #include <nel/misc/app_context.h>
+#include <nel/misc/debug.h>
 
 #include <QApplication>
 #include <QByteArray>
@@ -50,6 +51,8 @@ public:
 	{
 		// the NeL functions the thumbnail cache uses (paths, files, logging) need the context of the application
 		m_Context = new NLMISC::CApplicationContext;
+		// the NeL log goes to the console of the test and to no file: a test run leaves nothing in the folder it started in
+		NLMISC::createDebug(nullptr, false, false);
 		qputenv("QT_QPA_PLATFORM", "offscreen");
 #ifdef Q_OS_WIN
 		// the offscreen platform has no fonts of its own: without a font folder every text is empty boxes and the

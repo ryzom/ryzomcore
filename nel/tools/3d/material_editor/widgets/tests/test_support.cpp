@@ -121,7 +121,10 @@ void saveWidget(QWidget *widget, const QString &name)
 
 CScratchDir::CScratchDir()
 {
-	QTemporaryDir dir;
+	// under the folder of the test program, that is the build tree: a test writes nothing anywhere else
+	const QString base = QCoreApplication::applicationDirPath() + QStringLiteral("/scratch");
+	QDir().mkpath(base);
+	QTemporaryDir dir(base + QStringLiteral("/ut-XXXXXX"));
 	dir.setAutoRemove(false);
 	m_Path = dir.path();
 }
