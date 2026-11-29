@@ -73,6 +73,16 @@ namespace NL3D {
 namespace NLDRIVERGL3 {
 
 #ifdef NL_OS_WINDOWS
+// The window class of the driver, a name of its own: the legacy OpenGL driver registers "NLClass" for the same
+// module instance (the executable), and two drivers can be loaded in one process
+#ifdef USE_OPENGLES3
+static const wchar_t *s_WindowClassName = L"NLClassGLES3";
+#else
+static const wchar_t *s_WindowClassName = L"NLClassGL3";
+#endif
+#endif
+
+#ifdef NL_OS_WINDOWS
 
 bool GlWndProc(CDriverGL3 *driver, HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
@@ -388,6 +398,7 @@ bool CDriverGL3::init(uintptr_t windowIcon, emptyProc exitFunc)
 	if (!_Registered)
 	{
 		memset(&wc,0,sizeof(wc));
+		// clang-format off
 		wc.style			= CS_HREDRAW | CS_VREDRAW ;//| CS_DBLCLKS;
 		wc.lpfnWndProc		= (WNDPROC)WndProc;
 		wc.cbClsExtra		= 0;
@@ -396,8 +407,9 @@ bool CDriverGL3::init(uintptr_t windowIcon, emptyProc exitFunc)
 		wc.hIcon			= (HICON)windowIcon;
 		wc.hCursor			= _DefaultCursor;
 		wc.hbrBackground	= WHITE_BRUSH;
-		wc.lpszClassName	= L"NLClass";
+		wc.lpszClassName	= s_WindowClassName;
 		wc.lpszMenuName		= NULL;
+		// clang-format on
 		if (!RegisterClassW(&wc))
 		{
 			return false;
@@ -531,9 +543,9 @@ bool CDriverGL3::unInit()
 	}
 #endif
 
-	if (_Registered && !UnregisterClassW(L"NLClass", GetModuleHandle(NULL)))
+	if (_Registered && !UnregisterClassW(s_WindowClassName, GetModuleHandle(NULL)))
 	{
-		nlwarning("Can't unregister NLClass");
+		nlwarning("Can't unregister the window class %ls", s_WindowClassName);
 	}
 	_Registered = 0;
 
@@ -1618,8 +1630,8 @@ bool CDriverGL3::createWindow(const GfxMode &mode)
 		pos = 0;
 		hwndParent = NULL;
 	}
-	window = CreateWindowW(L"NLClass", L"NeL Window", dwStyle,
-		pos, pos, mode.Width, mode.Height, hwndParent, NULL, GetModuleHandle(NULL), NULL);
+	window = CreateWindowW(s_WindowClassName, L"NeL Window", dwStyle,
+	    pos, pos, mode.Width, mode.Height, hwndParent, NULL, GetModuleHandle(NULL), NULL);
 
 	if (window == EmptyWindow)
 	{
