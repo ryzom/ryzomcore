@@ -221,6 +221,9 @@ public:
 	/// Rewrite the 0x3003 range in place. False when the controller stores no range chunk of
 	/// the expected size (adding one is a structural edit).
 	bool setRange(sint32 start, sint32 end);
+	/// Rewrite a 4-byte default value (the value of a float controller without keys) in place.
+	/// False when the controller stores no default value chunk of that size.
+	bool setDefaultFloat(float value);
 
 	//! \name Value at t=0 (tick 0)
 	//! The value this controller drives at time 0 — the key table bracketed at tick 0 (linear

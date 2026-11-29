@@ -217,6 +217,13 @@ bool CControlKeyFramerBase::setRange(sint32 start, sint32 end)
 	return true;
 }
 
+bool CControlKeyFramerBase::setDefaultFloat(float value)
+{
+	if (!m_Default || m_Default->Value.size() != 4) return false;
+	memcpy(nlVectorData(m_Default->Value), &value, 4);
+	return true;
+}
+
 bool CControlKeyFramerBase::writeKeyTable(const void *keys, uint count)
 {
 	if (!m_KeyTable) return false;

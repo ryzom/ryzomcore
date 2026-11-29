@@ -46,8 +46,6 @@ using namespace PIPELINE::MAX;
 
 namespace PMAXDOC {
 
-namespace {
-
 bool readFileBytes(const std::string &path, std::vector<uint8> &out, std::string &err)
 {
 	out.clear();
@@ -69,6 +67,8 @@ bool readFileBytes(const std::string &path, std::vector<uint8> &out, std::string
 	if (!ok) err = "cannot read '" + path + "'";
 	return ok;
 }
+
+namespace {
 
 bool writeFileBytes(const std::string &path, const std::vector<uint8> &data, std::string &err)
 {
@@ -124,6 +124,38 @@ bool readStreams(const std::vector<uint8> &file, std::vector<CMaxDocument::TStre
 bool isWritableSceneVersion(uint16 version)
 {
 	return version == 0x200e || version == 0x2004;
+}
+
+bool replaceFileBytes(const std::string &target, const std::vector<uint8> &bytes, std::string &err)
+{
+	std::string temp;
+	NLMISC::CFile::getTemporaryOutputFilename(target, temp);
+	if (!writeFileBytes(temp, bytes, err))
+	{
+		NLMISC::CFile::deleteFile(temp);
+		return false;
+	}
+	std::vector<uint8> back;
+	std::string rerr;
+	if (!readFileBytes(temp, back, rerr) || back != bytes)
+	{
+		NLMISC::CFile::deleteFile(temp);
+		err = "'" + temp + "' does not read back as written" + (rerr.empty() ? std::string() : ": " + rerr) + "; '" + target + "' is unchanged";
+		return false;
+	}
+	if (!NLMISC::CFile::replaceFile(target, temp))
+	{
+		NLMISC::CFile::deleteFile(temp);
+		err = "cannot replace '" + target + "' (in use or read-only directory?); it is unchanged";
+		return false;
+	}
+	std::vector<uint8> placed;
+	if (!readFileBytes(target, placed, rerr) || placed != bytes)
+	{
+		err = "'" + target + "' does not hold the written bytes after the replace" + (rerr.empty() ? std::string() : ": " + rerr);
+		return false;
+	}
+	return true;
 }
 
 CMaxDocument::CMaxDocument()
@@ -186,6 +218,13 @@ bool CMaxDocument::load(const std::string &path, std::string &err, bool loadConf
 		err = "'" + path + "' changed while it was read; load it again";
 		return false;
 	}
+	return loadImage(path, file, err, loadConfig);
+}
+
+bool CMaxDocument::loadImage(const std::string &path, const std::vector<uint8> &file, std::string &err, bool loadConfig)
+{
+	clear();
+	const uint32 time1 = NLMISC::CFile::fileExists(path) ? NLMISC::CFile::getFileModificationDate(path) : 0;
 	std::vector<TStream> streams;
 	uint8 classId[16];
 	bool haveClassId = false;
@@ -246,7 +285,7 @@ bool CMaxDocument::load(const std::string &path, std::string &err, bool loadConf
 	m_HaveClassId = haveClassId;
 	m_FileSize = (uint32)file.size();
 	m_FileTime = time1;
-	m_FileBytes.swap(file);
+	m_FileBytes = file;
 	m_Dll = dll;
 	m_ClassDirectory = cd;
 	m_Scene = scene;
@@ -362,6 +401,13 @@ bool CMaxDocument::buildStreams(std::vector<TStream> &out, std::string &err)
 bool CMaxDocument::writeVerified(const std::string &target, const std::vector<TStream> &streams, std::string &err, bool keepBackup)
 {
 	std::vector<uint8> image;
+	if (streams == m_Streams && !m_FileBytes.empty())
+	{
+		// Nothing changed: the file as loaded or last saved, byte for byte (the container this
+		// library assembles lays the streams out in other sectors than the modelling program)
+		image = m_FileBytes;
+	}
+	else
 	{
 		CStorageOleOut out;
 		for (size_t i = 0; i < streams.size(); ++i)
