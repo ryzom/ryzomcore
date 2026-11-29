@@ -27,11 +27,15 @@
 #ifndef NL_MATERIAL_EDITOR_SCRIPT_RUNNER_H
 #define NL_MATERIAL_EDITOR_SCRIPT_RUNNER_H
 
+#include <QImage>
+#include <QMap>
 #include <QObject>
 #include <QString>
 #include <QStringList>
 
 #include <functional>
+
+#include "ui/session_controller.h"
 
 class CMainWindow;
 
@@ -40,29 +44,43 @@ class CMainWindow;
  * absolute. Each command answers one line `ok: <command>` or `error: <command>: <reason>`; the first
  * error ends the run with exit code 1, the end of the file or `quit` with 0.
  *
- *   open <path>             a folder or a model file, as on the command line
- *   select-model <name>     a model of the current folder, by file name
- *   resize <width> <height> the window
- *   expect-models <count>   the number of models listed for the current folder
- *   list-models             prints `model: <file name> <state>` per model
- *   layout                  prints `layout: <splitter> <size> <size> ...` and
- *                           `window: <width> <height> <device pixel ratio>`
- *   grab <png file>         renders the window into an image (never into the graphics folder)
- *   demo-model <path>       prepares the demo document of the memory session for a model path
- *                           (the editor without loaders, the tests); select the model to open it
- *   wait-loaded             waits until the selected model is shown (or failed to open)
- *   select-material <name>  selects a material of the shown model, a sub-material included
- *   expect-material <name>  the material of the Material panel
- *   edit <param> <value>    an edit of the selected material: a catalogue name and a value
- *                           (true/false, a number, r,g,b for a colour in 0..1)
- *   undo, redo              on the shown model's stack
- *   save                    saves the shown model
- *   expect-dirty <yes|no>   the shown model has unsaved edits, or not
- *   open-rollouts           opens every rollout of the Material panel
+ *   open <path>               a folder or a model file, as on the command line
+ *   select-model <name>       a model of the current folder, by file name
+ *   resize <width> <height>   the window
+ *   expect-models <count>     the number of models listed for the current folder
+ *   list-models               prints `model: <file name> <state>` per model
+ *   layout                    prints `layout: <splitter> <size> <size> ...` and
+ *                             `window: <width> <height> <device pixel ratio>`
+ *   grab <png file>           the window as an image, the frame of the 3D view in its place (never
+ *                             into the graphics folder)
+ *   grab-view <png file>      the frame of the 3D view alone
+ *   wait-loaded               waits until the selected model is shown; prints `loaded: <ms>`
+ *   wait-failed               waits until the selected model failed to open
+ *   list-materials            prints `material: <name> (<kind>)` per material of the shown model,
+ *                             sub-materials included, and `  problem: <text>` under it
+ *   select-material <name>    selects a material of the shown model, a sub-material included
+ *   expect-material <name>    the material of the Material panel
+ *   edit <param> <value>      an edit of the selected material: a catalogue name and a value
+ *                             (true/false, a number, r,g,b for a colour in 0..1)
+ *   expect-param <param> <value>  the selected material's value, as edit writes it
+ *   undo, redo                Edit > Undo and Edit > Redo of the window
+ *   expect-undo <text>        the text of Edit > Undo ("Undo Diffuse colour"); `-` when disabled
+ *   save, save-all, revert    the actions of the window
+ *   expect-dirty <yes|no>     the shown model has unsaved edits, or not
+ *   expect-file <path>        the file exists
+ *   open-rollouts             opens every rollout of the Material panel
+ *   remember-view <name>      keeps the frame of the 3D view under a name
+ *   expect-view <same|different> <name>  the frame of the 3D view against a kept one
+ *   play <on|off>             View > Play Animation
+ *   animation-time <seconds>  evaluates the default animations at a time
+ *   close-answer <save|discard|cancel>  the answer to the question about unsaved models when the
+ *                             window closes (discard by default); never a dialog
+ *   close                     closes the window as its close button does; prints `closed: <yes|no>`
  *   quit
  *
  * The window and session signals are printed too: `model-activated: <path>`,
- * `folder-activated: <path>`, `document-ready: <path>`, `document-failed: <path>: <reason>`.
+ * `folder-activated: <path>`, `document-ready: <path>`, `document-failed: <path>: <reason>`, and
+ * `close-question: <files>` when closing asks about unsaved models.
  */
 class CScriptRunner : public QObject
 {
@@ -88,10 +106,14 @@ private:
 	void print(const QString &line);
 	QString resolve(const QString &path) const;
 
+	bool waitForModel(bool loaded, QString &error);
+
 	CMainWindow *m_Window;
 	QStringList m_Lines;
 	int m_Next = 0;
 	std::function<void(const QString &)> m_Output;
+	CSessionController::TCloseAnswer m_CloseAnswer = CSessionController::CloseDiscard;
+	QMap<QString, QImage> m_Views;
 };
 
 #endif // NL_MATERIAL_EDITOR_SCRIPT_RUNNER_H

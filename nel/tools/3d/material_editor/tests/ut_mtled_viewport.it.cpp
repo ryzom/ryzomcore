@@ -29,7 +29,7 @@
 #include <QImage>
 #include <QString>
 
-#include "hidden_window.h"
+#include "viewport/hidden_window.h"
 #include "test_tree.h"
 #include "viewport/sample_renderer.h"
 #include "viewport/test_sphere.h"

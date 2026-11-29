@@ -35,6 +35,7 @@
 #include <nel/3d/driver_user.h>
 #include <nel/3d/init_3d.h>
 #include <nel/3d/mesh.h>
+#include <nel/3d/mesh_multi_lod.h>
 #include <nel/3d/scene_user.h>
 #include <nel/3d/shape.h>
 #include <nel/3d/shape_bank.h>
@@ -58,6 +59,13 @@ namespace {
 /// The shape cache of the instances of the viewport: no room, so a shape leaves the bank with its
 /// last instance (the viewport holds its own reference for as long as it shows it).
 const char *s_ShapeCache = "nl_material_editor";
+
+/// The load balancing group of the instances: a budget no model reaches, with balancing on, so that
+/// every model is drawn at its finest level (the first slot of a multi LOD mesh, the full MRM
+/// detail) however far the camera is. Coarse meshes would need the build's coarse texture, which the
+/// graphics folder does not have.
+const char *s_LoadBalancingGroup = "nl_material_editor";
+const uint s_LoadBalancingFaces = 0x7fffffff;
 
 /// Vertical field of view; with the framing distance of the navigation (twice the radius) the
 /// bounding sphere of what is framed fits the height of the view.
@@ -153,6 +161,8 @@ bool CViewportCore::init(TViewportDriver driverType, nlWindow window, uint32 wid
 	NL3D::CShapeBank *bank = static_cast<NL3D::CSceneUser *>(m_Scene)->getScene().getShapeBank();
 	bank->addShapeCache(s_ShapeCache);
 	bank->setShapeCacheSize(s_ShapeCache, 0);
+	m_Scene->setPolygonBalancingMode(NL3D::UScene::PolygonBalancingOn);
+	m_Scene->setGroupLoadMaxPolygon(s_LoadBalancingGroup, s_LoadBalancingFaces);
 
 	for (std::map<uint32, SInstance>::iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
 		createInstance(it->second);
@@ -374,6 +384,17 @@ bool CViewportCore::createInstance(SInstance &entry)
 	entry.Instance.setTransformMode(NL3D::UTransformable::DirectMatrix);
 	entry.Instance.setMatrix(entry.Matrix);
 	entry.Instance.selectTextureSet(m_TextureSet);
+	entry.Instance.setLoadBalancingGroup(s_LoadBalancingGroup);
+	if (dynamic_cast<NL3D::CMeshMultiLod *>((NL3D::IShape *)entry.Shape))
+	{
+		// A multi LOD mesh puts its instance in the opaque and the transparent pass after the flags of
+		// the slot it draws. The headless shape build leaves both flags off (the reference exporter
+		// set them from the materials), which would draw it in neither pass: the view draws it in
+		// both, and the mesh draws each material in its own pass.
+		entry.Instance.setBypassLODOpacityFlag(true);
+		entry.Instance.setOpacity(true);
+		entry.Instance.setTransparency(true);
+	}
 	return true;
 }
 

@@ -62,15 +62,25 @@ QString keyName(const CParamKey &key)
 	return fromUtf8(name);
 }
 
+/// The name of an edit of one key, as Edit > Undo shows it ("Undo Diffuse colour"): the label of
+/// its control with what heads its row, "colour" for a colour, the rollout of a combiner stage.
 QString keyLabel(const CParamKey &key)
 {
 	if (key.isTexField())
 		return QString("%1 of texture slot %2").arg(fromUtf8(texFieldInfo(key.Field).Label)).arg(paramInfo(key.Param).Slot + 1);
 	const CParamInfo &info = paramInfo(key.Param);
 	QString label = fromUtf8(info.Label);
+	if (label.isEmpty())
+		return fromUtf8(info.Name);
 	if (!info.RowLabel.empty())
 		label = fromUtf8(info.RowLabel) + " " + label;
-	return label.isEmpty() ? fromUtf8(info.Name) : label;
+	else if (!info.Group.empty() && (info.Rollout == RolloutSlot1 || info.Rollout == RolloutSlot2 || info.Rollout == RolloutSlot3 || info.Rollout == RolloutSlot4))
+		label = fromUtf8(info.Group) + " " + label;
+	if (info.Type == ParamColor && !label.endsWith("Color", Qt::CaseInsensitive))
+		label += " colour";
+	if (info.Rollout == RolloutSlot1 || info.Rollout == RolloutSlot2 || info.Rollout == RolloutSlot3 || info.Rollout == RolloutSlot4)
+		label = QString("%1 of NeL Slot %2").arg(label).arg(info.Slot + 1);
+	return label;
 }
 
 /// The texture of a stage with its files given by the resolver (copies; the material's own textures
@@ -567,7 +577,7 @@ bool CDocument::setParam(TNodeId id, const CParamKey &key, const CParamValue &va
 	if (key.isTexField() && key.Field == TexFieldKind && (uint)key.Param < (uint)ParamCount && paramInfo(key.Param).Type == ParamTexMap)
 		return setTexMapKind(id, (uint)paramInfo(key.Param).Slot, (TTexMapKind)value.asInt(), error);
 	std::vector<CParamChange> changes(1, CParamChange(key, value));
-	return setParams(id, changes, interaction, QString("Set %1").arg(keyLabel(key)), error);
+	return setParams(id, changes, interaction, keyLabel(key), error);
 }
 
 bool CDocument::setParams(TNodeId id, const std::vector<CParamChange> &changes, int interaction, const QString &text, QString *error)
@@ -598,7 +608,7 @@ bool CDocument::setParams(TNodeId id, const std::vector<CParamChange> &changes, 
 	}
 	QString undoText = text;
 	if (undoText.isEmpty())
-		undoText = changes.size() == 1 ? QString("Set %1").arg(keyLabel(changes[0].Key)) : QString("Set %1 parameters").arg(changes.size());
+		undoText = changes.size() == 1 ? keyLabel(changes[0].Key) : QString("%1 parameters").arg(changes.size());
 	return pushParamsCommand(id, after, interaction, undoText, false, error);
 }
 

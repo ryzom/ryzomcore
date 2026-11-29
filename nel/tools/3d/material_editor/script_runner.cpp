@@ -24,8 +24,10 @@
  * <http://www.gnu.org/licenses/>.
  */
 
+#include <QAction>
 #include <QApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
@@ -34,20 +36,100 @@
 #include <QSplitter>
 #include <QTextStream>
 #include <QTimer>
-
-#include <QElapsedTimer>
 #include <QUndoStack>
 
 #include "script_runner.h"
 #include "project.h"
 #include "ui/main_window.h"
 #include "ui/material_panel.h"
-#include "ui/memory_document.h"
 #include "ui/model_list_model.h"
 #include "ui/session_controller.h"
+#include "viewport/scene_binding.h"
+#include "viewport/viewport_widget.h"
 #include "widgets/rollout.h"
 
+#include <cmath>
 #include <cstdio>
+
+namespace {
+
+/// A key of the catalogue by name: a script parameter, or "<texmap parameter>.<field>".
+bool parseKey(const QString &name, NLMTL::CParamKey &key)
+{
+	const int dot = name.indexOf('.');
+	NLMTL::TParamId param;
+	if (!NLMTL::findParam(name.left(dot < 0 ? name.size() : dot).toUtf8().constData(), param))
+		return false;
+	if (dot < 0)
+	{
+		key = NLMTL::CParamKey(param);
+		return true;
+	}
+	NLMTL::TTexField field;
+	if (!NLMTL::findTexField(name.mid(dot + 1).toUtf8().constData(), field))
+		return false;
+	key = NLMTL::CParamKey(param, field);
+	return true;
+}
+
+/// A value of the type of a key: true/false, a number, r,g,b in 0..1, or a text.
+bool parseValue(const NLMTL::CParamKey &key, const QString &text, NLMTL::CParamValue &value)
+{
+	const NLMTL::CParamValue::TType type
+	    = key.isTexField() ? NLMTL::texFieldInfo(key.Field).Type : NLMTL::valueTypeOf(NLMTL::paramInfo(key.Param).Type);
+	bool ok = true;
+	switch (type)
+	{
+	case NLMTL::CParamValue::TypeBool:
+		value = NLMTL::CParamValue::fromBool(text == "true" || text == "1");
+		break;
+	case NLMTL::CParamValue::TypeInt:
+		value = NLMTL::CParamValue::fromInt(text.toInt(&ok));
+		break;
+	case NLMTL::CParamValue::TypeFloat:
+		value = NLMTL::CParamValue::fromFloat(text.toFloat(&ok));
+		break;
+	case NLMTL::CParamValue::TypeColor: {
+		const QStringList rgb = text.split(',');
+		ok = rgb.size() == 3;
+		if (ok)
+			value = NLMTL::CParamValue::fromColor(NLMTL::CColorF(rgb[0].toFloat(), rgb[1].toFloat(), rgb[2].toFloat()));
+		break;
+	}
+	default:
+		value = NLMTL::CParamValue::fromString(text.toUtf8().constData());
+		break;
+	}
+	return ok;
+}
+
+/// Equal values; floats to the precision a script writes them with.
+bool sameValue(const NLMTL::CParamValue &a, const NLMTL::CParamValue &b)
+{
+	if (a.type() != b.type())
+		return false;
+	const float epsilon = 1e-4f;
+	switch (a.type())
+	{
+	case NLMTL::CParamValue::TypeFloat:
+		return std::fabs(a.asFloat() - b.asFloat()) < epsilon;
+	case NLMTL::CParamValue::TypeColor:
+		return std::fabs(a.asColor().R - b.asColor().R) < epsilon && std::fabs(a.asColor().G - b.asColor().G) < epsilon
+		    && std::fabs(a.asColor().B - b.asColor().B) < epsilon;
+	default:
+		return a == b;
+	}
+}
+
+/// The text of an action with its mnemonic removed.
+QString plainText(const QAction *action)
+{
+	QString text = action->text();
+	text.remove('&');
+	return text;
+}
+
+} // namespace
 
 CScriptRunner::CScriptRunner(CMainWindow *window, QObject *parent)
     : QObject(parent)
@@ -64,6 +146,11 @@ CScriptRunner::CScriptRunner(CMainWindow *window, QObject *parent)
 		connect(controller->session(), &IDocumentSession::loadFinished, this, [this](const QString &path) { print("document-ready: " + path); });
 		connect(controller->session(), &IDocumentSession::loadFailed, this,
 		    [this](const QString &path, const QString &reason) { print("document-failed: " + path + ": " + reason); });
+		// a run never shows the question: the script answers it
+		controller->setCloseQuestion([this](const QStringList &files) {
+			print("close-question: " + files.join(", "));
+			return m_CloseAnswer;
+		});
 	}
 }
 
@@ -123,6 +210,45 @@ QString CScriptRunner::resolve(const QString &path) const
 	if (QDir::isAbsolutePath(path) || m_Window->project().graphics().isEmpty())
 		return path;
 	return m_Window->project().graphics() + "/" + path;
+}
+
+bool CScriptRunner::waitForModel(bool loaded, QString &error)
+{
+	CSessionController *controller = m_Window->controller();
+	QElapsedTimer timer;
+	timer.start();
+	const QString wanted = QDir::cleanPath(m_Window->currentModel());
+	if (wanted.isEmpty())
+	{
+		error = "no model is selected";
+		return false;
+	}
+	while (timer.elapsed() < 120000)
+	{
+		IEditorDocument *active = controller->activeDocument();
+		const bool shown = active && QDir::cleanPath(active->path()).compare(wanted, Qt::CaseInsensitive) == 0;
+		const bool failed = m_Window->modelList()->fileState(wanted) == ModelFailed;
+		if (shown)
+		{
+			if (loaded)
+			{
+				print(QString("loaded: %1").arg(timer.elapsed()));
+				return true;
+			}
+			error = "the model opened";
+			return false;
+		}
+		if (failed)
+		{
+			if (!loaded)
+				return true;
+			error = "the model failed to open: " + m_Window->modelList()->fileDetail(wanted);
+			return false;
+		}
+		QApplication::processEvents(QEventLoop::AllEvents, 20);
+	}
+	error = "the model did not open within two minutes";
+	return false;
 }
 
 bool CScriptRunner::run(const QString &command, QString &error)
@@ -202,7 +328,7 @@ bool CScriptRunner::run(const QString &command, QString &error)
 		return true;
 	}
 
-	if (name == "grab")
+	if (name == "grab" || name == "grab-view")
 	{
 		const QString target = QFileInfo(argument).absoluteFilePath();
 		if (m_Window->project().containsPath(target))
@@ -210,7 +336,16 @@ bool CScriptRunner::run(const QString &command, QString &error)
 			error = "the editor never writes into the graphics folder";
 			return false;
 		}
-		if (!m_Window->grab().save(target, "PNG"))
+		QString viewError;
+		const QImage image = name == "grab" ? m_Window->grabWindow(&viewError) : m_Window->viewport()->grabFrame(&viewError);
+		if (image.isNull())
+		{
+			error = viewError;
+			return false;
+		}
+		if (!viewError.isEmpty())
+			print("view: " + viewError);
+		if (!image.save(target, "PNG"))
 		{
 			error = QString("cannot write '%1'").arg(QDir::toNativeSeparators(target));
 			return false;
@@ -218,60 +353,126 @@ bool CScriptRunner::run(const QString &command, QString &error)
 		return true;
 	}
 
+	if (name == "expect-file")
+	{
+		if (QFileInfo(resolve(argument)).isFile())
+			return true;
+		error = QString("'%1' does not exist").arg(resolve(argument));
+		return false;
+	}
+
+	if (name == "close-answer")
+	{
+		if (argument == "save")
+			m_CloseAnswer = CSessionController::CloseSaveAll;
+		else if (argument == "discard")
+			m_CloseAnswer = CSessionController::CloseDiscard;
+		else if (argument == "cancel")
+			m_CloseAnswer = CSessionController::CloseCancel;
+		else
+		{
+			error = "expected: close-answer <save|discard|cancel>";
+			return false;
+		}
+		return true;
+	}
+
+	if (name == "close")
+	{
+		const bool closed = m_Window->close();
+		print(QString("closed: %1").arg(closed ? "yes" : "no"));
+		return true;
+	}
+
 	CSessionController *controller = m_Window->controller();
-	const QStringList documentCommands = QStringList() << "demo-model"
-	                                                   << "wait-loaded"
-	                                                   << "select-material"
-	                                                   << "expect-material"
-	                                                   << "edit"
-	                                                   << "undo"
-	                                                   << "redo"
-	                                                   << "save"
-	                                                   << "expect-dirty"
-	                                                   << "open-rollouts";
-	if (documentCommands.contains(name) && !controller)
+	if (!controller)
 	{
 		error = "the window has no session of models";
 		return false;
 	}
 
-	if (name == "demo-model")
+	if (name == "wait-loaded" || name == "wait-failed")
+		return waitForModel(name == "wait-loaded", error);
+
+	if (name == "undo" || name == "redo")
 	{
-		CMemorySession *memory = qobject_cast<CMemorySession *>(controller->session());
-		if (!memory)
+		QAction *action = name == "undo" ? m_Window->undoAction() : m_Window->redoAction();
+		if (!action->isEnabled())
 		{
-			error = "the session is not the memory session";
+			error = "nothing to " + name;
 			return false;
 		}
-		const QString path = QDir::cleanPath(QFileInfo(resolve(argument)).absoluteFilePath());
-		CMemoryDocument *document = createDemoDocument(path);
-		if (!m_Window->project().graphics().isEmpty())
-		{
-			QString graphicsError;
-			document->setGraphicsFolder(m_Window->project().graphics(), QStringList(), graphicsError);
-		}
-		memory->addDocument(document);
+		action->trigger();
 		return true;
 	}
 
-	if (name == "wait-loaded")
+	if (name == "expect-undo")
 	{
-		QElapsedTimer timer;
-		timer.start();
-		const QString wanted = QDir::cleanPath(m_Window->currentModel());
-		while (timer.elapsed() < 60000)
+		const QAction *action = m_Window->undoAction();
+		const QString text = action->isEnabled() ? plainText(action) : QString("-");
+		if (text == argument)
+			return true;
+		error = QString("Edit > Undo is '%1'").arg(text);
+		return false;
+	}
+
+	if (name == "save")
+		return controller->saveActive(error);
+	if (name == "save-all")
+		return controller->saveAll(error);
+	if (name == "revert")
+		return controller->revertActive(error);
+
+	if (name == "play")
+	{
+		QAction *play = m_Window->playAction();
+		if (!play->isEnabled())
 		{
-			IEditorDocument *active = controller->activeDocument();
-			if (active && QDir::cleanPath(active->path()).compare(wanted, Qt::CaseInsensitive) == 0)
-				return true;
-			if (m_Window->modelList()->fileState(wanted) == ModelFailed)
-			{
-				error = "the model failed to open: " + m_Window->modelList()->fileDetail(wanted);
-				return false;
-			}
-			QApplication::processEvents(QEventLoop::AllEvents, 20);
+			error = play->toolTip();
+			return false;
 		}
-		error = "the model did not open within a minute";
+		play->setChecked(argument == "on");
+		return true;
+	}
+
+	if (name == "animation-time")
+	{
+		bool ok = false;
+		const double seconds = argument.toDouble(&ok);
+		if (!ok)
+		{
+			error = "expected: animation-time <seconds>";
+			return false;
+		}
+		controller->scene()->evaluateAnimation(seconds);
+		return true;
+	}
+
+	if (name == "remember-view" || name == "expect-view")
+	{
+		const QStringList parts = argument.split(' ', Qt::SkipEmptyParts);
+		const QString key = parts.isEmpty() ? QString() : parts.last();
+		QString viewError;
+		const QImage frame = m_Window->viewport()->grabFrame(&viewError);
+		if (frame.isNull())
+		{
+			error = viewError;
+			return false;
+		}
+		if (name == "remember-view")
+		{
+			m_Views.insert(key, frame);
+			return true;
+		}
+		if (parts.size() != 2 || !m_Views.contains(key) || (parts[0] != "same" && parts[0] != "different"))
+		{
+			error = "expected: expect-view <same|different> <a remembered name>";
+			return false;
+		}
+		const bool same = m_Views.value(key) == frame;
+		if (same == (parts[0] == "same"))
+			return true;
+		error = same ? "the view is the same" : "the view differs";
 		return false;
 	}
 
@@ -280,6 +481,33 @@ bool CScriptRunner::run(const QString &command, QString &error)
 	{
 		error = "no model is shown";
 		return false;
+	}
+
+	if (name == "list-materials")
+	{
+		IMaterialList *list = active->materials();
+		QVector<TMaterialId> ids = list->topLevel();
+		for (int i = 0; i < ids.size(); ++i)
+		{
+			for (const SSubMaterialSlot &slot : list->subMaterials(ids[i]))
+			{
+				if (slot.Material != 0 && !ids.contains(slot.Material))
+					ids.append(slot.Material);
+			}
+		}
+		for (TMaterialId id : ids)
+		{
+			SMaterialEntry entry;
+			if (!list->entry(id, entry))
+				continue;
+			print(QString("material: %1 (%2)%3").arg(entry.Name, SMaterialEntry::kindName(entry.Kind), entry.ReadOnly ? QString(" read-only") : QString()));
+			if (IMaterialEditTarget *target = list->editTarget(id))
+			{
+				for (const QString &problem : target->problems())
+					print("  problem: " + problem);
+			}
+		}
+		return true;
 	}
 
 	if (name == "select-material")
@@ -304,13 +532,14 @@ bool CScriptRunner::run(const QString &command, QString &error)
 		return true;
 	}
 
-	if (name == "edit")
+	if (name == "edit" || name == "expect-param")
 	{
-		const QStringList parts = argument.split(' ', Qt::SkipEmptyParts);
-		NLMTL::TParamId param;
-		if (parts.size() != 2 || !NLMTL::findParam(parts[0].toUtf8().constData(), param))
+		const int split = argument.indexOf(' ');
+		NLMTL::CParamKey key;
+		NLMTL::CParamValue value;
+		if (split < 0 || !parseKey(argument.left(split), key) || !parseValue(key, argument.mid(split + 1).trimmed(), value))
 		{
-			error = "expected: edit <parameter name> <value>";
+			error = QString("expected: %1 <parameter name> <value of its type>").arg(name);
 			return false;
 		}
 		IMaterialEditTarget *target = active->materials()->editTarget(controller->editedMaterial());
@@ -319,56 +548,25 @@ bool CScriptRunner::run(const QString &command, QString &error)
 			error = "no material is selected";
 			return false;
 		}
-		NLMTL::CParamValue value;
-		bool ok = true;
-		switch (NLMTL::valueTypeOf(NLMTL::paramInfo(param).Type))
+		if (name == "expect-param")
 		{
-		case NLMTL::CParamValue::TypeBool:
-			value = NLMTL::CParamValue::fromBool(parts[1] == "true" || parts[1] == "1");
-			break;
-		case NLMTL::CParamValue::TypeInt:
-			value = NLMTL::CParamValue::fromInt(parts[1].toInt(&ok));
-			break;
-		case NLMTL::CParamValue::TypeFloat:
-			value = NLMTL::CParamValue::fromFloat(parts[1].toFloat(&ok));
-			break;
-		case NLMTL::CParamValue::TypeColor: {
-			const QStringList rgb = parts[1].split(',');
-			ok = rgb.size() == 3;
-			if (ok)
-				value = NLMTL::CParamValue::fromColor(NLMTL::CColorF(rgb[0].toFloat(), rgb[1].toFloat(), rgb[2].toFloat()));
-			break;
-		}
-		default:
-			ok = false;
-			break;
-		}
-		if (!ok)
-		{
-			error = "the value does not fit the parameter";
+			const NLMTL::CParamValue current = NLMTL::getValue(target->params(), key);
+			if (sameValue(current, value))
+				return true;
+			error = QString("the value is %1").arg(QString::fromUtf8(current.toString().c_str()));
 			return false;
 		}
-		target->requestEdit(NLMTL::CParamKey(param), value, SInteraction::single());
-		return true;
-	}
-
-	if (name == "undo" || name == "redo")
-	{
-		QUndoStack *stack = active->undoStack();
-		if (name == "undo" ? !stack->canUndo() : !stack->canRedo())
+		QString refused;
+		QMetaObject::Connection connection = connect(target, &IMaterialEditTarget::editRefused, this, [&refused](const QString &reason) { refused = reason; });
+		target->requestEdit(key, value, SInteraction::single());
+		disconnect(connection);
+		if (!refused.isEmpty())
 		{
-			error = "nothing to " + name;
+			error = "refused: " + refused;
 			return false;
 		}
-		if (name == "undo")
-			stack->undo();
-		else
-			stack->redo();
 		return true;
 	}
-
-	if (name == "save")
-		return controller->saveActive(error);
 
 	if (name == "expect-dirty")
 	{

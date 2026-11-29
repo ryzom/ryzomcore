@@ -31,6 +31,7 @@
 #include <QProcess>
 #include <QProcessEnvironment>
 
+#include "integration_support.h"
 #include "review_support.h"
 #include "test_tree.h"
 
@@ -232,64 +233,92 @@ TEST(CUTMtledScript, probeReportsAFileItCannotLoad)
 	EXPECT_TRUE(QString::fromUtf8(process.readAllStandardOutput()).startsWith("PROBE\tfailed\t"));
 }
 
-TEST(CUTMtledScript, demoModelEditUndoSave)
+TEST(CUTMtledScript, realModelEditUndoSave)
 {
-	CScratchDir scratch;
-	makeTestProject(scratch);
-	const SRun run = runEditor(scratch,
-	    QStringList() << "open characters/fyros"
-	                  << "demo-model characters/fyros/fy_hof_armor.max"
-	                  << "select-model fy_hof_armor.max"
+	// the program as it runs: the session of the document model, the probe child, the backends
+	CIntegrationProject project;
+	project.writeObjModel("props/crate.obj");
+	QFile broken(project.file("props/broken.fbx"));
+	ASSERT_TRUE(broken.open(QIODevice::WriteOnly));
+	broken.write("this is not a model");
+	broken.close();
+	const SRun run = runEditor(project.scratch(),
+	    QStringList() << "open props"
+	                  << "select-model crate.obj"
 	                  << "wait-loaded"
-	                  << "select-material door_wood"
-	                  << "expect-material door_wood"
+	                  << "select-material Wood"
+	                  << "expect-material Wood"
+	                  << "expect-undo -"
 	                  << "edit pOpacity 0.5"
+	                  << "expect-param pOpacity 0.5"
 	                  << "expect-dirty yes"
+	                  << "expect-undo Undo Opacity"
 	                  << "list-models"
 	                  << "undo"
 	                  << "expect-dirty no"
+	                  << "expect-param pOpacity 1"
 	                  << "redo"
+	                  << "expect-param pOpacity 0.5"
 	                  << "save"
 	                  << "expect-dirty no"
-	                  << "select-model tree.obj"
+	                  << "expect-file props/crate.obj.materials.gltf"
+	                  << "select-model broken.fbx"
+	                  << "wait-failed"
 	                  << "quit",
-	    QStringList() << scratch.filePath("project/graphics"));
+	    QStringList() << project.graphics());
 	ASSERT_EQ(run.ExitCode, 0) << run.Lines.join('\n').toStdString() << run.Errors.toStdString();
-	EXPECT_TRUE(run.Lines.contains("document-ready: " + scratch.filePath("project/graphics/characters/fyros/fy_hof_armor.max")));
-	EXPECT_TRUE(run.Lines.contains("model: fy_hof_armor.max dirty"));
+	EXPECT_TRUE(run.Lines.contains("document-ready: " + project.file("props/crate.obj")));
+	EXPECT_TRUE(run.Lines.contains("model: crate.obj dirty"));
 	EXPECT_TRUE(run.Lines.contains("ok: save"));
-	// a model without a prepared document fails with the reason, and the run goes on
+	// a model that does not load fails with the reason, and the run goes on
 	bool failed = false;
 	for (const QString &line : run.Lines)
-		failed = failed || line.startsWith("document-failed: " + scratch.filePath("project/graphics/characters/fyros/tree.obj"));
+		failed = failed || line.startsWith("document-failed: " + project.file("props/broken.fbx"));
 	EXPECT_TRUE(failed);
+	EXPECT_TRUE(QFileInfo::exists(project.file("props/crate.obj.materials.gltf")));
+}
+
+TEST(CUTMtledScript, closingWithUnsavedEditsAsksTheScript)
+{
+	CIntegrationProject project;
+	project.writeObjModel("props/crate.obj");
+	const SRun run = runEditor(project.scratch(),
+	    QStringList() << "open props"
+	                  << "select-model crate.obj"
+	                  << "wait-loaded"
+	                  << "select-material Stone"
+	                  << "edit bTwoSided true"
+	                  << "close-answer cancel"
+	                  << "close"
+	                  << "expect-dirty yes"
+	                  << "close-answer save"
+	                  << "close"
+	                  << "quit",
+	    QStringList() << project.graphics());
+	ASSERT_EQ(run.ExitCode, 0) << run.Lines.join('\n').toStdString() << run.Errors.toStdString();
+	EXPECT_EQ(run.Lines.count("close-question: crate.obj"), 2);
+	EXPECT_TRUE(run.Lines.contains("closed: no"));
+	EXPECT_TRUE(run.Lines.contains("closed: yes"));
+	EXPECT_TRUE(QFileInfo::exists(project.file("props/crate.obj.materials.gltf")));
 }
 
 TEST(CUTMtledScript, reviewWindowAt125Percent)
 {
-	CScratchDir scratch;
-	makeTestProject(scratch);
-	const QString textures = scratch.filePath("project/graphics/stuff/decors/_textures");
-	writeTestTexture(textures + "/stone_wall.tga", QColor(150, 140, 125), QColor(110, 104, 96));
-	writeTestTexture(textures + "/door_spring.tga", QColor(120, 90, 50), QColor(80, 120, 60));
-	writeTestTexture(textures + "/door_winter.tga", QColor(200, 210, 230), QColor(150, 160, 190));
-	scratch.make(QStringList() << "project/graphics/stuff/decors/house.max");
+	CIntegrationProject project;
+	project.writeObjModel("props/crate.obj");
 	const QString review = reviewDir();
-	const SRun run = runEditor(scratch,
-	    QStringList() << "open stuff/decors"
-	                  << "demo-model stuff/decors/house.max"
-	                  << "select-model house.max"
+	const SRun run = runEditor(project.scratch(),
+	    QStringList() << "open props"
+	                  << "select-model crate.obj"
 	                  << "wait-loaded"
-	                  << "select-material stone_wall"
+	                  << "select-material Wood"
 	                  << "resize 1280 800"
 	                  << "grab " + review + "/window_1280x800_125.png"
 	                  << "resize 1920 1080"
-	                  << "grab " + review + "/window_1920x1080_125.png"
-	                  << "select-material door_wood"
 	                  << "open-rollouts"
-	                  << "grab " + review + "/window_1920x1080_125_multisub.png"
+	                  << "grab " + review + "/window_1920x1080_125.png"
 	                  << "quit",
-	    QStringList() << scratch.filePath("project/graphics"), "1.25");
+	    QStringList() << project.graphics(), "1.25");
 	ASSERT_EQ(run.ExitCode, 0) << run.Lines.join('\n').toStdString() << run.Errors.toStdString();
 	EXPECT_EQ(QImage(review + "/window_1280x800_125.png").size(), QSize(1600, 1000));
 }

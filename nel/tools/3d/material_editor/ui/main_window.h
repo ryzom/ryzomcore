@@ -32,6 +32,7 @@
 #include "project.h"
 #include "viewport/viewport_options.h"
 
+#include <QImage>
 #include <QMainWindow>
 #include <QString>
 
@@ -151,6 +152,11 @@ public:
 	void clearError();
 	QString errorText() const;
 
+	/// A picture of the whole window in device pixels, with the frame of the 3D view drawn into the
+	/// view's place (a grab of the widgets alone has nothing there: the driver draws its window
+	/// itself). viewError receives why the view is left out, when it is.
+	QImage grabWindow(QString *viewError = nullptr);
+
 	// --- layout
 	/// The proportions of the sketch at the current size: left a quarter, right 30 percent.
 	void resetLayout();
@@ -165,6 +171,9 @@ signals:
 	void saveAllRequested();
 	void revertRequested();
 	void projectChanged();
+	/// A project root chosen in File > Recent Roots: the owner of the session closes the open models
+	/// and calls setProject (CEditorApp::useProject).
+	void projectRequested(const QString &root);
 	/// The window became the active window (files may have changed on disk meanwhile).
 	void windowActivated();
 
@@ -172,6 +181,9 @@ protected:
 	void closeEvent(QCloseEvent *event) override;
 	void showEvent(QShowEvent *event) override;
 	void changeEvent(QEvent *event) override;
+	/// The undo and redo keys in a text field of the window (a spinner's field) undo the document,
+	/// as Edit > Undo does, not the typing of the field.
+	bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
 	void createActions();

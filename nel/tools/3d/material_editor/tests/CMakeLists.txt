@@ -6,7 +6,10 @@ IF(NOT COMMAND add_test_executable)
 ENDIF()
 
 add_test_executable(nl_material_editor_shell_test
-  hidden_window.h
+  integration_support.cpp
+  integration_support.h
+  memory_document.cpp
+  memory_document.h
   qt_test_environment.cpp
   review_support.cpp
   review_support.h
@@ -17,6 +20,7 @@ add_test_executable(nl_material_editor_shell_test
   ../widgets/tests/test_rollouts.cpp
   ../widgets/tests/test_rollouts.h
   ut_mtled_browse.test.cpp
+  ut_mtled_integration.it.cpp
   ut_mtled_navigation.test.cpp
   ut_mtled_project.test.cpp
   ut_mtled_rollouts.test.cpp
@@ -40,7 +44,13 @@ target_compile_definitions(nl_material_editor_shell_test
   MTLED_TEST_OUTPUT="${CMAKE_CURRENT_BINARY_DIR}/screenshots"
   MTLED_REVIEW_OUTPUT="${CMAKE_BINARY_DIR}/review"
   MTLED_EDITOR_EXE="$<TARGET_FILE:nl_material_editor>"
+  MTLED_REPO_SOURCE="${CMAKE_SOURCE_DIR}/"
 )
+# the sidecar the editor writes is read by mesh_export
+IF(TARGET mesh_export)
+  add_dependencies(nl_material_editor_shell_test mesh_export)
+  target_compile_definitions(nl_material_editor_shell_test PRIVATE MTLED_MESH_EXPORT_EXE="$<TARGET_FILE:mesh_export>")
+ENDIF()
 # the script test runs the program
 add_dependencies(nl_material_editor_shell_test nl_material_editor)
 # the view tests draw with every driver of the build: they are built with the test, so that an incomplete build

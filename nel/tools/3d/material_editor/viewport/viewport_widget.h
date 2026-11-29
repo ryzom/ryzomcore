@@ -31,9 +31,14 @@
 #include "viewport/sample_renderer.h"
 #include "viewport/viewport_core.h"
 
+#include <QImage>
 #include <QString>
 #include <QTimer>
 #include <QWidget>
+
+#include <memory>
+
+class CHiddenWindow;
 
 /**
  * A plain widget with a native window that the driver binds its own context to (no Qt GL surface).
@@ -60,6 +65,17 @@ public:
 	/// The driver the view is created with when first shown.
 	void setDriverChoice(TViewportDriver driver) { m_DriverChoice = driver; }
 	TViewportDriver driverChoice() const { return m_DriverChoice; }
+
+	/// On a Qt platform without native windows (the offscreen one of the tests and of --offscreen),
+	/// the driver draws into a native window that is never shown (CHiddenWindow), sized as this
+	/// widget, so that the frames can be read back (grabFrame). Off by default; set before the widget
+	/// is first shown.
+	void setHiddenWindowFallback(bool enabled) { m_HiddenFallback = enabled; }
+	/// The driver draws into a hidden window.
+	bool drawsIntoHiddenWindow() const { return m_Hidden != nullptr; }
+	/// Draws a frame and reads it back, in device pixels; a null image, with the reason, without a
+	/// driver.
+	QImage grabFrame(QString *error = nullptr);
 
 	CViewportCore &core() { return m_Core; }
 	CSampleRenderer &samples() { return m_Samples; }
@@ -103,12 +119,15 @@ private:
 	QSize devicePixelSize() const;
 	void updateCursor(Qt::MouseButtons buttons, Qt::KeyboardModifiers modifiers);
 
+	/// Before m_Core: the core releases its driver while the window still exists.
+	std::unique_ptr<CHiddenWindow> m_Hidden;
 	CViewportCore m_Core;
 	CNavInput m_Input;
 	CSampleRenderer m_Samples;
 	QTimer m_Timer;
 	TViewportDriver m_DriverChoice = ViewportOpenGl;
 	bool m_Native = false;
+	bool m_HiddenFallback = false;
 	bool m_CreationTried = false;
 	QString m_Problem;
 	QWidget *m_WatchedWindow = nullptr;

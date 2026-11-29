@@ -32,13 +32,13 @@
 #include <QListView>
 #include <QUndoStack>
 
-#include "hidden_window.h"
+#include "viewport/hidden_window.h"
 #include "review_support.h"
 #include "test_events.h"
 #include "test_tree.h"
 #include "ui/material_list_model.h"
 #include "ui/materials_panel.h"
-#include "ui/memory_document.h"
+#include "memory_document.h"
 #include "ui/multi_sub_panel.h"
 #include "ui/sample_cache.h"
 #include "viewport/preview_material.h"

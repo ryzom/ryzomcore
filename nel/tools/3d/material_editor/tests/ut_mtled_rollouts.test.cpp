@@ -41,7 +41,7 @@
 #include "test_tree.h"
 #include "ui/material_panel.h"
 #include "ui/material_rollouts.h"
-#include "ui/memory_document.h"
+#include "memory_document.h"
 #include "widgets/color_selector_dialog.h"
 #include "widgets/color_swatch.h"
 #include "widgets/map_button.h"

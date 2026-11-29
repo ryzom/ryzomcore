@@ -2,8 +2,8 @@
  * \file session.h
  * \brief The project the NeL Material Editor works in and the model files open in it: the project
  * root and graphics folder, the path rules (NLPIPELINE::CAssetPaths) with the texture folders of
- * graphics/nel.cfg, the open documents and their undo group, and the probe that loads a file in a
- * child process before the editor loads it itself.
+ * graphics/nel.cfg, the open documents, and the probe that loads a file in a child process before
+ * the editor loads it itself.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  *
@@ -11,6 +11,11 @@
  * keeps process-wide caches (the database root of the .max build, cached referenced scenes); the
  * session resets them when it loads a file of another root and drops what changed on disk before
  * every load.
+ *
+ * Each document has its own undo stack (CDocument::undoStack). The stacks are gathered in one
+ * QUndoGroup by the window that shows the documents (a stack belongs to one group at a time): the
+ * group's active stack is the shown document's, so Edit > Undo, the toolbar and the shortcuts act on
+ * it. The session keeps no group of its own.
  */
 
 /*
@@ -48,8 +53,6 @@
 
 #include "doc_types.h"
 #include "probe.h"
-
-class QUndoGroup;
 
 namespace NLMTLDOC {
 
@@ -132,8 +135,6 @@ public:
 	/// Some document has unsaved edits.
 	bool anyDirty() const;
 
-	QUndoGroup *undoGroup() const { return m_UndoGroup; }
-
 signals:
 	void documentOpened(NLMTLDOC::CDocument *document);
 	void documentClosed(NLMTLDOC::CDocument *document);
@@ -158,7 +159,6 @@ private:
 	QString m_ProbeExecutable;
 	bool m_Probing;
 	std::vector<CDocument *> m_Documents;
-	QUndoGroup *m_UndoGroup;
 };
 
 } /* namespace NLMTLDOC */

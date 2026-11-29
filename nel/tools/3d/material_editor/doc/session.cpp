@@ -29,8 +29,6 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
-#include <QUndoGroup>
-#include <QUndoStack>
 
 #include <nel/misc/common.h>
 #include <nel/misc/path.h>
@@ -72,7 +70,6 @@ CSession::CSession(QObject *parent)
     : QObject(parent)
     , m_Probe(new CProbe(this))
     , m_Probing(true)
-    , m_UndoGroup(new QUndoGroup(this))
 {
 	qRegisterMetaType<NLMTLDOC::SMaterialChange>();
 	qRegisterMetaType<NLMTLDOC::SProbeResult>();
@@ -89,10 +86,7 @@ CSession::~CSession()
 	std::vector<CDocument *> documents;
 	documents.swap(m_Documents);
 	for (size_t i = 0; i < documents.size(); ++i)
-	{
-		m_UndoGroup->removeStack(documents[i]->undoStack());
 		delete documents[i];
-	}
 }
 
 bool CSession::init(const QString &root, const QString &graphics, QString *error)
@@ -228,7 +222,6 @@ CDocument *CSession::open(const QString &path, TOpenMode mode, QString *error)
 	}
 	CDocument *doc = new CDocument(this, clean, kind, std::move(backend));
 	m_Documents.push_back(doc);
-	m_UndoGroup->addStack(doc->undoStack());
 	emit documentOpened(doc);
 
 	if (!m_Probing)
@@ -262,7 +255,6 @@ CDocument *CSession::openWithBackend(const QString &path, std::unique_ptr<IBacke
 	const TDocumentKind kind = backend->kind();
 	CDocument *doc = new CDocument(this, clean, kind, std::move(backend));
 	m_Documents.push_back(doc);
-	m_UndoGroup->addStack(doc->undoStack());
 	emit documentOpened(doc);
 	loadDocument(doc);
 	return doc;
@@ -317,7 +309,7 @@ void CSession::close(CDocument *doc)
 		return;
 	emit documentClosed(doc);
 	m_Documents.erase(it);
-	m_UndoGroup->removeStack(doc->undoStack());
+	// the stack leaves the window's undo group as it is deleted
 	delete doc;
 }
 

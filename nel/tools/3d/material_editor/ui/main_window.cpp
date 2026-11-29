@@ -37,11 +37,14 @@
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QItemSelectionModel>
+#include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListView>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPainter>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStatusBar>
@@ -108,6 +111,7 @@ CMainWindow::CMainWindow(CEditorSettings *settings, TViewportDriver driver, QWid
 	setWindowIcon(Icons::app());
 
 	m_UndoGroup = new QUndoGroup(this);
+	qApp->installEventFilter(this);
 	createActions();
 	createPanels();
 	createMenus();
@@ -143,18 +147,18 @@ void CMainWindow::createActions()
 {
 	m_SaveAction = new QAction(Icons::save(), "&Save", this);
 	m_SaveAction->setShortcut(QKeySequence::Save);
-	m_SaveAction->setToolTip("Save the materials of the open model (not available yet: this build loads no models)");
+	m_SaveAction->setToolTip("Save the materials of the open model (no model is open)");
 	m_SaveAction->setEnabled(false);
 	connect(m_SaveAction, &QAction::triggered, this, &CMainWindow::saveRequested);
 
 	m_SaveAllAction = new QAction(Icons::saveAll(), "Save A&ll", this);
 	m_SaveAllAction->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S));
-	m_SaveAllAction->setToolTip("Save every model with unsaved edits (not available yet: this build loads no models)");
+	m_SaveAllAction->setToolTip("No model has unsaved edits");
 	m_SaveAllAction->setEnabled(false);
 	connect(m_SaveAllAction, &QAction::triggered, this, &CMainWindow::saveAllRequested);
 
 	m_RevertAction = new QAction(Icons::revert(), "&Revert", this);
-	m_RevertAction->setToolTip("Load the open model again from disk, dropping its edits (not available yet: this build loads no models)");
+	m_RevertAction->setToolTip("Load the open model again from disk, dropping its edits (no model is open)");
 	m_RevertAction->setEnabled(false);
 	connect(m_RevertAction, &QAction::triggered, this, &CMainWindow::revertRequested);
 
@@ -539,6 +543,48 @@ void CMainWindow::changeEvent(QEvent *event)
 		emit windowActivated();
 }
 
+bool CMainWindow::eventFilter(QObject *watched, QEvent *event)
+{
+	if (event->type() == QEvent::ShortcutOverride)
+	{
+		// a line edit takes the undo keys for its own typing; in this window they belong to the
+		// document (the dialogs keep theirs)
+		QLineEdit *edit = qobject_cast<QLineEdit *>(watched);
+		QKeyEvent *key = static_cast<QKeyEvent *>(event);
+		if (edit && edit->window() == this && (key->matches(QKeySequence::Undo) || key->matches(QKeySequence::Redo)))
+		{
+			event->ignore();
+			return true;
+		}
+	}
+	return QMainWindow::eventFilter(watched, event);
+}
+
+QImage CMainWindow::grabWindow(QString *viewError)
+{
+	QImage image = grab().toImage();
+	if (m_ViewportStack->currentWidget() != m_Viewport || !m_Viewport->isVisible())
+	{
+		if (viewError)
+			*viewError = m_Viewport->problem().isEmpty() ? QString("The 3D view is not shown.") : m_Viewport->problem();
+		return image;
+	}
+	QString error;
+	QImage frame = m_Viewport->grabFrame(&error);
+	if (frame.isNull())
+	{
+		if (viewError)
+			*viewError = error;
+		return image;
+	}
+	// the picture of the widgets is in device pixels with the ratio set: the painter works in
+	// logical pixels, the frame keeps its device pixels
+	frame.setDevicePixelRatio(image.devicePixelRatio());
+	QPainter painter(&image);
+	painter.drawImage(m_Viewport->mapTo(this, QPoint(0, 0)), frame);
+	return image;
+}
+
 void CMainWindow::setDocumentTitle(const QString &path, bool modified)
 {
 	m_DocumentPath = path;
@@ -746,7 +792,7 @@ void CMainWindow::updateRecentRoots()
 	for (const QString &root : roots)
 	{
 		QAction *action = m_RecentMenu->addAction(QDir::toNativeSeparators(root));
-		connect(action, &QAction::triggered, this, [this, root]() { setProject(CProject::discover(QString(), root, QString())); });
+		connect(action, &QAction::triggered, this, [this, root]() { emit projectRequested(root); });
 	}
 }
 
