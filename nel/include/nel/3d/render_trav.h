@@ -290,8 +290,12 @@ public:
 	/** reset the lighting setup in the driver (all lights are disabled).
 	 *	called at beginning of traverse(). Must be called by any model (before and after rendering)
 	 *	that wish to use CDriver::setLight() instead of the standard behavior with changeLightSetup()
+	 *	\param lightTable whether the lights that follow go through the light table, when the traversal draws with
+	 *	one (_LightTableMode): a table in use ends, and with lightTable a new one begins. False to set lights up with
+	 *	setLight() until the next reset, and at the end of a traversal. The mode is the one asked for, whatever the
+	 *	resets before.
 	 */
-	void		resetLightSetup();
+	void resetLightSetup(bool lightTable);
 
 	/** setup the driver to the given lightContribution.
 	 *	if lightContribution==NULL, then all currently enabled lights are disabled.

@@ -141,8 +141,9 @@ void		CRenderTrav::traverse(UScene::TRenderPart renderPart, bool newRender, bool
 	setupDriverCamera();
 	getDriver()->setupViewport(_Viewport);
 
-	// reset the light setup, and set global ambient.
-	resetLightSetup();
+	// reset the light setup, and set global ambient. The lights of the models go through the light table
+	// when the traversal draws with one
+	resetLightSetup(true);
 	if (newRender)
 	{
 
@@ -590,9 +591,8 @@ void		CRenderTrav::traverse(UScene::TRenderPart renderPart, bool newRender, bool
 	// END!
 	// =============================
 
-	// clean: reset the light setup
-	resetLightSetup();
-
+	// clean: reset the light setup, the light table ends
+	resetLightSetup(false);
 }
 
 // ***************************************************************************
@@ -666,11 +666,26 @@ void		CRenderTrav::removeRenderModel(CTransform *m)
 
 
 // ***************************************************************************
-void		CRenderTrav::resetLightSetup()
+void CRenderTrav::resetLightSetup(bool lightTable)
 {
 	// _DriverLight is set up here: what the light table left pending is no longer what it holds. That is
 	// done at the end of each render traversal, and no light contribution is kept from one to the next
 	m_DriverLightsPending = false;
+
+	// A light table in use ends. The mode that follows is the one this reset asks for, whatever the resets
+	// before it: the shadow projection resets twice within a traversal, others may reset once
+	if (_LightTableActive)
+	{
+		// Teardown: reset _TableIndex on all tracked point lights
+		for (uint i = 0; i < _LightTablePointLights.size(); ++i)
+			_LightTablePointLights[i]->setTableIndex(-1);
+		_LightTablePointLights.clear();
+		_LightTableSize = 0;
+		_LightTableActive = false;
+
+		// Disable table mode in driver so legacy setLight/enableLight resumes
+		Driver->enableLightTableMode(false);
+	}
 
 	// If lighting System disabled, skip
 	if(!LightingSystemEnabled)
@@ -690,44 +705,27 @@ void		CRenderTrav::resetLightSetup()
 	{
 		uint i;
 
-		// If in light table mode, handle init/teardown
-		if(_LightTableMode)
+		// A new light table begins when asked for, in a traversal that draws with one
+		if (lightTable && _LightTableMode)
 		{
-			if(_LightTableActive)
+			// Init: entering table mode for this frame
+			_LightTablePointLights.clear();
+			_LightTableSize = 1;
+			_MaxLightTableSize = Driver->getMaxLightTableSize();
+			if (LightTableLimit != 0)
 			{
-				// Teardown: reset _TableIndex on all tracked point lights
-				for(i=0; i<_LightTablePointLights.size(); ++i)
-				{
-					_LightTablePointLights[i]->setTableIndex(-1);
-				}
-				_LightTablePointLights.clear();
-				_LightTableSize= 0;
-				_LightTableActive= false;
-
-				// Disable table mode in driver so legacy setLight/enableLight resumes
-				Driver->enableLightTableMode(false);
+				// a model must fit in an empty table, or the batches of the opaque models never end
+				const uint limit = std::max(LightTableLimit, Scene->getMaxLightContribution() + 1);
+				_MaxLightTableSize = std::min(_MaxLightTableSize, limit);
 			}
-			else
-			{
-				// Init: entering table mode for this frame
-				_LightTablePointLights.clear();
-				_LightTableSize= 1;
-				_MaxLightTableSize= Driver->getMaxLightTableSize();
-				if (LightTableLimit != 0)
-				{
-					// a model must fit in an empty table, or the batches of the opaque models never end
-					const uint limit = std::max(LightTableLimit, Scene->getMaxLightContribution() + 1);
-					_MaxLightTableSize = std::min(_MaxLightTableSize, limit);
-				}
-				_LightTableActive= true;
+			_LightTableActive = true;
 
-				// Upload sun as entry 0
-				CLight sunLight;
-				sunLight.setupDirectional(SunAmbient, SunDiffuse, SunSpecular, _SunDirection);
-				Driver->enableLightTableMode(true);
-				Driver->setLightTableSize(1);
-				Driver->setLightTableEntry(0, sunLight);
-			}
+			// Upload sun as entry 0
+			CLight sunLight;
+			sunLight.setupDirectional(SunAmbient, SunDiffuse, SunSpecular, _SunDirection);
+			Driver->enableLightTableMode(true);
+			Driver->setLightTableSize(1);
+			Driver->setLightTableEntry(0, sunLight);
 		}
 
 		// Disable all lights.

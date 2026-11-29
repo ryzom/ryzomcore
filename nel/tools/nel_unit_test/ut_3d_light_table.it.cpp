@@ -1572,6 +1572,53 @@ TEST_P(CUT3DLightTable, driverSlotChanges)
 #endif
 }
 
+// A traversal draws with the light table when it is to, whatever the resets of the light setup before it: the
+// mode used to flip at each reset, which the shadow projection does twice within a traversal
+TEST_P(CUT3DLightTable, lightTableAfterUnpairedResets)
+{
+#ifndef NL_OS_WINDOWS
+	GTEST_SKIP() << "the hidden native window of this test is made on Windows only";
+#else
+	const NL3D::UDriver::TDriver driverType = GetParam();
+	if (!driverBuilt(driverType))
+		GTEST_SKIP() << "this build has no " << driverName(driverType) << " driver";
+
+	CCaseDesc c;
+	c.setModel(SphereModel);
+	c.Name = "resets";
+	c.Lights = ringOfLights(3);
+	std::vector<CCaseDesc> cases(1, c);
+	CHiddenRenderWindow window(s_Size, s_Size);
+	ASSERT_TRUE(window.isValid()) << window.error();
+	CLitScene scene;
+	std::string error;
+	ASSERT_TRUE(scene.init(driverType, window.child(), cases, error)) << error;
+	ASSERT_TRUE(checkCombinedPrograms(scene, driverType, false));
+	scene.setup(c);
+
+	NLMISC::CBitmap table, oneByOne;
+	ASSERT_TRUE(scene.draw(true, table)) << "the render traversal did not draw with the light table";
+	ASSERT_TRUE(scene.draw(false, oneByOne)) << "the render traversal drew with the light table";
+	NL3D::CRenderTrav &renderTrav = scene.scene().getRenderTrav();
+	for (uint resets = 1; resets <= 4; ++resets)
+	{
+		SCOPED_TRACE(testing::Message() << resets << " resets between the renders");
+		for (uint way = 0; way < 2; ++way)
+		{
+			const bool lightTable = way == 0;
+			// the resets ask for one mode and the other in turn, ending with either
+			for (uint r = 0; r < resets; ++r)
+				renderTrav.resetLightSetup((r + way) % 2 == 0);
+			NLMISC::CBitmap picture;
+			EXPECT_TRUE(scene.draw(lightTable, picture)) << (lightTable ? "the render traversal did not draw with the light table"
+			                                                            : "the render traversal drew with the light table");
+			EXPECT_EQ(comparePictures(lightTable ? table : oneByOne, picture).MaxDiff, 0u) << "another picture after the resets";
+		}
+	}
+	checkCombinedPrograms(scene, driverType, true);
+#endif
+}
+
 /** The largest difference of a channel between a driver and the legacy OpenGL driver, for the same lights set up
  *  the same way: their lighting is computed by other means (the fixed function lighting of each API, the programs
  *  of the OpenGL 3 driver in floating point), which round apart by a step, measured on both graphics cards of
