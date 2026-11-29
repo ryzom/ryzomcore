@@ -316,6 +316,14 @@ public:
 	/// key past the stored count takes the flags of the last stored key without its selection
 	/// bits (the low four bits, 0xf on the keys the corpus stores as selected).
 	bool setKeys(const std::vector<sint32> &times, const std::vector<float> &values, std::string &err);
+
+	/// Whether setValueAt0 can give the controller a value at tick 0: without keys it holds a 4-byte
+	/// value of its own; with keys, tick 0 is on a key, before the first or after the last (that key
+	/// holds the value); between two keys the value is interpolated and is not set. The keys are
+	/// written as a whole, which sets the range to their span: a range that is not their span is
+	/// refused. why says what refuses.
+	bool canSetValueAt0(std::string &why) const;
+	bool setValueAt0(float value, std::string &err);
 };
 typedef CSceneClassDesc<CControlFloatLinear> CControlFloatLinearClassDesc;
 extern const CControlFloatLinearClassDesc CControlFloatLinearDesc;
@@ -342,6 +350,10 @@ public:
 
 	bool setKeyValue(uint index, float value, std::string &err);
 	bool setKeyTime(uint index, sint32 time, std::string &err);
+
+	/// As CControlFloatLinear::canSetValueAt0 (a key is set in place, the range is kept).
+	bool canSetValueAt0(std::string &why) const;
+	bool setValueAt0(float value, std::string &err);
 };
 typedef CSceneClassDesc<CControlFloatBezier> CControlFloatBezierClassDesc;
 extern const CControlFloatBezierClassDesc CControlFloatBezierDesc;

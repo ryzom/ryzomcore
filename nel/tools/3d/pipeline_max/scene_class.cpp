@@ -64,6 +64,15 @@ namespace MAX {
 ////////////////////////////////////////////////////////////////////////
 ////////////////////////////////////////////////////////////////////////
 
+bool CSceneClass::layoutVersionKnown(std::string &why) const
+{
+	if (!m_Scene) return true;
+	const uint16 v = m_Scene->version();
+	if (v == Version9 || v == Version2010) return true;
+	why = NLMISC::toString("the edits were checked on files of the Scene versions 0x200e and 0x2012, this file is 0x%04x", (uint32)v);
+	return false;
+}
+
 CSceneClass::CSceneClass(CScene *scene) : m_Scene(scene), m_ReadAsLeaf(false)
 {
 
@@ -324,6 +333,22 @@ bool CSceneClass::spliceOrphans(uint pos, uint removeCount, const TStorageObject
 	TStorageObjectIterator after = m_OrphanedChunks.erase(first, last);
 	m_OrphanedChunks.insert(after, insert.begin(), insert.end());
 	return true;
+}
+
+CStorageRaw *CSceneClass::findOrphanRaw(uint16 id) const
+{
+	for (TStorageObjectContainer::const_iterator it = m_OrphanedChunks.begin(), end = m_OrphanedChunks.end(); it != end; ++it)
+		if (it->first == id)
+			if (CStorageRaw *raw = dynamic_cast<CStorageRaw *>(it->second)) return raw;
+	return nullptr;
+}
+
+CStorageContainer *CSceneClass::findOrphanContainer(uint16 id) const
+{
+	for (TStorageObjectContainer::const_iterator it = m_OrphanedChunks.begin(), end = m_OrphanedChunks.end(); it != end; ++it)
+		if (it->first == id)
+			if (CStorageContainer *c = dynamic_cast<CStorageContainer *>(it->second)) return c;
+	return nullptr;
 }
 
 uint16 CSceneClass::peekChunk()

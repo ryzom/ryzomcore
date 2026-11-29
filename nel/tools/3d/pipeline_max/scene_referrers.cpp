@@ -1,6 +1,6 @@
 /**
  * \file scene_referrers.cpp
- * \brief See scene_referrers.h.
+ * \brief CReferrerIndex
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -27,18 +27,24 @@
 #include <nel/misc/types_nl.h>
 #include "scene_referrers.h"
 
+// STL includes
+
+// NeL includes
+#include <nel/misc/common.h>
 #include <nel/misc/ucstring.h>
 
-#include "../pipeline_max/scene.h"
-#include "../pipeline_max/scene_class.h"
-#include "../pipeline_max/builtin/mtl_base.h"
-#include "../pipeline_max/builtin/param_block_2.h"
-#include "../pipeline_max/builtin/reference_maker.h"
+// Project includes
+#include "scene.h"
+#include "scene_class.h"
+#include "builtin/mtl_base.h"
+#include "builtin/param_block_2.h"
+#include "builtin/reference_maker.h"
 
-using namespace PIPELINE::MAX;
+using namespace std;
 using namespace PIPELINE::MAX::BUILTIN;
 
-namespace PMAXREF {
+namespace PIPELINE {
+namespace MAX {
 
 namespace {
 
@@ -47,9 +53,11 @@ const NLMISC::CClassId s_MtlBaseLibClassId(0x00003333, 0x00000000);
 const uint32 s_SClassReferenceTarget = 0x00000100;
 const uint32 s_SClassPBlock2 = 0x00000082;
 
-} // namespace
+} /* anonymous namespace */
 
-bool isMaterialView(const CSceneClass *sc)
+const sint32 CReferrerIndex::AnySlot = -0x7fffffff;
+
+bool CReferrerIndex::isMaterialView(const CSceneClass *sc)
 {
 	return sc && sc->classDesc()->superClassId() == s_SClassReferenceTarget
 	    && (sc->classDesc()->classId() == s_MaterialEditorClassId || sc->classDesc()->classId() == s_MtlBaseLibClassId);
@@ -65,10 +73,23 @@ CReferrerIndex::CReferrerIndex(CSceneClassContainer *container)
 	{
 		CSceneClass *sc = container->getByStorageIndex(i);
 		CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(sc);
-		if (!rm) continue;
+		if (!rm)
+		{
+			// References this library does not read
+			const CStorageContainer::TStorageObjectContainer &orphans = sc->orphanedChunks();
+			for (CStorageContainer::TStorageObjectConstIt it = orphans.begin(); it != orphans.end(); ++it)
+			{
+				if (it->first == 0x2034 || it->first == 0x2035)
+				{
+					m_UnreadUsers.push_back(sc);
+					break;
+				}
+			}
+			continue;
+		}
 		for (uint r = 0; r < rm->nbReferences(); ++r)
 		{
-			if (CSceneClass *target = dynamic_cast<CSceneClass *>(rm->getReference(r)))
+			if (CSceneClass *target = rm->getReference(r))
 			{
 				SReferrer ref = { sc, (sint32)r };
 				m_Referrers[target].push_back(ref);
@@ -105,7 +126,7 @@ CReferrerIndex::CReferrerIndex(CSceneClassContainer *container)
 
 const std::vector<SReferrer> &CReferrerIndex::referrers(const CSceneClass *target) const
 {
-	std::map<const CSceneClass *, std::vector<SReferrer>>::const_iterator it = m_Referrers.find(target);
+	std::map<const CSceneClass *, std::vector<SReferrer> >::const_iterator it = m_Referrers.find(target);
 	return it != m_Referrers.end() ? it->second : m_None;
 }
 
@@ -158,6 +179,23 @@ std::string CReferrerIndex::describe(const SReferrer &r) const
 	return s;
 }
 
-} /* namespace PMAXREF */
+std::string CReferrerIndex::describeUnreadUsers() const
+{
+	if (m_UnreadUsers.empty()) return std::string();
+	std::string s = "an object of class " + ucstring(m_UnreadUsers[0]->classDesc()->displayName()).toUtf8() + " " + m_UnreadUsers[0]->classDesc()->classId().toString();
+	if (m_UnreadUsers.size() > 1) s += " (and " + NLMISC::toString((uint32)m_UnreadUsers.size() - 1) + " more)";
+	return s;
+}
+
+std::string CReferrerIndex::otherOwnerOf(const std::vector<std::pair<CSceneClass *, CSceneClass *> > &objectAndOwner) const
+{
+	for (size_t i = 0; i < objectAndOwner.size(); ++i)
+		if (const SReferrer *other = otherOwner(objectAndOwner[i].first, objectAndOwner[i].second))
+			return describe(*other);
+	return std::string();
+}
+
+} /* namespace MAX */
+} /* namespace PIPELINE */
 
 /* end of file */

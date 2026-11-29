@@ -91,8 +91,8 @@ void buildSceneMaterial(NL3D::CMaterial &material, SMaterialInfo &materialInfo, 
 
 // Parameters a caller holds for NeL material scene objects (the material editor, for the materials
 // it edited): buildSceneMaterial builds such a material from them instead of reading the object,
-// and hasMaterialWithShaderForVP reads its shader type from them. The water shape builder still
-// reads the object. The exporters set no source.
+// hasMaterialWithShaderForVP reads its shader type from them, hasWaterMaterial its water flag and
+// the water shape builder its water values and textures. The exporters set no source.
 class IMaterialParamsSource
 {
 public:
@@ -125,6 +125,12 @@ bool isNelMaterialObject(CSceneClass *mtl);
 // The NeL Material script version of a material object (chunk 0x0010), 0 when absent.
 uint32 nelMaterialScriptVersion(CSceneClass *mtl);
 
+// Whether a material object is a NeL Material of a script version with a parameter table (14 and
+// 15): only those are built from their blocks. The others are built from their Standard delegate
+// (versions below 14) or as the default material, so the water, per-pixel lighting and texture
+// matrix reads take none of them for one.
+bool nelMaterialHasParamTable(CSceneClass *mtl);
+
 // Read a NeL Material (script version 14 or 15) into its parameter set: the stored constants, the
 // texmaps of all eight slots, and the animation tracks of the texture placement coordinates. A
 // parameter that is not a stored constant gets a note; its value is its controller's at tick 0
@@ -151,8 +157,8 @@ void extractTexMapObject(CSceneClass *texmap, NLMTL::CTextureSlot &slot, std::ve
 bool extractNelMaterialBlocks(const std::vector<SPB2Block> &blocks, uint32 version, NLMTL::CMaterialParams &params,
     std::vector<std::string> &messages);
 
-// Positional id of a NeL Material parameter in the material's own script version. Materials of a
-// version without a parameter table are read with the v14 ids, as the exporters always did.
+// Positional id of a NeL Material parameter in the material's own script version; 0xffff for a
+// parameter the version does not have and for a version without a parameter table.
 uint16 nelParamIdFor(CSceneClass *mtl, NLMTL::TParamId id);
 
 } /* namespace MATBUILD */

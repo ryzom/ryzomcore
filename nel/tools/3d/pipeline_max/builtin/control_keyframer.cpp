@@ -37,6 +37,7 @@
 // NeL includes
 #include <nel/misc/common.h>
 #include <nel/misc/debug.h> // nlctassert
+#include <nel/misc/ucstring.h>
 
 // Project includes
 
@@ -466,6 +467,11 @@ bool CControlFloatLinear::setKeys(const std::vector<CStorageLinFloatKey> &keys, 
 		err = "a Linear Float controller keeps at least one key (making the parameter constant is a structural edit)";
 		return false;
 	}
+	if (keyTable()->Value.size() % sizeof(CStorageLinFloatKey) != 0)
+	{
+		err = "the key table of the controller is " + NLMISC::toString((uint32)keyTable()->Value.size()) + " bytes, not a whole number of keys: its layout is not known";
+		return false;
+	}
 	for (size_t i = 1; i < keys.size(); ++i)
 	{
 		if (keys[i].Time <= keys[i - 1].Time)
@@ -537,6 +543,121 @@ bool CControlFloatBezier::setKeyTime(uint index, sint32 time, std::string &err)
 	k[index].Time = time;
 	if (hasRange) setRange(k[0].Time, k[n - 1].Time);
 	return true;
+}
+
+////////////////////////////////////////////////////////////////////////
+// The value of a float controller at tick 0
+////////////////////////////////////////////////////////////////////////
+
+namespace {
+
+// The key holding the value at tick 0 of a keyed float controller: before the first key the first,
+// after the last the last, else the key at tick 0. False when tick 0 lies between two keys.
+bool keyAt0(const std::vector<sint32> &times, uint &key)
+{
+	const uint n = (uint)times.size();
+	if (times[0] >= 0) key = 0;
+	else if (times[n - 1] <= 0) key = n - 1;
+	else
+	{
+		for (uint k = 0; k < n; ++k)
+		{
+			if (times[k] == 0)
+			{
+				key = k;
+				return true;
+			}
+		}
+		return false;
+	}
+	return true;
+}
+
+// The shared rule of canSetValueAt0: a controller without keys has a 4-byte value of its own; with
+// keys, tick 0 is on a key, before the first or after the last.
+bool canSetFloatAt0(const CControlKeyFramerBase &kf, const std::vector<sint32> &times, std::string &why)
+{
+	const std::string name = ucstring(kf.classDesc()->displayName()).toUtf8();
+	if (kf.keyCount() == 0)
+	{
+		uint size = 0;
+		kf.defaultValue(size);
+		if (size == 4) return true;
+		why = "its " + name + " controller has neither keys nor a value of its own";
+		return false;
+	}
+	uint key;
+	if (!keyAt0(times, key))
+	{
+		why = "tick 0 lies between two keys of its " + name + " controller, where its value is interpolated";
+		return false;
+	}
+	return true;
+}
+
+} /* anonymous namespace */
+
+bool CControlFloatLinear::canSetValueAt0(std::string &why) const
+{
+	std::vector<sint32> times;
+	for (uint k = 0; k < keyCount(); ++k)
+		times.push_back(keys()[k].Time);
+	if (!canSetFloatAt0(*this, times, why)) return false;
+	// Its keys are written as a whole, which sets the range to their span
+	sint32 rs, re;
+	if (!times.empty() && range(rs, re) && (rs != times.front() || re != times.back()))
+	{
+		why = "the range of its Linear Float controller (" + NLMISC::toString(rs) + " to " + NLMISC::toString(re) + ") is not the span of its keys, which writing a key would set";
+		return false;
+	}
+	return true;
+}
+
+bool CControlFloatLinear::setValueAt0(float value, std::string &err)
+{
+	if (!canSetValueAt0(err)) return false;
+	if (keyCount() == 0)
+	{
+		if (setDefaultFloat(value)) return true;
+		err = "the controller's own value cannot be written";
+		return false;
+	}
+	std::vector<sint32> times;
+	std::vector<float> values;
+	for (uint k = 0; k < keyCount(); ++k)
+	{
+		times.push_back(keys()[k].Time);
+		values.push_back(keys()[k].Val);
+	}
+	uint key = 0;
+	keyAt0(times, key);
+	values[key] = value;
+	return setKeys(times, values, err);
+}
+
+bool CControlFloatBezier::canSetValueAt0(std::string &why) const
+{
+	std::vector<sint32> times;
+	for (uint k = 0; k < keyCount(); ++k)
+		times.push_back(keys()[k].Time);
+	return canSetFloatAt0(*this, times, why);
+}
+
+bool CControlFloatBezier::setValueAt0(float value, std::string &err)
+{
+	if (!canSetValueAt0(err)) return false;
+	if (keyCount() == 0)
+	{
+		if (setDefaultFloat(value)) return true;
+		err = "the controller's own value cannot be written";
+		return false;
+	}
+	std::vector<sint32> times;
+	for (uint k = 0; k < keyCount(); ++k)
+		times.push_back(keys()[k].Time);
+	uint key = 0;
+	keyAt0(times, key);
+	return setKeyValue(key, value, err);
 }
 
 } /* namespace BUILTIN */

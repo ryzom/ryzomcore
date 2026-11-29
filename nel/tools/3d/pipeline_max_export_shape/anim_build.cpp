@@ -51,6 +51,8 @@
 #include "../pipeline_max/builtin/param_block.h"
 #include "../pipeline_max/builtin/reference_maker.h"
 #include "../pipeline_max/builtin/derived_object.h"
+#include "../pipeline_max/builtin/std_uv_gen.h"
+#include "../pipeline_max/builtin/nel_mtl.h"
 #include "../pipeline_max/storage_object.h"
 
 #include "../pipeline_max_export_common/export_ids.h"
@@ -143,40 +145,36 @@ static uint addNodeTracks(NL3D::CAnimation &animation, INode &node)
 
 struct SUVCoord
 {
-	int Index;
+	CStdUVGen::TCoord Coord;
 	const char *(*NameFn)(uint stage);
 };
 static const SUVCoord s_uvCoords[] = {
-	{ 0, &NL3D::CAnimatedMaterial::getTexMatUTransName },
-	{ 1, &NL3D::CAnimatedMaterial::getTexMatVTransName },
-	{ 2, &NL3D::CAnimatedMaterial::getTexMatUScaleName },
-	{ 3, &NL3D::CAnimatedMaterial::getTexMatVScaleName },
-	{ 6, &NL3D::CAnimatedMaterial::getTexMatWRotName },
+	{ CStdUVGen::UOffset, &NL3D::CAnimatedMaterial::getTexMatUTransName },
+	{ CStdUVGen::VOffset, &NL3D::CAnimatedMaterial::getTexMatVTransName },
+	{ CStdUVGen::UTiling, &NL3D::CAnimatedMaterial::getTexMatUScaleName },
+	{ CStdUVGen::VTiling, &NL3D::CAnimatedMaterial::getTexMatVScaleName },
+	{ CStdUVGen::WAngle, &NL3D::CAnimatedMaterial::getTexMatWRotName },
 };
 
+// The placement of a texmap: the first object of the UV generator superclass under it (its own
+// reference for a bitmap, the one of its bitmap for a NeL Multi Bitmap), as the reference finds
+// the placement's controllers by name through the sub-animatables.
 static CSceneClass *findUVGen(CSceneClass *obj, int depth)
 {
 	if (!obj) return nullptr;
-	if (obj->classDesc()->superClassId() == 0x00000c20) return obj;
+	if (obj->classDesc()->superClassId() == CStdUVGen::SuperClassId) return obj;
 	if (depth <= 0) return nullptr;
 	CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(obj);
 	for (uint i = 0; rm && i < rm->nbReferences(); ++i)
-		if (CSceneClass *r = findUVGen(dynamic_cast<CSceneClass *>(rm->getReference(i)), depth - 1))
+		if (CSceneClass *r = findUVGen(rm->getReference(i), depth - 1))
 			return r;
 	return nullptr;
 }
 
-static CControlKeyFramerBase *uvController(CSceneClass *texmap, int coord)
+static CControlKeyFramerBase *uvController(CSceneClass *texmap, CStdUVGen::TCoord coord)
 {
-	// The StdUVGen coord params live on the UVGen's reference 0 = an old ParamBlock; an ANIMATED
-	// param's controller occupies the block's compact reference slots in entry order — the typed
-	// CParamBlock decodes that mapping (§10k; formerly an inline 0x0002 chunk walk here).
-	CSceneClass *uvgen = findUVGen(texmap, 3);
-	CReferenceMaker *urm = dynamic_cast<CReferenceMaker *>(uvgen);
-	if (!urm || urm->nbReferences() == 0) return nullptr;
-	CParamBlock *pblock = dynamic_cast<CParamBlock *>(urm->getReference(0));
-	if (!pblock) return nullptr;
-	return dynamic_cast<CControlKeyFramerBase *>(pblock->controllerForParam(coord));
+	CStdUVGen *uvgen = dynamic_cast<CStdUVGen *>(findUVGen(texmap, 3));
+	return uvgen ? dynamic_cast<CControlKeyFramerBase *>(uvgen->controller(coord)) : nullptr;
 }
 
 static uint addTexTracks(NL3D::CAnimation &animation, CSceneClass *texmap, uint stage, const std::string &mtlName)
@@ -184,7 +182,7 @@ static uint addTexTracks(NL3D::CAnimation &animation, CSceneClass *texmap, uint 
 	uint n = 0;
 	for (uint k = 0; k < sizeof(s_uvCoords) / sizeof(s_uvCoords[0]); ++k)
 	{
-		CControlKeyFramerBase *c = uvController(texmap, s_uvCoords[k].Index);
+		CControlKeyFramerBase *c = uvController(texmap, s_uvCoords[k].Coord);
 		if (!c) continue;
 		NL3D::ITrack *track = buildATrack(c, typeFloat);
 		if (!track) continue;
@@ -199,7 +197,7 @@ static uint addTexTracks(NL3D::CAnimation &animation, CSceneClass *texmap, uint 
 static CSceneClass *firstNelMaterial(CSceneClass *mtl)
 {
 	if (!mtl) return nullptr;
-	if (mtl->classDesc()->classId() == CLASSID_NEL_MTL) return mtl;
+	if (dynamic_cast<CNelMaterial *>(mtl)) return mtl;
 	if (CMultiMtl *mm = dynamic_cast<CMultiMtl *>(mtl))
 		for (uint s = 0; s < mm->numSubMaterials(); ++s)
 			if (CSceneClass *r = firstNelMaterial(mm->subMaterial(s))) return r;
@@ -217,8 +215,10 @@ static uint addMtlTracks(NL3D::CAnimation &animation, CSceneClass *mtl, const st
 		for (uint s = 0; s < mm->numSubMaterials(); ++s)
 			n += addMtlTracks(animation, mm->subMaterial(s), parentName);
 
+	// A NeL Material of a version without a parameter table is exported without its texture
+	// matrix (buildSceneMaterial), so it has no texture matrix tracks either
 	CSceneClass *nel = firstNelMaterial(mtl);
-	if (nel)
+	if (nel && nelMaterialHasParamTable(nel))
 	{
 		std::vector<SPB2Block> blocks;
 		readObjectPB2Blocks(nel, blocks);

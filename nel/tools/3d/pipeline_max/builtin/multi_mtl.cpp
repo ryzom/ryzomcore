@@ -35,10 +35,14 @@
 // NeL includes
 
 // Project includes
+#include "param_block_2.h"
 
 using namespace std;
 
 #define PMB_MULTI_SUBCOUNT_CHUNK_ID 0x4002
+#define PMB_MULTI_ENABLES_PARAM 1
+#define PMB_MULTI_NAMES_PARAM 2
+#define PMB_MULTI_IDS_PARAM 3
 
 namespace PIPELINE {
 namespace MAX {
@@ -116,10 +120,65 @@ const ISceneClassDesc *CMultiMtl::classDesc() const
 
 CMtlBase *CMultiMtl::subMaterial(uint i) const
 {
-	if (i >= m_NumSubMaterials) return nullptr;
+	if (i >= m_NumSubMaterials || i + 1 >= nbReferences()) return nullptr;
 	// Sub-materials are references 1..N (reference 0 is the material's own ParamBlock2).
-	CReferenceMaker *r = getReference(i + 1);
-	return dynamic_cast<CMtlBase *>(r);
+	CMtlBase *m = dynamic_cast<CMtlBase *>(getReference(i + 1));
+	return m && m->classDesc()->superClassId() == SuperClassId ? m : nullptr;
+}
+
+void CMultiMtl::usedSubMaterials(std::vector<CMtlBase *> &subs, std::vector<uint> *slots) const
+{
+	subs.clear();
+	if (slots) slots->clear();
+	for (uint i = 0; i < m_NumSubMaterials; ++i)
+	{
+		CMtlBase *m = subMaterial(i);
+		if (!m) continue;
+		subs.push_back(m);
+		if (slots) slots->push_back(i);
+	}
+}
+
+CParamBlock2 *CMultiMtl::paramsBlock() const
+{
+	std::vector<CParamBlock2 *> blocks;
+	CParamBlock2::positionalBlocks(this, blocks);
+	return blocks.empty() ? nullptr : blocks[0];
+}
+
+namespace {
+
+const CParamBlock2::SParam *slotTab(const CParamBlock2 *pb2, uint16 id, uint16 type)
+{
+	const CParamBlock2::SParam *p = pb2 ? pb2->findParam(id) : nullptr;
+	if (!p || !p->IsTab || p->baseType() != type) return nullptr;
+	return p;
+}
+
+} /* anonymous namespace */
+
+bool CMultiMtl::slotEnabled(uint slot, bool &on) const
+{
+	const CParamBlock2::SParam *p = slotTab(paramsBlock(), PMB_MULTI_ENABLES_PARAM, CParamBlock2::TYPE_BOOL);
+	if (!p || slot >= p->TabI.size()) return false;
+	on = p->TabI[slot] != 0;
+	return true;
+}
+
+bool CMultiMtl::slotName(uint slot, std::string &bytes) const
+{
+	const CParamBlock2::SParam *p = slotTab(paramsBlock(), PMB_MULTI_NAMES_PARAM, CParamBlock2::TYPE_STRING);
+	if (!p || slot >= p->TabS.size()) return false;
+	bytes = p->TabS[slot];
+	return true;
+}
+
+bool CMultiMtl::slotMaterialId(uint slot, sint32 &id) const
+{
+	const CParamBlock2::SParam *p = slotTab(paramsBlock(), PMB_MULTI_IDS_PARAM, CParamBlock2::TYPE_INT);
+	if (!p || slot >= p->TabI.size()) return false;
+	id = p->TabI[slot];
+	return true;
 }
 
 void CMultiMtl::toStringLocal(std::ostream &ostream, const std::string &pad, uint filter) const

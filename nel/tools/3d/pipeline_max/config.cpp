@@ -94,8 +94,8 @@ void CConfig::disown()
 // starts with a 0x0060 count of the elements that follow. The class container lists the blocks;
 // a block is { name, block id (0x0003), reference index (0x0003), keyword container
 // { k1, v1, k2, v2, ... }, then one container per parameter { name, attribute container
-// { "type", type name, "default", value, "ui", ... } } } (Config dumps of Max 3 and Max 2010
-// files in pipeline_max_dump).
+// { "type", type name, "default", value, "ui", ... } } } (Config dumps of files of the version 3
+// and 2010 file formats in pipeline_max_dump).
 
 namespace {
 

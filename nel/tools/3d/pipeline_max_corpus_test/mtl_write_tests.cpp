@@ -5,7 +5,7 @@
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  *
- * Every save goes through PMAXDOC::CMaxDocument (temporary file, verify, replace). The edit test
+ * Every save goes through PIPELINE::MAX::CMaxDocument (temporary file, verify, replace). The edit test
  * makes one edit of each kind the file offers, saves, reloads, reads the new value back, checks
  * that every stream but Scene is byte-identical to the source and that the Scene differs only in
  * the chunks the edit is about (a chunk tree comparison of the two Scene streams), then edits
@@ -55,8 +55,11 @@
 #include "../pipeline_max/builtin/param_block_2.h"
 #include "../pipeline_max/builtin/reference_maker.h"
 #include "../pipeline_max/builtin/control_keyframer.h"
-#include "../pipeline_max_export_common/max_document.h"
-#include "../pipeline_max_export_common/max_material_edit.h"
+#include "../pipeline_max/max_document.h"
+#include "../pipeline_max/builtin/bitmap_tex.h"
+#include "../pipeline_max/builtin/std_uv_gen.h"
+#include "../pipeline_max/builtin/control_on_off.h"
+#include "../pipeline_max/builtin/nel_mtl.h"
 
 #ifdef NL_OS_WINDOWS
 #include <process.h>
@@ -68,21 +71,17 @@
 
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
-using namespace PMAXDOC;
-using namespace PMAXMTL;
 
 namespace {
 
-typedef std::vector<std::pair<uint16, uint>> TChunkPath; // (chunk id, position) from the Scene root
+typedef std::vector<std::pair<uint16, uint> > TChunkPath; // (chunk id, position) from the Scene root
 
 std::string pathText(const TChunkPath &p)
 {
 	std::string s;
 	for (size_t i = 0; i < p.size(); ++i)
 	{
-		char buf[24];
-		snprintf(buf, sizeof(buf), "%s0x%x[%u]", i ? "/" : "", (uint32)p[i].first, p[i].second);
-		s += buf;
+		s += NLMISC::toString("%s0x%x[%u]", i ? "/" : "", (uint32)p[i].first, p[i].second);
 	}
 	return s;
 }
@@ -146,7 +145,7 @@ bool sceneDiff(const std::vector<uint8> &a, const std::vector<uint8> &b, std::ve
 
 struct SFile
 {
-	std::vector<std::pair<std::string, std::vector<uint8>>> Streams;
+	std::vector<std::pair<std::string, std::vector<uint8> > > Streams;
 };
 
 bool readFileStreams(const std::string &path, SFile &out, std::string &err)
@@ -239,7 +238,7 @@ uint32 indexOf(CMaxDocument &doc, const CSceneClass *sc)
 bool nelDef(CMaxDocument &doc, SScriptClassDef &def)
 {
 	std::string err;
-	return doc.config() && nelMaterialDefinition(*doc.config(), def, err);
+	return doc.config() && CNelMaterial::definition(*doc.config(), def, err);
 }
 
 // --- name -----------------------------------------------------------------------------------
@@ -262,7 +261,7 @@ public:
 			{
 				CMtlBase *mb = dynamic_cast<CMtlBase *>(c->getByStorageIndex(i));
 				if (!mb || !mb->hasName() || mb->name().empty()) continue;
-				if (pass == 0 && !isNelMaterial(mb)) continue;
+				if (pass == 0 && !dynamic_cast<CNelMaterial *>(mb)) continue;
 				m_Index = i;
 				m_Old = mb->name();
 				Objects.insert(i);
@@ -379,17 +378,17 @@ public:
 		CSceneClassContainer *c = doc.scene()->container();
 		for (uint32 i = 0; i < c->storageObjectCount(); ++i)
 		{
-			CSceneClass *sc = c->getByStorageIndex(i);
+			CBitmapTex *sc = dynamic_cast<CBitmapTex *>(c->getByStorageIndex(i));
 			std::string why;
-			if (!sc || bitmapPathLayout(sc, why) != BitmapPathInline) continue;
+			if (!sc || sc->pathLayout(why) != CBitmapTex::PathInline) continue;
 			std::string err;
-			if (!getBitmapPath(sc, m_Old, err)) continue;
+			if (!sc->path(m_Old, err)) continue;
 			bool ascii = true;
 			for (size_t k = 0; k < m_Old.size(); ++k)
 				if ((uint8)m_Old[k] >= 0x80) ascii = false;
 			if (!ascii) continue;
 			m_Index = i;
-			CParamBlock2 *pb2 = dynamic_cast<CParamBlock2 *>(dynamic_cast<CReferenceMaker *>(sc)->getReference(1));
+			CParamBlock2 *pb2 = sc->paramsBlock();
 			m_Block = indexOf(doc, pb2);
 			const CParamBlock2::SParam *p16 = pb2->findParam(16);
 			m_Has16 = p16 && p16->HasConstant && p16->PayloadOff;
@@ -413,8 +412,8 @@ public:
 	}
 	virtual bool apply(CMaxDocument &doc, bool forward, std::string &err)
 	{
-		CSceneClass *sc = object(doc, m_Index);
-		if (!setBitmapPath(sc, forward ? m_New : m_Old, err)) return false;
+		CBitmapTex *sc = dynamic_cast<CBitmapTex *>(object(doc, m_Index));
+		if (!sc || !sc->setPath(forward ? m_New : m_Old, err)) return false;
 		if (!forward && m_Has16)
 		{
 			CParamBlock2 *pb2 = dynamic_cast<CParamBlock2 *>(object(doc, m_Block));
@@ -425,7 +424,8 @@ public:
 	virtual bool check(CMaxDocument &doc, std::string &err)
 	{
 		std::string p;
-		if (!getBitmapPath(object(doc, m_Index), p, err)) return false;
+		CBitmapTex *bt = dynamic_cast<CBitmapTex *>(object(doc, m_Index));
+		if (!bt || !bt->path(p, err)) return false;
 		if (p != m_New)
 		{
 			err = "path reads back as '" + p + "'";
@@ -465,21 +465,21 @@ public:
 		CSceneClassContainer *c = doc.scene()->container();
 		for (uint32 i = 0; i < c->storageObjectCount(); ++i)
 		{
-			CReferenceMaker *mtl = dynamic_cast<CReferenceMaker *>(c->getByStorageIndex(i));
-			if (!mtl || !isNelMaterial(dynamic_cast<CSceneClass *>(mtl))) continue;
+			CNelMaterial *mtl = dynamic_cast<CNelMaterial *>(c->getByStorageIndex(i));
+			if (!mtl) continue;
 			std::string err;
-			CReferenceMaker *t1 = nelTexture(mtl, m_Def, 0, err);
+			CReferenceMaker *t1 = mtl->texture(m_Def, 0, err);
 			if (!t1) continue;
 			for (uint s = 1; s < 8; ++s)
 			{
 				err.clear();
-				if (nelTexture(mtl, m_Def, s, err) || !err.empty()) continue;
+				if (mtl->texture(m_Def, s, err) || !err.empty()) continue;
 				m_Index = i;
 				m_Slot = s;
 				m_Texmap = indexOf(doc, dynamic_cast<CSceneClass *>(t1));
 				CParamBlock2 *pb2;
 				uint16 id;
-				findScriptParam(mtl, m_Def, "tTexture_1", pb2, id, err);
+				mtl->findParam(m_Def, "tTexture_1", pb2, id, err);
 				Objects.insert(indexOf(doc, pb2));
 				Leaves.insert(0x2034);
 				Leaves.insert(0x2035);
@@ -491,19 +491,24 @@ public:
 	}
 	virtual bool apply(CMaxDocument &doc, bool forward, std::string &err)
 	{
-		CReferenceMaker *mtl = dynamic_cast<CReferenceMaker *>(object(doc, m_Index));
+		CNelMaterial *mtl = dynamic_cast<CNelMaterial *>(object(doc, m_Index));
 		CReferenceMaker *t = forward ? dynamic_cast<CReferenceMaker *>(object(doc, m_Texmap)) : nullptr;
+		if (!mtl)
+		{
+			err = "not a NeL material";
+			return false;
+		}
 		if (forward)
 		{
 			// A non-texmap must be refused.
 			std::string e2;
-			if (setNelTexture(mtl, m_Def, m_Slot, mtl, e2))
+			if (mtl->setTexture(m_Def, m_Slot, mtl, e2))
 			{
 				err = "a material was accepted as a texmap";
 				return false;
 			}
 		}
-		return setNelTexture(mtl, m_Def, m_Slot, t, err);
+		return mtl->setTexture(m_Def, m_Slot, t, err);
 	}
 	virtual bool check(CMaxDocument &doc, std::string &err)
 	{
@@ -513,8 +518,8 @@ public:
 			err = "no definition after reload";
 			return false;
 		}
-		CReferenceMaker *mtl = dynamic_cast<CReferenceMaker *>(object(doc, m_Index));
-		CReferenceMaker *t = nelTexture(mtl, def, m_Slot, err);
+		CNelMaterial *mtl = dynamic_cast<CNelMaterial *>(object(doc, m_Index));
+		CReferenceMaker *t = mtl ? mtl->texture(def, m_Slot, err) : nullptr;
 		if (t && indexOf(doc, dynamic_cast<CSceneClass *>(t)) == m_Texmap) return true;
 		if (err.empty()) err = "slot does not reference the texmap";
 		return false;
@@ -535,14 +540,14 @@ public:
 		CSceneClassContainer *c = doc.scene()->container();
 		for (uint32 i = 0; i < c->storageObjectCount(); ++i)
 		{
-			CUVGenPlacement pl(c->getByStorageIndex(i));
-			if (!pl.valid() || pl.isAnimated(CUVGenPlacement::UOffset) || !pl.value(CUVGenPlacement::UOffset, m_OldOffset)) continue;
-			if (!pl.mapChannel(m_OldChannel)) continue;
-			m_OldU = pl.wrapU();
-			m_OldV = pl.wrapV();
+			CStdUVGen *pl = dynamic_cast<CStdUVGen *>(c->getByStorageIndex(i));
+			if (!pl || !pl->valid() || pl->isAnimated(CStdUVGen::UOffset) || !pl->value(CStdUVGen::UOffset, m_OldOffset)) continue;
+			if (!pl->mapChannel(m_OldChannel)) continue;
+			m_OldU = pl->wrapU();
+			m_OldV = pl->wrapV();
 			m_Index = i;
 			Objects.insert(i);
-			Objects.insert(indexOf(doc, dynamic_cast<CSceneClass *>(dynamic_cast<CReferenceMaker *>(pl.object())->getReference(0))));
+			Objects.insert(indexOf(doc, pl->getReference(0)));
 			Leaves.insert(0x9002);
 			Leaves.insert(0x900b);
 			Leaves.insert(0x0100);
@@ -552,18 +557,23 @@ public:
 	}
 	virtual bool apply(CMaxDocument &doc, bool forward, std::string &err)
 	{
-		CUVGenPlacement pl(object(doc, m_Index));
+		CStdUVGen *pl = dynamic_cast<CStdUVGen *>(object(doc, m_Index));
+		if (!pl)
+		{
+			err = "not a placement";
+			return false;
+		}
 		if (forward)
-			return pl.setValue(CUVGenPlacement::UOffset, m_OldOffset + 0.25f, err) && pl.setWrap(!m_OldU, m_OldV, err) && pl.setMapChannel(m_OldChannel + 1, err);
-		return pl.setValue(CUVGenPlacement::UOffset, m_OldOffset, err) && pl.setWrap(m_OldU, m_OldV, err) && pl.setMapChannel(m_OldChannel, err);
+			return pl->setValue(CStdUVGen::UOffset, m_OldOffset + 0.25f, err) && pl->setWrap(!m_OldU, m_OldV, err) && pl->setMapChannel(m_OldChannel + 1, err);
+		return pl->setValue(CStdUVGen::UOffset, m_OldOffset, err) && pl->setWrap(m_OldU, m_OldV, err) && pl->setMapChannel(m_OldChannel, err);
 	}
 	virtual bool check(CMaxDocument &doc, std::string &err)
 	{
-		CUVGenPlacement pl(object(doc, m_Index));
+		CStdUVGen *pl = dynamic_cast<CStdUVGen *>(object(doc, m_Index));
 		float v = 0;
 		sint32 ch = 0;
-		if (pl.value(CUVGenPlacement::UOffset, v) && v == m_OldOffset + 0.25f && pl.wrapU() == !m_OldU && pl.wrapV() == m_OldV
-		    && pl.mapChannel(ch) && ch == m_OldChannel + 1)
+		if (pl && pl->value(CStdUVGen::UOffset, v) && v == m_OldOffset + 0.25f && pl->wrapU() == !m_OldU && pl->wrapV() == m_OldV
+		    && pl->mapChannel(ch) && ch == m_OldChannel + 1)
 			return true;
 		err = "placement values do not read back";
 		return false;
@@ -704,6 +714,7 @@ public:
 	uint32 m_Index;
 	bool m_OldState;
 	std::vector<sint32> m_OldTimes;
+	std::vector<uint32> m_OldFlags;
 	std::vector<sint32> m_NewTimes;
 	virtual const char *name() const { return "on-off"; }
 	virtual bool find(CMaxDocument &doc)
@@ -712,13 +723,14 @@ public:
 		for (int pass = 0; pass < 2; ++pass)
 			for (uint32 i = 0; i < c->storageObjectCount(); ++i)
 			{
-				COnOffController oo(c->getByStorageIndex(i));
-				if (!oo.valid()) continue;
-				std::vector<sint32> t = oo.toggleTimes();
+				COnOffController *oo = dynamic_cast<COnOffController *>(c->getByStorageIndex(i));
+				if (!oo || !oo->valid()) continue;
+				std::vector<sint32> t = oo->toggleTimes();
 				if (pass == 0 && t.empty()) continue; // prefer a keyed one
 				m_Index = i;
-				m_OldState = oo.initialState();
+				m_OldState = oo->initialState();
 				m_OldTimes = t;
+				m_OldFlags = oo->keyFlags();
 				m_NewTimes = t;
 				m_NewTimes.push_back(t.empty() ? 160 : t.back() + 160);
 				Objects.insert(i);
@@ -734,14 +746,20 @@ public:
 	}
 	virtual bool apply(CMaxDocument &doc, bool forward, std::string &err)
 	{
-		COnOffController oo(object(doc, m_Index));
-		if (forward) return oo.setInitialState(!m_OldState, err) && oo.setToggleTimes(m_NewTimes, err);
-		return oo.setInitialState(m_OldState, err) && oo.setToggleTimes(m_OldTimes, err);
+		COnOffController *oo = dynamic_cast<COnOffController *>(object(doc, m_Index));
+		if (!oo)
+		{
+			err = "not an On/Off controller";
+			return false;
+		}
+		if (forward) return oo->setInitialState(!m_OldState, err) && oo->setToggleTimes(m_NewTimes, err);
+		// The keys as they were, their flags included
+		return oo->setInitialState(m_OldState, err) && oo->setToggleKeys(m_OldTimes, m_OldFlags, err);
 	}
 	virtual bool check(CMaxDocument &doc, std::string &err)
 	{
-		COnOffController oo(object(doc, m_Index));
-		if (oo.valid() && oo.initialState() == !m_OldState && oo.toggleTimes() == m_NewTimes) return true;
+		COnOffController *oo = dynamic_cast<COnOffController *>(object(doc, m_Index));
+		if (oo && oo->valid() && oo->initialState() == !m_OldState && oo->toggleTimes() == m_NewTimes) return true;
 		err = "On/Off controller does not read back";
 		return false;
 	}

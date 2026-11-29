@@ -507,6 +507,36 @@ CReferenceMaker *CParamBlock2::refValue(uint16 id) const
 	return refValue(*p);
 }
 
+CSceneClass *CParamBlock2::tabReference(uint16 id, uint index) const
+{
+	const SParam *p = findParam(id);
+	if (!p || !p->IsTab || !SParam::typeIsRefKind(p->baseType()) || index >= p->TabI.size()) return nullptr;
+	const sint32 storageIndex = p->TabI[index];
+	if (storageIndex < 0 || !container() || (uint32)storageIndex >= container()->storageObjectCount()) return nullptr;
+	return container()->getByStorageIndex((uint32)storageIndex);
+}
+
+void CParamBlock2::positionalBlocks(const CReferenceMaker *obj, std::vector<CParamBlock2 *> &out)
+{
+	out.clear();
+	for (uint r = 0; obj && r < obj->nbReferences(); ++r)
+	{
+		CSceneClass *ref = obj->getReference(r);
+		if (!ref || ref->classDesc()->superClassId() != SuperClassId) continue;
+		CParamBlock2 *pb2 = dynamic_cast<CParamBlock2 *>(ref);
+		if (pb2 && (pb2->declaredParamCount() != 0 || !pb2->params().empty())) out.push_back(pb2);
+	}
+}
+
+CParamBlock2 *CParamBlock2::positionalBlockById(const CReferenceMaker *obj, uint16 blockId)
+{
+	std::vector<CParamBlock2 *> blocks;
+	positionalBlocks(obj, blocks);
+	for (size_t i = 0; i < blocks.size(); ++i)
+		if (blocks[i]->hasHeader() && blocks[i]->blockId() == blockId) return blocks[i];
+	return nullptr;
+}
+
 // ---------------------------------------------------------------------------------------------
 // In-place modify: rewrite the value bytes inside the owning 0x000e chunk. The record's opaque
 // header bytes and everything else are untouched, so a modified block still roundtrips through
@@ -776,6 +806,8 @@ bool CParamBlock2::setTabRefIndex(uint16 id, uint index, sint32 storageIndex)
 {
 	const SParam *q = findParam(id);
 	if (!q || !SParam::typeIsRefKind(q->baseType())) return false;
+	// -1 or an object of this scene: anything else would point the element at nothing
+	if (storageIndex != -1 && (storageIndex < 0 || !container() || (uint32)storageIndex >= container()->storageObjectCount())) return false;
 	SParam *p = findTabElement(id, index, 4);
 	if (!p) return false;
 	memcpy(nlVectorData(p->Chunk->Value) + p->TabOff[index], &storageIndex, 4);

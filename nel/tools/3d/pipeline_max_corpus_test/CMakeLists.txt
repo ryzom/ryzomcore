@@ -352,7 +352,7 @@ IF (Python3_Interpreter_FOUND)
 	# mtl_write_corpus.py: the material write gates over the graphics folder named by the
 	# environment variable NEL_GRAPHICS_DIR (skipped without it): the ParamBlock2 / old ParamBlock /
 	# AppData re-encode selftests and --modify-save-test on every file, then on every file a null
-	# save through the document helper (max_document.h) and one surgical edit of each kind
+	# save through the document class of the library (max_document.h) and one surgical edit of each kind
 	# (--mtl-edit-test: name, string, bitmap path, texture reference, placement values, Linear and
 	# Bezier Float keys, On/Off controller; reload, read back, locality, edit back, identity).
 	# Floors: files on which each edit kind passed in the 2026-11-29 run of the local checkout.

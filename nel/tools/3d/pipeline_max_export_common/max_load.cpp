@@ -42,11 +42,8 @@
 #include "../pipeline_max/config.h"
 #include "../pipeline_max/scene.h"
 #include "../pipeline_max/scene_class_registry.h"
-#include "../pipeline_max/builtin/builtin.h"
-#include "../pipeline_max/update1/update1.h"
-#include "../pipeline_max/epoly/epoly.h"
-#include "../pipeline_max/biped/biped.h"
-#include "../pipeline_max/nelpatch/nelpatch.h"
+#include "../pipeline_max/full_registry.h"
+#include "../pipeline_max/max_document.h"
 
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
@@ -55,17 +52,7 @@ namespace PMAXLOAD {
 
 CSceneClassRegistry *sceneRegistry()
 {
-	static CSceneClassRegistry *registry = nullptr;
-	if (!registry)
-	{
-		registry = new CSceneClassRegistry();
-		CBuiltin::registerClasses(registry);
-		UPDATE1::CUpdate1::registerClasses(registry);
-		EPOLY::CEPoly::registerClasses(registry);
-		BIPED::CBiped::registerClasses(registry);
-		NELPATCH::CNelPatch::registerClasses(registry);
-	}
-	return registry;
+	return fullSceneClassRegistry();
 }
 
 bool loadMaxFile(const std::string &path, SLoadedMax &lm, bool loadConfig)
@@ -108,6 +95,53 @@ bool loadMaxFile(const std::string &path, SLoadedMax &lm, bool loadConfig)
 	lm.Scene = scene;
 	lm.Config = config;
 	return true;
+}
+
+bool loadMaxDocument(const std::string &path, SLoadedMax &lm, std::string &err)
+{
+	CMaxDocument *doc = new CMaxDocument(sceneRegistry());
+	// A file another program was writing while it was read is read again, then refused: it is not
+	// opened without its document for a reason that passes
+	bool loaded = doc->load(path, err, false);
+	for (int attempt = 0; attempt < 2 && !loaded && doc->loadInterrupted(); ++attempt)
+		loaded = doc->load(path, err, false);
+	if (!loaded && doc->loadInterrupted())
+	{
+		delete doc;
+		return false;
+	}
+	if (!loaded)
+	{
+		delete doc;
+		if (!loadMaxFile(path, lm)) return false;
+		lm.DocumentError = err;
+		fprintf(stderr, "WARNING: %s cannot be saved: %s\n", path.c_str(), err.c_str());
+		return true;
+	}
+	lm.Dll = doc->dllDirectory();
+	lm.Cd = doc->classDirectory();
+	lm.Scene = doc->scene();
+	lm.Config = nullptr;
+	lm.Document = doc;
+	std::string why;
+	if (!doc->isWritable(why)) fprintf(stderr, "WARNING: %s cannot be saved: %s\n", path.c_str(), why.c_str());
+	return true;
+}
+
+void freeLoadedMax(SLoadedMax &lm)
+{
+	if (lm.Document)
+	{
+		delete lm.Document;
+	}
+	else
+	{
+		delete lm.Config;
+		delete lm.Scene;
+		delete lm.Cd;
+		delete lm.Dll;
+	}
+	lm = SLoadedMax();
 }
 
 static std::map<std::string, SLoadedMax> g_loadedScenes;

@@ -26,9 +26,13 @@
 
 #include "backend_max.h"
 
+#include <QDateTime>
+#include <QFile>
 #include <QFileInfo>
 
 #include <nel/misc/path.h>
+#include <nel/misc/ucstring.h>
+#include <nel/misc/utf_string_view.h>
 #include <nel/3d/animation.h>
 #include <nel/3d/mesh.h>
 #include <nel/3d/mesh_mrm.h>
@@ -43,7 +47,8 @@
 #include "max_writer.h"
 #include "param_diff.h"
 
-#include "../../pipeline_max_export_common/max_document.h"
+#include "../../pipeline_max/max_document.h"
+#include "../../pipeline_max/builtin/multi_mtl.h"
 #include "../../pipeline_max_export_shape/max_shape_build.h"
 #include "../../pipeline_max_export_shape/material_scene.h"
 #include "../../pipeline_max_export_shape/scene_lib.h"
@@ -65,8 +70,10 @@ namespace {
 // graphics folder loads, else only what changed on disk is dropped from its caches.
 std::string s_DatabaseRoot;
 bool s_DatabaseRootSet = false;
-/// One user of the shared shape build at a time (loads run in threads of their own).
+/// One user of the shared shape build at a time (loads run in threads of their own, a save reloads
+/// the view and drops the caches).
 std::mutex s_SharedBuild;
+void (*s_LoadHook)() = nullptr;
 
 void prepareSharedState(const std::string &graphics)
 {
@@ -193,27 +200,21 @@ struct CNodeMaker
 				    "The Multi/Sub-Object has no sub-material the exporter can use: it builds it as one material of another class.",
 				    "Put materials into its slots in the modelling program."));
 			}
-			// the on/off switches and the material ids of the slots: a tab of booleans (1) and one of
-			// integers (3) of the Multi/Sub-Object's own parameter block, by stored slot
-			std::vector<SCENELIB::SPB2Block> blocks;
-			SCENELIB::readObjectPB2Blocks(mtl, blocks);
-			const SCENELIB::SPB2Param *enables = SCENELIB::findPB2Param(blocks, 0, 1);
-			const SCENELIB::SPB2Param *ids = SCENELIB::findPB2Param(blocks, 0, 3);
-			if (enables && (!enables->IsTab || (enables->Type & 0x7ff) != SCENELIB::PB2_BOOL))
-				enables = nullptr;
-			if (ids && (!ids->IsTab || (ids->Type & 0x7ff) != SCENELIB::PB2_INT))
-				ids = nullptr;
+			// the on/off switches and the material ids of the slots
+			PIPELINE::MAX::BUILTIN::CMultiMtl *mm = dynamic_cast<PIPELINE::MAX::BUILTIN::CMultiMtl *>(mtl);
 			std::vector<SSubSlot> subSlots;
 			for (size_t i = 0; i < subs.size(); ++i)
 			{
 				SSubSlot slot(slotIndices[i], add(subs[i], true));
-				if (enables && slotIndices[i] >= 0 && slotIndices[i] < (sint)enables->TabI.size())
+				bool on;
+				sint32 materialId;
+				if (mm && slotIndices[i] >= 0 && mm->slotEnabled((uint)slotIndices[i], on))
 				{
 					slot.HasEnable = true;
-					slot.Enabled = enables->TabI[slotIndices[i]] != 0;
+					slot.Enabled = on;
 				}
-				if (ids && slotIndices[i] >= 0 && slotIndices[i] < (sint)ids->TabI.size())
-					slot.MaterialId = ids->TabI[slotIndices[i]];
+				if (mm && slotIndices[i] >= 0 && mm->slotMaterialId((uint)slotIndices[i], materialId))
+					slot.MaterialId = materialId;
 				subSlots.push_back(slot);
 			}
 			node.setSubSlots(subSlots);
@@ -363,7 +364,7 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	prepareSharedState(NLMISC::CPath::standardizePath(toUtf8(context.Graphics), true));
 	const std::string path = toUtf8(context.Path);
 	std::string readError;
-	if (!PMAXDOC::readFileBytes(path, m_LoadedImage, readError))
+	if (!PIPELINE::MAX::readFileBytes(path, m_LoadedImage, readError))
 	{
 		result.Error = QString("'%1' cannot be read: %2.").arg(context.Path, fromUtf8(readError));
 		return false;
@@ -378,7 +379,7 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	// The scene and the image a save starts from must be the same file
 	{
 		std::vector<uint8> again;
-		if (!PMAXDOC::readFileBytes(path, again, readError) || again != m_LoadedImage)
+		if (!PIPELINE::MAX::readFileBytes(path, again, readError) || again != m_LoadedImage)
 		{
 			freeScene();
 			result.Error = QString("'%1' changed while it was read; open it again.").arg(context.Path);
@@ -386,9 +387,11 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 		}
 	}
 	m_DiskImage = m_LoadedImage;
+	if (s_LoadHook)
+		s_LoadHook();
 	// The file as loaded, parsed again for the writer's capability queries
 	{
-		std::unique_ptr<PMAXDOC::CMaxDocument> loaded(new PMAXDOC::CMaxDocument());
+		std::unique_ptr<PIPELINE::MAX::CMaxDocument> loaded(new PIPELINE::MAX::CMaxDocument());
 		std::string err;
 		if (!loaded->loadImage(path, m_LoadedImage, err, true))
 		{
@@ -401,6 +404,11 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 			if (!m_LoadedWriter->fileWritable(err))
 				m_SaveUnavailable = QString("Saving '%1' is not available: %2.").arg(context.Path, fromUtf8(err));
 		}
+		// A file that is read-only is not to be changed (not checked out): a save would refuse it
+		if (m_SaveUnavailable.isEmpty() && !QFileInfo(context.Path).isWritable())
+			m_SaveUnavailable = QString("'%1' is read-only (not checked out?): it is opened read-only; make it writable and open it again to edit "
+			                            "it, or save it under another name in the modelling program.")
+			                        .arg(context.Path);
 		if (!m_SaveUnavailable.isEmpty())
 			result.ReadOnlyReason = m_SaveUnavailable;
 	}
@@ -637,7 +645,8 @@ bool CMaxBackend::rebuildShapes(const CDocument &document, const std::vector<TNo
 	return true;
 }
 
-void CMaxBackend::collectChanges(const CDocument &document, CMaxMaterialWriter &writer, bool apply, QStringList &problems, QStringList &notes) const
+void CMaxBackend::collectChanges(const CDocument &document, CMaxMaterialWriter &writer, bool apply, QStringList &problems, QStringList &notes,
+    TNodeId overrideId, const NLMTL::CMaterialParams *overrideParams) const
 {
 	writer.beginPass();
 	// Structure: the nodes of the load, each of its kind and with its sub-materials
@@ -668,6 +677,7 @@ void CMaxBackend::collectChanges(const CDocument &document, CMaxMaterialWriter &
 			continue;
 		if (n->kind() == NodeNel)
 		{
+			const NLMTL::CMaterialParams &params = ids[i] == overrideId && overrideParams ? *overrideParams : n->params();
 			NLMTL::CMaterialParams file;
 			std::string err;
 			if (!writer.fileParams(si->second, file, err))
@@ -675,9 +685,9 @@ void CMaxBackend::collectChanges(const CDocument &document, CMaxMaterialWriter &
 				wp.push_back("material '" + toUtf8(n->name()) + "': " + err);
 				continue;
 			}
-			if (paramDifferences(file, n->params()).empty())
+			if (paramDifferences(file, params).empty())
 				continue;
-			writer.writeMaterial(si->second, n->params(), apply, wp, wn);
+			writer.writeMaterial(si->second, params, apply, wp, wn);
 		}
 		else if (n->name() != loaded->second.Name)
 		{
@@ -693,7 +703,36 @@ void CMaxBackend::collectChanges(const CDocument &document, CMaxMaterialWriter &
 		notes << fromUtf8(wn[i]);
 }
 
+namespace {
+
+/// Put the modification time of a file back (after its bytes were put back): the document
+/// compares the stamps of its files with the ones of the load or the last save.
+void restoreModificationTime(const QString &path, const QDateTime &time)
+{
+	QFile f(path);
+	if (time.isValid() && f.open(QIODevice::ReadWrite))
+	{
+		f.setFileTime(time, QFileDevice::FileModificationTime);
+		f.close();
+	}
+}
+
+} // namespace
+
 bool CMaxBackend::save(const CDocument &document, QString &error)
+{
+	return save(document, false, error);
+}
+
+bool CMaxBackend::save(const CDocument &document, bool overwriteChanged, QString &error)
+{
+	// The view reload and the caches of referenced scenes are the shape build's shared state, which
+	// a load in a thread of its own may be filling: one at a time
+	std::lock_guard<std::mutex> lock(s_SharedBuild);
+	return saveLocked(document, overwriteChanged, error);
+}
+
+bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, QString &error)
 {
 	m_Written.clear();
 	m_SaveNotes.clear();
@@ -703,21 +742,28 @@ bool CMaxBackend::save(const CDocument &document, QString &error)
 		return false;
 	}
 	const std::string path = toUtf8(m_Context.Path);
+	const QDateTime diskTime = QFileInfo(m_Context.Path).lastModified();
 
-	// The file on disk must be the one this backend loaded or last wrote: the materials are found
-	// by their storage index in it
+	// The file on disk must be the one this backend loaded or last wrote, unless the user chose to
+	// overwrite it: the edits are applied to the file as it was loaded, not to the one on disk
 	std::vector<uint8> disk;
 	std::string err;
-	if (!PMAXDOC::readFileBytes(path, disk, err) || disk != m_DiskImage)
+	if (!PIPELINE::MAX::readFileBytes(path, disk, err))
 	{
-		error = QString("'%1' changed on disk since it was loaded or saved: the document's materials cannot be matched with the objects of "
-		                "that file. Revert to load it again; the edits of the document are lost then.")
+		error = QString("'%1' cannot be read: %2.").arg(m_Context.Path, fromUtf8(err));
+		return false;
+	}
+	if (!overwriteChanged && disk != m_DiskImage)
+	{
+		error = QString("'%1' changed on disk since it was loaded or saved: another program wrote it. Reload it to see that version (the edits of "
+		                "the document are lost then), or overwrite it: the edits are then applied to the file as it was loaded and replace the "
+		                "other program's version.")
 		            .arg(m_Context.Path);
 		return false;
 	}
 
 	// A load of its own: the file as it was loaded, with every change of the document
-	PMAXDOC::CMaxDocument fresh;
+	PIPELINE::MAX::CMaxDocument fresh;
 	if (!fresh.loadImage(path, m_LoadedImage, err, true))
 	{
 		error = QString("Saving '%1' failed: the file as loaded does not parse again: %2.").arg(m_Context.Path, fromUtf8(err));
@@ -740,27 +786,26 @@ bool CMaxBackend::save(const CDocument &document, QString &error)
 		            .arg(m_Context.Path, problems.join("\n- "));
 		return false;
 	}
-	PMAXDOC::CMaxDocument::SSaveOptions options;
+	PIPELINE::MAX::CMaxDocument::SSaveOptions options;
 	options.KeepBackup = true;
-	// Compared with the disk above (the document helper compares with the image it parsed)
-	options.OverwriteChanged = true;
+	// The disk must still hold the bytes read above, checked again just before the replace (the
+	// library's own comparison would be with the image it parsed): an overwrite replaces the version
+	// the user chose to write over, not one another program saved since
+	options.ExpectedBytes = &disk;
 	if (!fresh.save(err, options))
 	{
-		// The helper leaves the file as it was, unless its last comparison failed after the replace
-		std::vector<uint8> now;
-		std::string restoreError;
-		bool restored = true;
-		if (!PMAXDOC::readFileBytes(path, now, restoreError) || now != disk)
-			restored = PMAXDOC::replaceFileBytes(path, disk, restoreError);
-		error = QString("Saving '%1' failed: %2.%3")
-		            .arg(m_Context.Path, fromUtf8(err),
-		                restored ? QString() : QString(" The file could not be put back (%1): the copy from before the first save is '%2.bak'.").arg(fromUtf8(restoreError), m_Context.Path));
+		// The library leaves the file as it was unless it replaced it and then found other bytes in
+		// place: what is there then is not this save's file, and nothing is written over it (a
+		// refusal because another program wrote the file must leave that program's version)
+		error = QString("Saving '%1' failed: %2.").arg(m_Context.Path, fromUtf8(err));
+		if (fresh.lastSaveReport().Replaced)
+			error += QString(" Another program may have written the file just after it was replaced: it was left as it is.");
 		return false;
 	}
 
 	// The saved file read again by the exporter's extraction: every material as the document has it
 	QStringList differences;
-	PMAXDOC::CMaxDocument saved;
+	PIPELINE::MAX::CMaxDocument saved;
 	if (!saved.load(path, err, false))
 	{
 		differences << QString("the saved file does not load: %1").arg(fromUtf8(err));
@@ -797,13 +842,21 @@ bool CMaxBackend::save(const CDocument &document, QString &error)
 	}
 	if (!differences.isEmpty())
 	{
+		// Put back only over this save's own file: another program's write since is left as it is
+		std::vector<uint8> now;
 		std::string restoreError;
-		const bool restored = PMAXDOC::replaceFileBytes(path, disk, restoreError);
+		const bool ours = PIPELINE::MAX::readFileBytes(path, now, restoreError) && now == fresh.fileBytes();
+		const bool restored = ours && PIPELINE::MAX::replaceFileBytes(path, disk, restoreError, &fresh.fileBytes());
+		if (restored) restoreModificationTime(m_Context.Path, diskTime);
+		QString outcome;
+		if (restored)
+			outcome = QString("The file was put back as it was before the save.");
+		else if (ours)
+			outcome = QString("The file could not be put back (%1): see the backup '%2.bak'.").arg(fromUtf8(restoreError), m_Context.Path);
+		else
+			outcome = QString("The file on disk is no longer the one this save wrote (another program wrote it?): it was left as it is.");
 		error = QString("Saving '%1' failed: the saved file does not read back as the document:\n- %2\n%3")
-		            .arg(m_Context.Path, differences.join("\n- "),
-		                restored ? QString("The file was put back as it was before the save.")
-		                         : QString("The file could not be put back (%1): the copy from before the first save is '%2.bak'.")
-		                               .arg(fromUtf8(restoreError), m_Context.Path));
+		            .arg(m_Context.Path, differences.join("\n- "), outcome);
 		return false;
 	}
 
@@ -811,6 +864,9 @@ bool CMaxBackend::save(const CDocument &document, QString &error)
 	m_DiskImage = saved.fileBytes();
 	m_Written << m_Context.Path;
 	m_SaveNotes = notes;
+	const PIPELINE::MAX::CMaxDocument::SSaveReport &report = fresh.lastSaveReport();
+	if (report.Backup == PIPELINE::MAX::CMaxDocument::SSaveReport::BackupReplaced)
+		m_SaveNotes << QString("The backup '%1' was not a complete file: it holds the file as it was before this save now.").arg(fromUtf8(report.BackupPath));
 	PMAXLOAD::SLoadedMax view;
 	if (PMAXLOAD::loadMaxFile(path, view))
 	{
@@ -901,6 +957,65 @@ QStringList CMaxBackend::unwritableChanges(const CDocument &document) const
 	}
 	collectChanges(document, *m_LoadedWriter, false, problems, notes);
 	return problems;
+}
+
+bool CMaxBackend::canEditMaterial(const CDocument &document, TNodeId id, QString *reason) const
+{
+	(void)document;
+	return materialWritable(id, reason);
+}
+
+bool CMaxBackend::canEditParam(const CDocument &document, TNodeId id, const NLMTL::CParamKey &key, QString *reason) const
+{
+	(void)document;
+	return paramWritable(id, key, reason);
+}
+
+bool CMaxBackend::canWriteParams(const CDocument &document, TNodeId id, const NLMTL::CMaterialParams &after, QString *reason) const
+{
+	if (!m_SaveUnavailable.isEmpty() || !m_LoadedWriter)
+	{
+		if (reason)
+			*reason = m_SaveUnavailable.isEmpty() ? QString("The file is not loaded.") : m_SaveUnavailable;
+		return false;
+	}
+	// Refused only for what the edit brings in: problems the document has without it are its own
+	QStringList problems, notes, before;
+	collectChanges(document, *m_LoadedWriter, false, problems, notes, id, &after);
+	if (problems.isEmpty())
+		return true;
+	collectChanges(document, *m_LoadedWriter, false, before, notes);
+	QStringList added;
+	for (int i = 0; i < problems.size(); ++i)
+		if (!before.contains(problems[i]))
+			added << problems[i];
+	if (added.isEmpty())
+		return true;
+	if (reason)
+		*reason = added.join("\n");
+	return false;
+}
+
+bool CMaxBackend::canRename(const CDocument &document, TNodeId id, const QString &name, QString *reason) const
+{
+	(void)document;
+	uint32 index;
+	if (!nameWritable(id, reason) || !storageIndex(id, index))
+		return false;
+	const std::string utf8 = toUtf8(name);
+	const ucstring us = NLMISC::CUtfStringView(utf8).toUtf16();
+	if (utf8.find('\0') != std::string::npos || NLMISC::CUtfStringView(us).toUtf8() != utf8)
+	{
+		if (reason)
+			*reason = QString("The name '%1' is not valid UTF-8 text without NUL characters.").arg(name);
+		return false;
+	}
+	return true;
+}
+
+void CMaxBackend::setLoadHookForTests(void (*hook)())
+{
+	s_LoadHook = hook;
 }
 
 NL3D::CAnimation *CMaxBackend::buildAnimation(const CDocument &document, int shape) const

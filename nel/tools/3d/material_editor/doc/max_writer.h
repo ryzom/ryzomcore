@@ -5,24 +5,25 @@
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  *
- * The writer works on one PMAXDOC::CMaxDocument (a load of the file of its own, never the scene a
- * view evaluated) and addresses a material by its storage index, which is the same in every load of
- * an unchanged file. It is the inverse of the exporter's extraction (MATBUILD::extractNelMaterial):
- * after a write, the extraction of the material gives the parameters that were written, which
- * writeMaterial checks on the objects in memory.
+ * The writer works on one PIPELINE::MAX::CMaxDocument (a load of the file of its own, never the
+ * scene a view evaluated) and addresses a material by its storage index, which is the same in every
+ * load of an unchanged file. It is the inverse of the exporter's extraction
+ * (MATBUILD::extractNelMaterial): after a write, the extraction of the material gives the
+ * parameters that were written, which writeMaterial checks on the objects in memory.
  *
- * What it writes (the storage of each thing is the library's: script parameters by name through
- * the definition the file stores in its Config stream, PMAXMTL::findScriptParam, checked against
- * the exporter's ids and blocks; controllers through PMAXMTL::COnOffController::setStateAt0 and
- * PMAXMTL::setFloatControllerAt0; texmaps through PMAXMTL::texmapParts and the helpers beside it;
- * the Standard delegate through PMAXMTL::CStdMatDelegate; who uses an object through
- * PMAXREF::CReferrerIndex). This class holds what the NeL Material script means: which catalogue
- * parameters there are, which flags follow the shader type, which delegate values mirror which
- * parameters.
+ * What it writes (the storage of each thing is the .max library's: script parameters by name
+ * through the definition the file stores in its Config stream, BUILTIN::CNelMaterial::findParam,
+ * checked against the exporter's ids and blocks; controllers through
+ * BUILTIN::COnOffController::setStateAt0 and the float controllers' setValueAt0; texmaps through
+ * BUILTIN::CBitmapTex, CNelMultiBitmap and CStdUVGen; the Standard delegate through
+ * BUILTIN::CStdMat2; who uses an object through PIPELINE::MAX::CReferrerIndex). This class holds
+ * what the NeL Material script means: which catalogue parameters there are, which flags follow the
+ * shader type, which delegate values mirror which parameters.
  * - scalar parameters of the blocks nlbp, main, textures and slot1..slot4: inline constants, and
  *   parameters driven by a controller that the extraction evaluates at tick 0 (an On/Off controller
  *   on a boolean, a Linear or Bezier Float controller on a number), so that their value at tick 0
- *   is the new one;
+ *   is the new one; when that changes the controller's animation at other times (the toggles of an
+ *   On/Off controller, a key of a float controller), a note says so;
  * - the shader type with every flag derived from it, constant or driven by an On/Off controller
  *   (the parameters keep what the exporter reads for the latter, see NLMTL::shaderTypeChanges);
  * - the material name;
@@ -75,22 +76,20 @@
 #include "../../nel_material/material_catalogue.h"
 #include "../../nel_material/material_params.h"
 #include "../../pipeline_max/config.h"
-#include "../../pipeline_max_export_common/max_material_edit.h"
-#include "../../pipeline_max_export_common/scene_referrers.h"
+#include "../../pipeline_max/scene_referrers.h"
 
 namespace PIPELINE {
 namespace MAX {
 class CSceneClass;
 class CSceneClassContainer;
+class CMaxDocument;
 namespace BUILTIN {
 class CReferenceMaker;
 class CParamBlock2;
+class CNelMaterial;
+class CStdMat2;
 }
 }
-}
-
-namespace PMAXDOC {
-class CMaxDocument;
 }
 
 namespace NLMTLDOC {
@@ -105,13 +104,13 @@ class CMaxMaterialWriter
 public:
 	/// Over a loaded document (its scene and Config); reads the reference graph once. The writer
 	/// must not outlive the document's parse (a save of the document parses it again).
-	explicit CMaxMaterialWriter(PMAXDOC::CMaxDocument &document);
+	explicit CMaxMaterialWriter(PIPELINE::MAX::CMaxDocument &document);
 	~CMaxMaterialWriter();
 
 	// -----------------------------------------------------------------------------------------
 	// What can be written, before any edit (independent of the values)
 
-	/// The file as a whole (whether a save reproduces it, see PMAXDOC::CMaxDocument::isWritable).
+	/// The file as a whole (whether a save reproduces it, see PIPELINE::MAX::CMaxDocument::isWritable).
 	bool fileWritable(std::string &reason) const;
 	/// A NeL material at a storage index: its stored definition, script version and blocks.
 	bool materialWritable(uint32 index, std::string &reason) const;
@@ -186,12 +185,17 @@ private:
 	void forgetReads();
 	SScalar scalar(uint32 index, NLMTL::TParamId id) const;
 	bool scalarWritable(uint32 index, NLMTL::TParamId id, std::string &reason) const;
-	bool writeScalar(uint32 index, NLMTL::TParamId id, const NLMTL::CParamValue &value, bool apply, std::string &problem);
-	bool writeDerivedFlags(uint32 index, const NLMTL::CMaterialParams &after, bool apply, std::vector<std::string> &problems);
+	bool writeScalar(uint32 index, NLMTL::TParamId id, const NLMTL::CParamValue &value, bool apply, std::string &problem, std::vector<std::string> &notes);
+	bool writeDerivedFlags(uint32 index, const NLMTL::CMaterialParams &after, bool apply, std::vector<std::string> &problems, std::vector<std::string> &notes);
+	/// The note for a write at tick 0 into a controller that animates the value at other times too,
+	/// empty when it has no keys
+	std::string controllerNote(uint32 index, NLMTL::TParamId id, const SScalar &s, bool derived) const;
 
 	PIPELINE::MAX::CSceneClass *slotTexmap(uint32 index, uint slot) const;
-	/// The material's Standard delegate (reference 0)
-	PMAXMTL::CStdMatDelegate delegateOf(uint32 index) const;
+	/// The NeL material at a storage index, NULL for another object
+	PIPELINE::MAX::BUILTIN::CNelMaterial *nelMaterial(uint32 index) const;
+	/// The material's Standard delegate (reference 0), NULL when it is none
+	PIPELINE::MAX::BUILTIN::CStdMat2 *delegateOf(uint32 index) const;
 	/// The objects an in-place edit of the slot's texmap writes, and whether only that slot (and the
 	/// maps of the material's own Standard delegate) uses them.
 	bool slotExclusive(uint32 index, uint slot, std::string &reason) const;
@@ -209,11 +213,13 @@ private:
 	void writeDelegateValues(uint32 index, const NLMTL::CMaterialParams &before, const NLMTL::CMaterialParams &after, bool apply,
 	    std::vector<std::string> &notes);
 
-	PMAXDOC::CMaxDocument &m_Document;
+	PIPELINE::MAX::CMaxDocument &m_Document;
 	PIPELINE::MAX::CSceneClassContainer *m_Container;
-	PMAXREF::CReferrerIndex m_Uses;
+	PIPELINE::MAX::CReferrerIndex m_Uses;
 	bool m_FileWritable;
 	std::string m_FileReason;
+	/// Not empty when the file's version is not one the edits were checked on
+	std::string m_EditReason;
 	bool m_HaveNelDef;
 	PIPELINE::MAX::SScriptClassDef m_NelDef;
 	std::string m_NelDefError;

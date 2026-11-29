@@ -185,6 +185,22 @@ bool CMtlBase::setName(const std::string &utf8, std::string &err)
 	return true;
 }
 
+const std::vector<uint8> *CMtlBase::nameBytes() const
+{
+	return m_NameChunk ? &m_NameChunk->Value : nullptr;
+}
+
+bool CMtlBase::setNameRaw(const std::vector<uint8> &bytes, std::string &err)
+{
+	if (!m_NameChunk)
+	{
+		err = "the object has no name chunk (0x4001); adding one is a structural edit";
+		return false;
+	}
+	m_NameChunk->Value = bytes;
+	return true;
+}
+
 void CMtlBase::toStringLocal(std::ostream &ostream, const std::string &pad, uint filter) const
 {
 	CReferenceTarget::toStringLocal(ostream, pad);

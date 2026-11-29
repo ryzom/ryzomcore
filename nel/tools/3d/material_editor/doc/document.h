@@ -285,6 +285,12 @@ public:
 
 	/// The backend (for the backends' own tests).
 	IBackend *backend() const { return m_Backend.get(); }
+	/// Whether save(SaveOverwrite) can write over a file that changed on disk (the user interface
+	/// offers Overwrite only then).
+	bool canOverwriteChanged() const;
+	/// What the last successful save had to tell (IBackend::saveNotes), empty when nothing; the
+	/// notes are also sent with savedWithNotes.
+	const QStringList &lastSaveNotes() const { return m_LastSaveNotes; }
 
 signals:
 	/// The load finished: the tree and the shapes are there.
@@ -304,6 +310,8 @@ signals:
 	void rebuildFailed(const QString &message);
 	void dirtyChanged(bool dirty);
 	void saved();
+	/// After saved(), when the save had something to tell the user (lastSaveNotes).
+	void savedWithNotes(const QStringList &notes);
 	/// revert() reloaded the document.
 	void reverted();
 
@@ -353,6 +361,7 @@ private:
 	SBackendCapabilities m_Capabilities;
 	TLoadState m_LoadState;
 	std::vector<SProblem> m_Messages;
+	QStringList m_LastSaveNotes;
 	QString m_ReadOnlyReason;
 
 	std::map<TNodeId, CMaterialNode> m_Nodes;

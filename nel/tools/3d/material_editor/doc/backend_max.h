@@ -10,11 +10,16 @@
  * Saving writes the document's materials into the .max file through CMaxMaterialWriter
  * (max_writer.h): the file's image as it was loaded is parsed again, every NeL material whose
  * parameters differ from it is written (materials by storage index), the file is saved through the
- * document helper (temporary file, verify, one-time <name>.max.bak), and then every material of
- * the saved file is read again with the exporter's extraction and compared with the document; a
- * difference puts the file back as it was and fails the save. A save refuses a file that changed on
- * disk since it was loaded or last saved. The capability queries below tell before an edit what
- * a save can write, per material and per parameter, with the reason.
+ * library's PIPELINE::MAX::CMaxDocument (temporary file, verify, backup <name>.max.bak, a read-only
+ * file refused), and then every material of the saved file is read again with the exporter's
+ * extraction and compared with the document; a difference puts the file back as it was and fails
+ * the save. A save refuses a file that changed on disk since it was loaded or last saved, compared
+ * again just before the file is replaced, unless the user chose to overwrite it: the edits are
+ * applied to the file as it was loaded, never to another program's version of it, so overwriting
+ * writes that over the changed file. The capability queries (IBackend's and the ones below) tell
+ * before an edit what a save can write, per material and per parameter, with the reason; the
+ * document takes no edit a save would refuse. A save and a load (in a thread of its own) take
+ * turns on the shape build's shared state.
  */
 
 /*
@@ -51,13 +56,10 @@
 #include "../../pipeline_max_export_common/max_load.h"
 #include "../../pipeline_max_export_shape/material_build.h"
 
-namespace PMAXDOC {
-class CMaxDocument;
-}
-
 namespace PIPELINE {
 namespace MAX {
 class CSceneClassContainer;
+class CMaxDocument;
 }
 }
 
@@ -79,8 +81,20 @@ public:
 	bool rebuildShapes(const CDocument &document, const std::vector<TNodeId> &nodes, std::vector<TShapeUpdate> &updates,
 	    QString &error) override;
 	bool save(const CDocument &document, QString &error) override;
+	bool save(const CDocument &document, bool overwriteChanged, QString &error) override;
+	bool canOverwriteChanged() const override { return true; }
 	NL3D::CAnimation *buildAnimation(const CDocument &document, int shape) const override;
 	QStringList writtenFiles() const override { return m_Written; }
+	QStringList saveNotes() const override { return m_SaveNotes; }
+	bool canEditMaterial(const CDocument &document, TNodeId id, QString *reason) const override;
+	bool canEditParam(const CDocument &document, TNodeId id, const NLMTL::CParamKey &key, QString *reason) const override;
+	bool writesControllerValues() const override { return true; }
+	bool canWriteParams(const CDocument &document, TNodeId id, const NLMTL::CMaterialParams &after, QString *reason) const override;
+	bool canRename(const CDocument &document, TNodeId id, const QString &name, QString *reason) const override;
+
+	/// For the tests: called by load() while it holds the shared build's lock, after the file was
+	/// read (NULL: none)
+	static void setLoadHookForTests(void (*hook)());
 
 	// MATBUILD::IMaterialParamsSource: the current parameters of an edited NeL material during a rebuild
 	const NLMTL::CMaterialParams *materialParams(PIPELINE::MAX::CSceneClass *mtl) const override;
@@ -109,9 +123,6 @@ public:
 	/// Every change of the document (against the file as loaded) that a save cannot write, one line
 	/// each naming the material and the value; empty when a save would write them all.
 	QStringList unwritableChanges(const CDocument &document) const;
-	/// After a successful save: what was not kept in step on the Standard delegates (the exporter
-	/// does not read those; the modelling program shows them).
-	const QStringList &saveNotes() const { return m_SaveNotes; }
 
 private:
 	/// A node as the load made it, for telling structural changes.
@@ -125,8 +136,11 @@ private:
 	void freeScene();
 	void mapNodes(PIPELINE::MAX::CSceneClassContainer *container);
 	/// The structural changes and the values the writer cannot write; with apply the values are
-	/// written into the writer's document.
-	void collectChanges(const CDocument &document, CMaxMaterialWriter &writer, bool apply, QStringList &problems, QStringList &notes) const;
+	/// written into the writer's document. With overrideId, that material is taken with
+	/// overrideParams instead of its parameters in the document.
+	void collectChanges(const CDocument &document, CMaxMaterialWriter &writer, bool apply, QStringList &problems, QStringList &notes,
+	    TNodeId overrideId = NoNode, const NLMTL::CMaterialParams *overrideParams = nullptr) const;
+	bool saveLocked(const CDocument &document, bool overwriteChanged, QString &error);
 
 	PMAXLOAD::SLoadedMax m_Scene;
 	/// The file as loaded (every save writes it with the document's changes) and as it should be on
@@ -134,7 +148,7 @@ private:
 	std::vector<uint8> m_LoadedImage;
 	std::vector<uint8> m_DiskImage;
 	/// The file as loaded, parsed for the capability queries.
-	std::unique_ptr<PMAXDOC::CMaxDocument> m_Loaded;
+	std::unique_ptr<PIPELINE::MAX::CMaxDocument> m_Loaded;
 	std::unique_ptr<CMaxMaterialWriter> m_LoadedWriter;
 	QString m_SaveUnavailable;
 	std::map<TNodeId, uint32> m_StorageOf;

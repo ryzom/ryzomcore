@@ -241,6 +241,8 @@ bool CDocument::canEdit(TNodeId id, QString *reason) const
 		why = "A material of another class than the NeL Material is shown read-only.";
 	else if (n->kind() == NodeUnsupported)
 		why = "The material cannot be read.";
+	else if (m_Backend && !m_Backend->canEditMaterial(*this, id, &why) && why.isEmpty())
+		why = "The material cannot be written back into the file.";
 	if (why.isEmpty())
 		return true;
 	if (reason)
@@ -276,12 +278,15 @@ bool CDocument::canEditParam(TNodeId id, const CParamKey &key, QString *reason) 
 			          .arg(params.Version);
 		else if ((info.Flags & FlagDerived) != 0)
 			why = QString("%1 follows the shader type: set the shader type.").arg(fromUtf8(info.Name));
-		else if (!params.isConstant(key.Param))
+		else if (!params.isConstant(key.Param) && !(m_Backend && m_Backend->writesControllerValues()))
 		{
 			for (size_t i = 0; i < params.Notes.size(); ++i)
 				if (params.Notes[i].Param == key.Param)
 					why = QString("%1 is %2; it is shown read-only.").arg(fromUtf8(info.Name), fromUtf8(params.Notes[i].Text));
 		}
+		// What a save can write is the backend's to say
+		if (why.isEmpty() && m_Backend && !m_Backend->canEditParam(*this, id, key, &why) && why.isEmpty())
+			why = QString("%1 cannot be written back into the file.").arg(keyName(key));
 	}
 	if (why.isEmpty())
 		return true;
@@ -627,6 +632,14 @@ bool CDocument::pushParamsCommand(TNodeId id, const CMaterialParams &after, int 
 		return true;
 	if (!validateNewParams(id, after, error))
 		return false;
+	// No edit a save would refuse is taken
+	QString why;
+	if (m_Backend && !m_Backend->canWriteParams(*this, id, after, &why))
+	{
+		if (error)
+			*error = why.isEmpty() ? QString("The edit cannot be written back into the file.") : why;
+		return false;
+	}
 	if (macro)
 		m_UndoStack->push(new CParamMacroCommand(this, id, before, after, text));
 	else
@@ -858,6 +871,8 @@ bool CDocument::rename(TNodeId id, const QString &name, QString *error)
 		why = n->readOnlyReason();
 	else if (name.isEmpty())
 		why = "A material needs a name.";
+	else if (n->name() != name && m_Backend && !m_Backend->canRename(*this, id, name, &why) && why.isEmpty())
+		why = "The name cannot be written back into the file.";
 	if (!why.isEmpty())
 	{
 		if (error)
@@ -1281,8 +1296,9 @@ TSaveResult CDocument::save(TSaveMode mode, QString *error)
 			edited.insert(it->first);
 	m_SaveMessages.clear();
 	QString failure;
-	const bool done = m_Backend->save(*this, failure);
-	// what the save said besides its result (the notes of the .max backend join here)
+	m_LastSaveNotes.clear();
+	const bool done = m_Backend->save(*this, mode == SaveOverwrite, failure);
+	// what the save said besides its result
 #ifdef NL_MTLED_WITH_ASSIMP
 	if (CAssimpBackend *assimp = dynamic_cast<CAssimpBackend *>(m_Backend.get()))
 		m_SaveMessages = assimp->saveMessages();
@@ -1321,8 +1337,18 @@ TSaveResult CDocument::save(TSaveMode mode, QString *error)
 	}
 	m_LoadedNodes = m_Nodes;
 	m_UndoStack->setClean();
+	m_LastSaveNotes = m_Backend->saveNotes();
+	// one list for the user: the notes of the backend join the messages of the save
+	m_SaveMessages += m_LastSaveNotes;
 	emit saved();
+	if (!m_LastSaveNotes.isEmpty())
+		emit savedWithNotes(m_LastSaveNotes);
 	return SaveOk;
+}
+
+bool CDocument::canOverwriteChanged() const
+{
+	return m_Backend && m_Backend->canOverwriteChanged();
 }
 
 bool CDocument::revert(QString *error)
