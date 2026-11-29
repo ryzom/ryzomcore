@@ -30,6 +30,10 @@
 #include <cstdio>
 #include <map>
 
+#include <nel/misc/common.h>
+#include <nel/misc/file.h>
+#include <nel/misc/path.h>
+
 #include "../pipeline_max/storage_ole.h"
 #include "../pipeline_max/storage_stream.h"
 #include "../pipeline_max/dll_directory.h"
@@ -93,13 +97,97 @@ bool loadMaxFile(const std::string &path, SLoadedMax &lm)
 
 static std::map<std::string, SLoadedMax> g_loadedScenes;
 
+// What the file looked like when it was read, to find out later whether it changed.
+struct SFileStamp
+{
+	bool Exists;
+	uint32 Size;
+	uint32 Modified;
+};
+static std::map<std::string, SFileStamp> g_loadedStamps;
+
+static SFileStamp fileStamp(const std::string &path)
+{
+	SFileStamp s;
+	s.Exists = NLMISC::CFile::fileExists(path);
+	s.Size = s.Exists ? NLMISC::CFile::getFileSize(path) : 0;
+	s.Modified = s.Exists ? NLMISC::CFile::getFileModificationDate(path) : 0;
+	return s;
+}
+
 SLoadedMax *loadMaxFileCached(const std::string &path)
 {
 	std::map<std::string, SLoadedMax>::iterator it = g_loadedScenes.find(path);
 	if (it != g_loadedScenes.end()) return it->second.Scene ? &it->second : nullptr;
+	g_loadedStamps[path] = fileStamp(path); // before the read: a write during the read shows as a change
 	SLoadedMax &lm = g_loadedScenes[path]; // inserted empty: failure is cached too
 	if (!loadMaxFile(path, lm)) return nullptr;
 	return &lm;
+}
+
+bool isCachedFile(const std::string &path)
+{
+	return g_loadedScenes.find(path) != g_loadedScenes.end();
+}
+
+static void dropEntry(std::map<std::string, SLoadedMax>::iterator it)
+{
+	delete it->second.Scene;
+	delete it->second.Cd;
+	delete it->second.Dll;
+	g_loadedStamps.erase(it->first);
+	g_loadedScenes.erase(it);
+}
+
+static bool samePath(const std::string &a, const std::string &b)
+{
+	std::string sa = NLMISC::CPath::standardizePath(a, false);
+	std::string sb = NLMISC::CPath::standardizePath(b, false);
+#ifdef NL_OS_WINDOWS
+	return NLMISC::nlstricmp(sa, sb) == 0;
+#else
+	return sa == sb;
+#endif
+}
+
+uint dropCachedFile(const std::string &path)
+{
+	uint dropped = 0;
+	std::map<std::string, SLoadedMax>::iterator it = g_loadedScenes.begin();
+	while (it != g_loadedScenes.end())
+	{
+		std::map<std::string, SLoadedMax>::iterator cur = it++;
+		if (samePath(cur->first, path))
+		{
+			dropEntry(cur);
+			++dropped;
+		}
+	}
+	return dropped;
+}
+
+uint dropChangedCachedFiles()
+{
+	uint dropped = 0;
+	std::map<std::string, SLoadedMax>::iterator it = g_loadedScenes.begin();
+	while (it != g_loadedScenes.end())
+	{
+		std::map<std::string, SLoadedMax>::iterator cur = it++;
+		SFileStamp now = fileStamp(cur->first);
+		const SFileStamp &then = g_loadedStamps[cur->first];
+		if (now.Exists != then.Exists || now.Size != then.Size || now.Modified != then.Modified)
+		{
+			dropEntry(cur);
+			++dropped;
+		}
+	}
+	return dropped;
+}
+
+void clearCache()
+{
+	while (!g_loadedScenes.empty())
+		dropEntry(g_loadedScenes.begin());
 }
 
 } /* namespace PMAXLOAD */

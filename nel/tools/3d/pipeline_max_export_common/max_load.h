@@ -71,6 +71,23 @@ bool loadMaxFile(const std::string &path, SLoadedMax &lm);
 // Cached load, keyed by path (also caches failure). Used for XRef and interface files.
 SLoadedMax *loadMaxFileCached(const std::string &path);
 
+// Is this path's load in the cache (a success or a cached failure)?
+bool isCachedFile(const std::string &path);
+
+// Drops the cached load of one file, for a caller that has just written it. The path is compared
+// with the cache keys as a standardized path, case-insensitively on Windows. Returns the number of
+// entries dropped. Pointers the cache handed out for that file are invalid afterwards.
+uint dropCachedFile(const std::string &path);
+
+// Drops the cached loads whose file changed since it was read (size or modification time
+// differ, or the file appeared or disappeared). Returns the number of entries dropped. The
+// modification time has a resolution of one second: a caller that rewrites a file within the
+// second it was read uses dropCachedFile.
+uint dropChangedCachedFiles();
+
+// Drops every cached load.
+void clearCache();
+
 } /* namespace PMAXLOAD */
 
 #endif /* PIPELINE_MAX_EXPORT_COMMON_MAX_LOAD_H */
