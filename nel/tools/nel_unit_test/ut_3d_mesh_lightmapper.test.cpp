@@ -658,6 +658,60 @@ TEST_F(CUTLightmapper, VersionZeroSceneFilesLoadWithoutStainedGlass)
 	EXPECT_EQ(calculateAll(makeRoom(false), defaultOptions()).Bytes, calculateAll(old, defaultOptions()).Bytes);
 }
 
+namespace {
+
+/// One context on one scene, for a thread of its own
+struct CContextRun
+{
+	const CLightmapScene *Scene;
+	CMeshLightmapper::COptions Options;
+	bool Ok;
+	std::vector<std::vector<uint8>> Bytes;
+
+	void run()
+	{
+		CLightmapScene copy = *Scene;
+		CLightmapContext context;
+		context.swapScene(copy);
+		context.setOptions(Options);
+		context.setThreadCount(2);
+		CCollect collect(Scene->Receivers.size());
+		Ok = context.prepare() && context.calculateAll(collect);
+		Bytes.swap(collect.Bytes);
+	}
+};
+
+} // namespace
+
+TEST_F(CUTLightmapper, TwoContextsAtTheSameTime)
+{
+	// Two scenes built apart (a copy of a scene would share its textures, which a context
+	// generates), on two threads, each with a context of two threads: the results of each
+	// context alone
+	CLightmapScene a = makeRoom(true);
+	CLightmapScene b = makeRoom(false);
+	b.Lights.pop_back();
+	CMeshLightmapper::COptions fine = defaultOptions();
+	fine.rLumelSize = 0.05f;
+	fine.nOverSampling = 2;
+	const std::vector<std::vector<uint8>> aloneA = calculateAll(a, fine).Bytes;
+	const std::vector<std::vector<uint8>> aloneB = calculateAll(b, fine).Bytes;
+	ASSERT_NE(aloneA, aloneB);
+	for (uint round = 0; round < 3; ++round)
+	{
+		CContextRun runA = { &a, fine, false, {} };
+		CContextRun runB = { &b, fine, false, {} };
+		std::thread threadA(&CContextRun::run, &runA);
+		std::thread threadB(&CContextRun::run, &runB);
+		threadA.join();
+		threadB.join();
+		EXPECT_TRUE(runA.Ok);
+		EXPECT_TRUE(runB.Ok);
+		EXPECT_EQ(aloneA, runA.Bytes) << "round " << round;
+		EXPECT_EQ(aloneB, runB.Bytes) << "round " << round;
+	}
+}
+
 TEST_F(CUTLightmapper, AnimatedLightHasItsOwnLayer)
 {
 	CCollect r = calculateAll(makeRoom(), defaultOptions(), 1, true);
