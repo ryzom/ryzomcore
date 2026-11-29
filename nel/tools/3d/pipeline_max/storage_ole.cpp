@@ -4,6 +4,7 @@
  * \date 2026-07-07
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 4.8 (1M context)
+ * \author Claude Opus 5.5
  * OLE2 / MS-CFB container access for .max files.
  *
  * Two backends, selected at compile time:
@@ -48,6 +49,7 @@
 
 // NeL includes
 #include <nel/misc/debug.h>
+#include <nel/misc/common.h>
 
 namespace PIPELINE {
 namespace MAX {
@@ -74,10 +76,11 @@ static inline void wrU16(uint8 *p, uint16 v) { p[0] = (uint8)v; p[1] = (uint8)(v
 static inline void wrU32(uint8 *p, uint32 v) { p[0] = (uint8)v; p[1] = (uint8)(v >> 8); p[2] = (uint8)(v >> 16); p[3] = (uint8)(v >> 24); }
 static inline void wrU64(uint8 *p, uint64 v) { wrU32(p, (uint32)v); wrU32(p + 4, (uint32)(v >> 32)); }
 
-// Read the whole file into memory. Returns false on any error.
+// Read the whole file into memory. Returns false on any error. Paths are UTF-8 (nlfopen opens
+// them through the wide API on Windows).
 static bool readWholeFile(const std::string &path, std::vector<uint8> &out)
 {
-	FILE *f = fopen(path.c_str(), "rb");
+	FILE *f = NLMISC::nlfopen(path, "rb");
 	if (!f) return false;
 	if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return false; }
 	long sz = ftell(f);
@@ -91,7 +94,7 @@ static bool readWholeFile(const std::string &path, std::vector<uint8> &out)
 
 static bool writeWholeFile(const std::string &path, const std::vector<uint8> &data)
 {
-	FILE *f = fopen(path.c_str(), "wb");
+	FILE *f = NLMISC::nlfopen(path, "wb");
 	if (!f) return false;
 	bool ok = data.empty() || fwrite(&data[0], 1, data.size(), f) == data.size();
 	if (fclose(f) != 0) ok = false;
@@ -135,6 +138,7 @@ struct CCfbReader
 
 	std::vector<std::string> Names;         // root-level stream names, directory order
 	std::map<std::string, size_t> NameIdx;  // name -> dir index
+	std::vector<std::string> OtherEntries; // storages and streams that are not root-level streams
 
 	CCfbReader() : SectorSize(0), MiniSectorSize(0), MiniCutoff(0), HaveClsid(false)
 	{
@@ -284,6 +288,18 @@ bool CCfbReader::parse()
 	// 5. Walk the root's child tree to collect the root-level streams in directory order.
 	if (root.Child != CFB_NOSTREAM)
 		collectRootStreams(root.Child);
+
+	// 6. Everything else that is allocated (storages, streams inside storages, duplicates).
+	{
+		std::set<size_t> rootStreams;
+		for (std::map<std::string, size_t>::const_iterator it = NameIdx.begin(); it != NameIdx.end(); ++it)
+			rootStreams.insert(it->second);
+		for (size_t i = 0; i < Dir.size(); ++i)
+		{
+			if ((Dir[i].Type == 1 || Dir[i].Type == 2) && rootStreams.find(i) == rootStreams.end())
+				OtherEntries.push_back(Dir[i].Name);
+		}
+	}
 	return true;
 }
 
@@ -677,6 +693,27 @@ bool CStorageOleIn::open(const std::string &path)
 	return true;
 }
 
+bool CStorageOleIn::openMemory(const std::vector<uint8> &bytes)
+{
+	close();
+	CCfbReader *r = new CCfbReader();
+	r->File = bytes;
+	if (!r->parse())
+	{
+		delete r;
+		return false;
+	}
+	m_Impl = r;
+	return true;
+}
+
+const std::vector<std::string> &CStorageOleIn::otherEntries() const
+{
+	static const std::vector<std::string> s_empty;
+	if (!m_Impl) return s_empty;
+	return static_cast<const CCfbReader *>(m_Impl)->OtherEntries;
+}
+
 bool CStorageOleIn::isOpen() const { return m_Impl != nullptr; }
 
 void CStorageOleIn::close()
@@ -753,14 +790,19 @@ void CStorageOleOut::addStreamSwap(const std::string &name, std::vector<uint8> &
 	o->Streams.back().second.swap(data);
 }
 
-bool CStorageOleOut::write(const std::string &path)
+bool CStorageOleOut::assemble(std::vector<uint8> &bytes)
 {
 	CNativeOut *o = static_cast<CNativeOut *>(m_Impl);
 	CCfbWriter w;
 	w.Streams = &o->Streams;
 	w.Clsid = o->HaveClsid ? o->Clsid : nullptr;
+	return w.assemble(bytes);
+}
+
+bool CStorageOleOut::write(const std::string &path)
+{
 	std::vector<uint8> bytes;
-	if (!w.assemble(bytes)) return false;
+	if (!assemble(bytes)) return false;
 	return writeWholeFile(path, bytes);
 }
 
@@ -771,10 +813,12 @@ bool CStorageOleOut::write(const std::string &path)
 
 #include <gsf/gsf-infile-msole.h>
 #include <gsf/gsf-infile.h>
+#include <gsf/gsf-input-memory.h>
 #include <gsf/gsf-input-stdio.h>
 #include <gsf/gsf-input.h>
 #include <gsf/gsf-outfile-msole.h>
 #include <gsf/gsf-outfile.h>
+#include <gsf/gsf-output-memory.h>
 #include <gsf/gsf-output-stdio.h>
 #include <gsf/gsf-utils.h>
 
@@ -791,6 +835,8 @@ struct CGsfIn
 	GsfInput *Src;
 	GsfInfile *Infile;
 	std::vector<std::string> Names;
+	std::vector<std::string> Others;
+	std::vector<uint8> Memory; // backing bytes of a memory input
 	CGsfIn() : Src(NULL), Infile(NULL) { }
 	~CGsfIn()
 	{
@@ -798,6 +844,22 @@ struct CGsfIn
 		if (Src) g_object_unref(Src);
 	}
 };
+
+// Root-level children: streams by name, storages (children that are directories) as others.
+static void gsfListChildren(CGsfIn *g)
+{
+	int n = gsf_infile_num_children(g->Infile);
+	for (int i = 0; i < n; ++i)
+	{
+		const char *nm = gsf_infile_name_by_index(g->Infile, i);
+		if (!nm) continue;
+		GsfInput *child = gsf_infile_child_by_index(g->Infile, i);
+		bool storage = child && GSF_IS_INFILE(child) && gsf_infile_num_children(GSF_INFILE(child)) >= 0;
+		if (child) g_object_unref(child);
+		if (storage) g->Others.push_back(nm);
+		else g->Names.push_back(nm);
+	}
+}
 
 } /* anonymous namespace */
 
@@ -813,14 +875,39 @@ bool CStorageOleIn::open(const std::string &path)
 	if (!g->Src) { delete g; return false; }
 	g->Infile = gsf_infile_msole_new(g->Src, NULL);
 	if (!g->Infile) { delete g; return false; }
-	int n = gsf_infile_num_children(g->Infile);
-	for (int i = 0; i < n; ++i)
-	{
-		const char *nm = gsf_infile_name_by_index(g->Infile, i);
-		if (nm) g->Names.push_back(nm);
-	}
+	gsfListChildren(g);
 	m_Impl = g;
 	return true;
+}
+
+bool CStorageOleIn::openMemory(const std::vector<uint8> &bytes)
+{
+	close();
+	ensureGsfInit();
+	CGsfIn *g = new CGsfIn();
+	g->Memory = bytes;
+	g->Src = gsf_input_memory_new(nlVectorData(g->Memory), (gsf_off_t)g->Memory.size(), FALSE);
+	if (!g->Src)
+	{
+		delete g;
+		return false;
+	}
+	g->Infile = gsf_infile_msole_new(g->Src, NULL);
+	if (!g->Infile)
+	{
+		delete g;
+		return false;
+	}
+	gsfListChildren(g);
+	m_Impl = g;
+	return true;
+}
+
+const std::vector<std::string> &CStorageOleIn::otherEntries() const
+{
+	static const std::vector<std::string> s_empty;
+	if (!m_Impl) return s_empty;
+	return static_cast<CGsfIn *>(m_Impl)->Others;
 }
 
 bool CStorageOleIn::isOpen() const { return m_Impl != NULL; }
@@ -906,6 +993,44 @@ void CStorageOleOut::addStreamSwap(const std::string &name, std::vector<uint8> &
 	CGsfOut *o = static_cast<CGsfOut *>(m_Impl);
 	o->Streams.push_back(std::pair<std::string, std::vector<uint8> >(name, std::vector<uint8>()));
 	o->Streams.back().second.swap(data);
+}
+
+bool CStorageOleOut::assemble(std::vector<uint8> &bytes)
+{
+	ensureGsfInit();
+	CGsfOut *o = static_cast<CGsfOut *>(m_Impl);
+	GsfOutput *output = gsf_output_memory_new();
+	if (!output) return false;
+	GsfOutfile *outfile = gsf_outfile_msole_new(output);
+	bool ok = outfile != NULL;
+	for (size_t i = 0; ok && i < o->Streams.size(); ++i)
+	{
+		GsfOutput *child = GSF_OUTPUT(gsf_outfile_new_child(outfile, o->Streams[i].first.c_str(), FALSE));
+		if (!child)
+		{
+			ok = false;
+			break;
+		}
+		if (!o->Streams[i].second.empty())
+			gsf_output_write(child, o->Streams[i].second.size(), &o->Streams[i].second[0]);
+		gsf_output_close(child);
+		g_object_unref(G_OBJECT(child));
+	}
+	if (ok && o->HaveClsid)
+		gsf_outfile_msole_set_class_id((GsfOutfileMSOle *)outfile, o->Clsid);
+	if (outfile)
+	{
+		gsf_output_close(GSF_OUTPUT(outfile));
+		g_object_unref(G_OBJECT(outfile));
+	}
+	if (ok)
+	{
+		const guint8 *data = gsf_output_memory_get_bytes(GSF_OUTPUT_MEMORY(output));
+		gsf_off_t size = gsf_output_size(output);
+		bytes.assign(data, data + (size_t)size);
+	}
+	g_object_unref(G_OBJECT(output));
+	return ok;
 }
 
 bool CStorageOleOut::write(const std::string &path)

@@ -4,6 +4,7 @@
  * \date 2012-08-22 08:57GMT
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 4.8
+ * \author Claude Opus 5.5
  * CParamBlock2
  */
 
@@ -110,21 +111,47 @@ public:
 		// Scalar constant payloads by kind (F[0] for float scalars, F[0..2] for color/point3)
 		float F[4];
 		sint32 I;
-		std::string S;      // string / filename
+		std::string S; // string / filename: the stored 8-bit bytes, without the terminator
+		bool StringNull; // string / filename stored as a null string (length -1, no bytes)
 
 		// Tab element values (reference-kind element types put the per-element value — a scene
 		// storage index, -1 = none — in TabI; 12-byte element types fill three TabF per element)
 		std::vector<sint32> TabI;
 		std::vector<float> TabF;
+		// STRING / FILENAME tab elements (variable size: flag, sint32 size including the
+		// terminator or -1 for a null string, bytes): the bytes without the terminator, and
+		// per element whether it was stored null. TabI/TabF stay empty for these.
+		std::vector<std::string> TabS;
+		std::vector<uint8> TabSNull;
+		// Every tab kind: per element the flag byte, and the byte offset of the element's value
+		// (after its flag) within Chunk. TabComplete is false when the record ended before the
+		// stored element count was reached.
+		std::vector<uint8> TabFlags;
+		std::vector<uint32> TabOff;
+		uint32 TabCount;
+		bool TabComplete;
 
 		// Internal: the owning raw chunk (0x000e) and the byte offset of the payload within it,
 		// for in-place modification. Not owned (the base container owns the chunk).
 		CStorageRaw *Chunk;
 		uint PayloadOff;
 
-		SParam() : Id(0), Type(0), HasConstant(false), RefBacked(false), RefSlot(-1), IsTab(false),
-			I(0), Chunk(nullptr)
-		    , PayloadOff(0) { F[0] = F[1] = F[2] = F[3] = 0.0f; }
+		SParam()
+		    : Id(0)
+		    , Type(0)
+		    , HasConstant(false)
+		    , RefBacked(false)
+		    , RefSlot(-1)
+		    , IsTab(false)
+		    , I(0)
+		    , StringNull(false)
+		    , TabCount(0)
+		    , TabComplete(false)
+		    , Chunk(nullptr)
+		    , PayloadOff(0)
+		{
+			F[0] = F[1] = F[2] = F[3] = 0.0f;
+		}
 
 		inline uint16 baseType() const { return (uint16)(Type & 0x07ff); }
 		static bool typeIsRefKind(uint16 type);
@@ -188,18 +215,46 @@ public:
 	//@}
 
 	//! \name In-place modify (rewrites the owning record's payload bytes; returns false on a
-	//! type mismatch or an unsupported/absent parameter). Only fixed-size scalar/color kinds are
-	//! writable so far; the chunk stays byte-exact for every unmodified parameter.
+	//! type mismatch or an unsupported/absent parameter). The chunk stays byte-exact for every
+	//! unmodified parameter.
 	//@{
 	bool setFloat(uint16 id, float v);
 	bool setInt(uint16 id, sint32 v);
 	bool setBool(uint16 id, bool v);
 	bool setColor(uint16 id, const float c[3]);
+
+	/// STRING / FILENAME constant. The stored form is { u32 length including the terminator,
+	/// bytes, 0 }. The bytes are 8-bit characters of the code page of the machine that saved the
+	/// file, which the file does not record: only 7-bit ASCII is written, a string with any other
+	/// character (or an embedded NUL, or invalid UTF-8) is refused with err set. An empty string
+	/// keeps the null form (length -1) when the parameter was stored null. The record grows or
+	/// shrinks; its header bytes are kept.
+	bool setString(uint16 id, const std::string &utf8, std::string &err);
+	/// Write the stored bytes as getString returned them (and the null form when \a null), for
+	/// restoring a value read from the same file. Refuses an embedded NUL.
+	bool setStringRaw(uint16 id, const std::string &bytes, bool null, std::string &err);
+	/// True when the string decodes as 7-bit ASCII (the only 8-bit content that has the same
+	/// meaning in every code page); out receives it as UTF-8. False (out empty) otherwise.
+	static bool stringToUtf8(const std::string &bytes, std::string &out);
+
+	/// Fixed-size tab elements, written in place (the element must be stored as an inline
+	/// constant, flag 0x40). BOOL tabs take 0/1, reference kinds (TEXMAP/MTL/NODE/REFTARG tabs,
+	/// stored as raw scene storage indices) take a storage index or -1 for none.
+	bool setTabBool(uint16 id, uint index, bool v);
+	bool setTabInt(uint16 id, uint index, sint32 v);
+	bool setTabFloat(uint16 id, uint index, float v);
+	bool setTabColor(uint16 id, uint index, const float c[3]);
+	bool setTabRefIndex(uint16 id, uint index, sint32 storageIndex);
 	//@}
 
-	/// Write-direction self-check: re-encode every fixed-size scalar/color parameter from its
-	/// decoded value and verify the bytes match the stored payload (proves the modify path
-	/// reproduces the original layout). Returns false and fills err on the first mismatch.
+	/// The 0x0003 container that immediately follows a TYPE_BITMAP record (the PBBitmap value),
+	/// NULL when the parameter is absent, not a bitmap, or not followed by a container.
+	CStorageContainer *bitmapContainer(uint16 id) const;
+
+	/// Write-direction self-check: re-encode every fixed-size scalar/color parameter, every
+	/// string, and every element of a completely decoded tab from its decoded value and verify
+	/// the bytes match the stored payload (proves the modify paths reproduce the original
+	/// layout). Returns false and fills err on the first mismatch.
 	bool selfTestReencode(std::string &err) const;
 
 protected:
@@ -209,6 +264,8 @@ protected:
 private:
 	void decodeModel();
 	SParam *findParamMutable(uint16 id);
+	SParam *findTabElement(uint16 id, uint index, uint elemSize);
+	bool writeStringPayload(SParam &p, const std::string &bytes, bool null);
 
 	bool m_HasHeader;
 	uint32 m_ScriptVersion;

@@ -5,6 +5,7 @@
  * \author Jan Boon (Kaetemi)
  * \author Claude Fable 5
  * \author Claude Opus 4.8
+ * \author Claude Opus 5.5
  * Typed classes for the builtin keyframe animation controllers.
  */
 
@@ -34,6 +35,7 @@
 #include <cstring>
 
 // NeL includes
+#include <nel/misc/common.h>
 #include <nel/misc/debug.h> // nlctassert
 
 // Project includes
@@ -204,6 +206,22 @@ bool CControlKeyFramerBase::range(sint32 &start, sint32 &end) const
 	if (m_Range->Value.size() != 8) return false;
 	memcpy(&start, nlVectorData(m_Range->Value), 4);
 	memcpy(&end, nlVectorData(m_Range->Value) + 4, 4);
+	return true;
+}
+
+bool CControlKeyFramerBase::setRange(sint32 start, sint32 end)
+{
+	if (!m_Range || m_Range->Value.size() != 8) return false;
+	memcpy(nlVectorData(m_Range->Value), &start, 4);
+	memcpy(nlVectorData(m_Range->Value) + 4, &end, 4);
+	return true;
+}
+
+bool CControlKeyFramerBase::writeKeyTable(const void *keys, uint count)
+{
+	if (!m_KeyTable) return false;
+	m_KeyTable->Value.resize((size_t)count * m_KeySize);
+	if (count) memcpy(nlVectorData(m_KeyTable->Value), keys, (size_t)count * m_KeySize);
 	return true;
 }
 
@@ -424,6 +442,95 @@ PMB_DEFINE_CONTROL_KEYFRAMER(CControlScaleTCB, "TCB Scale", "ControlScaleTCB", 0
 PMB_DEFINE_CONTROL_KEYFRAMER(CControlPoint3TCB, "TCB Point3", "ControlPoint3TCB", 0x00442314, PMB_SCLASS_CONTROL_POINT3, PMB_CTRL_DEFAULT_POINT3_CHUNK_ID, PMB_CTRL_KEYS_TCB_POS_CHUNK_ID, CStorageTCBPoint3Key)
 
 #undef PMB_DEFINE_CONTROL_KEYFRAMER
+
+////////////////////////////////////////////////////////////////////////
+// Key edits
+////////////////////////////////////////////////////////////////////////
+
+bool CControlFloatLinear::setKeys(const std::vector<CStorageLinFloatKey> &keys, std::string &err)
+{
+	if (!keyTable())
+	{
+		err = "the controller has no key table chunk";
+		return false;
+	}
+	if (keys.empty())
+	{
+		err = "a Linear Float controller keeps at least one key (making the parameter constant is a structural edit)";
+		return false;
+	}
+	for (size_t i = 1; i < keys.size(); ++i)
+	{
+		if (keys[i].Time <= keys[i - 1].Time)
+		{
+			err = "key times must be strictly increasing";
+			return false;
+		}
+	}
+	sint32 rs, re;
+	const bool hasRange = range(rs, re);
+	writeKeyTable(&keys[0], (uint)keys.size());
+	if (hasRange) setRange(keys[0].Time, keys[keys.size() - 1].Time);
+	return true;
+}
+
+bool CControlFloatLinear::setKeys(const std::vector<sint32> &times, const std::vector<float> &values, std::string &err)
+{
+	if (times.size() != values.size())
+	{
+		err = "as many key times as key values are needed";
+		return false;
+	}
+	const uint old = keyCount();
+	if (!old)
+	{
+		err = "the controller has no stored key to take the key flags from";
+		return false;
+	}
+	std::vector<CStorageLinFloatKey> keys(times.size());
+	for (size_t i = 0; i < times.size(); ++i)
+	{
+		keys[i].Time = times[i];
+		// The low four flag bits are the key selection state (0xf on keys stored selected, 0
+		// otherwise): an added key is not selected.
+		keys[i].Flags = i < old ? this->keys()[i].Flags : (this->keys()[old - 1].Flags & ~(uint32)0xf);
+		keys[i].Val = values[i];
+	}
+	return setKeys(keys, err);
+}
+
+bool CControlFloatBezier::setKeyValue(uint index, float value, std::string &err)
+{
+	if (index >= keyCount())
+	{
+		err = "no key " + NLMISC::toString(index);
+		return false;
+	}
+	CStorageBezFloatKey *k = (CStorageBezFloatKey *)nlVectorData(keyTable()->Value);
+	k[index].Val = value;
+	return true;
+}
+
+bool CControlFloatBezier::setKeyTime(uint index, sint32 time, std::string &err)
+{
+	const uint n = keyCount();
+	if (index >= n)
+	{
+		err = "no key " + NLMISC::toString(index);
+		return false;
+	}
+	CStorageBezFloatKey *k = (CStorageBezFloatKey *)nlVectorData(keyTable()->Value);
+	if ((index > 0 && time <= k[index - 1].Time) || (index + 1 < n && time >= k[index + 1].Time))
+	{
+		err = "a key time must stay between the times of its neighbours";
+		return false;
+	}
+	sint32 rs, re;
+	const bool hasRange = range(rs, re);
+	k[index].Time = time;
+	if (hasRange) setRange(k[0].Time, k[n - 1].Time);
+	return true;
+}
 
 } /* namespace BUILTIN */
 } /* namespace MAX */

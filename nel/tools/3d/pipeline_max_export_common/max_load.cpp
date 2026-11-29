@@ -3,6 +3,7 @@
  * \brief See max_load.h.
  * \author Jan Boon (Kaetemi)
  * \author Claude Fable 5
+ * \author Claude Opus 5.5
  */
 
 /*
@@ -38,6 +39,7 @@
 #include "../pipeline_max/storage_stream.h"
 #include "../pipeline_max/dll_directory.h"
 #include "../pipeline_max/class_directory_3.h"
+#include "../pipeline_max/config.h"
 #include "../pipeline_max/scene.h"
 #include "../pipeline_max/scene_class_registry.h"
 #include "../pipeline_max/builtin/builtin.h"
@@ -66,7 +68,7 @@ CSceneClassRegistry *sceneRegistry()
 	return registry;
 }
 
-bool loadMaxFile(const std::string &path, SLoadedMax &lm)
+bool loadMaxFile(const std::string &path, SLoadedMax &lm, bool loadConfig)
 {
 	CStorageOleIn in;
 	if (!in.open(path))
@@ -89,9 +91,22 @@ bool loadMaxFile(const std::string &path, SLoadedMax &lm)
 		delete dll;
 		return false;
 	}
+	CConfig *config = nullptr;
+	if (loadConfig)
+	{
+		std::vector<uint8> b;
+		if (in.readStream("Config", b))
+		{
+			config = new CConfig();
+			CStorageStream st(b);
+			config->serial(st);
+			config->parse(VersionUnknown);
+		}
+	}
 	lm.Dll = dll;
 	lm.Cd = cd;
 	lm.Scene = scene;
+	lm.Config = config;
 	return true;
 }
 

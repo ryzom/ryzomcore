@@ -1,0 +1,63 @@
+/**
+ * \file mtl_tests.h
+ * \brief The material census and the material write tests of pipeline_max_corpus_test.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ *
+ * --mtl-census prints one line per observed fact of the material graph of a .max file (scene
+ * version, NeL material script versions, stored script schemas, texmaps in NeL material slots,
+ * animated parameters on NeL materials and texture placements, string, name, bitmap path and
+ * controller layouts); mtl_census.py adds them up over a corpus. --mtl-null-save and
+ * --mtl-edit-test drive the document save helper of pipeline_max_export_common
+ * (max_document.h) and the edit helpers (max_material_edit.h) on a scratch copy of the file.
+ */
+
+/*
+ * Copyright (C) 2026  by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE.  If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#ifndef PIPELINE_MAX_CORPUS_TEST_MTL_TESTS_H
+#define PIPELINE_MAX_CORPUS_TEST_MTL_TESTS_H
+
+#include <nel/misc/types_nl.h>
+
+#include <string>
+
+namespace PIPELINE {
+namespace MAX {
+class CStorageOleIn;
+class CSceneClassRegistry;
+}
+}
+
+/// --mtl-census: print the census lines of one file. Returns 0, or 1 when the file could not be read.
+int mtlCensus(const std::string &maxFile, PIPELINE::MAX::CStorageOleIn &in, PIPELINE::MAX::CSceneClassRegistry *reg, bool verbose);
+
+/// --mtl-null-save: load through the document helper, save without an edit to a scratch copy in
+/// scratchDir, require every stream byte-identical. Returns 0 on success, 1 on failure.
+int mtlNullSave(const std::string &maxFile, const std::string &scratchDir, bool verbose);
+
+/// --mtl-edit-test: one surgical edit of every kind the file offers (name, string, bitmap path,
+/// texture reference, placement values, keys), each saved to a scratch copy, reloaded, read back,
+/// checked for locality, edited back and checked for identity with the original. Returns 0 on
+/// success, 1 on failure.
+int mtlEditTest(const std::string &maxFile, const std::string &scratchDir, bool verbose);
+
+#endif /* PIPELINE_MAX_CORPUS_TEST_MTL_TESTS_H */
+
+/* end of file */

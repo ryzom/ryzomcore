@@ -8,6 +8,7 @@
  * flow, and the glTF writer loads once and feeds all of its process flows the same instance.
  * \author Jan Boon (Kaetemi)
  * \author Claude Fable 5
+ * \author Claude Opus 5.5
  */
 
 /*
@@ -41,6 +42,7 @@ namespace PIPELINE {
 namespace MAX {
 class CDllDirectory;
 class CClassDirectory3;
+class CConfig;
 class CScene;
 class CSceneClassRegistry;
 }
@@ -53,9 +55,16 @@ struct SLoadedMax
 	PIPELINE::MAX::CDllDirectory *Dll;
 	PIPELINE::MAX::CClassDirectory3 *Cd;
 	PIPELINE::MAX::CScene *Scene;
-	SLoadedMax() : Dll(nullptr)
+	/// Only with loadConfig: the parsed Config stream (scripted plugin definitions), NULL when
+	/// the file has none
+	PIPELINE::MAX::CConfig *Config;
+	SLoadedMax()
+	    : Dll(nullptr)
 	    , Cd(nullptr)
-	    , Scene(nullptr) { }
+	    , Scene(nullptr)
+	    , Config(nullptr)
+	{
+	}
 };
 
 // One-time registry construction — the FULL class set (builtin + update1 + epoly + biped +
@@ -64,10 +73,11 @@ struct SLoadedMax
 // partial lists moved here).
 PIPELINE::MAX::CSceneClassRegistry *sceneRegistry();
 
-// Load and parse a .max file's DllDirectory/ClassDirectory3/Scene streams (VersionUnknown).
-// Returns false and leaves lm empty on failure. Caller owns the pointers (or use
-// loadMaxFileCached).
-bool loadMaxFile(const std::string &path, SLoadedMax &lm);
+// Load and parse a .max file's DllDirectory/ClassDirectory3/Scene streams (VersionUnknown), and
+// with loadConfig its Config stream (the stored scripted plugin definitions, see
+// CConfig::findScriptClass). Returns false and leaves lm empty on failure. Caller owns the
+// pointers (or use loadMaxFileCached).
+bool loadMaxFile(const std::string &path, SLoadedMax &lm, bool loadConfig = false);
 
 // Cached load, keyed by path (also caches failure). Used for XRef and interface files.
 SLoadedMax *loadMaxFileCached(const std::string &path);
