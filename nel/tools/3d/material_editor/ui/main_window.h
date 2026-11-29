@@ -39,6 +39,8 @@
 
 class CEditorSettings;
 class CFolderTreeModel;
+class CSessionController;
+class IDocumentSession;
 class CMaterialPanel;
 class CMaterialsPanel;
 class CModelListModel;
@@ -124,6 +126,13 @@ public:
 	/// The mark of a file in Models (clean, dirty, failed) and its explanation.
 	void setModelState(const QString &path, int state, const QString &detail);
 
+	/// The models open in a session: the window opens the selected model through it and shows it
+	/// (CSessionController). The session is not owned and must outlive the window's use of it.
+	void setSession(IDocumentSession *session);
+	CSessionController *controller() const { return m_Controller; }
+	/// The shown model in the title bar, with the mark of unsaved edits; an empty path shows none.
+	void setDocumentTitle(const QString &path, bool modified);
+
 	// --- actions
 	QAction *saveAction() const { return m_SaveAction; }
 	QAction *saveAllAction() const { return m_SaveAllAction; }
@@ -131,6 +140,8 @@ public:
 	QAction *undoAction() const { return m_UndoAction; }
 	QAction *redoAction() const { return m_RedoAction; }
 	QAction *frameAction() const { return m_FrameAction; }
+	QAction *playAction() const { return m_PlayAction; }
+	QAction *highlightAction() const { return m_HighlightAction; }
 	QComboBox *textureSetCombo() const { return m_TextureSet; }
 
 	// --- status bar
@@ -154,10 +165,13 @@ signals:
 	void saveAllRequested();
 	void revertRequested();
 	void projectChanged();
+	/// The window became the active window (files may have changed on disk meanwhile).
+	void windowActivated();
 
 protected:
 	void closeEvent(QCloseEvent *event) override;
 	void showEvent(QShowEvent *event) override;
+	void changeEvent(QEvent *event) override;
 
 private:
 	void createActions();
@@ -177,6 +191,7 @@ private:
 	void setLightDirection(float azimuth, float elevation);
 	void showAbout();
 	QString projectKey() const;
+	void updateTitle();
 
 	CEditorSettings *m_Settings;
 	TViewportDriver m_ActiveDriver;
@@ -214,6 +229,8 @@ private:
 	QAction *m_UndoAction = nullptr;
 	QAction *m_RedoAction = nullptr;
 	QAction *m_FrameAction = nullptr;
+	QAction *m_PlayAction = nullptr;
+	QAction *m_HighlightAction = nullptr;
 	QAction *m_ViewUndoAction = nullptr;
 	QAction *m_ViewRedoAction = nullptr;
 	QAction *m_BackgroundAction = nullptr;
@@ -233,6 +250,10 @@ private:
 	QLabel *m_ErrorLabel = nullptr;
 	QToolButton *m_DismissError = nullptr;
 	QString m_ErrorText;
+
+	CSessionController *m_Controller = nullptr;
+	QString m_DocumentPath;
+	bool m_DocumentModified = false;
 };
 
 #endif // NL_MATERIAL_EDITOR_MAIN_WINDOW_H

@@ -21,6 +21,7 @@ add_test_executable(nl_material_editor_shell_test
   ut_mtled_project.test.cpp
   ut_mtled_rollouts.test.cpp
   ut_mtled_scene.it.cpp
+  ut_mtled_session.test.cpp
   ut_mtled_settings.test.cpp
   ut_mtled_window.test.cpp
   ut_mtled_review.it.cpp

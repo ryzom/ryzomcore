@@ -28,6 +28,7 @@
 #include "ui/edit_interfaces.h"
 #include "ui/material_rollouts.h"
 #include "widgets/rollout.h"
+#include "widgets/rollout_layout.h"
 
 #include <QAction>
 #include <QFrame>
@@ -121,7 +122,14 @@ CMaterialPanel::CMaterialPanel(NLMTLUI::IRolloutStateStore *store, QWidget *pare
 	// the rollouts take the width of the panel when it is wider than the legacy one
 	m_Stack->setFillWidth(true);
 	m_Stack->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-	m_Rollouts = new CMaterialRollouts(m_Stack, scale, this);
+	// Qt's device independent pixels are the pixels of the legacy rollouts: the display scale is the
+	// device pixel ratio, which Qt applies (a scale from the logical dots per inch would apply it twice
+	// where Qt divides them by a scale factor)
+	const double layoutScale = scale > 0.0 ? scale : 1.0;
+	m_Rollouts = new CMaterialRollouts(m_Stack, layoutScale, this);
+	// wider than the legacy rollout up to the point where the longest texts of the script fit; a wider
+	// panel keeps the rollouts at the left, dense as they were
+	m_Stack->setMaximumContentWidth(qRound(NLMTLUI::CRolloutLayout::LegacyWidth * MaximumWidthFactor * layoutScale) + 8);
 	layout->addWidget(m_Stack, 1);
 
 	QHBoxLayout *buttons = new QHBoxLayout();

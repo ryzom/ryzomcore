@@ -2,9 +2,11 @@
 
 A Qt application that edits the NeL materials of the models in the graphics folder of a project:
 `.max` files in place, models of the other formats through a materials sidecar beside them. This
-directory holds the application shell: the window, the Browse and Models panels, the NeL view with
-the Zone Painter's navigation, material samples, settings and tests. Loading, editing and saving
-come in later stages through the seams listed below.
+directory holds the application: the window, the Browse and Models panels, the NeL view with the
+Zone Painter's navigation, the Materials grid, the Multi/Sub-Object panel, the Material panel with
+the rollouts of the NeL Material script, settings and tests. The panels and the view work on the
+interfaces of `ui/edit_interfaces.h`; the document side implements them (`ui/document_binding.*`
+over `doc/`), and `CMemorySession` is the implementation of the tests and of `--script`.
 
 ## Layout of the code
 
@@ -17,8 +19,10 @@ come in later stages through the seams listed below.
 | `theme.*`, `icons.*` | Fusion with the light, dark and system palettes; icons painted from code |
 | `app_log.*` | the log file in the per-user NeL application directory |
 | `script_runner.*` | `--script`: commands on the window without showing it |
-| `ui/` | `CMainWindow`, `CPanelFrame`, the Browse model (`CFolderTreeModel`), the Models model (`CModelListModel`, `model_formats`), the Materials panel (`CMaterialsPanel`, `CMaterialListModel`), the Material panel (`CMaterialPanel`) |
-| `viewport/` | `CViewportCore` (driver, scene, camera, lights, navigation; no Qt), `CViewportWidget` (the native widget), `CNavInput` (Qt input to `NL3D::CNavMouseListener`), `CSampleRenderer`, the test sphere |
+| `ui/` | `CMainWindow`, `CPanelFrame`, the Browse model (`CFolderTreeModel`), the Models model (`CModelListModel`, `model_formats`), the Materials panel (`CMaterialsPanel`, `CSampleSlotDelegate`, `CMaterialGridModel`), the Material panel (`CMaterialPanel`, `CMaterialRollouts`), the Multi/Sub-Object panel (`CMultiSubPanel`), the samples (`CSampleCache`), the session of open models in the window (`CSessionController`) |
+| `ui/edit_interfaces.h` | what the panels and the view need from a document: `IMaterialEditTarget` (one material), `IMaterialList` (the materials and the Multi/Sub-Object slots), `IEditorDocument` (one model), `IDocumentSession` (the open models) |
+| `ui/memory_document.*` | `CMemorySession`, `CMemoryDocument`: documents held in memory, for the tests and `--script`, and the editor's session while no loader is connected |
+| `viewport/` | `CViewportCore` (driver, scene, camera, lights, navigation; no Qt), `CViewportWidget` (the native widget), `CNavInput` (Qt input to `NL3D::CNavMouseListener`), `CSampleRenderer`, `CSceneBinding` (a document in the view), `buildPreviewMaterial` (textures from exactly the resolved files), the test sphere |
 | `widgets/` | the property widgets and dialogs (rollout layout, spinner, colour swatch, map button, Select Texture, Colour Selector); added by `CMakeLists.txt` when present |
 | `tests/` | `nl_material_editor_shell_test` (GoogleTest on the offscreen Qt platform) |
 
@@ -47,22 +51,24 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
   from them with Pillow (the externals' Python):
   `Image.open("nl_material_editor_256.png").save("nl_material_editor.ico", sizes=[(16,16), (20,20), (24,24), (32,32), (40,40), (48,48), (64,64), (128,128), (256,256)])`.
 
-## Where the later stages plug in
+## How the window works on documents
 
-| Stage | Seam |
+`CMainWindow::setSession(session)` makes a `CSessionController`, which binds an `IDocumentSession`
+to the window:
+
+| Part | What happens |
 |---|---|
-| Project configuration | `CProject` (`project.h`): read `graphics/nel.cfg` through `NLPIPELINE::CProjectConfig` (texture search paths, remapped extensions) where the comment marks it. |
-| Model formats | `modelFileExtensions()` (`ui/model_formats.cpp`): replace the provisional list after `max` with the extensions the importer reports. `isModelFileName` keeps sidecars (`*.materials.gltf`) out. |
-| Loading a model | `CMainWindow::modelActivated(path)` is emitted when a model is selected; nothing is loaded by the window. Load in a `--probe` child first (the `.max` library stops on input it does not expect); mark failures with `CMainWindow::setModelState(path, ModelFailed, reason)`. |
-| The scene | `CMainWindow::viewport()->core()`: `clear()` (also removes the test sphere), `addInstance(shape, matrix)` per node (the viewport keeps the shape in the driver's shape bank and removes it with its last instance), `instance(id)` for its materials, `frameAll()`, `selectTextureSet(n)`, `setAnimationTime(seconds)`. The scene API works before the driver exists: instances are made when it is created. |
-| Material samples | `viewport()->samples()` (`CSampleRenderer::renderImage(material, size, error)`): the material on a lit sphere, on the checker when blended or alpha tested, drawn with the view's driver into a render target. A sample is at most as large as the view's window; a null image comes back with the reason otherwise. |
-| Materials panel | implement `CMaterialListModel` (roles in `ui/material_list_model.h`) over the document and give it to `materialsPanel()->setModel()`; `materialSelected(id)` reports the selection. `CPlaceholderMaterialList` is the stand-in. |
-| Material panel | `materialPanel()->setTitle()`, `addRollout(widget)` in the script's rollout order, `clearRollouts()`. Revert and Save at its bottom follow `revertAction()` and `saveAction()`. |
-| Multi/Sub-Object | `setMultiSubContent(widget)`, `setMultiSubVisible(bool)`: the container under the view. |
-| Timeline | `setTimelineContent(widget)`, `setTimelineVisible(bool)`: the strip between the view and Multi/Sub-Object. |
-| Undo | add one `QUndoStack` per document to `undoGroup()` and make the open one active; Edit > Undo / Redo and the toolbar follow it. |
-| Saving | enable `saveAction()`, `saveAllAction()`, `revertAction()` (disabled with a tooltip until then) and connect `saveRequested()`, `saveAllRequested()`, `revertRequested()`; `setModelState(path, ModelDirty, ...)` marks unsaved files in Models. |
+| Opening | A model selected in Models is opened through the session (`open(path)`, in the background); Models marks it opening, then clean, or failed with the reason as tooltip; the status bar follows. Models opened before stay open with their undo stacks. |
+| Undo | One `QUndoStack` per document in `undoGroup()`, the shown model's active. An edit request with an interaction id merges into one step (`SInteraction`). |
+| Materials | `CMaterialGridModel` over `IMaterialList` in the grid; a Multi/Sub-Object opens its slots under the view; the selected (sub-)material's `IMaterialEditTarget` goes to the Material panel. A left click in the view selects the material under the cursor (`CSceneBinding::pick`). |
+| Material panel | `CMaterialRollouts` builds the script's rollouts from the catalogue and binds them to the target; Select Texture opens with the session's folders (`ITextureChooser`). The rollouts take the panel's width up to 1.4 times the legacy width. |
+| View | `CSceneBinding`: the document's nodes, live materials, texture sets, the flash of the selection (View > Highlight Selection), the default animations (Play). |
+| Saving | Save, Save All and Revert act on the documents, disabled with the reason as tooltip; dirty models have a star in Models and in the title bar; closing asks once for every unsaved model (Save All, Discard, Cancel); a file changed on disk shows a bar at the top of the Material panel (Reload, Overwrite). |
 | Errors | `showError(text)` keeps a message in the status bar (and the log) until dismissed; `showHint(text)` is a passing message. |
+
+Still open as seams: the project configuration (`CProject`, `project.h`: `graphics/nel.cfg` through
+`NLPIPELINE::CProjectConfig`), the model formats (`modelFileExtensions()` in `ui/model_formats.cpp`),
+and the timeline (`setTimelineContent(widget)`, `setTimelineVisible(bool)`).
 
 ## The view
 
@@ -87,5 +93,7 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
 
 `nl_material_editor_shell_test` runs on the offscreen Qt platform. Scratch trees are made under
 `tests/scratch` of the build tree; pictures of the window and of the drivers' output go to
-`tests/screenshots` there. The view test draws with each driver into a child of a top level window
-that is never shown (Windows); a driver whose library is not built is skipped with the reason.
+`tests/screenshots` there, the review pictures of the panels to `review` of the build tree. The view
+tests draw with each driver into a child of a top level window that is never shown (Windows); the
+test target depends on the driver libraries of the build, so a driver is skipped only when the build
+does not configure it.

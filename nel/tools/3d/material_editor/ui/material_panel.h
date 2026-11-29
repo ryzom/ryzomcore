@@ -56,8 +56,11 @@ class CMaterialPanel : public QWidget
 	Q_OBJECT
 
 public:
+	/// How much wider than the legacy rollout the rollouts become in a wide panel.
+	static constexpr double MaximumWidthFactor = 1.4;
+
 	/// The open state of each rollout is kept in the store (not owned; may be null). scale: of the rollout
-	/// layouts, 0 follows the screen.
+	/// layouts; 0 is 1, the display scale being the device pixel ratio Qt applies.
 	explicit CMaterialPanel(NLMTLUI::IRolloutStateStore *store, QWidget *parent = nullptr, double scale = 0.0);
 	~CMaterialPanel() override;
 

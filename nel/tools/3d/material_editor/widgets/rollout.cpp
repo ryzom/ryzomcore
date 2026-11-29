@@ -317,6 +317,11 @@ CRollout *CRolloutStack::rollout(const QString &title) const
 	return nullptr;
 }
 
+void CRolloutStack::setMaximumContentWidth(int pixels)
+{
+	m_Container->setMaximumWidth(pixels > 0 ? pixels : QWIDGETSIZE_MAX);
+}
+
 void CRolloutStack::onScrollRequested(int delta)
 {
 	QScrollBar *bar = verticalScrollBar();

@@ -42,6 +42,8 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   ui/panel_frame.h
   ui/sample_cache.cpp
   ui/sample_cache.h
+  ui/session_controller.cpp
+  ui/session_controller.h
   viewport/nav_input.cpp
   viewport/nav_input.h
   viewport/preview_material.cpp

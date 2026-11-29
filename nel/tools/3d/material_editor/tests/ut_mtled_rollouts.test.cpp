@@ -584,8 +584,13 @@ TEST(CUTMtledRollouts, widerPanelsShowTheLongerTexts)
 	f.Panel.resize(520, 1000);
 	processEvents();
 	const int wide = layout->placement("btSetAlphaAdd").ControlRect.width();
-	EXPECT_GT(wide, narrow + 40);
-	EXPECT_GE(layout->parentWidget()->width(), 480);
+	EXPECT_GT(wide, narrow + 30);
+	// up to the width where the longest texts fit, and no further: the rollouts stay dense
+	EXPECT_GE(layout->parentWidget()->width(), 440);
+	EXPECT_LE(layout->parentWidget()->width(), qRound(NLMTLUI::CRolloutLayout::LegacyWidth * CMaterialPanel::MaximumWidthFactor) + 8);
+	f.Panel.resize(900, 1000);
+	processEvents();
+	EXPECT_LE(layout->parentWidget()->width(), qRound(NLMTLUI::CRolloutLayout::LegacyWidth * CMaterialPanel::MaximumWidthFactor) + 8);
 	// never narrower than the legacy rollout
 	f.Panel.resize(240, 1000);
 	processEvents();

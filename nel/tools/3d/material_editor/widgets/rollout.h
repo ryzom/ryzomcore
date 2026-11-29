@@ -132,6 +132,8 @@ public:
 	void setStateStore(IRolloutStateStore *store) { m_Store = store; }
 	/// The content of the rollouts added from now on takes their width (CRollout::setFillWidth)
 	void setFillWidth(bool fill) { m_FillWidth = fill; }
+	/// The rollouts are at most this wide, at the left of a wider stack (0: as wide as the stack)
+	void setMaximumContentWidth(int pixels);
 
 	/// Adds a rollout at the end. The state comes from the store when there is one, else from openByDefault.
 	/// \return the rollout, which the stack owns, with the content it now owns

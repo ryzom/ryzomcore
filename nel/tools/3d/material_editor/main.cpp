@@ -39,6 +39,7 @@
 #include "script_runner.h"
 #include "theme.h"
 #include "ui/main_window.h"
+#include "ui/memory_document.h"
 
 #include <nel/misc/app_context.h>
 
@@ -148,8 +149,14 @@ int main(int argc, char *argv[])
 	if (!commandLine.Driver.isEmpty())
 		viewportDriverFromName(commandLine.Driver.toStdString(), driver);
 
+	// the models open in this run; until the loaders are connected, the memory session (which opens
+	// only what --script prepares)
+	CMemorySession session;
 	CMainWindow window(&settings, driver);
+	window.setSession(&session);
 	window.setProject(CProject::discover(commandLine.Open, commandLine.Root, commandLine.Graphics));
+	// the free entry of the Select Texture dialog browses the graphics folder
+	session.setTextureBrowseBase(window.project().graphics());
 	if (!logged)
 		window.showError(QString::fromUtf8(logError.c_str()));
 	if (!commandLine.Open.isEmpty() && window.project().canBrowse() && !window.openPath(commandLine.Open, error))
