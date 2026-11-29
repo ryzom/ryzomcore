@@ -25,12 +25,15 @@
  */
 
 #include "ui/material_panel.h"
+#include "ui/edit_interfaces.h"
+#include "ui/material_rollouts.h"
+#include "widgets/rollout.h"
 
 #include <QAction>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
-#include <QScrollArea>
 #include <QVBoxLayout>
 
 namespace {
@@ -53,7 +56,7 @@ void bindButton(QPushButton *button, QAction *action)
 
 } // namespace
 
-CMaterialPanel::CMaterialPanel(QWidget *parent)
+CMaterialPanel::CMaterialPanel(NLMTLUI::IRolloutStateStore *store, QWidget *parent, double scale)
     : QWidget(parent)
 {
 	QVBoxLayout *layout = new QVBoxLayout(this);
@@ -68,23 +71,58 @@ CMaterialPanel::CMaterialPanel(QWidget *parent)
 	m_Title->setFont(font);
 	layout->addWidget(m_Title);
 
-	m_Scroll = new QScrollArea(this);
-	m_Scroll->setObjectName("rolloutScroll");
-	m_Scroll->setWidgetResizable(true);
-	m_Scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-	m_Scroll->setFrameShape(QFrame::NoFrame);
-	m_Rollouts = new QWidget(m_Scroll);
-	m_RolloutLayout = new QVBoxLayout(m_Rollouts);
-	m_RolloutLayout->setContentsMargins(0, 0, 0, 0);
-	m_RolloutLayout->setSpacing(2);
-	m_Placeholder = new QLabel("Select a material in the Materials panel or in the view.", m_Rollouts);
+	m_Message = new QLabel(this);
+	m_Message->setObjectName("materialMessage");
+	m_Message->setWordWrap(true);
+	m_Message->setTextInteractionFlags(Qt::TextSelectableByMouse);
+	m_Message->setTextFormat(Qt::PlainText);
+	m_Message->hide();
+	layout->addWidget(m_Message);
+
+	// the file changed on disk: inline, not a dialog
+	m_DiskBar = new QFrame(this);
+	m_DiskBar->setObjectName("diskBar");
+	m_DiskBar->setFrameShape(QFrame::StyledPanel);
+	m_DiskBar->setAutoFillBackground(true);
+	QPalette barPalette = m_DiskBar->palette();
+	const bool dark = barPalette.color(QPalette::Window).lightness() < 128;
+	barPalette.setColor(QPalette::Window, dark ? QColor(0x5A, 0x48, 0x20) : QColor(0xFF, 0xF1, 0xC4));
+	m_DiskBar->setPalette(barPalette);
+	QHBoxLayout *bar = new QHBoxLayout(m_DiskBar);
+	bar->setContentsMargins(6, 4, 6, 4);
+	bar->setSpacing(6);
+	m_DiskText = new QLabel(m_DiskBar);
+	m_DiskText->setWordWrap(true);
+	m_Reload = new QPushButton("Reload", m_DiskBar);
+	m_Reload->setObjectName("reloadButton");
+	m_Reload->setToolTip("Load the file again from disk; the edits made here are dropped");
+	m_Overwrite = new QPushButton("Overwrite", m_DiskBar);
+	m_Overwrite->setObjectName("overwriteButton");
+	m_Overwrite->setToolTip("Save the edits made here over the file on disk");
+	bar->addWidget(m_DiskText, 1);
+	bar->addWidget(m_Reload);
+	bar->addWidget(m_Overwrite);
+	m_DiskBar->hide();
+	layout->addWidget(m_DiskBar);
+	connect(m_Reload, &QPushButton::clicked, this, &CMaterialPanel::reloadRequested);
+	connect(m_Overwrite, &QPushButton::clicked, this, &CMaterialPanel::overwriteRequested);
+
+	m_Placeholder = new QLabel("Select a material in the Materials panel or in the view.", this);
+	m_Placeholder->setObjectName("materialPlaceholder");
 	m_Placeholder->setWordWrap(true);
 	m_Placeholder->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
 	m_Placeholder->setForegroundRole(QPalette::PlaceholderText);
-	m_RolloutLayout->addWidget(m_Placeholder);
-	m_RolloutLayout->addStretch(1);
-	m_Scroll->setWidget(m_Rollouts);
-	layout->addWidget(m_Scroll, 1);
+	layout->addWidget(m_Placeholder);
+
+	m_Stack = new NLMTLUI::CRolloutStack(this);
+	m_Stack->setObjectName("rolloutScroll");
+	m_Stack->setName("material");
+	m_Stack->setStateStore(store);
+	// the rollouts take the width of the panel when it is wider than the legacy one
+	m_Stack->setFillWidth(true);
+	m_Stack->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+	m_Rollouts = new CMaterialRollouts(m_Stack, scale, this);
+	layout->addWidget(m_Stack, 1);
 
 	QHBoxLayout *buttons = new QHBoxLayout();
 	buttons->addStretch(1);
@@ -96,9 +134,58 @@ CMaterialPanel::CMaterialPanel(QWidget *parent)
 	buttons->addWidget(m_Save);
 	layout->addLayout(buttons);
 
-	setTitle(QString());
 	m_Revert->setEnabled(false);
 	m_Save->setEnabled(false);
+	updateState();
+}
+
+CMaterialPanel::~CMaterialPanel()
+{
+}
+
+void CMaterialPanel::setTarget(IMaterialEditTarget *target)
+{
+	if (m_Target)
+		disconnect(m_Target, nullptr, this, nullptr);
+	m_Target = target;
+	if (target)
+	{
+		connect(target, &IMaterialEditTarget::stateChanged, this, &CMaterialPanel::updateState);
+		connect(target, &IMaterialEditTarget::paramsChanged, this, &CMaterialPanel::updateState);
+		connect(target, &QObject::destroyed, this, [this]() { setTarget(nullptr); });
+	}
+	m_Rollouts->setTarget(target);
+	updateState();
+}
+
+void CMaterialPanel::updateState()
+{
+	if (!m_Target)
+	{
+		setTitle(QString());
+		m_Message->hide();
+		m_Message->clear();
+		m_Placeholder->show();
+		m_Rollouts->setRolloutsVisible(false);
+		return;
+	}
+	m_Placeholder->hide();
+	setTitle(m_Target->title());
+	const QString reason = m_Target->readOnlyReason();
+	const QStringList problems = m_Target->problems();
+	QStringList lines;
+	if (!reason.isEmpty())
+		lines << reason;
+	lines << problems;
+	m_Message->setText(lines.join("\n"));
+	m_Message->setVisible(!lines.isEmpty());
+	const bool dark = palette().color(QPalette::Window).lightness() < 128;
+	QPalette messagePalette = m_Message->palette();
+	messagePalette.setColor(QPalette::WindowText,
+	    !reason.isEmpty() ? (dark ? QColor(0xF0, 0xC0, 0x60) : QColor(0x90, 0x58, 0x00)) : (dark ? QColor(0xFF, 0x90, 0x90) : QColor(0xB0, 0x20, 0x20)));
+	m_Message->setPalette(messagePalette);
+	// a material of another class has no NeL parameters to show
+	m_Rollouts->setRolloutsVisible(m_Target->params().Kind == NLMTL::MaterialNel);
 }
 
 void CMaterialPanel::setTitle(const QString &title)
@@ -111,31 +198,20 @@ QString CMaterialPanel::title() const
 	return m_Title->text();
 }
 
-void CMaterialPanel::addRollout(QWidget *rollout)
+QString CMaterialPanel::messageText() const
 {
-	// above the stretch
-	m_RolloutLayout->insertWidget(m_RolloutLayout->count() - 1, rollout);
-	m_Placeholder->hide();
+	return m_Message->isHidden() ? QString() : m_Message->text();
 }
 
-void CMaterialPanel::clearRollouts()
+void CMaterialPanel::setDiskChanged(bool changed, const QString &fileName)
 {
-	while (rolloutCount() > 0)
-		delete rolloutAt(0);
-	m_Placeholder->show();
+	m_DiskText->setText(QString("%1 changed on disk since it was loaded.").arg(fileName.isEmpty() ? QString("The file") : fileName));
+	m_DiskBar->setVisible(changed);
 }
 
-int CMaterialPanel::rolloutCount() const
+bool CMaterialPanel::isDiskBarVisible() const
 {
-	// the placeholder and the stretch are not rollouts
-	return m_RolloutLayout->count() - 2;
-}
-
-QWidget *CMaterialPanel::rolloutAt(int index) const
-{
-	if (index < 0 || index >= rolloutCount())
-		return nullptr;
-	return m_RolloutLayout->itemAt(index + 1)->widget();
+	return !m_DiskBar->isHidden();
 }
 
 void CMaterialPanel::setActions(QAction *revert, QAction *save)

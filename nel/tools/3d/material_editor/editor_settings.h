@@ -83,6 +83,9 @@ public:
 	/// Writes what is pending to the store.
 	void sync();
 
+	/// The store, for the parts that keep their own keys in it (the open rollouts).
+	QSettings *store() const { return m_Store; }
+
 signals:
 	void changed();
 

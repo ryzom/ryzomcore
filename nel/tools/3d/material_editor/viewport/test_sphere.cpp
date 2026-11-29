@@ -28,10 +28,12 @@
 #include "viewport/test_sphere.h"
 
 #include <nel/misc/common.h>
+#include <nel/misc/debug.h>
 
 #include <nel/3d/material.h>
 #include <nel/3d/mesh.h>
 
+#include <algorithm>
 #include <cmath>
 
 void buildSphereGeometry(float radius, uint slices, uint stacks, SSphereGeometry &geometry)
@@ -90,6 +92,12 @@ NL3D::CMaterial testObjectMaterial()
 
 NL3D::CMesh *buildSphereMesh(float radius, uint slices, uint stacks, const NL3D::CMaterial &material)
 {
+	return buildBandedSphereMesh(radius, slices, stacks, std::vector<NL3D::CMaterial>(1, material));
+}
+
+NL3D::CMesh *buildBandedSphereMesh(float radius, uint slices, uint stacks, const std::vector<NL3D::CMaterial> &materials)
+{
+	nlassert(!materials.empty());
 	SSphereGeometry geometry;
 	buildSphereGeometry(radius, slices, stacks, geometry);
 
@@ -103,10 +111,16 @@ NL3D::CMesh *buildSphereMesh(float radius, uint slices, uint stacks, const NL3D:
 	build.Vertices = geometry.Positions;
 	const size_t triangles = geometry.Indices.size() / 3;
 	build.Faces.resize(triangles);
+	const uint bands = (uint)materials.size();
 	for (size_t t = 0; t < triangles; ++t)
 	{
 		NL3D::CMesh::CFace &face = build.Faces[t];
-		face.MaterialId = 0;
+		// the band of the triangle's centre, from the north pole
+		const float z = (geometry.Positions[geometry.Indices[t * 3]].z + geometry.Positions[geometry.Indices[t * 3 + 1]].z
+		                    + geometry.Positions[geometry.Indices[t * 3 + 2]].z)
+		    / (3.f * radius);
+		const float down = acosf(std::max(-1.f, std::min(1.f, z))) / (float)NLMISC::Pi;
+		face.MaterialId = (sint32)std::min(bands - 1, (uint)(down * (float)bands));
 		face.SmoothGroup = 1;
 		for (uint k = 0; k < 3; ++k)
 		{
@@ -118,7 +132,7 @@ NL3D::CMesh *buildSphereMesh(float radius, uint slices, uint stacks, const NL3D:
 	}
 
 	NL3D::CMeshBase::CMeshBaseBuild base;
-	base.Materials.push_back(material);
+	base.Materials = materials;
 
 	NL3D::CMesh *mesh = new NL3D::CMesh();
 	mesh->build(base, build);

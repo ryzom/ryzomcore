@@ -35,6 +35,8 @@
 #include <QMainWindow>
 #include <QString>
 
+#include <memory>
+
 class CEditorSettings;
 class CFolderTreeModel;
 class CMaterialPanel;
@@ -55,6 +57,10 @@ class QStackedWidget;
 class QToolButton;
 class QTreeView;
 class QUndoGroup;
+
+namespace NLMTLUI {
+class CSettingsRolloutStateStore;
+}
 
 /**
  * The window owns the panels and the actions; the later stages fill the panels through the
@@ -196,6 +202,7 @@ private:
 	CPanelFrame *m_TimelineFrame = nullptr;
 	CPanelFrame *m_MultiSubFrame = nullptr;
 	CMaterialPanel *m_MaterialPanel = nullptr;
+	std::unique_ptr<NLMTLUI::CSettingsRolloutStateStore> m_RolloutStates;
 	CPanelFrame *m_MaterialFrame = nullptr;
 
 	// actions

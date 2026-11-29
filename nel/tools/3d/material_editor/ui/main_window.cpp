@@ -62,6 +62,7 @@
 #include "ui/model_list_model.h"
 #include "ui/panel_frame.h"
 #include "viewport/viewport_widget.h"
+#include "widgets/rollout.h"
 
 #include <nel/misc/debug.h>
 
@@ -326,7 +327,8 @@ void CMainWindow::createPanels()
 	m_Centre->setStretchFactor(2, 0);
 
 	// right: Material
-	m_MaterialPanel = new CMaterialPanel();
+	m_RolloutStates.reset(new NLMTLUI::CSettingsRolloutStateStore(m_Settings->store()));
+	m_MaterialPanel = new CMaterialPanel(m_RolloutStates.get());
 	m_MaterialPanel->setActions(m_RevertAction, m_SaveAction);
 	m_MaterialFrame = new CPanelFrame("Material", m_MaterialPanel);
 	m_MaterialFrame->setObjectName("materialPanel");

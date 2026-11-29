@@ -127,6 +127,7 @@ struct CRolloutLayout::SNode
 	QList<QWidget *> Items; ///< the buttons of radio buttons
 	int Columns = 1; ///< of radio buttons
 	bool IsGroup = false;
+	bool Collapsed = false; ///< left out of the arrangement (setCollapsed)
 	CGroupBox *Box = nullptr;
 	std::vector<std::unique_ptr<SNode>> Children;
 
@@ -211,6 +212,59 @@ void CRolloutLayout::setRolloutWidth(int pixels)
 {
 	m_RolloutWidth = pixels;
 	invalidate();
+}
+
+void CRolloutLayout::setFillWidth(bool fill)
+{
+	if (fill == m_FillWidth)
+		return;
+	m_FillWidth = fill;
+	// the panel follows the width it is given and is never narrower than the arrangement of the script
+	setSizeConstraint(fill ? QLayout::SetMinimumSize : QLayout::SetFixedSize);
+	invalidate();
+}
+
+CRolloutLayout::SNode *CRolloutLayout::findNode(const QString &id) const
+{
+	struct SFinder
+	{
+		static SNode *find(const std::vector<std::unique_ptr<SNode>> &nodes, const QString &id)
+		{
+			for (const std::unique_ptr<SNode> &node : nodes)
+			{
+				if (node->Id == id)
+					return node.get();
+				if (node->IsGroup)
+					if (SNode *found = find(node->Children, id))
+						return found;
+			}
+			return nullptr;
+		}
+	};
+	return SFinder::find(m_Roots, id);
+}
+
+void CRolloutLayout::setCollapsed(const QString &id, bool collapsed)
+{
+	SNode *node = findNode(id);
+	if (!node || node->IsGroup || node->Collapsed == collapsed)
+		return;
+	node->Collapsed = collapsed;
+	if (node->Widget)
+		node->Widget->setVisible(!collapsed);
+	if (node->Caption)
+		node->Caption->setVisible(!collapsed);
+	for (QWidget *item : node->Items)
+		item->setVisible(!collapsed);
+	invalidate();
+	if (parentWidget())
+		parentWidget()->updateGeometry();
+}
+
+bool CRolloutLayout::isCollapsed(const QString &id) const
+{
+	const SNode *node = findNode(id);
+	return node && node->Collapsed;
 }
 
 CRolloutLayout::SNode *CRolloutLayout::newNode(TKind kind, const QString &id, const SAttrs &a)
@@ -512,10 +566,22 @@ QSize CRolloutLayout::minimumSize() const
 	return sizeHint();
 }
 
+bool CRolloutLayout::hasHeightForWidth() const
+{
+	return m_FillWidth;
+}
+
+int CRolloutLayout::heightForWidth(int width) const
+{
+	// never narrower than the script's arrangement
+	computeLayout(std::max(width, rolloutWidth()));
+	return m_ComputedHeight;
+}
+
 void CRolloutLayout::setGeometry(const QRect &rect)
 {
 	QLayout::setGeometry(rect);
-	computeLayout(rect.width());
+	computeLayout(m_FillWidth ? std::max(rect.width(), rolloutWidth()) : rect.width());
 	applyGeometry(m_Roots, rect.topLeft());
 }
 
@@ -523,6 +589,8 @@ void CRolloutLayout::applyGeometry(const std::vector<std::unique_ptr<SNode>> &no
 {
 	for (const std::unique_ptr<SNode> &node : nodes)
 	{
+		if (node->Collapsed)
+			continue;
 		if (node->IsGroup)
 		{
 			if (node->Box)
@@ -972,9 +1040,9 @@ int CRolloutLayout::layoutList(const std::vector<std::unique_ptr<SNode>> &nodes,
 	while (i < nodes.size())
 	{
 		SNode *node = nodes[i].get();
-		if (!node->IsGroup && !node->Widget)
+		if (!node->IsGroup && (!node->Widget || node->Collapsed))
 		{
-			// the widget was taken out of the layout
+			// the widget was taken out of the layout, or is collapsed
 			++i;
 			continue;
 		}
@@ -993,7 +1061,7 @@ int CRolloutLayout::layoutList(const std::vector<std::unique_ptr<SNode>> &nodes,
 		++i;
 		while (int(row.size()) < across && i < nodes.size() && !nodes[i]->IsGroup)
 		{
-			if (nodes[i]->Widget)
+			if (nodes[i]->Widget && !nodes[i]->Collapsed)
 				row.push_back(nodes[i].get());
 			++i;
 		}

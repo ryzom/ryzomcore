@@ -16,6 +16,8 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   script_runner.h
   theme.cpp
   theme.h
+  ui/edit_interfaces.cpp
+  ui/edit_interfaces.h
   ui/folder_tree_model.cpp
   ui/folder_tree_model.h
   ui/main_window.cpp
@@ -24,8 +26,12 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   ui/material_list_model.h
   ui/material_panel.cpp
   ui/material_panel.h
+  ui/material_rollouts.cpp
+  ui/material_rollouts.h
   ui/materials_panel.cpp
   ui/materials_panel.h
+  ui/memory_document.cpp
+  ui/memory_document.h
   ui/model_formats.cpp
   ui/model_formats.h
   ui/model_list_model.cpp
@@ -34,6 +40,8 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   ui/panel_frame.h
   viewport/nav_input.cpp
   viewport/nav_input.h
+  viewport/preview_material.cpp
+  viewport/preview_material.h
   viewport/sample_renderer.cpp
   viewport/sample_renderer.h
   viewport/test_sphere.cpp
@@ -47,8 +55,9 @@ SET(NL_MATERIAL_EDITOR_SOURCES
 )
 
 ADD_LIBRARY(nl_material_editor_lib STATIC ${NL_MATERIAL_EDITOR_SOURCES})
-TARGET_INCLUDE_DIRECTORIES(nl_material_editor_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-TARGET_LINK_LIBRARIES(nl_material_editor_lib PUBLIC NeL::misc NeL::3d Qt::Core Qt::Gui Qt::Widgets)
+# "nel_material/..." for the NeL Material library beside this directory
+TARGET_INCLUDE_DIRECTORIES(nl_material_editor_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/..)
+TARGET_LINK_LIBRARIES(nl_material_editor_lib PUBLIC nl_material_editor_widgets nel_material NeL::misc NeL::3d NeL::pipeline Qt::Core Qt::Gui Qt::Widgets)
 TARGET_COMPILE_FEATURES(nl_material_editor_lib PUBLIC cxx_std_17)
 NL_DEFAULT_PROPS(nl_material_editor_lib "NeL, Tools, 3D: Material Editor Library")
 
@@ -62,9 +71,7 @@ NL_ADD_RUNTIME_FLAGS(nl_material_editor)
 INSTALL(TARGETS nl_material_editor RUNTIME DESTINATION ${NL_BIN_PREFIX} COMPONENT tools3d)
 
 # the property widgets and the dialogs, a directory of their own
-IF(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/widgets/CMakeLists.txt)
-  ADD_SUBDIRECTORY(widgets)
-ENDIF()
+ADD_SUBDIRECTORY(widgets)
 
 IF(WITH_NEL_TESTS)
   ADD_SUBDIRECTORY(tests)
