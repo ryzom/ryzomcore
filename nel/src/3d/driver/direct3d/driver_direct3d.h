@@ -2833,8 +2833,6 @@ public:
 	void						forgetLightTableEntries(uint first, uint end);
 	/// No slot holds what setLights() set it up with
 	void						forgetLightTableSlots();
-	// clang-format on
-	// clang-format off
 	// methods to enable / disable DX light, without affecting _LightMapDynamicLight*, or _UserLight0*
 	void			setLightInternal(uint8 num, const CLight& light);
 	void			enableLightInternal(uint8 num, bool enable);

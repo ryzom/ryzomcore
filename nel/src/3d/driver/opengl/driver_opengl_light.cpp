@@ -553,7 +553,7 @@ void			CDriverGL::setupLightMapDynamicLighting(bool enable)
 }
 
 // ***************************************************************************
-uint32			CDriverGL::profileSetupedLights() const
+uint32 CDriverGL::profileSetupedLights() const
 {
 	H_AUTO_OGL(CDriverGL_profileSetupedLights)
 	return m_NbSetupLightCall;

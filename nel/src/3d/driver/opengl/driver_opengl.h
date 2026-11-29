@@ -1421,16 +1421,16 @@ private:
 
 	/// \name Profiling
 	// @{
+	// clang-format off
 	CPrimitiveProfile									_PrimitiveProfileIn;
 	CPrimitiveProfile									_PrimitiveProfileOut;
 	uint32												_AllocatedTextureMemory;
 	uint32												_NbSetupMaterialCall;
-	// clang-format off
 	uint32												_NbSetupModelMatrixCall;
 	uint32												m_NbSetupLightCall;
-	// clang-format on
 	bool												_SumTextureMemoryUsed;
 	std::vector<CTextureDrvInfosGL *>					_TextureUsed;
+	// clang-format on
 	uint							computeMipMapMemoryUsage(uint w, uint h, GLint glfmt) const;
 
 	// VBHard Lock Profiling

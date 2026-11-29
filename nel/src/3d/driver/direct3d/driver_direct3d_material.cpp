@@ -404,8 +404,9 @@ bool CDriverD3D::setupMaterial(CMaterial &mat)
 			{
 				delete pShader->FXCache;
 				pShader->FXCache = NULL;
-				// See if material actually needs a fx cache
-				if (mat.getShader() != CMaterial::Specular && mat.getShader() != CMaterial::Normal)
+				// See if material actually needs a fx cache: the materials of the normal, specular and user color
+				// shaders are drawn without an effect
+				if (mat.getShader() != CMaterial::Specular && mat.getShader() != CMaterial::Normal && mat.getShader() != CMaterial::UserColor)
 				{
 					pShader->FXCache = new CFXCache;
 				}
