@@ -121,9 +121,15 @@ if (WITH_3D)
         endif ()
     endforeach ()
     # Once more for each driver alone: the vertex programs of the wind tree are drawn by one driver of a process only
-    foreach (driver OpenGl OpenGl3 Direct3d)
-        add_test(NAME nel_3d_light_table_it_${driver} COMMAND nel_3d_light_table_it --gtest_filter=*/${driver})
-    endforeach ()
+    if (WITH_DRIVER_OPENGL)
+        add_test(NAME nel_3d_light_table_it_OpenGl COMMAND nel_3d_light_table_it --gtest_filter=*/OpenGl)
+    endif ()
+    if (WITH_DRIVER_OPENGL3)
+        add_test(NAME nel_3d_light_table_it_OpenGl3 COMMAND nel_3d_light_table_it --gtest_filter=*/OpenGl3)
+    endif ()
+    if (WIN32 AND WITH_DRIVER_DIRECT3D)
+        add_test(NAME nel_3d_light_table_it_Direct3d COMMAND nel_3d_light_table_it --gtest_filter=*/Direct3d)
+    endif ()
 
     # The look-at particles of a system that is animated when it is not drawn, with every 3D driver of the build
     add_test_executable(nel_3d_particle_it
