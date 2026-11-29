@@ -332,8 +332,11 @@ bool CDriverD3D::setupMaterial(CMaterial &mat)
 	}
 	pShader = static_cast<CMaterialDrvInfosD3D*>((IMaterialDrvInfos*)(mat._MatDrvInfo));
 
-	// Now we can get the supported shader from the cache.
+	// Now we can get the supported shader from the cache. The user color shader is the normal shader with the
+	// texture environments that CMaterial::setShader() gives it, which legacy OpenGL draws the normal way too
 	CMaterial::TShader matShader = _PixelProgramUser ? CMaterial::Program : mat.getShader();
+	if (matShader == CMaterial::UserColor)
+		matShader = CMaterial::Normal;
 
 	if (_CurrentMaterialSupportedShader != CMaterial::Normal)
 	{
