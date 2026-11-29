@@ -492,7 +492,7 @@ void methodCapabilities(CEditorCtrl &ctrl, CCtrlCall &call)
 		};
 		const SCapability capabilities[] = { { "backend_save", c.CanSave, &c.SaveUnavailable }, { "rename", c.CanRename, &c.RenameUnavailable },
 			{ "edit_sub_materials", c.CanEditSubMaterials, &c.SubMaterialsUnavailable }, { "add_material", c.CanAddMaterial, &c.AddMaterialUnavailable },
-			{ "convert_standard", c.CanConvertStandard, &c.ConvertStandardUnavailable } };
+			{ "convert_standard", c.CanConvertStandard, &c.ConvertStandardUnavailable }, { "choose_storage", c.CanChooseStorage, &c.ChooseStorageUnavailable } };
 		CJsonValue list = CJsonValue::object();
 		for (const SCapability &capability : capabilities)
 		{
@@ -504,6 +504,19 @@ void methodCapabilities(CEditorCtrl &ctrl, CCtrlCall &call)
 		r.set("capabilities", list);
 		r.set("messages", messagesJson(doc->messages()));
 	}
+	// where the NeL data is kept, as the selector of the Material panel shows it
+	const IEditorDocument::SStorageState storage = document->storageState();
+	CJsonValue s = CJsonValue::object().set("shown", storage.Shown);
+	if (storage.Shown)
+	{
+		s.set("place", storage.InFile ? "file" : "sidecar");
+		s.set("can_switch", storage.Enabled);
+		if (!storage.Enabled && !storage.Reason.isEmpty())
+			s.set("reason", toJson(storage.Reason));
+		if (!storage.Note.isEmpty())
+			s.set("note", toJson(storage.Note));
+	}
+	r.set("storage", s);
 	call.reply(r);
 }
 
@@ -601,8 +614,9 @@ void registerDocMethods(CEditorCtrl &ctrl)
 			    call.reply(stackJson(document, (uint)argInt(call, "max_entries", 200)));
 	    });
 	addMethod(ctrl, "doc.capabilities",
-	    "What a model can do, each with the reason when it cannot: saving, renaming materials, editing sub-materials, adding materials, converting Standard materials; "
-	    "whether it is read-only and why, its kind and NeL metadata sidecar, and the messages of its load.",
+	    "What a model can do, each with the reason when it cannot: saving, renaming materials, editing sub-materials, adding materials, converting Standard materials, "
+	    "choosing where the NeL data is kept; whether it is read-only and why, its kind and NeL metadata sidecar, the messages of its load, and the storage "
+	    "selector of the Material panel (shown, the place the next save writes to: file or sidecar, whether it can switch and why not, its note).",
 	    documentArgs(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodCapabilities(*c, call); });
 }
 

@@ -329,6 +329,8 @@ SBackendCapabilities CMaxBackend::capabilities() const
 	c.AddMaterialUnavailable = "New materials in a .max file are not available yet.";
 	c.CanConvertStandard = false;
 	c.ConvertStandardUnavailable = "Converting a material of a .max file to a NeL Material is not available yet.";
+	c.CanChooseStorage = false;
+	c.ChooseStorageUnavailable = "A .max file holds its NeL materials itself.";
 	return c;
 }
 

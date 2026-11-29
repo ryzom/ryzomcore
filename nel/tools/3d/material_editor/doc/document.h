@@ -280,11 +280,12 @@ public:
 	/// sidecar removed). Empty before a save and after a revert; saveNotesChanged tells a change.
 	const QStringList &saveNotes() const { return m_SaveNotes; }
 
-	/// Where the NeL data of the materials of an assimp model is saved: in the glTF model file itself or
-	/// in its sidecar (SMetadataStorage; Applies false for a .max file).
+	/// Where the NeL data of the materials is saved: in the glTF model file itself or in its sidecar, as
+	/// the backend says (IBackend::metadataStorage; Applies false for a backend without the capability
+	/// CanChooseStorage, a .max file, and before the load), not choosable for a read-only document.
 	SMetadataStorage metadataStorage() const;
 	/// Moves the data to the other place on the next save (one undo step; nothing when it is there).
-	/// False, with the reason, when the document cannot (SMetadataStorage::CanChoose and Reason).
+	/// False, with the reason, when the document cannot (the capability's reason, SMetadataStorage::Reason).
 	bool setMetadataStorage(bool inFile, QString *error = nullptr);
 
 	/// The material trees of two documents compared field by field (CMaterialNode::sameContent),
@@ -394,8 +395,10 @@ private:
 };
 
 /// Where a glTF model that holds NeL data in neither place keeps it, for the documents loaded after the
-/// call (the editor's setting): in the file itself, else in its sidecar (the default).
+/// call (the editor's setting; SLoadContext::PreferStorageInFile): in the file itself, else in its sidecar
+/// (the default: it never rewrites the artist's file).
 void setPreferredMetadataStorage(bool inFile);
+bool preferredMetadataStorage();
 
 } /* namespace NLMTLDOC */
 

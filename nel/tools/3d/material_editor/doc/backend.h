@@ -66,9 +66,13 @@ struct SLoadContext
 	QString Graphics;
 	const NLPIPELINE::CAssetPaths *AssetPaths;
 	SDocumentOptions Options;
+	/// The place a model that holds NeL data in neither place starts with (IBackend::metadataStorage):
+	/// the model file itself, else its sidecar (the editor's setting, setPreferredMetadataStorage).
+	bool PreferStorageInFile;
 
 	SLoadContext()
 	    : AssetPaths(nullptr)
+	    , PreferStorageInFile(false)
 	{
 	}
 };
@@ -205,6 +209,25 @@ public:
 		(void)name;
 		(void)reason;
 		return true;
+	}
+	//@}
+
+	//! \name Where the NeL data of the materials is kept (SBackendCapabilities::CanChooseStorage)
+	//@{
+	/// The place the next save writes the NeL data of the materials to, whether the user can move it to
+	/// the other place and the reason when not, and what to know about it (SMetadataStorage). Applies is
+	/// false for a backend without the capability; the document adds its own rules (loaded, read-only).
+	virtual SMetadataStorage metadataStorage() const { return SMetadataStorage(); }
+	/// Writes the data into the model file (inFile) or into the sidecar from the next save on. The
+	/// document's command calls it after metadataStorage() allowed the move, and again to undo it (back
+	/// to the place the data is in on disk, which is always allowed). False, with the reason, when the
+	/// backend cannot.
+	virtual bool setMetadataStorage(bool inFile, QString *reason)
+	{
+		(void)inFile;
+		if (reason)
+			*reason = "This model has no choice of where its NeL data is kept.";
+		return false;
 	}
 	//@}
 

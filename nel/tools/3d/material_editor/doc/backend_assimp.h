@@ -17,8 +17,9 @@
  * Where a save writes (storage): a glTF model (.gltf, .glb) keeps its NeL data in the file itself or in
  * the sidecar, every other format in the sidecar. The place is where the data is at the load (in the
  * file: the file; in a sidecar that holds materials: the sidecar; in both: the sidecar, which overrides
- * the file), or, with neither, the place the editor's setting prefers (preferredStorage). The document
- * can move the data from one place to the other (CDocument::setMetadataStorage); the save after the
+ * the file), or, with neither, the place the editor's setting prefers (SLoadContext::PreferStorageInFile).
+ * The document can move the data from one place to the other (IBackend::metadataStorage and
+ * setMetadataStorage, through CDocument::setMetadataStorage); the save after the
  * move writes it to the new place and takes it out of the old one. A write into the model file replaces
  * only the extras of the materials it writes (NLGLTF::CGltfExtrasPatch): every other byte stays.
  *
@@ -81,6 +82,10 @@ public:
 	QStringList writtenFiles() const override;
 	QStringList saveNotes() const override { return m_SaveNotes; }
 	NL3D::CAnimation *buildAnimation(const CDocument &document, int shape) const override;
+	/// In the model file or in the sidecar: where the data is at the load (both: the sidecar, which
+	/// overrides the file), else SLoadContext::PreferStorageInFile; not a glTF: the sidecar.
+	SMetadataStorage metadataStorage() const override;
+	bool setMetadataStorage(bool inFile, QString *reason) override;
 
 	// IMeshUtilsMaterialHook
 	void bindMaterial(const CMeshUtilsMaterial &info, NL3D::CMaterial &material) override;
@@ -88,6 +93,7 @@ public:
 	/// The node id of an assimp material index.
 	static TNodeId nodeIdOf(uint materialIndex) { return (TNodeId)(materialIndex + 1); }
 
+private:
 	/// Where the NeL data of the model's materials is saved.
 	enum TStorage
 	{
@@ -96,24 +102,13 @@ public:
 		/// The extras of the materials of the glTF model file itself.
 		StorageModelFile
 	};
-	/// Where the next save writes.
-	TStorage storage() const { return m_Storage; }
-	/// Where the data was at the load, or the last save.
-	TStorage savedStorage() const { return m_SavedStorage; }
 	/// Whether the data may be saved in place s; false with the reason (not a glTF, a glTF of the .max
 	/// converter, material data the other place cannot hold, a file the editor cannot write into).
 	bool canStoreIn(TStorage s, QString *reason = nullptr) const;
-	/// For the document's storage command (CDocument::setMetadataStorage), which checked canStoreIn.
-	void setStorage(TStorage s) { m_Storage = s; }
 	/// What to know about the place (both places hold data and the sidecar wins, the data is moving);
 	/// empty when there is nothing to say.
 	QString storageNote() const;
-	/// The place of a glTF model that holds NeL data in neither place, for the loads after the call (the
-	/// editor's setting). The sidecar by default: it never rewrites the artist's file.
-	static void setPreferredStorage(TStorage s);
-	static TStorage preferredStorage();
 
-private:
 	/// What the load decided for one named material.
 	struct SBound
 	{

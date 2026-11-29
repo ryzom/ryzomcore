@@ -183,6 +183,13 @@ TEST(CUTMtledDocMax, StreetSample)
 	EXPECT_TRUE(doc->capabilities().CanSave);
 	QString error;
 	EXPECT_EQ(SaveNothingToDo, doc->save(SaveOverwrite, &error));
+	// It holds its materials itself: no choice of where the NeL data goes, with the reason
+	EXPECT_FALSE(doc->capabilities().CanChooseStorage);
+	EXPECT_FALSE(doc->metadataStorage().Applies);
+	EXPECT_FALSE(doc->setMetadataStorage(true, &error));
+	EXPECT_EQ(doc->capabilities().ChooseStorageUnavailable, error);
+	EXPECT_TRUE(error.contains("holds its NeL materials itself")) << error.toStdString();
+	EXPECT_FALSE(doc->isDirty());
 	// A revert loads it again
 	ASSERT_TRUE(doc->revert(&error)) << error.toStdString();
 	EXPECT_TRUE(doc->isLoaded());

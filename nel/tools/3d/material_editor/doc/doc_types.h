@@ -296,6 +296,10 @@ struct SBackendCapabilities
 	/// Turn a Standard material into a NeL material.
 	bool CanConvertStandard;
 	QString ConvertStandardUnavailable;
+	/// Choose where the NeL data of the materials is kept (IBackend::metadataStorage: a glTF model in
+	/// itself or in its sidecar; the query says per model whether it can move and why not).
+	bool CanChooseStorage;
+	QString ChooseStorageUnavailable;
 
 	SBackendCapabilities()
 	    : CanSave(false)
@@ -303,15 +307,17 @@ struct SBackendCapabilities
 	    , CanEditSubMaterials(false)
 	    , CanAddMaterial(false)
 	    , CanConvertStandard(false)
+	    , CanChooseStorage(false)
 	{
 	}
 };
 
-/// Where an assimp model keeps the NeL data of its materials (CDocument::metadataStorage): in the glTF
-/// model file itself or in its sidecar.
+/// Where a model keeps the NeL data of its materials (IBackend::metadataStorage, CDocument::metadataStorage):
+/// in the glTF model file itself or in its sidecar.
 struct SMetadataStorage
 {
-	/// The model has a choice to show (an assimp model; a .max file holds its materials itself).
+	/// The model has a choice to show (a backend with SBackendCapabilities::CanChooseStorage: an assimp
+	/// model; a .max file holds its materials itself).
 	bool Applies;
 	/// The next save writes into the model file (else into the sidecar).
 	bool InFile;

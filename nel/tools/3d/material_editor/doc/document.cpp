@@ -31,6 +31,7 @@
 #include <QTimer>
 #include <QUndoStack>
 
+#include <nel/misc/debug.h>
 #include <nel/misc/path.h>
 #include <nel/3d/material.h>
 #include <nel/3d/texture_cube.h>
@@ -39,12 +40,10 @@
 #include <nel/3d/water_shape.h>
 
 #include <algorithm>
+#include <atomic>
 #include <thread>
 
 #include "backend.h"
-#ifdef NL_MTLED_WITH_ASSIMP
-#include "backend_assimp.h"
-#endif
 #include "commands.h"
 #include "param_diff.h"
 #include "session.h"
@@ -1096,27 +1095,26 @@ void CDocument::notifyStructure()
 }
 
 // ---------------------------------------------------------------------------------------------
-// Where the NeL data of an assimp model is saved. The backend interface has no notion of it: the
-// assimp backend's own functions hold it.
+// Where the NeL data of the materials is saved (IBackend::metadataStorage)
+
+namespace {
+
+/// The editor's setting for the models loaded after it changes (SLoadContext::PreferStorageInFile).
+std::atomic<bool> s_PreferStorageInFile(false);
+
+} // namespace
 
 SMetadataStorage CDocument::metadataStorage() const
 {
 	SMetadataStorage s;
-#ifdef NL_MTLED_WITH_ASSIMP
-	const CAssimpBackend *assimp = dynamic_cast<const CAssimpBackend *>(m_Backend.get());
-	if (!assimp || m_LoadState != LoadLoaded)
+	if (!m_Backend || !m_Capabilities.CanChooseStorage || m_LoadState != LoadLoaded)
 		return s;
-	s.Applies = true;
-	s.InFile = assimp->storage() == CAssimpBackend::StorageModelFile;
-	const CAssimpBackend::TStorage other = s.InFile ? CAssimpBackend::StorageSidecar : CAssimpBackend::StorageModelFile;
-	s.CanChoose = assimp->canStoreIn(other, &s.Reason);
-	if (s.CanChoose && readOnly())
+	s = m_Backend->metadataStorage();
+	if (s.Applies && s.CanChoose && readOnly())
 	{
 		s.CanChoose = false;
 		s.Reason = m_ReadOnlyReason;
 	}
-	s.Note = assimp->storageNote();
-#endif
 	return s;
 }
 
@@ -1124,8 +1122,11 @@ bool CDocument::setMetadataStorage(bool inFile, QString *error)
 {
 	const SMetadataStorage s = metadataStorage();
 	QString why;
-	if (!s.Applies)
-		why = "A .max file holds its NeL materials itself.";
+	if (!m_Capabilities.CanChooseStorage)
+		why = m_Capabilities.ChooseStorageUnavailable.isEmpty() ? QString("This model has no choice of where its NeL data is kept.")
+		                                                        : m_Capabilities.ChooseStorageUnavailable;
+	else if (!s.Applies)
+		why = "The file is not loaded.";
 	else if (s.InFile == inFile)
 		return true;
 	else if (!s.CanChoose)
@@ -1142,21 +1143,20 @@ bool CDocument::setMetadataStorage(bool inFile, QString *error)
 
 void setPreferredMetadataStorage(bool inFile)
 {
-#ifdef NL_MTLED_WITH_ASSIMP
-	CAssimpBackend::setPreferredStorage(inFile ? CAssimpBackend::StorageModelFile : CAssimpBackend::StorageSidecar);
-#else
-	(void)inFile;
-#endif
+	s_PreferStorageInFile = inFile;
+}
+
+bool preferredMetadataStorage()
+{
+	return s_PreferStorageInFile.load();
 }
 
 void CDocument::applyMetadataStorage(bool inFile)
 {
-#ifdef NL_MTLED_WITH_ASSIMP
-	if (CAssimpBackend *assimp = dynamic_cast<CAssimpBackend *>(m_Backend.get()))
-		assimp->setStorage(inFile ? CAssimpBackend::StorageModelFile : CAssimpBackend::StorageSidecar);
-#else
-	(void)inFile;
-#endif
+	// the command's do was allowed by metadataStorage(), its undo goes back to where the data is
+	QString why;
+	if (m_Backend && !m_Backend->setMetadataStorage(inFile, &why))
+		nlwarning("The NeL data of '%s' cannot be put %s: %s", toUtf8(m_Path).c_str(), inFile ? "into the model file" : "into the sidecar", toUtf8(why).c_str());
 	emit metadataStorageChanged();
 }
 
@@ -1234,6 +1234,7 @@ SLoadContext CDocument::loadContext() const
 		context.AssetPaths = &m_Session->assetPaths();
 		context.Options = m_Session->options();
 	}
+	context.PreferStorageInFile = preferredMetadataStorage();
 	return context;
 }
 

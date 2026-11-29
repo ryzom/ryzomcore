@@ -74,14 +74,14 @@ class CPreferredStorage
 {
 public:
 	explicit CPreferredStorage(bool inFile)
-	    : m_Before(CAssimpBackend::preferredStorage())
+	    : m_Before(preferredMetadataStorage())
 	{
-		CAssimpBackend::setPreferredStorage(inFile ? CAssimpBackend::StorageModelFile : CAssimpBackend::StorageSidecar);
+		setPreferredMetadataStorage(inFile);
 	}
-	~CPreferredStorage() { CAssimpBackend::setPreferredStorage(m_Before); }
+	~CPreferredStorage() { setPreferredMetadataStorage(m_Before); }
 
 private:
-	CAssimpBackend::TStorage m_Before;
+	bool m_Before;
 };
 
 void putU32(std::string &out, uint32 value)
@@ -620,14 +620,21 @@ TEST_F(CUTMtledDocInFile, WhereTheChoiceIsNotGiven)
 		CSession session;
 		CDocument *doc = open(session, obj);
 		ASSERT_TRUE(doc && doc->isLoaded());
+		// the backend has the choice, this model has not, and says why through the interface
+		EXPECT_TRUE(doc->capabilities().CanChooseStorage);
 		const SMetadataStorage s = doc->metadataStorage();
 		EXPECT_TRUE(s.Applies);
 		EXPECT_FALSE(s.InFile);
 		EXPECT_FALSE(s.CanChoose);
 		EXPECT_TRUE(s.Reason.contains("Only a glTF model")) << s.Reason.toStdString();
+		const SMetadataStorage asked = doc->backend()->metadataStorage();
+		EXPECT_EQ(s.Reason, asked.Reason);
 		QString error;
 		EXPECT_FALSE(doc->setMetadataStorage(true, &error));
+		EXPECT_EQ(s.Reason, error);
 		EXPECT_FALSE(doc->isDirty());
+		EXPECT_FALSE(doc->backend()->setMetadataStorage(true, &error));
+		EXPECT_FALSE(doc->metadataStorage().InFile);
 	}
 	// a material without a name that holds data in the file: its data cannot move to a sidecar
 	{

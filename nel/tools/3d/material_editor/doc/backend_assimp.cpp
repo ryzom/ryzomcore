@@ -44,7 +44,6 @@
 #include <nel/pipeline/tool_logger.h>
 
 #include <algorithm>
-#include <atomic>
 #include <memory>
 #include <set>
 
@@ -124,9 +123,6 @@ void addLines(std::vector<SProblem> &problems, TSeverity severity, const std::ve
 	for (size_t i = 0; i < lines.size(); ++i)
 		problems.push_back(SProblem(severity, ProblemLoad, fromUtf8(lines[i])));
 }
-
-/// The place the editor's setting prefers for a glTF model that holds NeL data in neither place.
-std::atomic<int> s_PreferredStorage(CAssimpBackend::StorageSidecar);
 
 /// The materials of a glTF of the .max converter that the lightmapper builds into shapes from the
 /// lightmap scene stored in the file (asset.extras.nel_lmscene): those of the meshes of the nodes with
@@ -238,6 +234,8 @@ SBackendCapabilities CAssimpBackend::capabilities() const
 	c.AddMaterialUnavailable = "A sidecar entry belongs to a material of the model: add the material in the source file.";
 	c.CanConvertStandard = false;
 	c.ConvertStandardUnavailable = "The materials of a model file read through assimp are NeL Materials already.";
+	// a glTF in itself or in its sidecar: metadataStorage says per model
+	c.CanChooseStorage = true;
 	return c;
 }
 
@@ -275,16 +273,6 @@ bool CAssimpBackend::buildForStorage(const CMaterialParams &params, NL3D::CMater
 		return false;
 	}
 	return true;
-}
-
-void CAssimpBackend::setPreferredStorage(TStorage s)
-{
-	s_PreferredStorage = (int)s;
-}
-
-CAssimpBackend::TStorage CAssimpBackend::preferredStorage()
-{
-	return (TStorage)s_PreferredStorage.load();
 }
 
 const SSidecarEntry *CAssimpBackend::inFileEntry(uint index) const
@@ -407,6 +395,26 @@ QString CAssimpBackend::storageNote() const
 		return "The sidecar and the model file both hold NeL data: where a material has both, the sidecar's entry overrides the file's own "
 		       "data. Saving writes to the sidecar.";
 	return QString();
+}
+
+SMetadataStorage CAssimpBackend::metadataStorage() const
+{
+	SMetadataStorage s;
+	s.Applies = true;
+	s.InFile = m_Storage == StorageModelFile;
+	s.CanChoose = canStoreIn(s.InFile ? StorageSidecar : StorageModelFile, &s.Reason);
+	s.Note = storageNote();
+	return s;
+}
+
+bool CAssimpBackend::setMetadataStorage(bool inFile, QString *reason)
+{
+	const TStorage s = inFile ? StorageModelFile : StorageSidecar;
+	// back to where the data is on disk (an undo) needs no check: nothing was written yet
+	if (s != m_Storage && s != m_SavedStorage && !canStoreIn(s, reason))
+		return false;
+	m_Storage = s;
+	return true;
 }
 
 void CAssimpBackend::bindMaterial(const CMeshUtilsMaterial &info, NL3D::CMaterial &material)
@@ -714,7 +722,7 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 		else if (fileHas)
 			m_Storage = StorageModelFile;
 		else
-			m_Storage = preferredStorage() == StorageModelFile && m_FileUnwritable.empty() ? StorageModelFile : StorageSidecar;
+			m_Storage = context.PreferStorageInFile && m_FileUnwritable.empty() ? StorageModelFile : StorageSidecar;
 		m_SavedStorage = m_Storage;
 	}
 
