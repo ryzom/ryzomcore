@@ -190,6 +190,13 @@ CSmartPtr<CMaterial> assimpMaterial(CMeshUtilsContext &context, const aiMaterial
 	return matp;
 }
 
+// The caller's hook decides the material bound to a name
+static void hookMaterial(CMeshUtilsContext &context, const CMeshUtilsMaterial &info, const char *name)
+{
+	if (context.Settings.MaterialHook)
+		context.Settings.MaterialHook->bindMaterial(info, *context.SceneMeta.Materials[name]);
+}
+
 void assimpMaterials(CMeshUtilsContext &context)
 {
 	set<CSString> materialNames;
@@ -259,6 +266,8 @@ void assimpMaterials(CMeshUtilsContext &context)
 				info.Binding = MeshUtilsMaterialSidecar;
 			materialNames.insert(amname.C_Str());
 			context.SceneMeta.Materials[amname.C_Str()] = sit->second;
+			if (!duplicate)
+				hookMaterial(context, info, amname.C_Str());
 			continue;
 		}
 		if (!context.SidecarMaterials.empty())
@@ -273,12 +282,16 @@ void assimpMaterials(CMeshUtilsContext &context)
 			materialNames.insert(amname.C_Str());
 			context.SceneMeta.Materials[amname.C_Str()] = assimpMaterial(context, am);
 			if (!duplicate)
+			{
 				info.Binding = MeshUtilsMaterialFallback;
+				hookMaterial(context, info, amname.C_Str());
+			}
 		}
 		else if (!duplicate)
 		{
 			// The model's .nelmeta file has a material of that name
 			info.Binding = MeshUtilsMaterialSceneMeta;
+			hookMaterial(context, info, amname.C_Str());
 		}
 	}
 }

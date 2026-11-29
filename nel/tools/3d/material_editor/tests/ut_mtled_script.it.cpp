@@ -215,16 +215,18 @@ TEST(CUTMtledScript, layoutAtAScaleOf125Percent)
 	checkPicture(run, picture);
 }
 
-TEST(CUTMtledScript, probeIsReserved)
+TEST(CUTMtledScript, probeReportsAFileItCannotLoad)
 {
+	// the probe itself is tested with the document model (nl_material_editor_doc_test)
 	QProcess process;
 	QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
 	environment.insert("QT_QPA_PLATFORM", "offscreen");
+	environment.insert("NL_REPORT_TOOL", "0");
 	process.setProcessEnvironment(environment);
 	process.start(MTLED_EDITOR_EXE, QStringList() << "--offscreen"
 	                                              << "--probe"
 	                                              << "model.max");
 	ASSERT_TRUE(process.waitForFinished(60000));
-	EXPECT_EQ(process.exitCode(), 2);
-	EXPECT_TRUE(QString::fromUtf8(process.readAllStandardOutput()).contains("probe not implemented"));
+	EXPECT_EQ(process.exitCode(), 1);
+	EXPECT_TRUE(QString::fromUtf8(process.readAllStandardOutput()).startsWith("PROBE\tfailed\t"));
 }

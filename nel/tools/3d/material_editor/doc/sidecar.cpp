@@ -1,0 +1,396 @@
+/**
+ * \file sidecar.cpp
+ * \brief See sidecar.h.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include "sidecar.h"
+
+#include <nel/misc/common.h>
+#include <nel/misc/file.h>
+#include <nel/misc/mem_stream.h>
+#include <nel/misc/path.h>
+#include <nel/misc/string_common.h>
+
+#include <cstdio>
+#include <map>
+
+#include "../../nel_gltf/gltf_material.h"
+#include "../../nel_gltf/json_value.h"
+
+using NLGLTF::CJsonValue;
+using NLMISC::toString;
+
+namespace NLMTLDOC {
+
+namespace {
+
+const char *s_SidecarSuffix = ".materials.gltf";
+
+std::string entryWhere(const std::string &where, uint index, const std::string &name)
+{
+	if (name.empty())
+		return toString("%s, material %u", where.c_str(), index);
+	return toString("%s, material %u '%s'", where.c_str(), index, name.c_str());
+}
+
+void addPrefixed(std::vector<std::string> &dst, const std::string &prefix, const std::vector<std::string> &src)
+{
+	for (size_t i = 0; i < src.size(); ++i)
+		dst.push_back(prefix + src[i]);
+}
+
+} // namespace
+
+std::string sidecarPathOf(const std::string &modelPath)
+{
+	return modelPath + s_SidecarSuffix;
+}
+
+bool isSidecarFileName(const std::string &path)
+{
+	std::string lower = NLMISC::toLowerAscii(path);
+	const size_t n = strlen(s_SidecarSuffix);
+	return lower.size() > n && lower.compare(lower.size() - n, n, s_SidecarSuffix) == 0;
+}
+
+const SSidecarEntry *SSidecarContent::find(const std::string &name) const
+{
+	if (name.empty())
+		return nullptr;
+	const std::string lower = NLMISC::toLowerAscii(name);
+	for (size_t i = 0; i < Entries.size(); ++i)
+		if (!Entries[i].Name.empty() && NLMISC::toLowerAscii(Entries[i].Name) == lower)
+			return &Entries[i];
+	return nullptr;
+}
+
+bool SSidecarContent::clean() const
+{
+	if (!Errors.empty())
+		return false;
+	for (size_t i = 0; i < Entries.size(); ++i)
+		if (!Entries[i].Errors.empty())
+			return false;
+	return true;
+}
+
+bool readFileBytes(const std::string &path, std::string &content)
+{
+	content.clear();
+	FILE *f = NLMISC::nlfopen(path, "rb");
+	if (!f)
+		return false;
+	char buffer[65536];
+	size_t n;
+	while ((n = fread(buffer, 1, sizeof(buffer), f)) > 0)
+		content.append(buffer, n);
+	bool ok = !ferror(f);
+	fclose(f);
+	return ok;
+}
+
+void readSidecarFile(const std::string &path, SSidecarContent &content)
+{
+	content = SSidecarContent();
+	if (!NLMISC::CFile::fileExists(path))
+		return;
+	std::string text;
+	if (!readFileBytes(path, text))
+	{
+		content.Exists = true;
+		content.Errors.push_back("The sidecar '" + path + "' cannot be read: check that the file is not locked and can be read");
+		return;
+	}
+	parseSidecarText(text, "the sidecar '" + path + "'", content);
+}
+
+void parseSidecarText(const std::string &text, const std::string &where, SSidecarContent &content)
+{
+	content = SSidecarContent();
+	content.Exists = true;
+	if (text.size() >= 3 && (uint8)text[0] == 0xef && (uint8)text[1] == 0xbb && (uint8)text[2] == 0xbf)
+	{
+		content.Errors.push_back(where + " starts with a UTF-8 byte order mark, which the shape process's loader does not read: save it as UTF-8 without one");
+		return;
+	}
+	CJsonValue root;
+	std::string err;
+	if (!root.parse(text, &err))
+	{
+		content.Errors.push_back(where + " is not valid JSON (" + err + "): repair it, or move it away to start the materials again");
+		return;
+	}
+	const CJsonValue *mats = root.isObject() ? root.get("materials") : nullptr;
+	if (!mats || !mats->isArray())
+	{
+		content.Errors.push_back(where + " has no \"materials\" array: a sidecar is a glTF whose materials array holds the entries");
+		return;
+	}
+	if (!mats->size())
+	{
+		content.Errors.push_back(where + " has an empty \"materials\" array, which the shape process's loader refuses: add an entry or remove the file");
+		return;
+	}
+
+	std::map<std::string, std::string> namesByLower;
+	for (size_t i = 0; i < mats->size(); ++i)
+	{
+		const CJsonValue *m = mats->at(i);
+		SSidecarEntry e;
+		e.Index = (uint)i;
+		if (!m->isObject())
+		{
+			content.Errors.push_back(toString("%s, material %u is not an object", where.c_str(), (uint)i));
+			continue;
+		}
+		m->write(e.Json);
+		const CJsonValue *name = m->get("name");
+		if (name && name->isString())
+			e.Name = name->asString();
+		const std::string at = entryWhere(where, (uint)i, e.Name);
+		if (e.Name.empty())
+		{
+			content.Warnings.push_back(at + " has no name: the loader binds by name and ignores it; it is kept as it is");
+			content.Entries.push_back(e);
+			continue;
+		}
+		const std::string lower = NLMISC::toLowerAscii(e.Name);
+		std::map<std::string, std::string>::const_iterator seen = namesByLower.find(lower);
+		if (seen != namesByLower.end())
+		{
+			if (seen->second == e.Name)
+				content.Errors.push_back(at + ": the name is used by an earlier entry, which the loader refuses: remove one of them");
+			else
+				content.Errors.push_back(at + ": the name differs only in case from the earlier entry '" + seen->second
+				    + "', and the loader binds names ignoring case: remove or rename one of them");
+		}
+		else
+		{
+			namesByLower[lower] = e.Name;
+		}
+
+		const CJsonValue *extras = m->get("extras");
+		if (extras && !extras->isObject())
+		{
+			e.Errors.push_back(at + ": \"extras\" is not an object");
+			content.Entries.push_back(e);
+			continue;
+		}
+		const CJsonValue *script = extras ? extras->get(NLMTL::ScriptJsonKey) : nullptr;
+		if (script)
+		{
+			e.HasScript = true;
+			if (!NLMTL::scriptParamsFromJson(*script, e.ScriptParams, e.ScriptReport))
+				addPrefixed(e.Errors, at + ": " + NLMTL::ScriptJsonKey + ": ", e.ScriptReport.Errors);
+			e.ScriptParams.Name = e.Name;
+			for (size_t k = 0; k < e.ScriptReport.UnknownKeys.size(); ++k)
+				e.Warnings.push_back(at + ": " + NLMTL::ScriptJsonKey + " has the key '" + e.ScriptReport.UnknownKeys[k]
+				    + "', which is no parameter of the NeL Material: it is not read and not written back");
+			if (!e.ScriptReport.MissingKeys.empty())
+			{
+				std::string list;
+				for (size_t k = 0; k < e.ScriptReport.MissingKeys.size(); ++k)
+					list += (k ? ", " : "") + e.ScriptReport.MissingKeys[k];
+				e.Warnings.push_back(at + ": " + NLMTL::ScriptJsonKey + " has no value for " + list + ": the default is used");
+			}
+		}
+		const CJsonValue *flags = extras ? extras->get("nel_flags") : nullptr;
+		if (flags)
+		{
+			e.HasBuilt = true;
+			if (!flags->isInt())
+			{
+				e.BuiltError = "nel_flags is not an integer, so the loader would not verify the material";
+				e.Errors.push_back(at + ": " + e.BuiltError + ": write the flags of the material as an integer");
+			}
+			else
+			{
+				e.Built = new NL3D::CMaterial();
+				std::string builtErr;
+				if (!NLGLTF::materialFromExtras(*extras, *e.Built, &builtErr))
+				{
+					e.BuiltError = builtErr;
+					e.Built = nullptr;
+					e.Errors.push_back(at + ": the built nel_* keys do not decode (" + builtErr
+					    + "), and the shape process's loader stops on them: repair the keys, or remove them to keep only the "
+					    + NLMTL::ScriptJsonKey + " object");
+				}
+			}
+		}
+		if (!e.HasScript && !e.HasBuilt)
+			e.Warnings.push_back(at + " has no nel_* extras: the loader ignores it, and the material is converted from the model");
+		content.Entries.push_back(e);
+	}
+}
+
+bool writeSidecarText(const std::vector<SSidecarMaterial> &materials, const std::vector<std::string> &keptEntries, std::string &text,
+    std::string &error)
+{
+	text.clear();
+	CJsonValue root(CJsonValue::Object);
+	CJsonValue *asset = root.setObject("asset");
+	asset->setString("version", "2.0");
+	asset->setString("generator", "NeL Material Editor");
+	CJsonValue *array = root.setArray("materials");
+
+	std::map<std::string, std::string> names;
+	for (size_t i = 0; i < materials.size(); ++i)
+	{
+		const SSidecarMaterial &material = materials[i];
+		if (material.Name.empty())
+		{
+			error = toString("Material %u has no name: a sidecar entry is bound by name", (uint)i);
+			return false;
+		}
+		const std::string lower = NLMISC::toLowerAscii(material.Name);
+		if (names.find(lower) != names.end())
+		{
+			error = "The materials '" + names[lower] + "' and '" + material.Name
+			    + "' have names that differ at most in case: the loader binds names ignoring case";
+			return false;
+		}
+		names[lower] = material.Name;
+
+		CJsonValue *entry = array->push();
+		entry->setString("name", material.Name);
+
+		// The standard PBR view, as the .max converter writes it (textures left out, see sidecar.h)
+		NL3D::CMaterial &m = const_cast<NL3D::CMaterial &>(material.Built);
+		NLMISC::CRGBA base = m.isLighted() ? m.getDiffuse() : m.getColor();
+		CJsonValue *pbr = entry->setObject("pbrMetallicRoughness");
+		CJsonValue *factor = pbr->setArray("baseColorFactor");
+		factor->pushDouble(base.R / 255.0f);
+		factor->pushDouble(base.G / 255.0f);
+		factor->pushDouble(base.B / 255.0f);
+		factor->pushDouble(base.A / 255.0f);
+		pbr->setDouble("metallicFactor", 0.0f);
+		pbr->setDouble("roughnessFactor", 1.0f);
+		if (m.getBlend())
+		{
+			entry->setString("alphaMode", "BLEND");
+		}
+		else if (m.getAlphaTest())
+		{
+			entry->setString("alphaMode", "MASK");
+			entry->setDouble("alphaCutoff", m.getAlphaTestThreshold());
+		}
+		if (m.getDoubleSided())
+			entry->setBool("doubleSided", true);
+
+		CJsonValue *extras = entry->setObject("extras");
+		std::string err;
+		if (!NLGLTF::materialToExtras(material.Built, *extras, &err))
+		{
+			error = "The material '" + material.Name + "' cannot be written as nel_* keys: " + err;
+			return false;
+		}
+		std::vector<std::string> warnings;
+		NLMTL::scriptParamsToJson(material.Params, *extras->setObject(NLMTL::ScriptJsonKey), &warnings);
+		if (!warnings.empty())
+		{
+			error = "The material '" + material.Name + "': " + warnings[0]
+			    + ". The sidecar stores colours with 8 bits per channel: pick the colour again in the colour selector";
+			return false;
+		}
+	}
+	for (size_t i = 0; i < keptEntries.size(); ++i)
+	{
+		std::string err;
+		if (!array->push()->parse(keptEntries[i], &err))
+		{
+			error = toString("A kept sidecar entry does not parse again (%s)", err.c_str());
+			return false;
+		}
+	}
+	root.writePretty(text, "  ");
+	text += "\n";
+	return true;
+}
+
+bool writeTempBeside(const std::string &path, const std::string &content, std::string &temp, std::string &error)
+{
+	const std::string dir = NLMISC::CFile::getPath(path);
+	if (!dir.empty() && !NLMISC::CFile::isDirectory(dir))
+	{
+		error = "The folder '" + dir + "' does not exist";
+		return false;
+	}
+	temp.clear();
+	for (uint i = 0; i < 1000 && temp.empty(); ++i)
+	{
+		std::string candidate = path + toString(".saving%u", i);
+		if (!NLMISC::CFile::fileExists(candidate))
+			temp = candidate;
+	}
+	if (temp.empty())
+	{
+		error = "Cannot find a free temporary name beside '" + path + "' ('" + path + ".saving0' to 999 exist): remove those files";
+		return false;
+	}
+	FILE *f = NLMISC::nlfopen(temp, "wb");
+	if (!f)
+	{
+		error = "Cannot create '" + temp + "' to write '" + path + "': check that the folder can be written";
+		return false;
+	}
+	bool ok = content.empty() || fwrite(content.data(), 1, content.size(), f) == content.size();
+	ok = fflush(f) == 0 && ok;
+	ok = fclose(f) == 0 && ok;
+	if (!ok)
+	{
+		NLMISC::CFile::deleteFile(temp);
+		error = "Writing '" + temp + "' failed (disk full?): '" + path + "' is as before";
+		return false;
+	}
+	return true;
+}
+
+bool replaceWithTemp(const std::string &path, const std::string &temp, std::string &error)
+{
+	if (!NLMISC::CFile::replaceFile(path, temp))
+	{
+		NLMISC::CFile::deleteFile(temp);
+		error = "Cannot replace '" + path + "' (another program has it open, or it is read-only): it is as before";
+		return false;
+	}
+	return true;
+}
+
+bool writeFileReplacing(const std::string &path, const std::string &content, std::string &error)
+{
+	std::string temp;
+	return writeTempBeside(path, content, temp, error) && replaceWithTemp(path, temp, error);
+}
+
+std::string materialBytes(const NL3D::CMaterial &material)
+{
+	NL3D::CMaterial copy = material;
+	NLMISC::CMemStream s(false);
+	copy.serial(s);
+	return std::string((const char *)s.buffer(), (size_t)s.length());
+}
+
+} /* namespace NLMTLDOC */
+
+/* end of file */

@@ -834,12 +834,30 @@ static bool hasNoShapeBuilder(const NLMISC::CClassId &cid)
 	    || cid == CLASSID_TARGET;
 }
 
+namespace {
+
+// The caller's material parameters for the time of one build
+struct CMaterialParamsScope
+{
+	const IMaterialParamsSource *Previous;
+
+	explicit CMaterialParamsScope(const IMaterialParamsSource *source)
+	    : Previous(materialParamsSource())
+	{
+		setMaterialParamsSource(source);
+	}
+	~CMaterialParamsScope() { setMaterialParamsSource(Previous); }
+};
+
+} // namespace
+
 void buildSceneShapes(PMAXLOAD::SLoadedMax &scene, const SSceneBuildOptions &options, SSceneShapes &out)
 {
 	out.Shapes.clear();
 	out.Skipped.clear();
 	if (!scene.Scene)
 		return;
+	CMaterialParamsScope paramsScope(options.MaterialParams);
 	CSceneClassContainer *ssc = scene.Scene->container();
 	SSceneNodes nodes;
 	collectSceneNodes(ssc, nodes);

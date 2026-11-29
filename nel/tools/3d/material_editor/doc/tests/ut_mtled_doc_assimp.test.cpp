@@ -1,0 +1,538 @@
+/**
+ * \file ut_mtled_doc_assimp.test.cpp
+ * \brief Model files read through assimp, with their sidecar: loading without a sidecar, editing,
+ * saving and loading again; the written sidecar read by the shape process's loader and by mesh_export
+ * --materials; sidecars with built keys only; damaged sidecars; unnamed and duplicate names; a glTF
+ * of the .max converter; files changed on disk; revert; shape rebuilds.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include <QStringList>
+#include <QUndoStack>
+
+#include <gtest/gtest.h>
+
+#include <nel/misc/file.h>
+#include <nel/3d/material.h>
+#include <nel/3d/mesh_base.h>
+#include <nel/3d/shape.h>
+#include <nel/3d/texture_file.h>
+#include <nel/pipeline/tool_logger.h>
+
+#include "doc/backend.h"
+#include "doc/document.h"
+#include "doc/session.h"
+#include "doc/sidecar.h"
+
+#include "../../../mesh_utils/material_sidecar.h"
+#include "../../../nel_material/material_logic.h"
+
+#include "doc_test_util.h"
+
+using namespace NLMTL;
+using namespace NLMTLDOC;
+using namespace MTLEDTEST;
+
+#ifdef NL_MTLED_WITH_ASSIMP
+
+namespace {
+
+class CUTMtledDocAssimp : public testing::Test
+{
+protected:
+	CUTMtledDocAssimp()
+	    : m_Project("doc_assimp")
+	{
+	}
+
+	void SetUp() override
+	{
+		m_Model = m_Project.write("props/model.obj", objText(false));
+		m_Project.write("props/model.mtl", mtlText(false));
+		m_Project.write("props/wood.png", "not really a png");
+		m_Sidecar = sidecarPathOf(m_Model);
+	}
+
+	CDocument *open(CSession &session)
+	{
+		if (!session.initialised())
+			EXPECT_TRUE(m_Project.initSession(session));
+		CDocument *doc = session.open(QString::fromStdString(m_Model), OpenBlocking);
+		EXPECT_TRUE(doc);
+		if (doc)
+			EXPECT_TRUE(doc->isLoaded()) << doc->lastMessage().toStdString();
+		return doc;
+	}
+
+	static TNodeId named(const CDocument *doc, const char *name)
+	{
+		const std::vector<TNodeId> ids = doc->nodeIds();
+		for (size_t i = 0; i < ids.size(); ++i)
+			if (doc->node(ids[i])->name() == QString(name))
+				return ids[i];
+		return NoNode;
+	}
+
+	static std::string exportedMaterial(CDocument *doc, TNodeId id)
+	{
+		NL3D::CMaterial m;
+		QString error;
+		EXPECT_TRUE(doc->buildMaterial(id, TexturesAsExported, m, &error)) << error.toStdString();
+		return materialBytes(m);
+	}
+
+	CScratchProject m_Project;
+	std::string m_Model;
+	std::string m_Sidecar;
+};
+
+const SDocShape *shapeNamed(const CDocument *doc, const char *name)
+{
+	for (size_t i = 0; i < doc->shapes().size(); ++i)
+		if (doc->shapes()[i].Name == QString(name))
+			return &doc->shapes()[i];
+	return nullptr;
+}
+
+NLMISC::CSmartPtr<NL3D::IShape> readShape(const std::string &path)
+{
+	NLMISC::CIFile f;
+	if (!f.open(path))
+		return nullptr;
+	NL3D::CShapeStream stream;
+	stream.serial(f);
+	return stream.getShapePointer();
+}
+
+/// The materials a mesh uses
+size_t usedMaterials(const CDocument *doc)
+{
+	size_t used = 0;
+	for (size_t i = 0; i < doc->topLevel().size(); ++i)
+		if (!doc->shapesUsing(doc->topLevel()[i]).empty())
+			++used;
+	return used;
+}
+
+bool hasProblem(const std::vector<SProblem> &problems, const char *text)
+{
+	for (size_t i = 0; i < problems.size(); ++i)
+		if (problems[i].Text.contains(text))
+			return true;
+	return false;
+}
+
+} // namespace
+
+TEST_F(CUTMtledDocAssimp, LoadsWithoutASidecar)
+{
+	CSession session;
+	CDocument *doc = open(session);
+	ASSERT_TRUE(doc && doc->isLoaded());
+	EXPECT_EQ(DocumentAssimp, doc->kind());
+	EXPECT_FALSE(doc->readOnly()) << doc->readOnlyReason().toStdString();
+	EXPECT_EQ(QString::fromStdString(m_Sidecar), doc->sidecarPath());
+	// Every material of the model, also the default one assimp adds and no mesh uses
+	ASSERT_EQ(2u, usedMaterials(doc));
+	const TNodeId wood = named(doc, "Wood");
+	const TNodeId stone = named(doc, "Stone");
+	ASSERT_NE(NoNode, wood);
+	ASSERT_NE(NoNode, stone);
+	EXPECT_EQ(BindingConverted, doc->node(wood)->binding());
+	EXPECT_TRUE(doc->canEdit(wood));
+	// Seeded from assimp's conversion: the diffuse colour and the texture
+	const CMaterialParams &p = doc->node(wood)->params();
+	EXPECT_EQ(CColorF(204.f / 255.f, 153.f / 255.f, 102.f / 255.f), p.cDiffuse);
+	EXPECT_TRUE(p.Slots[0].Enabled);
+	EXPECT_EQ(TexMapBitmap, p.Slots[0].Kind);
+	EXPECT_EQ("wood.png", p.Slots[0].File);
+	// The texture is beside the model
+	for (size_t i = 0; i < doc->node(wood)->problems().size(); ++i)
+		EXPECT_NE(SeverityError, doc->node(wood)->problems()[i].Severity) << doc->node(wood)->problems()[i].Text.toStdString();
+	NL3D::CMaterial preview;
+	ASSERT_TRUE(doc->buildMaterial(wood, TexturesForPreview, preview));
+	NL3D::CTextureFile *tex = dynamic_cast<NL3D::CTextureFile *>(preview.getTexture(0));
+	ASSERT_TRUE(tex);
+	EXPECT_NE(std::string::npos, tex->getFileName().find("props/wood.png")) << tex->getFileName();
+	// The shapes carry the materials the parameters build
+	const SDocShape *box = shapeNamed(doc, "Box");
+	ASSERT_TRUE(box && box->Shape);
+	ASSERT_EQ(2u, box->Materials.size());
+	EXPECT_EQ(wood, box->Materials[0]);
+	EXPECT_EQ(stone, box->Materials[1]);
+	NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>(box->Shape.getPtr());
+	ASSERT_TRUE(mesh);
+	EXPECT_EQ(exportedMaterial(doc, wood), materialBytes(mesh->getMaterial(0)));
+	EXPECT_EQ(exportedMaterial(doc, stone), materialBytes(mesh->getMaterial(1)));
+	std::vector<SMaterialPlace> places = doc->places(stone);
+	EXPECT_EQ(2u, places.size());
+	// Nothing was written
+	EXPECT_FALSE(NLMISC::CFile::fileExists(m_Sidecar));
+	EXPECT_FALSE(doc->isDirty());
+	// Renaming and the structure do not apply to a model file
+	QString error;
+	EXPECT_FALSE(doc->rename(wood, "Oak", &error));
+	EXPECT_FALSE(error.isEmpty());
+	EXPECT_EQ(NoNode, doc->newMaterial("New", &error));
+}
+
+TEST_F(CUTMtledDocAssimp, EditSaveAndLoadAgain)
+{
+	CSession session;
+	CDocument *doc = open(session);
+	ASSERT_TRUE(doc && doc->isLoaded());
+	const TNodeId wood = named(doc, "Wood");
+	const TNodeId stone = named(doc, "Stone");
+	ASSERT_TRUE(doc->setParam(wood, CParamKey(P_bTwoSided), CParamValue::fromBool(true)));
+	ASSERT_TRUE(doc->setParam(wood, CParamKey(P_cDiffuse), CParamValue::fromColor(CColorF(10.f / 255.f, 20.f / 255.f, 30.f / 255.f))));
+	ASSERT_TRUE(doc->applyAlphaPreset(wood, AlphaPresetAdditive));
+	ASSERT_TRUE(doc->setParam(wood, CParamKey(P_bAlphaBlend), CParamValue::fromBool(true)));
+	CParamTrack track;
+	track.Keys.push_back(CTrackKey(0, 0.f));
+	track.Keys.push_back(CTrackKey(9600, 0.5f));
+	ASSERT_TRUE(doc->setTrack(wood, 0, TexMatVOffset, track));
+	ASSERT_TRUE(doc->setParam(wood, CParamKey(P_bExportTextureMatrix), CParamValue::fromBool(true)));
+	ASSERT_TRUE(doc->setShaderType(stone, ShaderSpecular));
+	ASSERT_TRUE(doc->setParam(stone, CParamKey(textureParam(1), TexFieldFile), CParamValue::fromString("env.png")));
+	ASSERT_TRUE(doc->setTexMapKind(stone, 1, TexMapBitmap));
+	ASSERT_TRUE(doc->setParam(stone, CParamKey(enableSlotParam(1)), CParamValue::fromBool(true)));
+	ASSERT_TRUE(doc->isDirty());
+	QString error;
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	EXPECT_FALSE(doc->isDirty());
+	EXPECT_EQ(BindingScript, doc->node(wood)->binding());
+	ASSERT_TRUE(NLMISC::CFile::fileExists(m_Sidecar));
+	const std::string text = fileText(m_Sidecar);
+	EXPECT_EQ(std::string::npos, text.find('\r'));
+	// A second save of the same state writes the same bytes
+	ASSERT_TRUE(doc->backend()->save(*doc, error)) << error.toStdString();
+	EXPECT_EQ(text, fileText(m_Sidecar));
+
+	// Loaded again: the same model, every material from its script object
+	{
+		CSession other;
+		CDocument *again = open(other);
+		ASSERT_TRUE(again && again->isLoaded());
+		QString difference;
+		EXPECT_TRUE(again->contentEquals(*doc, &difference)) << difference.toStdString();
+		EXPECT_EQ(BindingScript, again->node(named(again, "Stone"))->binding());
+		EXPECT_TRUE(again->changesSinceLoad().empty());
+		EXPECT_EQ(track, again->node(named(again, "Wood"))->params().Slots[0].Tracks[TexMatVOffset]);
+		// Its shapes are what mesh_export builds with the sidecar
+#ifdef MTLED_MESH_EXPORT_EXE
+		const std::string out = m_Project.scratch().mkdir("mesh_export");
+		QString output;
+		ASSERT_EQ(0, runProgram(MTLED_MESH_EXPORT_EXE, QStringList() << "-d" << QString::fromStdString(out) << "--materials" << QString::fromStdString(m_Sidecar) << QString::fromStdString(m_Model), &output))
+		    << output.toStdString();
+		const char *names[] = { "Box", "Plane" };
+		for (size_t i = 0; i < 2; ++i)
+		{
+			SCOPED_TRACE(names[i]);
+			const SDocShape *shape = shapeNamed(again, names[i]);
+			ASSERT_TRUE(shape && shape->Shape);
+			const std::string file = out + names[i] + ".shape";
+			ASSERT_TRUE(NLMISC::CFile::fileExists(file));
+			EXPECT_TRUE(fileText(file) == shapeBytes(shape->Shape)) << "the exported shape differs from the document's";
+			NLMISC::CSmartPtr<NL3D::IShape> exported = readShape(file);
+			NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>(exported.getPtr());
+			ASSERT_TRUE(mesh);
+			ASSERT_EQ(shape->Materials.size(), (size_t)mesh->getNbMaterial());
+			for (uint m = 0; m < mesh->getNbMaterial(); ++m)
+				EXPECT_EQ(exportedMaterial(doc, shape->Materials[m]), materialBytes(mesh->getMaterial(m))) << "material " << m;
+		}
+#endif
+	}
+
+	// The shape process's loader binds it, with the edited values
+	TMaterialMap loaded;
+	NLPIPELINE::CToolLogger logger;
+	ASSERT_TRUE(loadMaterialSidecars(std::vector<std::string>(1, m_Sidecar), loaded, logger, m_Model));
+	ASSERT_EQ(doc->topLevel().size(), loaded.size());
+	TMaterialMap::const_iterator w = loaded.find("Wood");
+	ASSERT_TRUE(w != loaded.end());
+	EXPECT_EQ(exportedMaterial(doc, wood), materialBytes(*w->second));
+	EXPECT_TRUE(w->second->getDoubleSided());
+	EXPECT_EQ(NLMISC::CRGBA(10, 20, 30), NLMISC::CRGBA(w->second->getDiffuse().R, w->second->getDiffuse().G, w->second->getDiffuse().B));
+	EXPECT_EQ(NL3D::CMaterial::one, w->second->getSrcBlend());
+	EXPECT_TRUE(w->second->isUserTexMatEnabled(0));
+	TMaterialMap::const_iterator s = loaded.find("Stone");
+	ASSERT_TRUE(s != loaded.end());
+	EXPECT_EQ(NL3D::CMaterial::Specular, s->second->getShader());
+	EXPECT_EQ(exportedMaterial(doc, stone), materialBytes(*s->second));
+}
+
+TEST_F(CUTMtledDocAssimp, ATwoMaterialGltf)
+{
+	std::vector<int> meshMaterials;
+	meshMaterials.push_back(0);
+	meshMaterials.push_back(1);
+	m_Model = m_Project.write("props/pair.gltf",
+	    gltfText("{\"name\":\"A\",\"mesh\":0},{\"name\":\"B\",\"mesh\":1}",
+	        "{\"name\":\"Red\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[1.0,0.0,0.0,1.0]},\"doubleSided\":true},{\"name\":\"Blue\"}",
+	        meshMaterials, "0,1"));
+	m_Sidecar = sidecarPathOf(m_Model);
+	CSession session;
+	CDocument *doc = open(session);
+	ASSERT_TRUE(doc && doc->isLoaded());
+	ASSERT_EQ(2u, usedMaterials(doc));
+	const TNodeId red = named(doc, "Red");
+	ASSERT_NE(NoNode, red);
+	EXPECT_EQ(CColorF(1.f, 0.f, 0.f), doc->node(red)->params().cDiffuse);
+	EXPECT_TRUE(doc->node(red)->params().bTwoSided);
+	ASSERT_TRUE(doc->setParam(red, CParamKey(P_bUnlighted), CParamValue::fromBool(true)));
+	// Unlighted rebuilds the shapes of the material (the mesh takes whether it is lit)
+	ASSERT_TRUE(doc->rebuildPending());
+	ASSERT_TRUE(doc->flushRebuild());
+	const SDocShape *a = shapeNamed(doc, "A");
+	ASSERT_TRUE(a && a->Shape);
+	EXPECT_EQ(1u, a->Revision);
+	EXPECT_EQ(0u, shapeNamed(doc, "B")->Revision);
+	NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>(a->Shape.getPtr());
+	ASSERT_TRUE(mesh);
+	EXPECT_FALSE(mesh->getMaterial(0).isLighted());
+	EXPECT_EQ(exportedMaterial(doc, red), materialBytes(mesh->getMaterial(0)));
+	// A colour is the material only
+	ASSERT_TRUE(doc->setParam(red, CParamKey(P_cDiffuse), CParamValue::fromColor(CColorF(0.f, 1.f, 0.f))));
+	EXPECT_FALSE(doc->rebuildPending());
+	ASSERT_EQ(SaveOk, doc->save());
+	CSession other;
+	CDocument *again = open(other);
+	ASSERT_TRUE(again && again->isLoaded());
+	QString difference;
+	EXPECT_TRUE(again->contentEquals(*doc, &difference)) << difference.toStdString();
+}
+
+TEST_F(CUTMtledDocAssimp, UnnamedAndDuplicateNames)
+{
+	std::vector<int> meshMaterials;
+	meshMaterials.push_back(0);
+	meshMaterials.push_back(1);
+	meshMaterials.push_back(2);
+	meshMaterials.push_back(3);
+	m_Model = m_Project.write("props/names.gltf",
+	    gltfText("{\"name\":\"A\",\"mesh\":0},{\"name\":\"B\",\"mesh\":1},{\"name\":\"C\",\"mesh\":2},{\"name\":\"D\",\"mesh\":3}",
+	        "{},{\"name\":\"Dup\"},{\"name\":\"dup\"},{\"name\":\"Plain\"}", meshMaterials, "0,1,2,3"));
+	m_Sidecar = sidecarPathOf(m_Model);
+	CSession session;
+	CDocument *doc = open(session);
+	ASSERT_TRUE(doc && doc->isLoaded());
+	ASSERT_EQ(4u, usedMaterials(doc));
+	const CMaterialNode *unnamed = nullptr;
+	for (size_t i = 0; i < doc->topLevel().size(); ++i)
+		if (doc->node(doc->topLevel()[i])->binding() == BindingUnnamed)
+			unnamed = doc->node(doc->topLevel()[i]);
+	ASSERT_TRUE(unnamed);
+	EXPECT_EQ(BindingUnnamed, unnamed->binding());
+	EXPECT_TRUE(unnamed->name().isEmpty());
+	QString reason;
+	EXPECT_FALSE(doc->canEdit(unnamed->id(), &reason));
+	EXPECT_TRUE(reason.contains("no name"));
+	const TNodeId first = named(doc, "Dup");
+	const TNodeId second = named(doc, "dup");
+	EXPECT_EQ(BindingConverted, doc->node(first)->binding());
+	EXPECT_EQ(BindingDuplicate, doc->node(second)->binding());
+	EXPECT_FALSE(doc->canEdit(second, &reason));
+	EXPECT_TRUE(reason.contains("Dup"));
+	// The duplicate's slot gets the first material: it is a place of the first
+	std::vector<SMaterialPlace> places = doc->places(first);
+	ASSERT_EQ(2u, places.size());
+	EXPECT_TRUE(doc->places(second).empty());
+	// An edit of the first reaches both slots after a rebuild
+	ASSERT_TRUE(doc->setParam(first, CParamKey(P_bUnlighted), CParamValue::fromBool(true)));
+	ASSERT_TRUE(doc->flushRebuild());
+	for (size_t i = 0; i < places.size(); ++i)
+	{
+		NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>(doc->shapes()[places[i].Shape].Shape.getPtr());
+		ASSERT_TRUE(mesh);
+		EXPECT_FALSE(mesh->getMaterial(places[i].Material).isLighted());
+	}
+	// Saved: only the materials a name binds
+	ASSERT_EQ(SaveOk, doc->save());
+	SSidecarContent content;
+	readSidecarFile(m_Sidecar, content);
+	EXPECT_TRUE(content.clean());
+	size_t bindable = 0;
+	for (size_t i = 0; i < doc->topLevel().size(); ++i)
+	{
+		const TBinding binding = doc->node(doc->topLevel()[i])->binding();
+		if (binding != BindingUnnamed && binding != BindingDuplicate)
+			++bindable;
+	}
+	EXPECT_GE(bindable, 2u);
+	ASSERT_EQ(bindable, content.Entries.size());
+	ASSERT_TRUE(content.find("Dup"));
+	EXPECT_EQ("Dup", content.find("Dup")->Name);
+	EXPECT_TRUE(content.find("Plain"));
+}
+
+TEST_F(CUTMtledDocAssimp, SidecarWithBuiltKeysOnly)
+{
+	m_Project.write("props/model.obj.materials.gltf",
+	    "{\"asset\":{\"version\":\"2.0\"},\"materials\":[{\"name\":\"Stone\",\"extras\":{\"nel_mtl\":1,\"nel_flags\":4,\"nel_lighted\":false}},"
+	    "{\"name\":\"Library\",\"extras\":{\"nel_mtl\":1,\"nel_flags\":20,\"nel_lighted\":true}}]}");
+	CSession session;
+	CDocument *doc = open(session);
+	ASSERT_TRUE(doc && doc->isLoaded());
+	EXPECT_FALSE(doc->readOnly()) << doc->readOnlyReason().toStdString();
+	const TNodeId stone = named(doc, "Stone");
+	EXPECT_EQ(BindingImported, doc->node(stone)->binding());
+	EXPECT_TRUE(doc->node(stone)->params().bUnlighted);
+	EXPECT_EQ(BindingConverted, doc->node(named(doc, "Wood"))->binding());
+	EXPECT_TRUE(hasProblem(doc->messages(), "Library"));
+	ASSERT_TRUE(doc->setParam(stone, CParamKey(P_bTwoSided), CParamValue::fromBool(true)));
+	ASSERT_EQ(SaveOk, doc->save());
+	// The entry has its script object now, the entry of no material is kept
+	SSidecarContent content;
+	readSidecarFile(m_Sidecar, content);
+	EXPECT_TRUE(content.clean());
+	ASSERT_EQ(doc->topLevel().size() + 1, content.Entries.size());
+	EXPECT_TRUE(content.find("Stone")->HasScript);
+	EXPECT_TRUE(content.find("Wood")->HasScript);
+	EXPECT_FALSE(content.find("Library")->HasScript);
+	CSession other;
+	CDocument *again = open(other);
+	ASSERT_TRUE(again && again->isLoaded());
+	EXPECT_EQ(BindingScript, again->node(named(again, "Stone"))->binding());
+	EXPECT_TRUE(again->node(named(again, "Stone"))->params().bUnlighted);
+	EXPECT_TRUE(again->node(named(again, "Stone"))->params().bTwoSided);
+}
+
+TEST_F(CUTMtledDocAssimp, DamagedSidecarsOpenReadOnly)
+{
+	struct SCase
+	{
+		const char *Text;
+		const char *Expected;
+	};
+	const SCase cases[] = {
+		{ "{ not json", "not valid JSON" },
+		{ "{\"materials\":[{\"name\":\"Wood\",\"extras\":{\"nel_mtl\":1,\"nel_flags\":12345,\"nel_lighted\":true}}]}", "do not decode" },
+		{ "{\"materials\":[{\"name\":\"Wood\",\"extras\":{\"nel_material_script\":{\"version\":15,\"pOpacity\":\"half\"}}}]}", "pOpacity" },
+		{ "{\"materials\":[{\"name\":\"Wood\"},{\"name\":\"WOOD\"}]}", "only in case" },
+	};
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+	{
+		SCOPED_TRACE(cases[i].Text);
+		m_Project.write("props/model.obj.materials.gltf", cases[i].Text);
+		const std::string before = fileText(m_Sidecar);
+		CSession session;
+		CDocument *doc = open(session);
+		ASSERT_TRUE(doc && doc->isLoaded());
+		EXPECT_TRUE(doc->readOnly());
+		EXPECT_TRUE(hasProblem(doc->messages(), cases[i].Expected)) << doc->lastMessage().toStdString();
+		QString error;
+		EXPECT_FALSE(doc->setParam(named(doc, "Wood"), CParamKey(P_bTwoSided), CParamValue::fromBool(true), 0, &error));
+		EXPECT_EQ(SaveUnavailable, doc->save(SaveOverwrite, &error));
+		EXPECT_EQ(before, fileText(m_Sidecar));
+	}
+	// Missing keys in a script object take the defaults, and the model stays editable
+	m_Project.write("props/model.obj.materials.gltf",
+	    "{\"materials\":[{\"name\":\"Wood\",\"extras\":{\"nel_material_script\":{\"version\":15,\"bTwoSided\":true}}}]}");
+	CSession session;
+	CDocument *doc = open(session);
+	ASSERT_TRUE(doc && doc->isLoaded());
+	EXPECT_FALSE(doc->readOnly()) << doc->readOnlyReason().toStdString();
+	const TNodeId wood = named(doc, "Wood");
+	EXPECT_EQ(BindingScript, doc->node(wood)->binding());
+	EXPECT_TRUE(doc->node(wood)->params().bTwoSided);
+	EXPECT_TRUE(hasProblem(doc->node(wood)->problems(), "the default is used"));
+}
+
+TEST_F(CUTMtledDocAssimp, FilesChangedOnDisk)
+{
+	CSession session;
+	CDocument *doc = open(session);
+	ASSERT_TRUE(doc && doc->isLoaded());
+	const TNodeId wood = named(doc, "Wood");
+	ASSERT_TRUE(doc->setParam(wood, CParamKey(P_bTwoSided), CParamValue::fromBool(true)));
+	// The sidecar appears meanwhile: not written over unless asked
+	m_Project.write("props/model.obj.materials.gltf", "{\"materials\":[{\"name\":\"Other\"}]}");
+	QString what;
+	EXPECT_TRUE(doc->changedOnDisk(&what));
+	EXPECT_TRUE(what.contains("appeared"));
+	QString error;
+	EXPECT_EQ(SaveConflict, doc->save(SaveIfUnchangedOnDisk, &error));
+	EXPECT_EQ("{\"materials\":[{\"name\":\"Other\"}]}", fileText(m_Sidecar));
+	ASSERT_EQ(SaveOk, doc->save(SaveOverwrite, &error)) << error.toStdString();
+	EXPECT_FALSE(doc->changedOnDisk());
+	// Changed again after the save
+	ASSERT_TRUE(doc->setParam(wood, CParamKey(P_bTwoSided), CParamValue::fromBool(false)));
+	const std::string saved = fileText(m_Sidecar);
+	m_Project.write("props/model.obj.materials.gltf", saved + " ");
+	EXPECT_EQ(SaveConflict, doc->save(SaveIfUnchangedOnDisk, &error));
+	// Revert: the file as it is on disk, the stack cleared
+	ASSERT_TRUE(doc->revert(&error)) << error.toStdString();
+	EXPECT_EQ(0, doc->undoStack()->count());
+	EXPECT_TRUE(doc->node(named(doc, "Wood"))->params().bTwoSided);
+	EXPECT_FALSE(doc->changedOnDisk());
+}
+
+TEST_F(CUTMtledDocAssimp, AGltfOfTheMaxConverterIsReadOnly)
+{
+	std::vector<int> meshMaterials;
+	meshMaterials.push_back(0);
+	std::string text = gltfText("{\"name\":\"A\",\"mesh\":0}", "{\"name\":\"M0\",\"extras\":{\"nel_mtl\":1,\"nel_flags\":4,\"nel_lighted\":false}}",
+	    meshMaterials, "0");
+	const std::string asset = "{\"asset\":{\"version\":\"2.0\"}";
+	ASSERT_EQ(0u, text.find(asset));
+	text = "{\"asset\":{\"version\":\"2.0\",\"extras\":{\"nel_source\":\"stuff/thing.max\"}}" + text.substr(asset.size());
+	m_Model = m_Project.write("props/converted.gltf", text);
+	CSession session;
+	CDocument *doc = open(session);
+	ASSERT_TRUE(doc && doc->isLoaded());
+	EXPECT_TRUE(doc->readOnly());
+	EXPECT_TRUE(doc->readOnlyReason().contains("stuff/thing.max"));
+	const TNodeId m0 = named(doc, "M0");
+	ASSERT_NE(NoNode, m0);
+	EXPECT_EQ(BindingImported, doc->node(m0)->binding());
+	EXPECT_TRUE(doc->node(m0)->params().bUnlighted);
+	QString error;
+	EXPECT_EQ(SaveUnavailable, doc->save(SaveOverwrite, &error));
+}
+
+TEST_F(CUTMtledDocAssimp, TheSessionOpensModelFilesOnly)
+{
+	CSession session;
+	ASSERT_TRUE(m_Project.initSession(session));
+	QString error;
+	EXPECT_FALSE(session.open(QString::fromStdString(m_Project.write("props/notes.txt", "x")), OpenBlocking, &error));
+	EXPECT_FALSE(error.isEmpty());
+	EXPECT_FALSE(session.open(QString::fromStdString(m_Project.write("props/x.obj.materials.gltf", "{}")), OpenBlocking, &error));
+	EXPECT_TRUE(CSession::isModelFile("a/b.max"));
+	EXPECT_TRUE(CSession::isModelFile("a/b.OBJ"));
+	EXPECT_FALSE(CSession::isModelFile("a/b.obj.materials.gltf"));
+	// The same file twice is one document
+	CDocument *a = session.open(QString::fromStdString(m_Model), OpenBlocking);
+	CDocument *b = session.open(QString::fromStdString(m_Model), OpenBlocking);
+	EXPECT_EQ(a, b);
+	EXPECT_EQ(1u, session.documents().size());
+	session.close(a);
+	EXPECT_TRUE(session.documents().empty());
+	// A missing model fails to load
+	CDocument *missing = session.open(QString::fromStdString(m_Project.graphics() + "/props/missing.obj"), OpenBlocking);
+	ASSERT_TRUE(missing);
+	EXPECT_EQ(LoadFailed, missing->loadState());
+	EXPECT_TRUE(missing->lastMessage().contains("does not exist"));
+}
+
+#endif

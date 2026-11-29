@@ -33,6 +33,7 @@
 
 #include "app_log.h"
 #include "command_line.h"
+#include "doc/probe.h"
 #include "editor_settings.h"
 #include "icons.h"
 #include "project.h"
@@ -129,9 +130,15 @@ int main(int argc, char *argv[])
 		return writeIcons(commandLine.WriteIcon);
 	if (!commandLine.Probe.isEmpty())
 	{
-		// the child process that loads a file for the editor comes with the loaders
-		printLine(stdout, "probe not implemented");
-		return 2;
+		// the child process that loads a file for the editor (doc/probe.h)
+		attachParentConsole();
+		const CProject project = CProject::discover(commandLine.Probe, commandLine.Root, commandLine.Graphics);
+		if (!project.canBrowse())
+		{
+			printLine(stdout, QString("%1\tfailed\t%2").arg(NLMTLDOC::ProbeLinePrefix, project.problem()));
+			return NLMTLDOC::ProbeExitFailed;
+		}
+		return NLMTLDOC::runProbeMode(commandLine.Probe, project.root(), project.graphics(), commandLine.ProbeAllNodes);
 	}
 
 	std::string logPath;
