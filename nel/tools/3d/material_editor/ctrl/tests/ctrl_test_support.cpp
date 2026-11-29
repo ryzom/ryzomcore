@@ -28,6 +28,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QProcessEnvironment>
 #include <QThread>
 
@@ -70,6 +71,19 @@ QString testRegistry()
 		QDir().mkpath(dir);
 		qputenv("NEL_CTRL_REGISTRY", dir.toUtf8());
 		s_Set = true;
+		// the names of the tests are new at every run: the records of earlier runs whose process ended go
+		std::vector<std::string> records;
+		NLMISC::CCtrlRegistry::listRecords(dir.toStdString(), records);
+		for (const std::string &path : records)
+		{
+			CJsonValue record;
+			std::string error;
+			if (!NLMISC::CCtrlRegistry::readRecord(path, record, error))
+				continue;
+			const uint32 pid = (uint32)record.get("pid").getInt(0);
+			if (NLMISC::CCtrlRegistry::probeProcess(pid, (uint64)record.get("start_time").getInt(0)) == NLMISC::CCtrlRegistry::ProcessGone)
+				QFile::remove(QString::fromStdString(path));
+		}
 	}
 	return dir;
 }
