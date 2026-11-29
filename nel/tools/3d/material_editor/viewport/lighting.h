@@ -108,12 +108,13 @@ const char *lightRoleName(TLightRole role);
 
 struct SLight;
 
-/// What reaches a lightmapped surface in the engine, for the marker of the light that would
+/// What reaches a lightmapped surface in the engine, for the marker of the light that does
 /// (SLight::InfluencesLightmaps): its lightmaps and at most one dynamic point light flagged to reach
-/// lightmaps; the sun never does. Says that the view shows lightmapped materials without their lightmaps.
+/// lightmaps; the sun never does. Says how the view draws LightMap materials with the Lightmaps switch
+/// off (their Normal stand-in) and on (their lightmaps and this light).
 const char *lightmapLightRule();
-/// For the marker of a light flagged to reach lightmaps that is no point light (the View key, a
-/// directional light): that the game would let it reach none as it is; empty for a point or spot light.
+/// For the marker of a light flagged to reach lightmaps that is no point light: that the game would let
+/// it reach none as it is; empty for a point or spot light (the View camera light is a point light).
 std::string lightmapLightNote(const SLight &light);
 /// A few words for the panel: "sun", "far point", "point", ... ("" for off).
 const char *lightRoleLabel(TLightRole role);
@@ -167,16 +168,19 @@ struct SLight
 	/// decode cannot read (Note says why): it is listed, switched off, and lights nothing.
 	bool Decoded = true;
 
-	/// Kept for the lightmap preview, not used by the dynamic lighting: the light group and the
-	/// animated light name of its lightmap layer, the multiplier the lightmapper applies, whether the
-	/// light can be baked (static in the world: the Scene and File sets), and whether it is the one
-	/// dynamic light the engine lets reach lightmapped surfaces (the View key, realised then as a
-	/// point light at the camera; point_light_model.h, setInfluenceLightMap).
+	/// For the lightmap preview: the light group and the animated light name of its lightmap layer,
+	/// the multiplier the lightmapper applies, whether the light can be baked (static in the world:
+	/// the Scene and File sets), and whether it is the one dynamic light the engine lets reach
+	/// lightmapped surfaces (the View camera light; point_light_model.h, setInfluenceLightMap), which
+	/// the view gives the flag.
 	uint32 LightGroup = 0;
 	std::string AnimatedLight;
 	float Multiplier = 1.f;
 	bool Static = false;
 	bool InfluencesLightmaps = false;
+	/// A light of the View set placed at the camera itself (the head light of the View set): it has no
+	/// azimuth, elevation or distance, and its attenuation radii are the user's.
+	bool AtCamera = false;
 
 	/// What the decode of the file could not give or what it assumed, one line; empty when nothing.
 	std::string Note;
@@ -211,6 +215,9 @@ struct SLighting
 	/// UScene::setMaxLightContribution: point lights a model takes before the rest is merged into
 	/// its ambient.
 	uint LightsPerModel = GameLightsPerModel;
+	/// The Lightmaps switch: LightMap materials are drawn with lightmaps calculated in the background
+	/// (lightmap_preview.h) instead of their Normal stand-in. Not a light: the presets and Reset keep it.
+	bool Lightmaps = false;
 
 	/// The defaults: the built-in lights in their places with the Neutral Studio preset, no lights
 	/// of a file.
@@ -231,8 +238,8 @@ struct SLighting
 	bool operator!=(const SLighting &other) const { return !(*this == other); }
 };
 
-/// The built-in lights at their defaults, in panel order: view.key, view.fill, scene.sun,
-/// scene.fill, scene.back.
+/// The built-in lights at their defaults, in panel order: view.key, view.fill, view.camera,
+/// scene.sun, scene.fill, scene.back.
 std::vector<SLight> builtinLights();
 /// The default of one built-in light; false for another id.
 bool builtinLight(const std::string &id, SLight &light);
@@ -298,6 +305,9 @@ struct SRealisedLight
 	float AttenuationEnd = 0.f;
 	float SpotAngleBegin = 0.f;
 	float SpotAngleEnd = 0.f;
+	/// The point light model is the one the engine lets reach lightmapped surfaces
+	/// (UPointLight::setInfluenceLightMap).
+	bool InfluencesLightmaps = false;
 
 	bool isPointLightModel() const { return Role == RoleFarPoint || Role == RolePoint || Role == RoleSpot || Role == RoleAmbientPoint; }
 };
@@ -328,6 +338,8 @@ const float FarDistance = 20.f;
 /// The range of SLight::Distance.
 const float MinLightDistance = 0.5f;
 const float MaxLightDistance = 10.f;
+/// The range of the attenuation radii of the View camera light, in metres.
+const float MaxCameraLightRadius = 1000.f;
 
 /// The direction toward a light of the View set, for a camera (unit length).
 NLMISC::CVector viewLightToward(const NLMISC::CMatrix &camera, float azimuth, float elevation);

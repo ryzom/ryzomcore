@@ -110,7 +110,7 @@ three sets, and every light is switched on its own:
 
 | Set | Lights | Where they are |
 |---|---|---|
-| View | Key (directional), Fill (point) | attached to the camera: azimuth from behind the camera toward its left, elevation above the view direction; the fill at a distance in scene radii from the target the camera orbits |
+| View | Key (directional), Fill (point), Camera (point, off by default) | attached to the camera: azimuth from behind the camera toward its left, elevation above the view direction; the fill at a distance in scene radii from the target the camera orbits; the camera light at the camera itself, with the attenuation radii the user sets (12 to 20 m by default, as the game's player light) |
 | Scene | Sun (directional), Fill and Back (point) | static in the world around the model's box: azimuth from +X toward +Y, elevation above the horizontal plane, distance in scene radii from the box's centre |
 | File | the lights stored in the model | as the file gives them; all on whenever a model opens (what is switched off stays off while the editor runs) |
 
@@ -133,9 +133,9 @@ How each light reaches NeL (`TLightRole`):
   not marked as the sun, lights nothing dynamically in the game, nor here.
 - LightMap materials are shown with their stand-in Normal material (`doc/`), lit as above, without
   their lightmaps (the Material panel says so for such a material). In the game a lightmapped
-  surface takes its lightmaps and at most one dynamic point light flagged to reach lightmaps, never
-  the sun: the Lighting panel marks the flagged light LM with that rule as tooltip. The View key is
-  flagged, but it is a directional light, so the tooltip adds that as it is it would reach none. The
+  surface takes its lightmaps and at most one dynamic point light flagged to reach lightmaps (the
+  player's light), never the sun: the View camera light is that light (the view gives its point light
+  model `setInfluenceLightMap`), and the Lighting panel marks it LM with that rule as tooltip. The
   material samples keep their own light.
 
 The toolbar's lighting button drops the Lighting panel down: the preset (Neutral Studio; Day, Dusk
@@ -143,10 +143,12 @@ and Night, the sun of the game's continents; Flat, the ambient alone, for unlit 
 materials), Reset, the Ambient, the lights per model, and per set a check box (all, none or some on)
 with a row per light: its switch, its colour (the Colour Selector; the row's menu has the ambient and
 the specular colours), what the engine made of it in the last frame (sun, point, far point, merged,
-out of reach, lightmap only, not decoded) and, for the built-in lights, azimuth and elevation. The
+out of reach, lightmap only, not decoded) and, for the built-in lights, azimuth and elevation (for the
+camera light the begin and end radii of its attenuation in their place). The
 line at the bottom names the sun and counts the models whose lights were merged. View > Lighting has
-the same switches, the presets and Reset for the keyboard. The settings keep the built-in lights, the
-Ambient and the lights per model (`lighting/...`), never the lights of a file.
+the same switches, the presets and Reset for the keyboard. The settings keep the built-in lights (the
+camera light's radii too), the Ambient and the lights per model (`lighting/...`), never the lights of
+a file.
 
 The lights of a model come from its document (`IFileLights`, `createFileLights`): a `.max` scene's
 through the lightmap light decode of the shape exporter with the realtime rules of the game applied
@@ -226,15 +228,15 @@ marks the privileged ones. Besides the endpoint's own (`ctrl.identity`, `ctrl.st
 `view.lighting` sets up the lighting of a picture in one call, as the Lighting panel would: `reset`,
 `preset` (neutral, day, dusk, night, flat), `ambient`, `lights_per_model`, `sets` (`{"view": true,
 "file": false}`: every light of a set) and `lights` (a list of `{"id": ..., "enabled", "diffuse",
-"ambient", "specular", "azimuth", "elevation", "distance"}`; the ids are `view.key`, `view.fill`,
-`scene.sun`, `scene.fill`, `scene.back` and `file.<n>`; a light of the file keeps the file's place),
+"ambient", "specular", "azimuth", "elevation", "distance", "attenuation"}`; the ids are `view.key`,
+`view.fill`, `view.camera`, `scene.sun`, `scene.fill`, `scene.back` and `file.<n>`; a light of the file
+keeps the file's place, the camera light takes `attenuation` [begin, end] in metres instead of a place),
 applied in that order, and `background`. Every argument is checked before anything is applied. The
 answer is `view.state`, whose `lighting` gives the ambient, the lights per model, the matching preset
 (or `custom`), the state of each set, the sun, and per light its id, set, name, kind, switch, role,
 colours, place, attenuation, light group, lightmap data, where the last frame placed it and the models
 it had in reach and lit (`engine` has the counts of that frame); `lightmaps` names the light the panel
-marks LM, the engine's rule for lightmapped surfaces and, for a marked light that is no point light, why
-it reaches none as it is.
+marks LM (`view.camera`) and the engine's rule for lightmapped surfaces.
 
 The ui input goes through Qt events on the editor's own widgets, as a user's mouse and keyboard: a
 control in a closed rollout, a disabled one (with its tooltip), one behind a modal dialog or one covered

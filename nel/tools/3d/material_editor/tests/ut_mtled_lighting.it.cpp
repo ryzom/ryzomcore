@@ -429,11 +429,11 @@ QString writeManyLightsGltf(CIntegrationProject &project, const QString &relativ
 TEST(CUTMtledLighting, builtinLightsAndDefaults)
 {
 	const SLighting lighting;
-	ASSERT_EQ(lighting.Lights.size(), 5u);
-	const char *ids[] = { "view.key", "view.fill", "scene.sun", "scene.fill", "scene.back" };
-	const TLightSet sets[] = { LightSetView, LightSetView, LightSetScene, LightSetScene, LightSetScene };
-	const TLightKind kinds[] = { LightDirectional, LightPoint, LightDirectional, LightPoint, LightPoint };
-	for (int i = 0; i < 5; ++i)
+	ASSERT_EQ(lighting.Lights.size(), 6u);
+	const char *ids[] = { "view.key", "view.fill", "view.camera", "scene.sun", "scene.fill", "scene.back" };
+	const TLightSet sets[] = { LightSetView, LightSetView, LightSetView, LightSetScene, LightSetScene, LightSetScene };
+	const TLightKind kinds[] = { LightDirectional, LightPoint, LightPoint, LightDirectional, LightPoint, LightPoint };
+	for (int i = 0; i < 6; ++i)
 	{
 		EXPECT_EQ(lighting.Lights[i].Id, ids[i]);
 		EXPECT_EQ(lighting.Lights[i].Set, sets[i]);
@@ -441,12 +441,21 @@ TEST(CUTMtledLighting, builtinLightsAndDefaults)
 		// the Scene set can be baked later, the View set cannot
 		EXPECT_EQ(lighting.Lights[i].Static, sets[i] == LightSetScene) << ids[i];
 	}
-	// the view's key is the one dynamic light a lightmap preview would let reach lightmapped surfaces
-	EXPECT_TRUE(lighting.find("view.key")->InfluencesLightmaps);
-	EXPECT_FALSE(lighting.find("scene.sun")->InfluencesLightmaps);
+	// the camera light is the one dynamic light the engine lets reach lightmapped surfaces: a point
+	// light at the camera, off by default, with the attenuation of the game's player light
+	const SLight *camera = lighting.find("view.camera");
+	EXPECT_TRUE(camera->InfluencesLightmaps);
+	EXPECT_TRUE(camera->AtCamera);
+	EXPECT_FALSE(camera->Enabled);
+	EXPECT_EQ(camera->AttenuationBegin, 12.f);
+	EXPECT_EQ(camera->AttenuationEnd, 20.f);
+	for (const SLight &light : lighting.Lights)
+		EXPECT_EQ(light.InfluencesLightmaps, light.Id == "view.camera") << light.Id;
 	EXPECT_EQ(lighting.LightsPerModel, SLighting::GameLightsPerModel);
+	EXPECT_FALSE(lighting.Lightmaps);
 	EXPECT_EQ(matchingLightingPreset(lighting), (int)PresetNeutralStudio);
-	EXPECT_EQ(lighting.setState(LightSetView), SetOn);
+	// the key and the fill on, the camera light off
+	EXPECT_EQ(lighting.setState(LightSetView), SetPartial);
 	EXPECT_EQ(lighting.setState(LightSetScene), SetOff);
 	EXPECT_EQ(lighting.setState(LightSetFile), SetEmpty);
 	SLight key;
@@ -540,7 +549,7 @@ TEST(CUTMtledLighting, setsAreTriState)
 	// another model replaces them
 	lighting.setFileLights(std::vector<SLight>());
 	EXPECT_EQ(lighting.setState(LightSetFile), SetEmpty);
-	EXPECT_EQ(lighting.Lights.size(), 5u);
+	EXPECT_EQ(lighting.Lights.size(), 6u);
 }
 
 TEST(CUTMtledLighting, rolesFollowTheEngine)
@@ -1022,7 +1031,8 @@ TEST(CUTMtledLighting, panelMenuAndSettings)
 		EXPECT_NEAR(popup->geometry().top(), window.lightingButton()->mapToGlobal(QPoint(0, window.lightingButton()->height())).y(), 2);
 		CLightingPanel *panel = popup->panel();
 		EXPECT_EQ(panel->presetCombo()->currentIndex(), (int)PresetNeutralStudio);
-		EXPECT_EQ(panel->setCheck(LightSetView)->checkState(), Qt::Checked);
+		// the key and the fill, not the camera light
+		EXPECT_EQ(panel->setCheck(LightSetView)->checkState(), Qt::PartiallyChecked);
 		EXPECT_EQ(panel->setCheck(LightSetScene)->checkState(), Qt::Unchecked);
 		EXPECT_FALSE(panel->setCheck(LightSetFile)->isEnabled());
 		EXPECT_TRUE(panel->fileMessage()->isVisible());
@@ -1177,14 +1187,27 @@ TEST(CUTMtledLighting, theLightThatReachesLightmaps)
 	window.showLightingPanel();
 	processEvents();
 	CLightingPanel *panel = window.lightingPopup()->panel();
-	QLabel *marker = panel->lightmapMarker("view.key");
+	QLabel *marker = panel->lightmapMarker("view.camera");
 	ASSERT_NE(marker, nullptr);
 	EXPECT_TRUE(marker->isVisibleTo(panel));
 	EXPECT_TRUE(marker->toolTip().startsWith(QString::fromLatin1(lightmapLightRule()))) << marker->toolTip().toStdString();
 	EXPECT_TRUE(marker->toolTip().contains("at most one dynamic point light")) << marker->toolTip().toStdString();
 	EXPECT_TRUE(marker->toolTip().contains("the sun never reaches it")) << marker->toolTip().toStdString();
-	// the key is the directional light of the View set: flagged, it reaches none as it is
-	EXPECT_TRUE(marker->toolTip().contains("Key is flagged to reach lightmaps, but it is a directional light here")) << marker->toolTip().toStdString();
+	// the camera light is a point light: nothing keeps it from reaching lightmapped surfaces
+	EXPECT_FALSE(marker->toolTip().contains("it reaches none")) << marker->toolTip().toStdString();
+	EXPECT_EQ(panel->lightmapMarker("view.key"), nullptr);
+	// its radii are in the columns of the directions
+	ASSERT_NE(panel->radiusSpinner("view.camera", false), nullptr);
+	ASSERT_NE(panel->radiusSpinner("view.camera", true), nullptr);
+	EXPECT_EQ(panel->azimuthSpinner("view.camera"), nullptr);
+	EXPECT_DOUBLE_EQ(panel->radiusSpinner("view.camera", true)->value(), 20.0);
+	panel->radiusSpinner("view.camera", true)->setValue(8.0);
+	emit panel->radiusSpinner("view.camera", true)->valueEdited(8.0);
+	// the begin radius follows the end one down
+	EXPECT_EQ(window.lighting()->lighting().find("view.camera")->AttenuationEnd, 8.f);
+	EXPECT_EQ(window.lighting()->lighting().find("view.camera")->AttenuationBegin, 8.f);
+	// the settings keep them
+	EXPECT_EQ(settings.lighting().find("view.camera")->AttenuationEnd, 8.f);
 	for (const SLight &light : window.lighting()->lighting().Lights)
 		EXPECT_EQ(panel->lightmapMarker(light.Id) != nullptr, light.InfluencesLightmaps) << light.Id;
 	EXPECT_EQ(panel->lightmapMarker("scene.sun"), nullptr);

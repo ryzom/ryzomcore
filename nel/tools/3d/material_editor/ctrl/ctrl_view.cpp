@@ -142,7 +142,11 @@ CJsonValue lightingJson(CEditorCtrl &ctrl)
 		l.set("ambient", colourJson(light.Ambient));
 		l.set("diffuse", colourJson(light.Diffuse));
 		l.set("specular", colourJson(light.Specular));
-		if (light.builtin())
+		if (light.AtCamera)
+		{
+			l.set("at_camera", true);
+		}
+		else if (light.builtin())
 		{
 			l.set("azimuth", rounded(light.Azimuth));
 			l.set("elevation", rounded(light.Elevation));
@@ -548,8 +552,39 @@ bool applyLightChange(SLighting &lighting, const CJsonValue &change, uint index,
 				return false;
 			(key == "diffuse" ? light->Diffuse : (key == "ambient" ? light->Ambient : light->Specular)) = colour;
 		}
+		else if (key == "attenuation")
+		{
+			if (!light->AtCamera)
+			{
+				error = name + ": only the View camera light takes attenuation radii here (the others keep theirs: the file's, or none)";
+				return false;
+			}
+			if (!value.isArray() || value.size() != 2 || !value.at(0).isNumber() || !value.at(1).isNumber())
+			{
+				error = name + ".attenuation must be [begin, end] in metres";
+				return false;
+			}
+			float radii[2] = { 0.f, 0.f };
+			for (uint r = 0; r < 2; ++r)
+			{
+				if (!numberArg(value.at(r), name + ".attenuation[" + NLMISC::toString(r) + "]", 0.0, MaxCameraLightRadius, radii[r], error))
+					return false;
+			}
+			if (radii[1] < radii[0])
+			{
+				error = name + ".attenuation: the end radius is smaller than the begin radius";
+				return false;
+			}
+			light->AttenuationBegin = radii[0];
+			light->AttenuationEnd = radii[1];
+		}
 		else if (key == "azimuth" || key == "elevation" || key == "distance")
 		{
+			if (light->AtCamera)
+			{
+				error = name + " is at the camera: it has no azimuth, elevation or distance";
+				return false;
+			}
 			if (!light->builtin())
 			{
 				error = name + " is a light of the file: its place is the file's";
@@ -570,7 +605,7 @@ bool applyLightChange(SLighting &lighting, const CJsonValue &change, uint index,
 		}
 		else
 		{
-			error = name + " has '" + key + "': a light takes id, enabled, diffuse, ambient, specular, azimuth, elevation, distance";
+			error = name + " has '" + key + "': a light takes id, enabled, diffuse, ambient, specular, azimuth, elevation, distance, attenuation";
 			return false;
 		}
 	}
@@ -778,9 +813,10 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	        .integer("lights_per_model", "The point lights NeL gives one model (the game keeps 3), 1 to 6.", 1, 6)
 	        .object("sets", "Every light of sets on or off: {\"view\": true, \"scene\": false, \"file\": true}.")
 	        .list("lights",
-	            "Changes of single lights: objects with the id of a light (view.key, view.fill, scene.sun, scene.fill, scene.back, file.<n>) and any of enabled, "
-	            "diffuse, ambient, specular ([r, g, b] 0 to 255), and for the built-in lights azimuth (-360 to 360), elevation (-90 to 90) in degrees and, for their "
-	            "point lights, distance (0.5 to 10 scene radii).",
+	            "Changes of single lights: objects with the id of a light (view.key, view.fill, view.camera, scene.sun, scene.fill, scene.back, file.<n>) and any of "
+	            "enabled, diffuse, ambient, specular ([r, g, b] 0 to 255), for the built-in lights azimuth (-360 to 360), elevation (-90 to 90) in degrees and, for "
+	            "their point lights, distance (0.5 to 10 scene radii); for view.camera, the point light at the camera that reaches lightmapped surfaces, "
+	            "attenuation [begin, end] (0 to 1000 m).",
 	            256),
 	    0, [c](CCtrlCall &call) { methodLighting(*c, call); });
 	addMethod(ctrl, "view.texture_set", "Chooses the texture set the multi bitmap textures show (the season of vegetation), as the Texture set drop-down of the toolbar.",

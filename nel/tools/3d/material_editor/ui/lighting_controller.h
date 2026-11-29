@@ -77,6 +77,8 @@ public:
 	bool updateLight(const SLight &light);
 	void setAmbient(const NLMISC::CRGBA &ambient);
 	void setLightsPerModel(uint count);
+	/// The Lightmaps switch (SLighting::Lightmaps; the settings keep it).
+	void setLightmaps(bool enabled);
 	void applyPreset(TLightingPreset preset);
 	/// Reset Lighting.
 	void reset();

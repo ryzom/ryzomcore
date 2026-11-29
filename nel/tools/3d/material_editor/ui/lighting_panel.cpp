@@ -502,7 +502,27 @@ CLightingPanel::SRow CLightingPanel::makeRow(const SLight &light, QGridLayout *g
 	entry.Role->setFixedWidth(m_RoleWidth);
 	grid->addWidget(entry.Role, line, ColumnRole);
 
-	if (light.builtin())
+	if (light.AtCamera)
+	{
+		// at the camera: no direction, the radii of its attenuation instead
+		for (int which = 0; which < 2; ++which)
+		{
+			const bool end = which == 1;
+			NLMTLUI::CSpinner *spinner = new NLMTLUI::CSpinner();
+			spinner->setObjectName(QString("light_%1_radius_%2").arg(id, end ? "end" : "begin"));
+			spinner->setKind(NLMTLUI::CSpinner::Float);
+			spinner->setRange(0.0, MaxCameraLightRadius);
+			spinner->setSingleStep(0.5);
+			spinner->setFixedWidth(s_SpinnerWidth);
+			spinner->setToolTip(end ? "Attenuation end: the light reaches no farther, in metres (the player's light in the game: 20)"
+			                        : "Attenuation begin: full light up to this distance from the camera, in metres (the player's light in the game: 12)");
+			grid->addWidget(spinner, line, end ? ColumnElevation : ColumnAzimuth);
+			connect(spinner, &NLMTLUI::CSpinner::valueChanging, this, [this, lightId, end](double value) { onRadius(lightId, end, value); });
+			connect(spinner, &NLMTLUI::CSpinner::valueEdited, this, [this, lightId, end](double value) { onRadius(lightId, end, value); });
+			entry.Radius[which] = spinner;
+		}
+	}
+	else if (light.builtin())
 	{
 		entry.Azimuth = new NLMTLUI::CSpinner();
 		entry.Azimuth->setObjectName("light_" + id + "_azimuth");
@@ -591,6 +611,12 @@ NLMTLUI::CSpinner *CLightingPanel::elevationSpinner(const std::string &id) const
 	return entry ? entry->Elevation : nullptr;
 }
 
+NLMTLUI::CSpinner *CLightingPanel::radiusSpinner(const std::string &id, bool end) const
+{
+	const SRow *entry = row(id);
+	return entry ? entry->Radius[end ? 1 : 0] : nullptr;
+}
+
 void CLightingPanel::editColour(const std::string &id, int which)
 {
 	NLMTLUI::CColorSwatch *swatch = lightSwatch(id, which);
@@ -624,6 +650,28 @@ void CLightingPanel::onDirection(const std::string &id, bool azimuth, double val
 	m_Controller->updateLight(light);
 }
 
+void CLightingPanel::onRadius(const std::string &id, bool end, double value)
+{
+	if (m_Refreshing)
+		return;
+	const SLight *current = m_Controller->lighting().find(id);
+	if (!current)
+		return;
+	// the other radius follows when the two would cross
+	SLight light = *current;
+	if (end)
+	{
+		light.AttenuationEnd = (float)value;
+		light.AttenuationBegin = std::min(light.AttenuationBegin, light.AttenuationEnd);
+	}
+	else
+	{
+		light.AttenuationBegin = (float)value;
+		light.AttenuationEnd = std::max(light.AttenuationBegin, light.AttenuationEnd);
+	}
+	m_Controller->updateLight(light);
+}
+
 void CLightingPanel::refresh()
 {
 	m_Refreshing = true;
@@ -652,6 +700,11 @@ void CLightingPanel::refresh()
 		{
 			entry.Azimuth->setValue(light->Azimuth);
 			entry.Elevation->setValue(light->Elevation);
+		}
+		if (entry.Radius[0])
+		{
+			entry.Radius[0]->setValue(light->AttenuationBegin);
+			entry.Radius[1]->setValue(light->AttenuationEnd);
 		}
 	}
 	m_FileMessage->setText(m_Controller->fileMessage());

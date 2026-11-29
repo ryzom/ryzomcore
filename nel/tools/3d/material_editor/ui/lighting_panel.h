@@ -104,6 +104,9 @@ public:
 	QLabel *lightmapMarker(const std::string &id) const;
 	NLMTLUI::CSpinner *azimuthSpinner(const std::string &id) const;
 	NLMTLUI::CSpinner *elevationSpinner(const std::string &id) const;
+	/// The attenuation radii of the View camera light (begin: full light up to it; end: none beyond),
+	/// in the columns of the azimuth and the elevation; null for the other lights.
+	NLMTLUI::CSpinner *radiusSpinner(const std::string &id, bool end) const;
 	QLabel *fileMessage() const { return m_FileMessage; }
 	QLabel *summary() const { return m_Summary; }
 	/// Opens the Colour Selector on a colour of a light (0 diffuse, 1 ambient, 2 specular), as the
@@ -130,6 +133,7 @@ private:
 		QLabel *Details = nullptr;
 		NLMTLUI::CSpinner *Azimuth = nullptr;
 		NLMTLUI::CSpinner *Elevation = nullptr;
+		NLMTLUI::CSpinner *Radius[2] = { nullptr, nullptr };
 	};
 	struct SSet
 	{
@@ -147,6 +151,7 @@ private:
 	const SRow *row(const std::string &id) const;
 	void onColour(const std::string &id, int which, const QColor &colour);
 	void onDirection(const std::string &id, bool azimuth, double value);
+	void onRadius(const std::string &id, bool end, double value);
 	void updateSummary();
 
 	CLightingController *m_Controller;

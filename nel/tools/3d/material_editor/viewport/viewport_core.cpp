@@ -325,6 +325,8 @@ void CViewportCore::applyLights()
 		point.setDiffuse(light.Diffuse);
 		point.setSpecular(light.Specular);
 		point.setupAttenuation(light.AttenuationBegin, light.AttenuationEnd);
+		// the one light that reaches lightmapped surfaces (a LightMap material takes no other)
+		handle.setInfluenceLightMap(light.InfluencesLightmaps);
 		// the spot shines along the J axis of the model
 		NLMISC::CVector j = light.Direction.normed();
 		NLMISC::CVector i = j ^ NLMISC::CVector::K;
