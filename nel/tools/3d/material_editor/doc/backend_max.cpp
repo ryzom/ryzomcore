@@ -69,6 +69,10 @@
 #include "../../pipeline_max_export_shape/material_scene.h"
 #include "../../pipeline_max_export_shape/scene_lib.h"
 #include "../../pipeline_max_export_zone/zone_export.h"
+// the sink of the patch evaluation alone (the evaluation itself is the zone library's)
+#define PIPELINE_PATCH_EVAL_MESSAGES_ONLY
+#include "../../pipeline_max_export_common/patch_eval.h"
+#undef PIPELINE_PATCH_EVAL_MESSAGES_ONLY
 #include "../../pipeline_max/class_directory_3.h"
 #include "../../pipeline_max/config.h"
 #include "../../pipeline_max/dll_directory.h"
@@ -686,6 +690,60 @@ const char *kindWords(TSceneNodeKind kind)
 namespace {
 
 /// A line of the zone export's messages ("ERROR: ...", "WARNING: ...") as a load message.
+/// What the evaluation of the patches substitutes (patch_eval.h), said with the load for an artist, once per node and kind:
+/// the zone tool writes it to its standard error, which nobody reads in the window
+class CZoneEvalMessages : public IPatchEvalMessages
+{
+public:
+	std::vector<SProblem> Problems;
+
+	void notPrsController(const std::string &node, const std::string &classId) override
+	{
+		add("tm\t" + node, QString("The patch '%1' is placed without a position, rotation and scale of its own: its transform controller %2 is not one "
+		                           "the export reads, so the export, and the view, take none. Give it a Position/Rotation/Scale controller in 3ds Max.")
+		                       .arg(fromUtf8(node), fromUtf8(classId)));
+	}
+
+	void passedModifier(const std::string &node, const std::string &classId) override
+	{
+		add("modifier\t" + node + "\t" + classId, QString("A modifier %1 on the patch '%2' is not a NeL patch modifier: the export, and the view, leave it out, so the "
+		                                                  "zone is the patch without it. Collapse it into the patch, or remove it, in 3ds Max.")
+		                                              .arg(fromUtf8(classId), fromUtf8(node)));
+	}
+
+private:
+	void add(const std::string &key, const QString &text)
+	{
+		if (m_Said.insert(key).second)
+			Problems.push_back(SProblem(SeverityWarning, ProblemLoad, text));
+	}
+
+	std::set<std::string> m_Said;
+};
+
+/// The sink of the patch evaluation for the time of a reading of the zones: one reading at a time, as the sink is one for
+/// the program and the loads run in threads of their own
+class CZoneEvalScope
+{
+public:
+	explicit CZoneEvalScope(IPatchEvalMessages *sink)
+	    : m_Lock(mutex())
+	    , m_Before(patchEvalMessages())
+	{
+		patchEvalMessages() = sink;
+	}
+	~CZoneEvalScope() { patchEvalMessages() = m_Before; }
+
+private:
+	static std::mutex &mutex()
+	{
+		static std::mutex s_Mutex;
+		return s_Mutex;
+	}
+	std::lock_guard<std::mutex> m_Lock;
+	IPatchEvalMessages *m_Before;
+};
+
 SProblem zoneExportMessage(const std::string &line)
 {
 	QString text = fromUtf8(line);
@@ -732,6 +790,9 @@ void CMaxBackend::readZones(SLoadResult &result)
 	MAXZONE::collectPatchNodes(*m_Scene.Scene, patchNodes);
 	if (patchNodes.empty())
 		return;
+	// what the evaluation of the patches substitutes, said with the load
+	CZoneEvalMessages evalMessages;
+	std::unique_ptr<CZoneEvalScope> evalScope(new CZoneEvalScope(&evalMessages));
 	// the export as the zone processes run it: the ligo export for a file named after a brick, else the zone
 	// process; the tile bank for the symmetry and the rotation of a brick
 	const std::string base = NLMISC::CFile::getFilenameWithoutExtension(toUtf8(m_Context.Path));
@@ -841,6 +902,8 @@ void CMaxBackend::readZones(SLoadResult &result)
 		result.Zones.push_back(doc);
 		m_ZoneExports[patch.Node] = what;
 	}
+	evalScope.reset();
+	result.Messages.insert(result.Messages.end(), evalMessages.Problems.begin(), evalMessages.Problems.end());
 
 	// the tile bank the view draws them with, made from its source
 	QString problem = bank.Problem;
