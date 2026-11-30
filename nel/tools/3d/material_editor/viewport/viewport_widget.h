@@ -136,6 +136,9 @@ signals:
 	void escapePressed();
 	/// The display scale of the view changed (another monitor, the scale of the system).
 	void pixelRatioChanged(qreal ratio);
+	/// Something a frame could not draw, said for the user, once when it is new (a selection outline the driver cannot
+	/// draw).
+	void viewProblem(const QString &text);
 
 protected:
 	bool event(QEvent *event) override;
@@ -166,6 +169,8 @@ private:
 	void createDriver();
 	void updateTimer();
 	void renderFrame();
+	/// After a frame: emits viewProblem for a problem of the frame that is new.
+	void reportFrameProblems();
 	QSize devicePixelSize() const;
 	/// The drawing size of the driver, and of the hidden window, after the size and the display scale.
 	void updateDrawingSize();
@@ -186,6 +191,8 @@ private:
 	bool m_HiddenFallback = false;
 	bool m_CreationTried = false;
 	QString m_Problem;
+	/// The outline problem viewProblem said last (none once the outline is drawn again).
+	std::string m_ReportedOutlineProblem;
 	QWidget *m_WatchedWindow = nullptr;
 	qreal m_PixelRatio = 1.0;
 	/// Where the left button went down for a click on its release (a modified press no handler took), (-1, -1) otherwise.

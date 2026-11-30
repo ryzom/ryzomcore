@@ -274,6 +274,17 @@ void CViewportWidget::renderFrame()
 {
 	emit frameStarted();
 	m_Core.render(true);
+	reportFrameProblems();
+}
+
+void CViewportWidget::reportFrameProblems()
+{
+	const std::string &outline = m_Core.outlineProblem();
+	if (outline == m_ReportedOutlineProblem)
+		return;
+	m_ReportedOutlineProblem = outline;
+	if (!outline.empty())
+		emit viewProblem(QString::fromUtf8(outline.c_str()));
 }
 
 void CViewportWidget::resizeEvent(QResizeEvent *event)
@@ -349,7 +360,9 @@ QImage CViewportWidget::grabFrame(QString *error)
 		return QImage();
 	}
 	emit frameStarted();
-	if (!m_Core.render(false))
+	const bool drawn = m_Core.render(false);
+	reportFrameProblems();
+	if (!drawn)
 	{
 		if (error)
 			*error = "The 3D view could not draw a frame (a window without area, or a lost device).";
@@ -378,6 +391,7 @@ QImage CViewportWidget::grabFrameAt(const QSize &size, QString *error)
 	m_Core.resize((uint32)size.width(), (uint32)size.height());
 	emit frameStarted();
 	const bool drawn = m_Core.render(false);
+	reportFrameProblems();
 	NLMISC::CBitmap frame;
 	if (drawn)
 		m_Core.readBack(frame);

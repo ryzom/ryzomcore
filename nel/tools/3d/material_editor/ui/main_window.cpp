@@ -543,6 +543,7 @@ void CMainWindow::createPanels()
 
 	connect(m_Viewport, &CViewportWidget::driverReady, this, &CMainWindow::onDriverReady);
 	connect(m_Viewport, &CViewportWidget::driverFailed, this, &CMainWindow::onDriverFailed);
+	connect(m_Viewport, &CViewportWidget::viewProblem, this, [this](const QString &text) { showError(text); });
 }
 
 void CMainWindow::createStartPage()

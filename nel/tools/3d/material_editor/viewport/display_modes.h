@@ -154,6 +154,8 @@ public:
 	static const uint64 AlphaBudgetTexels = 32ull * 1024 * 1024;
 
 	explicit CTextureModes(uint64 alphaBudgetTexels = AlphaBudgetTexels);
+	/// Another bound for the alpha kept, from the next texture read on.
+	void setAlphaBudget(uint64 texels) { m_Budget = texels; }
 
 	/// The material with the textures of the mode; TexturesShown leaves it as it is.
 	void apply(NL3D::CMaterial &material, TTextureMode mode);

@@ -172,6 +172,8 @@ public:
 	/// The stand-ins of the Textures switch: what they know of the textures of the scene (the alpha kept, the textures beyond
 	/// its budget).
 	const CTextureModes &textureModes() const { return m_TextureModes; }
+	/// The bound of the alpha the stand-ins keep (CTextureModes::AlphaBudgetTexels unless set).
+	void setTextureAlphaBudget(uint64 texels) { m_TextureModes.setAlphaBudget(texels); }
 	void applyTextureMode();
 
 	/// Whether a node of the document has a default animation.

@@ -627,6 +627,51 @@ TEST(CUTMtledDisplay, theOptionsHaveNamesAndTheSettingsKeepThem)
 	}
 }
 
+TEST(CUTMtledDisplay, theViewsProblemsReachTheStatusBar)
+{
+	CScratchDir scratch;
+	QSettings store(scratch.filePath("settings.ini"), QSettings::IniFormat);
+	CEditorSettings settings(&store);
+	CMainWindow window(&settings, ViewportOpenGl);
+	// what a frame could not draw (a selection outline the driver cannot draw into a render target)
+	const QString outline("The Direct3D driver cannot draw into a render target of 800x600 pixels: the selection is not outlined.");
+	emit window.viewport()->viewProblem(outline);
+	EXPECT_EQ(window.errorText(), outline);
+}
+
+#ifdef NL_OS_WINDOWS
+TEST(CUTMtledDisplay, texturesBeyondTheAlphaBudgetAreSaid)
+{
+	CDisplayFixture f(ViewportOpenGl);
+	DISPLAY_OR_SKIP(f);
+	ASSERT_TRUE(writePicture(f.Graphics + "/textures/first.png", 64, 64, QColor(240, 240, 240), true));
+	ASSERT_TRUE(writePicture(f.Graphics + "/textures/second.png", 64, 64, QColor(40, 240, 40), true));
+	f.texturesWritten();
+	CMaterialParams first = texturedParams("first", "first.png"), second = texturedParams("second", "second.png");
+	first.bAlphaTest = second.bAlphaTest = true;
+	const TMaterialId a = f.Document.addMaterial(first), b = f.Document.addMaterial(second);
+	NLMISC::CMatrix left, right;
+	left.identity();
+	left.setPos(NLMISC::CVector(-0.6f, 0.f, 0.f));
+	right.identity();
+	right.setPos(NLMISC::CVector(0.6f, 0.f, 0.f));
+	f.Document.addNode("first", buildQuadMesh(), left, std::vector<TMaterialId>(1, a));
+	f.Document.addNode("second", buildQuadMesh(), right, std::vector<TMaterialId>(1, b));
+	f.Binding.setTextureAlphaBudget(64 * 64);
+	f.Binding.setDocument(&f.Document);
+	QStringList said;
+	QObject::connect(&f.Binding, &CSceneBinding::viewProblem, [&said](const QString &text) { said << text; });
+	f.setOptions([](SViewportOptions &o) { o.Textures = TexturesChecker; });
+	f.Binding.beforeFrame();
+	ASSERT_EQ(said.size(), 1);
+	EXPECT_TRUE(said[0].contains("1 texture with an alpha channel is shown without it")) << said[0].toStdString();
+	EXPECT_EQ(f.Binding.textureModes().droppedAlpha(), 1u);
+	// said once
+	f.Binding.beforeFrame();
+	EXPECT_EQ(said.size(), 1);
+}
+#endif
+
 TEST(CUTMtledDisplay, theWindowsEntriesAreTheOptions)
 {
 	CScratchDir scratch;

@@ -277,7 +277,10 @@ What each kind of file allows:
   polygons (its visibility is its colour, which no stage of the drivers turns into an alpha test); the
   stencil becomes a white mask there, and the outline is where the mask is set at one of 24 offsets
   around a pixel (a ring and a half ring) and not at the pixel itself, three offsets to a pass. Nothing
-  new in the drivers: stencil, colour mask and render targets of the three. 1600 nodes outlined take a
+  new in the drivers: stencil, colour mask and render targets of the three. When the driver cannot draw
+  into a render target of the view's size, the selection is not outlined and the status bar says so and
+  what to do, once while it lasts (`CViewportWidget::viewProblem`; `view.display` has it as
+  `outline_problem`). 1600 nodes outlined take a
   frame of about twice the time of the plain one (the outlined nodes drawn once more and nine quads:
   the mask and eight passes of the ring).
   With the legacy OpenGL driver, the first frame after a material of an outlined node changes from alpha
