@@ -90,32 +90,6 @@ CJsonValue pathJson(CEditorCtrl &ctrl, const QString &path)
 	return shown.isEmpty() ? CJsonValue() : toJson(shown);
 }
 
-/// A text for the caller: for an untrusted endpoint, the folder of the export and the folder of the editor's program
-/// (where the tools are) are named without their place on disk
-QString visibleText(CEditorCtrl &ctrl, const QString &text, const QString &folder)
-{
-	if (ctrl.isTrusted() || text.isEmpty())
-		return text;
-#ifdef Q_OS_WIN
-	const Qt::CaseSensitivity cs = Qt::CaseInsensitive;
-#else
-	const Qt::CaseSensitivity cs = Qt::CaseSensitive;
-#endif
-	QString r = text;
-	const QString shownFolder = visiblePath(ctrl, folder);
-	const std::pair<QString, QString> places[] = { std::make_pair(folder, shownFolder.isEmpty() ? QString("<the export folder>") : shownFolder),
-		std::make_pair(exportToolFolder(), QString("<the folder of the editor>")) };
-	for (const std::pair<QString, QString> &p : places)
-	{
-		if (p.first.isEmpty())
-			continue;
-		const QString clean = QDir::cleanPath(QDir::fromNativeSeparators(p.first));
-		r.replace(QDir::toNativeSeparators(clean), p.second, cs);
-		r.replace(clean, p.second, cs);
-	}
-	return r;
-}
-
 /// An argument of a tool as the caller may see it: for an untrusted endpoint, a path relative to the graphics folder, or
 /// '<a folder outside the graphics folder>' (the placeholders of the staging folder as the plan writes them)
 QString visibleArgument(CEditorCtrl &ctrl, const QString &argument)
@@ -124,14 +98,6 @@ QString visibleArgument(CEditorCtrl &ctrl, const QString &argument)
 		return argument;
 	const QString shown = visiblePath(ctrl, argument);
 	return shown.isEmpty() ? QString("<a folder outside the graphics folder>") : shown;
-}
-
-CJsonValue visibleLines(CEditorCtrl &ctrl, const QStringList &list, int max, const QString &folder)
-{
-	CJsonValue a = CJsonValue::array();
-	for (int i = 0; i < list.size() && i < max; ++i)
-		a.push(toJson(visibleText(ctrl, list[i], folder)));
-	return a;
 }
 
 CJsonValue lines(const QStringList &list, int max)
@@ -186,7 +152,7 @@ CJsonValue planJson(CEditorCtrl &ctrl, const SExportContent &content, const SExp
 		if (ctrl.isTrusted())
 			j.set("tool_path", toJson(path));
 		if (!missing.isEmpty())
-			j.set("missing", toJson(visibleText(ctrl, missing, QString())));
+			j.set("missing", toJson(windowText(ctrl, missing)));
 		QStringList arguments;
 		for (const QString &a : s.Arguments)
 			arguments << visibleArgument(ctrl, a);
@@ -230,8 +196,6 @@ CJsonValue exportStateJson(CEditorCtrl &ctrl)
 	r.set("kind", commands->jobKind() == CSceneFileCommands::JobExport ? "export" : "save_as");
 	r.set("running", job->running());
 	r.set("source", toJson(relativeToGraphics(ctrl, commands->lastSource())));
-	// the folder the tools wrote into: the export's, or the folder of the glTF of a Save As (its staging folder is there)
-	const QString folder = commands->jobKind() == CSceneFileCommands::JobExport ? commands->lastFolder() : job->target();
 	if (commands->jobKind() == CSceneFileCommands::JobExport)
 	{
 		r.set("folder", pathJson(ctrl, commands->lastFolder()));
@@ -241,8 +205,8 @@ CJsonValue exportStateJson(CEditorCtrl &ctrl)
 	{
 		r.set("target", toJson(relativeToGraphics(ctrl, commands->saveAsTarget())));
 		if (!commands->saveAsError().isEmpty())
-			r.set("error", toJson(visibleText(ctrl, commands->saveAsError(), folder)));
-		r.set("notes", visibleLines(ctrl, commands->saveAsNotes(), 200, folder));
+			r.set("error", toJson(windowText(ctrl, commands->saveAsError())));
+		r.set("notes", windowJson(ctrl, commands->saveAsNotes()));
 	}
 	const int current = job->currentStep();
 	r.set("steps_total", (sint32)job->steps().size());
@@ -251,14 +215,14 @@ CJsonValue exportStateJson(CEditorCtrl &ctrl)
 		r.set("step", toJson(job->steps()[current].Id));
 		r.set("step_title", toJson(job->steps()[current].Title));
 		r.set("step_index", (sint32)current);
-		r.set("last_line", toJson(visibleText(ctrl, job->lastLine(), folder)));
+		r.set("last_line", toJson(windowText(ctrl, job->lastLine())));
 	}
 	const SToolJobResult &result = job->result();
 	if (!result.Finished)
 		return r;
 	r.set("cancelled", result.Cancelled);
 	if (!result.Error.isEmpty())
-		r.set("job_error", toJson(visibleText(ctrl, result.Error, folder)));
+		r.set("job_error", toJson(windowText(ctrl, result.Error)));
 	r.set("milliseconds", (sint64)result.Milliseconds);
 	r.set("failed", (sint32)result.failedCount());
 	r.set("files", lines(result.Files, 5000));
@@ -272,20 +236,20 @@ CJsonValue exportStateJson(CEditorCtrl &ctrl)
 		if (s.Partial)
 			j.set("partial", true);
 		if (!s.Error.isEmpty())
-			j.set("error", toJson(visibleText(ctrl, s.Error, folder)));
+			j.set("error", toJson(windowText(ctrl, s.Error)));
 		j.set("exit_code", (sint32)s.ExitCode);
 		j.set("milliseconds", (sint64)s.Milliseconds);
 		j.set("command", toJson(visibleCommand(ctrl, job->steps()[i], s)));
 		j.set("files", lines(s.Files, 5000));
-		j.set("errors", visibleLines(ctrl, s.Errors, 200, folder));
-		j.set("warnings", visibleLines(ctrl, s.Warnings, 200, folder));
-		j.set("undone", visibleLines(ctrl, s.Undone, 200, folder));
+		j.set("errors", windowJson(ctrl, s.Errors));
+		j.set("warnings", windowJson(ctrl, s.Warnings));
+		j.set("undone", windowJson(ctrl, s.Undone));
 		steps.push(j);
 	}
 	r.set("results", steps);
-	r.set("not_moved", toJson(result.NotMoved));
-	r.set("removed", toJson(result.Removed));
-	r.set("not_removed", toJson(result.NotRemoved));
+	r.set("not_moved", windowJson(ctrl, result.NotMoved));
+	r.set("removed", windowJson(ctrl, result.Removed));
+	r.set("not_removed", windowJson(ctrl, result.NotRemoved));
 	if (commands->jobKind() == CSceneFileCommands::JobExport)
 	{
 		// the folders an export that did not finish left: by their place for a trusted endpoint, by name otherwise
@@ -294,7 +258,7 @@ CJsonValue exportStateJson(CEditorCtrl &ctrl)
 			leftovers << (ctrl.isTrusted() ? QDir::toNativeSeparators(l) : QFileInfo(l).fileName());
 		r.set("leftovers", toJson(leftovers));
 		const QString shown = visiblePath(ctrl, commands->lastFolder());
-		r.set("text", toJson(ctrl.isTrusted() ? commands->resultText() : visibleText(ctrl, exportResultText(commands->lastSource(), commands->lastPlan(), result, shown.isEmpty() ? QString("<the export folder>") : shown, job->leftovers()), folder)));
+		r.set("text", toJson(ctrl.isTrusted() ? commands->resultText() : windowText(ctrl, exportResultText(commands->lastSource(), commands->lastPlan(), result, shown.isEmpty() ? QString("<the export folder>") : shown, job->leftovers()))));
 	}
 	return r;
 }
@@ -321,7 +285,7 @@ void methodExportPlan(CEditorCtrl &ctrl, CCtrlCall &call)
 	QString error;
 	if (!commands->exportPlan(argBool(call, "lightmaps", false), content, plan, error))
 	{
-		call.fail(toUtf8(error));
+		failCall(ctrl, call, error);
 		return;
 	}
 	call.reply(planJson(ctrl, content, plan));
@@ -351,13 +315,13 @@ void methodExport(CEditorCtrl &ctrl, CCtrlCall &call)
 	const QString folder = argText(call, "folder");
 	if (!QDir::isAbsolutePath(folder))
 	{
-		call.fail(toUtf8(QString("folder must be an absolute path: '%1' is not").arg(folder)));
+		failCall(ctrl, call, QString("folder must be an absolute path: '%1' is not").arg(folder));
 		return;
 	}
 	QString error;
 	if (!commands->startExport(folder, argBool(call, "lightmaps", false), true, error))
 	{
-		call.fail(toUtf8(error));
+		failCall(ctrl, call, error);
 		return;
 	}
 	SWait &state = callState<SWait>(call);
@@ -399,23 +363,23 @@ void pollSaveAs(CEditorCtrl &ctrl, CCtrlCall &call)
 	if (state.Job && commands->running())
 	{
 		if (state.Timer.elapsed() >= state.TimeoutMs)
-			call.fail(toUtf8(QString("the conversion did not end within %1 ms; it goes on: follow its saved_as or save_as_failed event, or doc.export_state").arg(state.TimeoutMs)));
+			failCall(ctrl, call, QString("the conversion did not end within %1 ms; it goes on: follow its saved_as or save_as_failed event, or doc.export_state").arg(state.TimeoutMs));
 		return;
 	}
 	if (state.Job && !commands->saveAsError().isEmpty())
 	{
-		call.fail(toUtf8(visibleText(ctrl, commands->saveAsError(), QFileInfo(state.Target).absolutePath())));
+		failCall(ctrl, call, commands->saveAsError());
 		return;
 	}
 	// what the conversion said of the file
-	r.set("notes", visibleLines(ctrl, commands->saveAsNotes(), 200, QFileInfo(state.Target).absolutePath()));
+	r.set("notes", windowJson(ctrl, commands->saveAsNotes()));
 	// a question of the window (asked by the user's own command meanwhile): its answer decides
 	if (CEditorCtrl::modalDialog())
 		return;
 	if (!commands->saveAsNotOpened().isEmpty())
 	{
 		r.set("opened", false);
-		r.set("reason", toJson(commands->saveAsNotOpened()));
+		r.set("reason", windowJson(ctrl, commands->saveAsNotOpened()));
 		call.reply(r);
 		return;
 	}
@@ -429,7 +393,7 @@ void pollSaveAs(CEditorCtrl &ctrl, CCtrlCall &call)
 	}
 	if (ours && controller->sceneState() == CSessionController::SceneFailed)
 	{
-		call.fail(toUtf8(QString("'%1' was written but failed to open: %2").arg(relativeToGraphics(ctrl, state.Target), controller->sceneDetail())));
+		failCall(ctrl, call, QString("'%1' was written but failed to open: %2").arg(relativeToGraphics(ctrl, state.Target), controller->sceneDetail()));
 		return;
 	}
 	if (!ours && controller->sceneState() != CSessionController::SceneLoading && (!state.Job || !commands->running()))
@@ -440,7 +404,7 @@ void pollSaveAs(CEditorCtrl &ctrl, CCtrlCall &call)
 		return;
 	}
 	if (state.Timer.elapsed() >= state.TimeoutMs)
-		call.fail(toUtf8(QString("'%1' was written and did not finish opening within %2 ms; the load goes on").arg(relativeToGraphics(ctrl, state.Target)).arg(state.TimeoutMs)));
+		failCall(ctrl, call, QString("'%1' was written and did not finish opening within %2 ms; the load goes on").arg(relativeToGraphics(ctrl, state.Target)).arg(state.TimeoutMs));
 }
 
 void methodSaveAs(CEditorCtrl &ctrl, CCtrlCall &call)
@@ -451,7 +415,7 @@ void methodSaveAs(CEditorCtrl &ctrl, CCtrlCall &call)
 	QString target, error;
 	if (!filePath(ctrl, argText(call, "path"), target, error))
 	{
-		call.fail(toUtf8(error));
+		failCall(ctrl, call, error);
 		return;
 	}
 	SWait &state = callState<SWait>(call);
@@ -460,7 +424,7 @@ void methodSaveAs(CEditorCtrl &ctrl, CCtrlCall &call)
 	const CSceneFileCommands::TStart start = commands->saveAsGltf(target, argBool(call, "overwrite", false), error, true);
 	if (start == CSceneFileCommands::StartRefused)
 	{
-		call.fail(toUtf8(error));
+		failCall(ctrl, call, error);
 		return;
 	}
 	state.Target = QDir::cleanPath(QDir::fromNativeSeparators(target));
@@ -476,7 +440,7 @@ void methodSaveNelData(CEditorCtrl &ctrl, CCtrlCall &call)
 	QString error;
 	if (!commands->saveNelData(inFile, error, true))
 	{
-		call.fail(toUtf8(error));
+		failCall(ctrl, call, error);
 		return;
 	}
 	IEditorDocument *document = ctrl.controller()->activeDocument();
@@ -573,7 +537,7 @@ void registerExportMethods(CEditorCtrl &ctrl)
 	QObject::connect(commands, &CSceneFileCommands::savedAs, &ctrl,
 	    [c](const QString &target) { c->addEvent("saved_as", CJsonValue::object().set("path", toJson(relativeToGraphics(*c, target)))); });
 	QObject::connect(commands, &CSceneFileCommands::saveAsFailed, &ctrl, [c, commands](const QString &error) {
-		c->addEvent("save_as_failed", CJsonValue::object().set("error", toJson(visibleText(*c, error, QFileInfo(commands->saveAsTarget()).absolutePath()))));
+		c->addEvent("save_as_failed", CJsonValue::object().set("error", toJson(windowText(*c, error))));
 	});
 }
 

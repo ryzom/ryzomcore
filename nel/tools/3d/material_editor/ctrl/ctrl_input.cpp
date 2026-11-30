@@ -221,7 +221,7 @@ void pollInput(CEditorCtrl &ctrl, CCtrlCall &call)
 	if (job->Done)
 	{
 		if (!job->Error.isEmpty())
-			call.fail(toUtf8(job->Error));
+			failCall(ctrl, call, job->Error);
 		else
 			call.reply(job->Result.isNull() ? CJsonValue::object() : job->Result);
 		return;
@@ -236,7 +236,7 @@ void pollInput(CEditorCtrl &ctrl, CCtrlCall &call)
 		{
 			CJsonValue r = job->Result.isObject() ? job->Result : CJsonValue::object();
 			r.set("delivered", true);
-			r.set(opened == modal ? "dialog" : "popup", toJson(CEditorCtrl::describe(opened)));
+			r.set(opened == modal ? "dialog" : "popup", windowJson(ctrl, CEditorCtrl::describe(opened)));
 			r.set("note", opened == modal ? "the input opened this dialog, which holds the input until it closes: answer it (ui.dialogs, ui.click, ui.texture_dialog_do)" : "the input opened this popup: choose an entry (ui.menu) or close it (ui.key Escape)");
 			call.reply(r);
 			return;

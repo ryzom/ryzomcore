@@ -838,7 +838,14 @@ trusted endpoint has one), an export writes only into the absolute folder it nam
 folder and the folders of the kinds. Of an export, an untrusted endpoint gets the folder relative to the graphics folder
 (null outside it, in `doc.export_state`, `app.state` and the event `export_started`), the tools by name with `installed`
 (no path), their arguments and commands without the places outside the graphics folder, the leftover staging folders by
-name, and the result text and the tools' lines with the export folder and the folder of the editor named, not given.
+name. Every text of the window an untrusted endpoint gives goes through one rule (`windowText` in `ctrl/ctrl_method.h`): the status line
+and its error, the title, the results, notes, messages and refusals of the commands, the texts of the view's calculations (the
+lighting of the landscape and of the lightmaps, the panoply), the file a material stores, the words of a dialog and the texts and
+tooltips of the widgets (`ui.*`), and the events that carry them. A path in the graphics folder of the project in use stays as it
+is; one in a place the endpoint names becomes that name with the rest of the path below it (`<the export folder>`, `<the folder of
+the editor>`, `<the per-user folder of the editor>`, `<the temporary folder>`, `<the home folder>`, `<the project>` for the rest of
+the project root, the longest first); any other becomes `<a path outside the graphics folder>`. The root and the graphics folder
+of the project in use are given as they are (`project.info`, `app.state`).
 `app.info` leaves out the executable and the log, and
 `app.settings` the store and every recent file and folder outside the graphics folder of the project in use
 (the others relative to it). Without a project stated on the command line (`--root`, `--graphics`), the

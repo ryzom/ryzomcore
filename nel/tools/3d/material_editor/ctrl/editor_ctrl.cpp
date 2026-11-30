@@ -99,7 +99,7 @@ public:
 		const QString message = QString("%1 was not shown in the file manager: %2, which starts no program outside the window.").arg(QDir::toNativeSeparators(file), why);
 		nlwarning("Material editor: %s", toUtf8(message).c_str());
 		m_Ctrl.window()->showHint(message, 8000);
-		m_Ctrl.addEvent("program_not_started", CJsonValue::object().set("program", "file manager").set("file", toJson(file)).set("reason", toJson(why)));
+		m_Ctrl.addEvent("program_not_started", CJsonValue::object().set("program", "file manager").set("file", windowJson(m_Ctrl, QDir::toNativeSeparators(file))).set("reason", windowJson(m_Ctrl, why)));
 	}
 
 private:
@@ -213,7 +213,7 @@ bool CEditorCtrl::start(const SCtrlOptions &options, QString &error)
 	connect(window()->viewport(), &CViewportWidget::frameStarted, this, [this]() { ++m_Frame; });
 	connect(window()->statusBar(), &QStatusBar::messageChanged, this, [this](const QString &text) {
 		if (!text.isEmpty())
-			addEvent("status", CJsonValue::object().set("text", toJson(text)));
+			addEvent("status", CJsonValue::object().set("text", windowJson(*this, text)));
 	});
 	// View > Play Animation and what moves while it plays (View > While Playing)
 	const auto animationChanged = [this]() {
@@ -236,7 +236,7 @@ bool CEditorCtrl::start(const SCtrlOptions &options, QString &error)
 			if (status.DoneSeconds >= 0.0)
 				data.set("seconds", status.DoneSeconds);
 			if (!status.Reason.isEmpty())
-				data.set("reason", toJson(status.Reason));
+				data.set("reason", windowJson(*this, status.Reason));
 		}
 		if (controller() && controller()->activeDocument())
 			data.set("path", toJson(relativeToGraphics(*this, controller()->activeDocument()->path())));
@@ -262,13 +262,13 @@ bool CEditorCtrl::start(const SCtrlOptions &options, QString &error)
 			if (key == m_PanoplyKey)
 				return;
 			m_PanoplyKey = key;
-			CJsonValue data = CJsonValue::object().set("available", panoply->available()).set("enabled", panoply->enabled()).set("variant", toJson(panoply->variantText()));
+			CJsonValue data = CJsonValue::object().set("available", panoply->available()).set("enabled", panoply->enabled()).set("variant", windowJson(*this, panoply->variantText()));
 			if (!panoply->available())
-				data.set("reason", toJson(panoply->unavailableReason()));
+				data.set("reason", windowJson(*this, panoply->unavailableReason()));
 			addEvent("panoply_changed", data);
 		});
 		connect(panoply, &CPanoplyView::finished, this, [this, panoply]() {
-			addEvent("panoply_finished", CJsonValue::object().set("variant", toJson(panoply->variantText())).set("failed", (sint32)panoply->failed()).set("text", toJson(panoply->stateText())));
+			addEvent("panoply_finished", CJsonValue::object().set("variant", windowJson(*this, panoply->variantText())).set("failed", (sint32)panoply->failed()).set("text", windowJson(*this, panoply->stateText())));
 		});
 	}
 	// the lighting of the landscape zones of the shown model changed state or ended
@@ -286,7 +286,7 @@ bool CEditorCtrl::start(const SCtrlOptions &options, QString &error)
 			const CZoneLightPreview::SStatus &status = zones->status();
 			CJsonValue data = CJsonValue::object().set("state", toJson(state));
 			data.set("zones_done", (uint32)status.Done).set("zones_total", (uint32)status.Total).set("seconds", status.Seconds);
-			data.set("failures", toJson(status.Failures)).set("missing_textures", toJson(status.MissingTextures));
+			data.set("failures", windowJson(*this, status.Failures)).set("missing_textures", windowJson(*this, status.MissingTextures));
 			if (controller() && controller()->activeDocument())
 				data.set("path", toJson(relativeToGraphics(*this, controller()->activeDocument()->path())));
 			addEvent("landscape_lighting_finished", data);
@@ -310,7 +310,7 @@ bool CEditorCtrl::start(const SCtrlOptions &options, QString &error)
 	connect(documentSession, &IDocumentSession::loadStarted, this,
 	    [this](const QString &path) { addEvent("load_started", CJsonValue::object().set("path", toJson(relativeToGraphics(*this, path)))); });
 	connect(documentSession, &IDocumentSession::loadProgress, this, [this](const QString &path, const QString &message) {
-		addEvent("load_progress", CJsonValue::object().set("path", toJson(relativeToGraphics(*this, path))).set("message", toJson(message)));
+		addEvent("load_progress", CJsonValue::object().set("path", toJson(relativeToGraphics(*this, path))).set("message", windowJson(*this, message)));
 	});
 	connect(documentSession, &IDocumentSession::loadFinished, this, [this](const QString &path) {
 		IEditorDocument *document = session()->document(path);
@@ -320,7 +320,7 @@ bool CEditorCtrl::start(const SCtrlOptions &options, QString &error)
 			watchDocument(document);
 			data.set("materials", (uint32)document->materials()->topLevel().size());
 			if (!document->loadSummary().isEmpty())
-				data.set("summary", toJson(document->loadSummary()));
+				data.set("summary", windowJson(*this, document->loadSummary()));
 		}
 		addEvent("document_opened", data);
 	});
@@ -328,7 +328,7 @@ bool CEditorCtrl::start(const SCtrlOptions &options, QString &error)
 		const QString key = documentKey(path);
 		m_Failures[key] = m_Failures.value(key) + 1;
 		m_FailureReasons[key] = reason;
-		addEvent("document_failed", CJsonValue::object().set("path", toJson(relativeToGraphics(*this, path))).set("reason", toJson(reason)));
+		addEvent("document_failed", CJsonValue::object().set("path", toJson(relativeToGraphics(*this, path))).set("reason", windowJson(*this, reason)));
 	});
 	connect(documentSession, &IDocumentSession::documentClosed, this,
 	    [this](const QString &path) { addEvent("document_closed", CJsonValue::object().set("path", toJson(relativeToGraphics(*this, path)))); });
@@ -436,7 +436,7 @@ void CEditorCtrl::watchDocument(IEditorDocument *document)
 			        .set("index", (sint32)index)
 			        .set("count", (sint32)undo->count())
 			        .set("clean_index", (sint32)undo->cleanIndex())
-			        .set("undo_text", toJson(undo->undoText())));
+			        .set("undo_text", windowJson(*this, undo->undoText())));
 		});
 	}
 	IMaterialList *list = document->materials();
@@ -482,7 +482,7 @@ void CEditorCtrl::watchDocModel(NLMTLDOC::CDocument *document)
 	});
 	connect(document, &NLMTLDOC::CDocument::rebuildFailed, this, [this, guarded](const QString &message) {
 		if (guarded)
-			addEvent("rebuild_failed", CJsonValue::object().set("path", toJson(relativeToGraphics(*this, guarded->path()))).set("message", toJson(message)));
+			addEvent("rebuild_failed", CJsonValue::object().set("path", toJson(relativeToGraphics(*this, guarded->path()))).set("message", windowJson(*this, message)));
 	});
 	// the selection of nodes and the current material of the document, the materials of its nodes
 	connect(document, &NLMTLDOC::CDocument::selectionChanged, this, [this, guarded]() {
@@ -546,25 +546,25 @@ void CEditorCtrl::publishState()
 	{
 		state = "quitting";
 		settled = false;
-		detail.set("exit_reason", toJson(m_ExitReason));
+		detail.set("exit_reason", windowJson(*this, m_ExitReason));
 	}
 	else if (modal)
 	{
 		state = "dialog";
-		detail.set("dialog", toJson(describe(modal)));
+		detail.set("dialog", windowJson(*this, describe(modal)));
 	}
 	else if (stated.isStated() && !stated.isValid())
 	{
 		// the project the command line states cannot be used: no file opens (without it the project follows the files)
 		state = "no_project";
-		detail.set("problem", toJson(stated.problem()));
+		detail.set("problem", windowJson(*this, stated.problem()));
 	}
 	else if (!loading.isEmpty())
 	{
 		state = "loading";
 		settled = false;
 		detail.set("loading", toJson(relativeToGraphics(*this, loading)));
-		detail.set("stage", toJson(stage));
+		detail.set("stage", windowJson(*this, stage));
 	}
 	IEditorDocument *active = controller() ? controller()->activeDocument() : nullptr;
 	detail.set("active", active ? toJson(relativeToGraphics(*this, active->path())) : CJsonValue());
@@ -590,7 +590,7 @@ void CEditorCtrl::trackDialogs()
 		if (m_Dialogs.contains(widget))
 			continue;
 		addEvent(widget->windowType() == Qt::Popup || widget->property("dropDownPanel").toBool() ? "popup_opened" : "dialog_opened",
-		    CJsonValue::object().set("dialog", toJson(describe(widget))).set("modal", widget->isModal() || widget == modalDialog()));
+		    CJsonValue::object().set("dialog", windowJson(*this, describe(widget))).set("modal", widget->isModal() || widget == modalDialog()));
 		// the switch of Select Texture, as it changes (once per dialog, which may be shown again)
 		NLMTLUI::CTextureSelectDialog *textures = qobject_cast<NLMTLUI::CTextureSelectDialog *>(widget.data());
 		if (textures && !textures->property("ctrlSplitChannelsEvent").toBool())
@@ -603,7 +603,7 @@ void CEditorCtrl::trackDialogs()
 	for (const QPointer<QWidget> &widget : m_Dialogs)
 	{
 		if (!shown.contains(widget))
-			addEvent("dialog_closed", CJsonValue::object().set("dialog", widget ? toJson(describe(widget)) : CJsonValue("a dialog that is gone")));
+			addEvent("dialog_closed", CJsonValue::object().set("dialog", widget ? windowJson(*this, describe(widget)) : CJsonValue("a dialog that is gone")));
 	}
 	m_Dialogs = shown;
 }
@@ -646,7 +646,7 @@ void CEditorCtrl::trackStatus()
 		if (error.isEmpty())
 			addEvent("error_cleared", CJsonValue::object());
 		else
-			addEvent("error_shown", CJsonValue::object().set("text", toJson(error)));
+			addEvent("error_shown", CJsonValue::object().set("text", windowJson(*this, error)));
 	}
 }
 
@@ -658,7 +658,7 @@ void CEditorCtrl::requestQuit(const QString &reason, bool discard)
 	m_ExitReason = reason;
 	if (m_Endpoint)
 		m_Endpoint->setExitReason(toUtf8(reason));
-	addEvent("exit", CJsonValue::object().set("reason", toJson(reason)).set("discard", discard));
+	addEvent("exit", CJsonValue::object().set("reason", windowJson(*this, reason)).set("discard", discard));
 	// once the answer of the call is out: the window closes from the event loop, as its close button does
 	QTimer::singleShot(0, this, [this, discard]() {
 		// never the question as a dialog: the answer is the caller's, given with the call
