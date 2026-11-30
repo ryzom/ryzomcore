@@ -340,6 +340,42 @@ TEST(CUTMtledPanoply, theCheckerStandsForTheVariantShown)
 	EXPECT_FALSE(f.active()->isDirty());
 }
 
+/// Checker on first, the colors after: the variants that come replace the stand-ins of the files by stand-ins of
+/// the variants (CSceneBinding::refreshShownTextures shows every material again as a switch does).
+TEST(CUTMtledPanoply, theVariantsThatComeInCheckerHaveTheirStandIns)
+{
+	CEditorFixture f;
+	PANOPLY_SETUP(f, NLMTLCORPUS::Character, true);
+	CPanoplyView *panoply = f.controller()->panoply();
+	settlePanoply(f);
+	ASSERT_TRUE(panoply->available()) << panoply->unavailableReason().toStdString();
+	SViewportOptions options = f.window()->viewportOptions();
+	options.Textures = TexturesChecker;
+	f.window()->setViewportOptions(options);
+	f.settle(100);
+	f.controller()->choosePanoply(true, colors("user", "U5"));
+	settlePanoply(f);
+	f.settle(100);
+	CViewportCore &core = f.window()->viewport()->core();
+	int ofVariants = 0;
+	for (uint32 id : core.instanceIds())
+	{
+		NL3D::UInstance instance = core.instance(id);
+		NL3D::CMeshBaseInstance *mesh = instance.empty() ? nullptr : dynamic_cast<NL3D::CMeshBaseInstance *>(instance.getObjectPtr());
+		for (uint m = 0; mesh && m < mesh->Materials.size(); ++m)
+		{
+			const CStandInTexture *standIn = dynamic_cast<const CStandInTexture *>(mesh->Materials[m].getTexture(0));
+			if (standIn && standIn->getShareName().find("nl_material_editor:panoply:") != std::string::npos)
+				++ofVariants;
+		}
+	}
+	std::cout << ofVariants << " stand-ins of variants" << std::endl;
+	EXPECT_GT(ofVariants, 0) << "the stand-ins take the variants that came";
+	// the budget counts what is shown: the stand-ins of the files no longer shown were forgotten
+	EXPECT_EQ(f.controller()->scene()->textureModes().droppedAlpha(), 0u);
+	EXPECT_FALSE(f.active()->isDirty());
+}
+
 TEST(CUTMtledPanoply, aTextureThePanoplyCannotUseSaysWhy)
 {
 	// two panoply folders, one that the editor cannot use: its texture is shown as it is, the state and the texture's

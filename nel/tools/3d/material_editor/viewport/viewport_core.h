@@ -161,7 +161,8 @@ public:
 	void setLandscapeZoneVisible(uint16 id, bool visible);
 	/// The landscape drawn at all or not (a pick frame leaves it out).
 	void setLandscapeVisible(bool visible);
-	/// The landscape of the scene; null without a bank or a driver.
+	/// The landscape of the scene; null without a bank or a driver. It is made again at the frame after a change of the
+	/// Textures switch (applyLandscapeTextures): a pointer to it is good until then.
 	NL3D::CLandscape *landscape() const;
 	/// How the landscape is lit before each frame from the sun of the lighting (the scene's directional light 0):
 	/// dynamic, its lumels computed from the sun's direction (CLandscape's automatic lighting, which casts no

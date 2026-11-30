@@ -26,6 +26,7 @@
  */
 
 #include "integration_support.h"
+#include "test_events.h"
 
 #include "doc/document.h"
 #include "ui/edit_interfaces.h"
@@ -450,6 +451,47 @@ TEST(CUTMtledZoneDisplay, checkerAndTexturesOffOnTheLandscape)
 				differing += nearColour(again.pixelColor(x, y), textured.pixelColor(x, y), 8) ? 0 : 1;
 		EXPECT_LE(differing, ground / 100) << "the tile textures again";
 	}
+}
+
+/// The left button on the ground of a scene of zones: a drag pans the view (the ground is empty space for the pan, as it
+/// covers the view), a click selects the zone under the press on its release.
+TEST(CUTMtledZoneDisplay, theLeftButtonPansFromTheGroundAndAClickSelectsItsZone)
+{
+	CEditorFixture f;
+	ZONE_DISPLAY_SETUP(f, PlainZone);
+	CViewportCore &core = f.window()->viewport()->core();
+	std::vector<quint32> zones, meshes;
+	viewNodes(f, zones, meshes);
+	ASSERT_FALSE(zones.empty());
+	NLMISC::CAABBox box;
+	ASSERT_TRUE(f.controller()->scene()->boundsOfNodes(QVector<quint32>() << zones.front(), box));
+	lookDown(core, box);
+	f.frame();
+	CViewportWidget *view = f.window()->viewport();
+	const QPoint middle(qRound(view->width() / 2.0), qRound(view->height() / 2.0));
+	const quint32 patch = f.active()->scene()->nodeOfViewNode(zones.front());
+	ASSERT_NE(patch, 0u);
+	EXPECT_TRUE(f.active()->scene()->selectedNodes().empty());
+	// a drag from the ground pans and selects nothing
+	const NLMISC::CMatrix before = core.navigation().getViewMatrix();
+	sendMouse(view, QEvent::MouseButtonPress, middle, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+	sendMouse(view, QEvent::MouseMove, middle + QPoint(40, 0), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+	sendMouse(view, QEvent::MouseMove, middle + QPoint(80, 20), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+	sendMouse(view, QEvent::MouseButtonRelease, middle + QPoint(80, 20), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+	f.settle(50);
+	EXPECT_GT((core.navigation().getViewMatrix().getPos() - before.getPos()).norm(), 1.f) << "the view pans";
+	EXPECT_TRUE(f.active()->scene()->selectedNodes().empty()) << "a pan selects nothing";
+	// a click on the ground selects the zone, on the release
+	sendMouse(view, QEvent::MouseButtonPress, middle, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+	EXPECT_TRUE(f.active()->scene()->selectedNodes().empty()) << "not on the press: it may be a pan";
+	sendMouse(view, QEvent::MouseButtonRelease, middle, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+	f.settle(50);
+	EXPECT_EQ(f.active()->scene()->selectedNodes(), std::vector<quint32>(1, patch));
+	// Ctrl on the ground takes the zone away at once, as on a node
+	sendMouse(view, QEvent::MouseButtonPress, middle, Qt::LeftButton, Qt::LeftButton, Qt::ControlModifier);
+	sendMouse(view, QEvent::MouseButtonRelease, middle, Qt::LeftButton, Qt::NoButton, Qt::ControlModifier);
+	f.settle(50);
+	EXPECT_TRUE(f.active()->scene()->selectedNodes().empty());
 }
 
 /// The pictures to look at: Yrkanis and a plain zone, a zone selected, in the outline of its patches' silhouette and, for

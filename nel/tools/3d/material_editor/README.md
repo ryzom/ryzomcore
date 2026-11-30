@@ -241,7 +241,8 @@ What each kind of file allows:
   through the view history. The left button is as the navigation sample has it
   (`nel/samples/3d/navigation`): a press on a node selects it at once (`CSessionController::pressView`)
   and a drag from there does nothing more; a press without modifiers on empty space (nothing picked
-  there; a hidden node and the grid are empty space) pans the view once it moves farther than 0.6 %
+  there; a hidden node and the grid are empty space, and so is the ground of landscape zones, whose zone a click
+  selects on its release, as a scene of zones is all ground) pans the view once it moves farther than 0.6 %
   of the view (its width and its height each counted as one; `CNavInput::PanSlop`, the sample's), through the listener's host gesture
   (`CNavMouseListener::beginHostGesture`, `panBetween`, `endHostGesture`: one step of the view
   history), and is a click otherwise, which clears the selection on its release (as a click on the
@@ -915,7 +916,11 @@ does not look). The results of an untrusted editor come in nel_mcp's frame of co
   the textures off, picking and the samples in every mode, 1600 nodes outlined; its review pictures of files of the
   graphics checkout in every mode go to `review_app/display`), the view's input (`ut_mtled_navigation.test.cpp`: the
   bindings against the listener's, the left press on empty space; `ut_mtled_view_input.it.cpp`: the left button, Ctrl,
-  the middle button, Z, F and Escape in the window with a real driver), the panoply colors (`ut_mtled_panoply.it.cpp`: a
+  the middle button, Z, F and Escape in the window with a real driver), the landscape zones of a scene
+  (`ut_mtled_zones.it.cpp`: drawn, picked, hidden, lit and lightmapped; `ut_mtled_zone_display.it.cpp`: the display
+  modes on the landscape with the three drivers, the outline of a mesh over it and of a zone, its tessellation in the
+  wireframe, Checker and Textures Off on its tiles, the left button on the ground; their pictures go to
+  `review_app/zones` and `review_app/zone_display`), the panoply colors (`ut_mtled_panoply.it.cpp`: a
   character and a head of the graphics checkout with their masks and the test root's panoply settings, frames off and in
   colors, the drop-down, the settings, a scene no panoply takes), the lightmap preview
   (`ut_mtled_lightmaps.it.cpp`: a scene built in code and files of the graphics checkout with the three

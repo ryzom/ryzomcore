@@ -975,8 +975,11 @@ bool CSessionController::pressView(const QPoint &pixel, Qt::KeyboardModifiers mo
 	const bool something = scene ? (hit && scene->nodeOfViewNode(view) != 0) : (hit && material != 0);
 	// the keys of a pick (pickOf): Meta is not one of them, so a press with it alone is a plain one
 	const bool modified = pickOf(modifiers) != PickReplace;
-	// empty space without modifiers: the view pans, or clears the selection on the release of a click (clickView)
-	if (!something && !modified)
+	// empty space without modifiers: the view pans, or clears the selection on the release of a click (clickView). The
+	// ground of landscape zones is empty space for the pan, else a scene of zones, all ground, could not be panned with the
+	// left button: a click on it selects its zone on the release, as a click on empty space picks again there
+	const bool ground = something && view >= ZoneViewNodeBase;
+	if ((!something || ground) && !modified)
 		return false;
 	applyPick(hit, view, material, pickOf(modifiers));
 	return true;

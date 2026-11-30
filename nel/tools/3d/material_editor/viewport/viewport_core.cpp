@@ -636,10 +636,15 @@ uint CViewportCore::drawLandscapeLines(const NLMISC::CRGBA &colour)
 	// it here from the globals of the landscape's last drawing (CLandscape::getTesselatedPos does the same)
 	const bool geomorphHere = NL3D::CLandscapeGlobals::VertexProgramEnabled;
 	const uint lines = (uint)leaves.size() * 3;
-	m_LandscapeLineVertices.setVertexFormat(NL3D::CVertexBuffer::PositionFlag);
-	m_LandscapeLineVertices.setName("CViewportCore::m_LandscapeLineVertices");
-	m_LandscapeLineVertices.setBufferUsage(NL3D::CVertexBuffer::FullStream, false);
-	m_LandscapeLineVertices.setNumVertices(lines * 2);
+	// made once (a change of the format would make the driver's buffer again), then sized to the lines of the frame
+	if (m_LandscapeLineVertices.getVertexFormat() != NL3D::CVertexBuffer::PositionFlag)
+	{
+		m_LandscapeLineVertices.setVertexFormat(NL3D::CVertexBuffer::PositionFlag);
+		m_LandscapeLineVertices.setName("CViewportCore::m_LandscapeLineVertices");
+		m_LandscapeLineVertices.setBufferUsage(NL3D::CVertexBuffer::FullStream, false);
+	}
+	if (m_LandscapeLineVertices.getNumVertices() != lines * 2)
+		m_LandscapeLineVertices.setNumVertices(lines * 2);
 	{
 		NL3D::CVertexBufferReadWrite vertices;
 		m_LandscapeLineVertices.lock(vertices);
@@ -674,12 +679,20 @@ uint CViewportCore::drawLandscapeLines(const NLMISC::CRGBA &colour)
 	m_Driver->setModelMatrix(NLMISC::CMatrix::Identity);
 	NL3D::IDriver *driver = static_cast<NL3D::CDriverUser *>(m_Driver)->getDriver();
 	driver->activeVertexBuffer(m_LandscapeLineVertices);
-	driver->renderRawLines(m_LandscapeLineMaterial, 0, lines);
+	// in parts: the Direct3D driver takes no more primitives a call than its device's cap (MaxPrimitiveCount)
+	const uint part = 65535;
+	for (uint first = 0; first < lines; first += part)
+		driver->renderRawLines(m_LandscapeLineMaterial, first * 2, std::min(part, lines - first));
 	return lines;
 }
 
 void CViewportCore::refineLandscapeAlone()
 {
+	// nothing to refine when no zone is in it
+	if (m_LandscapeZones.empty() || std::none_of(m_LandscapeZones.begin(), m_LandscapeZones.end(), [](const std::pair<const uint16, SLandscapeZone> &zone) {
+		    return zone.second.Visible;
+	    }))
+		return;
 	std::vector<NL3D::UInstance> hidden;
 	for (std::map<uint32, SInstance>::iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
 	{
@@ -1540,6 +1553,8 @@ void CViewportCore::makeTileStandIns(const std::vector<NL3D::CPatchInfo> &patche
 	if (!m_LandscapeBank || !m_Driver)
 		return;
 	const NL3D::CTileBank &bank = *m_LandscapeBank;
+	// a zone may come between frames (a load, a zone shown again, the lighting of the zones): the context of this view
+	m_Driver->activate();
 	NL3D::IDriver *driver = static_cast<NL3D::CDriverUser *>(m_Driver)->getDriver();
 	const auto standIn = [&](const std::string &relative, bool additive) {
 		if (relative.empty())
