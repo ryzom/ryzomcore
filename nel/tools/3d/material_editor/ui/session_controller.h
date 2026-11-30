@@ -309,12 +309,13 @@ private:
 	TSceneState m_SceneState = SceneNone;
 	QString m_SceneDetail;
 
-	/// A choice of the storage place the user made: the step (the index of its stack once done) and the default before
-	/// and after it.
+	/// A choice of the storage place the user made: the step (its place in the stack once done, and the serial of its
+	/// command, which tells it from a step that took its place after an undo) and the default before and after it.
 	struct SStorageChoice
 	{
 		QPointer<QUndoStack> Stack;
 		int Index = 0;
+		quint64 Serial = 0;
 		bool Before = false;
 		bool After = false;
 	};

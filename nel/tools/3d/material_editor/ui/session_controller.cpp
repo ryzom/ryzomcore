@@ -43,6 +43,7 @@
 #include <QUrl>
 
 #include "ui/session_controller.h"
+#include "doc/commands.h"
 #include "doc/user_folders.h"
 #include "editor_settings.h"
 #include "ui/lighting_controller.h"
@@ -1376,14 +1377,20 @@ bool CSessionController::chooseStorage(bool inFile, TStorageChoice by, QString &
 		// the default of the next glTF that holds no NeL data is what the user chose in the panel; the step of the
 		// choice carries it (undoing it puts the default back, redoing it chooses again)
 		QUndoStack *stack = m_Active->undoStack();
-		if (stack)
+		const quint64 serial = stack && stack->index() > 0 ? NLMTLDOC::CDocumentCommand::serialOf(stack->command(stack->index() - 1)) : 0;
+		if (serial != 0)
 		{
 			SStorageChoice choice;
 			choice.Stack = stack;
 			choice.Index = stack->index();
+			choice.Serial = serial;
 			choice.Before = before;
 			choice.After = inFile;
 			m_StorageChoices.push_back(choice);
+		}
+		else
+		{
+			nlwarning("Material editor: the choice of the storage place is no step of a document's history: the default follows it, not its undo");
 		}
 		rememberStorage(inFile);
 	}
@@ -1416,8 +1423,9 @@ void CSessionController::followStorageChoices(QUndoStack *stack)
 			++it;
 			continue;
 		}
-		// a step dropped by an edit after its undo is no choice any more (its undo put the default back)
-		if (it->Index > stack->count())
+		// a step dropped by an edit after its undo, another step in its place, is no choice any more (its undo put the
+		// default back)
+		if (it->Index > stack->count() || NLMTLDOC::CDocumentCommand::serialOf(stack->command(it->Index - 1)) != it->Serial)
 		{
 			it = m_StorageChoices.erase(it);
 			continue;

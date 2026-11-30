@@ -1162,6 +1162,32 @@ TEST(CUTMtledIntegration, theNelDataSelectorOfTheMaterialPanel)
 	f.window()->redoAction()->trigger();
 	EXPECT_EQ(0, selector->currentIndex());
 	EXPECT_TRUE(f.settings().nelDataInFile());
+	// undone, then another edit takes the place of the step in the history: the choice is gone with its step, and the
+	// default stays as its undo put it, through undo and redo of the edit
+	f.window()->undoAction()->trigger();
+	EXPECT_FALSE(f.settings().nelDataInFile());
+	{
+		const TMaterialId other = f.material("Red");
+		ASSERT_NE(0u, other);
+		QString edited;
+		ASSERT_TRUE(f.document()->setParam((NLMTLDOC::TNodeId)other, CParamKey(P_pSelfIllumAmount), CParamValue::fromFloat(0.25f), 0, &edited))
+		    << edited.toStdString();
+	}
+	EXPECT_FALSE(f.window()->redoAction()->isEnabled()) << "the edit took the place of the undone choice";
+	EXPECT_FALSE(f.settings().nelDataInFile());
+	EXPECT_EQ(1, selector->currentIndex());
+	f.window()->undoAction()->trigger();
+	EXPECT_FALSE(f.settings().nelDataInFile());
+	f.window()->redoAction()->trigger();
+	EXPECT_FALSE(f.settings().nelDataInFile());
+	f.window()->undoAction()->trigger();
+	EXPECT_FALSE(f.settings().nelDataInFile());
+	f.window()->redoAction()->trigger();
+	// the model's own place is chosen again for the rest of the test
+	selector->setCurrentIndex(0);
+	emit selector->activated(0);
+	EXPECT_TRUE(f.document()->metadataStorage().InFile);
+	EXPECT_TRUE(f.settings().nelDataInFile());
 
 	// an edit saved goes into the file, not into a sidecar
 	const TMaterialId red = f.material("Red");
