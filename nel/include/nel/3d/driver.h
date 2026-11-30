@@ -1672,7 +1672,7 @@ public:
 	{
 		CProgramStats()
 		    : CombinedPrograms(false), LinkedPrograms(false), PixelClipPlanes(false)
-		    , LinkedDraws(0), SeparableDraws(0), UnlinkedDraws(0), PerMaterialDraws(0), FailedDraws(0) { }
+		    , LinkedDraws(0), SeparableDraws(0), UnlinkedDraws(0), PerMaterialDraws(0), FailedDraws(0), HeldPrograms(0) { }
 		/// The driver draws its own materials with its combined programs; false when it fell back to programs
 		/// generated for each material
 		bool CombinedPrograms;
@@ -1688,6 +1688,9 @@ public:
 		uint32 UnlinkedDraws;
 		uint32 PerMaterialDraws;
 		uint32 FailedDraws;
+		/// The programs the driver holds for the display: its combined programs (vertex, pixel and linked) and the
+		/// programs it generated for the materials it drew; they go with the display
+		uint32 HeldPrograms;
 	};
 	/// Returns false for a driver without programs of its own
 	virtual bool			getProgramStats(CProgramStats &stats) const { (void)stats; return false; }

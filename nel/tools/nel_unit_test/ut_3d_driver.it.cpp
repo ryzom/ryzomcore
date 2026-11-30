@@ -157,9 +157,9 @@ std::vector<std::string> problemLines(const std::vector<CLogCapture::CLine> &lin
 
 std::string formatProgramStats(const IDriver::CProgramStats &stats)
 {
-	return toString("combined programs %s, linked %s, clip planes in the %s; draws: %u linked, %u separable, %u separable because not linkable, %u per-material, %u failed",
+	return toString("combined programs %s, linked %s, clip planes in the %s; draws: %u linked, %u separable, %u separable because not linkable, %u per-material, %u failed; %u programs held",
 	    stats.CombinedPrograms ? "yes" : "NO", stats.LinkedPrograms ? "yes" : "no", stats.PixelClipPlanes ? "pixel programs" : "vertex programs",
-	    stats.LinkedDraws, stats.SeparableDraws, stats.UnlinkedDraws, stats.PerMaterialDraws, stats.FailedDraws);
+	    stats.LinkedDraws, stats.SeparableDraws, stats.UnlinkedDraws, stats.PerMaterialDraws, stats.FailedDraws, stats.HeldPrograms);
 }
 
 /** The programs a driver with programs of its own drew with since before: the combined programs only, never a fall
@@ -2341,6 +2341,17 @@ void testLesserContexts(CDriverIT<D> &)
 
 // A display set again on the same driver object after a lesser or a refused one: what the first display chose for
 // itself (no separable programs, no combined programs) is not the second one's, which draws with the combined programs.
+/// The programs that a driver holds for its display after it drew a lit case (IDriver::CProgramStats::HeldPrograms)
+uint32 drawnHeldPrograms(IDriver *drv)
+{
+	CBitmap picture;
+	renderMaterialCase(drv, s_MaterialCases[2], picture);
+	IDriver::CProgramStats stats;
+	EXPECT_TRUE(drv->getProgramStats(stats));
+	EXPECT_EQ(stats.FailedDraws, 0u) << formatProgramStats(stats);
+	return stats.HeldPrograms;
+}
+
 template <TTestDriver D>
 void testDisplayAgain(CDriverIT<D> &)
 {
@@ -2387,6 +2398,43 @@ void testDisplayAgain(CDriverIT<D> &)
 			EXPECT_TRUE(drv->activeVertexProgram(separable)) << "the display has no separable programs";
 			drv->activeVertexProgram(nullptr);
 		}
+	}
+
+	// The programs of a display go with it: after a display with every variant of the combined programs, and on
+	// OpenGL 3 one with the programs of each material, the display of the first holds the programs it held, as many
+	// each time it is set again
+	CTestDriver own;
+	std::string skip, error;
+	own.open(D, s_Size, s_Size, skip, error);
+	if (!skip.empty())
+		GTEST_SKIP() << skip;
+	ASSERT_TRUE(own.driver() != nullptr) << error;
+	const uint32 held = drawnHeldPrograms(own.driver());
+	std::cout << "  the display holds " << held << " programs" << std::endl;
+	EXPECT_GT(held, 0u);
+	ASSERT_TRUE(own.displayAgain(IDriver::DiagnosticDebugOutput | IDriver::DiagnosticAllPrograms, error)) << error;
+	const uint32 all = drawnHeldPrograms(own.driver());
+	std::cout << "  with every variant of the combined programs: " << all << std::endl;
+	// an OpenGL ES context has linked programs only: where it clips in its pixel programs, it uses all of them
+	IDriver::CProgramStats stats;
+	ASSERT_TRUE(own.driver()->getProgramStats(stats));
+	if (D == TestDriverOpenGl3 || !stats.PixelClipPlanes)
+		EXPECT_GT(all, held) << "every variant of the combined programs, more than the display uses";
+	else
+		EXPECT_EQ(all, held) << "every variant of the combined programs of an OpenGL ES context that clips in its pixel programs, all of which it uses";
+	if (D == TestDriverOpenGl3)
+	{
+		ASSERT_TRUE(own.displayAgain(IDriver::DiagnosticDebugOutput | IDriver::DiagnosticPerMaterialPrograms, error)) << error;
+		const uint32 perMaterial = drawnHeldPrograms(own.driver());
+		std::cout << "  with the programs of each material: " << perMaterial << std::endl;
+		EXPECT_LT(perMaterial, held) << "the display with the programs of each material holds combined programs";
+	}
+	for (uint again = 0; again < 2; ++again)
+	{
+		ASSERT_TRUE(own.displayAgain(IDriver::DiagnosticDebugOutput, error)) << error;
+		const uint32 heldAgain = drawnHeldPrograms(own.driver());
+		std::cout << "  the first display again: " << heldAgain << std::endl;
+		EXPECT_EQ(heldAgain, held) << "the display holds programs of the displays before it";
 	}
 }
 

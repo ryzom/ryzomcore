@@ -2002,8 +2002,9 @@ private:
 	bool m_UseMegaObjectUBO;        // Select mega VP/PP variants with per-object UBO (implies table+camera)
 	bool m_UseMegaMaterialUBO;      // Select mega VP/PP variants with per-material UBO
 	bool m_PPOBound;                // Track whether PPO is currently bound (vs linked program via glUseProgram)
-	NLMISC::CRefPtr<CVertexProgram> m_MegaVP[2][2][2][2][2][2][2];
-	NLMISC::CRefPtr<CPixelProgram> m_MegaPP[2][2][MegaCubeVariants][2][2][2][2][2][2];
+	// The combined programs of the display, which it releases (releaseCombinedPrograms)
+	NLMISC::CSmartPtr<CVertexProgram> m_MegaVP[2][2][2][2][2][2][2];
+	NLMISC::CSmartPtr<CPixelProgram> m_MegaPP[2][2][MegaCubeVariants][2][2][2][2][2][2];
 
 	// Linked mega shader programs (combined VP+PP, always UBO-backed)
 	// m_MegaLinked[fogOrPpl][hwClip][cube][specular][ppClip]
@@ -2047,6 +2048,10 @@ private:
 	std::string m_CombinedProgramName;
 	// What a display chooses for itself is chosen again for each display (setupDisplay)
 	void initDisplayChoices();
+	// The combined programs go with the display that built them (release, initDisplayChoices)
+	void releaseCombinedPrograms();
+	// The combined programs the display holds (getProgramStats)
+	uint32 countCombinedPrograms() const;
 	// The warning of setupDisplay when a combined program this context needs cannot be built and the context
 	// draws otherwise
 	void reportCombinedProgramError(const char *kind, const char *consequence);

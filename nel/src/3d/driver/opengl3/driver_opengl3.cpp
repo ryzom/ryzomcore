@@ -465,6 +465,36 @@ void CDriverGL3::initDisplayChoices()
 	// every variant of the mega programs is built for IDriver::DiagnosticAllPrograms, see setupDisplay
 	m_BuildUnusedPrograms = false;
 	m_UseMegaShaders = true;
+	// the release of the display before let its combined programs go: a display set again without it keeps none
+	// of them, which would stand for variants that this one did not build
+	releaseCombinedPrograms();
+}
+
+// --------------------------------------------------
+void CDriverGL3::releaseCombinedPrograms()
+{
+	for (size_t i = 0; i < sizeof(m_MegaVP) / sizeof(m_MegaVP[0][0][0][0][0][0][0]); ++i)
+		(&m_MegaVP[0][0][0][0][0][0][0])[i] = nullptr;
+	for (size_t i = 0; i < sizeof(m_MegaPP) / sizeof(m_MegaPP[0][0][0][0][0][0][0][0][0]); ++i)
+		(&m_MegaPP[0][0][0][0][0][0][0][0][0])[i] = nullptr;
+	for (size_t i = 0; i < sizeof(m_MegaLinked) / sizeof(m_MegaLinked[0][0][0][0][0]); ++i)
+		(&m_MegaLinked[0][0][0][0][0])[i] = nullptr;
+}
+
+// --------------------------------------------------
+uint32 CDriverGL3::countCombinedPrograms() const
+{
+	uint32 count = 0;
+	for (size_t i = 0; i < sizeof(m_MegaVP) / sizeof(m_MegaVP[0][0][0][0][0][0][0]); ++i)
+		if ((&m_MegaVP[0][0][0][0][0][0][0])[i])
+			++count;
+	for (size_t i = 0; i < sizeof(m_MegaPP) / sizeof(m_MegaPP[0][0][0][0][0][0][0][0][0]); ++i)
+		if ((&m_MegaPP[0][0][0][0][0][0][0][0][0])[i])
+			++count;
+	for (size_t i = 0; i < sizeof(m_MegaLinked) / sizeof(m_MegaLinked[0][0][0][0][0]); ++i)
+		if ((&m_MegaLinked[0][0][0][0][0])[i])
+			++count;
+	return count;
 }
 
 // --------------------------------------------------
@@ -1443,6 +1473,7 @@ bool CDriverGL3::release()
 	for (CHashSet<CPPBuiltin, CPPBuiltinHashTraits>::iterator it(m_PPBuiltinCache.begin()), end(m_PPBuiltinCache.end()); it != end; ++it)
 		delete it->PixelProgram;
 	m_PPBuiltinCache.clear();
+	releaseCombinedPrograms();
 
 	// Delete the buffers of the uniform blocks and of the indices: the ones of the
 	// driver itself in per-buffer mode, the streams in stream mode. The handles into
@@ -2328,6 +2359,7 @@ bool CDriverGL3::getProgramStats(CProgramStats &stats) const
 	stats.CombinedPrograms = m_UseMegaShaders;
 	stats.LinkedPrograms = m_UseMegaShaders && m_LinkedMegaShaders;
 	stats.PixelClipPlanes = m_PPClipPlanes;
+	stats.HeldPrograms = countCombinedPrograms() + (uint32)m_VPBuiltinCache.size() + (uint32)m_PPBuiltinCache.size();
 	return true;
 }
 
