@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-11-30 — 🐛 Export: fix exporting a skinned shape with a default transform (no more 'vertex_buffer' error), Forgery 4.29.3
+
+Exporting a `MeshMRMSkinned` shape (for example `tr_hof_armor00_gilet.shape`) whose default position, pivot, rotation or
+scale is not the identity failed with `'MeshMRMSkinnedGeom' object has no attribute 'vertex_buffer'`: `export_shape()`
+bakes the default transform into a copy of the geometry, and `bake_default_transform_into_geom()` only knew geometries
+with a `vertex_buffer`. A skinned geometry keeps its vertices compacted in `packed_vertices`.
+`bake_default_transform_into_geom()` (`shape_geometry.py`) now handles `MeshMRMSkinnedGeom`
+(`_bake_default_transform_into_skinned_geom()`: positions and normals are decompacted, transformed, recompacted, and
+`decompact_scale` is enlarged if the positions no longer fit in int16). `docs/shape_geometry.md` describes it.
+
 ## 2026-11-30 — 🐛 Import: error popup when a mesh import fails in the Import dialog, Forgery 4.29.2
 
 `ImportDialog` stored the error of a failed import (`Unsupported mesh format` / `Import failed: ...`) in `_status`

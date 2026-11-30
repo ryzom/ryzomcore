@@ -69,6 +69,10 @@ def bake_default_transform_into_geom(geom: MeshGeom, pos: Vector3, pivot: Vector
 	here -- no known shape relies on that)."""
 	if pos == ZERO_VECTOR and pivot == ZERO_VECTOR and quat == IDENTITY_QUAT and scale == UNIT_VECTOR:
 		return
+	if isinstance(geom, MeshMRMSkinnedGeom):
+		# MeshMRMSkinnedGeom has no vertex_buffer: bake into packed_vertices.
+		_bake_default_transform_into_skinned_geom(geom, pos, pivot, quat, scale)
+		return
 	channels = geom.vertex_buffer.channels
 	positions = channels.get("Position")
 	if positions:
@@ -82,6 +86,32 @@ def bake_default_transform_into_geom(geom: MeshGeom, pos: Vector3, pivot: Vector
 	normals = channels.get("Normal")
 	if normals and quat != IDENTITY_QUAT:
 		channels["Normal"] = [rotate_vector_by_quat(n, quat) for n in normals]
+
+
+def _bake_default_transform_into_skinned_geom(geom: MeshMRMSkinnedGeom, pos: Vector3, pivot: Vector3, quat: Quaternion, scale: Vector3) -> None:
+	"""bake_default_transform_into_geom() for a MeshMRMSkinnedGeom, which has no
+	vertex_buffer: its vertices are int16-compacted PackedVertex entries
+	(position * decompact_scale, normal * 32767). Same formula, applied to the
+	decompacted values, then re-compacted. decompact_scale is enlarged if the
+	transformed positions no longer fit in int16 (it is shared mesh-wide)."""
+	new_positions = []
+	for vertex in geom.packed_vertices:
+		x, y, z = vertex.decompact_pos(geom.decompact_scale)
+		v = ((x - pivot.x) * scale.x, (y - pivot.y) * scale.y, (z - pivot.z) * scale.z)
+		v = rotate_vector_by_quat(v, quat)
+		new_positions.append((v[0] + pos.x + pivot.x, v[1] + pos.y + pivot.y, v[2] + pos.z + pivot.z))
+	max_abs = max((abs(c) for p in new_positions for c in p), default=0.0)
+	new_scale = max(geom.decompact_scale, max_abs / 32767.0)
+	rotate_normals = quat != IDENTITY_QUAT
+	new_vertices = []
+	for vertex, p in zip(geom.packed_vertices, new_positions):
+		changes = {"pos": tuple(round(c / new_scale) for c in p)}
+		if rotate_normals:
+			n = rotate_vector_by_quat(vertex.decompact_normal(), quat)
+			changes["normal"] = tuple(max(-32768, min(32767, round(c * 32767.0))) for c in n)
+		new_vertices.append(dataclasses.replace(vertex, **changes))
+	geom.packed_vertices = new_vertices
+	geom.decompact_scale = new_scale
 
 
 def _mesh_global_matrix_ids(geom: MeshGeom):
