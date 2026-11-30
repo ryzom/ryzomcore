@@ -197,6 +197,8 @@ public:
 	static NLMISC::CRGBA wireColour(const NLMISC::CRGBA &background, bool overSurfaces);
 	/// What the last frame drew of the display options: the instances it outlined, and why it could not (empty when it could).
 	uint outlinedInLastFrame() const { return m_OutlinedDrawn; }
+	/// The lines of the landscape's tessellation the last wireframe drew (the tests).
+	uint landscapeLinesInLastFrame() const { return m_LandscapeLines; }
 	const std::string &outlineProblem() const { return m_OutlineProblem; }
 	/// The grid of SViewportOptions::Grid, in the plane z = 0 and drawn after the opaque part of the scene (the
 	/// scene hides it where it is in front): a power of ten as the step that gives 10 to 100 cells across the
@@ -290,6 +292,12 @@ private:
 	/// sides the surfaces draw and nearer by a part of their distance to the eye (the view's perspective frustum made larger
 	/// by it), so that the edges of a triangle win over the triangle.
 	void drawWireframe(bool overSurfaces);
+	/// The landscape's tessellation as it is drawn now (its leaves, CLandscape::getTessellationLeaves), as lines of a colour
+	/// with the camera of the scene as it is set (the wireframe's frustum); the number of lines.
+	uint drawLandscapeLines(const NLMISC::CRGBA &colour);
+	/// The landscape drawn alone without its colours, so that its tessellation follows the camera (a refine) for a frame that
+	/// does not draw its surfaces (the wireframe alone); the depth it wrote is cleared.
+	void refineLandscapeAlone();
 	void updateWireMaterials(SInstance &entry, const std::vector<NL3D::CMaterial> &own, bool bothSides);
 	static void updateCoverageMaterials(SInstance &entry, const std::vector<NL3D::CMaterial> &own);
 	/// The selection outline: the coverage of the outlined instances in the stencil of a render target of the view's size (the
@@ -379,6 +387,10 @@ private:
 	NL3D::CMaterial m_MaskMaterial;
 	NL3D::CMaterial m_RingMaterial;
 	NL3D::CVertexBuffer m_QuadVertices;
+	/// The lines of the landscape's tessellation in the wireframe.
+	NL3D::CVertexBuffer m_LandscapeLineVertices;
+	NL3D::CMaterial m_LandscapeLineMaterial;
+	uint m_LandscapeLines = 0;
 	uint m_OutlinedDrawn = 0;
 	std::string m_OutlineProblem;
 };

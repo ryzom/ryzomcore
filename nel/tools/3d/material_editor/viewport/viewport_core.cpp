@@ -35,7 +35,9 @@
 #include <nel/3d/driver.h>
 #include <nel/3d/driver_user.h>
 #include <nel/3d/init_3d.h>
+#include <nel/3d/landscape_def.h>
 #include <nel/3d/landscape_model.h>
+#include <nel/3d/tessellation.h>
 #include <nel/3d/light_contribution.h>
 #include <nel/3d/mesh.h>
 #include <nel/3d/mesh_base_instance.h>
@@ -297,6 +299,7 @@ void CViewportCore::release()
 	// the materials of the display passes refer to textures of this driver's (the outline's render target)
 	m_MaskMaterial = NL3D::CMaterial();
 	m_RingMaterial = NL3D::CMaterial();
+	m_LandscapeLineMaterial = NL3D::CMaterial();
 	m_WireTexture = nullptr;
 	destroyLandscape();
 	releaseLights();
@@ -577,6 +580,14 @@ void CViewportCore::drawWireframe(bool overSurfaces)
 		mesh->Materials.swap(entry.Wire);
 		swapped.push_back(std::make_pair(mesh, &entry));
 	}
+	// the landscape is not an instance: its own passes in line mode would draw its tiles' colours, so it is hidden here and
+	// its tessellation drawn as lines of the wire colour after the scene (alone, it is refined for the camera first)
+	const bool landscape = m_LandscapeModel && m_LandscapeVisible;
+	m_LandscapeLines = 0;
+	if (landscape && !overSurfaces)
+		refineLandscapeAlone();
+	if (landscape)
+		m_LandscapeModel->hide();
 	// over the surfaces, nearer by a part of the distance (s_WireDepthScale); the frame's frustum is set again after
 	NL3D::UCamera camera = m_Scene->getCam();
 	if (overSurfaces)
@@ -595,12 +606,89 @@ void CViewportCore::drawWireframe(bool overSurfaces)
 	driver->setPolygonMode(NL3D::IDriver::Line);
 	renderScene(!overSurfaces && m_Options.Grid);
 	driver->setPolygonMode(NL3D::IDriver::Filled);
+	if (landscape)
+	{
+		// with the frustum of the edges: over the surfaces, the same part of the distance nearer as the meshes' edges
+		m_LandscapeLines = drawLandscapeLines(colour);
+		m_LandscapeModel->show();
+	}
 	if (overSurfaces)
 		camera.setFrustum(m_Frustum);
 	for (const std::pair<NL3D::CMeshBaseInstance *, SInstance *> &entry : swapped)
 		entry.first->Materials.swap(entry.second->Wire);
 	for (NL3D::UInstance &instance : hidden)
 		instance.show();
+}
+
+uint CViewportCore::drawLandscapeLines(const NLMISC::CRGBA &colour)
+{
+	std::vector<const NL3D::CTessFace *> leaves;
+	m_LandscapeModel->Landscape.getTessellationLeaves(leaves);
+	if (leaves.empty())
+		return 0;
+	// the positions the landscape draws: with a vertex program the geomorph is done on the card, and the vertices are given
+	// it here from the globals of the landscape's last drawing (CLandscape::getTesselatedPos does the same)
+	const bool geomorphHere = NL3D::CLandscapeGlobals::VertexProgramEnabled;
+	const uint lines = (uint)leaves.size() * 3;
+	m_LandscapeLineVertices.setVertexFormat(NL3D::CVertexBuffer::PositionFlag);
+	m_LandscapeLineVertices.setName("CViewportCore::m_LandscapeLineVertices");
+	m_LandscapeLineVertices.setBufferUsage(NL3D::CVertexBuffer::FullStream, false);
+	m_LandscapeLineVertices.setNumVertices(lines * 2);
+	{
+		NL3D::CVertexBufferReadWrite vertices;
+		m_LandscapeLineVertices.lock(vertices);
+		uint v = 0;
+		for (const NL3D::CTessFace *leaf : leaves)
+		{
+			NL3D::CTessVertex *corners[3] = { leaf->VBase, leaf->VLeft, leaf->VRight };
+			for (NL3D::CTessVertex *corner : corners)
+			{
+				if (geomorphHere)
+					corner->computeGeomPos();
+			}
+			for (uint e = 0; e < 3; ++e)
+			{
+				vertices.setVertexCoord(v++, corners[e]->Pos);
+				vertices.setVertexCoord(v++, corners[(e + 1) % 3]->Pos);
+			}
+		}
+	}
+	// unlit, of the wire colour, against the depth of the surfaces drawn
+	if (m_LandscapeLineMaterial.getColor() != colour || m_LandscapeLineMaterial.getZFunc() != NL3D::CMaterial::lessequal)
+	{
+		m_LandscapeLineMaterial.initUnlit();
+		m_LandscapeLineMaterial.setColor(colour);
+		m_LandscapeLineMaterial.setDoubleSided(true);
+		m_LandscapeLineMaterial.setZWrite(true);
+		m_LandscapeLineMaterial.setZFunc(NL3D::CMaterial::lessequal);
+		m_LandscapeLineMaterial.setBlend(false);
+	}
+	NL3D::UCamera camera = m_Scene->getCam();
+	m_Driver->setMatrixMode3D(camera);
+	m_Driver->setModelMatrix(NLMISC::CMatrix::Identity);
+	NL3D::IDriver *driver = static_cast<NL3D::CDriverUser *>(m_Driver)->getDriver();
+	driver->activeVertexBuffer(m_LandscapeLineVertices);
+	driver->renderRawLines(m_LandscapeLineMaterial, 0, lines);
+	return lines;
+}
+
+void CViewportCore::refineLandscapeAlone()
+{
+	std::vector<NL3D::UInstance> hidden;
+	for (std::map<uint32, SInstance>::iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
+	{
+		if (it->second.Hidden || it->second.Instance.empty())
+			continue;
+		it->second.Instance.hide();
+		hidden.push_back(it->second.Instance);
+	}
+	NL3D::IDriver *driver = static_cast<NL3D::CDriverUser *>(m_Driver)->getDriver();
+	driver->setColorMask(false, false, false, false);
+	m_Scene->render();
+	driver->setColorMask(true, true, true, true);
+	for (NL3D::UInstance &instance : hidden)
+		instance.show();
+	m_Driver->clearZBuffer();
 }
 
 void CViewportCore::drawMaskQuad(NL3D::CMaterial &material, const float offsets[3][2])

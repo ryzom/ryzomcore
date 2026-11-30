@@ -46,6 +46,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <functional>
 #include <iostream>
 
 #include <gtest/gtest.h>
@@ -240,6 +241,84 @@ TEST(CUTMtledZoneDisplay, aSelectedZoneIsOutlinedByItsPatches)
 		// the zone hidden: no outline
 		scene->setNodeVisible(zone, false);
 		EXPECT_EQ(outlinePixels(f.frame()), 0) << "a hidden zone has no outline";
+	}
+}
+
+/// The view's options with a change.
+void setOptions(CEditorFixture &f, const std::function<void(SViewportOptions &)> &change)
+{
+	SViewportOptions options = f.window()->viewportOptions();
+	change(options);
+	f.window()->setViewportOptions(options);
+	f.settle(100);
+}
+
+/// The wireframe of a landscape: its tessellation as lines of the wire colour, alone and over the ground (the same lines,
+/// nearer by the meshes' part of the distance), and never its own passes drawn as lines in the colours of its tiles.
+TEST(CUTMtledZoneDisplay, theWireframeShowsTheTessellationOfTheLandscape)
+{
+	for (int d = 0; d < ViewportDriverCount; ++d)
+	{
+		SCOPED_TRACE(driverName((TViewportDriver)d));
+		CEditorFixture f((TViewportDriver)d);
+		ZONE_DISPLAY_SETUP(f, PlainZone);
+		CViewportCore &core = f.window()->viewport()->core();
+		ASSERT_TRUE(core.hasLandscape());
+		std::vector<quint32> zones, meshes;
+		viewNodes(f, zones, meshes);
+		ASSERT_FALSE(zones.empty());
+		NLMISC::CAABBox box;
+		ASSERT_TRUE(f.controller()->scene()->boundsOfNodes(QVector<quint32>() << zones.front(), box));
+		lookDown(core, box);
+		const QImage shaded = f.frame();
+		const QColor background = shaded.pixelColor(0, 0);
+		const NLMISC::CRGBA darkRgba = CViewportCore::wireColour(core.options().Background, true), lightRgba = CViewportCore::wireColour(core.options().Background, false);
+		const QColor dark(darkRgba.R, darkRgba.G, darkRgba.B), light(lightRgba.R, lightRgba.G, lightRgba.B);
+
+		setOptions(f, [](SViewportOptions &o) { o.Surface = SurfaceWire; });
+		const QImage wire = f.frame();
+		wire.save(reviewDir() + QString("/plain_zone_wire_%1.png").arg(driverName((TViewportDriver)d)));
+		EXPECT_GT(core.landscapeLinesInLastFrame(), 1000u) << "the tessellation's lines";
+		int lines = 0, other = 0;
+		for (int y = 0; y < wire.height(); ++y)
+		{
+			for (int x = 0; x < wire.width(); ++x)
+			{
+				const QColor p = wire.pixelColor(x, y);
+				if (nearColour(p, light, 6))
+					++lines;
+				else if (!nearColour(p, background, 6))
+					++other;
+			}
+		}
+		std::cout << "[ WIRE     ] " << driverName((TViewportDriver)d) << ": " << core.landscapeLinesInLastFrame() << " lines, " << lines << " pixels of them, "
+		          << other << " of other colours" << std::endl;
+		EXPECT_GT(lines, wire.width() * wire.height() / 20) << "the landscape's lines";
+		EXPECT_LE(other, lines / 100) << "nothing in the colours of its tiles";
+
+		setOptions(f, [](SViewportOptions &o) { o.Surface = SurfaceShadedWire; });
+		const QImage overlay = f.frame();
+		overlay.save(reviewDir() + QString("/plain_zone_shaded_wire_%1.png").arg(driverName((TViewportDriver)d)));
+		// the lines over the ground on the lines drawn alone, and most of them shown (the ground does not hide them)
+		int over = 0, onLines = 0;
+		for (int y = 0; y < overlay.height(); ++y)
+		{
+			for (int x = 0; x < overlay.width(); ++x)
+			{
+				if (!nearColour(overlay.pixelColor(x, y), dark, 6))
+					continue;
+				++over;
+				onLines += nearColour(wire.pixelColor(x, y), light, 6) ? 1 : 0;
+			}
+		}
+		std::cout << "[ WIRE     ] " << driverName((TViewportDriver)d) << ": " << over << " pixels of lines over the ground, " << onLines << " on the lines alone"
+		          << std::endl;
+		EXPECT_GT(over, lines / 2) << "the ground does not hide its own lines";
+		EXPECT_GE(onLines, over * 95 / 100) << "the same lines";
+		// a hidden zone has no lines
+		f.controller()->scene()->setNodeVisible(zones.front(), false);
+		f.frame();
+		EXPECT_EQ(core.landscapeLinesInLastFrame(), 0u);
 	}
 }
 

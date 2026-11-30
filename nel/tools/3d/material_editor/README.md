@@ -362,7 +362,14 @@ What each kind of file allows:
   sides of every face, as the modelling program shows a wireframe, over the surfaces from the sides the
   surfaces are drawn from; swapped in for the drawing, so that the values the instance's animations write
   stay in its own materials); a model without a material list (water) draws its own lines when the edges are alone and
-  none over the surfaces. Over the surfaces the edges are dark and drawn nearer by half a percent of their
+  none over the surfaces. The landscape of a scene's zones is no instance and has no line mode of its own (its
+  passes would draw lines in the colours of its tiles): it is left out of that drawing, and its tessellation
+  as the landscape draws it now (`CLandscape::getTessellationLeaves`, at the geomorphed positions) is drawn
+  after it as lines of the same colour, with the same frustum (`CViewportCore::drawLandscapeLines`); alone,
+  the landscape is drawn once without colours first so that its tessellation follows the camera, and the
+  depth it wrote cleared, so its lines at the back show too. A zone the export does not write (drawn
+  dimmed by its tile colours) has its lines as any other; a zone shown without a tile bank is a mesh of
+  the view (a quad of two triangles per tile) and has the edges of a mesh. Over the surfaces the edges are dark and drawn nearer by half a percent of their
   distance to the eye (5 mm at a metre, 5 cm at ten): the frustum of that drawing is the view's made larger
   by that part, which keeps every point on its pixel (a perspective projection is the same for a scene
   scaled about the eye) and gives it the depth of a point that much nearer. They win over their own
