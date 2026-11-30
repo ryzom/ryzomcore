@@ -339,9 +339,9 @@ void CTextureModes::readAlpha(NL3D::ITexture *texture, const std::string &key, S
 			nlwarning("Material editor: the Checker and Textures Off keep the alpha of textures up to %u million texels for a scene; '%s' and the "
 			          "textures with an alpha after it are shown without theirs",
 			    (uint)(m_Budget >> 20), key.c_str());
-		m_Problem = NLMISC::toString("Checker and Textures Off: %u texture%s with an alpha channel %s shown without it (no cut-outs, transparency or "
-		                             "masks), as the view keeps the alpha of textures up to %u million texels for a scene. Switch to Textured to see them.",
-		    m_Dropped, m_Dropped == 1 ? "" : "s", m_Dropped == 1 ? "is" : "are", (uint)(m_Budget >> 20));
+		m_Problem = NLMISC::toString("Checker and Textures Off: %u texture%s of the scene %s shown without %s alpha channel (no cut-outs, transparency "
+		                             "or masks): the view keeps the alpha of up to %u million texels. Textured shows them as they are.",
+		    m_Dropped, m_Dropped == 1 ? "" : "s", m_Dropped == 1 ? "is" : "are", m_Dropped == 1 ? "its" : "their", (uint)(m_Budget >> 20));
 		return;
 	}
 	if (!key.empty())

@@ -302,12 +302,12 @@ void CMainWindow::createActions()
 	// the view keys work in the view (as in the Zone Painter); the menu shows them
 	m_FrameAction = new QAction(Icons::frame(), "&Frame All", this);
 	m_FrameAction->setObjectName("frameAllAction");
-	m_FrameAction->setToolTip("Frame the whole scene (Z in the view frames the selected nodes, or the whole scene when none is selected)");
+	m_FrameAction->setToolTip("Frame the whole scene (Z in the view: the selection, or everything)");
 	connect(m_FrameAction, &QAction::triggered, this, [this]() { m_Viewport->frameAll(); });
 	m_FrameSelectionAction = new QAction(Icons::frameSelection(), "Frame &Selection", this);
 	m_FrameSelectionAction->setObjectName("frameSelectionAction");
 	m_FrameSelectionAction->setShortcut(QKeySequence(Qt::Key_F));
-	m_FrameSelectionAction->setToolTip("Frame the selected nodes (F in the view; Z frames them too, or the whole scene when none is selected)");
+	m_FrameSelectionAction->setToolTip("Frame the selected nodes (F in the view)");
 	m_ViewUndoAction = new QAction("&Previous View\tShift+Z", this);
 	connect(m_ViewUndoAction, &QAction::triggered, this, [this]() { m_Viewport->core().navigation().viewUndo(); });
 	m_ViewRedoAction = new QAction("&Next View\tShift+Y", this);
@@ -327,7 +327,7 @@ void CMainWindow::createActions()
 		applyViewportOptions(options);
 	});
 
-	m_PlayAction = new QAction(Icons::play(), "&Play Animation", this);
+	m_PlayAction = new QAction(Icons::play(), "Pl&ay Animation", this);
 	m_PlayAction->setObjectName("playAction");
 	m_PlayAction->setCheckable(true);
 	m_PlayAction->setEnabled(false);
@@ -343,7 +343,7 @@ void CMainWindow::createActions()
 	m_OutlineAction->setObjectName("outlineAction");
 	m_OutlineAction->setCheckable(true);
 	m_OutlineAction->setChecked(true);
-	m_OutlineAction->setToolTip("An outline around the selected nodes in the view, drawn over what is in front of them");
+	m_OutlineAction->setToolTip("Outline the selected nodes, also through what is in front of them");
 	connect(m_OutlineAction, &QAction::toggled, this, [this](bool on) {
 		if (on == m_ViewportOptions.Outline)
 			return;
@@ -355,10 +355,9 @@ void CMainWindow::createActions()
 	// the display switches: each entry is the option, as the grid's action is
 	QActionGroup *surfaces = new QActionGroup(this);
 	const char *surfaceTexts[SurfaceModeCount] = { "&Shaded", "Shaded + &Wireframe\tF4", "Wire&frame\tF3" };
-	const char *surfaceTips[SurfaceModeCount] = { "The surfaces with their materials",
-		"The surfaces with the edges of their triangles drawn over them, as the model draws them: the mapping and the density of the mesh "
-		"show (F4 switches the edges on and off)",
-		"The edges of the triangles alone, those at the back seen through (F3 switches between the wireframe and the shaded view)" };
+	const char *surfaceTips[SurfaceModeCount] = { "Show the surfaces with their materials",
+		"Show the surfaces with their triangle edges on top, for the mapping and the mesh density (F4)",
+		"Show the triangle edges alone, the ones at the back too (F3 switches back to shaded)" };
 	const QIcon surfaceIcons[SurfaceModeCount] = { Icons::surfaceShaded(), Icons::surfaceShadedWire(), Icons::surfaceWire() };
 	for (int i = 0; i < SurfaceModeCount; ++i)
 	{
@@ -378,11 +377,10 @@ void CMainWindow::createActions()
 	}
 	QActionGroup *textures = new QActionGroup(this);
 	const char *texturesTexts[TextureModeCount] = { "&Textured", "&Checker", "Textures &Off" };
-	const char *texturesTips[TextureModeCount] = { "The textures of the materials",
-		"A checker of colored cells in place of each texture, at the size of that texture: a cell is 64 texels, so the cells show where "
-		"the mapping is denser or stretched, and their colors where it is turned, mirrored or cut. Cut-outs, transparency and specular "
-		"and user color masks stay.",
-		"The colors, vertex colors and lighting of the materials without their textures; lightmaps stay. Cut-outs, transparency and "
+	const char *texturesTips[TextureModeCount] = { "Show the textures",
+		"Show a colored checker at the size of each texture, 64 texels a cell, for the density, stretching and turned or mirrored "
+		"mapping. Cut-outs, transparency and the specular and user color masks stay.",
+		"Hide the textures: the material colors, vertex colors and lighting show (lightmaps stay). Cut-outs, transparency and the "
 		"specular and user color masks stay." };
 	const QIcon texturesIcons[TextureModeCount] = { Icons::texturesShown(), Icons::texturesChecker(), Icons::texturesOff() };
 	for (int i = 0; i < TextureModeCount; ++i)
@@ -672,7 +670,7 @@ void CMainWindow::createMenus()
 	view->addAction(m_HighlightAction);
 	view->addAction(m_OutlineAction);
 	view->addAction(m_PlayAction);
-	QMenu *surfaces = view->addMenu(Icons::surfaceShadedWire(), "&Surfaces");
+	QMenu *surfaces = view->addMenu(Icons::surfaceShadedWire(), "S&urfaces");
 	surfaces->setObjectName("surfacesMenu");
 	for (QAction *action : m_SurfaceActions)
 		surfaces->addAction(action);
@@ -714,7 +712,7 @@ void CMainWindow::createToolBar()
 	// the display switches, each a button with its entries, showing the one chosen
 	m_SurfaceButton = new QToolButton();
 	m_SurfaceButton->setObjectName("surfaceButton");
-	m_SurfaceButton->setToolTip("Surfaces: shaded, shaded with the wireframe over them (F4), or the wireframe alone (F3)");
+	m_SurfaceButton->setToolTip("Surfaces: shaded, shaded + wireframe (F4), wireframe (F3)");
 	m_SurfaceButton->setPopupMode(QToolButton::InstantPopup);
 	m_SurfaceButton->setAutoRaise(true);
 	QMenu *surfaces = new QMenu(m_SurfaceButton);
@@ -724,7 +722,7 @@ void CMainWindow::createToolBar()
 	toolBar->addWidget(m_SurfaceButton);
 	m_TexturesButton = new QToolButton();
 	m_TexturesButton->setObjectName("texturesButton");
-	m_TexturesButton->setToolTip("Textures: the textures, a checker at the size of each texture, or no textures");
+	m_TexturesButton->setToolTip("Textures: textured, checker or off");
 	m_TexturesButton->setPopupMode(QToolButton::InstantPopup);
 	m_TexturesButton->setAutoRaise(true);
 	QMenu *textures = new QMenu(m_TexturesButton);

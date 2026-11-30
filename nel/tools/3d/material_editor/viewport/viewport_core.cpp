@@ -657,8 +657,8 @@ uint CViewportCore::drawOutline()
 		targets.recycleRenderTarget(target);
 		if (m_OutlineProblem.empty())
 		{
-			m_OutlineProblem = NLMISC::toString("The %s driver cannot draw into a render target of %ux%u pixels: the selection is not outlined. Choose "
-			                                    "another driver in View > Driver, or turn View > Selection Outline off.",
+			m_OutlineProblem = NLMISC::toString("The %s driver cannot draw the selection outline of a view of %ux%u pixels: the selection is not "
+			                                    "outlined. Choose another driver in View > Driver, or turn View > Selection Outline off.",
 			    viewportDriverLabel(m_DriverType), m_Width, m_Height);
 			nlwarning("Material editor: %s", m_OutlineProblem.c_str());
 		}

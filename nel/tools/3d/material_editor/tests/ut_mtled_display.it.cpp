@@ -571,7 +571,7 @@ TEST(CUTMtledDisplay, theStandInsKeepTheAlphaTheMaterialReads)
 	EXPECT_TRUE(dynamic_cast<const CStandInTexture *>(first.getTexture(0))->keepsAlpha());
 	EXPECT_FALSE(dynamic_cast<const CStandInTexture *>(second.getTexture(0))->keepsAlpha()) << "beyond the budget";
 	EXPECT_EQ(small.droppedAlpha(), 1u);
-	EXPECT_NE(small.problem().find("1 texture with an alpha channel is shown without it"), std::string::npos) << small.problem();
+	EXPECT_NE(small.problem().find("1 texture of the scene is shown without its alpha channel"), std::string::npos) << small.problem();
 	small.clear();
 	EXPECT_TRUE(small.problem().empty());
 	EXPECT_EQ(small.alphaTexels(), 0u);
@@ -634,7 +634,7 @@ TEST(CUTMtledDisplay, theViewsProblemsReachTheStatusBar)
 	CEditorSettings settings(&store);
 	CMainWindow window(&settings, ViewportOpenGl);
 	// what a frame could not draw (a selection outline the driver cannot draw into a render target)
-	const QString outline("The Direct3D driver cannot draw into a render target of 800x600 pixels: the selection is not outlined.");
+	const QString outline("The Direct3D driver cannot draw the selection outline of a view of 800x600 pixels: the selection is not outlined.");
 	emit window.viewport()->viewProblem(outline);
 	EXPECT_EQ(window.errorText(), outline);
 }
@@ -664,7 +664,7 @@ TEST(CUTMtledDisplay, texturesBeyondTheAlphaBudgetAreSaid)
 	f.setOptions([](SViewportOptions &o) { o.Textures = TexturesChecker; });
 	f.Binding.beforeFrame();
 	ASSERT_EQ(said.size(), 1);
-	EXPECT_TRUE(said[0].contains("1 texture with an alpha channel is shown without it")) << said[0].toStdString();
+	EXPECT_TRUE(said[0].contains("1 texture of the scene is shown without its alpha channel")) << said[0].toStdString();
 	EXPECT_EQ(f.Binding.textureModes().droppedAlpha(), 1u);
 	// said once
 	f.Binding.beforeFrame();
