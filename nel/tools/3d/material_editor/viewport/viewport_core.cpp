@@ -938,18 +938,23 @@ void CViewportCore::updateLandscapeLighting()
 		return;
 	}
 	const SLightingFrame &frame = m_LightingFrame;
-	if (m_LandscapeLit && m_LandscapeLitStatic == m_LandscapeStaticLighting && m_LandscapeLitDirection == frame.SunDirection
-	    && m_LandscapeLitDiffuse == frame.SunDiffuse && m_LandscapeLitAmbient == frame.SunAmbient)
+	// the landscape's lighting is its tiles' lightmaps, computed again in whole: it takes the sun that stands in the
+	// world, never a light that turns with the camera (an orbit would light the whole landscape again every frame),
+	// and with the lumels of the zone lighter the direction plays no part
+	const NLMISC::CVector direction = worldSunDirection(m_Lighting, frame);
+	const bool sameDirection = m_LandscapeStaticLighting || (direction - m_LandscapeLitDirection).norm() < 1e-4f;
+	if (m_LandscapeLit && m_LandscapeLitStatic == m_LandscapeStaticLighting && sameDirection && m_LandscapeLitDiffuse == frame.SunDiffuse
+	    && m_LandscapeLitAmbient == frame.SunAmbient)
 		return;
 	NL3D::CLandscape &land = m_LandscapeModel->Landscape;
 	// the lumels through the static light, as the game lights its landscape with the colours of its sun
 	land.setupStaticLight(frame.SunDiffuse, frame.SunAmbient, 1.f);
 	land.enableAutomaticLighting(!m_LandscapeStaticLighting);
-	land.setupAutomaticLightDir(frame.SunDirection);
+	land.setupAutomaticLightDir(direction);
 	land.updateLightingAll();
 	m_LandscapeLit = true;
 	m_LandscapeLitStatic = m_LandscapeStaticLighting;
-	m_LandscapeLitDirection = frame.SunDirection;
+	m_LandscapeLitDirection = direction;
 	m_LandscapeLitDiffuse = frame.SunDiffuse;
 	m_LandscapeLitAmbient = frame.SunAmbient;
 	++m_LandscapeRelights;

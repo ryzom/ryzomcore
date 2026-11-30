@@ -73,11 +73,7 @@ NLMISC::CVector worldSun(const SLighting &lighting, const SLightingSpace &space,
 		return frame.SunDirection.normed();
 	}
 	name = QString("the Scene Sun");
-	if (sun)
-		return frame.SunDirection.normed();
-	if (const SLight *scene = lighting.find("scene.sun"))
-		return -sceneLightToward(scene->Azimuth, scene->Elevation).normed();
-	return NLMISC::CVector(0.f, 0.f, -1.f);
+	return worldSunDirection(lighting, frame);
 }
 
 /// The version of the request file.

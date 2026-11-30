@@ -315,10 +315,13 @@ How each light reaches NeL (`TLightRole`):
   dynamic lightmaps (`CLandscape::computeDynamicLighting`: no per-model limit, no merge), but not the
   scene's sun: its tiles show their lumels through a static light of a diffuse and an ambient colour
   (`setupStaticLight`), and the zones the export writes hold no lighting (every lumel 255). The view gives
-  it the sun's diffuse and ambient as that static light and, with Lightmaps off, the sun's direction as its
-  automatic lighting (`enableAutomaticLighting`: the lumels computed from the sun on the ground's normals,
-  without shadows; `CViewportCore::setLandscapeStaticLighting`), computed again when the sun changes
-  (`landscapeRelights`).
+  it the sun's diffuse and ambient as that static light and, with Lightmaps off, the direction of the sun that
+  stands in the world as its automatic lighting (`enableAutomaticLighting`: the lumels computed from the sun on
+  the ground's normals, without shadows; `CViewportCore::setLandscapeStaticLighting`; `worldSunDirection`: the
+  scene's sun when it is a light of the Scene or the File set, else the Scene Sun, switched on or not). It is
+  computed again in whole when that direction or the colours change (`landscapeRelights`), never for a light
+  that turns with the camera: under the View Key an orbit of Yrkanis relit the whole landscape every frame
+  (330 ms a frame); the ground keeps the world's sun while the models take the key light.
 - **Lightmap only**: a light of a `.max` file not exported as a realtime light, and a directional one
   not marked as the sun, lights nothing dynamically in the game, nor here.
 - LightMap materials are shown with their stand-in Normal material (`doc/`), lit as above, without

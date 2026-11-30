@@ -38,6 +38,7 @@
 
 #include <nel/misc/aabbox.h>
 #include <nel/3d/landscape.h>
+#include <nel/misc/time_nl.h>
 
 #include <QDir>
 #include <QFileInfo>
@@ -406,6 +407,34 @@ TEST(CUTMtledZones, theLightmapPreviewLightsTheLandscapeWithTheShadowsOfTheMeshe
 	EXPECT_FALSE(core.landscapeStaticLighting());
 	EXPECT_EQ(darkLumels(core, 1, 255), 0u);
 	EXPECT_EQ(preview->status().State.toStdString(), "off");
+}
+
+TEST(CUTMtledZones, orbitingRelightsTheLandscapeOnlyAtRest)
+{
+	// the default lighting: the View Key, which turns with the camera, is the sun
+	CEditorFixture f;
+	ZONES_SETUP(f, Yrkanis);
+	CViewportCore &core = f.window()->viewport()->core();
+	f.window()->lighting()->reset();
+	f.settle(100);
+	EXPECT_EQ(core.lightingFrame().SunId.compare(0, 5, "view."), 0) << core.lightingFrame().SunId;
+	const uint before = core.landscapeRelights();
+	NL3D::CNavMouseListener &nav = core.navigation();
+	const NLMISC::CMatrix start = nav.getViewMatrix();
+	const NLMISC::TTime t0 = NLMISC::CTime::getLocalTime();
+	const int steps = 20;
+	for (int i = 1; i <= steps; ++i)
+	{
+		NLMISC::CMatrix turn;
+		turn.identity();
+		turn.rotateZ((float)NLMISC::Pi / 90.f * (float)i);
+		NLMISC::CMatrix view = turn * start;
+		nav.setMatrix(view);
+		f.frame();
+	}
+	const double msPerFrame = (double)(NLMISC::CTime::getLocalTime() - t0) / steps;
+	printf("orbit of Yrkanis: %d frames, %.1f ms per frame, %u relights of the landscape\n", steps, msPerFrame, core.landscapeRelights() - before);
+	EXPECT_EQ(core.landscapeRelights(), before) << "a light that turns with the camera lights the landscape again";
 }
 
 TEST(CUTMtledZones, reviewPictures)
