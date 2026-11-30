@@ -2448,8 +2448,9 @@ void testUnlinkablePair(CDriverIT<D> &fixture)
 	fixture.m_StatsBefore.FailedDraws = after.FailedDraws;
 }
 
-// A pair of programs of the user with a linked and a separable source each, whose linked sources do not link (the type
-// of a varying differs): on a context with separable programs the pair is drawn with its separable sources, with one
+// A pair of programs of the user with a linked and a separable source each, whose linked sources do not link (a uniform
+// block of the same name has other members in each: std140 blocks are active whether they are read or not, and some
+// linkers take varyings that do not match): on a context with separable programs the pair is drawn with its separable sources, with one
 // warning that says so; the draws are counted as separable because not linkable.
 template <TTestDriver D>
 void testSeparableFallback(CDriverIT<D> &fixture)
@@ -2463,8 +2464,9 @@ void testSeparableFallback(CDriverIT<D> &fixture)
 		linked->Profile = IProgram::glsl300esv;
 		linked->DisplayName = "test vertex program with both sources (linked)";
 		linked->Features.NoUniforms = true;
-		linked->setSource("#version 300 es\nprecision highp float;\nlayout(location = 0) in vec4 vposition;\nout vec2 vData;\n"
-		                  "void main()\n{\n\tvData = vposition.xz;\n\tgl_Position = vec4(vposition.xz * 0.5, 0.0, 1.0);\n}\n");
+		linked->setSource("#version 300 es\nprecision highp float;\nlayout(location = 0) in vec4 vposition;\n"
+		                  "layout(std140) uniform TestShape\n{\n\tvec4 testA;\n};\n"
+		                  "void main()\n{\n\tgl_Position = vec4(vposition.xz * 0.5, 0.0, 1.0);\n}\n");
 		vp->addSource(linked);
 		IProgram::CSource *separable = new IProgram::CSource();
 		separable->Profile = IProgram::glsl330v;
@@ -2478,10 +2480,10 @@ void testSeparableFallback(CDriverIT<D> &fixture)
 	{
 		IProgram::CSource *linked = new IProgram::CSource();
 		linked->Profile = IProgram::glsl300esf;
-		linked->DisplayName = "test pixel program with both sources (linked, a varying of another type)";
+		linked->DisplayName = "test pixel program with both sources (linked, a uniform block of other members)";
 		linked->Features.NoUniforms = true;
-		linked->setSource("#version 300 es\nprecision highp float;\nin vec4 vData;\nout vec4 fragColor;\nvoid main()\n{\n"
-		                  "\tfragColor = vec4(0.0, 1.0, 0.0, 1.0);\n\tif (vData.w > 100.0)\n\t\tfragColor = vec4(1.0, 0.0, 0.0, 1.0);\n}\n");
+		linked->setSource("#version 300 es\nprecision highp float;\nlayout(std140) uniform TestShape\n{\n\tvec4 testA;\n\tvec4 testB;\n};\n"
+		                  "out vec4 fragColor;\nvoid main()\n{\n\tfragColor = vec4(0.0, 1.0, 0.0, 1.0);\n}\n");
 		pp->addSource(linked);
 		IProgram::CSource *separable = new IProgram::CSource();
 		separable->Profile = IProgram::glsl330f;
