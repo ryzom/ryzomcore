@@ -133,6 +133,42 @@ protected:
 };
 
 /**
+ * A stand-in for a tile texture of the landscape (Checker and Textures Off): the checker at the size of the tile's
+ * picture, white, or black for an additive tile, under the name the landscape gives the driver for the tile's file (its
+ * CTextureFile: the file name in lower case, compressed to DXTC5 on upload, with mipmaps). The driver shares a texture by
+ * that name, so while a stand-in is set up in the driver the landscape's own texture of that file draws it; the landscape
+ * is made again when the stand-ins change (CViewportCore).
+ */
+class CTileStandInTexture : public NL3D::ITexture
+{
+public:
+	enum TKind
+	{
+		Checker,
+		White,
+		Black
+	};
+	CTileStandInTexture();
+	CTileStandInTexture(TKind kind, uint32 width, uint32 height, const std::string &fileName);
+
+	TKind kind() const { return m_Kind; }
+	uint32 standInWidth() const { return m_Width; }
+	uint32 standInHeight() const { return m_Height; }
+
+	void doGenerate(bool async = false) NL_OVERRIDE;
+	bool supportSharing() const NL_OVERRIDE { return true; }
+	std::string getShareName() const NL_OVERRIDE { return m_ShareName; }
+	void serial(NLMISC::IStream &f) NL_OVERRIDE;
+	NLMISC_DECLARE_CLASS(CTileStandInTexture);
+
+private:
+	TKind m_Kind;
+	uint32 m_Width;
+	uint32 m_Height;
+	std::string m_ShareName;
+};
+
+/**
  * Applies the Textures switch to a material the view shows, after the replacements made before it (the file of the set a
  * Multi Bitmap shows, another texture put in place of a file): it stands in for the texture actually there. The textures it
  * replaces are those sampled with the mesh's own texture coordinates: every stage of the material whose texture is not a

@@ -26,10 +26,12 @@
  */
 
 #include "viewport/viewport_core.h"
+#include "viewport/display_modes.h"
 #include "viewport/test_sphere.h"
 
 #include <nel/misc/bitmap.h>
 #include <nel/misc/debug.h>
+#include <nel/misc/file.h>
 #include <nel/misc/line.h>
 
 #include <nel/3d/driver.h>
@@ -302,6 +304,9 @@ void CViewportCore::release()
 	m_LandscapeLineMaterial = NL3D::CMaterial();
 	m_WireTexture = nullptr;
 	destroyLandscape();
+	// the stand-ins of the tile textures are this driver's
+	m_TileStandIns.clear();
+	m_TileStandInFiles.clear();
 	releaseLights();
 	if (!m_GridMaterial.empty())
 		m_Driver->deleteMaterial(m_GridMaterial);
@@ -364,6 +369,7 @@ bool CViewportCore::render(bool swap)
 		camera.setMatrix(m_Navigation.getViewMatrix());
 		camera.setFrustum(m_Frustum);
 		applyLights();
+		applyLandscapeTextures();
 		updateLandscapeLighting();
 		for (uint group = 0; group < m_LightGroupColors.size(); ++group)
 			m_Scene->setLightGroupColor(group, m_LightGroupColors[group]);
@@ -1403,6 +1409,8 @@ void CViewportCore::releaseRetiredShapes()
 void CViewportCore::setLandscapeBank(const NL3D::CTileBank *bank)
 {
 	destroyLandscape();
+	m_TileStandIns.clear();
+	m_TileStandInFiles.clear();
 	m_LandscapeZones.clear();
 	m_LandscapeBank.reset(bank ? new NL3D::CTileBank(*bank) : nullptr);
 	createLandscape();
@@ -1413,6 +1421,8 @@ void CViewportCore::createLandscape()
 	if (!m_Scene || !m_LandscapeBank || m_LandscapeModel)
 		return;
 	m_LandscapeLit = false;
+	// the zones added below take the tile textures of the Textures switch as it is now (addLandscapeZone)
+	m_LandscapeTextures = m_Options.Textures;
 	NL3D::CScene &scene = static_cast<NL3D::CSceneUser *>(m_Scene)->getScene();
 	m_LandscapeModel = static_cast<NL3D::CLandscapeModel *>(scene.createModel(NL3D::LandscapeModelId));
 	NL3D::CLandscape &land = m_LandscapeModel->Landscape;
@@ -1442,6 +1452,8 @@ void CViewportCore::addLandscapeZone(uint16 id)
 	std::map<uint16, SLandscapeZone>::const_iterator it = m_LandscapeZones.find(id);
 	if (!m_LandscapeModel || it == m_LandscapeZones.end())
 		return;
+	if (m_LandscapeTextures != TexturesShown)
+		makeTileStandIns(it->second.Patches);
 	NL3D::CZone zone;
 	buildViewZone(it->second.Patches, it->second.ExportId, id, zone);
 	if (!m_LandscapeModel->Landscape.addZone(zone))
@@ -1508,6 +1520,84 @@ void CViewportCore::setLandscapeVisible(bool visible)
 NL3D::CLandscape *CViewportCore::landscape() const
 {
 	return m_LandscapeModel ? &m_LandscapeModel->Landscape : nullptr;
+}
+
+void CViewportCore::applyLandscapeTextures()
+{
+	if (!m_LandscapeModel || m_Options.Textures == m_LandscapeTextures)
+		return;
+	// the landscape's textures of the tile files go first, then the stand-ins (the files' driver textures go with the
+	// last of their textures), and the landscape is made again: its textures of the files find the stand-ins of the new
+	// switch under their names, or none and read the files
+	destroyLandscape();
+	m_TileStandIns.clear();
+	m_TileStandInFiles.clear();
+	createLandscape();
+}
+
+void CViewportCore::makeTileStandIns(const std::vector<NL3D::CPatchInfo> &patches)
+{
+	if (!m_LandscapeBank || !m_Driver)
+		return;
+	const NL3D::CTileBank &bank = *m_LandscapeBank;
+	NL3D::IDriver *driver = static_cast<NL3D::CDriverUser *>(m_Driver)->getDriver();
+	const auto standIn = [&](const std::string &relative, bool additive) {
+		if (relative.empty())
+			return;
+		// the name CLandscape::loadTile gives the texture of the file
+		const std::string file = bank.getAbsPath() + relative;
+		if (!m_TileStandInFiles.insert(file).second)
+			return;
+		NL3D::ITexture *texture = nullptr;
+		if (additive)
+		{
+			// an additive tile adds nothing: the ground without the light of its textures
+			texture = new CTileStandInTexture(CTileStandInTexture::Black, 1, 1, file);
+		}
+		else if (m_LandscapeTextures == TexturesOff)
+		{
+			texture = new CTileStandInTexture(CTileStandInTexture::White, 1, 1, file);
+		}
+		else
+		{
+			// the checker at the size of the tile's picture (its header alone); a file that cannot be read keeps its texture
+			uint32 width = 0, height = 0;
+			NLMISC::CIFile stream;
+			if (!NLMISC::CFile::fileExists(file) || !stream.open(file))
+				return;
+			try
+			{
+				NLMISC::CBitmap::loadSize(stream, width, height);
+			}
+			catch (const NLMISC::Exception &)
+			{
+				return;
+			}
+			if (width == 0 || height == 0)
+				return;
+			texture = new CTileStandInTexture(CTileStandInTexture::Checker, width, height, file);
+		}
+		m_TileStandIns.push_back(texture);
+		// in the driver before the landscape asks for the file
+		driver->setupTexture(*texture);
+	};
+	for (const NL3D::CPatchInfo &patch : patches)
+	{
+		for (const NL3D::CTileElement &element : patch.Tiles)
+		{
+			for (uint layer = 0; layer < 3; ++layer)
+			{
+				const uint16 id = element.Tile[layer];
+				if (id == NL_TILE_ELM_LAYER_EMPTY || (sint)id >= bank.getTileCount())
+					continue;
+				const NL3D::CTile *tile = bank.getTile(id);
+				if (!tile)
+					continue;
+				standIn(tile->getRelativeFileName(NL3D::CTile::diffuse), false);
+				standIn(tile->getRelativeFileName(NL3D::CTile::additive), true);
+			}
+		}
+	}
 }
 
 void CViewportCore::setLandscapeStaticLighting(bool lumels)

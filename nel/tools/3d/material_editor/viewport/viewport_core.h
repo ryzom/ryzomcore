@@ -51,6 +51,7 @@
 
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -171,6 +172,9 @@ public:
 	bool landscapeStaticLighting() const { return m_LandscapeStaticLighting; }
 	/// The times the landscape's lighting was computed again (a change of the sun, of the mode; the tests).
 	uint landscapeRelights() const { return m_LandscapeRelights; }
+	/// The stand-ins of the tile textures the landscape draws in Checker and Textures Off (CTileStandInTexture), one per file
+	/// of a tile its zones use; none with the textures shown.
+	const std::vector<NLMISC::CSmartPtr<NL3D::ITexture>> &tileStandIns() const { return m_TileStandIns; }
 
 	// --- view options
 	void setOptions(const SViewportOptions &options) { m_Options = options; }
@@ -313,6 +317,11 @@ private:
 	void addLandscapeZone(uint16 id);
 	/// The sun of the frame into the landscape, its lighting computed again when it changed.
 	void updateLandscapeLighting();
+	/// The landscape made again with the tile textures of the Textures switch, when the switch changed since it was made.
+	void applyLandscapeTextures();
+	/// The stand-ins of the tile textures of patches, for the Textures switch the landscape is made with, set up in the driver
+	/// before the landscape takes the textures of those files.
+	void makeTileStandIns(const std::vector<NL3D::CPatchInfo> &patches);
 
 	NL3D::UDriver *m_Driver;
 	NL3D::UScene *m_Scene;
@@ -353,6 +362,10 @@ private:
 	NLMISC::CRGBA m_LandscapeLitDiffuse;
 	NLMISC::CRGBA m_LandscapeLitAmbient;
 	uint m_LandscapeRelights = 0;
+	/// The Textures switch the landscape was made with, and the stand-ins of its tile textures then.
+	TTextureMode m_LandscapeTextures = TexturesShown;
+	std::vector<NLMISC::CSmartPtr<NL3D::ITexture>> m_TileStandIns;
+	std::set<std::string> m_TileStandInFiles;
 
 	SViewportOptions m_Options;
 	SLighting m_Lighting;

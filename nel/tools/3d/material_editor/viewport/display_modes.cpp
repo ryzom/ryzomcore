@@ -220,6 +220,47 @@ void CWhiteTexture::makeColours(NLMISC::CBitmap &dest) const
 }
 
 // ---------------------------------------------------------------------------------------------
+// CTileStandInTexture
+
+CTileStandInTexture::CTileStandInTexture()
+    : m_Kind(White)
+    , m_Width(1)
+    , m_Height(1)
+{
+}
+
+CTileStandInTexture::CTileStandInTexture(TKind kind, uint32 width, uint32 height, const std::string &fileName)
+    : m_Kind(kind)
+    , m_Width(kind == Checker ? std::max<uint32>(width, 1) : 1)
+    , m_Height(kind == Checker ? std::max<uint32>(height, 1) : 1)
+    , m_ShareName(NLMISC::toLowerAscii(fileName))
+{
+	// as CLandscape::findTileTexture makes the texture of a tile's file: the format is part of the driver's share name
+	setUploadFormat(NL3D::ITexture::DXTC5);
+}
+
+void CTileStandInTexture::doGenerate(bool async)
+{
+	(void)async;
+	if (m_Kind == Checker)
+	{
+		CCheckerTexture::makePicture(*this, m_Width, m_Height);
+		return;
+	}
+	resize(1, 1, NLMISC::CBitmap::RGBA);
+	const uint8 value = m_Kind == White ? 255 : 0;
+	NLMISC::CRGBA *pixel = (NLMISC::CRGBA *)&getPixels()[0];
+	*pixel = NLMISC::CRGBA(value, value, value, 255);
+}
+
+void CTileStandInTexture::serial(NLMISC::IStream &f)
+{
+	(void)f;
+	// the editor's textures live in memory only
+	nlstop;
+}
+
+// ---------------------------------------------------------------------------------------------
 // CTextureModes
 
 CTextureModes::CTextureModes(uint64 alphaBudgetTexels)

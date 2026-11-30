@@ -31,6 +31,7 @@
 #include "ui/edit_interfaces.h"
 #include "ui/main_window.h"
 #include "ui/session_controller.h"
+#include "viewport/display_modes.h"
 #include "viewport/scene_binding.h"
 #include "viewport/viewport_core.h"
 #include "viewport/viewport_widget.h"
@@ -40,6 +41,7 @@
 #include <nel/3d/zone.h>
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QImage>
 #include <QPainter>
@@ -322,6 +324,134 @@ TEST(CUTMtledZoneDisplay, theWireframeShowsTheTessellationOfTheLandscape)
 	}
 }
 
+/// The pixels of the ground (not the background) in a frame, those of a red cast (R above G: the checker's orange and
+/// magenta, which no jungle tile has), and those without colour (R, G and B within 30: white tiles lit).
+void groundColours(const QImage &frame, const QColor &background, int &ground, int &reddish, int &grey)
+{
+	ground = reddish = grey = 0;
+	for (int y = 0; y < frame.height(); ++y)
+	{
+		for (int x = 0; x < frame.width(); ++x)
+		{
+			const QColor p = frame.pixelColor(x, y);
+			if (nearColour(p, background, 6))
+				continue;
+			++ground;
+			reddish += p.red() > p.green() + 20 ? 1 : 0;
+			grey += std::max(p.red(), std::max(p.green(), p.blue())) - std::min(p.red(), std::min(p.green(), p.blue())) < 30 ? 1 : 0;
+		}
+	}
+}
+
+/// The mean lightness of the ground in a frame, 0 to 255.
+double groundLightness(const QImage &frame, const QColor &background)
+{
+	double sum = 0.0;
+	int n = 0;
+	for (int y = 0; y < frame.height(); ++y)
+	{
+		for (int x = 0; x < frame.width(); ++x)
+		{
+			const QColor p = frame.pixelColor(x, y);
+			if (nearColour(p, background, 6))
+				continue;
+			sum += p.lightness();
+			++n;
+		}
+	}
+	return n ? sum / n : 0.0;
+}
+
+/// Checker and Textures Off on the landscape: its tile textures stand in as on a mesh (the checker at each tile picture's
+/// size, white), its tile colours and lighting stay, and the textures come back with Textured.
+TEST(CUTMtledZoneDisplay, checkerAndTexturesOffOnTheLandscape)
+{
+	for (int d = 0; d < ViewportDriverCount; ++d)
+	{
+		SCOPED_TRACE(driverName((TViewportDriver)d));
+		CEditorFixture f((TViewportDriver)d);
+		ZONE_DISPLAY_SETUP(f, PlainZone);
+		CViewportCore &core = f.window()->viewport()->core();
+		ASSERT_TRUE(core.hasLandscape());
+		std::vector<quint32> zones, meshes;
+		viewNodes(f, zones, meshes);
+		ASSERT_FALSE(zones.empty());
+		NLMISC::CAABBox box;
+		ASSERT_TRUE(f.controller()->scene()->boundsOfNodes(QVector<quint32>() << zones.front(), box));
+		lookDown(core, box);
+		const QImage textured = f.frame();
+		const QColor background = textured.pixelColor(0, 0);
+		int ground = 0, reddish = 0, grey = 0;
+		groundColours(textured, background, ground, reddish, grey);
+		ASSERT_GT(ground, textured.width() * textured.height() / 4);
+		EXPECT_TRUE(core.tileStandIns().empty());
+		std::cout << "[ TILES    ] " << driverName((TViewportDriver)d) << " textured: " << ground << " ground, " << reddish << " reddish, " << grey << " grey" << std::endl;
+
+		QElapsedTimer clock;
+		clock.start();
+		setOptions(f, [](SViewportOptions &o) { o.Textures = TexturesChecker; });
+		const QImage checker = f.frame();
+		const qint64 switched = clock.elapsed();
+		checker.save(reviewDir() + QString("/plain_zone_checker_%1.png").arg(driverName((TViewportDriver)d)));
+		int checkers = 0;
+		for (const NLMISC::CSmartPtr<NL3D::ITexture> &texture : core.tileStandIns())
+		{
+			const CTileStandInTexture *standIn = dynamic_cast<const CTileStandInTexture *>((const NL3D::ITexture *)texture);
+			ASSERT_TRUE(standIn);
+			if (standIn->kind() != CTileStandInTexture::Checker)
+				continue;
+			++checkers;
+			// the tile pictures are 128 or 256 a side
+			EXPECT_TRUE(standIn->standInWidth() == 128 || standIn->standInWidth() == 256) << standIn->getShareName() << " " << standIn->standInWidth();
+		}
+		EXPECT_GT(checkers, 0);
+		int cGround = 0, cReddish = 0, cGrey = 0;
+		groundColours(checker, background, cGround, cReddish, cGrey);
+		std::cout << "[ TILES    ] " << driverName((TViewportDriver)d) << " checker: " << core.tileStandIns().size() << " stand-ins (" << checkers << " checkers), "
+		          << cGround << " ground, " << cReddish << " reddish, " << cGrey << " grey; " << switched << " ms" << std::endl;
+		EXPECT_GT(cReddish, reddish + ground / 10) << "the checker's tones on the ground";
+
+		setOptions(f, [](SViewportOptions &o) { o.Textures = TexturesOff; });
+		const QImage off = f.frame();
+		off.save(reviewDir() + QString("/plain_zone_textures_off_%1.png").arg(driverName((TViewportDriver)d)));
+		int oGround = 0, oReddish = 0, oGrey = 0;
+		groundColours(off, background, oGround, oReddish, oGrey);
+		const double texturedLight = groundLightness(textured, background), offLight = groundLightness(off, background);
+		std::cout << "[ TILES    ] " << driverName((TViewportDriver)d) << " off: " << oGround << " ground, " << oReddish << " reddish, " << oGrey << " grey; lightness "
+		          << offLight << " against " << texturedLight << " textured" << std::endl;
+		for (const NLMISC::CSmartPtr<NL3D::ITexture> &texture : core.tileStandIns())
+		{
+			const CTileStandInTexture *standIn = dynamic_cast<const CTileStandInTexture *>((const NL3D::ITexture *)texture);
+			ASSERT_TRUE(standIn);
+			EXPECT_NE(standIn->kind(), CTileStandInTexture::Checker);
+		}
+		// the tiles white: the tile colours and the light, much lighter than the dark jungle textures, less coloured
+		EXPECT_GT(offLight, texturedLight + 40.0) << "the tile textures are white";
+		EXPECT_GT(oGrey, grey + ground / 10) << "less coloured than the textures";
+		// close up, the checker's cells on the ground
+		setOptions(f, [](SViewportOptions &o) { o.Textures = TexturesChecker; });
+		NLMISC::CAABBox close;
+		close.setCenter(box.getCenter());
+		close.setHalfSize(NLMISC::CVector(8.f, 8.f, box.getHalfSize().z));
+		lookDown(core, close);
+		f.frame().save(reviewDir() + QString("/plain_zone_checker_close_%1.png").arg(driverName((TViewportDriver)d)));
+		setOptions(f, [](SViewportOptions &o) { o.Textures = TexturesOff; });
+		f.frame().save(reviewDir() + QString("/plain_zone_textures_off_close_%1.png").arg(driverName((TViewportDriver)d)));
+		setOptions(f, [](SViewportOptions &o) { o.Textures = TexturesShown; });
+		f.frame().save(reviewDir() + QString("/plain_zone_textured_close_%1.png").arg(driverName((TViewportDriver)d)));
+		lookDown(core, box);
+
+		setOptions(f, [](SViewportOptions &o) { o.Textures = TexturesShown; });
+		const QImage again = f.frame();
+		EXPECT_TRUE(core.tileStandIns().empty());
+		int differing = 0;
+		for (int y = 0; y < again.height(); ++y)
+			for (int x = 0; x < again.width(); ++x)
+				differing += nearColour(again.pixelColor(x, y), textured.pixelColor(x, y), 8) ? 0 : 1;
+		EXPECT_LE(differing, ground / 100) << "the tile textures again";
+	}
+}
+
 /// The pictures to look at: Yrkanis and a plain zone, a zone selected, in the outline of its patches' silhouette and, for
 /// the comparison, the zone's border as the Zone Painter draws it (lines over everything, painted over the frame here).
 TEST(CUTMtledZoneDisplay, reviewPicturesOfTheOutline)
@@ -375,5 +505,59 @@ TEST(CUTMtledZoneDisplay, reviewPicturesOfTheOutline)
 		}
 		painter.end();
 		border.save(reviewDir() + "/" + name + "_zone_outline_border.png");
+	}
+}
+
+/// The pictures to look at in every display mode: Yrkanis from three quarters, a plain zone, the zones without a tile
+/// bank (their check pattern), a zone selected; and Yrkanis close up on the ground among its buildings.
+TEST(CUTMtledZoneDisplay, reviewPicturesOfTheModes)
+{
+	const char *files[] = { Yrkanis, PlainZone, NoBank };
+	for (const char *file : files)
+	{
+		CEditorFixture f;
+		ZONE_DISPLAY_SETUP(f, file);
+		const QString name = QFileInfo(QString::fromUtf8(file)).completeBaseName();
+		CViewportCore &core = f.window()->viewport()->core();
+		std::vector<quint32> zones, meshes;
+		viewNodes(f, zones, meshes);
+		ASSERT_FALSE(zones.empty());
+		f.controller()->selectNodes(std::vector<quint32>(1, f.active()->scene()->nodeOfViewNode(zones[zones.size() / 2])));
+		core.frameAll();
+		f.settle(200);
+		for (int closeUp = 0; closeUp < (file == Yrkanis ? 2 : 1); ++closeUp)
+		{
+			if (closeUp)
+			{
+				// at the height of a person on the ground near the middle of the scene, looking along +Y
+				NLMISC::CAABBox box;
+				ASSERT_TRUE(core.sceneBounds(box));
+				NLMISC::CMatrix camera;
+				camera.identity();
+				camera.setRot(NLMISC::CVector::I, NLMISC::CVector::J, NLMISC::CVector::K, true);
+				const NLMISC::CVector eye(box.getCenter().x, box.getCenter().y - box.getHalfSize().y * 0.3f, box.getCenter().z + 12.f);
+				camera.setPos(eye);
+				core.navigation().setMatrix(camera);
+				core.navigation().setTarget(eye + NLMISC::CVector(0.f, 20.f, -6.f));
+			}
+			for (int t = 0; t < TextureModeCount; ++t)
+			{
+				for (int m = 0; m < SurfaceModeCount; ++m)
+				{
+					setOptions(f, [m, t](SViewportOptions &o) {
+						o.Surface = (TSurfaceMode)m;
+						o.Textures = (TTextureMode)t;
+					});
+					f.frame().save(QString("%1/%2%3_%4_%5.png")
+					        .arg(reviewDir(), name, closeUp ? QString("_close") : QString(), QString::fromLatin1(surfaceModeName((TSurfaceMode)m)),
+					            QString::fromLatin1(textureModeName((TTextureMode)t))));
+				}
+			}
+		}
+		setOptions(f, [](SViewportOptions &o) {
+			o.Surface = SurfaceShaded;
+			o.Textures = TexturesShown;
+		});
+		EXPECT_FALSE(f.active()->isDirty());
 	}
 }
