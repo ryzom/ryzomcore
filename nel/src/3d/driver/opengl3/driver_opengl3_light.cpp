@@ -73,6 +73,16 @@ static CLight::TLightMode programLightMode(const CLight &light)
 }
 
 // ***************************************************************************
+float spotCutoffCos(const CLight &light)
+{
+	// The cutoff of a spot is the angle between its axis and the edge of its cone (CLight::setCutoff). One between a
+	// quarter and a half turn is a half space: legacy OpenGL takes no such cutoff (GL_SPOT_CUTOFF is [0, 90] or 180
+	// degrees, CDriverGL::setLightInternal clamps it to 90), and the widest cone of Direct3D is a half space
+	// (CDriverD3D::setLightInternal). A half turn or more is no cone (programLightMode).
+	return cosf(std::min(light.getCutoff(), (float)(NLMISC::Pi / 2)));
+}
+
+// ***************************************************************************
 void	CDriverGL3::setLightInternal(uint8 num, const CLight& light)
 {
 	H_AUTO_OGL(CDriverGL3_setLightInternal)
@@ -374,7 +384,7 @@ static void packLightToEntry(CLightTableUBOEntry &e, const CLight &light)
 	e.spotDir[0] = spotDir.x;
 	e.spotDir[1] = spotDir.y;
 	e.spotDir[2] = spotDir.z;
-	e.spotCutoff = cosf(light.getCutoff());
+	e.spotCutoff = spotCutoffCos(light);
 
 	NLMISC::CRGBAF amb(light.getAmbiant());
 	e.ambient[0] = amb.R;

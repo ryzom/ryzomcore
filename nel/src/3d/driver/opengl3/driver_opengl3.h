@@ -195,6 +195,9 @@ class   COcclusionQueryGL3;
 
 void displayGLError(GLenum error);
 
+/// The cosine of the cutoff that the programs light a spot with
+float spotCutoffCos(const CLight &light);
+
 // The cube split of the mega pixel programs, the stage that samples a cube texture: 0 none, 1 stage 1 (the
 // reflection of the specular material), 2 stage 0 (a cube read by a plain material, as the projection pass of
 // the water envmap does). See CDriverGL3::getMegaCubeVariant

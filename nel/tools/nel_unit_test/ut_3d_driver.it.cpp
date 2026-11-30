@@ -612,7 +612,8 @@ struct CMaterialCase
 	uint Format; // TTestVertexFormat
 	bool Sphere;
 	CMaterial::TShader Shader;
-	int Lights; // 0 none, 1 directional, 2 point, 3 spot, 4 all three, 5 spot with a cutoff of a half turn, 6 spot of exponent 0
+	int Lights; // 0 none, 1 directional, 2 point, 3 spot, 4 all three, 5 spot with a cutoff of a half turn, 6 spot of exponent 0,
+	            // 7 spot of exponent 0 with a cutoff between a quarter and a half turn, turned away from the sphere
 	bool Specular;
 	bool VertexColorLighted;
 	int Textures; // 2D textures on the first stages
@@ -639,6 +640,7 @@ const CMaterialCase s_MaterialCases[] = {
 	{ "lit_spot",                 TestVertexNormal,                                 true,  CMaterial::Normal,     3,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
 	{ "lit_spot_half_turn",       TestVertexNormal,                                 true,  CMaterial::Normal,     5,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
 	{ "lit_spot_exponent_0",      TestVertexNormal,                                 true,  CMaterial::Normal,     6,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
+	{ "lit_spot_wide_cutoff",     TestVertexNormal,                                 true,  CMaterial::Normal,     7,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
 	{ "lit_all_specular",         TestVertexNormal,                                 true,  CMaterial::Normal,     4,     true,  false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
 	{ "lit_vertex_color",         TestVertexNormal | TestVertexColor,               true,  CMaterial::Normal,     1,     false, true,  0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
 	{ "lit_no_normal",            0,                                                true,  CMaterial::Normal,     1,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
@@ -713,6 +715,23 @@ void setupCaseLights(IDriver *drv, const CMaterialCase &mc)
 			light.setupSpotLight(CRGBA::Black, CRGBA(255, 120, 60), CRGBA(255, 255, 255), pos, (CVector::Null - pos).normed(), 2.f, (float)NLMISC::Pi);
 		else
 			light.setupSpotLight(CRGBA::Black, CRGBA(255, 120, 60), CRGBA(255, 255, 255), pos, (CVector::Null - pos).normed(), 0.f, 0.6f);
+		light.setupAttenuation(2.f, 8.f);
+		drv->setLight(2, light);
+		drv->enableLight(2, true);
+	}
+	if (mc.Lights == 7)
+	{
+		// a cutoff between a quarter and a half turn, which legacy OpenGL does not take (GL_SPOT_CUTOFF is [0, 90] or
+		// 180 degrees): a half space in every driver. The axis of the spot is 95 degrees from the centre of the
+		// sphere, which is seen within 20 degrees of it: a cutoff of 126 degrees would light all of it, the half space
+		// lights the side nearest to its axis
+		CLight light;
+		const CVector pos(1.5f, -2.5f, 1.f);
+		const CVector toSphere = (CVector::Null - pos).normed();
+		const CVector side = (CVector::K ^ toSphere).normed(); // towards the viewer
+		const float away = (float)NLMISC::Pi * 95.f / 180.f;
+		const CVector axis = (toSphere * cosf(away) + side * sinf(away)).normed();
+		light.setupSpotLight(CRGBA::Black, CRGBA(255, 120, 60), CRGBA(255, 255, 255), pos, axis, 0.f, (float)NLMISC::Pi * 0.7f);
 		light.setupAttenuation(2.f, 8.f);
 		drv->setLight(2, light);
 		drv->enableLight(2, true);

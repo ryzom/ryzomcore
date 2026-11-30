@@ -2466,7 +2466,7 @@ void CDriverGL3::setupUniforms(TProgram program)
 				}
 				uint lsc2 = p->getUniformIndex(CProgramIndex::TName(CProgramIndex::PpLight0SpotCutoff + i));
 				if (lsc2 != ~0u)
-					nglProgramUniform1f(progId, lsc2, cosf(_UserLight[i].getCutoff()));
+					nglProgramUniform1f(progId, lsc2, spotCutoffCos(_UserLight[i]));
 				uint lse = p->getUniformIndex(CProgramIndex::TName(CProgramIndex::PpLight0SpotExp + i));
 				if (lse != ~0u)
 					nglProgramUniform1f(progId, lse, _UserLight[i].getExponent());
@@ -2623,7 +2623,7 @@ void CDriverGL3::setupUniforms(TProgram program)
 				uint lsc2 = p->getUniformIndex(CProgramIndex::TName(CProgramIndex::Light0SpotCutoff + i));
 				if (lsc2 != ~0)
 				{
-					nglProgramUniform1f(progId, lsc2, cosf(_UserLight[src].getCutoff()));
+					nglProgramUniform1f(progId, lsc2, spotCutoffCos(_UserLight[src]));
 				}
 
 				uint lse = p->getUniformIndex(CProgramIndex::TName(CProgramIndex::Light0SpotExp + i));
