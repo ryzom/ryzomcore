@@ -158,6 +158,15 @@ public:
 	void setLandscapeVisible(bool visible);
 	/// The landscape of the scene; null without a bank or a driver.
 	NL3D::CLandscape *landscape() const;
+	/// How the landscape is lit before each frame from the sun of the lighting (the scene's directional light 0):
+	/// dynamic, its lumels computed from the sun's direction (CLandscape's automatic lighting, which casts no
+	/// shadow), or static, the lumels its zones hold (the zone lighter's, the lightmap preview); both through the
+	/// static light of the sun's diffuse and ambient colours. The point light models of the scene light it
+	/// dynamically either way (CLandscape::computeDynamicLighting).
+	void setLandscapeStaticLighting(bool lumels);
+	bool landscapeStaticLighting() const { return m_LandscapeStaticLighting; }
+	/// The times the landscape's lighting was computed again (a change of the sun, of the mode; the tests).
+	uint landscapeRelights() const { return m_LandscapeRelights; }
 
 	// --- view options
 	void setOptions(const SViewportOptions &options) { m_Options = options; }
@@ -226,6 +235,8 @@ private:
 	void createLandscape();
 	void destroyLandscape();
 	void addLandscapeZone(uint16 id);
+	/// The sun of the frame into the landscape, its lighting computed again when it changed.
+	void updateLandscapeLighting();
 
 	NL3D::UDriver *m_Driver;
 	NL3D::UScene *m_Scene;
@@ -258,6 +269,14 @@ private:
 	std::map<uint16, SLandscapeZone> m_LandscapeZones;
 	NL3D::CLandscapeModel *m_LandscapeModel = nullptr;
 	bool m_LandscapeVisible = true;
+	bool m_LandscapeStaticLighting = false;
+	/// The lighting the landscape was computed with.
+	bool m_LandscapeLit = false;
+	bool m_LandscapeLitStatic = false;
+	NLMISC::CVector m_LandscapeLitDirection;
+	NLMISC::CRGBA m_LandscapeLitDiffuse;
+	NLMISC::CRGBA m_LandscapeLitAmbient;
+	uint m_LandscapeRelights = 0;
 
 	SViewportOptions m_Options;
 	SLighting m_Lighting;

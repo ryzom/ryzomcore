@@ -258,6 +258,7 @@ bool CViewportCore::render(bool swap)
 		camera.setMatrix(m_Navigation.getViewMatrix());
 		camera.setFrustum(m_Frustum);
 		applyLights();
+		updateLandscapeLighting();
 		for (uint group = 0; group < m_LightGroupColors.size(); ++group)
 			m_Scene->setLightGroupColor(group, m_LightGroupColors[group]);
 		m_Driver->clearBuffers(m_Options.Background);
@@ -825,6 +826,7 @@ void CViewportCore::createLandscape()
 {
 	if (!m_Scene || !m_LandscapeBank || m_LandscapeModel)
 		return;
+	m_LandscapeLit = false;
 	NL3D::CScene &scene = static_cast<NL3D::CSceneUser *>(m_Scene)->getScene();
 	m_LandscapeModel = static_cast<NL3D::CLandscapeModel *>(scene.createModel(NL3D::LandscapeModelId));
 	NL3D::CLandscape &land = m_LandscapeModel->Landscape;
@@ -909,6 +911,36 @@ void CViewportCore::setLandscapeVisible(bool visible)
 NL3D::CLandscape *CViewportCore::landscape() const
 {
 	return m_LandscapeModel ? &m_LandscapeModel->Landscape : nullptr;
+}
+
+void CViewportCore::setLandscapeStaticLighting(bool lumels)
+{
+	m_LandscapeStaticLighting = lumels;
+}
+
+void CViewportCore::updateLandscapeLighting()
+{
+	if (!m_LandscapeModel)
+	{
+		m_LandscapeLit = false;
+		return;
+	}
+	const SLightingFrame &frame = m_LightingFrame;
+	if (m_LandscapeLit && m_LandscapeLitStatic == m_LandscapeStaticLighting && m_LandscapeLitDirection == frame.SunDirection
+	    && m_LandscapeLitDiffuse == frame.SunDiffuse && m_LandscapeLitAmbient == frame.SunAmbient)
+		return;
+	NL3D::CLandscape &land = m_LandscapeModel->Landscape;
+	// the lumels through the static light, as the game lights its landscape with the colours of its sun
+	land.setupStaticLight(frame.SunDiffuse, frame.SunAmbient, 1.f);
+	land.enableAutomaticLighting(!m_LandscapeStaticLighting);
+	land.setupAutomaticLightDir(frame.SunDirection);
+	land.updateLightingAll();
+	m_LandscapeLit = true;
+	m_LandscapeLitStatic = m_LandscapeStaticLighting;
+	m_LandscapeLitDirection = frame.SunDirection;
+	m_LandscapeLitDiffuse = frame.SunDiffuse;
+	m_LandscapeLitAmbient = frame.SunAmbient;
+	++m_LandscapeRelights;
 }
 
 void CViewportCore::clear()

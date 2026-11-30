@@ -28,6 +28,7 @@
 
 #include "doc/document.h"
 #include "ui/edit_interfaces.h"
+#include "ui/lighting_controller.h"
 #include "ui/session_controller.h"
 #include "viewport/scene_binding.h"
 #include "ui/main_window.h"
@@ -35,6 +36,7 @@
 #include "viewport/viewport_widget.h"
 
 #include <nel/misc/aabbox.h>
+#include <nel/3d/landscape.h>
 
 #include <QDir>
 #include <QFileInfo>
@@ -42,6 +44,7 @@
 #include <QLabel>
 
 #include <algorithm>
+#include <cstdlib>
 
 #include <gtest/gtest.h>
 
@@ -194,6 +197,95 @@ TEST(CUTMtledZones, withoutATileBankTheZonesShowInChecks)
 	TMaterialId material = 0;
 	ASSERT_TRUE(scene->pickPlace(frame.width() / 2, frame.height() / 2, picked, index, material));
 	EXPECT_GE(picked, ZoneViewNodeBase);
+}
+
+/// The mean brightness of the pixels that are not the background, 0 to 255.
+double brightness(const QImage &image, const QColor &background)
+{
+	double sum = 0.0;
+	uint count = 0;
+	for (int y = 0; y < image.height(); ++y)
+	{
+		for (int x = 0; x < image.width(); ++x)
+		{
+			const QColor c = image.pixelColor(x, y);
+			if (std::abs(c.red() - background.red()) + std::abs(c.green() - background.green()) + std::abs(c.blue() - background.blue()) <= 12)
+				continue;
+			sum += qGray(c.rgb());
+			++count;
+		}
+	}
+	return count ? sum / count : 0.0;
+}
+
+TEST(CUTMtledZones, theLandscapeTakesTheLightsOfTheView)
+{
+	CEditorFixture f;
+	ZONES_SETUP(f, PlainZone);
+	CViewportCore &core = f.window()->viewport()->core();
+	CSceneBinding *scene = f.controller()->scene();
+	NLMISC::CAABBox box;
+	ASSERT_TRUE(scene->boundsOfNodes(QVector<quint32>() << ZoneViewNodeBase, box));
+	core.frameBox(box);
+	// the Sun of the Scene set alone: the sun of the scene, which the landscape takes (automatic lighting)
+	CLightingController *lighting = f.window()->lighting();
+	SLighting next = lighting->lighting();
+	next.setSetEnabled(LightSetView, false);
+	next.setSetEnabled(LightSetFile, false);
+	next.setSetEnabled(LightSetScene, false);
+	next.find("scene.sun")->Enabled = true;
+	next.Ambient = NLMISC::CRGBA(40, 40, 40);
+	lighting->setLighting(next);
+	f.settle(150);
+	const QImage lit = f.frame();
+	EXPECT_EQ(core.lightingFrame().SunId, "scene.sun");
+	EXPECT_FALSE(core.landscapeStaticLighting());
+	const uint relights = core.landscapeRelights();
+	EXPECT_GE(relights, 1u);
+	// the sun from the other side: the slopes that faced it and those that did not change places
+	next.find("scene.sun")->Azimuth += 180.f;
+	lighting->setLighting(next);
+	f.settle(150);
+	const QImage turned = f.frame();
+	EXPECT_GT(core.landscapeRelights(), relights);
+	EXPECT_GT(differingPixels(lit, turned), lit.width() * lit.height() / 20);
+	// no sun, no ambient: the ground is black
+	next.find("scene.sun")->Enabled = false;
+	next.Ambient = NLMISC::CRGBA::Black;
+	lighting->setLighting(next);
+	f.settle(150);
+	const QImage dark = f.frame();
+	const QColor background = lit.pixelColor(0, 0);
+	EXPECT_LT(brightness(dark, background), brightness(lit, background) / 2.0);
+	// a point light reaches it dynamically, within the landscape's reach of dynamic lights (30 m): the camera light
+	// 12 m above the ground, looking down
+	NL3D::CLandscape *land = core.landscape();
+	ASSERT_TRUE(land);
+	const NLMISC::CVector top(box.getCenter().x, box.getCenter().y, box.getMax().z + 50.f);
+	const NLMISC::CVector bottom(top.x, top.y, box.getMin().z - 50.f);
+	const float t = land->getRayCollision(top, bottom);
+	ASSERT_LT(t, 1.f) << "no ground under the centre of the zone";
+	const NLMISC::CVector ground = top + (bottom - top) * t;
+	NLMISC::CMatrix down;
+	down.identity();
+	down.setRot(NLMISC::CVector::I, -NLMISC::CVector::K, NLMISC::CVector::J, true);
+	down.setPos(ground + NLMISC::CVector(0.f, 0.f, 12.f));
+	core.navigation().setMatrix(down);
+	core.navigation().setTarget(ground);
+	f.settle(150);
+	const QImage closeDark = f.frame();
+	SLight *camera = next.find("view.camera");
+	ASSERT_TRUE(camera);
+	camera->Enabled = true;
+	camera->AttenuationBegin = 5.f;
+	camera->AttenuationEnd = 25.f;
+	lighting->setLighting(next);
+	f.settle(150);
+	const QImage pointLit = f.frame();
+	EXPECT_GT(brightness(pointLit, background), brightness(closeDark, background) + 10.0);
+	lit.save(reviewZonesDir() + "/lighting_sun.png");
+	turned.save(reviewZonesDir() + "/lighting_sun_turned.png");
+	pointLit.save(reviewZonesDir() + "/lighting_camera_light.png");
 }
 
 TEST(CUTMtledZones, reviewPictures)

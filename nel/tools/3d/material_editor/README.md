@@ -307,6 +307,14 @@ How each light reaches NeL (`TLightRole`):
   built-in ones have no attenuation) beyond the limit are all merged.
 - **Ambient**: an ambient-only light with radii is an ambient point light model; without radii its
   colour is added to the sun's ambient.
+- **The landscape**: a `CLandscape` takes the scene's point light models, all of them, through its
+  dynamic lightmaps (`CLandscape::computeDynamicLighting`: no per-model limit, no merge), but not the
+  scene's sun: its tiles show their lumels through a static light of a diffuse and an ambient colour
+  (`setupStaticLight`), and the zones the export writes hold no lighting (every lumel 255). The view gives
+  it the sun's diffuse and ambient as that static light and, with Lightmaps off, the sun's direction as its
+  automatic lighting (`enableAutomaticLighting`: the lumels computed from the sun on the ground's normals,
+  without shadows; `CViewportCore::setLandscapeStaticLighting`), computed again when the sun changes
+  (`landscapeRelights`).
 - **Lightmap only**: a light of a `.max` file not exported as a realtime light, and a directional one
   not marked as the sun, lights nothing dynamically in the game, nor here.
 - LightMap materials are shown with their stand-in Normal material (`doc/`), lit as above, without
