@@ -860,12 +860,18 @@ bool CDriverGL3::setupDisplay()
 				refuseDisplayForCombinedProgram(failed);
 				return false;
 			}
-			reportCombinedProgramError(failed, "The driver draws with the programs it generates for each material instead, which are slower and are to be removed");
+			reportCombinedProgramError(failed, "The driver draws with the programs it generates for each material instead, which are slower");
 			m_UseMegaShaders = false;
 		}
 		else
 			nlinfo("GL3: Mega shaders initialized");
 	}
+	// Without the combined programs nothing is linked (a program of the user is linked with a combined one, or with a
+	// program of the user, by setupUserLinkedPrograms, which the draws of the programs generated for each material do
+	// not go through): the programs of the user are compiled from their separable sources, which are stages of the
+	// pipeline the programs of each material draw with
+	if (!m_UseMegaShaders)
+		m_LinkedMegaShaders = false;
 
 	if (m_LinkedMegaShaders && m_UseMegaShaders)
 	{
