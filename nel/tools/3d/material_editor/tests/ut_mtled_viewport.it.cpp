@@ -56,6 +56,7 @@
 
 #include <cstdlib>
 #include <functional>
+#include <iostream>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -471,13 +472,8 @@ TEST(CUTMtledNativeView, DISABLED_theDriverDrawsAtTheSizeOfItsWindow)
 		splitter->setStretchFactor(1, 0);
 		column.show();
 		ASSERT_TRUE(runUntil([view]() { return view->isReady() || !view->problem().isEmpty(); }, 10000)) << "no driver after 10 s";
-		if (!view->isReady())
-		{
-			// a build without this driver has no library of it beside the test; anything else fails
-			if (view->problem().contains("cannot be loaded"))
-				continue;
-			FAIL() << view->problem().toStdString();
-		}
+		// every driver is checked: the parent counts them
+		ASSERT_TRUE(view->isReady()) << view->problem().toStdString();
 		const SViewportOptions options;
 		view->core().setOptions(options);
 		const std::function<void(const char *)> check = [view, &options](const char *step) {
@@ -524,6 +520,8 @@ TEST(CUTMtledNativeView, DISABLED_theDriverDrawsAtTheSizeOfItsWindow)
 		column.resize(700, 600);
 		settle();
 		check("the column resized");
+		if (!HasFailure())
+			std::cout << "[ CHECKED  ] " << viewportDriverName(driver) << std::endl;
 	}
 #else
 	GTEST_SKIP() << "the native windows of this test are made for Windows only";
@@ -555,6 +553,8 @@ TEST(CUTMtledViewport, theDriverFollowsTheViewInNativeWindows)
 	EXPECT_EQ(child.exitStatus(), QProcess::NormalExit) << output.toStdString();
 	EXPECT_EQ(child.exitCode(), 0) << output.toStdString();
 	EXPECT_TRUE(output.contains("[  PASSED  ] 1 test")) << output.toStdString();
+	// the three drivers, each through all of its steps
+	EXPECT_EQ(output.count("[ CHECKED  ] "), (int)ViewportDriverCount) << output.toStdString();
 #else
 	GTEST_SKIP() << "the native windows of this test are made for Windows only";
 #endif

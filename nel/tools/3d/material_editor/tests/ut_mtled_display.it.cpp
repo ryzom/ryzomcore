@@ -1353,6 +1353,32 @@ void theCheckerHasTheSizeOfTheTexture(TViewportDriver driver)
 	f.save(frame, "checker_128x128");
 	EXPECT_TRUE(showsCells(f, frame, 2, 2, why)) << why;
 	EXPECT_FALSE(showsCells(f, frame, 4, 2, why)) << "not the cells of the other texture";
+	// the corners in their colours (a white material): orange at the top left, magenta at the top right, blue at the bottom
+	// left, green at the bottom right, so a checker mirrored, flipped or turned fails
+	const auto cornerColour = [&f, &frame](float u, float v) {
+		const QPoint at = f.pixelOf(NLMISC::CVector(-0.5f + u, 0.f, 0.5f - v));
+		int sum[3] = { 0, 0, 0 }, n = 0;
+		for (int dy = -3; dy <= 3; ++dy)
+		{
+			for (int dx = -3; dx <= 3; ++dx, ++n)
+			{
+				const NLMISC::CRGBA c = frame.getPixelColor(at.x() + dx, at.y() + dy);
+				sum[0] += c.R;
+				sum[1] += c.G;
+				sum[2] += c.B;
+			}
+		}
+		return NLMISC::CRGBA((uint8)(sum[0] / n), (uint8)(sum[1] / n), (uint8)(sum[2] / n));
+	};
+	const NLMISC::CRGBA topLeftColour = cornerColour(0.08f, 0.08f), topRightColour = cornerColour(0.92f, 0.08f);
+	const NLMISC::CRGBA bottomLeftColour = cornerColour(0.08f, 0.92f), bottomRightColour = cornerColour(0.92f, 0.92f);
+	EXPECT_GT(topLeftColour.R, topLeftColour.B + 60) << "orange at the top left";
+	EXPECT_GT(topLeftColour.G, topLeftColour.B) << "orange at the top left";
+	EXPECT_GT(topRightColour.B, topRightColour.G + 60) << "magenta at the top right";
+	EXPECT_GT(topRightColour.R, topRightColour.G + 60) << "magenta at the top right";
+	EXPECT_GT(bottomLeftColour.B, bottomLeftColour.R + 30) << "blue at the bottom left";
+	EXPECT_GT(bottomRightColour.G, bottomRightColour.R + 40) << "green at the bottom right";
+	EXPECT_GT(bottomRightColour.G, bottomRightColour.B + 40) << "green at the bottom right";
 	f.Document.undoStack()->undo();
 
 	// the textures off: the material's colour alone, all over the quad
