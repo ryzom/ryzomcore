@@ -1065,6 +1065,56 @@ void theOutlineFollowsTheCutOutsOfATexture(TViewportDriver driver)
 #endif
 }
 
+/// The quad of theOutlineFollowsTheCutOutsOfATexture whose material exports its texture matrix with an offset of half the
+/// texture: the halves drawn and cut out change places, and the outline follows the half that is drawn, not the coordinates
+/// of the mesh.
+void theOutlineFollowsTheTextureMatrix(TViewportDriver driver)
+{
+#ifdef NL_OS_WINDOWS
+	CDisplayFixture f(driver);
+	DISPLAY_OR_SKIP(f);
+	ASSERT_TRUE(writePicture(f.Graphics + "/textures/half.png", 64, 64, QColor(240, 240, 240), true));
+	f.texturesWritten();
+	CMaterialParams moved = texturedParams("moved", "half.png");
+	moved.bAlphaTest = true;
+	moved.bExportTextureMatrix = true;
+	moved.Slots[0].UOffset = 0.5f;
+	moved.Slots[0].WrapU = true;
+	NLMISC::CMatrix matrix;
+	matrix.identity();
+	const quint32 quad = f.Document.addNode("quad", buildQuadMesh(), matrix, std::vector<TMaterialId>(1, f.Document.addMaterial(moved)));
+	f.Binding.setDocument(&f.Document);
+	f.lookFromFront(1.6f);
+	f.Binding.setOutlinedNodes(QVector<quint32>() << quad);
+	const NLMISC::CRGBA outline = CViewportCore::outlineColour();
+	const QPoint topLeft = f.pixelOf(NLMISC::CVector(-0.5f, 0.f, 0.5f)), bottomRight = f.pixelOf(NLMISC::CVector(0.5f, 0.f, -0.5f));
+	const QPoint middle = f.pixelOf(NLMISC::CVector(0.f, 0.f, 0.f));
+	const int y = middle.y();
+	const NLMISC::CRGBA background = f.Core.options().Background;
+	NLMISC::CBitmap frame;
+	ASSERT_TRUE(f.frame(frame));
+	f.save(frame, "outline_texture_matrix");
+	// the right half is drawn now, the left one cut out: the right edge and the cut in the middle are outlined, the left edge
+	// of the quad is not
+	int leftEdge = 0, cutEdge = 0, rightEdge = 0;
+	for (int x = topLeft.x() - 4; x <= topLeft.x() + 3; ++x)
+		leftEdge += near(frame.getPixelColor(x, y), outline, 2) ? 1 : 0;
+	for (int x = middle.x() - 4; x <= middle.x() + 1; ++x)
+		cutEdge += near(frame.getPixelColor(x, y), outline, 2) ? 1 : 0;
+	for (int x = bottomRight.x() - 1; x <= bottomRight.x() + 4; ++x)
+		rightEdge += near(frame.getPixelColor(x, y), outline, 2) ? 1 : 0;
+	const int inLeft = (topLeft.x() + middle.x()) / 2, inRight = (middle.x() + bottomRight.x()) / 2;
+	ASSERT_TRUE(near(frame.getPixelColor(inLeft, y + 10), background, 3)) << "the texture matrix moves the cut-out half to the left";
+	EXPECT_FALSE(near(frame.getPixelColor(inRight, y + 10), background, 3)) << "the drawn half";
+	EXPECT_GE(rightEdge, 1) << "the right edge of the drawn half";
+	EXPECT_GE(cutEdge, 1) << "the cut of the alpha";
+	EXPECT_EQ(leftEdge, 0) << "the edge of the quad where its texture is cut out";
+#else
+	(void)driver;
+	GTEST_SKIP() << "the hidden native window of this test is made for Windows only";
+#endif
+}
+
 /// The pixels of a colour in the disk of a ball of the scene, as it is seen (a margin of a few pixels inside its edge).
 int countInBall(CDisplayFixture &f, const NLMISC::CBitmap &frame, const NLMISC::CVector &centre, float radius, const NLMISC::CRGBA &colour)
 {
@@ -1580,6 +1630,9 @@ TEST(CUTMtledDisplay, outlineOffCentreDirect3d) { theOutlineIsAroundItsOwnNode(V
 TEST(CUTMtledDisplay, outlineCutOutLegacyOpenGl) { theOutlineFollowsTheCutOutsOfATexture(ViewportOpenGl); }
 TEST(CUTMtledDisplay, outlineCutOutOpenGl3) { theOutlineFollowsTheCutOutsOfATexture(ViewportOpenGl3); }
 TEST(CUTMtledDisplay, outlineCutOutDirect3d) { theOutlineFollowsTheCutOutsOfATexture(ViewportDirect3d); }
+TEST(CUTMtledDisplay, outlineTextureMatrixLegacyOpenGl) { theOutlineFollowsTheTextureMatrix(ViewportOpenGl); }
+TEST(CUTMtledDisplay, outlineTextureMatrixOpenGl3) { theOutlineFollowsTheTextureMatrix(ViewportOpenGl3); }
+TEST(CUTMtledDisplay, outlineTextureMatrixDirect3d) { theOutlineFollowsTheTextureMatrix(ViewportDirect3d); }
 TEST(CUTMtledDisplay, wireframeLegacyOpenGl) { theWireframeShowsTheTriangles(ViewportOpenGl); }
 TEST(CUTMtledDisplay, wireframeOpenGl3) { theWireframeShowsTheTriangles(ViewportOpenGl3); }
 TEST(CUTMtledDisplay, wireframeDirect3d) { theWireframeShowsTheTriangles(ViewportDirect3d); }

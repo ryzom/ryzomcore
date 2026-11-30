@@ -345,7 +345,8 @@ What each kind of file allows:
   model counts as it is drawn (multi-LOD shapes at their first level, the rigid build of skinned meshes,
   water); a material that cuts by its alpha (an alpha test, a blend by the alpha, kept from a fifth up)
   covers only what it shows: by its first texture's alpha times its opacity for the Normal and LightMap
-  shaders (and the per pixel lighting ones), by its opacity alone for the Specular and UserColor shaders,
+  shaders (and the per pixel lighting ones; the texture placed as that stage's texture matrix places it, Export
+  texture matrix, which Play animates, taken at every frame), by its opacity alone for the Specular and UserColor shaders,
   whose texture alpha is a mask and whose drawn alpha is the diffuse one, and for a material without a
   texture mapped on its first stage; an additive one covers all of its
   polygons (its visibility is its colour, which no stage of the drivers turns into an alpha test); the
