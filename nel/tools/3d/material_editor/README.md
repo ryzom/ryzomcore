@@ -554,7 +554,8 @@ does not look). The results of an untrusted editor come in nel_mcp's frame of co
   crashed, timeout, memory, opened with problems, opened clean), what the file holds (Scene version,
   node, modifier, material and texmap classes), the load messages and problem marks, what the writer says
   of the file and of each NeL material (and what it refuses per parameter and per field of a filled
-  texture slot, with the parts of texmaps another object shares), the answers of the assignment, the mesh
+  texture slot, with the parts of texmaps another object shares and whether that object is of the same
+  NeL Material), the answers of the assignment, the mesh
   evaluation's warnings, the nodes with a surface the view does not draw, the shapes without a vertex and
   the shapes the first view places beyond their LOD distance (`files.tsv`, `records.tsv`, `summary.txt`); a
   texture slot that holds a texmap the editor does not read counts as a problem of the file; a file whose

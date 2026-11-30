@@ -556,6 +556,24 @@ void recordSharedParts(CMaxBackend *backend)
 		return;
 	CSceneClassContainer *container = scene.Scene->container();
 	CReferrerIndex uses(container);
+	// the first NeL Material above an object, each object by the first object that holds it, and the classes passed
+	const auto nelAbove = [&uses, &scene](const CSceneClass *from, std::string &path) -> const CSceneClass * {
+		std::set<const CSceneClass *> seen;
+		const CSceneClass *at = from;
+		for (int level = 0; level < 8 && seen.insert(at).second; ++level)
+		{
+			const std::vector<SReferrer> &up = uses.referrers(at);
+			if (up.empty())
+				return nullptr;
+			at = up[0].Owner;
+			const std::string cls = classOf(scene.Cd, at);
+			const std::string name = cls.substr(cls.rfind('\t') + 1);
+			path += " > " + name;
+			if (name == "NeL Material")
+				return at;
+		}
+		return nullptr;
+	};
 	CCounts shared;
 	for (uint32 i = 0; i < container->storageObjectCount(); ++i)
 	{
@@ -600,6 +618,12 @@ void recordSharedParts(CMaxBackend *backend)
 						whose += ", itself held by " + above.substr(above.rfind('\t') + 1) + " (reference " + NLMISC::toString(up[u].Slot) + ")";
 					}
 				}
+				// whether the other user and the slot's texmap are of the same NeL Material (its Standard delegate)
+				std::string userPath, texmapPath;
+				const CSceneClass *userNel = nelAbove(other->Owner, userPath);
+				const CSceneClass *texmapNel = nelAbove(sc, texmapPath);
+				whose += "; above the user:" + userPath + "; "
+				    + (userNel && userNel == texmapNel ? "the NeL Material of the texmap" : (userNel ? "another NeL Material" : "no NeL Material"));
 			}
 			shared.add(texmap.substr(texmap.rfind('\t') + 1) + "\t" + part.substr(part.rfind('\t') + 1) + "\t" + user.substr(user.rfind('\t') + 1) + "\t"
 			    + NLMISC::toString(other->Slot) + "\t" + whose);
