@@ -728,6 +728,11 @@ MACRO(FIND_QT5)
   set(CMAKE_AUTOMOC ON)
   set(CMAKE_AUTORCC ON)
   set(CMAKE_AUTOUIC ON)
+  # a multi-configuration generator (Visual Studio: the quick start builds Debug and Release in one tree) keeps
+  # the generated files of each configuration up to date only with per-configuration autogen targets, which
+  # CMake makes by itself from Qt 6.8 on: with one shared timestamp, the configuration built second kept the
+  # moc output of before a header changed
+  set(CMAKE_AUTOGEN_BETTER_GRAPH_MULTI_CONFIG ON)
 
   SET(CMAKE_PREFIX_PATH ${CMAKE_PREFIX_PATH} ${QTDIR} $ENV{QTDIR})
 

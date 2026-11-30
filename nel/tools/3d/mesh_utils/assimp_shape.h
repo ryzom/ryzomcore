@@ -18,9 +18,14 @@
 
 #include <nel/misc/types_nl.h>
 
+#include <string>
+
 struct CMeshUtilsContext;
 struct CNodeContext;
 
-bool assimpShape(CMeshUtilsContext &context, CNodeContext &nodeContext);
+/// Builds the shape of a node with meshes into nodeContext.Shape. False, with why and the remedy in reason, for
+/// meshes a NeL mesh cannot hold (more than two vertex colour sets or more texture coordinate sets than it has
+/// stages, no normals).
+bool assimpShape(CMeshUtilsContext &context, CNodeContext &nodeContext, std::string &reason);
 
 /* end of file */

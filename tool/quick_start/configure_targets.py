@@ -385,8 +385,9 @@ def GeneratePathScript():
 			if not dir in externalBinDirs:
 				externalBinDirs[dir] = True
 	fo.write("set " + EscapeArg("RC_EXTERNAL_BIN_DIRS=" + os.pathsep.join(externalBinDirs.keys())) + "\n")
-	if Targets["Native"]["tools"] and "QtPluginBin" in Targets["Native"]["client_dev"]:
-		fo.write("set " + EscapeArg("RC_QT_PLUGIN_DIR=" + Targets["Native"]["client_dev"]["QtPluginBin"]) + "\n")
+	# The plugins of the Qt the tools are built with: the terminals and the launchers of the tools set QT_PLUGIN_PATH to it
+	if Targets["Native"]["tools"] and "QtPluginBin" in Targets["Native"]["tools"]:
+		fo.write("set " + EscapeArg("RC_QT_PLUGIN_DIR=" + Targets["Native"]["tools"]["QtPluginBin"]) + "\n")
 	else:
 		fo.write("set " + EscapeArg("RC_QT_PLUGIN_DIR=" + NeLConfig["Fallback"]["QtPluginBin"]) + "\n")
 	# The cross-platform tools (servdash_cli) as the Docker build leaves them, per platform

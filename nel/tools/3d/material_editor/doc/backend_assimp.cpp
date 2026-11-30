@@ -1,0 +1,2512 @@
+/**
+ * \file backend_assimp.cpp
+ * \brief See backend_assimp.h.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include "backend_assimp.h"
+#include "model_file_access.h"
+
+#include <QDateTime>
+#include <QFile>
+#include <QFileInfo>
+
+#include <nel/misc/atomic.h>
+#include <nel/misc/common.h>
+#include <nel/misc/mem_stream.h>
+#include <nel/misc/path.h>
+#include <nel/misc/string_common.h>
+#include <nel/3d/animated_material.h>
+#include <nel/3d/animation.h>
+#include <nel/3d/lightmap_scene.h>
+#include <nel/3d/material.h>
+#include <nel/3d/mesh_base.h>
+#include <nel/3d/texture_file.h>
+#include <nel/3d/track_keyframer.h>
+#include <nel/pipeline/tool_logger.h>
+
+#include <algorithm>
+#include <memory>
+#include <set>
+
+#include "document.h"
+#include "param_diff.h"
+
+#include "../../mesh_utils/material_sidecar.h"
+#include "../../mesh_utils/model_extras.h"
+#include "../../mesh_utils/nel_sidecar.h"
+#include "../../nel_gltf/gltf_json_patch.h"
+#include "../../nel_gltf/hex_blob.h"
+#include "../../nel_gltf/json_value.h"
+#include "../../nel_material/material_build.h"
+#include "../../nel_material/material_logic.h"
+#include "../../nel_material/material_script_json.h"
+
+using namespace NLMTL;
+
+namespace NLMTLDOC {
+
+namespace {
+
+/// Gives a file the modification time it had (milliseconds since the epoch).
+bool setModificationTime(const QString &path, qint64 msecs)
+{
+	QFile file(path);
+	if (!file.open(QIODevice::ReadWrite))
+		return false;
+	return file.setFileTime(QDateTime::fromMSecsSinceEpoch(msecs), QFileDevice::FileModificationTime);
+}
+
+CColorF colorFrom8(NLMISC::CRGBA c)
+{
+	return CColorF((float)c.R / 255.f, (float)c.G / 255.f, (float)c.B / 255.f);
+}
+
+/// A new material's parameters seeded from assimp's conversion of the model's material: the
+/// colours, the opacity, two-sided and the diffuse texture.
+CMaterialParams seedFromConversion(const NL3D::CMaterial &converted, const std::string &name)
+{
+	NL3D::CMaterial &m = const_cast<NL3D::CMaterial &>(converted);
+	CMaterialParams p = newMaterialParams(name);
+	p.cDiffuse = colorFrom8(m.getDiffuse());
+	p.pOpacity = (float)m.getOpacity() / 255.f;
+	p.cAmbient = colorFrom8(m.getAmbient());
+	NLMISC::CRGBA specular = m.getSpecular();
+	if (specular.R || specular.G || specular.B)
+	{
+		p.cSpecular = colorFrom8(specular);
+		p.pSpecularLevel = 1.f;
+	}
+	NLMISC::CRGBA emissive = m.getEmissive();
+	if (emissive.R || emissive.G || emissive.B)
+	{
+		p.bUseSelfIllumColor = true;
+		p.cSelfIllumColor = colorFrom8(emissive);
+	}
+	p.bTwoSided = m.getDoubleSided();
+	if (NL3D::CTextureFile *tex = dynamic_cast<NL3D::CTextureFile *>(m.getTexture(0)))
+	{
+		CTextureSlot &slot = p.Slots[0];
+		slot.Enabled = true;
+		slot.Kind = TexMapBitmap;
+		slot.File = tex->getFileName();
+		slot.WrapU = tex->getWrapS() == NL3D::ITexture::Repeat;
+		slot.WrapV = tex->getWrapT() == NL3D::ITexture::Repeat;
+	}
+	return p;
+}
+
+std::string lowerName(const std::string &name)
+{
+	return NLMISC::toLowerAscii(name);
+}
+
+void addLines(std::vector<SProblem> &problems, TSeverity severity, const std::vector<std::string> &lines)
+{
+	for (size_t i = 0; i < lines.size(); ++i)
+		problems.push_back(SProblem(severity, ProblemLoad, fromUtf8(lines[i])));
+}
+
+/// The materials of a glTF of the .max converter that the lightmapper builds into shapes from the
+/// lightmap scene stored in the file (asset.extras.nel_lmscene): those of the meshes of the nodes with
+/// LightMap materials (nel_lightmap), whose shapes are its receivers.
+void lightmapMaterialsOf(const NLGLTF::CJsonValue &root, std::set<uint> &out)
+{
+	out.clear();
+	const NLGLTF::CJsonValue *asset = root.get("asset");
+	const NLGLTF::CJsonValue *extras = asset ? asset->get("extras") : nullptr;
+	if (!extras || !extras->get("nel_lmscene"))
+		return;
+	const NLGLTF::CJsonValue *nodes = root.get("nodes");
+	const NLGLTF::CJsonValue *meshes = root.get("meshes");
+	for (size_t n = 0; nodes && nodes->isArray() && n < nodes->size(); ++n)
+	{
+		const NLGLTF::CJsonValue *node = nodes->at(n);
+		const NLGLTF::CJsonValue *nodeExtras = node->get("extras");
+		const NLGLTF::CJsonValue *mesh = node->get("mesh");
+		if (!nodeExtras || !nodeExtras->getBool("nel_lightmap", false) || !mesh || !mesh->isInt() || !meshes)
+			continue;
+		const NLGLTF::CJsonValue *m = meshes->at((size_t)mesh->asInt());
+		const NLGLTF::CJsonValue *meshExtras = m ? m->get("extras") : nullptr;
+		const NLGLTF::CJsonValue *used = meshExtras ? meshExtras->get("nel_materials") : nullptr;
+		for (size_t k = 0; used && used->isArray() && k < used->size(); ++k)
+			if (used->at(k)->isInt() && used->at(k)->asInt() >= 0)
+				out.insert((uint)used->at(k)->asInt());
+	}
+}
+
+/// The lightmap scene a glTF of the .max converter carries, read from its bytes in the thread of the
+/// collection.
+class CConverterLightmapSource : public ILightmapSceneSource
+{
+public:
+	std::string Bytes;
+	std::string Path;
+	std::vector<std::string> TextureFolders;
+	std::map<std::string, std::string> TextureFiles;
+	std::vector<std::string> Missing;
+
+	bool collect(NL3D::CLightmapScene &scene, std::string &error, const NLMISC::CAtomicInt *cancel, const std::function<void(float)> &progress) override
+	{
+		if (cancel && cancel->load())
+			return false;
+		std::string json;
+		if (!NLGLTF::gltfJsonText(Bytes, json, error))
+		{
+			error = "'" + Path + "' does not read as a glTF: " + error;
+			return false;
+		}
+		NLGLTF::CJsonValue root;
+		std::string parseError;
+		if (!root.parse(json, &parseError) || !root.isObject())
+		{
+			error = "the JSON of '" + Path + "' does not parse: " + parseError;
+			return false;
+		}
+		const NLGLTF::CJsonValue *asset = root.get("asset");
+		const NLGLTF::CJsonValue *extras = asset ? asset->get("extras") : nullptr;
+		const NLGLTF::CJsonValue *blob = extras ? extras->get("nel_lmscene") : nullptr;
+		std::vector<uint8> data;
+		if (!blob || !NLGLTF::hexToBytes(blob->getString("data", ""), data) || data.empty())
+		{
+			error = "'" + Path + "' has no readable lightmap scene (asset.extras.nel_lmscene.data)";
+			return false;
+		}
+		if (progress)
+			progress(0.5f);
+		try
+		{
+			// the stream holds the scene alone: bytes after it are refused as a damaged or a later scene
+			scene.fromBytes(data);
+		}
+		catch (const NLMISC::Exception &e)
+		{
+			error = "the lightmap scene of '" + Path + "' does not read: " + e.what();
+			return false;
+		}
+		if (scene.Receivers.empty())
+		{
+			error = "the lightmap scene of '" + Path + "' has no receiver";
+			return false;
+		}
+		resolveLightmapSceneTextures(scene, TextureFiles, TextureFolders, Missing);
+		if (progress)
+			progress(1.f);
+		return true;
+	}
+	std::vector<std::string> notes() const override
+	{
+		std::vector<std::string> notes;
+		if (!Missing.empty())
+		{
+			std::string names;
+			for (size_t i = 0; i < Missing.size(); ++i)
+				names += (i ? ", " : "") + Missing[i];
+			notes.push_back(NLMISC::toString("%u texture(s) of the scene's materials not found: ", (uint)Missing.size()) + names);
+		}
+		return notes;
+	}
+	std::string limits() const override
+	{
+		return "The lightmap scene the .max converter stored in the file, as the .max file was when it was converted: its materials are read-only here "
+		       "(edit them in the .max file), and its lights are the .max file's lightmap lights, which the File set lists only when the converter "
+		       "also wrote them as glTF lights.";
+	}
+};
+
+QString fileNameOf(const std::string &path)
+{
+	return fromUtf8(NLMISC::CFile::getFilename(path));
+}
+
+/// The ticks of the key times of CParamTrack in a second.
+const float s_TicksPerSecond = 4800.f;
+
+/// The shape has a material the channel mixer animates (the model's node asked for animated
+/// materials).
+bool hasAnimatedMaterial(NL3D::IShape *shape)
+{
+	NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>(shape);
+	for (uint m = 0; mesh && m < mesh->getNbMaterial(); ++m)
+		if (mesh->getAnimatedMaterial(m))
+			return true;
+	return false;
+}
+
+/// The texture matrix tracks of a material's parameters as the runtime names them
+/// ('<material>.UTrans<stage>'...): linear keys, the time in seconds. Returns the number of tracks.
+uint addTexMatTracks(NL3D::CAnimation &animation, const CMaterialParams &params, const std::string &materialName)
+{
+	if (!params.bExportTextureMatrix)
+		return 0;
+	typedef const char *(*TNameOf)(uint stage);
+	static const TNameOf s_Names[NumTexMatCoords] = { &NL3D::CAnimatedMaterial::getTexMatUTransName, &NL3D::CAnimatedMaterial::getTexMatVTransName,
+		&NL3D::CAnimatedMaterial::getTexMatUScaleName, &NL3D::CAnimatedMaterial::getTexMatVScaleName, &NL3D::CAnimatedMaterial::getTexMatWRotName };
+	uint count = 0;
+	for (uint s = 0; s < NumTextureSlots && s < NL3D::IDRV_MAT_MAXTEXTURES; ++s)
+	{
+		if (!params.Slots[s].Enabled)
+			continue;
+		for (uint c = 0; c < (uint)NumTexMatCoords; ++c)
+		{
+			const CParamTrack &track = params.Slots[s].Tracks[c];
+			if (track.Keys.empty())
+				continue;
+			NL3D::CTrackKeyFramerLinearFloat *keys = new NL3D::CTrackKeyFramerLinearFloat();
+			for (size_t k = 0; k < track.Keys.size(); ++k)
+			{
+				NL3D::CKeyFloat key;
+				key.Value = track.Keys[k].Value;
+				keys->addKey(key, (NL3D::TAnimationTime)track.Keys[k].Time / (NL3D::TAnimationTime)s_TicksPerSecond);
+			}
+			const std::string name = materialName + "." + s_Names[c](s);
+			if (animation.getTrackByName(name.c_str()))
+			{
+				delete keys;
+				continue;
+			}
+			animation.addTrack(name, keys);
+			++count;
+		}
+	}
+	return count;
+}
+
+} // namespace
+
+CAssimpBackend::CAssimpBackend()
+    : m_NelSource(false)
+    , m_Building(nullptr)
+{
+}
+
+CAssimpBackend::~CAssimpBackend()
+{
+}
+
+SBackendCapabilities CAssimpBackend::capabilities() const
+{
+	SBackendCapabilities c;
+	c.CanSave = true;
+	c.CanRename = false;
+	c.RenameUnavailable = "A material of a model file is bound to its sidecar entry by its name: rename it in the source file.";
+	c.CanEditSubMaterials = false;
+	c.SubMaterialsUnavailable = "A model file read through assimp has no Multi/Sub-Object materials: each of its materials is one material here.";
+	c.CanAddMaterial = false;
+	c.AddMaterialUnavailable = "A sidecar entry belongs to a material of the model: add the material in the source file.";
+	c.CanConvertStandard = false;
+	c.ConvertStandardUnavailable = "The materials of a model file read through assimp are NeL Materials already.";
+	// a glTF in itself or in its sidecar: metadataStorage says per model
+	c.CanChooseStorage = true;
+	return c;
+}
+
+bool CAssimpBackend::buildForShapes(const CMaterialParams &params, NL3D::CMaterial &material, std::vector<std::string> &errors) const
+{
+	CBuildOptions options;
+	options.ExportLighting = false;
+	options.CheckValues = true;
+	CBuildReport report;
+	SMaterialInfo info;
+	material = NL3D::CMaterial();
+	if (!buildMaterial(params, CBaseNameResolver(), options, material, info, &report))
+	{
+		errors = report.Errors;
+		return false;
+	}
+	return true;
+}
+
+bool CAssimpBackend::buildForStorage(const CMaterialParams &params, NL3D::CMaterial &material, std::vector<std::string> &errors) const
+{
+	if (!m_NelSource)
+		return buildForShapes(params, material, errors);
+	// the exact route of the converter's file replays the shape exporter's build: a LightMap material
+	// keeps its shader (the lightmapper adds the lightmaps downstream)
+	CBuildOptions options;
+	options.ExportLighting = true;
+	options.CheckValues = true;
+	CBuildReport report;
+	SMaterialInfo info;
+	material = NL3D::CMaterial();
+	if (!buildMaterial(params, CBaseNameResolver(), options, material, info, &report))
+	{
+		errors = report.Errors;
+		return false;
+	}
+	return true;
+}
+
+const SSidecarEntry *CAssimpBackend::inFileEntry(uint index) const
+{
+	return index < m_InFile.Entries.size() ? &m_InFile.Entries[index] : nullptr;
+}
+
+void CAssimpBackend::readModelFile()
+{
+	m_InFile = SSidecarContent();
+	m_NelSource = false;
+	m_FileUnwritable.clear();
+	m_FileMaterialProblems.clear();
+	m_MeshesProblem.clear();
+	m_PrimitiveProblems.clear();
+	m_LightmapMaterials.clear();
+	const std::string where = "the model '" + m_Path + "'";
+	std::string json, err;
+	if (!NLGLTF::gltfJsonText(m_ModelBytes, json, err))
+	{
+		m_FileUnwritable = err;
+		m_InFile.Exists = true;
+		m_InFile.Errors.push_back(where + ": " + err);
+		return;
+	}
+	NLGLTF::CJsonValue root;
+	if (!root.parse(json, &err) || !root.isObject())
+	{
+		m_FileUnwritable = "its JSON does not parse (" + (err.empty() ? std::string("not an object") : err) + ")";
+		m_InFile.Exists = true;
+		m_InFile.Errors.push_back(where + " is not a glTF JSON object (" + (err.empty() ? std::string("not an object") : err) + "): repair it");
+		return;
+	}
+	const NLGLTF::CJsonValue *asset = root.get("asset");
+	const NLGLTF::CJsonValue *assetExtras = asset ? asset->get("extras") : nullptr;
+	m_NelSource = assetExtras && assetExtras->isObject() && assetExtras->get("nel_source");
+	parseModelMaterials(root, where, m_InFile);
+	// what the edits of the extras can write into
+	NLGLTF::CGltfExtrasPatch patch;
+	if (!patch.init(m_ModelBytes, err))
+	{
+		m_FileUnwritable = err;
+	}
+	else
+	{
+		m_FileMaterialProblems.resize(patch.numMaterials());
+		for (uint i = 0; i < patch.numMaterials(); ++i)
+		{
+			const NLGLTF::SGltfMaterialSpan &m = patch.material(i);
+			if (!m.IsObject)
+				m_FileMaterialProblems[i] = "the material is not an object";
+			else if (m.DuplicateExtras)
+				m_FileMaterialProblems[i] = "it has the member \"extras\" twice";
+			else if (m.Extras >= 0 && !m.ExtrasIsObject)
+				m_FileMaterialProblems[i] = "its extras are not an object (data of another tool)";
+		}
+		// what the edits of the materials of the primitives cannot write
+		m_MeshesProblem = patch.meshesProblem();
+		for (uint m = 0; m < patch.numMeshes(); ++m)
+		{
+			for (uint p = 0; p < patch.numPrimitives(m); ++p)
+			{
+				sint material;
+				std::string why;
+				if (!patch.primitiveMaterial(m, p, material, why))
+					m_PrimitiveProblems[std::make_pair(m, p)] = why;
+			}
+		}
+	}
+	if (m_NelSource)
+		lightmapMaterialsOf(root, m_LightmapMaterials);
+}
+
+std::unique_ptr<ILightmapSceneSource> CAssimpBackend::lightmapSceneSource(const CDocument &document, const std::shared_ptr<IBackend> &self,
+    QString &reason) const
+{
+	(void)self;
+	if (!m_NelSource || m_LightmapMaterials.empty())
+	{
+		reason = m_NelSource
+		    ? QString("This glTF of the .max converter carries no lightmap scene: its .max file has no lightmap receiver.")
+		    : QString("A model read through assimp carries no lightmap scene: nothing in it says which surfaces take lightmaps, from which UV set, or "
+		              "with which lights and groups (the lightmapper's receivers come from a .max file, or from the scene a glTF of the .max converter "
+		              "stores). Open the .max file for its lightmaps.");
+		return std::unique_ptr<ILightmapSceneSource>();
+	}
+	std::unique_ptr<CConverterLightmapSource> source(new CConverterLightmapSource());
+	source->Bytes = m_ModelBytes;
+	source->Path = m_Path;
+	if (m_Context.AssetPaths)
+		source->TextureFolders = m_Context.AssetPaths->textureFolders();
+	source->TextureFolders.push_back(NLMISC::CFile::getPath(m_Path));
+	documentTextureFiles(document, source->TextureFiles);
+	return std::unique_ptr<ILightmapSceneSource>(source.release());
+}
+
+bool CAssimpBackend::canStoreIn(TStorage s, QString *reason) const
+{
+	QString why;
+	if (s == StorageModelFile && !m_Gltf)
+		why = QString("Only a glTF model (.gltf, .glb) can hold its NeL data itself: '%1' keeps it in its sidecar '%2'.")
+		          .arg(fileNameOf(m_Path), fileNameOf(m_SidecarPath));
+	else if (s == StorageSidecar && m_NelSource)
+		why = "This glTF was written by the .max converter: the shape process builds it through its exact route, which reads the NeL "
+		      "data of the file itself and no sidecar.";
+	else if (s == StorageModelFile && !m_FileUnwritable.empty())
+		why = QString("The editor cannot write into the model file (%1): its NeL data stays in the sidecar.").arg(fromUtf8(m_FileUnwritable));
+	else if (s != m_Storage)
+	{
+		for (size_t i = 0; i < m_Materials.size() && why.isEmpty(); ++i)
+		{
+			const CMeshUtilsMaterial &mi = m_Materials[i];
+			const SSidecarEntry *own = mi.FileIndex >= 0 ? inFileEntry((uint)mi.FileIndex) : nullptr;
+			const bool unnamed = mi.Binding == MeshUtilsMaterialUnnamed || !mi.HasName;
+			const bool duplicate = mi.Binding == MeshUtilsMaterialDuplicate;
+			if (s == StorageSidecar && own && own->HasNelKeys && (unnamed || duplicate))
+				why = unnamed ? QString("Material %1 holds NeL data in the model file but has no name, and a sidecar binds its entries by name: "
+				                        "name it in the source file first.")
+				                    .arg(mi.Index)
+				              : QString("The material '%1' holds NeL data in the model file but repeats the name of another material, and a "
+				                        "sidecar binds its entries by name: give the materials different names in the source file first.")
+				                    .arg(fromUtf8(mi.Name));
+			if (s == StorageModelFile && !unnamed && !duplicate && m_Sidecar.find(mi.Name))
+			{
+				if (mi.FileIndex < 0 || (size_t)mi.FileIndex >= m_FileMaterialProblems.size())
+					why = QString("The material '%1' has no place in the model file's materials: its NeL data stays in the sidecar.").arg(fromUtf8(mi.Name));
+				else if (!m_FileMaterialProblems[mi.FileIndex].empty())
+					why = QString("The material '%1' cannot take NeL data in the model file (%2): its data stays in the sidecar.")
+					          .arg(fromUtf8(mi.Name), fromUtf8(m_FileMaterialProblems[mi.FileIndex]));
+			}
+		}
+	}
+	if (why.isEmpty())
+		return true;
+	if (reason)
+		*reason = why;
+	return false;
+}
+
+QString CAssimpBackend::storageNote() const
+{
+	const QString place = storagePlaceNote();
+	// the material of a primitive is a part of the glTF: an assignment goes into it wherever the NeL data is
+	if (!m_Gltf || m_NelSource)
+		return place;
+	const QString assignments = QString("Material assignments are always written into the model file '%1'.").arg(fileNameOf(m_Path));
+	return place.isEmpty() ? assignments : place + " " + assignments;
+}
+
+QString CAssimpBackend::saveTargets() const
+{
+	if (!m_Gltf || m_NelSource || m_Storage == StorageModelFile)
+		return QString();
+	return QString("Saving writes the NeL data of the materials into the sidecar '%1' and the material assignments into the model file '%2'.")
+	    .arg(fileNameOf(m_SidecarPath), fileNameOf(m_Path));
+}
+
+QString CAssimpBackend::storagePlaceNote() const
+{
+	if (m_Storage != m_SavedStorage)
+	{
+		// what the place it leaves holds moves with it
+		bool held = false;
+		if (m_SavedStorage == StorageSidecar)
+			held = m_Sidecar.Exists && !m_Sidecar.Entries.empty();
+		for (size_t e = 0; m_SavedStorage == StorageModelFile && e < m_InFile.Entries.size(); ++e)
+			held = held || m_InFile.Entries[e].HasNelKeys;
+		if (!held)
+			return m_Storage == StorageModelFile ? QString("Saving writes the NeL data of the edited materials into the model file.")
+			                                     : QString("Saving writes the NeL data of the edited materials into the sidecar.");
+		return m_Storage == StorageModelFile ? QString("Saving moves the NeL data of the materials into the model file and takes it out of the sidecar.")
+		                                     : QString("Saving moves the NeL data of the materials into the sidecar and takes it out of the model file.");
+	}
+	if (m_BothPlaces && m_Storage == StorageSidecar)
+		return "The sidecar and the model file both hold NeL data: where a material has both, the sidecar's entry overrides the file's own "
+		       "data. Saving writes to the sidecar.";
+	return QString();
+}
+
+SMetadataStorage CAssimpBackend::metadataStorage() const
+{
+	SMetadataStorage s;
+	s.Applies = true;
+	s.InFile = m_Storage == StorageModelFile;
+	s.CanChoose = canStoreIn(s.InFile ? StorageSidecar : StorageModelFile, &s.Reason);
+	s.Note = storageNote();
+	s.Targets = saveTargets();
+	return s;
+}
+
+bool CAssimpBackend::setMetadataStorage(bool inFile, QString *reason)
+{
+	const TStorage s = inFile ? StorageModelFile : StorageSidecar;
+	// back to where the data is on disk (an undo) needs no check: nothing was written yet
+	if (s != m_Storage && s != m_SavedStorage && !canStoreIn(s, reason))
+		return false;
+	m_Storage = s;
+	return true;
+}
+
+void CAssimpBackend::bindMaterial(const CMeshUtilsMaterial &info, NL3D::CMaterial &material)
+{
+	if (m_Building)
+	{
+		// A rebuild: the document's current parameters (mapImport made sure it knows every material)
+		const CMaterialNode *node = m_Building->node(nodeIdOf(loadedIndexOf(info.Index)));
+		std::vector<std::string> errors;
+		NL3D::CMaterial built;
+		if (node && buildForShapes(node->params(), built, errors))
+			material = built;
+		return;
+	}
+
+	// The place of the material's NeL data, in the order of the shape process: the sidecar entry of its
+	// name, then the material's own data in the model file (by its place), then none
+	SBound bound;
+	const SSidecarEntry *sidecar = m_NelSource ? nullptr : m_Sidecar.find(info.Name);
+	const SSidecarEntry *own = info.FileIndex >= 0 ? inFileEntry((uint)info.FileIndex) : nullptr;
+	const bool ownData = own && (own->HasScript || own->HasBuilt);
+	const TMeshUtilsMaterialSource source = meshUtilsMaterialSource(sidecar != nullptr, ownData, false);
+	const SSidecarEntry *entry = nullptr;
+	if (source == MeshUtilsSourceModelSidecar)
+		entry = sidecar;
+	else if (source == MeshUtilsSourceModelFile)
+		entry = own;
+	const char *place = source == MeshUtilsSourceModelFile ? "the material's own NeL data in the model file" : "the sidecar entry";
+	if (sidecar && own && own->HasNelKeys)
+		bound.Problems.push_back(SProblem(SeverityInfo, ProblemLoad,
+		    "The material has NeL data both in the sidecar and in the model file: the sidecar's entry overrides the file's own data, as in "
+		    "the shape process."));
+	if (entry && entry->HasScript && entry->ScriptReport.Errors.empty())
+	{
+		bound.Params = entry->ScriptParams;
+		bound.Params.Name = info.Name;
+		bound.Binding = BindingScript;
+		addLines(bound.Problems, SeverityWarning, entry->Warnings);
+	}
+	else if (entry && entry->Built)
+	{
+		std::vector<std::string> undetermined;
+		importFromBuiltMaterial(*entry->Built, info.Name, bound.Params, undetermined);
+		bound.Binding = BindingImported;
+		bound.Problems.push_back(SProblem(SeverityInfo, ProblemLoad,
+		    QString("Imported from the built keys of %1, which has no nel_material_script object: what the built material does not "
+		            "determine has the values of a new material. Saving an edit writes the full record.")
+		        .arg(place)));
+		addLines(bound.Problems, SeverityInfo, undetermined);
+		addLines(bound.Problems, SeverityWarning, entry->Warnings);
+	}
+	else
+	{
+		bound.Params = seedFromConversion(material, info.Name);
+		bound.Binding = BindingConverted;
+		bound.Problems.push_back(SProblem(SeverityInfo, ProblemLoad,
+		    "No NeL data: a new NeL Material with the colors, the opacity and the diffuse texture of the model's material. Saving an edit "
+		    "writes its NeL data."));
+		if (sidecar)
+			addLines(bound.Problems, SeverityWarning, sidecar->Warnings);
+	}
+	// A glTF of the .max converter: the view shows the material of the file, which its exact route builds
+	if (m_NelSource && entry && entry->Built)
+	{
+		material = *entry->Built;
+		bound.Ok = true;
+		m_Bound[info.Index] = bound;
+		return;
+	}
+
+	// The shapes get the material the parameters build, as the shape process will once it is saved
+	std::vector<std::string> errors;
+	NL3D::CMaterial built;
+	if (buildForShapes(bound.Params, built, errors))
+	{
+		NL3D::CMaterial stored;
+		std::vector<std::string> ignored;
+		if (entry && entry->HasScript && entry->Built && buildForStorage(bound.Params, stored, ignored)
+		    && (materialBytes(stored) != materialBytes(*entry->Built) || entry->Built->getStainedGlassWindow() != bound.Params.bStainedGlassWindow))
+			bound.Problems.push_back(SProblem(SeverityWarning, ProblemLoad,
+			    QString("The built nel_* keys of %1 differ from what its nel_material_script object builds (it was changed outside the "
+			            "editor): the view shows what the script object builds, and saving an edit writes the built keys from it.")
+			        .arg(place)));
+		if (bound.Binding == BindingConverted && materialBytes(built) != materialBytes(material))
+			bound.Problems.push_back(SProblem(SeverityInfo, ProblemLoad,
+			    "The view shows the NeL Material made from the model's material. Until it is edited and saved, the shape process "
+			    "converts the model's material itself, which builds a different material."));
+		material = built;
+		bound.Ok = true;
+	}
+	else
+	{
+		for (size_t i = 0; i < errors.size(); ++i)
+			bound.Problems.push_back(SProblem(SeverityError, ProblemBuild, fromUtf8(errors[i]),
+			    "Correct the value; the view shows the material as the model file defines it until then."));
+	}
+	m_Bound[info.Index] = bound;
+}
+
+bool CAssimpBackend::nodePartUsable(std::string &problem) const
+{
+	NLGLTF::CJsonValue json;
+	if (!json.parse(m_Sidecar.RootJson))
+	{
+		problem = "it does not parse again";
+		return false;
+	}
+	NLPIPELINE::CToolLogger quiet;
+	TNodePropertiesMap nodes;
+	std::vector<std::string> told;
+	if (readNodeSidecar(json, m_SidecarPath, nodes, quiet, m_Path, &told))
+		return true;
+	problem = told.empty() ? std::string("no reason given") : told.back();
+	return false;
+}
+
+bool CAssimpBackend::importAndBuild(CMeshUtilsScene &scene, QString &error)
+{
+	return importModel(scene, error) && buildModel(scene, error);
+}
+
+bool CAssimpBackend::importModel(CMeshUtilsScene &scene, QString &error)
+{
+	CMeshUtilsSettings settings;
+	settings.SourceFilePath = m_Path;
+	settings.MaterialHook = this;
+	// The import reads the model's sidecar and its own NeL data as the shape process does (the node
+	// properties decide which nodes give shapes); what is damaged is left out (load() said why)
+	settings.ModelSidecar = m_UseModelSidecar;
+	settings.ModelExtras = m_UseModelExtras;
+	// The session read the project configuration (graphics/nel.cfg): the import applies none of its own,
+	// which would change process-wide state from the thread of the load, and tells what the session's
+	// cannot give (scene.messages()); the textures are found by the session's path rules
+	settings.ProjectConfiguration = false;
+	for (int i = 0; i < m_Context.ConfigMessages.size(); ++i)
+		settings.ConfigurationMessages.push_back(toUtf8(m_Context.ConfigMessages[i]));
+	// the files the model names itself (a glTF's buffers, an OBJ's material library): the folder of the model and the
+	// project's graphics folder only; what is refused is named in the messages
+	const CModelFileAccess access(fromUtf8(m_Path), m_Context.Graphics);
+	settings.FileAccess = &access;
+	bool imported = false;
+	try
+	{
+		imported = importScene(scene, settings);
+	}
+	catch (const NLMISC::Exception &e)
+	{
+		error = QString("Importing '%1' stopped: %2").arg(fromUtf8(m_Path), QString::fromUtf8(e.what()));
+		return false;
+	}
+	if (!imported)
+	{
+		error = QString("Assimp cannot read '%1': %2").arg(fromUtf8(m_Path), fromUtf8(scene.error()));
+		return false;
+	}
+	return true;
+}
+
+bool CAssimpBackend::buildModel(CMeshUtilsScene &scene, QString &error)
+{
+	if (!buildScene(scene))
+	{
+		error = QString("The shapes of '%1' cannot be built: %2").arg(fromUtf8(m_Path), fromUtf8(scene.error()));
+		return false;
+	}
+	return true;
+}
+
+bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
+{
+	m_Context = context;
+	m_Path = toUtf8(context.Path);
+	m_SidecarPath = sidecarPathOf(m_Path);
+	m_NelSource = false;
+	m_Sidecar = SSidecarContent();
+	m_KeptEntries.clear();
+	m_Materials.clear();
+	m_Lights.clear();
+	m_Bound.clear();
+	m_Building = nullptr;
+	m_PrimitivesSaved = false;
+	m_DiskMaterials.clear();
+	m_ImportToLoaded.clear();
+	m_FileOnlyMaterials.clear();
+	result = SLoadResult();
+	result.SidecarPath = fromUtf8(m_SidecarPath);
+	result.Files << context.Path;
+
+	if (!QFileInfo(context.Path).isFile())
+	{
+		result.Error = QString("'%1' does not exist.").arg(context.Path);
+		return false;
+	}
+	m_ModelStamp = SFileStamp::of(context.Path);
+
+	// The model's own NeL data (a glTF): read from its bytes, which a save into the file patches
+	m_Gltf = isGltfModelFile(m_Path);
+	m_ModelBytes.clear();
+	m_InFile = SSidecarContent();
+	m_FileUnwritable.clear();
+	m_FileMaterialProblems.clear();
+	m_LightmapMaterials.clear();
+	m_UseModelExtras = true;
+	m_BothPlaces = false;
+	m_Written.clear();
+	if (m_Gltf)
+	{
+		if (!readFileBytes(m_Path, m_ModelBytes))
+		{
+			result.Error = QString("'%1' cannot be read: check that it is not locked.").arg(context.Path);
+			return false;
+		}
+		readModelFile();
+	}
+
+	if (m_NelSource)
+	{
+		// Written by the .max converter: its own materials array holds the built materials, the exact
+		// route of the shape process reads them and no sidecar
+		result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad,
+		    "This glTF was written by the .max converter: the shape process builds it through its exact route, from the NeL data of the "
+		    "file. Edits are saved into the file."));
+		if (QFileInfo::exists(result.SidecarPath))
+			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+			    QString("The sidecar '%1' is not used: the exact route of a glTF of the .max converter reads no sidecar.").arg(result.SidecarPath),
+			    "Move its content into the file, or remove it."));
+	}
+	else
+	{
+		result.Files << result.SidecarPath;
+		readSidecarFile(m_SidecarPath, m_Sidecar);
+		for (size_t i = 0; i < m_Sidecar.Errors.size(); ++i)
+			result.Messages.push_back(SProblem(SeverityError, ProblemLoad, fromUtf8(m_Sidecar.Errors[i])));
+		for (size_t i = 0; i < m_Sidecar.Warnings.size(); ++i)
+			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad, fromUtf8(m_Sidecar.Warnings[i])));
+		for (size_t e = 0; e < m_Sidecar.Entries.size(); ++e)
+			for (size_t i = 0; i < m_Sidecar.Entries[e].Errors.size(); ++i)
+				result.Messages.push_back(SProblem(SeverityError, ProblemLoad, fromUtf8(m_Sidecar.Entries[e].Errors[i])));
+		if (!m_Sidecar.clean())
+			result.ReadOnlyReason = QString("The sidecar '%1' has errors (see the messages): the editor does not write over it. Repair it "
+			                                "or move it away, then open the model again.")
+			                            .arg(result.SidecarPath);
+	}
+	m_UseModelSidecar = !m_NelSource && m_Sidecar.clean();
+	std::string nodeProblem;
+	if (!m_NelSource && m_Sidecar.Exists && m_Sidecar.clean() && !nodePartUsable(nodeProblem))
+	{
+		// The editor does not own the nodes: they stay as they are when it saves
+		m_UseModelSidecar = false;
+		result.Messages.push_back(SProblem(SeverityError, ProblemLoad,
+		    QString("The shape process cannot use the sidecar: %1").arg(fromUtf8(nodeProblem)),
+		    "Repair the node part of the sidecar; the view shows the model without the properties of its nodes until then."));
+	}
+
+	// The model file's own NeL data: its problems, as the editor reads it and as the shape process does
+	if (m_Gltf)
+	{
+		for (size_t i = 0; i < m_InFile.Errors.size(); ++i)
+			result.Messages.push_back(SProblem(SeverityError, ProblemLoad, fromUtf8(m_InFile.Errors[i])));
+		for (size_t e = 0; e < m_InFile.Entries.size(); ++e)
+			for (size_t i = 0; i < m_InFile.Entries[e].Errors.size(); ++i)
+				result.Messages.push_back(SProblem(SeverityError, ProblemLoad, fromUtf8(m_InFile.Entries[e].Errors[i])));
+		std::string problem;
+		if (m_InFile.clean() && m_FileUnwritable.empty())
+		{
+			CModelExtras extras;
+			NLPIPELINE::CToolLogger quiet;
+			std::vector<std::string> told;
+			if (!readModelExtrasBytes(m_ModelBytes, m_Path, extras, quiet, m_Path, &told))
+				problem = told.empty() ? std::string("no reason given") : told.back();
+		}
+		if (!m_InFile.clean() || !problem.empty())
+		{
+			if (!problem.empty())
+				result.Messages.push_back(SProblem(SeverityError, ProblemLoad, fromUtf8(problem)));
+			// the view shows the model without it, and nothing is written over it
+			m_UseModelExtras = false;
+			if (result.ReadOnlyReason.isEmpty())
+				result.ReadOnlyReason = QString("The NeL data in the model file '%1' has errors (see the messages): the editor does not write over "
+				                                "it. Repair it, then open the model again.")
+				                            .arg(context.Path);
+		}
+	}
+
+	std::unique_ptr<CMeshUtilsScene> imported(new CMeshUtilsScene());
+	if (!importAndBuild(*imported, result.Error))
+	{
+		// NeL data of the file that the import cannot bind (a model whose tree assimp reads otherwise):
+		// the model opens without it, read-only
+		if (!m_UseModelExtras || result.Error.indexOf("The NeL data") < 0)
+			return false;
+		result.Messages.push_back(SProblem(SeverityError, ProblemLoad, result.Error));
+		if (result.ReadOnlyReason.isEmpty())
+			result.ReadOnlyReason = QString("The NeL data in the model file '%1' cannot be used (see the messages): the editor does not write "
+			                                "over it.")
+			                            .arg(context.Path);
+		result.Error.clear();
+		m_UseModelExtras = false;
+		m_Bound.clear();
+		imported.reset(new CMeshUtilsScene());
+		if (!importAndBuild(*imported, result.Error))
+			return false;
+	}
+	CMeshUtilsScene &scene = *imported;
+	for (size_t i = 0; i < scene.messages().size(); ++i)
+		result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad, fromUtf8(scene.messages()[i])));
+	m_Materials = scene.materials();
+	m_Lights = scene.lights();
+	// the editor writes into the material of the file a scene material is: the import's pairing gives it
+	if (m_Gltf && m_FileUnwritable.empty() && !m_UseModelExtras)
+		m_FileUnwritable = "its NeL data cannot be used";
+	else if (m_Gltf && m_FileUnwritable.empty() && !scene.modelFileUnpaired().empty())
+		m_FileUnwritable = "the scene assimp reads cannot be paired with the file: " + scene.modelFileUnpaired();
+
+	// Where the data is saved: where it is (both places: the sidecar, which wins), else the setting
+	{
+		bool fileHas = false;
+		for (size_t e = 0; e < m_InFile.Entries.size(); ++e)
+			fileHas = fileHas || m_InFile.Entries[e].HasNelKeys;
+		const bool sidecarHas = !m_NelSource && m_Sidecar.Exists && !m_Sidecar.Entries.empty();
+		m_BothPlaces = fileHas && sidecarHas;
+		if (m_NelSource)
+			m_Storage = StorageModelFile;
+		else if (!m_Gltf || sidecarHas)
+			m_Storage = StorageSidecar;
+		else if (fileHas)
+			m_Storage = StorageModelFile;
+		else
+			m_Storage = context.PreferStorageInFile && m_FileUnwritable.empty() ? StorageModelFile : StorageSidecar;
+		m_SavedStorage = m_Storage;
+	}
+
+	// The nodes: one per material of the model, in its order; the id is the material index + 1
+	std::set<std::string> boundNames;
+	for (size_t i = 0; i < m_Materials.size(); ++i)
+	{
+		const CMeshUtilsMaterial &mi = m_Materials[i];
+		// the default material the importer adds of its own (AI_DEFAULT_MATERIAL_NAME), which no primitive uses: not a
+		// material of the file, not listed
+		if (!mi.Used && mi.FileIndex < 0 && (m_Gltf || !mi.HasName || mi.Name == "DefaultMaterial"))
+			continue;
+		CMaterialNode node;
+		node.setId(nodeIdOf(mi.Index));
+		node.setSourceIndex((sint)mi.Index);
+		node.setKind(NodeNel);
+		if (mi.Binding == MeshUtilsMaterialUnnamed || !mi.HasName)
+		{
+			// Converted at every use: seeded from the first slot that uses it
+			CMaterialParams params = newMaterialParams(std::string());
+			const std::vector<CMeshUtilsShape> &shapes = scene.shapes();
+			bool seeded = false;
+			for (size_t s = 0; s < shapes.size() && !seeded; ++s)
+			{
+				NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>(shapes[s].Shape.getPtr());
+				for (size_t k = 0; mesh && k < shapes[s].Slots.size() && !seeded; ++k)
+				{
+					if (shapes[s].Slots[k].MaterialIndex == mi.Index && k < mesh->getNbMaterial())
+					{
+						params = seedFromConversion(mesh->getMaterial((uint)k), std::string());
+						seeded = true;
+					}
+				}
+			}
+			node.setParams(params);
+			node.setName(QString());
+			node.setBinding(BindingUnnamed);
+			node.setReadOnlyReason(QString("Material %1 of the model has no name: the editor binds a material to its NeL data by its name, so "
+			                               "that the data can be in the sidecar as in the model file. Name it in the source file.")
+			        .arg(mi.Index));
+		}
+		else if (mi.Binding == MeshUtilsMaterialDuplicate)
+		{
+			const sint first = mi.DuplicateOf;
+			std::map<uint, SBound>::const_iterator b = first >= 0 ? m_Bound.find((uint)first) : m_Bound.end();
+			CMaterialParams params = b != m_Bound.end() ? b->second.Params : newMaterialParams(mi.Name);
+			params.Name = mi.Name;
+			node.setParams(params);
+			node.setName(fromUtf8(mi.Name));
+			node.setBinding(BindingDuplicate);
+			QString firstName = first >= 0 && (size_t)first < m_Materials.size() ? fromUtf8(m_Materials[first].Name) : QString();
+			node.setReadOnlyReason(QString("Another material of the model, '%1', has the same name: the shape process gives "
+			                               "its slots that material. Give the materials different names in the source file.")
+			        .arg(firstName));
+		}
+		else
+		{
+			std::map<uint, SBound>::const_iterator b = m_Bound.find(mi.Index);
+			if (b == m_Bound.end())
+			{
+				result.Error = QString("The build did not bind material %1 '%2'.").arg(mi.Index).arg(fromUtf8(mi.Name));
+				return false;
+			}
+			node.setParams(b->second.Params);
+			node.setName(fromUtf8(mi.Name));
+			node.setBinding(b->second.Binding);
+			for (size_t p = 0; p < b->second.Problems.size(); ++p)
+				node.addProblem(b->second.Problems[p]);
+			if (!b->second.Ok)
+				node.setReadOnlyReason("The parameters of the material's NeL data do not build (see the problems): repair its entry in the sidecar "
+				                       "or in the model file.");
+			else if (m_NelSource && mi.FileIndex >= 0 && m_LightmapMaterials.count((uint)mi.FileIndex))
+				node.setReadOnlyReason("The lightmapper builds the shape of this material from the lightmap scene the .max converter stored in the "
+				                       "file (asset.extras.nel_lmscene), which holds the material as it was converted: an edit would not reach the "
+				                       "lightmapped shape. Edit the material in the .max file and convert it again.");
+			boundNames.insert(mi.Name);
+		}
+		if (mi.HasName && !mi.Used)
+			node.addProblem(SProblem(SeverityInfo, ProblemLoad, "No mesh of the model uses this material."));
+		if (!mi.Used)
+			result.Holders[node.id()] << "the model file (no mesh uses it)";
+		// a material of the file that loses its last primitive is still held by the file
+		else if (m_Gltf && mi.FileIndex >= 0)
+			result.HolderWhenUnused[node.id()] = QString("the model file (material %1, no primitive uses it)").arg(mi.FileIndex);
+		result.Nodes.push_back(node);
+		result.TopLevel.push_back(node.id());
+	}
+
+	// Two materials whose names differ only by letter case are two materials (names bind exactly as written), but
+	// a sidecar cannot hold the NeL data of both: the loader refuses such entries as ambiguous
+	{
+		std::map<std::string, std::string> byLower;
+		for (size_t i = 0; i < m_Materials.size(); ++i)
+		{
+			const CMeshUtilsMaterial &mi = m_Materials[i];
+			if (!mi.HasName || mi.Name.empty() || mi.Binding == MeshUtilsMaterialDuplicate)
+				continue;
+			std::map<std::string, std::string>::const_iterator seen = byLower.find(lowerName(mi.Name));
+			if (seen == byLower.end())
+				byLower[lowerName(mi.Name)] = mi.Name;
+			else if (seen->second != mi.Name)
+				result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad,
+				    QString("The materials '%1' and '%2' have names that differ only by letter case: they are two materials, but a sidecar "
+				            "cannot hold the NeL data of both (the loader refuses such entries as ambiguous), so a save of both into the sidecar "
+				            "is refused. %3")
+				        .arg(fromUtf8(seen->second), fromUtf8(mi.Name),
+				            m_Gltf ? QString("Keep their NeL data in the model file, or rename one in the source file.")
+				                   : QString("Rename one in the source file."))));
+		}
+	}
+
+	// The entries that match no material of the model are kept as they are
+	if (!m_NelSource)
+	{
+		for (size_t e = 0; e < m_Sidecar.Entries.size(); ++e)
+		{
+			const SSidecarEntry &entry = m_Sidecar.Entries[e];
+			if (!entry.Name.empty() && boundNames.count(entry.Name))
+				continue;
+			m_KeptEntries.push_back(entry.Json);
+			if (entry.Name.empty())
+				continue;
+			// names bind exactly as written: a material whose name differs only by letter case is said
+			std::string variant;
+			for (std::set<std::string>::const_iterator b = boundNames.begin(); b != boundNames.end() && variant.empty(); ++b)
+				if (lowerName(*b) == lowerName(entry.Name))
+					variant = *b;
+			if (variant.empty())
+				result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad,
+				    QString("The sidecar entry '%1' matches no material of the model: it is kept as it is.").arg(fromUtf8(entry.Name))));
+			else
+				result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+				    QString("The sidecar entry '%1' matches no material of the model, which has '%2': names bind exactly as written, so it is not used; "
+				            "it is kept as it is, and a save of '%2' into the sidecar is refused as long as both are there (the loader refuses names that "
+				            "differ only by letter case). Write the name with the same letter case in both.")
+				        .arg(fromUtf8(entry.Name), fromUtf8(variant))));
+		}
+	}
+
+	// The materials of a glTF that no primitive uses: assimp leaves them out of the import, the file has them.
+	// Shown as the file holds them, read-only: without a material of the import the view cannot build a
+	// primitive with one
+	m_FileOnlyMaterials.clear();
+	if (m_Gltf)
+	{
+		std::set<sint> paired;
+		for (size_t i = 0; i < m_Materials.size(); ++i)
+			paired.insert(m_Materials[i].FileIndex);
+		for (size_t f = 0; f < m_InFile.Entries.size(); ++f)
+		{
+			if (paired.count((sint)f))
+				continue;
+			const SSidecarEntry &entry = m_InFile.Entries[f];
+			CMaterialNode node;
+			node.setId(nodeIdOf((uint)(m_Materials.size() + f)));
+			node.setSourceIndex(-1);
+			node.setKind(NodeNel);
+			CMaterialParams params = newMaterialParams(entry.Name);
+			if (entry.HasScript && entry.ScriptReport.Errors.empty())
+			{
+				params = entry.ScriptParams;
+				node.setBinding(BindingScript);
+			}
+			else if (entry.Built)
+			{
+				std::vector<std::string> undetermined;
+				importFromBuiltMaterial(*entry.Built, entry.Name, params, undetermined);
+				node.setBinding(BindingImported);
+			}
+			else
+			{
+				node.setBinding(BindingConverted);
+			}
+			params.Name = entry.Name;
+			node.setParams(params);
+			node.setName(fromUtf8(entry.Name));
+			node.setReadOnlyReason(QString("Material %1 of the file is used by no primitive, and the importer leaves such a material out: it is shown as the "
+			                               "file holds it%2. Use it on a primitive in the modelling tool to edit it here.")
+			        .arg(f)
+			        .arg(entry.HasNelKeys ? QString(" (its NeL data)") : QString(" (it has no NeL data: a new material's values)")));
+			result.Nodes.push_back(node);
+			result.Holders[node.id()] << QString("the model file (material %1, no primitive uses it)").arg(f);
+			m_FileOnlyMaterials[node.id()] = (uint)f;
+		}
+	}
+
+	const std::vector<CMeshUtilsShape> &shapes = scene.shapes();
+	for (size_t s = 0; s < shapes.size(); ++s)
+	{
+		SDocShape d;
+		takeShape(shapes[s], d);
+		result.Shapes.push_back(d);
+	}
+	const std::vector<CMeshUtilsNodeIssue> &issues = scene.nodeIssues();
+	for (size_t i = 0; i < issues.size(); ++i)
+		result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad, fromUtf8(issues[i].Message)));
+	readSceneNodes(scene, result);
+	result.Ok = true;
+	return true;
+}
+
+void CAssimpBackend::takeShape(const CMeshUtilsShape &ms, SDocShape &d) const
+{
+	d.Name = fromUtf8(ms.Name);
+	d.Shape = ms.Shape;
+	d.WorldMatrix = ms.WorldMatrix;
+	d.ClassName = "mesh";
+	d.Materials.clear();
+	d.UsedNodes.clear();
+	d.SkipReason.clear();
+	for (size_t k = 0; k < ms.Slots.size(); ++k)
+	{
+		const uint index = loadedIndexOf(ms.Slots[k].MaterialIndex);
+		TNodeId id = nodeIdOf(index);
+		d.UsedNodes.push_back(id);
+		// The slot of a duplicate name gets the first material of the name
+		if (index < m_Materials.size() && m_Materials[index].Binding == MeshUtilsMaterialDuplicate && m_Materials[index].DuplicateOf >= 0)
+		{
+			id = nodeIdOf((uint)m_Materials[index].DuplicateOf);
+			d.UsedNodes.push_back(id);
+		}
+		d.Materials.push_back(id);
+	}
+	std::sort(d.UsedNodes.begin(), d.UsedNodes.end());
+	d.UsedNodes.erase(std::unique(d.UsedNodes.begin(), d.UsedNodes.end()), d.UsedNodes.end());
+	d.HasAnimation = hasAnimatedMaterial(d.Shape);
+}
+
+void CAssimpBackend::readSceneNodes(const CMeshUtilsScene &scene, SLoadResult &result) const
+{
+	// a glTF of the .max converter: what the extras of its nodes say of the shape process
+	std::vector<std::string> converted;
+	if (m_NelSource)
+	{
+		std::string json, err;
+		NLGLTF::CJsonValue root;
+		if (!NLGLTF::gltfJsonText(m_ModelBytes, json, err) || !root.parse(json, &err))
+		{
+			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+			    QString("The nodes of the file cannot be read for what the .max converter says of them (%1): the scene tree does not show it.")
+			        .arg(fromUtf8(err))));
+		}
+		else
+		{
+			const NLGLTF::CJsonValue *fileNodes = root.get("nodes");
+			for (size_t i = 0; fileNodes && fileNodes->isArray() && i < fileNodes->size(); ++i)
+			{
+				const NLGLTF::CJsonValue *extras = fileNodes->at(i)->get("extras");
+				std::string what;
+				if (extras && extras->isObject())
+				{
+					if (extras->getBool("nel_shape", false))
+						what = "a shape '" + extras->getString("nel_shape_name", std::string()) + "' of the .max file";
+					else if (!extras->getString("nel_skip_class", std::string()).empty())
+						what = "no shape in the .max file (" + extras->getString("nel_skip_class", std::string()) + ")";
+				}
+				converted.push_back(what);
+			}
+		}
+	}
+	const std::vector<CMeshUtilsNode> &nodes = scene.nodes();
+	const std::vector<CMeshUtilsShape> &shapes = scene.shapes();
+	for (size_t i = 0; i < nodes.size(); ++i)
+	{
+		const CMeshUtilsNode &n = nodes[i];
+		SSceneNode s;
+		s.Id = (TSceneNodeId)i + 1;
+		s.Parent = n.Parent >= 0 ? (TSceneNodeId)n.Parent + 1 : NoSceneNode;
+		for (size_t c = 0; c < n.Children.size(); ++c)
+			s.Children.push_back((TSceneNodeId)n.Children[c] + 1);
+		s.Name = fromUtf8(n.Name);
+		if (!n.Meshes.empty())
+		{
+			s.Kind = SceneNodeMesh;
+			s.ClassName = "mesh";
+		}
+		else if (n.Light)
+		{
+			s.Kind = SceneNodeLight;
+			s.ClassName = "light";
+		}
+		else if (n.Camera)
+		{
+			s.Kind = SceneNodeCamera;
+			s.ClassName = "camera";
+		}
+		else if (n.Bone)
+		{
+			s.Kind = SceneNodeBone;
+			s.ClassName = "bone";
+		}
+		else
+		{
+			s.Kind = SceneNodePlain;
+			s.ClassName = "node";
+		}
+		for (size_t k = 0; k < n.Meshes.size(); ++k)
+		{
+			SScenePrimitive p;
+			p.SceneMesh = (sint)n.Meshes[k];
+			p.FileMesh = n.FileMesh;
+			p.FilePrimitive = n.FileMesh >= 0 ? (sint)k : -1;
+			p.Material = nodeIdOf(n.MeshMaterials[k]);
+			s.Primitives.push_back(p);
+		}
+		QStringList what;
+		for (size_t sh = 0; sh < shapes.size(); ++sh)
+		{
+			// the shape built from this node (a later node of the same name builds none)
+			if (shapes[sh].Node == (sint)i && !n.Meshes.empty())
+			{
+				s.Shapes.push_back((int)sh);
+				s.Export |= ExportShape;
+				what << "a shape";
+			}
+		}
+		if (!n.Meshes.empty() && s.Shapes.empty())
+		{
+			s.Export |= ExportNoShape;
+			// why, as the import says it of the node of this name (an unusable or repeated name, meshes a NeL mesh
+			// cannot hold)
+			const std::vector<CMeshUtilsNodeIssue> &issues = scene.nodeIssues();
+			for (size_t k = 0; k < issues.size() && s.Problem.isEmpty(); ++k)
+				if (issues[k].Name == n.Name)
+					s.Problem = fromUtf8(issues[k].Message);
+			what << (s.Problem.isEmpty() ? QString("no shape (the load messages say why)") : QString("no shape"));
+		}
+		if (n.Bone)
+		{
+			s.Export |= ExportSkeleton;
+			what << "a bone of the skeleton";
+		}
+		if (n.FileNode >= 0 && (size_t)n.FileNode < converted.size() && !converted[n.FileNode].empty())
+			what << QString::fromUtf8(converted[n.FileNode].c_str());
+		s.ExportText = what.isEmpty() ? QString("not exported") : what.join(", ");
+		s.TakesMaterial = !n.Meshes.empty();
+		s.ShapeProcess = !n.Meshes.empty();
+		if (!s.TakesMaterial)
+			s.MaterialUnavailable = QString("'%1' has no mesh: it has no primitive to take a material.").arg(s.Name);
+		if (s.Parent == NoSceneNode)
+			result.SceneTopLevel.push_back(s.Id);
+		result.SceneNodes.push_back(s);
+	}
+}
+
+bool CAssimpBackend::canAssignMaterial(const CDocument &document, TSceneNodeId node, sint primitive, TNodeId material, QString *reason) const
+{
+	QString why;
+	const SSceneNode *s = document.sceneNode(node);
+	if (!m_Gltf)
+		why = QString("The materials of the primitives of a model of this format are a part of the model file, which the editor writes only for glTF "
+		              "models: assign the material in the modelling tool and export again.");
+	else if (m_NelSource)
+		why = "This glTF was written by the .max converter, whose meshes carry what it built from their materials: the vertex colors modulated by the "
+		      "material's diffuse and opacity (COLOR_0), the UV channel of each texture stage (nel_uv_routing, nel_uv_stages) and the vertex format "
+		      "(nel_vertex_flags); its lightmap scene (nel_lmscene) holds the materials of the receivers. Another material needs the conversion again: "
+		      "assign it in the .max file and convert it again.";
+	else if (!m_FileUnwritable.empty())
+		why = QString("The editor cannot write into the file (%1).").arg(fromUtf8(m_FileUnwritable));
+	else if (!QFileInfo(fromUtf8(m_Path)).isWritable())
+		why = QString("'%1' is read-only, and a material assignment is always written into the model file (the material of a primitive is a part "
+		              "of the glTF, wherever its NeL data is kept): make it writable (or check it out) first.")
+		          .arg(fileNameOf(m_Path));
+	else if (!s || primitive < 0 || primitive >= (sint)s->Primitives.size())
+		why = "The node has no such primitive.";
+	else if (s->Primitives[primitive].FileMesh < 0)
+		why = "The import is not paired with the meshes of the file: the primitive's place in the file is not known.";
+	else if (!m_MeshesProblem.empty())
+		why = QString("The editor cannot write the meshes of the file (%1).").arg(fromUtf8(m_MeshesProblem));
+	else if (m_PrimitiveProblems.count(std::make_pair((uint)s->Primitives[primitive].FileMesh, (uint)s->Primitives[primitive].FilePrimitive)))
+		why = QString("The editor cannot write the material of primitive %1 of mesh %2 of the file (%3).")
+		          .arg(s->Primitives[primitive].FilePrimitive)
+		          .arg(s->Primitives[primitive].FileMesh)
+		          .arg(fromUtf8(m_PrimitiveProblems.find(std::make_pair((uint)s->Primitives[primitive].FileMesh, (uint)s->Primitives[primitive].FilePrimitive))->second));
+	else if (material == NoNode)
+		why = "Taking the material away from a primitive is not available: the importer then gives it a default material of its own, which this "
+		      "import of the file does not hold to build the view with. Give it another material.";
+	else if (m_FileOnlyMaterials.count(material))
+		why = "The importer left this material out (no primitive uses it): the view cannot build a primitive with it. Use it on a primitive in the "
+		      "modelling tool first.";
+	else if (indexOf(material) >= m_Materials.size() || m_Materials[indexOf(material)].FileIndex < 0)
+		why = "This material is the importer's own (the file has no such material).";
+	else if (m_PrimitivesSaved && !m_DiskMaterials.count(m_Materials[indexOf(material)].FileIndex))
+		why = "The file was saved without a primitive that uses this material, and its import holds only the materials its primitives use: the "
+		      "view cannot build a primitive with it. Use it on a primitive in the modelling tool first.";
+	if (why.isEmpty())
+		return true;
+	if (reason)
+		*reason = why;
+	return false;
+}
+
+namespace {
+
+/// The meshes of a written glTF (after) against the file before (before): the primitives of changes read back
+/// with their new material, every other byte of the meshes as it was (the other members of each mesh, every
+/// other primitive, the other members of a changed primitive). Empty when they are, else what differs.
+QString primitivesMismatch(const NLGLTF::CGltfExtrasPatch &before, const NLGLTF::CGltfExtrasPatch &after, const std::map<std::pair<uint, uint>, sint> &changes)
+{
+	if (before.numMeshes() != after.numMeshes())
+		return "the written file has another number of meshes";
+	const std::string &a = before.json(), &b = after.json();
+	for (uint m = 0; m < before.numMeshes(); ++m)
+	{
+		const NLGLTF::SJsonObjectSpan &ma = before.mesh(m), &mb = after.mesh(m);
+		if (ma.Members.size() != mb.Members.size() || before.numPrimitives(m) != after.numPrimitives(m))
+			return QString("mesh %1 of the written file has another layout").arg(m);
+		for (size_t k = 0; k < ma.Members.size(); ++k)
+		{
+			if (ma.Members[k].Key == "primitives")
+				continue;
+			const NLGLTF::SJsonMemberSpan &x = ma.Members[k], &y = mb.Members[k];
+			if (a.compare(x.KeyBegin, x.ValueEnd - x.KeyBegin, b, y.KeyBegin, y.ValueEnd - y.KeyBegin) != 0)
+				return QString("the member '%1' of mesh %2 changed").arg(QString::fromUtf8(x.Key.c_str())).arg(m);
+		}
+		for (uint p = 0; p < before.numPrimitives(m); ++p)
+		{
+			const NLGLTF::SGltfPrimitiveSpan &pa = before.primitive(m, p), &pb = after.primitive(m, p);
+			std::map<std::pair<uint, uint>, sint>::const_iterator change = changes.find(std::make_pair(m, p));
+			if (change == changes.end())
+			{
+				if (pa.IsObject != pb.IsObject || a.compare(pa.Object.Begin, pa.Object.End - pa.Object.Begin, b, pb.Object.Begin, pb.Object.End - pb.Object.Begin) != 0)
+					return QString("primitive %1 of mesh %2 changed although it takes no other material").arg(p).arg(m);
+				continue;
+			}
+			sint material;
+			std::string err;
+			if (!after.primitiveMaterial(m, p, material, err) || material != change->second)
+				return QString("primitive %1 of mesh %2 does not read back with material %3").arg(p).arg(m).arg(change->second);
+			// its other members as they were
+			for (size_t k = 0; k < pa.Object.Members.size(); ++k)
+			{
+				const NLGLTF::SJsonMemberSpan &x = pa.Object.Members[k];
+				if (x.Key == "material")
+					continue;
+				const sint at = pb.Object.find(x.Key);
+				const NLGLTF::SJsonMemberSpan *y = at >= 0 ? &pb.Object.Members[at] : nullptr;
+				if (!y || a.compare(x.KeyBegin, x.ValueEnd - x.KeyBegin, b, y->KeyBegin, y->ValueEnd - y->KeyBegin) != 0)
+					return QString("the member '%1' of primitive %2 of mesh %3 changed").arg(QString::fromUtf8(x.Key.c_str())).arg(p).arg(m);
+			}
+			const size_t members = pa.Object.Members.size() + (pa.Material < 0 && change->second >= 0 ? 1 : 0) - (pa.Material >= 0 && change->second < 0 ? 1 : 0);
+			if (pb.Object.Members.size() != members)
+				return QString("primitive %1 of mesh %2 has other members than the one written").arg(p).arg(m);
+		}
+	}
+	return QString();
+}
+
+} // namespace
+
+bool CAssimpBackend::primitiveChanges(const CDocument &document, const NLGLTF::CGltfExtrasPatch &patch, std::map<std::pair<uint, uint>, sint> &changes,
+    QString &error) const
+{
+	changes.clear();
+	const std::vector<TSceneNodeId> ids = document.sceneNodeIds();
+	for (size_t i = 0; i < ids.size(); ++i)
+	{
+		const SSceneNode *s = document.sceneNode(ids[i]);
+		for (size_t k = 0; k < s->Primitives.size(); ++k)
+		{
+			const SScenePrimitive &p = s->Primitives[k];
+			if (p.FileMesh < 0 || p.FilePrimitive < 0)
+				continue;
+			// the material of the file (-1: the importer's own, which a primitive without a material gets)
+			const uint index = indexOf(p.Material);
+			const sint fileMaterial = p.Material != NoNode && index < m_Materials.size() ? m_Materials[index].FileIndex : -1;
+			sint stored;
+			std::string err;
+			if (!patch.primitiveMaterial((uint)p.FileMesh, (uint)p.FilePrimitive, stored, err))
+			{
+				// a primitive the document does not change is left as it is
+				const SSceneNode *loaded = document.loadedSceneNode(ids[i]);
+				if (loaded && k < loaded->Primitives.size() && loaded->Primitives[k].Material == p.Material)
+					continue;
+				error = fromUtf8(err);
+				return false;
+			}
+			if (fileMaterial == stored)
+				continue;
+			const std::pair<uint, uint> key((uint)p.FileMesh, (uint)p.FilePrimitive);
+			std::map<std::pair<uint, uint>, sint>::const_iterator known = changes.find(key);
+			if (known != changes.end() && known->second != fileMaterial)
+			{
+				error = QString("primitive %1 of mesh %2 of the file would take two materials").arg(key.second).arg(key.first);
+				return false;
+			}
+			changes[key] = fileMaterial;
+		}
+	}
+	return true;
+}
+
+uint32 CAssimpBackend::refineRebuild(const CDocument &document, const SMaterialChange &change, uint32 generic) const
+{
+	(void)document;
+	if (!(generic & RebuildShape))
+		return generic;
+	// The assimp mesh build reads no mesh-side parameter (UV routing, crop, vertex colors) and builds
+	// no water shape: only whether the material is lit is taken into the shape (CMeshBase lightable)
+	for (size_t i = 0; i < change.Keys.size(); ++i)
+	{
+		const CParamKey &key = change.Keys[i];
+		if (!key.isTexField() && (key.Param == P_bUnlighted || key.Param == P_iShaderType))
+			return generic;
+	}
+	return generic & ~(uint32)RebuildShape;
+}
+
+// ---------------------------------------------------------------------------------------------
+// What is part of the mesh. The .max shape build takes it from the parameters (NLMTL::buildMaterial's
+// SMaterialInfo: the UV channel of each stage and its crop, the placement baked into the UVs without an
+// exported texture matrix, the vertex colour and vertex alpha use, the lightmap channel); mesh_utils
+// builds the meshes of a model file from the file (every UV set to the stage of its number, the
+// colours as they are), and a glTF of the .max converter carries the meshes the converter built.
+
+namespace {
+
+bool isPlacementField(TTexField field)
+{
+	return field == TexFieldUOffset || field == TexFieldVOffset || field == TexFieldUTiling || field == TexFieldVTiling || field == TexFieldUAngle
+	    || field == TexFieldVAngle || field == TexFieldWAngle;
+}
+
+bool isCropField(TTexField field)
+{
+	return field == TexFieldCropApply || field == TexFieldCropU || field == TexFieldCropV || field == TexFieldCropW || field == TexFieldCropH;
+}
+
+bool defaultPlacement(const CTextureSlot &slot)
+{
+	const CTextureSlot defaults;
+	return slot.UOffset == defaults.UOffset && slot.VOffset == defaults.VOffset && slot.UTiling == defaults.UTiling && slot.VTiling == defaults.VTiling
+	    && slot.UAngle == defaults.UAngle && slot.VAngle == defaults.VAngle && slot.WAngle == defaults.WAngle;
+}
+
+} // namespace
+
+QString CAssimpBackend::meshRemedy() const
+{
+	return m_NelSource ? QString("This is part of the mesh the .max converter stored in this glTF: change it in the .max file and convert it again.")
+	                   : QString("This is part of the mesh, which the shape process builds from the model file and not from its NeL data: change it in "
+	                             "the modelling tool and export again.");
+}
+
+QString CAssimpBackend::meshSideReason(const CMaterialParams &params, const CParamKey &key) const
+{
+	QString what;
+	if (key.isTexField())
+	{
+		const int slot = paramInfo(key.Param).Slot + 1;
+		if (key.Field == TexFieldMapChannel)
+			what = QString("The map channel of texture slot %1 chooses the UVs of the mesh the stage reads").arg(slot);
+		else if (isCropField(key.Field))
+			what = QString("The crop of texture slot %1 is baked into the UVs of the mesh").arg(slot);
+		else if (isPlacementField(key.Field) && !params.bExportTextureMatrix)
+			what = QString("Without an exported texture matrix (Export texture matrix), the offset, tiling and angles of texture slot %1 are baked into "
+			               "the UVs of the mesh")
+			           .arg(slot);
+	}
+	else
+	{
+		switch (key.Param)
+		{
+		case P_bColorVertex:
+			what = "Whether the material uses the vertex colors is decided when the mesh is built";
+			break;
+		case P_bAlphaVertex:
+		case P_iAlphaVertexChannel:
+			what = "The vertex alpha and the channel it comes from are baked into the vertices of the mesh";
+			break;
+		case P_iLightMapChannel:
+			what = "The lightmap channel chooses the UVs of the mesh the lightmap reads";
+			break;
+		case P_bExportTextureMatrix:
+			if (m_NelSource)
+				what = "Whether the texture matrix is exported decided whether the .max converter baked the placements into the UVs of the mesh";
+			break;
+		default:
+			break;
+		}
+	}
+	return what.isEmpty() ? QString() : what + ". " + meshRemedy();
+}
+
+bool CAssimpBackend::canEditParam(const CDocument &document, TNodeId id, const CParamKey &key, QString *reason) const
+{
+	const CMaterialNode *node = document.node(id);
+	if (!node)
+		return true;
+	const QString why = meshSideReason(node->params(), key);
+	if (why.isEmpty())
+		return true;
+	if (reason)
+		*reason = why;
+	return false;
+}
+
+bool CAssimpBackend::canEditTrack(const CDocument &document, TNodeId id, uint slot, TTexMatCoord coord, QString *reason) const
+{
+	(void)document;
+	(void)id;
+	(void)slot;
+	(void)coord;
+	if (!m_NelSource)
+		return true;
+	if (reason)
+		*reason = "This glTF of the .max converter carries the animation the game plays as it was built (nel_anim): an edit of the keys does not "
+		          "build it again. Edit the animation in the .max file and convert it again.";
+	return false;
+}
+
+bool CAssimpBackend::canWriteParams(const CDocument &document, TNodeId id, const CMaterialParams &after, QString *reason) const
+{
+	const CMaterialNode *node = document.node(id);
+	if (!node)
+		return true;
+	const CMaterialParams &before = node->params();
+	const SParamsDiff diff = diffParams(before, after);
+	QString why;
+	for (size_t i = 0; i < diff.Edits.size() && why.isEmpty(); ++i)
+	{
+		const CParamKey &key = diff.Edits[i].Key;
+		if (key.isTexField())
+		{
+			// a texmap given to an empty slot or taken from one brings or takes its fields
+			const uint slot = (uint)paramInfo(key.Param).Slot;
+			if (before.Slots[slot].Kind == TexMapNone || after.Slots[slot].Kind == TexMapNone)
+				continue;
+		}
+		why = meshSideReason(before, key);
+		if (why.isEmpty())
+			why = meshSideReason(after, key);
+	}
+	if (why.isEmpty() && !m_NelSource && before.bExportTextureMatrix && !after.bExportTextureMatrix)
+	{
+		for (uint s = 0; s < NumTextureSlots && why.isEmpty(); ++s)
+		{
+			const CTextureSlot &slot = after.Slots[s];
+			if (slot.Kind != TexMapNone && !defaultPlacement(slot))
+				why = QString("Without the texture matrix the offset, tiling and angles of texture slot %1 would have to be baked into the UVs of the mesh, "
+				              "which the shape process builds from the model file: set them back to their defaults first, or keep the texture matrix.")
+				          .arg(s + 1);
+		}
+	}
+	if (why.isEmpty() && !diff.Tracks.empty())
+		canEditTrack(document, id, diff.Tracks[0].Track.Slot, diff.Tracks[0].Track.Coord, &why);
+	if (why.isEmpty())
+		return true;
+	if (reason)
+		*reason = why;
+	return false;
+}
+
+bool CAssimpBackend::rebuildShapes(const CDocument &document, const SRebuildRequest &request, std::vector<TShapeUpdate> &updates, QString &error)
+{
+	const std::vector<TNodeId> &nodes = request.Materials;
+	updates.clear();
+	if (SFileStamp::of(fromUtf8(m_Path)) != m_ModelStamp)
+	{
+		error = QString("'%1' changed on disk since it was opened: revert to open it again.").arg(fromUtf8(m_Path));
+		return false;
+	}
+	std::set<TNodeId> wanted(nodes.begin(), nodes.end());
+	// the shapes of the nodes whose primitives take other materials
+	std::set<int> assigned;
+	for (size_t i = 0; i < request.SceneNodes.size(); ++i)
+		if (const SSceneNode *s = document.sceneNode(request.SceneNodes[i]))
+			assigned.insert(s->Shapes.begin(), s->Shapes.end());
+	const std::vector<SDocShape> &current = document.shapes();
+	std::vector<int> indices;
+	for (size_t i = 0; i < current.size(); ++i)
+	{
+		bool use = assigned.count((int)i) != 0;
+		for (size_t k = 0; k < current[i].UsedNodes.size() && !use; ++k)
+			use = wanted.count(current[i].UsedNodes[k]) != 0;
+		if (use)
+			indices.push_back((int)i);
+	}
+	if (indices.empty())
+		return true;
+
+	// the import, built with the materials the document gives its meshes
+	CMeshUtilsScene scene;
+	m_Building = &document;
+	const bool ok = importModel(scene, error) && mapImport(document, scene, error) && buildModel(scene, error);
+	m_Building = nullptr;
+	if (!ok)
+	{
+		m_ImportToLoaded.clear();
+		return false;
+	}
+	const std::vector<CMeshUtilsShape> &shapes = scene.shapes();
+	for (size_t i = 0; i < indices.size(); ++i)
+	{
+		SDocShape d = current[indices[i]];
+		d.Shape = nullptr;
+		d.SkipReason = "no-shape";
+		for (size_t s = 0; s < shapes.size(); ++s)
+		{
+			if (fromUtf8(shapes[s].Name) == d.Name)
+			{
+				// the materials of its slots too: an assignment changes them
+				takeShape(shapes[s], d);
+				break;
+			}
+		}
+		updates.push_back(TShapeUpdate(indices[i], d));
+	}
+	m_ImportToLoaded.clear();
+	return true;
+}
+
+uint CAssimpBackend::loadedIndexOf(uint importIndex) const
+{
+	if (m_ImportToLoaded.empty())
+		return importIndex;
+	return importIndex < m_ImportToLoaded.size() && m_ImportToLoaded[importIndex] >= 0 ? (uint)m_ImportToLoaded[importIndex] : (uint)m_Materials.size();
+}
+
+bool CAssimpBackend::mapImport(const CDocument &document, CMeshUtilsScene &scene, QString &error)
+{
+	m_ImportToLoaded.clear();
+	const uint imported = scene.numImportedMaterials();
+	if (m_PrimitivesSaved)
+	{
+		// the materials of this import by their place in the file (the importer's default by having none)
+		const std::vector<sint> &files = scene.fileMaterialIndices();
+		if (files.size() != imported)
+		{
+			error = QString("The import of '%1' as saved no longer pairs its materials with the file (%2): revert to open it again.")
+			            .arg(fromUtf8(m_Path), scene.modelFileUnpaired().empty() ? QString("no reason given") : fromUtf8(scene.modelFileUnpaired()));
+			return false;
+		}
+		m_ImportToLoaded.assign(imported, -1);
+		for (uint j = 0; j < imported; ++j)
+		{
+			for (size_t i = 0; i < m_Materials.size() && m_ImportToLoaded[j] < 0; ++i)
+				if (m_Materials[i].FileIndex == files[j])
+					m_ImportToLoaded[j] = (sint)i;
+			if (m_ImportToLoaded[j] < 0)
+			{
+				error = files[j] >= 0 ? QString("The import of '%1' as saved has material %2 of the file, which its import did not hold when it was opened: "
+				                                "revert to open it again.")
+				                            .arg(fromUtf8(m_Path))
+				                            .arg(files[j])
+				                      : QString("The import of '%1' as saved gives a primitive the importer's default material, which its import did not "
+				                                "hold when it was opened: revert to open it again.")
+				                            .arg(fromUtf8(m_Path));
+				return false;
+			}
+		}
+	}
+	// every primitive of the document takes its material (the one the file gives it, or the assigned one)
+	std::vector<sint> meshMaterials;
+	const std::vector<TSceneNodeId> ids = document.sceneNodeIds();
+	for (size_t i = 0; i < ids.size(); ++i)
+	{
+		const SSceneNode *s = document.sceneNode(ids[i]);
+		for (size_t k = 0; k < s->Primitives.size(); ++k)
+		{
+			const SScenePrimitive &p = s->Primitives[k];
+			if (p.SceneMesh < 0 || p.Material == NoNode)
+				continue;
+			const uint loaded = indexOf(p.Material);
+			sint material = loaded < m_Materials.size() ? (sint)loaded : -1;
+			if (material >= 0 && !m_ImportToLoaded.empty())
+			{
+				material = -1;
+				for (uint j = 0; j < m_ImportToLoaded.size() && material < 0; ++j)
+					if (m_ImportToLoaded[j] == (sint)loaded)
+						material = (sint)j;
+			}
+			if (material < 0)
+			{
+				const CMaterialNode *node = document.node(p.Material);
+				error = QString("The view cannot show '%1' on primitive %2 of '%3': the import of the file on disk does not hold it (a glTF import holds "
+				                "only the materials its primitives use, and the file was saved without a primitive that uses it). Save, then "
+				                "revert to open the file again.")
+				            .arg(node ? node->name() : QString::number(p.Material))
+				            .arg(k + 1)
+				            .arg(s->Name);
+				return false;
+			}
+			if ((size_t)p.SceneMesh >= meshMaterials.size())
+				meshMaterials.resize((size_t)p.SceneMesh + 1, -1);
+			meshMaterials[p.SceneMesh] = material;
+		}
+	}
+	scene.setMeshMaterials(meshMaterials);
+	return true;
+}
+
+namespace {
+
+bool putBack(const std::string &path, bool existed, const std::string &bytes, const SFileStamp &stamp, std::string &error);
+
+} // namespace
+
+bool CAssimpBackend::save(const CDocument &document, QString &error)
+{
+	m_SaveNotes.clear();
+	m_Written.clear();
+	// The data goes into the model file, or out of it: the file is written (with the materials of its
+	// primitives); else the sidecar alone
+	if (m_Storage == StorageModelFile || m_SavedStorage == StorageModelFile)
+		return saveWithModelFile(document, error);
+	if (document.assignmentsSinceLoad().empty())
+		return saveSidecarOnly(document, error);
+	// The NeL data stays in the sidecar, the materials of the primitives go into the model file. An
+	// assignment changes no entry of the sidecar: without an edited material the model file alone is written
+	bool edited = false;
+	for (TNodeId id : document.topLevel())
+		edited = edited || document.isEditedSinceLoad(id);
+	if (!edited)
+	{
+		if (!saveWithModelFile(document, error, true))
+			return false;
+		m_SaveNotes << QString("The material assignments were written into the model file '%1' (an assignment always goes into the model "
+		                       "file); the sidecar '%2' did not change.")
+		                   .arg(fileNameOf(m_Path), fileNameOf(m_SidecarPath));
+		return true;
+	}
+	// Else the model first, put back when the sidecar is not saved
+	const std::string before = m_ModelBytes;
+	const SFileStamp stamp = SFileStamp::of(fromUtf8(m_Path));
+	const SSidecarContent sidecarBefore = m_Sidecar;
+	const bool primitivesSavedBefore = m_PrimitivesSaved;
+	const std::set<sint> diskMaterialsBefore = m_DiskMaterials;
+	if (!saveWithModelFile(document, error, true))
+		return false;
+	const QStringList written = m_Written;
+	if (!saveSidecarOnly(document, error))
+	{
+		std::string restoreError;
+		if (putBack(m_Path, true, before, stamp, restoreError))
+		{
+			m_ModelBytes = before;
+			m_ModelStamp = stamp;
+			readModelFile();
+			m_PrimitivesSaved = primitivesSavedBefore;
+			m_DiskMaterials = diskMaterialsBefore;
+			error += QString(" The materials of the primitives written into '%1' were put back.").arg(fromUtf8(m_Path));
+		}
+		else
+		{
+			error += QString(" The materials of the primitives were written into '%1', and the file from before could not be put back (%2): check the disk.")
+			             .arg(fromUtf8(m_Path), fromUtf8(restoreError));
+		}
+		m_Sidecar = sidecarBefore;
+		return false;
+	}
+	for (int i = 0; i < written.size(); ++i)
+		if (!m_Written.contains(written[i]))
+			m_Written << written[i];
+	m_SaveNotes << QString("Two files were written: the material assignments into the model file '%1' (an assignment always goes into the "
+	                       "model file), the NeL data of the materials into the sidecar '%2'.")
+	                   .arg(fileNameOf(m_Path), fileNameOf(m_SidecarPath));
+	return true;
+}
+
+bool CAssimpBackend::saveSidecarOnly(const CDocument &document, QString &error)
+{
+	// The sidecar as the save found it: the one it replaces, and what is put back when the replace
+	// cannot be verified
+	const QFileInfo target(fromUtf8(m_SidecarPath));
+	const bool existed = target.exists();
+	std::string before;
+	if (existed && !readFileBytes(m_SidecarPath, before))
+	{
+		error = QString("The sidecar '%1' cannot be read: check that it is not locked, then save again.").arg(target.filePath());
+		return false;
+	}
+	const SFileStamp beforeStamp = SFileStamp::of(target.filePath());
+
+	// A load and a save never change the meaning of a material nobody edited. An edited material, and
+	// one whose entry has the authoring record already, is written with its record and freshly built
+	// keys; a converted one nobody edited gets no entry (the shape process converts it as before); an
+	// imported entry nobody edited is written back as it was, as is the entry of a material whose
+	// parameters do not build (it is never written wrong, and the others are saved)
+	const std::vector<TNodeId> &top = document.topLevel();
+	std::vector<SSidecarMaterial> materials;
+	materials.reserve(top.size());
+	bool bindable = false;
+	for (size_t i = 0; i < top.size(); ++i)
+	{
+		const CMaterialNode *node = document.node(top[i]);
+		if (!node || node->binding() == BindingUnnamed || node->binding() == BindingDuplicate)
+			continue;
+		bindable = true;
+		const bool edited = document.isEditedSinceLoad(top[i]);
+		if (!edited && node->binding() == BindingConverted)
+			continue;
+		SSidecarMaterial m;
+		m.Name = toUtf8(node->name());
+		m.Params = node->params();
+		// what the entry holds besides what the editor writes stays
+		const SSidecarEntry *entry = m_Sidecar.find(m.Name);
+		if (entry)
+			m.Previous = entry->Json;
+		// a material nobody edited whose NeL data is in the model file keeps it there
+		if (!edited && !entry)
+			continue;
+		if (!edited && node->binding() == BindingImported && entry)
+		{
+			m.Verbatim = true;
+			materials.push_back(m);
+			continue;
+		}
+		std::vector<std::string> errors;
+		if (!buildForShapes(m.Params, m.Built, errors))
+		{
+			const QString why = fromUtf8(errors.empty() ? std::string() : errors[0]);
+			if (entry)
+			{
+				m.Verbatim = true;
+				materials.push_back(m);
+				m_SaveNotes << QString("The material '%1' was not written: its parameters do not build (%2). Its entry in the sidecar is "
+				                       "kept as it was; repair the entry in the sidecar.")
+				                   .arg(node->name(), why);
+			}
+			else
+			{
+				m_SaveNotes << QString("The material '%1' was not written: its parameters do not build (%2). It has no entry in the "
+				                       "sidecar; the shape process converts the model's material.")
+				                   .arg(node->name(), why);
+			}
+			continue;
+		}
+		materials.push_back(m);
+	}
+	if (!bindable)
+	{
+		error = "The model has no material a sidecar entry can be bound to (they have no name, or names that repeat): nothing to save.";
+		return false;
+	}
+	if (materials.empty() && m_KeptEntries.empty() && !existed)
+	{
+		// no edit changes a material, and there is no sidecar: there is nothing to write
+		return true;
+	}
+
+	std::string text, err;
+	if (!writeSidecarText(materials, m_KeptEntries, text, err, m_Sidecar.RootJson))
+	{
+		error = fromUtf8(err);
+		return false;
+	}
+
+	// A read-only sidecar is one that is not to be changed (not checked out): the replace would go
+	// through, so the save stops here
+	if (existed && !target.isWritable())
+	{
+		error = QString("The sidecar '%1' is read-only: make it writable (or check it out), then save again.").arg(target.filePath());
+		return false;
+	}
+
+	// Written beside the sidecar, read back by the shape process's loader and by the editor's reader,
+	// and only then put in its place
+	CTempBeside written;
+	if (!written.write(m_SidecarPath, text, err))
+	{
+		error = fromUtf8(err);
+		return false;
+	}
+	QString mismatch;
+	{
+		TMaterialMap loaded;
+		NLPIPELINE::CToolLogger logger;
+		std::vector<std::string> paths(1, written.name());
+		if (!loadMaterialSidecars(paths, loaded, logger, m_Path))
+		{
+			mismatch = "the shape process's loader refuses the written sidecar";
+		}
+		else
+		{
+			for (size_t i = 0; i < materials.size() && mismatch.isEmpty(); ++i)
+			{
+				TMaterialMap::const_iterator it = loaded.find(materials[i].Name);
+				const SSidecarEntry *entry = m_Sidecar.find(materials[i].Name);
+				if (materials[i].Verbatim)
+				{
+					// an entry written back as it was builds what it built before (one without built
+					// keys, which the loader skips, too)
+					if (entry && entry->Built
+					    && (it == loaded.end() || materialBytes(*it->second) != materialBytes(*entry->Built)))
+						mismatch = QString("the shape process's loader builds another material for '%1' than before").arg(fromUtf8(materials[i].Name));
+				}
+				else if (it == loaded.end())
+					mismatch = QString("the shape process's loader does not find the material '%1' in it").arg(fromUtf8(materials[i].Name));
+				else if (materialBytes(*it->second) != materialBytes(materials[i].Built))
+					mismatch = QString("the shape process's loader builds another material for '%1' than the editor").arg(fromUtf8(materials[i].Name));
+				else if (it->second->getStainedGlassWindow() != materials[i].Params.bStainedGlassWindow)
+					mismatch = QString("the shape process's loader reads another stained glass flag for '%1'").arg(fromUtf8(materials[i].Name));
+			}
+		}
+	}
+	if (mismatch.isEmpty())
+	{
+		SSidecarContent back;
+		parseSidecarText(text, "the written sidecar", back);
+		if (!back.clean())
+			mismatch = "the editor cannot read the written sidecar back";
+		size_t unmatched = 0;
+		for (size_t e = 0; e < back.Entries.size(); ++e)
+		{
+			bool matched = false;
+			for (size_t i = 0; i < materials.size() && !matched; ++i)
+				matched = back.Entries[e].Name == materials[i].Name;
+			if (!matched)
+				++unmatched;
+		}
+		if (mismatch.isEmpty() && unmatched != m_KeptEntries.size())
+			mismatch = QString("the written sidecar keeps %1 entries of other materials instead of %2").arg(unmatched).arg(m_KeptEntries.size());
+		for (size_t i = 0; i < materials.size() && mismatch.isEmpty(); ++i)
+		{
+			const SSidecarEntry *entry = back.find(materials[i].Name);
+			if (materials[i].Verbatim)
+			{
+				const SSidecarEntry *was = m_Sidecar.find(materials[i].Name);
+				if (!entry || !was || entry->Json != was->Json)
+					mismatch = QString("the entry of '%1' is not as it was").arg(fromUtf8(materials[i].Name));
+				continue;
+			}
+			if (!entry || !entry->HasScript)
+			{
+				mismatch = QString("the material '%1' has no nel_material_script object in it").arg(fromUtf8(materials[i].Name));
+				continue;
+			}
+			SParamsDiff diff = diffParams(materials[i].Params, entry->ScriptParams);
+			if (!diff.empty() || entry->ScriptParams.Version != materials[i].Params.Version)
+			{
+				QString what = "its script version";
+				if (!diff.Edits.empty())
+					what = fromUtf8(paramInfo(diff.Edits[0].Key.Param).Name);
+				else if (!diff.Tracks.empty())
+					what = "an animation track";
+				else if (diff.NameChanged)
+					what = "the name";
+				mismatch = QString("the material '%1' reads back with another %2").arg(fromUtf8(materials[i].Name), what);
+			}
+		}
+	}
+	// the sidecar has not changed since the save began (another program may have saved it meanwhile)
+	if (mismatch.isEmpty())
+	{
+		std::string now;
+		const bool exists = QFileInfo::exists(target.filePath());
+		if (exists != existed || (exists && (!readFileBytes(m_SidecarPath, now) || now != before)))
+			mismatch = "it changed on disk while it was being saved (another program saved it); reload it, or save again to overwrite it";
+	}
+	if (!mismatch.isEmpty())
+	{
+		written.discard();
+		error = QString("The sidecar was not saved: %1. '%2' is as before.").arg(mismatch, fromUtf8(m_SidecarPath));
+		return false;
+	}
+	if (!written.replace(err))
+	{
+		error = fromUtf8(err);
+		return false;
+	}
+	std::string onDisk;
+	if (!readFileBytes(m_SidecarPath, onDisk) || onDisk != text)
+	{
+		// the file from before goes back, with its time, so that the document does not take it for a
+		// change by another program
+		std::string restoreError;
+		bool restored;
+		if (existed)
+		{
+			restored = writeFileReplacing(m_SidecarPath, before, restoreError);
+			if (restored && beforeStamp.Exists)
+				restored = setModificationTime(target.filePath(), beforeStamp.Modified);
+		}
+		else
+		{
+			restored = NLMISC::CFile::deleteFile(m_SidecarPath) || !QFileInfo::exists(target.filePath());
+		}
+		error = restored ? QString("'%1' did not hold what was written after the save, and is as before now: check the disk and save again.")
+		                       .arg(fromUtf8(m_SidecarPath))
+		                 : QString("'%1' does not hold what was written after the save, and the file from before could not be put back (%2): "
+		                           "check the disk, then save again.")
+		                       .arg(fromUtf8(m_SidecarPath), fromUtf8(restoreError));
+		return false;
+	}
+	// the next save starts from what is on disk now
+	parseSidecarText(text, "the sidecar '" + m_SidecarPath + "'", m_Sidecar);
+	m_Written << fromUtf8(m_SidecarPath);
+	return true;
+}
+
+namespace {
+
+/// Puts the bytes a file had back, with its time (so that the document does not take it for a change by
+/// another program); a file that did not exist goes. False, with the reason, when that fails.
+bool putBack(const std::string &path, bool existed, const std::string &bytes, const SFileStamp &stamp, std::string &error)
+{
+	if (!existed)
+		return NLMISC::CFile::deleteFile(path) || !NLMISC::CFile::fileExists(path);
+	if (!writeFileReplacing(path, bytes, error))
+		return false;
+	return !stamp.Exists || setModificationTime(fromUtf8(path), stamp.Modified);
+}
+
+std::string compactText(const NLGLTF::CJsonValue &value)
+{
+	std::string text;
+	value.write(text);
+	return text;
+}
+
+/// JSON text as the compact writer gives it.
+std::string compactOf(const std::string &json)
+{
+	NLGLTF::CJsonValue value;
+	value.parse(json);
+	return compactText(value);
+}
+
+} // namespace
+
+bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error, bool primitivesOnly)
+{
+	const bool toFile = m_Storage == StorageModelFile;
+	const QString model = fromUtf8(m_Path);
+	// The data is written into the file as it was loaded, never into another version of it
+	std::string onDisk;
+	if (!readFileBytes(m_Path, onDisk))
+	{
+		error = QString("'%1' cannot be read: check that it is not locked, then save again.").arg(model);
+		return false;
+	}
+	if (onDisk != m_ModelBytes)
+	{
+		error = QString("'%1' changed on disk since it was opened: its NeL data is saved into the file itself, and another program wrote the "
+		                "file meanwhile. Reload it, then edit again.")
+		            .arg(model);
+		return false;
+	}
+	if (!m_FileUnwritable.empty())
+	{
+		error = QString("The editor cannot write into '%1' (%2).").arg(model, fromUtf8(m_FileUnwritable));
+		return false;
+	}
+	if (!QFileInfo(model).isWritable())
+	{
+		error = QString("'%1' is read-only: make it writable (or check it out), then save again.").arg(model);
+		return false;
+	}
+	NLGLTF::CGltfExtrasPatch patch;
+	std::string err;
+	if (!patch.init(m_ModelBytes, err))
+	{
+		error = QString("The editor cannot write into '%1' (%2).").arg(model, fromUtf8(err));
+		return false;
+	}
+
+	// What goes where. Into the file: an edited material with its record and freshly built keys, the
+	// data of a sidecar entry as it was; out of it: the NeL keys of a material whose data moves to the
+	// sidecar. A material nobody edited keeps its meaning, and its bytes where it stays.
+	struct SExpect
+	{
+		/// The material the built keys must reconstruct; HasBuilt false for the stripped keys.
+		bool HasBuilt = false;
+		std::string Built;
+		bool StainedGlass = false;
+		/// The record they must hold (an edited material).
+		bool HasParams = false;
+		CMaterialParams Params;
+		/// The NeL members as they must read back (data moved as it was).
+		bool HasMembers = false;
+		std::string Members;
+	};
+	std::map<uint, SExpect> expected;
+	std::vector<SSidecarMaterial> sidecarMaterials;
+	bool sidecarChanged = false;
+	const std::vector<TNodeId> &top = document.topLevel();
+	// the materials of the primitives alone: the NeL data stays where it is (the sidecar's save follows)
+	for (size_t t = 0; t < top.size() && !primitivesOnly; ++t)
+	{
+		const CMaterialNode *node = document.node(top[t]);
+		// a material without a name of its own: its data stays where it is (canStoreIn kept it from moving)
+		if (!node || node->binding() == BindingUnnamed || node->binding() == BindingDuplicate)
+			continue;
+		// the material of the file the scene material is (the import's pairing), by its place there
+		const uint sceneIndex = indexOf(top[t]);
+		const sint fileIndex = sceneIndex < m_Materials.size() ? m_Materials[sceneIndex].FileIndex : -1;
+		const uint index = fileIndex >= 0 ? (uint)fileIndex : (uint)m_FileMaterialProblems.size();
+		const std::string name = toUtf8(node->name());
+		const bool edited = document.isEditedSinceLoad(top[t]);
+		const SSidecarEntry *entry = m_NelSource ? nullptr : m_Sidecar.find(name);
+		const SSidecarEntry *own = fileIndex >= 0 ? inFileEntry(index) : nullptr;
+		const bool ownData = own && own->HasNelKeys;
+		const std::string fileProblem = index < m_FileMaterialProblems.size() ? m_FileMaterialProblems[index] : std::string("it has no material of its own in the file");
+
+		if (toFile)
+		{
+			// an entry that cannot move stays in the sidecar as it was
+			SSidecarMaterial keep;
+			keep.Name = name;
+			keep.Previous = entry ? entry->Json : std::string();
+			keep.Verbatim = true;
+			NLGLTF::CJsonValue members;
+			members.parse("{}");
+			SExpect expect;
+			if (edited)
+			{
+				NL3D::CMaterial built;
+				std::vector<std::string> errors;
+				if (!buildForStorage(node->params(), built, errors))
+				{
+					m_SaveNotes << QString("The material '%1' was not written: its parameters do not build (%2). Its NeL data is kept as it was.")
+					                   .arg(node->name(), fromUtf8(errors.empty() ? std::string() : errors[0]));
+					if (entry)
+						sidecarMaterials.push_back(keep);
+					continue;
+				}
+				if (!addNelMembers(built, node->params(), members, err))
+				{
+					error = QString("The material '%1' cannot be written: %2. NeL data stores colors with 8 bits per channel: pick the color "
+					                "again in the color selector.")
+					            .arg(node->name(), fromUtf8(err));
+					return false;
+				}
+				expect.HasBuilt = true;
+				expect.Built = materialBytes(built);
+				expect.StainedGlass = node->params().bStainedGlassWindow;
+				expect.HasParams = true;
+				expect.Params = node->params();
+			}
+			else if (entry)
+			{
+				// the sidecar's data moves into the file as it is
+				nelMembersOf(entry->Json, members);
+				expect.HasMembers = true;
+				expect.Members = compactText(members);
+				if (entry->Built)
+				{
+					expect.HasBuilt = true;
+					expect.Built = materialBytes(*entry->Built);
+					expect.StainedGlass = entry->Built->getStainedGlassWindow();
+				}
+			}
+			else
+			{
+				continue;
+			}
+			if (!fileProblem.empty() || index >= patch.numMaterials() || !patch.setNelKeys(index, members, err))
+			{
+				const QString why = fromUtf8(!fileProblem.empty() ? fileProblem : err);
+				m_SaveNotes << QString("The material '%1' was not written into the model file: %2. Its NeL data is kept where it was.").arg(node->name(), why);
+				if (entry)
+					sidecarMaterials.push_back(keep);
+				continue;
+			}
+			expected[index] = expect;
+			// its sidecar entry would override the file: it goes
+			if (entry)
+				sidecarChanged = true;
+		}
+		else
+		{
+			// into the sidecar, out of the file
+			SSidecarMaterial m;
+			m.Name = name;
+			m.Params = node->params();
+			if (entry)
+				m.Previous = entry->Json;
+			if (edited)
+			{
+				std::vector<std::string> errors;
+				if (!buildForShapes(m.Params, m.Built, errors))
+				{
+					m_SaveNotes << QString("The material '%1' was not written: its parameters do not build (%2). Its NeL data is kept as it was.")
+					                   .arg(node->name(), fromUtf8(errors.empty() ? std::string() : errors[0]));
+					if (entry)
+					{
+						m.Verbatim = true;
+						sidecarMaterials.push_back(m);
+					}
+					continue;
+				}
+			}
+			else if (entry)
+			{
+				m.Verbatim = true;
+			}
+			else if (ownData)
+			{
+				// the file's data moves into the sidecar as it is
+				NLGLTF::CJsonValue members;
+				nelMembersOf(own->Json, members);
+				m.Previous = entryJsonOf(name, own->Built ? own->Built.getPtr() : nullptr, members);
+				m.Verbatim = true;
+			}
+			else
+			{
+				continue;
+			}
+			sidecarMaterials.push_back(m);
+			sidecarChanged = true;
+			if (ownData)
+			{
+				if (!patch.setNelKeys(index, NLGLTF::CJsonValue(NLGLTF::CJsonValue::Object), err))
+				{
+					m_SaveNotes << QString("The NeL data of '%1' stays in the model file too (%2); the sidecar's entry overrides it.").arg(node->name(), fromUtf8(err));
+					continue;
+				}
+				SExpect stripped;
+				expected[index] = stripped;
+			}
+		}
+	}
+	// The materials the document assigns to the primitives
+	std::map<std::pair<uint, uint>, sint> primitives;
+	{
+		QString why;
+		if (!primitiveChanges(document, patch, primitives, why))
+		{
+			error = QString("The materials of the primitives cannot be written into '%1': %2.").arg(model, why);
+			return false;
+		}
+		for (std::map<std::pair<uint, uint>, sint>::const_iterator it = primitives.begin(); it != primitives.end(); ++it)
+		{
+			if (!patch.setPrimitiveMaterial(it->first.first, it->first.second, it->second, err))
+			{
+				error = QString("The materials of the primitives cannot be written into '%1': %2.").arg(model, fromUtf8(err));
+				return false;
+			}
+		}
+	}
+	// The new model file, verified as the shape process and the editor read it
+	const bool modelChanged = !patch.edits().empty();
+	std::string newModel = m_ModelBytes;
+	if (modelChanged && !patch.apply(newModel, err))
+	{
+		error = QString("The NeL data cannot be written into '%1': %2.").arg(model, fromUtf8(err));
+		return false;
+	}
+	QString mismatch;
+	if (modelChanged)
+	{
+		std::string json;
+		NLGLTF::CJsonValue root;
+		SSidecarContent back;
+		if (!NLGLTF::gltfJsonText(newModel, json, err) || !root.parse(json, &err))
+			mismatch = QString("the written file does not read back (%1)").arg(fromUtf8(err));
+		else
+			parseModelMaterials(root, "the written model", back);
+		if (mismatch.isEmpty() && (!back.clean() || back.Entries.size() != m_InFile.Entries.size()))
+			mismatch = "the editor cannot read the materials of the written file back";
+		if (mismatch.isEmpty() && !m_NelSource)
+		{
+			CModelExtras extras;
+			NLPIPELINE::CToolLogger quiet;
+			std::vector<std::string> told;
+			if (!readModelExtrasBytes(newModel, m_Path, extras, quiet, m_Path, &told))
+				mismatch = QString("the shape process's reader refuses the written file (%1)").arg(fromUtf8(told.empty() ? std::string() : told.back()));
+		}
+		for (size_t i = 0; i < back.Entries.size() && mismatch.isEmpty(); ++i)
+		{
+			const SSidecarEntry &now = back.Entries[i];
+			std::map<uint, SExpect>::const_iterator e = expected.find((uint)i);
+			if (e == expected.end())
+			{
+				// a material that is not written: as it was
+				if (now.Json != m_InFile.Entries[i].Json)
+					mismatch = QString("material %1 changed although it was not written").arg(i);
+				continue;
+			}
+			const SExpect &x = e->second;
+			if (!x.HasBuilt && !x.HasMembers && !x.HasParams)
+			{
+				if (now.HasNelKeys)
+					mismatch = QString("material %1 keeps NeL keys that were taken out").arg(i);
+				continue;
+			}
+			if (x.HasBuilt && (!now.Built || materialBytes(*now.Built) != x.Built || now.Built->getStainedGlassWindow() != x.StainedGlass))
+				mismatch = QString("material %1 reads back with another built material than the one written").arg(i);
+			else if (x.HasParams && (!now.HasScript || !diffParams(x.Params, now.ScriptParams).empty() || now.ScriptParams.Version != x.Params.Version))
+				mismatch = QString("material %1 reads back with another nel_material_script record").arg(i);
+			else if (x.HasMembers)
+			{
+				NLGLTF::CJsonValue members;
+				nelMembersOf(now.Json, members);
+				if (compactText(members) != x.Members)
+					mismatch = QString("the NeL data of material %1 does not read back as it was moved").arg(i);
+			}
+		}
+		// every byte outside the extras of the written materials: the other members of the root and the
+		// other materials as they were, the chunks after the JSON of a .glb
+		NLGLTF::CGltfExtrasPatch again;
+		if (mismatch.isEmpty() && !again.init(newModel, err))
+			mismatch = QString("the written file does not read back (%1)").arg(fromUtf8(err));
+		if (mismatch.isEmpty() && (again.root().Members.size() != patch.root().Members.size() || again.numMaterials() != patch.numMaterials()))
+			mismatch = "the written file has another layout";
+		for (size_t r = 0; r < patch.root().Members.size() && mismatch.isEmpty(); ++r)
+		{
+			const NLGLTF::SJsonMemberSpan &a = patch.root().Members[r];
+			const NLGLTF::SJsonMemberSpan &b = again.root().Members[r];
+			if ((sint)r == patch.materialsMember() || ((sint)r == patch.meshesMember() && !primitives.empty()))
+				continue;
+			if (patch.json().compare(a.KeyBegin, a.ValueEnd - a.KeyBegin, again.json(), b.KeyBegin, b.ValueEnd - b.KeyBegin) != 0)
+				mismatch = QString("the member '%1' of the file changed").arg(fromUtf8(a.Key));
+		}
+		for (uint i = 0; i < patch.numMaterials() && mismatch.isEmpty(); ++i)
+		{
+			if (expected.count(i))
+				continue;
+			const NLGLTF::SGltfMaterialSpan &a = patch.material(i);
+			const NLGLTF::SGltfMaterialSpan &b = again.material(i);
+			if (patch.json().compare(a.Begin, a.End - a.Begin, again.json(), b.Begin, b.End - b.Begin) != 0)
+				mismatch = QString("material %1 of the file changed although it was not written").arg(i);
+		}
+		if (mismatch.isEmpty() && patch.binary()
+		    && m_ModelBytes.compare(patch.container().JsonEnd, std::string::npos, newModel, again.container().JsonEnd, std::string::npos) != 0)
+			mismatch = "the binary chunk of the .glb changed";
+		if (mismatch.isEmpty() && !primitives.empty())
+			mismatch = primitivesMismatch(patch, again, primitives);
+	}
+	if (!mismatch.isEmpty())
+	{
+		error = QString("'%1' was not saved: %2. It is as before.").arg(model, mismatch);
+		return false;
+	}
+
+	// The new sidecar: what stays and what comes in; nothing left but an empty shell: it goes
+	const QFileInfo target(fromUtf8(m_SidecarPath));
+	const bool sidecarExisted = target.exists();
+	std::string sidecarBefore;
+	if (sidecarExisted && !readFileBytes(m_SidecarPath, sidecarBefore))
+	{
+		error = QString("The sidecar '%1' cannot be read: check that it is not locked, then save again.").arg(target.filePath());
+		return false;
+	}
+	const SFileStamp sidecarStamp = SFileStamp::of(target.filePath());
+	std::string sidecarText;
+	bool deleteSidecar = false;
+	if (sidecarChanged)
+	{
+		if (!writeSidecarText(sidecarMaterials, m_KeptEntries, sidecarText, err, m_Sidecar.RootJson))
+		{
+			error = fromUtf8(err);
+			return false;
+		}
+		if (isEmptySidecarShell(sidecarText))
+		{
+			deleteSidecar = sidecarExisted;
+			if (!sidecarExisted)
+				sidecarChanged = false;
+		}
+		if (sidecarExisted && !target.isWritable())
+		{
+			error = QString("The sidecar '%1' is read-only: make it writable (or check it out), then save again.").arg(target.filePath());
+			return false;
+		}
+	}
+	if (sidecarChanged && !deleteSidecar)
+	{
+		// read back as the shape process's loader and the editor read it
+		SSidecarContent back;
+		parseSidecarText(sidecarText, "the written sidecar", back);
+		if (!back.clean())
+			mismatch = "the editor cannot read the written sidecar back";
+		for (size_t i = 0; i < sidecarMaterials.size() && mismatch.isEmpty(); ++i)
+		{
+			const SSidecarEntry *entry = back.find(sidecarMaterials[i].Name);
+			if (!entry)
+				mismatch = QString("the material '%1' is not in the written sidecar").arg(fromUtf8(sidecarMaterials[i].Name));
+			else if (sidecarMaterials[i].Verbatim && entry->Json != compactOf(sidecarMaterials[i].Previous))
+				mismatch = QString("the entry of '%1' is not as it was").arg(fromUtf8(sidecarMaterials[i].Name));
+			else if (!sidecarMaterials[i].Verbatim
+			    && (!entry->HasScript || !entry->Built || materialBytes(*entry->Built) != materialBytes(sidecarMaterials[i].Built)
+			        || !diffParams(sidecarMaterials[i].Params, entry->ScriptParams).empty()))
+				mismatch = QString("the material '%1' reads back with other values").arg(fromUtf8(sidecarMaterials[i].Name));
+		}
+		if (mismatch.isEmpty() && !sidecarMaterials.empty())
+		{
+			NLGLTF::CJsonValue json;
+			std::string why;
+			TMaterialMap loaded;
+			NLPIPELINE::CToolLogger logger;
+			if (!json.parse(sidecarText, &why) || !addSidecarMaterials(json, m_SidecarPath, loaded, logger, m_Path, false))
+				mismatch = "the shape process's loader refuses the written sidecar";
+		}
+	}
+	if (!mismatch.isEmpty())
+	{
+		error = QString("Nothing was saved: %1. '%2' and its sidecar are as before.").arg(mismatch, model);
+		return false;
+	}
+
+	// Written beside, then in place: the model first, then the sidecar; a step that fails puts back what
+	// the steps before it changed
+	const SFileStamp modelStamp = SFileStamp::of(model);
+	// the temporary files go with these objects when a step fails
+	CTempBeside modelTemp, sidecarTemp;
+	if (modelChanged && !modelTemp.write(m_Path, newModel, err))
+	{
+		error = fromUtf8(err);
+		return false;
+	}
+	if (sidecarChanged && !deleteSidecar && !sidecarTemp.write(m_SidecarPath, sidecarText, err))
+	{
+		error = fromUtf8(err);
+		return false;
+	}
+	if (modelChanged && !modelTemp.replace(err))
+	{
+		error = fromUtf8(err);
+		return false;
+	}
+	std::string restoreError;
+	if (sidecarChanged)
+	{
+		const bool done = deleteSidecar ? NLMISC::CFile::deleteFile(m_SidecarPath) : sidecarTemp.replace(err);
+		if (!done)
+		{
+			const bool restored = !modelChanged || putBack(m_Path, true, m_ModelBytes, modelStamp, restoreError);
+			error = restored ? QString("The sidecar '%1' cannot be %2 (%3): nothing was saved, '%4' is as before.")
+			                       .arg(target.filePath(), deleteSidecar ? "removed" : "replaced", fromUtf8(err), model)
+			                 : QString("The sidecar '%1' cannot be %2, and '%3' could not be put back (%4): check the disk.")
+			                       .arg(target.filePath(), deleteSidecar ? "removed" : "replaced", model, fromUtf8(restoreError));
+			return false;
+		}
+	}
+	// What is on disk now is what was written
+	std::string nowModel, nowSidecar;
+	const bool modelOk = !modelChanged || (readFileBytes(m_Path, nowModel) && nowModel == newModel);
+	const bool sidecarOk = !sidecarChanged || (deleteSidecar ? !QFileInfo::exists(target.filePath()) : readFileBytes(m_SidecarPath, nowSidecar) && nowSidecar == sidecarText);
+	if (!modelOk || !sidecarOk)
+	{
+		bool restored = !modelChanged || putBack(m_Path, true, m_ModelBytes, modelStamp, restoreError);
+		if (sidecarChanged)
+			restored = putBack(m_SidecarPath, sidecarExisted, sidecarBefore, sidecarStamp, restoreError) && restored;
+		error = restored ? QString("The files did not hold what was written after the save, and are as before now: check the disk and save again.")
+		                 : QString("The files do not hold what was written after the save, and the files from before could not be put back (%1): check the "
+		                           "disk, then save again.")
+		                       .arg(fromUtf8(restoreError));
+		return false;
+	}
+
+	// The next save starts from what is on disk now
+	if (modelChanged)
+	{
+		m_ModelBytes = newModel;
+		m_ModelStamp = SFileStamp::of(model);
+		readModelFile();
+		m_Written << model;
+		if (!primitives.empty())
+		{
+			// the import of the file on disk holds the materials its primitives use now (mapImport)
+			m_PrimitivesSaved = true;
+			m_DiskMaterials.clear();
+			const std::vector<TSceneNodeId> ids = document.sceneNodeIds();
+			for (size_t i = 0; i < ids.size(); ++i)
+			{
+				const SSceneNode *s = document.sceneNode(ids[i]);
+				for (size_t k = 0; k < s->Primitives.size(); ++k)
+				{
+					const uint index = indexOf(s->Primitives[k].Material);
+					m_DiskMaterials.insert(s->Primitives[k].Material != NoNode && index < m_Materials.size() ? m_Materials[index].FileIndex : -1);
+				}
+			}
+		}
+	}
+	if (sidecarChanged)
+	{
+		if (deleteSidecar)
+		{
+			m_Sidecar = SSidecarContent();
+			m_SaveNotes << QString("The sidecar '%1' held nothing else and was removed.").arg(target.fileName());
+		}
+		else
+		{
+			parseSidecarText(sidecarText, "the sidecar '" + m_SidecarPath + "'", m_Sidecar);
+			if (toFile)
+				m_SaveNotes << QString("The sidecar '%1' keeps what else it holds; the entries of the model's materials moved into the model file.")
+				                   .arg(target.fileName());
+		}
+		m_Written << target.filePath();
+	}
+	if (!toFile && m_SavedStorage == StorageModelFile && modelChanged)
+		m_SaveNotes << QString("The NeL data of the materials moved into the sidecar '%1' and out of '%2'.").arg(target.fileName(), fileNameOf(m_Path));
+	m_SavedStorage = m_Storage;
+	bool fileHas = false;
+	for (size_t e = 0; e < m_InFile.Entries.size(); ++e)
+		fileHas = fileHas || m_InFile.Entries[e].HasNelKeys;
+	m_BothPlaces = fileHas && m_Sidecar.Exists && !m_Sidecar.Entries.empty();
+	return true;
+}
+
+QStringList CAssimpBackend::writtenFiles() const
+{
+	return m_Written;
+}
+
+NL3D::CAnimation *CAssimpBackend::buildAnimation(const CDocument &document, int shape) const
+{
+	// The texture matrix tracks of the animated materials of the shape, from the key lists of their
+	// parameters (the model file has no animation the editor reads)
+	if (shape < 0 || shape >= (int)document.shapes().size())
+		return nullptr;
+	const SDocShape &d = document.shapes()[shape];
+	NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>((NL3D::IShape *)d.Shape);
+	if (!mesh)
+		return nullptr;
+	NL3D::CAnimation *animation = new NL3D::CAnimation();
+	uint tracks = 0;
+	for (uint m = 0; m < mesh->getNbMaterial() && m < d.Materials.size(); ++m)
+	{
+		NL3D::CMaterialBase *animated = mesh->getAnimatedMaterial(m);
+		const CMaterialNode *node = document.node(d.Materials[m]);
+		if (!animated || !node || node->kind() != NodeNel)
+			continue;
+		tracks += addTexMatTracks(*animation, node->params(), animated->Name);
+	}
+	if (tracks == 0)
+	{
+		delete animation;
+		return nullptr;
+	}
+	return animation;
+}
+
+} /* namespace NLMTLDOC */
+
+/* end of file */

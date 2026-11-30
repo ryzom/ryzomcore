@@ -235,12 +235,9 @@ const SPB2Param *findPB2Param(const std::vector<SPB2Block> &blocks, uint blockIn
 // The scene object referenced by a ref-backed PB2 param (texmap etc.), NULL when absent.
 CSceneClass *pb2RefValue(const SPB2Block &block, const SPB2Param &param);
 
-/// The On/Off bool controller (0x984b8d27) state at tick 0: state before the first key (chunk
-/// 0x0140) toggled by every key (0x0100 time) at or before 0.
-bool onOffControllerAt0(CReferenceMaker *ctrl);
-
-/// A NeL-material bool param's value at t=0: the inline constant, else a controller-backed value
-/// (an On/Off controller keyed onto the flag — e.g. bExportTextureMatrix), else the default.
+/// A NeL-material bool param's value at t=0: the inline constant, else the state at tick 0 of an
+/// On/Off controller keyed onto the flag (BUILTIN::COnOffController, e.g. bExportTextureMatrix),
+/// else the default (with a warning for an On/Off controller whose chunks are not read).
 bool resolveNelBoolAt0(const std::vector<SPB2Block> &blocks, uint block, uint16 id, bool def);
 
 // ---------------------------------------------------------------------------------------------
@@ -284,7 +281,7 @@ CSceneClass *baseObjectOf(CSceneClass *obj, std::vector<CSceneClass *> *mods = n
 CSceneClass *baseObjectOf(INode &node, std::vector<CSceneClass *> *mods = nullptr,
                           std::vector<CStorageContainer *> *modApps = nullptr);
 
-// The material reference of a node (reference 3), NULL if none.
+// The material of a node (CNodeImpl::material, reference 3), NULL if none.
 CSceneClass *materialOf(INode &node);
 
 // Node user name (utf8)

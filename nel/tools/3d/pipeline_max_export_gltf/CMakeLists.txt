@@ -12,9 +12,11 @@ SET(SHAPE_SHARED
 	../pipeline_max_export_shape/flare_build.cpp
 	../pipeline_max_export_shape/anim_build.cpp
 	../pipeline_max_export_shape/lm_scene_build.cpp
+	../pipeline_max_export_shape/material_scene.cpp
+	../pipeline_max_export_shape/max_shape_build.cpp
 )
 
-# The shape exporter's whole per-file flow (exportFile + buildShapeForNode) backs the
+# The shape exporter's whole per-file flow (exportFile + MAXSHAPE::buildNodeShape) backs the
 # nel_lmscene blob (lightmap-scene-only mode) — same guarded-main pattern; the writer's own
 # node loop keeps feeding the glTF encoder, this one only runs the --lm-scene collection.
 SET(SHAPE_MAIN ../pipeline_max_export_shape/main.cpp)
@@ -77,6 +79,7 @@ ADD_EXECUTABLE(pipeline_max_export_gltf
 TARGET_LINK_LIBRARIES(pipeline_max_export_gltf
 	pipeline_max
 	pipeline_max_export_common
+	nel_material
 	nel_gltf
 	NeL::misc
 	NeL::3d

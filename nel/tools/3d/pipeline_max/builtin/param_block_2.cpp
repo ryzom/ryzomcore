@@ -4,6 +4,7 @@
  * \date 2012-08-22 08:57GMT
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 4.8
+ * \author Claude Opus 5.5
  * CParamBlock2
  */
 
@@ -34,6 +35,7 @@
 #include <sstream>
 
 // NeL includes
+#include <nel/misc/common.h>
 
 // Project includes
 #include "control_keyframer.h"
@@ -67,6 +69,74 @@ bool CParamBlock2::SParam::typeIsRefKind(uint16 type)
 		return true;
 	}
 	return false;
+}
+
+bool CParamBlock2::typeIsFloat(uint16 type)
+{
+	switch (type & 0x07ff)
+	{
+	case TYPE_FLOAT:
+	case TYPE_ANGLE:
+	case TYPE_PCNT_FRAC:
+	case TYPE_WORLD:
+	case TYPE_COLOR_CHANNEL:
+		return true;
+	}
+	return false;
+}
+
+bool CParamBlock2::typeIsInt(uint16 type)
+{
+	switch (type & 0x07ff)
+	{
+	case TYPE_INT:
+	case TYPE_TIMEVALUE:
+	case TYPE_RADIOBTN_INDEX:
+		return true;
+	}
+	return false;
+}
+
+bool CParamBlock2::typeIsColor(uint16 type)
+{
+	switch (type & 0x07ff)
+	{
+	case TYPE_RGBA:
+	case TYPE_POINT3:
+	case TYPE_HSV:
+		return true;
+	}
+	return false;
+}
+
+bool CParamBlock2::typeOfScriptKeyword(const std::string &keyword, uint16 &type)
+{
+	std::string n = NLMISC::toLowerAscii(keyword);
+	bool tab = false;
+	if (n.size() > 3 && n.substr(n.size() - 3) == "tab")
+	{
+		tab = true;
+		n = n.substr(0, n.size() - 3);
+	}
+	uint16 c;
+	if (n == "boolean") c = TYPE_BOOL;
+	else if (n == "integer") c = TYPE_INT;
+	else if (n == "float") c = TYPE_FLOAT;
+	else if (n == "color") c = TYPE_RGBA;
+	else if (n == "percent") c = TYPE_PCNT_FRAC;
+	else if (n == "texturemap") c = TYPE_TEXMAP;
+	else if (n == "string") c = TYPE_STRING;
+	else if (n == "filename") c = TYPE_FILENAME;
+	else if (n == "worldunits") c = TYPE_WORLD;
+	else if (n == "angle") c = TYPE_ANGLE;
+	else if (n == "point3") c = TYPE_POINT3;
+	else if (n == "material") c = TYPE_MTL;
+	else if (n == "node") c = TYPE_NODE;
+	else if (n == "bitmap") c = TYPE_BITMAP;
+	else if (n == "maxobject") c = TYPE_REFTARG;
+	else return false;
+	type = (uint16)(c | (tab ? TYPE_TAB_FLAG : 0));
+	return true;
 }
 
 CParamBlock2::CParamBlock2(CScene *scene) : CReferenceTarget(scene),
@@ -154,8 +224,9 @@ static void decodeParamRecord(CParamBlock2::SParam &p, CStorageRaw *raw, size_t 
 	{
 		// Tab: after the record flag byte, u32 count then per-element (u8 flag + value).
 		// Max 3 tabs often have record flag 0x00 (not 0x40); count still follows at payload[0].
+		const uint8 *base0 = nlVectorData(raw->Value);
 		const uint8 *q = payload;
-		const uint8 *end = nlVectorData(raw->Value) + raw->Value.size();
+		const uint8 *end = base0 + raw->Value.size();
 		// Modern puts the record flag at [hdr-1] and count at payload start. Max 3 tabs put
 		// count at payload start too (flag at [hdr-1] is 0x00). Same walk for both.
 		if (q + 4 <= end)
@@ -163,31 +234,76 @@ static void decodeParamRecord(CParamBlock2::SParam &p, CStorageRaw *raw, size_t 
 			uint32 count;
 			memcpy(&count, q, 4);
 			q += 4;
+			p.TabCount = count;
 			const uint16 base = p.baseType();
-			const uint elemSize = (base == CParamBlock2::TYPE_RGBA
-				|| base == CParamBlock2::TYPE_POINT3
-				|| base == CParamBlock2::TYPE_HSV) ? 12u : 4u;
-			for (uint32 e = 0; e < count && q + 1 + elemSize <= end; ++e)
+			if (base == CParamBlock2::TYPE_STRING || base == CParamBlock2::TYPE_FILENAME)
 			{
-				++q; // element flag
-				if (elemSize == 4)
+				// Variable-size elements: u8 flag, sint32 size including the terminator (-1 = a
+				// null string, no bytes follow), bytes.
+				uint32 e = 0;
+				for (; e < count && q + 5 <= end; ++e)
 				{
-					sint32 iv; float fv;
-					memcpy(&iv, q, 4);
-					memcpy(&fv, q, 4);
-					p.TabI.push_back(iv);
-					p.TabF.push_back(fv);
+					p.TabFlags.push_back(*q);
+					++q;
+					p.TabOff.push_back((uint32)(q - base0));
+					sint32 size;
+					memcpy(&size, q, 4);
+					q += 4;
+					if (size < 0)
+					{
+						p.TabS.push_back(std::string());
+						p.TabSNull.push_back(1);
+						continue;
+					}
+					if ((size_t)(end - q) < (size_t)size) break;
+					std::string s((const char *)q, (size_t)size);
+					while (!s.empty() && s[s.size() - 1] == '\0') s.resize(s.size() - 1);
+					p.TabS.push_back(s);
+					p.TabSNull.push_back(0);
+					q += size;
 				}
-				else
+				p.TabComplete = e == count && q == end;
+				if (!p.TabComplete)
 				{
-					float fv[3];
-					memcpy(fv, q, 12);
-					p.TabF.push_back(fv[0]);
-					p.TabF.push_back(fv[1]);
-					p.TabF.push_back(fv[2]);
-					p.TabI.push_back(0);
+					// Keep the element lists aligned when the walk stopped inside an element.
+					p.TabFlags.resize(p.TabS.size());
+					p.TabOff.resize(p.TabS.size());
 				}
-				q += elemSize;
+			}
+			else
+			{
+				const uint elemSize = (base == CParamBlock2::TYPE_RGBA
+				                          || base == CParamBlock2::TYPE_POINT3
+				                          || base == CParamBlock2::TYPE_HSV)
+				    ? 12u
+				    : 4u;
+				uint32 e = 0;
+				for (; e < count && q + 1 + elemSize <= end; ++e)
+				{
+					p.TabFlags.push_back(*q);
+					++q; // element flag
+					p.TabOff.push_back((uint32)(q - base0));
+					if (elemSize == 4)
+					{
+						sint32 iv;
+						float fv;
+						memcpy(&iv, q, 4);
+						memcpy(&fv, q, 4);
+						p.TabI.push_back(iv);
+						p.TabF.push_back(fv);
+					}
+					else
+					{
+						float fv[3];
+						memcpy(fv, q, 12);
+						p.TabF.push_back(fv[0]);
+						p.TabF.push_back(fv[1]);
+						p.TabF.push_back(fv[2]);
+						p.TabI.push_back(0);
+					}
+					q += elemSize;
+				}
+				p.TabComplete = e == count && q == end;
 			}
 			p.HasConstant = true;
 		}
@@ -245,6 +361,7 @@ static void decodeParamRecord(CParamBlock2::SParam &p, CStorageRaw *raw, size_t 
 			{
 				uint32 len;
 				memcpy(&len, payload, 4);
+				p.StringNull = len == 0xffffffffu;
 				if (len > payloadSize - 4) len = (uint32)(payloadSize - 4);
 				std::string s((const char *)payload + 4, len);
 				while (!s.empty() && s[s.size() - 1] == '\0') s.resize(s.size() - 1);
@@ -390,13 +507,143 @@ CReferenceMaker *CParamBlock2::refValue(uint16 id) const
 	return refValue(*p);
 }
 
+CSceneClass *CParamBlock2::tabReference(uint16 id, uint index) const
+{
+	const SParam *p = findParam(id);
+	if (!p || !p->IsTab || !SParam::typeIsRefKind(p->baseType()) || index >= p->TabI.size()) return nullptr;
+	const sint32 storageIndex = p->TabI[index];
+	if (storageIndex < 0 || !container() || (uint32)storageIndex >= container()->storageObjectCount()) return nullptr;
+	return container()->getByStorageIndex((uint32)storageIndex);
+}
+
+void CParamBlock2::positionalBlocks(const CReferenceMaker *obj, std::vector<CParamBlock2 *> &out)
+{
+	out.clear();
+	for (uint r = 0; obj && r < obj->nbReferences(); ++r)
+	{
+		CSceneClass *ref = obj->getReference(r);
+		if (!ref || ref->classDesc()->superClassId() != SuperClassId) continue;
+		CParamBlock2 *pb2 = dynamic_cast<CParamBlock2 *>(ref);
+		if (pb2 && (pb2->declaredParamCount() != 0 || !pb2->params().empty())) out.push_back(pb2);
+	}
+}
+
+CParamBlock2 *CParamBlock2::positionalBlockById(const CReferenceMaker *obj, uint16 blockId)
+{
+	std::vector<CParamBlock2 *> blocks;
+	positionalBlocks(obj, blocks);
+	for (size_t i = 0; i < blocks.size(); ++i)
+		if (blocks[i]->hasHeader() && blocks[i]->blockId() == blockId) return blocks[i];
+	return nullptr;
+}
+
 // ---------------------------------------------------------------------------------------------
 // In-place modify: rewrite the value bytes inside the owning 0x000e chunk. The record's opaque
 // header bytes and everything else are untouched, so a modified block still roundtrips through
 // build byte-exactly except for the changed value.
 
+std::string CParamBlock2::paramLabel(const SParam &p) const
+{
+	return NLMISC::toString("parameter %u (type 0x%x) of block %u", (uint32)p.Id, (uint32)p.Type, (uint32)m_BlockId);
+}
+
+namespace {
+
+// A stored string { u32 length with the terminator, characters without NUL, NUL } or { 0xffffffff }
+// that ends exactly at end; why otherwise
+bool stringCanonical(const std::vector<uint8> &v, size_t at, size_t end, std::string &why)
+{
+	if (at + 4 > end)
+	{
+		why = "the record ends inside the length of its string";
+		return false;
+	}
+	uint32 len;
+	memcpy(&len, &v[at], 4);
+	const size_t rest = end - at - 4;
+	if (len == 0xffffffffu)
+	{
+		if (rest == 0) return true;
+		why = NLMISC::toString("the null string is followed by %u bytes", (uint32)rest);
+		return false;
+	}
+	if ((size_t)len != rest)
+	{
+		why = NLMISC::toString("the length of the string says %u bytes and %u follow it", len, (uint32)rest);
+		return false;
+	}
+	if (len == 0 || v[end - 1] != 0)
+	{
+		why = "the string has no terminating NUL";
+		return false;
+	}
+	for (size_t i = at + 4; i + 1 < end; ++i)
+	{
+		if (v[i] == 0)
+		{
+			why = NLMISC::toString("the string has a NUL at character %u of %u", (uint32)(i - at - 4), len - 1);
+			return false;
+		}
+	}
+	return true;
+}
+
+} /* anonymous namespace */
+
+bool CParamBlock2::recordCanonical(const SParam &p, std::string &why) const
+{
+	const std::vector<uint8> &v = p.Chunk->Value;
+	const uint16 bt = p.baseType();
+	std::string what;
+	if (p.IsTab)
+	{
+		if (!p.TabComplete) what = "its elements were not all read up to the end of the record";
+		else if (bt == TYPE_STRING || bt == TYPE_FILENAME)
+		{
+			for (size_t e = 0; e < p.TabOff.size() && what.empty(); ++e)
+			{
+				const size_t end = e + 1 < p.TabOff.size() ? (size_t)p.TabOff[e + 1] - 1 : v.size();
+				std::string elem;
+				if (!stringCanonical(v, p.TabOff[e], end, elem)) what = NLMISC::toString("element %u: ", (uint32)e) + elem;
+			}
+		}
+	}
+	else if (bt == TYPE_STRING || bt == TYPE_FILENAME)
+	{
+		stringCanonical(v, p.PayloadOff, v.size(), what);
+	}
+	else
+	{
+		const uint size = (bt == TYPE_RGBA || bt == TYPE_POINT3 || bt == TYPE_HSV) ? 12 : 4;
+		if (p.PayloadOff + size != v.size())
+			what = NLMISC::toString("the record holds %u bytes after its header where its value takes %u", (uint32)(v.size() - p.PayloadOff), size);
+	}
+	if (what.empty()) return true;
+	why = paramLabel(p) + ": " + what + "; the edit would not write the record back in the form it was read";
+	return false;
+}
+
+bool CParamBlock2::canWrite(uint16 id, std::string &why) const
+{
+	if (!layoutVersionKnown(why)) return false;
+	const SParam *p = findParam(id);
+	if (!p || !p->Chunk)
+	{
+		why = NLMISC::toString("no stored parameter %u in block %u", (uint32)id, (uint32)m_BlockId);
+		return false;
+	}
+	if (!p->HasConstant)
+	{
+		why = paramLabel(*p) + " has no stored value (a controller drives it)";
+		return false;
+	}
+	return recordCanonical(*p, why);
+}
+
 bool CParamBlock2::setFloat(uint16 id, float v)
 {
+	std::string why;
+	if (!canWrite(id, why)) return false;
 	SParam *p = findParamMutable(id);
 	if (!p || p->IsTab || !p->HasConstant || !p->Chunk) return false;
 	switch (p->baseType())
@@ -418,6 +665,8 @@ bool CParamBlock2::setFloat(uint16 id, float v)
 
 bool CParamBlock2::setInt(uint16 id, sint32 v)
 {
+	std::string why;
+	if (!canWrite(id, why)) return false;
 	SParam *p = findParamMutable(id);
 	if (!p || p->IsTab || !p->HasConstant || !p->Chunk) return false;
 	switch (p->baseType())
@@ -438,6 +687,8 @@ bool CParamBlock2::setInt(uint16 id, sint32 v)
 
 bool CParamBlock2::setBool(uint16 id, bool v)
 {
+	std::string why;
+	if (!canWrite(id, why)) return false;
 	SParam *p = findParamMutable(id);
 	if (!p || p->IsTab || !p->HasConstant || !p->Chunk) return false;
 	if (p->baseType() != TYPE_BOOL) return false;
@@ -451,6 +702,8 @@ bool CParamBlock2::setBool(uint16 id, bool v)
 
 bool CParamBlock2::setColor(uint16 id, const float c[3])
 {
+	std::string why;
+	if (!canWrite(id, why)) return false;
 	SParam *p = findParamMutable(id);
 	if (!p || p->IsTab || !p->HasConstant || !p->Chunk) return false;
 	switch (p->baseType())
@@ -468,12 +721,292 @@ bool CParamBlock2::setColor(uint16 id, const float c[3])
 	return true;
 }
 
+bool CParamBlock2::stringToUtf8(const std::string &bytes, std::string &out)
+{
+	out.clear();
+	for (std::string::size_type i = 0; i < bytes.size(); ++i)
+		if ((uint8)bytes[i] >= 0x80 || bytes[i] == '\0') return false;
+	out = bytes;
+	return true;
+}
+
+// Replace the payload of a STRING / FILENAME record: { u32 length including the terminator,
+// bytes, 0 }, or { 0xffffffff } for a null string. Everything before the payload (the record
+// header and flag byte) is kept.
+bool CParamBlock2::writeStringPayload(SParam &p, const std::string &bytes, bool null)
+{
+	if (!p.Chunk || p.PayloadOff < PMB_PB2_PARAM_HDR_MAX3 || p.PayloadOff + 4 > p.Chunk->Value.size()) return false;
+	std::vector<uint8> &v = p.Chunk->Value;
+	v.resize(p.PayloadOff);
+	uint32 len = null ? 0xffffffffu : (uint32)(bytes.size() + 1);
+	v.push_back((uint8)(len & 0xff));
+	v.push_back((uint8)((len >> 8) & 0xff));
+	v.push_back((uint8)((len >> 16) & 0xff));
+	v.push_back((uint8)((len >> 24) & 0xff));
+	if (!null)
+	{
+		v.insert(v.end(), bytes.begin(), bytes.end());
+		v.push_back(0);
+	}
+	p.S = null ? std::string() : bytes;
+	p.StringNull = null;
+	return true;
+}
+
+bool CParamBlock2::setString(uint16 id, const std::string &utf8, std::string &err)
+{
+	SParam *p = findParamMutable(id);
+	if (!p)
+	{
+		err = "no parameter " + NLMISC::toString(id) + " in this block";
+		return false;
+	}
+	if (p->IsTab || (p->baseType() != TYPE_STRING && p->baseType() != TYPE_FILENAME))
+	{
+		err = "parameter " + NLMISC::toString(id) + " is not a string";
+		return false;
+	}
+	if (!p->HasConstant || !p->Chunk || p->PayloadOff == 0)
+	{
+		err = "parameter " + NLMISC::toString(id) + " has no stored string value (it is animated or empty)";
+		return false;
+	}
+	if (!canWrite(id, err)) return false;
+	for (std::string::size_type i = 0; i < utf8.size(); ++i)
+	{
+		if (utf8[i] == '\0')
+		{
+			err = "the string contains a NUL character";
+			return false;
+		}
+		if ((uint8)utf8[i] >= 0x80)
+		{
+			err = "the string contains characters outside 7-bit ASCII: .max strings of this kind are 8-bit text in the code page of the machine that saved the file, which the file does not record; use ASCII characters only";
+			return false;
+		}
+	}
+	const bool null = utf8.empty() && p->StringNull;
+	if (!writeStringPayload(*p, utf8, null))
+	{
+		err = "parameter " + NLMISC::toString(id) + " has an unexpected record layout";
+		return false;
+	}
+	return true;
+}
+
+bool CParamBlock2::setStringRaw(uint16 id, const std::string &bytes, bool null, std::string &err)
+{
+	SParam *p = findParamMutable(id);
+	if (!p || p->IsTab || (p->baseType() != TYPE_STRING && p->baseType() != TYPE_FILENAME) || !p->HasConstant || !p->Chunk || p->PayloadOff == 0)
+	{
+		err = "parameter " + NLMISC::toString(id) + " is not a stored string";
+		return false;
+	}
+	if (!canWrite(id, err)) return false;
+	if (bytes.find('\0') != std::string::npos)
+	{
+		err = "the string contains a NUL character";
+		return false;
+	}
+	if (null && !bytes.empty())
+	{
+		err = "a null string has no characters";
+		return false;
+	}
+	if (!writeStringPayload(*p, bytes, null))
+	{
+		err = "parameter " + NLMISC::toString(id) + " has an unexpected record layout";
+		return false;
+	}
+	return true;
+}
+
+CParamBlock2::SParam *CParamBlock2::findTabElement(uint16 id, uint index, uint elemSize)
+{
+	std::string why;
+	if (!canWrite(id, why)) return nullptr;
+	SParam *p = findParamMutable(id);
+	if (!p || !p->IsTab || !p->Chunk || !p->TabComplete) return nullptr;
+	if (index >= p->TabOff.size() || index >= p->TabFlags.size()) return nullptr;
+	if ((p->TabFlags[index] & 0x40) == 0) return nullptr; // not an inline constant element
+	if (p->TabOff[index] + elemSize > p->Chunk->Value.size()) return nullptr;
+	return p;
+}
+
+bool CParamBlock2::setTabBool(uint16 id, uint index, bool v)
+{
+	const SParam *q = findParam(id);
+	if (!q || q->baseType() != TYPE_BOOL) return false;
+	SParam *p = findTabElement(id, index, 4);
+	if (!p) return false;
+	sint32 iv = v ? 1 : 0;
+	memcpy(nlVectorData(p->Chunk->Value) + p->TabOff[index], &iv, 4);
+	p->TabI[index] = iv;
+	memcpy(&p->TabF[index], &iv, 4);
+	return true;
+}
+
+bool CParamBlock2::setTabInt(uint16 id, uint index, sint32 v)
+{
+	const SParam *q = findParam(id);
+	if (!q) return false;
+	switch (q->baseType())
+	{
+	case TYPE_INT:
+	case TYPE_TIMEVALUE:
+	case TYPE_RADIOBTN_INDEX:
+		break;
+	default:
+		return false;
+	}
+	SParam *p = findTabElement(id, index, 4);
+	if (!p) return false;
+	memcpy(nlVectorData(p->Chunk->Value) + p->TabOff[index], &v, 4);
+	p->TabI[index] = v;
+	memcpy(&p->TabF[index], &v, 4);
+	return true;
+}
+
+bool CParamBlock2::setTabFloat(uint16 id, uint index, float v)
+{
+	const SParam *q = findParam(id);
+	if (!q) return false;
+	switch (q->baseType())
+	{
+	case TYPE_FLOAT:
+	case TYPE_ANGLE:
+	case TYPE_PCNT_FRAC:
+	case TYPE_WORLD:
+	case TYPE_COLOR_CHANNEL:
+		break;
+	default:
+		return false;
+	}
+	SParam *p = findTabElement(id, index, 4);
+	if (!p) return false;
+	memcpy(nlVectorData(p->Chunk->Value) + p->TabOff[index], &v, 4);
+	p->TabF[index] = v;
+	memcpy(&p->TabI[index], &v, 4);
+	return true;
+}
+
+bool CParamBlock2::setTabColor(uint16 id, uint index, const float c[3])
+{
+	const SParam *q = findParam(id);
+	if (!q) return false;
+	switch (q->baseType())
+	{
+	case TYPE_RGBA:
+	case TYPE_POINT3:
+	case TYPE_HSV:
+		break;
+	default:
+		return false;
+	}
+	SParam *p = findTabElement(id, index, 12);
+	if (!p || p->TabF.size() < (size_t)(index + 1) * 3) return false;
+	memcpy(nlVectorData(p->Chunk->Value) + p->TabOff[index], c, 12);
+	p->TabF[index * 3] = c[0];
+	p->TabF[index * 3 + 1] = c[1];
+	p->TabF[index * 3 + 2] = c[2];
+	return true;
+}
+
+bool CParamBlock2::setTabRefIndex(uint16 id, uint index, sint32 storageIndex)
+{
+	const SParam *q = findParam(id);
+	if (!q || !SParam::typeIsRefKind(q->baseType())) return false;
+	// -1 or an object of this scene: anything else would point the element at nothing
+	if (storageIndex != -1 && (storageIndex < 0 || !container() || (uint32)storageIndex >= container()->storageObjectCount())) return false;
+	SParam *p = findTabElement(id, index, 4);
+	if (!p) return false;
+	memcpy(nlVectorData(p->Chunk->Value) + p->TabOff[index], &storageIndex, 4);
+	p->TabI[index] = storageIndex;
+	memcpy(&p->TabF[index], &storageIndex, 4);
+	return true;
+}
+
+CStorageContainer *CParamBlock2::bitmapContainer(uint16 id) const
+{
+	const SParam *p = findParam(id);
+	if (!p || p->IsTab || p->baseType() != TYPE_BITMAP || !p->Chunk) return nullptr;
+	const TStorageObjectContainer &orphans = orphanedChunks();
+	for (TStorageObjectConstIt it = orphans.begin(); it != orphans.end(); ++it)
+	{
+		if (it->second != p->Chunk) continue;
+		++it;
+		if (it == orphans.end() || it->first != 0x0003) return nullptr;
+		return dynamic_cast<CStorageContainer *>(it->second);
+	}
+	return nullptr;
+}
+
 bool CParamBlock2::selfTestReencode(std::string &err) const
 {
 	for (std::vector<SParam>::const_iterator it = m_Params.begin(); it != m_Params.end(); ++it)
 	{
 		const SParam &p = *it;
-		if (p.IsTab || !p.HasConstant || !p.Chunk) continue;
+		if (!p.HasConstant || !p.Chunk) continue;
+		const uint16 bt = p.baseType();
+		if (p.IsTab)
+		{
+			// Every decoded element written back from its decoded value must give the stored bytes.
+			if (!p.TabComplete) continue;
+			const std::vector<uint8> &v = p.Chunk->Value;
+			bool ok = true;
+			if (bt == TYPE_STRING || bt == TYPE_FILENAME)
+			{
+				for (size_t e = 0; ok && e < p.TabS.size(); ++e)
+				{
+					std::vector<uint8> enc;
+					sint32 size = p.TabSNull[e] ? -1 : (sint32)(p.TabS[e].size() + 1);
+					for (uint k = 0; k < 4; ++k) enc.push_back((uint8)((uint32)size >> (8 * k)));
+					if (!p.TabSNull[e])
+					{
+						enc.insert(enc.end(), p.TabS[e].begin(), p.TabS[e].end());
+						enc.push_back(0);
+					}
+					ok = p.TabOff[e] + enc.size() <= v.size() && memcmp(&enc[0], &v[p.TabOff[e]], enc.size()) == 0;
+				}
+			}
+			else
+			{
+				const uint elemSize = (bt == TYPE_RGBA || bt == TYPE_POINT3 || bt == TYPE_HSV) ? 12u : 4u;
+				for (size_t e = 0; ok && e < p.TabOff.size(); ++e)
+				{
+					if (elemSize == 4) ok = memcmp(&p.TabI[e], &v[p.TabOff[e]], 4) == 0;
+					else ok = memcmp(&p.TabF[e * 3], &v[p.TabOff[e]], 12) == 0;
+				}
+			}
+			if (!ok)
+			{
+				std::stringstream ss;
+				ss << "tab param 0x" << std::hex << p.Id << " type 0x" << p.Type << " element re-encode mismatch";
+				err = ss.str();
+				return false;
+			}
+			continue;
+		}
+		if (bt == TYPE_STRING || bt == TYPE_FILENAME)
+		{
+			if (p.PayloadOff == 0) continue;
+			std::vector<uint8> enc(p.Chunk->Value.begin(), p.Chunk->Value.begin() + p.PayloadOff);
+			uint32 len = p.StringNull ? 0xffffffffu : (uint32)(p.S.size() + 1);
+			for (uint k = 0; k < 4; ++k) enc.push_back((uint8)(len >> (8 * k)));
+			if (!p.StringNull)
+			{
+				enc.insert(enc.end(), p.S.begin(), p.S.end());
+				enc.push_back(0);
+			}
+			if (enc != p.Chunk->Value)
+			{
+				std::stringstream ss;
+				ss << "string param 0x" << std::hex << p.Id << " re-encode mismatch";
+				err = ss.str();
+				return false;
+			}
+			continue;
+		}
 		uint sz = 0;
 		uint8 buf[12];
 		switch (p.baseType())

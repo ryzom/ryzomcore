@@ -3,6 +3,7 @@
  * \brief CScene
  * \date 2012-08-18 19:25GMT
  * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
  * CScene
  */
 
@@ -112,8 +113,15 @@ public:
 
 	/// Use while parsing to get an object by it's index
 	CSceneClass *getByStorageIndex(uint32 index) const;
-	/// Use while building to get an index for an object
+	/// Use while building to get an index for an object. Throws EStorage (after a warning that
+	/// names the object) for an object that is not in the container.
 	uint32 getOrCreateStorageIndex(CSceneClass *storageObject);
+	/// The storage index of an object while the scene is parsed (from the index parse makes of the
+	/// objects in storage order), for edits that write a raw storage index (TEXMAP_TAB elements) and
+	/// the checks of a material assignment. False when the object is not in the container.
+	bool findStorageIndex(const CSceneClass *storageObject, uint32 &index) const;
+	/// Number of objects in storage order
+	inline uint32 storageObjectCount() const { return (uint32)m_StorageObjectByIndex.size(); }
 
 	/// TODO: Evaluate the references tree to build new indexes.
 

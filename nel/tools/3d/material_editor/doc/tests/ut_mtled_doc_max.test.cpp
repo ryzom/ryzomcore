@@ -1,0 +1,743 @@
+/**
+ * \file ut_mtled_doc_max.test.cpp
+ * \brief .max files: the material tree against the scene, the parameters against the exporter's
+ * extraction, every material built from the document byte-equal to the one in the built shape, an
+ * edited parameter in the built material and in rebuilt shapes, and an undone edit giving the shapes
+ * of the load again. The in-repository sample always runs; the corpus files need NEL_GRAPHICS_DIR.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include <QFile>
+#include <QPointer>
+#include <QTimer>
+#include <QUndoStack>
+
+#include <gtest/gtest.h>
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <thread>
+
+#include <nel/3d/material.h>
+#include <nel/3d/mesh_base.h>
+#include <nel/3d/seg_remanence_shape.h>
+#include <nel/3d/water_shape.h>
+#include <nel/pipeline/asset_paths.h>
+
+#include "doc/document.h"
+#include "doc/session.h"
+#include "doc/sidecar.h"
+
+#include "doc_test_util.h"
+
+#ifdef NL_MTLED_WITH_MAX
+
+#include "doc/backend_max.h"
+
+#include "../../../pipeline_max_export_shape/material_build.h"
+#include "../../../pipeline_max_export_shape/material_scene.h"
+
+using namespace NLMTL;
+using namespace NLMTLDOC;
+using namespace MTLEDTEST;
+
+namespace {
+
+const std::string s_Street = std::string(NEL_REPO_SOURCE) + "nel/samples/3d/cluster_viewer/max/street.max";
+
+/// The nodes of a .max document against the scene, the materials built from it against the shapes
+void checkMaxDocument(CDocument *doc, uint &nelNodes, uint &places)
+{
+	CMaxBackend *backend = dynamic_cast<CMaxBackend *>(doc->backend());
+	ASSERT_TRUE(backend);
+	const std::vector<TNodeId> ids = doc->nodeIds();
+	for (size_t i = 0; i < ids.size(); ++i)
+	{
+		const CMaterialNode *n = doc->node(ids[i]);
+		PIPELINE::MAX::CSceneClass *mtl = backend->sceneMaterial(ids[i]);
+		ASSERT_TRUE(mtl) << ids[i];
+		EXPECT_EQ(fromUtf8(MATBUILD::materialName(mtl)), n->name());
+		if (n->kind() == NodeNel)
+		{
+			++nelNodes;
+			NLMTL::CMaterialParams extracted;
+			std::vector<std::string> messages;
+			ASSERT_TRUE(MATBUILD::extractNelMaterial(mtl, extracted, messages));
+			EXPECT_TRUE(extracted == n->params()) << "material '" << toUtf8(n->name()) << "': the parameters are not the exporter's";
+		}
+		else if (n->kind() == NodeMultiSub)
+		{
+			EXPECT_TRUE(MATSCENE::isMultiMaterial(mtl));
+			std::vector<PIPELINE::MAX::CSceneClass *> subs;
+			std::vector<sint> slotIndices;
+			MATSCENE::compactSubMaterials(mtl, subs, &slotIndices);
+			ASSERT_EQ(subs.size(), n->subSlots().size());
+			for (size_t k = 0; k < subs.size(); ++k)
+			{
+				EXPECT_EQ(subs[k], backend->sceneMaterial(n->subSlots()[k].Child));
+				EXPECT_EQ(slotIndices[k], n->subSlots()[k].Slot);
+			}
+		}
+	}
+	// Built from the document, nothing edited: the material of the built shape
+	for (size_t s = 0; s < doc->shapes().size(); ++s)
+	{
+		const SDocShape &shape = doc->shapes()[s];
+		SCOPED_TRACE(toUtf8(shape.Name));
+		if (!shape.Shape)
+			continue;
+		NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>(shape.Shape.getPtr());
+		NL3D::CSegRemanenceShape *remanence = dynamic_cast<NL3D::CSegRemanenceShape *>(shape.Shape.getPtr());
+		for (size_t m = 0; m < shape.Materials.size(); ++m)
+		{
+			if (shape.Materials[m] == NoNode)
+				continue;
+			NL3D::CMaterial built;
+			QString error;
+			ASSERT_TRUE(doc->buildMaterial(shape.Materials[m], TexturesAsExported, built, &error)) << error.toStdString();
+			const NL3D::CMaterial *inShape = mesh ? &mesh->getMaterial((uint)m) : (remanence ? &remanence->getMaterial() : nullptr);
+			ASSERT_TRUE(inShape);
+			EXPECT_TRUE(materialBytes(built) == materialBytes(*inShape)) << "material " << m << " differs from the shape's";
+			++places;
+		}
+	}
+}
+
+class CUTMtledDocMaxCorpus : public testing::Test
+{
+protected:
+	void SetUp() override
+	{
+		m_Graphics = graphicsDir();
+		if (m_Graphics.empty())
+			GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+		m_Root = NLPIPELINE::CAssetPaths::findProjectRoot(m_Graphics);
+	}
+
+	bool init(CSession &session)
+	{
+		session.setProbing(false);
+		QString error;
+		bool ok = session.useProject(QString::fromStdString(m_Root), QString::fromStdString(m_Graphics), &error);
+		EXPECT_TRUE(ok) << error.toStdString();
+		return ok;
+	}
+
+	CDocument *open(CSession &session, const char *rel)
+	{
+		CDocument *doc = session.open(QString::fromStdString(m_Graphics + rel), OpenBlocking);
+		EXPECT_TRUE(doc && doc->isLoaded()) << rel << ": " << (doc ? doc->lastMessage().toStdString() : std::string());
+		return doc && doc->isLoaded() ? doc : nullptr;
+	}
+
+	std::string m_Graphics;
+	std::string m_Root;
+};
+
+// Representative files of the public graphics repository (the list of ut_max_shape_build.test.cpp)
+#define CORPUS_STATIC_MESH "landscape/water/datasreusable/chute/chutea.max"
+#define CORPUS_MULTI_SUB "stuff/fyros/decors/constructions/ambassadekalab/fy_cn_ambassykalab_a_nocluster.max"
+#define CORPUS_SKINNED "stuff/fyros/agents/actors/male/fy_hom_armor01.max"
+#define CORPUS_MULTI_LOD "stuff/fyros/decors/vegetations/fy_s1_baobab_a.max"
+#define CORPUS_WATER "landscape/water/meshes/desert/waterfyrosoasis.max"
+#define CORPUS_WATERFALL "landscape/ligo/jungle/max/zonematerial-jungle-2_waterfall.max"
+#define CORPUS_XREF "stuff/fyros/decors/constructions/fy_cn_hall_conseil/fy_hall_conseil.max"
+
+} // namespace
+
+TEST(CUTMtledDocMax, StreetSample)
+{
+	CScratchProject project("doc_max_street");
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	CDocument *doc = session.open(QString::fromStdString(s_Street), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	EXPECT_EQ(DocumentMax, doc->kind());
+	EXPECT_FALSE(doc->shapes().empty());
+	uint nel = 0, places = 0;
+	checkMaxDocument(doc, nel, places);
+	// The sample's nodes have no material: each shape has the default material, which no node is
+	for (size_t s = 0; s < doc->shapes().size(); ++s)
+	{
+		EXPECT_TRUE(doc->shapes()[s].Shape);
+		for (size_t m = 0; m < doc->shapes()[s].Materials.size(); ++m)
+			EXPECT_EQ(NoNode, doc->shapes()[s].Materials[m]);
+	}
+	// The file can be saved; without an edit there is nothing to write
+	EXPECT_TRUE(doc->capabilities().CanSave);
+	QString error;
+	EXPECT_EQ(SaveNothingToDo, doc->save(SaveOverwrite, &error));
+	// It holds its materials itself: no choice of where the NeL data goes, with the reason
+	EXPECT_FALSE(doc->capabilities().CanChooseStorage);
+	EXPECT_FALSE(doc->metadataStorage().Applies);
+	EXPECT_FALSE(doc->setMetadataStorage(true, &error));
+	EXPECT_EQ(doc->capabilities().ChooseStorageUnavailable, error);
+	EXPECT_TRUE(error.contains("holds its NeL materials itself")) << error.toStdString();
+	EXPECT_FALSE(doc->isDirty());
+	// A revert loads it again
+	ASSERT_TRUE(doc->revert(&error)) << error.toStdString();
+	EXPECT_TRUE(doc->isLoaded());
+}
+
+TEST_F(CUTMtledDocMaxCorpus, RepresentativeFiles)
+{
+	const char *files[] = { CORPUS_STATIC_MESH, CORPUS_MULTI_SUB, CORPUS_SKINNED, CORPUS_MULTI_LOD, CORPUS_WATER, CORPUS_WATERFALL, CORPUS_XREF };
+	CSession session;
+	ASSERT_TRUE(init(session));
+	uint nelTotal = 0;
+	for (size_t f = 0; f < sizeof(files) / sizeof(files[0]); ++f)
+	{
+		SCOPED_TRACE(files[f]);
+		CDocument *doc = open(session, files[f]);
+		if (!doc)
+			continue;
+		EXPECT_FALSE(doc->topLevel().empty());
+		uint nel = 0, places = 0;
+		checkMaxDocument(doc, nel, places);
+		nelTotal += nel;
+		std::map<std::string, uint> kinds;
+		const std::vector<TNodeId> all = doc->nodeIds();
+		for (size_t i = 0; i < all.size(); ++i)
+			++kinds[nodeKindName(doc->node(all[i])->kind())];
+		std::cout << files[f] << ':';
+		for (std::map<std::string, uint>::const_iterator it = kinds.begin(); it != kinds.end(); ++it)
+			std::cout << ' ' << it->second << ' ' << it->first;
+		std::cout << ", " << doc->shapes().size() << " shapes, " << places << " material places" << std::endl;
+		const std::string file = files[f];
+		if (file == CORPUS_WATER)
+		{
+			bool water = false;
+			for (size_t s = 0; s < doc->shapes().size(); ++s)
+				water = water || doc->shapes()[s].ClassName == "water";
+			EXPECT_TRUE(water);
+		}
+		else
+		{
+			EXPECT_GT(places, 0u);
+		}
+		if (file == CORPUS_MULTI_SUB)
+		{
+			bool multi = false;
+			for (size_t i = 0; i < doc->topLevel().size(); ++i)
+			{
+				const CMaterialNode *n = doc->node(doc->topLevel()[i]);
+				if (n->kind() == NodeMultiSub && n->subSlots().size() > 1)
+				{
+					multi = true;
+					EXPECT_EQ(n->id(), doc->parents(n->subSlots()[0].Child)[0]);
+				}
+			}
+			EXPECT_TRUE(multi);
+		}
+		if (file == CORPUS_SKINNED)
+		{
+			for (size_t s = 0; s < doc->shapes().size(); ++s)
+				EXPECT_FALSE(doc->shapes()[s].Skinned) << "skinned meshes are built rigid";
+		}
+		if (file == CORPUS_WATERFALL)
+		{
+			// The texture matrix animation is in the parameters
+			bool animated = false;
+			const std::vector<TNodeId> ids = doc->nodeIds();
+			for (size_t i = 0; i < ids.size(); ++i)
+			{
+				const CMaterialParams &p = doc->node(ids[i])->params();
+				for (uint s = 0; s < NumTextureSlots; ++s)
+					for (uint c = 0; c < NumTexMatCoords; ++c)
+						animated = animated || (doc->node(ids[i])->kind() == NodeNel && !p.Slots[s].Tracks[c].Keys.empty());
+			}
+			EXPECT_TRUE(animated);
+		}
+		session.close(doc);
+	}
+	EXPECT_GT(nelTotal, 0u);
+}
+
+TEST_F(CUTMtledDocMaxCorpus, EditsReachTheMaterialAndTheRebuiltShapes)
+{
+	const char *files[] = { CORPUS_STATIC_MESH, CORPUS_WATERFALL, CORPUS_MULTI_LOD, CORPUS_XREF };
+	CSession session;
+	ASSERT_TRUE(init(session));
+	for (size_t f = 0; f < sizeof(files) / sizeof(files[0]); ++f)
+	{
+		SCOPED_TRACE(files[f]);
+		CDocument *doc = open(session, files[f]);
+		if (!doc)
+			continue;
+		// A NeL material with a place in a shape
+		TNodeId id = NoNode;
+		SMaterialPlace place;
+		const std::vector<TNodeId> ids = doc->nodeIds();
+		for (size_t i = 0; i < ids.size() && id == NoNode; ++i)
+		{
+			if (!doc->canEdit(ids[i]) || doc->places(ids[i]).empty())
+				continue;
+			if (!doc->canEditParam(ids[i], CParamKey(P_bUnlighted)) || !doc->canEditParam(ids[i], CParamKey(P_bTwoSided)))
+				continue;
+			id = ids[i];
+			place = doc->places(ids[i])[0];
+		}
+		ASSERT_NE(NoNode, id);
+		std::vector<std::string> before;
+		for (size_t s = 0; s < doc->shapes().size(); ++s)
+			before.push_back(doc->shapes()[s].Shape ? shapeBytes(doc->shapes()[s].Shape) : std::string());
+
+		// A material-only edit: in the built material, the shapes stay
+		const bool twoSided = doc->node(id)->params().bTwoSided;
+		ASSERT_TRUE(doc->setParam(id, CParamKey(P_bTwoSided), CParamValue::fromBool(!twoSided)));
+		EXPECT_FALSE(doc->rebuildPending());
+		NL3D::CMaterial built;
+		ASSERT_TRUE(doc->buildMaterial(id, TexturesAsExported, built));
+		EXPECT_EQ(!twoSided, built.getDoubleSided());
+
+		// An edit the shapes depend on: rebuilt from the edited parameters
+		const bool unlighted = doc->node(id)->params().bUnlighted;
+		ASSERT_TRUE(doc->setParam(id, CParamKey(P_bUnlighted), CParamValue::fromBool(!unlighted)));
+		EXPECT_TRUE(doc->rebuildPending());
+		QString error;
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		const SDocShape &shape = doc->shapes()[place.Shape];
+		ASSERT_TRUE(shape.Shape);
+		EXPECT_EQ(1u, shape.Revision);
+		NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>(shape.Shape.getPtr());
+		ASSERT_TRUE(mesh);
+		ASSERT_TRUE(doc->buildMaterial(id, TexturesAsExported, built));
+		EXPECT_EQ(unlighted, built.isLighted());
+		EXPECT_TRUE(materialBytes(built) == materialBytes(mesh->getMaterial(place.Material))) << "the rebuilt shape has another material";
+		EXPECT_EQ(!twoSided, mesh->getMaterial(place.Material).getDoubleSided());
+		// The places of the material are still where they were
+		EXPECT_EQ(place, doc->places(id)[0]);
+
+		// Undone: the shapes of the load again
+		doc->undoStack()->undo();
+		doc->undoStack()->undo();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		for (size_t s = 0; s < doc->shapes().size(); ++s)
+			if (doc->shapes()[s].Shape)
+				EXPECT_TRUE(shapeBytes(doc->shapes()[s].Shape) == before[s]) << "shape " << s << " differs from the load after the undo";
+		EXPECT_TRUE(doc->changesSinceLoad().empty());
+		session.close(doc);
+	}
+}
+
+TEST_F(CUTMtledDocMaxCorpus, VertexColorsAndAllGeometryNodes)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	// The exporter's selection, then every geometry node
+	CDocument *exported = open(session, CORPUS_MULTI_LOD);
+	ASSERT_TRUE(exported);
+	const size_t exportedShapes = exported->shapes().size();
+	session.close(exported);
+	SDocumentOptions options;
+	options.AllGeometryNodes = true;
+	session.setOptions(options);
+	CDocument *all = open(session, CORPUS_MULTI_LOD);
+	ASSERT_TRUE(all);
+	EXPECT_GT(all->shapes().size(), exportedShapes);
+	session.close(all);
+	session.setOptions(SDocumentOptions());
+
+	// A diffuse change of a material whose shape has vertex colours rebuilds the shape
+	const char *files[] = { CORPUS_MULTI_SUB, CORPUS_STATIC_MESH, CORPUS_XREF, CORPUS_WATERFALL };
+	bool found = false;
+	for (size_t f = 0; f < sizeof(files) / sizeof(files[0]) && !found; ++f)
+	{
+		CDocument *doc = open(session, files[f]);
+		if (!doc)
+			continue;
+		for (size_t s = 0; s < doc->shapes().size() && !found; ++s)
+		{
+			const SDocShape &shape = doc->shapes()[s];
+			for (size_t m = 0; m < shape.Materials.size() && !found; ++m)
+			{
+				const TNodeId id = shape.Materials[m];
+				if (id == NoNode || !doc->canEditParam(id, CParamKey(P_cDiffuse)))
+					continue;
+				std::vector<SMaterialChange> changes;
+				QMetaObject::Connection c = QObject::connect(doc, &CDocument::materialChanged, [&changes](const SMaterialChange &change) { changes.push_back(change); });
+				ASSERT_TRUE(doc->setParam(id, CParamKey(P_cDiffuse), CParamValue::fromColor(CColorF(1.f, 0.f, 0.f))));
+				QObject::disconnect(c);
+				ASSERT_EQ(1u, changes.size());
+				const bool coloured = !doc->shapesUsing(id).empty() && doc->shapes()[doc->shapesUsing(id)[0]].VertexColors;
+				if (shape.VertexColors || coloured)
+				{
+					EXPECT_TRUE((changes[0].Rebuild & RebuildShape) != 0) << files[f];
+					found = true;
+				}
+				else
+				{
+					EXPECT_EQ((uint32)RebuildMaterial, changes[0].Rebuild);
+				}
+				doc->undoStack()->undo();
+			}
+		}
+		session.close(doc);
+	}
+	if (!found)
+		std::cout << "note: no shape with vertex colours among the files, the vertex colour rule is not exercised here" << std::endl;
+}
+
+TEST_F(CUTMtledDocMaxCorpus, WaterShapesFromTheParameters)
+{
+	// the shape the view shows for a water, made from the parameters, is the shape process's water
+	// shape byte for byte while the parameters are as loaded; an edit reaches it
+	const char *files[] = { "landscape/water/meshes/lacustre/r2_lacustre/water_r2_lacustre.max", CORPUS_WATERFALL };
+	uint waters = 0;
+	for (const char *file : files)
+	{
+		SCOPED_TRACE(file);
+		CSession session;
+		ASSERT_TRUE(init(session));
+		CDocument *doc = open(session, file);
+		ASSERT_TRUE(doc);
+		for (size_t s = 0; s < doc->shapes().size(); ++s)
+		{
+			if (doc->shapes()[s].ClassName != "water")
+				continue;
+			SCOPED_TRACE(doc->shapes()[s].Name.toStdString());
+			const TNodeId material = doc->waterMaterial((int)s);
+			ASSERT_NE(NoNode, material);
+			NLMISC::CSmartPtr<NL3D::IShape> rebuilt;
+			QString error;
+			ASSERT_TRUE(doc->buildWaterShape((int)s, TexturesAsExported, rebuilt, &error)) << error.toStdString();
+			EXPECT_TRUE(shapeBytes(rebuilt) == shapeBytes(doc->shapes()[s].Shape)) << "the water shape differs from the shape process's";
+			++waters;
+		}
+		// an edit of the scale of the bump map, and a required map switched off
+		for (size_t s = 0; s < doc->shapes().size(); ++s)
+		{
+			const TNodeId material = doc->waterMaterial((int)s);
+			if (material == NoNode)
+				continue;
+			ASSERT_TRUE(doc->setParam(material, CParamKey(P_fBumpUScale), CParamValue::fromFloat(0.25f)));
+			NLMISC::CSmartPtr<NL3D::IShape> edited;
+			ASSERT_TRUE(doc->buildWaterShape((int)s, TexturesAsExported, edited));
+			NL3D::CWaterShape *water = dynamic_cast<NL3D::CWaterShape *>((NL3D::IShape *)edited);
+			ASSERT_TRUE(water);
+			EXPECT_FLOAT_EQ(0.25f, water->getHeightMapScale(1).x);
+			ASSERT_TRUE(doc->setParam(material, CParamKey(enableSlotParam(4)), CParamValue::fromBool(false)));
+			QString error;
+			EXPECT_FALSE(doc->buildWaterShape((int)s, TexturesAsExported, edited, &error));
+			EXPECT_TRUE(error.contains("slot 5")) << error.toStdString();
+			doc->undoStack()->undo();
+			doc->undoStack()->undo();
+			break;
+		}
+	}
+	EXPECT_GE(waters, 9u);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Loads in the background: a deliberately slow load (a hook that holds the load, while it holds the
+// shared build, until the test lets it go on)
+
+namespace {
+
+class CSlowLoad
+{
+public:
+	CSlowLoad()
+	{
+		s_Entered = 0;
+		s_Release = false;
+		CMaxBackend::setLoadHookForTests(&CSlowLoad::hook);
+	}
+	~CSlowLoad()
+	{
+		release();
+		CMaxBackend::setLoadHookForTests(nullptr);
+	}
+	/// Waits, turning the event loop (the probe and the start of the load come from it), until loads
+	/// have reached the hook.
+	bool waitEntered(int count, int msecs = 60000)
+	{
+		return waitFor([count]() {
+			std::lock_guard<std::mutex> lock(s_Mutex);
+			return s_Entered >= count;
+		},
+		    msecs);
+	}
+	int entered() const
+	{
+		std::lock_guard<std::mutex> lock(s_Mutex);
+		return s_Entered;
+	}
+	void release()
+	{
+		{
+			std::lock_guard<std::mutex> lock(s_Mutex);
+			s_Release = true;
+		}
+		s_Condition.notify_all();
+	}
+
+private:
+	static void hook()
+	{
+		std::unique_lock<std::mutex> lock(s_Mutex);
+		++s_Entered;
+		s_Condition.notify_all();
+		s_Condition.wait(lock, [] { return s_Release; });
+	}
+	static std::mutex s_Mutex;
+	static std::condition_variable s_Condition;
+	static int s_Entered;
+	static bool s_Release;
+};
+std::mutex CSlowLoad::s_Mutex;
+std::condition_variable CSlowLoad::s_Condition;
+int CSlowLoad::s_Entered = 0;
+bool CSlowLoad::s_Release = false;
+
+/// A copy of the street sample in the project
+std::string streetCopy(const CScratchProject &project, const std::string &name)
+{
+	return project.write("props/" + name, fileText(s_Street));
+}
+
+} // namespace
+
+TEST(CUTMtledDocMax, ALoadInTheBackgroundDoesNotStopTheWindow)
+{
+	CScratchProject project("doc_max_background");
+	const std::string a = streetCopy(project, "a.max");
+	const std::string b = streetCopy(project, "b.max");
+	const std::string c = streetCopy(project, "c.max");
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	ASSERT_TRUE(session.backgroundLoads());
+	// one model open before
+	CDocument *loaded = session.open(QString::fromStdString(c), OpenBlocking);
+	ASSERT_TRUE(loaded && loaded->isLoaded());
+	CMaxBackend *loadedBackend = dynamic_cast<CMaxBackend *>(loaded->backend());
+	ASSERT_TRUE(loadedBackend);
+
+	CSlowLoad slow;
+	CDocument *doc = session.open(QString::fromStdString(a), OpenAsync);
+	ASSERT_TRUE(doc);
+	ASSERT_TRUE(slow.waitEntered(1));
+	EXPECT_TRUE(doc->isLoading());
+	// the event loop turns while the load holds the shared build
+	int ticks = 0;
+	QTimer timer;
+	QObject::connect(&timer, &QTimer::timeout, [&ticks]() { ++ticks; });
+	timer.start(5);
+	EXPECT_TRUE(waitFor([&ticks]() { return ticks >= 5; }, 30000));
+	timer.stop();
+	// the same model asked again is the same load; a revert of it waits for its end
+	EXPECT_EQ(doc, session.open(QString::fromStdString(a), OpenAsync));
+	QString error;
+	EXPECT_FALSE(doc->startRevert(&error));
+	EXPECT_TRUE(error.contains("still loading")) << error.toStdString();
+	// a second model opened meanwhile is queued: its load waits for the shared build in its own thread
+	CDocument *second = session.open(QString::fromStdString(b), OpenAsync);
+	ASSERT_TRUE(second);
+	EXPECT_FALSE(waitFor([second]() { return second->isLoaded(); }, 300));
+	EXPECT_TRUE(second->isLoading());
+	EXPECT_EQ(1, slow.entered());
+	// what the window would do with the shared build meanwhile does not wait: a save of the open model
+	EXPECT_FALSE(loadedBackend->save(*loaded, error));
+	EXPECT_TRUE(error.contains("a model loads in the background, or the lightmap preview reads a scene")) << error.toStdString();
+	// the load goes on: both models open, one after the other
+	slow.release();
+	EXPECT_TRUE(waitFor([doc, second]() { return doc->isLoaded() && second->isLoaded(); }, 60000));
+	EXPECT_EQ(2, slow.entered());
+}
+
+TEST_F(CUTMtledDocMaxCorpus, AnEditDuringALoadIsBuiltAfterIt)
+{
+	// a .max of the graphics checkout with NeL materials is open; another model loads, slowly: an edit
+	// that builds shapes again is taken at once, and its shapes are built when the load ends
+	CSession session;
+	ASSERT_TRUE(init(session));
+	CDocument *doc = open(session, CORPUS_STATIC_MESH);
+	ASSERT_TRUE(doc);
+	TNodeId id = NoNode;
+	int shape = -1;
+	for (size_t i = 0; i < doc->topLevel().size() && id == NoNode; ++i)
+	{
+		const TNodeId candidate = doc->topLevel()[i];
+		const std::vector<int> using_ = doc->shapesUsing(candidate);
+		if (doc->node(candidate)->kind() == NodeNel && !using_.empty() && doc->canEditParam(candidate, CParamKey(P_bColorVertex)))
+		{
+			id = candidate;
+			shape = using_[0];
+		}
+	}
+	ASSERT_NE(NoNode, id) << "no NeL material whose vertex colour flag can be edited";
+	const uint32 revision = doc->shapes()[shape].Revision;
+	CScratchProject project("doc_max_corpus_queue");
+	const std::string other = project.write("props/street.max", fileText(s_Street));
+
+	CSlowLoad slow;
+	CDocument *loading = session.open(QString::fromStdString(other), OpenAsync);
+	ASSERT_TRUE(loading);
+	ASSERT_TRUE(slow.waitEntered(1));
+	const int steps = doc->undoStack()->count();
+	ASSERT_TRUE(doc->setParam(id, CParamKey(P_bColorVertex), CParamValue::fromBool(!doc->node(id)->params().bColorVertex)));
+	EXPECT_EQ(steps + 1, doc->undoStack()->count());
+	QString error;
+	EXPECT_FALSE(doc->flushRebuild(&error));
+	EXPECT_TRUE(doc->rebuildQueued()) << error.toStdString();
+	EXPECT_EQ(revision, doc->shapes()[shape].Revision);
+	slow.release();
+	EXPECT_TRUE(waitFor([loading]() { return loading->isLoaded(); }, 60000));
+	EXPECT_TRUE(waitFor([doc, shape, revision]() { return !doc->rebuildPending() && doc->shapes()[shape].Revision > revision; }, 60000));
+	EXPECT_FALSE(doc->rebuildQueued());
+	EXPECT_TRUE(doc->shapes()[shape].Shape);
+}
+
+TEST(CUTMtledDocMax, ClosingDuringALoadInTheBackground)
+{
+	CScratchProject project("doc_max_background_close");
+	const std::string a = streetCopy(project, "a.max");
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	CSlowLoad slow;
+	CDocument *doc = session.open(QString::fromStdString(a), OpenAsync);
+	ASSERT_TRUE(doc);
+	ASSERT_TRUE(slow.waitEntered(1));
+	QPointer<CDocument> guarded(doc);
+	int told = 0;
+	QObject::connect(doc, &CDocument::loaded, [&told]() { ++told; });
+	QObject::connect(doc, &CDocument::loadFailed, [&told](const QString &) { ++told; });
+	int closed = 0;
+	QObject::connect(&session, &CSession::documentClosed, [&closed](CDocument *) { ++closed; });
+	// the close does not wait for the load: the document leaves the session at once and goes when its load ends
+	session.close(doc);
+	EXPECT_EQ(closed, 1);
+	EXPECT_TRUE(session.documents().empty());
+	EXPECT_EQ(session.document(QString::fromStdString(a)), (CDocument *)nullptr);
+	EXPECT_EQ(session.closingCount(), 1u);
+	EXPECT_TRUE(guarded);
+	EXPECT_TRUE(guarded->isClosed());
+	// the session may take another project meanwhile: the load keeps the one it started with
+	CScratchProject other("doc_max_background_close_other");
+	ASSERT_TRUE(other.initSession(session));
+	EXPECT_EQ(session.graphics(), QString::fromStdString(other.graphics()));
+	// the same file opens again as another document, which waits for the shared build the first load holds
+	ASSERT_TRUE(project.initSession(session));
+	CDocument *again = session.open(QString::fromStdString(a), OpenAsync);
+	ASSERT_TRUE(again);
+	EXPECT_NE(again, doc);
+	slow.release();
+	EXPECT_TRUE(waitFor([&guarded]() { return !guarded; }, 60000));
+	EXPECT_EQ(session.closingCount(), 0u);
+	EXPECT_EQ(told, 0) << "a closed document tells nothing of its load";
+	EXPECT_TRUE(waitFor([again]() { return again->isLoaded(); }, 60000));
+	EXPECT_EQ(session.documents().size(), 1u);
+}
+
+TEST(CUTMtledDocMax, TheSessionGoesWhileAClosedDocumentLoads)
+{
+	CScratchProject project("doc_max_background_close_end");
+	const std::string a = streetCopy(project, "a.max");
+	std::unique_ptr<CSession> session(new CSession());
+	ASSERT_TRUE(project.initSession(*session));
+	CSlowLoad slow;
+	CDocument *doc = session->open(QString::fromStdString(a), OpenAsync);
+	ASSERT_TRUE(doc);
+	ASSERT_TRUE(slow.waitEntered(1));
+	session->close(doc);
+	ASSERT_EQ(session->closingCount(), 1u);
+	// the session waits for the load of the closed document as it goes: the hook is let go a while after that
+	// began, and the session is gone no sooner
+	std::atomic<bool> going(false);
+	std::thread releaser([&going, &slow]() {
+		while (!going)
+			std::this_thread::yield();
+		std::this_thread::sleep_for(std::chrono::milliseconds(300));
+		slow.release();
+	});
+	const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+	going = true;
+	session.reset();
+	const long long waited = (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+	releaser.join();
+	EXPECT_GE(waited, 250) << "the session went before the load of the closed document ended";
+	// the end of the load, posted to the session that went, is not delivered
+	EXPECT_FALSE(waitFor([]() { return false; }, 100));
+}
+
+TEST(CUTMtledDocMax, ARevertLoadsInTheBackground)
+{
+	CScratchProject project("doc_max_revert");
+	const std::string a = streetCopy(project, "a.max");
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	CDocument *doc = session.open(QString::fromStdString(a), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded());
+	IBackend *before = doc->backend();
+	const size_t shapes = doc->shapes().size();
+	ASSERT_GT(shapes, 0u);
+	QStringList stages;
+	QObject::connect(doc, &CDocument::loadStage, [&stages](const QString &what) { stages << what; });
+	int reverted = 0;
+	QObject::connect(doc, &CDocument::reverted, [&reverted]() { ++reverted; });
+
+	CSlowLoad slow;
+	QString error;
+	ASSERT_TRUE(doc->startRevert(&error)) << error.toStdString();
+	ASSERT_TRUE(slow.waitEntered(1));
+	// the last load stays shown, read-only, with its backend, while the new one reads in its thread
+	EXPECT_TRUE(doc->reloading());
+	EXPECT_TRUE(doc->isLoading());
+	EXPECT_FALSE(stages.isEmpty());
+	EXPECT_EQ(shapes, doc->shapes().size());
+	EXPECT_EQ(before, doc->backend());
+	EXPECT_FALSE(doc->canEdit(doc->topLevel().empty() ? 1 : doc->topLevel()[0], &error));
+	EXPECT_TRUE(error.contains("being loaded again")) << error.toStdString();
+	EXPECT_EQ(SaveUnavailable, doc->save(SaveIfUnchangedOnDisk, &error));
+	EXPECT_FALSE(doc->startRevert(&error));
+	slow.release();
+	ASSERT_TRUE(waitFor([&reverted]() { return reverted > 0; }, 60000));
+	EXPECT_EQ(1, reverted);
+	EXPECT_TRUE(doc->isLoaded());
+	EXPECT_FALSE(doc->reloading());
+	EXPECT_NE(before, doc->backend());
+	EXPECT_EQ(shapes, doc->shapes().size());
+	EXPECT_EQ(0, doc->undoStack()->count());
+
+	// a file that does not load any more: as an open that fails, its content goes
+	QFile file(QString::fromStdString(a));
+	ASSERT_TRUE(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+	file.write("not a scene");
+	file.close();
+	QString failure;
+	QObject::connect(doc, &CDocument::loadFailed, [&failure](const QString &message) { failure = message; });
+	ASSERT_TRUE(doc->startRevert(&error)) << error.toStdString();
+	ASSERT_TRUE(waitFor([doc]() { return !doc->isLoading(); }, 60000));
+	EXPECT_EQ(LoadFailed, doc->loadState());
+	EXPECT_FALSE(failure.isEmpty());
+	EXPECT_TRUE(doc->shapes().empty());
+	EXPECT_TRUE(doc->nodeIds().empty());
+	EXPECT_FALSE(doc->reloading());
+}
+
+#endif

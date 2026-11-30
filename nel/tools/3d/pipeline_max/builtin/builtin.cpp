@@ -67,6 +67,13 @@
 
 #include "mtl_base.h"
 #include "multi_mtl.h"
+#include "std_mat_2.h"
+#include "texmap_container.h"
+#include "bitmap_tex.h"
+#include "std_uv_gen.h"
+#include "nel_mtl.h"
+#include "nel_multi_bitmap.h"
+#include "control_on_off.h"
 
 #include "control_keyframer.h"
 #include "control_transform.h"
@@ -315,6 +322,15 @@ void CBuiltin::registerClasses(CSceneClassRegistry *registry)
 	// material is the one that needs its own type (sub-material list); the rest ride the CMtlBase
 	// superclass fallback with just the material-base name decode.
 	registry->add(&MultiMtlClassDesc);
+	registry->add(&StdMat2ClassDesc);
+	registry->add(&NelMaterialClassDesc);
+
+	// texmaps and their parts (overlay classes, raw chunks authoritative): the bitmap texmap, the
+	// NeL Multi Bitmap, the placement of a bitmap, the Texmaps object of a Standard material
+	registry->add(&BitmapTexClassDesc);
+	registry->add(&NelMultiBitmapClassDesc);
+	registry->add(&StdUVGenClassDesc);
+	registry->add(&TexmapContainerClassDesc);
 
 	// keyframe animation controllers (inh ReferenceTarget; typed key tables, see
 	// control_keyframer.h — registered under their respective control superclasses)
@@ -331,6 +347,8 @@ void CBuiltin::registerClasses(CSceneClassRegistry *registry)
 	registry->add(&CControlRotTCBDesc);
 	registry->add(&CControlScaleTCBDesc);
 	registry->add(&CControlPoint3TCBDesc);
+	// the On/Off controller of boolean parameters (overlay, raw chunks authoritative)
+	registry->add(&OnOffControllerClassDesc);
 
 	// node-transform controllers (inh ReferenceTarget; typed sub-controller slots, see
 	// control_transform.h — exact classes under the 0x9008 ControlTransform superclass, the

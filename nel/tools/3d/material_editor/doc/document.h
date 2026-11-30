@@ -1,0 +1,572 @@
+/**
+ * \file document.h
+ * \brief One open model file of the NeL Material Editor: its material tree, its shapes built in
+ * memory, its undo stack, building the current material of a node for the view, and saving.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ *
+ * Every change of a document is a command on its undo stack (commands.h); the edit functions below
+ * make and push those commands, and the model has no other mutators. A command holds node ids and
+ * values, never pointers into the objects of a backend. The document tells what changed through its
+ * signals: materialChanged for one material (with what it needs rebuilt), structureChanged for the
+ * tree, shapesRebuilt after shapes were built again, dirtyChanged with the stack's clean state.
+ *
+ * Material ids (TNodeId) are stable for the life of the document; a parameter is addressed by its
+ * catalogue key (NLMTL::CParamKey: a script parameter, or a field of the texmap of a tTexture_N
+ * parameter).
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#ifndef NLMTLDOC_DOCUMENT_H
+#define NLMTLDOC_DOCUMENT_H
+
+#include <nel/misc/types_nl.h>
+
+#include <QList>
+#include <QObject>
+#include <QString>
+#include <QStringList>
+
+#include <map>
+#include <memory>
+#include <set>
+#include <vector>
+
+#include "backend.h"
+
+#include <nel/pipeline/asset_paths.h>
+
+#include "doc_types.h"
+#include "material_node.h"
+#include "scene_node.h"
+
+#include "../../nel_material/material_logic.h"
+
+class QUndoStack;
+class QTimer;
+
+namespace NL3D {
+class CAnimation;
+class CMaterial;
+}
+
+namespace NLMTLDOC {
+
+class CSession;
+class IBackend;
+class CDocumentCommand;
+struct SLoadResult;
+
+/// What save() did.
+enum TSaveResult
+{
+	/// Written and verified.
+	SaveOk,
+	/// The document is not dirty: nothing was written.
+	SaveNothingToDo,
+	/// The model file or the sidecar changed on disk since the load: nothing was written. The caller
+	/// asks the user, then calls revert() or save(SaveOverwrite).
+	SaveConflict,
+	/// The backend cannot save this document (capabilities().SaveUnavailable), or the document is
+	/// read-only (readOnlyReason()).
+	SaveUnavailable,
+	/// Writing or the verification after writing failed; the error says what. The file on disk is the
+	/// one from before.
+	SaveFailed
+};
+
+enum TSaveMode
+{
+	/// Refuse (SaveConflict) when a file changed on disk since the load.
+	SaveIfUnchangedOnDisk,
+	/// Write over the files even when they changed on disk.
+	SaveOverwrite
+};
+
+class CDocument : public QObject
+{
+	Q_OBJECT
+
+public:
+	~CDocument() override;
+
+	CSession *session() const { return m_Session; }
+	/// The model file, absolute, '/' separators.
+	const QString &path() const { return m_Path; }
+	TDocumentKind kind() const { return m_Kind; }
+	/// Assimp files: the sidecar '<model file name>.nel.gltf' beside the model (it may not exist
+	/// yet). Empty for .max files.
+	const QString &sidecarPath() const { return m_SidecarPath; }
+
+	TLoadState loadState() const { return m_LoadState; }
+	bool isLoaded() const { return m_LoadState == LoadLoaded; }
+	/// The messages of the probe and the load of the document (the materials have their own).
+	const std::vector<SProblem> &messages() const { return m_Messages; }
+	/// The last error message, or the last message when there is no error (for a status bar).
+	QString lastMessage() const;
+	/// The probe runs or the file loads in the background.
+	bool isLoading() const { return m_LoadState == LoadProbing || m_LoadState == LoadLoading; }
+	/// Waits until the thread of a load in the background has ended (nothing when none runs); the load is
+	/// taken from the event loop as always. For a window that goes: nothing reads or builds while its
+	/// view and driver are destroyed.
+	void waitForLoadThread();
+	/// The file is read and built in a thread of its own now.
+	bool loadThreadRunning() const;
+	/// The session closed the document while its load ran (CSession::close): it tells nothing more and
+	/// goes when the load ends.
+	bool isClosed() const { return m_Closed; }
+	/// What the load does now (loadStage()), empty when the document is not loading.
+	QString loadStageText() const;
+
+	/// A read-only document can be viewed and its nodes built, but not edited or saved.
+	bool readOnly() const { return !m_ReadOnlyReason.isEmpty(); }
+	const QString &readOnlyReason() const { return m_ReadOnlyReason; }
+	const SBackendCapabilities &capabilities() const { return m_Capabilities; }
+
+	// -----------------------------------------------------------------------------------------
+	// The material tree
+
+	/// The materials the nodes of the file use directly, in the order of first use (a Multi/Sub-Object
+	/// is one of them; its sub-materials are reached through subSlots()). For an assimp file every
+	/// material of the model, in file order.
+	const std::vector<TNodeId> &topLevel() const { return m_TopLevel; }
+	/// Every node, ascending ids.
+	std::vector<TNodeId> nodeIds() const;
+	/// NULL for an id that is not (or no longer) in the document.
+	const CMaterialNode *node(TNodeId id) const;
+	/// The Multi/Sub-Object nodes that hold id as a sub-material.
+	std::vector<TNodeId> parents(TNodeId id) const;
+	/// Whether the node accepts parameter edits: a NeL material, editable binding, document loaded
+	/// and not read-only. reason receives why not.
+	bool canEdit(TNodeId id, QString *reason = nullptr) const;
+	/// Whether one parameter accepts edits: canEdit, and the parameter exists in the material's script
+	/// version, is a stored constant in the file (not controller-backed) and is not derived from the
+	/// shader type. NLMTL::enableState tells in addition which controls the script enables for the
+	/// current values; the document does not refuse an edit for that.
+	bool canEditParam(TNodeId id, const NLMTL::CParamKey &key, QString *reason = nullptr) const;
+	/// Whether the key list of the animation track of a texture slot coordinate accepts edits: canEdit,
+	/// a linear track, and what the backend says (IBackend::canEditTrack).
+	bool canEditTrack(TNodeId id, uint slot, NLMTL::TTexMatCoord coord, QString *reason = nullptr) const;
+
+	/// Every material of the file, for the Materials panel: the top-level materials, each Multi/Sub-Object
+	/// followed by its sub-materials (depth first, each material once), then the materials no node uses
+	/// (held by something else, see materialUses), in the order of their ids. Every entry is the material
+	/// node itself: a sub-material listed here is the object of its slot.
+	std::vector<TNodeId> materialList() const;
+	/// Where a material is used now: on nodes (the assignments as the document has them), as a
+	/// sub-material of Multi/Sub-Objects, held by something else. Empty for a material nothing uses.
+	std::vector<SMaterialUse> materialUses(TNodeId id) const;
+	/// materialUses in words, for a list ("on 3 nodes; sub-material 2 of 'Body'"; "not on a node: in the
+	/// material editor's sample slots").
+	QString materialUseText(TNodeId id) const;
+
+	// -----------------------------------------------------------------------------------------
+	// The scene
+
+	/// The nodes at the top of the scene, in the order of the file.
+	const std::vector<TSceneNodeId> &sceneTopLevel() const { return m_SceneTopLevel; }
+	/// Every node, ascending ids (the order of the file).
+	std::vector<TSceneNodeId> sceneNodeIds() const;
+	/// NULL for an id that is not in the document. Material and Primitives are the assignments as they are
+	/// now.
+	const SSceneNode *sceneNode(TSceneNodeId id) const;
+	/// The node as the load (or the last save) had it.
+	const SSceneNode *loadedSceneNode(TSceneNodeId id) const;
+	/// The nodes whose shapes include a shape of shapes() (its own node, and the LODs of a multi-LOD shape).
+	std::vector<TSceneNodeId> nodesOfShape(int shape) const;
+	/// The node that owns a shape (the node it was built for), NoSceneNode when none.
+	TSceneNodeId nodeOfShape(int shape) const;
+	/// The scene trees of two documents compared field by field (SSceneNode::sameContent).
+	bool sceneEquals(const CDocument &other, QString *difference = nullptr) const;
+
+	// -----------------------------------------------------------------------------------------
+	// The selection of nodes and the current material (state of the document, not undone, not saved)
+
+	/// The selected nodes, in the order they were selected.
+	const std::vector<TSceneNodeId> &selectedNodes() const { return m_Selection; }
+	bool isSelected(TSceneNodeId id) const;
+	/// Selects these nodes (unknown ids are left out; empty selects none). The current material follows:
+	/// material when given (a pick on a face of a Multi/Sub-Object node gives the sub-material of the face),
+	/// else the material of the first selected node that has one (its first primitive's for an import),
+	/// else it stays. selectionChanged and currentMaterialChanged tell what changed.
+	void selectNodes(const std::vector<TSceneNodeId> &nodes, TNodeId material = NoNode);
+	/// The material the panels show; NoNode for none.
+	TNodeId currentMaterial() const { return m_CurrentMaterial; }
+	/// Sets the current material (NoNode: none); the selection of nodes stays.
+	void setCurrentMaterial(TNodeId id);
+
+	// -----------------------------------------------------------------------------------------
+	// Assigning materials to nodes (undoable commands)
+
+	/// Whether a node (a primitive of it, its index in SSceneNode::Primitives from 0; -1: the node's material or
+	/// all its primitives) can take a material (NoNode: none): the document takes edits, the node takes
+	/// materials, the material is one of the document, and the backend can write it
+	/// (IBackend::canAssignMaterial). reason says why not. The reasons and the descriptions of the commands
+	/// count the primitives of a node from 1, as the window shows them.
+	bool canAssignMaterial(TSceneNodeId node, sint primitive, TNodeId material, QString *reason = nullptr) const;
+	/// Assigns a material (NoNode: none) to nodes as one command (a primitive of each when primitive is not
+	/// -1). A node read through assimp that shares a mesh with others changes them too (the material is a
+	/// part of the mesh); the description of the command names them. Nothing when every node has the
+	/// material already; false, with the reason of the first refusal, when one of them is refused (nothing is
+	/// assigned then).
+	bool assignMaterial(const std::vector<TSceneNodeId> &nodes, TNodeId material, sint primitive = -1, QString *error = nullptr);
+	/// Every node and primitive whose material differs from the load (or the last save), with the material
+	/// it has now.
+	std::vector<SMaterialAssignment> assignmentsSinceLoad() const;
+
+	// -----------------------------------------------------------------------------------------
+	// Shapes
+
+	/// The shapes of the file, built in memory (the .max shape build or the assimp import and build,
+	/// skinned meshes rigid, lightmapped materials with the normal shader).
+	const std::vector<SDocShape> &shapes() const { return m_Shapes; }
+	/// Where a material is used: every material index of a shape built from it (an assimp material
+	/// that duplicates its name gives its slots too). A material the optimisation dropped, or that a
+	/// water shape is built from, has no place.
+	std::vector<SMaterialPlace> places(TNodeId id) const;
+	/// The shapes whose build read the node (SDocShape::UsedNodes).
+	std::vector<int> shapesUsing(TNodeId id) const;
+	/// A shape rebuild is scheduled (it runs from the event loop).
+	bool rebuildPending() const { return !m_PendingRebuild.empty() || !m_PendingSceneRebuild.empty(); }
+	/// The scheduled rebuild waits for the shared build another document's load holds in its thread
+	/// (IBackend::tryRebuildShapes): the shapes stay as they are, and it runs when a load ends
+	/// (CSession::sharedBuildReleased). The edit, its undo step and the panels are there already.
+	bool rebuildQueued() const { return m_WaitingForBuild; }
+	/// Runs a scheduled shape rebuild now. False when it failed (rebuildFailed was emitted too), or when it
+	/// is queued (rebuildQueued; the error says why) without waiting on the thread of the window.
+	bool flushRebuild(QString *error = nullptr);
+	/// The default animation of a shape (SDocShape::HasAnimation): what the shape process writes for
+	/// its node, the texture matrix tracks of its animated materials among them. NULL when there is
+	/// none; the caller owns it.
+	NL3D::CAnimation *buildDefaultAnimation(int shape) const;
+
+	// -----------------------------------------------------------------------------------------
+	// Materials for the view
+
+	/// The current material of a node: a NeL material built from its current parameters
+	/// (NLMTL::buildMaterial with the exporter's options, lightmaps built with the normal shader); a
+	/// Standard material as the exporter builds it; the default material for an unsupported one. With
+	/// TexturesForPreview the textures name the files to load and unresolved textures are recorded as
+	/// problems of the node. False, with the reason, for a Multi/Sub-Object, an unknown id, or
+	/// parameters NeL would stop on (the problems of the node list them).
+	bool buildMaterial(TNodeId id, TTextureNames names, NL3D::CMaterial &material, QString *error = nullptr);
+	/// The same material as the exporter builds it for the lightmapper (export lighting on): a LightMap
+	/// material keeps its shader, unlit, without its lightmaps (the lightmap preview gives them). The
+	/// problems of the node stay those of buildMaterial.
+	bool buildLightmapMaterial(TNodeId id, TTextureNames names, NL3D::CMaterial &material, QString *error = nullptr);
+	/// The lightmap scene of the document as it is now, for the lightmap preview (IBackend::lightmapSceneSource);
+	/// NULL with the reason when the document gives none or is not loaded.
+	std::unique_ptr<ILightmapSceneSource> lightmapSceneSource(QString &reason) const;
+	/// The file of an authored texture string by the rules the document builds its materials with:
+	/// the project's path rules, and for an assimp model its own folder.
+	NLPIPELINE::CAssetPathResult resolveTexture(const std::string &authored) const;
+
+	/// The material a water shape (SDocShape::ClassName "water") is built from; NoNode for another
+	/// shape.
+	TNodeId waterMaterial(int shape) const;
+	/// A water shape made again from the current parameters of its material (water_preview.h): the
+	/// shape the view shows, while shapes() keeps what the shape process builds from the file. The
+	/// files are named as names says. False, with the reason, for another shape, or when the
+	/// parameters give no water shape.
+	bool buildWaterShape(int shape, TTextureNames names, NLMISC::CSmartPtr<NL3D::IShape> &out, QString *error = nullptr) const;
+
+	// -----------------------------------------------------------------------------------------
+	// Undo and the dirty state
+
+	/// The document's stack; the session adds it to its undo group.
+	QUndoStack *undoStack() const { return m_UndoStack; }
+	/// Not at the clean index of the stack (saving sets it, undoing past it makes the document dirty
+	/// again, a revert clears the stack).
+	bool isDirty() const;
+
+	/// A new interaction id for a gesture (a spinner drag, a colour dialog session): the edits pushed
+	/// with it merge into one command until another id is used. 0 never merges.
+	int newInteraction() { return ++m_LastInteraction; }
+
+	// -----------------------------------------------------------------------------------------
+	// Edits. Each makes one command and pushes it (nothing when the value does not change); false,
+	// with the reason, when the edit is refused (see canEditParam; a value of the wrong type or outside
+	// its item list; a value NeL would stop on, see NLMTL::checkBuildValues).
+
+	/// One parameter or texmap field. Setting iShaderType applies the shader type (setShaderType),
+	/// setting iShader applies its "Setup Texture Slots" preset (applyStagePreset), setting a texmap's
+	/// kind is setTexMapKind. Edits with the same non-zero interaction id merge into one command; an
+	/// edit that brings the values of the merged command back to where they started removes it.
+	bool setParam(TNodeId id, const NLMTL::CParamKey &key, const NLMTL::CParamValue &value, int interaction = 0, QString *error = nullptr);
+	/// Several assignments as one command (applied in order; text is the undo text, empty for the
+	/// default). Merges like setParam.
+	bool setParams(TNodeId id, const std::vector<NLMTL::CParamChange> &changes, int interaction = 0, const QString &text = QString(), QString *error = nullptr);
+	/// iShaderType and every flag derived from it, one command.
+	bool setShaderType(TNodeId id, sint32 shaderType, QString *error = nullptr);
+	/// "Setup Blend", "Setup Additive", "Setup Alpha Additive", one command.
+	bool applyAlphaPreset(TNodeId id, NLMTL::TAlphaPreset preset, QString *error = nullptr);
+	/// The "Setup Texture Slots" preset: iShader and every parameter the preset sets, one command.
+	bool applyStagePreset(TNodeId id, sint32 preset, QString *error = nullptr);
+	/// The texmap of a texture slot (0..7): TexMapNone clears it (every texmap field back to its
+	/// default, its animation tracks removed; the slot's enable and texgen flags stay); TexMapBitmap,
+	/// TexMapMultiBitmap and TexMapCube keep the file strings and the placement (a multi bitmap made
+	/// from a bitmap takes the bitmap's file as its first file). One command.
+	bool setTexMapKind(TNodeId id, uint slot, NLMTL::TTexMapKind kind, QString *error = nullptr);
+	/// A bitmap with its file in a slot (a slot without a bitmap becomes one, as setTexMapKind makes it): one command,
+	/// every check made before it is pushed, so that a refusal leaves the history (the redo steps, the clean index) as
+	/// it was.
+	bool setTexMapFile(TNodeId id, uint slot, const std::string &file, QString *error = nullptr);
+	/// Replaces the key list (the whole track) of one texture matrix coordinate of a slot. Merges like
+	/// setParam.
+	bool setTrack(TNodeId id, uint slot, NLMTL::TTexMatCoord coord, const NLMTL::CParamTrack &track, int interaction = 0, QString *error = nullptr);
+	/// Renames a material (capabilities().CanRename).
+	bool rename(TNodeId id, const QString &name, QString *error = nullptr);
+	/// Whether rename() can take a name for the material at all (the backend can write its name); false with
+	/// the reason. A given name may still be refused (an empty one, one the file cannot store).
+	bool canRename(TNodeId id, QString *reason = nullptr) const;
+
+	// Structural edits (capabilities: CanEditSubMaterials, CanAddMaterial, CanConvertStandard).
+
+	/// Inserts a new NeL material (NLMTL::newMaterialParams) as sub-material at position (0..count;
+	/// -1 appends) of a Multi/Sub-Object. Returns the new node's id, NoNode when refused.
+	TNodeId addSubMaterial(TNodeId multi, int position, const QString &name, QString *error = nullptr);
+	/// Removes the sub-material at position from a Multi/Sub-Object. A node no other place holds leaves
+	/// the document (the command keeps it for undo).
+	bool removeSubMaterial(TNodeId multi, int position, QString *error = nullptr);
+	/// Moves the sub-material at from to position to.
+	bool moveSubMaterial(TNodeId multi, int from, int to, QString *error = nullptr);
+	/// A new top-level NeL material. Returns its id, NoNode when refused.
+	TNodeId newMaterial(const QString &name, QString *error = nullptr);
+	/// A Standard material becomes a NeL material with the parameters shown for it.
+	bool convertStandard(TNodeId id, QString *error = nullptr);
+
+	// -----------------------------------------------------------------------------------------
+	// Saving
+
+	/// Writes the document through its backend and verifies what was written by reading it back
+	/// (TSaveResult). On success the stack's clean index is set and saved() is emitted.
+	TSaveResult save(TSaveMode mode = SaveIfUnchangedOnDisk, QString *error = nullptr);
+	/// Loads the document again from disk and clears its undo stack (the node ids start again), in the
+	/// thread of the window: the probe child first (when the session probes), then the load in place.
+	bool revert(QString *error = nullptr);
+	/// The same as opening does it: the undo stack is cleared, the probe child runs, and the file is read
+	/// and built in a thread of its own into a new backend while the content of the last load stays shown
+	/// and takes no edit (isLoading, reloading; loadStage tells the stage). reverted() follows, or
+	/// loadFailed() with the document in LoadFailed and its materials gone, as after a failed open. Without
+	/// the session's background loads, or with a backend that cannot make a new one, it is revert().
+	/// False, with the reason, when it cannot start (the document loads already).
+	bool startRevert(QString *error = nullptr);
+	/// A revert started by startRevert is running.
+	bool reloading() const { return m_Reloading; }
+	/// A file the document was loaded from (the model, the sidecar) changed on disk since, or appeared
+	/// or went away; what names it.
+	bool changedOnDisk(QString *what = nullptr) const;
+	/// The document is read-only because its model file was read-only on disk when it was loaded, for no other
+	/// reason (SLoadResult::ReadOnlyOnDisk), and the file can be written now (it was checked out, its attribute
+	/// changed): a reload opens it for editing. what names it.
+	bool writableAgain(QString *what = nullptr) const;
+	/// Per node that differs from the load: what changed, by catalogue key (what a writer of the file
+	/// needs). New nodes are listed with StructureChanged and every key that differs from a new
+	/// material.
+	std::vector<SNodeChanges> changesSinceLoad() const;
+	/// The parameters of a node as they were loaded (NULL for a node that was not loaded).
+	const NLMTL::CMaterialParams *loadedParams(TNodeId id) const;
+	/// The parameters or the name of a node differ from the load or the last save (undoing every edit
+	/// makes it unedited again); a node that was not loaded is edited.
+	bool isEditedSinceLoad(TNodeId id) const;
+	/// What the last save said besides its result, one line each, whether it wrote or failed: the
+	/// backend's IBackend::saveNotes (a material kept as it was and why, what was not kept in step, a
+	/// sidecar removed). Empty before a save and after a revert; saveNotesChanged tells a change.
+	const QStringList &saveNotes() const { return m_SaveNotes; }
+
+	/// Where the NeL data of the materials is saved: in the glTF model file itself or in its sidecar, as
+	/// the backend says (IBackend::metadataStorage; Applies false for a backend without the capability
+	/// CanChooseStorage, a .max file, and before the load), not choosable for a read-only document.
+	SMetadataStorage metadataStorage() const;
+	/// Moves the data to the other place on the next save (one undo step; nothing when it is there).
+	/// False, with the reason, when the document cannot (the capability's reason, SMetadataStorage::Reason).
+	bool setMetadataStorage(bool inFile, QString *error = nullptr);
+
+	/// The material trees of two documents compared field by field (CMaterialNode::sameContent),
+	/// the top-level order included; difference receives the first difference.
+	bool contentEquals(const CDocument &other, QString *difference = nullptr) const;
+
+	/// The backend (for the backends' own tests).
+	IBackend *backend() const { return m_Backend.get(); }
+	/// Whether save(SaveOverwrite) can write over a file that changed on disk (the user interface
+	/// offers Overwrite only then).
+	bool canOverwriteChanged() const;
+	/// What save(SaveOverwrite) does to the version on disk now (IBackend::overwriteConsequence), for the
+	/// Overwrite action to say before the user chooses it; empty when there is nothing to say.
+	QString overwriteConsequence() const;
+	/// The version on disk now would be replaced without a copy (IBackend::overwriteWithoutCopy).
+	bool overwriteWithoutCopy() const;
+
+signals:
+	/// The load finished: the tree and the shapes are there.
+	void loaded();
+	/// The probe or the load failed.
+	void loadFailed(const QString &message);
+	/// What the load does now, for a status bar ("Reading the scene and building its shapes").
+	void loadStage(const QString &what);
+	/// A material changed (a command was done or undone).
+	void materialChanged(const NLMTLDOC::SMaterialChange &change);
+	/// Nodes were added or removed, a Multi/Sub-Object's slots or a node's kind changed, or the whole
+	/// tree was replaced (revert).
+	void structureChanged();
+	/// The shapes at these indices were built again (shapes()[i].Shape is a new object, or NULL).
+	void shapesRebuilt(const QList<int> &shapes);
+	/// A scheduled shape rebuild failed; the shapes stay as they were.
+	void rebuildFailed(const QString &message);
+	void dirtyChanged(bool dirty);
+	void saved();
+	/// saveNotes() was set: after every save that reached the backend (before saved() for one that
+	/// wrote), and when a revert cleared them.
+	void saveNotesChanged(const QStringList &notes);
+	/// revert() reloaded the document.
+	void reverted();
+	/// Where the NeL data is saved changed (setMetadataStorage, its undo and redo).
+	void metadataStorageChanged();
+	/// The selection of nodes changed (selectNodes).
+	void selectionChanged();
+	/// The current material changed (selectNodes, setCurrentMaterial; NoNode for none).
+	void currentMaterialChanged(NLMTLDOC::TNodeId id);
+	/// The materials of these nodes changed (an assignment, its undo or redo): their shapes are built again
+	/// (shapesRebuilt follows), materialChanged tells each material whose uses changed.
+	void assignmentChanged(const QList<quint32> &nodes);
+
+private:
+	friend class CSession;
+	friend class CDocumentCommand;
+
+	CDocument(CSession *session, const QString &path, TDocumentKind kind, std::unique_ptr<IBackend> backend);
+
+	// Loading (CSession)
+	/// Closed while its load runs (CSession::close).
+	void markClosed();
+	void setProbing();
+	void setFailed(const QString &message, const std::vector<SProblem> &messages);
+	SLoadContext loadContext() const;
+	bool loadNow(QString *error);
+	/// Reads and builds the file in a thread of its own: the window stays alive while a large scene
+	/// loads. loaded() or loadFailed() follow from the event loop.
+	void startBackgroundLoad();
+	bool finishLoad(bool ok, SLoadResult &result, QString *error);
+	/// The stamps of the files the backend is about to read (m_ReadStamps).
+	void stampBeforeRead();
+	struct SLoadJob;
+	void finishBackgroundLoad(const std::shared_ptr<SLoadJob> &job);
+	/// The end of a revert of startRevert: the new backend and its content, or the failure.
+	void finishReload(bool ok, SLoadResult &result);
+	void takeLoadResult(SLoadResult &result);
+	/// A load in another thread ended (CSession::sharedBuildReleased): a queued rebuild runs again.
+	void retryQueuedRebuild();
+
+	// Mutators (CDocumentCommand)
+	CMaterialNode *mutableNode(TNodeId id);
+	void applyEdit(TNodeId id, const NLMTL::CMaterialParams &before, const NLMTL::CMaterialParams &after);
+	void insertNode(const CMaterialNode &node, bool topLevel, int topLevelPosition);
+	CMaterialNode removeNode(TNodeId id);
+	void replaceNode(const CMaterialNode &node);
+	void setSubSlots(TNodeId multi, const std::vector<SSubSlot> &subSlots);
+	TNodeId allocateId() { return ++m_LastId; }
+	void notifyStructure();
+	/// The place of the NeL data (CMetadataStorageCommand).
+	void applyMetadataStorage(bool inFile);
+	/// Sets the materials of nodes and primitives (CAssignMaterialCommand): the top level follows, the
+	/// shapes are scheduled for a rebuild.
+	void applyAssignments(const std::vector<SMaterialAssignment> &assignments);
+	/// The materials of the nodes in the order of the nodes (SLoadResult::TopLevelFromNodes)
+	std::vector<TNodeId> topLevelFromNodes() const;
+	void scheduleSceneRebuild(TSceneNodeId id);
+	/// No node selected and no current material (a load, a failed load), with the signals when something was.
+	void clearSelection();
+	/// The concrete assignments of an assignMaterial: per node, its material or each of its primitives
+	/// (and those of the nodes that share a glTF mesh with it), with the material they would take.
+	bool expandAssignment(TSceneNodeId node, sint primitive, TNodeId material, std::vector<SMaterialAssignment> &out, QString *error) const;
+
+	bool pushParamsCommand(TNodeId id, const NLMTL::CMaterialParams &after, int interaction, const QString &text, bool macro, QString *error);
+	/// The kind of texmap of a slot as setTexMapKind changes it; false with the reason (a texmap the exporter does not
+	/// build).
+	static bool applyTexMapKind(NLMTL::CTextureSlot &s, uint slot, NLMTL::TTexMapKind kind, QString *error);
+	bool buildMaterialFor(TNodeId id, TTextureNames names, NL3D::CMaterial &material, QString *error, bool exportLighting);
+	bool checkEditable(TNodeId id, QString *error) const;
+	bool validateNewParams(TNodeId id, const NLMTL::CMaterialParams &after, QString *error) const;
+	void refreshTextureProblems(CMaterialNode &node);
+	void scheduleRebuild(TNodeId id);
+	void runScheduledRebuild();
+	void setSaveNotes(const QStringList &notes);
+
+	CSession *m_Session;
+	QString m_Path;
+	TDocumentKind m_Kind;
+	QString m_SidecarPath;
+	/// Shared with the lightmap scene sources that collect from it in a thread of their own.
+	std::shared_ptr<IBackend> m_Backend;
+	SBackendCapabilities m_Capabilities;
+	TLoadState m_LoadState;
+	std::vector<SProblem> m_Messages;
+	QStringList m_SaveNotes;
+	QString m_ReadOnlyReason;
+	/// m_ReadOnlyReason is the model file being read-only on disk alone (SLoadResult::ReadOnlyOnDisk).
+	bool m_ReadOnlyOnDisk = false;
+
+	std::map<TNodeId, CMaterialNode> m_Nodes;
+	std::vector<TNodeId> m_TopLevel;
+	std::map<TNodeId, CMaterialNode> m_LoadedNodes;
+	std::vector<SDocShape> m_Shapes;
+	TNodeId m_LastId;
+	/// The scene, as it is now and as the load or the last save had it
+	std::map<TSceneNodeId, SSceneNode> m_SceneNodes;
+	std::map<TSceneNodeId, SSceneNode> m_LoadedSceneNodes;
+	std::vector<TSceneNodeId> m_SceneTopLevel;
+	std::map<TNodeId, QStringList> m_Holders;
+	std::map<TNodeId, QString> m_HolderWhenUnused;
+	bool m_TopLevelFromNodes;
+	std::vector<TSceneNodeId> m_Selection;
+	TNodeId m_CurrentMaterial;
+	std::set<TSceneNodeId> m_PendingSceneRebuild;
+
+	std::map<QString, SFileStamp> m_Stamps;
+	/// Taken before the backend reads the files, given to m_Stamps when the load ends.
+	std::map<QString, SFileStamp> m_ReadStamps;
+
+	QUndoStack *m_UndoStack;
+	int m_LastInteraction;
+	std::set<TNodeId> m_PendingRebuild;
+	QTimer *m_RebuildTimer;
+	/// The pending rebuild waits for the shared build (rebuildQueued).
+	bool m_WaitingForBuild;
+	/// The load in the background; the document waits for it before it goes.
+	std::shared_ptr<SLoadJob> m_Job;
+	/// A revert of startRevert runs, into m_ReloadBackend (the window keeps m_Backend until it is done).
+	bool m_Reloading;
+	std::unique_ptr<IBackend> m_ReloadBackend;
+	/// Closed by the session while its load ran (markClosed).
+	bool m_Closed;
+};
+
+/// Where a glTF model that holds NeL data in neither place keeps it, for the documents loaded after the
+/// call (the editor's setting; SLoadContext::PreferStorageInFile): in the file itself, else in its sidecar
+/// (the default: it never rewrites the artist's file).
+void setPreferredMetadataStorage(bool inFile);
+bool preferredMetadataStorage();
+
+} /* namespace NLMTLDOC */
+
+#endif /* NLMTLDOC_DOCUMENT_H */
+
+/* end of file */

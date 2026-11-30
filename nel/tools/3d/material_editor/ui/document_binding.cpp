@@ -1,0 +1,1505 @@
+/**
+ * \file document_binding.cpp
+ * \brief The editing interfaces of the panels and the view (edit_interfaces.h) on the document
+ * model of doc/: CSession, CDocument and its material nodes.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include <QDir>
+#include <QFileInfo>
+#include <QSet>
+#include <QUndoStack>
+
+#include "ui/document_binding.h"
+#include "viewport/preview_material.h"
+
+#include "doc/document.h"
+#include "doc/material_node.h"
+#include "doc/session.h"
+
+#include <nel/misc/path.h>
+
+#include <nel/3d/material.h>
+#include <nel/3d/texture_blend.h>
+#include <nel/3d/texture_cube.h>
+#include <nel/3d/water_shape.h>
+#include <nel/3d/texture_file.h>
+#include <nel/3d/texture_multi_file.h>
+
+namespace {
+
+QString fromStd(const std::string &text)
+{
+	return QString::fromUtf8(text.c_str());
+}
+
+QString problemText(const NLMTLDOC::SProblem &problem)
+{
+	return problem.Remedy.isEmpty() ? problem.Text : problem.Text + " " + problem.Remedy;
+}
+
+/// A texture of a preview build (absolute names, empty for a miss) as the editor's preview texture.
+NL3D::ITexture *previewOf(NL3D::ITexture *texture)
+{
+	if (!texture)
+		return nullptr;
+	if (NL3D::CTextureBlend *blend = dynamic_cast<NL3D::CTextureBlend *>(texture))
+	{
+		// the day and night maps of a water
+		for (uint k = 0; k < 2; ++k)
+		{
+			NL3D::ITexture *part = blend->getBlendtexture(k);
+			if (part)
+				blend->setBlendTexture(k, previewOf(part));
+		}
+		return blend;
+	}
+	if (NL3D::CTextureCube *cube = dynamic_cast<NL3D::CTextureCube *>(texture))
+	{
+		for (uint face = 0; face < 6; ++face)
+		{
+			NL3D::ITexture *faceTexture = cube->getTexture((NL3D::CTextureCube::TFace)face);
+			if (faceTexture)
+				cube->setTexture((NL3D::CTextureCube::TFace)face, previewOf(faceTexture));
+		}
+		return cube;
+	}
+	if (NL3D::CTextureMultiFile *multi = dynamic_cast<NL3D::CTextureMultiFile *>(texture))
+	{
+		// An empty entry is a set without a file or a file that does not resolve: either way the view
+		// draws the file of ID 1 for that set (CTextureMultiFile::getTexIndex), as the game does; the
+		// slot names the missing file and says so, and the document lists it as a problem
+		std::vector<std::string> paths(multi->getNumFileName());
+		for (uint i = 0; i < paths.size(); ++i)
+			paths[i] = multi->getFileName(i);
+		CPreviewMultiTexture *result = new CPreviewMultiTexture();
+		(NL3D::ITexture &)*result = (NL3D::ITexture &)*multi;
+		result->setEntries(paths, std::vector<bool>(paths.size(), false));
+		return result;
+	}
+	if (NL3D::CTextureFile *file = dynamic_cast<NL3D::CTextureFile *>(texture))
+	{
+		NL3D::ITexture *result;
+		if (file->getFileName().empty())
+			result = new CPlaceholderTexture();
+		else
+			result = new CPreviewTextureFile(file->getFileName());
+		(NL3D::ITexture &)*result = (NL3D::ITexture &)*file;
+		return result;
+	}
+	return texture;
+}
+
+} // namespace
+
+void usePreviewTextures(NL3D::CMaterial &material)
+{
+	for (uint stage = 0; stage < NL3D::IDRV_MAT_MAXTEXTURES; ++stage)
+	{
+		NL3D::ITexture *texture = material.getTexture((uint8)stage);
+		NL3D::ITexture *replaced = previewOf(texture);
+		if (replaced != texture)
+			material.setTexture((uint8)stage, replaced);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// CDocumentEditTarget
+
+CDocumentEditTarget::CDocumentEditTarget(CDocumentBindingDocument *owner, NLMTLDOC::TNodeId node)
+    : m_Owner(owner)
+    , m_Node(node)
+{
+}
+
+NLMTLDOC::CDocument *CDocumentEditTarget::document() const
+{
+	return m_Owner->document();
+}
+
+QString CDocumentEditTarget::title() const
+{
+	NLMTLDOC::CDocument *doc = document();
+	const NLMTLDOC::CMaterialNode *node = doc ? doc->node(m_Node) : nullptr;
+	if (!node)
+		return QString();
+	const QString name = node->name().isEmpty() ? QString("(no name)") : node->name();
+	const std::vector<NLMTLDOC::TNodeId> parents = doc->parents(m_Node);
+	if (parents.empty())
+		return name;
+	const NLMTLDOC::CMaterialNode *parent = doc->node(parents.front());
+	if (!parent)
+		return name;
+	for (const NLMTLDOC::SSubSlot &slot : parent->subSlots())
+	{
+		if (slot.Child == m_Node)
+			return QString("%1 (%2, ID %3)").arg(name, parent->name()).arg(slot.Slot + 1);
+	}
+	return QString("%1 (%2)").arg(name, parent->name());
+}
+
+const NLMTL::CMaterialParams &CDocumentEditTarget::params() const
+{
+	static const NLMTL::CMaterialParams s_None;
+	NLMTLDOC::CDocument *doc = document();
+	const NLMTLDOC::CMaterialNode *node = doc ? doc->node(m_Node) : nullptr;
+	return node ? node->params() : s_None;
+}
+
+QString CDocumentEditTarget::readOnlyReason() const
+{
+	NLMTLDOC::CDocument *doc = document();
+	if (!doc)
+		return QString("The model is not open any more.");
+	QString reason;
+	if (doc->canEdit(m_Node, &reason))
+		return QString();
+	return reason.isEmpty() ? QString("The material cannot be edited.") : reason;
+}
+
+void CDocumentEditTarget::collectProblems(QStringList &lines, QVector<int> &levels, QStringList *details) const
+{
+	NLMTLDOC::CDocument *doc = document();
+	const NLMTLDOC::CMaterialNode *node = doc ? doc->node(m_Node) : nullptr;
+	if (!node)
+		return;
+	// the full message behind a line (the rules of a texture path), one entry per line
+	const auto detail = [details, &lines](const QString &text) {
+		if (details)
+		{
+			while (details->size() < lines.size() - 1)
+				details->append(QString());
+			details->append(text);
+		}
+	};
+	// what keeps a read-only model from being edited (a damaged sidecar) is told with each material
+	if (doc->readOnly())
+	{
+		for (const NLMTLDOC::SProblem &problem : doc->messages())
+		{
+			if (problem.Severity == NLMTLDOC::SeverityError)
+			{
+				lines << problemText(problem);
+				levels.append(ProblemError);
+				detail(problem.Detail);
+			}
+		}
+	}
+	// information too
+	for (const NLMTLDOC::SProblem &problem : node->problems())
+	{
+		lines << problemText(problem);
+		levels.append(problem.Severity == NLMTLDOC::SeverityError ? ProblemError : (problem.Severity == NLMTLDOC::SeverityWarning ? ProblemWarning : ProblemInformation));
+		detail(problem.Detail);
+	}
+	// what the view shows of a LightMap material now: with the Lightmaps switch off (or unavailable for the
+	// model) its Normal stand-in (doc/: lightmaps built with the normal shader), lit by the lights of the view;
+	// on, the lightmaps of the preview
+	if (node->kind() == NLMTLDOC::NodeNel && node->params().iShaderType == NLMTL::ShaderLightMap)
+	{
+		QString line;
+		if (!m_Owner->m_ViewLightmapsUnavailable.isEmpty())
+			line = QString("The view shows this material without its lightmaps, as a Normal material lit by the lights of the view: Lightmaps cannot "
+			               "be shown for this model (%1).")
+			           .arg(m_Owner->m_ViewLightmapsUnavailable);
+		else if (m_Owner->m_ViewLightmaps)
+			line = "Lightmaps is on: the view shows this material with the lightmaps calculated in the background, and the one dynamic light the "
+			       "game lets reach them (the camera light, marked LM in the Lighting panel).";
+		else
+			line = "Lightmaps is off: the view shows this material without its lightmaps, as a Normal material lit by the lights of the view. Switch "
+			       "Lightmaps on in the Lighting panel to see the lightmaps, calculated in the background.";
+		if (!node->params().Slots[0].Enabled || node->params().Slots[0].Kind == NLMTL::TexMapNone)
+			line += " It has no texture in its first stage: with Lightmaps on the view draws it with a white one (the Direct3D driver cannot draw a "
+			        "LightMap material without).";
+		lines << line;
+		levels.append(ProblemInformation);
+	}
+	// a water shape the parameters give none for
+	for (std::map<int, CDocumentBindingDocument::SWaterView>::const_iterator it = m_Owner->m_Water.begin(); it != m_Owner->m_Water.end(); ++it)
+	{
+		if (!it->second.Error.isEmpty() && doc->waterMaterial(it->first) == m_Node)
+		{
+			lines << QString("The water of node '%1' is not built: %2").arg(doc->shapes()[it->first].Name, it->second.Error);
+			levels.append(ProblemError);
+		}
+	}
+	if (details)
+	{
+		while (details->size() < lines.size())
+			details->append(QString());
+	}
+}
+
+QStringList CDocumentEditTarget::problems() const
+{
+	QStringList lines;
+	QVector<int> levels;
+	collectProblems(lines, levels);
+	return lines;
+}
+
+QVector<int> CDocumentEditTarget::problemLevels() const
+{
+	QStringList lines;
+	QVector<int> levels;
+	collectProblems(lines, levels);
+	return levels;
+}
+
+QStringList CDocumentEditTarget::problemDetails() const
+{
+	QStringList lines;
+	QVector<int> levels;
+	QStringList details;
+	collectProblems(lines, levels, &details);
+	return details;
+}
+
+STextureResolution CDocumentEditTarget::resolveTexture(const std::string &authored) const
+{
+	STextureResolution resolution;
+	if (authored.empty())
+	{
+		resolution.Message = "No file is set.";
+		return resolution;
+	}
+	NLMTLDOC::CDocument *doc = document();
+	if (!doc)
+	{
+		resolution.Message = "The model is not open any more.";
+		return resolution;
+	}
+	// the rules the document builds the view's materials with (an assimp model's own folder too)
+	NLPIPELINE::CAssetPathResult result = doc->resolveTexture(authored);
+	if (!result.ok())
+	{
+		// the folders may have changed since they were listed
+		m_Owner->docSession()->forgetListings();
+		result = doc->resolveTexture(authored);
+	}
+	if (result.ok())
+		resolution.Path = fromStd(result.Path);
+	resolution.Message = fromStd(result.Message);
+	if (!result.ok() && !result.Remedy.empty())
+		resolution.Message += " " + fromStd(result.Remedy);
+	return resolution;
+}
+
+bool CDocumentEditTarget::canChangeTexture(uint slot, STextureChange::TKind kind, QString &reason) const
+{
+	reason = readOnlyReason();
+	if (!reason.isEmpty())
+		return false;
+	if (slot >= NLMTL::NumTextureSlots)
+	{
+		reason = "There is no such texture slot.";
+		return false;
+	}
+	NLMTLDOC::CDocument *doc = document();
+	const NLMTL::CTextureSlot &texture = params().Slots[slot];
+	switch (kind)
+	{
+	case STextureChange::SetKind:
+		if (texture.Kind != NLMTL::TexMapBitmap && texture.Kind != NLMTL::TexMapMultiBitmap)
+		{
+			reason = "Only a Bitmap or a Multi Bitmap can be switched.";
+			return false;
+		}
+		return doc->canEditParam(m_Node, NLMTL::CParamKey(NLMTL::textureParam(slot), NLMTL::TexFieldKind), &reason);
+	case STextureChange::SetMultiFile:
+	case STextureChange::ClearMultiFile:
+		if (texture.Kind != NLMTL::TexMapMultiBitmap)
+		{
+			reason = "The slot holds no Multi Bitmap.";
+			return false;
+		}
+		return doc->canEditParam(m_Node, NLMTL::CParamKey(NLMTL::textureParam(slot), NLMTL::TexFieldMultiFile1), &reason);
+	case STextureChange::Clear:
+		if (texture.Kind == NLMTL::TexMapNone)
+		{
+			reason = "The slot is empty.";
+			return false;
+		}
+		return doc->canEditParam(m_Node, NLMTL::CParamKey(NLMTL::textureParam(slot), NLMTL::TexFieldKind), &reason);
+	default:
+		if (texture.Kind == NLMTL::TexMapCube || texture.Kind == NLMTL::TexMapUnsupported)
+		{
+			reason = "The slot holds a texmap of another kind; clear it first.";
+			return false;
+		}
+		if (!doc->canEditParam(m_Node, NLMTL::CParamKey(NLMTL::textureParam(slot), NLMTL::TexFieldFile), &reason))
+		{
+			// an empty slot of a .max file takes no new map: the writer's refusal of that (max_writer.cpp, "the slot holds
+			// no texmap") in the words of an artist; another refusal stays as it is
+			if (texture.Kind == NLMTL::TexMapNone && doc->kind() == NLMTLDOC::DocumentMax && reason.contains("the slot holds no texmap"))
+				reason = QString("Texture %1 has no map yet. For now a map is added to the slot in 3ds Max: the editor does not add maps to .max files "
+				                 "yet. Once the slot has a map, its file can be chosen here.")
+				             .arg(slot + 1);
+			return false;
+		}
+		return true;
+	}
+}
+
+bool CDocumentEditTarget::canEditParam(const NLMTL::CParamKey &key, QString &reason) const
+{
+	// the document says it per parameter: its script version, an animation in the file, what the
+	// backend can write
+	NLMTLDOC::CDocument *doc = document();
+	if (!doc)
+	{
+		reason = "The model is not open any more.";
+		return false;
+	}
+	return doc->canEditParam(m_Node, key, &reason);
+}
+
+void CDocumentEditTarget::refused(const QString &error)
+{
+	if (!error.isEmpty())
+		emit editRefused(error);
+}
+
+void CDocumentEditTarget::requestEdit(const NLMTL::CParamKey &key, const NLMTL::CParamValue &value, const SInteraction &interaction)
+{
+	NLMTLDOC::CDocument *doc = document();
+	if (!doc)
+		return;
+	QString error;
+	switch (interaction.Phase)
+	{
+	case SInteraction::Begin: {
+		SGesture gesture;
+		gesture.Interaction = doc->newInteraction();
+		gesture.Key = key;
+		gesture.Start = NLMTL::getValue(params(), key);
+		gesture.HasStart = true;
+		m_Interactions.insert(interaction.Id, gesture);
+		return;
+	}
+	case SInteraction::End:
+		m_Interactions.remove(interaction.Id);
+		return;
+	case SInteraction::Cancel: {
+		// The value stored when the gesture began goes back through the gesture's interaction: the
+		// command it merged into ends where it started and leaves the stack (no step, the clean state
+		// back), whatever the control showed of the value
+		const SGesture gesture = m_Interactions.take(interaction.Id);
+		if (gesture.HasStart && !doc->setParam(m_Node, gesture.Key, gesture.Start, gesture.Interaction, &error))
+			refused(error);
+		return;
+	}
+	case SInteraction::Update: {
+		SGesture &gesture = m_Interactions[interaction.Id];
+		if (gesture.Interaction == 0)
+		{
+			gesture.Interaction = doc->newInteraction();
+			gesture.Key = key;
+		}
+		if (!doc->setParam(m_Node, key, value, gesture.Interaction, &error))
+			refused(error);
+		return;
+	}
+	default:
+		if (!doc->setParam(m_Node, key, value, 0, &error))
+			refused(error);
+		return;
+	}
+}
+
+void CDocumentEditTarget::requestPreset(TPresetKind kind, sint32 value)
+{
+	NLMTLDOC::CDocument *doc = document();
+	if (!doc)
+		return;
+	QString error;
+	bool done = false;
+	switch (kind)
+	{
+	case PresetAlpha:
+		done = doc->applyAlphaPreset(m_Node, (NLMTL::TAlphaPreset)value, &error);
+		break;
+	case PresetStage:
+		done = doc->applyStagePreset(m_Node, value, &error);
+		break;
+	default:
+		done = doc->setShaderType(m_Node, value, &error);
+		break;
+	}
+	if (!done)
+		refused(error);
+}
+
+bool CDocumentEditTarget::authoredOf(const QString &absolutePath, std::string &authored, QString &error) const
+{
+	// the string a .max file stores: 'R:\graphics\<relative path>' with the case of the file system; a file
+	// chosen now may be newer than the folder listings
+	m_Owner->docSession()->forgetListings();
+	const NLPIPELINE::CAssetPathResult result = m_Owner->docSession()->assetPaths().toAuthoredPath(NLMTLDOC::toUtf8(absolutePath));
+	if (!result.ok())
+	{
+		error = fromStd(result.Message) + (result.Remedy.empty() ? QString() : " " + fromStd(result.Remedy));
+		return false;
+	}
+	authored = result.Authored;
+	return true;
+}
+
+void CDocumentEditTarget::requestTextureChange(const STextureChange &change)
+{
+	NLMTLDOC::CDocument *doc = document();
+	if (!doc)
+		return;
+	QString error;
+	const NLMTL::TParamId param = NLMTL::textureParam(change.Slot);
+	switch (change.Kind)
+	{
+	case STextureChange::SetFile: {
+		std::string authored;
+		if (!authoredOf(change.AbsolutePath, authored, error))
+			break;
+		const NLMTL::TTexMapKind kind = params().Slots[change.Slot].Kind;
+		if (kind == NLMTL::TexMapBitmap || kind == NLMTL::TexMapMultiBitmap)
+		{
+			if (!doc->setParam(m_Node, NLMTL::CParamKey(param, NLMTL::TexFieldFile), NLMTL::CParamValue::fromString(authored), 0, &error))
+				refused(error);
+			return;
+		}
+		// a new bitmap texmap with its file: one step, checked whole before it is taken
+		if (!doc->setTexMapFile(m_Node, change.Slot, authored, &error))
+			refused(error);
+		return;
+	}
+	case STextureChange::Clear:
+		if (doc->setTexMapKind(m_Node, change.Slot, NLMTL::TexMapNone, &error))
+			return;
+		break;
+	case STextureChange::SetKind:
+		if (doc->setTexMapKind(m_Node, change.Slot, change.NewKind, &error))
+			return;
+		break;
+	case STextureChange::SetMultiFile: {
+		std::string authored;
+		if (!authoredOf(change.AbsolutePath, authored, error))
+			break;
+		if (doc->setParam(m_Node, NLMTL::CParamKey(param, (NLMTL::TTexField)(NLMTL::TexFieldMultiFile1 + change.MultiIndex)),
+		        NLMTL::CParamValue::fromString(authored), 0, &error))
+			return;
+		break;
+	}
+	case STextureChange::ClearMultiFile:
+		if (doc->setParam(m_Node, NLMTL::CParamKey(param, (NLMTL::TTexField)(NLMTL::TexFieldMultiFile1 + change.MultiIndex)),
+		        NLMTL::CParamValue::fromString(std::string()), 0, &error))
+			return;
+		break;
+	}
+	refused(error);
+}
+
+bool CDocumentEditTarget::canConvertToNel(QString &reason) const
+{
+	NLMTLDOC::CDocument *doc = document();
+	const NLMTLDOC::CMaterialNode *node = doc ? doc->node(m_Node) : nullptr;
+	if (!node || node->kind() != NLMTLDOC::NodeStandard)
+	{
+		reason = "Only a Standard material is converted.";
+		return false;
+	}
+	if (doc->readOnly())
+	{
+		reason = doc->readOnlyReason();
+		return false;
+	}
+	if (!doc->capabilities().CanConvertStandard)
+	{
+		reason = doc->capabilities().ConvertStandardUnavailable;
+		return false;
+	}
+	return true;
+}
+
+void CDocumentEditTarget::requestConvertToNel()
+{
+	NLMTLDOC::CDocument *doc = document();
+	QString error;
+	if (doc && !doc->convertStandard(m_Node, &error))
+		refused(error);
+}
+
+QString CDocumentEditTarget::name() const
+{
+	NLMTLDOC::CDocument *doc = document();
+	const NLMTLDOC::CMaterialNode *node = doc ? doc->node(m_Node) : nullptr;
+	return node ? node->name() : QString();
+}
+
+bool CDocumentEditTarget::canRename(QString &reason) const
+{
+	NLMTLDOC::CDocument *doc = document();
+	if (!doc)
+	{
+		reason = "The model is not open any more.";
+		return false;
+	}
+	return doc->canRename(m_Node, &reason);
+}
+
+void CDocumentEditTarget::requestRename(const QString &name)
+{
+	// the command of the endpoint's material.rename: one undo step
+	NLMTLDOC::CDocument *doc = document();
+	QString error;
+	if (doc && !doc->rename(m_Node, name, &error))
+		refused(error.isEmpty() ? QString("The material was not renamed.") : error);
+}
+
+// ---------------------------------------------------------------------------------------------
+// CDocumentMaterialList
+
+QString CDocumentEditTarget::useText() const
+{
+	NLMTLDOC::CDocument *doc = document();
+	return doc && doc->node(m_Node) ? doc->materialUseText(m_Node) : QString();
+}
+
+CDocumentMaterialList::CDocumentMaterialList(CDocumentBindingDocument *owner)
+    : IMaterialList(owner)
+    , m_Owner(owner)
+{
+}
+
+QVector<TMaterialId> CDocumentMaterialList::topLevel() const
+{
+	QVector<TMaterialId> ids;
+	if (NLMTLDOC::CDocument *doc = m_Owner->document())
+	{
+		for (NLMTLDOC::TNodeId id : doc->topLevel())
+			ids.append(id);
+	}
+	return ids;
+}
+
+QVector<TMaterialId> CDocumentMaterialList::allMaterials() const
+{
+	QVector<TMaterialId> ids;
+	if (NLMTLDOC::CDocument *doc = m_Owner->document())
+	{
+		for (NLMTLDOC::TNodeId id : doc->materialList())
+			ids.append(id);
+	}
+	return ids;
+}
+
+bool CDocumentMaterialList::isOnNode(TMaterialId id) const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	if (!doc)
+		return false;
+	if (!m_OnNodeKnown)
+	{
+		// every material a node or a primitive has now, read once for the whole list
+		m_OnNode.clear();
+		for (NLMTLDOC::TSceneNodeId node : doc->sceneNodeIds())
+		{
+			for (NLMTLDOC::TNodeId material : doc->sceneNode(node)->materials())
+				m_OnNode.insert(material);
+		}
+		m_OnNodeKnown = true;
+	}
+	return m_OnNode.count((NLMTLDOC::TNodeId)id) != 0;
+}
+
+bool CDocumentMaterialList::isMultiSub(TMaterialId id) const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	const NLMTLDOC::CMaterialNode *node = doc ? doc->node((NLMTLDOC::TNodeId)id) : nullptr;
+	return node && node->kind() == NLMTLDOC::NodeMultiSub;
+}
+
+QString CDocumentMaterialList::useText(TMaterialId id) const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	return doc && doc->node((NLMTLDOC::TNodeId)id) ? doc->materialUseText((NLMTLDOC::TNodeId)id) : QString();
+}
+
+bool CDocumentMaterialList::entry(TMaterialId id, SMaterialEntry &out) const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	const NLMTLDOC::CMaterialNode *node = doc ? doc->node((NLMTLDOC::TNodeId)id) : nullptr;
+	if (!node)
+		return false;
+	out = SMaterialEntry();
+	out.Id = id;
+	out.Name = node->name();
+	switch (node->kind())
+	{
+	case NLMTLDOC::NodeMultiSub:
+		out.Kind = SMaterialEntry::KindMultiSub;
+		break;
+	case NLMTLDOC::NodeNel:
+		out.Kind = SMaterialEntry::KindNel;
+		break;
+	default:
+		out.Kind = SMaterialEntry::KindStandard;
+		break;
+	}
+	// the sample of a Multi/Sub-Object shows its sub-materials
+	out.Revision = node->revision();
+	for (const NLMTLDOC::SSubSlot &slot : node->subSlots())
+	{
+		if (const NLMTLDOC::CMaterialNode *child = doc->node(slot.Child))
+			out.Revision += child->revision();
+	}
+	QString reason;
+	if (node->kind() != NLMTLDOC::NodeMultiSub && !doc->canEdit(node->id(), &reason))
+	{
+		out.ReadOnly = true;
+		out.Problem = reason;
+	}
+	else if (!node->problems().empty() && node->worstSeverity() != NLMTLDOC::SeverityInfo)
+	{
+		out.Problem = problemText(node->problems().front());
+	}
+	const std::vector<NLMTLDOC::TNodeId> parents = doc->parents(node->id());
+	if (!parents.empty())
+	{
+		out.Parent = parents.front();
+		if (const NLMTLDOC::CMaterialNode *parent = doc->node(parents.front()))
+		{
+			const std::vector<NLMTLDOC::SSubSlot> &slots_ = parent->subSlots();
+			for (size_t i = 0; i < slots_.size(); ++i)
+			{
+				if (slots_[i].Child == node->id())
+					out.ParentSlot = (int)i;
+			}
+		}
+	}
+	return true;
+}
+
+QVector<SSubMaterialSlot> CDocumentMaterialList::subMaterials(TMaterialId multi) const
+{
+	QVector<SSubMaterialSlot> result;
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	const NLMTLDOC::CMaterialNode *node = doc ? doc->node((NLMTLDOC::TNodeId)multi) : nullptr;
+	if (!node || node->kind() != NLMTLDOC::NodeMultiSub)
+		return result;
+	const std::vector<NLMTLDOC::SSubSlot> &slots_ = node->subSlots();
+	for (size_t i = 0; i < slots_.size(); ++i)
+	{
+		SSubMaterialSlot slot;
+		slot.Slot = (int)i;
+		// the ids the legacy panel shows count from 1: the stored material id, else the stored slot
+		slot.StoredId = (slots_[i].MaterialId >= 0 ? slots_[i].MaterialId : slots_[i].Slot) + 1;
+		slot.Material = slots_[i].Child;
+		slot.HasEnable = slots_[i].HasEnable;
+		slot.Enabled = slots_[i].Enabled;
+		result.append(slot);
+	}
+	return result;
+}
+
+bool CDocumentMaterialList::canEditStructure(TMaterialId multi, QString &reason) const
+{
+	Q_UNUSED(multi);
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	if (!doc)
+		return false;
+	if (doc->readOnly())
+	{
+		reason = doc->readOnlyReason();
+		return false;
+	}
+	if (!doc->capabilities().CanEditSubMaterials)
+	{
+		reason = doc->capabilities().SubMaterialsUnavailable;
+		return false;
+	}
+	return true;
+}
+
+void CDocumentMaterialList::requestSubMaterialEnabled(TMaterialId multi, int slot, bool enabled)
+{
+	// the switches take edits only with structural edits (canEditStructure), which no backend makes:
+	// the panel offers none
+	Q_UNUSED(multi);
+	Q_UNUSED(slot);
+	Q_UNUSED(enabled);
+}
+
+IMaterialEditTarget *CDocumentMaterialList::editTarget(TMaterialId id)
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	const NLMTLDOC::CMaterialNode *node = doc ? doc->node((NLMTLDOC::TNodeId)id) : nullptr;
+	if (!node || node->kind() == NLMTLDOC::NodeMultiSub)
+		return nullptr;
+	return m_Owner->target(node->id());
+}
+
+bool CDocumentMaterialList::previewMaterial(TMaterialId id, NL3D::CMaterial &material, QString &error)
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	const NLMTLDOC::CMaterialNode *node = doc ? doc->node((NLMTLDOC::TNodeId)id) : nullptr;
+	if (!node)
+	{
+		error = "There is no such material.";
+		return false;
+	}
+	if (node->kind() == NLMTLDOC::NodeMultiSub)
+	{
+		if (node->subSlots().empty())
+		{
+			error = "The Multi/Sub-Object has no sub-material.";
+			return false;
+		}
+		return previewMaterial(node->subSlots().front().Child, material, error);
+	}
+	if (!doc->buildMaterial(node->id(), NLMTLDOC::TexturesForPreview, material, &error))
+		return false;
+	usePreviewTextures(material);
+	// The material of a water shape is not drawn as a material: the water shape takes its maps. Its
+	// stages modulated together (as a water material in a Multi/Sub-Object is drawn) are near black,
+	// so the sample shows the day environment map the water reflects, unlit.
+	for (int shape = 0; shape < (int)doc->shapes().size(); ++shape)
+	{
+		if (doc->waterMaterial(shape) != node->id())
+			continue;
+		NLMISC::CSmartPtr<NL3D::ITexture> day = material.getTexture(0);
+		material.initUnlit();
+		material.setAlphaTest(false);
+		material.setTexture(0, day);
+		break;
+	}
+	return true;
+}
+
+bool CDocumentMaterialList::previewLightmapMaterial(TMaterialId id, NL3D::CMaterial &material, QString &error)
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	const NLMTLDOC::CMaterialNode *node = doc ? doc->node((NLMTLDOC::TNodeId)id) : nullptr;
+	if (!node || node->kind() == NLMTLDOC::NodeMultiSub)
+	{
+		error = node ? QString("A Multi/Sub-Object builds no material of its own.") : QString("There is no such material.");
+		return false;
+	}
+	if (!doc->buildLightmapMaterial(node->id(), NLMTLDOC::TexturesForPreview, material, &error))
+		return false;
+	usePreviewTextures(material);
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// CDocumentBindingScene
+
+CDocumentBindingScene::CDocumentBindingScene(CDocumentBindingDocument *owner)
+    : IEditorScene(owner)
+    , m_Owner(owner)
+{
+}
+
+std::vector<quint32> CDocumentBindingScene::topLevel() const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	return doc ? std::vector<quint32>(doc->sceneTopLevel().begin(), doc->sceneTopLevel().end()) : std::vector<quint32>();
+}
+
+std::vector<quint32> CDocumentBindingScene::nodeIds() const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	if (!doc)
+		return std::vector<quint32>();
+	const std::vector<NLMTLDOC::TSceneNodeId> ids = doc->sceneNodeIds();
+	return std::vector<quint32>(ids.begin(), ids.end());
+}
+
+const NLMTLDOC::SSceneNode *CDocumentBindingScene::node(quint32 id) const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	return doc ? doc->sceneNode((NLMTLDOC::TSceneNodeId)id) : nullptr;
+}
+
+std::vector<quint32> CDocumentBindingScene::selectedNodes() const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	return doc ? std::vector<quint32>(doc->selectedNodes().begin(), doc->selectedNodes().end()) : std::vector<quint32>();
+}
+
+void CDocumentBindingScene::selectNodes(const std::vector<quint32> &nodes, TMaterialId material)
+{
+	if (NLMTLDOC::CDocument *doc = m_Owner->document())
+		doc->selectNodes(std::vector<NLMTLDOC::TSceneNodeId>(nodes.begin(), nodes.end()), (NLMTLDOC::TNodeId)material);
+}
+
+TMaterialId CDocumentBindingScene::currentMaterial() const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	return doc ? (TMaterialId)doc->currentMaterial() : 0;
+}
+
+void CDocumentBindingScene::setCurrentMaterial(TMaterialId id)
+{
+	if (NLMTLDOC::CDocument *doc = m_Owner->document())
+		doc->setCurrentMaterial((NLMTLDOC::TNodeId)id);
+}
+
+bool CDocumentBindingScene::canAssign(quint32 node, int primitive, TMaterialId material, QString &reason) const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	if (!doc)
+	{
+		reason = "The model is not open any more.";
+		return false;
+	}
+	return doc->canAssignMaterial((NLMTLDOC::TSceneNodeId)node, (sint)primitive, (NLMTLDOC::TNodeId)material, &reason);
+}
+
+bool CDocumentBindingScene::assign(const std::vector<quint32> &nodes, TMaterialId material, int primitive, QString &error)
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	if (!doc)
+	{
+		error = "The model is not open any more.";
+		return false;
+	}
+	return doc->assignMaterial(std::vector<NLMTLDOC::TSceneNodeId>(nodes.begin(), nodes.end()), (NLMTLDOC::TNodeId)material, (sint)primitive, &error);
+}
+
+QVector<quint32> CDocumentBindingScene::viewNodes(quint32 node, bool lods) const
+{
+	// the view shows a shape of the document as node shape + 1 (previewNodes)
+	QVector<quint32> result;
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	const NLMTLDOC::SSceneNode *n = doc ? doc->sceneNode((NLMTLDOC::TSceneNodeId)node) : nullptr;
+	if (!n)
+		return result;
+	for (int shape : n->Shapes)
+	{
+		if ((lods || doc->nodeOfShape(shape) == n->Id) && !result.contains((quint32)shape + 1))
+			result.append((quint32)shape + 1);
+	}
+	return result;
+}
+
+quint32 CDocumentBindingScene::nodeOfViewNode(quint32 viewNode) const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	return doc && viewNode > 0 ? (quint32)doc->nodeOfShape((int)viewNode - 1) : 0;
+}
+
+// ---------------------------------------------------------------------------------------------
+// CDocumentBindingDocument
+
+CDocumentBindingDocument::CDocumentBindingDocument(NLMTLDOC::CSession *session, NLMTLDOC::CDocument *document, QObject *parent)
+    : IEditorDocument(parent)
+    , m_Session(session)
+    , m_Document(document)
+{
+	m_List = new CDocumentMaterialList(this);
+	m_Scene = new CDocumentBindingScene(this);
+	connect(document, &NLMTLDOC::CDocument::selectionChanged, m_Scene, &IEditorScene::selectionChanged);
+	connect(document, &NLMTLDOC::CDocument::currentMaterialChanged, m_Scene, [this](NLMTLDOC::TNodeId id) { emit m_Scene->currentMaterialChanged((TMaterialId)id); });
+	connect(document, &NLMTLDOC::CDocument::assignmentChanged, this, [this](const QList<quint32> &nodes) {
+		m_List->forgetUses();
+		// where the materials are used changed: the header of the Material panel, the sections of the Materials
+		// panel
+		for (std::map<NLMTLDOC::TNodeId, std::unique_ptr<CDocumentEditTarget>>::iterator it = m_Targets.begin(); it != m_Targets.end(); ++it)
+			emit it->second->stateChanged();
+		emit m_Scene->assignmentChanged(nodes);
+	});
+	connect(document, &NLMTLDOC::CDocument::materialChanged, this, &CDocumentBindingDocument::onMaterialChanged);
+	connect(document, &NLMTLDOC::CDocument::structureChanged, this, &CDocumentBindingDocument::onStructureChanged);
+	connect(document, &NLMTLDOC::CDocument::shapesRebuilt, this, &CDocumentBindingDocument::onShapesRebuilt);
+	connect(document, &NLMTLDOC::CDocument::reverted, this, &CDocumentBindingDocument::onReverted);
+	connect(document, &NLMTLDOC::CDocument::metadataStorageChanged, this, &IEditorDocument::storageChanged);
+	connect(document, &NLMTLDOC::CDocument::reverted, this, &IEditorDocument::storageChanged);
+	connect(document, &NLMTLDOC::CDocument::saveNotesChanged, this, &IEditorDocument::saveNotesChanged);
+	// a .max file's save reads the saved file again, its animations with it
+	connect(document, &NLMTLDOC::CDocument::saved, this, &IEditorDocument::animationsChanged);
+	m_ChangedOnDisk = document->changedOnDisk();
+	m_WritableAgain = false;
+}
+
+CDocumentBindingDocument::~CDocumentBindingDocument()
+{
+}
+
+CDocumentEditTarget *CDocumentBindingDocument::target(NLMTLDOC::TNodeId node)
+{
+	std::unique_ptr<CDocumentEditTarget> &entry = m_Targets[node];
+	if (!entry)
+		entry.reset(new CDocumentEditTarget(this, node));
+	return entry.get();
+}
+
+QString CDocumentBindingDocument::path() const
+{
+	return m_Document ? m_Document->path() : QString();
+}
+
+QUndoStack *CDocumentBindingDocument::undoStack()
+{
+	return m_Document ? m_Document->undoStack() : nullptr;
+}
+
+bool CDocumentBindingDocument::canSave(QString &reason) const
+{
+	if (!m_Document)
+	{
+		reason = "The model is not open any more.";
+		return false;
+	}
+	if (m_Document->readOnly())
+	{
+		reason = m_Document->readOnlyReason();
+		return false;
+	}
+	if (!m_Document->capabilities().CanSave)
+	{
+		reason = m_Document->capabilities().SaveUnavailable;
+		return false;
+	}
+	return true;
+}
+
+bool CDocumentBindingDocument::save(QString &error)
+{
+	if (!m_Document)
+		return false;
+	switch (m_Document->save(NLMTLDOC::SaveIfUnchangedOnDisk, &error))
+	{
+	case NLMTLDOC::SaveOk:
+	case NLMTLDOC::SaveNothingToDo:
+		return true;
+	case NLMTLDOC::SaveConflict:
+		if (error.isEmpty())
+			error = QString("'%1' changed on disk since it was loaded: reload it, or overwrite it with the edits.").arg(QDir::toNativeSeparators(path()));
+		checkDisk();
+		if (!m_ChangedOnDisk)
+		{
+			m_ChangedOnDisk = true;
+			emit diskStateChanged(true);
+		}
+		return false;
+	default:
+		return false;
+	}
+}
+
+bool CDocumentBindingDocument::overwrite(QString &error)
+{
+	if (!m_Document)
+		return false;
+	const NLMTLDOC::TSaveResult result = m_Document->save(NLMTLDOC::SaveOverwrite, &error);
+	if (result == NLMTLDOC::SaveNothingToDo)
+	{
+		// nothing was written: the file on disk stays the newer one
+		error = "There are no edits to write over the file; Reload takes the file as it is now.";
+		return false;
+	}
+	if (result != NLMTLDOC::SaveOk)
+		return false;
+	checkDisk();
+	return true;
+}
+
+QStringList CDocumentBindingDocument::saveNotes() const
+{
+	return m_Document ? m_Document->saveNotes() : QStringList();
+}
+
+IEditorDocument::SStorageState CDocumentBindingDocument::storageState() const
+{
+	SStorageState state;
+	if (!m_Document)
+		return state;
+	const NLMTLDOC::SMetadataStorage s = m_Document->metadataStorage();
+	state.Shown = s.Applies;
+	state.InFile = s.InFile;
+	state.Enabled = s.CanChoose;
+	state.Reason = s.Reason;
+	state.Note = s.Note;
+	state.Targets = s.Targets;
+	return state;
+}
+
+bool CDocumentBindingDocument::setStorageInFile(bool inFile, QString &error)
+{
+	if (!m_Document)
+	{
+		error = "The model is closed.";
+		return false;
+	}
+	return m_Document->setMetadataStorage(inFile, &error);
+}
+
+bool CDocumentBindingDocument::revert(QString &error)
+{
+	// as the model opened: the probe child and a load in a thread of its own (CDocument::startRevert)
+	return m_Document && m_Document->startRevert(&error);
+}
+
+bool CDocumentBindingDocument::isChangedOnDisk() const
+{
+	return m_ChangedOnDisk;
+}
+
+QString CDocumentBindingDocument::overwriteConsequence() const
+{
+	return m_Document ? m_Document->overwriteConsequence() : QString();
+}
+
+bool CDocumentBindingDocument::overwriteWithoutCopy() const
+{
+	return m_Document && m_Document->overwriteWithoutCopy();
+}
+
+bool CDocumentBindingDocument::isWritableAgain() const
+{
+	return m_WritableAgain;
+}
+
+void CDocumentBindingDocument::checkDisk()
+{
+	if (!m_Document)
+		return;
+	// a file made writable since it was loaded read-only is a change of the disk too: the bar offers Reload
+	const bool writable = !m_Document->isLoading() && m_Document->writableAgain();
+	const bool changed = m_Document->changedOnDisk() || writable;
+	if (changed != m_ChangedOnDisk || writable != m_WritableAgain)
+	{
+		m_ChangedOnDisk = changed;
+		m_WritableAgain = writable;
+		emit diskStateChanged(changed);
+	}
+}
+
+std::vector<SPreviewNode> CDocumentBindingDocument::previewNodes() const
+{
+	std::vector<SPreviewNode> nodes;
+	if (!m_Document)
+		return nodes;
+	const std::vector<NLMTLDOC::SDocShape> &shapes = m_Document->shapes();
+	for (size_t i = 0; i < shapes.size(); ++i)
+	{
+		if (!shapes[i].Shape)
+			continue;
+		SPreviewNode node;
+		// the index of a shape is stable for the life of the document
+		node.Id = (quint32)i + 1;
+		node.Name = shapes[i].Name;
+		node.Shape = shapes[i].Shape;
+		// a water shows the parameters of its material, as edited
+		if (m_Document->waterMaterial((int)i) != NLMTLDOC::NoNode)
+		{
+			node.Shape = waterShape((int)i);
+			if (!node.Shape)
+				continue;
+		}
+		node.Matrix = shapes[i].WorldMatrix;
+		node.HasAnimation = shapes[i].HasAnimation;
+		for (NLMTLDOC::TNodeId material : shapes[i].Materials)
+			node.Materials.push_back(material);
+		nodes.push_back(node);
+	}
+	return nodes;
+}
+
+QString CDocumentBindingDocument::loadSummary() const
+{
+	if (!m_Document)
+		return QString();
+	QStringList parts;
+	// the first error about the model as a whole (a damaged sidecar), the count of the others
+	int errors = 0;
+	for (const NLMTLDOC::SProblem &problem : m_Document->messages())
+	{
+		if (problem.Severity != NLMTLDOC::SeverityError)
+			continue;
+		if (errors++ == 0)
+			parts << problemText(problem);
+	}
+	if (errors > 1)
+		parts << QString("(%1 more errors, shown with each material)").arg(errors - 1);
+	// files, each counted once however many fields and materials name it; the first in plain words, the rules'
+	// own messages of all of them under the line (the tooltip of the status bar and the log)
+	QSet<QString> files;
+	int materials = 0;
+	QString first;
+	QStringList details;
+	for (NLMTLDOC::TNodeId id : m_Document->nodeIds())
+	{
+		bool missing = false;
+		for (const NLMTLDOC::SProblem &problem : m_Document->node(id)->problems())
+		{
+			if (problem.Source == NLMTLDOC::ProblemTexture && problem.Severity == NLMTLDOC::SeverityError && !problem.File.isEmpty())
+			{
+				if (!files.contains(problem.File.toLower()))
+				{
+					if (first.isEmpty())
+						first = problemText(problem);
+					if (!problem.Detail.isEmpty())
+						details << problem.Detail;
+				}
+				files.insert(problem.File.toLower());
+				missing = true;
+			}
+		}
+		materials += missing ? 1 : 0;
+	}
+	const int textures = files.size();
+	if (textures == 1)
+		parts << QString("%1 The view shows a placeholder for it.").arg(first);
+	else if (textures > 1)
+		parts << QString("%1 textures of %2 %3 not found: the view shows placeholders for them, the Material panel lists them. The first: %4")
+		             .arg(textures)
+		             .arg(materials)
+		             .arg(materials == 1 ? QString("material are") : QString("materials are"))
+		             .arg(first);
+	if (parts.isEmpty())
+		return QString();
+	const QString line = QString("%1: %2").arg(QFileInfo(path()).fileName(), parts.join(' '));
+	return details.isEmpty() ? line : line + "\n" + details.join("\n");
+}
+
+NLMISC::CSmartPtr<NL3D::IShape> CDocumentBindingDocument::waterShape(int shape) const
+{
+	const NLMTLDOC::TNodeId material = m_Document->waterMaterial(shape);
+	const NLMTLDOC::CMaterialNode *node = m_Document->node(material);
+	if (!node)
+		return nullptr;
+	SWaterView &view = m_Water[shape];
+	const uint32 shapeRevision = m_Document->shapes()[shape].Revision;
+	if (view.Shape && view.MaterialRevision == node->revision() && view.ShapeRevision == shapeRevision)
+		return view.Shape;
+	view.MaterialRevision = node->revision();
+	view.ShapeRevision = shapeRevision;
+	view.Shape = nullptr;
+	view.Error.clear();
+	NLMISC::CSmartPtr<NL3D::IShape> built;
+	if (!m_Document->buildWaterShape(shape, NLMTLDOC::TexturesForPreview, built, &view.Error))
+		return nullptr;
+	// exactly the files the path rules find, the placeholder for a miss
+	NL3D::CWaterShape *water = static_cast<NL3D::CWaterShape *>((NL3D::IShape *)built);
+	for (uint k = 0; k < 2; ++k)
+	{
+		if (water->getEnvMap(k))
+			water->setEnvMap(k, previewOf(water->getEnvMap(k)));
+		if (water->getHeightMap(k))
+			water->setHeightMap(k, previewOf(water->getHeightMap(k)));
+	}
+	if (water->getColorMap())
+		water->setColorMap(previewOf(water->getColorMap()));
+	view.Shape = built;
+	return built;
+}
+
+NL3D::CAnimation *CDocumentBindingDocument::buildNodeAnimation(quint32 node) const
+{
+	// the node ids of previewNodes are the shape indices + 1
+	return m_Document && node > 0 ? m_Document->buildDefaultAnimation((int)node - 1) : nullptr;
+}
+
+void CDocumentBindingDocument::onMaterialChanged(const NLMTLDOC::SMaterialChange &change)
+{
+	std::map<NLMTLDOC::TNodeId, std::unique_ptr<CDocumentEditTarget>>::iterator it = m_Targets.find(change.Node);
+	if (it != m_Targets.end())
+	{
+		QVector<NLMTL::CParamKey> keys;
+		for (const NLMTL::CParamKey &key : change.Keys)
+			keys.append(key);
+		// the tracks are values of the texmap fields too; an empty list means any value
+		if (!keys.isEmpty() || change.Tracks.empty())
+			emit it->second->paramsChanged(keys);
+		// the problems of the node are refreshed with every change, the name may have changed
+		emit it->second->stateChanged();
+	}
+	emit m_List->materialChanged(change.Node, (change.Rebuild & NLMTLDOC::RebuildShape) != 0);
+	if (m_Document)
+	{
+		for (NLMTLDOC::TNodeId parent : m_Document->parents(change.Node))
+			emit m_List->materialChanged(parent, false);
+		// the waters of the material show the change: their nodes come again
+		QVector<quint32> waters;
+		for (size_t i = 0; i < m_Document->shapes().size(); ++i)
+		{
+			if (m_Document->waterMaterial((int)i) == change.Node)
+				waters.append((quint32)i + 1);
+		}
+		if (!waters.isEmpty())
+			emit nodesRebuilt(waters);
+	}
+	if (change.NameChanged)
+		emit m_List->listChanged();
+}
+
+void CDocumentBindingDocument::setViewLightmaps(bool on, const QString &unavailable)
+{
+	if (on == m_ViewLightmaps && unavailable == m_ViewLightmapsUnavailable)
+		return;
+	m_ViewLightmaps = on;
+	m_ViewLightmapsUnavailable = unavailable;
+	// the information line of the LightMap materials says what the view shows now
+	for (std::map<NLMTLDOC::TNodeId, std::unique_ptr<CDocumentEditTarget>>::iterator it = m_Targets.begin(); it != m_Targets.end(); ++it)
+	{
+		const NLMTLDOC::CMaterialNode *node = m_Document ? m_Document->node(it->first) : nullptr;
+		if (node && node->kind() == NLMTLDOC::NodeNel && node->params().iShaderType == NLMTL::ShaderLightMap)
+			emit it->second->stateChanged();
+	}
+}
+
+void CDocumentBindingDocument::onStructureChanged()
+{
+	m_List->forgetUses();
+	// targets of nodes that left the document go; the panel drops them with their objects
+	for (std::map<NLMTLDOC::TNodeId, std::unique_ptr<CDocumentEditTarget>>::iterator it = m_Targets.begin(); it != m_Targets.end();)
+	{
+		if (!m_Document || !m_Document->node(it->first))
+			it = m_Targets.erase(it);
+		else
+		{
+			emit it->second->stateChanged();
+			++it;
+		}
+	}
+	emit m_List->listChanged();
+}
+
+void CDocumentBindingDocument::onShapesRebuilt(const QList<int> &shapes)
+{
+	QVector<quint32> nodes;
+	for (int shape : shapes)
+		nodes.append((quint32)shape + 1);
+	emit nodesRebuilt(nodes);
+}
+
+void CDocumentBindingDocument::onReverted()
+{
+	// the node ids start again from 1: no target holds a valid node any more
+	m_Targets.clear();
+	m_Water.clear();
+	m_List->forgetUses();
+	++m_ContentRevision;
+	checkDisk();
+	emit m_List->listChanged();
+	emit m_Scene->treeChanged();
+	emit contentReplaced();
+}
+
+// ---------------------------------------------------------------------------------------------
+// CDocumentSessionBinding
+
+CDocumentSessionBinding::CDocumentSessionBinding(NLMTLDOC::CSession *session, QObject *parent)
+    : IDocumentSession(parent)
+    , m_Session(session)
+{
+	connect(session, &NLMTLDOC::CSession::documentClosed, this, [this](NLMTLDOC::CDocument *document) {
+		const QString k = key(document->path());
+		if (CDocumentBindingDocument *wrapped = m_Documents.take(k))
+		{
+			const QString path = document->path();
+			delete wrapped;
+			emit documentClosed(path);
+		}
+	});
+}
+
+CDocumentSessionBinding::~CDocumentSessionBinding()
+{
+	qDeleteAll(m_Documents);
+	m_Documents.clear();
+}
+
+QString CDocumentSessionBinding::key(const QString &path)
+{
+	QString normalised = QDir::cleanPath(QDir::fromNativeSeparators(path));
+#ifdef Q_OS_WIN
+	normalised = normalised.toLower();
+#endif
+	return normalised;
+}
+
+CDocumentBindingDocument *CDocumentSessionBinding::wrap(NLMTLDOC::CDocument *document)
+{
+	const QString k = key(document->path());
+	CDocumentBindingDocument *wrapped = m_Documents.value(k, nullptr);
+	if (!wrapped)
+	{
+		wrapped = new CDocumentBindingDocument(m_Session, document);
+		m_Documents.insert(k, wrapped);
+		// a revert of the open model shows its progress and its failure as an open does
+		const QString path = document->path();
+		connect(document, &NLMTLDOC::CDocument::loadStage, wrapped, [this, path](const QString &what) { emit loadProgress(path, what); });
+		connect(document, &NLMTLDOC::CDocument::loadFailed, wrapped, [this, path](const QString &message) { emit loadFailed(path, message); });
+	}
+	return wrapped;
+}
+
+CDocumentBindingDocument *CDocumentSessionBinding::shown(const QString &path) const
+{
+	CDocumentBindingDocument *wrapped = m_Documents.value(key(path), nullptr);
+	// a model whose revert failed is open no more: as after a failed open, a selection opens it again
+	if (wrapped && (!wrapped->document() || wrapped->document()->loadState() == NLMTLDOC::LoadFailed))
+		return nullptr;
+	return wrapped;
+}
+
+void CDocumentSessionBinding::open(const QString &path)
+{
+	if (shown(path))
+	{
+		emit loadFinished(path);
+		return;
+	}
+	if (CDocumentBindingDocument *failed = m_Documents.take(key(path)))
+	{
+		// its revert failed: the window lets go of it (documentClosed), the document opens again below
+		delete failed;
+		emit documentClosed(path);
+	}
+	QString error;
+	NLMTLDOC::CDocument *document = m_Session->document(path);
+	if (document && document->loadState() == NLMTLDOC::LoadFailed)
+	{
+		// a model that failed before is tried again, its probe too (what failed may have passed)
+		if (m_Session->probe())
+			m_Session->probe()->forget(path);
+		m_Session->close(document);
+		document = nullptr;
+	}
+	if (!document)
+		document = m_Session->open(path, NLMTLDOC::OpenAsync, &error);
+	if (!document)
+	{
+		emit loadFailed(path, error);
+		return;
+	}
+	if (document->isLoaded())
+	{
+		wrap(document);
+		emit loadFinished(path);
+		return;
+	}
+	emit loadStarted(path);
+	emit loadProgress(path, document->loadStageText());
+	// a model asked for again while it still opens is watched once: one end of its load is told. The
+	// watch ends with the load (the wrapper tells the progress of its reverts)
+	if (m_Watched.contains(document))
+		return;
+	m_Watched.insert(document);
+	QObject *watch = new QObject(this);
+	const auto ended = [this, document, watch]() {
+		m_Watched.remove(document);
+		watch->deleteLater();
+	};
+	connect(document, &QObject::destroyed, watch, ended);
+	QPointer<NLMTLDOC::CDocument> guarded(document);
+	connect(document, &NLMTLDOC::CDocument::loaded, watch, [this, guarded, path, ended]() {
+		ended();
+		if (!guarded)
+			return;
+		wrap(guarded);
+		emit loadFinished(path);
+	});
+	connect(document, &NLMTLDOC::CDocument::loadFailed, watch, [this, path, ended](const QString &message) {
+		ended();
+		emit loadFailed(path, message);
+	});
+	connect(document, &NLMTLDOC::CDocument::loadStage, watch, [this, path](const QString &what) { emit loadProgress(path, what); });
+}
+
+bool CDocumentSessionBinding::isLoading(const QString &path) const
+{
+	NLMTLDOC::CDocument *document = m_Session->document(path);
+	return document && document->isLoading();
+}
+
+IEditorDocument *CDocumentSessionBinding::document(const QString &path) const
+{
+	return shown(path);
+}
+
+QList<IEditorDocument *> CDocumentSessionBinding::documents() const
+{
+	QList<IEditorDocument *> list;
+	for (CDocumentBindingDocument *document : m_Documents)
+	{
+		if (shown(document->path()))
+			list.append(document);
+	}
+	return list;
+}
+
+void CDocumentSessionBinding::close(const QString &path)
+{
+	if (NLMTLDOC::CDocument *document = m_Session->document(path))
+		m_Session->close(document);
+}
+
+QList<NLMTLUI::STextureFolder> CDocumentSessionBinding::textureFolders(const QString &modelPath) const
+{
+	// the workspace projects that export the model first, the others by name, the texture search paths of
+	// nel.cfg no project names, the folder of the model (doc/workspace.h)
+	QList<NLMTLUI::STextureFolder> folders;
+	const NLMTLDOC::STextureFolderList list = m_Session->textureFolderList(modelPath);
+	for (const NLMTLDOC::STextureFolderEntry &entry : list.Entries)
+	{
+		NLMTLUI::STextureFolder folder;
+		folder.DisplayPath = entry.Display;
+		folder.AbsolutePath = entry.Absolute;
+		folder.Group = entry.Group;
+		folder.ModelProject = entry.ModelProject;
+		folder.Marks = entry.Marks;
+		folder.Missing = entry.Missing;
+		QStringList tip;
+		tip << QString("Named by %1").arg(entry.Sources.join("; "));
+		if (entry.Missing)
+			tip << QString("This folder cannot be used: %1").arg(entry.Reason);
+		folder.ToolTip = tip.join("\n");
+		folders.append(folder);
+	}
+	return folders;
+}
+
+IDocumentSession::STextureFolderNotes CDocumentSessionBinding::textureFolderNotes() const
+{
+	const NLMTLDOC::STextureFolderList list = m_Session->textureFolderList(QString());
+	STextureFolderNotes notes;
+	notes.Messages = list.Messages;
+	notes.Details = list.Details;
+	return notes;
+}
+
+void CDocumentSessionBinding::refreshTextureFolders()
+{
+	m_Session->reloadTextureFolders();
+}
+
+QString CDocumentSessionBinding::textureBrowseBase() const
+{
+	return m_Session->graphics();
+}
+
+void CDocumentSessionBinding::setPreferredStorage(bool inFile)
+{
+	NLMTLDOC::setPreferredMetadataStorage(inFile);
+}

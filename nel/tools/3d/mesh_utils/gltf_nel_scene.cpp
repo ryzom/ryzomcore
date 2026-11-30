@@ -617,27 +617,11 @@ bool reconstructBaseBuild(const SGltfDoc &doc, const CJsonValue &node, const CJs
 }
 
 // Emit a decoded blob to its file — the shared re-emission discipline of every nel_* blob
-// block below (igs, anim, per-node lists, singles, zones, shape blobs).
+// block below (igs, anim, per-node lists, singles, zones, shape blobs). Through a temporary file
+// (writeOutputFile): a write that fails leaves the file as it was, and no temporary file behind.
 bool writeBlobFile(const std::string &path, std::vector<uint8> &bytes, std::string *err)
 {
-	try
-	{
-		COFile f;
-		if (!f.open(path))
-		{
-			if (err) *err = "cannot open " + path;
-			return false;
-		}
-		if (!bytes.empty())
-			f.serialBuffer(&bytes[0], (uint)bytes.size());
-		f.close();
-		return true;
-	}
-	catch (const NLMISC::Exception &e)
-	{
-		if (err) *err = e.what();
-		return false;
-	}
+	return writeOutputFile(path, bytes, err);
 }
 
 // MRM parameters from a node's nel_mrm_* extras (defaults = buildMRMParameters' defaults on the
@@ -665,6 +649,16 @@ IMeshGeom *buildGeomForSlot(const SGltfDoc &doc, const CJsonValue &slotExtras,
 	if (wantMrm)
 		mrmParamsFromExtras(slotExtras, parameters);
 	return buildMeshGeom(mb, numMaxMaterial, wantMrm, parameters);
+}
+
+// A node whose shape the file's data cannot build (damaged or outdated data, not a class the route
+// leaves out on purpose): an error of the export, with the place
+void nodeNotBuilt(const CMeshUtilsSettings &settings, SStats &stats, int &ret, const char *kind, const std::string &name, const std::string &why)
+{
+	stats.skip(kind);
+	fprintf(stderr, "ERROR: %s: the shape of the node '%s' cannot be built (%s): %s; write the file again with the converter\n",
+	    settings.SourceFilePath.c_str(), name.c_str(), kind, why.c_str());
+	ret = EXIT_FAILURE;
 }
 
 } // anonymous namespace
@@ -1035,8 +1029,7 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 				// parent's nel_materials (the writer encodes slaves against the parent ctx)
 				if (!reconstructBaseBuild(doc, *node, *slots[0].second, mlBuild.BaseMesh, matNames, &err))
 				{
-					stats.skip("base-build");
-					fprintf(stderr, "SKIP gltf-import '%s': %s\n", name.c_str(), err.c_str());
+					nodeNotBuilt(settings, stats, ret, "base-build", name, err);
 					continue;
 				}
 				uint numMaterials = (uint)mlBuild.BaseMesh.Materials.size();
@@ -1066,8 +1059,7 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 				{
 					for (size_t s = 0; s < mlBuild.LodMeshes.size(); ++s)
 						delete mlBuild.LodMeshes[s].MeshGeom;
-					stats.skip("mesh-build");
-					fprintf(stderr, "SKIP gltf-import '%s': %s\n", name.c_str(), err.c_str());
+					nodeNotBuilt(settings, stats, ret, "mesh-build", name, err);
 					continue;
 				}
 				CMeshMultiLod *ml = new CMeshMultiLod;
@@ -1079,8 +1071,7 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 			}
 			catch (const NLMISC::Exception &e)
 			{
-				stats.skip("build");
-				fprintf(stderr, "SKIP gltf-import '%s': build failed: %s\n", name.c_str(), e.what());
+				nodeNotBuilt(settings, stats, ret, "build", name, e.what());
 				continue;
 			}
 		}
@@ -1099,15 +1090,13 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 			CMeshBase::CMeshBaseBuild bbm;
 			if (!reconstructBaseBuild(doc, *node, *mesh, bbm, matNames, &err))
 			{
-				stats.skip("base-build");
-				fprintf(stderr, "SKIP gltf-import '%s': %s\n", name.c_str(), err.c_str());
+				nodeNotBuilt(settings, stats, ret, "base-build", name, err);
 				continue;
 			}
 			CMesh::CMeshBuild mb;
 			if (!reconstructMeshBuild(doc, *mesh, *extras, mb, &err))
 			{
-				stats.skip("mesh-build");
-				fprintf(stderr, "SKIP gltf-import '%s': %s\n", name.c_str(), err.c_str());
+				nodeNotBuilt(settings, stats, ret, "mesh-build", name, err);
 				continue;
 			}
 
@@ -1117,8 +1106,7 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 			{
 				for (size_t k = 0; k < bsList.size(); ++k)
 					delete bsList[k];
-				stats.skip("mesh-build");
-				fprintf(stderr, "SKIP gltf-import '%s': %s\n", name.c_str(), err.c_str());
+				nodeNotBuilt(settings, stats, ret, "mesh-build", name, err);
 				continue;
 			}
 
@@ -1144,8 +1132,7 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 			{
 				for (size_t k = 0; k < bsList.size(); ++k)
 					delete bsList[k];
-				stats.skip("build");
-				fprintf(stderr, "SKIP gltf-import '%s': build failed: %s\n", name.c_str(), e.what());
+				nodeNotBuilt(settings, stats, ret, "build", name, e.what());
 				continue;
 			}
 		}

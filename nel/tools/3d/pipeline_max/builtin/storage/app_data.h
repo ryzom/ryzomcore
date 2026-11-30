@@ -44,6 +44,7 @@
 
 namespace PIPELINE {
 namespace MAX {
+class CSceneClass;
 namespace BUILTIN {
 namespace STORAGE {
 
@@ -115,9 +116,19 @@ public:
 	/// Create-or-overwrite a script entry with the null-terminated string convention — the
 	/// write half of programmatic export-flag editing (e.g. toggling DONOTEXPORT). The entry
 	/// value re-serializes through the normal entry build, so the rewrite stays byte-exact for
-	/// an unchanged value and byte-local for a changed one.
+	/// an unchanged value and byte-local for a changed one. False (nothing written) for a value
+	/// with a NUL, an entry stored in another form than the one written (no terminator, a NUL
+	/// inside or more than one at the end, which the reader keeps and the write would not), and an
+	/// owner in a scene of a version whose layouts the edits were not checked on
+	/// (CSceneClass::layoutVersionKnown).
 	bool setScriptString(uint32 subId, const std::string &value);
+	/// Whether setScriptString can write a script entry (the form and the version above); why otherwise
+	bool scriptStringWritable(uint32 subId, std::string &why) const;
 	//@}
+
+	/// The object whose AppData this is (set by CAnimatable), for the version check of the edits;
+	/// NULL for an AppData read on its own
+	inline void setOwner(const CSceneClass *owner) { m_Owner = owner; }
 
 	// read access
 	/// Return the entries map, do not modify directly
@@ -128,6 +139,7 @@ protected:
 
 private:
 	TMap m_Entries;
+	const CSceneClass *m_Owner;
 	/// Entries in original file order (or creation order for authored entries). build() writes
 	/// entries in this order, not m_Entries' key-sorted order, so files whose exporter didn't
 	/// insert entries in (ClassId,SuperClassId,SubId) order still round-trip byte-identically.

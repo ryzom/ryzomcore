@@ -1,0 +1,2498 @@
+/**
+ * \file ut_mtled_doc_max_save.test.cpp
+ * \brief Saving .max documents: null saves, an edit of every parameter of the catalogue, shader types
+ * and presets, texture paths, NeL Multi Bitmap names, renames and the animation track names, keys of
+ * animated placements, derived flags and the export texture matrix flag driven by On/Off
+ * controllers, water parameters, two saves in a session, a file changed on disk, the capability
+ * queries against what a save does, and the property test over the graphics folder. Every save is on
+ * a copy in a scratch folder; the corpus tests need NEL_GRAPHICS_DIR.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ *
+ * After a save the tests reload the file in a session of their own and compare the document with the
+ * edited one, run the shape exporter on the saved file and compare its materials with the materials
+ * the document builds, compare every stream but Scene byte for byte and the Scene object by object
+ * (only objects reachable from the edited materials may change), and undo everything and save again
+ * to get the original bytes back.
+ *
+ * The property test over the folder is disabled by default (it runs for an hour):
+ * --gtest_also_run_disabled_tests --gtest_filter=*CorpusProperty*, with MTLED_SAVE_PROPERTY set to
+ * "count=<files>;seed=<seed>;shard=<i>/<n>" (defaults 500, 1, 0/1); it prints one line per file and
+ * a summary.
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include <QFile>
+#include <QFileInfo>
+#include <QUndoStack>
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdlib>
+#include <iostream>
+#include <map>
+#include <mutex>
+#include <random>
+#include <set>
+#include <sstream>
+#include <thread>
+
+#include <nel/misc/common.h>
+#include <nel/misc/file.h>
+#include <nel/misc/mem_stream.h>
+#include <nel/misc/path.h>
+#include <nel/3d/animation.h>
+#include <nel/3d/material.h>
+#include <nel/3d/mesh_base.h>
+#include <nel/3d/shape.h>
+#include <nel/pipeline/asset_paths.h>
+
+#include "doc/document.h"
+#include "doc/session.h"
+#include "doc/sidecar.h"
+
+#include "doc_test_util.h"
+
+#ifdef NL_MTLED_WITH_MAX
+
+#include "doc/backend_max.h"
+#include "doc/max_writer.h"
+#include "doc/param_diff.h"
+
+#include "../../../pipeline_max/scene.h"
+#include "../../../pipeline_max/scene_class.h"
+#include "../../../pipeline_max/storage_object.h"
+#include "../../../pipeline_max/storage_stream.h"
+#include "../../../pipeline_max/builtin/reference_maker.h"
+#include "../../../pipeline_max/builtin/param_block_2.h"
+#include "../../../pipeline_max/max_document.h"
+#include "../../../pipeline_max/builtin/bitmap_tex.h"
+#include "../../../pipeline_max/builtin/control_on_off.h"
+#include "../../../pipeline_max/builtin/nel_mtl.h"
+#include "../../../pipeline_max/builtin/std_mat_2.h"
+#include "../../../pipeline_max/builtin/texmap_container.h"
+#include "../../../pipeline_max_export_shape/material_build.h"
+
+using namespace NLMTL;
+using namespace NLMTLDOC;
+using namespace MTLEDTEST;
+
+namespace {
+
+const std::string s_Street = std::string(NEL_REPO_SOURCE) + "nel/samples/3d/cluster_viewer/max/street.max";
+
+// Representative files of the public graphics repository
+#define SAVE_STATIC "stuff/tryker/decors/constructions/tr_coffre.max"
+#define SAVE_MULTI_SUB "stuff/fyros/decors/constructions/work/fy_acc_jukeboxbar_a.max"
+#define SAVE_CHARACTER "stuff/matis/agents/actors/female/ma_hof_caster01.max"
+#define SAVE_WATERFALL "landscape/ligo/jungle/max/zonematerial-jungle-2_waterfall.max"
+#define SAVE_DERIVED "stuff/tryker/agents/accessories/tr_wea_petit_bouclier.max"
+#define SAVE_WATER "landscape/water/meshes/lacustre/tryker_newbie/watertryker_nb.max"
+
+std::vector<uint8> bytesOf(const std::string &path)
+{
+	std::vector<uint8> b;
+	std::string err;
+	PIPELINE::MAX::readFileBytes(path, b, err);
+	return b;
+}
+
+bool copyTo(const std::string &src, const std::string &dst)
+{
+	NLMISC::CFile::createDirectoryTree(NLMISC::CFile::getPath(dst));
+	if (NLMISC::CFile::fileExists(dst)) NLMISC::CFile::deleteFile(dst);
+	if (NLMISC::CFile::fileExists(dst + ".bak")) NLMISC::CFile::deleteFile(dst + ".bak");
+	return NLMISC::CFile::copyFile(dst, src);
+}
+
+CMaxBackend *maxBackend(CDocument *doc)
+{
+	return doc ? dynamic_cast<CMaxBackend *>(doc->backend()) : nullptr;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The file compared with another: every stream but Scene, and the Scene object by object
+
+bool sameTree(const PIPELINE::MAX::CStorageContainer &a, const PIPELINE::MAX::CStorageContainer &b)
+{
+	using namespace PIPELINE::MAX;
+	if (a.chunks().size() != b.chunks().size()) return false;
+	CStorageContainer::TStorageObjectConstIt ia = a.chunks().begin(), ib = b.chunks().begin();
+	for (; ia != a.chunks().end(); ++ia, ++ib)
+	{
+		if (ia->first != ib->first) return false;
+		const CStorageContainer *ca = dynamic_cast<const CStorageContainer *>(ia->second);
+		const CStorageContainer *cb = dynamic_cast<const CStorageContainer *>(ib->second);
+		const CStorageRaw *ra = dynamic_cast<const CStorageRaw *>(ia->second);
+		const CStorageRaw *rb = dynamic_cast<const CStorageRaw *>(ib->second);
+		if (ca && cb)
+		{
+			if (!sameTree(*ca, *cb)) return false;
+		}
+		else if (ra && rb)
+		{
+			if (ra->Value != rb->Value) return false;
+		}
+		else
+			return false;
+	}
+	return true;
+}
+
+/// The storage indices of the Scene objects that differ, false when the streams cannot be compared
+/// (a stream other than Scene differs, or the object counts differ); why says what.
+bool changedObjects(const std::string &before, const std::string &after, std::set<uint32> &changed, std::string &why)
+{
+	using namespace PIPELINE::MAX;
+	PIPELINE::MAX::CMaxDocument a, b;
+	if (!a.load(before, why, false) || !b.load(after, why, false)) return false;
+	if (a.streams().size() != b.streams().size())
+	{
+		why = "the stream count differs";
+		return false;
+	}
+	for (size_t i = 0; i < a.streams().size(); ++i)
+	{
+		if (a.streams()[i].first != b.streams()[i].first)
+		{
+			why = "the stream order differs";
+			return false;
+		}
+		if (a.streams()[i].first != "Scene" && a.streams()[i].second != b.streams()[i].second)
+		{
+			why = "stream " + a.streams()[i].first + " differs";
+			return false;
+		}
+	}
+	CStorageContainer ta, tb;
+	{
+		CStorageStream s(*a.stream("Scene"));
+		ta.serial(s);
+	}
+	{
+		CStorageStream s(*b.stream("Scene"));
+		tb.serial(s);
+	}
+	const CStorageContainer *oa = ta.chunks().empty() ? nullptr : dynamic_cast<const CStorageContainer *>(ta.chunks().begin()->second);
+	const CStorageContainer *ob = tb.chunks().empty() ? nullptr : dynamic_cast<const CStorageContainer *>(tb.chunks().begin()->second);
+	if (!oa || !ob || oa->chunks().size() != ob->chunks().size())
+	{
+		why = "the Scene object count differs";
+		return false;
+	}
+	CStorageContainer::TStorageObjectConstIt ia = oa->chunks().begin(), ib = ob->chunks().begin();
+	for (uint32 i = 0; ia != oa->chunks().end(); ++ia, ++ib, ++i)
+	{
+		const CStorageContainer *ca = dynamic_cast<const CStorageContainer *>(ia->second);
+		const CStorageContainer *cb = dynamic_cast<const CStorageContainer *>(ib->second);
+		const CStorageRaw *ra = dynamic_cast<const CStorageRaw *>(ia->second);
+		const CStorageRaw *rb = dynamic_cast<const CStorageRaw *>(ib->second);
+		bool same = ia->first == ib->first && ((ca && cb && sameTree(*ca, *cb)) || (ra && rb && ra->Value == rb->Value));
+		if (!same) changed.insert(i);
+	}
+	return true;
+}
+
+/// Every object reachable from the given ones through references and reference tabs.
+void reachable(const std::string &file, const std::set<uint32> &from, std::set<uint32> &out)
+{
+	using namespace PIPELINE::MAX;
+	using namespace PIPELINE::MAX::BUILTIN;
+	PIPELINE::MAX::CMaxDocument d;
+	std::string err;
+	if (!d.load(file, err, false)) return;
+	CSceneClassContainer *c = d.scene()->container();
+	std::map<const CSceneClass *, uint32> indexOf;
+	for (uint32 i = 0; i < c->storageObjectCount(); ++i)
+		indexOf[c->getByStorageIndex(i)] = i;
+	std::vector<uint32> todo(from.begin(), from.end());
+	while (!todo.empty())
+	{
+		uint32 i = todo.back();
+		todo.pop_back();
+		if (out.count(i) || i >= c->storageObjectCount()) continue;
+		out.insert(i);
+		CSceneClass *sc = c->getByStorageIndex(i);
+		if (CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(sc))
+			for (uint r = 0; r < rm->nbReferences(); ++r)
+				if (CSceneClass *t = dynamic_cast<CSceneClass *>(rm->getReference(r))) todo.push_back(indexOf[t]);
+		if (CParamBlock2 *pb2 = dynamic_cast<CParamBlock2 *>(sc))
+			for (size_t k = 0; k < pb2->params().size(); ++k)
+				if (pb2->params()[k].IsTab && CParamBlock2::SParam::typeIsRefKind(pb2->params()[k].baseType()))
+					for (size_t e = 0; e < pb2->params()[k].TabI.size(); ++e)
+						if (pb2->params()[k].TabI[e] >= 0) todo.push_back((uint32)pb2->params()[k].TabI[e]);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// The shape exporter on a file
+
+struct SExport
+{
+	int Code;
+	QString Output;
+	/// Output file name (lower case for shapes) to bytes
+	std::map<std::string, std::string> Shapes;
+	std::map<std::string, std::string> Anims;
+	SExport()
+	    : Code(-1)
+	{
+	}
+};
+
+void readDir(const std::string &dir, std::map<std::string, std::string> &out)
+{
+	std::vector<std::string> files;
+	NLMISC::CPath::getPathContent(dir, false, false, true, files);
+	for (size_t i = 0; i < files.size(); ++i)
+	{
+		std::string name = NLMISC::CFile::getFilename(files[i]);
+		if (name.find("nel_report") == 0 || name == "log.log") continue;
+		out[NLMISC::toLowerAscii(name)] = fileText(files[i]);
+	}
+}
+
+bool runExporter(const std::string &maxFile, const std::string &outDir, bool noLighting, SExport &out)
+{
+#ifdef MTLED_SHAPE_EXPORT_EXE
+	const std::string graphics = graphicsDir();
+	NLUTPIPELINE::removeTree(outDir);
+	NLMISC::CFile::createDirectoryTree(outDir + "shape");
+	NLMISC::CFile::createDirectoryTree(outDir + "coarse");
+	NLMISC::CFile::createDirectoryTree(outDir + "anim");
+	QStringList args;
+	args << "--db" << QString::fromStdString(graphics.empty() ? std::string(".") : graphics.substr(0, graphics.size() - 1));
+	if (noLighting) args << "--no-lighting";
+	args << "--coarse-out" << QString::fromStdString(outDir + "coarse") << "--anim-out" << QString::fromStdString(outDir + "anim")
+	     << QString::fromStdString(maxFile) << QString::fromStdString(outDir + "shape");
+	out.Code = runProgram(QString(MTLED_SHAPE_EXPORT_EXE), args, &out.Output, 900000);
+	readDir(outDir + "shape", out.Shapes);
+	readDir(outDir + "coarse", out.Shapes);
+	readDir(outDir + "anim", out.Anims);
+	NLUTPIPELINE::removeTree(outDir);
+	return out.Code == 0;
+#else
+	(void)maxFile;
+	(void)outDir;
+	(void)noLighting;
+	(void)out;
+	return false;
+#endif
+}
+
+NLMISC::CSmartPtr<NL3D::IShape> loadShape(const std::string &bytes)
+{
+	NLMISC::CMemStream s(true);
+	s.fill((const uint8 *)bytes.data(), (uint32)bytes.size());
+	NL3D::CShapeStream stream;
+	try
+	{
+		stream.serial(s);
+	}
+	catch (const NLMISC::EStream &)
+	{
+		return NLMISC::CSmartPtr<NL3D::IShape>();
+	}
+	return NLMISC::CSmartPtr<NL3D::IShape>(stream.getShapePointer());
+}
+
+std::set<std::string> trackNames(const std::string &animBytes)
+{
+	std::set<std::string> names;
+	NLMISC::CMemStream s(true);
+	s.fill((const uint8 *)animBytes.data(), (uint32)animBytes.size());
+	NL3D::CAnimation anim;
+	try
+	{
+		anim.serial(s);
+	}
+	catch (const NLMISC::EStream &)
+	{
+		return names;
+	}
+	anim.getTrackNames(names);
+	return names;
+}
+
+/// The materials of the exported shapes against the materials the document builds; returns how
+/// many were compared.
+uint compareExportedMaterials(CDocument *doc, const SExport &ex)
+{
+	uint compared = 0;
+	for (size_t s = 0; s < doc->shapes().size(); ++s)
+	{
+		const SDocShape &shape = doc->shapes()[s];
+		if (!shape.Shape || shape.Materials.empty()) continue;
+		std::map<std::string, std::string>::const_iterator it = ex.Shapes.find(NLMISC::toLowerAscii(toUtf8(shape.Name)) + ".shape");
+		if (it == ex.Shapes.end()) continue;
+		NLMISC::CSmartPtr<NL3D::IShape> exported = loadShape(it->second);
+		NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>(exported.getPtr());
+		if (!mesh) continue;
+		EXPECT_EQ(shape.Materials.size(), (size_t)mesh->getNbMaterial()) << toUtf8(shape.Name);
+		for (size_t m = 0; m < shape.Materials.size() && m < mesh->getNbMaterial(); ++m)
+		{
+			if (shape.Materials[m] == NoNode) continue;
+			NL3D::CMaterial built;
+			QString error;
+			EXPECT_TRUE(doc->buildMaterial(shape.Materials[m], TexturesAsExported, built, &error)) << error.toStdString();
+			EXPECT_TRUE(materialBytes(built) == materialBytes(mesh->getMaterial((uint)m)))
+			    << "shape " << toUtf8(shape.Name) << " material " << m << ": the exporter's material is not the one the document builds";
+			++compared;
+		}
+	}
+	return compared;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Values for edits
+
+CParamValue randomScalar(const CParamInfo &info, const CParamValue &cur, std::mt19937 &rng)
+{
+	std::uniform_real_distribution<float> unit(0.f, 1.f);
+	switch (info.Type)
+	{
+	case ParamBool: return CParamValue::fromBool(!cur.asBool());
+	case ParamInt:
+		if (info.isDropDown())
+		{
+			const sint32 n = (sint32)info.Items.size();
+			sint32 v = cur.asInt();
+			for (int tries = 0; tries < 8 && v == cur.asInt(); ++tries)
+				v = 1 + (sint32)(rng() % (uint32)n);
+			if (v == cur.asInt()) v = cur.asInt() % n + 1;
+			return CParamValue::fromInt(v);
+		}
+		else
+		{
+			sint32 lo = info.HasRange ? (sint32)info.RangeMin : 0, hi = info.HasRange ? (sint32)info.RangeMax : 100;
+			sint32 v = lo + (sint32)(rng() % (uint32)(hi - lo + 1));
+			if (v == cur.asInt()) v = v < hi ? v + 1 : v - 1;
+			return CParamValue::fromInt(v);
+		}
+	case ParamFloat:
+	case ParamPercent: {
+		float lo = info.HasRange ? info.RangeMin : -10.f, hi = info.HasRange ? info.RangeMax : 10.f;
+		float v = lo + (hi - lo) * (float)(rng() % 64) / 63.f;
+		if (v == cur.asFloat()) v = lo + (hi - lo) * 0.5f;
+		if (v == cur.asFloat()) v = hi;
+		return CParamValue::fromFloat(v);
+	}
+	case ParamColor: {
+		CColorF c((float)(rng() % 256) / 255.f, (float)(rng() % 256) / 255.f, (float)(rng() % 256) / 255.f);
+		if (c == cur.asColor()) c.R = c.R > 0.5f ? 0.f : 1.f;
+		return CParamValue::fromColor(c);
+	}
+	default: return cur;
+	}
+}
+
+bool randomTexField(TTexField field, const CParamValue &cur, std::mt19937 &rng, CParamValue &out)
+{
+	const std::string tag = NLMISC::toString("%u", (uint32)(rng() % 10000));
+	switch (field)
+	{
+	case TexFieldName: out = CParamValue::fromString(cur.asString() + "_e3_" + tag); return true;
+	case TexFieldFile: out = CParamValue::fromString("R:\\graphics\\e3_test\\e3_" + tag + ".tga"); return true;
+	case TexFieldWrapU:
+	case TexFieldWrapV:
+	case TexFieldCropApply: out = CParamValue::fromBool(!cur.asBool()); return true;
+	case TexFieldMapChannel: out = CParamValue::fromInt(cur.asInt() == 1 ? 2 : 1); return true;
+	case TexFieldUOffset:
+	case TexFieldVOffset: out = CParamValue::fromFloat(cur.asFloat() + 0.125f * (float)(1 + rng() % 4)); return true;
+	case TexFieldUTiling:
+	case TexFieldVTiling: out = CParamValue::fromFloat(cur.asFloat() == 2.f ? 3.f : 2.f); return true;
+	case TexFieldUAngle:
+	case TexFieldVAngle:
+	case TexFieldWAngle: out = CParamValue::fromFloat(cur.asFloat() + 0.25f * (float)(1 + rng() % 4)); return true;
+	case TexFieldCropU:
+	case TexFieldCropV: out = CParamValue::fromFloat(cur.asFloat() == 0.25f ? 0.125f : 0.25f); return true;
+	case TexFieldCropW:
+	case TexFieldCropH: out = CParamValue::fromFloat(cur.asFloat() == 0.5f ? 0.75f : 0.5f); return true;
+	default:
+		if (field >= TexFieldMultiFile1 && field < TexFieldMultiFile1 + (int)NumMultiBitmapFiles)
+		{
+			out = CParamValue::fromString("e3_set" + NLMISC::toString((uint32)(field - TexFieldMultiFile1 + 1)) + "_" + tag + ".tga");
+			return true;
+		}
+		return false;
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+
+class CUTMtledDocMaxSave : public testing::Test
+{
+protected:
+	CUTMtledDocMaxSave()
+	    : m_Scratch("doc_max_save")
+	{
+	}
+
+	void SetUp() override
+	{
+		m_Graphics = graphicsDir();
+		if (m_Graphics.empty())
+			GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+		m_Root = NLPIPELINE::CAssetPaths::findProjectRoot(m_Graphics);
+	}
+
+	bool init(CSession &session)
+	{
+		session.setProbing(false);
+		QString error;
+		bool ok = session.useProject(QString::fromStdString(m_Root), QString::fromStdString(m_Graphics), &error);
+		EXPECT_TRUE(ok) << error.toStdString();
+		return ok;
+	}
+
+	/// A copy of a corpus file in the scratch folder, opened.
+	CDocument *openCopy(CSession &session, const char *rel, std::string &copy)
+	{
+		copy = m_Scratch.dir() + "files/" + NLMISC::CFile::getFilename(rel);
+		if (!copyTo(m_Graphics + rel, copy))
+		{
+			ADD_FAILURE() << "cannot copy " << rel;
+			return nullptr;
+		}
+		CDocument *doc = session.open(QString::fromStdString(copy), OpenBlocking);
+		EXPECT_TRUE(doc && doc->isLoaded()) << rel << ": " << (doc ? doc->lastMessage().toStdString() : std::string());
+		return doc && doc->isLoaded() ? doc : nullptr;
+	}
+
+	/// The saved file loaded in a session of its own equals the document.
+	void expectReloadEquals(CDocument *doc)
+	{
+		CSession other;
+		ASSERT_TRUE(init(other));
+		CDocument *reloaded = other.open(doc->path(), OpenBlocking);
+		ASSERT_TRUE(reloaded && reloaded->isLoaded());
+		QString difference;
+		EXPECT_TRUE(reloaded->contentEquals(*doc, &difference)) << "after reload: " << difference.toStdString();
+		other.close(reloaded);
+	}
+
+	void expectSaveOk(CDocument *doc)
+	{
+		QString error;
+		EXPECT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+		EXPECT_FALSE(doc->isDirty());
+	}
+
+	/// Undo every command and save: the original bytes again.
+	void expectUndoAllGivesOriginal(CDocument *doc, const std::vector<uint8> &original)
+	{
+		while (doc->undoStack()->canUndo())
+			doc->undoStack()->undo();
+		if (doc->isDirty()) expectSaveOk(doc);
+		EXPECT_TRUE(bytesOf(toUtf8(doc->path())) == original) << "undoing every edit and saving does not give the original file";
+	}
+
+	/// The exporter on the saved file: its materials are the document's.
+	void expectExportMatches(CDocument *doc)
+	{
+		SExport ex;
+		ASSERT_TRUE(runExporter(toUtf8(doc->path()), m_Scratch.dir() + "export/", true, ex)) << ex.Output.toStdString();
+		uint n = compareExportedMaterials(doc, ex);
+		std::cout << "  exporter: " << ex.Shapes.size() << " shape files, " << n << " materials compared" << std::endl;
+	}
+
+	/// Only objects reachable from the edited materials changed, every other stream is identical.
+	void expectLocal(const std::string &original, const std::string &saved, const std::set<uint32> &edited)
+	{
+		std::set<uint32> changed, allowed;
+		std::string why;
+		ASSERT_TRUE(changedObjects(original, saved, changed, why)) << why;
+		reachable(original, edited, allowed);
+		reachable(saved, edited, allowed);
+		for (std::set<uint32>::const_iterator it = changed.begin(); it != changed.end(); ++it)
+			EXPECT_TRUE(allowed.count(*it)) << "Scene object " << *it << " changed but is not part of an edited material";
+		EXPECT_FALSE(changed.empty());
+	}
+
+	/// The first NeL node the backend can write, preferring one with a texmap in a slot (of a kind).
+	TNodeId writableNode(CDocument *doc, TTexMapKind wantKind = TexMapNone)
+	{
+		CMaxBackend *backend = maxBackend(doc);
+		const std::vector<TNodeId> ids = doc->nodeIds();
+		TNodeId fallback = NoNode;
+		for (size_t i = 0; i < ids.size(); ++i)
+		{
+			const CMaterialNode *n = doc->node(ids[i]);
+			if (n->kind() != NodeNel || !doc->canEdit(ids[i]) || !backend->materialWritable(ids[i])) continue;
+			if (fallback == NoNode) fallback = ids[i];
+			for (uint s = 0; s < NumTextureSlots; ++s)
+				if (n->params().Slots[s].Kind != TexMapNone && (wantKind == TexMapNone || n->params().Slots[s].Kind == wantKind)) return ids[i];
+		}
+		return wantKind == TexMapNone ? fallback : NoNode;
+	}
+
+	std::string m_Graphics;
+	std::string m_Root;
+	NLUTPIPELINE::CScratchDir m_Scratch;
+};
+
+} // namespace
+
+// ---------------------------------------------------------------------------------------------
+// Always run: the in-repository sample (it has no NeL material: its nodes have none)
+
+TEST(CUTMtledDocMaxSaveSample, StreetNullSaveAndChangedOnDisk)
+{
+	CScratchProject project("doc_max_save_street");
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	const std::string copy = project.scratch().dir() + "street.max";
+	ASSERT_TRUE(copyTo(s_Street, copy));
+	const std::vector<uint8> original = bytesOf(copy);
+	CDocument *doc = session.open(QString::fromStdString(copy), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	EXPECT_TRUE(doc->capabilities().CanSave);
+	EXPECT_FALSE(doc->readOnly()) << doc->readOnlyReason().toStdString();
+	CMaxBackend *backend = maxBackend(doc);
+	ASSERT_TRUE(backend);
+	std::cout << "street.max: " << doc->nodeIds().size() << " materials, " << doc->shapes().size() << " shapes" << std::endl;
+	EXPECT_TRUE(backend->unwritableChanges(*doc).isEmpty());
+
+	// Nothing to save through the document; the backend's own save writes the same bytes
+	QString error;
+	EXPECT_EQ(SaveNothingToDo, doc->save(SaveIfUnchangedOnDisk, &error));
+	ASSERT_TRUE(backend->save(*doc, error)) << error.toStdString();
+	EXPECT_TRUE(bytesOf(copy) == original);
+	EXPECT_TRUE(bytesOf(copy + ".bak") == original) << "the one-time backup holds the file as it was";
+	ASSERT_EQ(1, backend->writtenFiles().size());
+
+	// A file changed on disk is not written over
+	{
+		std::vector<uint8> changed = original;
+		changed.back() ^= 0x5a;
+		std::string err;
+		ASSERT_TRUE(PIPELINE::MAX::replaceFileBytes(copy, changed, err)) << err;
+		EXPECT_FALSE(backend->save(*doc, error));
+		EXPECT_TRUE(error.contains("changed on disk")) << error.toStdString();
+		EXPECT_TRUE(bytesOf(copy) == changed);
+		ASSERT_TRUE(PIPELINE::MAX::replaceFileBytes(copy, original, err)) << err;
+	}
+	ASSERT_TRUE(backend->save(*doc, error)) << error.toStdString();
+	EXPECT_TRUE(bytesOf(copy) == original);
+	// A revert loads it again and saving still works
+	ASSERT_TRUE(doc->revert(&error)) << error.toStdString();
+	ASSERT_TRUE(maxBackend(doc)->save(*doc, error)) << error.toStdString();
+	EXPECT_TRUE(bytesOf(copy) == original);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The representative files
+
+TEST_F(CUTMtledDocMaxSave, NullSaveIsByteIdentical)
+{
+	const char *files[] = { SAVE_STATIC, SAVE_MULTI_SUB, SAVE_CHARACTER, SAVE_WATERFALL, SAVE_DERIVED, SAVE_WATER };
+	CSession session;
+	ASSERT_TRUE(init(session));
+	for (size_t f = 0; f < sizeof(files) / sizeof(files[0]); ++f)
+	{
+		SCOPED_TRACE(files[f]);
+		std::string copy;
+		CDocument *doc = openCopy(session, files[f], copy);
+		if (!doc) continue;
+		const std::vector<uint8> original = bytesOf(copy);
+		EXPECT_FALSE(doc->readOnly()) << doc->readOnlyReason().toStdString();
+		QString error;
+		ASSERT_TRUE(maxBackend(doc)->save(*doc, error)) << error.toStdString();
+		EXPECT_TRUE(bytesOf(copy) == original);
+		uint nel = 0, writable = 0;
+		const std::vector<TNodeId> ids = doc->nodeIds();
+		for (size_t i = 0; i < ids.size(); ++i)
+		{
+			if (doc->node(ids[i])->kind() != NodeNel) continue;
+			++nel;
+			QString why;
+			if (maxBackend(doc)->materialWritable(ids[i], &why)) ++writable;
+			else std::cout << "  not writable: '" << toUtf8(doc->node(ids[i])->name()) << "': " << toUtf8(why) << std::endl;
+		}
+		std::cout << files[f] << ": " << nel << " NeL materials, " << writable << " writable" << std::endl;
+		EXPECT_GT(nel, 0u);
+		session.close(doc);
+	}
+}
+
+TEST_F(CUTMtledDocMaxSave, EveryParameterOfTheCatalogue)
+{
+	const char *files[] = { SAVE_STATIC, SAVE_MULTI_SUB, SAVE_CHARACTER, SAVE_WATERFALL, SAVE_DERIVED, SAVE_WATER };
+	CSession session;
+	ASSERT_TRUE(init(session));
+	for (size_t f = 0; f < sizeof(files) / sizeof(files[0]); ++f)
+	{
+		SCOPED_TRACE(files[f]);
+		std::string copy;
+		CDocument *doc = openCopy(session, files[f], copy);
+		if (!doc) continue;
+		CMaxBackend *backend = maxBackend(doc);
+		const std::vector<uint8> original = bytesOf(copy);
+		const std::string originalCopy = copy + ".orig";
+		ASSERT_TRUE(copyTo(copy, originalCopy));
+		const TNodeId id = writableNode(doc);
+		ASSERT_NE(NoNode, id);
+		uint32 index = 0;
+		ASSERT_TRUE(backend->storageIndex(id, index));
+		std::mt19937 rng(1234 + (uint32)f);
+
+		// Every scalar parameter and every texmap field, one edit each
+		uint edited = 0, notWritable = 0, refused = 0;
+		std::map<std::string, uint> reasons;
+		const std::vector<CParamInfo> &rows = paramCatalogue();
+		for (size_t i = 0; i < rows.size(); ++i)
+		{
+			const CParamInfo &info = rows[i];
+			if (info.Type == ParamTexMap || info.Id == P_iShaderType || info.Id == P_iShader || (info.Flags & FlagDerived)) continue;
+			const CParamKey key(info.Id);
+			QString why;
+			if (!backend->paramWritable(id, key, &why))
+			{
+				++notWritable;
+				++reasons[toUtf8(why).substr(0, 200)];
+				continue;
+			}
+			if (!doc->setParam(id, key, randomScalar(info, getValue(doc->node(id)->params(), key), rng), 0, &why)) ++refused;
+			else ++edited;
+		}
+		for (uint s = 0; s < NumTextureSlots; ++s)
+		{
+			if (doc->node(id)->params().Slots[s].Kind == TexMapNone) continue;
+			const std::vector<CTexFieldInfo> &fields = texFieldCatalogue();
+			for (size_t k = 0; k < fields.size(); ++k)
+			{
+				const CParamKey key(textureParam(s), fields[k].Id);
+				if (fields[k].Id == TexFieldKind) continue;
+				QString why;
+				if (!backend->paramWritable(id, key, &why))
+				{
+					++notWritable;
+					++reasons[toUtf8(why).substr(0, 200)];
+					continue;
+				}
+				CParamValue v;
+				if (!randomTexField(fields[k].Id, getValue(doc->node(id)->params(), key), rng, v)) continue;
+				if (!doc->setParam(id, key, v, 0, &why)) ++refused;
+				else ++edited;
+			}
+		}
+		std::cout << files[f] << " '" << toUtf8(doc->node(id)->name()) << "': " << edited << " edits, " << notWritable << " not writable, " << refused
+		          << " refused by the model" << std::endl;
+		for (std::map<std::string, uint>::const_iterator it = reasons.begin(); it != reasons.end(); ++it)
+			std::cout << "  " << it->second << " x " << it->first << std::endl;
+		EXPECT_GT(edited, 20u);
+		EXPECT_TRUE(backend->unwritableChanges(*doc).isEmpty()) << toUtf8(backend->unwritableChanges(*doc).join("\n"));
+		ASSERT_TRUE(doc->flushRebuild());
+		expectSaveOk(doc);
+		expectReloadEquals(doc);
+		expectExportMatches(doc);
+		std::set<uint32> edits;
+		edits.insert(index);
+		expectLocal(originalCopy, copy, edits);
+		for (int i = 0; i < backend->saveNotes().size(); ++i)
+			std::cout << "  note: " << toUtf8(backend->saveNotes()[i]) << std::endl;
+
+		// Every shader type, then every texture slot preset and alpha preset, each saved
+		QString why;
+		if (backend->paramWritable(id, CParamKey(P_iShaderType), &why))
+		{
+			for (sint32 t = 1; t <= (sint32)paramInfo(P_iShaderType).Items.size(); ++t)
+			{
+				SCOPED_TRACE(t);
+				if (doc->node(id)->params().iShaderType == t) continue;
+				if (!doc->setShaderType(id, t, &why))
+				{
+					// The model refuses a shader under which an edited value is one NeL stops on
+					std::cout << "  shader type " << t << " refused by the model: " << toUtf8(why) << std::endl;
+					continue;
+				}
+				expectSaveOk(doc);
+				expectReloadEquals(doc);
+			}
+		}
+		else
+			std::cout << "  shader type not writable: " << toUtf8(why) << std::endl;
+		if (backend->paramWritable(id, CParamKey(P_iShader), &why) && doc->canEditParam(id, CParamKey(P_iShader), &why))
+		{
+			for (sint32 p = 1; p <= (sint32)paramInfo(P_iShader).Items.size(); ++p)
+			{
+				SCOPED_TRACE(p);
+				if (!doc->applyStagePreset(id, p, &why))
+				{
+					std::cout << "  preset " << p << " refused by the model: " << toUtf8(why) << std::endl;
+					continue;
+				}
+				expectSaveOk(doc);
+				expectReloadEquals(doc);
+			}
+		}
+		else
+			std::cout << "  texture slot presets not available: " << toUtf8(why) << std::endl;
+		for (uint p = 0; p <= (uint)AlphaPresetAlphaAdditive; ++p)
+		{
+			if (!doc->applyAlphaPreset(id, (TAlphaPreset)p, &why)) continue;
+			if (!doc->isDirty()) continue;
+			expectSaveOk(doc);
+			expectReloadEquals(doc);
+		}
+		expectExportMatches(doc);
+		expectUndoAllGivesOriginal(doc, original);
+		NLMISC::CFile::deleteFile(originalCopy);
+		session.close(doc);
+	}
+}
+
+TEST_F(CUTMtledDocMaxSave, TexturePath)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, SAVE_STATIC, copy);
+	ASSERT_TRUE(doc);
+	CMaxBackend *backend = maxBackend(doc);
+	const std::vector<uint8> original = bytesOf(copy);
+	// A bitmap slot whose path can be written, and another texture of the project that resolves
+	TNodeId id = NoNode;
+	uint slot = 0;
+	std::string otherFile;
+	const std::vector<TNodeId> ids = doc->nodeIds();
+	for (size_t i = 0; i < ids.size(); ++i)
+	{
+		const CMaterialNode *n = doc->node(ids[i]);
+		for (uint s = 0; s < NumTextureSlots && n->kind() == NodeNel; ++s)
+		{
+			if (n->params().Slots[s].Kind != TexMapBitmap) continue;
+			NLPIPELINE::CAssetPathResult r = session.assetPaths().resolveTexture(n->params().Slots[s].File);
+			if (id == NoNode && backend->paramWritable(ids[i], CParamKey(textureParam(s), TexFieldFile)))
+			{
+				id = ids[i];
+				slot = s;
+			}
+			else if (r.ok() && otherFile.empty())
+				otherFile = r.Path;
+		}
+	}
+	ASSERT_NE(NoNode, id);
+	if (otherFile.empty())
+	{
+		// Any texture of the graphics folder
+		std::vector<std::string> files;
+		NLMISC::CPath::getPathContent(m_Graphics + "stuff/tryker/decors/_textures", true, false, true, files);
+		for (size_t i = 0; i < files.size() && otherFile.empty(); ++i)
+			if (NLMISC::toLowerAscii(NLMISC::CFile::getExtension(files[i])) == "tga" || NLMISC::toLowerAscii(NLMISC::CFile::getExtension(files[i])) == "dds")
+				otherFile = files[i];
+	}
+	ASSERT_FALSE(otherFile.empty());
+	NLPIPELINE::CAssetPathResult authored = session.assetPaths().toAuthoredPath(otherFile);
+	ASSERT_TRUE(authored.ok()) << authored.Message;
+	EXPECT_EQ(0u, authored.Authored.find("R:\\graphics\\"));
+
+	// The legacy file name parameter before
+	uint32 index;
+	ASSERT_TRUE(backend->storageIndex(id, index));
+	std::string old16, oldPath;
+	bool followed = false;
+	{
+		PIPELINE::MAX::CMaxDocument d;
+		std::string err;
+		ASSERT_TRUE(d.load(copy, err, true)) << err;
+		PIPELINE::MAX::SScriptClassDef def;
+		ASSERT_TRUE(PIPELINE::MAX::BUILTIN::CNelMaterial::definition(*d.config(), def, err));
+		PIPELINE::MAX::BUILTIN::CNelMaterial *mtl = dynamic_cast<PIPELINE::MAX::BUILTIN::CNelMaterial *>(d.scene()->container()->getByStorageIndex(index));
+		ASSERT_TRUE(mtl);
+		PIPELINE::MAX::BUILTIN::CBitmapTex *tex = dynamic_cast<PIPELINE::MAX::BUILTIN::CBitmapTex *>(mtl->texture(def, slot, err));
+		ASSERT_TRUE(tex);
+		ASSERT_TRUE(tex->path(oldPath, err));
+		tex->legacyFileName(old16);
+		followed = !old16.empty() && NLMISC::nlstricmp(old16, oldPath) == 0;
+	}
+	ASSERT_TRUE(doc->setParam(id, CParamKey(textureParam(slot), TexFieldFile), CParamValue::fromString(authored.Authored)));
+	expectSaveOk(doc);
+	{
+		PIPELINE::MAX::CMaxDocument d;
+		std::string err, path, now16;
+		ASSERT_TRUE(d.load(copy, err, true)) << err;
+		PIPELINE::MAX::SScriptClassDef def;
+		ASSERT_TRUE(PIPELINE::MAX::BUILTIN::CNelMaterial::definition(*d.config(), def, err));
+		PIPELINE::MAX::BUILTIN::CNelMaterial *mtl = dynamic_cast<PIPELINE::MAX::BUILTIN::CNelMaterial *>(d.scene()->container()->getByStorageIndex(index));
+		ASSERT_TRUE(mtl);
+		PIPELINE::MAX::BUILTIN::CBitmapTex *tex = dynamic_cast<PIPELINE::MAX::BUILTIN::CBitmapTex *>(mtl->texture(def, slot, err));
+		ASSERT_TRUE(tex);
+		ASSERT_TRUE(tex->path(path, err));
+		EXPECT_EQ(authored.Authored, path);
+		tex->legacyFileName(now16);
+		if (followed) EXPECT_EQ(authored.Authored, now16) << "the legacy file name held the path and follows it";
+		else EXPECT_EQ(old16, now16) << "the legacy file name held another value and stays";
+		std::cout << "legacy file name parameter: " << (followed ? "followed the path" : "kept") << std::endl;
+	}
+	expectReloadEquals(doc);
+	{
+		CSession other;
+		ASSERT_TRUE(init(other));
+		CDocument *reloaded = other.open(doc->path(), OpenBlocking);
+		ASSERT_TRUE(reloaded && reloaded->isLoaded());
+		const std::string file = reloaded->node(id)->params().Slots[slot].File;
+		NLPIPELINE::CAssetPathResult r = other.assetPaths().resolveTexture(file);
+		EXPECT_TRUE(r.ok()) << r.Message;
+		EXPECT_EQ(NLMISC::toLowerAscii(NLMISC::CPath::standardizePath(otherFile, false)), NLMISC::toLowerAscii(NLMISC::CPath::standardizePath(r.Path, false)));
+		other.close(reloaded);
+	}
+	expectExportMatches(doc);
+	expectUndoAllGivesOriginal(doc, original);
+}
+
+TEST_F(CUTMtledDocMaxSave, MultiBitmapNamesAndTheAsciiRule)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, SAVE_CHARACTER, copy);
+	ASSERT_TRUE(doc);
+	CMaxBackend *backend = maxBackend(doc);
+	const std::vector<uint8> original = bytesOf(copy);
+	TNodeId id = NoNode;
+	uint slot = 0;
+	const std::vector<TNodeId> ids = doc->nodeIds();
+	for (size_t i = 0; i < ids.size() && id == NoNode; ++i)
+		for (uint s = 0; s < NumTextureSlots && id == NoNode; ++s)
+			if (doc->node(ids[i])->kind() == NodeNel && doc->node(ids[i])->params().Slots[s].Kind == TexMapMultiBitmap
+			    && backend->paramWritable(ids[i], CParamKey(textureParam(s), TexFieldMultiFile1)))
+			{
+				id = ids[i];
+				slot = s;
+			}
+	ASSERT_NE(NoNode, id) << "no NeL Multi Bitmap whose file names can be written";
+	std::vector<CParamChange> changes;
+	for (uint k = 0; k < NumMultiBitmapFiles; ++k)
+		changes.push_back(CParamChange(CParamKey(textureParam(slot), (TTexField)(TexFieldMultiFile1 + k)), CParamValue::fromString("e3_set" + NLMISC::toString(k + 1) + ".tga")));
+	QString error;
+	ASSERT_TRUE(doc->setParams(id, changes, 0, QString(), &error)) << error.toStdString();
+	expectSaveOk(doc);
+	expectReloadEquals(doc);
+	expectExportMatches(doc);
+
+	// A name outside ASCII: the model refuses it, naming the material and the string
+	const std::vector<uint8> saved = bytesOf(copy);
+	const std::string name = "caf\xc3\xa9.tga";
+	const int stackIndex = doc->undoStack()->index();
+	EXPECT_FALSE(doc->setParam(id, CParamKey(textureParam(slot), (TTexField)(TexFieldMultiFile1 + 1)), CParamValue::fromString(name), 0, &error));
+	EXPECT_EQ(stackIndex, doc->undoStack()->index());
+	EXPECT_TRUE(error.contains(doc->node(id)->name())) << error.toStdString();
+	EXPECT_TRUE(error.contains(QString::fromUtf8(name.c_str()))) << error.toStdString();
+	EXPECT_TRUE(error.contains("ASCII")) << error.toStdString();
+	EXPECT_TRUE(backend->unwritableChanges(*doc).isEmpty());
+	EXPECT_TRUE(bytesOf(copy) == saved);
+	expectUndoAllGivesOriginal(doc, original);
+}
+
+/// A material of a .max file is bound by reference, not by its name: it may take the name another material has, or
+/// that name in another letter case (sub-materials often share names), as the writer stores any name.
+TEST_F(CUTMtledDocMaxSave, ANameAnotherMaterialHas)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, SAVE_WATERFALL, copy);
+	ASSERT_TRUE(doc);
+	CMaxBackend *backend = maxBackend(doc);
+	TNodeId renamed = NoNode, other = NoNode;
+	const std::vector<TNodeId> ids = doc->nodeIds();
+	for (size_t i = 0; i < ids.size() && other == NoNode; ++i)
+	{
+		const CMaterialNode *n = doc->node(ids[i]);
+		if (n->name().isEmpty())
+			continue;
+		if (renamed == NoNode && n->kind() == NodeNel && backend->nameWritable(ids[i]))
+			renamed = ids[i];
+		else if (renamed != NoNode && n->name() != doc->node(renamed)->name())
+			other = ids[i];
+	}
+	ASSERT_NE(NoNode, renamed);
+	ASSERT_NE(NoNode, other);
+	const QString name = doc->node(other)->name();
+	QString error;
+	ASSERT_TRUE(doc->rename(renamed, name, &error)) << error.toStdString();
+	EXPECT_EQ(name, doc->node(renamed)->name());
+	const QString otherCase = name.toUpper() == name ? name.toLower() : name.toUpper();
+	ASSERT_TRUE(doc->rename(renamed, otherCase, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild());
+	expectSaveOk(doc);
+	expectReloadEquals(doc);
+}
+
+TEST_F(CUTMtledDocMaxSave, RenameAndAnimationTrackNames)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, SAVE_WATERFALL, copy);
+	ASSERT_TRUE(doc);
+	CMaxBackend *backend = maxBackend(doc);
+	const std::vector<uint8> original = bytesOf(copy);
+	SExport before;
+	ASSERT_TRUE(runExporter(copy, m_Scratch.dir() + "export/", false, before)) << before.Output.toStdString();
+	// A material whose name prefixes animation tracks
+	TNodeId id = NoNode;
+	std::string oldName;
+	const std::vector<TNodeId> ids = doc->nodeIds();
+	for (size_t i = 0; i < ids.size() && id == NoNode; ++i)
+	{
+		const CMaterialNode *n = doc->node(ids[i]);
+		if (n->kind() != NodeNel || !backend->nameWritable(ids[i])) continue;
+		const std::string prefix = toUtf8(n->name()) + ".";
+		for (std::map<std::string, std::string>::const_iterator it = before.Anims.begin(); it != before.Anims.end() && id == NoNode; ++it)
+		{
+			std::set<std::string> names = trackNames(it->second);
+			for (std::set<std::string>::const_iterator t = names.begin(); t != names.end(); ++t)
+				if (t->compare(0, prefix.size(), prefix) == 0)
+				{
+					id = ids[i];
+					oldName = toUtf8(n->name());
+					break;
+				}
+		}
+	}
+	ASSERT_NE(NoNode, id) << "no material with animation tracks";
+	const std::string newName = oldName + " \xc3\xa9"
+	                                      "dit\xc3\xa9";
+	QString error;
+	ASSERT_TRUE(doc->rename(id, QString::fromUtf8(newName.c_str()), &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild());
+	expectSaveOk(doc);
+	expectReloadEquals(doc);
+	SExport after;
+	ASSERT_TRUE(runExporter(copy, m_Scratch.dir() + "export/", false, after)) << after.Output.toStdString();
+	uint oldTracks = 0, newTracks = 0;
+	for (std::map<std::string, std::string>::const_iterator it = after.Anims.begin(); it != after.Anims.end(); ++it)
+	{
+		std::set<std::string> names = trackNames(it->second);
+		for (std::set<std::string>::const_iterator t = names.begin(); t != names.end(); ++t)
+		{
+			if (t->compare(0, oldName.size() + 1, oldName + ".") == 0) ++oldTracks;
+			if (t->compare(0, newName.size() + 1, newName + ".") == 0) ++newTracks;
+		}
+	}
+	EXPECT_EQ(0u, oldTracks);
+	EXPECT_GT(newTracks, 0u);
+	std::cout << "tracks under the new name: " << newTracks << std::endl;
+	expectUndoAllGivesOriginal(doc, original);
+}
+
+TEST_F(CUTMtledDocMaxSave, AnimatedPlacementKeys)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, SAVE_WATERFALL, copy);
+	ASSERT_TRUE(doc);
+	CMaxBackend *backend = maxBackend(doc);
+	const std::vector<uint8> original = bytesOf(copy);
+	const std::string originalCopy = copy + ".orig";
+	ASSERT_TRUE(copyTo(copy, originalCopy));
+	TNodeId id = NoNode;
+	uint slot = 0;
+	TTexMatCoord coord = TexMatUOffset;
+	const std::vector<TNodeId> ids = doc->nodeIds();
+	for (size_t i = 0; i < ids.size() && id == NoNode; ++i)
+		for (uint s = 0; s < NumTextureSlots && id == NoNode; ++s)
+			for (uint c = 0; c < NumTexMatCoords && id == NoNode; ++c)
+				if (doc->node(ids[i])->kind() == NodeNel && !doc->node(ids[i])->params().Slots[s].Tracks[c].Keys.empty()
+				    && backend->trackWritable(ids[i], s, (TTexMatCoord)c))
+				{
+					id = ids[i];
+					slot = s;
+					coord = (TTexMatCoord)c;
+				}
+	ASSERT_NE(NoNode, id) << "no writable animated placement";
+	SExport before;
+	ASSERT_TRUE(runExporter(copy, m_Scratch.dir() + "export/", false, before)) << before.Output.toStdString();
+	CParamTrack track = doc->node(id)->params().Slots[slot].Tracks[coord];
+	for (size_t k = 0; k < track.Keys.size(); ++k)
+		track.Keys[k].Value += 0.5f;
+	track.Keys.push_back(CTrackKey(track.Keys.back().Time + 1600, track.Keys.back().Value + 1.f));
+	track.RangeBegin = track.Keys.front().Time;
+	track.RangeEnd = track.Keys.back().Time;
+	QString error;
+	ASSERT_TRUE(doc->setTrack(id, slot, coord, track, 0, &error)) << error.toStdString();
+	expectSaveOk(doc);
+	expectReloadEquals(doc);
+	uint32 index;
+	ASSERT_TRUE(backend->storageIndex(id, index));
+	std::set<uint32> edits;
+	edits.insert(index);
+	expectLocal(originalCopy, copy, edits);
+	SExport after;
+	ASSERT_TRUE(runExporter(copy, m_Scratch.dir() + "export/", false, after)) << after.Output.toStdString();
+	EXPECT_FALSE(before.Anims == after.Anims) << "the animation of the material did not change in the exported animation";
+	EXPECT_TRUE(before.Shapes == after.Shapes) << "only the animation changes";
+	// A track that makes the value constant is refused by the model, with the writer's reason
+	CParamTrack empty = track;
+	empty.Keys.clear();
+	empty.HasRange = false;
+	const int stackIndex = doc->undoStack()->index();
+	EXPECT_FALSE(doc->setTrack(id, slot, coord, empty, 0, &error));
+	EXPECT_TRUE(error.contains("structural")) << error.toStdString();
+	EXPECT_EQ(stackIndex, doc->undoStack()->index());
+	EXPECT_TRUE(backend->unwritableChanges(*doc).isEmpty());
+	expectUndoAllGivesOriginal(doc, original);
+	NLMISC::CFile::deleteFile(originalCopy);
+}
+
+TEST_F(CUTMtledDocMaxSave, DerivedFlagsDrivenByOnOffControllers)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, SAVE_DERIVED, copy);
+	ASSERT_TRUE(doc);
+	CMaxBackend *backend = maxBackend(doc);
+	const std::vector<uint8> original = bytesOf(copy);
+	TNodeId id = NoNode;
+	const std::vector<TNodeId> ids = doc->nodeIds();
+	for (size_t i = 0; i < ids.size() && id == NoNode; ++i)
+		if (doc->node(ids[i])->kind() == NodeNel && !doc->node(ids[i])->params().isConstant(P_bLightMap) && backend->paramWritable(ids[i], CParamKey(P_iShaderType)))
+			id = ids[i];
+	ASSERT_NE(NoNode, id) << "no material with a controller-backed bLightMap whose shader type can be written";
+	const CMaterialParams loaded = doc->node(id)->params();
+	const sint32 target = loaded.iShaderType == ShaderLightMap ? ShaderNormal : ShaderLightMap;
+	QString error;
+	ASSERT_TRUE(doc->setShaderType(id, target, &error)) << error.toStdString();
+	// The parameters keep what the exporter reads for the controller-backed flags
+	EXPECT_EQ(loaded.bLightMap, doc->node(id)->params().bLightMap);
+	expectSaveOk(doc);
+	expectReloadEquals(doc);
+	// In the file, every On/Off controller of a derived flag holds the shader type's value at tick 0
+	{
+		PIPELINE::MAX::CMaxDocument d;
+		std::string err;
+		ASSERT_TRUE(d.load(copy, err, true)) << err;
+		PIPELINE::MAX::SScriptClassDef def;
+		ASSERT_TRUE(PIPELINE::MAX::BUILTIN::CNelMaterial::definition(*d.config(), def, err));
+		uint32 index;
+		ASSERT_TRUE(backend->storageIndex(id, index));
+		PIPELINE::MAX::BUILTIN::CNelMaterial *mtl = dynamic_cast<PIPELINE::MAX::BUILTIN::CNelMaterial *>(d.scene()->container()->getByStorageIndex(index));
+		ASSERT_TRUE(mtl);
+		const CDerivedFlags flags = derivedFlags(target);
+		const TParamId derived[] = { P_bLightMap, P_bWater, P_bUserColor, P_bSpecular, P_bNormalShader, P_bPerPixelLightingShader };
+		const bool values[] = { flags.bLightMap, flags.bWater, flags.bUserColor, flags.bSpecular, flags.bNormalShader, flags.bPerPixelLightingShader };
+		uint onOff = 0;
+		for (uint k = 0; k < 6; ++k)
+		{
+			PIPELINE::MAX::BUILTIN::CParamBlock2 *pb2;
+			uint16 pid;
+			ASSERT_TRUE(mtl->findParam(def, paramInfo(derived[k]).Name, pb2, pid, err)) << err;
+			const PIPELINE::MAX::BUILTIN::CParamBlock2::SParam *p = pb2->findParam(pid);
+			ASSERT_TRUE(p);
+			if (p->HasConstant)
+			{
+				EXPECT_EQ(values[k], p->I != 0) << paramInfo(derived[k]).Name;
+				continue;
+			}
+			const PIPELINE::MAX::BUILTIN::COnOffController *oo = dynamic_cast<const PIPELINE::MAX::BUILTIN::COnOffController *>(pb2->refValue(*p));
+			ASSERT_TRUE(oo && oo->valid());
+			EXPECT_EQ(values[k], oo->stateAt(0)) << paramInfo(derived[k]).Name;
+			++onOff;
+		}
+		EXPECT_GT(onOff, 0u);
+	}
+	// What the save had to tell reaches the document: in this file the On/Off controller of
+	// bLightMap has a toggle, which the new value at tick 0 inverted
+	EXPECT_TRUE(doc->saveNotes() == backend->saveNotes());
+	EXPECT_TRUE(doc->saveNotes().join("\n").contains("'bLightMap' is driven by an On/Off controller")) << toUtf8(doc->saveNotes().join("\n"));
+	for (int i = 0; i < doc->saveNotes().size(); ++i)
+		std::cout << "  note: " << toUtf8(doc->saveNotes()[i]) << std::endl;
+	expectExportMatches(doc);
+	expectUndoAllGivesOriginal(doc, original);
+}
+
+TEST_F(CUTMtledDocMaxSave, ShaderTypeToAndFromWaterShowsInTheView)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, SAVE_WATER, copy);
+	ASSERT_TRUE(doc);
+	int shape = -1;
+	for (size_t s = 0; s < doc->shapes().size() && shape < 0; ++s)
+		if (doc->shapes()[s].ClassName == "water") shape = (int)s;
+	ASSERT_GE(shape, 0);
+	const TNodeId id = doc->waterMaterial(shape);
+	ASSERT_NE(NoNode, id);
+	ASSERT_EQ(ShaderWater, doc->node(id)->params().iShaderType);
+	// Another shader type the model takes for this material: the shape is a mesh
+	QString why;
+	sint32 other = 0;
+	for (sint32 t = 1; t <= (sint32)paramInfo(P_iShaderType).Items.size() && !other; ++t)
+		if (t != ShaderWater && doc->setShaderType(id, t, &why)) other = t;
+	ASSERT_NE(0, other) << why.toStdString();
+	ASSERT_TRUE(doc->flushRebuild());
+	EXPECT_NE("water", doc->shapes()[shape].ClassName.toStdString());
+	EXPECT_TRUE(doc->shapes()[shape].Shape != nullptr) << doc->shapes()[shape].SkipReason.toStdString();
+	// Back to water: a water shape again, built from the edited parameters
+	ASSERT_TRUE(doc->setShaderType(id, ShaderWater, &why)) << why.toStdString();
+	ASSERT_TRUE(doc->flushRebuild());
+	EXPECT_EQ("water", doc->shapes()[shape].ClassName.toStdString());
+	session.close(doc);
+}
+
+TEST_F(CUTMtledDocMaxSave, ExportTextureMatrixDrivenByOnOff)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, SAVE_WATERFALL, copy);
+	ASSERT_TRUE(doc);
+	CMaxBackend *backend = maxBackend(doc);
+	const std::vector<uint8> original = bytesOf(copy);
+	TNodeId id = NoNode;
+	const std::vector<TNodeId> ids = doc->nodeIds();
+	for (size_t i = 0; i < ids.size() && id == NoNode; ++i)
+		if (doc->node(ids[i])->kind() == NodeNel && !doc->node(ids[i])->params().isConstant(P_bExportTextureMatrix))
+			id = ids[i];
+	ASSERT_NE(NoNode, id) << "no controller-backed bExportTextureMatrix";
+	QString why;
+	ASSERT_TRUE(backend->paramWritable(id, CParamKey(P_bExportTextureMatrix), &why)) << why.toStdString();
+	// The model shows a parameter with a note read-only; the backend can write it. The edit goes
+	// through the parameters as a whole here.
+	CMaterialParams p = doc->node(id)->params();
+	p.bExportTextureMatrix = !p.bExportTextureMatrix;
+	const bool value = p.bExportTextureMatrix;
+	std::vector<CParamChange> changes(1, CParamChange(CParamKey(P_bExportTextureMatrix), CParamValue::fromBool(value)));
+	QString error;
+	if (!doc->setParams(id, changes, 0, QString(), &error))
+	{
+		std::cout << "the model refuses the edit of a controller-backed parameter: " << toUtf8(error) << std::endl;
+		// The writer itself
+		PIPELINE::MAX::CMaxDocument d;
+		std::string err;
+		ASSERT_TRUE(d.loadImage(copy, original, err, true)) << err;
+		CMaxMaterialWriter w(d);
+		uint32 index;
+		ASSERT_TRUE(backend->storageIndex(id, index));
+		std::vector<std::string> problems, notes;
+		ASSERT_TRUE(w.writeMaterial(index, p, true, problems, notes)) << (problems.empty() ? std::string() : problems[0]);
+		NLMTL::CMaterialParams read;
+		ASSERT_TRUE(w.fileParams(index, read, err));
+		EXPECT_EQ(value, read.bExportTextureMatrix);
+		EXPECT_FALSE(read.isConstant(P_bExportTextureMatrix));
+		return;
+	}
+	expectSaveOk(doc);
+	expectReloadEquals(doc);
+	expectUndoAllGivesOriginal(doc, original);
+}
+
+TEST_F(CUTMtledDocMaxSave, WaterParameters)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, SAVE_WATER, copy);
+	ASSERT_TRUE(doc);
+	CMaxBackend *backend = maxBackend(doc);
+	const std::vector<uint8> original = bytesOf(copy);
+	bool water = false;
+	for (size_t s = 0; s < doc->shapes().size(); ++s)
+		water = water || doc->shapes()[s].ClassName == "water";
+	EXPECT_TRUE(water);
+	const TNodeId id = writableNode(doc);
+	ASSERT_NE(NoNode, id);
+	SExport before;
+	ASSERT_TRUE(runExporter(copy, m_Scratch.dir() + "export/", false, before)) << before.Output.toStdString();
+	const TParamId params[] = { P_fBumpUScale, P_fDisplaceMapVSpeed, P_fWaterHeightFactor, P_iWaterPoolID, P_bEnableWaterSplash };
+	uint edited = 0;
+	for (size_t i = 0; i < sizeof(params) / sizeof(params[0]); ++i)
+	{
+		QString why;
+		if (!backend->paramWritable(id, CParamKey(params[i]), &why))
+		{
+			std::cout << paramInfo(params[i]).Name << ": " << toUtf8(why) << std::endl;
+			continue;
+		}
+		std::mt19937 rng(7 + (uint32)i);
+		if (doc->setParam(id, CParamKey(params[i]), randomScalar(paramInfo(params[i]), getParam(doc->node(id)->params(), params[i]), rng), 0, &why)) ++edited;
+	}
+	EXPECT_GT(edited, 0u);
+	expectSaveOk(doc);
+	expectReloadEquals(doc);
+	SExport after;
+	ASSERT_TRUE(runExporter(copy, m_Scratch.dir() + "export/", false, after)) << after.Output.toStdString();
+	EXPECT_FALSE(before.Shapes == after.Shapes) << "the water shape is built from the edited parameters";
+	expectUndoAllGivesOriginal(doc, original);
+}
+
+namespace {
+
+// A file whose NeL materials' Standard delegates hold the diffuse map's texmap as their ambient map
+// too, and one whose delegates have a specular map (the corpus has 308 and 1519 of them)
+#define SAVE_AMBIENT_IS_DIFFUSE "stuff/fyros/decors/constructions/work/montage_scene_objets/fy_acc_gpbar_a.max"
+#define SAVE_SPECULAR "sfx/meshtoparticle/ma_wea_dague_trail.max"
+
+struct SDelegateMaps
+{
+	bool Enabled[3];
+	PIPELINE::MAX::CSceneClass *Texmap[3];
+	PIPELINE::MAX::BUILTIN::CReferenceMaker *Reference[3];
+	bool Mask[3];
+	uint32 TexmapIndex[3];
+};
+
+/// The three mirrored maps (ambient, diffuse, specular) of the delegate of the NeL material at a storage
+/// index of a loaded file; false when it has none of the known layout
+bool delegateMaps(PIPELINE::MAX::CMaxDocument &doc, uint32 index, SDelegateMaps &out)
+{
+	PIPELINE::MAX::CSceneClassContainer *c = doc.scene()->container();
+	PIPELINE::MAX::BUILTIN::CNelMaterial *nel = dynamic_cast<PIPELINE::MAX::BUILTIN::CNelMaterial *>(c->getByStorageIndex(index));
+	PIPELINE::MAX::BUILTIN::CStdMat2 *del = nel ? nel->standardDelegate() : nullptr;
+	if (!del) return false;
+	for (uint m = 0; m < 3; ++m)
+	{
+		if (!del->mapState(m, out.Enabled[m], out.Texmap[m], out.Reference[m], out.Mask[m])) return false;
+		out.TexmapIndex[m] = 0xffffffff;
+		if (out.Texmap[m]) c->findStorageIndex(out.Texmap[m], out.TexmapIndex[m]);
+	}
+	return true;
+}
+
+/// The storage index of the texmap of texture slot (0..7) of the NeL material at a storage index of a file
+/// loaded with its Config stream (0xffffffff for none); false when the slot cannot be read
+bool slotTexmapIndex(PIPELINE::MAX::CMaxDocument &doc, uint32 index, uint slot, uint32 &out, std::string &err)
+{
+	PIPELINE::MAX::CSceneClassContainer *c = doc.scene()->container();
+	PIPELINE::MAX::BUILTIN::CNelMaterial *nel = dynamic_cast<PIPELINE::MAX::BUILTIN::CNelMaterial *>(c->getByStorageIndex(index));
+	PIPELINE::MAX::SScriptClassDef def;
+	if (!nel || !doc.config() || !PIPELINE::MAX::BUILTIN::CNelMaterial::definition(*doc.config(), def, err)) return false;
+	PIPELINE::MAX::CSceneClass *texmap = dynamic_cast<PIPELINE::MAX::CSceneClass *>(nel->texture(def, slot, err));
+	if (!err.empty()) return false;
+	out = 0xffffffff;
+	if (texmap) c->findStorageIndex(texmap, out);
+	return true;
+}
+
+} // namespace
+
+namespace {
+
+/// The save notes that say a Standard delegate was brought in step with the slots
+QStringList inStepNotes(const CDocument *doc)
+{
+	QStringList found;
+	for (const QString &note : doc->saveNotes())
+		if (note.contains("the Standard material under the NeL Material now shows"))
+			found << note;
+	return found;
+}
+
+} // namespace
+
+/// The first save that brings the Standard delegate of a NeL material in step with its slots says so, once for the
+/// material: a delegate whose diffuse map shows another texmap than slot 1 (SAVE_DIFFUSE_ELSEWHERE; an ambient map that
+/// has the layout the writer sets follows slot 1 throughout the corpus, one that has not is said not to be kept in
+/// step) gets the note, the next save of it none; a delegate that follows its slots (SAVE_AMBIENT_IS_DIFFUSE) gets none.
+#define SAVE_DIFFUSE_ELSEWHERE "stuff/fyros/agents/accessories/fy_acc_baniere.max"
+TEST_F(CUTMtledDocMaxSave, ADelegateBroughtInStepIsSaid)
+{
+	// a NeL material with a texmap in slot 1 whose delegate's diffuse map, which the writer can set, shows another
+	const char *files[] = { SAVE_DIFFUSE_ELSEWHERE };
+	std::string file, err;
+	uint32 index = 0;
+	for (size_t f = 0; f < sizeof(files) / sizeof(files[0]) && file.empty(); ++f)
+	{
+		PIPELINE::MAX::CMaxDocument doc;
+		if (!doc.load(m_Graphics + files[f], err, true))
+			continue;
+		for (uint32 i = 0; i < doc.scene()->container()->storageObjectCount() && file.empty(); ++i)
+		{
+			SDelegateMaps maps;
+			uint32 slot = 0xffffffff;
+			PIPELINE::MAX::BUILTIN::CNelMaterial *nel = dynamic_cast<PIPELINE::MAX::BUILTIN::CNelMaterial *>(doc.scene()->container()->getByStorageIndex(i));
+			std::string why;
+			if (delegateMaps(doc, i, maps) && slotTexmapIndex(doc, i, 0, slot, err) && slot != 0xffffffff
+			    && maps.TexmapIndex[PIPELINE::MAX::BUILTIN::CStdMat2::MapDiffuse] != slot
+			    && nel->standardDelegate()->canSetMap(PIPELINE::MAX::BUILTIN::CStdMat2::MapDiffuse, true, why))
+			{
+				file = files[f];
+				index = i;
+			}
+		}
+	}
+	ASSERT_FALSE(file.empty()) << "no delegate whose diffuse map shows another texmap than slot 1";
+	SCOPED_TRACE(file);
+	{
+		CSession session;
+		ASSERT_TRUE(init(session));
+		std::string copy;
+		CDocument *doc = openCopy(session, file.c_str(), copy);
+		ASSERT_TRUE(doc);
+		const TNodeId id = (TNodeId)index + 1;
+		ASSERT_TRUE(doc->node(id) && doc->node(id)->kind() == NodeNel);
+		const bool enabled = doc->node(id)->params().Slots[0].Enabled;
+		QString error;
+		ASSERT_TRUE(doc->setParam(id, CParamKey(enableSlotParam(0)), CParamValue::fromBool(!enabled), 0, &error)) << error.toStdString();
+		ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+		const QStringList said = inStepNotes(doc);
+		ASSERT_EQ(1, said.size()) << doc->saveNotes().join("\n").toStdString();
+		EXPECT_TRUE(said[0].contains(doc->node(id)->name())) << said[0].toStdString();
+		EXPECT_TRUE(said[0].contains("now shows texture slot 1 in its diffuse")) << said[0].toStdString();
+		EXPECT_TRUE(said[0].contains("as 3ds Max does when the material's rollout is opened")) << said[0].toStdString();
+		// in step now: the next save says nothing of it
+		ASSERT_TRUE(doc->setParam(id, CParamKey(enableSlotParam(0)), CParamValue::fromBool(enabled), 0, &error)) << error.toStdString();
+		ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+		EXPECT_TRUE(inStepNotes(doc).isEmpty()) << inStepNotes(doc).join("\n").toStdString();
+	}
+	// a delegate that follows its slots
+	{
+		PIPELINE::MAX::CMaxDocument loaded;
+		ASSERT_TRUE(loaded.load(m_Graphics + SAVE_AMBIENT_IS_DIFFUSE, err, false)) << err;
+		uint32 following = 0xffffffff;
+		for (uint32 i = 0; i < loaded.scene()->container()->storageObjectCount() && following == 0xffffffff; ++i)
+		{
+			SDelegateMaps maps;
+			if (delegateMaps(loaded, i, maps) && maps.Texmap[1] && maps.Texmap[0] == maps.Texmap[1])
+				following = i;
+		}
+		ASSERT_NE(0xffffffffu, following);
+		CSession session;
+		ASSERT_TRUE(init(session));
+		std::string copy;
+		CDocument *doc = openCopy(session, SAVE_AMBIENT_IS_DIFFUSE, copy);
+		ASSERT_TRUE(doc);
+		const TNodeId id = (TNodeId)following + 1;
+		const bool enabled = doc->node(id)->params().Slots[0].Enabled;
+		QString error;
+		ASSERT_TRUE(doc->setParam(id, CParamKey(enableSlotParam(0)), CParamValue::fromBool(!enabled), 0, &error)) << error.toStdString();
+		ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+		EXPECT_TRUE(inStepNotes(doc).isEmpty()) << inStepNotes(doc).join("\n").toStdString();
+	}
+}
+
+namespace {
+
+/// The save notes of the maps of a Standard delegate (brought in step, or left out of step)
+QStringList delegateMapNotes(const CDocument *doc)
+{
+	QStringList found;
+	for (const QString &note : doc->saveNotes())
+		if (note.contains("the Standard material under the NeL Material") || note.contains("map, which the script sets"))
+			found << note;
+	return found;
+}
+
+} // namespace
+
+/// A delegate map that did not follow its slot before an edit (most files have no ambient map at all, which the writer
+/// cannot add) still does not after it: the edit did not cause that, and the save says nothing of it.
+TEST_F(CUTMtledDocMaxSave, ADelegateMapThatDidNotFollowIsNotSaid)
+{
+	// a NeL material with a texmap in slot 1, a delegate without an ambient map and with the diffuse map following
+	std::string err;
+	uint32 index = 0;
+	bool found = false;
+	{
+		PIPELINE::MAX::CMaxDocument doc;
+		ASSERT_TRUE(doc.load(m_Graphics + SAVE_STATIC, err, true)) << err;
+		for (uint32 i = 0; i < doc.scene()->container()->storageObjectCount() && !found; ++i)
+		{
+			SDelegateMaps maps;
+			uint32 slot = 0xffffffff;
+			if (delegateMaps(doc, i, maps) && slotTexmapIndex(doc, i, 0, slot, err) && slot != 0xffffffff && !maps.Texmap[PIPELINE::MAX::BUILTIN::CStdMat2::MapAmbient]
+			    && maps.TexmapIndex[PIPELINE::MAX::BUILTIN::CStdMat2::MapDiffuse] == slot)
+			{
+				index = i;
+				found = true;
+			}
+		}
+	}
+	ASSERT_TRUE(found) << "no delegate without an ambient map whose diffuse map follows slot 1";
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, SAVE_STATIC, copy);
+	ASSERT_TRUE(doc);
+	const TNodeId id = (TNodeId)index + 1;
+	ASSERT_TRUE(doc->node(id) && doc->node(id)->kind() == NodeNel);
+	const bool enabled = doc->node(id)->params().Slots[0].Enabled;
+	QString error;
+	ASSERT_TRUE(doc->setParam(id, CParamKey(enableSlotParam(0)), CParamValue::fromBool(!enabled), 0, &error)) << error.toStdString();
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	EXPECT_TRUE(delegateMapNotes(doc).isEmpty()) << delegateMapNotes(doc).join("\n").toStdString();
+	// the diffuse map followed: it still does, with the slot's enable
+	PIPELINE::MAX::CMaxDocument saved;
+	ASSERT_TRUE(saved.load(copy, err, false)) << err;
+	SDelegateMaps after;
+	ASSERT_TRUE(delegateMaps(saved, index, after));
+	EXPECT_EQ(!enabled, after.Enabled[PIPELINE::MAX::BUILTIN::CStdMat2::MapDiffuse]);
+	EXPECT_EQ(nullptr, after.Texmap[PIPELINE::MAX::BUILTIN::CStdMat2::MapAmbient]);
+}
+
+/// A delegate map that followed its slot and cannot be written (here the ambient map, its amount controller taken away
+/// in memory, which leaves it showing the slot's texmap while setMap cannot write it) no longer matches the slot after the
+/// edit: the note says which map and which slot, in the artist's words.
+TEST_F(CUTMtledDocMaxSave, AFollowingDelegateMapLeftOutOfStepIsSaid)
+{
+	PIPELINE::MAX::CMaxDocument doc;
+	std::string err;
+	ASSERT_TRUE(doc.load(m_Graphics + SAVE_AMBIENT_IS_DIFFUSE, err, true)) << err;
+	uint32 index = 0xffffffff;
+	for (uint32 i = 0; i < doc.scene()->container()->storageObjectCount() && index == 0xffffffff; ++i)
+	{
+		SDelegateMaps maps;
+		uint32 slot = 0xffffffff;
+		if (delegateMaps(doc, i, maps) && slotTexmapIndex(doc, i, 0, slot, err) && slot != 0xffffffff && maps.Texmap[0] && maps.TexmapIndex[0] == slot
+		    && maps.TexmapIndex[1] == slot && maps.Enabled[0] == maps.Enabled[1])
+			index = i;
+	}
+	ASSERT_NE(0xffffffffu, index) << "no delegate whose ambient and diffuse maps follow slot 1";
+	PIPELINE::MAX::BUILTIN::CNelMaterial *nel = dynamic_cast<PIPELINE::MAX::BUILTIN::CNelMaterial *>(doc.scene()->container()->getByStorageIndex(index));
+	ASSERT_TRUE(nel && nel->standardDelegate() && nel->standardDelegate()->texmaps());
+	nel->standardDelegate()->texmaps()->setReference(2 * PIPELINE::MAX::BUILTIN::CStdMat2::MapAmbient, nullptr);
+	CMaxMaterialWriter writer(doc);
+	CMaterialParams params;
+	ASSERT_TRUE(writer.fileParams(index, params, err)) << err;
+	params.Slots[0].Enabled = !params.Slots[0].Enabled;
+	writer.beginPass();
+	std::vector<std::string> problems, notes;
+	writer.writeMaterial(index, params, false, problems, notes);
+	EXPECT_TRUE(problems.empty()) << (problems.empty() ? std::string() : problems[0]);
+	std::vector<std::string> said;
+	for (size_t i = 0; i < notes.size(); ++i)
+		if (notes[i].find("Standard") != std::string::npos)
+			said.push_back(notes[i]);
+	ASSERT_EQ(1u, said.size()) << (said.empty() ? std::string() : said[0]);
+	EXPECT_NE(std::string::npos, said[0].find("the Standard material under the NeL Material no longer matches texture slot 1 in its ambient map; 3ds Max "
+	                                          "brings it in line when the material's rollout is opened"))
+	    << said[0];
+	EXPECT_EQ(std::string::npos, said[0].find("Texmaps object")) << said[0];
+	EXPECT_EQ(std::string::npos, said[0].find("amount controller")) << said[0];
+	EXPECT_EQ(std::string::npos, said[0].find("structural")) << said[0];
+}
+
+TEST_F(CUTMtledDocMaxSave, TheDelegateMapsFollowTheSlotsAsTheScriptSetsThem)
+{
+	// a NeL material whose delegate has the diffuse map's texmap as its ambient map
+	std::string err;
+	uint32 index = 0;
+	SDelegateMaps before;
+	{
+		PIPELINE::MAX::CMaxDocument doc;
+		ASSERT_TRUE(doc.load(m_Graphics + SAVE_AMBIENT_IS_DIFFUSE, err, false)) << err;
+		bool found = false;
+		for (uint32 i = 0; i < doc.scene()->container()->storageObjectCount() && !found; ++i)
+		{
+			SDelegateMaps maps;
+			if (delegateMaps(doc, i, maps) && maps.Texmap[1] && maps.Texmap[0] == maps.Texmap[1])
+			{
+				index = i;
+				before = maps;
+				found = true;
+			}
+		}
+		ASSERT_TRUE(found) << "no delegate holds the diffuse map as its ambient map";
+	}
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, SAVE_AMBIENT_IS_DIFFUSE, copy);
+	ASSERT_TRUE(doc);
+	const TNodeId id = (TNodeId)index + 1;
+	ASSERT_TRUE(doc->node(id) && doc->node(id)->kind() == NodeNel);
+	const bool enabled = doc->node(id)->params().Slots[0].Enabled;
+
+	// the enable of slot 1: the diffuse and the ambient map's enables follow, the maps stay
+	QString error;
+	ASSERT_TRUE(doc->setParam(id, CParamKey(enableSlotParam(0)), CParamValue::fromBool(!enabled)));
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	SDelegateMaps after;
+	{
+		PIPELINE::MAX::CMaxDocument saved;
+		ASSERT_TRUE(saved.load(copy, err, false)) << err;
+		ASSERT_TRUE(delegateMaps(saved, index, after));
+		EXPECT_EQ(!enabled, after.Enabled[1]);
+		EXPECT_EQ(!enabled, after.Enabled[0]);
+		EXPECT_TRUE(after.Texmap[1] && after.Texmap[0] == after.Texmap[1]);
+		EXPECT_TRUE(after.Mask[0] && after.Mask[1]);
+	}
+
+	// no texmap in slot 1: both maps go, their mask bits and maps elements with them
+	ASSERT_TRUE(doc->setTexMapKind(id, 0, TexMapNone));
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	{
+		PIPELINE::MAX::CMaxDocument saved;
+		ASSERT_TRUE(saved.load(copy, err, false)) << err;
+		SDelegateMaps none;
+		ASSERT_TRUE(delegateMaps(saved, index, none));
+		EXPECT_EQ(nullptr, none.Texmap[0]);
+		EXPECT_EQ(nullptr, none.Texmap[1]);
+		EXPECT_EQ(nullptr, none.Reference[0]);
+		EXPECT_EQ(nullptr, none.Reference[1]);
+		EXPECT_FALSE(none.Mask[0] || none.Mask[1]);
+		// the specular map is as it was
+		EXPECT_EQ(after.TexmapIndex[2], none.TexmapIndex[2]);
+	}
+
+	// undo both: the maps of the load again
+	doc->undoStack()->undo();
+	doc->undoStack()->undo();
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	{
+		PIPELINE::MAX::CMaxDocument saved;
+		ASSERT_TRUE(saved.load(copy, err, false)) << err;
+		SDelegateMaps back;
+		ASSERT_TRUE(delegateMaps(saved, index, back));
+		for (uint m = 0; m < 3; ++m)
+		{
+			EXPECT_EQ(before.TexmapIndex[m], back.TexmapIndex[m]) << m;
+			EXPECT_EQ(before.Mask[m], back.Mask[m]) << m;
+		}
+		EXPECT_EQ(enabled, back.Enabled[0]);
+		EXPECT_EQ(enabled, back.Enabled[1]);
+	}
+}
+
+TEST_F(CUTMtledDocMaxSave, TheDelegateSpecularMapFollowsTextureSlot2)
+{
+	// a NeL material whose delegate has a specular map, and another texmap than texture slot 2 holds (the
+	// NeL Multi Bitmap of the slot; the delegate has a Bitmap of its own, as most delegates of the corpus):
+	// an edit of the slot or its enable sets the map from the slot, as the script's rollout does
+	std::string err;
+	uint32 index = 0;
+	uint32 slot2 = 0;
+	SDelegateMaps before;
+	{
+		PIPELINE::MAX::CMaxDocument doc;
+		ASSERT_TRUE(doc.load(m_Graphics + SAVE_SPECULAR, err)) << err;
+		bool found = false;
+		for (uint32 i = 0; i < doc.scene()->container()->storageObjectCount() && !found; ++i)
+		{
+			SDelegateMaps maps;
+			if (delegateMaps(doc, i, maps) && maps.Texmap[2])
+			{
+				index = i;
+				before = maps;
+				found = true;
+			}
+		}
+		ASSERT_TRUE(found) << "no delegate has a specular map";
+		ASSERT_TRUE(slotTexmapIndex(doc, index, 1, slot2, err)) << err;
+		ASSERT_NE(0xffffffff, slot2);
+		ASSERT_NE(before.TexmapIndex[2], slot2) << "the delegate's specular map is the slot's texmap already";
+	}
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, SAVE_SPECULAR, copy);
+	ASSERT_TRUE(doc);
+	const TNodeId id = (TNodeId)index + 1;
+	ASSERT_TRUE(doc->node(id) && doc->node(id)->kind() == NodeNel);
+	const bool enabled = doc->node(id)->params().Slots[1].Enabled;
+
+	// the enable of slot 2: the specular map becomes the slot's texmap with that enable, the
+	// diffuse and ambient maps stay
+	QString error;
+	ASSERT_TRUE(doc->setParam(id, CParamKey(enableSlotParam(1)), CParamValue::fromBool(!enabled)));
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	{
+		PIPELINE::MAX::CMaxDocument saved;
+		ASSERT_TRUE(saved.load(copy, err, false)) << err;
+		SDelegateMaps after;
+		ASSERT_TRUE(delegateMaps(saved, index, after));
+		EXPECT_EQ(slot2, after.TexmapIndex[2]);
+		EXPECT_TRUE(after.Mask[2]);
+		EXPECT_EQ(!enabled, after.Enabled[2]);
+		for (uint m = 0; m < 2; ++m)
+		{
+			EXPECT_EQ(before.TexmapIndex[m], after.TexmapIndex[m]) << m;
+			EXPECT_EQ(before.Mask[m], after.Mask[m]) << m;
+			EXPECT_EQ(before.Enabled[m], after.Enabled[m]) << m;
+		}
+	}
+
+	// no texmap in slot 2: the specular map goes with its mask bit and maps element, the others stay
+	ASSERT_TRUE(doc->setTexMapKind(id, 1, TexMapNone));
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	{
+		PIPELINE::MAX::CMaxDocument saved;
+		ASSERT_TRUE(saved.load(copy, err, false)) << err;
+		SDelegateMaps none;
+		ASSERT_TRUE(delegateMaps(saved, index, none));
+		EXPECT_EQ(nullptr, none.Texmap[2]);
+		EXPECT_EQ(nullptr, none.Reference[2]);
+		EXPECT_FALSE(none.Mask[2]);
+		for (uint m = 0; m < 2; ++m)
+		{
+			EXPECT_EQ(before.TexmapIndex[m], none.TexmapIndex[m]) << m;
+			EXPECT_EQ(before.Mask[m], none.Mask[m]) << m;
+		}
+	}
+
+	// undo both: the file as it was loaded, with the delegate's own specular map (a save writes the
+	// differences from the load, and there are none)
+	doc->undoStack()->undo();
+	doc->undoStack()->undo();
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	{
+		PIPELINE::MAX::CMaxDocument saved;
+		ASSERT_TRUE(saved.load(copy, err)) << err;
+		uint32 slot2Back = 0;
+		ASSERT_TRUE(slotTexmapIndex(saved, index, 1, slot2Back, err)) << err;
+		EXPECT_EQ(slot2, slot2Back);
+		SDelegateMaps back;
+		ASSERT_TRUE(delegateMaps(saved, index, back));
+		for (uint m = 0; m < 3; ++m)
+		{
+			EXPECT_EQ(before.TexmapIndex[m], back.TexmapIndex[m]) << m;
+			EXPECT_EQ(before.Mask[m], back.Mask[m]) << m;
+			EXPECT_EQ(before.Enabled[m], back.Enabled[m]) << m;
+		}
+	}
+	EXPECT_TRUE(bytesOf(m_Graphics + SAVE_SPECULAR) == bytesOf(copy)) << "the file after undoing both edits is the file as it was loaded";
+}
+
+TEST_F(CUTMtledDocMaxSave, TwoSavesInOneSession)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, SAVE_MULTI_SUB, copy);
+	ASSERT_TRUE(doc);
+	CMaxBackend *backend = maxBackend(doc);
+	const std::vector<uint8> original = bytesOf(copy);
+	const TNodeId id = writableNode(doc);
+	ASSERT_NE(NoNode, id);
+	QString why;
+	ASSERT_TRUE(backend->paramWritable(id, CParamKey(P_cDiffuse), &why)) << why.toStdString();
+	ASSERT_TRUE(doc->setParam(id, CParamKey(P_cDiffuse), CParamValue::fromColor(CColorF(1.f, 0.5f, 0.25f))));
+	expectSaveOk(doc);
+	const std::vector<uint8> first = bytesOf(copy);
+	EXPECT_FALSE(first == original);
+	ASSERT_TRUE(backend->paramWritable(id, CParamKey(P_bTwoSided), &why)) << why.toStdString();
+	ASSERT_TRUE(doc->setParam(id, CParamKey(P_bTwoSided), CParamValue::fromBool(!doc->node(id)->params().bTwoSided)));
+	expectSaveOk(doc);
+	EXPECT_FALSE(bytesOf(copy) == first);
+	expectReloadEquals(doc);
+	// The backup is the file from before the first save
+	EXPECT_TRUE(bytesOf(copy + ".bak") == original);
+	// Undo one: the file of the first save again
+	doc->undoStack()->undo();
+	expectSaveOk(doc);
+	EXPECT_TRUE(bytesOf(copy) == first);
+	expectUndoAllGivesOriginal(doc, original);
+	// A Multi/Sub-Object renamed
+	for (size_t i = 0; i < doc->topLevel().size(); ++i)
+	{
+		const CMaterialNode *n = doc->node(doc->topLevel()[i]);
+		if (n->kind() != NodeMultiSub) continue;
+		ASSERT_TRUE(backend->nameWritable(n->id(), &why)) << why.toStdString();
+		ASSERT_TRUE(doc->rename(n->id(), n->name() + "_e3"));
+		expectSaveOk(doc);
+		expectReloadEquals(doc);
+		expectUndoAllGivesOriginal(doc, original);
+		break;
+	}
+}
+
+TEST_F(CUTMtledDocMaxSave, SaveRefusedWhenTheFileChangedOnDisk)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, SAVE_STATIC, copy);
+	ASSERT_TRUE(doc);
+	const TNodeId id = writableNode(doc);
+	ASSERT_NE(NoNode, id);
+	ASSERT_TRUE(doc->setParam(id, CParamKey(P_bTwoSided), CParamValue::fromBool(!doc->node(id)->params().bTwoSided)));
+	// Another program saves the file meanwhile
+	std::vector<uint8> other = bytesOf(m_Graphics + SAVE_MULTI_SUB);
+	std::string err;
+	ASSERT_TRUE(PIPELINE::MAX::replaceFileBytes(copy, other, err)) << err;
+	QString error;
+	EXPECT_EQ(SaveConflict, doc->save(SaveIfUnchangedOnDisk, &error));
+	EXPECT_TRUE(bytesOf(copy) == other) << "the file another program saved stays";
+	EXPECT_TRUE(doc->isDirty());
+	// The backend refuses it too, saying what to do
+	CMaxBackend *backend = maxBackend(doc);
+	EXPECT_FALSE(backend->save(*doc, error));
+	EXPECT_TRUE(error.contains("changed on disk")) << error.toStdString();
+	EXPECT_TRUE(error.contains("Reload")) << error.toStdString();
+	EXPECT_TRUE(bytesOf(copy) == other);
+	// Overwrite: the edits applied to the file as it was loaded replace the other program's version, which
+	// becomes the backup (there is none yet), as the Overwrite action says before
+	ASSERT_TRUE(doc->canOverwriteChanged());
+	const QString bakName = QFileInfo(QString::fromStdString(copy) + ".bak").fileName();
+	EXPECT_EQ(doc->overwriteConsequence(), QString("The version on disk now is copied to the backup '%1' before it is replaced.").arg(bakName));
+	EXPECT_EQ(SaveOk, doc->save(SaveOverwrite, &error)) << error.toStdString();
+	EXPECT_FALSE(doc->isDirty());
+	EXPECT_FALSE(bytesOf(copy) == other);
+	EXPECT_TRUE(bytesOf(copy + ".bak") == other) << "the backup holds the version the save replaced";
+	EXPECT_TRUE(doc->saveNotes().contains(QString("The backup '%1' holds the file as it was before this save.").arg(bakName))) << toUtf8(doc->saveNotes().join(" | "));
+	expectReloadEquals(doc);
+	QString what;
+	EXPECT_FALSE(doc->changedOnDisk(&what)) << what.toStdString();
+
+	// Another program writes it again: the backup exists now and is kept, the version on disk has no copy
+	ASSERT_TRUE(doc->setParam(id, CParamKey(P_bTwoSided), CParamValue::fromBool(!doc->node(id)->params().bTwoSided)));
+	std::vector<uint8> third = other;
+	third.push_back(0);
+	ASSERT_TRUE(PIPELINE::MAX::replaceFileBytes(copy, third, err)) << err;
+	const QString consequence = doc->overwriteConsequence();
+	EXPECT_TRUE(consequence.startsWith(QString("The version on disk now is replaced without a copy: the backup '%1' (written ").arg(bakName))) << toUtf8(consequence);
+	EXPECT_TRUE(consequence.contains("Copy the file first to keep the version on disk now.")) << toUtf8(consequence);
+	EXPECT_EQ(SaveOk, doc->save(SaveOverwrite, &error)) << error.toStdString();
+	EXPECT_TRUE(bytesOf(copy + ".bak") == other) << "the backup is kept";
+	const QString notes = doc->saveNotes().join(" | ");
+	EXPECT_TRUE(notes.contains("The version another program had written, which this save replaced, has no copy.")) << toUtf8(notes);
+}
+
+namespace {
+
+std::vector<uint8> s_OtherVersion;
+
+// Another program saves the file while the backend writes it
+void writeOtherVersion(const std::string &target)
+{
+	FILE *f = NLMISC::nlfopen(target, "wb");
+	if (!f) return;
+	fwrite(s_OtherVersion.data(), 1, s_OtherVersion.size(), f);
+	fclose(f);
+}
+
+} // namespace
+
+TEST_F(CUTMtledDocMaxSave, AFileWrittenDuringTheSaveIsLeftToTheOtherProgram)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, SAVE_STATIC, copy);
+	ASSERT_TRUE(doc);
+	const TNodeId id = writableNode(doc);
+	ASSERT_NE(NoNode, id);
+	ASSERT_TRUE(doc->setParam(id, CParamKey(P_bTwoSided), CParamValue::fromBool(!doc->node(id)->params().bTwoSided)));
+	s_OtherVersion = bytesOf(m_Graphics + SAVE_MULTI_SUB);
+	PIPELINE::MAX::CMaxDocument::setBeforeReplaceHookForTests(&writeOtherVersion);
+	QString error;
+	EXPECT_EQ(SaveFailed, doc->save(SaveIfUnchangedOnDisk, &error));
+	PIPELINE::MAX::CMaxDocument::setBeforeReplaceHookForTests(nullptr);
+	EXPECT_TRUE(error.contains("changed on disk")) << error.toStdString();
+	EXPECT_TRUE(bytesOf(copy) == s_OtherVersion) << "the save does not put its old bytes over the other program's version";
+	EXPECT_TRUE(doc->isDirty());
+	QString what;
+	EXPECT_TRUE(doc->changedOnDisk(&what)) << "the document sees the other program's save";
+}
+
+TEST_F(CUTMtledDocMaxSave, AReadOnlyFileOpensReadOnly)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	const std::string copy = m_Scratch.dir() + "files/readonly_" + NLMISC::CFile::getFilename(SAVE_STATIC);
+	ASSERT_TRUE(copyTo(m_Graphics + SAVE_STATIC, copy));
+	const std::vector<uint8> original = bytesOf(copy);
+	QFile(QString::fromStdString(copy)).setPermissions(QFileDevice::ReadOwner | QFileDevice::ReadUser | QFileDevice::ReadGroup | QFileDevice::ReadOther);
+	CDocument *doc = session.open(QString::fromStdString(copy), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded());
+	EXPECT_TRUE(doc->readOnly());
+	EXPECT_TRUE(doc->readOnlyReason().contains("read-only")) << doc->readOnlyReason().toStdString();
+	QString error;
+	EXPECT_FALSE(maxBackend(doc)->save(*doc, error));
+	EXPECT_TRUE(bytesOf(copy) == original);
+	EXPECT_FALSE(NLMISC::CFile::fileExists(copy + ".bak"));
+	session.close(doc);
+	QFile(QString::fromStdString(copy)).setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+}
+
+namespace {
+
+// A load that waits, while it holds the shared build's lock, until the test let it go on
+std::mutex s_HookMutex;
+std::condition_variable s_HookCondition;
+bool s_HookEntered = false;
+bool s_HookRelease = false;
+
+void waitingLoadHook()
+{
+	std::unique_lock<std::mutex> lock(s_HookMutex);
+	s_HookEntered = true;
+	s_HookCondition.notify_all();
+	s_HookCondition.wait(lock, [] { return s_HookRelease; });
+}
+
+} // namespace
+
+TEST_F(CUTMtledDocMaxSave, ASaveDuringALoadInAnotherThreadIsRefused)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, SAVE_STATIC, copy);
+	ASSERT_TRUE(doc);
+	const TNodeId id = writableNode(doc);
+	ASSERT_NE(NoNode, id);
+	ASSERT_TRUE(doc->setParam(id, CParamKey(P_bTwoSided), CParamValue::fromBool(!doc->node(id)->params().bTwoSided)));
+	// Another file loads in a thread of its own and stops while it holds the lock
+	CMaxBackend other;
+	SLoadContext context;
+	context.Path = QString::fromStdString(m_Graphics + SAVE_WATERFALL);
+	context.Graphics = QString::fromStdString(m_Graphics.substr(0, m_Graphics.size() - 1));
+	context.AssetPaths = &session.assetPaths();
+	s_HookEntered = false;
+	s_HookRelease = false;
+	CMaxBackend::setLoadHookForTests(&waitingLoadHook);
+	SLoadResult loaded;
+	std::atomic<bool> loadDone(false);
+	std::thread loader([&]() {
+		other.load(context, loaded);
+		loadDone = true;
+	});
+	{
+		std::unique_lock<std::mutex> lock(s_HookMutex);
+		s_HookCondition.wait(lock, [] { return s_HookEntered; });
+	}
+	CMaxBackend::setLoadHookForTests(nullptr);
+	// The save does not wait for the load (the window would freeze): it is refused with the reason, and
+	// nothing is written while the load holds the shared state
+	const std::vector<uint8> before = bytesOf(copy);
+	QString error;
+	EXPECT_FALSE(maxBackend(doc)->save(*doc, error));
+	EXPECT_TRUE(error.contains("a model loads in the background, or the lightmap preview reads a scene")) << error.toStdString();
+	EXPECT_TRUE(bytesOf(copy) == before);
+	EXPECT_FALSE(loadDone);
+	{
+		std::lock_guard<std::mutex> lock(s_HookMutex);
+		s_HookRelease = true;
+	}
+	s_HookCondition.notify_all();
+	loader.join();
+	EXPECT_TRUE(loadDone);
+	EXPECT_TRUE(loaded.Ok) << loaded.Error.toStdString();
+	// once the load is done, the save goes through
+	EXPECT_TRUE(maxBackend(doc)->save(*doc, error)) << error.toStdString();
+	EXPECT_FALSE(bytesOf(copy) == before);
+}
+
+TEST_F(CUTMtledDocMaxSave, CapabilitiesAgreeWithTheSave)
+{
+	const char *files[] = { SAVE_STATIC, SAVE_CHARACTER, SAVE_WATERFALL, SAVE_DERIVED };
+	CSession session;
+	ASSERT_TRUE(init(session));
+	uint allowedEdits = 0, forbiddenTried = 0, forbiddenAccepted = 0, pasteSaved = 0, pasteRefused = 0;
+	for (size_t f = 0; f < sizeof(files) / sizeof(files[0]); ++f)
+	{
+		SCOPED_TRACE(files[f]);
+		std::string copy;
+		CDocument *doc = openCopy(session, files[f], copy);
+		if (!doc) continue;
+		CMaxBackend *backend = maxBackend(doc);
+		const std::vector<uint8> original = bytesOf(copy);
+		std::vector<TNodeId> nel;
+		const std::vector<TNodeId> ids = doc->nodeIds();
+		for (size_t i = 0; i < ids.size(); ++i)
+			if (doc->node(ids[i])->kind() == NodeNel && doc->canEdit(ids[i])) nel.push_back(ids[i]);
+		ASSERT_FALSE(nel.empty());
+		std::mt19937 rng(99 + (uint32)f);
+		const std::vector<CParamInfo> &rows = paramCatalogue();
+		const std::vector<CTexFieldInfo> &fields = texFieldCatalogue();
+		for (int round = 0; round < 3; ++round)
+		{
+			for (int e = 0; e < 12; ++e)
+			{
+				const TNodeId id = nel[rng() % nel.size()];
+				CParamKey key;
+				if (rng() % 2)
+					key = CParamKey(rows[rng() % rows.size()].Id);
+				else
+					key = CParamKey(textureParam((uint)(rng() % NumTextureSlots)), fields[rng() % fields.size()].Id);
+				const CParamInfo &info = paramInfo(key.Param);
+				if ((!key.isTexField() && info.Type == ParamTexMap) || (key.isTexField() && key.Field == TexFieldKind) || key.Param == P_iShader) continue;
+				CParamValue v;
+				if (!key.isTexField()) v = randomScalar(info, getValue(doc->node(id)->params(), key), rng);
+				else if (!randomTexField(key.Field, getValue(doc->node(id)->params(), key), rng, v)) continue;
+				QString why;
+				const bool writable = backend->paramWritable(id, key, &why);
+				if (writable)
+				{
+					if (doc->setParam(id, key, v, 0, &why)) ++allowedEdits;
+					continue;
+				}
+				// Forbidden: the model refuses the command, or the save reports it
+				++forbiddenTried;
+				const int stackIndex = doc->undoStack()->index();
+				if (!doc->setParam(id, key, v, 0, &why)) continue;
+				if (doc->undoStack()->index() == stackIndex) continue;
+				++forbiddenAccepted;
+				const std::vector<uint8> before = bytesOf(copy);
+				EXPECT_FALSE(backend->unwritableChanges(*doc).isEmpty()) << paramInfo(key.Param).Name;
+				EXPECT_EQ(SaveFailed, doc->save(SaveIfUnchangedOnDisk, &why)) << paramInfo(key.Param).Name;
+				EXPECT_TRUE(bytesOf(copy) == before);
+				doc->undoStack()->undo();
+			}
+			if (!doc->isDirty()) continue;
+			EXPECT_TRUE(backend->unwritableChanges(*doc).isEmpty()) << toUtf8(backend->unwritableChanges(*doc).join("\n"));
+			expectSaveOk(doc);
+			expectReloadEquals(doc);
+		}
+		// The texmap of one slot pasted into another (and the first one's file changed): the backend's
+		// answer and the save agree either way
+		for (int e = 0; e < 8; ++e)
+		{
+			// Two slots of a material (or of two materials) holding texmaps of one kind, not animated
+			std::vector<std::pair<TNodeId, uint>> candidates;
+			for (size_t i = 0; i < nel.size(); ++i)
+				for (uint s = 0; s < NumTextureSlots; ++s)
+				{
+					const CTextureSlot &slot = doc->node(nel[i])->params().Slots[s];
+					bool animated = false;
+					for (uint c = 0; c < NumTexMatCoords; ++c)
+						animated = animated || !slot.Tracks[c].empty();
+					if ((slot.Kind == TexMapBitmap || slot.Kind == TexMapMultiBitmap) && !animated) candidates.push_back(std::make_pair(nel[i], s));
+				}
+			if (candidates.size() < 2) break;
+			const std::pair<TNodeId, uint> a = candidates[rng() % candidates.size()], b = candidates[rng() % candidates.size()];
+			const TNodeId id = a.first;
+			const uint to = a.second;
+			const CTextureSlot &source = doc->node(b.first)->params().Slots[b.second];
+			const CMaterialParams &p = doc->node(id)->params();
+			if (a == b || p.Slots[to].Kind != source.Kind) continue;
+			std::vector<CParamChange> changes;
+			for (size_t k = 0; k < fields.size(); ++k)
+			{
+				if (fields[k].Id == TexFieldKind || fields[k].Id == TexFieldClassName) continue;
+				const CParamValue v = getTexField(source, fields[k].Id);
+				if (v != getTexField(p.Slots[to], fields[k].Id)) changes.push_back(CParamChange(CParamKey(textureParam(to), fields[k].Id), v));
+			}
+			QString why;
+			if (changes.empty()) continue;
+			const std::vector<uint8> before = bytesOf(copy);
+			const int stackIndex = doc->undoStack()->index();
+			if (!doc->setParams(id, changes, 0, QString(), &why)) continue;
+			// And now and then the source's own file changed in the same save
+			if (rng() % 2 && source.Kind == TexMapBitmap)
+				doc->setParam(b.first, CParamKey(textureParam(b.second), TexFieldFile), CParamValue::fromString("R:\\graphics\\e3_test\\pasted.tga"));
+			const QStringList unwritable = backend->unwritableChanges(*doc);
+			const TSaveResult result = doc->save(SaveIfUnchangedOnDisk, &why);
+			if (unwritable.isEmpty())
+			{
+				++pasteSaved;
+				EXPECT_EQ(SaveOk, result) << "the backend said the paste was writable: " << toUtf8(why);
+				if (result == SaveOk) expectReloadEquals(doc);
+			}
+			else
+			{
+				++pasteRefused;
+				EXPECT_EQ(SaveFailed, result);
+				EXPECT_TRUE(bytesOf(copy) == before);
+				while (doc->undoStack()->index() > stackIndex)
+					doc->undoStack()->undo();
+			}
+		}
+		expectUndoAllGivesOriginal(doc, original);
+		session.close(doc);
+	}
+	std::cout << allowedEdits << " allowed edits saved; " << forbiddenTried << " forbidden edits tried, " << forbiddenAccepted << " of them taken by the model and refused by the save; "
+	          << pasteSaved << " pasted texmaps saved, " << pasteRefused << " refused" << std::endl;
+	EXPECT_GT(allowedEdits, 20u);
+	// The model takes no edit the save refuses
+	EXPECT_EQ(0u, forbiddenAccepted);
+	EXPECT_EQ(0u, pasteRefused);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The property test over the graphics folder (disabled by default; see the file comment)
+
+namespace {
+
+struct SPropertyOptions
+{
+	uint Count;
+	uint32 Seed;
+	uint Shard, Shards;
+	/// Only the files whose path holds one of these (comma separated), all when empty
+	std::vector<std::string> Match;
+	SPropertyOptions()
+	    : Count(500)
+	    , Seed(1)
+	    , Shard(0)
+	    , Shards(1)
+	{
+	}
+};
+
+SPropertyOptions propertyOptions()
+{
+	SPropertyOptions o;
+	const char *v = getenv("MTLED_SAVE_PROPERTY");
+	if (!v) return o;
+	std::vector<std::string> parts;
+	NLMISC::explode(std::string(v), std::string(";"), parts, true);
+	for (size_t i = 0; i < parts.size(); ++i)
+	{
+		std::string::size_type eq = parts[i].find('=');
+		if (eq == std::string::npos) continue;
+		std::string k = parts[i].substr(0, eq), val = parts[i].substr(eq + 1);
+		if (k == "count") NLMISC::fromString(val, o.Count);
+		else if (k == "seed") NLMISC::fromString(val, o.Seed);
+		else if (k == "match") NLMISC::explode(val, std::string(","), o.Match, true);
+		else if (k == "shard")
+		{
+			std::string::size_type sl = val.find('/');
+			if (sl != std::string::npos)
+			{
+				NLMISC::fromString(val.substr(0, sl), o.Shard);
+				NLMISC::fromString(val.substr(sl + 1), o.Shards);
+			}
+		}
+	}
+	if (o.Shards == 0) o.Shards = 1;
+	return o;
+}
+
+/// Whether two exported shapes differ only in their materials.
+bool differOnlyInMaterials(const std::string &a, const std::string &b)
+{
+	NLMISC::CSmartPtr<NL3D::IShape> sa = loadShape(a), sb = loadShape(b);
+	NL3D::CMeshBase *ma = dynamic_cast<NL3D::CMeshBase *>(sa.getPtr());
+	NL3D::CMeshBase *mb = dynamic_cast<NL3D::CMeshBase *>(sb.getPtr());
+	if (!ma || !mb || ma->getNbMaterial() != mb->getNbMaterial()) return false;
+	for (uint m = 0; m < ma->getNbMaterial(); ++m)
+		mb->getMaterial(m) = ma->getMaterial(m);
+	return shapeBytes(sa.getPtr()) == shapeBytes(sb.getPtr());
+}
+
+} // namespace
+
+TEST_F(CUTMtledDocMaxSave, DISABLED_CorpusProperty)
+{
+	const SPropertyOptions opt = propertyOptions();
+	// The .max files of the folder, sampled with the seed
+	std::vector<std::string> all;
+	{
+		std::vector<std::string> files;
+		NLMISC::CPath::getPathContent(m_Graphics, true, false, true, files);
+		for (size_t i = 0; i < files.size(); ++i)
+			if (NLMISC::toLowerAscii(NLMISC::CFile::getExtension(files[i])) == "max") all.push_back(files[i].substr(m_Graphics.size()));
+		std::sort(all.begin(), all.end());
+	}
+	std::mt19937 pick(opt.Seed);
+	std::shuffle(all.begin(), all.end(), pick);
+	const bool filtered = !opt.Match.empty();
+
+	// Files are taken in that order until the shard has its share of files with writable NeL materials
+	const uint share = (opt.Count + opt.Shards - 1) / opt.Shards;
+	uint files = 0, withNel = 0, readOnly = 0, edits = 0, saves = 0, saveFailures = 0, reloadFailures = 0, exportFailures = 0, otherShapeDiffs = 0,
+	     materialOnly = 0, shapeRebuilds = 0, notMesh = 0, undoFailures = 0, loadFailures = 0;
+	for (size_t f = 0; f < all.size() && withNel < share; ++f)
+	{
+		if ((f % opt.Shards) != opt.Shard) continue;
+		const std::string rel = all[f];
+		bool matched = !filtered;
+		for (size_t m = 0; m < opt.Match.size() && !matched; ++m)
+			matched = rel.find(opt.Match[m]) != std::string::npos;
+		if (!matched) continue;
+		++files;
+		CSession session;
+		ASSERT_TRUE(init(session));
+		std::string copy = m_Scratch.dir() + "files/" + NLMISC::toString("%u_", (uint32)f) + NLMISC::CFile::getFilename(rel);
+		if (!copyTo(m_Graphics + rel, copy))
+		{
+			ADD_FAILURE() << rel << ": cannot copy";
+			continue;
+		}
+		CDocument *doc = session.open(QString::fromStdString(copy), OpenBlocking);
+		if (!doc || !doc->isLoaded())
+		{
+			++loadFailures;
+			std::cout << "PROPERTY " << rel << " load-failed" << std::endl;
+			NLMISC::CFile::deleteFile(copy);
+			continue;
+		}
+		CMaxBackend *backend = maxBackend(doc);
+		std::vector<TNodeId> nel;
+		uint nelNodes = 0;
+		QString notWritable;
+		const std::vector<TNodeId> ids = doc->nodeIds();
+		for (size_t i = 0; i < ids.size(); ++i)
+		{
+			if (doc->node(ids[i])->kind() != NodeNel) continue;
+			++nelNodes;
+			QString why;
+			if (doc->canEdit(ids[i], &why) && backend->materialWritable(ids[i], &why)) nel.push_back(ids[i]);
+			else if (notWritable.isEmpty()) notWritable = why;
+		}
+		if (doc->readOnly()) ++readOnly;
+		if (nel.empty())
+		{
+			std::cout << "PROPERTY " << rel << " no-writable-nel nel=" << nelNodes << (notWritable.isEmpty() ? std::string() : " first: " + toUtf8(notWritable))
+			          << (doc->readOnly() ? " read-only: " + toUtf8(doc->readOnlyReason()) : std::string()) << std::endl;
+			session.close(doc);
+			NLMISC::CFile::deleteFile(copy);
+			continue;
+		}
+		++withNel;
+		const std::vector<uint8> original = bytesOf(copy);
+		std::mt19937 rng(opt.Seed * 7919 + (uint32)f);
+		// A few allowed edits on random materials
+		const uint wanted = 1 + rng() % 6;
+		std::set<TNodeId> editedNodes;
+		uint done = 0;
+		std::string log;
+		const std::vector<CParamInfo> &rows = paramCatalogue();
+		const std::vector<CTexFieldInfo> &fields = texFieldCatalogue();
+		for (uint tries = 0; tries < 200 && done < wanted; ++tries)
+		{
+			const TNodeId id = nel[rng() % nel.size()];
+			const uint what = rng() % 10;
+			QString why;
+			bool ok = false;
+			std::string what_;
+			if (what == 0 && backend->paramWritable(id, CParamKey(P_iShaderType)))
+			{
+				const sint32 t = 1 + (sint32)(rng() % paramInfo(P_iShaderType).Items.size());
+				ok = doc->setShaderType(id, t, &why);
+				what_ = NLMISC::toString("shader=%d", t);
+			}
+			else if (what == 1 && backend->nameWritable(id))
+			{
+				ok = doc->rename(id, doc->node(id)->name() + "_p", &why);
+				what_ = "rename";
+			}
+			else if (what == 2)
+			{
+				const uint s = rng() % NumTextureSlots;
+				const uint c = rng() % NumTexMatCoords;
+				CParamTrack t = doc->node(id)->params().Slots[s].Tracks[c];
+				if (!t.Keys.empty() && backend->trackWritable(id, s, (TTexMatCoord)c))
+				{
+					t.Keys[rng() % t.Keys.size()].Value += 0.25f;
+					ok = doc->setTrack(id, s, (TTexMatCoord)c, t, 0, &why);
+					what_ = NLMISC::toString("track%u.%u", s + 1, c);
+				}
+			}
+			else if (what == 3)
+			{
+				const uint s = rng() % NumTextureSlots;
+				if (backend->texMapKindWritable(id, s, TexMapNone) && doc->node(id)->params().Slots[s].Kind != TexMapNone)
+				{
+					ok = doc->setTexMapKind(id, s, TexMapNone, &why);
+					what_ = NLMISC::toString("clear%u", s + 1);
+				}
+			}
+			else
+			{
+				CParamKey key;
+				if (what < 7) key = CParamKey(rows[rng() % rows.size()].Id);
+				else key = CParamKey(textureParam((uint)(rng() % NumTextureSlots)), fields[rng() % fields.size()].Id);
+				const CParamInfo &info = paramInfo(key.Param);
+				if ((!key.isTexField() && info.Type == ParamTexMap) || (key.isTexField() && key.Field == TexFieldKind)) continue;
+				if (!backend->paramWritable(id, key)) continue;
+				CParamValue v;
+				if (!key.isTexField()) v = randomScalar(info, getValue(doc->node(id)->params(), key), rng);
+				else if (!randomTexField(key.Field, getValue(doc->node(id)->params(), key), rng, v)) continue;
+				ok = doc->setParam(id, key, v, 0, &why);
+				what_ = info.Name + (key.isTexField() ? "." + texFieldInfo(key.Field).Name : std::string()) + "=" + v.toString();
+			}
+			if (ok && doc->isDirty())
+			{
+				++done;
+				editedNodes.insert(id);
+				log += " [" + toUtf8(doc->node(id)->name()) + ": " + what_ + "]";
+			}
+		}
+		if (!doc->isDirty())
+		{
+			std::cout << "PROPERTY " << rel << " no-edit" << std::endl;
+			session.close(doc);
+			NLMISC::CFile::deleteFile(copy);
+			continue;
+		}
+		edits += done;
+		doc->flushRebuild();
+		// What each edited material needs rebuilt (the document's rules)
+		std::map<TNodeId, uint32> rebuildOf;
+		for (std::set<TNodeId>::const_iterator it = editedNodes.begin(); it != editedNodes.end(); ++it)
+		{
+			const CMaterialParams *loaded = doc->loadedParams(*it);
+			if (!loaded) continue;
+			SParamsDiff diff = diffParams(*loaded, doc->node(*it)->params());
+			SMaterialChange change;
+			change.Node = *it;
+			diff.fill(change);
+			rebuildOf[*it] = backend->refineRebuild(*doc, change, genericRebuild(*loaded, doc->node(*it)->params(), diff));
+		}
+		QString error;
+		QStringList unwritable = backend->unwritableChanges(*doc);
+		if (!unwritable.isEmpty() || doc->save(SaveIfUnchangedOnDisk, &error) != SaveOk)
+		{
+			++saveFailures;
+			ADD_FAILURE() << rel << ": an allowed edit did not save: " << toUtf8(unwritable.isEmpty() ? error : unwritable.join("; "));
+			std::cout << "PROPERTY " << rel << " save-failed " << toUtf8(unwritable.isEmpty() ? error : unwritable.join("; ")) << std::endl;
+			session.close(doc);
+			NLMISC::CFile::deleteFile(copy);
+			NLMISC::CFile::deleteFile(copy + ".bak");
+			continue;
+		}
+		++saves;
+		bool reloadOk = true;
+		{
+			CSession other;
+			init(other);
+			CDocument *reloaded = other.open(doc->path(), OpenBlocking);
+			QString difference;
+			reloadOk = reloaded && reloaded->isLoaded() && reloaded->contentEquals(*doc, &difference);
+			if (!reloadOk)
+			{
+				++reloadFailures;
+				ADD_FAILURE() << rel << ": the reloaded file differs: " << toUtf8(difference);
+			}
+			if (reloaded) other.close(reloaded);
+		}
+		// The exporter on the original and on the saved file: only the shapes that use an edited
+		// material differ, and those only in their materials unless an edit rebuilds the mesh
+		std::string exportNote;
+		{
+			SExport a, b;
+			runExporter(m_Graphics + rel, m_Scratch.dir() + "export_a/", false, a);
+			runExporter(copy, m_Scratch.dir() + "export_b/", false, b);
+			if (a.Code != b.Code || a.Shapes.size() != b.Shapes.size())
+			{
+				++exportFailures;
+				exportNote = NLMISC::toString(" export-codes=%d/%d shapes=%u/%u", a.Code, b.Code, (uint32)a.Shapes.size(), (uint32)b.Shapes.size());
+				if (a.Code != 0 && a.Code == b.Code) --exportFailures; // the original does not export either
+			}
+			// The shapes that use the edited nodes, and those whose mesh an edit rebuilds
+			std::set<std::string> using_, rebuilt;
+			for (std::set<TNodeId>::const_iterator it = editedNodes.begin(); it != editedNodes.end(); ++it)
+			{
+				std::vector<int> s = doc->shapesUsing(*it);
+				for (size_t k = 0; k < s.size(); ++k)
+				{
+					const std::string name = NLMISC::toLowerAscii(toUtf8(doc->shapes()[s[k]].Name)) + ".shape";
+					using_.insert(name);
+					if (rebuildOf[*it] & RebuildShape) rebuilt.insert(name);
+				}
+			}
+			for (std::map<std::string, std::string>::const_iterator it = a.Shapes.begin(); it != a.Shapes.end(); ++it)
+			{
+				std::map<std::string, std::string>::const_iterator jt = b.Shapes.find(it->first);
+				if (jt == b.Shapes.end() || jt->second == it->second) continue;
+				if (!using_.count(it->first))
+				{
+					++otherShapeDiffs;
+					ADD_FAILURE() << rel << ": shape " << it->first << " differs but uses no edited material";
+					exportNote += " other-shape-differs:" + it->first;
+					continue;
+				}
+				NLMISC::CSmartPtr<NL3D::IShape> shape = loadShape(it->second);
+				if (!dynamic_cast<NL3D::CMeshBase *>(shape.getPtr())) ++notMesh;
+				else if (differOnlyInMaterials(it->second, jt->second)) ++materialOnly;
+				else if (rebuilt.count(it->first)) ++shapeRebuilds;
+				else
+				{
+					++otherShapeDiffs;
+					ADD_FAILURE() << rel << ": shape " << it->first << " differs beyond its materials, and no edit rebuilds its mesh";
+					exportNote += " beyond-materials:" + it->first;
+				}
+			}
+		}
+		// Undo everything: the original bytes again
+		while (doc->undoStack()->canUndo())
+			doc->undoStack()->undo();
+		if (doc->isDirty() && doc->save(SaveIfUnchangedOnDisk, &error) != SaveOk) ADD_FAILURE() << rel << ": the undo save failed: " << toUtf8(error);
+		if (bytesOf(copy) != original)
+		{
+			++undoFailures;
+			ADD_FAILURE() << rel << ": undoing every edit and saving does not give the original file";
+		}
+		std::cout << "PROPERTY " << rel << " edits=" << done << " materials=" << editedNodes.size() << " saved reload=" << (reloadOk ? "ok" : "FAIL") << exportNote << std::endl;
+		std::cout << "PROPERTY-EDITS" << log << std::endl;
+		session.close(doc);
+		NLMISC::CFile::deleteFile(copy);
+		NLMISC::CFile::deleteFile(copy + ".bak");
+	}
+	std::cout << "PROPERTY SUMMARY seed=" << opt.Seed << " shard=" << opt.Shard << "/" << opt.Shards << " files=" << files << " load-failed=" << loadFailures
+	          << " with-writable-nel=" << withNel << " read-only=" << readOnly << " edits=" << edits << " saves=" << saves << " save-failed=" << saveFailures
+	          << " reload-failed=" << reloadFailures << " export-differs=" << exportFailures << " other-shapes-differ=" << otherShapeDiffs
+	          << " edited-shapes-material-only=" << materialOnly << " edited-shapes-rebuilt=" << shapeRebuilds << " edited-not-mesh=" << notMesh
+	          << " undo-not-identical=" << undoFailures << std::endl;
+}
+
+namespace {
+
+/// A reason without the names it quotes, for counting
+std::string reasonKind(const QString &reason)
+{
+	std::string s = toUtf8(reason), out;
+	bool inQuote = false;
+	for (size_t i = 0; i < s.size(); ++i)
+	{
+		if (s[i] == '\'')
+		{
+			inQuote = !inQuote;
+			if (!inQuote) out += "'*'";
+			continue;
+		}
+		if (!inQuote) out += s[i];
+	}
+	for (size_t i = 0; i < out.size(); ++i)
+		if (out[i] >= '0' && out[i] <= '9') out[i] = '#';
+	return out.substr(0, 150);
+}
+
+struct STally
+{
+	uint Yes, No;
+	std::map<std::string, uint> Reasons;
+	STally()
+	    : Yes(0)
+	    , No(0)
+	{
+	}
+	void add(bool ok, const QString &why)
+	{
+		if (ok) ++Yes;
+		else
+		{
+			++No;
+			++Reasons[reasonKind(why)];
+		}
+	}
+};
+
+} // namespace
+
+// What the writer can write over a sample of the folder (same options as the property test): per
+// key the materials where it can, and the reasons where it cannot. Opens the files of the folder
+// read-only; prints a table.
+TEST_F(CUTMtledDocMaxSave, DISABLED_CorpusWritability)
+{
+	const SPropertyOptions opt = propertyOptions();
+	std::vector<std::string> all;
+	{
+		std::vector<std::string> files;
+		NLMISC::CPath::getPathContent(m_Graphics, true, false, true, files);
+		for (size_t i = 0; i < files.size(); ++i)
+			if (NLMISC::toLowerAscii(NLMISC::CFile::getExtension(files[i])) == "max") all.push_back(files[i].substr(m_Graphics.size()));
+		std::sort(all.begin(), all.end());
+	}
+	std::mt19937 pick(opt.Seed);
+	std::shuffle(all.begin(), all.end(), pick);
+	std::map<std::string, STally> keys;
+	STally materials, files;
+	uint withNel = 0;
+	for (size_t f = 0; f < all.size() && withNel < opt.Count; ++f)
+	{
+		CSession session;
+		ASSERT_TRUE(init(session));
+		CDocument *doc = session.open(QString::fromStdString(m_Graphics + all[f]), OpenBlocking);
+		if (!doc || !doc->isLoaded())
+		{
+			if (doc) session.close(doc);
+			continue;
+		}
+		files.add(!doc->readOnly(), doc->readOnlyReason());
+		CMaxBackend *backend = maxBackend(doc);
+		const std::vector<TNodeId> ids = doc->nodeIds();
+		bool any = false;
+		for (size_t i = 0; i < ids.size(); ++i)
+		{
+			const CMaterialNode *n = doc->node(ids[i]);
+			if (n->kind() != NodeNel) continue;
+			any = true;
+			QString why;
+			const bool ok = backend->materialWritable(ids[i], &why);
+			materials.add(ok, why);
+			if (!ok) continue;
+			keys["(name)"].add(backend->nameWritable(ids[i], &why), why);
+			const std::vector<CParamInfo> &rows = paramCatalogue();
+			for (size_t r = 0; r < rows.size(); ++r)
+			{
+				if (rows[r].Type == ParamTexMap || rows[r].Since > n->params().Version) continue;
+				std::string name = rows[r].Name;
+				if (rows[r].Slot >= 0 && rows[r].Block != BlockTextures) name = name.substr(0, name.size() - 1) + "N";
+				keys[name].add(backend->paramWritable(ids[i], CParamKey(rows[r].Id), &why), why);
+			}
+			for (uint s = 0; s < NumTextureSlots; ++s)
+			{
+				const CTextureSlot &slot = n->params().Slots[s];
+				if (slot.Kind == TexMapNone) continue;
+				const std::string kind = slot.Kind == TexMapBitmap ? "bitmap" : (slot.Kind == TexMapMultiBitmap ? "multi" : "other");
+				keys["slot." + kind + ".clear"].add(backend->texMapKindWritable(ids[i], s, TexMapNone, &why), why);
+				const std::vector<CTexFieldInfo> &fields = texFieldCatalogue();
+				for (size_t k = 0; k < fields.size(); ++k)
+				{
+					const TTexField field = fields[k].Id;
+					if (field == TexFieldKind || field == TexFieldClassName || (field >= TexFieldCubeFile1 && field < TexFieldCubeFile1 + (int)NumCubeFaces)) continue;
+					if (slot.Kind != TexMapMultiBitmap && field >= TexFieldMultiFile1 && field < TexFieldMultiFile1 + (int)NumMultiBitmapFiles) continue;
+					keys["slot." + kind + "." + fields[k].Name].add(backend->paramWritable(ids[i], CParamKey(textureParam(s), field), &why), why);
+				}
+				for (uint c = 0; c < NumTexMatCoords; ++c)
+					if (!slot.Tracks[c].Keys.empty())
+						keys["track." + std::string(slot.Tracks[c].Interpolation == CParamTrack::Linear ? "linear" : "bezier")].add(backend->trackWritable(ids[i], s, (TTexMatCoord)c, &why), why);
+			}
+		}
+		if (any) ++withNel;
+		session.close(doc);
+	}
+	std::cout << "WRITABILITY files=" << (files.Yes + files.No) << " read-only=" << files.No << " with-nel=" << withNel << " nel-materials=" << (materials.Yes + materials.No)
+	          << " writable=" << materials.Yes << std::endl;
+	for (std::map<std::string, uint>::const_iterator it = files.Reasons.begin(); it != files.Reasons.end(); ++it)
+		std::cout << "WRITABILITY   read-only " << it->second << " x " << it->first << std::endl;
+	for (std::map<std::string, uint>::const_iterator it = materials.Reasons.begin(); it != materials.Reasons.end(); ++it)
+		std::cout << "WRITABILITY   material " << it->second << " x " << it->first << std::endl;
+	for (std::map<std::string, STally>::const_iterator it = keys.begin(); it != keys.end(); ++it)
+	{
+		std::cout << "WRITABILITY " << it->first << " " << it->second.Yes << "/" << (it->second.Yes + it->second.No) << std::endl;
+		for (std::map<std::string, uint>::const_iterator r = it->second.Reasons.begin(); r != it->second.Reasons.end(); ++r)
+			std::cout << "WRITABILITY   " << r->second << " x " << r->first << std::endl;
+	}
+}
+
+TEST(CUTMtledDocMaxSaveSample, TheFileVersionsTheWriterEdits)
+{
+	// the writer takes the library's rule: the Scene versions whose stored layouts the typed edits know
+	std::string why;
+	EXPECT_TRUE(PIPELINE::MAX::CSceneClass::layoutVersionKnown(PIPELINE::MAX::Version9, why));
+	EXPECT_TRUE(PIPELINE::MAX::CSceneClass::layoutVersionKnown(PIPELINE::MAX::Version2010, why));
+	EXPECT_TRUE(why.empty()) << why;
+	EXPECT_FALSE(PIPELINE::MAX::CSceneClass::layoutVersionKnown(0x2004, why));
+	EXPECT_NE(std::string::npos, why.find("0x200e and 0x2012, this file is 0x2004")) << why;
+	// the street sample is a file of the Scene version 0x2004: the writer refuses to edit its materials,
+	// naming the release that saved it and what to do, with the library's reason after it
+	CScratchProject project("doc_max_save_version");
+	const std::string copy = project.scratch().dir() + "street.max";
+	ASSERT_TRUE(copyTo(s_Street, copy));
+	PIPELINE::MAX::CMaxDocument d;
+	std::string error;
+	ASSERT_TRUE(d.load(copy, error)) << error;
+	ASSERT_EQ(0x2004, d.sceneVersion());
+	EXPECT_FALSE(PIPELINE::MAX::CSceneClass::layoutVersionKnown(d.sceneVersion(), why));
+	CMaxMaterialWriter writer(d);
+	std::string reason;
+	ASSERT_TRUE(writer.fileWritable(reason)) << reason;
+	EXPECT_FALSE(writer.materialWritable(0, reason));
+	EXPECT_EQ(0u, reason.find("This file was last saved by 3ds Max 3 (Scene version 0x2004)")) << reason;
+	EXPECT_NE(std::string::npos, reason.find("files last saved by 3ds Max 9 or 3ds Max 2010 only. To edit them here, open the file in 3ds Max 9 or 3ds Max 2010 and save it there")) << reason;
+	EXPECT_NE(std::string::npos, reason.find(why)) << reason;
+}
+
+#endif

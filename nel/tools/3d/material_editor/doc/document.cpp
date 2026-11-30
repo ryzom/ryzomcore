@@ -1,0 +1,2427 @@
+/**
+ * \file document.cpp
+ * \brief See document.h.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include "document.h"
+
+#include <QDir>
+#include <QFileInfo>
+#include <QPointer>
+#include <QTimer>
+#include <QUndoStack>
+
+#include <nel/misc/debug.h>
+#include <nel/misc/path.h>
+#include <nel/3d/material.h>
+#include <nel/3d/texture_cube.h>
+#include <nel/3d/texture_file.h>
+#include <nel/3d/texture_multi_file.h>
+#include <nel/3d/water_shape.h>
+
+#include <algorithm>
+#include <atomic>
+#include <functional>
+#include <thread>
+
+#include "backend.h"
+#include "commands.h"
+#include "param_diff.h"
+#include "session.h"
+#include "sidecar.h"
+#include "texture_resolver.h"
+#include "water_preview.h"
+
+#include "../../nel_material/material_build.h"
+#include "../../nel_material/material_catalogue.h"
+
+using namespace NLMTL;
+
+namespace NLMTLDOC {
+
+namespace {
+
+QString keyName(const CParamKey &key)
+{
+	std::string name = paramInfo(key.Param).Name;
+	if (key.isTexField())
+		name += "." + texFieldInfo(key.Field).Name;
+	return fromUtf8(name);
+}
+
+/// The name of an edit of one key, as Edit > Undo shows it ("Undo Diffuse color"): the label of
+/// its control with what heads its row, "color" for a color, the rollout of a combiner stage.
+QString keyLabel(const CParamKey &key)
+{
+	if (key.isTexField())
+		return QString("%1 of texture slot %2").arg(fromUtf8(texFieldInfo(key.Field).Label)).arg(paramInfo(key.Param).Slot + 1);
+	const CParamInfo &info = paramInfo(key.Param);
+	QString label = fromUtf8(info.Label);
+	if (label.isEmpty())
+		return fromUtf8(info.Name);
+	if (!info.RowLabel.empty())
+		label = fromUtf8(info.RowLabel) + " " + label;
+	else if (!info.Group.empty() && (info.Rollout == RolloutSlot1 || info.Rollout == RolloutSlot2 || info.Rollout == RolloutSlot3 || info.Rollout == RolloutSlot4))
+		label = fromUtf8(info.Group) + " " + label;
+	if (info.Type == ParamColor && !label.endsWith("Color", Qt::CaseInsensitive))
+		label += " color";
+	if (info.Rollout == RolloutSlot1 || info.Rollout == RolloutSlot2 || info.Rollout == RolloutSlot3 || info.Rollout == RolloutSlot4)
+		label = QString("%1 of NeL Slot %2").arg(label).arg(info.Slot + 1);
+	return label;
+}
+
+/// The texture of a stage with its files given by the resolver (copies; the material's own textures
+/// are shared with its source).
+NL3D::ITexture *retargeted(NL3D::ITexture *texture, const ITextureResolver &resolver)
+{
+	if (!texture)
+		return nullptr;
+	if (NL3D::CTextureFile *tf = dynamic_cast<NL3D::CTextureFile *>(texture))
+	{
+		NL3D::CTextureFile *copy = new NL3D::CTextureFile(*tf);
+		copy->setFileName(resolver.textureFileName(tf->getFileName()));
+		return copy;
+	}
+	if (NL3D::CTextureMultiFile *tm = dynamic_cast<NL3D::CTextureMultiFile *>(texture))
+	{
+		NL3D::CTextureMultiFile *copy = new NL3D::CTextureMultiFile(*tm);
+		for (uint i = 0; i < tm->getNumFileName(); ++i)
+			if (!tm->getFileName(i).empty())
+				copy->setFileName(i, resolver.textureFileName(tm->getFileName(i)).c_str());
+		return copy;
+	}
+	if (NL3D::CTextureCube *tc = dynamic_cast<NL3D::CTextureCube *>(texture))
+	{
+		NL3D::CTextureCube *copy = new NL3D::CTextureCube(*tc);
+		for (uint f = 0; f < 6; ++f)
+			copy->setTexture((NL3D::CTextureCube::TFace)f, retargeted(tc->getTexture((NL3D::CTextureCube::TFace)f), resolver));
+		return copy;
+	}
+	return texture;
+}
+
+bool containsError(const std::vector<std::string> &list, const std::string &error)
+{
+	return std::find(list.begin(), list.end(), error) != list.end();
+}
+
+} // namespace
+
+/// A load in a thread of its own (startBackgroundLoad).
+struct CDocument::SLoadJob
+{
+	SLoadContext Context;
+	SLoadResult Result;
+	bool Ok;
+	std::thread Thread;
+
+	SLoadJob()
+	    : Ok(false)
+	{
+	}
+};
+
+CDocument::CDocument(CSession *session, const QString &path, TDocumentKind kind, std::unique_ptr<IBackend> backend)
+    : QObject(session)
+    , m_Session(session)
+    , m_Path(path)
+    , m_Kind(kind)
+    , m_Backend(std::move(backend))
+    , m_LoadState(LoadNone)
+    , m_LastId(0)
+    , m_TopLevelFromNodes(false)
+    , m_CurrentMaterial(NoNode)
+    , m_UndoStack(new QUndoStack(this))
+    , m_LastInteraction(0)
+    , m_RebuildTimer(new QTimer(this))
+    , m_WaitingForBuild(false)
+    , m_Reloading(false)
+    , m_Closed(false)
+{
+	if (m_Backend)
+		m_Capabilities = m_Backend->capabilities();
+	if (kind == DocumentAssimp)
+		m_SidecarPath = fromUtf8(sidecarPathOf(toUtf8(path)));
+	connect(m_UndoStack, &QUndoStack::cleanChanged, this, [this](bool clean) { emit dirtyChanged(!clean); });
+	m_RebuildTimer->setSingleShot(true);
+	m_RebuildTimer->setInterval(0);
+	connect(m_RebuildTimer, &QTimer::timeout, this, &CDocument::runScheduledRebuild);
+}
+
+CDocument::~CDocument()
+{
+	// a load in the background uses the backend: it ends first, and what waited for the shared build
+	// it held may run
+	const bool running = m_Job && m_Job->Thread.joinable();
+	waitForLoadThread();
+	if (running && m_Session)
+		m_Session->sharedBuildReleased();
+	// The commands refer to the document
+	m_UndoStack->clear();
+}
+
+void CDocument::waitForLoadThread()
+{
+	if (m_Job && m_Job->Thread.joinable())
+		m_Job->Thread.join();
+}
+
+bool CDocument::loadThreadRunning() const
+{
+	return m_Job && m_Job->Thread.joinable();
+}
+
+void CDocument::markClosed()
+{
+	m_Closed = true;
+	// no edit of it is undone any more; the rebuilds it scheduled do not run
+	m_UndoStack->clear();
+	m_PendingRebuild.clear();
+	m_PendingSceneRebuild.clear();
+	m_RebuildTimer->stop();
+}
+
+QString CDocument::lastMessage() const
+{
+	for (size_t i = m_Messages.size(); i > 0; --i)
+		if (m_Messages[i - 1].Severity == SeverityError)
+			return m_Messages[i - 1].Text;
+	return m_Messages.empty() ? QString() : m_Messages.back().Text;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The tree
+
+std::vector<TNodeId> CDocument::nodeIds() const
+{
+	std::vector<TNodeId> ids;
+	for (std::map<TNodeId, CMaterialNode>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+		ids.push_back(it->first);
+	return ids;
+}
+
+const CMaterialNode *CDocument::node(TNodeId id) const
+{
+	std::map<TNodeId, CMaterialNode>::const_iterator it = m_Nodes.find(id);
+	return it != m_Nodes.end() ? &it->second : nullptr;
+}
+
+CMaterialNode *CDocument::mutableNode(TNodeId id)
+{
+	std::map<TNodeId, CMaterialNode>::iterator it = m_Nodes.find(id);
+	return it != m_Nodes.end() ? &it->second : nullptr;
+}
+
+std::vector<TNodeId> CDocument::parents(TNodeId id) const
+{
+	std::vector<TNodeId> result;
+	for (std::map<TNodeId, CMaterialNode>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+	{
+		if (it->second.kind() != NodeMultiSub)
+			continue;
+		const std::vector<SSubSlot> &subSlots = it->second.subSlots();
+		for (size_t i = 0; i < subSlots.size(); ++i)
+		{
+			if (subSlots[i].Child == id)
+			{
+				result.push_back(it->first);
+				break;
+			}
+		}
+	}
+	return result;
+}
+
+bool CDocument::canEdit(TNodeId id, QString *reason) const
+{
+	QString why;
+	const CMaterialNode *n = node(id);
+	if (m_Reloading)
+		why = "The file is being loaded again: it takes edits when the load is done.";
+	else if (m_LoadState != LoadLoaded)
+		why = "The file is not loaded.";
+	else if (readOnly())
+		why = m_ReadOnlyReason;
+	else if (!n)
+		why = QString("There is no material %1 in the document.").arg(id);
+	else if (!n->readOnlyReason().isEmpty())
+		why = n->readOnlyReason();
+	else if (n->kind() == NodeMultiSub)
+		why = "A Multi/Sub-Object has no parameters of its own: select one of its sub-materials.";
+	else if (n->kind() == NodeStandard)
+		why = "A material of another class than the NeL Material is shown read-only.";
+	else if (n->kind() == NodeUnsupported)
+		why = "The material cannot be read.";
+	else if (m_Backend && !m_Backend->canEditMaterial(*this, id, &why) && why.isEmpty())
+		why = "The material cannot be written back into the file.";
+	if (why.isEmpty())
+		return true;
+	if (reason)
+		*reason = why;
+	return false;
+}
+
+bool CDocument::canEditParam(TNodeId id, const CParamKey &key, QString *reason) const
+{
+	if (!canEdit(id, reason))
+		return false;
+	QString why;
+	if ((uint)key.Param >= (uint)ParamCount)
+	{
+		why = "Unknown parameter.";
+	}
+	else
+	{
+		const CParamInfo &info = paramInfo(key.Param);
+		const CMaterialParams &params = node(id)->params();
+		if (key.isTexField() && info.Type != ParamTexMap)
+			why = QString("%1 is not a texmap parameter.").arg(fromUtf8(info.Name));
+		else if (!key.isTexField() && info.Type == ParamTexMap)
+			why = QString("%1 is a texmap: edit one of its fields.").arg(fromUtf8(info.Name));
+		else if (key.isTexField() && (uint)key.Field >= (uint)NumTexFields)
+			why = "Unknown texmap field.";
+		else if (key.isTexField() && texFieldInfo(key.Field).ReadOnly)
+			why = QString("%1 is read from the file only.").arg(keyName(key));
+		else if (info.Since > params.Version)
+			why = QString("%1 came with version %2 of the NeL Material script; this material is of version %3, which the file keeps.")
+			          .arg(fromUtf8(info.Name))
+			          .arg(info.Since)
+			          .arg(params.Version);
+		else if ((info.Flags & FlagDerived) != 0)
+			why = QString("%1 follows the shader type: set the shader type.").arg(fromUtf8(info.Name));
+		else if (!params.isConstant(key.Param) && !(m_Backend && m_Backend->writesControllerValues()))
+		{
+			for (size_t i = 0; i < params.Notes.size(); ++i)
+				if (params.Notes[i].Param == key.Param)
+					why = QString("%1 is %2; it is shown read-only.").arg(fromUtf8(info.Name), fromUtf8(params.Notes[i].Text));
+		}
+		// What a save can write is the backend's to say
+		if (why.isEmpty() && m_Backend && !m_Backend->canEditParam(*this, id, key, &why) && why.isEmpty())
+			why = QString("%1 cannot be written back into the file.").arg(keyName(key));
+	}
+	if (why.isEmpty())
+		return true;
+	if (reason)
+		*reason = why;
+	return false;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Shapes
+
+std::vector<SMaterialPlace> CDocument::places(TNodeId id) const
+{
+	std::vector<SMaterialPlace> result;
+	for (size_t s = 0; s < m_Shapes.size(); ++s)
+		for (size_t m = 0; m < m_Shapes[s].Materials.size(); ++m)
+			if (m_Shapes[s].Materials[m] == id)
+				result.push_back(SMaterialPlace((int)s, (uint)m));
+	return result;
+}
+
+std::vector<int> CDocument::shapesUsing(TNodeId id) const
+{
+	std::vector<int> result;
+	for (size_t s = 0; s < m_Shapes.size(); ++s)
+		if (std::find(m_Shapes[s].UsedNodes.begin(), m_Shapes[s].UsedNodes.end(), id) != m_Shapes[s].UsedNodes.end())
+			result.push_back((int)s);
+	return result;
+}
+
+void CDocument::scheduleRebuild(TNodeId id)
+{
+	m_PendingRebuild.insert(id);
+	if (!m_RebuildTimer->isActive())
+		m_RebuildTimer->start();
+}
+
+void CDocument::runScheduledRebuild()
+{
+	flushRebuild(nullptr);
+}
+
+void CDocument::retryQueuedRebuild()
+{
+	if (!m_WaitingForBuild)
+		return;
+	m_WaitingForBuild = false;
+	if (rebuildPending() && !m_RebuildTimer->isActive())
+		m_RebuildTimer->start();
+}
+
+bool CDocument::flushRebuild(QString *error)
+{
+	m_RebuildTimer->stop();
+	if (m_PendingRebuild.empty() && m_PendingSceneRebuild.empty())
+		return true;
+	SRebuildRequest request;
+	request.Materials.assign(m_PendingRebuild.begin(), m_PendingRebuild.end());
+	request.SceneNodes.assign(m_PendingSceneRebuild.begin(), m_PendingSceneRebuild.end());
+	const std::vector<TNodeId> &nodes = request.Materials;
+	m_PendingRebuild.clear();
+	m_PendingSceneRebuild.clear();
+	m_WaitingForBuild = false;
+	if (!m_Backend || m_LoadState != LoadLoaded)
+		return true;
+
+	// Parameters NeL stops on are never built
+	QString failure;
+	for (size_t i = 0; i < nodes.size(); ++i)
+	{
+		CMaterialNode *n = mutableNode(nodes[i]);
+		if (!n || n->kind() != NodeNel)
+			continue;
+		CBuildOptions options;
+		options.ExportLighting = false;
+		std::vector<std::string> errors;
+		checkBuildValues(n->params(), options, errors);
+		std::vector<SProblem> problems;
+		for (size_t k = 0; k < errors.size(); ++k)
+			problems.push_back(SProblem(SeverityError, ProblemBuild, fromUtf8(errors[k])));
+		n->setProblems(ProblemBuild, problems);
+		if (!errors.empty() && failure.isEmpty())
+			failure = QString("The shapes of '%1' are not built again: %2").arg(n->name(), fromUtf8(errors[0]));
+	}
+	std::vector<TShapeUpdate> updates;
+	if (failure.isEmpty())
+	{
+		const TRebuildOutcome outcome = m_Backend->tryRebuildShapes(*this, request, updates, failure);
+		if (outcome == RebuildBusy)
+		{
+			// another document's load holds the shared build: the rebuild waits for its end, and the view
+			// shows the shapes as they are meanwhile (the window never waits for the load)
+			m_PendingRebuild.insert(nodes.begin(), nodes.end());
+			m_PendingSceneRebuild.insert(request.SceneNodes.begin(), request.SceneNodes.end());
+			m_WaitingForBuild = true;
+			if (error)
+				*error = failure;
+			return false;
+		}
+		if (outcome == RebuildFailed && failure.isEmpty())
+			failure = "The shapes cannot be built again.";
+	}
+	if (!failure.isEmpty())
+	{
+		// the shapes of assigned nodes are built when the next rebuild runs (the edit that corrects a value,
+		// a save that makes the file give the import what it lacked), so the document's assignment is not
+		// lost for the view
+		m_PendingSceneRebuild.insert(request.SceneNodes.begin(), request.SceneNodes.end());
+		if (error)
+			*error = failure;
+		emit rebuildFailed(failure);
+		return false;
+	}
+	QList<int> indices;
+	for (size_t i = 0; i < updates.size(); ++i)
+	{
+		const int index = updates[i].first;
+		if (index < 0 || index >= (int)m_Shapes.size())
+			continue;
+		const uint32 revision = m_Shapes[index].Revision;
+		m_Shapes[index] = updates[i].second;
+		m_Shapes[index].Revision = revision + 1;
+		indices.append(index);
+	}
+	if (!indices.isEmpty())
+		emit shapesRebuilt(indices);
+	return true;
+}
+
+NL3D::CAnimation *CDocument::buildDefaultAnimation(int shape) const
+{
+	if (!m_Backend || m_LoadState != LoadLoaded || shape < 0 || shape >= (int)m_Shapes.size() || !m_Shapes[shape].HasAnimation)
+		return nullptr;
+	return m_Backend->buildAnimation(*this, shape);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Materials for the view
+
+namespace {
+
+/// A texture that the path rules do not find (or find by another rule than its path), in the words of an artist:
+/// the file, where it was looked for, what to do. What the rules said in full is the detail.
+void plainTextureProblem(const NLPIPELINE::CAssetPathResult &r, const QString &authored, int textureFolders, bool besideModel, QString &text, QString &remedy)
+{
+	const QString name = QFileInfo(QString(authored).replace('\\', '/')).fileName();
+	const bool path = authored.contains('/') || authored.contains('\\');
+	const QString inFolders = textureFolders == 0 ? QString("no texture folder is given in graphics/nel.cfg to look for its name in")
+	                                              : QString("no file of that name is in the %1 texture %2 of graphics/nel.cfg%3")
+	                                                    .arg(textureFolders)
+	                                                    .arg(textureFolders == 1 ? QString("folder") : QString("folders"))
+	                                                    .arg(besideModel ? QString(" or beside the model") : QString());
+	if (r.ok())
+	{
+		const QString found = QDir::toNativeSeparators(fromUtf8(r.Relative.empty() ? r.Path : r.Relative));
+		if (r.Rule == NLPIPELINE::CAssetPathResult::RuleOtherExtension)
+			text = QString("'%1' is not at the path the material stores; '%2' beside it, another extension of it, is used.").arg(name, fromUtf8(NLMISC::CFile::getFilename(r.Path)));
+		else if (path)
+			text = QString("'%1' is not at the path the material stores; it is found by its name: '%2'.").arg(name, found);
+		else
+			text = QString("'%1' (the material stores its name only) is found as '%2'.").arg(name, found);
+		remedy.clear();
+		return;
+	}
+	switch (r.Failure)
+	{
+	case NLPIPELINE::CAssetPathResult::FailureAmbiguous:
+		text = QString("'%1' is found as different files in several texture folders of graphics/nel.cfg.").arg(name);
+		remedy = "Remove or rename the duplicates, or choose the texture by its path.";
+		break;
+	case NLPIPELINE::CAssetPathResult::FailureAmbiguousCase:
+		text = QString("'%1': the graphics folder holds several entries on its path whose names differ only in letter case.").arg(name);
+		remedy = "Rename them so that their names differ by more than case.";
+		break;
+	case NLPIPELINE::CAssetPathResult::FailureOutsideGraphics:
+		text = QString("'%1' is not looked for: the material stores a path outside the graphics folder (%2).").arg(name, QDir::toNativeSeparators(authored));
+		remedy = "Copy the file into the graphics folder and choose it again.";
+		break;
+	case NLPIPELINE::CAssetPathResult::FailureParentComponent:
+		text = QString("'%1' is not looked for: the path the material stores goes up a folder ('..').").arg(name);
+		remedy = "Choose the texture again.";
+		break;
+	case NLPIPELINE::CAssetPathResult::FailureEmpty:
+		text = "The material stores no file name for it.";
+		remedy = "Choose its texture.";
+		break;
+	case NLPIPELINE::CAssetPathResult::FailureNotFound:
+	case NLPIPELINE::CAssetPathResult::FailureUnknownPrefix:
+		if (r.PathFailure == NLPIPELINE::CAssetPathResult::FailureUnknownPrefix)
+			text = QString("'%1' is not found: the material stores a path the editor cannot place in the graphics folder (%2), and %3.").arg(name, QDir::toNativeSeparators(authored), inFolders);
+		else if (path)
+			text = QString("'%1' is not found: it is not at the path the material stores (%2), and %3.").arg(name, QDir::toNativeSeparators(authored), inFolders);
+		else
+			text = QString("'%1' is not found: the material stores its name only, and %2.").arg(name, inFolders);
+		remedy = "Choose the texture again, or add the file to a texture folder.";
+		break;
+	default:
+		text = fromUtf8(r.Message);
+		remedy = fromUtf8(r.Remedy);
+		break;
+	}
+}
+
+} // namespace
+
+void CDocument::refreshTextureProblems(CMaterialNode &n)
+{
+	std::vector<SProblem> problems;
+	if (m_Session && m_Session->initialised() && (n.kind() == NodeNel || n.kind() == NodeStandard))
+	{
+		std::vector<std::string> extra;
+		if (m_Kind == DocumentAssimp)
+			extra.push_back(NLMISC::CPath::standardizePath(NLMISC::CFile::getPath(toUtf8(m_Path)), true));
+		CAssetTextureResolver resolver(m_Session->assetPaths(), extra);
+		const CMaterialParams &p = n.params();
+		for (uint s = 0; s < NumTextureSlots; ++s)
+		{
+			const CTextureSlot &slot = p.Slots[s];
+			std::vector<std::pair<TTexField, std::string>> files;
+			// which file of a multi bitmap or a cube, in the message
+			std::vector<QString> where;
+			if (slot.Kind == TexMapBitmap)
+			{
+				files.push_back(std::make_pair(TexFieldFile, slot.File));
+				where.push_back(QString());
+			}
+			else if (slot.Kind == TexMapMultiBitmap)
+			{
+				for (uint k = 0; k < NumMultiBitmapFiles; ++k)
+				{
+					if (!slot.MultiFiles[k].empty())
+					{
+						files.push_back(std::make_pair((TTexField)(TexFieldMultiFile1 + k), slot.MultiFiles[k]));
+						where.push_back(QString(" ID %1").arg(k + 1));
+					}
+				}
+			}
+			else if (slot.Kind == TexMapCube)
+			{
+				for (uint k = 0; k < NumCubeFaces; ++k)
+				{
+					if (!slot.CubeFiles[k].empty())
+					{
+						files.push_back(std::make_pair((TTexField)(TexFieldCubeFile1 + k), slot.CubeFiles[k]));
+						where.push_back(QString(" face %1").arg(k + 1));
+					}
+				}
+			}
+			for (size_t f = 0; f < files.size(); ++f)
+			{
+				SProblem problem;
+				problem.Source = ProblemTexture;
+				problem.HasKey = true;
+				problem.Key = CParamKey(textureParam(s), files[f].first);
+				if (files[f].second.empty())
+				{
+					problem.Severity = slot.Enabled ? SeverityWarning : SeverityInfo;
+					problem.Text = QString("Texture %1 of '%2' has a bitmap without a file.").arg(s + 1).arg(n.name());
+					problem.Remedy = "Choose its texture.";
+					problems.push_back(problem);
+					continue;
+				}
+				const NLPIPELINE::CAssetPathResult &r = resolver.resolve(files[f].second);
+				if (r.ok() && r.Message.empty())
+					continue;
+				problem.Severity = !r.ok() ? (slot.Enabled ? SeverityError : SeverityWarning) : SeverityInfo;
+				problem.File = fromUtf8(files[f].second);
+				// in plain words for the panel and the status bar; the rules' own message for the tooltip and the log
+				QString text, remedy;
+				plainTextureProblem(r, problem.File, (int)m_Session->assetPaths().textureFolders().size(), m_Kind == DocumentAssimp, text, remedy);
+				problem.Text = QString("Texture %1%2 of '%3': %4").arg(s + 1).arg(where[f], n.name(), text);
+				problem.Remedy = remedy;
+				problem.Detail = QString("Texture slot %1%2, '%3': %4").arg(s + 1).arg(where[f], problem.File, fromUtf8(r.Message));
+				if (!r.Remedy.empty())
+					problem.Detail += " (" + fromUtf8(r.Remedy) + ")";
+				problems.push_back(problem);
+			}
+		}
+	}
+	n.setProblems(ProblemTexture, problems);
+}
+
+TNodeId CDocument::waterMaterial(int shape) const
+{
+	if (shape < 0 || shape >= (int)m_Shapes.size() || m_Shapes[shape].ClassName != "water")
+		return NoNode;
+	for (size_t i = 0; i < m_Shapes[shape].UsedNodes.size(); ++i)
+	{
+		const CMaterialNode *n = node(m_Shapes[shape].UsedNodes[i]);
+		if (n && n->kind() == NodeNel)
+			return n->id();
+	}
+	return NoNode;
+}
+
+bool CDocument::buildWaterShape(int shape, TTextureNames names, NLMISC::CSmartPtr<NL3D::IShape> &out, QString *error) const
+{
+	out = nullptr;
+	const TNodeId material = waterMaterial(shape);
+	const NL3D::CWaterShape *built = material != NoNode ? dynamic_cast<const NL3D::CWaterShape *>((const NL3D::IShape *)m_Shapes[shape].Shape) : nullptr;
+	if (!built)
+	{
+		if (error)
+			*error = "The shape is no water shape built from a NeL Material.";
+		return false;
+	}
+	CBaseNameResolver exported;
+	std::unique_ptr<CAssetTextureResolver> preview;
+	if (names == TexturesForPreview && m_Session && m_Session->initialised())
+		preview.reset(new CAssetTextureResolver(m_Session->assetPaths(), std::vector<std::string>()));
+	const ITextureResolver &resolver = preview ? (const ITextureResolver &)*preview : (const ITextureResolver &)exported;
+	std::string why;
+	if (!rebuildWaterShape(*built, node(material)->params(), resolver, out, why))
+	{
+		if (error)
+			*error = fromUtf8(why);
+		return false;
+	}
+	return true;
+}
+
+NLPIPELINE::CAssetPathResult CDocument::resolveTexture(const std::string &authored) const
+{
+	if (!m_Session || !m_Session->initialised())
+	{
+		NLPIPELINE::CAssetPathResult result;
+		result.Authored = authored;
+		result.Failure = NLPIPELINE::CAssetPathResult::FailureNotInitialised;
+		result.Message = "The session has no graphics folder.";
+		return result;
+	}
+	std::vector<std::string> extra;
+	if (m_Kind == DocumentAssimp)
+		extra.push_back(NLMISC::CPath::standardizePath(NLMISC::CFile::getPath(toUtf8(m_Path)), true));
+	CAssetTextureResolver resolver(m_Session->assetPaths(), extra);
+	return resolver.resolve(authored);
+}
+
+bool CDocument::buildMaterial(TNodeId id, TTextureNames names, NL3D::CMaterial &material, QString *error)
+{
+	return buildMaterialFor(id, names, material, error, false);
+}
+
+bool CDocument::buildLightmapMaterial(TNodeId id, TTextureNames names, NL3D::CMaterial &material, QString *error)
+{
+	return buildMaterialFor(id, names, material, error, true);
+}
+
+std::unique_ptr<ILightmapSceneSource> CDocument::lightmapSceneSource(QString &reason) const
+{
+	if (!m_Backend || m_LoadState != LoadLoaded)
+	{
+		reason = isLoading() ? QString("The model is loading.") : QString("The model is not loaded.");
+		return std::unique_ptr<ILightmapSceneSource>();
+	}
+	return m_Backend->lightmapSceneSource(*this, m_Backend, reason);
+}
+
+bool CDocument::buildMaterialFor(TNodeId id, TTextureNames names, NL3D::CMaterial &material, QString *error, bool exportLighting)
+{
+	CMaterialNode *n = mutableNode(id);
+	QString why;
+	if (!n)
+		why = QString("There is no material %1 in the document.").arg(id);
+	else if (n->kind() == NodeMultiSub && !(m_Backend && m_Backend->fixedMaterial(id, material)))
+		why = "A Multi/Sub-Object builds no material of its own: build its sub-materials.";
+	if (!why.isEmpty())
+	{
+		if (error)
+			*error = why;
+		return false;
+	}
+
+	std::vector<std::string> extra;
+	if (m_Kind == DocumentAssimp)
+		extra.push_back(NLMISC::CPath::standardizePath(NLMISC::CFile::getPath(toUtf8(m_Path)), true));
+	CBaseNameResolver exported;
+	std::unique_ptr<CAssetTextureResolver> preview;
+	if (names == TexturesForPreview && m_Session && m_Session->initialised())
+		preview.reset(new CAssetTextureResolver(m_Session->assetPaths(), extra));
+	const ITextureResolver &resolver = preview ? (const ITextureResolver &)*preview : (const ITextureResolver &)exported;
+
+	if (n->kind() != NodeNel)
+	{
+		NL3D::CMaterial fixed;
+		if (!m_Backend || !m_Backend->fixedMaterial(id, fixed))
+		{
+			if (error)
+				*error = QString("The material '%1' has no built material.").arg(n->name());
+			return false;
+		}
+		material = fixed;
+		if (preview)
+		{
+			for (uint s = 0; s < NL3D::IDRV_MAT_MAXTEXTURES; ++s)
+				if (NL3D::ITexture *t = material.getTexture((uint8)s))
+					material.setTexture((uint8)s, retargeted(t, resolver));
+		}
+		return true;
+	}
+
+	CBuildOptions options;
+	options.ExportLighting = exportLighting;
+	options.CheckValues = true;
+	CBuildReport report;
+	SMaterialInfo info;
+	material = NL3D::CMaterial();
+	bool ok = NLMTL::buildMaterial(n->params(), resolver, options, material, info, &report);
+	std::vector<SProblem> problems;
+	for (size_t i = 0; i < report.Errors.size(); ++i)
+		problems.push_back(SProblem(SeverityError, ProblemBuild, fromUtf8(report.Errors[i])));
+	for (size_t i = 0; i < report.Warnings.size(); ++i)
+		problems.push_back(SProblem(SeverityWarning, ProblemBuild, fromUtf8(report.Warnings[i])));
+	// the problems of the node are those of the build the panels and the samples show
+	if (!exportLighting)
+		n->setProblems(ProblemBuild, problems);
+	if (!ok)
+	{
+		if (error)
+			*error = QString("The material '%1' does not build: %2").arg(n->name(), report.Errors.empty() ? QString() : fromUtf8(report.Errors[0]));
+		return false;
+	}
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Undo
+
+bool CDocument::isDirty() const
+{
+	return !m_UndoStack->isClean();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Edits
+
+bool CDocument::checkEditable(TNodeId id, QString *error) const
+{
+	return canEdit(id, error);
+}
+
+bool CDocument::validateNewParams(TNodeId id, const CMaterialParams &after, QString *error) const
+{
+	// No edit brings in a value NeL stops on (the values a file had already are its own)
+	CBuildOptions options;
+	options.ExportLighting = false;
+	std::vector<std::string> before, now;
+	checkBuildValues(node(id)->params(), options, before);
+	checkBuildValues(after, options, now);
+	for (size_t i = 0; i < now.size(); ++i)
+	{
+		if (!containsError(before, now[i]))
+		{
+			if (error)
+				*error = fromUtf8(now[i]);
+			return false;
+		}
+	}
+	return true;
+}
+
+bool CDocument::pushParamsCommand(TNodeId id, const CMaterialParams &after, int interaction, const QString &text, bool macro, QString *error)
+{
+	if (!checkEditable(id, error))
+		return false;
+	const CMaterialParams &before = node(id)->params();
+	SParamsDiff diff = diffParams(before, after);
+	diff.NameChanged = false;
+	if (diff.empty())
+		return true;
+	if (!validateNewParams(id, after, error))
+		return false;
+	// No edit a save would refuse is taken
+	QString why;
+	if (m_Backend && !m_Backend->canWriteParams(*this, id, after, &why))
+	{
+		if (error)
+			*error = why.isEmpty() ? QString("The edit cannot be written back into the file.") : why;
+		return false;
+	}
+	if (macro)
+		m_UndoStack->push(new CParamMacroCommand(this, id, before, after, text));
+	else
+		m_UndoStack->push(new CSetParamsCommand(this, id, before, after, interaction, text));
+	return true;
+}
+
+static bool checkValue(const CParamKey &key, const CParamValue &value, QString *error)
+{
+	QString why;
+	if (key.isTexField())
+	{
+		const CTexFieldInfo &info = texFieldInfo(key.Field);
+		if (value.type() != info.Type && !(info.Type == CParamValue::TypeBool && value.type() == CParamValue::TypeInt))
+			why = QString("%1 takes another kind of value than %2.").arg(keyName(key), fromUtf8(value.toString()));
+		else if (info.HasRange && (value.type() == CParamValue::TypeFloat || value.type() == CParamValue::TypeInt))
+		{
+			float v = value.type() == CParamValue::TypeFloat ? value.asFloat() : (float)value.asInt();
+			if (v < info.RangeMin || v > info.RangeMax)
+				why = QString("%1 is %2, outside %3 to %4.").arg(keyName(key)).arg(v).arg(info.RangeMin).arg(info.RangeMax);
+		}
+	}
+	else
+	{
+		const CParamInfo &info = paramInfo(key.Param);
+		CParamValue::TType type = valueTypeOf(info.Type);
+		if (value.type() != type && !(type == CParamValue::TypeBool && value.type() == CParamValue::TypeInt))
+			why = QString("%1 takes another kind of value than %2.").arg(keyName(key), fromUtf8(value.toString()));
+		else if (info.isDropDown() && (value.asInt() < 1 || value.asInt() > (sint32)info.Items.size()))
+			why = QString("%1 is %2, outside its list (1 to %3).").arg(keyName(key)).arg(value.asInt()).arg(info.Items.size());
+		else if (info.HasRange && (value.type() == CParamValue::TypeFloat || value.type() == CParamValue::TypeInt) && !info.isDropDown())
+		{
+			float v = value.type() == CParamValue::TypeFloat ? value.asFloat() : (float)value.asInt();
+			if (v < info.RangeMin || v > info.RangeMax)
+				why = QString("%1 is %2, outside %3 to %4.").arg(keyName(key)).arg(v).arg(info.RangeMin).arg(info.RangeMax);
+		}
+	}
+	if (why.isEmpty())
+		return true;
+	if (error)
+		*error = why;
+	return false;
+}
+
+bool CDocument::setParam(TNodeId id, const CParamKey &key, const CParamValue &value, int interaction, QString *error)
+{
+	if (!key.isTexField() && key.Param == P_iShaderType)
+		return setShaderType(id, value.asInt(), error);
+	if (!key.isTexField() && key.Param == P_iShader)
+		return applyStagePreset(id, value.asInt(), error);
+	if (key.isTexField() && key.Field == TexFieldKind && (uint)key.Param < (uint)ParamCount && paramInfo(key.Param).Type == ParamTexMap)
+		return setTexMapKind(id, (uint)paramInfo(key.Param).Slot, (TTexMapKind)value.asInt(), error);
+	std::vector<CParamChange> changes(1, CParamChange(key, value));
+	return setParams(id, changes, interaction, keyLabel(key), error);
+}
+
+bool CDocument::setParams(TNodeId id, const std::vector<CParamChange> &changes, int interaction, const QString &text, QString *error)
+{
+	if (!checkEditable(id, error))
+		return false;
+	CMaterialParams after = node(id)->params();
+	for (size_t i = 0; i < changes.size(); ++i)
+	{
+		const CParamKey &key = changes[i].Key;
+		if (!canEditParam(id, key, error))
+			return false;
+		if ((!key.isTexField() && (key.Param == P_iShaderType || key.Param == P_iShader)) || (key.isTexField() && key.Field == TexFieldKind))
+		{
+			if (error)
+				*error = QString("%1 is set by its own edit (the shader type, the stage preset or the texmap kind), not with others.").arg(keyName(key));
+			return false;
+		}
+		if (!checkValue(key, changes[i].Value, error))
+			return false;
+		std::string err;
+		if (!setValue(after, key, changes[i].Value, &err))
+		{
+			if (error)
+				*error = fromUtf8(err);
+			return false;
+		}
+	}
+	QString undoText = text;
+	if (undoText.isEmpty())
+		undoText = changes.size() == 1 ? keyLabel(changes[0].Key) : QString("%1 parameters").arg(changes.size());
+	return pushParamsCommand(id, after, interaction, undoText, false, error);
+}
+
+bool CDocument::setShaderType(TNodeId id, sint32 shaderType, QString *error)
+{
+	if (!canEditParam(id, CParamKey(P_iShaderType), error))
+		return false;
+	const CParamInfo &info = paramInfo(P_iShaderType);
+	if (shaderType < 1 || shaderType > (sint32)info.Items.size())
+	{
+		if (error)
+			*error = QString("%1 is not a shader type (1 to %2).").arg(shaderType).arg(info.Items.size());
+		return false;
+	}
+	CMaterialParams after = node(id)->params();
+	NLMTL::applyShaderType(after, shaderType);
+	return pushParamsCommand(id, after, 0, QString("Shader type %1").arg(fromUtf8(info.Items[shaderType - 1])), true, error);
+}
+
+bool CDocument::applyAlphaPreset(TNodeId id, TAlphaPreset preset, QString *error)
+{
+	if (!checkEditable(id, error))
+		return false;
+	static const char *names[] = { "Setup Blend", "Setup Additive", "Setup Alpha Additive" };
+	if ((uint)preset > (uint)AlphaPresetAlphaAdditive)
+	{
+		if (error)
+			*error = "Unknown alpha preset.";
+		return false;
+	}
+	CMaterialParams after = node(id)->params();
+	NLMTL::applyAlphaPreset(after, preset);
+	return pushParamsCommand(id, after, 0, names[preset], true, error);
+}
+
+bool CDocument::applyStagePreset(TNodeId id, sint32 preset, QString *error)
+{
+	if (!canEditParam(id, CParamKey(P_iShader), error))
+		return false;
+	const CParamInfo &info = paramInfo(P_iShader);
+	if (preset < 1 || preset > (sint32)info.Items.size())
+	{
+		if (error)
+			*error = QString("%1 is not a texture slot preset (1 to %2).").arg(preset).arg(info.Items.size());
+		return false;
+	}
+	CMaterialParams after = node(id)->params();
+	after.iShader = preset;
+	NLMTL::applyStagePreset(after, preset);
+	return pushParamsCommand(id, after, 0, QString("Setup Texture Slots: %1").arg(fromUtf8(info.Items[preset - 1])), true, error);
+}
+
+bool CDocument::setTexMapKind(TNodeId id, uint slot, TTexMapKind kind, QString *error)
+{
+	if (slot >= NumTextureSlots)
+	{
+		if (error)
+			*error = QString("There is no texture slot %1 (1 to %2).").arg(slot + 1).arg(NumTextureSlots);
+		return false;
+	}
+	if (!canEditParam(id, CParamKey(textureParam(slot), TexFieldKind), error))
+		return false;
+	if (kind != TexMapNone && kind != TexMapBitmap && kind != TexMapMultiBitmap && kind != TexMapCube)
+	{
+		if (error)
+			*error = "A texture slot holds no texmap, a bitmap, a multi bitmap or a cube map.";
+		return false;
+	}
+	CMaterialParams after = node(id)->params();
+	if (!applyTexMapKind(after.Slots[slot], slot, kind, error))
+		return false;
+	static const char *names[] = { "None", "Bitmap", "Multi Bitmap", "Cube", "" };
+	return pushParamsCommand(id, after, 0, QString("Texture slot %1: %2").arg(slot + 1).arg(names[kind]), true, error);
+}
+
+bool CDocument::applyTexMapKind(CTextureSlot &s, uint slot, TTexMapKind kind, QString *error)
+{
+	if (s.Kind == TexMapUnsupported && kind != TexMapNone)
+	{
+		if (error)
+			*error = QString("Texture slot %1 holds a texmap of a class the exporter does not build: clear it first.").arg(slot + 1);
+		return false;
+	}
+	if (kind == TexMapNone)
+	{
+		s.resetTexMap();
+		return true;
+	}
+	if (kind == TexMapBitmap && s.Kind == TexMapMultiBitmap && s.File.empty())
+	{
+		for (uint k = 0; k < NumMultiBitmapFiles && s.File.empty(); ++k)
+			s.File = s.MultiFiles[k];
+	}
+	if (kind == TexMapMultiBitmap)
+	{
+		bool any = false;
+		for (uint k = 0; k < NumMultiBitmapFiles; ++k)
+			any = any || !s.MultiFiles[k].empty();
+		if (!any)
+			s.MultiFiles[0] = s.File;
+	}
+	s.Kind = kind;
+	return true;
+}
+
+bool CDocument::setTexMapFile(TNodeId id, uint slot, const std::string &file, QString *error)
+{
+	if (slot >= NumTextureSlots)
+	{
+		if (error)
+			*error = QString("There is no texture slot %1 (1 to %2).").arg(slot + 1).arg(NumTextureSlots);
+		return false;
+	}
+	// everything is checked before the one step is pushed: a refusal leaves the history as it was
+	const CParamKey kindKey(textureParam(slot), TexFieldKind);
+	const CParamKey fileKey(textureParam(slot), TexFieldFile);
+	if (!canEditParam(id, kindKey, error) || !canEditParam(id, fileKey, error))
+		return false;
+	CMaterialParams after = node(id)->params();
+	CTextureSlot &s = after.Slots[slot];
+	if (s.Kind != TexMapBitmap && s.Kind != TexMapMultiBitmap && !applyTexMapKind(s, slot, TexMapBitmap, error))
+		return false;
+	const CParamValue value = CParamValue::fromString(file);
+	if (!checkValue(fileKey, value, error))
+		return false;
+	std::string err;
+	if (!setValue(after, fileKey, value, &err))
+	{
+		if (error)
+			*error = fromUtf8(err);
+		return false;
+	}
+	return pushParamsCommand(id, after, 0, QString("Texture %1").arg(slot + 1), true, error);
+}
+
+bool CDocument::canEditTrack(TNodeId id, uint slot, TTexMatCoord coord, QString *reason) const
+{
+	if (!canEdit(id, reason))
+		return false;
+	QString why;
+	if (slot >= NumTextureSlots || (uint)coord >= (uint)NumTexMatCoords)
+		why = "There is no such animation track.";
+	else if (node(id)->params().Slots[slot].Tracks[coord].Interpolation != CParamTrack::Linear)
+		why = "Only linear tracks can be edited; the keys of other controllers are shown for information.";
+	else if (m_Backend && !m_Backend->canEditTrack(*this, id, slot, coord, &why) && why.isEmpty())
+		why = "The keys of the track cannot be written back into the file.";
+	if (why.isEmpty())
+		return true;
+	if (reason)
+		*reason = why;
+	return false;
+}
+
+bool CDocument::setTrack(TNodeId id, uint slot, TTexMatCoord coord, const CParamTrack &track, int interaction, QString *error)
+{
+	if (!canEditTrack(id, slot, coord, error))
+		return false;
+	QString why;
+	if (track.Interpolation != CParamTrack::Linear || !track.ControllerClass.empty())
+		why = "An edited track is a linear track.";
+	else
+	{
+		for (size_t k = 1; k < track.Keys.size() && why.isEmpty(); ++k)
+			if (track.Keys[k].Time <= track.Keys[k - 1].Time)
+				why = QString("The keys are not in time order: key %1 at %2 follows key %3 at %4.").arg(k + 1).arg(track.Keys[k].Time).arg(k).arg(track.Keys[k - 1].Time);
+	}
+	if (!why.isEmpty())
+	{
+		if (error)
+			*error = why;
+		return false;
+	}
+	CMaterialParams after = node(id)->params();
+	after.Slots[slot].Tracks[coord] = track;
+	return pushParamsCommand(id, after, interaction,
+	    QString("Animation of %1 of texture slot %2").arg(fromUtf8(texFieldInfo(texMatCoordField(coord)).Label)).arg(slot + 1), false, error);
+}
+
+bool CDocument::rename(TNodeId id, const QString &name, QString *error)
+{
+	QString why;
+	const CMaterialNode *n = node(id);
+	if (!m_Capabilities.CanRename)
+		why = m_Capabilities.RenameUnavailable;
+	else if (m_LoadState != LoadLoaded)
+		why = "The file is not loaded.";
+	else if (readOnly())
+		why = m_ReadOnlyReason;
+	else if (!n)
+		why = QString("There is no material %1 in the document.").arg(id);
+	else if (!n->readOnlyReason().isEmpty())
+		why = n->readOnlyReason();
+	else if (name.isEmpty())
+		why = "A material needs a name.";
+	else if (n->name() != name && m_Backend && !m_Backend->canRename(*this, id, name, &why) && why.isEmpty())
+		why = "The name cannot be written back into the file.";
+	if (!why.isEmpty())
+	{
+		if (error)
+			*error = why;
+		return false;
+	}
+	if (n->name() == name)
+		return true;
+	m_UndoStack->push(new CRenameCommand(this, id, n->name(), name));
+	return true;
+}
+
+bool CDocument::canRename(TNodeId id, QString *reason) const
+{
+	QString why;
+	const CMaterialNode *n = node(id);
+	if (!m_Capabilities.CanRename)
+		why = m_Capabilities.RenameUnavailable;
+	else if (m_LoadState != LoadLoaded)
+		why = "The file is not loaded.";
+	else if (readOnly())
+		why = m_ReadOnlyReason;
+	else if (!n)
+		why = QString("There is no material %1 in the document.").arg(id);
+	else if (!n->readOnlyReason().isEmpty())
+		why = n->readOnlyReason();
+	else if (m_Backend && !m_Backend->canRename(*this, id, n->name(), &why) && why.isEmpty())
+		why = "The name cannot be written back into the file.";
+	if (why.isEmpty())
+		return true;
+	if (reason)
+		*reason = why;
+	return false;
+}
+
+TNodeId CDocument::addSubMaterial(TNodeId multi, int position, const QString &name, QString *error)
+{
+	QString why;
+	const CMaterialNode *n = node(multi);
+	if (!m_Capabilities.CanEditSubMaterials)
+		why = m_Capabilities.SubMaterialsUnavailable;
+	else if (m_LoadState != LoadLoaded || readOnly())
+		why = readOnly() ? m_ReadOnlyReason : QString("The file is not loaded.");
+	else if (!n || n->kind() != NodeMultiSub)
+		why = "Sub-materials are added to a Multi/Sub-Object.";
+	if (!why.isEmpty())
+	{
+		if (error)
+			*error = why;
+		return NoNode;
+	}
+	CMaterialNode child;
+	child.setId(allocateId());
+	child.setKind(NodeNel);
+	child.setParams(newMaterialParams(toUtf8(name)));
+	child.setName(name);
+	CInsertSubMaterialCommand *command = new CInsertSubMaterialCommand(this, multi, position, child);
+	m_UndoStack->push(command);
+	return child.id();
+}
+
+bool CDocument::removeSubMaterial(TNodeId multi, int position, QString *error)
+{
+	QString why;
+	const CMaterialNode *n = node(multi);
+	if (!m_Capabilities.CanEditSubMaterials)
+		why = m_Capabilities.SubMaterialsUnavailable;
+	else if (m_LoadState != LoadLoaded || readOnly())
+		why = readOnly() ? m_ReadOnlyReason : QString("The file is not loaded.");
+	else if (!n || n->kind() != NodeMultiSub)
+		why = "Sub-materials are removed from a Multi/Sub-Object.";
+	else if (position < 0 || position >= (int)n->subSlots().size())
+		why = QString("The Multi/Sub-Object has no sub-material %1.").arg(position + 1);
+	if (!why.isEmpty())
+	{
+		if (error)
+			*error = why;
+		return false;
+	}
+	m_UndoStack->push(new CRemoveSubMaterialCommand(this, multi, position));
+	return true;
+}
+
+bool CDocument::moveSubMaterial(TNodeId multi, int from, int to, QString *error)
+{
+	QString why;
+	const CMaterialNode *n = node(multi);
+	if (!m_Capabilities.CanEditSubMaterials)
+		why = m_Capabilities.SubMaterialsUnavailable;
+	else if (m_LoadState != LoadLoaded || readOnly())
+		why = readOnly() ? m_ReadOnlyReason : QString("The file is not loaded.");
+	else if (!n || n->kind() != NodeMultiSub)
+		why = "Sub-materials are moved within a Multi/Sub-Object.";
+	else if (from < 0 || from >= (int)n->subSlots().size() || to < 0 || to >= (int)n->subSlots().size())
+		why = QString("The Multi/Sub-Object has %1 sub-materials.").arg(n->subSlots().size());
+	if (!why.isEmpty())
+	{
+		if (error)
+			*error = why;
+		return false;
+	}
+	if (from == to)
+		return true;
+	m_UndoStack->push(new CMoveSubMaterialCommand(this, multi, from, to));
+	return true;
+}
+
+TNodeId CDocument::newMaterial(const QString &name, QString *error)
+{
+	QString why;
+	if (!m_Capabilities.CanAddMaterial)
+		why = m_Capabilities.AddMaterialUnavailable;
+	else if (m_LoadState != LoadLoaded || readOnly())
+		why = readOnly() ? m_ReadOnlyReason : QString("The file is not loaded.");
+	else if (name.isEmpty())
+		why = "A material needs a name.";
+	if (!why.isEmpty())
+	{
+		if (error)
+			*error = why;
+		return NoNode;
+	}
+	CMaterialNode n;
+	n.setId(allocateId());
+	n.setKind(NodeNel);
+	n.setParams(newMaterialParams(toUtf8(name)));
+	n.setName(name);
+	m_UndoStack->push(new CNewMaterialCommand(this, n));
+	return n.id();
+}
+
+bool CDocument::convertStandard(TNodeId id, QString *error)
+{
+	QString why;
+	const CMaterialNode *n = node(id);
+	if (!m_Capabilities.CanConvertStandard)
+		why = m_Capabilities.ConvertStandardUnavailable;
+	else if (m_LoadState != LoadLoaded || readOnly())
+		why = readOnly() ? m_ReadOnlyReason : QString("The file is not loaded.");
+	else if (!n || n->kind() != NodeStandard)
+		why = "Only a material of another class than the NeL Material is converted.";
+	if (!why.isEmpty())
+	{
+		if (error)
+			*error = why;
+		return false;
+	}
+	CMaterialNode after = *n;
+	after.setKind(NodeNel);
+	CMaterialParams params = n->params();
+	params.Kind = MaterialNel;
+	after.setParams(params);
+	after.setName(n->name());
+	after.setReadOnlyReason(QString());
+	m_UndoStack->push(new CConvertStandardCommand(this, *n, after));
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The material list and the uses of a material
+
+std::vector<TNodeId> CDocument::materialList() const
+{
+	std::vector<TNodeId> list;
+	std::set<TNodeId> seen;
+	// a Multi/Sub-Object, then its sub-materials, depth first (a nested one with its own)
+	std::function<void(TNodeId)> add = [&](TNodeId id) {
+		const CMaterialNode *n = node(id);
+		if (!n || !seen.insert(id).second)
+			return;
+		list.push_back(id);
+		if (n->kind() == NodeMultiSub)
+			for (const SSubSlot &slot : n->subSlots())
+				add(slot.Child);
+	};
+	for (TNodeId id : m_TopLevel)
+		add(id);
+	// the others: those no Multi/Sub-Object holds first, each with its sub-materials, so that a sub-material
+	// with a lower id than its Multi/Sub-Object comes after it; then whatever is left (a holder in a loop)
+	std::set<TNodeId> held;
+	for (std::map<TNodeId, CMaterialNode>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+	{
+		if (it->second.kind() == NodeMultiSub)
+			for (const SSubSlot &slot : it->second.subSlots())
+				held.insert(slot.Child);
+	}
+	for (std::map<TNodeId, CMaterialNode>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+	{
+		if (!held.count(it->first))
+			add(it->first);
+	}
+	for (std::map<TNodeId, CMaterialNode>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+		add(it->first);
+	return list;
+}
+
+std::vector<SMaterialUse> CDocument::materialUses(TNodeId id) const
+{
+	std::vector<SMaterialUse> uses;
+	if (id == NoNode)
+		return uses;
+	for (std::map<TSceneNodeId, SSceneNode>::const_iterator it = m_SceneNodes.begin(); it != m_SceneNodes.end(); ++it)
+	{
+		const SSceneNode &n = it->second;
+		if (n.Material == id)
+		{
+			SMaterialUse use;
+			use.Kind = SMaterialUse::UseNode;
+			use.Node = n.Id;
+			uses.push_back(use);
+		}
+		for (size_t k = 0; k < n.Primitives.size(); ++k)
+		{
+			if (n.Primitives[k].Material != id)
+				continue;
+			SMaterialUse use;
+			use.Kind = SMaterialUse::UseNode;
+			use.Node = n.Id;
+			use.Primitive = (sint)k;
+			uses.push_back(use);
+		}
+	}
+	for (std::map<TNodeId, CMaterialNode>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+	{
+		if (it->second.kind() != NodeMultiSub)
+			continue;
+		const std::vector<SSubSlot> &subSlots = it->second.subSlots();
+		for (size_t p = 0; p < subSlots.size(); ++p)
+		{
+			if (subSlots[p].Child != id)
+				continue;
+			SMaterialUse use;
+			use.Kind = SMaterialUse::UseSubMaterial;
+			use.Multi = it->first;
+			use.Position = (sint)p;
+			use.Slot = subSlots[p].Slot;
+			uses.push_back(use);
+		}
+	}
+	std::map<TNodeId, QStringList>::const_iterator held = m_Holders.find(id);
+	if (held != m_Holders.end())
+	{
+		for (const QString &holder : held->second)
+		{
+			SMaterialUse use;
+			use.Kind = SMaterialUse::UseHeld;
+			use.Holder = holder;
+			uses.push_back(use);
+		}
+	}
+	return uses;
+}
+
+QString CDocument::materialUseText(TNodeId id) const
+{
+	const std::vector<SMaterialUse> uses = materialUses(id);
+	std::set<TSceneNodeId> nodes;
+	QStringList subs, holders;
+	for (const SMaterialUse &use : uses)
+	{
+		if (use.Kind == SMaterialUse::UseNode)
+			nodes.insert(use.Node);
+		else if (use.Kind == SMaterialUse::UseSubMaterial)
+			subs << QString("sub-material %1 of '%2'").arg(use.Position + 1).arg(node(use.Multi) ? node(use.Multi)->name() : QString());
+		else
+			holders << use.Holder;
+	}
+	QStringList parts;
+	if (nodes.size() == 1)
+		parts << QString("on '%1'").arg(sceneNode(*nodes.begin())->Name);
+	else if (!nodes.empty())
+		parts << QString("on %1 nodes").arg(nodes.size());
+	parts << subs;
+	if (parts.isEmpty())
+	{
+		// a material that lost its last node: what holds it then (a glTF's material: the model file)
+		std::map<TNodeId, QString>::const_iterator unused = m_HolderWhenUnused.find(id);
+		if (holders.isEmpty() && unused != m_HolderWhenUnused.end())
+			holders << unused->second;
+		return holders.isEmpty() ? QString("not used: nothing in the file holds it") : QString("not on a node: held by %1").arg(holders.join(", "));
+	}
+	return parts.join("; ");
+}
+
+// ---------------------------------------------------------------------------------------------
+// The scene
+
+std::vector<TSceneNodeId> CDocument::sceneNodeIds() const
+{
+	std::vector<TSceneNodeId> ids;
+	for (std::map<TSceneNodeId, SSceneNode>::const_iterator it = m_SceneNodes.begin(); it != m_SceneNodes.end(); ++it)
+		ids.push_back(it->first);
+	return ids;
+}
+
+const SSceneNode *CDocument::sceneNode(TSceneNodeId id) const
+{
+	std::map<TSceneNodeId, SSceneNode>::const_iterator it = m_SceneNodes.find(id);
+	return it != m_SceneNodes.end() ? &it->second : nullptr;
+}
+
+const SSceneNode *CDocument::loadedSceneNode(TSceneNodeId id) const
+{
+	std::map<TSceneNodeId, SSceneNode>::const_iterator it = m_LoadedSceneNodes.find(id);
+	return it != m_LoadedSceneNodes.end() ? &it->second : nullptr;
+}
+
+std::vector<TSceneNodeId> CDocument::nodesOfShape(int shape) const
+{
+	std::vector<TSceneNodeId> ids;
+	for (std::map<TSceneNodeId, SSceneNode>::const_iterator it = m_SceneNodes.begin(); it != m_SceneNodes.end(); ++it)
+		if (std::find(it->second.Shapes.begin(), it->second.Shapes.end(), shape) != it->second.Shapes.end())
+			ids.push_back(it->first);
+	return ids;
+}
+
+TSceneNodeId CDocument::nodeOfShape(int shape) const
+{
+	for (std::map<TSceneNodeId, SSceneNode>::const_iterator it = m_SceneNodes.begin(); it != m_SceneNodes.end(); ++it)
+		if (it->second.LodOf == NoSceneNode && std::find(it->second.Shapes.begin(), it->second.Shapes.end(), shape) != it->second.Shapes.end())
+			return it->first;
+	return NoSceneNode;
+}
+
+bool CDocument::sceneEquals(const CDocument &other, QString *difference) const
+{
+	if (m_SceneTopLevel != other.m_SceneTopLevel || m_SceneNodes.size() != other.m_SceneNodes.size())
+	{
+		if (difference)
+			*difference = QString("the scenes differ: %1 nodes (%2 at the top) and %3 (%4 at the top)")
+			                  .arg(m_SceneNodes.size())
+			                  .arg(m_SceneTopLevel.size())
+			                  .arg(other.m_SceneNodes.size())
+			                  .arg(other.m_SceneTopLevel.size());
+		return false;
+	}
+	for (std::map<TSceneNodeId, SSceneNode>::const_iterator it = m_SceneNodes.begin(); it != m_SceneNodes.end(); ++it)
+	{
+		const SSceneNode *o = other.sceneNode(it->first);
+		if (!o)
+		{
+			if (difference)
+				*difference = QString("node %1 is in one scene only").arg(it->first);
+			return false;
+		}
+		if (!it->second.sameContent(*o, difference))
+			return false;
+	}
+	return true;
+}
+
+std::vector<TNodeId> CDocument::topLevelFromNodes() const
+{
+	std::vector<TNodeId> top;
+	std::set<TNodeId> seen;
+	for (std::map<TSceneNodeId, SSceneNode>::const_iterator it = m_SceneNodes.begin(); it != m_SceneNodes.end(); ++it)
+	{
+		if (!it->second.ShapeProcess)
+			continue;
+		for (TNodeId id : it->second.materials())
+			if (node(id) && seen.insert(id).second)
+				top.push_back(id);
+	}
+	return top;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The selection
+
+bool CDocument::isSelected(TSceneNodeId id) const
+{
+	return std::find(m_Selection.begin(), m_Selection.end(), id) != m_Selection.end();
+}
+
+void CDocument::selectNodes(const std::vector<TSceneNodeId> &nodes, TNodeId material)
+{
+	std::vector<TSceneNodeId> selection;
+	for (TSceneNodeId id : nodes)
+		if (sceneNode(id) && std::find(selection.begin(), selection.end(), id) == selection.end())
+			selection.push_back(id);
+	const bool changed = selection != m_Selection;
+	m_Selection = selection;
+	TNodeId current = m_CurrentMaterial;
+	if (material != NoNode && node(material))
+	{
+		current = material;
+	}
+	else
+	{
+		for (TSceneNodeId id : m_Selection)
+		{
+			const std::vector<TNodeId> materials = sceneNode(id)->materials();
+			if (!materials.empty())
+			{
+				current = materials[0];
+				break;
+			}
+		}
+	}
+	// both are set before either signal, so a slot of one reads the other as it now is
+	const bool currentChanged = current != m_CurrentMaterial;
+	m_CurrentMaterial = current;
+	if (changed)
+		emit selectionChanged();
+	if (currentChanged)
+		emit currentMaterialChanged(current);
+}
+
+void CDocument::setCurrentMaterial(TNodeId id)
+{
+	if (id != NoNode && !node(id))
+		return;
+	if (id == m_CurrentMaterial)
+		return;
+	m_CurrentMaterial = id;
+	emit currentMaterialChanged(id);
+}
+
+void CDocument::clearSelection()
+{
+	const bool selectionWas = !m_Selection.empty();
+	const bool currentWas = m_CurrentMaterial != NoNode;
+	m_Selection.clear();
+	m_CurrentMaterial = NoNode;
+	if (selectionWas)
+		emit selectionChanged();
+	if (currentWas)
+		emit currentMaterialChanged(NoNode);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Assigning materials
+
+bool CDocument::expandAssignment(TSceneNodeId id, sint primitive, TNodeId material, std::vector<SMaterialAssignment> &out, QString *error) const
+{
+	const SSceneNode *n = sceneNode(id);
+	QString why;
+	if (!n)
+		why = QString("There is no node %1 in the scene.").arg(id);
+	else if (!n->TakesMaterial)
+		why = n->MaterialUnavailable.isEmpty() ? QString("'%1' takes no material.").arg(n->Name) : n->MaterialUnavailable;
+	else if (n->Primitives.empty() && primitive >= 0)
+		why = QString("'%1' has one material, not one per primitive.").arg(n->Name);
+	else if (primitive >= (sint)n->Primitives.size())
+		why = QString("'%1' has %2 primitives: there is no primitive %3 (they are counted from 1).").arg(n->Name).arg(n->Primitives.size()).arg(primitive + 1);
+	if (!why.isEmpty())
+	{
+		if (error)
+			*error = why;
+		return false;
+	}
+	if (n->Primitives.empty())
+	{
+		out.push_back(SMaterialAssignment(id, -1, material));
+		return true;
+	}
+	for (size_t k = 0; k < n->Primitives.size(); ++k)
+	{
+		if (primitive >= 0 && (sint)k != primitive)
+			continue;
+		const SScenePrimitive &p = n->Primitives[k];
+		// the material is a part of the mesh: every node that shows the same primitive takes it
+		for (std::map<TSceneNodeId, SSceneNode>::const_iterator it = m_SceneNodes.begin(); it != m_SceneNodes.end(); ++it)
+		{
+			for (size_t j = 0; j < it->second.Primitives.size(); ++j)
+			{
+				const SScenePrimitive &q = it->second.Primitives[j];
+				const bool same = (it->first == id && j == k)
+				    || (p.FileMesh >= 0 ? (q.FileMesh == p.FileMesh && q.FilePrimitive == p.FilePrimitive) : (p.SceneMesh >= 0 && q.SceneMesh == p.SceneMesh));
+				if (!same)
+					continue;
+				SMaterialAssignment a(it->first, (sint)j, material);
+				bool known = false;
+				for (const SMaterialAssignment &o : out)
+					known = known || (o.Node == a.Node && o.Primitive == a.Primitive);
+				if (!known)
+					out.push_back(a);
+			}
+		}
+	}
+	return true;
+}
+
+bool CDocument::canAssignMaterial(TSceneNodeId id, sint primitive, TNodeId material, QString *reason) const
+{
+	QString why;
+	if (m_Reloading)
+		why = "The file is being loaded again: it takes edits when the load is done.";
+	else if (m_LoadState != LoadLoaded)
+		why = "The file is not loaded.";
+	else if (readOnly())
+		why = m_ReadOnlyReason;
+	else if (material != NoNode && !node(material))
+		why = QString("There is no material %1 in the document.").arg(material);
+	std::vector<SMaterialAssignment> expanded;
+	if (why.isEmpty() && !expandAssignment(id, primitive, material, expanded, &why) && why.isEmpty())
+		why = "The node takes no material.";
+	for (size_t i = 0; i < expanded.size() && why.isEmpty(); ++i)
+	{
+		if (m_Backend && !m_Backend->canAssignMaterial(*this, expanded[i].Node, expanded[i].Primitive, material, &why) && why.isEmpty())
+			why = "The material cannot be written to the node in the file.";
+		if (!m_Backend)
+			why = "The document has no backend.";
+	}
+	if (why.isEmpty())
+		return true;
+	if (reason)
+		*reason = why;
+	return false;
+}
+
+bool CDocument::assignMaterial(const std::vector<TSceneNodeId> &nodes, TNodeId material, sint primitive, QString *error)
+{
+	std::vector<SMaterialAssignment> expanded;
+	for (TSceneNodeId id : nodes)
+	{
+		QString why;
+		if (!canAssignMaterial(id, primitive, material, &why))
+		{
+			if (error)
+			{
+				const SSceneNode *n = sceneNode(id);
+				*error = n ? QString("'%1': %2").arg(n->Name, why) : why;
+			}
+			return false;
+		}
+		std::vector<SMaterialAssignment> one;
+		expandAssignment(id, primitive, material, one, nullptr);
+		for (const SMaterialAssignment &a : one)
+		{
+			bool known = false;
+			for (const SMaterialAssignment &o : expanded)
+				known = known || (o.Node == a.Node && o.Primitive == a.Primitive);
+			if (!known)
+				expanded.push_back(a);
+		}
+	}
+	std::vector<SMaterialAssignment> before, after;
+	for (const SMaterialAssignment &a : expanded)
+	{
+		const SSceneNode *n = sceneNode(a.Node);
+		const TNodeId current = a.Primitive < 0 ? n->Material : n->Primitives[a.Primitive].Material;
+		if (current == material)
+			continue;
+		before.push_back(SMaterialAssignment(a.Node, a.Primitive, current));
+		after.push_back(a);
+	}
+	if (after.empty())
+		return true;
+	// the undo text: the material and the nodes asked for, the nodes that share their mesh
+	std::set<TSceneNodeId> asked(nodes.begin(), nodes.end()), touched;
+	QStringList sharing;
+	for (const SMaterialAssignment &a : after)
+	{
+		if (touched.insert(a.Node).second && !asked.count(a.Node))
+			sharing << QString("'%1'").arg(sceneNode(a.Node)->Name);
+	}
+	QString target;
+	std::set<TSceneNodeId> askedTouched;
+	for (const SMaterialAssignment &a : after)
+		if (asked.count(a.Node))
+			askedTouched.insert(a.Node);
+	if (askedTouched.size() == 1)
+		target = QString("'%1'").arg(sceneNode(*askedTouched.begin())->Name);
+	else
+		target = QString("%1 nodes").arg(askedTouched.size());
+	// the primitives of a node counted from 1, as the Scene panel and the view show them
+	if (primitive >= 0)
+		target = QString("primitive %1 of %2").arg(primitive + 1).arg(target);
+	QString text = material == NoNode ? QString("Remove the material of %1").arg(target) : QString("Assign '%1' to %2").arg(node(material)->name(), target);
+	if (!sharing.isEmpty())
+		text += QString(" (the mesh is shared: %1 take%2 it too)").arg(sharing.join(", ")).arg(sharing.size() == 1 ? "s" : "");
+	m_UndoStack->push(new CAssignMaterialCommand(this, before, after, text));
+	return true;
+}
+
+std::vector<SMaterialAssignment> CDocument::assignmentsSinceLoad() const
+{
+	std::vector<SMaterialAssignment> result;
+	for (std::map<TSceneNodeId, SSceneNode>::const_iterator it = m_SceneNodes.begin(); it != m_SceneNodes.end(); ++it)
+	{
+		const SSceneNode *loaded = loadedSceneNode(it->first);
+		if (!loaded)
+			continue;
+		if (it->second.Material != loaded->Material)
+			result.push_back(SMaterialAssignment(it->first, -1, it->second.Material));
+		for (size_t k = 0; k < it->second.Primitives.size() && k < loaded->Primitives.size(); ++k)
+			if (it->second.Primitives[k].Material != loaded->Primitives[k].Material)
+				result.push_back(SMaterialAssignment(it->first, (sint)k, it->second.Primitives[k].Material));
+	}
+	return result;
+}
+
+void CDocument::scheduleSceneRebuild(TSceneNodeId id)
+{
+	m_PendingSceneRebuild.insert(id);
+	if (!m_RebuildTimer->isActive())
+		m_RebuildTimer->start();
+}
+
+void CDocument::applyAssignments(const std::vector<SMaterialAssignment> &assignments)
+{
+	std::set<TNodeId> materials;
+	QList<quint32> nodes;
+	for (const SMaterialAssignment &a : assignments)
+	{
+		std::map<TSceneNodeId, SSceneNode>::iterator it = m_SceneNodes.find(a.Node);
+		if (it == m_SceneNodes.end())
+			continue;
+		SSceneNode &n = it->second;
+		if (a.Primitive >= (sint)n.Primitives.size())
+			continue;
+		TNodeId &slot = a.Primitive < 0 ? n.Material : n.Primitives[(size_t)a.Primitive].Material;
+		materials.insert(slot);
+		materials.insert(a.Material);
+		slot = a.Material;
+		if (!nodes.contains(a.Node))
+			nodes.append(a.Node);
+		scheduleSceneRebuild(a.Node);
+	}
+	materials.erase(NoNode);
+	bool topChanged = false;
+	if (m_TopLevelFromNodes)
+	{
+		const std::vector<TNodeId> top = topLevelFromNodes();
+		topChanged = top != m_TopLevel;
+		m_TopLevel = top;
+	}
+	// the uses of these materials changed, and the shapes that show them are built again
+	for (TNodeId id : materials)
+	{
+		SMaterialChange change;
+		change.Node = id;
+		change.Rebuild = RebuildShape;
+		emit materialChanged(change);
+	}
+	emit assignmentChanged(nodes);
+	if (topChanged)
+		emit structureChanged();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Mutators
+
+void CDocument::applyEdit(TNodeId id, const CMaterialParams &before, const CMaterialParams &after)
+{
+	CMaterialNode *n = mutableNode(id);
+	if (!n)
+		return;
+	SParamsDiff diff = diffParams(before, after);
+	n->setParams(after);
+	if (diff.NameChanged)
+		n->setName(fromUtf8(after.Name));
+	n->bumpRevision();
+	refreshTextureProblems(*n);
+	SMaterialChange change;
+	change.Node = id;
+	diff.fill(change);
+	change.Rebuild = genericRebuild(before, after, diff);
+	if (m_Backend)
+		change.Rebuild = m_Backend->refineRebuild(*this, change, change.Rebuild);
+	if (change.Rebuild & RebuildShape)
+		scheduleRebuild(id);
+	emit materialChanged(change);
+}
+
+void CDocument::insertNode(const CMaterialNode &n, bool topLevel, int topLevelPosition)
+{
+	m_Nodes[n.id()] = n;
+	if (topLevel)
+	{
+		if (topLevelPosition < 0 || topLevelPosition > (int)m_TopLevel.size())
+			topLevelPosition = (int)m_TopLevel.size();
+		m_TopLevel.insert(m_TopLevel.begin() + topLevelPosition, n.id());
+	}
+	refreshTextureProblems(m_Nodes[n.id()]);
+}
+
+CMaterialNode CDocument::removeNode(TNodeId id)
+{
+	CMaterialNode removed;
+	std::map<TNodeId, CMaterialNode>::iterator it = m_Nodes.find(id);
+	if (it == m_Nodes.end())
+		return removed;
+	removed = it->second;
+	m_Nodes.erase(it);
+	m_TopLevel.erase(std::remove(m_TopLevel.begin(), m_TopLevel.end(), id), m_TopLevel.end());
+	m_PendingRebuild.erase(id);
+	if (m_CurrentMaterial == id)
+	{
+		m_CurrentMaterial = NoNode;
+		emit currentMaterialChanged(NoNode);
+	}
+	return removed;
+}
+
+void CDocument::replaceNode(const CMaterialNode &n)
+{
+	CMaterialNode *current = mutableNode(n.id());
+	if (!current)
+		return;
+	const CMaterialParams before = current->params();
+	const QString oldName = current->name();
+	const uint32 revision = current->revision();
+	*current = n;
+	while (current->revision() <= revision)
+		current->bumpRevision();
+	refreshTextureProblems(*current);
+	SMaterialChange change;
+	change.Node = n.id();
+	SParamsDiff diff = diffParams(before, n.params());
+	diff.fill(change);
+	change.NameChanged = oldName != n.name();
+	change.Rebuild = RebuildMaterial | RebuildShape;
+	scheduleRebuild(n.id());
+	emit materialChanged(change);
+}
+
+void CDocument::setSubSlots(TNodeId multi, const std::vector<SSubSlot> &subSlots)
+{
+	CMaterialNode *n = mutableNode(multi);
+	if (!n)
+		return;
+	n->setSubSlots(subSlots);
+	n->bumpRevision();
+	scheduleRebuild(multi);
+}
+
+void CDocument::notifyStructure()
+{
+	emit structureChanged();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Where the NeL data of the materials is saved (IBackend::metadataStorage)
+
+namespace {
+
+/// The editor's setting for the models loaded after it changes (SLoadContext::PreferStorageInFile).
+std::atomic<bool> s_PreferStorageInFile(false);
+
+} // namespace
+
+SMetadataStorage CDocument::metadataStorage() const
+{
+	SMetadataStorage s;
+	if (!m_Backend || !m_Capabilities.CanChooseStorage || m_LoadState != LoadLoaded)
+		return s;
+	s = m_Backend->metadataStorage();
+	if (s.Applies && s.CanChoose && readOnly())
+	{
+		s.CanChoose = false;
+		s.Reason = m_ReadOnlyReason;
+	}
+	return s;
+}
+
+bool CDocument::setMetadataStorage(bool inFile, QString *error)
+{
+	const SMetadataStorage s = metadataStorage();
+	QString why;
+	if (!m_Capabilities.CanChooseStorage)
+		why = m_Capabilities.ChooseStorageUnavailable.isEmpty() ? QString("This model has no choice of where its NeL data is kept.")
+		                                                        : m_Capabilities.ChooseStorageUnavailable;
+	else if (!s.Applies)
+		why = "The file is not loaded.";
+	else if (s.InFile == inFile)
+		return true;
+	else if (!s.CanChoose)
+		why = s.Reason;
+	if (!why.isEmpty())
+	{
+		if (error)
+			*error = why;
+		return false;
+	}
+	m_UndoStack->push(new CMetadataStorageCommand(this, inFile));
+	return true;
+}
+
+void setPreferredMetadataStorage(bool inFile)
+{
+	s_PreferStorageInFile = inFile;
+}
+
+bool preferredMetadataStorage()
+{
+	return s_PreferStorageInFile.load();
+}
+
+void CDocument::applyMetadataStorage(bool inFile)
+{
+	// the command's do was allowed by metadataStorage(), its undo goes back to where the data is
+	QString why;
+	if (m_Backend && !m_Backend->setMetadataStorage(inFile, &why))
+		nlwarning("The NeL data of '%s' cannot be put %s: %s", toUtf8(m_Path).c_str(), inFile ? "into the model file" : "into the sidecar", toUtf8(why).c_str());
+	emit metadataStorageChanged();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Loading
+
+void CDocument::setProbing()
+{
+	m_LoadState = LoadProbing;
+}
+
+QString CDocument::loadStageText() const
+{
+	if (m_LoadState == LoadProbing)
+		return "Loading in a child process";
+	if (m_LoadState == LoadLoading)
+		return "Reading the scene and building its shapes";
+	return QString();
+}
+
+void CDocument::setFailed(const QString &message, const std::vector<SProblem> &messages)
+{
+	// a revert that fails ends as an open that fails: the content of the last load goes too
+	const bool reloading = m_Reloading;
+	m_Reloading = false;
+	m_ReloadBackend.reset();
+	if (reloading)
+		m_Messages.clear();
+	m_LoadState = LoadFailed;
+	m_PendingRebuild.clear();
+	m_WaitingForBuild = false;
+	m_RebuildTimer->stop();
+	m_Nodes.clear();
+	m_LoadedNodes.clear();
+	m_TopLevel.clear();
+	m_Shapes.clear();
+	m_SceneNodes.clear();
+	m_LoadedSceneNodes.clear();
+	m_SceneTopLevel.clear();
+	m_Holders.clear();
+	m_HolderWhenUnused.clear();
+	m_PendingSceneRebuild.clear();
+	clearSelection();
+	m_Messages.insert(m_Messages.end(), messages.begin(), messages.end());
+	m_Messages.push_back(SProblem(SeverityError, ProblemLoad, message));
+	if (reloading)
+		emit structureChanged();
+	emit loadFailed(message);
+}
+
+void CDocument::takeLoadResult(SLoadResult &result)
+{
+	m_PendingRebuild.clear();
+	m_RebuildTimer->stop();
+	m_Nodes.clear();
+	m_LastId = 0;
+	for (size_t i = 0; i < result.Nodes.size(); ++i)
+	{
+		const CMaterialNode &n = result.Nodes[i];
+		m_Nodes[n.id()] = n;
+		m_LastId = std::max(m_LastId, n.id());
+	}
+	m_TopLevel = result.TopLevel;
+	m_Shapes = result.Shapes;
+	m_SceneNodes.clear();
+	for (size_t i = 0; i < result.SceneNodes.size(); ++i)
+		m_SceneNodes[result.SceneNodes[i].Id] = result.SceneNodes[i];
+	m_LoadedSceneNodes = m_SceneNodes;
+	m_SceneTopLevel = result.SceneTopLevel;
+	m_Holders = result.Holders;
+	m_HolderWhenUnused = result.HolderWhenUnused;
+	m_TopLevelFromNodes = result.TopLevelFromNodes;
+	// the same rule as after an assignment
+	if (m_TopLevelFromNodes)
+		m_TopLevel = topLevelFromNodes();
+	m_PendingSceneRebuild.clear();
+	clearSelection();
+	m_Messages.insert(m_Messages.end(), result.Messages.begin(), result.Messages.end());
+	m_ReadOnlyReason = result.ReadOnlyReason;
+	m_ReadOnlyOnDisk = !m_ReadOnlyReason.isEmpty() && result.ReadOnlyOnDisk;
+	if (!result.SidecarPath.isEmpty())
+		m_SidecarPath = result.SidecarPath;
+	// what a save that did not end left beside the files of the model: said at each load, and left to the user
+	for (const QString &file : { m_Path, m_SidecarPath })
+	{
+		if (file.isEmpty())
+			continue;
+		const std::vector<std::string> left = leftSaveFiles(toUtf8(file));
+		for (const std::string &one : left)
+			m_Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+			    QString("'%1' is left from a save of '%2' that did not end, and the editor does not read it: compare it with the file, "
+			            "then remove it.")
+			        .arg(QDir::toNativeSeparators(fromUtf8(one)), QDir::toNativeSeparators(file))));
+	}
+	// The stamps of the files as they were before the backend read them: a change while the load runs
+	// is a change since the load (the next save sees it), not taken for what was read
+	m_Stamps.clear();
+	for (int i = 0; i < result.Files.size(); ++i)
+	{
+		std::map<QString, SFileStamp>::const_iterator before = m_ReadStamps.find(result.Files[i]);
+		m_Stamps[result.Files[i]] = before != m_ReadStamps.end() ? before->second : SFileStamp::of(result.Files[i]);
+	}
+	m_ReadStamps.clear();
+	for (std::map<TNodeId, CMaterialNode>::iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+		refreshTextureProblems(it->second);
+	m_LoadedNodes = m_Nodes;
+	m_LoadState = LoadLoaded;
+}
+
+SLoadContext CDocument::loadContext() const
+{
+	SLoadContext context;
+	context.Path = m_Path;
+	if (m_Session)
+	{
+		// the project stays while the load runs, also when the session takes another one meanwhile
+		context.Project = m_Session->project();
+		context.Graphics = context.Project->graphics();
+		context.AssetPaths = &context.Project->assetPaths();
+		context.Options = m_Session->options();
+		context.ConfigMessages = context.Project->configurationMessages();
+	}
+	context.PreferStorageInFile = preferredMetadataStorage();
+	return context;
+}
+
+bool CDocument::loadNow(QString *error)
+{
+	if (!m_Backend)
+	{
+		const QString message = QString("There is no backend for '%1'.").arg(m_Path);
+		setFailed(message, std::vector<SProblem>());
+		if (error)
+			*error = message;
+		return false;
+	}
+	SLoadResult result;
+	stampBeforeRead();
+	const bool ok = m_Backend->load(loadContext(), result);
+	return finishLoad(ok, result, error);
+}
+
+void CDocument::stampBeforeRead()
+{
+	// the model, and the sidecar of an assimp model, which the backends read first
+	m_ReadStamps.clear();
+	m_ReadStamps[m_Path] = SFileStamp::of(m_Path);
+	if (!m_SidecarPath.isEmpty())
+		m_ReadStamps[m_SidecarPath] = SFileStamp::of(m_SidecarPath);
+}
+
+bool CDocument::finishLoad(bool ok, SLoadResult &result, QString *error)
+{
+	if (!ok)
+	{
+		const QString message = result.Error.isEmpty() ? QString("'%1' does not load.").arg(m_Path) : result.Error;
+		setFailed(message, result.Messages);
+		if (error)
+			*error = message;
+		return false;
+	}
+	takeLoadResult(result);
+	emit loaded();
+	return true;
+}
+
+void CDocument::startBackgroundLoad()
+{
+	if (!m_Backend)
+	{
+		loadNow(nullptr);
+		return;
+	}
+	m_LoadState = LoadLoading;
+	emit loadStage(loadStageText());
+	std::shared_ptr<SLoadJob> job(new SLoadJob());
+	job->Context = loadContext();
+	stampBeforeRead();
+	m_Job = job;
+	// a revert loads into a new backend: the window keeps using this one until the load is done
+	IBackend *backend = m_Reloading && m_ReloadBackend ? m_ReloadBackend.get() : m_Backend.get();
+	QPointer<CDocument> self(this);
+	QObject *receiver = m_Session ? (QObject *)m_Session : (QObject *)this;
+	job->Thread = std::thread([job, backend, self, receiver]() {
+		try
+		{
+			job->Ok = backend->load(job->Context, job->Result);
+		}
+		catch (const std::exception &e)
+		{
+			// an exception must not leave the thread
+			job->Ok = false;
+			job->Result.Error = QString("Loading '%1' stopped: %2").arg(job->Context.Path, QString::fromUtf8(e.what()));
+		}
+		// back in the thread of the window
+		QMetaObject::invokeMethod(
+		    receiver, [job, self]() {
+			    if (self)
+				    self->finishBackgroundLoad(job);
+		    },
+		    Qt::QueuedConnection);
+	});
+}
+
+void CDocument::finishBackgroundLoad(const std::shared_ptr<SLoadJob> &job)
+{
+	if (job->Thread.joinable())
+		job->Thread.join();
+	if (m_Job != job)
+		return;
+	m_Job.reset();
+	if (m_Closed)
+	{
+		// closed while it loaded: nothing of the load is taken or told, and the document goes
+		if (m_Session)
+		{
+			m_Session->sharedBuildReleased();
+			m_Session->dropClosed(this);
+		}
+		return;
+	}
+	if (m_LoadState == LoadLoading)
+	{
+		if (m_Reloading)
+			finishReload(job->Ok, job->Result);
+		else
+			finishLoad(job->Ok, job->Result, nullptr);
+	}
+	// the load no longer holds the shared build: what waited for it runs
+	if (m_Session)
+		m_Session->sharedBuildReleased();
+}
+
+void CDocument::finishReload(bool ok, SLoadResult &result)
+{
+	if (!ok)
+	{
+		setFailed(result.Error.isEmpty() ? QString("'%1' does not load.").arg(m_Path) : result.Error, result.Messages);
+		return;
+	}
+	m_Reloading = false;
+	// the backend of the new load, its content and its capabilities
+	m_Backend = std::move(m_ReloadBackend);
+	m_Capabilities = m_Backend->capabilities();
+	m_Messages.clear();
+	takeLoadResult(result);
+	emit structureChanged();
+	emit metadataStorageChanged();
+	emit reverted();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Saving
+
+TSaveResult CDocument::save(TSaveMode mode, QString *error)
+{
+	QString why;
+	if (m_LoadState != LoadLoaded)
+		why = "The file is not loaded.";
+	else if (!m_Capabilities.CanSave)
+		why = m_Capabilities.SaveUnavailable;
+	else if (readOnly())
+		why = m_ReadOnlyReason;
+	if (!why.isEmpty())
+	{
+		if (error)
+			*error = why;
+		return SaveUnavailable;
+	}
+	if (!isDirty())
+		return SaveNothingToDo;
+	QString what;
+	if (mode == SaveIfUnchangedOnDisk && changedOnDisk(&what))
+	{
+		if (error)
+			*error = what;
+		return SaveConflict;
+	}
+	// The materials edited since the load: the save writes their full record (and keeps the others'
+	// meaning, CAssimpBackend::save)
+	std::set<TNodeId> edited;
+	for (std::map<TNodeId, CMaterialNode>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+		if (isEditedSinceLoad(it->first))
+			edited.insert(it->first);
+	QString failure;
+	const bool done = m_Backend->save(*this, mode == SaveOverwrite, failure);
+	// what the save said besides its result, whether it wrote or not
+	setSaveNotes(m_Backend->saveNotes());
+	if (!done)
+	{
+		if (error)
+			*error = failure.isEmpty() ? QString("Saving '%1' failed.").arg(m_Path) : failure;
+		return SaveFailed;
+	}
+	const QStringList written = m_Backend->writtenFiles();
+	for (int i = 0; i < written.size(); ++i)
+		m_Stamps[written[i]] = SFileStamp::of(written[i]);
+	// Overwriting is the answer to a change on disk: the files as they are now are the ones the edits
+	// were saved over (the model of an assimp sidecar too)
+	if (mode == SaveOverwrite)
+	{
+		for (std::map<QString, SFileStamp>::iterator it = m_Stamps.begin(); it != m_Stamps.end(); ++it)
+			it->second = SFileStamp::of(it->first);
+	}
+	// The file holds the full record of the edited materials now; the others keep where their
+	// parameters come from (no entry, or the entry as it was)
+	for (std::map<TNodeId, CMaterialNode>::iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+	{
+		CMaterialNode &n = it->second;
+		if ((n.binding() == BindingImported || n.binding() == BindingConverted) && edited.count(it->first))
+		{
+			// The notes about where the parameters came from no longer hold
+			n.setBinding(BindingScript);
+			std::vector<SProblem> kept;
+			for (size_t p = 0; p < n.problems().size(); ++p)
+				if (n.problems()[p].Source == ProblemLoad && n.problems()[p].Severity != SeverityInfo)
+					kept.push_back(n.problems()[p]);
+			n.setProblems(ProblemLoad, kept);
+		}
+	}
+	m_LoadedNodes = m_Nodes;
+	m_LoadedSceneNodes = m_SceneNodes;
+	m_UndoStack->setClean();
+	emit saved();
+	// the place of the data is the saved one now (a move is done)
+	emit metadataStorageChanged();
+	// shapes of assigned nodes whose rebuild failed may build from the file as saved now
+	if (!m_PendingSceneRebuild.empty() && !m_RebuildTimer->isActive())
+		m_RebuildTimer->start();
+	return SaveOk;
+}
+
+bool CDocument::canOverwriteChanged() const
+{
+	return m_Backend && m_Backend->canOverwriteChanged();
+}
+
+QString CDocument::overwriteConsequence() const
+{
+	return m_Backend ? m_Backend->overwriteConsequence() : QString();
+}
+
+bool CDocument::overwriteWithoutCopy() const
+{
+	return m_Backend && m_Backend->overwriteWithoutCopy();
+}
+
+void CDocument::setSaveNotes(const QStringList &notes)
+{
+	m_SaveNotes = notes;
+	emit saveNotesChanged(m_SaveNotes);
+}
+
+bool CDocument::startRevert(QString *error)
+{
+	if (isLoading())
+	{
+		if (error)
+			*error = m_Reloading ? QString("'%1' is being loaded again already.").arg(m_Path)
+			                     : QString("'%1' is still loading: it can be loaded again once it opened or failed.").arg(m_Path);
+		return false;
+	}
+	std::unique_ptr<IBackend> fresh = m_Backend ? m_Backend->newInstance() : std::unique_ptr<IBackend>();
+	// as an open without the session's background loads, at once
+	if (!m_Session || !m_Session->backgroundLoads() || !fresh)
+		return revert(error);
+	// the edits go now (the user chose to drop them); the content of the last load stays shown,
+	// read-only, until the new load replaces it
+	m_UndoStack->clear();
+	if (!m_SaveNotes.isEmpty())
+		setSaveNotes(QStringList());
+	m_Reloading = true;
+	m_ReloadBackend = std::move(fresh);
+	m_PendingRebuild.clear();
+	m_WaitingForBuild = false;
+	m_RebuildTimer->stop();
+	emit structureChanged();
+	if (m_Session->probing() && m_Session->probe())
+	{
+		// the probe child first, as an open does (CSession::takeProbeResult goes on with the load)
+		m_LoadState = LoadProbing;
+		emit loadStage(loadStageText());
+		m_Session->probe()->start(m_Path);
+	}
+	else
+	{
+		m_Session->loadDocument(this, false);
+	}
+	return true;
+}
+
+bool CDocument::revert(QString *error)
+{
+	if (isLoading())
+	{
+		if (error)
+			*error = QString("'%1' is still loading: it can be loaded again once it opened or failed.").arg(m_Path);
+		return false;
+	}
+	if (m_Session && m_Session->probing() && m_Session->probe())
+	{
+		SProbeResult probe = m_Session->probe()->run(m_Path);
+		if (!probe.ok())
+		{
+			if (error)
+				*error = QString("'%1' does not load any more: %2").arg(m_Path, probe.Message);
+			return false;
+		}
+	}
+	m_UndoStack->clear();
+	m_Messages.clear();
+	if (!m_SaveNotes.isEmpty())
+		setSaveNotes(QStringList());
+	if (!loadNow(error))
+	{
+		emit structureChanged();
+		return false;
+	}
+	emit structureChanged();
+	emit reverted();
+	return true;
+}
+
+bool CDocument::changedOnDisk(QString *what) const
+{
+	for (std::map<QString, SFileStamp>::const_iterator it = m_Stamps.begin(); it != m_Stamps.end(); ++it)
+	{
+		SFileStamp now = SFileStamp::of(it->first);
+		if (now == it->second)
+			continue;
+		if (what)
+		{
+			if (!it->second.Exists)
+				*what = QString("'%1' appeared on disk since the file was opened.").arg(it->first);
+			else if (!now.Exists)
+				*what = QString("'%1' was removed from disk since the file was opened.").arg(it->first);
+			else
+				*what = QString("'%1' changed on disk since the file was opened.").arg(it->first);
+		}
+		return true;
+	}
+	return false;
+}
+
+bool CDocument::writableAgain(QString *what) const
+{
+	if (!readOnly() || !m_ReadOnlyOnDisk)
+		return false;
+	std::map<QString, SFileStamp>::const_iterator loaded = m_Stamps.find(m_Path);
+	if (loaded == m_Stamps.end() || !loaded->second.Exists || loaded->second.Writable)
+		return false;
+	const SFileStamp now = SFileStamp::of(m_Path);
+	if (!now.Exists || !now.Writable)
+		return false;
+	if (what)
+		*what = QString("'%1' was read-only on disk when it was loaded and can be written now.").arg(m_Path);
+	return true;
+}
+
+std::vector<SNodeChanges> CDocument::changesSinceLoad() const
+{
+	std::vector<SNodeChanges> result;
+	for (std::map<TNodeId, CMaterialNode>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+	{
+		const CMaterialNode &n = it->second;
+		std::map<TNodeId, CMaterialNode>::const_iterator loaded = m_LoadedNodes.find(it->first);
+		SNodeChanges c;
+		c.Node = it->first;
+		SParamsDiff diff;
+		if (loaded == m_LoadedNodes.end())
+		{
+			c.StructureChanged = true;
+			c.NameChanged = true;
+			diff = diffParams(newMaterialParams(toUtf8(n.name())), n.params());
+		}
+		else
+		{
+			diff = diffParams(loaded->second.params(), n.params());
+			c.NameChanged = loaded->second.name() != n.name();
+			c.StructureChanged = loaded->second.kind() != n.kind() || loaded->second.subSlots() != n.subSlots();
+		}
+		for (size_t i = 0; i < diff.Edits.size(); ++i)
+			c.Keys.push_back(diff.Edits[i].Key);
+		for (size_t i = 0; i < diff.Tracks.size(); ++i)
+			c.Tracks.push_back(diff.Tracks[i].Track);
+		if (c.NameChanged || c.StructureChanged || !c.Keys.empty() || !c.Tracks.empty())
+			result.push_back(c);
+	}
+	for (std::map<TNodeId, CMaterialNode>::const_iterator it = m_LoadedNodes.begin(); it != m_LoadedNodes.end(); ++it)
+	{
+		if (m_Nodes.find(it->first) != m_Nodes.end())
+			continue;
+		SNodeChanges c;
+		c.Node = it->first;
+		c.StructureChanged = true;
+		result.push_back(c);
+	}
+	return result;
+}
+
+bool CDocument::isEditedSinceLoad(TNodeId id) const
+{
+	std::map<TNodeId, CMaterialNode>::const_iterator now = m_Nodes.find(id);
+	std::map<TNodeId, CMaterialNode>::const_iterator loaded = m_LoadedNodes.find(id);
+	if (now == m_Nodes.end())
+		return false;
+	if (loaded == m_LoadedNodes.end())
+		return true;
+	return now->second.name() != loaded->second.name() || !diffParams(loaded->second.params(), now->second.params()).empty();
+}
+
+const CMaterialParams *CDocument::loadedParams(TNodeId id) const
+{
+	std::map<TNodeId, CMaterialNode>::const_iterator it = m_LoadedNodes.find(id);
+	return it != m_LoadedNodes.end() ? &it->second.params() : nullptr;
+}
+
+bool CDocument::contentEquals(const CDocument &other, QString *difference) const
+{
+	if (m_TopLevel != other.m_TopLevel)
+	{
+		if (difference)
+			*difference = "the top-level materials differ";
+		return false;
+	}
+	if (m_Nodes.size() != other.m_Nodes.size())
+	{
+		if (difference)
+			*difference = QString("%1 materials / %2").arg(m_Nodes.size()).arg(other.m_Nodes.size());
+		return false;
+	}
+	for (std::map<TNodeId, CMaterialNode>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+	{
+		const CMaterialNode *o = other.node(it->first);
+		if (!o)
+		{
+			if (difference)
+				*difference = QString("material %1 is in one document only").arg(it->first);
+			return false;
+		}
+		if (!it->second.sameContent(*o, difference))
+			return false;
+	}
+	return true;
+}
+
+} /* namespace NLMTLDOC */
+
+/* end of file */

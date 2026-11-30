@@ -248,14 +248,18 @@ void applyFaceAttribs(const EDITMESH::SEdits &e, std::vector<SRawFace> &faces)
 	}
 }
 
-void applyEditMeshEdits(const EDITMESH::SEdits &e, std::vector<NLMISC::CVector> &verts, std::vector<SRawFace> &faces)
+void applyEditMeshEdits(const EDITMESH::SEdits &e, std::vector<NLMISC::CVector> &verts, std::vector<SRawFace> &faces, const std::string &nodeName)
 {
 	// Apply per-face attribute changes to the input face set first (matID / edge-vis rewrites
 	// per 0x0220), then the shared moves/deletes/created-verts/created-faces sequence.
 	applyFaceAttribs(e, faces);
 	// facesMode=1: append 0x0208 created faces (base-topology). 0x0210 records are decoded but
 	// deliberately not applied — they're map-1 texture-face records, not base faces.
-	EDITMESH::applyEdits(e, verts, faces, SRawFaceFromCreated(), 1);
+	const uint notApplied = EDITMESH::applyEdits(e, verts, faces, SRawFaceFromCreated(), 1);
+	if (notApplied)
+		fprintf(stderr, "WARNING: mesh '%s' Edit Mesh has %u clone, face or vertex delete records on vertices the "
+		                "evaluated mesh does not have or still uses; they are not applied\n",
+		    nodeName.c_str(), notApplied);
 }
 
 // Extract one node's OBJECT-SPACE mesh, evaluating any Edit Mesh/Mirror modifier stack found on
@@ -472,7 +476,7 @@ bool extractObjectMesh(INode &node, CSceneClass *rawObj, std::vector<NLMISC::CVe
 					i - 1, op.MirrorAxis, op.MirrorOffset, op.MirrorCopy ? 1 : 0);
 		}
 		if (opStack[i - 1].Type == 0)
-			applyEditMeshEdits(opStack[i - 1].Edits, verts, faces);
+			applyEditMeshEdits(opStack[i - 1].Edits, verts, faces, ucstring(node.userName()).toUtf8());
 		else
 			applyMirror(opStack[i - 1], verts, faces);
 		if (dbgThis)

@@ -1,0 +1,335 @@
+/**
+ * \file main_window.h
+ * \brief The main window of the NeL Material Editor: the Scene panel above the Materials panel on the
+ * left, the view and the Multi/Sub-Object panel in the centre, the Material panel on the right; one
+ * scene open at a time.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#ifndef NL_MATERIAL_EDITOR_MAIN_WINDOW_H
+#define NL_MATERIAL_EDITOR_MAIN_WINDOW_H
+
+#include "project.h"
+#include "viewport/lighting.h"
+#include "viewport/viewport_options.h"
+
+#include <QImage>
+#include <QList>
+#include <QMainWindow>
+#include <QString>
+
+#include <functional>
+#include <memory>
+
+class CEditorSettings;
+class CLightingController;
+class CLightingPopup;
+class CSessionController;
+class IDocumentSession;
+class CMaterialPanel;
+class CMaterialsPanel;
+class CPanelFrame;
+class CScenePanel;
+class CViewportWidget;
+class QAction;
+class QActionGroup;
+class QComboBox;
+class QLabel;
+class QMenu;
+class QMimeData;
+class QPushButton;
+class QSplitter;
+class QStackedWidget;
+class QToolButton;
+class QUndoGroup;
+class QVBoxLayout;
+
+namespace NLMTLUI {
+class CSettingsRolloutStateStore;
+}
+
+/**
+ * The window owns the panels and the actions; the session controller (setSession) fills them:
+ * - files are opened with File > Open (a file dialog), File > Open Recent, a file dropped on the window,
+ *   and the command line (openFile); the controller replaces the scene that is open;
+ * - without a scene the centre shows the start page: the hint to open a file, the file being opened, or
+ *   why it did not open;
+ * - the Scene panel (the nodes), the Materials panel (every material of the file), the Material panel
+ *   (the selected material), Multi/Sub-Object and timeline: setMultiSubContent(), setTimelineContent();
+ * - undo: the scene's QUndoStack in undoGroup();
+ * - saving: saveAction(), revertAction() (File menu and toolbar), their reasons as tooltips.
+ */
+class CMainWindow : public QMainWindow
+{
+	Q_OBJECT
+
+public:
+	/// `driver` is the driver of this run: the saved choice, or --driver.
+	CMainWindow(CEditorSettings *settings, TViewportDriver driver, QWidget *parent = nullptr);
+	~CMainWindow() override;
+
+	// --- the project and the scene
+	/// The project the scene is in (the title bar, the status line, the folder of File > Open, the paths of
+	/// the Material panel).
+	void setProject(const CProject &project);
+	const CProject &project() const { return m_Project; }
+	/// Opens a file in place of the scene that is open (through the controller: the question about its
+	/// unsaved edits, the project of the file). False with the reason, also shown in the status bar; a
+	/// cancelled question gives false with an empty reason.
+	bool openFile(const QString &path, QString &error);
+	/// File > Open: the file dialog in openDialogFolder(), with the formats the editor reads.
+	void showOpenDialog();
+	/// Where File > Open starts: the folder of the scene that is open, else the last folder used, else the
+	/// graphics folder of the project in use (one --root or --graphics states, or the one of the last file
+	/// opened), else the graphics folder of the project of the current folder (the nearest folder from it upward
+	/// that holds '.nel', as for a file), else the current folder.
+	QString openDialogFolder() const;
+	/// A file as the start page and the status line name it: from the graphics folder or the root of the project
+	/// in use when it lies in it, else from the current folder when it lies in that, else whole (native separators).
+	QString shownPath(const QString &file) const;
+	/// What openDialogFolder reads from the process and the disk (tests); the real ones by default.
+	void setFileSystem(const CProject::SFileSystem &fileSystem) { m_FileSystem = fileSystem; }
+	/// What File > Open asks (the folder, the filter): a file dialog by default; the tests answer.
+	typedef std::function<QString(QWidget *parent, const QString &folder, const QString &filter)> TFileChooser;
+	void setFileChooser(const TFileChooser &chooser) { m_FileChooser = chooser; }
+	/// The name filter of File > Open.
+	static QString openFilter();
+	/// File > Open Recent: the file goes first.
+	void addRecentFile(const QString &path);
+	QMenu *recentMenu() const { return m_RecentMenu; }
+	/// The entries of Open Recent as they are now (also made when the menu opens).
+	void updateRecentMenu();
+
+	// --- panels
+	CViewportWidget *viewport() const { return m_Viewport; }
+	CScenePanel *scenePanel() const { return m_ScenePanel; }
+	CMaterialsPanel *materialsPanel() const { return m_MaterialsPanel; }
+	CMaterialPanel *materialPanel() const { return m_MaterialPanel; }
+	QUndoGroup *undoGroup() const { return m_UndoGroup; }
+	QSplitter *columnsSplitter() const { return m_Columns; }
+	QSplitter *leftSplitter() const { return m_Left; }
+	QSplitter *centreSplitter() const { return m_Centre; }
+	/// The view, the message shown in its place when there is no 3D view, and the start page.
+	QStackedWidget *viewportArea() const { return m_ViewportStack; }
+	QWidget *startPage() const { return m_StartPage; }
+	QLabel *startTitle() const { return m_StartTitle; }
+	/// The message of the start page (rich text, its paths elided to the width) and the message as plain text.
+	QLabel *startText() const { return m_StartText; }
+	QString startMessage() const { return m_StartMessage; }
+	/// The file the start page is about (its path elided in the middle, whole in the tooltip); hidden when none.
+	QLabel *startPath() const { return m_StartPath; }
+	/// The recent files of the start page: one row each, the name and the folder elided in the middle.
+	QList<QLabel *> startRecentRows() const;
+
+	void setMultiSubContent(QWidget *content);
+	void setMultiSubVisible(bool visible);
+	bool isMultiSubVisible() const;
+	void setTimelineContent(QWidget *content);
+	void setTimelineVisible(bool visible);
+	bool isTimelineVisible() const;
+
+	/// The session of the models: the window opens and shows the scene through it (CSessionController).
+	/// The session is not owned and must outlive the window's use of it.
+	void setSession(IDocumentSession *session);
+	CSessionController *controller() const { return m_Controller; }
+	/// The scene in the title bar, with the mark of unsaved edits; an empty path shows none.
+	void setDocumentTitle(const QString &path, bool modified);
+
+	// --- actions
+	QAction *openAction() const { return m_OpenAction; }
+	QAction *closeSceneAction() const { return m_CloseSceneAction; }
+	QAction *saveAction() const { return m_SaveAction; }
+	QAction *revertAction() const { return m_RevertAction; }
+	QAction *undoAction() const { return m_UndoAction; }
+	QAction *redoAction() const { return m_RedoAction; }
+	QAction *assignAction() const { return m_AssignAction; }
+	QAction *removeMaterialAction() const { return m_RemoveMaterialAction; }
+	QAction *frameAction() const { return m_FrameAction; }
+	QAction *frameSelectionAction() const { return m_FrameSelectionAction; }
+	QAction *gridAction() const { return m_GridAction; }
+	QAction *playAction() const { return m_PlayAction; }
+	QAction *highlightAction() const { return m_HighlightAction; }
+	QComboBox *textureSetCombo() const { return m_TextureSet; }
+	/// The background and the grid of the view, as the View menu sets them; a change is applied to the view
+	/// and the settings as that menu does.
+	const SViewportOptions &viewportOptions() const { return m_ViewportOptions; }
+	void setViewportOptions(const SViewportOptions &options) { applyViewportOptions(options); }
+	/// The lights of the view: the Lighting panel under the toolbar's lighting button, and View >
+	/// Lighting, its menu for the keyboard, work on it.
+	CLightingController *lighting() const { return m_Lighting; }
+	QToolButton *lightingButton() const { return m_LightingButton; }
+	CLightingPopup *lightingPopup() const { return m_LightingPopup; }
+	QMenu *lightingMenu() const { return m_LightingMenu; }
+	/// Drops the Lighting panel down from the toolbar's button.
+	void showLightingPanel();
+
+	// --- status bar
+	void showHint(const QString &text, int timeout = 0);
+	/// The line of the lightmap preview in the status bar (its state and progress); empty hides it.
+	void setLightmapStatus(const QString &text);
+	QLabel *lightmapStatusLabel() const { return m_LightmapStatus; }
+	/// View > Lighting > Lightmaps, the switch of the Lighting panel for the keyboard.
+	QAction *lightmapsAction() const { return m_LightmapsAction; }
+	/// Stays until cleared or replaced; also written to the log, whole. shown, when given, is the text the status line
+	/// shows (its paths as the window shows them, shownPath); the tooltip has the whole text.
+	void showError(const QString &text, const QString &shown = QString());
+	void clearError();
+	QString errorText() const;
+
+	/// A picture of the whole window in device pixels, with the frame of the 3D view drawn into the
+	/// view's place (a grab of the widgets alone has nothing there: the driver draws its window
+	/// itself). viewError receives why the view is left out, when it is.
+	QImage grabWindow(QString *viewError = nullptr);
+
+	// --- layout
+	/// The proportions of the default layout at the current size: left a quarter, right 30 percent.
+	void resetLayout();
+	/// Writes the geometry and the splitter sizes to the settings.
+	void saveLayout();
+
+signals:
+	void saveRequested();
+	void revertRequested();
+	void projectChanged();
+	/// The window became the active window (files may have changed on disk meanwhile).
+	void windowActivated();
+
+protected:
+	void closeEvent(QCloseEvent *event) override;
+	void showEvent(QShowEvent *event) override;
+	void changeEvent(QEvent *event) override;
+	/// The undo and redo keys in a text field of the window (a spinner's field) undo the document,
+	/// as Edit > Undo does, not the typing of the field.
+	bool eventFilter(QObject *watched, QEvent *event) override;
+	/// A model file dropped on the window opens.
+	void dragEnterEvent(QDragEnterEvent *event) override;
+	void dragMoveEvent(QDragMoveEvent *event) override;
+	void dropEvent(QDropEvent *event) override;
+
+private:
+	void createActions();
+	void createPanels();
+	void createStartPage();
+	void createMenus();
+	void createToolBar();
+	void createStatusBar();
+	void restoreLayout();
+	void applyDefaultSizes();
+	void onDriverReady();
+	void onDriverFailed(const QString &message);
+	/// The centre after the state of the scene: the view, or the start page with what it says.
+	void updateSceneView();
+	/// What the start page says: a title, the file it is about (none: empty) and a message.
+	void setStartPage(const QString &title, const QString &file, const QString &message);
+	void applyViewportOptions(const SViewportOptions &options);
+	void chooseBackground();
+	void createLightingMenu();
+	/// The switches of View > Lighting after the lighting.
+	void updateLightingMenu();
+	/// The entries of the File Lights menu after the lights of the shown model.
+	void rebuildFileLightsMenu();
+	void showAbout();
+	void updateTitle();
+	/// The model file a drag carries (one local file of a format the editor reads); empty otherwise.
+	static QString droppedFile(const QMimeData *data);
+
+	CEditorSettings *m_Settings;
+	TViewportDriver m_ActiveDriver;
+	CProject m_Project;
+	SViewportOptions m_ViewportOptions;
+	bool m_LayoutRestored = false;
+	TFileChooser m_FileChooser;
+	CProject::SFileSystem m_FileSystem;
+
+	// panels
+	QSplitter *m_Columns = nullptr;
+	QSplitter *m_Left = nullptr;
+	QSplitter *m_Centre = nullptr;
+	CScenePanel *m_ScenePanel = nullptr;
+	CMaterialsPanel *m_MaterialsPanel = nullptr;
+	CViewportWidget *m_Viewport = nullptr;
+	QLabel *m_ViewportMessage = nullptr;
+	QStackedWidget *m_ViewportStack = nullptr;
+	QWidget *m_StartPage = nullptr;
+	QLabel *m_StartTitle = nullptr;
+	QLabel *m_StartPath = nullptr;
+	QLabel *m_StartText = nullptr;
+	QString m_StartMessage;
+	QPushButton *m_StartOpen = nullptr;
+	QWidget *m_StartRecent = nullptr;
+	QVBoxLayout *m_StartRecentRows = nullptr;
+	bool m_DriverFailed = false;
+	CPanelFrame *m_TimelineFrame = nullptr;
+	CPanelFrame *m_MultiSubFrame = nullptr;
+	CMaterialPanel *m_MaterialPanel = nullptr;
+	std::unique_ptr<NLMTLUI::CSettingsRolloutStateStore> m_RolloutStates;
+	CPanelFrame *m_MaterialFrame = nullptr;
+
+	// actions
+	QUndoGroup *m_UndoGroup = nullptr;
+	QAction *m_OpenAction = nullptr;
+	QAction *m_CloseSceneAction = nullptr;
+	QAction *m_SaveAction = nullptr;
+	QAction *m_RevertAction = nullptr;
+	QAction *m_ExitAction = nullptr;
+	QAction *m_UndoAction = nullptr;
+	QAction *m_RedoAction = nullptr;
+	QAction *m_AssignAction = nullptr;
+	QAction *m_RemoveMaterialAction = nullptr;
+	QAction *m_FrameAction = nullptr;
+	QAction *m_FrameSelectionAction = nullptr;
+	QAction *m_GridAction = nullptr;
+	QAction *m_PlayAction = nullptr;
+	QAction *m_HighlightAction = nullptr;
+	QAction *m_ViewUndoAction = nullptr;
+	QAction *m_ViewRedoAction = nullptr;
+	QAction *m_BackgroundAction = nullptr;
+	CLightingController *m_Lighting = nullptr;
+	QToolButton *m_LightingButton = nullptr;
+	CLightingPopup *m_LightingPopup = nullptr;
+	QMenu *m_LightingMenu = nullptr;
+	QMenu *m_LightSetMenus[LightSetCount] = { nullptr, nullptr, nullptr };
+	QActionGroup *m_PresetGroup = nullptr;
+	QAction *m_ResetLightingAction = nullptr;
+	QAction *m_LightingPanelAction = nullptr;
+	QActionGroup *m_DriverGroup = nullptr;
+	QActionGroup *m_ThemeGroup = nullptr;
+	QAction *m_ResetLayoutAction = nullptr;
+	QAction *m_AboutAction = nullptr;
+	QMenu *m_RecentMenu = nullptr;
+	QComboBox *m_TextureSet = nullptr;
+
+	// status bar
+	QLabel *m_ErrorIcon = nullptr;
+	QLabel *m_ErrorLabel = nullptr;
+	QLabel *m_LightmapStatus = nullptr;
+	QAction *m_LightmapsAction = nullptr;
+	QToolButton *m_DismissError = nullptr;
+	QString m_ErrorText;
+
+	CSessionController *m_Controller = nullptr;
+	QString m_DocumentPath;
+	bool m_DocumentModified = false;
+};
+
+#endif // NL_MATERIAL_EDITOR_MAIN_WINDOW_H

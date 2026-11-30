@@ -1,0 +1,247 @@
+/**
+ * \file viewport_core.h
+ * \brief The NeL side of the viewport: driver, scene, camera, lights and navigation, for a native
+ * window owned by someone else (the Qt widget, or a test).
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#ifndef NL_MATERIAL_EDITOR_VIEWPORT_CORE_H
+#define NL_MATERIAL_EDITOR_VIEWPORT_CORE_H
+
+#include "viewport/lighting.h"
+#include "viewport/viewport_options.h"
+
+#include <nel/misc/types_nl.h>
+#include <nel/misc/aabbox.h>
+#include <nel/misc/common.h>
+#include <nel/misc/matrix.h>
+#include <nel/misc/smart_ptr.h>
+
+#include <nel/3d/frustum.h>
+#include <nel/3d/index_buffer.h>
+#include <nel/3d/nav_mouse_listener.h>
+#include <nel/3d/u_instance.h>
+#include <nel/3d/u_material.h>
+#include <nel/3d/u_point_light.h>
+#include <nel/3d/vertex_buffer.h>
+
+#include <map>
+#include <string>
+#include <vector>
+
+namespace NLMISC {
+class CBitmap;
+}
+
+namespace NL3D {
+class IShape;
+class UDriver;
+class UScene;
+}
+
+/**
+ * The scene API the later stages use (load a model: clear, add one instance per node, frameAll;
+ * a material edit: instance(id) and its materials) works before the driver exists: instances added
+ * then are created when init() succeeds. The driver is created by init() for a native window the
+ * caller owns and keeps alive until release().
+ *
+ * Navigation is NL3D::CNavMouseListener with the Zone Painter's bindings; the caller feeds it
+ * events (see CNavInput). Its scale (closest framing, closest approach) follows the size of the
+ * scene, so a model of a few centimetres frames as well as a building.
+ *
+ * Lighting (lighting.h) is the scene's own: the lighting system is on, the global ambient black as
+ * in the game, the sun and the point light models set from the lights before every frame
+ * (realiseLighting with the camera of that frame, so the lights of the View set follow it). After
+ * the frame lightingReport() tells which point lights the engine gave each model drawn.
+ */
+class CViewportCore
+{
+public:
+	CViewportCore();
+	~CViewportCore();
+
+	/// Creates the driver for `window` (device pixels). False with the reason, the driver and the
+	/// remedy in `error`; nothing is kept then.
+	bool init(TViewportDriver driver, nlWindow window, uint32 width, uint32 height, std::string &error);
+	/// Deletes the scene and the driver; the instances are kept and come back with the next init().
+	void release();
+	bool isReady() const { return m_Scene != nullptr; }
+	TViewportDriver driverType() const { return m_DriverType; }
+	NL3D::UDriver *driver() const { return m_Driver; }
+	NL3D::UScene *scene() const { return m_Scene; }
+
+	/// The size of the native window in device pixels.
+	void resize(uint32 width, uint32 height);
+	uint32 width() const { return m_Width; }
+	uint32 height() const { return m_Height; }
+
+	/// Draws one frame. With swap false the frame stays in the back buffer for readBack(). False when
+	/// nothing could be drawn (no driver, a window without area, a lost device).
+	bool render(bool swap = true);
+	/// The back buffer, top row first: call after render(false).
+	void readBack(NLMISC::CBitmap &bitmap);
+
+	// --- navigation
+	NL3D::CNavMouseListener &navigation() { return m_Navigation; }
+	const NL3D::CFrustum &frustum() const { return m_Frustum; }
+	/// The three-quarter view of the Zone Painter on the whole scene; clears nothing of the view history.
+	void resetView();
+	/// Frames the whole scene (Z), keeping the view direction; a view history step.
+	void frameAll();
+	/// Frames a box (a selection), keeping the view direction; a view history step.
+	void frameBox(const NLMISC::CAABBox &box);
+	/// The box of everything in the scene; false when the scene is empty.
+	bool sceneBounds(NLMISC::CAABBox &box) const;
+	/// The box of some instances (a multi-LOD shape by its first level); false when none of them is there.
+	bool instanceBounds(const std::vector<uint32> &ids, NLMISC::CAABBox &box) const;
+	/// Recomputes the projection from the window size and the scene; render() does it every frame.
+	void updateFrustum();
+
+	// --- scene
+	/// Removes every instance, the test object included.
+	void clear();
+	/// Shows `shape` at `matrix`. The viewport takes the shape (it is reference counted) and keeps it
+	/// in the driver's shape bank under a name of its own while an instance uses it. Returns the id.
+	uint32 addInstance(NL3D::IShape *shape, const NLMISC::CMatrix &matrix);
+	bool removeInstance(uint32 id);
+	/// The instance of an id; empty before init() or for an unknown id.
+	NL3D::UInstance instance(uint32 id) const;
+	/// Hides or shows an instance; it stays so when the driver comes again (init).
+	void setInstanceVisible(uint32 id, bool visible);
+	/// The shape of an id; null for an unknown id.
+	NL3D::IShape *shape(uint32 id) const;
+	std::vector<uint32> instanceIds() const;
+	/// The sphere shown while nothing is loaded.
+	void setTestObjectVisible(bool visible);
+	bool testObjectVisible() const { return m_TestObjectId != 0; }
+
+	// --- view options
+	void setOptions(const SViewportOptions &options) { m_Options = options; }
+	const SViewportOptions &options() const { return m_Options; }
+	/// The grid of SViewportOptions::Grid, in the plane z = 0 and drawn after the opaque part of the scene (the
+	/// scene hides it where it is in front): a power of ten as the step that gives 10 to 100 cells across the
+	/// scene, a brighter line every ten steps and on the axes, around the scene's centre and one and a half scene
+	/// radius beyond it on each side; lines lines each way. The lines fade into the background from the scene's
+	/// radius to the end of the grid (gridFade).
+	void gridLayout(float &step, NLMISC::CVector &centre, float &halfExtent, uint &lines) const;
+	/// The colours of the lines on a background: lighter than a dark one, darker than a light one; a minor line,
+	/// a line every ten steps, an axis.
+	static void gridColours(const NLMISC::CRGBA &background, NLMISC::CRGBA &minor, NLMISC::CRGBA &major, NLMISC::CRGBA &axis);
+	/// How much a point of the grid at a distance from its centre has faded into the background: 0 within the
+	/// scene's radius, 1 at the end of the grid.
+	float gridFade(float distance) const;
+	/// The lights; they are set into the scene before each frame (nothing is rebuilt).
+	void setLighting(const SLighting &lighting);
+	const SLighting &lighting() const { return m_Lighting; }
+	/// The lights as the last frame placed them (the camera and the scene of that frame).
+	const SLightingFrame &lightingFrame() const { return m_LightingFrame; }
+	/// What the engine made of them in the last frame drawn; not valid before a frame after a change.
+	const SLightingReport &lightingReport() const { return m_LightingReport; }
+	/// Where the lights are placed for the current camera and scene.
+	SLightingSpace lightingSpace() const;
+	/// The colours of the light groups of lightmapped instances (CScene::setLightGroupColor), set before
+	/// every frame: the lightmap preview switches and tints its layers with them (a black one is not drawn).
+	void setLightGroupColors(const std::vector<NLMISC::CRGBA> &colours);
+	const std::vector<NLMISC::CRGBA> &lightGroupColors() const { return m_LightGroupColors; }
+	/// The lightmaps a material of this view's driver draws at once: Direct3D 4 (its lightmap effects
+	/// take 1 to 4), OpenGL and OpenGL 3 256 (NL3D_DRV_MAX_LIGHTMAP).
+	uint lightmapsPerMaterial() const;
+	/// Texture set (multi bitmap) 0..7 on every instance, and on the ones added later.
+	void selectTextureSet(uint index);
+	uint textureSet() const { return m_TextureSet; }
+	/// The time the scene is animated at, in seconds; the timeline drives it.
+	void setAnimationTime(double seconds) { m_AnimationTime = seconds; }
+	double animationTime() const { return m_AnimationTime; }
+
+private:
+	struct SInstance
+	{
+		NLMISC::CSmartPtr<NL3D::IShape> Shape;
+		NLMISC::CMatrix Matrix;
+		std::string BankName;
+		NL3D::UInstance Instance;
+		bool Hidden = false;
+	};
+
+	bool createInstance(SInstance &entry);
+	void destroyInstance(SInstance &entry);
+	/// The name of a shape in the scene's shape bank: one per shape object, whatever its instances.
+	std::string bankName(NL3D::IShape *shape);
+	/// The shapes no instance shows any more leave the bank once it holds their last reference (the
+	/// bank caches a shape only when its instance goes with that reference, and the view keeps its own
+	/// while it deletes the instance: without this they would stay in the bank with their textures).
+	void releaseRetiredShapes();
+	void updateScale();
+	void applyLights();
+	void releaseLights();
+	void updateLightingReport();
+	/// Tells the driver the size of a window it did not create.
+	void notifyDriverSize();
+	void drawGrid();
+
+	NL3D::UDriver *m_Driver;
+	NL3D::UScene *m_Scene;
+	nlWindow m_Window;
+	TViewportDriver m_DriverType;
+	uint32 m_Width;
+	uint32 m_Height;
+
+	NL3D::CNavMouseListener m_Navigation;
+	NL3D::CFrustum m_Frustum;
+	NLMISC::CVector m_SceneCentre;
+	float m_SceneRadius;
+	bool m_ViewPlaced;
+
+	std::map<uint32, SInstance> m_Instances;
+	/// The bank name of each shape object in the bank, and the names whose shape no instance shows.
+	std::map<NL3D::IShape *, std::string> m_BankNames;
+	std::vector<std::string> m_Retired;
+	uint32 m_NextBankName = 1;
+	uint32 m_NextId;
+	uint32 m_TestObjectId;
+
+	SViewportOptions m_Options;
+	SLighting m_Lighting;
+	SLightingFrame m_LightingFrame;
+	SLightingReport m_LightingReport;
+	/// The point light models of the scene, by light id.
+	std::map<std::string, NL3D::UPointLight> m_PointLights;
+	std::vector<NLMISC::CRGBA> m_LightGroupColors;
+	uint m_TextureSet;
+	double m_AnimationTime;
+	/// The material of the grid's lines (with the driver)
+	NL3D::UMaterial m_GridMaterial;
+	/// The lines of the grid, a segment per step with the colours of their fade, made again when the layout or the
+	/// background changes (one draw for the whole grid).
+	NL3D::CVertexBuffer m_GridVertices;
+	NL3D::CIndexBuffer m_GridIndices;
+	uint32 m_GridSegments = 0;
+	float m_GridStep = 0.f;
+	float m_GridHalf = 0.f;
+	float m_GridRadius = 0.f;
+	NLMISC::CVector m_GridCentre;
+	NLMISC::CRGBA m_GridBackground;
+	void buildGrid();
+};
+
+#endif // NL_MATERIAL_EDITOR_VIEWPORT_CORE_H

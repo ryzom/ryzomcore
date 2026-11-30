@@ -8,6 +8,7 @@
  * flow, and the glTF writer loads once and feeds all of its process flows the same instance.
  * \author Jan Boon (Kaetemi)
  * \author Claude Fable 5
+ * \author Claude Opus 5.5
  */
 
 /*
@@ -35,13 +36,16 @@
 #include <nel/misc/types_nl.h>
 
 #include <string>
+#include <vector>
 
 namespace PIPELINE {
 namespace MAX {
 class CDllDirectory;
 class CClassDirectory3;
+class CConfig;
 class CScene;
 class CSceneClassRegistry;
+class CMaxDocument;
 }
 }
 
@@ -52,24 +56,70 @@ struct SLoadedMax
 	PIPELINE::MAX::CDllDirectory *Dll;
 	PIPELINE::MAX::CClassDirectory3 *Cd;
 	PIPELINE::MAX::CScene *Scene;
-	SLoadedMax() : Dll(nullptr)
+	/// Only with loadConfig: the parsed Config stream (scripted plugin definitions), NULL when
+	/// the file has none
+	PIPELINE::MAX::CConfig *Config;
+	/// Only with loadMaxDocument: the document the file was loaded through, which owns Dll, Cd
+	/// and Scene (they point into it) and saves the file; NULL otherwise
+	PIPELINE::MAX::CMaxDocument *Document;
+	/// Only with loadMaxDocument, when the document class did not take the file: why (the file is
+	/// loaded without a document, and cannot be saved)
+	std::string DocumentError;
+	SLoadedMax()
+	    : Dll(nullptr)
 	    , Cd(nullptr)
-	    , Scene(nullptr) { }
+	    , Scene(nullptr)
+	    , Config(nullptr)
+	    , Document(nullptr)
+	{
+	}
 };
 
-// One-time registry construction — the FULL class set (builtin + update1 + epoly + biped +
-// nelpatch). Chunks of unregistered classes parse as raw containers, so the superset is the
-// safe default for every tool (verified byte-stable corpus-wide when the tools that carried
-// partial lists moved here).
+// The library's registry of every class it types (PIPELINE::MAX::fullSceneClassRegistry), the
+// one the loads of the export toolchain parse against.
 PIPELINE::MAX::CSceneClassRegistry *sceneRegistry();
 
-// Load and parse a .max file's DllDirectory/ClassDirectory3/Scene streams (VersionUnknown).
-// Returns false and leaves lm empty on failure. Caller owns the pointers (or use
-// loadMaxFileCached).
-bool loadMaxFile(const std::string &path, SLoadedMax &lm);
+// Load and parse a .max file's DllDirectory/ClassDirectory3/Scene streams (VersionUnknown), and
+// with loadConfig its Config stream (the stored scripted plugin definitions, see
+// CConfig::findScriptClass). Returns false and leaves lm empty on failure. Caller owns the
+// pointers (or use loadMaxFileCached).
+bool loadMaxFile(const std::string &path, SLoadedMax &lm, bool loadConfig = false);
+
+// Load a .max file to edit and save it: through a PIPELINE::MAX::CMaxDocument (no Config), which
+// lm.Document owns along with the parsed streams. A file whose Scene does not rebuild byte for
+// byte loads with its document, whose save says why (CMaxDocument::isWritable). A file the
+// document class does not take (other entries than root streams, stream names it cannot keep, a
+// Scene that cannot be rebuilt) loads as loadMaxFile does, without a document: lm.DocumentError
+// says why, and it cannot be saved. Both print a warning. Returns false with err set when the
+// file cannot be read or parsed at all. Free with freeLoadedMax.
+bool loadMaxDocument(const std::string &path, SLoadedMax &lm, std::string &err);
+
+// Free what loadMaxFile or loadMaxDocument put in lm (not the struct itself) and clear it. Never
+// for the results of loadMaxFileCached (the cache owns those).
+void freeLoadedMax(SLoadedMax &lm);
 
 // Cached load, keyed by path (also caches failure). Used for XRef and interface files.
 SLoadedMax *loadMaxFileCached(const std::string &path);
+
+// Is this path's load in the cache (a success or a cached failure)?
+bool isCachedFile(const std::string &path);
+
+// The paths in the cache (successes and cached failures), in key order.
+void cachedFiles(std::vector<std::string> &paths);
+
+// Drops the cached load of one file, for a caller that has just written it. The path is compared
+// with the cache keys as a standardized path, case-insensitively on Windows. Returns the number of
+// entries dropped. Pointers the cache handed out for that file are invalid afterwards.
+uint dropCachedFile(const std::string &path);
+
+// Drops the cached loads whose file changed since it was read (size or modification time
+// differ, or the file appeared or disappeared). Returns the number of entries dropped. The
+// modification time has a resolution of one second: a caller that rewrites a file within the
+// second it was read uses dropCachedFile.
+uint dropChangedCachedFiles();
+
+// Drops every cached load.
+void clearCache();
 
 } /* namespace PMAXLOAD */
 

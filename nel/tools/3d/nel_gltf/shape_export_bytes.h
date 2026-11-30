@@ -40,7 +40,29 @@ namespace NL3D {
 	class IShape;
 }
 
+namespace NLMISC {
+class COFile;
+}
+
 namespace NLGLTF {
+
+/** The files of the export tools are written through a temporary file beside them ('<path>.tmp<n>'),
+ *	which takes the place of the file only when all of it is written: a failure leaves the file as it
+ *	was and no temporary file behind.
+ *
+ *	openOutputFile opens path so; false with the reason (the path, the system's reason, the remedy)
+ *	in err. Paths longer than the platform's classic limit (259 characters on Windows, the temporary
+ *	file's included) are not supported, and the reason says so.
+ */
+bool openOutputFile(NLMISC::COFile &file, const std::string &path, std::string *err);
+
+/// Closes a file openOutputFile opened, which then takes the place of path. False with the reason in
+/// err when what was written does not reach the disk or cannot take the place of path (a file open in
+/// another program): path is then as it was, and the temporary file is deleted.
+bool closeOutputFile(NLMISC::COFile &file, const std::string &path, std::string *err);
+
+/// The two around the bytes.
+bool writeOutputFile(const std::string &path, const std::vector<uint8> &bytes, std::string *err);
 
 /// Serialize a shape to the exact bytes the export pipeline writes for it: export-era stream
 /// flags (SerialOldPreferredMemory, saved/restored around the call), temp-file COFile route
@@ -50,7 +72,7 @@ namespace NLGLTF {
 /// rationale on each. Returns false with *err set on failure.
 bool shapeToExportFileBytes(NL3D::IShape *shape, std::vector<uint8> &out, std::string *err);
 
-/// shapeToExportFileBytes + write the bytes to outPath.
+/// shapeToExportFileBytes + write the bytes to outPath (writeOutputFile).
 bool writeShapeExportFile(NL3D::IShape *shape, const std::string &outPath, std::string *err);
 
 } /* namespace NLGLTF */

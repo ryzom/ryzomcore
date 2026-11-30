@@ -2,11 +2,13 @@
  * \file material_build.h
  * \brief NeL material construction from .max materials — the headless counterpart of
  * CExportNel::buildMaterials / buildAMaterial / buildATexture (plugin_max/nel_mesh_lib/
- * export_material.cpp). NeL Material (scripted plugin, classid (0x64c75fec, 0x222b9eb9))
- * parameters are read from its ParamBlock2 blocks through the script-version parameter
- * tables (v14 = the whole shape corpus); standard materials through the delegate's blocks.
+ * export_material.cpp). A NeL Material (scripted plugin, classid (0x64c75fec, 0x222b9eb9)) is
+ * read from its ParamBlock2 blocks into NLMTL::CMaterialParams through the parameter table of
+ * its script version (v14, v15), then built by the nel_material library; standard materials
+ * through the delegate's blocks.
  * \author Jan Boon (Kaetemi)
  * \author Claude Fable 5
+ * \author Claude Opus 5.5
  */
 
 /*
@@ -39,65 +41,19 @@
 
 #include "scene_lib.h"
 
+#include "../nel_material/material_params.h"
+#include "../nel_material/material_catalogue.h"
+#include "../nel_material/material_build.h"
+
 namespace MATBUILD {
 
 using namespace SCENELIB;
 
 #define MAX_MAX_TEXTURE 8
-#define UVGEN_MISSING (-1)
-#define UVGEN_REFLEXION (-2)
 
-// NeL material shader types (script iShaderType values)
-#define SHADER_NORMAL 1
-#define SHADER_BUMP 2
-#define SHADER_USER_COLOR 3
-#define SHADER_LIGHTMAP 4
-#define SHADER_SPECULAR 5
-#define SHADER_WATER 6
-#define SHADER_PER_PIXEL_LIGHTING 7
-#define SHADER_PER_PIXEL_LIGHTING_NO_SPEC 8
-
-// CExportNel::CMaterialDesc counterpart
-struct SMaterialDesc
-{
-	sint IndexInMaxMaterial;
-	sint IndexInMaxMaterialAlternative;
-	MAXMATH::Matrix3M UVMatrix;
-	float CropU, CropV, CropW, CropH;
-
-	SMaterialDesc()
-	{
-		IndexInMaxMaterial = UVGEN_MISSING;
-		IndexInMaxMaterialAlternative = UVGEN_MISSING;
-		UVMatrix = MAXMATH::Matrix3M::identity();
-		CropU = 0.f;
-		CropV = 0.f;
-		CropW = 1.f;
-		CropH = 1.f;
-	}
-};
-
-// CExportNel::CMaxMaterialInfo counterpart
-struct SMaterialInfo
-{
-	std::vector<SMaterialDesc> RemapChannel;
-	std::string MaterialName;
-	bool AlphaVertex;
-	uint8 UVRouting[MAX_MAX_TEXTURE];
-	bool ColorVertex;
-	uint AlphaVertexChannel;
-	bool TextureMatrixEnabled;
-
-	SMaterialInfo()
-	{
-		AlphaVertex = false;
-		ColorVertex = false;
-		AlphaVertexChannel = 0;
-		TextureMatrixEnabled = false;
-		for (uint i = 0; i < MAX_MAX_TEXTURE; i++)
-			UVRouting[i] = 0xff;
-	}
-};
+// The UV channel description and the mesh-side material record are the nel_material library's.
+typedef NLMTL::SMaterialDesc SMaterialDesc;
+typedef NLMTL::SMaterialInfo SMaterialInfo;
 
 // CExportNel::CMaxMeshBaseBuild counterpart
 struct SMaxMeshBaseBuild
@@ -128,8 +84,89 @@ bool hasMaterialWithShaderForVP(INode &node, NL3D::CMaterial::TShader &shader);
 void buildMaterials(std::vector<NL3D::CMaterial> &materials, SMaxMeshBaseBuild &maxBaseBuild, INode &node,
                     bool exportLighting);
 
+// One material scene object (not a Multi/Sub-Object) built as the exporter builds it: a NeL
+// material through its parameters, any other class through the Standard material path. The
+// material editor shows the result of the latter read-only.
+void buildSceneMaterial(NL3D::CMaterial &material, SMaterialInfo &materialInfo, CSceneClass *mtl, bool exportLighting);
+
+// Parameters a caller holds for NeL material scene objects (the material editor, for the materials
+// it edited): buildSceneMaterial builds such a material from them instead of reading the object,
+// hasMaterialWithShaderForVP reads its shader type from them, hasWaterMaterial its water flag and
+// the water shape builder its water values and textures. The exporters set no source.
+class IMaterialParamsSource
+{
+public:
+	virtual ~IMaterialParamsSource() { }
+	// The parameters to build the NeL material object from, NULL to read the object.
+	virtual const NLMTL::CMaterialParams *materialParams(CSceneClass *mtl) const = 0;
+};
+
+// The source the builds read until it is set again (NULL: none, the default). Process-wide, for the
+// thread that builds: MAXSHAPE::buildSceneShapes sets it from its options for one build.
+void setMaterialParamsSource(const IMaterialParamsSource *source);
+const IMaterialParamsSource *materialParamsSource();
+
 // Material name (0x4001 chunk on the material scene object, UTF-16)
 std::string materialName(CSceneClass *mtl);
+
+// Is this scene object a Multi/Sub-Object material?
+bool isMultiMaterial(CSceneClass *mtl);
+
+// The sub-materials of a Multi/Sub-Object as the build uses them: reference 0 is its ParamBlock2,
+// the references after it that are materials (superclass 0xc00) are the sub-materials, until the
+// count stored in the Multi (chunk 0x4002) is reached. When slots is not NULL it receives the slot
+// of each sub-material. Returns the stored count, which is larger than subs.size() when slots are
+// empty or do not hold materials.
+uint compactSubMaterials(CSceneClass *multi, std::vector<CSceneClass *> &subs, std::vector<sint> *slots);
+
+// Is this material scene object a NeL Material?
+bool isNelMaterialObject(CSceneClass *mtl);
+
+// The NeL Material script version of a material object (chunk 0x0010), 0 when absent.
+uint32 nelMaterialScriptVersion(CSceneClass *mtl);
+
+// Whether a material object is a NeL Material of a script version with a parameter table (14 and
+// 15): only those are built from their blocks. The others are built from their Standard delegate
+// (versions below 14) or as the default material, so the water, per-pixel lighting and texture
+// matrix reads take none of them for one.
+bool nelMaterialHasParamTable(CSceneClass *mtl);
+
+// Read a NeL Material (script version 14 or 15) into its parameter set: the stored constants, the
+// texmaps of all eight slots, and the animation tracks of the texture placement coordinates. A
+// parameter that is not a stored constant gets a note; its value is its controller's at tick 0
+// where nelControllerValueAt0 evaluates it, else the exporter's fallback. False, with the reason in
+// messages, for another class or script version. messages also receives the warnings of the read.
+bool extractNelMaterial(CSceneClass *mtl, NLMTL::CMaterialParams &params, std::vector<std::string> &messages);
+/// The parameters of a NeL Material as extractNelMaterial reads them, for a build that takes values of it
+/// (the water shape, the water and vertex program checks): the constants, the values at tick 0 of the
+/// controllers the extraction evaluates (Linear and Bezier Float, On/Off), each parameter's export fallback
+/// otherwise, so the build takes what the material editor shows and writes. False for a material of a
+/// script version without a parameter table, which is not built from its blocks, and for one the
+/// extraction cannot read.
+bool nelMaterialParamsAt0(CSceneClass *mtl, NLMTL::CMaterialParams &params);
+
+// The value at tick 0 of a NeL Material parameter that a controller drives, as the extraction reads
+// it: a boolean driven by an On/Off controller (the state before the first toggle, toggled by every
+// toggle at or before tick 0), or an integer, float or percent driven by a Linear or Bezier Float
+// controller (CControlKeyFramerBase::floatValueAt0; an integer is the nearest one). The flags derived
+// from the shader type are not evaluated: their stored animation is not kept in step with the
+// shader type in the files, and the exporter does not build from them. False for any other
+// parameter or controller (the extraction then uses the parameter's export fallback).
+bool nelControllerValueAt0(NLMTL::TParamId id, CSceneClass *controller, NLMTL::CParamValue &value);
+
+// The texmap fields of one texmap object as a texture slot of a NeL material reads them (kind,
+// name, files, placement, crop, tracks; the slot's enable and texgen flags are left as they are).
+// NULL gives an empty slot.
+void extractTexMapObject(CSceneClass *texmap, NLMTL::CTextureSlot &slot, std::vector<std::string> &messages);
+
+// The same from the material's decoded ParamBlock2 blocks (reference order) and script version;
+// the name is left empty.
+bool extractNelMaterialBlocks(const std::vector<SPB2Block> &blocks, uint32 version, NLMTL::CMaterialParams &params,
+    std::vector<std::string> &messages);
+
+// Positional id of a NeL Material parameter in the material's own script version; 0xffff for a
+// parameter the version does not have and for a version without a parameter table.
+uint16 nelParamIdFor(CSceneClass *mtl, NLMTL::TParamId id);
 
 } /* namespace MATBUILD */
 

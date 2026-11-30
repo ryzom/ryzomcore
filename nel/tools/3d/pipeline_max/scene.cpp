@@ -4,6 +4,7 @@
  * \date 2012-08-18 19:25GMT
  * \author Jan Boon (Kaetemi)
  * \author Claude Sonnet 5
+ * \author Claude Opus 5.5
  * CScene
  */
 
@@ -153,6 +154,11 @@ void CSceneClassContainer::parse(uint16 version, uint filter)
 		m_StorageObjectByIndex[i] = static_cast<CSceneClass *>(it->second);
 		++it;
 	}
+	// the index of each object, as build() makes it: findStorageIndex looks objects up in it (a tool asks it per
+	// node and material of a scene of thousands of objects)
+	m_StorageObjectToIndex.clear();
+	for (std::vector<CSceneClass *>::size_type i = 0; i < m_StorageObjectByIndex.size(); ++i)
+		m_StorageObjectToIndex[m_StorageObjectByIndex[i]] = (uint32)i;
 	CSceneClass *builtinScene = m_StorageObjectByIndex[m_StorageObjectByIndex.size() - 1];
 	nlassert(builtinScene);
 	m_BuiltinScene = dynamic_cast<BUILTIN::CSceneImpl *>(builtinScene);
@@ -191,8 +197,29 @@ CSceneClass *CSceneClassContainer::getByStorageIndex(uint32 index) const
 
 uint32 CSceneClassContainer::getOrCreateStorageIndex(CSceneClass *storageObject)
 {
-	// Temporary 'readonly' implementation, not modifying m_Chunks!
-	return m_StorageObjectToIndex[storageObject];
+	// Temporary 'readonly' implementation, not modifying m_Chunks! An object the container does
+	// not hold (one created in memory and referenced without being inserted) has no index: it
+	// must not silently become a reference to storage index 0.
+	std::map<CSceneClass *, uint32>::const_iterator it = m_StorageObjectToIndex.find(storageObject);
+	if (it == m_StorageObjectToIndex.end())
+	{
+		std::string msg = "Scene build: a reference points at an object that is not in the scene container ("
+		    + (storageObject ? (ucstring(storageObject->classDesc()->displayName()).toUtf8() + " " + storageObject->classDesc()->classId().toString()) : std::string("null"))
+		    + "); objects must be added to the container before they are referenced";
+		nlwarning("%s", msg.c_str());
+		throw EStorage(msg.c_str());
+	}
+	return it->second;
+}
+
+bool CSceneClassContainer::findStorageIndex(const CSceneClass *storageObject, uint32 &index) const
+{
+	// the index parse() made (the objects do not change until the next parse)
+	std::map<CSceneClass *, uint32>::const_iterator it = m_StorageObjectToIndex.find(const_cast<CSceneClass *>(storageObject));
+	if (it == m_StorageObjectToIndex.end())
+		return false;
+	index = it->second;
+	return true;
 }
 
 IStorageObject *CSceneClassContainer::createChunkById(uint16 id, bool container)

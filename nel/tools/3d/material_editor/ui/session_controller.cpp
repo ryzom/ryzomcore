@@ -1,0 +1,1530 @@
+/**
+ * \file session_controller.cpp
+ * \brief The scene open in the window: opening a file (replacing the scene that is open), the undo
+ * stack of the scene, the dirty mark, saving and reverting, the question about unsaved edits, a file
+ * changed on disk, the selection of nodes and materials, assigning materials, and the panels and the
+ * view bound to the scene.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+// before the NeL headers, which bring the X11 ones on Linux
+#include <QAction>
+#include <QComboBox>
+#include <QDesktopServices>
+#include <QDir>
+#include <QFileInfo>
+#include <QMessageBox>
+#include <QMimeData>
+#include <QProcess>
+#include <QPushButton>
+#include <QTimer>
+#include <QUndoGroup>
+#include <QUndoStack>
+#include <QUrl>
+
+#include "ui/session_controller.h"
+#include "doc/commands.h"
+#include "doc/user_folders.h"
+#include "editor_settings.h"
+#include "ui/lighting_controller.h"
+#include "ui/main_window.h"
+#include "ui/material_panel.h"
+#include "ui/materials_panel.h"
+#include "ui/model_formats.h"
+#include "ui/multi_sub_panel.h"
+#include "ui/sample_cache.h"
+#include "ui/scene_panel.h"
+#include "ui/scene_tree_model.h"
+#include "viewport/lightmap_preview.h"
+#include "viewport/scene_binding.h"
+#include "viewport/viewport_widget.h"
+#include "widgets/texture_select_dialog.h"
+#include "widgets/thumbnail_cache.h"
+
+#include <nel/misc/path.h>
+
+#include <nel/3d/material.h>
+
+#include <algorithm>
+#include <set>
+
+namespace {
+
+/// What the Select Texture dialog keeps between two uses, in the editor's settings.
+class CDialogSettings : public NLMTLUI::ITextureDialogSettings
+{
+public:
+	explicit CDialogSettings(CEditorSettings *settings)
+	    : m_Settings(settings)
+	{
+	}
+	QByteArray dialogGeometry() const override { return m_Settings->textureDialogGeometry(); }
+	void setDialogGeometry(const QByteArray &geometry) override { m_Settings->setTextureDialogGeometry(geometry); }
+	QString lastFolder() const override { return m_Settings->textureDialogFolder(); }
+	void setLastFolder(const QString &folder) override { m_Settings->setTextureDialogFolder(folder); }
+	QString lastGroup() const override { return m_Settings->textureDialogGroup(); }
+	void setLastGroup(const QString &group) override { m_Settings->setTextureDialogGroup(group); }
+
+private:
+	CEditorSettings *m_Settings;
+};
+
+QString fileNameOf(const QString &path)
+{
+	return QFileInfo(path).fileName();
+}
+
+QString cleanFile(const QString &path)
+{
+	return path.isEmpty() ? QString() : QDir::cleanPath(QFileInfo(QDir::fromNativeSeparators(path)).absoluteFilePath());
+}
+
+} // namespace
+
+CSessionController::CSessionController(CMainWindow *window, IDocumentSession *session, CEditorSettings *settings, QObject *parent)
+    : QObject(parent)
+    , m_Window(window)
+    , m_Session(session)
+    , m_Settings(settings)
+    , m_Chooser(this)
+{
+	m_Samples = new CSampleCache(this);
+	m_MultiSub = new CMultiSubPanel(m_Samples);
+	m_Window->setMultiSubContent(m_MultiSub);
+	m_Window->setMultiSubVisible(false);
+	m_Scene = new CSceneBinding(&m_Window->viewport()->core(), this);
+	m_Scene->setHighlightEnabled(m_Settings->highlightSelection());
+	// the lightmaps of the shown model, as the Lightmaps switch of the lighting asks
+	m_Lightmaps = new CLightmapPreview(m_Window->lighting(), m_Scene, &m_Window->viewport()->core(), this);
+	m_Window->lighting()->setLightmapPreview(m_Lightmaps);
+	connect(m_Scene, &CSceneBinding::documentShown, m_Lightmaps, &CLightmapPreview::setDocument);
+	connect(m_Lightmaps, &CLightmapPreview::changed, this, [this]() {
+		m_Window->setLightmapStatus(m_Lightmaps->enabled() ? m_Lightmaps->status().Text : QString());
+		updateViewLightmaps();
+		// the receivers whose calculation failed, on their nodes while the preview is on
+		std::map<quint32, QString> failed;
+		if (m_Lightmaps->enabled())
+		{
+			for (const SLightmapReceiverState &receiver : m_Lightmaps->receivers())
+				if (receiver.Status == "failed" && receiver.ViewNode != 0)
+					failed[receiver.ViewNode] = QString("Its lightmaps failed: %1").arg(receiver.Reason.isEmpty() ? QString("the lightmapper gave no reason") : receiver.Reason);
+		}
+		m_Window->scenePanel()->model()->setViewProblems(failed);
+	});
+	connect(m_Window->lighting(), &CLightingController::lightmapsChanged, this, &CSessionController::updateViewLightmaps);
+	m_Window->materialPanel()->rollouts()->setTextureChooser(this);
+	m_Window->materialsPanel()->setSamples(m_Samples);
+	m_Window->materialsPanel()->setPixelRatio(m_Window->devicePixelRatioF());
+
+	// samples are drawn with the view's driver, once it exists
+	CViewportWidget *viewport = m_Window->viewport();
+	if (viewport->isReady())
+		onDriverReady();
+	else if (!viewport->problem().isEmpty())
+		m_Samples->setUnavailable(QString("No sample is drawn: %1").arg(viewport->problem()));
+	connect(viewport, &CViewportWidget::driverReady, this, &CSessionController::onDriverReady);
+	// without a driver the samples say why, rather than wait
+	connect(viewport, &CViewportWidget::driverFailed, this, [this](const QString &message) { m_Samples->setUnavailable(QString("No sample is drawn: %1").arg(message)); });
+	connect(viewport, &CViewportWidget::frameStarted, m_Scene, &CSceneBinding::beforeFrame);
+	// the samples are drawn at the display scale of the window, which can change while it runs
+	connect(viewport, &CViewportWidget::pixelRatioChanged, this, [this](qreal ratio) { m_Window->materialsPanel()->setPixelRatio(ratio); });
+	connect(viewport, &CViewportWidget::clicked, this, &CSessionController::onViewClicked);
+	viewport->setDropHandler(
+	    QString::fromLatin1(CMaterialsPanel::DragMimeType), [this](const QPoint &pixel, const QMimeData *data, bool drop) { return viewDropAt(pixel, data, drop); },
+	    [this]() { endViewDrag(); });
+
+	connect(m_Session, &IDocumentSession::loadStarted, this, &CSessionController::onLoadStarted);
+	connect(m_Session, &IDocumentSession::loadProgress, this, &CSessionController::onLoadProgress);
+	connect(m_Session, &IDocumentSession::loadFinished, this, &CSessionController::onLoadFinished);
+	connect(m_Session, &IDocumentSession::loadFailed, this, &CSessionController::onLoadFailed);
+	connect(m_Session, &IDocumentSession::documentClosed, this, &CSessionController::onDocumentClosed);
+
+	// the Materials panel: a material of the file; the Multi/Sub-Object panel: a slot of the one shown
+	CMaterialsPanel *materials = m_Window->materialsPanel();
+	connect(materials, &CMaterialsPanel::materialSelected, this, [this](quint64 id) { onGridSelected(id); });
+	connect(materials, &CMaterialsPanel::selectionCleared, this, [this]() {
+		if (!m_Selecting)
+			onGridSelected(0);
+	});
+	connect(m_MultiSub, &CMultiSubPanel::subMaterialSelected, this, &CSessionController::onSubMaterialSelected);
+
+	// the Scene panel: the nodes of the scene
+	CScenePanel *nodes = m_Window->scenePanel();
+	connect(nodes, &CScenePanel::nodesSelected, this, &CSessionController::onTreeSelected);
+	connect(nodes, &CScenePanel::shownChanged, this, [this](const std::vector<quint32> &changed, bool shown) { setNodesShown(changed, shown); });
+	connect(nodes, &CScenePanel::materialDropped, this, [this](quint32 node, int primitive, quint64 material) {
+		QString error;
+		if (!assignTo(node, primitive, material, &error) && !error.isEmpty())
+			m_Window->showError(error);
+	});
+	connect(nodes, &CScenePanel::hint, this, [this](const QString &text) { m_Window->showHint(text, 6000); });
+	nodes->setShownQuery([this](quint32 node) { return isNodeShown(node); });
+	nodes->setDropChecker([this](quint32 node, int primitive, const QMimeData *data, QString &reason) {
+		IEditorScene *scene = activeScene();
+		const TMaterialId material = draggedMaterial(data);
+		if (!scene || material == 0)
+		{
+			reason = "Only a material of the Materials panel can be dropped on a node.";
+			return false;
+		}
+		return scene->canAssign(node, primitive, material, reason);
+	});
+
+	connect(m_Window, &CMainWindow::saveRequested, this, [this]() {
+		QString error;
+		if (!saveActive(error) && !error.isEmpty())
+			m_Window->showError(error);
+	});
+	connect(m_Window, &CMainWindow::revertRequested, this, [this]() {
+		QString error;
+		if (revertActive(UnsavedAsk, error) == RevertFailed && !error.isEmpty())
+			m_Window->showError(error);
+	});
+	connect(m_Window->assignAction(), &QAction::triggered, this, [this]() {
+		QString error;
+		if (!assignToSelection(assignableMaterial(), &error) && !error.isEmpty())
+			m_Window->showError(error);
+	});
+	connect(m_Window->removeMaterialAction(), &QAction::triggered, this, [this]() {
+		QString error;
+		if (!assignToSelection(0, &error) && !error.isEmpty())
+			m_Window->showError(error);
+	});
+	connect(m_Window->frameSelectionAction(), &QAction::triggered, this, [this]() {
+		QString error;
+		if (!frameSelection(&error))
+			m_Window->showHint(error, 5000);
+	});
+	connect(m_Window, &CMainWindow::windowActivated, this, &CSessionController::onWindowActivated);
+	connect(m_Window->materialPanel(), &CMaterialPanel::reloadRequested, this, [this]() {
+		QString error;
+		if (revertActive(UnsavedAsk, error) == RevertFailed && !error.isEmpty())
+			m_Window->showError(error);
+	});
+	connect(m_Window->materialPanel(), &CMaterialPanel::overwriteRequested, this, [this]() {
+		QString error;
+		if (!overwriteActive(error) && !error.isEmpty())
+			m_Window->showError(error);
+	});
+	connect(m_Window->materialPanel()->rollouts(), &CMaterialRollouts::hint, this, [this](const QString &text) { m_Window->showHint(text, 8000); });
+	// where a model keeps its NeL data: the choice is one undo step of the model, and the default of the
+	// next glTF that holds none
+	m_Session->setPreferredStorage(m_Settings->nelDataInFile());
+	connect(m_Window->materialPanel(), &CMaterialPanel::storageRequested, this, [this](bool inFile) {
+		QString error;
+		if (!chooseStorage(inFile, StorageChosenByUser, error) && !error.isEmpty())
+			m_Window->showError(error);
+	});
+	connect(m_Window->textureSetCombo(), QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+	    [this](int index) { m_Scene->setTextureSet((uint)qMax(0, index)); });
+	connect(m_Window->highlightAction(), &QAction::toggled, this, [this](bool on) {
+		m_Scene->setHighlightEnabled(on);
+		m_Settings->setHighlightSelection(on);
+	});
+	m_Window->highlightAction()->setChecked(m_Settings->highlightSelection());
+	connect(m_Window->playAction(), &QAction::toggled, m_Scene, &CSceneBinding::setAnimationPlaying);
+	connect(m_Scene, &CSceneBinding::animationAvailable, this, [this](bool available) {
+		QAction *play = m_Window->playAction();
+		if (!available && play->isChecked())
+			play->setChecked(false);
+		play->setEnabled(available);
+		play->setToolTip(available ? QString("Play the texture animations of the model") : QString("The model has no animation to play"));
+	});
+
+	updateActions();
+}
+
+CSessionController::~CSessionController()
+{
+	// no calculation runs while the view goes
+	m_Lightmaps->shutdown();
+	m_Window->lighting()->setLightmapPreview(nullptr);
+	m_Window->setLightmapStatus(QString());
+	m_Window->materialPanel()->setTarget(nullptr);
+	m_Window->materialPanel()->rollouts()->setTextureChooser(nullptr);
+	m_Window->materialsPanel()->setList(nullptr);
+	m_Window->materialsPanel()->setSamples(nullptr);
+	m_Window->scenePanel()->setScene(nullptr, nullptr);
+	m_Window->scenePanel()->setDropChecker(CScenePanel::TDropChecker());
+	m_Window->scenePanel()->setShownQuery(std::function<bool(quint32)>());
+	m_Window->viewport()->setDropHandler(QString(), CViewportWidget::TDropHandler(), std::function<void()>());
+	m_Scene->setDocument(nullptr);
+}
+
+void CSessionController::setTextureChooser(ITextureChooser *chooser)
+{
+	m_Chooser = chooser ? chooser : this;
+	m_Window->materialPanel()->rollouts()->setTextureChooser(m_Chooser);
+}
+
+void CSessionController::onDriverReady()
+{
+	CViewportWidget *viewport = m_Window->viewport();
+	m_Samples->setRenderer([viewport, this](TMaterialId id, int size, QImage &image, QString &error) -> bool {
+		if (!m_Active)
+		{
+			error = "No scene is open.";
+			return false;
+		}
+		NL3D::CMaterial material;
+		if (!m_Active->materials()->previewMaterial(id, material, error))
+			return false;
+		image = viewport->samples().renderImage(material, size, error);
+		return !image.isNull();
+	});
+	m_Scene->refreshMaterials();
+}
+
+bool CSessionController::sameFile(const QString &a, const QString &b) const
+{
+	if (a.isEmpty() || b.isEmpty())
+		return false;
+#ifdef Q_OS_WIN
+	return cleanFile(a).compare(cleanFile(b), Qt::CaseInsensitive) == 0;
+#else
+	return cleanFile(a) == cleanFile(b);
+#endif
+}
+
+// ---------------------------------------------------------------------------------------------
+// The scene
+
+void CSessionController::setSceneState(TSceneState state, const QString &detail)
+{
+	m_SceneState = state;
+	m_SceneDetail = detail;
+	emit sceneChanged();
+}
+
+bool CSessionController::openScene(const QString &path, TUnsavedEdits unsaved, QString *error, TRecentFiles recent)
+{
+	const QString clean = cleanFile(path);
+	const QFileInfo info(clean);
+	QString reason;
+	// the scene asked for again: as it is
+	if (sameFile(clean, m_ScenePath) && (m_SceneState == SceneOpen || m_SceneState == SceneLoading))
+		return true;
+	if (clean.isEmpty() || !info.isFile())
+		reason = QString("'%1' is not a file.").arg(QDir::toNativeSeparators(clean.isEmpty() ? path : clean));
+	else if (!isModelFileName(info.fileName()))
+		reason = QString("'%1' is not a model file: the editor opens %2 files.").arg(QDir::toNativeSeparators(clean), modelFileExtensions().join(", "));
+	else if (m_Projects && !m_Projects->checkFile(clean, reason) && reason.isEmpty())
+		reason = QString("'%1' is refused by the project rules, which give no reason.").arg(QDir::toNativeSeparators(clean));
+	if (!reason.isEmpty())
+	{
+		// the scene stays as it is
+		if (error)
+			*error = reason;
+		return false;
+	}
+	if (!closeScene(unsaved, error))
+		return false;
+	m_ScenePath = clean;
+	if (recent == RecentFilesAdd)
+		m_Window->addRecentFile(clean);
+	if (m_Projects && !m_Projects->useProjectOf(clean, reason))
+	{
+		setSceneState(SceneFailed, reason);
+		if (error)
+			*error = reason;
+		return false;
+	}
+	setSceneState(SceneLoading, "Opening");
+	m_Session->open(clean);
+	return true;
+}
+
+bool CSessionController::settleUnsavedEdits(TUnsavedEdits unsaved, QString *error)
+{
+	IEditorDocument *document = m_Session->document(m_ScenePath);
+	if (!document || !document->isDirty())
+		return true;
+	const QString name = fileNameOf(m_ScenePath);
+	if (unsaved == UnsavedDiscard)
+		return true;
+	if (unsaved == UnsavedRefuse)
+	{
+		if (error)
+			*error = QString("%1 has unsaved edits: save them (doc.save), undo them, or drop them (discard).").arg(name);
+		return false;
+	}
+	TCloseAnswer answer = CloseCancel;
+	if (m_CloseQuestion)
+	{
+		answer = m_CloseQuestion(QStringList() << name);
+	}
+	else
+	{
+		QMessageBox box(QMessageBox::Warning, "NeL Material Editor", QString("Save the edits of %1 before closing it?").arg(name), QMessageBox::NoButton,
+		    m_Window);
+		QPushButton *saveButton = box.addButton("Save", QMessageBox::AcceptRole);
+		QPushButton *discardButton = box.addButton("Discard", QMessageBox::DestructiveRole);
+		box.addButton(QMessageBox::Cancel);
+		box.exec();
+		if (box.clickedButton() == saveButton)
+			answer = CloseSaveAll;
+		else if (box.clickedButton() == discardButton)
+			answer = CloseDiscard;
+	}
+	if (answer == CloseCancel)
+	{
+		if (error)
+			error->clear();
+		return false;
+	}
+	if (answer == CloseDiscard)
+		return true;
+	QString saveError;
+	if (!saveDocument(document, saveError))
+	{
+		if (error)
+			*error = saveError;
+		return false;
+	}
+	return true;
+}
+
+bool CSessionController::closeScene(TUnsavedEdits unsaved, QString *error)
+{
+	if (m_ScenePath.isEmpty())
+		return true;
+	if (!settleUnsavedEdits(unsaved, error))
+		return false;
+	const QString path = m_ScenePath;
+	activate(nullptr);
+	m_ScenePath.clear();
+	// a load that runs goes on in its thread, unseen (NLMTLDOC::CSession::close)
+	m_Session->close(path);
+	setSceneState(SceneNone, QString());
+	updateActions();
+	return true;
+}
+
+void CSessionController::onLoadStarted(const QString &path)
+{
+	if (!sameFile(path, m_ScenePath))
+		return;
+	setSceneState(SceneLoading, "Opening");
+	m_Window->showHint(QString("Opening %1...").arg(fileNameOf(path)));
+}
+
+void CSessionController::onLoadProgress(const QString &path, const QString &message)
+{
+	if (!sameFile(path, m_ScenePath))
+		return;
+	if (m_SceneState != SceneOpen)
+		setSceneState(SceneLoading, message);
+	m_Window->showHint(QString("%1: %2").arg(fileNameOf(path), message));
+	// a revert loads: the scene takes no assignment until it is done
+	forgetAssignChecks();
+	updateActions();
+}
+
+void CSessionController::onLoadFinished(const QString &path)
+{
+	// a model that is closed tells nothing more: what ends is the scene's load
+	if (!sameFile(path, m_ScenePath))
+		return;
+	IEditorDocument *document = m_Session->document(path);
+	if (!document)
+	{
+		onLoadFailed(path, "The session reported the model open, but has no document for it.");
+		return;
+	}
+	adopt(document);
+	// the panels on the model first: the window shows the view for an open scene with its document
+	activate(document);
+	setSceneState(SceneOpen, QString());
+	// what is wrong with the model as a whole, in one line (no dialog per texture)
+	const QString summary = document->loadSummary();
+	m_Window->showHint(QString("%1 open").arg(fileNameOf(path)), 5000);
+	if (!summary.isEmpty())
+		m_Window->showError(summary);
+}
+
+void CSessionController::onLoadFailed(const QString &path, const QString &reason)
+{
+	if (!sameFile(path, m_ScenePath))
+		return;
+	m_Window->showError(QString("%1 cannot be opened: %2").arg(fileNameOf(path), reason));
+	// the shown model whose revert failed: shown no more, as a model that failed to open
+	activate(nullptr);
+	setSceneState(SceneFailed, reason);
+	updateActions();
+}
+
+void CSessionController::onDocumentClosed(const QString &path)
+{
+	// the open scene closed by the session itself (not by Close Scene, which lets go of it first): no scene
+	if (m_SceneState == SceneOpen && sameFile(path, m_ScenePath))
+	{
+		activate(nullptr);
+		m_ScenePath.clear();
+		setSceneState(SceneNone, QString());
+	}
+	// the stacks of the models that left the session leave the undo group (one whose load still runs in its
+	// thread is deleted later)
+	QUndoGroup *group = m_Window->undoGroup();
+	QList<QUndoStack *> kept;
+	for (IEditorDocument *document : m_Session->documents())
+		kept << document->undoStack();
+	for (QUndoStack *stack : group->stacks())
+	{
+		if (!kept.contains(stack))
+			group->removeStack(stack);
+	}
+	if (!m_Active)
+		activate(nullptr);
+	updateActions();
+}
+
+void CSessionController::adopt(IEditorDocument *document)
+{
+	QUndoGroup *group = m_Window->undoGroup();
+	QUndoStack *stack = document->undoStack();
+	if (!stack || group->stacks().contains(stack))
+		return;
+	group->addStack(stack);
+	QPointer<IEditorDocument> guarded(document);
+	connect(stack, &QUndoStack::cleanChanged, this, [this, guarded]() {
+		if (guarded)
+			updateDirty(guarded);
+	});
+	connect(stack, &QUndoStack::indexChanged, this, [this, guarded, stack]() {
+		// the default the user's choices of the storage place give follows their undo and redo
+		followStorageChoices(stack);
+		if (guarded && guarded == m_Active)
+			updateActions();
+	});
+	connect(document, &IEditorDocument::diskStateChanged, this, [this, guarded]() {
+		if (guarded && guarded == m_Active)
+			updateDiskBar();
+		// read-only or writable again: the assignments may be taken or refused now
+		forgetAssignChecks();
+		updateActions();
+	});
+	// materials added, removed or restructured: the answers of the assignment check are asked again
+	connect(document->materials(), &IMaterialList::listChanged, this, [this, guarded]() {
+		if (!guarded || guarded != m_Active)
+			return;
+		forgetAssignChecks();
+		updateAssignActions();
+	});
+	connect(document, &IEditorDocument::contentReplaced, this, [this, guarded]() {
+		if (!guarded)
+			return;
+		// a revert or a reload is done: the model's mark, and the panels on its new content
+		updateDirty(guarded);
+		m_Window->showHint(QString("%1 loaded again from disk").arg(fileNameOf(guarded->path())), 5000);
+		if (guarded == m_Active)
+			activate(guarded);
+	});
+	connect(document, &IEditorDocument::storageChanged, this, [this, guarded]() {
+		if (!guarded || guarded != m_Active)
+			return;
+		updateStorage();
+		// the tooltip of Save names the files a save writes
+		updateActions();
+	});
+	// what a save said, whoever saved (Save, the control endpoint), and its end at a revert
+	connect(document, &IEditorDocument::saveNotesChanged, this, [this, guarded]() {
+		if (guarded && guarded == m_Active)
+			m_Window->materialPanel()->setSaveNotes(guarded->saveNotes());
+	});
+	if (IEditorScene *scene = document->scene())
+	{
+		connect(scene, &IEditorScene::selectionChanged, this, [this, guarded]() {
+			if (guarded && guarded == m_Active)
+				onSceneSelectionChanged();
+		});
+		connect(scene, &IEditorScene::currentMaterialChanged, this, [this, guarded](TMaterialId id) {
+			if (guarded && guarded == m_Active)
+				onCurrentMaterialChanged(id);
+		});
+		connect(scene, &IEditorScene::assignmentChanged, this, [this, guarded]() {
+			if (guarded && guarded == m_Active)
+				onAssignmentChanged();
+		});
+	}
+	connect(document, &QObject::destroyed, this, [this]() { updateActions(); });
+}
+
+void CSessionController::activate(IEditorDocument *document)
+{
+	endViewDrag();
+	m_Active = document;
+	m_Edited = 0;
+	m_Selected = 0;
+	forgetAssignChecks();
+	m_Samples->clear();
+	m_Window->materialPanel()->setTarget(nullptr);
+	m_MultiSub->setMaterial(nullptr, 0);
+	m_Window->setMultiSubVisible(false);
+	m_Selecting = true;
+	m_Window->materialsPanel()->setList(document ? document->materials() : nullptr);
+	m_Window->scenePanel()->setScene(document ? document->scene() : nullptr, document ? document->materials() : nullptr);
+	m_Selecting = false;
+	m_Scene->setDocument(document);
+	if (document)
+	{
+		m_Window->undoGroup()->setActiveStack(document->undoStack());
+		document->checkDisk();
+	}
+	else
+	{
+		m_Window->undoGroup()->setActiveStack(nullptr);
+	}
+	m_Window->setDocumentTitle(document ? document->path() : QString(), document && document->isDirty());
+	m_Window->materialPanel()->setSaveNotes(document ? document->saveNotes() : QStringList());
+	updateStorage();
+	updateDiskBar();
+	updateViewLightmaps();
+	// the selection the model keeps (a reload starts without one)
+	if (IEditorScene *scene = activeScene())
+	{
+		if (!scene->selectedNodes().empty())
+			onSceneSelectionChanged();
+		if (scene->currentMaterial() != 0)
+			onCurrentMaterialChanged(scene->currentMaterial());
+	}
+	updateActions();
+}
+
+void CSessionController::updateStorage()
+{
+	m_Window->materialPanel()->setStorage(m_Active ? m_Active->storageState() : IEditorDocument::SStorageState());
+}
+
+void CSessionController::updateViewLightmaps()
+{
+	if (!m_Active)
+		return;
+	QString unavailable;
+	const bool available = m_Lightmaps->available(&unavailable);
+	m_Active->setViewLightmaps(available && m_Window->lighting()->lighting().Lightmaps, available ? QString() : unavailable);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Materials
+
+void CSessionController::onGridSelected(TMaterialId id)
+{
+	if (m_Selecting)
+		return;
+	IMaterialList *list = m_Active ? m_Active->materials() : nullptr;
+	SMaterialEntry entry;
+	if (!list || id == 0 || !list->entry(id, entry))
+	{
+		m_Selected = 0;
+		m_MultiSub->setMaterial(nullptr, 0);
+		m_Window->setMultiSubVisible(false);
+		m_Window->scenePanel()->setMarkedMaterial(0);
+		setEdited(0);
+		updateAssignActions();
+		return;
+	}
+	m_Selected = id;
+	// the material becomes the current one of the model; the selection of nodes stays, the Scene panel marks
+	// the nodes that use it
+	if (IEditorScene *scene = activeScene())
+	{
+		const bool following = m_FollowingSelection;
+		m_FollowingSelection = true;
+		scene->setCurrentMaterial(id);
+		m_FollowingSelection = following;
+	}
+	m_Window->scenePanel()->setMarkedMaterial(id);
+	updateAssignActions();
+	if (entry.Kind == SMaterialEntry::KindMultiSub)
+	{
+		m_MultiSub->setMaterial(list, id);
+		m_Window->setMultiSubVisible(true);
+		// the first slot that holds a material
+		const QVector<SSubMaterialSlot> slots_ = list->subMaterials(id);
+		for (const SSubMaterialSlot &slot : slots_)
+		{
+			if (slot.Material != 0)
+			{
+				m_MultiSub->setSelectedSlot(slot.Slot);
+				setEdited(slot.Material);
+				return;
+			}
+		}
+		setEdited(0);
+		return;
+	}
+	if (entry.Parent != 0)
+	{
+		// a sub-material in a slot of its own: its Multi/Sub-Object panel shows its place
+		if (m_MultiSub->material() != entry.Parent)
+			m_MultiSub->setMaterial(list, entry.Parent);
+		m_Window->setMultiSubVisible(true);
+		m_MultiSub->setSelectedSlot(entry.ParentSlot);
+		setEdited(id);
+		return;
+	}
+	m_MultiSub->setMaterial(nullptr, 0);
+	m_Window->setMultiSubVisible(false);
+	setEdited(id);
+}
+
+void CSessionController::onSubMaterialSelected(TMaterialId id, int slot)
+{
+	Q_UNUSED(slot);
+	setEdited(id);
+}
+
+void CSessionController::setEdited(TMaterialId id)
+{
+	m_Edited = id;
+	IMaterialEditTarget *target = (m_Active && id != 0) ? m_Active->materials()->editTarget(id) : nullptr;
+	m_Window->materialPanel()->setTarget(target);
+	if (!m_FollowingSelection)
+		m_Scene->flash(id);
+}
+
+bool CSessionController::selectMaterial(TMaterialId id)
+{
+	if (!m_Active)
+		return false;
+	IMaterialList *list = m_Active->materials();
+	SMaterialEntry entry;
+	if (!list->entry(id, entry))
+		return false;
+	CMaterialsPanel *panel = m_Window->materialsPanel();
+	if (panel->hasMaterial(id))
+	{
+		m_Selecting = true;
+		panel->selectMaterial(id);
+		m_Selecting = false;
+		if (m_Selected != id || m_Edited == 0)
+			onGridSelected(id);
+		return true;
+	}
+	return false;
+}
+
+TMaterialId CSessionController::findMaterial(const QString &name) const
+{
+	if (!m_Active)
+		return 0;
+	IMaterialList *list = m_Active->materials();
+	const QVector<TMaterialId> top = list->topLevel();
+	for (TMaterialId id : top)
+	{
+		SMaterialEntry entry;
+		if (list->entry(id, entry) && entry.Name == name)
+			return id;
+	}
+	for (TMaterialId id : top)
+	{
+		const QVector<SSubMaterialSlot> slots_ = list->subMaterials(id);
+		for (const SSubMaterialSlot &slot : slots_)
+		{
+			SMaterialEntry entry;
+			if (slot.Material != 0 && list->entry(slot.Material, entry) && entry.Name == name)
+				return slot.Material;
+		}
+	}
+	for (TMaterialId id : list->allMaterials())
+	{
+		SMaterialEntry entry;
+		if (list->entry(id, entry) && entry.Name == name)
+			return id;
+	}
+	return 0;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Nodes
+
+void CSessionController::selectNodes(const std::vector<quint32> &nodes, TMaterialId material)
+{
+	if (IEditorScene *scene = activeScene())
+		scene->selectNodes(nodes, material);
+}
+
+void CSessionController::onTreeSelected(const std::vector<quint32> &nodes)
+{
+	if (m_FollowingSelection)
+		return;
+	// the tree has the selection already: it is not set into it again while the tree tells it (a drag over its rows
+	// goes on, the rows stay where they are)
+	m_SelectingInTree = true;
+	selectNodes(nodes);
+	m_SelectingInTree = false;
+}
+
+void CSessionController::onSceneSelectionChanged()
+{
+	IEditorScene *scene = activeScene();
+	if (!scene)
+		return;
+	forgetAssignChecks();
+	if (!m_SelectingInTree)
+	{
+		m_FollowingSelection = true;
+		m_Window->scenePanel()->showSelection(scene->selectedNodes());
+		m_FollowingSelection = false;
+	}
+	// the selected nodes flash in the view (View > Highlight Selection)
+	m_Scene->flashNodes(selectedViewNodes());
+	updateAssignActions();
+	const std::vector<quint32> selected = scene->selectedNodes();
+	if (selected.size() == 1)
+	{
+		const NLMTLDOC::SSceneNode *n = scene->node(selected.front());
+		if (n)
+			m_Window->showHint(QString("%1 (%2)").arg(n->Name.isEmpty() ? QString("(no name)") : n->Name, n->ClassName), 4000);
+	}
+	else if (selected.size() > 1)
+	{
+		m_Window->showHint(QString("%1 nodes selected").arg(selected.size()), 4000);
+	}
+}
+
+void CSessionController::onCurrentMaterialChanged(TMaterialId id)
+{
+	if (m_FollowingSelection)
+		return;
+	forgetAssignChecks();
+	// the material of the selected node (the sub-material of a picked face) in the Materials panel and the
+	// Material panel; the selection of nodes stays
+	m_FollowingSelection = true;
+	if (id == 0)
+	{
+		m_Selecting = true;
+		m_Window->materialsPanel()->clearSelection();
+		m_Selecting = false;
+		m_Selected = 0;
+		m_Window->scenePanel()->setMarkedMaterial(0);
+		m_MultiSub->setMaterial(nullptr, 0);
+		m_Window->setMultiSubVisible(false);
+		setEdited(0);
+	}
+	else
+	{
+		selectMaterial(id);
+	}
+	m_FollowingSelection = false;
+	updateAssignActions();
+}
+
+void CSessionController::onAssignmentChanged()
+{
+	forgetAssignChecks();
+	// a material a node takes or leaves may move between the sections of the Materials panel: made again only then
+	m_Selecting = true;
+	m_Window->materialsPanel()->refreshUses();
+	m_Selecting = false;
+	updateAssignActions();
+}
+
+QVector<quint32> CSessionController::selectedViewNodes() const
+{
+	QVector<quint32> views;
+	IEditorScene *scene = activeScene();
+	if (!scene)
+		return views;
+	for (quint32 node : scene->selectedNodes())
+	{
+		// a LOD with the multi-LOD shape it is part of, as the document says
+		for (quint32 view : scene->viewNodes(node, true))
+		{
+			if (!views.contains(view))
+				views.append(view);
+		}
+	}
+	return views;
+}
+
+void CSessionController::onViewClicked(const QPoint &pixel, Qt::KeyboardModifiers modifiers)
+{
+	clickView(pixel, (modifiers & Qt::ControlModifier) != 0);
+}
+
+void CSessionController::clickView(const QPoint &pixel, bool toggle)
+{
+	IEditorScene *scene = activeScene();
+	quint32 view = 0;
+	uint index = 0;
+	TMaterialId material = 0;
+	const bool hit = m_Scene->pickPlace(pixel.x(), pixel.y(), view, index, material);
+	if (!scene)
+	{
+		// a model without a node tree: the material under the cursor
+		if (hit && material != 0)
+			selectMaterial(material);
+		return;
+	}
+	const quint32 node = hit ? scene->nodeOfViewNode(view) : 0;
+	std::vector<quint32> selection = scene->selectedNodes();
+	if (node == 0)
+	{
+		// empty space clears the selection; with Ctrl it keeps it
+		if (!toggle)
+			scene->selectNodes(std::vector<quint32>());
+		return;
+	}
+	if (toggle)
+	{
+		// a node added makes the sub-material of its face current; one taken away leaves the current material
+		const std::vector<quint32>::iterator it = std::find(selection.begin(), selection.end(), node);
+		const bool adding = it == selection.end();
+		if (adding)
+			selection.push_back(node);
+		else
+			selection.erase(it);
+		scene->selectNodes(selection, adding ? material : 0);
+		return;
+	}
+	scene->selectNodes(std::vector<quint32>(1, node), material);
+	SMaterialEntry entry;
+	if (material != 0 && m_Active->materials()->entry(material, entry))
+		m_Window->showHint(QString("%1: %2 (%3)").arg(scene->node(node)->Name, entry.Name, SMaterialEntry::kindName(entry.Kind)), 4000);
+}
+
+bool CSessionController::frameSelection(QString *error)
+{
+	const QVector<quint32> views = selectedViewNodes();
+	if (views.isEmpty())
+	{
+		if (error)
+			*error = activeScene() && !activeScene()->selectedNodes().empty() ? QString("The selected nodes draw nothing in the view to frame.")
+			                                                                  : QString("No node is selected: select nodes in the Scene panel or in the view.");
+		return false;
+	}
+	NLMISC::CAABBox box;
+	if (!m_Scene->boundsOfNodes(views, box))
+	{
+		if (error)
+			*error = "The selected nodes draw nothing in the view to frame.";
+		return false;
+	}
+	m_Window->viewport()->core().frameBox(box);
+	return true;
+}
+
+void CSessionController::setNodesShown(const std::vector<quint32> &nodes, bool shown)
+{
+	IEditorScene *scene = activeScene();
+	if (!scene)
+		return;
+	for (quint32 node : nodes)
+	{
+		for (quint32 view : scene->viewNodes(node, false))
+			m_Scene->setNodeVisible(view, shown);
+	}
+	m_Window->scenePanel()->refreshShown();
+}
+
+bool CSessionController::isNodeShown(quint32 node) const
+{
+	IEditorScene *scene = activeScene();
+	if (!scene)
+		return true;
+	const QVector<quint32> views = scene->viewNodes(node, false);
+	bool shown = views.isEmpty();
+	for (quint32 view : views)
+		shown = shown || m_Scene->isNodeVisible(view);
+	return shown;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Assignment
+
+TMaterialId CSessionController::assignableMaterial() const
+{
+	if (m_Selected != 0)
+		return m_Selected;
+	IEditorScene *scene = activeScene();
+	return scene ? scene->currentMaterial() : 0;
+}
+
+void CSessionController::forgetAssignChecks()
+{
+	m_AssignCheck.Known = false;
+	m_RemoveCheck.Known = false;
+}
+
+bool CSessionController::canAssignToSelection(TMaterialId material, QString &reason) const
+{
+	SAssignCheck &check = material == 0 ? m_RemoveCheck : m_AssignCheck;
+	if (check.Known && check.Material == material)
+	{
+		reason = check.Reason;
+		return check.Allowed;
+	}
+	check.Known = true;
+	check.Material = material;
+	check.Allowed = false;
+	check.Reason.clear();
+	IEditorScene *scene = activeScene();
+	SMaterialEntry entry;
+	if (!scene)
+	{
+		check.Reason = m_Active ? QString("This model has no node tree to assign materials in.") : QString("No scene is open.");
+	}
+	else if (scene->selectedNodes().empty())
+	{
+		check.Reason = "No node is selected: select nodes in the Scene panel or in the view.";
+	}
+	else if (material != 0 && !m_Active->materials()->entry(material, entry))
+	{
+		check.Reason = "No material is selected: select one in the Materials panel.";
+	}
+	else
+	{
+		// every selected node, each answer once (the document indexes what it looks up)
+		const std::vector<quint32> nodes = scene->selectedNodes();
+		int refused = 0;
+		QString first;
+		for (quint32 node : nodes)
+		{
+			QString why;
+			if (scene->canAssign(node, -1, material, why))
+				continue;
+			if (refused++ == 0)
+			{
+				const NLMTLDOC::SSceneNode *n = scene->node(node);
+				first = QString("'%1' cannot take it: %2").arg(n ? n->Name : QString::number(node), why);
+			}
+		}
+		check.Allowed = refused == 0;
+		if (refused == 1)
+			check.Reason = first;
+		else if (refused > 1)
+			check.Reason = QString("%1 of the %2 selected nodes cannot take it; the first: %3").arg(refused).arg(nodes.size()).arg(first);
+	}
+	reason = check.Reason;
+	return check.Allowed;
+}
+
+void CSessionController::updateAssignActions()
+{
+	QAction *assign = m_Window->assignAction();
+	QAction *remove = m_Window->removeMaterialAction();
+	const TMaterialId material = assignableMaterial();
+	SMaterialEntry entry;
+	const QString name = m_Active && material != 0 && m_Active->materials()->entry(material, entry) ? entry.Name : QString();
+	QString reason;
+	const bool assignable = material != 0 && canAssignToSelection(material, reason);
+	if (material == 0 && reason.isEmpty())
+		reason = activeScene() ? QString("No material is selected: select one in the Materials panel.") : QString("No scene is open.");
+	assign->setEnabled(assignable);
+	assign->setText(name.isEmpty() ? QString("&Assign to Selection") : QString("&Assign '%1' to Selection").arg(QString(name).replace('&', "&&")));
+	assign->setToolTip(assignable ? QString("Assign '%1' to the selected nodes (one undo step)").arg(name) : reason);
+	QString removeReason;
+	const bool removable = canAssignToSelection(0, removeReason);
+	remove->setEnabled(removable);
+	remove->setToolTip(removable ? QString("Take the material away from the selected nodes (one undo step)") : removeReason);
+}
+
+bool CSessionController::assignToSelection(TMaterialId material, QString *error)
+{
+	IEditorScene *scene = activeScene();
+	QString reason;
+	if (!canAssignToSelection(material, reason))
+	{
+		if (error)
+			*error = reason;
+		return false;
+	}
+	QString why;
+	if (!scene->assign(scene->selectedNodes(), material, -1, why))
+	{
+		if (error)
+			*error = why;
+		return false;
+	}
+	if (QUndoStack *stack = m_Active->undoStack())
+		m_Window->showHint(stack->undoText(), 5000);
+	return true;
+}
+
+bool CSessionController::assignTo(quint32 node, int primitive, TMaterialId material, QString *error)
+{
+	IEditorScene *scene = activeScene();
+	if (!scene)
+	{
+		if (error)
+			*error = "No scene is open.";
+		return false;
+	}
+	QString why;
+	if (!scene->canAssign(node, primitive, material, why) || !scene->assign(std::vector<quint32>(1, node), material, primitive, why))
+	{
+		const NLMTLDOC::SSceneNode *n = scene->node(node);
+		if (error)
+			*error = QString("'%1' cannot take it: %2").arg(n ? n->Name : QString::number(node), why);
+		return false;
+	}
+	if (QUndoStack *stack = m_Active->undoStack())
+		m_Window->showHint(stack->undoText(), 5000);
+	return true;
+}
+
+TMaterialId CSessionController::draggedMaterial(const QMimeData *data) const
+{
+	if (!data || !m_Active)
+		return 0;
+	TMaterialId id = 0;
+	if (!CMaterialsPanel::materialOfDrag(data, m_Active->materials(), id))
+		return 0;
+	return id;
+}
+
+bool CSessionController::viewDropAt(const QPoint &pixel, const QMimeData *data, bool drop)
+{
+	IEditorScene *scene = activeScene();
+	const TMaterialId material = draggedMaterial(data);
+	if (!scene || material == 0)
+		return false;
+	// what is drawn where, read once per drag: the cursor moves over it without drawing the scene again
+	if (m_DropPick.empty())
+	{
+		std::vector<CSceneBinding::SPickCode> codes;
+		if (!m_Scene->pickMap(m_DropPick, m_DropPickWidth, m_DropPickHeight, codes))
+			return false;
+		m_DropPlaces.clear();
+		for (const CSceneBinding::SPickCode &code : codes)
+		{
+			SPickPlace place;
+			place.ViewNode = code.Node;
+			place.Index = code.Index;
+			m_DropPlaces.push_back(place);
+		}
+	}
+	quint32 view = 0;
+	uint index = 0;
+	if (pixel.x() >= 0 && pixel.y() >= 0 && (uint)pixel.x() < m_DropPickWidth && (uint)pixel.y() < m_DropPickHeight)
+	{
+		const quint32 code = m_DropPick[(size_t)pixel.y() * m_DropPickWidth + pixel.x()];
+		if (code >= 1 && code <= m_DropPlaces.size())
+		{
+			view = m_DropPlaces[code - 1].ViewNode;
+			index = m_DropPlaces[code - 1].Index;
+		}
+	}
+	const quint32 node = view ? scene->nodeOfViewNode(view) : 0;
+	if (node == 0)
+	{
+		if (m_DropViewNode != 0)
+			m_Scene->clearHeldHighlight();
+		m_DropViewNode = 0;
+		m_Window->showHint("Drop the material on a surface of the scene", 3000);
+		return false;
+	}
+	// a primitive of an import: the surface picked is a material index of the node's shape, its primitive
+	const NLMTLDOC::SSceneNode *n = scene->node(node);
+	const int primitive = n && n->Primitives.size() > 1 && index < n->Primitives.size() ? (int)index : -1;
+	QString reason;
+	const bool allowed = scene->canAssign(node, primitive, material, reason);
+	if (view != m_DropViewNode)
+	{
+		m_DropViewNode = view;
+		m_Scene->setHeldHighlight(scene->viewNodes(node, true));
+	}
+	const QString target = primitive >= 0 ? QString("primitive %1 of '%2'").arg(primitive + 1).arg(n->Name) : QString("'%1'").arg(n->Name);
+	SMaterialEntry entry;
+	const QString name = m_Active->materials()->entry(material, entry) && !entry.Name.isEmpty() ? entry.Name : QString("(no name)");
+	if (!drop)
+	{
+		m_Window->showHint(allowed ? QString("Drop to assign '%1' to %2").arg(name, target) : QString("%1 cannot take '%2': %3").arg(target, name, reason), 3000);
+		return allowed;
+	}
+	endViewDrag();
+	if (!allowed)
+	{
+		m_Window->showHint(QString("%1 cannot take '%2': %3").arg(target, name, reason), 6000);
+		return false;
+	}
+	QString error;
+	if (!assignTo(node, primitive, material, &error))
+	{
+		m_Window->showError(error);
+		return false;
+	}
+	return true;
+}
+
+void CSessionController::endViewDrag()
+{
+	if (m_DropViewNode != 0)
+		m_Scene->clearHeldHighlight();
+	m_DropViewNode = 0;
+	m_DropPick.clear();
+	m_DropPlaces.clear();
+	m_DropPickWidth = m_DropPickHeight = 0;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Saving
+
+void CSessionController::updateDirty(IEditorDocument *document)
+{
+	const bool dirty = document->isDirty();
+	if (document == m_Active)
+	{
+		m_Window->setDocumentTitle(document->path(), dirty);
+		// Overwrite needs edits to write
+		updateDiskBar();
+	}
+	updateActions();
+}
+
+void CSessionController::updateActions()
+{
+	QAction *save = m_Window->saveAction();
+	QAction *revert = m_Window->revertAction();
+	QAction *close = m_Window->closeSceneAction();
+	QString reason;
+	if (!m_Active)
+	{
+		save->setEnabled(false);
+		save->setToolTip(m_SceneState == SceneLoading ? QString("Save the materials of the scene (it is being opened)") : QString("Save the materials of the scene (no scene is open)"));
+		revert->setEnabled(false);
+		revert->setToolTip(m_SceneState == SceneLoading ? QString("Load the scene again from disk (it is being opened)") : QString("Load the scene again from disk (no scene is open)"));
+	}
+	else if (!m_Active->canSave(reason))
+	{
+		save->setEnabled(false);
+		save->setToolTip(QString("This scene cannot be saved: %1").arg(reason));
+	}
+	else
+	{
+		save->setEnabled(m_Active->isDirty());
+		// a glTF whose NeL data is in its sidecar: the assignments go into the model file
+		const QString targets = m_Active->storageState().Targets;
+		save->setToolTip((m_Active->isDirty() ? QString("Save the materials of %1").arg(fileNameOf(m_Active->path()))
+		                                      : QString("%1 has no unsaved edits").arg(fileNameOf(m_Active->path())))
+		    + (targets.isEmpty() ? QString() : QString("\n") + targets));
+	}
+	if (m_Active)
+	{
+		const bool loading = m_Session->isLoading(m_Active->path());
+		const bool revertable = !loading && (m_Active->isDirty() || m_Active->isChangedOnDisk());
+		revert->setEnabled(revertable);
+		revert->setToolTip(loading                          ? QString("%1 is being loaded").arg(fileNameOf(m_Active->path()))
+		        : revertable && m_Active->isWritableAgain() ? QString("Load %1 again from disk: it can be written now and opens for editing").arg(fileNameOf(m_Active->path()))
+		        : revertable                                ? QString("Load %1 again from disk, dropping its edits").arg(fileNameOf(m_Active->path()))
+		                                                    : QString("%1 has no edits to drop").arg(fileNameOf(m_Active->path())));
+	}
+	close->setEnabled(!m_ScenePath.isEmpty());
+	close->setToolTip(m_ScenePath.isEmpty() ? QString("No scene is open") : QString("Close %1").arg(fileNameOf(m_ScenePath)));
+	m_Window->frameAction()->setEnabled(m_Active != nullptr);
+	m_Window->frameSelectionAction()->setEnabled(m_Active != nullptr);
+	updateAssignActions();
+}
+
+void CSessionController::updateDiskBar()
+{
+	const bool changed = m_Active && m_Active->isChangedOnDisk();
+	m_Window->materialPanel()->setDiskChanged(changed, m_Active ? fileNameOf(m_Active->path()) : QString(), m_Active && m_Active->isDirty(),
+	    m_Active && m_Active->isWritableAgain(), changed ? m_Active->overwriteConsequence() : QString(), changed && m_Active->overwriteWithoutCopy());
+}
+
+void CSessionController::showSaveNotes(IEditorDocument *document)
+{
+	// What a save of the window said besides its result reaches the status line too; the Material
+	// panel lists the notes of the shown model whoever saved (saveNotesChanged)
+	if (!document)
+		return;
+	const QStringList lines = document->saveNotes();
+	if (!lines.isEmpty())
+		m_Window->showError(QString("%1: %2").arg(fileNameOf(document->path()), lines.join(" ")));
+}
+
+void CSessionController::onWindowActivated()
+{
+	// the file may have changed while another program had the focus, and so may its backup, which decides what Overwrite
+	// does to the version on disk
+	if (m_Active)
+	{
+		m_Active->checkDisk();
+		if (m_Active->isChangedOnDisk())
+			updateDiskBar();
+	}
+}
+
+QStringList CSessionController::dirtyFiles() const
+{
+	QStringList files;
+	IEditorDocument *document = m_ScenePath.isEmpty() ? nullptr : m_Session->document(m_ScenePath);
+	if (document && document->isDirty())
+		files << fileNameOf(document->path());
+	return files;
+}
+
+bool CSessionController::saveDocument(IEditorDocument *document, QString &error)
+{
+	if (!document->isDirty())
+		return true;
+	if (!document->save(error))
+	{
+		if (document->isChangedOnDisk() && document == m_Active)
+			updateDiskBar();
+		error = QString("%1 was not saved: %2").arg(fileNameOf(document->path()), error);
+		return false;
+	}
+	m_Window->showHint(QString("%1 saved").arg(fileNameOf(document->path())), 5000);
+	updateDirty(document);
+	showSaveNotes(document);
+	return true;
+}
+
+bool CSessionController::saveActive(QString &error)
+{
+	if (!m_Active)
+	{
+		error = "No scene is open.";
+		return false;
+	}
+	return saveDocument(m_Active, error);
+}
+
+CSessionController::TRevertResult CSessionController::revertActive(TUnsavedEdits unsaved, QString &error)
+{
+	if (!m_Active)
+	{
+		error = "No scene is open.";
+		return RevertFailed;
+	}
+	IEditorDocument *document = m_Active;
+	if (document->isDirty())
+	{
+		// the edits and their undo steps go: asked once, as closing asks; the endpoint never asks (it drops them when
+		// told to, else it refuses)
+		QUndoStack *stack = document->undoStack();
+		const int steps = stack ? (stack->cleanIndex() >= 0 ? qAbs(stack->index() - stack->cleanIndex()) : stack->count()) : 0;
+		bool drop = false;
+		if (unsaved == UnsavedRefuse)
+		{
+			error = QString("%1 has unsaved edits (%2 %3): they are lost when it is loaded again").arg(fileNameOf(document->path())).arg(steps).arg(steps == 1 ? QString("step") : QString("steps"));
+			return RevertFailed;
+		}
+		if (unsaved == UnsavedDiscard)
+		{
+			drop = true;
+		}
+		else if (m_RevertQuestion)
+		{
+			drop = m_RevertQuestion(fileNameOf(document->path()), steps);
+		}
+		else
+		{
+			QMessageBox box(QMessageBox::Warning, "NeL Material Editor",
+			    QString("Drop the unsaved edits of %1 (%2 %3) and load the file again? This cannot be undone.")
+			        .arg(fileNameOf(document->path()))
+			        .arg(steps)
+			        .arg(steps == 1 ? QString("step") : QString("steps")),
+			    QMessageBox::NoButton, m_Window);
+			QPushButton *dropButton = box.addButton("Drop the Edits", QMessageBox::DestructiveRole);
+			box.addButton(QMessageBox::Cancel);
+			box.exec();
+			drop = box.clickedButton() == dropButton;
+		}
+		if (!drop)
+			return RevertCancelled;
+	}
+	// as the model opened: in the background, the progress in the status bar; contentReplaced (or the failure
+	// of the load) follows
+	if (!document->revert(error))
+	{
+		error = QString("%1 was not loaded again: %2").arg(fileNameOf(document->path()), error);
+		return RevertFailed;
+	}
+	updateDiskBar();
+	updateActions();
+	return RevertLoading;
+}
+
+bool CSessionController::overwriteActive(QString &error)
+{
+	if (!m_Active)
+	{
+		error = "No scene is open.";
+		return false;
+	}
+	if (!m_Active->overwrite(error))
+	{
+		error = QString("%1 was not saved: %2").arg(fileNameOf(m_Active->path()), error);
+		return false;
+	}
+	m_Window->showHint(QString("%1 saved over the file on disk").arg(fileNameOf(m_Active->path())), 5000);
+	updateDirty(m_Active);
+	updateDiskBar();
+	showSaveNotes(m_Active);
+	return true;
+}
+
+bool CSessionController::chooseStorage(bool inFile, TStorageChoice by, QString &error)
+{
+	if (!m_Active)
+	{
+		error = "No scene is open.";
+		return false;
+	}
+	const bool before = m_Settings->nelDataInFile();
+	const bool chosen = m_Active->setStorageInFile(inFile, error);
+	if (chosen && by == StorageChosenByUser)
+	{
+		// the default of the next glTF that holds no NeL data is what the user chose in the panel; the step of the
+		// choice carries it (undoing it puts the default back, redoing it chooses again)
+		QUndoStack *stack = m_Active->undoStack();
+		const quint64 serial = stack && stack->index() > 0 ? NLMTLDOC::CDocumentCommand::serialOf(stack->command(stack->index() - 1)) : 0;
+		if (serial != 0)
+		{
+			SStorageChoice choice;
+			choice.Stack = stack;
+			choice.Index = stack->index();
+			choice.Serial = serial;
+			choice.Before = before;
+			choice.After = inFile;
+			m_StorageChoices.push_back(choice);
+		}
+		else
+		{
+			nlwarning("Material editor: the choice of the storage place is no step of a document's history: the default follows it, not its undo");
+		}
+		rememberStorage(inFile);
+	}
+	updateStorage();
+	return chosen;
+}
+
+void CSessionController::rememberStorage(bool inFile)
+{
+	if (m_Settings->nelDataInFile() != inFile)
+		m_Settings->setNelDataInFile(inFile);
+	m_Session->setPreferredStorage(inFile);
+}
+
+void CSessionController::followStorageChoices(QUndoStack *stack)
+{
+	// the choices of the user in this history that are done now: the last gives the default; none done: the default
+	// before the first
+	bool any = false;
+	bool remembered = false;
+	for (std::vector<SStorageChoice>::iterator it = m_StorageChoices.begin(); it != m_StorageChoices.end();)
+	{
+		if (!it->Stack)
+		{
+			it = m_StorageChoices.erase(it);
+			continue;
+		}
+		if (it->Stack != stack)
+		{
+			++it;
+			continue;
+		}
+		// a step dropped by an edit after its undo, another step in its place, is no choice any more (its undo put the
+		// default back)
+		if (it->Index > stack->count() || NLMTLDOC::CDocumentCommand::serialOf(stack->command(it->Index - 1)) != it->Serial)
+		{
+			it = m_StorageChoices.erase(it);
+			continue;
+		}
+		if (!any)
+		{
+			any = true;
+			remembered = it->Before;
+		}
+		if (stack->index() >= it->Index)
+			remembered = it->After;
+		++it;
+	}
+	if (any)
+		rememberStorage(remembered);
+}
+
+bool CSessionController::confirmClose()
+{
+	QString error;
+	if (settleUnsavedEdits(UnsavedAsk, &error))
+		return true;
+	if (!error.isEmpty())
+		m_Window->showError(error);
+	return false;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Textures
+
+void CSessionController::setThumbnailFolder(const QString &folder)
+{
+	m_ThumbnailFolder = folder;
+	m_Thumbnails.reset();
+}
+
+void CSessionController::forgetThumbnails()
+{
+	m_Thumbnails.reset();
+}
+
+bool CSessionController::chooseTexture(QWidget *parent, const QString &title, const QString &currentFile, QString &chosen)
+{
+	// thumbnails at the display scale of the window, so that they are sharp at 125 and 150 %
+	const int size = qRound(NLMTLUI::CThumbnailCache::DefaultSize * qMax<qreal>(1.0, m_Window->devicePixelRatioF()));
+	if (!m_Thumbnails || m_Thumbnails->thumbnailSize() != size)
+	{
+		// the per-user folder of the editor (NLMTLDOC::thumbnailCacheFolder), which does not roam with the profile
+		const QString cache = m_ThumbnailFolder.isNull() ? NLMTLDOC::thumbnailCacheFolder() : m_ThumbnailFolder;
+		m_Thumbnails.reset(new NLMTLUI::CThumbnailCache(cache, size));
+		connect(m_Thumbnails.get(), &NLMTLUI::CThumbnailCache::cacheError, m_Window, [this](const QString &text) { m_Window->showError(text); });
+	}
+	CDialogSettings settings(m_Settings);
+	NLMTLUI::CTextureSelectDialog dialog(m_Thumbnails.get(), parent ? parent : m_Window);
+	dialog.setWindowTitle(title);
+	const QString model = m_Active ? m_Active->path() : QString();
+	dialog.setFolders(m_Session->textureFolders(model));
+	const IDocumentSession::STextureFolderNotes notes = m_Session->textureFolderNotes();
+	dialog.setNotes(notes.Messages, notes.Details);
+	dialog.setBrowseBase(m_Session->textureBrowseBase());
+	dialog.setSettings(&settings);
+	connect(&dialog, &NLMTLUI::CTextureSelectDialog::refreshRequested, &dialog, [this, &dialog, model]() {
+		// the workspace and the folders read again, the folder shown listed again
+		m_Session->refreshTextureFolders();
+		dialog.replaceFolders(m_Session->textureFolders(model));
+		const IDocumentSession::STextureFolderNotes again = m_Session->textureFolderNotes();
+		dialog.setNotes(again.Messages, again.Details);
+	});
+	if (!currentFile.isEmpty())
+		dialog.setCurrentFile(currentFile);
+	if (m_DialogObserver)
+		QTimer::singleShot(0, &dialog, [this, &dialog]() { m_DialogObserver(dialog); });
+	if (dialog.exec() != QDialog::Accepted)
+		return false;
+	chosen = dialog.selectedFile();
+	return !chosen.isEmpty();
+}
+
+void CSessionController::showInFolder(const QString &file)
+{
+	const QFileInfo info(file);
+#ifdef Q_OS_WIN
+	QProcess::startDetached("explorer.exe", QStringList() << "/select," + QDir::toNativeSeparators(info.absoluteFilePath()));
+#else
+	QDesktopServices::openUrl(QUrl::fromLocalFile(info.absolutePath()));
+#endif
+}
