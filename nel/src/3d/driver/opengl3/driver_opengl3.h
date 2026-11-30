@@ -2265,9 +2265,9 @@ public:
 	CProgramDrvInfosGL3(CDriverGL3 *drv, ItGPUPrgDrvInfoPtrList it);
 	~CProgramDrvInfosGL3() NL_OVERRIDE;
 	// The driver the program is compiled for: it forgets the pairs of the program when the program goes
-	CDriverGL3 *Owner;
+	CDriverGL3 *m_Owner;
 	// The destructor runs: the driver passes the info by when it walks its infos (CDriverGL3::forgetProgram)
-	bool Destroying;
+	bool m_Destroying;
 	uint getUniformIndex(const char *name) const NL_OVERRIDE;
 	GLuint getProgramId() const { return programId; }
 	void setProgramId(GLuint id) { programId = id; }
@@ -2293,12 +2293,12 @@ public:
 	// mutually exclusive by m_PPClipPlanes — the pass-level clip toggle)
 	NLMISC::CSmartPtr<CShaderProgram> LinkedVPMegaPP[2][MegaCubeVariants][2][2];
 	// The combinations of the caches that did not link: they are not linked again for each draw
-	bool LinkedVPMegaPPFailed[2][MegaCubeVariants][2][2];
+	bool m_LinkedVPMegaPPFailed[2][MegaCubeVariants][2][2];
 
 	// Linked program cache for mega VP + user PP combinations
 	// Indexed by [fogOrPpl][hwClip]
 	NLMISC::CSmartPtr<CShaderProgram> LinkedMegaVPPP[2][2];
-	bool LinkedMegaVPPPFailed[2][2];
+	bool m_LinkedMegaVPPPFailed[2][2];
 
 	// Linked program cache for user VP + user PP combinations
 	// Keyed by the other program's drvinfo pointer, indexed by clip; null for a pair that did not link. The entries
@@ -2329,7 +2329,7 @@ public:
 	// Linked combos: insert mega VP + mega PP
 	// [fogOrPpl][cube][specular][ppClip]
 	NLMISC::CSmartPtr<CShaderProgram> InsertLinkedVPMegaPP[2][MegaCubeVariants][2][2];
-	bool InsertLinkedVPMegaPPFailed[2][MegaCubeVariants][2][2];
+	bool m_InsertLinkedVPMegaPPFailed[2][MegaCubeVariants][2][2];
 
 private:
 	GLuint programId;

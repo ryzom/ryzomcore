@@ -3010,7 +3010,7 @@ bool CDriverGL3::setupUserLinkedPrograms(CVertexProgram *vpProg, CPixelProgram *
 		// stale hwClip pairing stick across passes on desktop).
 		CProgramDrvInfosGL3 *vpDrv = static_cast<CProgramDrvInfosGL3 *>((IProgramDrvInfos *)vpProg->m_DrvInfo);
 		sp = vpDrv->InsertLinkedVPMegaPP[fogOrPpl][cube][specular][clip];
-		if (!sp && vpDrv->InsertLinkedVPMegaPPFailed[fogOrPpl][cube][specular][clip])
+		if (!sp && vpDrv->m_InsertLinkedVPMegaPPFailed[fogOrPpl][cube][specular][clip])
 		{
 			m_UnlinkedReason = "linking them failed";
 			return false;
@@ -3034,7 +3034,7 @@ bool CDriverGL3::setupUserLinkedPrograms(CVertexProgram *vpProg, CPixelProgram *
 				megaPP, megaPP->source()->Features);
 			if (!sp)
 			{
-				vpDrv->InsertLinkedVPMegaPPFailed[fogOrPpl][cube][specular][clip] = true;
+				vpDrv->m_InsertLinkedVPMegaPPFailed[fogOrPpl][cube][specular][clip] = true;
 				m_UnlinkedReason = "linking them failed";
 				return false;
 			}
@@ -3047,7 +3047,7 @@ bool CDriverGL3::setupUserLinkedPrograms(CVertexProgram *vpProg, CPixelProgram *
 		// nelvp-converted programs, mega PP by ppClip — combined clip axis)
 		CProgramDrvInfosGL3 *vpDrv = static_cast<CProgramDrvInfosGL3 *>((IProgramDrvInfos *)vpProg->m_DrvInfo);
 		sp = vpDrv->LinkedVPMegaPP[fogOrPpl][cube][specular][clip];
-		if (!sp && vpDrv->LinkedVPMegaPPFailed[fogOrPpl][cube][specular][clip])
+		if (!sp && vpDrv->m_LinkedVPMegaPPFailed[fogOrPpl][cube][specular][clip])
 		{
 			m_UnlinkedReason = "linking them failed";
 			return false;
@@ -3065,7 +3065,7 @@ bool CDriverGL3::setupUserLinkedPrograms(CVertexProgram *vpProg, CPixelProgram *
 				megaPP, megaPP->source()->Features);
 			if (!sp)
 			{
-				vpDrv->LinkedVPMegaPPFailed[fogOrPpl][cube][specular][clip] = true;
+				vpDrv->m_LinkedVPMegaPPFailed[fogOrPpl][cube][specular][clip] = true;
 				m_UnlinkedReason = "linking them failed";
 				return false;
 			}
@@ -3077,7 +3077,7 @@ bool CDriverGL3::setupUserLinkedPrograms(CVertexProgram *vpProg, CPixelProgram *
 		// Case B: Mega VP + User/Material PP
 		CProgramDrvInfosGL3 *ppDrv = static_cast<CProgramDrvInfosGL3 *>((IProgramDrvInfos *)ppProg->m_DrvInfo);
 		sp = ppDrv->LinkedMegaVPPP[fogOrPpl][hwClip];
-		if (!sp && ppDrv->LinkedMegaVPPPFailed[fogOrPpl][hwClip])
+		if (!sp && ppDrv->m_LinkedMegaVPPPFailed[fogOrPpl][hwClip])
 		{
 			m_UnlinkedReason = "linking them failed";
 			return false;
@@ -3094,7 +3094,7 @@ bool CDriverGL3::setupUserLinkedPrograms(CVertexProgram *vpProg, CPixelProgram *
 				ppProg, ppProg->source()->Features);
 			if (!sp)
 			{
-				ppDrv->LinkedMegaVPPPFailed[fogOrPpl][hwClip] = true;
+				ppDrv->m_LinkedMegaVPPPFailed[fogOrPpl][hwClip] = true;
 				m_UnlinkedReason = "linking them failed";
 				return false;
 			}
@@ -3238,7 +3238,7 @@ void CDriverGL3::forgetProgram(CProgramDrvInfosGL3 *drvInfo)
 		if (!*it || *it == programKey)
 			continue;
 		CProgramDrvInfosGL3 *other = static_cast<CProgramDrvInfosGL3 *>(*it);
-		if (other->Destroying)
+		if (other->m_Destroying)
 			continue;
 		for (uint clip = 0; clip < 2; ++clip)
 		{
@@ -3326,9 +3326,9 @@ bool CDriverGL3::initMegaLinkedPrograms()
 						m_LastProgramError.clear();
 						// IDriver::DiagnosticFailLinkedProgram: the first pair this context selects does not link,
 						// as if its linker refused it
-						const bool made_to_fail = used && (m_Diagnostics & DiagnosticFailLinkedProgram) != 0;
+						const bool madeToFail = used && (m_Diagnostics & DiagnosticFailLinkedProgram) != 0;
 						CShaderProgram *sp = nullptr;
-						if (made_to_fail)
+						if (madeToFail)
 							m_LastProgramError = "made to fail by the diagnostics of the driver (IDriver::DiagnosticFailLinkedProgram)";
 						else
 							sp = linkPrograms(vpProg, vpProg->source()->Features, ppProg, ppProg->source()->Features);
@@ -3494,8 +3494,8 @@ bool CDriverGL3::initProgramPipeline()
 CProgramDrvInfosGL3::CProgramDrvInfosGL3(CDriverGL3 *drv, ItGPUPrgDrvInfoPtrList it) :
 IProgramDrvInfos(drv, it)
 {
-	Owner = drv;
-	Destroying = false;
+	m_Owner = drv;
+	m_Destroying = false;
 	programId = 0;
 	lightTableBlockIndex = GL_INVALID_INDEX;
 	cameraBlockIndex = GL_INVALID_INDEX;
@@ -3508,9 +3508,9 @@ IProgramDrvInfos(drv, it)
 	isNelvpConverted = false;
 	isInsertProgram = false;
 	isSeparable = false;
-	memset(LinkedVPMegaPPFailed, 0, sizeof(LinkedVPMegaPPFailed));
-	memset(LinkedMegaVPPPFailed, 0, sizeof(LinkedMegaVPPPFailed));
-	memset(InsertLinkedVPMegaPPFailed, 0, sizeof(InsertLinkedVPMegaPPFailed));
+	memset(m_LinkedVPMegaPPFailed, 0, sizeof(m_LinkedVPMegaPPFailed));
+	memset(m_LinkedMegaVPPPFailed, 0, sizeof(m_LinkedMegaVPPPFailed));
+	memset(m_InsertLinkedVPMegaPPFailed, 0, sizeof(m_InsertLinkedVPMegaPPFailed));
 }
 
 CProgramDrvInfosGL3::~CProgramDrvInfosGL3()
@@ -3518,10 +3518,10 @@ CProgramDrvInfosGL3::~CProgramDrvInfosGL3()
 	// The programs this info holds are let go of while it is whole: the info of a linked program that goes with
 	// them has the driver forget it, and the driver walks its infos then, this one too until the base class
 	// takes it out of the list. From here on the driver passes this one by.
-	Destroying = true;
+	m_Destroying = true;
 	releaseHeldPrograms();
-	if (Owner)
-		Owner->forgetProgram(this);
+	if (m_Owner)
+		m_Owner->forgetProgram(this);
 	// FIXME GL3: Is this not released?!
 	programId = 0;
 }

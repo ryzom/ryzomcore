@@ -728,10 +728,10 @@ bool CDriverGL3::initMegaVertexPrograms()
 								m_LastProgramError.clear();
 								// IDriver::DiagnosticFailCombinedVertexProgram: the first variant this context
 								// selects fails, as if its compiler refused it
-								const bool made_to_fail = used && (m_Diagnostics & DiagnosticFailCombinedVertexProgram) != 0;
-								if (made_to_fail)
+								const bool madeToFail = used && (m_Diagnostics & DiagnosticFailCombinedVertexProgram) != 0;
+								if (madeToFail)
 									m_LastProgramError = "made to fail by the diagnostics of the driver (IDriver::DiagnosticFailCombinedVertexProgram)";
-								if (made_to_fail || !compileVertexProgram(vp))
+								if (madeToFail || !compileVertexProgram(vp))
 								{
 									if (!used)
 									{
