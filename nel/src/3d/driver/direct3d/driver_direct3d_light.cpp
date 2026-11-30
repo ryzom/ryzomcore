@@ -127,6 +127,15 @@ void CDriverD3D::setLightInternal (uint8 index, const CLight &light)
 				lightRef.Theta = 0.f;
 				lightRef.Falloff = exponent;
 			}
+			else if (exponent <= 0.f)
+			{
+				// No falloff, as an exponent of 0 in OpenGL: the whole light up to the edge of the cone. Falloff 0 makes
+				// the light between the two cones the whole one (an inner cone as wide as the outer one has no light
+				// between them to give)
+				lightRef.Phi = 2.f * cutoff;
+				lightRef.Theta = 0.f;
+				lightRef.Falloff = 0.f;
+			}
 			else
 			{
 				// The cone of OpenGL, with an inner cone where its light is still 0.9 of the one on the axis and a
@@ -135,10 +144,7 @@ void CDriverD3D::setLightInternal (uint8 index, const CLight &light)
 				// of the exponent up to one cone, and no Falloff of Direct3D gives that curve with an edge (the driver
 				// test bounds the difference, see caseBound)
 				lightRef.Phi = 2.f * cutoff;
-				float divid = exponent;
-				if (divid == 0.f)
-					divid = 0.0001f;
-				const float hotSpotAngle = (float)acos(exp(log(0.9) / divid));
+				const float hotSpotAngle = (float)acos(exp(log(0.9) / exponent));
 				lightRef.Theta = std::min(2.f * hotSpotAngle, lightRef.Phi);
 			}
 		}
