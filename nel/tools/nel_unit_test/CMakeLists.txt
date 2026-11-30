@@ -94,8 +94,10 @@ if (WITH_3D)
             endif ()
         endforeach ()
     endif ()
-    # Each driver compiles its programs when it starts: a driver that hangs must fail the test, not the run
-    set_tests_properties(nel_3d_driver_it PROPERTIES TIMEOUT 600)
+    # Each driver compiles its programs when it starts: a driver that hangs must fail the test, not the run. The
+    # OpenGL ES driver compiles them through ANGLE for each display it sets, up to half a minute on a slow machine,
+    # and its tests set more than a dozen
+    set_tests_properties(nel_3d_driver_it PROPERTIES TIMEOUT 1200)
 
     # Draws with every 3D driver of the build, in a window that is never shown. The drivers are built with the test,
     # so that an incomplete build cannot leave a driver out.
