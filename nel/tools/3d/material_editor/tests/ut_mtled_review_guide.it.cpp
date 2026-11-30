@@ -639,6 +639,49 @@ TEST(CUTMtledReviewGuide, assignmentByADrop)
 	save(f.window()->grabWindow(), "scene_after_drop.png");
 }
 
+/// The context menu of the Scene panel on a node of a building: Assign and Remove Material, Frame Selection, the switches
+/// of the view, folding. The menu is a window of its own: it is drawn over the picture of the window where it opened.
+TEST(CUTMtledReviewGuide, scenePanelContextMenu)
+{
+	CEditorFixture f;
+	GUIDE_SETUP(f, s_ContinentBuilding);
+	f.window()->resize(1280, 800);
+	f.settle(200);
+	const quint32 node = meshWithMaterial(f);
+	ASSERT_NE(node, 0u);
+	f.controller()->selectNodes(std::vector<quint32>(1, node));
+	f.settle(100);
+	CScenePanel *panel = f.window()->scenePanel();
+	QTreeView *view = panel->view();
+	const QModelIndex row = panel->model()->indexOfNode(node);
+	view->scrollTo(row);
+	const QPoint at = view->visualRect(row).center();
+	QImage picture;
+	QStringList entries;
+	// while the menu runs its own loop: the window, the menu over it, then the menu closed
+	QTimer::singleShot(300, [&]() {
+		QWidget *popup = QApplication::activePopupWidget();
+		QMenu *menu = qobject_cast<QMenu *>(popup);
+		if (!menu)
+			return;
+		for (QAction *action : menu->actions())
+		{
+			if (!action->isSeparator())
+				entries << action->text();
+		}
+		picture = f.window()->grabWindow();
+		QPainter painter(&picture);
+		painter.drawImage(f.window()->mapFromGlobal(menu->pos()), menu->grab().toImage());
+		painter.end();
+		menu->close();
+	});
+	emit view->customContextMenuRequested(at);
+	ASSERT_FALSE(picture.isNull()) << "the context menu did not open";
+	EXPECT_TRUE(entries.filter("Assign").size() == 1) << entries.join(" | ").toStdString();
+	EXPECT_TRUE(entries.contains("Frame &Selection")) << entries.join(" | ").toStdString();
+	save(picture, "scene_panel_context_menu.png");
+}
+
 /// A character: its bones folded under their helpers, its meshes shown.
 TEST(CUTMtledReviewGuide, characterWithItsBones)
 {
