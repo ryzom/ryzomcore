@@ -2434,21 +2434,15 @@ void CDriverGL3::setupUniforms(TProgram program)
 				nglProgramUniform3f(progId, ld, v.x, v.y, v.z);
 			}
 
-			// Raw diffuse
+			// Raw diffuse and specular
+			NLMISC::CRGBAF ambient, diffuse, specular;
+			getLightColors(i, ambient, diffuse, specular);
 			uint ldc = p->getUniformIndex(CProgramIndex::TName(CProgramIndex::PpLight0ColDiff + i));
 			if (ldc != ~0u)
-			{
-				NLMISC::CRGBAF diffuse = NLMISC::CRGBAF(_UserLight[i].getDiffuse());
 				nglProgramUniform4f(progId, ldc, diffuse.R, diffuse.G, diffuse.B, 0.0f);
-			}
-
-			// Raw specular
 			uint lsc = p->getUniformIndex(CProgramIndex::TName(CProgramIndex::PpLight0ColSpec + i));
 			if (lsc != ~0u)
-			{
-				NLMISC::CRGBAF specular = NLMISC::CRGBAF(_UserLight[i].getSpecular());
 				nglProgramUniform4f(progId, lsc, specular.R, specular.G, specular.B, 0.0f);
-			}
 
 			// Attenuation (same raw values)
 			uint lca = p->getUniformIndex(CProgramIndex::TName(CProgramIndex::PpLight0ConstAttn + i));
@@ -2565,17 +2559,19 @@ void CDriverGL3::setupUniforms(TProgram program)
 				continue; // Unknown light mode
 			}
 
+			NLMISC::CRGBAF ambient, diffuse, specular;
+			getLightColors(src, ambient, diffuse, specular);
 			uint ldc = p->getUniformIndex(CProgramIndex::TName(CProgramIndex::Light0ColDiff + i));
 			if (ldc != ~0)
 			{
-				NLMISC::CRGBAF diffuse = NLMISC::CRGBAF(_UserLight[src].getDiffuse()) * matDiffuse;
+				diffuse *= matDiffuse;
 				nglProgramUniform4f(progId, ldc, diffuse.R, diffuse.G, diffuse.B, 0.0f); // 1.0f?
 			}
 
 			uint lsc = p->getUniformIndex(CProgramIndex::TName(CProgramIndex::Light0ColSpec + i));
 			if (lsc != ~0)
 			{
-				NLMISC::CRGBAF specular = NLMISC::CRGBAF(_UserLight[src].getSpecular()) * matSpecular;
+				specular *= matSpecular;
 				nglProgramUniform4f(progId, lsc, specular.R, specular.G, specular.B, 0.0f); // 1.0f?
 			}
 
@@ -2584,9 +2580,10 @@ void CDriverGL3::setupUniforms(TProgram program)
 			uint lam = p->getUniformIndex(CProgramIndex::TName(CProgramIndex::Light0ColAmb + i));
 			if (lam != ~0)
 			{
-				NLMISC::CRGBAF ambient(0.0f, 0.0f, 0.0f, 0.0f);
 				if (vpLightAmbient(src))
-					ambient = NLMISC::CRGBAF(_UserLight[src].getAmbiant()) * matDrv2->Ambient;
+					ambient *= matDrv2->Ambient;
+				else
+					ambient.set(0.0f, 0.0f, 0.0f, 0.0f);
 				nglProgramUniform4f(progId, lam, ambient.R, ambient.G, ambient.B, 0.0f);
 			}
 

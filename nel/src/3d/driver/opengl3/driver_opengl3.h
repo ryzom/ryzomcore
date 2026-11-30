@@ -1475,6 +1475,8 @@ private:
 	/// light (a point or spot light lit per vertex after the first slot, as the combined programs do), which the
 	/// self illumination then leaves out
 	bool						vpLightAmbient(uint slot) const;
+	/// The colours that the programs of each material light the light of a driver slot with
+	void						getLightColors(uint slot, NLMISC::CRGBAF &ambient, NLMISC::CRGBAF &diffuse, NLMISC::CRGBAF &specular) const;
 	// clang-format on
 
 	// Camera/global state UBO (viewMatrix, fog, clipPlanes, pzbCameraPos)

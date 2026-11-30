@@ -486,6 +486,30 @@ bool CDriverGL3::vpLightAmbient(uint slot) const
 }
 
 // ***************************************************************************
+void CDriverGL3::getLightColors(uint slot, NLMISC::CRGBAF &ambient, NLMISC::CRGBAF &diffuse, NLMISC::CRGBAF &specular) const
+{
+	// A light of the table is lit with its colours times its factor in floating point, as the programs that read
+	// the light block do (getDrawLight); the user light that setLights made of it has them in 8 bits, a step away
+	// where the factor is not a whole one. The ambient of the first slot is the one of the object.
+	sint32 index;
+	float factor;
+	getDrawLight(slot, index, factor);
+	if (_LightTableMode && !_UseLightMapDynUBO && index >= 0 && (uint)index < _LightTable.size())
+	{
+		const CLight &light = _LightTable[index];
+		diffuse = NLMISC::CRGBAF(light.getDiffuse()) * factor;
+		specular = NLMISC::CRGBAF(light.getSpecular()) * factor;
+		ambient = slot == 0 ? NLMISC::CRGBAF(_UserLight[slot].getAmbiant()) : NLMISC::CRGBAF(light.getAmbiant()) * factor;
+	}
+	else
+	{
+		diffuse = NLMISC::CRGBAF(_UserLight[slot].getDiffuse());
+		specular = NLMISC::CRGBAF(_UserLight[slot].getSpecular());
+		ambient = NLMISC::CRGBAF(_UserLight[slot].getAmbiant());
+	}
+}
+
+// ***************************************************************************
 bool CDriverGL3::drawLightAttenuationInFactors() const
 {
 	// The lightmap light and the user lights are entries with the attenuation they are lit with
