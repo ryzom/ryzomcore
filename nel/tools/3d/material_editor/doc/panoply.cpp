@@ -1687,9 +1687,9 @@ bool readPicture(const QString &path, bool mask, NLMISC::CBitmap &bitmap, QStrin
 		return false;
 	NLMISC::CMemStream stream(true);
 	stream.fill((const uint8 *)bytes.constData(), (uint32)bytes.size());
-	// panoply_maker: 8 bit pictures are grayscale
+	// panoply_maker: 8 bit pictures are grayscale; the depth it writes its variants at is the one CBitmap::load gives
 	bitmap.loadGrayscaleAsAlpha(false);
-	if (!bitmap.loadUntrusted(stream, PanoplyPictureSide))
+	if (!bitmap.loadUntrusted(stream, PanoplyPictureSide, 0, depth))
 	{
 		error = QString("'%1' cannot be read as a picture, or it is larger than %2 pixels a side, more than the editor reads.").arg(path).arg(PanoplyPictureSide);
 		if (tooLarge)
@@ -1708,22 +1708,6 @@ bool readPicture(const QString &path, bool mask, NLMISC::CBitmap &bitmap, QStrin
 			*tooLarge = width > (uint32)PanoplyPictureSide || height > (uint32)PanoplyPictureSide;
 		}
 		return false;
-	}
-	if (depth)
-	{
-		// the depth panoply_maker writes its variants at, as CBitmap::load gives it (the picture is known to read now)
-		NLMISC::CMemStream again(true);
-		again.fill((const uint8 *)bytes.constData(), (uint32)bytes.size());
-		NLMISC::CBitmap probe;
-		probe.loadGrayscaleAsAlpha(false);
-		try
-		{
-			*depth = probe.load(again);
-		}
-		catch (const std::exception &)
-		{
-			*depth = 0;
-		}
 	}
 	if (mask)
 	{
@@ -1771,8 +1755,8 @@ bool asWritten(NLMISC::CBitmap &variant, uint8 depth, bool png, const QString &t
 }
 
 /// The texture and the masks of a variant read as panoply_maker reads them; false with the reason where it stops
-/// (tooLarge: at a picture larger than the editor reads, which the build may read). Without depth the texture is read
-/// once (a picture that CBitmap::loadUntrusted reads has a depth).
+/// (tooLarge: at a picture larger than the editor reads, which the build may read). depth: the depth of the texture,
+/// which the build writes its variants at.
 bool readInputs(const QString &texture, const std::vector<QString> &maskFiles, NLMISC::CBitmap &source, std::vector<NLMISC::CBitmap> &masks, uint8 *depth,
     QString &error, bool *tooLarge)
 {
