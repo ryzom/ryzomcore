@@ -108,7 +108,7 @@ bool SSceneNode::sameContent(const SSceneNode &o, QString *difference) const
 	else if (Hidden != o.Hidden)
 		what = "hidden";
 	else if (Export != o.Export || ExportText != o.ExportText)
-		what = "export";
+		what = QString("export ('%1' / '%2')").arg(ExportText, o.ExportText);
 	else if (LodOf != o.LodOf || Lod != o.Lod)
 		what = "LOD";
 	else if (InstanceGroup != o.InstanceGroup)

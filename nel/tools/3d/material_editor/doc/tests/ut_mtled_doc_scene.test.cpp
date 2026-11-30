@@ -446,8 +446,11 @@ protected:
 		return doc && doc->isLoaded() ? doc : nullptr;
 	}
 
-	/// The saved file in a session of its own: the materials, the scene and the uses of the document
-	bool reloadEquals(CDocument *doc, std::string &difference)
+	/// The saved file in a session of its own: the materials, the scene and the uses of the document. What the
+	/// export makes of a node whose material changed may follow the material (a water or remanence material
+	/// gives another kind of shape, or none): the document keeps the load's words for it, the reload says it
+	/// anew; those nodes are listed in exportFollows and are not differences.
+	bool reloadEquals(CDocument *doc, const std::set<TSceneNodeId> &touched, std::string &difference, std::vector<std::string> &exportFollows)
 	{
 		CSession other;
 		init(other);
@@ -458,7 +461,28 @@ protected:
 			return false;
 		}
 		QString why;
-		bool same = reloaded->contentEquals(*doc, &why) && reloaded->sceneEquals(*doc, &why);
+		bool same = reloaded->contentEquals(*doc, &why) && reloaded->sceneTopLevel() == doc->sceneTopLevel()
+		    && reloaded->sceneNodeIds() == doc->sceneNodeIds();
+		if (!same && why.isEmpty())
+			why = QString("the scenes differ: %1 nodes (%2 at the top) and %3 (%4 at the top)")
+			          .arg(reloaded->sceneNodeIds().size())
+			          .arg(reloaded->sceneTopLevel().size())
+			          .arg(doc->sceneNodeIds().size())
+			          .arg(doc->sceneTopLevel().size());
+		for (TSceneNodeId id : doc->sceneNodeIds())
+		{
+			if (!same)
+				break;
+			SSceneNode again = *reloaded->sceneNode(id);
+			const SSceneNode &now = *doc->sceneNode(id);
+			if (touched.count(id) && (again.Export != now.Export || again.ExportText != now.ExportText))
+			{
+				exportFollows.push_back(toUtf8(now.Name) + ": '" + toUtf8(now.ExportText) + "' -> '" + toUtf8(again.ExportText) + "'");
+				again.Export = now.Export;
+				again.ExportText = now.ExportText;
+			}
+			same = again.sameContent(now, &why);
+		}
 		for (size_t i = 0; same && i < doc->materialList().size(); ++i)
 		{
 			const TNodeId id = doc->materialList()[i];
@@ -615,7 +639,8 @@ TEST_F(CUTMtledDocSceneMax, AssignSaveReloadExportUndo)
 		}
 		ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
 		std::string difference;
-		EXPECT_TRUE(reloadEquals(doc, difference)) << difference;
+		std::vector<std::string> follows;
+		EXPECT_TRUE(reloadEquals(doc, std::set<TSceneNodeId>(), difference, follows)) << difference;
 #ifdef MTLED_SHAPE_EXPORT_EXE
 		{
 			const std::string out = m_Scratch.dir() + "export/";
@@ -776,6 +801,8 @@ struct SAssignOptions
 {
 	uint Count;
 	uint32 Seed;
+	/// only the files whose path holds it
+	std::string Match;
 	SAssignOptions()
 	    : Count(300)
 	    , Seed(1)
@@ -797,6 +824,7 @@ SAssignOptions assignOptions()
 		const std::string k = parts[i].substr(0, eq), val = parts[i].substr(eq + 1);
 		if (k == "count") NLMISC::fromString(val, o.Count);
 		else if (k == "seed") NLMISC::fromString(val, o.Seed);
+		else if (k == "match") o.Match = val;
 	}
 	return o;
 }
@@ -819,11 +847,13 @@ TEST_F(CUTMtledDocSceneMax, DISABLED_AssignProperty)
 	std::mt19937 pick(opt.Seed);
 	std::shuffle(all.begin(), all.end(), pick);
 	uint files = 0, assignable = 0, loadFailures = 0, notAssignable = 0, assignments = 0, removals = 0, saveFailures = 0, reloadFailures = 0,
-	     undoFailures = 0, exported = 0, exportCompared = 0, exportDiffers = 0, exportFailed = 0, refusals = 0;
+	     undoFailures = 0, exported = 0, exportCompared = 0, exportDiffers = 0, exportFailed = 0, refusals = 0, exportFollows = 0;
 	std::map<std::string, uint> refusalReasons;
 	for (size_t f = 0; f < all.size() && assignable < opt.Count; ++f)
 	{
 		const std::string rel = all[f];
+		if (!opt.Match.empty() && rel.find(opt.Match) == std::string::npos)
+			continue;
 		++files;
 		CSession session;
 		ASSERT_TRUE(init(session));
@@ -931,11 +961,17 @@ TEST_F(CUTMtledDocSceneMax, DISABLED_AssignProperty)
 			continue;
 		}
 		std::string difference;
-		const bool reloadOk = reloadEquals(doc, difference);
+		std::vector<std::string> follows;
+		const bool reloadOk = reloadEquals(doc, touched, difference, follows);
 		if (!reloadOk)
 		{
 			++reloadFailures;
 			ADD_FAILURE() << rel << ": the reloaded file differs: " << difference;
+		}
+		for (const std::string &line : follows)
+		{
+			++exportFollows;
+			std::cout << "ASSIGN-EXPORT-FOLLOWS " << rel << " " << line << std::endl;
 		}
 		std::string exportNote;
 		{
@@ -974,7 +1010,7 @@ TEST_F(CUTMtledDocSceneMax, DISABLED_AssignProperty)
 	}
 	std::cout << "ASSIGN SUMMARY seed=" << opt.Seed << " files=" << files << " assignable=" << assignable << " load-failed=" << loadFailures
 	          << " nothing-to-assign=" << notAssignable << " assignments=" << assignments << " removals=" << removals << " save-failed=" << saveFailures
-	          << " reload-failed=" << reloadFailures << " exported=" << exported << " export-exit-not-0=" << exportFailed << " shapes-compared=" << exportCompared
+	          << " reload-failed=" << reloadFailures << " export-follows-material=" << exportFollows << " exported=" << exported << " export-exit-not-0=" << exportFailed << " shapes-compared=" << exportCompared
 	          << " shapes-differ=" << exportDiffers << " undo-not-identical=" << undoFailures << " nodes-refused=" << refusals << std::endl;
 	for (std::map<std::string, uint>::const_iterator it = refusalReasons.begin(); it != refusalReasons.end(); ++it)
 		std::cout << "ASSIGN REFUSED " << it->second << " " << it->first << std::endl;

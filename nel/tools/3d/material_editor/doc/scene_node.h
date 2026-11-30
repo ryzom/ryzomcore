@@ -161,7 +161,9 @@ struct SSceneNode
 	/// TSceneExportFlag mask.
 	uint32 Export;
 	/// What the export makes of it, in words ("a shape", "LOD 2 of 'tree'", "a lightmap light of group 2",
-	/// "not exported: no shape builder for a helper").
+	/// "not exported: no shape builder for a helper"), as the load found it: the class of a shape follows its
+	/// material (a water or remanence material), so after an assignment the saved file opened again can say
+	/// otherwise.
 	QString ExportText;
 	/// ExportLod: the node whose multi-LOD shape it is a LOD of, and which LOD (from 1).
 	TSceneNodeId LodOf;
