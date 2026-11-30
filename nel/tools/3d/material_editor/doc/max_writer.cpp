@@ -25,6 +25,7 @@
  */
 
 #include "max_writer.h"
+#include "doc_types.h"
 
 #include <cstring>
 
@@ -157,6 +158,20 @@ std::string displayName(const CSceneClass *sc)
 	return ucstring(sc->classDesc()->displayName()).toUtf8();
 }
 
+/// "a Bezier Float controller", "an On/Off controller"
+std::string controllerPhrase(const CSceneClass *controller)
+{
+	const std::string name = displayName(controller);
+	const bool vowel = !name.empty() && std::strchr("AEIOUaeiou", name[0]) != nullptr;
+	return (vowel ? "an " : "a ") + name + " controller";
+}
+
+/// A parameter as the window names it, in quotes
+std::string quotedLabel(TParamId id)
+{
+	return "'" + paramLabel(CParamKey(id)) + "'";
+}
+
 // Whether a stored record type takes a value of a catalogue type through the typed setters
 bool storedTypeFits(TParamType type, uint16 stored)
 {
@@ -265,7 +280,7 @@ const char *kindName(TTexMapKind kind)
 	case TexMapBitmap: return "a bitmap";
 	case TexMapMultiBitmap: return "a NeL Multi Bitmap";
 	case TexMapCube: return "a cube map";
-	default: return "a texmap the exporter does not support";
+	default: return "a texmap the export does not support";
 	}
 }
 
@@ -643,7 +658,7 @@ CMaxMaterialWriter::SScalar CMaxMaterialWriter::scalar(uint32 index, TParamId id
 	}
 	if (scriptParamId(id, version) < 0)
 	{
-		s.Reason = quoted(info.Name) + " came with version " + NLMISC::toString(info.Since) + " of the NeL Material script; this material is of the older version " + NLMISC::toString(version) + " and has no such parameter";
+		s.Reason = quotedLabel(id) + " came with version " + NLMISC::toString(info.Since) + " of the NeL Material script; this material is of the older version " + NLMISC::toString(version) + " and has no such parameter";
 		return s;
 	}
 	std::string err;
@@ -655,19 +670,19 @@ CMaxMaterialWriter::SScalar CMaxMaterialWriter::scalar(uint32 index, TParamId id
 	const CParamBlock2::SParam *p = s.Block->findParam(s.Id);
 	if (!p)
 	{
-		s.Reason = quoted(info.Name) + " is not stored in the material, and the editor does not add values to a .max file";
+		s.Reason = quotedLabel(id) + " is not stored in the material, and the editor does not add values to a .max file";
 		return s;
 	}
 	if (p->IsTab)
 	{
-		s.Reason = quoted(info.Name) + " is stored as a list";
+		s.Reason = quotedLabel(id) + " is stored as a list";
 		return s;
 	}
 	if (p->HasConstant)
 	{
 		if (!storedTypeFits(info.Type, p->baseType()))
 		{
-			s.Reason = quoted(info.Name) + " is stored with type " + NLMISC::toString("0x%x", (uint32)p->Type) + ", which does not take a " + paramTypeName(info.Type);
+			s.Reason = quotedLabel(id) + " is stored with type " + NLMISC::toString("0x%x", (uint32)p->Type) + ", which does not take a " + paramTypeName(info.Type);
 			return s;
 		}
 		s.Kind = SScalar::Constant;
@@ -676,14 +691,14 @@ CMaxMaterialWriter::SScalar CMaxMaterialWriter::scalar(uint32 index, TParamId id
 	s.Controller = p->RefBacked ? dynamic_cast<CSceneClass *>(s.Block->refValue(*p)) : nullptr;
 	if (!s.Controller)
 	{
-		s.Reason = quoted(info.Name) + " is not stored as a constant and has no controller";
+		s.Reason = quotedLabel(id) + " is not stored as a constant and has no controller";
 		return s;
 	}
 	// The controller must drive this parameter only (not another parameter of the same block either)
 	std::vector<CReferrerIndex::TAllowedUse> allowed(1, CReferrerIndex::TAllowedUse(s.Block, (sint32)p->RefSlot));
 	if (const SReferrer *other = m_Uses.otherUse(s.Controller, allowed))
 	{
-		s.Reason = quoted(info.Name) + " is driven by a " + displayName(s.Controller) + " controller that "
+		s.Reason = quotedLabel(id) + " is driven by " + controllerPhrase(s.Controller) + " that "
 		    + (other->Owner == s.Block ? std::string("another parameter of the material") : m_Uses.describe(*other)) + " uses too";
 		return s;
 	}
@@ -691,7 +706,7 @@ CMaxMaterialWriter::SScalar CMaxMaterialWriter::scalar(uint32 index, TParamId id
 	const COnOffController *onOff = dynamic_cast<const COnOffController *>(s.Controller);
 	if (onOff && !onOff->valid())
 	{
-		s.Reason = quoted(info.Name) + " is driven by an On/Off controller that is not read: " + onOff->layoutError();
+		s.Reason = quotedLabel(id) + " is driven by an On/Off controller that is not read: " + onOff->layoutError();
 		return s;
 	}
 	if ((info.Flags & FlagDerived) == 0 && MATBUILD::nelControllerValueAt0(id, s.Controller, v))
@@ -707,29 +722,29 @@ CMaxMaterialWriter::SScalar CMaxMaterialWriter::scalar(uint32 index, TParamId id
 			s.Kind = SScalar::OnOff;
 			return s;
 		}
-		s.Reason = quoted(info.Name) + " follows the shader type, but a " + displayName(s.Controller) + " controller drives it, which cannot be set from the shader type";
+		s.Reason = quotedLabel(id) + " follows the shader type, but " + controllerPhrase(s.Controller) + " drives it, which cannot be set from the shader type";
 		return s;
 	}
-	s.Reason = quoted(info.Name) + " is driven by a " + displayName(s.Controller) + " controller, which the exporter does not read (it uses " + info.ExportFallback.toString() + "): an edit would not reach the export";
+	s.Reason = quotedLabel(id) + " is driven by " + controllerPhrase(s.Controller) + ", which the export does not read (it uses " + info.ExportFallback.toString() + "): an edit would not change the export";
 	return s;
 }
 
 std::string CMaxMaterialWriter::controllerNote(uint32 index, TParamId id, const SScalar &s, bool derived) const
 {
-	const std::string label = materialLabel(index) + ": " + quoted(paramInfo(id).Name);
+	const std::string label = materialLabel(index) + ": " + quotedLabel(id);
 	if (s.Kind == SScalar::OnOff)
 	{
 		const COnOffController *onOff = dynamic_cast<const COnOffController *>(s.Controller);
 		if (!onOff || onOff->keyCount() == 0) return std::string();
 		return label + " is driven by an On/Off controller with " + NLMISC::toString(onOff->keyCount())
 		    + " toggle(s): its state before the first toggle was inverted to give the new value at frame 0, so its state after each toggle is inverted too"
-		    + (derived ? " (the flag follows the shader type; the exporter reads it at frame 0 only)" : "");
+		    + (derived ? " (the flag follows the shader type; the export reads it at frame 0 only)" : "");
 	}
 	if (s.Kind == SScalar::FloatController)
 	{
 		const CControlKeyFramerBase *kf = dynamic_cast<const CControlKeyFramerBase *>(s.Controller);
 		if (!kf || kf->keyCount() == 0) return std::string();
-		return label + " is driven by a " + displayName(s.Controller) + " controller with " + NLMISC::toString(kf->keyCount())
+		return label + " is driven by " + controllerPhrase(s.Controller) + " with " + NLMISC::toString(kf->keyCount())
 		    + " key(s): the key that holds the value at frame 0 took the new value, which changes the animation around that key";
 	}
 	return std::string();
@@ -749,7 +764,7 @@ bool CMaxMaterialWriter::writeScalar(uint32 index, TParamId id, const CParamValu
 	{
 		if (apply && !setConstant(s.Block, s.Id, info.Type, value))
 		{
-			problem = quoted(info.Name) + ": the stored constant does not take " + value.toString();
+			problem = quotedLabel(id) + ": the stored constant does not take " + value.toString();
 			return false;
 		}
 		return true;
@@ -759,7 +774,7 @@ bool CMaxMaterialWriter::writeScalar(uint32 index, TParamId id, const CParamValu
 		const std::string note = controllerNote(index, id, s, false);
 		if (apply && !dynamic_cast<COnOffController *>(s.Controller)->setStateAt0(value.asBool(), err))
 		{
-			problem = quoted(info.Name) + ": " + err;
+			problem = quotedLabel(id) + ": " + err;
 			return false;
 		}
 		if (!note.empty()) notes.push_back(note);
@@ -768,14 +783,14 @@ bool CMaxMaterialWriter::writeScalar(uint32 index, TParamId id, const CParamValu
 	// A Linear or Bezier Float controller
 	if (!canSetFloatAt0(s.Controller, err))
 	{
-		problem = quoted(info.Name) + ": " + err;
+		problem = quotedLabel(id) + ": " + err;
 		return false;
 	}
 	const std::string note = controllerNote(index, id, s, false);
 	const float f = info.Type == ParamInt ? (float)value.asInt() : value.asFloat();
 	if (apply && !setFloatAt0(s.Controller, f, err))
 	{
-		problem = quoted(info.Name) + ": " + err;
+		problem = quotedLabel(id) + ": " + err;
 		return false;
 	}
 	if (!note.empty()) notes.push_back(note);
@@ -792,7 +807,7 @@ bool CMaxMaterialWriter::scalarWritable(uint32 index, TParamId id, std::string &
 	}
 	if (s.Kind == SScalar::FloatController && !canSetFloatAt0(s.Controller, reason))
 	{
-		reason = quoted(paramInfo(id).Name) + ": " + reason;
+		reason = quotedLabel(id) + ": " + reason;
 		return false;
 	}
 	return true;
@@ -818,12 +833,12 @@ bool CMaxMaterialWriter::writeDerivedFlags(uint32 index, const CMaterialParams &
 		{
 			if (getParam(after, id).asBool() != target)
 			{
-				problems.push_back(label + ": " + quoted(paramInfo(id).Name) + " is " + getParam(after, id).toString() + ", which does not follow the shader type " + NLMISC::toString(after.iShaderType));
+				problems.push_back(label + ": " + quotedLabel(id) + " is " + getParam(after, id).toString() + ", which does not follow the shader type " + NLMISC::toString(after.iShaderType));
 				ok = false;
 			}
 			else if (apply && !s.Block->setBool(s.Id, target))
 			{
-				problems.push_back(label + ": " + quoted(paramInfo(id).Name) + " cannot be written as a constant");
+				problems.push_back(label + ": " + quotedLabel(id) + " cannot be written as a constant");
 				ok = false;
 			}
 		}
@@ -836,7 +851,7 @@ bool CMaxMaterialWriter::writeDerivedFlags(uint32 index, const CMaterialParams &
 			const bool changes = onOff && onOff->stateAt(0) != target;
 			if (apply && !onOff->setStateAt0(target, err))
 			{
-				problems.push_back(label + ": " + quoted(paramInfo(id).Name) + ": " + err);
+				problems.push_back(label + ": " + quotedLabel(id) + ": " + err);
 				ok = false;
 			}
 			else if (changes)
@@ -1277,12 +1292,12 @@ bool CMaxMaterialWriter::paramWritable(uint32 index, const CParamKey &key, std::
 	{
 		if (info.Type == ParamTexMap)
 		{
-			reason = quoted(info.Name) + " is a texmap: its fields are written";
+			reason = quotedLabel(key.Param) + " is a texmap: its fields are written";
 			return false;
 		}
 		if (info.Flags & FlagDerived)
 		{
-			reason = quoted(info.Name) + " follows the shader type";
+			reason = quotedLabel(key.Param) + " follows the shader type";
 			return false;
 		}
 		if (!scalarWritable(index, key.Param, reason)) return false;

@@ -251,7 +251,7 @@ struct CNodeMaker
 			node.setSubSlots(subSlots);
 			if (subs.size() < node.storedSubCount())
 				node.addProblem(SProblem(SeverityInfo, ProblemLoad,
-				    QString("%1 of the %2 sub-material slots are empty or hold no material; the exporter leaves them out.")
+				    QString("%1 of the %2 sub-material slots are empty or hold no material; the export leaves them out.")
 				        .arg(node.storedSubCount() - (uint)subs.size())
 				        .arg(node.storedSubCount())));
 			if (inMulti)
@@ -280,7 +280,7 @@ struct CNodeMaker
 						node.addProblem(SProblem(SeverityWarning, ProblemLoad, fromUtf8(messages[i])));
 					for (size_t i = 0; i < params.Notes.size(); ++i)
 						node.addProblem(SProblem(SeverityInfo, ProblemLoad,
-						    QString("%1: %2").arg(fromUtf8(NLMTL::paramInfo(params.Notes[i].Param).Name), fromUtf8(params.Notes[i].Text))));
+						    QString("%1: %2").arg(fromUtf8(paramLabel(NLMTL::CParamKey(params.Notes[i].Param))), fromUtf8(params.Notes[i].Text))));
 				}
 				else
 				{

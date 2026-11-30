@@ -1245,7 +1245,7 @@ void assignAndSaveGltf(const char *fileName, bool binary)
 	EXPECT_FALSE(doc->canEdit(unused));
 	QString error;
 	EXPECT_FALSE(doc->canAssignMaterial(c, 0, unused, &error));
-	EXPECT_TRUE(error.contains("left this material out")) << error.toStdString();
+	EXPECT_TRUE(error.contains("not read with the model")) << error.toStdString();
 	EXPECT_FALSE(doc->canAssignMaterial(c, 0, NoNode, &error));
 	EXPECT_FALSE(error.isEmpty());
 

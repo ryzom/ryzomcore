@@ -422,7 +422,7 @@ CMaterialsPanel::CMaterialsPanel(CEditorSettings *settings, QWidget *parent)
 	m_ContentLayout->addWidget(m_Empty);
 	const char *titles[SectionCount] = { "On Nodes", "Not on a Node" };
 	const char *tips[SectionCount] = { "The materials the nodes of the scene use, each Multi/Sub-Object with its sub-materials in a group of its own",
-		"The materials the file holds that no node uses: in a .max file the material editor's sample slots, the scene material library or "
+		"The materials the file holds that no node uses: in a .max file those of the sample slots of the 3ds Max Material Editor, the scene material library or "
 		"an object such as a modifier; in a glTF the materials no primitive uses" };
 	for (int s = 0; s < SectionCount; ++s)
 	{

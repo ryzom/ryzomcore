@@ -357,7 +357,7 @@ void CTextureSelectDialog::rebuildFolderList()
 	for (QHash<QString, QTreeWidgetItem *>::const_iterator it = m_GroupItems.constBegin(); it != m_GroupItems.constEnd(); ++it)
 	{
 		const int count = groupCounts.value(it.key());
-		QString tip = count == 1 ? tr("%1: 1 texture folder").arg(it.key()) : tr("%1: %2 texture folders").arg(it.key()).arg(count);
+		QString tip = count == 1 ? tr("%1: 1 texture folder").arg(it.key()) : tr("%1: %2 texture folders").arg(it.key(), QString::number(count));
 		if (!it.value()->text(1).isEmpty())
 			tip += tr("\nThis project of the build workspace exports the scene: the folder of the scene is among its .max folders.");
 		it.value()->setToolTip(0, tip);

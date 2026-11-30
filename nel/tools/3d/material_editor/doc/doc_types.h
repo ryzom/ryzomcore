@@ -388,6 +388,11 @@ inline std::string toUtf8(const QString &s)
 	return std::string(b.constData(), (size_t)b.size());
 }
 
+/// A parameter as the window names it ("Undo Diffuse color", the reason a control is disabled): the label of its
+/// control with what heads its row, "color" for a color, the rollout of a combiner stage, the texture slot of a
+/// field of a texture slot; the name of the NeL Material script for a parameter that has no control.
+std::string paramLabel(const NLMTL::CParamKey &key);
+
 } /* namespace NLMTLDOC */
 
 Q_DECLARE_METATYPE(NLMTLDOC::SMaterialChange)

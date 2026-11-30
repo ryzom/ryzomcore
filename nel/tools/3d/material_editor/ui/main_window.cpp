@@ -331,7 +331,7 @@ void CMainWindow::createActions()
 	m_PlayAction->setObjectName("playAction");
 	m_PlayAction->setCheckable(true);
 	m_PlayAction->setEnabled(false);
-	m_PlayAction->setToolTip("The model has no animation to play");
+	m_PlayAction->setToolTip("The scene has no animation to play");
 
 	m_HighlightAction = new QAction("&Highlight Selection", this);
 	m_HighlightAction->setObjectName("highlightAction");

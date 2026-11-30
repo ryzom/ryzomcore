@@ -318,8 +318,8 @@ void CProbe::store(const QString &file, const SProbeResult &result)
 		return;
 	if (!QDir().mkpath(m_CacheFolder))
 	{
-		reportCacheError(QString("The probe cache folder '%1' cannot be created: probe results are kept in memory only. Check the "
-		                         "rights of the per-user NeL folder.")
+		reportCacheError(QString("The folder '%1', where the editor keeps the results of checking files before they load, cannot be created: "
+		                         "each file is checked again after every start of the editor. Check the rights of the per-user NeL folder.")
 		        .arg(QDir::toNativeSeparators(m_CacheFolder)));
 		return;
 	}
@@ -334,8 +334,8 @@ void CProbe::store(const QString &file, const SProbeResult &result)
 		ok = record.write(text.toUtf8()) >= 0 && record.commit();
 	}
 	if (!ok)
-		reportCacheError(QString("The probe cache '%1' cannot be written (%2): probe results are kept in memory only. Check the rights of "
-		                         "the folder and the free space.")
+		reportCacheError(QString("The results of checking files before they load cannot be saved in '%1' (%2): each file is checked again after "
+		                         "every start of the editor. Check the rights of the folder and the free space.")
 		        .arg(QDir::toNativeSeparators(m_CacheFolder), record.errorString()));
 }
 
@@ -383,7 +383,7 @@ SProbeResult CProbe::resultOf(QProcess &process, bool timedOut) const
 	if (timedOut)
 	{
 		r.Outcome = SProbeResult::TimedOut;
-		r.Message = QString("Loading '%1' did not finish within %2 s, so it is not opened.").arg(file).arg(m_Settings.TimeoutMs / 1000);
+		r.Message = QString("Loading '%1' did not finish within %2 s, so it is not opened.").arg(file, QString::number(m_Settings.TimeoutMs / 1000));
 		return r;
 	}
 	r.ExitCode = process.exitCode();

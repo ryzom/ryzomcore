@@ -316,7 +316,10 @@ static void readScalarParam(const std::vector<SPB2Block> &blocks, uint32 version
 		if (nelControllerValueAt0(id, controller, v))
 		{
 			NLMTL::setParam(params, id, v);
-			params.addNote(id, "driven by a " + ucstring(controller->classDesc()->displayName()).toUtf8() + " controller: its value at frame 0 is used");
+			// "a Bezier Float controller", "an On/Off controller"
+			const std::string name = ucstring(controller->classDesc()->displayName()).toUtf8();
+			const bool vowel = !name.empty() && std::strchr("AEIOUaeiou", name[0]) != NULL;
+			params.addNote(id, std::string(vowel ? "driven by an " : "driven by a ") + name + " controller: its value at frame 0 is used");
 			return;
 		}
 		const COnOffController *onOff = dynamic_cast<const COnOffController *>(controller);

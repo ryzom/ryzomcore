@@ -40,9 +40,9 @@ CMaxFileLights::CMaxFileLights(NLMTLDOC::CDocument *document)
 
 std::string CMaxFileLights::limits() const
 {
-	return "The lights of a .max file, with the rules of the game: a light checked for realtime but not for lightmaps, and a light with an "
-	       "animated color, are listed but not read; the multiplier is not applied (as in the game); a directional light lights in realtime "
-	       "only when marked as the sun; the static lighting the game computes for instance groups is not shown.";
+	return "The lights of a .max file as the game uses them (the multiplier is not applied; a directional light lights in realtime only when "
+	       "marked as the sun). The editor does not show a light checked for realtime but not for lightmaps or a light with an animated color, "
+	       "which are listed, nor the static lighting the game computes for instance groups.";
 }
 
 bool CMaxFileLights::readLights(std::vector<SLight> &lights, std::string &error)

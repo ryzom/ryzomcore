@@ -1058,7 +1058,7 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 			params.Name = entry.Name;
 			node.setParams(params);
 			node.setName(fromUtf8(entry.Name));
-			node.setReadOnlyReason(QString("Material %1 of the file is used by no primitive, and the importer leaves such a material out: it is shown as the "
+			node.setReadOnlyReason(QString("Material %1 of the file is used by no primitive, so it is not read with the model: it is shown as the "
 			                               "file holds it%2. Use it on a primitive in the modelling tool to edit it here.")
 			        .arg(f)
 			        .arg(entry.HasNelKeys ? QString(" (its NeL data)") : QString(" (it has no NeL data: a new material's values)")));
@@ -1256,15 +1256,16 @@ bool CAssimpBackend::canAssignMaterial(const CDocument &document, TSceneNodeId n
 		          .arg(s->Primitives[primitive].FileMesh)
 		          .arg(fromUtf8(m_PrimitiveProblems.find(std::make_pair((uint)s->Primitives[primitive].FileMesh, (uint)s->Primitives[primitive].FilePrimitive))->second));
 	else if (material == NoNode)
-		why = "A primitive of a glTF always has a material: give it another material instead of none.";
+		why = "The material of a glTF primitive cannot be taken away here: read without one, the primitive gets a default material that the "
+		      "editor does not hold. Give it another material instead.";
 	else if (m_FileOnlyMaterials.count(material))
-		why = "The importer left this material out (no primitive uses it): the view cannot build a primitive with it. Use it on a primitive in the "
-		      "modelling tool first.";
+		why = "No primitive uses this material, so it is not read with the model and the view cannot draw a primitive with it. Use it on a "
+		      "primitive in the modelling tool first.";
 	else if (indexOf(material) >= m_Materials.size() || m_Materials[indexOf(material)].FileIndex < 0)
-		why = "This material is a default the import made (the file has no such material).";
+		why = "This material is a default made when the model was read (the file has no such material).";
 	else if (m_PrimitivesSaved && !m_DiskMaterials.count(m_Materials[indexOf(material)].FileIndex))
-		why = "The file was saved without a primitive that uses this material, and its import holds only the materials its primitives use: the "
-		      "view cannot build a primitive with it. Use it on a primitive in the modelling tool first.";
+		why = "The file was saved without a primitive that uses this material, and only the materials that primitives use are read with the "
+		      "model: the view cannot draw a primitive with it. Use it on a primitive in the modelling tool first.";
 	if (why.isEmpty())
 		return true;
 	if (reason)
@@ -1621,12 +1622,11 @@ bool CAssimpBackend::mapImport(const CDocument &document, CMeshUtilsScene &scene
 					m_ImportToLoaded[j] = (sint)i;
 			if (m_ImportToLoaded[j] < 0)
 			{
-				error = files[j] >= 0 ? QString("The import of '%1' as saved has material %2 of the file, which its import did not hold when it was opened: "
+				error = files[j] >= 0 ? QString("'%1' as saved uses material %2 of the file, which was not read with the model when it was opened: "
 				                                "revert to open it again.")
-				                            .arg(fromUtf8(m_Path))
-				                            .arg(files[j])
-				                      : QString("The import of '%1' as saved gives a primitive the importer's default material, which its import did not "
-				                                "hold when it was opened: revert to open it again.")
+				                            .arg(fromUtf8(m_Path), QString::number(files[j]))
+				                      : QString("'%1' as saved gives a primitive a default material, which was not read with the model when it was "
+				                                "opened: revert to open it again.")
 				                            .arg(fromUtf8(m_Path));
 				return false;
 			}
