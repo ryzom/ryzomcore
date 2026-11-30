@@ -1484,7 +1484,7 @@ bool CDocument::expandAssignment(TSceneNodeId id, sint primitive, TNodeId materi
 	else if (n->Primitives.empty() && primitive >= 0)
 		why = QString("'%1' has one material, not one per primitive.").arg(n->Name);
 	else if (primitive >= (sint)n->Primitives.size())
-		why = QString("'%1' has %2 primitives: there is no primitive %3.").arg(n->Name).arg(n->Primitives.size()).arg(primitive);
+		why = QString("'%1' has %2 primitives: there is no primitive %3 (they are counted from 1).").arg(n->Name).arg(n->Primitives.size()).arg(primitive + 1);
 	if (!why.isEmpty())
 	{
 		if (error)
@@ -1606,8 +1606,9 @@ bool CDocument::assignMaterial(const std::vector<TSceneNodeId> &nodes, TNodeId m
 		target = QString("'%1'").arg(sceneNode(*askedTouched.begin())->Name);
 	else
 		target = QString("%1 nodes").arg(askedTouched.size());
+	// the primitives of a node counted from 1, as the Scene panel and the view show them
 	if (primitive >= 0)
-		target = QString("primitive %1 of %2").arg(primitive).arg(target);
+		target = QString("primitive %1 of %2").arg(primitive + 1).arg(target);
 	QString text = material == NoNode ? QString("Remove the material of %1").arg(target) : QString("Assign '%1' to %2").arg(node(material)->name(), target);
 	if (!sharing.isEmpty())
 		text += QString(" (the mesh is shared: %1 take%2 it too)").arg(sharing.join(", ")).arg(sharing.size() == 1 ? "s" : "");

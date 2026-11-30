@@ -1659,7 +1659,9 @@ void registerUiMethods(CEditorCtrl &ctrl)
 	addMethod(ctrl, "ui.tree",
 	    "The widgets of the window (or of a dialog, or under one widget: root, an id or an object name) as a tree: id (the path to give back to the other ui "
 	    "methods), class, object name, text or value, enabled, visible, tooltip, focus, rectangle in pixels of its window; the controls of the Material panel with "
-	    "their parameter, script control id, caption and rollout. depth and max bound it; truncated says when they cut it.",
+	    "their parameter, script control id, caption and rollout; the rows of a list or a tree with their text, a row of the Scene panel with its node id and "
+	    "for a primitive its index in the node, from 0, as scene.nodes gives it (the row's text counts from 1). depth and max bound it; truncated says when they "
+	    "cut it.",
 	    CSchema()
 	        .str("root", "Where the tree starts: an id or an object name (the window by default).", false, 2048)
 	        .integer("depth", "Levels under the root, 0 to 40 (4 by default).", 0, 40)

@@ -295,9 +295,11 @@ TEST_F(CUTMtledDocScene, RefusalsAndSharedMeshes)
 	EXPECT_FALSE(m_Doc->canAssignMaterial(1, -1, 99, &error));
 	EXPECT_FALSE(m_Doc->canAssignMaterial(1, 0, CFakeBackend::NodeWood, &error));
 	EXPECT_FALSE(m_Doc->canAssignMaterial(CFakeBackend::SceneShareA, 2, CFakeBackend::NodeWood, &error));
+	EXPECT_TRUE(error.contains("there is no primitive 3 (they are counted from 1)")) << error.toStdString();
 	// a primitive of a shared mesh: both nodes take it, the command says so
 	ASSERT_TRUE(m_Doc->assignMaterial(std::vector<TSceneNodeId>(1, CFakeBackend::SceneShareA), CFakeBackend::NodeGlass, 1, &error)) << error.toStdString();
-	EXPECT_EQ("Assign 'Glass' to primitive 1 of 'shareA' (the mesh is shared: 'shareB' takes it too)", m_Doc->undoStack()->undoText().toStdString());
+	// the primitives counted from 1 in the text, as the window shows them
+	EXPECT_EQ("Assign 'Glass' to primitive 2 of 'shareA' (the mesh is shared: 'shareB' takes it too)", m_Doc->undoStack()->undoText().toStdString());
 	EXPECT_EQ((TNodeId)CFakeBackend::NodeGlass, m_Doc->sceneNode(CFakeBackend::SceneShareB)->Primitives[1].Material);
 	EXPECT_EQ((TNodeId)CFakeBackend::NodeWood, m_Doc->sceneNode(CFakeBackend::SceneShareB)->Primitives[0].Material);
 	// a whole node: every primitive
@@ -1231,7 +1233,7 @@ void assignAndSaveGltf(const char *fileName, bool binary)
 
 	// a primitive without a material takes Stone; the shared mesh takes Wood for both nodes
 	ASSERT_TRUE(doc->assignMaterial(std::vector<TSceneNodeId>(1, c), stone, 1, &error)) << error.toStdString();
-	EXPECT_EQ("Assign 'Stone' to primitive 1 of 'C'", doc->undoStack()->undoText().toStdString());
+	EXPECT_EQ("Assign 'Stone' to primitive 2 of 'C'", doc->undoStack()->undoText().toStdString());
 	ASSERT_TRUE(doc->assignMaterial(std::vector<TSceneNodeId>(1, a), wood, -1, &error)) << error.toStdString();
 	EXPECT_EQ("Assign 'Wood' to 'A' (the mesh is shared: 'B' takes it too)", doc->undoStack()->undoText().toStdString());
 	EXPECT_EQ("Wood", primitiveMaterials(*doc, b));
