@@ -84,6 +84,8 @@ public:
 	void setLastFolder(const QString &folder) override { m_Settings->setTextureDialogFolder(folder); }
 	QString lastGroup() const override { return m_Settings->textureDialogGroup(); }
 	void setLastGroup(const QString &group) override { m_Settings->setTextureDialogGroup(group); }
+	bool splitChannels() const override { return m_Settings->textureDialogSplitChannels(); }
+	void setSplitChannels(bool split) override { m_Settings->setTextureDialogSplitChannels(split); }
 
 private:
 	CEditorSettings *m_Settings;
@@ -248,7 +250,7 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 		if (!available && play->isChecked())
 			play->setChecked(false);
 		play->setEnabled(available);
-		play->setToolTip(available ? QString("Play the texture animations of the model") : QString("The model has no animation to play"));
+		play->setToolTip(available ? QString("Play the animations of the scene (of its nodes and of its texture placements), as the game plays them") : QString("The scene has no animation to play"));
 	});
 
 	updateActions();

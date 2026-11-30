@@ -175,7 +175,7 @@ bool readStreams(const std::vector<uint8> &file, std::vector<CMaxDocument::TStre
 	}
 	if (!in.otherEntries().empty())
 	{
-		err = "the file holds OLE entries other than root-level streams with 8-bit names (" + streamLabel(in.otherEntries()[0]) + ", ...), which this library would not keep";
+		err = "the file holds OLE entries other than root-level streams with 8-bit names (" + streamLabel(in.otherEntries()[0]) + ", ...), which a save would not keep";
 		return false;
 	}
 	out.clear();

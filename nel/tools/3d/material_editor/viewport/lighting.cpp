@@ -180,9 +180,8 @@ const char *lightRoleName(TLightRole role)
 const char *lightmapLightRule()
 {
 	return "The one light that reaches lightmapped surfaces: in the game a surface with a LightMap material takes its lightmaps and at most one "
-	       "dynamic point light, one flagged to reach lightmaps (the player's own light); the sun never reaches it, nor any other light. With "
-	       "Lightmaps off the view draws LightMap materials as Normal materials lit by the lights here; with Lightmaps on they take their lightmaps "
-	       "and this light only, as in the game.";
+	       "dynamic point light, the one flagged to reach lightmaps (the player's own light); the sun never reaches it, nor any other light. With "
+	       "Lightmaps on the view does the same; with Lightmaps off it draws LightMap materials as Normal materials lit by the lights here.";
 }
 
 std::string lightmapLightNote(const SLight &light)
@@ -190,7 +189,7 @@ std::string lightmapLightNote(const SLight &light)
 	if (!light.InfluencesLightmaps || light.Kind == LightPoint || light.Kind == LightSpot)
 		return std::string();
 	return light.Name + " is flagged to reach lightmaps, but it is " + (light.Kind == LightDirectional ? "a directional light" : "an ambient light")
-	    + " here: the game lets only a point light reach lightmapped surfaces, so as it is now it reaches none.";
+	    + " here: in the game only a point light reaches lightmapped surfaces, so it reaches none.";
 }
 
 const char *lightRoleLabel(TLightRole role)
@@ -211,7 +210,7 @@ const char *lightRoleLabel(TLightRole role)
 	case RoleLightmapOnly:
 		return "lightmap only";
 	case RoleUndecoded:
-		return "not decoded";
+		return "not read";
 	default:
 		return "";
 	}

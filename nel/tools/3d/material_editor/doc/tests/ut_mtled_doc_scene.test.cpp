@@ -548,7 +548,7 @@ TEST_F(CUTMtledDocSceneMax, StreetTheTreeAndAnAssignment)
 	}
 	ASSERT_NE(NoNode, held) << "street.max holds materials in the material editor's sample slots";
 	std::cout << "  material " << held << " '" << toUtf8(doc->node(held)->name()) << "': " << toUtf8(doc->materialUseText(held)) << std::endl;
-	EXPECT_TRUE(doc->materialUseText(held).startsWith("not on a node: held by the material editor's sample slots"));
+	EXPECT_TRUE(doc->materialUseText(held).startsWith("not on a node: held by the sample slots of the 3ds Max Material Editor"));
 	// a material's id is its storage index + 1
 	uint32 index;
 	ASSERT_TRUE(maxBackend(doc)->storageIndex(held, index));
@@ -1245,7 +1245,7 @@ void assignAndSaveGltf(const char *fileName, bool binary)
 	EXPECT_FALSE(doc->canEdit(unused));
 	QString error;
 	EXPECT_FALSE(doc->canAssignMaterial(c, 0, unused, &error));
-	EXPECT_TRUE(error.contains("left this material out")) << error.toStdString();
+	EXPECT_TRUE(error.contains("not read with the model")) << error.toStdString();
 	EXPECT_FALSE(doc->canAssignMaterial(c, 0, NoNode, &error));
 	EXPECT_FALSE(error.isEmpty());
 

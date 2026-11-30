@@ -74,21 +74,7 @@ QString keyName(const CParamKey &key)
 /// its control with what heads its row, "color" for a color, the rollout of a combiner stage.
 QString keyLabel(const CParamKey &key)
 {
-	if (key.isTexField())
-		return QString("%1 of texture slot %2").arg(fromUtf8(texFieldInfo(key.Field).Label)).arg(paramInfo(key.Param).Slot + 1);
-	const CParamInfo &info = paramInfo(key.Param);
-	QString label = fromUtf8(info.Label);
-	if (label.isEmpty())
-		return fromUtf8(info.Name);
-	if (!info.RowLabel.empty())
-		label = fromUtf8(info.RowLabel) + " " + label;
-	else if (!info.Group.empty() && (info.Rollout == RolloutSlot1 || info.Rollout == RolloutSlot2 || info.Rollout == RolloutSlot3 || info.Rollout == RolloutSlot4))
-		label = fromUtf8(info.Group) + " " + label;
-	if (info.Type == ParamColor && !label.endsWith("Color", Qt::CaseInsensitive))
-		label += " color";
-	if (info.Rollout == RolloutSlot1 || info.Rollout == RolloutSlot2 || info.Rollout == RolloutSlot3 || info.Rollout == RolloutSlot4)
-		label = QString("%1 of NeL Slot %2").arg(label).arg(info.Slot + 1);
-	return label;
+	return fromUtf8(paramLabel(key));
 }
 
 /// The texture of a stage with its files given by the resolver (copies; the material's own textures
@@ -302,23 +288,21 @@ bool CDocument::canEditParam(TNodeId id, const CParamKey &key, QString *reason) 
 		else if (key.isTexField() && (uint)key.Field >= (uint)NumTexFields)
 			why = "Unknown texmap field.";
 		else if (key.isTexField() && texFieldInfo(key.Field).ReadOnly)
-			why = QString("%1 is read from the file only.").arg(keyName(key));
+			why = QString("%1 is read from the file only.").arg(keyLabel(key));
 		else if (info.Since > params.Version)
-			why = QString("%1 came with version %2 of the NeL Material script; this material is of version %3, which the file keeps.")
-			          .arg(fromUtf8(info.Name))
-			          .arg(info.Since)
-			          .arg(params.Version);
+			why = QString("%1 came with version %2 of the NeL Material script; this material is of the older version %3 and has no such parameter.")
+			          .arg(keyLabel(key), QString::number(info.Since), QString::number(params.Version));
 		else if ((info.Flags & FlagDerived) != 0)
-			why = QString("%1 follows the shader type: set the shader type.").arg(fromUtf8(info.Name));
+			why = QString("%1 follows the shader type: set the shader type.").arg(keyLabel(key));
 		else if (!params.isConstant(key.Param) && !(m_Backend && m_Backend->writesControllerValues()))
 		{
 			for (size_t i = 0; i < params.Notes.size(); ++i)
 				if (params.Notes[i].Param == key.Param)
-					why = QString("%1 is %2; it is shown read-only.").arg(fromUtf8(info.Name), fromUtf8(params.Notes[i].Text));
+					why = QString("%1 is %2; it is shown read-only.").arg(keyLabel(key), fromUtf8(params.Notes[i].Text));
 		}
 		// What a save can write is the backend's to say
 		if (why.isEmpty() && m_Backend && !m_Backend->canEditParam(*this, id, key, &why) && why.isEmpty())
-			why = QString("%1 cannot be written back into the file.").arg(keyName(key));
+			why = QString("%1 cannot be written back into the file.").arg(keyLabel(key));
 	}
 	if (why.isEmpty())
 		return true;
@@ -475,7 +459,7 @@ void plainTextureProblem(const NLPIPELINE::CAssetPathResult &r, const QString &a
 	{
 		const QString found = QDir::toNativeSeparators(fromUtf8(r.Relative.empty() ? r.Path : r.Relative));
 		if (r.Rule == NLPIPELINE::CAssetPathResult::RuleOtherExtension)
-			text = QString("'%1' is not at the path the material stores; '%2' beside it, another extension of it, is used.").arg(name, fromUtf8(NLMISC::CFile::getFilename(r.Path)));
+			text = QString("'%1' is not at the path the material stores; '%2' beside it, with another extension, is used.").arg(name, fromUtf8(NLMISC::CFile::getFilename(r.Path)));
 		else if (path)
 			text = QString("'%1' is not at the path the material stores; it is found by its name: '%2'.").arg(name, found);
 		else
@@ -707,7 +691,7 @@ bool CDocument::buildMaterialFor(TNodeId id, TTextureNames names, NL3D::CMateria
 		if (!m_Backend || !m_Backend->fixedMaterial(id, fixed))
 		{
 			if (error)
-				*error = QString("The material '%1' has no built material.").arg(n->name());
+				*error = QString("The material '%1' cannot be drawn: no NeL material is made from it.").arg(n->name());
 			return false;
 		}
 		material = fixed;
@@ -964,7 +948,7 @@ bool CDocument::applyTexMapKind(CTextureSlot &s, uint slot, TTexMapKind kind, QS
 	if (s.Kind == TexMapUnsupported && kind != TexMapNone)
 	{
 		if (error)
-			*error = QString("Texture slot %1 holds a texmap of a class the exporter does not build: clear it first.").arg(slot + 1);
+			*error = QString("Texture slot %1 holds a texmap the export does not support: clear it first.").arg(slot + 1);
 		return false;
 	}
 	if (kind == TexMapNone)
@@ -1890,7 +1874,7 @@ void CDocument::setProbing()
 QString CDocument::loadStageText() const
 {
 	if (m_LoadState == LoadProbing)
-		return "Loading in a child process";
+		return "Checking the file";
 	if (m_LoadState == LoadLoading)
 		return "Reading the scene and building its shapes";
 	return QString();

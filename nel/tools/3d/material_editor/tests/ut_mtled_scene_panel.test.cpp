@@ -85,7 +85,7 @@ public:
 		NLMISC::CMatrix matrix;
 		matrix.identity();
 		Lamp = Doc->addNode("lamp", buildSphereMesh(0.2f, 8, 4, testObjectMaterial()), matrix, std::vector<TMaterialId>(1, Doc->findMaterial("glass")), Props);
-		Spare = Doc->addHeldMaterial(NLMTL::newMaterialParams("spare"), "the material editor's sample slots");
+		Spare = Doc->addHeldMaterial(NLMTL::newMaterialParams("spare"), "the sample slots of the 3ds Max Material Editor");
 		Unbuilt = Doc->addSceneNode("unbuilt", NLMTLDOC::SceneNodeHelper, Props);
 		Doc->setSceneNodeProblem(Unbuilt, "The node 'unbuilt' gives no shape: its meshes have no normals.");
 		Session.addDocument(Doc);
@@ -275,7 +275,7 @@ TEST(CUTMtledScenePanel, oneSelectionForTheTreeTheSceneAndTheMaterials)
 	EXPECT_TRUE(materials->sectionMaterials(CMaterialsPanel::SectionNotOnNode).contains(f.Spare));
 	ASSERT_TRUE(f.controller()->selectMaterial(f.Spare));
 	const QPair<CSampleGridView *, int> place = materials->placesOf(f.Spare).first();
-	EXPECT_TRUE(place.first->slotModel()->data(place.first->slotModel()->index(place.second), Qt::ToolTipRole).toString().contains("held by the material editor's sample slots"));
+	EXPECT_TRUE(place.first->slotModel()->data(place.first->slotModel()->index(place.second), Qt::ToolTipRole).toString().contains("held by the sample slots of the 3ds Max Material Editor"));
 
 	// a click on nothing in the tree clears the selection of nodes
 	f.panel()->view()->clearSelection();

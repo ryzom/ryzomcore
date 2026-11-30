@@ -764,7 +764,7 @@ TEST_F(CUTMtledDocInFile, ASyntheticFileOfTheMaxConverter)
 	const SMetadataStorage s = doc->metadataStorage();
 	EXPECT_TRUE(s.InFile);
 	EXPECT_FALSE(s.CanChoose);
-	EXPECT_TRUE(s.Reason.contains("exact route")) << s.Reason.toStdString();
+	EXPECT_TRUE(s.Reason.contains("never a sidecar")) << s.Reason.toStdString();
 	const TNodeId m0 = named(doc, "M0");
 	ASSERT_NE(NoNode, m0);
 	EXPECT_EQ(BindingImported, doc->node(m0)->binding());

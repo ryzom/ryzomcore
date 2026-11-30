@@ -124,7 +124,7 @@ bool CSessionProject::read(const QString &root, const QString &graphics, QString
 	{
 		m_ConfigError = QString("'%1' cannot be read (%2): textures are found by their paths only. Repair the file.")
 		                    .arg(fromUtf8(config), QString::fromUtf8(e.what()));
-		m_ConfigMessages << QString("The project configuration cannot be read (%1): the textures are looked up without its texture folders; repair the file")
+		m_ConfigMessages << QString("graphics/nel.cfg cannot be read (%1): textures are found by their paths only; repair the file")
 		                        .arg(QString::fromUtf8(e.what()));
 	}
 	NLPIPELINE::CProjectConfig::release();
@@ -274,7 +274,7 @@ CDocument *CSession::open(const QString &path, TOpenMode mode, QString *error)
 	if (!isModelFile(clean) || !modelFileKind(clean, kind))
 	{
 		if (error)
-			*error = QString("'%1' is not a model file the editor opens (a .max file, or a format assimp reads; not a materials sidecar).").arg(clean);
+			*error = QString("'%1' is not a model file the editor opens (a .max file, or a model such as glTF, FBX or OBJ; not a sidecar).").arg(clean);
 		return nullptr;
 	}
 	QString err;
@@ -347,13 +347,13 @@ void CSession::takeProbeResult(const QString &file, const SProbeResult &result, 
 		message = result.Message;
 		break;
 	case SProbeResult::Crashed:
-		message = QString("Loading '%1' stopped the probe process (%2): the editor does not open it.").arg(file, result.Message);
+		message = QString("Loading '%1' would stop the editor (%2), so it is not opened.").arg(file, result.Message);
 		break;
 	case SProbeResult::TimedOut:
 		message = result.Message;
 		break;
 	default:
-		message = QString("The probe process could not run for '%1': %2").arg(file, result.Message);
+		message = QString("'%1' could not be checked before it loads: %2").arg(file, result.Message);
 		break;
 	}
 	doc->setFailed(message, std::vector<SProblem>());

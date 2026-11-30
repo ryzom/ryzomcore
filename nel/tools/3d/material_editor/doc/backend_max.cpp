@@ -140,10 +140,10 @@ uint shapeMaterialCount(NL3D::IShape *shape)
 	return 0;
 }
 
-const char *s_StandardReadOnly = "A material of another class than the NeL Material, shown as the exporter builds it: it cannot be edited here.";
+const char *s_StandardReadOnly = "This material is not a NeL Material: the view shows it as it exports, and it cannot be edited here.";
 
-const char *s_NestedMulti = "Inside another Multi/Sub-Object the exporter builds this Multi/Sub-Object as one material of another class (its "
-                            "sub-materials are not exported there).";
+const char *s_NestedMulti = "Inside another Multi/Sub-Object, this Multi/Sub-Object exports as one plain material: its sub-materials are not "
+                            "exported there.";
 
 /// Makes the nodes of the material scene objects, once per object; a material's id is its storage index + 1
 /// (the same in every load of the file, whatever the order the materials are met in).
@@ -228,8 +228,8 @@ struct CNodeMaker
 				MATBUILD::buildSceneMaterial(material, info, mtl, false);
 				Fixed[id] = material;
 				node.addProblem(SProblem(SeverityWarning, ProblemLoad,
-				    "The Multi/Sub-Object has no sub-material the exporter can use: it builds it as one material of another class.",
-				    "Put materials into its slots in the modelling program."));
+				    "The Multi/Sub-Object has no sub-material to export: it exports as one plain material.",
+				    "Put materials into its slots in 3ds Max."));
 			}
 			// the on/off switches and the material ids of the slots
 			PIPELINE::MAX::BUILTIN::CMultiMtl *mm = dynamic_cast<PIPELINE::MAX::BUILTIN::CMultiMtl *>(mtl);
@@ -251,7 +251,7 @@ struct CNodeMaker
 			node.setSubSlots(subSlots);
 			if (subs.size() < node.storedSubCount())
 				node.addProblem(SProblem(SeverityInfo, ProblemLoad,
-				    QString("%1 of the %2 sub-material slots are empty or hold no material; the exporter leaves them out.")
+				    QString("%1 of the %2 sub-material slots are empty or hold no material; the export leaves them out.")
 				        .arg(node.storedSubCount() - (uint)subs.size())
 				        .arg(node.storedSubCount())));
 			if (inMulti)
@@ -263,8 +263,8 @@ struct CNodeMaker
 			if (version > 0 && version < NLMTL::ScriptVersion14)
 			{
 				makeStandard(node, mtl,
-				    QString("A NeL Material of script version %1 is built as the Standard material it holds: open the file in the modelling "
-				            "program with the current NeL Material script and save it to edit the material here.")
+				    QString("A NeL Material of script version %1 exports as the Standard material it holds: open the file in 3ds Max "
+				            "with the current NeL Material script and save it to edit the material here.")
 				        .arg(version));
 			}
 			else
@@ -280,7 +280,7 @@ struct CNodeMaker
 						node.addProblem(SProblem(SeverityWarning, ProblemLoad, fromUtf8(messages[i])));
 					for (size_t i = 0; i < params.Notes.size(); ++i)
 						node.addProblem(SProblem(SeverityInfo, ProblemLoad,
-						    QString("%1: %2").arg(fromUtf8(NLMTL::paramInfo(params.Notes[i].Param).Name), fromUtf8(params.Notes[i].Text))));
+						    QString("%1: %2").arg(fromUtf8(paramLabel(NLMTL::CParamKey(params.Notes[i].Param))), fromUtf8(params.Notes[i].Text))));
 				}
 				else
 				{
@@ -289,7 +289,7 @@ struct CNodeMaker
 					MATBUILD::SMaterialInfo info;
 					MATBUILD::buildSceneMaterial(material, info, mtl, false);
 					Fixed[id] = material;
-					node.setReadOnlyReason(QString("%1: the exporter builds it as its default material. Open the file in the modelling program "
+					node.setReadOnlyReason(QString("%1: it exports as the default material. Open the file in 3ds Max "
 					                               "with the current NeL Material script and save it to upgrade the material.")
 					        .arg(messages.empty() ? QString("The NeL Material cannot be read") : fromUtf8(messages.back())));
 				}
@@ -579,7 +579,7 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 			// the class of the shape follows the material (a water material gives a water shape): the shape says it
 			if (b->second->ExportedByShapeProcess)
 				s.Export |= ExportShape;
-			what << (b->second->ExportedByShapeProcess ? QString("a shape") : QString("a shape built for the view (the shape process does not write it)"));
+			what << (b->second->ExportedByShapeProcess ? QString("a shape") : QString("a shape shown in the view only (the shape export does not write it)"));
 		}
 		std::map<const INode *, std::pair<const INode *, uint>>::const_iterator lod = lodOf.find(node);
 		if (lod != lodOf.end())
@@ -778,13 +778,13 @@ SBackendCapabilities CMaxBackend::capabilities() const
 	c.CanRename = true;
 	c.CanEditSubMaterials = false;
 	c.SubMaterialsUnavailable = "The slots of a Multi/Sub-Object in a .max file (their number, order and on/off switches) change with new objects in "
-	                            "the scene, which the editor does not write: change them in the modelling program.";
+	                            "the scene, which the editor does not write: change them in 3ds Max.";
 	c.CanAddMaterial = false;
-	c.AddMaterialUnavailable = "The editor edits the materials a .max file has and creates none: add the material in the modelling program and "
+	c.AddMaterialUnavailable = "The editor edits the materials a .max file has and creates none: add the material in 3ds Max and "
 	                           "assign it to its objects there.";
 	c.CanConvertStandard = false;
-	c.ConvertStandardUnavailable = "To edit this material here, make it a NeL Material in 3ds Max: the editor does not convert a Standard material "
-	                               "of a .max file yet, as it writes no new material into the file.";
+	c.ConvertStandardUnavailable = "To edit this material here, make it a NeL Material in 3ds Max: the editor does not convert the materials "
+	                               "of a .max file, as it adds no material to the file.";
 	c.CanChooseStorage = false;
 	c.ChooseStorageUnavailable = "A .max file holds its NeL materials itself.";
 	return c;
@@ -837,7 +837,7 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	}
 	if (!PMAXLOAD::loadMaxFile(path, m_Scene))
 	{
-		result.Error = QString("'%1' cannot be read as a .max file: the .max library finds no scene in it (a file of another kind, or a "
+		result.Error = QString("'%1' cannot be read as a .max file: no scene was found in it (a file of another kind, or a "
 		                       "damaged one).")
 		                   .arg(context.Path);
 		return false;
@@ -983,7 +983,7 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 				if (dynamic_cast<const PIPELINE::MAX::BUILTIN::CNodeImpl *>(owner) || dynamic_cast<const PIPELINE::MAX::BUILTIN::CMultiMtl *>(owner))
 					continue;
 				if (PIPELINE::MAX::CReferrerIndex::isMaterialEditorSlots(owner))
-					holder = "the material editor's sample slots";
+					holder = "the sample slots of the 3ds Max Material Editor";
 				else if (PIPELINE::MAX::CReferrerIndex::isMaterialLibrary(owner))
 					holder = "the scene material library";
 				else
@@ -1136,7 +1136,7 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 	}
 	else if (!lock.try_lock())
 	{
-		error = "Another model loads in the background and holds the shared shape build: the shapes are built again when it has loaded.";
+		error = "Another file is loading in the background, or the lightmap preview is reading the scene: the view updates when that is done.";
 		return RebuildBusy;
 	}
 	MAXSHAPE::dropChangedSceneCaches();
@@ -1263,7 +1263,7 @@ void CMaxBackend::collectChanges(const CDocument &document, CMaxMaterialWriter &
 			if (n->kind() == NodeMultiSub)
 				writer.writeName(si->second, toUtf8(n->name()), apply, wp);
 			else
-				wp.push_back("material '" + toUtf8(loaded->second.Name) + "': only NeL materials and Multi/Sub-Objects are renamed here");
+				wp.push_back("material '" + toUtf8(loaded->second.Name) + "': only NeL Materials and Multi/Sub-Objects are renamed here");
 		}
 	}
 	// The materials of the nodes, against the file as loaded
@@ -1343,8 +1343,8 @@ bool CMaxBackend::save(const CDocument &document, bool overwriteChanged, QString
 	{
 		m_Written.clear();
 		m_SaveNotes.clear();
-		error = QString("'%1' was not saved: a model loads in the background, or the lightmap preview reads a scene, and holds the shared shape build, "
-		                "which the save reloads the view with. Save again when it is done (the status bar says when).")
+		error = QString("'%1' was not saved: another file is loading in the background, or the lightmap preview is reading the scene. "
+		                "Save again when it is done (the status bar says when).")
 		            .arg(m_Context.Path);
 		return false;
 	}
@@ -1374,8 +1374,8 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 	}
 	if (!overwriteChanged && disk != m_DiskImage)
 	{
-		error = QString("'%1' changed on disk since it was loaded or saved: another program wrote it. Reload it to see that version (the edits of "
-		                "the document are lost then), or overwrite it: the edits are then applied to the file as it was loaded and replace the "
+		error = QString("'%1' changed on disk since it was loaded or saved: another program wrote it. Reload it to see that version (your edits "
+		                "are lost then), or overwrite it: your edits are then applied to the file as it was loaded and replace the "
 		                "other program's version.")
 		            .arg(m_Context.Path);
 		return false;
@@ -1387,7 +1387,7 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 	PIPELINE::MAX::CMaxDocument fresh;
 	if (!fresh.loadImage(path, m_LoadedImage, err, true))
 	{
-		error = QString("Saving '%1' failed: the file as loaded does not parse again: %2.").arg(m_Context.Path, fromUtf8(err));
+		error = QString("Saving '%1' failed: the file as it was loaded cannot be read again: %2.").arg(m_Context.Path, fromUtf8(err));
 		return false;
 	}
 	QStringList problems, notes;
@@ -1442,7 +1442,7 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 			CSceneClass *sc = si != m_StorageOf.end() && si->second < container->storageObjectCount() ? container->getByStorageIndex(si->second) : nullptr;
 			if (!sc)
 			{
-				differences << QString("'%1': no object at its storage index").arg(n->name());
+				differences << QString("'%1': the material is missing from the saved file").arg(n->name());
 				continue;
 			}
 			if (fromUtf8(MATBUILD::materialName(sc)) != n->name())
@@ -1467,7 +1467,7 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 			INode *node = it->first < container->storageObjectCount() ? dynamic_cast<INode *>(container->getByStorageIndex(it->first)) : nullptr;
 			if (!node)
 			{
-				differences << QString("no node at storage index %1").arg(it->first);
+				differences << QString("a node is missing from the saved file (storage index %1)").arg(it->first);
 				continue;
 			}
 			CSceneClass *read = SCENELIB::materialOf(*node);
@@ -1496,7 +1496,7 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 			outcome = QString("The file could not be put back (%1): see the backup '%2.bak'.").arg(fromUtf8(restoreError), m_Context.Path);
 		else
 			outcome = QString("The file on disk is no longer the one this save wrote (another program wrote it?): it was left as it is.");
-		error = QString("Saving '%1' failed: the saved file does not read back as the document:\n- %2\n%3")
+		error = QString("Saving '%1' failed: the saved file does not read back with the edits:\n- %2\n%3")
 		            .arg(m_Context.Path, differences.join("\n- "), outcome);
 		return false;
 	}
@@ -1824,7 +1824,7 @@ public:
 		}
 		if (cancel && cancel->load())
 			return false;
-		error = "no node of '" + Path + "' is a lightmap receiver: none that the shape process exports has a material with the LightMap shader, "
+		error = "no node of '" + Path + "' is a lightmap receiver: none that the shape export writes has a material with the LightMap shader, "
 		                                "or those are skinned (a skinned mesh is never lightmapped)";
 		return false;
 	}
@@ -1842,8 +1842,8 @@ public:
 			std::string names;
 			for (size_t i = 0; i < Missing.size(); ++i)
 				names += (i ? ", " : "") + Missing[i];
-			notes.push_back(NLMISC::toString("%u texture(s) of the scene's materials not found (the lightmapper takes its dummy texture for the "
-			                                 "transparency of a shadow casting material): ",
+			notes.push_back(NLMISC::toString("%u texture(s) of the scene's materials not found, so the shadows of their materials ignore "
+			                                 "their transparency: ",
 			                    (uint)Missing.size())
 			    + names);
 		}
@@ -1851,8 +1851,8 @@ public:
 	}
 	std::string limits() const override
 	{
-		return "The scene of the shape exporter's --lm-scene, the receivers built from the materials as edited; multi-LOD receivers are not "
-		       "lightmapped yet by the lightmapper, and a light's cast-shadow switch is read through a provisional decode.";
+		return "The lightmaps are calculated as the export calculates them, with the materials as edited. Multi-LOD meshes keep their "
+		       "stand-in without lightmaps here, and the shadow casting switch of a light may be read wrong.";
 	}
 };
 

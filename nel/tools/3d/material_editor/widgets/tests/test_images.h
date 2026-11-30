@@ -29,6 +29,7 @@
 
 #include <QByteArray>
 #include <QDateTime>
+#include <QImage>
 #include <QString>
 
 namespace NLMTLTEST {
@@ -41,6 +42,14 @@ bool writeGrayPng(const QString &path, int width, int height, int value);
 bool writeGrayTga(const QString &path, int width, int height, int value);
 /// A DXT1 compressed DDS picture that is one colour (RGB565)
 bool writeDxt1Dds(const QString &path, int width, int height, quint16 color565);
+/// A DXTC compressed DDS picture of one block repeated: "DXT1" (8 bytes a block), "DXT3" or "DXT5" (16 bytes).
+/// alphaBits is the alpha bit depth of the header's pixel format, which marks a DXT1 that has alpha.
+bool writeDxtDds(const QString &path, int width, int height, const char *fourCC, const QByteArray &block, quint32 alphaBits = 0);
+/// A picture of 8 bit RGBA with straight alpha, written by NeL as a TGA or a PNG of 24 bits (the alpha left out)
+/// or 32 bits
+bool writeRgbaPicture(const QString &path, const QImage &image, bool png, int depth);
+/// A PNG of 8 bit grey with an 8 bit alpha channel
+bool writeGrayAlphaPng(const QString &path, int width, int height, int gray, int alpha);
 
 bool writeBytes(const QString &path, const QByteArray &bytes);
 QByteArray readBytes(const QString &path);

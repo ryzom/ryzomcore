@@ -28,7 +28,9 @@
 #define MTLED_TEXTURE_BROWSER_H
 
 #include <QAbstractListModel>
+#include <QCache>
 #include <QHash>
+#include <QImage>
 #include <QListView>
 #include <QPixmap>
 #include <QStringList>
@@ -40,6 +42,7 @@ class QSortFilterProxyModel;
 
 namespace NLMTLUI {
 
+class CThumbnailDelegate;
 class CThumbnailProvider;
 
 /// The texture files of one folder as a list model. Every row is a file; its thumbnail is requested from the
@@ -47,8 +50,15 @@ class CThumbnailProvider;
 /// is never decoded. A change of folder cancels what was requested for the old one.
 ///
 /// Roles: DisplayRole is the file name; FilePathRole the absolute path; DecorationRole and ThumbnailRole the thumbnail
-/// as a QPixmap (an empty one until it is made); BrokenRole whether the file could not be read; ToolTipRole the path,
-/// the size of the picture and, for a broken file, the reason.
+/// as a QPixmap, its alpha drawn as transparency (an empty one until it is made); ColorThumbnailRole the color channels
+/// as stored, opaque (an empty one for a grey picture, which NeL loads as an alpha texture without color);
+/// AlphaThumbnailRole the alpha channel as a grey picture (an empty one for a texture without an alpha channel);
+/// HasAlphaRole and HasColorRole whether the file has them; BrokenRole whether the file could not be read; ToolTipRole
+/// the path, the size of the picture, its channels and, for a broken file, the reason.
+///
+/// The model keeps the thumbnail as the cache gives it (straight alpha) and makes the pictures of a row from it when a
+/// view asks for them, so that both presentations come from one thumbnail without reading the file again; the
+/// pictures made are kept in a bounded cache of their own.
 class CTextureListModel : public QAbstractListModel
 {
 	Q_OBJECT
@@ -59,8 +69,15 @@ public:
 		FilePathRole = Qt::UserRole + 1,
 		ThumbnailRole,
 		BrokenRole,
-		LoadedRole
+		LoadedRole,
+		ColorThumbnailRole,
+		AlphaThumbnailRole,
+		HasAlphaRole,
+		HasColorRole
 	};
+
+	/// The memory the pictures made from the thumbnails may take, in KiB
+	static const int PictureCacheKiB = 64 * 1024;
 
 	/// \param provider makes the thumbnails; it must outlive the model
 	explicit CTextureListModel(CThumbnailProvider *provider, QObject *parent = nullptr);
@@ -104,12 +121,25 @@ private:
 		bool Requested = false;
 		bool Loaded = false;
 		bool Broken = false;
+		bool HasAlpha = false;
+		bool HasColor = true;
 		QString Error;
 		QSize SourceSize;
-		QPixmap Pixmap;
+		/// The thumbnail as it came, 8 bit RGBA with straight alpha
+		QImage Image;
+	};
+
+	enum TPicture
+	{
+		PictureComposite,
+		PictureColor,
+		PictureAlpha
 	};
 
 	void requestThumbnail(int row) const;
+	/// A picture of a row made from its thumbnail, kept in the picture cache; empty until the thumbnail is there
+	QPixmap picture(int row, TPicture kind) const;
+	static quint64 pictureKey(int row, TPicture kind) { return (quint64(row) << 2) | quint64(kind); }
 
 	CThumbnailProvider *m_Provider;
 	QString m_Directory;
@@ -117,10 +147,16 @@ private:
 	qreal m_PixelRatio = 1.0;
 	mutable QVector<SEntry> m_Entries;
 	QHash<QString, int> m_Rows;
+	mutable QCache<quint64, QPixmap> m_Pictures;
 };
 
 /// The thumbnail grid: the 128 pixel thumbnails with the file names under them (the grid of the 2016 dialog), one
 /// selected at most, a double click or Enter chooses. A filter on the file name narrows the grid.
+///
+/// With the channels split, each cell holds two pictures side by side: the color channels as stored, opaque, and the
+/// alpha channel in grey. A texture without an alpha channel shows a hatched box marked "no alpha" in the place of the
+/// second picture, so that it is never taken for an alpha of 255; a grey picture, which NeL loads as an alpha texture,
+/// shows a hatched box marked "no color" in the place of the first; a broken file shows its broken picture once.
 class CTextureBrowser : public QListView
 {
 	Q_OBJECT
@@ -128,6 +164,10 @@ class CTextureBrowser : public QListView
 public:
 	/// The size of a cell of the grid in device independent pixels
 	static QSize cellSize();
+	/// The size of a cell with the channels split: two thumbnail boxes side by side
+	static QSize splitCellSize();
+	/// The gap between the two pictures of a cell with the channels split
+	static const int SplitGap = 6;
 
 	/// \param provider makes the thumbnails; it must outlive the browser
 	explicit CTextureBrowser(CThumbnailProvider *provider, QWidget *parent = nullptr);
@@ -150,6 +190,11 @@ public:
 	/// The number of files shown (after the filter)
 	int fileCount() const;
 
+	/// Each cell shows the color and the alpha of its texture side by side (true), or the texture with its alpha as
+	/// transparency (false, the default). The thumbnails are not made again.
+	void setSplitChannels(bool split);
+	bool splitChannels() const { return m_Split; }
+
 signals:
 	/// A file was chosen with a double click or Enter
 	void fileActivated(const QString &absolutePath);
@@ -169,8 +214,10 @@ private:
 
 	CTextureListModel *m_Model = nullptr;
 	QSortFilterProxyModel *m_Proxy = nullptr;
+	CThumbnailDelegate *m_Delegate = nullptr;
 	QString m_Filter;
 	QString m_SelectedFile; ///< what currentFileChanged last said
+	bool m_Split = false;
 };
 
 } // namespace NLMTLUI
