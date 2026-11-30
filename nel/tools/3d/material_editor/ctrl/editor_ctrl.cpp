@@ -203,6 +203,7 @@ bool CEditorCtrl::start(const SCtrlOptions &options, QString &error)
 	registerSceneMethods(*this);
 	registerViewMethods(*this);
 	registerUiMethods(*this);
+	registerExportMethods(*this);
 
 	// what the window and the documents do, as events
 	connect(window()->viewport(), &CViewportWidget::frameStarted, this, [this]() { ++m_Frame; });

@@ -4,6 +4,7 @@
 SET(NL_MATERIAL_EDITOR_CTRL_SOURCES
   ctrl_app.cpp
   ctrl_doc.cpp
+  ctrl_export.cpp
   ctrl_input.cpp
   ctrl_input.h
   ctrl_material.cpp

@@ -42,6 +42,8 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   ui/panel_frame.h
   ui/sample_cache.cpp
   ui/sample_cache.h
+  ui/scene_file_commands.cpp
+  ui/scene_file_commands.h
   ui/scene_panel.cpp
   ui/scene_panel.h
   ui/scene_tree_model.cpp

@@ -71,6 +71,7 @@
 #include "ui/materials_panel.h"
 #include "ui/model_formats.h"
 #include "ui/panel_frame.h"
+#include "ui/scene_file_commands.h"
 #include "ui/scene_panel.h"
 #include "ui/session_controller.h"
 #include "viewport/scene_binding.h"
@@ -241,6 +242,7 @@ void CMainWindow::setSession(IDocumentSession *session)
 		connect(m_Controller->scene(), &CSceneBinding::documentShown, m_Lighting, &CLightingController::setDocument);
 		connect(m_Controller, &CSessionController::sceneChanged, this, &CMainWindow::updateSceneView);
 	}
+	m_FileCommands->setController(m_Controller);
 	updateSceneView();
 }
 
@@ -277,6 +279,9 @@ void CMainWindow::createActions()
 	m_RevertAction->setToolTip("Load the scene again from disk, dropping its edits (no scene is open)");
 	m_RevertAction->setEnabled(false);
 	connect(m_RevertAction, &QAction::triggered, this, &CMainWindow::revertRequested);
+
+	// Save As glTF, the place of the NeL data, Export Scene (their state follows the controller, setSession)
+	m_FileCommands = new CSceneFileCommands(this, m_Settings);
 
 	m_ExitAction = new QAction("E&xit", this);
 	m_ExitAction->setShortcut(QKeySequence::Quit);
@@ -569,6 +574,14 @@ void CMainWindow::createMenus()
 	file->addSeparator();
 	file->addAction(m_SaveAction);
 	file->addAction(m_RevertAction);
+	file->addSeparator();
+	for (QAction *action : m_FileCommands->menuActions())
+	{
+		if (action)
+			file->addAction(action);
+		else
+			file->addSeparator();
+	}
 	file->addSeparator();
 	file->addAction(m_ExitAction);
 

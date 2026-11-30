@@ -119,6 +119,13 @@ public:
 	bool nelDataInFile() const;
 	void setNelDataInFile(bool inFile);
 
+	/// The folder File > Export Scene wrote into last for the project of this root (its root folder, or its
+	/// graphics folder for a project without one); empty when none was chosen for it. The last
+	/// MaxExportFolders projects are kept.
+	static const int MaxExportFolders = 32;
+	QString exportFolder(const QString &projectRoot) const;
+	void setExportFolder(const QString &projectRoot, const QString &folder);
+
 	/// Writes what is pending to the store.
 	void sync();
 

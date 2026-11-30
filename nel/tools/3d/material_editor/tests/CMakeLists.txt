@@ -19,6 +19,7 @@ add_test_executable(nl_material_editor_shell_test
   test_tree.h
   ../widgets/tests/test_rollouts.cpp
   ../widgets/tests/test_rollouts.h
+  ut_mtled_file_commands.it.cpp
   ut_mtled_integration.it.cpp
   ut_mtled_integration_edit.it.cpp
   ut_mtled_lighting.it.cpp
@@ -74,6 +75,15 @@ IF(TARGET mesh_export)
 ENDIF()
 # the script test runs the program
 add_dependencies(nl_material_editor_shell_test nl_material_editor)
+# Export Scene and Save As glTF run the export tools beside the program (beside the test here); a tool not built skips
+# the tests that need it
+FOREACH(MTLED_TOOL pipeline_max_export_shape pipeline_max_export_skel pipeline_max_export_anim pipeline_max_export_swt pipeline_max_export_ig
+    pipeline_max_export_cmb pipeline_max_export_pacs_prim pipeline_max_export_veget pipeline_max_export_zone pipeline_max_export_clod
+    pipeline_max_export_gltf shape_lightmapper)
+  IF(TARGET ${MTLED_TOOL})
+    add_dependencies(nl_material_editor_shell_test ${MTLED_TOOL})
+  ENDIF()
+ENDFOREACH()
 # the view tests draw with every driver of the build: they are built with the test, so that an incomplete build
 # cannot skip them
 FOREACH(DRIVER nel_drv_opengl_win nel_drv_opengl3_win nel_drv_direct3d_win nel_drv_opengl nel_drv_opengl3)
