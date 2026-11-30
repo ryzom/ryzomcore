@@ -220,7 +220,7 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 	m_Session->setPreferredStorage(m_Settings->nelDataInFile());
 	connect(m_Window->materialPanel(), &CMaterialPanel::storageRequested, this, [this](bool inFile) {
 		QString error;
-		if (!chooseStorage(inFile, error) && !error.isEmpty())
+		if (!chooseStorage(inFile, StorageChosenByUser, error) && !error.isEmpty())
 			m_Window->showError(error);
 	});
 	connect(m_Window->textureSetCombo(), QOverload<int>::of(&QComboBox::currentIndexChanged), this,
@@ -505,7 +505,9 @@ void CSessionController::adopt(IEditorDocument *document)
 		if (guarded)
 			updateDirty(guarded);
 	});
-	connect(stack, &QUndoStack::indexChanged, this, [this, guarded]() {
+	connect(stack, &QUndoStack::indexChanged, this, [this, guarded, stack]() {
+		// the default the user's choices of the storage place give follows their undo and redo
+		followStorageChoices(stack);
 		if (guarded && guarded == m_Active)
 			updateActions();
 	});
@@ -1366,18 +1368,77 @@ bool CSessionController::overwriteActive(QString &error)
 	return true;
 }
 
-bool CSessionController::chooseStorage(bool inFile, QString &error)
+bool CSessionController::chooseStorage(bool inFile, TStorageChoice by, QString &error)
 {
-	const bool chosen = m_Active ? m_Active->setStorageInFile(inFile, error) : false;
 	if (!m_Active)
-		error = "No scene is open.";
-	if (chosen)
 	{
-		m_Settings->setNelDataInFile(inFile);
-		m_Session->setPreferredStorage(inFile);
+		error = "No scene is open.";
+		return false;
+	}
+	const bool before = m_Settings->nelDataInFile();
+	const bool chosen = m_Active->setStorageInFile(inFile, error);
+	if (chosen && by == StorageChosenByUser)
+	{
+		// the default of the next glTF that holds no NeL data is what the user chose in the panel; the step of the
+		// choice carries it (undoing it puts the default back, redoing it chooses again)
+		QUndoStack *stack = m_Active->undoStack();
+		if (stack)
+		{
+			SStorageChoice choice;
+			choice.Stack = stack;
+			choice.Index = stack->index();
+			choice.Before = before;
+			choice.After = inFile;
+			m_StorageChoices.push_back(choice);
+		}
+		rememberStorage(inFile);
 	}
 	updateStorage();
 	return chosen;
+}
+
+void CSessionController::rememberStorage(bool inFile)
+{
+	if (m_Settings->nelDataInFile() != inFile)
+		m_Settings->setNelDataInFile(inFile);
+	m_Session->setPreferredStorage(inFile);
+}
+
+void CSessionController::followStorageChoices(QUndoStack *stack)
+{
+	// the choices of the user in this history that are done now: the last gives the default; none done: the default
+	// before the first
+	bool any = false;
+	bool remembered = false;
+	for (std::vector<SStorageChoice>::iterator it = m_StorageChoices.begin(); it != m_StorageChoices.end();)
+	{
+		if (!it->Stack)
+		{
+			it = m_StorageChoices.erase(it);
+			continue;
+		}
+		if (it->Stack != stack)
+		{
+			++it;
+			continue;
+		}
+		// a step dropped by an edit after its undo is no choice any more (its undo put the default back)
+		if (it->Index > stack->count())
+		{
+			it = m_StorageChoices.erase(it);
+			continue;
+		}
+		if (!any)
+		{
+			any = true;
+			remembered = it->Before;
+		}
+		if (stack->index() >= it->Index)
+			remembered = it->After;
+		++it;
+	}
+	if (any)
+		rememberStorage(remembered);
 }
 
 bool CSessionController::confirmClose()

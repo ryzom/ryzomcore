@@ -770,8 +770,10 @@ TEST(MtledCtrl, TheNelDataOfAGltfAndTheMesh)
 		// the selector of the Material panel: one undo step, the place the next save writes to
 		const bool wasInFile = storage.get("place").getString() == "file";
 		const std::string place = wasInFile ? "sidecar" : "file";
+		const bool rememberedBefore = f.Editor.settings().nelDataInFile();
 		const CJsonValue chosen = ok(client, "doc.storage", CJsonValue::object().set("place", place));
 		EXPECT_EQ(chosen.get("storage").get("place").getString(), place) << chosen.toString();
+		EXPECT_EQ(f.Editor.settings().nelDataInFile(), rememberedBefore) << "the endpoint changes the model, not the user's default";
 		EXPECT_EQ(ok(client, "doc.capabilities").get("storage").get("place").getString(), place);
 		EXPECT_EQ(ok(client, "doc.undo_stack").get("count").getInt(-1), 1);
 		ok(client, "material.set", json("{\"values\": {\"bTwoSided\": false}}"));

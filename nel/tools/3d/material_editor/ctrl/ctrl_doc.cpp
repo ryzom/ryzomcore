@@ -581,10 +581,8 @@ void methodStorage(CEditorCtrl &ctrl, CCtrlCall &call)
 		return;
 	const bool inFile = argText(call, "place") == "file";
 	QString error;
-	// the shown model as its selector does (the choice is also the default of the next glTF); another one
-	// by its own document
-	const bool shown = ctrl.controller() && document == ctrl.controller()->activeDocument();
-	const bool chosen = shown ? ctrl.controller()->chooseStorage(inFile, error) : document->setStorageInFile(inFile, error);
+	// the scene, one undo step as its selector makes; the default of the next glTF stays the user's
+	const bool chosen = ctrl.controller()->chooseStorage(inFile, CSessionController::StorageChosenByEndpoint, error);
 	if (!chosen)
 	{
 		call.fail(toUtf8(error.isEmpty() ? QString("the place of the NeL data was not changed") : error), CJsonValue::object().set("storage", storageJson(document)));
@@ -694,8 +692,8 @@ void registerDocMethods(CEditorCtrl &ctrl)
 	    documentArgs(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodCapabilities(*c, call); });
 	addMethod(ctrl, "doc.storage",
 	    "Chooses where a glTF keeps the NeL data of its materials, as the storage selector of the Material panel: in the glTF file itself or in its sidecar. One undo "
-	    "step; the next save moves the data (its notes say so). For the shown model the choice is also the default of the next glTF that holds none, as the "
-	    "selector's. Refused with the reason where the model cannot switch (not a glTF, a glTF of the .max converter, a material the sidecar cannot bind by "
+	    "step; the next save moves the data (its notes say so). The default of the next glTF that holds none stays what the user chose in the panel. "
+	    "Refused with the reason where the model cannot switch (not a glTF, a glTF of the .max converter, a material the sidecar cannot bind by "
 	    "name, a file the editor cannot write); answers with the storage state of doc.capabilities.",
 	    documentArgs().choice("place", "file|sidecar", "Where the NeL data goes.", true), 0, [c](CCtrlCall &call) { methodStorage(*c, call); });
 }

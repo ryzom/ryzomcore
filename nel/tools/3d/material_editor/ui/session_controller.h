@@ -49,6 +49,7 @@ class CMultiSubPanel;
 class CSampleCache;
 class CSceneBinding;
 class QMimeData;
+class QUndoStack;
 
 namespace NLMTLUI {
 class CTextureSelectDialog;
@@ -208,7 +209,14 @@ public:
 	bool overwriteActive(QString &error);
 	/// Where the shown model keeps its NeL data, as its selector in the Material panel chooses: one undo
 	/// step of the model, and the default of the next glTF that holds none (the settings).
-	bool chooseStorage(bool inFile, QString &error);
+	/// Who chose the place: the user in the panel (it becomes the default of the next glTF that holds none, and the
+	/// step of the choice carries it through undo and redo), or the endpoint (the document only).
+	enum TStorageChoice
+	{
+		StorageChosenByUser,
+		StorageChosenByEndpoint
+	};
+	bool chooseStorage(bool inFile, TStorageChoice by, QString &error);
 	/// The scene's file when it has unsaved edits.
 	QStringList dirtyFiles() const;
 
@@ -294,6 +302,19 @@ private:
 	QString m_ScenePath;
 	TSceneState m_SceneState = SceneNone;
 	QString m_SceneDetail;
+
+	/// A choice of the storage place the user made: the step (the index of its stack once done) and the default before
+	/// and after it.
+	struct SStorageChoice
+	{
+		QPointer<QUndoStack> Stack;
+		int Index = 0;
+		bool Before = false;
+		bool After = false;
+	};
+	std::vector<SStorageChoice> m_StorageChoices;
+	void rememberStorage(bool inFile);
+	void followStorageChoices(QUndoStack *stack);
 
 	TMaterialId m_Edited = 0;
 	TMaterialId m_Selected = 0;
