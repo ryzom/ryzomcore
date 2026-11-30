@@ -495,6 +495,23 @@ static void applyFaceAttribs(const std::vector<EDITMESH::SFaceAttribChange> &att
 	}
 }
 
+namespace {
+
+/// The map edits of a channel whose created faces have map faces (applyEditMeshEdits).
+struct SCarried
+{
+	const EDITMESH::SMapEdits *M;
+	uint32 InVNum; // the actual input map vert count
+	// a recorded map vert index in the output of this group, or -1 when there is none
+	sint64 adjust(uint32 i) const
+	{
+		if (i >= M->VertCount) return (sint64)i - M->VertCount + InVNum;
+		return i < InVNum ? (sint64)i : -1;
+	}
+};
+
+} /* anonymous namespace */
+
 // Apply the decoded Edit Mesh edits to shape's SEvalMesh, keeping the map channels coherent.
 // The shared EDITMESH::applyEdits handles the base vertex/face lists (moves → face-deletes →
 // append created verts → append created faces (0x0208) → vert-deletes with reindex) but doesn't
@@ -543,17 +560,6 @@ static void applyEditMeshEdits(const EDITMESH::SEdits &e, SEvalMesh &mesh, const
 	// face the channel does not have is dropped. A channel the delta carries but the mesh does not have
 	// starts in its default form, with the mesh's topology: white for vertex colour, the vertex
 	// positions for the others.
-	struct SCarried
-	{
-		const EDITMESH::SMapEdits *M;
-		uint32 InVNum; // the actual input map vert count
-		// a recorded map vert index in the output of this group, or -1 when there is none
-		sint64 adjust(uint32 i) const
-		{
-			if (i >= M->VertCount) return (sint64)i - M->VertCount + InVNum;
-			return i < InVNum ? (sint64)i : -1;
-		}
-	};
 	std::map<int, SCarried> carried; // channels whose created faces have map faces
 	std::set<int> seenChannels;
 	for (uint g = 0; g < e.Maps.size(); ++g)
