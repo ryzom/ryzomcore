@@ -27,10 +27,14 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cfloat>
 #include <cstring>
 #include <new>
 #include <thread>
 
+#include <nel/misc/mem_stream.h>
+
+#include <nel/3d/flare_shape.h>
 #include <nel/3d/mesh.h>
 #include <nel/3d/scene.h>
 #include <nel/3d/transform.h>
@@ -104,4 +108,24 @@ TEST(CUT3DMeshScene, sceneReleasedDuringARenderEnds)
 	release.join();
 	EXPECT_FALSE(scene->isRendering());
 	delete scene;
+}
+
+// A flare at an infinite distance (a sun) stores no view distance: read back into memory that holds a pattern, it is
+// seen from any distance, not from the distance the memory happened to hold
+TEST(CUT3DMeshScene, aFlareAtAnInfiniteDistanceHasNoViewDistance)
+{
+	NL3D::CFlareShape infinite;
+	infinite.setFlareAtInfiniteDist(true);
+	NLMISC::CMemStream out;
+	out.serial(infinite);
+	void *memory = ::operator new(sizeof(NL3D::CFlareShape));
+	memset(memory, 0, sizeof(NL3D::CFlareShape));
+	NL3D::CFlareShape *read = new (memory) NL3D::CFlareShape();
+	NLMISC::CMemStream in(true);
+	in.fill(out.buffer(), out.length());
+	in.serial(*read);
+	EXPECT_TRUE(read->getFlareAtInfiniteDist());
+	EXPECT_EQ(FLT_MAX, read->getMaxViewDist()) << "the flare would be skipped beyond the distance the memory held";
+	read->~CFlareShape();
+	::operator delete(memory);
 }
