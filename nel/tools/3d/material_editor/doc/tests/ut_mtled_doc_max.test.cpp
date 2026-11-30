@@ -433,6 +433,34 @@ TEST_F(CUTMtledDocMaxCorpus, TheFlagsThatFollowTheShaderTypeAreNoRemark)
 	session.close(doc);
 }
 
+// A texture slot that holds a texmap the editor does not read (a Reflect/Refract cube map, a Mix) marks its material
+// with what the slot holds and that the view shows no texture for it
+TEST_F(CUTMtledDocMaxCorpus, ATexmapTheEditorDoesNotReadIsSaid)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	const struct
+	{
+		const char *File;
+		const char *Words;
+	} cases[] = { { "stuff/generique/agents/accessories/ge_mission_snowman.max", "holds a Reflect/Refract texmap, which the editor does not read" },
+		{ CORPUS_STATIC_MESH, "holds a Mix texmap, which the editor does not read" } };
+	for (const auto &c : cases)
+	{
+		SCOPED_TRACE(c.File);
+		CDocument *doc = open(session, c.File);
+		ASSERT_TRUE(doc);
+		uint marks = 0;
+		const std::vector<TNodeId> ids = doc->nodeIds();
+		for (size_t i = 0; i < ids.size(); ++i)
+			for (const SProblem &p : doc->node(ids[i])->problems())
+				if (p.Text.contains(c.Words) && p.Text.contains("the view shows no texture for this slot") && !p.Remedy.isEmpty())
+					++marks;
+		EXPECT_EQ(1u, marks);
+		session.close(doc);
+	}
+}
+
 // A node whose shape has no vertex (an open spline converts to an empty mesh) says so in what the export makes of
 // it, which the Scene panel shows; a spline that gives a surface does not
 TEST_F(CUTMtledDocMaxCorpus, AShapeWithoutAVertexIsSaid)

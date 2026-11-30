@@ -132,6 +132,24 @@ bool hasVertexColors(NL3D::IShape *shape)
 	return false;
 }
 
+/// The words for the texmap of a class (its class id as the extraction writes it) that a material holds in a slot,
+/// by the name of its class: "a Reflect/Refract texmap"
+QString texmapWords(CSceneClass *mtl, const std::string &classId)
+{
+	PIPELINE::MAX::BUILTIN::CReferenceMaker *maker = dynamic_cast<PIPELINE::MAX::BUILTIN::CReferenceMaker *>(mtl);
+	for (uint r = 0; maker && r < maker->nbReferences(); ++r)
+	{
+		PIPELINE::MAX::BUILTIN::CReferenceMaker *block = maker->getReference(r);
+		for (uint k = 0; block && k < block->nbReferences(); ++k)
+		{
+			const CSceneClass *texmap = block->getReference(k);
+			if (texmap && texmap->classDesc()->classId().toString() == classId)
+				return QString("a %1 texmap").arg(fromUtf8(ucstring(texmap->classDesc()->displayName()).toUtf8()));
+		}
+	}
+	return QString("a texmap of class %1").arg(fromUtf8(classId));
+}
+
 /// A mesh shape without a vertex (an open spline converts to one): nothing of it is drawn
 bool hasNoVertex(NL3D::IShape *shape)
 {
@@ -298,6 +316,14 @@ struct CNodeMaker
 						node.addProblem(SProblem(SeverityInfo, ProblemLoad,
 						    QString("%1: %2").arg(fromUtf8(NLMTL::paramInfo(params.Notes[i].Param).Name), fromUtf8(params.Notes[i].Text))));
 					}
+					// a texture slot that holds a texmap the editor does not read: the view shows no texture for it
+					for (uint s = 0; s < NLMTL::NumTextureSlots; ++s)
+						if (params.Slots[s].Kind == NLMTL::TexMapUnsupported)
+							node.addProblem(SProblem(SeverityWarning, ProblemLoad,
+							    QString("Texture slot %1 holds %2, which the editor does not read: the view shows no texture for this slot.")
+							        .arg(s + 1)
+							        .arg(texmapWords(mtl, params.Slots[s].ClassName)),
+							    "Put a Bitmap or a NeL Multi Bitmap in the slot in 3ds Max to see its texture here."));
 					// values NeL stops on: the shapes show the default material for it until one is chosen
 					NLMTL::CBuildOptions check;
 					check.ExportLighting = false;
