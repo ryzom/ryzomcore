@@ -44,6 +44,7 @@
 
 class CEditorSettings;
 class CLightmapPreview;
+class CZoneLightPreview;
 class CMainWindow;
 class CMultiSubPanel;
 class CSampleCache;
@@ -157,6 +158,8 @@ public:
 	CSceneBinding *scene() const { return m_Scene; }
 	/// The lightmap preview of the view (the Lightmaps switch of the lighting).
 	CLightmapPreview *lightmaps() const { return m_Lightmaps; }
+	/// The lightmap preview of the landscape zones (the zone lighter).
+	CZoneLightPreview *zoneLighting() const { return m_ZoneLighting; }
 	CSampleCache *samples() const { return m_Samples; }
 	CMultiSubPanel *multiSubPanel() const { return m_MultiSub; }
 
@@ -282,6 +285,8 @@ private:
 	void updateStorage();
 	/// The information line of the LightMap materials follows the Lightmaps switch.
 	void updateViewLightmaps();
+	/// The line of the Lighting panel: the state of the shapes' lightmaps and of the landscape's lumels.
+	void updateLightmapStatus();
 	/// What the last save of a document said besides its result (IEditorDocument::saveNotes), in the
 	/// status line; the Material panel follows saveNotesChanged.
 	void showSaveNotes(IEditorDocument *document);
@@ -303,6 +308,7 @@ private:
 	CMultiSubPanel *m_MultiSub;
 	CSceneBinding *m_Scene;
 	CLightmapPreview *m_Lightmaps;
+	CZoneLightPreview *m_ZoneLighting;
 	QPointer<IEditorDocument> m_Active;
 
 	QString m_ScenePath;

@@ -1915,6 +1915,8 @@ void CDocument::setFailed(const QString &message, const std::vector<SProblem> &m
 	m_Zones.clear();
 	m_ZoneBank.reset();
 	m_ZoneBankProblem.clear();
+	m_ZoneBankFile.clear();
+	m_ZoneCasters.clear();
 	m_SceneNodes.clear();
 	m_LoadedSceneNodes.clear();
 	m_SceneTopLevel.clear();
@@ -1946,6 +1948,8 @@ void CDocument::takeLoadResult(SLoadResult &result)
 	m_Zones = result.Zones;
 	m_ZoneBank = result.ZoneBank;
 	m_ZoneBankProblem = result.ZoneBankProblem;
+	m_ZoneBankFile = result.ZoneBankFile;
+	m_ZoneCasters = result.ZoneCasters;
 	m_SceneNodes.clear();
 	for (size_t i = 0; i < result.SceneNodes.size(); ++i)
 		m_SceneNodes[result.SceneNodes[i].Id] = result.SceneNodes[i];

@@ -1149,6 +1149,27 @@ QString CDocumentBindingDocument::landscapeProblem() const
 	return m_Document ? m_Document->zoneBankProblem() : QString();
 }
 
+QString CDocumentBindingDocument::landscapeBankFile() const
+{
+	return m_Document ? m_Document->zoneBankFile() : QString();
+}
+
+std::vector<SPreviewCaster> CDocumentBindingDocument::zoneCasters() const
+{
+	std::vector<SPreviewCaster> casters;
+	if (!m_Document)
+		return casters;
+	for (const NLMTLDOC::SDocZoneCaster &caster : m_Document->zoneCasters())
+	{
+		SPreviewCaster c;
+		c.Name = caster.Name;
+		c.Matrix = caster.Matrix;
+		c.Shape = caster.Shape;
+		casters.push_back(c);
+	}
+	return casters;
+}
+
 std::vector<SPreviewNode> CDocumentBindingDocument::previewNodes() const
 {
 	std::vector<SPreviewNode> nodes;

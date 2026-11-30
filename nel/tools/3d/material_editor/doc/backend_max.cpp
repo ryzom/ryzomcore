@@ -44,6 +44,7 @@
 #include <nel/3d/mesh_multi_lod.h>
 #include <nel/3d/register_3d.h>
 #include <nel/3d/seg_remanence_shape.h>
+#include <nel/3d/shape.h>
 #include <nel/3d/tile_bank.h>
 
 #include <algorithm>
@@ -651,6 +652,7 @@ void CMaxBackend::readZones(SLoadResult &result)
 		else
 		{
 			result.ZoneBank = loaded;
+			result.ZoneBankFile = bank.Path;
 			if (!missing.isEmpty())
 				result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
 				    QString("%1 of the textures the tile bank of '%2' names are not in landscape/_texture_tiles (the tiles in its season folder %3, the "
@@ -671,6 +673,29 @@ void CMaxBackend::readZones(SLoadResult &result)
 	{
 		result.ZoneBankProblem = problem + QString(" The zones are shown untextured, in the checks of a texture not found.");
 		result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad, result.ZoneBankProblem));
+	}
+
+	// the shadow casters of the zone lighter: the instances of the groups placed on the zone whose node casts
+	// shadows and is not flagged to cast none on the exterior (zone_lighter, ig exporter's DontCastShadow*)
+	const uint32 castShadowFlag = 0x00000200; // the node's cast shadows render flag (NODE_RENDERFLAG_CASTSHADOW)
+	for (size_t i = 0; i < result.Shapes.size() && i < m_ShapeNodes.size(); ++i)
+	{
+		CNodeImpl *n = dynamic_cast<CNodeImpl *>(m_ShapeNodes[i]);
+		if (!n || !result.Shapes[i].Shape || result.Shapes[i].Skinned || APPDATA::getScriptAppDataStr(n, NEL3D_APPDATA_IGNAME, "").empty())
+			continue;
+		uint32 flags = 0;
+		if (!n->renderFlags(flags))
+			flags = castShadowFlag;
+		if (!(flags & castShadowFlag) || APPDATA::getScriptAppDataInt(n, NEL3D_APPDATA_LIGHT_DONT_CAST_SHADOW_EXTERIOR, 0) != 0)
+			continue;
+		NLMISC::CMemStream stream;
+		NL3D::CShapeStream shape(result.Shapes[i].Shape);
+		stream.serial(shape);
+		SDocZoneCaster caster;
+		caster.Name = result.Shapes[i].Name;
+		caster.Matrix = result.Shapes[i].WorldMatrix;
+		caster.Shape = std::make_shared<const std::vector<uint8>>(stream.buffer(), stream.buffer() + stream.length());
+		result.ZoneCasters.push_back(caster);
 	}
 }
 

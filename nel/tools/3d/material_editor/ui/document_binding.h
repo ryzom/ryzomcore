@@ -197,6 +197,8 @@ public:
 	std::vector<SPreviewZone> previewZones() const override;
 	const NL3D::CTileBank *landscapeBank() const override;
 	QString landscapeProblem() const override;
+	QString landscapeBankFile() const override;
+	std::vector<SPreviewCaster> zoneCasters() const override;
 	NL3D::CAnimation *buildNodeAnimation(quint32 node) const override;
 	QString loadSummary() const override;
 	QStringList saveNotes() const override;

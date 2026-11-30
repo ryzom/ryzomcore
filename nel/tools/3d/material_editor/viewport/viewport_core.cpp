@@ -866,11 +866,22 @@ void CViewportCore::setLandscapeZone(uint16 id, const std::vector<NL3D::CPatchIn
 {
 	if (!m_LandscapeBank)
 		return;
+	// a zone the view hides stays hidden with its new patches
+	std::map<uint16, SLandscapeZone>::const_iterator old = m_LandscapeZones.find(id);
+	const bool visible = old == m_LandscapeZones.end() || old->second.Visible;
 	removeLandscapeZone(id);
 	SLandscapeZone &zone = m_LandscapeZones[id];
 	zone.Patches = patches;
 	zone.ExportId = exportId;
-	addLandscapeZone(id);
+	zone.Visible = visible;
+	if (visible)
+		addLandscapeZone(id);
+}
+
+const std::vector<NL3D::CPatchInfo> *CViewportCore::landscapeZonePatches(uint16 id) const
+{
+	std::map<uint16, SLandscapeZone>::const_iterator it = m_LandscapeZones.find(id);
+	return it != m_LandscapeZones.end() ? &it->second.Patches : nullptr;
 }
 
 void CViewportCore::removeLandscapeZone(uint16 id)

@@ -34,6 +34,7 @@
 #include "ui/main_window.h"
 #include "viewport/viewport_core.h"
 #include "viewport/viewport_widget.h"
+#include "viewport/zone_light_preview.h"
 
 #include <nel/misc/aabbox.h>
 #include <nel/3d/landscape.h>
@@ -286,6 +287,78 @@ TEST(CUTMtledZones, theLandscapeTakesTheLightsOfTheView)
 	lit.save(reviewZonesDir() + "/lighting_sun.png");
 	turned.save(reviewZonesDir() + "/lighting_sun_turned.png");
 	pointLit.save(reviewZonesDir() + "/lighting_camera_light.png");
+}
+
+/// The lumels of a zone of the view below a value.
+uint darkLumels(const CViewportCore &core, uint16 zone, uint8 below)
+{
+	const std::vector<NL3D::CPatchInfo> *patches = core.landscapeZonePatches(zone);
+	uint count = 0;
+	if (patches)
+		for (const NL3D::CPatchInfo &patch : *patches)
+			for (uint8 lumel : patch.Lumels)
+				count += lumel < below ? 1 : 0;
+	return count;
+}
+
+TEST(CUTMtledZones, theLightmapPreviewLightsTheLandscapeWithTheShadowsOfTheMeshes)
+{
+	CEditorFixture f;
+	ZONES_SETUP(f, Village);
+	CViewportCore &core = f.window()->viewport()->core();
+	CSceneBinding *scene = f.controller()->scene();
+	const NLMTLDOC::CDocument *doc = f.document();
+	ASSERT_EQ(doc->zones().size(), 1u);
+	EXPECT_FALSE(doc->zoneCasters().empty());
+	// the export's zone holds no lighting
+	EXPECT_EQ(darkLumels(core, 1, 255), 0u);
+	NLMISC::CAABBox box;
+	ASSERT_TRUE(scene->boundsOfNodes(QVector<quint32>() << ZoneViewNodeBase, box));
+	core.frameBox(box);
+	CLightingController *lighting = f.window()->lighting();
+	SLighting next = lighting->lighting();
+	next.setSetEnabled(LightSetView, false);
+	next.setSetEnabled(LightSetFile, false);
+	next.setSetEnabled(LightSetScene, false);
+	next.find("scene.sun")->Enabled = true;
+	next.Ambient = NLMISC::CRGBA(60, 60, 60);
+	lighting->setLighting(next);
+	f.settle(150);
+	// the ground alone in the pictures
+	for (const std::pair<quint32, QString> &node : scene->shownNodes())
+		scene->setNodeVisible(node.first, false);
+	const QImage dynamic = f.frame();
+
+	CZoneLightPreview *preview = f.controller()->zoneLighting();
+	next.Lightmaps = true;
+	lighting->setLighting(next);
+	ASSERT_TRUE(waitUntil([preview]() { return preview->status().State == "done" || preview->status().State == "failed"; }, 900000))
+	    << preview->status().State.toStdString();
+	EXPECT_EQ(preview->status().State.toStdString(), "done") << preview->status().Failures.join("; ").toStdString();
+	EXPECT_EQ(preview->status().Done, 1u);
+	EXPECT_GT(preview->status().Casters, 0u);
+	EXPECT_TRUE(preview->status().Text.contains("this file alone")) << preview->status().Text.toStdString();
+	printf("landscape lit in %.1f s\n", preview->status().Seconds);
+	EXPECT_TRUE(core.landscapeStaticLighting());
+	// the shadows of the meshes and of the ground itself: lumels well below full light
+	EXPECT_GT(darkLumels(core, 1, 128), 100u);
+	f.settle(200);
+	const QImage lit = f.frame();
+	EXPECT_GT(differingPixels(dynamic, lit), dynamic.width() * dynamic.height() / 50);
+	for (const std::pair<quint32, QString> &node : scene->shownNodes())
+		scene->setNodeVisible(node.first, true);
+	f.settle(100);
+	f.frame().save(reviewZonesDir() + "/lightmaps_village_with_meshes.png");
+	dynamic.save(reviewZonesDir() + "/lightmaps_village_off.png");
+	lit.save(reviewZonesDir() + "/lightmaps_village_on.png");
+
+	// off: the zone as the export writes it, lit dynamically
+	next.Lightmaps = false;
+	lighting->setLighting(next);
+	f.settle(200);
+	EXPECT_FALSE(core.landscapeStaticLighting());
+	EXPECT_EQ(darkLumels(core, 1, 255), 0u);
+	EXPECT_EQ(preview->status().State.toStdString(), "off");
 }
 
 TEST(CUTMtledZones, reviewPictures)

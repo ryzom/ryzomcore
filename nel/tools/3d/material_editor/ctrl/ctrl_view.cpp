@@ -41,6 +41,7 @@
 #include "viewport/lightmap_preview.h"
 #include "viewport/scene_binding.h"
 #include "viewport/viewport_widget.h"
+#include "viewport/zone_light_preview.h"
 
 #include <nel/misc/matrix.h>
 #include <nel/misc/vector.h>
@@ -588,6 +589,17 @@ CJsonValue stateJson(CEditorCtrl &ctrl)
 					zones.push(entry);
 				}
 				landscape.set("zones", zones);
+				// the lumels of the lightmap preview (the zone lighter)
+				const CZoneLightPreview::SStatus &lit = controller->zoneLighting()->status();
+				CJsonValue lighting = CJsonValue::object();
+				lighting.set("state", toJson(lit.State));
+				lighting.set("zones_done", (uint32)lit.Done);
+				lighting.set("zones_total", (uint32)lit.Total);
+				lighting.set("casters", (uint32)lit.Casters);
+				lighting.set("seconds", lit.Seconds);
+				lighting.set("failures", toJson(lit.Failures));
+				lighting.set("text", toJson(lit.Text));
+				landscape.set("lighting", lighting);
 				r.set("landscape", landscape);
 			}
 		}

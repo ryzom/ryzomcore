@@ -1,0 +1,455 @@
+/**
+ * \file zone_light_preview.cpp
+ * \brief The lightmap preview of the landscape zones: their lumels calculated by the zone lighter's library code.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include "viewport/zone_light_preview.h"
+
+#include "ui/edit_interfaces.h"
+#include "doc/landscape.h"
+#include "doc/user_folders.h"
+#include "ui/lighting_controller.h"
+#include "viewport/lighting.h"
+#include "viewport/scene_binding.h"
+#include "viewport/viewport_core.h"
+#include "viewport/zone_view.h"
+
+#include <nel/misc/file.h>
+#include <nel/misc/mem_stream.h>
+#include <nel/misc/time_nl.h>
+#include <nel/3d/landscape.h>
+#include <nel/3d/register_3d.h>
+#include <nel/3d/shape.h>
+#include <nel/3d/tile_bank.h>
+#include <nel/3d/zone_lighter.h>
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+
+#include <algorithm>
+#include <exception>
+#include <thread>
+
+namespace {
+
+/// The sun the zones are lit with: the scene's sun when it stands in the world (the Scene or the File set), else the
+/// Sun of the Scene set, switched on or not: a sun that moves with the camera (a View light) is never baked.
+NLMISC::CVector worldSun(const SLighting &lighting, const SLightingFrame &frame)
+{
+	if (!frame.SunId.empty() && frame.SunId.compare(0, 5, "view.") != 0)
+		return frame.SunDirection.normed();
+	for (const SLight &light : lighting.Lights)
+		if (light.Id == "scene.sun")
+			return -sceneLightToward(light.Azimuth, light.Elevation).normed();
+	return NLMISC::CVector(0.f, 0.f, -1.f);
+}
+
+/// The version of the request file.
+const uint32 RequestVersion = 1;
+
+} // namespace
+
+int runZoneLightChild(const QString &request)
+{
+	NL3D::registerSerial3d();
+	try
+	{
+		NLMISC::CIFile in;
+		if (!in.open(request.toUtf8().constData()))
+			return 1;
+		uint32 version = 0;
+		in.serial(version);
+		if (version != RequestVersion)
+			return 1;
+		// the tile bank made from its source as the editor's load makes it (doc/landscape.h)
+		std::string bankFile;
+		in.serial(bankFile);
+		NLMTLDOC::SZoneBankPlace place;
+		place.Path = QString::fromUtf8(bankFile.c_str());
+		NL3D::CLandscape landscape;
+		landscape.init();
+		QStringList missing;
+		QString bankError;
+		if (!NLMTLDOC::loadZoneBank(place, landscape.TileBank, missing, bankError))
+			throw NLMISC::Exception(bankError.toStdString());
+		landscape.initTileBanks();
+		uint32 zones = 0;
+		in.serial(zones);
+		std::vector<uint> ids;
+		for (uint32 z = 0; z < zones; ++z)
+		{
+			NL3D::CZone zone;
+			zone.serial(in);
+			ids.push_back(zone.getZoneId());
+			landscape.addZone(zone);
+		}
+		NL3D::CZoneLighter lighter;
+		lighter.init();
+		// the shadow casters: the meshes of the file's instance groups, then the landscape itself
+		std::vector<NL3D::CZoneLighter::CTriangle> obstacles;
+		std::vector<NLMISC::CSmartPtr<NL3D::IShape>> shapes;
+		uint32 casters = 0;
+		in.serial(casters);
+		for (uint32 c = 0; c < casters; ++c)
+		{
+			NLMISC::CMatrix matrix;
+			in.serial(matrix);
+			// each shape was written by a stream of its own (its pointer table): read from one of its own
+			std::vector<uint8> bytes;
+			in.serialCont(bytes);
+			NLMISC::CMemStream stream(true);
+			stream.fill(bytes.empty() ? nullptr : &bytes[0], (uint32)bytes.size());
+			NL3D::CShapeStream shape;
+			shape.serial(stream);
+			shapes.push_back(shape.getShapePointer());
+			if (shapes.back())
+				lighter.addTriangles(*shapes.back(), matrix, obstacles);
+		}
+		lighter.addTriangles(landscape, ids, 0, obstacles);
+		// the zone lighter's settings, shadows and the sky as a final build has them; the sun of the view
+		NL3D::CZoneLighter::CLightDesc desc;
+		in.serial(desc.SunDirection);
+		in.serial(desc.SunCenter);
+		uint32 threads = 1;
+		in.serial(threads);
+		desc.Shadow = true;
+		desc.SkyContribution = true;
+		desc.SunContribution = true;
+		desc.NumCPU = threads;
+		const QString folder = QFileInfo(request).absolutePath();
+		for (size_t z = 0; z < ids.size(); ++z)
+		{
+			const QString base = QString("%1/zone%2").arg(folder).arg(z);
+			try
+			{
+				NL3D::CZone output;
+				lighter.light(landscape, output, ids[z], desc, obstacles, ids);
+				// written beside, then renamed: the editor never reads half a zone
+				NLMISC::COFile out;
+				if (!out.open((base + ".part").toUtf8().constData()))
+					throw NLMISC::Exception("the result cannot be written into " + (base + ".part").toStdString());
+				output.serial(out);
+				out.close();
+				QFile::rename(base + ".part", base + ".zone");
+			}
+			catch (const std::exception &e)
+			{
+				QFile error(base + ".error");
+				if (error.open(QIODevice::WriteOnly))
+					error.write(e.what());
+			}
+		}
+		QFile done(folder + "/done");
+		done.open(QIODevice::WriteOnly);
+	}
+	catch (const std::exception &e)
+	{
+		QFile error(QFileInfo(request).absolutePath() + "/failed");
+		if (error.open(QIODevice::WriteOnly))
+			error.write(e.what());
+		return 1;
+	}
+	return 0;
+}
+
+CZoneLightPreview::CZoneLightPreview(CLightingController *lighting, CSceneBinding *scene, CViewportCore *core, QObject *parent)
+    : QObject(parent)
+    , m_Lighting(lighting)
+    , m_Scene(scene)
+    , m_Core(core)
+    , m_Executable(QCoreApplication::applicationFilePath())
+{
+	m_Settle.setSingleShot(true);
+	m_Settle.setInterval(250);
+	connect(&m_Settle, &QTimer::timeout, this, &CZoneLightPreview::start);
+	m_Poll.setInterval(100);
+	connect(&m_Poll, &QTimer::timeout, this, &CZoneLightPreview::poll);
+	connect(m_Lighting, &CLightingController::lightingChanged, this, &CZoneLightPreview::onLightingChanged);
+}
+
+CZoneLightPreview::~CZoneLightPreview()
+{
+	shutdown();
+}
+
+void CZoneLightPreview::setDocument(IEditorDocument *document)
+{
+	cancel();
+	m_Document = document;
+	m_On = false;
+	m_Status = SStatus();
+	m_Core->setLandscapeStaticLighting(false);
+	onLightingChanged();
+}
+
+void CZoneLightPreview::onLightingChanged()
+{
+	const SLighting &lighting = m_Lighting->lighting();
+	const bool zones = m_Document && !m_Document->previewZones().empty();
+	const bool on = lighting.Lightmaps && zones && m_Document->landscapeBank();
+	if (!on)
+	{
+		if (m_On || m_Status.State != "off" || (lighting.Lightmaps && zones))
+		{
+			cancel();
+			restore();
+			m_On = false;
+			m_Status = SStatus();
+			if (lighting.Lightmaps && zones)
+				m_Status.State = "none";
+			setText();
+			emit changed();
+		}
+		return;
+	}
+	const NLMISC::CVector sun = worldSun(lighting, m_Core->lightingFrame());
+	if (m_On && (sun - m_SunDirection).norm() < 1e-4f)
+		return;
+	m_On = true;
+	m_SunDirection = sun;
+	cancel();
+	m_Status.State = "waiting";
+	setText();
+	emit changed();
+	m_Settle.start();
+}
+
+void CZoneLightPreview::start()
+{
+	if (!m_On || !m_Document)
+		return;
+	const std::vector<SPreviewZone> zones = m_Document->previewZones();
+	const NL3D::CTileBank *bank = m_Document->landscapeBank();
+	if (zones.empty() || !bank)
+		return;
+	m_Status = SStatus();
+	m_Status.Total = (uint)zones.size();
+	// the request: the bank, the zones under their view ids, the casters, the sun
+	QString error;
+	const QString root = NLMTLDOC::userFolder(&error);
+	m_Folder = QString("%1/cache/zone_light/%2-%3").arg(root).arg(QCoreApplication::applicationPid()).arg(++m_Generation);
+	QDir().mkpath(m_Folder);
+	const std::vector<SPreviewCaster> casters = m_Document->zoneCasters();
+	try
+	{
+		NLMISC::COFile out;
+		if (root.isEmpty() || !out.open((m_Folder + "/request").toUtf8().constData()))
+			throw NLMISC::Exception(QString("the request cannot be written into '%1'%2").arg(m_Folder, error.isEmpty() ? QString() : ": " + error).toStdString());
+		uint32 version = RequestVersion;
+		out.serial(version);
+		std::string bankFile = m_Document->landscapeBankFile().toStdString();
+		out.serial(bankFile);
+		uint32 count = (uint32)zones.size();
+		out.serial(count);
+		for (size_t z = 0; z < zones.size(); ++z)
+		{
+			NL3D::CZone zone;
+			buildViewZone(zones[z].Patches, zones[z].ZoneId, (uint16)(z + 1), zone);
+			zone.serial(out);
+		}
+		count = (uint32)casters.size();
+		out.serial(count);
+		for (const SPreviewCaster &caster : casters)
+		{
+			NLMISC::CMatrix matrix = caster.Matrix;
+			out.serial(matrix);
+			std::vector<uint8> bytes = *caster.Shape;
+			out.serialCont(bytes);
+		}
+		NLMISC::CVector sun = m_SunDirection;
+		NLMISC::CAABBox box;
+		NLMISC::CVector centre = m_Scene->boundsOfNodes(QVector<quint32>() << zones.front().Id, box) ? box.getCenter() : NLMISC::CVector::Null;
+		out.serial(sun);
+		out.serial(centre);
+		uint32 threads = std::max(1u, std::thread::hardware_concurrency() > 1 ? std::thread::hardware_concurrency() - 1 : 1u);
+		out.serial(threads);
+		out.close();
+	}
+	catch (const std::exception &e)
+	{
+		m_Status.State = "failed";
+		m_Status.Failures << QString::fromUtf8(e.what());
+		setText();
+		emit changed();
+		emit finished(m_Status.State);
+		return;
+	}
+	m_Status.State = "calculating";
+	m_Status.Casters = (uint)casters.size();
+	m_Started = NLMISC::CTime::getLocalTime();
+	m_Next = 0;
+	m_Process = new QProcess(this);
+	m_Process->setProgram(m_Executable);
+	m_Process->setArguments(QStringList() << "--zone-light" << m_Folder + "/request");
+	m_Process->setWorkingDirectory(m_Folder);
+	connect(m_Process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this]() {
+		poll();
+		takeEnd();
+	});
+	m_Process->start();
+	m_Poll.start();
+	setText();
+	emit changed();
+}
+
+void CZoneLightPreview::poll()
+{
+	if (!m_On || !m_Document || m_Folder.isEmpty())
+		return;
+	const std::vector<SPreviewZone> zones = m_Document->previewZones();
+	while (m_Next < m_Status.Total)
+	{
+		const QString base = QString("%1/zone%2").arg(m_Folder).arg(m_Next);
+		if (QFileInfo(base + ".zone").isFile())
+		{
+			NL3D::CZone zone;
+			try
+			{
+				NLMISC::CIFile in;
+				if (!in.open((base + ".zone").toUtf8().constData()))
+					throw NLMISC::Exception("the result cannot be read");
+				zone.serial(in);
+				std::vector<NL3D::CPatchInfo> patches;
+				std::vector<NL3D::CBorderVertex> borders;
+				zone.retrieve(patches, borders);
+				// the view's zone of the same id (CSceneBinding::addZones gives them in this order), its lumels the
+				// zone lighter's
+				m_Core->setLandscapeZone((uint16)(m_Next + 1), patches, (sint32)(m_Next + 1));
+				m_Core->setLandscapeStaticLighting(true);
+			}
+			catch (const std::exception &e)
+			{
+				m_Status.Failures << QString("'%1': %2").arg(m_Next < zones.size() ? zones[m_Next].Name : QString(), QString::fromUtf8(e.what()));
+			}
+		}
+		else if (QFileInfo(base + ".error").isFile())
+		{
+			QFile error(base + ".error");
+			error.open(QIODevice::ReadOnly);
+			m_Status.Failures << QString("'%1': %2").arg(m_Next < zones.size() ? zones[m_Next].Name : QString(), QString::fromUtf8(error.readAll()));
+		}
+		else
+		{
+			break;
+		}
+		++m_Next;
+		++m_Status.Done;
+		m_Status.Seconds = (double)(NLMISC::CTime::getLocalTime() - m_Started) / 1000.0;
+		setText();
+		emit changed();
+	}
+}
+
+void CZoneLightPreview::takeEnd()
+{
+	m_Poll.stop();
+	if (!m_Process)
+		return;
+	const bool crashed = m_Process->exitStatus() != QProcess::NormalExit || m_Process->exitCode() != 0;
+	const int exitCode = m_Process->exitCode();
+	m_Process->deleteLater();
+	m_Process = nullptr;
+	if (QFileInfo(m_Folder + "/failed").isFile())
+	{
+		QFile failed(m_Folder + "/failed");
+		failed.open(QIODevice::ReadOnly);
+		m_Status.Failures << QString::fromUtf8(failed.readAll());
+	}
+	else if (crashed && m_Status.Done < m_Status.Total)
+	{
+		m_Status.Failures << QString("the zone lighter stopped before the end (exit code %1)").arg(exitCode);
+	}
+	removeFolder();
+	m_Status.State = m_Status.Failures.isEmpty() && m_Status.Done == m_Status.Total ? "done" : "failed";
+	m_Status.Seconds = (double)(NLMISC::CTime::getLocalTime() - m_Started) / 1000.0;
+	setText();
+	emit changed();
+	emit finished(m_Status.State);
+}
+
+void CZoneLightPreview::restore()
+{
+	m_Core->setLandscapeStaticLighting(false);
+	if (!m_Document)
+		return;
+	const std::vector<SPreviewZone> zones = m_Document->previewZones();
+	if (m_Core->hasLandscape())
+		for (size_t z = 0; z < zones.size(); ++z)
+			m_Core->setLandscapeZone((uint16)(z + 1), zones[z].Patches, zones[z].ZoneId);
+}
+
+void CZoneLightPreview::cancel()
+{
+	m_Settle.stop();
+	m_Poll.stop();
+	if (m_Process)
+	{
+		disconnect(m_Process, nullptr, this, nullptr);
+		m_Process->kill();
+		m_Process->waitForFinished(5000);
+		delete m_Process;
+		m_Process = nullptr;
+	}
+	removeFolder();
+}
+
+void CZoneLightPreview::shutdown()
+{
+	cancel();
+}
+
+void CZoneLightPreview::removeFolder()
+{
+	if (!m_Folder.isEmpty())
+		QDir(m_Folder).removeRecursively();
+	m_Folder.clear();
+}
+
+void CZoneLightPreview::setText()
+{
+	const QString alone = QString("this file alone: no neighbour zones, no placement on a continent, the sun of the Scene set in place of the "
+	                              "continent's");
+	if (m_Status.State == "off")
+		m_Status.Text.clear();
+	else if (m_Status.State == "none")
+		m_Status.Text = QString("The landscape is not lit: its tile bank is not found.");
+	else if (m_Status.State == "waiting")
+		m_Status.Text = QString("The landscape: waiting for the changes to settle.");
+	else if (m_Status.State == "calculating")
+		m_Status.Text = QString("The landscape: lighting zone %1 of %2, with %3 meshes of the file's instance groups casting shadows (%4).")
+		                    .arg(std::min(m_Status.Done + 1, m_Status.Total))
+		                    .arg(m_Status.Total)
+		                    .arg(m_Status.Casters)
+		                    .arg(alone);
+	else
+		m_Status.Text = QString("The landscape: %1 of %2 zones lit in %3 s%4, with %5 meshes of the file's instance groups casting shadows (%6).")
+		                    .arg(m_Status.Done - (uint)m_Status.Failures.size())
+		                    .arg(m_Status.Total)
+		                    .arg(m_Status.Seconds, 0, 'f', 1)
+		                    .arg(m_Status.Failures.isEmpty() ? QString() : QString(", %1 failed").arg(m_Status.Failures.size()))
+		                    .arg(m_Status.Casters)
+		                    .arg(alone);
+}

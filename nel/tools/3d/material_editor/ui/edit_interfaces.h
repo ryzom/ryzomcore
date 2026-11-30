@@ -41,6 +41,8 @@
 #include <nel/misc/smart_ptr.h>
 #include <nel/3d/zone.h>
 
+#include <memory>
+
 #include "nel_material/material_catalogue.h"
 #include "nel_material/material_logic.h"
 #include "nel_material/material_params.h"
@@ -385,6 +387,14 @@ struct SPreviewZone
 	sint32 ZoneId = 0;
 };
 
+/// A mesh that casts shadows on the zones when they are lit (the zone lighter's casters), its shape serialised.
+struct SPreviewCaster
+{
+	QString Name;
+	NLMISC::CMatrix Matrix;
+	std::shared_ptr<const std::vector<uint8>> Shape;
+};
+
 /**
  * The scene of an open model, for the Scene panel and the view: the node tree of the file
  * (NLMTLDOC::SSceneNode: kind, class, what the export makes of it, its material or the materials of
@@ -498,6 +508,10 @@ public:
 	virtual std::vector<SPreviewZone> previewZones() const { return std::vector<SPreviewZone>(); }
 	virtual const NL3D::CTileBank *landscapeBank() const { return nullptr; }
 	virtual QString landscapeProblem() const { return QString(); }
+	/// The source file of the tile bank.
+	virtual QString landscapeBankFile() const { return QString(); }
+	/// The meshes that cast shadows on the zones when they are lit.
+	virtual std::vector<SPreviewCaster> zoneCasters() const { return std::vector<SPreviewCaster>(); }
 	/// The default animation of a node (texture matrix tracks included); the caller owns it. Null
 	/// when the node has none.
 	virtual NL3D::CAnimation *buildNodeAnimation(quint32 node) const;

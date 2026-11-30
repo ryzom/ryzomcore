@@ -129,7 +129,11 @@ struct SLoadResult
 	/// not found: ZoneBankProblem says what was looked for and where).
 	std::vector<SDocZone> Zones;
 	std::shared_ptr<NL3D::CTileBank> ZoneBank;
+	/// The source file the bank is made from.
+	QString ZoneBankFile;
 	QString ZoneBankProblem;
+	/// The meshes that cast shadows on them when they are lit (SDocZoneCaster).
+	std::vector<SDocZoneCaster> ZoneCasters;
 	/// The files the document depends on (the model, the sidecar even when it does not exist yet): the
 	/// document compares their stamps before it saves.
 	QStringList Files;

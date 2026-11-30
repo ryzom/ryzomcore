@@ -39,6 +39,7 @@
 #include <QMetaType>
 #include <QString>
 
+#include <memory>
 #include <vector>
 
 #include "../../nel_material/material_catalogue.h"
@@ -296,6 +297,17 @@ struct SDocZone
 	    , Exported(false)
 	{
 	}
+};
+
+/// A mesh that casts shadows on the landscape zones when the zone lighter lights them: a shape of a node of an
+/// instance group of the file, its node's cast shadow flag on and its "don't cast shadow on the exterior" off (as
+/// zone_lighter takes the instances of the groups placed on a zone). The shape is kept serialised, so that a
+/// calculation in a thread of its own reads a copy no other thread touches.
+struct SDocZoneCaster
+{
+	QString Name;
+	NLMISC::CMatrix Matrix;
+	std::shared_ptr<const std::vector<uint8>> Shape;
 };
 
 /// Which texture file names a built material carries (CDocument::buildMaterial).

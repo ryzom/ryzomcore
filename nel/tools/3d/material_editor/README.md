@@ -37,7 +37,7 @@ link.
 ```
 nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|direct3d]
                    [--script <file>] [--offscreen] [--settings <ini>] [--probe <file>]
-                   [--write-icon <dir>] [--ctrl-listen[=<name>]] [--ctrl-trusted]
+                   [--write-icon <dir>] [--ctrl-listen[=<name>]] [--ctrl-trusted] [--zone-light <request>]
                    [file]
 ```
 
@@ -101,6 +101,8 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
   takes (`MeshUtilsMaxGltfNesting`, 20) is refused before assimp reads it, by the child and by the load
   alike, with the place: it fails at once with the reason, never on the time limit of the child.
 - `--ctrl-listen` and `--ctrl-trusted`: the control endpoint (see Control endpoint).
+- `--zone-light <request>` is the child process of the lightmap preview of landscape zones (see Lightmaps): it
+  lights the zones of a request file of the per-user cache and writes each beside it.
 - Per-user files (`doc/user_folders.h`): the log (`nl_material_editor.log`), the probe results
   (`cache/probe/`), the thumbnails of Select Texture (`cache/thumbnails/`) and the current folder
   of the probe children (`nl_material_editor_probe/`, where what the libraries write when they stop
@@ -372,6 +374,22 @@ The Lighting panel's Lightmaps switch (View > Lighting > Lightmaps; the settings
   Each receiver shows its lightmaps when its result lands (`CSceneBinding::setLightmappedShape`; the
   stand-in stays, hidden, for when the switch goes off). The panel and the status bar say what runs
   (reading the scene, preparing it, receivers done of all) and what came of it.
+- **The landscape zones** (`viewport/zone_light_preview.h`: `CZoneLightPreview`): with the switch on, the zones
+  of the shown model are lit as the zone_light process lights them, with `NL3D::CZoneLighter` (the zone
+  lighter's library code) in a child process of the editor (`--zone-light <request>`, `runZoneLightChild`:
+  NeL's landscape keeps process-wide state, `CLandscapeGlobals`, so a second landscape cannot be lit in a
+  thread beside the view's), the request and the results in `cache/zone_light/` of the per-user folder, each
+  zone shown as soon as it is written, the folder removed at the end. The landscape is the file's zones with
+  the tile bank made from its source; the shadow casters are the zones themselves and the meshes the file's
+  instance groups place whose node casts shadows and is not flagged to cast none on the exterior (as
+  zone_lighter takes the instances of the groups placed on a zone; `CDocument::zoneCasters`, serialised by
+  the load); the sun is the view's sun when it stands in the world (the Scene or the File set), else the Sun
+  of the Scene set (a light that moves with the camera is never baked); shadows and the sky as a final build
+  has them, the library's settings otherwise. The view then shows the lumels through the sun's colours
+  (`CViewportCore::setLandscapeStaticLighting`); off, the zones as the export writes them. The status line of
+  the Lighting panel and `view.state`'s `landscape.lighting` say what runs, the zones lit and failed, and
+  that it is the file alone: no neighbour zones, no placement on a continent, the view's sun in place of the
+  continent's. The shapes' lightmaps above are calculated without the landscape, as the tools do.
 - **Layers.** The lightmapper makes a layer per light group and animated light of the lights; the
   view gives each layer a light group of its own and switches and tints it through the scene's group
   colours (`CScene::setLightGroupColor`), as the game switches its groups: no calculation. The Lighting

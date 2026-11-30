@@ -152,6 +152,8 @@ public:
 	/// that id. Nothing without a bank.
 	void setLandscapeZone(uint16 id, const std::vector<NL3D::CPatchInfo> &patches, sint32 exportId);
 	void removeLandscapeZone(uint16 id);
+	/// The patches of a zone of the landscape (the lightmap preview's lumels in them); null for an unknown id.
+	const std::vector<NL3D::CPatchInfo> *landscapeZonePatches(uint16 id) const;
 	/// Draws a zone or not (it stays in the landscape's list).
 	void setLandscapeZoneVisible(uint16 id, bool visible);
 	/// The landscape drawn at all or not (a pick frame leaves it out).

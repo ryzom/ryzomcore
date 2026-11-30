@@ -45,6 +45,8 @@ QString *valueOption(SCommandLine &result, const QString &name)
 		return &result.Driver;
 	if (name == "--probe")
 		return &result.Probe;
+	if (name == "--zone-light")
+		return &result.ZoneLight;
 	if (name == "--script")
 		return &result.Script;
 	if (name == "--write-icon")
@@ -187,6 +189,7 @@ QString commandLineUsage()
 	    "  --driver <name>     the 3D driver of this run: opengl, opengl3 or direct3d\n"
 	    "  --probe <file>      load one file and report on it (the editor runs this itself)\n"
 	    "  --probe-all-nodes   with --probe: build every geometry node, not only the exported ones\n"
+	    "  --zone-light <file> light the landscape zones of a request (the editor runs this itself)\n"
 	    "  --script <file>     run the commands of a file without showing the window (tests)\n"
 	    "  --offscreen         use the offscreen Qt platform (tests)\n"
 	    "  --settings <file>   keep the settings in this ini file, not in the user's (tests)\n"
