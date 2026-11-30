@@ -915,8 +915,14 @@ bool CDriverGL3::setupMegaPixelProgram()
 	m_ProgramUsesObjectUBO[PixelProgram] = objectUBO;
 	m_ProgramUsesMaterialUBO[PixelProgram] = materialUBO;
 
+	// The separable variant: setupDisplay built every one the context selects, or refused the display
 	CPixelProgram *pp = m_MegaPP[0][fogOrPpl][cube][specular][ppClip][tableUBO][cameraUBO][objectUBO][materialUBO];
-	nlassert(pp);
+	if (!pp)
+	{
+		warnMissingMegaProgram(NLMISC::toString("Mega PP (linked=0, fogOrPpl=%d, cube=%d, spec=%d, ppClip=%d, tableUBO=%d, cam=%d, obj=%d, mat=%d)",
+		    fogOrPpl, cube, specular, ppClip, tableUBO, cameraUBO, objectUBO, materialUBO));
+		return false;
+	}
 
 	if (!activePixelProgram(pp, true))
 		return false;

@@ -823,7 +823,11 @@ bool CDriverGL3::setupMegaVertexProgram()
 	// The separable variant: setupDisplay built every one the context selects, or refused the display
 	CVertexProgram *vp = m_MegaVP[0][fogOrPpl][hwClip][tableUBO][cameraUBO][objectUBO][materialUBO];
 	if (!vp)
+	{
+		warnMissingMegaProgram(NLMISC::toString("Mega VP (linked=0, fogOrPpl=%d, hwClip=%d, tableUBO=%d, cam=%d, obj=%d, mat=%d)",
+		    fogOrPpl, hwClip, tableUBO, cameraUBO, objectUBO, materialUBO));
 		return false;
+	}
 
 	if (!activeVertexProgram(vp, true))
 		return false;

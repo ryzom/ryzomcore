@@ -2036,6 +2036,10 @@ private:
 	// The error of setupDisplay when a combined program this context needs cannot be built and the context has
 	// nothing else to draw with
 	void refuseDisplayForCombinedProgram(const char *kind);
+	/// Says once for each variant that a draw selected a separable combined program that is not there, and failed
+	void warnMissingMegaProgram(const std::string &variant);
+	/// The variants warnMissingMegaProgram() spoke of, for this display
+	std::set<std::string> m_MissingMegaWarned;
 
 	// Diagnostics (IDriver::TDiagnostic bits, see setDiagnostics) and what the draws were drawn with
 	uint32 m_Diagnostics;

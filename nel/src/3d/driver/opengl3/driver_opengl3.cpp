@@ -473,6 +473,15 @@ void CDriverGL3::reportCombinedProgramError(const char *kind, const char *conseq
 }
 
 // --------------------------------------------------
+void CDriverGL3::warnMissingMegaProgram(const std::string &variant)
+{
+	if (!m_MissingMegaWarned.insert(variant).second)
+		return;
+	nlwarning("3D: The combined program '%s' that a draw selects is not there and the draws that select it fail: "
+	          "setupDisplay did not build it for this context", variant.c_str());
+}
+
+// --------------------------------------------------
 void CDriverGL3::refuseDisplayForCombinedProgram(const char *kind)
 {
 	const char *renderer = (const char *)glGetString(GL_RENDERER);
@@ -511,8 +520,10 @@ bool CDriverGL3::setupDisplay()
 		enableDebugOutput();
 	m_BuildUnusedPrograms = (m_Diagnostics & DiagnosticAllPrograms) != 0;
 	m_ProgramStats = CProgramStats();
-	// the warnings of the pairs of programs that cannot be linked are said again for this display
+	// the warnings of the pairs of programs that cannot be linked are said again for this display, and those of
+	// the combined programs that are not there
 	m_UnlinkedWarned.clear();
+	m_MissingMegaWarned.clear();
 
 #if NL3D_GL3_EGL
 #elif defined(NL_OS_WINDOWS)
