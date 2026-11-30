@@ -12,6 +12,8 @@ from ryzom_forgery.ui.popups import center_next_popup
 from ryzom_forgery.shape_import import ShapeImportError, find_importer
 
 _MODE_POPUP_ID = "Import mesh"
+_ERROR_POPUP_ID = "Import failed"
+_ERROR_COLOR = (1.0, 0.35, 0.35, 1.0)
 
 
 class ImportDialog:
@@ -31,6 +33,8 @@ class ImportDialog:
 		self._pending_path = None  # the source file it was parsed from
 		self._has_current_shape = False
 		self._status = ""
+		self._error_path = None  # file the error in _status refers to
+		self._open_error_popup = False
 
 	def open(self, has_current_shape):
 		"""Opens a native file picker for a source mesh file (see
@@ -44,6 +48,7 @@ class ImportDialog:
 		"""Call once per ImGui frame."""
 		self._poll_file_dialog()
 		self._draw_mode_popup()
+		self._draw_error_popup()
 
 	def _poll_file_dialog(self):
 		if self._file_dialog is None or not self._file_dialog.ready(0):
@@ -56,18 +61,54 @@ class ImportDialog:
 		path = Path(result[0])
 		importer = find_importer(path)
 		if importer is None:
-			self._status = f"Unsupported mesh format: {path.suffix!r}"
+			self._fail(path, f"Unsupported mesh format: {path.suffix!r}")
 			return
 
 		try:
 			self._pending_mesh = importer(path)
 		except (OSError, ShapeImportError) as exc:
-			self._status = f"Import failed: {exc}"
+			self._fail(path, f"Import failed: {exc}")
 			return
 
 		self._pending_path = path
 		self._status = ""
 		imgui.open_popup(_MODE_POPUP_ID)
+
+	def _fail(self, path, message):
+		self._status = message
+		self._error_path = path
+		self._open_error_popup = True
+
+	def _draw_error_popup(self):
+		if not self._status:
+			return
+
+		if self._open_error_popup:
+			self._open_error_popup = False
+			imgui.open_popup(_ERROR_POPUP_ID)
+
+		center_next_popup()
+		imgui.set_next_window_size_constraints((360, 0), (640, 600))
+		flags = imgui.WindowFlags_.always_auto_resize.value
+		opened, _ = imgui.begin_popup_modal(_ERROR_POPUP_ID, None, flags)
+		if not opened:
+			return
+
+		if self._error_path is not None:
+			imgui.text(f"File: {self._error_path.name}")
+			imgui.separator()
+		imgui.push_style_color(imgui.Col_.text.value, _ERROR_COLOR)
+		imgui.push_text_wrap_pos(imgui.get_cursor_pos_x() + 440)
+		imgui.text_unformatted(self._status)
+		imgui.pop_text_wrap_pos()
+		imgui.pop_style_color()
+		imgui.separator()
+		if imgui.button("OK"):
+			self._status = ""
+			self._error_path = None
+			imgui.close_current_popup()
+
+		imgui.end_popup()
 
 	def _draw_mode_popup(self):
 		if self._pending_mesh is None:

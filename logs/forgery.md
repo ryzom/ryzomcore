@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-11-30 — 🐛 Import: error popup when a mesh import fails in the Import dialog, Forgery 4.29.2
+
+`ImportDialog` stored the error of a failed import (`Unsupported mesh format` / `Import failed: ...`) in `_status`
+but nothing ever displayed it, so the user saw nothing. `ImportDialog._fail()` now records the error and
+`_draw_error_popup()` (`import_dialog.py`) shows a modal "Import failed" popup with the file name and the message in
+red, closed by an OK button. `docs/import_dialog.md` describes both.
+
 ## 2026-11-25 — 🐛 Import: no more crash on models with RGBA colors (.glb), Forgery 4.29.1
 
 Importing a `.glb` crashed with `ValueError: too many values to unpack (expected 3)`: assimp returns its material
