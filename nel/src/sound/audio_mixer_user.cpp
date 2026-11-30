@@ -2774,10 +2774,10 @@ bool	CAudioMixerUser::playEventMusic(const std::string &fileName, uint xFadeTime
 }
 
 // ***************************************************************************
-void	CAudioMixerUser::stopEventMusic(uint /* xFadeTime */)
+void	CAudioMixerUser::stopEventMusic(uint xFadeTime)
 {
 	if (_MusicChannelFaders[EventMusicChannel].isInitOk())
-		_MusicChannelFaders[EventMusicChannel].stop();
+		_MusicChannelFaders[EventMusicChannel].stop(xFadeTime);
 }
 
 // ***************************************************************************

@@ -112,12 +112,16 @@ void CMusicChannelFader::update()
 				if (!fader.MusicChannel->isLoadingAsync())
 				{
 					fader.XFadeVolume += fader.XFadeDVolume * delta_time;
-					if (fader.XFadeVolume <= 0.f)
+					// a fade out starts at full volume, it must not end as a completed fade in
+					if (fader.XFadeDVolume < 0.f)
 					{
-						// fadeout complete
-						fader.MusicChannel->stop();
-						fader.Fade = false;
-						fader.Playing = false;
+						if (fader.XFadeVolume <= 0.f)
+						{
+							// fadeout complete
+							fader.MusicChannel->stop();
+							fader.Fade = false;
+							fader.Playing = false;
+						}
 					}
 					else if (fader.XFadeVolume >= 1.f)
 					{

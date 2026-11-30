@@ -62,9 +62,15 @@ IAudioDecoder *IAudioDecoder::createAudioDecoder(const std::string &filepath, bo
 	std::string type = CFile::getExtension(filepath);
 
 	CIFile *ifile = new CIFile();
-	ifile->setCacheFileOnOpen(!async);
+	// a big file member read from disk uses the big file handle of the opening thread, and a paused
+	// stream resumes in another thread; music files are small, load them
+	ifile->setCacheFileOnOpen(!async || filepath.find('@') != std::string::npos);
 	ifile->allowBNPCacheFileOnOpen(!async);
-	ifile->open(filepath);
+	if (!ifile->open(filepath))
+	{
+		delete ifile;
+		return NULL;
+	}
 
 	IAudioDecoder *mb = createAudioDecoder(type, ifile, loop);
 

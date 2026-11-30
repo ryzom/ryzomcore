@@ -140,6 +140,7 @@ uint32 CAudioDecoderVorbis::getNextBytes(uint8 *buffer, uint32 minimum, uint32 m
 	if (_IsMusicEnded) return 0;
 	nlassert(minimum <= maximum); // can't have this..
 	uint32 bytes_read = 0;
+	bool rewound = false;
 #ifdef NL_BIG_ENDIAN
 	sint endianness = 1;
 #else
@@ -157,19 +158,17 @@ uint32 CAudioDecoderVorbis::getNextBytes(uint8 *buffer, uint32 minimum, uint32 m
 		if (br > 0)
 		{
 			bytes_read += (uint32)br;
+			rewound = false;
 		}
 		else if (br == 0) // EOF
 		{
-			if (_Loop)
-			{
-				ov_pcm_seek(&_OggVorbisFile, 0);
-				//_Stream->seek(0, NLMISC::IStream::begin);
-			}
-			else 
+			// a failed rewind, or a file without samples, would read the end again forever
+			if (!_Loop || rewound || ov_pcm_seek(&_OggVorbisFile, 0) != 0)
 			{
 				_IsMusicEnded = true;
 				break; 
 			}
+			rewound = true;
 		}
 		else
 		{ 
@@ -187,6 +186,12 @@ uint32 CAudioDecoderVorbis::getNextBytes(uint8 *buffer, uint32 minimum, uint32 m
 				break;
 			default:
 				nlwarning("ov_read returned %d", br);
+			}
+			// only a hole lets the next read continue, any other error repeats forever
+			if (br != OV_HOLE)
+			{
+				_IsMusicEnded = true;
+				break;
 			}
 		}
 	} while (bytes_read < minimum);
