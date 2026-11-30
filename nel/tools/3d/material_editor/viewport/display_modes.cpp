@@ -38,20 +38,26 @@
 
 #include <algorithm>
 
-const NLMISC::CRGBA CCheckerTexture::TopLeft(226, 136, 64);
-const NLMISC::CRGBA CCheckerTexture::TopRight(196, 58, 172);
-const NLMISC::CRGBA CCheckerTexture::BottomLeft(40, 112, 168);
-const NLMISC::CRGBA CCheckerTexture::BottomRight(44, 156, 76);
+// the lighter tone of the cells of trame.png at its corners (a fit of its 64 cells: within 5 of every one)
+const NLMISC::CRGBA CCheckerTexture::LightCorners[4] = { NLMISC::CRGBA(236, 171, 123), NLMISC::CRGBA(237, 125, 208), NLMISC::CRGBA(24, 91, 128), NLMISC::CRGBA(25, 126, 44) };
+const NLMISC::CRGBA CCheckerTexture::DarkCorners[4] = { NLMISC::CRGBA(200, 106, 36), NLMISC::CRGBA(200, 39, 157), NLMISC::CRGBA(15, 61, 88), NLMISC::CRGBA(15, 86, 29) };
 
 namespace {
 
-/// The noise of a texel, from its place alone: -1 to 1.
-float texelNoise(uint32 x, uint32 y)
+/// Whether a texel takes the darker tone of its cell, from its place alone: half of them do.
+bool darkerTexel(uint32 x, uint32 y)
 {
 	uint32 h = x * 374761393u + y * 668265263u;
 	h = (h ^ (h >> 13)) * 1274126177u;
 	h ^= h >> 16;
-	return (float)(h & 0xffff) / 32767.5f - 1.f;
+	return (h & 0x8000) != 0;
+}
+
+/// The darker tone of a channel of the trame's noise from its lighter one (0 to 255): as the trame has them, the lighter
+/// is 1.77 times the darker in the dark half of the range and a third of the way from it to white in the light half.
+float darkerTone(float lighter)
+{
+	return std::max(0.f, std::max(lighter / 1.77f, 255.f - (255.f - lighter) / 0.7f));
 }
 
 uint8 channel(float value)
@@ -88,21 +94,25 @@ CCheckerTexture::CCheckerTexture(uint32 width, uint32 height)
 
 NLMISC::CRGBA CCheckerTexture::texel(uint32 x, uint32 y, uint32 width, uint32 height)
 {
-	// the gradient of the corners at the centre of the texel
+	// the gradient of the corners of the cell's kind at the centre of the texel
 	const float u = width > 1 ? ((float)x + 0.5f) / (float)width : 0.5f;
 	const float v = height > 1 ? ((float)y + 0.5f) / (float)height : 0.5f;
 	const float weights[4] = { (1.f - u) * (1.f - v), u * (1.f - v), (1.f - u) * v, u * v };
-	const NLMISC::CRGBA *corners[4] = { &TopLeft, &TopRight, &BottomLeft, &BottomRight };
+	const NLMISC::CRGBA *corners = lightCell(x, y) ? LightCorners : DarkCorners;
 	float rgb[3] = { 0.f, 0.f, 0.f };
 	for (int c = 0; c < 4; ++c)
 	{
-		rgb[0] += weights[c] * corners[c]->R;
-		rgb[1] += weights[c] * corners[c]->G;
-		rgb[2] += weights[c] * corners[c]->B;
+		rgb[0] += weights[c] * corners[c].R;
+		rgb[1] += weights[c] * corners[c].G;
+		rgb[2] += weights[c] * corners[c].B;
 	}
-	// the dark cells darker, every texel lighter or darker by its noise
-	const float shade = (lightCell(x, y) ? 1.f : 0.52f) * (1.f + 0.22f * texelNoise(x, y));
-	return NLMISC::CRGBA(channel(rgb[0] * shade), channel(rgb[1] * shade), channel(rgb[2] * shade), 255);
+	// the noise of the trame: every texel in one of two tones of its cell, the lighter or the darker
+	if (darkerTexel(x, y))
+	{
+		for (int c = 0; c < 3; ++c)
+			rgb[c] = darkerTone(rgb[c]);
+	}
+	return NLMISC::CRGBA(channel(rgb[0]), channel(rgb[1]), channel(rgb[2]), 255);
 }
 
 void CCheckerTexture::makePicture(NLMISC::CBitmap &dest, uint32 width, uint32 height)

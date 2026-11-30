@@ -303,9 +303,12 @@ What each kind of file allows:
   (an environment map, the specular map of the Specular shader) and whose coordinates are not generated,
   after the texture set (the file of the set a Multi Bitmap shows). Checker: the procedural checker at the
   size of that texture's file (`CCheckerTexture`, generated in code, shared by the driver between the
-  textures of a size): square cells of 32 texels, light and dark, coloured by a gradient between four
-  corners (orange top left, magenta top right, blue bottom left, green bottom right) with a noise in every
-  texel, in the manner of the trame pictures of the graphics repository; a denser mapping shows smaller
+  textures of a size), drawn after the trame pictures of the graphics repository
+  (`stuff/lod_actors/texture_lod/trame.png`): square cells of 64 texels, light and dark, coloured by a
+  gradient between four corners (orange top left, magenta top right, blue bottom left, green bottom right,
+  darker toward the bottom; the trame's tones, a fit of its cells), every texel in one of two tones of its
+  cell as the trame's noise has them (the lighter one 1.77 times the darker in the dark half of the range,
+  a third of the way to white in the light half, so less saturated); a denser mapping shows smaller
   cells, and the colours show where the mapping turns, mirrors or is cut. A texture that is not found keeps
   its placeholder. Textures Off: a white texel for each, so the material shows its colours, vertex colours
   and lighting. The cut-outs of a texture's alpha go with it (the checker is opaque). Lightmaps are not

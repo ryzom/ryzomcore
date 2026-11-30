@@ -308,38 +308,6 @@ QRect drawnBox(const NLMISC::CBitmap &frame, const NLMISC::CRGBA &background, co
 	return box;
 }
 
-/// The number of changes between light and dark cells along a row (or a column) of the frame, from a to b: the
-/// luminance smoothed over a few pixels (the noise of the texels goes) against the middle of its range.
-int cellChanges(const NLMISC::CBitmap &frame, QPoint a, QPoint b)
-{
-	const int steps = std::max(std::abs(b.x() - a.x()), std::abs(b.y() - a.y()));
-	std::vector<int> values;
-	for (int i = 0; i <= steps; ++i)
-	{
-		int sum = 0, n = 0;
-		for (int k = -3; k <= 3; ++k)
-		{
-			const int j = std::min(std::max(i + k, 0), steps);
-			const int x = a.x() + (b.x() - a.x()) * j / std::max(steps, 1), y = a.y() + (b.y() - a.y()) * j / std::max(steps, 1);
-			sum += luminance(frame.getPixelColor(x, y));
-			++n;
-		}
-		values.push_back(sum / n);
-	}
-	const int low = *std::min_element(values.begin(), values.end()), high = *std::max_element(values.begin(), values.end());
-	const int middle = (low + high) / 2;
-	int changes = 0;
-	bool light = values.front() > middle;
-	for (int v : values)
-	{
-		const bool now = v > middle;
-		if (now != light)
-			++changes;
-		light = now;
-	}
-	return changes;
-}
-
 #endif
 
 } // namespace
@@ -377,7 +345,7 @@ TEST(CUTMtledDisplay, theCheckerIsTheTramePictureAtASize)
 		}
 	}
 	// the corners in their colours: orange at the top left, magenta at the top right, blue at the bottom left, green at the
-	// bottom right (a light cell at each, as 256 / 32 and 128 / 32 are even... the bottom right cell is light too)
+	// bottom right (light cells at the top left and the bottom right, dark ones at the others)
 	const auto mean = [&a](uint x0, uint y0) {
 		int r = 0, g = 0, bl = 0;
 		for (uint y = y0; y < y0 + 8; ++y)
@@ -394,15 +362,28 @@ TEST(CUTMtledDisplay, theCheckerIsTheTramePictureAtASize)
 	EXPECT_GT(topLeft.R, topLeft.B + 60) << "orange";
 	EXPECT_GT(topRight.B, topRight.G + 40) << "magenta";
 	EXPECT_GT(bottomLeft.B, bottomLeft.R + 40) << "blue";
-	// the bottom right cell is dark (7 + 3 is even... 7 + 3 = 10: light) : green dominates either way
 	const NLMISC::CRGBA bottomRight = mean(248, 120);
 	EXPECT_GT(bottomRight.G, bottomRight.R) << "green";
 	EXPECT_GT(bottomRight.G, bottomRight.B) << "green";
-	// a noise of its own in every texel: neighbours differ
-	int differing = 0;
-	for (uint x = 0; x < 31; ++x)
-		differing += a.getPixelColor((sint)x, 5) == a.getPixelColor((sint)x + 1, 5) ? 0 : 1;
-	EXPECT_GT(differing, 25);
+	// the trame's noise: every texel in one of two tones of its cell, about half of them the darker one, well apart
+	int sum = 0;
+	for (uint x = 0; x < cell; ++x)
+		sum += luminance(a.getPixelColor((sint)x, 5));
+	int darker = 0, darkerSum = 0, lighterSum = 0;
+	for (uint x = 0; x < cell; ++x)
+	{
+		const int l = luminance(a.getPixelColor((sint)x, 5));
+		const bool below = l * (int)cell < sum;
+		darker += below ? 1 : 0;
+		(below ? darkerSum : lighterSum) += l;
+	}
+	ASSERT_GT(darker, 20);
+	ASSERT_LT(darker, 44);
+	EXPECT_GT(lighterSum / ((int)cell - darker), darkerSum / darker + 25) << "two tones";
+	// the picture of a trame's size beside the trame, to look at
+	NLMISC::CBitmap trameSize;
+	CCheckerTexture::makePicture(trameSize, 512, 512);
+	saveReview(CSampleRenderer::toImage(trameSize), "display_checker_512.png");
 	// shared by size
 	EXPECT_EQ(CCheckerTexture(256, 128).getShareName(), CCheckerTexture(256, 128).getShareName());
 	EXPECT_NE(CCheckerTexture(256, 128).getShareName(), CCheckerTexture(128, 256).getShareName());
@@ -982,6 +963,65 @@ void theWireframeOverTheSurfacesHidesWhatIsBehind(TViewportDriver driver)
 #endif
 }
 
+/// Whether the quad of buildQuadMesh, seen from the front, shows a checker of across x down cells (u to the right, v down):
+/// the mean colour around the centre of each cell (a box of a quarter of the cell: the two tones of the texels averaged),
+/// the light cells a fifth lighter than the dark ones beside them in the same row, the cell at the top left light, and each
+/// cell of another colour than the one below it (the checker darkens toward the bottom, so on a texture of two cells down
+/// the two differ in hue more than in lightness). why says what is not so.
+bool showsCells(CDisplayFixture &f, const NLMISC::CBitmap &frame, int across, int down, std::string &why)
+{
+	std::vector<NLMISC::CRGBA> means;
+	const QPoint topLeft = f.pixelOf(NLMISC::CVector(-0.5f, 0.f, 0.5f)), bottomRight = f.pixelOf(NLMISC::CVector(0.5f, 0.f, -0.5f));
+	const int half = std::max(2, std::min((bottomRight.x() - topLeft.x()) / across, (bottomRight.y() - topLeft.y()) / down) / 8);
+	for (int j = 0; j < down; ++j)
+	{
+		for (int i = 0; i < across; ++i)
+		{
+			const QPoint centre = f.pixelOf(NLMISC::CVector(-0.5f + ((float)i + 0.5f) / (float)across, 0.f, 0.5f - ((float)j + 0.5f) / (float)down));
+			int sum[3] = { 0, 0, 0 }, n = 0;
+			for (int y = centre.y() - half; y <= centre.y() + half; ++y)
+			{
+				for (int x = centre.x() - half; x <= centre.x() + half; ++x, ++n)
+				{
+					const NLMISC::CRGBA c = frame.getPixelColor(x, y);
+					sum[0] += c.R;
+					sum[1] += c.G;
+					sum[2] += c.B;
+				}
+			}
+			means.push_back(NLMISC::CRGBA((uint8)(sum[0] / n), (uint8)(sum[1] / n), (uint8)(sum[2] / n)));
+		}
+	}
+	const auto name = [](int i, int j, const NLMISC::CRGBA &c) { return QString("cell %1,%2 (%3, %4, %5)").arg(i).arg(j).arg(c.R).arg(c.G).arg(c.B); };
+	for (int j = 0; j < down; ++j)
+	{
+		for (int i = 0; i < across; ++i)
+		{
+			const NLMISC::CRGBA here = means[j * across + i];
+			if (i + 1 < across)
+			{
+				const NLMISC::CRGBA right = means[j * across + i + 1];
+				const bool light = ((i + j) & 1) == 0;
+				if (light ? luminance(here) * 5 < luminance(right) * 6 : luminance(right) * 5 < luminance(here) * 6)
+				{
+					why = (name(i, j, here) + (light ? " is not lighter than " : " is not darker than ") + name(i + 1, j, right)).toStdString();
+					return false;
+				}
+			}
+			if (j + 1 < down)
+			{
+				const NLMISC::CRGBA below = means[(j + 1) * across + i];
+				if (std::abs((int)here.R - below.R) + std::abs((int)here.G - below.G) + std::abs((int)here.B - below.B) < 40)
+				{
+					why = (name(i, j, here) + " has the colour of " + name(i, j + 1, below)).toStdString();
+					return false;
+				}
+			}
+		}
+	}
+	return true;
+}
+
 /// A quad mapped once with a texture: the checker's cells across it follow the size of the texture, square in texels; the
 /// textures off show the material's colour; the document and the samples are untouched.
 void theCheckerHasTheSizeOfTheTexture(TViewportDriver driver)
@@ -989,8 +1029,8 @@ void theCheckerHasTheSizeOfTheTexture(TViewportDriver driver)
 #ifdef NL_OS_WINDOWS
 	CDisplayFixture f(driver);
 	DISPLAY_OR_SKIP(f);
-	ASSERT_TRUE(writePicture(f.Graphics + "/textures/wide.png", 128, 64, QColor(40, 160, 40)));
-	ASSERT_TRUE(writePicture(f.Graphics + "/textures/small.png", 64, 64, QColor(40, 160, 40)));
+	ASSERT_TRUE(writePicture(f.Graphics + "/textures/wide.png", 256, 128, QColor(40, 160, 40)));
+	ASSERT_TRUE(writePicture(f.Graphics + "/textures/small.png", 128, 128, QColor(40, 160, 40)));
 	f.texturesWritten();
 	CMaterialParams wideParams = texturedParams("wide", "wide.png");
 	wideParams.cDiffuse = CColorF(0.9f, 0.7f, 0.3f);
@@ -1006,13 +1046,13 @@ void theCheckerHasTheSizeOfTheTexture(TViewportDriver driver)
 	const QPoint topLeft = f.pixelOf(NLMISC::CVector(-0.5f, 0.f, 0.5f)), bottomRight = f.pixelOf(NLMISC::CVector(0.5f, 0.f, -0.5f));
 	ASSERT_GT(bottomRight.x() - topLeft.x(), 150);
 	const int inset = 6;
-	const int y = (topLeft.y() + bottomRight.y()) / 2, x = (topLeft.x() + bottomRight.x()) / 2;
+	const int y = (topLeft.y() + bottomRight.y()) / 2;
 	const QPoint rowFrom(topLeft.x() + inset, y + 12), rowTo(bottomRight.x() - inset, y + 12);
-	const QPoint columnFrom(x + 12, topLeft.y() + inset), columnTo(x + 12, bottomRight.y() - inset);
 
 	NLMISC::CBitmap frame;
 	ASSERT_TRUE(f.frame(frame));
-	EXPECT_LE(cellChanges(frame, rowFrom, rowTo), 1) << "the texture itself, one colour";
+	std::string why;
+	EXPECT_FALSE(showsCells(f, frame, 4, 2, why)) << "the texture itself, one colour";
 
 	f.setOptions([](SViewportOptions &o) { o.Textures = TexturesChecker; });
 	EXPECT_EQ(f.Binding.shownTextures(), TexturesChecker);
@@ -1020,20 +1060,20 @@ void theCheckerHasTheSizeOfTheTexture(TViewportDriver driver)
 	ASSERT_TRUE(instance);
 	const CCheckerTexture *checker = dynamic_cast<const CCheckerTexture *>(instance->Materials[0].getTexture(0));
 	ASSERT_TRUE(checker);
-	EXPECT_EQ(checker->checkerWidth(), 128u);
-	EXPECT_EQ(checker->checkerHeight(), 64u);
+	EXPECT_EQ(checker->checkerWidth(), 256u);
+	EXPECT_EQ(checker->checkerHeight(), 128u);
 	ASSERT_TRUE(f.frame(frame));
-	f.save(frame, "checker_128x64");
-	// 128 texels across: four cells, three changes; 64 down: two cells, one change
-	EXPECT_EQ(cellChanges(frame, rowFrom, rowTo), 3);
-	EXPECT_EQ(cellChanges(frame, columnFrom, columnTo), 1);
-	// the 64 texture on the same quad: two cells across
+	f.save(frame, "checker_256x128");
+	// 256 texels across: four cells; 128 down: two cells, the light one at the top left
+	EXPECT_TRUE(showsCells(f, frame, 4, 2, why)) << why;
+	EXPECT_FALSE(showsCells(f, frame, 2, 2, why)) << "not the cells of a texture of another size";
+	// the 128 texture on the same quad: two cells across
 	QString assignError;
 	ASSERT_TRUE(f.Document.scene()->assign(std::vector<quint32>(1, quad), small, -1, assignError)) << assignError.toStdString();
 	ASSERT_TRUE(f.frame(frame));
-	f.save(frame, "checker_64x64");
-	EXPECT_EQ(cellChanges(frame, rowFrom, rowTo), 1);
-	EXPECT_EQ(cellChanges(frame, columnFrom, columnTo), 1);
+	f.save(frame, "checker_128x128");
+	EXPECT_TRUE(showsCells(f, frame, 2, 2, why)) << why;
+	EXPECT_FALSE(showsCells(f, frame, 4, 2, why)) << "not the cells of the other texture";
 	f.Document.undoStack()->undo();
 
 	// the textures off: the material's colour alone, all over the quad

@@ -379,7 +379,7 @@ void CMainWindow::createActions()
 	QActionGroup *textures = new QActionGroup(this);
 	const char *texturesTexts[TextureModeCount] = { "&Textured", "&Checker", "Textures &Off" };
 	const char *texturesTips[TextureModeCount] = { "The textures of the materials",
-		"A checker of colored cells in place of each texture, at the size of that texture: a cell is 32 texels, so the cells show where "
+		"A checker of colored cells in place of each texture, at the size of that texture: a cell is 64 texels, so the cells show where "
 		"the mapping is denser or stretched, and their colors where it is turned, mirrored or cut",
 		"The colors, vertex colors and lighting of the materials without their textures; lightmaps stay" };
 	const QIcon texturesIcons[TextureModeCount] = { Icons::texturesShown(), Icons::texturesChecker(), Icons::texturesOff() };

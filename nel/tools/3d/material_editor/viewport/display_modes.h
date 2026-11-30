@@ -43,23 +43,23 @@ class CMaterial;
 
 /**
  * The checker that stands in for a texture: generated in code (no file), at the size the texture has, so that a texel of
- * the checker covers what a texel of the texture covers. Square cells of CellTexels texels, light and dark (a texture that
- * is not square keeps square cells), coloured by a gradient between four corner colours across the whole texture (orange
- * at the top left, magenta at the top right, blue at the bottom left, green at the bottom right: the orientation, a
- * mirroring and the seams of the mapping read from it), with a noise of its own in every texel, in the manner of the
- * trame pictures of the graphics repository. Deterministic: the same size gives the same picture, and the driver shares it
- * between the materials of that size (getShareName).
+ * the checker covers what a texel of the texture covers. It is drawn after the trame pictures of the graphics repository
+ * (stuff/lod_actors/texture_lod/trame.png): square cells of CellTexels texels, light and dark (a texture that is not square
+ * keeps square cells), coloured by a gradient between four corner colours across the whole texture (orange at the top
+ * left, magenta at the top right, blue at the bottom left, green at the bottom right, darker toward the bottom: the
+ * orientation, a mirroring and the seams of the mapping read from it), and every texel in one of two tones of its cell,
+ * the lighter one less saturated where the colour is light, as the trame's noise. Deterministic: the same size gives the
+ * same picture, and the driver shares it between the materials of that size (getShareName).
  */
 class CCheckerTexture : public NL3D::ITexture
 {
 public:
-	/// The side of a cell, in texels.
-	static const uint32 CellTexels = 32;
-	/// The colours of the corners, the top row of the picture first (the first row of a texture, v = 0).
-	static const NLMISC::CRGBA TopLeft;
-	static const NLMISC::CRGBA TopRight;
-	static const NLMISC::CRGBA BottomLeft;
-	static const NLMISC::CRGBA BottomRight;
+	/// The side of a cell, in texels: the trame's.
+	static const uint32 CellTexels = 64;
+	/// The lighter tone at the corners, of the light cells and of the dark ones: top left, top right, bottom left, bottom right
+	/// (the top row of the picture is the first row of a texture, v = 0).
+	static const NLMISC::CRGBA LightCorners[4];
+	static const NLMISC::CRGBA DarkCorners[4];
 
 	CCheckerTexture();
 	CCheckerTexture(uint32 width, uint32 height);
@@ -67,7 +67,7 @@ public:
 	uint32 checkerWidth() const { return m_Width; }
 	uint32 checkerHeight() const { return m_Height; }
 
-	/// The texel at a place of a checker of a size: the gradient of the corners, darker in the dark cells, with the noise.
+	/// The texel at a place of a checker of a size: the gradient of the corners of its kind of cell, in one of the two tones.
 	static NLMISC::CRGBA texel(uint32 x, uint32 y, uint32 width, uint32 height);
 	/// Whether a texel is in a light cell (the cell of the top left texel is light).
 	static bool lightCell(uint32 x, uint32 y) { return (((x / CellTexels) + (y / CellTexels)) & 1) == 0; }
