@@ -945,10 +945,11 @@ struct CCaseBound
 	double Share;
 };
 
-/** The bound of a case for a driver compared with legacy OpenGL (or legacy OpenGL with Direct3D), by class of case, from
- * the differences measured on an AMD and an NVIDIA card. At most 0.5 % of the pixels may exceed the difference: those are
- * the pixels at the edges of the faces, which drivers rasterise and filter otherwise (OpenGL ES filters across the faces
- * of cube maps, its texels at the edge of the sphere differ by up to the whole range). */
+/** The bound of a case for a driver compared with legacy OpenGL (or legacy OpenGL with Direct3D), by class of case: the
+ * differences that the class has between the drivers, for the reason given with it. At most 0.5 % of the pixels may
+ * exceed the difference: those are the pixels at the edges of the faces, which drivers rasterise and filter otherwise
+ * (OpenGL ES filters across the faces of cube maps, its texels at the edge of the sphere differ by up to the whole
+ * range). */
 CCaseBound caseBound(TTestDriver d, const CMaterialCase &mc)
 {
 	const std::string name = mc.Name;

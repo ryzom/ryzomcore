@@ -130,10 +130,10 @@ void CDriverD3D::setLightInternal (uint8 index, const CLight &light)
 			else
 			{
 				// The cone of OpenGL, with an inner cone where its light is still 0.9 of the one on the axis and a
-				// linear falloff to the edge, where the light of OpenGL ends at once. This is near the spot of
-				// OpenGL, not the same: in the case lit_spot of the driver test (cutoff 0.6, exponent 1) the pictures
-				// of the two differ by 0.40 of 255 on average and by up to 46 at the edge of the cone, more than 27 on
-				// 0.5 % of the pixels
+				// linear falloff to the edge, where the light of OpenGL ends at once. This comes near the spot of
+				// OpenGL and is not the same: Direct3D 9 falls off between two cones, OpenGL as the cosine to the power
+				// of the exponent up to one cone, and no Falloff of Direct3D gives that curve with an edge (the driver
+				// test bounds the difference, see caseBound)
 				lightRef.Phi = 2.f * cutoff;
 				float divid = exponent;
 				if (divid == 0.f)
