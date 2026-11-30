@@ -139,8 +139,14 @@ public:
 	/// Opens a file in place of the scene: refused, with the reason and the scene kept, for a file that is
 	/// no model or has no project; the unsaved edits of the scene as unsaved says (a cancelled question is
 	/// false with an empty error). The file then loads in the background (sceneChanged tells each stage).
-	/// The scene asked for again stays as it is.
-	bool openScene(const QString &path, TUnsavedEdits unsaved = UnsavedAsk, QString *error = nullptr);
+	/// The scene asked for again stays as it is. The file goes into File > Open Recent unless recent says not (an opening
+	/// that is not the user's own).
+	enum TRecentFiles
+	{
+		RecentFilesAdd,
+		RecentFilesKeep
+	};
+	bool openScene(const QString &path, TUnsavedEdits unsaved = UnsavedAsk, QString *error = nullptr, TRecentFiles recent = RecentFilesAdd);
 	/// Closes the scene (also one that loads); false when the edits are kept (a cancelled question, an
 	/// edit refused, a save that failed), with the reason.
 	bool closeScene(TUnsavedEdits unsaved = UnsavedAsk, QString *error = nullptr);

@@ -305,7 +305,7 @@ void CSessionController::setSceneState(TSceneState state, const QString &detail)
 	emit sceneChanged();
 }
 
-bool CSessionController::openScene(const QString &path, TUnsavedEdits unsaved, QString *error)
+bool CSessionController::openScene(const QString &path, TUnsavedEdits unsaved, QString *error, TRecentFiles recent)
 {
 	const QString clean = cleanFile(path);
 	const QFileInfo info(clean);
@@ -329,7 +329,8 @@ bool CSessionController::openScene(const QString &path, TUnsavedEdits unsaved, Q
 	if (!closeScene(unsaved, error))
 		return false;
 	m_ScenePath = clean;
-	m_Window->addRecentFile(clean);
+	if (recent == RecentFilesAdd)
+		m_Window->addRecentFile(clean);
 	if (m_Projects && !m_Projects->useProjectOf(clean, reason))
 	{
 		setSceneState(SceneFailed, reason);

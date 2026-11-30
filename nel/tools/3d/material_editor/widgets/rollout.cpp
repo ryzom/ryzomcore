@@ -291,11 +291,20 @@ CRollout *CRolloutStack::addRollout(const QString &title, QWidget *content, bool
 	m_Rollouts.append(rollout);
 
 	connect(rollout, &CRollout::toggled, this, [this, rollout](bool isOpen) {
-		if (m_Store)
+		if (m_Store && !m_Unsaved)
 			m_Store->setOpen(m_Name, rollout->title(), isOpen);
 	});
 	connect(rollout, &CRollout::scrollRequested, this, &CRolloutStack::onScrollRequested);
 	return rollout;
+}
+
+void CRolloutStack::setOpenUnsaved(CRollout *rollout, bool open)
+{
+	if (!m_Rollouts.contains(rollout))
+		return;
+	m_Unsaved = true;
+	rollout->setOpen(open);
+	m_Unsaved = false;
 }
 
 void CRolloutStack::clear()

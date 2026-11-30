@@ -465,10 +465,14 @@ model files or drop unsaved work, and those that reach every control of the wind
 question on closing among them): `doc.save`, `doc.revert`, `doc.resolve_disk_change`, the `discard` of `doc.open` and `doc.close`,
 `app.quit_discarding`, the ui input (`ui.click`, `ui.type`, `ui.spinner_drag`, `ui.choose`, `ui.key`,
 `ui.action`, `ui.menu`, `ui.texture_dialog_do`, `ui.color_dialog_do`) and `ctrl.run_command`. An
-untrusted endpoint still looks at everything (state, parameters, pictures, the widget tree), opens and
+untrusted endpoint still looks at the scene (state, parameters, pictures, the widget tree), opens and
 closes a scene without unsaved edits, and edits in memory through the API (`material.*`, undo and redo), which no file sees
-until a trusted session or the user saves. The settings store is written as the window always writes it
-(layout, recent files, the folder of File > Open, view options). What the window would start outside itself, the file manager of
+until a trusted session or the user saves. Of the machine beyond the project it learns nothing: `app.info`
+leaves out the executable and the log, `app.settings` the store and every recent file and folder outside the
+graphics folder of the project in use (the others relative to it). What it does is not the user's: a file it
+opens does not go into File > Open Recent, and `ui.rollout` opens or closes a rollout for this run only,
+without input to the window and without the state kept for the next start. Otherwise the settings store is
+written as the window writes it (its layout when it closes, the view options and the lighting a method changes). What the window would start outside itself, the file manager of
 Show in Folder, is not started for input of the endpoint nor in a run with `--offscreen`; the status bar,
 the log and the event `program_not_started` say so.
 

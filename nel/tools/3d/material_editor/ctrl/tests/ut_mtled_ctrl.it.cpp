@@ -31,6 +31,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QSettings>
 #include <QThread>
 
 #include "ctrl_test_support.h"
@@ -976,7 +977,17 @@ TEST(MtledCtrl, TrustGate)
 	std::set<std::string> privileged;
 	{
 		CCtrlFixture f(false);
-		f.Editor.Project.writeObjModel("models/crate.obj");
+		const QString crate = f.Editor.Project.writeObjModel("models/crate.obj");
+		f.Editor.Project.writeObjModel("models/barrel.obj");
+		// the user's recent files: one of the project, one elsewhere
+		const QString elsewhere = QDir::toNativeSeparators(f.Editor.Project.scratch().filePath("elsewhere/far.obj"));
+		f.Editor.settings().addRecentFile(elsewhere);
+		f.Editor.settings().addRecentFile(QDir::toNativeSeparators(crate));
+		const QStringList recentBefore = f.Editor.settings().recentFiles();
+		QSettings *store = f.Editor.settings().store();
+		store->beginGroup("rollouts");
+		const QStringList rolloutKeys = store->allKeys();
+		store->endGroup();
 		QString error;
 		ASSERT_TRUE(f.start(error)) << error.toStdString();
 		f.run([&](CCtrlTestClient &client) {
@@ -1001,7 +1012,17 @@ TEST(MtledCtrl, TrustGate)
 				EXPECT_TRUE(error.find("runs only in a process started with --ctrl-trusted") != std::string::npos) << name << ": " << error;
 			}
 			// looking, and editing in memory, need no trust
+			ok(client, "doc.open", json("{\"path\": \"models/barrel.obj\"}"), 70000);
 			ok(client, "doc.open", json("{\"path\": \"models/crate.obj\"}"), 70000);
+			// what lies outside the project stays with a trusted caller: the executable, the log, the store of the
+			// settings, the recent files and folders elsewhere
+			const CJsonValue info = ok(client, "app.info");
+			EXPECT_FALSE(info.has("executable")) << info.toString();
+			EXPECT_FALSE(info.has("log")) << info.toString();
+			const CJsonValue settings = ok(client, "app.settings");
+			EXPECT_FALSE(settings.has("store")) << settings.toString();
+			ASSERT_EQ(settings.get("recent_files").size(), 1u) << settings.toString();
+			EXPECT_EQ(settings.get("recent_files").at(0).getString(), "models/crate.obj");
 			ok(client, "material.select", json("{\"name\": \"Wood\"}"));
 			ok(client, "material.set", json("{\"values\": {\"bTwoSided\": true}}"));
 			// beyond the project an untrusted caller learns nothing of the disk: one answer for a file that is not
@@ -1030,9 +1051,16 @@ TEST(MtledCtrl, TrustGate)
 			EXPECT_TRUE(answerFor("//server/share/model.gltf").find("network or device path") != std::string::npos);
 			EXPECT_FALSE(screenshot(client).isNull());
 			EXPECT_TRUE(ok(client, "ui.tree", json("{\"depth\": 1}")).has("tree"));
+			EXPECT_FALSE(ok(client, "ui.rollout", json("{\"title\": \"NeL Textures\", \"open\": false}")).get("open").getBool());
 			EXPECT_TRUE(ok(client, "ui.rollout", json("{\"title\": \"NeL Textures\", \"open\": true}")).get("open").getBool());
 			ok(client, "doc.undo");
 		});
+		// the openings of an untrusted caller are not the user's recent files, and a rollout it opened or closed is not
+		// kept for the next start
+		EXPECT_EQ(f.Editor.settings().recentFiles(), recentBefore);
+		store->beginGroup("rollouts");
+		EXPECT_EQ(store->allKeys(), rolloutKeys);
+		store->endGroup();
 	}
 	ASSERT_FALSE(privileged.empty());
 	// the same methods are not refused for trust in a trusted endpoint (they may want other arguments)

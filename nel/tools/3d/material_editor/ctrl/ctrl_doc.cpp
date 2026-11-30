@@ -200,8 +200,9 @@ void methodOpen(CEditorCtrl &ctrl, CCtrlCall &call)
 	if (!unsavedEdits(ctrl, call, unsaved))
 		return;
 	state.TimeoutMs = argInt(call, "timeout_ms", 50000);
-	// as File > Open: in place of the scene, its project found from the file (or the one the command line states)
-	if (!ctrl.controller()->openScene(state.Path, unsaved, &error))
+	// as File > Open: in place of the scene, its project found from the file (or the one the command line states); the
+	// recent files of the user are the user's, a trusted caller acts as the user
+	if (!ctrl.controller()->openScene(state.Path, unsaved, &error, trusted ? CSessionController::RecentFilesAdd : CSessionController::RecentFilesKeep))
 	{
 		CJsonValue details = CJsonValue::object().set("path", toJson(QDir::toNativeSeparators(state.Path)));
 		const QStringList dirty = ctrl.controller()->dirtyFiles();
@@ -638,7 +639,7 @@ void registerDocMethods(CEditorCtrl &ctrl)
 	                            "folder above it that holds .nel; a project the command line states holds every file instead, and a file outside it is refused with the "
 	                            "reason), and the session switches to it when it is another one. Refused while the scene has unsaved edits, unless discard (privileged: it "
 	                            "drops them); never a dialog. Without --ctrl-trusted: no network or device path, and outside the graphics folder of the project in use one answer "
-	                            "for a file that is not there, one that is no model and one in no project. Answers when the file is shown or failed, with the messages of its load, or after timeout_ms with the load still "
+	                            "for a file that is not there, one that is no model and one in no project, and the file does not go into File > Open Recent. Answers when the file is shown or failed, with the messages of its load, or after timeout_ms with the load still "
 	                            "going (it is not cancelled; its document_opened or document_failed event follows). The scene that is open already answers at once.",
 	    CSchema().str("path", "The file: absolute, or relative to the graphics folder of the project in use.", true, 1024).boolean("discard", "Drop the unsaved edits of the scene that is open (privileged).").integer("timeout_ms", "How long to wait for the load, 0 to 600000 ms (50000 by default; give nel_mcp's wait_seconds more).", 0, 600000), 0, [c](CCtrlCall &call) { methodOpen(*c, call); }, [c](CCtrlCall &call) { pollOpen(*c, call); });
 	addMethod(ctrl, "doc.close",

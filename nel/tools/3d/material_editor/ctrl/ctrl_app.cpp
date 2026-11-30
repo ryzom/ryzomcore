@@ -92,6 +92,18 @@ CJsonValue viewJson(CEditorCtrl &ctrl)
 	return view;
 }
 
+/// A path of the settings as the caller may see it: as it is for a trusted one; for another one of the graphics folder
+/// of the project in use only, relative to it (null otherwise)
+CJsonValue settingsPath(CEditorCtrl &ctrl, const QString &path)
+{
+	if (ctrl.isTrusted())
+		return toJson(path);
+	const CProject &project = ctrl.window()->project();
+	if (path.isEmpty() || !project.isValid() || !project.containsPath(path))
+		return CJsonValue();
+	return toJson(project.relativePath(path));
+}
+
 void methodInfo(CEditorCtrl &ctrl, CCtrlCall &call)
 {
 	CJsonValue r = CJsonValue::object();
@@ -107,11 +119,13 @@ void methodInfo(CEditorCtrl &ctrl, CCtrlCall &call)
 #endif
 	r.set("qt", qVersion());
 	r.set("platform", toJson(QGuiApplication::platformName()));
-	r.set("executable", toJson(QDir::toNativeSeparators(QCoreApplication::applicationFilePath())));
+	// the files of the machine outside the project: for a trusted caller
+	if (ctrl.isTrusted())
+		r.set("executable", toJson(QDir::toNativeSeparators(QCoreApplication::applicationFilePath())));
 	r.set("endpoint", toJson(ctrl.options().Name));
 	r.set("trusted", ctrl.isTrusted());
 	r.set("offscreen", ctrl.options().Offscreen);
-	if (!ctrl.options().LogPath.isEmpty())
+	if (ctrl.isTrusted() && !ctrl.options().LogPath.isEmpty())
 		r.set("log", toJson(QDir::toNativeSeparators(ctrl.options().LogPath)));
 	r.set("view", viewJson(ctrl));
 	call.reply(r);
@@ -190,7 +204,8 @@ void methodSettings(CEditorCtrl &ctrl, CCtrlCall &call)
 {
 	CEditorSettings *settings = ctrl.settings();
 	CJsonValue r = CJsonValue::object();
-	r.set("store", toJson(QDir::toNativeSeparators(settings->store()->fileName())));
+	if (ctrl.isTrusted())
+		r.set("store", toJson(QDir::toNativeSeparators(settings->store()->fileName())));
 	r.set("driver", viewportDriverName(settings->driver()));
 	r.set("driver_of_this_run", viewportDriverName(ctrl.window()->viewport()->driverChoice()));
 	r.set("theme", themeName(settings->theme()));
@@ -229,10 +244,18 @@ void methodSettings(CEditorCtrl &ctrl, CCtrlCall &call)
 	kept.set("lights", lights);
 	view.set("lighting", kept);
 	r.set("view", view);
-	r.set("recent_files", toJson(settings->recentFiles()));
-	r.set("open_folder", toJson(settings->openFolder()));
-	r.set("open_dialog_folder", toJson(ctrl.window()->openDialogFolder()));
-	r.set("texture_dialog_folder", toJson(settings->textureDialogFolder()));
+	// the files and folders: for an untrusted caller those of the project in use alone
+	CJsonValue recent = CJsonValue::array();
+	for (const QString &file : settings->recentFiles())
+	{
+		const CJsonValue shown = settingsPath(ctrl, file);
+		if (!shown.isNull())
+			recent.push(shown);
+	}
+	r.set("recent_files", recent);
+	r.set("open_folder", settingsPath(ctrl, settings->openFolder()));
+	r.set("open_dialog_folder", settingsPath(ctrl, ctrl.window()->openDialogFolder()));
+	r.set("texture_dialog_folder", settingsPath(ctrl, settings->textureDialogFolder()));
 	call.reply(r);
 }
 
@@ -290,7 +313,7 @@ void registerAppMethods(CEditorCtrl &ctrl)
 	CEditorCtrl *c = &ctrl;
 	addMethod(ctrl, "app.info",
 	    "What runs: the program, its version and build, Qt and its platform, the name of the endpoint, whether it is trusted (--ctrl-trusted), whether it runs without a "
-	    "screen (--offscreen), its log file, and the 3D view (driver, ready or why not, size in pixels).",
+	    "screen (--offscreen), the executable and the log file (for a trusted caller), and the 3D view (driver, ready or why not, size in pixels).",
 	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodInfo(*c, call); });
 	addMethod(ctrl, "app.state",
 	    "The state of the editor: the project in use (root, graphics folder; null before a file is opened; whether it follows the file opened or the command "
@@ -300,9 +323,10 @@ void registerAppMethods(CEditorCtrl &ctrl)
 	    "are relative to the graphics folder.",
 	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodState(*c, call); });
 	addMethod(ctrl, "app.settings",
-	    "The settings of the editor as it keeps them: the store (the user's, or --settings), the driver saved for the next start and the one of this run, the theme, "
-	    "the highlight of the selection, the view (background, the lighting it keeps; colors as [r, g, b] 0 to 255), the recent files of File > Open Recent, the "
-	    "last folder of File > Open and the one it starts in now, the last folder of the Select Texture dialog.",
+	    "The settings of the editor as it keeps them: the store (the user's, or --settings; for a trusted caller), the driver saved for the next start and the one of "
+	    "this run, the theme, the highlight of the selection, the view (background, the lighting it keeps; colors as [r, g, b] 0 to 255), the recent files of File > "
+	    "Open Recent, the last folder of File > Open and the one it starts in now, the last folder of the Select Texture dialog. For an untrusted caller the files and "
+	    "folders are those of the graphics folder of the project in use alone, relative to it (null for a folder outside it).",
 	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodSettings(*c, call); });
 	addMethod(ctrl, "app.window_size", "Resizes the window as a user drags its border, for pictures of the window at a size (ui.grab) and of the view (view.screenshot); answers with the sizes once it "
 	                                   "is laid out. The size is the window's own, so it is saved as the window's geometry when the editor closes.",
