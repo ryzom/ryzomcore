@@ -17,6 +17,8 @@ sur une source n'importe où dans le workspace désormais, plus seulement `impor
 dossier reste créé comme emplacement de dépôt suggéré par défaut, mais n'est plus spécial
 pour le watcher lui-même).
 
+**Dossier `exports/`** : tout chemin sous `<workspace>/exports/` est ignoré (`_is_in_exports_dir`, chemins résolus) par `_import_sources()` (scan initial / `reconcile`) et par `handle_settled()` (événement fichier), même si l'utilisateur a retiré la règle d'exclusion par défaut de `exports/`. Les exports de scène y sont donc écrits sans préfixe `__skip__` (voir `export_dialog.md`) ; le préfixe `__skip__` reste filtré pour les autres dossiers (« Export as » ailleurs).
+
 ## API principale
 
 - `IMPORT_EXTENSIONS` — `{".obj", ".dae", ".fbx", ".gltf", ".glb"}`, dérivé de

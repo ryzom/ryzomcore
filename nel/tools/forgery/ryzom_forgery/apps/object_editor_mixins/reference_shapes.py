@@ -414,5 +414,4 @@ class ReferenceShapesMixin:
 				if clicked:
 					self._open_scene_shape_dialog()
 				imgui.end_popup()
-			self._draw_scene_file_buttons(large_font)
 			imgui.end_group()

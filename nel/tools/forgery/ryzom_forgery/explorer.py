@@ -142,7 +142,8 @@ class Explorer:
 
 		self.on_selection_changed = None  # optional callback(list[ExplorerItem])
 		self.extra_header = None  # optional callback(), drawn first, above the Wexplorer (see draw())
-		self.extra_toolbar = None  # optional callback(), draws extra icon buttons next to Refresh
+		# optional list of (icon, text, tooltip, on_click, is_disabled) -- extra buttons drawn after Refresh in the toolbar row; is_disabled is None or a callable() -> bool
+		self.extra_toolbar_buttons = []
 		# [(label, Path), ...] -- each drawn as its own expandable tree section
 		# above Favorites, always reachable regardless of where the Explorer is
 		# currently browsing (e.g. object_editor.py's active-workspace
@@ -200,8 +201,6 @@ class Explorer:
 			self._draw_path_suggestions_rows, "##path-suggestions",
 			child_flags=imgui.ChildFlags_.borders.value, child_bg_color=(0.15, 0.15, 0.15, 1.0),
 			auto_height=True, dock="top")
-		self._header_separator = SeparatorWidget(dock="top")
-		self._toolbar_separator = SeparatorWidget(dock="top")
 		self._filter_separator = SeparatorWidget(dock="top")
 		self._list_separator = SeparatorWidget(dock="top")
 
@@ -528,24 +527,23 @@ class Explorer:
 		if self.extra_header is not None:
 			for row in self.extra_header():
 				root.add(row)
-			root.add(self._header_separator)
 
 		root.add(self._wexplorer_widget)
-		root.add(self._toolbar_separator)
 
-		# Both icon buttons dock="right" (User 2026-09-20: "les 2 buttons a
-		# droite avec un espace de 5px entre les 2") -- added in this order
-		# since a dock="right" child lands flush against the CURRENT right
-		# edge, then shrinks it for the next one: extra_toolbar first (ends
-		# up rightmost), then a 5px spacer, then Refresh (ends up to its
-		# left) -- reads left-to-right as [Refresh][gap][Import], same
-		# relative order as before, just anchored to the row's right edge.
+		# One row of text buttons ([Refresh] then the host app's extra ones),
+		# all h=STRETCH: Box splits the row in equal shares, so the row stays
+		# usable in a narrow panel (a long label is clipped by its button,
+		# the full text is in the tooltip).
 		toolbar_row = root.add(Box(dock="top", v=row_height))
-		toolbar_row.add(_ExtraToolbarWidget(self, dock="right", h=row_height))
-		toolbar_row.add(Box(dock="right", h=5.0))
 		toolbar_row.add(IconButtonWidget(
-			fa_icons.ICON_FA_ARROWS_ROTATE, "Refresh", on_click=self.refresh,
-			dock="right", h=row_height))
+			f"{fa_icons.ICON_FA_ARROWS_ROTATE} Refresh", "Refresh", on_click=self.refresh,
+			dock="left", h=STRETCH))
+		for icon, text, tooltip, on_click, is_disabled in self.extra_toolbar_buttons:
+			toolbar_row.add(Box(dock="left", h=5.0))
+			toolbar_row.add(IconButtonWidget(
+				f"{icon} {text}", tooltip, on_click=on_click,
+				disabled=is_disabled is not None and is_disabled(),
+				dock="left", h=STRETCH))
 		root.add(self._filter_separator)
 
 		# Search input and filter combo both h=STRETCH -- Box's own equal-
@@ -867,35 +865,6 @@ class Explorer:
 			clicked, _ = imgui.menu_item(command.label, "", False, True)
 			if clicked:
 				command.callback(items)
-
-
-class _ExtraToolbarWidget(Widget):
-	"""Wraps Explorer.extra_toolbar -- content owned by another, not yet
-	migrated module (e.g. object_editor.py's import button); draws at its
-	natural size within its allotted rect (a single icon button, same
-	dimensions as Refresh's own IconButtonWidget).
-
-	KNOWN RESIDUAL (User 2026-09-21, confirmed via debug rects -- Box's own
-	layout is correct here, this widget's own external_rect already ends
-	exactly where the other right-docked icon buttons do): the callback
-	(`object_editor_mixins/mesh_import.py`'s `_draw_import_toolbar_button`)
-	draws through ITS OWN local `_icon_button` copy, which calls
-	`imgui.button(icon)` with no explicit size -- unlike `IconButtonWidget`
-	(`ui/box_panel.py`), which always passes `(w, h)` to force-fit its
-	allotted rect. That natural-size button can render wider than this
-	widget's own allotted rect, overflowing past the panel's right padding
-	toward its true edge. This is one of the 7 other `_icon_button` copies
-	`docs/ui.md` already notes as a separate follow-up chantier (migrating
-	them all to `IconButtonWidget`) -- left as-is here, not fixed in
-	box_ui_migration__explorer_panel.md's own scope."""
-
-	def __init__(self, explorer: Explorer, **kwargs):
-		super().__init__(**kwargs)
-		self._explorer = explorer
-
-	def draw_content(self, w, h):
-		if self._explorer.extra_toolbar is not None:
-			self._explorer.extra_toolbar()
 
 
 class _PathInputWidget(Widget):

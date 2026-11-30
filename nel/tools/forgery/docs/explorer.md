@@ -30,7 +30,7 @@ en plus ou à la place.
 - `Explorer.__init__` (`explorer.py`) : construit l'état — racine
  courante, filtre/recherche, favoris, caches de listing (`_dir_cache`,
  `_bnp_cache`, `_bnp_visible_cache`), état des vignettes de textures,
- callbacks (`on_selection_changed`, `extra_header`, `extra_toolbar`),
+ callbacks (`on_selection_changed`, `extra_header`, `extra_toolbar_buttons`),
  `pinned_folders`, et `virtual_categories_source` (voir plus bas).
 - `build_content_box` (`explorer.py`) : point d'entrée appelé chaque frame
  par Patina (`object_editor.py`'s `_draw_left_panel()`) — reconstruit un
@@ -38,7 +38,7 @@ en plus ou à la place.
  un callback opaque autour de l'ancien `draw()` (supprimé, plus
  d'appelant réel). Ordre : en-tête optionnel de l'app hôte
  (`extra_header()`, une liste de `Box`), Wexplorer (`TreeListWidget`,
- `auto_height=True`), toolbar (Refresh + `extra_toolbar`, `dock="right"`),
+ `auto_height=True`), toolbar (une rangée de boutons texte `IconButtonWidget` à parts égales : Refresh puis `extra_toolbar_buttons`, soit Import et Export as BNP côté Patina ; plus de séparateurs autour du Wexplorer),
  recherche/filtre (`h=STRETCH` chacun, 50/50), barre de chemin
  (`_PathInputWidget` + `_path_suggestions_widget` conditionnel), favoris,
  puis la liste principale (`dock="top", h=STRETCH, v=STRETCH`, remplit le

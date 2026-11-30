@@ -298,7 +298,7 @@ def _assimp_material_dict(materials, material_id, output_dir: Path, texture_mode
 	return mat_dict
 
 
-def _assimp_skeleton_root_node(skeleton):
+def _assimp_skeleton_root_node(skeleton, attachments=None, attached_bones=None):
 	"""Builds an assimp_py.Node hierarchy mirroring `skeleton`'s bone tree
 	(father_id), one Node per bone, wrapped under a single "Armature" root
 	Node -- assimp locates a skinned mesh's bones purely by matching
@@ -322,7 +322,15 @@ def _assimp_skeleton_root_node(skeleton):
 	skel_export.md) always has unherit_scale=False, so this doesn't affect
 	that path -- only a real 3dsMax-authored .skel (Biped rigs) with
 	unherit_scale=True bones would export with a subtly wrong bind pose
-	here."""
+	here.
+
+	`attachments`, if given, is `{bone_name: [assimp_py.Node, ...]}`: those
+	Nodes are passed in the `children` list of that bone's Node at
+	CONSTRUCTION time (after its real child bones) -- assimp_py copies the
+	list when building a Node, so appending to `.children` afterwards is
+	lost. Every bone name that received attachments is added to
+	`attached_bones` (a set, if given), so the caller can fall back for the
+	names that were not found."""
 	import assimp_py
 	from pynel.ryzom_animation import _bone_local_matrix
 
@@ -335,6 +343,11 @@ def _assimp_skeleton_root_node(skeleton):
 		bone = skeleton.bones[index]
 		local_matrix, _scale = _bone_local_matrix(bone, None, 0.0)
 		children = [build_node(child_index) for child_index in children_by_father.get(index, [])]
+		extra = (attachments or {}).get(bone.name)
+		if extra:
+			children.extend(extra)
+			if attached_bones is not None:
+				attached_bones.add(bone.name)
 		return assimp_py.Node(bone.name, local_matrix, None, children, [])
 
 	root_children = [build_node(index) for index in children_by_father.get(-1, [])]
@@ -591,25 +604,9 @@ def export_mesh_with_skin(shape_value, skeleton, output_path, texture_mode: str,
 		shape_value, materials, output_path, texture_mode, texture_finder, skeleton=skeleton, animation=animation)
 
 
-def _attach_child_to_bone_node(node, bone_name: str, child) -> bool:
-	"""Finds `bone_name` anywhere in `node`'s own subtree (an
-	_assimp_skeleton_root_node() tree) and appends `child` to that Node's
-	own `children` list in place -- `assimp_py.Node.children` is a plain
-	Python list (see assimp_py's list_from_pyseq_required()), mutable after
-	construction. Returns True once attached, so a caller walking multiple
-	subtrees can stop early. Used to make a rigid weapon/shield mesh (see
-	export_assembled_creature()) a child of its attach-point bone, so it
-	inherits that bone's animated world transform for free instead of being
-	baked to a single static pose."""
-	if node.name == bone_name:
-		node.children.append(child)
-		return True
-	return any(_attach_child_to_bone_node(c, bone_name, child) for c in node.children)
-
-
 def export_assembled_creature(
 		shape_values: Dict[str, object], skeleton, animation, output_path, texture_mode: str, texture_finder,
-		weapon_shape_value=None, weapon_bone_name: Optional[str] = None,
+		rigid_attachments=None, static_shapes=None,
 ) -> List[Path]:
 	"""Public entry point for project-todos/forgery/mesh_skel_anim_io.md's
 	item 7 ("export PNJ") -- merges every already-resolved body-part piece
@@ -619,11 +616,24 @@ def export_assembled_creature(
 	if any, nothing else to exclude -- see mesh_skel_anim_io.md's own note
 	on this, confirmed by User) into ONE combined skinned export, all
 	sharing `skeleton`. `animation`, if given, is embedded the same way
-	export_mesh_with_skin() does. `weapon_shape_value`/`weapon_bone_name`
-	(both or neither), if given, add a RIGID (non-skinned) mesh as a child
-	of that bone's own Node in the skeleton hierarchy (see
-	_attach_child_to_bone_node()) -- weapons/shields are purely additive,
-	never masking any body part (see mesh_skel_anim_io.md's own decision).
+	export_mesh_with_skin() does. `rigid_attachments`, if given, is a list of
+	`(name, shape_value, bone_name, matrix4)` (`matrix4` = the shape's local
+	matrix relative to the bone, column convention like `static_shapes`; a
+	3-tuple without it, or a `(shape_value, bone_name)` pair named
+	"Attachment", gets the identity): each adds RIGID (non-skinned) mesh(es)
+	as a Node named `name`, child of that bone's own Node in the skeleton
+	hierarchy (see _assimp_skeleton_root_node()'s `attachments`) -- weapons/shields are purely
+	additive, never masking any body part. A skinned scene shape replacing a
+	body slot is simply passed in `shape_values` under that slot's name.
+	`static_shapes`, if given, is a list of `(name, shape_value, matrix4)`:
+	standalone scene shapes (bound on nothing) exported as plain static
+	mesh(es) -- no bones, even for a skinned shape (its bind pose is
+	exported) -- under their own Node `<name>_<index>` carrying `matrix4`
+	(assimp's column convention, translation in column 3, in the same Z-up
+	space as the creature), a sibling of "Meshes" and "Armature" under
+	"ZupToYup", NOT under the skeleton. `skeleton` may be None (a scene with
+	only standalone shapes): the export then has no "Armature" Node, no
+	skin and no animation, only static meshes.
 
 	Y-up like every skinned export: the data stays in raw Z-up and the
 	"Meshes" and "Armature" Nodes sit under one "ZupToYup" Node carrying the
@@ -655,7 +665,7 @@ def export_assembled_creature(
 			meshes.append(mesh)
 
 	for slot_name, shape_value in shape_values.items():
-		state = _skin_state_for_shape(shape_value, skeleton)
+		state = _skin_state_for_shape(shape_value, skeleton) if skeleton is not None else None
 		skin_bones = None
 		if state is not None:
 			bone_indices = getattr(state, "matrix_ids", None)
@@ -664,30 +674,59 @@ def export_assembled_creature(
 			skin_bones = _skin_bones_for_export(state.bone_names, bone_indices, state.weights, state.inv_bind_matrices)
 		add_pass(slot_name, shape_value, getattr(shape_value, "materials", None), slot_name, skin_bones)
 
-	weapon_mesh_start = len(meshes)
-	if weapon_shape_value is not None and weapon_bone_name is not None:
-		add_pass("weapon", weapon_shape_value, getattr(weapon_shape_value, "materials", None), "__weapon__", None)
+	rigid_meshes_start = len(meshes)
+	attachment_nodes = []  # (node_name, bone_name, node)
+	for index, attachment in enumerate(rigid_attachments or []):
+		attach_matrix = _IDENTITY_MATRIX4
+		if len(attachment) == 2:
+			node_name, (attach_value, bone_name) = "Attachment", attachment
+		elif len(attachment) == 3:
+			node_name, attach_value, bone_name = attachment
+		else:
+			node_name, attach_value, bone_name, attach_matrix = attachment
+			attach_matrix = tuple(tuple(float(x) for x in row) for row in attach_matrix)
+		first_mesh = len(meshes)
+		add_pass(f"{node_name}_{index}", attach_value, getattr(attach_value, "materials", None), f"__attach{index}__", None)
+		if len(meshes) > first_mesh:
+			node = assimp_py.Node(f"{node_name}_{index}", attach_matrix, None, [], list(range(first_mesh, len(meshes))))
+			attachment_nodes.append((node_name, bone_name, node))
+
+	static_nodes = []
+	for index, (node_name, static_value, matrix4) in enumerate(static_shapes or []):
+		first_mesh = len(meshes)
+		add_pass(f"{node_name}_{index}", static_value, getattr(static_value, "materials", None), f"__static{index}__", None)
+		if len(meshes) > first_mesh:
+			matrix = tuple(tuple(float(x) for x in row) for row in matrix4)
+			static_nodes.append(assimp_py.Node(f"{node_name}_{index}", matrix, None, [], list(range(first_mesh, len(meshes)))))
 
 	if not meshes:
 		raise ValueError("No renderable geometry to export")
 
-	mesh_node = assimp_py.Node("Meshes", _IDENTITY_MATRIX4, None, [], list(range(weapon_mesh_start)))
-	armature_node = _assimp_skeleton_root_node(skeleton)
-	zup_children = [mesh_node, armature_node]
+	mesh_node = assimp_py.Node("Meshes", _IDENTITY_MATRIX4, None, [], list(range(rigid_meshes_start)))
+	zup_children = [mesh_node]
+	armature_node = None
+	if skeleton is not None:
+		by_bone: dict = {}
+		for node_name, bone_name, node in attachment_nodes:
+			by_bone.setdefault(bone_name, []).append(node)
+		attached_bones: set = set()
+		armature_node = _assimp_skeleton_root_node(skeleton, by_bone, attached_bones)
+		zup_children.append(armature_node)
+	else:
+		attached_bones = set()
 
-	if len(meshes) > weapon_mesh_start:
-		weapon_indices = list(range(weapon_mesh_start, len(meshes)))
-		weapon_node = assimp_py.Node("Weapon", _IDENTITY_MATRIX4, None, [], weapon_indices)
-		if not _attach_child_to_bone_node(armature_node, weapon_bone_name, weapon_node):
+	for node_name, bone_name, node in attachment_nodes:
+		if bone_name not in attached_bones:
 			# Attach-point bone not found in this skeleton -- fall back to a
-			# top-level (unanimated) node rather than dropping the weapon.
-			zup_children.append(weapon_node)
+			# top-level (unanimated) node rather than dropping the attachment.
+			zup_children.append(node)
 
+	zup_children.extend(static_nodes)
 	zup_node = assimp_py.Node("ZupToYup", _ZUP_TO_YUP_MATRIX4, None, zup_children, [])
 	root_node = assimp_py.Node("RootNode", _IDENTITY_MATRIX4, None, [zup_node], [])
 
 	animations = None
-	if animation is not None:
+	if animation is not None and skeleton is not None:
 		animations = [_assimp_animation_from_pynel(animation, skeleton)]
 
 	# See _assimp_scene_from_shape()'s own comment on why this is .fbx-only.

@@ -1,5 +1,26 @@
 # Changelog
 
+## 2026-11-30 — ✨ Patina: scene panel, whole-scene export and workspace actions in the Explorer, Forgery 4.31.0
+
+Explorer: the two horizontal bars around the virtual folders are gone; the toolbar row has texts on its buttons
+(Refresh, Import) and a new `[Export as BNP]` (`export_workspace_bnp`, with its folder dialog), which replaces the
+FULL WORKSPACE section of the right panel. Top-left scene bar: only `[+]` remains.
+Right panel: the SHAPE / FULL SCENE / FULL WORKSPACE rows are replaced by the scene panel: an editable scene name, then
+`[Load]` `[Save]` (writes `<name>.scene`, a new file, with an overwrite confirmation) `[Export]` (direct, into
+`<workspace>/exports/<scene name>.<ext>` after a format choice) `[Export as]` (format, name, folder), then the list of
+the scene elements (shapes, anims, skels) with icon-only Save / Export / Export as / Remove actions (Remove only takes an
+element out of the scene, never a file). The Bind preview animation choice (level, set, animation, `.anim` file) is
+saved in the `.scene` (`ui["bind"]["bind_anim"]`) and restored with it; an old `.scene` loads at level Pose.
+The scene export now contains EVERY shown shape, bound or not: skinned shapes replace the piece of their slot, rigid
+shapes are attached to their bone with the local offset they have in the viewport, the others are exported static at
+their viewport placement, and the export works without a displayed creature (`static_shapes`, `rigid_attachments` of
+`export_assembled_creature()`). The attachment nodes are now given to the bone node at construction time:
+`assimp_py` copies a node's children when the node is built, so a node appended later was lost and the weapon mesh
+stayed in the GLB without any node referencing it.
+Import watcher: it ignores `<workspace>/exports/`, and the exported scene no longer carries the `__skip__` prefix there
+(the prefix stays for another output folder). Docs updated: `docs/apps/object_editor.md`, `docs/explorer.md`,
+`docs/export_dialog.md`, `docs/import_watcher.md`, `docs/scene.md`, `docs/shape_export.md`, `docs/ui.md`.
+
 ## 2026-11-30 — ✨ Patina: Bind preview animation levels (Pose / Anim set / .anim) and scene / workspace exports in the bottom bar, Forgery 4.30.0
 
 Bind preview: the animation played on the creature can now be chosen at three levels. Pose is the existing Mode combo

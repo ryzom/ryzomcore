@@ -340,15 +340,16 @@ class ObjectEditorApp(
 		self._scene = scene_model.Scene()  # see ryzom_forgery/scene.py
 		self._scene_shapes = {}  # entry id -> ShapeFile or None (failed to load), lazily parsed once
 		self._scene_shape_dialog = None  # in-flight portable_file_dialogs.open_file, for the [+] menu's "<add a .shape file>"
-		self._scene_bound = {}  # entry id -> {"node", "skin_state", "attach_point"}, see creature_bind.py's _apply_scene_shapes_to_creature()
+		self._scene_bound = {}  # entry id -> {"node", "skin_state", "attach_point", "content_root"}, see creature_bind.py's _apply_scene_shapes_to_creature()
 		self._scene_hidden_slots = set()  # creature slots currently hidden by a bound scene entry, same
 		self._scene_dirty = {}  # entry id -> modified shape kept in memory while another entry is edited, see scene_io.py
 		self._shape_baseline_bytes = None  # dumps() of the edited shape as loaded/saved: what "modified" is compared to, see scene_io.py
 		self._scene_unsaved_items = []  # shapes the unsaved prompt still asks about, see scene_io.py's _draw_scene_unsaved_popup()
 		self._scene_unsaved_prompt_open = False
 		self._scene_unsaved_then = None  # callback to run once the unsaved prompt is resolved (quit, load a scene...)
-		self._scene_name_input = ""  # "Save scene as" popup's text field
 		self._scene_overwrite_confirm = ""  # file name the Save popup is waiting a second click on to overwrite
+		self._scene_title_input = ""  # scene panel's editable name (no extension): the name Save / Export use, see scene_io.py's _scene_panel_name()
+		self._scene_title_synced = ""  # the _scene_name that text was last filled from: a change (load, save) refills it
 		self._scene_name = scene_model.DEFAULT_SCENE_NAME  # file the scene was last loaded from / saved to, proposed by that popup
 		self._pending_reload_scene = None  # Scene of the last session, waiting on the startup Yes/No prompt
 		self._pending_reload_scene_name = ""  # its file name in scenes/
@@ -647,7 +648,7 @@ class ObjectEditorApp(
 		self.commands.register_for_extension(".scene", "Load scene", self._on_load_scene_command, in_menu=False)
 		self.commands.register_global("Copy file name", self._copy_file_names)
 		self.commands.register_global("Copy file path", self._copy_file_paths)
-		self.explorer.extra_toolbar = self._draw_import_toolbar_button
+		self.explorer.extra_toolbar_buttons = self._explorer_toolbar_buttons()
 		self.explorer.extra_header = self.workspace_setup_dialog.build_active_workspace_rows
 
 		# Last, once every piece of state _load_shape()/_reset_shape_state()

@@ -55,6 +55,15 @@ _COMPATIBLE_COLOR = (0.35, 0.85, 0.35, 1.0)  # green -- "this .skel matches the 
 _ATTACH_POINT_AXIS_COLORS = {"x": (1.0, 0.55, 0.05, 1.0), "y": (0.55, 0.95, 0.15, 1.0), "z": (0.65, 0.3, 0.95, 1.0)}
 
 
+def _panda_mat4_to_nel_matrix(mat):
+	"""Inverse of _nel_matrix_to_panda_mat4(): a Panda3D Mat4 (row-vector
+	convention, translation in the LAST ROW: getCell(3, 0..2)) into a tuple of
+	4 rows `m[row][col]` in the column-vector convention (translation in
+	column 3) -- what assimp_py.Node.transformation and the NeL bone matrices
+	use. Plain transpose: m[r][c] = mat.getCell(c, r)."""
+	return tuple(tuple(float(mat.getCell(c, r)) for c in range(4)) for r in range(4))
+
+
 def _nel_matrix_to_panda_mat4(m):
 	"""Converts one of pynel.ryzom_animation.evaluate_all_bone_world_matrices()'s
 	raw 4x4 matrices (a tuple of rows, m[row][col], NeL's row-major/column-3-
@@ -1108,7 +1117,7 @@ class CreatureBindMixin:
 			if entry.transparent:
 				node_path.set_transparency(TransparencyAttrib.M_alpha)
 				node_path.set_color_scale(1, 1, 1, _OBJECT_TRANSPARENCY_ALPHA)
-			self._scene_bound[entry.id] = {"node": node_path, "skin_state": skin_state, "attach_point": attach_point}
+			self._scene_bound[entry.id] = {"node": node_path, "skin_state": skin_state, "attach_point": attach_point, "content_root": _content_root}
 
 	def _draw_scene_entry_bind_row(self, entry):
 		"""One row of the Bind preview's "Scene shapes" list: the slot combo

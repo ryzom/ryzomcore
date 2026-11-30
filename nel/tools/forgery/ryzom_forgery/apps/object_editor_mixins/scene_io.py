@@ -33,7 +33,7 @@ from ryzom_forgery.ui.widgets import (
 _UNSAVED_POPUP_ID = "Unsaved shapes"
 _UNSAVED_POPUP_MIN_WIDTH = 320.0
 _SCENE_LOAD_POPUP_ID = "##scene-load-popup"
-_SCENE_SAVE_POPUP_ID = "##scene-save-popup"
+_SCENE_OVERWRITE_POPUP_ID = "##scene-overwrite-popup"
 _OVERWRITE_COLOR = (0.95, 0.55, 0.15, 1.0)
 
 def multi_file_textures(shape_value):
@@ -425,6 +425,8 @@ class SceneIOMixin:
 			"bind": {
 				"creature": self._bind_creature_name, "mode": self._bind_mode,
 				"show": self._show_assembled_creature,
+				"bind_anim": scene_model.bind_anim_to_dict(
+					self._bind_anim_level, self._bind_anim_set, self._bind_anim_set_anim, self._bind_anim_file),
 			},
 		}
 
@@ -464,6 +466,14 @@ class SceneIOMixin:
 			bind = ui.get("bind")
 			if bind:
 				self._bind_mode = str(bind.get("mode", ""))
+				# Animation level / picks: set before the creature is (re)built below, which
+				# resolves them exactly like a manual choice in the Bind panel. A scene
+				# without the field gives level "pose" (as before this field existed).
+				anim = scene_model.bind_anim_from_dict(bind.get("bind_anim"))
+				self._bind_anim_level = anim["level"]
+				self._bind_anim_set = anim["set"]
+				self._bind_anim_set_anim = anim["set_anim"]
+				self._bind_anim_file = anim["file"]
 				creature = str(bind.get("creature", ""))
 				if creature and creature in self._ensure_bind_creatures():
 					self._select_bind_creature(creature)
@@ -607,12 +617,13 @@ class SceneIOMixin:
 			return []
 		return sorted(p.name for p in folder.glob("*" + scene_model.SCENE_EXTENSION))
 
-	def _draw_scene_file_buttons(self, large_font):
-		"""Load / Save-as buttons of the top-left scene bar, stacked under [+]."""
+	def _open_scene_load_popup(self):
+		"""Opens the "load a scene of this workspace" popup; it is drawn by
+		_draw_scene_load_popup(), called from the same ImGui ID scope."""
+		imgui.open_popup(_SCENE_LOAD_POPUP_ID)
+
+	def _draw_scene_load_popup(self):
 		workspace_dir = self.workspace_setup_dialog.active_workspace_dir
-		if _icon_button(fa_icons.ICON_FA_FOLDER_OPEN, "Load a scene of this workspace", False,
-		                square=True, large_font=large_font, disabled=workspace_dir is None):
-			imgui.open_popup(_SCENE_LOAD_POPUP_ID)
 		if imgui.begin_popup(_SCENE_LOAD_POPUP_ID):
 			names = self._scene_file_names()
 			if not names:
@@ -622,35 +633,43 @@ class SceneIOMixin:
 				if clicked and workspace_dir is not None:
 					self._request_load_scene(scene_model.scenes_dir(workspace_dir) / name)
 			imgui.end_popup()
-		if _icon_button(fa_icons.ICON_FA_FLOPPY_DISK, "Save the scene as...", False,
-		                square=True, large_font=large_font, disabled=workspace_dir is None):
-			self._scene_name_input = Path(self._scene_name).stem
-			imgui.open_popup(_SCENE_SAVE_POPUP_ID)
-		if imgui.begin_popup(_SCENE_SAVE_POPUP_ID):
-			imgui.set_next_item_width(220)
-			_, self._scene_name_input = imgui.input_text("##scene-name", self._scene_name_input)
-			# The extension is always .scene: only the name is typed.
-			stem = self._scene_name_input.strip()
-			file_name = stem + scene_model.SCENE_EXTENSION
-			valid = bool(stem) and Path(stem).name == stem and stem not in (".", "..")
-			# Saving over an existing scene needs a second click, the button
-			# says so (and the confirmation is dropped as soon as the name changes).
-			exists = valid and workspace_dir is not None \
-				and (scene_model.scenes_dir(workspace_dir) / file_name).is_file()
-			if not exists or self._scene_overwrite_confirm != file_name:
+
+	# -- scene panel (settings_dialogs.py's _draw_bottom_bar) : Save under the panel's name --
+
+	def _scene_panel_name(self):
+		"""The scene name typed in the panel (no extension) -- empty string when
+		it is not a usable file name. Editing it renames nothing on disk: it is
+		only the name Save / Export use."""
+		stem = self._scene_title_input.strip()
+		valid = bool(stem) and Path(stem).name == stem and stem not in (".", "..")
+		return stem if valid else ""
+
+	def _request_scene_save(self, stem):
+		"""Panel [Save]: writes `<stem>.scene` -- a new file, the previous one
+		stays. An existing file asks for confirmation first (popup drawn by
+		_draw_scene_overwrite_popup(), same ID scope as the button)."""
+		workspace_dir = self.workspace_setup_dialog.active_workspace_dir
+		file_name = stem + scene_model.SCENE_EXTENSION
+		exists = workspace_dir is not None and (scene_model.scenes_dir(workspace_dir) / file_name).is_file()
+		if exists:
+			self._scene_overwrite_confirm = file_name
+			imgui.open_popup(_SCENE_OVERWRITE_POPUP_ID)
+			return
+		self._do_scene_save(file_name)
+
+	def _do_scene_save(self, file_name):
+		if self._save_scene_file(file_name):
+			self._scene_name = file_name
+			self._scene_overwrite_confirm = ""
+
+	def _draw_scene_overwrite_popup(self):
+		if imgui.begin_popup(_SCENE_OVERWRITE_POPUP_ID):
+			imgui.text_colored(_OVERWRITE_COLOR, f"{self._scene_overwrite_confirm} already exists")
+			if _colored_button("Overwrite", _CONFIRM_YES_COLOR):
+				self._do_scene_save(self._scene_overwrite_confirm)
+				imgui.close_current_popup()
+			imgui.same_line()
+			if _colored_button("Cancel", _CONFIRM_NO_COLOR):
 				self._scene_overwrite_confirm = ""
-			if exists:
-				imgui.text_colored(_OVERWRITE_COLOR, f"{file_name} already exists")
-			imgui.begin_disabled(not valid)
-			label = "Save"
-			if exists:
-				label = "Click again to overwrite" if self._scene_overwrite_confirm == file_name else "Overwrite..."
-			if imgui.button(label):
-				if exists and self._scene_overwrite_confirm != file_name:
-					self._scene_overwrite_confirm = file_name
-				elif self._save_scene_file(file_name):
-					self._scene_name = file_name
-					self._scene_overwrite_confirm = ""
-					imgui.close_current_popup()
-			imgui.end_disabled()
+				imgui.close_current_popup()
 			imgui.end_popup()

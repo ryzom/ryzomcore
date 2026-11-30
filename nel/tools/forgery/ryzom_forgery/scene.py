@@ -29,6 +29,8 @@ SOURCE_WORKSPACE = "workspace"
 SOURCE_FILE = "file"
 SOURCE_BNP = "bnp"
 
+BIND_ANIM_LEVELS = ("pose", "set", "file")  # Bind preview animation levels, see creature_bind.py
+
 
 @dataclass
 class SceneEntry:
@@ -163,6 +165,27 @@ def from_dict(data: Dict[str, Any], workspace_dir: Optional[Path],
 	scene.edited_id = edited if (scene.entry(edited) is not None and scene.entry(edited).editable) else ""
 	scene.solo_id = solo if (scene.entry(solo) is not None and scene.entry(solo).editable) else ""
 	return scene
+
+
+def bind_anim_to_dict(level: str, anim_set: str, set_anim: str, file: str) -> Dict[str, str]:
+	"""The Bind preview animation choice as stored in `ui["bind"]["bind_anim"]`
+	(next to the existing `ui["bind"]["mode"]`, which is the Pose level's choice)."""
+	return {"level": level, "set": anim_set, "set_anim": set_anim, "file": file}
+
+
+def bind_anim_from_dict(raw: Any) -> Dict[str, str]:
+	"""Tolerant read of a `bind_anim` dict: a missing / malformed value, or an
+	unknown level, falls back to the default (level "pose", nothing picked) --
+	an old .scene without the field loads exactly as before."""
+	result = {"level": "pose", "set": "", "set_anim": "", "file": ""}
+	if not isinstance(raw, dict):
+		return result
+	for key in ("set", "set_anim", "file"):
+		value = raw.get(key, "")
+		result[key] = value if isinstance(value, str) else ""
+	level = raw.get("level", "pose")
+	result["level"] = level if level in BIND_ANIM_LEVELS else "pose"
+	return result
 
 
 def scenes_dir(workspace_dir: Path) -> Path:

@@ -53,6 +53,13 @@ def _center_next_widget(width):
 		imgui.set_cursor_pos_x(imgui.get_cursor_pos_x() + (avail - width) / 2)
 
 
+def _is_same_folder(folder, other):
+	"""True if both paths resolve to the same folder (`other` None -> False)."""
+	if folder is None or other is None:
+		return False
+	return Path(folder).resolve() == Path(other).resolve()
+
+
 class ExportDialog:
 	def __init__(self):
 		self._pending = None  # dict, set by export(), cleared once resolved/cancelled
@@ -92,39 +99,45 @@ class ExportDialog:
 
 	def export_assembled_creature(
 			self, shape_values, skeleton, animation, name, export_format, texture_finder,
-			weapon_shape_value=None, weapon_bone_name=None, source_folder=None):
+			rigid_attachments=None, source_folder=None, static_shapes=None, exports_dir=None):
 		""""Export PNJ" (mesh_skel_anim_io.md item 7) -- see
 		creature_bind.py's own "Export this assembled creature" button.
 		Always combines everything into one file (mesh+skeleton+animation,
 		masked parts already excluded since `shape_values` only ever holds
 		one piece per slot -- see shape_export.export_assembled_creature()'s
 		own docstring), no mesh/skel/anim popup (nothing to choose between).
-		Named `__skip__<name>.<ext>` (see import_watcher.py's own
-		`__skip__` filename filter) so it's never picked back up as new
-		content to import. Asks for an output folder, then (for formats
-		that carry materials) how to handle textures, same as export()."""
+		`name` is the scene name (used verbatim as the file stem, editable in
+		the confirmation popup). Named `__skip__<name>.<ext>` (see
+		import_watcher.py's own `__skip__` filename filter) so it's never
+		picked back up as new content to import -- except when the output
+		folder is `exports_dir` (the workspace's `exports/`, which the watcher
+		ignores entirely): then plain `<name>.<ext>`. Asks for an output
+		folder, then (for formats that carry materials) how to handle
+		textures, same as export()."""
 		self._pending = {
 			"kind": "assembled_creature",
 			"shape_values": shape_values, "skeleton": skeleton, "animation": animation,
 			"name": name, "format": export_format, "texture_finder": texture_finder,
-			"weapon_shape_value": weapon_shape_value, "weapon_bone_name": weapon_bone_name,
+			"rigid_attachments": rigid_attachments, "static_shapes": static_shapes,
+			"exports_dir": exports_dir,
 		}
 		self._folder_dialog = pfd.select_folder("Choose export folder", str(source_folder or ""))
 
 	def quick_export_assembled_creature(
 			self, shape_values, skeleton, animation, name, export_format, texture_finder, output_dir,
-			weapon_shape_value=None, weapon_bone_name=None):
-		"""Workspace-only fast path for the bottom bar's FULL SCENE [Export]
+			rigid_attachments=None, static_shapes=None):
+		"""Workspace-only fast path for the scene panel's [Export]
 		(see quick_export()'s docstring): same output as
-		export_assembled_creature() -- `__skip__<name>.<ext>`, everything
-		combined in one file -- but written straight to `output_dir` (always
-		`<workspace>/exports/`), no folder prompt, no texture popup (always
+		export_assembled_creature() -- everything combined in one file -- but
+		written straight to `output_dir` (always `<workspace>/exports/`, where
+		the import watcher ignores everything: plain `<name>.<ext>`, no
+		`__skip__` prefix), no folder prompt, no texture popup (always
 		TEXTURE_MODE_REFERENCE_ONLY)."""
 		try:
-			output_path = Path(output_dir) / f"__skip__{Path(name).stem}.{export_format.extension}"
+			output_path = Path(output_dir) / f"{name}.{export_format.extension}"
 			written = export_assembled_creature(
 				shape_values, skeleton, animation, output_path, TEXTURE_MODE_REFERENCE_ONLY, texture_finder,
-				weapon_shape_value=weapon_shape_value, weapon_bone_name=weapon_bone_name)
+				rigid_attachments=rigid_attachments, static_shapes=static_shapes)
 			self._status = f"Exported {len(written)} file(s) to {output_dir}"
 			print(f"[export] {self._status}: {[str(path) for path in written]}")
 		except Exception as exc:
@@ -164,7 +177,13 @@ class ExportDialog:
 			return
 
 		pending = self._pending
-		output_name = f"{Path(pending['name']).stem}.{pending['format'].extension}"
+		if pending["kind"] == "assembled_creature":
+			# The scene name, editable here (used verbatim as the file stem).
+			imgui.set_next_item_width(240)
+			_, pending["name"] = imgui.input_text("##export-scene-name", pending["name"])
+			output_name = f"{pending['name']}.{pending['format'].extension}"
+		else:
+			output_name = f"{Path(pending['name']).stem}.{pending['format'].extension}"
 		frame_padding_x2 = imgui.get_style().frame_padding.x * 2
 
 		imgui.text(output_name)
@@ -296,11 +315,14 @@ class ExportDialog:
 		pending, self._pending = self._pending, None
 		try:
 			if pending["kind"] == "assembled_creature":
-				output_path = Path(pending["folder"]) / f"__skip__{Path(pending['name']).stem}.{pending['format'].extension}"
+				in_exports = _is_same_folder(pending["folder"], pending.get("exports_dir"))
+				prefix = "" if in_exports else "__skip__"
+				output_path = Path(pending["folder"]) / f"{prefix}{pending['name']}.{pending['format'].extension}"
 				written = export_assembled_creature(
 					pending["shape_values"], pending["skeleton"], pending["animation"], output_path,
 					pending["texture_mode"], pending["texture_finder"],
-					weapon_shape_value=pending.get("weapon_shape_value"), weapon_bone_name=pending.get("weapon_bone_name"))
+					rigid_attachments=pending.get("rigid_attachments"),
+					static_shapes=pending.get("static_shapes"))
 			else:
 				skeleton = pending.get("skeleton") if self._include_skel or self._include_anim else None
 				animation = pending.get("animation") if self._include_anim else None

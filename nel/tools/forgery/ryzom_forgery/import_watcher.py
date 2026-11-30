@@ -225,11 +225,28 @@ class ImportWatcher:
 			(self._workspace_dir / "imports").mkdir(parents=True, exist_ok=True)
 			threading.Thread(target=self._rebuild_index, daemon=True).start()
 
+	def _is_in_exports_dir(self, path):
+		"""True if `path` lives under `<workspace>/exports/` (Patina's own export
+		folder: nothing in there is ever new content to import)."""
+		workspace_dir = self._workspace_dir
+		if workspace_dir is None:
+			return False
+		try:
+			Path(path).resolve().relative_to((workspace_dir / "exports").resolve())
+		except ValueError:
+			return False
+		return True
+
 	def _import_sources(self):
 		exclusion_rules = app_settings.load().exclusion_rules
-		return (
-			path for path in iter_included_files(self._workspace_dir, exclusion_rules)
-			if path.suffix.lower() in IMPORT_EXTENSIONS and "__skip__" not in path.name.lower())
+		sources = []
+		for path in iter_included_files(self._workspace_dir, exclusion_rules):
+			if path.suffix.lower() not in IMPORT_EXTENSIONS or "__skip__" in path.name.lower():
+				continue
+			if self._is_in_exports_dir(path):
+				continue
+			sources.append(path)
+		return sources
 
 	def _rebuild_index(self):
 		if self._workspace_dir is not None:
@@ -284,6 +301,8 @@ class ImportWatcher:
 			# Artifact of Patina's own "export PNJ" (see mesh_skel_anim_io.md
 			# item 7) -- named this way specifically so the watcher never
 			# re-imports it as if it were new content.
+			return
+		if self._is_in_exports_dir(source_path):
 			return
 		if not source_path.is_file():
 			survivor = self._guard.remove(source_path)

@@ -132,18 +132,10 @@ quel module, sans dépendance vers un dossier spécifique à une app.
  place des 9 sites qui recopient `(1.0, 0.4, 0.4, 1.0)` en dur ailleurs
  dans le code — migration prévue comme chantier de suivi séparé, pas encore
  fait.
-- `_icon_button` a encore 7 copies locales indépendantes ailleurs dans le
- code (non migrées vers `ui/widgets.py`) — même chantier de suivi. L'une
- d'elles (`object_editor_mixins/mesh_import.py`'s
- `_draw_import_toolbar_button`, câblée en `Explorer.extra_toolbar`) dessine
- son bouton à sa taille naturelle (`imgui.button(icon)` sans `(w, h)`
- explicite) à l'intérieur d'`explorer.py`'s `_ExtraToolbarWidget` — dont le
- rect alloué, lui, est correctement calculé (confirmé par rects de debug,
- User 2026-09-21) mais peut être plus étroit que ce bouton à taille
- naturelle, qui déborde alors vers le bord droit du panel Explorer. Se
- résoudra de lui-même une fois cette copie migrée vers `IconButtonWidget`
- (qui force toujours `(w, h)`), pas corrigé dans
- `box_ui_migration__explorer_panel.md`.
+- `_icon_button` a encore 6 copies locales indépendantes ailleurs dans le
+ code (non migrées vers `ui/widgets.py`) — même chantier de suivi. (La
+ copie de `mesh_import.py` n'existe plus : les boutons de la toolbar de
+ l'Explorer sont des `IconButtonWidget`.)
 - Une taille de `Panel` qui s'ajuste automatiquement à son propre contenu
  (`imgui.WindowFlags_.always_auto_resize`) a été tentée pour `sysinfo` puis
  abandonnée : plantage reproductible de Panda3D (`AssertionError:

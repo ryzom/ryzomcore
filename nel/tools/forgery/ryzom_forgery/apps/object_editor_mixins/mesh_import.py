@@ -17,16 +17,32 @@ from ryzom_forgery.ui.popups import center_next_popup
 from ryzom_forgery.shape_geometry import IDENTITY_QUAT
 from ryzom_forgery.shape_import import texture_search_dirs_for
 from ryzom_forgery.ui.widgets import (
-	_colored_button, _CONFIRM_NO_COLOR, _CONFIRM_YES_COLOR, _icon_button,
+	_colored_button, _CONFIRM_NO_COLOR, _CONFIRM_YES_COLOR,
 )
 
 _REPLACE_MATCH_POPUP_ID = "Match materials"
 
 
 class MeshImportMixin:
-	def _draw_import_toolbar_button(self):
-		if _icon_button(fa_icons.ICON_FA_UPLOAD, "Import mesh (.obj/.dae/.fbx/.gltf/.glb)..."):
-			self.import_dialog.open(self.shape_file is not None)
+	def _explorer_toolbar_buttons(self):
+		"""Extra buttons of the Explorer toolbar row, after Refresh (see
+		Explorer.extra_toolbar_buttons): Import and Export as BNP."""
+		return [
+			(fa_icons.ICON_FA_UPLOAD, "Import", "Import mesh (.obj/.dae/.fbx/.gltf/.glb)...",
+			 self._on_import_toolbar_clicked, None),
+			(fa_icons.ICON_FA_BOX_ARCHIVE, "Export as BNP", "Export the whole active workspace as a .bnp (asks for the output folder)",
+			 self._on_export_workspace_bnp_clicked, lambda: self.workspace_setup_dialog.active_workspace_dir is None),
+		]
+
+	def _on_import_toolbar_clicked(self):
+		self.import_dialog.open(self.shape_file is not None)
+
+	def _on_export_workspace_bnp_clicked(self):
+		workspace_dir = self.workspace_setup_dialog.active_workspace_dir
+		if workspace_dir is None:
+			return
+		source_folder = self._shape_source_path.parent if self._shape_source_path is not None else None
+		self.export_dialog.export_workspace_bnp(workspace_dir, source_folder=source_folder)
 
 	def _on_import_new_shape(self, mesh, source_path):
 		# Only CMesh can be built from scratch this way (see
