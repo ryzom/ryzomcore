@@ -1354,7 +1354,13 @@ QString CDocument::materialUseText(TNodeId id) const
 		parts << QString("on %1 nodes").arg(nodes.size());
 	parts << subs;
 	if (parts.isEmpty())
+	{
+		// a material that lost its last node: what holds it then (a glTF's material: the model file)
+		std::map<TNodeId, QString>::const_iterator unused = m_HolderWhenUnused.find(id);
+		if (holders.isEmpty() && unused != m_HolderWhenUnused.end())
+			holders << unused->second;
 		return holders.isEmpty() ? QString("not used: nothing in the file holds it") : QString("not on a node: held by %1").arg(holders.join(", "));
+	}
 	return parts.join("; ");
 }
 
@@ -1910,6 +1916,7 @@ void CDocument::setFailed(const QString &message, const std::vector<SProblem> &m
 	m_LoadedSceneNodes.clear();
 	m_SceneTopLevel.clear();
 	m_Holders.clear();
+	m_HolderWhenUnused.clear();
 	m_PendingSceneRebuild.clear();
 	clearSelection();
 	m_Messages.insert(m_Messages.end(), messages.begin(), messages.end());
@@ -1939,6 +1946,7 @@ void CDocument::takeLoadResult(SLoadResult &result)
 	m_LoadedSceneNodes = m_SceneNodes;
 	m_SceneTopLevel = result.SceneTopLevel;
 	m_Holders = result.Holders;
+	m_HolderWhenUnused = result.HolderWhenUnused;
 	m_TopLevelFromNodes = result.TopLevelFromNodes;
 	// the same rule as after an assignment
 	if (m_TopLevelFromNodes)

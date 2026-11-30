@@ -216,8 +216,8 @@ TEST(MtledCtrl, AppProjectAndDocuments)
 		const CJsonValue opened = ok(client, "doc.open", json("{\"path\": \"models/crate.obj\", \"timeout_ms\": 60000}"), 70000);
 		EXPECT_TRUE(opened.get("loaded").getBool());
 		EXPECT_TRUE(opened.get("active").getBool());
-		// Wood and Stone, and the importer's default material
-		EXPECT_GE(opened.get("materials").getInt(0), 2);
+		// Wood and Stone; the default material the importer adds, which no face uses, is not listed
+		EXPECT_EQ(opened.get("materials").getInt(0), 2);
 		const CJsonValue seen = events(client, std::vector<std::string> { "load_started", "document_opened", "document_activated" }, from, 0);
 		EXPECT_TRUE(hasEvent(seen, "document_opened", "crate.obj")) << seen.toString();
 		EXPECT_TRUE(hasEvent(seen, "document_activated", "crate.obj")) << seen.toString();

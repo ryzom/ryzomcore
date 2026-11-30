@@ -529,6 +529,7 @@ private:
 	std::map<TSceneNodeId, SSceneNode> m_LoadedSceneNodes;
 	std::vector<TSceneNodeId> m_SceneTopLevel;
 	std::map<TNodeId, QStringList> m_Holders;
+	std::map<TNodeId, QString> m_HolderWhenUnused;
 	bool m_TopLevelFromNodes;
 	std::vector<TSceneNodeId> m_Selection;
 	TNodeId m_CurrentMaterial;

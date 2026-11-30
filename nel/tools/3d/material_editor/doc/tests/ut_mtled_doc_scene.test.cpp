@@ -1330,6 +1330,8 @@ void rebuildAfterAssignedSave(const char *fileName, bool binary)
 	// the shared mesh takes Wood: Stone is on no primitive of the saved file
 	QString error;
 	ASSERT_TRUE(doc->assignMaterial(std::vector<TSceneNodeId>(1, a), wood, -1, &error)) << error.toStdString();
+	// Stone lost its last primitive: the model file still holds it
+	EXPECT_TRUE(doc->materialUseText(stone).startsWith("not on a node: held by the model file")) << toUtf8(doc->materialUseText(stone));
 	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
 	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
 

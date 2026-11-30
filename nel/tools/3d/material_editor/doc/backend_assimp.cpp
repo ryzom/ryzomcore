@@ -891,6 +891,10 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 	for (size_t i = 0; i < m_Materials.size(); ++i)
 	{
 		const CMeshUtilsMaterial &mi = m_Materials[i];
+		// the default material the importer adds of its own (AI_DEFAULT_MATERIAL_NAME), which no primitive uses: not a
+		// material of the file, not listed
+		if (!mi.Used && mi.FileIndex < 0 && (m_Gltf || !mi.HasName || mi.Name == "DefaultMaterial"))
+			continue;
 		CMaterialNode node;
 		node.setId(nodeIdOf(mi.Index));
 		node.setSourceIndex((sint)mi.Index);
@@ -960,6 +964,9 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 			node.addProblem(SProblem(SeverityInfo, ProblemLoad, "No mesh of the model uses this material."));
 		if (!mi.Used)
 			result.Holders[node.id()] << "the model file (no mesh uses it)";
+		// a material of the file that loses its last primitive is still held by the file
+		else if (m_Gltf && mi.FileIndex >= 0)
+			result.HolderWhenUnused[node.id()] = QString("the model file (material %1, no primitive uses it)").arg(mi.FileIndex);
 		result.Nodes.push_back(node);
 		result.TopLevel.push_back(node.id());
 	}

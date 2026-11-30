@@ -135,6 +135,9 @@ struct SLoadResult
 	/// material editor's sample slots of a .max file, its scene material library, another object), one
 	/// line per holder.
 	std::map<TNodeId, QStringList> Holders;
+	/// What holds a material once no node uses it (a material of a glTF that lost its primitives: the model file);
+	/// said where nothing else does.
+	std::map<TNodeId, QString> HolderWhenUnused;
 	/// TopLevel is the materials of the nodes in the order of the nodes (a .max file): an assignment
 	/// changes it. False: TopLevel is every material of the model, in the order of the file (an import).
 	bool TopLevelFromNodes;
