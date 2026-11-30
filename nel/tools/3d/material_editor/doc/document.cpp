@@ -432,6 +432,27 @@ bool CDocument::flushRebuild(QString *error)
 	return true;
 }
 
+std::map<std::string, std::string> CDocument::zoneCasterTextureFiles(QStringList &missing) const
+{
+	std::map<std::string, std::string> files;
+	missing.clear();
+	if (!m_Session || !m_Session->initialised())
+		return files;
+	CAssetTextureResolver resolver(m_Session->assetPaths(), std::vector<std::string>());
+	for (const SDocZoneCaster &caster : m_ZoneCasters)
+	{
+		for (const std::string &name : caster.AlphaTextures)
+		{
+			const std::string file = resolver.textureFileName(name);
+			if (!file.empty())
+				files[name] = file;
+			else if (!missing.contains(QString("'%1' of '%2'").arg(fromUtf8(name), caster.Name)))
+				missing << QString("'%1' of '%2'").arg(fromUtf8(name), caster.Name);
+		}
+	}
+	return files;
+}
+
 NL3D::CAnimation *CDocument::buildDefaultAnimation(int shape) const
 {
 	if (!m_Backend || m_LoadState != LoadLoaded || shape < 0 || shape >= (int)m_Shapes.size() || !m_Shapes[shape].HasAnimation)
@@ -1896,6 +1917,11 @@ void CDocument::setFailed(const QString &message, const std::vector<SProblem> &m
 	m_LoadedNodes.clear();
 	m_TopLevel.clear();
 	m_Shapes.clear();
+	m_Zones.clear();
+	m_ZoneBank.reset();
+	m_ZoneBankProblem.clear();
+	m_ZoneBankFile.clear();
+	m_ZoneCasters.clear();
 	m_SceneNodes.clear();
 	m_LoadedSceneNodes.clear();
 	m_SceneTopLevel.clear();
@@ -1924,6 +1950,11 @@ void CDocument::takeLoadResult(SLoadResult &result)
 	}
 	m_TopLevel = result.TopLevel;
 	m_Shapes = result.Shapes;
+	m_Zones = result.Zones;
+	m_ZoneBank = result.ZoneBank;
+	m_ZoneBankProblem = result.ZoneBankProblem;
+	m_ZoneBankFile = result.ZoneBankFile;
+	m_ZoneCasters = result.ZoneCasters;
 	m_SceneNodes.clear();
 	for (size_t i = 0; i < result.SceneNodes.size(); ++i)
 		m_SceneNodes[result.SceneNodes[i].Id] = result.SceneNodes[i];

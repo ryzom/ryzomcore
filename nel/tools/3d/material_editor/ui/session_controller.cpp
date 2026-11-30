@@ -56,6 +56,7 @@
 #include "ui/scene_panel.h"
 #include "ui/scene_tree_model.h"
 #include "viewport/lightmap_preview.h"
+#include "viewport/zone_light_preview.h"
 #include "viewport/scene_binding.h"
 #include "viewport/viewport_widget.h"
 #include "widgets/texture_select_dialog.h"
@@ -120,8 +121,14 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 	m_Lightmaps = new CLightmapPreview(m_Window->lighting(), m_Scene, &m_Window->viewport()->core(), this);
 	m_Window->lighting()->setLightmapPreview(m_Lightmaps);
 	connect(m_Scene, &CSceneBinding::documentShown, m_Lightmaps, &CLightmapPreview::setDocument);
+	// the lumels of the landscape zones, with the same switch
+	m_ZoneLighting = new CZoneLightPreview(m_Window->lighting(), m_Scene, &m_Window->viewport()->core(), this);
+	connect(m_Scene, &CSceneBinding::documentShown, m_ZoneLighting, &CZoneLightPreview::setDocument);
+	connect(m_ZoneLighting, &CZoneLightPreview::changed, this, [this]() {
+		updateLightmapStatus();
+	});
 	connect(m_Lightmaps, &CLightmapPreview::changed, this, [this]() {
-		m_Window->setLightmapStatus(m_Lightmaps->enabled() ? m_Lightmaps->status().Text : QString());
+		updateLightmapStatus();
 		updateViewLightmaps();
 		// the receivers whose calculation failed, on their nodes while the preview is on
 		std::map<quint32, QString> failed;
@@ -256,10 +263,22 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 	updateActions();
 }
 
+void CSessionController::updateLightmapStatus()
+{
+	// the shapes' lightmaps, then the landscape's lumels
+	QStringList lines;
+	if (m_Lightmaps->enabled() && !m_Lightmaps->status().Text.isEmpty())
+		lines << m_Lightmaps->status().Text;
+	if (!m_ZoneLighting->status().Text.isEmpty())
+		lines << m_ZoneLighting->status().Text;
+	m_Window->setLightmapStatus(lines.join(QChar('\n')));
+}
+
 CSessionController::~CSessionController()
 {
 	// no calculation runs while the view goes
 	m_Lightmaps->shutdown();
+	m_ZoneLighting->shutdown();
 	m_Window->lighting()->setLightmapPreview(nullptr);
 	m_Window->setLightmapStatus(QString());
 	m_Window->materialPanel()->setTarget(nullptr);

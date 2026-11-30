@@ -215,6 +215,9 @@ private:
 	void readSceneData();
 	/// The nodes of the scene as document data (load, under the shared build).
 	void readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShapes &shapes);
+	/// The zones of the patch nodes, built by the zone exporter's library as the zone process builds them; what
+	/// the export makes of each patch node for readSceneNodes.
+	void readZones(SLoadResult &result);
 
 	PMAXLOAD::SLoadedMax m_Scene;
 	std::vector<SFileLight> m_FileLights;
@@ -249,6 +252,15 @@ private:
 	std::vector<PIPELINE::MAX::BUILTIN::INode *> m_SceneNodeObjects;
 	std::vector<uint32> m_SceneNodeIndex;
 	std::vector<TNodeId> m_LoadedAssignment;
+	/// What the zone export makes of a patch node (readZones): the words of the Scene panel, whether it writes a
+	/// zone of it, the node's zone in SLoadResult::Zones.
+	struct SZoneExport
+	{
+		QString Text;
+		bool Exports = false;
+		size_t Zone = 0;
+	};
+	std::map<const PIPELINE::MAX::BUILTIN::INode *, SZoneExport> m_ZoneExports;
 	double m_SceneReadSeconds = 0.0;
 	/// During a rebuild: the document whose parameters the build reads.
 	const CDocument *m_Building;

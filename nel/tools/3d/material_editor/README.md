@@ -37,7 +37,7 @@ link.
 ```
 nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|direct3d]
                    [--script <file>] [--offscreen] [--settings <ini>] [--probe <file>]
-                   [--write-icon <dir>] [--ctrl-listen[=<name>]] [--ctrl-trusted]
+                   [--write-icon <dir>] [--ctrl-listen[=<name>]] [--ctrl-trusted] [--zone-light <request>]
                    [file]
 ```
 
@@ -101,6 +101,8 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
   takes (`MeshUtilsMaxGltfNesting`, 20) is refused before assimp reads it, by the child and by the load
   alike, with the place: it fails at once with the reason, never on the time limit of the child.
 - `--ctrl-listen` and `--ctrl-trusted`: the control endpoint (see Control endpoint).
+- `--zone-light <request>` is the child process of the lightmap preview of landscape zones (see Lightmaps): it
+  lights the zones of a request file of the per-user cache and writes each beside it.
 - Per-user files (`doc/user_folders.h`): the log (`nl_material_editor.log`), the probe results
   (`cache/probe/`), the thumbnails of Select Texture (`cache/thumbnails/`) and the current folder
   of the probe children (`nl_material_editor_probe/`, where what the libraries write when they stop
@@ -172,6 +174,23 @@ comes from), the shapes the document built from it, and whether it takes a mater
 | Selection | `CDocument::selectNodes` (nodes, and the material that becomes current), `selectedNodes`, `currentMaterial`; signals `selectionChanged`, `currentMaterialChanged`. Not an edit: no undo step, never saved. The current material is the one given (as a pick on a face of a Multi/Sub-Object node gives its sub-material), else that of the first selected node that has one. |
 | Assignment | `CDocument::canAssignMaterial` (with the reason) and `assignMaterial` (nodes, a material or none, a primitive by its index in the node, from 0): one undo step (`CAssignMaterialCommand`), named after the material and the nodes, the text and the reasons counting the primitives of a node from 1 as the window does; the view's shapes are built again as for a material edit, Multi/Sub-Object face ids wrapping as the exporter wraps them, lightmaps calculated again. Signal `assignmentChanged`. |
 
+The patch nodes (NeL patch objects, the surface of a landscape zone) are read by the zone exporter's own
+code, the library `pipeline_max_export_zone_lib` (`MAXZONE::buildLigoZones`, `buildDirectZone`,
+`buildAuthoredPatches`, the code `pipeline_max_export_zone` writes its files from), in the load
+(`CMaxBackend::readZones`, `doc/landscape.h` for the tile bank its symmetries need): the export of the file as
+its process runs it, the ligo export for a file named after a brick (`zonematerial-`, `zonetransition-`,
+`zonespecial-`), the zone process for any other. Per patch node the document has a zone (`SDocZone`,
+`CDocument::zones`): the patches the export builds, byte for byte its `.zone` once built and serialised, when
+the export writes the node where it lies; the patches as authored, where the node is, for a frozen neighbour
+brick (never written), a transition brick (mirrored, rotated and placed on the transition scheme by the
+export) and a brick mirrored or rotated by its zone properties. What the export makes of the node is its
+export text (the brick `zones/<name>.zone` and `zoneligos/<name>.ligozone` of the ligo export, the zone of the
+zone process with the id from the node's name, a frozen neighbour brick, a patch the zone process does not
+take as it exports the first one only); the messages of the export are load messages. A patch node takes no
+material: its look is the tiles and colors painted on it, and no zone export reads a material. A scene whose
+nodes take no material (zones only) lists no material in the Materials panel, which says why and how many
+materials the file holds elsewhere (`IMaterialList::emptyText`).
+
 What each kind of file allows:
 
 - **`.max`.** The node's material is the reference of slot 3 of its references chunk (`CNodeImpl::material`,
@@ -228,7 +247,10 @@ What each kind of file allows:
   the platform (`QT_QPA_PLATFORM`, `-platform`); the log says so. On the `wayland` platform the view
   says that it needs XWayland and how to start the editor with it (`QT_QPA_PLATFORM=xcb`).
 - Models are drawn at their finest level of detail (a load balancing group of its own), multi-LOD
-  shapes in both passes whatever their opacity flags say.
+  shapes in both passes whatever their opacity flags say, and at any distance from the camera: the LOD
+  distance of a shape (that of its node, 1000 m by default; the last level of a multi-LOD mesh), beyond
+  which the game skips the model, is not applied, since the framing of a large scene (a zone, a village)
+  places the camera farther than it.
 - The framing and the closest approach follow the size of the scene
   (`CNavMouseListener::setMinFrameRadius`, `setMinTargetDistance`), so small models frame closely.
 - Frames are drawn on a timer while the view is shown and its window not minimised; losing the
@@ -238,6 +260,25 @@ What each kind of file allows:
   anything again (not drawn, not picked); `flashNodes` flashes every material of the given nodes, as the
   flash of a selected material does (no other shader); `pickPlace` gives the node, the material index of
   the face and the document's material under a pixel (`pick` the material alone).
+- The landscape zones (`CSceneBinding::addZones`, `viewport/zone_view.h`): each zone of the document (see
+  The scene) is a zone of an `NL3D::CLandscape` in the view's scene, drawn as the Zone Painter draws it,
+  every tile near (no far bank is needed), the additive tiles and the tile noise on, each zone under a view
+  id of its own (`buildViewZone`). The tile bank is made from its source in the graphics folder
+  (`doc/landscape.h`, in the load): `landscape/_texture_tiles/<ecosystem>/<ecosystem>.bank` for a file of
+  `landscape/ligo/<ecosystem>/max`, each tile texture the file of the spring season folder `<ecosystem>_sp`
+  that the tiles process converts, looked up by its name with the season postfix, each displacement map the
+  file of the bank's folder; a load message counts the textures not found and names the first. The
+  micro-vegetation is not shown: its shapes are an export of the `.max` files of `landscape/microveget`, and
+  a load message says so. Without a bank (a file outside such a folder, a bank that is not there) the load
+  message says what was looked for and where, and each zone is a mesh of its patches in the checks of a
+  texture not found, unlit. A zone is a node of the view (`ZoneViewNodeBase` + its index, `viewNodes` of its
+  patch node): picked by the mesh of its patches, which the pick frames draw in place of the landscape
+  (`buildZoneMesh`: two triangles per tile on the Bezier surface, the tile noise left out), hidden by taking
+  its zone out of the landscape, framed by that mesh's box; a zone the export does not write as it is shown (a
+  frozen neighbour brick, a patch the export does not take, a brick it mirrors or moves) is drawn at half its
+  painted colors (`previewZones`), so that it is not taken for the exported zone; the flash of a selection does not tint the
+  landscape, which has no material. `view.state` gives `landscape`: whether the tile bank was found, the
+  problem, per zone its node, name, patches, whether the export writes it as shown and whether it is shown.
 - The grid (View > Grid, `SViewportOptions::Grid`, off by default, kept by the settings as
   `viewport/grid`): lines in the plane z = 0 drawn after the opaque part of the scene with the depth
   test and before its transparent part, so that a surface that blends and writes no depth is drawn over
@@ -280,6 +321,17 @@ How each light reaches NeL (`TLightRole`):
   built-in ones have no attenuation) beyond the limit are all merged.
 - **Ambient**: an ambient-only light with radii is an ambient point light model; without radii its
   colour is added to the sun's ambient.
+- **The landscape**: a `CLandscape` takes the scene's point light models, all of them, through its
+  dynamic lightmaps (`CLandscape::computeDynamicLighting`: no per-model limit, no merge), but not the
+  scene's sun: its tiles show their lumels through a static light of a diffuse and an ambient colour
+  (`setupStaticLight`), and the zones the export writes hold no lighting (every lumel 255). The view gives
+  it the sun's diffuse and ambient as that static light and, with Lightmaps off, the direction of the sun that
+  stands in the world as its automatic lighting (`enableAutomaticLighting`: the lumels computed from the sun on
+  the ground's normals, without shadows; `CViewportCore::setLandscapeStaticLighting`; `worldSunDirection`: the
+  scene's sun when it is a light of the Scene or the File set, else the Scene Sun, switched on or not). It is
+  computed again in whole when that direction or the colours change (`landscapeRelights`), never for a light
+  that turns with the camera: under the View Key an orbit of Yrkanis relit the whole landscape every frame
+  (330 ms a frame); the ground keeps the world's sun while the models take the key light.
 - **Lightmap only**: a light of a `.max` file not exported as a realtime light, and a directional one
   not marked as the sun, lights nothing dynamically in the game, nor here.
 - LightMap materials are shown with their stand-in Normal material (`doc/`), lit as above, without
@@ -337,6 +389,22 @@ The Lighting panel's Lightmaps switch (View > Lighting > Lightmaps; the settings
   Each receiver shows its lightmaps when its result lands (`CSceneBinding::setLightmappedShape`; the
   stand-in stays, hidden, for when the switch goes off). The panel and the status bar say what runs
   (reading the scene, preparing it, receivers done of all) and what came of it.
+- **The landscape zones** (`viewport/zone_light_preview.h`: `CZoneLightPreview`): with the switch on, the zones
+  of the shown model are lit as the zone_light process lights them, with `NL3D::CZoneLighter` (the zone
+  lighter's library code) in a child process of the editor (`--zone-light <request>`, `runZoneLightChild`:
+  NeL's landscape keeps process-wide state, `CLandscapeGlobals`, so a second landscape cannot be lit in a
+  thread beside the view's), the request and the results in `cache/zone_light/` of the per-user folder, each
+  zone shown as soon as it is written, the folder removed at the end. The landscape is the file's zones with
+  the tile bank made from its source; the shadow casters are the zones themselves and the meshes the file's
+  instance groups place whose node casts shadows and is not flagged to cast none on the exterior (as
+  zone_lighter takes the instances of the groups placed on a zone; `CDocument::zoneCasters`, serialised by
+  the load); the sun is the view's sun when it stands in the world (the Scene or the File set), else the Sun
+  of the Scene set (a light that moves with the camera is never baked); shadows and the sky as a final build
+  has them, the library's settings otherwise. The view then shows the lumels through the sun's colours
+  (`CViewportCore::setLandscapeStaticLighting`); off, the zones as the export writes them. The status line of
+  the Lighting panel and `view.state`'s `landscape.lighting` say what runs, the zones lit and failed, and
+  that it is the file alone: no neighbour zones, no placement on a continent, the view's sun in place of the
+  continent's. The shapes' lightmaps above are calculated without the landscape, as the tools do.
 - **Layers.** The lightmapper makes a layer per light group and animated light of the lights; the
   view gives each layer a light group of its own and switches and tints it through the scene's group
   colours (`CScene::setLightGroupColor`), as the game switches its groups: no calculation. The Lighting
@@ -431,6 +499,9 @@ nl_material_editor --offscreen --root=<root> --settings=<ini> --ctrl-listen[=<na
 `wait_ms`): `load_started`, `load_progress`, `document_opened` (the scene), `document_failed`, `document_activated`,
 `document_closed`, `document_saved` (with the model's NeL metadata sidecar), `document_reloaded`, `rebuild_failed`,
 `dirty_changed`, `undo_changed`, `material_changed`, `materials_changed`, `disk_changed`, `lightmaps_finished`,
+`landscape_lighting` (the state of the lighting of the landscape zones: off, waiting, calculating, done,
+failed, none), `landscape_lighting_finished` (its end: state, zones done and total, seconds, failures, the
+shadow textures not found),
 `selection_changed`, `node_selection_changed`, `current_material_changed`, `assignment_changed`, `dialog_opened`, `popup_opened`, `dialog_closed`, `split_channels_changed` (Split RGB and Alpha of Select Texture), `error_shown`, `error_cleared`,
 `status` (the passing message of the status bar), `project_changed` (the project of the file opened:
 root, graphics folder, stated), `program_not_started`, `exit`, `exit_refused`, and the endpoint's own

@@ -41,6 +41,7 @@
 #include "viewport/lightmap_preview.h"
 #include "viewport/scene_binding.h"
 #include "viewport/viewport_widget.h"
+#include "viewport/zone_light_preview.h"
 
 #include <nel/misc/matrix.h>
 #include <nel/misc/vector.h>
@@ -568,6 +569,39 @@ CJsonValue stateJson(CEditorCtrl &ctrl)
 			selection.set("current_material", (uint64)model->currentMaterial());
 			selection.set("flashing", controller->scene()->isFlashingNodes());
 			r.set("selection", selection);
+			// the landscape zones of the patch nodes: drawn with the tile bank, or without one (the reason)
+			if (!model->zones().empty())
+			{
+				CJsonValue landscape = CJsonValue::object();
+				landscape.set("tile_bank", model->zoneBank() != nullptr);
+				if (!model->zoneBankProblem().isEmpty())
+					landscape.set("problem", toJson(model->zoneBankProblem()));
+				CJsonValue zones = CJsonValue::array();
+				for (size_t z = 0; z < model->zones().size(); ++z)
+				{
+					const NLMTLDOC::SDocZone &zone = model->zones()[z];
+					CJsonValue entry = CJsonValue::object();
+					entry.set("node", (uint32)zone.SceneNode);
+					entry.set("name", toJson(zone.Name));
+					entry.set("patches", (uint32)zone.Patches.size());
+					entry.set("exported", zone.Exported);
+					entry.set("shown", !zone.Patches.empty() && controller->scene()->isNodeVisible(ZoneViewNodeBase + (quint32)z));
+					zones.push(entry);
+				}
+				landscape.set("zones", zones);
+				// the lumels of the lightmap preview (the zone lighter)
+				const CZoneLightPreview::SStatus &lit = controller->zoneLighting()->status();
+				CJsonValue lighting = CJsonValue::object();
+				lighting.set("state", toJson(lit.State));
+				lighting.set("zones_done", (uint32)lit.Done);
+				lighting.set("zones_total", (uint32)lit.Total);
+				lighting.set("casters", (uint32)lit.Casters);
+				lighting.set("seconds", lit.Seconds);
+				lighting.set("failures", toJson(lit.Failures));
+				lighting.set("text", toJson(lit.Text));
+				landscape.set("lighting", lighting);
+				r.set("landscape", landscape);
+			}
 		}
 	}
 	CJsonValue animation = CJsonValue::object();

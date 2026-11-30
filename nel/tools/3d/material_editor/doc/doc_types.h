@@ -34,10 +34,12 @@
 #include <nel/misc/smart_ptr.h>
 
 #include <nel/3d/shape.h>
+#include <nel/3d/zone.h>
 
 #include <QMetaType>
 #include <QString>
 
+#include <memory>
 #include <vector>
 
 #include "../../nel_material/material_catalogue.h"
@@ -270,6 +272,44 @@ struct SDocShape
 	    , HasAnimation(false)
 	{
 	}
+};
+
+/// A landscape zone of the document: what the zone export makes of a patch node (doc/backend_max.cpp, the
+/// zone exporter's library pipeline_max_export_zone_lib), shown in the view as landscape.
+struct SDocZone
+{
+	/// The patch node (SSceneNode::Id).
+	quint32 SceneNode;
+	/// The name of the zone: the brick of the ligo export (its file name), else the node's.
+	QString Name;
+	/// The patches CZone::build takes, in the space of the scene, bound within the zone of id ZoneId.
+	std::vector<NL3D::CPatchInfo> Patches;
+	/// The zone id the export gives it (0 for a ligo brick).
+	sint32 ZoneId;
+	/// The zone export writes exactly these patches; false for a frozen neighbour brick, a node the export
+	/// mirrors, rotates or places elsewhere (the patches as authored, where the node is), or a node it does not
+	/// export.
+	bool Exported;
+
+	SDocZone()
+	    : SceneNode(0)
+	    , ZoneId(0)
+	    , Exported(false)
+	{
+	}
+};
+
+/// A mesh that casts shadows on the landscape zones when the zone lighter lights them: a shape of a node of an
+/// instance group of the file, its node's cast shadow flag on and its "don't cast shadow on the exterior" off (as
+/// zone_lighter takes the instances of the groups placed on a zone). The shape is kept serialised, so that a
+/// calculation in a thread of its own reads a copy no other thread touches.
+struct SDocZoneCaster
+{
+	QString Name;
+	NLMISC::CMatrix Matrix;
+	std::shared_ptr<const std::vector<uint8>> Shape;
+	/// The textures its alpha-tested materials cut their shadows with, as the shape names them (the file name).
+	std::vector<std::string> AlphaTextures;
 };
 
 /// Which texture file names a built material carries (CDocument::buildMaterial).

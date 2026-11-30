@@ -584,6 +584,15 @@ NLMISC::CVector viewLightToward(const NLMISC::CMatrix &camera, float azimuth, fl
 	return toward;
 }
 
+NLMISC::CVector worldSunDirection(const SLighting &lighting, const SLightingFrame &frame)
+{
+	if (!frame.SunId.empty() && frame.SunId.compare(0, 5, "view.") != 0)
+		return frame.SunDirection.normed();
+	if (const SLight *scene = lighting.find("scene.sun"))
+		return -sceneLightToward(scene->Azimuth, scene->Elevation).normed();
+	return NLMISC::CVector(0.f, 0.f, -1.f);
+}
+
 NLMISC::CVector sceneLightToward(float azimuth, float elevation)
 {
 	const float a = azimuth * s_DegreesToRadians;
