@@ -56,6 +56,7 @@
 #include "material_sidecar.h"
 #include "nel_sidecar.h"
 
+#include "../nel_gltf/gltf_json_patch.h"
 #include "../nel_gltf/json_value.h"
 #include "../nel_gltf/shape_export_bytes.h"
 
@@ -679,9 +680,47 @@ static void collectLights(const aiScene *scene, std::vector<CMeshUtilsLight> &li
 	}
 }
 
+/// A glTF assimp may read: one that nests no deeper than MeshUtilsMaxGltfNesting (its reader of extras takes a
+/// time that doubles with each level). Other formats are not looked at. False with the reason in error.
+static bool gltfAssimpCanRead(const std::string &path, std::string &error)
+{
+	if (!isGltfModelFile(path))
+		return true;
+	std::string bytes;
+	{
+		NLMISC::CIFile f;
+		if (!f.open(path))
+		{
+			error = NLMISC::toString("'%s' cannot be opened for reading", path.c_str());
+			return false;
+		}
+		bytes.resize(f.getFileSize());
+		if (!bytes.empty())
+			f.serialBuffer((uint8 *)&bytes[0], (uint)bytes.size());
+	}
+	std::string json, why;
+	if (!NLGLTF::gltfJsonText(bytes, json, why))
+	{
+		error = NLMISC::toString("the JSON text of the glTF '%s' cannot be found, so its nesting cannot be counted: %s", path.c_str(), why.c_str());
+		return false;
+	}
+	size_t at = 0;
+	const uint depth = NLGLTF::jsonNestingDepth(json, &at);
+	if (depth > (uint)MeshUtilsMaxGltfNesting)
+	{
+		error = NLMISC::toString("the glTF '%s' nests %u arrays and objects deep (at %s), more than the %u the import takes: the importer's reader of glTF "
+		                         "extras takes a time that doubles with each level, so it is not read; flatten the extras of the file",
+		    path.c_str(), depth, NLGLTF::jsonPlaceOf(json.data(), json.data() + at).c_str(), (uint)MeshUtilsMaxGltfNesting);
+		return false;
+	}
+	return true;
+}
+
 bool readSceneLights(const std::string &path, std::vector<CMeshUtilsLight> &lights, std::string &error)
 {
 	lights.clear();
+	if (!gltfAssimpCanRead(path, error))
+		return false;
 	Assimp::Importer importer;
 	// the lights need no processing of the meshes
 	const aiScene *scene = importer.ReadFile(path, 0);
@@ -753,6 +792,13 @@ bool importScene(CMeshUtilsScene &meshUtilsScene, const CMeshUtilsSettings &sett
 		applyProjectConfiguration(context, impl.Messages);
 	else
 		impl.Messages.insert(impl.Messages.end(), settings.ConfigurationMessages.begin(), settings.ConfigurationMessages.end());
+
+	// a glTF nested deep would hold the importer for hours
+	if (!gltfAssimpCanRead(settings.SourceFilePath, impl.Error))
+	{
+		tlerror(context.ToolLogger, settings.SourceFilePath.c_str(), "%s", impl.Error.c_str());
+		return false;
+	}
 
 	Assimp::Importer &importer = impl.Importer;
 	const aiScene *scene = importer.ReadFile(settings.SourceFilePath, 0

@@ -177,6 +177,12 @@ bool isValidUtf8(const std::string &text);
 // "line L, column C (byte B)" of a place of a text, from 1 (bytes from 0), for messages.
 std::string jsonPlaceOf(const char *begin, const char *pos);
 
+// The deepest nesting of a JSON text: the number of arrays and objects open at once at its deepest place
+// ("[[1]]" is 2), counted without parsing it (the brackets in strings are skipped, with their escapes), and
+// in deepestAt when given the byte where that depth is first reached. For a reader that bounds the depth
+// of a text before another reader parses it (mesh_utils.h, MeshUtilsMaxGltfNesting).
+uint jsonNestingDepth(const std::string &text, size_t *deepestAt = nullptr);
+
 } /* namespace NLGLTF */
 
 #endif /* NL_GLTF_JSON_VALUE_H */

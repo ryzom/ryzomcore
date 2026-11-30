@@ -1496,6 +1496,38 @@ TEST_F(CUTMeshUtilsScene, TheRootNodeIsANodeForTheRulesOfNodes)
 	EXPECT_FALSE(hasMessage(scene, "which the model has not"));
 }
 
+TEST_F(CUTMeshUtilsScene, AGltfNestedDeepIsNotHandedToTheImporter)
+{
+	// the root, "nodes" and the node are three levels; the extras hold the others
+	const std::vector<int> meshMaterials(1, 0);
+	for (int depth = MeshUtilsMaxGltfNesting; depth <= MeshUtilsMaxGltfNesting + 1; ++depth)
+	{
+		SCOPED_TRACE(depth);
+		std::string extras = "1";
+		for (int i = 0; i < depth - 3; ++i)
+			extras = "{\"k\":" + extras + "}";
+		m_Scratch.write("deep.gltf", gltf("{\"name\":\"N\",\"mesh\":0,\"extras\":" + extras + "}", "{\"name\":\"M\"}", meshMaterials, "0"));
+		CMeshUtilsScene scene;
+		std::vector<CMeshUtilsLight> lights;
+		std::string error;
+		if (depth <= MeshUtilsMaxGltfNesting)
+		{
+			EXPECT_TRUE(importAndBuild(scene, settingsFor("deep.gltf"))) << scene.error();
+			EXPECT_TRUE(readSceneLights(m_Scratch.dir() + "deep.gltf", lights, error)) << error;
+			continue;
+		}
+		EXPECT_FALSE(importScene(scene, settingsFor("deep.gltf")));
+		EXPECT_NE(std::string::npos, scene.error().find(NLMISC::toString("nests %d arrays and objects deep (at line 1, column", depth))) << scene.error();
+		EXPECT_FALSE(readSceneLights(m_Scratch.dir() + "deep.gltf", lights, error));
+		EXPECT_NE(std::string::npos, error.find("flatten the extras")) << error;
+	}
+	// a JSON text that cannot be found cannot be counted
+	m_Scratch.write("bom.gltf", "\xEF\xBB\xBF" + gltf("{\"name\":\"N\",\"mesh\":0}", "{\"name\":\"M\"}", meshMaterials, "0"));
+	CMeshUtilsScene scene;
+	EXPECT_FALSE(importScene(scene, settingsFor("bom.gltf")));
+	EXPECT_NE(std::string::npos, scene.error().find("its nesting cannot be counted")) << scene.error();
+}
+
 TEST_F(CUTMeshUtilsScene, TheWrapModesOfATextureAreTheSamplers)
 {
 	// a converted material takes the U mode from wrapS and the V mode from wrapT of the glTF sampler

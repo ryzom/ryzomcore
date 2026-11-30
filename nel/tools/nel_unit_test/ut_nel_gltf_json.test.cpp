@@ -40,6 +40,9 @@
 #include <string>
 #include <vector>
 
+#include <nel/3d/shape.h>
+
+#include "../3d/mesh_utils/mesh_utils.h"
 #include "../3d/nel_gltf/gltf_json_patch.h"
 #include "../3d/nel_gltf/json_value.h"
 
@@ -184,7 +187,7 @@ TEST(CUTNelGltfJson, TheSampleOfTheConverterReads)
 		GTEST_SKIP() << "NEL_GLTF_SAMPLE_DIR is not set";
 	std::vector<std::string> files;
 	NLMISC::CPath::getPathContent(dir, true, false, true, files);
-	uint read = 0, deepest = 0;
+	uint read = 0, deepest = 0, nested = 0;
 	std::string deepestFile;
 	for (size_t i = 0; i < files.size(); ++i)
 	{
@@ -209,10 +212,26 @@ TEST(CUTNelGltfJson, TheSampleOfTheConverterReads)
 			deepest = depth;
 			deepestFile = files[i];
 		}
+		// as the import counts it before assimp reads the file
+		nested = std::max(nested, NLGLTF::jsonNestingDepth(json));
 		++read;
 	}
 	EXPECT_GT(read, 0u);
-	std::cout << read << " glTF files read, the deepest nesting " << deepest << " (" << deepestFile << ")" << std::endl;
+	EXPECT_LE(nested, (uint)MeshUtilsMaxGltfNesting);
+	std::cout << read << " glTF files read, the deepest nesting " << deepest << " (" << deepestFile << "), " << nested << " arrays and objects open at most"
+	          << std::endl;
+}
+
+TEST(CUTNelGltfJson, NestingCountedWithoutParsing)
+{
+	size_t at = 0;
+	EXPECT_EQ(0u, NLGLTF::jsonNestingDepth("1"));
+	EXPECT_EQ(2u, NLGLTF::jsonNestingDepth("[[1]]", &at));
+	EXPECT_EQ(1u, at);
+	// brackets in strings, escaped quotes included, are text
+	EXPECT_EQ(1u, NLGLTF::jsonNestingDepth("{\"a\": \"[[{\\\"[\"}"));
+	EXPECT_EQ(3u, NLGLTF::jsonNestingDepth("{\"a\": [1, {\"b\": 2}], \"c\": [[]]}", &at));
+	EXPECT_EQ(10u, at);
 }
 
 TEST(CUTNelGltfJson, ThePlaceOfAFault)

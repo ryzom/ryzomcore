@@ -294,8 +294,21 @@ struct CMeshUtilsNode
 	}
 };
 
+/** The deepest nesting of arrays and objects (NLGLTF::jsonNestingDepth) of a glTF that importScene and
+ *	readSceneLights hand to assimp. assimp's reader of glTF extras takes a time that doubles with each level
+ *	of nesting: about 10 ms at 20 levels, 1.4 s at 27, hours at 40 (measured on an import of one node
+ *	whose extras nest), so a deeper file would hang the tool that reads it. A .gltf or .glb deeper than this
+ *	is refused before assimp reads it, with the place; so is one whose JSON text cannot be found (a damaged
+ *	.glb container, a byte order mark), as its depth cannot be counted. The deepest file of the sample of
+ *	the .max converter (297 files) nests 7.
+ */
+enum
+{
+	MeshUtilsMaxGltfNesting = 20
+};
+
 /// The lights of a model file, read with assimp without importing its meshes. False, with assimp's reason, when it
-/// cannot read the file.
+/// cannot read the file (or a glTF nests deeper than MeshUtilsMaxGltfNesting).
 bool readSceneLights(const std::string &path, std::vector<CMeshUtilsLight> &lights, std::string &error);
 
 /// An imported model, owned by the caller: the assimp importer and its scene, a copy of the settings, and after
@@ -353,8 +366,9 @@ private:
 
 /// Reads the model with assimp and prepares it: the texture search paths of the project (CProjectConfig), the
 /// node names, the materials sidecars, the bones. Writes nothing unless the settings name a destination folder
-/// (created) and logs (opened). False, with the reason in scene.error(), when assimp cannot read the file or a
-/// sidecar is invalid; what the project configuration cannot give is in scene.messages() and does not stop it.
+/// (created) and logs (opened). False, with the reason in scene.error(), when assimp cannot read the file, a glTF
+/// nests deeper than MeshUtilsMaxGltfNesting or a sidecar is invalid; what the project configuration cannot give is
+/// in scene.messages() and does not stop it.
 /// A scene imports once.
 bool importScene(CMeshUtilsScene &scene, const CMeshUtilsSettings &settings);
 

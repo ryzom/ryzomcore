@@ -503,6 +503,43 @@ std::string jsonPlaceOf(const char *begin, const char *pos)
 	return buf;
 }
 
+uint jsonNestingDepth(const std::string &text, size_t *deepestAt)
+{
+	uint depth = 0, deepest = 0;
+	bool inString = false;
+	if (deepestAt)
+		*deepestAt = 0;
+	for (size_t i = 0; i < text.size(); ++i)
+	{
+		const char c = text[i];
+		if (inString)
+		{
+			if (c == '\\')
+				++i; // the escaped character, a quote included
+			else if (c == '"')
+				inString = false;
+		}
+		else if (c == '"')
+		{
+			inString = true;
+		}
+		else if (c == '[' || c == '{')
+		{
+			if (++depth > deepest)
+			{
+				deepest = depth;
+				if (deepestAt)
+					*deepestAt = i;
+			}
+		}
+		else if ((c == ']' || c == '}') && depth)
+		{
+			--depth;
+		}
+	}
+	return deepest;
+}
+
 bool decodeUtf8(const char *&p, const char *end, uint32 &cp)
 {
 	if (p >= end)
