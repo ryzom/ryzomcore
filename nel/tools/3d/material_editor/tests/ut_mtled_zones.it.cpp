@@ -333,6 +333,25 @@ TEST(CUTMtledZones, theLightmapPreviewLightsTheLandscapeWithTheShadowsOfTheMeshe
 	dynamic.save(reviewZonesDir() + "/lightmaps_village_off.png");
 	lit.save(reviewZonesDir() + "/lightmaps_village_on.png");
 
+	// the sun moved with Lightmaps on: the zone is lit again with the new direction
+	std::vector<uint8> before;
+	for (const NL3D::CPatchInfo &patch : *core.landscapeZonePatches(1))
+		before.insert(before.end(), patch.Lumels.begin(), patch.Lumels.end());
+	int ends = 0;
+	QObject::connect(preview, &CZoneLightPreview::finished, [&ends](const QString &) { ++ends; });
+	next.find("scene.sun")->Azimuth += 120.f;
+	lighting->setLighting(next);
+	ASSERT_TRUE(waitUntil([&ends]() { return ends > 0; }, 900000));
+	EXPECT_EQ(preview->status().State.toStdString(), "done") << preview->status().Failures.join("; ").toStdString();
+	std::vector<uint8> after;
+	for (const NL3D::CPatchInfo &patch : *core.landscapeZonePatches(1))
+		after.insert(after.end(), patch.Lumels.begin(), patch.Lumels.end());
+	ASSERT_EQ(before.size(), after.size());
+	size_t changed = 0;
+	for (size_t i = 0; i < before.size(); ++i)
+		changed += before[i] != after[i] ? 1 : 0;
+	EXPECT_GT(changed, before.size() / 10) << "the sun moved, the lumels did not follow";
+
 	// off: the zone as the export writes it, lit dynamically
 	next.Lightmaps = false;
 	lighting->setLighting(next);

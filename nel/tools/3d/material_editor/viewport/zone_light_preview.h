@@ -117,6 +117,8 @@ private:
 	/// What the running calculation was made with, so that only a change of it starts another.
 	bool m_On = false;
 	NLMISC::CVector m_SunDirection;
+	/// The light the sun of the calculation is, in words.
+	QString m_SunName;
 	QString m_Executable;
 	QProcess *m_Process = nullptr;
 	/// The folder of the request and the results; the next zone looked for.

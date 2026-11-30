@@ -55,15 +55,24 @@
 
 namespace {
 
-/// The sun the zones are lit with: the scene's sun when it stands in the world (the Scene or the File set), else the
-/// Sun of the Scene set, switched on or not: a sun that moves with the camera (a View light) is never baked.
-NLMISC::CVector worldSun(const SLighting &lighting, const SLightingFrame &frame)
+/// The sun the zones are lit with, from the lighting as it is (not the last frame drawn, which may be older): the
+/// scene's sun when it stands in the world (the Scene or the File set), else the Sun of the Scene set, switched on or
+/// not: a sun that moves with the camera (a View light) is never baked. name says which light it is.
+NLMISC::CVector worldSun(const SLighting &lighting, const SLightingSpace &space, QString &name)
 {
-	if (!frame.SunId.empty() && frame.SunId.compare(0, 5, "view.") != 0)
+	SLightingFrame frame;
+	realiseLighting(lighting, space, frame);
+	const SLight *sun = !frame.SunId.empty() && frame.SunId.compare(0, 5, "view.") != 0 ? lighting.find(frame.SunId) : nullptr;
+	if (sun && sun->Set == LightSetFile)
+	{
+		name = QString("the file's light '%1'").arg(QString::fromUtf8(sun->Name.c_str()));
 		return frame.SunDirection.normed();
-	for (const SLight &light : lighting.Lights)
-		if (light.Id == "scene.sun")
-			return -sceneLightToward(light.Azimuth, light.Elevation).normed();
+	}
+	name = QString("the Scene Sun");
+	if (sun)
+		return frame.SunDirection.normed();
+	if (const SLight *scene = lighting.find("scene.sun"))
+		return -sceneLightToward(scene->Azimuth, scene->Elevation).normed();
 	return NLMISC::CVector(0.f, 0.f, -1.f);
 }
 
@@ -225,7 +234,9 @@ void CZoneLightPreview::onLightingChanged()
 		}
 		return;
 	}
-	const NLMISC::CVector sun = worldSun(lighting, m_Core->lightingFrame());
+	QString sunName;
+	const NLMISC::CVector sun = worldSun(lighting, m_Core->lightingSpace(), sunName);
+	m_SunName = sunName;
 	if (m_On && (sun - m_SunDirection).norm() < 1e-4f)
 		return;
 	m_On = true;
