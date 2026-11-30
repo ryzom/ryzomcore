@@ -28,9 +28,10 @@
  * messages of the load, the read-only reason, what the writer says of each NeL material, the materials
  * that cannot be edited and why, the problems of the materials (the textures not found counted apart),
  * the classes of the objects the nodes show, of their modifiers, of the materials and texmaps (each with
- * whether the .max library has a class of its own for it), the shapes, the shapes the first view places
- * beyond their LOD distance, the nodes with a surface the view does not draw, the mesh evaluation's
- * warnings, and the answers of the assignment. A crash, a hang or a child past
+ * whether the .max library has a class of its own for it), what the writer refuses per parameter and per
+ * field of a filled texture slot, the parts of texmaps another object shares, the shapes, the shapes without
+ * a vertex, the shapes the first view places beyond their LOD distance, the nodes with a surface the view
+ * does not draw, the mesh evaluation's warnings, and the answers of the assignment. A crash, a hang or a child past
  * its memory bound is recorded by the driver as the outcome of the file; a file whose open stopped its
  * child is opened once more with MTLED_MAX_AUDIT_PRECHECK set, which first reads its NeL materials
  * without building them and records the values a material build stops on.
@@ -81,6 +82,8 @@
 #include <nel/3d/material.h>
 #include <nel/3d/mesh_base.h>
 #include <nel/3d/mesh_geom.h>
+#include <nel/3d/mesh.h>
+#include <nel/3d/mesh_mrm.h>
 #include <nel/3d/mesh_multi_lod.h>
 #include <nel/3d/shape.h>
 #include <nel/pipeline/asset_paths.h>
@@ -98,8 +101,11 @@
 #include "../../../pipeline_max/scene_class_unknown.h"
 #include "../../../pipeline_max/storage_object.h"
 #include "../../../pipeline_max/storage_stream.h"
+#include "../../../pipeline_max/scene_referrers.h"
+#include "../../../pipeline_max/builtin/bitmap_tex.h"
 #include "../../../pipeline_max/builtin/derived_object.h"
 #include "../../../pipeline_max/builtin/nel_mtl.h"
+#include "../../../pipeline_max/builtin/nel_multi_bitmap.h"
 #include "../../../pipeline_max/builtin/node_impl.h"
 #include "../../../pipeline_max/builtin/param_block_2.h"
 #include "../../../pipeline_max/builtin/reference_maker.h"
@@ -458,6 +464,41 @@ bool shapeBox(NL3D::IShape *shape, NLMISC::CAABBox &box)
 	return true;
 }
 
+/// The vertices of a mesh shape (the first level of a multi LOD mesh), -1 for a shape of another class
+sint32 shapeVertices(NL3D::IShape *shape)
+{
+	if (NL3D::CMesh *m = dynamic_cast<NL3D::CMesh *>(shape))
+		return (sint32)m->getVertexBuffer().getNumVertices();
+	if (NL3D::CMeshMRM *m = dynamic_cast<NL3D::CMeshMRM *>(shape))
+		return (sint32)m->getVertexBuffer().getNumVertices();
+	if (NL3D::CMeshMultiLod *m = dynamic_cast<NL3D::CMeshMultiLod *>(shape))
+	{
+		bool coarse = false;
+		const NL3D::IMeshGeom *g = m->getNumSlotMesh() > 0 ? m->getSlotMesh(0, coarse) : nullptr;
+		if (const NL3D::CMeshGeom *mg = dynamic_cast<const NL3D::CMeshGeom *>(g))
+			return (sint32)mg->getVertexBuffer().getNumVertices();
+		if (const NL3D::CMeshMRMGeom *mg = dynamic_cast<const NL3D::CMeshMRMGeom *>(g))
+			return (sint32)mg->getVertexBuffer().getNumVertices();
+	}
+	return -1;
+}
+
+/// The shapes of meshes without a vertex (an open spline converts to one), by the kind of their node: the
+/// view would draw them
+void recordEmptyShapes(CDocument *doc)
+{
+	CCounts empty;
+	const std::vector<SDocShape> &shapes = doc->shapes();
+	for (size_t s = 0; s < shapes.size(); ++s)
+	{
+		if (!shapes[s].Shape || shapeVertices(shapes[s].Shape) != 0)
+			continue;
+		const SSceneNode *node = doc->sceneNode(doc->nodeOfShape((int)s));
+		empty.add(std::string(node ? sceneNodeKindName(node->Kind) : "?") + "\t" + (node ? toUtf8(node->ClassName) : std::string("?")));
+	}
+	empty.print("emptyshape");
+}
+
 /// The shapes beyond their LOD distance when the file opens: the view frames every shape from a camera
 /// placed as CViewportCore::resetView places it (a view of the window's default layout, about 4 wide
 /// for 5 high), and the game skips a model farther from the camera than the distance its shape gives (the
@@ -504,6 +545,102 @@ void recordFirstView(CDocument *doc)
 	record("firstview", { NLMISC::toString(drawn), NLMISC::toString(culled), NLMISC::toString("%.0f", distance), NLMISC::toString("%.0f", all.getRadius()), NLMISC::toString("%.0f", nearest) });
 }
 
+/// Every part of a Bitmap or a NeL Multi Bitmap that an edit in place writes and that another object uses too
+/// (the writer refuses the edits of such a texmap): the part's class, the class of the other user and the slot
+/// it uses it through
+void recordSharedParts(CMaxBackend *backend)
+{
+	using namespace PIPELINE::MAX;
+	PMAXLOAD::SLoadedMax &scene = backend->scene();
+	if (!scene.Scene)
+		return;
+	CSceneClassContainer *container = scene.Scene->container();
+	CReferrerIndex uses(container);
+	CCounts shared;
+	for (uint32 i = 0; i < container->storageObjectCount(); ++i)
+	{
+		CSceneClass *sc = container->getByStorageIndex(i);
+		std::vector<std::pair<CSceneClass *, CSceneClass *>> parts;
+		if (BUILTIN::CNelMultiBitmap *multi = dynamic_cast<BUILTIN::CNelMultiBitmap *>(sc))
+			multi->editedObjects(parts);
+		else if (BUILTIN::CBitmapTex *bitmap = dynamic_cast<BUILTIN::CBitmapTex *>(sc))
+			bitmap->editedObjects(parts);
+		else
+			continue;
+		// the objects of the texmap itself: a use by one of them is the texmap's own
+		std::set<const CSceneClass *> own;
+		own.insert(sc);
+		for (size_t p = 0; p < parts.size(); ++p)
+			own.insert(parts[p].first);
+		for (size_t p = 0; p < parts.size(); ++p)
+		{
+			const SReferrer *other = uses.otherOwner(parts[p].first, parts[p].second);
+			if (!other)
+				continue;
+			const std::string texmap = classOf(scene.Cd, sc), part = classOf(scene.Cd, parts[p].first), user = classOf(scene.Cd, other->Owner);
+			// the user, or the objects that hold the user (a parameter block speaks for its holders)
+			std::string whose = own.count(other->Owner) ? "a part of the same texmap" : "another object";
+			if (!own.count(other->Owner))
+			{
+				const std::vector<SReferrer> &holders = uses.referrers(other->Owner);
+				for (size_t h = 0; h < holders.size(); ++h)
+				{
+					if (own.count(holders[h].Owner))
+					{
+						whose = "a block held by the same texmap (reference " + NLMISC::toString(holders[h].Slot) + ")";
+						break;
+					}
+					const std::string holder = classOf(scene.Cd, holders[h].Owner);
+					whose = "another object, held by " + holder.substr(holder.rfind('\t') + 1) + " (reference " + NLMISC::toString(holders[h].Slot) + ")";
+					// and what holds that holder
+					const std::vector<SReferrer> &up = uses.referrers(holders[h].Owner);
+					for (size_t u = 0; u < up.size() && u < 2; ++u)
+					{
+						const std::string above = classOf(scene.Cd, up[u].Owner);
+						whose += ", itself held by " + above.substr(above.rfind('\t') + 1) + " (reference " + NLMISC::toString(up[u].Slot) + ")";
+					}
+				}
+			}
+			shared.add(texmap.substr(texmap.rfind('\t') + 1) + "\t" + part.substr(part.rfind('\t') + 1) + "\t" + user.substr(user.rfind('\t') + 1) + "\t"
+			    + NLMISC::toString(other->Slot) + "\t" + whose);
+		}
+	}
+	shared.print("sharedpart");
+
+	// what the inline constants of the bitmap parameter blocks' reference aliases (coords 14, output 15) hold:
+	// the storage index of the bitmap's own placement or output, another object's, or no object
+	CCounts aliases;
+	for (uint32 i = 0; i < container->storageObjectCount(); ++i)
+	{
+		BUILTIN::CBitmapTex *bitmap = dynamic_cast<BUILTIN::CBitmapTex *>(container->getByStorageIndex(i));
+		BUILTIN::CParamBlock2 *pb2 = bitmap ? bitmap->paramsBlock() : nullptr;
+		if (!pb2)
+			continue;
+		const uint16 ids[] = { 14, 15 };
+		for (size_t k = 0; k < 2; ++k)
+		{
+			const BUILTIN::CParamBlock2::SParam *p = pb2->findParam(ids[k]);
+			if (!p || !p->HasConstant || p->RefBacked)
+				continue;
+			const sint32 v = p->I;
+			CSceneClass *mine = ids[k] == 14 ? (CSceneClass *)bitmap->placement() : (CSceneClass *)bitmap->output();
+			CSceneClass *target = v >= 0 && (uint32)v < container->storageObjectCount() ? container->getByStorageIndex((uint32)v) : nullptr;
+			std::string what;
+			if (target && target == mine)
+				what = "its own";
+			else if (!target)
+				what = v < 0 ? "none (-1)" : "no object";
+			else
+			{
+				const std::string cls = classOf(scene.Cd, target);
+				what = "another object: " + cls.substr(cls.rfind('\t') + 1);
+			}
+			aliases.add(NLMISC::toString(ids[k]) + "\t" + what);
+		}
+	}
+	aliases.print("bitmapalias");
+}
+
 /// The first NeL materials the document lets edit and the writer can write
 std::vector<TNodeId> writableNel(CDocument *doc)
 {
@@ -536,6 +673,7 @@ void recordLoaded(CDocument *doc)
 		return;
 	}
 	recordClasses(backend);
+	recordSharedParts(backend);
 
 	// the nodes that use each material (through the Multi/Sub-Objects too): those the shape process
 	// considers, patches (landscape zones), others
@@ -752,6 +890,7 @@ void recordLoaded(CDocument *doc)
 			assign.add(reasonKind(refusal));
 	}
 	recordFirstView(doc);
+	recordEmptyShapes(doc);
 	shapes.print("shape");
 	nodeKinds.print("nodekind");
 	exportFlags.print("export");
@@ -1422,8 +1561,9 @@ uint materialMarks(const SFileResult &r, bool used)
 
 /// The outcome of a file: refused (the window does not open it: the load failed, or the probe child
 /// would stop), crashed, timeout, memory, opened-problems (a load message, a problem mark of a material a
-/// node uses, a material a node uses that cannot be edited, a material that does not build, a file opened
-/// read-only) or opened-clean. Textures not found, and the marks of materials no node uses (the default
+/// node uses, a material a node uses that cannot be edited, a material that does not build, a texture slot
+/// of a material a node uses that holds a texmap the editor does not read, a file opened read-only) or
+/// opened-clean. Textures not found, and the marks of materials no node uses (the default
 /// Standard materials of the sample slots among them), are counted apart.
 void classify(const SChild &child, int exitCode, bool crashExit, uint memoryMiB, uint timeoutSeconds, const std::string &lastOther, SFileResult &r)
 {
@@ -1460,8 +1600,14 @@ void classify(const SChild &child, int exitCode, bool crashExit, uint memoryMiB,
 		r.Detail = "exception after the load (the probe child stops on it): " + recordValue(r, "probe-exception", 1);
 		return;
 	}
+	bool unreadMaps = false;
+	for (size_t i = 0; i < r.Records.size() && !unreadMaps; ++i)
+	{
+		const std::vector<std::string> &f = r.Records[i];
+		unreadMaps = f.size() > 4 && f[0] == "slotkind" && (f[1] == "unsupported" || f[1] == "cube") && f[4].compare(0, 4, "used") == 0;
+	}
 	const bool problems = !recordValue(r, "readonly", 1).empty() || (countValue(r, "null_shapes") != "0" && !countValue(r, "null_shapes").empty())
-	    || hasRecord(r, "msg") || hasRecord(r, "mtlbuild") || hasRecord(r, "waterview") || materialMarks(r, true) > 0;
+	    || hasRecord(r, "msg") || hasRecord(r, "mtlbuild") || hasRecord(r, "waterview") || materialMarks(r, true) > 0 || unreadMaps;
 	r.Outcome = problems ? "opened-problems" : "opened-clean";
 }
 

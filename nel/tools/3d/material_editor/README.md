@@ -553,10 +553,12 @@ does not look). The results of an untrusted editor come in nel_mcp's frame of co
   probe's limit) and memory (a job object on Windows), and writes per file the outcome (refused,
   crashed, timeout, memory, opened with problems, opened clean), what the file holds (Scene version,
   node, modifier, material and texmap classes), the load messages and problem marks, what the writer says
-  of the file and of each NeL material, the answers of the assignment, the mesh evaluation's warnings, the
-  nodes with a surface the view does not draw and the shapes the first view places beyond their LOD
-  distance (`files.tsv`, `records.tsv`, `summary.txt`); a file whose child stops is opened once more after
-  a check of its NeL materials for values a material build stops on; with `edits`, up to
+  of the file and of each NeL material (and what it refuses per parameter and per field of a filled
+  texture slot, with the parts of texmaps another object shares), the answers of the assignment, the mesh
+  evaluation's warnings, the nodes with a surface the view does not draw, the shapes without a vertex and
+  the shapes the first view places beyond their LOD distance (`files.tsv`, `records.tsv`, `summary.txt`); a
+  texture slot that holds a texmap the editor does not read counts as a problem of the file; a file whose
+  child stops is opened once more after a check of its NeL materials for values a material build stops on; with `edits`, up to
   that many files of each class of answers get each kind of edit of the window (a colour, a flag, the file
   of a filled texture slot, an assignment) on a copy of their own, saved, read back and compared with the
   file they came from (`edits.tsv`; `keep=<folder>` keeps the saved copies there).
