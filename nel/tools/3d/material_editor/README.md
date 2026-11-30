@@ -359,6 +359,11 @@ The Lighting panel's Lightmaps switch (View > Lighting > Lightmaps; the settings
   receivers without LightMap faces or with lightmap UVs out of range (drawn without lightmaps, black
   but for the camera light, as in the game), skinned meshes (never receivers): the endpoint's
   `receiver_notes` and the panel's state name them.
+- **Failures.** A receiver whose calculation fails (the lightmapper gives a failed result with the
+  reason, an exception or out of memory on its thread included) keeps its stand-in and says the
+  reason with the receiver; the others are lit and the state counts the failed ones. A call the
+  lightmapper's context refuses (another call of it runs) ends the calculation failed with the
+  reason, never as a cancel.
 
 ## Control endpoint
 

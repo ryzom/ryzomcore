@@ -795,6 +795,46 @@ bool sameLightmaps(const std::vector<NLMISC::CBitmap> &a, const std::vector<NLMI
 
 } // namespace
 
+/// A receiver whose calculation fails (here it throws, as the lightmapper's test hook makes it, an exception or out of
+/// memory) comes as a failed result with the reason, which the receiver shows; the others are lit and the
+/// calculation ends done, saying how many failed.
+TEST(CUTMtledLightmaps, aFailedReceiverShowsItsReason)
+{
+	CCodeView v(ViewportOpenGl);
+	if (!v.Ready)
+		GTEST_SKIP() << v.Error;
+	const NL3D::CLightmapContext::TTestFailure failures[] = { NL3D::CLightmapContext::TestFailException, NL3D::CLightmapContext::TestFailOutOfMemory };
+	for (const NL3D::CLightmapContext::TTestFailure failure : failures)
+	{
+		SCOPED_TRACE((int)failure);
+		v.Preview->setTestReceiverFailure(1, failure);
+		const int finished = v.Finished;
+		v.Lighting->setLightmaps(true);
+		ASSERT_TRUE(v.waitFinished(finished)) << v.Preview->status().Text.toStdString();
+		EXPECT_EQ(v.Preview->status().State, LightmapDone) << v.Preview->status().Text.toStdString();
+		EXPECT_NE(v.Preview->status().Text.indexOf("1 failed"), -1) << v.Preview->status().Text.toStdString();
+		const std::vector<SLightmapReceiverState> receivers = v.Preview->receivers();
+		ASSERT_EQ(receivers.size(), 3u);
+		EXPECT_EQ(receivers[1].Status, QString("failed"));
+		EXPECT_FALSE(receivers[1].Reason.isEmpty());
+		if (failure == NL3D::CLightmapContext::TestFailException)
+			EXPECT_NE(receivers[1].Reason.indexOf("the test failure of the receiver"), -1) << receivers[1].Reason.toStdString();
+		EXPECT_FALSE(receivers[1].Shown);
+		EXPECT_TRUE(receivers[0].Shown);
+		EXPECT_TRUE(receivers[2].Shown);
+		EXPECT_EQ(nodesLightmapped(v.Binding), 2);
+		v.Lighting->setLightmaps(false);
+		ASSERT_TRUE(v.waitIdle());
+		QApplication::processEvents();
+	}
+	// without the failure every receiver is lit again
+	v.Preview->setTestReceiverFailure(0, NL3D::CLightmapContext::TestFailNone);
+	const int finished = v.Finished;
+	v.Lighting->setLightmaps(true);
+	ASSERT_TRUE(v.waitFinished(finished)) << v.Preview->status().Text.toStdString();
+	EXPECT_EQ(nodesLightmapped(v.Binding), 3);
+}
+
 /// A light of the file that shares its layer: its check calculates again the receivers it reaches, and
 /// only those; the others keep their lightmaps, byte for byte those of a calculation of every receiver.
 TEST(CUTMtledLightmaps, aSharedLayerLightCalculatesTheReceiversItReaches)

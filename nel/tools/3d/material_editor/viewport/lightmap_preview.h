@@ -252,6 +252,13 @@ public:
 	/// The threads of a calculation (0: as many as the machine has cores but one).
 	void setThreadCount(uint threads) { m_Threads = threads; }
 	uint threadCount() const;
+	/// For the tests: the calculation of a receiver of the runs from now on throws (CLightmapContext::setTestFailure);
+	/// TestFailNone for none.
+	void setTestReceiverFailure(uint32 receiver, NL3D::CLightmapContext::TTestFailure failure)
+	{
+		m_TestFailReceiver = receiver;
+		m_TestFailure = failure;
+	}
 
 	bool enabled() const;
 	/// Whether the shown model gives a lightmap scene (asked whether the switch is on or not); false with
@@ -417,6 +424,8 @@ private:
 	QTimer m_Update;
 	QTimer m_Settle;
 	uint m_Threads = 0;
+	uint32 m_TestFailReceiver = 0;
+	NL3D::CLightmapContext::TTestFailure m_TestFailure = NL3D::CLightmapContext::TestFailNone;
 	SLightmapStatus m_Status;
 	SCounters m_Counters;
 	bool m_ShuttingDown = false;

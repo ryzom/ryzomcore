@@ -174,6 +174,9 @@ struct SLightmapRun
 	/// The view, for the order: the receivers in view first, then the largest.
 	NLMISC::CMatrix Camera;
 	NL3D::CFrustum Frustum;
+	/// For the tests: the calculation of this receiver throws (CLightmapContext::setTestFailure).
+	uint32 TestFailReceiver = 0;
+	NL3D::CLightmapContext::TTestFailure TestFailure = NL3D::CLightmapContext::TestFailNone;
 };
 
 /// What a run tells the view, on the thread of the window.

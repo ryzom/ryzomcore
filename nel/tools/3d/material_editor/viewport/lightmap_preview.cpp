@@ -619,6 +619,8 @@ void CLightmapPreview::startRun(SDoc &doc)
 	run.Limit = m_Core->lightmapsPerMaterial();
 	run.Options = toolOptions();
 	run.Threads = threadCount();
+	run.TestFailReceiver = m_TestFailReceiver;
+	run.TestFailure = m_TestFailure;
 	if (!run.SetLights)
 	{
 		// the receivers that have no result yet
