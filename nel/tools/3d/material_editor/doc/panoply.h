@@ -140,6 +140,9 @@ struct SPanoplyEntry
 	SPanoplyConfig Config;
 	/// Whether the map process builds it (its project's process.py runs it, nothing stops the map process before it).
 	bool Built = true;
+	/// False when the panoply settings of its project cannot all be read: what the build makes of it is not known, and it
+	/// takes its folder from an earlier panoply all the same (its colors are not shown).
+	bool Known = true;
 	/// Whether the editor shows its colors; Reason says why not.
 	bool Usable = false;
 	QString Reason;
@@ -152,8 +155,11 @@ struct SPanoplySettings
 	QString Workspace;
 	bool WorkspaceExists = false;
 	/// Every entry of MapPanoplySourceDirectories of the workspace's projects, in the order of the projects and of
-	/// their lines, usable or not.
+	/// their lines, usable or not; an entry the reader of directories.py could not take is among them, not known.
 	std::vector<std::shared_ptr<const SPanoplyEntry>> Entries;
+	/// The panoply settings whose folders cannot be told (a directories.py not read, an entry or a change of the list
+	/// that is not understood without a folder known): one line each.
+	QStringList Unknown;
 	/// The graphics folder of the project (absolute, no final '/').
 	QString Graphics;
 	/// The time the reading took.

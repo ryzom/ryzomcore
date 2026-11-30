@@ -119,6 +119,10 @@ struct SWorkspaceSkip
 	QString Text;
 	/// Why it is not taken.
 	QString Reason;
+	/// An entry of MapPanoplySourceDirectories that is a list of strings: its strings as far as they are understood,
+	/// a null string for one that is not. False for any other skip.
+	bool PanoplyEntry = false;
+	QStringList Parts;
 };
 
 /// One directories.py.
@@ -131,6 +135,8 @@ struct SWorkspaceProject
 	/// The folders of the lists the reader takes, in the order of the lines that write them (an assignment
 	/// with = drops what the list held before, as Python does; a loop's copy has the line of its body).
 	std::vector<SWorkspaceEntry> Entries;
+	/// Why the reader stopped before the end of the file (an unterminated string); empty when it read it whole.
+	QString Incomplete;
 };
 
 /// What the reader found in a workspace folder.
@@ -142,6 +148,9 @@ struct SWorkspace
 	/// By name.
 	std::vector<SWorkspaceProject> Projects;
 	std::vector<SWorkspaceSkip> Skipped;
+	/// The directories.py files that are not read at all (they cannot be opened, or are larger than the bound): the
+	/// project, the file and the reason.
+	std::vector<SWorkspaceSkip> Unread;
 	/// Files that cannot be read, and what stopped the reader in a file (an unterminated string).
 	QStringList Errors;
 	/// The time the reading took.

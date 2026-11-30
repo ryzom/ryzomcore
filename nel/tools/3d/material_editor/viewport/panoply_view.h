@@ -139,6 +139,8 @@ public:
 	const std::vector<SSlot> &colorSlots() const { return m_Slots; }
 	bool available() const { return !m_Slots.empty(); }
 	const QString &unavailableReason() const { return m_Reason; }
+	/// The panoply settings of the workspace whose folders cannot be told (SPanoplySettings::Unknown).
+	QStringList unknownSettings() const { return m_Settings ? m_Settings->Unknown : QStringList(); }
 	/// The variant shown: the color ids in the order of the masks ("FY U3"), "Off" when off.
 	QString variantText() const;
 	std::vector<STexture> textures() const;

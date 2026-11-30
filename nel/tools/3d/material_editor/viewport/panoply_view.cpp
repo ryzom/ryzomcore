@@ -302,6 +302,8 @@ void CPanoplyView::updateSlots()
 	               .arg(folders.isEmpty() ? QString() : QString(" (%1)").arg(folders.join(", ")));
 	if (!unusable.isEmpty())
 		m_Reason += " " + unusable;
+	else if (!m_Settings->Unknown.isEmpty())
+		m_Reason += " " + m_Settings->Unknown.front();
 }
 
 NLMTLDOC::TPanoplyChoice CPanoplyView::effectiveChoice() const

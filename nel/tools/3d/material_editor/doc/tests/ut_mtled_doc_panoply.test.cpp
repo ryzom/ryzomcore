@@ -669,9 +669,66 @@ TEST(CUTMtledDocPanoply, whatStopsTheMapProcessAndWhatItDoesNotBuild)
 		if (entry->Project != QString("common/chars"))
 			continue;
 		EXPECT_FALSE(entry->Built) << entry->Source.toStdString();
-		EXPECT_TRUE(entry->Reason.contains("directories.py:2 has no folder of masks")) << entry->Reason.toStdString();
+		EXPECT_TRUE(entry->Reason.contains("directories.py:2 has fewer than four entries")) << entry->Reason.toStdString();
 	}
 	EXPECT_FALSE(texturePanoply(settings, p.Graphics + "/stuff/one/a.png", listings).covered());
+}
+
+TEST(CUTMtledDocPanoply, entriesTheWorkspaceReaderCannotTakeAreKept)
+{
+	SMappingProject p("mtled_panoply_unread");
+	for (const char *file : { "stuff/one/a.png", "stuff/one/mask/a_user.png", "stuff/two/b.png", "stuff/two/mask/b_user.png" })
+		p.graphicsFile(file);
+	p.workspaceFile("common/chars/c.cfg", oneMask());
+	p.workspaceFile("common/chars/process.py", s_Process);
+	CPanoplyListings listings;
+
+	// an entry of two strings after a good one: the map process stops on it before it builds any panoply of the project
+	p.workspaceFile("common/chars/directories.py",
+	    "MapPanoplySourceDirectories = [ [ \"c.cfg\", \"c.cfg\", \"stuff/one\", \"stuff/one/mask\" ] ]\n"
+	    "MapPanoplySourceDirectories += [ [ \"c.cfg\", \"c.cfg\" ] ]\n");
+	SPanoplySettings settings = p.settings();
+	ASSERT_EQ(settings.Entries.size(), 2u);
+	for (const std::shared_ptr<const SPanoplyEntry> &entry : settings.Entries)
+	{
+		EXPECT_FALSE(entry->Built) << entry->Source.toStdString();
+		EXPECT_TRUE(entry->Reason.contains("directories.py:2 has fewer than four entries")) << entry->Reason.toStdString();
+	}
+	STexturePanoply a = texturePanoply(settings, p.Graphics + "/stuff/one/a.png", listings);
+	EXPECT_FALSE(a.covered());
+	EXPECT_TRUE(a.Problem.contains("fewer than four entries")) << a.Problem.toStdString();
+
+	// an entry the reader cannot evaluate: the panoply of the project is not known; the folder it names does not show the
+	// colors of an earlier entry, and the other folders of the project are not shown in colors either
+	p.workspaceFile("common/chars/directories.py",
+	    "MapPanoplySourceDirectories = [ [ \"c.cfg\", \"c.cfg\", \"stuff/two\", \"stuff/two/mask\" ] ]\n"
+	    "MapPanoplySourceDirectories += [ [ \"c.cfg\", \"c.cfg\", \"stuff/one\", \"stuff/one/mask\" ] ]\n"
+	    "MapPanoplySourceDirectories += [ [ \"c.cfg\", config(), \"stuff/two\", \"stuff/two/mask\" ] ]\n");
+	settings = p.settings();
+	ASSERT_EQ(settings.Entries.size(), 3u);
+	EXPECT_EQ(settings.usableCount(), 0);
+	EXPECT_FALSE(settings.Entries[2]->Known);
+	EXPECT_EQ(settings.Entries[2]->TextureFolderWritten, QString("stuff/two"));
+	const STexturePanoply b = texturePanoply(settings, p.Graphics + "/stuff/two/b.png", listings);
+	EXPECT_FALSE(b.covered());
+	EXPECT_TRUE(b.Problem.contains("cannot all be read") && b.Problem.contains("directories.py:3")) << b.Problem.toStdString();
+	EXPECT_TRUE(b.Problem.contains("common/chars/directories.py:3")) << b.Problem.toStdString();
+	a = texturePanoply(settings, p.Graphics + "/stuff/one/a.png", listings);
+	EXPECT_FALSE(a.covered());
+	EXPECT_TRUE(a.Problem.contains("cannot all be read")) << a.Problem.toStdString();
+
+	// a change of the list the reader does not follow: no folder is known, and the settings say so
+	p.workspaceFile("common/chars/directories.py", "MapPanoplySourceDirectories = make_list()\n");
+	settings = p.settings();
+	EXPECT_TRUE(settings.Entries.empty());
+	ASSERT_EQ(settings.Unknown.size(), 1);
+	EXPECT_TRUE(settings.Unknown[0].contains("common/chars") && settings.Unknown[0].contains("directories.py:1")) << settings.Unknown[0].toStdString();
+
+	// a directories.py that is not read at all
+	p.workspaceFile("common/chars/directories.py", QByteArray(WorkspaceFileBytes + 1, ' '));
+	settings = p.settings();
+	ASSERT_EQ(settings.Unknown.size(), 1);
+	EXPECT_TRUE(settings.Unknown[0].contains("is not read")) << settings.Unknown[0].toStdString();
 }
 
 TEST(CUTMtledDocPanoply, theProcessDecidesWhetherThePanoplyIsBuilt)

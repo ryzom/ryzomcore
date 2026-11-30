@@ -395,10 +395,15 @@ no edit, nothing in the undo stack, nothing saved in the model.
   configuration files, relative to the project folder; the folder of the textures and the folder of the masks, relative
   to the graphics folder, resolved by the path rules). The entry is built only when the project's `process.py`, read by
   the same reader, has `"map"` in `ProcessToComplete` and sets `MapPanoplyFileList` (not `None`); otherwise its textures
-  say why. The map process lists the folders of every entry first, so an entry without its folder of masks stops it
+  say why. The map process lists the folders of every entry first, so an entry of fewer than four strings stops it
   before it builds any panoply of the project; a configuration file that does not exist stops it at that entry, and
   the entries after it are not built either. A panoply that is not built takes no texture (its reason is said for a
-  texture no other panoply takes). A configuration file outside the workspace folder is not read. A texture is taken by an entry when it is in
+  texture no other panoply takes). A configuration file outside the workspace folder is not read. What the reader of
+  `directories.py` does not take is kept: an entry it cannot evaluate (with the strings it could), a change of the list
+  it does not follow, a file it does not read to its end make the panoply of that project not known. Its entries then
+  take their folders all the same (an earlier panoply of the folder does not stand in), their textures are shown as they
+  are with the reason, and settings whose folders cannot be told are said where no panoply takes the scene's textures
+  (and in the endpoint's `unknown_settings`); a `directories.py` that is not read at all is said the same way. A texture is taken by an entry when it is in
   its folder of textures (not a subfolder), or in its `d4` folder (its variants at half size), and its extension in lower
   case is one of `bitmap_extensions`; the last entry that takes a folder is the one whose files the game gets (the map
   process runs them in order), and when it cannot be read its textures say why rather than show the colors of an

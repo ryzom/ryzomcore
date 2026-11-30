@@ -572,6 +572,11 @@ CJsonValue panoplyJson(CEditorCtrl &ctrl)
 	for (NLMTLDOC::TPanoplyChoice::const_iterator it = panoply->colors().begin(); it != panoply->colors().end(); ++it)
 		kept.set(it->first, CJsonValue(it->second));
 	r.set("colors", kept);
+	// the panoply settings whose folders cannot be told
+	CJsonValue unknown = CJsonValue::array();
+	for (const QString &line : panoply->unknownSettings())
+		unknown.push(toJson(line));
+	r.set("unknown_settings", unknown);
 	r.set("calculating", (sint32)panoply->calculating());
 	r.set("failed", (sint32)panoply->failed());
 	r.set("cache_bytes", (sint64)panoply->cacheBytes());

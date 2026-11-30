@@ -804,7 +804,7 @@ private:
 		return m_Text.mid(begin->Start, (end - 1)->End - begin->Start).simplified();
 	}
 
-	void skip(TTokenIt begin, TTokenIt end, const QString &list, const QString &reason)
+	void skip(TTokenIt begin, TTokenIt end, const QString &list, const QString &reason, const QStringList *panoplyParts = nullptr)
 	{
 		SWorkspaceSkip s;
 		s.File = m_Project.File;
@@ -813,6 +813,11 @@ private:
 		s.List = list;
 		s.Text = source(begin, end) + m_PassNote;
 		s.Reason = reason;
+		if (panoplyParts)
+		{
+			s.PanoplyEntry = true;
+			s.Parts = *panoplyParts;
+		}
 		m_Skipped.push_back(s);
 	}
 
@@ -1282,7 +1287,10 @@ private:
 		{
 			// a panoply: a list of the two configuration files, the folder of the textures and the folder of the
 			// masks, written as one list or as lists joined with +
+			// the strings it holds as far as they are understood (a null string for one that is not), kept with what is
+			// said of an entry that is not taken: whether the map process gets past it depends on them
 			QStringList strings;
+			QString firstReason;
 			for (const std::pair<TTokenIt, TTokenIt> &part : splitAt(begin, end, "+"))
 			{
 				if (!isListLiteral(part.first, part.second))
@@ -1302,18 +1310,26 @@ private:
 				{
 					if (entry.first == entry.second)
 						continue;
-					QString text;
+					QString text = QStringLiteral("");
 					if (!evaluate(entry.first, entry.second, loopValue, text, reason))
 					{
-						notUnderstoodEntry(name, begin, end, reason, value);
-						return;
+						if (firstReason.isEmpty())
+							firstReason = reason;
+						strings << QString();
+						continue;
 					}
 					strings << text;
 				}
 			}
+			if (!firstReason.isEmpty())
+			{
+				notUnderstoodEntry(name, begin, end, firstReason, value, &strings);
+				return;
+			}
 			if (strings.size() < 3)
 			{
-				notUnderstoodEntry(name, begin, end, "a panoply entry has its folder of textures third, after the two configuration files: this one has fewer entries", value);
+				notUnderstoodEntry(name, begin, end, "a panoply entry has its folder of textures third, after the two configuration files: this one has fewer entries", value,
+				    &strings);
 				return;
 			}
 			item.Text = strings[2];
@@ -1328,10 +1344,10 @@ private:
 	}
 
 	/// An entry of a list that is not understood: said for one of the reader's lists, counted for any.
-	void notUnderstoodEntry(const QString &name, TTokenIt begin, TTokenIt end, const QString &reason, SNameValue &value)
+	void notUnderstoodEntry(const QString &name, TTokenIt begin, TTokenIt end, const QString &reason, SNameValue &value, const QStringList *panoplyParts = nullptr)
 	{
 		if (listOf(name) >= 0)
-			skip(begin, end, name, reason);
+			skip(begin, end, name, reason, panoplyParts);
 		++value.NotUnderstood;
 		if (value.FirstReason.isEmpty())
 			value.FirstReason = QString("line %1: %2").arg(QString::number(begin->Line), reason);
@@ -1894,9 +1910,14 @@ SWorkspace readWorkspace(const QString &workspaceFolder)
 			if (project.Name.isEmpty())
 				project.Name = ".";
 			QFile f(file);
+			SWorkspaceSkip unread;
+			unread.File = file;
+			unread.Project = project.Name;
 			if (!f.open(QIODevice::ReadOnly))
 			{
 				workspace.Errors << QString("'%1' cannot be read: %2").arg(QDir::toNativeSeparators(file), f.errorString());
+				unread.Reason = QString("it cannot be read: %1").arg(f.errorString());
+				workspace.Unread.push_back(unread);
 				continue;
 			}
 			// a file larger than a list of folders is: not read at all
@@ -1907,11 +1928,16 @@ SWorkspace readWorkspace(const QString &workspaceFolder)
 				s.Project = project.Name;
 				s.Reason = QString("the file is larger than %1 bytes, more than a list of folders is: it is not read").arg(WorkspaceFileBytes);
 				workspace.Skipped.push_back(s);
+				unread.Reason = s.Reason;
+				workspace.Unread.push_back(unread);
 				continue;
 			}
 			QString error;
 			if (!parseWorkspaceDirectories(f.read(WorkspaceFileBytes), project, workspace.Skipped, error))
+			{
 				workspace.Errors << QString("'%1', %2: the reader stops there; the folders before it are taken").arg(QDir::toNativeSeparators(file), error);
+				project.Incomplete = error;
+			}
 			// the workspace keeps its first WorkspaceEntries entries in all
 			const size_t room = entries < (size_t)WorkspaceEntries ? (size_t)WorkspaceEntries - entries : 0;
 			if (project.Entries.size() > room)

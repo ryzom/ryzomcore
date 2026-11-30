@@ -32,6 +32,7 @@
 
 #include <nel/misc/bitmap.h>
 #include <nel/misc/common.h>
+#include <nel/misc/debug.h>
 #include <nel/misc/mem_stream.h>
 #include <nel/misc/path.h>
 #include <nel/misc/string_common.h>
@@ -886,6 +887,15 @@ bool numbersOf(const TCfgVars &vars, const std::string &name, std::vector<float>
 	return true;
 }
 
+/// A folder as directories.py writes it, '/' separators, no final '/'.
+QString cleanWritten(const QString &folder)
+{
+	QString clean = QDir::cleanPath(QDir::fromNativeSeparators(folder.trimmed()));
+	while (clean.endsWith('/'))
+		clean.chop(1);
+	return clean;
+}
+
 QString cleanAbsolute(const QString &path)
 {
 	QString clean = QDir::cleanPath(QDir::fromNativeSeparators(path));
@@ -1102,16 +1112,60 @@ SPanoplySettings readPanoplySettings(const SWorkspace &workspace, const NLPIPELI
 	settings.WorkspaceExists = workspace.Exists;
 	settings.Graphics = cleanAbsolute(QString::fromUtf8(paths.graphicsFolder().c_str()));
 	const QString workspaceFolder = cleanAbsolute(workspace.Folder);
+	const QString panoplyList = QString::fromLatin1(workspaceListName(WorkspaceMapPanoply));
+	// a directories.py not read at all: whether its build colors textures is not known
+	for (const SWorkspaceSkip &unread : workspace.Unread)
+		settings.Unknown << QString("The directories.py of %1 is not read (%2): the editor cannot tell whether its build colors character textures.").arg(unread.Project, unread.Reason);
 	for (const SWorkspaceProject &project : workspace.Projects)
 	{
-		std::vector<const SWorkspaceEntry *> entries;
+		// the panoply entries in the order of their lines: those the reader took and those it could not take
+		struct SItem
+		{
+			int Line = 0;
+			const SWorkspaceEntry *Taken = nullptr;
+			const SWorkspaceSkip *Skipped = nullptr;
+			const QStringList &parts() const { return Taken ? Taken->Parts : Skipped->Parts; }
+		};
+		std::vector<SItem> items;
 		for (const SWorkspaceEntry &entry : project.Entries)
 		{
-			if (entry.List == WorkspaceMapPanoply)
-				entries.push_back(&entry);
+			if (entry.List != WorkspaceMapPanoply)
+				continue;
+			SItem item;
+			item.Line = entry.Line;
+			item.Taken = &entry;
+			items.push_back(item);
 		}
-		if (entries.empty())
+		// the list as the map process has it cannot be told when the file is not read to its end, or when an entry or a
+		// change of the list is not understood
+		QString unknown;
+		if (!project.Incomplete.isEmpty())
+			unknown = QString("its directories.py cannot be read to its end: %1").arg(project.Incomplete);
+		for (const SWorkspaceSkip &skip : workspace.Skipped)
+		{
+			if (skip.Project != project.Name || skip.List != panoplyList)
+				continue;
+			bool complete = skip.PanoplyEntry;
+			for (const QString &part : skip.Parts)
+				complete = complete && !part.isNull();
+			if (skip.PanoplyEntry)
+			{
+				SItem item;
+				item.Line = skip.Line;
+				item.Skipped = &skip;
+				items.push_back(item);
+			}
+			// an entry whose strings are all known but too few is no unknown: it stops the map process (below)
+			if (!complete && unknown.isEmpty())
+				unknown = QString("directories.py:%1: %2").arg(skip.Line).arg(skip.Reason);
+		}
+		if (items.empty())
+		{
+			if (!unknown.isEmpty())
+				settings.Unknown << QString("The panoply settings of %1 cannot be read (%2): the editor cannot tell which textures its build colors.").arg(project.Name, unknown);
 			continue;
+		}
+		std::stable_sort(items.begin(), items.end(), [](const SItem &a, const SItem &b) { return a.Line < b.Line; });
 		const QString projectFolder = cleanAbsolute(QFileInfo(project.File).absolutePath());
 
 		// the map process of the project builds the panoply when process.py says so
@@ -1135,26 +1189,35 @@ SPanoplySettings readPanoplySettings(const SWorkspace &workspace, const NLPIPELI
 				processReason = QString("its process.py does not say whether the map process makes the panoply: %1").arg(process.PanoplyListReason);
 		}
 
-		// the map process lists the folders of every entry first: an entry without a folder of masks stops it before it
+		// the map process lists the folders of every entry first: an entry of fewer than four strings stops it before it
 		// builds any panoply of the project
-		for (const SWorkspaceEntry *written : entries)
+		if (processReason.isEmpty() && unknown.isEmpty())
 		{
-			if (processReason.isEmpty() && written->Parts.size() < 4)
-				processReason = QString("its panoply at %1/directories.py:%2 has no folder of masks after its folder of textures, which stops the map process "
-				                        "before it builds any")
-				                    .arg(project.Name)
-				                    .arg(written->Line);
+			for (const SItem &item : items)
+			{
+				if (item.parts().size() < 4)
+				{
+					processReason = QString("its panoply at %1/directories.py:%2 has fewer than four entries (the two configuration files, the folder of the "
+					                        "textures and the folder of the masks), which stops the map process before it builds any")
+					                    .arg(project.Name)
+					                    .arg(item.Line);
+					break;
+				}
+			}
 		}
 
 		// a configuration file the map process cannot open stops it there: the panoplies after it are not built
 		QString stoppedAt;
-		for (const SWorkspaceEntry *written : entries)
+		for (const SItem &item : items)
 		{
 			std::shared_ptr<SPanoplyEntry> entry(new SPanoplyEntry());
 			entry->Project = project.Name;
-			entry->Source = QString("%1/directories.py:%2").arg(project.Name).arg(written->Line);
-			entry->Parts = written->Parts;
-			entry->TextureFolderWritten = written->Folder;
+			entry->Source = QString("%1/directories.py:%2").arg(project.Name).arg(item.Line);
+			entry->Parts = item.parts();
+			if (item.Taken)
+				entry->TextureFolderWritten = item.Taken->Folder;
+			else if (item.Skipped->Parts.size() > 2 && !item.Skipped->Parts[2].isNull())
+				entry->TextureFolderWritten = cleanWritten(item.Skipped->Parts[2]);
 			settings.Entries.push_back(entry);
 			if (!processReason.isEmpty())
 			{
@@ -1162,6 +1225,23 @@ SPanoplySettings readPanoplySettings(const SWorkspace &workspace, const NLPIPELI
 				entry->Reason = QString("The panoply of %1 is not built: %2.").arg(entry->Source, processReason);
 				continue;
 			}
+			if (!unknown.isEmpty())
+			{
+				// the build may make colors of its folder, or of the folders of the others: they are not shown, and an earlier
+				// panoply of the same folder does not stand in
+				entry->Known = false;
+				entry->Reason = QString("The panoply settings of %1 cannot all be read (%2): the editor cannot tell what the build makes of %3.")
+				                    .arg(project.Name, unknown, entry->Source);
+				std::string resolved, why;
+				if (!entry->TextureFolderWritten.isEmpty() && paths.resolveFolder(entry->TextureFolderWritten.toUtf8().constData(), resolved, why))
+					entry->TextureFolder = cleanAbsolute(QString::fromUtf8(resolved.c_str()));
+				if (entry->TextureFolderWritten.isEmpty())
+					settings.Unknown << entry->Reason;
+				continue;
+			}
+			// an entry the reader could not take is either unknown or too short, both said above
+			const SWorkspaceEntry *written = item.Taken;
+			nlassert(written);
 			if (!stoppedAt.isEmpty())
 			{
 				entry->Built = false;
