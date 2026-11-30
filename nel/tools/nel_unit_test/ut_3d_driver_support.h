@@ -123,6 +123,9 @@ public:
 	bool open(TTestDriver type, uint32 width, uint32 height, std::string &skipReason, std::string &error, sint8 antiAlias = -1,
 	    uint32 diagnostics = NL3D::IDriver::DiagnosticDebugOutput);
 	void close();
+	/** Releases the display of the driver and sets one again on the same driver object and window, with other
+	 * diagnostic options; false with error set when it is refused. */
+	bool displayAgain(uint32 diagnostics, std::string &error);
 
 	TTestDriver type() const { return m_Type; }
 	NL3D::IDriver *driver() const { return m_Driver; }

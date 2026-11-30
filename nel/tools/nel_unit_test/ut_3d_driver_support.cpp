@@ -344,6 +344,54 @@ bool CTestDriver::open(TTestDriver type, uint32 width, uint32 height, std::strin
 #endif
 }
 
+bool CTestDriver::displayAgain(uint32 diagnostics, std::string &error)
+{
+#ifndef NL_OS_WINDOWS
+	error = "the driver tests make their hidden window on Windows only";
+	return false;
+#else
+	if (!m_Driver)
+	{
+		error = "no driver to set a display again";
+		return false;
+	}
+	const size_t logStart = m_Log.size();
+	m_Driver->release();
+	if (!m_Driver->init())
+	{
+		error = toString("the %s driver refused to start again", testDriverName(m_Type));
+		return false;
+	}
+	m_Diagnostics = m_Driver->setDiagnostics(diagnostics);
+	GfxMode mode((uint16)m_Width, (uint16)m_Height, 32, true, m_Type == TestDriverOpenGlEs3, 0, -1);
+	bool displayed = false;
+	try
+	{
+		displayed = m_Driver->setDisplay(m_Window ? m_Window->child() : EmptyWindow, mode, false, false);
+	}
+	catch (const Exception &e)
+	{
+		error = toString("setDisplay of the %s driver threw: %s", testDriverName(m_Type), e.what());
+	}
+	m_StartupLog = m_Log.lines(logStart);
+	if (!displayed)
+	{
+		if (error.empty())
+			error = toString("the %s driver has no display of %ux%u here (see its log)", testDriverName(m_Type), m_Width, m_Height);
+		return false;
+	}
+	m_Driver->activate();
+	if (m_Window)
+	{
+		typedef void (*TWindowProc)(IDriver *, HWND, UINT, WPARAM, LPARAM);
+		TWindowProc proc = (TWindowProc)m_Driver->getWindowProc();
+		if (proc)
+			proc(m_Driver, (HWND)m_Window->child(), WM_SIZE, SIZE_RESTORED, MAKELPARAM(m_Width, m_Height));
+	}
+	return true;
+#endif
+}
+
 void CTestDriver::enableGlDebugOutput()
 {
 #ifdef NL_OS_WINDOWS

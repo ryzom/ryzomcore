@@ -2030,6 +2030,8 @@ private:
 	std::string m_CombinedProgramError;
 	// The name of the combined program that failed
 	std::string m_CombinedProgramName;
+	// What a display chooses for itself is chosen again for each display (setupDisplay)
+	void initDisplayChoices();
 	// The warning of setupDisplay when a combined program this context needs cannot be built and the context
 	// draws otherwise
 	void reportCombinedProgramError(const char *kind, const char *consequence);

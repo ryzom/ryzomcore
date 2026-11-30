@@ -2283,6 +2283,57 @@ void testLesserContexts(CDriverIT<D> &)
 	}
 }
 
+// A display set again on the same driver object after a lesser or a refused one: what the first display chose for
+// itself (no separable programs, no combined programs) is not the second one's, which draws with the combined programs.
+template <TTestDriver D>
+void testDisplayAgain(CDriverIT<D> &)
+{
+	if (D != TestDriverOpenGl3 && D != TestDriverOpenGlEs3)
+		GTEST_SKIP() << "the " << testDriverName(D) << " driver has no programs of its own";
+	const uint32 firsts[2] = { IDriver::DiagnosticFailCombinedVertexProgram,
+		IDriver::DiagnosticNoSeparablePrograms | IDriver::DiagnosticFailLinkedProgram };
+	const char *names[2] = { "after a display without combined programs (refused on OpenGL ES)", "after a refused display" };
+	for (uint c = 0; c < 2; ++c)
+	{
+		SCOPED_TRACE(names[c]);
+		CTestDriver own;
+		std::string skip, error;
+		own.open(D, s_Size, s_Size, skip, error, -1, IDriver::DiagnosticDebugOutput | firsts[c]);
+		if (!skip.empty())
+			GTEST_SKIP() << skip;
+		ASSERT_TRUE(own.driver() != nullptr) << error;
+		ASSERT_TRUE(own.displayAgain(IDriver::DiagnosticDebugOutput, error)) << error;
+		IDriver *drv = own.driver();
+		IDriver::CProgramStats stats;
+		ASSERT_TRUE(drv->getProgramStats(stats));
+		EXPECT_TRUE(stats.CombinedPrograms);
+		EXPECT_TRUE(stats.LinkedPrograms);
+		const CMaterialCase &lit = s_MaterialCases[2];
+		CBitmap picture, floor;
+		renderMaterialCase(drv, lit, picture);
+		renderMaterialCase(drv, lit, floor, false, false);
+		EXPECT_GT(countDiffering(picture, floor, 8), 300u) << "the sphere is not drawn";
+		ASSERT_TRUE(drv->getProgramStats(stats));
+		EXPECT_EQ(stats.FailedDraws, 0u);
+		EXPECT_EQ(stats.PerMaterialDraws, 0u);
+		EXPECT_GT(stats.LinkedDraws, 0u);
+		if (D == TestDriverOpenGl3)
+		{
+			// the desktop context has its separable programs again: a vertex program with a GLSL 3.30 source only
+			NLMISC::CSmartPtr<CVertexProgram> separable = new CVertexProgram();
+			IProgram::CSource *source = new IProgram::CSource();
+			source->Profile = IProgram::glsl330v;
+			source->DisplayName = "test vertex program with a separable source only";
+			source->Features.NoUniforms = true;
+			source->setSource("#version 330\nlayout(location = 0) in vec4 vposition;\nout gl_PerVertex\n{\n\tvec4 gl_Position;\n};\n"
+			                  "void main()\n{\n\tgl_Position = vec4(vposition.xz * 0.5, 0.0, 1.0);\n}\n");
+			separable->addSource(source);
+			EXPECT_TRUE(drv->activeVertexProgram(separable)) << "the display has no separable programs";
+			drv->activeVertexProgram(nullptr);
+		}
+	}
+}
+
 // A pair of programs of the user that cannot be linked, one of them of a linked profile, which has no separable form:
 // it is not drawn (the pipeline would draw with the stage the draw before left there), the driver counts the draws
 // as failed and says once why
@@ -2736,6 +2787,7 @@ void testProgramVariants(CDriverIT<D> &)
 NL_DRIVER_TEST(startup, testStartup)
 NL_DRIVER_TEST(programVariants, testProgramVariants)
 NL_DRIVER_TEST(lesserContexts, testLesserContexts)
+NL_DRIVER_TEST(displayAgain, testDisplayAgain)
 NL_DRIVER_TEST(unlinkablePair, testUnlinkablePair)
 NL_DRIVER_TEST(releaseWithLinkedPrograms, testReleaseWithLinkedPrograms)
 NL_DRIVER_TEST(linkedVersionLines, testLinkedVersionLines)

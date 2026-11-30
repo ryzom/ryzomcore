@@ -386,25 +386,10 @@ CDriverGL3::CDriverGL3()
 
 	m_VPBuiltinTouched = true;
 	
-	// for GL ES 3.0 compatibility
-#ifdef USE_OPENGLES3
-	m_PPClipPlanes = true; // GL ES 3.0: PP-based clip plane discard, unless setupDisplay finds gl_ClipDistance
-	m_LinkedMegaShaders = true; // GL ES 3.0: always use linked VP+PP programs, SSO not available
-	m_LinkedDesktopGLSL = false; // GL ES 3.0: the linked programs are in the shading language of the context
-	m_SupportSSO = false; // GL ES 3.0: SSO not available (no GL_ARB_separate_shader_objects)
-#else
-	m_PPClipPlanes = false; // GL 3.3: use native gl_ClipDistance (in GLSL 3.30 where ES shaders lack it)
-	m_LinkedMegaShaders = true; // GL 3.3: also useful, set true for both
-	m_LinkedDesktopGLSL = false; // GL 3.3: chosen by setupDisplay
-	m_SupportSSO = true; // GL 3.3: separable shader objects supported
-#endif
-	_DriverGLStates.setPPClipPlanes(m_PPClipPlanes);
+	initDisplayChoices();
 	// m_SupportNonUBOs = false; // testing strict mode, linked-only always implies ubo-only // TODO
 
-	// every variant of the mega programs is built for IDriver::DiagnosticAllPrograms, see setupDisplay
-	m_BuildUnusedPrograms = false;
 	m_Diagnostics = 0;
-	m_UseMegaShaders = true;
 	m_UseMegaLightTableUBO = true;  // implied by m_UseMegaObjectUBO
 	m_UseMegaCameraUBO = true;      // implied by m_UseMegaObjectUBO
 	m_UseMegaObjectUBO = true;
@@ -461,6 +446,28 @@ static void logProbeText(const std::string &text)
 }
 
 // --------------------------------------------------
+void CDriverGL3::initDisplayChoices()
+{
+	// What a display chooses for itself, from what its context has, the diagnostics and what failed: each display
+	// starts from here, also a display set again on the same driver after a refused or a lesser one
+#ifdef USE_OPENGLES3
+	m_PPClipPlanes = true; // GL ES 3.0: PP-based clip plane discard, unless setupDisplay finds gl_ClipDistance
+	m_LinkedMegaShaders = true; // GL ES 3.0: always use linked VP+PP programs, SSO not available
+	m_LinkedDesktopGLSL = false; // GL ES 3.0: the linked programs are in the shading language of the context
+	m_SupportSSO = false; // GL ES 3.0: SSO not available (no GL_ARB_separate_shader_objects)
+#else
+	m_PPClipPlanes = false; // GL 3.3: use native gl_ClipDistance (in GLSL 3.30 where ES shaders lack it)
+	m_LinkedMegaShaders = true; // GL 3.3: also useful, set true for both
+	m_LinkedDesktopGLSL = false; // GL 3.3: chosen by setupDisplay
+	m_SupportSSO = true; // GL 3.3: separable shader objects supported
+#endif
+	_DriverGLStates.setPPClipPlanes(m_PPClipPlanes);
+	// every variant of the mega programs is built for IDriver::DiagnosticAllPrograms, see setupDisplay
+	m_BuildUnusedPrograms = false;
+	m_UseMegaShaders = true;
+}
+
+// --------------------------------------------------
 void CDriverGL3::reportCombinedProgramError(const char *kind, const char *consequence)
 {
 	const char *renderer = (const char *)glGetString(GL_RENDERER);
@@ -505,6 +512,9 @@ void CDriverGL3::refuseDisplayForCombinedProgram(const char *kind)
 bool CDriverGL3::setupDisplay()
 {
 	H_AUTO_OGL(CDriverGL3_setupDisplay)
+
+	// what the display before chose for itself is not this one's
+	initDisplayChoices();
 
 	// Driver caps.
 	//=============
