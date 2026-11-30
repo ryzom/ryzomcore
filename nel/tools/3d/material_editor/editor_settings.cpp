@@ -420,13 +420,16 @@ void CEditorSettings::setPanoplyEnabled(bool enabled)
 
 QMap<QString, QString> CEditorSettings::panoplyColors() const
 {
-	// "mask=color" entries; an entry of another form is not a color and is left out
+	// "mask=color" entries; an entry of another form is not a color: left out, and said
 	QMap<QString, QString> colors;
 	for (const QString &entry : m_Store->value("view/panoplyColors").toStringList())
 	{
 		const int equals = entry.indexOf('=');
 		if (equals > 0 && equals + 1 < entry.size())
 			colors[entry.left(equals)] = entry.mid(equals + 1);
+		else
+			m_Problems << QString("Settings: '%1' in 'view/panoplyColors' of '%2' is not a panoply color (mask=color); it is left out until a color is chosen again")
+			                  .arg(entry, m_Store->fileName());
 	}
 	return colors;
 }
