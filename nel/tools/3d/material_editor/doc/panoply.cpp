@@ -1549,6 +1549,8 @@ bool makePanoplyVariantJob(const STexturePanoply &texture, const TPanoplyChoice 
 	}
 	const std::string name = NLMISC::CFile::getFilenameWithoutExtension(std::string(QFileInfo(texture.Texture).fileName().toUtf8().constData()));
 	job.FileName = QString::fromUtf8((NLPANOPLY::variantName(name, config.Separator, ids) + "." + config.OutputFormat).c_str());
+	// panoply_maker writes a PNG when output_format is exactly png, else a TGA
+	job.OutputPng = config.OutputFormat == "png";
 	return true;
 }
 
@@ -1557,7 +1559,7 @@ namespace {
 /// What becomes of the build when panoply_maker cannot make the colors of a texture: it ends there.
 const char *s_MakerEnds = " panoply_maker ends on this texture: the textures of its folder after it get no colors from the build either.";
 
-bool readPicture(const QString &path, bool mask, NLMISC::CBitmap &bitmap, QString &error)
+bool readPicture(const QString &path, bool mask, NLMISC::CBitmap &bitmap, QString &error, uint8 *depth = nullptr)
 {
 	QByteArray bytes;
 	if (!readBounded(path, PanoplyPictureBytes, bytes, error))
@@ -1571,8 +1573,64 @@ bool readPicture(const QString &path, bool mask, NLMISC::CBitmap &bitmap, QStrin
 		error = QString("'%1' is not a picture NeL reads, or it is larger than %2 pixels a side.").arg(path).arg(PanoplyPictureSide);
 		return false;
 	}
+	if (depth)
+	{
+		// the depth panoply_maker writes its variants at, as CBitmap::load gives it (the picture is known to read now)
+		NLMISC::CMemStream again(true);
+		again.fill((const uint8 *)bytes.constData(), (uint32)bytes.size());
+		NLMISC::CBitmap probe;
+		probe.loadGrayscaleAsAlpha(false);
+		try
+		{
+			*depth = probe.load(again);
+		}
+		catch (const std::exception &)
+		{
+			*depth = 0;
+		}
+	}
 	if (mask)
+	{
 		NLPANOPLY::prepareMask(bitmap);
+		// a compressed picture does not become grey: the build stops at it
+		if (bitmap.getPixelFormat() != NLMISC::CBitmap::Luminance)
+		{
+			error = QString("The mask '%1' is a compressed picture, which cannot be read as a mask.").arg(path);
+			return false;
+		}
+	}
+	return true;
+}
+
+/// The variant as the file panoply_maker writes of it (TGA or PNG at the depth of its source), read back as the map
+/// process reads it to compress it (tga2dds reads a grey picture as alpha): what the game's texture is made from.
+bool asWritten(NLMISC::CBitmap &variant, uint8 depth, bool png, const QString &texture, QString &error)
+{
+	NLMISC::CMemStream file(false);
+	NLMISC::CBitmap written;
+	bool ok = false;
+	try
+	{
+		// panoply_maker does not look at what the write returns
+		if (png)
+			variant.writePNG(file, depth);
+		else
+			variant.writeTGA(file, depth);
+		file.invert();
+		ok = written.loadUntrusted(file, PanoplyPictureSide);
+	}
+	catch (const std::exception &)
+	{
+		ok = false;
+	}
+	if (!ok)
+	{
+		error = QString("The build writes the colors of '%1' (%2 bits a pixel) into a file that cannot be read, so the game gets no colors of it.")
+		            .arg(texture)
+		            .arg(depth);
+		return false;
+	}
+	variant.swap(written);
 	return true;
 }
 
@@ -1581,16 +1639,12 @@ bool readPicture(const QString &path, bool mask, NLMISC::CBitmap &bitmap, QStrin
 bool computePanoplyVariant(const SPanoplyVariantJob &job, NLMISC::CBitmap &result, QString &error)
 {
 	NLMISC::CBitmap source;
-	if (!readPicture(job.Texture, false, source, error))
+	uint8 depth = 0;
+	if (!readPicture(job.Texture, false, source, error, &depth) || depth == 0)
 	{
+		if (depth == 0 && error.isEmpty())
+			error = QString("'%1' is not a picture NeL reads.").arg(job.Texture);
 		error += QString::fromLatin1(s_MakerEnds);
-		return false;
-	}
-	if (source.getPixelFormat() == NLMISC::CBitmap::Luminance)
-	{
-		error = QString("'%1' is a grayscale picture of one channel: the panoply writes its colors into a file of one channel the game does not read as a color "
-		                "texture. Save it as RGB.")
-		            .arg(job.Texture);
 		return false;
 	}
 	NLPANOPLY::prepareSource(source);
@@ -1621,7 +1675,7 @@ bool computePanoplyVariant(const SPanoplyVariantJob &job, NLMISC::CBitmap &resul
 	NLPANOPLY::buildVariant(result, source, maskPointers, modifiers, nullptr);
 	if (job.DividedBy2)
 		NLPANOPLY::divideBy2(result);
-	return true;
+	return asWritten(result, depth, job.OutputPng, job.Texture, error);
 }
 
 } /* namespace NLMTLDOC */

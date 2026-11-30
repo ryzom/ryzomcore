@@ -414,7 +414,8 @@ no edit, nothing in the undo stack, nothing saved in the model.
   earlier one. A texture has the mask of each extension of `mask_extensions` whose file
   `<name>_<extension>.<its extension in lower case>` is in the folder of the masks (on Windows, where the pipeline
   runs, in any letter case when it is the only one; on a system with letter case the folders as written and the mask
-  in lower case or as named, as CPath looks it up); a covered texture without masks is written as it is.
+  in lower case or as named, as CPath looks it up); a covered texture without masks is written as it is, through the
+  same file as the variants (below).
 - **The configuration files** are NeL configuration files, read by a reader of the editor's own rather than
   `NLMISC::CConfigFile`, which reads a file whole without a bound, follows `RootConfigFilename` to another file at any
   path, writes a file `debug_<name>` into the current folder on a parse error, and keeps its parser's state in globals of
@@ -438,10 +439,16 @@ no edit, nothing in the undo stack, nothing saved in the model.
 - **The variants** (`computePanoplyVariant`): the source and its masks read as `panoply_maker` reads them
   (`loadGrayscaleAsAlpha(false)`, through `CBitmap::loadUntrusted`, 8192 pixels a side at most), the color modifier of
   each mask applied in the order of the masks on the result of the one before, half size in `d4`: the functions of
-  `nel_panoply` that `panoply_maker` runs, so the picture is the one it writes before the map process compresses it to
-  DDS (equal pixel for pixel on real textures with the real configurations). A mask of another size than its texture,
-  a color the texture's panoply does not define, or a texture of one channel makes no variant the game gets: the view
-  shows the placeholder checks there, and the state says why. `panoply_maker` ends on a texture it cannot color (its
+  `nel_panoply` that `panoply_maker` runs, then through the file it writes: TGA, or PNG when `output_format` is `png`,
+  at the depth of the source (`CBitmap::load`; a source of 16 bits loses its alpha and keeps 5 bits a color, a DDS its
+  mip levels after the first), read back as the map process reads it to compress it to DDS (a grey file as alpha). So
+  the picture is the game's before its compression, for every source format the build reads (`ut_mtled_doc_panoply`:
+  equal pixel for pixel on the real textures with the real configurations, and on TGA sources of 8, 16, 24 and 32 bits
+  and in runs, PNG of 8, 16, 24 and 32 bits and DDS in DXT1 and DXT5 with mip levels, with masks of RGB, RGBA and grey
+  TGA and PNG files, written as TGA and as PNG). A texture without masks goes through the same file. A mask of another
+  size than its texture, a compressed mask (the build stops at it), a color the texture's panoply does not define, or a
+  variant written into a file that cannot be read back (a grey source written as a TGA of 8 bits) makes no variant the
+  game gets: the view shows the placeholder checks there, and the state says why. `panoply_maker` ends on a texture it cannot color (its
   errors stop the process), so the textures its folder lists after that one get no colors from the build either: the
   message of the texture says so; the view still shows their colors. The HLS bank, the game's other route (a small DXTC
   copy colored as it loads, for the distance), is not shown.

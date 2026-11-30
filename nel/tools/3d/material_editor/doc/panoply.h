@@ -239,6 +239,8 @@ struct SPanoplyVariantJob
 	std::vector<NLPANOPLY::CColorModifier> Modifiers;
 	/// The file panoply_maker writes for it ("fy_hom_armor01_torse_c1_FY_U3.tga").
 	QString FileName;
+	/// output_format is png: the file is a PNG (else a TGA, whatever the extension).
+	bool OutputPng = false;
 };
 
 /// The variant of a texture for a choice; false with the reason when the choice names a color the panoply of the
@@ -246,8 +248,10 @@ struct SPanoplyVariantJob
 bool makePanoplyVariantJob(const STexturePanoply &texture, const TPanoplyChoice &choice, SPanoplyVariantJob &job, QString &error);
 
 /// The variant as panoply_maker writes it before it is compressed: the source and its masks read as panoply_maker
-/// reads them, the color modifiers applied (NLPANOPLY::buildVariant), half its size in the d4 folder. RGBA. False
-/// with the reason (a file that cannot be read, a mask of another size than its texture, a texture of one channel).
+/// reads them, the color modifiers applied (NLPANOPLY::buildVariant), half its size in the d4 folder, written as
+/// panoply_maker writes it (TGA or PNG at the depth of the source: 16 bits lose the alpha and keep 5 bits a color, mip
+/// levels go) and read back as the map process reads it to compress it. False with the reason (a file that cannot be
+/// read, a mask of another size than its texture, a file of its colors that cannot be read back).
 bool computePanoplyVariant(const SPanoplyVariantJob &job, NLMISC::CBitmap &result, QString &error);
 
 } /* namespace NLMTLDOC */

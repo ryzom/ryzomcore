@@ -38,6 +38,7 @@
 #include <nel/misc/bitmap.h>
 #include <nel/misc/config_file.h>
 #include <nel/misc/file.h>
+#include <nel/misc/mem_stream.h>
 #include <nel/pipeline/asset_paths.h>
 
 #include <algorithm>
@@ -985,6 +986,292 @@ TEST(CUTMtledDocPanoply, theVariantsAreThePicturesPanoplyMakerWrites)
 	// skin x user 32 twice, user 8, skin x hair 24, skin x eyes 32
 	EXPECT_EQ(variants, 128);
 	EXPECT_EQ(compared, written.size());
+#endif
+}
+
+namespace {
+
+/// A TGA of size x size pixels of a pattern: true color at 16, 24 or 32 bits or grey at 8, in packets of runs and
+/// raw pixels when rle is set.
+QByteArray tgaPicture(int size, int depth, bool rle, int seed)
+{
+	const bool grey = depth == 8;
+	QByteArray file(18, '\0');
+	file[2] = (char)(grey ? (rle ? 11 : 3) : (rle ? 10 : 2));
+	file[12] = (char)(size & 0xff);
+	file[13] = (char)(size >> 8);
+	file[14] = (char)(size & 0xff);
+	file[15] = (char)(size >> 8);
+	file[16] = (char)depth;
+	file[17] = (char)(depth == 32 ? 8 : 0);
+	const auto pixel = [&](int x, int y) {
+		QByteArray bytes;
+		const int r = (x * 7 + seed * 31) & 0xff, g = (y * 9 + seed * 17) & 0xff, b = ((x ^ y) * 5 + seed) & 0xff, a = (x * y + seed * 3) & 0xff;
+		if (grey)
+			bytes += (char)((r + g + b) / 3);
+		else if (depth == 16)
+		{
+			const int v = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3) | 0x8000;
+			bytes += (char)(v & 0xff);
+			bytes += (char)(v >> 8);
+		}
+		else
+		{
+			bytes += (char)b;
+			bytes += (char)g;
+			bytes += (char)r;
+			if (depth == 32)
+				bytes += (char)a;
+		}
+		return bytes;
+	};
+	for (int y = 0; y < size; ++y)
+	{
+		if (!rle)
+		{
+			for (int x = 0; x < size; ++x)
+				file += pixel(x, y);
+			continue;
+		}
+		// a run of four pixels of the first, then the others raw
+		file += (char)(0x80 | 3);
+		file += pixel(0, y);
+		file += (char)(size - 4 - 1);
+		for (int x = 4; x < size; ++x)
+			file += pixel(x, y);
+	}
+	return file;
+}
+
+/// A DDS of size x size pixels in DXT1 or DXT5 blocks of a pattern, with mip levels.
+QByteArray ddsPicture(int size, bool dxt5, int mips, int seed)
+{
+	QByteArray file("DDS ");
+	quint32 header[31] = {};
+	header[0] = 124;
+	header[1] = 0x1 | 0x2 | 0x4 | 0x1000 | 0x20000 | 0x80000;
+	header[2] = (quint32)size;
+	header[3] = (quint32)size;
+	header[4] = (quint32)(size * size / (dxt5 ? 1 : 2));
+	header[6] = (quint32)mips;
+	header[18] = 32;
+	header[19] = 0x4;
+	header[20] = dxt5 ? 0x35545844 : 0x31545844;
+	header[26] = 0x1000 | 0x400000 | 0x8;
+	for (quint32 v : header)
+		for (int i = 0; i < 4; ++i)
+			file += (char)((v >> (8 * i)) & 0xff);
+	int side = size;
+	for (int m = 0; m < mips; ++m)
+	{
+		const int blocks = std::max(1, side / 4);
+		for (int i = 0; i < blocks * blocks; ++i)
+		{
+			const int v = i * 37 + seed * 101 + m * 13;
+			if (dxt5)
+			{
+				file += (char)((v * 3) & 0xff);
+				file += (char)((v * 7 + 64) & 0xff);
+				for (int k = 0; k < 6; ++k)
+					file += (char)((v * (k + 5)) & 0xff);
+			}
+			const quint16 c0 = (quint16)(v * 2311 + 7), c1 = (quint16)(v * 977 + 3);
+			file += (char)(c0 & 0xff);
+			file += (char)(c0 >> 8);
+			file += (char)(c1 & 0xff);
+			file += (char)(c1 >> 8);
+			for (int k = 0; k < 4; ++k)
+				file += (char)((v * (k + 3) + k * 85) & 0xff);
+		}
+		side = std::max(1, side / 2);
+	}
+	return file;
+}
+
+/// A PNG of the pattern at a depth (8 grey, 16 grey and alpha, 24, 32), as CBitmap writes it.
+QByteArray pngPicture(int size, int depth, int seed)
+{
+	NLMISC::CBitmap bitmap;
+	bitmap.resize(size, size, NLMISC::CBitmap::RGBA);
+	NLMISC::CRGBA *pixels = (NLMISC::CRGBA *)&bitmap.getPixels()[0];
+	for (int y = 0; y < size; ++y)
+		for (int x = 0; x < size; ++x)
+			pixels[y * size + x] = NLMISC::CRGBA((uint8)(x * 7 + seed * 31), (uint8)(y * 9 + seed * 17), (uint8)((x ^ y) * 5 + seed), (uint8)(x * y + seed * 3));
+	NLMISC::CMemStream stream(false);
+	bitmap.writePNG(stream, depth);
+	return QByteArray((const char *)stream.buffer(), (int)stream.length());
+}
+
+} // namespace
+
+TEST(CUTMtledDocPanoply, theVariantsOfEveryFormatAreThoseOfTheBuild)
+{
+#ifndef MTLED_PANOPLY_MAKER_EXE
+	GTEST_SKIP() << "panoply_maker is not built (it needs squish)";
+#else
+	MTLEDTEST::CScratchDir scratch("mtled_panoply_formats");
+	const QString work = QString::fromStdString(scratch.dir());
+	const QString textures = work + "textures", masks = work + "masks";
+	// the sources, and a mask of another kind for each (RGB, RGBA, grey; TGA and PNG)
+	struct SInput
+	{
+		const char *Name;
+		QByteArray Source;
+		const char *Mask;
+		QByteArray MaskPicture;
+	};
+	const int size = 32;
+	const SInput inputs[] = {
+		{ "s16.tga", tgaPicture(size, 16, false, 1), "s16_user.tga", tgaPicture(size, 24, false, 11) },
+		{ "s24.tga", tgaPicture(size, 24, false, 2), "s24_user.tga", tgaPicture(size, 32, false, 12) },
+		{ "s32.tga", tgaPicture(size, 32, false, 3), "s32_user.tga", tgaPicture(size, 8, false, 13) },
+		{ "s8.tga", tgaPicture(size, 8, false, 4), "s8_user.tga", tgaPicture(size, 8, true, 14) },
+		{ "srle.tga", tgaPicture(size, 24, true, 5), "srle_user.tga", pngPicture(size, 8, 15) },
+		{ "p8.png", pngPicture(size, 8, 6), "p8_user.png", pngPicture(size, 24, 16) },
+		{ "p16.png", pngPicture(size, 16, 7), "p16_user.png", pngPicture(size, 32, 17) },
+		{ "p24.png", pngPicture(size, 24, 8), "p24_user.png", tgaPicture(size, 32, true, 18) },
+		{ "p32.png", pngPicture(size, 32, 9), "p32_user.png", pngPicture(size, 16, 19) },
+		// compressed, with mip levels: the build writes the first level only, at 24 bits for DXT1 and 32 for DXT5; their
+		// masks would be compressed pictures too, at which the build stops (below), so these have none
+		{ "d1.dds", ddsPicture(size, false, 3, 10), nullptr, QByteArray() },
+		{ "d5.dds", ddsPicture(size, true, 2, 30), nullptr, QByteArray() },
+	};
+	for (const SInput &input : inputs)
+	{
+		writeFile(textures + "/" + input.Name, input.Source);
+		if (input.Mask)
+			writeFile(masks + "/" + input.Mask, input.MaskPicture);
+	}
+	const QByteArray colors = "mask_extensions = { \"user\" };\nbitmap_extensions = { \"tga\", \"png\", \"dds\" };\n"
+	                          "user_hues = { 30, 212 };\nuser_lightness = { 0.1, -0.1 };\nuser_saturations = { 0.2, 0.3 };\n"
+	                          "user_luminosities = { -10, 5 };\nuser_constrasts = { 10, -5 };\nuser_color_id = { \"U1\", \"U2\" };\n";
+	int compared = 0, unreadable = 0;
+	for (const char *format : { "tga", "png" })
+	{
+		const QString out = work + "out_" + format;
+		for (const QString &dir : { out + "/map", out + "/hls", out + "/cache" })
+			QDir().mkpath(dir);
+		const QByteArray config = colors + "output_format = \"" + format + "\";\n";
+		QByteArray cfg = "\n// CURRENT PANOPLY CONFIGURATION\n\n";
+		cfg += "input_path = \"" + textures.toUtf8() + "\";\nadditionnal_paths = \"" + masks.toUtf8() + "\";\noutput_path = \"" + (out + "/map").toUtf8()
+		    + "\";\nhls_info_path = \"" + (out + "/hls").toUtf8() + "\";\ncache_path = \"" + (out + "/cache").toUtf8() + "\";\n\n";
+		cfg += config;
+		writeFile(out + "/current_panoply.cfg", cfg);
+		QProcess maker;
+		maker.setWorkingDirectory(out);
+		maker.setProcessChannelMode(QProcess::MergedChannels);
+		maker.start(QString::fromUtf8(MTLED_PANOPLY_MAKER_EXE), QStringList() << out + "/current_panoply.cfg");
+		ASSERT_TRUE(maker.waitForStarted(30000));
+		ASSERT_TRUE(maker.waitForFinished(300000));
+		ASSERT_EQ(maker.exitCode(), 0) << QString::fromUtf8(maker.readAll().right(3000)).toStdString();
+
+		std::vector<SPanoplyConfigFile> files(1);
+		files[0].Name = "c.cfg";
+		files[0].Text = config;
+		std::shared_ptr<SPanoplyEntry> entry(new SPanoplyEntry());
+		QString error;
+		ASSERT_TRUE(parsePanoplyConfig(files, entry->Config, error)) << error.toStdString();
+		entry->Source = "test";
+		entry->TextureFolder = QDir::cleanPath(textures);
+		entry->MaskFolder = QDir::cleanPath(masks);
+		entry->Usable = true;
+		SPanoplySettings settings;
+		settings.Entries.push_back(entry);
+		CPanoplyListings listings;
+		for (const SInput &input : inputs)
+		{
+			const STexturePanoply texture = texturePanoply(settings, QDir::cleanPath(textures + "/" + input.Name), listings);
+			ASSERT_TRUE(texture.covered()) << input.Name;
+			ASSERT_EQ(texture.Masks.size(), input.Mask ? 1u : 0u) << input.Name;
+			for (const char *color : { "U1", "U2" })
+			{
+				TPanoplyChoice choice;
+				choice["user"] = color;
+				SPanoplyVariantJob job;
+				ASSERT_TRUE(makePanoplyVariantJob(texture, choice, job, error)) << error.toStdString();
+				NLMISC::CBitmap mine;
+				const bool mineOk = computePanoplyVariant(job, mine, error);
+				// the file the build writes, read as the map process reads it to compress it
+				NLMISC::CBitmap theirs;
+				bool theirsOk = false;
+				NLMISC::CIFile stream;
+				if (stream.open((out + "/map/" + job.FileName).toUtf8().constData()))
+				{
+					try
+					{
+						theirsOk = theirs.load(stream) != 0 && theirs.getWidth() > 0;
+					}
+					catch (const std::exception &)
+					{
+						theirsOk = false;
+					}
+				}
+				EXPECT_EQ(mineOk, theirsOk) << format << " " << input.Name << " " << color << ": " << error.toStdString();
+				if (!mineOk || !theirsOk)
+				{
+					++unreadable;
+					continue;
+				}
+				mine.convertToType(NLMISC::CBitmap::RGBA);
+				theirs.convertToType(NLMISC::CBitmap::RGBA);
+				ASSERT_EQ(mine.getWidth(), theirs.getWidth()) << format << " " << input.Name;
+				ASSERT_EQ(mine.getHeight(), theirs.getHeight()) << format << " " << input.Name;
+				int differing = 0;
+				for (uint i = 0; i < mine.getPixels().size(); i += 4)
+					differing += memcmp(&mine.getPixels()[i], &theirs.getPixels()[i], 4) != 0 ? 1 : 0;
+				EXPECT_EQ(differing, 0) << format << " " << input.Name << " " << color;
+				++compared;
+			}
+		}
+	}
+	std::cout << compared << " variants of 11 sources in two output formats equal to the build's files, " << unreadable << " the build cannot read back" << std::endl;
+	EXPECT_GE(compared, 38);
+
+	// a compressed mask: the build stops at it, the editor says so
+	{
+		const QString stop = work + "stop";
+		writeFile(stop + "/textures/c.dds", ddsPicture(size, false, 1, 50));
+		writeFile(stop + "/masks/c_user.dds", ddsPicture(size, true, 1, 60));
+		for (const QString &dir : { stop + "/map", stop + "/hls", stop + "/cache" })
+			QDir().mkpath(dir);
+		const QByteArray config = colors + "output_format = \"tga\";\n";
+		QByteArray cfg = "\n// CURRENT PANOPLY CONFIGURATION\n\n";
+		cfg += "input_path = \"" + (stop + "/textures").toUtf8() + "\";\nadditionnal_paths = \"" + (stop + "/masks").toUtf8() + "\";\noutput_path = \""
+		    + (stop + "/map").toUtf8() + "\";\nhls_info_path = \"" + (stop + "/hls").toUtf8() + "\";\ncache_path = \"" + (stop + "/cache").toUtf8() + "\";\n\n";
+		cfg += config;
+		writeFile(stop + "/current_panoply.cfg", cfg);
+		QProcess maker;
+		maker.setWorkingDirectory(stop);
+		maker.setProcessChannelMode(QProcess::MergedChannels);
+		maker.start(QString::fromUtf8(MTLED_PANOPLY_MAKER_EXE), QStringList() << stop + "/current_panoply.cfg");
+		ASSERT_TRUE(maker.waitForStarted(30000));
+		ASSERT_TRUE(maker.waitForFinished(300000));
+		EXPECT_NE(maker.exitCode(), 0);
+		EXPECT_FALSE(QFileInfo::exists(stop + "/map/c_U1.tga"));
+
+		std::vector<SPanoplyConfigFile> files(1);
+		files[0].Name = "c.cfg";
+		files[0].Text = config;
+		std::shared_ptr<SPanoplyEntry> entry(new SPanoplyEntry());
+		QString error;
+		ASSERT_TRUE(parsePanoplyConfig(files, entry->Config, error)) << error.toStdString();
+		entry->Source = "test";
+		entry->TextureFolder = QDir::cleanPath(stop + "/textures");
+		entry->MaskFolder = QDir::cleanPath(stop + "/masks");
+		entry->Usable = true;
+		SPanoplySettings settings;
+		settings.Entries.push_back(entry);
+		CPanoplyListings listings;
+		const STexturePanoply texture = texturePanoply(settings, QDir::cleanPath(stop + "/textures/c.dds"), listings);
+		ASSERT_EQ(texture.Masks.size(), 1u);
+		TPanoplyChoice choice;
+		choice["user"] = "U1";
+		SPanoplyVariantJob job;
+		ASSERT_TRUE(makePanoplyVariantJob(texture, choice, job, error)) << error.toStdString();
+		NLMISC::CBitmap mine;
+		EXPECT_FALSE(computePanoplyVariant(job, mine, error));
+		EXPECT_TRUE(error.contains("is a compressed picture, which cannot be read as a mask")) << error.toStdString();
+	}
 #endif
 }
 

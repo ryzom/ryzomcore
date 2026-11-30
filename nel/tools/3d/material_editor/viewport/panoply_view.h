@@ -109,7 +109,7 @@ public:
 		QString Variant;
 		enum TState
 		{
-			/// Shown as it is: no masks, the panoply off, or the editor does not show its colors (Reason).
+			/// Shown as it is: the panoply colors off, or the editor does not show its colors (Reason).
 			Source,
 			/// Its variant is being calculated.
 			Calculating,

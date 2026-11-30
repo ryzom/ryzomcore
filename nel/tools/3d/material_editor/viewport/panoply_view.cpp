@@ -336,7 +336,9 @@ void CPanoplyView::rebuildWanted()
 		for (const QString &key : m_Order)
 		{
 			const NLMTLDOC::STexturePanoply &texture = m_Textures[key];
-			if (!texture.covered() || texture.Masks.empty())
+			// a texture without masks too: the build writes it as it writes the variants (at the depth of its source, the
+			// first mip level, half its size in the d4 folder)
+			if (!texture.covered())
 				continue;
 			SWanted wanted;
 			QString error;
@@ -509,9 +511,7 @@ std::vector<CPanoplyView::STexture> CPanoplyView::textures() const
 		for (const NLMTLDOC::STexturePanoply::SMask &mask : texture.Masks)
 			t.Masks << QString::fromStdString(texture.Entry->Config.Masks[mask.Index].MaskExt);
 		std::map<QString, SWanted>::const_iterator wanted = m_Wanted.find(key);
-		if (texture.Masks.empty())
-			t.Reason = "It has no masks: the panoply writes it as it is.";
-		else if (wanted == m_Wanted.end())
+		if (wanted == m_Wanted.end())
 			t.Reason = "The panoply colors are off.";
 		else if (!wanted->second.Error.isEmpty())
 		{
@@ -585,8 +585,6 @@ QString CPanoplyView::textureNote(const QString &file) const
 	QString note;
 	if (!texture.covered())
 		note = texture.Problem.isEmpty() ? QString() : QString("Panoply colors: shown as it is. %1").arg(texture.Problem);
-	else if (texture.Masks.empty())
-		note = "Panoply colors: it has no masks, so the build writes it as it is.";
 	else
 	{
 		std::map<QString, SWanted>::const_iterator wanted = m_Wanted.find(key);
@@ -597,6 +595,8 @@ QString CPanoplyView::textureNote(const QString &file) const
 			note = QString("Panoply colors: magenta checks. %1").arg(wanted->second.Error);
 		else if (failure != m_Failed.end())
 			note = QString("Panoply colors: magenta checks. %1").arg(failure->second);
+		else if (m_Cache.count(wanted->second.VariantKey) && texture.Masks.empty())
+			note = QString("Panoply colors: it has no masks; shown as %1, as the build writes it in every color.").arg(wanted->second.Job.FileName);
 		else if (m_Cache.count(wanted->second.VariantKey))
 			note = QString("Panoply colors: shown as %1, as the build writes it.").arg(wanted->second.Job.FileName);
 		else
