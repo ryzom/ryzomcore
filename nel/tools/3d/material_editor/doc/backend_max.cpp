@@ -1479,6 +1479,9 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 	const PIPELINE::MAX::CMaxDocument::SSaveReport &report = fresh.lastSaveReport();
 	if (report.Backup == PIPELINE::MAX::CMaxDocument::SSaveReport::BackupReplaced)
 		m_SaveNotes << QString("The backup '%1' was not a complete file: it holds the file as it was before this save now.").arg(fromUtf8(report.BackupPath));
+	// The file other scenes reference is the one written now: its cached scene goes whatever its size and
+	// time say (a save within the same second, of the same size, would keep the old one)
+	MAXSHAPE::dropCachedScene(path);
 	PMAXLOAD::SLoadedMax view;
 	if (PMAXLOAD::loadMaxFile(path, view))
 	{
