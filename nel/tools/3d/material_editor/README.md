@@ -287,8 +287,14 @@ What each kind of file allows:
   material of the wire colour for each of its materials (in the pass of that material, from the same
   sides; swapped in for the drawing, so that the values the instance's animations write stay in its own
   materials); a model without a material list (water) draws its own lines when the edges are alone and
-  none over the surfaces. Over the surfaces the edges are dark and drawn a thousandth of the depth range
-  nearer (`CMaterial::setZBias`), so that they win over their triangles also at grazing angles; alone they
+  none over the surfaces. Over the surfaces the edges are dark and drawn nearer by half a percent of their
+  distance to the eye (5 mm at a metre, 5 cm at ten): the frustum of that drawing is the view's made larger
+  by that part, which keeps every point on its pixel (a perspective projection is the same for a scene
+  scaled about the eye) and gives it the depth of a point that much nearer. They win over their own
+  triangles face on and at grazing angles (down to about 10 degrees in a view 600 pixels high), and a
+  surface hides the edges of what is more than that part of the distance behind it, close up as from afar
+  (a step of the depth range, as `CMaterial::setZBias` makes, would grow with the square of the distance:
+  with the camera inside a building, the edges of rooms metres behind a wall would show). Alone they
   are lighter than a dark background, darker than a light one, those at the back seen through, and the grid
   goes with them.
 - The Textures switch (View > Textures, `SViewportOptions::Textures`, `viewport/textures`; `display_modes.h`):

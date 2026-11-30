@@ -61,9 +61,11 @@
 #include <nel/3d/texture_cube.h>
 #include <nel/3d/texture_mem.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <functional>
+#include <map>
 #include <iostream>
 
 #include <gtest/gtest.h>
@@ -168,8 +170,8 @@ CMaterialParams texturedParams(const char *name, const char *file)
 class CDisplayFixture
 {
 public:
-	explicit CDisplayFixture(TViewportDriver driver)
-	    : m_Window(s_Size, s_Size)
+	explicit CDisplayFixture(TViewportDriver driver, uint32 size = s_Size)
+	    : m_Window(size, size)
 	    , Document(m_Scratch.filePath("project/graphics/model.max"))
 	    , Binding(&Core)
 	{
@@ -179,7 +181,8 @@ public:
 		if (!m_Window.isValid())
 			Error = "the hidden window could not be made";
 		else
-			Ready = Core.init(driver, m_Window.child(), s_Size, s_Size, Error);
+			Ready = Core.init(driver, m_Window.child(), size, size, Error);
+		Size = size;
 		Graphics = m_Scratch.filePath("project/graphics");
 		QString error;
 		Document.setGraphicsFolder(Graphics, QStringList() << "textures", error);
@@ -213,7 +216,7 @@ public:
 		if (!Core.render(false))
 			return false;
 		Core.readBack(bitmap);
-		return bitmap.getWidth() == s_Size && bitmap.getHeight() == s_Size;
+		return bitmap.getWidth() == Size && bitmap.getHeight() == Size;
 	}
 
 	QPoint pixelOf(const NLMISC::CVector &world)
@@ -221,18 +224,19 @@ public:
 		Core.updateFrustum();
 		const NLMISC::CMatrix view = Core.navigation().getViewMatrix().inverted();
 		const NLMISC::CVector p = Core.frustum().project(view * world);
-		return QPoint((int)(p.x * (float)s_Size), (int)((1.f - p.y) * (float)s_Size));
+		return QPoint((int)(p.x * (float)Size), (int)((1.f - p.y) * (float)Size));
 	}
 
 	/// The camera on the axis -Y, looking at the origin from a distance.
-	void lookFromFront(float distance)
+	void lookFromFront(float distance, float targetDistance = -1.f)
 	{
 		NLMISC::CMatrix camera;
 		camera.identity();
 		camera.setRot(NLMISC::CVector::I, NLMISC::CVector::J, NLMISC::CVector::K, true);
 		camera.setPos(NLMISC::CVector(0.f, -distance, 0.f));
 		Core.navigation().setMatrix(camera);
-		Core.navigation().setTarget(NLMISC::CVector::Null);
+		// the target at the origin, or nearer on the line of sight (the near plane follows the target distance)
+		Core.navigation().setTarget(NLMISC::CVector(0.f, targetDistance < 0.f ? 0.f : targetDistance - distance, 0.f));
 		Core.updateFrustum();
 	}
 
@@ -256,6 +260,7 @@ public:
 	CMemoryDocument Document;
 	CSceneBinding Binding;
 	QString Graphics;
+	uint32 Size = s_Size;
 	TViewportDriver Driver = ViewportOpenGl;
 	bool Ready = false;
 	std::string Error;
@@ -832,6 +837,151 @@ void theWireframeShowsTheTriangles(TViewportDriver driver)
 #endif
 }
 
+/// The pixels of a colour in the disk of a ball of the scene, as it is seen (a margin of a few pixels inside its edge).
+int countInBall(CDisplayFixture &f, const NLMISC::CBitmap &frame, const NLMISC::CVector &centre, float radius, const NLMISC::CRGBA &colour)
+{
+	const QPoint middle = f.pixelOf(centre), side = f.pixelOf(centre + NLMISC::CVector(radius, 0.f, 0.f));
+	const int r = side.x() - middle.x();
+	return countInDisk(frame, QRect(middle.x() - r, middle.y() - r, 2 * r + 1, 2 * r + 1), 3, colour);
+}
+
+/// The places along a line of the scene, from 15 % to 85 % of it, where no pixel of a colour is within a pixel of it: the
+/// gaps of an edge drawn there.
+int gapsAlong(CDisplayFixture &f, const NLMISC::CBitmap &frame, const NLMISC::CVector &from, const NLMISC::CVector &to, const NLMISC::CRGBA &colour)
+{
+	const QPoint a = f.pixelOf(from), b = f.pixelOf(to);
+	const int steps = std::max(std::abs(b.x() - a.x()), std::abs(b.y() - a.y()));
+	int gaps = 0;
+	for (int i = steps * 15 / 100; i <= steps * 85 / 100; ++i)
+	{
+		const int x = a.x() + (b.x() - a.x()) * i / std::max(steps, 1), y = a.y() + (b.y() - a.y()) * i / std::max(steps, 1);
+		gaps += countColour(frame, QRect(x - 1, y - 1, 3, 3), colour, 6) == 0 ? 1 : 0;
+	}
+	return gaps;
+}
+
+/// The places along the edges of a ball of the scene (buildSphereMesh at a place) where no pixel of a colour is within a
+/// pixel: from a quarter to three quarters of every edge whose triangles all face the camera at more than minAngle degrees
+/// to the line of sight (and less than maxAngle). checked counts the places looked at.
+int gapsOnBallEdges(CDisplayFixture &f, const NLMISC::CBitmap &frame, const NLMISC::CVector &centre, float radius, uint slices, uint stacks, const NLMISC::CRGBA &colour,
+    float minAngle, float maxAngle, int &checked)
+{
+	SSphereGeometry ball;
+	buildSphereGeometry(radius, slices, stacks, ball);
+	const NLMISC::CVector eye = f.Core.navigation().getViewMatrix().getPos();
+	std::map<std::pair<uint32, uint32>, std::vector<size_t>> edges;
+	const size_t triangles = ball.Indices.size() / 3;
+	for (size_t t = 0; t < triangles; ++t)
+	{
+		for (uint k = 0; k < 3; ++k)
+		{
+			const uint32 a = ball.Indices[t * 3 + k], b = ball.Indices[t * 3 + (k + 1) % 3];
+			edges[std::make_pair(std::min(a, b), std::max(a, b))].push_back(t);
+		}
+	}
+	const auto facing = [&](size_t t) {
+		const NLMISC::CVector middle = (ball.Positions[ball.Indices[t * 3]] + ball.Positions[ball.Indices[t * 3 + 1]] + ball.Positions[ball.Indices[t * 3 + 2]]) / 3.f;
+		// the angle between the surface and the line of sight: 90 degrees face on
+		const float sine = middle.normed() * (eye - (centre + middle)).normed();
+		const float angle = asinf(std::max(-1.f, std::min(1.f, sine))) * 180.f / (float)NLMISC::Pi;
+		return angle >= minAngle && angle < maxAngle;
+	};
+	int gaps = 0;
+	checked = 0;
+	for (const std::pair<const std::pair<uint32, uint32>, std::vector<size_t>> &edge : edges)
+	{
+		if (!std::all_of(edge.second.begin(), edge.second.end(), facing))
+			continue;
+		const QPoint a = f.pixelOf(centre + ball.Positions[edge.first.first]), b = f.pixelOf(centre + ball.Positions[edge.first.second]);
+		const int steps = std::max(std::abs(b.x() - a.x()), std::abs(b.y() - a.y()));
+		for (int i = steps / 4; i <= steps * 3 / 4 && steps >= 4; ++i)
+		{
+			const int x = a.x() + (b.x() - a.x()) * i / steps, y = a.y() + (b.y() - a.y()) * i / steps;
+			++checked;
+			gaps += countColour(frame, QRect(x - 1, y - 1, 3, 3), colour, 6) == 0 ? 1 : 0;
+		}
+	}
+	return gaps;
+}
+
+/// The edges over the surfaces hide behind them as the surfaces do, framed and close up: a wall hides the edges of a ball
+/// half a metre behind it and of one 5 cm behind it, and shows its own; close up the camera is inside the scene (two balls
+/// far at its sides), where the near plane is a hundredth of the distance to the target. The edges between the triangles
+/// of a ball, which face the camera at every angle, are unbroken.
+void theWireframeOverTheSurfacesHidesWhatIsBehind(TViewportDriver driver)
+{
+#ifdef NL_OS_WINDOWS
+	NLMISC::CRGBA dark;
+	{
+		CDisplayFixture f(driver, 512);
+		DISPLAY_OR_SKIP(f);
+		const TMaterialId grey = f.Document.addMaterial(flatParams("grey", CColorF(0.6f, 0.6f, 0.6f)));
+		NLMISC::CMatrix wall;
+		wall.identity();
+		wall.scale(3.f);
+		// the wall spans -1.5 to 1.5 in x and z, at y = 0; its diagonal runs from (-1.5, 1.5) to (1.5, -1.5) in x and z
+		f.Document.addNode("wall", buildQuadMesh(), wall, std::vector<TMaterialId>(1, grey));
+		const float radius = 0.4f;
+		const NLMISC::CVector farBall(0.7f, 0.5f + radius, 0.7f), nearBall(-0.7f, 0.05f + radius, -0.7f);
+		NLMISC::CMatrix matrix;
+		matrix.identity();
+		matrix.setPos(farBall);
+		f.Document.addNode("half a metre behind", buildSphereMesh(radius, 24, 12, testObjectMaterial()), matrix, std::vector<TMaterialId>(1, grey));
+		matrix.setPos(nearBall);
+		f.Document.addNode("5 cm behind", buildSphereMesh(radius, 24, 12, testObjectMaterial()), matrix, std::vector<TMaterialId>(1, grey));
+		f.Binding.setDocument(&f.Document);
+		f.setOptions([](SViewportOptions &o) { o.Surface = SurfaceShadedWire; });
+		dark = CViewportCore::wireColour(f.Core.options().Background, true);
+		const NLMISC::CVector diagonalFrom(-1.5f, 0.f, 1.5f), diagonalTo(1.5f, 0.f, -1.5f);
+		const auto check = [&](const char *name) {
+			SCOPED_TRACE(name);
+			NLMISC::CBitmap frame;
+			ASSERT_TRUE(f.frame(frame));
+			f.save(frame, name);
+			EXPECT_EQ(countInBall(f, frame, farBall, radius, dark), 0) << "the edges of the ball half a metre behind the wall";
+			EXPECT_EQ(countInBall(f, frame, nearBall, radius, dark), 0) << "the edges of the ball 5 cm behind the wall";
+			EXPECT_EQ(gapsAlong(f, frame, diagonalFrom, diagonalTo, dark), 0) << "the wall's own edge";
+		};
+		// framed from outside the scene
+		f.lookFromFront(6.f);
+		check("wire_framed");
+		// close up: 3 m from the wall, the target a metre ahead, the camera inside the scene
+		matrix.setPos(NLMISC::CVector(-25.f, 0.f, 0.f));
+		f.Document.addNode("far left", buildSphereMesh(0.2f, 8, 4, testObjectMaterial()), matrix, std::vector<TMaterialId>(1, grey));
+		matrix.setPos(NLMISC::CVector(25.f, 0.f, 0.f));
+		f.Document.addNode("far right", buildSphereMesh(0.2f, 8, 4, testObjectMaterial()), matrix, std::vector<TMaterialId>(1, grey));
+		f.Binding.setDocument(&f.Document);
+		f.setOptions([](SViewportOptions &o) { o.Surface = SurfaceShadedWire; });
+		f.lookFromFront(3.f, 1.f);
+		EXPECT_LT(f.Core.frustum().Near, 0.02f) << "the near plane of a camera inside the scene";
+		check("wire_close");
+	}
+
+	// a ball, whose triangles are seen at every angle to the line of sight: the edges between them are not broken by their
+	// depth down to 10 degrees (with no offset about a sixth of their length is, face on too). One view at a time: the
+	// Direct3D driver counts its index buffers for the whole process and stops at its release while another of its devices
+	// holds some.
+	CDisplayFixture g(driver, 512);
+	DISPLAY_OR_SKIP(g);
+	const TMaterialId round = g.Document.addMaterial(flatParams("grey", CColorF(0.6f, 0.6f, 0.6f)));
+	NLMISC::CMatrix origin;
+	origin.identity();
+	g.Document.addNode("ball", buildSphereMesh(0.5f, 16, 8, testObjectMaterial()), origin, std::vector<TMaterialId>(1, round));
+	g.Binding.setDocument(&g.Document);
+	g.setOptions([](SViewportOptions &o) { o.Surface = SurfaceShadedWire; });
+	g.lookFromFront(1.6f);
+	NLMISC::CBitmap frame;
+	ASSERT_TRUE(g.frame(frame));
+	g.save(frame, "wire_grazing");
+	int checked = 0;
+	EXPECT_EQ(gapsOnBallEdges(g, frame, NLMISC::CVector::Null, 0.5f, 16, 8, dark, 10.f, 91.f, checked), 0) << "the edges between triangles seen at 10 degrees or more";
+	EXPECT_GT(checked, 600);
+#else
+	(void)driver;
+	GTEST_SKIP() << "the hidden native window of this test is made for Windows only";
+#endif
+}
+
 /// A quad mapped once with a texture: the checker's cells across it follow the size of the texture, square in texels; the
 /// textures off show the material's colour; the document and the samples are untouched.
 void theCheckerHasTheSizeOfTheTexture(TViewportDriver driver)
@@ -974,6 +1124,9 @@ TEST(CUTMtledDisplay, outlineCutOutDirect3d) { theOutlineFollowsTheCutOutsOfATex
 TEST(CUTMtledDisplay, wireframeLegacyOpenGl) { theWireframeShowsTheTriangles(ViewportOpenGl); }
 TEST(CUTMtledDisplay, wireframeOpenGl3) { theWireframeShowsTheTriangles(ViewportOpenGl3); }
 TEST(CUTMtledDisplay, wireframeDirect3d) { theWireframeShowsTheTriangles(ViewportDirect3d); }
+TEST(CUTMtledDisplay, wireframeDepthLegacyOpenGl) { theWireframeOverTheSurfacesHidesWhatIsBehind(ViewportOpenGl); }
+TEST(CUTMtledDisplay, wireframeDepthOpenGl3) { theWireframeOverTheSurfacesHidesWhatIsBehind(ViewportOpenGl3); }
+TEST(CUTMtledDisplay, wireframeDepthDirect3d) { theWireframeOverTheSurfacesHidesWhatIsBehind(ViewportDirect3d); }
 TEST(CUTMtledDisplay, checkerLegacyOpenGl) { theCheckerHasTheSizeOfTheTexture(ViewportOpenGl); }
 TEST(CUTMtledDisplay, checkerOpenGl3) { theCheckerHasTheSizeOfTheTexture(ViewportOpenGl3); }
 TEST(CUTMtledDisplay, checkerDirect3d) { theCheckerHasTheSizeOfTheTexture(ViewportDirect3d); }
@@ -1009,7 +1162,7 @@ std::vector<quint32> drawingNodes(CEditorFixture &f)
 
 /// The model with some of its nodes selected (the outline) in each display mode, the view's frame alone, and the whole
 /// window once.
-void reviewDisplay(const QString &file, const QString &name, const std::vector<int> &selected)
+void reviewDisplay(const QString &file, const QString &name, const std::vector<int> &selected, bool inside = false)
 {
 	if (corpusGraphics().isEmpty())
 		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
@@ -1055,6 +1208,34 @@ void reviewDisplay(const QString &file, const QString &name, const std::vector<i
 	window->setViewportOptions(options);
 	f.settle(150);
 	EXPECT_TRUE(window->grabWindow().save(QString("%1/%2_window.png").arg(reviewDisplayDir(), name)));
+	// close up on the selection (Frame Selection), the edges over the surfaces and the checker
+	window->frameSelectionAction()->trigger();
+	f.settle(150);
+	EXPECT_TRUE(f.frame().save(QString("%1/%2_close_shaded_wire_checker.png").arg(reviewDisplayDir(), name)));
+	options.Textures = TexturesShown;
+	window->setViewportOptions(options);
+	f.settle(150);
+	EXPECT_TRUE(f.frame().save(QString("%1/%2_close_shaded_wire_textured.png").arg(reviewDisplayDir(), name)));
+	if (inside)
+	{
+		// inside the building at the height of the eyes, looking along +Y, the target a metre ahead
+		CViewportCore &core = window->viewport()->core();
+		NLMISC::CAABBox box;
+		ASSERT_TRUE(core.sceneBounds(box));
+		NLMISC::CMatrix camera;
+		camera.identity();
+		camera.setRot(NLMISC::CVector::I, NLMISC::CVector::J, NLMISC::CVector::K, true);
+		const NLMISC::CVector eye(box.getCenter().x, box.getCenter().y, box.getMin().z + 1.6f);
+		camera.setPos(eye);
+		core.navigation().setMatrix(camera);
+		core.navigation().setTarget(eye + NLMISC::CVector::J);
+		f.settle(150);
+		EXPECT_TRUE(f.frame().save(QString("%1/%2_inside_shaded_wire_textured.png").arg(reviewDisplayDir(), name)));
+		options.Surface = SurfaceShaded;
+		window->setViewportOptions(options);
+		f.settle(150);
+		EXPECT_TRUE(f.frame().save(QString("%1/%2_inside_shaded_textured.png").arg(reviewDisplayDir(), name)));
+	}
 	EXPECT_FALSE(f.active()->isDirty()) << "no display mode is an edit";
 	window->setViewportOptions(start);
 }
@@ -1063,7 +1244,7 @@ void reviewDisplay(const QString &file, const QString &name, const std::vector<i
 
 TEST(CUTMtledReviewDisplay, building)
 {
-	reviewDisplay(NLMTLCORPUS::Building, "building", std::vector<int>(1, 0));
+	reviewDisplay(NLMTLCORPUS::Building, "building", std::vector<int>(1, 0), true);
 }
 
 TEST(CUTMtledReviewDisplay, character)
@@ -1089,5 +1270,5 @@ TEST(CUTMtledReviewDisplay, smokehouse)
 	std::vector<int> two;
 	two.push_back(1);
 	two.push_back(3);
-	reviewDisplay("stuff/fyros/decors/constructions/fy_cn_smokehouse.max", "smokehouse", two);
+	reviewDisplay("stuff/fyros/decors/constructions/fy_cn_smokehouse.max", "smokehouse", two, true);
 }

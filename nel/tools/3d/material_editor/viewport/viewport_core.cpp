@@ -83,11 +83,15 @@ const float s_VerticalFov = (float)(60.0 * NLMISC::Pi / 180.0);
 /// The test object: a ball of a metre.
 const float s_TestObjectRadius = 0.5f;
 
-/// The window depth the wireframe over the surfaces is drawn nearer by, as a fraction of the depth range: the edges of a
-/// triangle win over the triangle also where it is seen at a grazing angle (the drivers offer no offset that follows the
-/// slope of a polygon). The price: a surface less than a few centimetres in front of another, at the distance a building
-/// is framed from (about 15 cm at its back), lets the other's edges show through.
-const float s_WireDepthOffset = 0.001f;
+/// How much nearer the wireframe over the surfaces is drawn, as a part of each point's distance to the eye. The edges are
+/// drawn with the view's frustum made larger by that part: a perspective projection is the same for a scene scaled about
+/// the eye, so every point of an edge stays on its pixel and takes the depth of the point that much nearer on its line of
+/// sight. The offset follows the distance (5 mm at a metre, 5 cm at ten), where a step of window depth would grow with its
+/// square: close up a surface hides the edges of what is behind it as well as from afar. Over a pixel, a polygon seen at
+/// an angle a to the line of sight goes deeper by about (the angle of a pixel) / tan(a) of the distance, the same at any
+/// distance: the edges of a triangle win over it down to about 10 degrees in a view 600 pixels high (the drivers offer no
+/// offset that follows the slope of a polygon).
+const float s_WireDepthScale = 0.005f;
 
 /// The thickness of the selection outline, in pixels at a display scale of 100 %.
 const float s_OutlinePixels = 2.f;
@@ -422,7 +426,7 @@ NLMISC::CRGBA CViewportCore::wireColour(const NLMISC::CRGBA &background, bool ov
 	return dark ? NLMISC::CRGBA(210, 216, 226) : NLMISC::CRGBA(34, 38, 46);
 }
 
-void CViewportCore::updateWireMaterials(SInstance &entry, const std::vector<NL3D::CMaterial> &own, float zBias)
+void CViewportCore::updateWireMaterials(SInstance &entry, const std::vector<NL3D::CMaterial> &own)
 {
 	bool same = entry.Wire.size() == own.size() && entry.WireTexture == (NL3D::ITexture *)m_WireTexture;
 	for (size_t i = 0; same && i < own.size(); ++i)
@@ -433,11 +437,6 @@ void CViewportCore::updateWireMaterials(SInstance &entry, const std::vector<NL3D
 		for (const NL3D::CMaterial &material : own)
 			entry.Wire.push_back(wireMaterial(m_WireTexture, material));
 		entry.WireTexture = m_WireTexture;
-	}
-	for (NL3D::CMaterial &material : entry.Wire)
-	{
-		if (material.getZBias() != zBias)
-			material.setZBias(zBias);
 	}
 }
 
@@ -531,8 +530,6 @@ void CViewportCore::drawWireframe(bool overSurfaces)
 		m_WireTexture = texel;
 		m_WireTextureColour = colour;
 	}
-	// a negative bias is nearer to the camera; NeL divides the bias of a material by the depth of the frustum
-	const float zBias = overSurfaces ? -s_WireDepthOffset * (m_Frustum.Far - m_Frustum.Near) : 0.f;
 	std::vector<std::pair<NL3D::CMeshBaseInstance *, SInstance *>> swapped;
 	std::vector<NL3D::UInstance> hidden;
 	for (std::map<uint32, SInstance>::iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
@@ -552,14 +549,30 @@ void CViewportCore::drawWireframe(bool overSurfaces)
 			}
 			continue;
 		}
-		updateWireMaterials(entry, mesh->Materials, zBias);
+		updateWireMaterials(entry, mesh->Materials);
 		mesh->Materials.swap(entry.Wire);
 		swapped.push_back(std::make_pair(mesh, &entry));
+	}
+	// over the surfaces, nearer by a part of the distance (s_WireDepthScale); the frame's frustum is set again after
+	NL3D::UCamera camera = m_Scene->getCam();
+	if (overSurfaces)
+	{
+		const float scale = 1.f / (1.f - s_WireDepthScale);
+		NL3D::CFrustum nearer = m_Frustum;
+		nearer.Left *= scale;
+		nearer.Right *= scale;
+		nearer.Bottom *= scale;
+		nearer.Top *= scale;
+		nearer.Near *= scale;
+		nearer.Far *= scale;
+		camera.setFrustum(nearer);
 	}
 	NL3D::IDriver *driver = static_cast<NL3D::CDriverUser *>(m_Driver)->getDriver();
 	driver->setPolygonMode(NL3D::IDriver::Line);
 	renderScene(!overSurfaces && m_Options.Grid);
 	driver->setPolygonMode(NL3D::IDriver::Filled);
+	if (overSurfaces)
+		camera.setFrustum(m_Frustum);
 	for (const std::pair<NL3D::CMeshBaseInstance *, SInstance *> &entry : swapped)
 		entry.first->Materials.swap(entry.second->Wire);
 	for (NL3D::UInstance &instance : hidden)
