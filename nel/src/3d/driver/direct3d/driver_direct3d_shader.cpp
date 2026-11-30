@@ -4291,9 +4291,9 @@ uint CFXCache::begin(CShaderDrvInfosD3D *si, CDriverD3D *driver)
 	// The passes recorded are those of the effect they were recorded from. Another effect with the same parameters
 	// (a lightmap material with the factor of its last lightmap black has the parameters of its other lightmaps and
 	// another effect) has passes of its own, and is steady from its first draw
-	if (si != Shader)
+	if (si != m_Shader)
 	{
-		Shader = si;
+		m_Shader = si;
 		Params.Touched = true;
 	}
 	// amortize cost of caching for animated material -> ensure that the parameters don't change for
@@ -4391,7 +4391,7 @@ void CFXCache::reset()
 	Params.reset();
 	Passes.clear();
 	Steadyness = 0;
-	Shader = nullptr;
+	m_Shader = nullptr;
 }
 
 

@@ -611,13 +611,13 @@ public:
 	uint					   NumPasses;
 	// The effect that the parameters are steady for and the passes are recorded from: the effect of a material changes
 	// with how it is drawn (the lightmaps that its factors leave, for one), and nothing else need change with it
-	const CShaderDrvInfosD3D *Shader;
+	const CShaderDrvInfosD3D *m_Shader;
 
 public:
 	CFXCache()
 	    : Steadyness(0)
 	    , NumPasses(0)
-	    , Shader(nullptr)
+	    , m_Shader(nullptr)
 	{
 	}
 	/// Returns the number of passes of the technique of the effect, which the draw applies
