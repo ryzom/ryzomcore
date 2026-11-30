@@ -787,7 +787,7 @@ TEST(CUTMtlTextureSelectDialog, theFoldersOfTheWorkspaceInTheirGroups)
 	EXPECT_EQ(dialog.groups(), QStringList() << QStringLiteral("common/alpha") << QStringLiteral("continents/beta") << QStringLiteral("Texture search paths of nel.cfg"));
 	QTreeWidget *list = dialog.folderList();
 	ASSERT_EQ(list->topLevelItemCount(), 3);
-	EXPECT_EQ(list->topLevelItem(0)->text(1), QStringLiteral("this model's project"));
+	EXPECT_EQ(list->topLevelItem(0)->text(1), QStringLiteral("exports this scene"));
 	EXPECT_TRUE(list->topLevelItem(0)->isExpanded());
 	EXPECT_FALSE(list->topLevelItem(1)->isExpanded()) << "another project stays closed";
 	EXPECT_EQ(list->topLevelItem(1)->text(1), QString());

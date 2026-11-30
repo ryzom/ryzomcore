@@ -1321,7 +1321,7 @@ void CMaterialRollouts::refreshMapButton(uint slot)
 		break;
 	case NLMTL::TexMapUnsupported:
 		button->setMap(fromStd(texture.Name), fromStd(texture.ClassName));
-		button->setError(QString("Texture %1 is a %2, which the exporter does not build: the slot draws nothing.").arg(slot + 1).arg(fromStd(texture.ClassName)));
+		button->setError(QString("Texture %1 is a %2, which is not exported: the slot draws nothing in the game.").arg(slot + 1).arg(fromStd(texture.ClassName)));
 		button->setKind(CMapButton::KindOther, false);
 		break;
 	default:
@@ -1415,7 +1415,7 @@ void CMaterialRollouts::updateEnabled()
 			if (coord >= 0 && !texture.Tracks[coord].Keys.empty())
 			{
 				enabled = false;
-				reason = QString("%1 is animated in the file (%2 keys): the editor shows it and plays it (Play Animation), but does not edit its keys yet.")
+				reason = QString("%1 is animated in the file (%2 keys): View > Play Animation plays it; its keys cannot be edited here.")
 				             .arg(fromStd(NLMTL::texFieldInfo(binding.Key.Field).Label))
 				             .arg(texture.Tracks[coord].Keys.size());
 			}

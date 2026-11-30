@@ -163,7 +163,7 @@ bool CTextureListModel::setDirectory(const QString &absoluteDirectory)
 
 	QString problem;
 	if (!QDir::isAbsolutePath(absoluteDirectory))
-		problem = tr("The texture folder '%1' is not an absolute path; the folders of the dialog are given as absolute paths.").arg(absoluteDirectory);
+		problem = tr("The texture folder '%1' is not an absolute path.").arg(absoluteDirectory);
 	else if (!QFileInfo(absoluteDirectory).isDir())
 		problem = tr("The texture folder '%1' does not exist.").arg(QDir::toNativeSeparators(absoluteDirectory));
 	if (problem.isEmpty())

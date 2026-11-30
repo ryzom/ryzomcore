@@ -304,7 +304,7 @@ bool CDocument::canEditParam(TNodeId id, const CParamKey &key, QString *reason) 
 		else if (key.isTexField() && texFieldInfo(key.Field).ReadOnly)
 			why = QString("%1 is read from the file only.").arg(keyName(key));
 		else if (info.Since > params.Version)
-			why = QString("%1 came with version %2 of the NeL Material script; this material is of version %3, which the file keeps.")
+			why = QString("%1 came with version %2 of the NeL Material script; this material is of the older version %3 and has no such parameter.")
 			          .arg(fromUtf8(info.Name))
 			          .arg(info.Since)
 			          .arg(params.Version);
@@ -475,7 +475,7 @@ void plainTextureProblem(const NLPIPELINE::CAssetPathResult &r, const QString &a
 	{
 		const QString found = QDir::toNativeSeparators(fromUtf8(r.Relative.empty() ? r.Path : r.Relative));
 		if (r.Rule == NLPIPELINE::CAssetPathResult::RuleOtherExtension)
-			text = QString("'%1' is not at the path the material stores; '%2' beside it, another extension of it, is used.").arg(name, fromUtf8(NLMISC::CFile::getFilename(r.Path)));
+			text = QString("'%1' is not at the path the material stores; '%2' beside it, with another extension, is used.").arg(name, fromUtf8(NLMISC::CFile::getFilename(r.Path)));
 		else if (path)
 			text = QString("'%1' is not at the path the material stores; it is found by its name: '%2'.").arg(name, found);
 		else
@@ -707,7 +707,7 @@ bool CDocument::buildMaterialFor(TNodeId id, TTextureNames names, NL3D::CMateria
 		if (!m_Backend || !m_Backend->fixedMaterial(id, fixed))
 		{
 			if (error)
-				*error = QString("The material '%1' has no built material.").arg(n->name());
+				*error = QString("The material '%1' cannot be drawn: no NeL material is made from it.").arg(n->name());
 			return false;
 		}
 		material = fixed;
@@ -964,7 +964,7 @@ bool CDocument::applyTexMapKind(CTextureSlot &s, uint slot, TTexMapKind kind, QS
 	if (s.Kind == TexMapUnsupported && kind != TexMapNone)
 	{
 		if (error)
-			*error = QString("Texture slot %1 holds a texmap of a class the exporter does not build: clear it first.").arg(slot + 1);
+			*error = QString("Texture slot %1 holds a texmap of a class the NeL export ignores: clear it first.").arg(slot + 1);
 		return false;
 	}
 	if (kind == TexMapNone)
@@ -1890,7 +1890,7 @@ void CDocument::setProbing()
 QString CDocument::loadStageText() const
 {
 	if (m_LoadState == LoadProbing)
-		return "Loading in a child process";
+		return "Checking the file";
 	if (m_LoadState == LoadLoading)
 		return "Reading the scene and building its shapes";
 	return QString();

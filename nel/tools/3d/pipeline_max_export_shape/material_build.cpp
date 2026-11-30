@@ -236,7 +236,7 @@ static void extractTexMap(CSceneClass *texmap, NLMTL::CTextureSlot &slot, std::v
 	// Crop values come from the bitmap (the one a NeL Multi Bitmap extends).
 	bool apply;
 	if (bitmap && bitmap->cropApply(apply)) slot.CropApply = apply;
-	else messages.push_back("bmtex without apply param");
+	else messages.push_back("a bitmap of a texture slot stores no crop Apply switch: its crop is not applied");
 	if (bitmap)
 	{
 		bitmap->cropValue(CBitmapTex::CropU, slot.CropU);
@@ -316,7 +316,7 @@ static void readScalarParam(const std::vector<SPB2Block> &blocks, uint32 version
 		if (nelControllerValueAt0(id, controller, v))
 		{
 			NLMTL::setParam(params, id, v);
-			params.addNote(id, "controller-backed (" + ucstring(controller->classDesc()->displayName()).toUtf8() + " controller): its value at tick 0 is used");
+			params.addNote(id, "driven by a " + ucstring(controller->classDesc()->displayName()).toUtf8() + " controller: its value at frame 0 is used");
 			return;
 		}
 		const COnOffController *onOff = dynamic_cast<const COnOffController *>(controller);
@@ -327,7 +327,7 @@ static void readScalarParam(const std::vector<SPB2Block> &blocks, uint32 version
 	{
 		// Anything else takes the fallback the material builder always used.
 		NLMTL::setParam(params, id, r.ExportFallback);
-		params.addNote(id, std::string(p ? "controller-backed (animated): its value at tick 0 is not read, the exporter uses " : "not stored in the file: the exporter uses ") + r.ExportFallback.toString());
+		params.addNote(id, std::string(p ? "driven by a controller that is not read: the exporter uses " : "not stored in the file: the exporter uses ") + r.ExportFallback.toString());
 		return;
 	}
 	switch (r.Type)
@@ -346,7 +346,7 @@ bool extractNelMaterialBlocks(const std::vector<SPB2Block> &blocks, uint32 versi
 {
 	if (!NLMTL::hasParamTable(version))
 	{
-		messages.push_back(NLMISC::toString("NeL Material script version %u has no parameter table (versions 14 and 15 do)", version));
+		messages.push_back(NLMISC::toString("NeL Material script version %u is not one the exporter reads (it reads versions 14 and 15)", version));
 		return false;
 	}
 	params = NLMTL::CMaterialParams();

@@ -450,8 +450,8 @@ void CMaterialPanel::setStorage(const IEditorDocument::SStorageState &state)
 		m_StorageSelector->setCurrentIndex(state.InFile ? 0 : 1);
 	}
 	m_StorageSelector->setEnabled(state.Shown && state.Enabled);
-	m_StorageSelector->setToolTip(state.Enabled ? QString("Where saving writes the NeL data of the model's materials: into the extras of the "
-	                                                      "glTF file itself, or into its sidecar '<model>.nel.gltf'. Switching moves the data "
+	m_StorageSelector->setToolTip(state.Enabled ? QString("Where saving writes the NeL data of the model's materials: into the "
+	                                                      "glTF file itself, or into its sidecar '<model>.nel.gltf' beside it. Switching moves the data "
 	                                                      "on the next save.")
 	                                            : state.Reason);
 	m_StorageNote->setText(state.Note);

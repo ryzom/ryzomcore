@@ -134,7 +134,7 @@ bool CEditorApp::useProject(const CProject &project, QString *error)
 	if (!ok)
 	{
 		const QString message = QString("The models of %1 cannot be opened: %2")
-		                            .arg(QDir::toNativeSeparators(project.graphics()), sessionError.isEmpty() ? QString("the document model cannot use the project.") : sessionError);
+		                            .arg(QDir::toNativeSeparators(project.graphics()), sessionError.isEmpty() ? QString("the project cannot be used, and no reason was given.") : sessionError);
 		m_Window->showError(message);
 		if (error)
 			*error = message;

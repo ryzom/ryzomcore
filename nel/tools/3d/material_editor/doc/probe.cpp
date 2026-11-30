@@ -377,13 +377,13 @@ SProbeResult CProbe::resultOf(QProcess &process, bool timedOut) const
 	if (process.error() == QProcess::FailedToStart)
 	{
 		r.Outcome = SProbeResult::NotStarted;
-		r.Message = QString("The probe '%1' cannot be started: %2").arg(QDir::toNativeSeparators(m_Settings.Executable), process.errorString());
+		r.Message = QString("'%1' cannot be started: %2").arg(QDir::toNativeSeparators(m_Settings.Executable), process.errorString());
 		return r;
 	}
 	if (timedOut)
 	{
 		r.Outcome = SProbeResult::TimedOut;
-		r.Message = QString("Loading '%1' did not finish within %2 s: the probe was stopped.").arg(file).arg(m_Settings.TimeoutMs / 1000);
+		r.Message = QString("Loading '%1' did not finish within %2 s, so it is not opened.").arg(file).arg(m_Settings.TimeoutMs / 1000);
 		return r;
 	}
 	r.ExitCode = process.exitCode();

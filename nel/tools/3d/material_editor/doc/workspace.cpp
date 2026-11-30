@@ -1839,7 +1839,7 @@ SWorkspace readWorkspace(const QString &workspaceFolder)
 			}
 			QString error;
 			if (!parseWorkspaceDirectories(f.read(WorkspaceFileBytes), project, workspace.Skipped, error))
-				workspace.Errors << QString("'%1', %2: the reader stops there; the folders before it are taken").arg(QDir::toNativeSeparators(file), error);
+				workspace.Errors << QString("'%1', %2: reading stops there; the folders above it are listed").arg(QDir::toNativeSeparators(file), error);
 			// the workspace keeps its first WorkspaceEntries entries in all
 			const size_t room = entries < (size_t)WorkspaceEntries ? (size_t)WorkspaceEntries - entries : 0;
 			if (project.Entries.size() > room)
@@ -1955,9 +1955,9 @@ STextureFolderList CWorkspaceFolders::list(const QString &modelPath)
 	// what the dialog says once
 	const bool usable = m_Workspace.Exists && !m_Workspace.Projects.empty();
 	if (m_Root.isEmpty())
-		result.Messages << "No build workspace: the editor works on a graphics folder without a project root (--graphics), so the folders are the texture "
-		                   "search paths of graphics/nel.cfg. In a project, the texture folders of each workspace project come from "
-		                   "<root>/leveldesign/workspace.";
+		result.Messages << "No build workspace: the editor was started on a graphics folder alone (--graphics), so the folders are the texture "
+		                   "search paths of graphics/nel.cfg. Start it with --root instead, or without either, to list the folders of the "
+		                   "build workspace (<root>/leveldesign/workspace).";
 	else if (!m_Workspace.Exists)
 		result.Messages << QString("No build workspace: '%1' does not exist, so the folders are the texture search paths of graphics/nel.cfg.")
 		                       .arg(QDir::toNativeSeparators(m_Workspace.Folder));
@@ -1968,8 +1968,8 @@ STextureFolderList CWorkspaceFolders::list(const QString &modelPath)
 		result.Messages << error;
 	if (!m_Workspace.Skipped.empty())
 	{
-		result.Messages << QString("%1 %2 of the build workspace %3 not understood and left out: the reader follows strings and the names each "
-		                           "file assigns, not code it would have to run.")
+		result.Messages << QString("%1 %2 of the build workspace %3 not understood and left out: the editor reads the folder names of each "
+		                           "directories.py, but runs none of its code.")
 		                       .arg((int)m_Workspace.Skipped.size())
 		                       .arg(m_Workspace.Skipped.size() == 1 ? QString("entry") : QString("entries"))
 		                       .arg(m_Workspace.Skipped.size() == 1 ? QString("was") : QString("were"));

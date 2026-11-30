@@ -373,10 +373,10 @@ TEST(NelMaterialJson, ImportFromBuiltNormal)
 {
 	CMaterialParams p = importableNormal();
 	expectImportRebuildsTheSameMaterial(p,
-	    { "iShaderType:", "bForceNoZWrite:", "bAlphaVertex, iAlphaVertexChannel:", "bUseSelfIllumColor, pSelfIllumAmount:", "cSpecular, pSpecularLevel:",
-	        "cUserColor:", "tTexture_1 placement", "tTexture_3 placement", "iRgbBlendSource_N, iAlphaBlendSource_N:", "iTextureShader_N:",
-	        "iLightMapChannel:", "iShader:" },
-	    { "bForceZWrite:", "bUnlighted:", "bColorVertex:", "iBlendSrcFunc, iBlendDestFunc:", "slot1..slot4 combiner", "tTexture_4 placement" });
+	    { "Shaders Type:", "Force No ZWrite:", "Alpha Vertex, Alpha Vertex Channel:", "Self Illum:", "Specular, Level:",
+	        "User Color:", "Texture 1 placement", "Texture 3 placement", "Blend Source of the NeL Slots:", "Texture Shader:",
+	        "Lightmap Texture Channel:", "Setup Stage:" },
+	    { "Force ZWrite:", "Unlighted:", "Color Vertex:", "Blend Source, Blend Destination:", "NeL Slot 1 to 4", "Texture 4 placement" });
 
 	CMaterial m;
 	SMaterialInfo info;
@@ -416,8 +416,8 @@ TEST(NelMaterialJson, ImportFromBuiltOtherShaders)
 	u.cUserColor = CColorF(1.f, 0.f, 0.f);
 	u.Slots[0].Kind = TexMapBitmap;
 	u.Slots[0].File = "skin.tga";
-	expectImportRebuildsTheSameMaterial(u, { "slot1..slot4 combiner", "bForceZWrite:", "tTexture_1 placement" },
-	    { "cUserColor:", "iShaderType:", "bForceNoZWrite:", "iRgbBlendSource_N, iAlphaBlendSource_N:" });
+	expectImportRebuildsTheSameMaterial(u, { "NeL Slot 1 to 4", "Force ZWrite:", "Texture 1 placement" },
+	    { "User Color:", "Shaders Type:", "Force No ZWrite:", "Blend Source of the NeL Slots:" });
 
 	CMaterialParams s = newMaterialParams("s");
 	applyShaderType(s, ShaderSpecular);
@@ -426,23 +426,23 @@ TEST(NelMaterialJson, ImportFromBuiltOtherShaders)
 	s.Slots[1].Enabled = true;
 	s.Slots[1].Kind = TexMapBitmap;
 	s.Slots[1].File = "spec.tga";
-	expectImportRebuildsTheSameMaterial(s, { "slot1..slot4 combiner", "cUserColor:", "tTexture_1 placement", "tTexture_2 placement" },
-	    { "iShaderType:", "tTexture_3 placement" });
+	expectImportRebuildsTheSameMaterial(s, { "NeL Slot 1 to 4", "User Color:", "Texture 1 placement", "Texture 2 placement" },
+	    { "Shaders Type:", "Texture 3 placement" });
 
 	CMaterialParams l = newMaterialParams("l");
 	applyShaderType(l, ShaderLightMap);
 	l.Slots[0].Kind = TexMapBitmap;
 	l.Slots[0].File = "lm.tga";
 	// the light map shader builds unlit: the colour vertex flag is not kept either
-	expectImportRebuildsTheSameMaterial(l, { "bUnlighted:", "bColorVertex:", "iBlendSrcFunc, iBlendDestFunc:", "slot1..slot4 combiner" },
-	    { "iShaderType:", "bForceNoZWrite:" });
+	expectImportRebuildsTheSameMaterial(l, { "Unlighted:", "Color Vertex:", "Blend Source, Blend Destination:", "NeL Slot 1 to 4" },
+	    { "Shaders Type:", "Force No ZWrite:" });
 
 	CMaterialParams b = newMaterialParams("b");
 	applyShaderType(b, ShaderPerPixelLightingNoSpec);
 	b.bUnlighted = true;
 	b.Slots[0].Kind = TexMapBitmap;
 	b.Slots[0].File = "n.tga";
-	expectImportRebuildsTheSameMaterial(b, { "bColorVertex:", "slot1..slot4 combiner" }, { "bUnlighted:", "iBlendSrcFunc, iBlendDestFunc:" });
+	expectImportRebuildsTheSameMaterial(b, { "Color Vertex:", "NeL Slot 1 to 4" }, { "Unlighted:", "Blend Source, Blend Destination:" });
 }
 
 TEST(NelMaterialJson, ImportTextureMatrix)

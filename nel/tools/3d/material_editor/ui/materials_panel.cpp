@@ -592,8 +592,8 @@ void CMaterialsPanel::fillSection(TSection which, const QVector<TMaterialId> &pl
 		        .arg((entry.Name.isEmpty() ? QString("(no name)") : entry.Name).toHtmlEscaped())
 		        .arg(subs.size())
 		        .arg(subs.size() == 1 ? QString("slot") : QString("slots")));
-		title->setToolTip(QString("'%1' and its sub-materials: each slot is the sub-material itself (an edit of either is an edit of both), its ID "
-		                          "on the sample as the Multi/Sub-Object panel numbers it.%2")
+		title->setToolTip(QString("'%1' and its sub-materials, each with the ID of its slot on the sample "
+		                          "as the Multi/Sub-Object panel numbers it.%2")
 		        .arg(entry.Name, filled < subs.size() ? QString(" %1 slots are empty.").arg(subs.size() - filled) : QString()));
 		title->setContentsMargins(2, 2, 2, 0);
 		title->setCursor(Qt::PointingHandCursor);

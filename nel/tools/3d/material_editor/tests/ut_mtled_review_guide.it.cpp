@@ -367,7 +367,7 @@ TEST(CUTMtledReviewGuide, selectTextureOfAContinentBuilding)
 	f.settle(50);
 	EXPECT_FALSE(f.active()->isDirty()) << "the dialog was cancelled";
 	EXPECT_EQ(firstGroup, QString("continents/fyros"));
-	EXPECT_EQ(firstMark, QString("this model's project"));
+	EXPECT_EQ(firstMark, QString("exports this scene"));
 	// every entry of the workspace is understood, and every file is read to its end: the dialog has nothing to say
 	EXPECT_TRUE(notes.isEmpty()) << notes.toStdString();
 }

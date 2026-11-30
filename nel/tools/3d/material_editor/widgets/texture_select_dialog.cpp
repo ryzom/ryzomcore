@@ -173,7 +173,7 @@ CTextureSelectDialog::CTextureSelectDialog(CThumbnailCache *cache, QWidget *pare
 	m_Refresh = new QToolButton(folders);
 	m_Refresh->setObjectName(QStringLiteral("refreshFolders"));
 	m_Refresh->setText(tr("Refresh"));
-	m_Refresh->setToolTip(tr("Read the texture folders of the project again (the build workspace, the folders on disk) and list the folder shown again"));
+	m_Refresh->setToolTip(tr("Read the texture folders of the project again and list the textures of the folder shown again"));
 	folderTools->addWidget(m_Refresh);
 	foldersLayout->addLayout(folderTools);
 	m_Notes = new QLabel(folders);
@@ -313,7 +313,7 @@ void CTextureSelectDialog::rebuildFolderList()
 				parent->setFont(0, font);
 				if (folder.ModelProject)
 				{
-					parent->setText(1, tr("this model's project"));
+					parent->setText(1, tr("exports this scene"));
 					parent->setForeground(1, palette().color(QPalette::Highlight));
 				}
 				m_GroupItems.insert(folder.Group, parent);
@@ -350,7 +350,7 @@ void CTextureSelectDialog::rebuildFolderList()
 		const int count = groupCounts.value(it.key());
 		QString tip = tr("%1: %n texture folder(s)", nullptr, count).arg(it.key());
 		if (!it.value()->text(1).isEmpty())
-			tip += tr("\nThis project of the build workspace exports the model: it lists the model's folder among its .max files.");
+			tip += tr("\nThis project of the build workspace exports the scene: the folder of the scene is among its .max folders.");
 		it.value()->setToolTip(0, tip);
 		it.value()->setToolTip(1, tip);
 	}
@@ -547,7 +547,7 @@ void CTextureSelectDialog::scrollToCurrentFolder()
 	QTreeWidgetItem *item = m_FolderList->currentItem();
 	if (!item)
 		return;
-	// the header of the group first (its name and its mark, "this model's project"), then the folder
+	// the header of the group first (its name and its mark, "exports this scene"), then the folder
 	if (item->parent())
 		m_FolderList->scrollToItem(item->parent());
 	m_FolderList->scrollToItem(item);

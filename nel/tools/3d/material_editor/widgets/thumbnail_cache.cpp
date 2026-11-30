@@ -233,7 +233,7 @@ SThumbnail CThumbnailCache::generate(const QString &sourceFile) const
 
 	// the compressed and the 8 bit formats are turned into RGBA before anything else is done to them
 	if (!bitmap.convertToType(NLMISC::CBitmap::RGBA))
-		return brokenThumbnail(m_Size, tr("The pixel format of the picture cannot be converted to RGBA."));
+		return brokenThumbnail(m_Size, tr("The pixel format of the picture is not supported."));
 	const int width = int(bitmap.getWidth());
 	const int height = int(bitmap.getHeight());
 	if (width <= 0 || height <= 0 || bitmap.getPixels().size() < size_t(width) * size_t(height) * 4)
