@@ -155,6 +155,11 @@ public:
 	/// The material of a node: checked, and written with apply (the reference is read back); problems
 	/// receives what cannot be written.
 	bool writeNodeMaterial(uint32 node, uint32 material, bool apply, std::vector<std::string> &problems);
+	/// Whether the scene's material library (the object the scene holds at its reference 1) holds the
+	/// object at a storage index among its references; false also for a scene without one
+	bool libraryHolds(uint32 material) const;
+	/// The name of the material at a storage index, for the notes
+	std::string materialName(uint32 material) const;
 
 private:
 	CMaxMaterialWriter(const CMaxMaterialWriter &);

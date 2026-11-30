@@ -48,6 +48,7 @@
 #include "../../pipeline_max/builtin/nel_mtl.h"
 #include "../../pipeline_max/builtin/nel_multi_bitmap.h"
 #include "../../pipeline_max/builtin/node_impl.h"
+#include "../../pipeline_max/builtin/scene_impl.h"
 #include "../../pipeline_max_export_shape/material_build.h"
 
 using namespace PIPELINE::MAX;
@@ -605,6 +606,23 @@ bool CMaxMaterialWriter::writeNodeMaterial(uint32 node, uint32 material, bool ap
 		return false;
 	}
 	return true;
+}
+
+bool CMaxMaterialWriter::libraryHolds(uint32 material) const
+{
+	CSceneClass *mtl = object(material);
+	PIPELINE::MAX::BUILTIN::CSceneImpl *scene = m_Container ? m_Container->scene() : nullptr;
+	CReferenceMaker *library = scene && scene->nbReferences() > 1 ? scene->getReference(1) : nullptr;
+	if (!mtl || !library) return false;
+	for (uint r = 0; r < library->nbReferences(); ++r)
+		if (library->getReference(r) == mtl) return true;
+	return false;
+}
+
+std::string CMaxMaterialWriter::materialName(uint32 material) const
+{
+	CSceneClass *mtl = object(material);
+	return mtl ? MATBUILD::materialName(mtl) : NLMISC::toString("#%u", material);
 }
 
 // ---------------------------------------------------------------------------------------------

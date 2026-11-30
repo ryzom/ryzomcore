@@ -1267,9 +1267,13 @@ void CMaxBackend::collectChanges(const CDocument &document, CMaxMaterialWriter &
 		}
 	}
 	// The materials of the nodes, against the file as loaded
+	std::set<uint32> assigned, takenOff, onNodes;
 	for (size_t i = 0; i < m_SceneNodeIndex.size() && i < m_LoadedAssignment.size(); ++i)
 	{
 		const SSceneNode *s = document.sceneNode((TSceneNodeId)i + 1);
+		uint32 now = NoStorageIndex;
+		if (s && s->Material != NoNode && storageIndex(s->Material, now))
+			onNodes.insert(now);
 		if (!s || s->Material == m_LoadedAssignment[i])
 			continue;
 		uint32 material = NoStorageIndex;
@@ -1278,8 +1282,21 @@ void CMaxBackend::collectChanges(const CDocument &document, CMaxMaterialWriter &
 			wp.push_back("node '" + toUtf8(s->Name) + "': its material is not one the file was loaded with");
 			continue;
 		}
-		writer.writeNodeMaterial(m_SceneNodeIndex[i], material, apply, wp);
+		if (writer.writeNodeMaterial(m_SceneNodeIndex[i], material, apply, wp) && material != NoStorageIndex)
+			assigned.insert(material);
+		uint32 before;
+		if (m_LoadedAssignment[i] != NoNode && storageIndex(m_LoadedAssignment[i], before))
+			takenOff.insert(before);
 	}
+	// The scene's material library is not edited: what the file holds after the save, in words
+	for (std::set<uint32>::const_iterator it = assigned.begin(); it != assigned.end(); ++it)
+		if (!writer.libraryHolds(*it))
+			wn.push_back("material '" + writer.materialName(*it) + "': the material is on the node; the scene's material library was not changed (it does not "
+			                                                       "list this material)");
+	for (std::set<uint32>::const_iterator it = takenOff.begin(); it != takenOff.end(); ++it)
+		if (!onNodes.count(*it) && writer.libraryHolds(*it))
+			wn.push_back("material '" + writer.materialName(*it) + "': it is on no node now; the scene's material library was not changed and still lists it, "
+			                                                       "so the file keeps it");
 	for (size_t i = 0; i < wp.size(); ++i)
 		problems << fromUtf8(wp[i]);
 	for (size_t i = 0; i < wn.size(); ++i)

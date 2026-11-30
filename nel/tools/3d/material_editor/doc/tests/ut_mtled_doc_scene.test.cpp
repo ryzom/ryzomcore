@@ -654,6 +654,12 @@ TEST_F(CUTMtledDocSceneMax, AssignSaveReloadExportUndo)
 				built[NLMISC::toLowerAscii(toUtf8(shape.Name)) + ".shape"] = shapeBytes(shape.Shape);
 		}
 		ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+		// the material no node used is in no material library of the scene: the notes say that the library
+		// was not changed
+		const QString notes = doc->saveNotes().join(" | ");
+		std::cout << "  notes: " << toUtf8(notes) << std::endl;
+		EXPECT_TRUE(notes.contains(QString("material '%1': the material is on the node; the scene's material library was not changed").arg(doc->node(held)->name())))
+		    << toUtf8(notes);
 		std::string difference;
 		std::vector<std::string> follows;
 		EXPECT_TRUE(reloadEquals(doc, std::set<TSceneNodeId>(), difference, follows)) << difference;
