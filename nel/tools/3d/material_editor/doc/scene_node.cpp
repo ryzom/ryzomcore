@@ -119,6 +119,8 @@ bool SSceneNode::sameContent(const SSceneNode &o, QString *difference) const
 		what = "primitives";
 	else if (TakesMaterial != o.TakesMaterial || MaterialUnavailable != o.MaterialUnavailable)
 		what = "whether it takes a material";
+	else if (ShapeProcess != o.ShapeProcess)
+		what = "whether the shape process considers it";
 	if (what.isEmpty())
 		return true;
 	if (difference)

@@ -598,6 +598,7 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 			s.Export |= ExportNoShape;
 			what << QString("no shape (%1)").arg(fromUtf8(skip->second));
 		}
+		s.ShapeProcess = b != built.end() || skip != skipped.end();
 		if (s.Kind == SceneNodeLight)
 		{
 			if (APPDATA::getScriptAppDataInt(n, NEL3D_APPDATA_EXPORT_LIGHTMAP_LIGHT, 1) == 1)
@@ -719,7 +720,12 @@ std::map<uint32, uint32> CMaxBackend::assignmentsByIndex(const CDocument &docume
 			continue;
 		uint32 material = NoStorageIndex;
 		if (s->Material != NoNode && !storageIndex(s->Material, material))
+		{
+			nlwarning("Material editor: node '%s' of '%s' has material %u, which is not an object of the file as loaded: the shape build keeps the "
+			          "material the file gives it",
+			    toUtf8(s->Name).c_str(), toUtf8(m_Context.Path).c_str(), (uint32)s->Material);
 			continue;
+		}
 		result[m_SceneNodeIndex[i]] = material;
 	}
 	return result;
@@ -735,13 +741,21 @@ void CMaxBackend::putAssignments(const std::map<uint32, uint32> &assignments, st
 	{
 		CNodeImpl *node = it->first < container->storageObjectCount() ? dynamic_cast<CNodeImpl *>(container->getByStorageIndex(it->first)) : nullptr;
 		if (!node)
+		{
+			nlwarning("Material editor: storage index %u of '%s' is not a node: its material is not given to the shape build", it->first,
+			    toUtf8(m_Context.Path).c_str());
 			continue;
+		}
 		PIPELINE::MAX::BUILTIN::CReferenceMaker *want = nullptr;
 		if (it->second != NoStorageIndex)
 		{
 			want = it->second < container->storageObjectCount() ? dynamic_cast<PIPELINE::MAX::BUILTIN::CReferenceMaker *>(container->getByStorageIndex(it->second)) : nullptr;
 			if (!want)
+			{
+				nlwarning("Material editor: storage index %u of '%s' is not an object a node can reference: node '%s' keeps its material in the shape build",
+				    it->second, toUtf8(m_Context.Path).c_str(), SCENELIB::nodeName(*node).c_str());
 				continue;
+			}
 		}
 		if (node->material() == want)
 			continue;
@@ -879,10 +893,16 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	for (uint32 i = 0; i < container->storageObjectCount(); ++i)
 		indexOf[container->getByStorageIndex(i)] = i;
 
-	// The materials of every node, in node order (the top level)
+	// The materials of every node, in node order; those of the nodes the shape process considers (it builds
+	// them or says why not) are the top level
 	CNodeMaker maker(result, m_NodeOf, m_MaterialOf, m_Fixed, indexOf);
 	result.TopLevelFromNodes = true;
 	{
+		std::set<INode *> considered;
+		for (size_t i = 0; i < shapes.Shapes.size(); ++i)
+			considered.insert(shapes.Shapes[i].Node);
+		for (size_t i = 0; i < shapes.Skipped.size(); ++i)
+			considered.insert(shapes.Skipped[i].Node);
 		MAXSHAPE::SSceneNodes nodes;
 		MAXSHAPE::collectSceneNodes(container, nodes);
 		for (size_t i = 0; i < nodes.AllNodes.size(); ++i)
@@ -891,7 +911,7 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 			if (!mtl)
 				continue;
 			const TNodeId id = maker.add(mtl, false);
-			if (std::find(result.TopLevel.begin(), result.TopLevel.end(), id) == result.TopLevel.end())
+			if (considered.count(nodes.AllNodes[i]) && std::find(result.TopLevel.begin(), result.TopLevel.end(), id) == result.TopLevel.end())
 				result.TopLevel.push_back(id);
 		}
 	}

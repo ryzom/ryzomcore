@@ -216,6 +216,10 @@ private:
 	/// Per material of the file: why its extras cannot take NeL data (an extras of another type than an
 	/// object, given twice); empty when they can.
 	std::vector<std::string> m_FileMaterialProblems;
+	/// Why the editor cannot write the materials of the primitives of the file (NLGLTF::CGltfExtrasPatch::
+	/// meshesProblem), and per (mesh, primitive) of the file why it cannot write that one's; empty when it can.
+	std::string m_MeshesProblem;
+	std::map<std::pair<uint, uint>, std::string> m_PrimitiveProblems;
 	/// Materials of a glTF of the .max converter that a shape of its lightmap scene uses (read-only).
 	std::set<uint> m_LightmapMaterials;
 	TStorage m_Storage = StorageSidecar;
@@ -230,9 +234,24 @@ private:
 	std::map<uint, SBound> m_Bound;
 	/// During a rebuild: the document whose parameters the hook gives the build.
 	const CDocument *m_Building;
-	/// During a rebuild: per mesh of the import, the material the document assigns it (CMeshUtilsSettings::
-	/// MeshMaterials).
-	std::vector<sint> m_MeshMaterials;
+	/// After a save that wrote materials of primitives into the model file: a glTF import holds only the
+	/// materials its primitives use, in the order it meets them, so the import of the file on disk no longer
+	/// numbers its materials as the load's did. m_DiskMaterials: the materials of the file its primitives
+	/// use since that save (-1: the importer's default, for a primitive without one).
+	bool m_PrimitivesSaved = false;
+	std::set<sint> m_DiskMaterials;
+	/// During a rebuild after such a save: per material of the import, the load's (an index of m_Materials);
+	/// empty when they are the same.
+	std::vector<sint> m_ImportToLoaded;
+	/// The load's material index of a material of the import being built (m_ImportToLoaded); m_Materials.size()
+	/// for one it does not know.
+	uint loadedIndexOf(uint importIndex) const;
+	/// During a rebuild, between the import and the build: maps the import's materials to the load's and gives
+	/// every mesh of the document's primitives its material (CMeshUtilsScene::setMeshMaterials). False, with
+	/// the reason, when the import does not hold a material the document shows.
+	bool mapImport(const CDocument &document, CMeshUtilsScene &scene, QString &error);
+	bool importModel(CMeshUtilsScene &scene, QString &error);
+	bool buildModel(CMeshUtilsScene &scene, QString &error);
 	/// The materials of the file no primitive uses (assimp leaves them out of the import): the file's index
 	/// of each node of them, by id.
 	std::map<TNodeId, uint> m_FileOnlyMaterials;

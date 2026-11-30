@@ -142,6 +142,7 @@ bool CFakeBackend::load(const SLoadContext &context, SLoadResult &result)
 		node.Material = top[i];
 		node.Shapes.push_back((int)i);
 		node.TakesMaterial = true;
+		node.ShapeProcess = true;
 		node.Parent = i == 0 ? (TSceneNodeId)SceneHelper : NoSceneNode;
 		result.SceneNodes.push_back(node);
 		result.TopLevel.push_back(top[i]);
@@ -181,6 +182,7 @@ bool CFakeBackend::load(const SLoadContext &context, SLoadResult &result)
 			shared.Kind = SceneNodeMesh;
 			shared.ClassName = "mesh";
 			shared.TakesMaterial = true;
+			shared.ShapeProcess = true;
 			for (sint p = 0; p < 2; ++p)
 			{
 				SScenePrimitive primitive;

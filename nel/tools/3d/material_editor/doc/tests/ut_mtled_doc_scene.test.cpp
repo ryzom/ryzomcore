@@ -1221,6 +1221,89 @@ void assignAndSaveGltf(const char *fileName, bool binary)
 	session.close(doc);
 }
 
+/// Whether the material of a slot of a built shape is lit: 1 or 0, -1 without one
+int slotLit(const SDocShape &shape, uint slot)
+{
+	const NL3D::CMeshBase *mesh = dynamic_cast<const NL3D::CMeshBase *>(shape.Shape.getPtr());
+	if (!mesh || slot >= mesh->getNbMaterial())
+		return -1;
+	return mesh->getMaterial(slot).isLighted() ? 1 : 0;
+}
+
+/// After a save that writes materials of primitives, the import of the file on disk numbers its materials
+/// otherwise (it holds only the materials its primitives use): the rebuilds map them to the document's.
+void rebuildAfterAssignedSave(const char *fileName, bool binary)
+{
+	SCOPED_TRACE(fileName);
+	CScratchProject project(std::string("doc_scene_rebuild_") + fileName);
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	std::string bin;
+	const std::string json = binary ? glbJsonOf(sceneGltf(), bin) : sceneGltf();
+	const std::string original = binary ? glbOf(json, bin) : json;
+	const std::string path = project.write(fileName, original);
+	CDocument *doc = session.open(QString::fromStdString(path), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	const TSceneNodeId c = nodeNamed(*doc, "C"), a = nodeNamed(*doc, "A"), b = nodeNamed(*doc, "B");
+	ASSERT_NE(NoSceneNode, c);
+	const TNodeId wood = materialNamed(*doc, "Wood"), stone = materialNamed(*doc, "Stone");
+	ASSERT_NE(NoNode, wood);
+	ASSERT_NE(NoNode, stone);
+	// C's second primitive has the importer's default material
+	ASSERT_EQ(2u, doc->sceneNode(c)->Primitives.size());
+	const TNodeId importerDefault = doc->sceneNode(c)->Primitives[1].Material;
+	ASSERT_NE(NoNode, importerDefault);
+	ASSERT_NE(wood, importerDefault);
+	ASSERT_NE(stone, importerDefault);
+
+	// the shared mesh takes Wood: Stone is on no primitive of the saved file
+	QString error;
+	ASSERT_TRUE(doc->assignMaterial(std::vector<TSceneNodeId>(1, a), wood, -1, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+
+	ASSERT_EQ(1, slotLit(doc->shapes()[doc->sceneNode(b)->Shapes[0]], 0));
+	const int defaultLit = slotLit(doc->shapes()[doc->sceneNode(c)->Shapes[0]], 1);
+	ASSERT_NE(-1, defaultLit);
+	// an edit of Wood that changes its shapes builds them from the import of the saved file, each slot with
+	// its material
+	ASSERT_TRUE(doc->setParam(wood, CParamKey(P_bUnlighted), CParamValue::fromBool(true)));
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	const SDocShape &shapeC = doc->shapes()[doc->sceneNode(c)->Shapes[0]];
+	ASSERT_EQ(2u, shapeC.Materials.size());
+	EXPECT_EQ(wood, shapeC.Materials[0]);
+	EXPECT_EQ(importerDefault, shapeC.Materials[1]) << "the primitive without a material keeps the importer's default";
+	ASSERT_FALSE(doc->sceneNode(b)->Shapes.empty());
+	const SDocShape &shapeB = doc->shapes()[doc->sceneNode(b)->Shapes[0]];
+	ASSERT_EQ(1u, shapeB.Materials.size());
+	EXPECT_EQ(wood, shapeB.Materials[0]);
+	// the built material of B's slot is the document's Wood as edited, as is C's first slot; C's second is the
+	// importer's default as before
+	EXPECT_EQ(0, slotLit(shapeB, 0));
+	EXPECT_EQ(0, slotLit(shapeC, 0));
+	EXPECT_EQ(defaultLit, slotLit(shapeC, 1));
+
+	// Stone is not on a primitive of the file now: its import does not hold it, refused with the reason
+	EXPECT_FALSE(doc->canAssignMaterial(c, 0, stone, &error));
+	EXPECT_TRUE(error.contains("saved without a primitive that uses this material")) << error.toStdString();
+	// an undo asks for it (the edit of Wood, then the assignment): the view says why it cannot show it
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	doc->undoStack()->undo();
+	EXPECT_EQ("Stone", primitiveMaterials(*doc, b));
+	EXPECT_FALSE(doc->flushRebuild(&error));
+	EXPECT_TRUE(error.contains("does not hold it")) << error.toStdString();
+	// saved, the file is the one of the load again, and the view builds Stone
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	EXPECT_TRUE(fileText(path) == original);
+	ASSERT_TRUE(doc->setParam(stone, CParamKey(P_cDiffuse), CParamValue::fromColor(CColorF(0.6f, 0.4f, 0.2f))));
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_EQ(stone, doc->shapes()[doc->sceneNode(b)->Shapes[0]].Materials[0]);
+	EXPECT_EQ(importerDefault, doc->shapes()[doc->sceneNode(c)->Shapes[0]].Materials[1]);
+	EXPECT_TRUE(doc->canAssignMaterial(c, 0, stone, &error)) << error.toStdString();
+	session.close(doc);
+}
+
 } // namespace
 
 TEST(CUTMtledDocSceneAssimp, GltfTreeAssignSave)
@@ -1231,6 +1314,51 @@ TEST(CUTMtledDocSceneAssimp, GltfTreeAssignSave)
 TEST(CUTMtledDocSceneAssimp, GlbAssignSave)
 {
 	assignAndSaveGltf("model.glb", true);
+}
+
+TEST(CUTMtledDocSceneAssimp, GltfRebuildAfterAssignedSave)
+{
+	rebuildAfterAssignedSave("model.gltf", false);
+}
+
+TEST(CUTMtledDocSceneAssimp, GlbRebuildAfterAssignedSave)
+{
+	rebuildAfterAssignedSave("model.glb", true);
+}
+
+TEST(CUTMtledDocSceneAssimp, UnnamedMaterialsAndTwoNodesOfOneName)
+{
+	CScratchProject project("doc_scene_unnamed");
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	std::vector<int> meshMaterials;
+	meshMaterials.push_back(0);
+	meshMaterials.push_back(1);
+	const std::string original = gltfText("{\"name\":\"A\",\"mesh\":0},{\"name\":\"A\",\"mesh\":1}", "{},{}", meshMaterials, "0,1");
+	const std::string path = project.write("model.gltf", original);
+	CDocument *doc = session.open(QString::fromStdString(path), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	const std::vector<TSceneNodeId> top = doc->sceneTopLevel();
+	ASSERT_EQ(2u, top.size());
+	const SSceneNode *first = doc->sceneNode(top[0]), *second = doc->sceneNode(top[1]);
+	// the import builds the first node of the name only: the second shows no shape, not the first one's
+	EXPECT_EQ(1u, first->Shapes.size());
+	EXPECT_TRUE(second->Shapes.empty()) << toUtf8(second->ExportText);
+	EXPECT_TRUE(second->Export & ExportNoShape);
+	ASSERT_EQ(1u, first->Primitives.size());
+	ASSERT_EQ(1u, second->Primitives.size());
+	const TNodeId other = second->Primitives[0].Material;
+	ASSERT_NE(NoNode, other);
+	ASSERT_NE(first->Primitives[0].Material, other);
+
+	// materials without names have no sidecar entry: the save writes the model file alone
+	QString error;
+	ASSERT_TRUE(doc->assignMaterial(std::vector<TSceneNodeId>(1, top[0]), other, -1, &error)) << error.toStdString();
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	const std::string written = fileText(path);
+	EXPECT_NE(original, written);
+	EXPECT_NE(std::string::npos, written.find("\"indices\":2,\"material\":1}]},{")) << written.substr(0, 600);
+	session.close(doc);
 }
 
 TEST(CUTMtledDocSceneAssimp, ObjTakesNoAssignment)

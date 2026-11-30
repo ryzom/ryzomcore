@@ -406,6 +406,10 @@ bool CDocument::flushRebuild(QString *error)
 	}
 	if (!failure.isEmpty())
 	{
+		// the shapes of assigned nodes are built when the next rebuild runs (the edit that corrects a value,
+		// a save that makes the file give the import what it lacked), so the document's assignment is not
+		// lost for the view
+		m_PendingSceneRebuild.insert(request.SceneNodes.begin(), request.SceneNodes.end());
 		if (error)
 			*error = failure;
 		emit rebuildFailed(failure);
@@ -1266,9 +1270,13 @@ std::vector<TNodeId> CDocument::topLevelFromNodes() const
 	std::vector<TNodeId> top;
 	std::set<TNodeId> seen;
 	for (std::map<TSceneNodeId, SSceneNode>::const_iterator it = m_SceneNodes.begin(); it != m_SceneNodes.end(); ++it)
+	{
+		if (!it->second.ShapeProcess)
+			continue;
 		for (TNodeId id : it->second.materials())
 			if (node(id) && seen.insert(id).second)
 				top.push_back(id);
+	}
 	return top;
 }
 
@@ -1305,13 +1313,13 @@ void CDocument::selectNodes(const std::vector<TSceneNodeId> &nodes, TNodeId mate
 			}
 		}
 	}
+	// both are set before either signal, so a slot of one reads the other as it now is
+	const bool currentChanged = current != m_CurrentMaterial;
+	m_CurrentMaterial = current;
 	if (changed)
 		emit selectionChanged();
-	if (current != m_CurrentMaterial)
-	{
-		m_CurrentMaterial = current;
+	if (currentChanged)
 		emit currentMaterialChanged(current);
-	}
 }
 
 void CDocument::setCurrentMaterial(TNodeId id)
@@ -1326,16 +1334,14 @@ void CDocument::setCurrentMaterial(TNodeId id)
 
 void CDocument::clearSelection()
 {
-	if (!m_Selection.empty())
-	{
-		m_Selection.clear();
+	const bool selectionWas = !m_Selection.empty();
+	const bool currentWas = m_CurrentMaterial != NoNode;
+	m_Selection.clear();
+	m_CurrentMaterial = NoNode;
+	if (selectionWas)
 		emit selectionChanged();
-	}
-	if (m_CurrentMaterial != NoNode)
-	{
-		m_CurrentMaterial = NoNode;
+	if (currentWas)
 		emit currentMaterialChanged(NoNode);
-	}
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2002,6 +2008,9 @@ TSaveResult CDocument::save(TSaveMode mode, QString *error)
 	emit saved();
 	// the place of the data is the saved one now (a move is done)
 	emit metadataStorageChanged();
+	// shapes of assigned nodes whose rebuild failed may build from the file as saved now
+	if (!m_PendingSceneRebuild.empty() && !m_RebuildTimer->isActive())
+		m_RebuildTimer->start();
 	return SaveOk;
 }
 

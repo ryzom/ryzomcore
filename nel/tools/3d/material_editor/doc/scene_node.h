@@ -178,6 +178,10 @@ struct SSceneNode
 	/// an import); MaterialUnavailable says why not.
 	bool TakesMaterial;
 	QString MaterialUnavailable;
+	/// The shape process considers it: it builds a shape of it or says why not (a .max node), or it has
+	/// meshes (an import). The materials of these nodes are the top level of the document
+	/// (CDocument::topLevel, the Materials panel); the other materials are in CDocument::materialList.
+	bool ShapeProcess;
 
 	SSceneNode()
 	    : Id(NoSceneNode)
@@ -189,6 +193,7 @@ struct SSceneNode
 	    , Lod(0)
 	    , Material(NoNode)
 	    , TakesMaterial(false)
+	    , ShapeProcess(false)
 	{
 	}
 	/// The materials of the node: Material, or those of its primitives (in order, without repeats).
