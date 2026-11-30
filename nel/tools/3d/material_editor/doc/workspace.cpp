@@ -258,7 +258,7 @@ bool readString(const QString &text, int &i, int &line, bool raw, QString &value
 			case 'N':
 				// a character by its name: the reader has no table of the names
 				if (problem.isEmpty())
-					problem = "an escape \\N{...} (a character by its name), which the reader does not decode";
+					problem = "an escape \\N{...} (a character by its name), which the editor does not read";
 				break;
 			default:
 				// Python keeps an escape it does not know as it is written
@@ -708,7 +708,7 @@ public:
 		}
 		if (from->second.Kind != SNameValue::List || from->second.Nested)
 		{
-			why = from->second.Nested ? QString("it goes over %1, a list of panoplies, which the reader does not copy").arg(over)
+			why = from->second.Nested ? QString("it goes over %1, a list of panoplies, which the editor does not follow in a loop").arg(over)
 			                          : QString("it goes over %1, which is not a list of strings").arg(over);
 			return false;
 		}
@@ -731,7 +731,7 @@ public:
 			}
 			if (into->second.Nested)
 			{
-				why = QString("it appends to %1, a list of panoplies, which the reader does not copy into (line %2)").arg(s->Text, QString::number(s->Line));
+				why = QString("it appends to %1, a list of panoplies, which the editor does not follow in a loop (line %2)").arg(s->Text, QString::number(s->Line));
 				return false;
 			}
 		}
@@ -827,8 +827,8 @@ private:
 	static QString blockReason(const SBlock &block)
 	{
 		if (!block.Why.isEmpty())
-			return QString("inside the 'for' loop of line %1, which the reader does not follow: %2").arg(QString::number(block.Line), block.Why);
-		return QString("inside the '%1' block of line %2: the reader does not run the code that decides it").arg(block.Keyword, QString::number(block.Line));
+			return QString("inside the 'for' loop of line %1, which the editor does not follow: %2").arg(QString::number(block.Line), block.Why);
+		return QString("inside the '%1' block of line %2: the editor does not run the code that decides whether it applies").arg(block.Keyword, QString::number(block.Line));
 	}
 
 	/// Why a name has no value at a line.
@@ -836,7 +836,7 @@ private:
 	{
 		QString reason = QString("this file does not assign it before line %1").arg(line);
 		if (!m_StarImports.isEmpty())
-			reason += QString(" (it may come from '%1', which the reader does not follow)").arg(m_StarImports.join("', '"));
+			reason += QString(" (it may come from '%1', which the editor does not read)").arg(m_StarImports.join("', '"));
 		return reason;
 	}
 
@@ -878,7 +878,7 @@ private:
 			for (const std::pair<const QString, SNameValue> &name : m_Names)
 				known.push_back(name.first);
 			for (const QString &name : known)
-				rebind(name, begin, end, block ? blockReason(*block) : QString("'%1' at line %2 may give it another value, which the reader does not follow").arg(import, QString::number(line)));
+				rebind(name, begin, end, block ? blockReason(*block) : QString("'%1' at line %2 may give it another value, which the editor does not read").arg(import, QString::number(line)));
 			return;
 		}
 		TTokenIt namesEnd = end;
@@ -902,7 +902,7 @@ private:
 				continue;
 			// the module: of `from module import`, or the dotted name before `as`
 			const QString from = module.isEmpty() ? source(part.first, bound == part.first ? part.second : bound - 1) : module;
-			rebind(bound->Text, begin, end, block ? blockReason(*block) : QString("it is imported from %1, which the reader does not follow").arg(from));
+			rebind(bound->Text, begin, end, block ? blockReason(*block) : QString("it is imported from %1, which the editor does not read").arg(from));
 		}
 	}
 
@@ -1088,14 +1088,14 @@ private:
 			bool rebound = false;
 			if (next && isOp(*(it + 1), ":="))
 			{
-				how = "an assignment with :=, which the reader does not follow";
+				how = "an assignment with :=, which the editor does not follow";
 				rebound = true;
 			}
 			else if (it < targetsEnd && it + 1 < targetsEnd && grouped && next && (!annotation || it == begin)
 			    && (isAssignment(*(it + 1)) || isOp(*(it + 1), ",") || (!brackets.empty() && depthChange(*(it + 1)) < 0) || (it == begin && isOp(*(it + 1), ":"))))
 			{
 				// a target: NAME =, one of a tuple or a list of targets, NAME: type = (an annotation)
-				how = "an assignment the reader does not follow (one of several targets, or an annotation)";
+				how = "an assignment the editor does not follow (one of several targets, or an annotation)";
 				rebound = true;
 			}
 			else if (it < targetsEnd && it == begin && next && (isOp(*(it + 1), "[") || isOp(*(it + 1), ".")))
@@ -1106,7 +1106,7 @@ private:
 			{
 				if (next && (isOp(*(it + 1), "[") || isOp(*(it + 1), ".")))
 				{
-					how = "a deletion from the list, which the reader does not follow";
+					how = "a deletion from the list, which the editor does not follow";
 				}
 				else
 				{
@@ -1120,11 +1120,11 @@ private:
 			}
 			else if (next && isOp(*(it + 1), ".") && it + 3 < end && (it + 2)->Kind == TokenName && isOp(*(it + 3), "("))
 			{
-				how = "a method call on the list, which may change it: the reader does not run it";
+				how = "a method call on the list, which may change it: the editor does not run it";
 			}
 			else if (inCall)
 			{
-				how = "the list is passed to a function, which may change it: the reader does not run it";
+				how = "the list is passed to a function, which may change it: the editor does not run it";
 			}
 			if (how.isEmpty())
 				continue;
@@ -1171,28 +1171,28 @@ private:
 			if (isOp(*it, "(") && it != begin && (it - 1)->Kind == TokenName)
 			{
 				if (it - 1 != begin && isOp(*(it - 2), "."))
-					return QString("a method call (.%1(...)), which the reader does not run").arg((it - 1)->Text);
-				return QString("a function call (%1(...)), which the reader does not run").arg((it - 1)->Text);
+					return QString("a method call (.%1(...)), which the editor does not run").arg((it - 1)->Text);
+				return QString("a function call (%1(...)), which the editor does not run").arg((it - 1)->Text);
 			}
 		}
 		for (TTokenIt it = begin; it != end; ++it)
 		{
 			if (isOp(*it, ".") && it + 1 != end && (it + 1)->Kind == TokenName)
-				return QString("an attribute or a method (.%1), which the reader does not follow").arg((it + 1)->Text);
+				return QString("an attribute or a method (.%1), which the editor does not follow").arg((it + 1)->Text);
 			if (isOp(*it, "%"))
-				return "the % operator, which the reader does not evaluate";
+				return "the % operator, which the editor does not calculate";
 			if (isOp(*it, "["))
-				return it == begin ? QString("a list, where a string is expected") : QString("a subscript or a slice, which the reader does not evaluate");
+				return it == begin ? QString("a list, where a string is expected") : QString("a subscript or a slice, which the editor does not calculate");
 			if (it->Kind == TokenString && !it->Plain)
-				return "a formatted or bytes string, which the reader does not evaluate";
+				return "a formatted or bytes string, which the editor does not calculate";
 			if (it->Kind == TokenNumber)
 				return QString("the number %1, not a string").arg(it->Text);
 			if (it->Kind == TokenOp && it->Text != QLatin1String("(") && it->Text != QLatin1String(")"))
-				return QString("the operator %1, which the reader does not evaluate").arg(it->Text);
+				return QString("the operator %1, which the editor does not calculate").arg(it->Text);
 			if (it->Kind == TokenName && (it->Text == QLatin1String("if") || it->Text == QLatin1String("lambda") || it->Text == QLatin1String("for")))
-				return QString("an expression with '%1', which the reader does not evaluate").arg(it->Text);
+				return QString("an expression with '%1', which the editor does not calculate").arg(it->Text);
 		}
-		return "an expression the reader does not evaluate";
+		return "an expression the editor does not calculate";
 	}
 
 	/// A string: literals, names this file assigned a string before (or the variable of the loop), joined with +,
@@ -1320,7 +1320,7 @@ private:
 				{
 					QString what;
 					if (isName(part.first, part.second))
-						what = QString("%1 is a name, which the reader does not follow there").arg(part.first->Text);
+						what = QString("%1 is a name, which the editor does not follow there").arg(part.first->Text);
 					else if (part.second - part.first == 1 && part.first->Kind == TokenString)
 						what = "this one is a string";
 					else
@@ -1465,7 +1465,7 @@ private:
 			{
 				QString why;
 				if (isName(term.first, term.second))
-					why = QString("the list %1, which the reader does not follow (a list by two names, or joined with another)").arg(term.first->Text);
+					why = QString("the list %1, which the editor does not follow (a list by two names, or joined with another)").arg(term.first->Text);
 				else if (term.second - term.first == 1 && term.first->Kind == TokenString)
 					why = "a string, not a list of them";
 				else
@@ -1544,7 +1544,7 @@ private:
 		{
 			if (sharer == name)
 				continue;
-			const QString why = QString("a change through its other name %1, which the reader does not follow").arg(name);
+			const QString why = QString("a change through its other name %1, which the editor does not follow").arg(name);
 			if (listOf(sharer) >= 0)
 			{
 				skip(begin, end, sharer, why);
@@ -1620,7 +1620,7 @@ private:
 			{
 				changed(name, statement, end,
 				    current == m_Names.end() ? QString("an append to an unknown list: %1").arg(notAssigned(line))
-				                             : QString("it is changed with +=, which the reader does not follow for it here"));
+				                             : QString("it is changed with +=, which the editor does not follow for it here"));
 				return;
 			}
 			SNameValue value = current->second;
@@ -1639,7 +1639,7 @@ private:
 		const QString alias = aliasedList(begin, end);
 		if (!alias.isEmpty() && alias != name)
 		{
-			rebind(name, statement, end, QString("another name of the list %1, which the reader does not follow").arg(begin->Text));
+			rebind(name, statement, end, QString("another name of the list %1, which the editor does not follow").arg(begin->Text));
 			m_Aliases[name] = alias;
 			return;
 		}
