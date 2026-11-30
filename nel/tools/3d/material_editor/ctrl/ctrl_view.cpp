@@ -90,6 +90,27 @@ double rounded(float value)
 	return QString::number(value, 'g', 6).toDouble();
 }
 
+/// The kinds of animation of the scene that flags name (NL3D::UScene::TAnimateFlag), by name
+CJsonValue animateKindsJson(uint32 flags)
+{
+	struct SKind
+	{
+		NL3D::UScene::TAnimateFlag Flag;
+		const char *Name;
+	};
+	static const SKind kinds[] = { { NL3D::UScene::AnimateFlares, "flares" }, { NL3D::UScene::AnimateShadowFades, "shadow_fades" },
+		{ NL3D::UScene::AnimateParticles, "particles" }, { NL3D::UScene::AnimateWater, "water" }, { NL3D::UScene::AnimateWind, "wind" },
+		{ NL3D::UScene::AnimateAutoAnimations, "auto_animations" }, { NL3D::UScene::AnimateLightmaps, "lightmaps" },
+		{ NL3D::UScene::AnimateTrails, "trails" } };
+	CJsonValue names = CJsonValue::array();
+	for (const SKind &kind : kinds)
+	{
+		if (flags & kind.Flag)
+			names.push(CJsonValue(kind.Name));
+	}
+	return names;
+}
+
 const char *setStateName(TLightSetState state)
 {
 	switch (state)
@@ -421,8 +442,21 @@ void methodFrame(CEditorCtrl &ctrl, CCtrlCall &call)
 {
 	if (!requireView(ctrl, call))
 		return;
-	// View > Frame All, as Z in the view
-	ctrl.window()->frameAction()->trigger();
+	if (argBool(call, "selection", false))
+	{
+		// View > Frame Selection, as F in the view
+		QString error;
+		if (!ctrl.controller() || !ctrl.controller()->frameSelection(&error))
+		{
+			call.fail(toUtf8(error.isEmpty() ? QString("the window has no session yet: wait for the state ready") : error));
+			return;
+		}
+	}
+	else
+	{
+		// View > Frame All
+		ctrl.window()->frameAction()->trigger();
+	}
 	call.reply(cameraJson(ctrl));
 }
 
@@ -440,21 +474,44 @@ void methodHistory(CEditorCtrl &ctrl, CCtrlCall &call)
 	call.reply(cameraJson(ctrl));
 }
 
+bool viewPoint(CEditorCtrl &ctrl, CCtrlCall &call, int &x, int &y);
+
 /// A drag of the middle button in the view with modifiers, as the navigation of the Zone Painter takes it
 void methodNavigate(CEditorCtrl &ctrl, CCtrlCall &call, Qt::KeyboardModifiers modifiers, bool vertical)
 {
 	if (!requireView(ctrl, call))
 		return;
 	CViewportWidget *view = viewport(ctrl);
-	const QPoint centre = view->rect().center();
+	QPoint centre = view->rect().center();
 	const QPoint delta(vertical ? 0 : (int)argInt(call, "dx", 0), (int)argInt(call, "dy", 0));
 	if (call.getArgs().get("fast").getBool(false))
 		modifiers |= Qt::ControlModifier;
 	if (call.getArgs().get("one_axis").getBool(false))
 		modifiers |= Qt::ShiftModifier;
+	// a drag of the left button from empty space, as on a touchpad without a middle button (from a point of the view)
+	const bool left = call.getArgs().get("left").getBool(false);
+	const bool atX = !call.getArgs().get("x").isNull(), atY = !call.getArgs().get("y").isNull();
+	if (atX != atY || ((atX || atY) && !left))
+	{
+		call.fail("x and y go together, with left: the point a drag of the left button starts at");
+		return;
+	}
+	if (atX)
+	{
+		int x = 0, y = 0;
+		if (!viewPoint(ctrl, call, x, y))
+			return;
+		const qreal ratio = view->devicePixelRatioF();
+		centre = QPoint(qRound(x / ratio), qRound(y / ratio));
+	}
+	if (left && modifiers != Qt::NoModifier)
+	{
+		call.fail("left takes neither fast nor one_axis: a left drag pans from empty space without modifiers (the modified ones select)");
+		return;
+	}
 	{
 		CEditorCtrl::CInjectScope scope(ctrl);
-		sendDrag(view, centre, centre + delta, Qt::MiddleButton, modifiers);
+		sendDrag(view, centre, centre + delta, left ? Qt::LeftButton : Qt::MiddleButton, modifiers);
 	}
 	call.reply(cameraJson(ctrl));
 }
@@ -617,6 +674,11 @@ CJsonValue stateJson(CEditorCtrl &ctrl)
 	r.set("panoply", panoplyJson(ctrl));
 	r.set("highlight", window->highlightAction()->isChecked());
 	r.set("grid", options.Grid);
+	// the display switches and the selection outline (view.display has the details)
+	r.set("surface", toJson(QString::fromLatin1(surfaceModeName(options.Surface))));
+	r.set("textures", toJson(QString::fromLatin1(textureModeName(options.Textures))));
+	r.set("outline", options.Outline);
+	r.set("outlined_in_last_frame", (uint32)window->viewport()->core().outlinedInLastFrame());
 	// the selection of nodes of the shown model and its current material (scene.select)
 	if (CSessionController *controller = ctrl.controller())
 	{
@@ -669,6 +731,12 @@ CJsonValue stateJson(CEditorCtrl &ctrl)
 	CJsonValue animation = CJsonValue::object();
 	animation.set("available", window->playAction()->isEnabled());
 	animation.set("playing", window->playAction()->isChecked());
+	// View > While Playing: a member for each check
+	for (const QAction *check : window->whilePlayingActions())
+		animation.set(toUtf8(check->data().toString()), check->isChecked());
+	// the kinds of animation of the scene that move now, with the real time
+	animation.set("moving", animateKindsJson(window->viewport()->core().animateFlags()));
+	animation.set("time", 0.0);
 	if (CSessionController *controller = ctrl.controller())
 	{
 		double begin = 0.0, end = 0.0;
@@ -679,8 +747,8 @@ CJsonValue stateJson(CEditorCtrl &ctrl)
 			range.push(CJsonValue(end));
 			animation.set("range_seconds", range);
 		}
+		animation.set("time", controller->scene()->animationTime());
 	}
-	animation.set("time", window->viewport()->core().animationTime());
 	r.set("animation", animation);
 	r.set("camera", cameraJson(ctrl));
 	return r;
@@ -1032,6 +1100,13 @@ void methodPanoply(CEditorCtrl &ctrl, CCtrlCall &call)
 void methodAnimation(CEditorCtrl &ctrl, CCtrlCall &call)
 {
 	QAction *play = ctrl.window()->playAction();
+	// the checks of View > While Playing, by their names
+	for (QAction *check : ctrl.window()->whilePlayingActions())
+	{
+		const CJsonValue &on = call.getArgs().get(toUtf8(check->data().toString()));
+		if (on.isBool())
+			check->setChecked(on.getBool());
+	}
 	const CJsonValue &playing = call.getArgs().get("play");
 	if (playing.isBool())
 	{
@@ -1112,7 +1187,9 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	    "reaches none as it is (lightmaps: light, rule, note), and every light: id, set, name, "
 	    "kind, switch, role in the NeL scene, colors, place, attenuation, the models it lit in the last frame), the texture set (texture_set: the engine's index "
 	    "from 0; texture_set_shown: as the toolbar shows it, from 1), the highlight of the selection, "
-	    "the animation (available, playing, its range and time in seconds) and the camera.",
+	    "the animation (available, playing, a member for each check of View > While Playing by its name (water), moving: the kinds of animation of the scene that move now with the real "
+	    "time, of flares, shadow_fades, particles, water, wind, auto_animations, lightmaps, trails; its range and the time of the animations in seconds) and "
+	    "the camera.",
 	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { call.reply(stateJson(*c)); });
 	addMethod(ctrl, "view.camera",
 	    "The camera: position, direction, up, the target the navigation orbits and its distance, the projection, the size of the view, and the box of the scene.",
@@ -1124,8 +1201,11 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	        .numbers("position", "Where the camera is, [x, y, z] in metres.", 3, 3, -1.0e6, 1.0e6, true)
 	        .numbers("target", "What it looks at, [x, y, z] in metres.", 3, 3, -1.0e6, 1.0e6, true),
 	    0, [c](CCtrlCall &call) { methodSetCamera(*c, call); });
-	addMethod(ctrl, "view.frame", "Frames the whole model, as View > Frame All (Z in the view), keeping the direction of the view.", CSchema(), 0,
-	    [c](CCtrlCall &call) { methodFrame(*c, call); });
+	addMethod(ctrl, "view.frame",
+	    "Frames the whole model, as View > Frame All, keeping the direction of the view; selection: true frames the selected nodes, as View > Frame "
+	    "Selection (F in the view), refused with the reason when none is selected or they draw nothing. Z in the view frames the selected nodes, or the "
+	    "whole model when none is selected.",
+	    CSchema().boolean("selection", "Frame the selected nodes."), 0, [c](CCtrlCall &call) { methodFrame(*c, call); });
 	addMethod(ctrl, "view.history", "Steps through the view history, as Shift+Z (previous) and Shift+Y (next) in the view.",
 	    CSchema().choice("step", "previous|next", "Which way.", true), 0, [c](CCtrlCall &call) { methodHistory(*c, call); });
 	addMethod(ctrl, "view.orbit",
@@ -1133,12 +1213,17 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	    CSchema().integer("dx", "Pixels to the right.", -4000, 4000).integer("dy", "Pixels down.", -4000, 4000), 0,
 	    [c](CCtrlCall &call) { methodNavigate(*c, call, Qt::AltModifier, false); });
 	addMethod(ctrl, "view.pan",
-	    "Pans the camera as a drag of the middle button in the view does (fast: with Ctrl; one_axis: with Shift, along one axis), by dx, dy pixels.",
+	    "Pans the camera as a drag of the middle button in the view does (fast: with Ctrl; one_axis: with Shift, along one axis), by dx, dy pixels; "
+	    "left: a drag of the left button instead, from x, y (device pixels; the centre by default), which pans when it starts on empty space and "
+	    "otherwise selects the node it starts on without panning, as in the window.",
 	    CSchema()
 	        .integer("dx", "Pixels to the right.", -4000, 4000)
 	        .integer("dy", "Pixels down.", -4000, 4000)
 	        .boolean("fast", "With Ctrl: a faster pan.")
-	        .boolean("one_axis", "With Shift: along one axis."),
+	        .boolean("one_axis", "With Shift: along one axis.")
+	        .boolean("left", "A drag of the left button, from empty space.")
+	        .integer("x", "With left: the column it starts at, from the left.", 0, 65535)
+	        .integer("y", "With left: the row it starts at, from the top.", 0, 65535),
 	    0, [c](CCtrlCall &call) { methodNavigate(*c, call, Qt::NoModifier, false); });
 	addMethod(ctrl, "view.dolly", "Moves the camera toward its target or away, as Ctrl+Alt and a drag of the middle button do, by a drag of dy pixels.",
 	    CSchema().integer("dy", "Pixels of the drag, down moves away.", -4000, 4000, true), 0,
@@ -1192,11 +1277,20 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	        .boolean("enabled", "The colors on (true) or off (false); without it, on when colors are given.")
 	        .object("colors", "Per mask of the scene (view.state panoply.slots[].mask), one of its colors."),
 	    0, [c](CCtrlCall &call) { methodPanoply(*c, call); });
+	// a switch for each check of View > While Playing, by its name
+	CSchema animationSchema = CSchema().boolean("play", "Play (true) or stop (false).").number("time", "The time to show, in seconds.", -1.0e6, 1.0e6);
+	for (const SPlayedKind &row : CSceneBinding::playedKindTable())
+	{
+		const std::string description = std::string("View > While Playing > ") + toUtf8(QString::fromUtf8(row.Text).remove('&')) + " on or off.";
+		animationSchema.boolean(row.Name, description.c_str());
+	}
 	addMethod(ctrl, "view.animation",
-	    "Plays or stops the default animations of the model as View > Play Animation (refused with the reason when it has none), or evaluates them at a time in "
-	    "seconds while they do not play.",
-	    CSchema().boolean("play", "Play (true) or stop (false).").number("time", "The time to show, in seconds.", -1.0e6, 1.0e6), 0,
-	    [c](CCtrlCall &call) { methodAnimation(*c, call); });
+	    "Plays or stops the default animations of the scene and what moves by itself in it as View > Play Animation (refused with the reason when it has "
+	    "nothing to move), or evaluates the animations at a time in seconds while they do not play; the name of a check of View > While Playing (water) "
+	    "turns it on or off. The scene moves with the real time: its flares and the fades of its shadows always, what moves by itself (water, particles, "
+	    "wind, animated lightmaps, trails) while the animation plays, each kind with a check when its check is on; view.state says which "
+	    "(animation.moving). The event animation_changed tells a change of Play or of a check.",
+	    animationSchema, 0, [c](CCtrlCall &call) { methodAnimation(*c, call); });
 	addMethod(ctrl, "view.highlight", "Turns View > Highlight Selection on or off, and flashes a material of the shown model as a selection does.",
 	    CSchema().boolean("enabled", "The highlight on or off.").integer("flash", "A material id to flash now.", 1, 4294967295.0), 0,
 	    [c](CCtrlCall &call) { methodHighlight(*c, call); });

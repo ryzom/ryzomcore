@@ -30,6 +30,7 @@
 #include <QImage>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <QSettings>
 
 #include "integration_support.h"
 #include "review_support.h"
@@ -206,6 +207,24 @@ TEST(CUTMtledScript, firstErrorEndsTheRun)
 	EXPECT_TRUE(run.Lines.last().startsWith("error: open landscape/missing.max")) << run.Lines.last().toStdString();
 	EXPECT_TRUE(run.Lines.last().contains("is not a file")) << run.Lines.last().toStdString();
 	EXPECT_FALSE(run.Lines.contains("ok: quit"));
+}
+
+// play-water is View > While Playing > Water: the settings of the run keep it; another argument ends the run
+TEST(CUTMtledScript, playWaterIsTheCheckOfWhilePlaying)
+{
+	CScratchDir scratch;
+	makeTestProject(scratch);
+	const SRun run = runEditor(scratch,
+	    QStringList() << "play-water off"
+	                  << "play-water sometimes"
+	                  << "quit",
+	    QStringList() << "--root" << scratch.filePath("project"));
+	EXPECT_EQ(run.ExitCode, 1);
+	EXPECT_TRUE(run.Lines.contains("ok: play-water off")) << run.Lines.join('\n').toStdString();
+	ASSERT_FALSE(run.Lines.isEmpty());
+	EXPECT_TRUE(run.Lines.last().startsWith("error: play-water sometimes")) << run.Lines.last().toStdString();
+	QSettings settings(scratch.filePath("settings.ini"), QSettings::IniFormat);
+	EXPECT_EQ(settings.value("view/whilePlaying/water").toString(), QString("false"));
 }
 
 TEST(CUTMtledScript, neverWritesIntoTheGraphicsFolder)

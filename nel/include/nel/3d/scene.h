@@ -41,6 +41,7 @@
 #include "nel/3d/viewport.h"
 #include "nel/3d/u_scene.h"
 
+#include "nel/misc/common.h"
 #include "nel/misc/rgba.h"
 #include "nel/misc/smart_ptr.h"
 
@@ -270,7 +271,12 @@ public:
 
 	/// \name Light Mgt.
 	//@{
+	/// animate(atTime, UScene::AnimateAll)
 	void	animate (TGlobalAnimationTime atTime);
+	/** Animates the kinds of animation that flags names (UScene::TAnimateFlag) by the time since the last call, and
+	 *	holds the others still (UScene::animate). The frame id goes on whatever the flags name.
+	 */
+	void animate(TGlobalAnimationTime atTime, uint32 flags);
 	/// Add an IG for auto PointLight Factor animation. called by CInstanceGroup::addToScene()
 	void	addInstanceGroupForLightAnimation(CInstanceGroup *ig);
 	/// Remove an IG for auto PointLight Factor animation. called by CInstanceGroup::removeFromScene()
@@ -285,11 +291,31 @@ public:
 
 
 	// clang-format off
-	/// get the current time of the scene, in second. It start from 0 (at the firt call of animate)
+	/** get the current time of the scene, in second. It start from 0 (at the firt call of animate).
+	 *	The scene's own time: every call of animate() moves it, whatever kinds of animation it names.
+	 */
 	TGlobalAnimationTime getCurrentTime(void) const { return _CurrentTime ; }
 
-	/// get the ellapsed time (in second) between the last 2 calls of animate.
+	/** get the ellapsed time (in second) between the last 2 calls of animate (0 after the last render of the frame).
+	 *	The scene's own time: every call of animate() moves it, whatever kinds of animation it names.
+	 */
 	TAnimationTime		getEllapsedTime(void) const { return _EllapsedTime ; }
+
+	/** The current time of a kind of animation (one UScene::TAnimateFlag), as getCurrentTime() for the calls that name
+	 *	it: 0 at the first call of animate, the ellapsed time of each later call that names the kind added. It stands
+	 *	still while animate() leaves the kind out. With every kind animated it is getCurrentTime(). (The animated
+	 *	lightmaps take the time animate() was given instead, less the time they were left out.)
+	 */
+	TGlobalAnimationTime getCurrentTime(UScene::TAnimateFlag kind) const { return m_AnimateCurrentTime[animateKindIndex(kind)]; }
+
+	/** The ellapsed time of a kind of animation (one UScene::TAnimateFlag): what the last call of animate gave it, 0
+	 *	when it left the kind out (and after the last render of the frame). With every kind animated it is
+	 *	getEllapsedTime().
+	 */
+	TAnimationTime		getEllapsedTime(UScene::TAnimateFlag kind) const { return m_AnimateEllapsedTime[animateKindIndex(kind)]; }
+
+	/// The kinds of animation the last call of animate named (UScene::TAnimateFlag); all of them before the first call
+	uint32				getAnimateFlags() const { return m_AnimateFlags; }
 
 	/** System time is a time that always run (independent from the animation time that run only on animate())
 	 *	It is updated at beginning of render()
@@ -716,6 +742,27 @@ private:
 
 	// the ellapsed time
 	TAnimationTime  _EllapsedTime ;
+
+	// The kinds of animation of UScene::TAnimateFlag, by the place of their bit
+	enum
+	{
+		NumAnimateKinds = 8
+	};
+	static uint animateKindIndex(UScene::TAnimateFlag kind)
+	{
+		const uint index = NLMISC::getPowerOf2((uint)kind);
+		nlassert(index < NumAnimateKinds && (1u << index) == (uint)kind);
+		return index;
+	}
+	// The ellapsed and the current time of each kind, as _EllapsedTime and _CurrentTime for the kinds a call names
+	TAnimationTime m_AnimateEllapsedTime[NumAnimateKinds];
+	TGlobalAnimationTime m_AnimateCurrentTime[NumAnimateKinds];
+	// The kinds the last call of animate named
+	uint32 m_AnimateFlags;
+	// The time the animated lightmaps are evaluated at: the time animate was given, less the time they were left out
+	// (m_LightmapTimeOffset, which stays 0 while every call names them)
+	TGlobalAnimationTime m_LightmapTime;
+	TGlobalAnimationTime m_LightmapTimeOffset;
 
 	// System time is a time that always run (independent from the animation time that run only on animate())
 	// clang-format off

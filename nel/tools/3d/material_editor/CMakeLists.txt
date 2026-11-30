@@ -52,6 +52,8 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   ui/scene_tree_model.h
   ui/session_controller.cpp
   ui/session_controller.h
+  viewport/display_modes.cpp
+  viewport/display_modes.h
   viewport/file_lights.cpp
   viewport/file_lights.h
   viewport/hidden_window.cpp

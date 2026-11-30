@@ -532,6 +532,55 @@ void methodGrid(CEditorCtrl &ctrl, CCtrlCall &call)
 	        .set("lines", (uint32)lines));
 }
 
+CJsonValue displayJson(CEditorCtrl &ctrl)
+{
+	CMainWindow *window = ctrl.window();
+	const SViewportOptions &options = window->viewportOptions();
+	const CViewportCore &core = window->viewport()->core();
+	CJsonValue outlined = CJsonValue::array();
+	CJsonValue shown, alphaTexels, alphaBudget((uint64)CTextureModes::AlphaBudgetTexels), withoutAlpha, texturesProblem;
+	if (CSessionController *controller = ctrl.controller())
+	{
+		for (quint32 view : controller->scene()->outlinedNodes())
+			outlined.push(CJsonValue((uint32)view));
+		shown = toJson(QString::fromLatin1(textureModeName(controller->scene()->shownTextures())));
+		const CTextureModes &modes = controller->scene()->textureModes();
+		alphaTexels = CJsonValue((uint64)modes.alphaTexels());
+		alphaBudget = CJsonValue((uint64)modes.alphaBudget());
+		withoutAlpha = CJsonValue((uint32)modes.droppedAlpha());
+		texturesProblem = toJson(QString::fromUtf8(modes.problem().c_str()));
+	}
+	return CJsonValue::object()
+	    .set("surface", toJson(QString::fromLatin1(surfaceModeName(options.Surface))))
+	    .set("textures", toJson(QString::fromLatin1(textureModeName(options.Textures))))
+	    .set("textures_shown", shown)
+	    .set("checker_cell_texels", (uint32)CCheckerTexture::CellTexels)
+	    .set("alpha_texels_kept", alphaTexels)
+	    .set("alpha_texels_budget", alphaBudget)
+	    .set("textures_without_alpha", withoutAlpha)
+	    .set("textures_problem", texturesProblem)
+	    .set("outline", options.Outline)
+	    .set("outlined_view_nodes", outlined)
+	    .set("outlined_in_last_frame", (uint32)core.outlinedInLastFrame())
+	    .set("outline_thickness", (double)core.outlineThickness())
+	    .set("outline_problem", toJson(QString::fromUtf8(core.outlineProblem().c_str())));
+}
+
+void methodDisplay(CEditorCtrl &ctrl, CCtrlCall &call)
+{
+	CMainWindow *window = ctrl.window();
+	SViewportOptions options = window->viewportOptions();
+	// the schema took only the names of the modes
+	if (!call.getArgs().get("surface").isNull())
+		surfaceModeFromName(toUtf8(argText(call, "surface")), options.Surface);
+	if (!call.getArgs().get("textures").isNull())
+		textureModeFromName(toUtf8(argText(call, "textures")), options.Textures);
+	if (!call.getArgs().get("outline").isNull())
+		options.Outline = argBool(call, "outline", options.Outline);
+	window->setViewportOptions(options);
+	call.reply(displayJson(ctrl));
+}
+
 } // namespace
 
 void registerSceneMethods(CEditorCtrl &ctrl)
@@ -607,6 +656,19 @@ void registerSceneMethods(CEditorCtrl &ctrl)
 	    "The grid in the plane z = 0 (enabled: on or off; the setting keeps it): answers whether it is on, its step (a power of ten, 10 to 100 cells "
 	    "across the scene), its centre, half extent and lines each way.",
 	    CSchema().boolean("enabled", "The grid on or off."), 0, [c](CCtrlCall &call) { methodGrid(*c, call); });
+	addMethod(ctrl, "view.display",
+	    "The display switches of the view, as View > Surfaces, View > Textures and View > Selection Outline set them (the settings keep them; "
+	    "nothing of the model changes): surface shaded, shaded_wire (the edges of the triangles over the surfaces) or wire (the edges alone); "
+	    "textures textured, checker (a checker at the size of each texture, cells of checker_cell_texels texels) or off; outline on or off. "
+	    "Answers them with the nodes the outline goes around, how many instances the last frame outlined (a pick, as a press in the view "
+	    "makes, draws a frame of its own without the outline: 0 until the view draws again), the outline's thickness and problem, and what "
+	    "the stand-ins of Checker and Textures Off keep of the textures' alpha: alpha_texels_kept against alpha_texels_budget, "
+	    "textures_without_alpha (beyond the budget) and textures_problem (what the status bar said of them).",
+	    CSchema()
+	        .choice("surface", "shaded|shaded_wire|wire", "How the surfaces are drawn.")
+	        .choice("textures", "textured|checker|off", "What the textures show.")
+	        .boolean("outline", "The selection outline on or off."),
+	    0, [c](CCtrlCall &call) { methodDisplay(*c, call); });
 }
 
 } // namespace NLMTLCTRL

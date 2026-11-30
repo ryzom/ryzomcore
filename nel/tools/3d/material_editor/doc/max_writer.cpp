@@ -914,19 +914,94 @@ bool CMaxMaterialWriter::slotExclusive(uint32 index, uint slot, std::string &rea
 		reason = "the texmap " + name + " is also used by " + m_Uses.describe(*other) + ": editing it here would change that too";
 		return false;
 	}
-	// Every object an edit in place writes, with the only owner it may have
-	std::vector<std::pair<CSceneClass *, CSceneClass *>> parts;
-	STexmapParts(texmap).editedObjects(parts);
-	if (!ownedOnly(parts, reason))
+	return true;
+}
+
+bool CMaxMaterialWriter::partsExclusive(uint32 index, uint slot, bool placementParts, std::vector<CBitmapTex *> &copies, std::string &reason) const
+{
+	copies.clear();
+	CSceneClass *texmap = slotTexmap(index, slot);
+	const STexmapParts parts(texmap);
+	std::vector<std::pair<CSceneClass *, CSceneClass *>> edited;
+	parts.editedObjects(edited);
+	// The objects of the texmap itself: a use by one of them is the texmap's own (the parameter block of a bitmap
+	// names its placement and its output through aliases, inline storage indices)
+	std::set<const CSceneClass *> own;
+	own.insert(texmap);
+	for (size_t i = 0; i < edited.size(); ++i)
+		own.insert(edited[i].first);
+	// The copies of the slot's texmap the material's own Standard delegate shows, as scripts of the time mirrored the
+	// slot: in the maps the script sets from this slot (s_MapMirrors: the diffuse and ambient maps from slot 1, the
+	// specular map from slot 2), a bitmap with the slot's placement that the delegate alone holds and whose parameter
+	// block it alone holds, in a delegate this material alone holds (as writeDelegateMaps requires). A use by one of
+	// them is the material's own; a file edit of the slot writes into them.
+	CStdUVGen *placement = parts.placement();
+	std::set<const CSceneClass *> delegateOwn;
+	CStdMat2 *del = delegateOf(index);
+	CSceneClass *holders[2] = { del && del->nbReferences() > 1 ? del->getReference(1) : nullptr, del ? del->block(CStdMat2::BlockMaps) : nullptr };
+	std::string delegateShared;
+	if (del)
 	{
-		reason = "the texmap " + name + ": " + reason + ": editing it here would change that too";
-		return false;
+		std::vector<std::pair<CSceneClass *, CSceneClass *>> delegateParts;
+		delegateParts.push_back(std::make_pair((CSceneClass *)del, object(index)));
+		del->writtenObjects(delegateParts);
+		ownedOnly(delegateParts, delegateShared);
+	}
+	for (size_t m = 0; m < sizeof(s_MapMirrors) / sizeof(s_MapMirrors[0]) && placement && del && delegateShared.empty(); ++m)
+	{
+		if (s_MapMirrors[m].Slot != slot) continue;
+		bool enabled = false, maskBit = false;
+		CSceneClass *shown = nullptr;
+		CReferenceMaker *reference = nullptr;
+		if (!del->mapState(s_MapMirrors[m].Map, enabled, shown, reference, maskBit)) continue;
+		CBitmapTex *copy = dynamic_cast<CBitmapTex *>(shown);
+		if (!copy || copy == parts.Bitmap || copy == texmap || copy->placement() != placement || delegateOwn.count(copy)) continue;
+		// not one a map of another slot shows too: writing into it would change that slot's view
+		bool alone = true;
+		for (size_t o = 0; o < sizeof(s_MapMirrors) / sizeof(s_MapMirrors[0]) && alone; ++o)
+		{
+			bool otherEnabled = false, otherMask = false;
+			CSceneClass *otherShown = nullptr;
+			CReferenceMaker *otherReference = nullptr;
+			alone = s_MapMirrors[o].Slot == slot || !del->mapState(s_MapMirrors[o].Map, otherEnabled, otherShown, otherReference, otherMask) || otherShown != copy;
+		}
+		const std::vector<SReferrer> &users = m_Uses.referrers(copy);
+		for (size_t u = 0; u < users.size() && alone; ++u)
+			alone = users[u].Owner == holders[0] || users[u].Owner == holders[1];
+		CParamBlock2 *block = copy->paramsBlock();
+		const std::vector<SReferrer> &blockUsers = block ? m_Uses.referrers(block) : std::vector<SReferrer>();
+		for (size_t u = 0; u < blockUsers.size() && alone; ++u)
+			alone = blockUsers[u].Owner == copy;
+		if (!alone) continue;
+		delegateOwn.insert(copy);
+		if (block) delegateOwn.insert(block);
+		copies.push_back(copy);
+	}
+	const CSceneClass *placementBlock = placement ? (const CSceneClass *)placement->paramBlock() : nullptr;
+	for (size_t i = 0; i < edited.size(); ++i)
+	{
+		// The placement, its parameter block and the controllers of that block, or the other parts. The bitmap of a
+		// NeL Multi Bitmap holds both its block and the placement: whoever else uses it sees either edit, so it is
+		// checked for both (the Multi Bitmap itself, the slot's texmap, is checked by slotExclusive).
+		const bool ofPlacement = placement && (edited[i].first == placement || edited[i].first == placementBlock || edited[i].second == placementBlock);
+		const bool holdsBoth = parts.Multi && edited[i].first == parts.Bitmap;
+		if (ofPlacement != placementParts && !holdsBoth) continue;
+		const std::vector<SReferrer> &users = m_Uses.referrers(edited[i].first);
+		for (size_t u = 0; u < users.size(); ++u)
+		{
+			const CSceneClass *user = users[u].Owner;
+			if (user == edited[i].second || own.count(user) || delegateOwn.count(user)) continue;
+			const CMtlBase *mb = dynamic_cast<const CMtlBase *>(texmap);
+			reason = "the texmap " + quoted(mb ? mb->name() : std::string()) + ": a part of it is also used by " + m_Uses.describe(users[u])
+			    + ": editing it here would change that too";
+			return false;
+		}
 	}
 	return true;
 }
 
 bool CMaxMaterialWriter::writeSlotInPlace(uint32 index, uint slot, const CTextureSlot &before, const CTextureSlot &after, bool apply,
-    std::vector<std::string> &problems, bool track)
+    std::vector<std::string> &problems, bool track, std::vector<std::string> *notes)
 {
 	const std::string label = materialLabel(index) + ", texture slot " + NLMISC::toString(slot + 1);
 	const size_t problemsBefore = problems.size();
@@ -944,6 +1019,29 @@ bool CMaxMaterialWriter::writeSlotInPlace(uint32 index, uint slot, const CTextur
 		return false;
 	}
 	if (!slotExclusive(index, slot, reason))
+	{
+		problems.push_back(label + ": " + reason);
+		return false;
+	}
+	// The parts the changed fields write, each group checked alone: a file name edit is not refused for a placement
+	// another slot shares
+	bool blockChanged = before.File != after.File || before.CropApply != after.CropApply || !sameFloat(before.CropU, after.CropU)
+	    || !sameFloat(before.CropV, after.CropV) || !sameFloat(before.CropW, after.CropW) || !sameFloat(before.CropH, after.CropH);
+	for (uint k = 0; k < NumMultiBitmapFiles; ++k)
+		blockChanged = blockChanged || before.MultiFiles[k] != after.MultiFiles[k];
+	bool placementWritten = before.WrapU != after.WrapU || before.WrapV != after.WrapV || before.MapChannel != after.MapChannel
+	    || !sameFloat(before.UOffset, after.UOffset) || !sameFloat(before.VOffset, after.VOffset) || !sameFloat(before.UTiling, after.UTiling)
+	    || !sameFloat(before.VTiling, after.VTiling) || !sameFloat(before.UAngle, after.UAngle) || !sameFloat(before.VAngle, after.VAngle)
+	    || !sameFloat(before.WAngle, after.WAngle);
+	for (uint c = 0; c < NumTexMatCoords; ++c)
+		placementWritten = placementWritten || !sameTrack(before.Tracks[c], after.Tracks[c]);
+	std::vector<CBitmapTex *> copies, placementCopies;
+	if (blockChanged && !partsExclusive(index, slot, false, copies, reason))
+	{
+		problems.push_back(label + ": " + reason);
+		return false;
+	}
+	if (placementWritten && !partsExclusive(index, slot, true, placementCopies, reason))
 	{
 		problems.push_back(label + ": " + reason);
 		return false;
@@ -969,7 +1067,24 @@ bool CMaxMaterialWriter::writeSlotInPlace(uint32 index, uint slot, const CTextur
 		if (!parts.Bitmap) problems.push_back(label + ": the texmap has no bitmap");
 		else if (!parts.Bitmap->canSetPath(after.File, reason)) problems.push_back(label + ": the path " + quoted(after.File) + " cannot be written: " + reason);
 		else if (apply && !parts.Bitmap->setPath(after.File, err)) problems.push_back(label + ": the path " + quoted(after.File) + " cannot be written: " + err);
+		// the copy the Standard delegate shows takes the same file: the modelling program's viewport shows the slot. A
+		// copy that showed another file than the slot before is brought in line too, which the save note says.
+		for (size_t c = 0; c < copies.size(); ++c)
+		{
+			const std::string what = label + ": the copy of the texmap the Standard material under the NeL Material shows, the path " + quoted(after.File);
+			std::string shown, ignored;
+			const bool stale = copies[c]->path(shown, ignored) && NLMISC::nlstricmp(shown, before.File) != 0;
+			if (!copies[c]->canSetPath(after.File, reason)) problems.push_back(what + " cannot be written: " + reason);
+			else if (apply && !copies[c]->setPath(after.File, err)) problems.push_back(what + " cannot be written: " + err);
+			else if (apply && stale && notes)
+				notes->push_back(label + ": the Standard material under the NeL Material showed " + quoted(shown) + " for this slot, not the slot's file; it now shows "
+				    + quoted(after.File) + " too");
+		}
 	}
+	// 3ds Max shows the preview of a NeL Multi Bitmap from its bitmap, which only Get and the texture sets set from ID 1
+	if (apply && notes && parts.Multi && before.MultiFiles[0] != after.MultiFiles[0] && before.File == after.File)
+		notes->push_back(label + ": 3ds Max shows the previous image of ID 1 of the NeL Multi Bitmap until Get or a texture set is used there; the export "
+		                         "takes the new file");
 
 	// The eight file names of a NeL Multi Bitmap
 	for (uint k = 0; k < NumMultiBitmapFiles; ++k)
@@ -1237,7 +1352,7 @@ bool CMaxMaterialWriter::writeSlot(uint32 index, uint slot, const CTextureSlot &
 	// The slot's own texmap, edited in place
 	std::vector<std::string> inPlace;
 	if (texmap && writeSlotInPlace(index, slot, before, after, false, inPlace, false))
-		return writeSlotInPlace(index, slot, before, after, apply, problems, true);
+		return writeSlotInPlace(index, slot, before, after, apply, problems, true, &notes);
 	if (!texmap) inPlace.push_back(label + ": the slot holds no texmap, and the editor does not add one to a .max file");
 	// Or a texmap the file holds with the new values
 	if (CSceneClass *other = findTexmapWith(after))

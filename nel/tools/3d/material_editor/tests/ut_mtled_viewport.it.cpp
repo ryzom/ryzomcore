@@ -26,10 +26,17 @@
  * <http://www.gnu.org/licenses/>.
  */
 
+#include <QApplication>
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <QImage>
+#include <QProcess>
+#include <QProcessEnvironment>
+#include <QSplitter>
+#include <QStackedWidget>
 #include <QString>
 #include <QSurfaceFormat>
+#include <QVBoxLayout>
 #include <QWidget>
 #include <QWindow>
 
@@ -48,13 +55,22 @@
 #include <nel/3d/material.h>
 #include <nel/3d/mesh.h>
 #include <nel/3d/texture_mem.h>
+#include <nel/3d/u_driver.h>
 
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <iostream>
 #include <vector>
 
 #include <gtest/gtest.h>
+
+#ifdef NL_OS_WINDOWS
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace {
 
@@ -281,8 +297,10 @@ TEST(CUTMtledViewport, sceneApiWithoutADriver)
 
 	core.selectTextureSet(5);
 	EXPECT_EQ(core.textureSet(), 5u);
-	core.setAnimationTime(2.5);
-	EXPECT_DOUBLE_EQ(core.animationTime(), 2.5);
+	// a still view moves the flares and the fades of the shadows alone
+	EXPECT_EQ(core.animateFlags(), CViewportCore::StillKinds);
+	core.setAnimateFlags(CViewportCore::StillKinds | NL3D::UScene::AnimateWater);
+	EXPECT_EQ(core.animateFlags(), CViewportCore::StillKinds | NL3D::UScene::AnimateWater);
 }
 
 TEST(CUTMtledViewport, sampleRendererWithoutADriver)
@@ -397,4 +415,216 @@ TEST(CUTMtledViewport, aWaylandSessionGoesThroughXWayland)
 		x11.set("WAYLAND_DISPLAY", QByteArray());
 		EXPECT_TRUE(CViewportWidget::platformForWaylandSession(1, plain).isEmpty()) << "an X11 session";
 	}
+}
+
+/// The sizes of the failures in pixels.
+void PrintTo(const QSize &size, std::ostream *out)
+{
+	*out << size.width() << "x" << size.height();
+}
+
+namespace {
+
+#ifdef NL_OS_WINDOWS
+/// The client area of a native window.
+QSize clientSize(WId window)
+{
+	RECT rect;
+	if (!GetClientRect((HWND)window, &rect))
+		return QSize();
+	return QSize(rect.right - rect.left, rect.bottom - rect.top);
+}
+#endif
+
+/// Runs the event loop until the condition holds or the time is up.
+bool runUntil(const std::function<bool()> &condition, int milliseconds)
+{
+	QElapsedTimer clock;
+	clock.start();
+	while (!condition())
+	{
+		if (clock.elapsed() > milliseconds)
+			return false;
+		QApplication::processEvents(QEventLoop::AllEvents, 20);
+	}
+	return true;
+}
+
+/// Runs the event loop for a while: the posted layout requests of a splitter and a stack are taken.
+void settle()
+{
+	QElapsedTimer clock;
+	clock.start();
+	while (clock.elapsed() < 150)
+		QApplication::processEvents(QEventLoop::AllEvents, 20);
+}
+
+/// Whether the build made the driver of a kind of the view (tests/CMakeLists.txt).
+bool driverBuilt(TViewportDriver driver)
+{
+	switch (driver)
+	{
+#ifdef MTLED_BUILT_OPENGL
+	case ViewportOpenGl:
+		return true;
+#endif
+#ifdef MTLED_BUILT_OPENGL3
+	case ViewportOpenGl3:
+		return true;
+#endif
+#ifdef MTLED_BUILT_DIRECT3D
+	case ViewportDirect3d:
+		return true;
+#endif
+	default:
+		return false;
+	}
+}
+
+/// The drivers the build made.
+int driversBuilt()
+{
+	int built = 0;
+	for (int d = 0; d < ViewportDriverCount; ++d)
+		built += driverBuilt((TViewportDriver)d) ? 1 : 0;
+	return built;
+}
+
+} // namespace
+
+/// Runs in a child process of this program on the windows platform (theDriverFollowsTheViewInNativeWindows): the view in a
+/// column of the window's kind (the view or a start page in a stack, above a panel, in a splitter), every window of it inside a
+/// native window that is never shown. However the view gets its size, the driver draws at the size of its native window: the first
+/// show, the view shown again in place of the start page after the panel below hid meanwhile (the opening of a model whose
+/// current material is not a Multi/Sub-Object), the panel shown again, the splitter moved.
+TEST(CUTMtledNativeView, DISABLED_theDriverDrawsAtTheSizeOfItsWindow)
+{
+#ifdef NL_OS_WINDOWS
+	if (QGuiApplication::platformName() != "windows")
+		GTEST_SKIP() << "runs in a child process on the windows platform (CUTMtledViewport.theDriverFollowsTheViewInNativeWindows)";
+	for (int d = 0; d < ViewportDriverCount; ++d)
+	{
+		const TViewportDriver driver = (TViewportDriver)d;
+		SCOPED_TRACE(viewportDriverName(driver));
+		if (!driverBuilt(driver))
+		{
+			// said, and counted by the parent against the drivers the build has
+			std::cout << "[ NOT BUILT ] " << viewportDriverName(driver) << std::endl;
+			continue;
+		}
+		CHiddenWindow host(900, 700);
+		ASSERT_TRUE(host.isValid());
+		QWidget column;
+		column.setAttribute(Qt::WA_ShowWithoutActivating);
+		column.setAttribute(Qt::WA_NativeWindow);
+		column.setGeometry(0, 0, 640, 560);
+		column.winId();
+		// a child of the window that is never shown: nothing reaches the desktop
+		column.windowHandle()->setParent(QWindow::fromWinId((WId)host.child()));
+		QVBoxLayout *layout = new QVBoxLayout(&column);
+		layout->setContentsMargins(0, 0, 0, 0);
+		QSplitter *splitter = new QSplitter(Qt::Vertical);
+		splitter->setChildrenCollapsible(false);
+		layout->addWidget(splitter);
+		QStackedWidget *stack = new QStackedWidget();
+		CViewportWidget *view = new CViewportWidget();
+		view->setDriverChoice(driver);
+		QWidget *start = new QWidget();
+		stack->addWidget(view);
+		stack->addWidget(start);
+		QWidget *panel = new QWidget();
+		panel->setMinimumHeight(160);
+		splitter->addWidget(stack);
+		splitter->addWidget(panel);
+		splitter->setStretchFactor(0, 1);
+		splitter->setStretchFactor(1, 0);
+		column.show();
+		ASSERT_TRUE(runUntil([view]() { return view->isReady() || !view->problem().isEmpty(); }, 10000)) << "no driver after 10 s";
+		// every driver the build has is checked: the parent counts them
+		ASSERT_TRUE(view->isReady()) << view->problem().toStdString();
+		const SViewportOptions options;
+		view->core().setOptions(options);
+		const std::function<void(const char *)> check = [view, &options](const char *step) {
+			SCOPED_TRACE(step);
+			const QSize client = clientSize(view->winId());
+			ASSERT_GT(client.width(), 0);
+			ASSERT_GT(client.height(), 0);
+			// a frame of the view's timer first (Direct3D takes the size of its window at the swap)
+			ASSERT_TRUE(view->core().render(true));
+			uint32 width = 0, height = 0;
+			view->core().driver()->getWindowSize(width, height);
+			EXPECT_EQ(QSize((int)width, (int)height), client) << "the size the driver draws at, against its window";
+			EXPECT_EQ(QSize((int)view->core().width(), (int)view->core().height()), client) << "the size of the view's projection";
+			ASSERT_TRUE(view->core().render(false));
+			NLMISC::CBitmap frame;
+			view->core().readBack(frame);
+			EXPECT_EQ(QSize((int)frame.getWidth(), (int)frame.getHeight()), client) << "the frame read back";
+			if (frame.getWidth() == (uint32)client.width() && frame.getHeight() == (uint32)client.height())
+			{
+				// the background reaches the top row and the bottom row
+				EXPECT_TRUE(samePixel(frame, (uint)client.width() / 2, 0, options.Background, 2));
+				EXPECT_TRUE(samePixel(frame, (uint)client.width() / 2, (uint)client.height() - 1, options.Background, 2));
+			}
+			view->core().render(true);
+		};
+		settle();
+		check("the first show");
+		const int shown = clientSize(view->winId()).height();
+		// a model opens: the start page in place of the view, the panel below hides meanwhile, then the view again
+		stack->setCurrentWidget(start);
+		settle();
+		panel->hide();
+		settle();
+		stack->setCurrentWidget(view);
+		settle();
+		EXPECT_GT(clientSize(view->winId()).height(), shown) << "the view takes the room of the panel";
+		check("shown again after the panel below hid");
+		panel->show();
+		settle();
+		check("the panel shown again");
+		splitter->setSizes(QList<int>() << 240 << 300);
+		settle();
+		check("the splitter moved");
+		column.resize(700, 600);
+		settle();
+		check("the column resized");
+		if (!HasFailure())
+			std::cout << "[ CHECKED  ] " << viewportDriverName(driver) << std::endl;
+	}
+#else
+	GTEST_SKIP() << "the native windows of this test are made for Windows only";
+#endif
+}
+
+/// The driver draws at the size of the view's native window however the view gets its size: the child process of
+/// CUTMtledNativeView, on the windows platform in a native window that is never shown (the offscreen platform has no native
+/// child windows, and the view draws into a hidden window of its own there).
+TEST(CUTMtledViewport, theDriverFollowsTheViewInNativeWindows)
+{
+#ifdef NL_OS_WINDOWS
+	QProcess child;
+	QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+	environment.insert("MTLED_TEST_NATIVE_CHILD", "1");
+	child.setProcessEnvironment(environment);
+	child.setProcessChannelMode(QProcess::MergedChannels);
+	child.start(QCoreApplication::applicationFilePath(),
+	    QStringList() << "--gtest_filter=CUTMtledNativeView.*"
+	                  << "--gtest_also_run_disabled_tests");
+	ASSERT_TRUE(child.waitForStarted(30000)) << child.errorString().toStdString();
+	if (!child.waitForFinished(180000))
+	{
+		child.kill();
+		child.waitForFinished(5000);
+		FAIL() << "the child did not finish in 3 minutes: " << QString::fromUtf8(child.readAll()).toStdString();
+	}
+	const QString output = QString::fromUtf8(child.readAll());
+	EXPECT_EQ(child.exitStatus(), QProcess::NormalExit) << output.toStdString();
+	EXPECT_EQ(child.exitCode(), 0) << output.toStdString();
+	EXPECT_TRUE(output.contains("[  PASSED  ] 1 test")) << output.toStdString();
+	// every driver of the build (the three in a full one), each through all of its steps
+	ASSERT_GT(driversBuilt(), 0) << "the build has no driver of the view";
+	EXPECT_EQ(output.count("[ CHECKED  ] "), driversBuilt()) << output.toStdString();
+#else
+	GTEST_SKIP() << "the native windows of this test are made for Windows only";
+#endif
 }

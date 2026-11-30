@@ -537,8 +537,11 @@ TEST(MtledCtrl, View)
 		EXPECT_LT(differingPixels(plain, screenshot(client)), 20);
 
 		// background and lights, as View > Background Colour and the Lighting panel
+		const uint64 backgroundFrom = nextEvent(client);
 		const CJsonValue lit = ok(client, "view.lighting", json("{\"background\": [200, 30, 30], \"sets\": {\"view\": false}}"));
 		EXPECT_EQ(lit.get("background").toString(), "[200,30,30]");
+		EXPECT_TRUE(hasEvent(events(client, std::vector<std::string> { "view_options_changed" }, backgroundFrom, 5000), "view_options_changed", "\"background\":[200,30,30]"))
+		    << "the event carries the background";
 		EXPECT_EQ(lit.get("lighting").get("sets").get("view").getString(), "off");
 		const QImage red = screenshot(client);
 		EXPECT_EQ(QColor(red.pixel(1, 1)).red(), 200);
@@ -1156,6 +1159,51 @@ TEST(MtledCtrl, SceneNodesSelectionAndAssignment)
 		const QImage withGrid = screenshot(client);
 		EXPECT_FALSE(withGrid == picture) << "the grid shows";
 		EXPECT_FALSE(ok(client, "view.grid", json("{\"enabled\": false}")).get("enabled").getBool());
+		// the display switches and the outline of the selected node (selected above)
+		const std::string dirtyBefore = ok(client, "app.state").get("dirty").toString();
+		const CJsonValue display = ok(client, "view.display");
+		EXPECT_EQ(display.get("surface").getString(), "shaded") << display.toString();
+		EXPECT_EQ(display.get("textures").getString(), "textured");
+		EXPECT_TRUE(display.get("outline").getBool());
+		EXPECT_EQ(display.get("outlined_view_nodes").size(), 1u) << display.toString();
+		EXPECT_EQ(display.get("checker_cell_texels").getInt(0), 64) << "the trame's cells";
+		EXPECT_EQ(display.get("textures_without_alpha").getInt(-1), 0);
+		EXPECT_TRUE(display.get("textures_problem").getString().empty());
+		const QImage outlined = screenshot(client);
+		EXPECT_EQ(ok(client, "view.state").get("outlined_in_last_frame").getInt(0), 1);
+		const CJsonValue changed = ok(client, "view.display", json("{\"surface\": \"wire\", \"textures\": \"checker\", \"outline\": false}"));
+		EXPECT_EQ(changed.get("surface").getString(), "wire") << changed.toString();
+		EXPECT_EQ(changed.get("textures").getString(), "checker");
+		EXPECT_FALSE(changed.get("outline").getBool());
+		const CJsonValue viewState = ok(client, "view.state");
+		EXPECT_EQ(viewState.get("surface").getString(), "wire") << viewState.toString();
+		EXPECT_EQ(viewState.get("textures").getString(), "checker");
+		const QImage wired = screenshot(client);
+		EXPECT_FALSE(wired == outlined) << "the wireframe shows";
+		EXPECT_EQ(ok(client, "view.state").get("outlined_in_last_frame").getInt(0), 0) << "the outline off";
+		EXPECT_EQ(ok(client, "view.display").get("textures_shown").getString(), "checker") << "the materials of the view follow at the frame";
+		EXPECT_FALSE(refused(client, "view.display", json("{\"surface\": \"solid\"}")).empty());
+		EXPECT_EQ(ok(client, "view.state").get("surface").getString(), "wire") << "a refused call changes nothing";
+		ok(client, "view.display", json("{\"surface\": \"shaded\", \"textures\": \"textured\", \"outline\": true}"));
+		// the left button as in the window: a drag from empty space pans, a drag from the node selects it without panning
+		const std::string atStart = ok(client, "view.camera").get("position").toString();
+		ok(client, "scene.select", json("{\"nodes\": []}"));
+		const CJsonValue panned = ok(client, "view.pan", json("{\"left\": true, \"x\": 2, \"y\": 2, \"dx\": 60, \"dy\": 10}"));
+		EXPECT_NE(panned.get("position").toString(), atStart) << panned.toString();
+		EXPECT_EQ(ok(client, "app.state").get("selected_nodes").size(), 0u);
+		ok(client, "view.history", json("{\"step\": \"previous\"}"));
+		const CJsonValue fromNode = ok(client, "view.pan", CJsonValue::object().set("left", true).set("x", (sint32)pickedX).set("y", (sint32)pickedY).set("dx", (sint32)60));
+		EXPECT_EQ(fromNode.get("position").toString(), atStart) << "a drag that starts on a node does not pan";
+		EXPECT_EQ(ok(client, "app.state").get("selected_nodes").size(), 1u) << "it selects the node";
+		EXPECT_FALSE(refused(client, "view.pan", json("{\"left\": true, \"fast\": true, \"dx\": 10}")).empty());
+		EXPECT_FALSE(refused(client, "view.pan", json("{\"left\": true, \"x\": 5, \"dx\": 10}")).empty()) << "x without y";
+		EXPECT_FALSE(refused(client, "view.pan", json("{\"x\": 5, \"y\": 5, \"dx\": 10}")).empty()) << "a point without left";
+		// the selected node framed (F), then the model (Frame All)
+		EXPECT_FALSE(ok(client, "view.frame", json("{\"selection\": true}")).get("target").isNull());
+		ok(client, "scene.select", json("{\"nodes\": []}"));
+		EXPECT_TRUE(refused(client, "view.frame", json("{\"selection\": true}")).find("No node is selected") != std::string::npos);
+		ok(client, "view.frame");
+		EXPECT_EQ(ok(client, "app.state").get("dirty").toString(), dirtyBefore) << "no display switch is an edit";
 
 		// a .max file of Scene version 0x2004 in place of the glTF, whose undone assignment is dropped (discard): its tree,
 		// and assignments refused with the reason
@@ -1490,6 +1538,28 @@ TEST(MtledCtrl, AnimationKeys)
 		EXPECT_TRUE(ok(client, "view.animation", json("{\"play\": true}")).get("animation").get("playing").getBool());
 		EXPECT_TRUE(refused(client, "view.animation", json("{\"time\": 0.5}")).find("stop it first") != std::string::npos);
 		ok(client, "view.animation", json("{\"play\": false}"));
+		EXPECT_DOUBLE_EQ(ok(client, "view.animation", json("{\"time\": 0.5}")).get("animation").get("time").getNumber(), 0.5);
+
+		// what moves with the real time: the flares and the fades of the shadows while nothing plays, what moves by itself
+		// while the animation plays, the water as View > While Playing > Water says; the settings keep the check
+		CJsonValue animation = ok(client, "view.state").get("animation");
+		EXPECT_TRUE(animation.get("water").getBool());
+		EXPECT_EQ(animation.get("moving").toString(), "[\"flares\",\"shadow_fades\"]");
+		const uint64 from = nextEvent(client);
+		animation = ok(client, "view.animation", json("{\"play\": true}")).get("animation");
+		EXPECT_EQ(animation.get("moving").toString(), "[\"flares\",\"shadow_fades\",\"particles\",\"water\",\"wind\",\"lightmaps\",\"trails\"]");
+		animation = ok(client, "view.animation", json("{\"water\": false}")).get("animation");
+		EXPECT_FALSE(animation.get("water").getBool());
+		EXPECT_EQ(animation.get("moving").toString(), "[\"flares\",\"shadow_fades\",\"particles\",\"wind\",\"lightmaps\",\"trails\"]");
+		EXPECT_FALSE(ok(client, "app.settings").get("while_playing").get("water").getBool());
+		const CJsonValue changes = events(client, { "animation_changed" }, from, 5000);
+		EXPECT_TRUE(hasEvent(changes, "animation_changed", "\"playing\":true,\"water\":true")) << changes.toString();
+		EXPECT_TRUE(hasEvent(changes, "animation_changed", "\"playing\":true,\"water\":false")) << changes.toString();
+		animation = ok(client, "view.animation", json("{\"play\": false, \"water\": true}")).get("animation");
+		EXPECT_TRUE(animation.get("water").getBool());
+		EXPECT_FALSE(animation.get("playing").getBool());
+		EXPECT_EQ(animation.get("moving").toString(), "[\"flares\",\"shadow_fades\"]");
+		EXPECT_TRUE(ok(client, "app.settings").get("while_playing").get("water").getBool());
 		ok(client, "view.animation", json("{\"time\": 0.5}"));
 
 		// the keys replaced as one undo step, then taken back

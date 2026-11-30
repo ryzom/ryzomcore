@@ -37,18 +37,24 @@
 #include <nel/misc/matrix.h>
 #include <nel/misc/smart_ptr.h>
 
+#include <nel/misc/time_nl.h>
+
 #include <nel/3d/frustum.h>
 #include <nel/3d/index_buffer.h>
+#include <nel/3d/material.h>
 #include <nel/3d/nav_mouse_listener.h>
+#include <nel/3d/texture.h>
 #include <nel/3d/u_instance.h>
 #include <nel/3d/u_material.h>
 #include <nel/3d/u_point_light.h>
+#include <nel/3d/u_scene.h>
 #include <nel/3d/vertex_buffer.h>
 
 #include <nel/3d/zone.h>
 
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -79,6 +85,9 @@ class UScene;
  * in the game, the sun and the point light models set from the lights before every frame
  * (realiseLighting with the camera of that frame, so the lights of the View set follow it). After
  * the frame lightingReport() tells which point lights the engine gave each model drawn.
+ *
+ * Every frame animates the scene with the real time; the kinds of animation it moves are named by
+ * setAnimateFlags (a flare fades in in a still view, what moves by itself waits for Play).
  */
 class CViewportCore
 {
@@ -158,7 +167,8 @@ public:
 	void setLandscapeZoneVisible(uint16 id, bool visible);
 	/// The landscape drawn at all or not (a pick frame leaves it out).
 	void setLandscapeVisible(bool visible);
-	/// The landscape of the scene; null without a bank or a driver.
+	/// The landscape of the scene; null without a bank or a driver. It is made again at the frame after a change of the
+	/// Textures switch (applyLandscapeTextures): a pointer to it is good until then.
 	NL3D::CLandscape *landscape() const;
 	/// How the landscape is lit before each frame from the sun of the lighting (the scene's directional light 0):
 	/// dynamic, its lumels computed from the sun's direction (CLandscape's automatic lighting, which casts no
@@ -169,10 +179,38 @@ public:
 	bool landscapeStaticLighting() const { return m_LandscapeStaticLighting; }
 	/// The times the landscape's lighting was computed again (a change of the sun, of the mode; the tests).
 	uint landscapeRelights() const { return m_LandscapeRelights; }
+	/// The stand-ins of the tile textures the landscape draws in Checker and Textures Off (CTileStandInTexture), one per file
+	/// of a tile its zones use; none with the textures shown.
+	const std::vector<NLMISC::CSmartPtr<NL3D::ITexture>> &tileStandIns() const { return m_TileStandIns; }
 
 	// --- view options
 	void setOptions(const SViewportOptions &options) { m_Options = options; }
 	const SViewportOptions &options() const { return m_Options; }
+	/// The instances the selection outline goes around (SViewportOptions::Outline): their silhouette as the view draws them,
+	/// all of them together, over everything else; a hidden instance has none. standIns are instances the view keeps hidden
+	/// whose silhouette is that of what the scene draws in their place (the mesh of a landscape zone's patches): they are
+	/// drawn into the outline's coverage alone.
+	void setOutlinedInstances(const std::vector<uint32> &ids, const std::vector<uint32> &standIns = std::vector<uint32>())
+	{
+		m_Outlined = ids;
+		m_OutlineStandIns = standIns;
+	}
+	const std::vector<uint32> &outlinedInstances() const { return m_Outlined; }
+	const std::vector<uint32> &outlineStandIns() const { return m_OutlineStandIns; }
+	/// The display scale of the view (device pixels per pixel): the outline keeps its thickness on the screen.
+	void setDisplayScale(float scale) { m_DisplayScale = scale > 0.f ? scale : 1.f; }
+	float displayScale() const { return m_DisplayScale; }
+	/// The colour of the selection outline (the colour of the flash of the selection) and its thickness in device pixels.
+	static NLMISC::CRGBA outlineColour();
+	float outlineThickness() const;
+	/// The colour of the edges of the triangles: over the surfaces, or alone on a background (lighter than a dark one,
+	/// darker than a light one).
+	static NLMISC::CRGBA wireColour(const NLMISC::CRGBA &background, bool overSurfaces);
+	/// What the last frame drew of the display options: the instances it outlined, and why it could not (empty when it could).
+	uint outlinedInLastFrame() const { return m_OutlinedDrawn; }
+	/// The lines of the landscape's tessellation the last wireframe drew (the tests).
+	uint landscapeLinesInLastFrame() const { return m_LandscapeLines; }
+	const std::string &outlineProblem() const { return m_OutlineProblem; }
 	/// The grid of SViewportOptions::Grid, in the plane z = 0 and drawn after the opaque part of the scene (the
 	/// scene hides it where it is in front): a power of ten as the step that gives 10 to 100 cells across the
 	/// scene, a brighter line every ten steps and on the axes, around the scene's centre and one and a half scene
@@ -204,11 +242,38 @@ public:
 	/// Texture set (multi bitmap) 0..7 on every instance, and on the ones added later.
 	void selectTextureSet(uint index);
 	uint textureSet() const { return m_TextureSet; }
-	/// The time the scene is animated at, in seconds; the timeline drives it.
-	void setAnimationTime(double seconds) { m_AnimationTime = seconds; }
-	double animationTime() const { return m_AnimationTime; }
+	/// The kinds of animation that move when nothing plays (NL3D::UScene::TAnimateFlag): those that answer what the
+	/// view shows rather than move by themselves, a flare that fades in as it comes into view, a shadow as its caster
+	/// comes near.
+	static constexpr uint32 StillKinds = NL3D::UScene::AnimateFlares | NL3D::UScene::AnimateShadowFades;
+	/// The kinds of animation the scene's time moves (NL3D::UScene::TAnimateFlag). Every frame animates the scene with
+	/// the real time: the kinds left out stand still, and go on from there when they are named again. StillKinds by
+	/// default; what plays sets them (CSceneBinding).
+	void setAnimateFlags(uint32 flags) { m_AnimateFlags = flags; }
+	uint32 animateFlags() const { return m_AnimateFlags; }
+	/// The most a frame moves the scene's time, in seconds: after a while the view did not draw (hidden, minimized,
+	/// behind a dialog) what moves goes on from where it stood, a particle system or a trail does not leap by all of
+	/// that time at once.
+	static constexpr double MaxFrameSeconds = 0.25;
 
 private:
+	/// What a material of the outline's coverage depends on: when a material of the instance changes any of it, its
+	/// coverage material is made again.
+	struct SCoverageKey
+	{
+		const NL3D::ITexture *Textures[NL3D::IDRV_MAT_MAXTEXTURES];
+		uint32 Flags = 0;
+		uint32 Shader = 0;
+		uint32 SrcBlend = 0;
+		uint32 DstBlend = 0;
+		float Threshold = 0.f;
+		uint8 ColorAlpha = 0;
+		uint8 DiffuseAlpha = 0;
+		SCoverageKey();
+		explicit SCoverageKey(const NL3D::CMaterial &material);
+		bool operator==(const SCoverageKey &other) const;
+	};
+
 	struct SInstance
 	{
 		NLMISC::CSmartPtr<NL3D::IShape> Shape;
@@ -216,6 +281,13 @@ private:
 		std::string BankName;
 		NL3D::UInstance Instance;
 		bool Hidden = false;
+		/// The materials of the wireframe, one per material of the instance (drawWireframe), and the texture they were made with.
+		std::vector<NL3D::CMaterial> Wire;
+		NL3D::ITexture *WireTexture = nullptr;
+		/// The materials of the outline's coverage (drawOutline): the instance's own, alpha tested where they blend by their
+		/// alpha, and what each was made from.
+		std::vector<NL3D::CMaterial> Coverage;
+		std::vector<SCoverageKey> CoverageKeys;
 	};
 
 	bool createInstance(SInstance &entry);
@@ -233,12 +305,40 @@ private:
 	/// Tells the driver the size of a window it did not create.
 	void notifyDriverSize();
 	void drawGrid();
+	/// The scene once, with the grid after its opaque part when asked.
+	void renderScene(bool grid);
+	/// The edges of the triangles of the scene as the shapes draw them: the scene again with the driver's line mode, every mesh
+	/// instance shown with a flat material of the wire colour in place of each of its materials (swapped for the drawing, so
+	/// that the values its animations write stay in its own); alone from both sides of every face, over the surfaces from the
+	/// sides the surfaces draw and nearer by a part of their distance to the eye (the view's perspective frustum made larger
+	/// by it), so that the edges of a triangle win over the triangle.
+	void drawWireframe(bool overSurfaces);
+	/// The landscape's tessellation as it is drawn now (its leaves, CLandscape::getTessellationLeaves), as lines of a colour
+	/// with the camera of the scene as it is set (the wireframe's frustum); the number of lines.
+	uint drawLandscapeLines(const NLMISC::CRGBA &colour);
+	/// The landscape drawn alone without its colours, so that its tessellation follows the camera (a refine) for a frame that
+	/// does not draw its surfaces (the wireframe alone); the depth it wrote is cleared.
+	void refineLandscapeAlone();
+	void updateWireMaterials(SInstance &entry, const std::vector<NL3D::CMaterial> &own, bool bothSides);
+	static void updateCoverageMaterials(SInstance &entry, const std::vector<NL3D::CMaterial> &own);
+	/// The selection outline: the coverage of the outlined instances in the stencil of a render target of the view's size (the
+	/// others hidden for that drawing, the colours not written), made a mask there, and the ring around the mask drawn over
+	/// the frame. The number of instances outlined.
+	uint drawOutline();
+	/// A quad over the whole target with four sets of texture coordinates: the mask's at the pixel offsets of stages 0 to 2,
+	/// and at the pixel itself on stage 3.
+	void drawMaskQuad(NL3D::CMaterial &material, const float offsets[3][2]);
 	/// The landscape model in the scene, made with the scene or the bank, its visible zones added.
 	void createLandscape();
 	void destroyLandscape();
 	void addLandscapeZone(uint16 id);
 	/// The sun of the frame into the landscape, its lighting computed again when it changed.
 	void updateLandscapeLighting();
+	/// The landscape made again with the tile textures of the Textures switch, when the switch changed since it was made.
+	void applyLandscapeTextures();
+	/// The stand-ins of the tile textures of patches, for the Textures switch the landscape is made with, set up in the driver
+	/// before the landscape takes the textures of those files.
+	void makeTileStandIns(const std::vector<NL3D::CPatchInfo> &patches);
 
 	NL3D::UDriver *m_Driver;
 	NL3D::UScene *m_Scene;
@@ -279,6 +379,10 @@ private:
 	NLMISC::CRGBA m_LandscapeLitDiffuse;
 	NLMISC::CRGBA m_LandscapeLitAmbient;
 	uint m_LandscapeRelights = 0;
+	/// The Textures switch the landscape was made with, and the stand-ins of its tile textures then.
+	TTextureMode m_LandscapeTextures = TexturesShown;
+	std::vector<NLMISC::CSmartPtr<NL3D::ITexture>> m_TileStandIns;
+	std::set<std::string> m_TileStandInFiles;
 
 	SViewportOptions m_Options;
 	SLighting m_Lighting;
@@ -288,7 +392,10 @@ private:
 	std::map<std::string, NL3D::UPointLight> m_PointLights;
 	std::vector<NLMISC::CRGBA> m_LightGroupColors;
 	uint m_TextureSet;
-	double m_AnimationTime;
+	uint32 m_AnimateFlags = StillKinds;
+	/// The time the scene is animated with, in seconds, and the real time of the frame before
+	double m_SceneTime = 0.0;
+	NLMISC::TTicks m_LastFrameTicks = 0;
 	/// The material of the grid's lines (with the driver)
 	NL3D::UMaterial m_GridMaterial;
 	/// The lines of the grid, a segment per step with the colours of their fade, made again when the layout or the
@@ -302,6 +409,23 @@ private:
 	NLMISC::CVector m_GridCentre;
 	NLMISC::CRGBA m_GridBackground;
 	void buildGrid();
+
+	/// The display options: the outlined instances, the display scale, the wire colour's texel, the materials and the quad of
+	/// the outline passes, what the last frame outlined.
+	std::vector<uint32> m_Outlined;
+	std::vector<uint32> m_OutlineStandIns;
+	float m_DisplayScale = 1.f;
+	NLMISC::CSmartPtr<NL3D::ITexture> m_WireTexture;
+	NLMISC::CRGBA m_WireTextureColour;
+	NL3D::CMaterial m_MaskMaterial;
+	NL3D::CMaterial m_RingMaterial;
+	NL3D::CVertexBuffer m_QuadVertices;
+	/// The lines of the landscape's tessellation in the wireframe.
+	NL3D::CVertexBuffer m_LandscapeLineVertices;
+	NL3D::CMaterial m_LandscapeLineMaterial;
+	uint m_LandscapeLines = 0;
+	uint m_OutlinedDrawn = 0;
+	std::string m_OutlineProblem;
 };
 
 #endif // NL_MATERIAL_EDITOR_VIEWPORT_CORE_H

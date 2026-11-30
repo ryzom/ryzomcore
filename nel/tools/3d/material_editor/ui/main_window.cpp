@@ -306,9 +306,9 @@ void CMainWindow::createActions()
 	m_RemoveMaterialAction->setEnabled(false);
 
 	// the view keys work in the view (as in the Zone Painter); the menu shows them
-	m_FrameAction = new QAction(Icons::frame(), "&Frame All\tZ", this);
+	m_FrameAction = new QAction(Icons::frame(), "&Frame All", this);
 	m_FrameAction->setObjectName("frameAllAction");
-	m_FrameAction->setToolTip("Frame the whole scene (Z in the view)");
+	m_FrameAction->setToolTip("Frame the whole scene (Z in the view: the selection, or everything)");
 	connect(m_FrameAction, &QAction::triggered, this, [this]() { m_Viewport->frameAll(); });
 	m_FrameSelectionAction = new QAction(Icons::frameSelection(), "Frame &Selection", this);
 	m_FrameSelectionAction->setObjectName("frameSelectionAction");
@@ -333,17 +333,113 @@ void CMainWindow::createActions()
 		applyViewportOptions(options);
 	});
 
-	m_PlayAction = new QAction(Icons::play(), "&Play Animation", this);
+	m_PlayAction = new QAction(Icons::play(), "Pl&ay Animation", this);
 	m_PlayAction->setObjectName("playAction");
 	m_PlayAction->setCheckable(true);
 	m_PlayAction->setEnabled(false);
 	m_PlayAction->setToolTip("The scene has no animation to play");
+	// what moves by itself while the animation plays, besides the animations of the model: under Play (the menu of its
+	// button, View > While Playing)
+	m_WhilePlayingMenu = new QMenu("&While Playing", this);
+	m_WhilePlayingMenu->setObjectName("whilePlayingMenu");
+	// a check for each row of the table (CSceneBinding::playedKindTable): water, ...
+	for (const SPlayedKind &row : CSceneBinding::playedKindTable())
+	{
+		QAction *check = m_WhilePlayingMenu->addAction(row.Text);
+		const QString name = QString::fromUtf8(row.Name);
+		check->setObjectName("play" + name.left(1).toUpper() + name.mid(1) + "Action");
+		check->setData(name);
+		check->setCheckable(true);
+		check->setChecked(true);
+		check->setToolTip(row.ToolTip);
+		m_WhilePlayingActions.append(check);
+	}
+	m_WhilePlayingMenu->setToolTipsVisible(true);
 
 	m_HighlightAction = new QAction("&Highlight Selection", this);
 	m_HighlightAction->setObjectName("highlightAction");
 	m_HighlightAction->setCheckable(true);
 	m_HighlightAction->setChecked(true);
 	m_HighlightAction->setToolTip("The selected nodes, or the selected material, flash in the view when the selection changes");
+
+	m_OutlineAction = new QAction("Selection &Outline", this);
+	m_OutlineAction->setObjectName("outlineAction");
+	m_OutlineAction->setCheckable(true);
+	m_OutlineAction->setChecked(true);
+	m_OutlineAction->setToolTip("Outline the selected nodes, also through what is in front of them");
+	connect(m_OutlineAction, &QAction::toggled, this, [this](bool on) {
+		if (on == m_ViewportOptions.Outline)
+			return;
+		SViewportOptions options = m_ViewportOptions;
+		options.Outline = on;
+		applyViewportOptions(options);
+	});
+
+	// the display switches: each entry is the option, as the grid's action is
+	QActionGroup *surfaces = new QActionGroup(this);
+	const char *surfaceTexts[SurfaceModeCount] = { "&Shaded", "Shaded + &Wireframe\tF4", "Wire&frame\tF3" };
+	const char *surfaceTips[SurfaceModeCount] = { "Show the surfaces with their materials",
+		"Show the surfaces with their triangle edges on top, for the mapping and the mesh density (F4)",
+		"Show the triangle edges alone, the ones at the back too (F3 switches back to shaded)" };
+	const QIcon surfaceIcons[SurfaceModeCount] = { Icons::surfaceShaded(), Icons::surfaceShadedWire(), Icons::surfaceWire() };
+	for (int i = 0; i < SurfaceModeCount; ++i)
+	{
+		const TSurfaceMode mode = (TSurfaceMode)i;
+		QAction *action = new QAction(surfaceIcons[i], surfaceTexts[i], surfaces);
+		action->setObjectName(QString("surfaceAction_%1").arg(QString::fromLatin1(surfaceModeName(mode))));
+		action->setCheckable(true);
+		action->setToolTip(surfaceTips[i]);
+		connect(action, &QAction::toggled, this, [this, mode](bool on) {
+			if (!on || mode == m_ViewportOptions.Surface)
+				return;
+			SViewportOptions options = m_ViewportOptions;
+			options.Surface = mode;
+			applyViewportOptions(options);
+		});
+		m_SurfaceActions[i] = action;
+	}
+	QActionGroup *textures = new QActionGroup(this);
+	const char *texturesTexts[TextureModeCount] = { "&Textured", "&Checker", "Textures &Off" };
+	const char *texturesTips[TextureModeCount] = { "Show the textures",
+		"Show a colored checker at the size of each texture, 64 texels a cell, for the density, stretching and turned or mirrored "
+		"mapping. Cut-outs, transparency and the specular and user color masks stay.",
+		"Hide the textures: the material colors, vertex colors and lighting show (lightmaps stay). Cut-outs, transparency and the "
+		"specular and user color masks stay." };
+	const QIcon texturesIcons[TextureModeCount] = { Icons::texturesShown(), Icons::texturesChecker(), Icons::texturesOff() };
+	for (int i = 0; i < TextureModeCount; ++i)
+	{
+		const TTextureMode mode = (TTextureMode)i;
+		QAction *action = new QAction(texturesIcons[i], texturesTexts[i], textures);
+		action->setObjectName(QString("texturesAction_%1").arg(QString::fromLatin1(textureModeName(mode))));
+		action->setCheckable(true);
+		action->setToolTip(texturesTips[i]);
+		connect(action, &QAction::toggled, this, [this, mode](bool on) {
+			if (!on || mode == m_ViewportOptions.Textures)
+				return;
+			SViewportOptions options = m_ViewportOptions;
+			options.Textures = mode;
+			applyViewportOptions(options);
+		});
+		m_TexturesActions[i] = action;
+	}
+	// the keys of the modelling program: F3 between the wireframe and the shaded view it came from, F4 the edges over the
+	// surfaces on and off
+	m_WireframeKeyAction = new QAction(this);
+	m_WireframeKeyAction->setObjectName("wireframeKeyAction");
+	m_WireframeKeyAction->setShortcut(QKeySequence(Qt::Key_F3));
+	connect(m_WireframeKeyAction, &QAction::triggered, this, [this]() {
+		SViewportOptions options = m_ViewportOptions;
+		options.Surface = options.Surface == SurfaceWire ? m_LastShaded : SurfaceWire;
+		applyViewportOptions(options);
+	});
+	m_EdgedFacesKeyAction = new QAction(this);
+	m_EdgedFacesKeyAction->setObjectName("edgedFacesKeyAction");
+	m_EdgedFacesKeyAction->setShortcut(QKeySequence(Qt::Key_F4));
+	connect(m_EdgedFacesKeyAction, &QAction::triggered, this, [this]() {
+		SViewportOptions options = m_ViewportOptions;
+		options.Surface = options.Surface == SurfaceShadedWire ? SurfaceShaded : SurfaceShadedWire;
+		applyViewportOptions(options);
+	});
 
 	m_BackgroundAction = new QAction(Icons::background(), "&Background Color...", this);
 	m_BackgroundAction->setToolTip("Background color of the view");
@@ -408,8 +504,9 @@ void CMainWindow::createPanels()
 	// centre: the view (or the start page), the timeline strip, Multi/Sub-Object
 	m_Viewport = new CViewportWidget();
 	m_Viewport->setDriverChoice(m_ActiveDriver);
-	// F and G are keys of the view, as Z is: the tree, the sample grids and the fields keep their type-ahead
-	for (QAction *action : { m_FrameSelectionAction, m_GridAction })
+	// F, G, F3 and F4 are keys of the view, as Z is: the tree, the sample grids and the fields keep their type-ahead, and a
+	// combo box F4 opening its list (the View menu shows F3 and F4 with its entries)
+	for (QAction *action : { m_FrameSelectionAction, m_GridAction, m_WireframeKeyAction, m_EdgedFacesKeyAction })
 	{
 		action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
 		m_Viewport->addAction(action);
@@ -466,6 +563,7 @@ void CMainWindow::createPanels()
 
 	connect(m_Viewport, &CViewportWidget::driverReady, this, &CMainWindow::onDriverReady);
 	connect(m_Viewport, &CViewportWidget::driverFailed, this, &CMainWindow::onDriverFailed);
+	connect(m_Viewport, &CViewportWidget::viewProblem, this, [this](const QString &text) { showError(text); });
 }
 
 void CMainWindow::createStartPage()
@@ -563,6 +661,16 @@ void CMainWindow::setStartPage(const QString &title, const QString &file, const 
 	m_StartText->setToolTip(file.isEmpty() ? QString() : message);
 }
 
+QAction *CMainWindow::whilePlayingAction(const QString &name) const
+{
+	for (QAction *check : m_WhilePlayingActions)
+	{
+		if (check->data().toString() == name)
+			return check;
+	}
+	return nullptr;
+}
+
 void CMainWindow::createMenus()
 {
 	QMenu *file = menuBar()->addMenu("&File");
@@ -601,7 +709,18 @@ void CMainWindow::createMenus()
 	view->addSeparator();
 	view->addAction(m_GridAction);
 	view->addAction(m_HighlightAction);
+	view->addAction(m_OutlineAction);
+	QMenu *surfaces = view->addMenu(Icons::surfaceShadedWire(), "S&urfaces");
+	surfaces->setObjectName("surfacesMenu");
+	for (QAction *action : m_SurfaceActions)
+		surfaces->addAction(action);
+	QMenu *textures = view->addMenu(Icons::texturesChecker(), "Te&xtures");
+	textures->setObjectName("texturesMenu");
+	for (QAction *action : m_TexturesActions)
+		textures->addAction(action);
+	view->addSeparator();
 	view->addAction(m_PlayAction);
+	view->addMenu(m_WhilePlayingMenu);
 	view->addSeparator();
 	view->addAction(m_BackgroundAction);
 	m_LightingMenu = view->addMenu(Icons::lighting(), "&Lighting");
@@ -633,6 +752,28 @@ void CMainWindow::createToolBar()
 	toolBar->addAction(m_FrameAction);
 	toolBar->addAction(m_FrameSelectionAction);
 	toolBar->addAction(m_GridAction);
+	// the display switches, each a button with its entries, showing the one chosen
+	m_SurfaceButton = new QToolButton();
+	m_SurfaceButton->setObjectName("surfaceButton");
+	m_SurfaceButton->setToolTip("Surfaces: shaded, shaded + wireframe (F4), wireframe (F3)");
+	m_SurfaceButton->setPopupMode(QToolButton::InstantPopup);
+	m_SurfaceButton->setAutoRaise(true);
+	QMenu *surfaces = new QMenu(m_SurfaceButton);
+	for (QAction *action : m_SurfaceActions)
+		surfaces->addAction(action);
+	m_SurfaceButton->setMenu(surfaces);
+	toolBar->addWidget(m_SurfaceButton);
+	m_TexturesButton = new QToolButton();
+	m_TexturesButton->setObjectName("texturesButton");
+	m_TexturesButton->setToolTip("Textures: textured, checker or off");
+	m_TexturesButton->setPopupMode(QToolButton::InstantPopup);
+	m_TexturesButton->setAutoRaise(true);
+	QMenu *textures = new QMenu(m_TexturesButton);
+	for (QAction *action : m_TexturesActions)
+		textures->addAction(action);
+	m_TexturesButton->setMenu(textures);
+	toolBar->addWidget(m_TexturesButton);
+	updateDisplayButtons();
 	toolBar->addAction(m_BackgroundAction);
 	m_LightingButton = new QToolButton();
 	m_LightingButton->setObjectName("lightingButton");
@@ -642,7 +783,15 @@ void CMainWindow::createToolBar()
 	m_LightingButton->setAutoRaise(true);
 	connect(m_LightingButton, &QToolButton::clicked, this, &CMainWindow::showLightingPanel);
 	toolBar->addWidget(m_LightingButton);
-	toolBar->addAction(m_PlayAction);
+	toolBar->addSeparator();
+	// Play, with what moves while it plays in the menu of its arrow
+	m_PlayButton = new QToolButton();
+	m_PlayButton->setObjectName("playButton");
+	m_PlayButton->setDefaultAction(m_PlayAction);
+	m_PlayButton->setMenu(m_WhilePlayingMenu);
+	m_PlayButton->setPopupMode(QToolButton::MenuButtonPopup);
+	m_PlayButton->setAutoRaise(true);
+	toolBar->addWidget(m_PlayButton);
 	toolBar->addSeparator();
 	QLabel *label = new QLabel(" Texture set ");
 	toolBar->addWidget(label);
@@ -1183,11 +1332,34 @@ void CMainWindow::onDriverFailed(const QString &message)
 
 void CMainWindow::applyViewportOptions(const SViewportOptions &options)
 {
+	const bool changed = options != m_ViewportOptions;
 	m_ViewportOptions = options;
+	if (options.Surface != SurfaceWire)
+		m_LastShaded = options.Surface;
 	m_Viewport->setOptions(options);
 	m_GridAction->setChecked(options.Grid);
+	m_OutlineAction->setChecked(options.Outline);
+	m_SurfaceActions[options.Surface]->setChecked(true);
+	m_TexturesActions[options.Textures]->setChecked(true);
+	updateDisplayButtons();
 	if (m_Settings->viewportOptions() != options)
 		m_Settings->setViewportOptions(options);
+	if (changed)
+		emit viewportOptionsChanged();
+}
+
+void CMainWindow::updateDisplayButtons()
+{
+	if (m_SurfaceButton)
+	{
+		m_SurfaceButton->setIcon(m_SurfaceActions[m_ViewportOptions.Surface]->icon());
+		m_SurfaceButton->setText(m_SurfaceActions[m_ViewportOptions.Surface]->text().section('\t', 0, 0).remove('&'));
+	}
+	if (m_TexturesButton)
+	{
+		m_TexturesButton->setIcon(m_TexturesActions[m_ViewportOptions.Textures]->icon());
+		m_TexturesButton->setText(m_TexturesActions[m_ViewportOptions.Textures]->text().section('\t', 0, 0).remove('&'));
+	}
 }
 
 void CMainWindow::chooseBackground()

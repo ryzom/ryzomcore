@@ -148,6 +148,30 @@ TEST(CUTMtledSettings, unreadableValues)
 	EXPECT_TRUE(settings.takeProblems().isEmpty());
 }
 
+// What moves while the animation plays (View > While Playing): on until set, kept, a value that is no switch said
+TEST(CUTMtledSettings, whilePlaying)
+{
+	CScratchDir scratch;
+	const QString file = scratch.filePath("playing.ini");
+	{
+		QSettings store(file, QSettings::IniFormat);
+		CEditorSettings settings(&store);
+		EXPECT_TRUE(settings.whilePlaying("water")) << "the water moves while playing until the check is taken off";
+		settings.setWhilePlaying("water", false);
+		settings.sync();
+	}
+	{
+		QSettings store(file, QSettings::IniFormat);
+		CEditorSettings settings(&store);
+		EXPECT_FALSE(settings.whilePlaying("water"));
+		store.setValue("view/whilePlaying/water", "sometimes");
+		EXPECT_TRUE(settings.whilePlaying("water"));
+		const QStringList problems = settings.takeProblems();
+		ASSERT_EQ(problems.size(), 1) << problems.join("\n").toStdString();
+		EXPECT_TRUE(problems[0].contains("view/whilePlaying/water") && problems[0].contains("sometimes")) << problems[0].toStdString();
+	}
+}
+
 TEST(CUTMtledSettings, windowLayoutRoundTrip)
 {
 	CScratchDir scratch;

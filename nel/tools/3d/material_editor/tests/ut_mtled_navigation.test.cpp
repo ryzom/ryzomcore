@@ -27,6 +27,7 @@
  */
 
 #include <QApplication>
+#include <QFocusEvent>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QWheelEvent>
@@ -96,14 +97,24 @@ public:
 	void nelUp(const QPointF &position, uint32 mask) { m_Reference(NLMISC::CEventMouseUp(nelX(position), nelY(position), (NLMISC::TMouseButton)mask, nullptr)); }
 	void nelMove(const QPointF &position, uint32 mask) { m_Reference(NLMISC::CEventMouseMove(nelX(position), nelY(position), (NLMISC::TMouseButton)mask, nullptr)); }
 
-	/// A drag on both paths: press, two moves, release.
-	void drag(Qt::MouseButton button, Qt::KeyboardModifiers modifiers, uint32 nelButton, uint32 nelModifiers, const QPointF &from, const QPointF &to)
+	/// A drag on both paths: press, two moves, release. hostPan: the reference takes it as the navigation sample takes a
+	/// left drag from empty space (the listener's host gesture), not as events of its own.
+	void drag(Qt::MouseButton button, Qt::KeyboardModifiers modifiers, uint32 nelButton, uint32 nelModifiers, const QPointF &from, const QPointF &to,
+	    bool hostPan = false)
 	{
 		const QPointF middle = (from + to) * 0.5;
 		qtMouse(QEvent::MouseButtonPress, from, button, button, modifiers);
 		qtMouse(QEvent::MouseMove, middle, Qt::NoButton, button, modifiers);
 		qtMouse(QEvent::MouseMove, to, Qt::NoButton, button, modifiers);
 		qtMouse(QEvent::MouseButtonRelease, to, button, Qt::NoButton, modifiers);
+		if (hostPan)
+		{
+			m_Reference.beginHostGesture();
+			m_Reference.panBetween(nelX(from), nelY(from), nelX(middle), nelY(middle));
+			m_Reference.panBetween(nelX(middle), nelY(middle), nelX(to), nelY(to));
+			m_Reference.endHostGesture();
+			return;
+		}
 		nelDown(from, nelButton | nelModifiers);
 		nelMove(middle, nelButton | nelModifiers);
 		nelMove(to, nelButton | nelModifiers);
@@ -140,6 +151,8 @@ enum TExpect
 	ExpectAxisPan,
 	ExpectOrbit,
 	ExpectDolly,
+	/// A pan as the navigation sample's left drag from empty space.
+	ExpectHostPan,
 	ExpectNothing
 };
 
@@ -160,7 +173,7 @@ const SBinding s_Bindings[] = {
 	{ "alt+middle: orbit", Qt::MiddleButton, Qt::AltModifier, NLMISC::middleButton, NLMISC::altButton, ExpectOrbit },
 	{ "ctrl+alt+middle: dolly", Qt::MiddleButton, Qt::ControlModifier | Qt::AltModifier, NLMISC::middleButton,
 	    NLMISC::ctrlButton | NLMISC::altButton, ExpectDolly },
-	{ "left: not navigation", Qt::LeftButton, Qt::NoModifier, NLMISC::leftButton, 0, ExpectNothing },
+	{ "left from empty space: pan, as the navigation sample", Qt::LeftButton, Qt::NoModifier, NLMISC::leftButton, 0, ExpectHostPan },
 	{ "right: not navigation", Qt::RightButton, Qt::NoModifier, NLMISC::rightButton, 0, ExpectNothing },
 	{ "ctrl+left: not navigation", Qt::LeftButton, Qt::ControlModifier, NLMISC::leftButton, NLMISC::ctrlButton, ExpectNothing },
 	{ "alt+left: not navigation", Qt::LeftButton, Qt::AltModifier, NLMISC::leftButton, NLMISC::altButton, ExpectNothing },
@@ -194,7 +207,7 @@ TEST(CUTMtledNavigation, bindingsAsTheZonePainter)
 		const NLMISC::CVector targetBefore = pair.editor().target();
 		const float distanceBefore = pair.editor().targetDistance();
 
-		pair.drag(binding.Button, binding.Modifiers, binding.NelButton, binding.NelModifiers, s_From, s_To);
+		pair.drag(binding.Button, binding.Modifiers, binding.NelButton, binding.NelModifiers, s_From, s_To, binding.Expect == ExpectHostPan);
 
 		const NLMISC::CMatrix after = pair.editor().getViewMatrix();
 		// the same camera as the Zone Painter's
@@ -206,6 +219,7 @@ TEST(CUTMtledNavigation, bindingsAsTheZonePainter)
 		switch (binding.Expect)
 		{
 		case ExpectPan:
+		case ExpectHostPan:
 			EXPECT_TRUE(sameRotation(after, before));
 			EXPECT_GT(moved.norm(), 1e-4f);
 			EXPECT_NEAR(pair.editor().targetDistance(), distanceBefore, 1e-4f);
@@ -347,4 +361,93 @@ TEST(CUTMtledNavigation, eventMasks)
 	CNavInput::viewPosition(QPointF(200, 150), QSizeF(800, 600), x, y);
 	EXPECT_FLOAT_EQ(x, 0.25f);
 	EXPECT_FLOAT_EQ(y, 0.75f);
+}
+
+TEST(CUTMtledNavigation, aLeftPressOnEmptySpacePansOrClicks)
+{
+	// a move within the slop is no pan, and the release is a click there; past the slop it pans, and is no click
+	CNavPair pair;
+	int clicks = 0;
+	QPoint clickedAt;
+	QObject::connect(&pair.widget(), &CViewportWidget::clicked, [&clicks, &clickedAt](const QPoint &pixel, Qt::KeyboardModifiers) {
+		++clicks;
+		clickedAt = pixel;
+	});
+	const NLMISC::CMatrix before = pair.editor().getViewMatrix();
+	const QPointF within(s_From.x() + s_Width * CNavInput::PanSlop * 0.5, s_From.y());
+	pair.qtMouse(QEvent::MouseButtonPress, s_From, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+	pair.qtMouse(QEvent::MouseMove, within, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+	EXPECT_FALSE(pair.widget().isPanningFromEmptySpace());
+	EXPECT_FALSE(pair.editor().isNavigating());
+	EXPECT_EQ(clicks, 0) << "not on the press";
+	pair.qtMouse(QEvent::MouseButtonRelease, within, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+	EXPECT_EQ(clicks, 1) << "a click on its release";
+	const qreal ratio = pair.widget().devicePixelRatioF();
+	EXPECT_EQ(clickedAt, QPoint(qRound(s_From.x() * ratio), qRound(s_From.y() * ratio))) << "at the place of the press, where nothing was";
+	EXPECT_TRUE(sameMatrix(pair.editor().getViewMatrix(), before, 0.f));
+	// past the slop
+	pair.qtMouse(QEvent::MouseButtonPress, s_From, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+	pair.qtMouse(QEvent::MouseMove, s_To, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+	EXPECT_TRUE(pair.widget().isPanningFromEmptySpace());
+	EXPECT_TRUE(pair.editor().isNavigating()) << "the host gesture of the listener";
+	EXPECT_FALSE(sameMatrix(pair.editor().getViewMatrix(), before, 1e-6f));
+	pair.qtMouse(QEvent::MouseButtonRelease, s_To, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+	EXPECT_FALSE(pair.editor().isNavigating());
+	EXPECT_EQ(clicks, 1) << "a pan is no click";
+	// one step of the view history
+	EXPECT_TRUE(pair.qtKey(Qt::Key_Z, Qt::ShiftModifier));
+	EXPECT_TRUE(sameMatrix(pair.editor().getViewMatrix(), before, 0.f));
+}
+
+TEST(CUTMtledNavigation, aPressTheHandlerTakesIsNoPan)
+{
+	// on something (the handler took it): no pan, no click; with modifiers: no pan either
+	CNavPair pair;
+	int clicks = 0, presses = 0;
+	QObject::connect(&pair.widget(), &CViewportWidget::clicked, [&clicks](const QPoint &, Qt::KeyboardModifiers) { ++clicks; });
+	pair.widget().setPressHandler([&presses](const QPoint &, Qt::KeyboardModifiers) {
+		++presses;
+		return true;
+	});
+	const NLMISC::CMatrix before = pair.editor().getViewMatrix();
+	pair.drag(Qt::LeftButton, Qt::NoModifier, NLMISC::leftButton, 0, s_From, s_To);
+	EXPECT_EQ(presses, 1);
+	EXPECT_EQ(clicks, 0);
+	EXPECT_TRUE(sameMatrix(pair.editor().getViewMatrix(), before, 0.f)) << "a drag that starts on something does not pan";
+	pair.widget().setPressHandler([&presses](const QPoint &, Qt::KeyboardModifiers) {
+		++presses;
+		return false;
+	});
+	pair.drag(Qt::LeftButton, Qt::ControlModifier, NLMISC::leftButton, NLMISC::ctrlButton, s_From, s_To);
+	EXPECT_TRUE(sameMatrix(pair.editor().getViewMatrix(), before, 0.f)) << "a modified press is left to the selection";
+	pair.widget().setPressHandler(CViewportWidget::TPressHandler());
+}
+
+TEST(CUTMtledNavigation, zEscapeAndTheFocus)
+{
+	CNavPair pair;
+	// Z with a receiver: the receiver frames (the selection, else everything); the view does not
+	int frames = 0, escapes = 0;
+	QObject::connect(&pair.widget(), &CViewportWidget::frameRequested, [&frames]() { ++frames; });
+	QObject::connect(&pair.widget(), &CViewportWidget::escapePressed, [&escapes]() { ++escapes; });
+	pair.drag(Qt::MiddleButton, Qt::NoModifier, NLMISC::middleButton, 0, s_From, s_To);
+	const NLMISC::CMatrix panned = pair.editor().getViewMatrix();
+	EXPECT_TRUE(pair.qtKey(Qt::Key_Z, Qt::NoModifier));
+	EXPECT_EQ(frames, 1);
+	EXPECT_TRUE(sameMatrix(pair.editor().getViewMatrix(), panned, 0.f));
+	EXPECT_TRUE(pair.qtKey(Qt::Key_Escape, Qt::NoModifier));
+	EXPECT_EQ(escapes, 1);
+	EXPECT_FALSE(pair.qtKey(Qt::Key_Escape, Qt::ShiftModifier));
+	// the focus goes while a pan from empty space runs: the pan ends, there is no click
+	int clicks = 0;
+	QObject::connect(&pair.widget(), &CViewportWidget::clicked, [&clicks](const QPoint &, Qt::KeyboardModifiers) { ++clicks; });
+	pair.qtMouse(QEvent::MouseButtonPress, s_From, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+	pair.qtMouse(QEvent::MouseMove, s_To, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+	ASSERT_TRUE(pair.editor().isNavigating());
+	QFocusEvent out(QEvent::FocusOut, Qt::ActiveWindowFocusReason);
+	QApplication::sendEvent(&pair.widget(), &out);
+	EXPECT_FALSE(pair.editor().isNavigating());
+	EXPECT_FALSE(pair.widget().isPanningFromEmptySpace());
+	pair.qtMouse(QEvent::MouseButtonRelease, s_To, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+	EXPECT_EQ(clicks, 0);
 }

@@ -77,6 +77,7 @@
 #include "../../pipeline_max/builtin/derived_object.h"
 #include "../../pipeline_max/builtin/mtl_base.h"
 #include "../../pipeline_max/builtin/nel_mtl.h"
+#include "../../nel_material/material_build.h"
 #include "../../nel_material/material_script_json.h"
 
 using PIPELINE::MAX::CSceneClass;
@@ -135,6 +136,37 @@ bool hasVertexColors(NL3D::IShape *shape)
 			if (geomHasColors(&m->getMeshGeom(i)))
 				return true;
 	}
+	return false;
+}
+
+const NLMISC::CClassId s_ReflectRefractClass(0x00000250, 0x00000000);
+const NLMISC::CClassId s_MixClass(0x00000230, 0x00000000);
+
+/// The words for the texmap of a class (its class id as the extraction writes it) that a material holds in a slot,
+/// by the name of its class: "a Reflect/Refract texmap"
+QString texmapWords(CSceneClass *mtl, const std::string &classId)
+{
+	PIPELINE::MAX::BUILTIN::CReferenceMaker *maker = dynamic_cast<PIPELINE::MAX::BUILTIN::CReferenceMaker *>(mtl);
+	for (uint r = 0; maker && r < maker->nbReferences(); ++r)
+	{
+		PIPELINE::MAX::BUILTIN::CReferenceMaker *block = maker->getReference(r);
+		for (uint k = 0; block && k < block->nbReferences(); ++k)
+		{
+			const CSceneClass *texmap = block->getReference(k);
+			if (texmap && texmap->classDesc()->classId().toString() == classId)
+				return QString("a %1 texmap").arg(fromUtf8(ucstring(texmap->classDesc()->displayName()).toUtf8()));
+		}
+	}
+	return QString("a texmap of class %1").arg(fromUtf8(classId));
+}
+
+/// A mesh shape without a vertex (an open spline converts to one): nothing of it is drawn
+bool hasNoVertex(NL3D::IShape *shape)
+{
+	if (NL3D::CMesh *m = dynamic_cast<NL3D::CMesh *>(shape))
+		return m->getVertexBuffer().getNumVertices() == 0;
+	if (NL3D::CMeshMRM *m = dynamic_cast<NL3D::CMeshMRM *>(shape))
+		return m->getVertexBuffer().getNumVertices() == 0;
 	return false;
 }
 
@@ -286,8 +318,50 @@ struct CNodeMaker
 					for (size_t i = 0; i < messages.size(); ++i)
 						node.addProblem(SProblem(SeverityWarning, ProblemLoad, fromUtf8(messages[i])));
 					for (size_t i = 0; i < params.Notes.size(); ++i)
+					{
+						// a flag that follows the shader type is set from it whatever drives it in the file: its note
+						// (kept, the flag is not a stored constant) is no remark about the material. But the shape build
+						// decides a water shape from bWater itself, which it does not read when a controller drives it.
+						if (NLMTL::paramInfo(params.Notes[i].Param).Flags & NLMTL::FlagDerived)
+						{
+							if (params.Notes[i].Param == NLMTL::P_bWater && params.iShaderType == NLMTL::ShaderWater)
+								node.addProblem(SProblem(SeverityWarning, ProblemLoad,
+								    "The shader type is Water, but its water switch (bWater) is driven by a controller, which the export does not read: a node "
+								    "with this material exports as an ordinary mesh, not as water, and the view shows it so."));
+							continue;
+						}
 						node.addProblem(SProblem(SeverityInfo, ProblemLoad,
 						    QString("%1: %2").arg(fromUtf8(paramLabel(NLMTL::CParamKey(params.Notes[i].Param))), fromUtf8(params.Notes[i].Text))));
+					}
+					// a texture slot that holds a texmap the editor does not read: the view shows no texture for it
+					for (uint s = 0; s < NLMTL::NumTextureSlots; ++s)
+						if (params.Slots[s].Kind == NLMTL::TexMapUnsupported)
+						{
+							if (params.Slots[s].ClassName == s_ReflectRefractClass.toString())
+								node.addProblem(SProblem(SeverityWarning, ProblemLoad,
+								    QString("Texture slot %1 holds a Reflect/Refract cube map, which the editor does not read: the view shows no texture for "
+								            "this slot.")
+								        .arg(s + 1)));
+							else if (params.Slots[s].ClassName == s_MixClass.toString())
+								node.addProblem(SProblem(SeverityWarning, ProblemLoad,
+								    QString("Texture slot %1 holds a Mix texmap, from which no texture is built: the view shows none for this slot, and the "
+								            "game neither.")
+								        .arg(s + 1),
+								    "Put a Bitmap or a NeL Multi Bitmap in the slot in 3ds Max."));
+							else
+								node.addProblem(SProblem(SeverityWarning, ProblemLoad,
+								    QString("Texture slot %1 holds %2, which the editor does not read: the view shows no texture for this slot.")
+								        .arg(s + 1)
+								        .arg(texmapWords(mtl, params.Slots[s].ClassName))));
+						}
+					// values NeL stops on: the shapes show the default material for it until one is chosen
+					NLMTL::CBuildOptions check;
+					check.ExportLighting = false;
+					std::vector<std::string> errors;
+					NLMTL::checkBuildValues(params, check, errors);
+					for (size_t i = 0; i < errors.size(); ++i)
+						node.addProblem(SProblem(SeverityError, ProblemBuild, fromUtf8(errors[i]),
+						    "The view shows the default material in its place until the value is corrected."));
 				}
 				else
 				{
@@ -451,6 +525,97 @@ QString classNameOf(PIPELINE::MAX::CClassDirectory3 *cd, const CSceneClass *sc)
 	if (cd && cd->findIndex(sc->classDesc()->superClassId(), sc->classDesc()->classId(), index) && cd->get(index))
 		return fromUtf8(cd->get(index)->displayName().toUtf8());
 	return fromUtf8(ucstring(sc->classDesc()->displayName()).toUtf8());
+}
+
+/// In words, what the mesh evaluation left out of a node's shape (MAXSHAPE::SBuiltShape::EvalWarnings: "modifier:<class
+/// id>", "modifier:bend", "shape-class:<class id>", "morpher:autoload", ...), each once
+QStringList evalWarningWords(const PMAXLOAD::SLoadedMax &scene, const std::vector<std::string> &warnings)
+{
+	// the name of a class by its id, from the objects of the file
+	const auto className = [&scene](const std::string &id) -> QString {
+		PIPELINE::MAX::CSceneClassContainer *container = scene.Scene ? scene.Scene->container() : nullptr;
+		for (uint32 i = 0; container && i < container->storageObjectCount(); ++i)
+		{
+			const CSceneClass *sc = container->getByStorageIndex(i);
+			if (sc && sc->classDesc()->classId().toString() == id)
+				return classNameOf(scene.Cd, sc);
+		}
+		return QString("of class %1").arg(fromUtf8(id));
+	};
+	static const char *const named[][2] = { { "bend", "Bend" }, { "twist", "Twist" }, { "taper", "Taper" }, { "stretch", "Stretch" },
+		{ "morpher", "Morpher" }, { "mirror", "Mirror" }, { "ffdbinding", "FFD binding" }, { "copymap", "Copy Map" } };
+	QStringList words;
+	for (const std::string &w : warnings)
+	{
+		const size_t colon = w.find(':');
+		const std::string kind = w.substr(0, colon), what = colon == std::string::npos ? std::string() : w.substr(colon + 1);
+		QString text;
+		if (kind == "modifier" && !what.empty() && what[0] == '(')
+			text = QString("its %1 modifier").arg(className(what));
+		else if (kind == "modifier" && what == "uvwmap-face")
+			text = "the face mapping of its UVW Map modifier";
+		else if (kind == "modifier" && what == "editpoly-hide")
+			text = "the hidden faces of its Edit Poly modifier";
+		else if (kind == "modifier")
+		{
+			text = QString("a setting of its %1 modifier").arg(fromUtf8(what));
+			for (const auto &n : named)
+				if (what == n[0])
+					text = QString("a setting of its %1 modifier").arg(n[1]);
+		}
+		else if (kind == "selection" || kind == "softselection")
+		{
+			static const char *const modifiers[][2] = { { "editpoly", "Edit Poly" }, { "meshselect", "Mesh Select" }, { "unwrap", "Unwrap UVW" },
+				{ "uvwmap", "UVW Map" }, { "Mirror", "Mirror" } };
+			QString modifier = fromUtf8(what);
+			for (const auto &n : modifiers)
+				if (what == n[0])
+					modifier = n[1];
+			text = QString("the %1 of its %2 modifier").arg(kind == "selection" ? "selection" : "soft selection", modifier);
+		}
+		else if (kind == "morpher")
+		{
+			static const char *const parts[][2] = { { "autoload", "the targets of its Morpher (they load from files)" },
+				{ "options", "the options of its Morpher" }, { "channel", "a channel of its Morpher" },
+				{ "progressive", "the progressive morphs of its Morpher" }, { "points", "the point targets of its Morpher" },
+				{ "percent", "the percentage limits of its Morpher" } };
+			text = QString("a setting of its Morpher");
+			for (const auto &n : parts)
+				if (what == n[0])
+					text = n[1];
+		}
+		else if (kind == "shape-class")
+			text = QString("its %1 spline").arg(className(what));
+		else if (kind == "object")
+			text = QString("its %1 object").arg(className(what));
+		else
+			text = fromUtf8(w);
+		if (!words.contains(text))
+			words << text;
+	}
+	return words;
+}
+
+/// A list in words: "a, b and c"
+QString wordList(const QStringList &items)
+{
+	if (items.size() < 2)
+		return items.join(QString());
+	return QStringList(items.mid(0, items.size() - 1)).join(", ") + " and " + items.last();
+}
+
+/// Why the shape process gives a node no shape, in words (MAXSHAPE::SSkippedNode::Reason)
+QString skipWords(const std::string &reason)
+{
+	if (reason == "mesh-eval")
+		return "its mesh is not evaluated";
+	if (reason == "skinned-physique")
+		return "its skin cannot be read";
+	if (reason == "water")
+		return "its water material does not make a water shape";
+	if (reason == "no-shape-builder")
+		return "no shape is built for a node of its kind";
+	return fromUtf8(reason);
 }
 
 /// The object a node shows, through the modifier wrappers, without resolving an XRef
@@ -767,8 +932,14 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 	for (size_t s = 0; s < m_ShapeNodes.size(); ++s)
 		shapesOf[m_ShapeNodes[s]].push_back((int)s);
 	std::map<const INode *, std::string> skipped;
+	std::map<const INode *, QStringList> leftOut;
 	for (size_t i = 0; i < shapes.Skipped.size(); ++i)
+	{
 		skipped[shapes.Skipped[i].Node] = shapes.Skipped[i].Reason;
+		leftOut[shapes.Skipped[i].Node] = evalWarningWords(m_Scene, shapes.Skipped[i].EvalWarnings);
+	}
+	for (size_t i = 0; i < shapes.Shapes.size(); ++i)
+		leftOut[shapes.Shapes[i].Node] = evalWarningWords(m_Scene, shapes.Shapes[i].EvalWarnings);
 	std::map<const INode *, const MAXSHAPE::SBuiltShape *> built;
 	for (size_t i = 0; i < shapes.Shapes.size(); ++i)
 		built[shapes.Shapes[i].Node] = &shapes.Shapes[i];
@@ -819,6 +990,16 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 			if (b->second->ExportedByShapeProcess)
 				s.Export |= ExportShape;
 			what << (b->second->ExportedByShapeProcess ? QString("a shape") : QString("a shape shown in the view only (the shape export does not write it)"));
+			if (hasNoVertex(b->second->Shape))
+			{
+				// an open spline gives no surface, unless a modifier the editor does not evaluate (an Extrude) gives one
+				std::map<const INode *, QStringList>::const_iterator left = leftOut.find(node);
+				if (left != leftOut.end() && !left->second.isEmpty())
+					what << QString("without a vertex: the view draws nothing of it");
+				else
+					what << (s.Kind == SceneNodeShape ? QString("without a vertex: an open spline gives no surface, the view draws nothing of it")
+					                                  : QString("without a vertex: the mesh has no surface, the view draws nothing of it"));
+			}
 		}
 		std::map<const INode *, std::pair<const INode *, uint>>::const_iterator lod = lodOf.find(node);
 		if (lod != lodOf.end())
@@ -835,8 +1016,15 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 		if (skip != skipped.end())
 		{
 			s.Export |= ExportNoShape;
-			what << QString("no shape (%1)").arg(fromUtf8(skip->second));
+			what << QString("no shape: %1").arg(skipWords(skip->second));
 		}
+		// what the evaluation of its mesh left out: the shape shown is not the one the modelling program gives
+		std::map<const INode *, QStringList>::const_iterator left = leftOut.find(node);
+		if (left != leftOut.end() && !left->second.isEmpty())
+			what << (b != built.end() ? QString("built without %1, which the editor does not evaluate (the export leaves it out too; 3ds Max does "
+			                                    "not)")
+			                          : QString("the editor does not evaluate %1"))
+			            .arg(wordList(left->second));
 		s.ShapeProcess = b != built.end() || skip != skipped.end();
 		if (s.Kind == SceneNodeLight)
 		{
@@ -1139,6 +1327,8 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	options.AllGeometryNodes = context.Options.AllGeometryNodes;
 	options.SkinnedRigid = true;
 	options.ExportLighting = false;
+	// a material NeL would stop on is built as the default material, and marked (the exporters leave the check off)
+	options.CheckMaterialValues = true;
 	MAXSHAPE::SSceneShapes shapes;
 	MAXSHAPE::buildSceneShapes(m_Scene, options, shapes);
 
@@ -1203,7 +1393,21 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	}
 	for (size_t i = 0; i < shapes.Skipped.size(); ++i)
 		result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad,
-		    QString("Node '%1' gives no shape (%2).").arg(fromUtf8(shapes.Skipped[i].NodeName), fromUtf8(shapes.Skipped[i].Reason))));
+		    QString("Node '%1' gives no shape: %2.").arg(fromUtf8(shapes.Skipped[i].NodeName), skipWords(shapes.Skipped[i].Reason))));
+	// the modifiers and objects the evaluation of a mesh left out, which the exporter tells on its standard error only
+	for (size_t i = 0; i < shapes.Shapes.size() + shapes.Skipped.size(); ++i)
+	{
+		const bool shown = i < shapes.Shapes.size();
+		const QStringList left = evalWarningWords(m_Scene, shown ? shapes.Shapes[i].EvalWarnings : shapes.Skipped[i - shapes.Shapes.size()].EvalWarnings);
+		if (left.isEmpty())
+			continue;
+		const QString name = fromUtf8(shown ? shapes.Shapes[i].NodeName : shapes.Skipped[i - shapes.Shapes.size()].NodeName);
+		result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+		    shown ? QString("Node '%1': the view shows its shape without %2, which the editor does not evaluate; 3ds Max shows it with it, and so "
+		                    "does an export from 3ds Max, but the export leaves it out as the view does.")
+		                .arg(name, wordList(left))
+		          : QString("Node '%1' gives no shape: the editor does not evaluate %2.").arg(name, wordList(left))));
+	}
 
 	// The materials no node uses: what holds every material (the material editor's sample slots, the scene
 	// material library, other objects), and the materials held only by those, in storage order. The
@@ -1367,6 +1571,7 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 	options.AllGeometryNodes = m_Context.Options.AllGeometryNodes;
 	options.SkinnedRigid = true;
 	options.ExportLighting = false;
+	options.CheckMaterialValues = true;
 	options.MaterialParams = this;
 	const std::vector<SDocShape> &current = document.shapes();
 	for (size_t i = 0; i < current.size() && i < m_ShapeNodes.size(); ++i)
@@ -2067,6 +2272,7 @@ public:
 		MAXSHAPE::SLightmapSceneOptions options;
 		options.ExportLighting = true;
 		options.MaterialParams = &Params;
+		options.CheckMaterialValues = true;
 		options.Cancel = cancel;
 		options.Progress = this;
 		const bool any = MAXSHAPE::collectLightmapScene(backend->scene(), ProjectName, options, scene);

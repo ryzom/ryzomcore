@@ -38,7 +38,9 @@
 #include "ui/main_window.h"
 #include "ui/panoply_selector.h"
 #include "ui/session_controller.h"
+#include "viewport/display_modes.h"
 #include "viewport/panoply_view.h"
+#include "viewport/viewport_core.h"
 #include "viewport/scene_binding.h"
 #include "viewport/viewport_widget.h"
 #include "ui/material_rollouts.h"
@@ -48,6 +50,8 @@
 #include <gtest/gtest.h>
 
 #include <iostream>
+
+#include <nel/3d/mesh_base_instance.h>
 
 namespace {
 
@@ -264,6 +268,111 @@ TEST(CUTMtledPanoply, theCharacterInTwoColorsAndOff)
 
 	// a view matter only: no edit, nothing to save
 	EXPECT_EQ(f.active()->undoStack()->count(), undoBefore);
+	EXPECT_FALSE(f.active()->isDirty());
+}
+
+/// The colors on, then Checker and Textures Off: the stand-ins replace the variants shown, at the variant's size and with
+/// the variant's alpha where the material reads it (the checker comes after the panoply in the view's materials).
+TEST(CUTMtledPanoply, theCheckerStandsForTheVariantShown)
+{
+	CEditorFixture f;
+	PANOPLY_SETUP(f, NLMTLCORPUS::Character, true);
+	CPanoplyView *panoply = f.controller()->panoply();
+	settlePanoply(f);
+	ASSERT_TRUE(panoply->available()) << panoply->unavailableReason().toStdString();
+	f.controller()->choosePanoply(true, colors("user", "U5"));
+	settlePanoply(f);
+	CViewportCore &core = f.window()->viewport()->core();
+	// the variants the materials of the view show: their place, share name and picture
+	struct SVariant
+	{
+		uint32 Instance;
+		uint Material;
+		std::string ShareName;
+		uint32 Width, Height;
+	};
+	std::vector<SVariant> variants;
+	for (uint32 id : core.instanceIds())
+	{
+		NL3D::UInstance instance = core.instance(id);
+		NL3D::CMeshBaseInstance *mesh = instance.empty() ? nullptr : dynamic_cast<NL3D::CMeshBaseInstance *>(instance.getObjectPtr());
+		for (uint m = 0; mesh && m < mesh->Materials.size(); ++m)
+		{
+			NL3D::ITexture *texture = mesh->Materials[m].getTexture(0);
+			if (!dynamic_cast<CPanoplyTexture *>(texture))
+				continue;
+			texture->generate();
+			variants.push_back({ id, m, texture->getShareName(), texture->getWidth(), texture->getHeight() });
+			texture->release();
+		}
+	}
+	ASSERT_FALSE(variants.empty()) << "the view shows variants";
+	for (TTextureMode mode : { TexturesChecker, TexturesOff })
+	{
+		SViewportOptions options = f.window()->viewportOptions();
+		options.Textures = mode;
+		f.window()->setViewportOptions(options);
+		f.settle(100);
+		int withAlpha = 0;
+		for (const SVariant &variant : variants)
+		{
+			NL3D::UInstance instance = core.instance(variant.Instance);
+			NL3D::CMeshBaseInstance *mesh = instance.empty() ? nullptr : dynamic_cast<NL3D::CMeshBaseInstance *>(instance.getObjectPtr());
+			ASSERT_TRUE(mesh && variant.Material < mesh->Materials.size());
+			const CStandInTexture *standIn = dynamic_cast<const CStandInTexture *>(mesh->Materials[variant.Material].getTexture(0));
+			ASSERT_TRUE(standIn) << "a stand-in in place of " << variant.ShareName;
+			if (standIn->keepsAlpha())
+			{
+				++withAlpha;
+				// the stand-in of the variant: its size, and its alpha by the variant's share name
+				EXPECT_EQ(standIn->standInWidth(), variant.Width);
+				EXPECT_EQ(standIn->standInHeight(), variant.Height);
+				EXPECT_NE(standIn->getShareName().find(variant.ShareName), std::string::npos) << standIn->getShareName();
+			}
+			else if (mode == TexturesChecker)
+			{
+				EXPECT_EQ(standIn->standInWidth(), variant.Width) << "the variant's size";
+				EXPECT_EQ(standIn->standInHeight(), variant.Height);
+			}
+		}
+		std::cout << variants.size() << " variants shown, " << withAlpha << " stand-ins with the variant's alpha in " << textureModeName(mode) << std::endl;
+	}
+	EXPECT_FALSE(f.active()->isDirty());
+}
+
+/// Checker on first, the colors after: the variants that come replace the stand-ins of the files by stand-ins of
+/// the variants (CSceneBinding::refreshShownTextures shows every material again as a switch does).
+TEST(CUTMtledPanoply, theVariantsThatComeInCheckerHaveTheirStandIns)
+{
+	CEditorFixture f;
+	PANOPLY_SETUP(f, NLMTLCORPUS::Character, true);
+	CPanoplyView *panoply = f.controller()->panoply();
+	settlePanoply(f);
+	ASSERT_TRUE(panoply->available()) << panoply->unavailableReason().toStdString();
+	SViewportOptions options = f.window()->viewportOptions();
+	options.Textures = TexturesChecker;
+	f.window()->setViewportOptions(options);
+	f.settle(100);
+	f.controller()->choosePanoply(true, colors("user", "U5"));
+	settlePanoply(f);
+	f.settle(100);
+	CViewportCore &core = f.window()->viewport()->core();
+	int ofVariants = 0;
+	for (uint32 id : core.instanceIds())
+	{
+		NL3D::UInstance instance = core.instance(id);
+		NL3D::CMeshBaseInstance *mesh = instance.empty() ? nullptr : dynamic_cast<NL3D::CMeshBaseInstance *>(instance.getObjectPtr());
+		for (uint m = 0; mesh && m < mesh->Materials.size(); ++m)
+		{
+			const CStandInTexture *standIn = dynamic_cast<const CStandInTexture *>(mesh->Materials[m].getTexture(0));
+			if (standIn && standIn->getShareName().find("nl_material_editor:panoply:") != std::string::npos)
+				++ofVariants;
+		}
+	}
+	std::cout << ofVariants << " stand-ins of variants" << std::endl;
+	EXPECT_GT(ofVariants, 0) << "the stand-ins take the variants that came";
+	// the budget counts what is shown: the stand-ins of the files no longer shown were forgotten
+	EXPECT_EQ(f.controller()->scene()->textureModes().droppedAlpha(), 0u);
 	EXPECT_FALSE(f.active()->isDirty());
 }
 

@@ -182,6 +182,17 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 	// the samples are drawn at the display scale of the window, which can change while it runs
 	connect(viewport, &CViewportWidget::pixelRatioChanged, this, [this](qreal ratio) { m_Window->materialsPanel()->setPixelRatio(ratio); });
 	connect(viewport, &CViewportWidget::clicked, this, &CSessionController::onViewClicked);
+	// a left press selects what is under it, on empty space it pans or is a click (the navigation sample); Z frames the
+	// selection, else everything; Escape clears the selection
+	viewport->setPressHandler([this](const QPoint &pixel, Qt::KeyboardModifiers modifiers) { return pressView(pixel, modifiers); });
+	connect(viewport, &CViewportWidget::frameRequested, this, [this, viewport]() {
+		if (selectedViewNodes().isEmpty() || !frameSelection(nullptr))
+			viewport->frameAll();
+	});
+	connect(viewport, &CViewportWidget::escapePressed, this, [this]() {
+		if (IEditorScene *scene = activeScene())
+			scene->selectNodes(std::vector<quint32>());
+	});
 	viewport->setDropHandler(
 	    QString::fromLatin1(CMaterialsPanel::DragMimeType), [this](const QPoint &pixel, const QMimeData *data, bool drop) { return viewDropAt(pixel, data, drop); },
 	    [this]() { endViewDrag(); });
@@ -276,12 +287,34 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 	});
 	m_Window->highlightAction()->setChecked(m_Settings->highlightSelection());
 	connect(m_Window->playAction(), &QAction::toggled, m_Scene, &CSceneBinding::setAnimationPlaying);
+	// what moves by itself while the animation plays: the checks of View > While Playing, kept by the settings
+	const auto applyPlayed = [this]() {
+		uint32 left = 0;
+		for (const SPlayedKind &row : CSceneBinding::playedKindTable())
+		{
+			if (!m_Window->whilePlayingAction(row.Name)->isChecked())
+				left |= row.Kinds;
+		}
+		m_Scene->setPlayedKinds(CSceneBinding::AmbientKinds & ~left);
+	};
+	for (const SPlayedKind &row : CSceneBinding::playedKindTable())
+	{
+		const QString name = QString::fromUtf8(row.Name);
+		QAction *check = m_Window->whilePlayingAction(name);
+		check->setChecked(m_Settings->whilePlaying(name));
+		connect(check, &QAction::toggled, this, [this, applyPlayed, name](bool on) {
+			applyPlayed();
+			m_Settings->setWhilePlaying(name, on);
+		});
+	}
+	applyPlayed();
+	connect(m_Scene, &CSceneBinding::viewProblem, m_Window, [this](const QString &text) { m_Window->showError(text); });
 	connect(m_Scene, &CSceneBinding::animationAvailable, this, [this](bool available) {
 		QAction *play = m_Window->playAction();
 		if (!available && play->isChecked())
 			play->setChecked(false);
 		play->setEnabled(available);
-		play->setToolTip(available ? QString("Play the animations of the scene (of its nodes and of its texture placements), as the game plays them") : QString("The scene has no animation to play"));
+		play->setToolTip(playToolTip());
 	});
 
 	updateActions();
@@ -314,6 +347,7 @@ CSessionController::~CSessionController()
 	m_Window->scenePanel()->setDropChecker(CScenePanel::TDropChecker());
 	m_Window->scenePanel()->setShownQuery(std::function<bool(quint32)>());
 	m_Window->viewport()->setDropHandler(QString(), CViewportWidget::TDropHandler(), std::function<void()>());
+	m_Window->viewport()->setPressHandler(CViewportWidget::TPressHandler());
 	m_Scene->setDocument(nullptr);
 }
 
@@ -661,6 +695,7 @@ void CSessionController::activate(IEditorDocument *document)
 	m_Window->scenePanel()->setScene(document ? document->scene() : nullptr, document ? document->materials() : nullptr);
 	m_Selecting = false;
 	m_Scene->setDocument(document);
+	m_Scene->setOutlinedNodes(selectedViewNodes());
 	if (document)
 	{
 		m_Window->undoGroup()->setActiveStack(document->undoStack());
@@ -863,8 +898,9 @@ void CSessionController::onSceneSelectionChanged()
 		m_Window->scenePanel()->showSelection(scene->selectedNodes());
 		m_FollowingSelection = false;
 	}
-	// the selected nodes flash in the view (View > Highlight Selection)
+	// the selected nodes flash in the view (View > Highlight Selection) and keep their outline (View > Selection Outline)
 	m_Scene->flashNodes(selectedViewNodes());
+	m_Scene->setOutlinedNodes(selectedViewNodes());
 	updateAssignActions();
 	const std::vector<quint32> selected = scene->selectedNodes();
 	if (selected.size() == 1)
@@ -936,20 +972,56 @@ QVector<quint32> CSessionController::selectedViewNodes() const
 
 void CSessionController::onViewClicked(const QPoint &pixel, Qt::KeyboardModifiers modifiers)
 {
-	clickView(pixel, (modifiers & Qt::ControlModifier) != 0);
+	clickView(pixel, pickOf(modifiers));
 }
 
-void CSessionController::clickView(const QPoint &pixel, bool toggle)
+CSessionController::TPick CSessionController::pickOf(Qt::KeyboardModifiers modifiers)
 {
-	IEditorScene *scene = activeScene();
+	if (modifiers & Qt::AltModifier)
+		return PickRemove;
+	if (modifiers & Qt::ControlModifier)
+		return PickToggle;
+	if (modifiers & Qt::ShiftModifier)
+		return PickAdd;
+	return PickReplace;
+}
+
+bool CSessionController::pressView(const QPoint &pixel, Qt::KeyboardModifiers modifiers)
+{
 	quint32 view = 0;
 	uint index = 0;
 	TMaterialId material = 0;
 	const bool hit = m_Scene->pickPlace(pixel.x(), pixel.y(), view, index, material);
+	IEditorScene *scene = activeScene();
+	const bool something = scene ? (hit && scene->nodeOfViewNode(view) != 0) : (hit && material != 0);
+	// the keys of a pick (pickOf): Meta is not one of them, so a press with it alone is a plain one
+	const bool modified = pickOf(modifiers) != PickReplace;
+	// empty space without modifiers: the view pans, or clears the selection on the release of a click (clickView). The
+	// ground of landscape zones is empty space for the pan, else a scene of zones, all ground, could not be panned with the
+	// left button: a click on it selects its zone on the release, as a click on empty space picks again there
+	const bool ground = something && view >= ZoneViewNodeBase;
+	if ((!something || ground) && !modified)
+		return false;
+	applyPick(hit, view, material, pickOf(modifiers));
+	return true;
+}
+
+void CSessionController::clickView(const QPoint &pixel, TPick pick)
+{
+	quint32 view = 0;
+	uint index = 0;
+	TMaterialId material = 0;
+	const bool hit = m_Scene->pickPlace(pixel.x(), pixel.y(), view, index, material);
+	applyPick(hit, view, material, pick);
+}
+
+void CSessionController::applyPick(bool hit, quint32 view, TMaterialId material, TPick pick)
+{
+	IEditorScene *scene = activeScene();
 	if (!scene)
 	{
-		// a model without a node tree: the material under the cursor
-		if (hit && material != 0)
+		// a model without a node tree: the material under the cursor (Alt takes nothing away from it)
+		if (hit && material != 0 && pick != PickRemove)
 			selectMaterial(material);
 		return;
 	}
@@ -957,20 +1029,24 @@ void CSessionController::clickView(const QPoint &pixel, bool toggle)
 	std::vector<quint32> selection = scene->selectedNodes();
 	if (node == 0)
 	{
-		// empty space clears the selection; with Ctrl it keeps it
-		if (!toggle)
+		// empty space clears the selection; with a key held it keeps it
+		if (pick == PickReplace)
 			scene->selectNodes(std::vector<quint32>());
 		return;
 	}
-	if (toggle)
+	if (pick != PickReplace)
 	{
 		// a node added makes the sub-material of its face current; one taken away leaves the current material
 		const std::vector<quint32>::iterator it = std::find(selection.begin(), selection.end(), node);
-		const bool adding = it == selection.end();
+		const bool selected = it != selection.end();
+		const bool adding = !selected && pick != PickRemove;
+		const bool removing = selected && (pick == PickToggle || pick == PickRemove);
 		if (adding)
 			selection.push_back(node);
-		else
+		else if (removing)
 			selection.erase(it);
+		else
+			return;
 		scene->selectNodes(selection, adding ? material : 0);
 		return;
 	}
@@ -1267,6 +1343,28 @@ void CSessionController::updateDirty(IEditorDocument *document)
 		updateDiskBar();
 	}
 	updateActions();
+}
+
+QString CSessionController::playToolTip() const
+{
+	if (m_Scene->hasAnimation())
+		return "Play the animations of the scene (of its nodes and of its texture placements), as the game plays them, with what moves by itself "
+		       "(View > While Playing)";
+	// the checks under Play whose shapes the view shows, on and off
+	const uint32 shown = m_Scene->shownPlayedKinds();
+	QStringList on, off;
+	for (const SPlayedKind &row : CSceneBinding::playedKindTable())
+	{
+		if (!(shown & row.Kinds))
+			continue;
+		const QString text = QString::fromUtf8(row.Text).remove('&');
+		(m_Scene->playedKinds() & row.Kinds ? on : off) << text;
+	}
+	if (!on.isEmpty())
+		return QString("The scene has no animation: Play moves what moves by itself in it (View > While Playing: %1)").arg(on.join(", "));
+	if (!off.isEmpty())
+		return QString("The scene has no animation to play, and View > While Playing leaves out what moves by itself in it (%1)").arg(off.join(", "));
+	return "The scene has no animation to play, and nothing in it moves by itself";
 }
 
 void CSessionController::updateActions()

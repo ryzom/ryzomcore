@@ -117,6 +117,11 @@ public:
 	bool highlightSelection() const;
 	void setHighlightSelection(bool highlight);
 
+	/// What moves by itself while the animation plays (View > While Playing), by name ("water"); on when never set. A
+	/// value that is not a switch is a problem (takeProblems), and on is taken.
+	bool whilePlaying(const QString &kind) const;
+	void setWhilePlaying(const QString &kind, bool on);
+
 	/// The panoply colors of the view (the Panoply drop-down): on or off, and the color chosen per mask of the
 	/// panoply ("user" -> "U3"), the same for every project (the color ids are the game's).
 	bool panoplyEnabled() const;

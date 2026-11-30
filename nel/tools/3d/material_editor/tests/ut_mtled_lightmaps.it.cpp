@@ -1551,12 +1551,11 @@ TEST(CUTMtledLightmaps, animationPlaysWhileTheLightmapsCome)
 	ASSERT_TRUE(binding->isAnimationPlaying());
 	const int builds = binding->animationBuilds();
 	EXPECT_GT(builds, 0);
-	CViewportCore &core = f.window()->viewport()->core();
 	f.frame();
-	const double before = core.animationTime();
+	const double before = binding->animationTime();
 	f.settle(200);
 	f.frame();
-	EXPECT_GT(core.animationTime(), before);
+	EXPECT_GT(binding->animationTime(), before);
 	EXPECT_GT(gate.Waiting.load(), 0);
 	EXPECT_EQ(preview->status().State, LightmapCollecting);
 
@@ -1566,7 +1565,7 @@ TEST(CUTMtledLightmaps, animationPlaysWhileTheLightmapsCome)
 	qint64 longest = 0;
 	int frames = 0;
 	bool forward = true;
-	double last = core.animationTime();
+	double last = binding->animationTime();
 	QElapsedTimer total;
 	total.start();
 	while (total.elapsed() < 120000)
@@ -1577,8 +1576,8 @@ TEST(CUTMtledLightmaps, animationPlaysWhileTheLightmapsCome)
 		f.frame();
 		longest = std::max(longest, turn.elapsed());
 		++frames;
-		forward = forward && core.animationTime() >= last;
-		last = core.animationTime();
+		forward = forward && binding->animationTime() >= last;
+		last = binding->animationTime();
 		if (!preview->runningWorks() && preview->status().State == LightmapDone)
 			break;
 	}

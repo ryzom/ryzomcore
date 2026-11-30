@@ -91,6 +91,7 @@
 #include "../../../pipeline_max/builtin/bitmap_tex.h"
 #include "../../../pipeline_max/builtin/control_on_off.h"
 #include "../../../pipeline_max/builtin/nel_mtl.h"
+#include "../../../pipeline_max/builtin/nel_multi_bitmap.h"
 #include "../../../pipeline_max/builtin/std_mat_2.h"
 #include "../../../pipeline_max/builtin/texmap_container.h"
 #include "../../../pipeline_max_export_shape/material_build.h"
@@ -637,6 +638,98 @@ TEST_F(CUTMtledDocMaxSave, NullSaveIsByteIdentical)
 	}
 }
 
+// A file whose NeL materials store a value NeL stops on (iAlphaArg0Operand_1 = 255, outside the four items of its
+// list: the exporters exit on it) opens: each such material is marked with the value and the remedy, and its shapes
+// show the default material
+TEST_F(CUTMtledDocMaxSave, ValuesNeLStopsOnAreMarked)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, "stuff/matis/agents/actors/female/ma_hof_armor01.max", copy);
+	ASSERT_TRUE(doc);
+	EXPECT_FALSE(doc->shapes().empty());
+	TParamId operand;
+	ASSERT_TRUE(findParam("iAlphaArg0Operand_1", operand));
+	const std::vector<TNodeId> ids = doc->nodeIds();
+	std::vector<TNodeId> marked;
+	for (size_t i = 0; i < ids.size(); ++i)
+	{
+		const CMaterialNode *n = doc->node(ids[i]);
+		if (n->kind() != NodeNel)
+			continue;
+		for (const SProblem &p : n->problems())
+		{
+			if (p.Source == ProblemBuild && p.Severity == SeverityError && p.Text.contains("iAlphaArg0Operand_1 is 255, outside its list"))
+			{
+				EXPECT_FALSE(p.Remedy.isEmpty());
+				marked.push_back(ids[i]);
+				break;
+			}
+		}
+	}
+	EXPECT_EQ(25u, marked.size());
+	ASSERT_FALSE(marked.empty());
+	// these materials lack a block their stored definition declares: the writer refuses them (a structural edit),
+	// so the value is chosen again in the modelling program
+	QString why;
+	EXPECT_FALSE(maxBackend(doc)->paramWritable(marked[0], CParamKey(operand), &why));
+	EXPECT_TRUE(why.contains("the stored definition has a block")) << why.toStdString();
+	session.close(doc);
+}
+
+// The same class of value in a file the writer edits: a blend function outside its list, written into a copy by
+// the writer itself (the window refuses such a value), is marked when the copy opens, and the value chosen in its
+// place builds, saves and reads back
+TEST_F(CUTMtledDocMaxSave, AValueNeLStopsOnIsChosenAgainAndWritten)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, SAVE_STATIC, copy);
+	ASSERT_TRUE(doc);
+	const TNodeId id = writableNode(doc);
+	ASSERT_NE(NoNode, id);
+	QString why;
+	ASSERT_TRUE(maxBackend(doc)->paramWritable(id, CParamKey(P_iBlendSrcFunc), &why)) << why.toStdString();
+	uint32 index = 0;
+	ASSERT_TRUE(maxBackend(doc)->storageIndex(id, index));
+	CMaterialParams broken = doc->node(id)->params();
+	session.close(doc);
+	{
+		PIPELINE::MAX::CMaxDocument d;
+		std::string err;
+		ASSERT_TRUE(d.load(copy, err)) << err;
+		CMaxMaterialWriter writer(d);
+		broken.iBlendSrcFunc = 255;
+		std::vector<std::string> problems, notes;
+		ASSERT_TRUE(writer.writeMaterial(index, broken, true, problems, notes)) << (problems.empty() ? std::string() : problems[0]);
+		ASSERT_TRUE(d.save(err)) << err;
+	}
+	doc = session.open(QString::fromStdString(copy), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	bool marked = false;
+	for (const SProblem &p : doc->node(id)->problems())
+		marked = marked || (p.Source == ProblemBuild && p.Severity == SeverityError && p.Text.contains("iBlendSrcFunc is 255, outside its list"));
+	EXPECT_TRUE(marked);
+	NL3D::CMaterial built;
+	EXPECT_FALSE(doc->buildMaterial(id, TexturesAsExported, built, &why));
+	ASSERT_TRUE(doc->setParam(id, CParamKey(P_iBlendSrcFunc), CParamValue::fromInt(1), 0, &why)) << why.toStdString();
+	// the build the panels and the samples make after an edit gives the problems of the material
+	EXPECT_TRUE(doc->buildMaterial(id, TexturesAsExported, built, &why)) << why.toStdString();
+	for (const SProblem &p : doc->node(id)->problems())
+		EXPECT_FALSE(p.Source == ProblemBuild && p.Severity == SeverityError) << p.Text.toStdString();
+	expectSaveOk(doc);
+	expectReloadEquals(doc);
+	session.close(doc);
+	CSession other;
+	ASSERT_TRUE(init(other));
+	CDocument *reloaded = other.open(QString::fromStdString(copy), OpenBlocking);
+	ASSERT_TRUE(reloaded && reloaded->isLoaded());
+	EXPECT_EQ(1, reloaded->node(id)->params().iBlendSrcFunc);
+	other.close(reloaded);
+}
+
 TEST_F(CUTMtledDocMaxSave, EveryParameterOfTheCatalogue)
 {
 	const char *files[] = { SAVE_STATIC, SAVE_MULTI_SUB, SAVE_CHARACTER, SAVE_WATERFALL, SAVE_DERIVED, SAVE_WATER };
@@ -861,6 +954,311 @@ TEST_F(CUTMtledDocMaxSave, TexturePath)
 	}
 	expectExportMatches(doc);
 	expectUndoAllGivesOriginal(doc, original);
+}
+
+namespace {
+
+/// The bitmap the Standard material under a NeL material shows for a slot that is not the slot's texmap itself but a
+/// copy of it with the same placement (older scripts mirrored the slots so), NULL when there is none
+PIPELINE::MAX::BUILTIN::CBitmapTex *delegateCopy(PIPELINE::MAX::CMaxDocument &d, uint32 index, uint slot)
+{
+	using namespace PIPELINE::MAX::BUILTIN;
+	PIPELINE::MAX::SScriptClassDef def;
+	std::string err;
+	if (!CNelMaterial::definition(*d.config(), def, err)) return nullptr;
+	CNelMaterial *mtl = dynamic_cast<CNelMaterial *>(d.scene()->container()->getByStorageIndex(index));
+	if (!mtl || !mtl->standardDelegate()) return nullptr;
+	PIPELINE::MAX::CSceneClass *texmap = mtl->texture(def, slot, err);
+	CNelMultiBitmap *multi = dynamic_cast<CNelMultiBitmap *>(texmap);
+	CBitmapTex *own = multi ? multi->bitmap() : dynamic_cast<CBitmapTex *>(texmap);
+	CStdMat2 *del = mtl->standardDelegate();
+	CReferenceMaker *texmaps = del->nbReferences() > 1 ? dynamic_cast<CReferenceMaker *>(del->getReference(1)) : nullptr;
+	for (uint r = 0; own && texmaps && r < texmaps->nbReferences(); ++r)
+		if (CBitmapTex *copy = dynamic_cast<CBitmapTex *>(texmaps->getReference(r)))
+			if (copy != own && copy->placement() == own->placement()) return copy;
+	return nullptr;
+}
+
+} // namespace
+
+// A texmap whose placement is named by one of its own parameter blocks, and shared with the copy of it the Standard
+// material under the NeL material shows (cp_hof_select.max: every NeL Multi Bitmap slot of the characters): its file
+// names and its placement are written, only objects of the edited material change, and a file the copy shows follows
+// the slot, so that the modelling program's viewport shows the slot's texture
+TEST_F(CUTMtledDocMaxSave, ATexmapSharedWithinItsMaterialIsEdited)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, "interfaces/anims_max/cp_hof_select.max", copy);
+	ASSERT_TRUE(doc);
+	CMaxBackend *backend = maxBackend(doc);
+	const std::vector<uint8> original = bytesOf(copy);
+	const std::string originalCopy = copy + ".orig";
+	ASSERT_TRUE(copyTo(copy, originalCopy));
+	// a Multi Bitmap slot the Standard delegate shows through a copy
+	TNodeId id = NoNode;
+	uint slot = 0;
+	uint32 index = 0;
+	{
+		PIPELINE::MAX::CMaxDocument d;
+		std::string err;
+		ASSERT_TRUE(d.load(copy, err)) << err;
+		const std::vector<TNodeId> ids = doc->nodeIds();
+		for (size_t i = 0; i < ids.size() && id == NoNode; ++i)
+		{
+			if (doc->node(ids[i])->kind() != NodeNel || !backend->storageIndex(ids[i], index)) continue;
+			for (uint s = 0; s < 2 && id == NoNode; ++s)
+				if (doc->node(ids[i])->params().Slots[s].Kind == TexMapMultiBitmap && delegateCopy(d, index, s))
+				{
+					id = ids[i];
+					slot = s;
+				}
+		}
+	}
+	ASSERT_NE(NoNode, id) << "no NeL Multi Bitmap slot shown through a copy";
+	QString why;
+	const CParamKey file1(textureParam(slot), TexFieldMultiFile1), preview(textureParam(slot), TexFieldFile), offset(textureParam(slot), TexFieldUOffset);
+	ASSERT_TRUE(backend->paramWritable(id, file1, &why)) << why.toStdString();
+	ASSERT_TRUE(backend->paramWritable(id, preview, &why)) << why.toStdString();
+	ASSERT_TRUE(backend->paramWritable(id, offset, &why)) << why.toStdString();
+	ASSERT_TRUE(doc->setParam(id, file1, CParamValue::fromString("e1_set1.tga"), 0, &why)) << why.toStdString();
+	ASSERT_TRUE(doc->setParam(id, preview, CParamValue::fromString("R:\\graphics\\e1_test\\e1_preview.tga"), 0, &why)) << why.toStdString();
+	ASSERT_TRUE(doc->setParam(id, offset, CParamValue::fromFloat(0.25f), 0, &why)) << why.toStdString();
+	expectSaveOk(doc);
+	std::set<uint32> edited;
+	edited.insert(index);
+	expectLocal(originalCopy, copy, edited);
+	expectReloadEquals(doc);
+	{
+		PIPELINE::MAX::CMaxDocument d;
+		std::string err, path;
+		ASSERT_TRUE(d.load(copy, err)) << err;
+		PIPELINE::MAX::BUILTIN::CBitmapTex *shown = delegateCopy(d, index, slot);
+		ASSERT_TRUE(shown) << "the copy shares the placement still";
+		ASSERT_TRUE(shown->path(path, err)) << err;
+		EXPECT_EQ("R:\\graphics\\e1_test\\e1_preview.tga", path) << "the copy the delegate shows follows the file of the slot";
+	}
+	expectUndoAllGivesOriginal(doc, original);
+	session.close(doc);
+}
+
+// The refusals that stay, for every group of fields an edit writes (the file names, the crop, the placement and
+// its map channel): a texmap another NeL material uses, one the Texmaps of another Standard material uses, one whose
+// NeL Multi Bitmap's bitmap a Map Extender modifier uses (the bitmap holds the placement too)
+TEST_F(CUTMtledDocMaxSave, ATexmapSharedWithAnotherObjectIsRefused)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	struct SCase
+	{
+		const char *File;
+		const char *User;
+	};
+	const SCase cases[] = { { "landscape/ligo/jungle/max/zonematerial-foret-18_village_a.max", "is also used by NeL Material" },
+		{ "stuff/fyros/city/newpositionville/fy_city.max", "is also used by Texmaps" },
+		{ "stuff/zorai/agents/actors/female/zo_hof_armor01.max", "also used by Map Extender" } };
+	for (const SCase &c : cases)
+	{
+		SCOPED_TRACE(c.File);
+		CDocument *doc = session.open(QString::fromStdString(m_Graphics + c.File), OpenBlocking);
+		ASSERT_TRUE(doc && doc->isLoaded());
+		CMaxBackend *backend = maxBackend(doc);
+		// the slots of the user, and for each the fields of every group refused for it
+		uint userSlots = 0, allRefused = 0;
+		const std::vector<TNodeId> ids = doc->nodeIds();
+		for (size_t i = 0; i < ids.size(); ++i)
+		{
+			if (doc->node(ids[i])->kind() != NodeNel) continue;
+			for (uint s = 0; s < NumTextureSlots; ++s)
+			{
+				const TTexMapKind kind = doc->node(ids[i])->params().Slots[s].Kind;
+				if (kind != TexMapBitmap && kind != TexMapMultiBitmap) continue;
+				const TTexField fields[] = { kind == TexMapBitmap ? TexFieldFile : TexFieldMultiFile1, TexFieldCropApply, TexFieldUOffset, TexFieldMapChannel };
+				uint byUser = 0, refused = 0;
+				for (TTexField field : fields)
+				{
+					QString why;
+					if (backend->paramWritable(ids[i], CParamKey(textureParam(s), field), &why)) continue;
+					++refused;
+					byUser += why.contains(c.User) ? 1 : 0;
+				}
+				if (byUser == 0) continue;
+				++userSlots;
+				EXPECT_EQ(4u, refused) << "slot " << s + 1 << " of '" << toUtf8(doc->node(ids[i])->name()) << "': a field of another group is let through";
+				allRefused += refused == 4 ? 1 : 0;
+			}
+		}
+		EXPECT_GT(userSlots, 0u);
+		EXPECT_EQ(userSlots, allRefused);
+		session.close(doc);
+	}
+}
+
+namespace {
+
+/// A NeL material of a copy of cp_hof_select.max whose slot 1 holds a NeL Multi Bitmap the Standard delegate shows
+/// through a copy: its storage index
+bool materialWithACopy(PIPELINE::MAX::CMaxDocument &d, CDocument *doc, TNodeId &id, uint32 &index)
+{
+	const std::vector<TNodeId> ids = doc->nodeIds();
+	for (size_t i = 0; i < ids.size(); ++i)
+	{
+		if (doc->node(ids[i])->kind() != NodeNel || doc->node(ids[i])->params().Slots[0].Kind != TexMapMultiBitmap) continue;
+		if (!maxBackend(doc)->storageIndex(ids[i], index) || !delegateCopy(d, index, 0)) continue;
+		id = ids[i];
+		return true;
+	}
+	return false;
+}
+
+std::string pathOf(PIPELINE::MAX::BUILTIN::CBitmapTex *bitmap)
+{
+	std::string path, err;
+	return bitmap && bitmap->path(path, err) ? path : std::string("?");
+}
+
+} // namespace
+
+// The copy slot 1 shows through the delegate's diffuse map, also shown by the specular map that mirrors slot 2: it is
+// not the copy of slot 1 alone, so a file edit of slot 1 leaves it as it is, and its use of the placement refuses a
+// placement edit (the edit would change slot 2's view)
+TEST_F(CUTMtledDocMaxSave, ACopyAnotherSlotShowsIsNotWritten)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, "interfaces/anims_max/cp_hof_select.max", copy);
+	ASSERT_TRUE(doc);
+	TNodeId id = NoNode;
+	uint32 index = 0;
+	std::string before;
+	{
+		// a material whose delegate stores what its specular map needs, made to show slot 1's copy there
+		PIPELINE::MAX::CMaxDocument d;
+		std::string err, last;
+		ASSERT_TRUE(d.load(copy, err)) << err;
+		const std::vector<TNodeId> ids = doc->nodeIds();
+		for (size_t i = 0; i < ids.size() && id == NoNode; ++i)
+		{
+			if (doc->node(ids[i])->kind() != NodeNel || doc->node(ids[i])->params().Slots[0].Kind != TexMapMultiBitmap) continue;
+			if (!maxBackend(doc)->storageIndex(ids[i], index)) continue;
+			PIPELINE::MAX::BUILTIN::CBitmapTex *shown = delegateCopy(d, index, 0);
+			PIPELINE::MAX::BUILTIN::CNelMaterial *mtl = dynamic_cast<PIPELINE::MAX::BUILTIN::CNelMaterial *>(d.scene()->container()->getByStorageIndex(index));
+			if (!shown || !mtl || !mtl->standardDelegate()->setMap(PIPELINE::MAX::BUILTIN::CStdMat2::MapSpecular, shown, true, last)) continue;
+			id = ids[i];
+			before = pathOf(shown);
+		}
+		session.close(doc);
+		ASSERT_NE(NoNode, id) << "no material of the file can show slot 1's copy in its specular map: " << last;
+		ASSERT_TRUE(d.save(err)) << err;
+	}
+	doc = session.open(QString::fromStdString(copy), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded());
+	QString why;
+	const CParamKey preview(textureParam(0), TexFieldFile), offset(textureParam(0), TexFieldUOffset);
+	EXPECT_FALSE(maxBackend(doc)->paramWritable(id, offset, &why)) << "the placement another slot's view uses";
+	ASSERT_TRUE(maxBackend(doc)->paramWritable(id, preview, &why)) << why.toStdString();
+	ASSERT_TRUE(doc->setParam(id, preview, CParamValue::fromString("R:\\graphics\\e1_test\\slot1_only.tga"), 0, &why)) << why.toStdString();
+	expectSaveOk(doc);
+	session.close(doc);
+	PIPELINE::MAX::CMaxDocument d;
+	std::string err;
+	ASSERT_TRUE(d.load(copy, err)) << err;
+	EXPECT_EQ(before, pathOf(delegateCopy(d, index, 0))) << "the copy slot 2 shows too took slot 1's file";
+}
+
+// A Standard delegate another NeL material holds too: its copy of slot 1 is that material's view as well, so a file
+// edit of slot 1 does not write into it, and a placement edit is refused
+TEST_F(CUTMtledDocMaxSave, ACopyInADelegateAnotherMaterialHoldsIsNotWritten)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, "interfaces/anims_max/cp_hof_select.max", copy);
+	ASSERT_TRUE(doc);
+	TNodeId id = NoNode;
+	uint32 index = 0;
+	std::string before;
+	{
+		PIPELINE::MAX::CMaxDocument d;
+		std::string err;
+		ASSERT_TRUE(d.load(copy, err)) << err;
+		ASSERT_TRUE(materialWithACopy(d, doc, id, index));
+		// another NeL material takes this material's delegate
+		PIPELINE::MAX::BUILTIN::CNelMaterial *mtl = dynamic_cast<PIPELINE::MAX::BUILTIN::CNelMaterial *>(d.scene()->container()->getByStorageIndex(index));
+		PIPELINE::MAX::BUILTIN::CNelMaterial *other = nullptr;
+		const std::vector<TNodeId> ids = doc->nodeIds();
+		for (size_t i = 0; i < ids.size() && !other; ++i)
+		{
+			uint32 at = 0;
+			if (ids[i] == id || doc->node(ids[i])->kind() != NodeNel || !maxBackend(doc)->storageIndex(ids[i], at)) continue;
+			other = dynamic_cast<PIPELINE::MAX::BUILTIN::CNelMaterial *>(d.scene()->container()->getByStorageIndex(at));
+		}
+		session.close(doc);
+		ASSERT_TRUE(other);
+		other->setReference(0, mtl->standardDelegate());
+		before = pathOf(delegateCopy(d, index, 0));
+		ASSERT_TRUE(d.save(err)) << err;
+	}
+	doc = session.open(QString::fromStdString(copy), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded());
+	QString why;
+	const CParamKey preview(textureParam(0), TexFieldFile), offset(textureParam(0), TexFieldUOffset);
+	EXPECT_FALSE(maxBackend(doc)->paramWritable(id, offset, &why)) << "the placement the shared delegate's copy uses";
+	ASSERT_TRUE(maxBackend(doc)->paramWritable(id, preview, &why)) << why.toStdString();
+	ASSERT_TRUE(doc->setParam(id, preview, CParamValue::fromString("R:\\graphics\\e1_test\\own_view_only.tga"), 0, &why)) << why.toStdString();
+	expectSaveOk(doc);
+	session.close(doc);
+	PIPELINE::MAX::CMaxDocument d;
+	std::string err;
+	ASSERT_TRUE(d.load(copy, err)) << err;
+	EXPECT_EQ(before, pathOf(delegateCopy(d, index, 0))) << "the copy of a delegate another material holds took the file";
+}
+
+// What the save notes say of a slot's file: a copy the delegate shows that held another file than its slot (it is
+// brought in line), and ID 1 of a NeL Multi Bitmap, whose image the modelling program keeps showing until Get or a
+// texture set
+TEST_F(CUTMtledDocMaxSave, TheNotesOfASlotsFile)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, "interfaces/anims_max/cp_hof_select.max", copy);
+	ASSERT_TRUE(doc);
+	// a material whose copy of slot 1 shows another file than the slot's
+	TNodeId stale = NoNode, multi = NoNode;
+	{
+		PIPELINE::MAX::CMaxDocument d;
+		std::string err;
+		ASSERT_TRUE(d.load(copy, err)) << err;
+		const std::vector<TNodeId> ids = doc->nodeIds();
+		for (size_t i = 0; i < ids.size(); ++i)
+		{
+			uint32 index = 0;
+			if (doc->node(ids[i])->kind() != NodeNel || doc->node(ids[i])->params().Slots[0].Kind != TexMapMultiBitmap) continue;
+			if (!maxBackend(doc)->storageIndex(ids[i], index)) continue;
+			PIPELINE::MAX::BUILTIN::CBitmapTex *shown = delegateCopy(d, index, 0);
+			if (shown && stale == NoNode && NLMISC::nlstricmp(pathOf(shown), doc->node(ids[i])->params().Slots[0].File) != 0)
+				stale = ids[i];
+			else if (multi == NoNode && stale != ids[i])
+				multi = ids[i];
+		}
+	}
+	ASSERT_NE(NoNode, multi);
+	QString why;
+	ASSERT_TRUE(doc->setParam(multi, CParamKey(textureParam(0), TexFieldMultiFile1), CParamValue::fromString("e1_notes_set1.tga"), 0, &why)) << why.toStdString();
+	if (stale != NoNode)
+		ASSERT_TRUE(doc->setParam(stale, CParamKey(textureParam(0), TexFieldFile), CParamValue::fromString("R:\\graphics\\e1_test\\in_line.tga"), 0, &why))
+		    << why.toStdString();
+	expectSaveOk(doc);
+	const QString notes = doc->saveNotes().join("\n");
+	EXPECT_TRUE(notes.contains("3ds Max shows the previous image of ID 1 of the NeL Multi Bitmap until Get or a texture set is used")) << notes.toStdString();
+	if (stale != NoNode)
+		EXPECT_TRUE(notes.contains("for this slot, not the slot's file; it now shows")) << notes.toStdString();
+	else
+		std::cout << "note: no copy of the file holds another file than its slot" << std::endl;
+	session.close(doc);
 }
 
 TEST_F(CUTMtledDocMaxSave, MultiBitmapNamesAndTheAsciiRule)

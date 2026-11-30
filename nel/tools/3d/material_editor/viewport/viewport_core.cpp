@@ -26,23 +26,32 @@
  */
 
 #include "viewport/viewport_core.h"
+#include "viewport/display_modes.h"
 #include "viewport/test_sphere.h"
 
 #include <nel/misc/bitmap.h>
 #include <nel/misc/debug.h>
+#include <nel/misc/file.h>
 #include <nel/misc/line.h>
 
 #include <nel/3d/driver.h>
 #include <nel/3d/driver_user.h>
 #include <nel/3d/init_3d.h>
+#include <nel/3d/landscape_def.h>
 #include <nel/3d/landscape_model.h>
+#include <nel/3d/tessellation.h>
 #include <nel/3d/light_contribution.h>
 #include <nel/3d/mesh.h>
+#include <nel/3d/mesh_base_instance.h>
 #include <nel/3d/mesh_multi_lod.h>
 #include <nel/3d/point_light_model.h>
+#include <nel/3d/render_target_manager.h>
 #include <nel/3d/scene_user.h>
+#include <nel/3d/scissor.h>
 #include <nel/3d/shape.h>
 #include <nel/3d/shape_bank.h>
+#include <nel/3d/texture_mem.h>
+#include <nel/3d/texture_user.h>
 #include <nel/3d/u_camera.h>
 #include <nel/3d/u_driver.h>
 #include <nel/3d/u_scene.h>
@@ -81,6 +90,59 @@ const float s_VerticalFov = (float)(60.0 * NLMISC::Pi / 180.0);
 /// The test object: a ball of a metre.
 const float s_TestObjectRadius = 0.5f;
 
+/// How much nearer the wireframe over the surfaces is drawn, as a part of each point's distance to the eye. The edges are
+/// drawn with the view's frustum made larger by that part: a perspective projection is the same for a scene scaled about
+/// the eye, so every point of an edge stays on its pixel and takes the depth of the point that much nearer on its line of
+/// sight. The offset follows the distance (5 mm at a metre, 5 cm at ten), where a step of window depth would grow with its
+/// square: close up a surface hides the edges of what is behind it as well as from afar. Over a pixel, a polygon seen at
+/// an angle a to the line of sight goes deeper by about (the angle of a pixel) / tan(a) of the distance, the same at any
+/// distance: the edges of a triangle win over it down to about 10 degrees in a view 600 pixels high (the drivers offer no
+/// offset that follows the slope of a polygon).
+const float s_WireDepthScale = 0.005f;
+
+/// The thickness of the selection outline, in pixels at a display scale of 100 %.
+const float s_OutlinePixels = 2.f;
+
+/// The flat material of a line of the wireframe for one material of an instance: its colour from a texel, which no vertex
+/// colour and no light changes; drawn in the pass of the material it stands for (its blend flag), from both sides or from
+/// the material's own.
+NL3D::CMaterial wireMaterial(NL3D::ITexture *texel, const NL3D::CMaterial &own, bool bothSides)
+{
+	NL3D::CMaterial material;
+	material.initUnlit();
+	material.setColor(NLMISC::CRGBA::White);
+	material.setTexture(0, texel);
+	material.texEnvOpRGB(0, NL3D::CMaterial::Replace);
+	material.texEnvArg0RGB(0, NL3D::CMaterial::Texture, NL3D::CMaterial::SrcColor);
+	material.texEnvOpAlpha(0, NL3D::CMaterial::Replace);
+	material.texEnvArg0Alpha(0, NL3D::CMaterial::Texture, NL3D::CMaterial::SrcAlpha);
+	material.setDoubleSided(bothSides || own.getDoubleSided());
+	material.setBlend(own.getBlend());
+	material.setSrcBlend(NL3D::CMaterial::one);
+	material.setDstBlend(NL3D::CMaterial::zero);
+	material.setAlphaTest(false);
+	material.setZWrite(true);
+	material.setZFunc(NL3D::CMaterial::lessequal);
+	return material;
+}
+
+/// The offsets of the outline's ring, in pixels for a thickness of 1: sixteen around its edge and eight half way, so that a
+/// part thinner than the thickness is still ringed all around. Three to a pass (the mask at the pixel takes the fourth stage).
+void outlineOffsets(std::vector<NLMISC::CVector2f> &offsets)
+{
+	offsets.clear();
+	for (int i = 0; i < 16; ++i)
+	{
+		const float angle = (float)i * (float)NLMISC::Pi / 8.f;
+		offsets.push_back(NLMISC::CVector2f(cosf(angle), sinf(angle)));
+	}
+	for (int i = 0; i < 8; ++i)
+	{
+		const float angle = ((float)i + 0.5f) * (float)NLMISC::Pi / 4.f;
+		offsets.push_back(NLMISC::CVector2f(0.5f * cosf(angle), 0.5f * sinf(angle)));
+	}
+}
+
 NL3D::UDriver::TDriver nelDriver(TViewportDriver driver)
 {
 	switch (driver)
@@ -109,7 +171,7 @@ CViewportCore::CViewportCore()
     , m_NextId(1)
     , m_TestObjectId(0)
     , m_TextureSet(0)
-    , m_AnimationTime(0.0)
+    , m_LastFrameTicks(NLMISC::CTime::getPerformanceTime())
 {
 	// the shapes and materials are made before the driver
 	NL3D::init3d();
@@ -179,6 +241,41 @@ bool CViewportCore::init(TViewportDriver driverType, nlWindow window, uint32 wid
 	m_GridMaterial.setZWrite(false);
 	m_GridMaterial.setZFunc(NL3D::UMaterial::lessequal);
 	m_GridMaterial.setDoubleSided(true);
+	// the selection outline (drawOutline): the mask made from the stencil, white and opaque
+	m_MaskMaterial = NL3D::CMaterial();
+	m_MaskMaterial.initUnlit();
+	m_MaskMaterial.setColor(NLMISC::CRGBA(255, 255, 255, 255));
+	m_MaskMaterial.setBlend(false);
+	m_MaskMaterial.setZWrite(false);
+	m_MaskMaterial.setZFunc(NL3D::CMaterial::always);
+	m_MaskMaterial.setDoubleSided(true);
+	// and the ring: the outline's colour where the mask is set at one of three offsets (stages 0 to 2, added) and not at the
+	// pixel itself (stage 3), kept where that is above a half
+	m_RingMaterial = NL3D::CMaterial();
+	m_RingMaterial.initUnlit();
+	m_RingMaterial.setColor(outlineColour());
+	for (uint8 stage = 0; stage < 4; ++stage)
+	{
+		m_RingMaterial.texEnvOpRGB(stage, NL3D::CMaterial::Replace);
+		m_RingMaterial.texEnvArg0RGB(stage, stage == 0 ? NL3D::CMaterial::Diffuse : NL3D::CMaterial::Previous, NL3D::CMaterial::SrcColor);
+	}
+	m_RingMaterial.texEnvOpAlpha(0, NL3D::CMaterial::Replace);
+	m_RingMaterial.texEnvArg0Alpha(0, NL3D::CMaterial::Texture, NL3D::CMaterial::SrcAlpha);
+	for (uint8 stage = 1; stage < 3; ++stage)
+	{
+		m_RingMaterial.texEnvOpAlpha(stage, NL3D::CMaterial::Add);
+		m_RingMaterial.texEnvArg0Alpha(stage, NL3D::CMaterial::Previous, NL3D::CMaterial::SrcAlpha);
+		m_RingMaterial.texEnvArg1Alpha(stage, NL3D::CMaterial::Texture, NL3D::CMaterial::SrcAlpha);
+	}
+	m_RingMaterial.texEnvOpAlpha(3, NL3D::CMaterial::Modulate);
+	m_RingMaterial.texEnvArg0Alpha(3, NL3D::CMaterial::Previous, NL3D::CMaterial::SrcAlpha);
+	m_RingMaterial.texEnvArg1Alpha(3, NL3D::CMaterial::Texture, NL3D::CMaterial::InvSrcAlpha);
+	m_RingMaterial.setAlphaTest(true);
+	m_RingMaterial.setAlphaTestThreshold(0.5f);
+	m_RingMaterial.setBlend(false);
+	m_RingMaterial.setZWrite(false);
+	m_RingMaterial.setZFunc(NL3D::CMaterial::always);
+	m_RingMaterial.setDoubleSided(true);
 
 	for (std::map<uint32, SInstance>::iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
 		createInstance(it->second);
@@ -194,8 +291,22 @@ void CViewportCore::release()
 	if (!m_Driver)
 		return;
 	for (std::map<uint32, SInstance>::iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
+	{
 		destroyInstance(it->second);
+		it->second.Wire.clear();
+		it->second.WireTexture = nullptr;
+		it->second.Coverage.clear();
+		it->second.CoverageKeys.clear();
+	}
+	// the materials of the display passes refer to textures of this driver's (the outline's render target)
+	m_MaskMaterial = NL3D::CMaterial();
+	m_RingMaterial = NL3D::CMaterial();
+	m_LandscapeLineMaterial = NL3D::CMaterial();
+	m_WireTexture = nullptr;
 	destroyLandscape();
+	// the stand-ins of the tile textures are this driver's
+	m_TileStandIns.clear();
+	m_TileStandInFiles.clear();
 	releaseLights();
 	if (!m_GridMaterial.empty())
 		m_Driver->deleteMaterial(m_GridMaterial);
@@ -258,27 +369,33 @@ bool CViewportCore::render(bool swap)
 		camera.setMatrix(m_Navigation.getViewMatrix());
 		camera.setFrustum(m_Frustum);
 		applyLights();
+		applyLandscapeTextures();
 		updateLandscapeLighting();
 		for (uint group = 0; group < m_LightGroupColors.size(); ++group)
 			m_Scene->setLightGroupColor(group, m_LightGroupColors[group]);
 		m_Driver->clearBuffers(m_Options.Background);
-		m_Scene->animate(m_AnimationTime);
-		if (m_Options.Grid)
+		// the real time since the frame before, at most MaxFrameSeconds; the kinds of animation left out stand still
+		const NLMISC::TTicks now = NLMISC::CTime::getPerformanceTime();
+		m_SceneTime += std::min(NLMISC::CTime::ticksToSecond(now - m_LastFrameTicks), MaxFrameSeconds);
+		m_LastFrameTicks = now;
+		m_Scene->animate(m_SceneTime, m_AnimateFlags);
+		// the surfaces, or the edges alone; what the engine lit is that of this drawing, in which every node shown takes part
+		if (m_Options.Surface == SurfaceWire)
 		{
-			// the grid after the opaque part, against its depth, and before the transparent one: a surface that
-			// blends and writes no depth is drawn over the grid behind it, as over the rest of the scene
-			m_Scene->beginPartRender();
-			m_Scene->renderPart(NL3D::UScene::RenderOpaque);
-			drawGrid();
-			m_Scene->renderPart((NL3D::UScene::TRenderPart)(NL3D::UScene::RenderTransparent | NL3D::UScene::RenderFlare));
-			m_Scene->endPartRender();
+			drawWireframe(false);
 		}
 		else
 		{
-			m_Scene->render();
+			renderScene(m_Options.Grid);
+			updateLightingReport();
+			if (m_Options.Surface == SurfaceShadedWire)
+				drawWireframe(true);
 		}
+		if (m_Options.Surface == SurfaceWire)
+			updateLightingReport();
+		// over everything, last: its mask's drawing may take the depth of the frame (Direct3D shares it with the target)
+		m_OutlinedDrawn = m_Options.Outline ? drawOutline() : 0;
 		releaseRetiredShapes();
-		updateLightingReport();
 		drawn = true;
 	}
 	if (swap)
@@ -289,6 +406,497 @@ bool CViewportCore::render(bool swap)
 void CViewportCore::setLightGroupColors(const std::vector<NLMISC::CRGBA> &colours)
 {
 	m_LightGroupColors = colours;
+}
+
+void CViewportCore::renderScene(bool grid)
+{
+	if (grid)
+	{
+		// the grid after the opaque part, against its depth, and before the transparent one: a surface that
+		// blends and writes no depth is drawn over the grid behind it, as over the rest of the scene
+		m_Scene->beginPartRender();
+		m_Scene->renderPart(NL3D::UScene::RenderOpaque);
+		drawGrid();
+		m_Scene->renderPart((NL3D::UScene::TRenderPart)(NL3D::UScene::RenderTransparent | NL3D::UScene::RenderFlare));
+		m_Scene->endPartRender();
+	}
+	else
+	{
+		m_Scene->render();
+	}
+}
+
+NLMISC::CRGBA CViewportCore::outlineColour()
+{
+	// the colour of the flash of the selection, and of the selected zone's outline in the Zone Painter
+	return NLMISC::CRGBA(255, 170, 40);
+}
+
+float CViewportCore::outlineThickness() const
+{
+	return std::max(1.f, floorf(s_OutlinePixels * m_DisplayScale + 0.5f));
+}
+
+NLMISC::CRGBA CViewportCore::wireColour(const NLMISC::CRGBA &background, bool overSurfaces)
+{
+	if (overSurfaces)
+		return NLMISC::CRGBA(16, 18, 22);
+	// alone on the background: lighter than a dark one, darker than a light one
+	const bool dark = (299 * background.R + 587 * background.G + 114 * background.B) < 128 * 1000;
+	return dark ? NLMISC::CRGBA(210, 216, 226) : NLMISC::CRGBA(34, 38, 46);
+}
+
+void CViewportCore::updateWireMaterials(SInstance &entry, const std::vector<NL3D::CMaterial> &own, bool bothSides)
+{
+	bool same = entry.Wire.size() == own.size() && entry.WireTexture == (NL3D::ITexture *)m_WireTexture;
+	for (size_t i = 0; same && i < own.size(); ++i)
+		same = entry.Wire[i].getBlend() == own[i].getBlend() && entry.Wire[i].getDoubleSided() == (bothSides || own[i].getDoubleSided());
+	if (!same)
+	{
+		entry.Wire.clear();
+		for (const NL3D::CMaterial &material : own)
+			entry.Wire.push_back(wireMaterial(m_WireTexture, material, bothSides));
+		entry.WireTexture = m_WireTexture;
+	}
+}
+
+CViewportCore::SCoverageKey::SCoverageKey()
+{
+	for (uint stage = 0; stage < NL3D::IDRV_MAT_MAXTEXTURES; ++stage)
+		Textures[stage] = nullptr;
+}
+
+CViewportCore::SCoverageKey::SCoverageKey(const NL3D::CMaterial &material)
+    : Flags(material.getFlags())
+    , Shader((uint32)material.getShader())
+    , SrcBlend((uint32)material.getSrcBlend())
+    , DstBlend((uint32)material.getDstBlend())
+    , Threshold(material.getAlphaTestThreshold())
+    , ColorAlpha(material.getColor().A)
+    , DiffuseAlpha(material.getDiffuse().A)
+{
+	for (uint stage = 0; stage < NL3D::IDRV_MAT_MAXTEXTURES; ++stage)
+		Textures[stage] = material.getTexture((uint8)stage);
+}
+
+bool CViewportCore::SCoverageKey::operator==(const SCoverageKey &other) const
+{
+	for (uint stage = 0; stage < NL3D::IDRV_MAT_MAXTEXTURES; ++stage)
+	{
+		if (Textures[stage] != other.Textures[stage])
+			return false;
+	}
+	return Flags == other.Flags && Shader == other.Shader && SrcBlend == other.SrcBlend && DstBlend == other.DstBlend && Threshold == other.Threshold
+	    && ColorAlpha == other.ColorAlpha && DiffuseAlpha == other.DiffuseAlpha;
+}
+
+void CViewportCore::updateCoverageMaterials(SInstance &entry, const std::vector<NL3D::CMaterial> &own)
+{
+	// made again as a whole when one of them changes (an edit, the Textures switch, another texture set)
+	bool same = entry.Coverage.size() == own.size();
+	for (size_t i = 0; same && i < own.size(); ++i)
+		same = entry.CoverageKeys[i] == SCoverageKey(own[i]);
+	if (same)
+		return;
+	std::vector<NL3D::CMaterial> made(own.size());
+	std::vector<SCoverageKey> keys(own.size());
+	for (size_t i = 0; i < own.size(); ++i)
+	{
+		// What the material covers: all of its polygons, or, where it cuts by the alpha it draws (an alpha test, a blend by
+		// the alpha), the parts at least as opaque as its alpha test asks (a fifth for a blend). That alpha is its first
+		// texture's times its opacity for the Normal and LightMap shaders (and the per pixel lighting ones, Normal where the
+		// driver has none), its opacity alone for the others: the Specular shader draws the alpha of its diffuse, the
+		// UserColor shader blends by it, and both take the texture's alpha as a mask. No colour is written and none blends:
+		// the instance is drawn in the opaque pass for it (drawOutline)
+		const NL3D::CMaterial &material = own[i];
+		const bool blendsByAlpha = material.getBlend() && material.getSrcBlend() == NL3D::CMaterial::srcalpha;
+		const NL3D::CMaterial::TShader shader = material.getShader();
+		const bool textureAlpha = shader == NL3D::CMaterial::Normal || shader == NL3D::CMaterial::LightMap || shader == NL3D::CMaterial::PerPixelLighting
+		    || shader == NL3D::CMaterial::PerPixelLightingNoSpec;
+		const uint8 opacity = material.isLighted() ? material.getDiffuse().A : material.getColor().A;
+		NL3D::CMaterial coverage;
+		coverage.initUnlit();
+		coverage.setBlend(false);
+		coverage.setDoubleSided(material.getDoubleSided());
+		coverage.setZWrite(true);
+		coverage.setZFunc(NL3D::CMaterial::lessequal);
+		const bool textureCuts = textureAlpha && material.getTexture(0) && !material.getTexCoordGen(0);
+		if ((material.getAlphaTest() || blendsByAlpha) && !textureCuts)
+		{
+			// the opacity alone (also for a material without a texture mapped on stage 0): all of the polygons, or none of
+			// them
+			coverage.setColor(NLMISC::CRGBA(255, 255, 255, opacity));
+			coverage.setAlphaTest(true);
+			coverage.setAlphaTestThreshold(material.getAlphaTest() ? material.getAlphaTestThreshold() : 0.2f);
+		}
+		else if (material.getAlphaTest() || blendsByAlpha)
+		{
+			// the alpha of the texture times the material's opacity, as the Normal shader of the material makes it
+			coverage.setColor(NLMISC::CRGBA(255, 255, 255, opacity));
+			coverage.setTexture(0, material.getTexture(0));
+			coverage.texEnvOpRGB(0, NL3D::CMaterial::Replace);
+			coverage.texEnvArg0RGB(0, NL3D::CMaterial::Diffuse, NL3D::CMaterial::SrcColor);
+			coverage.texEnvOpAlpha(0, NL3D::CMaterial::Modulate);
+			coverage.texEnvArg0Alpha(0, NL3D::CMaterial::Texture, NL3D::CMaterial::SrcAlpha);
+			coverage.texEnvArg1Alpha(0, NL3D::CMaterial::Diffuse, NL3D::CMaterial::SrcAlpha);
+			coverage.setAlphaTest(true);
+			coverage.setAlphaTestThreshold(material.getAlphaTest() ? material.getAlphaTestThreshold() : 0.2f);
+		}
+		made[i] = coverage;
+		keys[i] = SCoverageKey(own[i]);
+	}
+	entry.Coverage.swap(made);
+	entry.CoverageKeys.swap(keys);
+}
+
+void CViewportCore::drawWireframe(bool overSurfaces)
+{
+	const NLMISC::CRGBA colour = wireColour(m_Options.Background, overSurfaces);
+	if (!m_WireTexture || colour != m_WireTextureColour)
+	{
+		uint8 *pixel = new uint8[4];
+		pixel[0] = colour.R;
+		pixel[1] = colour.G;
+		pixel[2] = colour.B;
+		pixel[3] = 255;
+		NL3D::CTextureMem *texel = new NL3D::CTextureMem(pixel, 4, true, false, 1, 1);
+		texel->setShareName(NLMISC::toString("nl_material_editor:wire:%02x%02x%02x", colour.R, colour.G, colour.B));
+		texel->setFilterMode(NL3D::ITexture::Nearest, NL3D::ITexture::NearestMipMapOff);
+		m_WireTexture = texel;
+		m_WireTextureColour = colour;
+	}
+	std::vector<std::pair<NL3D::CMeshBaseInstance *, SInstance *>> swapped;
+	std::vector<NL3D::UInstance> hidden;
+	for (std::map<uint32, SInstance>::iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
+	{
+		SInstance &entry = it->second;
+		if (entry.Hidden || entry.Instance.empty())
+			continue;
+		NL3D::CMeshBaseInstance *mesh = dynamic_cast<NL3D::CMeshBaseInstance *>(entry.Instance.getObjectPtr());
+		if (!mesh)
+		{
+			// a model without a material list (water) draws its own lines when the edges are alone; over the surfaces its
+			// edges in its own colours would not show
+			if (overSurfaces)
+			{
+				entry.Instance.hide();
+				hidden.push_back(entry.Instance);
+			}
+			continue;
+		}
+		// alone, the edges of every face, those facing away included, as the modelling program shows them; over the surfaces,
+		// those of the faces the surfaces draw
+		updateWireMaterials(entry, mesh->Materials, !overSurfaces);
+		mesh->Materials.swap(entry.Wire);
+		swapped.push_back(std::make_pair(mesh, &entry));
+	}
+	// the landscape is not an instance: its own passes in line mode would draw its tiles' colours, so it is hidden here and
+	// its tessellation drawn as lines of the wire colour after the scene (alone, it is refined for the camera first)
+	const bool landscape = m_LandscapeModel && m_LandscapeVisible;
+	m_LandscapeLines = 0;
+	if (landscape && !overSurfaces)
+		refineLandscapeAlone();
+	if (landscape)
+		m_LandscapeModel->hide();
+	// over the surfaces, nearer by a part of the distance (s_WireDepthScale); the frame's frustum is set again after
+	NL3D::UCamera camera = m_Scene->getCam();
+	if (overSurfaces)
+	{
+		const float scale = 1.f / (1.f - s_WireDepthScale);
+		NL3D::CFrustum nearer = m_Frustum;
+		nearer.Left *= scale;
+		nearer.Right *= scale;
+		nearer.Bottom *= scale;
+		nearer.Top *= scale;
+		nearer.Near *= scale;
+		nearer.Far *= scale;
+		camera.setFrustum(nearer);
+	}
+	NL3D::IDriver *driver = static_cast<NL3D::CDriverUser *>(m_Driver)->getDriver();
+	driver->setPolygonMode(NL3D::IDriver::Line);
+	renderScene(!overSurfaces && m_Options.Grid);
+	driver->setPolygonMode(NL3D::IDriver::Filled);
+	if (landscape)
+	{
+		// with the frustum of the edges: over the surfaces, the same part of the distance nearer as the meshes' edges
+		m_LandscapeLines = drawLandscapeLines(colour);
+		m_LandscapeModel->show();
+	}
+	if (overSurfaces)
+		camera.setFrustum(m_Frustum);
+	for (const std::pair<NL3D::CMeshBaseInstance *, SInstance *> &entry : swapped)
+		entry.first->Materials.swap(entry.second->Wire);
+	for (NL3D::UInstance &instance : hidden)
+		instance.show();
+}
+
+uint CViewportCore::drawLandscapeLines(const NLMISC::CRGBA &colour)
+{
+	std::vector<const NL3D::CTessFace *> leaves;
+	m_LandscapeModel->Landscape.getTessellationLeaves(leaves);
+	if (leaves.empty())
+		return 0;
+	// the positions the landscape draws: with a vertex program the geomorph is done on the card, and the vertices are given
+	// it here from the globals of the landscape's last drawing (CLandscape::getTesselatedPos does the same)
+	const bool geomorphHere = NL3D::CLandscapeGlobals::VertexProgramEnabled;
+	const uint lines = (uint)leaves.size() * 3;
+	// made once (a change of the format would make the driver's buffer again), then sized to the lines of the frame
+	if (m_LandscapeLineVertices.getVertexFormat() != NL3D::CVertexBuffer::PositionFlag)
+	{
+		m_LandscapeLineVertices.setVertexFormat(NL3D::CVertexBuffer::PositionFlag);
+		m_LandscapeLineVertices.setName("CViewportCore::m_LandscapeLineVertices");
+		m_LandscapeLineVertices.setBufferUsage(NL3D::CVertexBuffer::FullStream, false);
+	}
+	if (m_LandscapeLineVertices.getNumVertices() != lines * 2)
+		m_LandscapeLineVertices.setNumVertices(lines * 2);
+	{
+		NL3D::CVertexBufferReadWrite vertices;
+		m_LandscapeLineVertices.lock(vertices);
+		uint v = 0;
+		for (const NL3D::CTessFace *leaf : leaves)
+		{
+			NL3D::CTessVertex *corners[3] = { leaf->VBase, leaf->VLeft, leaf->VRight };
+			for (NL3D::CTessVertex *corner : corners)
+			{
+				if (geomorphHere)
+					corner->computeGeomPos();
+			}
+			for (uint e = 0; e < 3; ++e)
+			{
+				vertices.setVertexCoord(v++, corners[e]->Pos);
+				vertices.setVertexCoord(v++, corners[(e + 1) % 3]->Pos);
+			}
+		}
+	}
+	// unlit, of the wire colour, against the depth of the surfaces drawn
+	if (m_LandscapeLineMaterial.getColor() != colour || m_LandscapeLineMaterial.getZFunc() != NL3D::CMaterial::lessequal)
+	{
+		m_LandscapeLineMaterial.initUnlit();
+		m_LandscapeLineMaterial.setColor(colour);
+		m_LandscapeLineMaterial.setDoubleSided(true);
+		m_LandscapeLineMaterial.setZWrite(true);
+		m_LandscapeLineMaterial.setZFunc(NL3D::CMaterial::lessequal);
+		m_LandscapeLineMaterial.setBlend(false);
+	}
+	NL3D::UCamera camera = m_Scene->getCam();
+	m_Driver->setMatrixMode3D(camera);
+	m_Driver->setModelMatrix(NLMISC::CMatrix::Identity);
+	NL3D::IDriver *driver = static_cast<NL3D::CDriverUser *>(m_Driver)->getDriver();
+	driver->activeVertexBuffer(m_LandscapeLineVertices);
+	// in parts: the Direct3D driver takes no more primitives a call than its device's cap (MaxPrimitiveCount)
+	const uint part = 65535;
+	for (uint first = 0; first < lines; first += part)
+		driver->renderRawLines(m_LandscapeLineMaterial, first * 2, std::min(part, lines - first));
+	return lines;
+}
+
+void CViewportCore::refineLandscapeAlone()
+{
+	// nothing to refine when no zone is in it
+	if (m_LandscapeZones.empty() || std::none_of(m_LandscapeZones.begin(), m_LandscapeZones.end(), [](const std::pair<const uint16, SLandscapeZone> &zone) {
+		    return zone.second.Visible;
+	    }))
+		return;
+	std::vector<NL3D::UInstance> hidden;
+	for (std::map<uint32, SInstance>::iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
+	{
+		if (it->second.Hidden || it->second.Instance.empty())
+			continue;
+		it->second.Instance.hide();
+		hidden.push_back(it->second.Instance);
+	}
+	NL3D::IDriver *driver = static_cast<NL3D::CDriverUser *>(m_Driver)->getDriver();
+	driver->setColorMask(false, false, false, false);
+	m_Scene->render();
+	driver->setColorMask(true, true, true, true);
+	for (NL3D::UInstance &instance : hidden)
+		instance.show();
+	m_Driver->clearZBuffer();
+}
+
+void CViewportCore::drawMaskQuad(NL3D::CMaterial &material, const float offsets[3][2])
+{
+	NL3D::IDriver *driver = static_cast<NL3D::CDriverUser *>(m_Driver)->getDriver();
+	// the same coordinates with every driver: the Direct3D one turns its projection over while it draws into a render
+	// target, so the mask lies in the texture as with OpenGL (CDriverUser::endDefaultRenderTarget draws a target so too)
+	const float width = (float)std::max<uint32>(m_Width, 1), height = (float)std::max<uint32>(m_Height, 1);
+	if (m_QuadVertices.getNumVertices() != 4)
+	{
+		m_QuadVertices.setName("CViewportCore::m_QuadVertices");
+		m_QuadVertices.setVertexFormat(NL3D::CVertexBuffer::PositionFlag | NL3D::CVertexBuffer::TexCoord0Flag | NL3D::CVertexBuffer::TexCoord1Flag
+		    | NL3D::CVertexBuffer::TexCoord2Flag | NL3D::CVertexBuffer::TexCoord3Flag);
+		m_QuadVertices.setBufferUsage(NL3D::CVertexBuffer::SmallStream, false);
+		m_QuadVertices.setNumVertices(4);
+	}
+	{
+		NL3D::CVertexBufferReadWrite vertices;
+		m_QuadVertices.lock(vertices);
+		const float corners[4][2] = { { 0.f, 0.f }, { 1.f, 0.f }, { 1.f, 1.f }, { 0.f, 1.f } };
+		for (uint32 v = 0; v < 4; ++v)
+		{
+			const float x = corners[v][0], y = corners[v][1];
+			// the 2D projection of CDRU: x to the right, z up, y the depth
+			vertices.setVertexCoord(v, NLMISC::CVector(x, 0.f, y));
+			for (uint8 stage = 0; stage < 4; ++stage)
+			{
+				// an offset in pixels, y up as the frame
+				const float dx = stage < 3 ? offsets[stage][0] : 0.f, dy = stage < 3 ? offsets[stage][1] : 0.f;
+				const float t = y + dy / height;
+				vertices.setTexCoord(v, stage, x + dx / width, t);
+			}
+		}
+	}
+	NLMISC::CMatrix identity;
+	identity.identity();
+	driver->setupViewMatrix(identity);
+	driver->setupModelMatrix(identity);
+	driver->setFrustum(0.f, 1.f, 0.f, 1.f, -1.f, 1.f, false);
+	driver->activeVertexBuffer(m_QuadVertices);
+	driver->renderRawQuads(material, 0, 1);
+}
+
+uint CViewportCore::drawOutline()
+{
+	// the outlined instances that are shown, and the hidden stand-ins of what the landscape draws
+	std::set<uint32> outlined, standIns;
+	for (uint32 id : m_Outlined)
+	{
+		std::map<uint32, SInstance>::const_iterator it = m_Instances.find(id);
+		if (it != m_Instances.end() && !it->second.Hidden && !it->second.Instance.empty())
+			outlined.insert(id);
+	}
+	for (uint32 id : m_OutlineStandIns)
+	{
+		std::map<uint32, SInstance>::const_iterator it = m_Instances.find(id);
+		if (it != m_Instances.end() && !it->second.Instance.empty() && m_LandscapeModel && m_LandscapeVisible)
+		{
+			outlined.insert(id);
+			standIns.insert(id);
+		}
+	}
+	if (outlined.empty())
+		return 0;
+	NL3D::IDriver *driver = static_cast<NL3D::CDriverUser *>(m_Driver)->getDriver();
+	NL3D::CRenderTargetManager &targets = m_Driver->getRenderTargetManager();
+	NL3D::CTextureUser *target = targets.getRenderTarget(m_Width, m_Height, true, NL3D::UTexture::RGBA8888);
+	NL3D::ITexture *mask = target->getITexture();
+	if (!driver->setRenderTarget(mask))
+	{
+		targets.recycleRenderTarget(target);
+		if (m_OutlineProblem.empty())
+		{
+			m_OutlineProblem = NLMISC::toString("The %s driver cannot draw the selection outline of a view of %ux%u pixels: the selection is not "
+			                                    "outlined. Choose another driver in View > Driver, or turn View > Selection Outline off.",
+			    viewportDriverLabel(m_DriverType), m_Width, m_Height);
+			nlwarning("Material editor: %s", m_OutlineProblem.c_str());
+		}
+		return 0;
+	}
+	m_OutlineProblem.clear();
+	driver->setupViewport(NL3D::CViewport());
+	driver->setupScissor(NL3D::CScissor());
+	driver->stencilMask(0xff);
+	driver->clear2D(NLMISC::CRGBA(0, 0, 0, 0));
+	driver->clearZBuffer();
+	driver->clearStencilBuffer(0);
+
+	// 1. what the outlined instances cover, in the stencil of the target: the scene drawn once more with the others hidden,
+	// no colour written, every fragment that is drawn (an alpha tested cut-out is not) marking its pixel; the materials that
+	// blend by their alpha are alpha tested for it (swapped as for the wireframe). The landscape is not drawn (it is not an
+	// instance: its zones are outlined through the meshes of their patches, shown for this drawing alone)
+	std::vector<NL3D::UInstance> hidden, shownStandIns;
+	struct SSwapped
+	{
+		NL3D::CMeshBaseInstance *Mesh;
+		SInstance *Entry;
+		bool Opaque;
+		bool Transparent;
+	};
+	std::vector<SSwapped> swapped;
+	for (std::map<uint32, SInstance>::iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
+	{
+		if (it->second.Instance.empty())
+			continue;
+		if (standIns.count(it->first) && it->second.Hidden)
+		{
+			it->second.Instance.show();
+			shownStandIns.push_back(it->second.Instance);
+		}
+		else if (it->second.Hidden)
+		{
+			continue;
+		}
+		if (outlined.count(it->first))
+		{
+			if (NL3D::CMeshBaseInstance *mesh = dynamic_cast<NL3D::CMeshBaseInstance *>(it->second.Instance.getObjectPtr()))
+			{
+				updateCoverageMaterials(it->second, mesh->Materials);
+				const SSwapped entry = { mesh, &it->second, mesh->isOpaque() != 0, mesh->isTransparent() != 0 };
+				mesh->Materials.swap(it->second.Coverage);
+				mesh->setOpacity(true);
+				mesh->setTransparency(false);
+				swapped.push_back(entry);
+			}
+			continue;
+		}
+		it->second.Instance.hide();
+		hidden.push_back(it->second.Instance);
+	}
+	const bool landscapeShown = m_LandscapeModel && m_LandscapeVisible;
+	if (landscapeShown)
+		m_LandscapeModel->hide();
+	driver->setColorMask(false, false, false, false);
+	driver->enableStencilTest(true);
+	driver->stencilFunc(NL3D::IDriver::always, 1, 0xff);
+	driver->stencilOp(NL3D::IDriver::keep, NL3D::IDriver::replace, NL3D::IDriver::replace);
+	m_Scene->render();
+	for (const SSwapped &entry : swapped)
+	{
+		entry.Mesh->Materials.swap(entry.Entry->Coverage);
+		entry.Mesh->setOpacity(entry.Opaque);
+		entry.Mesh->setTransparency(entry.Transparent);
+	}
+	for (NL3D::UInstance &instance : hidden)
+		instance.show();
+	for (NL3D::UInstance &instance : shownStandIns)
+		instance.hide();
+	if (landscapeShown)
+		m_LandscapeModel->show();
+	driver->setColorMask(true, true, true, true);
+
+	// 2. the mask: white where the stencil was marked, transparent black elsewhere
+	driver->stencilFunc(NL3D::IDriver::equal, 1, 0xff);
+	driver->stencilOp(NL3D::IDriver::keep, NL3D::IDriver::keep, NL3D::IDriver::keep);
+	const float none[3][2] = { { 0.f, 0.f }, { 0.f, 0.f }, { 0.f, 0.f } };
+	driver->setupViewport(NL3D::CViewport());
+	drawMaskQuad(m_MaskMaterial, none);
+	driver->enableStencilTest(false);
+
+	// 3. over the frame, the ring: where the mask is set at one of the offsets around the pixel and not at the pixel itself
+	driver->setRenderTarget(nullptr);
+	driver->setupViewport(NL3D::CViewport());
+	driver->setupScissor(NL3D::CScissor());
+	if (m_RingMaterial.getTexture(0) != mask)
+	{
+		for (uint8 stage = 0; stage < 4; ++stage)
+			m_RingMaterial.setTexture(stage, mask);
+	}
+	std::vector<NLMISC::CVector2f> ring;
+	outlineOffsets(ring);
+	const float thickness = outlineThickness();
+	for (size_t first = 0; first < ring.size(); first += 3)
+	{
+		float offsets[3][2];
+		for (size_t k = 0; k < 3; ++k)
+		{
+			const NLMISC::CVector2f &offset = ring[std::min(first + k, ring.size() - 1)];
+			offsets[k][0] = offset.x * thickness;
+			offsets[k][1] = offset.y * thickness;
+		}
+		drawMaskQuad(m_RingMaterial, offsets);
+	}
+	targets.recycleRenderTarget(target);
+	return (uint)outlined.size();
 }
 
 void CViewportCore::gridLayout(float &step, NLMISC::CVector &centre, float &halfExtent, uint &lines) const
@@ -818,6 +1426,8 @@ void CViewportCore::releaseRetiredShapes()
 void CViewportCore::setLandscapeBank(const NL3D::CTileBank *bank)
 {
 	destroyLandscape();
+	m_TileStandIns.clear();
+	m_TileStandInFiles.clear();
 	m_LandscapeZones.clear();
 	m_LandscapeBank.reset(bank ? new NL3D::CTileBank(*bank) : nullptr);
 	createLandscape();
@@ -828,6 +1438,8 @@ void CViewportCore::createLandscape()
 	if (!m_Scene || !m_LandscapeBank || m_LandscapeModel)
 		return;
 	m_LandscapeLit = false;
+	// the zones added below take the tile textures of the Textures switch as it is now (addLandscapeZone)
+	m_LandscapeTextures = m_Options.Textures;
 	NL3D::CScene &scene = static_cast<NL3D::CSceneUser *>(m_Scene)->getScene();
 	m_LandscapeModel = static_cast<NL3D::CLandscapeModel *>(scene.createModel(NL3D::LandscapeModelId));
 	NL3D::CLandscape &land = m_LandscapeModel->Landscape;
@@ -857,6 +1469,8 @@ void CViewportCore::addLandscapeZone(uint16 id)
 	std::map<uint16, SLandscapeZone>::const_iterator it = m_LandscapeZones.find(id);
 	if (!m_LandscapeModel || it == m_LandscapeZones.end())
 		return;
+	if (m_LandscapeTextures != TexturesShown)
+		makeTileStandIns(it->second.Patches);
 	NL3D::CZone zone;
 	buildViewZone(it->second.Patches, it->second.ExportId, id, zone);
 	if (!m_LandscapeModel->Landscape.addZone(zone))
@@ -923,6 +1537,86 @@ void CViewportCore::setLandscapeVisible(bool visible)
 NL3D::CLandscape *CViewportCore::landscape() const
 {
 	return m_LandscapeModel ? &m_LandscapeModel->Landscape : nullptr;
+}
+
+void CViewportCore::applyLandscapeTextures()
+{
+	if (!m_LandscapeModel || m_Options.Textures == m_LandscapeTextures)
+		return;
+	// the landscape's textures of the tile files go first, then the stand-ins (the files' driver textures go with the
+	// last of their textures), and the landscape is made again: its textures of the files find the stand-ins of the new
+	// switch under their names, or none and read the files
+	destroyLandscape();
+	m_TileStandIns.clear();
+	m_TileStandInFiles.clear();
+	createLandscape();
+}
+
+void CViewportCore::makeTileStandIns(const std::vector<NL3D::CPatchInfo> &patches)
+{
+	if (!m_LandscapeBank || !m_Driver)
+		return;
+	const NL3D::CTileBank &bank = *m_LandscapeBank;
+	// a zone may come between frames (a load, a zone shown again, the lighting of the zones): the context of this view
+	m_Driver->activate();
+	NL3D::IDriver *driver = static_cast<NL3D::CDriverUser *>(m_Driver)->getDriver();
+	const auto standIn = [&](const std::string &relative, bool additive) {
+		if (relative.empty())
+			return;
+		// the name CLandscape::loadTile gives the texture of the file
+		const std::string file = bank.getAbsPath() + relative;
+		if (!m_TileStandInFiles.insert(file).second)
+			return;
+		NL3D::ITexture *texture = nullptr;
+		if (additive)
+		{
+			// an additive tile adds nothing: the ground without the light of its textures
+			texture = new CTileStandInTexture(CTileStandInTexture::Black, 1, 1, file);
+		}
+		else if (m_LandscapeTextures == TexturesOff)
+		{
+			texture = new CTileStandInTexture(CTileStandInTexture::White, 1, 1, file);
+		}
+		else
+		{
+			// the checker at the size of the tile's picture (its header alone); a file that cannot be read keeps its texture
+			uint32 width = 0, height = 0;
+			NLMISC::CIFile stream;
+			if (!NLMISC::CFile::fileExists(file) || !stream.open(file))
+				return;
+			try
+			{
+				NLMISC::CBitmap::loadSize(stream, width, height);
+			}
+			catch (const NLMISC::Exception &)
+			{
+				return;
+			}
+			if (width == 0 || height == 0)
+				return;
+			texture = new CTileStandInTexture(CTileStandInTexture::Checker, width, height, file);
+		}
+		m_TileStandIns.push_back(texture);
+		// in the driver before the landscape asks for the file
+		driver->setupTexture(*texture);
+	};
+	for (const NL3D::CPatchInfo &patch : patches)
+	{
+		for (const NL3D::CTileElement &element : patch.Tiles)
+		{
+			for (uint layer = 0; layer < 3; ++layer)
+			{
+				const uint16 id = element.Tile[layer];
+				if (id == NL_TILE_ELM_LAYER_EMPTY || (sint)id >= bank.getTileCount())
+					continue;
+				const NL3D::CTile *tile = bank.getTile(id);
+				if (!tile)
+					continue;
+				standIn(tile->getRelativeFileName(NL3D::CTile::diffuse), false);
+				standIn(tile->getRelativeFileName(NL3D::CTile::additive), true);
+			}
+		}
+	}
 }
 
 void CViewportCore::setLandscapeStaticLighting(bool lumels)

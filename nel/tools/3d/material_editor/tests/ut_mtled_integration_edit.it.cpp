@@ -677,6 +677,8 @@ TEST(CUTMtledIntegration, aMaterialThatStartsOrStopsBlendingStaysInTheView)
 	EXPECT_LT(vanishedPixels(f.frame(), beforeMap, wood, background), woodPixels / 100) << "the surfaces of a material that stops blending stay in the view";
 	f.window()->undoAction()->trigger();
 	f.window()->undoAction()->trigger();
+	// the click in the view selected the crate: its outline was not in the picture of before
+	f.controller()->selectNodes(std::vector<quint32>());
 	f.settle();
 	EXPECT_EQ(differingPixels(before, f.frame(), 0), 0);
 	EXPECT_FALSE(f.active()->isDirty());

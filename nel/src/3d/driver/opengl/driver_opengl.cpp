@@ -740,7 +740,18 @@ bool CDriverGL::activeFrameBufferObject(ITexture * tex)
 		if(tex)
 		{
 			CTextureDrvInfosGL*	gltext = (CTextureDrvInfosGL*)(ITextureDrvInfos*)(tex->TextureDrvShare->DrvTexture);
-			return gltext->activeFrameBufferObject(tex);
+			// The activation unbinds the texture of the active stage (so that the target is not read while it is
+			// drawn into), which the texture cache of that stage does not know: the stage is left without a
+			// texture, as activateTexture(stage, nullptr) leaves it. Else the next material with the texture the
+			// cache names there draws with none bound: stage 0 is the active one after every swap of the buffers
+			// (forceDefaults) and after the first setup of a texture object, so a material drawn into a target
+			// after one with the same texture on stage 0 lost it.
+			const uint stage = _DriverGLStates.getActiveTextureARB();
+			const bool active = gltext->activeFrameBufferObject(tex);
+			_CurrentTexture[stage] = nullptr;
+			_CurrentTextureInfoGL[stage] = nullptr;
+			_DriverGLStates.setTextureMode(CDriverGLStates::TextureDisabled);
+			return active;
 		}
 		else
 		{

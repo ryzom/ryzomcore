@@ -113,6 +113,7 @@ public:
 	// update async loading whithout a call to render
 	virtual void			updateWaitingInstances(double ellapsedTime) NL_OVERRIDE;
 	virtual	void			animate(TGlobalAnimationTime time) NL_OVERRIDE;
+	virtual void animate(TGlobalAnimationTime time, uint32 flags) NL_OVERRIDE;
 	//@}
 
 
