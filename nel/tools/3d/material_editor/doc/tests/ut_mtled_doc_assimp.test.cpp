@@ -197,7 +197,11 @@ TEST_F(CUTMtledDocAssimp, LoadsWithoutASidecar)
 	// Renaming and the structure do not apply to a model file
 	QString error;
 	EXPECT_FALSE(doc->rename(wood, "Oak", &error));
-	EXPECT_FALSE(error.isEmpty());
+	EXPECT_TRUE(error.contains("bound to its sidecar entry by its name")) << error.toStdString();
+	// the name of another material, or that name in another letter case, alike: the backend binds by name
+	EXPECT_FALSE(doc->rename(wood, "Stone", &error));
+	EXPECT_FALSE(doc->rename(wood, "stone", &error));
+	EXPECT_TRUE(error.contains("bound to its sidecar entry by its name")) << error.toStdString();
 	EXPECT_EQ(NoNode, doc->newMaterial("New", &error));
 }
 

@@ -906,6 +906,41 @@ TEST_F(CUTMtledDocMaxSave, MultiBitmapNamesAndTheAsciiRule)
 	expectUndoAllGivesOriginal(doc, original);
 }
 
+/// A material of a .max file is bound by reference, not by its name: it may take the name another material has, or
+/// that name in another letter case (sub-materials often share names), as the writer stores any name.
+TEST_F(CUTMtledDocMaxSave, ANameAnotherMaterialHas)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, SAVE_WATERFALL, copy);
+	ASSERT_TRUE(doc);
+	CMaxBackend *backend = maxBackend(doc);
+	TNodeId renamed = NoNode, other = NoNode;
+	const std::vector<TNodeId> ids = doc->nodeIds();
+	for (size_t i = 0; i < ids.size() && other == NoNode; ++i)
+	{
+		const CMaterialNode *n = doc->node(ids[i]);
+		if (n->name().isEmpty())
+			continue;
+		if (renamed == NoNode && n->kind() == NodeNel && backend->nameWritable(ids[i]))
+			renamed = ids[i];
+		else if (renamed != NoNode && n->name() != doc->node(renamed)->name())
+			other = ids[i];
+	}
+	ASSERT_NE(NoNode, renamed);
+	ASSERT_NE(NoNode, other);
+	const QString name = doc->node(other)->name();
+	QString error;
+	ASSERT_TRUE(doc->rename(renamed, name, &error)) << error.toStdString();
+	EXPECT_EQ(name, doc->node(renamed)->name());
+	const QString otherCase = name.toUpper() == name ? name.toLower() : name.toUpper();
+	ASSERT_TRUE(doc->rename(renamed, otherCase, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild());
+	expectSaveOk(doc);
+	expectReloadEquals(doc);
+}
+
 TEST_F(CUTMtledDocMaxSave, RenameAndAnimationTrackNames)
 {
 	CSession session;
