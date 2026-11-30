@@ -195,6 +195,9 @@ class   COcclusionQueryGL3;
 
 void displayGLError(GLenum error);
 
+/// The cosine of the cutoff that the programs light a spot with
+float spotCutoffCos(const CLight &light);
+
 // The cube split of the mega pixel programs, the stage that samples a cube texture: 0 none, 1 stage 1 (the
 // reflection of the specular material), 2 stage 0 (a cube read by a plain material, as the projection pass of
 // the water envmap does). See CDriverGL3::getMegaCubeVariant
@@ -1330,6 +1333,33 @@ private:
 	// clang-format on
 
 	// The driver has something to draw into: its window, or an off-screen surface of EGL
+	/** The context that is current on the thread when the driver releases its display (getCurrentContext), made
+	 *  current again once the display is released (makeCurrentAgain): the one of another driver or of the application.
+	 *  Own: it is the context of this driver, which goes with the display. */
+	struct CCurrentContext
+	{
+		bool Own;
+#if NL3D_GL3_EGL
+		EGLDisplay Display;
+		EGLSurface Draw;
+		EGLSurface Read;
+		EGLContext Context;
+#elif defined(USE_OPENGLES3)
+		// a browser canvas has its one context; the OpenGL ES driver on X11 has no context code yet
+#elif defined(NL_OS_WINDOWS)
+		HDC DC;
+		HGLRC Context;
+#elif defined(NL_OS_MAC)
+		NSOpenGLContext *Context;
+#elif defined(NL_OS_UNIX)
+		Display *XDisplay;
+		GLXDrawable Draw;
+		GLXContext Context;
+#endif
+	};
+	void getCurrentContext(CCurrentContext &context) const;
+	void makeCurrentAgain(const CCurrentContext &context) const;
+
 	bool hasDrawable() const
 	{
 #if NL3D_GL3_EGL
@@ -1471,6 +1501,14 @@ private:
 	void						getDrawLight(uint slot, sint32 &index, float &factor) const;
 	/// Whether the programs of the draw light its point and spot lights as point lights without attenuation
 	bool						drawLightAttenuationInFactors() const;
+	/// The first lights of the draw that the programs light per pixel
+	uint						drawNumPerPixelLights() const;
+	/// Whether the vertex program of each material attenuates the ambient of the light of a driver slot with the
+	/// light (a point or spot light lit per vertex after the first slot, as the combined programs do), which the
+	/// self illumination then leaves out
+	bool						vpLightAmbient(uint slot) const;
+	/// The colours that the programs of each material light the light of a driver slot with
+	void						getLightColors(uint slot, NLMISC::CRGBAF &ambient, NLMISC::CRGBAF &diffuse, NLMISC::CRGBAF &specular) const;
 	// clang-format on
 
 	// Camera/global state UBO (viewMatrix, fog, clipPlanes, pzbCameraPos)
@@ -1730,6 +1768,10 @@ private:
 	/// \name Lightmap.
 	// @{
 	void			computeLightMapInfos(const CMaterial &mat);
+	/// The texture of stage 0 of a LightMap material, or a white one when it has none
+	ITexture *lightMapBaseTexture(const CMaterial &mat);
+	/// The white texture of lightMapBaseTexture
+	NLMISC::CSmartPtr<ITexture> m_WhiteTexture;
 	sint			beginLightMapMultiPass();
 	void			setupLightMapPass(uint pass);
 	void			endLightMapMultiPass();
@@ -1993,8 +2035,9 @@ private:
 	bool m_UseMegaObjectUBO;        // Select mega VP/PP variants with per-object UBO (implies table+camera)
 	bool m_UseMegaMaterialUBO;      // Select mega VP/PP variants with per-material UBO
 	bool m_PPOBound;                // Track whether PPO is currently bound (vs linked program via glUseProgram)
-	NLMISC::CRefPtr<CVertexProgram> m_MegaVP[2][2][2][2][2][2][2];
-	NLMISC::CRefPtr<CPixelProgram> m_MegaPP[2][2][MegaCubeVariants][2][2][2][2][2][2];
+	// The combined programs of the display, which it releases (releaseCombinedPrograms)
+	NLMISC::CSmartPtr<CVertexProgram> m_MegaVP[2][2][2][2][2][2][2];
+	NLMISC::CSmartPtr<CPixelProgram> m_MegaPP[2][2][MegaCubeVariants][2][2][2][2][2][2];
 
 	// Linked mega shader programs (combined VP+PP, always UBO-backed)
 	// m_MegaLinked[fogOrPpl][hwClip][cube][specular][ppClip]
@@ -2038,6 +2081,10 @@ private:
 	std::string m_CombinedProgramName;
 	// What a display chooses for itself is chosen again for each display (setupDisplay)
 	void initDisplayChoices();
+	// The combined programs go with the display that built them (release, initDisplayChoices)
+	void releaseCombinedPrograms();
+	// The combined programs the display holds (getProgramStats)
+	uint32 countCombinedPrograms() const;
 	// The warning of setupDisplay when a combined program this context needs cannot be built and the context
 	// draws otherwise
 	void reportCombinedProgramError(const char *kind, const char *consequence);

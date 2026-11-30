@@ -784,8 +784,10 @@ public:
 	}
 	~CLitScene() { release(); }
 
-	/// Driver, scene and the shapes of the cases; false with the reason when the driver cannot draw here
-	bool init(NL3D::UDriver::TDriver driverType, nlWindow window, const std::vector<CCaseDesc> &cases, std::string &error)
+	/// Driver, scene and the shapes of the cases; false with the reason when the driver cannot draw here. The diagnostic
+	/// options are given to the driver before its display is set (IDriver::setDiagnostics)
+	bool init(NL3D::UDriver::TDriver driverType, nlWindow window, const std::vector<CCaseDesc> &cases, std::string &error,
+	    uint32 diagnostics = 0)
 	{
 		try
 		{
@@ -802,6 +804,8 @@ public:
 			error = NLMISC::toString("The %s driver cannot be loaded.", driverName(driverType));
 			return false;
 		}
+		if (diagnostics)
+			static_cast<NL3D::CDriverUser *>(m_Driver)->getDriver()->setDiagnostics(diagnostics);
 		if (!m_Driver->setDisplay(window, NL3D::UDriver::CMode((uint16)s_Size, (uint16)s_Size, 32, true), false, true))
 		{
 			error = NLMISC::toString("The %s driver cannot draw into the hidden window (its log says why).", driverName(driverType));
@@ -1073,9 +1077,9 @@ uint tolerance(NL3D::UDriver::TDriver driver, TCaseClass caseClass = SceneCases)
 }
 
 /** The OpenGL 3 driver draws with its combined programs: the programs it generates for each material are a
- *  fallback that is to be removed, and the light table is tested with the programs that stay. A driver that
- *  fell back fails, as does a draw since the display was set that was drawn otherwise (drawn: after the
- *  draws). The other drivers have no programs of their own.
+ *  fallback and a reference of the same definition, which CUT3DLightTablePerMaterial selects and compares with
+ *  them. A driver that fell back here fails, as does a draw since the display was set that was drawn otherwise
+ *  (drawn: after the draws). The other drivers have no programs of their own.
  */
 bool checkCombinedPrograms(CLitScene &scene, NL3D::UDriver::TDriver driverType, bool drawn)
 {
@@ -1630,26 +1634,11 @@ uint crossDriverTolerance(NL3D::UDriver::TDriver driver, bool lightTable)
 	return lightTable ? std::max(1u, tolerance(driver)) : 1;
 }
 
-// The ambient of a point or spot light is attenuated with the light by distance and cone, as the fixed function
-// lighting of legacy OpenGL and Direct3D does it: the OpenGL 3 driver gives a model with local attenuation the
-// lighting of the others. A spot of a scene, a cone of a half space with a spot exponent, is lit by Direct3D as by
-// legacy OpenGL
-TEST_P(CUT3DLightTable, ambientLikeLegacyOpenGl)
+/** A point light and a spot near the edge of its cone, with an ambient, without and with local attenuation; the
+ *  lights and the sun have no specular, which the legacy OpenGL driver lights for a viewer at infinity
+ *  (GL_LIGHT_MODEL_LOCAL_VIEWER is left false) where the others light it for the viewer where it is */
+std::vector<CCaseDesc> ambientCases()
 {
-#ifndef NL_OS_WINDOWS
-	GTEST_SKIP() << "the hidden native window of this test is made on Windows only";
-#else
-	const NL3D::UDriver::TDriver driverType = GetParam();
-	if (!driverBuilt(driverType))
-		GTEST_SKIP() << "this build has no " << driverName(driverType) << " driver";
-	if (driverType == NL3D::UDriver::OpenGl)
-		GTEST_SKIP() << "the legacy OpenGL driver is the reference";
-	if (!driverBuilt(NL3D::UDriver::OpenGl))
-		GTEST_SKIP() << "this build has no legacy OpenGL driver, the reference";
-
-	// a point light and a spot near the edge of its cone, with an ambient, without and with local attenuation; the
-	// lights and the sun have no specular, which the legacy OpenGL driver lights for a viewer at infinity
-	// (GL_LIGHT_MODEL_LOCAL_VIEWER is left false) where the others light it for the viewer where it is
 	std::vector<CCaseDesc> cases;
 	const TModel models[2] = { SphereModel, SphereLocalModel };
 	const char *suffix[2] = { "", "_local" };
@@ -1670,6 +1659,27 @@ TEST_P(CUT3DLightTable, ambientLikeLegacyOpenGl)
 		c.Lights[0].SpotTurn = (float)NLMISC::Pi * 37.f / 180.f;
 		cases.push_back(c);
 	}
+	return cases;
+}
+
+// The ambient of a point or spot light is attenuated with the light by distance and cone, as the fixed function
+// lighting of legacy OpenGL and Direct3D does it: the OpenGL 3 driver gives a model with local attenuation the
+// lighting of the others. A spot of a scene, a cone of a half space with a spot exponent, is lit by Direct3D as by
+// legacy OpenGL
+TEST_P(CUT3DLightTable, ambientLikeLegacyOpenGl)
+{
+#ifndef NL_OS_WINDOWS
+	GTEST_SKIP() << "the hidden native window of this test is made on Windows only";
+#else
+	const NL3D::UDriver::TDriver driverType = GetParam();
+	if (!driverBuilt(driverType))
+		GTEST_SKIP() << "this build has no " << driverName(driverType) << " driver";
+	if (driverType == NL3D::UDriver::OpenGl)
+		GTEST_SKIP() << "the legacy OpenGL driver is the reference";
+	if (!driverBuilt(NL3D::UDriver::OpenGl))
+		GTEST_SKIP() << "this build has no legacy OpenGL driver, the reference";
+
+	const std::vector<CCaseDesc> cases = ambientCases();
 
 	// the reference
 	std::vector<NLMISC::CBitmap> reference(cases.size());
@@ -1874,6 +1884,141 @@ TEST_P(CUT3DLightTable, DISABLED_submissionCost)
 std::string caseName(const ::testing::TestParamInfo<NL3D::UDriver::TDriver> &info)
 {
 	return driverName(info.param);
+}
+
+#ifdef NL_OS_WINDOWS
+/** The pictures of the cases by a driver, the lights set up one by one (way 0) and through the light table (way 1);
+ *  the diagnostic options of the driver set before its display (IDriver::DiagnosticPerMaterialPrograms: the programs
+ *  of each material of the OpenGL 3 driver). False with the reason when the driver cannot draw here. */
+bool drawCases(NL3D::UDriver::TDriver driverType, uint32 diagnostics, const std::vector<CCaseDesc> &cases, bool noSunSpecular,
+    std::vector<NLMISC::CBitmap> pictures[2], NL3D::IDriver::CProgramStats &stats, std::string &error)
+{
+	CHiddenRenderWindow window(s_Size, s_Size);
+	if (!window.isValid())
+	{
+		error = window.error();
+		return false;
+	}
+	CLitScene scene;
+	if (!scene.init(driverType, window.child(), cases, error, diagnostics))
+		return false;
+	if (noSunSpecular)
+		scene.uscene().setSunSpecular(NLMISC::CRGBA::Black);
+	for (uint way = 0; way < 2; ++way)
+		pictures[way].resize(cases.size());
+	for (uint c = 0; c < cases.size(); ++c)
+	{
+		scene.setup(cases[c]);
+		for (uint way = 0; way < 2; ++way)
+			EXPECT_TRUE(scene.draw(way == 1, pictures[way][c])) << cases[c].Name << ": the render traversal did not draw the way it was asked to";
+	}
+	if (!scene.programStats(stats))
+		stats = NL3D::IDriver::CProgramStats();
+	return true;
+}
+
+/** The cases drawn by the programs that the OpenGL 3 driver generates for each material, a reference of the same
+ *  definition as its combined programs, compared with them (both ways, within tolerance()) and, where the combined
+ *  programs have a bound with legacy OpenGL (crossDriverTolerance()), with legacy OpenGL */
+void checkPerMaterialCases(const std::vector<CCaseDesc> &cases, bool withLegacy, bool noSunSpecular)
+{
+	std::vector<NLMISC::CBitmap> combined[2], perMaterial[2], legacy[2];
+	NL3D::IDriver::CProgramStats combinedStats, perMaterialStats, legacyStats;
+	std::string error;
+	ASSERT_TRUE(drawCases(NL3D::UDriver::OpenGl3, 0, cases, noSunSpecular, combined, combinedStats, error)) << error;
+	ASSERT_TRUE(drawCases(NL3D::UDriver::OpenGl3, NL3D::IDriver::DiagnosticPerMaterialPrograms, cases, noSunSpecular, perMaterial, perMaterialStats, error))
+	    << error;
+	EXPECT_TRUE(combinedStats.CombinedPrograms);
+	EXPECT_EQ(combinedStats.PerMaterialDraws, 0u) << "draws of the combined programs were drawn with programs generated for their material";
+	EXPECT_FALSE(perMaterialStats.CombinedPrograms) << "the display did not draw with the programs of each material";
+	printf("LTPROGRAMS|OpenGL3 per material|linked %u|separable %u|unlinked %u|per material %u|failed %u\n", perMaterialStats.LinkedDraws,
+	    perMaterialStats.SeparableDraws, perMaterialStats.UnlinkedDraws, perMaterialStats.PerMaterialDraws, perMaterialStats.FailedDraws);
+	EXPECT_GT(perMaterialStats.PerMaterialDraws, 0u);
+	EXPECT_EQ(perMaterialStats.LinkedDraws, 0u);
+	EXPECT_EQ(perMaterialStats.UnlinkedDraws, 0u);
+	EXPECT_EQ(perMaterialStats.FailedDraws, 0u);
+	const bool legacyDrawn = withLegacy && driverBuilt(NL3D::UDriver::OpenGl)
+	    && drawCases(NL3D::UDriver::OpenGl, 0, cases, noSunSpecular, legacy, legacyStats, error);
+	printf("LTPERMAT|case|way|with combined max diff|pixels|with legacy OpenGL max diff|pixels (- not compared)\n");
+	for (uint c = 0; c < cases.size(); ++c)
+	{
+		SCOPED_TRACE(cases[c].Name);
+		for (uint way = 0; way < 2; ++way)
+		{
+			const bool lightTable = way == 1;
+			const char *wayName = lightTable ? "light table" : "one by one";
+			savePicture(perMaterial[way][c], std::string("OpenGL3_per_material_") + cases[c].Name + (lightTable ? "_table" : "_one_by_one"));
+			const CPictureDiff withCombined = comparePictures(combined[way][c], perMaterial[way][c]);
+			CPictureDiff withLegacy;
+			if (legacyDrawn)
+				withLegacy = comparePictures(legacy[way][c], perMaterial[way][c]);
+			if (legacyDrawn)
+				printf("LTPERMAT|%s|%s|%u|%u|%u|%u\n", cases[c].Name.c_str(), wayName, withCombined.MaxDiff, withCombined.PixelsDiffering,
+				    withLegacy.MaxDiff, withLegacy.PixelsDiffering);
+			else
+				printf("LTPERMAT|%s|%s|%u|%u|-|-\n", cases[c].Name.c_str(), wayName, withCombined.MaxDiff, withCombined.PixelsDiffering);
+			EXPECT_LE(withCombined.MaxDiff, tolerance(NL3D::UDriver::OpenGl3))
+			    << wayName << ": " << withCombined.PixelsDiffering << " pixels differ from the combined programs, by up to " << withCombined.MaxDiff;
+			if (legacyDrawn)
+				EXPECT_LE(withLegacy.MaxDiff, crossDriverTolerance(NL3D::UDriver::OpenGl3, lightTable))
+				    << wayName << ": " << withLegacy.PixelsDiffering << " pixels differ from legacy OpenGL, by up to " << withLegacy.MaxDiff;
+		}
+	}
+	fflush(stdout);
+}
+#endif
+
+// The programs of each material of the OpenGL 3 driver light the models of the cases as its combined programs do
+// (they stay a reference of the same definition, IDriver::DiagnosticPerMaterialPrograms)
+TEST(CUT3DLightTablePerMaterial, litModels)
+{
+#ifndef NL_OS_WINDOWS
+	GTEST_SKIP() << "the hidden native window of this test is made on Windows only";
+#else
+	if (!driverBuilt(NL3D::UDriver::OpenGl3))
+		GTEST_SKIP() << "this build has no OpenGL 3 driver";
+	checkPerMaterialCases(litCases(), false, false);
+#endif
+}
+
+TEST(CUT3DLightTablePerMaterial, lightmapModels)
+{
+#ifndef NL_OS_WINDOWS
+	GTEST_SKIP() << "the hidden native window of this test is made on Windows only";
+#else
+	if (!driverBuilt(NL3D::UDriver::OpenGl3))
+		GTEST_SKIP() << "this build has no OpenGL 3 driver";
+	checkPerMaterialCases(lightmapCases(), false, false);
+#endif
+}
+
+TEST(CUT3DLightTablePerMaterial, windTreeModels)
+{
+#ifndef NL_OS_WINDOWS
+	GTEST_SKIP() << "the hidden native window of this test is made on Windows only";
+#else
+	if (!driverBuilt(NL3D::UDriver::OpenGl3))
+		GTEST_SKIP() << "this build has no OpenGL 3 driver";
+	// (the display of each set of pictures is released before the next is set: the OpenGL 3 driver objects compile
+	// the programs of the wind tree one after the other, see s_WindTreeDrawn)
+	if (s_WindTreeDrawn && s_WindTreeDriver != NL3D::UDriver::OpenGl3)
+		GTEST_SKIP() << "the " << driverName(s_WindTreeDriver) << " driver drew the wind tree in this process; ctest runs the test "
+		             << "alone: --gtest_filter=CUT3DLightTablePerMaterial.*";
+	s_WindTreeDrawn = true;
+	s_WindTreeDriver = NL3D::UDriver::OpenGl3;
+	checkPerMaterialCases(windTreeCases(), false, false);
+#endif
+}
+
+TEST(CUT3DLightTablePerMaterial, ambientLikeLegacyOpenGl)
+{
+#ifndef NL_OS_WINDOWS
+	GTEST_SKIP() << "the hidden native window of this test is made on Windows only";
+#else
+	if (!driverBuilt(NL3D::UDriver::OpenGl3))
+		GTEST_SKIP() << "this build has no OpenGL 3 driver";
+	checkPerMaterialCases(ambientCases(), true, true);
+#endif
 }
 
 INSTANTIATE_TEST_SUITE_P(Drivers, CUT3DLightTable, ::testing::Values(NL3D::UDriver::OpenGl, NL3D::UDriver::OpenGl3, NL3D::UDriver::Direct3d),

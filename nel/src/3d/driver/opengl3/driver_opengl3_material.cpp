@@ -788,8 +788,10 @@ void CDriverGL3::computeLightMapInfos(const CMaterial &mat)
 		}
 	}
 
-	// Compute how many pass, according to driver caps.
-	_NLightMapPerPass = std::min(_Extensions.MaxFragmentTextureImageUnits, (GLint)IDRV_PROGRAM_MAXSAMPLERS) - 1;
+	// Three lightmaps a pass, as legacy OpenGL draws them with its four texture stages (CDriverGL::computeLightMapInfos)
+	// and Direct3D with its effects: the lightmaps of a pass, with the ambient of their compression, are summed up to
+	// white before the texture multiplies them, and the passes are added
+	_NLightMapPerPass = std::min(std::min(_Extensions.MaxFragmentTextureImageUnits, (GLint)IDRV_PROGRAM_MAXSAMPLERS), (GLint)IDRV_MAT_MAXTEXTURES) - 1;
 
 	// Number of pass.
 	_NLightMapPass = (_NLightMaps + _NLightMapPerPass - 1) / (_NLightMapPerPass);
@@ -865,7 +867,7 @@ void CDriverGL3::setupLightMapPass(uint pass)
 	{
 		// nldebug("No lightmaps");
 
-		ITexture *text = mat.getTexture(0);
+		ITexture *text = lightMapBaseTexture(mat);
 		activateTexture(0, text);
 
 		// Setup gen tex off
@@ -1015,7 +1017,7 @@ void CDriverGL3::setupLightMapPass(uint pass)
 			if (pass == 0 || (pass == _NLightMapPass - 1 && stage != _NLightMapPerPass))
 			{
 				// activate the texture at last stage.
-				ITexture *text = mat.getTexture(0);
+				ITexture *text = lightMapBaseTexture(mat);
 				activateTexture(stage, text);
 
 				if (stage < IDRV_MAT_MAXTEXTURES)
@@ -1153,6 +1155,28 @@ void CDriverGL3::setupLightMapPass(uint pass)
 	_LightMapUBOOverride.ZeroLightFactors = (pass > 0);
 
 	// Program setup, override clearing, and fog restore handled by setupPass() after return.
+}
+
+// ***************************************************************************
+ITexture *CDriverGL3::lightMapBaseTexture(const CMaterial &mat)
+{
+	// A LightMap material without a texture at stage 0 is drawn as with a white one: its lightmaps as they are lit,
+	// doubled in the x2 mode, in every driver. (The texture stages of legacy OpenGL left a stage without a texture
+	// out, the doubling of the x2 mode with it; the effects of Direct3D sample a texture there)
+	ITexture *text = mat.getTexture(0);
+	if (text)
+		return text;
+	if (!m_WhiteTexture)
+	{
+		uint8 *pixels = new uint8[4];
+		memset(pixels, 255, 4);
+		CTextureMem *white = new CTextureMem(pixels, 4, true, false, 1, 1);
+		white->setFilterMode(ITexture::Nearest, ITexture::NearestMipMapOff);
+		m_WhiteTexture = white;
+	}
+	if (!setupTexture(*m_WhiteTexture))
+		return nullptr;
+	return m_WhiteTexture;
 }
 
 // ***************************************************************************

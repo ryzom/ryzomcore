@@ -3453,10 +3453,10 @@ bool CDriverGL::activate()
 {
 	H_AUTO_OGL(CDriverGL_activate);
 
+#ifdef USE_OPENGLES
+
 	if (_win == EmptyWindow)
 		return false;
-
-#ifdef USE_OPENGLES
 
 	EGLContext ctx = eglGetCurrentContext();
 
@@ -3471,6 +3471,10 @@ bool CDriverGL::activate()
 
 #elif defined(NL_OS_WINDOWS)
 
+	// the context of a display in a window or off screen (a pbuffer, which has no window)
+	if (!_hRC)
+		return false;
+
 	HGLRC hglrc = wglGetCurrentContext();
 
 	if (hglrc != _hRC)
@@ -3478,19 +3482,64 @@ bool CDriverGL::activate()
 
 #elif defined(NL_OS_MAC)
 
+	if (_win == EmptyWindow)
+		return false;
+
 	if([NSOpenGLContext currentContext] != _ctx)
 		[_ctx makeCurrentContext];
 
 #elif defined (NL_OS_UNIX)
 
-	GLXContext nctx = glXGetCurrentContext();
+	if (_win == EmptyWindow)
+		return false;
 
-	if (nctx != nullptr && nctx != _ctx)
+	// also when no context is current: the release of the display deletes its objects in it
+	if (glXGetCurrentContext() != _ctx)
 		glXMakeCurrent(_dpy, _win, _ctx);
 
 #endif // USE_OPENGLES
 
 	return true;
+}
+
+// --------------------------------------------------
+void CDriverGL::getCurrentContext(CCurrentContext &context) const
+{
+	context.Own = false;
+#ifdef USE_OPENGLES
+#elif defined(NL_OS_WINDOWS)
+	context.DC = wglGetCurrentDC();
+	context.Context = wglGetCurrentContext();
+	context.Own = context.Context == _hRC;
+#elif defined(NL_OS_MAC)
+	context.Context = [NSOpenGLContext currentContext];
+	context.Own = context.Context == _ctx;
+#elif defined(NL_OS_UNIX)
+	context.XDisplay = glXGetCurrentDisplay();
+	context.Draw = glXGetCurrentDrawable();
+	context.Context = glXGetCurrentContext();
+	context.Own = context.Context == _ctx;
+#endif
+}
+
+// --------------------------------------------------
+void CDriverGL::makeCurrentAgain(const CCurrentContext &context) const
+{
+	// The context of this driver is gone with its display; when none was current, none is
+	if (context.Own)
+		return;
+#ifdef USE_OPENGLES
+#elif defined(NL_OS_WINDOWS)
+	if (context.Context && !wglMakeCurrent(context.DC, context.Context))
+		nlwarning("3D: the context that was current before the release of the display cannot be made current again (wglMakeCurrent %u)",
+		    (uint)GetLastError());
+#elif defined(NL_OS_MAC)
+	if (context.Context)
+		[context.Context makeCurrentContext];
+#elif defined(NL_OS_UNIX)
+	if (context.Context && !glXMakeCurrent(context.XDisplay, context.Draw, context.Context))
+		nlwarning("3D: the context that was current before the release of the display cannot be made current again (glXMakeCurrent)");
+#endif
 }
 
 // --------------------------------------------------

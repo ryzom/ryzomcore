@@ -465,6 +465,36 @@ void CDriverGL3::initDisplayChoices()
 	// every variant of the mega programs is built for IDriver::DiagnosticAllPrograms, see setupDisplay
 	m_BuildUnusedPrograms = false;
 	m_UseMegaShaders = true;
+	// the release of the display before let its combined programs go: a display set again without it keeps none
+	// of them, which would stand for variants that this one did not build
+	releaseCombinedPrograms();
+}
+
+// --------------------------------------------------
+void CDriverGL3::releaseCombinedPrograms()
+{
+	for (size_t i = 0; i < sizeof(m_MegaVP) / sizeof(m_MegaVP[0][0][0][0][0][0][0]); ++i)
+		(&m_MegaVP[0][0][0][0][0][0][0])[i] = nullptr;
+	for (size_t i = 0; i < sizeof(m_MegaPP) / sizeof(m_MegaPP[0][0][0][0][0][0][0][0][0]); ++i)
+		(&m_MegaPP[0][0][0][0][0][0][0][0][0])[i] = nullptr;
+	for (size_t i = 0; i < sizeof(m_MegaLinked) / sizeof(m_MegaLinked[0][0][0][0][0]); ++i)
+		(&m_MegaLinked[0][0][0][0][0])[i] = nullptr;
+}
+
+// --------------------------------------------------
+uint32 CDriverGL3::countCombinedPrograms() const
+{
+	uint32 count = 0;
+	for (size_t i = 0; i < sizeof(m_MegaVP) / sizeof(m_MegaVP[0][0][0][0][0][0][0]); ++i)
+		if ((&m_MegaVP[0][0][0][0][0][0][0])[i])
+			++count;
+	for (size_t i = 0; i < sizeof(m_MegaPP) / sizeof(m_MegaPP[0][0][0][0][0][0][0][0][0]); ++i)
+		if ((&m_MegaPP[0][0][0][0][0][0][0][0][0])[i])
+			++count;
+	for (size_t i = 0; i < sizeof(m_MegaLinked) / sizeof(m_MegaLinked[0][0][0][0][0]); ++i)
+		if ((&m_MegaLinked[0][0][0][0][0])[i])
+			++count;
+	return count;
 }
 
 // --------------------------------------------------
@@ -834,6 +864,18 @@ bool CDriverGL3::setupDisplay()
 	// GL_ARB_separate_shader_objects) has nothing else to draw with: the display is refused.
 	m_CombinedProgramError.clear();
 	m_CombinedProgramName.clear();
+	// IDriver::DiagnosticPerMaterialPrograms: the display draws with the programs generated for each material, as a
+	// reference of what the combined ones draw; nothing failed, so nothing is said but that
+	if (m_Diagnostics & DiagnosticPerMaterialPrograms)
+	{
+		if (m_SupportSSO)
+		{
+			m_UseMegaShaders = false;
+			nlinfo("3D: the display draws with the programs generated for each material, as the diagnostics of the driver ask");
+		}
+		else
+			nlinfo("3D: the diagnostics of the driver ask for the programs generated for each material, which need separable programs: the display draws with the combined ones");
+	}
 	if (m_UseMegaShaders)
 	{
 		const char *failed = nullptr;
@@ -848,12 +890,18 @@ bool CDriverGL3::setupDisplay()
 				refuseDisplayForCombinedProgram(failed);
 				return false;
 			}
-			reportCombinedProgramError(failed, "The driver draws with the programs it generates for each material instead, which are slower and are to be removed");
+			reportCombinedProgramError(failed, "The driver draws with the programs it generates for each material instead, which are slower");
 			m_UseMegaShaders = false;
 		}
 		else
 			nlinfo("GL3: Mega shaders initialized");
 	}
+	// Without the combined programs nothing is linked (a program of the user is linked with a combined one, or with a
+	// program of the user, by setupUserLinkedPrograms, which the draws of the programs generated for each material do
+	// not go through): the programs of the user are compiled from their separable sources, which are stages of the
+	// pipeline the programs of each material draw with
+	if (!m_UseMegaShaders)
+		m_LinkedMegaShaders = false;
 
 	if (m_LinkedMegaShaders && m_UseMegaShaders)
 	{
@@ -1403,6 +1451,14 @@ bool CDriverGL3::release()
 		return true;
 	}
 
+	// The objects of the display are deleted in its own context: the current one can be another driver's, whose
+	// objects of the same names would go instead. That one, another driver's or the application's, is current again
+	// once the display is released (makeCurrentAgain)
+	CCurrentContext previous;
+	getCurrentContext(previous);
+	activate();
+	m_WhiteTexture = nullptr;
+
 	// hide window
 	showWindow(false);
 
@@ -1421,6 +1477,7 @@ bool CDriverGL3::release()
 	for (CHashSet<CPPBuiltin, CPPBuiltinHashTraits>::iterator it(m_PPBuiltinCache.begin()), end(m_PPBuiltinCache.end()); it != end; ++it)
 		delete it->PixelProgram;
 	m_PPBuiltinCache.clear();
+	releaseCombinedPrograms();
 
 	// Delete the buffers of the uniform blocks and of the indices: the ones of the
 	// driver itself in per-buffer mode, the streams in stream mode. The handles into
@@ -1484,6 +1541,10 @@ bool CDriverGL3::release()
 
 	// destroy window and associated ressources
 	destroyWindow();
+
+	// the context that was current before the release, when it was not the one that is gone (before unInit, which
+	// closes the connection of the driver to its display)
+	makeCurrentAgain(previous);
 
 	// other uninitializations
 	unInit();
@@ -2289,8 +2350,12 @@ void CDriverGL3::displayBench (class NLMISC::CLog *log)
 // ***************************************************************************
 uint32 CDriverGL3::setDiagnostics(uint32 options)
 {
-	const uint32 supported = DiagnosticDebugOutput | DiagnosticAllPrograms | DiagnosticProgramSources | DiagnosticNoSeparablePrograms
+	uint32 supported = DiagnosticDebugOutput | DiagnosticAllPrograms | DiagnosticProgramSources | DiagnosticNoSeparablePrograms
 	    | DiagnosticFailCombinedVertexProgram | DiagnosticFailLinkedProgram;
+#ifndef USE_OPENGLES3
+	// the programs generated for each material are separable GLSL 3.30 programs, which OpenGL ES has not
+	supported |= DiagnosticPerMaterialPrograms;
+#endif
 	m_Diagnostics = options & supported;
 	return supported;
 }
@@ -2302,6 +2367,7 @@ bool CDriverGL3::getProgramStats(CProgramStats &stats) const
 	stats.CombinedPrograms = m_UseMegaShaders;
 	stats.LinkedPrograms = m_UseMegaShaders && m_LinkedMegaShaders;
 	stats.PixelClipPlanes = m_PPClipPlanes;
+	stats.HeldPrograms = countCombinedPrograms() + (uint32)m_VPBuiltinCache.size() + (uint32)m_PPBuiltinCache.size();
 	return true;
 }
 

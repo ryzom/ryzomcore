@@ -146,8 +146,15 @@ void	CDriverGL::setLightInternal(uint8 num, const CLight& light)
 			// Set it
 			glLightf (lightNum, GL_SPOT_EXPONENT, exponent);
 
-			// Get the cutoff of the spot
+			// Get the cutoff of the spot. GL_SPOT_CUTOFF takes [0, 90] degrees or 180, and another value is
+			// GL_INVALID_VALUE, which leaves the light the cutoff it had: one between a quarter and a half turn is
+			// a half space, as the widest cone of Direct3D and the OpenGL 3 driver (spotCutoffCos);
+			// a half turn or more is no cone
 			float cutoff=180.f*(light.getCutoff ()/(float)NLMISC::Pi);
+			if (cutoff >= 180.f)
+				cutoff = 180.f;
+			else if (cutoff > 90.f)
+				cutoff = 90.f;
 
 			// Set it
 			glLightf (lightNum, GL_SPOT_CUTOFF, cutoff);

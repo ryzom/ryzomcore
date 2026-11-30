@@ -213,7 +213,7 @@ private:
 	// the token that ends the declaration of a block, and the block
 	std::map<size_t, size_t> m_BlockEnds;
 	// where in the output the functions of a block go
-	std::vector<std::pair<size_t, size_t>> m_Insertions;
+	std::vector<std::pair<size_t, size_t> > m_Insertions;
 	bool m_Failed;
 	std::string m_Failure;
 	std::set<std::string> m_RemarksMade;
