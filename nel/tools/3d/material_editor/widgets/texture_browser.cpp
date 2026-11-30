@@ -26,6 +26,8 @@
 
 #include "widgets/texture_browser.h"
 
+#include <algorithm>
+
 #include <QDir>
 #include <QFileInfo>
 #include <QKeyEvent>
@@ -49,7 +51,24 @@ QString rowKey(const QString &absolutePath)
 	return path;
 }
 
-/// The grid cells: the thumbnail, the file name under it, a frame of the selection
+/// The rectangle of a picture of this size centred in a box
+QRect centredIn(const QRect &box, const QSize &size)
+{
+	return QRect(QPoint(box.center().x() - size.width() / 2, box.center().y() - size.height() / 2), size);
+}
+
+/// The thumbnail box that waits for its picture
+void paintWaiting(QPainter *painter, const QStyleOptionViewItem &option, const QRect &box)
+{
+	painter->setPen(QPen(option.palette.color(QPalette::Mid), 1, Qt::DotLine));
+	painter->setBrush(Qt::NoBrush);
+	painter->drawRect(box.adjusted(0, 0, -1, -1));
+}
+
+} // namespace
+
+/// The grid cells: the thumbnail, the file name under it, a frame of the selection; with the channels split, the color
+/// and the alpha side by side
 class CThumbnailDelegate : public QStyledItemDelegate
 {
 public:
@@ -58,11 +77,13 @@ public:
 	{
 	}
 
+	void setSplit(bool split) { m_Split = split; }
+
 	QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override
 	{
 		Q_UNUSED(option);
 		Q_UNUSED(index);
-		return CTextureBrowser::cellSize();
+		return m_Split ? CTextureBrowser::splitCellSize() : CTextureBrowser::cellSize();
 	}
 
 	void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
@@ -82,34 +103,81 @@ public:
 		}
 
 		const int thumbnail = 128;
-		const QRect box(cell.left() + (cell.width() - thumbnail) / 2, cell.top() + 4, thumbnail, thumbnail);
-		const QPixmap pixmap = index.data(CTextureListModel::ThumbnailRole).value<QPixmap>();
-		if (!pixmap.isNull())
+		const int width = m_Split ? 2 * thumbnail + CTextureBrowser::SplitGap : thumbnail;
+		const QRect pictures(cell.left() + (cell.width() - width) / 2, cell.top() + 4, width, thumbnail);
+		const QRect left(pictures.topLeft(), QSize(thumbnail, thumbnail));
+		const QRect right = left.translated(thumbnail + CTextureBrowser::SplitGap, 0);
+		// asking for the first picture of a row makes its thumbnail, the first time
+		const QPixmap first = index.data(m_Split ? CTextureListModel::ColorThumbnailRole : CTextureListModel::ThumbnailRole).value<QPixmap>();
+		if (first.isNull())
 		{
-			const QSize size = pixmap.size() / pixmap.devicePixelRatio();
-			const QRect image(QPoint(box.center().x() - size.width() / 2, box.center().y() - size.height() / 2), size);
+			// not made yet
+			paintWaiting(painter, option, m_Split ? left : pictures);
+			if (m_Split)
+				paintWaiting(painter, option, right);
+		}
+		else if (!m_Split || index.data(CTextureListModel::BrokenRole).toBool())
+		{
+			// the texture with its alpha as transparency; a broken file has one picture, also with the channels split
+			const QPixmap pixmap = m_Split ? index.data(CTextureListModel::ThumbnailRole).value<QPixmap>() : first;
+			const QRect image = centredIn(pictures, pixmap.size() / pixmap.devicePixelRatio());
 			painter->fillRect(image, checker(option.palette));
-			painter->drawPixmap(image, pixmap);
-			painter->setPen(option.palette.color(QPalette::Mid));
-			painter->setBrush(Qt::NoBrush);
-			painter->drawRect(image.adjusted(-1, -1, 0, 0));
+			paintPicture(painter, option, image, pixmap);
 		}
 		else
 		{
-			// not made yet
-			painter->setPen(QPen(option.palette.color(QPalette::Mid), 1, Qt::DotLine));
-			painter->setBrush(Qt::NoBrush);
-			painter->drawRect(box.adjusted(0, 0, -1, -1));
+			// the two pictures as a pair, centred together: a picture smaller than its box stays beside the other
+			const QSize size = first.size() / first.devicePixelRatio();
+			const QRect pair = centredIn(pictures, QSize(2 * size.width() + CTextureBrowser::SplitGap, size.height()));
+			const QRect image(pair.topLeft(), size);
+			paintPicture(painter, option, image, first);
+			const QRect alphaImage = image.translated(size.width() + CTextureBrowser::SplitGap, 0);
+			if (index.data(CTextureListModel::HasAlphaRole).toBool())
+				paintPicture(painter, option, alphaImage, index.data(CTextureListModel::AlphaThumbnailRole).value<QPixmap>());
+			else
+				paintNoAlpha(painter, option, alphaImage, pictures, selected);
 		}
 
 		const QString name = index.data(Qt::DisplayRole).toString();
-		const QRect text(box.left(), box.bottom() + 5, thumbnail, option.fontMetrics.height());
+		const QRect text(pictures.left(), pictures.bottom() + 5, pictures.width(), option.fontMetrics.height());
 		painter->setPen(option.palette.color(selected ? QPalette::HighlightedText : QPalette::Text));
 		painter->setFont(option.font);
 		painter->drawText(text, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, option.fontMetrics.elidedText(name, Qt::ElideRight, text.width()));
 	}
 
 private:
+	void paintPicture(QPainter *painter, const QStyleOptionViewItem &option, const QRect &image, const QPixmap &pixmap) const
+	{
+		painter->drawPixmap(image, pixmap);
+		painter->setPen(option.palette.color(QPalette::Mid));
+		painter->setBrush(Qt::NoBrush);
+		painter->drawRect(image.adjusted(-1, -1, 0, 0));
+	}
+
+	/// In the place of the alpha picture of a texture without an alpha channel: a hatched box of the size of the color
+	/// picture (wider and taller when the text needs it, growing away from the color picture, within the pictures of
+	/// the cell), marked "no alpha"
+	void paintNoAlpha(QPainter *painter, const QStyleOptionViewItem &option, const QRect &image, const QRect &bounds, bool selected) const
+	{
+		const QString label = CTextureBrowser::tr("no alpha");
+		const QSize needed(option.fontMetrics.horizontalAdvance(label) + 10, option.fontMetrics.height() + 8);
+		const QSize size = image.size().expandedTo(needed);
+		const QRect place = QRect(QPoint(image.left(), image.center().y() - size.height() / 2), size).intersected(bounds);
+		const QColor ink = option.palette.color(selected ? QPalette::HighlightedText : QPalette::Text);
+		QColor hatch = ink;
+		hatch.setAlpha(50);
+		painter->fillRect(place, QBrush(hatch, Qt::BDiagPattern));
+		painter->setPen(QPen(option.palette.color(QPalette::Mid), 1, Qt::DashLine));
+		painter->setBrush(Qt::NoBrush);
+		painter->drawRect(place.adjusted(0, 0, -1, -1));
+		// the text on a plain strip, so that the hatching does not cross it
+		const QRect strip = centredIn(place, QSize(needed.width() - 4, needed.height() - 4)).intersected(place.adjusted(1, 1, -1, -1));
+		painter->fillRect(strip, option.palette.color(selected ? QPalette::Highlight : QPalette::Base));
+		painter->setPen(ink);
+		painter->setFont(option.font);
+		painter->drawText(strip, Qt::AlignCenter | Qt::TextSingleLine, label);
+	}
+
 	/// The squares that show through a transparent picture; the two brushes are made when first needed
 	QBrush checker(const QPalette &palette) const
 	{
@@ -132,14 +200,14 @@ private:
 
 	mutable QBrush m_DarkChecker;
 	mutable QBrush m_LightChecker;
+	bool m_Split = false;
 };
-
-} // namespace
 
 CTextureListModel::CTextureListModel(CThumbnailProvider *provider, QObject *parent)
     : QAbstractListModel(parent)
     , m_Provider(provider)
 {
+	m_Pictures.setMaxCost(PictureCacheKiB);
 	connect(provider, &CThumbnailProvider::thumbnailReady, this, &CTextureListModel::onThumbnail);
 }
 
@@ -159,6 +227,7 @@ bool CTextureListModel::setDirectory(const QString &absoluteDirectory)
 	m_Generation = m_Provider->newGeneration();
 	m_Entries.clear();
 	m_Rows.clear();
+	m_Pictures.clear();
 	m_Directory.clear();
 
 	QString problem;
@@ -236,7 +305,15 @@ QVariant CTextureListModel::data(const QModelIndex &index, int role) const
 	case ThumbnailRole:
 		// the first time a view asks for the picture of a row, the row is on the screen: it is made now
 		requestThumbnail(index.row());
-		return entry.Pixmap;
+		return picture(index.row(), PictureComposite);
+	case ColorThumbnailRole:
+		requestThumbnail(index.row());
+		return picture(index.row(), PictureColor);
+	case AlphaThumbnailRole:
+		requestThumbnail(index.row());
+		return entry.HasAlpha ? picture(index.row(), PictureAlpha) : QPixmap();
+	case HasAlphaRole:
+		return entry.HasAlpha;
 	case BrokenRole:
 		return entry.Broken;
 	case LoadedRole:
@@ -245,6 +322,8 @@ QVariant CTextureListModel::data(const QModelIndex &index, int role) const
 		QString text = QDir::toNativeSeparators(entry.Path);
 		if (entry.Loaded && entry.SourceSize.isValid())
 			text += QStringLiteral("\n%1 x %2").arg(entry.SourceSize.width()).arg(entry.SourceSize.height());
+		if (entry.Loaded && !entry.Broken)
+			text += QStringLiteral("\n") + (entry.HasAlpha ? tr("With an alpha channel") : tr("No alpha channel"));
 		if (entry.Broken)
 			text += QStringLiteral("\n") + entry.Error;
 		return text;
@@ -252,6 +331,35 @@ QVariant CTextureListModel::data(const QModelIndex &index, int role) const
 	default:
 		return QVariant();
 	}
+}
+
+QPixmap CTextureListModel::picture(int row, TPicture kind) const
+{
+	const SEntry &entry = m_Entries[row];
+	if (!entry.Loaded || entry.Image.isNull())
+		return QPixmap();
+	const quint64 key = pictureKey(row, kind);
+	if (const QPixmap *made = m_Pictures.object(key))
+		return *made;
+	QImage image;
+	switch (kind)
+	{
+	case PictureColor:
+		image = CThumbnailCache::colorPicture(entry.Image);
+		break;
+	case PictureAlpha:
+		image = CThumbnailCache::alphaPicture(entry.Image);
+		break;
+	default:
+		image = entry.Image;
+		break;
+	}
+	QPixmap *pixmap = new QPixmap(QPixmap::fromImage(image));
+	pixmap->setDevicePixelRatio(m_PixelRatio);
+	const QPixmap result = *pixmap;
+	// the cost in KiB; the cache takes the pixmap, and drops the ones used least long ago past its bound
+	m_Pictures.insert(key, pixmap, std::max(1, int(qint64(image.width()) * image.height() * 4 / 1024)));
+	return result;
 }
 
 void CTextureListModel::onThumbnail(quint64 generation, const QString &file, const SThumbnail &thumbnail)
@@ -264,10 +372,12 @@ void CTextureListModel::onThumbnail(quint64 generation, const QString &file, con
 	SEntry &entry = m_Entries[row];
 	entry.Loaded = true;
 	entry.Broken = thumbnail.Broken;
+	entry.HasAlpha = thumbnail.HasAlpha && !thumbnail.Broken;
 	entry.Error = thumbnail.Error;
 	entry.SourceSize = thumbnail.SourceSize;
-	entry.Pixmap = QPixmap::fromImage(thumbnail.Image);
-	entry.Pixmap.setDevicePixelRatio(m_PixelRatio);
+	entry.Image = thumbnail.Image;
+	for (int kind = PictureComposite; kind <= PictureAlpha; ++kind)
+		m_Pictures.remove(pictureKey(row, (TPicture)kind));
 	const QModelIndex changed = index(row, 0);
 	emit dataChanged(changed, changed);
 }
@@ -275,6 +385,13 @@ void CTextureListModel::onThumbnail(quint64 generation, const QString &file, con
 QSize CTextureBrowser::cellSize()
 {
 	return QSize(144, 160);
+}
+
+QSize CTextureBrowser::splitCellSize()
+{
+	// two thumbnail boxes of 128 and the gap between them, with narrow margins: two cells take 536 pixels, so that a
+	// grid as wide as the dialog's at its usual size holds two of them
+	return QSize(2 * 128 + SplitGap + 6, 160);
 }
 
 CTextureBrowser::CTextureBrowser(CThumbnailProvider *provider, QWidget *parent)
@@ -298,7 +415,8 @@ CTextureBrowser::CTextureBrowser(CThumbnailProvider *provider, QWidget *parent)
 	setSpacing(0);
 	setGridSize(cellSize());
 	setMouseTracking(true);
-	setItemDelegate(new CThumbnailDelegate(this));
+	m_Delegate = new CThumbnailDelegate(this);
+	setItemDelegate(m_Delegate);
 
 	connect(this, &QAbstractItemView::doubleClicked, this, &CTextureBrowser::onDoubleClicked);
 	// The selected file follows the selection, not the current item: a mouse press moves the current
@@ -330,6 +448,20 @@ void CTextureBrowser::setNameFilter(const QString &text)
 int CTextureBrowser::fileCount() const
 {
 	return m_Proxy->rowCount();
+}
+
+void CTextureBrowser::setSplitChannels(bool split)
+{
+	if (split == m_Split)
+		return;
+	m_Split = split;
+	m_Delegate->setSplit(split);
+	// the cells change their size: the grid is laid out again, the selected texture kept in view
+	setGridSize(split ? splitCellSize() : cellSize());
+	doItemsLayout();
+	if (currentIndex().isValid())
+		scrollTo(currentIndex());
+	viewport()->update();
 }
 
 QString CTextureBrowser::pathOf(const QModelIndex &proxyIndex) const

@@ -84,6 +84,8 @@ public:
 	void setLastFolder(const QString &folder) override { m_Settings->setTextureDialogFolder(folder); }
 	QString lastGroup() const override { return m_Settings->textureDialogGroup(); }
 	void setLastGroup(const QString &group) override { m_Settings->setTextureDialogGroup(group); }
+	bool splitChannels() const override { return m_Settings->textureDialogSplitChannels(); }
+	void setSplitChannels(bool split) override { m_Settings->setTextureDialogSplitChannels(split); }
 
 private:
 	CEditorSettings *m_Settings;

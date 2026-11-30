@@ -36,6 +36,7 @@
 #include <QString>
 #include <QStringList>
 
+class QCheckBox;
 class QFileIconProvider;
 class QFileSystemModel;
 class QLabel;
@@ -68,6 +69,9 @@ public:
 	/// The group the folder was shown in (a folder may be listed in several); empty when none
 	virtual QString lastGroup() const { return QString(); }
 	virtual void setLastGroup(const QString &group) { Q_UNUSED(group); }
+	/// Whether the thumbnails show the color and the alpha of each texture side by side
+	virtual bool splitChannels() const { return false; }
+	virtual void setSplitChannels(bool split) { Q_UNUSED(split); }
 };
 
 /// A folder of the list on the left: the text shown and the folder it stands for, and where it is listed
@@ -93,12 +97,13 @@ struct STextureFolder
 /// file), a filter field above them, a line with what the application says about the folders once (a
 /// workspace that is not there, entries it did not understand), and a last entry that opens a folder tree to
 /// pick any folder under a base folder; on the right the thumbnails of the folder with a filter field above
-/// them. Select or Enter takes the selected texture, a double click does too, Cancel leaves. The result is the
-/// absolute path of the file.
+/// them, and beside that filter the switch Split RGB and Alpha, which shows the color channels of every texture
+/// as stored, opaque, beside its alpha channel in grey (CTextureBrowser::setSplitChannels). Select or Enter takes the
+/// selected texture, a double click does too, Cancel leaves. The result is the absolute path of the file.
 ///
 /// The folders are addressed by their row: the index in folders(), the browse entry after them. The size of the
-/// dialog, the folder shown last and its group are kept through ITextureDialogSettings. The thumbnails are made
-/// on worker threads and kept in the cache.
+/// dialog, the folder shown last and its group, and the switch are kept through ITextureDialogSettings. The
+/// thumbnails are made on worker threads and kept in the cache.
 class CTextureSelectDialog : public QDialog
 {
 	Q_OBJECT
@@ -132,6 +137,11 @@ public:
 
 	/// The file chosen: the absolute path, empty until the dialog was accepted
 	QString selectedFile() const { return m_Selected; }
+
+	/// The thumbnails show the color and the alpha of each texture side by side (the switch Split RGB and Alpha)
+	bool splitChannels() const;
+	/// Sets the switch, as a click on it does (the settings follow, splitChannelsChanged is emitted on a change)
+	void setSplitChannels(bool split);
 	/// The folder shown in the grid
 	QString currentDirectory() const;
 
@@ -167,6 +177,8 @@ public:
 	/// The folder tree of the browse entry
 	QTreeView *folderTree() const { return m_Tree; }
 	QLineEdit *filterEdit() const { return m_Filter; }
+	/// The switch Split RGB and Alpha
+	QCheckBox *splitChannelsCheck() const { return m_SplitChannels; }
 	QPushButton *selectButton() const { return m_SelectButton; }
 	QPushButton *cancelButton() const { return m_CancelButton; }
 	CThumbnailProvider *provider() const { return m_Provider; }
@@ -177,6 +189,8 @@ public:
 signals:
 	/// Refresh was pressed: the application reads its folders again and gives them with replaceFolders()
 	void refreshRequested();
+	/// The switch Split RGB and Alpha changed
+	void splitChannelsChanged(bool split);
 
 protected:
 	void done(int result) override;
@@ -191,6 +205,7 @@ private slots:
 	void onSelectionChanged(const QString &absolutePath);
 	void onSelectClicked();
 	void onBrowserError(const QString &message);
+	void onSplitChannelsToggled(bool split);
 	void updateStatus();
 
 private:
@@ -216,6 +231,7 @@ private:
 	QFileIconProvider *m_IconProvider = nullptr;
 	QSplitter *m_LeftSplitter = nullptr;
 	QLineEdit *m_Filter = nullptr;
+	QCheckBox *m_SplitChannels = nullptr;
 	QLabel *m_Status = nullptr;
 	QPushButton *m_SelectButton = nullptr;
 	QPushButton *m_CancelButton = nullptr;

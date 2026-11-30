@@ -256,6 +256,7 @@ void methodSettings(CEditorCtrl &ctrl, CCtrlCall &call)
 	r.set("open_folder", settingsPath(ctrl, settings->openFolder()));
 	r.set("open_dialog_folder", settingsPath(ctrl, ctrl.window()->openDialogFolder()));
 	r.set("texture_dialog_folder", settingsPath(ctrl, settings->textureDialogFolder()));
+	r.set("texture_dialog_split_channels", settings->textureDialogSplitChannels());
 	call.reply(r);
 }
 

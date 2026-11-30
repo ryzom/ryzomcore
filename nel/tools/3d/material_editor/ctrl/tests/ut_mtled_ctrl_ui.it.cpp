@@ -28,6 +28,9 @@
  * <http://www.gnu.org/licenses/>.
  */
 
+#include <chrono>
+#include <thread>
+
 #include <QColor>
 #include <QFileInfo>
 
@@ -297,6 +300,32 @@ TEST(MtledCtrlUi, ColourSelectorAndSelectTexture)
 		ok(client, "ui.texture_dialog_do", CJsonValue::object().set("action", "folder").set("row", row));
 		const CJsonValue listed = ok(client, "ui.texture_dialog");
 		EXPECT_EQ(listed.get("directory").getString(), "textures") << listed.toString();
+		// Split RGB and Alpha: off, on through a click on it, said by an event and kept by the settings, off again
+		EXPECT_FALSE(listed.get("split_channels").getBool()) << listed.toString();
+		const CJsonValue mark = ok(client, "ctrl.events", json("{\"last\": 1}"));
+		const CJsonValue split = ok(client, "ui.texture_dialog_do", json("{\"action\": \"split_channels\", \"checked\": true}"));
+		EXPECT_TRUE(split.get("split_channels").getBool()) << split.toString();
+		EXPECT_TRUE(split.get("dialog_open").getBool());
+		const CJsonValue said = ok(client, "ctrl.events", CJsonValue::object().set("kinds", one("split_channels_changed")).set("from_idx", mark.get("next_idx")).set("wait_ms", 5000));
+		ASSERT_EQ(said.get("events").size(), 1u) << said.toString();
+		EXPECT_TRUE(said.get("events").at(0).get("data").get("split_channels").getBool()) << said.toString();
+		EXPECT_TRUE(ok(client, "ui.texture_dialog").get("split_channels").getBool());
+		EXPECT_TRUE(ok(client, "app.settings").get("texture_dialog_split_channels").getBool());
+		// asked as it is: no click
+		EXPECT_TRUE(ok(client, "ui.texture_dialog_do", json("{\"action\": \"split_channels\", \"checked\": true}")).get("split_channels").getBool());
+		// once its thumbnail is made, a file says whether it has an alpha channel
+		bool alphaSaid = false;
+		for (int attempt = 0; attempt < 100 && !alphaSaid; ++attempt)
+		{
+			const CJsonValue files = ok(client, "ui.texture_dialog").get("files");
+			for (uint i = 0; i < files.size(); ++i)
+				alphaSaid = alphaSaid || (files.at(i).get("name").getString() == "stone.png" && files.at(i).has("alpha"));
+			if (!alphaSaid)
+				std::this_thread::sleep_for(std::chrono::milliseconds(50));
+		}
+		EXPECT_TRUE(alphaSaid);
+		EXPECT_FALSE(ok(client, "ui.texture_dialog_do", json("{\"action\": \"split_channels\", \"checked\": false}")).get("split_channels").getBool());
+		EXPECT_FALSE(ok(client, "app.settings").get("texture_dialog_split_channels").getBool());
 		const CJsonValue selected = ok(client, "ui.texture_dialog_do", json("{\"action\": \"file\", \"file\": \"stone.png\"}"));
 		EXPECT_EQ(selected.get("selected").getString(), "stone.png") << selected.toString();
 		// a double click chooses it and closes the dialog

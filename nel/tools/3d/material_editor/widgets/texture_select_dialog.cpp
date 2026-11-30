@@ -27,6 +27,7 @@
 
 #include "widgets/texture_select_dialog.h"
 
+#include <QCheckBox>
 #include <QDir>
 #include <QFileIconProvider>
 #include <QFileInfo>
@@ -227,10 +228,17 @@ CTextureSelectDialog::CTextureSelectDialog(CThumbnailCache *cache, QWidget *pare
 	QVBoxLayout *rightLayout = new QVBoxLayout(right);
 	rightLayout->setContentsMargins(0, 0, 0, 0);
 	rightLayout->setSpacing(4);
+	QHBoxLayout *fileTools = new QHBoxLayout;
+	fileTools->setSpacing(8);
 	m_Filter = new QLineEdit(right);
 	m_Filter->setPlaceholderText(tr("Filter by file name"));
 	m_Filter->setClearButtonEnabled(true);
-	rightLayout->addWidget(m_Filter);
+	fileTools->addWidget(m_Filter, 1);
+	m_SplitChannels = new QCheckBox(tr("Split RGB and Alpha"), right);
+	m_SplitChannels->setObjectName(QStringLiteral("splitChannels"));
+	m_SplitChannels->setToolTip(tr("Show the color of each texture as stored, without its alpha, beside its alpha channel in grey. A texture without an alpha channel says so."));
+	fileTools->addWidget(m_SplitChannels);
+	rightLayout->addLayout(fileTools);
 	m_Browser = new CTextureBrowser(m_Provider, right);
 	// a cache made at the display scale (a size above the grid's 128 pixels) is drawn at its logical size
 	if (cache)
@@ -263,6 +271,7 @@ CTextureSelectDialog::CTextureSelectDialog(CThumbnailCache *cache, QWidget *pare
 	});
 	connect(m_Tree->selectionModel(), &QItemSelectionModel::currentChanged, this, &CTextureSelectDialog::onTreeCurrentChanged);
 	connect(m_Filter, &QLineEdit::textChanged, this, &CTextureSelectDialog::onFilterChanged);
+	connect(m_SplitChannels, &QCheckBox::toggled, this, &CTextureSelectDialog::onSplitChannelsToggled);
 	connect(m_Browser, &CTextureBrowser::fileActivated, this, &CTextureSelectDialog::onFileChosen);
 	connect(m_Browser, &CTextureBrowser::currentFileChanged, this, &CTextureSelectDialog::onSelectionChanged);
 	connect(m_Browser, &CTextureBrowser::errorOccurred, this, &CTextureSelectDialog::onBrowserError);
@@ -348,7 +357,7 @@ void CTextureSelectDialog::rebuildFolderList()
 	for (QHash<QString, QTreeWidgetItem *>::const_iterator it = m_GroupItems.constBegin(); it != m_GroupItems.constEnd(); ++it)
 	{
 		const int count = groupCounts.value(it.key());
-		QString tip = tr("%1: %n texture folder(s)", nullptr, count).arg(it.key());
+		QString tip = count == 1 ? tr("%1: 1 texture folder").arg(it.key()) : tr("%1: %2 texture folders").arg(it.key()).arg(count);
 		if (!it.value()->text(1).isEmpty())
 			tip += tr("\nThis project of the build workspace exports the scene: the folder of the scene is among its .max folders.");
 		it.value()->setToolTip(0, tip);
@@ -474,8 +483,28 @@ void CTextureSelectDialog::setSettings(ITextureDialogSettings *settings)
 		if (!geometry.isEmpty())
 			restoreGeometry(geometry);
 		m_PreferredGroup = m_Settings->lastGroup();
+		setSplitChannels(m_Settings->splitChannels());
 	}
 	applyInitialSelection();
+}
+
+bool CTextureSelectDialog::splitChannels() const
+{
+	return m_SplitChannels->isChecked();
+}
+
+void CTextureSelectDialog::setSplitChannels(bool split)
+{
+	m_SplitChannels->setChecked(split);
+}
+
+void CTextureSelectDialog::onSplitChannelsToggled(bool split)
+{
+	m_Browser->setSplitChannels(split);
+	// kept at once: a view option, whatever becomes of the dialog
+	if (m_Settings)
+		m_Settings->setSplitChannels(split);
+	emit splitChannelsChanged(split);
 }
 
 void CTextureSelectDialog::setCurrentFile(const QString &absolutePath)
@@ -789,7 +818,9 @@ void CTextureSelectDialog::updateStatus()
 	m_Error.clear();
 	const int shown = m_Browser->fileCount();
 	const int total = m_Browser->textureModel()->rowCount();
-	QString text = shown == total ? tr("%n texture(s)", nullptr, total) : tr("%1 of %2 textures").arg(shown).arg(total);
+	QString text = total == 1 ? tr("1 texture") : tr("%1 textures").arg(total);
+	if (shown != total)
+		text = tr("%1 of %2 textures").arg(shown).arg(total);
 	const int loaded = m_Browser->textureModel()->loadedCount();
 	if (loaded < total)
 		text += tr(", %1 thumbnails made").arg(loaded);

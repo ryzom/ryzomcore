@@ -34,6 +34,7 @@
 #include <stdexcept>
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QDir>
 #include <QDirIterator>
 #include <QElapsedTimer>
@@ -44,6 +45,7 @@
 #include <QMouseEvent>
 #include <QPushButton>
 #include <QScrollBar>
+#include <QSet>
 #include <QSortFilterProxyModel>
 #include <QLabel>
 #include <QPlainTextEdit>
@@ -119,11 +121,45 @@ public:
 	void setLastFolder(const QString &absoluteFolder) override { Folder = absoluteFolder; }
 	QString lastGroup() const override { return Group; }
 	void setLastGroup(const QString &group) override { Group = group; }
+	bool splitChannels() const override { return Split; }
+	void setSplitChannels(bool split) override { Split = split; }
 
 	QByteArray Geometry;
 	QString Folder;
 	QString Group;
+	bool Split = false;
 };
+
+/// A thumbnail of 64 by 64 whose left half is transparent magenta and right half opaque blue; without an alpha
+/// channel, the whole picture opaque
+SThumbnail channelThumbnail(bool hasAlpha)
+{
+	SThumbnail thumbnail;
+	thumbnail.Image = QImage(64, 64, QImage::Format_RGBA8888);
+	for (int y = 0; y < 64; ++y)
+		for (int x = 0; x < 64; ++x)
+		{
+			uchar *p = thumbnail.Image.scanLine(y) + x * 4;
+			p[0] = x < 32 ? 255 : 0;
+			p[1] = x < 32 ? 0 : 128;
+			p[2] = 255;
+			p[3] = hasAlpha && x < 32 ? 0 : 255;
+		}
+	thumbnail.HasAlpha = hasAlpha;
+	thumbnail.SourceSize = QSize(64, 64);
+	return thumbnail;
+}
+
+/// The number of different colors in a rectangle of an image
+int colorCount(const QImage &image, const QRect &rect)
+{
+	QSet<QRgb> colors;
+	const QRect inside = rect.intersected(image.rect());
+	for (int y = inside.top(); y <= inside.bottom(); ++y)
+		for (int x = inside.left(); x <= inside.right(); ++x)
+			colors.insert(image.pixel(x, y));
+	return colors.size();
+}
 
 /// What a double click on an item does, as the platform sends it
 void doubleClick(QWidget *viewport, const QPoint &pos)
@@ -452,6 +488,130 @@ TEST(CUTMtlTextureBrowser, doubleClickChoosesTheFileUnderThePointer)
 	EXPECT_EQ(QSize(144, 160), CTextureBrowser::cellSize());
 }
 
+TEST(CUTMtlTextureModel, theColorAndTheAlphaPicturesComeFromOneThumbnail)
+{
+	CScratchDir dir;
+	const QString folder = makeFolder(dir, QStringLiteral("tex"), QStringList() << QStringLiteral("plain.png") << QStringLiteral("with_alpha.png"));
+	std::atomic<int> calls(0);
+	CThumbnailProvider provider(
+	    [&calls](const QString &file) {
+		    ++calls;
+		    return channelThumbnail(QFileInfo(file).fileName().startsWith(QLatin1String("with_alpha")));
+	    },
+	    1);
+	CTextureListModel model(&provider);
+	ASSERT_TRUE(model.setDirectory(folder));
+	const QModelIndex plain = model.index(0, 0);
+	const QModelIndex alpha = model.index(1, 0);
+	ASSERT_EQ(QStringLiteral("with_alpha.png"), alpha.data(Qt::DisplayRole).toString());
+
+	// asking for the color picture makes the thumbnail, as asking for the thumbnail does
+	EXPECT_TRUE(alpha.data(CTextureListModel::ColorThumbnailRole).value<QPixmap>().isNull()) << "nothing until it is made";
+	plain.data(CTextureListModel::AlphaThumbnailRole);
+	ASSERT_TRUE(waitFor([&]() { return model.loadedCount() == 2; }));
+	EXPECT_EQ(2, calls.load());
+
+	EXPECT_TRUE(alpha.data(CTextureListModel::HasAlphaRole).toBool());
+	EXPECT_FALSE(plain.data(CTextureListModel::HasAlphaRole).toBool());
+	const QImage color = alpha.data(CTextureListModel::ColorThumbnailRole).value<QPixmap>().toImage().convertToFormat(QImage::Format_RGBA8888);
+	ASSERT_EQ(QSize(64, 64), color.size());
+	EXPECT_EQ(QColor(255, 0, 255), color.pixelColor(8, 8)) << "the stored color under the transparent half, opaque";
+	EXPECT_EQ(QColor(0, 128, 255), color.pixelColor(48, 8));
+	const QImage grey = alpha.data(CTextureListModel::AlphaThumbnailRole).value<QPixmap>().toImage();
+	ASSERT_EQ(QSize(64, 64), grey.size());
+	EXPECT_EQ(0, qGray(grey.pixel(8, 8)));
+	EXPECT_EQ(255, qGray(grey.pixel(48, 8)));
+	EXPECT_TRUE(plain.data(CTextureListModel::AlphaThumbnailRole).value<QPixmap>().isNull()) << "no alpha picture without an alpha channel";
+	EXPECT_FALSE(plain.data(CTextureListModel::ColorThumbnailRole).value<QPixmap>().isNull());
+	const QImage composite = alpha.data(CTextureListModel::ThumbnailRole).value<QPixmap>().toImage().convertToFormat(QImage::Format_RGBA8888);
+	EXPECT_EQ(0, composite.pixelColor(8, 8).alpha()) << "the thumbnail keeps its transparency";
+
+	EXPECT_TRUE(alpha.data(Qt::ToolTipRole).toString().contains(QStringLiteral("With an alpha channel")));
+	EXPECT_TRUE(plain.data(Qt::ToolTipRole).toString().contains(QStringLiteral("No alpha channel")));
+	// every picture again: nothing is made again
+	for (int round = 0; round < 3; ++round)
+		for (int role : { (int)CTextureListModel::ThumbnailRole, (int)CTextureListModel::ColorThumbnailRole, (int)CTextureListModel::AlphaThumbnailRole })
+		{
+			plain.data(role);
+			alpha.data(role);
+		}
+	QCoreApplication::processEvents();
+	EXPECT_EQ(2, calls.load());
+}
+
+TEST(CUTMtlTextureBrowser, splitChannelsShowsTheColorAndTheAlphaSideBySide)
+{
+	CScratchDir dir;
+	const QString folder = makeFolder(dir, QStringLiteral("tex"), QStringList() << QStringLiteral("plain.png") << QStringLiteral("with_alpha.png"));
+	std::atomic<int> calls(0);
+	CThumbnailProvider provider(
+	    [&calls](const QString &file) {
+		    ++calls;
+		    return channelThumbnail(QFileInfo(file).fileName().startsWith(QLatin1String("with_alpha")));
+	    },
+	    1);
+	CTextureBrowser browser(&provider);
+	browser.resize(640, 400);
+	browser.show();
+	ASSERT_TRUE(browser.setDirectory(folder));
+	QCoreApplication::processEvents();
+	ASSERT_TRUE(waitFor([&]() { return browser.textureModel()->loadedCount() == 2; }));
+	QCoreApplication::processEvents();
+	EXPECT_FALSE(browser.splitChannels());
+
+	const QModelIndex plain = browser.filterModel()->index(0, 0);
+	const QModelIndex alpha = browser.filterModel()->index(1, 0);
+	// where the delegate puts a picture of 64 pixels in a cell: alone, or the first or the second of the pair, which is
+	// centred as a whole
+	const auto pictureRect = [&browser](const QModelIndex &index, int which) {
+		const QRect cell = browser.visualRect(index).adjusted(2, 2, -2, -2);
+		const bool split = browser.splitChannels();
+		const int width = split ? 2 * 128 + CTextureBrowser::SplitGap : 128;
+		const QRect pictures(cell.left() + (cell.width() - width) / 2, cell.top() + 4, width, 128);
+		const int pairWidth = split ? 2 * 64 + CTextureBrowser::SplitGap : 64;
+		const QPoint topLeft(pictures.center().x() - pairWidth / 2, pictures.center().y() - 32);
+		return QRect(topLeft + QPoint(which * (64 + CTextureBrowser::SplitGap), 0), QSize(64, 64));
+	};
+
+	// one picture, the alpha as transparency: the checks show through the transparent half
+	EXPECT_EQ(CTextureBrowser::cellSize(), browser.visualRect(alpha).size());
+	QImage shown = browser.viewport()->grab().toImage();
+	QRect image = pictureRect(alpha, 0);
+	EXPECT_NE(QColor(255, 0, 255), shown.pixelColor(image.left() + 8, image.center().y()));
+	EXPECT_EQ(QColor(0, 128, 255), shown.pixelColor(image.left() + 48, image.center().y()));
+	saveWidget(&browser, QStringLiteral("texture_browser_composite"));
+
+	browser.setSplitChannels(true);
+	QCoreApplication::processEvents();
+	EXPECT_TRUE(browser.splitChannels());
+	EXPECT_EQ(CTextureBrowser::splitCellSize(), browser.visualRect(alpha).size()) << "the cells hold two pictures";
+	EXPECT_EQ(CTextureBrowser::splitCellSize(), browser.visualRect(plain).size());
+	EXPECT_EQ(QSize(268, 160), CTextureBrowser::splitCellSize());
+	EXPECT_EQ(2, browser.visualRect(alpha).left() / CTextureBrowser::splitCellSize().width() + 1) << "two cells on a line of 640";
+	shown = browser.viewport()->grab().toImage();
+	saveWidget(&browser, QStringLiteral("texture_browser_split"));
+	// the color as stored, opaque, and beside it the alpha in grey
+	image = pictureRect(alpha, 0);
+	EXPECT_EQ(QColor(255, 0, 255), shown.pixelColor(image.left() + 8, image.center().y()));
+	EXPECT_EQ(QColor(0, 128, 255), shown.pixelColor(image.left() + 48, image.center().y()));
+	const QRect alphaImage = pictureRect(alpha, 1);
+	EXPECT_EQ(QColor(0, 0, 0), shown.pixelColor(alphaImage.left() + 8, alphaImage.center().y()));
+	EXPECT_EQ(QColor(255, 255, 255), shown.pixelColor(alphaImage.left() + 48, alphaImage.center().y()));
+	EXPECT_EQ(2, colorCount(shown, alphaImage.adjusted(1, 1, -1, -1))) << "black and white, nothing else";
+	// a texture without an alpha channel: its colors, and the hatched box that says "no alpha" instead of a white one
+	image = pictureRect(plain, 0);
+	EXPECT_EQ(QColor(255, 0, 255), shown.pixelColor(image.left() + 8, image.center().y()));
+	const QRect noAlpha = pictureRect(plain, 1);
+	EXPECT_GE(colorCount(shown, noAlpha.adjusted(1, 1, -1, -1)), 3) << "the hatching, the strip and the text";
+	EXPECT_EQ(2, calls.load()) << "the switch makes no thumbnail again";
+
+	// back: the one picture again
+	browser.setSplitChannels(false);
+	QCoreApplication::processEvents();
+	EXPECT_EQ(CTextureBrowser::cellSize(), browser.visualRect(alpha).size());
+	EXPECT_EQ(2, calls.load());
+}
+
 TEST(CUTMtlTextureSelectDialog, listsTheFoldersAndShowsTheFirst)
 {
 	CScratchDir dir;
@@ -473,6 +633,57 @@ TEST(CUTMtlTextureSelectDialog, listsTheFoldersAndShowsTheFirst)
 	EXPECT_EQ(1, dialog.browser()->fileCount());
 	EXPECT_EQ(QStringLiteral("Select Texture"), dialog.windowTitle());
 	EXPECT_EQ(-1, dialog.browseRow());
+}
+
+TEST(CUTMtlTextureSelectDialog, splitRgbAndAlphaIsASwitchTheSettingsKeep)
+{
+	CScratchDir dir;
+	const QString a = makeFolder(dir, QStringLiteral("a"), QStringList() << QStringLiteral("a1.png") << QStringLiteral("a2.tga"));
+	CThumbnailCache cache(dir.file(QStringLiteral("cache")));
+	CMemorySettings settings;
+	{
+		CTextureSelectDialog dialog(&cache);
+		dialog.setFolders(QList<STextureFolder>() << STextureFolder { QStringLiteral("stuff/a/"), a });
+		dialog.setSettings(&settings);
+		dialog.resize(900, 500);
+		dialog.show();
+		QCoreApplication::processEvents();
+		QCheckBox *box = dialog.splitChannelsCheck();
+		ASSERT_TRUE(box);
+		EXPECT_EQ(QStringLiteral("Split RGB and Alpha"), box->text());
+		EXPECT_EQ(QStringLiteral("splitChannels"), box->objectName());
+		EXPECT_FALSE(box->toolTip().isEmpty());
+		EXPECT_FALSE(dialog.splitChannels());
+		EXPECT_FALSE(dialog.browser()->splitChannels());
+		// beside the filter of the file names, on its line, its text whole
+		EXPECT_GT(box->geometry().left(), dialog.filterEdit()->geometry().right());
+		EXPECT_NEAR(box->geometry().center().y(), dialog.filterEdit()->geometry().center().y(), 3);
+		EXPECT_GE(box->width(), box->sizeHint().width()) << "the label is not cut";
+
+		QList<bool> changes;
+		QObject::connect(&dialog, &CTextureSelectDialog::splitChannelsChanged, [&changes](bool split) { changes << split; });
+		// a click on it, as a user does
+		mousePress(box, QPoint(8, box->height() / 2));
+		mouseRelease(box, QPoint(8, box->height() / 2));
+		EXPECT_TRUE(box->isChecked());
+		EXPECT_TRUE(dialog.splitChannels());
+		EXPECT_TRUE(dialog.browser()->splitChannels());
+		EXPECT_TRUE(settings.Split) << "kept at once";
+		EXPECT_EQ(QList<bool>() << true, changes);
+		dialog.reject();
+	}
+	{
+		// the next opening starts split, and switching back is kept too
+		CTextureSelectDialog dialog(&cache);
+		dialog.setFolders(QList<STextureFolder>() << STextureFolder { QStringLiteral("stuff/a/"), a });
+		dialog.setSettings(&settings);
+		EXPECT_TRUE(dialog.splitChannels());
+		EXPECT_TRUE(dialog.splitChannelsCheck()->isChecked());
+		EXPECT_TRUE(dialog.browser()->splitChannels());
+		dialog.setSplitChannels(false);
+		EXPECT_FALSE(dialog.browser()->splitChannels());
+		EXPECT_FALSE(settings.Split);
+	}
 }
 
 TEST(CUTMtlTextureSelectDialog, browseEntryOpensAFolderTreeUnderTheBase)
@@ -1017,6 +1228,10 @@ TEST(CUTMtlTextureSelectDialog, reviewImages)
 		dialog.browser()->selectFile(decors + QStringLiteral("/texture_03.png"));
 		QCoreApplication::processEvents();
 		saveWidget(&dialog, QStringLiteral("texture_select_dialog_synthetic"));
+		dialog.setSplitChannels(true);
+		QCoreApplication::processEvents();
+		saveWidget(&dialog, QStringLiteral("texture_select_dialog_synthetic_split"));
+		dialog.setSplitChannels(false);
 		EXPECT_EQ(17, dialog.browser()->textureModel()->rowCount());
 		const int broken = dialog.browser()->textureModel()->rowOfFile(decors + QStringLiteral("/a_broken.png"));
 		ASSERT_GE(broken, 0);

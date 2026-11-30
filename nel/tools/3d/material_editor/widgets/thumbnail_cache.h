@@ -39,9 +39,15 @@ namespace NLMTLUI {
 /// The thumbnail of one texture file
 struct SThumbnail
 {
-	/// The thumbnail, 8 bit RGBA, at most the thumbnail size on its long side with the aspect of the source (a source
-	/// smaller than that is not enlarged). For a file that could not be read, the image of a broken thumbnail.
+	/// The thumbnail, 8 bit RGBA with straight alpha (not multiplied into the color), at most the thumbnail size on its
+	/// long side with the aspect of the source (a source smaller than that is not enlarged). The color and the alpha
+	/// are resampled apart, as NeL builds the mipmaps of a texture, so the color under transparent texels is the
+	/// stored one. A texture without an alpha channel is opaque. For a file that could not be read, the image of a
+	/// broken thumbnail.
 	QImage Image;
+	/// The file stores an alpha channel: a TGA or PNG of 32 bits, a PNG of grey and alpha, a DDS of DXT1 with alpha,
+	/// DXT3 or DXT5. False for a TGA or PNG of 24, 16 or 8 bits, a JPEG and a DXT1 without alpha.
+	bool HasAlpha = false;
 	/// The file could not be read as an image; Error says why
 	bool Broken = false;
 	QString Error;
@@ -54,10 +60,11 @@ struct SThumbnail
 /// Makes the thumbnails of texture files and keeps them in a cache of PNG files, as the 2016 texture browser did.
 ///
 ///  - The cache is a folder the application names (the per-user NeL application directory plus `cache/thumbnails/`).
-///    A thumbnail is the file `<SHA-1 of the absolute path>.png` in it. The size and the modification time of the
-///    source file, the size of the thumbnail and the version of this format are stored in the text chunks of the PNG
-///    and are checked every time a cache file is used; a thumbnail that does not match, or a cache file that cannot
-///    be read, is made again and replaced. Cache files are written whole or not at all.
+///    A thumbnail is the file `<SHA-1 of the absolute path>.png` in it, RGBA with straight alpha. The size and the
+///    modification time of the source file, the size of the thumbnail, the version of this format and whether the
+///    source has an alpha channel are stored in the text chunks of the PNG and are checked every time a cache file is
+///    used; a thumbnail that does not match (a file of an older version among them), or a cache file that cannot be
+///    read, is made again and replaced. Cache files are written whole or not at all.
 ///  - A cache folder that cannot be created or written is reported once through cacheError() with the path, what
 ///    failed and the remedy. From then on thumbnails are made in memory only; no other location is tried. An empty
 ///    folder name means no cache, which is no error. One cache file that cannot be written (another program holds
@@ -76,8 +83,9 @@ public:
 	static const int DefaultSize = 128;
 	/// The largest width or height of a source picture that is read; more is refused as broken
 	static const int MaxSourceSize = 8192;
-	/// Version of the cache file format: bump it when the look of the thumbnails changes
-	static const int FormatVersion = 1;
+	/// Version of the cache file format: bump it when the look of the thumbnails changes. 2: the color resampled apart
+	/// from the alpha, and the alpha channel of the source recorded.
+	static const int FormatVersion = 2;
 
 	explicit CThumbnailCache(const QString &cacheDirectory, int thumbnailSize = DefaultSize, QObject *parent = nullptr);
 
@@ -97,6 +105,15 @@ public:
 
 	/// The picture of a broken thumbnail
 	static QImage brokenImage(int size);
+
+	/// A picture of 8 bit RGBA with straight alpha at most `size` pixels on its long side, with its aspect: the color
+	/// channels and the alpha are resampled apart, so that the color under transparent texels is kept and the alpha
+	/// does not darken the color. A picture that is not larger is copied as it is.
+	static QImage resample(const QImage &picture, int size);
+	/// The color channels of a thumbnail as stored, opaque (RGBX, the alpha taken away, not multiplied in)
+	static QImage colorPicture(const QImage &thumbnail);
+	/// The alpha channel of a thumbnail as a grey picture (8 bit grey: 0 transparent, 255 opaque)
+	static QImage alphaPicture(const QImage &thumbnail);
 
 signals:
 	/// The cache folder is not usable (emitted once, possibly from a worker thread); thumbnails are made in memory only
