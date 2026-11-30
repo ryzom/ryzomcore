@@ -533,8 +533,11 @@ TEST(MtledCtrl, View)
 		EXPECT_LT(differingPixels(plain, screenshot(client)), 20);
 
 		// background and lights, as View > Background Colour and the Lighting panel
+		const uint64 backgroundFrom = nextEvent(client);
 		const CJsonValue lit = ok(client, "view.lighting", json("{\"background\": [200, 30, 30], \"sets\": {\"view\": false}}"));
 		EXPECT_EQ(lit.get("background").toString(), "[200,30,30]");
+		EXPECT_TRUE(hasEvent(events(client, std::vector<std::string> { "view_options_changed" }, backgroundFrom, 5000), "view_options_changed", "\"background\":[200,30,30]"))
+		    << "the event carries the background";
 		EXPECT_EQ(lit.get("lighting").get("sets").get("view").getString(), "off");
 		const QImage red = screenshot(client);
 		EXPECT_EQ(QColor(red.pixel(1, 1)).red(), 200);

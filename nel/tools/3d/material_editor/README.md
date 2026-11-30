@@ -524,7 +524,7 @@ nl_material_editor --offscreen --root=<root> --settings=<ini> --ctrl-listen[=<na
 `document_closed`, `document_saved` (with the model's NeL metadata sidecar), `document_reloaded`, `rebuild_failed`,
 `dirty_changed`, `undo_changed`, `material_changed`, `materials_changed`, `disk_changed`, `lightmaps_finished`,
 `selection_changed`, `node_selection_changed`, `current_material_changed`, `assignment_changed`, `dialog_opened`, `popup_opened`, `dialog_closed`, `error_shown`, `error_cleared`,
-`status` (the passing message of the status bar), `view_options_changed` (the grid, the display switches, the outline), `project_changed` (the project of the file opened:
+`status` (the passing message of the status bar), `view_options_changed` (the grid, the display switches, the outline, the background), `project_changed` (the project of the file opened:
 root, graphics folder, stated), `program_not_started`, `exit`, `exit_refused`, and the endpoint's own
 `state`. Paths are relative to the graphics folder of the project in use.
 
