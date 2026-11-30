@@ -2318,10 +2318,11 @@ void	CMeshGeom::renderPass(CMeshGeomRenderContext &rdrCtx, CMeshBaseInstance *mi
 	{
 		CMaterial	&material= mi->Materials[rdrPass.MaterialId];
 
-		// MeshVertexProgram ?
+		// MeshVertexProgram ? It sets the material up as for a mesh drawn alone (render()): the program of the
+		// wind tree that reads the blocks of the OpenGL 3 driver has the colours of the material in a block of its own
 		if( _SupportMBRFlags & MBRCurrentUseVP )
 		{
-			rdrCtx.RenderTrav->changeVPLightSetupMaterial(material, false);
+			_MeshVertexProgram->setupForMaterial(material, rdrCtx.Driver, rdrCtx.Scene, &_VBuffer);
 		}
 
 		if(rdrCtx.RenderThroughVBHeap)

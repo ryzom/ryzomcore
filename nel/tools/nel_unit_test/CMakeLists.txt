@@ -51,12 +51,108 @@ target_compile_definitions(nel_misc_test
 if (WITH_3D)
     add_test_executable(nel_3d_test
             ut_3d_glsl_block_struct_reads.test.cpp
+            ut_3d_point_light.test.cpp
             ut_3d_skyline_packer.test.cpp
     )
     target_link_libraries(nel_3d_test
             PRIVATE
             NeL::3d
     )
+
+    # The 3D drivers on the graphics card of the machine: a driver this build does not have is skipped, a driver it
+    # has must load
+    add_test_executable(nel_3d_driver_it
+            ut_3d_driver.it.cpp
+            ut_3d_driver_support.cpp
+            ut_3d_driver_support.h
+    )
+    target_link_libraries(nel_3d_driver_it
+            PRIVATE
+            NeL::misc
+            NeL::3d
+    )
+    if (WITH_DRIVER_OPENGL)
+        target_compile_definitions(nel_3d_driver_it PRIVATE NL_UT_DRIVER_OPENGL)
+    endif ()
+    if (WITH_DRIVER_OPENGL3)
+        target_compile_definitions(nel_3d_driver_it PRIVATE NL_UT_DRIVER_OPENGL3)
+    endif ()
+    if (WIN32 AND WITH_DRIVER_DIRECT3D)
+        target_compile_definitions(nel_3d_driver_it PRIVATE NL_UT_DRIVER_DIRECT3D)
+    endif ()
+    if (WITH_DRIVER_OPENGLES3)
+        target_compile_definitions(nel_3d_driver_it PRIVATE NL_UT_DRIVER_OPENGLES3)
+    endif ()
+    if (WITH_STATIC_DRIVERS)
+        nl_add_static_vid_drivers(nel_3d_driver_it)
+    else ()
+        foreach (driver nel_drv_opengl nel_drv_opengl3 nel_drv_direct3d nel_drv_opengles3)
+            if (TARGET ${driver}_win)
+                add_dependencies(nel_3d_driver_it ${driver}_win)
+            elseif (TARGET ${driver})
+                add_dependencies(nel_3d_driver_it ${driver})
+            endif ()
+        endforeach ()
+    endif ()
+    # Each driver compiles its programs when it starts: a driver that hangs must fail the test, not the run
+    set_tests_properties(nel_3d_driver_it PROPERTIES TIMEOUT 600)
+
+    # Draws with every 3D driver of the build, in a window that is never shown. The drivers are built with the test,
+    # so that an incomplete build cannot leave a driver out.
+    add_test_executable(nel_3d_light_table_it
+            ut_3d_light_table.it.cpp
+    )
+    target_link_libraries(nel_3d_light_table_it
+            PRIVATE
+            NeL::3d
+    )
+    if (WITH_DRIVER_OPENGL)
+        target_compile_definitions(nel_3d_light_table_it PRIVATE NL_UT_DRIVER_OPENGL)
+    endif ()
+    if (WITH_DRIVER_OPENGL3)
+        target_compile_definitions(nel_3d_light_table_it PRIVATE NL_UT_DRIVER_OPENGL3)
+    endif ()
+    if (WIN32 AND WITH_DRIVER_DIRECT3D)
+        target_compile_definitions(nel_3d_light_table_it PRIVATE NL_UT_DRIVER_DIRECT3D)
+    endif ()
+    foreach (driver nel_drv_opengl_win nel_drv_opengl3_win nel_drv_direct3d_win nel_drv_opengl nel_drv_opengl3)
+        if (TARGET ${driver})
+            add_dependencies(nel_3d_light_table_it ${driver})
+        endif ()
+    endforeach ()
+    # Once more for each driver alone: the vertex programs of the wind tree are drawn by one driver of a process only
+    if (WITH_DRIVER_OPENGL)
+        add_test(NAME nel_3d_light_table_it_OpenGl COMMAND nel_3d_light_table_it --gtest_filter=*/OpenGl)
+    endif ()
+    if (WITH_DRIVER_OPENGL3)
+        add_test(NAME nel_3d_light_table_it_OpenGl3 COMMAND nel_3d_light_table_it --gtest_filter=*/OpenGl3)
+    endif ()
+    if (WIN32 AND WITH_DRIVER_DIRECT3D)
+        add_test(NAME nel_3d_light_table_it_Direct3d COMMAND nel_3d_light_table_it --gtest_filter=*/Direct3d)
+    endif ()
+
+    # The look-at particles of a system that is animated when it is not drawn, with every 3D driver of the build
+    add_test_executable(nel_3d_particle_it
+            ut_3d_particle_look_at.it.cpp
+    )
+    target_link_libraries(nel_3d_particle_it
+            PRIVATE
+            NeL::3d
+    )
+    if (WITH_DRIVER_OPENGL)
+        target_compile_definitions(nel_3d_particle_it PRIVATE NL_UT_DRIVER_OPENGL)
+    endif ()
+    if (WITH_DRIVER_OPENGL3)
+        target_compile_definitions(nel_3d_particle_it PRIVATE NL_UT_DRIVER_OPENGL3)
+    endif ()
+    if (WIN32 AND WITH_DRIVER_DIRECT3D)
+        target_compile_definitions(nel_3d_particle_it PRIVATE NL_UT_DRIVER_DIRECT3D)
+    endif ()
+    foreach (driver nel_drv_opengl_win nel_drv_opengl3_win nel_drv_direct3d_win nel_drv_opengl nel_drv_opengl3)
+        if (TARGET ${driver})
+            add_dependencies(nel_3d_particle_it ${driver})
+        endif ()
+    endforeach ()
 endif ()
 
 

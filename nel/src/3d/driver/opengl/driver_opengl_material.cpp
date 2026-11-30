@@ -189,10 +189,20 @@ void CDriverGL::setTextureEnvFunction(uint stage, CMaterial& mat)
 void CDriverGL::setupUserTextureMatrix(uint numStages, CMaterial& mat)
 {
 	H_AUTO_OGL(CDriverGL_setupUserTextureMatrix)
+	// The stages that look a cube map up with reflection coordinates: those are in the eye space, and the cube map is
+	// the world's, so their texture matrix is _SpecularTexMtx, followed by the user matrix of the stage when it has
+	// one, as Direct3D does and as the specular shader's stage is. It depends on the view, so it is set at each call.
+	uint worldMask = 0;
+	for (uint k = 0; k < numStages; ++k)
+	{
+		ITexture *text = mat.getTexture(uint8(k));
+		if (text && text->isTextureCube() && mat.getTexCoordGen(k) && mat.getTexCoordGenMode(k) == CMaterial::TexCoordGenReflect)
+			worldMask |= 1 << k;
+	}
 	if (
-		(_UserTexMatEnabled != 0 && (mat.getFlags() & IDRV_MAT_USER_TEX_MAT_ALL) == 0)
-		|| (mat.getFlags() & IDRV_MAT_USER_TEX_MAT_ALL) != 0
-	   )
+	    (_UserTexMatEnabled != 0 && (mat.getFlags() & IDRV_MAT_USER_TEX_MAT_ALL) == 0)
+	    || (mat.getFlags() & IDRV_MAT_USER_TEX_MAT_ALL) != 0
+	    || worldMask != 0)
 	{
 		glMatrixMode(GL_TEXTURE);
 
@@ -201,7 +211,22 @@ void CDriverGL::setupUserTextureMatrix(uint numStages, CMaterial& mat)
 		uint shiftMask = 1;
 		for (uint k = 0; k < numStages ; ++k)
 		{
-			if (newMask & shiftMask) // user matrix for this stage
+			if (worldMask & shiftMask) // reflection coordinates of a cube map, from the eye space to the world
+			{
+				_DriverGLStates.activeTextureARB(k);
+				if (newMask & shiftMask)
+				{
+					CMatrix texMtx = mat.getUserTexMat(k) * _SpecularTexMtx;
+					glLoadMatrixf(texMtx.get());
+				}
+				else
+				{
+					glLoadMatrixf(_SpecularTexMtx.get());
+				}
+
+				_UserTexMatEnabled |= shiftMask;
+			}
+			else if (newMask & shiftMask) // user matrix for this stage
 			{
 				_DriverGLStates.activeTextureARB(k);
 				glLoadMatrixf(mat.getUserTexMat(k).get());

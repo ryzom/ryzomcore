@@ -24,6 +24,19 @@ namespace NLDRIVERGL3 {
 
 class CDriverGL3;
 
+/* The sources of the linked profiles (IProgram::glsl300esv, IProgram::glsl300esf), the engine's and the
+ * driver's own: OpenGL ES 3.00 shaders, which a desktop context compiles as GLSL 3.30 when its ES shaders
+ * have no clip distances, or when it has no ES shading language (see CDriverGL3::setupDisplay). The
+ * driver then changes two lines and leaves the others as they are, so a source holds to this:
+ * - its first directive is "#version 300 es" (spaces and tabs between the words, a comment after them
+ *   that ends on the line); a source without that line does not compile;
+ * - "#extension GL_EXT_clip_cull_distance" is the only extension it names, gl_ClipDistance is core in 3.30;
+ * - it uses nothing of ES 3.00 that 3.30 lacks: the pack and unpack functions, the
+ *   gl_Max...UniformVectors constants, the GL_ES macro; the precision statements stay, 3.30 accepts them;
+ * - attribute and output locations, uniform blocks and gl_ClipDistance indexed with constants are as in
+ *   ES 3.00.
+ */
+
 static sint TexGenDisabled = -1;
 static sint TexGenReflectionMap = 0; // GL_REFLECTION_MAP_ARB
 static sint TexGenSphereMap = 1; // GL_SPHERE_MAP

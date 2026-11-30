@@ -195,6 +195,182 @@ static bool programHasNonUBOUniforms(GLuint programId)
 	return false;
 }
 
+// The whole info log of a shader object, or of a program object
+static std::string shaderInfoLog(GLuint shader)
+{
+	GLint length = 0;
+	nglGetShaderiv(shader, GL_INFO_LOG_LENGTH, &length);
+	if (length <= 1)
+		return std::string();
+	std::vector<char> text((size_t)length + 1, 0);
+	nglGetShaderInfoLog(shader, length, nullptr, &text[0]);
+	return std::string(&text[0]);
+}
+
+static std::string programInfoLog(GLuint program)
+{
+	GLint length = 0;
+	nglGetProgramiv(program, GL_INFO_LOG_LENGTH, &length);
+	if (length <= 1)
+		return std::string();
+	std::vector<char> text((size_t)length + 1, 0);
+	nglGetProgramInfoLog(program, length, nullptr, &text[0]);
+	return std::string(&text[0]);
+}
+
+// Logs the lines of an info log one by one (a line of the log holds about a thousand characters), after a
+// first line that says what it is the log of; as a warning when the compile or link failed
+static void logInfoLog(bool failed, const std::string &what, const std::string &infoLog);
+
+void CDriverGL3::noteProgramError(const std::string &what, const std::string &infoLog)
+{
+	logInfoLog(true, what, infoLog);
+	// the first lines of the log, on one line: what the error of setupDisplay quotes
+	std::vector<std::string> lines;
+	NLMISC::explode(infoLog, std::string("\n"), lines, true);
+	m_LastProgramError = what;
+	uint quoted = 0;
+	for (std::vector<std::string>::size_type i = 0; i < lines.size() && quoted < 6; ++i)
+	{
+		std::string line = NLMISC::trim(lines[i]);
+		if (line.empty())
+			continue;
+		m_LastProgramError += (quoted == 0) ? " " : " | ";
+		m_LastProgramError += line;
+		++quoted;
+	}
+	if (quoted == 0)
+		m_LastProgramError += " (the compiler gave no text)";
+}
+
+static void logInfoLog(bool failed, const std::string &what, const std::string &infoLog)
+{
+	std::vector<std::string> lines;
+	NLMISC::explode(infoLog, std::string("\n"), lines, true);
+	if (failed)
+		nlwarning("GL3: %s", what.c_str());
+	else
+		nlinfo("GL3: %s", what.c_str());
+	for (std::vector<std::string>::size_type i = 0; i < lines.size(); ++i)
+	{
+		std::string line = lines[i];
+		if (!line.empty() && line[line.size() - 1] == '\r')
+			line.resize(line.size() - 1);
+		if (line.empty())
+			continue;
+		if (failed)
+			nlwarning("GL3:   %s", line.c_str());
+		else
+			nlinfo("GL3:   %s", line.c_str());
+	}
+}
+
+// The source of a program in the debug log, numbered from 1 as the compilers number the lines in their logs
+static void logSource(const char *stageName, const std::string &name, const char *source)
+{
+	std::vector<std::string> lines;
+	NLMISC::explode(std::string(source), std::string("\n"), lines);
+	nldebug("GL3: source of %s '%s', %u lines:", stageName, name.c_str(), (uint)lines.size());
+	for (std::vector<std::string>::size_type i = 0; i < lines.size(); ++i)
+		nldebug("GL3: %i: %s", (int)(i + 1), lines[i].c_str());
+}
+
+#ifndef USE_OPENGLES3
+// The position of the first character from pos on that is not a space, a tab or the carriage return of a CRLF text
+static std::string::size_type skipBlanks(const std::string &text, std::string::size_type pos)
+{
+	while (pos < text.size() && (text[pos] == ' ' || text[pos] == '\t' || text[pos] == '\r'))
+		++pos;
+	return pos;
+}
+
+/** Whether a line is the #version line of OpenGL ES 3.00: "#version 300 es", with the spaces and tabs the
+ * preprocessor allows around its words, and a comment after them that ends on the line (the ES compilers
+ * refuse a directive that a comment carries on to the next line) */
+static bool isVersion300EsLine(const std::string &text)
+{
+	const std::string::size_type size = text.size();
+	std::string::size_type pos = skipBlanks(text, 0);
+	if (pos >= size || text[pos] != '#')
+		return false;
+	pos = skipBlanks(text, pos + 1);
+	const char *const words[3] = { "version", "300", "es" };
+	for (uint i = 0; i < 3; ++i)
+	{
+		const std::string::size_type length = strlen(words[i]);
+		if (text.compare(pos, length, words[i]) != 0)
+			return false;
+		pos += length;
+		const std::string::size_type next = skipBlanks(text, pos);
+		// the words are apart, and the last one ends the line or comes before a comment
+		const bool apart = next > pos;
+		const bool ends = next >= size || text.compare(next, 2, "//") == 0
+		    || (text.compare(next, 2, "/*") == 0 && text.find("*/", next + 2) != std::string::npos);
+		if (i < 2 ? !apart : !ends)
+			return false;
+		pos = next;
+	}
+	return true;
+}
+
+/** The OpenGL ES 3.00 text of a linked stage as a GLSL 3.30 shader, for a desktop context whose ES
+ * shaders have no clip distances (see CDriverGL3::setupDisplay). The bodies the driver and the engine
+ * write for ES 3.00 are GLSL 3.30 as they are: attribute locations, uniform blocks, unsized clip
+ * distances indexed with constants, and the precision statements, which 3.30 accepts for portability
+ * and ignores; none uses what ES 3.00 has and 3.30 lacks (the pack functions, the ...UniformVectors
+ * constants, GL_ES). What changes is the #version line, and the #extension of
+ * GL_EXT_clip_cull_distance, whose gl_ClipDistance is core in 3.30. A comment after the version is
+ * left out (the AMD compiler takes it for a profile name). Every line keeps its number, as the
+ * compilers' logs refer to them (see driver_opengl3_program.h). Returns false when the text has no
+ * "#version 300 es" line. */
+static bool rewriteLinkedStageToDesktop(const char *source, std::string &result)
+{
+	result.clear();
+	bool version = false;
+	const char *line = source;
+	while (*line)
+	{
+		const char *end = line;
+		while (*end && *end != '\n')
+			++end;
+		std::string text(line, end);
+		// the words of the line, between spaces, tabs and the carriage return of a CRLF text
+		std::vector<std::string> words;
+		std::string::size_type pos = 0;
+		while (pos < text.size())
+		{
+			while (pos < text.size() && (text[pos] == ' ' || text[pos] == '\t' || text[pos] == '\r'))
+				++pos;
+			std::string::size_type start = pos;
+			while (pos < text.size() && text[pos] != ' ' && text[pos] != '\t' && text[pos] != '\r')
+				++pos;
+			if (pos > start)
+				words.push_back(text.substr(start, pos - start));
+		}
+		if (!version && isVersion300EsLine(text))
+		{
+			result += "#version 330";
+			version = true;
+		}
+		else if (words.size() >= 2 && words[0] == "#extension" && words[1] == "GL_EXT_clip_cull_distance")
+		{
+			result += "// (GL_EXT_clip_cull_distance: gl_ClipDistance is core in GLSL 3.30)";
+		}
+		else
+		{
+			result += text;
+		}
+		if (*end == '\n')
+		{
+			result += '\n';
+			++end;
+		}
+		line = end;
+	}
+	return version;
+}
+#endif
+
 bool CDriverGL3::supportVertexProgram(CVertexProgram::TProfile profile) const
 {
 	return (profile == IProgram::glsl330v) || (profile == IProgram::glsl300esv) || (profile == IProgram::nelvp) || (profile == IProgram::glsl3vi);
@@ -267,6 +443,24 @@ bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
 		nlwarning("GL3: The reads of structs out of uniform blocks in '%s' are not all rewritten: %s", src->DisplayName.c_str(), rewriteMessage.c_str());
 	s = rewrittenSource.c_str();
 #endif
+#ifndef USE_OPENGLES3
+	// A linked stage of a context whose linked programs are GLSL 3.30 (see setupDisplay)
+	std::string desktopSource;
+	if (src->Profile == linkedProfile && m_LinkedDesktopGLSL)
+	{
+		if (!rewriteLinkedStageToDesktop(s, desktopSource))
+		{
+			nlwarning("GL3: %s '%s' does not compile: its source has no '#version 300 es' line, which a source of a linked profile starts with, "
+			          "and this context compiles them as GLSL 3.30 (see driver_opengl3_program.h)",
+			    stageName, src->DisplayName.c_str());
+			program->m_CompileFailed = true;
+			return false;
+		}
+		s = desktopSource.c_str();
+	}
+#endif
+	if (m_Diagnostics & DiagnosticProgramSources)
+		logSource(stageName, src->DisplayName, s);
 	unsigned int id;
 	if (src->Profile == linkedProfile)
 	{
@@ -284,15 +478,12 @@ bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
 
 		GLint compileOk;
 		nglGetShaderiv(shader, GL_COMPILE_STATUS, &compileOk);
+		const std::string compileLog = shaderInfoLog(shader);
 		if (compileOk == 0)
 		{
-			char errorLog[1024];
-			nglGetShaderInfoLog(shader, 1024, nullptr, errorLog);
-			nlwarning("GL3: %s compile failed (pipeline stage): %s", stageName, errorLog);
-			std::vector<std::string> lines;
-			NLMISC::explode(std::string(s), std::string("\n"), lines);
-			for (std::vector<std::string>::size_type i = 0; i < lines.size(); ++i)
-				nldebug("GL3: %i: %s", (int)i, lines[i].c_str());
+			noteProgramError(NLMISC::toString("%s compile failed (pipeline stage) for '%s':", stageName, src->DisplayName.c_str()), compileLog);
+			if (!(m_Diagnostics & DiagnosticProgramSources))
+				logSource(stageName, src->DisplayName, s);
 			nglDeleteShader(shader);
 			program->m_CompileFailed = true;
 #ifdef NL_DEBUG
@@ -300,6 +491,10 @@ bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
 #endif
 			return false;
 		}
+
+		// what a compiler says of a shader it compiled: warnings, or the code it made
+		if (!compileLog.empty())
+			logInfoLog(false, NLMISC::toString("%s '%s' compiled (pipeline stage), the compiler says:", stageName, src->DisplayName.c_str()), compileLog);
 
 		id = nglCreateProgram();
 		nglAttachShader(id, shader);
@@ -316,11 +511,10 @@ bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
 
 			GLint linkOk;
 			nglGetProgramiv(id, GL_LINK_STATUS, &linkOk);
+			const std::string linkLog = programInfoLog(id);
 			if (linkOk == 0)
 			{
-				char errorLog[1024];
-				nglGetProgramInfoLog(id, 1024, nullptr, errorLog);
-				nlwarning("GL3: %s link failed (pipeline stage): %s", stageName, errorLog);
+				noteProgramError(NLMISC::toString("%s link failed (pipeline stage) for '%s':", stageName, src->DisplayName.c_str()), linkLog);
 				nglDeleteShader(shader);
 				nglDeleteProgram(id);
 				program->m_CompileFailed = true;
@@ -329,6 +523,8 @@ bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
 #endif
 				return false;
 			}
+			if (!linkLog.empty())
+				logInfoLog(false, NLMISC::toString("%s '%s' linked (pipeline stage), the linker says:", stageName, src->DisplayName.c_str()), linkLog);
 		}
 #endif
 		// NOTE: do NOT detach/delete the shader — keep it attached for later extraction
@@ -345,21 +541,20 @@ bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
 
 		GLint ok;
 		nglGetProgramiv(id, GL_LINK_STATUS, &ok);
+		const std::string programLog = programInfoLog(id);
 		if (ok == 0)
 		{
-			char errorLog[1024];
-			nglGetProgramInfoLog(id, 1024, nullptr, errorLog);
-			nlwarning("GL3: %s compile failed: %s", stageName, errorLog);
-			std::vector<std::string> lines;
-			NLMISC::explode(std::string(s), std::string("\n"), lines);
-			for (std::vector<std::string>::size_type i = 0; i < lines.size(); ++i)
-				nldebug("GL3: %i: %s", (int)i, lines[i].c_str());
+			noteProgramError(NLMISC::toString("%s compile failed for '%s':", stageName, src->DisplayName.c_str()), programLog);
+			if (!(m_Diagnostics & DiagnosticProgramSources))
+				logSource(stageName, src->DisplayName, s);
 			program->m_CompileFailed = true;
 #ifdef NL_DEBUG
 			nlerror("GL3: %s program compilation failed", stageName);
 #endif
 			return false;
 		}
+		if (!programLog.empty())
+			logInfoLog(false, NLMISC::toString("%s '%s' compiled, the compiler says:", stageName, src->DisplayName.c_str()), programLog);
 	}
 
 	// Detect nelvp-converted source early (before OnlyUBOs override).
@@ -407,6 +602,7 @@ bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
 	*it = drvInfo;
 	program->m_DrvInfo = drvInfo;
 	drvInfo->setProgramId(id);
+	drvInfo->isSeparable = (src->Profile != linkedProfile);
 
 	// Set nelvp-converted flag (detected earlier) so getUniformIndex returns
 	// constant register indices instead of querying GL uniform locations.
@@ -709,7 +905,9 @@ bool CDriverGL3::activeVertexProgram(CVertexProgram *program, bool driver)
 
 	// Insert programs have no GL program of their own — the inner variant will be
 	// activated by setupBuiltinVertexProgram. Skip the PPO stage bind here.
-	if (!drvInfo->isInsertProgram)
+	// A program of a linked profile is not separable and cannot be a stage of the pipeline
+	// (GL_INVALID_OPERATION): the program it is linked into is used for the draw instead.
+	if (!drvInfo->isInsertProgram && drvInfo->isSeparable)
 		nglUseProgramStages(ppoId, GL_VERTEX_SHADER_BIT, drvInfo->getProgramId());
 
 	if (!driver) m_UserVertexProgram = program;
@@ -795,7 +993,9 @@ bool CDriverGL3::activePixelProgram(CPixelProgram *program, bool driver)
 	}
 	CProgramDrvInfosGL3 *drvInfo = static_cast<CProgramDrvInfosGL3 *>(di);
 
-	nglUseProgramStages(ppoId, GL_FRAGMENT_SHADER_BIT, drvInfo->getProgramId());
+	// (a program of a linked profile is not separable, see activeVertexProgram)
+	if (drvInfo->isSeparable)
+		nglUseProgramStages(ppoId, GL_FRAGMENT_SHADER_BIT, drvInfo->getProgramId());
 
 	if (!driver) m_UserPixelProgram = program;
 	m_DriverPixelProgram = program;
@@ -1319,37 +1519,87 @@ bool CDriverGL3::setupBuiltinPrograms()
 	{
 		nlwarning("GL3: VP not compiled before setupBuiltinPrograms");
 		if (!compileVertexProgram(effectiveVP))
+		{
+			++m_ProgramStats.FailedDraws;
 			return false;
+		}
 	}
 	if (effectivePP && !effectivePP->m_DrvInfo)
 	{
 		nlwarning("GL3: PP not compiled before setupBuiltinPrograms");
 		if (!compilePixelProgram(effectivePP))
+		{
+			++m_ProgramStats.FailedDraws;
 			return false;
+		}
 	}
 
 	// Pure mega linked path (no user/material programs)
 	if (m_LinkedMegaShaders && m_UseMegaShaders && !effectiveVP && !effectivePP)
 	{
 		m_NelvpActiveUB = nullptr;
-		return setupMegaLinkedPrograms()
-			&& setupUniforms();
+		const bool done = setupMegaLinkedPrograms() && setupUniforms();
+		++(done ? m_ProgramStats.LinkedDraws : m_ProgramStats.FailedDraws);
+		return done;
 	}
 
 	// Try user/material linked path when at least one non-builtin program is set
+	bool unlinked = false;
 	if (m_LinkedMegaShaders && m_UseMegaShaders)
 	{
 		if (setupUserLinkedPrograms(effectiveVP, effectivePP))
-			return setupUniforms();
-		// Fall through to SSO if linking not possible
+		{
+			const bool done = setupUniforms();
+			++(done ? m_ProgramStats.LinkedDraws : m_ProgramStats.FailedDraws);
+			return done;
+		}
+		// The separable route, when both programs have a separable form: a program of a linked profile is not
+		// a stage of the pipeline, and the draw would take the stage that the draw before left there
+		unlinked = true;
+		const char *notSeparable = nullptr;
+		// a program of a linked profile is drawn with the program of its separable sources, where it has them
+		IProgram *stageVP = effectiveVP;
+		IProgram *stagePP = effectivePP;
 #ifdef USE_OPENGLES3
-		nlwarning("GL3: GLES3 unreachable: setupUserLinkedPrograms failed, no SSO fallback available");
+		notSeparable = "OpenGL ES has no separable programs";
+#else
+		if (!m_SupportSSO)
+			notSeparable = "this context has no separable programs";
+		if (!notSeparable && effectiveVP && !isSeparableProgram(effectiveVP))
+			stageVP = separableVariant(effectiveVP, true, notSeparable);
+		if (!notSeparable && effectivePP && !isSeparableProgram(effectivePP))
+			stagePP = separableVariant(effectivePP, false, notSeparable);
 #endif
+		warnUnlinked(effectiveVP, effectivePP, notSeparable);
+		if (notSeparable)
+		{
+			++m_ProgramStats.FailedDraws;
+			return false;
+		}
+		if (stageVP != effectiveVP)
+		{
+			useSeparableStage(stageVP, true);
+			effectiveVP = static_cast<CVertexProgram *>(stageVP);
+		}
+		if (stagePP != effectivePP)
+		{
+			useSeparableStage(stagePP, false);
+			effectivePP = static_cast<CPixelProgram *>(stagePP);
+		}
 	}
 
-	return setupBuiltinVertexProgram(effectiveVP, effectivePP)
-		&& setupBuiltinPixelProgram(effectivePP)
-		&& setupUniforms();
+	const bool done = setupBuiltinVertexProgram(effectiveVP, effectivePP)
+	    && setupBuiltinPixelProgram(effectivePP)
+	    && setupUniforms();
+	if (!done)
+		++m_ProgramStats.FailedDraws;
+	else if (!m_UseMegaShaders && (!effectiveVP || !effectivePP))
+		++m_ProgramStats.PerMaterialDraws; // the builtin programs generated for this material and state
+	else if (unlinked)
+		++m_ProgramStats.UnlinkedDraws;
+	else
+		++m_ProgramStats.SeparableDraws;
+	return done;
 }
 
 bool CDriverGL3::setupBuiltinVertexProgram(CVertexProgram *effectiveVP, CPixelProgram *effectivePP)
@@ -2071,6 +2321,11 @@ void CDriverGL3::setupUniforms(TProgram program)
 			uint mshIdx = p->getUniformIndex(CProgramIndex::NlMaterialShininess);
 			if (mshIdx != ~0u)
 				nglProgramUniform1f(progId, mshIdx, mat.getShininess());
+
+			// the ambient of the point and spot lights is lit with it (see megaVPGenerate)
+			uint maIdx = p->getUniformIndex(CProgramIndex::NlMaterialAmbient);
+			if (maIdx != ~0u)
+				nglProgramUniform4f(progId, maIdx, matUBO.materialAmbient[0], matUBO.materialAmbient[1], matUBO.materialAmbient[2], matUBO.materialAmbient[3]);
 		}
 	}
 	else if (m_ProgramUsesLightTableUBO[program])
@@ -2091,17 +2346,11 @@ void CDriverGL3::setupUniforms(TProgram program)
 				lightIdx = -1;
 				lightFactor = 0.0f;
 			}
-			else if (_LightTableMode)
-			{
-				// Table mode: indices and factors from setLights()
-				lightIdx = (sint32)_LightTableObjIndices[src];
-				lightFactor = _LightTableObjFactors[src];
-			}
 			else
 			{
-				// Non-table mode: trivial mapping, slot src → UBO entry src
-				lightIdx = _LightEnable[src] ? (sint32)src : -1;
-				lightFactor = 1.0f;
+				// Table mode: indices and factors from setLights(); without a table the user
+				// lights, slot src as entry src; the lightmap light during lightmap passes
+				getDrawLight(src, lightIdx, lightFactor);
 			}
 
 			// Lightmap pass > 0: zero all light factors (light added only on pass 0)
@@ -2116,6 +2365,10 @@ void CDriverGL3::setupUniforms(TProgram program)
 			if (factIdx != ~0u)
 				nglProgramUniform1f(progId, factIdx, lightFactor);
 		}
+
+		uint attIdx = p->getUniformIndex(CProgramIndex::NlAttenuationInFactors);
+		if (attIdx != ~0u)
+			nglProgramUniform1i(progId, attIdx, drawLightAttenuationInFactors() ? 1 : 0);
 
 		if (!m_ProgramUsesMaterialUBO[program])
 		{
@@ -2535,14 +2788,15 @@ CShaderProgram *CDriverGL3::linkPrograms(
 	GLint linkOk;
 	nglGetProgramiv(linkedProg, GL_LINK_STATUS, &linkOk);
 	double linkMs = NLMISC::CTime::ticksToSecond(NLMISC::CTime::getPerformanceTime() - linkStart) * 1000.0;
+	const std::string linkLog = programInfoLog(linkedProg);
 	if (linkOk == 0)
 	{
-		char errorLog[1024];
-		nglGetProgramInfoLog(linkedProg, 1024, nullptr, errorLog);
-		nlwarning("GL3: Linked program link failed: %s", errorLog);
+		noteProgramError(NLMISC::toString("Linked program link failed (VP=%s, PP=%s):", vpProg->source() ? vpProg->source()->DisplayName.c_str() : "?", ppProg->source() ? ppProg->source()->DisplayName.c_str() : "?"), linkLog);
 		nglDeleteProgram(linkedProg);
 		return nullptr;
 	}
+	if (!linkLog.empty())
+		logInfoLog(false, NLMISC::toString("Linked program (VP=%s, PP=%s), the linker says:", vpProg->source() ? vpProg->source()->DisplayName.c_str() : "?", ppProg->source() ? ppProg->source()->DisplayName.c_str() : "?"), linkLog);
 
 	nldebug("GL3: Linked user program id=%u in %.1f ms (VP=%s, PP=%s)",
 	    linkedProg, linkMs,
@@ -2609,6 +2863,7 @@ bool CDriverGL3::setupUserLinkedPrograms(CVertexProgram *vpProg, CPixelProgram *
 {
 	nlassert(vpProg || ppProg); // At least one must be set
 	nlassert(_CurrentMaterial);
+	m_UnlinkedReason = "they could not be linked";
 
 	CMaterial &mat = *_CurrentMaterial;
 	CMaterialDrvInfosGL3 *matDrv = static_cast<CMaterialDrvInfosGL3 *>((IMaterialDrvInfos *)(mat._MatDrvInfo));
@@ -2696,24 +2951,40 @@ bool CDriverGL3::setupUserLinkedPrograms(CVertexProgram *vpProg, CPixelProgram *
 		: true; // Mega PP linked=1 variants always linkable
 
 	if (!vpLinkable && !ppLinkable)
-		return false; // Neither program is linkable, fall back to SSO
+	{
+		// Neither program is linkable, fall back to SSO
+		m_UnlinkedReason = "neither program has an OpenGL ES 3.00 source";
+		return false;
+	}
 
 	// If only one side is linkable and the other is a non-mega program that's not, fall back
 	if (vpProg && !vpLinkable)
+	{
+		m_UnlinkedReason = "the vertex program has no OpenGL ES 3.00 source";
 		return false;
+	}
 	if (ppProg && !ppLinkable)
+	{
+		m_UnlinkedReason = "the pixel program has no OpenGL ES 3.00 source";
 		return false;
+	}
 
 	// --- Compile programs if needed ---
 	if (vpProg && !vpProg->m_DrvInfo)
 	{
 		if (!compileVertexProgram(vpProg))
+		{
+			m_UnlinkedReason = "the vertex program did not compile";
 			return false;
+		}
 	}
 	if (ppProg && !ppProg->m_DrvInfo)
 	{
 		if (!compilePixelProgram(ppProg))
+		{
+			m_UnlinkedReason = "the pixel program did not compile";
 			return false;
+		}
 	}
 
 	// --- Compute dimension indices ---
@@ -2752,16 +3023,34 @@ bool CDriverGL3::setupUserLinkedPrograms(CVertexProgram *vpProg, CPixelProgram *
 		// stale hwClip pairing stick across passes on desktop).
 		CProgramDrvInfosGL3 *vpDrv = static_cast<CProgramDrvInfosGL3 *>((IProgramDrvInfos *)vpProg->m_DrvInfo);
 		sp = vpDrv->InsertLinkedVPMegaPP[fogOrPpl][cube][specular][clip];
+		if (!sp && vpDrv->m_InsertLinkedVPMegaPPFailed[fogOrPpl][cube][specular][clip])
+		{
+			m_UnlinkedReason = "linking them failed";
+			return false;
+		}
 		if (!sp)
 		{
 			CVertexProgram *innerVP = vpDrv->InsertMegaVP[1][fogOrPpl][hwClip];
-			if (!innerVP || !innerVP->m_DrvInfo) return false;
+			if (!innerVP || !innerVP->m_DrvInfo)
+			{
+				m_UnlinkedReason = NLMISC::toString("the linked variant of the insert for fogOrPpl=%d, hwClip=%d did not compile", fogOrPpl, hwClip);
+				return false;
+			}
 			int ppTableUBO = fogOrPpl ? 1 : 0;
 			CPixelProgram *megaPP = m_MegaPP[1][fogOrPpl][cube][specular][ppClip][ppTableUBO][1][1][1];
-			if (!megaPP || !megaPP->m_DrvInfo) return false;
+			if (!megaPP || !megaPP->m_DrvInfo)
+			{
+				m_UnlinkedReason = "the linked combined pixel program of the pass is missing";
+				return false;
+			}
 			sp = linkPrograms(innerVP, innerVP->source()->Features,
 				megaPP, megaPP->source()->Features);
-			if (!sp) return false;
+			if (!sp)
+			{
+				vpDrv->m_InsertLinkedVPMegaPPFailed[fogOrPpl][cube][specular][clip] = true;
+				m_UnlinkedReason = "linking them failed";
+				return false;
+			}
 			vpDrv->InsertLinkedVPMegaPP[fogOrPpl][cube][specular][clip] = sp;
 		}
 	}
@@ -2771,14 +3060,28 @@ bool CDriverGL3::setupUserLinkedPrograms(CVertexProgram *vpProg, CPixelProgram *
 		// nelvp-converted programs, mega PP by ppClip — combined clip axis)
 		CProgramDrvInfosGL3 *vpDrv = static_cast<CProgramDrvInfosGL3 *>((IProgramDrvInfos *)vpProg->m_DrvInfo);
 		sp = vpDrv->LinkedVPMegaPP[fogOrPpl][cube][specular][clip];
+		if (!sp && vpDrv->m_LinkedVPMegaPPFailed[fogOrPpl][cube][specular][clip])
+		{
+			m_UnlinkedReason = "linking them failed";
+			return false;
+		}
 		if (!sp)
 		{
 			int ppTableUBO = fogOrPpl ? 1 : 0;
 			CPixelProgram *megaPP = m_MegaPP[1][fogOrPpl][cube][specular][ppClip][ppTableUBO][1][1][1];
-			if (!megaPP || !megaPP->m_DrvInfo) return false;
+			if (!megaPP || !megaPP->m_DrvInfo)
+			{
+				m_UnlinkedReason = "the linked combined pixel program of the pass is missing";
+				return false;
+			}
 			sp = linkPrograms(vpStage, vpProg->source()->Features,
 				megaPP, megaPP->source()->Features);
-			if (!sp) return false;
+			if (!sp)
+			{
+				vpDrv->m_LinkedVPMegaPPFailed[fogOrPpl][cube][specular][clip] = true;
+				m_UnlinkedReason = "linking them failed";
+				return false;
+			}
 			vpDrv->LinkedVPMegaPP[fogOrPpl][cube][specular][clip] = sp;
 		}
 	}
@@ -2787,13 +3090,27 @@ bool CDriverGL3::setupUserLinkedPrograms(CVertexProgram *vpProg, CPixelProgram *
 		// Case B: Mega VP + User/Material PP
 		CProgramDrvInfosGL3 *ppDrv = static_cast<CProgramDrvInfosGL3 *>((IProgramDrvInfos *)ppProg->m_DrvInfo);
 		sp = ppDrv->LinkedMegaVPPP[fogOrPpl][hwClip];
+		if (!sp && ppDrv->m_LinkedMegaVPPPFailed[fogOrPpl][hwClip])
+		{
+			m_UnlinkedReason = "linking them failed";
+			return false;
+		}
 		if (!sp)
 		{
 			CVertexProgram *megaVP = m_MegaVP[1][fogOrPpl][hwClip][1][1][1][1];
-			if (!megaVP || !megaVP->m_DrvInfo) return false;
+			if (!megaVP || !megaVP->m_DrvInfo)
+			{
+				m_UnlinkedReason = "the linked combined vertex program of the pass is missing";
+				return false;
+			}
 			sp = linkPrograms(megaVP, megaVP->source()->Features,
 				ppProg, ppProg->source()->Features);
-			if (!sp) return false;
+			if (!sp)
+			{
+				ppDrv->m_LinkedMegaVPPPFailed[fogOrPpl][hwClip] = true;
+				m_UnlinkedReason = "linking them failed";
+				return false;
+			}
 			ppDrv->LinkedMegaVPPP[fogOrPpl][hwClip] = sp;
 		}
 	}
@@ -2807,12 +3124,22 @@ bool CDriverGL3::setupUserLinkedPrograms(CVertexProgram *vpProg, CPixelProgram *
 		if (it != vpDrv->LinkedUserVPPP[clip].end())
 		{
 			sp = it->second;
+			if (!sp)
+			{
+				m_UnlinkedReason = "linking them failed";
+				return false;
+			}
 		}
 		else
 		{
 			sp = linkPrograms(vpStage, vpProg->source()->Features,
 				ppProg, ppProg->source()->Features);
-			if (!sp) return false;
+			if (!sp)
+			{
+				vpDrv->LinkedUserVPPP[clip][ppDrv] = nullptr;
+				m_UnlinkedReason = "linking them failed";
+				return false;
+			}
 			vpDrv->LinkedUserVPPP[clip][ppDrv] = sp;
 		}
 	}
@@ -2873,6 +3200,135 @@ bool CDriverGL3::setupUserLinkedPrograms(CVertexProgram *vpProg, CPixelProgram *
 	return true;
 }
 
+bool CDriverGL3::isSeparableProgram(IProgram *program)
+{
+	if (!program || !program->m_DrvInfo)
+		return false;
+	const CProgramDrvInfosGL3 *drvInfo = static_cast<const CProgramDrvInfosGL3 *>((const IProgramDrvInfos *)program->m_DrvInfo);
+	// an insert is spliced into the separable combined vertex program
+	return drvInfo->isSeparable || drvInfo->isInsertProgram;
+}
+
+IProgram *CDriverGL3::separableVariant(IProgram *program, bool vertex, const char *&why)
+{
+	CProgramDrvInfosGL3 *info = program->m_DrvInfo ? static_cast<CProgramDrvInfosGL3 *>((IProgramDrvInfos *)program->m_DrvInfo) : nullptr;
+	const char *none = vertex ? "the vertex program is of a linked profile and has no separable source"
+	                          : "the pixel program is of a linked profile and has no separable source";
+	if (!info)
+	{
+		why = none;
+		return nullptr;
+	}
+	if (!info->m_SeparableVariantTried)
+	{
+		info->m_SeparableVariantTried = true;
+		const IProgram::TProfile profile = vertex ? IProgram::glsl330v : IProgram::glsl330f;
+		NLMISC::CSmartPtr<IProgram> variant;
+		if (vertex)
+			variant = new CVertexProgram();
+		else
+			variant = new CPixelProgram();
+		bool sources = false;
+		for (int i = 0; i < program->getSourceNb(); ++i)
+		{
+			if (program->getSource(i)->Profile == profile)
+			{
+				variant->addSource(program->getSource(i));
+				sources = true;
+			}
+		}
+		const bool compiled = sources
+		    && (vertex ? compileVertexProgram(static_cast<CVertexProgram *>((IProgram *)variant))
+		               : compilePixelProgram(static_cast<CPixelProgram *>((IProgram *)variant)));
+		// the uniforms of the program of the user are set on the program of its linked profile, whose uniforms are
+		// in uniform blocks (compileProgram): a separable source with uniforms of its own would draw without them
+		if (compiled && (variant->features().NoUniforms || variant->features().OnlyUBOs))
+			info->m_SeparableVariant = variant;
+		else if (compiled)
+			nlwarning("GL3: The separable source of '%s' has uniforms outside the uniform blocks, which are set for its linked "
+			          "source: it is not drawn with it",
+			    program->source() ? program->source()->DisplayName.c_str() : "a program");
+	}
+	if (!info->m_SeparableVariant)
+		why = none;
+	return info->m_SeparableVariant;
+}
+
+void CDriverGL3::useSeparableStage(IProgram *program, bool vertex)
+{
+	// the pipeline again, after a linked program
+	if (!m_PPOBound)
+	{
+		_DriverGLStates.forceUseProgram(0);
+		_DriverGLStates.forceBindProgramPipeline(ppoId);
+		m_PPOBound = true;
+		m_DriverShaderProgram = nullptr;
+	}
+	CProgramDrvInfosGL3 *info = static_cast<CProgramDrvInfosGL3 *>((IProgramDrvInfos *)program->m_DrvInfo);
+	nglUseProgramStages(ppoId, vertex ? GL_VERTEX_SHADER_BIT : GL_FRAGMENT_SHADER_BIT, info->getProgramId());
+	// the stage the pipeline has; the program of the user stays the one the user set
+	if (vertex)
+		m_DriverVertexProgram = static_cast<CVertexProgram *>(program);
+	else
+		m_DriverPixelProgram = static_cast<CPixelProgram *>(program);
+}
+
+void CDriverGL3::warnUnlinked(CVertexProgram *vpProg, CPixelProgram *ppProg, const char *notSeparable)
+{
+	// once for each pair: this is called for every draw of the pair. The pair is known by the driver infos of its
+	// programs, which tell the driver when they go (forgetProgram)
+	const void *vpKey = vpProg ? (vpProg->m_DrvInfo ? (const void *)(const IProgramDrvInfos *)vpProg->m_DrvInfo : (const void *)vpProg) : nullptr;
+	const void *ppKey = ppProg ? (ppProg->m_DrvInfo ? (const void *)(const IProgramDrvInfos *)ppProg->m_DrvInfo : (const void *)ppProg) : nullptr;
+	if (!m_UnlinkedWarned.insert(TProgramPair(vpKey, ppKey)).second)
+		return;
+	const char *vpName = vpProg ? (vpProg->source() ? vpProg->source()->DisplayName.c_str() : "a vertex program") : "the combined vertex program";
+	const char *ppName = ppProg ? (ppProg->source() ? ppProg->source()->DisplayName.c_str() : "a pixel program") : "the combined pixel program";
+	if (notSeparable)
+	{
+		nlwarning("GL3: The programs '%s' and '%s' are not drawn: they are not linked (%s), and %s", vpName, ppName,
+		    m_UnlinkedReason.c_str(), notSeparable);
+	}
+	else
+	{
+		nlwarning("GL3: The programs '%s' and '%s' are not linked and are drawn as separable programs: %s", vpName, ppName,
+		    m_UnlinkedReason.c_str());
+	}
+}
+
+void CDriverGL3::forgetProgram(CProgramDrvInfosGL3 *drvInfo)
+{
+	const void *programKey = (const IProgramDrvInfos *)drvInfo;
+	for (std::set<TProgramPair>::iterator it = m_UnlinkedWarned.begin(); it != m_UnlinkedWarned.end();)
+	{
+		if (it->first == programKey || it->second == programKey)
+			m_UnlinkedWarned.erase(it++);
+		else
+			++it;
+	}
+	// Every program info of the driver is one of this driver's (compileProgram, compileInsertVertexProgram,
+	// linkPrograms). An info whose destructor runs is passed by: it has let go of what it held, and its members go
+	// after its destructor. The linked programs taken out go after the walk: as they go, their infos have the
+	// driver forget them, which walks the infos again.
+	std::vector<NLMISC::CSmartPtr<CShaderProgram> > released;
+	for (ItGPUPrgDrvInfoPtrList it = _GPUPrgDrvInfos.begin(); it != _GPUPrgDrvInfos.end(); ++it)
+	{
+		if (!*it || *it == programKey)
+			continue;
+		CProgramDrvInfosGL3 *other = static_cast<CProgramDrvInfosGL3 *>(*it);
+		if (other->m_Destroying)
+			continue;
+		for (uint clip = 0; clip < 2; ++clip)
+		{
+			std::map<CProgramDrvInfosGL3 *, NLMISC::CSmartPtr<CShaderProgram> >::iterator pair = other->LinkedUserVPPP[clip].find(drvInfo);
+			if (pair == other->LinkedUserVPPP[clip].end())
+				continue;
+			if (pair->second)
+				released.push_back(pair->second);
+			other->LinkedUserVPPP[clip].erase(pair);
+		}
+	}
+}
+
 bool CDriverGL3::initMegaLinkedPrograms()
 {
 	// Linked shader programs are always fully UBO-backed.
@@ -2919,7 +3375,14 @@ bool CDriverGL3::initMegaLinkedPrograms()
 						// ppClip only valid when fogOrPpl (needs ecPos varying)
 						if (ppClip && !fogOrPpl)
 							continue;
-						if (ppClip && !m_PPClipPlanes) continue;
+						// one way of clipping at a time
+						if (ppClip && hwClip)
+							continue;
+						// ppClip is never selected when the vertex programs clip, but is linked for
+						// IDriver::DiagnosticAllPrograms
+						const bool used = !(ppClip && !m_PPClipPlanes);
+						if (!used && !m_BuildUnusedPrograms)
+							continue;
 
 						// Get linked=1 VP and PP single-stage programs.
 						// PP tableUBO folds to 0 when !fogOrPpl (no lighting code).
@@ -2927,17 +3390,34 @@ bool CDriverGL3::initMegaLinkedPrograms()
 						CVertexProgram *vpProg = m_MegaVP[1][fogOrPpl][hwClip][tableUBO][cameraUBO][objectUBO][materialUBO];
 						CPixelProgram *ppProg = m_MegaPP[1][fogOrPpl][cube][specular][ppClip][ppTableUBO][cameraUBO][objectUBO][materialUBO];
 
+						// (a program that is not selected may have been left out, see initMegaPixelPrograms)
+						if ((!vpProg || !ppProg) && !used)
+							continue;
 						if (!vpProg || !ppProg)
 						{
-							nlwarning("GL3: Missing mega program (vpProg=%p, ppProg=%p) for linked pipeline (fogOrPpl=%d, hwClip=%d, cube=%d, specular=%d, ppClip=%d)", (void *)vpProg, (void *)ppProg, fogOrPpl, hwClip, cube, specular, ppClip);
+							m_CombinedProgramName = NLMISC::toString("linked pair (fogOrPpl=%d, hwClip=%d, cube=%d, specular=%d, ppClip=%d)", fogOrPpl, hwClip, cube, specular, ppClip);
+							m_CombinedProgramError = NLMISC::toString("no %s program to link", vpProg ? "pixel" : "vertex");
 							return false;
 						}
 
-						CShaderProgram *sp = linkPrograms(vpProg, vpProg->source()->Features,
-							ppProg, ppProg->source()->Features);
+						m_LastProgramError.clear();
+						// IDriver::DiagnosticFailLinkedProgram: the first pair this context selects does not link,
+						// as if its linker refused it
+						const bool madeToFail = used && (m_Diagnostics & DiagnosticFailLinkedProgram) != 0;
+						CShaderProgram *sp = nullptr;
+						if (madeToFail)
+							m_LastProgramError = "made to fail by the diagnostics of the driver (IDriver::DiagnosticFailLinkedProgram)";
+						else
+							sp = linkPrograms(vpProg, vpProg->source()->Features, ppProg, ppProg->source()->Features);
 						if (!sp)
 						{
-							nlwarning("GL3: Failed to link mega program (fogOrPpl=%d, hwClip=%d, cube=%d, specular=%d, ppClip=%d)", fogOrPpl, hwClip, cube, specular, ppClip);
+							if (!used)
+							{
+								nlwarning("GL3: Failed to link mega program (fogOrPpl=%d, hwClip=%d, cube=%d, specular=%d, ppClip=%d), a pair this context never selects: left out", fogOrPpl, hwClip, cube, specular, ppClip);
+								continue;
+							}
+							m_CombinedProgramName = NLMISC::toString("linked pair (fogOrPpl=%d, hwClip=%d, cube=%d, specular=%d, ppClip=%d)", fogOrPpl, hwClip, cube, specular, ppClip);
+							m_CombinedProgramError = m_LastProgramError.empty() ? std::string("they did not link") : m_LastProgramError;
 							return false;
 						}
 #ifdef __EMSCRIPTEN__
@@ -3042,6 +3522,32 @@ bool CDriverGL3::setupMegaLinkedPrograms()
 	return true;
 }
 
+bool CDriverGL3::supportESShaderClipDistance(std::string &log)
+{
+	// "require" makes a missing extension a compile error (OpenGL ES Shading Language 3.00, 3.5),
+	// where "enable" would only warn and leave gl_ClipDistance undeclared
+	static const char *const s_Source = "#version 300 es\n"
+	                                    "#extension GL_EXT_clip_cull_distance : require\n"
+	                                    "void main()\n"
+	                                    "{\n"
+	                                    "\tgl_Position = vec4(0.0, 0.0, 0.0, 1.0);\n"
+	                                    "\tgl_ClipDistance[0] = 1.0;\n"
+	                                    "}\n";
+	GLuint shader = nglCreateShader(GL_VERTEX_SHADER);
+	if (shader == 0)
+		return false;
+	const char *source = s_Source;
+	nglShaderSource(shader, 1, &source, nullptr);
+	nglCompileShader(shader);
+	GLint compiled = 0;
+	nglGetShaderiv(shader, GL_COMPILE_STATUS, &compiled);
+	log = shaderInfoLog(shader);
+	while (!log.empty() && (log[log.size() - 1] == '\n' || log[log.size() - 1] == '\r' || log[log.size() - 1] == ' '))
+		log.resize(log.size() - 1);
+	nglDeleteShader(shader);
+	return compiled != 0;
+}
+
 bool CDriverGL3::initProgramPipeline()
 {
 	ppoId = 0;
@@ -3065,6 +3571,9 @@ bool CDriverGL3::initProgramPipeline()
 CProgramDrvInfosGL3::CProgramDrvInfosGL3(CDriverGL3 *drv, ItGPUPrgDrvInfoPtrList it) :
 IProgramDrvInfos(drv, it)
 {
+	m_Owner = drv;
+	m_Destroying = false;
+	m_SeparableVariantTried = false;
 	programId = 0;
 	lightTableBlockIndex = GL_INVALID_INDEX;
 	cameraBlockIndex = GL_INVALID_INDEX;
@@ -3076,12 +3585,67 @@ IProgramDrvInfos(drv, it)
 #endif
 	isNelvpConverted = false;
 	isInsertProgram = false;
+	isSeparable = false;
+	memset(m_LinkedVPMegaPPFailed, 0, sizeof(m_LinkedVPMegaPPFailed));
+	memset(m_LinkedMegaVPPPFailed, 0, sizeof(m_LinkedMegaVPPPFailed));
+	memset(m_InsertLinkedVPMegaPPFailed, 0, sizeof(m_InsertLinkedVPMegaPPFailed));
 }
 
 CProgramDrvInfosGL3::~CProgramDrvInfosGL3()
 {
+	// The programs this info holds are let go of while it is whole: the info of a linked program that goes with
+	// them has the driver forget it, and the driver walks its infos then, this one too until the base class
+	// takes it out of the list. From here on the driver passes this one by.
+	m_Destroying = true;
+	releaseHeldPrograms();
+	if (m_Owner)
+		m_Owner->forgetProgram(this);
 	// FIXME GL3: Is this not released?!
 	programId = 0;
+}
+
+void CProgramDrvInfosGL3::releaseHeldPrograms()
+{
+	// Into locals first, the members empty: what the programs do as they go finds nothing of them in this info
+	std::vector<NLMISC::CSmartPtr<CShaderProgram> > linked;
+	std::vector<NLMISC::CSmartPtr<CVertexProgram> > variants;
+	std::map<CProgramDrvInfosGL3 *, NLMISC::CSmartPtr<CShaderProgram> > userPairs[2];
+	for (uint clip = 0; clip < 2; ++clip)
+		userPairs[clip].swap(LinkedUserVPPP[clip]);
+	for (uint i = 0; i < sizeof(LinkedVPMegaPP) / sizeof(LinkedVPMegaPP[0][0][0][0]); ++i)
+	{
+		NLMISC::CSmartPtr<CShaderProgram> &p = (&LinkedVPMegaPP[0][0][0][0])[i];
+		if (p)
+			linked.push_back(p);
+		p = nullptr;
+	}
+	for (uint i = 0; i < sizeof(LinkedMegaVPPP) / sizeof(LinkedMegaVPPP[0][0]); ++i)
+	{
+		NLMISC::CSmartPtr<CShaderProgram> &p = (&LinkedMegaVPPP[0][0])[i];
+		if (p)
+			linked.push_back(p);
+		p = nullptr;
+	}
+	for (uint i = 0; i < sizeof(InsertLinkedVPMegaPP) / sizeof(InsertLinkedVPMegaPP[0][0][0][0]); ++i)
+	{
+		NLMISC::CSmartPtr<CShaderProgram> &p = (&InsertLinkedVPMegaPP[0][0][0][0])[i];
+		if (p)
+			linked.push_back(p);
+		p = nullptr;
+	}
+	for (uint i = 0; i < sizeof(InsertMegaVP) / sizeof(InsertMegaVP[0][0][0]); ++i)
+	{
+		NLMISC::CSmartPtr<CVertexProgram> &p = (&InsertMegaVP[0][0][0])[i];
+		if (p)
+			variants.push_back(p);
+		p = nullptr;
+	}
+	if (NelvpClipVP)
+		variants.push_back(NelvpClipVP);
+	NelvpClipVP = nullptr;
+	NLMISC::CSmartPtr<IProgram> separable = m_SeparableVariant;
+	m_SeparableVariant = nullptr;
+	// and they go here, the info still whole
 }
 
 uint CProgramDrvInfosGL3::getUniformIndex(const char *name) const
@@ -3111,6 +3675,12 @@ uint CProgramDrvInfosGL3::getUniformIndex(const char *name) const
 		// glGetUniformLocation on an unlinked program is invalid.
 		return ~0;
 	}
+
+	// An insert has no GL program of its own (compileInsertVertexProgram): its data comes in the
+	// uniform blocks of the vertex program it is spliced into. Looking a name up in program 0 is an
+	// INVALID_VALUE error.
+	if (isInsertProgram)
+		return ~0;
 
 	int idx = nglGetUniformLocation(programId, name);
 	if (idx == -1)

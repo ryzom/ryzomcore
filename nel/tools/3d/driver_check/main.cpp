@@ -215,7 +215,7 @@ double drawFrame(IDriver *drv, CScene &scene, uint width, uint height, uint perP
 		indices[i] = (sint16)i;
 		factors[i] = 255;
 	}
-	drv->setLights(indices, factors, LightCount, perPixelLights, CRGBA(20, 20, 25));
+	drv->setLights(indices, factors, LightCount, perPixelLights, CRGBA(20, 20, 25), false);
 
 	CMatrix sphereModel;
 	sphereModel.identity();

@@ -250,6 +250,7 @@ void megaPPGenerate(std::string &result, bool fogOrPpl, int cube, bool specular,
 					ss << "uniform int nlLightIndex" << i << ";" << std::endl;
 					ss << "uniform float nlLightFactor" << i << ";" << std::endl;
 				}
+				ss << "uniform int nlAttenuationInFactors;" << std::endl;
 			}
 			if (!materialUBO)
 			{
@@ -415,7 +416,8 @@ void megaPPGenerate(std::string &result, bool fogOrPpl, int cube, bool specular,
 		ss << "    attnFactor = 1.0 / (constAttn + linAttn * d + quadAttn * d * d);" << std::endl;
 		ss << "    if (lightMode == " << (int)CLight::SpotLight << ") {" << std::endl;
 		ss << "      float sd = dot(-lightDir, normalize(spotDir));" << std::endl;
-		ss << "      attnFactor *= (sd >= spotCutoff) ? pow(sd, spotExp) : 0.0;" << std::endl;
+		// the spot factor of fixed-function OpenGL, max(dot, 0) ^ exponent (see megaVPGenerate)
+		ss << "      attnFactor *= (sd >= spotCutoff) ? (spotExp > 0.0 ? pow(max(sd, 0.0), spotExp) : 1.0) : 0.0;" << std::endl;
 		ss << "    }" << std::endl;
 		ss << "  }" << std::endl;
 		ss << "  float diff = max(0.0, dot(lightDir, wsNormal));" << std::endl;
@@ -465,7 +467,9 @@ void megaPPGenerate(std::string &result, bool fogOrPpl, int cube, bool specular,
 
 		if (tableUBO)
 		{
-			// Table PPL: light data from nlLights[idx] UBO
+			// Table PPL: light data from nlLights[idx] UBO. The factors may hold the attenuation of the
+			// point and spot lights by distance and cone: then they are lit as point lights without attenuation
+			ss << "    bool attInFactors = nlAttenuationInFactors != 0;" << std::endl;
 			for (int i = 0; i < NL_OPENGL3_MAX_LIGHT; ++i)
 			{
 				const char *idxAccess = objectUBO ? s_LightIdxAccess[i] : nullptr;
@@ -482,11 +486,17 @@ void megaPPGenerate(std::string &result, bool fogOrPpl, int cube, bool specular,
 					ss << "        float factor = " << facAccess << ";" << std::endl;
 				else
 					ss << "        float factor = nlLightFactor" << i << ";" << std::endl;
-				ss << "        computeLightPP(li.mode, li.dirOrPos," << std::endl;
+				ss << "        int mode = li.mode;" << std::endl;
+				ss << "        vec3 attn = vec3(li.constAttn, li.linAttn, li.quadAttn);" << std::endl;
+				ss << "        if (attInFactors && mode != " << (int)CLight::DirectionalLight << ") {" << std::endl;
+				ss << "          mode = " << (int)CLight::PointLight << ";" << std::endl;
+				ss << "          attn = vec3(1.0, 0.0, 0.0);" << std::endl;
+				ss << "        }" << std::endl;
+				ss << "        computeLightPP(mode, li.dirOrPos," << std::endl;
 				ss << "          li.diffuse * factor * pplMatDiff," << std::endl;
 				ss << "          li.specular * factor * " << matSpecStr << "," << std::endl;
 				ss << "          " << matShinStr << "," << std::endl;
-				ss << "          li.constAttn, li.linAttn, li.quadAttn," << std::endl;
+				ss << "          attn.x, attn.y, attn.z," << std::endl;
 				ss << "          li.spotDir, li.spotCutoff, li.spotExp," << std::endl;
 				ss << "          wsNormal, wsPos, eyeDir, pzbCameraPos," << std::endl;
 				ss << "          pplDiff, pplSpecAccum);" << std::endl;
@@ -558,8 +568,10 @@ void megaPPGenerate(std::string &result, bool fogOrPpl, int cube, bool specular,
 				else
 					ss << "      tc = texCoord0.st;" << std::endl;
 				ss << "    } else {" << std::endl;
-				// Non-lightmap: use texCoordN, fallback to texCoord0
-				ss << "      tc = ((nlVertexFormat & NL_PP_TEXCOORD" << std::min(i, (int)IDRV_MAT_MAXTEXTURES - 1) << "_FLAG) != 0) ? texCoord" << i << ".st : texCoord0.st;" << std::endl;
+				// Non-lightmap: the coordinates of the stage, as the vertex program gives them: those the stage is
+				// routed to, or generated, or for a vertex buffer without them the default (0, 0, 0, 1) through the
+				// texture matrix, as the fixed function texture units of legacy OpenGL and Direct3D have them
+				ss << "      tc = texCoord" << i << ".st;" << std::endl;
 				ss << "    }" << std::endl;
 			}
 		}
@@ -613,7 +625,7 @@ void megaPPGenerate(std::string &result, bool fogOrPpl, int cube, bool specular,
 		ss << "      if (prevEMBM) {" << std::endl;
 		if (i < IDRV_MAT_MAXTEXTURES)
 		{
-			ss << "        vec2 rtc = ((nlVertexFormat & NL_PP_TEXCOORD" << i << "_FLAG) != 0) ? texCoord" << i << ".st : texCoord0.st;" << std::endl;
+			ss << "        vec2 rtc = texCoord" << i << ".st;" << std::endl;
 		}
 		else
 		{
@@ -735,11 +747,11 @@ bool CDriverGL3::initMegaPixelPrograms()
 				if (tableUBO && !fogOrPpl) continue;
 				if (objectUBO && !cameraUBO) continue;
 				if (objectUBO && !tableUBO && fogOrPpl) continue;
+				if (linked && (tableUBO != (fogOrPpl ? 1 : 0) || !cameraUBO || !objectUBO || !materialUBO)) continue;
 				if (!m_BuildUnusedPrograms)
 				{
 					if (ppClip && !m_PPClipPlanes) continue;
-					if (linked) { if (tableUBO != (fogOrPpl ? 1 : 0) || !cameraUBO || !objectUBO || !materialUBO) continue; }
-					else { if (tableUBO != (fogOrPpl ? activeTableUBO : 0) || cameraUBO != activeCameraUBO || objectUBO != activeObjectUBO || materialUBO != activeMaterialUBO) continue; }
+					if (!linked && (tableUBO != (fogOrPpl ? activeTableUBO : 0) || cameraUBO != activeCameraUBO || objectUBO != activeObjectUBO || materialUBO != activeMaterialUBO)) continue;
 				}
 				ppCount++;
 			}
@@ -789,28 +801,19 @@ bool CDriverGL3::initMegaPixelPrograms()
 										if (objectUBO && !tableUBO && fogOrPpl)
 											continue;
 
-										// Skip variants that won't be selected at runtime
-										if (!m_BuildUnusedPrograms)
-										{
-											// ppClip=1 is never selected when m_PPClipPlanes is off
-											if (ppClip && !m_PPClipPlanes) continue;
-											if (linked)
-											{
-												// Linked programs are always fully UBO-backed;
-												// ensure the all-UBO variant is built.
-												// tableUBO folds to 0 when !fogOrPpl (no lighting code).
-												if (tableUBO != (fogOrPpl ? 1 : 0)) continue;
-												if (!cameraUBO || !objectUBO || !materialUBO) continue;
-											}
-											else
-											{
-												// tableUBO folds to 0 when !fogOrPpl (no lighting code).
-												if (tableUBO != (fogOrPpl ? activeTableUBO : 0)) continue;
-												if (cameraUBO != activeCameraUBO) continue;
-												if (objectUBO != activeObjectUBO) continue;
-												if (materialUBO != activeMaterialUBO) continue;
-											}
-										}
+										// Linked programs are always fully UBO-backed: a variant with
+										// other uniforms cannot be one (compileProgram refuses it).
+										// tableUBO folds to 0 when !fogOrPpl (no lighting code).
+										if (linked && (tableUBO != (fogOrPpl ? 1 : 0) || !cameraUBO || !objectUBO || !materialUBO))
+											continue;
+
+										// Skip variants that won't be selected at runtime, unless all
+										// are built (IDriver::DiagnosticAllPrograms)
+										// ppClip=1 is never selected when m_PPClipPlanes is off
+										const bool used = !(ppClip && !m_PPClipPlanes)
+										    && (linked || (tableUBO == (fogOrPpl ? activeTableUBO : 0) && cameraUBO == activeCameraUBO && objectUBO == activeObjectUBO && materialUBO == activeMaterialUBO));
+										if (!used && !m_BuildUnusedPrograms)
+											continue;
 
 										std::string result;
 										megaPPGenerate(result, fogOrPpl != 0, cube, specular != 0, ppClip != 0, tableUBO != 0, cameraUBO != 0, objectUBO != 0, materialUBO != 0, linked != 0);
@@ -828,9 +831,17 @@ bool CDriverGL3::initMegaPixelPrograms()
 
 										nldebug("GL3: Compile '%s'", src->DisplayName.c_str());
 
+										m_LastProgramError.clear();
 										if (!compilePixelProgram(pp))
 										{
-											nlwarning("GL3: Mega PP compilation failed (%s)", src->DisplayName.c_str());
+											if (!used)
+											{
+												nlwarning("GL3: Mega PP compilation failed (%s), a variant this context never selects: left out", src->DisplayName.c_str());
+												delete pp;
+												continue;
+											}
+											m_CombinedProgramName = src->DisplayName;
+											m_CombinedProgramError = m_LastProgramError.empty() ? (src->DisplayName + " was refused before it was compiled (see the log above)") : m_LastProgramError;
 											delete pp;
 											return false;
 										}
@@ -904,8 +915,14 @@ bool CDriverGL3::setupMegaPixelProgram()
 	m_ProgramUsesObjectUBO[PixelProgram] = objectUBO;
 	m_ProgramUsesMaterialUBO[PixelProgram] = materialUBO;
 
+	// The separable variant: setupDisplay built every one the context selects, or refused the display
 	CPixelProgram *pp = m_MegaPP[0][fogOrPpl][cube][specular][ppClip][tableUBO][cameraUBO][objectUBO][materialUBO];
-	nlassert(pp);
+	if (!pp)
+	{
+		warnMissingMegaProgram(NLMISC::toString("Mega PP (linked=0, fogOrPpl=%d, cube=%d, spec=%d, ppClip=%d, tableUBO=%d, cam=%d, obj=%d, mat=%d)",
+		    fogOrPpl, cube, specular, ppClip, tableUBO, cameraUBO, objectUBO, materialUBO));
+		return false;
+	}
 
 	if (!activePixelProgram(pp, true))
 		return false;
