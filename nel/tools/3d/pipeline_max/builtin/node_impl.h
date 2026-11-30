@@ -121,8 +121,8 @@ public:
 	/// Whether setMaterial can give the node this material (NULL: take its material away), with the
 	/// reason when not: the node stores a reference chunk with a place for slot 3 (the sparse form, or
 	/// a flat array that has the slot), it does not show an XRef object, neither its material nor the new
-	/// one is an XRef material (those come from another file), and the material is a material object of
-	/// the same scene
+	/// one is an XRef material (those come from another file), slot 3 holds nothing or a material, and the
+	/// material is a material object of the same scene
 	bool canSetMaterial(const CReferenceMaker *material, std::string &why) const;
 	/// The object of the node (reference 1), through the modifier wrappers, is an XRef object
 	bool showsXRefObject() const;

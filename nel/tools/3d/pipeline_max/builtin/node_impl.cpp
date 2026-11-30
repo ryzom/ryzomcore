@@ -262,6 +262,12 @@ bool CNodeImpl::canSetMaterial(const CReferenceMaker *material, std::string &why
 		why = "the node's material is an XRef material, held by another file";
 		return false;
 	}
+	if (this->material() && this->material()->classDesc()->superClassId() != PMB_NODE_SCLASS_MATERIAL)
+	{
+		why = NLMISC::toString("slot %u of the node's references holds an object that is not a material (superclass 0x%x)", MaterialReference,
+		    (uint32)this->material()->classDesc()->superClassId());
+		return false;
+	}
 	if (!material) return true;
 	uint32 index;
 	if (material->classDesc()->superClassId() != PMB_NODE_SCLASS_MATERIAL)
