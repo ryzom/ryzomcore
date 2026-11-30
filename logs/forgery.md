@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-11-30 — 🐛 Export: no more crash exporting skinned glTF (.glb/.gltf), Forgery 4.29.4
+
+Exporting a skinned scene (the assembled creature, or a skinned shape) to `.glb`/`.gltf` killed Patina with a native
+crash (segfault or `munmap_chunk(): invalid pointer`) inside `assimp_py.export_file`; `.fbx` and `.dae` were fine.
+Cause: a render pass (one material) receives the shape's FULL vertex buffer, but its faces only use a subset of it
+(for example 214 of 700 vertices), and bones carry weights on the unused vertices, which assimp's glTF exporter does not
+survive. `_assimp_mesh_from_geometry()` (`shape_export.py`) now keeps only the vertices referenced by the faces when the
+mesh has bones: the indices are remapped, positions, normals and UVs are sliced, bone vertex ids are remapped, weights
+on dropped vertices are removed and bones left without a vertex are dropped. Meshes without bones are unchanged.
+Checked by replaying the real scene through `assimp_py` outside Patina: every mesh crashed without the compaction and
+none with it. `docs/shape_export.md` describes it.
+
 ## 2026-11-30 — 🐛 Export: fix exporting a skinned shape with a default transform (no more 'vertex_buffer' error), Forgery 4.29.3
 
 Exporting a `MeshMRMSkinned` shape (for example `tr_hof_armor00_gilet.shape`) whose default position, pivot, rotation or

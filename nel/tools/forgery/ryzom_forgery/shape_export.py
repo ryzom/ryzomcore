@@ -208,6 +208,36 @@ def _assimp_mesh_from_geometry(name, vertex_buffer, indices, material_index, bon
 	positions = vertex_buffer.channels.get("Position") or []
 	normals = vertex_buffer.channels.get("Normal")
 	texcoords = vertex_buffer.channels.get("TexCoord0")
+	indices = list(indices)
+
+	if bones and indices:
+		# Skinned meshes only: a render pass receives the shape's FULL vertex
+		# buffer but its faces reference only a subset of it, while the bones
+		# carry weights on the unreferenced vertices too -- assimp_py's glTF
+		# exporter then segfaults / corrupts the heap. Keep only the vertices
+		# the faces use (ascending old order), remap indices and bone
+		# vertex_ids, drop the weights of dropped vertices and the bones left
+		# without any vertex. See docs/shape_export.md.
+		used = sorted(set(indices))
+		remap = {old: new for new, old in enumerate(used)}
+		indices = [remap[i] for i in indices]
+		positions = [positions[i] for i in used]
+		if normals:
+			normals = [normals[i] for i in used]
+		if texcoords:
+			texcoords = [texcoords[i] for i in used]
+		compact_bones = []
+		for bone in bones:
+			new_ids = []
+			new_weights = []
+			for vertex_id, weight in zip(list(bone.vertex_ids), list(bone.weights)):
+				new_id = remap.get(vertex_id)
+				if new_id is not None:
+					new_ids.append(new_id)
+					new_weights.append(weight)
+			if new_ids:
+				compact_bones.append(assimp_py.Bone(bone.name, bone.offset_matrix, new_ids, new_weights))
+		bones = compact_bones or None
 
 	if convert_to_yup:
 		positions = [_zup_to_yup(p) for p in positions]
@@ -231,7 +261,7 @@ def _assimp_mesh_from_geometry(name, vertex_buffer, indices, material_index, bon
 		num_uv_components = [2]
 
 	return assimp_py.Mesh(
-		name, flat_vertices, list(indices),
+		name, flat_vertices, indices,
 		normals=flat_normals, tangents=None, bitangents=None,
 		colors=None, texcoords=texcoords_arg, num_uv_components=num_uv_components,
 		bones=bones, material_index=material_index,
