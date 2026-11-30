@@ -91,6 +91,8 @@
 #include "../pipeline_max/builtin/i_node.h"
 #include "../pipeline_max/storage_array.h"
 #include "../pipeline_max/builtin/bitmap_tex.h"
+#include "../pipeline_max/builtin/nel_mtl.h"
+#include "../pipeline_max/builtin/std_mat_2.h"
 
 #include "mtl_tests.h"
 
@@ -2337,6 +2339,23 @@ static int writeFormsSurvey(CStorageOleIn &in, CSceneClassRegistry *reg)
 				++counts[5][1];
 				std::cout << "WF keys " << why << "\n";
 			}
+		}
+		// The maps of a NeL material's Standard delegate the script mirrors: the ambient map holding the
+		// diffuse map's texmap, a specular map
+		if (BUILTIN::CNelMaterial *nel = dynamic_cast<BUILTIN::CNelMaterial *>(obj))
+		{
+			BUILTIN::CStdMat2 *del = nel->standardDelegate();
+			bool enabled[3] = { false, false, false }, mask[3] = { false, false, false };
+			CSceneClass *texmap[3] = { nullptr, nullptr, nullptr };
+			BUILTIN::CReferenceMaker *ref[3] = { nullptr, nullptr, nullptr };
+			bool stored = del != nullptr;
+			for (uint m = 0; m < 3 && stored; ++m)
+				stored = del->mapState(m, enabled[m], texmap[m], ref[m], mask[m]);
+			std::cout << "DELEGATE " << (del ? (stored ? "stored" : "other-layout") : "none");
+			if (stored)
+				std::cout << " ambient-is-diffuse=" << (texmap[1] && texmap[0] == texmap[1] ? 1 : 0) << " specular=" << (texmap[2] ? 1 : 0)
+				          << " diffuse=" << (texmap[1] ? 1 : 0);
+			std::cout << "\n";
 		}
 	}
 	std::cout << "WRITEFORMS version=0x" << std::hex << scene.version() << std::dec;
