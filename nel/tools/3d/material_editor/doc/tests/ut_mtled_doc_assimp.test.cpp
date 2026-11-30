@@ -433,6 +433,40 @@ TEST_F(CUTMtledDocAssimp, NamesThatDifferOnlyByLetterCase)
 	EXPECT_EQ(before, fileText(m_Sidecar));
 }
 
+/// A node with meshes the import cannot build (here a name that cannot name its shape file) gives no shape: the scene
+/// node says why, and the load messages list it; the other node builds.
+TEST_F(CUTMtledDocAssimp, ANodeThatGivesNoShapeSaysWhy)
+{
+	std::vector<int> meshMaterials;
+	meshMaterials.push_back(0);
+	meshMaterials.push_back(0);
+	m_Model = m_Project.write("props/issues.gltf",
+	    gltfText("{\"name\":\"A\",\"mesh\":0},{\"name\":\"CON\",\"mesh\":1}", "{\"name\":\"Wood\"}", meshMaterials, "0,1"));
+	m_Sidecar = sidecarPathOf(m_Model);
+	CSession session;
+	CDocument *doc = open(session);
+	ASSERT_TRUE(doc && doc->isLoaded()) << doc->lastMessage().toStdString();
+	const SSceneNode *built = nullptr;
+	const SSceneNode *refused = nullptr;
+	for (const TSceneNodeId id : doc->sceneNodeIds())
+	{
+		const SSceneNode *s = doc->sceneNode(id);
+		if (s->Name == QString("A"))
+			built = s;
+		else if (s->Name == QString("CON"))
+			refused = s;
+	}
+	ASSERT_TRUE(built);
+	ASSERT_TRUE(refused);
+	EXPECT_TRUE(built->Problem.isEmpty()) << built->Problem.toStdString();
+	EXPECT_FALSE(built->Shapes.empty());
+	EXPECT_TRUE(refused->Shapes.empty());
+	EXPECT_TRUE(refused->Problem.contains("gives no shape")) << refused->Problem.toStdString();
+	EXPECT_TRUE(refused->Problem.contains("CON")) << refused->Problem.toStdString();
+	EXPECT_EQ(refused->ExportText, QString("no shape"));
+	EXPECT_TRUE(hasProblem(doc->messages(), "gives no shape"));
+}
+
 TEST_F(CUTMtledDocAssimp, SidecarWithBuiltKeysOnly)
 {
 	m_Project.write("props/model.obj.nel.gltf",

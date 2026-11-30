@@ -465,6 +465,8 @@ QString CSceneTreeModel::toolTip(const NLMTLDOC::SSceneNode &node, int primitive
 	lines << QString("%1: %2").arg(kindLabel(node.Kind), node.ClassName.isEmpty() ? QString("(no class name)") : node.ClassName);
 	if (!node.ExportText.isEmpty())
 		lines << QString("Export: %1 (as loaded)").arg(node.ExportText);
+	if (!node.Problem.isEmpty())
+		lines << node.Problem;
 	if (!node.Primitives.empty())
 	{
 		for (size_t k = 0; k < node.Primitives.size() && k < 12; ++k)
@@ -520,7 +522,12 @@ QVariant CSceneTreeModel::data(const QModelIndex &index, int role) const
 		return QVariant();
 	case Qt::DecorationRole:
 		if (index.column() == ColumnName)
-			return item.Primitive >= 0 ? Icons::primitive() : Icons::sceneKind((int)n->Kind);
+		{
+			if (item.Primitive >= 0)
+				return Icons::primitive();
+			// a node that gives no shape: the mark of a problem, the reason in the tooltip
+			return n->Problem.isEmpty() ? Icons::sceneKind((int)n->Kind) : Icons::sceneKindProblem((int)n->Kind);
+		}
 		if (index.column() == ColumnShown && draws && item.Primitive < 0)
 			return shown(item.Node) ? Icons::shown() : Icons::notShown();
 		return QVariant();

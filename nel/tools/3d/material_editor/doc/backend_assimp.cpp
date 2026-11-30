@@ -1201,7 +1201,13 @@ void CAssimpBackend::readSceneNodes(const CMeshUtilsScene &scene, SLoadResult &r
 		if (!n.Meshes.empty() && s.Shapes.empty())
 		{
 			s.Export |= ExportNoShape;
-			what << "no shape (the load messages say why)";
+			// why, as the import says it of the node of this name (an unusable or repeated name, meshes a NeL mesh
+			// cannot hold)
+			const std::vector<CMeshUtilsNodeIssue> &issues = scene.nodeIssues();
+			for (size_t k = 0; k < issues.size() && s.Problem.isEmpty(); ++k)
+				if (issues[k].Name == n.Name)
+					s.Problem = fromUtf8(issues[k].Message);
+			what << (s.Problem.isEmpty() ? QString("no shape (the load messages say why)") : QString("no shape"));
 		}
 		if (n.Bone)
 		{
