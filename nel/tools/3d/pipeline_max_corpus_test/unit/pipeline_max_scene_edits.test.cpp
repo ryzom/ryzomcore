@@ -1,0 +1,670 @@
+/**
+ * \file pipeline_max_scene_edits.test.cpp
+ * \brief Unit tests of the .max edits that need a scene: scenes built in memory (a class directory and a
+ * Scene stream of a handful of objects), edited through the typed API, written and read again.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ *
+ * The node's material in both forms of its references chunk (pairs added, replaced and taken out of the
+ * sparse 0x2035 form, the flat 0x2034 array kept at its length) and every refusal of the assignment; the
+ * map slots of a Standard material (the maps and enables tabs, the Texmaps references and the bytes of
+ * the mask, one texmap in two slots); the checks of a scripted plugin's blocks against its stored
+ * definition; the texture of a NeL material over a flat reference array; the version guard of the
+ * edits on a scene of another version.
+ */
+
+/*
+ * Copyright (C) 2026  by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE.  If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include <gtest/gtest.h>
+
+#include <nel/misc/types_nl.h>
+#include <nel/misc/common.h>
+
+#include <cstring>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "../../pipeline_max/storage_stream.h"
+#include "../../pipeline_max/storage_object.h"
+#include "../../pipeline_max/class_directory_3.h"
+#include "../../pipeline_max/dll_directory.h"
+#include "../../pipeline_max/config.h"
+#include "../../pipeline_max/scene.h"
+#include "../../pipeline_max/full_registry.h"
+#include "../../pipeline_max/builtin/node_impl.h"
+#include "../../pipeline_max/builtin/root_node.h"
+#include "../../pipeline_max/builtin/scene_impl.h"
+#include "../../pipeline_max/builtin/track_view_node.h"
+#include "../../pipeline_max/builtin/reference_target.h"
+#include "../../pipeline_max/builtin/std_mat_2.h"
+#include "../../pipeline_max/builtin/bitmap_tex.h"
+#include "../../pipeline_max/builtin/texmap_container.h"
+#include "../../pipeline_max/builtin/param_block_2.h"
+#include "../../pipeline_max/builtin/scripted_plugin.h"
+#include "../../pipeline_max/builtin/nel_mtl.h"
+
+using namespace PIPELINE::MAX;
+using namespace PIPELINE::MAX::BUILTIN;
+
+namespace {
+
+typedef std::vector<uint8> TBytes;
+
+void put16(TBytes &b, uint16 v)
+{
+	b.push_back((uint8)v);
+	b.push_back((uint8)(v >> 8));
+}
+
+void put32(TBytes &b, uint32 v)
+{
+	for (int i = 0; i < 4; ++i) b.push_back((uint8)(v >> (8 * i)));
+}
+
+TBytes utf16(const std::string &ascii)
+{
+	TBytes b;
+	for (size_t i = 0; i < ascii.size(); ++i) put16(b, (uint8)ascii[i]);
+	return b;
+}
+
+TBytes leaf(uint16 id, const TBytes &payload)
+{
+	TBytes b;
+	put16(b, id);
+	put32(b, (uint32)(payload.size() + 6));
+	b.insert(b.end(), payload.begin(), payload.end());
+	return b;
+}
+
+TBytes cont(uint16 id, const std::vector<TBytes> &children)
+{
+	TBytes payload;
+	for (size_t i = 0; i < children.size(); ++i) payload.insert(payload.end(), children[i].begin(), children[i].end());
+	TBytes b;
+	put16(b, id);
+	put32(b, (uint32)(payload.size() + 6) | 0x80000000u);
+	b.insert(b.end(), payload.begin(), payload.end());
+	return b;
+}
+
+TBytes u32(uint32 v)
+{
+	TBytes b;
+	put32(b, v);
+	return b;
+}
+
+/// The flat 0x2034 references chunk
+TBytes refsFlat(const std::vector<sint32> &refs)
+{
+	TBytes b;
+	for (size_t i = 0; i < refs.size(); ++i) put32(b, (uint32)refs[i]);
+	return leaf(0x2034, b);
+}
+
+/// The sparse 0x2035 references chunk: the header dword, then (slot, storage index) pairs
+TBytes refsMap(const std::vector<std::pair<sint32, sint32>> &pairs)
+{
+	TBytes b;
+	put32(b, 16);
+	for (size_t i = 0; i < pairs.size(); ++i)
+	{
+		put32(b, (uint32)pairs[i].first);
+		put32(b, (uint32)pairs[i].second);
+	}
+	return leaf(0x2035, b);
+}
+
+std::vector<std::pair<sint32, sint32>> pairs(sint32 a = -1, sint32 ai = 0, sint32 b = -1, sint32 bi = 0, sint32 c = -1, sint32 ci = 0)
+{
+	std::vector<std::pair<sint32, sint32>> out;
+	if (a >= 0) out.push_back(std::make_pair(a, ai));
+	if (b >= 0) out.push_back(std::make_pair(b, bi));
+	if (c >= 0) out.push_back(std::make_pair(c, ci));
+	return out;
+}
+
+/// A modern ParamBlock2 record: id, type, 10 opaque bytes, flag, payload
+TBytes record(uint16 id, uint16 type, uint8 flag, const TBytes &payload)
+{
+	TBytes b;
+	put16(b, id);
+	put16(b, type);
+	for (int i = 0; i < 10; ++i) b.push_back((uint8)(0x10 + i));
+	b.push_back(flag);
+	b.insert(b.end(), payload.begin(), payload.end());
+	return leaf(0x000e, b);
+}
+
+TBytes pb2Header(uint16 blockId, uint16 count)
+{
+	TBytes b;
+	put32(b, 1);
+	put16(b, blockId);
+	put16(b, 0x2100);
+	put16(b, 0x2328);
+	put16(b, count);
+	put32(b, 0);
+	return leaf(0x0009, b);
+}
+
+/// A tab of 4-byte inline constants (flag 0x40 each)
+TBytes tab32(const std::vector<sint32> &values)
+{
+	TBytes b;
+	put32(b, (uint32)values.size());
+	for (size_t i = 0; i < values.size(); ++i)
+	{
+		b.push_back(0x40);
+		put32(b, (uint32)values[i]);
+	}
+	return b;
+}
+
+/// One object of a scene built in memory
+struct SObject
+{
+	NLMISC::CClassId ClassId;
+	uint32 SuperClassId;
+	std::vector<TBytes> Chunks;
+	SObject(const NLMISC::CClassId &classId, uint32 superClassId, const std::vector<TBytes> &chunks = std::vector<TBytes>())
+	    : ClassId(classId)
+	    , SuperClassId(superClassId)
+	    , Chunks(chunks)
+	{
+	}
+};
+
+const NLMISC::CClassId s_Filler = CReferenceTarget::ClassId;
+
+/// The objects every scene of these tests starts with (storage indices 0 to 2): the root node, a
+/// reference target for the references the scene object needs, a track view node
+std::vector<SObject> sceneStart()
+{
+	std::vector<SObject> o;
+	o.push_back(SObject(CRootNode::ClassId, CRootNode::SuperClassId));
+	o.push_back(SObject(s_Filler, CReferenceTarget::SuperClassId));
+	o.push_back(SObject(CTrackViewNode::ClassId, CTrackViewNode::SuperClassId));
+	return o;
+}
+
+/// The scene object, last: its references to the root node (slot 3), the track view node (slot 6) and
+/// the reference target (the others)
+SObject sceneObject()
+{
+	std::vector<sint32> refs(12, 1);
+	refs[3] = 0;
+	refs[6] = 2;
+	std::vector<TBytes> chunks;
+	chunks.push_back(refsFlat(refs));
+	return SObject(CSceneImpl::ClassId, CSceneImpl::SuperClassId, chunks);
+}
+
+/// A scene read from the bytes of its class directory and Scene stream
+class CMemoryScene
+{
+public:
+	CMemoryScene(const TBytes &classDirectory, const TBytes &sceneStream)
+	    : m_Cd(&m_Dll)
+	    , m_Scene(fullSceneClassRegistry(), &m_Dll, &m_Cd)
+	{
+		// no dll: the classes are the library's built-in ones (dll index -1), and a parameter block is made
+		// through its superclass with the built-in dll entry
+		const TBytes none;
+		CStorageStream ds(none);
+		m_Dll.serial(ds);
+		m_Dll.parse(VersionUnknown);
+		CStorageStream cs(classDirectory);
+		m_Cd.serial(cs);
+		m_Cd.parse(VersionUnknown);
+		CStorageStream ss(sceneStream);
+		m_Scene.serial(ss);
+		m_Scene.parse(VersionUnknown);
+	}
+	CSceneClass *object(uint32 index) { return m_Scene.container()->getByStorageIndex(index); }
+	CScene &scene() { return m_Scene; }
+	/// The Scene stream as the library writes it (the scene is not usable afterwards)
+	TBytes write()
+	{
+		m_Scene.clean();
+		m_Scene.build(VersionUnknown);
+		m_Scene.disown();
+		CStorageStream out;
+		m_Scene.serial(out);
+		TBytes b;
+		out.swapBuffer(b);
+		return b;
+	}
+
+private:
+	CDllDirectory m_Dll;
+	CClassDirectory3 m_Cd;
+	CScene m_Scene;
+};
+
+/// The class directory and the Scene stream of objects (one class entry per object, in order)
+void sceneBytes(uint16 version, const std::vector<SObject> &objects, TBytes &classDirectory, TBytes &sceneStream)
+{
+	std::vector<TBytes> entries, chunks;
+	for (size_t i = 0; i < objects.size(); ++i)
+	{
+		CClassEntryHeader h;
+		h.DllIndex = -1;
+		h.ClassId = objects[i].ClassId;
+		h.SuperClassId = objects[i].SuperClassId;
+		CStorageStream hs;
+		h.serial(hs);
+		entries.push_back(cont(0x2040, { leaf(0x2060, hs.buffer()), leaf(0x2042, utf16(NLMISC::toString("Class%u", (uint32)i))) }));
+		chunks.push_back(cont((uint16)i, objects[i].Chunks));
+	}
+	classDirectory.clear();
+	for (size_t i = 0; i < entries.size(); ++i) classDirectory.insert(classDirectory.end(), entries[i].begin(), entries[i].end());
+	sceneStream = cont(version, chunks);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The material of a node
+
+const uint32 s_MatA = 3, s_MatB = 4, s_Node = 5;
+
+/// A scene with two Standard materials (3, 4) and a node (5) of these references
+std::vector<SObject> nodeScene(const TBytes &references)
+{
+	std::vector<SObject> o = sceneStart();
+	o.push_back(SObject(CStdMat2::ClassId, CStdMat2::SuperClassId));
+	o.push_back(SObject(CStdMat2::ClassId, CStdMat2::SuperClassId));
+	// the references first, as the classes read their chunks in order
+	std::vector<TBytes> node;
+	if (!references.empty()) node.push_back(references);
+	node.push_back(leaf(0x09ce, u32(0x0c)));
+	TBytes parent;
+	put32(parent, 0);
+	put32(parent, 0);
+	node.push_back(leaf(0x0960, parent));
+	node.push_back(leaf(0x0962, utf16("Box01")));
+	o.push_back(SObject(CNodeImpl::ClassId, CNodeImpl::SuperClassId, node));
+	o.push_back(sceneObject());
+	return o;
+}
+
+/// Edits the node of a scene of these references, writes it and compares with the scene of the expected
+/// references
+void expectNodeEdit(const TBytes &references, sint32 material, const TBytes &expected)
+{
+	TBytes cd, stream, cdWant, want;
+	sceneBytes(Version9, nodeScene(references), cd, stream);
+	sceneBytes(Version9, nodeScene(expected), cdWant, want);
+	CMemoryScene s(cd, stream);
+	CNodeImpl *node = dynamic_cast<CNodeImpl *>(s.object(s_Node));
+	ASSERT_TRUE(node);
+	CReferenceMaker *mtl = material >= 0 ? dynamic_cast<CReferenceMaker *>(s.object((uint32)material)) : nullptr;
+	std::string why;
+	ASSERT_TRUE(node->canSetMaterial(mtl, why)) << why;
+	ASSERT_TRUE(node->setMaterial(mtl, why)) << why;
+	EXPECT_EQ(node->material(), mtl);
+	EXPECT_EQ(s.write(), want);
+	// read again, the node has the material
+	CMemoryScene again(cd, want);
+	CNodeImpl *back = dynamic_cast<CNodeImpl *>(again.object(s_Node));
+	ASSERT_TRUE(back);
+	EXPECT_EQ(back->material(), material >= 0 ? again.object((uint32)material) : nullptr);
+}
+
+} /* anonymous namespace */
+
+TEST(PipelineMaxSceneEdits, AnUneditedSceneWritesItsBytes)
+{
+	TBytes cd, stream;
+	sceneBytes(Version9, nodeScene(refsMap(pairs(1, 1, 3, s_MatA, 6, 1))), cd, stream);
+	CMemoryScene s(cd, stream);
+	CNodeImpl *node = dynamic_cast<CNodeImpl *>(s.object(s_Node));
+	ASSERT_TRUE(node);
+	EXPECT_TRUE(node->referencesAsMap());
+	EXPECT_EQ(node->material(), s.object(s_MatA));
+	EXPECT_EQ(s.write(), stream);
+}
+
+TEST(PipelineMaxSceneEdits, NodeMaterialInTheSparseForm)
+{
+	// replaced in place
+	expectNodeEdit(refsMap(pairs(1, 1, 3, s_MatA, 6, 1)), s_MatB, refsMap(pairs(1, 1, 3, s_MatB, 6, 1)));
+	// taken out: the pair goes, the others stay in their order
+	expectNodeEdit(refsMap(pairs(1, 1, 3, s_MatA, 6, 1)), -1, refsMap(pairs(1, 1, 6, 1)));
+	// added: the pair goes in at its slot, between the object and slot 6
+	expectNodeEdit(refsMap(pairs(1, 1, 6, 1)), s_MatA, refsMap(pairs(1, 1, 3, s_MatA, 6, 1)));
+	// added to a chunk of the header alone
+	expectNodeEdit(refsMap(pairs()), s_MatB, refsMap(pairs(3, s_MatB)));
+}
+
+TEST(PipelineMaxSceneEdits, NodeMaterialInTheFlatForm)
+{
+	std::vector<sint32> refs(5, -1);
+	refs[1] = 1;
+	refs[3] = (sint32)s_MatA;
+	std::vector<sint32> other = refs, none = refs;
+	other[3] = (sint32)s_MatB;
+	none[3] = -1;
+	expectNodeEdit(refsFlat(refs), s_MatB, refsFlat(other));
+	// taken out: the slot is empty, the array keeps its length
+	expectNodeEdit(refsFlat(refs), -1, refsFlat(none));
+	expectNodeEdit(refsFlat(none), s_MatA, refsFlat(refs));
+}
+
+TEST(PipelineMaxSceneEdits, NodeMaterialRefusals)
+{
+	std::string why;
+	// no references chunk, a flat array without slot 3
+	{
+		TBytes cd, stream;
+		sceneBytes(Version9, nodeScene(TBytes()), cd, stream);
+		CMemoryScene s(cd, stream);
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(s.object(s_Node));
+		EXPECT_FALSE(node->setMaterial(dynamic_cast<CReferenceMaker *>(s.object(s_MatA)), why));
+		EXPECT_NE(why.find("no reference chunk"), std::string::npos) << why;
+		EXPECT_EQ(s.write(), stream);
+	}
+	{
+		TBytes cd, stream;
+		sceneBytes(Version9, nodeScene(refsFlat(std::vector<sint32>(3, -1))), cd, stream);
+		CMemoryScene s(cd, stream);
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(s.object(s_Node));
+		EXPECT_FALSE(node->setMaterial(dynamic_cast<CReferenceMaker *>(s.object(s_MatA)), why));
+		EXPECT_NE(why.find("flat array of 3"), std::string::npos) << why;
+		EXPECT_EQ(s.write(), stream);
+	}
+	// slot 3 holding an object that is not a material, an object that is not a material as the new one,
+	// a material of another scene
+	{
+		TBytes cd, stream;
+		sceneBytes(Version9, nodeScene(refsMap(pairs(3, 1))), cd, stream);
+		CMemoryScene s(cd, stream);
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(s.object(s_Node));
+		EXPECT_FALSE(node->setMaterial(dynamic_cast<CReferenceMaker *>(s.object(s_MatA)), why));
+		EXPECT_NE(why.find("not a material (superclass 0x200)"), std::string::npos) << why;
+		EXPECT_FALSE(node->setMaterial(nullptr, why));
+		EXPECT_EQ(s.write(), stream);
+	}
+	{
+		TBytes cd, stream;
+		sceneBytes(Version9, nodeScene(refsMap(pairs(3, s_MatA))), cd, stream);
+		CMemoryScene s(cd, stream);
+		CMemoryScene other(cd, stream);
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(s.object(s_Node));
+		EXPECT_FALSE(node->setMaterial(dynamic_cast<CReferenceMaker *>(s.object(1)), why));
+		EXPECT_EQ(why, "the object is not a material");
+		EXPECT_FALSE(node->setMaterial(dynamic_cast<CReferenceMaker *>(other.object(s_MatB)), why));
+		EXPECT_EQ(why, "the material is not an object of this scene");
+		EXPECT_EQ(s.write(), stream);
+	}
+	// a scene of another version
+	{
+		TBytes cd, stream;
+		sceneBytes(Version3, nodeScene(refsMap(pairs(3, s_MatA))), cd, stream);
+		CMemoryScene s(cd, stream);
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(s.object(s_Node));
+		EXPECT_FALSE(node->canSetMaterial(dynamic_cast<CReferenceMaker *>(s.object(s_MatB)), why));
+		EXPECT_NE(why.find("this file is 0x2004"), std::string::npos) << why;
+		EXPECT_EQ(s.write(), stream);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// The map slots of a Standard material
+
+namespace {
+
+const uint32 s_TexX = 3, s_TexY = 4, s_Texmaps = 5, s_Maps = 6, s_Std = 7;
+
+/// A Standard material (7) with its Texmaps object (5, three map slots, each with an amount controller)
+/// and its maps block (6, three enables and three maps); two bitmap texmaps (3, 4)
+std::vector<SObject> standardScene(uint32 mask, const std::vector<sint32> &texmapRefs, const std::vector<sint32> &enables, const std::vector<sint32> &maps)
+{
+	std::vector<SObject> o = sceneStart();
+	o.push_back(SObject(CBitmapTex::ClassId, CBitmapTex::SuperClassId));
+	o.push_back(SObject(CBitmapTex::ClassId, CBitmapTex::SuperClassId));
+	std::vector<TBytes> texmaps;
+	texmaps.push_back(refsFlat(texmapRefs));
+	texmaps.push_back(leaf(0x5003, u32(mask)));
+	o.push_back(SObject(CTexmapContainer::ClassId, CTexmapContainer::SuperClassId, texmaps));
+	std::vector<TBytes> block;
+	block.push_back(pb2Header(CStdMat2::BlockMaps, 2));
+	block.push_back(record(0, CParamBlock2::TYPE_BOOL | CParamBlock2::TYPE_TAB_FLAG, 0x40, tab32(enables)));
+	block.push_back(record(1, CParamBlock2::TYPE_TEXMAP | CParamBlock2::TYPE_TAB_FLAG, 0x40, tab32(maps)));
+	o.push_back(SObject(CParamBlock2::ClassId, CParamBlock2::SuperClassId, block));
+	std::vector<sint32> refs(3, -1);
+	refs[1] = (sint32)s_Texmaps;
+	refs[2] = (sint32)s_Maps;
+	std::vector<TBytes> std;
+	std.push_back(refsFlat(refs));
+	o.push_back(SObject(CStdMat2::ClassId, CStdMat2::SuperClassId, std));
+	o.push_back(sceneObject());
+	return o;
+}
+
+/// The references of the Texmaps object: the amount controller (the reference target, 1) and the map of
+/// each slot
+std::vector<sint32> texmapRefs(sint32 m0, sint32 m1, sint32 m2)
+{
+	std::vector<sint32> r;
+	r.push_back(1);
+	r.push_back(m0);
+	r.push_back(1);
+	r.push_back(m1);
+	r.push_back(1);
+	r.push_back(m2);
+	return r;
+}
+
+std::vector<sint32> three(sint32 a, sint32 b, sint32 c)
+{
+	std::vector<sint32> v;
+	v.push_back(a);
+	v.push_back(b);
+	v.push_back(c);
+	return v;
+}
+
+} /* anonymous namespace */
+
+TEST(PipelineMaxSceneEdits, StandardMapSlots)
+{
+	TBytes cd, stream;
+	sceneBytes(Version9, standardScene(0, texmapRefs(-1, -1, -1), three(0, 0, 0), three(-1, -1, -1)), cd, stream);
+	TBytes edited;
+	{
+		CMemoryScene s(cd, stream);
+		CStdMat2 *std = dynamic_cast<CStdMat2 *>(s.object(s_Std));
+		ASSERT_TRUE(std);
+		std::string why;
+		// diffuse and ambient take one texmap, as the script sets texture slot 1 on both
+		ASSERT_TRUE(std->setMap(CStdMat2::MapDiffuse, s.object(s_TexX), true, why)) << why;
+		ASSERT_TRUE(std->setMap(CStdMat2::MapAmbient, s.object(s_TexX), true, why)) << why;
+		// specular takes another, its enable off as the slot's
+		ASSERT_TRUE(std->setMap(CStdMat2::MapSpecular, s.object(s_TexY), false, why)) << why;
+		bool enabled, mask;
+		CSceneClass *texmap;
+		CReferenceMaker *ref;
+		ASSERT_TRUE(std->mapState(CStdMat2::MapAmbient, enabled, texmap, ref, mask));
+		EXPECT_TRUE(enabled && mask);
+		EXPECT_EQ(texmap, s.object(s_TexX));
+		EXPECT_EQ(ref, s.object(s_TexX));
+		// a slot the tabs do not hold
+		EXPECT_FALSE(std->canSetMap(9, true, why));
+		EXPECT_NE(why.find("reflection map (slot 9)"), std::string::npos) << why;
+		edited = s.write();
+	}
+	TBytes cdWant, want;
+	sceneBytes(Version9, standardScene(0x7, texmapRefs(s_TexX, s_TexX, s_TexY), three(1, 1, 0), three(s_TexX, s_TexX, s_TexY)), cdWant, want);
+	EXPECT_EQ(edited, want) << "the mask is 0x7, the maps tab holds the storage index of the shared texmap twice";
+
+	// the diffuse map taken away: its mask bit, its maps element and its reference go, the arrays keep
+	// their lengths
+	{
+		CMemoryScene s(cd, edited);
+		CStdMat2 *std = dynamic_cast<CStdMat2 *>(s.object(s_Std));
+		std::string why;
+		ASSERT_TRUE(std->setMap(CStdMat2::MapDiffuse, nullptr, false, why)) << why;
+		TBytes cdNone, none;
+		sceneBytes(Version9, standardScene(0x5, texmapRefs(s_TexX, -1, s_TexY), three(1, 0, 0), three(s_TexX, -1, s_TexY)), cdNone, none);
+		EXPECT_EQ(s.write(), none);
+	}
+}
+
+TEST(PipelineMaxSceneEdits, StandardMapSlotRefusals)
+{
+	std::string why;
+	// a Texmaps object without the amount controller of the slot
+	{
+		std::vector<sint32> refs = texmapRefs(-1, -1, -1);
+		refs[2] = -1;
+		TBytes cd, stream;
+		sceneBytes(Version9, standardScene(0, refs, three(0, 0, 0), three(-1, -1, -1)), cd, stream);
+		CMemoryScene s(cd, stream);
+		CStdMat2 *std = dynamic_cast<CStdMat2 *>(s.object(s_Std));
+		EXPECT_FALSE(std->setMap(CStdMat2::MapDiffuse, s.object(s_TexX), true, why));
+		EXPECT_NE(why.find("no amount controller"), std::string::npos) << why;
+		// taking a map away needs none
+		EXPECT_TRUE(std->canSetMap(CStdMat2::MapDiffuse, false, why)) << why;
+	}
+	// another version
+	{
+		TBytes cd, stream;
+		sceneBytes(Version3, standardScene(0, texmapRefs(-1, -1, -1), three(0, 0, 0), three(-1, -1, -1)), cd, stream);
+		CMemoryScene s(cd, stream);
+		CStdMat2 *std = dynamic_cast<CStdMat2 *>(s.object(s_Std));
+		EXPECT_FALSE(std->setMap(CStdMat2::MapDiffuse, s.object(s_TexX), true, why));
+		EXPECT_NE(why.find("this file is 0x2004"), std::string::npos) << why;
+		EXPECT_EQ(s.write(), stream);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// The blocks of a scripted plugin against its stored definition, the textures of a NeL material
+
+namespace {
+
+const uint32 s_Block = 3, s_Owner = 4;
+
+SScriptClassDef definition(const char *typeA, const char *typeB)
+{
+	SScriptClassDef def;
+	SScriptBlockDef b;
+	b.Name = "main";
+	b.BlockId = 0;
+	b.RefIndex = 0;
+	SScriptParamDef a;
+	a.Name = "a";
+	a.Type = typeA;
+	b.Params.push_back(a);
+	a.Name = "tTexture_1";
+	a.Type = typeB;
+	b.Params.push_back(a);
+	def.Blocks.push_back(b);
+	return def;
+}
+
+/// A block (3) of these records, held at reference 0 of an object (4) of this class
+std::vector<SObject> blockScene(const std::vector<TBytes> &records, const TBytes &blockReferences, const NLMISC::CClassId &ownerClass, uint32 ownerSuperClass)
+{
+	std::vector<SObject> o = sceneStart();
+	std::vector<TBytes> block;
+	if (!blockReferences.empty()) block.push_back(blockReferences);
+	block.push_back(pb2Header(0, 2));
+	block.insert(block.end(), records.begin(), records.end());
+	o.push_back(SObject(CParamBlock2::ClassId, CParamBlock2::SuperClassId, block));
+	std::vector<TBytes> owner;
+	owner.push_back(refsFlat(std::vector<sint32>(1, (sint32)s_Block)));
+	o.push_back(SObject(ownerClass, ownerSuperClass, owner));
+	o.push_back(sceneObject());
+	return o;
+}
+
+TBytes bool32(bool v)
+{
+	return u32(v ? 1 : 0);
+}
+
+} /* anonymous namespace */
+
+TEST(PipelineMaxSceneEdits, ScriptedBlockChecks)
+{
+	std::string why;
+	std::vector<TBytes> records;
+	records.push_back(record(0, CParamBlock2::TYPE_BOOL, 0x40, bool32(true)));
+	records.push_back(record(1, CParamBlock2::TYPE_TEXMAP, 0x00, TBytes()));
+	{
+		TBytes cd, stream;
+		sceneBytes(Version9, blockScene(records, refsFlat(std::vector<sint32>(1, -1)), s_Filler, CReferenceTarget::SuperClassId), cd, stream);
+		CMemoryScene s(cd, stream);
+		const CReferenceMaker *owner = dynamic_cast<CReferenceMaker *>(s.object(s_Owner));
+		EXPECT_TRUE(CScriptedPlugin::checkBlocks(owner, definition("boolean", "texturemap"), why)) << why;
+		// a type of another stored form, a type keyword the library does not know
+		EXPECT_FALSE(CScriptedPlugin::checkBlocks(owner, definition("float", "texturemap"), why));
+		EXPECT_NE(why.find("stores parameter 'a' with the type 0x4"), std::string::npos) << why;
+		EXPECT_FALSE(CScriptedPlugin::checkBlocks(owner, definition("boolean", "fancymap"), why));
+		EXPECT_NE(why.find("the type 'fancymap', whose stored form is not known"), std::string::npos) << why;
+	}
+	// two records of one id
+	{
+		std::vector<TBytes> twice = records;
+		twice.push_back(record(0, CParamBlock2::TYPE_BOOL, 0x40, bool32(false)));
+		TBytes cd, stream;
+		sceneBytes(Version9, blockScene(twice, refsFlat(std::vector<sint32>(1, -1)), s_Filler, CReferenceTarget::SuperClassId), cd, stream);
+		CMemoryScene s(cd, stream);
+		EXPECT_FALSE(CScriptedPlugin::checkBlocks(dynamic_cast<CReferenceMaker *>(s.object(s_Owner)), definition("boolean", "texturemap"), why));
+		EXPECT_NE(why.find("two records of parameter 'a' (id 0)"), std::string::npos) << why;
+	}
+}
+
+TEST(PipelineMaxSceneEdits, NelMaterialTextureReferences)
+{
+	std::string why;
+	std::vector<TBytes> records;
+	records.push_back(record(0, CParamBlock2::TYPE_BOOL, 0x40, bool32(true)));
+	records.push_back(record(1, CParamBlock2::TYPE_TEXMAP, 0x00, TBytes()));
+	const SScriptClassDef def = definition("boolean", "texturemap");
+	// the sparse form takes the texture of reference slot 0
+	{
+		TBytes cd, stream;
+		sceneBytes(Version9, blockScene(records, refsMap(pairs()), CNelMaterial::ClassId, CNelMaterial::SuperClassId), cd, stream);
+		CMemoryScene s(cd, stream);
+		CNelMaterial *mtl = dynamic_cast<CNelMaterial *>(s.object(s_Owner));
+		ASSERT_TRUE(mtl);
+		EXPECT_TRUE(mtl->setTexture(def, 0, nullptr, why)) << why;
+		EXPECT_FALSE(mtl->setTexture(def, 0, dynamic_cast<CReferenceMaker *>(s.object(1)), why));
+		EXPECT_EQ(why, "the object is not a texmap");
+	}
+	// a flat array of no element does not grow
+	{
+		TBytes cd, stream;
+		sceneBytes(Version9, blockScene(records, refsFlat(std::vector<sint32>()), CNelMaterial::ClassId, CNelMaterial::SuperClassId), cd, stream);
+		CMemoryScene s(cd, stream);
+		CNelMaterial *mtl = dynamic_cast<CNelMaterial *>(s.object(s_Owner));
+		ASSERT_TRUE(mtl);
+		EXPECT_FALSE(mtl->setTexture(def, 0, nullptr, why));
+		EXPECT_NE(why.find("flat array of 0, without reference slot 0"), std::string::npos) << why;
+		EXPECT_EQ(s.write(), stream);
+	}
+}
+
+/* end of file */
