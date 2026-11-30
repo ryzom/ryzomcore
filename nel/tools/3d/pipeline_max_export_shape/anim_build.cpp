@@ -216,9 +216,11 @@ static uint addMtlTracks(NL3D::CAnimation &animation, CSceneClass *mtl, const st
 			n += addMtlTracks(animation, mm->subMaterial(s), parentName);
 
 	// A NeL Material of a version without a parameter table is exported without its texture
-	// matrix (buildSceneMaterial), so it has no texture matrix tracks either
+	// matrix (buildSceneMaterial), so it has no texture matrix tracks either; nor has one whose
+	// blocks do not match the definition the file stores, which is not read (nelMaterialBlocksMismatch)
 	CSceneClass *nel = firstNelMaterial(mtl);
-	if (nel && nelMaterialHasParamTable(nel))
+	std::string mismatch;
+	if (nel && nelMaterialHasParamTable(nel) && !nelMaterialBlocksMismatch(nel, mismatch))
 	{
 		std::vector<SPB2Block> blocks;
 		readObjectPB2Blocks(nel, blocks);

@@ -152,9 +152,11 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 	// preloaded = the caller's already-parsed scene (the glTF writer parses each .max once and
 	// feeds every process flow the same instance); standalone runs load their own.
 	SLoadedMax lmLocal;
-	if (!preloaded && !loadMaxFile(maxPath, lmLocal))
+	if (!preloaded && !loadMaxFile(maxPath, lmLocal, true))
 		return 1;
 	SLoadedMax &lm = preloaded ? *preloaded : lmLocal;
+	// The NeL Materials are checked against the definition the file stores (its Config stream)
+	MATBUILD::CMaterialConfigScope configScope(lm.Config);
 
 	CSceneClassContainer *ssc = lm.Scene->container();
 	SNodeTMCache tmCache;
@@ -177,8 +179,8 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 	MAXSHAPE::SBuildOptions buildOptions;
 	buildOptions.ExportLighting = exportLighting;
 	buildOptions.PrintHarnessTags = true;
-	// A file of a node that its name cannot name fails the run once every other file is written, as in the other
-	// export tools: exit code 1 (an error), the error lines naming each node
+	// A file of a node that its name cannot name, or of one whose material is not read, fails the run once every
+	// other file is written, as in the other export tools: exit code 1 (an error), the error lines naming each node
 	int ret = 0;
 
 	// Per node
@@ -205,6 +207,22 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 			++stats.Build.Skipped;
 			++stats.Build.SkipReasons["unusable-name"];
 			ret = 1;
+			continue;
+		}
+		// A NeL Material of the node whose stored data does not match the definition the file stores is not read:
+		// no shape of the node (the default material in its place would be a guess), and the run fails. Its LOD
+		// slaves are built with its materials. The lightmap scene of the glTF writer leaves the node out, and the
+		// writer says why.
+		std::string unreadMaterial, mismatch;
+		if (MATBUILD::nodeMaterialBlocksMismatch(node, unreadMaterial, mismatch))
+		{
+			if (!lmOnly)
+			{
+				fprintf(stderr, "ERROR: node '%s': its shape file is not written: %s\n", name.c_str(), MATBUILD::unreadMaterialText(unreadMaterial, mismatch).c_str());
+				ret = 1;
+			}
+			++stats.Build.Skipped;
+			++stats.Build.SkipReasons["unread-material"];
 			continue;
 		}
 		std::string outPath = (haveCoarse ? outDirCoarse : outDir) + "/" + shapeFile;
@@ -325,6 +343,14 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 			if (!NLMISC::CFile::isUsableFileName(name + ".anim", &unusable))
 			{
 				fprintf(stderr, "ERROR: node '%s': its name cannot name its animation file (%s): rename the node\n", name.c_str(), unusable.c_str());
+				ret = 1;
+				continue;
+			}
+			// the material tracks are read from the material's blocks: none of a material that is not read
+			std::string unreadMaterial, mismatch;
+			if (MATBUILD::nodeMaterialBlocksMismatch(node, unreadMaterial, mismatch))
+			{
+				fprintf(stderr, "ERROR: node '%s': its animation file is not written: %s\n", name.c_str(), MATBUILD::unreadMaterialText(unreadMaterial, mismatch).c_str());
 				ret = 1;
 				continue;
 			}

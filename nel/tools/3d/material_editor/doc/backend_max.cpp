@@ -366,13 +366,34 @@ struct CNodeMaker
 				else
 				{
 					node.setKind(NodeUnsupported);
+					// no value of it is shown: none is read
+					NLMTL::CMaterialParams none;
+					none.Kind = NLMTL::MaterialOther;
+					node.setParams(none);
+					node.setName(node.name());
 					NL3D::CMaterial material;
 					MATBUILD::SMaterialInfo info;
 					MATBUILD::buildSceneMaterial(material, info, mtl, false);
 					Fixed[id] = material;
-					node.setReadOnlyReason(QString("%1: it exports as the default material. Open the file in 3ds Max "
-					                               "with the current NeL Material script and save it to upgrade the material.")
-					        .arg(messages.empty() ? QString("The NeL Material cannot be read") : fromUtf8(messages.back())));
+					std::string mismatch;
+					if (MATBUILD::nelMaterialBlocksMismatch(mtl, mismatch))
+					{
+						// the blocks would be decoded into other values than the modelling program reads from them (the value marks
+						// of such values would be about values the file does not hold)
+						node.setReadOnlyReason("The material is not read (its stored data does not match the NeL Material definition stored in the "
+						                       "file), so it cannot be edited here.");
+						node.addProblem(SProblem(SeverityError, ProblemLoad,
+						    QString("The stored data of this NeL Material does not match the NeL Material definition stored in the file (%1): its "
+						            "values are not read, and the view shows the default material in its place.")
+						        .arg(fromUtf8(mismatch)),
+						    "Open the file in 3ds Max and save it, which rewrites the material."));
+					}
+					else
+					{
+						node.setReadOnlyReason(QString("%1: it exports as the default material. Open the file in 3ds Max "
+						                               "with the current NeL Material script and save it to upgrade the material.")
+						        .arg(messages.empty() ? QString("The NeL Material cannot be read") : fromUtf8(messages.back())));
+					}
 				}
 			}
 		}
@@ -1276,7 +1297,8 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 		result.Error = QString("'%1' cannot be read: %2.").arg(context.Path, fromUtf8(readError));
 		return false;
 	}
-	if (!PMAXLOAD::loadMaxFile(path, m_Scene))
+	// with the definitions of its scripted plugins, which the NeL Materials are checked against
+	if (!PMAXLOAD::loadMaxFile(path, m_Scene, true))
 	{
 		result.Error = QString("'%1' cannot be read as a .max file: no scene was found in it (a file of another kind, or a "
 		                       "damaged one).")
@@ -1340,7 +1362,9 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 		indexOf[container->getByStorageIndex(i)] = i;
 
 	// The materials of every node, in node order; those of the nodes the shape process considers (it builds
-	// them or says why not) are the top level
+	// them or says why not) are the top level. A NeL Material is read when its blocks match the definition the
+	// file stores.
+	MATBUILD::CMaterialConfigScope configScope(m_Scene.Config);
 	CNodeMaker maker(result, m_NodeOf, m_MaterialOf, m_Fixed, indexOf);
 	result.TopLevelFromNodes = true;
 	{
@@ -1981,7 +2005,7 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 	// time say (a save within the same second, of the same size, would keep the old one)
 	MAXSHAPE::dropCachedScene(path);
 	PMAXLOAD::SLoadedMax view;
-	if (PMAXLOAD::loadMaxFile(path, view))
+	if (PMAXLOAD::loadMaxFile(path, view, true))
 	{
 		freeScene();
 		m_Scene = view;

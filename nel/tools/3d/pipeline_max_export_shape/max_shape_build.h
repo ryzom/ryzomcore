@@ -296,7 +296,9 @@ struct SSceneShapes
 /// Builds the shapes of a loaded scene in memory, in node order. Writes no file. The shapes do
 /// not point into the scene; Node and the material pointers do, and stay valid as long as the
 /// caller keeps the scene. Referenced files (XRef sources, interface files) are loaded through
-/// the cache of PMAXLOAD under the database root (setDatabaseRoot).
+/// the cache of PMAXLOAD under the database root (setDatabaseRoot). With scene.Config (loaded with
+/// loadConfig), a NeL Material whose blocks do not match the definition it stores is built as the
+/// default material (MATBUILD::setMaterialConfig).
 void buildSceneShapes(PMAXLOAD::SLoadedMax &scene, const SSceneBuildOptions &options, SSceneShapes &out);
 
 /// The node's default animation as the exporter writes it (transform, material texture matrix

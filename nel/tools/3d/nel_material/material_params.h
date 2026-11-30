@@ -375,8 +375,8 @@ enum TMaterialKind
 {
 	/// A NeL Material: every field below is meaningful.
 	MaterialNel,
-	/// A material of another class (the exporter's Standard material path); the fields are not
-	/// used, the material is shown read-only.
+	/// A material of another class (the exporter's Standard material path), or a NeL Material whose
+	/// values are not read; the fields are not used, the material is shown read-only.
 	MaterialOther
 };
 

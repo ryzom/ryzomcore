@@ -3,7 +3,9 @@
  * \brief The shape exporter's reading of a NeL Material's ParamBlock2 records into its parameter
  * set, for script versions 14 and 15, with the ids of the analysis tables written by hand (the
  * corpus has no version 15 material): values, the exporter's fallbacks for parameters that are
- * not stored constants, and the refusal of versions without a table.
+ * not stored constants and the kinds of their notes, and the refusal of versions without a table.
+ * With NEL_GRAPHICS_DIR, files of the graphics folder: the refusal of materials whose blocks do
+ * not match the definition the file stores.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -32,9 +34,14 @@
 #include <string>
 #include <vector>
 
+#include <cstdlib>
+
 #include <nel/misc/app_context.h>
+#include <nel/misc/path.h>
 #include <nel/3d/material.h>
 
+#include "../../pipeline_max/scene.h"
+#include "../../pipeline_max_export_common/max_load.h"
 #include "../../pipeline_max_export_shape/material_build.h"
 #include "../material_build.h"
 #include "../material_catalogue.h"
@@ -253,6 +260,155 @@ TEST(NelMaterialExtract, ExporterFallbacks)
 	EXPECT_EQ(m.getEmissive(), NLMISC::CRGBA(0, 0, 0, 255));
 	ASSERT_EQ(report.Warnings.size(), 1u);
 	EXPECT_EQ(report.Warnings[0], "unknown iShaderType 0");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Files of the graphics folder (NEL_GRAPHICS_DIR)
+
+namespace {
+
+std::string graphicsDir()
+{
+	const char *v = getenv("NEL_GRAPHICS_DIR");
+	return v && *v ? NLMISC::CPath::standardizePath(v, true) : std::string();
+}
+
+// The NeL Materials of a loaded scene, in storage order
+std::vector<CSceneClass *> nelMaterials(const PMAXLOAD::SLoadedMax &lm)
+{
+	std::vector<CSceneClass *> out;
+	PIPELINE::MAX::CSceneClassContainer *container = lm.Scene->container();
+	for (uint32 i = 0; i < container->storageObjectCount(); ++i)
+		if (MATBUILD::isNelMaterialObject(container->getByStorageIndex(i)))
+			out.push_back(container->getByStorageIndex(i));
+	return out;
+}
+
+// The nodes of a loaded scene
+std::vector<INode *> sceneNodes(const PMAXLOAD::SLoadedMax &lm)
+{
+	std::vector<INode *> out;
+	PIPELINE::MAX::CSceneClassContainer *container = lm.Scene->container();
+	for (uint32 i = 0; i < container->storageObjectCount(); ++i)
+		if (INode *n = dynamic_cast<INode *>(container->getByStorageIndex(i)))
+			out.push_back(n);
+	return out;
+}
+
+} // namespace
+
+// The one file of the graphics folder whose NeL Materials do not match the definition it stores (25 materials that
+// lack the block 'slot6' of that definition, read by the reader by position into other values than the modelling
+// program shows: shader type Normal for Specular, the stage operand 255 for 3): with the definition, none of them is
+// read, the build makes the default material of each, and every node with one of them is named; without it (a
+// caller that does not load the file's Config stream) they read as before.
+TEST(NelMaterialExtract, BlocksThatDoNotMatchTheStoredDefinitionAreNotRead)
+{
+	const std::string graphics = graphicsDir();
+	if (graphics.empty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(PMAXLOAD::loadMaxFile(graphics + "stuff/matis/agents/actors/female/ma_hof_armor01.max", lm, true));
+	ASSERT_TRUE(lm.Config != nullptr);
+	const std::vector<CSceneClass *> nel = nelMaterials(lm);
+	ASSERT_EQ(nel.size(), 25u);
+	std::string why;
+	for (size_t i = 0; i < nel.size(); ++i)
+	{
+		SCOPED_TRACE(MATBUILD::materialName(nel[i]));
+		CMaterialParams p;
+		std::vector<std::string> messages;
+		EXPECT_FALSE(MATBUILD::nelMaterialBlocksMismatch(nel[i], why));
+		ASSERT_TRUE(MATBUILD::extractNelMaterial(nel[i], p, messages));
+		EXPECT_EQ(p.Stages[0].iAlphaArg0Operand, 255);
+	}
+	{
+		MATBUILD::CMaterialConfigScope scope(lm.Config);
+		EXPECT_EQ(MATBUILD::materialConfig(), lm.Config);
+		for (size_t i = 0; i < nel.size(); ++i)
+		{
+			SCOPED_TRACE(MATBUILD::materialName(nel[i]));
+			ASSERT_TRUE(MATBUILD::nelMaterialBlocksMismatch(nel[i], why));
+			EXPECT_EQ(why, "the stored definition has a block 'slot6' at reference 9, which the object does not hold");
+			CMaterialParams p;
+			std::vector<std::string> messages;
+			EXPECT_FALSE(MATBUILD::extractNelMaterial(nel[i], p, messages));
+			ASSERT_EQ(messages.size(), 1u);
+			EXPECT_EQ(messages[0], "its stored data does not match the NeL Material definition stored in the file (" + why + "), so its values are not read");
+			EXPECT_FALSE(MATBUILD::nelMaterialParamsAt0(nel[i], p));
+			// the default material: lit, white diffuse and specular, black ambient and emissive
+			NL3D::CMaterial built;
+			SMaterialInfo info;
+			MATBUILD::buildSceneMaterial(built, info, nel[i], false);
+			EXPECT_EQ(built.getShader(), NL3D::CMaterial::Normal);
+			EXPECT_TRUE(built.isLighted());
+			EXPECT_EQ(built.getDiffuse(), NLMISC::CRGBA::White);
+			EXPECT_EQ(built.getTexture(0), (NL3D::ITexture *)nullptr);
+			EXPECT_EQ(info.MaterialName, MATBUILD::materialName(nel[i]));
+		}
+		// the nodes with one of them, the exporters' refusal
+		uint refused = 0;
+		const std::vector<INode *> nodes = sceneNodes(lm);
+		for (size_t i = 0; i < nodes.size(); ++i)
+		{
+			std::string material;
+			if (!MATBUILD::nodeMaterialBlocksMismatch(*nodes[i], material, why))
+				continue;
+			++refused;
+			EXPECT_FALSE(material.empty());
+			EXPECT_EQ(MATBUILD::unreadMaterialText(material, why),
+			    "its material '" + material + "' is not read: its stored data does not match the NeL Material definition stored in the file (" + why
+			        + "). Open the file in the modelling program and save it, which rewrites the material");
+		}
+		EXPECT_GT(refused, 0u);
+	}
+	EXPECT_EQ(MATBUILD::materialConfig(), (const PIPELINE::MAX::CConfig *)nullptr);
+	EXPECT_FALSE(MATBUILD::nelMaterialBlocksMismatch(nel[0], why));
+	PMAXLOAD::freeLoadedMax(lm);
+}
+
+// A file whose NeL Materials match the definition it stores reads the same with the check. The kinds of the notes
+// of the mektoub's material: its iShader, driven by a Bezier Float controller, is read at frame 0; its water switch,
+// a flag derived from the shader type and driven by an On/Off controller, is not read (the exporter uses false)
+TEST(NelMaterialExtract, BlocksThatMatchTheStoredDefinitionAreRead)
+{
+	const std::string graphics = graphicsDir();
+	if (graphics.empty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	const char *files[] = { "stuff/tryker/decors/constructions/tr_coffre.max",
+		"stuff/tryker/agents/monsters/cheval/animation/anims/tr_mo_mektoub_engarde_demitour_droite.max" };
+	for (size_t f = 0; f < sizeof(files) / sizeof(files[0]); ++f)
+	{
+		SCOPED_TRACE(files[f]);
+		PMAXLOAD::SLoadedMax lm;
+		ASSERT_TRUE(PMAXLOAD::loadMaxFile(graphics + files[f], lm, true));
+		ASSERT_TRUE(lm.Config != nullptr);
+		const std::vector<CSceneClass *> nel = nelMaterials(lm);
+		ASSERT_FALSE(nel.empty());
+		bool shaderRead = false, waterNotRead = false;
+		std::string notes;
+		for (size_t i = 0; i < nel.size(); ++i)
+		{
+			SCOPED_TRACE(MATBUILD::materialName(nel[i]));
+			CMaterialParams unchecked, checked;
+			std::vector<std::string> messages;
+			ASSERT_TRUE(MATBUILD::extractNelMaterial(nel[i], unchecked, messages));
+			MATBUILD::CMaterialConfigScope scope(lm.Config);
+			std::string why;
+			EXPECT_FALSE(MATBUILD::nelMaterialBlocksMismatch(nel[i], why)) << why;
+			ASSERT_TRUE(MATBUILD::extractNelMaterial(nel[i], checked, messages));
+			EXPECT_TRUE(checked == unchecked);
+			for (size_t k = 0; k < checked.Notes.size(); ++k)
+			{
+				shaderRead = shaderRead || (checked.Notes[k].Param == P_iShader && checked.Notes[k].Kind == NoteControllerRead);
+				waterNotRead = waterNotRead || (checked.Notes[k].Param == P_bWater && checked.Notes[k].Kind == NoteControllerNotRead);
+				notes += NLMISC::toString("%s %d: %s\n", paramInfo(checked.Notes[k].Param).Name.c_str(), (int)checked.Notes[k].Kind, checked.Notes[k].Text.c_str());
+			}
+		}
+		EXPECT_EQ(shaderRead, f == 1) << notes;
+		EXPECT_EQ(waterNotRead, f == 1) << notes;
+		PMAXLOAD::freeLoadedMax(lm);
+	}
 }
 
 TEST(NelMaterialExtract, VersionsWithoutTable)
