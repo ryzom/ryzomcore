@@ -2159,6 +2159,11 @@ bool CDocument::canOverwriteChanged() const
 	return m_Backend && m_Backend->canOverwriteChanged();
 }
 
+QString CDocument::overwriteConsequence() const
+{
+	return m_Backend ? m_Backend->overwriteConsequence() : QString();
+}
+
 void CDocument::setSaveNotes(const QStringList &notes)
 {
 	m_SaveNotes = notes;

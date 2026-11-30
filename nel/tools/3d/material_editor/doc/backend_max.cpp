@@ -1302,6 +1302,16 @@ void restoreModificationTime(const QString &path, const QDateTime &time)
 
 } // namespace
 
+namespace {
+
+/// When a backup was written, for the notes of a save and the Overwrite action
+QString backupTime(const QString &path)
+{
+	return QString("written %1").arg(QFileInfo(path).lastModified().toString("yyyy-MM-dd hh:mm"));
+}
+
+} // namespace
+
 bool CMaxBackend::save(const CDocument &document, QString &error)
 {
 	return save(document, false, error);
@@ -1353,6 +1363,8 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 		            .arg(m_Context.Path);
 		return false;
 	}
+	// the user chose to write over a version another program wrote
+	const bool replacedOther = overwriteChanged && disk != m_DiskImage;
 
 	// A load of its own: the file as it was loaded, with every change of the document
 	PIPELINE::MAX::CMaxDocument fresh;
@@ -1477,8 +1489,18 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 	m_Written << m_Context.Path;
 	m_SaveNotes = notes;
 	const PIPELINE::MAX::CMaxDocument::SSaveReport &report = fresh.lastSaveReport();
+	const QString bak = QFileInfo(fromUtf8(report.BackupPath)).fileName();
 	if (report.Backup == PIPELINE::MAX::CMaxDocument::SSaveReport::BackupReplaced)
 		m_SaveNotes << QString("The backup '%1' was not a complete file: it holds the file as it was before this save now.").arg(fromUtf8(report.BackupPath));
+	else if (report.Backup == PIPELINE::MAX::CMaxDocument::SSaveReport::BackupWritten)
+		m_SaveNotes << QString("The backup '%1' holds the file as it was before this save.").arg(bak);
+	else if (report.Backup == PIPELINE::MAX::CMaxDocument::SSaveReport::BackupKept && replacedOther)
+		m_SaveNotes << QString("The backup '%1' (%2) was kept as it was: it holds an older version of the file. The version another program had written, "
+		                       "which this save replaced, has no copy.")
+		                   .arg(bak, backupTime(fromUtf8(report.BackupPath)));
+	else if (report.Backup == PIPELINE::MAX::CMaxDocument::SSaveReport::BackupKept)
+		m_SaveNotes << QString("The backup '%1' (%2) was kept as it was: it holds the file as it was before an earlier save.")
+		                   .arg(bak, backupTime(fromUtf8(report.BackupPath)));
 	// The file other scenes reference is the one written now: its cached scene goes whatever its size and
 	// time say (a save within the same second, of the same size, would keep the old one)
 	MAXSHAPE::dropCachedScene(path);
@@ -1497,6 +1519,19 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 		m_SaveNotes << QString("The saved file was written and verified, but the view could not load it again; revert to view it.");
 	}
 	return true;
+}
+
+QString CMaxBackend::overwriteConsequence() const
+{
+	const QString bak = m_Context.Path + ".bak";
+	const QString name = QFileInfo(bak).fileName();
+	if (!QFileInfo::exists(bak))
+		return QString("The version on disk now is copied to the backup '%1' before it is replaced.").arg(name);
+	if (!PIPELINE::MAX::CMaxDocument::isCompleteBackup(toUtf8(bak)))
+		return QString("The backup '%1' is not a complete file: the version on disk now is copied there before it is replaced.").arg(name);
+	return QString("The version on disk now is replaced without a copy: the backup '%1' (%2) holds an older version of the file and is kept as it "
+	               "is. Copy the file first to keep the version on disk now.")
+	    .arg(name, backupTime(bak));
 }
 
 bool CMaxBackend::storageIndex(TNodeId id, uint32 &index) const

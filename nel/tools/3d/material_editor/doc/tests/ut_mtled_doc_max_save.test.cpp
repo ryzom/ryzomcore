@@ -41,6 +41,7 @@
  */
 
 #include <QFile>
+#include <QFileInfo>
 #include <QUndoStack>
 
 #include <gtest/gtest.h>
@@ -1272,14 +1273,32 @@ TEST_F(CUTMtledDocMaxSave, SaveRefusedWhenTheFileChangedOnDisk)
 	EXPECT_TRUE(error.contains("changed on disk")) << error.toStdString();
 	EXPECT_TRUE(error.contains("Reload")) << error.toStdString();
 	EXPECT_TRUE(bytesOf(copy) == other);
-	// Overwrite: the edits applied to the file as it was loaded replace the other program's version
+	// Overwrite: the edits applied to the file as it was loaded replace the other program's version, which
+	// becomes the backup (there is none yet), as the Overwrite action says before
 	ASSERT_TRUE(doc->canOverwriteChanged());
+	const QString bakName = QFileInfo(QString::fromStdString(copy) + ".bak").fileName();
+	EXPECT_EQ(doc->overwriteConsequence(), QString("The version on disk now is copied to the backup '%1' before it is replaced.").arg(bakName));
 	EXPECT_EQ(SaveOk, doc->save(SaveOverwrite, &error)) << error.toStdString();
 	EXPECT_FALSE(doc->isDirty());
 	EXPECT_FALSE(bytesOf(copy) == other);
+	EXPECT_TRUE(bytesOf(copy + ".bak") == other) << "the backup holds the version the save replaced";
+	EXPECT_TRUE(doc->saveNotes().contains(QString("The backup '%1' holds the file as it was before this save.").arg(bakName))) << toUtf8(doc->saveNotes().join(" | "));
 	expectReloadEquals(doc);
 	QString what;
 	EXPECT_FALSE(doc->changedOnDisk(&what)) << what.toStdString();
+
+	// Another program writes it again: the backup exists now and is kept, the version on disk has no copy
+	ASSERT_TRUE(doc->setParam(id, CParamKey(P_bTwoSided), CParamValue::fromBool(!doc->node(id)->params().bTwoSided)));
+	std::vector<uint8> third = other;
+	third.push_back(0);
+	ASSERT_TRUE(PIPELINE::MAX::replaceFileBytes(copy, third, err)) << err;
+	const QString consequence = doc->overwriteConsequence();
+	EXPECT_TRUE(consequence.startsWith(QString("The version on disk now is replaced without a copy: the backup '%1' (written ").arg(bakName))) << toUtf8(consequence);
+	EXPECT_TRUE(consequence.contains("Copy the file first to keep the version on disk now.")) << toUtf8(consequence);
+	EXPECT_EQ(SaveOk, doc->save(SaveOverwrite, &error)) << error.toStdString();
+	EXPECT_TRUE(bytesOf(copy + ".bak") == other) << "the backup is kept";
+	const QString notes = doc->saveNotes().join(" | ");
+	EXPECT_TRUE(notes.contains("The version another program had written, which this save replaced, has no copy.")) << toUtf8(notes);
 }
 
 namespace {

@@ -280,6 +280,10 @@ public:
 	/// Whether a save can write over a file that changed on disk since the load (the user interface
 	/// offers Overwrite only then).
 	virtual bool canOverwriteChanged() const { return true; }
+	/// What a save over a file that changed on disk does to the version on disk now, in a sentence for
+	/// the user before they choose to overwrite it (whether a copy of it is kept, and where); empty when
+	/// there is nothing to say.
+	virtual QString overwriteConsequence() const { return QString(); }
 
 	/// After a successful save: the files that were written (the document records their new stamps).
 	virtual QStringList writtenFiles() const { return QStringList(); }
