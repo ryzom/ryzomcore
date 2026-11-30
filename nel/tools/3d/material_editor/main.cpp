@@ -155,6 +155,15 @@ int main(int argc, char *argv[])
 	QCoreApplication::setAttribute(Qt::AA_UseHighDpiPixmaps);
 	QGuiApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
 #endif
+#if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
+	// the 3D view draws into a native X11 window: in a Wayland session the editor goes through XWayland, unless the user
+	// chose the platform (a Qt platform of the session without native windows would leave the view empty)
+	const QByteArray waylandPlatform = CViewportWidget::platformForWaylandSession(argc, argv);
+	if (!waylandPlatform.isEmpty())
+		qputenv("QT_QPA_PLATFORM", waylandPlatform);
+#else
+	const QByteArray waylandPlatform;
+#endif
 	// only the view has a native window
 	QCoreApplication::setAttribute(Qt::AA_DontCreateNativeWidgetSiblings);
 
@@ -219,6 +228,10 @@ int main(int argc, char *argv[])
 	std::string logPath;
 	std::string logError;
 	const bool logged = setupApplicationLog(logPath, logError);
+	if (!waylandPlatform.isEmpty())
+		nlinfo("Material editor: a Wayland session; the Qt platform is '%s' (the editor set QT_QPA_PLATFORM to '%s'), as the 3D view draws into a "
+		       "native X11 window, which XWayland gives",
+		    QGuiApplication::platformName().toUtf8().constData(), waylandPlatform.constData());
 	evictCaches();
 
 	applyStyle();

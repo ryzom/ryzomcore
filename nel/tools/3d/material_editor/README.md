@@ -206,6 +206,15 @@ What each kind of file allows:
 - The driver gets no native messages of the widget; on Windows it is told the size of the window
   through a WM_SIZE handed to its window procedure (the OpenGL drivers learn the size of a window
   they did not create only from that message), on X11 through `setMode`.
+- On X11 the OpenGL drivers draw with the visual of the view's window: the view's QWindow is made
+  an OpenGL surface with a depth (24) and a stencil (8) buffer before its system window exists
+  (`CViewportWidget::requestDriverWindow`), so that the X11 platform takes a GLX visual that has
+  them; a raster window has the default visual, which may have none (the driver logs the visual and
+  its buffers). The view needs the native windows of the `windows`, `xcb` or `cocoa` platforms. In
+  a Wayland session (`WAYLAND_DISPLAY`, or `XDG_SESSION_TYPE=wayland`) with an X display (`DISPLAY`,
+  XWayland), the editor sets `QT_QPA_PLATFORM=xcb;wayland` before Qt starts, unless the user chose
+  the platform (`QT_QPA_PLATFORM`, `-platform`); the log says so. On the `wayland` platform the view
+  says that it needs XWayland and how to start the editor with it (`QT_QPA_PLATFORM=xcb`).
 - Models are drawn at their finest level of detail (a load balancing group of its own), multi-LOD
   shapes in both passes whatever their opacity flags say.
 - The framing and the closest approach follow the size of the scene
