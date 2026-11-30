@@ -95,6 +95,7 @@ public:
 	};
 	enum TMapSlot
 	{
+		MapAmbient = 0,
 		MapDiffuse = 1,
 		MapSpecular = 2,
 		MapOpacity = 6
@@ -157,13 +158,19 @@ public:
 	/// the Texmaps object and the shader (held by the material), the shader's block (held by the
 	/// shader)
 	void writtenObjects(std::vector<std::pair<CSceneClass *, CSceneClass *> > &objectAndOwner) const;
-	/// Whether the diffuse map has the layout setDiffuseMap writes: the Texmaps object with its
-	/// mask, the two complete tabs with stored elements, and to set a map the Texmaps reference of
-	/// its amount controller; why otherwise
-	bool canSetDiffuseMap(bool setMap, std::string &why) const;
-	/// Set (a texmap of the scene) or clear (NULL) the diffuse map: the Texmaps reference, the maps
-	/// element (the storage index), the enable element and the mask bit together
-	bool setDiffuseMap(CSceneClass *texmap, std::string &err);
+	/// Whether map slot \a slot (TMapSlot) has the layout setMap writes: the scene's version, the
+	/// Texmaps object with its mask, the enables and maps tabs of the maps block, complete and with the
+	/// slot's elements stored, and to set a map the slot's amount controller and Texmaps reference;
+	/// why otherwise
+	bool canSetMap(uint slot, bool setMap, std::string &why) const;
+	/// Map slot \a slot takes a texmap of the scene (NULL: none) and its enable, as the NeL Material
+	/// script sets them on its delegate: the maps element (the storage index), the enable element, the
+	/// Texmaps reference and its mask bit (set when the slot holds a map) together
+	bool setMap(uint slot, CSceneClass *texmap, bool enabled, std::string &err);
+	/// Map slot \a slot as stored: its enable, the texmap of its maps element, the Texmaps reference and
+	/// the mask bit; false when the slot is not stored in the layout canSetMap reads
+	bool mapState(uint slot, bool &enabled, CSceneClass *&texmap, CReferenceMaker *&reference, bool &maskBit) const;
+	static const char *mapName(uint slot);
 	//@}
 
 }; /* class CStdMat2 */

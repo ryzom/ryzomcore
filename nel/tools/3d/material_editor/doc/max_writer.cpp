@@ -135,8 +135,19 @@ bool setFloatAt0(CSceneClass *controller, float value, std::string &err)
 	return false;
 }
 
-/// Texture slot 1 is the one the script copies into the delegate's diffuse map
-const uint s_DiffuseSlot = 0;
+/// The maps of the Standard delegate the script mirrors from the texture slots, each with the slot's
+/// enable (nel_material.ms, the rollout update and the texture handlers)
+struct SMapMirror
+{
+	uint Slot;
+	uint Map;
+	TParamId Enable;
+};
+const SMapMirror s_MapMirrors[] = {
+	{ 0, CStdMat2::MapDiffuse, P_bEnableSlot_1 },
+	{ 0, CStdMat2::MapAmbient, P_bEnableSlot_1 },
+	{ 1, CStdMat2::MapSpecular, (TParamId)(P_bEnableSlot_1 + 1) },
+};
 
 std::string displayName(const CSceneClass *sc)
 {
@@ -477,6 +488,7 @@ void CMaxMaterialWriter::beginPass()
 {
 	m_EditedTexmaps.clear();
 	m_PointedTexmaps.clear();
+	m_SlotTargets.clear();
 }
 
 void CMaxMaterialWriter::forgetReads()
@@ -1080,31 +1092,45 @@ bool CMaxMaterialWriter::pointSlot(uint32 index, uint slot, CSceneClass *texmap,
 		return false;
 	}
 	if (texmap) m_PointedTexmaps.insert(texmap);
-	if (slot != s_DiffuseSlot) return true;
+	m_SlotTargets[std::make_pair(index, slot)] = texmap;
+	return true;
+}
 
-	// The Standard delegate's diffuse map follows texture slot 1, as the script sets it
+void CMaxMaterialWriter::writeDelegateMaps(uint32 index, const CMaterialParams &before, const CMaterialParams &after, bool apply,
+    std::vector<std::string> &problems, std::vector<std::string> &notes)
+{
+	const std::string label = materialLabel(index);
 	CStdMat2 *del = delegateOf(index);
-	std::string why;
-	std::vector<std::pair<CSceneClass *, CSceneClass *>> parts;
+	std::string shared;
 	if (del)
 	{
+		std::vector<std::pair<CSceneClass *, CSceneClass *>> parts;
 		parts.push_back(std::make_pair((CSceneClass *)del, object(index)));
 		del->writtenObjects(parts);
+		ownedOnly(parts, shared);
 	}
-	if (!del) why = "the material has no Standard delegate";
-	else if (!del->canSetDiffuseMap(texmap != nullptr, why)) { }
-	else if (!ownedOnly(parts, why)) { }
-	if (!why.empty())
+	for (size_t i = 0; i < sizeof(s_MapMirrors) / sizeof(s_MapMirrors[0]); ++i)
 	{
-		notes.push_back(label + ": the Standard delegate's diffuse map is not kept in step (" + why + "); in the modelling program it stays as it was");
-		return true;
+		const SMapMirror &m = s_MapMirrors[i];
+		std::map<std::pair<uint32, uint>, CSceneClass *>::const_iterator target = m_SlotTargets.find(std::make_pair(index, m.Slot));
+		const bool enabled = getParam(after, m.Enable).asBool();
+		if (target == m_SlotTargets.end() && getParam(before, m.Enable).asBool() == enabled) continue;
+		// the texmap the slot points at after this write
+		CSceneClass *texmap = target != m_SlotTargets.end() ? target->second : slotTexmap(index, m.Slot);
+		const std::string what = std::string("the Standard delegate's ") + CStdMat2::mapName(m.Map) + " map, which the script sets from texture slot "
+		    + NLMISC::toString(m.Slot + 1) + " and its enable,";
+		std::string why;
+		if (!del) why = "the material has no Standard delegate";
+		else if (!shared.empty()) why = "the delegate is shared: " + shared;
+		else if (!del->canSetMap(m.Map, texmap != nullptr, why)) { }
+		if (!why.empty())
+		{
+			notes.push_back(label + ": " + what + " is not kept in step (" + why + "); in the modelling program it stays as it was until the material's rollout updates it");
+			continue;
+		}
+		std::string err;
+		if (apply && !del->setMap(m.Map, texmap, enabled, err)) problems.push_back(label + ": " + what + " " + err);
 	}
-	if (apply && !del->setDiffuseMap(texmap, err))
-	{
-		problems.push_back(label + ": the Standard delegate's diffuse map: " + err);
-		return false;
-	}
-	return true;
 }
 
 bool CMaxMaterialWriter::writeSlot(uint32 index, uint slot, const CTextureSlot &before, const CTextureSlot &after, bool apply,
@@ -1383,6 +1409,7 @@ bool CMaxMaterialWriter::writeMaterial(uint32 index, const CMaterialParams &afte
 
 	// The Standard delegate
 	writeDelegateValues(index, before, after, apply && problems.size() == problemsBefore, notes);
+	writeDelegateMaps(index, before, after, apply && problems.size() == problemsBefore, problems, notes);
 
 	if (!apply || problems.size() != problemsBefore) return problems.size() == problemsBefore;
 
