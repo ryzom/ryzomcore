@@ -141,6 +141,39 @@ TEST_F(CUTMtledDocZones, PatchNodesSayWhatTheExportMakesOfThem)
 	EXPECT_FALSE(why.isEmpty());
 }
 
+TEST_F(CUTMtledDocZones, ZoneDataTheLandscapeWouldStopOnIsRefused)
+{
+	CSession session;
+	CDocument *doc = open(session, ZONE_PLAIN);
+	ASSERT_TRUE(doc);
+	ASSERT_EQ(doc->zones().size(), 1u);
+	const std::vector<NL3D::CPatchInfo> &good = doc->zones()[0].Patches;
+	QString problem;
+	EXPECT_TRUE(checkZonePatches(good, 0, problem)) << problem.toStdString();
+	// a tile order NeL's patch asserts on, with tiles and colors that match it
+	std::vector<NL3D::CPatchInfo> bad = good;
+	bad[3].OrderS = 3;
+	bad[3].Tiles.resize((size_t)bad[3].OrderS * bad[3].OrderT);
+	bad[3].TileColors.resize((size_t)(bad[3].OrderS + 1) * (bad[3].OrderT + 1));
+	EXPECT_FALSE(checkZonePatches(bad, 0, problem));
+	EXPECT_TRUE(problem.contains("patch 4 has 3 x")) << problem.toStdString();
+	// counts that do not match the orders
+	bad = good;
+	bad[0].Tiles.pop_back();
+	EXPECT_FALSE(checkZonePatches(bad, 0, problem));
+	// a binding to a patch the zone does not have
+	bad = good;
+	bad[0].BindEdges[0].NPatchs = 1;
+	bad[0].BindEdges[0].ZoneId = 0;
+	bad[0].BindEdges[0].Next[0] = (uint16)good.size();
+	EXPECT_FALSE(checkZonePatches(bad, 0, problem));
+	EXPECT_TRUE(problem.contains("binds to a patch")) << problem.toStdString();
+	// a number of bound patches NeL does not know
+	bad = good;
+	bad[0].BindEdges[1].NPatchs = 3;
+	EXPECT_FALSE(checkZonePatches(bad, 0, problem));
+}
+
 TEST_F(CUTMtledDocZones, FrozenNeighboursAreShownAndNotExported)
 {
 	CSession session;

@@ -30,6 +30,10 @@
 #include <QString>
 #include <QStringList>
 
+#include <nel/3d/zone.h>
+
+#include <vector>
+
 namespace NL3D {
 class CTileBank;
 }
@@ -72,6 +76,12 @@ const char *const ZoneSeason = "_sp";
  * with the reason when the bank does not read; missing lists the textures not found.
  */
 bool loadZoneBank(const SZoneBankPlace &place, NL3D::CTileBank &bank, QStringList &missing, QString &error);
+
+/// Whether NeL's landscape takes the patches of a zone of id zoneId: the values CZone::build, CZone::compile and
+/// CPatch::compile assert on (tile orders 2, 4, 8 or 16, the counts of tiles and tile colors, the bindings of the
+/// edges and the patches and edges they name, the point lights of the tile light influences, none here). False with
+/// what is wrong (patch numbers from 1).
+bool checkZonePatches(const std::vector<NL3D::CPatchInfo> &patches, sint32 zoneId, QString &problem);
 
 } // namespace NLMTLDOC
 

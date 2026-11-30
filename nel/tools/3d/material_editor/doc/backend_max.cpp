@@ -634,6 +634,14 @@ void CMaxBackend::readZones(SLoadResult &result)
 		{
 			what.Text = QString("no zone (the load messages say why)");
 		}
+		// what NeL's landscape would stop the editor on is never given to the view
+		QString broken;
+		if (!doc.Patches.empty() && !checkZonePatches(doc.Patches, doc.ZoneId, broken))
+		{
+			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+			    QString("The patch '%1' cannot be shown: %2. Repair it in 3ds Max.").arg(fromUtf8(ucstring(patch.Node->userName()).toUtf8()), broken)));
+			doc.Patches.clear();
+		}
 		if (doc.Patches.empty())
 			what.Text += QString(", not shown");
 		what.Zone = result.Zones.size();

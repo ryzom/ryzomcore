@@ -163,4 +163,58 @@ bool loadZoneBank(const SZoneBankPlace &place, NL3D::CTileBank &bank, QStringLis
 	return true;
 }
 
+bool checkZonePatches(const std::vector<NL3D::CPatchInfo> &patches, sint32 zoneId, QString &problem)
+{
+	for (size_t i = 0; i < patches.size(); ++i)
+	{
+		const NL3D::CPatchInfo &p = patches[i];
+		const auto order = [](uint8 o) { return o == 2 || o == 4 || o == 8 || o == 16; };
+		if (!order(p.OrderS) || !order(p.OrderT))
+		{
+			problem = QString("patch %1 has %2 x %3 tiles (2, 4, 8 or 16 each way)").arg(i + 1).arg(p.OrderS).arg(p.OrderT);
+			return false;
+		}
+		if (p.Tiles.size() != (size_t)p.OrderS * p.OrderT || p.TileColors.size() != (size_t)(p.OrderS + 1) * (p.OrderT + 1))
+		{
+			problem = QString("patch %1 has %2 tiles and %3 tile colors for its %4 x %5 tiles")
+			              .arg(i + 1)
+			              .arg(p.Tiles.size())
+			              .arg(p.TileColors.size())
+			              .arg(p.OrderS)
+			              .arg(p.OrderT);
+			return false;
+		}
+		for (const NL3D::CTileLightInfluence &influence : p.TileLightInfluences)
+		{
+			for (uint l = 0; l < NL3D::CTileLightInfluence::NumLightPerCorner; ++l)
+			{
+				if (influence.Light[l] != 0xFF)
+				{
+					problem = QString("patch %1 names a point light the zone does not have").arg(i + 1);
+					return false;
+				}
+			}
+		}
+		for (uint e = 0; e < 4; ++e)
+		{
+			const NL3D::CPatchInfo::CBindInfo &bind = p.BindEdges[e];
+			if (bind.NPatchs != 0 && bind.NPatchs != 1 && bind.NPatchs != 2 && bind.NPatchs != 4 && bind.NPatchs != 5)
+			{
+				problem = QString("edge %1 of patch %2 binds %3 patches (0, 1, 2, 4 or 5)").arg(e + 1).arg(i + 1).arg(bind.NPatchs);
+				return false;
+			}
+			const uint named = bind.NPatchs == 5 ? 1 : bind.NPatchs;
+			for (uint k = 0; k < named && bind.ZoneId == zoneId; ++k)
+			{
+				if (bind.Next[k] >= patches.size() || bind.Edge[k] >= 4)
+				{
+					problem = QString("edge %1 of patch %2 binds to a patch or an edge the zone does not have").arg(e + 1).arg(i + 1);
+					return false;
+				}
+			}
+		}
+	}
+	return true;
+}
+
 } // namespace NLMTLDOC

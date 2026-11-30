@@ -386,6 +386,9 @@ void CZoneLightPreview::poll()
 				std::vector<NL3D::CPatchInfo> patches;
 				std::vector<NL3D::CBorderVertex> borders;
 				zone.retrieve(patches, borders);
+				QString broken;
+				if (!NLMTLDOC::checkZonePatches(patches, (sint32)(m_Next + 1), broken))
+					throw NLMISC::Exception(broken.toStdString());
 				// the view's zone of the same id (CSceneBinding::addZones gives them in this order), its lumels the
 				// zone lighter's
 				m_Core->setLandscapeZone((uint16)(m_Next + 1), patches, (sint32)(m_Next + 1));
