@@ -272,7 +272,7 @@ void CSessionController::onDriverReady()
 	m_Samples->setRenderer([viewport, this](TMaterialId id, int size, QImage &image, QString &error) -> bool {
 		if (!m_Active)
 		{
-			error = "No model is shown.";
+			error = "No scene is open.";
 			return false;
 		}
 		NL3D::CMaterial material;
@@ -431,17 +431,9 @@ void CSessionController::onLoadProgress(const QString &path, const QString &mess
 
 void CSessionController::onLoadFinished(const QString &path)
 {
+	// a model that is closed tells nothing more: what ends is the scene's load
 	if (!sameFile(path, m_ScenePath))
-	{
-		// one scene at a time: a model of another file that comes is not kept; closed from the event loop, as
-		// this is told inside the document's own signal
-		const QPointer<CSessionController> self(this);
-		QTimer::singleShot(0, m_Session, [self, path]() {
-			if (self && !self->sameFile(path, self->m_ScenePath))
-				self->m_Session->close(path);
-		});
 		return;
-	}
 	IEditorDocument *document = m_Session->document(path);
 	if (!document)
 	{

@@ -136,8 +136,8 @@ public:
 	bool canWriteParams(const CDocument &document, TNodeId id, const NLMTL::CMaterialParams &after, QString *reason) const override;
 	bool canRename(const CDocument &document, TNodeId id, const QString &name, QString *reason) const override;
 
-	/// For the tests: called by load() while it holds the shared build's lock, after the file was
-	/// read (NULL: none)
+	/// A hook for the tests alone, which the editor never sets: called by load() while it holds the shared build's
+	/// lock, after the file was read (NULL: none). It lets a test hold a load at that point.
 	static void setLoadHookForTests(void (*hook)());
 
 	// MATBUILD::IMaterialParamsSource: the current parameters of an edited NeL material during a rebuild

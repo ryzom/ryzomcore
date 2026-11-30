@@ -526,7 +526,7 @@ bool CScriptRunner::run(const QString &command, QString &error)
 	IEditorDocument *active = controller->activeDocument();
 	if (!active)
 	{
-		error = "no model is shown";
+		error = "no scene is open";
 		return false;
 	}
 

@@ -444,7 +444,7 @@ public:
 		return waitUntil(
 		    [this]() {
 			    const TLightmapState state = Preview->status().State;
-			    return !Preview->runningWorks() && (state == LightmapDone || state == LightmapFailed || state == LightmapPaused);
+			    return !Preview->runningWorks() && (state == LightmapDone || state == LightmapFailed);
 		    },
 		    msecs);
 	}
@@ -711,8 +711,8 @@ TEST(CUTMtledLightmaps, cancellations)
 	EXPECT_EQ(v.Preview->counters().Runs, runs);
 	EXPECT_EQ(nodesLightmapped(v.Binding), 3);
 
-	// another model shown during a calculation: the first pauses, the second calculates; the first goes
-	// on when it is shown again
+	// another model shown during a calculation (as a scene that replaces another): the first one's calculation and
+	// results go, the second calculates; the first shown again is calculated again
 	CMemoryDocument *other = new CMemoryDocument(QDir::tempPath() + "/other.max");
 	{
 		NLMTL::CMaterialParams params = NLMTL::newMaterialParams("plaster");
@@ -727,13 +727,13 @@ TEST(CUTMtledLightmaps, cancellations)
 	v.Gate.close();
 	v.Binding.setDocument(other);
 	ASSERT_TRUE(waitUntil([&v]() { return v.Gate.Waiting.load() > 0; }, 10000));
+	const int collected = v.Collections.load();
 	v.Binding.setDocument(&v.Document);
 	v.Gate.release();
-	ASSERT_TRUE(v.waitIdle());
-	QApplication::processEvents();
-	// the first model's lightmaps came back without a calculation
-	EXPECT_EQ(nodesLightmapped(v.Binding), 3);
+	ASSERT_TRUE(v.waitDone()) << v.Preview->status().Text.toStdString();
 	EXPECT_EQ(v.Preview->status().State, LightmapDone);
+	EXPECT_EQ(nodesLightmapped(v.Binding), 3);
+	EXPECT_GT(v.Collections.load(), collected) << "the first model shown again is collected again";
 	// closing a model during its calculation
 	v.Gate.close();
 	v.Binding.setDocument(other);
@@ -907,7 +907,7 @@ bool waitForLightmaps(CEditorFixture &f, int msecs = 600000)
 	return waitUntil(
 	    [preview]() {
 		    const TLightmapState state = preview->status().State;
-		    return !preview->runningWorks() && (state == LightmapDone || state == LightmapFailed || state == LightmapUnavailable || state == LightmapPaused);
+		    return !preview->runningWorks() && (state == LightmapDone || state == LightmapFailed || state == LightmapUnavailable);
 	    },
 	    msecs);
 }

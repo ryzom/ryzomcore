@@ -191,7 +191,7 @@ What each kind of file allows:
   cannot be written, the model file is put back), both files are watched for changes on disk, and a
   read-only model file refuses the assignment up front with the reason.
 - **Refused:** a glTF of the `.max` converter (its meshes carry what it built from their materials: the
-  modulated vertex colours `COLOR_0`, `nel_uv_routing`, `nel_uv_stages`, `nel_vertex_flags`, the lightmap
+  modulated vertex colors `COLOR_0`, `nel_uv_routing`, `nel_uv_stages`, `nel_vertex_flags`, the lightmap
   scene `nel_lmscene`), and the other formats (OBJ, FBX, ...), whose files the editor does not write.
 
 ## The view
@@ -350,9 +350,9 @@ The Lighting panel's Lightmaps switch (View > Lighting > Lightmaps; the settings
   light, which reaches every receiver), the others keeping their lightmaps shown;
   edits that change only how a lightmapped material is drawn show at once. A calculation starts when
   the changes settle; one that runs is cancelled, and a result of an older state is never applied.
-  A model that is no longer shown pauses its calculation (it goes on when it is shown again); one that
-  closes and the switch going off cancel it without waiting for it (the collection of a `.max` scene
-  stops between nodes). The window that goes cancels every calculation first, then waits for a load
+  The scene that closes or is replaced takes its calculation and its results with it, and the switch
+  going off cancels it, without waiting for it (the collection of a `.max` scene stops between
+  nodes). The window that goes cancels every calculation first, then waits for a load
   that runs (it runs to its end; one that waits for the shared shape build gets it once the cancelled
   collection lets go of it), then waits for the threads of the calculations to end.
 - **Not lightmapped.** Multi-LOD receivers (the lightmapper defers them: their stand-in stays),
@@ -438,7 +438,7 @@ marks the privileged ones. Besides the endpoint's own (`ctrl.identity`, `ctrl.st
 `view.fill`, `view.camera`, `scene.sun`, `scene.fill`, `scene.back` and `file.<n>`; a light of the file
 keeps the file's place, the camera light takes `attenuation` [begin, end] in metres instead of a place),
 applied in that order, then `lightmaps` (the switch) and `layers` (a list of `{"id": ..., "enabled",
-"colour"}` of the shown model's lightmap layers as they are, none of which calculates again), and
+"color"}` of the shown model's lightmap layers as they are, none of which calculates again), and
 `background`. Every argument is checked before anything is applied. The
 answer is `view.state`, whose `lighting` gives the ambient, the lights per model, the matching preset
 (or `custom`), the state of each set, the sun, and per light its id, set, name, kind, switch, role,
@@ -447,11 +447,11 @@ it had in reach and lit (`engine` has the counts of that frame) and `lightmap_us
 Lightmaps on; `lightmaps` names the light the panel marks LM (`view.camera`) and the engine's rule for
 lightmapped surfaces, the switch (`enabled`), the state of the calculation (`off`, `no_model`,
 `unavailable` with the reason, `waiting`, `collecting`, `preparing`, `calculating` with
-`receivers_done` of `receivers_total`, `done`, `paused`, `failed` with the reason), the times to the
+`receivers_done` of `receivers_total`, `done`, `failed` with the reason), the times to the
 first receiver and to the end, the layer rule and how the Scene lights enter (`scene_lights`), the
-layers (id, name, group, animated light, lights, switch, colour, the factor drawn now, receivers) and
+layers (id, name, group, animated light, lights, switch, color, the factor drawn now, receivers) and
 the receivers it did not lightmap with the reason. The event `lightmaps_finished` tells the end of a
-calculation of the shown model (done, paused, failed).
+calculation of the shown model (done, failed).
 
 The ui input goes through Qt events on the editor's own widgets, as a user's mouse and keyboard: a
 control in a closed rollout, a disabled one (with its tooltip), one behind a modal dialog or one covered

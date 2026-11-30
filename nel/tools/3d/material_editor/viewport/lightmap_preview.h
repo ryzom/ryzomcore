@@ -60,7 +60,7 @@ enum TLightmapState
 {
 	/// The Lightmaps switch is off.
 	LightmapOff = 0,
-	/// No model is shown.
+	/// No scene is open.
 	LightmapNoModel,
 	/// The model gives no lightmap scene (SLightmapStatus::Reason says why).
 	LightmapUnavailable,
@@ -74,14 +74,12 @@ enum TLightmapState
 	LightmapCalculating,
 	/// Every receiver has its result.
 	LightmapDone,
-	/// Stopped before the end (another model was shown): it goes on when the model is shown again.
-	LightmapPaused,
 	/// The calculation failed (Reason).
 	LightmapFailed
 };
 
 /// "off", "no_model", "unavailable", "waiting", "collecting", "preparing", "calculating", "done",
-/// "paused", "failed".
+/// "failed".
 const char *lightmapStateName(TLightmapState state);
 
 struct SLightmapStatus
@@ -230,9 +228,9 @@ struct SLightmapReceiverState
  * change how a lightmapped material is drawn (its other textures, its texture matrices) show at once
  * (the binding builds the material again). A calculation starts when the changes settle; one that runs
  * is cancelled first, and every run has a generation: a result of another generation is never applied.
- * A model that is no longer shown pauses its calculation (what landed stays); one that closes cancels
- * it. One work per open model (CLightmapWork), on about as many threads as the machine has cores but
- * one.
+ * One scene at a time: the model that is no longer shown (closed or replaced) takes its calculation
+ * and its results with it, a run that goes on ending unseen. One work for the shown model
+ * (CLightmapWork), on about as many threads as the machine has cores but one.
  */
 class CLightmapPreview : public QObject, public ILightmapListener
 {
@@ -304,7 +302,7 @@ public:
 signals:
 	/// The state, the progress or the layers changed.
 	void changed();
-	/// A calculation of the shown model ended: "done", "paused" or "failed".
+	/// A calculation of the shown model ended: "done" or "failed".
 	void finished(const QString &state);
 
 private:

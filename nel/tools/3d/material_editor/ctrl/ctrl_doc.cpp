@@ -354,17 +354,8 @@ void methodSave(CEditorCtrl &ctrl, CCtrlCall &call)
 	}
 	const bool wasDirty = document->isDirty();
 	QString error;
-	bool ok = true;
-	if (ctrl.controller() && document == ctrl.controller()->activeDocument())
-	{
-		ok = ctrl.controller()->saveActive(error);
-	}
-	else if (wasDirty)
-	{
-		ok = document->save(error);
-		if (!ok)
-			error = QString("%1 was not saved: %2").arg(QFileInfo(document->path()).fileName(), error);
-	}
+	// the scene, as File > Save
+	const bool ok = ctrl.controller()->saveActive(error);
 	if (!ok)
 	{
 		CJsonValue details = CJsonValue::object().set("changed_on_disk", document->isChangedOnDisk()).set("notes", saveNotesJson(document));
@@ -467,8 +458,8 @@ void methodResolveDisk(CEditorCtrl &ctrl, CCtrlCall &call)
 		return;
 	}
 	QString error;
-	const bool ok = (ctrl.controller() && document == ctrl.controller()->activeDocument()) ? ctrl.controller()->overwriteActive(error) : document->overwrite(error);
-	if (!ok)
+	// the scene, as Overwrite of the bar of the Material panel
+	if (!ctrl.controller()->overwriteActive(error))
 	{
 		call.fail(toUtf8(error));
 		return;
@@ -493,29 +484,15 @@ void methodUndoRedo(CEditorCtrl &ctrl, CCtrlCall &call, bool undo)
 	IEditorDocument *document = callDocument(ctrl, call);
 	if (!document)
 		return;
-	QUndoStack *stack = document->undoStack();
 	const int steps = (int)argInt(call, "steps", 1);
-	const bool shown = ctrl.controller() && document == ctrl.controller()->activeDocument();
 	int done = 0;
 	for (; done < steps; ++done)
 	{
-		if (shown)
-		{
-			// Edit > Undo and Edit > Redo of the window, as the toolbar and the shortcuts
-			QAction *action = undo ? ctrl.window()->undoAction() : ctrl.window()->redoAction();
-			if (!action->isEnabled())
-				break;
-			action->trigger();
-		}
-		else
-		{
-			if (undo ? !stack->canUndo() : !stack->canRedo())
-				break;
-			if (undo)
-				stack->undo();
-			else
-				stack->redo();
-		}
+		// Edit > Undo and Edit > Redo of the window, as the toolbar and the shortcuts
+		QAction *action = undo ? ctrl.window()->undoAction() : ctrl.window()->redoAction();
+		if (!action->isEnabled())
+			break;
+		action->trigger();
 	}
 	if (done == 0)
 	{

@@ -69,7 +69,7 @@ CLightingController::CLightingController(CEditorSettings *settings, CViewportCor
     , m_Core(core)
     , m_Lighting(settings->lighting())
 {
-	m_FileMessage = "No model is shown.";
+	m_FileMessage = "No scene is open.";
 	m_Core->setLighting(m_Lighting);
 }
 
@@ -210,7 +210,7 @@ void CLightingController::setDocument(IEditorDocument *document)
 	m_DocumentPath.clear();
 	if (!document)
 	{
-		m_FileMessage = "No model is shown.";
+		m_FileMessage = "No scene is open.";
 	}
 	else
 	{

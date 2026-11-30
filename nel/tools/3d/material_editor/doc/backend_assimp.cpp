@@ -1194,7 +1194,7 @@ bool CAssimpBackend::canAssignMaterial(const CDocument &document, TSceneNodeId n
 		why = QString("The materials of the primitives of a model of this format are a part of the model file, which the editor writes only for glTF "
 		              "models: assign the material in the modelling tool and export again.");
 	else if (m_NelSource)
-		why = "This glTF was written by the .max converter, whose meshes carry what it built from their materials: the vertex colours modulated by the "
+		why = "This glTF was written by the .max converter, whose meshes carry what it built from their materials: the vertex colors modulated by the "
 		      "material's diffuse and opacity (COLOR_0), the UV channel of each texture stage (nel_uv_routing, nel_uv_stages) and the vertex format "
 		      "(nel_vertex_flags); its lightmap scene (nel_lmscene) holds the materials of the receivers. Another material needs the conversion again: "
 		      "assign it in the .max file and convert it again.";
@@ -1338,7 +1338,7 @@ uint32 CAssimpBackend::refineRebuild(const CDocument &document, const SMaterialC
 	(void)document;
 	if (!(generic & RebuildShape))
 		return generic;
-	// The assimp mesh build reads no mesh-side parameter (UV routing, crop, vertex colours) and builds
+	// The assimp mesh build reads no mesh-side parameter (UV routing, crop, vertex colors) and builds
 	// no water shape: only whether the material is lit is taken into the shape (CMeshBase lightable)
 	for (size_t i = 0; i < change.Keys.size(); ++i)
 	{
