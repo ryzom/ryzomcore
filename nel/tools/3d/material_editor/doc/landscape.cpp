@@ -47,8 +47,7 @@ SZoneBankPlace findZoneBank(const QString &graphics, const QString &file)
 	if (parts.size() != 5 || parts[0].compare("landscape", Qt::CaseInsensitive) != 0 || parts[1].compare("ligo", Qt::CaseInsensitive) != 0
 	    || parts[3].compare("max", Qt::CaseInsensitive) != 0)
 	{
-		place.Problem = QString("The tile bank of its zones is not known: the zone scenes of an ecosystem lie in landscape/ligo/<ecosystem>/max of the "
-		                        "graphics folder, whose ecosystem names the bank, and this file is not there. Open the zone from that folder.");
+		place.Problem = QString("a tile bank is found only for a scene in landscape/ligo/<ecosystem>/max of the graphics folder.");
 		return place;
 	}
 	place.Ecosystem = parts[2];
@@ -56,8 +55,8 @@ SZoneBankPlace findZoneBank(const QString &graphics, const QString &file)
 	const QString bank = tiles + "/" + place.Ecosystem + ".bank";
 	if (!QFileInfo(bank).isFile())
 	{
-		place.Problem = QString("The tile bank of the ecosystem '%1' is not found: landscape/_texture_tiles/%1/%1.bank is not in the graphics folder. "
-		                        "Update the graphics folder, or make the bank with the tile editor.")
+		place.Problem = QString("the tile bank landscape/_texture_tiles/%1/%1.bank of the ecosystem '%1' is not in the graphics folder; update the "
+		                        "graphics folder, or make the bank with the tile editor.")
 		                    .arg(place.Ecosystem);
 		return place;
 	}
@@ -154,7 +153,10 @@ bool loadZoneBank(const SZoneBankPlace &place, NL3D::CTileBank &bank, QStringLis
 		const QString name = QString::fromUtf8(bank.getDisplacementMap(d)).replace('\\', '/');
 		if (name.isEmpty())
 			continue;
-		const QString file = tiles + "/" + name;
+		// only a file of the bank's folder is opened (the bank is data of the project)
+		QString file = QDir::cleanPath(tiles + "/" + name);
+		if (!file.startsWith(tiles + "/"))
+			file = tiles + "/" + QFileInfo(name).fileName();
 		if (!QFileInfo(file).isFile() && !missing.contains(name))
 			missing << name;
 		bank.setDisplacementMap(d, file.toUtf8().constData());

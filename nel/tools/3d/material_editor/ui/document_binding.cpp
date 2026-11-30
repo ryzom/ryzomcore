@@ -654,7 +654,7 @@ QString CDocumentMaterialList::emptyText() const
 	QString text = QString("No node of this scene takes a material: its patches are landscape zones, which take their look from the tiles and colors "
 	                       "painted on them.");
 	if (held != 0)
-		text += QString(" The %1 %2 the file holds elsewhere (the sample slots of the material editor, the scene material library) %3 not listed.")
+		text += QString(" The %1 %2 the scene holds elsewhere (3ds Max's Material Editor slots, the scene material library) %3 not listed.")
 		            .arg(held)
 		            .arg(held == 1 ? "material" : "materials", held == 1 ? "is" : "are");
 	return text;
@@ -1134,6 +1134,12 @@ std::vector<SPreviewZone> CDocumentBindingDocument::previewZones() const
 		zone.Name = doc.Name;
 		zone.Patches = doc.Patches;
 		zone.ZoneId = doc.ZoneId;
+		// what the export does not write as it is shown (a frozen neighbour, a patch it does not take, a brick it mirrors
+		// or moves) is drawn at half its painted colors, so that it is not taken for the exported zone
+		if (!doc.Exported)
+			for (NL3D::CPatchInfo &patch : zone.Patches)
+				for (NL3D::CTileColor &color : patch.TileColors)
+					color.Color565 = (uint16)(((color.Color565 >> 1) & 0x7BEF));
 		zones.push_back(zone);
 	}
 	return zones;

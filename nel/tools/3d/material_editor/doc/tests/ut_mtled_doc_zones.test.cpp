@@ -129,7 +129,7 @@ TEST_F(CUTMtledDocZones, PatchNodesSayWhatTheExportMakesOfThem)
 	ASSERT_TRUE(n);
 	EXPECT_EQ(n->Kind, SceneNodePatch);
 	EXPECT_TRUE(n->Export & ExportZone);
-	EXPECT_TRUE(n->ExportText.contains("the zone 'jungle-1' of the ligo export")) << n->ExportText.toStdString();
+	EXPECT_TRUE(n->ExportText.contains("the zone brick 'jungle-1' the export writes")) << n->ExportText.toStdString();
 	// the look of a patch is its painted tiles: no material
 	EXPECT_FALSE(n->TakesMaterial);
 	EXPECT_TRUE(n->MaterialUnavailable.contains("tiles and colors painted on it")) << n->MaterialUnavailable.toStdString();
@@ -214,7 +214,7 @@ TEST_F(CUTMtledDocZones, TransitionBricksAreShownWhereTheNodesAre)
 		// the export mirrors, rotates and places them: the view shows the patches as authored
 		EXPECT_FALSE(zone.Exported);
 		EXPECT_TRUE(n->Export & ExportZone);
-		EXPECT_TRUE(n->ExportText.contains("placed on the transition scheme")) << n->ExportText.toStdString();
+		EXPECT_TRUE(n->ExportText.contains("moves onto the transition scheme")) << n->ExportText.toStdString();
 		EXPECT_FALSE(zone.Patches.empty());
 	}
 }
@@ -230,11 +230,11 @@ TEST_F(CUTMtledDocZones, TheDirectZoneProcessExportsTheFirstPatch)
 	EXPECT_EQ(nodes[0]->Name, "193_EE");
 	// 193_EE: (193 - 1) * 256 + (E - A) * 26 + (E - A + 1) - 1
 	EXPECT_EQ(doc->zones()[0].ZoneId, 192 * 256 + 4 * 26 + 4);
-	EXPECT_TRUE(nodes[0]->ExportText.contains("the zone of the zone process")) << nodes[0]->ExportText.toStdString();
+	EXPECT_TRUE(nodes[0]->ExportText.contains("the zone the export writes (zone number")) << nodes[0]->ExportText.toStdString();
 	for (size_t i = 1; i < nodes.size(); ++i)
 	{
 		EXPECT_FALSE(doc->zones()[i].Exported);
-		EXPECT_TRUE(nodes[i]->ExportText.contains("exports the first patch of the file only ('193_EE')")) << nodes[i]->ExportText.toStdString();
+		EXPECT_TRUE(nodes[i]->ExportText.contains("writes the first patch of the scene only ('193_EE')")) << nodes[i]->ExportText.toStdString();
 		EXPECT_FALSE(doc->zones()[i].Patches.empty());
 	}
 }

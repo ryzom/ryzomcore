@@ -266,7 +266,9 @@ What each kind of file allows:
   texture not found, unlit. A zone is a node of the view (`ZoneViewNodeBase` + its index, `viewNodes` of its
   patch node): picked by the mesh of its patches, which the pick frames draw in place of the landscape
   (`buildZoneMesh`: two triangles per tile on the Bezier surface, the tile noise left out), hidden by taking
-  its zone out of the landscape, framed by that mesh's box; the flash of a selection does not tint the
+  its zone out of the landscape, framed by that mesh's box; a zone the export does not write as it is shown (a
+  frozen neighbour brick, a patch the export does not take, a brick it mirrors or moves) is drawn at half its
+  painted colors (`previewZones`), so that it is not taken for the exported zone; the flash of a selection does not tint the
   landscape, which has no material. `view.state` gives `landscape`: whether the tile bank was found, the
   problem, per zone its node, name, patches, whether the export writes it as shown and whether it is shown.
 - The grid (View > Grid, `SViewportOptions::Grid`, off by default, kept by the settings as

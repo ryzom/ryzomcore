@@ -29,6 +29,7 @@
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
+#include <QRegularExpression>
 
 #include <nel/misc/atomic.h>
 #include <nel/misc/file.h>
@@ -533,7 +534,27 @@ SProblem zoneExportMessage(const std::string &line)
 	{
 		text = text.mid(9);
 	}
-	return SProblem(severity, ProblemLoad, QString("The zone export of this file says: %1.").arg(text));
+	// the export's own words, said for an artist where they are known
+	QRegularExpressionMatch m;
+	if ((m = QRegularExpression(R"(multiple NelPatchMesh \((\d+)\))").match(text)).hasMatch())
+		text = QString("The scene has %1 patches that are not frozen; the export takes one. Freeze the neighbour bricks").arg(m.captured(1));
+	else if (text.contains("tile bank required (symmetry/rotate)"))
+		text = QString("A patch is mirrored or rotated, which needs the tile bank of its ecosystem; none was found");
+	else if (text.contains("CPatchInfo::transform failed"))
+		text = QString("A patch cannot be mirrored or rotated with the tile bank");
+	else if (text.contains("zone template build failed"))
+		text = QString("The outline of the patch does not fit the 160 m cells of a brick");
+	else if ((m = QRegularExpression("cannot derive zone id from node name '(.*)'").match(text)).hasMatch())
+		text = QString("The name of the patch '%1' gives no zone number (a zone is named like 193_EE)").arg(m.captured(1));
+	else if (text.contains("no zone found in project"))
+		text = QString("No patch of the scene is exported as a zone");
+	else if (text.contains("no NelPatchMesh to export"))
+		text = QString("Every patch of the scene is frozen: no zone is exported");
+	else if ((m = QRegularExpression("node '(.*)' is not at a transition scheme position").match(text)).hasMatch())
+		text = QString("The patch '%1' is not on a cell of the transition scheme").arg(m.captured(1));
+	else
+		text = QString("The export of the zones says: %1").arg(text);
+	return SProblem(severity, ProblemLoad, text + ".");
 }
 
 } // namespace
@@ -604,35 +625,42 @@ void CMaxBackend::readZones(SLoadResult &result)
 			if (protocol == MAXZONE::LigoNone)
 			{
 				doc.Name = fromUtf8(base);
-				what.Text = QString("the zone of the zone process (zone id %1, from the node's name)").arg(zone->ZoneId);
+				what.Text = QString("the zone the export writes (zone number %1, from the patch's name)").arg(zone->ZoneId);
 			}
 			else
 			{
 				doc.Name = fromUtf8(zone->Name);
-				what.Text = QString("the zone '%1' of the ligo export (zones/%1.zone and zoneligos/%1.ligozone)").arg(doc.Name);
+				what.Text = QString("the zone brick '%1' the export writes (zones/%1.zone, zoneligos/%1.ligozone)").arg(doc.Name);
 			}
 			if (zone->Transformed)
-				what.Text += protocol == MAXZONE::LigoTransition ? QString(", mirrored, rotated and placed on the transition scheme as the export does; the view "
-				                                                           "shows the patch where it is")
-				                                                 : QString(", mirrored or rotated as its zone properties say; the view shows the patch "
-				                                                           "where it is");
+				what.Text += protocol == MAXZONE::LigoTransition ? QString(", which the export mirrors, rotates and moves onto the transition scheme; shown as authored")
+				                                                 : QString(", which the export mirrors or rotates as its zone properties say; shown as authored");
 		}
 		else if (patch.Frozen && protocol != MAXZONE::LigoNone)
 		{
-			what.Text = QString("a frozen neighbour brick: the ligo export does not write it");
+			what.Text = QString("a frozen neighbour brick: the export does not write it; shown dimmed");
 		}
 		else if (rc != 0 && protocol != MAXZONE::LigoNone)
 		{
-			what.Text = QString("no zone: the ligo export refuses the file (the load messages say why)");
+			// the symmetry and the rotation of a brick need the tile bank, which the build gives
+			const bool turned = APPDATA::getScriptAppDataInt(patch.Node, NEL3D_APPDATA_ZONE_SYMMETRY, 0) != 0
+			    || APPDATA::getScriptAppDataInt(patch.Node, NEL3D_APPDATA_ZONE_ROTATE, 0) != 0;
+			if (turned && bank.Path.isEmpty())
+				what.Text = QString("no zone shown as exported: mirroring or rotating it needs the tile bank, which was not found; shown dimmed");
+			else if (protocol == MAXZONE::LigoTransition)
+				what.Text = QString("no zone: the export makes no brick of it (see the load messages); shown dimmed");
+			else
+				what.Text = QString("no zone: the export fails on this brick (see the load messages); shown dimmed");
 		}
 		else if (protocol == MAXZONE::LigoNone && !exported.empty())
 		{
-			what.Text = QString("no zone: the zone process exports the first patch of the file only ('%1')")
+			what.Text = QString("no zone: the export writes the first patch of the scene only ('%1'); shown dimmed")
 			                .arg(fromUtf8(ucstring(exported.front().Node->userName()).toUtf8()));
 		}
 		else
 		{
-			what.Text = QString("no zone (the load messages say why)");
+			what.Text = protocol == MAXZONE::LigoTransition ? QString("no zone: another patch takes its place on the transition scheme; shown dimmed")
+			                                                : QString("no zone: the export takes no zone of it (see the load messages); shown dimmed");
 		}
 		// what NeL's landscape would stop the editor on is never given to the view
 		QString broken;
@@ -665,23 +693,21 @@ void CMaxBackend::readZones(SLoadResult &result)
 			result.ZoneBankFile = bank.Path;
 			if (!missing.isEmpty())
 				result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
-				    QString("%1 of the textures the tile bank of '%2' names are not in landscape/_texture_tiles (the tiles in its season folder %3, the "
-				            "displacement maps in its own folder); the first: '%4'. Those tiles show the engine's stand-in for a texture not found.")
+				    QString("%1 tile textures of the '%2' tile bank are missing from landscape/_texture_tiles (first: '%3'); those tiles show the "
+				            "missing-texture pattern.")
 				        .arg(missing.size())
-				        .arg(bank.Ecosystem, bank.Ecosystem + QString::fromLatin1(ZoneSeason), missing.front())));
+				        .arg(bank.Ecosystem, missing.front())));
 			bool vegetation = false;
 			for (sint t = 0; t < loaded->getTileSetCount() && !vegetation; ++t)
 				vegetation = !loaded->getTileSet(t)->getTileVegetableDescFileName().empty();
 			if (vegetation)
 				result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad,
-				    QString("The micro-vegetation of the tiles is not shown: its shapes are made by the export of the .max files of "
-				            "landscape/microveget/%1, which the editor does not run.")
-				        .arg(bank.Ecosystem)));
+				    QString("The micro-vegetation of the tiles is not shown.")));
 		}
 	}
 	if (!result.ZoneBank)
 	{
-		result.ZoneBankProblem = problem + QString(" The zones are shown untextured, in the checks of a texture not found.");
+		result.ZoneBankProblem = QString("The zones are shown in a check pattern, without their tiles: %1").arg(problem);
 		result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad, result.ZoneBankProblem));
 	}
 
@@ -865,7 +891,7 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 				}
 				else
 				{
-					what << QString("no zone: the zone export does not take this patch");
+					what << QString("no zone: the export does not take this patch");
 				}
 			}
 			if (s.Kind == SceneNodeParticles)
@@ -892,8 +918,8 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 		switch (s.Kind)
 		{
 		case SceneNodePatch:
-			s.MaterialUnavailable = QString("'%1' is a patch of a landscape zone: its look comes from the tiles and colors painted on it. The zone "
-			                                "export reads no material, so a material given to it does nothing in the game.")
+			s.MaterialUnavailable = QString("'%1' is a landscape patch: its look comes from the tiles and colors painted on it, so a material does nothing "
+			                                "in the game.")
 			                            .arg(s.Name);
 			break;
 		case SceneNodeMesh:

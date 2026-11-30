@@ -104,7 +104,7 @@ TEST(CUTMtledZones, aSceneOfZonesOnlySaysWhyItListsNoMaterial)
 	ASSERT_TRUE(empty);
 	EXPECT_TRUE(empty->isVisible());
 	EXPECT_TRUE(empty->text().contains("No node of this scene takes a material")) << empty->text().toStdString();
-	EXPECT_TRUE(empty->text().contains("held elsewhere") || empty->text().contains("holds elsewhere")) << empty->text().toStdString();
+	EXPECT_TRUE(empty->text().contains("holds elsewhere (3ds Max's Material Editor slots")) << empty->text().toStdString();
 }
 
 TEST(CUTMtledZones, theLandscapeIsDrawnPickedAndHiddenWithEachDriver)
@@ -158,10 +158,10 @@ TEST(CUTMtledZones, withoutATileBankTheZonesShowInChecks)
 	EXPECT_FALSE(core.hasLandscape());
 	const NLMTLDOC::CDocument *doc = f.document();
 	ASSERT_EQ(doc->zones().size(), 4u);
-	EXPECT_TRUE(doc->zoneBankProblem().contains("is not there")) << doc->zoneBankProblem().toStdString();
+	EXPECT_TRUE(doc->zoneBankProblem().contains("found only for a scene in landscape/ligo")) << doc->zoneBankProblem().toStdString();
 	bool said = false;
 	for (const NLMTLDOC::SProblem &problem : doc->messages())
-		said = said || problem.Text.contains("The zones are shown untextured");
+		said = said || problem.Text.contains("The zones are shown in a check pattern");
 	EXPECT_TRUE(said);
 	CSceneBinding *scene = f.controller()->scene();
 	// the zones alone (the file has a water plane and foam meshes over them)
