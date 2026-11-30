@@ -104,6 +104,9 @@ public:
 	/// opened), else the graphics folder of the project of the current folder (the nearest folder from it upward
 	/// that holds '.nel', as for a file), else the current folder.
 	QString openDialogFolder() const;
+	/// A file as the start page and the status line name it: from the graphics folder or the root of the project
+	/// in use when it lies in it, else from the current folder when it lies in that, else whole (native separators).
+	QString shownPath(const QString &file) const;
 	/// What openDialogFolder reads from the process and the disk (tests); the real ones by default.
 	void setFileSystem(const CProject::SFileSystem &fileSystem) { m_FileSystem = fileSystem; }
 	/// What File > Open asks (the folder, the filter): a file dialog by default; the tests answer.
@@ -187,8 +190,9 @@ public:
 	QLabel *lightmapStatusLabel() const { return m_LightmapStatus; }
 	/// View > Lighting > Lightmaps, the switch of the Lighting panel for the keyboard.
 	QAction *lightmapsAction() const { return m_LightmapsAction; }
-	/// Stays until cleared or replaced; also written to the log.
-	void showError(const QString &text);
+	/// Stays until cleared or replaced; also written to the log, whole. shown, when given, is the text the status line
+	/// shows (its paths as the window shows them, shownPath); the tooltip has the whole text.
+	void showError(const QString &text, const QString &shown = QString());
 	void clearError();
 	QString errorText() const;
 

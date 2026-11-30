@@ -1405,7 +1405,7 @@ bool CSessionController::chooseTexture(QWidget *parent, const QString &title, co
 		    ? QString::fromUtf8(NLMISC::CPath::getApplicationDirectory("NeL").c_str()) + "cache/thumbnails/"
 		    : m_ThumbnailFolder;
 		m_Thumbnails.reset(new NLMTLUI::CThumbnailCache(cache, size));
-		connect(m_Thumbnails.get(), &NLMTLUI::CThumbnailCache::cacheError, m_Window, &CMainWindow::showError);
+		connect(m_Thumbnails.get(), &NLMTLUI::CThumbnailCache::cacheError, m_Window, [this](const QString &text) { m_Window->showError(text); });
 	}
 	CDialogSettings settings(m_Settings);
 	NLMTLUI::CTextureSelectDialog dialog(m_Thumbnails.get(), parent ? parent : m_Window);

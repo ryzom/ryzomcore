@@ -694,18 +694,30 @@ TEST(CUTMtledReviewGuide, emptyWindowAndAFileInNoProject)
 	f.window()->resize(1280, 800);
 	f.settle(200);
 	save(f.window()->grabWindow(), "empty_window.png");
-	// a model in a folder above which no folder holds '.nel': beside the project of the scratch folder (which lies in
-	// the build tree; a build tree in a project root would give that project)
-	const QString loose = f.Project.scratch().filePath("loose");
-	QDir().mkpath(loose);
-	QFile file(loose + "/barrel.obj");
+	// a model in a folder 'models' at the top of the scratch tree, above which no folder holds '.nel' (the scratch tree
+	// lies in the build tree; a build tree in a project root would give that project). The editor runs from the top of the
+	// scratch tree: the window names the file from there, as a user who started it in that folder sees it
+	const QString models = f.Project.scratch().filePath("models");
+	QDir().mkpath(models);
+	QFile file(models + "/barrel.obj");
 	ASSERT_TRUE(file.open(QIODevice::WriteOnly));
 	file.write("o Barrel\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
 	file.close();
-	if (!CProject::findRoot(loose).isEmpty())
-		GTEST_SKIP() << "a folder above the build tree holds '.nel': " << CProject::findRoot(loose).toStdString();
-	EXPECT_FALSE(f.openFile(loose + "/barrel.obj", error));
+	if (!CProject::findRoot(models).isEmpty())
+		GTEST_SKIP() << "a folder above the build tree holds '.nel': " << CProject::findRoot(models).toStdString();
+	// the current folder of the process back as it was, whatever the end of the test
+	struct SCurrentFolder
+	{
+		const QString Before = QDir::currentPath();
+		~SCurrentFolder() { QDir::setCurrent(Before); }
+	} restore;
+	ASSERT_TRUE(QDir::setCurrent(f.Project.scratch().path()));
+	EXPECT_FALSE(f.openFile(models + "/barrel.obj", error));
 	EXPECT_TRUE(error.contains("is in no project")) << error.toStdString();
+	EXPECT_EQ(f.window()->startPath()->text(), QDir::toNativeSeparators("models/barrel.obj"));
+	EXPECT_EQ(f.window()->startPath()->toolTip(), QDir::toNativeSeparators(CProject::normalisePath(models + "/barrel.obj")));
+	EXPECT_TRUE(f.window()->errorText().contains(QString("'%1' is in no project").arg(QDir::toNativeSeparators("models/barrel.obj"))))
+	    << f.window()->errorText().toStdString();
 	f.settle(100);
 	save(f.window()->grabWindow(), "file_in_no_project.png");
 }
