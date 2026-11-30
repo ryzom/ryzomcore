@@ -437,7 +437,9 @@ void vpGenerate(std::string &result, const CVPBuiltin &desc)
 	if (!lighting)
 		ss << "uniform vec4 materialColor;" << std::endl; // Verify
 
-	bool specularVertex = lighting || (desc.VertexFormat & g_VertexFlags[SecondaryColor]);
+	// The specular of the lights; the secondary colour of the vertices is not added to an unlit one (legacy OpenGL
+	// never enables the color sum, Direct3D leaves the specular of unlit materials off), as megaVPGenerate does
+	bool specularVertex = lighting;
 	if (hasPPL)
 		ss << "layout(location = " << VaryingLocationVertexColor << ") smooth out vec4 vertexColor;" << std::endl;
 	ss << "layout(location = " << VaryingLocationDiffuseColor << ") smooth out vec4 diffuseColor;" << std::endl;
@@ -511,13 +513,6 @@ void vpGenerate(std::string &result, const CVPBuiltin &desc)
 	{
 		// Unlit
 		ss << "diffuseVertex = materialColor;" << std::endl;
-
-		// Secondary color (unlit)
-		if (desc.VertexFormat & g_VertexFlags[SecondaryColor])
-		{
-			nlwarning("VP: Secondary color in vertex buffer using material without lighting");
-			ss << "specularVertex = vsecondaryColor;" << std::endl;
-		}
 	}
 
 	// Primary color, unlit: the vertex color replaces materialColor (fixed-function GL behavior). A lit one is the

@@ -1781,8 +1781,7 @@ bool CDriverGL3::setupBuiltinVertexProgram(CVertexProgram *effectiveVP, CPixelPr
 		m_VPBuiltinTouched = false;
 	}
 
-	m_VPSpecularOutput = m_VPBuiltinCurrent.Lighting
-		|| (m_VPBuiltinCurrent.VertexFormat & g_VertexFlags[SecondaryColor]);
+	m_VPSpecularOutput = m_VPBuiltinCurrent.Lighting; // the specular of the lights only (vpGenerate)
 	m_VPNormalOutput = m_VPBuiltinCurrent.WorldSpaceNormal
 		&& (m_VPBuiltinCurrent.VertexFormat & g_VertexFlags[Normal]);
 	m_VPWorldSpacePositionOutput = m_VPBuiltinCurrent.WorldSpacePosition;
