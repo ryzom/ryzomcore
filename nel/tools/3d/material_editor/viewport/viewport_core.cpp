@@ -726,6 +726,10 @@ bool CViewportCore::createInstance(SInstance &entry)
 	}
 	entry.Instance.setTransformMode(NL3D::UTransformable::DirectMatrix);
 	entry.Instance.setMatrix(entry.Matrix);
+	// The view shows the whole scene: the scene would skip a model farther from the camera than the LOD
+	// distance of its shape (1000 m by default, the last level of a multi LOD mesh), which the framing of a
+	// large scene is
+	entry.Instance.setDistMax(-1.f);
 	if (entry.Hidden)
 		entry.Instance.hide();
 	entry.Instance.selectTextureSet(m_TextureSet);
