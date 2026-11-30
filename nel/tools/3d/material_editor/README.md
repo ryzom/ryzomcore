@@ -286,8 +286,6 @@ What each kind of file allows:
   `outline_problem`). 1600 nodes outlined take a
   frame of about twice the time of the plain one (the outlined nodes drawn once more and nine quads:
   the mask and eight passes of the ring).
-  With the legacy OpenGL driver, the first frame after a material of an outlined node changes from alpha
-  tested to blended outlines all of its polygons; the next frame is right (not explained).
 - The Surfaces switch (View > Surfaces, `SViewportOptions::Surface`, `viewport/surface`): Shaded, Shaded +
   Wireframe (F4 switches the edges on and off) and Wireframe (F3 between it and the shaded view it came
   from, the keys of the modelling program; keys of the view, as F and G are, so that a combo box with the

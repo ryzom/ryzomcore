@@ -911,14 +911,19 @@ void theOutlineFollowsTheCutOutsOfATexture(TViewportDriver driver)
 	const int y = middle.y();
 	const NLMISC::CRGBA background = f.Core.options().Background;
 	// alpha tested with the textures, the checker and the textures off (their stand-ins keep the alpha), then blended
+	// the last step edits the alpha-tested material in place into a blended one (no new instance: the material's textures are
+	// new objects of the same files)
 	struct SStep
 	{
 		int Material;
 		TTextureMode Textures;
 		const char *Name;
+		bool BlendInPlace;
 	};
-	const SStep steps[] = { { 0, TexturesShown, "outline_cut_out" }, { 0, TexturesChecker, "outline_cut_out_checker" }, { 0, TexturesOff, "outline_cut_out_off" },
-		{ 1, TexturesShown, "outline_blended_cut_out" }, { 2, TexturesShown, "outline_user_color" }, { 2, TexturesChecker, "outline_user_color_checker" } };
+	const SStep steps[] = { { 0, TexturesShown, "outline_cut_out", false }, { 0, TexturesChecker, "outline_cut_out_checker", false },
+		{ 0, TexturesOff, "outline_cut_out_off", false }, { 1, TexturesShown, "outline_blended_cut_out", false }, { 2, TexturesShown, "outline_user_color", false },
+		{ 2, TexturesChecker, "outline_user_color_checker", false }, { 0, TexturesShown, "outline_cut_out_again", false },
+		{ 0, TexturesShown, "outline_blended_in_place", true } };
 	int assigned = 0;
 	for (const SStep &step : steps)
 	{
@@ -929,37 +934,53 @@ void theOutlineFollowsTheCutOutsOfATexture(TViewportDriver driver)
 			ASSERT_TRUE(f.Document.scene()->assign(std::vector<quint32>(1, quad), materials[step.Material], -1, assignError)) << assignError.toStdString();
 			assigned = step.Material;
 		}
-		f.setOptions([&step](SViewportOptions &o) { o.Textures = step.Textures; });
-		// the frame after the one the change is drawn in, as the view draws them one after the other: with the legacy OpenGL
-		// driver, the first frame after the material changes from alpha tested to blended outlines all of its polygons
-		NLMISC::CBitmap frame;
-		ASSERT_TRUE(f.frame(frame));
-		ASSERT_TRUE(f.frame(frame));
-		f.save(frame, step.Name);
-		// the drawn half: its left edge and the cut in the middle are outlined; the right edge of the quad, where nothing is
-		// drawn, is not
-		int leftEdge = 0, cutEdge = 0, rightEdge = 0;
-		for (int x = topLeft.x() - 4; x <= topLeft.x() + 1; ++x)
-			leftEdge += near(frame.getPixelColor(x, y), outline, 2) ? 1 : 0;
-		for (int x = middle.x() - 1; x <= middle.x() + 4; ++x)
-			cutEdge += near(frame.getPixelColor(x, y), outline, 2) ? 1 : 0;
-		for (int x = bottomRight.x() - 3; x <= bottomRight.x() + 4; ++x)
-			rightEdge += near(frame.getPixelColor(x, y), outline, 2) ? 1 : 0;
-		const int inCut = (middle.x() + bottomRight.x()) / 2, inDrawn = (topLeft.x() + middle.x()) / 2;
-		EXPECT_GE(leftEdge, 1);
-		EXPECT_FALSE(near(frame.getPixelColor(inDrawn, y + 10), background, 3)) << "the drawn half";
-		if (step.Material == 2)
+		if (step.BlendInPlace)
 		{
-			// the mask is no cut: all of the quad is drawn and outlined
-			EXPECT_EQ(cutEdge, 0) << "no outline at the edge of the user color mask";
-			EXPECT_GE(rightEdge, 1) << "the right edge of the quad";
-			EXPECT_FALSE(near(frame.getPixelColor(inCut, y + 10), background, 3)) << "the half under the mask is drawn";
-			continue;
+			IMaterialEditTarget *target = f.Document.materials()->editTarget(materials[step.Material]);
+			ASSERT_TRUE(target);
+			target->requestEdit(CParamKey(P_bAlphaTest), CParamValue::fromBool(false), SInteraction::single());
+			target->requestEdit(CParamKey(P_bAlphaBlend), CParamValue::fromBool(true), SInteraction::single());
+			target->requestPreset(PresetAlpha, AlphaPresetBlend);
 		}
-		EXPECT_GE(cutEdge, 1) << "the cut of the alpha is outlined";
-		EXPECT_EQ(rightEdge, 0) << "the edge of the quad where its texture is cut out";
-		// the cut-out half is not drawn, the other is
-		EXPECT_TRUE(near(frame.getPixelColor(inCut, y + 10), background, 3)) << "the cut-out half";
+		f.setOptions([&step](SViewportOptions &o) { o.Textures = step.Textures; });
+		// the first frame after the change, and a frame after a swap of the buffers, on every driver (the legacy OpenGL driver
+		// drew the coverage without its texture when the active stage it left had the material's texture: see
+		// CDriverGL::activeFrameBufferObject)
+		const auto check = [&](const char *which) {
+			SCOPED_TRACE(which);
+			NLMISC::CBitmap frame;
+			ASSERT_TRUE(f.frame(frame));
+			if (std::strcmp(which, "the first frame") == 0)
+				f.save(frame, step.Name);
+			// the drawn half: its left edge and the cut in the middle are outlined; the right edge of the quad, where nothing
+			// is drawn, is not
+			int leftEdge = 0, cutEdge = 0, rightEdge = 0;
+			for (int x = topLeft.x() - 4; x <= topLeft.x() + 1; ++x)
+				leftEdge += near(frame.getPixelColor(x, y), outline, 2) ? 1 : 0;
+			for (int x = middle.x() - 1; x <= middle.x() + 4; ++x)
+				cutEdge += near(frame.getPixelColor(x, y), outline, 2) ? 1 : 0;
+			for (int x = bottomRight.x() - 3; x <= bottomRight.x() + 4; ++x)
+				rightEdge += near(frame.getPixelColor(x, y), outline, 2) ? 1 : 0;
+			const int inCut = (middle.x() + bottomRight.x()) / 2, inDrawn = (topLeft.x() + middle.x()) / 2;
+			EXPECT_GE(leftEdge, 1);
+			EXPECT_FALSE(near(frame.getPixelColor(inDrawn, y + 10), background, 3)) << "the drawn half";
+			if (step.Material == 2)
+			{
+				// the mask is no cut: all of the quad is drawn and outlined
+				EXPECT_EQ(cutEdge, 0) << "no outline at the edge of the user color mask";
+				EXPECT_GE(rightEdge, 1) << "the right edge of the quad";
+				EXPECT_FALSE(near(frame.getPixelColor(inCut, y + 10), background, 3)) << "the half under the mask is drawn";
+				return;
+			}
+			EXPECT_GE(cutEdge, 1) << "the cut of the alpha is outlined";
+			EXPECT_EQ(rightEdge, 0) << "the edge of the quad where its texture is cut out";
+			// the cut-out half is not drawn, the other is
+			EXPECT_TRUE(near(frame.getPixelColor(inCut, y + 10), background, 3)) << "the cut-out half";
+		};
+		check("the first frame");
+		// as the view's timer draws: a frame and the swap of the buffers, then the frame looked at
+		ASSERT_TRUE(f.Core.render(true));
+		check("after a swap");
 	}
 #else
 	(void)driver;
