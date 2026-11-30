@@ -39,8 +39,11 @@
 #include <nel/misc/mem_stream.h>
 #include <nel/misc/time_nl.h>
 #include <nel/3d/landscape.h>
+#include <nel/3d/mesh_base.h>
 #include <nel/3d/register_3d.h>
 #include <nel/3d/shape.h>
+#include <nel/3d/texture_file.h>
+#include <nel/3d/texture_multi_file.h>
 #include <nel/3d/tile_bank.h>
 #include <nel/3d/zone_lighter.h>
 
@@ -50,6 +53,7 @@
 #include <QFileInfo>
 
 #include <algorithm>
+#include <map>
 #include <exception>
 #include <thread>
 
@@ -117,9 +121,14 @@ int runZoneLightChild(const QString &request)
 		}
 		NL3D::CZoneLighter lighter;
 		lighter.init();
+		// the files of the casters' alpha-test textures, found by the editor as the view finds textures
+		std::map<std::string, std::string> textureFiles;
+		in.serialCont(textureFiles);
 		// the shadow casters: the meshes of the file's instance groups, then the landscape itself
 		std::vector<NL3D::CZoneLighter::CTriangle> obstacles;
 		std::vector<NLMISC::CSmartPtr<NL3D::IShape>> shapes;
+		// the alpha-test textures that cannot be opened: the lighter would cut their shadows with NeL's stand-in
+		QStringList unreadable;
 		uint32 casters = 0;
 		in.serial(casters);
 		for (uint32 c = 0; c < casters; ++c)
@@ -134,10 +143,41 @@ int runZoneLightChild(const QString &request)
 			NL3D::CShapeStream shape;
 			shape.serial(stream);
 			shapes.push_back(shape.getShapePointer());
+			if (NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>((NL3D::IShape *)shapes.back()))
+			{
+				for (uint m = 0; m < mesh->getNbMaterial(); ++m)
+				{
+					NL3D::ITexture *texture = mesh->getMaterial(m).getTexture(0);
+					if (NL3D::CTextureFile *file = dynamic_cast<NL3D::CTextureFile *>(texture))
+					{
+						std::map<std::string, std::string>::const_iterator it = textureFiles.find(file->getFileName());
+						if (it != textureFiles.end())
+							file->setFileName(it->second);
+						if (mesh->getMaterial(m).getAlphaTest() && !NLMISC::CFile::fileExists(file->getFileName())
+						    && !unreadable.contains(QString::fromUtf8(file->getFileName().c_str())))
+							unreadable << QString::fromUtf8(file->getFileName().c_str());
+					}
+					else if (NL3D::CTextureMultiFile *multi = dynamic_cast<NL3D::CTextureMultiFile *>(texture))
+					{
+						for (uint f = 0; f < multi->getNumFileName(); ++f)
+						{
+							std::map<std::string, std::string>::const_iterator it = textureFiles.find(multi->getFileName(f));
+							if (it != textureFiles.end())
+								multi->setFileName(f, it->second.c_str());
+						}
+					}
+				}
+			}
 			if (shapes.back())
 				lighter.addTriangles(*shapes.back(), matrix, obstacles);
 		}
 		lighter.addTriangles(landscape, ids, 0, obstacles);
+		if (!unreadable.isEmpty())
+		{
+			QFile list(QFileInfo(request).absolutePath() + "/unreadable");
+			if (list.open(QIODevice::WriteOnly))
+				list.write(unreadable.join(QChar(10)).toUtf8());
+		}
 		// the zone lighter's settings, shadows and the sky as a final build has them; the sun of the view
 		NL3D::CZoneLighter::CLightDesc desc;
 		in.serial(desc.SunDirection);
@@ -263,7 +303,7 @@ void CZoneLightPreview::start()
 	const QString root = NLMTLDOC::userFolder(&error);
 	m_Folder = QString("%1/cache/zone_light/%2-%3").arg(root).arg(QCoreApplication::applicationPid()).arg(++m_Generation);
 	QDir().mkpath(m_Folder);
-	const std::vector<SPreviewCaster> casters = m_Document->zoneCasters();
+	const std::vector<SPreviewCaster> casters = m_UseCasters ? m_Document->zoneCasters() : std::vector<SPreviewCaster>();
 	try
 	{
 		NLMISC::COFile out;
@@ -281,6 +321,10 @@ void CZoneLightPreview::start()
 			buildViewZone(zones[z].Patches, zones[z].ZoneId, (uint16)(z + 1), zone);
 			zone.serial(out);
 		}
+		std::map<std::string, std::string> textureFiles = m_Document->zoneCasterTextureFiles(m_Status.MissingTextures);
+		if (!m_UseCasterTextures)
+			textureFiles.clear();
+		out.serialCont(textureFiles);
 		count = (uint32)casters.size();
 		out.serial(count);
 		for (const SPreviewCaster &caster : casters)
@@ -393,6 +437,12 @@ void CZoneLightPreview::takeEnd()
 	{
 		m_Status.Failures << QString("the zone lighter stopped before the end (exit code %1)").arg(exitCode);
 	}
+	QFile unreadable(m_Folder + "/unreadable");
+	if (unreadable.open(QIODevice::ReadOnly))
+		for (const QString &name : QString::fromUtf8(unreadable.readAll()).split(QChar(10), Qt::SkipEmptyParts))
+			if (!m_Status.MissingTextures.join(" ").contains(name))
+				m_Status.MissingTextures << QString("'%1'").arg(name);
+	unreadable.close();
 	removeFolder();
 	m_Status.State = m_Status.Failures.isEmpty() && m_Status.Done == m_Status.Total ? "done" : "failed";
 	m_Status.Seconds = (double)(NLMISC::CTime::getLocalTime() - m_Started) / 1000.0;
@@ -441,26 +491,33 @@ void CZoneLightPreview::removeFolder()
 
 void CZoneLightPreview::setText()
 {
-	const QString alone = QString("this file alone: no neighbour zones, no placement on a continent, the sun of the Scene set in place of the "
-	                              "continent's");
+	// what the tools have and this scene alone does not, and what the lighting takes from the editor instead
+	const QString alone = QString("This scene alone, lit by %1, without neighbour zones, continent placement or the scene's point lights, the sky at "
+	                              "the default intensity (0.25; the builds use 0.20), the meshes as the scene was opened.")
+	                          .arg(m_SunName.isEmpty() ? QString("the Scene Sun") : m_SunName);
+	QString missing;
+	if (!m_Status.MissingTextures.isEmpty())
+		missing = QString(" %1 shadow texture(s) not found, so those shadows differ from the export's: %2.")
+		              .arg(m_Status.MissingTextures.size())
+		              .arg(m_Status.MissingTextures.join(", "));
 	if (m_Status.State == "off")
 		m_Status.Text.clear();
 	else if (m_Status.State == "none")
-		m_Status.Text = QString("The landscape is not lit: its tile bank is not found.");
+		m_Status.Text = QString("Landscape: not lit, its tile bank is not found.");
 	else if (m_Status.State == "waiting")
-		m_Status.Text = QString("The landscape: waiting for the changes to settle.");
+		m_Status.Text = QString("Landscape: waiting for the changes to settle.");
 	else if (m_Status.State == "calculating")
-		m_Status.Text = QString("The landscape: lighting zone %1 of %2, with %3 meshes of the file's instance groups casting shadows (%4).")
+		m_Status.Text = QString("Landscape: lighting zone %1 of %2, %3 meshes casting shadows. %4%5")
 		                    .arg(std::min(m_Status.Done + 1, m_Status.Total))
 		                    .arg(m_Status.Total)
 		                    .arg(m_Status.Casters)
-		                    .arg(alone);
+		                    .arg(alone, missing);
 	else
-		m_Status.Text = QString("The landscape: %1 of %2 zones lit in %3 s%4, with %5 meshes of the file's instance groups casting shadows (%6).")
+		m_Status.Text = QString("Landscape: %1 of %2 zones lit in %3 s%4, %5 meshes casting shadows. %6%7")
 		                    .arg(m_Status.Done - (uint)m_Status.Failures.size())
 		                    .arg(m_Status.Total)
 		                    .arg(m_Status.Seconds, 0, 'f', 1)
 		                    .arg(m_Status.Failures.isEmpty() ? QString() : QString(", %1 failed").arg(m_Status.Failures.size()))
 		                    .arg(m_Status.Casters)
-		                    .arg(alone);
+		                    .arg(alone, missing);
 }

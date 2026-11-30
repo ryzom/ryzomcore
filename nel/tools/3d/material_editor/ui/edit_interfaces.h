@@ -41,6 +41,7 @@
 #include <nel/misc/smart_ptr.h>
 #include <nel/3d/zone.h>
 
+#include <map>
 #include <memory>
 
 #include "nel_material/material_catalogue.h"
@@ -512,6 +513,12 @@ public:
 	virtual QString landscapeBankFile() const { return QString(); }
 	/// The meshes that cast shadows on the zones when they are lit.
 	virtual std::vector<SPreviewCaster> zoneCasters() const { return std::vector<SPreviewCaster>(); }
+	/// The files of their alpha-test textures by the names the shapes give them; missing: those not found.
+	virtual std::map<std::string, std::string> zoneCasterTextureFiles(QStringList &missing) const
+	{
+		missing.clear();
+		return std::map<std::string, std::string>();
+	}
 	/// The default animation of a node (texture matrix tracks included); the caller owns it. Null
 	/// when the node has none.
 	virtual NL3D::CAnimation *buildNodeAnimation(quint32 node) const;

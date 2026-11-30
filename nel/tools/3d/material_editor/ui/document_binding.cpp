@@ -1154,6 +1154,16 @@ QString CDocumentBindingDocument::landscapeBankFile() const
 	return m_Document ? m_Document->zoneBankFile() : QString();
 }
 
+std::map<std::string, std::string> CDocumentBindingDocument::zoneCasterTextureFiles(QStringList &missing) const
+{
+	if (!m_Document)
+	{
+		missing.clear();
+		return std::map<std::string, std::string>();
+	}
+	return m_Document->zoneCasterTextureFiles(missing);
+}
+
 std::vector<SPreviewCaster> CDocumentBindingDocument::zoneCasters() const
 {
 	std::vector<SPreviewCaster> casters;

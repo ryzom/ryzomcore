@@ -45,6 +45,8 @@
 #include <nel/3d/register_3d.h>
 #include <nel/3d/seg_remanence_shape.h>
 #include <nel/3d/shape.h>
+#include <nel/3d/texture_file.h>
+#include <nel/3d/texture_multi_file.h>
 #include <nel/3d/tile_bank.h>
 
 #include <algorithm>
@@ -695,6 +697,21 @@ void CMaxBackend::readZones(SLoadResult &result)
 		caster.Name = result.Shapes[i].Name;
 		caster.Matrix = result.Shapes[i].WorldMatrix;
 		caster.Shape = std::make_shared<const std::vector<uint8>>(stream.buffer(), stream.buffer() + stream.length());
+		// the zone lighter cuts the shadow of an alpha-tested material with its first texture
+		if (const NL3D::CMeshBase *mesh = dynamic_cast<const NL3D::CMeshBase *>((const NL3D::IShape *)result.Shapes[i].Shape))
+		{
+			for (uint m = 0; m < mesh->getNbMaterial(); ++m)
+			{
+				const NL3D::CMaterial &material = mesh->getMaterial(m);
+				const NL3D::ITexture *texture = material.getAlphaTest() ? material.getTexture(0) : nullptr;
+				if (const NL3D::CTextureFile *file = dynamic_cast<const NL3D::CTextureFile *>(texture))
+					caster.AlphaTextures.push_back(file->getFileName());
+				else if (const NL3D::CTextureMultiFile *multi = dynamic_cast<const NL3D::CTextureMultiFile *>(texture))
+					for (uint f = 0; f < multi->getNumFileName(); ++f)
+						if (!multi->getFileName(f).empty())
+							caster.AlphaTextures.push_back(multi->getFileName(f));
+			}
+		}
 		result.ZoneCasters.push_back(caster);
 	}
 }

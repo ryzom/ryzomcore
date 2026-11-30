@@ -247,6 +247,9 @@ public:
 	const QString &zoneBankFile() const { return m_ZoneBankFile; }
 	/// The meshes that cast shadows on the zones when the zone lighter lights them, as the load built them.
 	const std::vector<SDocZoneCaster> &zoneCasters() const { return m_ZoneCasters; }
+	/// The file of each of their alpha-test textures, found as the view finds textures (the project's texture
+	/// folders); missing lists those not found ("'texture' of 'mesh'").
+	std::map<std::string, std::string> zoneCasterTextureFiles(QStringList &missing) const;
 	/// Where a material is used: every material index of a shape built from it (an assimp material
 	/// that duplicates its name gives its slots too). A material the optimisation dropped, or that a
 	/// water shape is built from, has no place.

@@ -308,6 +308,8 @@ struct SDocZoneCaster
 	QString Name;
 	NLMISC::CMatrix Matrix;
 	std::shared_ptr<const std::vector<uint8>> Shape;
+	/// The textures its alpha-tested materials cut their shadows with, as the shape names them (the file name).
+	std::vector<std::string> AlphaTextures;
 };
 
 /// Which texture file names a built material carries (CDocument::buildMaterial).

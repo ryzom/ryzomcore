@@ -53,8 +53,9 @@ class IEditorDocument;
  * library's settings otherwise), the zones of the file as the landscape and as shadow casters, and the meshes the
  * file's instance groups place that cast shadows (IEditorDocument::zoneCasters). The view shows the lumels through
  * the sun's colours (CViewportCore::setLandscapeStaticLighting); off, it shows the zones as the export writes them,
- * lit dynamically. What the tools have and one file lacks (the neighbour zones, the placement on a continent, its
- * heightmaps, the plants of the world editor, the village groups) is said in the status. The shape lightmaps of the
+ * lit dynamically. The status says what differs from the tools: the neighbour zones and the placement on a continent
+ * (with its heightmaps, plants and village groups) are not there, the scene's point lights are not baked, the sky has
+ * the library's intensity, the casters are those of the load, and the casters' textures not found. The shape lightmaps of the
  * meshes are CLightmapPreview's: the tools calculate them without the landscape.
  */
 class CZoneLightPreview : public QObject
@@ -71,6 +72,9 @@ public:
 		uint Casters = 0;
 		/// The zones that failed, each with its reason.
 		QStringList Failures;
+		/// The alpha-test textures of the shadow casters that are not found ("'texture' of 'mesh'"): their shadows are
+		/// not those the export gives.
+		QStringList MissingTextures;
 		double Seconds = 0.0;
 		/// The state in one line for the Lighting panel.
 		QString Text;
@@ -81,6 +85,10 @@ public:
 	~CZoneLightPreview() override;
 	/// The program the child process runs (the editor itself by default: --zone-light).
 	void setExecutable(const QString &executable) { m_Executable = executable; }
+	/// For the tests: the meshes cast their shadows, or not (to compare the landscape with and without them).
+	void setUseCasters(bool use) { m_UseCasters = use; }
+	/// For the tests: the casters' textures are sent, or not (the shadows of their leaves then take NeL's stand-in).
+	void setUseCasterTextures(bool use) { m_UseCasterTextures = use; }
 
 	/// The model the view shows (CSceneBinding::documentShown).
 	void setDocument(IEditorDocument *document);
@@ -120,6 +128,8 @@ private:
 	/// The light the sun of the calculation is, in words.
 	QString m_SunName;
 	QString m_Executable;
+	bool m_UseCasters = true;
+	bool m_UseCasterTextures = true;
 	QProcess *m_Process = nullptr;
 	/// The folder of the request and the results; the next zone looked for.
 	QString m_Folder;

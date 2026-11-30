@@ -318,7 +318,16 @@ TEST(CUTMtledZones, theLightmapPreviewLightsTheLandscapeWithTheShadowsOfTheMeshe
 	EXPECT_EQ(preview->status().State.toStdString(), "done") << preview->status().Failures.join("; ").toStdString();
 	EXPECT_EQ(preview->status().Done, 1u);
 	EXPECT_GT(preview->status().Casters, 0u);
-	EXPECT_TRUE(preview->status().Text.contains("this file alone")) << preview->status().Text.toStdString();
+	// the textures the shadows of the leaves are cut with are found as the view finds them (without them NeL's
+	// stand-in pattern casts the shadows); the twigs' lie in a folder the graphics folder's nel.cfg does not list, so
+	// the view does not find them either, and the status says so
+	const QString missing = preview->status().MissingTextures.join(", ");
+	for (const char *found : { "ma-b-feuilles", "ma-bourgeons", "ma-b-ecorce1" })
+		EXPECT_FALSE(missing.contains(found)) << missing.toStdString();
+	EXPECT_EQ(preview->status().MissingTextures.size(), 1) << missing.toStdString();
+	EXPECT_TRUE(missing.contains("g_brindille.png")) << missing.toStdString();
+	EXPECT_TRUE(preview->status().Text.contains("shadow texture(s) not found")) << preview->status().Text.toStdString();
+	EXPECT_TRUE(preview->status().Text.contains("This scene alone")) << preview->status().Text.toStdString();
 	printf("landscape lit in %.1f s\n", preview->status().Seconds);
 	EXPECT_TRUE(core.landscapeStaticLighting());
 	// the shadows of the meshes and of the ground itself: lumels well below full light
@@ -333,12 +342,50 @@ TEST(CUTMtledZones, theLightmapPreviewLightsTheLandscapeWithTheShadowsOfTheMeshe
 	dynamic.save(reviewZonesDir() + "/lightmaps_village_off.png");
 	lit.save(reviewZonesDir() + "/lightmaps_village_on.png");
 
-	// the sun moved with Lightmaps on: the zone is lit again with the new direction
+	// the meshes' own shadows: the same zone lit without them is lighter under them
 	std::vector<uint8> before;
 	for (const NL3D::CPatchInfo &patch : *core.landscapeZonePatches(1))
 		before.insert(before.end(), patch.Lumels.begin(), patch.Lumels.end());
 	int ends = 0;
 	QObject::connect(preview, &CZoneLightPreview::finished, [&ends](const QString &) { ++ends; });
+	preview->setUseCasters(false);
+	next.Lightmaps = false;
+	lighting->setLighting(next);
+	next.Lightmaps = true;
+	lighting->setLighting(next);
+	ASSERT_TRUE(waitUntil([&ends]() { return ends > 0; }, 900000));
+	std::vector<uint8> bare;
+	for (const NL3D::CPatchInfo &patch : *core.landscapeZonePatches(1))
+		bare.insert(bare.end(), patch.Lumels.begin(), patch.Lumels.end());
+	ASSERT_EQ(bare.size(), before.size());
+	size_t shaded = 0;
+	for (size_t i = 0; i < before.size(); ++i)
+		shaded += before[i] + 20 < bare[i] ? 1 : 0;
+	EXPECT_GT(shaded, (size_t)200) << "the meshes cast no shadow of their own on the landscape";
+	const QImage noCasters = f.frame();
+	// the casters without their textures (the shadows of the leaves cut with NeL's stand-in), for the pictures
+	preview->setUseCasters(true);
+	preview->setUseCasterTextures(false);
+	next.Lightmaps = false;
+	lighting->setLighting(next);
+	next.Lightmaps = true;
+	lighting->setLighting(next);
+	ends = 0;
+	ASSERT_TRUE(waitUntil([&ends]() { return ends > 0; }, 900000));
+	EXPECT_GT(preview->status().MissingTextures.size(), 1) << "the child does not tell the textures it cannot open";
+	const QImage standIn = f.frame();
+	noCasters.save(reviewZonesDir() + "/lightmaps_village_without_casters.png");
+	standIn.save(reviewZonesDir() + "/lightmaps_village_casters_without_textures.png");
+	preview->setUseCasterTextures(true);
+	next.Lightmaps = false;
+	lighting->setLighting(next);
+	next.Lightmaps = true;
+	lighting->setLighting(next);
+	ends = 0;
+	ASSERT_TRUE(waitUntil([&ends]() { return ends > 0; }, 900000));
+
+	// the sun moved with Lightmaps on: the zone is lit again with the new direction
+	ends = 0;
 	next.find("scene.sun")->Azimuth += 120.f;
 	lighting->setLighting(next);
 	ASSERT_TRUE(waitUntil([&ends]() { return ends > 0; }, 900000));

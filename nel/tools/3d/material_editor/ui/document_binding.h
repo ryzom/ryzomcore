@@ -199,6 +199,7 @@ public:
 	QString landscapeProblem() const override;
 	QString landscapeBankFile() const override;
 	std::vector<SPreviewCaster> zoneCasters() const override;
+	std::map<std::string, std::string> zoneCasterTextureFiles(QStringList &missing) const override;
 	NL3D::CAnimation *buildNodeAnimation(quint32 node) const override;
 	QString loadSummary() const override;
 	QStringList saveNotes() const override;

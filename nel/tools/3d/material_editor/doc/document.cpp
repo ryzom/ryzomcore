@@ -448,6 +448,27 @@ bool CDocument::flushRebuild(QString *error)
 	return true;
 }
 
+std::map<std::string, std::string> CDocument::zoneCasterTextureFiles(QStringList &missing) const
+{
+	std::map<std::string, std::string> files;
+	missing.clear();
+	if (!m_Session || !m_Session->initialised())
+		return files;
+	CAssetTextureResolver resolver(m_Session->assetPaths(), std::vector<std::string>());
+	for (const SDocZoneCaster &caster : m_ZoneCasters)
+	{
+		for (const std::string &name : caster.AlphaTextures)
+		{
+			const std::string file = resolver.textureFileName(name);
+			if (!file.empty())
+				files[name] = file;
+			else if (!missing.contains(QString("'%1' of '%2'").arg(fromUtf8(name), caster.Name)))
+				missing << QString("'%1' of '%2'").arg(fromUtf8(name), caster.Name);
+		}
+	}
+	return files;
+}
+
 NL3D::CAnimation *CDocument::buildDefaultAnimation(int shape) const
 {
 	if (!m_Backend || m_LoadState != LoadLoaded || shape < 0 || shape >= (int)m_Shapes.size() || !m_Shapes[shape].HasAnimation)
