@@ -915,12 +915,20 @@ QVector<quint32> CDocumentBindingScene::viewNodes(quint32 node, bool lods) const
 		if ((lods || doc->nodeOfShape(shape) == n->Id) && !result.contains((quint32)shape + 1))
 			result.append((quint32)shape + 1);
 	}
+	// a patch shows its zone
+	for (size_t z = 0; z < doc->zones().size(); ++z)
+	{
+		if (doc->zones()[z].SceneNode == n->Id && !doc->zones()[z].Patches.empty())
+			result.append(ZoneViewNodeBase + (quint32)z);
+	}
 	return result;
 }
 
 quint32 CDocumentBindingScene::nodeOfViewNode(quint32 viewNode) const
 {
 	NLMTLDOC::CDocument *doc = m_Owner->document();
+	if (doc && viewNode >= ZoneViewNodeBase)
+		return viewNode - ZoneViewNodeBase < doc->zones().size() ? doc->zones()[viewNode - ZoneViewNodeBase].SceneNode : 0;
 	return doc && viewNode > 0 ? (quint32)doc->nodeOfShape((int)viewNode - 1) : 0;
 }
 
@@ -1109,6 +1117,36 @@ void CDocumentBindingDocument::checkDisk()
 		m_WritableAgain = writable;
 		emit diskStateChanged(changed);
 	}
+}
+
+std::vector<SPreviewZone> CDocumentBindingDocument::previewZones() const
+{
+	std::vector<SPreviewZone> zones;
+	if (!m_Document)
+		return zones;
+	for (size_t z = 0; z < m_Document->zones().size(); ++z)
+	{
+		const NLMTLDOC::SDocZone &doc = m_Document->zones()[z];
+		if (doc.Patches.empty())
+			continue;
+		SPreviewZone zone;
+		zone.Id = ZoneViewNodeBase + (quint32)z;
+		zone.Name = doc.Name;
+		zone.Patches = doc.Patches;
+		zone.ZoneId = doc.ZoneId;
+		zones.push_back(zone);
+	}
+	return zones;
+}
+
+const NL3D::CTileBank *CDocumentBindingDocument::landscapeBank() const
+{
+	return m_Document ? m_Document->zoneBank() : nullptr;
+}
+
+QString CDocumentBindingDocument::landscapeProblem() const
+{
+	return m_Document ? m_Document->zoneBankProblem() : QString();
 }
 
 std::vector<SPreviewNode> CDocumentBindingDocument::previewNodes() const

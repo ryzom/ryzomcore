@@ -194,6 +194,9 @@ public:
 	bool isWritableAgain() const override;
 	void checkDisk() override;
 	std::vector<SPreviewNode> previewNodes() const override;
+	std::vector<SPreviewZone> previewZones() const override;
+	const NL3D::CTileBank *landscapeBank() const override;
+	QString landscapeProblem() const override;
 	NL3D::CAnimation *buildNodeAnimation(quint32 node) const override;
 	QString loadSummary() const override;
 	QStringList saveNotes() const override;

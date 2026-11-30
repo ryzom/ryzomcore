@@ -30,6 +30,10 @@
 #include <QString>
 #include <QStringList>
 
+namespace NL3D {
+class CTileBank;
+}
+
 namespace NLMTLDOC {
 
 /**
@@ -55,6 +59,19 @@ struct SZoneBankPlace
 
 /// The bank of a file of the graphics folder (both absolute, with '/').
 SZoneBankPlace findZoneBank(const QString &graphics, const QString &file);
+
+/// The season whose tile textures the view shows (the first of the pipeline's MultipleTilesPostfix).
+const char *const ZoneSeason = "_sp";
+
+/**
+ * The bank of a place made for the view from its source, as the pipeline makes the smallbank and the tile
+ * textures of a season from it: every tile texture named by the file of the season folder the tiles process
+ * converts (the bank's name with the season postfix, looked up by name in the folder, as the game looks up the
+ * converted textures), every displacement map by its file in the bank's folder, the absolute path cleared. The
+ * micro-vegetation sets are not loaded (their shapes are an export of the micro-vegetation .max files). False
+ * with the reason when the bank does not read; missing lists the textures not found.
+ */
+bool loadZoneBank(const SZoneBankPlace &place, NL3D::CTileBank &bank, QStringList &missing, QString &error);
 
 } // namespace NLMTLDOC
 

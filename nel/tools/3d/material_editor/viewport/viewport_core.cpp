@@ -35,6 +35,7 @@
 #include <nel/3d/driver.h>
 #include <nel/3d/driver_user.h>
 #include <nel/3d/init_3d.h>
+#include <nel/3d/landscape_model.h>
 #include <nel/3d/light_contribution.h>
 #include <nel/3d/mesh.h>
 #include <nel/3d/mesh_multi_lod.h>
@@ -46,6 +47,8 @@
 #include <nel/3d/u_driver.h>
 #include <nel/3d/u_scene.h>
 #include <nel/3d/viewport.h>
+
+#include "viewport/zone_view.h"
 
 #include <algorithm>
 #include <cmath>
@@ -179,6 +182,7 @@ bool CViewportCore::init(TViewportDriver driverType, nlWindow window, uint32 wid
 
 	for (std::map<uint32, SInstance>::iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
 		createInstance(it->second);
+	createLandscape();
 	if (!m_ViewPlaced)
 		resetView();
 	updateFrustum();
@@ -191,6 +195,7 @@ void CViewportCore::release()
 		return;
 	for (std::map<uint32, SInstance>::iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
 		destroyInstance(it->second);
+	destroyLandscape();
 	releaseLights();
 	if (!m_GridMaterial.empty())
 		m_Driver->deleteMaterial(m_GridMaterial);
@@ -808,8 +813,107 @@ void CViewportCore::releaseRetiredShapes()
 	m_Retired.swap(kept);
 }
 
+void CViewportCore::setLandscapeBank(const NL3D::CTileBank *bank)
+{
+	destroyLandscape();
+	m_LandscapeZones.clear();
+	m_LandscapeBank.reset(bank ? new NL3D::CTileBank(*bank) : nullptr);
+	createLandscape();
+}
+
+void CViewportCore::createLandscape()
+{
+	if (!m_Scene || !m_LandscapeBank || m_LandscapeModel)
+		return;
+	NL3D::CScene &scene = static_cast<NL3D::CSceneUser *>(m_Scene)->getScene();
+	m_LandscapeModel = static_cast<NL3D::CLandscapeModel *>(scene.createModel(NL3D::LandscapeModelId));
+	NL3D::CLandscape &land = m_LandscapeModel->Landscape;
+	// every tile near, with its own textures (the far tiles would need the far bank, a build output)
+	land.setTileNear(100000.f);
+	land.TileBank = *m_LandscapeBank;
+	land.initTileBanks();
+	m_LandscapeModel->enableAdditive(true);
+	if (!m_LandscapeVisible)
+		m_LandscapeModel->hide();
+	for (std::map<uint16, SLandscapeZone>::const_iterator it = m_LandscapeZones.begin(); it != m_LandscapeZones.end(); ++it)
+		if (it->second.Visible)
+			addLandscapeZone(it->first);
+}
+
+void CViewportCore::destroyLandscape()
+{
+	if (!m_LandscapeModel)
+		return;
+	if (m_Scene)
+		static_cast<NL3D::CSceneUser *>(m_Scene)->getScene().deleteModel(m_LandscapeModel);
+	m_LandscapeModel = nullptr;
+}
+
+void CViewportCore::addLandscapeZone(uint16 id)
+{
+	std::map<uint16, SLandscapeZone>::const_iterator it = m_LandscapeZones.find(id);
+	if (!m_LandscapeModel || it == m_LandscapeZones.end())
+		return;
+	NL3D::CZone zone;
+	buildViewZone(it->second.Patches, it->second.ExportId, id, zone);
+	if (!m_LandscapeModel->Landscape.addZone(zone))
+		nlwarning("Material editor: the landscape refused zone %u", (uint)id);
+}
+
+void CViewportCore::setLandscapeZone(uint16 id, const std::vector<NL3D::CPatchInfo> &patches, sint32 exportId)
+{
+	if (!m_LandscapeBank)
+		return;
+	removeLandscapeZone(id);
+	SLandscapeZone &zone = m_LandscapeZones[id];
+	zone.Patches = patches;
+	zone.ExportId = exportId;
+	addLandscapeZone(id);
+}
+
+void CViewportCore::removeLandscapeZone(uint16 id)
+{
+	std::map<uint16, SLandscapeZone>::iterator it = m_LandscapeZones.find(id);
+	if (it == m_LandscapeZones.end())
+		return;
+	if (m_LandscapeModel && it->second.Visible)
+		m_LandscapeModel->Landscape.removeZone(id);
+	m_LandscapeZones.erase(it);
+}
+
+void CViewportCore::setLandscapeZoneVisible(uint16 id, bool visible)
+{
+	std::map<uint16, SLandscapeZone>::iterator it = m_LandscapeZones.find(id);
+	if (it == m_LandscapeZones.end() || it->second.Visible == visible)
+		return;
+	it->second.Visible = visible;
+	if (!m_LandscapeModel)
+		return;
+	if (visible)
+		addLandscapeZone(id);
+	else
+		m_LandscapeModel->Landscape.removeZone(id);
+}
+
+void CViewportCore::setLandscapeVisible(bool visible)
+{
+	m_LandscapeVisible = visible;
+	if (!m_LandscapeModel)
+		return;
+	if (visible)
+		m_LandscapeModel->show();
+	else
+		m_LandscapeModel->hide();
+}
+
+NL3D::CLandscape *CViewportCore::landscape() const
+{
+	return m_LandscapeModel ? &m_LandscapeModel->Landscape : nullptr;
+}
+
 void CViewportCore::clear()
 {
+	setLandscapeBank(nullptr);
 	for (std::map<uint32, SInstance>::iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
 		destroyInstance(it->second);
 	m_Instances.clear();

@@ -28,6 +28,7 @@
 #include "viewport/scene_binding.h"
 #include "viewport/preview_material.h"
 #include "viewport/viewport_core.h"
+#include "viewport/zone_view.h"
 
 #include <nel/misc/bitmap.h>
 #include <nel/misc/common.h>
@@ -199,6 +200,7 @@ void CSceneBinding::load()
 	const std::vector<SPreviewNode> nodes = m_Document->previewNodes();
 	for (const SPreviewNode &node : nodes)
 		addNode(node);
+	addZones();
 	// a new model: the three-quarter view on all of it
 	m_Core->resetView();
 	refreshMaterials();
@@ -225,12 +227,49 @@ void CSceneBinding::addNode(const SPreviewNode &node)
 	applyVisibility(node.Id);
 }
 
+void CSceneBinding::addZones()
+{
+	const std::vector<SPreviewZone> zones = m_Document->previewZones();
+	if (zones.empty())
+		return;
+	const NL3D::CTileBank *bank = m_Document->landscapeBank();
+	m_Core->setLandscapeBank(bank);
+	// the mesh of the patches: drawn by the pick frames only when the landscape shows the zone, else in the checks
+	// of a texture not found, unlit, so that it cannot be taken for the landscape
+	NL3D::CMaterial material;
+	material.initUnlit();
+	material.setDoubleSided(true);
+	if (!bank)
+		material.setTexture(0, new CPlaceholderTexture());
+	uint16 viewId = 1;
+	for (const SPreviewZone &zone : zones)
+	{
+		SNodeInstance &entry = m_Nodes[zone.Id];
+		entry.Instance = m_Core->addInstance(buildZoneMesh(zone.Patches, material), NLMISC::CMatrix::Identity);
+		entry.Materials.assign(1, 0);
+		entry.Name = zone.Name;
+		entry.ZoneView = viewId;
+		entry.Landscape = bank != nullptr;
+		if (bank)
+			m_Core->setLandscapeZone(viewId, zone.Patches, zone.ZoneId);
+		++viewId;
+		applyVisibility(zone.Id);
+	}
+}
+
 void CSceneBinding::applyVisibility(quint32 node)
 {
 	std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.find(node);
 	if (it == m_Nodes.end())
 		return;
 	const bool visible = !m_HiddenNodes.count(node);
+	if (it->second.Landscape)
+	{
+		// the landscape draws the zone, its mesh is for the pick frames
+		m_Core->setInstanceVisible(it->second.Instance, false);
+		m_Core->setLandscapeZoneVisible(it->second.ZoneView, visible);
+		return;
+	}
 	// a lightmapped node shows its lightmapped shape, its stand-in stays hidden
 	if (it->second.LightmappedInstance)
 	{
@@ -328,7 +367,8 @@ std::vector<std::pair<quint32, QString>> CSceneBinding::shownNodes() const
 {
 	std::vector<std::pair<quint32, QString>> nodes;
 	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
-		nodes.push_back(std::make_pair(it->first, it->second.Name));
+		if (it->second.ZoneView == 0)
+			nodes.push_back(std::make_pair(it->first, it->second.Name));
 	return nodes;
 }
 
@@ -683,11 +723,18 @@ bool CSceneBinding::drawPickFrame(NLMISC::CBitmap &frame, std::vector<SPickCode>
 	};
 	std::vector<SSaved> saved;
 	std::vector<NL3D::UInstance> hidden;
+	// the zones the landscape draws are picked by the meshes of their patches, which take the depth in its place
+	std::vector<uint32> zoneMeshes;
 	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
 	{
 		// a hidden node is not drawn, not picked
 		if (m_HiddenNodes.count(it->first))
 			continue;
+		if (it->second.Landscape)
+		{
+			m_Core->setInstanceVisible(it->second.Instance, true);
+			zoneMeshes.push_back(it->second.Instance);
+		}
 		NL3D::CMeshBaseInstance *instance = meshInstance(it->second.shown());
 		if (!instance)
 		{
@@ -723,9 +770,13 @@ bool CSceneBinding::drawPickFrame(NLMISC::CBitmap &frame, std::vector<SPickCode>
 	flat.Background = NLMISC::CRGBA::Black;
 	flat.Grid = false;
 	m_Core->setOptions(flat);
+	m_Core->setLandscapeVisible(false);
 	const bool drawn = m_Core->render(false);
 	if (drawn)
 		m_Core->readBack(frame);
+	m_Core->setLandscapeVisible(true);
+	for (uint32 mesh : zoneMeshes)
+		m_Core->setInstanceVisible(mesh, false);
 	m_Core->setOptions(options);
 	for (const SSaved &entry : saved)
 		entry.Instance->Materials[entry.Index] = entry.Material;

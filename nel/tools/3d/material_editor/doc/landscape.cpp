@@ -27,7 +27,12 @@
 #include "landscape.h"
 
 #include <QDir>
+#include <QDirIterator>
 #include <QFileInfo>
+#include <QHash>
+
+#include <nel/misc/file.h>
+#include <nel/3d/tile_bank.h>
 
 namespace NLMTLDOC {
 
@@ -67,6 +72,95 @@ SZoneBankPlace findZoneBank(const QString &graphics, const QString &file)
 	if (QFileInfo(tiles + "/displace").isDir())
 		place.DisplaceFolder = tiles + "/displace";
 	return place;
+}
+
+bool loadZoneBank(const SZoneBankPlace &place, NL3D::CTileBank &bank, QStringList &missing, QString &error)
+{
+	missing.clear();
+	if (place.Path.isEmpty())
+	{
+		error = place.Problem;
+		return false;
+	}
+	try
+	{
+		NLMISC::CIFile f;
+		if (!f.open(place.Path.toUtf8().constData()))
+		{
+			error = QString("The tile bank '%1' cannot be opened.").arg(place.Path);
+			return false;
+		}
+		bank.clear();
+		bank.serial(f);
+		bank.computeXRef();
+	}
+	catch (const NLMISC::Exception &e)
+	{
+		error = QString("The tile bank '%1' cannot be read: %2.").arg(place.Path, QString::fromUtf8(e.what()));
+		return false;
+	}
+	// the season folder by file name (the tiles process flattens it; the game looks the converted files up by name)
+	const QString season = QString::fromLatin1(ZoneSeason);
+	const QString tiles = QFileInfo(place.Path).absolutePath();
+	QHash<QString, QString> byName;
+	const QString seasonFolder = tiles + season;
+	if (QFileInfo(seasonFolder).isDir())
+	{
+		QDirIterator it(seasonFolder, QDir::Files, QDirIterator::Subdirectories);
+		while (it.hasNext())
+		{
+			const QString file = it.next();
+			const QString key = QFileInfo(file).fileName().toLower();
+			if (!byName.contains(key))
+				byName.insert(key, file);
+		}
+	}
+	const NL3D::CTile::TBitmap types[] = { NL3D::CTile::diffuse, NL3D::CTile::additive, NL3D::CTile::alpha };
+	for (int t = 0; t < bank.getTileCount(); ++t)
+	{
+		NL3D::CTile *tile = bank.getTile(t);
+		if (!tile)
+			continue;
+		for (NL3D::CTile::TBitmap type : types)
+		{
+			const QString name = QString::fromUtf8(tile->getRelativeFileName(type).c_str()).replace('\\', '/');
+			if (name.isEmpty())
+				continue;
+			const QFileInfo info(name);
+			const QString stem = info.completeBaseName() + season;
+			QString found;
+			const char *extensions[] = { "png", "tga", "dds" };
+			for (const char *ext : extensions)
+			{
+				const QString key = (stem + "." + ext).toLower();
+				if (byName.contains(key))
+				{
+					found = byName.value(key);
+					break;
+				}
+			}
+			if (found.isEmpty())
+			{
+				if (!missing.contains(stem + "." + info.suffix()))
+					missing << stem + "." + info.suffix();
+				// the engine shows its own stand-in for a texture it does not find
+				found = seasonFolder + "/" + stem + "." + info.suffix();
+			}
+			tile->setFileName(type, found.toUtf8().constData());
+		}
+	}
+	for (uint d = 0; d < bank.getDisplacementMapCount(); ++d)
+	{
+		const QString name = QString::fromUtf8(bank.getDisplacementMap(d)).replace('\\', '/');
+		if (name.isEmpty())
+			continue;
+		const QString file = tiles + "/" + name;
+		if (!QFileInfo(file).isFile() && !missing.contains(name))
+			missing << name;
+		bank.setDisplacementMap(d, file.toUtf8().constData());
+	}
+	bank.setAbsPath("");
+	return true;
 }
 
 } // namespace NLMTLDOC

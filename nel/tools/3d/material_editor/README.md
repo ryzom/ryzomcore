@@ -248,6 +248,23 @@ What each kind of file allows:
   anything again (not drawn, not picked); `flashNodes` flashes every material of the given nodes, as the
   flash of a selected material does (no other shader); `pickPlace` gives the node, the material index of
   the face and the document's material under a pixel (`pick` the material alone).
+- The landscape zones (`CSceneBinding::addZones`, `viewport/zone_view.h`): each zone of the document (see
+  The scene) is a zone of an `NL3D::CLandscape` in the view's scene, drawn as the Zone Painter draws it,
+  every tile near (no far bank is needed), the additive tiles and the tile noise on, each zone under a view
+  id of its own (`buildViewZone`). The tile bank is made from its source in the graphics folder
+  (`doc/landscape.h`, in the load): `landscape/_texture_tiles/<ecosystem>/<ecosystem>.bank` for a file of
+  `landscape/ligo/<ecosystem>/max`, each tile texture the file of the spring season folder `<ecosystem>_sp`
+  that the tiles process converts, looked up by its name with the season postfix, each displacement map the
+  file of the bank's folder; a load message counts the textures not found and names the first. The
+  micro-vegetation is not shown: its shapes are an export of the `.max` files of `landscape/microveget`, and
+  a load message says so. Without a bank (a file outside such a folder, a bank that is not there) the load
+  message says what was looked for and where, and each zone is a mesh of its patches in the checks of a
+  texture not found, unlit. A zone is a node of the view (`ZoneViewNodeBase` + its index, `viewNodes` of its
+  patch node): picked by the mesh of its patches, which the pick frames draw in place of the landscape
+  (`buildZoneMesh`: two triangles per tile on the Bezier surface, the tile noise left out), hidden by taking
+  its zone out of the landscape, framed by that mesh's box; the flash of a selection does not tint the
+  landscape, which has no material. `view.state` gives `landscape`: whether the tile bank was found, the
+  problem, per zone its node, name, patches, whether the export writes it as shown and whether it is shown.
 - The grid (View > Grid, `SViewportOptions::Grid`, off by default, kept by the settings as
   `viewport/grid`): lines in the plane z = 0 drawn after the opaque part of the scene with the depth
   test and before its transparent part, so that a surface that blends and writes no depth is drawn over

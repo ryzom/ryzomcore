@@ -39,6 +39,7 @@
 
 #include <nel/misc/matrix.h>
 #include <nel/misc/smart_ptr.h>
+#include <nel/3d/zone.h>
 
 #include "nel_material/material_catalogue.h"
 #include "nel_material/material_logic.h"
@@ -370,6 +371,20 @@ struct SPreviewNode
 	bool HasAnimation = false;
 };
 
+/// The view nodes of the landscape zones start here (those of shapes are below it).
+const quint32 ZoneViewNodeBase = 0x80000000u;
+
+/// A landscape zone of the model in the view (the zone the zone export builds of a patch node).
+struct SPreviewZone
+{
+	/// The view node: ZoneViewNodeBase + the zone's index.
+	quint32 Id = 0;
+	QString Name;
+	/// The patches CZone::build takes, bound within the zone of id ZoneId.
+	std::vector<NL3D::CPatchInfo> Patches;
+	sint32 ZoneId = 0;
+};
+
 /**
  * The scene of an open model, for the Scene panel and the view: the node tree of the file
  * (NLMTLDOC::SSceneNode: kind, class, what the export makes of it, its material or the materials of
@@ -478,6 +493,11 @@ public:
 
 	/// The nodes the view shows.
 	virtual std::vector<SPreviewNode> previewNodes() const = 0;
+	/// The landscape zones the view shows, and the tile bank they are drawn with (null when there is none:
+	/// landscapeProblem says why, and the view shows the zones in a way that cannot be taken for the landscape).
+	virtual std::vector<SPreviewZone> previewZones() const { return std::vector<SPreviewZone>(); }
+	virtual const NL3D::CTileBank *landscapeBank() const { return nullptr; }
+	virtual QString landscapeProblem() const { return QString(); }
 	/// The default animation of a node (texture matrix tracks included); the caller owns it. Null
 	/// when the node has none.
 	virtual NL3D::CAnimation *buildNodeAnimation(quint32 node) const;

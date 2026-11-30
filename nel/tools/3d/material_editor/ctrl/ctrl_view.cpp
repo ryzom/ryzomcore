@@ -568,6 +568,28 @@ CJsonValue stateJson(CEditorCtrl &ctrl)
 			selection.set("current_material", (uint64)model->currentMaterial());
 			selection.set("flashing", controller->scene()->isFlashingNodes());
 			r.set("selection", selection);
+			// the landscape zones of the patch nodes: drawn with the tile bank, or without one (the reason)
+			if (!model->zones().empty())
+			{
+				CJsonValue landscape = CJsonValue::object();
+				landscape.set("tile_bank", model->zoneBank() != nullptr);
+				if (!model->zoneBankProblem().isEmpty())
+					landscape.set("problem", toJson(model->zoneBankProblem()));
+				CJsonValue zones = CJsonValue::array();
+				for (size_t z = 0; z < model->zones().size(); ++z)
+				{
+					const NLMTLDOC::SDocZone &zone = model->zones()[z];
+					CJsonValue entry = CJsonValue::object();
+					entry.set("node", (uint32)zone.SceneNode);
+					entry.set("name", toJson(zone.Name));
+					entry.set("patches", (uint32)zone.Patches.size());
+					entry.set("exported", zone.Exported);
+					entry.set("shown", !zone.Patches.empty() && controller->scene()->isNodeVisible(ZoneViewNodeBase + (quint32)z));
+					zones.push(entry);
+				}
+				landscape.set("zones", zones);
+				r.set("landscape", landscape);
+			}
 		}
 	}
 	CJsonValue animation = CJsonValue::object();

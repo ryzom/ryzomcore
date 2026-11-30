@@ -44,6 +44,7 @@
 #include <nel/3d/mesh_multi_lod.h>
 #include <nel/3d/register_3d.h>
 #include <nel/3d/seg_remanence_shape.h>
+#include <nel/3d/tile_bank.h>
 
 #include <algorithm>
 #include <mutex>
@@ -635,6 +636,41 @@ void CMaxBackend::readZones(SLoadResult &result)
 		what.Zone = result.Zones.size();
 		result.Zones.push_back(doc);
 		m_ZoneExports[patch.Node] = what;
+	}
+
+	// the tile bank the view draws them with, made from its source
+	QString problem = bank.Problem;
+	if (!bank.Path.isEmpty())
+	{
+		std::shared_ptr<NL3D::CTileBank> loaded = std::make_shared<NL3D::CTileBank>();
+		QStringList missing;
+		if (!loadZoneBank(bank, *loaded, missing, problem))
+		{
+			loaded.reset();
+		}
+		else
+		{
+			result.ZoneBank = loaded;
+			if (!missing.isEmpty())
+				result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+				    QString("%1 of the textures the tile bank of '%2' names are not in landscape/_texture_tiles (the tiles in its season folder %3, the "
+				            "displacement maps in its own folder); the first: '%4'. Those tiles show the engine's stand-in for a texture not found.")
+				        .arg(missing.size())
+				        .arg(bank.Ecosystem, bank.Ecosystem + QString::fromLatin1(ZoneSeason), missing.front())));
+			bool vegetation = false;
+			for (sint t = 0; t < loaded->getTileSetCount() && !vegetation; ++t)
+				vegetation = !loaded->getTileSet(t)->getTileVegetableDescFileName().empty();
+			if (vegetation)
+				result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad,
+				    QString("The micro-vegetation of the tiles is not shown: its shapes are made by the export of the .max files of "
+				            "landscape/microveget/%1, which the editor does not run.")
+				        .arg(bank.Ecosystem)));
+		}
+	}
+	if (!result.ZoneBank)
+	{
+		result.ZoneBankProblem = problem + QString(" The zones are shown untextured, in the checks of a texture not found.");
+		result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad, result.ZoneBankProblem));
 	}
 }
 

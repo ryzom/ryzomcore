@@ -66,6 +66,7 @@ class QTimer;
 namespace NL3D {
 class CAnimation;
 class CMaterial;
+class CTileBank;
 }
 
 namespace NLMTLDOC {
@@ -240,6 +241,9 @@ public:
 	const std::vector<SDocShape> &shapes() const { return m_Shapes; }
 	/// The landscape zones of the patch nodes (a .max file), as the zone export builds them.
 	const std::vector<SDocZone> &zones() const { return m_Zones; }
+	/// The tile bank of the zones, made from its source (doc/landscape.h); null with the reason when not found.
+	const NL3D::CTileBank *zoneBank() const { return m_ZoneBank.get(); }
+	const QString &zoneBankProblem() const { return m_ZoneBankProblem; }
 	/// Where a material is used: every material index of a shape built from it (an assimp material
 	/// that duplicates its name gives its slots too). A material the optimisation dropped, or that a
 	/// water shape is built from, has no place.
@@ -531,6 +535,8 @@ private:
 	std::map<TNodeId, CMaterialNode> m_LoadedNodes;
 	std::vector<SDocShape> m_Shapes;
 	std::vector<SDocZone> m_Zones;
+	std::shared_ptr<NL3D::CTileBank> m_ZoneBank;
+	QString m_ZoneBankProblem;
 	TNodeId m_LastId;
 	/// The scene, as it is now and as the load or the last save had it
 	std::map<TSceneNodeId, SSceneNode> m_SceneNodes;

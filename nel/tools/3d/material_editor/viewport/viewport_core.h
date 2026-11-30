@@ -45,7 +45,10 @@
 #include <nel/3d/u_point_light.h>
 #include <nel/3d/vertex_buffer.h>
 
+#include <nel/3d/zone.h>
+
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -54,6 +57,9 @@ class CBitmap;
 }
 
 namespace NL3D {
+class CLandscape;
+class CLandscapeModel;
+class CTileBank;
 class IShape;
 class UDriver;
 class UScene;
@@ -135,6 +141,24 @@ public:
 	void setTestObjectVisible(bool visible);
 	bool testObjectVisible() const { return m_TestObjectId != 0; }
 
+	// --- landscape
+	/// The tile bank the landscape draws its zones with (copied); null removes the landscape and its zones. The
+	/// landscape is NL3D::CLandscape as the Zone Painter draws it: every tile near (its own textures; no far
+	/// bank is needed), the additive tiles and the tile noise on. It stays when the driver comes again (init);
+	/// clear() removes it.
+	void setLandscapeBank(const NL3D::CTileBank *bank);
+	bool hasLandscape() const { return m_LandscapeBank != nullptr; }
+	/// A zone of the landscape under a view id of its own (zone_view.h: buildViewZone); replaces the zone of
+	/// that id. Nothing without a bank.
+	void setLandscapeZone(uint16 id, const std::vector<NL3D::CPatchInfo> &patches, sint32 exportId);
+	void removeLandscapeZone(uint16 id);
+	/// Draws a zone or not (it stays in the landscape's list).
+	void setLandscapeZoneVisible(uint16 id, bool visible);
+	/// The landscape drawn at all or not (a pick frame leaves it out).
+	void setLandscapeVisible(bool visible);
+	/// The landscape of the scene; null without a bank or a driver.
+	NL3D::CLandscape *landscape() const;
+
 	// --- view options
 	void setOptions(const SViewportOptions &options) { m_Options = options; }
 	const SViewportOptions &options() const { return m_Options; }
@@ -198,6 +222,10 @@ private:
 	/// Tells the driver the size of a window it did not create.
 	void notifyDriverSize();
 	void drawGrid();
+	/// The landscape model in the scene, made with the scene or the bank, its visible zones added.
+	void createLandscape();
+	void destroyLandscape();
+	void addLandscapeZone(uint16 id);
 
 	NL3D::UDriver *m_Driver;
 	NL3D::UScene *m_Scene;
@@ -219,6 +247,17 @@ private:
 	uint32 m_NextBankName = 1;
 	uint32 m_NextId;
 	uint32 m_TestObjectId;
+
+	struct SLandscapeZone
+	{
+		std::vector<NL3D::CPatchInfo> Patches;
+		sint32 ExportId = 0;
+		bool Visible = true;
+	};
+	std::unique_ptr<NL3D::CTileBank> m_LandscapeBank;
+	std::map<uint16, SLandscapeZone> m_LandscapeZones;
+	NL3D::CLandscapeModel *m_LandscapeModel = nullptr;
+	bool m_LandscapeVisible = true;
 
 	SViewportOptions m_Options;
 	SLighting m_Lighting;

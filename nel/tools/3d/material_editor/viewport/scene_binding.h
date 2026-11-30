@@ -194,6 +194,10 @@ private:
 		/// The lightmapped shape the node shows and its instance; the stand-in's instance is hidden then.
 		NLMISC::CSmartPtr<NL3D::IShape> Lightmapped;
 		uint32 LightmappedInstance = 0;
+		/// A landscape zone: its id in the view's landscape; Landscape when the landscape draws it, Instance then
+		/// being the mesh of its patches that only the pick frames draw (without a tile bank the mesh shows it).
+		uint16 ZoneView = 0;
+		bool Landscape = false;
 		/// The instance drawn.
 		uint32 shown() const { return LightmappedInstance ? LightmappedInstance : Instance; }
 	};
@@ -231,6 +235,9 @@ private:
 	void applyVisibility(quint32 node);
 	void stopNodeFlash();
 	void addNode(const SPreviewNode &node);
+	/// The landscape zones of the document: in the view's landscape with the document's tile bank, else as the
+	/// mesh of their patches in the checks of a texture not found.
+	void addZones();
 	void buildMaterial(TMaterialId id);
 	void assign(TMaterialId id, const NL3D::CMaterial &material);
 	/// The material a place of a lightmapped node shows for the document's material: its lightmap build
