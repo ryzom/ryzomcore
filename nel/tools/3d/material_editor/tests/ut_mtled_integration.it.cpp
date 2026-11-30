@@ -474,6 +474,36 @@ TEST(CUTMtledIntegration, theSamplesOfAFileFillThePanel)
 	EXPECT_EQ(f.document()->materialList().size(), 88u);
 	EXPECT_LT(f.controller()->samples()->longestTurn(), 1000) << "one turn of the event loop drew for a second";
 
+	// the groups of a building start open; one folded by hand stays folded when the panel is made again, and
+	// opens to show a sub-material it alone lists when that is selected
+	CMaterialsPanel *materials = f.window()->materialsPanel();
+	NLMTLDOC::CDocument *doc = f.document();
+	TMaterialId multi = 0, sub = 0;
+	for (NLMTLDOC::TNodeId id : doc->materialList())
+	{
+		if (doc->node(id)->kind() != NLMTLDOC::NodeMultiSub)
+			continue;
+		for (const NLMTLDOC::SSubSlot &slot : doc->node(id)->subSlots())
+		{
+			if (slot.Child != 0 && materials->placesOf(slot.Child).size() == 1)
+			{
+				multi = id;
+				sub = slot.Child;
+				break;
+			}
+		}
+		if (multi != 0)
+			break;
+	}
+	ASSERT_NE(multi, 0u);
+	EXPECT_TRUE(materials->isGroupOpen(multi));
+	materials->setGroupOpen(multi, false);
+	EXPECT_FALSE(materials->placesOf(sub).first().first->isVisibleTo(materials));
+	materials->refresh();
+	EXPECT_FALSE(materials->isGroupOpen(multi)) << "folded by hand, kept through a rebuild";
+	ASSERT_TRUE(f.controller()->selectMaterial(sub));
+	EXPECT_TRUE(materials->isGroupOpen(multi)) << "opened to show the material selected";
+	EXPECT_TRUE(materials->placesOf(sub).first().first->isVisibleTo(materials));
 }
 
 /// The same for the file of the graphics checkout with the most materials, read where it is.
@@ -491,6 +521,34 @@ TEST(CUTMtledIntegration, timingsOfTheSamplesOfTheLargestFile)
 	std::cout << "SAMPLE-TIMING " << QFileInfo(file).fileName().toStdString() << ": " << f.document()->materialList().size() << " materials" << std::endl;
 	const SSampleCensus census = fillThePanel(f, QFileInfo(file).fileName());
 	EXPECT_EQ(census.Pending, 0);
+	// a file with this many slots in its groups folds every group at first
+	CMaterialsPanel *materials = f.window()->materialsPanel();
+	NLMTLDOC::CDocument *doc = f.document();
+	int groups = 0, open = 0;
+	QFrame *first = nullptr;
+	for (NLMTLDOC::TNodeId id : doc->materialList())
+	{
+		if (QFrame *group = materials->groupOf(id))
+		{
+			++groups;
+			open += materials->isGroupOpen(id) ? 1 : 0;
+			if (!first || group->y() < first->y())
+				first = group;
+		}
+	}
+	EXPECT_GT(groups, 0);
+	EXPECT_EQ(open, 0);
+	QWidget *content = materials->findChild<QWidget *>("materialsContent");
+	// the picture: the first groups, folded
+	ASSERT_TRUE(first);
+	materials->scrollArea()->ensureWidgetVisible(first, 0, 0);
+	materials->scrollArea()->verticalScrollBar()->setValue(first->mapTo(content, QPoint(0, 0)).y() - 30);
+	QApplication::processEvents();
+	const QString dir = QString::fromUtf8(MTLED_REVIEW_GUIDE_OUTPUT);
+	QDir().mkpath(dir);
+	EXPECT_TRUE(f.window()->findChild<QWidget *>("materialsPanel")->grab().toImage().save(dir + "/materials_panel_largest_file.png", "PNG"));
+	std::cout << "SAMPLE-TIMING " << QFileInfo(file).fileName().toStdString() << ": " << groups << " groups, all folded; the content is " << content->height()
+	          << " pixels high" << std::endl;
 }
 
 // ---------------------------------------------------------------------------------------------
