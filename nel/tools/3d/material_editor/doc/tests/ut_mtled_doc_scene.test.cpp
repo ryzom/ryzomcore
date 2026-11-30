@@ -1382,6 +1382,46 @@ TEST(CUTMtledDocSceneAssimp, GltfTreeAssignSave)
 	assignAndSaveGltf("model.gltf", false);
 }
 
+/// A bitmap with its file in a slot is one step, checked whole before it is taken: refused, the history is as it was
+/// (undone past a save, the redo step and the clean index stay, and redo comes back to the saved state).
+TEST(CUTMtledDocSceneAssimp, ARefusedTextureChangeLeavesTheHistoryAsItWas)
+{
+	CScratchProject project("doc_scene_texture_refused");
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	const std::string path = project.write("model.gltf", sceneGltf());
+	CDocument *doc = session.open(QString::fromStdString(path), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	const TNodeId wood = materialNamed(*doc, "Wood"), unused = materialNamed(*doc, "Unused");
+	ASSERT_NE(NoNode, wood);
+	ASSERT_NE(NoNode, unused);
+	QString error;
+	ASSERT_TRUE(doc->setParam(wood, CParamKey(P_pSelfIllumAmount), CParamValue::fromFloat(0.5f), 0, &error)) << error.toStdString();
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	QUndoStack *stack = doc->undoStack();
+	stack->undo();
+	ASSERT_TRUE(doc->isDirty());
+	const int index = stack->index(), count = stack->count(), clean = stack->cleanIndex();
+	// the material the importer left out takes no edit: refused before anything is pushed
+	EXPECT_FALSE(doc->setTexMapFile(unused, 0, "textures/refused.png", &error));
+	EXPECT_FALSE(error.isEmpty());
+	EXPECT_EQ(stack->index(), index);
+	EXPECT_EQ(stack->count(), count);
+	EXPECT_EQ(stack->cleanIndex(), clean);
+	ASSERT_TRUE(stack->canRedo());
+	stack->redo();
+	EXPECT_FALSE(doc->isDirty()) << "redo comes back to the saved state";
+	EXPECT_FLOAT_EQ(doc->node(wood)->params().pSelfIllumAmount, 0.5f);
+	// taken: one step, the slot a bitmap with its file
+	ASSERT_TRUE(doc->setTexMapFile(wood, 1, "textures/taken.png", &error)) << error.toStdString();
+	EXPECT_EQ(stack->count(), count + 1) << "one step";
+	EXPECT_EQ(doc->node(wood)->params().Slots[1].Kind, NLMTL::TexMapBitmap);
+	EXPECT_EQ(doc->node(wood)->params().Slots[1].File, std::string("textures/taken.png"));
+	stack->undo();
+	EXPECT_NE(doc->node(wood)->params().Slots[1].File, std::string("textures/taken.png"));
+	session.close(doc);
+}
+
 /// The files a model names itself are read only in the folder of the model and in the project's graphics folder: a
 /// glTF buffer elsewhere in the graphics folder loads, one beyond it (through '..', an absolute path, a network path)
 /// is not read, and the load says which reference and why.

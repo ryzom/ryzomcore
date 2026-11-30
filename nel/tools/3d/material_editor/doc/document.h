@@ -325,6 +325,10 @@ public:
 	/// TexMapMultiBitmap and TexMapCube keep the file strings and the placement (a multi bitmap made
 	/// from a bitmap takes the bitmap's file as its first file). One command.
 	bool setTexMapKind(TNodeId id, uint slot, NLMTL::TTexMapKind kind, QString *error = nullptr);
+	/// A bitmap with its file in a slot (a slot without a bitmap becomes one, as setTexMapKind makes it): one command,
+	/// every check made before it is pushed, so that a refusal leaves the history (the redo steps, the clean index) as
+	/// it was.
+	bool setTexMapFile(TNodeId id, uint slot, const std::string &file, QString *error = nullptr);
 	/// Replaces the key list (the whole track) of one texture matrix coordinate of a slot. Merges like
 	/// setParam.
 	bool setTrack(TNodeId id, uint slot, NLMTL::TTexMatCoord coord, const NLMTL::CParamTrack &track, int interaction = 0, QString *error = nullptr);
@@ -490,6 +494,9 @@ private:
 	bool expandAssignment(TSceneNodeId node, sint primitive, TNodeId material, std::vector<SMaterialAssignment> &out, QString *error) const;
 
 	bool pushParamsCommand(TNodeId id, const NLMTL::CMaterialParams &after, int interaction, const QString &text, bool macro, QString *error);
+	/// The kind of texmap of a slot as setTexMapKind changes it; false with the reason (a texmap the exporter does not
+	/// build).
+	static bool applyTexMapKind(NLMTL::CTextureSlot &s, uint slot, NLMTL::TTexMapKind kind, QString *error);
 	bool buildMaterialFor(TNodeId id, TTextureNames names, NL3D::CMaterial &material, QString *error, bool exportLighting);
 	bool checkEditable(TNodeId id, QString *error) const;
 	bool validateNewParams(TNodeId id, const NLMTL::CMaterialParams &after, QString *error) const;

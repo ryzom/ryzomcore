@@ -953,36 +953,70 @@ bool CDocument::setTexMapKind(TNodeId id, uint slot, TTexMapKind kind, QString *
 		return false;
 	}
 	CMaterialParams after = node(id)->params();
-	CTextureSlot &s = after.Slots[slot];
+	if (!applyTexMapKind(after.Slots[slot], slot, kind, error))
+		return false;
+	static const char *names[] = { "None", "Bitmap", "Multi Bitmap", "Cube", "" };
+	return pushParamsCommand(id, after, 0, QString("Texture slot %1: %2").arg(slot + 1).arg(names[kind]), true, error);
+}
+
+bool CDocument::applyTexMapKind(CTextureSlot &s, uint slot, TTexMapKind kind, QString *error)
+{
 	if (s.Kind == TexMapUnsupported && kind != TexMapNone)
 	{
 		if (error)
 			*error = QString("Texture slot %1 holds a texmap of a class the exporter does not build: clear it first.").arg(slot + 1);
 		return false;
 	}
-	static const char *names[] = { "None", "Bitmap", "Multi Bitmap", "Cube", "" };
 	if (kind == TexMapNone)
 	{
 		s.resetTexMap();
+		return true;
 	}
-	else
+	if (kind == TexMapBitmap && s.Kind == TexMapMultiBitmap && s.File.empty())
 	{
-		if (kind == TexMapBitmap && s.Kind == TexMapMultiBitmap && s.File.empty())
-		{
-			for (uint k = 0; k < NumMultiBitmapFiles && s.File.empty(); ++k)
-				s.File = s.MultiFiles[k];
-		}
-		if (kind == TexMapMultiBitmap)
-		{
-			bool any = false;
-			for (uint k = 0; k < NumMultiBitmapFiles; ++k)
-				any = any || !s.MultiFiles[k].empty();
-			if (!any)
-				s.MultiFiles[0] = s.File;
-		}
-		s.Kind = kind;
+		for (uint k = 0; k < NumMultiBitmapFiles && s.File.empty(); ++k)
+			s.File = s.MultiFiles[k];
 	}
-	return pushParamsCommand(id, after, 0, QString("Texture slot %1: %2").arg(slot + 1).arg(names[kind]), true, error);
+	if (kind == TexMapMultiBitmap)
+	{
+		bool any = false;
+		for (uint k = 0; k < NumMultiBitmapFiles; ++k)
+			any = any || !s.MultiFiles[k].empty();
+		if (!any)
+			s.MultiFiles[0] = s.File;
+	}
+	s.Kind = kind;
+	return true;
+}
+
+bool CDocument::setTexMapFile(TNodeId id, uint slot, const std::string &file, QString *error)
+{
+	if (slot >= NumTextureSlots)
+	{
+		if (error)
+			*error = QString("There is no texture slot %1 (1 to %2).").arg(slot + 1).arg(NumTextureSlots);
+		return false;
+	}
+	// everything is checked before the one step is pushed: a refusal leaves the history as it was
+	const CParamKey kindKey(textureParam(slot), TexFieldKind);
+	const CParamKey fileKey(textureParam(slot), TexFieldFile);
+	if (!canEditParam(id, kindKey, error) || !canEditParam(id, fileKey, error))
+		return false;
+	CMaterialParams after = node(id)->params();
+	CTextureSlot &s = after.Slots[slot];
+	if (s.Kind != TexMapBitmap && s.Kind != TexMapMultiBitmap && !applyTexMapKind(s, slot, TexMapBitmap, error))
+		return false;
+	const CParamValue value = CParamValue::fromString(file);
+	if (!checkValue(fileKey, value, error))
+		return false;
+	std::string err;
+	if (!setValue(after, fileKey, value, &err))
+	{
+		if (error)
+			*error = fromUtf8(err);
+		return false;
+	}
+	return pushParamsCommand(id, after, 0, QString("Texture %1").arg(slot + 1), true, error);
 }
 
 bool CDocument::canEditTrack(TNodeId id, uint slot, TTexMatCoord coord, QString *reason) const
