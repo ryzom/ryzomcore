@@ -493,6 +493,8 @@ struct SMappingProject
 		Root = QString::fromStdString(Project.root());
 		Graphics = QString::fromStdString(Project.graphics());
 		Workspace = workspaceFolderOfRoot(Root);
+		// the projects the build runs
+		workspaceFile("projects.py", "from scripts import *\nProjectsToProcess = [ ]\nProjectsToProcess += [ \"common/chars\" ]\nProjectsToProcess += [ \"common/other\" ]\n");
 	}
 	void graphicsFile(const QString &relative) { writeFile(Graphics + "/" + relative, "x"); }
 	void workspaceFile(const QString &relative, const QByteArray &text) { writeFile(Workspace + "/" + relative, text); }
@@ -818,6 +820,84 @@ TEST(CUTMtledDocPanoply, theSessionReadsThePanoplyAgainAtEachLoadAndWithTheWorks
 	// with the workspace, read again by the Select Texture dialog's Refresh
 	session.reloadTextureFolders();
 	EXPECT_NE(session.panoplySettings(), second);
+}
+
+TEST(CUTMtledDocPanoply, theProjectsTheBuildRunsAreThoseOfProjectsPy)
+{
+	SMappingProject p("mtled_panoply_projects");
+	p.graphicsFile("stuff/one/actors/a.png");
+	p.graphicsFile("stuff/one/actors/mask/a_user.png");
+	for (const char *project : { "common/chars", "common/other" })
+	{
+		p.workspaceFile(QString("%1/c.cfg").arg(project), oneMask());
+		p.workspaceFile(QString("%1/process.py").arg(project), s_Process);
+		p.workspaceFile(QString("%1/directories.py").arg(project), "MapPanoplySourceDirectories = [ ]\n"
+		                                                           "MapPanoplySourceDirectories += [ [ \"c.cfg\", \"c.cfg\", \"stuff/one/actors\", \"stuff/one/actors/mask\" ] ]\n");
+	}
+	const QString texture = p.Graphics + "/stuff/one/actors/a.png";
+	CPanoplyListings listings;
+	// both run: the one projects.py lists last is the one whose files the game gets
+	p.workspaceFile("projects.py", "ProjectsToProcess = [ \"common/other\" ]\nProjectsToProcess += [ \"common/chars\" ]\n");
+	{
+		const SPanoplySettings settings = p.settings();
+		ASSERT_EQ(settings.Entries.size(), 2u);
+		EXPECT_TRUE(settings.Entries[0]->Usable) << settings.Entries[0]->Reason.toStdString();
+		EXPECT_TRUE(settings.Entries[1]->Usable) << settings.Entries[1]->Reason.toStdString();
+		const STexturePanoply panoply = texturePanoply(settings, texture, listings);
+		ASSERT_TRUE(panoply.covered()) << panoply.Problem.toStdString();
+		EXPECT_EQ(panoply.Entry->Source, QString("common/chars/directories.py:2"));
+	}
+	// a project left out is not built, and an earlier one does not stand in for its folder
+	p.workspaceFile("projects.py", "ProjectsToProcess = [ \"common/other\" ]\n");
+	{
+		const SPanoplySettings settings = p.settings();
+		ASSERT_EQ(settings.Entries.size(), 2u);
+		const SPanoplyEntry &chars = settings.Entries[1]->Project == "common/chars" ? *settings.Entries[1] : *settings.Entries[0];
+		EXPECT_FALSE(chars.Built);
+		EXPECT_EQ(chars.Reason, QString("The panoply of common/chars/directories.py:2 is not built: the projects.py of the build workspace does not list common/chars in "
+		                                "ProjectsToProcess, so the build does not run it."));
+		const STexturePanoply panoply = texturePanoply(settings, texture, listings);
+		ASSERT_TRUE(panoply.covered()) << panoply.Problem.toStdString();
+		EXPECT_EQ(panoply.Entry->Source, QString("common/other/directories.py:2"));
+	}
+	// a list the editor follows to a point (a change in a block, a file of the build machine's configuration imported
+	// as Ryzom's projects.py does at its end): the projects it lists to there are run, whether the others are cannot be
+	// told, and their panoplies take their folders without colors
+	for (const char *tail : { "if x:\n\tProjectsToProcess += [ \"common/chars\" ]\n", "if NeLConfigDir:\n\tfrom projects_exedll import *\n" })
+	{
+		p.workspaceFile("projects.py", QByteArray("ProjectsToProcess = [ \"common/other\" ]\n") + tail);
+		const SPanoplySettings settings = p.settings();
+		ASSERT_EQ(settings.Entries.size(), 2u);
+		EXPECT_EQ(settings.Entries[0]->Project, QString("common/other"));
+		EXPECT_TRUE(settings.Entries[0]->Usable) << settings.Entries[0]->Reason.toStdString();
+		EXPECT_FALSE(settings.Entries[1]->Known);
+		EXPECT_TRUE(settings.Entries[1]->Reason.contains("does not list common/chars in ProjectsToProcess as far as the editor follows it")) << settings.Entries[1]->Reason.toStdString();
+		const STexturePanoply panoply = texturePanoply(settings, texture, listings);
+		EXPECT_FALSE(panoply.covered());
+		EXPECT_TRUE(panoply.Problem.contains("projects.py")) << panoply.Problem.toStdString();
+	}
+	// a list it does not follow at all: what the build makes cannot be told
+	p.workspaceFile("projects.py", "from elsewhere import ProjectsToProcess\n");
+	{
+		const SPanoplySettings settings = p.settings();
+		ASSERT_EQ(settings.Entries.size(), 2u);
+		for (const std::shared_ptr<const SPanoplyEntry> &entry : settings.Entries)
+		{
+			EXPECT_FALSE(entry->Known);
+			EXPECT_TRUE(entry->Reason.contains("the projects.py of the build workspace does not say which projects the build runs")) << entry->Reason.toStdString();
+		}
+	}
+	// no projects.py: the build runs nothing
+	QFile::remove(p.Workspace + "/projects.py");
+	{
+		const SPanoplySettings settings = p.settings();
+		ASSERT_EQ(settings.Entries.size(), 2u);
+		for (const std::shared_ptr<const SPanoplyEntry> &entry : settings.Entries)
+		{
+			EXPECT_FALSE(entry->Built);
+			EXPECT_TRUE(entry->Reason.contains("the build workspace has no projects.py")) << entry->Reason.toStdString();
+		}
+	}
 }
 
 TEST(CUTMtledDocPanoply, aConfigurationNamedWithABackslash)

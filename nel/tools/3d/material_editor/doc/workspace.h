@@ -192,6 +192,23 @@ struct SWorkspaceProcess
 /// error when the reader cannot go on in the file; what it read before stays.
 bool parseWorkspaceProcess(const QByteArray &text, SWorkspaceProcess &process, QString &error);
 
+/// What the projects.py of a build workspace says of the projects the build runs (ProjectsToProcess).
+struct SWorkspaceProjects
+{
+	/// ProjectsToProcess in its order, folders relative to the workspace as written; Known false with the reason when
+	/// the reader does not follow it to the end of the file. Partial: the list as far as the reader follows it (before a
+	/// change it does not follow, such as the `from projects_exedll import *` of Ryzom's projects.py, which reads a
+	/// file of the build machine's configuration), in Projects.
+	QStringList Projects;
+	bool Known = false;
+	bool Partial = false;
+	QString Reason;
+};
+
+/// Reads the projects.py of a workspace (its text) as process.py is read. False with the reason in error when the
+/// reader cannot go on in the file; what it read before stays.
+bool parseWorkspaceProjects(const QByteArray &text, SWorkspaceProjects &projects, QString &error);
+
 /// The bounds of the reader: a file larger than WorkspaceFileBytes is not read; a string value longer than
 /// WorkspaceStringChars (no path is that long) makes its name unknown; a list keeps its first WorkspaceListEntries entries;
 /// a file its first WorkspaceFileEntries entries in all, a workspace WorkspaceEntries; a loop of more than

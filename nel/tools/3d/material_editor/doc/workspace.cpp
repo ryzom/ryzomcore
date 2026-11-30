@@ -549,6 +549,9 @@ struct SNameValue
 	int Line = 0;
 	/// Unknown: the value is None.
 	bool None = false;
+	/// Unknown: the name was a list the reader followed before the change it does not follow, with these entries.
+	bool WasList = false;
+	std::vector<SListItem> Before;
 };
 
 /// A block (for, if...) a line is in.
@@ -965,6 +968,7 @@ private:
 			return;
 		}
 		SNameValue value;
+		keepBefore(name, value);
 		value.Kind = SNameValue::Unknown;
 		value.Reason = QString("%1 (line %2)").arg(reason, QString::number(begin->Line));
 		value.Line = begin->Line;
@@ -986,10 +990,29 @@ private:
 				continue;
 			}
 			SNameValue value;
+			keepBefore(sharer, value);
 			value.Kind = SNameValue::Unknown;
 			value.Reason = QString("%1 (line %2)").arg(why, QString::number(begin->Line));
 			value.Line = begin->Line;
 			m_Names[sharer] = value;
+		}
+	}
+
+	/// A name becomes unknown: what it held as a list the reader followed is kept (SNameValue::Before).
+	void keepBefore(const QString &name, SNameValue &value) const
+	{
+		std::map<QString, SNameValue>::const_iterator old = m_Names.find(name);
+		if (old == m_Names.end())
+			return;
+		if (old->second.Kind == SNameValue::List && old->second.NotUnderstood == 0)
+		{
+			value.WasList = true;
+			value.Before = old->second.Items;
+		}
+		else if (old->second.Kind == SNameValue::Unknown && old->second.WasList)
+		{
+			value.WasList = true;
+			value.Before = old->second.Before;
 		}
 	}
 
@@ -1529,6 +1552,7 @@ private:
 				continue;
 			}
 			SNameValue value;
+			keepBefore(sharer, value);
 			value.Kind = SNameValue::Unknown;
 			value.Reason = QString("%1 (line %2)").arg(why, QString::number(begin->Line));
 			value.Line = begin->Line;
@@ -1880,6 +1904,37 @@ bool parseWorkspaceProcess(const QByteArray &bytes, SWorkspaceProcess &process, 
 		process.PanoplyList = SWorkspaceProcess::PanoplyListUnknown;
 		process.PanoplyListReason = list->second.Kind == SNameValue::List ? QString("MapPanoplyFileList is a list, not the name of a file")
 		                                                                  : QString("MapPanoplyFileList is not understood: %1").arg(list->second.Reason);
+	}
+	return complete;
+}
+
+bool parseWorkspaceProjects(const QByteArray &bytes, SWorkspaceProjects &projects, QString &error)
+{
+	SWorkspaceProject project;
+	std::vector<SWorkspaceSkip> skipped;
+	std::map<QString, SNameValue> names;
+	const bool complete = readStatements(bytes, project, skipped, error, &names);
+	std::map<QString, SNameValue>::const_iterator list = names.find("ProjectsToProcess");
+	if (list == names.end())
+	{
+		projects.Reason = "the file does not set ProjectsToProcess";
+	}
+	else if (list->second.Kind != SNameValue::List || list->second.NotUnderstood > 0)
+	{
+		projects.Reason = list->second.Kind == SNameValue::List
+		    ? QString("ProjectsToProcess holds what the editor does not follow: %1").arg(list->second.FirstReason)
+		    : QString("ProjectsToProcess is not a list the editor follows: %1").arg(list->second.Reason);
+		// the projects it lists as far as the editor follows it
+		const std::vector<SListItem> &items = list->second.Kind == SNameValue::List ? list->second.Items : list->second.Before;
+		projects.Partial = list->second.Kind == SNameValue::List || list->second.WasList;
+		for (const SListItem &item : items)
+			projects.Projects << item.Text;
+	}
+	else
+	{
+		projects.Known = true;
+		for (const SListItem &item : list->second.Items)
+			projects.Projects << item.Text;
 	}
 	return complete;
 }

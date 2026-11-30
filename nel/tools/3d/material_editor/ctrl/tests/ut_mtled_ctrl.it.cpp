@@ -1256,6 +1256,7 @@ TEST(MtledCtrl, PanoplyColors)
 	// the panoply settings of the test root's workspace, and the masks of the character's textures
 	const QString panoplyTarget = f.Editor.Project.root() + "/leveldesign/workspace/common/characters_maps_hr";
 	QDir().mkpath(panoplyTarget);
+	ASSERT_TRUE(QFile::copy(QFileInfo(corpus).absolutePath() + "/leveldesign/workspace/projects.py", f.Editor.Project.root() + "/leveldesign/workspace/projects.py"));
 	for (const QString &file : QDir(panoplySource).entryList(QStringList() << "*.py" << "*.cfg", QDir::Files))
 		QFile::copy(panoplySource + "/" + file, panoplyTarget + "/" + file);
 	for (const QString &relative : f.Editor.Project.copiedFiles())

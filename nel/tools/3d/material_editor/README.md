@@ -398,9 +398,13 @@ no edit, nothing in the undo stack, nothing saved in the model.
 - **Which panoply takes a texture**, as the pipeline decides it (`readPanoplySettings`, `texturePanoply`): the
   workspace reader of `directories.py` (`doc/workspace.h`) keeps the four strings of each panoply entry (the two
   configuration files, relative to the project folder; the folder of the textures and the folder of the masks, relative
-  to the graphics folder, resolved by the path rules). The entry is built only when the project's `process.py`, read by
-  the same reader, has `"map"` in `ProcessToComplete` and sets `MapPanoplyFileList` (not `None`); otherwise its textures
-  say why. The map process lists the folders of every entry first, so an entry of fewer than four strings stops it
+  to the graphics folder, resolved by the path rules). The entry is built only when the workspace's `projects.py`, read
+  by the same reader, lists its project in `ProjectsToProcess` (a workspace without `projects.py` builds nothing), and the
+  project's `process.py` has `"map"` in `ProcessToComplete` and sets `MapPanoplyFileList` (not `None`); otherwise its
+  textures say why. The projects run in the order of `ProjectsToProcess`, which decides which panoply of a folder is
+  the last. Ryzom's `projects.py` ends with a `from projects_exedll import *` under `if NeLConfigDir:`, a file of the
+  build machine's configuration the editor cannot read: the projects listed before it are taken as run, and a project
+  not listed before it is not known (its textures say so). The map process lists the folders of every entry first, so an entry of fewer than four strings stops it
   before it builds any panoply of the project; a configuration file that does not exist stops it at that entry, and
   the entries after it are not built either. A panoply that is not built takes no texture (its reason is said for a
   texture no other panoply takes). A configuration file outside the workspace folder is not read; on Windows, where the

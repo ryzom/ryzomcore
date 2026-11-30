@@ -1147,10 +1147,54 @@ SPanoplySettings readPanoplySettings(const SWorkspace &workspace, const NLPIPELI
 #endif
 	};
 	// a directories.py not read at all: whether its build colors textures is not known
-	for (const SWorkspaceSkip &unread : workspace.Unread)
-		settings.Unknown << QString("The directories.py of %1 is not read (%2): the editor cannot tell whether its build colors character textures.").arg(unread.Project, unread.Reason);
-	for (const SWorkspaceProject &project : workspace.Projects)
+	// the build runs the projects that projects.py lists in ProjectsToProcess, in that order: a later project installs its
+	// files over those of an earlier one
+	QString projectsMissing, projectsUnknown;
+	SWorkspaceProjects toProcess;
 	{
+		const QString projectsFile = workspaceFolder + "/projects.py";
+		QByteArray bytes;
+		QString error;
+		if (!QFileInfo(projectsFile).isFile())
+			projectsMissing = "the build workspace has no projects.py, which lists the projects the build runs (ProjectsToProcess)";
+		else if (!readBounded(projectsFile, WorkspaceFileBytes, bytes, error))
+			projectsUnknown = QString("the projects.py of the build workspace cannot be read (%1)").arg(error);
+		else if (!parseWorkspaceProjects(bytes, toProcess, error) && !error.isEmpty())
+			projectsUnknown = QString("the projects.py of the build workspace cannot be read to its end (%1), which lists the projects the build runs").arg(error);
+		else if (!toProcess.Known && !toProcess.Partial)
+			projectsUnknown = QString("the projects.py of the build workspace does not say which projects the build runs: %1").arg(toProcess.Reason);
+	}
+	const auto projectRank = [&toProcess](const QString &name) {
+		for (int i = 0; i < toProcess.Projects.size(); ++i)
+		{
+			if (QDir::cleanPath(toProcess.Projects[i]).compare(name, fileCase()) == 0)
+				return i;
+		}
+		return -1;
+	};
+	// a project the list does not have as far as the editor follows it: run when the list is known to its end, else
+	// not told
+	const auto listed = [&](const QString &name) { return !(toProcess.Known || toProcess.Partial) || projectRank(name) >= 0; };
+	std::vector<const SWorkspaceProject *> ordered;
+	for (const SWorkspaceProject &project : workspace.Projects)
+		ordered.push_back(&project);
+	if (toProcess.Known || toProcess.Partial)
+	{
+		// the projects the build does not run after the others, in the order of their names
+		std::stable_sort(ordered.begin(), ordered.end(), [&projectRank](const SWorkspaceProject *a, const SWorkspaceProject *b) {
+			const int ra = projectRank(a->Name), rb = projectRank(b->Name);
+			return (ra < 0 ? INT_MAX : ra) < (rb < 0 ? INT_MAX : rb);
+		});
+	}
+
+	for (const SWorkspaceSkip &unread : workspace.Unread)
+	{
+		if (projectsMissing.isEmpty() && (!toProcess.Known || listed(unread.Project)))
+			settings.Unknown << QString("The directories.py of %1 is not read (%2): the editor cannot tell whether its build colors character textures.").arg(unread.Project, unread.Reason);
+	}
+	for (const SWorkspaceProject *listedProject : ordered)
+	{
+		const SWorkspaceProject &project = *listedProject;
 		// the panoply entries in the order of their lines: those the reader took and those it could not take
 		struct SItem
 		{
@@ -1174,6 +1218,10 @@ SPanoplySettings readPanoplySettings(const SWorkspace &workspace, const NLPIPELI
 		QString unknown;
 		if (!project.Incomplete.isEmpty())
 			unknown = QString("its directories.py cannot be read to its end: %1").arg(project.Incomplete);
+		else if (!projectsUnknown.isEmpty())
+			unknown = projectsUnknown;
+		else if (toProcess.Partial && !listed(project.Name))
+			unknown = QString("the projects.py of the build workspace does not list %1 in ProjectsToProcess as far as the editor follows it (%2)").arg(project.Name, toProcess.Reason);
 		for (const SWorkspaceSkip &skip : workspace.Skipped)
 		{
 			if (skip.Project != project.Name || skip.List != panoplyList)
@@ -1201,8 +1249,13 @@ SPanoplySettings readPanoplySettings(const SWorkspace &workspace, const NLPIPELI
 		std::stable_sort(items.begin(), items.end(), [](const SItem &a, const SItem &b) { return a.Line < b.Line; });
 		const QString projectFolder = cleanAbsolute(QFileInfo(project.File).absolutePath());
 
-		// the map process of the project builds the panoply when process.py says so
+		// the map process of the project builds the panoply when projects.py lists the project and its process.py says so
 		QString processReason;
+		if (!projectsMissing.isEmpty())
+			processReason = projectsMissing;
+		else if (toProcess.Known && !listed(project.Name))
+			processReason = QString("the projects.py of the build workspace does not list %1 in ProjectsToProcess, so the build does not run it").arg(project.Name);
+		else
 		{
 			const QString processFile = projectFolder + "/process.py";
 			QByteArray bytes;

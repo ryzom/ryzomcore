@@ -74,6 +74,14 @@ bool copyPanoply(CIntegrationProject &project, QString &error)
 	}
 	const QString target = project.root() + "/" + s_PanoplyProject;
 	QDir().mkpath(target);
+	// the projects the build runs
+	const QString projects = QFileInfo(corpus).absolutePath() + "/leveldesign/workspace/projects.py";
+	QFile::remove(project.root() + "/leveldesign/workspace/projects.py");
+	if (!QFile::copy(projects, project.root() + "/leveldesign/workspace/projects.py"))
+	{
+		error = QString("'%1' cannot be copied").arg(projects);
+		return false;
+	}
 	for (const QString &file : QDir(source).entryList(QStringList() << "*.py" << "*.cfg", QDir::Files))
 	{
 		QFile::remove(target + "/" + file);
