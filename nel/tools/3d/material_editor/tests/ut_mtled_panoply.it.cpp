@@ -383,6 +383,32 @@ TEST(CUTMtledPanoply, theTexturesAfterTheOneTheBuildStopsAtGetNoColors)
 	EXPECT_TRUE(view.stateText().contains("1 texture cannot be shown in these colors (magenta checks)")) << view.stateText().toStdString();
 }
 
+TEST(CUTMtledPanoply, theLandscapeOfZonesIsNoPanoplyTexture)
+{
+	// the Matis capital, read where it is: zones drawn by the landscape with the tile bank, and 27 shapes. The tiles are
+	// the landscape's, never textures of a material: the panoply takes none of them, whatever the colors chosen
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.start(error, false)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.openFile(corpusGraphics() + "/landscape/ligo/jungle/max/zonematerial-foret-18_village_a.max", error)) << error.toStdString();
+	f.settle(300);
+	ASSERT_TRUE(f.window()->viewport()->core().hasLandscape());
+	f.controller()->choosePanoply(true, colors("user", "U1"));
+	settlePanoply(f);
+	CPanoplyView *panoply = f.controller()->panoply();
+	const QStringList files = f.controller()->scene()->textureFiles();
+	std::cout << files.size() << " textures of the scene's materials" << std::endl;
+	for (const QString &file : files)
+		EXPECT_FALSE(file.contains("/tiles/", Qt::CaseInsensitive)) << file.toStdString();
+	EXPECT_TRUE(panoply->textures().empty());
+	EXPECT_FALSE(panoply->available());
+	EXPECT_TRUE(panoply->unavailableReason().startsWith("No texture of the scene is in a folder of the panoply settings")) << panoply->unavailableReason().toStdString();
+}
+
 TEST(CUTMtledPanoply, theTextureSlotsSayWhatTheViewShows)
 {
 	CEditorFixture f;
