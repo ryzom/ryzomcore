@@ -159,7 +159,25 @@ void CSampleSlotDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
 			painter->drawRect(square);
 		}
 	}
-	if (index.data(CMaterialListModel::ReadOnlyRole).toBool())
+	const bool readOnly = index.data(CMaterialListModel::ReadOnlyRole).toBool();
+	const bool failed = index.data(CMaterialListModel::SampleStateRole).toInt() == CSampleCache::StateFailed;
+	if (failed || (!readOnly && !index.data(CMaterialListModel::ProblemRole).toString().isEmpty()))
+	{
+		// a problem of the material (a texture not found, ...) or a sample that cannot be drawn: a red mark with
+		// an exclamation mark in the lower left corner, the reason in the tooltip
+		const QRectF badge(inner.left() + 1, inner.bottom() - mark + 1, mark, mark);
+		painter->setPen(QPen(QColor(0, 0, 0, 160), 1));
+		painter->setBrush(QColor(205, 55, 40));
+		painter->drawEllipse(badge);
+		QFont font = option.font;
+		font.setBold(true);
+		font.setPixelSize(qMax(6, (int)(mark * 0.8)));
+		painter->setFont(font);
+		painter->setPen(QColor(255, 255, 255));
+		painter->drawText(badge, Qt::AlignCenter, QString("!"));
+		painter->setFont(option.font);
+	}
+	if (readOnly)
 	{
 		// a triangle in the corner, as the old slots marked a material
 		QPainterPath corner;

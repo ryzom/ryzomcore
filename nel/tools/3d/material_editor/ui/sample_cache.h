@@ -42,11 +42,14 @@
 /**
  * The samples of the Materials grid and the Multi/Sub-Object slots. A sample is asked for with the
  * material's revision and a size; the answer is at once: the image of that revision when it is
- * drawn, else the last image of the material (or the neutral placeholder) while the drawing is
- * scheduled. Requests are coalesced (one drawing per material and size, whatever the number of
- * requests) and drawn a few per turn of the event loop; a material that was just edited is drawn
- * after a short delay, so a spinner drag draws its sample once it rests. Without a renderer (no
- * graphics driver) every sample is the placeholder.
+ * drawn, else the last image of the material while the new one waits, else the picture of a sample
+ * that waits (pendingPicture) or that cannot be drawn (failedPicture), never a picture that could be
+ * taken for a material. Requests are coalesced (one drawing per material and size, whatever the
+ * number of requests). The samples a view shows (sample) are drawn before the others (prefetch, the
+ * slots scrolled away), in the order they were asked for; the drawing runs from the event loop, a few
+ * milliseconds per turn, so the window answers while a large file fills its panel. A material that
+ * was just edited is drawn after a short delay, so a spinner drag draws its sample once it rests.
+ * Without a renderer (no graphics driver) no sample is drawn, and each says why.
  */
 class CSampleCache : public QObject
 {
@@ -56,19 +59,35 @@ public:
 	/// Draws one sample; false with the reason.
 	typedef std::function<bool(TMaterialId id, int size, QImage &image, QString &error)> TRenderer;
 
+	/// Where the sample of a revision and a size is.
+	enum TState
+	{
+		/// Waiting to be drawn (the last image of the material, if any, is shown meanwhile).
+		StatePending,
+		StateDrawn,
+		/// It cannot be drawn: error() says why.
+		StateFailed
+	};
+
 	explicit CSampleCache(QObject *parent = nullptr);
 
-	/// Null draws nothing: the placeholders stay.
+	/// Null draws nothing: the samples asked for wait for a renderer, or fail with the reason setUnavailable gave.
 	void setRenderer(const TRenderer &renderer);
 	bool hasRenderer() const { return (bool)m_Renderer; }
+	/// No renderer will come (the graphics driver failed): every sample fails with the reason. Empty: they wait.
+	void setUnavailable(const QString &reason);
 	/// The rest after an edit before the sample of the material is drawn again, in milliseconds.
 	void setEditDelay(int milliseconds) { m_EditDelay = milliseconds; }
 	int editDelay() const { return m_EditDelay; }
 
-	/// The sample of a material (see the class). size is in device pixels.
+	/// The sample of a material a view shows (see the class), drawn before those asked by prefetch. size is
+	/// in device pixels.
 	QImage sample(TMaterialId id, quint64 revision, int size);
+	/// The sample of a material a view lists but does not show now: drawn after the samples shown.
+	void prefetch(TMaterialId id, quint64 revision, int size);
+	TState state(TMaterialId id, quint64 revision, int size) const;
 	/// The image of this revision and size is drawn.
-	bool isCurrent(TMaterialId id, quint64 revision, int size) const;
+	bool isCurrent(TMaterialId id, quint64 revision, int size) const { return state(id, revision, size) == StateDrawn; }
 	/// The material was edited: its next drawing waits for the edit delay.
 	void noteEdited(TMaterialId id);
 	/// Forgets every sample (another document).
@@ -78,13 +97,24 @@ public:
 	/// Draws every scheduled sample now, ignoring the delays (tests).
 	void flush();
 	bool hasPending() const { return !m_Pending.isEmpty(); }
+	int pendingCount() const { return m_Pending.size(); }
 	/// How many samples were drawn (tests).
 	int drawCount() const { return m_DrawCount; }
+	/// The longest turn of the event loop spent drawing, in milliseconds (tests: the window answers).
+	qint64 longestTurn() const { return m_LongestTurn; }
+	void resetLongestTurn() { m_LongestTurn = 0; }
+	/// The images kept: their count and their bytes.
+	int imageCount() const;
+	qint64 imageBytes() const;
 	/// Why the last drawing of a material failed; empty when it did not.
 	QString error(TMaterialId id) const;
 
-	/// The neutral picture shown until a sample is drawn: a grey ball on the sample background.
-	static QImage placeholder(int size);
+	/// The picture of a sample that waits to be drawn: the dark well, the outline of the ball in dashes and
+	/// three dots, nothing that could be taken for a material.
+	static QImage pendingPicture(int size);
+	/// The picture of a sample that cannot be drawn: the dark well, the outline of the ball and an
+	/// exclamation mark.
+	static QImage failedPicture(int size);
 
 signals:
 	/// A sample of the material was drawn.
@@ -107,13 +137,19 @@ private:
 	{
 		quint64 Revision = 0;
 		qint64 NotBefore = 0;
+		/// A view shows it (drawn first).
+		bool Shown = false;
+		/// The order it was asked in, within its priority.
+		quint64 Order = 0;
 	};
 
+	void request(TMaterialId id, quint64 revision, int size, bool shown);
 	void schedule();
 	void process(bool all);
 	bool drawOne(const SKey &key, quint64 revision);
 
 	TRenderer m_Renderer;
+	QString m_Unavailable;
 	QHash<SKey, SEntry> m_Entries;
 	QHash<SKey, SRequest> m_Pending;
 	QHash<TMaterialId, qint64> m_EditedAt;
@@ -121,6 +157,8 @@ private:
 	QElapsedTimer m_Clock;
 	int m_EditDelay = 250;
 	int m_DrawCount = 0;
+	quint64 m_NextOrder = 0;
+	qint64 m_LongestTurn = 0;
 };
 
 #endif // NL_MATERIAL_EDITOR_SAMPLE_CACHE_H

@@ -54,6 +54,7 @@
 #include "ui/lighting_controller.h"
 #include "ui/lighting_panel.h"
 #include "ui/main_window.h"
+#include "ui/material_list_model.h"
 #include "ui/material_panel.h"
 #include "ui/materials_panel.h"
 #include "ui/sample_cache.h"
@@ -497,6 +498,22 @@ quint32 meshWithMaterial(CEditorFixture &f)
 	return 0;
 }
 
+/// Every slot of the Materials panel shows its sample drawn (or why it cannot be drawn), none that waits.
+void expectEverySampleDrawn(CEditorFixture &f)
+{
+	EXPECT_FALSE(f.controller()->samples()->hasPending());
+	for (CSampleGridView *grid : f.window()->materialsPanel()->grids())
+	{
+		CMaterialListModel *model = grid->slotModel();
+		for (int row = 0; row < model->rowCount(); ++row)
+		{
+			const QModelIndex index = model->index(row);
+			EXPECT_NE(model->data(index, CMaterialListModel::SampleStateRole).toInt(), (int)CSampleCache::StatePending)
+			    << model->data(index, Qt::DisplayRole).toString().toStdString();
+		}
+	}
+}
+
 /// The window of one scene at a size of the review (its first size, as a window that starts there): a building with
 /// a node selected (the tree, the view, the Materials panel, the Material panel), the Scene panel with a filter, the
 /// Materials panel with the groups of the Multi/Sub-Objects and the section of the materials on no node open, the
@@ -545,12 +562,15 @@ void oneSceneWindowAt(const QSize &size)
 		f.controller()->samples()->flush();
 		f.settle(300);
 		save(panelFrame(f, "materialsPanel")->grab().toImage(), QString("materials_panel_groups_%1.png").arg(tag));
-		// the whole list of the panel, every section
+		// the whole list of the panel, every section, every sample drawn (none waits in the picture)
 		QWidget *content = materials->findChild<QWidget *>("materialsContent");
 		ASSERT_TRUE(content);
 		f.controller()->samples()->flush();
 		f.settle(100);
-		save(content->grab().toImage(), QString("materials_panel_all_%1.png").arg(tag));
+		expectEverySampleDrawn(f);
+		const QImage all = content->grab().toImage();
+		EXPECT_FALSE(f.controller()->samples()->hasPending()) << "the picture shows a sample that was not drawn";
+		save(all, QString("materials_panel_all_%1.png").arg(tag));
 		// a material on no node selected: its section in the panel, its use in the Material panel
 		const QVector<TMaterialId> held = materials->sectionMaterials(CMaterialsPanel::SectionNotOnNode);
 		if (!held.isEmpty())

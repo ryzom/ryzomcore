@@ -31,6 +31,7 @@
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QLabel>
 #include <QListView>
@@ -38,6 +39,7 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QStackedWidget>
+#include <QThread>
 #include <QUndoGroup>
 #include <QUndoStack>
 
@@ -480,11 +482,13 @@ TEST(CUTMtledSession, samplesFollowTheRevisions)
 		image.fill(colour);
 		return true;
 	});
-	const QImage placeholder = CSampleCache::placeholder(32);
-	// not drawn yet: the placeholder, the drawing scheduled once however often it is asked
-	EXPECT_EQ(cache.sample(7, 1, 32), placeholder);
+	const QImage pending = CSampleCache::pendingPicture(32);
+	// not drawn yet: the picture of a sample that waits, the drawing scheduled once however often it is asked
+	EXPECT_EQ(cache.sample(7, 1, 32), pending);
+	EXPECT_EQ(cache.state(7, 1, 32), CSampleCache::StatePending);
 	cache.sample(7, 1, 32);
 	cache.sample(7, 1, 32);
+	EXPECT_EQ(cache.pendingCount(), 1);
 	EXPECT_EQ(drawn, 0) << "drawn from the event loop, not where it is asked";
 	processEvents();
 	EXPECT_EQ(drawn, 1);
@@ -503,23 +507,89 @@ TEST(CUTMtledSession, samplesFollowTheRevisions)
 	EXPECT_EQ(drawn, 2);
 	EXPECT_EQ(cache.sample(7, 2, 32).pixelColor(1, 1), colour);
 
-	// without a driver: the placeholder, and no drawing
+	// before the driver: the sample waits for it, and is drawn when it comes
 	CSampleCache none;
-	EXPECT_EQ(none.sample(3, 1, 32), placeholder);
+	EXPECT_EQ(none.sample(3, 1, 32), pending);
 	processEvents();
-	EXPECT_FALSE(none.hasPending());
+	EXPECT_TRUE(none.hasPending());
+	int late = 0;
+	none.setRenderer([&late](TMaterialId, int size, QImage &image, QString &) {
+		++late;
+		image = QImage(size, size, QImage::Format_RGB32);
+		image.fill(QColor(0, 200, 0));
+		return true;
+	});
+	processEvents();
+	EXPECT_EQ(late, 1);
+	EXPECT_TRUE(none.isCurrent(3, 1, 32));
+	// a driver that failed: every sample says why, nothing waits
+	CSampleCache unavailable;
+	unavailable.sample(4, 1, 32);
+	unavailable.setUnavailable("No sample is drawn: no driver");
+	EXPECT_FALSE(unavailable.hasPending());
+	EXPECT_EQ(unavailable.state(4, 1, 32), CSampleCache::StateFailed);
+	EXPECT_EQ(unavailable.state(9, 1, 32), CSampleCache::StateFailed);
+	EXPECT_EQ(unavailable.sample(9, 1, 32), CSampleCache::failedPicture(32));
+	EXPECT_EQ(unavailable.error(9), QString("No sample is drawn: no driver"));
 
-	// a drawing that fails keeps the placeholder and says why
+	// a drawing that fails shows that it failed and says why
 	CSampleCache failing;
 	failing.setRenderer([](TMaterialId, int, QImage &, QString &error) {
 		error = "no driver";
 		return false;
 	});
-	EXPECT_EQ(failing.sample(5, 1, 16), CSampleCache::placeholder(16));
+	EXPECT_EQ(failing.sample(5, 1, 16), CSampleCache::pendingPicture(16));
 	failing.flush();
 	EXPECT_EQ(failing.error(5), QString("no driver"));
-	EXPECT_EQ(failing.sample(5, 1, 16), CSampleCache::placeholder(16));
+	EXPECT_EQ(failing.state(5, 1, 16), CSampleCache::StateFailed);
+	EXPECT_EQ(failing.sample(5, 1, 16), CSampleCache::failedPicture(16));
 	EXPECT_FALSE(failing.hasPending()) << "no new attempt until the revision changes";
+	EXPECT_NE(CSampleCache::pendingPicture(16), CSampleCache::failedPicture(16));
+}
+
+TEST(CUTMtledSession, theSamplesShownAreDrawnFirst)
+{
+	CSampleCache cache;
+	QVector<TMaterialId> order;
+	cache.setRenderer([&order](TMaterialId id, int size, QImage &image, QString &) {
+		order.append(id);
+		image = QImage(size, size, QImage::Format_RGB32);
+		image.fill(QColor(200, 200, 200));
+		return true;
+	});
+	// a panel lists ten materials; the view shows the last two
+	for (TMaterialId id = 1; id <= 10; ++id)
+		cache.prefetch(id, 1, 16);
+	cache.sample(10, 1, 16);
+	cache.sample(9, 1, 16);
+	EXPECT_EQ(cache.pendingCount(), 10) << "one drawing per material and size";
+	cache.flush();
+	ASSERT_EQ(order.size(), 10);
+	EXPECT_EQ(order.mid(0, 2), (QVector<TMaterialId>() << 10 << 9)) << "the samples shown first, in the order asked";
+	EXPECT_EQ(order.mid(2), (QVector<TMaterialId>() << 1 << 2 << 3 << 4 << 5 << 6 << 7 << 8)) << "then the others in the order of the panel";
+	EXPECT_EQ(cache.imageCount(), 10);
+	EXPECT_EQ(cache.imageBytes(), 10 * 16 * 16 * 4);
+	// drawn from the event loop a few milliseconds per turn: a slow driver does not hold the window
+	CSampleCache slow;
+	int drawn = 0;
+	slow.setRenderer([&drawn](TMaterialId, int size, QImage &image, QString &) {
+		++drawn;
+		QThread::msleep(5);
+		image = QImage(size, size, QImage::Format_RGB32);
+		image.fill(QColor(10, 10, 10));
+		return true;
+	});
+	for (TMaterialId id = 1; id <= 20; ++id)
+		slow.prefetch(id, 1, 16);
+	EXPECT_EQ(drawn, 0);
+	QElapsedTimer timer;
+	timer.start();
+	while (slow.hasPending() && timer.elapsed() < 5000)
+		QApplication::processEvents(QEventLoop::AllEvents, 50);
+	EXPECT_FALSE(slow.hasPending());
+	EXPECT_EQ(drawn, 20);
+	// 100 ms of drawing in all, in turns of about 12 ms
+	EXPECT_LT(slow.longestTurn(), 50) << "a turn of the event loop draws what fits in its time";
 }
 
 TEST(CUTMtledSession, preparedDocumentsFirstThenTheLoaders)

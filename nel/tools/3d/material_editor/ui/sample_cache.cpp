@@ -28,12 +28,31 @@
 #include "ui/sample_cache.h"
 
 #include <QPainter>
-#include <QRadialGradient>
+#include <QPen>
+
+#include <algorithm>
 
 namespace {
 
-/// Samples drawn in one turn of the event loop: the rest waits for the next turn.
-const int s_DrawsPerTurn = 2;
+/// The time one turn of the event loop spends drawing samples (at least one sample): the rest waits for the next
+/// turn, so input and painting go on while a large file fills its panel.
+const qint64 s_TurnBudget = 12;
+
+/// The well of a sample that is not drawn: darker than the background of a drawn sample (64, 64, 64).
+const QColor s_Well(36, 36, 36);
+
+/// The well and the outline of the ball, in dashes, where the sample will be.
+void drawEmptyBall(QPainter &painter, int size)
+{
+	painter.fillRect(QRect(0, 0, size, size), s_Well);
+	painter.setRenderHint(QPainter::Antialiasing);
+	QPen pen(QColor(150, 150, 150, 110), qMax(1.0, size / 48.0));
+	pen.setDashPattern(QVector<qreal>() << 3 << 3);
+	painter.setPen(pen);
+	painter.setBrush(Qt::NoBrush);
+	const qreal radius = size * 0.42;
+	painter.drawEllipse(QPointF(size * 0.5, size * 0.5), radius, radius);
+}
 
 } // namespace
 
@@ -48,53 +67,117 @@ CSampleCache::CSampleCache(QObject *parent)
 void CSampleCache::setRenderer(const TRenderer &renderer)
 {
 	m_Renderer = renderer;
+	if (m_Renderer)
+		m_Unavailable.clear();
 	retryFailed();
+	schedule();
 }
 
-QImage CSampleCache::placeholder(int size)
+void CSampleCache::setUnavailable(const QString &reason)
 {
-	// the plain background of the samples (CSampleRenderer::Background) and a neutral ball
+	m_Unavailable = reason;
+	if (m_Renderer || reason.isEmpty())
+		return;
+	// the samples that waited for a driver fail with the reason
+	const QList<SKey> waiting = m_Pending.keys();
+	for (const SKey &key : waiting)
+	{
+		SEntry &entry = m_Entries[key];
+		entry.Revision = m_Pending.value(key).Revision;
+		entry.Failed = true;
+		entry.Error = reason;
+	}
+	m_Pending.clear();
+	for (const SKey &key : waiting)
+		emit sampleReady(key.first);
+}
+
+QImage CSampleCache::pendingPicture(int size)
+{
 	QImage image(size, size, QImage::Format_RGB32);
-	image.fill(QColor(64, 64, 64));
 	QPainter painter(&image);
-	painter.setRenderHint(QPainter::Antialiasing);
+	drawEmptyBall(painter, size);
+	// three small dots in the middle: drawing
 	painter.setPen(Qt::NoPen);
-	const qreal radius = size * 0.42;
-	const QPointF centre(size * 0.5, size * 0.5);
-	QRadialGradient shading(centre - QPointF(radius * 0.35, radius * 0.35), radius * 1.4);
-	shading.setColorAt(0.0, QColor(150, 150, 150));
-	shading.setColorAt(0.6, QColor(105, 105, 105));
-	shading.setColorAt(1.0, QColor(72, 72, 72));
-	painter.setBrush(shading);
-	painter.drawEllipse(centre, radius, radius);
+	painter.setBrush(QColor(170, 170, 170, 150));
+	const qreal dot = qMax(1.0, size / 32.0);
+	const qreal step = dot * 3.5;
+	for (int i = -1; i <= 1; ++i)
+		painter.drawEllipse(QPointF(size * 0.5 + i * step, size * 0.5), dot, dot);
 	return image;
+}
+
+QImage CSampleCache::failedPicture(int size)
+{
+	QImage image(size, size, QImage::Format_RGB32);
+	QPainter painter(&image);
+	drawEmptyBall(painter, size);
+	// an exclamation mark in the middle: the reason is in the tooltip
+	QFont font = painter.font();
+	font.setBold(true);
+	font.setPixelSize(qMax(6, size / 3));
+	painter.setFont(font);
+	painter.setPen(QColor(235, 170, 60));
+	painter.drawText(QRect(0, 0, size, size), Qt::AlignCenter, QString("!"));
+	return image;
+}
+
+void CSampleCache::request(TMaterialId id, quint64 revision, int size, bool shown)
+{
+	const SKey key(id, size);
+	if (state(id, revision, size) != StatePending)
+		return;
+	if (!m_Renderer && !m_Unavailable.isEmpty())
+		return;
+	QHash<SKey, SRequest>::iterator it = m_Pending.find(key);
+	if (it == m_Pending.end())
+	{
+		it = m_Pending.insert(key, SRequest());
+		it->Order = m_NextOrder++;
+	}
+	else if (shown && !it->Shown)
+	{
+		// shown now: after the others shown before it, before every sample not shown
+		it->Order = m_NextOrder++;
+	}
+	it->Revision = revision;
+	it->Shown = it->Shown || shown;
+	const qint64 edited = m_EditedAt.value(id, -1);
+	it->NotBefore = edited >= 0 ? edited + m_EditDelay : 0;
+	schedule();
 }
 
 QImage CSampleCache::sample(TMaterialId id, quint64 revision, int size)
 {
 	if (size <= 0)
 		return QImage();
-	const SKey key(id, size);
-	const QHash<SKey, SEntry>::const_iterator it = m_Entries.constFind(key);
-	const bool current = it != m_Entries.constEnd() && it->Revision == revision && (it->Drawn || it->Failed);
-	if (!current && m_Renderer)
-	{
-		SRequest &request = m_Pending[key];
-		request.Revision = revision;
-		const qint64 edited = m_EditedAt.value(id, -1);
-		request.NotBefore = edited >= 0 ? edited + m_EditDelay : 0;
-		schedule();
-	}
+	request(id, revision, size, true);
 	// the last picture of the material while the new one waits
+	const QHash<SKey, SEntry>::const_iterator it = m_Entries.constFind(SKey(id, size));
 	if (it != m_Entries.constEnd() && it->Drawn)
 		return it->Image;
-	return placeholder(size);
+	return state(id, revision, size) == StateFailed ? failedPicture(size) : pendingPicture(size);
 }
 
-bool CSampleCache::isCurrent(TMaterialId id, quint64 revision, int size) const
+void CSampleCache::prefetch(TMaterialId id, quint64 revision, int size)
+{
+	if (size > 0)
+		request(id, revision, size, false);
+}
+
+CSampleCache::TState CSampleCache::state(TMaterialId id, quint64 revision, int size) const
 {
 	const QHash<SKey, SEntry>::const_iterator it = m_Entries.constFind(SKey(id, size));
-	return it != m_Entries.constEnd() && it->Revision == revision && it->Drawn;
+	if (it != m_Entries.constEnd() && it->Revision == revision)
+	{
+		if (it->Failed)
+			return StateFailed;
+		if (it->Drawn)
+			return StateDrawn;
+	}
+	if (!m_Renderer && !m_Unavailable.isEmpty())
+		return StateFailed;
+	return StatePending;
 }
 
 void CSampleCache::noteEdited(TMaterialId id)
@@ -123,10 +206,27 @@ void CSampleCache::retryFailed()
 		if (it->Failed)
 		{
 			it->Failed = false;
+			it->Error.clear();
 			// the next request draws it; the views ask again on the signal
 			emit sampleReady(it.key().first);
 		}
 	}
+}
+
+int CSampleCache::imageCount() const
+{
+	int count = 0;
+	for (const SEntry &entry : m_Entries)
+		count += entry.Drawn ? 1 : 0;
+	return count;
+}
+
+qint64 CSampleCache::imageBytes() const
+{
+	qint64 bytes = 0;
+	for (const SEntry &entry : m_Entries)
+		bytes += entry.Drawn ? (qint64)entry.Image.sizeInBytes() : 0;
+	return bytes;
 }
 
 QString CSampleCache::error(TMaterialId id) const
@@ -136,12 +236,14 @@ QString CSampleCache::error(TMaterialId id) const
 		if (it.key().first == id && it->Failed)
 			return it->Error;
 	}
+	if (!m_Renderer && !m_Unavailable.isEmpty())
+		return m_Unavailable;
 	return QString();
 }
 
 void CSampleCache::schedule()
 {
-	if (m_Pending.isEmpty())
+	if (m_Pending.isEmpty() || !m_Renderer)
 		return;
 	qint64 next = -1;
 	const qint64 now = m_Clock.elapsed();
@@ -169,9 +271,9 @@ bool CSampleCache::drawOne(const SKey &key, quint64 revision)
 	}
 	else
 	{
-		// the old picture, or the placeholder, stays; no new attempt until the revision changes
+		// the old picture, if any, stays; no new attempt until the revision changes
 		entry.Failed = true;
-		entry.Error = error;
+		entry.Error = error.isEmpty() ? QString("The sample could not be drawn, and the driver gave no reason.") : error;
 	}
 	entry.Revision = revision;
 	++m_DrawCount;
@@ -180,29 +282,40 @@ bool CSampleCache::drawOne(const SKey &key, quint64 revision)
 
 void CSampleCache::process(bool all)
 {
+	if (!m_Renderer)
+		return;
+	QElapsedTimer turn;
+	turn.start();
 	const qint64 now = m_Clock.elapsed();
-	int drawn = 0;
-	QList<SKey> ready;
+	// the samples shown first, each priority in the order asked
+	QVector<QPair<QPair<int, quint64>, SKey>> ready;
 	for (QHash<SKey, SRequest>::const_iterator it = m_Pending.constBegin(); it != m_Pending.constEnd(); ++it)
 	{
 		if (all || it->NotBefore <= now)
-			ready.append(it.key());
+			ready.append(qMakePair(qMakePair(it->Shown ? 0 : 1, it->Order), it.key()));
 	}
-	for (const SKey &key : ready)
+	std::sort(ready.begin(), ready.end(), [](const QPair<QPair<int, quint64>, SKey> &a, const QPair<QPair<int, quint64>, SKey> &b) { return a.first < b.first; });
+	int drawn = 0;
+	for (const QPair<QPair<int, quint64>, SKey> &item : ready)
 	{
-		if (!all && drawn >= s_DrawsPerTurn)
+		if (!all && drawn > 0 && turn.elapsed() >= s_TurnBudget)
 			break;
+		const SKey key = item.second;
 		const quint64 revision = m_Pending.value(key).Revision;
 		m_Pending.remove(key);
 		drawOne(key, revision);
 		++drawn;
 		emit sampleReady(key.first);
 	}
+	if (!all)
+		m_LongestTurn = std::max(m_LongestTurn, turn.elapsed());
 	schedule();
 }
 
 void CSampleCache::flush()
 {
+	if (!m_Renderer)
+		return;
 	while (!m_Pending.isEmpty())
 		process(true);
 }
