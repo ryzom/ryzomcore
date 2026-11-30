@@ -190,7 +190,9 @@ if (TARGET nelpipeline)
 endif ()
 
 # The lightmap calculation in memory on a scene built in code, and its files against the tool's
-if (WITH_3D AND TARGET shape_lightmapper)
+require_test_target(nel_3d_lightmapper_test shape_lightmapper "the 3D tools (WITH_NEL_TOOLS with WITH_3D)" "${NL_UT_TOOLS_3D}"
+        "the tests of the lightmapper")
+if (TARGET shape_lightmapper)
     add_test_executable(nel_3d_lightmapper_test
             ut_3d_mesh_lightmapper.test.cpp
             ut_pipeline_scratch.h
