@@ -97,7 +97,9 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
   and builds the file as the document backends do, without a window or a driver, prints one
   `PROBE` line (ok, or failed with the reason) and exits with 0 or 1; a file the libraries stop on
   ends it with their exit code. The editor reads the result before it loads the file itself, so a
-  file that would stop the editor fails to open with the reason instead.
+  file that would stop the editor fails to open with the reason instead. A glTF nested deeper than the import
+  takes (`MeshUtilsMaxGltfNesting`, 20) is refused before assimp reads it, by the child and by the load
+  alike, with the place: it fails at once with the reason, never on the time limit of the child.
 - `--ctrl-listen` and `--ctrl-trusted`: the control endpoint (see Control endpoint).
 - Per-user files (`doc/user_folders.h`): the log (`nl_material_editor.log`), the probe results
   (`cache/probe/`), the thumbnails of Select Texture (`cache/thumbnails/`) and the current folder
