@@ -167,9 +167,16 @@ QString exportFolderOf(const QString &kind);
 /// are named by their folder names.
 QString exportResultText(const QString &source, const SExportPlan &plan, const SToolJobResult &result, const QString &folder, const QStringList &leftovers);
 
-/// Save As glTF of a .max file: the step of the .max converter (pipeline_max_export_gltf, with the project's graphics
-/// folder as its database root), which writes '<file stem, lower case>.gltf' and its '.bin' into the step's folder
-/// "gltf" (they are inputs of the save, not moved into place by the job: Keep false).
+/// The tile bank of the ecosystem of a ligo brick ('landscape/_texture_tiles/<ecosystem>/<ecosystem>.bank' of the graphics
+/// folder, for a file of 'landscape/ligo/<ecosystem>/max'), when it is there; empty otherwise. expected receives the file
+/// looked for (or the pattern when the file is no brick of an ecosystem folder).
+QString ligoTileBank(const SExportContent &content, QString *expected = nullptr);
+
+/// Save As glTF of a .max file: the step of the converter (pipeline_max_export_gltf), with the arguments the export plan
+/// gives the tools for the same file: the project's graphics folder as its database root, the particle system folders for
+/// the instance groups, the ecosystem's tile bank of a ligo brick, and no lighting where the project's shape options say
+/// so. It writes '<file stem, lower case>.gltf' and its '.bin' into the step's folder "gltf" (inputs of the save, not
+/// moved into place by the job: Keep false).
 std::vector<SToolStep> gltfConverterSteps(const SExportContent &content);
 
 } /* namespace NLMTLDOC */

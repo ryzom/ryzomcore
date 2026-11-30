@@ -110,6 +110,8 @@ public:
 	TStart saveAsGltf(const QString &target, bool overwrite, QString &error, bool byEndpoint = false);
 	/// Why the glTF of the last Save As was written and not opened; empty when it opened.
 	const QString &saveAsNotOpened() const { return m_SaveAsNotOpened; }
+	/// What the conversion of the last Save As of a .max file said of it (its errors and warnings), in words.
+	const QStringList &saveAsNotes() const { return m_SaveAsNotes; }
 	/// Save NeL Data in Model File (inFile) or in Sidecar: whether it applies, the reason when not.
 	bool canSaveNelData(bool inFile, QString &reason) const;
 	/// The selector's move (one undo step) and a save, as File > Save saves. byEndpoint: the move is the document's only
@@ -214,6 +216,7 @@ private:
 	QString m_SaveAsTarget;
 	QString m_SaveAsError;
 	QString m_SaveAsNotOpened;
+	QStringList m_SaveAsNotes;
 	bool m_SaveAsByEndpoint = false;
 	QStringList m_Leftovers;
 	/// The export facts of the shown scene, for the state of the commands: the file's version they were read from

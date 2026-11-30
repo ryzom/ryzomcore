@@ -489,7 +489,7 @@ bool CSceneFileCommands::checkTarget(const QString &given, bool overwrite, QStri
 	}
 	if (info.exists() && !overwrite)
 	{
-		error = QString("'%1' exists: replacing it must be asked for (overwrite).").arg(QDir::toNativeSeparators(target));
+		error = QString("'%1' exists: choose another name, or confirm replacing it.").arg(QDir::toNativeSeparators(target));
 		return false;
 	}
 	if (info.exists() && !info.isWritable())
@@ -525,6 +525,7 @@ CSceneFileCommands::TStart CSceneFileCommands::saveAsGltf(const QString &given, 
 	IEditorDocument *a = active();
 	CDocument *d = document();
 	m_SaveAsNotOpened.clear();
+	m_SaveAsNotes.clear();
 	if (d->kind() == DocumentMax)
 	{
 		if (a->isDirty())
@@ -580,10 +581,14 @@ bool CSceneFileCommands::openSaved(const QString &target, const QString &source,
 	const QString before = a ? a->path() : QString();
 	// a scene with edits made while the converter ran is asked about; one opened meanwhile in its place stays
 	const bool ours = !before.isEmpty() && CProject::samePath(before, source);
+	// what the save said of the file is shown whether or not the glTF opens
+	const QString said = notes.isEmpty() ? QString() : QString("%1: %2").arg(nameOf(target), notes.join(" "));
 	if (!ours)
 	{
 		m_SaveAsNotOpened = "The scene shown is another file now: the glTF was written and not opened.";
 		m_Window->showHint(QString("Saved as %1 (%2 files written); the scene shown now stays: open the glTF with File > Open.").arg(nameOf(target), QString::number(written.size())), 10000);
+		if (!said.isEmpty())
+			m_Window->showError(said);
 		emit savedAs(target);
 		return true;
 	}
@@ -591,18 +596,48 @@ bool CSceneFileCommands::openSaved(const QString &target, const QString &source,
 	if (edited && byEndpoint)
 	{
 		// the endpoint never asks: the scene keeps the edits made meanwhile
-		m_SaveAsNotOpened = QString("%1 got unsaved edits while the converter ran: the glTF was written and not opened (open it once they are saved or "
-		                            "dropped).")
+		m_SaveAsNotOpened = QString("%1 got unsaved edits while it was converted: the glTF was written without them and not opened (open it once they "
+		                            "are saved or dropped).")
 		                        .arg(nameOf(before));
 		m_Window->showHint(QString("Saved as %1 (%2 files written)").arg(nameOf(target), QString::number(written.size())), 10000);
+		if (!said.isEmpty())
+			m_Window->showError(said);
 		emit savedAs(target);
 		return true;
 	}
-	if (!m_Controller->openScene(target, edited ? CSessionController::UnsavedAsk : CSessionController::UnsavedDiscard, &error))
+	if (edited)
+	{
+		// the glTF was made from the file as saved before these edits: they stay in the .max file only
+		const QString text = QString("%1 got edits while it was converted: they are not in %2, which was made from %1 as saved before them. Save the "
+		                             "edits into %1 and continue on %2 without them?")
+		                         .arg(nameOf(before), nameOf(target));
+		if (!m_SaveQuestion(text, "Save and Open the glTF"))
+		{
+			m_SaveAsNotOpened = QString("%1 keeps its edits: %2 was written without them and not opened (save %1, then Save As glTF again to have them in "
+			                            "the glTF).")
+			                        .arg(nameOf(before), nameOf(target));
+			m_Window->showHint(QString("Saved as %1 (%2 files written); %3 keeps its edits, which are not in the glTF.")
+			                       .arg(nameOf(target), QString::number(written.size()), nameOf(before)),
+			    10000);
+			if (!said.isEmpty())
+				m_Window->showError(said);
+			emit savedAs(target);
+			return true;
+		}
+		if (!m_Controller->saveActive(error) || a->isDirty())
+		{
+			error = QString("Saved as %1, which was not opened: the edits of %2 could not be saved (%3).").arg(nameOf(target), nameOf(before), error);
+			emit savedAs(target);
+			return false;
+		}
+	}
+	if (!m_Controller->openScene(target, CSessionController::UnsavedDiscard, &error))
 	{
 		if (error.isEmpty())
 			error = QString("Saved as %1, which was not opened: the scene keeps its edits. Open the glTF with File > Open.").arg(nameOf(target));
 		m_Window->showHint(QString("Saved as %1 (%2 files written)").arg(nameOf(target), QString::number(written.size())), 10000);
+		if (!said.isEmpty())
+			m_Window->showError(said);
 		emit savedAs(target);
 		return false;
 	}
@@ -610,7 +645,7 @@ bool CSceneFileCommands::openSaved(const QString &target, const QString &source,
 	m_OpenedHint = QString("Saved as %1 (%2 files written): the editor continues on it with an undo history of its own; %3 on disk is as it was last saved.")
 	                   .arg(nameOf(target), QString::number(written.size()), nameOf(before));
 	m_OpenedHintPath = target;
-	m_OpenedNotes = notes.isEmpty() ? QString() : QString("%1: %2").arg(nameOf(target), notes.join(" "));
+	m_OpenedNotes = said;
 	onSceneChanged();
 	nlinfo("Material editor: saved %s as %s (%s)", before.toUtf8().constData(), target.toUtf8().constData(), written.join(", ").toUtf8().constData());
 	emit savedAs(target);
@@ -666,6 +701,12 @@ void CSceneFileCommands::onSaveAsGltf()
 	{
 		target += "." + suffix;
 		asked = false;
+		if (QFileInfo::exists(target))
+		{
+			if (!m_SaveQuestion(QString("'%1' exists. Replace it?").arg(QDir::toNativeSeparators(target)), "Replace"))
+				return;
+			asked = true;
+		}
 	}
 	if (saveAsGltf(target, asked, error) == StartRefused && !error.isEmpty())
 		m_Window->showError(error);
@@ -678,7 +719,7 @@ void CSceneFileCommands::finishSaveAs()
 	if (result.Cancelled)
 		error = QString("The conversion of %1 was cancelled: nothing was written.").arg(nameOf(m_Source));
 	else if (!result.Steps.empty() && result.Steps[0].Status != SStepResult::Written)
-		error = QString("The .max converter did not write a glTF of %1: %2").arg(nameOf(m_Source), result.Steps[0].Error.isEmpty() ? QString("it wrote nothing") : result.Steps[0].Error);
+		error = QString("%1 could not be converted to glTF: %2").arg(nameOf(m_Source), result.Steps[0].Error.isEmpty() ? QString("the conversion wrote nothing.") : result.Steps[0].Error);
 	QStringList written;
 	if (error.isEmpty())
 	{
@@ -687,7 +728,7 @@ void CSceneFileCommands::finishSaveAs()
 		const QStringList gltf = QDir(staged).entryList(QStringList() << "*.gltf", QDir::Files);
 		std::string bytes;
 		if (gltf.size() != 1 || !readFileBytes(QDir(staged).filePath(gltf.first()).toUtf8().constData(), bytes))
-			error = QString("The .max converter wrote no readable glTF of %1.").arg(nameOf(m_Source));
+			error = QString("%1 could not be converted to glTF: the conversion gave no readable glTF.").arg(nameOf(m_Source));
 		else if (!writeGltfCopyFiles(bytes, staged, m_SaveAsTarget, std::function<bool(const QString &, QString &)>(), written, error))
 			error = QString("%1 was not saved as '%2': %3").arg(nameOf(m_Source), nameOf(m_SaveAsTarget), error);
 	}
@@ -699,8 +740,24 @@ void CSceneFileCommands::finishSaveAs()
 		emit saveAsFailed(error);
 		return;
 	}
+	// what the conversion said of the file (a part it left out, a zone it could not make): shown with the new scene
+	QStringList notes;
+	if (!result.Steps.empty())
+	{
+		const SStepResult &step = result.Steps[0];
+		const QStringList said = step.Errors + step.Warnings + step.Undone;
+		if (!said.isEmpty())
+		{
+			const int shown = 8;
+			notes << QString("The conversion of %1 said: %2%3")
+			             .arg(nameOf(m_Source), said.mid(0, shown).join(" "),
+			                 said.size() > shown ? QString(" ... and %1 more (the log of the editor has them all).").arg(said.size() - shown) : QString());
+			nlinfo("Material editor: the conversion of %s said:\n%s", m_Source.toUtf8().constData(), said.join("\n").toUtf8().constData());
+		}
+	}
+	m_SaveAsNotes = notes;
 	QString openError;
-	if (!openSaved(m_SaveAsTarget, m_Source, written, QStringList(), true, m_SaveAsByEndpoint, openError) && !openError.isEmpty())
+	if (!openSaved(m_SaveAsTarget, m_Source, written, notes, true, m_SaveAsByEndpoint, openError) && !openError.isEmpty())
 		m_Window->showError(openError);
 }
 

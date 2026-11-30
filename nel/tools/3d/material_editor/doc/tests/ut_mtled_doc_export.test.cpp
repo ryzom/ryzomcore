@@ -526,6 +526,46 @@ TEST(CUTMtledDocExport, aConvertedGltfWithANameThatCannotNameItsFileIsNotExporte
 	EXPECT_NE(-1, error.indexOf("save the .max file as glTF again")) << error.toStdString();
 }
 
+TEST(CUTMtledDocExport, theConversionOfSaveAsGetsTheArgumentsOfTheExport)
+{
+	// a ligo brick of an ecosystem with its tile bank, particle systems in the graphics folder, a project without lighting
+	CScratchProject project("doc_export_converter_arguments");
+	const QString root = QString::fromStdString(project.root());
+	const QString graphics = QString::fromStdString(project.graphics());
+	project.write("sfx/fx/fire.ps", "ps");
+	project.write("landscape/_texture_tiles/desert/desert.bank", "bank");
+	QDir().mkpath(root + "/leveldesign/workspace/ecosystems/desert");
+	QFile d(root + "/leveldesign/workspace/ecosystems/desert/directories.py");
+	ASSERT_TRUE(d.open(QIODevice::WriteOnly));
+	d.write("ShapeSourceDirectories = [ \"landscape/ligo/desert/max\" ]\n");
+	d.close();
+	QFile p(root + "/leveldesign/workspace/ecosystems/desert/process.py");
+	ASSERT_TRUE(p.open(QIODevice::WriteOnly));
+	p.write("ShapeExportOptExportLighting = \"false\"\n");
+	p.close();
+	SExportContent c;
+	c.File = graphics + "/landscape/ligo/desert/max/zonematerial-converted-151_dz.max";
+	c.Kind = DocumentMax;
+	c.Root = root;
+	c.Graphics = graphics;
+	const std::vector<SToolStep> steps = gltfConverterSteps(c);
+	ASSERT_EQ(1u, steps.size());
+	const QStringList &a = steps[0].Arguments;
+	EXPECT_EQ("pipeline_max_export_gltf", steps[0].Tool.toStdString());
+	EXPECT_EQ(a.indexOf("--ps-path") + 1, a.indexOf(QDir::toNativeSeparators(graphics + "/sfx/fx"))) << a.join(' ').toStdString();
+	EXPECT_EQ(a.indexOf("--zone-bank") + 1, a.indexOf(QDir::toNativeSeparators(graphics + "/landscape/_texture_tiles/desert/desert.bank"))) << a.join(' ').toStdString();
+	EXPECT_TRUE(a.contains("--no-lighting")) << a.join(' ').toStdString();
+	EXPECT_EQ("{stage:gltf}", a.last().toStdString());
+	// the export of the same file gives the tools the same folders and bank
+	c.Patch = true;
+	SExportPlan plan;
+	QString error;
+	ASSERT_TRUE(planSceneExport(c, false, plan, error)) << error.toStdString();
+	EXPECT_TRUE(stepOf(plan, "ig")->Arguments.contains(QDir::toNativeSeparators(graphics + "/sfx/fx")));
+	EXPECT_TRUE(stepOf(plan, "zone")->Arguments.contains(QDir::toNativeSeparators(graphics + "/landscape/_texture_tiles/desert/desert.bank")));
+	EXPECT_TRUE(stepOf(plan, "shape")->Arguments.contains("--no-lighting"));
+}
+
 #ifdef NL_MTLED_WITH_MAX
 TEST(CUTMtledDocExport, aMaxSceneWithRenamedObjectsIsRefusedAndTheToolWritesNothingOfThem)
 {

@@ -429,6 +429,34 @@ TEST_F(CFileCommandsTest, aSceneChangedOnDiskIsNotExportedNorSavedAsGltfUntilItI
 	    << commands()->exportAction()->statusTip().toStdString();
 }
 
+TEST_F(CFileCommandsTest, editsMadeWhileAMaxFileIsConvertedAreSaidToBeLeftOutOfTheGltf)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	if (!QFileInfo(exportToolPath("pipeline_max_export_gltf")).isFile())
+		GTEST_SKIP() << "the export tools are not built beside the test";
+	ASSERT_TRUE(startWith(NLMTLCORPUS::StaticMesh, true));
+	CSceneFileCommands *c = commands();
+	CDocument *doc = m_Fixture.document();
+	const TNodeId id = editable(doc);
+	ASSERT_NE(NoNode, id);
+	m_Target = m_Fixture.Project.file("converted/edited meanwhile.gltf");
+	QDir().mkpath(QFileInfo(m_Target).absolutePath());
+	QString savedAs;
+	QObject::connect(c, &CSceneFileCommands::savedAs, [&savedAs](const QString &t) { savedAs = t; });
+	c->saveAsGltfAction()->trigger();
+	ASSERT_TRUE(c->running()) << m_Fixture.window()->errorText().toStdString();
+	// an edit while the converter runs: the question says it is not in the glTF; keeping the scene leaves it as it is
+	ASSERT_TRUE(doc->setParam(id, CParamKey(P_bTwoSided), CParamValue::fromBool(!doc->node(id)->params().bTwoSided)));
+	m_SaveFirst = false;
+	ASSERT_TRUE(waitUntil([&savedAs]() { return !savedAs.isEmpty(); }, 600000)) << m_Fixture.window()->errorText().toStdString();
+	EXPECT_NE(-1, m_Question.indexOf("got edits while it was converted: they are not in edited meanwhile.gltf")) << m_Question.toStdString();
+	EXPECT_TRUE(QFileInfo::exists(m_Target));
+	EXPECT_EQ(m_Fixture.document(), doc) << "the scene stays the .max file with its edits";
+	EXPECT_TRUE(doc->isDirty());
+	EXPECT_NE(-1, c->saveAsNotOpened().indexOf("keeps its edits")) << c->saveAsNotOpened().toStdString();
+}
+
 TEST_F(CFileCommandsTest, theNelDataMovesToTheSidecarAndBackAsTheSelectorMovesItWithASave)
 {
 	m_Fixture.Project.writeGltfModel("props/quads.gltf");

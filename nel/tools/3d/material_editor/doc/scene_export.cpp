@@ -755,21 +755,18 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 		zone.Tool = "pipeline_max_export_zone";
 		if (ligo)
 		{
-			// the tile bank of the ecosystem of landscape/ligo/<ecosystem>/max, for the bricks with symmetry or rotation
-			static const QRegularExpression ecosystem("/landscape/ligo/([^/]+)/max/[^/]+$", QRegularExpression::CaseInsensitiveOption);
-			const QRegularExpressionMatch m = ecosystem.match(QDir::fromNativeSeparators(content.File));
-			const QString eco = m.hasMatch() ? m.captured(1) : QString();
-			const QString bank = eco.isEmpty() ? QString() : QString("%1/landscape/_texture_tiles/%2/%2.bank").arg(content.Graphics, eco);
+			// the tile bank of the ecosystem, for the bricks with symmetry or rotation
+			QString expected;
+			const QString bank = ligoTileBank(content, &expected);
 			zone.Arguments << "--ligo" << "{stage:ligo}";
-			if (!bank.isEmpty() && QFileInfo(bank).isFile())
+			if (!bank.isEmpty())
 			{
 				zone.Arguments << "--bank" << native(bank);
-				plan.Notes << QString("The zone tool reads the tile bank '%1' (the ligo process gives it the small bank it builds from that bank).").arg(native(bank));
+				plan.Notes << QString("The zone uses the tile bank '%1'.").arg(QDir(content.Graphics).relativeFilePath(bank));
 			}
 			else
 			{
-				plan.Notes << QString("No tile bank of the ecosystem of this brick (looked for '%1'): a brick with symmetry or rotation is not exported.")
-				                  .arg(bank.isEmpty() ? QString("landscape/_texture_tiles/<ecosystem>/<ecosystem>.bank") : native(bank));
+				plan.Notes << QString("No tile bank of the ecosystem of this brick (looked for '%1'): a brick with symmetry or rotation is not exported.").arg(expected);
 			}
 			zone.Arguments << "{source}";
 			zone.Outputs.push_back(output("ligo/zones", "zone", QStringList() << "zone"));
@@ -907,13 +904,39 @@ QString exportResultText(const QString &source, const SExportPlan &plan, const S
 	return lines.join('\n');
 }
 
+QString ligoTileBank(const SExportContent &content, QString *expected)
+{
+	// landscape/ligo/<ecosystem>/max/<brick>.max
+	static const QRegularExpression ecosystem("/landscape/ligo/([^/]+)/max/[^/]+$", QRegularExpression::CaseInsensitiveOption);
+	const QRegularExpressionMatch m = ecosystem.match(QDir::fromNativeSeparators(content.File));
+	const QString eco = m.hasMatch() ? m.captured(1) : QString();
+	const QString relative = eco.isEmpty() ? QString("landscape/_texture_tiles/<ecosystem>/<ecosystem>.bank") : QString("landscape/_texture_tiles/%1/%1.bank").arg(eco);
+	if (expected)
+		*expected = relative;
+	const QString bank = content.Graphics + "/" + relative;
+	return !eco.isEmpty() && QFileInfo(bank).isFile() ? bank : QString();
+}
+
 std::vector<SToolStep> gltfConverterSteps(const SExportContent &content)
 {
 	SToolStep convert;
 	convert.Id = "gltf";
 	convert.Title = "glTF";
 	convert.Tool = "pipeline_max_export_gltf";
-	convert.Arguments << "--db" << native(content.Graphics) << "{source}" << "{stage:gltf}";
+	// what the export plan gives the tools for the same file: the particle systems for the instance groups, the
+	// ecosystem's tile bank of a ligo brick, no lighting where the project says so
+	convert.Arguments << "--db" << native(content.Graphics);
+	for (const QString &f : particleFolders(content.Graphics))
+		convert.Arguments << "--ps-path" << native(f);
+	if (isLigoFile(content.File))
+	{
+		const QString bank = ligoTileBank(content);
+		if (!bank.isEmpty())
+			convert.Arguments << "--zone-bank" << native(bank);
+	}
+	if (!shapeOptionsFor(content.File, content.Root, content.Graphics).ExportLighting)
+		convert.Arguments << "--no-lighting";
+	convert.Arguments << "{source}" << "{stage:gltf}";
 	SStepOutput o;
 	o.Staged = "gltf";
 	o.Keep = false;
