@@ -287,7 +287,9 @@ What each kind of file allows:
   tested to blended outlines all of its polygons; the next frame is right (not explained).
 - The Surfaces switch (View > Surfaces, `SViewportOptions::Surface`, `viewport/surface`): Shaded, Shaded +
   Wireframe (F4 switches the edges on and off) and Wireframe (F3 between it and the shaded view it came
-  from, the keys of the modelling program). The edges are the triangles as the shapes draw them: the scene
+  from, the keys of the modelling program; keys of the view, as F and G are, so that a combo box with the
+  focus opens its list with F4; the View menu shows them with its entries). The edges are the triangles as
+  the shapes draw them: the scene
   drawn again with the driver's line mode (`IDriver::setPolygonMode`), every mesh instance with a flat
   material of the wire colour for each of its materials (in the pass of that material, from the same
   sides; swapped in for the drawing, so that the values the instance's animations write stay in its own

@@ -411,7 +411,6 @@ void CMainWindow::createActions()
 		options.Surface = options.Surface == SurfaceWire ? m_LastShaded : SurfaceWire;
 		applyViewportOptions(options);
 	});
-	addAction(m_WireframeKeyAction);
 	m_EdgedFacesKeyAction = new QAction(this);
 	m_EdgedFacesKeyAction->setObjectName("edgedFacesKeyAction");
 	m_EdgedFacesKeyAction->setShortcut(QKeySequence(Qt::Key_F4));
@@ -420,7 +419,6 @@ void CMainWindow::createActions()
 		options.Surface = options.Surface == SurfaceShadedWire ? SurfaceShaded : SurfaceShadedWire;
 		applyViewportOptions(options);
 	});
-	addAction(m_EdgedFacesKeyAction);
 
 	m_BackgroundAction = new QAction(Icons::background(), "&Background Color...", this);
 	m_BackgroundAction->setToolTip("Background color of the view");
@@ -485,8 +483,9 @@ void CMainWindow::createPanels()
 	// centre: the view (or the start page), the timeline strip, Multi/Sub-Object
 	m_Viewport = new CViewportWidget();
 	m_Viewport->setDriverChoice(m_ActiveDriver);
-	// F and G are keys of the view, as Z is: the tree, the sample grids and the fields keep their type-ahead
-	for (QAction *action : { m_FrameSelectionAction, m_GridAction })
+	// F, G, F3 and F4 are keys of the view, as Z is: the tree, the sample grids and the fields keep their type-ahead, and a
+	// combo box F4 opening its list (the View menu shows F3 and F4 with its entries)
+	for (QAction *action : { m_FrameSelectionAction, m_GridAction, m_WireframeKeyAction, m_EdgedFacesKeyAction })
 	{
 		action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
 		m_Viewport->addAction(action);

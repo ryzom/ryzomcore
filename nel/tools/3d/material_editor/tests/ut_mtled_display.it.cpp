@@ -701,6 +701,15 @@ TEST(CUTMtledDisplay, theWindowsEntriesAreTheOptions)
 	ASSERT_TRUE(f3 && f4);
 	EXPECT_EQ(f3->shortcut(), QKeySequence(Qt::Key_F3));
 	EXPECT_EQ(f4->shortcut(), QKeySequence(Qt::Key_F4));
+	// keys of the view, not of the whole window: a combo box with the focus opens its list with F4
+	for (QAction *key : { f3, f4 })
+	{
+		EXPECT_EQ(key->shortcutContext(), Qt::WidgetWithChildrenShortcut);
+		EXPECT_TRUE(window.viewport()->actions().contains(key));
+		EXPECT_FALSE(window.actions().contains(key));
+	}
+	EXPECT_TRUE(window.surfaceAction(SurfaceWire)->text().endsWith("\tF3")) << "the menu shows the key";
+	EXPECT_TRUE(window.surfaceAction(SurfaceShadedWire)->text().endsWith("\tF4"));
 	f3->trigger();
 	EXPECT_EQ(window.viewportOptions().Surface, SurfaceWire);
 	EXPECT_TRUE(window.surfaceAction(SurfaceWire)->isChecked());
