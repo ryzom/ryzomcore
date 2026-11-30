@@ -166,7 +166,7 @@ void vpLightUniforms(std::stringstream &ss, sint mode, int i)
 	case CLight::PointLight:
 		ss << "uniform vec3 light" << i << "DirOrPos;" << std::endl;
 		ss << "uniform vec4 light" << i << "ColDiff;" << std::endl;
-		//ss << "uniform vec4 light" << i << "ColAmb;" << std::endl;
+		ss << "uniform vec4 light" << i << "ColAmb;" << std::endl; // times the ambient of the material
 		ss << "uniform vec4 light" << i << "ColSpec;" << std::endl;
 		ss << "uniform float light" << i << "Shininess;" << std::endl;
 		ss << "uniform float light" << i << "ConstAttn;" << std::endl;
@@ -176,6 +176,7 @@ void vpLightUniforms(std::stringstream &ss, sint mode, int i)
 	case CLight::SpotLight:
 		ss << "uniform vec3 light" << i << "DirOrPos;" << std::endl;
 		ss << "uniform vec4 light" << i << "ColDiff;" << std::endl;
+		ss << "uniform vec4 light" << i << "ColAmb;" << std::endl; // times the ambient of the material
 		ss << "uniform vec4 light" << i << "ColSpec;" << std::endl;
 		ss << "uniform float light" << i << "Shininess;" << std::endl;
 		ss << "uniform float light" << i << "ConstAttn;" << std::endl;
@@ -211,7 +212,7 @@ void vpLightFunctions(std::stringstream &ss, sint mode, int i)
 		ss << "}" << std::endl;
 		ss << std::endl;
 
-		ss << "void addLight" << i << "Color(inout vec4 lightDiffuse, inout vec4 lightSpecular)" << std::endl;
+		ss << "void addLight" << i << "Color(inout vec4 lightDiffuse, inout vec4 lightSpecular, inout vec3 lightAmbient)" << std::endl;
 		ss << "{" << std::endl;
 		ss << "vec3 lightDir = mat3(viewMatrix) * light" << i << "DirOrPos;" << std::endl;
 		ss << "lightDir = normalize(lightDir);" << std::endl;
@@ -244,7 +245,7 @@ void vpLightFunctions(std::stringstream &ss, sint mode, int i)
 		ss << "}" << std::endl;
 		ss << std::endl;
 
-		ss << "void addLight" << i << "Color(inout vec4 lightDiffuse, inout vec4 lightSpecular)" << std::endl;
+		ss << "void addLight" << i << "Color(inout vec4 lightDiffuse, inout vec4 lightSpecular, inout vec3 lightAmbient)" << std::endl;
 		ss << "{" << std::endl;
 		ss << "vec3 ecPos3 = ecPos4.xyz / ecPos4.w;" << std::endl;
 		ss << "vec4 lightPos4 = viewMatrix * vec4(light" << i << "DirOrPos, 1.0);" << std::endl;
@@ -261,6 +262,8 @@ void vpLightFunctions(std::stringstream &ss, sint mode, int i)
 		ss << "vec3 eyeDir = normalize(-ecPos3);" << std::endl;
 
 		ss << "float invattn = 1.0 / attenuation;" << std::endl;
+		// the ambient of the light is attenuated with it by distance, as the fixed function lighting does, not by the angle
+		ss << "lightAmbient += invattn * light" << i << "ColAmb.rgb;" << std::endl;
 		ss << "float di = getIntensity" << i << "(normal3, lightDirection);" << std::endl;
 		ss << "lightDiffuse = lightDiffuse + di * invattn * light" << i << "ColDiff;" << std::endl;
 		// GL1.x LIT: no specular when surface faces away from light
@@ -287,7 +290,7 @@ void vpLightFunctions(std::stringstream &ss, sint mode, int i)
 		ss << "}" << std::endl;
 		ss << std::endl;
 
-		ss << "void addLight" << i << "Color(inout vec4 lightDiffuse, inout vec4 lightSpecular)" << std::endl;
+		ss << "void addLight" << i << "Color(inout vec4 lightDiffuse, inout vec4 lightSpecular, inout vec3 lightAmbient)" << std::endl;
 		ss << "{" << std::endl;
 		ss << "vec3 ecPos3 = ecPos4.xyz / ecPos4.w;" << std::endl;
 		ss << "vec4 lightPos4 = viewMatrix * vec4(light" << i << "DirOrPos, 1.0);" << std::endl;
@@ -312,6 +315,8 @@ void vpLightFunctions(std::stringstream &ss, sint mode, int i)
 		ss << "vec3 eyeDir = normalize(-ecPos3);" << std::endl;
 
 		ss << "float invattn = spotAttn / attenuation;" << std::endl;
+		// the ambient of the light is attenuated with it by distance and cone, as the fixed function lighting does
+		ss << "lightAmbient += invattn * light" << i << "ColAmb.rgb;" << std::endl;
 		ss << "float di = getIntensity" << i << "(normal3, lightDirection);" << std::endl;
 		ss << "lightDiffuse = lightDiffuse + di * invattn * light" << i << "ColDiff;" << std::endl;
 		// GL1.x LIT: no specular when surface faces away from light
@@ -418,7 +423,7 @@ void vpGenerate(std::string &result, const CVPBuiltin &desc)
 			if (desc.ClipPlaneMask & (1 << i))
 				ss << "uniform vec4 clipPlane" << i << ";" << std::endl;
 
-	// Ambient color of all lights is precalculated and added with self illumination, and multiplied with the material ambient.
+	// The ambients and the emissive that the lights do not attenuate are summed on the CPU, times the ambient of the material
 	if (lighting)
 		ss << "uniform vec4 selfIllumination;" << std::endl;
 
@@ -497,9 +502,10 @@ void vpGenerate(std::string &result, const CVPBuiltin &desc)
 		ss << "specularVertex = vec4(0.0, 0.0, 0.0, 0.0);" << std::endl;
 		ss << "vec4 diffuseLight;" << std::endl;
 		ss << "vec4 specularLight;" << std::endl;
+		ss << "vec3 ambientVertex = vec3(0.0);" << std::endl;
 		for (int vpSlot = 0, drvSlot = desc.NumPerPixelLights; drvSlot < NL_OPENGL3_MAX_LIGHT; ++vpSlot, ++drvSlot)
 			if (desc.LightMode[drvSlot] == CLight::DirectionalLight || desc.LightMode[drvSlot] == CLight::PointLight || desc.LightMode[drvSlot] == CLight::SpotLight)
-				ss << "addLight" << vpSlot << "Color(diffuseVertex, specularVertex);" << std::endl;
+				ss << "addLight" << vpSlot << "Color(diffuseVertex, specularVertex, ambientVertex);" << std::endl;
 		ss << "diffuseVertex.a = 1.0;" << std::endl;
 		ss << "specularVertex.a = 1.0;" << std::endl;
 
@@ -512,8 +518,10 @@ void vpGenerate(std::string &result, const CVPBuiltin &desc)
 		if (desc.VertexColorLighted && (desc.VertexFormat & g_VertexFlags[PrimaryColor]))
 			ss << "diffuseVertex = diffuseVertex * vprimaryColor;" << std::endl;
 
-		// The ambient and the emissive summed on the CPU, times the ambient of the material
-		ss << "diffuseVertex.rgb = diffuseVertex.rgb + selfIllumination.rgb;" << std::endl;
+		// The ambient of the point and spot lights after the first slot, attenuated with them, and the other ambients and
+		// the emissive summed on the CPU, all times the ambient of the material, as the combined vertex program
+		// (megaVPGenerate) and its object block (uploadObjectUBO) light them
+		ss << "diffuseVertex.rgb = diffuseVertex.rgb + ambientVertex + selfIllumination.rgb;" << std::endl;
 	}
 	else
 	{

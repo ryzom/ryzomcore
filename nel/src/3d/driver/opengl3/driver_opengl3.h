@@ -1471,6 +1471,10 @@ private:
 	void						getDrawLight(uint slot, sint32 &index, float &factor) const;
 	/// Whether the programs of the draw light its point and spot lights as point lights without attenuation
 	bool						drawLightAttenuationInFactors() const;
+	/// Whether the vertex program of each material attenuates the ambient of the light of a driver slot with the
+	/// light (a point or spot light lit per vertex after the first slot, as the combined programs do), which the
+	/// self illumination then leaves out
+	bool						vpLightAmbient(uint slot) const;
 	// clang-format on
 
 	// Camera/global state UBO (viewMatrix, fog, clipPlanes, pzbCameraPos)

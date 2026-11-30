@@ -2140,10 +2140,13 @@ void CDriverGL3::setupUniforms(TProgram program)
 		}
 		else
 		{
+			// the vertex program of each material attenuates the ambient of a point or spot light lit per vertex after
+			// the first slot with the light (lightNColAmb), as uploadObjectUBO leaves it to the combined programs
+			const bool builtinVP = p == static_cast<IProgram *>((CVertexProgram *)m_VPBuiltinCurrent.VertexProgram);
 			NLMISC::CRGBAF selfIllumination = NLMISC::CRGBAF(_AmbientGlobal);
 			for (uint i = 0; i < NL_OPENGL3_MAX_LIGHT; ++i)
 			{
-				if (_LightEnable[i])
+				if (_LightEnable[i] && !(builtinVP && vpLightAmbient(i)))
 					selfIllumination += NLMISC::CRGBAF(_UserLight[i].getAmbiant());
 			}
 			CMaterialDrvInfosGL3 *siMatDrv = static_cast<CMaterialDrvInfosGL3 *>((IMaterialDrvInfos *)(mat._MatDrvInfo));
@@ -2574,6 +2577,17 @@ void CDriverGL3::setupUniforms(TProgram program)
 			{
 				NLMISC::CRGBAF specular = NLMISC::CRGBAF(_UserLight[src].getSpecular()) * matSpecular;
 				nglProgramUniform4f(progId, lsc, specular.R, specular.G, specular.B, 0.0f); // 1.0f?
+			}
+
+			// The ambient of a point or spot light, times the ambient of the material, which the program attenuates
+			// with the light; where the self illumination has it, none
+			uint lam = p->getUniformIndex(CProgramIndex::TName(CProgramIndex::Light0ColAmb + i));
+			if (lam != ~0)
+			{
+				NLMISC::CRGBAF ambient(0.0f, 0.0f, 0.0f, 0.0f);
+				if (vpLightAmbient(src))
+					ambient = NLMISC::CRGBAF(_UserLight[src].getAmbiant()) * matDrv2->Ambient;
+				nglProgramUniform4f(progId, lam, ambient.R, ambient.G, ambient.B, 0.0f);
 			}
 
 			uint shl = p->getUniformIndex(CProgramIndex::TName(CProgramIndex::Light0Shininess + i));

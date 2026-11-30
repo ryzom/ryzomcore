@@ -476,6 +476,16 @@ void CDriverGL3::getDrawLight(uint slot, sint32 &index, float &factor) const
 }
 
 // ***************************************************************************
+bool CDriverGL3::vpLightAmbient(uint slot) const
+{
+	// The passes of a lightmap have a self illumination of their own, and add no ambient of the lights. The first
+	// slot is the ambient of the object with the light table, which the self illumination has, as the object
+	// block of the combined programs does (uploadObjectUBO)
+	return !_LightMapUBOOverride.Active && slot > 0 && slot < NL_OPENGL3_MAX_LIGHT && _LightEnable[slot]
+	    && slot >= m_VPBuiltinCurrent.NumPerPixelLights && _LightMode[slot] != CLight::DirectionalLight;
+}
+
+// ***************************************************************************
 bool CDriverGL3::drawLightAttenuationInFactors() const
 {
 	// The lightmap light and the user lights are entries with the attenuation they are lit with
