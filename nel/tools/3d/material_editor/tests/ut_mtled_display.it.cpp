@@ -967,76 +967,6 @@ void theOutlineFollowsTheCutOutsOfATexture(TViewportDriver driver)
 #endif
 }
 
-/// The edges of the triangles over the surfaces and alone, the faces still picked, the samples untouched.
-void theWireframeShowsTheTriangles(TViewportDriver driver)
-{
-#ifdef NL_OS_WINDOWS
-	CDisplayFixture f(driver);
-	DISPLAY_OR_SKIP(f);
-	const TMaterialId grey = f.Document.addMaterial(flatParams("grey", CColorF(0.6f, 0.6f, 0.6f)));
-	NLMISC::CMatrix matrix;
-	matrix.identity();
-	const quint32 ball = f.Document.addNode("ball", buildSphereMesh(0.5f, 16, 8, testObjectMaterial()), matrix, std::vector<TMaterialId>(1, grey));
-	f.Binding.setDocument(&f.Document);
-	f.lookFromFront(2.f);
-	const NLMISC::CRGBA background = f.Core.options().Background;
-	const NLMISC::CRGBA surface(153, 153, 153);
-	CSampleRenderer samples;
-	samples.setDriver(f.Core.driver(), driver);
-	NL3D::CMaterial previewed;
-	QString error;
-	ASSERT_TRUE(f.Document.materials()->previewMaterial(grey, previewed, error)) << error.toStdString();
-	NLMISC::CBitmap sampleBefore, sampleAfter;
-	std::string sampleError;
-	ASSERT_TRUE(samples.render(previewed, 64, sampleBefore, sampleError)) << sampleError;
-
-	NLMISC::CBitmap shaded, overlay, wire;
-	ASSERT_TRUE(f.frame(shaded));
-	const QRect box = drawnBox(shaded, background, QRect(0, 0, s_Size, s_Size));
-	ASSERT_GT(box.width(), 60);
-	EXPECT_EQ(countColour(shaded, box, CViewportCore::wireColour(background, true), 6), 0);
-
-	f.setOptions([](SViewportOptions &o) { o.Surface = SurfaceShadedWire; });
-	ASSERT_TRUE(f.frame(overlay));
-	f.save(overlay, "shaded_wire");
-	const int dark = countColour(overlay, box, CViewportCore::wireColour(background, true), 6);
-	const int stillSurface = countColour(overlay, box, surface, 6);
-	EXPECT_GT(dark, 300) << "the edges over the surface";
-	EXPECT_GT(stillSurface, dark) << "and the surface between them";
-
-	f.setOptions([](SViewportOptions &o) { o.Surface = SurfaceWire; });
-	ASSERT_TRUE(f.frame(wire));
-	f.save(wire, "wire");
-	const int light = countColour(wire, box, CViewportCore::wireColour(background, false), 6);
-	EXPECT_GT(light, 300) << "the edges alone";
-	EXPECT_EQ(countColour(wire, box, surface, 6), 0) << "no surface";
-	EXPECT_GT(countColour(wire, box, background, 3), light) << "the background between the edges";
-	// the same front edges in both: over the surface none is lost to the surface's depth
-	EXPECT_GT(dark, light * 85 / 100) << "edges hidden by their own triangles";
-
-	// the faces are picked as in the shaded view
-	const QPoint centre = f.pixelOf(NLMISC::CVector::Null);
-	quint32 node = 0;
-	uint index = 0;
-	TMaterialId material = 0;
-	EXPECT_TRUE(f.Binding.pickPlace(centre.x(), centre.y(), node, index, material));
-	EXPECT_EQ(node, ball);
-	EXPECT_EQ(material, grey);
-	// the next frame is the wireframe again (the pick drew its own frame)
-	NLMISC::CBitmap again;
-	ASSERT_TRUE(f.frame(again));
-	EXPECT_EQ(countColour(again, box, CViewportCore::wireColour(background, false), 6), light);
-
-	// a sample drawn after the wireframe is the same (the driver is back to filled polygons)
-	ASSERT_TRUE(samples.render(previewed, 64, sampleAfter, sampleError)) << sampleError;
-	EXPECT_TRUE(samePixels(sampleBefore, sampleAfter)) << "the samples are not drawn as lines";
-	EXPECT_FALSE(f.Document.isDirty());
-#else
-	(void)driver;
-	GTEST_SKIP() << "the hidden native window of this test is made for Windows only";
-#endif
-}
-
 /// The pixels of a colour in the disk of a ball of the scene, as it is seen (a margin of a few pixels inside its edge).
 int countInBall(CDisplayFixture &f, const NLMISC::CBitmap &frame, const NLMISC::CVector &centre, float radius, const NLMISC::CRGBA &colour)
 {
@@ -1060,48 +990,102 @@ int gapsAlong(CDisplayFixture &f, const NLMISC::CBitmap &frame, const NLMISC::CV
 	return gaps;
 }
 
-/// The places along the edges of a ball of the scene (buildSphereMesh at a place) where no pixel of a colour is within a
-/// pixel: from a quarter to three quarters of every edge whose triangles all face the camera at more than minAngle degrees
-/// to the line of sight (and less than maxAngle). checked counts the places looked at.
-int gapsOnBallEdges(CDisplayFixture &f, const NLMISC::CBitmap &frame, const NLMISC::CVector &centre, float radius, uint slices, uint stacks, const NLMISC::CRGBA &colour,
-    float minAngle, float maxAngle, int &checked)
+/// An edge of a ball of the scene as it is seen: its ends in the frame, and the angles to the line of sight of the triangles
+/// it belongs to (90 degrees face on, below 0 facing away).
+struct SBallEdge
+{
+	QPoint A, B;
+	float LeastAngle = 0.f, MostAngle = 0.f;
+};
+
+/// The edges of a ball of the scene (buildSphereMesh at a place).
+std::vector<SBallEdge> ballEdges(CDisplayFixture &f, const NLMISC::CVector &centre, float radius, uint slices, uint stacks)
 {
 	SSphereGeometry ball;
 	buildSphereGeometry(radius, slices, stacks, ball);
 	const NLMISC::CVector eye = f.Core.navigation().getViewMatrix().getPos();
-	std::map<std::pair<uint32, uint32>, std::vector<size_t>> edges;
-	const size_t triangles = ball.Indices.size() / 3;
-	for (size_t t = 0; t < triangles; ++t)
+	std::map<std::pair<uint32, uint32>, std::vector<size_t>> triangles;
+	const size_t count = ball.Indices.size() / 3;
+	for (size_t t = 0; t < count; ++t)
 	{
 		for (uint k = 0; k < 3; ++k)
 		{
 			const uint32 a = ball.Indices[t * 3 + k], b = ball.Indices[t * 3 + (k + 1) % 3];
-			edges[std::make_pair(std::min(a, b), std::max(a, b))].push_back(t);
+			triangles[std::make_pair(std::min(a, b), std::max(a, b))].push_back(t);
 		}
 	}
-	const auto facing = [&](size_t t) {
+	const auto angleOf = [&](size_t t) {
 		const NLMISC::CVector middle = (ball.Positions[ball.Indices[t * 3]] + ball.Positions[ball.Indices[t * 3 + 1]] + ball.Positions[ball.Indices[t * 3 + 2]]) / 3.f;
-		// the angle between the surface and the line of sight: 90 degrees face on
 		const float sine = middle.normed() * (eye - (centre + middle)).normed();
-		const float angle = asinf(std::max(-1.f, std::min(1.f, sine))) * 180.f / (float)NLMISC::Pi;
-		return angle >= minAngle && angle < maxAngle;
+		return asinf(std::max(-1.f, std::min(1.f, sine))) * 180.f / (float)NLMISC::Pi;
 	};
+	std::vector<SBallEdge> edges;
+	for (const std::pair<const std::pair<uint32, uint32>, std::vector<size_t>> &edge : triangles)
+	{
+		SBallEdge seen;
+		seen.A = f.pixelOf(centre + ball.Positions[edge.first.first]);
+		seen.B = f.pixelOf(centre + ball.Positions[edge.first.second]);
+		seen.LeastAngle = 90.f;
+		seen.MostAngle = -90.f;
+		for (size_t t : edge.second)
+		{
+			seen.LeastAngle = std::min(seen.LeastAngle, angleOf(t));
+			seen.MostAngle = std::max(seen.MostAngle, angleOf(t));
+		}
+		edges.push_back(seen);
+	}
+	return edges;
+}
+
+/// The places along the edges whose triangles all face the camera at between minAngle and maxAngle degrees to the line of
+/// sight (negative: facing away), from a quarter to three quarters of each, where no pixel of a colour is within a pixel.
+/// checked counts the places looked at.
+int gapsOnEdges(const std::vector<SBallEdge> &edges, const NLMISC::CBitmap &frame, const NLMISC::CRGBA &colour, float minAngle, float maxAngle, int &checked)
+{
 	int gaps = 0;
 	checked = 0;
-	for (const std::pair<const std::pair<uint32, uint32>, std::vector<size_t>> &edge : edges)
+	for (const SBallEdge &edge : edges)
 	{
-		if (!std::all_of(edge.second.begin(), edge.second.end(), facing))
+		if (edge.LeastAngle < minAngle || edge.MostAngle >= maxAngle)
 			continue;
-		const QPoint a = f.pixelOf(centre + ball.Positions[edge.first.first]), b = f.pixelOf(centre + ball.Positions[edge.first.second]);
-		const int steps = std::max(std::abs(b.x() - a.x()), std::abs(b.y() - a.y()));
+		const int steps = std::max(std::abs(edge.B.x() - edge.A.x()), std::abs(edge.B.y() - edge.A.y()));
 		for (int i = steps / 4; i <= steps * 3 / 4 && steps >= 4; ++i)
 		{
-			const int x = a.x() + (b.x() - a.x()) * i / steps, y = a.y() + (b.y() - a.y()) * i / steps;
+			const int x = edge.A.x() + (edge.B.x() - edge.A.x()) * i / steps, y = edge.A.y() + (edge.B.y() - edge.A.y()) * i / steps;
 			++checked;
 			gaps += countColour(frame, QRect(x - 1, y - 1, 3, 3), colour, 6) == 0 ? 1 : 0;
 		}
 	}
 	return gaps;
+}
+
+/// The pixels of a colour in an area farther than 2 pixels from every edge that has a triangle facing the camera more than
+/// minAngle degrees: lines drawn where the ball has no edge (another matrix, other triangles).
+int strayPixels(const std::vector<SBallEdge> &edges, const NLMISC::CBitmap &frame, const QRect &area, const NLMISC::CRGBA &colour, float minAngle)
+{
+	int stray = 0;
+	for (int y = area.top(); y <= area.bottom(); ++y)
+	{
+		for (int x = area.left(); x <= area.right(); ++x)
+		{
+			if (!near(frame.getPixelColor(x, y), colour, 6))
+				continue;
+			bool onEdge = false;
+			for (size_t e = 0; e < edges.size() && !onEdge; ++e)
+			{
+				const SBallEdge &edge = edges[e];
+				if (edge.MostAngle < minAngle)
+					continue;
+				const float ax = (float)edge.A.x(), ay = (float)edge.A.y(), dx = (float)(edge.B.x() - edge.A.x()), dy = (float)(edge.B.y() - edge.A.y());
+				const float length = dx * dx + dy * dy;
+				const float t = length > 0.f ? std::max(0.f, std::min(1.f, (((float)x - ax) * dx + ((float)y - ay) * dy) / length)) : 0.f;
+				const float px = ax + t * dx - (float)x, py = ay + t * dy - (float)y;
+				onEdge = px * px + py * py <= 4.f;
+			}
+			stray += onEdge ? 0 : 1;
+		}
+	}
+	return stray;
 }
 
 /// The edges over the surfaces hide behind them as the surfaces do, framed and close up: a wall hides the edges of a ball
@@ -1174,8 +1158,84 @@ void theWireframeOverTheSurfacesHidesWhatIsBehind(TViewportDriver driver)
 	ASSERT_TRUE(g.frame(frame));
 	g.save(frame, "wire_grazing");
 	int checked = 0;
-	EXPECT_EQ(gapsOnBallEdges(g, frame, NLMISC::CVector::Null, 0.5f, 16, 8, dark, 10.f, 91.f, checked), 0) << "the edges between triangles seen at 10 degrees or more";
+	EXPECT_EQ(gapsOnEdges(ballEdges(g, NLMISC::CVector::Null, 0.5f, 16, 8), frame, dark, 10.f, 91.f, checked), 0) << "the edges between triangles seen at 10 degrees or more";
 	EXPECT_GT(checked, 600);
+#else
+	(void)driver;
+	GTEST_SKIP() << "the hidden native window of this test is made for Windows only";
+#endif
+}
+
+/// The edges of the triangles over the surfaces and alone, where the ball's edges are: over the surfaces those of the faces
+/// toward the camera, alone those facing away too; the faces still picked, the samples untouched.
+void theWireframeShowsTheTriangles(TViewportDriver driver)
+{
+#ifdef NL_OS_WINDOWS
+	CDisplayFixture f(driver, 512);
+	DISPLAY_OR_SKIP(f);
+	const TMaterialId grey = f.Document.addMaterial(flatParams("grey", CColorF(0.6f, 0.6f, 0.6f)));
+	NLMISC::CMatrix matrix;
+	matrix.identity();
+	const quint32 ball = f.Document.addNode("ball", buildSphereMesh(0.5f, 16, 8, testObjectMaterial()), matrix, std::vector<TMaterialId>(1, grey));
+	f.Binding.setDocument(&f.Document);
+	f.lookFromFront(2.f);
+	const NLMISC::CRGBA background = f.Core.options().Background;
+	const NLMISC::CRGBA surface(153, 153, 153);
+	const NLMISC::CRGBA dark = CViewportCore::wireColour(background, true), light = CViewportCore::wireColour(background, false);
+	const std::vector<SBallEdge> edges = ballEdges(f, NLMISC::CVector::Null, 0.5f, 16, 8);
+	CSampleRenderer samples;
+	samples.setDriver(f.Core.driver(), driver);
+	NL3D::CMaterial previewed;
+	QString error;
+	ASSERT_TRUE(f.Document.materials()->previewMaterial(grey, previewed, error)) << error.toStdString();
+	NLMISC::CBitmap sampleBefore, sampleAfter;
+	std::string sampleError;
+	ASSERT_TRUE(samples.render(previewed, 64, sampleBefore, sampleError)) << sampleError;
+
+	NLMISC::CBitmap shaded, overlay, wire;
+	ASSERT_TRUE(f.frame(shaded));
+	const QRect box = drawnBox(shaded, background, QRect(0, 0, (int)f.Size, (int)f.Size));
+	ASSERT_GT(box.width(), 150);
+	EXPECT_EQ(countColour(shaded, box, dark, 6), 0);
+
+	// over the surfaces: every edge of the faces toward the camera, nothing elsewhere (the faces at the back hidden)
+	f.setOptions([](SViewportOptions &o) { o.Surface = SurfaceShadedWire; });
+	ASSERT_TRUE(f.frame(overlay));
+	f.save(overlay, "shaded_wire");
+	int checked = 0;
+	EXPECT_EQ(gapsOnEdges(edges, overlay, dark, 10.f, 91.f, checked), 0) << "the edges toward the camera";
+	EXPECT_GT(checked, 300);
+	EXPECT_EQ(strayPixels(edges, overlay, box, dark, 0.f), 0) << "edges where the ball has none toward the camera";
+	EXPECT_GT(countColour(overlay, box, surface, 6), countColour(overlay, box, dark, 6)) << "and the surface between them";
+
+	// alone: the edges of the faces facing away too, through the ball, and no surface
+	f.setOptions([](SViewportOptions &o) { o.Surface = SurfaceWire; });
+	ASSERT_TRUE(f.frame(wire));
+	f.save(wire, "wire");
+	EXPECT_EQ(gapsOnEdges(edges, wire, light, 10.f, 91.f, checked), 0) << "the edges toward the camera";
+	EXPECT_EQ(gapsOnEdges(edges, wire, light, -91.f, -10.f, checked), 0) << "the edges of the faces facing away";
+	EXPECT_GT(checked, 200);
+	EXPECT_EQ(strayPixels(edges, wire, box, light, -91.f), 0) << "edges where the ball has none";
+	EXPECT_EQ(countColour(wire, box, surface, 6), 0) << "no surface";
+	EXPECT_GT(countColour(wire, box, background, 3), countColour(wire, box, light, 6)) << "the background between the edges";
+
+	// the faces are picked as in the shaded view
+	const QPoint centre = f.pixelOf(NLMISC::CVector::Null);
+	quint32 node = 0;
+	uint index = 0;
+	TMaterialId material = 0;
+	EXPECT_TRUE(f.Binding.pickPlace(centre.x(), centre.y(), node, index, material));
+	EXPECT_EQ(node, ball);
+	EXPECT_EQ(material, grey);
+	// the next frame is the wireframe again (the pick drew its own frame)
+	NLMISC::CBitmap again;
+	ASSERT_TRUE(f.frame(again));
+	EXPECT_EQ(countColour(again, box, light, 6), countColour(wire, box, light, 6));
+
+	// a sample drawn after the wireframe is the same (the driver is back to filled polygons)
+	ASSERT_TRUE(samples.render(previewed, 64, sampleAfter, sampleError)) << sampleError;
+	EXPECT_TRUE(samePixels(sampleBefore, sampleAfter)) << "the samples are not drawn as lines";
+	EXPECT_FALSE(f.Document.isDirty());
 #else
 	(void)driver;
 	GTEST_SKIP() << "the hidden native window of this test is made for Windows only";

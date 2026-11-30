@@ -97,8 +97,9 @@ const float s_WireDepthScale = 0.005f;
 const float s_OutlinePixels = 2.f;
 
 /// The flat material of a line of the wireframe for one material of an instance: its colour from a texel, which no vertex
-/// colour and no light changes; drawn in the pass of the material it stands for (its blend flag), from the same sides.
-NL3D::CMaterial wireMaterial(NL3D::ITexture *texel, const NL3D::CMaterial &own)
+/// colour and no light changes; drawn in the pass of the material it stands for (its blend flag), from both sides or from
+/// the material's own.
+NL3D::CMaterial wireMaterial(NL3D::ITexture *texel, const NL3D::CMaterial &own, bool bothSides)
 {
 	NL3D::CMaterial material;
 	material.initUnlit();
@@ -108,7 +109,7 @@ NL3D::CMaterial wireMaterial(NL3D::ITexture *texel, const NL3D::CMaterial &own)
 	material.texEnvArg0RGB(0, NL3D::CMaterial::Texture, NL3D::CMaterial::SrcColor);
 	material.texEnvOpAlpha(0, NL3D::CMaterial::Replace);
 	material.texEnvArg0Alpha(0, NL3D::CMaterial::Texture, NL3D::CMaterial::SrcAlpha);
-	material.setDoubleSided(own.getDoubleSided());
+	material.setDoubleSided(bothSides || own.getDoubleSided());
 	material.setBlend(own.getBlend());
 	material.setSrcBlend(NL3D::CMaterial::one);
 	material.setDstBlend(NL3D::CMaterial::zero);
@@ -426,16 +427,16 @@ NLMISC::CRGBA CViewportCore::wireColour(const NLMISC::CRGBA &background, bool ov
 	return dark ? NLMISC::CRGBA(210, 216, 226) : NLMISC::CRGBA(34, 38, 46);
 }
 
-void CViewportCore::updateWireMaterials(SInstance &entry, const std::vector<NL3D::CMaterial> &own)
+void CViewportCore::updateWireMaterials(SInstance &entry, const std::vector<NL3D::CMaterial> &own, bool bothSides)
 {
 	bool same = entry.Wire.size() == own.size() && entry.WireTexture == (NL3D::ITexture *)m_WireTexture;
 	for (size_t i = 0; same && i < own.size(); ++i)
-		same = entry.Wire[i].getBlend() == own[i].getBlend() && entry.Wire[i].getDoubleSided() == own[i].getDoubleSided();
+		same = entry.Wire[i].getBlend() == own[i].getBlend() && entry.Wire[i].getDoubleSided() == (bothSides || own[i].getDoubleSided());
 	if (!same)
 	{
 		entry.Wire.clear();
 		for (const NL3D::CMaterial &material : own)
-			entry.Wire.push_back(wireMaterial(m_WireTexture, material));
+			entry.Wire.push_back(wireMaterial(m_WireTexture, material, bothSides));
 		entry.WireTexture = m_WireTexture;
 	}
 }
@@ -562,7 +563,9 @@ void CViewportCore::drawWireframe(bool overSurfaces)
 			}
 			continue;
 		}
-		updateWireMaterials(entry, mesh->Materials);
+		// alone, the edges of every face, those facing away included, as the modelling program shows them; over the surfaces,
+		// those of the faces the surfaces draw
+		updateWireMaterials(entry, mesh->Materials, !overSurfaces);
 		mesh->Materials.swap(entry.Wire);
 		swapped.push_back(std::make_pair(mesh, &entry));
 	}

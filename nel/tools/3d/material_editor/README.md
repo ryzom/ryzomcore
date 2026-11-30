@@ -294,9 +294,10 @@ What each kind of file allows:
   focus opens its list with F4; the View menu shows them with its entries). The edges are the triangles as
   the shapes draw them: the scene
   drawn again with the driver's line mode (`IDriver::setPolygonMode`), every mesh instance with a flat
-  material of the wire colour for each of its materials (in the pass of that material, from the same
-  sides; swapped in for the drawing, so that the values the instance's animations write stay in its own
-  materials); a model without a material list (water) draws its own lines when the edges are alone and
+  material of the wire colour for each of its materials (in the pass of that material; alone from both
+  sides of every face, as the modelling program shows a wireframe, over the surfaces from the sides the
+  surfaces are drawn from; swapped in for the drawing, so that the values the instance's animations write
+  stay in its own materials); a model without a material list (water) draws its own lines when the edges are alone and
   none over the surfaces. Over the surfaces the edges are dark and drawn nearer by half a percent of their
   distance to the eye (5 mm at a metre, 5 cm at ten): the frustum of that drawing is the view's made larger
   by that part, which keeps every point on its pixel (a perspective projection is the same for a scene
@@ -305,8 +306,8 @@ What each kind of file allows:
   surface hides the edges of what is more than that part of the distance behind it, close up as from afar
   (a step of the depth range, as `CMaterial::setZBias` makes, would grow with the square of the distance:
   with the camera inside a building, the edges of rooms metres behind a wall would show). Alone they
-  are lighter than a dark background, darker than a light one, those at the back seen through, and the grid
-  goes with them.
+  are lighter than a dark background, darker than a light one, those at the back seen through (the faces
+  facing away included, also of single-sided materials), and the grid goes with them.
 - The Textures switch (View > Textures, `SViewportOptions::Textures`, `viewport/textures`; `display_modes.h`):
   Textured, Checker and Textures Off. It stands in for the textures of a material that are mapped with the
   mesh's own texture coordinates: every stage whose texture is not a cube (an environment map, the
@@ -333,7 +334,9 @@ What each kind of file allows:
   32 million texels for a scene (32 MB, and four bytes a texel on the card while a mode shows them, as the
   stand-ins are RGBA); a texture with an alpha met beyond that gets an opaque stand-in, the status bar says
   how many and that Textured shows them, and `view.display` has the counts (`alpha_texels_kept`,
-  `textures_without_alpha`, `textures_problem`). Lightmaps are not textures of the stages: with the
+  `textures_without_alpha`, `textures_problem`). Water keeps its textures in every mode: a water shape has
+  no material list for the switch to change (its maps, environment maps and bump maps are its own).
+  Lightmaps are not textures of the stages: with the
   Lightmaps switch on they stay, under the checker or alone (the lighting of the lightmaps). The lightmaps'
   white base stays as it is. The materials of the view follow the switch at the next frame
   (`CSceneBinding::applyTextureMode`); the document, its undo stack and its files are not touched, and the

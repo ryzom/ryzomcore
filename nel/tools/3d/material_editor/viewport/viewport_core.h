@@ -244,10 +244,11 @@ private:
 	void renderScene(bool grid);
 	/// The edges of the triangles of the scene as the shapes draw them: the scene again with the driver's line mode, every mesh
 	/// instance shown with a flat material of the wire colour in place of each of its materials (swapped for the drawing, so
-	/// that the values its animations write stay in its own); over the surfaces nearer by a part of their distance to the eye
-	/// (the view's perspective frustum made larger by it), so that the edges of a triangle win over the triangle.
+	/// that the values its animations write stay in its own); alone from both sides of every face, over the surfaces from the
+	/// sides the surfaces draw and nearer by a part of their distance to the eye (the view's perspective frustum made larger
+	/// by it), so that the edges of a triangle win over the triangle.
 	void drawWireframe(bool overSurfaces);
-	void updateWireMaterials(SInstance &entry, const std::vector<NL3D::CMaterial> &own);
+	void updateWireMaterials(SInstance &entry, const std::vector<NL3D::CMaterial> &own, bool bothSides);
 	static void updateCoverageMaterials(SInstance &entry, const std::vector<NL3D::CMaterial> &own);
 	/// The selection outline: the coverage of the outlined instances in the stencil of a render target of the view's size (the
 	/// others hidden for that drawing, the colours not written), made a mask there, and the ring around the mask drawn over
