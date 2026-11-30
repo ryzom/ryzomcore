@@ -215,6 +215,12 @@ CScene::CScene(bool bSmallScene) : LightTrav(bSmallScene)
 // ***************************************************************************
 void	CScene::release()
 {
+	// A render that did not end (an exception out of it) would keep the deletions below deferred until its end,
+	// which never comes: the loop below would take the same model again and again. The models deferred so far
+	// are still in _Models and are deleted with the others.
+	_IsRendering = false;
+	_ToDelete.clear();
+
 	// release water reflection targets and camera (before model deletion below)
 	_WaterReflectionManager.release();
 

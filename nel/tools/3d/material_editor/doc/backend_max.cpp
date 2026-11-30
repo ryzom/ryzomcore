@@ -131,6 +131,16 @@ bool hasVertexColors(NL3D::IShape *shape)
 	return false;
 }
 
+/// A mesh shape without a vertex (an open spline converts to one): nothing of it is drawn
+bool hasNoVertex(NL3D::IShape *shape)
+{
+	if (NL3D::CMesh *m = dynamic_cast<NL3D::CMesh *>(shape))
+		return m->getVertexBuffer().getNumVertices() == 0;
+	if (NL3D::CMeshMRM *m = dynamic_cast<NL3D::CMeshMRM *>(shape))
+		return m->getVertexBuffer().getNumVertices() == 0;
+	return false;
+}
+
 uint shapeMaterialCount(NL3D::IShape *shape)
 {
 	if (NL3D::CMeshBase *m = dynamic_cast<NL3D::CMeshBase *>(shape))
@@ -580,6 +590,9 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 			if (b->second->ExportedByShapeProcess)
 				s.Export |= ExportShape;
 			what << (b->second->ExportedByShapeProcess ? QString("a shape") : QString("a shape built for the view (the shape process does not write it)"));
+			if (hasNoVertex(b->second->Shape))
+				what << (s.Kind == SceneNodeShape ? QString("without a vertex: an open spline gives no surface, the view draws nothing of it")
+				                                  : QString("without a vertex: the mesh has no surface, the view draws nothing of it"));
 		}
 		std::map<const INode *, std::pair<const INode *, uint>>::const_iterator lod = lodOf.find(node);
 		if (lod != lodOf.end())

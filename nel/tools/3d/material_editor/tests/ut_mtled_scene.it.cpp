@@ -51,6 +51,7 @@
 
 #include <nel/misc/bitmap.h>
 #include <nel/misc/path.h>
+#include <nel/misc/system_info.h>
 
 #include <nel/3d/material.h>
 #include <nel/3d/mesh.h>
@@ -549,6 +550,45 @@ void farShapesAreDrawn(TViewportDriver driver)
 #endif
 }
 
+/// A mesh without a vertex (what an open spline converts to) beside a ball: the view draws the ball frame after
+/// frame, and its memory stays where it was (the scene once drew such a mesh by a matrix block it does not have,
+/// and the release of the scene after that failure grew without bound)
+void emptyShapesAreDrawn(TViewportDriver driver)
+{
+#ifdef NL_OS_WINDOWS
+	CSceneFixture f(driver);
+	SCENE_OR_SKIP(f);
+	const TMaterialId id = f.Document.addMaterial(flatMaterial("flat", CColorF(1.f, 0.1f, 0.f)));
+	NLMISC::CMatrix matrix;
+	matrix.identity();
+	f.Document.addNode("ball", buildSphereMesh(0.5f, 24, 12, testObjectMaterial()), matrix, std::vector<TMaterialId>(1, id));
+	NL3D::CMeshBase::CMeshBaseBuild noMaterials;
+	NL3D::CMesh::CMeshBuild noGeometry;
+	NL3D::CMesh *empty = new NL3D::CMesh();
+	empty->build(noMaterials, noGeometry);
+	ASSERT_EQ(0u, empty->getMeshGeom().getNbMatrixBlock());
+	NLMISC::CMatrix beside;
+	beside.identity();
+	beside.setPos(NLMISC::CVector(0.3f, -0.4f, 0.2f));
+	f.Document.addNode("open_spline", empty, beside, std::vector<TMaterialId>());
+	f.Binding.setDocument(&f.Document);
+	f.Core.frameAll();
+	NLMISC::CBitmap frame;
+	ASSERT_TRUE(f.frame(frame));
+	const uint64 before = NLMISC::CSystemInfo::virtualMemory();
+	for (uint i = 0; i < 30; ++i)
+		ASSERT_TRUE(f.frame(frame));
+	const uint64 after = NLMISC::CSystemInfo::virtualMemory();
+	EXPECT_LT(after, before + 64 * 1024 * 1024) << "the memory grows while the view draws a mesh without a vertex: " << (after - before) / (1024 * 1024) << " MiB";
+	savePicture(frame, QString("scene_empty_shape_%1.png").arg(viewportDriverName(driver)));
+	const NLMISC::CRGBA centre = frame.getPixelColor(s_Size / 2, s_Size / 2);
+	EXPECT_GT(centre.R, 230) << "the ball beside the empty mesh is not drawn";
+#else
+	(void)driver;
+	GTEST_SKIP() << "the hidden native window of this test is made for Windows only";
+#endif
+}
+
 } // namespace
 
 TEST(CUTMtledScene, farShapesAreDrawnOpenGl)
@@ -564,6 +604,21 @@ TEST(CUTMtledScene, farShapesAreDrawnOpenGl3)
 TEST(CUTMtledScene, farShapesAreDrawnDirect3d)
 {
 	farShapesAreDrawn(ViewportDirect3d);
+}
+
+TEST(CUTMtledScene, emptyShapesAreDrawnOpenGl)
+{
+	emptyShapesAreDrawn(ViewportOpenGl);
+}
+
+TEST(CUTMtledScene, emptyShapesAreDrawnOpenGl3)
+{
+	emptyShapesAreDrawn(ViewportOpenGl3);
+}
+
+TEST(CUTMtledScene, emptyShapesAreDrawnDirect3d)
+{
+	emptyShapesAreDrawn(ViewportDirect3d);
 }
 
 TEST(CUTMtledScene, materialChangeChangesTheImageOpenGl)

@@ -136,6 +136,8 @@ CMeshGeom::CMeshGeom()
 	_BoneIdExtended= false;
 	_PreciseClipping= false;
 	_GPUSkinBuilt= false;
+	// compileRunTime() sets it; a geometry that never reaches it (an empty build) has no mesh block rendering
+	_SupportMBRFlags = 0;
 }
 
 
@@ -184,6 +186,9 @@ void	CMeshGeom::build (CMesh::CMeshBuild &m, uint numMaxMaterial)
 		_MatrixBlocks.clear();
 		_BBox.setCenter(CVector::Null);
 		_BBox.setSize(CVector::Null);
+		// no matrix block to render by mesh blocks (the flags of an earlier build would point the block
+		// rendering at _MatrixBlocks[0])
+		_SupportMBRFlags = 0;
 		return;
 	}
 	nlassert(numMaxMaterial>0);

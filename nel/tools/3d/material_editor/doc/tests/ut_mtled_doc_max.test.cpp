@@ -403,6 +403,35 @@ TEST_F(CUTMtledDocMaxCorpus, VertexColorsAndAllGeometryNodes)
 		std::cout << "note: no shape with vertex colours among the files, the vertex colour rule is not exercised here" << std::endl;
 }
 
+// A node whose shape has no vertex (an open spline converts to an empty mesh) says so in what the export makes of
+// it, which the Scene panel shows; a spline that gives a surface does not
+TEST_F(CUTMtledDocMaxCorpus, AShapeWithoutAVertexIsSaid)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	CDocument *doc = open(session, "stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_fu_engarde.max");
+	ASSERT_TRUE(doc);
+	uint empty = 0, full = 0;
+	const std::vector<TSceneNodeId> ids = doc->sceneNodeIds();
+	for (size_t i = 0; i < ids.size(); ++i)
+	{
+		const SSceneNode *node = doc->sceneNode(ids[i]);
+		if (node->Name == "Line04" || node->Name == "Line05" || node->Name == "Line06")
+		{
+			EXPECT_TRUE(node->ExportText.contains("without a vertex: an open spline gives no surface")) << node->ExportText.toStdString();
+			++empty;
+		}
+		else if (node->Name == "Line01")
+		{
+			EXPECT_FALSE(node->ExportText.contains("without a vertex")) << node->ExportText.toStdString();
+			++full;
+		}
+	}
+	EXPECT_EQ(3u, empty);
+	EXPECT_EQ(1u, full);
+	session.close(doc);
+}
+
 TEST_F(CUTMtledDocMaxCorpus, WaterShapesFromTheParameters)
 {
 	// the shape the view shows for a water, made from the parameters, is the shape process's water
