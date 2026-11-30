@@ -132,6 +132,9 @@ bool hasVertexColors(NL3D::IShape *shape)
 	return false;
 }
 
+const NLMISC::CClassId s_ReflectRefractClass(0x00000250, 0x00000000);
+const NLMISC::CClassId s_MixClass(0x00000230, 0x00000000);
+
 /// The words for the texmap of a class (its class id as the extraction writes it) that a material holds in a slot,
 /// by the name of its class: "a Reflect/Refract texmap"
 QString texmapWords(CSceneClass *mtl, const std::string &classId)
@@ -310,20 +313,40 @@ struct CNodeMaker
 					for (size_t i = 0; i < params.Notes.size(); ++i)
 					{
 						// a flag that follows the shader type is set from it whatever drives it in the file: its note
-						// (kept, the flag is not a stored constant) is no remark about the material
+						// (kept, the flag is not a stored constant) is no remark about the material. But the shape build
+						// decides a water shape from bWater itself, which it does not read when a controller drives it.
 						if (NLMTL::paramInfo(params.Notes[i].Param).Flags & NLMTL::FlagDerived)
+						{
+							if (params.Notes[i].Param == NLMTL::P_bWater && params.iShaderType == NLMTL::ShaderWater)
+								node.addProblem(SProblem(SeverityWarning, ProblemLoad,
+								    "The shader type is Water, but its water switch (bWater) is driven by a controller, which the export of the tools does "
+								    "not read: a node with this material is built as an ordinary mesh, not as water, in the view and by that export."));
 							continue;
+						}
 						node.addProblem(SProblem(SeverityInfo, ProblemLoad,
 						    QString("%1: %2").arg(fromUtf8(NLMTL::paramInfo(params.Notes[i].Param).Name), fromUtf8(params.Notes[i].Text))));
 					}
 					// a texture slot that holds a texmap the editor does not read: the view shows no texture for it
 					for (uint s = 0; s < NLMTL::NumTextureSlots; ++s)
 						if (params.Slots[s].Kind == NLMTL::TexMapUnsupported)
-							node.addProblem(SProblem(SeverityWarning, ProblemLoad,
-							    QString("Texture slot %1 holds %2, which the editor does not read: the view shows no texture for this slot.")
-							        .arg(s + 1)
-							        .arg(texmapWords(mtl, params.Slots[s].ClassName)),
-							    "Put a Bitmap or a NeL Multi Bitmap in the slot in 3ds Max to see its texture here."));
+						{
+							if (params.Slots[s].ClassName == s_ReflectRefractClass.toString())
+								node.addProblem(SProblem(SeverityWarning, ProblemLoad,
+								    QString("Texture slot %1 holds a Reflect/Refract cube map, which the editor does not read: the view shows no texture for "
+								            "this slot.")
+								        .arg(s + 1)));
+							else if (params.Slots[s].ClassName == s_MixClass.toString())
+								node.addProblem(SProblem(SeverityWarning, ProblemLoad,
+								    QString("Texture slot %1 holds a Mix texmap, from which no texture is built: the view shows none for this slot, and the "
+								            "game neither.")
+								        .arg(s + 1),
+								    "Put a Bitmap or a NeL Multi Bitmap in the slot in 3ds Max."));
+							else
+								node.addProblem(SProblem(SeverityWarning, ProblemLoad,
+								    QString("Texture slot %1 holds %2, which the editor does not read: the view shows no texture for this slot.")
+								        .arg(s + 1)
+								        .arg(texmapWords(mtl, params.Slots[s].ClassName))));
+						}
 					// values NeL stops on: the shapes show the default material for it until one is chosen
 					NLMTL::CBuildOptions check;
 					check.ExportLighting = false;
@@ -534,11 +557,26 @@ QStringList evalWarningWords(const PMAXLOAD::SLoadedMax &scene, const std::vecto
 					text = QString("a setting of its %1 modifier").arg(n[1]);
 		}
 		else if (kind == "selection" || kind == "softselection")
-			text = QString("the %1 of its %2 modifier").arg(kind == "selection" ? "selection" : "soft selection", fromUtf8(what));
-		else if (kind == "morpher" && what == "autoload")
-			text = "the targets of its Morpher, which load from files";
+		{
+			static const char *const modifiers[][2] = { { "editpoly", "Edit Poly" }, { "meshselect", "Mesh Select" }, { "unwrap", "Unwrap UVW" },
+				{ "uvwmap", "UVW Map" }, { "Mirror", "Mirror" } };
+			QString modifier = fromUtf8(what);
+			for (const auto &n : modifiers)
+				if (what == n[0])
+					modifier = n[1];
+			text = QString("the %1 of its %2 modifier").arg(kind == "selection" ? "selection" : "soft selection", modifier);
+		}
 		else if (kind == "morpher")
-			text = QString("the %1 of its Morpher").arg(fromUtf8(what));
+		{
+			static const char *const parts[][2] = { { "autoload", "the targets of its Morpher (they load from files)" },
+				{ "options", "the options of its Morpher" }, { "channel", "a channel of its Morpher" },
+				{ "progressive", "the progressive morphs of its Morpher" }, { "points", "the point targets of its Morpher" },
+				{ "percent", "the percentage limits of its Morpher" } };
+			text = QString("a setting of its Morpher");
+			for (const auto &n : parts)
+				if (what == n[0])
+					text = n[1];
+		}
 		else if (kind == "shape-class")
 			text = QString("its %1 spline").arg(className(what));
 		else if (kind == "object")
@@ -549,6 +587,28 @@ QStringList evalWarningWords(const PMAXLOAD::SLoadedMax &scene, const std::vecto
 			words << text;
 	}
 	return words;
+}
+
+/// A list in words: "a, b and c"
+QString wordList(const QStringList &items)
+{
+	if (items.size() < 2)
+		return items.join(QString());
+	return QStringList(items.mid(0, items.size() - 1)).join(", ") + " and " + items.last();
+}
+
+/// Why the shape process gives a node no shape, in words (MAXSHAPE::SSkippedNode::Reason)
+QString skipWords(const std::string &reason)
+{
+	if (reason == "mesh-eval")
+		return "its mesh is not evaluated";
+	if (reason == "skinned-physique")
+		return "its skin cannot be read";
+	if (reason == "water")
+		return "its water material does not make a water shape";
+	if (reason == "no-shape-builder")
+		return "no shape is built for a node of its kind";
+	return fromUtf8(reason);
 }
 
 /// The object a node shows, through the modifier wrappers, without resolving an XRef
@@ -717,14 +777,15 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 		if (skip != skipped.end())
 		{
 			s.Export |= ExportNoShape;
-			what << QString("no shape (%1)").arg(fromUtf8(skip->second));
+			what << QString("no shape: %1").arg(skipWords(skip->second));
 		}
 		// what the evaluation of its mesh left out: the shape shown is not the one the modelling program gives
 		std::map<const INode *, QStringList>::const_iterator left = leftOut.find(node);
 		if (left != leftOut.end() && !left->second.isEmpty())
-			what << (b != built.end() ? QString("built without %1, which the editor does not evaluate (3ds Max shows and exports it otherwise)")
+			what << (b != built.end() ? QString("built without %1, which the editor does not evaluate (the export of the tools leaves it out too; 3ds Max "
+			                                    "and its exporter do not)")
 			                          : QString("the editor does not evaluate %1"))
-			            .arg(left->second.join(", "));
+			            .arg(wordList(left->second));
 		s.ShapeProcess = b != built.end() || skip != skipped.end();
 		if (s.Kind == SceneNodeLight)
 		{
@@ -1079,7 +1140,7 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	}
 	for (size_t i = 0; i < shapes.Skipped.size(); ++i)
 		result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad,
-		    QString("Node '%1' gives no shape (%2).").arg(fromUtf8(shapes.Skipped[i].NodeName), fromUtf8(shapes.Skipped[i].Reason))));
+		    QString("Node '%1' gives no shape: %2.").arg(fromUtf8(shapes.Skipped[i].NodeName), skipWords(shapes.Skipped[i].Reason))));
 	// the modifiers and objects the evaluation of a mesh left out, which the exporter tells on its standard error only
 	for (size_t i = 0; i < shapes.Shapes.size() + shapes.Skipped.size(); ++i)
 	{
@@ -1089,9 +1150,10 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 			continue;
 		const QString name = fromUtf8(shown ? shapes.Shapes[i].NodeName : shapes.Skipped[i - shapes.Shapes.size()].NodeName);
 		result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
-		    shown ? QString("Node '%1': the view shows its shape without %2, which the editor does not evaluate: 3ds Max shows and exports it otherwise.")
-		                .arg(name, left.join(", "))
-		          : QString("Node '%1' gives no shape: the editor does not evaluate %2.").arg(name, left.join(", "))));
+		    shown ? QString("Node '%1': the view shows its shape without %2, which the editor does not evaluate; 3ds Max shows it with it, and so "
+		                    "does an export from 3ds Max, but the export of the tools leaves it out as the view does.")
+		                .arg(name, wordList(left))
+		          : QString("Node '%1' gives no shape: the editor does not evaluate %2.").arg(name, wordList(left))));
 	}
 
 	// The materials no node uses: what holds every material (the material editor's sample slots, the scene

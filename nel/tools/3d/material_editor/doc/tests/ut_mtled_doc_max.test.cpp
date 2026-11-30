@@ -443,8 +443,9 @@ TEST_F(CUTMtledDocMaxCorpus, ATexmapTheEditorDoesNotReadIsSaid)
 	{
 		const char *File;
 		const char *Words;
-	} cases[] = { { "stuff/generique/agents/accessories/ge_mission_snowman.max", "holds a Reflect/Refract texmap, which the editor does not read" },
-		{ CORPUS_STATIC_MESH, "holds a Mix texmap, which the editor does not read" } };
+		bool Remedy;
+	} cases[] = { { "stuff/generique/agents/accessories/ge_mission_snowman.max", "holds a Reflect/Refract cube map, which the editor does not read: the view shows no texture for this slot", false },
+		{ CORPUS_STATIC_MESH, "holds a Mix texmap, from which no texture is built: the view shows none for this slot", true } };
 	for (const auto &c : cases)
 	{
 		SCOPED_TRACE(c.File);
@@ -454,7 +455,7 @@ TEST_F(CUTMtledDocMaxCorpus, ATexmapTheEditorDoesNotReadIsSaid)
 		const std::vector<TNodeId> ids = doc->nodeIds();
 		for (size_t i = 0; i < ids.size(); ++i)
 			for (const SProblem &p : doc->node(ids[i])->problems())
-				if (p.Text.contains(c.Words) && p.Text.contains("the view shows no texture for this slot") && !p.Remedy.isEmpty())
+				if (p.Text.contains(c.Words) && p.Remedy.isEmpty() != c.Remedy)
 					++marks;
 		EXPECT_EQ(1u, marks);
 		session.close(doc);
