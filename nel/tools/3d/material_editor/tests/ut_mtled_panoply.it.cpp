@@ -421,6 +421,43 @@ TEST(CUTMtledPanoply, aHeadOffersTheSkinAndTheHair)
 	f.frame().save(dir + "/head_tr_h2.png");
 }
 
+TEST(CUTMtledPanoply, anEditedMaskIsTakenWhenTheSceneIsReadAgain)
+{
+	CEditorFixture f;
+	PANOPLY_SETUP(f, NLMTLCORPUS::Character, true);
+	CPanoplyView *panoply = f.controller()->panoply();
+	f.controller()->choosePanoply(true, colors("user", "U1"));
+	settlePanoply(f);
+	const QImage red = f.frame();
+	// every mask of the user color painted black: no part of the armor takes the color any more
+	int painted = 0;
+	for (const CPanoplyView::STexture &texture : panoply->textures())
+	{
+		if (!texture.Masks.contains("user"))
+			continue;
+		const QFileInfo info(texture.File);
+		const QString mask = info.absolutePath() + "/mask/" + info.completeBaseName() + "_user." + info.suffix().toLower();
+		QImage picture(mask);
+		ASSERT_FALSE(picture.isNull()) << mask.toStdString();
+		picture.fill(Qt::black);
+		ASSERT_TRUE(picture.save(mask)) << mask.toStdString();
+		++painted;
+	}
+	ASSERT_GT(painted, 0);
+	// as an edited texture, the view takes it when the scene is read again
+	QString error;
+	ASSERT_NE(f.controller()->revertActive(CSessionController::UnsavedDiscard, error), CSessionController::RevertFailed) << error.toStdString();
+	f.settle(500);
+	ASSERT_TRUE(waitUntil([&f]() { return f.active() != nullptr; }, 120000));
+	settlePanoply(f);
+	const QImage plain = f.frame();
+	double r, g, b;
+	const int changed = changedMean(red, plain, r, g, b);
+	std::cout << "after the masks were painted black and the scene read again: " << changed << " pixels changed, mean " << r << " " << g << " " << b << std::endl;
+	EXPECT_GT(changed, red.width() * red.height() / 200);
+	EXPECT_LT(r, g + 40.0);
+}
+
 TEST(CUTMtledPanoply, aSceneNoPanoplyTakesOffersOff)
 {
 	CEditorFixture f;

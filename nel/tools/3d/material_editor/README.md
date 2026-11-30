@@ -449,8 +449,11 @@ no edit, nothing in the undo stack, nothing saved in the model.
   view shows each one as it comes, the source until then. A switch never waits: what is in memory shows at once. The
   pictures are kept in memory (256 MiB, the least recently wanted first, never those the scene shows), keyed by the
   files as they are on disk (size and time of the texture and its masks) and the values of the colors, so an edited
-  texture, mask or configuration is calculated again. The panoply settings are read again with the listings of the
-  path rules (when the window gets the focus back, before a load).
+  texture, mask or configuration is calculated again. As the textures of the view, which are read again when the
+  scene is (Revert, Reload, File > Open), the masks and the panoply's sources are taken again then: every load reads
+  the panoply settings again (`process.py` and the configuration files) and takes the files as they are on
+  disk. `directories.py` is read again, and the panoply settings with it, when the Select Texture dialog's Refresh reads
+  the workspace again; choosing a color takes the files as they are on disk too.
 - **One place in the view.** `CSceneBinding::withTextureSet` passes every material it shows (the lightmapped ones too)
   through `CPanoplyView::apply` after the texture set: a texture of the editor's own file class
   (`CPreviewTextureFile`) that the panoply takes with masks gets the variant's texture (`CPanoplyTexture`, the filter and

@@ -170,8 +170,8 @@ void CPanoplyView::setScene(const QStringList &files, const std::shared_ptr<cons
 		return;
 	if (settings != m_Settings)
 	{
-		// the settings are read again when files may have changed (the window has the focus again, a load): the folders
-		// are listed again and what failed is tried again
+		// the settings are read again at every load (a Revert or a Reload too) and when the Select Texture dialog reads the
+		// workspace again: the folders are listed again and what failed is tried again
 		m_Listings.clear();
 		m_Failed.clear();
 	}

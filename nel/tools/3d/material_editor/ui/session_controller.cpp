@@ -1558,8 +1558,9 @@ bool CSessionController::chooseTexture(QWidget *parent, const QString &title, co
 	dialog.setBrowseBase(m_Session->textureBrowseBase());
 	dialog.setSettings(&settings);
 	connect(&dialog, &NLMTLUI::CTextureSelectDialog::refreshRequested, &dialog, [this, &dialog, model]() {
-		// the workspace and the folders read again, the folder shown listed again
+		// the workspace and the folders read again, the folder shown listed again; the panoply settings with them
 		m_Session->refreshTextureFolders();
+		m_PanoplyTimer->start();
 		dialog.replaceFolders(m_Session->textureFolders(model));
 		const IDocumentSession::STextureFolderNotes again = m_Session->textureFolderNotes();
 		dialog.setNotes(again.Messages, again.Details);

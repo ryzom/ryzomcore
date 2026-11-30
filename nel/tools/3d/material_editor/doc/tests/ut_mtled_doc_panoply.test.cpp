@@ -802,6 +802,23 @@ TEST(CUTMtledDocPanoply, theReadingOfTheSettingsIsBounded)
 	EXPECT_LT(qMax(qMax(sameFiles, manyFiles), qMax(manyPairs, manyTokens)), 2000);
 }
 
+TEST(CUTMtledDocPanoply, theSessionReadsThePanoplyAgainAtEachLoadAndWithTheWorkspace)
+{
+	MTLEDTEST::CScratchProject project("mtled_panoply_session");
+	NLMTLDOC::CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	const std::shared_ptr<const SPanoplySettings> first = session.panoplySettings();
+	ASSERT_TRUE(first);
+	EXPECT_EQ(session.panoplySettings(), first);
+	// before every load
+	session.forgetListings();
+	const std::shared_ptr<const SPanoplySettings> second = session.panoplySettings();
+	EXPECT_NE(second, first);
+	// with the workspace, read again by the Select Texture dialog's Refresh
+	session.reloadTextureFolders();
+	EXPECT_NE(session.panoplySettings(), second);
+}
+
 TEST(CUTMtledDocPanoply, theProcessDecidesWhetherThePanoplyIsBuilt)
 {
 	SMappingProject p("mtled_panoply_process");

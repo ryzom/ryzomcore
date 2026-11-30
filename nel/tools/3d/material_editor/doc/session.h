@@ -105,8 +105,10 @@ public:
 	const QStringList &configurationMessages() const { return m_ConfigMessages; }
 	CWorkspaceFolders &workspaceFolders() { return m_WorkspaceFolders; }
 	/// The panoply of the build workspace (readPanoplySettings), read at the first call (with the workspace when the
-	/// Select Texture dialog has not read it yet), again after forgetListings(). Thread of the window.
+	/// Select Texture dialog has not read it yet), again after forgetListings() (before every load) and forgetPanoply()
+	/// (the workspace read again). Thread of the window.
 	std::shared_ptr<const SPanoplySettings> panoplySettings();
+	void forgetPanoply() { m_Panoply.reset(); }
 	/// The listings the path rules keep (CSession::forgetListings), and the panoply read from the files.
 	void forgetListings()
 	{
@@ -161,7 +163,12 @@ public:
 	/// paths of nel.cfg, the folder of the model; and what the dialog says about them (CWorkspaceFolders).
 	/// The workspace is read at the first call, again after reloadTextureFolders().
 	STextureFolderList textureFolderList(const QString &modelPath) { return m_Project->workspaceFolders().list(modelPath); }
-	void reloadTextureFolders() { m_Project->workspaceFolders().reload(); }
+	/// The workspace is read again (the Select Texture dialog's Refresh), and the panoply settings with it.
+	void reloadTextureFolders()
+	{
+		m_Project->workspaceFolders().reload();
+		m_Project->forgetPanoply();
+	}
 	CWorkspaceFolders &workspaceFolders() { return m_Project->workspaceFolders(); }
 	/// The panoply of the build workspace of the project in use (CSessionProject::panoplySettings).
 	std::shared_ptr<const SPanoplySettings> panoplySettings() { return m_Project->panoplySettings(); }
