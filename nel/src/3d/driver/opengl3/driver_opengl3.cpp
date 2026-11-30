@@ -1452,7 +1452,10 @@ bool CDriverGL3::release()
 	}
 
 	// The objects of the display are deleted in its own context: the current one can be another driver's, whose
-	// objects of the same names would go instead
+	// objects of the same names would go instead. That one, another driver's or the application's, is current again
+	// once the display is released (makeCurrentAgain)
+	CCurrentContext previous;
+	getCurrentContext(previous);
 	activate();
 	m_WhiteTexture = nullptr;
 
@@ -1538,6 +1541,10 @@ bool CDriverGL3::release()
 
 	// destroy window and associated ressources
 	destroyWindow();
+
+	// the context that was current before the release, when it was not the one that is gone (before unInit, which
+	// closes the connection of the driver to its display)
+	makeCurrentAgain(previous);
 
 	// other uninitializations
 	unInit();

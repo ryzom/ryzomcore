@@ -830,6 +830,28 @@ private:
 
 	TCursorMap					_Cursors;
 
+	/** The context that is current on the thread when the driver releases its display (getCurrentContext), made
+	 *  current again once the display is released (makeCurrentAgain): the one of another driver or of the application.
+	 *  Own: it is the context of this driver, which goes with the display. */
+	struct CCurrentContext
+	{
+		bool Own;
+#ifdef USE_OPENGLES
+		// the OpenGL ES path of this driver has never been built: its context is not put back
+#elif defined(NL_OS_WINDOWS)
+		HDC DC;
+		HGLRC Context;
+#elif defined(NL_OS_MAC)
+		NSOpenGLContext *Context;
+#elif defined(NL_OS_UNIX)
+		Display *XDisplay;
+		GLXDrawable Draw;
+		GLXContext Context;
+#endif
+	};
+	void getCurrentContext(CCurrentContext &context) const;
+	void makeCurrentAgain(const CCurrentContext &context) const;
+
 #ifdef USE_OPENGLES
 	EGLDisplay					_EglDisplay;
 	EGLContext					_EglContext;

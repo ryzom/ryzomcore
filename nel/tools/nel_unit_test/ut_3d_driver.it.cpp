@@ -2735,6 +2735,69 @@ void testLightmapFactors(CDriverIT<D> &)
 }
 
 // ***************************************************************************
+// Two driver objects of OpenGL drivers in a process: the release of one deletes the objects of its display in its own
+// context, and leaves the context that was current before it, the other's, current again. The other draws on without
+// making its context current itself, and says nothing.
+
+/// The release of a driver of type first while a driver of type second is current; second draws without activate()
+void checkReleaseKeepsContext(TTestDriver first, TTestDriver second)
+{
+	SCOPED_TRACE(toString("%s released while %s is current", testDriverName(first), testDriverName(second)));
+	CTestDriver a, b;
+	std::string skip, error;
+	if (!a.open(first, s_Size, s_Size, skip, error) || !b.open(second, s_Size, s_Size, skip, error))
+	{
+		if (!skip.empty())
+			GTEST_SKIP() << skip;
+		FAIL() << error;
+	}
+	IDriver *drv = b.driver();
+	ASSERT_TRUE(drv->activate());
+	const size_t logStart = b.log().size();
+	const size_t debugStart = b.debugMessageCount();
+	a.close();
+
+	// an unlit rectangle of one colour in the middle, drawn without drv->activate()
+	CVertexBuffer vb;
+	CIndexBuffer ib;
+	buildRect(vb, ib, -0.5f, -0.5f, 0.5f, 0.5f, 0.f, 1, 0);
+	CMaterial colour;
+	colour.initUnlit();
+	colour.setDoubleSided(true);
+	colour.setColor(CRGBA(220, 20, 20));
+	CBitmap picture;
+	beginFrame(drv);
+	setupFrontView(drv, s_Size, s_Size);
+	drawMesh(drv, vb, ib, colour);
+	endFrame(drv, picture);
+	ASSERT_EQ(picture.getWidth(), s_Size);
+	const CRGBA middle = pixelAt(picture, s_Size / 2, s_Size / 2);
+	const CRGBA corner = pixelAt(picture, 4, 4);
+	EXPECT_TRUE(nearColor(middle, CRGBA(220, 20, 20), 3)) << "the middle is " << middle.toString();
+	EXPECT_TRUE(nearColor(corner, s_Background, 3)) << "the corner is " << corner.toString();
+	const std::vector<std::string> problems = problemLines(b.log().lines(logStart));
+	for (size_t i = 0; i < problems.size(); ++i)
+		ADD_FAILURE() << "log: " << problems[i];
+	const std::vector<CGlDebugMessage> messages = b.debugMessages(debugStart);
+	for (size_t i = 0; i < messages.size(); ++i)
+		ADD_FAILURE() << "GL debug: " << messages[i].Text;
+}
+
+template <TTestDriver D>
+void testReleaseKeepsContext(CDriverIT<D> &)
+{
+	if (D == TestDriverDirect3d)
+		GTEST_SKIP() << "the Direct3D driver has no context current on a thread";
+	checkReleaseKeepsContext(D, D);
+	// one of each: legacy OpenGL and OpenGL 3, both ways
+	if (D == TestDriverOpenGl3)
+	{
+		checkReleaseKeepsContext(TestDriverOpenGl, TestDriverOpenGl3);
+		checkReleaseKeepsContext(TestDriverOpenGl3, TestDriverOpenGl);
+	}
+}
+
+// ***************************************************************************
 // The paths of a lesser context, simulated through the diagnostics of the driver: where the context still has a way
 // to draw, the driver says once that it takes it and draws; where it has none, the display is refused with one warning.
 
@@ -3550,6 +3613,7 @@ NL_DRIVER_TEST(startup, testStartup)
 NL_DRIVER_TEST(programVariants, testProgramVariants)
 NL_DRIVER_TEST(lesserContexts, testLesserContexts)
 NL_DRIVER_TEST(displayAgain, testDisplayAgain)
+NL_DRIVER_TEST(releaseKeepsContext, testReleaseKeepsContext)
 NL_DRIVER_TEST(unlinkablePair, testUnlinkablePair)
 NL_DRIVER_TEST(separableFallback, testSeparableFallback)
 NL_DRIVER_TEST(releaseWithLinkedPrograms, testReleaseWithLinkedPrograms)

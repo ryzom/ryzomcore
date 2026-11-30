@@ -1333,6 +1333,33 @@ private:
 	// clang-format on
 
 	// The driver has something to draw into: its window, or an off-screen surface of EGL
+	/** The context that is current on the thread when the driver releases its display (getCurrentContext), made
+	 *  current again once the display is released (makeCurrentAgain): the one of another driver or of the application.
+	 *  Own: it is the context of this driver, which goes with the display. */
+	struct CCurrentContext
+	{
+		bool Own;
+#if NL3D_GL3_EGL
+		EGLDisplay Display;
+		EGLSurface Draw;
+		EGLSurface Read;
+		EGLContext Context;
+#elif defined(USE_OPENGLES3)
+		// a browser canvas has its one context; the OpenGL ES driver on X11 has no context code yet
+#elif defined(NL_OS_WINDOWS)
+		HDC DC;
+		HGLRC Context;
+#elif defined(NL_OS_MAC)
+		NSOpenGLContext *Context;
+#elif defined(NL_OS_UNIX)
+		Display *XDisplay;
+		GLXDrawable Draw;
+		GLXContext Context;
+#endif
+	};
+	void getCurrentContext(CCurrentContext &context) const;
+	void makeCurrentAgain(const CCurrentContext &context) const;
+
 	bool hasDrawable() const
 	{
 #if NL3D_GL3_EGL
