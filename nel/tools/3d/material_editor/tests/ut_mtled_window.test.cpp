@@ -37,6 +37,7 @@
 #include <QMenu>
 #include <QMimeData>
 #include <QPushButton>
+#include <QSet>
 #include <QSettings>
 #include <QSplitter>
 #include <QStackedWidget>
@@ -280,9 +281,26 @@ TEST(CUTMtledWindow, fileOpenStartsWhereItShould)
 		askedFilter = filter;
 		return answer;
 	});
-	// no scene, no folder used before, no project: the current folder
+	// no scene, no folder used before, no project stated: the graphics folder of the project of the current folder (the
+	// quick start runs the editor from <root>/.nel/tools), found as a file finds its project; else the current folder
+	const QSet<QString> folders = { "Q:/quick", "Q:/quick/.nel", "Q:/quick/.nel/tools", "Q:/quick/graphics", "Q:/elsewhere", "Q:/bare", "Q:/bare/.nel",
+		"Q:/bare/tools" };
+	CProject::SFileSystem disk;
+	disk.Exists = [&folders](const QString &path) { return folders.contains(CProject::normalisePath(path)); };
+	disk.IsDirectory = disk.Exists;
+	disk.CurrentDirectory = "Q:/quick/.nel/tools";
+	window.setFileSystem(disk);
 	window.openAction()->trigger();
-	EXPECT_EQ(askedFolder, QDir::currentPath());
+	EXPECT_EQ(askedFolder, QString("Q:/quick/graphics"));
+	disk.CurrentDirectory = "Q:/elsewhere";
+	window.setFileSystem(disk);
+	window.openAction()->trigger();
+	EXPECT_EQ(askedFolder, QString("Q:/elsewhere")) << "in no project: the current folder";
+	disk.CurrentDirectory = "Q:/bare/tools";
+	window.setFileSystem(disk);
+	window.openAction()->trigger();
+	EXPECT_EQ(askedFolder, QString("Q:/bare/tools")) << "a root without a graphics folder is no project to start in";
+	window.setFileSystem(CProject::realFileSystem());
 	// the formats the editor reads
 	EXPECT_TRUE(askedFilter.contains("*.max"));
 	EXPECT_TRUE(askedFilter.contains("*.gltf"));

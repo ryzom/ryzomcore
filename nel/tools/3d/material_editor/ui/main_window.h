@@ -100,8 +100,12 @@ public:
 	/// File > Open: the file dialog in openDialogFolder(), with the formats the editor reads.
 	void showOpenDialog();
 	/// Where File > Open starts: the folder of the scene that is open, else the last folder used, else the
-	/// graphics folder of the project, else the current folder.
+	/// graphics folder of the project in use (one --root or --graphics states, or the one of the last file
+	/// opened), else the graphics folder of the project of the current folder (the nearest folder from it upward
+	/// that holds '.nel', as for a file), else the current folder.
 	QString openDialogFolder() const;
+	/// What openDialogFolder reads from the process and the disk (tests); the real ones by default.
+	void setFileSystem(const CProject::SFileSystem &fileSystem) { m_FileSystem = fileSystem; }
 	/// What File > Open asks (the folder, the filter): a file dialog by default; the tests answer.
 	typedef std::function<QString(QWidget *parent, const QString &folder, const QString &filter)> TFileChooser;
 	void setFileChooser(const TFileChooser &chooser) { m_FileChooser = chooser; }
@@ -251,6 +255,7 @@ private:
 	SViewportOptions m_ViewportOptions;
 	bool m_LayoutRestored = false;
 	TFileChooser m_FileChooser;
+	CProject::SFileSystem m_FileSystem;
 
 	// panels
 	QSplitter *m_Columns = nullptr;

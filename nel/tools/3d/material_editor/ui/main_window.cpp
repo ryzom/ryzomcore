@@ -883,15 +883,26 @@ QString CMainWindow::openFilter()
 
 QString CMainWindow::openDialogFolder() const
 {
+	const CProject::SFileSystem fileSystem = m_FileSystem.IsDirectory ? m_FileSystem : CProject::realFileSystem();
 	const QString scene = m_Controller ? m_Controller->scenePath() : QString();
-	if (!scene.isEmpty() && QFileInfo(QFileInfo(scene).absolutePath()).isDir())
+	if (!scene.isEmpty() && fileSystem.IsDirectory(QFileInfo(scene).absolutePath()))
 		return QFileInfo(scene).absolutePath();
 	const QString last = m_Settings->openFolder();
-	if (!last.isEmpty() && QFileInfo(last).isDir())
+	if (!last.isEmpty() && fileSystem.IsDirectory(last))
 		return last;
 	if (m_Project.isValid())
 		return m_Project.graphics();
-	return QDir::currentPath();
+	// the project of the current folder (the editor started from a folder of the project, its tools for one), as a
+	// file finds its project
+	const QString current = CProject::normalisePath(fileSystem.CurrentDirectory);
+	const QString root = CProject::findRoot(current, fileSystem);
+	if (!root.isEmpty())
+	{
+		const QString graphics = CProject::graphicsOfRoot(root);
+		if (fileSystem.IsDirectory(graphics))
+			return graphics;
+	}
+	return current;
 }
 
 void CMainWindow::showOpenDialog()
