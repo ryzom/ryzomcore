@@ -226,6 +226,45 @@ struct STexturePanoply
 /// process runs them in order and the later one writes over the files of the earlier one), with its masks.
 STexturePanoply texturePanoply(const SPanoplySettings &settings, const QString &texturePath, CPanoplyListings &listings);
 
+/// A texture of a panoply entry (in its folder, or its d4 folder) with its masks, whichever entry the game gets it from.
+STexturePanoply texturePanoplyOfEntry(const std::shared_ptr<const SPanoplyEntry> &entry, const QString &texturePath, bool dividedBy2, CPanoplyListings &listings);
+
+/// A texture a panoply entry builds.
+struct SPanoplyBuildFile
+{
+	/// Absolute, '/' separators.
+	QString File;
+	bool DividedBy2 = false;
+};
+
+/// The textures of a panoply entry read, the bytes of the textures and masks read to tell where its build stops.
+constexpr int PanoplyBuildFiles = 4096;
+constexpr qint64 PanoplyScanBytes = 1024LL * 1024 * 1024;
+
+/// The textures a panoply entry builds, in the order the build takes them: the files of its folder of textures whose
+/// extension in lower case is one of bitmap_extensions, by the bytes of their names (CPath sorts the listing), then
+/// those of its d4 folder the same way. At most PanoplyBuildFiles; more is set when the folders hold more.
+std::vector<SPanoplyBuildFile> panoplyBuildOrder(const SPanoplyEntry &entry, bool &more);
+
+/// Where the build of a panoply entry stops: it ends at the first texture whose files it cannot make (a texture or a
+/// mask it cannot read, a mask of another size than its texture, a compressed mask, a mask without colors), and the
+/// textures after that one in its order get no files from that build.
+struct SPanoplyStop
+{
+	/// The index in the build order of the texture at which the build stops; -1 when it goes on.
+	int StopAt = -1;
+	QString Reason;
+	/// The index of the first texture of which the editor cannot tell whether the build goes past it (a picture larger
+	/// than the editor reads, a mask in several letter cases, more bytes than PanoplyScanBytes); -1 when it can tell.
+	int UnknownFrom = -1;
+	QString UnknownReason;
+	qint64 Ms = 0;
+};
+
+/// Reads the textures of the build order before the index until, as the build reads them, up to the first at which it
+/// stops (any thread).
+SPanoplyStop findPanoplyStop(const std::shared_ptr<const SPanoplyEntry> &entry, const std::vector<SPanoplyBuildFile> &order, int until);
+
 /// A choice of colors: per mask extension, the color id ("user" -> "U3"). A mask the choice does not name takes its
 /// first color, as the game does for a color slot it is not given.
 typedef std::map<std::string, std::string> TPanoplyChoice;

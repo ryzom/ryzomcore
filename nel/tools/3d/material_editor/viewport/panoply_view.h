@@ -177,6 +177,31 @@ private:
 		NLMTLDOC::SPanoplyVariantJob Job;
 		/// The panoply makes no such file.
 		QString Error;
+		/// What the build makes of it besides (whether it gets to it cannot be told, it writes the file again later).
+		QString Note;
+	};
+	/// A file the build of a project writes after a texture of the scene, whose variants may have its names.
+	struct SLater
+	{
+		QString File;
+		bool DividedBy2 = false;
+		std::shared_ptr<const NLMTLDOC::SPanoplyEntry> Entry;
+		/// In the build order of the texture's own panoply; -1 for a later panoply of the project.
+		int Index = -1;
+	};
+	/// What the build of a panoply makes of the textures of its folders: their order, where it stops, what it writes
+	/// again later under the same names.
+	struct SScan
+	{
+		std::vector<QString> Files;
+		/// The index of each texture (by key) in the order.
+		std::map<QString, int> Index;
+		bool More = false;
+		/// The textures before this index were read.
+		int Until = 0;
+		NLMTLDOC::SPanoplyStop Stop;
+		/// Per texture of the scene (key), the files written after it with the same name.
+		std::map<QString, std::vector<SLater>> Later;
 	};
 	struct SCached
 	{
@@ -188,6 +213,11 @@ private:
 	{
 		QString Key;
 		NLMTLDOC::SPanoplyVariantJob Job;
+		/// A scan of a panoply (where its build stops) instead of a variant: the panoply, its settings and the textures of
+		/// the scene it takes (keys).
+		std::shared_ptr<const NLMTLDOC::SPanoplyEntry> Entry;
+		std::shared_ptr<const NLMTLDOC::SPanoplySettings> Settings;
+		QStringList SceneKeys;
 	};
 
 	static QString keyOf(const QString &file);
@@ -196,8 +226,13 @@ private:
 	NLMTLDOC::TPanoplyChoice effectiveChoice() const;
 	void updateSlots();
 	void rebuildWanted();
+	/// What the scan of its panoply says of a texture of the scene: the build stops before it (Error), cannot be told to
+	/// get to it, writes its variant again later (Note).
+	void applyScan(const QString &key, const NLMTLDOC::STexturePanoply &texture, const NLMTLDOC::TPanoplyChoice &choice, SWanted &wanted);
 	void run();
+	static SScan scanPanoply(const SJob &job);
 	void onResult(const QString &key, const std::shared_ptr<const NLMISC::CBitmap> &picture, const QString &error);
+	void onScan(const QString &key, const NLMTLDOC::SPanoplyEntry *entry, const SScan &scan);
 	void trimCache();
 	void signalReady();
 
@@ -218,6 +253,8 @@ private:
 	qint64 m_CacheBytes = 0;
 	quint64 m_UseClock = 0;
 	std::map<QString, QString> m_Failed;
+	/// The scans of the panoplies of the scene's textures, for the settings shown.
+	std::map<const NLMTLDOC::SPanoplyEntry *, SScan> m_Scans;
 	std::set<QString> m_Queued;
 	QTimer m_ReadyTimer;
 

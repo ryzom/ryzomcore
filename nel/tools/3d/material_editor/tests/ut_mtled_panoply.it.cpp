@@ -317,6 +317,72 @@ TEST(CUTMtledPanoply, aTextureThePanoplyCannotUseSaysWhy)
 	EXPECT_TRUE(view.textureNote(root + "b/y.png").isEmpty());
 }
 
+TEST(CUTMtledPanoply, theTexturesAfterTheOneTheBuildStopsAtGetNoColors)
+{
+	// the build stops at b, whose mask has another size: a, before it, is in colors; c, after it, gets nothing from the
+	// build and shows the magenta checks with the reason; x is written again by d4/x after it, which its line says
+	CScratchDir scratch;
+	const QString root = scratch.path() + "/";
+	QImage picture(16, 16, QImage::Format_RGB32);
+	picture.fill(QColor(150, 110, 60));
+	QImage mask(16, 16, QImage::Format_Grayscale8);
+	mask.fill(QColor(255, 255, 255));
+	QImage large(32, 32, QImage::Format_Grayscale8);
+	large.fill(QColor(255, 255, 255));
+	QDir().mkpath(root + "t/mask");
+	QDir().mkpath(root + "t/d4");
+	for (const char *name : { "a", "b", "c" })
+		ASSERT_TRUE(picture.save(root + "t/" + name + ".png"));
+	ASSERT_TRUE(mask.save(root + "t/mask/a_user.png"));
+	ASSERT_TRUE(large.save(root + "t/mask/b_user.png"));
+	ASSERT_TRUE(mask.save(root + "t/mask/c_user.png"));
+	QDir().mkpath(root + "u/mask");
+	QDir().mkpath(root + "u/d4");
+	ASSERT_TRUE(picture.save(root + "u/x.png"));
+	ASSERT_TRUE(mask.save(root + "u/mask/x_user.png"));
+	ASSERT_TRUE(picture.save(root + "u/d4/x.png"));
+	std::vector<NLMTLDOC::SPanoplyConfigFile> files(1);
+	files[0].Name = "c.cfg";
+	files[0].Text = "mask_extensions = { \"user\" }; bitmap_extensions = { \"png\" }; user_hues = { 10 }; user_lightness = { 0 }; user_saturations = { 0 };"
+	                " user_luminosities = { 0 }; user_constrasts = { 0 }; user_color_id = { \"U1\" };";
+	std::shared_ptr<NLMTLDOC::SPanoplySettings> settings(new NLMTLDOC::SPanoplySettings());
+	settings->WorkspaceExists = true;
+	settings->Workspace = root + "workspace";
+	QString error;
+	for (const char *folder : { "t", "u" })
+	{
+		std::shared_ptr<NLMTLDOC::SPanoplyEntry> entry(new NLMTLDOC::SPanoplyEntry());
+		ASSERT_TRUE(NLMTLDOC::parsePanoplyConfig(files, entry->Config, error)) << error.toStdString();
+		entry->Project = "common/chars";
+		entry->Source = QString("common/chars/directories.py:%1").arg(folder);
+		entry->TextureFolder = QDir::cleanPath(root + folder);
+		entry->MaskFolder = QDir::cleanPath(root + folder + "/mask");
+		entry->Usable = true;
+		settings->Entries.push_back(entry);
+	}
+
+	CPanoplyView view;
+	view.setScene(QStringList() << root + "t/a.png" << root + "t/c.png" << root + "u/x.png", settings, true);
+	ASSERT_TRUE(view.available()) << view.unavailableReason().toStdString();
+	view.setChoice(true, colors("user", "U1"));
+	ASSERT_TRUE(view.waitIdle(30000));
+	std::map<QString, CPanoplyView::STexture> byName;
+	for (const CPanoplyView::STexture &texture : view.textures())
+		byName[QFileInfo(texture.File).fileName()] = texture;
+	EXPECT_EQ(byName["a.png"].State, CPanoplyView::STexture::Shown);
+	EXPECT_EQ(byName["c.png"].State, CPanoplyView::STexture::Failed);
+	EXPECT_TRUE(byName["c.png"].Reason.startsWith("The build stops at '" + QDir::toNativeSeparators(root + "t/b.png") + "', before this texture: The mask"))
+	    << byName["c.png"].Reason.toStdString();
+	EXPECT_TRUE(byName["c.png"].Reason.endsWith("This texture gets no colors from that build; the game has none, or those of an earlier build."))
+	    << byName["c.png"].Reason.toStdString();
+	EXPECT_TRUE(view.textureNote(root + "t/c.png").contains("magenta checks. The build stops at")) << view.textureNote(root + "t/c.png").toStdString();
+	EXPECT_EQ(byName["x.png"].State, CPanoplyView::STexture::Shown);
+	EXPECT_TRUE(byName["x.png"].Note.contains("The build writes x_U1.tga again after this texture, from '" + QDir::toNativeSeparators(root + "u/d4/x.png") + "'"))
+	    << byName["x.png"].Note.toStdString();
+	EXPECT_TRUE(view.textureNote(root + "u/x.png").contains("again after this texture")) << view.textureNote(root + "u/x.png").toStdString();
+	EXPECT_TRUE(view.stateText().contains("1 has no such colors in the game")) << view.stateText().toStdString();
+}
+
 TEST(CUTMtledPanoply, theTextureSlotsSayWhatTheViewShows)
 {
 	CEditorFixture f;

@@ -454,10 +454,23 @@ no edit, nothing in the undo stack, nothing saved in the model.
   TGA and PNG files, written as TGA and as PNG). A texture without masks goes through the same file. A mask of another
   size than its texture, a compressed mask (the build stops at it), a color the texture's panoply does not define, or a
   variant written into a file that cannot be read back (a grey source written as a TGA of 8 bits) makes no variant the
-  game gets: the view shows the placeholder checks there, and the state says why. `panoply_maker` ends on a texture it cannot color (its
-  errors stop the process), so the textures its folder lists after that one get no colors from the build either: the
-  message of the texture says so; the view still shows their colors. The HLS bank, the game's other route (a small DXTC
-  copy colored as it loads, for the distance), is not shown.
+  game gets: the view shows the placeholder checks there, and the state says why.
+- **Where the build stops** (`panoplyBuildOrder`, `findPanoplyStop`). `panoply_maker` ends at the first texture whose
+  files it cannot make (its errors stop the process), and the map process runs it once per entry: the textures of that
+  entry after the one it stops at get no files from that build (the game has none, or those of an earlier build). Its
+  order is the files of the folder whose extension is one of `bitmap_extensions`, sorted by the bytes of their names as
+  `CPath::getPathContent` sorts them (`Z.png` before `a.png`), then those of the `d4` folder. In the thread of the
+  variants, after them, the editor reads the textures of each entry of the scene in that order up to the last texture
+  of the scene, as the build reads them (the texture and its masks; about 2.5 s for the 227 textures before the fyros
+  armor), and shows the textures after the first one that stops it as magenta checks, with that texture and the reason.
+  Of a texture after one it cannot tell (larger than the editor reads, a mask in several letter cases, past 1 GiB of
+  pictures or 4096 textures in the entry), the texture's line says that whether the build gets to it cannot be told,
+  and its colors are shown. The entries of a project write their files into one folder in their order, so a texture of
+  the same name later in the entry (in the `d4` folder, or with another extension) or in a later entry of the project
+  writes the same variant file again: the texture's line names the file the game has instead, and the view shows the
+  texture's own colors. `ut_mtled_doc_panoply` runs `panoply_maker` on a folder where it stops and finds the same
+  texture. The HLS bank, the game's other route (a small DXTC copy colored as it loads, for the distance), is not
+  shown.
 - **In the background.** The variants of the scene for the colors chosen are calculated in a thread of their own; the
   view shows each one as it comes, the source until then. A switch never waits: what is in memory shows at once. The
   pictures are kept in memory (256 MiB, the least recently wanted first, never those the scene shows), keyed by the

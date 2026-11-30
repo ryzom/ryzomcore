@@ -107,6 +107,21 @@ QString cleanFile(const QString &file)
 	return QDir::cleanPath(QDir::fromNativeSeparators(file));
 }
 
+/// The name the build gives the files of a texture, in the letter case its output folder tells apart.
+QString outputBase(const QString &file)
+{
+#ifdef Q_OS_WIN
+	return QFileInfo(file).completeBaseName().toLower();
+#else
+	return QFileInfo(file).completeBaseName();
+#endif
+}
+
+QString scanKey(const NLMTLDOC::SPanoplyEntry *entry)
+{
+	return QString("scan|%1").arg((quintptr)entry);
+}
+
 } // namespace
 
 CPanoplyView::CPanoplyView(QObject *parent)
@@ -174,6 +189,7 @@ void CPanoplyView::setScene(const QStringList &files, const std::shared_ptr<cons
 		// workspace again: the folders are listed again and what failed is tried again
 		m_Listings.clear();
 		m_Failed.clear();
+		m_Scans.clear();
 	}
 	m_Settings = settings;
 	m_SceneShown = sceneShown;
@@ -327,11 +343,44 @@ QString CPanoplyView::variantText() const
 void CPanoplyView::rebuildWanted()
 {
 	m_Wanted.clear();
-	std::vector<SJob> jobs;
+	std::vector<SJob> jobs, scans;
 	QString running;
 	if (m_Enabled && !m_Slots.empty())
 	{
 		const NLMTLDOC::TPanoplyChoice choice = effectiveChoice();
+		// the panoplies whose order the scene's textures need read: where the build stops before them
+		std::map<const NLMTLDOC::SPanoplyEntry *, SJob> scanJobs;
+		for (const QString &key : m_Order)
+		{
+			const NLMTLDOC::STexturePanoply &texture = m_Textures[key];
+			if (!texture.covered())
+				continue;
+			const NLMTLDOC::SPanoplyEntry *entry = texture.Entry.get();
+			std::map<const NLMTLDOC::SPanoplyEntry *, SScan>::const_iterator scan = m_Scans.find(entry);
+			bool needed = scan == m_Scans.end();
+			if (!needed)
+			{
+				std::map<QString, int>::const_iterator at = scan->second.Index.find(key);
+				needed = at != scan->second.Index.end() && at->second > scan->second.Until;
+			}
+			if (!needed && !scanJobs.count(entry))
+				continue;
+			SJob &job = scanJobs[entry];
+			job.Key = scanKey(entry);
+			job.Entry = texture.Entry;
+			job.Settings = m_Settings;
+			job.SceneKeys << key;
+		}
+		for (std::map<const NLMTLDOC::SPanoplyEntry *, SJob>::iterator it = scanJobs.begin(); it != scanJobs.end(); ++it)
+		{
+			// every texture of the scene the panoply takes, when one of them needs it read
+			for (const QString &key : m_Order)
+			{
+				if (m_Textures[key].Entry.get() == it->first && !it->second.SceneKeys.contains(key))
+					it->second.SceneKeys << key;
+			}
+			scans.push_back(it->second);
+		}
 		std::set<QString> seen;
 		for (const QString &key : m_Order)
 		{
@@ -343,10 +392,10 @@ void CPanoplyView::rebuildWanted()
 			SWanted wanted;
 			QString error;
 			if (!NLMTLDOC::makePanoplyVariantJob(texture, choice, wanted.Job, error))
-			{
 				wanted.Error = error;
-			}
 			else
+				applyScan(key, texture, choice, wanted);
+			if (wanted.Error.isEmpty())
 			{
 				wanted.VariantKey = variantKey(texture, wanted.Job);
 				std::map<QString, SCached>::iterator cached = m_Cache.find(wanted.VariantKey);
@@ -368,6 +417,8 @@ void CPanoplyView::rebuildWanted()
 		std::lock_guard<std::mutex> lock(m_Mutex);
 		// what the thread calculates now ends and lands in the memory; a job of an earlier choice that is not wanted goes
 		m_Queue.clear();
+		// the variants first, then the scans of the panoplies (they read many textures)
+		jobs.insert(jobs.end(), scans.begin(), scans.end());
 		for (const SJob &job : jobs)
 		{
 			if (job.Key != m_RunningKey)
@@ -384,6 +435,142 @@ void CPanoplyView::rebuildWanted()
 		emit finished();
 }
 
+void CPanoplyView::applyScan(const QString &key, const NLMTLDOC::STexturePanoply &texture, const NLMTLDOC::TPanoplyChoice &choice, SWanted &wanted)
+{
+	std::map<const NLMTLDOC::SPanoplyEntry *, SScan>::const_iterator found = m_Scans.find(texture.Entry.get());
+	if (found == m_Scans.end())
+		return;
+	const SScan &scan = found->second;
+	std::map<QString, int>::const_iterator at = scan.Index.find(key);
+	if (at == scan.Index.end())
+	{
+		if (scan.More)
+			wanted.Note = QString("Whether the build gets to this texture cannot be told: its folders hold more than %1 textures, and the editor reads the first %1.")
+			                  .arg(NLMTLDOC::PanoplyBuildFiles);
+		return;
+	}
+	const int index = at->second;
+	const NLMTLDOC::SPanoplyStop &stop = scan.Stop;
+	if (stop.StopAt >= 0 && stop.StopAt < index)
+	{
+		wanted.Error = QString("The build stops at '%1', before this texture: %2 This texture gets no colors from that build; the game has none, or those of an earlier build.")
+		                   .arg(QDir::toNativeSeparators(scan.Files[stop.StopAt]), stop.Reason);
+		return;
+	}
+	if (stop.UnknownFrom >= 0 && stop.UnknownFrom < index)
+		wanted.Note = QString("Whether the build gets to this texture cannot be told: at '%1', before it, %2")
+		                  .arg(QDir::toNativeSeparators(scan.Files[stop.UnknownFrom]), stop.UnknownReason);
+	// a file the build writes later under the name of this texture's variant: the game has that one
+	std::map<QString, std::vector<SLater>>::const_iterator later = scan.Later.find(key);
+	if (later == scan.Later.end())
+		return;
+	QString over;
+	for (const SLater &file : later->second)
+	{
+		// the build stops before it
+		if (file.Index >= 0 && stop.StopAt >= 0 && stop.StopAt < file.Index)
+			continue;
+		const NLMTLDOC::STexturePanoply other = NLMTLDOC::texturePanoplyOfEntry(file.Entry, file.File, file.DividedBy2, m_Listings);
+		NLMTLDOC::SPanoplyVariantJob job;
+		QString error;
+		if (!other.covered() || !NLMTLDOC::makePanoplyVariantJob(other, choice, job, error))
+			continue;
+		if (outputBase(job.FileName) == outputBase(wanted.Job.FileName) && QFileInfo(job.FileName).suffix() == QFileInfo(wanted.Job.FileName).suffix())
+			over = file.File;
+	}
+	if (!over.isEmpty())
+		wanted.Note += (wanted.Note.isEmpty() ? QString() : QString(" "))
+		    + QString("The build writes %1 again after this texture, from '%2': the game has those colors, unless the build stops before it.")
+		          .arg(wanted.Job.FileName, QDir::toNativeSeparators(over));
+}
+
+CPanoplyView::SScan CPanoplyView::scanPanoply(const SJob &job)
+{
+	SScan scan;
+	bool more = false;
+	const std::vector<NLMTLDOC::SPanoplyBuildFile> order = NLMTLDOC::panoplyBuildOrder(*job.Entry, more);
+	scan.More = more;
+	for (size_t i = 0; i < order.size(); ++i)
+	{
+		scan.Index[keyOf(order[i].File)] = (int)i;
+		scan.Files.push_back(order[i].File);
+	}
+	int until = 0;
+	for (const QString &key : job.SceneKeys)
+	{
+		std::map<QString, int>::const_iterator at = scan.Index.find(key);
+		if (at != scan.Index.end())
+			until = std::max(until, at->second);
+	}
+	scan.Until = until;
+	scan.Stop = NLMTLDOC::findPanoplyStop(job.Entry, order, until);
+	// the files the build of the project writes after each texture of the scene with its name: later in this panoply,
+	// then in the later panoplies of the project, which write into the same folder
+	std::vector<SLater> after;
+	bool past = false;
+	for (const std::shared_ptr<const NLMTLDOC::SPanoplyEntry> &entry : job.Settings->Entries)
+	{
+		if (entry == job.Entry)
+		{
+			past = true;
+			continue;
+		}
+		if (!past || entry->Project != job.Entry->Project || !entry->Built || !entry->Usable)
+			continue;
+		bool laterMore = false;
+		for (const NLMTLDOC::SPanoplyBuildFile &file : NLMTLDOC::panoplyBuildOrder(*entry, laterMore))
+		{
+			SLater later;
+			later.File = file.File;
+			later.DividedBy2 = file.DividedBy2;
+			later.Entry = entry;
+			after.push_back(later);
+		}
+	}
+	for (const QString &key : job.SceneKeys)
+	{
+		std::map<QString, int>::const_iterator at = scan.Index.find(key);
+		if (at == scan.Index.end())
+			continue;
+		const QString base = outputBase(order[at->second].File);
+		std::vector<SLater> list;
+		for (size_t i = at->second + 1; i < order.size(); ++i)
+		{
+			if (outputBase(order[i].File) != base)
+				continue;
+			SLater later;
+			later.File = order[i].File;
+			later.DividedBy2 = order[i].DividedBy2;
+			later.Entry = job.Entry;
+			later.Index = (int)i;
+			list.push_back(later);
+		}
+		for (const SLater &later : after)
+		{
+			if (outputBase(later.File) == base)
+				list.push_back(later);
+		}
+		if (!list.empty())
+			scan.Later[key] = list;
+	}
+	return scan;
+}
+
+void CPanoplyView::onScan(const QString &key, const NLMTLDOC::SPanoplyEntry *entry, const SScan &scan)
+{
+	m_Queued.erase(key);
+	// a scan of settings read since is dropped
+	bool current = false;
+	if (m_Settings)
+	{
+		for (const std::shared_ptr<const NLMTLDOC::SPanoplyEntry> &e : m_Settings->Entries)
+			current = current || e.get() == entry;
+	}
+	if (current)
+		m_Scans[entry] = scan;
+	rebuildWanted();
+}
+
 void CPanoplyView::run()
 {
 	for (;;)
@@ -397,6 +584,29 @@ void CPanoplyView::run()
 			job = m_Queue.front();
 			m_Queue.pop_front();
 			m_RunningKey = job.Key;
+		}
+		if (job.Entry)
+		{
+			SScan scan;
+			try
+			{
+				scan = scanPanoply(job);
+			}
+			catch (const std::bad_alloc &)
+			{
+				scan = SScan();
+				scan.Stop.UnknownFrom = 0;
+				scan.Stop.UnknownReason = "there is not enough memory to read the textures of its panoply.";
+			}
+			const QString key = job.Key;
+			const NLMTLDOC::SPanoplyEntry *entry = job.Entry.get();
+			QMetaObject::invokeMethod(
+			    this, [this, key, entry, scan]() { onScan(key, entry, scan); }, Qt::QueuedConnection);
+			{
+				std::lock_guard<std::mutex> lock(m_Mutex);
+				m_RunningKey.clear();
+			}
+			continue;
 		}
 		std::shared_ptr<NLMISC::CBitmap> picture(new NLMISC::CBitmap());
 		QString error;
@@ -500,6 +710,9 @@ std::vector<CPanoplyView::STexture> CPanoplyView::textures() const
 		STexture t;
 		t.File = texture.Texture;
 		t.Note = texture.Note;
+		std::map<QString, SWanted>::const_iterator noted = m_Wanted.find(key);
+		if (noted != m_Wanted.end() && !noted->second.Note.isEmpty())
+			t.Note += (t.Note.isEmpty() ? QString() : QString(" ")) + noted->second.Note;
 		if (!texture.covered())
 		{
 			t.Reason = texture.Problem;
@@ -604,6 +817,9 @@ QString CPanoplyView::textureNote(const QString &file) const
 	}
 	if (!note.isEmpty() && !texture.Note.isEmpty())
 		note += " " + texture.Note;
+	std::map<QString, SWanted>::const_iterator noted = m_Wanted.find(key);
+	if (!note.isEmpty() && noted != m_Wanted.end() && !noted->second.Note.isEmpty())
+		note += " " + noted->second.Note;
 	return note;
 }
 

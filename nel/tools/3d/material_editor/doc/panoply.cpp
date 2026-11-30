@@ -912,6 +912,8 @@ QString cleanAbsolute(const QString &path)
 	return clean;
 }
 
+void findMasks(const std::shared_ptr<const SPanoplyEntry> &taken, const std::string &fileName, CPanoplyListings &listings, STexturePanoply &result);
+
 Qt::CaseSensitivity fileCase()
 {
 #ifdef Q_OS_WIN
@@ -1525,6 +1527,24 @@ STexturePanoply texturePanoply(const SPanoplySettings &settings, const QString &
 		result.Note = QString("Several panoplies take its folder: the game gets the colors of the last one, %1.").arg(taken->Source);
 	result.Entry = taken;
 	result.DividedBy2 = dividedBy2;
+	findMasks(taken, fileName, listings, result);
+	return result;
+}
+
+STexturePanoply texturePanoplyOfEntry(const std::shared_ptr<const SPanoplyEntry> &entry, const QString &texturePath, bool dividedBy2, CPanoplyListings &listings)
+{
+	STexturePanoply result;
+	result.Texture = texturePath;
+	result.Entry = entry;
+	result.DividedBy2 = dividedBy2;
+	findMasks(entry, QFileInfo(texturePath).fileName().toUtf8().constData(), listings, result);
+	return result;
+}
+
+namespace {
+
+void findMasks(const std::shared_ptr<const SPanoplyEntry> &taken, const std::string &fileName, CPanoplyListings &listings, STexturePanoply &result)
+{
 	for (size_t k = 0; k < taken->Config.Masks.size(); ++k)
 	{
 		const QString mask = QString::fromUtf8(NLPANOPLY::maskFileName(fileName, taken->Config.Masks[k].MaskExt).c_str());
@@ -1543,7 +1563,7 @@ STexturePanoply texturePanoply(const SPanoplySettings &settings, const QString &
 			result.Problem = QString("The mask %1 is in %2 in several letter cases (%3): which one the panoply takes depends on the system.").arg(mask, taken->MaskFolder, found.join(", "));
 			result.Entry.reset();
 			result.Masks.clear();
-			return result;
+			return;
 		}
 #else
 		// CPath looks the name up in lower case, then as given
@@ -1559,7 +1579,43 @@ STexturePanoply texturePanoply(const SPanoplySettings &settings, const QString &
 		entryMask.File = taken->MaskFolder + "/" + file;
 		result.Masks.push_back(entryMask);
 	}
-	return result;
+}
+
+} // namespace
+
+std::vector<SPanoplyBuildFile> panoplyBuildOrder(const SPanoplyEntry &entry, bool &more)
+{
+	more = false;
+	std::vector<SPanoplyBuildFile> order;
+	if (entry.TextureFolder.isEmpty())
+		return order;
+	for (int d4 = 0; d4 < 2; ++d4)
+	{
+		const QString folder = d4 ? entry.TextureFolder + "/" + QString::fromLatin1(NLPANOPLY::DivideBy2Folder) : entry.TextureFolder;
+		// panoply_maker takes the folder's files sorted by their paths (CPath::getPathContent): by the bytes of the names
+		std::vector<std::pair<QByteArray, QString>> files;
+		for (const QString &name : QDir(folder).entryList(QDir::Files | QDir::Hidden | QDir::System))
+		{
+			const QByteArray bytes = name.toUtf8();
+			const std::string extension = "." + NLMISC::toLowerAscii(NLMISC::CFile::getExtension(std::string(bytes.constData())));
+			if (std::find(entry.Config.BitmapExtensions.begin(), entry.Config.BitmapExtensions.end(), extension) != entry.Config.BitmapExtensions.end())
+				files.push_back(std::make_pair(bytes, folder + "/" + name));
+		}
+		std::sort(files.begin(), files.end());
+		for (const std::pair<QByteArray, QString> &file : files)
+		{
+			if ((int)order.size() >= PanoplyBuildFiles)
+			{
+				more = true;
+				return order;
+			}
+			SPanoplyBuildFile buildFile;
+			buildFile.File = file.second;
+			buildFile.DividedBy2 = d4 != 0;
+			order.push_back(buildFile);
+		}
+	}
+	return order;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1618,9 +1674,12 @@ namespace {
 /// What becomes of the build when panoply_maker cannot make the colors of a texture: it ends there.
 const char *s_MakerEnds = " panoply_maker ends on this texture: the textures of its folder after it get no colors from the build either.";
 
-bool readPicture(const QString &path, bool mask, NLMISC::CBitmap &bitmap, QString &error, uint8 *depth = nullptr)
+/// tooLarge: the picture is larger than the editor reads, which the build may read.
+bool readPicture(const QString &path, bool mask, NLMISC::CBitmap &bitmap, QString &error, uint8 *depth = nullptr, bool *tooLarge = nullptr)
 {
 	QByteArray bytes;
+	if (tooLarge)
+		*tooLarge = QFileInfo(path).size() > PanoplyPictureBytes;
 	if (!readBounded(path, PanoplyPictureBytes, bytes, error))
 		return false;
 	NLMISC::CMemStream stream(true);
@@ -1630,6 +1689,21 @@ bool readPicture(const QString &path, bool mask, NLMISC::CBitmap &bitmap, QStrin
 	if (!bitmap.loadUntrusted(stream, PanoplyPictureSide))
 	{
 		error = QString("'%1' is not a picture NeL reads, or it is larger than %2 pixels a side.").arg(path).arg(PanoplyPictureSide);
+		if (tooLarge)
+		{
+			NLMISC::CMemStream header(true);
+			header.fill((const uint8 *)bytes.constData(), (uint32)bytes.size());
+			uint32 width = 0, height = 0;
+			try
+			{
+				NLMISC::CBitmap::loadSize(header, width, height);
+			}
+			catch (const std::exception &)
+			{
+				width = height = 0;
+			}
+			*tooLarge = width > (uint32)PanoplyPictureSide || height > (uint32)PanoplyPictureSide;
+		}
 		return false;
 	}
 	if (depth)
@@ -1693,41 +1767,137 @@ bool asWritten(NLMISC::CBitmap &variant, uint8 depth, bool png, const QString &t
 	return true;
 }
 
+/// The texture and the masks of a variant read as panoply_maker reads them; false with the reason where it stops
+/// (tooLarge: at a picture larger than the editor reads, which the build may read). Without depth the texture is read
+/// once (a picture that CBitmap::loadUntrusted reads has a depth).
+bool readInputs(const QString &texture, const std::vector<QString> &maskFiles, NLMISC::CBitmap &source, std::vector<NLMISC::CBitmap> &masks, uint8 *depth,
+    QString &error, bool *tooLarge)
+{
+	uint8 read = 0;
+	const bool ok = readPicture(texture, false, source, error, depth ? &read : nullptr, tooLarge);
+	if (depth)
+		*depth = read;
+	if (!ok || (depth && read == 0))
+	{
+		if (ok)
+			error = QString("'%1' is not a picture NeL reads.").arg(texture);
+		return false;
+	}
+	NLPANOPLY::prepareSource(source);
+	masks.assign(maskFiles.size(), NLMISC::CBitmap());
+	for (size_t i = 0; i < maskFiles.size(); ++i)
+	{
+		if (!readPicture(maskFiles[i], true, masks[i], error, nullptr, tooLarge))
+			return false;
+		if (masks[i].getWidth() != source.getWidth() || masks[i].getHeight() != source.getHeight())
+		{
+			error = QString("The mask '%1' is %2 x %3 pixels and its texture %4 x %5: make the mask the size of the texture.")
+			            .arg(maskFiles[i])
+			            .arg(masks[i].getWidth())
+			            .arg(masks[i].getHeight())
+			            .arg(source.getWidth())
+			            .arg(source.getHeight());
+			return false;
+		}
+	}
+	return true;
+}
+
 } // namespace
+
+SPanoplyStop findPanoplyStop(const std::shared_ptr<const SPanoplyEntry> &entry, const std::vector<SPanoplyBuildFile> &order, int until)
+{
+	QElapsedTimer timer;
+	timer.start();
+	SPanoplyStop stop;
+	CPanoplyListings listings;
+	qint64 bytes = 0;
+	const int end = std::min(until, (int)order.size());
+	for (int i = 0; i < end; ++i)
+	{
+		const SPanoplyBuildFile &file = order[i];
+		const auto unknownAt = [&stop, i](const QString &reason) {
+			if (stop.UnknownFrom < 0)
+			{
+				stop.UnknownFrom = i;
+				stop.UnknownReason = reason;
+			}
+		};
+		const STexturePanoply texture = texturePanoplyOfEntry(entry, file.File, file.DividedBy2, listings);
+		if (!texture.covered())
+		{
+			// a mask in several letter cases: which one the build takes depends on the system
+			unknownAt(texture.Problem);
+			continue;
+		}
+		QString reason;
+		for (const STexturePanoply::SMask &mask : texture.Masks)
+		{
+			const NLPANOPLY::CColorMask &colors = entry->Config.Masks[mask.Index];
+			if (colors.CMs.empty())
+			{
+				reason = QString("The panoply of %1 defines no color of the mask %2.").arg(entry->Source, QString::fromStdString(colors.MaskExt));
+				break;
+			}
+		}
+		if (reason.isEmpty())
+		{
+			std::vector<QString> maskFiles;
+			qint64 size = QFileInfo(file.File).size();
+			for (const STexturePanoply::SMask &mask : texture.Masks)
+			{
+				maskFiles.push_back(mask.File);
+				size += QFileInfo(mask.File).size();
+			}
+			if (bytes + size > PanoplyScanBytes)
+			{
+				unknownAt(QString("the textures and masks before it hold more than %1 MiB, more than the editor reads to tell where the build stops.").arg(PanoplyScanBytes / (1024 * 1024)));
+				break;
+			}
+			bytes += size;
+			NLMISC::CBitmap source;
+			std::vector<NLMISC::CBitmap> masks;
+			bool tooLarge = false;
+			bool ok = false;
+			try
+			{
+				ok = readInputs(file.File, maskFiles, source, masks, nullptr, reason, &tooLarge);
+			}
+			catch (const std::bad_alloc &)
+			{
+				tooLarge = true;
+				reason = QString("there is not enough memory to read '%1'.").arg(file.File);
+			}
+			if (ok)
+				continue;
+			if (tooLarge)
+			{
+				unknownAt(reason);
+				continue;
+			}
+		}
+		stop.StopAt = i;
+		stop.Reason = reason;
+		break;
+	}
+	stop.Ms = timer.elapsed();
+	return stop;
+}
 
 bool computePanoplyVariant(const SPanoplyVariantJob &job, NLMISC::CBitmap &result, QString &error)
 {
 	NLMISC::CBitmap source;
+	std::vector<NLMISC::CBitmap> masks;
 	uint8 depth = 0;
-	if (!readPicture(job.Texture, false, source, error, &depth) || depth == 0)
+	if (!readInputs(job.Texture, job.MaskFiles, source, masks, &depth, error, nullptr))
 	{
-		if (depth == 0 && error.isEmpty())
-			error = QString("'%1' is not a picture NeL reads.").arg(job.Texture);
 		error += QString::fromLatin1(s_MakerEnds);
 		return false;
 	}
-	NLPANOPLY::prepareSource(source);
-	std::vector<NLMISC::CBitmap> masks(job.MaskFiles.size());
 	std::vector<const NLMISC::CBitmap *> maskPointers;
 	std::vector<const NLPANOPLY::CColorModifier *> modifiers;
 	for (size_t i = 0; i < job.MaskFiles.size(); ++i)
 	{
-		if (!readPicture(job.MaskFiles[i], true, masks[i], error))
-		{
-			error += QString::fromLatin1(s_MakerEnds);
-			return false;
-		}
-		if (masks[i].getWidth() != source.getWidth() || masks[i].getHeight() != source.getHeight())
-		{
-			error = QString("The mask '%1' is %2 x %3 pixels and its texture %4 x %5: make the mask the size of the texture.%6")
-			            .arg(job.MaskFiles[i])
-			            .arg(masks[i].getWidth())
-			            .arg(masks[i].getHeight())
-			            .arg(source.getWidth())
-			            .arg(source.getHeight())
-			            .arg(QString::fromLatin1(s_MakerEnds));
-			return false;
-		}
 		maskPointers.push_back(&masks[i]);
 		modifiers.push_back(&job.Modifiers[i]);
 	}

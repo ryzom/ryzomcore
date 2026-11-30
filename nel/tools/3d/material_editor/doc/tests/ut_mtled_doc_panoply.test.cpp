@@ -1391,6 +1391,95 @@ TEST(CUTMtledDocPanoply, theVariantsOfEveryFormatAreThoseOfTheBuild)
 #endif
 }
 
+TEST(CUTMtledDocPanoply, theBuildStopsWherePanoplyMakerStops)
+{
+#ifndef MTLED_PANOPLY_MAKER_EXE
+	GTEST_SKIP() << "panoply_maker is not built (it needs squish)";
+#else
+	MTLEDTEST::CScratchDir scratch("mtled_panoply_stop");
+	const QString work = QString::fromStdString(scratch.dir());
+	const QString textures = work + "textures", masks = work + "masks";
+	const int size = 16;
+	// in the order of their names' bytes (Z before a, which no file system's own order gives); then the d4 folder
+	writeFile(textures + "/Z.tga", tgaPicture(size, 24, false, 1));
+	writeFile(masks + "/Z_user.tga", tgaPicture(size, 24, false, 2));
+	writeFile(textures + "/a.tga", tgaPicture(size, 24, false, 3));
+	writeFile(masks + "/a_user.tga", tgaPicture(size, 24, false, 4));
+	writeFile(textures + "/b.tga", tgaPicture(size, 24, false, 5));
+	writeFile(masks + "/b_user.tga", tgaPicture(size * 2, 24, false, 6));
+	writeFile(textures + "/c.tga", tgaPicture(size, 24, false, 7));
+	writeFile(masks + "/c_user.tga", tgaPicture(size, 24, false, 8));
+	writeFile(textures + "/d4/e.tga", tgaPicture(size, 24, false, 9));
+	writeFile(textures + "/notes.txt", "x");
+	const QByteArray config = "mask_extensions = { \"user\" };\nbitmap_extensions = { \"tga\" };\noutput_format = \"tga\";\n"
+	                          "user_hues = { 30 };\nuser_lightness = { 0 };\nuser_saturations = { 0 };\nuser_luminosities = { 0 };\nuser_constrasts = { 0 };\n"
+	                          "user_color_id = { \"U1\" };\n";
+	std::vector<SPanoplyConfigFile> files(1);
+	files[0].Name = "c.cfg";
+	files[0].Text = config;
+	std::shared_ptr<SPanoplyEntry> entry(new SPanoplyEntry());
+	QString error;
+	ASSERT_TRUE(parsePanoplyConfig(files, entry->Config, error)) << error.toStdString();
+	entry->Source = "test";
+	entry->TextureFolder = QDir::cleanPath(textures);
+	entry->MaskFolder = QDir::cleanPath(masks);
+	entry->Usable = true;
+
+	bool more = false;
+	const std::vector<SPanoplyBuildFile> order = panoplyBuildOrder(*entry, more);
+	EXPECT_FALSE(more);
+	QStringList names;
+	for (const SPanoplyBuildFile &file : order)
+		names << QFileInfo(file.File).fileName() + (file.DividedBy2 ? " (d4)" : "");
+	EXPECT_EQ(names, QStringList() << "Z.tga" << "a.tga" << "b.tga" << "c.tga" << "e.tga (d4)");
+	// the mask of b is twice its size: the build stops there, c and e get nothing
+	const SPanoplyStop stop = findPanoplyStop(entry, order, (int)order.size());
+	EXPECT_EQ(stop.StopAt, 2);
+	EXPECT_TRUE(stop.Reason.contains("make the mask the size of the texture")) << stop.Reason.toStdString();
+	EXPECT_EQ(stop.UnknownFrom, -1);
+	// before b, nothing to tell
+	EXPECT_EQ(findPanoplyStop(entry, order, 2).StopAt, -1);
+
+	// what panoply_maker makes of the folder
+	const QString out = work + "out";
+	for (const QString &dir : { out + "/map", out + "/hls", out + "/cache" })
+		QDir().mkpath(dir);
+	QByteArray cfg = "\n// CURRENT PANOPLY CONFIGURATION\n\n";
+	cfg += "input_path = \"" + textures.toUtf8() + "\";\nadditionnal_paths = \"" + masks.toUtf8() + "\";\noutput_path = \"" + (out + "/map").toUtf8()
+	    + "\";\nhls_info_path = \"" + (out + "/hls").toUtf8() + "\";\ncache_path = \"" + (out + "/cache").toUtf8() + "\";\n\n";
+	cfg += config;
+	writeFile(out + "/current_panoply.cfg", cfg);
+	QProcess maker;
+	maker.setWorkingDirectory(out);
+	maker.setProcessChannelMode(QProcess::MergedChannels);
+	maker.start(QString::fromUtf8(MTLED_PANOPLY_MAKER_EXE), QStringList() << out + "/current_panoply.cfg");
+	ASSERT_TRUE(maker.waitForStarted(30000));
+	ASSERT_TRUE(maker.waitForFinished(300000));
+	EXPECT_NE(maker.exitCode(), 0);
+	EXPECT_TRUE(QFileInfo::exists(out + "/map/Z_U1.tga"));
+	EXPECT_TRUE(QFileInfo::exists(out + "/map/a_U1.tga"));
+	EXPECT_FALSE(QFileInfo::exists(out + "/map/b_U1.tga"));
+	EXPECT_FALSE(QFileInfo::exists(out + "/map/c_U1.tga"));
+	EXPECT_FALSE(QFileInfo::exists(out + "/map/e_U1.tga"));
+
+	// a picture larger than the editor reads: whether the build gets past it cannot be told, the stop after it is
+	// found all the same
+	QByteArray large(18, '\0');
+	large[2] = 2;
+	large[12] = (char)(9000 & 0xff);
+	large[13] = (char)(9000 >> 8);
+	large[14] = 1;
+	large[16] = 24;
+	writeFile(textures + "/Y.tga", large);
+	const std::vector<SPanoplyBuildFile> withLarge = panoplyBuildOrder(*entry, more);
+	ASSERT_EQ(QFileInfo(withLarge[0].File).fileName(), QString("Y.tga"));
+	const SPanoplyStop unknown = findPanoplyStop(entry, withLarge, (int)withLarge.size());
+	EXPECT_EQ(unknown.UnknownFrom, 0);
+	EXPECT_TRUE(unknown.UnknownReason.contains("larger than 8192 pixels a side")) << unknown.UnknownReason.toStdString();
+	EXPECT_EQ(unknown.StopAt, 3);
+#endif
+}
+
 TEST(CUTMtledDocPanoply, theRealWorkspace)
 {
 	const std::string graphicsDir = MTLEDTEST::graphicsDir();
@@ -1423,4 +1512,19 @@ TEST(CUTMtledDocPanoply, theRealWorkspace)
 	// a texture of the folder without masks is written as it is; one of another folder is no panoply texture
 	EXPECT_TRUE(texturePanoply(settings, graphics + "/stuff/tryker/agents/_textures/actors/spec_base.png", listings).covered());
 	EXPECT_FALSE(texturePanoply(settings, graphics + "/stuff/fyros/agents/_textures/actors/lead_maps/x.png", listings).covered());
+	// where the build of the fyros panoply stops before the armor: the textures before it in its order read
+	bool more = false;
+	const std::vector<SPanoplyBuildFile> order = panoplyBuildOrder(*hand.Entry, more);
+	int until = -1;
+	for (size_t i = 0; i < order.size(); ++i)
+	{
+		if (QFileInfo(order[i].File).fileName() == "fy_hom_armor01_hand_c1.png")
+			until = (int)i;
+	}
+	ASSERT_GE(until, 0);
+	const SPanoplyStop stop = findPanoplyStop(hand.Entry, order, until);
+	std::cout << order.size() << " textures in the order of the fyros panoply, " << until << " before the armor's hand read in " << stop.Ms << " ms: "
+	          << (stop.StopAt < 0 ? std::string("the build goes on") : stop.Reason.toStdString()) << std::endl;
+	EXPECT_EQ(stop.StopAt, -1) << stop.Reason.toStdString();
+	EXPECT_EQ(stop.UnknownFrom, -1) << stop.UnknownReason.toStdString();
 }
