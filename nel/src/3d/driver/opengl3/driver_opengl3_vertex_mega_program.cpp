@@ -350,6 +350,11 @@ void megaVPGenerate(std::string &result, bool fogOrPpl, bool hwClip, bool tableU
 	ss << std::endl;
 
 	ss << "  gl_Position = modelViewProjection * nlPos;" << std::endl;
+	// OpenGL ES takes the size of a point from the vertex program alone, undefined when it writes none (ANGLE then draws
+	// no point, and the one-point occlusion test of a flare passed no sample). A desktop context takes it from its state,
+	// 1, unless GL_PROGRAM_POINT_SIZE is on, which the driver never turns on: the same size.
+	if (linked)
+		ss << "  gl_PointSize = 1.0;" << std::endl;
 	ss << std::endl;
 
 	// Eye-space position (always needed: lighting, texgen, clip, fog)
