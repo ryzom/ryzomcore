@@ -834,6 +834,18 @@ bool CDriverGL3::setupDisplay()
 	// GL_ARB_separate_shader_objects) has nothing else to draw with: the display is refused.
 	m_CombinedProgramError.clear();
 	m_CombinedProgramName.clear();
+	// IDriver::DiagnosticPerMaterialPrograms: the display draws with the programs generated for each material, as a
+	// reference of what the combined ones draw; nothing failed, so nothing is said but that
+	if (m_Diagnostics & DiagnosticPerMaterialPrograms)
+	{
+		if (m_SupportSSO)
+		{
+			m_UseMegaShaders = false;
+			nlinfo("3D: the display draws with the programs generated for each material, as the diagnostics of the driver ask");
+		}
+		else
+			nlinfo("3D: the diagnostics of the driver ask for the programs generated for each material, which need separable programs: the display draws with the combined ones");
+	}
 	if (m_UseMegaShaders)
 	{
 		const char *failed = nullptr;
@@ -2289,8 +2301,12 @@ void CDriverGL3::displayBench (class NLMISC::CLog *log)
 // ***************************************************************************
 uint32 CDriverGL3::setDiagnostics(uint32 options)
 {
-	const uint32 supported = DiagnosticDebugOutput | DiagnosticAllPrograms | DiagnosticProgramSources | DiagnosticNoSeparablePrograms
+	uint32 supported = DiagnosticDebugOutput | DiagnosticAllPrograms | DiagnosticProgramSources | DiagnosticNoSeparablePrograms
 	    | DiagnosticFailCombinedVertexProgram | DiagnosticFailLinkedProgram;
+#ifndef USE_OPENGLES3
+	// the programs generated for each material are separable GLSL 3.30 programs, which OpenGL ES has not
+	supported |= DiagnosticPerMaterialPrograms;
+#endif
 	m_Diagnostics = options & supported;
 	return supported;
 }

@@ -1657,7 +1657,10 @@ public:
 		DiagnosticFewerLights = 0x40,
 		/// For tests of the paths of a lesser device: the driver draws without pixel shaders, as a build with
 		/// NL_DISABLE_HARDWARE_PIXEL_SHADER does (Direct3D)
-		DiagnosticNoPixelShaders = 0x80
+		DiagnosticNoPixelShaders = 0x80,
+		/// The display draws with the programs that the driver generates for each material instead of its combined
+		/// ones, as a reference of the same definition (OpenGL 3 on a desktop context with separable programs)
+		DiagnosticPerMaterialPrograms = 0x100
 	};
 	/** Sets the diagnostic options (TDiagnostic bits). Call it before setDisplay(): they take effect when the
 	  * display is set. Returns the options the driver has, the others are ignored.
