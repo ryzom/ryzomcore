@@ -36,6 +36,7 @@
 
 #include <nel/misc/common.h>
 #include <nel/misc/debug.h>
+#include <nel/misc/mutex.h>
 
 namespace NLMTL {
 
@@ -748,10 +749,18 @@ private:
 	}
 };
 
+// Built on the first use, which may come from two threads at once: a function-local static is not
+// initialised safely by a C++03 compiler, so the catalogue is built under the lock and published only
+// when it is complete. The mutex is a namespace-scope object, constructed before main.
+NLMISC::CMutex s_CatalogueMutex;
+const CCatalogue *s_Catalogue = nullptr;
+
 const CCatalogue &catalogue()
 {
-	static CCatalogue s_Catalogue;
-	return s_Catalogue;
+	NLMISC::CAutoMutex<NLMISC::CMutex> lock(s_CatalogueMutex);
+	if (!s_Catalogue)
+		s_Catalogue = new CCatalogue();
+	return *s_Catalogue;
 }
 
 } /* anonymous namespace */

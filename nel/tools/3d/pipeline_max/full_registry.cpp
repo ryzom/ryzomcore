@@ -27,6 +27,8 @@
 #include <nel/misc/types_nl.h>
 #include "full_registry.h"
 
+#include <nel/misc/mutex.h>
+
 // Project includes
 #include "scene_class_registry.h"
 #include "builtin/builtin.h"
@@ -38,19 +40,30 @@
 namespace PIPELINE {
 namespace MAX {
 
+namespace {
+
+// The first use may come from two threads at once (two documents loaded in threads of their own): the
+// registry is filled under the lock and published only when every class is in it. The mutex is a
+// namespace-scope object, constructed before main, so it exists before any thread asks.
+NLMISC::CMutex s_RegistryMutex;
+CSceneClassRegistry *s_Registry = nullptr;
+
+} /* anonymous namespace */
+
 CSceneClassRegistry *fullSceneClassRegistry()
 {
-	static CSceneClassRegistry *registry = nullptr;
-	if (!registry)
+	NLMISC::CAutoMutex<NLMISC::CMutex> lock(s_RegistryMutex);
+	if (!s_Registry)
 	{
-		registry = new CSceneClassRegistry();
+		CSceneClassRegistry *registry = new CSceneClassRegistry();
 		BUILTIN::CBuiltin::registerClasses(registry);
 		UPDATE1::CUpdate1::registerClasses(registry);
 		EPOLY::CEPoly::registerClasses(registry);
 		BIPED::CBiped::registerClasses(registry);
 		NELPATCH::CNelPatch::registerClasses(registry);
+		s_Registry = registry;
 	}
-	return registry;
+	return s_Registry;
 }
 
 } /* namespace MAX */
