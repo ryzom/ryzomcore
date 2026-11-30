@@ -520,6 +520,14 @@ void CDriverGL3::getLightColors(uint slot, NLMISC::CRGBAF &ambient, NLMISC::CRGB
 }
 
 // ***************************************************************************
+uint CDriverGL3::drawNumPerPixelLights() const
+{
+	// The lights that setLights gives to be lit per pixel are lights of the table mode: the user lights, which
+	// setLight and enableLight set up once the mode is left, are lit per vertex, as before the mode
+	return _LightTableMode ? _NumPerPixelLights : 0;
+}
+
+// ***************************************************************************
 bool CDriverGL3::drawLightAttenuationInFactors() const
 {
 	// The lightmap light and the user lights are entries with the attenuation they are lit with

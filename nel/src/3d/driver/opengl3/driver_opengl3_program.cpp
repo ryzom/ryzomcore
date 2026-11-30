@@ -1620,7 +1620,7 @@ bool CDriverGL3::setupBuiltinVertexProgram(CVertexProgram *effectiveVP, CPixelPr
 
 	// Set canonical PPL count — single source of truth for all paths
 	{
-		uint8 numPpl = (uint8)(m_ProgramSupportsPPL ? _NumPerPixelLights : 0);
+		uint8 numPpl = (uint8)(m_ProgramSupportsPPL ? drawNumPerPixelLights() : 0);
 		if (m_VPBuiltinCurrent.NumPerPixelLights != numPpl)
 		{
 			m_VPBuiltinCurrent.NumPerPixelLights = numPpl;
@@ -2888,7 +2888,7 @@ bool CDriverGL3::setupUserLinkedPrograms(CVertexProgram *vpProg, CPixelProgram *
 		m_ProgramSupportsPPL = m_ProgramSupportsPPL && vpProg->features().SupportPPL;
 
 	{
-		uint8 numPpl = (uint8)(m_ProgramSupportsPPL ? _NumPerPixelLights : 0);
+		uint8 numPpl = (uint8)(m_ProgramSupportsPPL ? drawNumPerPixelLights() : 0);
 		if (m_VPBuiltinCurrent.NumPerPixelLights != numPpl)
 		{
 			m_VPBuiltinCurrent.NumPerPixelLights = numPpl;
@@ -3461,7 +3461,7 @@ bool CDriverGL3::setupMegaLinkedPrograms()
 	// PPL support: mega VP+PP always supports PPL, no user programs to check
 	m_ProgramSupportsPPL = true;
 	{
-		uint8 numPpl = (uint8)_NumPerPixelLights;
+		uint8 numPpl = (uint8)drawNumPerPixelLights();
 		if (m_VPBuiltinCurrent.NumPerPixelLights != numPpl)
 		{
 			m_VPBuiltinCurrent.NumPerPixelLights = numPpl;

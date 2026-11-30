@@ -1523,6 +1523,31 @@ void testStateAfterLightmap(CDriverIT<D> &)
 	checkRenderTarget(drv, D, "render_target_after_lightmap");
 }
 
+// The lights that setLights gives to be lit per pixel are lights of the light table mode: the user lights that are set
+// up after it, with the mode left, are lit as they were before it
+template <TTestDriver D>
+void testStateAfterLightTable(CDriverIT<D> &)
+{
+	IDriver *drv = CDriverIT<D>::s_Driver->driver();
+	const CMaterialCase *lit = nullptr, *table = nullptr;
+	for (uint c = 0; c < s_NumMaterialCases; ++c)
+	{
+		if (strcmp(s_MaterialCases[c].Name, "lit_all_specular") == 0)
+			lit = &s_MaterialCases[c];
+		if (strcmp(s_MaterialCases[c].Name, "table_lights_pixel") == 0)
+			table = &s_MaterialCases[c];
+	}
+	ASSERT_TRUE(lit && table);
+	CBitmap before, between, after;
+	renderMaterialCase(drv, *lit, before);
+	renderMaterialCase(drv, *table, between);
+	renderMaterialCase(drv, *lit, after);
+	savePicture(after, toString("%s_lit_after_light_table.tga", testDriverName(D)));
+	const int difference = differenceOverShare(before, after, 0.0);
+	std::cout << "  " << lit->Name << " after " << table->Name << " differs from it before by " << difference << std::endl;
+	EXPECT_EQ(difference, 0) << lit->Name << " is lit otherwise after the lights of a light table were lit per pixel";
+}
+
 // ***************************************************************************
 // Compressed textures (DXTC): a block of one colour each
 
@@ -3322,6 +3347,7 @@ NL_DRIVER_TEST(states, testStates)
 NL_DRIVER_TEST(streamedVertices, testStreamedVertices)
 NL_DRIVER_TEST(antiAlias, testAntiAlias)
 NL_DRIVER_TEST(stateAfterLightmap, testStateAfterLightmap)
+NL_DRIVER_TEST(stateAfterLightTable, testStateAfterLightTable)
 NL_DRIVER_TEST(viewSetup, testViewSetup)
 NL_DRIVER_TEST(windTree, testWindTree)
 NL_DRIVER_TEST(engineVertexPrograms, testEngineVertexPrograms)
