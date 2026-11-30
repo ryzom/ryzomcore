@@ -91,6 +91,7 @@
 #include "../../../pipeline_max/builtin/bitmap_tex.h"
 #include "../../../pipeline_max/builtin/control_on_off.h"
 #include "../../../pipeline_max/builtin/nel_mtl.h"
+#include "../../../pipeline_max/builtin/nel_multi_bitmap.h"
 #include "../../../pipeline_max/builtin/std_mat_2.h"
 #include "../../../pipeline_max/builtin/texmap_container.h"
 #include "../../../pipeline_max_export_shape/material_build.h"
@@ -953,6 +954,133 @@ TEST_F(CUTMtledDocMaxSave, TexturePath)
 	}
 	expectExportMatches(doc);
 	expectUndoAllGivesOriginal(doc, original);
+}
+
+namespace {
+
+/// The bitmap the Standard material under a NeL material shows for a slot that is not the slot's texmap itself but a
+/// copy of it with the same placement (older scripts mirrored the slots so), NULL when there is none
+PIPELINE::MAX::BUILTIN::CBitmapTex *delegateCopy(PIPELINE::MAX::CMaxDocument &d, uint32 index, uint slot)
+{
+	using namespace PIPELINE::MAX::BUILTIN;
+	PIPELINE::MAX::SScriptClassDef def;
+	std::string err;
+	if (!CNelMaterial::definition(*d.config(), def, err)) return nullptr;
+	CNelMaterial *mtl = dynamic_cast<CNelMaterial *>(d.scene()->container()->getByStorageIndex(index));
+	if (!mtl || !mtl->standardDelegate()) return nullptr;
+	PIPELINE::MAX::CSceneClass *texmap = mtl->texture(def, slot, err);
+	CNelMultiBitmap *multi = dynamic_cast<CNelMultiBitmap *>(texmap);
+	CBitmapTex *own = multi ? multi->bitmap() : dynamic_cast<CBitmapTex *>(texmap);
+	CStdMat2 *del = mtl->standardDelegate();
+	CReferenceMaker *texmaps = del->nbReferences() > 1 ? dynamic_cast<CReferenceMaker *>(del->getReference(1)) : nullptr;
+	for (uint r = 0; own && texmaps && r < texmaps->nbReferences(); ++r)
+		if (CBitmapTex *copy = dynamic_cast<CBitmapTex *>(texmaps->getReference(r)))
+			if (copy != own && copy->placement() == own->placement()) return copy;
+	return nullptr;
+}
+
+} // namespace
+
+// A texmap whose placement is named by one of its own parameter blocks, and shared with the copy of it the Standard
+// material under the NeL material shows (cp_hof_select.max: every NeL Multi Bitmap slot of the characters): its file
+// names and its placement are written, only objects of the edited material change, and a file the copy shows follows
+// the slot, so that the modelling program's viewport shows the slot's texture
+TEST_F(CUTMtledDocMaxSave, ATexmapSharedWithinItsMaterialIsEdited)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, "interfaces/anims_max/cp_hof_select.max", copy);
+	ASSERT_TRUE(doc);
+	CMaxBackend *backend = maxBackend(doc);
+	const std::vector<uint8> original = bytesOf(copy);
+	const std::string originalCopy = copy + ".orig";
+	ASSERT_TRUE(copyTo(copy, originalCopy));
+	// a Multi Bitmap slot the Standard delegate shows through a copy
+	TNodeId id = NoNode;
+	uint slot = 0;
+	uint32 index = 0;
+	{
+		PIPELINE::MAX::CMaxDocument d;
+		std::string err;
+		ASSERT_TRUE(d.load(copy, err)) << err;
+		const std::vector<TNodeId> ids = doc->nodeIds();
+		for (size_t i = 0; i < ids.size() && id == NoNode; ++i)
+		{
+			if (doc->node(ids[i])->kind() != NodeNel || !backend->storageIndex(ids[i], index)) continue;
+			for (uint s = 0; s < 2 && id == NoNode; ++s)
+				if (doc->node(ids[i])->params().Slots[s].Kind == TexMapMultiBitmap && delegateCopy(d, index, s))
+				{
+					id = ids[i];
+					slot = s;
+				}
+		}
+	}
+	ASSERT_NE(NoNode, id) << "no NeL Multi Bitmap slot shown through a copy";
+	QString why;
+	const CParamKey file1(textureParam(slot), TexFieldMultiFile1), preview(textureParam(slot), TexFieldFile), offset(textureParam(slot), TexFieldUOffset);
+	ASSERT_TRUE(backend->paramWritable(id, file1, &why)) << why.toStdString();
+	ASSERT_TRUE(backend->paramWritable(id, preview, &why)) << why.toStdString();
+	ASSERT_TRUE(backend->paramWritable(id, offset, &why)) << why.toStdString();
+	ASSERT_TRUE(doc->setParam(id, file1, CParamValue::fromString("e1_set1.tga"), 0, &why)) << why.toStdString();
+	ASSERT_TRUE(doc->setParam(id, preview, CParamValue::fromString("R:\\graphics\\e1_test\\e1_preview.tga"), 0, &why)) << why.toStdString();
+	ASSERT_TRUE(doc->setParam(id, offset, CParamValue::fromFloat(0.25f), 0, &why)) << why.toStdString();
+	expectSaveOk(doc);
+	std::set<uint32> edited;
+	edited.insert(index);
+	expectLocal(originalCopy, copy, edited);
+	expectReloadEquals(doc);
+	{
+		PIPELINE::MAX::CMaxDocument d;
+		std::string err, path;
+		ASSERT_TRUE(d.load(copy, err)) << err;
+		PIPELINE::MAX::BUILTIN::CBitmapTex *shown = delegateCopy(d, index, slot);
+		ASSERT_TRUE(shown) << "the copy shares the placement still";
+		ASSERT_TRUE(shown->path(path, err)) << err;
+		EXPECT_EQ("R:\\graphics\\e1_test\\e1_preview.tga", path) << "the copy the delegate shows follows the file of the slot";
+	}
+	expectUndoAllGivesOriginal(doc, original);
+	session.close(doc);
+}
+
+// The refusals that stay: a texmap another NeL material uses, one the Texmaps of another Standard material uses, one a
+// Map Extender modifier uses
+TEST_F(CUTMtledDocMaxSave, ATexmapSharedWithAnotherObjectIsRefused)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	struct SCase
+	{
+		const char *File;
+		const char *User;
+	};
+	const SCase cases[] = { { "landscape/ligo/jungle/max/zonematerial-foret-18_village_a.max", "is also used by NeL Material" },
+		{ "stuff/fyros/city/newpositionville/fy_city.max", "is also used by Texmaps" },
+		{ "stuff/zorai/agents/actors/female/zo_hof_armor01.max", "also used by Map Extender" } };
+	for (const SCase &c : cases)
+	{
+		SCOPED_TRACE(c.File);
+		CDocument *doc = session.open(QString::fromStdString(m_Graphics + c.File), OpenBlocking);
+		ASSERT_TRUE(doc && doc->isLoaded());
+		CMaxBackend *backend = maxBackend(doc);
+		uint refused = 0;
+		const std::vector<TNodeId> ids = doc->nodeIds();
+		for (size_t i = 0; i < ids.size(); ++i)
+		{
+			if (doc->node(ids[i])->kind() != NodeNel) continue;
+			for (uint s = 0; s < NumTextureSlots; ++s)
+			{
+				const TTexMapKind kind = doc->node(ids[i])->params().Slots[s].Kind;
+				if (kind != TexMapBitmap && kind != TexMapMultiBitmap) continue;
+				QString why;
+				if (!backend->paramWritable(ids[i], CParamKey(textureParam(s), kind == TexMapBitmap ? TexFieldFile : TexFieldMultiFile1), &why)
+				    && why.contains(c.User))
+					++refused;
+			}
+		}
+		EXPECT_GT(refused, 0u);
+		session.close(doc);
+	}
 }
 
 TEST_F(CUTMtledDocMaxSave, MultiBitmapNamesAndTheAsciiRule)

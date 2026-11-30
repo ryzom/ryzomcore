@@ -88,6 +88,7 @@ class CReferenceMaker;
 class CParamBlock2;
 class CNelMaterial;
 class CStdMat2;
+class CBitmapTex;
 }
 }
 }
@@ -211,9 +212,15 @@ private:
 	PIPELINE::MAX::BUILTIN::CNelMaterial *nelMaterial(uint32 index) const;
 	/// The material's Standard delegate (reference 0), NULL when it is none
 	PIPELINE::MAX::BUILTIN::CStdMat2 *delegateOf(uint32 index) const;
-	/// The objects an in-place edit of the slot's texmap writes, and whether only that slot (and the
-	/// maps of the material's own Standard delegate) uses them.
+	/// Whether only that slot (and the maps of the material's own Standard delegate) uses the slot's texmap.
 	bool slotExclusive(uint32 index, uint slot, std::string &reason) const;
+	/// Whether an in-place edit of the slot's texmap changes nothing outside the material: the objects it writes
+	/// (the placement and its block and controllers with placement, the bitmap's block and the NeL Multi Bitmap's file
+	/// names without) are used by no other object than their owner, another part of the same texmap, or a copy of the
+	/// texmap the material's own Standard delegate shows with the same placement (copies receives those, for the
+	/// edit to keep them in step).
+	bool partsExclusive(uint32 index, uint slot, bool placement, std::vector<PIPELINE::MAX::BUILTIN::CBitmapTex *> &copies,
+	    std::string &reason) const;
 	bool fieldWritable(uint32 index, uint slot, NLMTL::TTexField field, std::string &reason) const;
 	bool writeSlot(uint32 index, uint slot, const NLMTL::CTextureSlot &before, const NLMTL::CTextureSlot &after, bool apply,
 	    std::vector<std::string> &problems, std::vector<std::string> &notes);
