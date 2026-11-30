@@ -87,7 +87,8 @@ struct CMeshUtilsSettings
 
 	// Per mesh of the assimp scene (CMeshUtilsNode::Meshes), the material index the build gives it instead of its
 	// own; -1, or a mesh past the end, keeps its own. For a tool that changes the materials of a model before it
-	// writes them into the file (the material editor); empty for the exporters.
+	// writes them into the file (the material editor); empty for the exporters. buildScene stops on an index that
+	// names no material of the import, or on a mesh the scene has not.
 	std::vector<sint> MeshMaterials;
 
 	// Relative Directories
@@ -199,6 +200,12 @@ struct CMeshUtilsShape
 	NLMISC::CMatrix LocalMatrix;
 	NLMISC::CMatrix WorldMatrix;
 	std::vector<CMeshUtilsShapeSlot> Slots;
+	sint Node; ///< the node it is built from, an index in CMeshUtilsScene::nodes() (-1 when that has none)
+
+	CMeshUtilsShape()
+	    : Node(-1)
+	{
+	}
 };
 
 /// A node with meshes that gives no shape.
@@ -312,6 +319,15 @@ public:
 	const std::vector<CMeshUtilsLight> &lights() const;
 	/// After importScene: the nodes of the scene (CMeshUtilsNode).
 	const std::vector<CMeshUtilsNode> &nodes() const;
+	/// After importScene: the number of materials of the import, and per material its index in the "materials"
+	/// array of a glTF model file paired with the import (-1 when it has none there, as the default material assimp
+	/// adds); empty when the file is not paired (modelFileUnpaired) or not read. A glTF import holds only the
+	/// materials its primitives use, in the order it meets them, so its material indices change with the file.
+	uint numImportedMaterials() const;
+	const std::vector<sint> &fileMaterialIndices() const;
+	/// Between importScene and buildScene: the materials the build gives the meshes instead of their own
+	/// (CMeshUtilsSettings::MeshMaterials), for a caller that maps its materials onto those of this import.
+	void setMeshMaterials(const std::vector<sint> &meshMaterials);
 
 	/// After buildScene.
 	const std::vector<CMeshUtilsMaterial> &materials() const;

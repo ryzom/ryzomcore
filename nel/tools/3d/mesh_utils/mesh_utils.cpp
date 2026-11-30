@@ -357,6 +357,7 @@ struct CMeshUtilsScene::CImpl
 	std::vector<CMeshUtilsShape> Shapes;
 	std::vector<CMeshUtilsLight> Lights;
 	std::vector<CMeshUtilsNode> Nodes;
+	std::map<const aiNode *, uint> NodeIndex; ///< the assimp node of each of Nodes
 
 	CImpl()
 	    : Context(Settings)
@@ -416,8 +417,25 @@ const std::vector<CMeshUtilsNode> &CMeshUtilsScene::nodes() const
 	return m_Impl->Nodes;
 }
 
+uint CMeshUtilsScene::numImportedMaterials() const
+{
+	const aiScene *scene = m_Impl->Context.InternalScene;
+	return scene ? scene->mNumMaterials : 0;
+}
+
+const std::vector<sint> &CMeshUtilsScene::fileMaterialIndices() const
+{
+	return m_Impl->Context.ModelFileMaterialIndex;
+}
+
+void CMeshUtilsScene::setMeshMaterials(const std::vector<sint> &meshMaterials)
+{
+	m_Impl->Settings.MeshMaterials = meshMaterials;
+}
+
 /// The nodes of the scene as data, in pre-order (CMeshUtilsNode); parent is the index of the parent in nodes, -1
-static void collectNodes(const CMeshUtilsContext &context, const aiNode *node, sint parent, std::vector<CMeshUtilsNode> &nodes)
+static bool collectNodes(const CMeshUtilsContext &context, const aiNode *node, sint parent, std::vector<CMeshUtilsNode> &nodes,
+    std::map<const aiNode *, uint> &index, std::string &error)
 {
 	const aiScene *scene = context.InternalScene;
 	const bool root = node == scene->mRootNode;
@@ -431,8 +449,14 @@ static void collectNodes(const CMeshUtilsContext &context, const aiNode *node, s
 		n.Parent = parent;
 		for (uint m = 0; m < node->mNumMeshes; ++m)
 		{
+			if (node->mMeshes[m] >= scene->mNumMeshes)
+			{
+				error = NLMISC::toString("The node '%s' of the import of '%s' names mesh %u, and the scene has %u meshes", n.Name.c_str(),
+				    context.Settings.SourceFilePath.c_str(), node->mMeshes[m], scene->mNumMeshes);
+				return false;
+			}
 			n.Meshes.push_back(node->mMeshes[m]);
-			n.MeshMaterials.push_back(node->mMeshes[m] < scene->mNumMeshes ? scene->mMeshes[node->mMeshes[m]]->mMaterialIndex : 0);
+			n.MeshMaterials.push_back(scene->mMeshes[node->mMeshes[m]]->mMaterialIndex);
 		}
 		for (uint l = 0; l < scene->mNumLights && node->mName.length; ++l)
 			n.Light = n.Light || scene->mLights[l]->mName == node->mName;
@@ -450,10 +474,13 @@ static void collectNodes(const CMeshUtilsContext &context, const aiNode *node, s
 		self = (sint)nodes.size();
 		if (parent >= 0)
 			nodes[parent].Children.push_back((uint)self);
+		index[node] = (uint)self;
 		nodes.push_back(n);
 	}
 	for (uint i = 0; i < node->mNumChildren; ++i)
-		collectNodes(context, node->mChildren[i], self, nodes);
+		if (!collectNodes(context, node->mChildren[i], self, nodes, index, error))
+			return false;
+	return true;
 }
 
 const std::vector<CMeshUtilsMaterial> &CMeshUtilsScene::materials() const
@@ -791,7 +818,12 @@ bool importScene(CMeshUtilsScene &meshUtilsScene, const CMeshUtilsSettings &sett
 
 	// the tree, for a caller that shows it
 	impl.Nodes.clear();
-	collectNodes(context, scene->mRootNode, -1, impl.Nodes);
+	impl.NodeIndex.clear();
+	if (!collectNodes(context, scene->mRootNode, -1, impl.Nodes, impl.NodeIndex, impl.Error))
+	{
+		tlerror(context.ToolLogger, settings.SourceFilePath.c_str(), "%s", impl.Error.c_str());
+		return false;
+	}
 
 	impl.Imported = true;
 	return true;
@@ -807,6 +839,9 @@ static void addBuiltShape(CMeshUtilsScene::CImpl &impl, const std::string &name,
 	CMeshUtilsShape &shape = impl.Shapes.back();
 	shape.Name = name;
 	shape.Shape = nodeContext.Shape;
+	std::map<const aiNode *, uint>::const_iterator node = impl.NodeIndex.find(nodeContext.InternalNode);
+	if (node != impl.NodeIndex.end())
+		shape.Node = (sint)node->second;
 	shape.LocalMatrix = convMatrix(nodeContext.InternalNode->mTransformation);
 	aiMatrix4x4 world = nodeContext.InternalNode->mTransformation;
 	for (const aiNode *parent = nodeContext.InternalNode->mParent; parent; parent = parent->mParent)
@@ -836,6 +871,20 @@ bool buildScene(CMeshUtilsScene &meshUtilsScene)
 		return false;
 	}
 	CMeshUtilsContext &context = impl.Context;
+
+	// The materials a caller gives the meshes name meshes and materials of this import
+	const std::vector<sint> &overrides = impl.Settings.MeshMaterials;
+	for (uint m = 0; m < overrides.size(); ++m)
+	{
+		if (overrides[m] < 0)
+			continue;
+		if (m >= context.InternalScene->mNumMeshes || (uint)overrides[m] >= context.InternalScene->mNumMaterials)
+		{
+			impl.Error = NLMISC::toString("Mesh %u of the import of '%s' is to take material %d, and the import has %u meshes and %u materials", m,
+			    impl.Settings.SourceFilePath.c_str(), overrides[m], context.InternalScene->mNumMeshes, context.InternalScene->mNumMaterials);
+			return false;
+		}
+	}
 
 	// First import materials
 	context.BuildMessages.clear();
