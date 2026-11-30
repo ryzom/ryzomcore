@@ -182,11 +182,45 @@ public:
 	  */
 	virtual void			updateWaitingInstances(double systemTimeEllapsed) = 0;
 
+	/** The kinds of animation that the time of animate() moves, a flag each: animate() takes a combination of them. A
+	 *	kind left out of a call stands still until a call names it again, and goes on from where it stood then.
+	 */
+	enum TAnimateFlag
+	{
+		/// Flares fading in and out as they come into view and leave it (the turn of a flare that fades is part of it)
+		AnimateFlares = 0x01,
+		/// Shadow maps fading in and out as their casters come and go (the shadow distance, the casters on screen)
+		AnimateShadowFades = 0x02,
+		/// Particle systems: their step. What a system draws at random in each frame, unless its particles keep it, still
+		/// changes from frame to frame while they are left out, as when the time given does not move
+		AnimateParticles = 0x04,
+		/// Water surfaces (the scroll of their maps) and the waves of the wave makers
+		AnimateWater = 0x08,
+		/// What the wind moves: meshes with the wind tree vertex program, the vegetables of landscapes
+		AnimateWind = 0x10,
+		/// Shapes that play their animation by themselves (CMeshBase::getAutoAnim): the scene sets the time of their
+		/// channel mixer from the time of this kind. Left out, the mixers of the automatic animation set stand still,
+		/// and a mixer an application gave the instance (registerToChannelMixer) keeps the time the application sets.
+		AnimateAutoAnimations = 0x20,
+		/// The animated lightmaps of the automatic animation set, and the point lights of instance groups that follow them
+		AnimateLightmaps = 0x40,
+		/// Remanence trails: their samples, how they unroll and roll up
+		AnimateTrails = 0x80,
+		/// Every kind: what animate(time) moves
+		AnimateAll = 0xff
+	};
 
 	/**
-	 *	Set the animation time for lightmap and Particle System animation.
+	 *	Set the animation time for lightmap and Particle System animation: animate(time, AnimateAll).
 	 */
 	virtual	void			animate (TGlobalAnimationTime time) =0;
+
+	/** Animates the kinds of animation that flags names (TAnimateFlag) by the time since the last call, and holds the
+	 *	others still: a kind left out of a call has an elapsed time of 0, and its time does not move. A kind named again
+	 *	goes on from where it stood, by the time since the last call, whatever kinds that call named: the time it
+	 *	stood still is not made up. Each call is a frame of the scene, whatever it names.
+	 */
+	virtual void animate(TGlobalAnimationTime time, uint32 flags) = 0;
 
 	//@}
 

@@ -150,6 +150,15 @@ CScene::CScene(bool bSmallScene) : LightTrav(bSmallScene)
 	_EllapsedTime = 0 ;
 	_RealTime = 0 ;
 	_FirstAnimateCall = true ;
+	nlctassert(UScene::AnimateAll == (1 << NumAnimateKinds) - 1);
+	for (uint kind = 0; kind < NumAnimateKinds; ++kind)
+	{
+		m_AnimateEllapsedTime[kind] = 0.f;
+		m_AnimateCurrentTime[kind] = 0.0;
+	}
+	m_AnimateFlags = UScene::AnimateAll;
+	m_LightmapTime = 0.0;
+	m_LightmapTimeOffset = 0.0;
 
 	_LightingSystemEnabled= false;
 	_CoarseMeshLightingUpdate= 50;
@@ -416,7 +425,11 @@ void	CScene::endPartRender(bool keepTrav)
 
 	// Ensure nothing animates on subsequent renders (but keep for stereo second eye)
 	if (!keepTrav)
+	{
 		_EllapsedTime = 0.f;
+		for (uint kind = 0; kind < NumAnimateKinds; ++kind)
+			m_AnimateEllapsedTime[kind] = 0.f;
+	}
 
 	/*
 	uint64 total = PSStatsRegisterPSModelObserver +
@@ -687,7 +700,7 @@ void	CScene::renderPart(UScene::TRenderPart rp, bool	doHrcPass, bool doTrav, boo
 		// Animate particles once per frame (_RequestParticlesAnimate is set in animate(), cleared after use)
 		if (_RequestParticlesAnimate)
 		{
-			_ParticleSystemManager.processAnimate(_EllapsedTime);
+			_ParticleSystemManager.processAnimate(getEllapsedTime(UScene::AnimateParticles));
 			_RequestParticlesAnimate = false;
 		}
 
@@ -893,9 +906,16 @@ void CScene::deleteInstance(CTransformShape *pTrfmShp)
 // ***************************************************************************
 void CScene::animate( TGlobalAnimationTime atTime )
 {
+	animate(atTime, UScene::AnimateAll);
+}
+
+// ***************************************************************************
+void CScene::animate(TGlobalAnimationTime atTime, uint32 flags)
+{
 	++_FrameId;
 
 	// todo hulud remove
+	const bool firstCall = _FirstAnimateCall;
 	if (_FirstAnimateCall)
 	{
 		_InitTime = atTime;
@@ -903,6 +923,8 @@ void CScene::animate( TGlobalAnimationTime atTime )
 		// dummy value for first frame
 		_EllapsedTime = 0.01f ;
 		_FirstAnimateCall = false ;
+		// the animated lightmaps start at the time of the first call, named or not
+		m_LightmapTime = atTime;
 	}
 	else
 	{
@@ -913,9 +935,33 @@ void CScene::animate( TGlobalAnimationTime atTime )
 		_EllapsedTime = fabsf(_EllapsedTime);
 		_RealTime = atTime ;
 		_CurrentTime += _EllapsedTime;
+		// the animated lightmaps take the time given less the time they were left out: left out, they stand still and
+		// the offset grows with the time given
+		if (flags & UScene::AnimateLightmaps)
+			m_LightmapTime = atTime - m_LightmapTimeOffset;
+		else
+			m_LightmapTimeOffset = atTime - m_LightmapTime;
 	}
 
-	_LMAnimsAuto.animate( atTime );
+	// Each kind of animation takes the ellapsed time of this call, or stands still. A kind named again after it was
+	// left out takes the time since the last call, as the others do: the time it stood still is not made up (a
+	// particle system would leap ahead by all of it at once).
+	m_AnimateFlags = flags;
+	for (uint kind = 0; kind < NumAnimateKinds; ++kind)
+	{
+		if (flags & (1u << kind))
+		{
+			m_AnimateEllapsedTime[kind] = _EllapsedTime;
+			if (!firstCall)
+				m_AnimateCurrentTime[kind] += _EllapsedTime;
+		}
+		else
+		{
+			m_AnimateEllapsedTime[kind] = 0.f;
+		}
+	}
+
+	_LMAnimsAuto.animate(m_LightmapTime);
 
 	// Change PointLightFactors of all pointLights in registered Igs.
 	//----------------

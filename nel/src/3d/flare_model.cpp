@@ -324,7 +324,7 @@ void	CFlareModel::traverseRender()
 			}
 			else
 			{
-				_Intensity[flareContext] -= 1.f / p * (float)_Scene->getEllapsedTime() * (float) _NumFrameForOcclusionQuery[flareContext];
+				_Intensity[flareContext] -= 1.f / p * (float)_Scene->getEllapsedTime(UScene::AnimateFlares) * (float)_NumFrameForOcclusionQuery[flareContext];
 				if (_Intensity[flareContext] < visibilityRatio)
 				{
 					_Intensity[flareContext] = visibilityRatio;
@@ -342,7 +342,7 @@ void	CFlareModel::traverseRender()
 			else
 			{
 				//nlwarning("num frame = %d, currFrame = %d, ", (int) _NumFrameForOcclusionQuery[flareContext], (int) currFrame);
-				_Intensity[flareContext] += 1.f / p * (float)_Scene->getEllapsedTime() * (float) _NumFrameForOcclusionQuery[flareContext];
+				_Intensity[flareContext] += 1.f / p * (float)_Scene->getEllapsedTime(UScene::AnimateFlares) * (float)_NumFrameForOcclusionQuery[flareContext];
 				if (_Intensity[flareContext] > visibilityRatio)
 				{
 					_Intensity[flareContext] = visibilityRatio;
