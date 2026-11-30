@@ -2251,9 +2251,21 @@ public:
 	// The first internal effect that failed, and why, in the words of the refusal of the display
 	std::string m_InternalEffectError;
 	bool m_InternalEffectNotCreated;
+	// The first internal effect that failed has techniques with pixel shaders only, and the driver has them disabled
+	bool m_InternalEffectNoTechniqueWithoutPixelShader;
 	// What made the last effect fail in activeShader (its creation or its techniques), and whether it was its creation
 	std::string m_LastEffectError;
 	bool m_LastEffectNotCreated;
+	bool m_LastEffectNoTechniqueWithoutPixelShader;
+	// The materials whose effect the device has not that were said to fail (bits of TAbsentEffect), for the display
+	uint32 m_AbsentEffectWarned;
+	enum TAbsentEffect
+	{
+		AbsentCloudEffect = 1,
+		AbsentWaterEffect = 2
+	};
+	/// Says once for the display that a material of the cloud or water shader is drawn without its effect, and fails
+	void warnAbsentEffect(TAbsentEffect effect, const char *what);
 	// While the internal effects are created: a failure is said once, by the refusal of the display
 	bool m_QuietEffectErrors;
 	void releaseInternalShaders();

@@ -175,6 +175,9 @@ CDriverD3D::CDriverD3D()
 	m_Diagnostics = 0;
 	m_LastEffectNotCreated = false;
 	m_InternalEffectNotCreated = false;
+	m_InternalEffectNoTechniqueWithoutPixelShader = false;
+	m_LastEffectNoTechniqueWithoutPixelShader = false;
+	m_AbsentEffectWarned = 0;
 	m_QuietEffectErrors = false;
 	_CurrentMode.Width = 640;
 	_CurrentMode.Height = 480;
@@ -1642,6 +1645,13 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 		}
 	}
 
+	// Without pixel shaders: in a build with NL_DISABLE_HARDWARE_PIXEL_SHADER, or for the diagnostics of the driver
+#ifdef NL_DISABLE_HARDWARE_PIXEL_SHADER
+	_DisableHardwarePixelShader = true;
+#else
+	_DisableHardwarePixelShader = (m_Diagnostics & DiagnosticNoPixelShaders) != 0;
+#endif
+
 	// Check some caps
 	D3DCAPS9 caps;
 	if (_DeviceInterface->GetDeviceCaps(&caps) == D3D_OK)
@@ -1711,6 +1721,17 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 	_PixelProgramVersion = _DisableHardwareVertexProgram ? 0x0000 : caps.PixelShaderVersion & 0xffff;
 	nldebug("Pixel Program Version: %i.%i", (uint32)((_PixelProgramVersion & 0xFF00) >> 8), (uint32)(_PixelProgramVersion & 0xFF));
 	_PixelProgram = _PixelProgramVersion >= 0x0101;
+	if (_DisableHardwarePixelShader)
+	{
+		// The driver draws without pixel shaders: the materials of the normal shader emulate their texture
+		// environments with the fixed function stages (two of them, see below), the internal effects draw with their
+		// techniques that have no pixel shader (validateShader), and the clouds and the water, whose effects have
+		// none such, are drawn by the scene without them (supportCloudRenderSinglePass, supportWaterShader)
+		_PixelProgramVersion = 0;
+		_PixelProgram = false;
+		_PixelShaderVersion = 0;
+		nlinfo("D3D: the driver draws without pixel shaders (NL_DISABLE_HARDWARE_PIXEL_SHADER, or the diagnostics of the driver)");
+	}
 	_MaxVerticesByVertexBufferHard = caps.MaxVertexIndex;
 	_MaxLight = caps.MaxActiveLights;
 
@@ -1771,7 +1792,11 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 		// d3dx9_42.dll and d3dx9_43.dll load the effect compiler from a DLL of its own when it is first needed;
 		// the versions before them have it built in.
 		std::string remedy;
-		if (m_InternalEffectNotCreated)
+		if (m_InternalEffectNoTechniqueWithoutPixelShader)
+		{
+			remedy = "build the driver without NL_DISABLE_HARDWARE_PIXEL_SHADER, or use another 3D driver";
+		}
+		else if (m_InternalEffectNotCreated)
 		{
 #if defined(D3DX_SDK_VERSION) && (D3DX_SDK_VERSION >= 42)
 			remedy = NLMISC::toString("d3dx9_%d.dll compiles the effects with D3DCompiler_%d.dll, which the DirectX end-user runtime installs: "

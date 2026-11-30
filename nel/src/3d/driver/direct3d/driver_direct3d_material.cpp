@@ -1165,7 +1165,13 @@ bool CDriverD3D::setupMaterial(CMaterial &mat)
 			{
 				H_AUTO_D3D(CDriverD3D_setupMaterial_setupCloudShader)
 				// clang-format off
-				// the effect is there where the scene draws clouds with it (initInternalShaders)
+				// the effect is there where the scene draws clouds with it (initInternalShaders): without it, the draw
+				// fails before an effect that was never set up is asked for
+				if (!supportCloudRenderSinglePass())
+				{
+					warnAbsentEffect(AbsentCloudEffect, "cloud");
+					return false;
+				}
 				if (!activeShader(&_ShaderCloud))
 					return false;
 				// clang-format on
@@ -1190,6 +1196,15 @@ bool CDriverD3D::setupMaterial(CMaterial &mat)
 		case CMaterial::Water:
 			{
 				H_AUTO_D3D(CDriverD3D_setupMaterial_setupWaterShader)
+				// clang-format off
+				// the effects are there where the scene draws water with them (initInternalShaders): without them, the
+				// draw fails before an effect that was never set up is asked for
+				if (!supportWaterShader())
+				{
+					warnAbsentEffect(AbsentWaterEffect, "water");
+					return false;
+				}
+				// clang-format on
 				// Calculated reflectivity draws derive the blend alpha from
 				// the per-vertex reflectivity base + reflection luma (ps_2_0)
 				if (mat.isWaterCalcReflectivity())
@@ -2057,6 +2072,18 @@ void CDriverD3D::endMaterialMultiPass()
 {
 	H_AUTO_D3D(CDriver3D_endMaterialMultiPass);
 	endMultiPass ();
+}
+
+// ***************************************************************************
+
+void CDriverD3D::warnAbsentEffect(TAbsentEffect effect, const char *what)
+{
+	if (m_AbsentEffectWarned & effect)
+		return;
+	m_AbsentEffectWarned |= effect;
+	nlwarning("D3D: A material of the %s shader is drawn on a device that the driver has no %s effect for (it draws "
+	          "without pixel shaders): the draws of such materials fail. The scene draws without that shader there",
+	    what, what);
 }
 
 // ***************************************************************************

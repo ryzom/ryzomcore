@@ -1654,7 +1654,10 @@ public:
 		DiagnosticFailLinkedProgram = 0x20,
 		/// For tests of the paths of a lesser device: the driver does as on a device that lights three lights at a
 		/// time, fewer than the driver has slots for
-		DiagnosticFewerLights = 0x40
+		DiagnosticFewerLights = 0x40,
+		/// For tests of the paths of a lesser device: the driver draws without pixel shaders, as a build with
+		/// NL_DISABLE_HARDWARE_PIXEL_SHADER does (Direct3D)
+		DiagnosticNoPixelShaders = 0x80
 	};
 	/** Sets the diagnostic options (TDiagnostic bits). Call it before setDisplay(): they take effect when the
 	  * display is set. Returns the options the driver has, the others are ignored.

@@ -368,6 +368,21 @@ CShaderDrvInfosD3D::~CShaderDrvInfosD3D()
 
 // ***************************************************************************
 
+// Whether a pass of the technique has a pixel shader
+static bool techniqueHasPixelShader(ID3DXEffect *effect, D3DXHANDLE technique)
+{
+	D3DXTECHNIQUE_DESC desc;
+	if (effect->GetTechniqueDesc(technique, &desc) != D3D_OK)
+		return true;
+	for (UINT p = 0; p < desc.Passes; ++p)
+	{
+		D3DXPASS_DESC pass;
+		if (effect->GetPassDesc(effect->GetPass(technique, p), &pass) != D3D_OK || pass.pPixelShaderFunction)
+			return true;
+	}
+	return false;
+}
+
 // D3DX validates a technique by applying its passes over the current state of the device and asking the device
 // (ValidateDevice), and it writes the device itself while it does: the answer depends on what was drawn before,
 // and none of it goes through the state cache of the driver. So the technique is chosen once, when the effect is
@@ -394,12 +409,21 @@ bool CDriverD3D::validateShader(CD3DShaderFX *shader)
 			HRESULT hr = shaderInfo->Effect->FindNextValidTechnique(hCurrentTechnique, &hCurrentTechnique);
 			if (hr != D3D_OK || !hCurrentTechnique)
 			{
-				m_LastEffectError = NLMISC::toString("has no technique that this device can draw (FindNextValidTechnique 0x%x)", (uint)hr);
+				if (_DisableHardwarePixelShader)
+					m_LastEffectError = "has no technique without a pixel shader, and the driver draws without pixel shaders "
+					                    "(NL_DISABLE_HARDWARE_PIXEL_SHADER, or the diagnostics of the driver)";
+				else
+					m_LastEffectError = NLMISC::toString("has no technique that this device can draw (FindNextValidTechnique 0x%x)", (uint)hr);
 				m_LastEffectNotCreated = false;
+				m_LastEffectNoTechniqueWithoutPixelShader = _DisableHardwarePixelShader;
 				if (!m_QuietEffectErrors)
 					nlwarning("3D: The effect '%s' %s", shader->getName(), m_LastEffectError.c_str());
 				return false;
 			}
+
+			// without pixel shaders, a technique that has none
+			if (_DisableHardwarePixelShader && techniqueHasPixelShader(shaderInfo->Effect, hCurrentTechnique))
+				continue;
 
 			// Info
 
@@ -451,8 +475,7 @@ bool CDriverD3D::validateShader(CD3DShaderFX *shader)
 bool CDriverD3D::activeShader(CD3DShaderFX *shd)
 {
 	H_AUTO_D3D(CDriverD3D_activeShader)
-	if (_DisableHardwarePixelShader)
-		return false;
+	// (without pixel shaders, validateShader chooses a technique that has none)
 
 	// Clear current textures
 	_CurrentShaderTextures.clear();
@@ -516,6 +539,7 @@ bool CDriverD3D::activeShader(CD3DShaderFX *shd)
 				compiler.resize(lineEnd);
 			m_LastEffectError = NLMISC::toString("cannot be created (D3DXCreateEffect 0x%x%s%s)", (uint)hr, compiler.empty() ? "" : ": ", compiler.c_str());
 			m_LastEffectNotCreated = true;
+			m_LastEffectNoTechniqueWithoutPixelShader = false;
 			if (!m_QuietEffectErrors)
 			{
 				nlwarning("3D: The effect '%s' %s", shd->getName(), m_LastEffectError.c_str());
@@ -563,17 +587,18 @@ static bool setFX(CD3DShaderFX &s, const char *name, const char *prog, CDriverD3
 }
 
 // allOk is the result of the function that sets the effects up, m_InternalEffectError names the first that fails
-#define setFx(a, b, c)                                                                   \
-	{                                                                                    \
-		if (!setFX(a, b, c, this))                                                       \
-		{                                                                                \
-			allOk = false;                                                               \
-			if (m_InternalEffectError.empty())                                           \
-			{                                                                            \
-				m_InternalEffectError = std::string("'") + b + "' " + m_LastEffectError; \
-				m_InternalEffectNotCreated = m_LastEffectNotCreated;                     \
-			}                                                                            \
-		}                                                                                \
+#define setFx(a, b, c)                                                                                     \
+	{                                                                                                      \
+		if (!setFX(a, b, c, this))                                                                         \
+		{                                                                                                  \
+			allOk = false;                                                                                 \
+			if (m_InternalEffectError.empty())                                                             \
+			{                                                                                              \
+				m_InternalEffectError = std::string("'") + b + "' " + m_LastEffectError;                   \
+				m_InternalEffectNotCreated = m_LastEffectNotCreated;                                       \
+				m_InternalEffectNoTechniqueWithoutPixelShader = m_LastEffectNoTechniqueWithoutPixelShader; \
+			}                                                                                              \
+		}                                                                                                  \
 	}
 
 static const char *CloudFx =  
@@ -3542,6 +3567,8 @@ bool CDriverD3D::initInternalShaders()
 	bool allOk = true;
 	m_InternalEffectError.clear();
 	m_InternalEffectNotCreated = false;
+	m_InternalEffectNoTechniqueWithoutPixelShader = false;
+	m_AbsentEffectWarned = 0;
 	m_QuietEffectErrors = true;
 	setFx(_ShaderLightmap0,"lightmap0Fx", Lightmap0Fx);
 	setFx(_ShaderLightmap1,"lightmap1Fx", Lightmap1Fx);
@@ -3572,7 +3599,7 @@ bool CDriverD3D::initInternalShaders()
 	}
 	else
 	{
-		nlinfo("D3D: the cloud effect is not created, the device has no pixel shaders: the clouds are drawn in two passes");
+		nlinfo("D3D: the cloud effect is not created, the driver draws without pixel shaders: the clouds are drawn in two passes");
 	}
 	if (supportWaterShader())
 	{
@@ -3582,7 +3609,7 @@ bool CDriverD3D::initInternalShaders()
 		setFx(_ShaderWaterCalcDiffuse, "water_calc_diffuseFx", Water_calc_diffuseFx);
 	}
 	else
-		nlinfo("D3D: the water effects are not created, the device has no pixel shaders 1.1: the water is drawn without them");
+		nlinfo("D3D: the water effects are not created, the driver draws without pixel shaders 1.1: the water is drawn without them");
 	m_QuietEffectErrors = false;
 	return allOk;
 }
@@ -3659,7 +3686,10 @@ bool CDriverD3D::setShaderTexture (uint textureHandle, ITexture *texture, CFXCac
 
 void CDriverD3D::disableHardwareTextureShader()
 {
-	// cannot disable pixel shader under DX, because it crashes with lightmap
+	// The setting of the application (the DisableTextureShdr of the client) has never changed what this driver draws:
+	// it was left a no-op when the driver without pixel shaders crashed on the lightmaps. The driver draws without them
+	// in a build with NL_DISABLE_HARDWARE_PIXEL_SHADER, or for its diagnostics (IDriver::DiagnosticNoPixelShaders);
+	// to have the setting do so too is a change of what the players who have it see.
 	// => no-op
 	/*
 	_DisableHardwarePixelShader = true;

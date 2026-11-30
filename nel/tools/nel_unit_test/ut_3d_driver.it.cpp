@@ -2519,6 +2519,83 @@ void testReleaseWithLinkedPrograms(CDriverIT<D> &)
 	pp = nullptr;
 }
 
+// The Direct3D driver without pixel shaders (a build with NL_DISABLE_HARDWARE_PIXEL_SHADER, simulated through the
+// diagnostics of the driver): the lightmaps are drawn with the techniques of the effects that have no pixel shader, the
+// texture environments with the fixed function stages, and are held to the pictures of legacy OpenGL; a cloud
+// material, whose effect has a pixel shader, fails its draw with one warning. And the setting of the client that
+// disables the texture shaders (DisableTextureShdr) leaves what the driver draws as it is.
+template <TTestDriver D>
+void testNoPixelShaders(CDriverIT<D> &)
+{
+	if (D != TestDriverDirect3d)
+		GTEST_SKIP() << "the pixel shaders of the " << testDriverName(D) << " driver are not switched off";
+	std::string referenceReason;
+	const bool reference = casePictures(TestDriverOpenGl, referenceReason);
+	if (!reference)
+		GTEST_SKIP() << referenceReason;
+	const char *compared[] = { "lightmap_1", "lightmap_3_x2", "tex_modulate", "tex2_add", "tex2_mad", "lit_directional", "user_color" };
+	const uint comparedCount = sizeof(compared) / sizeof(compared[0]);
+	for (uint pass = 0; pass < 2; ++pass)
+	{
+		const bool noPixelShaders = pass == 0;
+		SCOPED_TRACE(noPixelShaders ? "without pixel shaders" : "with the texture shaders of the client disabled");
+		CTestDriver own;
+		own.DisableTextureShaders = !noPixelShaders;
+		std::string skip, error;
+		if (!own.open(D, s_Size, s_Size, skip, error, -1, noPixelShaders ? IDriver::DiagnosticNoPixelShaders : 0))
+		{
+			if (!skip.empty())
+				GTEST_SKIP() << skip;
+			FAIL() << error;
+		}
+		IDriver *drv = own.driver();
+		EXPECT_EQ(countLines(own.startupLog(), CLog::LOG_WARNING, nullptr), 0u) << formatLog(own.startupLog());
+		EXPECT_EQ(drv->supportCloudRenderSinglePass(), !noPixelShaders);
+		EXPECT_EQ(drv->supportWaterShader(), !noPixelShaders);
+		std::stringstream report;
+		for (uint k = 0; k < comparedCount; ++k)
+		{
+			const CMaterialCase *mc = nullptr;
+			for (uint m = 0; m < s_NumMaterialCases; ++m)
+				if (std::string(s_MaterialCases[m].Name) == compared[k])
+					mc = &s_MaterialCases[m];
+			ASSERT_TRUE(mc != nullptr) << compared[k];
+			CBitmap picture;
+			renderMaterialCase(drv, *mc, picture);
+			savePicture(picture, toString("%s_%s_%s.tga", testDriverName(D), noPixelShaders ? "no_ps" : "no_tex_shdr", mc->Name));
+			compareCase(D, *mc, picture, s_CasePictures[TestDriverOpenGl][mc->Name], testDriverName(TestDriverOpenGl), report);
+			// the setting of the client changes nothing: the pictures are those of the driver of the test
+			if (!noPixelShaders && s_CasePictures[D].count(mc->Name))
+				EXPECT_EQ(countDiffering(picture, s_CasePictures[D][mc->Name], 0), 0u) << mc->Name << ": the setting of the client changed the picture";
+		}
+		std::cout << report.str();
+		if (noPixelShaders)
+		{
+			// a cloud material: its effect is not there, the draw fails before it is asked for
+			CVertexBuffer vb;
+			CIndexBuffer ib;
+			buildRect(vb, ib, -1.f, -1.f, 1.f, 1.f, 0.f, 1, TestVertexUV0 | TestVertexUV1);
+			CMaterial cloud;
+			cloud.initUnlit();
+			cloud.setShader(CMaterial::Cloud);
+			cloud.setTexture(0, makeSolid(CRGBA::White));
+			cloud.setTexture(1, makeSolid(CRGBA::White));
+			const size_t logStart = own.log().size();
+			CBitmap picture;
+			for (uint frame = 0; frame < 2; ++frame)
+			{
+				beginFrame(drv);
+				setupFrontView(drv, s_Size, s_Size);
+				drawMesh(drv, vb, ib, cloud);
+				endFrame(drv, picture);
+			}
+			const std::vector<CLogCapture::CLine> lines = own.log().lines(logStart);
+			EXPECT_EQ(countLines(lines, CLog::LOG_WARNING, nullptr), 1u) << formatLog(lines);
+			EXPECT_EQ(countLines(lines, CLog::LOG_WARNING, "cloud shader"), 1u) << formatLog(lines);
+		}
+	}
+}
+
 // The lights of the device. A device that lights fewer lights at a time than the driver has slots (simulated through
 // the diagnostics of the driver) has the slots after them neither enabled nor left enabled; a device that is reset
 // is given the settings of its lights again, as it lost them.
@@ -2829,6 +2906,7 @@ NL_DRIVER_TEST(unlinkablePair, testUnlinkablePair)
 NL_DRIVER_TEST(releaseWithLinkedPrograms, testReleaseWithLinkedPrograms)
 NL_DRIVER_TEST(linkedVersionLines, testLinkedVersionLines)
 NL_DRIVER_TEST(deviceLights, testDeviceLights)
+NL_DRIVER_TEST(noPixelShaders, testNoPixelShaders)
 NL_DRIVER_TEST(readBack, testReadBack)
 NL_DRIVER_TEST(clipPlane, testClipPlane)
 NL_DRIVER_TEST(materialCases, testMaterialCases)
