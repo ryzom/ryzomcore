@@ -788,8 +788,10 @@ void CDriverGL3::computeLightMapInfos(const CMaterial &mat)
 		}
 	}
 
-	// Compute how many pass, according to driver caps.
-	_NLightMapPerPass = std::min(_Extensions.MaxFragmentTextureImageUnits, (GLint)IDRV_PROGRAM_MAXSAMPLERS) - 1;
+	// Three lightmaps a pass, as legacy OpenGL draws them with its four texture stages (CDriverGL::computeLightMapInfos)
+	// and Direct3D with its effects: the lightmaps of a pass, with the ambient of their compression, are summed up to
+	// white before the texture multiplies them, and the passes are added
+	_NLightMapPerPass = std::min(std::min(_Extensions.MaxFragmentTextureImageUnits, (GLint)IDRV_PROGRAM_MAXSAMPLERS), (GLint)IDRV_MAT_MAXTEXTURES) - 1;
 
 	// Number of pass.
 	_NLightMapPass = (_NLightMaps + _NLightMapPerPass - 1) / (_NLightMapPerPass);

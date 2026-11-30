@@ -682,11 +682,12 @@ void megaPPGenerate(std::string &result, bool fogOrPpl, int cube, bool specular,
 		ss << "      if (" << i << " < lastStage && (nlTextureActive & " << (1 << i) << ") != 0)" << std::endl;
 		ss << "        lmAccum += texel" << i << " * constant" << i << ";" << std::endl;
 	}
-	// Last stage is diffuse texture
+	// Last stage is diffuse texture. The lightmaps of the pass with the vertex lighting are summed up to white, as the
+	// texture stages of legacy OpenGL sum them
 	for (int i = 0; i < MEGA_PP_MAX_SAMPLERS; ++i)
 	{
 		ss << "      if (lastStage == " << i << ") {" << std::endl;
-		ss << "        fragColor.rgb = texel" << i << ".rgb * nlLightMapScale * (fragColor.rgb + lmAccum.rgb);" << std::endl;
+		ss << "        fragColor.rgb = texel" << i << ".rgb * nlLightMapScale * clamp(fragColor.rgb + lmAccum.rgb, 0.0, 1.0);" << std::endl;
 		ss << "        fragColor.a = texel" << i << ".a;" << std::endl;
 		ss << "      }" << std::endl;
 	}

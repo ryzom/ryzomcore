@@ -980,8 +980,8 @@ pixelshader three_stages_ps = asm									\n\
 	tex t1;															\n\
 	tex t2;															\n\
 	// multiply lightmap with factor, and add with LMCAmbient+DynamicLight term\n\
-	mad r0.xyz, c1, t1, v0;											\n\
-	mad r0.xyz, c2, t2, r0;											\n\
+	mad_sat r0.xyz, c1, t1, v0;											\n\
+	mad_sat r0.xyz, c2, t2, r0;											\n\
 	mul r0.xyz, r0, t0;												\n\
 	+mov r0.w, t0;													\n\
 };																	\n\
@@ -1082,8 +1082,8 @@ pixelshader three_stages_ps = asm									\n\
 	tex t1;															\n\
 	tex t2;															\n\
 	// multiply lightmap with factor, and add with LMCAmbient+DynamicLight term\n\
-	mad r0.xyz, c1, t1, v0;											\n\
-	mad r0.xyz, c2, t2, r0;											\n\
+	mad_sat r0.xyz, c1, t1, v0;											\n\
+	mad_sat r0.xyz, c2, t2, r0;											\n\
 	mul r0.xyz, r0, t0;												\n\
 	+mov r0.w, t0;													\n\
 };																	\n\
@@ -1188,8 +1188,8 @@ pixelshader three_stages_ps = asm									\n\
 	tex t1;															\n\
 	tex t2;															\n\
 	// multiply lightmap with factor, and add with LMCAmbient+DynamicLight term\n\
-	mad r0.xyz, c1, t1, v0;											\n\
-	mad r0.xyz, c2, t2, r0;											\n\
+	mad_sat r0.xyz, c1, t1, v0;											\n\
+	mad_sat r0.xyz, c2, t2, r0;											\n\
 	mul_x2 r0.xyz, r0, t0;											\n\
 	mov r0.w, t0;													\n\
 };																	\n\
@@ -1294,8 +1294,8 @@ pixelshader three_stages_ps = asm									\n\
 	tex t1;															\n\
 	tex t2;															\n\
 	// multiply lightmap with factor, and add with LMCAmbient+DynamicLight term\n\
-	mad r0.xyz, c1, t1, v0;											\n\
-	mad r0.xyz, c2, t2, r0;											\n\
+	mad_sat r0.xyz, c1, t1, v0;											\n\
+	mad_sat r0.xyz, c2, t2, r0;											\n\
 	mul_x2 r0.xyz, r0, t0;											\n\
 	+mov r0.w, t0;													\n\
 };																	\n\
@@ -1400,9 +1400,9 @@ pixelshader four_stages_ps = asm									\n\
 	tex t2;															\n\
 	tex t3;															\n\
 	// multiply lightmap with factor, and add with LMCAmbient+DynamicLight term\n\
-	mad r0.xyz, c1, t1, v0;											\n\
-	mad r0.xyz, c2, t2, r0;											\n\
-	mad r0.xyz, c3, t3, r0;											\n\
+	mad_sat r0.xyz, c1, t1, v0;											\n\
+	mad_sat r0.xyz, c2, t2, r0;											\n\
+	mad_sat r0.xyz, c3, t3, r0;											\n\
 	mul r0.xyz, r0, t0;												\n\
 	+mov r0.w, t0;													\n\
 };																	\n\
@@ -1441,8 +1441,8 @@ pixelshader three_stages_0_ps = asm									\n\
 	tex t1;															\n\
 	tex t2;															\n\
 	// multiply lightmap with factor, and add with LMCAmbient+DynamicLight term\n\
-	mad r0.xyz, c1, t1, v0;											\n\
-	mad r0.xyz, c2, t2, r0;											\n\
+	mad_sat r0.xyz, c1, t1, v0;											\n\
+	mad_sat r0.xyz, c2, t2, r0;											\n\
 	mul r0.xyz, r0, t0;												\n\
 	+mov r0.w, t0;													\n\
 };																	\n\
@@ -1583,9 +1583,9 @@ pixelshader four_stages_ps = asm									\n\
 	tex t2;															\n\
 	tex t3;															\n\
 	// multiply lightmap with factor, and add with LMCAmbient+DynamicLight term\n\
-	mad r0.xyz, c1, t1, v0;											\n\
-	mad r0.xyz, c2, t2, r0;											\n\
-	mad r0.xyz, c3, t3, r0;											\n\
+	mad_sat r0.xyz, c1, t1, v0;											\n\
+	mad_sat r0.xyz, c2, t2, r0;											\n\
+	mad_sat r0.xyz, c3, t3, r0;											\n\
 	mul r0.xyz, r0, t0;												\n\
 	+mov r0.w, t0;													\n\
 };																	\n\
@@ -1626,8 +1626,8 @@ pixelshader three_stages_0_ps = asm									\n\
 	tex t1;															\n\
 	tex t2;															\n\
 	// multiply lightmap with factor, and add with LMCAmbient+DynamicLight term\n\
-	mad r0.xyz, c1, t1, v0;											\n\
-	mad r0.xyz, c2, t2, r0;											\n\
+	mad_sat r0.xyz, c1, t1, v0;											\n\
+	mad_sat r0.xyz, c2, t2, r0;											\n\
 	mul r0.xyz, r0, t0;												\n\
 	+mov r0.w, t0;													\n\
 };																	\n\
@@ -1767,9 +1767,9 @@ pixelshader four_stages_ps = asm									\n\
 	tex t2;															\n\
 	tex t3;															\n\
 	// multiply lightmap with factor, and add with LMCAmbient+DynamicLight term\n\
-	mad r0.xyz, c1, t1, v0;											\n\
-	mad r0.xyz, c2, t2, r0;											\n\
-	mad r0.xyz, c3, t3, r0;											\n\
+	mad_sat r0.xyz, c1, t1, v0;											\n\
+	mad_sat r0.xyz, c2, t2, r0;											\n\
+	mad_sat r0.xyz, c3, t3, r0;											\n\
 	mul_x2 r0.xyz, r0, t0;											\n\
 	+mov r0.w, t0;													\n\
 };																	\n\
@@ -1810,8 +1810,8 @@ pixelshader three_stages_0_ps = asm									\n\
 	tex t1;															\n\
 	tex t2;															\n\
 	// multiply lightmap with factor, and add with LMCAmbient+DynamicLight term\n\
-	mad r0.xyz, c1, t1, v0;											\n\
-	mad r0.xyz, c2, t2, r0;											\n\
+	mad_sat r0.xyz, c1, t1, v0;											\n\
+	mad_sat r0.xyz, c2, t2, r0;											\n\
 	mul_x2 r0.xyz, r0, t0;											\n\
 	+mov r0.w, t0;													\n\
 };																	\n\
@@ -1951,9 +1951,9 @@ pixelshader four_stages_ps = asm									\n\
 	tex t2;															\n\
 	tex t3;															\n\
 	// multiply lightmap with factor, and add with LMCAmbient+DynamicLight term\n\
-	mad r0.xyz, c1, t1, v0;											\n\
-	mad r0.xyz, c2, t2, r0;											\n\
-	mad r0.xyz, c3, t3, r0;											\n\
+	mad_sat r0.xyz, c1, t1, v0;											\n\
+	mad_sat r0.xyz, c2, t2, r0;											\n\
+	mad_sat r0.xyz, c3, t3, r0;											\n\
 	mul_x2 r0.xyz, r0, t0;											\n\
 	+mov r0.w, t0;													\n\
 };																	\n\
@@ -1992,8 +1992,8 @@ pixelshader three_stages_0_ps = asm									\n\
 	tex t1;															\n\
 	tex t2;															\n\
 	// multiply lightmap with factor, and add with LMCAmbient+DynamicLight term\n\
-	mad r0.xyz, c1, t1, v0;											\n\
-	mad r0.xyz, c2, t2, r0;											\n\
+	mad_sat r0.xyz, c1, t1, v0;											\n\
+	mad_sat r0.xyz, c2, t2, r0;											\n\
 	mul_x2 r0.xyz, r0, t0;											\n\
 	+mov r0.w, t0;													\n\
 };																	\n\
@@ -2137,12 +2137,15 @@ pixelshader five_stages_ps = asm									\n\
 	texld r2, t2;													\n\
 	texld r3, t3;													\n\
 	texld r4, t4;													\n\
-	// multiply lightmap with factor, and add with LMCAmbient+DynamicLight term\n\
+	// multiply lightmap with factor, and add with LMCAmbient+DynamicLight term: the first three lightmaps with\n\
+	// it, then the fourth, each sum up to white, as the passes of three lightmaps of legacy OpenGL\n\
 	mad r1.xyz, c1, r1, v0;											\n\
 	mad r1.xyz, c2, r2, r1;											\n\
-	mad r1.xyz, c3, r3, r1;											\n\
-	mad r1.xyz, c4, r4, r1;											\n\
-	mul r0.xyz, r1, r0;												\n\
+	mad_sat r1.xyz, c3, r3, r1;										\n\
+	mul_sat r4.xyz, c4, r4;											\n\
+	mul_sat r1.xyz, r1, r0;										\n\
+	mul_sat r4.xyz, r4, r0;										\n\
+	add r0.xyz, r1, r4;												\n\
 };																	\n\
 																	\n\
 technique five_stages_5												\n\
@@ -2183,9 +2186,9 @@ pixelshader four_stages_ps = asm									\n\
 	tex t2;															\n\
 	tex t3;															\n\
 	// multiply lightmap with factor, and add with LMCAmbient+DynamicLight term\n\
-	mad r0.xyz, c1, t1, v0;											\n\
-	mad r0.xyz, c2, t2, r0;											\n\
-	mad r0.xyz, c3, t3, r0;											\n\
+	mad_sat r0.xyz, c1, t1, v0;											\n\
+	mad_sat r0.xyz, c2, t2, r0;											\n\
+	mad_sat r0.xyz, c3, t3, r0;											\n\
 	mul r0.xyz, r0, t0;												\n\
 	+mov r0.w, t0;													\n\
 };																	\n\
@@ -2255,8 +2258,8 @@ pixelshader three_stages_0_ps = asm									\n\
 	tex t1;															\n\
 	tex t2;															\n\
 	// multiply lightmap with factor, and add with LMCAmbient+DynamicLight term\n\
-	mad r0.xyz, c1, t1, v0;											\n\
-	mad r0.xyz, c2, t2, r0;											\n\
+	mad_sat r0.xyz, c1, t1, v0;											\n\
+	mad_sat r0.xyz, c2, t2, r0;											\n\
 	mul r0.xyz, r0, t0;												\n\
 	+mov r0.w, t0;													\n\
 };																	\n\
@@ -2391,12 +2394,15 @@ pixelshader five_stages_ps = asm									\n\
 	texld r2, t2;													\n\
 	texld r3, t3;													\n\
 	texld r4, t4;													\n\
-	// multiply lightmap with factor, and add with LMCAmbient+DynamicLight term\n\
+	// multiply lightmap with factor, and add with LMCAmbient+DynamicLight term: the first three lightmaps with\n\
+	// it, then the fourth, each sum up to white, as the passes of three lightmaps of legacy OpenGL\n\
 	mad r1.xyz, c1, r1, v0;											\n\
 	mad r1.xyz, c2, r2, r1;											\n\
-	mad r1.xyz, c3, r3, r1;											\n\
-	mad r1.xyz, c4, r4, r1;											\n\
-	mul r0.xyz, r1, r0;												\n\
+	mad_sat r1.xyz, c3, r3, r1;										\n\
+	mul_sat r4.xyz, c4, r4;											\n\
+	mul_sat r1.xyz, r1, r0;										\n\
+	mul_sat r4.xyz, r4, r0;										\n\
+	add r0.xyz, r1, r4;												\n\
 	mov r0.w, r0;													\n\
 };																	\n\
 																	\n\
@@ -2440,9 +2446,9 @@ pixelshader four_stages_ps = asm									\n\
 	tex t2;															\n\
 	tex t3;															\n\
 	// multiply lightmap with factor, and add with LMCAmbient+DynamicLight term\n\
-	mad r0.xyz, c1, t1, v0;											\n\
-	mad r0.xyz, c2, t2, r0;											\n\
-	mad r0.xyz, c3, t3, r0;											\n\
+	mad_sat r0.xyz, c1, t1, v0;											\n\
+	mad_sat r0.xyz, c2, t2, r0;											\n\
+	mad_sat r0.xyz, c3, t3, r0;											\n\
 	mul r0.xyz, r0, t0;												\n\
 	mov r0.w, t0;													\n\
 };																	\n\
@@ -2512,8 +2518,8 @@ pixelshader three_stages_0_ps = asm									\n\
 	tex t1;															\n\
 	tex t2;															\n\
 	// multiply lightmap with factor, and add with LMCAmbient+DynamicLight term\n\
-	mad r0.xyz, c1, t1, v0;											\n\
-	mad r0.xyz, c2, t2, r0;											\n\
+	mad_sat r0.xyz, c1, t1, v0;											\n\
+	mad_sat r0.xyz, c2, t2, r0;											\n\
 	mul r0.xyz, r0, t0;												\n\
 	mov r0.w, t0;													\n\
 };																	\n\
@@ -2650,12 +2656,15 @@ pixelshader five_stages_ps = asm									\n\
 	texld r2, t2;													\n\
 	texld r3, t3;													\n\
 	texld r4, t4;													\n\
-	// multiply lightmap with factor, and add with LMCAmbient+DynamicLight term\n\
+	// multiply lightmap with factor, and add with LMCAmbient+DynamicLight term: the first three lightmaps with\n\
+	// it, then the fourth, each sum up to white, as the passes of three lightmaps of legacy OpenGL\n\
 	mad r1.xyz, c1, r1, v0;											\n\
 	mad r1.xyz, c2, r2, r1;											\n\
-	mad r1.xyz, c3, r3, r1;											\n\
-	mad r1.xyz, c4, r4, r1;											\n\
-	mul_x2 r0.xyz, r1, r0;											\n\
+	mad_sat r1.xyz, c3, r3, r1;										\n\
+	mul_sat r4.xyz, c4, r4;											\n\
+	mul_x2_sat r1.xyz, r1, r0;										\n\
+	mul_x2_sat r4.xyz, r4, r0;										\n\
+	add r0.xyz, r1, r4;											\n\
 };																	\n\
 																	\n\
 technique five_stages_5												\n\
@@ -2698,9 +2707,9 @@ pixelshader four_stages_ps = asm									\n\
 	tex t2;															\n\
 	tex t3;															\n\
 	// multiply lightmap with factor, and add with LMCAmbient+DynamicLight term\n\
-	mad r0.xyz, c1, t1, v0;											\n\
-	mad r0.xyz, c2, t2, r0;											\n\
-	mad r0.xyz, c3, t3, r0;											\n\
+	mad_sat r0.xyz, c1, t1, v0;											\n\
+	mad_sat r0.xyz, c2, t2, r0;											\n\
+	mad_sat r0.xyz, c3, t3, r0;											\n\
 	mul_x2 r0.xyz, r0, t0;											\n\
 	+mov r0.w, t0;													\n\
 };																	\n\
@@ -2770,8 +2779,8 @@ pixelshader three_stages_0_ps = asm									\n\
 	tex t1;															\n\
 	tex t2;															\n\
 	// multiply lightmap with factor, and add with LMCAmbient+DynamicLight term\n\
-	mad r0.xyz, c1, t1, v0;											\n\
-	mad r0.xyz, c2, t2, r0;											\n\
+	mad_sat r0.xyz, c1, t1, v0;											\n\
+	mad_sat r0.xyz, c2, t2, r0;											\n\
 	mul_x2 r0.xyz, r0, t0;											\n\
 	+mov r0.w, t0;													\n\
 };																	\n\
@@ -2908,12 +2917,15 @@ pixelshader five_stages_ps = asm									\n\
 	texld r2, t2;													\n\
 	texld r3, t3;													\n\
 	texld r4, t4;													\n\
-	// multiply lightmap with factor, and add with LMCAmbient+DynamicLight term\n\
+	// multiply lightmap with factor, and add with LMCAmbient+DynamicLight term: the first three lightmaps with\n\
+	// it, then the fourth, each sum up to white, as the passes of three lightmaps of legacy OpenGL\n\
 	mad r1.xyz, c1, r1, v0;											\n\
 	mad r1.xyz, c2, r2, r1;											\n\
-	mad r1.xyz, c3, r3, r1;											\n\
-	mad r1.xyz, c4, r4, r1;											\n\
-	mul_x2 r0.xyz, r1, r0;											\n\
+	mad_sat r1.xyz, c3, r3, r1;										\n\
+	mul_sat r4.xyz, c4, r4;											\n\
+	mul_x2_sat r1.xyz, r1, r0;										\n\
+	mul_x2_sat r4.xyz, r4, r0;										\n\
+	add r0.xyz, r1, r4;											\n\
 };																	\n\
 																	\n\
 technique five_stages_5												\n\
@@ -2954,9 +2966,9 @@ pixelshader four_stages_ps = asm									\n\
 	tex t2;															\n\
 	tex t3;															\n\
 	// multiply lightmap with factor, and add with LMCAmbient+DynamicLight term\n\
-	mad r0.xyz, c1, t1, v0;											\n\
-	mad r0.xyz, c2, t2, r0;											\n\
-	mad r0.xyz, c3, t3, r0;											\n\
+	mad_sat r0.xyz, c1, t1, v0;											\n\
+	mad_sat r0.xyz, c2, t2, r0;											\n\
+	mad_sat r0.xyz, c3, t3, r0;											\n\
 	mul_x2 r0.xyz, r0, t0;											\n\
 	+mov r0.w, t0;													\n\
 };																	\n\
@@ -3026,8 +3038,8 @@ pixelshader three_stages_0_ps = asm									\n\
 	tex t1;															\n\
 	tex t2;															\n\
 	// multiply lightmap with factor, and add with LMCAmbient+DynamicLight term\n\
-	mad r0.xyz, c1, t1, v0;											\n\
-	mad r0.xyz, c2, t2, r0;											\n\
+	mad_sat r0.xyz, c1, t1, v0;											\n\
+	mad_sat r0.xyz, c2, t2, r0;											\n\
 	mul_x2 r0.xyz, r0, t0;											\n\
 	+mov r0.w, t0;													\n\
 };																	\n\
