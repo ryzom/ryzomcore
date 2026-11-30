@@ -105,7 +105,10 @@ public:
 	/// Save As glTF to target (absolute): refused for a .max scene with unsaved edits (save it first), an existing
 	/// target without overwrite, the open file itself, a target the editor would not open (in no project, outside
 	/// the project the command line states), a read-only target, a sidecar beside the target.
-	TStart saveAsGltf(const QString &target, bool overwrite, QString &error);
+	/// byEndpoint: no question ever (edits made while the converter ran keep the scene; saveAsNotOpened says why).
+	TStart saveAsGltf(const QString &target, bool overwrite, QString &error, bool byEndpoint = false);
+	/// Why the glTF of the last Save As was written and not opened; empty when it opened.
+	const QString &saveAsNotOpened() const { return m_SaveAsNotOpened; }
 	/// Save NeL Data in Model File (inFile) or in Sidecar: whether it applies, the reason when not.
 	bool canSaveNelData(bool inFile, QString &reason) const;
 	/// The selector's move (one undo step) and a save, as File > Save saves. byEndpoint: the move is the document's only
@@ -177,7 +180,8 @@ private:
 	void finishSaveAs();
 	/// The new glTF in place of the scene (askAboutEdits: edits made meanwhile are asked about, else dropped: they are in
 	/// the copy); the status bar says what to know.
-	bool openSaved(const QString &target, const QStringList &written, const QStringList &notes, bool askAboutEdits, QString &error);
+	bool openSaved(const QString &target, const QString &source, const QStringList &written, const QStringList &notes, bool askAboutEdits, bool byEndpoint,
+	    QString &error);
 	void showResult();
 	/// The message of a Save As once its glTF is shown.
 	void onSceneChanged();
@@ -202,6 +206,8 @@ private:
 	QString m_Source;
 	QString m_SaveAsTarget;
 	QString m_SaveAsError;
+	QString m_SaveAsNotOpened;
+	bool m_SaveAsByEndpoint = false;
 	QStringList m_Leftovers;
 	/// The export facts of the shown model read through assimp, for the state of the commands: the file's version they
 	/// were read from (path, size, time).

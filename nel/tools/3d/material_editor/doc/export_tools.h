@@ -132,6 +132,8 @@ struct SStepResult
 	int ExitCode = 0;
 	/// The files moved into place, relative to the target folder ('/' separators).
 	QStringList Files;
+	/// Its files that could not be put in place, with the reason (also in SToolJobResult::NotMoved).
+	QStringList NotMoved;
 	/// The lines of the tool that say what went wrong or what it left out (errors first), and the rest of
 	/// its output (bounded).
 	QStringList Errors;

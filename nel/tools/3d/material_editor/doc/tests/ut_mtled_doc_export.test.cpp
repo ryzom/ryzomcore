@@ -835,5 +835,70 @@ TEST(CUTMtledDocExport, aGltfCopiesWithItsNelDataInsideAndItsBufferNamedAfterIt)
 	EXPECT_FALSE(doc->backend()->writeGltfCopy(*doc, target, written, notes, error));
 	EXPECT_NE(-1, error.indexOf("read-only")) << error.toStdString();
 	QFile::setPermissions(target, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ReadUser | QFileDevice::WriteUser);
+	// an earlier copy is replaced with its own buffer
+	ASSERT_TRUE(doc->backend()->writeGltfCopy(*doc, target, written, notes, error)) << error.toStdString();
+	// a sidecar's name is never a model's: the model's sidecar stays
+	const QString sidecarName = QString::fromStdString(project.graphics()) + "/stuff/box.nel.gltf";
+	EXPECT_FALSE(doc->backend()->writeGltfCopy(*doc, sidecarName, written, notes, error));
+	EXPECT_NE(-1, error.indexOf("name of a sidecar")) << error.toStdString();
+	EXPECT_FALSE(QFileInfo::exists(sidecarName));
+	// a buffer name taken by a file that is no buffer of the target: refused, the file as it was
+	project.write("other/third.bin", "someone else's buffer");
+	EXPECT_FALSE(doc->backend()->writeGltfCopy(*doc, QString::fromStdString(project.graphics()) + "/other/third.gltf", written, notes, error));
+	EXPECT_NE(-1, error.indexOf("is no buffer of the file it replaces")) << error.toStdString();
+	EXPECT_EQ("someone else's buffer", fileText(project.graphics() + "/other/third.bin"));
+	// a copy whose buffer would replace the source's own buffer: refused, the source as it was
+	EXPECT_FALSE(doc->backend()->writeGltfCopy(*doc, QString::fromStdString(model), written, notes, error));
+	EXPECT_NE(-1, error.indexOf("would replace a buffer it is copied from")) << error.toStdString();
+	EXPECT_EQ(modelBefore, fileText(model));
+	EXPECT_EQ(std::string(bin.constData(), bin.size()), fileText(project.graphics() + "/stuff/box.bin"));
+}
+
+TEST(CUTMtledDocExport, aSidecarWithNodePropertiesIsNotCopiedIntoTheGltf)
+{
+	CScratchProject project("doc_export_gltf_nodes");
+	const std::string model = project.write("stuff/box.gltf", gltfText("{\"name\":\"Box\",\"mesh\":0}", "{\"name\":\"Wood\"}", std::vector<int>(1, 0), "0"));
+	project.write("stuff/box.nel.gltf", "{\"asset\":{\"version\":\"2.0\"},\"materials\":[{\"name\":\"Wood\"}],\"nodes\":[{\"name\":\"Box\",\"extras\":{\"nel_shape\":false}}]}");
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	CDocument *doc = session.open(QString::fromStdString(model), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	QStringList written, notes;
+	QString error;
+	const QString target = QString::fromStdString(project.graphics()) + "/stuff/copy.gltf";
+	EXPECT_FALSE(doc->backend()->writeGltfCopy(*doc, target, written, notes, error));
+	EXPECT_NE(-1, error.indexOf("holds more than the NeL data of materials (nodes)")) << error.toStdString();
+	EXPECT_FALSE(QFileInfo::exists(target));
 }
 #endif
+
+TEST(CUTMtledDocExport, aFolderWhoseNameLooksLikeAPlaceholderGetsTheFilesItself)
+{
+	if (!QFileInfo(exportToolPath("mesh_export")).isFile())
+		GTEST_SKIP() << "mesh_export is not built beside the test";
+	CScratchProject project("doc_export_odd_folder");
+	const std::string model = project.write("stuff/crate.obj", objText(false));
+	project.write("stuff/crate.mtl", mtlText(false));
+	SExportContent c;
+	c.File = QString::fromStdString(model);
+	c.Kind = DocumentAssimp;
+	c.Graphics = QString::fromStdString(project.graphics());
+	SExportPlan plan;
+	QString error;
+	ASSERT_TRUE(planSceneExport(c, false, plan, error)) << error.toStdString();
+	// (a colon, as in "{stage:x}", is no part of a folder name on Windows)
+	const QString out = QString::fromStdString(project.scratch().dir()) + "out %1 %2 {source}";
+	QDir().mkpath(out);
+	CToolJob job(out, plan.Steps);
+	job.setSource(c.File, plan.Snapshot);
+	ASSERT_TRUE(runJob(job, 120000));
+	EXPECT_EQ(0, job.result().failedCount()) << job.result().Steps[0].Error.toStdString() << job.result().Steps[0].Command.toStdString();
+	EXPECT_FALSE(job.result().Files.isEmpty());
+	for (const QString &f : job.result().Files)
+		EXPECT_TRUE(QFileInfo::exists(out + "/" + f)) << f.toStdString();
+	// nothing beside the folder: every entry of the scratch folder is the project or the folder
+	const QStringList entries = QDir(QString::fromStdString(project.scratch().dir())).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden);
+	for (const QString &e : entries)
+		EXPECT_TRUE(e == "root" || e == QFileInfo(out).fileName()) << e.toStdString();
+	EXPECT_TRUE(QDir(out).entryList(QStringList() << (CToolJob::stagingPrefix() + "*"), QDir::Dirs | QDir::Hidden).isEmpty());
+}

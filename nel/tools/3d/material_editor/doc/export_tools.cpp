@@ -272,22 +272,31 @@ bool CToolJob::start(QString &error)
 
 QString CToolJob::stagePath(int step, const QString &folder) const
 {
-	const QString base = QString("%1/%2_%3").arg(m_Staging).arg(step).arg(m_Steps[step].Id);
+	// joined, not formatted: a folder may hold '%1'
+	const QString base = m_Staging + "/" + QString::number(step) + "_" + m_Steps[step].Id;
 	return folder.isEmpty() ? base : base + "/" + folder;
 }
 
 QString CToolJob::argument(int step, const QString &a) const
 {
-	static const QRegularExpression stage("\\{stage:([^}]*)\\}");
-	static const QRegularExpression stageOf("\\{stage-of:(\\d+):([^}]*)\\}");
-	QString r = a;
-	r.replace("{source}", native(m_Read));
-	QRegularExpressionMatch m;
-	while ((m = stageOf.match(r)).hasMatch())
-		r.replace(m.capturedStart(), m.capturedLength(), native(stagePath(m.captured(1).toInt(), m.captured(2))));
-	while ((m = stage.match(r)).hasMatch())
-		r.replace(m.capturedStart(), m.capturedLength(), native(stagePath(step, m.captured(1))));
-	return r;
+	// one pass over the argument as the plan wrote it: a path put in its place is never read for placeholders again
+	static const QRegularExpression placeholder("\\{(source|stage:([^}]*)|stage-of:(\\d+):([^}]*))\\}");
+	QString r;
+	int from = 0;
+	QRegularExpressionMatchIterator it = placeholder.globalMatch(a);
+	while (it.hasNext())
+	{
+		const QRegularExpressionMatch m = it.next();
+		r += a.mid(from, m.capturedStart() - from);
+		if (m.captured(1) == "source")
+			r += native(m_Read);
+		else if (m.capturedStart(3) >= 0)
+			r += native(stagePath(m.captured(3).toInt(), m.captured(4)));
+		else
+			r += native(stagePath(step, m.captured(2)));
+		from = m.capturedEnd();
+	}
+	return r + a.mid(from);
 }
 
 void CToolJob::startStep(int index)
@@ -543,17 +552,7 @@ void CToolJob::commit()
 							log.write(text);
 					}
 				}
-				QString why;
-				if (!moveReplacing(file, to, why))
-				{
-					m_Result.NotMoved << QString("%1: %2").arg(shown, why);
-					continue;
-				}
-				std::map<QString, int>::iterator was = owner.find(shown.toLower());
-				if (was != owner.end())
-					m_Result.Steps[was->second].Files.removeAll(shown);
-				owner[shown.toLower()] = (int)s;
-				result.Files << shown;
+				// a lightmap the step wrote is never taken as an older one, also when it could not be put in place
 				if (step.LightmapFiles)
 				{
 					static const QRegularExpression lightmap("^(.*)_(\\d{1,3})\\.tga$", QRegularExpression::CaseInsensitiveOption);
@@ -561,6 +560,18 @@ void CToolJob::commit()
 					if (m.hasMatch())
 						lightmapBases[m.captured(1)].insert(m.captured(2).toInt());
 				}
+				QString why;
+				if (!moveReplacing(file, to, why))
+				{
+					m_Result.NotMoved << shown + ": " + why;
+					result.NotMoved << shown + ": " + why;
+					continue;
+				}
+				std::map<QString, int>::iterator was = owner.find(shown.toLower());
+				if (was != owner.end())
+					m_Result.Steps[was->second].Files.removeAll(shown);
+				owner[shown.toLower()] = (int)s;
+				result.Files << shown;
 			}
 			for (std::map<QString, std::set<int>>::const_iterator b = lightmapBases.begin(); b != lightmapBases.end(); ++b)
 			{
@@ -568,7 +579,7 @@ void CToolJob::commit()
 				{
 					if (b->second.count(n))
 						continue;
-					const QString old = QString("%1/%2_%3.tga").arg(destination, b->first).arg(n);
+					const QString old = destination + "/" + b->first + "_" + QString::number(n) + ".tga";
 					if (QFileInfo::exists(old) && QFile::remove(old))
 						m_Result.Removed << QDir(m_Target).relativeFilePath(old);
 				}

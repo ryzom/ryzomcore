@@ -210,6 +210,8 @@ struct SWait
 	QElapsedTimer Timer;
 	QString Target;
 	bool Job = false;
+	/// The job the call started (doc.export): its answer is about that one.
+	const CToolJob *Started = nullptr;
 };
 
 void methodExportPlan(CEditorCtrl &ctrl, CCtrlCall &call)
@@ -234,6 +236,12 @@ void pollExport(CEditorCtrl &ctrl, CCtrlCall &call)
 	CSceneFileCommands *commands = ctrl.window() ? ctrl.window()->fileCommands() : nullptr;
 	if (!commands)
 		return;
+	if (commands->job() != state.Started)
+	{
+		// another job took its place (it ended, and a caller started one before this answer)
+		call.fail("the export ended and another one started before this answer: its result is gone; follow export_finished, or doc.export_state");
+		return;
+	}
 	if (!commands->running() || state.Timer.elapsed() >= state.TimeoutMs)
 		call.reply(exportStateJson(ctrl));
 }
@@ -258,6 +266,7 @@ void methodExport(CEditorCtrl &ctrl, CCtrlCall &call)
 	SWait &state = callState<SWait>(call);
 	state.Timer.start();
 	state.TimeoutMs = argInt(call, "timeout_ms", 0);
+	state.Started = commands->job();
 	if (state.TimeoutMs == 0)
 		call.reply(exportStateJson(ctrl));
 }
@@ -301,6 +310,16 @@ void pollSaveAs(CEditorCtrl &ctrl, CCtrlCall &call)
 		call.fail(toUtf8(commands->saveAsError()));
 		return;
 	}
+	// a question of the window (asked by the user's own command meanwhile): its answer decides
+	if (CEditorCtrl::modalDialog())
+		return;
+	if (!commands->saveAsNotOpened().isEmpty())
+	{
+		r.set("opened", false);
+		r.set("reason", toJson(commands->saveAsNotOpened()));
+		call.reply(r);
+		return;
+	}
 	const bool ours = CProject::samePath(controller->scenePath(), state.Target);
 	if (ours && controller->sceneState() == CSessionController::SceneOpen && controller->activeDocument())
 	{
@@ -339,7 +358,7 @@ void methodSaveAs(CEditorCtrl &ctrl, CCtrlCall &call)
 	SWait &state = callState<SWait>(call);
 	state.Timer.start();
 	state.TimeoutMs = argInt(call, "timeout_ms", 120000);
-	const CSceneFileCommands::TStart start = commands->saveAsGltf(target, argBool(call, "overwrite", false), error);
+	const CSceneFileCommands::TStart start = commands->saveAsGltf(target, argBool(call, "overwrite", false), error, true);
 	if (start == CSceneFileCommands::StartRefused)
 	{
 		call.fail(toUtf8(error));

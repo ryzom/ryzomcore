@@ -679,11 +679,9 @@ QString exportResultText(const QString &source, const SExportPlan &plan, const S
 		lines << QString("%1 was not exported: %2").arg(name, result.Error);
 	else
 		lines << QString("%1 exported into '%2' in %3 s: %4 %5 written%6.")
-		             .arg(name, native(folder))
-		             .arg(seconds, 0, 'f', 1)
-		             .arg(result.Files.size())
-		             .arg(result.Files.size() == 1 ? QString("file") : QString("files"))
-		             .arg(failed ? QString(", %1 of the %2 tools failed").arg(failed).arg(result.Steps.size()) : QString());
+		             .arg(name, native(folder), QString::number(seconds, 'f', 1), QString::number(result.Files.size()),
+		                 result.Files.size() == 1 ? QString("file") : QString("files"),
+		                 failed ? QString(", %1 of the %2 tools failed").arg(failed).arg(result.Steps.size()) : QString());
 	lines << QString();
 	const int maxListed = 40;
 	for (size_t i = 0; i < plan.Steps.size() && i < result.Steps.size(); ++i)
@@ -694,7 +692,11 @@ QString exportResultText(const QString &source, const SExportPlan &plan, const S
 		switch (r.Status)
 		{
 		case SStepResult::Written:
-			head += r.Files.isEmpty() ? QString("its files were replaced by a later step.") : QString("%1 %2.").arg(r.Files.size()).arg(r.Files.size() == 1 ? "file" : "files");
+			if (!r.NotMoved.isEmpty())
+				head += QString("%1 %2, %3 not put in place (below).").arg(r.Files.size()).arg(r.Files.size() == 1 ? "file" : "files").arg(r.NotMoved.size());
+			else
+				head += r.Files.isEmpty() ? QString("its files were replaced by a later step.")
+				                          : QString("%1 %2.").arg(r.Files.size()).arg(r.Files.size() == 1 ? "file" : "files");
 			break;
 		case SStepResult::Nothing:
 			head += r.Error.isEmpty() ? QString("nothing of this kind in the file.") : QString("nothing of this kind in the file (%1).").arg(r.Error);

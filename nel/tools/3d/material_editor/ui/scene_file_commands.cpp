@@ -137,7 +137,12 @@ CSceneFileCommands::CSceneFileCommands(CMainWindow *window, CEditorSettings *set
 
 	m_FolderChooser = [](QWidget *parent, const QString &title, const QString &start) { return QFileDialog::getExistingDirectory(parent, title, start); };
 	m_FileChooser = [](QWidget *parent, const QString &title, const QString &start, const QString &filter) {
-		return QFileDialog::getSaveFileName(parent, title, start, filter);
+		// the dialog gives the name the suffix itself, so that it asks about the file it gives
+		QFileDialog dialog(parent, title, start, filter);
+		dialog.setAcceptMode(QFileDialog::AcceptSave);
+		dialog.setDefaultSuffix(QFileInfo(start).suffix());
+		dialog.selectFile(start);
+		return dialog.exec() == QDialog::Accepted && !dialog.selectedFiles().isEmpty() ? dialog.selectedFiles().first() : QString();
 	};
 	// the state of the scene that is shown: its edits, the place of its data
 	connect(window->undoGroup(), &QUndoGroup::cleanChanged, this, &CSceneFileCommands::updateActions);
@@ -434,6 +439,11 @@ bool CSceneFileCommands::checkTarget(const QString &given, bool overwrite, QStri
 		error = QString("'%1' is not a .%2 file: Save As glTF writes %3.").arg(QDir::toNativeSeparators(target), suffix, suffix == "glb" ? QString("a .glb, as the model is one") : QString("a .gltf with its .bin"));
 		return false;
 	}
+	if (isSidecarFileName(target.toUtf8().constData()))
+	{
+		error = QString("'%1' is the name of a sidecar ('<model>.nel.gltf'), which belongs to a model and is never one: choose another name.").arg(nameOf(target));
+		return false;
+	}
 	if (CProject::samePath(target, a->path()))
 	{
 		error = QString("'%1' is the open file: File > Save writes it, and Save NeL Data in Model File moves its NeL data into it.").arg(nameOf(target));
@@ -477,7 +487,7 @@ bool CSceneFileCommands::checkTarget(const QString &given, bool overwrite, QStri
 	return true;
 }
 
-CSceneFileCommands::TStart CSceneFileCommands::saveAsGltf(const QString &given, bool overwrite, QString &error)
+CSceneFileCommands::TStart CSceneFileCommands::saveAsGltf(const QString &given, bool overwrite, QString &error, bool byEndpoint)
 {
 	if (!canSaveAsGltf(error))
 		return StartRefused;
@@ -486,9 +496,7 @@ CSceneFileCommands::TStart CSceneFileCommands::saveAsGltf(const QString &given, 
 	const QString target = QDir::cleanPath(QDir::fromNativeSeparators(given));
 	IEditorDocument *a = active();
 	CDocument *d = document();
-	m_SaveAsTarget = target;
-	m_SaveAsError.clear();
-	m_Source = d->path();
+	m_SaveAsNotOpened.clear();
 	if (d->kind() == DocumentMax)
 	{
 		if (a->isDirty())
@@ -499,6 +507,9 @@ CSceneFileCommands::TStart CSceneFileCommands::saveAsGltf(const QString &given, 
 		SExportContent content;
 		if (!exportContentOf(*d, content, error))
 			return StartRefused;
+		m_SaveAsTarget = target;
+		m_SaveAsError.clear();
+		m_SaveAsByEndpoint = byEndpoint;
 		delete m_Job;
 		m_Job = new CToolJob(QFileInfo(target).absolutePath(), gltfConverterSteps(content), this);
 		m_Job->setSource(content.File, true);
@@ -529,37 +540,47 @@ CSceneFileCommands::TStart CSceneFileCommands::saveAsGltf(const QString &given, 
 		return StartRefused;
 	}
 	// the edits are in the copy: the scene in place of it is dropped without a question
-	if (!openSaved(target, written, notes, false, error))
+	if (!openSaved(target, d->path(), written, notes, false, byEndpoint, error))
 		return StartRefused;
 	return StartDone;
 }
 
-bool CSceneFileCommands::openSaved(const QString &target, const QStringList &written, const QStringList &notes, bool askAboutEdits, QString &error)
+bool CSceneFileCommands::openSaved(const QString &target, const QString &source, const QStringList &written, const QStringList &notes, bool askAboutEdits,
+    bool byEndpoint, QString &error)
 {
 	IEditorDocument *a = active();
 	const QString before = a ? a->path() : QString();
 	// a scene with edits made while the converter ran is asked about; one opened meanwhile in its place stays
-	const bool ours = !before.isEmpty() && CProject::samePath(before, m_Source.isEmpty() ? before : m_Source);
+	const bool ours = !before.isEmpty() && CProject::samePath(before, source);
 	if (!ours)
 	{
-		m_Window->showHint(QString("Saved as %1 (%2 files written); the scene shown now stays: open the glTF with File > Open.").arg(nameOf(target)).arg(written.size()), 10000);
+		m_SaveAsNotOpened = "The scene shown is another file now: the glTF was written and not opened.";
+		m_Window->showHint(QString("Saved as %1 (%2 files written); the scene shown now stays: open the glTF with File > Open.").arg(nameOf(target), QString::number(written.size())), 10000);
 		emit savedAs(target);
 		return true;
 	}
 	const bool edited = a->isDirty() && askAboutEdits;
+	if (edited && byEndpoint)
+	{
+		// the endpoint never asks: the scene keeps the edits made meanwhile
+		m_SaveAsNotOpened = QString("%1 got unsaved edits while the converter ran: the glTF was written and not opened (open it once they are saved or "
+		                            "dropped).")
+		                        .arg(nameOf(before));
+		m_Window->showHint(QString("Saved as %1 (%2 files written)").arg(nameOf(target), QString::number(written.size())), 10000);
+		emit savedAs(target);
+		return true;
+	}
 	if (!m_Controller->openScene(target, edited ? CSessionController::UnsavedAsk : CSessionController::UnsavedDiscard, &error))
 	{
 		if (error.isEmpty())
 			error = QString("Saved as %1, which was not opened: the scene keeps its edits. Open the glTF with File > Open.").arg(nameOf(target));
-		m_Window->showHint(QString("Saved as %1 (%2 files written)").arg(nameOf(target)).arg(written.size()), 10000);
+		m_Window->showHint(QString("Saved as %1 (%2 files written)").arg(nameOf(target), QString::number(written.size())), 10000);
 		emit savedAs(target);
 		return false;
 	}
 	// said once the new scene is shown (the load says its own stages meanwhile)
 	m_OpenedHint = QString("Saved as %1 (%2 files written): the editor continues on it with an undo history of its own; %3 on disk is as it was last saved.")
-	                   .arg(nameOf(target))
-	                   .arg(written.size())
-	                   .arg(nameOf(before));
+	                   .arg(nameOf(target), QString::number(written.size()), nameOf(before));
 	m_OpenedHintPath = target;
 	m_OpenedNotes = notes.isEmpty() ? QString() : QString("%1: %2").arg(nameOf(target), notes.join(" "));
 	onSceneChanged();
@@ -611,10 +632,14 @@ void CSceneFileCommands::onSaveAsGltf()
 	QString target = m_FileChooser(m_Window, "Save As glTF", source.absoluteDir().filePath(source.completeBaseName() + "." + suffix), filter);
 	if (target.isEmpty())
 		return;
+	// the dialog asked about the file it gives when it exists; a name it gave without the suffix it did not ask about
+	bool asked = true;
 	if (QFileInfo(target).suffix().isEmpty())
+	{
 		target += "." + suffix;
-	// the dialog asked about a file that exists
-	if (saveAsGltf(target, true, error) == StartRefused && !error.isEmpty())
+		asked = false;
+	}
+	if (saveAsGltf(target, asked, error) == StartRefused && !error.isEmpty())
 		m_Window->showError(error);
 }
 
@@ -647,7 +672,7 @@ void CSceneFileCommands::finishSaveAs()
 		return;
 	}
 	QString openError;
-	if (!openSaved(m_SaveAsTarget, written, QStringList(), true, openError) && !openError.isEmpty())
+	if (!openSaved(m_SaveAsTarget, m_Source, written, QStringList(), true, m_SaveAsByEndpoint, openError) && !openError.isEmpty())
 		m_Window->showError(openError);
 }
 
@@ -749,7 +774,7 @@ void CSceneFileCommands::onJobProgress(int step, const QString &line)
 	if (m_JobKind == JobExport && step >= 0 && step < (int)m_Job->steps().size())
 	{
 		m_ProgressBar->setValue(step);
-		QString text = QString("Exporting %1: %2 (%3 of %4)").arg(nameOf(m_Source), m_Job->steps()[step].Title).arg(step + 1).arg(m_Job->steps().size());
+		QString text = QString("Exporting %1: %2 (%3 of %4)").arg(nameOf(m_Source), m_Job->steps()[step].Title, QString::number(step + 1), QString::number(m_Job->steps().size()));
 		m_ProgressText->setText(text);
 		m_ProgressText->setToolTip(line);
 	}

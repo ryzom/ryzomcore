@@ -2519,6 +2519,29 @@ bool CAssimpBackend::writeGltfCopy(const CDocument &document, const QString &tar
 		error = QString("'%1' is not a glTF: the editor copies only a glTF model with its NeL data inside.").arg(fileNameOf(m_Path));
 		return false;
 	}
+	// what the sidecar holds besides the entries of the materials (the properties of the nodes, which decide which nodes
+	// give shapes, the data of other tools): the copy cannot take it into the glTF
+	if (m_Sidecar.Exists && !m_Sidecar.RootJson.empty())
+	{
+		NLGLTF::CJsonValue root;
+		QStringList other;
+		if (root.parse(m_Sidecar.RootJson) && root.isObject())
+		{
+			for (size_t i = 0; i < root.members().size(); ++i)
+			{
+				const std::string &key = root.members()[i].first;
+				if (key != "asset" && key != "materials")
+					other << fromUtf8(key);
+			}
+		}
+		if (!other.isEmpty())
+		{
+			error = QString("The sidecar '%1' holds more than the NeL data of materials (%2), which a copy with its data inside cannot hold: keep "
+			                "the model with its sidecar, or move that data into the glTF in the modelling program first.")
+			            .arg(fileNameOf(m_SidecarPath), other.join(", "));
+			return false;
+		}
+	}
 	// the notes of the last save stay those of the last save
 	const QStringList saveNotes = m_SaveNotes;
 	m_SaveNotes.clear();

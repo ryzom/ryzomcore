@@ -224,7 +224,7 @@ QStringList copyBufferNames(const std::vector<SGltfBufferFile> &buffers, const Q
 	for (size_t i = 0; i < buffers.size(); ++i)
 	{
 		const QString suffix = QFileInfo(buffers[i].Path).suffix().isEmpty() ? QString("bin") : QFileInfo(buffers[i].Path).suffix();
-		names << (buffers.size() == 1 ? QString("%1.%2").arg(stem, suffix) : QString("%1_%2.%3").arg(stem).arg(i).arg(suffix));
+		names << (buffers.size() == 1 ? QString("%1.%2").arg(stem, suffix) : stem + "_" + QString::number(i) + "." + suffix);
 	}
 	return names;
 }
@@ -255,6 +255,11 @@ bool writeGltfCopyFiles(const std::string &bytes, const QString &sourceFolder, c
 	written.clear();
 	const QFileInfo targetInfo(target);
 	const QString targetFolder = targetInfo.absolutePath();
+	if (isSidecarFileName(target.toUtf8().constData()))
+	{
+		error = QString("'%1' is the name of a sidecar ('<model>.nel.gltf'), which belongs to a model and is never one: choose another name.").arg(targetInfo.fileName());
+		return false;
+	}
 	if (targetInfo.exists() && !targetInfo.isWritable())
 	{
 		error = readOnlyText(target);
@@ -278,11 +283,46 @@ bool writeGltfCopyFiles(const std::string &bytes, const QString &sourceFolder, c
 	}
 	const QStringList names = copyBufferNames(buffers, targetInfo.completeBaseName());
 	std::vector<std::string> content(buffers.size());
+	QStringList froms;
+	for (size_t i = 0; i < buffers.size(); ++i)
+		froms << QDir::cleanPath(QDir(sourceFolder).filePath(buffers[i].Path));
+	// the buffers of the glTF the target replaces (asked for): their files may be replaced with it, no other file
+	QStringList replaceable;
+	if (targetInfo.exists())
+	{
+		std::string old;
+		std::vector<SGltfBufferFile> oldBuffers;
+		std::string oldError;
+		if (readFileBytes(target.toUtf8().constData(), old) && gltfBufferFiles(old, oldBuffers, oldError))
+		{
+			for (const SGltfBufferFile &b : oldBuffers)
+				replaceable << QDir::cleanPath(QDir(targetFolder).filePath(b.Path));
+		}
+	}
 	QStringList places;
 	for (size_t i = 0; i < buffers.size(); ++i)
 	{
-		const QString from = QDir::cleanPath(QDir(sourceFolder).filePath(buffers[i].Path));
+		const QString &from = froms[(int)i];
 		const QString to = QDir(targetFolder).filePath(names[(int)i]);
+		for (const QString &source : froms)
+		{
+			if (samePath(to, source))
+			{
+				error = QString("The buffer '%1' of the copy would replace a buffer it is copied from: choose another name.").arg(names[(int)i]);
+				return false;
+			}
+		}
+		if (QFileInfo::exists(to))
+		{
+			bool own = false;
+			for (const QString &r : replaceable)
+				own = own || samePath(r, to);
+			if (!own)
+			{
+				error = QString("'%1' lies beside the target and is no buffer of the file it replaces: choose another name, or move it away first.").arg(names[(int)i]);
+				return false;
+			}
+		}
 		QString why;
 		if (allow && !allow(from, why))
 		{
@@ -294,9 +334,9 @@ bool writeGltfCopyFiles(const std::string &bytes, const QString &sourceFolder, c
 			error = QString("The buffer '%1' of the glTF cannot be read: check that it is there and not locked, then save again.").arg(QDir::toNativeSeparators(from));
 			return false;
 		}
-		if (samePath(to, from) || samePath(to, target))
+		if (samePath(to, target))
 		{
-			error = QString("The buffer '%1' of the copy would replace a file it is read from: choose another name.").arg(names[(int)i]);
+			error = QString("The buffer '%1' of the copy would replace the copy itself: choose another name.").arg(names[(int)i]);
 			return false;
 		}
 		const QFileInfo place(to);

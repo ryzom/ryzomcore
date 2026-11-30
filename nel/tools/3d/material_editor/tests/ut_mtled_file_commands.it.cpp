@@ -363,8 +363,11 @@ TEST_F(CFileCommandsTest, saveAsGltfOfAGltfCopiesItWithItsEditsAndRefusesAReadOn
 	QFile::setPermissions(m_Target, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ReadUser | QFileDevice::WriteUser);
 	EXPECT_EQ(source.toStdString(), m_Fixture.document()->path().toStdString());
 	EXPECT_TRUE(doc->isDirty());
-	// a target outside every project: refused, the editor would not open it
+	// the name of a sidecar (the model's own among them): refused before anything is written
 	QString error;
+	EXPECT_EQ(CSceneFileCommands::StartRefused, c->saveAsGltf(m_Fixture.Project.file("props/quads.nel.gltf"), true, error));
+	EXPECT_NE(-1, error.indexOf("name of a sidecar")) << error.toStdString();
+	// a target outside every project: refused, the editor would not open it
 	EXPECT_EQ(CSceneFileCommands::StartRefused, c->saveAsGltf(m_Fixture.Project.scratch().filePath("outside.gltf"), false, error));
 	EXPECT_NE(-1, error.indexOf("would not open")) << error.toStdString();
 	// the copy: no question (the edits go into it), the editor continues on it
