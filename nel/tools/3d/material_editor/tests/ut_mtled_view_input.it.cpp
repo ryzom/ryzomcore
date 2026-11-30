@@ -217,6 +217,25 @@ TEST(CUTMtledViewInput, theLeftButtonAsTheNavigationSample)
 	drag(f, empty, QPoint(60, 20), Qt::LeftButton, Qt::ControlModifier);
 	EXPECT_EQ(selection(f), std::vector<quint32>(1, left));
 	EXPECT_TRUE(sameCamera(camera(f), start));
+	// Shift adds and never takes away, Alt takes away and never adds (the listener's Alt+Left subtract)
+	press(f, onRight, Qt::LeftButton, Qt::ShiftModifier);
+	release(f, onRight, Qt::LeftButton, Qt::ShiftModifier);
+	both = selection(f);
+	std::sort(both.begin(), both.end());
+	EXPECT_EQ(both, expected) << "Shift adds";
+	press(f, onRight, Qt::LeftButton, Qt::ShiftModifier);
+	release(f, onRight, Qt::LeftButton, Qt::ShiftModifier);
+	EXPECT_EQ(selection(f).size(), 2u) << "Shift on a selected node keeps it";
+	press(f, onRight, Qt::LeftButton, Qt::AltModifier);
+	release(f, onRight, Qt::LeftButton, Qt::AltModifier);
+	EXPECT_EQ(selection(f), std::vector<quint32>(1, left)) << "Alt takes away";
+	press(f, onRight, Qt::LeftButton, Qt::AltModifier);
+	release(f, onRight, Qt::LeftButton, Qt::AltModifier);
+	EXPECT_EQ(selection(f), std::vector<quint32>(1, left)) << "Alt on a node not selected adds nothing";
+	drag(f, empty, QPoint(60, 20), Qt::LeftButton, Qt::AltModifier);
+	drag(f, empty, QPoint(60, 20), Qt::LeftButton, Qt::ShiftModifier);
+	EXPECT_EQ(selection(f), std::vector<quint32>(1, left)) << "Shift and Alt on empty space keep the selection";
+	EXPECT_TRUE(sameCamera(camera(f), start));
 
 	// a drag from empty space pans the view and keeps the selection
 	drag(f, empty, QPoint(80, -30));

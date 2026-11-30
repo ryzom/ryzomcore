@@ -875,7 +875,18 @@ QVector<quint32> CSessionController::selectedViewNodes() const
 
 void CSessionController::onViewClicked(const QPoint &pixel, Qt::KeyboardModifiers modifiers)
 {
-	clickView(pixel, (modifiers & Qt::ControlModifier) != 0);
+	clickView(pixel, pickOf(modifiers));
+}
+
+CSessionController::TPick CSessionController::pickOf(Qt::KeyboardModifiers modifiers)
+{
+	if (modifiers & Qt::AltModifier)
+		return PickRemove;
+	if (modifiers & Qt::ControlModifier)
+		return PickToggle;
+	if (modifiers & Qt::ShiftModifier)
+		return PickAdd;
+	return PickReplace;
 }
 
 bool CSessionController::pressView(const QPoint &pixel, Qt::KeyboardModifiers modifiers)
@@ -890,26 +901,26 @@ bool CSessionController::pressView(const QPoint &pixel, Qt::KeyboardModifiers mo
 	// empty space without modifiers: the view pans, or clears the selection on the release of a click (clickView)
 	if (!something && !modified)
 		return false;
-	applyPick(hit, view, material, (modifiers & Qt::ControlModifier) != 0);
+	applyPick(hit, view, material, pickOf(modifiers));
 	return true;
 }
 
-void CSessionController::clickView(const QPoint &pixel, bool toggle)
+void CSessionController::clickView(const QPoint &pixel, TPick pick)
 {
 	quint32 view = 0;
 	uint index = 0;
 	TMaterialId material = 0;
 	const bool hit = m_Scene->pickPlace(pixel.x(), pixel.y(), view, index, material);
-	applyPick(hit, view, material, toggle);
+	applyPick(hit, view, material, pick);
 }
 
-void CSessionController::applyPick(bool hit, quint32 view, TMaterialId material, bool toggle)
+void CSessionController::applyPick(bool hit, quint32 view, TMaterialId material, TPick pick)
 {
 	IEditorScene *scene = activeScene();
 	if (!scene)
 	{
-		// a model without a node tree: the material under the cursor
-		if (hit && material != 0)
+		// a model without a node tree: the material under the cursor (Alt takes nothing away from it)
+		if (hit && material != 0 && pick != PickRemove)
 			selectMaterial(material);
 		return;
 	}
@@ -917,20 +928,24 @@ void CSessionController::applyPick(bool hit, quint32 view, TMaterialId material,
 	std::vector<quint32> selection = scene->selectedNodes();
 	if (node == 0)
 	{
-		// empty space clears the selection; with Ctrl it keeps it
-		if (!toggle)
+		// empty space clears the selection; with a key held it keeps it
+		if (pick == PickReplace)
 			scene->selectNodes(std::vector<quint32>());
 		return;
 	}
-	if (toggle)
+	if (pick != PickReplace)
 	{
 		// a node added makes the sub-material of its face current; one taken away leaves the current material
 		const std::vector<quint32>::iterator it = std::find(selection.begin(), selection.end(), node);
-		const bool adding = it == selection.end();
+		const bool selected = it != selection.end();
+		const bool adding = !selected && pick != PickRemove;
+		const bool removing = selected && (pick == PickToggle || pick == PickRemove);
 		if (adding)
 			selection.push_back(node);
-		else
+		else if (removing)
 			selection.erase(it);
+		else
+			return;
 		scene->selectNodes(selection, adding ? material : 0);
 		return;
 	}
