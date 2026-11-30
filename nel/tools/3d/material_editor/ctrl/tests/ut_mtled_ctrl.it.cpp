@@ -310,6 +310,47 @@ TEST(MtledCtrl, AppProjectAndDocuments)
 	});
 }
 
+TEST(MtledCtrl, TheProjectFollowsTheOpenedFile)
+{
+	// untrusted: a trusted endpoint needs the project on the command line
+	CCtrlFixture f(false);
+	f.Editor.Project.writeObjModel("models/crate.obj");
+	const QString other = f.Editor.Project.scratch().filePath("other");
+	QDir().mkpath(other + "/.nel");
+	QDir().mkpath(other + "/graphics/models");
+	ASSERT_TRUE(QFile::copy(f.Editor.Project.file("models/crate.obj"), other + "/graphics/models/crate.obj"));
+	ASSERT_TRUE(QFile::copy(f.Editor.Project.file("models/crate.mtl"), other + "/graphics/models/crate.mtl"));
+	QString error;
+	ASSERT_TRUE(f.start(error, false)) << error.toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		CJsonValue state = ok(client, "app.state");
+		EXPECT_TRUE(state.get("project").isNull()) << state.toString();
+		EXPECT_TRUE(state.get("project_follows_opened_file").getBool());
+		EXPECT_TRUE(ok(client, "project.info").get("root").isNull());
+		// a relative path needs a project in use
+		EXPECT_FALSE(refused(client, "doc.open", json("{\"path\": \"models/crate.obj\"}")).empty());
+
+		const uint64 from = nextEvent(client);
+		const std::string first = QDir::toNativeSeparators(f.Editor.Project.file("models/crate.obj")).toStdString();
+		ok(client, "doc.open", CJsonValue::object().set("path", first), 70000);
+		CJsonValue info = ok(client, "project.info");
+		EXPECT_EQ(CProject::normalisePath(QString::fromStdString(info.get("root").getString())), CProject::normalisePath(f.Editor.Project.root())) << info.toString();
+		EXPECT_EQ(info.get("found_from").getString().find("crate.obj") != std::string::npos, true) << info.toString();
+		EXPECT_FALSE(info.get("stated").getBool());
+		EXPECT_TRUE(hasEvent(events(client, std::vector<std::string> { "project_changed" }, from, 5000), "project_changed"));
+		// the paths of the answers are relative to the project in use
+		EXPECT_EQ(ok(client, "app.state").get("active").getString(), "models/crate.obj");
+
+		// the file of another project: the project changes with it
+		const uint64 again = nextEvent(client);
+		ok(client, "doc.open", CJsonValue::object().set("path", QDir::toNativeSeparators(other + "/graphics/models/crate.obj").toStdString()), 70000);
+		info = ok(client, "project.info");
+		EXPECT_EQ(CProject::normalisePath(QString::fromStdString(info.get("root").getString())), CProject::normalisePath(other)) << info.toString();
+		EXPECT_TRUE(hasEvent(events(client, std::vector<std::string> { "project_changed" }, again, 5000), "project_changed", "other"));
+		EXPECT_EQ(ok(client, "app.state").get("active").getString(), "models/crate.obj");
+	});
+}
+
 TEST(MtledCtrl, MaterialEdits)
 {
 	CCtrlFixture f;

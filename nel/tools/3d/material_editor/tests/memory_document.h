@@ -108,6 +108,7 @@ public:
 	bool canConvertToNel(QString &reason) const override;
 	const NLMTL::CMaterialParams &params() const override;
 	QString readOnlyReason() const override;
+	QString useText() const override;
 	QStringList problems() const override;
 	STextureResolution resolveTexture(const std::string &authored) const override;
 	bool canChangeTexture(uint slot, STextureChange::TKind kind, QString &reason) const override;

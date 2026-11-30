@@ -146,9 +146,9 @@ public:
 
 	CIntegrationProject Project;
 
-	/// Shows the window (call after the files are in place); stateProject states the project as --root does,
-	/// else it is found from the files opened.
-	bool start(QString &error, bool stateProject = true);
+	/// Shows the window at a size (call after the files are in place); stateProject states the project as --root
+	/// does, else it is found from the files opened.
+	bool start(QString &error, bool stateProject = true, const QSize &size = QSize(1280, 800));
 
 	CEditorApp *app() const { return m_App.get(); }
 	/// The settings of the run (a file of the scratch folder).

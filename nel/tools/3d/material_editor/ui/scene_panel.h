@@ -53,8 +53,9 @@ class CSceneTreeView : public QTreeView
 	Q_OBJECT
 
 public:
-	/// Whether a drag can drop on a row (its node and primitive); false with the reason, shown as a hint.
-	typedef std::function<bool(const QModelIndex &index, const QMimeData *data, QString &reason)> TDropCheck;
+	/// Whether a drag can drop on a row (its node and primitive); false with the reason, shown as a hint with the
+	/// name of the material the drag carries.
+	typedef std::function<bool(const QModelIndex &index, const QMimeData *data, QString &reason, QString &material)> TDropCheck;
 
 	explicit CSceneTreeView(QWidget *parent = nullptr);
 	void setDropCheck(const TDropCheck &check) { m_Check = check; }

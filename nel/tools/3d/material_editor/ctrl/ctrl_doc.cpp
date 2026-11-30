@@ -644,7 +644,7 @@ void registerDocMethods(CEditorCtrl &ctrl)
 	    "(doc.resolve_disk_change reload), which opens it for editing.",
 	    documentArgs(), 0, [c](CCtrlCall &call) { methodCheckDisk(*c, call); });
 	addMethod(ctrl, "doc.undo",
-	    "Undoes the last edits of a model, as Edit > Undo (the shown model) or its own stack (another one); answers with the stack after, and whether the model has "
+	    "Undoes the last edits of the scene, as Edit > Undo; answers with the stack after, and whether the model has "
 	    "unsaved edits.",
 	    documentArgs().integer("steps", "How many steps, 1 to 1000 (1 by default).", 1, 1000), 0, [c](CCtrlCall &call) { methodUndoRedo(*c, call, true); });
 	addMethod(ctrl, "doc.redo", "Redoes edits of a model, as Edit > Redo; answers with the stack after.",

@@ -88,13 +88,13 @@ bool CSceneTreeView::check(const QPoint &pos, const QMimeData *data, QModelIndex
 	}
 	index = index.sibling(index.row(), CSceneTreeModel::ColumnName);
 	tree->setDropTarget(index);
-	QString reason;
-	const bool allowed = m_Check && m_Check(index, data, reason);
+	QString reason, material;
+	const bool allowed = m_Check && m_Check(index, data, reason, material);
 	const QString name = index.data(Qt::DisplayRole).toString();
 	if (allowed)
-		emit dropHint(QString("Drop to assign the material to '%1'").arg(name));
+		emit dropHint(QString("Drop to assign '%1' to '%2'").arg(material, name));
 	else
-		emit dropHint(QString("'%1' cannot take it: %2").arg(name, reason));
+		emit dropHint(QString("'%1' cannot take '%2': %3").arg(name, material, reason));
 	return allowed;
 }
 
@@ -221,7 +221,8 @@ CScenePanel::CScenePanel(CEditorSettings *settings, QWidget *parent)
 	header->setSectionResizeMode(CSceneTreeModel::ColumnName, QHeaderView::Stretch);
 	header->setSectionResizeMode(CSceneTreeModel::ColumnMaterial, QHeaderView::Interactive);
 	header->setSectionResizeMode(CSceneTreeModel::ColumnShown, QHeaderView::Fixed);
-	header->resizeSection(CSceneTreeModel::ColumnMaterial, 120);
+	// the names of the nodes are the longer ones: the material column starts narrow
+	header->resizeSection(CSceneTreeModel::ColumnMaterial, 96);
 	header->resizeSection(CSceneTreeModel::ColumnShown, 24);
 	header->setMinimumSectionSize(20);
 	m_Empty = new QLabel(this);
@@ -264,7 +265,12 @@ CScenePanel::CScenePanel(CEditorSettings *settings, QWidget *parent)
 		m_UserExpanded.erase(m_Model->nodeAt(index));
 	});
 	connect(m_View, &CSceneTreeView::dropHint, this, &CScenePanel::hint);
-	m_View->setDropCheck([this](const QModelIndex &index, const QMimeData *data, QString &reason) {
+	m_View->setDropCheck([this](const QModelIndex &index, const QMimeData *data, QString &reason, QString &material) {
+		// the name of the material the drag carries, for the hint
+		TMaterialId id = 0;
+		SMaterialEntry entry;
+		if (CMaterialsPanel::materialOfDrag(data, m_Model->materials(), id) && m_Model->materials()->entry(id, entry))
+			material = entry.Name.isEmpty() ? QString("(no name)") : entry.Name;
 		if (!m_DropChecker)
 		{
 			reason = "No scene is open.";

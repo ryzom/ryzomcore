@@ -1,7 +1,7 @@
 /**
  * \file ctrl_project.cpp
  * \brief The project methods of the control endpoint: the folders and models of the graphics
- * folder, a search by name, the texture folders, and the folder of Browse.
+ * folder, a search by name, and the texture folders.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */

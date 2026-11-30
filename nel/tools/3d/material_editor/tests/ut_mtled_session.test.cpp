@@ -241,6 +241,31 @@ TEST(CUTMtledSession, aModelThatCannotBeOpenedLeavesNoScene)
 	f.Window.setSession(nullptr);
 }
 
+TEST(CUTMtledSession, aReadOnlyReasonShowsItsPathsInTheProject)
+{
+	CSessionFixture f;
+	ASSERT_TRUE(f.open(f.PathA));
+	const TMaterialId locked = f.A->findMaterial("locked_trim");
+	const QString file = QDir::toNativeSeparators(f.scratch().filePath("project/graphics/characters/fyros/fy_hof_armor.max"));
+	const QString elsewhere = QDir::toNativeSeparators(f.scratch().filePath("project/leveldesign/notes.txt"));
+	f.A->setReadOnly(locked, QString("'%1' is read-only on disk (see '%2').").arg(file, elsewhere));
+	ASSERT_TRUE(f.controller()->selectMaterial(locked));
+	// relative to the graphics folder, or to the project root outside it; the tooltip has them whole
+	const QString text = f.Window.materialPanel()->messageText();
+	EXPECT_TRUE(text.contains(QString("'%1' is read-only on disk").arg(QDir::toNativeSeparators("characters/fyros/fy_hof_armor.max")))) << text.toStdString();
+	EXPECT_TRUE(text.contains(QString("'%1'").arg(QDir::toNativeSeparators("leveldesign/notes.txt")))) << text.toStdString();
+	EXPECT_FALSE(text.contains(QDir::toNativeSeparators(f.scratch().path()))) << text.toStdString();
+	QLabel *message = f.Window.materialPanel()->findChild<QLabel *>("materialMessage");
+	ASSERT_TRUE(message);
+	EXPECT_TRUE(message->toolTip().contains(file)) << message->toolTip().toStdString();
+	// the header says where the material is used
+	QLabel *use = f.Window.materialPanel()->findChild<QLabel *>("materialUse");
+	ASSERT_TRUE(use);
+	ASSERT_TRUE(f.controller()->selectMaterial(f.A->findMaterial("stone_wall")));
+	EXPECT_EQ(use->text(), QString("On 1 node")) << use->text().toStdString();
+	f.Window.setSession(nullptr);
+}
+
 TEST(CUTMtledSession, saveAndRevert)
 {
 	CSessionFixture f;

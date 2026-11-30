@@ -418,6 +418,8 @@ void CSessionController::onLoadProgress(const QString &path, const QString &mess
 	if (m_SceneState != SceneOpen)
 		setSceneState(SceneLoading, message);
 	m_Window->showHint(QString("%1: %2").arg(fileNameOf(path), message));
+	// a revert loads: the scene takes no assignment until it is done
+	forgetAssignChecks();
 	updateActions();
 }
 
@@ -459,7 +461,13 @@ void CSessionController::onLoadFailed(const QString &path, const QString &reason
 
 void CSessionController::onDocumentClosed(const QString &path)
 {
-	Q_UNUSED(path);
+	// the open scene closed by the session itself (not by Close Scene, which lets go of it first): no scene
+	if (m_SceneState == SceneOpen && sameFile(path, m_ScenePath))
+	{
+		activate(nullptr);
+		m_ScenePath.clear();
+		setSceneState(SceneNone, QString());
+	}
 	// the stacks of the models that left the session leave the undo group (one whose load still runs in its
 	// thread is deleted later)
 	QUndoGroup *group = m_Window->undoGroup();
@@ -1101,15 +1109,17 @@ bool CSessionController::viewDropAt(const QPoint &pixel, const QMimeData *data, 
 		m_Scene->setHeldHighlight(scene->viewNodes(node, true));
 	}
 	const QString target = primitive >= 0 ? QString("primitive %1 of '%2'").arg(primitive + 1).arg(n->Name) : QString("'%1'").arg(n->Name);
+	SMaterialEntry entry;
+	const QString name = m_Active->materials()->entry(material, entry) && !entry.Name.isEmpty() ? entry.Name : QString("(no name)");
 	if (!drop)
 	{
-		m_Window->showHint(allowed ? QString("Drop to assign the material to %1").arg(target) : QString("%1 cannot take it: %2").arg(target, reason), 3000);
+		m_Window->showHint(allowed ? QString("Drop to assign '%1' to %2").arg(name, target) : QString("%1 cannot take '%2': %3").arg(target, name, reason), 3000);
 		return allowed;
 	}
 	endViewDrag();
 	if (!allowed)
 	{
-		m_Window->showHint(QString("%1 cannot take it: %2").arg(target, reason), 6000);
+		m_Window->showHint(QString("%1 cannot take '%2': %3").arg(target, name, reason), 6000);
 		return false;
 	}
 	QString error;

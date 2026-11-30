@@ -358,12 +358,12 @@ CEditorFixture::~CEditorFixture()
 	m_App.reset();
 }
 
-bool CEditorFixture::start(QString &error, bool stateProject)
+bool CEditorFixture::start(QString &error, bool stateProject, const QSize &size)
 {
 	// the project as --root states it; without, it is found from the file opened
 	if (stateProject && !m_App->useStatedProject(CProject::stated(Project.root(), QString()), &error))
 		return false;
-	window()->resize(1280, 800);
+	window()->resize(size);
 	window()->show();
 	if (!waitUntil([this]() { return viewReady() || !window()->viewport()->problem().isEmpty(); }, 20000))
 	{

@@ -1198,7 +1198,7 @@ void registerMaterialMethods(CEditorCtrl &ctrl)
 	    "on/off) and whether its structure can be edited. Sub-materials follow the top level ones, with their parent and slot.",
 	    documentArgs(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodTree(*c, call); });
 	addMethod(ctrl, "material.select",
-	    "Selects a material of the shown model, as a click on its slot in Materials (a sub-material: its Multi/Sub-Object, then its slot): the Material panel shows "
+	    "Selects a material of the scene, as a click on its slot in Materials (a sub-material: its own slot in the group of its Multi/Sub-Object): the Material panel shows "
 	    "it and the view flashes it when the highlight is on.",
 	    materialArgs(), 0, [c](CCtrlCall &call) { methodSelect(*c, call); });
 	addMethod(ctrl, "material.get",

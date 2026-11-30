@@ -556,7 +556,7 @@ CSchema targetArgs(CSchema schema = CSchema())
 	    .str("name", "The widget by its object name, unique among what is shown.", false, 256)
 	    .str("param", "The control of a parameter of the Material panel (cDiffuse, tTexture_1, tTexture_1.uOffset).", false, 128)
 	    .str("control", "A control of the Material panel by the id of the NeL Material script (cpAmbient...).", false, 128)
-	    .str("text", "A button by its caption (Save All, Discard...).", false, 256)
+	    .str("text", "A button by its caption (Save, Discard...).", false, 256)
 	    .str("dialog", "Where text and name look: a dialog by its title or class (the dialog that takes the input, else the window, by default).", false, 256)
 	    .str("rollout", "The title bar of a rollout of the Material panel, by its title.", false, 128);
 }

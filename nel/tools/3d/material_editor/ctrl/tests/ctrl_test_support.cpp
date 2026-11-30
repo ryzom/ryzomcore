@@ -138,9 +138,9 @@ CCtrlFixture::~CCtrlFixture()
 	m_Ctrl.reset();
 }
 
-bool CCtrlFixture::start(QString &error)
+bool CCtrlFixture::start(QString &error, bool stateProject)
 {
-	if (!Editor.start(error))
+	if (!Editor.start(error, stateProject, QSize(1280, 800)))
 		return false;
 	NLMTLCTRL::SCtrlOptions options;
 	options.Name = QString::fromStdString(m_Name);

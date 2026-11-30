@@ -80,8 +80,9 @@ public:
 	NLMTLCTRL::CEditorCtrl *ctrl() const { return m_Ctrl.get(); }
 	const std::string &name() const { return m_Name; }
 
-	/// Uses the project, shows the window, starts the endpoint
-	bool start(QString &error);
+	/// Uses the project (stateProject: as --root states it, else the project follows the files opened), shows the
+	/// window, starts the endpoint
+	bool start(QString &error, bool stateProject = true);
 	/// Runs the steps with a client connected; returns when they ended (or after timeoutMs, failing)
 	void run(const std::function<void(CCtrlTestClient &client)> &steps, int timeoutMs = 240000);
 

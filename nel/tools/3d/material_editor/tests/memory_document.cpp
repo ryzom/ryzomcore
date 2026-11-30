@@ -373,6 +373,11 @@ const NLMTL::CMaterialParams &CMemoryEditTarget::params() const
 	return material ? material->Params : s_None;
 }
 
+QString CMemoryEditTarget::useText() const
+{
+	return m_Document->materials()->useText(m_Id);
+}
+
 QString CMemoryEditTarget::readOnlyReason() const
 {
 	const CMemoryDocument::SMaterial *material = m_Document->material(m_Id);
@@ -860,7 +865,8 @@ quint32 CMemoryDocument::addNode(const QString &name, NL3D::IShape *shape, const
 	scene.ExportText = "a shape";
 	scene.TakesMaterial = true;
 	scene.ShapeProcess = true;
-	scene.Shapes.push_back((int)id - 1);
+	// the place of its shape among the shapes of the document
+	scene.Shapes.push_back(m_Nodes.size() - 1);
 	TMaterialId shown = materials.empty() ? 0 : materials.front();
 	bool same = true;
 	for (TMaterialId material : materials)
