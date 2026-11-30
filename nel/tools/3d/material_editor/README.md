@@ -543,7 +543,20 @@ does not look). The results of an untrusted editor come in nel_mcp's frame of co
   test of assignments over the graphics folder (`*AssignProperty*`, `MTLED_ASSIGN_PROPERTY`, for example
   `count=300;seed=1`), the survey of the node classes and material holders (`*SceneSurvey*`,
   `MTLED_SCENE_SURVEY`) and that of the light groups (`*LightGroupSurvey*`, `MTLED_LIGHT_SURVEY_LIST`,
-  `MTLED_LIGHT_SURVEY_OUT`); `NL_MTLED_SCENE_TIMING=1` times the scene read of the largest scenes.
+  `MTLED_LIGHT_SURVEY_OUT`); `NL_MTLED_SCENE_TIMING=1` times the scene read of the largest scenes. The
+  audit of the `.max` files of the graphics folder (`*MaxLoadAudit`, `ut_mtled_doc_max_audit.test.cpp`,
+  `MTLED_MAX_AUDIT`, for example `out=C:/audit;jobs=4;edits=2`) opens every file with the editor's load in
+  a child process of its own (the test program again, `*MaxLoadAuditFile`), bounded in time (300 s, the
+  probe's limit) and memory (a job object on Windows), and writes per file the outcome (refused,
+  crashed, timeout, memory, opened with problems, opened clean), what the file holds (Scene version,
+  node, modifier, material and texmap classes), the load messages and problem marks, what the writer says
+  of the file and of each NeL material, the answers of the assignment, the mesh evaluation's warnings, the
+  nodes with a surface the view does not draw and the shapes the first view places beyond their LOD
+  distance (`files.tsv`, `records.tsv`, `summary.txt`); a file whose child stops is opened once more after
+  a check of its NeL materials for values a material build stops on; with `edits`, up to
+  that many files of each class of answers get each kind of edit of the window (a colour, a flag, the file
+  of a filled texture slot, an assignment) on a copy of their own, saved, read back and compared with the
+  file they came from (`edits.tsv`; `keep=<folder>` keeps the saved copies there).
 - `nl_material_editor_shell_test`: the window on the offscreen Qt platform with the real documents
   and real drivers drawing into a hidden native window (Windows): opening every kind of model in
   place of the scene (the question about unsaved edits, a file replaced while it loads, a file that
