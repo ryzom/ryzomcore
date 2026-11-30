@@ -22,7 +22,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 // STL includes
 
 // Qt includes
-#include <QtOpenGL/QGLWidget>
+#include <QWidget>
 #include <QTimer>
 
 // NeL includes
@@ -46,6 +46,14 @@ namespace NL3D
 }
 
 class QIcon;
+
+// the type of the result of QWidget::nativeEvent
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#define NLQT_NATIVE_EVENT_RESULT qintptr
+#else
+#define NLQT_NATIVE_EVENT_RESULT long
+#endif
+
 /**
 namespace NLQT
 @brief namespace NLQT
@@ -168,7 +176,7 @@ namespace NLQT
 		virtual QString name() const {return ("ObjectViewerWidget");}
 
 	protected:
-		virtual bool nativeEvent(const QByteArray &eventType, void *message, long *result);
+		virtual bool nativeEvent(const QByteArray &eventType, void *message, NLQT_NATIVE_EVENT_RESULT *result);
 
 	private Q_SLOTS:
 		void updateRender();
