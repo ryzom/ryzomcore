@@ -75,10 +75,13 @@ quel module, sans dépendance vers un dossier spécifique à une app.
  `imgui.get_frame_height()` pour UN widget à margin par défaut doit
  réserver `frame_height + 2*DEFAULT_WIDGET_MARGIN`, pas `frame_height`
  seul** — voir Historique/pièges. `ButtonWidget`, `LabelWidget` (avec
- `color`/`disabled`),
+ `color`/`disabled`, `LabelWidget.fit_width(text)` = largeur à allouer pour
+ afficher le texte en entier), `ColoredButtonWidget` (bouton texte teinté comme
+ `_colored_button`, `tooltip`/`disabled`/`button_id`, `fit_width(label)`),
  `TextInputWidget` (état externe `value`/`on_change`, ne possède pas son
  propre texte), `ProgressBarWidget`, `IconButtonWidget` (bouton icône teinté
- pastel, `disabled`), `ComboWidget` (trigger + callback `draw_popup` pour le
+ pastel, `disabled`, `button_id` = suffixe `##id` pour plusieurs boutons de même
+ glyphe dans une fenêtre ; le tooltip s'affiche aussi grisé), `ComboWidget` (trigger + callback `draw_popup` pour le
  contenu du dropdown, `disabled`/`disabled_tooltip`) : implémentations
  concrètes de `Widget`. `AutoHeightWidget(Widget)` : pour un contenu dont la
  hauteur réelle n'est connue qu'après dessin (arbre expansible, suggestions
@@ -102,6 +105,17 @@ quel module, sans dépendance vers un dossier spécifique à une app.
  `object_editor.py` pour tout le panneau Explorer de Patina
  (`box_ui_migration__explorer_panel.md`) -- migrer le reste de l'app (panel
  droit, dialogues, popups...) continue élément par élément.
+
+- `box_panel.py` `layout_inline(root)` : pose un arbre `Box` EN LIGNE dans le
+ flux de la fenêtre ImGui courante (rect = curseur x largeur disponible,
+ hauteur = somme des `v` numériques des enfants `dock="top"` de `root`), puis
+ avance le curseur (`dummy`). Pour une zone de panneau à boutons alignés à
+ droite sans calcul de curseur à la main : un libellé `h=STRETCH` à gauche
+ suivi de widgets `dock="left"` de taille fixe colle ces derniers au bord
+ droit. Les popups ouvertes par un callback doivent être dessinées par
+ l'appelant APRÈS `layout_inline` (même fenêtre, même portée d'ID, pas de
+ `push_id`). Utilisé par `_draw_scene_panel` / `_draw_scene_elements` du
+ panneau droit de Patina.
 
 ## Utilisation
 

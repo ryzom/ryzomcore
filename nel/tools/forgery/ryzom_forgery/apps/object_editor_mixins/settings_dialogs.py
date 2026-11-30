@@ -24,10 +24,15 @@ from ryzom_forgery import settings as app_settings
 from ryzom_forgery.apps.object_editor_mixins.creature_bind import _panda_mat4_to_nel_matrix
 from ryzom_forgery.shape_export import EXPORT_FORMATS
 from ryzom_forgery.workspace_setup_dialog import _truncate_path_to_width
+from ryzom_forgery.ui.box import Box, STRETCH
+from ryzom_forgery.ui.box_panel import (
+	DEFAULT_WIDGET_MARGIN, ColoredButtonWidget, IconButtonWidget, LabelWidget, TextInputWidget, layout_inline)
 from ryzom_forgery.ui.widgets import (
 	_colored_button, _icon_button, _QUICK_EXPORT_BUTTON_COLOR, _QUIT_BUTTON_COLOR, _SAVE_BUTTON_COLOR,
 	_SYNC_NOW_COLOR, _EXPORT_AS_BUTTON_COLOR, _WRITABLE_SHAPE_TYPES,
 )
+
+_SCENE_TITLE_COLOR = (0.7, 0.7, 0.7, 1.0)  # gray -- SCENE / SHAPES / ANIMS / SKELS titles
 
 
 class SettingsDialogsMixin:
@@ -295,80 +300,105 @@ class SettingsDialogsMixin:
 	def _draw_scene_panel(self):
 		"""Scene name (editable -- only the name Save / Export use, nothing is
 		renamed on disk) and [Load] [Save] [Export] [Export as]. [Export] and
-		[Export as] need a creature displayed in the Bind preview. Every
-		open_popup is paired with its draw call in this same ID scope."""
+		[Export as] need a creature displayed in the Bind preview. Built as a
+		Box tree (name row, then the buttons row docked on the right) laid out
+		inline; every open_popup is paired with its draw call (`popups`, run
+		right after the layout) in this same window / ID scope."""
 		workspace_dir = self.workspace_setup_dialog.active_workspace_dir
 		if self._scene_title_synced != self._scene_name:
 			self._scene_title_synced = self._scene_name
 			self._scene_title_input = Path(self._scene_name).stem
-		imgui.text_colored((0.7, 0.7, 0.7, 1.0), "SCENE")
-		imgui.same_line()
-		imgui.set_next_item_width(max(imgui.get_content_region_avail().x, 60))
-		_, self._scene_title_input = imgui.input_text("##scene-title", self._scene_title_input)
 		stem = self._scene_panel_name()
-
-		imgui.begin_disabled(workspace_dir is None)
-		if _colored_button("Load##scene-panel", _EXPORT_AS_BUTTON_COLOR):
-			self._open_scene_load_popup()
-		imgui.end_disabled()
-		self._draw_scene_load_popup()
-		imgui.same_line()
-
-		imgui.begin_disabled(workspace_dir is None or not stem)
-		if _colored_button(f"{fa_icons.ICON_FA_FLOPPY_DISK} Save##scene-panel", _SAVE_BUTTON_COLOR):
-			self._request_scene_save(stem)
-		imgui.end_disabled()
-		if imgui.is_item_hovered():
-			imgui.set_tooltip(f"Write the scene as {stem}.scene (a new file: the previous one stays)"
-			                  if workspace_dir is not None and stem else "Save unavailable -- needs an active workspace and a valid name")
-		self._draw_scene_overwrite_popup()
-		imgui.same_line()
-
-		# Exportable as soon as one shape is shown: the creature when displayed,
-		# standalone shapes alone otherwise (no skeleton then).
 		scene_shown = self._scene_has_exportable_content()
-		imgui.begin_disabled(not scene_shown or workspace_dir is None or not stem)
-		if _colored_button("Export##scene-panel", _QUICK_EXPORT_BUTTON_COLOR):
-			imgui.open_popup("##scene-export-format-popup")
-		imgui.end_disabled()
-		if imgui.is_item_hovered():
-			imgui.set_tooltip(
-				f"Export every shown shape of the scene (the creature with its animation, if displayed) to {workspace_dir / 'exports'}/{stem}.<format>"
-				if scene_shown and workspace_dir is not None and stem
-				else "Export unavailable -- needs a shown shape in the scene, an active workspace and a valid name")
-		if imgui.begin_popup("##scene-export-format-popup"):
-			for export_format in self._scene_export_formats():
-				clicked, _ = imgui.selectable(f"{export_format.label} (.{export_format.extension})", False)
-				if clicked and workspace_dir is not None and stem:
-					exports_dir = workspace_dir / "exports"
-					exports_dir.mkdir(parents=True, exist_ok=True)
-					shape_values, rigid_attachments, static_shapes, skeleton, animation = self._scene_export_payload()
-					self.export_dialog.quick_export_assembled_creature(
-						shape_values, skeleton, animation,
-						stem, export_format, self.search_paths_dialog.find_file,
-						exports_dir, rigid_attachments=rigid_attachments, static_shapes=static_shapes)
-			imgui.end_popup()
-		imgui.same_line()
+		popups = []
+		row_height = self._scene_row_height()
 
-		imgui.begin_disabled(not scene_shown or not stem)
-		if _colored_button("Export as##scene-panel", _EXPORT_AS_BUTTON_COLOR):
-			imgui.open_popup("##scene-export-as-format-popup")
-		imgui.end_disabled()
-		if imgui.is_item_hovered():
-			imgui.set_tooltip("Export every shown shape of the scene (the creature with its animation, if displayed): format, name and folder asked"
-			                  if scene_shown and stem else "Export unavailable -- needs a shown shape in the scene and a valid name")
-		if imgui.begin_popup("##scene-export-as-format-popup"):
-			for export_format in self._scene_export_formats():
-				clicked, _ = imgui.selectable(f"{export_format.label} (.{export_format.extension})", False)
-				if clicked and stem:
-					shape_values, rigid_attachments, static_shapes, skeleton, animation = self._scene_export_payload()
-					default_folder = workspace_dir / "exports" if workspace_dir is not None else None
-					self.export_dialog.export_assembled_creature(
-						shape_values, skeleton, animation,
-						stem, export_format, self.search_paths_dialog.find_file,
-						rigid_attachments=rigid_attachments, static_shapes=static_shapes,
-						source_folder=default_folder if default_folder is not None and default_folder.is_dir() else None)
-			imgui.end_popup()
+		def set_title(value):
+			self._scene_title_input = value
+
+		def export_to_workspace(export_format):
+			if workspace_dir is not None and stem:
+				exports_dir = workspace_dir / "exports"
+				exports_dir.mkdir(parents=True, exist_ok=True)
+				shape_values, rigid_attachments, static_shapes, skeleton, animation = self._scene_export_payload()
+				self.export_dialog.quick_export_assembled_creature(
+					shape_values, skeleton, animation,
+					stem, export_format, self.search_paths_dialog.find_file,
+					exports_dir, rigid_attachments=rigid_attachments, static_shapes=static_shapes)
+
+		def export_as(export_format):
+			if stem:
+				shape_values, rigid_attachments, static_shapes, skeleton, animation = self._scene_export_payload()
+				default_folder = workspace_dir / "exports" if workspace_dir is not None else None
+				self.export_dialog.export_assembled_creature(
+					shape_values, skeleton, animation,
+					stem, export_format, self.search_paths_dialog.find_file,
+					rigid_attachments=rigid_attachments, static_shapes=static_shapes,
+					source_folder=default_folder if default_folder is not None and default_folder.is_dir() else None)
+
+		def draw_export_popups():
+			for popup_id, action in (("##scene-export-format-popup", export_to_workspace),
+			                         ("##scene-export-as-format-popup", export_as)):
+				if imgui.begin_popup(popup_id):
+					for export_format in self._scene_export_formats():
+						clicked, _ = imgui.selectable(f"{export_format.label} (.{export_format.extension})", False)
+						if clicked:
+							action(export_format)
+					imgui.end_popup()
+
+		root = Box(h=STRETCH, v=STRETCH)
+
+		# Name row: "SCENE" at its natural width, the input takes the rest.
+		name_row = root.add(Box(dock="top", v=row_height))
+		name_row.add(LabelWidget("SCENE", color=_SCENE_TITLE_COLOR, dock="left", align="center",
+		                         h=LabelWidget.fit_width("SCENE"), v=self._scene_label_height()))
+		name_row.add(TextInputWidget(value=self._scene_title_input, on_change=set_title, dock="left", h=STRETCH))
+
+		# Buttons row: a stretched spacer first pushes the four buttons (natural
+		# width each, declaration order = left to right) against the right edge.
+		# Export / Export as need a creature displayed OR a shown shape: the
+		# creature when displayed, standalone shapes alone otherwise.
+		buttons_row = root.add(Box(dock="top", v=row_height))
+		buttons_row.add(Box(dock="left", h=STRETCH))
+		save_label = f"{fa_icons.ICON_FA_FLOPPY_DISK} Save"
+		for label, color, on_click, tooltip, disabled, button_id in (
+			("Load", _EXPORT_AS_BUTTON_COLOR, self._open_scene_load_popup, None,
+			 workspace_dir is None, "scene-panel-load"),
+			(save_label, _SAVE_BUTTON_COLOR, lambda: self._request_scene_save(stem),
+			 f"Write the scene as {stem}.scene (a new file: the previous one stays)"
+			 if workspace_dir is not None and stem else "Save unavailable -- needs an active workspace and a valid name",
+			 workspace_dir is None or not stem, "scene-panel-save"),
+			("Export", _QUICK_EXPORT_BUTTON_COLOR, lambda: imgui.open_popup("##scene-export-format-popup"),
+			 f"Export every shown shape of the scene (the creature with its animation, if displayed) to {workspace_dir / 'exports'}/{stem}.<format>"
+			 if scene_shown and workspace_dir is not None and stem
+			 else "Export unavailable -- needs a shown shape in the scene, an active workspace and a valid name",
+			 not scene_shown or workspace_dir is None or not stem, "scene-panel-export"),
+			("Export as", _EXPORT_AS_BUTTON_COLOR, lambda: imgui.open_popup("##scene-export-as-format-popup"),
+			 "Export every shown shape of the scene (the creature with its animation, if displayed): format, name and folder asked"
+			 if scene_shown and stem else "Export unavailable -- needs a shown shape in the scene and a valid name",
+			 not scene_shown or not stem, "scene-panel-export-as"),
+		):
+			buttons_row.add(ColoredButtonWidget(
+				label, color, on_click=on_click, tooltip=tooltip, disabled=disabled, button_id=button_id,
+				dock="left", h=ColoredButtonWidget.fit_width(label)))
+
+		popups.append(self._draw_scene_load_popup)
+		popups.append(self._draw_scene_overwrite_popup)
+		popups.append(draw_export_popups)
+		layout_inline(root)
+		for draw_popup in popups:
+			draw_popup()
+
+	@staticmethod
+	def _scene_row_height():
+		"""Height of a row holding one icon/text button (frame height + the
+		default widget margin on both sides, see ui/box_panel.py's Widget)."""
+		return imgui.get_frame_height() + 2 * DEFAULT_WIDGET_MARGIN
+
+	@staticmethod
+	def _scene_label_height():
+		"""Allotted height of a one-line text label (centered in its row)."""
+		return imgui.get_text_line_height() + 2 * DEFAULT_WIDGET_MARGIN
 
 	@staticmethod
 	def _scene_export_formats():
@@ -464,30 +494,59 @@ class SettingsDialogsMixin:
 	# ------------------------------------------------------------------
 
 	def _draw_scene_elements(self, writable):
-		"""Every element of the scene, grouped shapes / anims / skels, icons
-		only (text in the tooltips). Shapes: every self._scene.entries entry
+		"""Every element of the scene, grouped shapes / anims / skels (each
+		section title has an icon), icons only (text in the tooltips) docked on
+		the right of its row. Shapes: every self._scene.entries entry
 		(Save, Export, Export as, Remove). Anims: the animation of the active
 		Bind preview level (none at "Pose") (Export, Export as, Remove = back to
 		Pose). Skels: the displayed creature's skeleton (Export, Export as,
-		Remove = remove the creature). Remove never touches a file. No push_id
-		around the rows: _on_save_clicked() opens the overwrite popup in the ID
-		scope of this panel, where _draw_save_confirmation_popup() looks for
-		it, so every widget carries its own unique ##id instead."""
+		Remove = remove the creature). Remove never touches a file. Built as one
+		Box tree laid out inline (layout_inline()); the format popups (`popups`)
+		are drawn right after it. No push_id around the rows:
+		_on_save_clicked() opens the overwrite popup in the ID scope of this
+		panel, where _draw_save_confirmation_popup() looks for it, so every
+		widget carries its own unique button_id instead."""
 		workspace_dir = self.workspace_setup_dialog.active_workspace_dir
-		imgui.text_colored((0.7, 0.7, 0.7, 1.0), "SHAPES")
+		root = Box(h=STRETCH, v=STRETCH)
+		popups = []
+		self._scene_title_row(root, fa_icons.ICON_FA_CUBE, "SHAPES")
 		if not self._scene.entries:
-			imgui.text_disabled("(no shape in the scene)")
+			root.add(LabelWidget("(no shape in the scene)", disabled=True, dock="top", v=self._scene_row_height()))
 		for entry in list(self._scene.entries):
-			self._draw_scene_shape_row(entry, workspace_dir, writable)
+			self._add_scene_shape_row(root, entry, workspace_dir, writable, popups)
 
 		creature = self._creature_displayed() and self._show_assembled_creature
 		anim_name = self._scene_anim_name() if creature else None
 		if anim_name is not None:
-			imgui.text_colored((0.7, 0.7, 0.7, 1.0), "ANIMS")
-			self._draw_scene_anim_row(anim_name, workspace_dir)
+			self._scene_title_row(root, fa_icons.ICON_FA_FILM, "ANIMS")
+			self._add_scene_anim_row(root, anim_name, workspace_dir, popups)
 		if creature:
-			imgui.text_colored((0.7, 0.7, 0.7, 1.0), "SKELS")
-			self._draw_scene_skel_row(workspace_dir)
+			self._scene_title_row(root, fa_icons.ICON_FA_PERSON, "SKELS")
+			self._add_scene_skel_row(root, workspace_dir, popups)
+		layout_inline(root)
+		for draw_popup in popups:
+			draw_popup()
+
+	def _scene_title_row(self, root, icon, text):
+		"""A section title (icon + text, gray) as a row of `root`."""
+		if root.children:  # the gap goes ABOVE a title (between sections), never between a title and its elements
+			root.add(Box(dock="top", v=imgui.get_style().item_spacing.y * 2))
+		root.add(LabelWidget(f"{icon} {text}", color=_SCENE_TITLE_COLOR, dock="top", align="center",
+		                     v=self._scene_label_height()))
+
+	def _scene_element_row(self, root, text):
+		"""A row of `root`: `text` on the left (takes the free width), then the
+		icon buttons added by _scene_icon_button() -- docked after that
+		stretched label, so they sit against the right edge in the order they
+		are added."""
+		row = root.add(Box(dock="top", v=self._scene_row_height()))
+		row.add(LabelWidget(text, dock="left", align="center", h=STRETCH, v=self._scene_label_height()))
+		return row
+
+	def _scene_icon_button(self, row, icon, tooltip, on_click, button_id, disabled=False):
+		row.add(IconButtonWidget(
+			icon, tooltip, on_click=on_click, disabled=disabled, button_id=button_id,
+			dock="left", h=self._scene_row_height()))
 
 	def _scene_anim_name(self):
 		"""The .anim played at the active Bind preview level, or None at level
@@ -512,13 +571,12 @@ class SettingsDialogsMixin:
 			imgui.end_popup()
 		return chosen
 
-	def _draw_scene_shape_row(self, entry, workspace_dir, writable):
+	def _add_scene_shape_row(self, root, entry, workspace_dir, writable, popups):
 		label = self._scene_entry_label(entry)
 		is_edited = entry.id == self._scene.edited_id
 		uid = entry.id
 		is_temp = is_edited and not entry.kept
-		imgui.text(label + (" (temporary)" if is_temp else ""))
-		imgui.same_line()
+		row = self._scene_element_row(root, label + (" (temporary)" if is_temp else ""))
 
 		# --- Save ---
 		stash = self._scene_dirty.get(entry.id)
@@ -533,12 +591,15 @@ class SettingsDialogsMixin:
 		else:
 			save_path = None
 			save_tooltip = f"Save unavailable -- {label} has no unsaved change (only the shape being edited or a modified one can be saved)"
-		if _icon_button(f"{fa_icons.ICON_FA_FLOPPY_DISK}##elt-save-{uid}", save_tooltip, disabled=save_path is None):
+
+		def on_save():
 			if is_edited:
 				self._on_save_clicked()
 			else:
 				self._save_unsaved_item({"entry_id": entry.id, "name": stash["name"] or entry.id})
-		imgui.same_line()
+
+		self._scene_icon_button(row, fa_icons.ICON_FA_FLOPPY_DISK, save_tooltip, on_save, f"elt-save-{uid}",
+		                        disabled=save_path is None)
 
 		# --- Export / Export as ---
 		shape_file = self.shape_file if is_edited else self._get_scene_shape(entry)
@@ -552,31 +613,39 @@ class SettingsDialogsMixin:
 			skeleton = animation = None
 			source_folder = None
 		quick_popup = f"##elt-export-fmt-{uid}"
-		if _icon_button(f"{fa_icons.ICON_FA_FILE_EXPORT}##elt-export-{uid}",
-		                f"Export {label} straight to {workspace_dir / 'exports'}, no prompts" if workspace_dir is not None and can_export
-		                else "Export unavailable -- needs an active workspace and a loaded shape",
-		                disabled=workspace_dir is None or not can_export):
-			imgui.open_popup(quick_popup)
-		export_format = self._scene_format_popup(quick_popup, EXPORT_FORMATS)
-		if export_format is not None and workspace_dir is not None and can_export:
-			exports_dir = workspace_dir / "exports"
-			exports_dir.mkdir(parents=True, exist_ok=True)
-			self.export_dialog.quick_export(
-				shape_file.value, name, export_format, self.search_paths_dialog.find_file, exports_dir,
-				skeleton=skeleton, animation=animation)
-		imgui.same_line()
+		self._scene_icon_button(
+			row, fa_icons.ICON_FA_FILE_EXPORT,
+			f"Export {label} straight to {workspace_dir / 'exports'}, no prompts" if workspace_dir is not None and can_export
+			else "Export unavailable -- needs an active workspace and a loaded shape",
+			lambda: imgui.open_popup(quick_popup), f"elt-export-{uid}",
+			disabled=workspace_dir is None or not can_export)
+
+		def draw_quick_popup():
+			export_format = self._scene_format_popup(quick_popup, EXPORT_FORMATS)
+			if export_format is not None and workspace_dir is not None and can_export:
+				exports_dir = workspace_dir / "exports"
+				exports_dir.mkdir(parents=True, exist_ok=True)
+				self.export_dialog.quick_export(
+					shape_file.value, name, export_format, self.search_paths_dialog.find_file, exports_dir,
+					skeleton=skeleton, animation=animation)
+
+		popups.append(draw_quick_popup)
 
 		as_popup = f"##elt-export-as-fmt-{uid}"
-		if _icon_button(f"{fa_icons.ICON_FA_UP_RIGHT_FROM_SQUARE}##elt-export-as-{uid}",
-		                f"Export {label} as...: format, folder and textures asked" if can_export
-		                else "Export unavailable -- the shape is not loaded", disabled=not can_export):
-			imgui.open_popup(as_popup)
-		export_format = self._scene_format_popup(as_popup, EXPORT_FORMATS)
-		if export_format is not None and can_export:
-			self.export_dialog.export(
-				shape_file.value, name, export_format, self.search_paths_dialog.find_file,
-				source_folder=source_folder, skeleton=skeleton, animation=animation)
-		imgui.same_line()
+		self._scene_icon_button(
+			row, fa_icons.ICON_FA_UP_RIGHT_FROM_SQUARE,
+			f"Export {label} as...: format, folder and textures asked" if can_export
+			else "Export unavailable -- the shape is not loaded",
+			lambda: imgui.open_popup(as_popup), f"elt-export-as-{uid}", disabled=not can_export)
+
+		def draw_as_popup():
+			export_format = self._scene_format_popup(as_popup, EXPORT_FORMATS)
+			if export_format is not None and can_export:
+				self.export_dialog.export(
+					shape_file.value, name, export_format, self.search_paths_dialog.find_file,
+					source_folder=source_folder, skeleton=skeleton, animation=animation)
+
+		popups.append(draw_as_popup)
 
 		# --- Remove (from the scene only, the file is never touched) ---
 		if is_temp:
@@ -585,65 +654,82 @@ class SettingsDialogsMixin:
 			remove_tooltip = f"Remove {label} from the scene (it stays loaded as the temporary shape; the file is untouched)"
 		else:
 			remove_tooltip = f"Remove {label} from the scene (the file is untouched)"
-		if _icon_button(f"{fa_icons.ICON_FA_TRASH}##elt-remove-{uid}", remove_tooltip, disabled=is_temp):
+
+		def on_remove():
 			if is_edited:
 				entry.kept = False
 			else:
 				self._remove_scene_shape(entry)
 
-	def _draw_scene_creature_part_row(self, kind, label, animation, workspace_dir):
-		"""Export / Export as of an anim or a skel row: the displayed creature's
-		pieces with its skeleton (Skel: no animation; Anim: with the animation),
-		through the assembled-creature export -- a skeleton / animation file
-		always carries a mesh (see ExportDialog._run_skel_anim_export())."""
+		self._scene_icon_button(row, fa_icons.ICON_FA_TRASH, remove_tooltip, on_remove, f"elt-remove-{uid}",
+		                        disabled=is_temp)
+
+	def _add_scene_creature_part_buttons(self, row, kind, label, animation, workspace_dir, popups):
+		"""Export / Export as buttons of an anim or a skel row: the displayed
+		creature's pieces with its skeleton (Skel: no animation; Anim: with the
+		animation), through the assembled-creature export -- a skeleton /
+		animation file always carries a mesh (see
+		ExportDialog._run_skel_anim_export())."""
 		creature_values = dict(self._assembled_creature_shape_values)
 		can_export = bool(creature_values) and self._bind_skeleton is not None
 		stem = Path(label).stem
 		quick_popup = f"##elt-{kind}-export-fmt"
-		if _icon_button(f"{fa_icons.ICON_FA_FILE_EXPORT}##elt-{kind}-export",
-		                f"Export {label} (with the creature's mesh) straight to {workspace_dir / 'exports'}, no prompts"
-		                if workspace_dir is not None and can_export
-		                else "Export unavailable -- needs an active workspace and a displayed creature",
-		                disabled=workspace_dir is None or not can_export):
-			imgui.open_popup(quick_popup)
-		export_format = self._scene_format_popup(quick_popup, self._scene_export_formats())
-		if export_format is not None and workspace_dir is not None and can_export:
-			exports_dir = workspace_dir / "exports"
-			exports_dir.mkdir(parents=True, exist_ok=True)
-			self.export_dialog.quick_export_assembled_creature(
-				creature_values, self._bind_skeleton, animation, stem, export_format,
-				self.search_paths_dialog.find_file, exports_dir)
-		imgui.same_line()
+		self._scene_icon_button(
+			row, fa_icons.ICON_FA_FILE_EXPORT,
+			f"Export {label} (with the creature's mesh) straight to {workspace_dir / 'exports'}, no prompts"
+			if workspace_dir is not None and can_export
+			else "Export unavailable -- needs an active workspace and a displayed creature",
+			lambda: imgui.open_popup(quick_popup), f"elt-{kind}-export",
+			disabled=workspace_dir is None or not can_export)
+
+		def draw_quick_popup():
+			export_format = self._scene_format_popup(quick_popup, self._scene_export_formats())
+			if export_format is not None and workspace_dir is not None and can_export:
+				exports_dir = workspace_dir / "exports"
+				exports_dir.mkdir(parents=True, exist_ok=True)
+				self.export_dialog.quick_export_assembled_creature(
+					creature_values, self._bind_skeleton, animation, stem, export_format,
+					self.search_paths_dialog.find_file, exports_dir)
+
+		popups.append(draw_quick_popup)
 
 		as_popup = f"##elt-{kind}-export-as-fmt"
-		if _icon_button(f"{fa_icons.ICON_FA_UP_RIGHT_FROM_SQUARE}##elt-{kind}-export-as",
-		                f"Export {label} (with the creature's mesh) as...: format, name and folder asked"
-		                if can_export else "Export unavailable -- needs a displayed creature", disabled=not can_export):
-			imgui.open_popup(as_popup)
-		export_format = self._scene_format_popup(as_popup, self._scene_export_formats())
-		if export_format is not None and can_export:
-			default_folder = workspace_dir / "exports" if workspace_dir is not None else None
-			self.export_dialog.export_assembled_creature(
-				creature_values, self._bind_skeleton, animation, stem, export_format,
-				self.search_paths_dialog.find_file,
-				source_folder=default_folder if default_folder is not None and default_folder.is_dir() else None,
-				exports_dir=default_folder)
-		imgui.same_line()
+		self._scene_icon_button(
+			row, fa_icons.ICON_FA_UP_RIGHT_FROM_SQUARE,
+			f"Export {label} (with the creature's mesh) as...: format, name and folder asked"
+			if can_export else "Export unavailable -- needs a displayed creature",
+			lambda: imgui.open_popup(as_popup), f"elt-{kind}-export-as", disabled=not can_export)
 
-	def _draw_scene_anim_row(self, anim_name, workspace_dir):
-		imgui.text(anim_name)
-		imgui.same_line()
-		self._draw_scene_creature_part_row("anim", anim_name, self._bind_animation, workspace_dir)
-		if _icon_button(f"{fa_icons.ICON_FA_TRASH}##elt-anim-remove",
-		                f"Remove {anim_name} from the scene (Bind preview back to Pose; the file is untouched)"):
+		def draw_as_popup():
+			export_format = self._scene_format_popup(as_popup, self._scene_export_formats())
+			if export_format is not None and can_export:
+				default_folder = workspace_dir / "exports" if workspace_dir is not None else None
+				self.export_dialog.export_assembled_creature(
+					creature_values, self._bind_skeleton, animation, stem, export_format,
+					self.search_paths_dialog.find_file,
+					source_folder=default_folder if default_folder is not None and default_folder.is_dir() else None,
+					exports_dir=default_folder)
+
+		popups.append(draw_as_popup)
+
+	def _add_scene_anim_row(self, root, anim_name, workspace_dir, popups):
+		row = self._scene_element_row(root, anim_name)
+		self._add_scene_creature_part_buttons(row, "anim", anim_name, self._bind_animation, workspace_dir, popups)
+
+		def on_remove():
 			self._bind_anim_level = "pose"
 			self._rebuild_assembled_creature()
 
-	def _draw_scene_skel_row(self, workspace_dir):
+		self._scene_icon_button(
+			row, fa_icons.ICON_FA_TRASH,
+			f"Remove {anim_name} from the scene (Bind preview back to Pose; the file is untouched)",
+			on_remove, "elt-anim-remove")
+
+	def _add_scene_skel_row(self, root, workspace_dir, popups):
 		label = self._bind_skeleton_name or self._bind_creature_name
-		imgui.text(label)
-		imgui.same_line()
-		self._draw_scene_creature_part_row("skel", label, None, workspace_dir)
-		if _icon_button(f"{fa_icons.ICON_FA_TRASH}##elt-skel-remove",
-		                f"Remove the creature {self._bind_creature_name} (and its skeleton) from the scene; nothing on disk is touched"):
-			self._select_bind_creature("")
+		row = self._scene_element_row(root, label)
+		self._add_scene_creature_part_buttons(row, "skel", label, None, workspace_dir, popups)
+		self._scene_icon_button(
+			row, fa_icons.ICON_FA_TRASH,
+			f"Remove the creature {self._bind_creature_name} (and its skeleton) from the scene; nothing on disk is touched",
+			lambda: self._select_bind_creature(""), "elt-skel-remove")

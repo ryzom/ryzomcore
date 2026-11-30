@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-11-30 — 🐛 Patina: scene elements panel built as a Box tree, section spacing fixed, Forgery 4.31.1
+
+Right panel (SHAPES / ANIMS / SKELS): the scene name row, the `[Load] [Save] [Export] [Export as]` row and the element
+rows are now built as Box trees laid out inline (`layout_inline()` in `ui/box_panel.py`). The gap between sections used
+to sit inside the title row (half between the title and its elements, half above); it is now an empty row ABOVE each
+title but the first, so a title stays against its elements. Docs updated: `docs/apps/object_editor.md`, `docs/ui.md`.
+
 ## 2026-11-30 — ✨ Patina: scene panel, whole-scene export and workspace actions in the Explorer, Forgery 4.31.0
 
 Explorer: the two horizontal bars around the virtual folders are gone; the toolbar row has texts on its buttons

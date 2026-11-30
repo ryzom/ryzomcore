@@ -171,6 +171,16 @@ class Widget(Box):
 	def __init__(self, margin=DEFAULT_WIDGET_MARGIN, **kwargs):
 		super().__init__(margin=margin, **kwargs)
 
+	@staticmethod
+	def fit_text_width(text, padding_x=0.0):
+		"""Allotted `h` (width) a `dock="left"`/`"right"` widget needs to show
+		`text` at its natural size: text width + 2*`padding_x` (e.g. the
+		style's frame_padding.x for a button) + the default widget margin on
+		both sides. The Box system has no size-to-content mechanism, so a
+		widget docked at its natural width gets it from here instead of every
+		call site doing its own `imgui.calc_text_size()` math."""
+		return imgui.calc_text_size(text).x + 2 * padding_x + 2 * DEFAULT_WIDGET_MARGIN
+
 	def draw_content(self, w, h):
 		"""Override in a subclass -- `w`, `h` are this widget's own
 		RESOLVED internal_rect size in pixels, already computed by the
@@ -202,6 +212,11 @@ class LabelWidget(Widget):
 		self.text = text
 		self.color = color
 		self.disabled = disabled
+
+	@staticmethod
+	def fit_width(text):
+		"""Allotted `h` that shows `text` entirely (see Widget.fit_text_width())."""
+		return Widget.fit_text_width(text)
 
 	def draw_content(self, w, h):
 		if self.disabled:
@@ -246,9 +261,13 @@ class IconButtonWidget(Widget):
 	modules (explorer.py among them) into a real Box/Widget tree node, sized
 	by its allotted rect rather than its own natural size."""
 
-	def __init__(self, icon, tooltip=None, on_click=None, color=None, disabled=False, **kwargs):
+	def __init__(self, icon, tooltip=None, on_click=None, color=None, disabled=False, button_id=None, **kwargs):
 		super().__init__(**kwargs)
 		self.icon = icon
+		# Optional unique ImGui ID suffix (rendered as `icon##button_id`): several
+		# buttons showing the SAME glyph in one window (e.g. one Save per row)
+		# would otherwise share an ID and only the first would react.
+		self.button_id = button_id
 		self.tooltip = tooltip
 		self.on_click = on_click
 		self.color = color
@@ -257,10 +276,51 @@ class IconButtonWidget(Widget):
 	def draw_content(self, w, h):
 		imgui.push_style_color(imgui.Col_.text.value, self.color if self.color is not None else pastel_color_for(self.icon))
 		imgui.begin_disabled(self.disabled)
-		clicked = imgui.button(self.icon, (w, h))
+		label = self.icon if self.button_id is None else f"{self.icon}##{self.button_id}"
+		clicked = imgui.button(label, (w, h))
 		imgui.end_disabled()
 		imgui.pop_style_color()
-		if self.tooltip and imgui.is_item_hovered():
+		# allow_when_disabled: a grayed-out button is exactly when the tooltip
+		# (why it is unavailable) matters most -- same as ui/widgets.py's _icon_button.
+		if self.tooltip and imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled.value):
+			imgui.set_tooltip(self.tooltip)
+		if clicked and self.on_click is not None:
+			self.on_click()
+
+
+class ColoredButtonWidget(Widget):
+	"""Text button tinted `color` (hover/active variants derived, black text --
+	same look as ui/widgets.py's `_colored_button`), with an optional hover
+	tooltip (also shown while `disabled`), `disabled` and a unique ImGui
+	`button_id` (rendered as `label##button_id`). Size it with
+	`ColoredButtonWidget.fit_width(label)` to dock it at its natural width."""
+
+	def __init__(self, label, color, on_click=None, tooltip=None, disabled=False, button_id=None, **kwargs):
+		super().__init__(**kwargs)
+		self.label = label
+		self.color = color
+		self.on_click = on_click
+		self.tooltip = tooltip
+		self.disabled = disabled
+		self.button_id = button_id
+
+	@staticmethod
+	def fit_width(label):
+		"""Allotted `h` that shows `label` entirely (button frame padding included)."""
+		return Widget.fit_text_width(label, imgui.get_style().frame_padding.x)
+
+	def draw_content(self, w, h):
+		r, g, b, a = self.color
+		imgui.push_style_color(imgui.Col_.button.value, self.color)
+		imgui.push_style_color(imgui.Col_.button_hovered.value, (min(r + 0.1, 1.0), min(g + 0.1, 1.0), min(b + 0.1, 1.0), a))
+		imgui.push_style_color(imgui.Col_.button_active.value, (max(r - 0.1, 0.0), max(g - 0.1, 0.0), max(b - 0.1, 0.0), a))
+		imgui.push_style_color(imgui.Col_.text.value, (0.0, 0.0, 0.0, 1.0))
+		imgui.begin_disabled(self.disabled)
+		label = self.label if self.button_id is None else f"{self.label}##{self.button_id}"
+		clicked = imgui.button(label, (w, h))
+		imgui.end_disabled()
+		imgui.pop_style_color(4)
+		if self.tooltip and imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled.value):
 			imgui.set_tooltip(self.tooltip)
 		if clicked and self.on_click is not None:
 			self.on_click()
@@ -421,3 +481,20 @@ class TreeListWidget(Widget):
 				self.v = max(measured, 0.0) + 2 * self.margin + 2 * self.padding
 		if self.child_bg_color is not None:
 			imgui.pop_style_color()
+
+
+def layout_inline(root):
+	"""Lays out `root` (a Box tree) INLINE in the current ImGui window's
+	normal flow, instead of in a window of its own (Panel): the rect is the
+	cursor position x the available width, and the height is the sum of
+	`root`'s children's fixed `v` (every child must be `dock="top"` with a
+	numeric `v`, e.g. a row of `row_height`). The cursor then advances past
+	the tree (a `dummy` of that size), so ordinary ImGui calls can follow.
+	Popups opened by a widget callback are drawn by the caller AFTER this
+	call, in the same window and ID scope (no `push_id` is done here)."""
+	pos = imgui.get_cursor_screen_pos()
+	width = imgui.get_content_region_avail().x
+	height = sum(child.v for child in root.children)
+	root.layout((pos.x, pos.y, width, height))
+	imgui.set_cursor_screen_pos((pos.x, pos.y))
+	imgui.dummy((width, height))
