@@ -41,7 +41,7 @@ SLightmapSource createLightmapSceneSource(IEditorDocument *document)
 	NLMTLDOC::CDocument *model = bound ? bound->document() : nullptr;
 	if (!model)
 	{
-		result.Reason = "This model gives no lightmap scene (it is not a model file the editor loaded).";
+		result.Reason = "Nothing in this scene can be lightmapped: it was not loaded from a file.";
 		return result;
 	}
 	QString reason;

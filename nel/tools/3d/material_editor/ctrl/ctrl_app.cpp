@@ -197,6 +197,8 @@ void methodState(CEditorCtrl &ctrl, CCtrlCall &call)
 	QWidget *modal = CEditorCtrl::modalDialog();
 	r.set("dialog", modal ? toJson(CEditorCtrl::describe(modal)) : CJsonValue());
 	r.set("view", viewJson(ctrl));
+	// the export or Save As glTF that runs or ran last (doc.export_state)
+	r.set("export", exportStateJson(ctrl));
 	r.set("quitting", ctrl.isQuitting());
 	call.reply(r);
 }
@@ -262,6 +264,7 @@ void methodSettings(CEditorCtrl &ctrl, CCtrlCall &call)
 	r.set("open_folder", settingsPath(ctrl, settings->openFolder()));
 	r.set("open_dialog_folder", settingsPath(ctrl, ctrl.window()->openDialogFolder()));
 	r.set("texture_dialog_folder", settingsPath(ctrl, settings->textureDialogFolder()));
+	r.set("texture_dialog_split_channels", settings->textureDialogSplitChannels());
 	call.reply(r);
 }
 
@@ -330,9 +333,10 @@ void registerAppMethods(CEditorCtrl &ctrl)
 	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodState(*c, call); });
 	addMethod(ctrl, "app.settings",
 	    "The settings of the editor as it keeps them: the store (the user's, or --settings; for a trusted caller), the driver saved for the next start and the one of "
-	    "this run, the theme, the highlight of the selection, what moves while the animation plays (while_playing: each check of View > While Playing by its name, water), the view (background, the lighting it "
-	    "keeps; colors as [r, g, b] 0 to 255), the recent files of File > "
-	    "Open Recent, the last folder of File > Open and the one it starts in now, the last folder of the Select Texture dialog. For an untrusted caller the files and "
+	    "this run, the theme, the highlight of the selection, what moves while the animation plays (while_playing: each check of View > While Playing by its "
+	    "name, water), the view (background, the lighting it keeps; colors as [r, g, b] 0 to 255), the recent files of File > "
+	    "Open Recent, the last folder of File > Open and the one it starts in now, the last folder of the Select Texture dialog and its Split RGB and Alpha "
+	    "(texture_dialog_split_channels). For an untrusted caller the files and "
 	    "folders are those of the graphics folder of the project in use alone, relative to it (null for a folder outside it).",
 	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodSettings(*c, call); });
 	addMethod(ctrl, "app.window_size", "Resizes the window as a user drags its border, for pictures of the window at a size (ui.grab) and of the view (view.screenshot); answers with the sizes once it "

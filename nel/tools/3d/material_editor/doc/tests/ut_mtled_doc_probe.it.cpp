@@ -111,6 +111,29 @@ TEST_F(CUTMtledDocProbe, GoodBadAndMissingFiles)
 	EXPECT_EQ(SProbeResult::NotStarted, none.Outcome);
 }
 
+TEST_F(CUTMtledDocProbe, AProjectFileWithWindowsLineEnds)
+{
+	// the project's configuration is read in the child before the probe's lines, and what reads it writes a carriage
+	// return for each line end of Windows: the probe's line comes after them
+	m_Project.write("nel.cfg", "Identifier = \"NL_UT_CRLF\";\r\nDatabaseTextureSearchPaths = { \"props\" };\r\n");
+	CProbe probe;
+	configure(probe, m_Project.graphics(), m_Project.root());
+	SProbeResult good = probe.run(QString::fromStdString(m_Good));
+	EXPECT_EQ(SProbeResult::Ok, good.Outcome) << good.Message.toStdString() << "\n"
+	                                          << good.Output.toStdString();
+	EXPECT_TRUE(good.Message.contains("2 shapes")) << good.Message.toStdString();
+#ifdef NL_MTLED_WITH_MAX
+	// a .max file without a sidecar or a referenced file: the probe's line is its first
+	std::string bytes;
+	ASSERT_TRUE(readFileBytes(std::string(NEL_REPO_SOURCE) + "nel/samples/3d/cluster_viewer/max/street.max", bytes));
+	const std::string street = m_Project.write("props/street.max", bytes);
+	SProbeResult max = probe.run(QString::fromStdString(street));
+	EXPECT_EQ(SProbeResult::Ok, max.Outcome) << max.Message.toStdString() << "\n"
+	                                         << max.Output.toStdString();
+	EXPECT_TRUE(max.Message.contains("8 shapes")) << max.Message.toStdString();
+#endif
+}
+
 TEST_F(CUTMtledDocProbe, CacheByPathSizeAndTime)
 {
 	CProbe probe;
@@ -334,7 +357,7 @@ TEST_F(CUTMtledDocProbe, AFileTheLibrariesStopOn)
 	qunsetenv(ProbeStopVariable);
 	ASSERT_TRUE(doc);
 	EXPECT_EQ(LoadFailed, doc->loadState());
-	EXPECT_TRUE(doc->lastMessage().contains("stopped the probe")) << doc->lastMessage().toStdString();
+	EXPECT_TRUE(doc->lastMessage().contains("would stop the editor")) << doc->lastMessage().toStdString();
 	EXPECT_TRUE(doc->nodeIds().empty());
 	CDocument *next = session.open(QString::fromStdString(m_Good), OpenBlocking);
 	ASSERT_TRUE(next);

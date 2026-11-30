@@ -52,10 +52,13 @@
 #include "ui/materials_panel.h"
 #include "ui/model_formats.h"
 #include "ui/multi_sub_panel.h"
+#include "ui/panoply_selector.h"
 #include "ui/sample_cache.h"
 #include "ui/scene_panel.h"
 #include "ui/scene_tree_model.h"
 #include "viewport/lightmap_preview.h"
+#include "viewport/panoply_view.h"
+#include "viewport/zone_light_preview.h"
 #include "viewport/scene_binding.h"
 #include "viewport/viewport_widget.h"
 #include "widgets/texture_select_dialog.h"
@@ -84,6 +87,8 @@ public:
 	void setLastFolder(const QString &folder) override { m_Settings->setTextureDialogFolder(folder); }
 	QString lastGroup() const override { return m_Settings->textureDialogGroup(); }
 	void setLastGroup(const QString &group) override { m_Settings->setTextureDialogGroup(group); }
+	bool splitChannels() const override { return m_Settings->textureDialogSplitChannels(); }
+	void setSplitChannels(bool split) override { m_Settings->setTextureDialogSplitChannels(split); }
 
 private:
 	CEditorSettings *m_Settings;
@@ -118,8 +123,14 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 	m_Lightmaps = new CLightmapPreview(m_Window->lighting(), m_Scene, &m_Window->viewport()->core(), this);
 	m_Window->lighting()->setLightmapPreview(m_Lightmaps);
 	connect(m_Scene, &CSceneBinding::documentShown, m_Lightmaps, &CLightmapPreview::setDocument);
+	// the lumels of the landscape zones, with the same switch
+	m_ZoneLighting = new CZoneLightPreview(m_Window->lighting(), m_Scene, &m_Window->viewport()->core(), this);
+	connect(m_Scene, &CSceneBinding::documentShown, m_ZoneLighting, &CZoneLightPreview::setDocument);
+	connect(m_ZoneLighting, &CZoneLightPreview::changed, this, [this]() {
+		updateLightmapStatus();
+	});
 	connect(m_Lightmaps, &CLightmapPreview::changed, this, [this]() {
-		m_Window->setLightmapStatus(m_Lightmaps->enabled() ? m_Lightmaps->status().Text : QString());
+		updateLightmapStatus();
 		updateViewLightmaps();
 		// the receivers whose calculation failed, on their nodes while the preview is on
 		std::map<quint32, QString> failed;
@@ -132,6 +143,28 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 		m_Window->scenePanel()->model()->setViewProblems(failed);
 	});
 	connect(m_Window->lighting(), &CLightingController::lightmapsChanged, this, &CSessionController::updateViewLightmaps);
+	// the panoply colors of the view: the textures of the scene in the colors chosen in the toolbar, kept by the settings
+	m_Panoply = new CPanoplyView(this);
+	m_Scene->setPanoply(m_Panoply);
+	m_PanoplyTimer = new QTimer(this);
+	m_PanoplyTimer->setSingleShot(true);
+	m_PanoplyTimer->setInterval(0);
+	connect(m_PanoplyTimer, &QTimer::timeout, this, &CSessionController::updatePanoplyScene);
+	connect(m_Scene, &CSceneBinding::materialsBuilt, m_PanoplyTimer, QOverload<>::of(&QTimer::start));
+	connect(m_Scene, &CSceneBinding::documentShown, m_PanoplyTimer, QOverload<>::of(&QTimer::start));
+	connect(m_Panoply, &CPanoplyView::variantsReady, m_Scene, &CSceneBinding::refreshShownTextures);
+	{
+		const QMap<QString, QString> kept = m_Settings->panoplyColors();
+		NLMTLDOC::TPanoplyChoice colors;
+		for (QMap<QString, QString>::const_iterator it = kept.constBegin(); it != kept.constEnd(); ++it)
+			colors[it.key().toStdString()] = it.value().toStdString();
+		m_Panoply->setChoice(m_Settings->panoplyEnabled(), colors);
+	}
+	m_Window->panoplySelector()->setView(m_Panoply);
+	connect(m_Window->panoplySelector(), &CPanoplySelector::chosen, this, &CSessionController::keepPanoplyChoice);
+	// what the view shows of each texture, in the tooltips of the texture slots
+	m_Window->materialPanel()->rollouts()->setTextureNote([this](const QString &file) { return m_Panoply->textureNote(file); });
+	connect(m_Panoply, &CPanoplyView::stateChanged, m_Window->materialPanel()->rollouts(), &CMaterialRollouts::refreshTextureNotes);
 	m_Window->materialPanel()->rollouts()->setTextureChooser(this);
 	m_Window->materialsPanel()->setSamples(m_Samples);
 	m_Window->materialsPanel()->setPixelRatio(m_Window->devicePixelRatioF());
@@ -149,6 +182,17 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 	// the samples are drawn at the display scale of the window, which can change while it runs
 	connect(viewport, &CViewportWidget::pixelRatioChanged, this, [this](qreal ratio) { m_Window->materialsPanel()->setPixelRatio(ratio); });
 	connect(viewport, &CViewportWidget::clicked, this, &CSessionController::onViewClicked);
+	// a left press selects what is under it, on empty space it pans or is a click (the navigation sample); Z frames the
+	// selection, else everything; Escape clears the selection
+	viewport->setPressHandler([this](const QPoint &pixel, Qt::KeyboardModifiers modifiers) { return pressView(pixel, modifiers); });
+	connect(viewport, &CViewportWidget::frameRequested, this, [this, viewport]() {
+		if (selectedViewNodes().isEmpty() || !frameSelection(nullptr))
+			viewport->frameAll();
+	});
+	connect(viewport, &CViewportWidget::escapePressed, this, [this]() {
+		if (IEditorScene *scene = activeScene())
+			scene->selectNodes(std::vector<quint32>());
+	});
 	viewport->setDropHandler(
 	    QString::fromLatin1(CMaterialsPanel::DragMimeType), [this](const QPoint &pixel, const QMimeData *data, bool drop) { return viewDropAt(pixel, data, drop); },
 	    [this]() { endViewDrag(); });
@@ -264,6 +308,7 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 		});
 	}
 	applyPlayed();
+	connect(m_Scene, &CSceneBinding::viewProblem, m_Window, [this](const QString &text) { m_Window->showError(text); });
 	connect(m_Scene, &CSceneBinding::animationAvailable, this, [this](bool available) {
 		QAction *play = m_Window->playAction();
 		if (!available && play->isChecked())
@@ -275,21 +320,65 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 	updateActions();
 }
 
+void CSessionController::updateLightmapStatus()
+{
+	// the shapes' lightmaps, then the landscape's lumels
+	QStringList lines;
+	if (m_Lightmaps->enabled() && !m_Lightmaps->status().Text.isEmpty())
+		lines << m_Lightmaps->status().Text;
+	if (!m_ZoneLighting->status().Text.isEmpty())
+		lines << m_ZoneLighting->status().Text;
+	m_Window->setLightmapStatus(lines.join(QChar('\n')));
+}
+
 CSessionController::~CSessionController()
 {
 	// no calculation runs while the view goes
 	m_Lightmaps->shutdown();
+	m_ZoneLighting->shutdown();
 	m_Window->lighting()->setLightmapPreview(nullptr);
 	m_Window->setLightmapStatus(QString());
 	m_Window->materialPanel()->setTarget(nullptr);
 	m_Window->materialPanel()->rollouts()->setTextureChooser(nullptr);
+	m_Window->materialPanel()->rollouts()->setTextureNote(CMaterialRollouts::TTextureNote());
 	m_Window->materialsPanel()->setList(nullptr);
 	m_Window->materialsPanel()->setSamples(nullptr);
 	m_Window->scenePanel()->setScene(nullptr, nullptr);
 	m_Window->scenePanel()->setDropChecker(CScenePanel::TDropChecker());
 	m_Window->scenePanel()->setShownQuery(std::function<bool(quint32)>());
 	m_Window->viewport()->setDropHandler(QString(), CViewportWidget::TDropHandler(), std::function<void()>());
+	m_Window->viewport()->setPressHandler(CViewportWidget::TPressHandler());
 	m_Scene->setDocument(nullptr);
+}
+
+void CSessionController::setPanoplySource(const TPanoplySource &source)
+{
+	m_PanoplySource = source;
+	m_PanoplyTimer->start();
+}
+
+void CSessionController::choosePanoply(bool enabled, const std::map<std::string, std::string> &colors)
+{
+	m_Panoply->setChoice(enabled, colors);
+	keepPanoplyChoice();
+}
+
+void CSessionController::keepPanoplyChoice()
+{
+	QMap<QString, QString> kept;
+	for (NLMTLDOC::TPanoplyChoice::const_iterator it = m_Panoply->colors().begin(); it != m_Panoply->colors().end(); ++it)
+		kept[QString::fromStdString(it->first)] = QString::fromStdString(it->second);
+	m_Settings->setPanoplyEnabled(m_Panoply->enabled());
+	m_Settings->setPanoplyColors(kept);
+}
+
+void CSessionController::updatePanoplyScene()
+{
+	const bool shown = m_Scene->document() != nullptr;
+	std::shared_ptr<const NLMTLDOC::SPanoplySettings> settings;
+	if (shown && m_PanoplySource)
+		settings = m_PanoplySource();
+	m_Panoply->setScene(shown ? m_Scene->textureFiles() : QStringList(), settings, shown);
 }
 
 void CSessionController::setTextureChooser(ITextureChooser *chooser)
@@ -606,6 +695,7 @@ void CSessionController::activate(IEditorDocument *document)
 	m_Window->scenePanel()->setScene(document ? document->scene() : nullptr, document ? document->materials() : nullptr);
 	m_Selecting = false;
 	m_Scene->setDocument(document);
+	m_Scene->setOutlinedNodes(selectedViewNodes());
 	if (document)
 	{
 		m_Window->undoGroup()->setActiveStack(document->undoStack());
@@ -808,8 +898,9 @@ void CSessionController::onSceneSelectionChanged()
 		m_Window->scenePanel()->showSelection(scene->selectedNodes());
 		m_FollowingSelection = false;
 	}
-	// the selected nodes flash in the view (View > Highlight Selection)
+	// the selected nodes flash in the view (View > Highlight Selection) and keep their outline (View > Selection Outline)
 	m_Scene->flashNodes(selectedViewNodes());
+	m_Scene->setOutlinedNodes(selectedViewNodes());
 	updateAssignActions();
 	const std::vector<quint32> selected = scene->selectedNodes();
 	if (selected.size() == 1)
@@ -881,20 +972,56 @@ QVector<quint32> CSessionController::selectedViewNodes() const
 
 void CSessionController::onViewClicked(const QPoint &pixel, Qt::KeyboardModifiers modifiers)
 {
-	clickView(pixel, (modifiers & Qt::ControlModifier) != 0);
+	clickView(pixel, pickOf(modifiers));
 }
 
-void CSessionController::clickView(const QPoint &pixel, bool toggle)
+CSessionController::TPick CSessionController::pickOf(Qt::KeyboardModifiers modifiers)
 {
-	IEditorScene *scene = activeScene();
+	if (modifiers & Qt::AltModifier)
+		return PickRemove;
+	if (modifiers & Qt::ControlModifier)
+		return PickToggle;
+	if (modifiers & Qt::ShiftModifier)
+		return PickAdd;
+	return PickReplace;
+}
+
+bool CSessionController::pressView(const QPoint &pixel, Qt::KeyboardModifiers modifiers)
+{
 	quint32 view = 0;
 	uint index = 0;
 	TMaterialId material = 0;
 	const bool hit = m_Scene->pickPlace(pixel.x(), pixel.y(), view, index, material);
+	IEditorScene *scene = activeScene();
+	const bool something = scene ? (hit && scene->nodeOfViewNode(view) != 0) : (hit && material != 0);
+	// the keys of a pick (pickOf): Meta is not one of them, so a press with it alone is a plain one
+	const bool modified = pickOf(modifiers) != PickReplace;
+	// empty space without modifiers: the view pans, or clears the selection on the release of a click (clickView). The
+	// ground of landscape zones is empty space for the pan, else a scene of zones, all ground, could not be panned with the
+	// left button: a click on it selects its zone on the release, as a click on empty space picks again there
+	const bool ground = something && view >= ZoneViewNodeBase;
+	if ((!something || ground) && !modified)
+		return false;
+	applyPick(hit, view, material, pickOf(modifiers));
+	return true;
+}
+
+void CSessionController::clickView(const QPoint &pixel, TPick pick)
+{
+	quint32 view = 0;
+	uint index = 0;
+	TMaterialId material = 0;
+	const bool hit = m_Scene->pickPlace(pixel.x(), pixel.y(), view, index, material);
+	applyPick(hit, view, material, pick);
+}
+
+void CSessionController::applyPick(bool hit, quint32 view, TMaterialId material, TPick pick)
+{
+	IEditorScene *scene = activeScene();
 	if (!scene)
 	{
-		// a model without a node tree: the material under the cursor
-		if (hit && material != 0)
+		// a model without a node tree: the material under the cursor (Alt takes nothing away from it)
+		if (hit && material != 0 && pick != PickRemove)
 			selectMaterial(material);
 		return;
 	}
@@ -902,20 +1029,24 @@ void CSessionController::clickView(const QPoint &pixel, bool toggle)
 	std::vector<quint32> selection = scene->selectedNodes();
 	if (node == 0)
 	{
-		// empty space clears the selection; with Ctrl it keeps it
-		if (!toggle)
+		// empty space clears the selection; with a key held it keeps it
+		if (pick == PickReplace)
 			scene->selectNodes(std::vector<quint32>());
 		return;
 	}
-	if (toggle)
+	if (pick != PickReplace)
 	{
 		// a node added makes the sub-material of its face current; one taken away leaves the current material
 		const std::vector<quint32>::iterator it = std::find(selection.begin(), selection.end(), node);
-		const bool adding = it == selection.end();
+		const bool selected = it != selection.end();
+		const bool adding = !selected && pick != PickRemove;
+		const bool removing = selected && (pick == PickToggle || pick == PickRemove);
 		if (adding)
 			selection.push_back(node);
-		else
+		else if (removing)
 			selection.erase(it);
+		else
+			return;
 		scene->selectNodes(selection, adding ? material : 0);
 		return;
 	}
@@ -1217,7 +1348,8 @@ void CSessionController::updateDirty(IEditorDocument *document)
 QString CSessionController::playToolTip() const
 {
 	if (m_Scene->hasAnimation())
-		return "Play the texture animations of the model, and what moves by itself with them (View > While Playing)";
+		return "Play the animations of the scene (of its nodes and of its texture placements), as the game plays them, with what moves by itself "
+		       "(View > While Playing)";
 	// the checks under Play whose shapes the view shows, on and off
 	const uint32 shown = m_Scene->shownPlayedKinds();
 	QStringList on, off;
@@ -1229,11 +1361,10 @@ QString CSessionController::playToolTip() const
 		(m_Scene->playedKinds() & row.Kinds ? on : off) << text;
 	}
 	if (!on.isEmpty())
-		return QString("The model has no animation: Play moves what moves by itself in it (View > While Playing: %1)").arg(on.join(", "));
+		return QString("The scene has no animation: Play moves what moves by itself in it (View > While Playing: %1)").arg(on.join(", "));
 	if (!off.isEmpty())
-		return QString("The model has no animation, and View > While Playing leaves out what moves by itself in it (%1): Play has nothing to move")
-		    .arg(off.join(", "));
-	return "The model has no animation, and nothing in it moves by itself: Play has nothing to move";
+		return QString("The scene has no animation to play, and View > While Playing leaves out what moves by itself in it (%1)").arg(off.join(", "));
+	return "The scene has no animation to play, and nothing in it moves by itself";
 }
 
 void CSessionController::updateActions()
@@ -1546,8 +1677,9 @@ bool CSessionController::chooseTexture(QWidget *parent, const QString &title, co
 	dialog.setBrowseBase(m_Session->textureBrowseBase());
 	dialog.setSettings(&settings);
 	connect(&dialog, &NLMTLUI::CTextureSelectDialog::refreshRequested, &dialog, [this, &dialog, model]() {
-		// the workspace and the folders read again, the folder shown listed again
+		// the workspace and the folders read again, the folder shown listed again; the panoply settings with them
 		m_Session->refreshTextureFolders();
+		m_PanoplyTimer->start();
 		dialog.replaceFolders(m_Session->textureFolders(model));
 		const IDocumentSession::STextureFolderNotes again = m_Session->textureFolderNotes();
 		dialog.setNotes(again.Messages, again.Details);

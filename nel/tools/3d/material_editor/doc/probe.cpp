@@ -34,6 +34,7 @@
 #include <QPointer>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QTimer>
 #include <QVariant>
@@ -319,8 +320,8 @@ void CProbe::store(const QString &file, const SProbeResult &result)
 		return;
 	if (!QDir().mkpath(m_CacheFolder))
 	{
-		reportCacheError(QString("The probe cache folder '%1' cannot be created: probe results are kept in memory only. Check the "
-		                         "rights of the per-user NeL folder.")
+		reportCacheError(QString("The folder '%1', where the editor keeps the results of checking files before they load, cannot be created: "
+		                         "each file is checked again after every start of the editor. Check the rights of the per-user NeL folder.")
 		        .arg(QDir::toNativeSeparators(m_CacheFolder)));
 		return;
 	}
@@ -335,8 +336,8 @@ void CProbe::store(const QString &file, const SProbeResult &result)
 		ok = record.write(text.toUtf8()) >= 0 && record.commit();
 	}
 	if (!ok)
-		reportCacheError(QString("The probe cache '%1' cannot be written (%2): probe results are kept in memory only. Check the rights of "
-		                         "the folder and the free space.")
+		reportCacheError(QString("The results of checking files before they load cannot be saved in '%1' (%2): each file is checked again after "
+		                         "every start of the editor. Check the rights of the folder and the free space.")
 		        .arg(QDir::toNativeSeparators(m_CacheFolder), record.errorString()));
 }
 
@@ -378,33 +379,32 @@ SProbeResult CProbe::resultOf(QProcess &process, bool timedOut) const
 	if (process.error() == QProcess::FailedToStart)
 	{
 		r.Outcome = SProbeResult::NotStarted;
-		r.Message = QString("The probe '%1' cannot be started: %2").arg(QDir::toNativeSeparators(m_Settings.Executable), process.errorString());
+		r.Message = QString("'%1' cannot be started: %2").arg(QDir::toNativeSeparators(m_Settings.Executable), process.errorString());
 		return r;
 	}
 	if (timedOut)
 	{
 		r.Outcome = SProbeResult::TimedOut;
-		r.Message = QString("Loading '%1' did not finish within %2 s: the probe was stopped.").arg(file).arg(m_Settings.TimeoutMs / 1000);
+		r.Message = QString("Loading '%1' did not finish within %2 s, so it is not opened.").arg(file, QString::number(m_Settings.TimeoutMs / 1000));
 		return r;
 	}
 	r.ExitCode = process.exitCode();
 	// The probe's own line, the last one, and the files the load read before it
 	const QString prefix = QString(ProbeLinePrefix) + "\t";
 	const QString usesPrefix = QString(ProbeUsesPrefix) + "\t";
-	const QStringList lines = out.split('\n');
+	// a carriage return alone ends a line too: what the libraries print to the console before the probe's lines (a
+	// progress line rewritten in place) may end with one and no line feed
+	static const QRegularExpression lineEnd("[\r\n]");
+	const QStringList lines = out.split(lineEnd);
 	for (int i = 0; i < lines.size(); ++i)
 	{
-		QString line = lines[i];
-		if (line.endsWith('\r'))
-			line.chop(1);
+		const QString &line = lines[i];
 		if (line.startsWith(usesPrefix))
 			r.Uses << line.mid(usesPrefix.size());
 	}
 	for (int i = lines.size() - 1; i >= 0; --i)
 	{
-		QString line = lines[i];
-		if (line.endsWith('\r'))
-			line.chop(1);
+		const QString &line = lines[i];
 		if (!line.startsWith(prefix))
 			continue;
 		const QStringList parts = line.split('\t');

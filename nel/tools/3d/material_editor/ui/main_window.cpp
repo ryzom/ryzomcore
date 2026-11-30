@@ -71,6 +71,8 @@
 #include "ui/materials_panel.h"
 #include "ui/model_formats.h"
 #include "ui/panel_frame.h"
+#include "ui/panoply_selector.h"
+#include "ui/scene_file_commands.h"
 #include "ui/scene_panel.h"
 #include "ui/session_controller.h"
 #include "viewport/scene_binding.h"
@@ -241,6 +243,7 @@ void CMainWindow::setSession(IDocumentSession *session)
 		connect(m_Controller->scene(), &CSceneBinding::documentShown, m_Lighting, &CLightingController::setDocument);
 		connect(m_Controller, &CSessionController::sceneChanged, this, &CMainWindow::updateSceneView);
 	}
+	m_FileCommands->setController(m_Controller);
 	updateSceneView();
 }
 
@@ -252,7 +255,7 @@ void CMainWindow::createActions()
 	m_OpenAction = new QAction(Icons::open(), "&Open...", this);
 	m_OpenAction->setObjectName("openAction");
 	m_OpenAction->setShortcut(QKeySequence::Open);
-	m_OpenAction->setToolTip("Open a .max file or a model (glTF, FBX, OBJ...): it replaces the scene that is open; its project is found from it");
+	m_OpenAction->setToolTip("Open a .max file or a model (glTF, FBX, OBJ...) in place of the scene that is open");
 	connect(m_OpenAction, &QAction::triggered, this, &CMainWindow::showOpenDialog);
 
 	m_CloseSceneAction = new QAction(Icons::closeScene(), "&Close Scene", this);
@@ -278,6 +281,9 @@ void CMainWindow::createActions()
 	m_RevertAction->setEnabled(false);
 	connect(m_RevertAction, &QAction::triggered, this, &CMainWindow::revertRequested);
 
+	// Save As glTF, the place of the NeL data, Export Scene (their state follows the controller, setSession)
+	m_FileCommands = new CSceneFileCommands(this, m_Settings);
+
 	m_ExitAction = new QAction("E&xit", this);
 	m_ExitAction->setShortcut(QKeySequence::Quit);
 	connect(m_ExitAction, &QAction::triggered, this, &QWidget::close);
@@ -300,9 +306,9 @@ void CMainWindow::createActions()
 	m_RemoveMaterialAction->setEnabled(false);
 
 	// the view keys work in the view (as in the Zone Painter); the menu shows them
-	m_FrameAction = new QAction(Icons::frame(), "&Frame All\tZ", this);
+	m_FrameAction = new QAction(Icons::frame(), "&Frame All", this);
 	m_FrameAction->setObjectName("frameAllAction");
-	m_FrameAction->setToolTip("Frame the whole scene (Z in the view)");
+	m_FrameAction->setToolTip("Frame the whole scene (Z in the view: the selection, or everything)");
 	connect(m_FrameAction, &QAction::triggered, this, [this]() { m_Viewport->frameAll(); });
 	m_FrameSelectionAction = new QAction(Icons::frameSelection(), "Frame &Selection", this);
 	m_FrameSelectionAction->setObjectName("frameSelectionAction");
@@ -317,7 +323,7 @@ void CMainWindow::createActions()
 	m_GridAction->setObjectName("gridAction");
 	m_GridAction->setCheckable(true);
 	m_GridAction->setShortcut(QKeySequence(Qt::Key_G));
-	m_GridAction->setToolTip("The grid in the plane z = 0 (G in the view)");
+	m_GridAction->setToolTip("Show a grid on the ground plane, z = 0 (G in the view)");
 	// the state of the action is the option: a click, a key, setChecked (the endpoint, a test) all show or hide the grid
 	connect(m_GridAction, &QAction::toggled, this, [this](bool on) {
 		if (on == m_ViewportOptions.Grid)
@@ -327,11 +333,11 @@ void CMainWindow::createActions()
 		applyViewportOptions(options);
 	});
 
-	m_PlayAction = new QAction(Icons::play(), "&Play Animation", this);
+	m_PlayAction = new QAction(Icons::play(), "Pl&ay Animation", this);
 	m_PlayAction->setObjectName("playAction");
 	m_PlayAction->setCheckable(true);
 	m_PlayAction->setEnabled(false);
-	m_PlayAction->setToolTip("The model has no animation to play");
+	m_PlayAction->setToolTip("The scene has no animation to play");
 	// what moves by itself while the animation plays, besides the animations of the model: under Play (the menu of its
 	// button, View > While Playing)
 	m_WhilePlayingMenu = new QMenu("&While Playing", this);
@@ -355,6 +361,85 @@ void CMainWindow::createActions()
 	m_HighlightAction->setCheckable(true);
 	m_HighlightAction->setChecked(true);
 	m_HighlightAction->setToolTip("The selected nodes, or the selected material, flash in the view when the selection changes");
+
+	m_OutlineAction = new QAction("Selection &Outline", this);
+	m_OutlineAction->setObjectName("outlineAction");
+	m_OutlineAction->setCheckable(true);
+	m_OutlineAction->setChecked(true);
+	m_OutlineAction->setToolTip("Outline the selected nodes, also through what is in front of them");
+	connect(m_OutlineAction, &QAction::toggled, this, [this](bool on) {
+		if (on == m_ViewportOptions.Outline)
+			return;
+		SViewportOptions options = m_ViewportOptions;
+		options.Outline = on;
+		applyViewportOptions(options);
+	});
+
+	// the display switches: each entry is the option, as the grid's action is
+	QActionGroup *surfaces = new QActionGroup(this);
+	const char *surfaceTexts[SurfaceModeCount] = { "&Shaded", "Shaded + &Wireframe\tF4", "Wire&frame\tF3" };
+	const char *surfaceTips[SurfaceModeCount] = { "Show the surfaces with their materials",
+		"Show the surfaces with their triangle edges on top, for the mapping and the mesh density (F4)",
+		"Show the triangle edges alone, the ones at the back too (F3 switches back to shaded)" };
+	const QIcon surfaceIcons[SurfaceModeCount] = { Icons::surfaceShaded(), Icons::surfaceShadedWire(), Icons::surfaceWire() };
+	for (int i = 0; i < SurfaceModeCount; ++i)
+	{
+		const TSurfaceMode mode = (TSurfaceMode)i;
+		QAction *action = new QAction(surfaceIcons[i], surfaceTexts[i], surfaces);
+		action->setObjectName(QString("surfaceAction_%1").arg(QString::fromLatin1(surfaceModeName(mode))));
+		action->setCheckable(true);
+		action->setToolTip(surfaceTips[i]);
+		connect(action, &QAction::toggled, this, [this, mode](bool on) {
+			if (!on || mode == m_ViewportOptions.Surface)
+				return;
+			SViewportOptions options = m_ViewportOptions;
+			options.Surface = mode;
+			applyViewportOptions(options);
+		});
+		m_SurfaceActions[i] = action;
+	}
+	QActionGroup *textures = new QActionGroup(this);
+	const char *texturesTexts[TextureModeCount] = { "&Textured", "&Checker", "Textures &Off" };
+	const char *texturesTips[TextureModeCount] = { "Show the textures",
+		"Show a colored checker at the size of each texture, 64 texels a cell, for the density, stretching and turned or mirrored "
+		"mapping. Cut-outs, transparency and the specular and user color masks stay.",
+		"Hide the textures: the material colors, vertex colors and lighting show (lightmaps stay). Cut-outs, transparency and the "
+		"specular and user color masks stay." };
+	const QIcon texturesIcons[TextureModeCount] = { Icons::texturesShown(), Icons::texturesChecker(), Icons::texturesOff() };
+	for (int i = 0; i < TextureModeCount; ++i)
+	{
+		const TTextureMode mode = (TTextureMode)i;
+		QAction *action = new QAction(texturesIcons[i], texturesTexts[i], textures);
+		action->setObjectName(QString("texturesAction_%1").arg(QString::fromLatin1(textureModeName(mode))));
+		action->setCheckable(true);
+		action->setToolTip(texturesTips[i]);
+		connect(action, &QAction::toggled, this, [this, mode](bool on) {
+			if (!on || mode == m_ViewportOptions.Textures)
+				return;
+			SViewportOptions options = m_ViewportOptions;
+			options.Textures = mode;
+			applyViewportOptions(options);
+		});
+		m_TexturesActions[i] = action;
+	}
+	// the keys of the modelling program: F3 between the wireframe and the shaded view it came from, F4 the edges over the
+	// surfaces on and off
+	m_WireframeKeyAction = new QAction(this);
+	m_WireframeKeyAction->setObjectName("wireframeKeyAction");
+	m_WireframeKeyAction->setShortcut(QKeySequence(Qt::Key_F3));
+	connect(m_WireframeKeyAction, &QAction::triggered, this, [this]() {
+		SViewportOptions options = m_ViewportOptions;
+		options.Surface = options.Surface == SurfaceWire ? m_LastShaded : SurfaceWire;
+		applyViewportOptions(options);
+	});
+	m_EdgedFacesKeyAction = new QAction(this);
+	m_EdgedFacesKeyAction->setObjectName("edgedFacesKeyAction");
+	m_EdgedFacesKeyAction->setShortcut(QKeySequence(Qt::Key_F4));
+	connect(m_EdgedFacesKeyAction, &QAction::triggered, this, [this]() {
+		SViewportOptions options = m_ViewportOptions;
+		options.Surface = options.Surface == SurfaceShadedWire ? SurfaceShaded : SurfaceShadedWire;
+		applyViewportOptions(options);
+	});
 
 	m_BackgroundAction = new QAction(Icons::background(), "&Background Color...", this);
 	m_BackgroundAction->setToolTip("Background color of the view");
@@ -419,8 +504,9 @@ void CMainWindow::createPanels()
 	// centre: the view (or the start page), the timeline strip, Multi/Sub-Object
 	m_Viewport = new CViewportWidget();
 	m_Viewport->setDriverChoice(m_ActiveDriver);
-	// F and G are keys of the view, as Z is: the tree, the sample grids and the fields keep their type-ahead
-	for (QAction *action : { m_FrameSelectionAction, m_GridAction })
+	// F, G, F3 and F4 are keys of the view, as Z is: the tree, the sample grids and the fields keep their type-ahead, and a
+	// combo box F4 opening its list (the View menu shows F3 and F4 with its entries)
+	for (QAction *action : { m_FrameSelectionAction, m_GridAction, m_WireframeKeyAction, m_EdgedFacesKeyAction })
 	{
 		action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
 		m_Viewport->addAction(action);
@@ -477,6 +563,7 @@ void CMainWindow::createPanels()
 
 	connect(m_Viewport, &CViewportWidget::driverReady, this, &CMainWindow::onDriverReady);
 	connect(m_Viewport, &CViewportWidget::driverFailed, this, &CMainWindow::onDriverFailed);
+	connect(m_Viewport, &CViewportWidget::viewProblem, this, [this](const QString &text) { showError(text); });
 }
 
 void CMainWindow::createStartPage()
@@ -597,6 +684,14 @@ void CMainWindow::createMenus()
 	file->addAction(m_SaveAction);
 	file->addAction(m_RevertAction);
 	file->addSeparator();
+	for (QAction *action : m_FileCommands->menuActions())
+	{
+		if (action)
+			file->addAction(action);
+		else
+			file->addSeparator();
+	}
+	file->addSeparator();
 	file->addAction(m_ExitAction);
 
 	QMenu *edit = menuBar()->addMenu("&Edit");
@@ -614,6 +709,16 @@ void CMainWindow::createMenus()
 	view->addSeparator();
 	view->addAction(m_GridAction);
 	view->addAction(m_HighlightAction);
+	view->addAction(m_OutlineAction);
+	QMenu *surfaces = view->addMenu(Icons::surfaceShadedWire(), "S&urfaces");
+	surfaces->setObjectName("surfacesMenu");
+	for (QAction *action : m_SurfaceActions)
+		surfaces->addAction(action);
+	QMenu *textures = view->addMenu(Icons::texturesChecker(), "Te&xtures");
+	textures->setObjectName("texturesMenu");
+	for (QAction *action : m_TexturesActions)
+		textures->addAction(action);
+	view->addSeparator();
 	view->addAction(m_PlayAction);
 	view->addMenu(m_WhilePlayingMenu);
 	view->addSeparator();
@@ -647,15 +752,38 @@ void CMainWindow::createToolBar()
 	toolBar->addAction(m_FrameAction);
 	toolBar->addAction(m_FrameSelectionAction);
 	toolBar->addAction(m_GridAction);
+	// the display switches, each a button with its entries, showing the one chosen
+	m_SurfaceButton = new QToolButton();
+	m_SurfaceButton->setObjectName("surfaceButton");
+	m_SurfaceButton->setToolTip("Surfaces: shaded, shaded + wireframe (F4), wireframe (F3)");
+	m_SurfaceButton->setPopupMode(QToolButton::InstantPopup);
+	m_SurfaceButton->setAutoRaise(true);
+	QMenu *surfaces = new QMenu(m_SurfaceButton);
+	for (QAction *action : m_SurfaceActions)
+		surfaces->addAction(action);
+	m_SurfaceButton->setMenu(surfaces);
+	toolBar->addWidget(m_SurfaceButton);
+	m_TexturesButton = new QToolButton();
+	m_TexturesButton->setObjectName("texturesButton");
+	m_TexturesButton->setToolTip("Textures: textured, checker or off");
+	m_TexturesButton->setPopupMode(QToolButton::InstantPopup);
+	m_TexturesButton->setAutoRaise(true);
+	QMenu *textures = new QMenu(m_TexturesButton);
+	for (QAction *action : m_TexturesActions)
+		textures->addAction(action);
+	m_TexturesButton->setMenu(textures);
+	toolBar->addWidget(m_TexturesButton);
+	updateDisplayButtons();
 	toolBar->addAction(m_BackgroundAction);
 	m_LightingButton = new QToolButton();
 	m_LightingButton->setObjectName("lightingButton");
 	m_LightingButton->setIcon(Icons::lighting());
 	m_LightingButton->setText("Lighting");
-	m_LightingButton->setToolTip("Lighting: the presets and every light of the view, of the scene and of the file");
+	m_LightingButton->setToolTip("Open the Lighting panel: the presets and every light of the view, of the scene and of the file");
 	m_LightingButton->setAutoRaise(true);
 	connect(m_LightingButton, &QToolButton::clicked, this, &CMainWindow::showLightingPanel);
 	toolBar->addWidget(m_LightingButton);
+	toolBar->addSeparator();
 	// Play, with what moves while it plays in the menu of its arrow
 	m_PlayButton = new QToolButton();
 	m_PlayButton->setObjectName("playButton");
@@ -678,6 +806,9 @@ void CMainWindow::createToolBar()
 	toolBar->addWidget(m_TextureSet);
 	connect(m_TextureSet, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
 	    [this](int index) { m_Viewport->core().selectTextureSet((uint)qMax(0, index)); });
+	toolBar->addWidget(new QLabel(" Panoply "));
+	m_Panoply = new CPanoplySelector();
+	toolBar->addWidget(m_Panoply);
 }
 
 void CMainWindow::createStatusBar()
@@ -1124,7 +1255,7 @@ void CMainWindow::updateSceneView()
 		else
 			setStartPage("No scene is open", QString(),
 			    "Open a .max file or a model (glTF, GLB, FBX, OBJ, ...) with File > Open (Ctrl+O) or File > Open Recent, or drop it on the "
-			    "window. The project is found from the file: the folder above it that holds '.nel'.");
+			    "window. Its project is the nearest folder above it that holds '.nel'.");
 		m_ScenePanel->setEmptyText(state == CSessionController::SceneLoading ? QString("Opening %1...").arg(name)
 		                                                                     : QString("No scene is open. File > Open opens a .max file or a model; its nodes are listed here."));
 	}
@@ -1201,11 +1332,34 @@ void CMainWindow::onDriverFailed(const QString &message)
 
 void CMainWindow::applyViewportOptions(const SViewportOptions &options)
 {
+	const bool changed = options != m_ViewportOptions;
 	m_ViewportOptions = options;
+	if (options.Surface != SurfaceWire)
+		m_LastShaded = options.Surface;
 	m_Viewport->setOptions(options);
 	m_GridAction->setChecked(options.Grid);
+	m_OutlineAction->setChecked(options.Outline);
+	m_SurfaceActions[options.Surface]->setChecked(true);
+	m_TexturesActions[options.Textures]->setChecked(true);
+	updateDisplayButtons();
 	if (m_Settings->viewportOptions() != options)
 		m_Settings->setViewportOptions(options);
+	if (changed)
+		emit viewportOptionsChanged();
+}
+
+void CMainWindow::updateDisplayButtons()
+{
+	if (m_SurfaceButton)
+	{
+		m_SurfaceButton->setIcon(m_SurfaceActions[m_ViewportOptions.Surface]->icon());
+		m_SurfaceButton->setText(m_SurfaceActions[m_ViewportOptions.Surface]->text().section('\t', 0, 0).remove('&'));
+	}
+	if (m_TexturesButton)
+	{
+		m_TexturesButton->setIcon(m_TexturesActions[m_ViewportOptions.Textures]->icon());
+		m_TexturesButton->setText(m_TexturesActions[m_ViewportOptions.Textures]->text().section('\t', 0, 0).remove('&'));
+	}
 }
 
 void CMainWindow::chooseBackground()
@@ -1257,7 +1411,7 @@ void CMainWindow::createLightingMenu()
 	m_LightmapsAction = menu->addAction("Light&maps");
 	m_LightmapsAction->setObjectName("lightmapsAction");
 	m_LightmapsAction->setCheckable(true);
-	m_LightmapsAction->setToolTip("LightMap materials with their lightmaps, calculated in the background (off: their Normal stand-ins lit by the lights)");
+	m_LightmapsAction->setToolTip("Show LightMap materials with their lightmaps, calculated in the background. Off, they are drawn as Normal materials lit by the lights.");
 	connect(m_LightmapsAction, &QAction::triggered, this, [this](bool checked) { m_Lighting->setLightmaps(checked); });
 	menu->addSeparator();
 	m_PresetGroup = new QActionGroup(this);
@@ -1336,7 +1490,7 @@ void CMainWindow::updateLightingMenu()
 	QString unavailable;
 	const bool available = !m_Lighting->lightmapPreview() || m_Lighting->lightmapPreview()->available(&unavailable);
 	m_LightmapsAction->setEnabled(available);
-	m_LightmapsAction->setToolTip(available ? QString("LightMap materials with their lightmaps, calculated in the background (off: their Normal stand-ins lit by the lights)") : unavailable);
+	m_LightmapsAction->setToolTip(available ? QString("Show LightMap materials with their lightmaps, calculated in the background. Off, they are drawn as Normal materials lit by the lights.") : unavailable);
 	// the preset the lighting matches; none checked when it matches none
 	const int preset = m_Lighting->preset();
 	const QList<QAction *> presets = m_PresetGroup->actions();

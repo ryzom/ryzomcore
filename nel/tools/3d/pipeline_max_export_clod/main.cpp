@@ -478,6 +478,14 @@ int main(int argc, char **argv)
 	int ret = pmbExportClodsForGltf(lm, exportLighting, files, skipped);
 	for (size_t i = 0; i < files.size(); ++i)
 	{
+		// the file is named after the node: a name that cannot name a file in the output folder is the node's error
+		std::string unusable;
+		if (!NLMISC::CFile::isUsableFileName(files[i].first + ".clod", &unusable))
+		{
+			fprintf(stderr, "ERROR: clod '%s': its name cannot name its file (%s): rename the node\n", files[i].first.c_str(), unusable.c_str());
+			++skipped;
+			continue;
+		}
 		std::string outPath = outDir + "/" + files[i].first + ".clod";
 		NLMISC::COFile file;
 		if (!file.open(outPath))

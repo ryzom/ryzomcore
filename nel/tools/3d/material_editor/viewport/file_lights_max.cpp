@@ -40,10 +40,9 @@ CMaxFileLights::CMaxFileLights(NLMTLDOC::CDocument *document)
 
 std::string CMaxFileLights::limits() const
 {
-	return "Read with the lightmap light decode of the shape exporter (the realtime decode of the instance group exporter is not callable from the editor), "
-	       "with the realtime rules applied: a light checked for realtime but not for lightmaps is listed but not decoded, a light with an "
-	       "animated color is skipped by both decodes, the multiplier is not applied (as in the game), a directional light lights in realtime "
-	       "only when marked as the sun, and the static light setups the game computes for instance groups are not used.";
+	return "The lights of a .max file as the game uses them (the multiplier is not applied; a directional light lights in realtime only when "
+	       "marked as the sun). The editor does not show a light checked for realtime but not for lightmaps or a light with an animated color, "
+	       "which are listed, nor the static lighting the game computes for instance groups.";
 }
 
 bool CMaxFileLights::readLights(std::vector<SLight> &lights, std::string &error)
@@ -52,7 +51,7 @@ bool CMaxFileLights::readLights(std::vector<SLight> &lights, std::string &error)
 	NLMTLDOC::CMaxBackend *backend = m_Document ? dynamic_cast<NLMTLDOC::CMaxBackend *>(m_Document->backend()) : nullptr;
 	if (!backend)
 	{
-		error = "the .max scene of the model is not loaded";
+		error = "the .max file is not loaded";
 		return false;
 	}
 	// read by the load, in its thread: the scene itself is not read here (its XRefs resolve through the
@@ -79,9 +78,9 @@ bool CMaxFileLights::readLights(std::vector<SLight> &lights, std::string &error)
 			light.Enabled = false;
 			light.Realtime = realtime;
 			if (lightmapped)
-				light.Note = "the light decode cannot read this light (an animated color, or a light class it does not know)";
+				light.Note = "the editor cannot read this light (an animated color, or a kind of light it does not know)";
 			else if (realtime)
-				light.Note = "checked for realtime but not for lightmaps: the editor reads .max lights through the lightmap decode, which skips it";
+				light.Note = "checked for realtime but not for lightmaps: the editor reads only the lights checked for lightmaps, so the view does not show it";
 			else
 				light.Note = "checked neither for realtime nor for lightmaps: neither the game nor the lightmapper uses it";
 			lights.push_back(light);

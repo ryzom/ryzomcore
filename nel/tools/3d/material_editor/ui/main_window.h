@@ -49,6 +49,8 @@ class IDocumentSession;
 class CMaterialPanel;
 class CMaterialsPanel;
 class CPanelFrame;
+class CPanoplySelector;
+class CSceneFileCommands;
 class CScenePanel;
 class CViewportWidget;
 class QAction;
@@ -152,6 +154,8 @@ public:
 	/// The session is not owned and must outlive the window's use of it.
 	void setSession(IDocumentSession *session);
 	CSessionController *controller() const { return m_Controller; }
+	/// File > Save As glTF, Save NeL Data in Sidecar / in Model File, Export Scene, Export Scene and Lightmaps.
+	CSceneFileCommands *fileCommands() const { return m_FileCommands; }
 	/// The scene in the title bar, with the mark of unsaved edits; an empty path shows none.
 	void setDocumentTitle(const QString &path, bool modified);
 
@@ -177,9 +181,18 @@ public:
 	QAction *whilePlayingAction(const QString &name) const;
 	QToolButton *playButton() const { return m_PlayButton; }
 	QAction *highlightAction() const { return m_HighlightAction; }
+	/// View > Selection Outline, and the entries of View > Surfaces and View > Textures (the actions are the options: their
+	/// checked state, the keys F3 and F4, the tool buttons, the endpoint and the settings all go through them).
+	QAction *outlineAction() const { return m_OutlineAction; }
+	QAction *surfaceAction(TSurfaceMode mode) const { return m_SurfaceActions[mode]; }
+	QAction *texturesAction(TTextureMode mode) const { return m_TexturesActions[mode]; }
+	QToolButton *surfaceButton() const { return m_SurfaceButton; }
+	QToolButton *texturesButton() const { return m_TexturesButton; }
 	QComboBox *textureSetCombo() const { return m_TextureSet; }
-	/// The background and the grid of the view, as the View menu sets them; a change is applied to the view
-	/// and the settings as that menu does.
+	/// The Panoply drop-down beside it (the panoply colors of the view).
+	CPanoplySelector *panoplySelector() const { return m_Panoply; }
+	/// The background, the grid, the display switches and the outline of the view, as the View menu sets them; a change is
+	/// applied to the view and the settings as that menu does.
 	const SViewportOptions &viewportOptions() const { return m_ViewportOptions; }
 	void setViewportOptions(const SViewportOptions &options) { applyViewportOptions(options); }
 	/// The lights of the view: the Lighting panel under the toolbar's lighting button, and View >
@@ -221,6 +234,8 @@ signals:
 	void projectChanged();
 	/// The window became the active window (files may have changed on disk meanwhile).
 	void windowActivated();
+	/// The options of the view changed (viewportOptions).
+	void viewportOptionsChanged();
 
 protected:
 	void closeEvent(QCloseEvent *event) override;
@@ -250,6 +265,8 @@ private:
 	/// What the start page says: a title, the file it is about (none: empty) and a message.
 	void setStartPage(const QString &title, const QString &file, const QString &message);
 	void applyViewportOptions(const SViewportOptions &options);
+	/// The tool buttons of the display switches show the mode chosen.
+	void updateDisplayButtons();
 	void chooseBackground();
 	void createLightingMenu();
 	/// The switches of View > Lighting after the lighting.
@@ -312,6 +329,15 @@ private:
 	QList<QAction *> m_WhilePlayingActions;
 	QToolButton *m_PlayButton = nullptr;
 	QAction *m_HighlightAction = nullptr;
+	QAction *m_OutlineAction = nullptr;
+	QAction *m_SurfaceActions[SurfaceModeCount] = { nullptr, nullptr, nullptr };
+	QAction *m_TexturesActions[TextureModeCount] = { nullptr, nullptr, nullptr };
+	QAction *m_WireframeKeyAction = nullptr;
+	QAction *m_EdgedFacesKeyAction = nullptr;
+	QToolButton *m_SurfaceButton = nullptr;
+	QToolButton *m_TexturesButton = nullptr;
+	/// The shaded mode F3 goes back to from the wireframe.
+	TSurfaceMode m_LastShaded = SurfaceShaded;
 	QAction *m_ViewUndoAction = nullptr;
 	QAction *m_ViewRedoAction = nullptr;
 	QAction *m_BackgroundAction = nullptr;
@@ -329,6 +355,7 @@ private:
 	QAction *m_AboutAction = nullptr;
 	QMenu *m_RecentMenu = nullptr;
 	QComboBox *m_TextureSet = nullptr;
+	CPanoplySelector *m_Panoply = nullptr;
 
 	// status bar
 	QLabel *m_ErrorIcon = nullptr;
@@ -339,6 +366,7 @@ private:
 	QString m_ErrorText;
 
 	CSessionController *m_Controller = nullptr;
+	CSceneFileCommands *m_FileCommands = nullptr;
 	QString m_DocumentPath;
 	bool m_DocumentModified = false;
 };

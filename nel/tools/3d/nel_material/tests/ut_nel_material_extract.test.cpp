@@ -261,6 +261,6 @@ TEST(NelMaterialExtract, VersionsWithoutTable)
 		std::vector<std::string> messages;
 		EXPECT_FALSE(MATBUILD::extractNelMaterialBlocks(blocks, v, p, messages)) << v;
 		ASSERT_EQ(messages.size(), 1u);
-		EXPECT_NE(messages[0].find("has no parameter table"), std::string::npos);
+		EXPECT_NE(messages[0].find("is not one the exporter reads"), std::string::npos);
 	}
 }

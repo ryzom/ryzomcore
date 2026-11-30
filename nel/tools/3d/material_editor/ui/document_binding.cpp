@@ -172,7 +172,7 @@ QString CDocumentEditTarget::readOnlyReason() const
 {
 	NLMTLDOC::CDocument *doc = document();
 	if (!doc)
-		return QString("The model is not open any more.");
+		return QString("The scene is not open any more.");
 	QString reason;
 	if (doc->canEdit(m_Node, &reason))
 		return QString();
@@ -222,7 +222,7 @@ void CDocumentEditTarget::collectProblems(QStringList &lines, QVector<int> &leve
 		QString line;
 		if (!m_Owner->m_ViewLightmapsUnavailable.isEmpty())
 			line = QString("The view shows this material without its lightmaps, as a Normal material lit by the lights of the view: Lightmaps cannot "
-			               "be shown for this model (%1).")
+			               "be shown for this scene (%1).")
 			           .arg(m_Owner->m_ViewLightmapsUnavailable);
 		else if (m_Owner->m_ViewLightmaps)
 			line = "Lightmaps is on: the view shows this material with the lightmaps calculated in the background, and the one dynamic light the "
@@ -231,8 +231,8 @@ void CDocumentEditTarget::collectProblems(QStringList &lines, QVector<int> &leve
 			line = "Lightmaps is off: the view shows this material without its lightmaps, as a Normal material lit by the lights of the view. Switch "
 			       "Lightmaps on in the Lighting panel to see the lightmaps, calculated in the background.";
 		if (!node->params().Slots[0].Enabled || node->params().Slots[0].Kind == NLMTL::TexMapNone)
-			line += " It has no texture in its first stage: with Lightmaps on the view draws it with a white one (the Direct3D driver cannot draw a "
-			        "LightMap material without).";
+			line += " It has no texture in texture slot 1: with Lightmaps on, the view draws it with a white "
+			        "texture in its place.";
 		lines << line;
 		levels.append(ProblemInformation);
 	}
@@ -241,7 +241,7 @@ void CDocumentEditTarget::collectProblems(QStringList &lines, QVector<int> &leve
 	{
 		if (!it->second.Error.isEmpty() && doc->waterMaterial(it->first) == m_Node)
 		{
-			lines << QString("The water of node '%1' is not built: %2").arg(doc->shapes()[it->first].Name, it->second.Error);
+			lines << QString("The view cannot show the water of node '%1': %2").arg(doc->shapes()[it->first].Name, it->second.Error);
 			levels.append(ProblemError);
 		}
 	}
@@ -288,7 +288,7 @@ STextureResolution CDocumentEditTarget::resolveTexture(const std::string &author
 	NLMTLDOC::CDocument *doc = document();
 	if (!doc)
 	{
-		resolution.Message = "The model is not open any more.";
+		resolution.Message = "The scene is not open any more.";
 		return resolution;
 	}
 	// the rules the document builds the view's materials with (an assimp model's own folder too)
@@ -354,8 +354,8 @@ bool CDocumentEditTarget::canChangeTexture(uint slot, STextureChange::TKind kind
 			// an empty slot of a .max file takes no new map: the writer's refusal of that (max_writer.cpp, "the slot holds
 			// no texmap") in the words of an artist; another refusal stays as it is
 			if (texture.Kind == NLMTL::TexMapNone && doc->kind() == NLMTLDOC::DocumentMax && reason.contains("the slot holds no texmap"))
-				reason = QString("Texture %1 has no map yet. For now a map is added to the slot in 3ds Max: the editor does not add maps to .max files "
-				                 "yet. Once the slot has a map, its file can be chosen here.")
+				reason = QString("Texture %1 has no map: add a Bitmap to the slot in 3ds Max, "
+				                 "then choose its file here.")
 				             .arg(slot + 1);
 			return false;
 		}
@@ -370,7 +370,7 @@ bool CDocumentEditTarget::canEditParam(const NLMTL::CParamKey &key, QString &rea
 	NLMTLDOC::CDocument *doc = document();
 	if (!doc)
 	{
-		reason = "The model is not open any more.";
+		reason = "The scene is not open any more.";
 		return false;
 	}
 	return doc->canEditParam(m_Node, key, &reason);
@@ -560,7 +560,7 @@ bool CDocumentEditTarget::canRename(QString &reason) const
 	NLMTLDOC::CDocument *doc = document();
 	if (!doc)
 	{
-		reason = "The model is not open any more.";
+		reason = "The scene is not open any more.";
 		return false;
 	}
 	return doc->canRename(m_Node, &reason);
@@ -642,6 +642,24 @@ QString CDocumentMaterialList::useText(TMaterialId id) const
 {
 	NLMTLDOC::CDocument *doc = m_Owner->document();
 	return doc && doc->node((NLMTLDOC::TNodeId)id) ? doc->materialUseText((NLMTLDOC::TNodeId)id) : QString();
+}
+
+QString CDocumentMaterialList::emptyText() const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	if (!doc || doc->zones().empty())
+		return QString();
+	for (NLMTLDOC::TSceneNodeId id : doc->sceneNodeIds())
+		if (doc->sceneNode(id)->TakesMaterial)
+			return QString();
+	const size_t held = doc->materialList().size();
+	QString text = QString("No node of this scene takes a material: its patches are landscape zones, which take their look from the tiles and colors "
+	                       "painted on them.");
+	if (held != 0)
+		text += QString(" The %1 %2 the scene holds elsewhere (3ds Max's Material Editor slots, the scene material library) %3 not listed.")
+		            .arg(held)
+		            .arg(held == 1 ? "material" : "materials", held == 1 ? "is" : "are");
+	return text;
 }
 
 bool CDocumentMaterialList::entry(TMaterialId id, SMaterialEntry &out) const
@@ -869,7 +887,7 @@ bool CDocumentBindingScene::canAssign(quint32 node, int primitive, TMaterialId m
 	NLMTLDOC::CDocument *doc = m_Owner->document();
 	if (!doc)
 	{
-		reason = "The model is not open any more.";
+		reason = "The scene is not open any more.";
 		return false;
 	}
 	return doc->canAssignMaterial((NLMTLDOC::TSceneNodeId)node, (sint)primitive, (NLMTLDOC::TNodeId)material, &reason);
@@ -880,7 +898,7 @@ bool CDocumentBindingScene::assign(const std::vector<quint32> &nodes, TMaterialI
 	NLMTLDOC::CDocument *doc = m_Owner->document();
 	if (!doc)
 	{
-		error = "The model is not open any more.";
+		error = "The scene is not open any more.";
 		return false;
 	}
 	return doc->assignMaterial(std::vector<NLMTLDOC::TSceneNodeId>(nodes.begin(), nodes.end()), (NLMTLDOC::TNodeId)material, (sint)primitive, &error);
@@ -899,12 +917,20 @@ QVector<quint32> CDocumentBindingScene::viewNodes(quint32 node, bool lods) const
 		if ((lods || doc->nodeOfShape(shape) == n->Id) && !result.contains((quint32)shape + 1))
 			result.append((quint32)shape + 1);
 	}
+	// a patch shows its zone
+	for (size_t z = 0; z < doc->zones().size(); ++z)
+	{
+		if (doc->zones()[z].SceneNode == n->Id && !doc->zones()[z].Patches.empty())
+			result.append(ZoneViewNodeBase + (quint32)z);
+	}
 	return result;
 }
 
 quint32 CDocumentBindingScene::nodeOfViewNode(quint32 viewNode) const
 {
 	NLMTLDOC::CDocument *doc = m_Owner->document();
+	if (doc && viewNode >= ZoneViewNodeBase)
+		return viewNode - ZoneViewNodeBase < doc->zones().size() ? doc->zones()[viewNode - ZoneViewNodeBase].SceneNode : 0;
 	return doc && viewNode > 0 ? (quint32)doc->nodeOfShape((int)viewNode - 1) : 0;
 }
 
@@ -967,7 +993,7 @@ bool CDocumentBindingDocument::canSave(QString &reason) const
 {
 	if (!m_Document)
 	{
-		reason = "The model is not open any more.";
+		reason = "The scene is not open any more.";
 		return false;
 	}
 	if (m_Document->readOnly())
@@ -1048,7 +1074,7 @@ bool CDocumentBindingDocument::setStorageInFile(bool inFile, QString &error)
 {
 	if (!m_Document)
 	{
-		error = "The model is closed.";
+		error = "The scene is not open any more.";
 		return false;
 	}
 	return m_Document->setMetadataStorage(inFile, &error);
@@ -1093,6 +1119,73 @@ void CDocumentBindingDocument::checkDisk()
 		m_WritableAgain = writable;
 		emit diskStateChanged(changed);
 	}
+}
+
+std::vector<SPreviewZone> CDocumentBindingDocument::previewZones() const
+{
+	std::vector<SPreviewZone> zones;
+	if (!m_Document)
+		return zones;
+	for (size_t z = 0; z < m_Document->zones().size(); ++z)
+	{
+		const NLMTLDOC::SDocZone &doc = m_Document->zones()[z];
+		if (doc.Patches.empty())
+			continue;
+		SPreviewZone zone;
+		zone.Id = ZoneViewNodeBase + (quint32)z;
+		zone.Name = doc.Name;
+		zone.Patches = doc.Patches;
+		zone.ZoneId = doc.ZoneId;
+		// what the export does not write as it is shown (a frozen neighbour, a patch it does not take, a brick it mirrors
+		// or moves) is drawn at half its painted colors, so that it is not taken for the exported zone
+		if (!doc.Exported)
+			for (NL3D::CPatchInfo &patch : zone.Patches)
+				for (NL3D::CTileColor &color : patch.TileColors)
+					color.Color565 = (uint16)(((color.Color565 >> 1) & 0x7BEF));
+		zones.push_back(zone);
+	}
+	return zones;
+}
+
+const NL3D::CTileBank *CDocumentBindingDocument::landscapeBank() const
+{
+	return m_Document ? m_Document->zoneBank() : nullptr;
+}
+
+QString CDocumentBindingDocument::landscapeProblem() const
+{
+	return m_Document ? m_Document->zoneBankProblem() : QString();
+}
+
+QString CDocumentBindingDocument::landscapeBankFile() const
+{
+	return m_Document ? m_Document->zoneBankFile() : QString();
+}
+
+std::map<std::string, std::string> CDocumentBindingDocument::zoneCasterTextureFiles(QStringList &missing) const
+{
+	if (!m_Document)
+	{
+		missing.clear();
+		return std::map<std::string, std::string>();
+	}
+	return m_Document->zoneCasterTextureFiles(missing);
+}
+
+std::vector<SPreviewCaster> CDocumentBindingDocument::zoneCasters() const
+{
+	std::vector<SPreviewCaster> casters;
+	if (!m_Document)
+		return casters;
+	for (const NLMTLDOC::SDocZoneCaster &caster : m_Document->zoneCasters())
+	{
+		SPreviewCaster c;
+		c.Name = caster.Name;
+		c.Matrix = caster.Matrix;
+		c.Shape = caster.Shape;
+		casters.push_back(c);
+	}
+	return casters;
 }
 
 std::vector<SPreviewNode> CDocumentBindingDocument::previewNodes() const
@@ -1175,9 +1268,9 @@ QString CDocumentBindingDocument::loadSummary() const
 	}
 	const int textures = files.size();
 	if (textures == 1)
-		parts << QString("%1 The view shows a placeholder for it.").arg(first);
+		parts << QString("%1 The view shows magenta checks in its place.").arg(first);
 	else if (textures > 1)
-		parts << QString("%1 textures of %2 %3 not found: the view shows placeholders for them, the Material panel lists them. The first: %4")
+		parts << QString("%1 textures of %2 %3 not found: the view shows magenta checks in their place, the Material panel lists them. The first: %4")
 		             .arg(textures)
 		             .arg(materials)
 		             .arg(materials == 1 ? QString("material are") : QString("materials are"))

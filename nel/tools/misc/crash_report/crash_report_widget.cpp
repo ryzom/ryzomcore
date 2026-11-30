@@ -196,7 +196,10 @@ void CCrashReportWidget::onLoad()
 	}
 
 	QTextStream ss( &f );
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+	// Qt 6 reads UTF-8 by default
 	ss.setCodec("UTF-8");
+#endif
 	m_ui.reportEdit->setPlainText( ss.readAll() );
 	f.close();
 }

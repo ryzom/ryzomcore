@@ -26,8 +26,10 @@
  */
 
 #include "viewport/scene_binding.h"
+#include "viewport/panoply_view.h"
 #include "viewport/preview_material.h"
 #include "viewport/viewport_core.h"
+#include "viewport/zone_view.h"
 
 #include <nel/misc/bitmap.h>
 #include <nel/misc/common.h>
@@ -154,8 +156,10 @@ void CSceneBinding::setDocument(IEditorDocument *document)
 		if (m_Document->materials())
 			disconnect(m_Document->materials(), nullptr, this, nullptr);
 	}
+	// what was hidden or outlined was of the other model
+	if (document != m_Document)
+		m_OutlinedNodes.clear();
 	m_Document = document;
-	// what was hidden was of the other model
 	m_HiddenNodes.clear();
 	if (document)
 	{
@@ -196,6 +200,7 @@ void CSceneBinding::unload()
 	m_Built.clear();
 	m_BuiltLightmap.clear();
 	m_Core->clear();
+	updateOutline();
 }
 
 void CSceneBinding::load()
@@ -214,9 +219,14 @@ void CSceneBinding::load()
 	const std::vector<SPreviewNode> nodes = m_Document->previewNodes();
 	for (const SPreviewNode &node : nodes)
 		addNode(node);
+	addZones();
 	// a new model: the three-quarter view on all of it
 	m_Core->resetView();
+	// the sizes of its textures read again, the Textures switch as it is now
+	m_TextureModes.clear();
+	m_ShownTextures = m_Core->options().Textures;
 	refreshMaterials();
+	updateOutline();
 	// Play moves the animations of the nodes and what moves by itself (the checks under Play)
 	const bool available = playable();
 	if (playing && available)
@@ -242,12 +252,49 @@ void CSceneBinding::addNode(const SPreviewNode &node)
 	applyVisibility(node.Id);
 }
 
+void CSceneBinding::addZones()
+{
+	const std::vector<SPreviewZone> zones = m_Document->previewZones();
+	if (zones.empty())
+		return;
+	const NL3D::CTileBank *bank = m_Document->landscapeBank();
+	m_Core->setLandscapeBank(bank);
+	// the mesh of the patches: drawn by the pick frames only when the landscape shows the zone, else in the checks
+	// of a texture not found, unlit, so that it cannot be taken for the landscape
+	NL3D::CMaterial material;
+	material.initUnlit();
+	material.setDoubleSided(true);
+	if (!bank)
+		material.setTexture(0, new CPlaceholderTexture());
+	uint16 viewId = 1;
+	for (const SPreviewZone &zone : zones)
+	{
+		SNodeInstance &entry = m_Nodes[zone.Id];
+		entry.Instance = m_Core->addInstance(buildZoneMesh(zone.Patches, material), NLMISC::CMatrix::Identity);
+		entry.Materials.assign(1, 0);
+		entry.Name = zone.Name;
+		entry.ZoneView = viewId;
+		entry.Landscape = bank != nullptr;
+		if (bank)
+			m_Core->setLandscapeZone(viewId, zone.Patches, zone.ZoneId);
+		++viewId;
+		applyVisibility(zone.Id);
+	}
+}
+
 void CSceneBinding::applyVisibility(quint32 node)
 {
 	std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.find(node);
 	if (it == m_Nodes.end())
 		return;
 	const bool visible = !m_HiddenNodes.count(node);
+	if (it->second.Landscape)
+	{
+		// the landscape draws the zone, its mesh is for the pick frames
+		m_Core->setInstanceVisible(it->second.Instance, false);
+		m_Core->setLandscapeZoneVisible(it->second.ZoneView, visible);
+		return;
+	}
 	// a lightmapped node shows its lightmapped shape, its stand-in stays hidden
 	if (it->second.LightmappedInstance)
 	{
@@ -267,6 +314,8 @@ void CSceneBinding::setNodeVisible(quint32 node, bool visible)
 	else
 		m_HiddenNodes.insert(node);
 	applyVisibility(node);
+	// a hidden node has no outline
+	updateOutline();
 }
 
 bool CSceneBinding::isNodeVisible(quint32 node) const
@@ -310,6 +359,8 @@ bool CSceneBinding::setLightmappedShape(quint32 node, const NLMISC::CSmartPtr<NL
 	if (shape)
 		entry.LightmappedInstance = m_Core->addInstance(shape, entry.Matrix);
 	applyVisibility(node);
+	// the outline goes around the instance shown now
+	updateOutline();
 	QVector<TMaterialId> touched;
 	for (TMaterialId id : entry.Materials)
 	{
@@ -345,7 +396,8 @@ std::vector<std::pair<quint32, QString>> CSceneBinding::shownNodes() const
 {
 	std::vector<std::pair<quint32, QString>> nodes;
 	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
-		nodes.push_back(std::make_pair(it->first, it->second.Name));
+		if (it->second.ZoneView == 0)
+			nodes.push_back(std::make_pair(it->first, it->second.Name));
 	return nodes;
 }
 
@@ -381,7 +433,7 @@ bool CSceneBinding::lightmappedMaterial(const SNodeInstance &node, uint index, T
 			m_BuiltLightmap[id] = built;
 		}
 	}
-	shown = withTextureSet(m_BuiltLightmap[id]);
+	shown = shownMaterial(m_BuiltLightmap[id]);
 	if (shown.getShader() != NL3D::CMaterial::LightMap)
 		return true;
 	if (!shown.getTexture(0))
@@ -438,6 +490,58 @@ NL3D::CMeshBaseInstance *CSceneBinding::meshInstance(uint32 instance) const
 	return dynamic_cast<NL3D::CMeshBaseInstance *>(handle.getObjectPtr());
 }
 
+NL3D::CMaterial CSceneBinding::shownMaterial(const NL3D::CMaterial &material)
+{
+	NL3D::CMaterial shown = withTextureSet(material);
+	m_TextureModes.apply(shown, m_ShownTextures);
+	return shown;
+}
+
+void CSceneBinding::applyTextureMode()
+{
+	m_ShownTextures = m_Core->options().Textures;
+	// a flash holds the materials it tints as they were shown: they are shown again as the switch makes them
+	stopFlash();
+	stopNodeFlash();
+	reassignAll();
+}
+
+void CSceneBinding::reassignAll()
+{
+	// every material of the view: the stand-ins' budget counts the textures they show now (with the textures shown, what was
+	// read of them is kept for the next switch)
+	const bool pass = m_ShownTextures != TexturesShown;
+	if (pass)
+		m_TextureModes.beginPass();
+	for (QMap<TMaterialId, NL3D::CMaterial>::const_iterator it = m_Built.constBegin(); it != m_Built.constEnd(); ++it)
+		assign(it.key(), it.value());
+	if (pass)
+		m_TextureModes.endPass();
+}
+
+void CSceneBinding::setOutlinedNodes(const QVector<quint32> &nodes)
+{
+	m_OutlinedNodes = nodes;
+	updateOutline();
+}
+
+void CSceneBinding::updateOutline()
+{
+	// a zone the landscape draws is outlined through the mesh of its patches, which the view keeps hidden
+	std::vector<uint32> instances, standIns;
+	for (quint32 node : m_OutlinedNodes)
+	{
+		std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.find(node);
+		if (it == m_Nodes.end() || m_HiddenNodes.count(node))
+			continue;
+		if (it->second.Landscape)
+			standIns.push_back(it->second.Instance);
+		else
+			instances.push_back(it->second.shown());
+	}
+	m_Core->setOutlinedInstances(instances, standIns);
+}
+
 NL3D::CMaterial CSceneBinding::withTextureSet(const NL3D::CMaterial &material) const
 {
 	// as CMeshBaseInstance::selectTextureSet does with the shape's materials
@@ -448,7 +552,37 @@ NL3D::CMaterial CSceneBinding::withTextureSet(const NL3D::CMaterial &material) c
 		if (texture && texture->isSelectable())
 			result.setTexture((uint8)stage, texture->buildNonSelectableVersion(m_TextureSet));
 	}
+	// the textures in the panoply colors chosen
+	if (m_Panoply)
+		m_Panoply->apply(result);
 	return result;
+}
+
+QStringList CSceneBinding::textureFiles() const
+{
+	QStringList files;
+	for (const QMap<TMaterialId, NL3D::CMaterial> *built : { &m_Built, &m_BuiltLightmap })
+	{
+		for (QMap<TMaterialId, NL3D::CMaterial>::const_iterator it = built->constBegin(); it != built->constEnd(); ++it)
+		{
+			for (uint stage = 0; stage < NL3D::IDRV_MAT_MAXTEXTURES; ++stage)
+			{
+				NL3D::ITexture *texture = it.value().getTexture((uint8)stage);
+				if (const CPreviewTextureFile *file = dynamic_cast<const CPreviewTextureFile *>(texture))
+					files << QString::fromUtf8(file->path().c_str());
+				else if (const CPreviewMultiTexture *multi = dynamic_cast<const CPreviewMultiTexture *>(texture))
+				{
+					for (uint i = 0; i < multi->entryCount(); ++i)
+					{
+						if (!multi->entryPath(i).empty())
+							files << QString::fromUtf8(multi->entryPath(i).c_str());
+					}
+				}
+			}
+		}
+	}
+	files.removeDuplicates();
+	return files;
 }
 
 void CSceneBinding::assign(TMaterialId id, const NL3D::CMaterial &material)
@@ -469,7 +603,7 @@ void CSceneBinding::assign(TMaterialId id, const NL3D::CMaterial &material)
 	}
 	if (places.isEmpty())
 		return;
-	const NL3D::CMaterial shown = withTextureSet(material);
+	const NL3D::CMaterial shown = shownMaterial(material);
 	for (const QPair<uint32, uint> &place : places)
 	{
 		NL3D::CMeshBaseInstance *instance = meshInstance(place.first);
@@ -508,6 +642,7 @@ void CSceneBinding::buildMaterial(TMaterialId id)
 	}
 	m_Built[id] = material;
 	assign(id, material);
+	emit materialsBuilt();
 }
 
 void CSceneBinding::refreshMaterials()
@@ -602,6 +737,8 @@ void CSceneBinding::onNodesRebuilt(const QVector<quint32> &rebuilt)
 	}
 	if (m_Playing || !m_Animations.empty())
 		setupAnimations();
+	// the nodes built again show other instances
+	updateOutline();
 }
 
 TMaterialId CSceneBinding::pick(int x, int y)
@@ -700,11 +837,18 @@ bool CSceneBinding::drawPickFrame(NLMISC::CBitmap &frame, std::vector<SPickCode>
 	};
 	std::vector<SSaved> saved;
 	std::vector<NL3D::UInstance> hidden;
+	// the zones the landscape draws are picked by the meshes of their patches, which take the depth in its place
+	std::vector<uint32> zoneMeshes;
 	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
 	{
 		// a hidden node is not drawn, not picked
 		if (m_HiddenNodes.count(it->first))
 			continue;
+		if (it->second.Landscape)
+		{
+			m_Core->setInstanceVisible(it->second.Instance, true);
+			zoneMeshes.push_back(it->second.Instance);
+		}
 		NL3D::CMeshBaseInstance *instance = meshInstance(it->second.shown());
 		if (!instance)
 		{
@@ -734,15 +878,22 @@ bool CSceneBinding::drawPickFrame(NLMISC::CBitmap &frame, std::vector<SPickCode>
 		// the pick colours are opaque: a mesh whose materials all blend is drawn in the opaque pass too
 		updatePasses(instance);
 	}
-	// the view of the drawing as the user sees it, on black, without the grid
+	// the view of the drawing as the user sees it, on black, without the grid, the edges of the wireframe and the outline:
+	// the faces are picked in every display mode
 	const SViewportOptions options = m_Core->options();
 	SViewportOptions flat = options;
 	flat.Background = NLMISC::CRGBA::Black;
 	flat.Grid = false;
+	flat.Surface = SurfaceShaded;
+	flat.Outline = false;
 	m_Core->setOptions(flat);
+	m_Core->setLandscapeVisible(false);
 	const bool drawn = m_Core->render(false);
 	if (drawn)
 		m_Core->readBack(frame);
+	m_Core->setLandscapeVisible(true);
+	for (uint32 mesh : zoneMeshes)
+		m_Core->setInstanceVisible(mesh, false);
 	m_Core->setOptions(options);
 	for (const SSaved &entry : saved)
 		entry.Instance->Materials[entry.Index] = entry.Material;
@@ -901,18 +1052,33 @@ void CSceneBinding::stopFlash()
 		assign(id, m_Built[id]);
 }
 
+void CSceneBinding::refreshShownTextures()
+{
+	// as a switch of the Textures mode: the stand-ins take the new variants, and their budget counts what is shown
+	reassignAll();
+}
+
 void CSceneBinding::setTextureSet(uint index)
 {
 	m_TextureSet = index;
 	// the materials no document material is bound to take the set from their shape; the bound ones
 	// from their built material
 	m_Core->selectTextureSet(index);
-	for (QMap<TMaterialId, NL3D::CMaterial>::const_iterator it = m_Built.constBegin(); it != m_Built.constEnd(); ++it)
-		assign(it.key(), it.value());
+	reassignAll();
 }
 
 void CSceneBinding::beforeFrame()
 {
+	// the Textures switch changed since the materials were shown (the window, the endpoint)
+	if (m_Core->options().Textures != m_ShownTextures)
+		applyTextureMode();
+	// what the stand-ins could not keep, once it is new
+	if (m_TextureModes.problem() != m_ReportedTextureProblem)
+	{
+		m_ReportedTextureProblem = m_TextureModes.problem();
+		if (!m_ReportedTextureProblem.empty())
+			emit viewProblem(QString::fromUtf8(m_ReportedTextureProblem.c_str()));
+	}
 	if (m_Flash != 0)
 	{
 		const qint64 elapsed = m_FlashClock.elapsed();

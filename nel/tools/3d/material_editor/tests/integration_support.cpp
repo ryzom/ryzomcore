@@ -33,6 +33,8 @@
 #include <QThread>
 
 #include "integration_support.h"
+
+#include "viewport/zone_light_preview.h"
 #include "project.h"
 #include "ui/document_binding.h"
 #include "ui/main_window.h"
@@ -351,6 +353,8 @@ CEditorFixture::CEditorFixture(TViewportDriver driver)
 	m_App->documents()->setProbeCacheFolder(QString());
 	m_App->documents()->probe()->setWorkingFolder(Project.scratch().filePath("probe_work/"));
 	controller()->setTextureChooser(&m_Chooser);
+	// the zones of the lightmap preview are lit by a child process of the editor, not of the test
+	controller()->zoneLighting()->setExecutable(MTLED_EDITOR_EXE);
 	// Revert and Reload drop the edits as asked; the thumbnails of the real dialog go to the scratch
 	controller()->setRevertQuestion([](const QString &, int) { return true; });
 	// another file replaces the scene with its edits dropped, never a dialog (the tests of the question set their own)

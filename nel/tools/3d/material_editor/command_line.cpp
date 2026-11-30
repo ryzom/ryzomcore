@@ -45,6 +45,8 @@ QString *valueOption(SCommandLine &result, const QString &name)
 		return &result.Driver;
 	if (name == "--probe")
 		return &result.Probe;
+	if (name == "--zone-light")
+		return &result.ZoneLight;
 	if (name == "--script")
 		return &result.Script;
 	if (name == "--write-icon")
@@ -181,12 +183,13 @@ QString commandLineUsage()
 	    "above the file that contains a '.nel' folder, and its graphics folder <root>/graphics. Without a\n"
 	    "file the window opens empty.\n"
 	    "\n"
-	    "  --root <dir>        the project of every file of this run, for a layout the files do not say:\n"
-	    "                      the nearest folder from here upward that contains '.nel'\n"
-	    "  --graphics <dir>    the graphics folder of every file of this run (a layout without '.nel')\n"
+	    "  --root <dir>        one project for every file of this run: the nearest folder from <dir>\n"
+	    "                      upward that contains '.nel'\n"
+	    "  --graphics <dir>    one graphics folder for every file of this run (a layout without '.nel')\n"
 	    "  --driver <name>     the 3D driver of this run: opengl, opengl3 or direct3d\n"
 	    "  --probe <file>      load one file and report on it (the editor runs this itself)\n"
 	    "  --probe-all-nodes   with --probe: build every geometry node, not only the exported ones\n"
+	    "  --zone-light <file> light the landscape zones of a request (the editor runs this itself)\n"
 	    "  --script <file>     run the commands of a file without showing the window (tests)\n"
 	    "  --offscreen         use the offscreen Qt platform (tests)\n"
 	    "  --settings <file>   keep the settings in this ini file, not in the user's (tests)\n"

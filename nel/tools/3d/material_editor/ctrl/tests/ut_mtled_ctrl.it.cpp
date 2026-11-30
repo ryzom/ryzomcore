@@ -35,6 +35,10 @@
 #include <QThread>
 
 #include "ctrl_test_support.h"
+#include "doc/export_tools.h"
+#include "integration_support.h"
+#include "ui/main_window.h"
+#include "ui/scene_file_commands.h"
 
 #ifdef NL_MTLED_WITH_MAX
 #include "doc/backend_max.h"
@@ -533,8 +537,11 @@ TEST(MtledCtrl, View)
 		EXPECT_LT(differingPixels(plain, screenshot(client)), 20);
 
 		// background and lights, as View > Background Colour and the Lighting panel
+		const uint64 backgroundFrom = nextEvent(client);
 		const CJsonValue lit = ok(client, "view.lighting", json("{\"background\": [200, 30, 30], \"sets\": {\"view\": false}}"));
 		EXPECT_EQ(lit.get("background").toString(), "[200,30,30]");
+		EXPECT_TRUE(hasEvent(events(client, std::vector<std::string> { "view_options_changed" }, backgroundFrom, 5000), "view_options_changed", "\"background\":[200,30,30]"))
+		    << "the event carries the background";
 		EXPECT_EQ(lit.get("lighting").get("sets").get("view").getString(), "off");
 		const QImage red = screenshot(client);
 		EXPECT_EQ(QColor(red.pixel(1, 1)).red(), 200);
@@ -810,6 +817,134 @@ TEST(MtledCtrl, TheNelDataOfAGltfAndTheMesh)
 	});
 }
 
+/// Save As glTF, the place of the NeL data with a save, and Export Scene through the endpoint: the plan, the export in the
+/// background with its events and its result, the copy that the editor continues on, the refusals.
+TEST(MtledCtrl, SaveAsTheNelDataAndTheExport)
+{
+	CCtrlFixture f;
+	f.Editor.Project.writeGltfModel("models/quads.gltf");
+	const QString out = f.Editor.Project.scratch().filePath("export_out");
+	QDir().mkpath(out);
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	bool tool = false;
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "doc.open", json("{\"path\": \"models/quads.gltf\"}"), 70000);
+		// what an export would run, for any caller
+		const CJsonValue plan = ok(client, "doc.export_plan");
+		ASSERT_EQ(plan.get("steps").size(), 1u) << plan.toString();
+		EXPECT_EQ(plan.get("steps").at(0).get("tool").getString(), "mesh_export");
+		EXPECT_EQ(plan.get("kind").getString(), "assimp");
+		EXPECT_TRUE(refused(client, "doc.export_plan", json("{\"lightmaps\": true}")).find("no lightmap setup") != std::string::npos);
+		EXPECT_TRUE(refused(client, "doc.export", json("{\"folder\": \"relative/out\"}")).find("absolute") != std::string::npos);
+		tool = plan.get("steps").at(0).get("installed").getBool();
+		// a trusted caller learns where the tool is
+		EXPECT_TRUE(plan.get("steps").at(0).has("tool_path")) << plan.toString();
+		const uint64 from = nextEvent(client);
+		if (tool)
+		{
+			// the export, waited for; its events
+			CJsonValue args = CJsonValue::object();
+			args.set("folder", QDir::toNativeSeparators(out).toStdString());
+			args.set("timeout_ms", (sint32)120000);
+			const CJsonValue state = ok(client, "doc.export", args, 130000);
+			EXPECT_FALSE(state.get("running").getBool()) << state.toString();
+			EXPECT_EQ(state.get("kind").getString(), "export");
+			ASSERT_EQ(state.get("results").size(), 1u) << state.toString();
+			EXPECT_EQ(state.get("results").at(0).get("status").getString(), "written") << state.toString();
+			EXPECT_TRUE(state.get("files").size() > 0) << state.toString();
+			EXPECT_TRUE(state.get("text").getString().find("exported into") != std::string::npos);
+			const CJsonValue list = events(client, { "export_started", "export_progress", "export_finished" }, from, 5000);
+			EXPECT_TRUE(hasEvent(list, "export_started")) << list.toString();
+			EXPECT_TRUE(hasEvent(list, "export_finished")) << list.toString();
+			EXPECT_EQ(ok(client, "app.state").get("export").get("kind").getString(), "export");
+			EXPECT_EQ(ok(client, "doc.export_state").get("files").size(), state.get("files").size());
+			EXPECT_TRUE(refused(client, "doc.export_cancel").find("no export") != std::string::npos);
+		}
+		// the place of the NeL data, with a save
+		ok(client, "material.select", json("{\"name\": \"Red\"}"));
+		ok(client, "material.set", json("{\"values\": {\"bTwoSided\": false}}"));
+		EXPECT_TRUE(refused(client, "doc.export", json("{\"folder\": \"C:/nowhere\"}")).find("unsaved edits") != std::string::npos);
+		const bool rememberedBefore = f.Editor.settings().nelDataInFile();
+		const CJsonValue saved = ok(client, "doc.save_nel_data", json("{\"place\": \"file\"}"));
+		EXPECT_EQ(saved.get("place").getString(), "file");
+		EXPECT_FALSE(saved.get("dirty").getBool()) << saved.toString();
+		EXPECT_EQ(f.Editor.settings().nelDataInFile(), rememberedBefore) << "the endpoint changes the model, not the user's default";
+		EXPECT_EQ(ok(client, "doc.capabilities").get("storage").get("place").getString(), "file");
+		EXPECT_TRUE(refused(client, "doc.save_nel_data", json("{\"place\": \"file\"}")).find("already") != std::string::npos);
+		// Save As glTF: the copy opens in place of the scene, with a history of its own
+		ok(client, "material.set", json("{\"values\": {\"bTwoSided\": true}}"));
+		const CJsonValue copied = ok(client, "doc.save_as", json("{\"path\": \"models/copy.gltf\"}"), 130000);
+		EXPECT_TRUE(copied.get("opened").getBool()) << copied.toString();
+		EXPECT_EQ(ok(client, "app.state").get("scene").get("path").getString(), "models/copy.gltf");
+		EXPECT_EQ(ok(client, "doc.undo_stack").get("count").getInt(-1), 0);
+		EXPECT_FALSE(ok(client, "app.state").get("scene").get("dirty").getBool());
+		// the refusals: an existing file without overwrite, the open file
+		EXPECT_TRUE(refused(client, "doc.save_as", json("{\"path\": \"models/quads.gltf\"}")).find("confirm replacing it") != std::string::npos);
+		EXPECT_TRUE(refused(client, "doc.save_as", json("{\"path\": \"models/copy.gltf\", \"overwrite\": true}")).find("the open file") != std::string::npos);
+		EXPECT_TRUE(refused(client, "doc.save_as", json("{\"path\": \"models/copy.obj\"}")).find("not a .gltf") != std::string::npos);
+	});
+	EXPECT_TRUE(QFileInfo::exists(f.Editor.Project.file("models/copy.gltf")));
+	if (!tool)
+		GTEST_SKIP() << "the export through the endpoint was not run: mesh_export is not beside the test (WITH_ASSIMP builds it)";
+}
+
+/// An untrusted caller follows an export of the user: the folder relative to the graphics folder or null, the tools by
+/// name, the commands and the result without places on disk outside the graphics folder.
+TEST(MtledCtrl, AnUntrustedCallerSeesTheExportWithoutPlacesOutsideTheProject)
+{
+	CCtrlFixture f(false);
+	f.Editor.Project.writeGltfModel("models/quads.gltf");
+	// a folder outside the graphics folder, and the folder of the tools
+	const QString out = f.Editor.Project.scratch().filePath("export_untrusted");
+	QDir().mkpath(out);
+	const std::string places[] = { QDir::cleanPath(out).toStdString(), QDir::toNativeSeparators(QDir::cleanPath(out)).toStdString(),
+		QDir::cleanPath(NLMTLDOC::exportToolFolder()).toStdString(), QDir::toNativeSeparators(QDir::cleanPath(NLMTLDOC::exportToolFolder())).toStdString() };
+	const auto expectNoPlace = [&places](const CJsonValue &answer) {
+		const std::string text = answer.toString();
+		for (const std::string &p : places)
+		{
+			// the JSON text escapes the backslashes of a path
+			std::string escaped;
+			for (char c : p)
+				escaped += c == '\\' ? std::string("\\\\") : std::string(1, c);
+			EXPECT_EQ(std::string::npos, text.find(escaped)) << p << " in " << text;
+		}
+	};
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "doc.open", json("{\"path\": \"models/quads.gltf\"}"), 70000);
+		const CJsonValue plan = ok(client, "doc.export_plan");
+		ASSERT_EQ(plan.get("steps").size(), 1u) << plan.toString();
+		EXPECT_EQ(plan.get("steps").at(0).get("tool").getString(), "mesh_export");
+		EXPECT_TRUE(plan.get("steps").at(0).has("installed")) << plan.toString();
+		EXPECT_FALSE(plan.get("steps").at(0).has("tool_path")) << plan.toString();
+		expectNoPlace(plan);
+	});
+	// the user exports from the window
+	if (!QFileInfo(NLMTLDOC::exportToolPath("mesh_export")).isFile())
+		GTEST_SKIP() << "mesh_export is not beside the test (WITH_ASSIMP builds it)";
+	CSceneFileCommands *commands = f.Editor.window()->fileCommands();
+	ASSERT_TRUE(commands->startExport(out, false, false, error)) << error.toStdString();
+	ASSERT_TRUE(waitUntil([commands]() { return !commands->running(); }, 120000));
+	ASSERT_EQ(0, commands->job()->result().failedCount()) << commands->resultText().toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		const CJsonValue state = ok(client, "doc.export_state");
+		EXPECT_EQ(state.get("kind").getString(), "export");
+		EXPECT_TRUE(state.has("folder") && state.get("folder").isNull()) << state.toString();
+		ASSERT_EQ(state.get("results").size(), 1u) << state.toString();
+		EXPECT_EQ(state.get("results").at(0).get("command").getString().find("mesh_export "), 0u) << state.toString();
+		EXPECT_TRUE(state.get("text").getString().find("exported into '<the export folder>'") != std::string::npos) << state.toString();
+		EXPECT_TRUE(state.get("files").size() > 0) << state.toString();
+		expectNoPlace(state);
+		expectNoPlace(ok(client, "app.state").get("export"));
+		const CJsonValue started = events(client, { "export_started" }, 0, 2000);
+		ASSERT_TRUE(hasEvent(started, "export_started")) << started.toString();
+		expectNoPlace(started);
+	});
+}
+
 namespace {
 
 /// A list of one node id, for the arguments of the scene methods
@@ -1024,6 +1159,51 @@ TEST(MtledCtrl, SceneNodesSelectionAndAssignment)
 		const QImage withGrid = screenshot(client);
 		EXPECT_FALSE(withGrid == picture) << "the grid shows";
 		EXPECT_FALSE(ok(client, "view.grid", json("{\"enabled\": false}")).get("enabled").getBool());
+		// the display switches and the outline of the selected node (selected above)
+		const std::string dirtyBefore = ok(client, "app.state").get("dirty").toString();
+		const CJsonValue display = ok(client, "view.display");
+		EXPECT_EQ(display.get("surface").getString(), "shaded") << display.toString();
+		EXPECT_EQ(display.get("textures").getString(), "textured");
+		EXPECT_TRUE(display.get("outline").getBool());
+		EXPECT_EQ(display.get("outlined_view_nodes").size(), 1u) << display.toString();
+		EXPECT_EQ(display.get("checker_cell_texels").getInt(0), 64) << "the trame's cells";
+		EXPECT_EQ(display.get("textures_without_alpha").getInt(-1), 0);
+		EXPECT_TRUE(display.get("textures_problem").getString().empty());
+		const QImage outlined = screenshot(client);
+		EXPECT_EQ(ok(client, "view.state").get("outlined_in_last_frame").getInt(0), 1);
+		const CJsonValue changed = ok(client, "view.display", json("{\"surface\": \"wire\", \"textures\": \"checker\", \"outline\": false}"));
+		EXPECT_EQ(changed.get("surface").getString(), "wire") << changed.toString();
+		EXPECT_EQ(changed.get("textures").getString(), "checker");
+		EXPECT_FALSE(changed.get("outline").getBool());
+		const CJsonValue viewState = ok(client, "view.state");
+		EXPECT_EQ(viewState.get("surface").getString(), "wire") << viewState.toString();
+		EXPECT_EQ(viewState.get("textures").getString(), "checker");
+		const QImage wired = screenshot(client);
+		EXPECT_FALSE(wired == outlined) << "the wireframe shows";
+		EXPECT_EQ(ok(client, "view.state").get("outlined_in_last_frame").getInt(0), 0) << "the outline off";
+		EXPECT_EQ(ok(client, "view.display").get("textures_shown").getString(), "checker") << "the materials of the view follow at the frame";
+		EXPECT_FALSE(refused(client, "view.display", json("{\"surface\": \"solid\"}")).empty());
+		EXPECT_EQ(ok(client, "view.state").get("surface").getString(), "wire") << "a refused call changes nothing";
+		ok(client, "view.display", json("{\"surface\": \"shaded\", \"textures\": \"textured\", \"outline\": true}"));
+		// the left button as in the window: a drag from empty space pans, a drag from the node selects it without panning
+		const std::string atStart = ok(client, "view.camera").get("position").toString();
+		ok(client, "scene.select", json("{\"nodes\": []}"));
+		const CJsonValue panned = ok(client, "view.pan", json("{\"left\": true, \"x\": 2, \"y\": 2, \"dx\": 60, \"dy\": 10}"));
+		EXPECT_NE(panned.get("position").toString(), atStart) << panned.toString();
+		EXPECT_EQ(ok(client, "app.state").get("selected_nodes").size(), 0u);
+		ok(client, "view.history", json("{\"step\": \"previous\"}"));
+		const CJsonValue fromNode = ok(client, "view.pan", CJsonValue::object().set("left", true).set("x", (sint32)pickedX).set("y", (sint32)pickedY).set("dx", (sint32)60));
+		EXPECT_EQ(fromNode.get("position").toString(), atStart) << "a drag that starts on a node does not pan";
+		EXPECT_EQ(ok(client, "app.state").get("selected_nodes").size(), 1u) << "it selects the node";
+		EXPECT_FALSE(refused(client, "view.pan", json("{\"left\": true, \"fast\": true, \"dx\": 10}")).empty());
+		EXPECT_FALSE(refused(client, "view.pan", json("{\"left\": true, \"x\": 5, \"dx\": 10}")).empty()) << "x without y";
+		EXPECT_FALSE(refused(client, "view.pan", json("{\"x\": 5, \"y\": 5, \"dx\": 10}")).empty()) << "a point without left";
+		// the selected node framed (F), then the model (Frame All)
+		EXPECT_FALSE(ok(client, "view.frame", json("{\"selection\": true}")).get("target").isNull());
+		ok(client, "scene.select", json("{\"nodes\": []}"));
+		EXPECT_TRUE(refused(client, "view.frame", json("{\"selection\": true}")).find("No node is selected") != std::string::npos);
+		ok(client, "view.frame");
+		EXPECT_EQ(ok(client, "app.state").get("dirty").toString(), dirtyBefore) << "no display switch is an edit";
 
 		// a .max file of Scene version 0x2004 in place of the glTF, whose undone assignment is dropped (discard): its tree,
 		// and assignments refused with the reason
@@ -1078,7 +1258,8 @@ TEST(MtledCtrl, TrustGate)
 				}
 			}
 			for (const char *name : { "doc.save", "doc.revert", "doc.resolve_disk_change", "app.quit_discarding", "ui.click", "ui.type", "ui.spinner_drag",
-			         "ui.choose", "ui.key", "ui.action", "ui.menu", "ui.texture_dialog_do", "ui.color_dialog_do", "ctrl.run_command" })
+			         "ui.choose", "ui.key", "ui.action", "ui.menu", "ui.texture_dialog_do", "ui.color_dialog_do", "ctrl.run_command", "doc.save_as",
+			         "doc.save_nel_data", "doc.export", "doc.export_cancel" })
 				EXPECT_TRUE(privileged.count(name)) << name << " is not privileged";
 			for (const std::string &name : privileged)
 			{
@@ -1239,6 +1420,86 @@ TEST(MtledCtrl, GraphicsCheckout)
 		const CJsonValue built = ok(client, "material.built", CJsonValue::object().set("material", sub));
 		EXPECT_GT(built.get("stages").size(), 0u) << built.toString();
 		EXPECT_TRUE(ok(client, "doc.capabilities").has("capabilities"));
+	});
+}
+
+TEST(MtledCtrl, PanoplyColors)
+{
+	const QString corpus = corpusGraphics();
+	if (corpus.isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR does not name the graphics checkout";
+	const QString panoplySource = QFileInfo(corpus).absolutePath() + "/leveldesign/workspace/common/characters_maps_hr";
+	if (!QFileInfo(panoplySource + "/directories.py").isFile())
+		GTEST_SKIP() << "the test root has no panoply settings";
+	CCtrlFixture f;
+	QString error;
+	ASSERT_TRUE(f.Editor.Project.copyCorpusFile(NLMTLCORPUS::Character, error)) << error.toStdString();
+	// the panoply settings of the test root's workspace, and the masks of the character's textures
+	const QString panoplyTarget = f.Editor.Project.root() + "/leveldesign/workspace/common/characters_maps_hr";
+	QDir().mkpath(panoplyTarget);
+	ASSERT_TRUE(QFile::copy(QFileInfo(corpus).absolutePath() + "/leveldesign/workspace/projects.py", f.Editor.Project.root() + "/leveldesign/workspace/projects.py"));
+	for (const QString &file : QDir(panoplySource).entryList(QStringList() << "*.py" << "*.cfg", QDir::Files))
+		QFile::copy(panoplySource + "/" + file, panoplyTarget + "/" + file);
+	for (const QString &relative : f.Editor.Project.copiedFiles())
+	{
+		const QFileInfo info(relative);
+		for (const char *mask : { "skin", "user" })
+		{
+			const QString maskRelative = info.path() + "/mask/" + info.completeBaseName() + "_" + mask + "." + info.suffix().toLower();
+			if (!QFileInfo(corpus + "/" + maskRelative).isFile())
+				continue;
+			QDir().mkpath(QFileInfo(f.Editor.Project.file(maskRelative)).absolutePath());
+			QFile::copy(corpus + "/" + maskRelative, f.Editor.Project.file(maskRelative));
+		}
+	}
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	const std::string character = NLMTLCORPUS::Character;
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "doc.open", CJsonValue::object().set("path", character).set("timeout_ms", 150000), 160000);
+		// what the scene offers, in view.state
+		CJsonValue panoply = ok(client, "view.state").get("panoply");
+		ASSERT_TRUE(panoply.get("available").getBool()) << panoply.toString();
+		EXPECT_FALSE(panoply.get("enabled").getBool());
+		EXPECT_EQ(panoply.get("variant").getString(), "Off");
+		ASSERT_EQ(panoply.get("slots").size(), 2u) << panoply.toString();
+		EXPECT_EQ(panoply.get("slots").at(1).get("mask").getString(), "user");
+		EXPECT_EQ(panoply.get("slots").at(1).get("title").getString(), "User color");
+		EXPECT_EQ(panoply.get("slots").at(1).get("colors").size(), 8u);
+		const QImage off = screenshot(client);
+
+		// a color: the answer at once, the calculation in the background, then the event
+		const uint64 from = nextEvent(client);
+		panoply = ok(client, "view.panoply", json("{\"colors\": {\"user\": \"U5\"}}"));
+		EXPECT_TRUE(panoply.get("enabled").getBool());
+		EXPECT_EQ(panoply.get("variant").getString(), "FY U5");
+		EXPECT_TRUE(hasEvent(events(client, { "panoply_finished" }, from, 60000), "panoply_finished", "FY U5"));
+		EXPECT_TRUE(hasEvent(events(client, { "panoply_changed" }, from, 1000), "panoply_changed", "FY U5"));
+		panoply = ok(client, "view.state").get("panoply");
+		int shown = 0;
+		for (uint i = 0; i < panoply.get("textures").size(); ++i)
+		{
+			const CJsonValue &texture = panoply.get("textures").at(i);
+			if (texture.get("masks").size() == 0)
+				continue;
+			EXPECT_EQ(texture.get("state").getString(), "shown") << texture.toString();
+			EXPECT_EQ(texture.get("panoply").getString(), "common/characters_maps_hr/directories.py:55");
+			const std::string variant = texture.get("variant_file").getString();
+			EXPECT_TRUE(variant.size() > 7 && variant.substr(variant.size() - 7) == "_U5.tga") << variant;
+			++shown;
+		}
+		EXPECT_GT(shown, 0);
+		EXPECT_GT(differingPixels(off, screenshot(client), 24), 100);
+
+		// the arguments are checked before anything changes
+		EXPECT_TRUE(refused(client, "view.panoply", json("{\"colors\": {\"user\": \"U9\"}}")).find("must be one of U1, U2") != std::string::npos);
+		EXPECT_TRUE(refused(client, "view.panoply", json("{\"colors\": {\"user\": 5}}")).find("must be one of") != std::string::npos);
+		EXPECT_TRUE(refused(client, "view.panoply", json("{\"colors\": {\"wings\": \"W1\"}}")).find("do not have") != std::string::npos);
+		EXPECT_TRUE(refused(client, "view.panoply", json("{\"enabled\": \"yes\"}")).find("enabled") != std::string::npos);
+		EXPECT_EQ(ok(client, "view.state").get("panoply").get("variant").getString(), "FY U5");
+
+		// off: the textures as they are
+		EXPECT_EQ(ok(client, "view.panoply", json("{\"enabled\": false}")).get("variant").getString(), "Off");
+		EXPECT_LT(differingPixels(off, screenshot(client), 8), 50);
 	});
 }
 

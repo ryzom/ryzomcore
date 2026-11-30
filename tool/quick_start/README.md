@@ -41,18 +41,30 @@ debug launchers start their client in the same directories, under the same names
 `.mcp.json` also registers `_client_mcp.bat`, nel_mcp, the Model Context Protocol server over every
 such client, so an agent can follow the state and the log of a client, run its commands and drive it.
 
-The tools target is configured with one Qt, the first of `Toolchain/Native/Qt` (qt5, qt4, qt6)
-that the externals have, and the tools terminal (cmd_tools.bat) runs the tools where they are
-built: its PATH has the tools build, the externals and that Qt, and its QT_PLUGIN_PATH the plugins
-of that Qt (`RC_QT_PLUGIN_DIR`). The NeL Material Editor (`nl_material_editor`) and the other Qt
+The tools and the samples are configured with one Qt, the first of `Toolchain/Native/Qt` (qt6,
+qt5, qt4) that the externals have: Qt 6 with the 2026q4 externals, Qt 5 with externals that have
+no Qt 6. The dev client and the dev server keep the first of `Toolchain/Native/GameQt` (qt5, qt4,
+qt6), the Qt of the client's configuration tool and of the crash report beside them (without
+`GameQt` they take `Qt` too); the client targets of `Toolchain/Client` have their own lists. A
+tool built with Qt 6 needs Windows 10 or later. When the configuration gives a configured tree another
+Qt folder than the one in its cache (another Qt, or the same one in newer externals: after an upgrade,
+for example), `_configure.bat` says so and configures that tree anew with its configure script, which
+empties it first, and the next build rebuilds it; the other trees are left as they are.
+`redist\nel_tools_win_x64.bat` packages the Qt in the cache of the tools tree, and refuses, before
+it copies anything, when that is not the Qt of `RC_QT_PLUGIN_DIR`. The tools terminal (cmd_tools.bat) runs the tools
+where they are built: its PATH has the tools build, the externals and that Qt, and its
+QT_PLUGIN_PATH the plugins of that Qt (`RC_QT_PLUGIN_DIR`). The NeL Material Editor
+(`nl_material_editor`) and the other Qt
 tools start there by their name, nothing is copied; started without arguments, the editor finds
 the project from the folder of the terminal. Started with `--ctrl-listen`, it is one more instance
 for nel_mcp (`_client_mcp.bat`), whose content is not trusted unless it is started with
 `--ctrl-trusted` and `--root`. `check_tools.py` checks a configured and built root: that the
-tools target has one Qt, that its tree builds the editor, and that the terminal finds every
-module the Qt tools load at run time (the Qt libraries and plugins, the NeL drivers of the
-editor), from their import tables, without starting them; `--debug` checks the Debug build and
-cmd_tools_debug.bat.
+tools target has one Qt and that it is the one the configuration chooses, that its tree builds
+the editor with it, and that the terminal finds every module the Qt tools load at run time (the
+libraries of that Qt and its platform, style and image format plugins, with Qt 6 also the TLS
+plugin of the tools that link Qt Network, the NeL drivers of the editor), from their import
+tables, without starting them; a program or a plugin folder on QT_PLUGIN_PATH of another Qt is a
+failure. `--debug` checks the Debug build and cmd_tools_debug.bat.
 
 Toolchains come from three scans: `find_vstudio.py` for the Visual Studio installations of the
 native drive, `find_gcc.py` for GCC on the host and in every Docker image under `docker/`, and

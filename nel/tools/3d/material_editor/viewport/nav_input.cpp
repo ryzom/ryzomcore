@@ -141,6 +141,53 @@ void CNavInput::wheel(const QPointF &position, const QSizeF &size, int angleDelt
 	m_Listener(NLMISC::CEventMouseWheel(x, y, (NLMISC::TMouseButton)buttonMask(buttons, modifiers), angleDelta > 0, nullptr, steps));
 }
 
+const float CNavInput::PanSlop = 0.006f;
+
+void CNavInput::beginEmptyPress(const QPointF &position, const QSizeF &size)
+{
+	cancelEmptyPress();
+	viewPosition(position, size, m_PressX, m_PressY);
+	m_EmptyPress = true;
+	m_EmptyPans = false;
+}
+
+void CNavInput::emptyPressMove(const QPointF &position, const QSizeF &size)
+{
+	if (!m_EmptyPress)
+		return;
+	float x, y;
+	viewPosition(position, size, x, y);
+	if (!m_EmptyPans)
+	{
+		const float dx = x - m_PressX, dy = y - m_PressY;
+		if (dx * dx + dy * dy <= PanSlop * PanSlop)
+			return;
+		m_EmptyPans = true;
+		m_Listener.beginHostGesture();
+	}
+	// the world point under the last position stays under the pointer
+	m_Listener.panBetween(m_PressX, m_PressY, x, y);
+	m_PressX = x;
+	m_PressY = y;
+}
+
+bool CNavInput::endEmptyPress()
+{
+	if (!m_EmptyPress)
+		return false;
+	const bool click = !m_EmptyPans;
+	cancelEmptyPress();
+	return click;
+}
+
+void CNavInput::cancelEmptyPress()
+{
+	if (m_EmptyPans)
+		m_Listener.endHostGesture();
+	m_EmptyPress = false;
+	m_EmptyPans = false;
+}
+
 CNavInput::TKeyAction CNavInput::key(int key, Qt::KeyboardModifiers modifiers)
 {
 	const TKeyAction action = keyAction(key, modifiers);

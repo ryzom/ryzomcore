@@ -183,7 +183,11 @@ private:
 	TMaterialId m_Selected = 0;
 	QString m_Error;
 	QString m_Hint;
+	/// The last state of the landscape lighting an event was sent for.
+	QString m_LandscapeLightingState;
 	QString m_ProjectKey;
+	/// What the last panoply_changed event said.
+	QString m_PanoplyKey;
 };
 
 } // namespace NLMTLCTRL

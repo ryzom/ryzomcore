@@ -28,8 +28,13 @@
  * <http://www.gnu.org/licenses/>.
  */
 
+#include <chrono>
+#include <map>
+#include <thread>
+
 #include <QColor>
 #include <QFileInfo>
+#include <QImage>
 
 #include "ctrl_test_support.h"
 
@@ -255,6 +260,14 @@ TEST(MtledCtrlUi, ColourSelectorAndSelectTexture)
 	CCtrlFixture f;
 	f.Editor.Project.writeObjModel("models/crate.obj");
 	f.Editor.Project.writeTexture("textures/stone.png", QColor(90, 90, 90), QColor(140, 140, 140));
+	// a texture with an alpha channel beside it
+	QImage glass(16, 16, QImage::Format_ARGB32);
+	glass.fill(QColor(40, 120, 220, 100));
+	ASSERT_TRUE(glass.save(f.Editor.Project.file("textures/glass.png"), "PNG"));
+	// and a grey one, which NeL loads as an alpha texture
+	QImage mask(16, 16, QImage::Format_Grayscale8);
+	mask.fill(QColor(200, 200, 200));
+	ASSERT_TRUE(mask.save(f.Editor.Project.file("textures/mask.png"), "PNG"));
 	QString error;
 	ASSERT_TRUE(f.start(error)) << error.toStdString();
 	f.run([&](CCtrlTestClient &client) {
@@ -297,6 +310,41 @@ TEST(MtledCtrlUi, ColourSelectorAndSelectTexture)
 		ok(client, "ui.texture_dialog_do", CJsonValue::object().set("action", "folder").set("row", row));
 		const CJsonValue listed = ok(client, "ui.texture_dialog");
 		EXPECT_EQ(listed.get("directory").getString(), "textures") << listed.toString();
+		// Split RGB and Alpha: off, on through a click on it, said by an event and kept by the settings, off again
+		EXPECT_FALSE(listed.get("split_channels").getBool()) << listed.toString();
+		const CJsonValue mark = ok(client, "ctrl.events", json("{\"last\": 1}"));
+		const CJsonValue split = ok(client, "ui.texture_dialog_do", json("{\"action\": \"split_channels\", \"checked\": true}"));
+		EXPECT_TRUE(split.get("split_channels").getBool()) << split.toString();
+		EXPECT_TRUE(split.get("dialog_open").getBool());
+		const CJsonValue said = ok(client, "ctrl.events", CJsonValue::object().set("kinds", one("split_channels_changed")).set("from_idx", mark.get("next_idx")).set("wait_ms", 5000));
+		ASSERT_EQ(said.get("events").size(), 1u) << said.toString();
+		EXPECT_TRUE(said.get("events").at(0).get("data").get("split_channels").getBool()) << said.toString();
+		EXPECT_TRUE(ok(client, "ui.texture_dialog").get("split_channels").getBool());
+		EXPECT_TRUE(ok(client, "app.settings").get("texture_dialog_split_channels").getBool());
+		// asked as it is: no click
+		EXPECT_TRUE(ok(client, "ui.texture_dialog_do", json("{\"action\": \"split_channels\", \"checked\": true}")).get("split_channels").getBool());
+		// once its thumbnail is made, a file says whether it has an alpha channel and color channels: an RGB PNG has no
+		// alpha, an RGBA one has both, a grey one is an alpha channel without color
+		std::map<std::string, CJsonValue> made;
+		for (int attempt = 0; attempt < 100 && made.size() < 3; ++attempt)
+		{
+			made.clear();
+			const CJsonValue files = ok(client, "ui.texture_dialog").get("files");
+			for (uint i = 0; i < files.size(); ++i)
+				if (files.at(i).has("alpha"))
+					made[files.at(i).get("name").getString()] = files.at(i);
+			if (made.size() < 3)
+				std::this_thread::sleep_for(std::chrono::milliseconds(50));
+		}
+		ASSERT_EQ(made.size(), 3u) << ok(client, "ui.texture_dialog").toString();
+		EXPECT_FALSE(made["stone.png"].get("alpha").getBool()) << made["stone.png"].toString();
+		EXPECT_TRUE(made["stone.png"].get("color").getBool());
+		EXPECT_TRUE(made["glass.png"].get("alpha").getBool()) << made["glass.png"].toString();
+		EXPECT_TRUE(made["glass.png"].get("color").getBool());
+		EXPECT_TRUE(made["mask.png"].get("alpha").getBool()) << made["mask.png"].toString();
+		EXPECT_FALSE(made["mask.png"].get("color").getBool());
+		EXPECT_FALSE(ok(client, "ui.texture_dialog_do", json("{\"action\": \"split_channels\", \"checked\": false}")).get("split_channels").getBool());
+		EXPECT_FALSE(ok(client, "app.settings").get("texture_dialog_split_channels").getBool());
 		const CJsonValue selected = ok(client, "ui.texture_dialog_do", json("{\"action\": \"file\", \"file\": \"stone.png\"}"));
 		EXPECT_EQ(selected.get("selected").getString(), "stone.png") << selected.toString();
 		// a double click chooses it and closes the dialog

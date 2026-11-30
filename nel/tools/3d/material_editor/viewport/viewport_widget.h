@@ -51,7 +51,8 @@ class QMimeData;
  *
  * Input comes from Qt only: mouse, wheel and keys are handed to the navigation through CNavInput,
  * with the modifier state Qt reports. Native messages are not passed to the driver; the driver is
- * told the size of the window when it changes (CViewportCore::resize).
+ * told the size of the window when it changes (CViewportCore::resize): on Windows when the native
+ * window itself changes size (its WM_SIZE), elsewhere and for the hidden window when the widget does.
  */
 class CViewportWidget : public QWidget
 {
@@ -108,6 +109,14 @@ public:
 	/// view follows the drags of mimeType only; any other one (a file) goes on to the window.
 	typedef std::function<bool(const QPoint &pixel, const QMimeData *data, bool drop)> TDropHandler;
 	void setDropHandler(const QString &mimeType, const TDropHandler &handler, const std::function<void()> &left);
+	/// A press of the left button at a pixel (device pixels), as the navigation sample takes it: the handler selects what
+	/// is under it and answers true, or answers false for empty space, where a press without modifiers pans the view when
+	/// it moves (CNavInput::beginEmptyPress) and is a click otherwise (clicked on its release). Without a handler every
+	/// press is on empty space.
+	typedef std::function<bool(const QPoint &pixel, Qt::KeyboardModifiers modifiers)> TPressHandler;
+	void setPressHandler(const TPressHandler &handler) { m_PressHandler = handler; }
+	/// Whether a left press on empty space pans the view now.
+	bool isPanningFromEmptySpace() const { return m_Input.emptyPressPans(); }
 
 	QPaintEngine *paintEngine() const override;
 	QSize sizeHint() const override;
@@ -117,11 +126,19 @@ signals:
 	void driverFailed(const QString &message);
 	/// Before each frame is drawn.
 	void frameStarted();
-	/// A click of the left button (pressed and released without moving): the pixel, in device
-	/// pixels of the view, and the keys held (Ctrl adds or removes a node).
+	/// A click of the left button that no press handler took (pressed and released without moving; with a handler, on
+	/// empty space): the pixel, in device pixels of the view, and the keys held.
 	void clicked(const QPoint &pixel, Qt::KeyboardModifiers modifiers);
+	/// Z in the view: the receiver frames what it wants framed (the selection, else everything); without a receiver the
+	/// view frames everything.
+	void frameRequested();
+	/// Escape in the view (the selection is cleared).
+	void escapePressed();
 	/// The display scale of the view changed (another monitor, the scale of the system).
 	void pixelRatioChanged(qreal ratio);
+	/// Something a frame could not draw, said for the user, once when it is new (a selection outline the driver cannot
+	/// draw).
+	void viewProblem(const QString &text);
 
 protected:
 	bool event(QEvent *event) override;
@@ -134,11 +151,17 @@ protected:
 	void mouseMoveEvent(QMouseEvent *event) override;
 	void wheelEvent(QWheelEvent *event) override;
 	void keyPressEvent(QKeyEvent *event) override;
+	void focusOutEvent(QFocusEvent *event) override;
 	bool eventFilter(QObject *watched, QEvent *event) override;
 	void dragEnterEvent(QDragEnterEvent *event) override;
 	void dragMoveEvent(QDragMoveEvent *event) override;
 	void dragLeaveEvent(QDragLeaveEvent *event) override;
 	void dropEvent(QDropEvent *event) override;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+	bool nativeEvent(const QByteArray &eventType, void *message, qintptr *result) override;
+#else
+	bool nativeEvent(const QByteArray &eventType, void *message, long *result) override;
+#endif
 
 private:
 	QPoint dropPixel(const QPointF &position) const;
@@ -146,9 +169,15 @@ private:
 	void createDriver();
 	void updateTimer();
 	void renderFrame();
+	/// After a frame: emits viewProblem for a problem of the frame that is new.
+	void reportFrameProblems();
 	QSize devicePixelSize() const;
 	/// The drawing size of the driver, and of the hidden window, after the size and the display scale.
 	void updateDrawingSize();
+	/// The native window the driver draws into tells its own size (Windows): the OpenGL drivers read the size of the
+	/// window when they are told of a change, and Qt may resize a widget before its native window (a widget resized
+	/// while hidden has its resize event sent when it is shown, before its window takes the size).
+	bool sizeFromNativeWindow() const;
 	void updateCursor(Qt::MouseButtons buttons, Qt::KeyboardModifiers modifiers);
 
 	/// Before m_Core: the core releases its driver while the window still exists.
@@ -162,13 +191,18 @@ private:
 	bool m_HiddenFallback = false;
 	bool m_CreationTried = false;
 	QString m_Problem;
+	/// The outline problem viewProblem said last (none once the outline is drawn again).
+	std::string m_ReportedOutlineProblem;
 	QWidget *m_WatchedWindow = nullptr;
 	qreal m_PixelRatio = 1.0;
-	/// Where the left button went down, (-1, -1) when it is not down.
+	/// Where the left button went down for a click on its release (a modified press no handler took), (-1, -1) otherwise.
 	QPoint m_LeftPress = QPoint(-1, -1);
 	QString m_DropMimeType;
 	TDropHandler m_DropHandler;
 	std::function<void()> m_DropLeft;
+	TPressHandler m_PressHandler;
+	/// Where a left press on empty space went down.
+	QPoint m_EmptyPress;
 };
 
 #endif // NL_MATERIAL_EDITOR_VIEWPORT_WIDGET_H

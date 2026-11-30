@@ -124,6 +124,7 @@ public:
 	bool isOnNode(TMaterialId id) const override;
 	bool isMultiSub(TMaterialId id) const override;
 	QString useText(TMaterialId id) const override;
+	QString emptyText() const override;
 	bool entry(TMaterialId id, SMaterialEntry &out) const override;
 	QVector<SSubMaterialSlot> subMaterials(TMaterialId multi) const override;
 	bool canEditStructure(TMaterialId multi, QString &reason) const override;
@@ -193,6 +194,12 @@ public:
 	bool isWritableAgain() const override;
 	void checkDisk() override;
 	std::vector<SPreviewNode> previewNodes() const override;
+	std::vector<SPreviewZone> previewZones() const override;
+	const NL3D::CTileBank *landscapeBank() const override;
+	QString landscapeProblem() const override;
+	QString landscapeBankFile() const override;
+	std::vector<SPreviewCaster> zoneCasters() const override;
+	std::map<std::string, std::string> zoneCasterTextureFiles(QStringList &missing) const override;
 	NL3D::CAnimation *buildNodeAnimation(quint32 node) const override;
 	QString loadSummary() const override;
 	QStringList saveNotes() const override;

@@ -1793,7 +1793,7 @@ QStringList delegateMapNotes(const CDocument *doc)
 {
 	QStringList found;
 	for (const QString &note : doc->saveNotes())
-		if (note.contains("the Standard material under the NeL Material") || note.contains("map, which the script sets"))
+		if (note.contains("the Standard material under the NeL Material") || note.contains("map, which the NeL Material script sets"))
 			found << note;
 	return found;
 }
@@ -2273,7 +2273,7 @@ TEST_F(CUTMtledDocMaxSave, ASaveDuringALoadInAnotherThreadIsRefused)
 	const std::vector<uint8> before = bytesOf(copy);
 	QString error;
 	EXPECT_FALSE(maxBackend(doc)->save(*doc, error));
-	EXPECT_TRUE(error.contains("a model loads in the background, or the lightmap preview reads a scene")) << error.toStdString();
+	EXPECT_TRUE(error.contains("another file is loading in the background, or the lightmap preview is reading the scene")) << error.toStdString();
 	EXPECT_TRUE(bytesOf(copy) == before);
 	EXPECT_FALSE(loadDone);
 	{

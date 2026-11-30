@@ -99,6 +99,14 @@ public:
 	/// overrides the file), else SLoadContext::PreferStorageInFile; not a glTF: the sidecar.
 	SMetadataStorage metadataStorage() const override;
 	bool setMetadataStorage(bool inFile, QString *reason) override;
+	/// The save into the model file (saveWithModelFile, every check and verification of it) written to target instead:
+	/// the NeL data the sidecar holds goes into the copy as a move into the file takes it, a material that cannot hold
+	/// its data in the copy refuses the copy. The external buffers of the model are copied beside it, named after it
+	/// ('<name>.bin', '<name>_<n>.bin' for several), their "uri" written again (every other byte of the JSON stays); the
+	/// images keep the names the file gives (the textures are found through the project's texture folders). Refused: a
+	/// target that is read-only, a sidecar beside the target (it would override the data inside), a buffer outside the
+	/// folders the import reads.
+	bool writeGltfCopy(const CDocument &document, const QString &target, QStringList &written, QStringList &notes, QString &error) override;
 	/// What the mesh build consumes is part of the meshes, which are built from the model file and not
 	/// from the parameters (mesh_utils; a glTF of the .max converter carries the meshes the converter
 	/// built): the map channel and the crop of a texture slot, its placement while the texture matrix is
@@ -198,6 +206,11 @@ private:
 	/// A save that writes into the model file, or moves the data between the places, with the materials of
 	/// the primitives; primitivesOnly writes only those (the NeL data stays in the sidecar).
 	bool saveWithModelFile(const CDocument &document, QString &error, bool primitivesOnly = false);
+	/// The end of saveWithModelFile for writeGltfCopy: the copy and its buffers written, verified on disk.
+	bool writeCopyFiles(const std::string &model, QString &error);
+	/// During writeGltfCopy: its target, and the files it wrote.
+	std::string m_CopyTarget;
+	QStringList m_CopyWritten;
 
 	SLoadContext m_Context;
 	std::string m_Path;

@@ -61,6 +61,7 @@
 #include "../nel_gltf/hex_blob.h"
 
 #include "mesh_utils.h"
+#include "scene_context.h"
 
 using namespace NLMISC;
 using namespace NL3D;
@@ -661,6 +662,18 @@ void nodeNotBuilt(const CMeshUtilsSettings &settings, SStats &stats, int &ret, c
 	ret = EXIT_FAILURE;
 }
 
+// A file named after a name the glTF carries (a node, an instance group, an entry of the NeL data): the name must
+// name a file in its output folder. Else an error of that entry, with the entry and the reason
+bool usableOutputName(const std::string &fileName, const char *what, const std::string &name, int &ret)
+{
+	std::string why;
+	if (CFile::isUsableFileName(fileName, &why))
+		return true;
+	fprintf(stderr, "ERROR: %s '%s': its name cannot name its file, as %s\n", what, printableName(name).c_str(), why.c_str());
+	ret = EXIT_FAILURE;
+	return false;
+}
+
 } // anonymous namespace
 
 bool isNelGltfFile(const std::string &filePath)
@@ -723,13 +736,14 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 			const CJsonValue *e = igs->at(i);
 			std::string name = e->getString("name", "");
 			std::vector<uint8> bytes;
-			if (name.empty() || name.find("..") != std::string::npos
-				|| !hexToBytes(e->getString("data", ""), bytes) || bytes.empty())
+			if (name.empty() || !hexToBytes(e->getString("data", ""), bytes) || bytes.empty())
 			{
 				fprintf(stderr, "ERROR: bad nel_igs entry %u\n", (uint)i);
 				ret = EXIT_FAILURE;
 				continue;
 			}
+			if (!usableOutputName(name + ".ig", "instance group", name, ret))
+				continue;
 			std::string igPath = igDir + name + ".ig";
 			std::string werr;
 			if (writeBlobFile(igPath, bytes, &werr))
@@ -753,13 +767,12 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 		{
 			std::string name = anim->getString("name", "");
 			std::vector<uint8> bytes;
-			if (name.empty() || name.find("..") != std::string::npos
-				|| !hexToBytes(anim->getString("data", ""), bytes) || bytes.empty())
+			if (name.empty() || !hexToBytes(anim->getString("data", ""), bytes) || bytes.empty())
 			{
 				fprintf(stderr, "ERROR: bad nel_anim entry\n");
 				ret = EXIT_FAILURE;
 			}
-			else
+			else if (usableOutputName(name + ".anim", "animation", name, ret))
 			{
 				std::string animDir = settings.AnimDirectoryPath.empty() ? outDir
 					: CPath::standardizePath(settings.AnimDirectoryPath, true);
@@ -793,13 +806,14 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 				const CJsonValue *entry = list->at(vi);
 				std::string name = entry->getString("name", "");
 				std::vector<uint8> bytes;
-				if (name.empty() || name.find("..") != std::string::npos
-					|| !hexToBytes(entry->getString("data", ""), bytes) || bytes.empty())
+				if (name.empty() || !hexToBytes(entry->getString("data", ""), bytes) || bytes.empty())
 				{
 					fprintf(stderr, "ERROR: bad %s entry %u\n", kLists[li].Key, (uint)vi);
 					ret = EXIT_FAILURE;
 					continue;
 				}
+				if (!usableOutputName(name + kLists[li].Ext, kLists[li].Key, name, ret))
+					continue;
 				std::string outPath2 = outDir + name + kLists[li].Ext;
 				std::string werr;
 				if (writeBlobFile(outPath2, bytes, &werr))
@@ -830,13 +844,14 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 				continue;
 			std::string name = entry->getString("name", "");
 			std::vector<uint8> bytes;
-			if (name.empty() || name.find("..") != std::string::npos
-				|| !hexToBytes(entry->getString("data", ""), bytes) || bytes.empty())
+			if (name.empty() || !hexToBytes(entry->getString("data", ""), bytes) || bytes.empty())
 			{
 				fprintf(stderr, "ERROR: bad %s entry\n", kSingles[si].Key);
 				ret = EXIT_FAILURE;
 				continue;
 			}
+			if (!usableOutputName(name + kSingles[si].Ext, kSingles[si].Key, name, ret))
+				continue;
 			std::string outPath2 = outDir + name + kSingles[si].Ext;
 			std::string werr;
 			if (writeBlobFile(outPath2, bytes, &werr))
@@ -864,13 +879,26 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 			const CJsonValue *e = zones->at(i);
 			std::string name = e->getString("name", "");
 			std::vector<uint8> bytes;
-			if (name.empty() || name.find("..") != std::string::npos
-				|| !hexToBytes(e->getString("data", ""), bytes) || bytes.empty())
+			if (name.empty() || !hexToBytes(e->getString("data", ""), bytes) || bytes.empty())
 			{
 				fprintf(stderr, "ERROR: bad nel_zones entry %u\n", (uint)i);
 				ret = EXIT_FAILURE;
 				continue;
 			}
+			// the name holds the folder of its kind, as the zone tool writes them: zones/<name>.zone or
+			// zoneligos/<name>.ligozone, and nothing else
+			const std::string::size_type slash = name.find('/');
+			const std::string folder = slash == std::string::npos ? std::string() : name.substr(0, slash);
+			const std::string file = slash == std::string::npos ? name : name.substr(slash + 1);
+			const std::string ext = toLowerAscii(CFile::getExtension(file));
+			if (!((folder == "zones" && ext == "zone") || (folder == "zoneligos" && ext == "ligozone")))
+			{
+				fprintf(stderr, "ERROR: zone '%s': it is neither zones/<name>.zone nor zoneligos/<name>.ligozone\n", printableName(name).c_str());
+				ret = EXIT_FAILURE;
+				continue;
+			}
+			if (!usableOutputName(file, "zone", name, ret))
+				continue;
 			std::string zonePath = zoneDir + name;
 			CFile::createDirectoryTree(CFile::getPath(zonePath));
 			std::string werr;
@@ -898,6 +926,18 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 			continue;
 		std::string name = node->getString("name", "");
 		std::string shapeName = extras->getString("nel_shape_name", NLMISC::toLowerAscii(name));
+		// the shape file is named after the node (its shape name): a name that cannot name it is an error of the node
+		{
+			std::string why;
+			if (!CFile::isUsableFileName(shapeName + ".shape", &why))
+			{
+				fprintf(stderr, "ERROR: node '%s': its shape name '%s' cannot name its shape file, as %s\n", printableName(name).c_str(),
+				    printableName(shapeName).c_str(), why.c_str());
+				ret = EXIT_FAILURE;
+				stats.skip("unusable-name");
+				continue;
+			}
+		}
 
 		// Special IShape classes (water/remanence/flare): normally carried as STRUCTURAL
 		// nel_water_*/nel_rem_*/nel_flare_* extras (full parity — the writer self-checked
