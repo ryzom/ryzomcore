@@ -47,6 +47,7 @@
 #include "ui/lighting_controller.h"
 #include "ui/main_window.h"
 #include "ui/session_controller.h"
+#include "viewport/zone_light_preview.h"
 #include "viewport/lightmap_preview.h"
 #include "viewport/viewport_widget.h"
 
@@ -227,6 +228,27 @@ bool CEditorCtrl::start(const SCtrlOptions &options, QString &error)
 			data.set("path", toJson(relativeToGraphics(*this, controller()->activeDocument()->path())));
 		addEvent("lightmaps_finished", data);
 	});
+	// the lighting of the landscape zones of the shown model changed state or ended
+	if (controller() && controller()->zoneLighting())
+	{
+		CZoneLightPreview *zones = controller()->zoneLighting();
+		connect(zones, &CZoneLightPreview::changed, this, [this, zones]() {
+			const QString state = zones->status().State;
+			if (state == m_LandscapeLightingState)
+				return;
+			m_LandscapeLightingState = state;
+			addEvent("landscape_lighting", CJsonValue::object().set("state", toJson(state)));
+		});
+		connect(zones, &CZoneLightPreview::finished, this, [this, zones](const QString &state) {
+			const CZoneLightPreview::SStatus &status = zones->status();
+			CJsonValue data = CJsonValue::object().set("state", toJson(state));
+			data.set("zones_done", (uint32)status.Done).set("zones_total", (uint32)status.Total).set("seconds", status.Seconds);
+			data.set("failures", toJson(status.Failures)).set("missing_textures", toJson(status.MissingTextures));
+			if (controller() && controller()->activeDocument())
+				data.set("path", toJson(relativeToGraphics(*this, controller()->activeDocument()->path())));
+			addEvent("landscape_lighting_finished", data);
+		});
+	}
 	connect(window(), &CMainWindow::projectChanged, this, [this]() {
 		const CProject &now = window()->project();
 		const QString key = now.root() + "|" + now.graphics();

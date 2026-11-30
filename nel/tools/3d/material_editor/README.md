@@ -489,6 +489,9 @@ nl_material_editor --offscreen --root=<root> --settings=<ini> --ctrl-listen[=<na
 `wait_ms`): `load_started`, `load_progress`, `document_opened` (the scene), `document_failed`, `document_activated`,
 `document_closed`, `document_saved` (with the model's NeL metadata sidecar), `document_reloaded`, `rebuild_failed`,
 `dirty_changed`, `undo_changed`, `material_changed`, `materials_changed`, `disk_changed`, `lightmaps_finished`,
+`landscape_lighting` (the state of the lighting of the landscape zones: off, waiting, calculating, done,
+failed, none), `landscape_lighting_finished` (its end: state, zones done and total, seconds, failures, the
+shadow textures not found),
 `selection_changed`, `node_selection_changed`, `current_material_changed`, `assignment_changed`, `dialog_opened`, `popup_opened`, `dialog_closed`, `error_shown`, `error_cleared`,
 `status` (the passing message of the status bar), `project_changed` (the project of the file opened:
 root, graphics folder, stated), `program_not_started`, `exit`, `exit_refused`, and the endpoint's own

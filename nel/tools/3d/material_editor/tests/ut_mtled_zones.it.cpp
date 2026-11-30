@@ -437,6 +437,20 @@ TEST(CUTMtledZones, orbitingRelightsTheLandscapeOnlyAtRest)
 	EXPECT_EQ(core.landscapeRelights(), before) << "a light that turns with the camera lights the landscape again";
 }
 
+TEST(CUTMtledZones, aLandscapeLightingThatCannotStartFailsWithTheReason)
+{
+	CEditorFixture f;
+	ZONES_SETUP(f, PlainZone);
+	CZoneLightPreview *preview = f.controller()->zoneLighting();
+	preview->setExecutable(f.Project.scratch().filePath("no_such_editor.exe"));
+	CLightingController *lighting = f.window()->lighting();
+	SLighting next = lighting->lighting();
+	next.Lightmaps = true;
+	lighting->setLighting(next);
+	ASSERT_TRUE(waitUntil([preview]() { return preview->status().State == "failed"; }, 30000)) << preview->status().State.toStdString();
+	EXPECT_TRUE(preview->status().Failures.join(" ").contains("cannot start")) << preview->status().Failures.join(" ").toStdString();
+}
+
 TEST(CUTMtledZones, reviewPictures)
 {
 	// the Matis capital, the city gate (the tree arch at the entrance) among its buildings

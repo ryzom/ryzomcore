@@ -135,6 +135,9 @@ private:
 	QString m_Folder;
 	uint m_Next = 0;
 	QTimer m_Poll;
+	/// The time a calculation may take before it is stopped.
+	static const int LimitMinutes = 30;
+	QTimer m_Limit;
 	qint64 m_Started = 0;
 };
 
@@ -142,5 +145,9 @@ private:
 /// the other with NL3D::CZoneLighter and writes each into the request's folder (zone<n>.zone, or zone<n>.error with the
 /// reason), then "done". Returns the exit code.
 int runZoneLightChild(const QString &request);
+
+/// The folders of calculations older than a day in cache/zone_light of the per-user folder go (an editor that stopped
+/// left them; no calculation runs that long): at each start, said in the log.
+void evictZoneLightCache();
 
 #endif // NL_MATERIAL_EDITOR_VIEWPORT_ZONE_LIGHT_PREVIEW_H

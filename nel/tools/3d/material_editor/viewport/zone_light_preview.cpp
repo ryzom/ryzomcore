@@ -48,6 +48,7 @@
 #include <nel/3d/zone_lighter.h>
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -56,6 +57,11 @@
 #include <map>
 #include <exception>
 #include <thread>
+
+#ifdef Q_OS_WIN
+#include <stdlib.h>
+#include <windows.h>
+#endif
 
 namespace {
 
@@ -83,6 +89,11 @@ const uint32 RequestVersion = 1;
 
 int runZoneLightChild(const QString &request)
 {
+#ifdef Q_OS_WIN
+	// a stop of the libraries ends the process without a dialog, as the probe child (the editor waits for it)
+	SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+	_set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+#endif
 	NL3D::registerSerial3d();
 	try
 	{
@@ -220,6 +231,25 @@ int runZoneLightChild(const QString &request)
 	return 0;
 }
 
+void evictZoneLightCache()
+{
+	QString error;
+	const QString root = NLMTLDOC::userFolder(&error);
+	if (root.isEmpty())
+		return;
+	const QDateTime limit = QDateTime::currentDateTime().addDays(-1);
+	QDir cache(root + "/cache/zone_light");
+	for (const QFileInfo &folder : cache.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))
+	{
+		if (folder.lastModified() >= limit)
+			continue;
+		if (QDir(folder.absoluteFilePath()).removeRecursively())
+			nlinfo("Material editor: the landscape lighting folder '%s' left by an editor that stopped is removed", folder.absoluteFilePath().toUtf8().constData());
+		else
+			nlwarning("Material editor: the landscape lighting folder '%s' cannot be removed", folder.absoluteFilePath().toUtf8().constData());
+	}
+}
+
 CZoneLightPreview::CZoneLightPreview(CLightingController *lighting, CSceneBinding *scene, CViewportCore *core, QObject *parent)
     : QObject(parent)
     , m_Lighting(lighting)
@@ -232,6 +262,19 @@ CZoneLightPreview::CZoneLightPreview(CLightingController *lighting, CSceneBindin
 	connect(&m_Settle, &QTimer::timeout, this, &CZoneLightPreview::start);
 	m_Poll.setInterval(100);
 	connect(&m_Poll, &QTimer::timeout, this, &CZoneLightPreview::poll);
+	// a calculation that never ends is stopped and said
+	m_Limit.setSingleShot(true);
+	m_Limit.setInterval(LimitMinutes * 60 * 1000);
+	connect(&m_Limit, &QTimer::timeout, this, [this]() {
+		if (!m_Process)
+			return;
+		disconnect(m_Process, nullptr, this, nullptr);
+		m_Process->kill();
+		m_Process->waitForFinished(5000);
+		poll();
+		m_Status.Failures << QString("the landscape lighting took longer than %1 minutes and was stopped").arg(LimitMinutes);
+		takeEnd();
+	});
 	connect(m_Lighting, &CLightingController::lightingChanged, this, &CZoneLightPreview::onLightingChanged);
 }
 
@@ -297,6 +340,16 @@ void CZoneLightPreview::start()
 	// the request: the bank, the zones under their view ids, the casters, the sun
 	QString error;
 	const QString root = NLMTLDOC::userFolder(&error);
+	if (root.isEmpty())
+	{
+		// no folder of its own is picked: the reason names the folder, the rule and the remedy
+		m_Status.State = "failed";
+		m_Status.Failures << QString("The landscape cannot be lit: %1").arg(error);
+		setText();
+		emit changed();
+		emit finished(m_Status.State);
+		return;
+	}
 	m_Folder = QString("%1/cache/zone_light/%2-%3").arg(root).arg(QCoreApplication::applicationPid()).arg(++m_Generation);
 	QDir().mkpath(m_Folder);
 	const std::vector<SPreviewCaster> casters = m_UseCasters ? m_Document->zoneCasters() : std::vector<SPreviewCaster>();
@@ -304,7 +357,7 @@ void CZoneLightPreview::start()
 	{
 		NLMISC::COFile out;
 		if (root.isEmpty() || !out.open((m_Folder + "/request").toUtf8().constData()))
-			throw NLMISC::Exception(QString("the request cannot be written into '%1'%2").arg(m_Folder, error.isEmpty() ? QString() : ": " + error).toStdString());
+			throw NLMISC::Exception(QString("The landscape cannot be lit: the editor's cache folder '%1' cannot be written.").arg(m_Folder).toStdString());
 		uint32 version = RequestVersion;
 		out.serial(version);
 		std::string bankFile = m_Document->landscapeBankFile().toStdString();
@@ -360,8 +413,16 @@ void CZoneLightPreview::start()
 		poll();
 		takeEnd();
 	});
+	connect(m_Process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+		// a program that does not start gives no end of its own
+		if (error != QProcess::FailedToStart || !m_Process)
+			return;
+		m_Status.Failures << QString("The landscape lighting cannot start '%1': %2").arg(QDir::toNativeSeparators(m_Executable), m_Process->errorString());
+		takeEnd();
+	});
 	m_Process->start();
 	m_Poll.start();
+	m_Limit.start();
 	setText();
 	emit changed();
 }
@@ -420,6 +481,7 @@ void CZoneLightPreview::poll()
 void CZoneLightPreview::takeEnd()
 {
 	m_Poll.stop();
+	m_Limit.stop();
 	if (!m_Process)
 		return;
 	const bool crashed = m_Process->exitStatus() != QProcess::NormalExit || m_Process->exitCode() != 0;
@@ -434,7 +496,7 @@ void CZoneLightPreview::takeEnd()
 	}
 	else if (crashed && m_Status.Done < m_Status.Total)
 	{
-		m_Status.Failures << QString("the zone lighter stopped before the end (exit code %1)").arg(exitCode);
+		m_Status.Failures << QString("the landscape lighting stopped before it finished (exit code %1)").arg(exitCode);
 	}
 	QFile unreadable(m_Folder + "/unreadable");
 	if (unreadable.open(QIODevice::ReadOnly))
@@ -465,6 +527,7 @@ void CZoneLightPreview::cancel()
 {
 	m_Settle.stop();
 	m_Poll.stop();
+	m_Limit.stop();
 	if (m_Process)
 	{
 		disconnect(m_Process, nullptr, this, nullptr);

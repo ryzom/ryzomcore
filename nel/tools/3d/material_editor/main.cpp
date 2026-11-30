@@ -105,6 +105,7 @@ int writeIcons(const QString &directory)
 /// The caches keep their bounds: what is too old, then the oldest past their size, go at each start (in the log).
 void evictCaches()
 {
+	evictZoneLightCache();
 	const QDateTime now = QDateTime::currentDateTime();
 	const struct
 	{
