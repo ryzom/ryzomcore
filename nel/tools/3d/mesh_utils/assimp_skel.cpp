@@ -40,7 +40,7 @@
 #define NL_SCENE_INTERNAL_TYPE aiScene
 #include "scene_context.h"
 
-// Match the case-insensitive Bip01 lookup used by NeL's Max exporter (INode::find).
+// Match the case-insensitive Bip01 lookup used by the reference exporter plugin (its node search).
 static bool nameEqualsCi(const char *a, const char *b)
 {
 	for (; *a && *b; ++a, ++b)
@@ -140,7 +140,7 @@ static bool getNelBoolMeta(const aiNode *node, const char *key, bool &out)
 // * Root bone (fatherId==-1) gets DefaultPos and DefaultRotQuat zeroed (NeL buildSkeleton
 //   convention); DefaultScale is preserved.
 // * InvBindPos = inverse of parentWorld * localTM, rebuilt via identity+setRot(I,J,K)+setPos(P)
-//   to match Max exporter's state bits.
+//   to match the reference exporter plugin's state bits.
 static void walkSkelNode(CMeshUtilsContext &context, const aiNode *node,
                          sint32 fatherId, const NLMISC::CMatrix &parentWorld,
                          std::vector<NL3D::CBoneBase> &bones, std::set<std::string> &nameSet)

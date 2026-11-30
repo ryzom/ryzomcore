@@ -2127,9 +2127,9 @@ static void selectReceiverLights(const CLightmapScene &scene, const CMesh::CMesh
 	ctx.GlobalPos.z = (float)((int)ctx.GlobalPos.z);
 
 	// Select meshes to test for raytrace
-	// Get all lightmap lights from the scene graph. The original converted lights from Max
-	// AFTER vGlobalPos was set, baking the -vGlobalPos translation into every light position
-	// (SLightBuild::convertFromMaxLight: "Position = position - vGlobalPos"); the scene graph
+	// Get all lightmap lights from the scene graph. The reference exporter plugin converted the
+	// lights of the modelling program AFTER vGlobalPos was set, baking the -vGlobalPos translation
+	// into every light position (its SLightBuild conversion: "Position = position - vGlobalPos"); the scene graph
 	// stores world positions, so apply the same translation here.
 	AllLights.resize(scene.Lights.size());
 	for (uint32 i = 0; i < AllLights.size(); ++i)
@@ -2193,7 +2193,7 @@ static CMeshLightmapper::TStatus calculateLM(CMesh::CMeshBuild *pZeMeshBuild, co
 	timer.tick(CMeshLightmapper::StatLights);
 
 	// Get all meshes that are influenced by the lights L. The LOD exclusion sets
-	// (the original's addChildLodNode/addParentLodNode Max-scene walks) were resolved
+	// (the original's addChildLodNode/addParentLodNode walks of the modelling program's scene) were resolved
 	// at export time into geom.ExcludeOccluders; the receiver itself is included, as its
 	// pristine build (the geometry of the scene record).
 	CRTWorld WorldRT(rtScene); // The world for raytrace, over the scene's
@@ -2886,7 +2886,7 @@ bool computeReceiver(const CRTScene &rtScene, uint32 receiver, const CMeshLightm
 	{
 		// Multi-lod receivers: the per-slot base-material flow of the original exporter
 		// is not replicated yet (each slot ran calc_lm against its own slave base build
-		// in-Max; the material interaction with the shared multi-lod base needs its own
+		// in the modelling program; the material interaction with the shared multi-lod base needs its own
 		// validated round). Deferred — the receiver record carries everything needed.
 		result.Status = CMeshLightmapper::StatusMultiLodDeferred;
 		return false;

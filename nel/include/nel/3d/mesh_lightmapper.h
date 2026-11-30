@@ -34,7 +34,7 @@ namespace NL3D
 {
 
 /**
- * Standalone mesh lightmapper — the lightmap computation the 3ds Max export plugin ran at
+ * Standalone mesh lightmapper — the lightmap computation the reference exporter plugin ran at
  * export time (nel_mesh_lib calc_lm/calc_lm_plane/calc_lm_rt), ported onto pure NeL types.
  * Operates on a CLightmapScene (the 1_export scene-graph intermediate): per receiver
  * geometry, computes the lightmap layers (one per light group/animation), packs them into

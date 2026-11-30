@@ -2,10 +2,10 @@
  * \file main.cpp
  * \brief Standalone shape lightmapper — the 2_build half of the standalone-lightmapper design
  * (pipeline_max_design.md §11-lm). Reads a lightmap scene-graph intermediate (.lmscene, written
- * at 1_export by the headless .max exporter / the in-Max plugin / the assimp exporter), runs
+ * at 1_export by the headless .max exporter / the reference exporter plugin / the assimp exporter), runs
  * the CMeshLightmapper library (the calc_lm port) on every receiver, finishes the shape build
  * from the recipe carried in the file, and emits the lightmapped .shape files plus the packed
- * lightmap textures — the content the export stage used to produce in-Max, feeding the same
+ * lightmap textures — the content the export stage used to produce in the modelling program, feeding the same
  * downstream lightmap_optimizer.
  *
  * Project options (lumel size, oversampling, shadows) come from the command line — they are

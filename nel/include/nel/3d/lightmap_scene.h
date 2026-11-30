@@ -38,7 +38,7 @@ namespace NL3D
  * Standalone-lightmapper scene-graph intermediate.
  *
  * One CLightmapScene is written per source scene at the 1_export stage (by the headless
- * .max exporter, the in-Max NeL export plugin, or the assimp mesh exporter) and consumed
+ * .max exporter, the reference exporter plugin, or the assimp mesh exporter) and consumed
  * by the standalone lightmapper at the 2_build stage. The lightmapper never reads any
  * source scene format — this file carries everything the lightmap computation reads from
  * the scene: receiver meshes as PRE-BUILD CMeshBuild/CMeshBaseBuild (the lightmapper
@@ -58,7 +58,7 @@ namespace NL3D
  */
 
 // ***************************************************************************
-/// A light, at source-scene fidelity (port of the Max exporter's SLightBuild).
+/// A light, at source-scene fidelity (port of the reference exporter plugin's SLightBuild).
 class CLightmapLight
 {
 public:

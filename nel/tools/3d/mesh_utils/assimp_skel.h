@@ -22,7 +22,7 @@ struct CMeshUtilsContext;
 
 // Walk the skeleton root's subtree (the first "Bip01"-named descendant of the scene root) and
 // build the skeleton into context.Skeleton using the same convertMatrix + root-reset conventions as
-// pipeline_max_export_skel and NeL's Max exporter. Called after flagging bones.
+// pipeline_max_export_skel and the reference exporter plugin. Called after flagging bones.
 void buildSkels(CMeshUtilsContext &context);
 
 // Write context.Skeleton, when there is one, as <destination>/<source stem>.skel.
