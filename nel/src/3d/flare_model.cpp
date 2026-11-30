@@ -365,7 +365,9 @@ void	CFlareModel::traverseRender()
 		material.setLighting(false);
 		material.setDoubleSided(true);
 
-		// setup vertex buffer
+		// setup vertex buffer. A stream buffer without local memory has fresh memory at each lock (a range of the
+		// stream with OpenGL 3, a discarded volatile buffer with Direct3D, none after a lost device): every draw
+		// below writes the texture coordinates again with the positions
 		vb.setVertexFormat(CVertexBuffer::PositionFlag | CVertexBuffer::TexCoord0Flag);
 		vb.setBufferUsage(CVertexBuffer::SmallStream, false);
 		vb.setNumVertices(4);
