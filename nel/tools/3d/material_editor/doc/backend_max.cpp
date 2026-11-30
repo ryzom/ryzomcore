@@ -497,6 +497,60 @@ QString classNameOf(PIPELINE::MAX::CClassDirectory3 *cd, const CSceneClass *sc)
 	return fromUtf8(ucstring(sc->classDesc()->displayName()).toUtf8());
 }
 
+/// In words, what the mesh evaluation left out of a node's shape (MAXSHAPE::SBuiltShape::EvalWarnings: "modifier:<class
+/// id>", "modifier:bend", "shape-class:<class id>", "morpher:autoload", ...), each once
+QStringList evalWarningWords(const PMAXLOAD::SLoadedMax &scene, const std::vector<std::string> &warnings)
+{
+	// the name of a class by its id, from the objects of the file
+	const auto className = [&scene](const std::string &id) -> QString {
+		PIPELINE::MAX::CSceneClassContainer *container = scene.Scene ? scene.Scene->container() : nullptr;
+		for (uint32 i = 0; container && i < container->storageObjectCount(); ++i)
+		{
+			const CSceneClass *sc = container->getByStorageIndex(i);
+			if (sc && sc->classDesc()->classId().toString() == id)
+				return classNameOf(scene.Cd, sc);
+		}
+		return QString("of class %1").arg(fromUtf8(id));
+	};
+	static const char *const named[][2] = { { "bend", "Bend" }, { "twist", "Twist" }, { "taper", "Taper" }, { "stretch", "Stretch" },
+		{ "morpher", "Morpher" }, { "mirror", "Mirror" }, { "ffdbinding", "FFD binding" }, { "copymap", "Copy Map" } };
+	QStringList words;
+	for (const std::string &w : warnings)
+	{
+		const size_t colon = w.find(':');
+		const std::string kind = w.substr(0, colon), what = colon == std::string::npos ? std::string() : w.substr(colon + 1);
+		QString text;
+		if (kind == "modifier" && !what.empty() && what[0] == '(')
+			text = QString("its %1 modifier").arg(className(what));
+		else if (kind == "modifier" && what == "uvwmap-face")
+			text = "the face mapping of its UVW Map modifier";
+		else if (kind == "modifier" && what == "editpoly-hide")
+			text = "the hidden faces of its Edit Poly modifier";
+		else if (kind == "modifier")
+		{
+			text = QString("a setting of its %1 modifier").arg(fromUtf8(what));
+			for (const auto &n : named)
+				if (what == n[0])
+					text = QString("a setting of its %1 modifier").arg(n[1]);
+		}
+		else if (kind == "selection" || kind == "softselection")
+			text = QString("the %1 of its %2 modifier").arg(kind == "selection" ? "selection" : "soft selection", fromUtf8(what));
+		else if (kind == "morpher" && what == "autoload")
+			text = "the targets of its Morpher, which load from files";
+		else if (kind == "morpher")
+			text = QString("the %1 of its Morpher").arg(fromUtf8(what));
+		else if (kind == "shape-class")
+			text = QString("its %1 spline").arg(className(what));
+		else if (kind == "object")
+			text = QString("its %1 object").arg(className(what));
+		else
+			text = fromUtf8(w);
+		if (!words.contains(text))
+			words << text;
+	}
+	return words;
+}
+
 /// The object a node shows, through the modifier wrappers, without resolving an XRef
 CSceneClass *shownObject(INode &node)
 {
@@ -579,8 +633,14 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 	for (size_t s = 0; s < m_ShapeNodes.size(); ++s)
 		shapesOf[m_ShapeNodes[s]].push_back((int)s);
 	std::map<const INode *, std::string> skipped;
+	std::map<const INode *, QStringList> leftOut;
 	for (size_t i = 0; i < shapes.Skipped.size(); ++i)
+	{
 		skipped[shapes.Skipped[i].Node] = shapes.Skipped[i].Reason;
+		leftOut[shapes.Skipped[i].Node] = evalWarningWords(m_Scene, shapes.Skipped[i].EvalWarnings);
+	}
+	for (size_t i = 0; i < shapes.Shapes.size(); ++i)
+		leftOut[shapes.Shapes[i].Node] = evalWarningWords(m_Scene, shapes.Shapes[i].EvalWarnings);
 	std::map<const INode *, const MAXSHAPE::SBuiltShape *> built;
 	for (size_t i = 0; i < shapes.Shapes.size(); ++i)
 		built[shapes.Shapes[i].Node] = &shapes.Shapes[i];
@@ -652,6 +712,12 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 			s.Export |= ExportNoShape;
 			what << QString("no shape (%1)").arg(fromUtf8(skip->second));
 		}
+		// what the evaluation of its mesh left out: the shape shown is not the one the modelling program gives
+		std::map<const INode *, QStringList>::const_iterator left = leftOut.find(node);
+		if (left != leftOut.end() && !left->second.isEmpty())
+			what << (b != built.end() ? QString("built without %1, which the editor does not evaluate (3ds Max shows and exports it otherwise)")
+			                          : QString("the editor does not evaluate %1"))
+			            .arg(left->second.join(", "));
 		s.ShapeProcess = b != built.end() || skip != skipped.end();
 		if (s.Kind == SceneNodeLight)
 		{
@@ -1007,6 +1073,19 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	for (size_t i = 0; i < shapes.Skipped.size(); ++i)
 		result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad,
 		    QString("Node '%1' gives no shape (%2).").arg(fromUtf8(shapes.Skipped[i].NodeName), fromUtf8(shapes.Skipped[i].Reason))));
+	// the modifiers and objects the evaluation of a mesh left out, which the exporter tells on its standard error only
+	for (size_t i = 0; i < shapes.Shapes.size() + shapes.Skipped.size(); ++i)
+	{
+		const bool shown = i < shapes.Shapes.size();
+		const QStringList left = evalWarningWords(m_Scene, shown ? shapes.Shapes[i].EvalWarnings : shapes.Skipped[i - shapes.Shapes.size()].EvalWarnings);
+		if (left.isEmpty())
+			continue;
+		const QString name = fromUtf8(shown ? shapes.Shapes[i].NodeName : shapes.Skipped[i - shapes.Shapes.size()].NodeName);
+		result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+		    shown ? QString("Node '%1': the view shows its shape without %2, which the editor does not evaluate: 3ds Max shows and exports it otherwise.")
+		                .arg(name, left.join(", "))
+		          : QString("Node '%1' gives no shape: the editor does not evaluate %2.").arg(name, left.join(", "))));
+	}
 
 	// The materials no node uses: what holds every material (the material editor's sample slots, the scene
 	// material library, other objects), and the materials held only by those, in storage order. The

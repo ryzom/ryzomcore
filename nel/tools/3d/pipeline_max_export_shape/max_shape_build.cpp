@@ -192,7 +192,9 @@ bool evalAndBuildMesh(INode &node, SNodeTMCache &tmCache,
 	std::string name = nodeName(node);
 	SEvalMesh mesh;
 	std::vector<std::string> warnings;
-	if (!evalNodeMesh(node, mesh, &warnings))
+	const bool evaluated = evalNodeMesh(node, mesh, &warnings);
+	stats.EvalWarnings.insert(stats.EvalWarnings.end(), warnings.begin(), warnings.end());
+	if (!evaluated)
 	{
 		stats.skip("mesh-eval");
 		return false;
@@ -907,6 +909,7 @@ void buildSceneShapes(PMAXLOAD::SLoadedMax &scene, const SSceneBuildOptions &opt
 			skipped.NodeName = nodeName(node);
 			skipped.Node = &node;
 			skipped.Reason = stats.LastSkipReason.empty() ? std::string("no-shape") : stats.LastSkipReason;
+			skipped.EvalWarnings = stats.EvalWarnings;
 			out.Skipped.push_back(skipped);
 			continue;
 		}
@@ -922,6 +925,7 @@ void buildSceneShapes(PMAXLOAD::SLoadedMax &scene, const SSceneBuildOptions &opt
 		built.ExportedByShapeProcess = exported;
 		built.HasDefaultAnimation = SHAPEANIM::isAnimToBeExported(node);
 		built.Materials.swap(info.Materials);
+		built.EvalWarnings.swap(stats.EvalWarnings);
 	}
 }
 

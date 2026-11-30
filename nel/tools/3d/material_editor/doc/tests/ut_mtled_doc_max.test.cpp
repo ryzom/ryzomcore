@@ -461,6 +461,42 @@ TEST_F(CUTMtledDocMaxCorpus, ATexmapTheEditorDoesNotReadIsSaid)
 	}
 }
 
+// What the evaluation of a mesh leaves out, which the exporter tells on its standard error only, is said by the node
+// (what the export makes of it, in the Scene panel) and in the load messages: a modifier it does not evaluate, a
+// spline it does not turn into a mesh
+TEST_F(CUTMtledDocMaxCorpus, WhatTheEvaluationLeavesOutIsSaid)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	const struct
+	{
+		const char *File;
+		const char *Node;
+		const char *Words;
+	} cases[] = { { "stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1m_tournegauche.max", nullptr, "without its Edit Spline modifier, which the editor does not evaluate" },
+		{ "stuff/fyros/agents/actors/male/animation/anims/fy_hom_ad_idle_attente1.max", "Circle01", "the editor does not evaluate its Circle spline" } };
+	for (const auto &c : cases)
+	{
+		SCOPED_TRACE(c.File);
+		CDocument *doc = open(session, c.File);
+		ASSERT_TRUE(doc);
+		uint nodes = 0;
+		const std::vector<TSceneNodeId> ids = doc->sceneNodeIds();
+		for (size_t i = 0; i < ids.size(); ++i)
+		{
+			const SSceneNode *node = doc->sceneNode(ids[i]);
+			if (node->ExportText.contains(c.Words) && (!c.Node || node->Name == c.Node))
+				++nodes;
+		}
+		EXPECT_GT(nodes, 0u);
+		uint messages = 0;
+		for (const SProblem &p : doc->messages())
+			messages += p.Text.contains(c.Words) ? 1 : 0;
+		EXPECT_GT(messages, 0u);
+		session.close(doc);
+	}
+}
+
 // A node whose shape has no vertex (an open spline converts to an empty mesh) says so in what the export makes of
 // it, which the Scene panel shows; a spline that gives a surface does not
 TEST_F(CUTMtledDocMaxCorpus, AShapeWithoutAVertexIsSaid)
