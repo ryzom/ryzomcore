@@ -106,7 +106,7 @@ public:
 	CWorkspaceFolders &workspaceFolders() { return m_WorkspaceFolders; }
 	/// The panoply of the build workspace (readPanoplySettings), read at the first call (with the workspace when the
 	/// Select Texture dialog has not read it yet), again after forgetListings() (before every load) and forgetPanoply()
-	/// (the workspace read again). Thread of the window.
+	/// (the workspace read again). Null when the session is in no project. Thread of the window.
 	std::shared_ptr<const SPanoplySettings> panoplySettings();
 	void forgetPanoply() { m_Panoply.reset(); }
 	/// The listings the path rules keep (CSession::forgetListings), and the panoply read from the files.

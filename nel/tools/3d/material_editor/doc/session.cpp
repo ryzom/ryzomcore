@@ -135,11 +135,13 @@ bool CSessionProject::read(const QString &root, const QString &graphics, QString
 
 std::shared_ptr<const SPanoplySettings> CSessionProject::panoplySettings()
 {
+	// a scene in no project has no panoply settings (null), which the view tells from a project without a root
+	if (!valid())
+		return std::shared_ptr<const SPanoplySettings>();
 	if (!m_Panoply)
 	{
 		std::shared_ptr<SPanoplySettings> settings(new SPanoplySettings());
-		if (valid())
-			*settings = readPanoplySettings(m_WorkspaceFolders.workspace(), m_AssetPaths);
+		*settings = readPanoplySettings(m_WorkspaceFolders.workspace(), m_AssetPaths);
 		m_Panoply = settings;
 	}
 	return m_Panoply;

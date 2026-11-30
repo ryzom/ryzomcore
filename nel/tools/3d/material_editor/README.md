@@ -387,7 +387,8 @@ no edit, nothing in the undo stack, nothing saved in the model.
   a slot turns the colors on with the colors of the other slots as they are; a slot never chosen, or kept with a color the
   scene does not offer, shows its first color, as the game gives a color slot it is not told. The text of the drop-down
   is the variant shown ("FY U3", the suffixes of the files in their order), or Off. A scene whose textures no panoply
-  takes offers Off alone: the drop-down is disabled, its tooltip says why (no scene, no project root, no build workspace,
+  takes offers Off alone: the drop-down is disabled, its tooltip says why (no scene, a scene in no project, a project
+  without a root, no build workspace,
   no panoply in it, no texture of the scene in a panoply folder, textures without masks, a panoply the editor cannot
   read and why). The settings keep the choice. With colors shown, the tooltip counts the textures in colors, those
   being calculated, those shown as magenta checks and those shown as they are because their panoply cannot be used,

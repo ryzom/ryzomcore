@@ -820,6 +820,12 @@ TEST(CUTMtledDocPanoply, theSessionReadsThePanoplyAgainAtEachLoadAndWithTheWorks
 	EXPECT_NE(session.panoplySettings(), second);
 }
 
+TEST(CUTMtledDocPanoply, aSessionInNoProjectHasNoPanoplySettings)
+{
+	NLMTLDOC::CSession session;
+	EXPECT_FALSE(session.panoplySettings());
+}
+
 TEST(CUTMtledDocPanoply, theProcessDecidesWhetherThePanoplyIsBuilt)
 {
 	SMappingProject p("mtled_panoply_process");
