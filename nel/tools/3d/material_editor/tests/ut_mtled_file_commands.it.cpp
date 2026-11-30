@@ -330,7 +330,7 @@ TEST_F(CFileCommandsTest, saveAsGltfOfAMaxFileContinuesOnTheGltfWithAWorkingSave
 	EXPECT_FALSE(gltf->isDirty());
 	// the converter's glTF keeps its data in the file: no sidecar
 	EXPECT_FALSE(c->nelDataSidecarAction()->isEnabled());
-	EXPECT_NE(-1, c->nelDataSidecarAction()->statusTip().indexOf(".max converter")) << c->nelDataSidecarAction()->statusTip().toStdString();
+	EXPECT_NE(-1, c->nelDataSidecarAction()->statusTip().indexOf("saved from a .max file")) << c->nelDataSidecarAction()->statusTip().toStdString();
 	EXPECT_FALSE(QFileInfo::exists(QString::fromStdString(sidecarPathOf(m_Target.toStdString()))));
 }
 
@@ -450,7 +450,7 @@ TEST_F(CFileCommandsTest, editsMadeWhileAMaxFileIsConvertedAreSaidToBeLeftOutOfT
 	ASSERT_TRUE(doc->setParam(id, CParamKey(P_bTwoSided), CParamValue::fromBool(!doc->node(id)->params().bTwoSided)));
 	m_SaveFirst = false;
 	ASSERT_TRUE(waitUntil([&savedAs]() { return !savedAs.isEmpty(); }, 600000)) << m_Fixture.window()->errorText().toStdString();
-	EXPECT_NE(-1, m_Question.indexOf("got edits while it was converted: they are not in edited meanwhile.gltf")) << m_Question.toStdString();
+	EXPECT_NE(-1, m_Question.indexOf("got edits while it was saved as glTF: they are not in edited meanwhile.gltf")) << m_Question.toStdString();
 	EXPECT_TRUE(QFileInfo::exists(m_Target));
 	EXPECT_EQ(m_Fixture.document(), doc) << "the scene stays the .max file with its edits";
 	EXPECT_TRUE(doc->isDirty());

@@ -373,7 +373,7 @@ TEST_F(CUTMtledDocProbe, AFileTheLibrariesStopOn)
 	CDocument *doc = session.open(QString::fromStdString(file), OpenBlocking);
 	ASSERT_TRUE(doc);
 	EXPECT_EQ(LoadFailed, doc->loadState());
-	EXPECT_TRUE(doc->lastMessage().contains("stopped the probe")) << doc->lastMessage().toStdString();
+	EXPECT_TRUE(doc->lastMessage().contains("would stop the editor")) << doc->lastMessage().toStdString();
 	EXPECT_TRUE(doc->nodeIds().empty());
 	CDocument *next = session.open(QString::fromStdString(graphics + "landscape/water/datasreusable/chute/chutea.max"), OpenBlocking);
 	ASSERT_TRUE(next);

@@ -40,6 +40,8 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   ui/multi_sub_panel.h
   ui/panel_frame.cpp
   ui/panel_frame.h
+  ui/panoply_selector.cpp
+  ui/panoply_selector.h
   ui/sample_cache.cpp
   ui/sample_cache.h
   ui/scene_file_commands.cpp
@@ -67,6 +69,8 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   ../shape_lightmapper/lightmap_writer.h
   viewport/nav_input.cpp
   viewport/nav_input.h
+  viewport/panoply_view.cpp
+  viewport/panoply_view.h
   viewport/preview_material.cpp
   viewport/preview_material.h
   viewport/sample_renderer.cpp
@@ -81,6 +85,10 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   viewport/viewport_options.h
   viewport/viewport_widget.cpp
   viewport/viewport_widget.h
+  viewport/zone_light_preview.cpp
+  viewport/zone_light_preview.h
+  viewport/zone_view.cpp
+  viewport/zone_view.h
 )
 
 ADD_LIBRARY(nl_material_editor_lib STATIC ${NL_MATERIAL_EDITOR_SOURCES})

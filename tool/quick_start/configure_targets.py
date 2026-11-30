@@ -1,7 +1,7 @@
 
 # This generates the build scripts for all targets
 
-import sys, os, math
+import sys, os, math, re, subprocess
 sys.path.append(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 
 from quick_start.common import *
@@ -271,8 +271,13 @@ def FilterPrefix(target, spec):
 	serverClientDirs = [ "msquic" ]
 	tc = NeLToolchains[target["Toolchain"]]
 	cfg = target["Config"]
+	# One Qt per target, the first of its order that the externals have: the dev tools (tools, samples) take Qt,
+	# the dev client and the dev server of the native toolchain keep GameQt (the Qt of the client's configuration
+	# tool and of the crash report beside the client and the services)
 	qt = None
-	if "Qt" in cfg:
+	if (spec == NeLSpecClient or spec == NeLSpecServer) and "GameQt" in cfg:
+		qt = cfg["GameQt"]
+	elif "Qt" in cfg:
 		qt = cfg["Qt"]
 	dirs = [] + nelDirs
 	if spec == NeLSpecTools or spec == NeLSpecSamples or spec == NeLSpecPluginMax:
@@ -281,11 +286,9 @@ def FilterPrefix(target, spec):
 		dirs = dirs + serverClientDirs
 	res = FilterExternalDirs(dirs, tc["Prefix"])
 	if qt:
-		for qtVer in qt:
-			qtRes = FilterExternalDirs([ qtVer ], tc["Prefix"])
-			if len(qtRes):
-				res = res + qtRes
-				break
+		qtDir, qtName = FindQtDir(qt, tc["Prefix"])
+		if qtDir:
+			res = res + [ qtDir ]
 	return res
 
 # The signtool of SignTool/Executable, or else the one of the newest Windows SDK (signing uses /fd, /tr and /td,
@@ -735,6 +738,12 @@ def GenerateBuild(file, envScript, spec, generator, fv, target, buildDir):
 	fo.write(":done\n")
 	fo.close()
 
+# The build trees configured with another Qt folder than the configuration gives them now (another Qt, or the same
+# version in other externals), as (configure script, what is done). The build scripts only configure a tree again on
+# the options of its cache, so such a tree is configured anew by its configure script, which empties it first: nothing
+# of the other Qt is left that a generator could take for up to date, such as the moc, uic and rcc output of Ninja.
+ReconfigureTrees = []
+
 fo_configure_clean_all = open(os.path.join(NeLRootDir, "code_configure_clean_all." + NeLScriptExt), "w")
 fo_configure_rebuild_all = open(os.path.join(NeLRootDir, "code_configure_rebuild_all." + NeLScriptExt), "w")
 fo_build_all = open(os.path.join(NeLRootDir, "code_build_all." + NeLScriptExt), "w")
@@ -819,6 +828,11 @@ def ConfigureTarget(spec, name, fv, target):
 		GenerateMsvcCmd(os.path.join(buildRootDir, safeName + "_terminal." + NeLScriptExt), envScript, target)
 		GenerateCMakeCreate(configureScript, envScript, spec, gen, fv, target, buildDir, filteredPrefix)
 		GenerateBuild(buildScript, envScript, spec, gen, fv, target, buildDir)
+		treeQt = TreeQt(buildDir)
+		if treeQt:
+			prefixQt = PrefixQt(filteredPrefix)
+			if not SameQt(treeQt[0], prefixQt[0]):
+				ReconfigureTrees.append((configureScript, buildDir, prefixQt[0], target["DisplayName"] + ": the tree " + buildDir + " was configured with " + treeQt[1] + "; the configuration now gives it " + prefixQt[1] + ": the tree is configured anew (" + configureScript + " empties it and configures it), the next build rebuilds it"))
 		scriptOk = True
 	elif tc["Compiler"] == "GCC":
 		if "Docker" in tc and tc["Docker"]:
@@ -938,5 +952,17 @@ fo_build_game_dev.close()
 
 with open(os.path.join(NeLConfigDir, "targets_" + NeLHostId + "_" + NeLPlatformId + ".json"), 'w') as fo:
 	json.dump(Targets, fo, indent=2)
+
+for script, buildDir, qtDir, what in ReconfigureTrees:
+	print(what)
+	sys.stdout.flush()
+	if subprocess.call([ "cmd", "/d", "/c", "call", script ]) != 0:
+		print("ERROR: " + script + " did not configure the tree: run it again, or code_configure_rebuild_all.bat")
+		sys.exit(1)
+	# the tree has the Qt of the configuration now, else every configure would empty it again
+	treeQt = TreeQt(buildDir)
+	if not treeQt or not SameQt(treeQt[0], qtDir):
+		print("ERROR: configured anew, the tree " + buildDir + " has " + (treeQt[1] if treeQt else "no cache") + " in its cache, not the Qt of " + str(qtDir) + ": see the output of " + script + " above for where CMake found its Qt")
+		sys.exit(1)
 
 # end of file

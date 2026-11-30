@@ -29,6 +29,7 @@
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
+#include <QRegularExpression>
 
 #include <nel/misc/atomic.h>
 #include <nel/misc/file.h>
@@ -44,12 +45,17 @@
 #include <nel/3d/mesh_multi_lod.h>
 #include <nel/3d/register_3d.h>
 #include <nel/3d/seg_remanence_shape.h>
+#include <nel/3d/shape.h>
+#include <nel/3d/texture_file.h>
+#include <nel/3d/texture_multi_file.h>
+#include <nel/3d/tile_bank.h>
 
 #include <algorithm>
 #include <mutex>
 #include <set>
 
 #include "document.h"
+#include "landscape.h"
 #include "max_writer.h"
 #include "param_diff.h"
 
@@ -62,6 +68,7 @@
 #include "../../pipeline_max_export_shape/max_shape_build.h"
 #include "../../pipeline_max_export_shape/material_scene.h"
 #include "../../pipeline_max_export_shape/scene_lib.h"
+#include "../../pipeline_max_export_zone/zone_export.h"
 #include "../../pipeline_max/class_directory_3.h"
 #include "../../pipeline_max/config.h"
 #include "../../pipeline_max/dll_directory.h"
@@ -140,10 +147,10 @@ uint shapeMaterialCount(NL3D::IShape *shape)
 	return 0;
 }
 
-const char *s_StandardReadOnly = "A material of another class than the NeL Material, shown as the exporter builds it: it cannot be edited here.";
+const char *s_StandardReadOnly = "This material is not a NeL Material: the view shows it as it exports, and it cannot be edited here.";
 
-const char *s_NestedMulti = "Inside another Multi/Sub-Object the exporter builds this Multi/Sub-Object as one material of another class (its "
-                            "sub-materials are not exported there).";
+const char *s_NestedMulti = "Inside another Multi/Sub-Object, this Multi/Sub-Object exports as one plain material: its sub-materials are not "
+                            "exported there.";
 
 /// Makes the nodes of the material scene objects, once per object; a material's id is its storage index + 1
 /// (the same in every load of the file, whatever the order the materials are met in).
@@ -228,8 +235,8 @@ struct CNodeMaker
 				MATBUILD::buildSceneMaterial(material, info, mtl, false);
 				Fixed[id] = material;
 				node.addProblem(SProblem(SeverityWarning, ProblemLoad,
-				    "The Multi/Sub-Object has no sub-material the exporter can use: it builds it as one material of another class.",
-				    "Put materials into its slots in the modelling program."));
+				    "The Multi/Sub-Object has no sub-material to export: it exports as one plain material.",
+				    "Put materials into its slots in 3ds Max."));
 			}
 			// the on/off switches and the material ids of the slots
 			PIPELINE::MAX::BUILTIN::CMultiMtl *mm = dynamic_cast<PIPELINE::MAX::BUILTIN::CMultiMtl *>(mtl);
@@ -251,7 +258,7 @@ struct CNodeMaker
 			node.setSubSlots(subSlots);
 			if (subs.size() < node.storedSubCount())
 				node.addProblem(SProblem(SeverityInfo, ProblemLoad,
-				    QString("%1 of the %2 sub-material slots are empty or hold no material; the exporter leaves them out.")
+				    QString("%1 of the %2 sub-material slots are empty or hold no material; the export leaves them out.")
 				        .arg(node.storedSubCount() - (uint)subs.size())
 				        .arg(node.storedSubCount())));
 			if (inMulti)
@@ -263,8 +270,8 @@ struct CNodeMaker
 			if (version > 0 && version < NLMTL::ScriptVersion14)
 			{
 				makeStandard(node, mtl,
-				    QString("A NeL Material of script version %1 is built as the Standard material it holds: open the file in the modelling "
-				            "program with the current NeL Material script and save it to edit the material here.")
+				    QString("A NeL Material of script version %1 exports as the Standard material it holds: open the file in 3ds Max "
+				            "with the current NeL Material script and save it to edit the material here.")
 				        .arg(version));
 			}
 			else
@@ -280,7 +287,7 @@ struct CNodeMaker
 						node.addProblem(SProblem(SeverityWarning, ProblemLoad, fromUtf8(messages[i])));
 					for (size_t i = 0; i < params.Notes.size(); ++i)
 						node.addProblem(SProblem(SeverityInfo, ProblemLoad,
-						    QString("%1: %2").arg(fromUtf8(NLMTL::paramInfo(params.Notes[i].Param).Name), fromUtf8(params.Notes[i].Text))));
+						    QString("%1: %2").arg(fromUtf8(paramLabel(NLMTL::CParamKey(params.Notes[i].Param))), fromUtf8(params.Notes[i].Text))));
 				}
 				else
 				{
@@ -289,7 +296,7 @@ struct CNodeMaker
 					MATBUILD::SMaterialInfo info;
 					MATBUILD::buildSceneMaterial(material, info, mtl, false);
 					Fixed[id] = material;
-					node.setReadOnlyReason(QString("%1: the exporter builds it as its default material. Open the file in the modelling program "
+					node.setReadOnlyReason(QString("%1: it exports as the default material. Open the file in 3ds Max "
 					                               "with the current NeL Material script and save it to upgrade the material.")
 					        .arg(messages.empty() ? QString("The NeL Material cannot be read") : fromUtf8(messages.back())));
 				}
@@ -511,6 +518,238 @@ const char *kindWords(TSceneNodeKind kind)
 
 } // namespace
 
+namespace {
+
+/// A line of the zone export's messages ("ERROR: ...", "WARNING: ...") as a load message.
+SProblem zoneExportMessage(const std::string &line)
+{
+	QString text = fromUtf8(line);
+	TSeverity severity = SeverityInfo;
+	if (text.startsWith("ERROR: "))
+	{
+		severity = SeverityWarning;
+		text = text.mid(7);
+	}
+	else if (text.startsWith("WARNING: "))
+	{
+		text = text.mid(9);
+	}
+	// the export's own words, said for an artist where they are known
+	QRegularExpressionMatch m;
+	if ((m = QRegularExpression(R"(multiple NelPatchMesh \((\d+)\))").match(text)).hasMatch())
+		text = QString("The scene has %1 patches that are not frozen; the export takes one. Freeze the neighbour bricks").arg(m.captured(1));
+	else if (text.contains("tile bank required (symmetry/rotate)"))
+		text = QString("A patch is mirrored or rotated, which needs the tile bank of its ecosystem; none was found");
+	else if (text.contains("CPatchInfo::transform failed"))
+		text = QString("A patch cannot be mirrored or rotated with the tile bank");
+	else if (text.contains("zone template build failed"))
+		text = QString("The outline of the patch does not fit the 160 m cells of a brick");
+	else if ((m = QRegularExpression("cannot derive zone id from node name '(.*)'").match(text)).hasMatch())
+		text = QString("The name of the patch '%1' gives no zone number (a zone is named like 193_EE)").arg(m.captured(1));
+	else if (text.contains("no zone found in project"))
+		text = QString("No patch of the scene is exported as a zone");
+	else if (text.contains("no NelPatchMesh to export"))
+		text = QString("Every patch of the scene is frozen: no zone is exported");
+	else if ((m = QRegularExpression("node '(.*)' is not at a transition scheme position").match(text)).hasMatch())
+		text = QString("The patch '%1' is not on a cell of the transition scheme").arg(m.captured(1));
+	else
+		text = QString("The export of the zones says: %1").arg(text);
+	return SProblem(severity, ProblemLoad, text + ".");
+}
+
+} // namespace
+
+void CMaxBackend::readZones(SLoadResult &result)
+{
+	using PIPELINE::MAX::BUILTIN::CNodeImpl;
+	m_ZoneExports.clear();
+	std::vector<MAXZONE::SPatchNode> patchNodes;
+	MAXZONE::collectPatchNodes(*m_Scene.Scene, patchNodes);
+	if (patchNodes.empty())
+		return;
+	// the export as the zone processes run it: the ligo export for a file named after a brick, else the zone
+	// process; the tile bank for the symmetry and the rotation of a brick
+	const std::string base = NLMISC::CFile::getFilenameWithoutExtension(toUtf8(m_Context.Path));
+	const MAXZONE::TLigoProtocol protocol = MAXZONE::ligoProtocol(base);
+	const SZoneBankPlace bank = findZoneBank(m_Context.Graphics, m_Context.Path);
+	std::vector<MAXZONE::SExportedZone> exported;
+	MAXZONE::TZoneMessages messages;
+	int rc = 0;
+	if (protocol != MAXZONE::LigoNone)
+	{
+		NLLIGO::CLigoConfig config;
+		config.CellSize = 160.f;
+		config.Snap = 1.f;
+		rc = MAXZONE::buildLigoZones(base, *m_Scene.Scene, config, toUtf8(bank.Path), exported, messages);
+	}
+	else
+	{
+		MAXZONE::SExportedZone zone;
+		rc = MAXZONE::buildDirectZone(*m_Scene.Scene, toUtf8(bank.Path), -1, zone, messages);
+		if (rc == 0)
+			exported.push_back(zone);
+	}
+	for (const std::string &line : messages)
+		result.Messages.push_back(zoneExportMessage(line));
+
+	for (const MAXZONE::SPatchNode &patch : patchNodes)
+	{
+		const MAXZONE::SExportedZone *zone = nullptr;
+		for (const MAXZONE::SExportedZone &z : exported)
+			if (z.Node == patch.Node)
+				zone = &z;
+		SDocZone doc;
+		doc.Name = fromUtf8(ucstring(patch.Node->userName()).toUtf8());
+		SZoneExport what;
+		if (zone && !zone->Transformed)
+		{
+			doc.Patches = zone->Patches;
+			doc.ZoneId = zone->ZoneId;
+			doc.Exported = true;
+		}
+		else
+		{
+			// the patches as authored, where the node is (the export of a brick it mirrors, rotates or places
+			// elsewhere does not lie there)
+			std::string error;
+			if (!MAXZONE::buildAuthoredPatches(patch.Node, 0, doc.Patches, error))
+			{
+				result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+				    QString("The patch '%1' gives no zone to show: %2.").arg(doc.Name, fromUtf8(error))));
+				doc.Patches.clear();
+			}
+		}
+		if (zone)
+		{
+			what.Exports = true;
+			if (protocol == MAXZONE::LigoNone)
+			{
+				doc.Name = fromUtf8(base);
+				what.Text = QString("the zone the export writes (zone number %1, from the patch's name)").arg(zone->ZoneId);
+			}
+			else
+			{
+				doc.Name = fromUtf8(zone->Name);
+				what.Text = QString("the zone brick '%1' the export writes (zones/%1.zone, zoneligos/%1.ligozone)").arg(doc.Name);
+			}
+			if (zone->Transformed)
+				what.Text += protocol == MAXZONE::LigoTransition ? QString(", which the export mirrors, rotates and moves onto the transition scheme; shown as authored")
+				                                                 : QString(", which the export mirrors or rotates as its zone properties say; shown as authored");
+		}
+		else if (patch.Frozen && protocol != MAXZONE::LigoNone)
+		{
+			what.Text = QString("a frozen neighbour brick: the export does not write it; shown dimmed");
+		}
+		else if (rc != 0 && protocol != MAXZONE::LigoNone)
+		{
+			// the symmetry and the rotation of a brick need the tile bank, which the build gives
+			const bool turned = APPDATA::getScriptAppDataInt(patch.Node, NEL3D_APPDATA_ZONE_SYMMETRY, 0) != 0
+			    || APPDATA::getScriptAppDataInt(patch.Node, NEL3D_APPDATA_ZONE_ROTATE, 0) != 0;
+			if (turned && bank.Path.isEmpty())
+				what.Text = QString("no zone shown as exported: mirroring or rotating it needs the tile bank, which was not found; shown dimmed");
+			else if (protocol == MAXZONE::LigoTransition)
+				what.Text = QString("no zone: the export makes no brick of it (see the load messages); shown dimmed");
+			else
+				what.Text = QString("no zone: the export fails on this brick (see the load messages); shown dimmed");
+		}
+		else if (protocol == MAXZONE::LigoNone && !exported.empty())
+		{
+			what.Text = QString("no zone: the export writes the first patch of the scene only ('%1'); shown dimmed")
+			                .arg(fromUtf8(ucstring(exported.front().Node->userName()).toUtf8()));
+		}
+		else
+		{
+			what.Text = protocol == MAXZONE::LigoTransition ? QString("no zone: another patch takes its place on the transition scheme; shown dimmed")
+			                                                : QString("no zone: the export takes no zone of it (see the load messages); shown dimmed");
+		}
+		// what NeL's landscape would stop the editor on is never given to the view
+		QString broken;
+		if (!doc.Patches.empty() && !checkZonePatches(doc.Patches, doc.ZoneId, broken))
+		{
+			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+			    QString("The patch '%1' cannot be shown: %2. Repair it in 3ds Max.").arg(fromUtf8(ucstring(patch.Node->userName()).toUtf8()), broken)));
+			doc.Patches.clear();
+		}
+		if (doc.Patches.empty())
+			what.Text += QString(", not shown");
+		what.Zone = result.Zones.size();
+		result.Zones.push_back(doc);
+		m_ZoneExports[patch.Node] = what;
+	}
+
+	// the tile bank the view draws them with, made from its source
+	QString problem = bank.Problem;
+	if (!bank.Path.isEmpty())
+	{
+		std::shared_ptr<NL3D::CTileBank> loaded = std::make_shared<NL3D::CTileBank>();
+		QStringList missing;
+		if (!loadZoneBank(bank, *loaded, missing, problem))
+		{
+			loaded.reset();
+		}
+		else
+		{
+			result.ZoneBank = loaded;
+			result.ZoneBankFile = bank.Path;
+			if (!missing.isEmpty())
+				result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+				    QString("%1 tile textures of the '%2' tile bank are missing from landscape/_texture_tiles (first: '%3'); those tiles show the "
+				            "missing-texture pattern.")
+				        .arg(missing.size())
+				        .arg(bank.Ecosystem, missing.front())));
+			bool vegetation = false;
+			for (sint t = 0; t < loaded->getTileSetCount() && !vegetation; ++t)
+				vegetation = !loaded->getTileSet(t)->getTileVegetableDescFileName().empty();
+			if (vegetation)
+				result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad,
+				    QString("The micro-vegetation of the tiles is not shown.")));
+		}
+	}
+	if (!result.ZoneBank)
+	{
+		result.ZoneBankProblem = QString("The zones are shown in a check pattern, without their tiles: %1").arg(problem);
+		result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad, result.ZoneBankProblem));
+	}
+
+	// the shadow casters of the zone lighter: the instances of the groups placed on the zone whose node casts
+	// shadows and is not flagged to cast none on the exterior (zone_lighter, ig exporter's DontCastShadow*)
+	const uint32 castShadowFlag = 0x00000200; // the node's cast shadows render flag (NODE_RENDERFLAG_CASTSHADOW)
+	for (size_t i = 0; i < result.Shapes.size() && i < m_ShapeNodes.size(); ++i)
+	{
+		CNodeImpl *n = dynamic_cast<CNodeImpl *>(m_ShapeNodes[i]);
+		if (!n || !result.Shapes[i].Shape || result.Shapes[i].Skinned || APPDATA::getScriptAppDataStr(n, NEL3D_APPDATA_IGNAME, "").empty())
+			continue;
+		uint32 flags = 0;
+		if (!n->renderFlags(flags))
+			flags = castShadowFlag;
+		if (!(flags & castShadowFlag) || APPDATA::getScriptAppDataInt(n, NEL3D_APPDATA_LIGHT_DONT_CAST_SHADOW_EXTERIOR, 0) != 0)
+			continue;
+		NLMISC::CMemStream stream;
+		NL3D::CShapeStream shape(result.Shapes[i].Shape);
+		stream.serial(shape);
+		SDocZoneCaster caster;
+		caster.Name = result.Shapes[i].Name;
+		caster.Matrix = result.Shapes[i].WorldMatrix;
+		caster.Shape = std::make_shared<const std::vector<uint8>>(stream.buffer(), stream.buffer() + stream.length());
+		// the zone lighter cuts the shadow of an alpha-tested material with its first texture
+		if (const NL3D::CMeshBase *mesh = dynamic_cast<const NL3D::CMeshBase *>((const NL3D::IShape *)result.Shapes[i].Shape))
+		{
+			for (uint m = 0; m < mesh->getNbMaterial(); ++m)
+			{
+				const NL3D::CMaterial &material = mesh->getMaterial(m);
+				const NL3D::ITexture *texture = material.getAlphaTest() ? material.getTexture(0) : nullptr;
+				if (const NL3D::CTextureFile *file = dynamic_cast<const NL3D::CTextureFile *>(texture))
+					caster.AlphaTextures.push_back(file->getFileName());
+				else if (const NL3D::CTextureMultiFile *multi = dynamic_cast<const NL3D::CTextureMultiFile *>(texture))
+					for (uint f = 0; f < multi->getNumFileName(); ++f)
+						if (!multi->getFileName(f).empty())
+							caster.AlphaTextures.push_back(multi->getFileName(f));
+			}
+		}
+		result.ZoneCasters.push_back(caster);
+	}
+}
+
 void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShapes &shapes)
 {
 	using PIPELINE::MAX::BUILTIN::CNodeImpl;
@@ -579,7 +818,7 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 			// the class of the shape follows the material (a water material gives a water shape): the shape says it
 			if (b->second->ExportedByShapeProcess)
 				s.Export |= ExportShape;
-			what << (b->second->ExportedByShapeProcess ? QString("a shape") : QString("a shape built for the view (the shape process does not write it)"));
+			what << (b->second->ExportedByShapeProcess ? QString("a shape") : QString("a shape shown in the view only (the shape export does not write it)"));
 		}
 		std::map<const INode *, std::pair<const INode *, uint>>::const_iterator lod = lodOf.find(node);
 		if (lod != lodOf.end())
@@ -642,8 +881,18 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 			}
 			if (s.Kind == SceneNodePatch)
 			{
-				s.Export |= ExportZone;
-				what << "a landscape zone";
+				std::map<const INode *, SZoneExport>::const_iterator zone = m_ZoneExports.find(node);
+				if (zone != m_ZoneExports.end())
+				{
+					result.Zones[zone->second.Zone].SceneNode = s.Id;
+					if (zone->second.Exports)
+						s.Export |= ExportZone;
+					what << zone->second.Text;
+				}
+				else
+				{
+					what << QString("no zone: the export does not take this patch");
+				}
 			}
 			if (s.Kind == SceneNodeParticles)
 			{
@@ -668,8 +917,12 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 		// what can take a material: the geometry and the shapes of this file
 		switch (s.Kind)
 		{
-		case SceneNodeMesh:
 		case SceneNodePatch:
+			s.MaterialUnavailable = QString("'%1' is a landscape patch: its look comes from the tiles and colors painted on it, so a material does nothing "
+			                                "in the game.")
+			                            .arg(s.Name);
+			break;
+		case SceneNodeMesh:
 		case SceneNodeShape:
 		case SceneNodeBone:
 		case SceneNodeParticles:
@@ -778,13 +1031,13 @@ SBackendCapabilities CMaxBackend::capabilities() const
 	c.CanRename = true;
 	c.CanEditSubMaterials = false;
 	c.SubMaterialsUnavailable = "The slots of a Multi/Sub-Object in a .max file (their number, order and on/off switches) change with new objects in "
-	                            "the scene, which the editor does not write: change them in the modelling program.";
+	                            "the scene, which the editor does not write: change them in 3ds Max.";
 	c.CanAddMaterial = false;
-	c.AddMaterialUnavailable = "The editor edits the materials a .max file has and creates none: add the material in the modelling program and "
+	c.AddMaterialUnavailable = "The editor edits the materials a .max file has and creates none: add the material in 3ds Max and "
 	                           "assign it to its objects there.";
 	c.CanConvertStandard = false;
-	c.ConvertStandardUnavailable = "To edit this material here, make it a NeL Material in 3ds Max: the editor does not convert a Standard material "
-	                               "of a .max file yet, as it writes no new material into the file.";
+	c.ConvertStandardUnavailable = "To edit this material here, make it a NeL Material in 3ds Max: the editor does not convert the materials "
+	                               "of a .max file, as it adds no material to the file.";
 	c.CanChooseStorage = false;
 	c.ChooseStorageUnavailable = "A .max file holds its NeL materials itself.";
 	return c;
@@ -837,7 +1090,7 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	}
 	if (!PMAXLOAD::loadMaxFile(path, m_Scene))
 	{
-		result.Error = QString("'%1' cannot be read as a .max file: the .max library finds no scene in it (a file of another kind, or a "
+		result.Error = QString("'%1' cannot be read as a .max file: no scene was found in it (a file of another kind, or a "
 		                       "damaged one).")
 		                   .arg(context.Path);
 		return false;
@@ -983,7 +1236,7 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 				if (dynamic_cast<const PIPELINE::MAX::BUILTIN::CNodeImpl *>(owner) || dynamic_cast<const PIPELINE::MAX::BUILTIN::CMultiMtl *>(owner))
 					continue;
 				if (PIPELINE::MAX::CReferrerIndex::isMaterialEditorSlots(owner))
-					holder = "the material editor's sample slots";
+					holder = "the sample slots of the 3ds Max Material Editor";
 				else if (PIPELINE::MAX::CReferrerIndex::isMaterialLibrary(owner))
 					holder = "the scene material library";
 				else
@@ -1026,6 +1279,7 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	}
 	// the nodes of the scene, and what the window takes from the scene, read here under the shared build
 	const NLMISC::TTime nodesStart = NLMISC::CTime::getLocalTime();
+	readZones(result);
 	readSceneNodes(result, shapes);
 	m_SceneReadSeconds = (double)(heldEnd - sceneReadStart + NLMISC::CTime::getLocalTime() - nodesStart) / 1000.0;
 	readSceneData();
@@ -1136,7 +1390,7 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 	}
 	else if (!lock.try_lock())
 	{
-		error = "Another model loads in the background and holds the shared shape build: the shapes are built again when it has loaded.";
+		error = "Another file is loading in the background, or the lightmap preview is reading the scene: the view updates when that is done.";
 		return RebuildBusy;
 	}
 	MAXSHAPE::dropChangedSceneCaches();
@@ -1263,7 +1517,7 @@ void CMaxBackend::collectChanges(const CDocument &document, CMaxMaterialWriter &
 			if (n->kind() == NodeMultiSub)
 				writer.writeName(si->second, toUtf8(n->name()), apply, wp);
 			else
-				wp.push_back("material '" + toUtf8(loaded->second.Name) + "': only NeL materials and Multi/Sub-Objects are renamed here");
+				wp.push_back("material '" + toUtf8(loaded->second.Name) + "': only NeL Materials and Multi/Sub-Objects are renamed here");
 		}
 	}
 	// The materials of the nodes, against the file as loaded
@@ -1343,8 +1597,8 @@ bool CMaxBackend::save(const CDocument &document, bool overwriteChanged, QString
 	{
 		m_Written.clear();
 		m_SaveNotes.clear();
-		error = QString("'%1' was not saved: a model loads in the background, or the lightmap preview reads a scene, and holds the shared shape build, "
-		                "which the save reloads the view with. Save again when it is done (the status bar says when).")
+		error = QString("'%1' was not saved: another file is loading in the background, or the lightmap preview is reading the scene. "
+		                "Save again when it is done (the status bar says when).")
 		            .arg(m_Context.Path);
 		return false;
 	}
@@ -1374,8 +1628,8 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 	}
 	if (!overwriteChanged && disk != m_DiskImage)
 	{
-		error = QString("'%1' changed on disk since it was loaded or saved: another program wrote it. Reload it to see that version (the edits of "
-		                "the document are lost then), or overwrite it: the edits are then applied to the file as it was loaded and replace the "
+		error = QString("'%1' changed on disk since it was loaded or saved: another program wrote it. Reload it to see that version (your edits "
+		                "are lost then), or overwrite it: your edits are then applied to the file as it was loaded and replace the "
 		                "other program's version.")
 		            .arg(m_Context.Path);
 		return false;
@@ -1387,7 +1641,7 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 	PIPELINE::MAX::CMaxDocument fresh;
 	if (!fresh.loadImage(path, m_LoadedImage, err, true))
 	{
-		error = QString("Saving '%1' failed: the file as loaded does not parse again: %2.").arg(m_Context.Path, fromUtf8(err));
+		error = QString("Saving '%1' failed: the file as it was loaded cannot be read again: %2.").arg(m_Context.Path, fromUtf8(err));
 		return false;
 	}
 	QStringList problems, notes;
@@ -1442,7 +1696,7 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 			CSceneClass *sc = si != m_StorageOf.end() && si->second < container->storageObjectCount() ? container->getByStorageIndex(si->second) : nullptr;
 			if (!sc)
 			{
-				differences << QString("'%1': no object at its storage index").arg(n->name());
+				differences << QString("'%1': the material is missing from the saved file").arg(n->name());
 				continue;
 			}
 			if (fromUtf8(MATBUILD::materialName(sc)) != n->name())
@@ -1467,7 +1721,7 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 			INode *node = it->first < container->storageObjectCount() ? dynamic_cast<INode *>(container->getByStorageIndex(it->first)) : nullptr;
 			if (!node)
 			{
-				differences << QString("no node at storage index %1").arg(it->first);
+				differences << QString("a node is missing from the saved file (storage index %1)").arg(it->first);
 				continue;
 			}
 			CSceneClass *read = SCENELIB::materialOf(*node);
@@ -1496,7 +1750,7 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 			outcome = QString("The file could not be put back (%1): see the backup '%2.bak'.").arg(fromUtf8(restoreError), m_Context.Path);
 		else
 			outcome = QString("The file on disk is no longer the one this save wrote (another program wrote it?): it was left as it is.");
-		error = QString("Saving '%1' failed: the saved file does not read back as the document:\n- %2\n%3")
+		error = QString("Saving '%1' failed: the saved file does not read back with the edits:\n- %2\n%3")
 		            .arg(m_Context.Path, differences.join("\n- "), outcome);
 		return false;
 	}
@@ -1824,7 +2078,7 @@ public:
 		}
 		if (cancel && cancel->load())
 			return false;
-		error = "no node of '" + Path + "' is a lightmap receiver: none that the shape process exports has a material with the LightMap shader, "
+		error = "no node of '" + Path + "' is a lightmap receiver: none that the shape export writes has a material with the LightMap shader, "
 		                                "or those are skinned (a skinned mesh is never lightmapped)";
 		return false;
 	}
@@ -1842,8 +2096,8 @@ public:
 			std::string names;
 			for (size_t i = 0; i < Missing.size(); ++i)
 				names += (i ? ", " : "") + Missing[i];
-			notes.push_back(NLMISC::toString("%u texture(s) of the scene's materials not found (the lightmapper takes its dummy texture for the "
-			                                 "transparency of a shadow casting material): ",
+			notes.push_back(NLMISC::toString("%u texture(s) of the scene's materials not found, so the shadows of their materials ignore "
+			                                 "their transparency: ",
 			                    (uint)Missing.size())
 			    + names);
 		}
@@ -1851,8 +2105,8 @@ public:
 	}
 	std::string limits() const override
 	{
-		return "The scene of the shape exporter's --lm-scene, the receivers built from the materials as edited; multi-LOD receivers are not "
-		       "lightmapped yet by the lightmapper, and a light's cast-shadow switch is read through a provisional decode.";
+		return "The lightmaps are calculated as the export calculates them, with the materials as edited. Multi-LOD meshes keep their "
+		       "stand-in without lightmaps here, and the shadow casting switch of a light may be read wrong.";
 	}
 };
 

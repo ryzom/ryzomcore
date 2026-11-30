@@ -352,6 +352,10 @@ NLMISC::CVector sceneLightToward(float azimuth, float elevation);
 std::vector<TLightRole> lightRoles(const SLighting &lighting);
 /// The lights placed for a frame.
 void realiseLighting(const SLighting &lighting, const SLightingSpace &space, SLightingFrame &frame);
+/// The direction of the sun that stands in the world, for what is lit once rather than every frame (the landscape's
+/// lighting, its lightmap preview): the scene's sun of a realised frame when it is a light of the Scene or the File set,
+/// else the Sun of the Scene set, switched on or not; a light that turns with the camera never.
+NLMISC::CVector worldSunDirection(const SLighting &lighting, const SLightingFrame &frame);
 
 // ---------------------------------------------------------------------------------------------
 

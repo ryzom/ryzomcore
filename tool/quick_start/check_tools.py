@@ -1,9 +1,13 @@
 
 # Checks the Qt tools of the tools build of this root (nl_material_editor, nl_panoply_preview and the others):
-# the tools target is configured with exactly one Qt, its configured tree builds the NeL Material Editor, and the
-# tools terminal (cmd_tools.bat) finds every module they load at run time in the build output, the externals and
-# the system, with nothing copied: the Qt libraries of that one Qt, its platform plugins, and the NeL drivers the
-# editor loads by name. Run it with the Python of the externals after configuring and building the tools:
+# the tools target is configured with exactly one Qt, the one the configuration chooses (the first of
+# Toolchain/Native/Qt that the externals have: Qt 6, else Qt 5), its configured tree builds the NeL Material Editor
+# with that Qt, and the tools terminal (cmd_tools.bat) finds every module they load at run time in the build
+# output, the externals and the system, with nothing copied: the Qt libraries of that one Qt, the plugins it loads
+# (platform, style, image formats, and for Qt 6 the TLS backend of Qt Network), and the modules the editors load by
+# name (the NeL drivers, the object viewer widget of the Georges editor). A program, a module or a folder of
+# QT_PLUGIN_PATH of another Qt fails. Run it with the Python of the externals after configuring and building the
+# tools:
 #   "%RC_PYTHON3_DIR%\python" "%RC_CODE_DIR%\tool\quick_start\check_tools.py" [--debug]
 # --debug checks cmd_tools_debug.bat and the Debug build. Prints what it checked; exit code 1 when a check fails.
 # Nothing is started: the modules are resolved from their import tables the way the Windows loader searches.
@@ -198,6 +202,33 @@ class Loader:
 
 QtModule = re.compile(r"^qt([0-9])[a-z0-9]*\.dll$", re.IGNORECASE)
 
+# The Qt major version of the Qt folders the quick start knows (find_external.py)
+QtFolderMajor = { "qt5": "5", "qt5_static": "5", "qt6": "6", "qt6_static": "6" }
+
+# The major version of the Qt a module is built with, from the Qt core library it imports; None for another module
+def QtMajorOf(path):
+	try:
+		machine, imports = ReadImports(path)
+	except (OSError, ValueError, struct.error):
+		return None
+	for name in imports:
+		m = re.match(r"^qt([0-9])core[d]?\.dll$", name, re.IGNORECASE)
+		if m:
+			return m.group(1)
+	return None
+
+# The plugins a Qt tool loads at run time on Windows, as (folder, name): the platform (the load child of
+# nl_material_editor runs on the offscreen one), and the image formats of the window icon of crash_report (.ico) and
+# of the pictures of the material editor's control endpoint (JPEG)
+QtPlugins = [ ("platforms", "qwindows"), ("platforms", "qoffscreen"), ("imageformats", "qjpeg"), ("imageformats", "qico") ]
+# The style of the native look: the first of these that the Qt has, qmodernwindowsstyle from Qt 6.7 on,
+# qwindowsvistastyle in Qt 5 and up to Qt 6.6
+QtStyles = [ "qmodernwindowsstyle", "qwindowsvistastyle" ]
+# The TLS backends that a program linking Qt Network loads in Qt 6 (https, the reports of crash_report), which Qt 5
+# has in Qt Network: those of these that the Qt has, one at least; the OpenSSL one loads OpenSSL 3 at run time
+QtTlsBackends = { "5": [ ], "6": [ "qschannelbackend", "qopensslbackend" ] }
+QtOpenSslLibraries = [ "libssl-3-x64.dll", "libcrypto-3-x64.dll" ]
+
 # *** the checks ***
 
 print("Root: " + NeLRootDir)
@@ -220,23 +251,44 @@ if os.path.isfile(configureScript):
 			for opt in re.findall(r'"?-D([A-Za-z0-9_]+)=([^"\s]*)"?', line):
 				options[opt[0]] = opt[1]
 	fi.close()
+# The Qt of the tools: the one Qt folder of its prefix, its major version, and the option that turns it on
+qtPrefix = None
+qtMajor = None
 if not options:
 	Fail("no cmake line in " + configureScript + ": run _configure.bat")
 else:
 	qtOn = [ opt for opt in [ "WITH_QT", "WITH_QT5", "WITH_QT6" ] if options.get(opt) == "ON" ]
 	qtDirs = []
 	for dir in tools.get("PrefixPath", []):
-		if len(FilterExternalDirs([ "qt5", "qt5_static", "qt6", "qt6_static" ], [ dir ])) or os.path.isfile(os.path.join(dir, "bin", "QtCore4.dll")):
-			if not dir in qtDirs:
-				qtDirs += [ dir ]
+		names = [ name for name in QtFolderMajor if len(FilterExternalDirs([ name ], [ dir ])) ]
+		if os.path.isfile(os.path.join(dir, "bin", "QtCore4.dll")):
+			names += [ "qt4" ]
+		if names and not (dir, names[0]) in qtDirs:
+			qtDirs += [ (dir, names[0]) ]
 	if options.get("WITH_NEL_TOOLS") != "ON":
 		Fail("the tools target is configured without WITH_NEL_TOOLS: the NeL tools are not built")
 	if len(qtOn) != 1 or len(qtDirs) != 1:
-		Fail("the tools target must be configured with exactly one Qt: options " + (", ".join(qtOn) or "none") + ", Qt prefixes " + (", ".join(qtDirs) or "none"))
+		Fail("the tools target must be configured with exactly one Qt: options " + (", ".join(qtOn) or "none") + ", Qt prefixes " + (", ".join(dir for dir, name in qtDirs) or "none"))
 	elif qtOn[0] == "WITH_QT":
-		Fail("the tools target is configured with Qt 4 (" + qtDirs[0] + "): the NeL Material Editor needs Qt 5 or Qt 6")
+		Fail("the tools target is configured with Qt 4 (" + qtDirs[0][0] + "): the NeL Material Editor needs Qt 5 or Qt 6")
+	elif qtDirs[0][1].endswith("_static"):
+		Fail("the tools target is configured with the static Qt " + qtDirs[0][0] + ": the tools run with the libraries and plugins of a shared Qt (qt6 or qt5 in Toolchain/Native/Qt)")
+	elif qtOn[0] != "WITH_QT" + QtFolderMajor[qtDirs[0][1]]:
+		Fail("the tools target is configured with " + qtOn[0] + " and the Qt prefix " + qtDirs[0][0] + " (Qt " + QtFolderMajor[qtDirs[0][1]] + "): run _configure.bat")
 	else:
-		Ok("the tools target is configured with " + qtOn[0] + " from " + qtDirs[0] + " only")
+		qtPrefix = os.path.normpath(qtDirs[0][0])
+		qtMajor = QtFolderMajor[qtDirs[0][1]]
+		Ok("the tools target is configured with " + qtOn[0] + " from " + qtPrefix + " only")
+		# the Qt the configuration chooses now: the first of its order that the externals of the toolchain have
+		order = NeLConfig["Toolchain"]["Native"].get("Qt", [])
+		toolchain = NeLToolchains.get(tools.get("Toolchain", ""), {})
+		chosen, chosenName = FindQtDir(order, toolchain.get("Prefix", []))
+		if not chosen:
+			Fail("the externals of the toolchain " + tools.get("Toolchain", "") + " have none of the Qt of Toolchain/Native/Qt (" + ", ".join(order) + "), the tools target has " + qtPrefix + ": run _configure.bat")
+		elif os.path.normcase(os.path.normpath(chosen)) != os.path.normcase(qtPrefix):
+			Fail("the tools target is configured with " + qtPrefix + ", the configuration chooses " + chosen + " (the first of Toolchain/Native/Qt: " + ", ".join(order) + "): run _configure.bat, then build the tools (code_build_game_dev.bat)")
+		else:
+			Ok("that is the Qt the configuration chooses, " + chosenName + " (the first of Toolchain/Native/Qt that the externals have: " + ", ".join(order) + ")")
 
 # The configured tree: the same Qt as the cmake line, and the editor among its targets
 cache = {}
@@ -252,7 +304,14 @@ if not cache:
 else:
 	stale = [ opt + "=" + cache.get(opt, "") for opt in [ "WITH_QT", "WITH_QT5", "WITH_QT6", "WITH_NEL_TOOLS" ] if opt in options and cache.get(opt, "OFF") != options[opt] ]
 	if stale:
-		Fail("the tools tree was configured with other options than tools_configure.bat (" + ", ".join(stale) + "): configure it again")
+		Fail("the tools tree was configured with other options than tools_configure.bat (" + ", ".join(stale) + "): run _configure.bat, which configures the tree anew with the Qt of tools_configure.bat, then build the tools (code_build_game_dev.bat)")
+	# the Qt that CMake found for the tree
+	if qtMajor:
+		found = cache.get("Qt" + qtMajor + "Core_DIR", "")
+		if not found or not os.path.normcase(os.path.normpath(found)).startswith(os.path.normcase(qtPrefix) + os.sep):
+			Fail("the tools tree has Qt" + qtMajor + "Core_DIR=" + (found or "(not found)") + ", not the Qt of tools_configure.bat (" + qtPrefix + "): run _configure.bat, which configures the tree anew with that Qt, then build the tools (code_build_game_dev.bat)")
+		else:
+			Ok("the configured tools tree builds with Qt " + qtMajor + " from " + qtPrefix)
 	targets = ""
 	targetsFile = os.path.join(buildDir, "CMakeFiles", "TargetDirectories.txt")
 	if os.path.isfile(targetsFile):
@@ -274,6 +333,24 @@ ApplyBatch(NeLPathScript, env)
 cwd = ApplyBatch(terminal, env)
 path = SplitPath(env.get("PATH", ""))
 print("Terminal: " + terminal + ", starts in " + str(cwd))
+
+# The plugins of the terminal: RC_QT_PLUGIN_DIR of path_config.bat is those of the Qt of the tools, and nothing on
+# QT_PLUGIN_PATH is built with another Qt
+if qtMajor:
+	expectedPlugins = os.path.join(qtPrefix, "plugins")
+	if os.path.normcase(os.path.normpath(env.get("RC_QT_PLUGIN_DIR", "") or ".")) != os.path.normcase(expectedPlugins):
+		Fail(NeLPathScript + " has RC_QT_PLUGIN_DIR=" + env.get("RC_QT_PLUGIN_DIR", "") + ", not the plugins of the Qt of the tools (" + expectedPlugins + "): run _configure.bat")
+	for root in SplitPath(env.get("QT_PLUGIN_PATH", "")):
+		majors = {}
+		for folder, plugin in QtPlugins:
+			for candidate in [ plugin + ".dll", plugin + "d.dll" ]:
+				if os.path.isfile(os.path.join(root, folder, candidate)):
+					major = QtMajorOf(os.path.join(root, folder, candidate))
+					if major and not major in majors:
+						majors[major] = os.path.join(root, folder, candidate)
+		other = [ major for major in majors if major != qtMajor ]
+		if other:
+			Fail("QT_PLUGIN_PATH of the terminal has " + root + ", plugins of Qt " + other[0] + " (" + majors[other[0]] + "), the tools run with Qt " + qtMajor + ": set QT_PLUGIN_PATH to " + expectedPlugins + " only (the terminals take RC_QT_PLUGIN_DIR of .nel\\path_config.bat)")
 
 # Started without arguments, the editor searches the project root upward from the current directory: the
 # nearest folder that contains a .nel directory, with a graphics folder (material_editor/project.h)
@@ -306,7 +383,12 @@ drivers = []
 for option, driver in [ ("WITH_DRIVER_OPENGL", "nel_drv_opengl_win"), ("WITH_DRIVER_OPENGL3", "nel_drv_opengl3_win"), ("WITH_DRIVER_DIRECT3D", "nel_drv_direct3d_win") ]:
 	if options.get(option) == "ON":
 		drivers += [ driver + nelSuffix + ".dll" ]
-plugins = [ os.path.join("platforms", "qwindows" + suffix + ".dll"), os.path.join("platforms", "qoffscreen" + suffix + ".dll"), os.path.join("imageformats", "qjpeg" + suffix + ".dll") ]
+# The modules a program loads by their name, from the tools output: the NeL drivers (NLMISC::CLibrary), and the
+# object viewer widget of the Georges editor, a Qt plugin of the same Qt (QPluginLoader, beside the program)
+loadedByName = {
+	"nl_material_editor.exe": drivers,
+	"georges_editor_qt.exe": [ "object_viewer_widget_qt.dll" ] + drivers
+}
 checked = 0
 for exe in exes:
 	try:
@@ -314,6 +396,7 @@ for exe in exes:
 	except (OSError, ValueError, struct.error):
 		continue
 	isEditor = exe.lower() == "nl_material_editor.exe"
+	byName = loadedByName.get(exe.lower(), [])
 	if not isEditor and not [ name for name in imports if QtModule.match(name) ]:
 		continue
 	checked += 1
@@ -331,16 +414,15 @@ for exe in exes:
 		continue
 	loader = Loader(os.path.dirname(found), cwd or os.path.dirname(found), path)
 	loader.Load(found)
-	# the NeL drivers, loaded by their name (NLMISC::CLibrary)
-	if isEditor:
-		for driver in drivers:
-			driverPath = loader.Find(driver)
-			if not driverPath:
-				Fail(name + ": the driver " + driver + " is found nowhere")
-			else:
-				if os.path.normcase(os.path.dirname(driverPath)) != os.path.normcase(os.path.dirname(found)):
-					Fail(name + ": the driver " + driver + " comes from " + driverPath + ", not from the tools output")
-				loader.Load(driverPath, found)
+	# the modules loaded by their name
+	for module in byName:
+		modulePath = loader.Find(module)
+		if not modulePath:
+			Fail(name + ": " + module + ", which it loads by name, is found nowhere")
+		else:
+			if os.path.normcase(os.path.dirname(modulePath)) != os.path.normcase(os.path.dirname(found)):
+				Fail(name + ": " + module + " comes from " + modulePath + ", not from the tools output")
+			loader.Load(modulePath, found)
 	# one Qt: every Qt library from one folder, of one version
 	qt = {}
 	for module in loader.Loaded:
@@ -356,11 +438,34 @@ for exe in exes:
 			Fail(name + ": no Qt library found")
 		continue
 	major, qtBin = list(qt.keys())[0]
+	# the Qt the tools are configured with: a program of another Qt is left from an earlier build of the tree,
+	# or the terminal finds another Qt first on its PATH
+	if qtMajor and (major != qtMajor or qtBin != os.path.normcase(os.path.join(qtPrefix, "bin"))):
+		Fail(name + ": runs with Qt " + major + " from " + qtBin + ", the tools are configured with Qt " + qtMajor + " from " + qtPrefix + ": a program of an earlier build goes with code_configure_rebuild_all.bat, another Qt on the PATH of the terminal goes from the PATH")
 	# the plugins: QT_PLUGIN_PATH first, then the plugins of the prefix of the Qt libraries
 	pluginRoots = SplitPath(env.get("QT_PLUGIN_PATH", "")) + [ os.path.join(os.path.dirname(qtBin), "plugins") ]
 	if os.path.isfile(os.path.join(os.path.dirname(found), "qt.conf")):
 		Fail(name + ": a qt.conf beside the program changes where its Qt looks for plugins")
 	expectedRoot = os.path.normcase(os.path.join(os.path.dirname(qtBin), "plugins"))
+	plugins = list(QtPlugins)
+	faults = len(Failures)
+	# the style and the TLS backends: those of the known ones that the Qt it runs with has
+	styles = [ style for style in QtStyles if os.path.isfile(os.path.join(expectedRoot, "styles", style + suffix + ".dll")) ]
+	if styles:
+		plugins += [ ("styles", styles[0]) ]
+	else:
+		Fail(name + ": the Qt it runs with has none of the Windows styles " + ", ".join(style + suffix + ".dll" for style in QtStyles) + " in " + os.path.join(expectedRoot, "styles") + ": the tools would have the plain look")
+	if QtTlsBackends.get(major) and [ module for module in loader.Loaded if re.match(r"^qt[0-9]network[d]?\.dll$", module, re.IGNORECASE) ]:
+		backends = [ backend for backend in QtTlsBackends[major] if os.path.isfile(os.path.join(expectedRoot, "tls", backend + suffix + ".dll")) ]
+		if not backends:
+			Fail(name + ": links Qt Network, and the Qt it runs with has none of the TLS backends " + ", ".join(backend + suffix + ".dll" for backend in QtTlsBackends[major]) + " in " + os.path.join(expectedRoot, "tls") + ": https fails")
+		plugins += [ ("tls", backend) for backend in backends ]
+		if backends == [ "qopensslbackend" ]:
+			for library in QtOpenSslLibraries:
+				if not loader.Find(library):
+					Fail(name + ": the TLS backend of its Qt is the OpenSSL one, which loads " + library + ", and the terminal finds it nowhere")
+	plugins = [ os.path.join(folder, plugin + suffix + ".dll") for folder, plugin in plugins ]
+	foreign = []
 	for plugin in plugins:
 		pluginPath = None
 		for root in pluginRoots:
@@ -370,13 +475,15 @@ for exe in exes:
 		if not pluginPath:
 			Fail(name + ": the Qt plugin " + plugin + " is in none of " + ", ".join(pluginRoots))
 		elif os.path.normcase(os.path.dirname(os.path.dirname(pluginPath))) != expectedRoot:
-			Fail(name + ": the Qt plugin " + pluginPath + " is not one of the Qt the program runs with (" + qtBin + ")")
+			foreign += [ pluginPath ]
 		else:
 			loader.Load(pluginPath, found)
+	if foreign:
+		Fail(name + ": the Qt plugins it finds first are not those of the Qt it runs with (" + qtBin + "): " + ", ".join(foreign))
 	for missing in loader.Missing:
 		Fail(name + ": " + missing)
-	if not loader.Missing:
-		Ok(name + ": " + str(len(loader.Loaded)) + " modules found, Qt " + major + " from " + qtBin + (", drivers " + ", ".join(drivers) if isEditor else ""))
+	if not loader.Missing and len(Failures) == faults:
+		Ok(name + ": " + str(len(loader.Loaded)) + " modules found, Qt " + major + " from " + qtBin + (", loads " + ", ".join(byName) if byName else ""))
 if not checked:
 	Fail("no program of " + outputDir + " links Qt")
 

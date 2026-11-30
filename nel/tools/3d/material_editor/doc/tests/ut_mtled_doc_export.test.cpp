@@ -481,14 +481,15 @@ TEST(CUTMtledDocExport, theShapeOptionsAreReadFromProcessPy)
 	    "process.py", o);
 	EXPECT_TRUE(o.ExportLighting);
 	EXPECT_FALSE(o.Shadow);
-	EXPECT_EQ(1, o.LightingLimit) << "a value the reader does not understand keeps the one before";
+	EXPECT_EQ(0, o.LightingLimit) << "the last assignment is what Python gives: one the reader does not follow is said, and the tool's default stays";
 	EXPECT_EQ("0.5", o.LumelSize.toStdString());
 	EXPECT_EQ(4, o.Oversampling) << "the last assignment wins, as Python runs the file";
 	EXPECT_TRUE(o.LightmapLog);
 	ASSERT_EQ(1, o.Notes.size());
-	EXPECT_NE(-1, o.Notes[0].indexOf("Line 10"));
+	EXPECT_NE(-1, o.Notes[0].indexOf("Line 10")) << o.Notes[0].toStdString();
+	EXPECT_NE(-1, o.Notes[0].indexOf("SomeName")) << o.Notes[0].toStdString();
 	const QStringList a = lightmapperArguments(o);
-	EXPECT_EQ("--lumel-size 0.5 --oversampling 4 --no-shadow --lighting-limit 1 --lightmap-log", a.join(' ').toStdString());
+	EXPECT_EQ("--lumel-size 0.5 --oversampling 4 --no-shadow --lightmap-log", a.join(' ').toStdString());
 	EXPECT_TRUE(lightmapperArguments(SShapeOptions()).isEmpty()) << "the tool's defaults are not given";
 }
 
@@ -1014,6 +1015,49 @@ TEST_F(CUTMtledDocExportCorpus, aFileWithPacsPrimitives)
 	EXPECT_TRUE(has("pacs_prim/tr_asc_1porte.pacs_prim"));
 	compare("stuff/tryker/decors/vegetations/tr_asc_1porte.max", true, "doc_export_pacs_lm");
 }
+
+#ifdef NL_MTLED_WITH_MAX
+TEST(CUTMtledDocExport, aBrickWhoseNameCannotNameItsFilesGivesNoZone)
+{
+	// a special brick of the corpus under the name of a device of Windows ('con.zone'): the zone exporter's library refuses
+	// the brick, so the Scene panel shows no zone of it, the plan runs no zone step, and the tool writes nothing
+	const std::string graphics = graphicsDir();
+	if (graphics.empty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	if (!QFileInfo(exportToolPath("pipeline_max_export_zone")).isFile())
+		GTEST_SKIP() << "the zone exporter is not built beside the test";
+	std::string bytes;
+	if (!readFileBytes(graphics + "landscape/ligo/jungle/max/zonespecial-cj_9be.max", bytes))
+		GTEST_SKIP() << "zonespecial-cj_9be.max is not in the graphics checkout";
+	CScratchProject project("doc_export_brick_name");
+	const QString file = QString::fromStdString(project.write("landscape/ligo/jungle/max/zonespecial-con.max", bytes));
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	CDocument *doc = session.open(file, OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	bool said = false;
+	for (const SProblem &p : doc->messages())
+		said = said || p.Text.contains("the brick 'con' cannot name its files");
+	EXPECT_TRUE(said) << "the load says why the patch gives no zone";
+	SExportContent content;
+	QString error;
+	ASSERT_TRUE(exportContentOf(*doc, content, error)) << error.toStdString();
+	EXPECT_TRUE(content.PatchNodes);
+	EXPECT_FALSE(content.Patch);
+	SExportPlan plan;
+	ASSERT_TRUE(planSceneExport(content, false, plan, error)) << error.toStdString();
+	EXPECT_FALSE(stepOf(plan, "zone"));
+	ASSERT_TRUE(kindOf(plan, "zone"));
+	EXPECT_NE(-1, kindOf(plan, "zone")->Reason.indexOf("No patch of the scene gives a zone")) << kindOf(plan, "zone")->Reason.toStdString();
+	// the tool, given the file all the same
+	const QString out = QString::fromStdString(project.scratch().mkdir("out"));
+	QString output;
+	EXPECT_EQ(1, runTool("pipeline_max_export_zone", QStringList() << "--ligo" << QDir::toNativeSeparators(out) << QDir::toNativeSeparators(file), QString::fromStdString(project.scratch().mkdir("cwd")), output))
+	    << output.toStdString();
+	EXPECT_NE(-1, output.indexOf("the brick 'con' cannot name its files")) << output.toStdString();
+	EXPECT_TRUE(filesOf(out).empty());
+}
+#endif
 
 TEST_F(CUTMtledDocExportCorpus, aLigoZone)
 {

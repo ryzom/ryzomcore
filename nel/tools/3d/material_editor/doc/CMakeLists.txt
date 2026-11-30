@@ -18,6 +18,8 @@ SET(NL_MATERIAL_EDITOR_DOC_SOURCES
   gltf_files.h
   material_node.cpp
   material_node.h
+  panoply.cpp
+  panoply.h
   param_diff.cpp
   param_diff.h
   probe.cpp
@@ -39,7 +41,7 @@ SET(NL_MATERIAL_EDITOR_DOC_SOURCES
   workspace.cpp
   workspace.h
 )
-SET(NL_MATERIAL_EDITOR_DOC_LIBS nel_material nel_gltf NeL::misc NeL::3d NeL::pipeline Qt::Core Qt::Gui)
+SET(NL_MATERIAL_EDITOR_DOC_LIBS nel_material nel_gltf nel_panoply NeL::misc NeL::3d NeL::pipeline Qt::Core Qt::Gui)
 IF(QT_VERSION_MAJOR EQUAL 5)
   LIST(APPEND NL_MATERIAL_EDITOR_DOC_LIBS Qt::Widgets)
 ENDIF()
@@ -51,6 +53,8 @@ IF(TARGET pipeline_max AND TARGET pipeline_max_export_common)
   LIST(APPEND NL_MATERIAL_EDITOR_DOC_SOURCES
     backend_max.cpp
     backend_max.h
+    landscape.cpp
+    landscape.h
     max_writer.cpp
     max_writer.h
     ${_SHP}/scene_lib.cpp
@@ -66,7 +70,7 @@ IF(TARGET pipeline_max AND TARGET pipeline_max_export_common)
     ${_SHP}/material_scene.cpp
     ${_SHP}/max_shape_build.cpp
   )
-  LIST(APPEND NL_MATERIAL_EDITOR_DOC_LIBS pipeline_max pipeline_max_export_common)
+  LIST(APPEND NL_MATERIAL_EDITOR_DOC_LIBS pipeline_max_export_zone_lib pipeline_max pipeline_max_export_common NeL::ligo)
   LIST(APPEND NL_MATERIAL_EDITOR_DOC_DEFINITIONS NL_MTLED_WITH_MAX)
 ENDIF()
 

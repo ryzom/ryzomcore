@@ -44,6 +44,12 @@
 #include "../../nel_gltf/gltf_json_patch.h"
 #include "../../nel_gltf/json_value.h"
 
+#ifdef NL_MTLED_WITH_MAX
+#include "landscape.h"
+
+#include "../../pipeline_max_export_zone/zone_export.h"
+#endif
+
 namespace NLMTLDOC {
 
 namespace {
@@ -64,12 +70,17 @@ QString pathKey(const QString &path)
 #endif
 }
 
-/// A ligo brick by the protocol of the ligo process: its file name starts with zonematerial-, zonetransition- or
-/// zonespecial-.
+/// A ligo brick by the protocol of the ligo process, as the zone exporter's library reads the file name
+/// (MAXZONE::ligoProtocol: zonematerial-<a>-<b>, zonetransition-<a>-<b>-<c>, zonespecial-<a>), the reading the
+/// document's zones and the Scene panel follow.
 bool isLigoFile(const QString &file)
 {
-	const QString name = QFileInfo(file).fileName().toLower();
-	return name.startsWith("zonematerial-") || name.startsWith("zonetransition-") || name.startsWith("zonespecial-");
+#ifdef NL_MTLED_WITH_MAX
+	return MAXZONE::ligoProtocol(QFileInfo(file).completeBaseName().toUtf8().constData()) != MAXZONE::LigoNone;
+#else
+	(void)file;
+	return false;
+#endif
 }
 
 /// The folders below the graphics folder's sfx that hold particle systems, for the instance group tool (it checks
@@ -107,15 +118,6 @@ SExportKind kind(const QString &id, const QString &title, bool runs, const QStri
 	k.Runs = runs;
 	k.Reason = reason;
 	return k;
-}
-
-/// A value of a process.py assignment: the text of a string literal, else the text as written.
-QString literalValue(const QString &text)
-{
-	const QString t = text.trimmed();
-	if (t.size() >= 2 && ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith('\'') && t.endsWith('\''))))
-		return t.mid(1, t.size() - 2);
-	return t;
 }
 
 /// The text in lower case as the tools put a name in lower case (ASCII letters only).
@@ -309,59 +311,64 @@ bool exportContentOf(const CDocument &document, SExportContent &content, QString
 		content.Collision = content.Collision || (n->Export & ExportCollision) != 0;
 		content.Pacs = content.Pacs || (n->Export & ExportPacs) != 0;
 		content.InstanceGroup = content.InstanceGroup || (n->Export & ExportInstanceGroup) != 0;
-		content.Patch = content.Patch || n->Kind == SceneNodePatch || (n->Export & ExportZone) != 0;
+		// a zone the export writes, as the document read the zones with the zone exporter's library (the Scene panel says
+		// what it makes of each patch)
+		content.Patch = content.Patch || (n->Export & ExportZone) != 0;
+		content.PatchNodes = content.PatchNodes || n->Kind == SceneNodePatch;
 	}
 	return true;
 }
 
 void parseShapeOptions(const QByteArray &bytes, const QString &file, SShapeOptions &options)
 {
-	static const QRegularExpression assignment("^\\s*(ShapeExportOpt\\w+)\\s*=\\s*(.*?)\\s*(#.*)?$");
-	const QStringList lines = QString::fromUtf8(bytes).split('\n');
-	for (int i = 0; i < lines.size(); ++i)
+	// the reader of the build workspace, within its bounds: a plain literal is taken, nothing else is guessed
+	SWorkspaceProcess process;
+	QString error;
+	if (!parseWorkspaceProcess(bytes, process, error))
+		options.Notes << QString("'%1' is not read to its end (%2): the shape options it sets after that are not known.").arg(native(file), error);
+	// each option and where it goes: a switch, a whole number, a number kept as written
+	const struct
 	{
-		QString line = lines[i];
-		if (line.endsWith('\r'))
-			line.chop(1);
-		const QRegularExpressionMatch m = assignment.match(line);
-		if (!m.hasMatch())
+		const char *Name;
+		bool *Switch;
+		int *Whole;
+		QString *Written;
+	} s_Options[] = {
+		{ "ShapeExportOptExportLighting", &options.ExportLighting, nullptr, nullptr },
+		{ "ShapeExportOptShadow", &options.Shadow, nullptr, nullptr },
+		{ "ShapeExportOptLightmapLog", &options.LightmapLog, nullptr, nullptr },
+		{ "ShapeExportOptLightingLimit", nullptr, &options.LightingLimit, nullptr },
+		{ "ShapeExportOptOversampling", nullptr, &options.Oversampling, nullptr },
+		{ "ShapeExportOptLumelSize", nullptr, nullptr, &options.LumelSize },
+	};
+	for (const auto &o : s_Options)
+	{
+		const std::map<QString, SWorkspaceValue>::const_iterator it = process.Values.find(o.Name);
+		if (it == process.Values.end())
 			continue;
-		const QString name = m.captured(1);
-		const QString value = literalValue(m.captured(2));
-		bool ok = true;
-		if (name == "ShapeExportOptExportLighting")
-			ok = parseSwitch(value, options.ExportLighting);
-		else if (name == "ShapeExportOptShadow")
-			ok = parseSwitch(value, options.Shadow);
-		else if (name == "ShapeExportOptLightmapLog")
-			ok = parseSwitch(value, options.LightmapLog);
-		else if (name == "ShapeExportOptLightingLimit")
+		const SWorkspaceValue &v = it->second;
+		const bool literal = v.Kind == SWorkspaceValue::String || v.Kind == SWorkspaceValue::Number;
+		bool ok = literal;
+		if (ok && o.Switch)
 		{
-			const int v = value.toInt(&ok);
-			if (ok)
-				options.LightingLimit = v;
+			ok = parseSwitch(v.Text, *o.Switch);
 		}
-		else if (name == "ShapeExportOptOversampling")
+		else if (ok && o.Whole)
 		{
-			const int v = value.toInt(&ok);
+			const int value = v.Text.toInt(&ok);
 			if (ok)
-				options.Oversampling = v;
+				*o.Whole = value;
 		}
-		else if (name == "ShapeExportOptLumelSize")
+		else if (ok && o.Written)
 		{
-			value.toFloat(&ok);
+			v.Text.toFloat(&ok);
 			if (ok)
-				options.LumelSize = value;
-		}
-		else
-		{
-			// ShapeExportOpt8BitsLightmap and the like: not an option of the shape export
-			continue;
+				*o.Written = v.Text;
 		}
 		if (!ok)
-			options.Notes << QString("Line %1 of '%2' gives %3 a value the editor does not read (%4): the export keeps %5.")
-			                     .arg(i + 1)
-			                     .arg(native(file), name, m.captured(2).trimmed(), QString("the value before it"));
+			options.Notes << QString("Line %1 of '%2' gives %3 what the editor does not read (%4): the export uses the tools' default for it.")
+			                     .arg(v.Line)
+			                     .arg(native(file), QLatin1String(o.Name), literal ? QString("'%1'").arg(v.Text) : v.Reason);
 	}
 }
 
@@ -413,7 +420,8 @@ SShapeOptions shapeOptionsFor(const QString &file, const QString &root, const QS
 		options.File.clear();
 		return options;
 	}
-	parseShapeOptions(process.read(1024 * 1024), options.File, options);
+	// one byte past the reader's bound, which it then refuses with the reason
+	parseShapeOptions(process.read(WorkspaceFileBytes + 1), options.File, options);
 	if (!projects.isEmpty())
 		options.Notes << QString("The projects %1 export the folder too: the options of '%2' are used.").arg(projects.join(", "), first->Name);
 	return options;
@@ -751,9 +759,9 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 		zone.Tool = "pipeline_max_export_zone";
 		if (ligo)
 		{
-			// the tile bank of the ecosystem, for the bricks with symmetry or rotation
-			QString expected;
-			const QString bank = ligoTileBank(content, &expected);
+			// the tile bank of the ecosystem, for the bricks with symmetry or rotation (the one the view draws the zones with)
+			QString problem;
+			const QString bank = ligoTileBank(content, &problem);
 			zone.Arguments << "--ligo" << "{stage:ligo}";
 			if (!bank.isEmpty())
 			{
@@ -762,7 +770,7 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 			}
 			else
 			{
-				plan.Notes << QString("No tile bank of the ecosystem of this brick (looked for '%1'): a brick with symmetry or rotation is not exported.").arg(expected);
+				plan.Notes << QString("No tile bank for this brick, so a brick with symmetry or rotation is not exported: %1").arg(problem);
 			}
 			zone.Arguments << "{source}";
 			zone.Outputs.push_back(output("ligo/zones", "zone", QStringList() << "zone"));
@@ -783,8 +791,9 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 	}
 	else
 	{
-		plan.Kinds.push_back(kind("zone", "Zones", false, "The scene has no patch mesh."));
-		plan.Kinds.push_back(kind("zoneligo", "Ligo zones", false, "The scene has no patch mesh."));
+		const QString why = content.PatchNodes ? QString("No patch of the scene gives a zone: the Scene panel says why for each one.") : QString("The scene has no patch mesh.");
+		plan.Kinds.push_back(kind("zone", "Zones", false, why));
+		plan.Kinds.push_back(kind("zoneligo", "Ligo zones", false, why));
 	}
 
 	if (lightmaps && lighting)
@@ -900,17 +909,19 @@ QString exportResultText(const QString &source, const SExportPlan &plan, const S
 	return lines.join('\n');
 }
 
-QString ligoTileBank(const SExportContent &content, QString *expected)
+QString ligoTileBank(const SExportContent &content, QString *problem)
 {
-	// landscape/ligo/<ecosystem>/max/<brick>.max
-	static const QRegularExpression ecosystem("/landscape/ligo/([^/]+)/max/[^/]+$", QRegularExpression::CaseInsensitiveOption);
-	const QRegularExpressionMatch m = ecosystem.match(QDir::fromNativeSeparators(content.File));
-	const QString eco = m.hasMatch() ? m.captured(1) : QString();
-	const QString relative = eco.isEmpty() ? QString("landscape/_texture_tiles/<ecosystem>/<ecosystem>.bank") : QString("landscape/_texture_tiles/%1/%1.bank").arg(eco);
-	if (expected)
-		*expected = relative;
-	const QString bank = content.Graphics + "/" + relative;
-	return !eco.isEmpty() && QFileInfo(bank).isFile() ? bank : QString();
+#ifdef NL_MTLED_WITH_MAX
+	// the bank the document draws the zones with (doc/landscape.h)
+	const SZoneBankPlace place = findZoneBank(QDir::cleanPath(content.Graphics), QDir::cleanPath(QDir::fromNativeSeparators(content.File)));
+	if (problem)
+		*problem = place.Problem;
+	return place.Path;
+#else
+	if (problem)
+		*problem = "this build of the editor reads no .max files.";
+	return QString();
+#endif
 }
 
 std::vector<SToolStep> gltfConverterSteps(const SExportContent &content)

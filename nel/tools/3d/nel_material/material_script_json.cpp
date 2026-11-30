@@ -623,7 +623,7 @@ void importFromBuiltMaterial(const CMaterial &material, const std::string &name,
 	{
 	case CMaterial::Normal:
 		shaderType = ShaderNormal;
-		undetermined.push_back("iShaderType: a Normal material may have been a Water sub-material, or a LightMap material built without lighting");
+		undetermined.push_back("Shaders Type: Normal as stored, but the material may have been a Water sub-material or a LightMap material");
 		break;
 	case CMaterial::Bump: shaderType = ShaderBump; break;
 	case CMaterial::UserColor: shaderType = ShaderUserColor; break;
@@ -632,7 +632,7 @@ void importFromBuiltMaterial(const CMaterial &material, const std::string &name,
 	case CMaterial::PerPixelLighting: shaderType = ShaderPerPixelLighting; break;
 	case CMaterial::PerPixelLightingNoSpec: shaderType = ShaderPerPixelLightingNoSpec; break;
 	default:
-		undetermined.push_back("iShaderType: the built shader has no NeL Material shader type, Normal is used");
+		undetermined.push_back("Shaders Type: the stored shader is not one of the NeL Material's, Normal is shown");
 		break;
 	}
 	applyShaderType(params, shaderType);
@@ -640,20 +640,20 @@ void importFromBuiltMaterial(const CMaterial &material, const std::string &name,
 
 	// Light
 	if (lightmap)
-		undetermined.push_back("bUnlighted: the LightMap shader always builds unlit");
+		undetermined.push_back("Unlighted: not stored for a LightMap material, which is always unlit");
 	else
 		params.bUnlighted = !m.isLighted();
 	params.bStainedGlassWindow = m.getStainedGlassWindow();
 	if (m.isLighted())
 		params.bColorVertex = m.isLightedVertexColor();
 	else
-		undetermined.push_back("bColorVertex: an unlit material keeps no color vertex flag (it only selects the mesh's vertex colors)");
+		undetermined.push_back("Color Vertex: not stored for an unlit material");
 
 	// Alpha and Z
 	params.bAlphaBlend = m.getBlend();
 	params.bAlphaTest = m.getAlphaTest();
 	if (lightmap)
-		undetermined.push_back("iBlendSrcFunc, iBlendDestFunc: the LightMap shader forces Source Alpha / Inverse Source Alpha");
+		undetermined.push_back("Blend Source, Blend Destination: not stored for a LightMap material, which always blends with Source Alpha and Inverse Source Alpha");
 	else
 	{
 		params.iBlendSrcFunc = (sint32)m.getSrcBlend() + 1;
@@ -663,14 +663,14 @@ void importFromBuiltMaterial(const CMaterial &material, const std::string &name,
 	if (params.bAlphaBlend)
 	{
 		params.bForceZWrite = m.getZWrite();
-		undetermined.push_back("bForceNoZWrite: a blended material only stores Force ZWrite");
+		undetermined.push_back("Force No ZWrite: not stored for a material with Alpha Blend, which stores Force ZWrite only");
 	}
 	else
 	{
 		params.bForceNoZWrite = !m.getZWrite();
-		undetermined.push_back("bForceZWrite: a material without blending only stores Force No ZWrite");
+		undetermined.push_back("Force ZWrite: not stored for a material without Alpha Blend, which stores Force No ZWrite only");
 	}
-	undetermined.push_back("bAlphaVertex, iAlphaVertexChannel: mesh-side, not in the built material");
+	undetermined.push_back("Alpha Vertex, Alpha Vertex Channel: part of the mesh, not stored with the material");
 
 	// Colours (8 bits per channel)
 	CRGBA diffuse = m.isLighted() ? m.getDiffuse() : m.getColor();
@@ -682,14 +682,14 @@ void importFromBuiltMaterial(const CMaterial &material, const std::string &name,
 	{
 		params.bUseSelfIllumColor = true;
 		params.cSelfIllumColor = colorFrom8(emissive);
-		undetermined.push_back("bUseSelfIllumColor, pSelfIllumAmount: only the resulting self illumination color is stored, imported as a color");
+		undetermined.push_back("Self Illum: only the resulting color is stored, shown as Use Color with that color");
 	}
 	CRGBA specular = m.getSpecular();
 	if (specular.R || specular.G || specular.B)
 	{
 		params.cSpecular = colorFrom8(specular);
 		params.pSpecularLevel = 1.f;
-		undetermined.push_back("cSpecular, pSpecularLevel: only their product is stored, imported as the color at level 100 %");
+		undetermined.push_back("Specular, Level: only their product is stored, shown as that color at level 100");
 	}
 	else
 	{
@@ -701,7 +701,7 @@ void importFromBuiltMaterial(const CMaterial &material, const std::string &name,
 	if (shaderType == ShaderUserColor)
 		params.cUserColor = colorFrom8(m.getUserColor());
 	else
-		undetermined.push_back("cUserColor: only a UserColor material stores it");
+		undetermined.push_back("User Color: only stored for a UserColor material");
 	params.bTwoSided = m.getDoubleSided();
 
 	// Textures
@@ -724,7 +724,7 @@ void importFromBuiltMaterial(const CMaterial &material, const std::string &name,
 		}
 		if (!texMapFromTexture(tex, slot, !specularCube))
 		{
-			undetermined.push_back(std::string("stage texture of class ") + tex->getClassName() + " is not a texmap the NeL Material builds");
+			undetermined.push_back(std::string("a stored texture of the kind ") + tex->getClassName() + " is not one a texture slot of the NeL Material holds: the slot is left empty");
 			continue;
 		}
 		slot.Enabled = true;
@@ -750,19 +750,19 @@ void importFromBuiltMaterial(const CMaterial &material, const std::string &name,
 			slot.UOffset = rp.x;
 			slot.VOffset = rp.y;
 			char buf[96];
-			snprintf(buf, sizeof(buf), "tTexture_%u placement: U and V angles are imported as 0, a negative tiling as positive", i + 1);
+			snprintf(buf, sizeof(buf), "Texture %u placement: the U and V angles are shown as 0, a negative tiling as positive", i + 1);
 			undetermined.push_back(buf);
 		}
 		else
 		{
 			char buf[96];
-			snprintf(buf, sizeof(buf), "tTexture_%u placement: offsets, tiling and angles are only stored with a texture matrix", i + 1);
+			snprintf(buf, sizeof(buf), "Texture %u placement: offset, tiling and angles are only stored with Export texture matrix", i + 1);
 			undetermined.push_back(buf);
 		}
 	}
 	params.bExportTextureMatrix = anyUserTexMat;
-	undetermined.push_back("map channels, crop and U/V angles of the texmaps: baked into the mesh UVs, not in the built material");
-	undetermined.push_back("texmap names and texture directories: the built material keeps the bare file names");
+	undetermined.push_back("Map Channel, Crop and the U and V angles of the textures: part of the mesh UVs, not stored with the material");
+	undetermined.push_back("Map names and texture folders: only the file names of the textures are stored");
 
 	// Combiner (Normal shader only)
 	if (shaderType == ShaderNormal)
@@ -804,18 +804,18 @@ void importFromBuiltMaterial(const CMaterial &material, const std::string &name,
 			st.iConstantAlpha = env.ConstantColor.A;
 			st.iTextureShader = texAddr ? (sint32)m._TexAddrMode[s] + 2 : 1;
 		}
-		undetermined.push_back("iRgbBlendSource_N, iAlphaBlendSource_N: only stored when the operation is Alpha Blend");
+		undetermined.push_back("Blend Source of the NeL Slots: only stored when the Operation is Alpha Blend");
 		if (texAddr)
-			undetermined.push_back("iTextureShader_N: a stage on Disable builds as TextureOff once another stage has a texture shader");
+			undetermined.push_back("Texture Shader: a NeL Slot on Disable is stored as TextureOff when another slot has a texture shader");
 	}
 	else
 	{
-		undetermined.push_back("slot1..slot4 combiner: only a Normal material stores it");
+		undetermined.push_back("NeL Slot 1 to 4: only stored for a Normal material");
 	}
 
-	undetermined.push_back("iLightMapChannel: mesh-side, not in the built material");
-	undetermined.push_back("water parameters: a water material builds a water shape, not a material");
-	undetermined.push_back("iShader: the Setup Stage choice is not exported");
+	undetermined.push_back("Lightmap Texture Channel: part of the mesh, not stored with the material");
+	undetermined.push_back("Water: the water parameters are stored with the water shape, not with the material");
+	undetermined.push_back("Setup Stage: not exported");
 }
 
 } /* namespace NLMTL */

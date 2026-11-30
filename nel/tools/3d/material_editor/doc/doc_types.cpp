@@ -29,6 +29,8 @@
 #include <QDateTime>
 #include <QFileInfo>
 
+#include <nel/misc/common.h>
+
 namespace NLMTLDOC {
 
 SFileStamp SFileStamp::of(const QString &path)
@@ -42,6 +44,27 @@ SFileStamp SFileStamp::of(const QString &path)
 	stamp.Modified = info.lastModified().toMSecsSinceEpoch();
 	stamp.Writable = info.isWritable();
 	return stamp;
+}
+
+std::string paramLabel(const NLMTL::CParamKey &key)
+{
+	using namespace NLMTL;
+	if (key.isTexField())
+		return texFieldInfo(key.Field).Label + " of texture slot " + NLMISC::toString(paramInfo(key.Param).Slot + 1);
+	const CParamInfo &info = paramInfo(key.Param);
+	std::string label = info.Label;
+	if (label.empty())
+		return info.Name;
+	const bool combiner = info.Rollout == RolloutSlot1 || info.Rollout == RolloutSlot2 || info.Rollout == RolloutSlot3 || info.Rollout == RolloutSlot4;
+	if (!info.RowLabel.empty())
+		label = info.RowLabel + " " + label;
+	else if (!info.Group.empty() && combiner)
+		label = info.Group + " " + label;
+	if (info.Type == ParamColor && !QString::fromUtf8(label.c_str()).endsWith("Color", Qt::CaseInsensitive))
+		label += " color";
+	if (combiner)
+		label += " of NeL Slot " + NLMISC::toString(info.Slot + 1);
+	return label;
 }
 
 } /* namespace NLMTLDOC */

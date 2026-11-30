@@ -74,13 +74,15 @@ struct SExportContent
 	/// the .max file in lower case).
 	QString LightmapSceneName;
 	/// What the scene of a .max file holds (SSceneNode): a node Bip01 at its top, one anywhere, nodes of the
-	/// collision process, PACS primitives, nodes in an instance group, patch meshes.
+	/// collision process, PACS primitives, nodes in an instance group, a patch the zone export writes a zone of
+	/// (ExportZone, as the document read its zones with the zone exporter's library), patch meshes at all.
 	bool Bip01AtTop = false;
 	bool Bip01 = false;
 	bool Collision = false;
 	bool Pacs = false;
 	bool InstanceGroup = false;
 	bool Patch = false;
+	bool PatchNodes = false;
 	/// The names the tools would name files after and cannot (NLMISC::CFile::isUsableFileName), each with its reason, in
 	/// words: the objects of the shapes and the instance groups of a .max file, the objects and the entries of the NeL
 	/// data of a converted glTF. The export refuses the scene while there is one.
@@ -167,10 +169,10 @@ QString exportFolderOf(const QString &kind);
 /// are named by their folder names.
 QString exportResultText(const QString &source, const SExportPlan &plan, const SToolJobResult &result, const QString &folder, const QStringList &leftovers);
 
-/// The tile bank of the ecosystem of a ligo brick ('landscape/_texture_tiles/<ecosystem>/<ecosystem>.bank' of the graphics
-/// folder, for a file of 'landscape/ligo/<ecosystem>/max'), when it is there; empty otherwise. expected receives the file
-/// looked for (or the pattern when the file is no brick of an ecosystem folder).
-QString ligoTileBank(const SExportContent &content, QString *expected = nullptr);
+/// The tile bank of the ecosystem of a ligo brick, the one the document draws its zones with (findZoneBank:
+/// 'landscape/_texture_tiles/<ecosystem>/<ecosystem>.bank' of the graphics folder, for a file of
+/// 'landscape/ligo/<ecosystem>/max'), when it is there; empty otherwise, problem saying what was looked for.
+QString ligoTileBank(const SExportContent &content, QString *problem = nullptr);
 
 /// Save As glTF of a .max file: the step of the converter (pipeline_max_export_gltf), with the arguments the export plan
 /// gives the tools for the same file: the project's graphics folder as its database root, the particle system folders for

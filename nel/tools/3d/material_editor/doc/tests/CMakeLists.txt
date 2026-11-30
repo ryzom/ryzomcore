@@ -18,6 +18,7 @@ add_test_executable(nl_material_editor_doc_test
   ut_mtled_doc_infile.test.cpp
   ut_mtled_doc_max.test.cpp
   ut_mtled_doc_max_save.test.cpp
+  ut_mtled_doc_panoply.test.cpp
   ut_mtled_doc_probe.it.cpp
   ut_mtled_doc_property.test.cpp
   ut_mtled_doc_scene.test.cpp
@@ -26,6 +27,7 @@ add_test_executable(nl_material_editor_doc_test
   ut_mtled_doc_sidecar.test.cpp
   ut_mtled_doc_user_folders.test.cpp
   ut_mtled_doc_workspace.test.cpp
+  ut_mtled_doc_zones.test.cpp
 )
 target_link_libraries(nl_material_editor_doc_test
   PRIVATE
@@ -68,6 +70,11 @@ IF(TARGET pipeline_max_export_shape)
   add_dependencies(nl_material_editor_doc_test pipeline_max_export_shape)
   target_compile_definitions(nl_material_editor_doc_test PRIVATE MTLED_SHAPE_EXPORT_EXE="$<TARGET_FILE:pipeline_max_export_shape>")
 ENDIF()
+# The zone tests compare the zones of a document with the zone exporter's files
+IF(TARGET pipeline_max_export_zone)
+  add_dependencies(nl_material_editor_doc_test pipeline_max_export_zone)
+  target_compile_definitions(nl_material_editor_doc_test PRIVATE MTLED_ZONE_EXPORT_EXE="$<TARGET_FILE:pipeline_max_export_zone>")
+ENDIF()
 IF(TARGET mesh_utils)
   target_compile_definitions(nl_material_editor_doc_test PRIVATE NL_MTLED_WITH_ASSIMP)
 ENDIF()
@@ -79,4 +86,9 @@ FOREACH(MTLED_TOOL pipeline_max_export_skel pipeline_max_export_anim pipeline_ma
     add_dependencies(nl_material_editor_doc_test ${MTLED_TOOL})
   ENDIF()
 ENDFOREACH()
+# The panoply variants are compared with panoply_maker's files (built with squish; without it that test is skipped)
+IF(TARGET panoply_maker)
+  add_dependencies(nl_material_editor_doc_test panoply_maker)
+  target_compile_definitions(nl_material_editor_doc_test PRIVATE MTLED_PANOPLY_MAKER_EXE="$<TARGET_FILE:panoply_maker>")
+ENDIF()
 set_tests_properties(nl_material_editor_doc_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;NL_REPORT_TOOL=0;NL_MTLED_USER_DIR=${CMAKE_CURRENT_BINARY_DIR}/user_folder;NEL_CTRL_REGISTRY=${CMAKE_CURRENT_BINARY_DIR}/registry")

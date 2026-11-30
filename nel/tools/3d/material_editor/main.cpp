@@ -36,6 +36,7 @@
 #include "command_line.h"
 #include "ctrl/editor_ctrl.h"
 #include "doc/probe.h"
+#include "viewport/zone_light_preview.h"
 #include "doc/session.h"
 #include "doc/user_folders.h"
 #include "editor_app.h"
@@ -104,6 +105,7 @@ int writeIcons(const QString &directory)
 /// The caches keep their bounds: what is too old, then the oldest past their size, go at each start (in the log).
 void evictCaches()
 {
+	evictZoneLightCache();
 	const QDateTime now = QDateTime::currentDateTime();
 	const struct
 	{
@@ -191,6 +193,11 @@ int main(int argc, char *argv[])
 	}
 	if (!commandLine.WriteIcon.isEmpty())
 		return writeIcons(commandLine.WriteIcon);
+	if (!commandLine.ZoneLight.isEmpty())
+	{
+		// the child process that lights the zones of the lightmap preview (viewport/zone_light_preview.h)
+		return runZoneLightChild(commandLine.ZoneLight);
+	}
 	if (!commandLine.Probe.isEmpty())
 	{
 		// the child process that loads a file for the editor (doc/probe.h); it writes no log (the first

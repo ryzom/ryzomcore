@@ -1,0 +1,468 @@
+/**
+ * \file ut_mtled_zones.it.cpp
+ * \brief The .max scenes with patch meshes: they open, their zones show as landscape, lit and lightmapped.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include "integration_support.h"
+
+#include "doc/document.h"
+#include "ui/edit_interfaces.h"
+#include "ui/lighting_controller.h"
+#include "ui/session_controller.h"
+#include "viewport/scene_binding.h"
+#include "ui/main_window.h"
+#include "viewport/viewport_core.h"
+#include "viewport/viewport_widget.h"
+#include "viewport/zone_light_preview.h"
+
+#include <nel/misc/aabbox.h>
+#include <nel/3d/landscape.h>
+#include <nel/misc/time_nl.h>
+
+#include <QDir>
+#include <QFileInfo>
+#include <QImage>
+#include <QLabel>
+
+#include <algorithm>
+#include <cstdlib>
+
+#include <gtest/gtest.h>
+
+namespace {
+
+/// The Matis capital: one patch brick of three cells, 27 shapes (the city gate, the tree arch at the entrance,
+/// among them), many of them XRef'd from the construction files.
+const char *Yrkanis = "landscape/ligo/jungle/max/zonematerial-foret-18_village_a.max";
+const char *Village = "landscape/ligo/jungle/max/zonematerial-foret-20_village_c.max";
+const char *PlainZone = "landscape/ligo/jungle/max/zonematerial-jungle-1.max";
+/// Four zones of the zone process, in a folder that names no ecosystem: no tile bank.
+const char *NoBank = "landscape/water/datasreusable/ecume/testzone.max";
+
+QString reviewZonesDir()
+{
+	const QString dir = QString::fromUtf8(MTLED_REVIEW_APP_OUTPUT) + "/zones";
+	QDir().mkpath(dir);
+	return dir;
+}
+
+/// The view node of the first zone and its patch node.
+quint32 firstZone(CEditorFixture &f, quint32 &patchNode)
+{
+	const NLMTLDOC::CDocument *doc = f.document();
+	patchNode = doc && !doc->zones().empty() ? doc->zones()[0].SceneNode : 0;
+	return ZoneViewNodeBase;
+}
+
+const char *driverName(TViewportDriver driver)
+{
+	return driver == ViewportOpenGl ? "opengl" : driver == ViewportOpenGl3 ? "opengl3"
+	                                                                       : "direct3d";
+}
+
+} // namespace
+
+/// The window on a file of the graphics folder, read where it is (nothing is written): the project follows the file.
+#define ZONES_SETUP(f, file)                                                                                \
+	if (corpusGraphics().isEmpty())                                                                         \
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";                     \
+	{                                                                                                       \
+		QString setupError;                                                                                 \
+		ASSERT_TRUE((f).start(setupError, false)) << setupError.toStdString();                              \
+		if (!(f).viewReady())                                                                               \
+			GTEST_SKIP() << (f).window()->viewport()->problem().toStdString();                              \
+		ASSERT_TRUE((f).openFile(corpusGraphics() + "/" + (file), setupError)) << setupError.toStdString(); \
+		(f).settle(300);                                                                                    \
+	}
+
+TEST(CUTMtledZones, aSceneOfZonesOnlySaysWhyItListsNoMaterial)
+{
+	CEditorFixture f;
+	ZONES_SETUP(f, PlainZone);
+	QLabel *empty = f.window()->findChild<QLabel *>("materialsEmpty");
+	ASSERT_TRUE(empty);
+	EXPECT_TRUE(empty->isVisible());
+	EXPECT_TRUE(empty->text().contains("No node of this scene takes a material")) << empty->text().toStdString();
+	EXPECT_TRUE(empty->text().contains("holds elsewhere (3ds Max's Material Editor slots")) << empty->text().toStdString();
+}
+
+TEST(CUTMtledZones, theLandscapeIsDrawnPickedAndHiddenWithEachDriver)
+{
+	for (int d = 0; d < ViewportDriverCount; ++d)
+	{
+		SCOPED_TRACE(driverName((TViewportDriver)d));
+		CEditorFixture f((TViewportDriver)d);
+		ZONES_SETUP(f, PlainZone);
+		CViewportCore &core = f.window()->viewport()->core();
+		ASSERT_TRUE(core.hasLandscape());
+		ASSERT_NE(core.landscape(), nullptr);
+		quint32 patch = 0;
+		const quint32 zone = firstZone(f, patch);
+		ASSERT_NE(patch, 0u);
+		CSceneBinding *scene = f.controller()->scene();
+		// framed on the zone: the landscape covers the middle of the view
+		NLMISC::CAABBox box;
+		ASSERT_TRUE(scene->boundsOfNodes(QVector<quint32>() << zone, box));
+		EXPECT_GT(box.getHalfSize().x, 40.f);
+		core.frameBox(box);
+		f.settle(200);
+		const QImage shown = f.frame();
+		const QColor background = shown.pixelColor(0, 0);
+		const int covered = foregroundPixels(shown, background);
+		EXPECT_GT(covered, shown.width() * shown.height() / 4);
+		shown.save(reviewZonesDir() + QString("/plain_zone_%1.png").arg(driverName((TViewportDriver)d)));
+		// a pick at the middle is the patch node
+		quint32 picked = 0;
+		uint index = 0;
+		TMaterialId material = 0;
+		ASSERT_TRUE(scene->pickPlace(shown.width() / 2, shown.height() / 2, picked, index, material));
+		EXPECT_EQ(picked, zone);
+		EXPECT_EQ(f.active()->scene()->nodeOfViewNode(picked), patch);
+		EXPECT_EQ(material, 0u);
+		// hidden: nothing drawn, nothing picked
+		scene->setNodeVisible(zone, false);
+		const QImage hidden = f.frame();
+		EXPECT_LT(foregroundPixels(hidden, background), covered / 100);
+		EXPECT_FALSE(scene->pickPlace(hidden.width() / 2, hidden.height() / 2, picked, index, material));
+		scene->setNodeVisible(zone, true);
+		EXPECT_GT(foregroundPixels(f.frame(), background), covered * 9 / 10);
+	}
+}
+
+TEST(CUTMtledZones, withoutATileBankTheZonesShowInChecks)
+{
+	CEditorFixture f;
+	ZONES_SETUP(f, NoBank);
+	CViewportCore &core = f.window()->viewport()->core();
+	EXPECT_FALSE(core.hasLandscape());
+	const NLMTLDOC::CDocument *doc = f.document();
+	ASSERT_EQ(doc->zones().size(), 4u);
+	EXPECT_TRUE(doc->zoneBankProblem().contains("found only for a scene in landscape/ligo")) << doc->zoneBankProblem().toStdString();
+	bool said = false;
+	for (const NLMTLDOC::SProblem &problem : doc->messages())
+		said = said || problem.Text.contains("The zones are shown in a check pattern");
+	EXPECT_TRUE(said);
+	CSceneBinding *scene = f.controller()->scene();
+	// the zones alone (the file has a water plane and foam meshes over them)
+	for (const std::pair<quint32, QString> &node : scene->shownNodes())
+		scene->setNodeVisible(node.first, false);
+	NLMISC::CAABBox box;
+	ASSERT_TRUE(scene->boundsOfNodes(QVector<quint32>() << ZoneViewNodeBase, box));
+	core.frameBox(box);
+	f.settle(200);
+	const QImage frame = f.frame();
+	frame.save(reviewZonesDir() + "/no_bank_zone.png");
+	// the checks of a texture not found: many pixels of two colours far apart
+	EXPECT_GT(foregroundPixels(frame, frame.pixelColor(0, 0)), frame.width() * frame.height() / 4);
+	quint32 picked = 0;
+	uint index = 0;
+	TMaterialId material = 0;
+	ASSERT_TRUE(scene->pickPlace(frame.width() / 2, frame.height() / 2, picked, index, material));
+	EXPECT_GE(picked, ZoneViewNodeBase);
+}
+
+/// The mean brightness of the pixels that are not the background, 0 to 255.
+double brightness(const QImage &image, const QColor &background)
+{
+	double sum = 0.0;
+	uint count = 0;
+	for (int y = 0; y < image.height(); ++y)
+	{
+		for (int x = 0; x < image.width(); ++x)
+		{
+			const QColor c = image.pixelColor(x, y);
+			if (std::abs(c.red() - background.red()) + std::abs(c.green() - background.green()) + std::abs(c.blue() - background.blue()) <= 12)
+				continue;
+			sum += qGray(c.rgb());
+			++count;
+		}
+	}
+	return count ? sum / count : 0.0;
+}
+
+TEST(CUTMtledZones, theLandscapeTakesTheLightsOfTheView)
+{
+	CEditorFixture f;
+	ZONES_SETUP(f, PlainZone);
+	CViewportCore &core = f.window()->viewport()->core();
+	CSceneBinding *scene = f.controller()->scene();
+	NLMISC::CAABBox box;
+	ASSERT_TRUE(scene->boundsOfNodes(QVector<quint32>() << ZoneViewNodeBase, box));
+	core.frameBox(box);
+	// the Sun of the Scene set alone: the sun of the scene, which the landscape takes (automatic lighting)
+	CLightingController *lighting = f.window()->lighting();
+	SLighting next = lighting->lighting();
+	next.setSetEnabled(LightSetView, false);
+	next.setSetEnabled(LightSetFile, false);
+	next.setSetEnabled(LightSetScene, false);
+	next.find("scene.sun")->Enabled = true;
+	next.Ambient = NLMISC::CRGBA(40, 40, 40);
+	lighting->setLighting(next);
+	f.settle(150);
+	const QImage lit = f.frame();
+	EXPECT_EQ(core.lightingFrame().SunId, "scene.sun");
+	EXPECT_FALSE(core.landscapeStaticLighting());
+	const uint relights = core.landscapeRelights();
+	EXPECT_GE(relights, 1u);
+	// the sun from the other side: the slopes that faced it and those that did not change places
+	next.find("scene.sun")->Azimuth += 180.f;
+	lighting->setLighting(next);
+	f.settle(150);
+	const QImage turned = f.frame();
+	EXPECT_GT(core.landscapeRelights(), relights);
+	EXPECT_GT(differingPixels(lit, turned), lit.width() * lit.height() / 20);
+	// no sun, no ambient: the ground is black
+	next.find("scene.sun")->Enabled = false;
+	next.Ambient = NLMISC::CRGBA::Black;
+	lighting->setLighting(next);
+	f.settle(150);
+	const QImage dark = f.frame();
+	const QColor background = lit.pixelColor(0, 0);
+	EXPECT_LT(brightness(dark, background), brightness(lit, background) / 2.0);
+	// a point light reaches it dynamically, within the landscape's reach of dynamic lights (30 m): the camera light
+	// 12 m above the ground, looking down
+	NL3D::CLandscape *land = core.landscape();
+	ASSERT_TRUE(land);
+	const NLMISC::CVector top(box.getCenter().x, box.getCenter().y, box.getMax().z + 50.f);
+	const NLMISC::CVector bottom(top.x, top.y, box.getMin().z - 50.f);
+	const float t = land->getRayCollision(top, bottom);
+	ASSERT_LT(t, 1.f) << "no ground under the centre of the zone";
+	const NLMISC::CVector ground = top + (bottom - top) * t;
+	NLMISC::CMatrix down;
+	down.identity();
+	down.setRot(NLMISC::CVector::I, -NLMISC::CVector::K, NLMISC::CVector::J, true);
+	down.setPos(ground + NLMISC::CVector(0.f, 0.f, 12.f));
+	core.navigation().setMatrix(down);
+	core.navigation().setTarget(ground);
+	f.settle(150);
+	const QImage closeDark = f.frame();
+	SLight *camera = next.find("view.camera");
+	ASSERT_TRUE(camera);
+	camera->Enabled = true;
+	camera->AttenuationBegin = 5.f;
+	camera->AttenuationEnd = 25.f;
+	lighting->setLighting(next);
+	f.settle(150);
+	const QImage pointLit = f.frame();
+	EXPECT_GT(brightness(pointLit, background), brightness(closeDark, background) + 10.0);
+	lit.save(reviewZonesDir() + "/lighting_sun.png");
+	turned.save(reviewZonesDir() + "/lighting_sun_turned.png");
+	pointLit.save(reviewZonesDir() + "/lighting_camera_light.png");
+}
+
+/// The lumels of a zone of the view below a value.
+uint darkLumels(const CViewportCore &core, uint16 zone, uint8 below)
+{
+	const std::vector<NL3D::CPatchInfo> *patches = core.landscapeZonePatches(zone);
+	uint count = 0;
+	if (patches)
+		for (const NL3D::CPatchInfo &patch : *patches)
+			for (uint8 lumel : patch.Lumels)
+				count += lumel < below ? 1 : 0;
+	return count;
+}
+
+TEST(CUTMtledZones, theLightmapPreviewLightsTheLandscapeWithTheShadowsOfTheMeshes)
+{
+	CEditorFixture f;
+	ZONES_SETUP(f, Village);
+	CViewportCore &core = f.window()->viewport()->core();
+	CSceneBinding *scene = f.controller()->scene();
+	const NLMTLDOC::CDocument *doc = f.document();
+	ASSERT_EQ(doc->zones().size(), 1u);
+	EXPECT_FALSE(doc->zoneCasters().empty());
+	// the export's zone holds no lighting
+	EXPECT_EQ(darkLumels(core, 1, 255), 0u);
+	NLMISC::CAABBox box;
+	ASSERT_TRUE(scene->boundsOfNodes(QVector<quint32>() << ZoneViewNodeBase, box));
+	core.frameBox(box);
+	CLightingController *lighting = f.window()->lighting();
+	SLighting next = lighting->lighting();
+	next.setSetEnabled(LightSetView, false);
+	next.setSetEnabled(LightSetFile, false);
+	next.setSetEnabled(LightSetScene, false);
+	next.find("scene.sun")->Enabled = true;
+	next.Ambient = NLMISC::CRGBA(60, 60, 60);
+	lighting->setLighting(next);
+	f.settle(150);
+	// the ground alone in the pictures
+	for (const std::pair<quint32, QString> &node : scene->shownNodes())
+		scene->setNodeVisible(node.first, false);
+	const QImage dynamic = f.frame();
+
+	CZoneLightPreview *preview = f.controller()->zoneLighting();
+	next.Lightmaps = true;
+	lighting->setLighting(next);
+	ASSERT_TRUE(waitUntil([preview]() { return preview->status().State == "done" || preview->status().State == "failed"; }, 900000))
+	    << preview->status().State.toStdString();
+	EXPECT_EQ(preview->status().State.toStdString(), "done") << preview->status().Failures.join("; ").toStdString();
+	EXPECT_EQ(preview->status().Done, 1u);
+	EXPECT_GT(preview->status().Casters, 0u);
+	// the textures the shadows of the leaves are cut with are found as the view finds them (without them NeL's
+	// stand-in pattern casts the shadows); the twigs' lie in a folder the graphics folder's nel.cfg does not list, so
+	// the view does not find them either, and the status says so
+	const QString missing = preview->status().MissingTextures.join(", ");
+	for (const char *found : { "ma-b-feuilles", "ma-bourgeons", "ma-b-ecorce1" })
+		EXPECT_FALSE(missing.contains(found)) << missing.toStdString();
+	EXPECT_EQ(preview->status().MissingTextures.size(), 1) << missing.toStdString();
+	EXPECT_TRUE(missing.contains("g_brindille.png")) << missing.toStdString();
+	EXPECT_TRUE(preview->status().Text.contains("shadow texture(s) not found")) << preview->status().Text.toStdString();
+	EXPECT_TRUE(preview->status().Text.contains("This scene alone")) << preview->status().Text.toStdString();
+	printf("landscape lit in %.1f s\n", preview->status().Seconds);
+	EXPECT_TRUE(core.landscapeStaticLighting());
+	// the shadows of the meshes and of the ground itself: lumels well below full light
+	EXPECT_GT(darkLumels(core, 1, 128), 100u);
+	f.settle(200);
+	const QImage lit = f.frame();
+	EXPECT_GT(differingPixels(dynamic, lit), dynamic.width() * dynamic.height() / 50);
+	for (const std::pair<quint32, QString> &node : scene->shownNodes())
+		scene->setNodeVisible(node.first, true);
+	f.settle(100);
+	f.frame().save(reviewZonesDir() + "/lightmaps_village_with_meshes.png");
+	dynamic.save(reviewZonesDir() + "/lightmaps_village_off.png");
+	lit.save(reviewZonesDir() + "/lightmaps_village_on.png");
+
+	// the meshes' own shadows: the same zone lit without them is lighter under them
+	std::vector<uint8> before;
+	for (const NL3D::CPatchInfo &patch : *core.landscapeZonePatches(1))
+		before.insert(before.end(), patch.Lumels.begin(), patch.Lumels.end());
+	int ends = 0;
+	QObject::connect(preview, &CZoneLightPreview::finished, [&ends](const QString &) { ++ends; });
+	preview->setUseCasters(false);
+	next.Lightmaps = false;
+	lighting->setLighting(next);
+	next.Lightmaps = true;
+	lighting->setLighting(next);
+	ASSERT_TRUE(waitUntil([&ends]() { return ends > 0; }, 900000));
+	std::vector<uint8> bare;
+	for (const NL3D::CPatchInfo &patch : *core.landscapeZonePatches(1))
+		bare.insert(bare.end(), patch.Lumels.begin(), patch.Lumels.end());
+	ASSERT_EQ(bare.size(), before.size());
+	size_t shaded = 0;
+	for (size_t i = 0; i < before.size(); ++i)
+		shaded += before[i] + 20 < bare[i] ? 1 : 0;
+	EXPECT_GT(shaded, (size_t)200) << "the meshes cast no shadow of their own on the landscape";
+	const QImage noCasters = f.frame();
+	// the casters without their textures (the shadows of the leaves cut with NeL's stand-in), for the pictures
+	preview->setUseCasters(true);
+	preview->setUseCasterTextures(false);
+	next.Lightmaps = false;
+	lighting->setLighting(next);
+	next.Lightmaps = true;
+	lighting->setLighting(next);
+	ends = 0;
+	ASSERT_TRUE(waitUntil([&ends]() { return ends > 0; }, 900000));
+	EXPECT_GT(preview->status().MissingTextures.size(), 1) << "the child does not tell the textures it cannot open";
+	const QImage standIn = f.frame();
+	noCasters.save(reviewZonesDir() + "/lightmaps_village_without_casters.png");
+	standIn.save(reviewZonesDir() + "/lightmaps_village_casters_without_textures.png");
+	preview->setUseCasterTextures(true);
+	next.Lightmaps = false;
+	lighting->setLighting(next);
+	next.Lightmaps = true;
+	lighting->setLighting(next);
+	ends = 0;
+	ASSERT_TRUE(waitUntil([&ends]() { return ends > 0; }, 900000));
+
+	// the sun moved with Lightmaps on: the zone is lit again with the new direction
+	ends = 0;
+	next.find("scene.sun")->Azimuth += 120.f;
+	lighting->setLighting(next);
+	ASSERT_TRUE(waitUntil([&ends]() { return ends > 0; }, 900000));
+	EXPECT_EQ(preview->status().State.toStdString(), "done") << preview->status().Failures.join("; ").toStdString();
+	std::vector<uint8> after;
+	for (const NL3D::CPatchInfo &patch : *core.landscapeZonePatches(1))
+		after.insert(after.end(), patch.Lumels.begin(), patch.Lumels.end());
+	ASSERT_EQ(before.size(), after.size());
+	size_t changed = 0;
+	for (size_t i = 0; i < before.size(); ++i)
+		changed += before[i] != after[i] ? 1 : 0;
+	EXPECT_GT(changed, before.size() / 10) << "the sun moved, the lumels did not follow";
+
+	// off: the zone as the export writes it, lit dynamically
+	next.Lightmaps = false;
+	lighting->setLighting(next);
+	f.settle(200);
+	EXPECT_FALSE(core.landscapeStaticLighting());
+	EXPECT_EQ(darkLumels(core, 1, 255), 0u);
+	EXPECT_EQ(preview->status().State.toStdString(), "off");
+}
+
+TEST(CUTMtledZones, orbitingRelightsTheLandscapeOnlyAtRest)
+{
+	// the default lighting: the View Key, which turns with the camera, is the sun
+	CEditorFixture f;
+	ZONES_SETUP(f, Yrkanis);
+	CViewportCore &core = f.window()->viewport()->core();
+	f.window()->lighting()->reset();
+	f.settle(100);
+	EXPECT_EQ(core.lightingFrame().SunId.compare(0, 5, "view."), 0) << core.lightingFrame().SunId;
+	const uint before = core.landscapeRelights();
+	NL3D::CNavMouseListener &nav = core.navigation();
+	const NLMISC::CMatrix start = nav.getViewMatrix();
+	const NLMISC::TTime t0 = NLMISC::CTime::getLocalTime();
+	const int steps = 20;
+	for (int i = 1; i <= steps; ++i)
+	{
+		NLMISC::CMatrix turn;
+		turn.identity();
+		turn.rotateZ((float)NLMISC::Pi / 90.f * (float)i);
+		NLMISC::CMatrix view = turn * start;
+		nav.setMatrix(view);
+		f.frame();
+	}
+	const double msPerFrame = (double)(NLMISC::CTime::getLocalTime() - t0) / steps;
+	printf("orbit of Yrkanis: %d frames, %.1f ms per frame, %u relights of the landscape\n", steps, msPerFrame, core.landscapeRelights() - before);
+	EXPECT_EQ(core.landscapeRelights(), before) << "a light that turns with the camera lights the landscape again";
+}
+
+TEST(CUTMtledZones, aLandscapeLightingThatCannotStartFailsWithTheReason)
+{
+	CEditorFixture f;
+	ZONES_SETUP(f, PlainZone);
+	CZoneLightPreview *preview = f.controller()->zoneLighting();
+	preview->setExecutable(f.Project.scratch().filePath("no_such_editor.exe"));
+	CLightingController *lighting = f.window()->lighting();
+	SLighting next = lighting->lighting();
+	next.Lightmaps = true;
+	lighting->setLighting(next);
+	ASSERT_TRUE(waitUntil([preview]() { return preview->status().State == "failed"; }, 30000)) << preview->status().State.toStdString();
+	EXPECT_TRUE(preview->status().Failures.join(" ").contains("cannot start")) << preview->status().Failures.join(" ").toStdString();
+}
+
+TEST(CUTMtledZones, reviewPictures)
+{
+	// the Matis capital, the city gate (the tree arch at the entrance) among its buildings
+	const char *files[] = { Yrkanis, Village, PlainZone, "landscape/ligo/jungle/max/zonetransition-foret-jungle-1.max" };
+	for (const char *file : files)
+	{
+		CEditorFixture f;
+		ZONES_SETUP(f, file);
+		const QString name = QFileInfo(QString::fromUtf8(file)).completeBaseName();
+		f.window()->resize(1400, 900);
+		f.settle(300);
+		f.window()->grabWindow().save(reviewZonesDir() + "/" + name + "_window.png");
+		f.frame().save(reviewZonesDir() + "/" + name + "_view.png");
+	}
+}

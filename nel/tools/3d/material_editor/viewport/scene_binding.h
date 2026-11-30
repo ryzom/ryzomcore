@@ -46,6 +46,7 @@
 #include <set>
 #include <vector>
 
+class CPanoplyView;
 class CViewportCore;
 
 namespace NLMISC {
@@ -161,6 +162,13 @@ public:
 	void setTextureSet(uint index);
 	uint textureSet() const { return m_TextureSet; }
 
+	/// The panoply colors (panoply_view.h): every material shown passes through it after the texture set; null for
+	/// none. refreshShownTextures assigns the built materials again when its variants come.
+	void setPanoply(const CPanoplyView *panoply) { m_Panoply = panoply; }
+	void refreshShownTextures();
+	/// The texture files of the built materials (every file of a multi bitmap), absolute.
+	QStringList textureFiles() const;
+
 	/// Whether a node of the document has a default animation.
 	bool hasAnimation() const;
 	void setAnimationPlaying(bool playing);
@@ -183,6 +191,8 @@ signals:
 	void animationAvailable(bool available);
 	/// The document shown, or none: after setDocument, a revert or a reload, and when it goes.
 	void documentShown(IEditorDocument *document);
+	/// A material was built again (its textures may have changed).
+	void materialsBuilt();
 
 private:
 	struct SNodeInstance
@@ -194,6 +204,10 @@ private:
 		/// The lightmapped shape the node shows and its instance; the stand-in's instance is hidden then.
 		NLMISC::CSmartPtr<NL3D::IShape> Lightmapped;
 		uint32 LightmappedInstance = 0;
+		/// A landscape zone: its id in the view's landscape; Landscape when the landscape draws it, Instance then
+		/// being the mesh of its patches that only the pick frames draw (without a tile bank the mesh shows it).
+		uint16 ZoneView = 0;
+		bool Landscape = false;
 		/// The instance drawn.
 		uint32 shown() const { return LightmappedInstance ? LightmappedInstance : Instance; }
 	};
@@ -231,6 +245,9 @@ private:
 	void applyVisibility(quint32 node);
 	void stopNodeFlash();
 	void addNode(const SPreviewNode &node);
+	/// The landscape zones of the document: in the view's landscape with the document's tile bank, else as the
+	/// mesh of their patches in the checks of a texture not found.
+	void addZones();
 	void buildMaterial(TMaterialId id);
 	void assign(TMaterialId id, const NL3D::CMaterial &material);
 	/// The material a place of a lightmapped node shows for the document's material: its lightmap build
@@ -269,6 +286,7 @@ private:
 	/// build keeps the error material.
 	QMap<TMaterialId, NL3D::CMaterial> m_BuiltLightmap;
 	uint m_TextureSet = 0;
+	const CPanoplyView *m_Panoply = nullptr;
 	int m_AssignCount = 0;
 
 	bool m_HighlightEnabled = true;

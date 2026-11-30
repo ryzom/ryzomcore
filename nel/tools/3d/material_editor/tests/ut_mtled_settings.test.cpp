@@ -117,16 +117,19 @@ TEST(CUTMtledSettings, unreadableValues)
 	store.setValue("viewport/background", "not a colour");
 	store.setValue("viewport/driver", "vulkan");
 	store.setValue("view/theme", 17);
+	store.setValue("view/panoplyColors", QStringList() << "user=U3" << "skin" << "=FY");
 	CEditorSettings settings(&store);
 	const SViewportOptions options = settings.viewportOptions();
 	EXPECT_TRUE(options.Background == SViewportOptions().Background);
 	EXPECT_EQ(settings.driver(), ViewportOpenGl);
 	EXPECT_EQ(settings.theme(), ThemeSystem);
+	EXPECT_EQ(settings.panoplyColors().size(), 1);
+	EXPECT_EQ(settings.panoplyColors().value("user"), QString("U3"));
 	// each value that could not be used is told once, with its key, its value and the file
 	settings.viewportOptions();
 	const QStringList problems = settings.takeProblems();
-	EXPECT_EQ(3, problems.size()) << problems.join("\n").toStdString();
-	const char *keys[] = { "viewport/background", "vulkan", "theme 17" };
+	EXPECT_EQ(5, problems.size()) << problems.join("\n").toStdString();
+	const char *keys[] = { "viewport/background", "vulkan", "theme 17", "'skin' in 'view/panoplyColors'", "'=FY' in 'view/panoplyColors'" };
 	for (const char *key : keys)
 	{
 		bool found = false;
@@ -139,6 +142,8 @@ TEST(CUTMtledSettings, unreadableValues)
 	store.setValue("viewport/background", "#102030");
 	store.remove("viewport/driver");
 	store.remove("view/theme");
+	store.setValue("view/panoplyColors", QStringList() << "user=U3");
+	settings.panoplyColors();
 	EXPECT_TRUE(settings.viewportOptions().Background == NLMISC::CRGBA(16, 32, 48));
 	EXPECT_TRUE(settings.takeProblems().isEmpty());
 }
