@@ -126,6 +126,8 @@ if (WITH_3D)
     endif ()
     if (WITH_DRIVER_OPENGL3)
         add_test(NAME nel_3d_light_table_it_OpenGl3 COMMAND nel_3d_light_table_it --gtest_filter=*/OpenGl3)
+        # The programs of each material of the OpenGL 3 driver against its combined ones and legacy OpenGL
+        add_test(NAME nel_3d_light_table_it_OpenGl3_per_material COMMAND nel_3d_light_table_it --gtest_filter=CUT3DLightTablePerMaterial.*)
     endif ()
     if (WIN32 AND WITH_DRIVER_DIRECT3D)
         add_test(NAME nel_3d_light_table_it_Direct3d COMMAND nel_3d_light_table_it --gtest_filter=*/Direct3d)
