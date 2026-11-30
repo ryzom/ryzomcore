@@ -43,11 +43,17 @@
 #include <nel/3d/mesh_multi_lod_instance.h>
 #include <nel/3d/texture_mem.h>
 #include <nel/3d/transform_shape.h>
+#include <nel/3d/water_shape.h>
 
 #include <algorithm>
 #include <cmath>
 
 namespace {
+
+bool isWater(const NL3D::IShape &shape)
+{
+	return dynamic_cast<const NL3D::CWaterShape *>(&shape) != nullptr;
+}
 
 /// The colour of the flash.
 const NLMISC::CRGBA s_FlashColour(255, 170, 40);
@@ -122,6 +128,13 @@ NLMISC::CRGBA mix(const NLMISC::CRGBA &a, const NLMISC::CRGBA &b, float t)
 	return result;
 }
 
+/// The time of the slot of an animation from begin to end at a time of the timeline (from 0): it loops over its length
+NL3D::TAnimationTime loopedTime(double begin, double end, double seconds)
+{
+	const double length = end - begin;
+	return (NL3D::TAnimationTime)(length > 0.0 ? begin + std::fmod(std::max(0.0, seconds), length) : begin);
+}
+
 } // namespace
 
 CSceneBinding::CSceneBinding(CViewportCore *core, QObject *parent)
@@ -175,6 +188,8 @@ void CSceneBinding::unload()
 {
 	releaseAnimations();
 	m_Playing = false;
+	m_AnimationTime = 0.0;
+	applyAnimateFlags();
 	m_Flash = 0;
 	// the places hold materials of the instances that go
 	m_FlashNodes.clear();
@@ -212,14 +227,16 @@ void CSceneBinding::load()
 	m_ShownTextures = m_Core->options().Textures;
 	refreshMaterials();
 	updateOutline();
-	const bool animated = hasAnimation();
-	if (playing && animated)
+	// Play moves the animations of the nodes and what moves by itself (the checks under Play)
+	const bool available = playable();
+	if (playing && available)
 	{
 		m_Playing = true;
 		setupAnimations();
 		m_PlayClock.start();
+		applyAnimateFlags();
 	}
-	emit animationAvailable(animated);
+	emit animationAvailable(available);
 	emit documentShown(m_Document);
 }
 
@@ -1181,6 +1198,9 @@ void CSceneBinding::bindAnimation(SAnimation &entry)
 	// the view placed it with)
 	handle.getObjectPtr()->registerToChannelMixer(entry.Mixer, "");
 	entry.Mixer->setSlotAnimation(0, entry.AnimationId);
+	// at the time of the timeline from the start: the scene sets the time of no mixer of the view, not even of a shape that
+	// plays its animation by itself
+	entry.Mixer->setSlotTime(0, loopedTime(entry.Begin, entry.End, m_AnimationTime));
 	// a node that a flash tints waits until it ends
 	if (m_HeldAnimations.count(entry.Node))
 		entry.Mixer->setSlotWeight(0, 0.f);
@@ -1240,6 +1260,54 @@ void CSceneBinding::setAnimationPlaying(bool playing)
 		// the nodes change)
 		evaluateAnimation(0.0);
 	}
+	applyAnimateFlags();
+}
+
+const std::vector<SPlayedKind> &CSceneBinding::playedKindTable()
+{
+	static const std::vector<SPlayedKind> table = {
+		{ NL3D::UScene::AnimateWater, "water", "&Water", "Water moves while the animation plays: its bump and displace maps scroll at the speeds of its material", isWater },
+	};
+	return table;
+}
+
+uint32 CSceneBinding::shownPlayedKinds() const
+{
+	if (!m_Document)
+		return 0;
+	uint32 shown = 0;
+	const std::vector<SPreviewNode> nodes = m_Document->previewNodes();
+	for (const SPreviewNode &node : nodes)
+	{
+		for (const SPlayedKind &row : playedKindTable())
+		{
+			if (node.Shape && row.Moves(*node.Shape))
+				shown |= row.Kinds;
+		}
+	}
+	return shown;
+}
+
+bool CSceneBinding::playable() const
+{
+	return hasAnimation() || (shownPlayedKinds() & m_PlayedKinds) != 0;
+}
+
+void CSceneBinding::setPlayedKinds(uint32 kinds)
+{
+	kinds &= AmbientKinds;
+	if (kinds == m_PlayedKinds)
+		return;
+	m_PlayedKinds = kinds;
+	applyAnimateFlags();
+	// a check taken off can leave Play nothing to move, a check put back can give it something
+	if (m_Document)
+		emit animationAvailable(playable());
+}
+
+void CSceneBinding::applyAnimateFlags()
+{
+	m_Core->setAnimateFlags(CViewportCore::StillKinds | (m_Playing ? m_PlayedKinds : 0));
 }
 
 bool CSceneBinding::animationRange(double &begin, double &end)
@@ -1263,29 +1331,14 @@ void CSceneBinding::evaluateAnimation(double seconds)
 	if (m_Animations.empty() && m_Document && hasAnimation())
 		setupAnimations();
 	// A shape that plays its animation by itself (the automatic animation of a waterfall) takes the
-	// time of the scene, which only goes forward: a time before the last one is reached a whole
-	// number of the longest animation later, the same place in an animation of that length (or of a
-	// length that divides it); the others take the time of their slot
-	double period = 0.0;
-	for (const std::unique_ptr<SAnimation> &entry : m_Animations)
-	{
-		if (entry->Set)
-			period = std::max(period, entry->End - entry->Begin);
-	}
-	double sceneTime = std::max(0.0, seconds);
-	const double last = m_Core->animationTime();
-	if (period > 0.0 && sceneTime < last)
-		sceneTime += std::ceil((last - sceneTime) / period - 1e-9) * period;
-	m_Core->setAnimationTime(std::max(sceneTime, last));
+	// time of its slot as the others: the view leaves the automatic animations out of the scene's time
+	// (AmbientKinds), so the scene does not set the time of the mixer
+	m_AnimationTime = std::max(0.0, seconds);
 	for (const std::unique_ptr<SAnimation> &entry : m_Animations)
 	{
 		if (!entry->Mixer)
 			continue;
-		const double length = entry->End - entry->Begin;
-		double time = entry->Begin;
-		if (length > 0.0)
-			time = entry->Begin + std::fmod(std::max(0.0, seconds), length);
-		entry->Mixer->setSlotTime(0, (NL3D::TAnimationTime)time);
+		entry->Mixer->setSlotTime(0, loopedTime(entry->Begin, entry->End, m_AnimationTime));
 		// the transform channels; the detail ones (the animated materials) are evaluated by the scene
 		// for the instances it draws
 		entry->Mixer->eval(false);

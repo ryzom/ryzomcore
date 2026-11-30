@@ -37,6 +37,8 @@
 #include <nel/misc/matrix.h>
 #include <nel/misc/smart_ptr.h>
 
+#include <nel/misc/time_nl.h>
+
 #include <nel/3d/frustum.h>
 #include <nel/3d/index_buffer.h>
 #include <nel/3d/material.h>
@@ -45,6 +47,7 @@
 #include <nel/3d/u_instance.h>
 #include <nel/3d/u_material.h>
 #include <nel/3d/u_point_light.h>
+#include <nel/3d/u_scene.h>
 #include <nel/3d/vertex_buffer.h>
 
 #include <nel/3d/zone.h>
@@ -82,6 +85,9 @@ class UScene;
  * in the game, the sun and the point light models set from the lights before every frame
  * (realiseLighting with the camera of that frame, so the lights of the View set follow it). After
  * the frame lightingReport() tells which point lights the engine gave each model drawn.
+ *
+ * Every frame animates the scene with the real time; the kinds of animation it moves are named by
+ * setAnimateFlags (a flare fades in in a still view, what moves by itself waits for Play).
  */
 class CViewportCore
 {
@@ -236,9 +242,19 @@ public:
 	/// Texture set (multi bitmap) 0..7 on every instance, and on the ones added later.
 	void selectTextureSet(uint index);
 	uint textureSet() const { return m_TextureSet; }
-	/// The time the scene is animated at, in seconds; the timeline drives it.
-	void setAnimationTime(double seconds) { m_AnimationTime = seconds; }
-	double animationTime() const { return m_AnimationTime; }
+	/// The kinds of animation that move when nothing plays (NL3D::UScene::TAnimateFlag): those that answer what the
+	/// view shows rather than move by themselves, a flare that fades in as it comes into view, a shadow as its caster
+	/// comes near.
+	static constexpr uint32 StillKinds = NL3D::UScene::AnimateFlares | NL3D::UScene::AnimateShadowFades;
+	/// The kinds of animation the scene's time moves (NL3D::UScene::TAnimateFlag). Every frame animates the scene with
+	/// the real time: the kinds left out stand still, and go on from there when they are named again. StillKinds by
+	/// default; what plays sets them (CSceneBinding).
+	void setAnimateFlags(uint32 flags) { m_AnimateFlags = flags; }
+	uint32 animateFlags() const { return m_AnimateFlags; }
+	/// The most a frame moves the scene's time, in seconds: after a while the view did not draw (hidden, minimized,
+	/// behind a dialog) what moves goes on from where it stood, a particle system or a trail does not leap by all of
+	/// that time at once.
+	static constexpr double MaxFrameSeconds = 0.25;
 
 private:
 	/// What a material of the outline's coverage depends on: when a material of the instance changes any of it, its
@@ -376,7 +392,10 @@ private:
 	std::map<std::string, NL3D::UPointLight> m_PointLights;
 	std::vector<NLMISC::CRGBA> m_LightGroupColors;
 	uint m_TextureSet;
-	double m_AnimationTime;
+	uint32 m_AnimateFlags = StillKinds;
+	/// The time the scene is animated with, in seconds, and the real time of the frame before
+	double m_SceneTime = 0.0;
+	NLMISC::TTicks m_LastFrameTicks = 0;
 	/// The material of the grid's lines (with the driver)
 	NL3D::UMaterial m_GridMaterial;
 	/// The lines of the grid, a segment per step with the colours of their fade, made again when the layout or the

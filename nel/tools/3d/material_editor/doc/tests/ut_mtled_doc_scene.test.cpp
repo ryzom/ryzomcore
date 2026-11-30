@@ -34,6 +34,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QStringList>
 #include <QUndoStack>
 
 #include <gtest/gtest.h>
@@ -52,12 +53,14 @@
 #include <nel/misc/file.h>
 #include <nel/misc/mem_stream.h>
 #include <nel/misc/path.h>
+#include <nel/3d/flare_shape.h>
 #include <nel/3d/material.h>
 #include <nel/3d/mesh.h>
 #include <nel/3d/mesh_base.h>
 #include <nel/3d/mesh_mrm.h>
 #include <nel/3d/mesh_mrm_skinned.h>
 #include <nel/3d/shape.h>
+#include <nel/3d/texture_file.h>
 #include <nel/pipeline/asset_paths.h>
 
 #include "doc/commands.h"
@@ -1390,7 +1393,53 @@ void rebuildAfterAssignedSave(const char *fileName, bool binary)
 	session.close(doc);
 }
 
+/// The fake model with a flare beside it, which names two textures
+class CFlareBackend : public CFakeBackend
+{
+public:
+	bool load(const SLoadContext &context, SLoadResult &result) override
+	{
+		if (!CFakeBackend::load(context, result))
+			return false;
+		NL3D::CFlareShape *flare = new NL3D::CFlareShape();
+		flare->setTexture(0, new NL3D::CTextureFile("glow_found.tga"));
+		flare->setTexture(1, new NL3D::CTextureFile("glow_missing.tga"));
+		SDocShape shape;
+		shape.Name = "Glow";
+		shape.ClassName = "flare";
+		shape.Shape = flare;
+		result.Shapes.push_back(shape);
+		return true;
+	}
+};
+
 } // namespace
+
+// The textures of a flare, which no material holds: one the path rules do not find is said as one of a material is, with
+// the name of the flare; one they find is not
+TEST(CUTMtledDocSceneFlare, AFlareTextureNotFoundIsSaid)
+{
+	CScratchProject project("doc_scene_flare");
+	project.write("textures/glow_found.tga", "a texture");
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	CDocument *doc = session.openWithBackend(QString::fromStdString(project.graphics() + "/flare.model"), std::unique_ptr<IBackend>(new CFlareBackend()));
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	QStringList said;
+	for (const SProblem &problem : doc->messages())
+	{
+		if (problem.Source == ProblemTexture)
+		{
+			said << problem.Text + " " + problem.Remedy;
+			EXPECT_EQ(SeverityError, problem.Severity);
+			EXPECT_EQ(QString("glow_missing.tga"), problem.File);
+		}
+	}
+	ASSERT_EQ(1, said.size()) << said.join("\n").toStdString();
+	EXPECT_TRUE(said[0].startsWith("Texture 2 of the flare 'Glow': 'glow_missing.tga' is not found: the flare stores its name only")) << said[0].toStdString();
+	EXPECT_TRUE(said[0].endsWith("Add the file to a texture folder of graphics/nel.cfg.")) << said[0].toStdString();
+	session.close(doc);
+}
 
 TEST(CUTMtledDocSceneAssimp, GltfTreeAssignSave)
 {

@@ -604,6 +604,13 @@ void			CSceneUser::animate(TGlobalAnimationTime time)
 	_Scene.animate(time);
 }
 
+void CSceneUser::animate(TGlobalAnimationTime time, uint32 flags)
+{
+	NL3D_HAUTO_RENDER_SCENE_ANIMATE;
+
+	_Scene.animate(time, flags);
+}
+
 // ***************************************************************************
 
 void			CSceneUser::setCam(UCamera cam)

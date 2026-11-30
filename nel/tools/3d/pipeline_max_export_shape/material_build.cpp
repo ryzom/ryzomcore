@@ -721,6 +721,40 @@ static const NLMTL::CMaterialParams *sourceParams(CSceneClass *mtl)
 	return s_ParamsSource && isNelMaterial(mtl) ? s_ParamsSource->materialParams(mtl) : nullptr;
 }
 
+static bool s_ValueCheck = false;
+
+void setMaterialValueCheck(bool check)
+{
+	s_ValueCheck = check;
+}
+
+bool materialValueCheck()
+{
+	return s_ValueCheck;
+}
+
+// Builds a NeL material from its parameters; with the value check on, a material whose values NeL would stop on
+// is built as the default material instead, and the values are told on standard error
+static void buildNelParams(const NLMTL::CMaterialParams &params, const std::string &name, bool exportLighting, CMaterial &material,
+    SMaterialInfo &materialInfo)
+{
+	NLMTL::CBuildOptions options;
+	options.ExportLighting = exportLighting;
+	// Without the check, the material reaches NL3D as it always did, its asserts included
+	options.CheckValues = s_ValueCheck;
+	NLMTL::CBuildReport report;
+	if (!NLMTL::buildMaterial(params, NLMTL::CBaseNameResolver(), options, material, materialInfo, &report))
+	{
+		for (size_t i = 0; i < report.Errors.size(); ++i)
+			fprintf(stderr, "ERROR: material '%s': %s; the material is built as the default material\n", name.c_str(), report.Errors[i].c_str());
+		material = CMaterial();
+		materialInfo = SMaterialInfo();
+		buildDefaultMaterial(material, materialInfo, name);
+		return;
+	}
+	printMessages(name, report.Warnings);
+}
+
 void buildSceneMaterial(CMaterial &material, SMaterialInfo &materialInfo, CSceneClass *mtl, bool exportLighting)
 {
 	if (!isNelMaterial(mtl))
@@ -732,12 +766,7 @@ void buildSceneMaterial(CMaterial &material, SMaterialInfo &materialInfo, CScene
 	if (const NLMTL::CMaterialParams *held = sourceParams(mtl))
 	{
 		// Built as the parameters read from the object would be
-		NLMTL::CBuildOptions options;
-		options.ExportLighting = exportLighting;
-		options.CheckValues = false;
-		NLMTL::CBuildReport report;
-		NLMTL::buildMaterial(*held, NLMTL::CBaseNameResolver(), options, material, materialInfo, &report);
-		printMessages(held->Name, report.Warnings);
+		buildNelParams(*held, held->Name, exportLighting, material, materialInfo);
 		return;
 	}
 
@@ -775,14 +804,7 @@ void buildSceneMaterial(CMaterial &material, SMaterialInfo &materialInfo, CScene
 		return;
 	}
 	printMessages(mtlName, messages);
-
-	NLMTL::CBuildOptions options;
-	options.ExportLighting = exportLighting;
-	// The material reaches NL3D as it always did, its asserts included.
-	options.CheckValues = false;
-	NLMTL::CBuildReport report;
-	NLMTL::buildMaterial(params, NLMTL::CBaseNameResolver(), options, material, materialInfo, &report);
-	printMessages(mtlName, report.Warnings);
+	buildNelParams(params, mtlName, exportLighting, material, materialInfo);
 }
 
 // ---------------------------------------------------------------------------------------------

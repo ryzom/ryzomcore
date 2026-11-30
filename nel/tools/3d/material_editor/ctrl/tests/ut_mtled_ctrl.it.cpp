@@ -1538,6 +1538,28 @@ TEST(MtledCtrl, AnimationKeys)
 		EXPECT_TRUE(ok(client, "view.animation", json("{\"play\": true}")).get("animation").get("playing").getBool());
 		EXPECT_TRUE(refused(client, "view.animation", json("{\"time\": 0.5}")).find("stop it first") != std::string::npos);
 		ok(client, "view.animation", json("{\"play\": false}"));
+		EXPECT_DOUBLE_EQ(ok(client, "view.animation", json("{\"time\": 0.5}")).get("animation").get("time").getNumber(), 0.5);
+
+		// what moves with the real time: the flares and the fades of the shadows while nothing plays, what moves by itself
+		// while the animation plays, the water as View > While Playing > Water says; the settings keep the check
+		CJsonValue animation = ok(client, "view.state").get("animation");
+		EXPECT_TRUE(animation.get("water").getBool());
+		EXPECT_EQ(animation.get("moving").toString(), "[\"flares\",\"shadow_fades\"]");
+		const uint64 from = nextEvent(client);
+		animation = ok(client, "view.animation", json("{\"play\": true}")).get("animation");
+		EXPECT_EQ(animation.get("moving").toString(), "[\"flares\",\"shadow_fades\",\"particles\",\"water\",\"wind\",\"lightmaps\",\"trails\"]");
+		animation = ok(client, "view.animation", json("{\"water\": false}")).get("animation");
+		EXPECT_FALSE(animation.get("water").getBool());
+		EXPECT_EQ(animation.get("moving").toString(), "[\"flares\",\"shadow_fades\",\"particles\",\"wind\",\"lightmaps\",\"trails\"]");
+		EXPECT_FALSE(ok(client, "app.settings").get("while_playing").get("water").getBool());
+		const CJsonValue changes = events(client, { "animation_changed" }, from, 5000);
+		EXPECT_TRUE(hasEvent(changes, "animation_changed", "\"playing\":true,\"water\":true")) << changes.toString();
+		EXPECT_TRUE(hasEvent(changes, "animation_changed", "\"playing\":true,\"water\":false")) << changes.toString();
+		animation = ok(client, "view.animation", json("{\"play\": false, \"water\": true}")).get("animation");
+		EXPECT_TRUE(animation.get("water").getBool());
+		EXPECT_FALSE(animation.get("playing").getBool());
+		EXPECT_EQ(animation.get("moving").toString(), "[\"flares\",\"shadow_fades\"]");
+		EXPECT_TRUE(ok(client, "app.settings").get("while_playing").get("water").getBool());
 		ok(client, "view.animation", json("{\"time\": 0.5}"));
 
 		// the keys replaced as one undo step, then taken back

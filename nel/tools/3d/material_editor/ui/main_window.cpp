@@ -338,6 +338,23 @@ void CMainWindow::createActions()
 	m_PlayAction->setCheckable(true);
 	m_PlayAction->setEnabled(false);
 	m_PlayAction->setToolTip("The scene has no animation to play");
+	// what moves by itself while the animation plays, besides the animations of the model: under Play (the menu of its
+	// button, View > While Playing)
+	m_WhilePlayingMenu = new QMenu("&While Playing", this);
+	m_WhilePlayingMenu->setObjectName("whilePlayingMenu");
+	// a check for each row of the table (CSceneBinding::playedKindTable): water, ...
+	for (const SPlayedKind &row : CSceneBinding::playedKindTable())
+	{
+		QAction *check = m_WhilePlayingMenu->addAction(row.Text);
+		const QString name = QString::fromUtf8(row.Name);
+		check->setObjectName("play" + name.left(1).toUpper() + name.mid(1) + "Action");
+		check->setData(name);
+		check->setCheckable(true);
+		check->setChecked(true);
+		check->setToolTip(row.ToolTip);
+		m_WhilePlayingActions.append(check);
+	}
+	m_WhilePlayingMenu->setToolTipsVisible(true);
 
 	m_HighlightAction = new QAction("&Highlight Selection", this);
 	m_HighlightAction->setObjectName("highlightAction");
@@ -644,6 +661,16 @@ void CMainWindow::setStartPage(const QString &title, const QString &file, const 
 	m_StartText->setToolTip(file.isEmpty() ? QString() : message);
 }
 
+QAction *CMainWindow::whilePlayingAction(const QString &name) const
+{
+	for (QAction *check : m_WhilePlayingActions)
+	{
+		if (check->data().toString() == name)
+			return check;
+	}
+	return nullptr;
+}
+
 void CMainWindow::createMenus()
 {
 	QMenu *file = menuBar()->addMenu("&File");
@@ -683,7 +710,6 @@ void CMainWindow::createMenus()
 	view->addAction(m_GridAction);
 	view->addAction(m_HighlightAction);
 	view->addAction(m_OutlineAction);
-	view->addAction(m_PlayAction);
 	QMenu *surfaces = view->addMenu(Icons::surfaceShadedWire(), "S&urfaces");
 	surfaces->setObjectName("surfacesMenu");
 	for (QAction *action : m_SurfaceActions)
@@ -692,6 +718,9 @@ void CMainWindow::createMenus()
 	textures->setObjectName("texturesMenu");
 	for (QAction *action : m_TexturesActions)
 		textures->addAction(action);
+	view->addSeparator();
+	view->addAction(m_PlayAction);
+	view->addMenu(m_WhilePlayingMenu);
 	view->addSeparator();
 	view->addAction(m_BackgroundAction);
 	m_LightingMenu = view->addMenu(Icons::lighting(), "&Lighting");
@@ -754,7 +783,15 @@ void CMainWindow::createToolBar()
 	m_LightingButton->setAutoRaise(true);
 	connect(m_LightingButton, &QToolButton::clicked, this, &CMainWindow::showLightingPanel);
 	toolBar->addWidget(m_LightingButton);
-	toolBar->addAction(m_PlayAction);
+	toolBar->addSeparator();
+	// Play, with what moves while it plays in the menu of its arrow
+	m_PlayButton = new QToolButton();
+	m_PlayButton->setObjectName("playButton");
+	m_PlayButton->setDefaultAction(m_PlayAction);
+	m_PlayButton->setMenu(m_WhilePlayingMenu);
+	m_PlayButton->setPopupMode(QToolButton::MenuButtonPopup);
+	m_PlayButton->setAutoRaise(true);
+	toolBar->addWidget(m_PlayButton);
 	toolBar->addSeparator();
 	QLabel *label = new QLabel(" Texture set ");
 	toolBar->addWidget(label);

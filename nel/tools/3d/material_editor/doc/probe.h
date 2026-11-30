@@ -48,6 +48,9 @@ namespace NLMTLDOC {
 extern const char *ProbeLinePrefix; // "PROBE"
 /// Before it, one line per file the load read besides the opened one: "PROBEUSES\t<path>".
 extern const char *ProbeUsesPrefix; // "PROBEUSES"
+/// The environment variable the tests set to have the child stop as a stop of the libraries does, after the
+/// load (nlerror): "NL_MTLED_PROBE_STOP". The editor never sets it.
+extern const char *ProbeStopVariable;
 
 /// Exit codes of the --probe mode; any other code is the libraries stopping the process.
 const int ProbeExitOk = 0;

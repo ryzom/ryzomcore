@@ -287,13 +287,34 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 	});
 	m_Window->highlightAction()->setChecked(m_Settings->highlightSelection());
 	connect(m_Window->playAction(), &QAction::toggled, m_Scene, &CSceneBinding::setAnimationPlaying);
+	// what moves by itself while the animation plays: the checks of View > While Playing, kept by the settings
+	const auto applyPlayed = [this]() {
+		uint32 left = 0;
+		for (const SPlayedKind &row : CSceneBinding::playedKindTable())
+		{
+			if (!m_Window->whilePlayingAction(row.Name)->isChecked())
+				left |= row.Kinds;
+		}
+		m_Scene->setPlayedKinds(CSceneBinding::AmbientKinds & ~left);
+	};
+	for (const SPlayedKind &row : CSceneBinding::playedKindTable())
+	{
+		const QString name = QString::fromUtf8(row.Name);
+		QAction *check = m_Window->whilePlayingAction(name);
+		check->setChecked(m_Settings->whilePlaying(name));
+		connect(check, &QAction::toggled, this, [this, applyPlayed, name](bool on) {
+			applyPlayed();
+			m_Settings->setWhilePlaying(name, on);
+		});
+	}
+	applyPlayed();
 	connect(m_Scene, &CSceneBinding::viewProblem, m_Window, [this](const QString &text) { m_Window->showError(text); });
 	connect(m_Scene, &CSceneBinding::animationAvailable, this, [this](bool available) {
 		QAction *play = m_Window->playAction();
 		if (!available && play->isChecked())
 			play->setChecked(false);
 		play->setEnabled(available);
-		play->setToolTip(available ? QString("Play the animations of the scene (of its nodes and of its texture placements), as the game plays them") : QString("The scene has no animation to play"));
+		play->setToolTip(playToolTip());
 	});
 
 	updateActions();
@@ -1322,6 +1343,28 @@ void CSessionController::updateDirty(IEditorDocument *document)
 		updateDiskBar();
 	}
 	updateActions();
+}
+
+QString CSessionController::playToolTip() const
+{
+	if (m_Scene->hasAnimation())
+		return "Play the animations of the scene (of its nodes and of its texture placements), as the game plays them, with what moves by itself "
+		       "(View > While Playing)";
+	// the checks under Play whose shapes the view shows, on and off
+	const uint32 shown = m_Scene->shownPlayedKinds();
+	QStringList on, off;
+	for (const SPlayedKind &row : CSceneBinding::playedKindTable())
+	{
+		if (!(shown & row.Kinds))
+			continue;
+		const QString text = QString::fromUtf8(row.Text).remove('&');
+		(m_Scene->playedKinds() & row.Kinds ? on : off) << text;
+	}
+	if (!on.isEmpty())
+		return QString("The scene has no animation: Play moves what moves by itself in it (View > While Playing: %1)").arg(on.join(", "));
+	if (!off.isEmpty())
+		return QString("The scene has no animation to play, and View > While Playing leaves out what moves by itself in it (%1)").arg(off.join(", "));
+	return "The scene has no animation to play, and nothing in it moves by itself";
 }
 
 void CSessionController::updateActions()

@@ -40,6 +40,7 @@ add_test_executable(nl_material_editor_shell_test
   ut_mtled_review_guide.it.cpp
   ut_mtled_robustness.it.cpp
   ut_mtled_script.it.cpp
+  ut_mtled_view_animation.it.cpp
   ut_mtled_view_input.it.cpp
   ut_mtled_viewport.it.cpp
   ut_mtled_zones.it.cpp

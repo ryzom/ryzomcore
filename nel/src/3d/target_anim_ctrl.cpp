@@ -153,6 +153,8 @@ void	CTargetAnimCtrl::execute(CSkeletonModel *model, CBone *bone)
 	}
 
 	// get the dt of the scene. Only accumulate once per real frame (avoid double in stereo).
+	// The scene's own time, whatever kinds of animation its animate() names: the controller turns the bone toward the
+	// direction its owner gives, with the skeleton that its owner animates
 	CScene	*scene= model->getOwnerScene();
 	float	sceneDt;
 	if(scene->getFrameId() != _LastFrameId)

@@ -431,6 +431,17 @@ void CEditorSettings::setHighlightSelection(bool highlight)
 	m_Store->setValue("view/highlightSelection", highlight);
 }
 
+bool CEditorSettings::whilePlaying(const QString &kind) const
+{
+	return switchValue(m_Store, "view/whilePlaying/" + kind, true, m_Problems);
+}
+
+void CEditorSettings::setWhilePlaying(const QString &kind, bool on)
+{
+	m_Store->setValue("view/whilePlaying/" + kind, on);
+	emit changed();
+}
+
 bool CEditorSettings::panoplyEnabled() const
 {
 	return switchValue(m_Store, "view/panoply", false, m_Problems);

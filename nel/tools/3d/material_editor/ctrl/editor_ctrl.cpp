@@ -26,6 +26,7 @@
 
 // before the NeL headers, which bring the X11 ones on Linux
 #include <QAbstractButton>
+#include <QAction>
 #include <QApplication>
 #include <QCoreApplication>
 #include <QDialog>
@@ -214,6 +215,16 @@ bool CEditorCtrl::start(const SCtrlOptions &options, QString &error)
 		if (!text.isEmpty())
 			addEvent("status", CJsonValue::object().set("text", toJson(text)));
 	});
+	// View > Play Animation and what moves while it plays (View > While Playing)
+	const auto animationChanged = [this]() {
+		CJsonValue data = CJsonValue::object().set("playing", window()->playAction()->isChecked());
+		for (const QAction *check : window()->whilePlayingActions())
+			data.set(toUtf8(check->data().toString()), check->isChecked());
+		addEvent("animation_changed", data);
+	};
+	connect(window()->playAction(), &QAction::toggled, this, animationChanged);
+	for (QAction *check : window()->whilePlayingActions())
+		connect(check, &QAction::toggled, this, animationChanged);
 	// a lightmap calculation of the shown model ended
 	connect(window()->lighting(), &CLightingController::lightmapsFinished, this, [this](const QString &state) {
 		CJsonValue data = CJsonValue::object().set("state", toJson(state));
@@ -351,6 +362,9 @@ void CEditorCtrl::stop(const QString &reason)
 	m_Endpoint.reset();
 	disconnect(window()->viewport(), nullptr, this, nullptr);
 	disconnect(window()->statusBar(), nullptr, this, nullptr);
+	disconnect(window()->playAction(), nullptr, this, nullptr);
+	for (QAction *check : window()->whilePlayingActions())
+		disconnect(check, nullptr, this, nullptr);
 	disconnect(window(), nullptr, this, nullptr);
 	disconnect(session(), nullptr, this, nullptr);
 	disconnect(documents(), nullptr, this, nullptr);

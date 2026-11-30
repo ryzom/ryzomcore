@@ -35,6 +35,7 @@
 #include <nel/misc/debug.h>
 #include <nel/misc/path.h>
 #include <nel/3d/material.h>
+#include <nel/3d/flare_shape.h>
 #include <nel/3d/texture_cube.h>
 #include <nel/3d/texture_file.h>
 #include <nel/3d/texture_multi_file.h>
@@ -525,6 +526,15 @@ void plainTextureProblem(const NLPIPELINE::CAssetPathResult &r, const QString &a
 		remedy = fromUtf8(r.Remedy);
 		break;
 	}
+}
+
+/// plainTextureProblem for a texture a flare names: the flare stores it, and the editor does not choose it
+void plainFlareTextureProblem(const NLPIPELINE::CAssetPathResult &r, const QString &authored, int textureFolders, QString &text, QString &remedy)
+{
+	plainTextureProblem(r, authored, textureFolders, false, text, remedy);
+	text.replace("the material stores", "the flare stores");
+	if (r.Failure == NLPIPELINE::CAssetPathResult::FailureNotFound || r.Failure == NLPIPELINE::CAssetPathResult::FailureUnknownPrefix)
+		remedy = "Add the file to a texture folder of graphics/nel.cfg.";
 }
 
 } // namespace
@@ -1996,6 +2006,34 @@ void CDocument::takeLoadResult(SLoadResult &result)
 	m_ReadStamps.clear();
 	for (std::map<TNodeId, CMaterialNode>::iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
 		refreshTextureProblems(it->second);
+	// the textures of the flares, which no material holds: a file not found is said as for a material
+	if (m_Session && m_Session->initialised())
+	{
+		CAssetTextureResolver resolver(m_Session->assetPaths(), std::vector<std::string>());
+		for (const SDocShape &shape : m_Shapes)
+		{
+			const NL3D::CFlareShape *flare = dynamic_cast<const NL3D::CFlareShape *>((NL3D::IShape *)shape.Shape);
+			for (uint k = 0; flare && k < NL3D::MaxFlareNum; ++k)
+			{
+				const NL3D::CTextureFile *file = dynamic_cast<const NL3D::CTextureFile *>(flare->getTexture(k));
+				if (!file || file->getFileName().empty())
+					continue;
+				const NLPIPELINE::CAssetPathResult &r = resolver.resolve(file->getFileName());
+				if (r.ok())
+					continue;
+				SProblem problem;
+				problem.Severity = SeverityError;
+				problem.Source = ProblemTexture;
+				problem.File = fromUtf8(file->getFileName());
+				QString text, remedy;
+				plainFlareTextureProblem(r, problem.File, (int)m_Session->assetPaths().textureFolders().size(), text, remedy);
+				problem.Text = QString("Texture %1 of the flare '%2': %3").arg(k + 1).arg(shape.Name, text);
+				problem.Remedy = remedy;
+				problem.Detail = QString("Flare '%1', texture %2, '%3': %4").arg(shape.Name).arg(k + 1).arg(problem.File, fromUtf8(r.Message));
+				m_Messages.push_back(problem);
+			}
+		}
+	}
 	m_LoadedNodes = m_Nodes;
 	m_LoadState = LoadLoaded;
 }

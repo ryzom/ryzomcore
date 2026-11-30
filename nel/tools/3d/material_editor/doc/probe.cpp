@@ -64,6 +64,7 @@ namespace NLMTLDOC {
 
 const char *ProbeLinePrefix = "PROBE";
 const char *ProbeUsesPrefix = "PROBEUSES";
+const char *ProbeStopVariable = "NL_MTLED_PROBE_STOP";
 
 namespace {
 
@@ -568,6 +569,10 @@ int runProbeMode(const QString &file, const QString &root, const QString &graphi
 		printProbeLine(false, error);
 		return ProbeExitFailed;
 	}
+	// For the tests of a child the libraries stop (the editor never sets it): the stop of the libraries after the
+	// load, as an assertion of NeL on the file would give
+	if (qEnvironmentVariableIsSet(ProbeStopVariable))
+		nlerror("%s is set: the probe stops here", ProbeStopVariable);
 	if (!doc->isLoaded())
 	{
 		printProbeLine(false, doc->lastMessage());

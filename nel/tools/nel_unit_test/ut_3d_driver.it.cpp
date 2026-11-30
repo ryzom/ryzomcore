@@ -31,6 +31,8 @@
 
 #include <nel/3d/bloom_effect.h>
 #include <nel/3d/driver_user.h>
+#include <nel/3d/flare_model.h>
+#include <nel/3d/flare_shape.h>
 #include <nel/3d/gpu_skin_vp.h>
 #include <nel/3d/landscapevb_allocator.h>
 #include <nel/3d/vegetable_def.h>
@@ -62,6 +64,7 @@
 #endif
 
 #include <algorithm>
+#include <cstring>
 #include <map>
 #include <sstream>
 
@@ -1974,6 +1977,241 @@ void testWindTree(CDriverIT<D> &)
 }
 
 // ***************************************************************************
+// A flare in a scene: it fades in with the time of the flares (UScene::AnimateFlares) whatever else animate() leaves
+// out, once per flare context and frame however many renders of the frame see it
+
+/// How a frame of the flare test renders the scene, in the left and the right half of the window
+enum TFlareFrame
+{
+	FlareOneView, // one render, in flare context 0
+	FlareTwoEyes, // the left eye in flare context 0, the right eye in context 2, as the client renders a stereo frame
+	FlareOneContextTwice, // two renders in flare context 0 (the water reflection passes of an eye share its context)
+};
+
+/// A flare of a white square at the origin, which fades in over a second: its level in a frame is its intensity
+CFlareShape *buildTestFlare()
+{
+	CFlareShape *flare = new CFlareShape();
+	const uint side = 8;
+	uint8 *pixels = new uint8[side * side * 4];
+	memset(pixels, 255, side * side * 4);
+	flare->setTexture(0, new CTextureMem(pixels, side * side * 4, true, false, side, side));
+	flare->setSize(0, 0.5f);
+	flare->setPersistence(1.f);
+	flare->setMaxViewDist(100.f);
+	return flare;
+}
+
+/// One render of the scene in two parts into a half of the window, in a flare context, as the client renders an eye
+void renderFlareView(UDriver *drv, UScene *scene, uint view, uint flareContext, bool doTrav, bool keepTrav)
+{
+	CViewport viewport;
+	viewport.init(0.5f * (float)view, 0.f, 0.5f, 1.f);
+	drv->setViewport(viewport);
+	scene->setViewport(viewport);
+	scene->setFlareContext(flareContext);
+	scene->beginPartRender();
+	scene->renderPart(UScene::RenderOpaque, true, doTrav, keepTrav);
+	scene->renderPart((UScene::TRenderPart)(UScene::RenderTransparent | UScene::RenderFlare), true, doTrav, keepTrav);
+	scene->endPartRender(!keepTrav, true, keepTrav);
+}
+
+std::string flareLevels(const std::vector<uint> &levels)
+{
+	std::string text;
+	for (size_t i = 0; i < levels.size(); ++i)
+		text += toString(i ? " %u" : "%u", levels[i]);
+	return text;
+}
+
+/// A driver of the user interface and its scene, released with the test whichever way it ends
+struct CUserDriverScope
+{
+	UDriver *Driver = nullptr;
+	UScene *Scene = nullptr;
+	~CUserDriverScope()
+	{
+		if (!Driver)
+			return;
+		if (Scene)
+			Driver->deleteScene(Scene);
+		Driver->release();
+		delete Driver;
+	}
+};
+
+template <TTestDriver D>
+void testFlareFade(CDriverIT<D> &)
+{
+#ifndef NL_OS_WINDOWS
+	GTEST_SKIP() << "the hidden window of the driver tests is made on Windows only";
+#else
+	// the flares draw with a vertex buffer and materials of their own, static ones, which belong to the first driver
+	// that draws a flare in a process
+	const TOwnProcess own = runInOwnProcess(testing::UnitTest::GetInstance()->current_test_info()->test_suite_name(), "flareFade");
+	if (own == SkippedElsewhere)
+		GTEST_SKIP() << "skipped in its own process";
+	if (own == RanElsewhere)
+		return;
+	CLogCapture log;
+	log.attach();
+	CHiddenWindow window((int)(2 * s_Size), (int)s_Size);
+	ASSERT_TRUE(window.isValid()) << window.error();
+	CUserDriverScope scope;
+	try
+	{
+		scope.Driver = UDriver::createDriver(0, userDriverType(D));
+	}
+	catch (const Exception &e)
+	{
+		GTEST_SKIP() << "the " << testDriverName(D) << " driver cannot be loaded: " << e.what();
+	}
+	UDriver *drv = scope.Driver;
+	if (!drv)
+		GTEST_SKIP() << "this build has no " << testDriverName(D) << " driver";
+	ASSERT_TRUE(drv->setDisplay(window.child(), UDriver::CMode((uint16)(2 * s_Size), (uint16)s_Size, 32, true), false, false))
+	    << "the " << testDriverName(D) << " driver has no display in the hidden window";
+	IDriver *idrv = static_cast<CDriverUser *>(drv)->getDriver();
+	{
+		typedef void (*TWindowProc)(IDriver *, HWND, UINT, WPARAM, LPARAM);
+		TWindowProc proc = (TWindowProc)idrv->getWindowProc();
+		if (proc)
+			proc(idrv, (HWND)window.child(), WM_SIZE, SIZE_RESTORED, MAKELPARAM(2 * s_Size, s_Size));
+	}
+	if (!idrv->supportOcclusionQuery())
+		GTEST_SKIP() << "the driver has no occlusion queries, without which a flare is not drawn";
+	const size_t logStart = log.size();
+	scope.Scene = drv->createScene(false);
+	UScene *scene = scope.Scene;
+	scene->getCam().setPerspective(float(Pi / 3.0), 1.f, 0.1f, 50.f);
+	scene->getCam().lookAt(CVector(0.f, -5.f, 0.f), CVector(0.f, 0.f, 0.f));
+	CShapeBank *bank = static_cast<CSceneUser *>(scene)->getScene().getShapeBank();
+	bank->add("nl_3d_driver_it_flare.shape", buildTestFlare());
+
+	struct CRun
+	{
+		const char *Name;
+		TFlareFrame Frames;
+		bool DefaultCall;
+		uint32 Flags;
+		// the frames at the start that leave the flares out
+		uint LeftOut;
+	};
+	const uint32 notFlares = UScene::AnimateAll & ~(uint32)UScene::AnimateFlares;
+	const CRun runs[] = {
+		{ "animate(time), one view", FlareOneView, true, UScene::AnimateAll, 0 },
+		{ "the flares alone, one view", FlareOneView, false, UScene::AnimateFlares, 0 },
+		{ "the flares alone, two eyes", FlareTwoEyes, false, UScene::AnimateFlares, 0 },
+		{ "the flares alone, two renders of one context", FlareOneContextTwice, false, UScene::AnimateFlares, 0 },
+		{ "everything but the flares", FlareOneView, false, notFlares, 0 },
+		{ "the flares left out for 8 frames, then alone", FlareOneView, false, UScene::AnimateFlares, 8 },
+	};
+	const uint numRuns = sizeof(runs) / sizeof(runs[0]);
+	const uint numFrames = 26;
+	const double step = 0.1;
+	double time = 1.0;
+	std::vector<uint> levels[numRuns][2];
+	// a flare of its own for each run, shown in its run only: it starts out of view in every context
+	UInstance flares[numRuns];
+	for (uint r = 0; r < numRuns; ++r)
+	{
+		flares[r] = scene->createInstance("nl_3d_driver_it_flare.shape");
+		ASSERT_FALSE(flares[r].empty());
+		flares[r].hide();
+	}
+	CBitmap picture;
+	for (uint r = 0; r < numRuns; ++r)
+	{
+		const CRun &run = runs[r];
+		flares[r].show();
+		for (uint f = 0; f < numFrames; ++f)
+		{
+			time += step;
+			if (run.DefaultCall)
+				scene->animate(time);
+			else
+				scene->animate(time, f < run.LeftOut ? notFlares : run.Flags);
+			drv->setViewport(CViewport());
+			drv->clearBuffers(CRGBA::Black);
+			switch (run.Frames)
+			{
+			case FlareTwoEyes:
+				renderFlareView(drv, scene, 0, 0, true, true);
+				renderFlareView(drv, scene, 1, 2, false, false);
+				break;
+			case FlareOneContextTwice:
+				renderFlareView(drv, scene, 0, 0, true, true);
+				renderFlareView(drv, scene, 1, 0, false, false);
+				break;
+			default:
+				renderFlareView(drv, scene, 0, 0, true, false);
+				break;
+			}
+			drv->getBuffer(picture);
+			for (uint v = 0; v < 2; ++v)
+				levels[r][v].push_back(pixelAt(picture, v * s_Size + s_Size / 2, s_Size / 2).R);
+			if (r == 0 && f + 1 == numFrames)
+				savePicture(picture, toString("%s_flare.tga", testDriverName(D)));
+			drv->swapBuffers();
+		}
+		flares[r].hide();
+		std::cout << "  " << run.Name << ": " << flareLevels(levels[r][0]);
+		if (run.Frames != FlareOneView)
+			std::cout << " | " << flareLevels(levels[r][1]);
+		std::cout << std::endl;
+	}
+
+	// The call of before: no level while the first occlusion query waits for its result (two frames), then a tenth of
+	// the full level more each frame, to the full level
+	const std::vector<uint> &reference = levels[0][0];
+	const uint full = reference.back();
+	EXPECT_GT(full, 200u) << "the flare is not drawn at full intensity: " << flareLevels(reference);
+	uint firstLit = numFrames;
+	for (uint f = 0; f < numFrames && firstLit == numFrames; ++f)
+		firstLit = reference[f] ? f : numFrames;
+	EXPECT_EQ(firstLit, (uint)CFlareModel::OcclusionTestFrameDelay) << flareLevels(reference);
+	for (uint f = 1; f < numFrames; ++f)
+	{
+		EXPECT_GE(reference[f], reference[f - 1]) << "frame " << f << ": " << flareLevels(reference);
+		// at most the time since the first result: a fade that integrates more than once a frame goes beyond it
+		const double bound = (double)full * std::min(1.0, (double)(f + 1 - CFlareModel::OcclusionTestFrameDelay) * step) + 2.0;
+		EXPECT_LE((double)reference[f], bound) << "frame " << f << ": " << flareLevels(reference);
+	}
+	ASSERT_LT(firstLit + 10, numFrames) << "the flare is lit too late to fade in within the frames: " << flareLevels(reference);
+	EXPECT_EQ(reference[firstLit + 10], full) << "a fade of a second over frames of a tenth: " << flareLevels(reference);
+	// With the flares alone the flare fades in as with every kind, in every context: the frames of the two eyes and the
+	// two renders of one context each integrate the fade once
+	for (uint r = 1; r <= 3; ++r)
+	{
+		EXPECT_EQ(flareLevels(levels[r][0]), flareLevels(reference)) << runs[r].Name;
+		if (runs[r].Frames != FlareOneView)
+			EXPECT_EQ(flareLevels(levels[r][1]), flareLevels(reference)) << runs[r].Name << ", the second render";
+	}
+	// Without the flares it stays out of view
+	for (uint f = 0; f < numFrames; ++f)
+		EXPECT_EQ(levels[4][0][f], 0u) << runs[4].Name << ", frame " << f << ": " << flareLevels(levels[4][0]);
+	// Left out, it stands still at nothing; named again it fades in from there, one frame's time at a time
+	const std::vector<uint> &late = levels[5][0];
+	for (uint f = 0; f < numFrames; ++f)
+	{
+		const uint leftOut = runs[5].LeftOut;
+		const uint expected = f < leftOut ? 0u : reference[std::min(numFrames - 1, f - leftOut + firstLit)];
+		EXPECT_EQ(late[f], expected) << runs[5].Name << ", frame " << f << ": " << flareLevels(late);
+	}
+
+	const std::vector<CLogCapture::CLine> lines = log.lines(logStart);
+	const std::vector<std::string> problems = problemLines(lines);
+	saveText(formatLog(lines), toString("%s_flare.txt", testDriverName(D)));
+	for (size_t i = 0; i < problems.size(); ++i)
+		std::cout << "  [" << testDriverName(D) << " flare] " << problems[i] << std::endl;
+	EXPECT_TRUE(problems.empty());
+	for (uint r = 0; r < numRuns; ++r)
+		scene->deleteInstance(flares[r]);
+	log.detach();
+#endif
+}
+
+// ***************************************************************************
 // The other vertex programs of the engine that the driver links with its pixel programs: the landscape and the
 // vegetables (NeL vertex programs, translated by the driver) and the inserts of the GPU skinning (spliced into the
 // driver's vertex program). The per-pixel lighting of the meshes is a NeL vertex program too, which the OpenGL 3
@@ -3637,5 +3875,6 @@ NL_DRIVER_TEST(stateAfterLightTable, testStateAfterLightTable)
 NL_DRIVER_TEST(lightmapFactors, testLightmapFactors)
 NL_DRIVER_TEST(viewSetup, testViewSetup)
 NL_DRIVER_TEST(windTree, testWindTree)
+NL_DRIVER_TEST(flareFade, testFlareFade)
 NL_DRIVER_TEST(engineVertexPrograms, testEngineVertexPrograms)
 NL_DRIVER_TEST(drawCost, testDrawCost)

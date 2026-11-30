@@ -324,7 +324,7 @@ void	CFlareModel::traverseRender()
 			}
 			else
 			{
-				_Intensity[flareContext] -= 1.f / p * (float)_Scene->getEllapsedTime() * (float) _NumFrameForOcclusionQuery[flareContext];
+				_Intensity[flareContext] -= 1.f / p * (float)_Scene->getEllapsedTime(UScene::AnimateFlares) * (float)_NumFrameForOcclusionQuery[flareContext];
 				if (_Intensity[flareContext] < visibilityRatio)
 				{
 					_Intensity[flareContext] = visibilityRatio;
@@ -342,7 +342,7 @@ void	CFlareModel::traverseRender()
 			else
 			{
 				//nlwarning("num frame = %d, currFrame = %d, ", (int) _NumFrameForOcclusionQuery[flareContext], (int) currFrame);
-				_Intensity[flareContext] += 1.f / p * (float)_Scene->getEllapsedTime() * (float) _NumFrameForOcclusionQuery[flareContext];
+				_Intensity[flareContext] += 1.f / p * (float)_Scene->getEllapsedTime(UScene::AnimateFlares) * (float)_NumFrameForOcclusionQuery[flareContext];
 				if (_Intensity[flareContext] > visibilityRatio)
 				{
 					_Intensity[flareContext] = visibilityRatio;
@@ -365,7 +365,9 @@ void	CFlareModel::traverseRender()
 		material.setLighting(false);
 		material.setDoubleSided(true);
 
-		// setup vertex buffer
+		// setup vertex buffer. A stream buffer without local memory has fresh memory at each lock (a range of the
+		// stream with OpenGL 3, a discarded volatile buffer with Direct3D, none after a lost device): every draw
+		// below writes the texture coordinates again with the positions
 		vb.setVertexFormat(CVertexBuffer::PositionFlag | CVertexBuffer::TexCoord0Flag);
 		vb.setBufferUsage(CVertexBuffer::SmallStream, false);
 		vb.setNumVertices(4);
