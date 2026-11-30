@@ -115,6 +115,8 @@ void CSceneTreeModel::setScene(IEditorScene *scene, IMaterialList *materials)
 	m_Scene = scene;
 	m_Materials = materials;
 	m_MarkedMaterial = 0;
+	// the problems of the view were of the scene before
+	m_ViewProblems.clear();
 	m_Marked.clear();
 	if (scene)
 	{
@@ -293,6 +295,14 @@ void CSceneTreeModel::rebuild()
 	endResetModel();
 }
 
+void CSceneTreeModel::setViewProblems(const std::map<quint32, QString> &problems)
+{
+	if (problems == m_ViewProblems)
+		return;
+	m_ViewProblems = problems;
+	refreshAll(QVector<int>() << Qt::DecorationRole << Qt::ToolTipRole);
+}
+
 void CSceneTreeModel::setMarkedMaterial(TMaterialId id)
 {
 	if (id == m_MarkedMaterial && (id == 0 || !m_Marked.empty()))
@@ -467,6 +477,9 @@ QString CSceneTreeModel::toolTip(const NLMTLDOC::SSceneNode &node, int primitive
 		lines << QString("Export: %1 (as loaded)").arg(node.ExportText);
 	if (!node.Problem.isEmpty())
 		lines << node.Problem;
+	std::map<quint32, QString>::const_iterator problem = m_ViewProblems.find(node.Id);
+	if (problem != m_ViewProblems.end())
+		lines << problem->second;
 	if (!node.Primitives.empty())
 	{
 		for (size_t k = 0; k < node.Primitives.size() && k < 12; ++k)
@@ -525,8 +538,8 @@ QVariant CSceneTreeModel::data(const QModelIndex &index, int role) const
 		{
 			if (item.Primitive >= 0)
 				return Icons::primitive();
-			// a node that gives no shape: the mark of a problem, the reason in the tooltip
-			return n->Problem.isEmpty() ? Icons::sceneKind((int)n->Kind) : Icons::sceneKindProblem((int)n->Kind);
+			// a node that gives no shape, or a problem of the view on it: the mark of a problem, the reason in the tooltip
+			return n->Problem.isEmpty() && !m_ViewProblems.count(item.Node) ? Icons::sceneKind((int)n->Kind) : Icons::sceneKindProblem((int)n->Kind);
 		}
 		if (index.column() == ColumnShown && draws && item.Primitive < 0)
 			return shown(item.Node) ? Icons::shown() : Icons::notShown();

@@ -43,6 +43,7 @@ class CLightingController;
 class QComboBox;
 class QGridLayout;
 class QLabel;
+class QPlainTextEdit;
 class QScrollArea;
 class QToolButton;
 class QVBoxLayout;
@@ -113,6 +114,8 @@ public:
 	/// switches and, for the file's, their colours) and the layer rule.
 	QCheckBox *lightmapsCheck() const { return m_Lightmaps; }
 	QLabel *lightmapStatus() const { return m_LightmapStatus; }
+	/// The list of the receivers whose calculation failed, each with its reason, which "Show them" of the status opens.
+	QPlainTextEdit *lightmapFailures() const { return m_LightmapFailures; }
 	QWidget *layersBox() const { return m_Layers; }
 	QCheckBox *layerCheck(const std::string &id) const;
 	NLMTLUI::CColorSwatch *layerSwatch(const std::string &id) const;
@@ -175,6 +178,7 @@ private:
 	QLabel *m_Summary = nullptr;
 	QCheckBox *m_Lightmaps = nullptr;
 	QLabel *m_LightmapStatus = nullptr;
+	QPlainTextEdit *m_LightmapFailures = nullptr;
 	QWidget *m_Layers = nullptr;
 	QGridLayout *m_LayersGrid = nullptr;
 	struct SLayerRow

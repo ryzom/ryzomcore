@@ -34,6 +34,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMenu>
+#include <QPlainTextEdit>
 #include <QScreen>
 #include <QScrollArea>
 #include <QStandardItemModel>
@@ -260,9 +261,21 @@ CLightingPanel::CLightingPanel(CLightingController *controller, QWidget *colourP
 	m_LightmapStatus->setWordWrap(true);
 	m_LightmapStatus->setIndent(s_Indent);
 	m_LightmapStatus->setFixedWidth(m_ContentWidth);
-	m_LightmapStatus->setTextInteractionFlags(Qt::TextSelectableByMouse);
+	m_LightmapStatus->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::LinksAccessibleByMouse);
 	mute(m_LightmapStatus);
 	layout->addWidget(m_LightmapStatus);
+	// the receivers that failed, each with its reason, behind "Show them" of the status
+	m_LightmapFailures = new QPlainTextEdit();
+	m_LightmapFailures->setObjectName("lightingLightmapFailures");
+	m_LightmapFailures->setReadOnly(true);
+	m_LightmapFailures->setFixedWidth(m_ContentWidth);
+	m_LightmapFailures->setMaximumHeight(120);
+	m_LightmapFailures->hide();
+	layout->addWidget(m_LightmapFailures);
+	connect(m_LightmapStatus, &QLabel::linkActivated, this, [this]() {
+		m_LightmapFailures->setVisible(m_LightmapFailures->isHidden());
+		refreshLightmaps();
+	});
 	connect(m_Lightmaps, &QCheckBox::clicked, this, [this](bool checked) { m_Controller->setLightmaps(checked); });
 
 	// ambient and the per-model limit
@@ -793,7 +806,30 @@ void CLightingPanel::refreshLightmaps()
 		status += QString(" %1 (the tooltip has the list).").arg(preview->status().Notes.size() == 1 ? QString("A problem of the scene") : QString("Problems of the scene"));
 		details += (details.isEmpty() ? QString() : QString("\n\n")) + preview->status().Notes.join("\n");
 	}
-	m_LightmapStatus->setText(status);
+	// the receivers whose calculation failed, each with its reason: in the tooltip, and all of them behind "Show them"
+	QStringList failed;
+	if (preview && lighting.Lightmaps)
+	{
+		for (const SLightmapReceiverState &receiver : preview->receivers())
+			if (receiver.Status == "failed")
+				failed << QString("%1: %2").arg(receiver.Node, receiver.Reason.isEmpty() ? QString("the lightmapper gave no reason") : receiver.Reason);
+	}
+	if (!failed.isEmpty())
+	{
+		details += (details.isEmpty() ? QString() : QString("\n\n")) + QString("Receivers that failed:\n") + failed.mid(0, 20).join("\n")
+		    + (failed.size() > 20 ? QString("\n... and %1 more").arg(failed.size() - 20) : QString());
+		m_LightmapStatus->setTextFormat(Qt::RichText);
+		m_LightmapStatus->setText(status.toHtmlEscaped() + QString(" <a href=\"failed\">%1</a>").arg(m_LightmapFailures->isHidden() ? QString("Show them") : QString("Hide them")));
+	}
+	else
+	{
+		m_LightmapStatus->setTextFormat(Qt::PlainText);
+		m_LightmapStatus->setText(status);
+		m_LightmapFailures->hide();
+	}
+	const QString failedText = failed.join("\n");
+	if (m_LightmapFailures->toPlainText() != failedText)
+		m_LightmapFailures->setPlainText(failedText);
 	m_LightmapStatus->setToolTip(details);
 	m_LightmapStatus->setFixedHeight(m_LightmapStatus->heightForWidth(m_ContentWidth));
 

@@ -365,7 +365,10 @@ The Lighting panel's Lightmaps switch (View > Lighting > Lightmaps; the settings
   `receiver_notes` and the panel's state name them.
 - **Failures.** A receiver whose calculation fails (the lightmapper gives a failed result with the
   reason, an exception or out of memory on its thread included) keeps its stand-in and says the
-  reason with the receiver; the others are lit and the state counts the failed ones. A call the
+  reason with the receiver; the others are lit and the state counts the failed ones. The Lighting panel's
+  lightmap status lists the failed receivers with their reasons in its tooltip, and its Show them link
+  opens the whole list; the Scene tree marks their nodes with the problem and the reason while the
+  preview is on. A call the
   lightmapper's context refuses (another call of it runs) ends the calculation failed with the
   reason, never as a cancel.
 

@@ -54,6 +54,7 @@
 #include "ui/multi_sub_panel.h"
 #include "ui/sample_cache.h"
 #include "ui/scene_panel.h"
+#include "ui/scene_tree_model.h"
 #include "viewport/lightmap_preview.h"
 #include "viewport/scene_binding.h"
 #include "viewport/viewport_widget.h"
@@ -120,6 +121,15 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 	connect(m_Lightmaps, &CLightmapPreview::changed, this, [this]() {
 		m_Window->setLightmapStatus(m_Lightmaps->enabled() ? m_Lightmaps->status().Text : QString());
 		updateViewLightmaps();
+		// the receivers whose calculation failed, on their nodes while the preview is on
+		std::map<quint32, QString> failed;
+		if (m_Lightmaps->enabled())
+		{
+			for (const SLightmapReceiverState &receiver : m_Lightmaps->receivers())
+				if (receiver.Status == "failed" && receiver.ViewNode != 0)
+					failed[receiver.ViewNode] = QString("Its lightmaps failed: %1").arg(receiver.Reason.isEmpty() ? QString("the lightmapper gave no reason") : receiver.Reason);
+		}
+		m_Window->scenePanel()->model()->setViewProblems(failed);
 	});
 	connect(m_Window->lighting(), &CLightingController::lightmapsChanged, this, &CSessionController::updateViewLightmaps);
 	m_Window->materialPanel()->rollouts()->setTextureChooser(this);
