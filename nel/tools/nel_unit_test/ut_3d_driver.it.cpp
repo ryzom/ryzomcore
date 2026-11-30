@@ -1053,11 +1053,12 @@ void checkKnownPixels(const CMaterialCase &mc, const CBitmap &picture, const cha
 }
 
 /// Compares the pictures of a case, reports it, and checks it against its bound
-void compareCase(TTestDriver d, const CMaterialCase &mc, const CBitmap &picture, const CBitmap &reference, const char *with, std::stringstream &report)
+void compareCase(TTestDriver d, const CMaterialCase &mc, const CBitmap &picture, const CBitmap &reference, const char *with, std::stringstream &report,
+    const CCaseBound *boundOf = nullptr)
 {
 	double mean, share;
 	compareBitmaps(picture, reference, 24, mean, share);
-	const CCaseBound bound = caseBound(d, mc);
+	const CCaseBound bound = boundOf ? *boundOf : caseBound(d, mc);
 	const int largest = differenceOverShare(picture, reference, 0.0);
 	const int overShare = differenceOverShare(picture, reference, bound.Share);
 	const int over1 = differenceOverShare(picture, reference, 0.01);
@@ -3203,7 +3204,14 @@ void testNoPixelShaders(CDriverIT<D> &)
 			CBitmap picture;
 			renderMaterialCase(drv, *mc, picture);
 			savePicture(picture, toString("%s_%s_%s.tga", testDriverName(D), noPixelShaders ? "no_ps" : "no_tex_shdr", mc->Name));
-			compareCase(D, *mc, picture, s_CasePictures[TestDriverOpenGl][mc->Name], testDriverName(TestDriverOpenGl), report);
+			// The techniques without a pixel shader light one lightmap a pass with the fixed function stages, which
+			// have one texture factor, and add the passes: the sum of each pass is clamped to white apart, where
+			// legacy OpenGL clamps the sum of the three lightmaps of its pass
+			CCaseBound onePerPass = caseBound(D, *mc);
+			onePerPass.Mean = 0.2;
+			onePerPass.Difference = 12;
+			compareCase(D, *mc, picture, s_CasePictures[TestDriverOpenGl][mc->Name], testDriverName(TestDriverOpenGl), report,
+			    noPixelShaders && mc->LightMaps > 1 ? &onePerPass : nullptr);
 			// the setting of the client changes nothing: the pictures are those of the driver of the test
 			if (!noPixelShaders && s_CasePictures[D].count(mc->Name))
 				EXPECT_EQ(countDiffering(picture, s_CasePictures[D][mc->Name], 0), 0u) << mc->Name << ": the setting of the client changed the picture";
