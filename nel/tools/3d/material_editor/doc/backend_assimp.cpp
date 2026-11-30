@@ -196,9 +196,8 @@ public:
 			progress(0.5f);
 		try
 		{
-			NLMISC::CMemStream stream(true);
-			stream.fill(&data[0], (uint32)data.size());
-			scene.serial(stream);
+			// the stream holds the scene alone: bytes after it are refused as a damaged or a later scene
+			scene.fromBytes(data);
 		}
 		catch (const NLMISC::Exception &e)
 		{

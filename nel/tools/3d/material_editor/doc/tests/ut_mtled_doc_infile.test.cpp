@@ -44,6 +44,7 @@
 #include <nel/misc/file.h>
 #include <nel/misc/mem_stream.h>
 #include <nel/misc/path.h>
+#include <nel/3d/lightmap_scene.h>
 #include <nel/3d/material.h>
 #include <nel/3d/mesh_base.h>
 #include <nel/3d/shape.h>
@@ -1007,6 +1008,66 @@ TEST_F(CUTMtledDocInFile, FilesOfTheMaxConverter)
 		EXPECT_GT(lightmapped, 0u);
 	}
 	printf("converter files: %u edited and exported, %u null saves, %u read-only lightmapped materials seen\n", edited, nullSaves, lightmapped);
+}
+
+/// The lightmap scene a glTF of the .max converter carries holds the scene alone: one with bytes after it does not
+/// collect (the stream of a damaged file, or of a later version whose version reads an earlier one), with the reason.
+TEST_F(CUTMtledDocInFile, ALightmapSceneWithBytesAfterIt)
+{
+	const std::vector<std::string> samples = converterSamples(3000000);
+	if (samples.empty())
+		GTEST_SKIP() << "NEL_GLTF_SAMPLE_DIR is not set (the glTF files of the .max converter)";
+	std::string sample;
+	for (size_t f = 0; f < samples.size() && sample.empty(); ++f)
+	{
+		const std::string text = fileText(samples[f]);
+		if (text.find("\"nel_lmscene\"") != std::string::npos && text.find("\"nel_lightmap\":true") != std::string::npos)
+			sample = samples[f];
+	}
+	if (sample.empty())
+		GTEST_SKIP() << "no glTF of the sample carries a lightmap scene";
+	SCOPED_TRACE(sample);
+	const std::string model = copyConverterFile(sample, m_Project.graphics() + "/converted/trailing");
+	// as written, the scene collects
+	{
+		CSession session;
+		ASSERT_TRUE(m_Project.initSession(session));
+		CDocument *doc = session.open(QString::fromStdString(model), OpenBlocking);
+		ASSERT_TRUE(doc && doc->isLoaded()) << doc->lastMessage().toStdString();
+		QString reason;
+		std::unique_ptr<ILightmapSceneSource> source = doc->lightmapSceneSource(reason);
+		ASSERT_TRUE(source) << reason.toStdString();
+		NL3D::CLightmapScene scene;
+		std::string error;
+		EXPECT_TRUE(source->collect(scene, error, nullptr, std::function<void(float)>())) << error;
+		session.close(doc);
+	}
+	// a byte after it: refused
+	std::string text = fileText(model);
+	const size_t blob = text.find("\"nel_lmscene\"");
+	ASSERT_NE(std::string::npos, blob);
+	const size_t data = text.find("\"data\":\"", blob);
+	ASSERT_NE(std::string::npos, data);
+	const size_t end = text.find('"', data + 8);
+	ASSERT_NE(std::string::npos, end);
+	text.insert(end, "00");
+	{
+		FILE *f = NLMISC::nlfopen(model, "wb");
+		ASSERT_TRUE(f);
+		fwrite(text.data(), 1, text.size(), f);
+		fclose(f);
+	}
+	CSession session;
+	ASSERT_TRUE(m_Project.initSession(session));
+	CDocument *doc = session.open(QString::fromStdString(model), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << doc->lastMessage().toStdString();
+	QString reason;
+	std::unique_ptr<ILightmapSceneSource> source = doc->lightmapSceneSource(reason);
+	ASSERT_TRUE(source) << reason.toStdString();
+	NL3D::CLightmapScene scene;
+	std::string error;
+	EXPECT_FALSE(source->collect(scene, error, nullptr, std::function<void(float)>()));
+	EXPECT_NE(std::string::npos, error.find("does not read")) << error;
 }
 
 #endif // NL_MTLED_WITH_ASSIMP
