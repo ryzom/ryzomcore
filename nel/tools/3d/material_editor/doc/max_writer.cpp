@@ -490,6 +490,7 @@ void CMaxMaterialWriter::beginPass()
 	m_EditedTexmaps.clear();
 	m_PointedTexmaps.clear();
 	m_SlotTargets.clear();
+	m_SlotBefore.clear();
 }
 
 void CMaxMaterialWriter::forgetReads()
@@ -1092,6 +1093,9 @@ bool CMaxMaterialWriter::pointSlot(uint32 index, uint slot, CSceneClass *texmap,
 	const std::string label = materialLabel(index) + ", texture slot " + NLMISC::toString(slot + 1);
 	CNelMaterial *mtl = nelMaterial(index);
 	std::string err;
+	// the texmap the slot held before this pass, for the maps of the Standard delegate that followed it
+	const std::pair<uint32, uint> key(index, slot);
+	if (!m_SlotBefore.count(key)) m_SlotBefore[key] = slotTexmap(index, slot);
 	if (texmap && m_EditedTexmaps.count(texmap))
 	{
 		problems.push_back(label + ": the texmap it would take is edited by another slot in the same save");
@@ -1127,6 +1131,8 @@ void CMaxMaterialWriter::writeDelegateMaps(uint32 index, const CMaterialParams &
 		del->writtenObjects(parts);
 		ownedOnly(parts, shared);
 	}
+	// the mirrors this write brings in step for the first time: maps of the delegate that did not follow their slot
+	std::vector<size_t> inStep;
 	for (size_t i = 0; i < sizeof(s_MapMirrors) / sizeof(s_MapMirrors[0]); ++i)
 	{
 		const SMapMirror &m = s_MapMirrors[i];
@@ -1146,9 +1152,37 @@ void CMaxMaterialWriter::writeDelegateMaps(uint32 index, const CMaterialParams &
 			notes.push_back(label + ": " + what + " is not kept in step (" + why + "); in the modelling program it stays as it was until the material's rollout updates it");
 			continue;
 		}
+		// whether the map followed its slot before (the texmap the slot held, the slot's enable), or is already as it
+		// will be
+		std::map<std::pair<uint32, uint>, CSceneClass *>::const_iterator held = m_SlotBefore.find(std::make_pair(index, m.Slot));
+		CSceneClass *previous = held != m_SlotBefore.end() ? held->second : slotTexmap(index, m.Slot);
+		bool shownEnabled = false, maskBit = false;
+		CSceneClass *shown = nullptr;
+		CReferenceMaker *reference = nullptr;
+		const bool stored = del->mapState(m.Map, shownEnabled, shown, reference, maskBit);
+		// (a map without a texmap shows nothing, whatever its enable)
+		const bool followed = stored && shown == previous && (!shown || shownEnabled == getParam(before, m.Enable).asBool());
+		const bool already = stored && shown == texmap && (!texmap || shownEnabled == enabled);
+		if (!followed && !already) inStep.push_back(i);
 		std::string err;
 		if (apply && !del->setMap(m.Map, texmap, enabled, err)) problems.push_back(label + ": " + what + " " + err);
 	}
+	if (inStep.empty()) return;
+	// one note for the material, in the words of the material editor of the modelling program
+	std::string which;
+	for (uint slot = 0; slot < NumTextureSlots; ++slot)
+	{
+		std::vector<std::string> maps;
+		for (size_t k = 0; k < inStep.size(); ++k)
+			if (s_MapMirrors[inStep[k]].Slot == slot) maps.push_back(CStdMat2::mapName(s_MapMirrors[inStep[k]].Map));
+		if (maps.empty()) continue;
+		std::string names = maps[0];
+		for (size_t k = 1; k < maps.size(); ++k)
+			names += (k + 1 == maps.size() ? " and " : ", ") + maps[k];
+		which += std::string(which.empty() ? "" : "; ") + "texture slot " + NLMISC::toString(slot + 1) + " in its " + names + (maps.size() > 1 ? " maps" : " map");
+	}
+	notes.push_back(label + ": the Standard material under the NeL Material now shows " + which
+	    + ", as 3ds Max does when the material's rollout is opened; the maps it showed before stay in the file");
 }
 
 bool CMaxMaterialWriter::writeSlot(uint32 index, uint slot, const CTextureSlot &before, const CTextureSlot &after, bool apply,
