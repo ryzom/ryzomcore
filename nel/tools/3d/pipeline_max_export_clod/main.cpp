@@ -484,6 +484,8 @@ int main(int argc, char **argv)
 		{
 			fprintf(stderr, "ERROR: clod '%s': its name cannot name its file (%s): rename the node\n", files[i].first.c_str(), unusable.c_str());
 			++skipped;
+			// the run fails once the other files are written (exit code 1, an error)
+			ret = 1;
 			continue;
 		}
 		std::string outPath = outDir + "/" + files[i].first + ".clod";

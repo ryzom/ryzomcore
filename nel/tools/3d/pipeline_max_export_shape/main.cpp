@@ -177,6 +177,9 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 	MAXSHAPE::SBuildOptions buildOptions;
 	buildOptions.ExportLighting = exportLighting;
 	buildOptions.PrintHarnessTags = true;
+	// A file of a node that its name cannot name fails the run once every other file is written, as in the other
+	// export tools: exit code 1 (an error), the error lines naming each node
+	int ret = 0;
 
 	// Per node
 	for (uint i = 0; i < allNodes.size(); ++i)
@@ -201,6 +204,7 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 			fprintf(stderr, "ERROR: node '%s': its name cannot name its shape file (%s): rename the node\n", name.c_str(), unusable.c_str());
 			++stats.Build.Skipped;
 			++stats.Build.SkipReasons["unusable-name"];
+			ret = 1;
 			continue;
 		}
 		std::string outPath = (haveCoarse ? outDirCoarse : outDir) + "/" + shapeFile;
@@ -321,6 +325,7 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 			if (!NLMISC::CFile::isUsableFileName(name + ".anim", &unusable))
 			{
 				fprintf(stderr, "ERROR: node '%s': its name cannot name its animation file (%s): rename the node\n", name.c_str(), unusable.c_str());
+				ret = 1;
 				continue;
 			}
 			NL3D::CAnimation animation;
@@ -343,7 +348,7 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 		}
 	}
 
-	return 0;
+	return ret;
 }
 
 // ---------------------------------------------------------------------------------------------
