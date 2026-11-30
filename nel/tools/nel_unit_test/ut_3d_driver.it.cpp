@@ -1016,12 +1016,6 @@ CCaseBound caseBound(TTestDriver d, const CMaterialCase &mc)
 		bound.Mean = 0.2;
 		bound.Difference = 8;
 	}
-	else if (mc.LightMapX2)
-	{
-		// lightmaps doubled: the fixed function texture stages double and clamp at 8 bits
-		bound.Mean = 0.2;
-		bound.Difference = 12;
-	}
 	if (d == TestDriverDirect3d)
 	{
 		if (mc.Fog >= 0)
@@ -2520,6 +2514,226 @@ void testPerMaterialEngineVertexPrograms(CDriverIT<D> &)
 }
 
 // ***************************************************************************
+// The lightmap factors of a material that stays the same object: the scene changes them for the light groups that it
+// switches (CMeshBaseInstance::traverseAnimDetail), and the next draw of the material is lit by the factors it has then,
+// with nothing else drawn in between. The material is drawn alone a few frames before (Direct3D records the states of
+// the effect of a material that is drawn with the same parameters a few times). A LightMap material without a texture
+// at stage 0 is drawn as with a white one.
+
+struct CLightmapFactorCase
+{
+	const char *Name;
+	int LightMaps;
+	bool X2;
+	bool Texture; // a texture at stage 0
+};
+
+const CLightmapFactorCase s_LightmapFactorCases[] = {
+	{ "lightmaps_1", 1, false, true },
+	{ "lightmaps_1_x2", 1, true, true },
+	{ "lightmaps_2", 2, false, true },
+	{ "lightmaps_2_x2", 2, true, true },
+	{ "lightmaps_3", 3, false, true },
+	{ "lightmaps_3_x2", 3, true, true },
+	{ "lightmaps_4", 4, false, true },
+	{ "lightmaps_4_x2", 4, true, true },
+	{ "lightmaps_1_no_texture", 1, false, false },
+	{ "lightmaps_2_x2_no_texture", 2, true, false },
+};
+
+/** The steps of a case, the factors of its lightmaps: all white; the last black; all white; the first black; the first
+ * half and the last black (the one lightmap half); all white */
+const uint s_NumLightmapFactorSteps = 6;
+
+CRGBA lightmapStepFactor(uint step, int lightmap, int count)
+{
+	const CRGBA white(255, 255, 255), half(128, 110, 90);
+	switch (step)
+	{
+	case 1: return lightmap == count - 1 ? CRGBA::Black : white;
+	case 3: return lightmap == 0 ? CRGBA::Black : white;
+	case 4:
+		if (lightmap == 0)
+			return half;
+		return lightmap == count - 1 ? CRGBA::Black : white;
+	default: return white;
+	}
+}
+
+/// The factors of a step, a letter for each lightmap from the first: white, half or black
+std::string lightmapStepName(uint step, int count)
+{
+	std::string name;
+	for (int l = 0; l < count; ++l)
+	{
+		const CRGBA f = lightmapStepFactor(step, l, count);
+		name += f == CRGBA::Black ? 'b' : (f == CRGBA(255, 255, 255) ? 'w' : 'h');
+	}
+	return name;
+}
+
+/// The material case of a lightmap factor case, for its bound against legacy OpenGL (caseBound)
+CMaterialCase lightmapFactorMaterialCase(const CLightmapFactorCase &lc)
+{
+	const CMaterialCase mc = { lc.Name, TestVertexUV0 | TestVertexUV1, true, CMaterial::LightMap, 0, false, false, lc.Texture ? 1 : 0, 0, -1, false, 0, -1,
+		false, false, lc.LightMaps, lc.X2, 0, false };
+	return mc;
+}
+
+/// The pictures of every step of every case (by "<case>_<step>"), one material object for each case
+void drawLightmapFactorCases(IDriver *drv, const std::string &driverName, std::map<std::string, CBitmap> &pictures)
+{
+	CVertexBuffer vb;
+	CIndexBuffer ib;
+	buildSphere(vb, ib, 1.4f, 32, 16, TestVertexUV0 | TestVertexUV1);
+	const CRGBA lightmapColors[4] = { CRGBA(200, 100, 50), CRGBA(40, 150, 40), CRGBA(30, 30, 160), CRGBA(90, 60, 20) };
+	for (uint c = 0; c < sizeof(s_LightmapFactorCases) / sizeof(s_LightmapFactorCases[0]); ++c)
+	{
+		const CLightmapFactorCase &lc = s_LightmapFactorCases[c];
+		std::vector<CSmartPtr<ITexture>> keep;
+		CMaterial mat;
+		mat.initUnlit();
+		mat.setShader(CMaterial::LightMap);
+		if (lc.Texture)
+		{
+			keep.push_back(makeChecker(CRGBA(250, 200, 150), CRGBA(120, 160, 220), 4));
+			mat.setTexture(0, keep.back());
+		}
+		for (int l = 0; l < lc.LightMaps; ++l)
+		{
+			keep.push_back(makeChecker(lightmapColors[l], CRGBA(80, 80, 80), 2));
+			mat.setLightMap((uint)l, keep.back());
+		}
+		mat.setLightMapMulx2(lc.X2);
+		for (uint step = 0; step < s_NumLightmapFactorSteps; ++step)
+		{
+			for (int l = 0; l < lc.LightMaps; ++l)
+				mat.setLightMapFactor((uint)l, lightmapStepFactor(step, l, lc.LightMaps));
+			CBitmap picture;
+			for (uint frame = 0; frame < (step == 0 ? 6u : 1u); ++frame)
+			{
+				beginFrame(drv);
+				setupPerspectiveView(drv, s_Size, s_Size);
+				for (uint i = 0; i < 8; ++i)
+					drv->enableLight((uint8)i, false);
+				drv->setLightMapDynamicLight(false, CLight());
+				CMatrix model;
+				model.identity();
+				drv->setupModelMatrix(model);
+				drv->activeVertexBuffer(vb);
+				drv->activeIndexBuffer(ib);
+				drv->renderTriangles(mat, 0, ib.getNumIndexes() / 3);
+				endFrame(drv, picture);
+			}
+			pictures[toString("%s_%u", lc.Name, step)] = picture;
+			savePicture(picture, toString("%s_%s_%u.tga", driverName.c_str(), lc.Name, step));
+		}
+	}
+}
+
+/// The pictures of the lightmap factor cases by a driver of its own, kept for the tests of the other drivers
+std::map<std::string, CBitmap> s_LightmapFactorPictures[TestDriverCount];
+
+bool lightmapFactorPictures(TTestDriver d, std::string &reason, uint32 diagnostics = IDriver::DiagnosticDebugOutput)
+{
+	if (!s_LightmapFactorPictures[d].empty())
+		return true;
+	if (!testDriverBuilt(d))
+	{
+		reason = toString("this build has no %s driver to compare with", testDriverName(d));
+		return false;
+	}
+	CTestDriver own;
+	std::string skip, error;
+	if (!own.open(d, s_Size, s_Size, skip, error, -1, diagnostics))
+	{
+		reason = toString("the %s driver, to compare with, cannot draw here: %s", testDriverName(d), (skip.empty() ? error : skip).c_str());
+		return false;
+	}
+	drawLightmapFactorCases(own.driver(), testDriverName(d), s_LightmapFactorPictures[d]);
+	return true;
+}
+
+/** Checks the pictures of the lightmap factor cases of a driver: a step with the factors of the first is drawn as the
+ * first, a step with other factors otherwise; and each step as by the reference, under the bound of the case */
+void checkLightmapFactorPictures(TTestDriver d, std::map<std::string, CBitmap> &pictures, std::map<std::string, CBitmap> *reference,
+    const char *with, std::stringstream &report)
+{
+	for (uint c = 0; c < sizeof(s_LightmapFactorCases) / sizeof(s_LightmapFactorCases[0]); ++c)
+	{
+		const CLightmapFactorCase &lc = s_LightmapFactorCases[c];
+		const CBitmap &first = pictures[toString("%s_0", lc.Name)];
+		for (uint step = 0; step < s_NumLightmapFactorSteps; ++step)
+		{
+			const std::string name = toString("%s_%u", lc.Name, step);
+			SCOPED_TRACE(name);
+			const CBitmap &picture = pictures[name];
+			bool sameFactors = true;
+			for (int l = 0; l < lc.LightMaps; ++l)
+				sameFactors = sameFactors && lightmapStepFactor(step, l, lc.LightMaps) == lightmapStepFactor(0, l, lc.LightMaps);
+			const int fromFirst = differenceOverShare(picture, first, 0.0);
+			report << toString("  %-26s step %u (%-3s): from the first step %3d", lc.Name, step, lightmapStepName(step, lc.LightMaps).c_str(), fromFirst);
+			if (sameFactors)
+				EXPECT_EQ(fromFirst, 0) << "the factors of the first step are drawn otherwise";
+			else
+				EXPECT_GT(countDiffering(picture, first, 8), 100u) << "other factors are drawn as the factors of the first step";
+			if (reference)
+			{
+				double mean, share;
+				compareBitmaps(picture, (*reference)[name], 24, mean, share);
+				const CMaterialCase mc = lightmapFactorMaterialCase(lc);
+				const CCaseBound bound = caseBound(d, mc);
+				const int overShare = differenceOverShare(picture, (*reference)[name], bound.Share);
+				report << toString(", with %s: mean %5.2f, largest %3d, over %.1f %% %3d (bound %3d)", with, mean,
+				    differenceOverShare(picture, (*reference)[name], 0.0), bound.Share * 100.0, overShare, bound.Difference);
+				EXPECT_LE(mean, bound.Mean) << "drawn otherwise than by " << with;
+				EXPECT_LE(overShare, bound.Difference) << "drawn otherwise than by " << with;
+			}
+			report << "\n";
+		}
+	}
+}
+
+template <TTestDriver D>
+void testLightmapFactors(CDriverIT<D> &)
+{
+	std::stringstream report;
+	std::map<std::string, CBitmap> pictures;
+	const size_t logStart = CDriverIT<D>::s_Driver->log().size();
+	drawLightmapFactorCases(CDriverIT<D>::s_Driver->driver(), testDriverName(D), pictures);
+	const std::vector<std::string> problems = problemLines(CDriverIT<D>::s_Driver->log().lines(logStart));
+	for (size_t i = 0; i < problems.size(); ++i)
+		report << "  log: " << problems[i] << "\n";
+	EXPECT_TRUE(problems.empty());
+	std::string reason;
+	const bool legacy = D != TestDriverOpenGl && lightmapFactorPictures(TestDriverOpenGl, reason);
+	if (D != TestDriverOpenGl && !legacy)
+		report << "  not compared with legacy OpenGL: " << reason << "\n";
+	checkLightmapFactorPictures(D, pictures, legacy ? &s_LightmapFactorPictures[TestDriverOpenGl] : nullptr, testDriverName(TestDriverOpenGl), report);
+	if (D == TestDriverOpenGl3)
+	{
+		// the programs of each material, against the combined programs and legacy OpenGL
+		std::map<std::string, CBitmap> perMaterial;
+		CTestDriver own;
+		std::string skip, error;
+		if (openPerMaterial(own, skip, error))
+		{
+			drawLightmapFactorCases(own.driver(), "OpenGL3_per_material", perMaterial);
+			report << " the programs of each material:\n";
+			checkLightmapFactorPictures(D, perMaterial, &pictures, "the combined programs", report);
+			if (legacy)
+				checkLightmapFactorPictures(D, perMaterial, &s_LightmapFactorPictures[TestDriverOpenGl], testDriverName(TestDriverOpenGl), report);
+			checkPerMaterialStats(own.driver());
+			CDriverIT<D>::s_Driver->driver()->activate();
+		}
+		else
+			ADD_FAILURE() << (skip.empty() ? error : skip);
+	}
+	std::cout << report.str();
+	saveText(report.str(), toString("%s_lightmap_factors.txt", testDriverName(D)));
+}
+
+// ***************************************************************************
 // The paths of a lesser context, simulated through the diagnostics of the driver: where the context still has a way
 // to draw, the driver says once that it takes it and draws; where it has none, the display is refused with one warning.
 
@@ -3348,6 +3562,7 @@ NL_DRIVER_TEST(streamedVertices, testStreamedVertices)
 NL_DRIVER_TEST(antiAlias, testAntiAlias)
 NL_DRIVER_TEST(stateAfterLightmap, testStateAfterLightmap)
 NL_DRIVER_TEST(stateAfterLightTable, testStateAfterLightTable)
+NL_DRIVER_TEST(lightmapFactors, testLightmapFactors)
 NL_DRIVER_TEST(viewSetup, testViewSetup)
 NL_DRIVER_TEST(windTree, testWindTree)
 NL_DRIVER_TEST(engineVertexPrograms, testEngineVertexPrograms)
