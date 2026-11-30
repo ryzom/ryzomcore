@@ -2241,6 +2241,13 @@ void testLesserContexts(CDriverIT<D> &)
 		{ "no separable programs, a combined vertex program fails", IDriver::DiagnosticNoSeparablePrograms | IDriver::DiagnosticFailCombinedVertexProgram, true, nullptr },
 		{ "no separable programs, a linked pair fails", IDriver::DiagnosticNoSeparablePrograms | IDriver::DiagnosticFailLinkedProgram, true, nullptr },
 	};
+	// The programs that a lesser context draws with are held to the pictures of legacy OpenGL, as the combined ones
+	// are (materialCases): a lit vertex colour, a lightmap and a texture
+	const char *compared[3] = { "lit_vertex_color", "lightmap_1", "tex_modulate" };
+	std::string referenceReason;
+	const bool reference = casePictures(TestDriverOpenGl, referenceReason);
+	if (!reference)
+		std::cout << "  the cases are not compared with legacy OpenGL: " << referenceReason << std::endl;
 	for (uint c = 0; c < sizeof(cases) / sizeof(cases[0]); ++c)
 	{
 		const CLesser &lesser = cases[c];
@@ -2277,6 +2284,20 @@ void testLesserContexts(CDriverIT<D> &)
 		const std::vector<CLogCapture::CLine> drawn = own.log().lines(drawStart);
 		EXPECT_EQ(countLines(drawn, CLog::LOG_WARNING, nullptr) + countLines(drawn, CLog::LOG_ERROR, nullptr), 0u) << "the draws say nothing";
 		EXPECT_GT(countDiffering(picture, floor, 8), 300u) << "the sphere is not drawn";
+		for (uint k = 0; reference && k < 3; ++k)
+		{
+			const CMaterialCase *mc = nullptr;
+			for (uint m = 0; m < s_NumMaterialCases; ++m)
+				if (std::string(s_MaterialCases[m].Name) == compared[k])
+					mc = &s_MaterialCases[m];
+			ASSERT_TRUE(mc != nullptr) << compared[k];
+			CBitmap casePicture;
+			renderMaterialCase(drv, *mc, casePicture);
+			savePicture(casePicture, toString("%s_lesser_%u_%s.tga", testDriverName(D), c, mc->Name));
+			std::stringstream report;
+			compareCase(D, *mc, casePicture, s_CasePictures[TestDriverOpenGl][mc->Name], testDriverName(TestDriverOpenGl), report);
+			std::cout << report.str();
+		}
 		IDriver::CProgramStats stats;
 		ASSERT_TRUE(drv->getProgramStats(stats));
 		EXPECT_EQ(stats.FailedDraws, 0u);
