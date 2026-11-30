@@ -14,11 +14,13 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-#ifndef _COLOR_MASK_H
-#define _COLOR_MASK_H
+#ifndef NLPANOPLY_COLOR_MASK_H
+#define NLPANOPLY_COLOR_MASK_H
 
 #include "color_modifier.h"
 #include <string>
+
+namespace NLPANOPLY {
 
 struct CColorMask
 {
@@ -33,6 +35,7 @@ struct CColorMask
 
 typedef std::vector<CColorMask> TColorMaskVect;
 
+} // namespace NLPANOPLY
 
 
 #endif

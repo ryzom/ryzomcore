@@ -42,7 +42,8 @@
 
 // Project includes
 #include "main_window.h"
-#include "../panoply_maker/color_modifier.h"
+#include "nel_panoply/color_modifier.h"
+#include "nel_panoply/panoply_variant.h"
 
 using namespace std;
 using namespace NLMISC;
@@ -107,7 +108,7 @@ public:
 	virtual void getName (std::string &result) const { result = "CColorThread"; }
 
 private:
-	CColorModifier m_ColorModifier;
+	NLPANOPLY::CColorModifier m_ColorModifier;
 
 public:
 	CPanoplyPreview *PanoplyPreview;
@@ -253,8 +254,7 @@ void CPanoplyPreview::goPushed(bool)
 			uint32 depth = m_ColorThread->ColorBitmap.load(is);
 			if (depth == 0 || m_ColorThread->ColorBitmap.getPixels().empty())
 				throw NLMISC::Exception("Failed to load bitmap '%s'", m_ColorFile.toLocal8Bit().data());
-			if (m_ColorThread->ColorBitmap.PixelFormat != NLMISC::CBitmap::RGBA)
-				m_ColorThread->ColorBitmap.convertToType(NLMISC::CBitmap::RGBA);
+			NLPANOPLY::prepareSource(m_ColorThread->ColorBitmap);
 		}
 		{
 			NLMISC::CIFile is;
@@ -263,8 +263,7 @@ void CPanoplyPreview::goPushed(bool)
 			uint32 depth = m_ColorThread->MaskBitmap.load(is);
 			if (depth == 0 || m_ColorThread->MaskBitmap.getPixels().empty())
 				throw NLMISC::Exception("Failed to load bitmap '%s'", m_MaskFile.toLocal8Bit().data());
-			if (m_ColorThread->MaskBitmap.PixelFormat != NLMISC::CBitmap::Luminance)
-				m_ColorThread->MaskBitmap.convertToType(NLMISC::CBitmap::Luminance);
+			NLPANOPLY::prepareMask(m_ColorThread->MaskBitmap);
 		}
 		{
 			m_ColorThread->BitmapsOk = true;
