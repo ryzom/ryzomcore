@@ -365,14 +365,20 @@ void vpGenerate(std::string &result, const CVPBuiltin &desc)
 			ss << "layout (location = " << i << ") " << "in vec4 " << "v" << g_AttribNames[i] << ";" << std::endl;
 	ss << std::endl;
 
+	// The coordinates of the stages of a material are output whether the vertex buffer has them or not, as the
+	// combined vertex program does (see below); a stage with texgen has its own output
 	for (int i = Weight; i < NumOffsets; ++i)
-		if (hasFlag(desc.VertexFormat, g_VertexFlags[i]) && (i != PrimaryColor) && (i != SecondaryColor))
+	{
+		if (i == PrimaryColor || i == SecondaryColor)
+			continue;
+		if (i >= TexCoord0 && i < TexCoord0 + IDRV_MAT_MAXTEXTURES)
 		{
-			// Skip texcoord output when texgen overrides that stage
-			if (i >= TexCoord0 && i <= TexCoord7 && desc.TexGenMode[i - TexCoord0] >= 0)
-				continue;
-			ss << "layout(location = " << i << ") smooth out vec4 " << g_AttribNames[i] << "; // vertex buffer" << std::endl;
+			if (desc.TexGenMode[i - TexCoord0] < 0)
+				ss << "layout(location = " << i << ") smooth out vec4 " << g_AttribNames[i] << "; // stage of the material" << std::endl;
 		}
+		else if (hasFlag(desc.VertexFormat, g_VertexFlags[i]))
+			ss << "layout(location = " << i << ") smooth out vec4 " << g_AttribNames[i] << "; // vertex buffer" << std::endl;
+	}
 	ss << std::endl;
 
 	bool needTexGen = false;
@@ -395,9 +401,9 @@ void vpGenerate(std::string &result, const CVPBuiltin &desc)
 			if (desc.TexGenMode[i] == TexGenReflectionMap || desc.TexGenMode[i] == TexGenSphereMap)
 				needReflection = true;
 		}
-		else if (hasFlag(desc.VertexFormat, g_VertexFlags[TexCoord0 + i]))
+		else
 		{
-			// VB texcoord stage without texgen: declare texMatrix for user texture matrix support
+			// a stage without texgen: its coordinates through its texture matrix
 			ss << "uniform mat4 texMatrix" << i << ";" << std::endl;
 		}
 	}
@@ -538,11 +544,11 @@ void vpGenerate(std::string &result, const CVPBuiltin &desc)
 
 	for (int i = Weight; i < NumOffsets; i++)
 	{
+		// the stages of the material, below
+		if (i >= TexCoord0 && i < TexCoord0 + IDRV_MAT_MAXTEXTURES)
+			continue;
 		if (hasFlag(desc.VertexFormat, g_VertexFlags[i]) && (i != PrimaryColor) && (i != SecondaryColor))
 		{
-			// Skip texcoord passthrough when texgen overrides that stage
-			if (i >= TexCoord0 && i <= TexCoord7 && desc.TexGenMode[i - TexCoord0] >= 0)
-				continue;
 			if (i == Normal && normalVarying)
 			{
 				// World-space normal: eye-space via normalMatrix, then undo view rotation
@@ -553,11 +559,25 @@ void vpGenerate(std::string &result, const CVPBuiltin &desc)
 			}
 			else if (i == Normal && desc.Normalize)
 				ss << g_AttribNames[i] << " = vec4(normalize(v" << g_AttribNames[i] << ".xyz), 0.0);" << std::endl;
-			else if (i >= TexCoord0 && i <= TexCoord3)
-				ss << g_AttribNames[i] << " = texMatrix" << (i - TexCoord0) << " * v" << g_AttribNames[TexCoord0 + desc.UVRouting[i - TexCoord0]] << ";" << std::endl;
 			else
 				ss << g_AttribNames[i] << " = " << "v" << g_AttribNames[i] << ";" << std::endl;
 		}
+	}
+
+	// The coordinates of a stage of the material are those of the vertex buffer that the stage is routed to (UV
+	// routing), through its texture matrix. A stage routed to coordinates that the vertex buffer has not has the
+	// current coordinates of legacy OpenGL, (0, 0, 0, 1), which the combined vertex program reads from the disabled
+	// attribute (megaVPGenerate)
+	for (int stage = 0; stage < IDRV_MAT_MAXTEXTURES; ++stage)
+	{
+		if (desc.TexGenMode[stage] >= 0)
+			continue;
+		const int source = TexCoord0 + desc.UVRouting[stage];
+		ss << g_AttribNames[TexCoord0 + stage] << " = texMatrix" << stage << " * ";
+		if (source < NumOffsets && hasFlag(desc.VertexFormat, g_VertexFlags[source]))
+			ss << "v" << g_AttribNames[source] << ";" << std::endl;
+		else
+			ss << "vec4(0.0, 0.0, 0.0, 1.0);" << std::endl;
 	}
 
 	// Compute eye-space reflection vector (shared by all reflection/sphere stages)
