@@ -198,7 +198,7 @@ int runZoneLightChild(const QString &request)
 		const QString folder = QFileInfo(request).absolutePath();
 		for (size_t z = 0; z < ids.size(); ++z)
 		{
-			const QString base = QString("%1/zone%2").arg(folder).arg(z);
+			const QString base = QString("%1/zone%2").arg(folder, QString::number(z));
 			try
 			{
 				NL3D::CZone output;
@@ -350,7 +350,7 @@ void CZoneLightPreview::start()
 		emit finished(m_Status.State);
 		return;
 	}
-	m_Folder = QString("%1/cache/zone_light/%2-%3").arg(root).arg(QCoreApplication::applicationPid()).arg(++m_Generation);
+	m_Folder = QString("%1/cache/zone_light/%2-%3").arg(root, QString::number(QCoreApplication::applicationPid()), QString::number(++m_Generation));
 	QDir().mkpath(m_Folder);
 	const std::vector<SPreviewCaster> casters = m_UseCasters ? m_Document->zoneCasters() : std::vector<SPreviewCaster>();
 	try
@@ -434,7 +434,7 @@ void CZoneLightPreview::poll()
 	const std::vector<SPreviewZone> zones = m_Document->previewZones();
 	while (m_Next < m_Status.Total)
 	{
-		const QString base = QString("%1/zone%2").arg(m_Folder).arg(m_Next);
+		const QString base = QString("%1/zone%2").arg(m_Folder, QString::number(m_Next));
 		if (QFileInfo(base + ".zone").isFile())
 		{
 			NL3D::CZone zone;

@@ -589,9 +589,8 @@ void CMaterialsPanel::fillSection(TSection which, const QVector<TMaterialId> &pl
 		QLabel *title = new QLabel(group.Frame);
 		title->setObjectName("multiSubGroupTitle");
 		title->setText(QString("<b>%1</b> &nbsp;Multi/Sub-Object, %2 %3")
-		        .arg((entry.Name.isEmpty() ? QString("(no name)") : entry.Name).toHtmlEscaped())
-		        .arg(subs.size())
-		        .arg(subs.size() == 1 ? QString("slot") : QString("slots")));
+		        .arg((entry.Name.isEmpty() ? QString("(no name)") : entry.Name).toHtmlEscaped(), QString::number(subs.size()),
+		            subs.size() == 1 ? QString("slot") : QString("slots")));
 		title->setToolTip(QString("'%1' and its sub-materials, each with the ID of its slot on the sample "
 		                          "as the Multi/Sub-Object panel numbers it.%2")
 		        .arg(entry.Name, filled < subs.size() ? QString(" %1 slots are empty.").arg(subs.size() - filled) : QString()));

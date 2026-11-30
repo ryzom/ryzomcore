@@ -155,7 +155,7 @@ QString CDocumentEditTarget::title() const
 	for (const NLMTLDOC::SSubSlot &slot : parent->subSlots())
 	{
 		if (slot.Child == m_Node)
-			return QString("%1 (%2, ID %3)").arg(name, parent->name()).arg(slot.Slot + 1);
+			return QString("%1 (%2, ID %3)").arg(name, parent->name(), QString::number(slot.Slot + 1));
 	}
 	return QString("%1 (%2)").arg(name, parent->name());
 }

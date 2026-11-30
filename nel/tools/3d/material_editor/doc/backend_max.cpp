@@ -1935,9 +1935,8 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 				readIndex = NoStorageIndex - 1;
 			if (readIndex != it->second)
 				differences << QString("node '%1': its material reads back as %2, not %3")
-				                   .arg(fromUtf8(SCENELIB::nodeName(*node)))
-				                   .arg(read ? fromUtf8(MATBUILD::materialName(read)) : QString("none"))
-				                   .arg(it->second == NoStorageIndex ? QString("none") : QString("storage index %1").arg(it->second));
+				                   .arg(fromUtf8(SCENELIB::nodeName(*node)), read ? fromUtf8(MATBUILD::materialName(read)) : QString("none"),
+				                       it->second == NoStorageIndex ? QString("none") : QString("storage index %1").arg(it->second));
 		}
 	}
 	if (!differences.isEmpty())

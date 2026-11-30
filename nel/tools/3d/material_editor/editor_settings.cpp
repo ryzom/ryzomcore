@@ -70,10 +70,8 @@ float numberValue(const QSettings *store, const QString &key, float defaultValue
 	if (!ok || !std::isfinite(number) || number < minimum || number > maximum)
 	{
 		problems << QString("Settings: '%1' in '%2' is '%3', not %4 from %5 to %6%7; the default is used until it is set again")
-		                .arg(key, store->fileName(), value.toString(), QString::fromLatin1(what))
-		                .arg(minimum)
-		                .arg(maximum)
-		                .arg(QString::fromLatin1(unit));
+		                .arg(key, store->fileName(), value.toString(), QString::fromLatin1(what), QString::number(minimum), QString::number(maximum),
+		                    QString::fromLatin1(unit));
 		return defaultValue;
 	}
 	return number;
@@ -89,9 +87,7 @@ uint countValue(const QSettings *store, const QString &key, uint defaultValue, u
 	if (!ok || number < (int)minimum || number > (int)maximum)
 	{
 		problems << QString("Settings: '%1' in '%2' is '%3', not a whole number from %4 to %5; the default is used until it is set again")
-		                .arg(key, store->fileName(), value.toString())
-		                .arg(minimum)
-		                .arg(maximum);
+		                .arg(key, store->fileName(), value.toString(), QString::number(minimum), QString::number(maximum));
 		return defaultValue;
 	}
 	return (uint)number;
@@ -363,8 +359,7 @@ TTheme CEditorSettings::theme() const
 	{
 		m_Problems << QString("Settings: the theme %1 in '%2' is not one of 0 (system), 1 (light), 2 (dark); the system theme is used "
 		                      "until one is chosen")
-		                  .arg(theme)
-		                  .arg(m_Store->fileName());
+		                  .arg(QString::number(theme), m_Store->fileName());
 		return ThemeSystem;
 	}
 	return (TTheme)theme;

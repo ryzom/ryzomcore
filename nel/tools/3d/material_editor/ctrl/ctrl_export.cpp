@@ -404,7 +404,7 @@ void pollSaveAs(CEditorCtrl &ctrl, CCtrlCall &call)
 		return;
 	}
 	if (state.Timer.elapsed() >= state.TimeoutMs)
-		failCall(ctrl, call, QString("'%1' was written and did not finish opening within %2 ms; the load goes on").arg(relativeToGraphics(ctrl, state.Target)).arg(state.TimeoutMs));
+		failCall(ctrl, call, QString("'%1' was written and did not finish opening within %2 ms; the load goes on").arg(relativeToGraphics(ctrl, state.Target), QString::number(state.TimeoutMs)));
 }
 
 void methodSaveAs(CEditorCtrl &ctrl, CCtrlCall &call)

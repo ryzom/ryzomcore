@@ -2207,7 +2207,7 @@ STextureFolderList CWorkspaceFolders::list(const QString &modelPath)
 				const SResolved &r = resolve(entry.Folder);
 				const QString absolute = r.Ok ? r.Absolute : QDir::cleanPath(graphics.filePath(entry.Folder));
 				const QString key = folderKey(absolute);
-				const QString source = QString("%1:%2, %3").arg(base.relativeFilePath(project.File)).arg(entry.Line).arg(QString::fromLatin1(workspaceListName(entry.List)));
+				const QString source = QString("%1:%2, %3").arg(base.relativeFilePath(project.File), QString::number(entry.Line), QString::fromLatin1(workspaceListName(entry.List)));
 				const QString mark = QString::fromLatin1(workspaceListMark(entry.List));
 				std::map<QString, size_t>::const_iterator known = inGroup.find(key);
 				if (known != inGroup.end())

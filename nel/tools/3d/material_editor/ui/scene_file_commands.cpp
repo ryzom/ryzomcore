@@ -355,7 +355,7 @@ bool CSceneFileCommands::canExport(bool lightmaps, QString &reason) const
 	// what the scene holds (the names of its parts; for a model, whether it carries a lightmap setup), read once per
 	// version of the file
 	const QFileInfo file(d->path());
-	const QString key = QString("%1\t%2\t%3").arg(d->path()).arg(file.size()).arg(file.lastModified().toMSecsSinceEpoch());
+	const QString key = QString("%1\t%2\t%3").arg(d->path(), QString::number(file.size()), QString::number(file.lastModified().toMSecsSinceEpoch()));
 	if (key != m_ContentKey)
 	{
 		m_ContentKey = key;

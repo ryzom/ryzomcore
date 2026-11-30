@@ -244,9 +244,7 @@ void pollOpen(CEditorCtrl &ctrl, CCtrlCall &call)
 		const QString stage = controller->sceneDetail();
 		failCall(ctrl, call, QString("'%1' did not finish loading within %2 ms%3; the load goes on: wait for its document_opened or document_failed event (ctrl.events with "
 		                             "kinds and wait_ms), or call doc.open again with a longer timeout_ms")
-		                         .arg(relativeToGraphics(ctrl, state.Path))
-		                         .arg(state.TimeoutMs)
-		                         .arg(stage.isEmpty() ? QString() : " (" + stage + ")"));
+		                         .arg(relativeToGraphics(ctrl, state.Path), QString::number(state.TimeoutMs), stage.isEmpty() ? QString() : " (" + stage + ")"));
 	}
 }
 
@@ -432,8 +430,7 @@ void pollRevert(CEditorCtrl &ctrl, CCtrlCall &call)
 	if (state.Timer.elapsed() >= state.TimeoutMs)
 		failCall(ctrl, call, QString("'%1' did not finish loading again within %2 ms; the load goes on: wait for its document_reloaded or document_failed event, "
 		                             "or call app.state to see the state of the scene")
-		                         .arg(relativeToGraphics(ctrl, state.Path))
-		                         .arg(state.TimeoutMs));
+		                         .arg(relativeToGraphics(ctrl, state.Path), QString::number(state.TimeoutMs)));
 }
 
 /// What an overwrite does to the version on disk now, for a model whose file changed on disk (CDocument::overwriteConsequence)

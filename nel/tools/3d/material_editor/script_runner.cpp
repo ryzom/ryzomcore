@@ -157,7 +157,7 @@ CScriptRunner::CScriptRunner(CMainWindow *window, QObject *parent)
 		});
 		// the revert of a script is asked for by the script: its edits go
 		controller->setRevertQuestion([this](const QString &file, int steps) {
-			print(QString("revert-question: %1 (%2 steps)").arg(file).arg(steps));
+			print(QString("revert-question: %1 (%2 steps)").arg(file, QString::number(steps)));
 			return true;
 		});
 	}

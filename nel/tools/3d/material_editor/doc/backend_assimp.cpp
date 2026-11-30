@@ -1308,7 +1308,7 @@ QString primitivesMismatch(const NLGLTF::CGltfExtrasPatch &before, const NLGLTF:
 				continue;
 			const NLGLTF::SJsonMemberSpan &x = ma.Members[k], &y = mb.Members[k];
 			if (a.compare(x.KeyBegin, x.ValueEnd - x.KeyBegin, b, y.KeyBegin, y.ValueEnd - y.KeyBegin) != 0)
-				return QString("the member '%1' of mesh %2 changed").arg(QString::fromUtf8(x.Key.c_str())).arg(m);
+				return QString("the member '%1' of mesh %2 changed").arg(QString::fromUtf8(x.Key.c_str()), QString::number(m));
 		}
 		for (uint p = 0; p < before.numPrimitives(m); ++p)
 		{
@@ -1333,7 +1333,7 @@ QString primitivesMismatch(const NLGLTF::CGltfExtrasPatch &before, const NLGLTF:
 				const sint at = pb.Object.find(x.Key);
 				const NLGLTF::SJsonMemberSpan *y = at >= 0 ? &pb.Object.Members[at] : nullptr;
 				if (!y || a.compare(x.KeyBegin, x.ValueEnd - x.KeyBegin, b, y->KeyBegin, y->ValueEnd - y->KeyBegin) != 0)
-					return QString("the member '%1' of primitive %2 of mesh %3 changed").arg(QString::fromUtf8(x.Key.c_str())).arg(p).arg(m);
+					return QString("the member '%1' of primitive %2 of mesh %3 changed").arg(QString::fromUtf8(x.Key.c_str()), QString::number(p), QString::number(m));
 			}
 			const size_t members = pa.Object.Members.size() + (pa.Material < 0 && change->second >= 0 ? 1 : 0) - (pa.Material >= 0 && change->second < 0 ? 1 : 0);
 			if (pb.Object.Members.size() != members)
@@ -1672,9 +1672,7 @@ bool CAssimpBackend::mapImport(const CDocument &document, CMeshUtilsScene &scene
 				error = QString("The view cannot show '%1' on primitive %2 of '%3': the import of the file on disk does not hold it (a glTF import holds "
 				                "only the materials its primitives use, and the file was saved without a primitive that uses it). Save, then "
 				                "revert to open the file again.")
-				            .arg(node ? node->name() : QString::number(p.Material))
-				            .arg(k + 1)
-				            .arg(s->Name);
+				            .arg(node ? node->name() : QString::number(p.Material), QString::number(k + 1), s->Name);
 				return false;
 			}
 			if ((size_t)p.SceneMesh >= meshMaterials.size())

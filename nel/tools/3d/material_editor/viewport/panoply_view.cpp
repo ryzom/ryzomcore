@@ -775,7 +775,7 @@ QString CPanoplyView::stateText() const
 				firstUnusable = t.Reason;
 		}
 	}
-	QString text = QString("%1: %2 %3 in these colors").arg(variantText()).arg(shown).arg(shown == 1 ? "texture" : "textures");
+	QString text = QString("%1: %2 %3 in these colors").arg(variantText(), QString::number(shown), shown == 1 ? QString("texture") : QString("textures"));
 	if (waiting > 0)
 		text += QString(", %1 being calculated").arg(waiting);
 	text += ".";
