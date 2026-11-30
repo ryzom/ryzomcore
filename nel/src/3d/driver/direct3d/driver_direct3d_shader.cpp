@@ -4270,6 +4270,14 @@ uint CFXCache::begin(CShaderDrvInfosD3D *si, CDriverD3D *driver)
 	HRESULT desc = si->Effect->GetTechniqueDesc(si->Effect->GetCurrentTechnique(), &technique);
 	nlassert(desc == D3D_OK);
 	const uint passes = technique.Passes;
+	// The passes recorded are those of the effect they were recorded from. Another effect with the same parameters
+	// (a lightmap material with the factor of its last lightmap black has the parameters of its other lightmaps and
+	// another effect) has passes of its own, and is steady from its first draw
+	if (si != Shader)
+	{
+		Shader = si;
+		Params.Touched = true;
+	}
 	// amortize cost of caching for animated material -> ensure that the parameters don't change for
 	// a few number of display before doing caching
 	if (Params.Touched)
@@ -4365,6 +4373,7 @@ void CFXCache::reset()
 	Params.reset();
 	Passes.clear();
 	Steadyness = 0;
+	Shader = nullptr;
 }
 
 
