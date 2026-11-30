@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-11-30 — 🐛 Export: skinned exports are now Y-up (no more lying down in Blender), Forgery 4.29.5
+
+A skinned export (the assembled creature, or a skinned shape exported with its skeleton) was written in Ryzom's raw
+Z-up space, while glTF, FBX and Collada are Y-up: opened in Blender, the model lay down. Converting vertices, bone
+offset matrices and the skeleton one by one is error-prone, so `export_assembled_creature()` and
+`_assimp_scene_from_shape()` (`shape_export.py`) now put the `Meshes` and `Armature` nodes under one `ZupToYup` node
+carrying the Z-up to Y-up rotation `(X, Y, Z) -> (X, Z, -Y)`; the bone matrices and the animation are unchanged because
+the rotation reaches the joints through their world transform. Rigid exports keep their per-vertex conversion.
+Checked on the exported `.glb` (the node and its matrix) and in Blender (the model stands); the animation in Blender
+was not checked. `docs/shape_export.md` describes it.
+
 ## 2026-11-30 — 🐛 Export: no more crash exporting skinned glTF (.glb/.gltf), Forgery 4.29.4
 
 Exporting a skinned scene (the assembled creature, or a skinned shape) to `.glb`/`.gltf` killed Patina with a native

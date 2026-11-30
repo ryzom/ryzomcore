@@ -115,14 +115,17 @@ def _export_stl(shape_value, materials, output_path: Path, texture_mode: str, te
 def _zup_to_yup(v):
 	"""Ryzom's own Z-up (X=right, Y=forward, Z=up) into the Y-up convention
 	.fbx/.gltf mandate and .dae defaults to (x=right, y=up, z=forward):
-	(X, Y, Z) -> (X, Z, -Y). Only applied to a RIGID (no skeleton) export --
-	see _assimp_scene_from_shape()'s own docstring for why a skinned export
-	stays in raw Ryzom space for now."""
+	(X, Y, Z) -> (X, Z, -Y). Applied per vertex to a RIGID (no skeleton)
+	export only; a SKINNED export gets the same rotation as the matrix of a
+	single parent node instead (_ZUP_TO_YUP_MATRIX4, see
+	_assimp_scene_from_shape()'s own docstring)."""
 	x, y, z = v
 	return (x, z, -y)
 
 
 _IDENTITY_MATRIX4 = ((1.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0), (0.0, 0.0, 1.0, 0.0), (0.0, 0.0, 0.0, 1.0))
+# _zup_to_yup() as a node matrix (v' = M v, translation in the last column).
+_ZUP_TO_YUP_MATRIX4 = ((1.0, 0.0, 0.0, 0.0), (0.0, 0.0, 1.0, 0.0), (0.0, -1.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0))
 
 
 def _skin_state_for_shape(shape_value, skeleton):
@@ -419,14 +422,13 @@ def _assimp_scene_from_shape(
 	.gltf mandate (FBXExporter.cpp hardcodes UpAxis=1/Y regardless of scene
 	content; glTF has no up-axis metadata at all) -- same _zup_to_yup()
 	already proven correct by the previous pygltflib-based .gltf exporter.
-	A SKINNED export (skeleton given) is intentionally left in raw,
-	unconverted Z-up for now: converting a skinned mesh's vertices to Y-up
-	would also require converting every bone's offset_matrix and the whole
-	skeleton hierarchy consistently, or the skin binding breaks outright
-	(not just a wrong-looking orientation, but a wrong-shaped deformation)
-	-- left as a follow-up once User's own Blender check (mesh_skin_export.md
-	Étape 7) confirms whether/how badly this needs fixing, rather than
-	shipping unverified axis math for the skinned case blind."""
+	A SKINNED export (skeleton given) keeps its vertices, bone offset
+	matrices, bone local matrices and animation in raw Z-up, and instead
+	puts both the "Meshes" and the "Armature" Nodes under ONE "ZupToYup"
+	Node whose matrix is _ZUP_TO_YUP_MATRIX4: the rotation reaches the
+	joints through their world transform (glTF ignores a skinned mesh
+	node's own transform, so it must sit on the common ancestor of the
+	Armature). Tree: RootNode -> ZupToYup -> [Meshes, Armature]."""
 	import assimp_py
 
 	rigid = skeleton is None
@@ -464,7 +466,8 @@ def _assimp_scene_from_shape(
 	mesh_node = assimp_py.Node("Meshes", _IDENTITY_MATRIX4, None, [], list(range(len(meshes))))
 	root_children = [mesh_node]
 	if not rigid:
-		root_children.append(_assimp_skeleton_root_node(skeleton))
+		root_children = [assimp_py.Node(
+			"ZupToYup", _ZUP_TO_YUP_MATRIX4, None, [mesh_node, _assimp_skeleton_root_node(skeleton)], [])]
 	root_node = assimp_py.Node("RootNode", _IDENTITY_MATRIX4, None, root_children, [])
 
 	animations = None
@@ -622,8 +625,9 @@ def export_assembled_creature(
 	_attach_child_to_bone_node()) -- weapons/shields are purely additive,
 	never masking any body part (see mesh_skel_anim_io.md's own decision).
 
-	Kept in raw, unconverted Z-up like export_mesh_with_skin() (see its own
-	docstring on why a skinned export isn't Y-up-converted yet)."""
+	Y-up like every skinned export: the data stays in raw Z-up and the
+	"Meshes" and "Armature" Nodes sit under one "ZupToYup" Node carrying the
+	rotation (see _assimp_scene_from_shape()'s own docstring)."""
 	import assimp_py
 
 	output_path = Path(output_path)
@@ -669,7 +673,7 @@ def export_assembled_creature(
 
 	mesh_node = assimp_py.Node("Meshes", _IDENTITY_MATRIX4, None, [], list(range(weapon_mesh_start)))
 	armature_node = _assimp_skeleton_root_node(skeleton)
-	root_children = [mesh_node, armature_node]
+	zup_children = [mesh_node, armature_node]
 
 	if len(meshes) > weapon_mesh_start:
 		weapon_indices = list(range(weapon_mesh_start, len(meshes)))
@@ -677,9 +681,10 @@ def export_assembled_creature(
 		if not _attach_child_to_bone_node(armature_node, weapon_bone_name, weapon_node):
 			# Attach-point bone not found in this skeleton -- fall back to a
 			# top-level (unanimated) node rather than dropping the weapon.
-			root_children.append(weapon_node)
+			zup_children.append(weapon_node)
 
-	root_node = assimp_py.Node("RootNode", _IDENTITY_MATRIX4, None, root_children, [])
+	zup_node = assimp_py.Node("ZupToYup", _ZUP_TO_YUP_MATRIX4, None, zup_children, [])
+	root_node = assimp_py.Node("RootNode", _IDENTITY_MATRIX4, None, [zup_node], [])
 
 	animations = None
 	if animation is not None:
