@@ -838,17 +838,24 @@ static bool hasNoShapeBuilder(const NLMISC::CClassId &cid)
 
 namespace {
 
-// The caller's material parameters for the time of one build
+// The caller's material parameters and value check for the time of one build
 struct CMaterialParamsScope
 {
 	const IMaterialParamsSource *Previous;
+	bool PreviousCheck;
 
-	explicit CMaterialParamsScope(const IMaterialParamsSource *source)
+	CMaterialParamsScope(const IMaterialParamsSource *source, bool checkValues)
 	    : Previous(materialParamsSource())
+	    , PreviousCheck(materialValueCheck())
 	{
 		setMaterialParamsSource(source);
+		setMaterialValueCheck(checkValues);
 	}
-	~CMaterialParamsScope() { setMaterialParamsSource(Previous); }
+	~CMaterialParamsScope()
+	{
+		setMaterialParamsSource(Previous);
+		setMaterialValueCheck(PreviousCheck);
+	}
 };
 
 } // namespace
@@ -859,7 +866,7 @@ void buildSceneShapes(PMAXLOAD::SLoadedMax &scene, const SSceneBuildOptions &opt
 	out.Skipped.clear();
 	if (!scene.Scene)
 		return;
-	CMaterialParamsScope paramsScope(options.MaterialParams);
+	CMaterialParamsScope paramsScope(options.MaterialParams, options.CheckMaterialValues);
 	CSceneClassContainer *ssc = scene.Scene->container();
 	SSceneNodes nodes;
 	collectSceneNodes(ssc, nodes);
@@ -1075,7 +1082,7 @@ bool collectLightmapScene(PMAXLOAD::SLoadedMax &scene, const std::string &projec
 	out = NL3D::CLightmapScene();
 	if (!scene.Scene)
 		return false;
-	CMaterialParamsScope paramsScope(options.MaterialParams);
+	CMaterialParamsScope paramsScope(options.MaterialParams, options.CheckMaterialValues);
 	CSceneClassContainer *ssc = scene.Scene->container();
 	SNodeTMCache tmCache;
 	tmCache.SceneRoot = nullptr;

@@ -267,10 +267,14 @@ struct SSceneBuildOptions : public SBuildOptions
 	/// material objects' own (MATBUILD::IMaterialParamsSource; the water shape builder still reads
 	/// the objects). NULL builds every material from the scene.
 	const MATBUILD::IMaterialParamsSource *MaterialParams;
+	/// Check the values of the NeL materials before they are built (MATBUILD::setMaterialValueCheck): a material
+	/// NeL would stop on is built as the default material. False (the exporters) builds them as they always were.
+	bool CheckMaterialValues;
 
 	SSceneBuildOptions()
 	    : AllGeometryNodes(false)
 	    , MaterialParams(nullptr)
+	    , CheckMaterialValues(false)
 	{
 	}
 };
@@ -334,12 +338,15 @@ struct SLightmapSceneOptions
 	const NLMISC::CAtomicInt *Cancel;
 	/// The steps done (may be NULL)
 	ILightmapSceneProgress *Progress;
+	/// As SSceneBuildOptions::CheckMaterialValues
+	bool CheckMaterialValues;
 
 	SLightmapSceneOptions()
 	    : ExportLighting(true)
 	    , MaterialParams(nullptr)
 	    , Cancel(nullptr)
 	    , Progress(nullptr)
+	    , CheckMaterialValues(false)
 	{
 	}
 };

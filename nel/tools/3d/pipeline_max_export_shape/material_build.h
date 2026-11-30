@@ -106,6 +106,14 @@ public:
 void setMaterialParamsSource(const IMaterialParamsSource *source);
 const IMaterialParamsSource *materialParamsSource();
 
+// Whether buildSceneMaterial checks the values of a NeL material before it builds it (NLMTL::checkBuildValues:
+// an item outside its list, an alpha argument with a colour operand, a constant alpha outside 0 to 255): a
+// material NeL would stop on is then built as the default material, with an error on standard error. Off
+// (the default) the material reaches NL3D as it always did, its asserts included: the exporters leave it off.
+// Process-wide, for the thread that builds: MAXSHAPE::buildSceneShapes sets it from its options for one build.
+void setMaterialValueCheck(bool check);
+bool materialValueCheck();
+
 // Material name (0x4001 chunk on the material scene object, UTF-16)
 std::string materialName(CSceneClass *mtl);
 

@@ -70,6 +70,7 @@
 #include "../../pipeline_max/builtin/derived_object.h"
 #include "../../pipeline_max/builtin/mtl_base.h"
 #include "../../pipeline_max/builtin/nel_mtl.h"
+#include "../../nel_material/material_build.h"
 #include "../../nel_material/material_script_json.h"
 
 using PIPELINE::MAX::CSceneClass;
@@ -291,6 +292,14 @@ struct CNodeMaker
 					for (size_t i = 0; i < params.Notes.size(); ++i)
 						node.addProblem(SProblem(SeverityInfo, ProblemLoad,
 						    QString("%1: %2").arg(fromUtf8(NLMTL::paramInfo(params.Notes[i].Param).Name), fromUtf8(params.Notes[i].Text))));
+					// values NeL stops on: the shapes show the default material for it until one is chosen
+					NLMTL::CBuildOptions check;
+					check.ExportLighting = false;
+					std::vector<std::string> errors;
+					NLMTL::checkBuildValues(params, check, errors);
+					for (size_t i = 0; i < errors.size(); ++i)
+						node.addProblem(SProblem(SeverityError, ProblemBuild, fromUtf8(errors[i]),
+						    "The view shows the default material in its place until the value is corrected."));
 				}
 				else
 				{
@@ -899,6 +908,8 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	options.AllGeometryNodes = context.Options.AllGeometryNodes;
 	options.SkinnedRigid = true;
 	options.ExportLighting = false;
+	// a material NeL would stop on is built as the default material, and marked (the exporters leave the check off)
+	options.CheckMaterialValues = true;
 	MAXSHAPE::SSceneShapes shapes;
 	MAXSHAPE::buildSceneShapes(m_Scene, options, shapes);
 
@@ -1126,6 +1137,7 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 	options.AllGeometryNodes = m_Context.Options.AllGeometryNodes;
 	options.SkinnedRigid = true;
 	options.ExportLighting = false;
+	options.CheckMaterialValues = true;
 	options.MaterialParams = this;
 	const std::vector<SDocShape> &current = document.shapes();
 	for (size_t i = 0; i < current.size() && i < m_ShapeNodes.size(); ++i)
@@ -1826,6 +1838,7 @@ public:
 		MAXSHAPE::SLightmapSceneOptions options;
 		options.ExportLighting = true;
 		options.MaterialParams = &Params;
+		options.CheckMaterialValues = true;
 		options.Cancel = cancel;
 		options.Progress = this;
 		const bool any = MAXSHAPE::collectLightmapScene(backend->scene(), ProjectName, options, scene);

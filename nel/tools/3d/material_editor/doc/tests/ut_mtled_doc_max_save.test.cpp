@@ -637,6 +637,98 @@ TEST_F(CUTMtledDocMaxSave, NullSaveIsByteIdentical)
 	}
 }
 
+// A file whose NeL materials store a value NeL stops on (iAlphaArg0Operand_1 = 255, outside the four items of its
+// list: the exporters exit on it) opens: each such material is marked with the value and the remedy, and its shapes
+// show the default material
+TEST_F(CUTMtledDocMaxSave, ValuesNeLStopsOnAreMarked)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, "stuff/matis/agents/actors/female/ma_hof_armor01.max", copy);
+	ASSERT_TRUE(doc);
+	EXPECT_FALSE(doc->shapes().empty());
+	TParamId operand;
+	ASSERT_TRUE(findParam("iAlphaArg0Operand_1", operand));
+	const std::vector<TNodeId> ids = doc->nodeIds();
+	std::vector<TNodeId> marked;
+	for (size_t i = 0; i < ids.size(); ++i)
+	{
+		const CMaterialNode *n = doc->node(ids[i]);
+		if (n->kind() != NodeNel)
+			continue;
+		for (const SProblem &p : n->problems())
+		{
+			if (p.Source == ProblemBuild && p.Severity == SeverityError && p.Text.contains("iAlphaArg0Operand_1 is 255, outside its list"))
+			{
+				EXPECT_FALSE(p.Remedy.isEmpty());
+				marked.push_back(ids[i]);
+				break;
+			}
+		}
+	}
+	EXPECT_EQ(25u, marked.size());
+	ASSERT_FALSE(marked.empty());
+	// these materials lack a block their stored definition declares: the writer refuses them (a structural edit),
+	// so the value is chosen again in the modelling program
+	QString why;
+	EXPECT_FALSE(maxBackend(doc)->paramWritable(marked[0], CParamKey(operand), &why));
+	EXPECT_TRUE(why.contains("the stored definition has a block")) << why.toStdString();
+	session.close(doc);
+}
+
+// The same class of value in a file the writer edits: a blend function outside its list, written into a copy by
+// the writer itself (the window refuses such a value), is marked when the copy opens, and the value chosen in its
+// place builds, saves and reads back
+TEST_F(CUTMtledDocMaxSave, AValueNeLStopsOnIsChosenAgainAndWritten)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, SAVE_STATIC, copy);
+	ASSERT_TRUE(doc);
+	const TNodeId id = writableNode(doc);
+	ASSERT_NE(NoNode, id);
+	QString why;
+	ASSERT_TRUE(maxBackend(doc)->paramWritable(id, CParamKey(P_iBlendSrcFunc), &why)) << why.toStdString();
+	uint32 index = 0;
+	ASSERT_TRUE(maxBackend(doc)->storageIndex(id, index));
+	CMaterialParams broken = doc->node(id)->params();
+	session.close(doc);
+	{
+		PIPELINE::MAX::CMaxDocument d;
+		std::string err;
+		ASSERT_TRUE(d.load(copy, err)) << err;
+		CMaxMaterialWriter writer(d);
+		broken.iBlendSrcFunc = 255;
+		std::vector<std::string> problems, notes;
+		ASSERT_TRUE(writer.writeMaterial(index, broken, true, problems, notes)) << (problems.empty() ? std::string() : problems[0]);
+		ASSERT_TRUE(d.save(err)) << err;
+	}
+	doc = session.open(QString::fromStdString(copy), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	bool marked = false;
+	for (const SProblem &p : doc->node(id)->problems())
+		marked = marked || (p.Source == ProblemBuild && p.Severity == SeverityError && p.Text.contains("iBlendSrcFunc is 255, outside its list"));
+	EXPECT_TRUE(marked);
+	NL3D::CMaterial built;
+	EXPECT_FALSE(doc->buildMaterial(id, TexturesAsExported, built, &why));
+	ASSERT_TRUE(doc->setParam(id, CParamKey(P_iBlendSrcFunc), CParamValue::fromInt(1), 0, &why)) << why.toStdString();
+	// the build the panels and the samples make after an edit gives the problems of the material
+	EXPECT_TRUE(doc->buildMaterial(id, TexturesAsExported, built, &why)) << why.toStdString();
+	for (const SProblem &p : doc->node(id)->problems())
+		EXPECT_FALSE(p.Source == ProblemBuild && p.Severity == SeverityError) << p.Text.toStdString();
+	expectSaveOk(doc);
+	expectReloadEquals(doc);
+	session.close(doc);
+	CSession other;
+	ASSERT_TRUE(init(other));
+	CDocument *reloaded = other.open(QString::fromStdString(copy), OpenBlocking);
+	ASSERT_TRUE(reloaded && reloaded->isLoaded());
+	EXPECT_EQ(1, reloaded->node(id)->params().iBlendSrcFunc);
+	other.close(reloaded);
+}
+
 TEST_F(CUTMtledDocMaxSave, EveryParameterOfTheCatalogue)
 {
 	const char *files[] = { SAVE_STATIC, SAVE_MULTI_SUB, SAVE_CHARACTER, SAVE_WATERFALL, SAVE_DERIVED, SAVE_WATER };

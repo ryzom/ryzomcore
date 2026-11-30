@@ -54,7 +54,6 @@ const char *Waterfall = "landscape/ligo/jungle/max/zonematerial-jungle-2_waterfa
 const char *Water = "landscape/water/meshes/lacustre/r2_lacustre/water_r2_lacustre.max";
 const char *MultiBitmap = "stuff/fyros/decors/vegetations/sans_croisillon/fy_s2_papaleaf_a.max";
 const char *Character = "stuff/fyros/agents/actors/male/fy_hom_armor01.max";
-const char *Crash = "stuff/matis/agents/actors/female/ma_hof_armor01.max";
 }
 
 namespace {
@@ -260,11 +259,6 @@ bool CIntegrationProject::copyCorpusFile(const QString &relative, QString &error
 		return false;
 	}
 	m_Copied << relative;
-	if (relative == QLatin1String(NLMTLCORPUS::Crash))
-	{
-		// the libraries stop the process on it: it is never loaded here
-		return true;
-	}
 
 	// the textures its materials name, as the checkout's path rules find them
 	const QString corpusRoot = CProject::findRoot(corpus);

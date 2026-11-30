@@ -70,6 +70,7 @@
 
 #include "doc/document.h"
 #include "doc/material_node.h"
+#include "doc/probe.h"
 #include "doc/session.h"
 #include "doc/sidecar.h"
 
@@ -712,21 +713,23 @@ TEST(CUTMtledIntegration, timingsOfTheSamplesOfTheLargestFile)
 
 TEST(CUTMtledIntegration, aFileTheLibrariesStopOnLeavesTheSessionAlive)
 {
-	CORPUS_OR_SKIP();
 	CEditorFixture f;
-	COPY_OR_FAIL(f, NLMTLCORPUS::Crash);
-	const QString obj = f.Project.writeObjModel(QFileInfo(NLMTLCORPUS::Crash).path() + "/crate.obj");
+	// the switch of the tests stops the probe child as the libraries do on a file
+	f.Project.writeObjModel("props/stopped.obj");
+	f.Project.writeObjModel("props/crate.obj");
 	START_OR_FAIL(f);
 	QString error;
-	EXPECT_FALSE(f.open(NLMTLCORPUS::Crash, error));
-	const QString path = f.Project.file(NLMTLCORPUS::Crash);
+	qputenv(NLMTLDOC::ProbeStopVariable, "1");
+	EXPECT_FALSE(f.open("props/stopped.obj", error));
+	qunsetenv(NLMTLDOC::ProbeStopVariable);
+	const QString path = f.Project.file("props/stopped.obj");
 	EXPECT_EQ(f.controller()->sceneState(), CSessionController::SceneFailed);
 	EXPECT_EQ(f.controller()->scenePath(), path);
 	EXPECT_TRUE(f.controller()->sceneDetail().contains("stopped the probe process")) << f.controller()->sceneDetail().toStdString();
 	EXPECT_TRUE(f.window()->errorText().contains(QFileInfo(path).fileName())) << f.window()->errorText().toStdString();
 	EXPECT_EQ(f.active(), (IEditorDocument *)nullptr);
 	// the session goes on: the next model opens
-	OPEN_OR_FAIL(f, QFileInfo(NLMTLCORPUS::Crash).path() + "/crate.obj");
+	OPEN_OR_FAIL(f, "props/crate.obj");
 	EXPECT_NE(f.material("Wood"), 0u);
 }
 
