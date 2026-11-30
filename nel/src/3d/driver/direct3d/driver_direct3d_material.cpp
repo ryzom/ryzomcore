@@ -23,6 +23,7 @@
 #include "nel/3d/light.h"
 #include "nel/3d/index_buffer.h"
 #include "nel/3d/texture_bump.h"
+#include "nel/3d/texture_mem.h"
 #include "nel/misc/rect.h"
 #include "nel/3d/viewport.h"
 #include "nel/3d/scissor.h"
@@ -302,6 +303,28 @@ static inline void setShaderParam(CMaterialDrvInfosD3D *pShader, uint index, flo
 {
 	nlassert(pShader->FXCache); \
 	pShader->FXCache->Params.setVector(index, D3DXVECTOR4(vector[0], vector[1], vector[2], vector[3]));
+}
+
+// ***************************************************************************
+ITexture *CDriverD3D::lightMapBaseTexture(const CMaterial &mat)
+{
+	// A LightMap material without a texture at stage 0 is drawn as with a white one: its lightmaps as they are lit,
+	// doubled in the x2 mode, in every driver. (The texture stages of legacy OpenGL left a stage without a texture
+	// out, the doubling of the x2 mode with it; the effects of Direct3D sample a texture there)
+	ITexture *text = mat.getTexture(0);
+	if (text)
+		return text;
+	if (!m_WhiteTexture)
+	{
+		uint8 *pixels = new uint8[4];
+		memset(pixels, 255, 4);
+		CTextureMem *white = new CTextureMem(pixels, 4, true, false, 1, 1);
+		white->setFilterMode(ITexture::Nearest, ITexture::NearestMipMapOff);
+		m_WhiteTexture = white;
+	}
+	if (!setupTexture(*m_WhiteTexture))
+		return nullptr;
+	return m_WhiteTexture;
 }
 
 // ***************************************************************************
@@ -1045,8 +1068,8 @@ bool CDriverD3D::setupMaterial(CMaterial &mat)
 				}
 
 				// Setup the texture
-				ITexture *texture = mat.getTexture(0);
-				if (!setShaderTexture (0, texture, pShader->FXCache))
+				ITexture *texture = lightMapBaseTexture(mat);
+				if (!texture || !setShaderTexture (0, texture, pShader->FXCache))
 					return false;
 
 				// Get the effect

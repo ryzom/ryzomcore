@@ -1912,6 +1912,7 @@ extern uint vertexCount;
 bool CDriverD3D::release()
 {
 	H_AUTO_D3D(CDriver3D_release);
+	m_WhiteTexture = nullptr;
 	// Call IDriver::release() before, to destroy textures, shaders and VBs...
 	IDriver::release();
 

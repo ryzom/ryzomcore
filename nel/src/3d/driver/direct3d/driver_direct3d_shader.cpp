@@ -3663,7 +3663,13 @@ void CDriverD3D::releaseInternalShaders()
 bool CDriverD3D::setShaderTexture (uint textureHandle, ITexture *texture, CFXCache *cache)
 {
 	H_AUTO_D3D(CDriverD3D_setShaderTexture )
-	// Setup the texture
+	// Setup the texture. An effect that samples a texture the material has not (a stage of a water or cloud material
+	// left empty) is not drawn
+	if (!texture)
+	{
+		nlwarning("D3D: a material has no texture for the stage %u of its effect, it is not drawn", textureHandle);
+		return false;
+	}
 	if (!setupTexture(*texture))
 		return false;
 

@@ -1454,6 +1454,7 @@ bool CDriverGL3::release()
 	// The objects of the display are deleted in its own context: the current one can be another driver's, whose
 	// objects of the same names would go instead
 	activate();
+	m_WhiteTexture = nullptr;
 
 	// hide window
 	showWindow(false);

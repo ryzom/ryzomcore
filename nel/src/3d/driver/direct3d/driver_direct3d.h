@@ -2275,6 +2275,10 @@ public:
 	bool m_QuietEffectErrors;
 	void releaseInternalShaders();
 	bool setShaderTexture (uint textureHandle, ITexture *texture, CFXCache *cache);
+	/// The texture of stage 0 of a LightMap material, or a white one when it has none
+	ITexture *lightMapBaseTexture(const CMaterial &mat);
+	/// The white texture of lightMapBaseTexture
+	NLMISC::CSmartPtr<ITexture> m_WhiteTexture;
 
 	/** Chooses the technique of an effect that activeShader has just created, and makes the driver the state
 	 * manager of the effect. False when no technique of the effect is valid on this device (the log names it).

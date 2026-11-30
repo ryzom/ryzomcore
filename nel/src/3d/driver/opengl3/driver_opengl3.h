@@ -1741,6 +1741,10 @@ private:
 	/// \name Lightmap.
 	// @{
 	void			computeLightMapInfos(const CMaterial &mat);
+	/// The texture of stage 0 of a LightMap material, or a white one when it has none
+	ITexture *lightMapBaseTexture(const CMaterial &mat);
+	/// The white texture of lightMapBaseTexture
+	NLMISC::CSmartPtr<ITexture> m_WhiteTexture;
 	sint			beginLightMapMultiPass();
 	void			setupLightMapPass(uint pass);
 	void			endLightMapMultiPass();
