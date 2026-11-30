@@ -46,6 +46,10 @@ CEditorApp::CEditorApp(CEditorSettings *settings, TViewportDriver driver, QObjec
 	m_Window.reset(new CMainWindow(settings, driver));
 	m_Window->setSession(m_Session.get());
 	m_Window->controller()->setProjectResolver(this);
+	// a probe cache that cannot be written is said once, in the status bar and the log, as the thumbnail cache is:
+	// the results are kept in memory and the files are checked again at every start
+	CMainWindow *window = m_Window.get();
+	connect(m_Documents.get(), &NLMTLDOC::CSession::probeCacheProblem, window, [window](const QString &message) { window->showError(message); });
 	// settings that could not be used are said where they are seen, and logged (a program of the
 	// window system has no console for qWarning)
 	const QStringList settingProblems = settings->takeProblems();

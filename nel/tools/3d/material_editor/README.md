@@ -115,8 +115,10 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
   at once). A thumbnail is a PNG of straight RGBA whose text chunks name the size and time of its
   texture, the size of the thumbnail, whether the texture has an alpha channel and the version of
   the format (`CThumbnailCache::FormatVersion`, 2: the color resampled apart from the alpha); a
-  thumbnail that does not match, of an older version among them, is made again in its place. At
-  each start the caches keep their bounds: the files older than 90
+  thumbnail that does not match, of an older version among them, is made again in its place. A
+  cache folder that cannot be created or written is said once in the status bar and the log (the
+  thumbnails, `CThumbnailCache::cacheError`; the probe results, `CSession::probeCacheProblem`), and its
+  results are kept in memory for the run. At each start the caches keep their bounds: the files older than 90
   days go, then the oldest until the probe cache is at most 64 MiB and the thumbnails 512 MiB (only
   the cache's own files; the log says what went). The log is kept as NeL's file displayer keeps the
   client's: appended to, moved to `nl_material_editor000.log` (001, ...) past 5 MB, and those

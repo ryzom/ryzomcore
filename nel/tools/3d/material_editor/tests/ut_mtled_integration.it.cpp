@@ -179,6 +179,34 @@ TEST(CUTMtledIntegration, opensGeneratedModelsAndTheRepositorySample)
 	saveReview(f.window()->grabWindow(), "integration_street.png");
 }
 
+// The results of checking files before they load cannot be kept on disk: the window says so once, in its status bar
+// and the log, and the files still open
+TEST(CUTMtledIntegration, aProbeCacheThatCannotBeWrittenIsSaid)
+{
+	CEditorFixture f;
+	f.Project.writeObjModel("props/crate.obj");
+	f.Project.writeGltfModel("props/pair.gltf");
+	// a file where the folder of the cache should be
+	const QString blocker = f.Project.scratch().filePath("blocker");
+	{
+		QFile file(blocker);
+		ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+		file.write("x");
+	}
+	f.app()->documents()->setProbeCacheFolder(blocker + "/probe");
+	START_OR_FAIL(f);
+	EXPECT_TRUE(f.window()->errorText().isEmpty());
+
+	OPEN_OR_FAIL(f, "props/crate.obj");
+	const QString said = f.window()->errorText();
+	EXPECT_TRUE(said.contains(QDir::toNativeSeparators(blocker + "/probe"))) << said.toStdString();
+	EXPECT_TRUE(said.contains("checked again")) << said.toStdString();
+	// once: another file that is checked says nothing more
+	f.window()->clearError();
+	OPEN_OR_FAIL(f, "props/pair.gltf");
+	EXPECT_TRUE(f.window()->errorText().isEmpty()) << f.window()->errorText().toStdString();
+}
+
 TEST(CUTMtledIntegration, opensCorpusFilesOfEveryKind)
 {
 	CORPUS_OR_SKIP();
