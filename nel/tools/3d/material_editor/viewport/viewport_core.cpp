@@ -482,21 +482,34 @@ void CViewportCore::updateCoverageMaterials(SInstance &entry, const std::vector<
 	std::vector<SCoverageKey> keys(own.size());
 	for (size_t i = 0; i < own.size(); ++i)
 	{
-		// What the material covers: all of its polygons, or, where it uses the alpha of its first texture (an alpha test, a
-		// blend by the alpha), the texels at least as opaque as its alpha test asks (a fifth for a blend). No colour is
-		// written and none blends: the instance is drawn in the opaque pass for it (drawOutline)
+		// What the material covers: all of its polygons, or, where it cuts by the alpha it draws (an alpha test, a blend by
+		// the alpha), the parts at least as opaque as its alpha test asks (a fifth for a blend). That alpha is its first
+		// texture's times its opacity for the Normal and LightMap shaders (and the per pixel lighting ones, Normal where the
+		// driver has none), its opacity alone for the others: the Specular shader draws the alpha of its diffuse, the
+		// UserColor shader blends by it, and both take the texture's alpha as a mask. No colour is written and none blends:
+		// the instance is drawn in the opaque pass for it (drawOutline)
 		const NL3D::CMaterial &material = own[i];
 		const bool blendsByAlpha = material.getBlend() && material.getSrcBlend() == NL3D::CMaterial::srcalpha;
+		const NL3D::CMaterial::TShader shader = material.getShader();
+		const bool textureAlpha = shader == NL3D::CMaterial::Normal || shader == NL3D::CMaterial::LightMap || shader == NL3D::CMaterial::PerPixelLighting
+		    || shader == NL3D::CMaterial::PerPixelLightingNoSpec;
+		const uint8 opacity = material.isLighted() ? material.getDiffuse().A : material.getColor().A;
 		NL3D::CMaterial coverage;
 		coverage.initUnlit();
 		coverage.setBlend(false);
 		coverage.setDoubleSided(material.getDoubleSided());
 		coverage.setZWrite(true);
 		coverage.setZFunc(NL3D::CMaterial::lessequal);
-		if ((material.getAlphaTest() || blendsByAlpha) && material.getTexture(0) && !material.getTexCoordGen(0))
+		if ((material.getAlphaTest() || blendsByAlpha) && !textureAlpha)
+		{
+			// the opacity alone: all of the polygons, or none of them
+			coverage.setColor(NLMISC::CRGBA(255, 255, 255, opacity));
+			coverage.setAlphaTest(true);
+			coverage.setAlphaTestThreshold(material.getAlphaTest() ? material.getAlphaTestThreshold() : 0.2f);
+		}
+		else if ((material.getAlphaTest() || blendsByAlpha) && material.getTexture(0) && !material.getTexCoordGen(0))
 		{
 			// the alpha of the texture times the material's opacity, as the Normal shader of the material makes it
-			const uint8 opacity = material.isLighted() ? material.getDiffuse().A : material.getColor().A;
 			coverage.setColor(NLMISC::CRGBA(255, 255, 255, opacity));
 			coverage.setTexture(0, material.getTexture(0));
 			coverage.texEnvOpRGB(0, NL3D::CMaterial::Replace);

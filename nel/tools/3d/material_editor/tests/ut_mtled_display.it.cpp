@@ -839,7 +839,12 @@ void theOutlineFollowsTheCutOutsOfATexture(TViewportDriver driver)
 	CMaterialParams blended = texturedParams("leaf", "half.png");
 	blended.bAlphaBlend = true;
 	applyAlphaPreset(blended, AlphaPresetBlend);
-	const TMaterialId materials[2] = { f.Document.addMaterial(tested), f.Document.addMaterial(blended) };
+	// a UserColor material blended by its alpha: the texture's alpha is its user color mask, the blend takes its opacity
+	CMaterialParams userColor = texturedParams("user color", "half.png");
+	applyShaderType(userColor, ShaderUserColor);
+	userColor.bAlphaBlend = true;
+	applyAlphaPreset(userColor, AlphaPresetBlend);
+	const TMaterialId materials[3] = { f.Document.addMaterial(tested), f.Document.addMaterial(blended), f.Document.addMaterial(userColor) };
 	NLMISC::CMatrix matrix;
 	matrix.identity();
 	const quint32 quad = f.Document.addNode("quad", buildQuadMesh(), matrix, std::vector<TMaterialId>(1, materials[0]));
@@ -859,14 +864,16 @@ void theOutlineFollowsTheCutOutsOfATexture(TViewportDriver driver)
 		const char *Name;
 	};
 	const SStep steps[] = { { 0, TexturesShown, "outline_cut_out" }, { 0, TexturesChecker, "outline_cut_out_checker" }, { 0, TexturesOff, "outline_cut_out_off" },
-		{ 1, TexturesShown, "outline_blended_cut_out" } };
+		{ 1, TexturesShown, "outline_blended_cut_out" }, { 2, TexturesShown, "outline_user_color" }, { 2, TexturesChecker, "outline_user_color_checker" } };
+	int assigned = 0;
 	for (const SStep &step : steps)
 	{
 		SCOPED_TRACE(step.Name);
-		if (step.Material == 1)
+		if (step.Material != assigned)
 		{
 			QString assignError;
-			ASSERT_TRUE(f.Document.scene()->assign(std::vector<quint32>(1, quad), materials[1], -1, assignError)) << assignError.toStdString();
+			ASSERT_TRUE(f.Document.scene()->assign(std::vector<quint32>(1, quad), materials[step.Material], -1, assignError)) << assignError.toStdString();
+			assigned = step.Material;
 		}
 		f.setOptions([&step](SViewportOptions &o) { o.Textures = step.Textures; });
 		// the frame after the one the change is drawn in, as the view draws them one after the other: with the legacy OpenGL
@@ -884,13 +891,21 @@ void theOutlineFollowsTheCutOutsOfATexture(TViewportDriver driver)
 			cutEdge += near(frame.getPixelColor(x, y), outline, 2) ? 1 : 0;
 		for (int x = bottomRight.x() - 3; x <= bottomRight.x() + 4; ++x)
 			rightEdge += near(frame.getPixelColor(x, y), outline, 2) ? 1 : 0;
+		const int inCut = (middle.x() + bottomRight.x()) / 2, inDrawn = (topLeft.x() + middle.x()) / 2;
 		EXPECT_GE(leftEdge, 1);
+		EXPECT_FALSE(near(frame.getPixelColor(inDrawn, y + 10), background, 3)) << "the drawn half";
+		if (step.Material == 2)
+		{
+			// the mask is no cut: all of the quad is drawn and outlined
+			EXPECT_EQ(cutEdge, 0) << "no outline at the edge of the user color mask";
+			EXPECT_GE(rightEdge, 1) << "the right edge of the quad";
+			EXPECT_FALSE(near(frame.getPixelColor(inCut, y + 10), background, 3)) << "the half under the mask is drawn";
+			continue;
+		}
 		EXPECT_GE(cutEdge, 1) << "the cut of the alpha is outlined";
 		EXPECT_EQ(rightEdge, 0) << "the edge of the quad where its texture is cut out";
 		// the cut-out half is not drawn, the other is
-		const int inCut = (middle.x() + bottomRight.x()) / 2, inDrawn = (topLeft.x() + middle.x()) / 2;
 		EXPECT_TRUE(near(frame.getPixelColor(inCut, y + 10), background, 3)) << "the cut-out half";
-		EXPECT_FALSE(near(frame.getPixelColor(inDrawn, y + 10), background, 3)) << "the drawn half";
 	}
 #else
 	(void)driver;

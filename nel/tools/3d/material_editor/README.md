@@ -270,8 +270,10 @@ What each kind of file allows:
   scene drawn once more into a render target of the view's size with the other nodes hidden and no
   colour written, every fragment of the outlined nodes marking the stencil of the target, so any kind of
   model counts as it is drawn (multi-LOD shapes at their first level, the rigid build of skinned meshes,
-  water); a material that cuts by its alpha (an alpha test, a blend by the alpha: its first texture's
-  alpha times its opacity, kept from a fifth up) covers only what it shows, an additive one all of its
+  water); a material that cuts by its alpha (an alpha test, a blend by the alpha, kept from a fifth up)
+  covers only what it shows: by its first texture's alpha times its opacity for the Normal and LightMap
+  shaders (and the per pixel lighting ones), by its opacity alone for the Specular and UserColor shaders,
+  whose texture alpha is a mask and whose drawn alpha is the diffuse one; an additive one covers all of its
   polygons (its visibility is its colour, which no stage of the drivers turns into an alpha test); the
   stencil becomes a white mask there, and the outline is where the mask is set at one of 24 offsets
   around a pixel (a ring and a half ring) and not at the pixel itself, three offsets to a pass. Nothing
