@@ -29,6 +29,7 @@
 
 // STL includes
 #include <cstring>
+#include <set>
 
 // NeL includes
 #include <nel/misc/common.h>
@@ -86,13 +87,30 @@ bool CScriptedPlugin::checkBlocks(const CReferenceMaker *obj, const SScriptClass
 			why = "its block '" + bd.Name + "' does not match the stored definition (block id or parameter count)";
 			return false;
 		}
+		std::set<uint16> seen;
 		for (size_t k = 0; k < pb2->params().size(); ++k)
 		{
 			const CParamBlock2::SParam &p = pb2->params()[k];
-			uint16 type;
-			if (p.Id >= bd.Params.size() || (CParamBlock2::typeOfScriptKeyword(bd.Params[p.Id].Type, type) && type != p.Type))
+			if (p.Id >= bd.Params.size())
 			{
-				why = "its block '" + bd.Name + "' stores a parameter that does not match the stored definition";
+				why = NLMISC::toString("its block '%s' stores a parameter of id %u, and the stored definition has %u", bd.Name.c_str(), (uint32)p.Id, (uint32)bd.Params.size());
+				return false;
+			}
+			// A reader by id takes the first record of an id: a second one would be a value nothing reads
+			if (!seen.insert(p.Id).second)
+			{
+				why = NLMISC::toString("its block '%s' stores two records of parameter '%s' (id %u)", bd.Name.c_str(), bd.Params[p.Id].Name.c_str(), (uint32)p.Id);
+				return false;
+			}
+			uint16 type;
+			if (!CParamBlock2::typeOfScriptKeyword(bd.Params[p.Id].Type, type))
+			{
+				why = NLMISC::toString("the stored definition gives parameter '%s' of block '%s' the type '%s', whose stored form is not known", bd.Params[p.Id].Name.c_str(), bd.Name.c_str(), bd.Params[p.Id].Type.c_str());
+				return false;
+			}
+			if (type != p.Type)
+			{
+				why = NLMISC::toString("its block '%s' stores parameter '%s' with the type 0x%x, and the stored definition makes it a %s (0x%x)", bd.Name.c_str(), bd.Params[p.Id].Name.c_str(), (uint32)p.Type, bd.Params[p.Id].Type.c_str(), (uint32)type);
 				return false;
 			}
 		}

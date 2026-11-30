@@ -229,7 +229,7 @@ bool CStdMat2::canSetValue(TValue v, std::string &why) const
 		why = "it is stored with another type";
 		return false;
 	}
-	return true;
+	return pb2->canWrite(id, why);
 }
 
 bool CStdMat2::setBool(TValue v, bool value, std::string &err)
@@ -275,41 +275,77 @@ void CStdMat2::writtenObjects(std::vector<std::pair<CSceneClass *, CSceneClass *
 	if (CParamBlock2 *b = shaderParams()) out.push_back(std::make_pair((CSceneClass *)b, (CSceneClass *)s));
 }
 
-bool CStdMat2::canSetDiffuseMap(bool setMap, std::string &why) const
+const char *CStdMat2::mapName(uint slot)
 {
+	static const char *names[12] = { "ambient", "diffuse", "specular", "specular level", "glossiness", "self-illumination", "opacity", "filter color", "bump",
+		"reflection", "refraction", "displacement" };
+	return slot < 12 ? names[slot] : "?";
+}
+
+bool CStdMat2::canSetMap(uint slot, bool setMap, std::string &why) const
+{
+	if (!layoutVersionKnown(why)) return false;
+	const std::string label = std::string("the ") + mapName(slot) + " map (slot " + NLMISC::toString(slot) + ") of the Standard material: ";
 	CTexmapContainer *tm = texmaps();
 	CParamBlock2 *maps = block(BlockMaps);
 	const CParamBlock2::SParam *tex = maps ? maps->findParam(PMB_STD_MAPS_MAPS) : nullptr;
 	const CParamBlock2::SParam *en = maps ? maps->findParam(PMB_STD_MAPS_ENABLES) : nullptr;
 	uint32 mask;
-	const uint e = MapDiffuse;
-	const bool layout = tm && tm->mask(mask) && (!setMap || (tm->amountController(e) && tm->hasMapSlot(e))) && tex && en && tex->IsTab && en->IsTab && tex->TabComplete && en->TabComplete
-	    && tex->baseType() == CParamBlock2::TYPE_TEXMAP && en->baseType() == CParamBlock2::TYPE_BOOL && tex->TabI.size() > e && en->TabI.size() > e
-	    && tex->TabFlags.size() > e && en->TabFlags.size() > e && (tex->TabFlags[e] & 0x40) != 0 && (en->TabFlags[e] & 0x40) != 0;
-	if (layout) return true;
-	why = "the Standard material holds no diffuse map entry of the known layout";
-	return false;
+	if (!tm || !tm->mask(mask))
+	{
+		why = label + "there is no Texmaps object with a 4-byte mask";
+		return false;
+	}
+	if (setMap && (!tm->amountController(slot) || !tm->hasMapSlot(slot)))
+	{
+		why = label + "the Texmaps object has no amount controller and reference for it (adding them is a structural edit)";
+		return false;
+	}
+	const bool tabs = tex && en && tex->IsTab && en->IsTab && tex->TabComplete && en->TabComplete && tex->baseType() == CParamBlock2::TYPE_TEXMAP
+	    && en->baseType() == CParamBlock2::TYPE_BOOL && tex->TabI.size() > slot && en->TabI.size() > slot && tex->TabFlags.size() > slot && en->TabFlags.size() > slot
+	    && (tex->TabFlags[slot] & 0x40) != 0 && (en->TabFlags[slot] & 0x40) != 0;
+	if (!tabs)
+	{
+		why = label + "the maps block does not hold its enable and map elements in the known layout";
+		return false;
+	}
+	std::string record;
+	if (!maps->canWrite(PMB_STD_MAPS_MAPS, record) || !maps->canWrite(PMB_STD_MAPS_ENABLES, record))
+	{
+		why = label + record;
+		return false;
+	}
+	return true;
 }
 
-bool CStdMat2::setDiffuseMap(CSceneClass *texmap, std::string &err)
+bool CStdMat2::setMap(uint slot, CSceneClass *texmap, bool enabled, std::string &err)
 {
-	if (!canSetDiffuseMap(texmap != nullptr, err)) return false;
+	if (!canSetMap(slot, texmap != nullptr, err)) return false;
 	uint32 index = 0;
-	if (texmap && (!container() || !container()->findStorageIndex(texmap, index)))
+	if (texmap && (!container() || texmap->container() != container() || !container()->findStorageIndex(texmap, index)))
 	{
 		err = "the texmap is not an object of this scene";
 		return false;
 	}
-	const uint e = MapDiffuse;
 	CParamBlock2 *maps = block(BlockMaps);
-	if (!maps->setTabRefIndex(PMB_STD_MAPS_MAPS, e, texmap ? (sint32)index : -1) || !maps->setTabBool(PMB_STD_MAPS_ENABLES, e, texmap != nullptr))
+	if (!maps->setTabRefIndex(PMB_STD_MAPS_MAPS, slot, texmap ? (sint32)index : -1) || !maps->setTabBool(PMB_STD_MAPS_ENABLES, slot, enabled))
 	{
-		err = "the map table did not take the diffuse map";
+		err = std::string("the map table did not take the ") + mapName(slot) + " map";
 		return false;
 	}
 	CTexmapContainer *tm = texmaps();
-	if (!tm->setMap(e, dynamic_cast<CReferenceMaker *>(texmap), err)) return false;
-	return tm->setMaskBit(e, texmap != nullptr, err);
+	if (!tm->setMap(slot, dynamic_cast<CReferenceMaker *>(texmap), err)) return false;
+	return tm->setMaskBit(slot, texmap != nullptr, err);
+}
+
+bool CStdMat2::mapState(uint slot, bool &enabled, CSceneClass *&texmap, CReferenceMaker *&reference, bool &maskBit) const
+{
+	CTexmapContainer *tm = texmaps();
+	uint32 mask;
+	if (!tm || !tm->mask(mask) || slot >= 32 || !mapOf(this, slot, enabled, texmap)) return false;
+	reference = tm->map(slot);
+	maskBit = (mask & (1u << slot)) != 0;
+	return true;
 }
 
 } /* namespace BUILTIN */

@@ -125,6 +125,7 @@ bool CTexmapContainer::mask(uint32 &out) const
 
 bool CTexmapContainer::setMap(uint i, CReferenceMaker *texmap, std::string &err)
 {
+	if (!layoutVersionKnown(err)) return false;
 	if (texmap)
 	{
 		uint32 index;
@@ -153,6 +154,7 @@ bool CTexmapContainer::setMap(uint i, CReferenceMaker *texmap, std::string &err)
 
 bool CTexmapContainer::setMaskBit(uint i, bool set, std::string &err)
 {
+	if (!layoutVersionKnown(err)) return false;
 	uint32 bits;
 	if (!mask(bits) || i >= 32)
 	{

@@ -1267,9 +1267,13 @@ void CMaxBackend::collectChanges(const CDocument &document, CMaxMaterialWriter &
 		}
 	}
 	// The materials of the nodes, against the file as loaded
+	std::set<uint32> assigned, takenOff, onNodes;
 	for (size_t i = 0; i < m_SceneNodeIndex.size() && i < m_LoadedAssignment.size(); ++i)
 	{
 		const SSceneNode *s = document.sceneNode((TSceneNodeId)i + 1);
+		uint32 now = NoStorageIndex;
+		if (s && s->Material != NoNode && storageIndex(s->Material, now))
+			onNodes.insert(now);
 		if (!s || s->Material == m_LoadedAssignment[i])
 			continue;
 		uint32 material = NoStorageIndex;
@@ -1278,8 +1282,21 @@ void CMaxBackend::collectChanges(const CDocument &document, CMaxMaterialWriter &
 			wp.push_back("node '" + toUtf8(s->Name) + "': its material is not one the file was loaded with");
 			continue;
 		}
-		writer.writeNodeMaterial(m_SceneNodeIndex[i], material, apply, wp);
+		if (writer.writeNodeMaterial(m_SceneNodeIndex[i], material, apply, wp) && material != NoStorageIndex)
+			assigned.insert(material);
+		uint32 before;
+		if (m_LoadedAssignment[i] != NoNode && storageIndex(m_LoadedAssignment[i], before))
+			takenOff.insert(before);
 	}
+	// The scene's material library is not edited: what the file holds after the save, in words
+	for (std::set<uint32>::const_iterator it = assigned.begin(); it != assigned.end(); ++it)
+		if (!writer.libraryHolds(*it))
+			wn.push_back("material '" + writer.materialName(*it) + "': the material is on the node; the scene's material library was not changed (it does not "
+			                                                       "list this material)");
+	for (std::set<uint32>::const_iterator it = takenOff.begin(); it != takenOff.end(); ++it)
+		if (!onNodes.count(*it) && writer.libraryHolds(*it))
+			wn.push_back("material '" + writer.materialName(*it) + "': it is on no node now; the scene's material library was not changed and still lists it, "
+			                                                       "so the file keeps it");
 	for (size_t i = 0; i < wp.size(); ++i)
 		problems << fromUtf8(wp[i]);
 	for (size_t i = 0; i < wn.size(); ++i)
@@ -1298,6 +1315,16 @@ void restoreModificationTime(const QString &path, const QDateTime &time)
 		f.setFileTime(time, QFileDevice::FileModificationTime);
 		f.close();
 	}
+}
+
+} // namespace
+
+namespace {
+
+/// When a backup was written, for the notes of a save and the Overwrite action
+QString backupTime(const QString &path)
+{
+	return QString("written %1").arg(QFileInfo(path).lastModified().toString("yyyy-MM-dd hh:mm"));
 }
 
 } // namespace
@@ -1353,6 +1380,8 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 		            .arg(m_Context.Path);
 		return false;
 	}
+	// the user chose to write over a version another program wrote
+	const bool replacedOther = overwriteChanged && disk != m_DiskImage;
 
 	// A load of its own: the file as it was loaded, with every change of the document
 	PIPELINE::MAX::CMaxDocument fresh;
@@ -1477,8 +1506,21 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 	m_Written << m_Context.Path;
 	m_SaveNotes = notes;
 	const PIPELINE::MAX::CMaxDocument::SSaveReport &report = fresh.lastSaveReport();
+	const QString bak = QFileInfo(fromUtf8(report.BackupPath)).fileName();
 	if (report.Backup == PIPELINE::MAX::CMaxDocument::SSaveReport::BackupReplaced)
 		m_SaveNotes << QString("The backup '%1' was not a complete file: it holds the file as it was before this save now.").arg(fromUtf8(report.BackupPath));
+	else if (report.Backup == PIPELINE::MAX::CMaxDocument::SSaveReport::BackupWritten)
+		m_SaveNotes << QString("The backup '%1' holds the file as it was before this save.").arg(bak);
+	else if (report.Backup == PIPELINE::MAX::CMaxDocument::SSaveReport::BackupKept && replacedOther)
+		m_SaveNotes << QString("The backup '%1' (%2) was kept as it was: it holds an older version of the file. The version another program had written, "
+		                       "which this save replaced, has no copy.")
+		                   .arg(bak, backupTime(fromUtf8(report.BackupPath)));
+	else if (report.Backup == PIPELINE::MAX::CMaxDocument::SSaveReport::BackupKept)
+		m_SaveNotes << QString("The backup '%1' (%2) was kept as it was: it holds the file as it was before an earlier save.")
+		                   .arg(bak, backupTime(fromUtf8(report.BackupPath)));
+	// The file other scenes reference is the one written now: its cached scene goes whatever its size and
+	// time say (a save within the same second, of the same size, would keep the old one)
+	MAXSHAPE::dropCachedScene(path);
 	PMAXLOAD::SLoadedMax view;
 	if (PMAXLOAD::loadMaxFile(path, view))
 	{
@@ -1494,6 +1536,19 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 		m_SaveNotes << QString("The saved file was written and verified, but the view could not load it again; revert to view it.");
 	}
 	return true;
+}
+
+QString CMaxBackend::overwriteConsequence() const
+{
+	const QString bak = m_Context.Path + ".bak";
+	const QString name = QFileInfo(bak).fileName();
+	if (!QFileInfo::exists(bak))
+		return QString("The version on disk now is copied to the backup '%1' before it is replaced.").arg(name);
+	if (!PIPELINE::MAX::CMaxDocument::isCompleteBackup(toUtf8(bak)))
+		return QString("The backup '%1' is not a complete file: the version on disk now is copied there before it is replaced.").arg(name);
+	return QString("The version on disk now is replaced without a copy: the backup '%1' (%2) holds an older version of the file and is kept as it "
+	               "is. Copy the file first to keep the version on disk now.")
+	    .arg(name, backupTime(bak));
 }
 
 bool CMaxBackend::storageIndex(TNodeId id, uint32 &index) const

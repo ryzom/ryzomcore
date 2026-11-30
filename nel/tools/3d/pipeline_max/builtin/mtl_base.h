@@ -96,9 +96,13 @@ public:
 	std::string name() const;
 	/// Rewrite the name chunk in place: the UTF-16 code units of \a utf8, no terminator, in the
 	/// chunk where the name was found (bare or inside 0x4000). Every other chunk is untouched.
-	/// Refused (err set) when the object has no name chunk (adding one is a structural edit), or
-	/// when \a utf8 is not valid UTF-8 or holds a NUL character.
+	/// Refused (err set) when nameWritable refuses, or when \a utf8 is not valid UTF-8 or holds a NUL
+	/// character.
 	bool setName(const std::string &utf8, std::string &err);
+	/// Whether setName can write the name: the scene's version is one the edits were checked on, the
+	/// object has a name chunk, and the stored name is in the form setName writes (whole UTF-16 code
+	/// units, no NUL, valid UTF-16); why otherwise
+	bool nameWritable(std::string &why) const;
 	/// The name chunk's bytes as stored (UTF-16 code units, no terminator), NULL when absent
 	const std::vector<uint8> *nameBytes() const;
 	/// Put back name bytes read from the same file (nameBytes), whatever they hold. Refused (err

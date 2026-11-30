@@ -212,6 +212,9 @@ public:
 	/// Whether two paths name the same file: absolute and standardized (case-insensitively on
 	/// Windows), or two existing names of one file
 	static bool samePath(const std::string &a, const std::string &b);
+	/// Whether a file is a complete backup: a compound file whose every stream reads. A save with
+	/// KeepBackup keeps such a <target>.bak as it is and writes one that is not again.
+	static bool isCompleteBackup(const std::string &path);
 	/// For tests: called during a save after the backup, just before the target is compared with
 	/// what it must hold for the last time and replaced (NULL: none)
 	static void setBeforeReplaceHookForTests(void (*hook)(const std::string &target));

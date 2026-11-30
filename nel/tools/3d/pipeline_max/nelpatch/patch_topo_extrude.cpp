@@ -45,6 +45,17 @@ namespace NELPATCH {
 
 namespace {
 
+/// An outward direction in the XY plane (the outline of topoExtrudePatches).
+struct SXY
+{
+	float X, Y;
+	SXY()
+	    : X(0.f)
+	    , Y(0.f)
+	{
+	}
+};
+
 void xListAdd(std::vector<sint32> &list, sint32 v)
 {
 	for (size_t i = 0; i < list.size(); ++i)
@@ -156,11 +167,6 @@ bool topoExtrudePatches(SPatchMesh &pm, SRPatchMesh &rp, SPmVertMapper *mapper,
 	// keyed by the ORIGINAL vertex - the vertical-edge thirds and the top-ring shift both
 	// read it. Wall-less open border edges contribute nothing (they are not in the
 	// boundary list), so a border-only ring cannot be outlined.
-	struct SXY
-	{
-		float X, Y;
-		SXY() : X(0.f), Y(0.f) { }
-	};
 	std::map<sint32, SXY> outDir;
 	if (outline != 0.f)
 	{

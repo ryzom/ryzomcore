@@ -90,6 +90,10 @@
 #include "../pipeline_max/builtin/storage/geom_buffers.h"
 #include "../pipeline_max/builtin/i_node.h"
 #include "../pipeline_max/storage_array.h"
+#include "../pipeline_max/builtin/bitmap_tex.h"
+#include "../pipeline_max/builtin/nel_mtl.h"
+#include "../pipeline_max/builtin/nel_multi_bitmap.h"
+#include "../pipeline_max/builtin/std_mat_2.h"
 
 #include "mtl_tests.h"
 
@@ -2223,6 +2227,203 @@ static void dumpRefTree(CSceneClass *obj, int depth, int maxDepth)
 	}
 }
 
+// The records the typed edits would refuse to write over (canWrite and the other write checks): every
+// constant of the parameter blocks, the names, the bitmap paths, the script AppData entries and the key
+// tables of the float controllers. One WF line per refusal (the object kind and the reason), then a
+// WRITEFORMS summary.
+static int writeFormsSurvey(CStorageOleIn &in, CSceneClassRegistry *reg)
+{
+	CDllDirectory dll;
+	CClassDirectory3 cd(&dll);
+	CScene scene(reg, &dll, &cd);
+	// each directory parsed before what reads through it
+	if (!loadContainer(in, "DllDirectory", dll))
+	{
+		std::cerr << "no DllDirectory stream\n";
+		return 2;
+	}
+	dll.parse(VersionUnknown);
+	if (!loadContainer(in, "ClassDirectory3", cd))
+	{
+		std::cerr << "no ClassDirectory3 stream\n";
+		return 2;
+	}
+	cd.parse(VersionUnknown);
+	if (!loadContainer(in, "Scene", scene))
+	{
+		std::cerr << "no Scene stream\n";
+		return 2;
+	}
+	scene.parse(VersionUnknown);
+	// the stored definition of the NeL material script, for the texture slots the delegate maps follow
+	CConfig config;
+	SScriptClassDef nelDef;
+	std::string nelDefError = "no Config stream";
+	bool haveNelDef = false;
+	if (loadContainer(in, "Config", config))
+	{
+		config.parse(VersionUnknown);
+		haveNelDef = BUILTIN::CNelMaterial::definition(config, nelDef, nelDefError);
+	}
+	uint counts[6][2] = { { 0 } };
+	const char *kinds[6] = { "pb2", "oldpb", "name", "path", "appdata", "keys" };
+	CSceneClassContainer *ssc = scene.container();
+	for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
+	{
+		CSceneClass *obj = dynamic_cast<CSceneClass *>(it->second);
+		if (!obj) continue;
+		std::string why;
+		if (BUILTIN::CParamBlock2 *pb2 = dynamic_cast<BUILTIN::CParamBlock2 *>(obj))
+		{
+			for (size_t k = 0; k < pb2->params().size(); ++k)
+			{
+				const BUILTIN::CParamBlock2::SParam &p = pb2->params()[k];
+				if (!p.HasConstant || !p.Chunk || p.baseType() == BUILTIN::CParamBlock2::TYPE_BITMAP) continue;
+				++counts[0][0];
+				if (!pb2->canWrite(p.Id, why))
+				{
+					++counts[0][1];
+					std::cout << "WF pb2 " << why << "\n";
+				}
+			}
+		}
+		if (BUILTIN::CParamBlock *pb = dynamic_cast<BUILTIN::CParamBlock *>(obj))
+		{
+			for (size_t k = 0; k < pb->params().size(); ++k)
+			{
+				const BUILTIN::CParamBlock::SParam &p = pb->params()[k];
+				if (!p.HasConstant || !p.Chunk || p.Kind == BUILTIN::CParamBlock::KindNone) continue;
+				++counts[1][0];
+				if (!pb->canWrite(p.Index, why))
+				{
+					++counts[1][1];
+					std::cout << "WF oldpb " << why << "\n";
+				}
+			}
+		}
+		if (BUILTIN::CMtlBase *mb = dynamic_cast<BUILTIN::CMtlBase *>(obj))
+		{
+			if (mb->hasName())
+			{
+				++counts[2][0];
+				if (!mb->nameWritable(why))
+				{
+					++counts[2][1];
+					std::cout << "WF name " << why << "\n";
+				}
+			}
+		}
+		if (BUILTIN::CBitmapTex *bt = dynamic_cast<BUILTIN::CBitmapTex *>(obj))
+		{
+			std::string layoutWhy, path;
+			if (bt->pathLayout(layoutWhy) == BUILTIN::CBitmapTex::PathInline && bt->path(path, why))
+			{
+				++counts[3][0];
+				if (!bt->canSetPath(path, why))
+				{
+					++counts[3][1];
+					std::cout << "WF path " << why << "\n";
+				}
+			}
+		}
+		if (BUILTIN::CAnimatable *an = dynamic_cast<BUILTIN::CAnimatable *>(obj))
+		{
+			BUILTIN::STORAGE::CAppData *ad = an->appData();
+			for (BUILTIN::STORAGE::CAppData::TMap::const_iterator eit = ad->entries().begin(); ad && eit != ad->entries().end(); ++eit)
+			{
+				if (eit->first.ClassId != BUILTIN::STORAGE::CAppData::ScriptClassId || eit->first.SuperClassId != BUILTIN::STORAGE::CAppData::ScriptSuperClassId) continue;
+				++counts[4][0];
+				if (!ad->scriptStringWritable(eit->first.SubId, why))
+				{
+					++counts[4][1];
+					std::cout << "WF appdata " << why << "\n";
+				}
+			}
+		}
+		BUILTIN::CControlKeyFramerBase *kf = dynamic_cast<BUILTIN::CControlFloatLinear *>(obj);
+		if (!kf) kf = dynamic_cast<BUILTIN::CControlFloatBezier *>(obj);
+		if (kf && kf->hasKeyTable())
+		{
+			++counts[5][0];
+			if (!kf->keyTableWritable(why) || !kf->rangeWritable(why))
+			{
+				++counts[5][1];
+				std::cout << "WF keys " << why << "\n";
+			}
+		}
+		// The maps of a NeL material's Standard delegate the script mirrors: the ambient map holding the
+		// diffuse map's texmap, a specular map
+		if (BUILTIN::CNelMaterial *nel = dynamic_cast<BUILTIN::CNelMaterial *>(obj))
+		{
+			BUILTIN::CStdMat2 *del = nel->standardDelegate();
+			bool enabled[3] = { false, false, false }, mask[3] = { false, false, false };
+			CSceneClass *texmap[3] = { nullptr, nullptr, nullptr };
+			BUILTIN::CReferenceMaker *ref[3] = { nullptr, nullptr, nullptr };
+			bool stored = del != nullptr;
+			for (uint m = 0; m < 3 && stored; ++m)
+				stored = del->mapState(m, enabled[m], texmap[m], ref[m], mask[m]);
+			std::cout << "DELEGATE " << (del ? (stored ? "stored" : "other-layout") : "none");
+			if (stored)
+				std::cout << " ambient-is-diffuse=" << (texmap[1] && texmap[0] == texmap[1] ? 1 : 0) << " specular=" << (texmap[2] ? 1 : 0)
+				          << " diffuse=" << (texmap[1] ? 1 : 0);
+			// whether each mirrored map and its enable already is what the script sets from texture
+			// slots 1 and 2 (1), is not (0), or cannot be told (-, with the reason)
+			if (stored)
+			{
+				static const uint s_Slot[3] = { 0, 0, 1 }; // ambient, diffuse, specular
+				static const char *s_Name[3] = { "ambient", "diffuse", "specular" };
+				std::string err;
+				for (uint m = 0; m < 3; ++m)
+				{
+					bool known = haveNelDef;
+					if (!known) err = nelDefError;
+					CSceneClass *slotTexmap = nullptr;
+					bool slotEnabled = false;
+					if (known)
+					{
+						err.clear();
+						slotTexmap = dynamic_cast<CSceneClass *>(nel->texture(nelDef, s_Slot[m], err));
+						known = err.empty();
+					}
+					BUILTIN::CParamBlock2 *pb2 = nullptr;
+					uint16 id = 0;
+					if (known)
+						known = nel->findParam(nelDef, s_Slot[m] ? "bEnableSlot_2" : "bEnableSlot_1", pb2, id, err) && pb2->getBool(id, slotEnabled);
+					if (!known)
+					{
+						std::cout << " " << s_Name[m] << "-follows=- (" << (err.empty() ? std::string("the enable has no constant") : err) << ")";
+						continue;
+					}
+					std::cout << " " << s_Name[m] << "-follows=" << (texmap[m] == slotTexmap ? 1 : 0) << "/" << (enabled[m] == slotEnabled ? 1 : 0);
+					// another texmap than the slot's: whether both are bitmaps of the same file, or what they are
+					if (texmap[m] != slotTexmap)
+					{
+						BUILTIN::CBitmapTex *a = dynamic_cast<BUILTIN::CBitmapTex *>(texmap[m]);
+						BUILTIN::CBitmapTex *b = dynamic_cast<BUILTIN::CBitmapTex *>(slotTexmap);
+						std::string pa, pb;
+						if (a && b && a->path(pa, err) && b->path(pb, err))
+							std::cout << " " << s_Name[m] << "-same-file=" << (NLMISC::nlstricmp(pa, pb) == 0 ? 1 : 0);
+						else
+						{
+							std::cout << " " << s_Name[m] << "-other=" << (texmap[m] ? (a ? "bitmap" : "texmap") : "none") << "/"
+							          << (slotTexmap ? (b ? "bitmap" : (dynamic_cast<BUILTIN::CNelMultiBitmap *>(slotTexmap) ? "multibitmap" : "texmap")) : "none");
+							// the delegate map is the slot texmap's own delegate (its reference 0)
+							BUILTIN::CReferenceMaker *sr = dynamic_cast<BUILTIN::CReferenceMaker *>(slotTexmap);
+							if (texmap[m] && sr && sr->nbReferences() > 0)
+								std::cout << " " << s_Name[m] << "-is-slot-ref0=" << (sr->getReference(0) == texmap[m] ? 1 : 0);
+						}
+					}
+				}
+			}
+			std::cout << "\n";
+		}
+	}
+	std::cout << "WRITEFORMS version=0x" << std::hex << scene.version() << std::dec;
+	for (uint k = 0; k < 6; ++k) std::cout << " " << kinds[k] << "=" << counts[k][0] << "/" << counts[k][1];
+	std::cout << "\n";
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	bool doT2 = false;
@@ -2244,6 +2445,7 @@ int main(int argc, char **argv)
 	bool doAppDataModifySave = false;
 	bool doMtlDump = false;
 	bool doUvgenDump = false;
+	bool doWriteForms = false;
 	bool doMtlCensus = false;
 	bool doMtlNullSave = false;
 	bool doMtlEditTest = false;
@@ -2274,6 +2476,7 @@ int main(int argc, char **argv)
 		else if (a == "--appdata-modify-save-test") doAppDataModifySave = true;
 		else if (a == "--mtl-dump") doMtlDump = true;
 		else if (a == "--uvgen-dump") doUvgenDump = true;
+		else if (a == "--write-forms") doWriteForms = true;
 		else if (a == "--mtl-census") doMtlCensus = true;
 		else if (a == "--mtl-null-save") doMtlNullSave = true;
 		else if (a == "--mtl-edit-test") doMtlEditTest = true;
@@ -2475,6 +2678,13 @@ int main(int argc, char **argv)
 		          << " texmaps, " << nNamed << " named\n";
 		remove(g_tempPath.c_str());
 		return 0;
+	}
+
+	if (doWriteForms)
+	{
+		int rc = writeFormsSurvey(in, &reg);
+		remove(g_tempPath.c_str());
+		return rc;
 	}
 
 	if (doUvgenDump)

@@ -30,6 +30,10 @@
 #include <nel/misc/types_nl.h>
 #include "app_data.h"
 
+#include "../../scene_class.h"
+
+#include <nel/misc/common.h>
+
 // STL includes
 #include <cstring>
 
@@ -118,6 +122,7 @@ bool CAppData::TKey::operator==(const CAppData::TKey &right) const
 ////////////////////////////////////////////////////////////////////////
 
 CAppData::CAppData()
+    : m_Owner(nullptr)
 {
 
 }
@@ -350,8 +355,41 @@ bool CAppData::getScriptString(uint32 subId, std::string &out)
 	return true;
 }
 
+bool CAppData::scriptStringWritable(uint32 subId, std::string &why) const
+{
+	if (m_Owner && !m_Owner->layoutVersionKnown(why)) return false;
+	// An entry stored in another form than { characters without NUL, one NUL } is not overwritten:
+	// the reader keeps what it would lose
+	TMap::const_iterator it = m_Entries.find(TKey(ScriptClassId, ScriptSuperClassId, subId));
+	if (it == m_Entries.end()) return true;
+	CStorageRaw *stored = it->second->value<CStorageRaw>();
+	if (!stored)
+	{
+		why = NLMISC::toString("the script entry %u is not stored as bytes", subId);
+		return false;
+	}
+	if (stored->Value.empty() || stored->Value[stored->Value.size() - 1] != '\0')
+	{
+		why = NLMISC::toString("the script entry %u has no terminating NUL", subId);
+		return false;
+	}
+	for (size_t i = 0; i + 1 < stored->Value.size(); ++i)
+	{
+		if (stored->Value[i] == '\0')
+		{
+			why = NLMISC::toString("the script entry %u has a NUL at character %u of %u; the edit would not write it back in the form it was read", subId, (uint32)i,
+			    (uint32)stored->Value.size() - 1);
+			return false;
+		}
+	}
+	return true;
+}
+
 bool CAppData::setScriptString(uint32 subId, const std::string &value)
 {
+	std::string why;
+	if (!scriptStringWritable(subId, why)) return false;
+	if (value.find('\0') != std::string::npos) return false;
 	CStorageRaw *raw = getOrCreate<CStorageRaw>(ScriptClassId, ScriptSuperClassId, subId);
 	if (!raw) return false;
 	raw->Value.resize(value.size() + 1);

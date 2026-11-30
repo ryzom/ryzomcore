@@ -187,6 +187,7 @@ bool CNelMultiBitmap::setFileName(const SScriptClassDef &def, uint k, const std:
 	CParamBlock2 *pb2;
 	uint16 id;
 	fileNameRecord(def, k, pb2, id, err);
+	if (!pb2->canWrite(id, err)) return false;
 	return pb2->setString(id, utf8, err);
 }
 

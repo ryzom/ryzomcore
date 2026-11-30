@@ -152,13 +152,45 @@ std::string CMtlBase::name() const
 	return us.toUtf8();
 }
 
-bool CMtlBase::setName(const std::string &utf8, std::string &err)
+bool CMtlBase::nameWritable(std::string &why) const
 {
+	if (!layoutVersionKnown(why)) return false;
 	if (!m_NameChunk)
 	{
-		err = "the object has no name chunk (0x4001); adding one is a structural edit";
+		why = "the object has no name chunk (0x4001); adding one is a structural edit";
 		return false;
 	}
+	// The stored name in the form the edit writes: whole UTF-16 code units without a NUL, which give
+	// the same units back through UTF-8 (the reader returns trailing NULs and drops an odd byte)
+	const std::vector<uint8> &stored = m_NameChunk->Value;
+	if (stored.size() % 2)
+	{
+		why = NLMISC::toString("the stored name is %u bytes, not whole UTF-16 characters; the edit would not write it back in the form it was read", (uint32)stored.size());
+		return false;
+	}
+	ucstring units;
+	units.resize(stored.size() / 2);
+	for (ucstring::size_type i = 0; i < units.size(); ++i)
+		units[i] = (ucchar)(stored[i * 2] | (stored[i * 2 + 1] << 8));
+	for (ucstring::size_type i = 0; i < units.size(); ++i)
+	{
+		if (units[i] == 0)
+		{
+			why = NLMISC::toString("the stored name has a NUL at character %u of %u; the edit would not write it back in the form it was read", (uint32)i, (uint32)units.size());
+			return false;
+		}
+	}
+	if (NLMISC::CUtfStringView(NLMISC::CUtfStringView(units).toUtf8()).toUtf16() != units)
+	{
+		why = "the stored name is not valid UTF-16 (an unpaired surrogate); the edit would not write it back in the form it was read";
+		return false;
+	}
+	return true;
+}
+
+bool CMtlBase::setName(const std::string &utf8, std::string &err)
+{
+	if (!nameWritable(err)) return false;
 	// Strict UTF-8: decoding and encoding again must give the same bytes (invalid sequences
 	// decode to replacement characters and would not).
 	ucstring us = NLMISC::CUtfStringView(utf8).toUtf16();
@@ -192,6 +224,7 @@ const std::vector<uint8> *CMtlBase::nameBytes() const
 
 bool CMtlBase::setNameRaw(const std::vector<uint8> &bytes, std::string &err)
 {
+	if (!layoutVersionKnown(err)) return false;
 	if (!m_NameChunk)
 	{
 		err = "the object has no name chunk (0x4001); adding one is a structural edit";

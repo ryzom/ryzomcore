@@ -212,6 +212,8 @@ bool CControlKeyFramerBase::range(sint32 &start, sint32 &end) const
 
 bool CControlKeyFramerBase::setRange(sint32 start, sint32 end)
 {
+	std::string why;
+	if (!layoutVersionKnown(why)) return false;
 	if (!m_Range || m_Range->Value.size() != 8) return false;
 	memcpy(nlVectorData(m_Range->Value), &start, 4);
 	memcpy(nlVectorData(m_Range->Value) + 4, &end, 4);
@@ -220,6 +222,8 @@ bool CControlKeyFramerBase::setRange(sint32 start, sint32 end)
 
 bool CControlKeyFramerBase::setDefaultFloat(float value)
 {
+	std::string why;
+	if (!layoutVersionKnown(why)) return false;
 	if (!m_Default || m_Default->Value.size() != 4) return false;
 	memcpy(nlVectorData(m_Default->Value), &value, 4);
 	return true;
@@ -227,10 +231,34 @@ bool CControlKeyFramerBase::setDefaultFloat(float value)
 
 bool CControlKeyFramerBase::writeKeyTable(const void *keys, uint count)
 {
+	std::string why;
+	if (!layoutVersionKnown(why)) return false;
 	if (!m_KeyTable) return false;
 	m_KeyTable->Value.resize((size_t)count * m_KeySize);
 	if (count) memcpy(nlVectorData(m_KeyTable->Value), keys, (size_t)count * m_KeySize);
 	return true;
+}
+
+bool CControlKeyFramerBase::keyTableWritable(std::string &why) const
+{
+	if (!m_KeyTable)
+	{
+		why = "the controller has no key table chunk";
+		return false;
+	}
+	if (m_KeySize == 0 || m_KeyTable->Value.size() % m_KeySize != 0)
+	{
+		why = "the key table of the controller is " + NLMISC::toString((uint32)m_KeyTable->Value.size()) + " bytes, not a whole number of keys: its layout is not known";
+		return false;
+	}
+	return true;
+}
+
+bool CControlKeyFramerBase::rangeWritable(std::string &why) const
+{
+	if (!m_Range || m_Range->Value.size() == 8) return true;
+	why = "the range chunk of the controller is " + NLMISC::toString((uint32)m_Range->Value.size()) + " bytes, not the 8 of a start and an end, which a key edit writes";
+	return false;
 }
 
 IStorageObject *CControlKeyFramerBase::createChunkById(uint16 id, bool container)
@@ -457,6 +485,7 @@ PMB_DEFINE_CONTROL_KEYFRAMER(CControlPoint3TCB, "TCB Point3", "ControlPoint3TCB"
 
 bool CControlFloatLinear::setKeys(const std::vector<CStorageLinFloatKey> &keys, std::string &err)
 {
+	if (!layoutVersionKnown(err)) return false;
 	if (!keyTable())
 	{
 		err = "the controller has no key table chunk";
@@ -480,6 +509,7 @@ bool CControlFloatLinear::setKeys(const std::vector<CStorageLinFloatKey> &keys, 
 			return false;
 		}
 	}
+	if (!rangeWritable(err)) return false;
 	sint32 rs, re;
 	const bool hasRange = range(rs, re);
 	writeKeyTable(&keys[0], (uint)keys.size());
@@ -514,6 +544,7 @@ bool CControlFloatLinear::setKeys(const std::vector<sint32> &times, const std::v
 
 bool CControlFloatBezier::setKeyValue(uint index, float value, std::string &err)
 {
+	if (!layoutVersionKnown(err) || !keyTableWritable(err)) return false;
 	if (index >= keyCount())
 	{
 		err = "no key " + NLMISC::toString(index);
@@ -526,6 +557,7 @@ bool CControlFloatBezier::setKeyValue(uint index, float value, std::string &err)
 
 bool CControlFloatBezier::setKeyTime(uint index, sint32 time, std::string &err)
 {
+	if (!layoutVersionKnown(err) || !keyTableWritable(err) || !rangeWritable(err)) return false;
 	const uint n = keyCount();
 	if (index >= n)
 	{
@@ -615,7 +647,7 @@ bool CControlFloatLinear::canSetValueAt0(std::string &why) const
 
 bool CControlFloatLinear::setValueAt0(float value, std::string &err)
 {
-	if (!canSetValueAt0(err)) return false;
+	if (!layoutVersionKnown(err) || !canSetValueAt0(err)) return false;
 	if (keyCount() == 0)
 	{
 		if (setDefaultFloat(value)) return true;
@@ -645,7 +677,7 @@ bool CControlFloatBezier::canSetValueAt0(std::string &why) const
 
 bool CControlFloatBezier::setValueAt0(float value, std::string &err)
 {
-	if (!canSetValueAt0(err)) return false;
+	if (!layoutVersionKnown(err) || !canSetValueAt0(err)) return false;
 	if (keyCount() == 0)
 	{
 		if (setDefaultFloat(value)) return true;

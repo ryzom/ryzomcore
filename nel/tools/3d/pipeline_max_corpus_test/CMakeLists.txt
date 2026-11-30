@@ -22,6 +22,7 @@ INSTALL(TARGETS pipeline_max_corpus_test RUNTIME DESTINATION bin COMPONENT tools
 IF(COMMAND add_test_executable)
 	add_test_executable(pipeline_max_write_test
 		unit/pipeline_max_write.test.cpp
+		unit/pipeline_max_scene_edits.test.cpp
 	)
 	target_link_libraries(pipeline_max_write_test
 		PRIVATE

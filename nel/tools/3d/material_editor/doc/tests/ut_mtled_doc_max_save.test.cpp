@@ -41,6 +41,7 @@
  */
 
 #include <QFile>
+#include <QFileInfo>
 #include <QUndoStack>
 
 #include <gtest/gtest.h>
@@ -90,6 +91,7 @@
 #include "../../../pipeline_max/builtin/bitmap_tex.h"
 #include "../../../pipeline_max/builtin/control_on_off.h"
 #include "../../../pipeline_max/builtin/nel_mtl.h"
+#include "../../../pipeline_max/builtin/std_mat_2.h"
 #include "../../../pipeline_max_export_shape/material_build.h"
 
 using namespace NLMTL;
@@ -1205,6 +1207,237 @@ TEST_F(CUTMtledDocMaxSave, WaterParameters)
 	expectUndoAllGivesOriginal(doc, original);
 }
 
+namespace {
+
+// A file whose NeL materials' Standard delegates hold the diffuse map's texmap as their ambient map
+// too, and one whose delegates have a specular map (the corpus has 308 and 1519 of them)
+#define SAVE_AMBIENT_IS_DIFFUSE "stuff/fyros/decors/constructions/work/montage_scene_objets/fy_acc_gpbar_a.max"
+#define SAVE_SPECULAR "sfx/meshtoparticle/ma_wea_dague_trail.max"
+
+struct SDelegateMaps
+{
+	bool Enabled[3];
+	PIPELINE::MAX::CSceneClass *Texmap[3];
+	PIPELINE::MAX::BUILTIN::CReferenceMaker *Reference[3];
+	bool Mask[3];
+	uint32 TexmapIndex[3];
+};
+
+/// The three mirrored maps (ambient, diffuse, specular) of the delegate of the NeL material at a storage
+/// index of a loaded file; false when it has none of the known layout
+bool delegateMaps(PIPELINE::MAX::CMaxDocument &doc, uint32 index, SDelegateMaps &out)
+{
+	PIPELINE::MAX::CSceneClassContainer *c = doc.scene()->container();
+	PIPELINE::MAX::BUILTIN::CNelMaterial *nel = dynamic_cast<PIPELINE::MAX::BUILTIN::CNelMaterial *>(c->getByStorageIndex(index));
+	PIPELINE::MAX::BUILTIN::CStdMat2 *del = nel ? nel->standardDelegate() : nullptr;
+	if (!del) return false;
+	for (uint m = 0; m < 3; ++m)
+	{
+		if (!del->mapState(m, out.Enabled[m], out.Texmap[m], out.Reference[m], out.Mask[m])) return false;
+		out.TexmapIndex[m] = 0xffffffff;
+		if (out.Texmap[m]) c->findStorageIndex(out.Texmap[m], out.TexmapIndex[m]);
+	}
+	return true;
+}
+
+/// The storage index of the texmap of texture slot (0..7) of the NeL material at a storage index of a file
+/// loaded with its Config stream (0xffffffff for none); false when the slot cannot be read
+bool slotTexmapIndex(PIPELINE::MAX::CMaxDocument &doc, uint32 index, uint slot, uint32 &out, std::string &err)
+{
+	PIPELINE::MAX::CSceneClassContainer *c = doc.scene()->container();
+	PIPELINE::MAX::BUILTIN::CNelMaterial *nel = dynamic_cast<PIPELINE::MAX::BUILTIN::CNelMaterial *>(c->getByStorageIndex(index));
+	PIPELINE::MAX::SScriptClassDef def;
+	if (!nel || !doc.config() || !PIPELINE::MAX::BUILTIN::CNelMaterial::definition(*doc.config(), def, err)) return false;
+	PIPELINE::MAX::CSceneClass *texmap = dynamic_cast<PIPELINE::MAX::CSceneClass *>(nel->texture(def, slot, err));
+	if (!err.empty()) return false;
+	out = 0xffffffff;
+	if (texmap) c->findStorageIndex(texmap, out);
+	return true;
+}
+
+} // namespace
+
+TEST_F(CUTMtledDocMaxSave, TheDelegateMapsFollowTheSlotsAsTheScriptSetsThem)
+{
+	// a NeL material whose delegate has the diffuse map's texmap as its ambient map
+	std::string err;
+	uint32 index = 0;
+	SDelegateMaps before;
+	{
+		PIPELINE::MAX::CMaxDocument doc;
+		ASSERT_TRUE(doc.load(m_Graphics + SAVE_AMBIENT_IS_DIFFUSE, err, false)) << err;
+		bool found = false;
+		for (uint32 i = 0; i < doc.scene()->container()->storageObjectCount() && !found; ++i)
+		{
+			SDelegateMaps maps;
+			if (delegateMaps(doc, i, maps) && maps.Texmap[1] && maps.Texmap[0] == maps.Texmap[1])
+			{
+				index = i;
+				before = maps;
+				found = true;
+			}
+		}
+		ASSERT_TRUE(found) << "no delegate holds the diffuse map as its ambient map";
+	}
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, SAVE_AMBIENT_IS_DIFFUSE, copy);
+	ASSERT_TRUE(doc);
+	const TNodeId id = (TNodeId)index + 1;
+	ASSERT_TRUE(doc->node(id) && doc->node(id)->kind() == NodeNel);
+	const bool enabled = doc->node(id)->params().Slots[0].Enabled;
+
+	// the enable of slot 1: the diffuse and the ambient map's enables follow, the maps stay
+	QString error;
+	ASSERT_TRUE(doc->setParam(id, CParamKey(enableSlotParam(0)), CParamValue::fromBool(!enabled)));
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	SDelegateMaps after;
+	{
+		PIPELINE::MAX::CMaxDocument saved;
+		ASSERT_TRUE(saved.load(copy, err, false)) << err;
+		ASSERT_TRUE(delegateMaps(saved, index, after));
+		EXPECT_EQ(!enabled, after.Enabled[1]);
+		EXPECT_EQ(!enabled, after.Enabled[0]);
+		EXPECT_TRUE(after.Texmap[1] && after.Texmap[0] == after.Texmap[1]);
+		EXPECT_TRUE(after.Mask[0] && after.Mask[1]);
+	}
+
+	// no texmap in slot 1: both maps go, their mask bits and maps elements with them
+	ASSERT_TRUE(doc->setTexMapKind(id, 0, TexMapNone));
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	{
+		PIPELINE::MAX::CMaxDocument saved;
+		ASSERT_TRUE(saved.load(copy, err, false)) << err;
+		SDelegateMaps none;
+		ASSERT_TRUE(delegateMaps(saved, index, none));
+		EXPECT_EQ(nullptr, none.Texmap[0]);
+		EXPECT_EQ(nullptr, none.Texmap[1]);
+		EXPECT_EQ(nullptr, none.Reference[0]);
+		EXPECT_EQ(nullptr, none.Reference[1]);
+		EXPECT_FALSE(none.Mask[0] || none.Mask[1]);
+		// the specular map is as it was
+		EXPECT_EQ(after.TexmapIndex[2], none.TexmapIndex[2]);
+	}
+
+	// undo both: the maps of the load again
+	doc->undoStack()->undo();
+	doc->undoStack()->undo();
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	{
+		PIPELINE::MAX::CMaxDocument saved;
+		ASSERT_TRUE(saved.load(copy, err, false)) << err;
+		SDelegateMaps back;
+		ASSERT_TRUE(delegateMaps(saved, index, back));
+		for (uint m = 0; m < 3; ++m)
+		{
+			EXPECT_EQ(before.TexmapIndex[m], back.TexmapIndex[m]) << m;
+			EXPECT_EQ(before.Mask[m], back.Mask[m]) << m;
+		}
+		EXPECT_EQ(enabled, back.Enabled[0]);
+		EXPECT_EQ(enabled, back.Enabled[1]);
+	}
+}
+
+TEST_F(CUTMtledDocMaxSave, TheDelegateSpecularMapFollowsTextureSlot2)
+{
+	// a NeL material whose delegate has a specular map, and another texmap than texture slot 2 holds (the
+	// NeL Multi Bitmap of the slot; the delegate has a Bitmap of its own, as most delegates of the corpus):
+	// an edit of the slot or its enable sets the map from the slot, as the script's rollout does
+	std::string err;
+	uint32 index = 0;
+	uint32 slot2 = 0;
+	SDelegateMaps before;
+	{
+		PIPELINE::MAX::CMaxDocument doc;
+		ASSERT_TRUE(doc.load(m_Graphics + SAVE_SPECULAR, err)) << err;
+		bool found = false;
+		for (uint32 i = 0; i < doc.scene()->container()->storageObjectCount() && !found; ++i)
+		{
+			SDelegateMaps maps;
+			if (delegateMaps(doc, i, maps) && maps.Texmap[2])
+			{
+				index = i;
+				before = maps;
+				found = true;
+			}
+		}
+		ASSERT_TRUE(found) << "no delegate has a specular map";
+		ASSERT_TRUE(slotTexmapIndex(doc, index, 1, slot2, err)) << err;
+		ASSERT_NE(0xffffffff, slot2);
+		ASSERT_NE(before.TexmapIndex[2], slot2) << "the delegate's specular map is the slot's texmap already";
+	}
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, SAVE_SPECULAR, copy);
+	ASSERT_TRUE(doc);
+	const TNodeId id = (TNodeId)index + 1;
+	ASSERT_TRUE(doc->node(id) && doc->node(id)->kind() == NodeNel);
+	const bool enabled = doc->node(id)->params().Slots[1].Enabled;
+
+	// the enable of slot 2: the specular map becomes the slot's texmap with that enable, the
+	// diffuse and ambient maps stay
+	QString error;
+	ASSERT_TRUE(doc->setParam(id, CParamKey(enableSlotParam(1)), CParamValue::fromBool(!enabled)));
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	{
+		PIPELINE::MAX::CMaxDocument saved;
+		ASSERT_TRUE(saved.load(copy, err, false)) << err;
+		SDelegateMaps after;
+		ASSERT_TRUE(delegateMaps(saved, index, after));
+		EXPECT_EQ(slot2, after.TexmapIndex[2]);
+		EXPECT_TRUE(after.Mask[2]);
+		EXPECT_EQ(!enabled, after.Enabled[2]);
+		for (uint m = 0; m < 2; ++m)
+		{
+			EXPECT_EQ(before.TexmapIndex[m], after.TexmapIndex[m]) << m;
+			EXPECT_EQ(before.Mask[m], after.Mask[m]) << m;
+			EXPECT_EQ(before.Enabled[m], after.Enabled[m]) << m;
+		}
+	}
+
+	// no texmap in slot 2: the specular map goes with its mask bit and maps element, the others stay
+	ASSERT_TRUE(doc->setTexMapKind(id, 1, TexMapNone));
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	{
+		PIPELINE::MAX::CMaxDocument saved;
+		ASSERT_TRUE(saved.load(copy, err, false)) << err;
+		SDelegateMaps none;
+		ASSERT_TRUE(delegateMaps(saved, index, none));
+		EXPECT_EQ(nullptr, none.Texmap[2]);
+		EXPECT_EQ(nullptr, none.Reference[2]);
+		EXPECT_FALSE(none.Mask[2]);
+		for (uint m = 0; m < 2; ++m)
+		{
+			EXPECT_EQ(before.TexmapIndex[m], none.TexmapIndex[m]) << m;
+			EXPECT_EQ(before.Mask[m], none.Mask[m]) << m;
+		}
+	}
+
+	// undo both: the file as it was loaded, with the delegate's own specular map (a save writes the
+	// differences from the load, and there are none)
+	doc->undoStack()->undo();
+	doc->undoStack()->undo();
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	{
+		PIPELINE::MAX::CMaxDocument saved;
+		ASSERT_TRUE(saved.load(copy, err)) << err;
+		uint32 slot2Back = 0;
+		ASSERT_TRUE(slotTexmapIndex(saved, index, 1, slot2Back, err)) << err;
+		EXPECT_EQ(slot2, slot2Back);
+		SDelegateMaps back;
+		ASSERT_TRUE(delegateMaps(saved, index, back));
+		for (uint m = 0; m < 3; ++m)
+		{
+			EXPECT_EQ(before.TexmapIndex[m], back.TexmapIndex[m]) << m;
+			EXPECT_EQ(before.Mask[m], back.Mask[m]) << m;
+			EXPECT_EQ(before.Enabled[m], back.Enabled[m]) << m;
+		}
+	}
+	EXPECT_TRUE(bytesOf(m_Graphics + SAVE_SPECULAR) == bytesOf(copy)) << "the file after undoing both edits is the file as it was loaded";
+}
+
 TEST_F(CUTMtledDocMaxSave, TwoSavesInOneSession)
 {
 	CSession session;
@@ -1272,14 +1505,32 @@ TEST_F(CUTMtledDocMaxSave, SaveRefusedWhenTheFileChangedOnDisk)
 	EXPECT_TRUE(error.contains("changed on disk")) << error.toStdString();
 	EXPECT_TRUE(error.contains("Reload")) << error.toStdString();
 	EXPECT_TRUE(bytesOf(copy) == other);
-	// Overwrite: the edits applied to the file as it was loaded replace the other program's version
+	// Overwrite: the edits applied to the file as it was loaded replace the other program's version, which
+	// becomes the backup (there is none yet), as the Overwrite action says before
 	ASSERT_TRUE(doc->canOverwriteChanged());
+	const QString bakName = QFileInfo(QString::fromStdString(copy) + ".bak").fileName();
+	EXPECT_EQ(doc->overwriteConsequence(), QString("The version on disk now is copied to the backup '%1' before it is replaced.").arg(bakName));
 	EXPECT_EQ(SaveOk, doc->save(SaveOverwrite, &error)) << error.toStdString();
 	EXPECT_FALSE(doc->isDirty());
 	EXPECT_FALSE(bytesOf(copy) == other);
+	EXPECT_TRUE(bytesOf(copy + ".bak") == other) << "the backup holds the version the save replaced";
+	EXPECT_TRUE(doc->saveNotes().contains(QString("The backup '%1' holds the file as it was before this save.").arg(bakName))) << toUtf8(doc->saveNotes().join(" | "));
 	expectReloadEquals(doc);
 	QString what;
 	EXPECT_FALSE(doc->changedOnDisk(&what)) << what.toStdString();
+
+	// Another program writes it again: the backup exists now and is kept, the version on disk has no copy
+	ASSERT_TRUE(doc->setParam(id, CParamKey(P_bTwoSided), CParamValue::fromBool(!doc->node(id)->params().bTwoSided)));
+	std::vector<uint8> third = other;
+	third.push_back(0);
+	ASSERT_TRUE(PIPELINE::MAX::replaceFileBytes(copy, third, err)) << err;
+	const QString consequence = doc->overwriteConsequence();
+	EXPECT_TRUE(consequence.startsWith(QString("The version on disk now is replaced without a copy: the backup '%1' (written ").arg(bakName))) << toUtf8(consequence);
+	EXPECT_TRUE(consequence.contains("Copy the file first to keep the version on disk now.")) << toUtf8(consequence);
+	EXPECT_EQ(SaveOk, doc->save(SaveOverwrite, &error)) << error.toStdString();
+	EXPECT_TRUE(bytesOf(copy + ".bak") == other) << "the backup is kept";
+	const QString notes = doc->saveNotes().join(" | ");
+	EXPECT_TRUE(notes.contains("The version another program had written, which this save replaced, has no copy.")) << toUtf8(notes);
 }
 
 namespace {

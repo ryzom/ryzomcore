@@ -242,6 +242,7 @@ bool CNodeImpl::isXRefMaterial(const CSceneClass *material)
 
 bool CNodeImpl::canSetMaterial(const CReferenceMaker *material, std::string &why) const
 {
+	if (!layoutVersionKnown(why)) return false;
 	if (!hasReferencesChunk())
 	{
 		why = "the node stores no reference chunk: adding one is a structural edit";

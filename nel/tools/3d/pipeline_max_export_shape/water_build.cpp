@@ -65,31 +65,25 @@ using MAXSCENE::convertMatrix;
 namespace WATERBUILD {
 
 // -----------------------------------------------------------------------------
-// The water values of the material: its parameters by the ids of its script version (the
-// nel_material catalogue), from the blocks a reader by position finds (BUILTIN::CNelMaterial), or
-// the parameters a caller holds for it (MATBUILD::IMaterialParamsSource: the material editor's
-// edited values). A value the material does not store keeps the CWaterShape default.
+// The water values of the material: its parameters as the material extraction reads them
+// (MATBUILD::nelMaterialParamsAt0: the constants, the values at tick 0 of the controllers it
+// evaluates, the export fallbacks), the values the material editor shows and writes; or the
+// parameters a caller holds for it (MATBUILD::IMaterialParamsSource: the material editor's edited
+// values). A material the extraction does not read (a script version without a parameter table)
+// keeps the CWaterShape defaults.
 
-static bool waterInt(CNelMaterial *mtl, NLMTL::TParamId id, int &out)
+static bool waterInt(const NLMTL::CMaterialParams *values, NLMTL::TParamId id, int &out)
 {
-	CParamBlock2 *pb2 = mtl->positionalBlock((uint)NLMTL::paramInfo(id).Block);
-	const CParamBlock2::SParam *p = pb2 ? pb2->findParam(nelParamIdFor(mtl, id)) : nullptr;
-	if (!p || !p->HasConstant) return false;
-	out = p->I;
+	if (!values) return false;
+	const NLMTL::CParamValue v = NLMTL::getParam(*values, id);
+	out = v.type() == NLMTL::CParamValue::TypeBool ? (v.asBool() ? 1 : 0) : v.asInt();
 	return true;
 }
 
-static bool waterFloat(CNelMaterial *mtl, const NLMTL::CMaterialParams *held, NLMTL::TParamId id, float &out)
+static bool waterFloat(const NLMTL::CMaterialParams *values, NLMTL::TParamId id, float &out)
 {
-	if (held)
-	{
-		out = NLMTL::getParam(*held, id).asFloat();
-		return true;
-	}
-	CParamBlock2 *pb2 = mtl->positionalBlock((uint)NLMTL::paramInfo(id).Block);
-	const CParamBlock2::SParam *p = pb2 ? pb2->findParam(nelParamIdFor(mtl, id)) : nullptr;
-	if (!p || !p->HasConstant) return false;
-	out = p->F[0];
+	if (!values) return false;
+	out = NLMTL::getParam(*values, id).asFloat();
 	return true;
 }
 
@@ -171,6 +165,9 @@ NL3D::IShape *buildWaterShape(INode &node, SNodeTMCache &tmCache)
 		return nullptr;
 	}
 	const NLMTL::CMaterialParams *held = materialParamsSource() ? materialParamsSource()->materialParams(mtl) : nullptr;
+	// the values: the held ones, else the extraction's
+	NLMTL::CMaterialParams extracted;
+	const NLMTL::CMaterialParams *values = held ? held : (nelMaterialParamsAt0(mtl, extracted) ? &extracted : nullptr);
 	std::vector<SPB2Block> mtlBlocks;
 	readObjectPB2Blocks(mtl, mtlBlocks);
 
@@ -223,7 +220,7 @@ NL3D::IShape *buildWaterShape(INode &node, SNodeTMCache &tmCache)
 			present[s] = held->Slots[s].Kind != NLMTL::TexMapNone;
 			continue;
 		}
-		waterInt(mtl, NLMTL::enableSlotParam(s), enable[s]);
+		waterInt(values, NLMTL::enableSlotParam(s), enable[s]);
 		CParamBlock2 *textures = mtl->positionalBlock((uint)NLMTL::BlockTextures);
 		const CParamBlock2::SParam *pt = textures ? textures->findParam(nelParamIdFor(mtl, NLMTL::textureParam(s))) : nullptr;
 		if (pt)
@@ -381,14 +378,14 @@ NL3D::IShape *buildWaterShape(INode &node, SNodeTMCache &tmCache)
 	// Bump/displace map scale + speed. Missing params → keep the CWaterShape defaults.
 	NLMISC::CVector2f bumpScale(1.f, 1.f), bumpSpeed(0.f, 0.f);
 	NLMISC::CVector2f dispScale(1.f, 1.f), dispSpeed(0.f, 0.f);
-	waterFloat(mtl, held, NLMTL::P_fBumpUScale, bumpScale.x);
-	waterFloat(mtl, held, NLMTL::P_fBumpVScale, bumpScale.y);
-	waterFloat(mtl, held, NLMTL::P_fBumpUSpeed, bumpSpeed.x);
-	waterFloat(mtl, held, NLMTL::P_fBumpVSpeed, bumpSpeed.y);
-	waterFloat(mtl, held, NLMTL::P_fDisplaceMapUScale, dispScale.x);
-	waterFloat(mtl, held, NLMTL::P_fDisplaceMapVScale, dispScale.y);
-	waterFloat(mtl, held, NLMTL::P_fDisplaceMapUSpeed, dispSpeed.x);
-	waterFloat(mtl, held, NLMTL::P_fDisplaceMapVSpeed, dispSpeed.y);
+	waterFloat(values, NLMTL::P_fBumpUScale, bumpScale.x);
+	waterFloat(values, NLMTL::P_fBumpVScale, bumpScale.y);
+	waterFloat(values, NLMTL::P_fBumpUSpeed, bumpSpeed.x);
+	waterFloat(values, NLMTL::P_fBumpVSpeed, bumpSpeed.y);
+	waterFloat(values, NLMTL::P_fDisplaceMapUScale, dispScale.x);
+	waterFloat(values, NLMTL::P_fDisplaceMapVScale, dispScale.y);
+	waterFloat(values, NLMTL::P_fDisplaceMapUSpeed, dispSpeed.x);
+	waterFloat(values, NLMTL::P_fDisplaceMapVSpeed, dispSpeed.y);
 	ws->setHeightMapScale(0, dispScale);
 	ws->setHeightMapScale(1, bumpScale);
 	ws->setHeightMapSpeed(0, dispSpeed);
@@ -419,12 +416,11 @@ NL3D::IShape *buildWaterShape(INode &node, SNodeTMCache &tmCache)
 	// scripted plugin's own params. For NEL_MTL these live on the material's PB2 in v14 (the
 	// scripted-plugin dispatch pattern places them there). Keep the material PB2 read.
 	float heightFactor = 1.f;
-	waterFloat(mtl, held, NLMTL::P_fWaterHeightFactor, heightFactor);
+	waterFloat(values, NLMTL::P_fWaterHeightFactor, heightFactor);
 	ws->setWaveHeightFactor(heightFactor);
 
 	int poolId = 0;
-	if (held) poolId = held->iWaterPoolID;
-	else waterInt(mtl, NLMTL::P_iWaterPoolID, poolId);
+	waterInt(values, NLMTL::P_iWaterPoolID, poolId);
 	ws->setWaterPoolID((uint32)poolId);
 
 	// Default transformation (same as the mesh path — nodeBasis = local matrix).

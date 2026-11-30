@@ -137,6 +137,13 @@ bool nelMaterialHasParamTable(CSceneClass *mtl);
 // where nelControllerValueAt0 evaluates it, else the exporter's fallback. False, with the reason in
 // messages, for another class or script version. messages also receives the warnings of the read.
 bool extractNelMaterial(CSceneClass *mtl, NLMTL::CMaterialParams &params, std::vector<std::string> &messages);
+/// The parameters of a NeL Material as extractNelMaterial reads them, for a build that takes values of it
+/// (the water shape, the water and vertex program checks): the constants, the values at tick 0 of the
+/// controllers the extraction evaluates (Linear and Bezier Float, On/Off), each parameter's export fallback
+/// otherwise, so the build takes what the material editor shows and writes. False for a material of a
+/// script version without a parameter table, which is not built from its blocks, and for one the
+/// extraction cannot read.
+bool nelMaterialParamsAt0(CSceneClass *mtl, NLMTL::CMaterialParams &params);
 
 // The value at tick 0 of a NeL Material parameter that a controller drives, as the extraction reads
 // it: a boolean driven by an On/Off controller (the state before the first toggle, toggled by every

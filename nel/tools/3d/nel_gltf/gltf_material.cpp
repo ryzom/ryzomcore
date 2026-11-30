@@ -313,7 +313,7 @@ static bool isStageTextureKey(const std::string &suffix)
 // Do two stages carry the same texture keys with the same values?
 static bool sameStageTexture(const CJsonValue &extras, const std::string &prefixA, const std::string &prefixB)
 {
-	const std::vector<std::pair<std::string, CJsonValue *>> &members = extras.members();
+	const std::vector<std::pair<std::string, CJsonValue *> > &members = extras.members();
 	uint countA = 0, countB = 0;
 	for (size_t m = 0; m < members.size(); ++m)
 	{

@@ -542,8 +542,108 @@ CParamBlock2 *CParamBlock2::positionalBlockById(const CReferenceMaker *obj, uint
 // header bytes and everything else are untouched, so a modified block still roundtrips through
 // build byte-exactly except for the changed value.
 
+std::string CParamBlock2::paramLabel(const SParam &p) const
+{
+	return NLMISC::toString("parameter %u (type 0x%x) of block %u", (uint32)p.Id, (uint32)p.Type, (uint32)m_BlockId);
+}
+
+namespace {
+
+// A stored string { u32 length with the terminator, characters without NUL, NUL } or { 0xffffffff }
+// that ends exactly at end; why otherwise
+bool stringCanonical(const std::vector<uint8> &v, size_t at, size_t end, std::string &why)
+{
+	if (at + 4 > end)
+	{
+		why = "the record ends inside the length of its string";
+		return false;
+	}
+	uint32 len;
+	memcpy(&len, &v[at], 4);
+	const size_t rest = end - at - 4;
+	if (len == 0xffffffffu)
+	{
+		if (rest == 0) return true;
+		why = NLMISC::toString("the null string is followed by %u bytes", (uint32)rest);
+		return false;
+	}
+	if ((size_t)len != rest)
+	{
+		why = NLMISC::toString("the length of the string says %u bytes and %u follow it", len, (uint32)rest);
+		return false;
+	}
+	if (len == 0 || v[end - 1] != 0)
+	{
+		why = "the string has no terminating NUL";
+		return false;
+	}
+	for (size_t i = at + 4; i + 1 < end; ++i)
+	{
+		if (v[i] == 0)
+		{
+			why = NLMISC::toString("the string has a NUL at character %u of %u", (uint32)(i - at - 4), len - 1);
+			return false;
+		}
+	}
+	return true;
+}
+
+} /* anonymous namespace */
+
+bool CParamBlock2::recordCanonical(const SParam &p, std::string &why) const
+{
+	const std::vector<uint8> &v = p.Chunk->Value;
+	const uint16 bt = p.baseType();
+	std::string what;
+	if (p.IsTab)
+	{
+		if (!p.TabComplete) what = "its elements were not all read up to the end of the record";
+		else if (bt == TYPE_STRING || bt == TYPE_FILENAME)
+		{
+			for (size_t e = 0; e < p.TabOff.size() && what.empty(); ++e)
+			{
+				const size_t end = e + 1 < p.TabOff.size() ? (size_t)p.TabOff[e + 1] - 1 : v.size();
+				std::string elem;
+				if (!stringCanonical(v, p.TabOff[e], end, elem)) what = NLMISC::toString("element %u: ", (uint32)e) + elem;
+			}
+		}
+	}
+	else if (bt == TYPE_STRING || bt == TYPE_FILENAME)
+	{
+		stringCanonical(v, p.PayloadOff, v.size(), what);
+	}
+	else
+	{
+		const uint size = (bt == TYPE_RGBA || bt == TYPE_POINT3 || bt == TYPE_HSV) ? 12 : 4;
+		if (p.PayloadOff + size != v.size())
+			what = NLMISC::toString("the record holds %u bytes after its header where its value takes %u", (uint32)(v.size() - p.PayloadOff), size);
+	}
+	if (what.empty()) return true;
+	why = paramLabel(p) + ": " + what + "; the edit would not write the record back in the form it was read";
+	return false;
+}
+
+bool CParamBlock2::canWrite(uint16 id, std::string &why) const
+{
+	if (!layoutVersionKnown(why)) return false;
+	const SParam *p = findParam(id);
+	if (!p || !p->Chunk)
+	{
+		why = NLMISC::toString("no stored parameter %u in block %u", (uint32)id, (uint32)m_BlockId);
+		return false;
+	}
+	if (!p->HasConstant)
+	{
+		why = paramLabel(*p) + " has no stored value (a controller drives it)";
+		return false;
+	}
+	return recordCanonical(*p, why);
+}
+
 bool CParamBlock2::setFloat(uint16 id, float v)
 {
+	std::string why;
+	if (!canWrite(id, why)) return false;
 	SParam *p = findParamMutable(id);
 	if (!p || p->IsTab || !p->HasConstant || !p->Chunk) return false;
 	switch (p->baseType())
@@ -565,6 +665,8 @@ bool CParamBlock2::setFloat(uint16 id, float v)
 
 bool CParamBlock2::setInt(uint16 id, sint32 v)
 {
+	std::string why;
+	if (!canWrite(id, why)) return false;
 	SParam *p = findParamMutable(id);
 	if (!p || p->IsTab || !p->HasConstant || !p->Chunk) return false;
 	switch (p->baseType())
@@ -585,6 +687,8 @@ bool CParamBlock2::setInt(uint16 id, sint32 v)
 
 bool CParamBlock2::setBool(uint16 id, bool v)
 {
+	std::string why;
+	if (!canWrite(id, why)) return false;
 	SParam *p = findParamMutable(id);
 	if (!p || p->IsTab || !p->HasConstant || !p->Chunk) return false;
 	if (p->baseType() != TYPE_BOOL) return false;
@@ -598,6 +702,8 @@ bool CParamBlock2::setBool(uint16 id, bool v)
 
 bool CParamBlock2::setColor(uint16 id, const float c[3])
 {
+	std::string why;
+	if (!canWrite(id, why)) return false;
 	SParam *p = findParamMutable(id);
 	if (!p || p->IsTab || !p->HasConstant || !p->Chunk) return false;
 	switch (p->baseType())
@@ -665,6 +771,7 @@ bool CParamBlock2::setString(uint16 id, const std::string &utf8, std::string &er
 		err = "parameter " + NLMISC::toString(id) + " has no stored string value (it is animated or empty)";
 		return false;
 	}
+	if (!canWrite(id, err)) return false;
 	for (std::string::size_type i = 0; i < utf8.size(); ++i)
 	{
 		if (utf8[i] == '\0')
@@ -695,6 +802,7 @@ bool CParamBlock2::setStringRaw(uint16 id, const std::string &bytes, bool null, 
 		err = "parameter " + NLMISC::toString(id) + " is not a stored string";
 		return false;
 	}
+	if (!canWrite(id, err)) return false;
 	if (bytes.find('\0') != std::string::npos)
 	{
 		err = "the string contains a NUL character";
@@ -715,6 +823,8 @@ bool CParamBlock2::setStringRaw(uint16 id, const std::string &bytes, bool null, 
 
 CParamBlock2::SParam *CParamBlock2::findTabElement(uint16 id, uint index, uint elemSize)
 {
+	std::string why;
+	if (!canWrite(id, why)) return nullptr;
 	SParam *p = findParamMutable(id);
 	if (!p || !p->IsTab || !p->Chunk || !p->TabComplete) return nullptr;
 	if (index >= p->TabOff.size() || index >= p->TabFlags.size()) return nullptr;

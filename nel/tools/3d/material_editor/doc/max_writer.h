@@ -155,6 +155,11 @@ public:
 	/// The material of a node: checked, and written with apply (the reference is read back); problems
 	/// receives what cannot be written.
 	bool writeNodeMaterial(uint32 node, uint32 material, bool apply, std::vector<std::string> &problems);
+	/// Whether the scene's material library (the object the scene holds at its reference 1) holds the
+	/// object at a storage index among its references; false also for a scene without one
+	bool libraryHolds(uint32 material) const;
+	/// The name of the material at a storage index, for the notes
+	std::string materialName(uint32 material) const;
 
 private:
 	CMaxMaterialWriter(const CMaxMaterialWriter &);
@@ -222,6 +227,11 @@ private:
 	    std::vector<std::string> &notes);
 	void writeDelegateValues(uint32 index, const NLMTL::CMaterialParams &before, const NLMTL::CMaterialParams &after, bool apply,
 	    std::vector<std::string> &notes);
+	/// The maps of the Standard delegate the script mirrors from the texture slots: texture slot 1 into
+	/// the diffuse and the ambient map, texture slot 2 into the specular map, each enable from the
+	/// slot's bEnableSlot, for an edit that changes the slot's texmap or its enable
+	void writeDelegateMaps(uint32 index, const NLMTL::CMaterialParams &before, const NLMTL::CMaterialParams &after, bool apply,
+	    std::vector<std::string> &problems, std::vector<std::string> &notes);
 
 	PIPELINE::MAX::CMaxDocument &m_Document;
 	PIPELINE::MAX::CSceneClassContainer *m_Container;
@@ -245,6 +255,9 @@ private:
 	/// pointed at (their content must stay).
 	std::set<const PIPELINE::MAX::CSceneClass *> m_EditedTexmaps;
 	std::set<const PIPELINE::MAX::CSceneClass *> m_PointedTexmaps;
+	/// The texmap each (material, texture slot) of the pass is pointed at (NULL: none), for the maps
+	/// of its Standard delegate
+	std::map<std::pair<uint32, uint>, PIPELINE::MAX::CSceneClass *> m_SlotTargets;
 };
 
 } /* namespace NLMTLDOC */

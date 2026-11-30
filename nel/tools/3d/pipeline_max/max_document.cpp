@@ -705,6 +705,11 @@ bool CMaxDocument::checkRebuilds(const std::vector<TStream> &written, std::strin
 	return ok;
 }
 
+bool CMaxDocument::isCompleteBackup(const std::string &path)
+{
+	return completeCompoundFile(path);
+}
+
 bool CMaxDocument::ensureBackup(const std::string &target, std::string &err)
 {
 	const std::string bak = target + ".bak";

@@ -199,9 +199,23 @@ bool CNelMaterial::textureReference(const SScriptClassDef &def, uint slot, CPara
 
 bool CNelMaterial::setTexture(const SScriptClassDef &def, uint slot, CReferenceMaker *texmap, std::string &err)
 {
+	if (!layoutVersionKnown(err)) return false;
 	CParamBlock2 *pb2;
 	sint refSlot;
 	if (!textureReference(def, slot, pb2, refSlot, err)) return false;
+	if (refSlot < 0)
+	{
+		err = "the texture of slot " + NLMISC::toString(slot + 1) + " has no reference slot in its block";
+		return false;
+	}
+	// The flat form keeps its length (the sparse form holds any slot): a reference past its end is a
+	// layout no file was seen with
+	if (!pb2->referencesAsMap() && (uint32)refSlot >= pb2->referencesArrayLength())
+	{
+		err = NLMISC::toString("the textures block stores its references as a flat array of %u, without reference slot %d of texture slot %u: a longer array is a layout no file was seen with",
+		    pb2->referencesArrayLength(), refSlot, slot + 1);
+		return false;
+	}
 	if (texmap)
 	{
 		uint32 index;

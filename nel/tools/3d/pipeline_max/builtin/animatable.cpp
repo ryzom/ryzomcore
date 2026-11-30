@@ -82,6 +82,7 @@ void CAnimatable::parse(uint16 version, uint filter)
 			// nldebug("Found unknown 0x2140");
 		}
 		m_AppData = static_cast<STORAGE::CAppData *>(getChunk(PMBS_APP_DATA_CHUNK_ID));
+		if (m_AppData) m_AppData->setOwner(this);
 	}
 }
 
@@ -157,6 +158,7 @@ STORAGE::CAppData *CAnimatable::appData()
 	{
 		m_AppData = new STORAGE::CAppData();
 		m_AppData->init();
+		m_AppData->setOwner(this);
 	}
 	return m_AppData;
 }

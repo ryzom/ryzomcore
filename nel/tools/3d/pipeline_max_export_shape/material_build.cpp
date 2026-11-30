@@ -784,15 +784,21 @@ void buildSceneMaterial(CMaterial &material, SMaterialInfo &materialInfo, CScene
 
 // ---------------------------------------------------------------------------------------------
 
-// A constant integer of a NeL Material of a script version with a parameter table (the others
-// are not built from their blocks: see buildSceneMaterial), def otherwise.
+bool nelMaterialParamsAt0(CSceneClass *mtl, NLMTL::CMaterialParams &params)
+{
+	if (!nelMaterialHasParamTable(mtl)) return false;
+	std::vector<std::string> messages;
+	return extractNelMaterial(mtl, params, messages);
+}
+
+// An integer or flag of a NeL Material of a script version with a parameter table (the others are not
+// built from their blocks: see buildSceneMaterial) as the extraction reads it, def otherwise.
 static int nelIntParam(CSceneClass *mtl, NLMTL::TParamId id, int def)
 {
-	if (!nelMaterialHasParamTable(mtl)) return def;
-	CParamBlock2 *pb2 = dynamic_cast<CNelMaterial *>(mtl)->positionalBlock((uint)NLMTL::paramInfo(id).Block);
-	const CParamBlock2::SParam *p = pb2 ? pb2->findParam(nelParamIdFor(mtl, id)) : nullptr;
-	if (!p || !p->HasConstant) return def;
-	return p->I;
+	NLMTL::CMaterialParams params;
+	if (!nelMaterialParamsAt0(mtl, params)) return def;
+	const NLMTL::CParamValue v = NLMTL::getParam(params, id);
+	return v.type() == NLMTL::CParamValue::TypeBool ? (v.asBool() ? 1 : 0) : v.asInt();
 }
 
 bool hasWaterMaterial(INode &node)

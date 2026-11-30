@@ -224,6 +224,12 @@ public:
 	/// Rewrite a 4-byte default value (the value of a float controller without keys) in place.
 	/// False when the controller stores no default value chunk of that size.
 	bool setDefaultFloat(float value);
+	/// The controller stores a key table chunk (a controller without keys has its value of its own)
+	inline bool hasKeyTable() const { return m_KeyTable != nullptr; }
+	/// The key table holds whole keys of this controller's key size; why otherwise
+	bool keyTableWritable(std::string &why) const;
+	/// No range chunk, or one of 8 bytes (the start and end a key edit writes); why otherwise
+	bool rangeWritable(std::string &why) const;
 
 	//! \name Value at t=0 (tick 0)
 	//! The value this controller drives at time 0 — the key table bracketed at tick 0 (linear

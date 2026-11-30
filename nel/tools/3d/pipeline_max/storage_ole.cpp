@@ -428,6 +428,14 @@ struct CCfbWriter
 
 	std::vector<SCfbDirEntry> Dir; // [0] = root, then one per stream (by add index + 1)
 
+	// Per-stream placement decision of assemble.
+	enum EPlace
+	{
+		PL_EMPTY,
+		PL_MINI,
+		PL_BIG
+	};
+
 	// Build the balanced directory BST over the sorted stream dir-ids; returns the subtree root id.
 	uint32 buildTree(const std::vector<uint32> &sortedIds, sint lo, sint hi)
 	{
@@ -454,7 +462,6 @@ bool CCfbWriter::assemble(std::vector<uint8> &fileOut)
 	size_t N = streams.size();
 
 	// Per-stream placement decision.
-	enum EPlace { PL_EMPTY, PL_MINI, PL_BIG };
 	std::vector<EPlace> place(N);
 	std::vector<uint32> streamStart(N, CFB_ENDOFCHAIN); // mini-sector index (mini) or absolute big sector
 
