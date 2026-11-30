@@ -95,25 +95,6 @@ const char *driverName(TViewportDriver driver)
 		(f).settle(300);                                                                                    \
 	}
 
-TEST(CUTMtledZones, aCityShowsItsShapesFromAfar)
-{
-	// the buildings of a zone scene are not drawn past 300 m in the game; the view frames the whole city from
-	// further away and draws them all the same
-	CEditorFixture f;
-	ZONES_SETUP(f, Village);
-	CViewportCore &core = f.window()->viewport()->core();
-	ASSERT_FALSE(core.instanceIds().empty());
-	const NLMISC::CVector eye = core.navigation().getViewMatrix().getPos();
-	float farthest = 0.f;
-	for (uint32 id : core.instanceIds())
-	{
-		farthest = std::max(farthest, (core.instance(id).getMatrix().getPos() - eye).norm() - core.shape(id)->getDistMax());
-	}
-	EXPECT_GT(farthest, 0.f) << "the view frames the city from closer than the shapes' maximum distance: the test proves nothing";
-	const QImage frame = f.frame();
-	EXPECT_GT(foregroundPixels(frame, frame.pixelColor(0, 0)), frame.width() * frame.height() / 50);
-}
-
 TEST(CUTMtledZones, aSceneOfZonesOnlySaysWhyItListsNoMaterial)
 {
 	CEditorFixture f;

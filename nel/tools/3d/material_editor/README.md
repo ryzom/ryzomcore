@@ -239,8 +239,10 @@ What each kind of file allows:
   the platform (`QT_QPA_PLATFORM`, `-platform`); the log says so. On the `wayland` platform the view
   says that it needs XWayland and how to start the editor with it (`QT_QPA_PLATFORM=xcb`).
 - Models are drawn at their finest level of detail (a load balancing group of its own), multi-LOD
-  shapes in both passes whatever their opacity flags say, and at any distance: the distance past which
-  the game no longer draws a shape (300 m for the buildings of a zone scene) is not applied.
+  shapes in both passes whatever their opacity flags say, and at any distance from the camera: the LOD
+  distance of a shape (that of its node, 1000 m by default; the last level of a multi-LOD mesh), beyond
+  which the game skips the model, is not applied, since the framing of a large scene (a zone, a village)
+  places the camera farther than it.
 - The framing and the closest approach follow the size of the scene
   (`CNavMouseListener::setMinFrameRadius`, `setMinTargetDistance`), so small models frame closely.
 - Frames are drawn on a timer while the view is shown and its window not minimised; losing the

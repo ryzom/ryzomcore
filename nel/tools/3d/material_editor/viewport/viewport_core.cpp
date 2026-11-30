@@ -732,13 +732,14 @@ bool CViewportCore::createInstance(SInstance &entry)
 	}
 	entry.Instance.setTransformMode(NL3D::UTransformable::DirectMatrix);
 	entry.Instance.setMatrix(entry.Matrix);
+	// The view shows the whole scene: the scene would skip a model farther from the camera than the LOD
+	// distance of its shape (1000 m by default, the last level of a multi LOD mesh), which the framing of a
+	// large scene is
+	entry.Instance.setDistMax(-1.f);
 	if (entry.Hidden)
 		entry.Instance.hide();
 	entry.Instance.selectTextureSet(m_TextureSet);
 	entry.Instance.setLoadBalancingGroup(s_LoadBalancingGroup);
-	// at any distance: the distance past which the game no longer draws a shape (300 m for the buildings of a
-	// zone scene, which the view of a whole city frames from further away) is not the view's
-	entry.Instance.setDistMax(-1.f);
 	if (dynamic_cast<NL3D::CMeshMultiLod *>((NL3D::IShape *)entry.Shape))
 	{
 		// A multi LOD mesh puts its instance in the opaque and the transparent pass after the flags of
