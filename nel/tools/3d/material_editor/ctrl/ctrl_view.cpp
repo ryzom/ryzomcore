@@ -34,6 +34,7 @@
 #include "ctrl/ctrl_method.h"
 #include "ctrl/editor_ctrl.h"
 
+#include "doc/document.h"
 #include "ui/lighting_controller.h"
 #include "ui/main_window.h"
 #include "ui/session_controller.h"
@@ -508,7 +509,18 @@ void methodPick(CEditorCtrl &ctrl, CCtrlCall &call)
 	int x = 0, y = 0;
 	if (!viewPoint(ctrl, call, x, y))
 		return;
-	call.reply(materialAt(ctrl, ctrl.controller()->scene()->pick(x, y)));
+	quint32 view = 0;
+	uint index = 0;
+	TMaterialId material = 0;
+	const bool found = ctrl.controller()->scene()->pickPlace(x, y, view, index, material);
+	CJsonValue r = materialAt(ctrl, material);
+	// the node of the shape drawn there (scene.nodes)
+	NLMTLDOC::CDocument *model = ctrl.controller()->activeDocument() ? docOf(ctrl, ctrl.controller()->activeDocument()) : nullptr;
+	const NLMTLDOC::TSceneNodeId node = found && model ? model->nodeOfShape((int)view - 1) : NLMTLDOC::NoSceneNode;
+	r.set("node", node != NLMTLDOC::NoSceneNode ? CJsonValue((uint32)node) : CJsonValue());
+	if (found)
+		r.set("material_index", (uint32)index);
+	call.reply(r);
 }
 
 void methodClick(CEditorCtrl &ctrl, CCtrlCall &call)
@@ -540,6 +552,23 @@ CJsonValue stateJson(CEditorCtrl &ctrl)
 	r.set("lighting", lightingJson(ctrl));
 	r.set("texture_set", (sint32)window->textureSetCombo()->currentIndex());
 	r.set("highlight", window->highlightAction()->isChecked());
+	r.set("grid", options.Grid);
+	// the selection of nodes of the shown model and its current material (scene.select)
+	if (CSessionController *controller = ctrl.controller())
+	{
+		NLMTLDOC::CDocument *model = controller->activeDocument() ? docOf(ctrl, controller->activeDocument()) : nullptr;
+		if (model)
+		{
+			CJsonValue nodes = CJsonValue::array();
+			for (NLMTLDOC::TSceneNodeId id : model->selectedNodes())
+				nodes.push(CJsonValue((uint32)id));
+			CJsonValue selection = CJsonValue::object();
+			selection.set("nodes", nodes);
+			selection.set("current_material", (uint64)model->currentMaterial());
+			selection.set("flashing", controller->scene()->isFlashingNodes());
+			r.set("selection", selection);
+		}
+	}
 	CJsonValue animation = CJsonValue::object();
 	animation.set("available", window->playAction()->isEnabled());
 	animation.set("playing", window->playAction()->isChecked());

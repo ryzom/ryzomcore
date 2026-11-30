@@ -1,0 +1,609 @@
+/**
+ * \file ctrl_scene.cpp
+ * \brief The scene methods of the control endpoint: the node tree of a model (scene.nodes), the selection
+ * of nodes (scene.select), every material of the file with its uses (material.list), assigning a material
+ * to nodes (material.assign), and what the view does with the nodes: their visibility, the flash of a
+ * selection of them, the node under a point, the grid.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+// before the NeL headers, which bring the X11 ones on Linux
+#include <QAction>
+#include <QUndoStack>
+
+#include "ctrl/ctrl_method.h"
+#include "ctrl/editor_ctrl.h"
+
+#include "doc/document.h"
+#include "ui/main_window.h"
+#include "ui/session_controller.h"
+#include "viewport/scene_binding.h"
+#include "viewport/viewport_widget.h"
+
+#include <algorithm>
+#include <set>
+
+using NLMISC::CCtrlCall;
+using NLMISC::CJsonValue;
+
+namespace NLMTLCTRL {
+
+namespace {
+
+/// The document model of the call's model (its "path", else the shown one); null after failing the call
+NLMTLDOC::CDocument *callModel(CEditorCtrl &ctrl, CCtrlCall &call, IEditorDocument *&document)
+{
+	document = callDocument(ctrl, call);
+	if (!document)
+		return nullptr;
+	NLMTLDOC::CDocument *model = docOf(ctrl, document);
+	if (!model)
+	{
+		call.fail("the model has no document of the editor's session");
+		return nullptr;
+	}
+	if (!model->isLoaded())
+	{
+		call.fail("the model is not loaded");
+		return nullptr;
+	}
+	return model;
+}
+
+/// The nodes of a list argument, each a node of the model; false after failing the call
+bool nodeList(CCtrlCall &call, const NLMTLDOC::CDocument &model, const char *name, std::vector<NLMTLDOC::TSceneNodeId> &nodes)
+{
+	nodes.clear();
+	const CJsonValue &list = call.getArgs().get(name);
+	for (uint i = 0; i < list.size(); ++i)
+	{
+		const sint64 id = list.at(i).getInt(-1);
+		if (id <= 0 || !model.sceneNode((NLMTLDOC::TSceneNodeId)id))
+		{
+			call.fail(NLMISC::toString("%s: there is no node %d in the scene (scene.nodes lists them)", name, (sint32)id));
+			return false;
+		}
+		nodes.push_back((NLMTLDOC::TSceneNodeId)id);
+	}
+	return true;
+}
+
+CJsonValue materialRef(const NLMTLDOC::CDocument &model, NLMTLDOC::TNodeId id)
+{
+	if (id == NLMTLDOC::NoNode || !model.node(id))
+		return CJsonValue();
+	return CJsonValue::object().set("id", (uint64)id).set("name", toJson(model.node(id)->name()));
+}
+
+CJsonValue nodeJson(const NLMTLDOC::CDocument &model, const NLMTLDOC::SSceneNode &n, bool children)
+{
+	CJsonValue j = CJsonValue::object();
+	j.set("id", (uint32)n.Id);
+	j.set("name", toJson(n.Name));
+	j.set("kind", NLMTLDOC::sceneNodeKindName(n.Kind));
+	j.set("class", toJson(n.ClassName));
+	j.set("parent", n.Parent != NLMTLDOC::NoSceneNode ? CJsonValue((uint32)n.Parent) : CJsonValue());
+	if (children)
+	{
+		CJsonValue c = CJsonValue::array();
+		for (NLMTLDOC::TSceneNodeId child : n.Children)
+			c.push(CJsonValue((uint32)child));
+		j.set("children", c);
+	}
+	else
+	{
+		j.set("children", (uint32)n.Children.size());
+	}
+	if (n.Hidden)
+		j.set("hidden", true);
+	CJsonValue exportFlags = CJsonValue::array();
+	for (const char *flag : NLMTLDOC::sceneExportNames(n.Export))
+		exportFlags.push(CJsonValue(flag));
+	j.set("export", exportFlags);
+	j.set("export_text", toJson(n.ExportText));
+	if (n.LodOf != NLMTLDOC::NoSceneNode)
+		j.set("lod_of", (uint32)n.LodOf).set("lod", (uint32)n.Lod);
+	if (!n.InstanceGroup.isEmpty())
+		j.set("instance_group", toJson(n.InstanceGroup));
+	if (n.Primitives.empty())
+	{
+		j.set("material", materialRef(model, n.Material));
+	}
+	else
+	{
+		CJsonValue primitives = CJsonValue::array();
+		for (size_t k = 0; k < n.Primitives.size(); ++k)
+		{
+			const NLMTLDOC::SScenePrimitive &p = n.Primitives[k];
+			CJsonValue pj = CJsonValue::object();
+			pj.set("index", (uint32)k);
+			pj.set("material", materialRef(model, p.Material));
+			if (p.FileMesh >= 0)
+				pj.set("file_mesh", (sint32)p.FileMesh).set("file_primitive", (sint32)p.FilePrimitive);
+			primitives.push(pj);
+		}
+		j.set("primitives", primitives);
+	}
+	// the view's nodes (view.pick, view.visibility): a shape is shown as node shape + 1
+	CJsonValue shapes = CJsonValue::array();
+	for (int s : n.Shapes)
+		shapes.push(CJsonValue((sint32)s));
+	j.set("shapes", shapes);
+	j.set("takes_material", n.TakesMaterial);
+	if (!n.TakesMaterial)
+		j.set("material_unavailable", toJson(n.MaterialUnavailable));
+	if (model.isSelected(n.Id))
+		j.set("selected", true);
+	return j;
+}
+
+void methodNodes(CEditorCtrl &ctrl, CCtrlCall &call)
+{
+	IEditorDocument *document = nullptr;
+	NLMTLDOC::CDocument *model = callModel(ctrl, call, document);
+	if (!model)
+		return;
+	const QString filter = argText(call, "filter").toLower();
+	const QString kind = argText(call, "kind");
+	const sint64 parent = argInt(call, "parent", -1);
+	const uint offset = (uint)argInt(call, "offset", 0);
+	const uint limit = (uint)argInt(call, "limit", 500);
+	const bool children = argBool(call, "child_ids", false);
+	CJsonValue nodes = CJsonValue::array();
+	uint matching = 0;
+	for (NLMTLDOC::TSceneNodeId id : model->sceneNodeIds())
+	{
+		const NLMTLDOC::SSceneNode &n = *model->sceneNode(id);
+		if (!filter.isEmpty() && !n.Name.toLower().contains(filter))
+			continue;
+		if (!kind.isEmpty() && kind != NLMTLDOC::sceneNodeKindName(n.Kind))
+			continue;
+		if (parent >= 0 && n.Parent != (NLMTLDOC::TSceneNodeId)parent)
+			continue;
+		if (matching++ < offset || nodes.size() >= limit)
+			continue;
+		nodes.push(nodeJson(*model, n, children));
+	}
+	CJsonValue top = CJsonValue::array();
+	for (NLMTLDOC::TSceneNodeId id : model->sceneTopLevel())
+		top.push(CJsonValue((uint32)id));
+	CJsonValue selection = CJsonValue::array();
+	for (NLMTLDOC::TSceneNodeId id : model->selectedNodes())
+		selection.push(CJsonValue((uint32)id));
+	CJsonValue r = CJsonValue::object();
+	r.set("path", toJson(relativeToGraphics(ctrl, model->path())));
+	r.set("total", (uint32)model->sceneNodeIds().size());
+	r.set("matching", matching);
+	r.set("offset", offset);
+	r.set("nodes", nodes);
+	r.set("top_level", top);
+	r.set("selection", selection);
+	r.set("current_material", materialRef(*model, model->currentMaterial()));
+	call.reply(r);
+}
+
+/// The view's nodes of a shown model that show these nodes' own shapes (not the multi-LOD shape of a LOD's
+/// parent)
+QVector<quint32> viewNodes(const NLMTLDOC::CDocument &model, const std::vector<NLMTLDOC::TSceneNodeId> &nodes, bool lods)
+{
+	QVector<quint32> result;
+	for (NLMTLDOC::TSceneNodeId id : nodes)
+	{
+		const NLMTLDOC::SSceneNode *n = model.sceneNode(id);
+		for (int s : n->Shapes)
+			if ((lods || model.nodeOfShape(s) == id) && !result.contains((quint32)s + 1))
+				result.append((quint32)s + 1);
+	}
+	return result;
+}
+
+bool shownModel(CEditorCtrl &ctrl, CCtrlCall &call, IEditorDocument *document)
+{
+	if (!ctrl.controller() || ctrl.controller()->activeDocument() != document)
+	{
+		call.fail("the model is not the shown one: doc.activate shows it");
+		return false;
+	}
+	return true;
+}
+
+void methodSelect(CEditorCtrl &ctrl, CCtrlCall &call)
+{
+	IEditorDocument *document = nullptr;
+	NLMTLDOC::CDocument *model = callModel(ctrl, call, document);
+	if (!model)
+		return;
+	std::vector<NLMTLDOC::TSceneNodeId> nodes;
+	if (!nodeList(call, *model, "nodes", nodes))
+		return;
+	const sint64 material = argInt(call, "material", 0);
+	if (material != 0 && !model->node((NLMTLDOC::TNodeId)material))
+	{
+		call.fail(NLMISC::toString("there is no material %u in the model", (uint32)material));
+		return;
+	}
+	model->selectNodes(nodes, (NLMTLDOC::TNodeId)material);
+	CJsonValue r = CJsonValue::object();
+	CJsonValue selection = CJsonValue::array();
+	for (NLMTLDOC::TSceneNodeId id : model->selectedNodes())
+		selection.push(CJsonValue((uint32)id));
+	r.set("selection", selection);
+	r.set("current_material", materialRef(*model, model->currentMaterial()));
+	// the window of today follows as a pick does: the Material panel shows the current material, the view
+	// flashes the nodes
+	if (ctrl.controller() && ctrl.controller()->activeDocument() == document)
+	{
+		bool panel = false;
+		if (model->currentMaterial() != NLMTLDOC::NoNode)
+			panel = ctrl.controller()->selectMaterial(model->currentMaterial());
+		r.set("material_panel", panel);
+		if (argBool(call, "flash", true))
+			ctrl.controller()->scene()->flashNodes(viewNodes(*model, model->selectedNodes(), true));
+		r.set("flashed", ctrl.controller()->scene()->isFlashingNodes());
+	}
+	call.reply(r);
+}
+
+CJsonValue usesJson(const NLMTLDOC::CDocument &model, NLMTLDOC::TNodeId id)
+{
+	CJsonValue uses = CJsonValue::array();
+	for (const NLMTLDOC::SMaterialUse &u : model.materialUses(id))
+	{
+		CJsonValue j = CJsonValue::object();
+		if (u.Kind == NLMTLDOC::SMaterialUse::UseNode)
+		{
+			j.set("kind", "node").set("node", (uint32)u.Node).set("name", toJson(model.sceneNode(u.Node)->Name));
+			if (u.Primitive >= 0)
+				j.set("primitive", (sint32)u.Primitive);
+		}
+		else if (u.Kind == NLMTLDOC::SMaterialUse::UseSubMaterial)
+		{
+			j.set("kind", "sub_material").set("multi", (uint64)u.Multi).set("multi_name", toJson(model.node(u.Multi)->name()));
+			j.set("position", (sint32)(u.Position + 1)).set("slot", (sint32)(u.Slot + 1));
+		}
+		else
+		{
+			j.set("kind", "held").set("holder", toJson(u.Holder));
+		}
+		uses.push(j);
+	}
+	return uses;
+}
+
+void methodList(CEditorCtrl &ctrl, CCtrlCall &call)
+{
+	IEditorDocument *document = nullptr;
+	NLMTLDOC::CDocument *model = callModel(ctrl, call, document);
+	if (!model)
+		return;
+	const std::vector<NLMTLDOC::TNodeId> &top = model->topLevel();
+	CJsonValue materials = CJsonValue::array();
+	for (NLMTLDOC::TNodeId id : model->materialList())
+	{
+		const NLMTLDOC::CMaterialNode *n = model->node(id);
+		CJsonValue m = CJsonValue::object();
+		m.set("id", (uint64)id);
+		m.set("name", toJson(n->name()));
+		m.set("kind", NLMTLDOC::nodeKindName(n->kind()));
+		m.set("top_level", std::find(top.begin(), top.end(), id) != top.end());
+		m.set("uses", usesJson(*model, id));
+		m.set("use_text", toJson(model->materialUseText(id)));
+		QString why;
+		m.set("editable", model->canEdit(id, &why));
+		if (!why.isEmpty())
+			m.set("read_only_reason", toJson(why));
+		if (model->currentMaterial() == id)
+			m.set("current", true);
+		materials.push(m);
+	}
+	CJsonValue r = CJsonValue::object();
+	r.set("path", toJson(relativeToGraphics(ctrl, model->path())));
+	r.set("materials", materials);
+	call.reply(r);
+}
+
+void methodAssign(CEditorCtrl &ctrl, CCtrlCall &call)
+{
+	IEditorDocument *document = nullptr;
+	NLMTLDOC::CDocument *model = callModel(ctrl, call, document);
+	if (!model)
+		return;
+	std::vector<NLMTLDOC::TSceneNodeId> nodes;
+	if (!nodeList(call, *model, "nodes", nodes))
+		return;
+	if (nodes.empty())
+		nodes = model->selectedNodes();
+	if (nodes.empty())
+	{
+		call.fail("material.assign needs nodes, or a selection of nodes (scene.select)");
+		return;
+	}
+	const CJsonValue &given = call.getArgs().get("material");
+	NLMTLDOC::TNodeId material = NLMTLDOC::NoNode;
+	if (!given.isNull() && given.getInt(0) != 0)
+	{
+		material = (NLMTLDOC::TNodeId)given.getInt(0);
+	}
+	else if (!argText(call, "name").isEmpty())
+	{
+		for (NLMTLDOC::TNodeId id : model->materialList())
+			if (material == NLMTLDOC::NoNode && model->node(id)->name() == argText(call, "name"))
+				material = id;
+		if (material == NLMTLDOC::NoNode)
+		{
+			call.fail(toUtf8(QString("there is no material '%1' in the model").arg(argText(call, "name"))));
+			return;
+		}
+	}
+	else if (!argBool(call, "none", false))
+	{
+		call.fail("material.assign needs material (an id), name, or none: true to take the material away");
+		return;
+	}
+	const sint primitive = (sint)argInt(call, "primitive", -1);
+	if (argBool(call, "check", false))
+	{
+		CJsonValue checks = CJsonValue::array();
+		for (NLMTLDOC::TSceneNodeId id : nodes)
+		{
+			QString why;
+			CJsonValue c = CJsonValue::object().set("node", (uint32)id).set("allowed", model->canAssignMaterial(id, primitive, material, &why));
+			if (!why.isEmpty())
+				c.set("reason", toJson(why));
+			checks.push(c);
+		}
+		call.reply(CJsonValue::object().set("checks", checks));
+		return;
+	}
+	QString error;
+	const int before = model->undoStack()->index();
+	if (!model->assignMaterial(nodes, material, primitive, &error))
+	{
+		call.fail(toUtf8(error));
+		return;
+	}
+	CJsonValue r = CJsonValue::object();
+	r.set("changed", model->undoStack()->index() != before);
+	r.set("undo_text", toJson(model->undoStack()->undoText()));
+	r.set("dirty", model->isDirty());
+	CJsonValue result = CJsonValue::array();
+	for (NLMTLDOC::TSceneNodeId id : nodes)
+		result.push(nodeJson(*model, *model->sceneNode(id), false));
+	r.set("nodes", result);
+	r.set("uses", toJson(material != NLMTLDOC::NoNode ? model->materialUseText(material) : QString()));
+	call.reply(r);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The view
+
+bool viewReady(CEditorCtrl &ctrl, CCtrlCall &call)
+{
+	CViewportWidget *view = ctrl.window()->viewport();
+	if (!view->isReady())
+	{
+		call.fail(toUtf8(view->problem().isEmpty() ? QString("the 3D view has no driver yet: wait for the state ready (app.info says why not)") : view->problem()));
+		return false;
+	}
+	if (!ctrl.controller())
+	{
+		call.fail("the window has no session yet: wait for the state ready");
+		return false;
+	}
+	return true;
+}
+
+void methodVisibility(CEditorCtrl &ctrl, CCtrlCall &call)
+{
+	IEditorDocument *document = nullptr;
+	NLMTLDOC::CDocument *model = callModel(ctrl, call, document);
+	if (!model || !shownModel(ctrl, call, document))
+		return;
+	std::vector<NLMTLDOC::TSceneNodeId> nodes;
+	if (!nodeList(call, *model, "nodes", nodes))
+		return;
+	CSceneBinding *scene = ctrl.controller()->scene();
+	if (!call.getArgs().get("visible").isNull())
+	{
+		const bool visible = argBool(call, "visible", true);
+		for (quint32 view : viewNodes(*model, nodes, false))
+			scene->setNodeVisible(view, visible);
+	}
+	CJsonValue hidden = CJsonValue::array();
+	for (NLMTLDOC::TSceneNodeId id : model->sceneNodeIds())
+	{
+		const QVector<quint32> views = viewNodes(*model, std::vector<NLMTLDOC::TSceneNodeId>(1, id), false);
+		bool shown = views.isEmpty();
+		for (quint32 view : views)
+			shown = shown || scene->isNodeVisible(view);
+		if (!shown)
+			hidden.push(CJsonValue((uint32)id));
+	}
+	call.reply(CJsonValue::object().set("hidden", hidden));
+}
+
+void methodHighlightNodes(CEditorCtrl &ctrl, CCtrlCall &call)
+{
+	IEditorDocument *document = nullptr;
+	NLMTLDOC::CDocument *model = callModel(ctrl, call, document);
+	if (!model || !shownModel(ctrl, call, document))
+		return;
+	std::vector<NLMTLDOC::TSceneNodeId> nodes;
+	if (!nodeList(call, *model, "nodes", nodes))
+		return;
+	if (nodes.empty())
+		nodes = model->selectedNodes();
+	if (!ctrl.window()->highlightAction()->isChecked())
+	{
+		call.fail("the highlight is off (View > Highlight Selection): turn it on first (view.highlight)");
+		return;
+	}
+	CSceneBinding *scene = ctrl.controller()->scene();
+	scene->flashNodes(viewNodes(*model, nodes, true));
+	CJsonValue flashed = CJsonValue::array();
+	for (quint32 view : scene->flashedNodes())
+		flashed.push(CJsonValue((uint32)view));
+	call.reply(CJsonValue::object().set("flashing", scene->isFlashingNodes()).set("view_nodes", flashed));
+}
+
+void methodPickNode(CEditorCtrl &ctrl, CCtrlCall &call)
+{
+	if (!viewReady(ctrl, call))
+		return;
+	IEditorDocument *document = ctrl.controller()->activeDocument();
+	NLMTLDOC::CDocument *model = document ? docOf(ctrl, document) : nullptr;
+	CViewportCore &core = ctrl.window()->viewport()->core();
+	const int x = (int)argInt(call, "x", 0), y = (int)argInt(call, "y", 0);
+	if (x >= (int)core.width() || y >= (int)core.height())
+	{
+		call.fail(NLMISC::toString("(%d, %d) is outside the view of %ux%u device pixels", x, y, core.width(), core.height()));
+		return;
+	}
+	quint32 view = 0;
+	uint index = 0;
+	TMaterialId material = 0;
+	CJsonValue r = CJsonValue::object();
+	if (!ctrl.controller()->scene()->pickPlace(x, y, view, index, material) || !model)
+	{
+		r.set("node", CJsonValue());
+		call.reply(r);
+		return;
+	}
+	// the node the shape is built for (a multi-LOD shape: its first LOD)
+	const NLMTLDOC::TSceneNodeId node = model->nodeOfShape((int)view - 1);
+	r.set("view_node", (uint32)view);
+	r.set("node", node != NLMTLDOC::NoSceneNode ? CJsonValue((uint32)node) : CJsonValue());
+	if (node != NLMTLDOC::NoSceneNode)
+		r.set("name", toJson(model->sceneNode(node)->Name));
+	r.set("material_index", (uint32)index);
+	r.set("material", materialRef(*model, (NLMTLDOC::TNodeId)material));
+	if (argBool(call, "select", false) && node != NLMTLDOC::NoSceneNode)
+	{
+		// as a click in the view will: the node, and the material of the face
+		model->selectNodes(std::vector<NLMTLDOC::TSceneNodeId>(1, node), (NLMTLDOC::TNodeId)material);
+		if (model->currentMaterial() != NLMTLDOC::NoNode)
+			ctrl.controller()->selectMaterial(model->currentMaterial());
+		r.set("current_material", materialRef(*model, model->currentMaterial()));
+	}
+	call.reply(r);
+}
+
+void methodGrid(CEditorCtrl &ctrl, CCtrlCall &call)
+{
+	CMainWindow *window = ctrl.window();
+	if (!call.getArgs().get("enabled").isNull())
+	{
+		SViewportOptions options = window->viewportOptions();
+		options.Grid = argBool(call, "enabled", false);
+		window->setViewportOptions(options);
+	}
+	float step = 0.f, half = 0.f;
+	NLMISC::CVector centre;
+	uint lines = 0;
+	window->viewport()->core().gridLayout(step, centre, half, lines);
+	CJsonValue c = CJsonValue::array();
+	c.push(CJsonValue((double)centre.x));
+	c.push(CJsonValue((double)centre.y));
+	call.reply(CJsonValue::object()
+	        .set("enabled", window->viewportOptions().Grid)
+	        .set("step", (double)step)
+	        .set("centre", c)
+	        .set("half_extent", (double)half)
+	        .set("lines", (uint32)lines));
+}
+
+} // namespace
+
+void registerSceneMethods(CEditorCtrl &ctrl)
+{
+	CEditorCtrl *c = &ctrl;
+	addMethod(ctrl, "scene.nodes",
+	    "The node tree of a model (the shown one, or path): each node with its id (stable while the model stays loaded; a load of the same file gives "
+	    "the same ids), name, kind (mesh, patch, shape, light, camera, helper, bone, particles, target, xref, nel_object, plain, other), class as the "
+	    "file names it, parent, children, whether the file hides it, what the NeL export makes of it (flags and text), its material (a .max node) or "
+	    "the materials of its primitives (a model read through assimp), the shapes it builds, whether it takes a material and why not. Paged with "
+	    "offset and limit, filtered by a name part, a kind or a parent; the top level, the selection and the current material come with it.",
+	    documentArgs(CSchema()
+	            .str("filter", "A part of the name (any case).", false, 256)
+	            .choice("kind", "mesh|patch|shape|light|camera|helper|bone|particles|target|xref|nel_object|plain|other", "Only nodes of this kind.")
+	            .integer("parent", "Only the children of this node (0: the top level).", 0, 4294967295.0)
+	            .integer("offset", "Skip this many matching nodes.", 0, 4294967295.0)
+	            .integer("limit", "At most this many nodes (default 500).", 1, 5000)
+	            .boolean("child_ids", "The ids of the children instead of their count.")),
+	    MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodNodes(*c, call); });
+	addMethod(ctrl, "scene.select",
+	    "Selects nodes of a model (none for an empty list): the selection of the document, which an undo does not touch and a save does not write. "
+	    "The current material follows: material when given (as a pick on a face of a Multi/Sub-Object node gives its sub-material), else the "
+	    "material of the first selected node that has one. For the shown model the Material panel shows the current material and the view flashes "
+	    "the nodes (flash, on by default) when the highlight is on.",
+	    documentArgs(CSchema()
+	            .numbers("nodes", "The node ids.", 0, 100000, 1, 4294967295.0, true)
+	            .integer("material", "The material that becomes current (a sub-material of a picked face).", 1, 4294967295.0)
+	            .boolean("flash", "Flash the nodes in the view (default on).")),
+	    0, [c](CCtrlCall &call) { methodSelect(*c, call); });
+	addMethod(ctrl, "material.list",
+	    "Every material of a model, for the Materials panel: the materials of the nodes, each sub-material of a Multi/Sub-Object as an entry of its own "
+	    "(the object of the slot), then the materials no node uses; each with its id, name, kind, whether it is top level, its uses (on nodes or "
+	    "primitives, sub-material of a Multi/Sub-Object at a position and stored slot, held by the material editor's sample slots, the scene "
+	    "material library, another object or the model file), the uses in words, whether it takes edits and why not, and whether it is current.",
+	    documentArgs(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodList(*c, call); });
+	addMethod(ctrl, "material.assign",
+	    "Assigns a material of the model to nodes (nodes, else the selected ones) as one undo step: material (an id) or name, or none: true to take "
+	    "the material away; primitive for one primitive of a model read through assimp (a glTF: the nodes that show the same mesh take it too). "
+	    "Refused with the reason when the file cannot hold it (check: true answers per node whether it would be allowed and why not). The edit is "
+	    "in memory: doc.save (trusted) writes it.",
+	    documentArgs(CSchema()
+	            .numbers("nodes", "The node ids (default: the selection).", 0, 100000, 1, 4294967295.0)
+	            .integer("material", "The material id.", 0, 4294967295.0)
+	            .str("name", "The material by its name.", false, 1024)
+	            .boolean("none", "Take the material away.")
+	            .integer("primitive", "One primitive of each node (from 0).", 0, 100000)
+	            .boolean("check", "Only tell whether each node would take it.")),
+	    0, [c](CCtrlCall &call) { methodAssign(*c, call); });
+	addMethod(ctrl, "view.visibility",
+	    "Shows or hides nodes of the shown model in the view (visible: true or false; without it, only says which are hidden): their shapes are "
+	    "not drawn and not picked, nothing is built again; a LOD of another node goes with that node, whose multi-LOD shape it is part of. Answers "
+	    "the hidden nodes.",
+	    documentArgs(CSchema().numbers("nodes", "The node ids.", 0, 100000, 1, 4294967295.0, true).boolean("visible", "Shown or hidden.")), 0,
+	    [c](CCtrlCall &call) { methodVisibility(*c, call); });
+	addMethod(ctrl, "view.highlight_nodes",
+	    "Flashes nodes of the shown model in the view (nodes, else the selected ones), every material of their shapes, as a selection of nodes does.",
+	    documentArgs(CSchema().numbers("nodes", "The node ids (default: the selection).", 0, 100000, 1, 4294967295.0)), 0,
+	    [c](CCtrlCall &call) { methodHighlightNodes(*c, call); });
+	addMethod(ctrl, "view.pick_node",
+	    "The node drawn at a point of the view (device pixels of view.screenshot): its id and name, the view's node, the material index and the "
+	    "document's material there; select: true selects the node with the material of the face, as a click will.",
+	    CSchema()
+	        .integer("x", "The column, from the left.", 0, 65535, true)
+	        .integer("y", "The row, from the top.", 0, 65535, true)
+	        .boolean("select", "Select the node and the material of the face."),
+	    0, [c](CCtrlCall &call) { methodPickNode(*c, call); });
+	addMethod(ctrl, "view.grid",
+	    "The grid in the plane z = 0 (enabled: on or off; the setting keeps it): answers whether it is on, its step (a power of ten, 10 to 100 cells "
+	    "across the scene), its centre, half extent and lines each way.",
+	    CSchema().boolean("enabled", "The grid on or off."), 0, [c](CCtrlCall &call) { methodGrid(*c, call); });
+}
+
+} // namespace NLMTLCTRL
+
+/* end of file */
