@@ -111,7 +111,9 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
 - Per-user files (`doc/user_folders.h`): the log (`nl_material_editor.log`), the probe results
   (`cache/probe/`), the thumbnails of Select Texture (`cache/thumbnails/`), the staging folders of
   Save As glTF of a `.max` file (`cache/save_as/`: the copy of the scene the converter reads and its
-  glTF, each removed when its Save As ends, written, failed, cancelled or with the window closed) and
+  glTF, each removed when its Save As ends, written, failed, cancelled or with the window closed), the
+  folders of the lighting of landscape zones (`cache/zone_light/<pid>-<n>`: the request of a calculation
+  and the zones it lit, removed when it ends or is cancelled) and
   the current folder of the probe children (`nl_material_editor_probe/`, where what the libraries write
   when they stop lands) are in the local per-user NeL application directory
   (`CPath::getApplicationDirectory("NeL", true)`, on Windows the local application data, which does
@@ -130,8 +132,8 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
   thumbnails, `CThumbnailCache::cacheError`; the probe results, `CSession::probeCacheProblem`), and its
   results are kept in memory for the run. At each start the caches keep their bounds: the files older than 90
   days go, then the oldest until the probe cache is at most 64 MiB and the thumbnails 512 MiB (only
-  the cache's own files; the log says what went), and a staging folder of Save As glTF that an editor
-  that stopped left goes once it is older than a day. The log is kept as NeL's file displayer keeps the
+  the cache's own files; the log says what went), and a folder of the landscape lighting or a staging
+  folder of Save As glTF that an editor that stopped left goes once it is older than a day. The log is kept as NeL's file displayer keeps the
   client's: appended to, moved to `nl_material_editor000.log` (001, ...) past 5 MB, and those
   removed at the next start.
 - `--write-icon <dir>` writes the application icon at the sizes of the `.ico`. The `.ico` is packed
@@ -545,7 +547,8 @@ The Lighting panel's Lightmaps switch (View > Lighting > Lightmaps; the settings
   lighter's library code) in a child process of the editor (`--zone-light <request>`, `runZoneLightChild`:
   NeL's landscape keeps process-wide state, `CLandscapeGlobals`, so a second landscape cannot be lit in a
   thread beside the view's), the request and the results in `cache/zone_light/` of the per-user folder, each
-  zone shown as soon as it is written, the folder removed at the end. The landscape is the file's zones with
+  zone shown as soon as it is written, the folder removed at the end (one an editor that stopped left goes at a
+  start once it is older than a day, `evictZoneLightCache`). The landscape is the file's zones with
   the tile bank made from its source; the shadow casters are the zones themselves and the meshes the file's
   instance groups place whose node casts shadows and is not flagged to cast none on the exterior (as
   zone_lighter takes the instances of the groups placed on a zone; `CDocument::zoneCasters`, serialised by
