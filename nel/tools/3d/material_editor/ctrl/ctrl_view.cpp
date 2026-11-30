@@ -87,6 +87,27 @@ double rounded(float value)
 	return QString::number(value, 'g', 6).toDouble();
 }
 
+/// The kinds of animation of the scene that flags name (NL3D::UScene::TAnimateFlag), by name
+CJsonValue animateKindsJson(uint32 flags)
+{
+	struct SKind
+	{
+		NL3D::UScene::TAnimateFlag Flag;
+		const char *Name;
+	};
+	static const SKind kinds[] = { { NL3D::UScene::AnimateFlares, "flares" }, { NL3D::UScene::AnimateShadowFades, "shadow_fades" },
+		{ NL3D::UScene::AnimateParticles, "particles" }, { NL3D::UScene::AnimateWater, "water" }, { NL3D::UScene::AnimateWind, "wind" },
+		{ NL3D::UScene::AnimateAutoAnimations, "auto_animations" }, { NL3D::UScene::AnimateLightmaps, "lightmaps" },
+		{ NL3D::UScene::AnimateTrails, "trails" } };
+	CJsonValue names = CJsonValue::array();
+	for (const SKind &kind : kinds)
+	{
+		if (flags & kind.Flag)
+			names.push(CJsonValue(kind.Name));
+	}
+	return names;
+}
+
 const char *setStateName(TLightSetState state)
 {
 	switch (state)
@@ -573,6 +594,11 @@ CJsonValue stateJson(CEditorCtrl &ctrl)
 	CJsonValue animation = CJsonValue::object();
 	animation.set("available", window->playAction()->isEnabled());
 	animation.set("playing", window->playAction()->isChecked());
+	// View > While Playing
+	animation.set("water", window->playWaterAction()->isChecked());
+	// the kinds of animation of the scene that move now, with the real time
+	animation.set("moving", animateKindsJson(window->viewport()->core().animateFlags()));
+	animation.set("time", 0.0);
 	if (CSessionController *controller = ctrl.controller())
 	{
 		double begin = 0.0, end = 0.0;
@@ -583,8 +609,8 @@ CJsonValue stateJson(CEditorCtrl &ctrl)
 			range.push(CJsonValue(end));
 			animation.set("range_seconds", range);
 		}
+		animation.set("time", controller->scene()->animationTime());
 	}
-	animation.set("time", window->viewport()->core().animationTime());
 	r.set("animation", animation);
 	r.set("camera", cameraJson(ctrl));
 	return r;
@@ -884,6 +910,10 @@ void methodTextureSet(CEditorCtrl &ctrl, CCtrlCall &call)
 void methodAnimation(CEditorCtrl &ctrl, CCtrlCall &call)
 {
 	QAction *play = ctrl.window()->playAction();
+	// View > While Playing > Water
+	const CJsonValue &water = call.getArgs().get("water");
+	if (water.isBool())
+		ctrl.window()->playWaterAction()->setChecked(water.getBool());
 	const CJsonValue &playing = call.getArgs().get("play");
 	if (playing.isBool())
 	{
@@ -964,7 +994,9 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	    "reaches none as it is (lightmaps: light, rule, note), and every light: id, set, name, "
 	    "kind, switch, role in the NeL scene, colors, place, attenuation, the models it lit in the last frame), the texture set (texture_set: the engine's index "
 	    "from 0; texture_set_shown: as the toolbar shows it, from 1), the highlight of the selection, "
-	    "the animation (available, playing, its range and time in seconds) and the camera.",
+	    "the animation (available, playing, water: the check of View > While Playing, moving: the kinds of animation of the scene that move now with the real "
+	    "time, of flares, shadow_fades, particles, water, wind, auto_animations, lightmaps, trails; its range and the time of the animations in seconds) and "
+	    "the camera.",
 	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { call.reply(stateJson(*c)); });
 	addMethod(ctrl, "view.camera",
 	    "The camera: position, direction, up, the target the navigation orbits and its distance, the projection, the size of the view, and the box of the scene.",
@@ -1035,9 +1067,15 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	    CSchema().integer("index", "The engine's set index, 0 to 7 (the toolbar shows it as 1 to 8).", 0, 7, true), 0, [c](CCtrlCall &call) { methodTextureSet(*c, call); });
 	addMethod(ctrl, "view.animation",
 	    "Plays or stops the default animations of the model as View > Play Animation (refused with the reason when it has none), or evaluates them at a time in "
-	    "seconds while they do not play.",
-	    CSchema().boolean("play", "Play (true) or stop (false).").number("time", "The time to show, in seconds.", -1.0e6, 1.0e6), 0,
-	    [c](CCtrlCall &call) { methodAnimation(*c, call); });
+	    "seconds while they do not play; water turns View > While Playing > Water on or off (the water moves while the animation plays). The scene moves "
+	    "with the real time: its flares and the fades of its shadows always, what moves by itself (water, particles, wind, animated lightmaps, trails) while "
+	    "the animation plays, the water when its check is on; view.state says which (animation.moving). The event animation_changed tells a change of Play "
+	    "or of the check.",
+	    CSchema()
+	        .boolean("play", "Play (true) or stop (false).")
+	        .number("time", "The time to show, in seconds.", -1.0e6, 1.0e6)
+	        .boolean("water", "View > While Playing > Water on or off."),
+	    0, [c](CCtrlCall &call) { methodAnimation(*c, call); });
 	addMethod(ctrl, "view.highlight", "Turns View > Highlight Selection on or off, and flashes a material of the shown model as a selection does.",
 	    CSchema().boolean("enabled", "The highlight on or off.").integer("flash", "A material id to flash now.", 1, 4294967295.0), 0,
 	    [c](CCtrlCall &call) { methodHighlight(*c, call); });

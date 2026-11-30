@@ -251,8 +251,10 @@ TEST(CUTMtledViewport, sceneApiWithoutADriver)
 
 	core.selectTextureSet(5);
 	EXPECT_EQ(core.textureSet(), 5u);
-	core.setAnimationTime(2.5);
-	EXPECT_DOUBLE_EQ(core.animationTime(), 2.5);
+	// a still view moves the flares and the fades of the shadows alone
+	EXPECT_EQ(core.animateFlags(), CViewportCore::StillKinds);
+	core.setAnimateFlags(CViewportCore::StillKinds | NL3D::UScene::AnimateWater);
+	EXPECT_EQ(core.animateFlags(), CViewportCore::StillKinds | NL3D::UScene::AnimateWater);
 }
 
 TEST(CUTMtledViewport, sampleRendererWithoutADriver)

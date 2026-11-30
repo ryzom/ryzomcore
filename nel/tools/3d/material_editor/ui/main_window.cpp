@@ -332,6 +332,16 @@ void CMainWindow::createActions()
 	m_PlayAction->setCheckable(true);
 	m_PlayAction->setEnabled(false);
 	m_PlayAction->setToolTip("The model has no animation to play");
+	// what moves by itself while the animation plays, besides the animations of the model: under Play (the menu of its
+	// button, View > While Playing)
+	m_WhilePlayingMenu = new QMenu("&While Playing", this);
+	m_WhilePlayingMenu->setObjectName("whilePlayingMenu");
+	m_PlayWaterAction = m_WhilePlayingMenu->addAction("&Water");
+	m_PlayWaterAction->setObjectName("playWaterAction");
+	m_PlayWaterAction->setCheckable(true);
+	m_PlayWaterAction->setChecked(true);
+	m_PlayWaterAction->setToolTip("Water moves while the animation plays: its bump and displace maps scroll at the speeds of its material");
+	m_WhilePlayingMenu->setToolTipsVisible(true);
 
 	m_HighlightAction = new QAction("&Highlight Selection", this);
 	m_HighlightAction->setObjectName("highlightAction");
@@ -588,6 +598,7 @@ void CMainWindow::createMenus()
 	view->addAction(m_GridAction);
 	view->addAction(m_HighlightAction);
 	view->addAction(m_PlayAction);
+	view->addMenu(m_WhilePlayingMenu);
 	view->addSeparator();
 	view->addAction(m_BackgroundAction);
 	m_LightingMenu = view->addMenu(Icons::lighting(), "&Lighting");
@@ -628,7 +639,14 @@ void CMainWindow::createToolBar()
 	m_LightingButton->setAutoRaise(true);
 	connect(m_LightingButton, &QToolButton::clicked, this, &CMainWindow::showLightingPanel);
 	toolBar->addWidget(m_LightingButton);
-	toolBar->addAction(m_PlayAction);
+	// Play, with what moves while it plays in the menu of its arrow
+	m_PlayButton = new QToolButton();
+	m_PlayButton->setObjectName("playButton");
+	m_PlayButton->setDefaultAction(m_PlayAction);
+	m_PlayButton->setMenu(m_WhilePlayingMenu);
+	m_PlayButton->setPopupMode(QToolButton::MenuButtonPopup);
+	m_PlayButton->setAutoRaise(true);
+	toolBar->addWidget(m_PlayButton);
 	toolBar->addSeparator();
 	QLabel *label = new QLabel(" Texture set ");
 	toolBar->addWidget(label);

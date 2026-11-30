@@ -210,6 +210,8 @@ void methodSettings(CEditorCtrl &ctrl, CCtrlCall &call)
 	r.set("driver_of_this_run", viewportDriverName(ctrl.window()->viewport()->driverChoice()));
 	r.set("theme", themeName(settings->theme()));
 	r.set("highlight_selection", settings->highlightSelection());
+	// what moves by itself while the animation plays (View > While Playing)
+	r.set("while_playing", CJsonValue::object().set("water", settings->whilePlaying("water")));
 	const SViewportOptions options = settings->viewportOptions();
 	CJsonValue view = CJsonValue::object();
 	view.set("background", colourJson(options.Background));
@@ -324,7 +326,8 @@ void registerAppMethods(CEditorCtrl &ctrl)
 	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodState(*c, call); });
 	addMethod(ctrl, "app.settings",
 	    "The settings of the editor as it keeps them: the store (the user's, or --settings; for a trusted caller), the driver saved for the next start and the one of "
-	    "this run, the theme, the highlight of the selection, the view (background, the lighting it keeps; colors as [r, g, b] 0 to 255), the recent files of File > "
+	    "this run, the theme, the highlight of the selection, what moves while the animation plays (while_playing: water), the view (background, the lighting it "
+	    "keeps; colors as [r, g, b] 0 to 255), the recent files of File > "
 	    "Open Recent, the last folder of File > Open and the one it starts in now, the last folder of the Select Texture dialog. For an untrusted caller the files and "
 	    "folders are those of the graphics folder of the project in use alone, relative to it (null for a folder outside it).",
 	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodSettings(*c, call); });

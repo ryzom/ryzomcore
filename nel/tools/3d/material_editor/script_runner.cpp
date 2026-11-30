@@ -482,6 +482,17 @@ bool CScriptRunner::run(const QString &command, QString &error)
 		return true;
 	}
 
+	if (name == "play-water")
+	{
+		if (argument != "on" && argument != "off")
+		{
+			error = "expected: play-water <on|off>";
+			return false;
+		}
+		m_Window->playWaterAction()->setChecked(argument == "on");
+		return true;
+	}
+
 	if (name == "animation-time")
 	{
 		bool ok = false;

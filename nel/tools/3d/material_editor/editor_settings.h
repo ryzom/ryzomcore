@@ -113,6 +113,11 @@ public:
 	bool highlightSelection() const;
 	void setHighlightSelection(bool highlight);
 
+	/// What moves by itself while the animation plays (View > While Playing), by name ("water"); on when never set. A
+	/// value that is not a switch is a problem (takeProblems), and on is taken.
+	bool whilePlaying(const QString &kind) const;
+	void setWhilePlaying(const QString &kind, bool on);
+
 	/// Where a glTF model that holds NeL data in neither place keeps it: in the file itself, or in its
 	/// sidecar (the default, which never rewrites the artist's file). The last choice of the Material
 	/// panel's selector.

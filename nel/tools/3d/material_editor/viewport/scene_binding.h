@@ -40,6 +40,7 @@
 #include <nel/misc/smart_ptr.h>
 
 #include <nel/3d/material.h>
+#include <nel/3d/u_scene.h>
 
 #include <map>
 #include <memory>
@@ -70,7 +71,9 @@ class CMeshBaseInstance;
  * The selected material can flash for a moment in the view. pick() draws the scene once with one
  * flat colour per material into the back buffer and reads the pixel. The default animations of the
  * nodes (texture matrix tracks among them) play through NL3D's channel mixer and the animated
- * materials of the instances.
+ * materials of the instances, on the time of the timeline. The scene itself moves with the real time
+ * (CViewportCore::setAnimateFlags): flares fade in a still view, and what moves by itself (the water)
+ * moves while the animation plays.
  */
 class CSceneBinding : public QObject
 {
@@ -163,11 +166,27 @@ public:
 
 	/// Whether a node of the document has a default animation.
 	bool hasAnimation() const;
+	/// Plays the animations of the nodes, and moves what moves by itself in the view (the played kinds); stopped, the
+	/// animations are back at their start and only the kinds of CViewportCore::StillKinds move.
 	void setAnimationPlaying(bool playing);
 	bool isAnimationPlaying() const { return m_Playing; }
 	/// Evaluates the animations at a time, in seconds (the timeline; the tests); the time loops over
 	/// the length of each animation.
 	void evaluateAnimation(double seconds);
+	/// The time the animations of the nodes were last evaluated at, in seconds: 0 when a model is shown and when Play
+	/// stops.
+	double animationTime() const { return m_AnimationTime; }
+
+	/// What moves by itself in the view while the animation plays, besides the animations of the nodes: the kinds of
+	/// NL3D::UScene::TAnimateFlag that a game's scene moves on its own. The automatic animation of a shape is the
+	/// animation of its node here, which the timeline plays: the view leaves it out of the scene's time, so that the
+	/// scene does not set the time of the node's mixer.
+	static constexpr uint32 AmbientKinds = NL3D::UScene::AnimateParticles | NL3D::UScene::AnimateWater | NL3D::UScene::AnimateWind
+	    | NL3D::UScene::AnimateLightmaps | NL3D::UScene::AnimateTrails;
+	/// The ambient kinds that move while the animation plays (the checks under Play in the window); all of them by
+	/// default.
+	void setPlayedKinds(uint32 kinds);
+	uint32 playedKinds() const { return m_PlayedKinds; }
 	/// The times the animations of the shown nodes cover, in seconds; false when there is none.
 	bool animationRange(double &begin, double &end);
 	/// For the tests: the animations taken from the document (once per node and load of the model, again
@@ -285,6 +304,10 @@ private:
 
 	bool m_Playing = false;
 	QElapsedTimer m_PlayClock;
+	double m_AnimationTime = 0.0;
+	uint32 m_PlayedKinds = AmbientKinds;
+	/// The kinds of animation the view moves after Play and the played kinds (CViewportCore::setAnimateFlags).
+	void applyAnimateFlags();
 	std::vector<std::unique_ptr<SAnimation>> m_Animations;
 	int m_AnimationBuilds = 0;
 	int m_AnimationBinds = 0;

@@ -168,6 +168,10 @@ public:
 	QAction *frameSelectionAction() const { return m_FrameSelectionAction; }
 	QAction *gridAction() const { return m_GridAction; }
 	QAction *playAction() const { return m_PlayAction; }
+	/// What moves by itself while the animation plays: View > While Playing, the menu of the Play button
+	QMenu *whilePlayingMenu() const { return m_WhilePlayingMenu; }
+	QAction *playWaterAction() const { return m_PlayWaterAction; }
+	QToolButton *playButton() const { return m_PlayButton; }
 	QAction *highlightAction() const { return m_HighlightAction; }
 	QComboBox *textureSetCombo() const { return m_TextureSet; }
 	/// The background and the grid of the view, as the View menu sets them; a change is applied to the view
@@ -300,6 +304,9 @@ private:
 	QAction *m_FrameSelectionAction = nullptr;
 	QAction *m_GridAction = nullptr;
 	QAction *m_PlayAction = nullptr;
+	QMenu *m_WhilePlayingMenu = nullptr;
+	QAction *m_PlayWaterAction = nullptr;
+	QToolButton *m_PlayButton = nullptr;
 	QAction *m_HighlightAction = nullptr;
 	QAction *m_ViewUndoAction = nullptr;
 	QAction *m_ViewRedoAction = nullptr;
