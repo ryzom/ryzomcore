@@ -822,6 +822,80 @@ CJsonValue idList(sint64 id)
 
 } // namespace
 
+/// What an overwrite does to the version on disk now, by what the backup beside a .max file holds: doc.check_disk and
+/// app.state say it for a file that changed on disk, and the overwrite's answer says what it did.
+TEST(MtledCtrl, TheOverwriteSaysWhatBecomesOfTheVersionOnDisk)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR does not name the graphics checkout";
+	CCtrlFixture f;
+	QString error;
+	ASSERT_TRUE(f.Editor.Project.copyCorpusFile(NLMTLCORPUS::StaticMesh, error)) << error.toStdString();
+	const QString original = corpusGraphics() + "/" + NLMTLCORPUS::StaticMesh;
+	const QString model = f.Editor.Project.file(NLMTLCORPUS::StaticMesh);
+	const QString bak = model + ".bak";
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	const std::string file = NLMTLCORPUS::StaticMesh;
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "doc.open", CJsonValue::object().set("path", file).set("timeout_ms", 150000), 160000);
+		// an edit of a material that takes one
+		const CJsonValue tree = ok(client, "material.tree");
+		bool edited = false;
+		for (uint i = 0; i < tree.get("materials").size() && !edited; ++i)
+		{
+			const CJsonValue &m = tree.get("materials").at(i);
+			edited = client.call("material.set", CJsonValue::object().set("material", m.get("id").getInt(0)).set("values", json("{\"bTwoSided\": true}"))).Ok
+			    || client.call("material.set", CJsonValue::object().set("material", m.get("id").getInt(0)).set("values", json("{\"bTwoSided\": false}"))).Ok;
+		}
+		ASSERT_TRUE(edited) << tree.toString();
+		// another program writes the file
+		QThread::msleep(1100);
+		{
+			QFile file(model);
+			ASSERT_TRUE(file.open(QIODevice::Append));
+			file.write("x");
+		}
+		struct SCase
+		{
+			const char *Backup;
+			const char *Said;
+			bool WithoutCopy;
+		};
+		const SCase cases[] = {
+			{ nullptr, "is copied to the backup 'chutea.max.bak' before it is replaced", false },
+			{ "not a max file", "The backup 'chutea.max.bak' is not a complete file", false },
+			{ "complete", "The version on disk now is replaced without a copy: the backup 'chutea.max.bak'", true },
+		};
+		for (const SCase &c : cases)
+		{
+			SCOPED_TRACE(c.Said);
+			QFile::remove(bak);
+			if (c.Backup && QByteArray(c.Backup) == "complete")
+				ASSERT_TRUE(QFile::copy(original, bak));
+			else if (c.Backup)
+			{
+				QFile file(bak);
+				ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+				file.write(c.Backup);
+			}
+			const CJsonValue checked = ok(client, "doc.check_disk");
+			ASSERT_TRUE(checked.get("changed_on_disk").getBool()) << checked.toString();
+			EXPECT_NE(checked.get("overwrite_consequence").getString().find(c.Said), std::string::npos) << checked.toString();
+			EXPECT_EQ(checked.get("overwrite_without_copy").getBool(), c.WithoutCopy) << checked.toString();
+			const CJsonValue scene = ok(client, "app.state").get("scene");
+			EXPECT_NE(scene.get("overwrite_consequence").getString().find(c.Said), std::string::npos) << scene.toString();
+		}
+		// the overwrite says what it did: the version on disk had no copy
+		const CJsonValue written = ok(client, "doc.resolve_disk_change", json("{\"action\": \"overwrite\"}"));
+		EXPECT_NE(written.get("overwrite_consequence").getString().find("replaced without a copy"), std::string::npos) << written.toString();
+		EXPECT_TRUE(written.get("overwrite_without_copy").getBool()) << written.toString();
+		// in step now: nothing to say
+		const CJsonValue after = ok(client, "doc.check_disk");
+		EXPECT_FALSE(after.get("changed_on_disk").getBool());
+		EXPECT_FALSE(after.has("overwrite_consequence")) << after.toString();
+	});
+}
+
 TEST(MtledCtrl, SceneNodesSelectionAndAssignment)
 {
 	CCtrlFixture f;

@@ -188,6 +188,8 @@ public:
 	bool overwrite(QString &error) override;
 	bool revert(QString &error) override;
 	bool isChangedOnDisk() const override;
+	QString overwriteConsequence() const override;
+	bool overwriteWithoutCopy() const override;
 	bool isWritableAgain() const override;
 	void checkDisk() override;
 	std::vector<SPreviewNode> previewNodes() const override;

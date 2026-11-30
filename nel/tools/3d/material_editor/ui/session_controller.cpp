@@ -1231,7 +1231,7 @@ void CSessionController::updateDiskBar()
 {
 	const bool changed = m_Active && m_Active->isChangedOnDisk();
 	m_Window->materialPanel()->setDiskChanged(changed, m_Active ? fileNameOf(m_Active->path()) : QString(), m_Active && m_Active->isDirty(),
-	    m_Active && m_Active->isWritableAgain());
+	    m_Active && m_Active->isWritableAgain(), changed ? m_Active->overwriteConsequence() : QString(), changed && m_Active->overwriteWithoutCopy());
 }
 
 void CSessionController::showSaveNotes(IEditorDocument *document)
@@ -1247,9 +1247,14 @@ void CSessionController::showSaveNotes(IEditorDocument *document)
 
 void CSessionController::onWindowActivated()
 {
-	// the file may have changed while another program had the focus
+	// the file may have changed while another program had the focus, and so may its backup, which decides what Overwrite
+	// does to the version on disk
 	if (m_Active)
+	{
 		m_Active->checkDisk();
+		if (m_Active->isChangedOnDisk())
+			updateDiskBar();
+	}
 }
 
 QStringList CSessionController::dirtyFiles() const

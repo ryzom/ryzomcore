@@ -454,6 +454,11 @@ public:
 	virtual bool save(QString &error) = 0;
 	/// Saves over a file that changed on disk.
 	virtual bool overwrite(QString &error) = 0;
+	/// What overwrite does to the version on disk now, in a sentence for the user before they choose it (whether a copy
+	/// of it is kept, and where); empty when there is nothing to say.
+	virtual QString overwriteConsequence() const { return QString(); }
+	/// The version on disk now would be replaced without a copy: shown without hovering.
+	virtual bool overwriteWithoutCopy() const { return false; }
 	/// Loads the file again, dropping the edits and the undo history (also the answer to a change
 	/// on disk). contentReplaced() follows.
 	virtual bool revert(QString &error) = 0;

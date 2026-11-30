@@ -89,10 +89,14 @@ public:
 
 	/// The bar of a file that changed on disk since it was loaded; Overwrite needs edits to write. writableAgain: the
 	/// file did not change but was made writable since it was loaded read-only: the bar offers Reload alone.
-	void setDiskChanged(bool changed, const QString &fileName = QString(), bool hasEdits = true, bool writableAgain = false);
+	/// consequence: what Overwrite does to the version on disk now (its tooltip); withoutCopy: it would be replaced
+	/// without a copy, which the bar says too, visible without hovering.
+	void setDiskChanged(bool changed, const QString &fileName = QString(), bool hasEdits = true, bool writableAgain = false,
+	    const QString &consequence = QString(), bool withoutCopy = false);
 	bool isDiskBarVisible() const;
 	QPushButton *reloadButton() const { return m_Reload; }
 	QPushButton *overwriteButton() const { return m_Overwrite; }
+	QLabel *diskText() const { return m_DiskText; }
 	/// "Convert to NeL Material", shown for a Standard material.
 	QPushButton *convertButton() const { return m_Convert; }
 

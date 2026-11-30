@@ -287,6 +287,9 @@ public:
 	/// the user before they choose to overwrite it (whether a copy of it is kept, and where); empty when
 	/// there is nothing to say.
 	virtual QString overwriteConsequence() const { return QString(); }
+	/// The version on disk now would be replaced without a copy (overwriteConsequence says so): what the user must see
+	/// before choosing to overwrite, not only on hovering.
+	virtual bool overwriteWithoutCopy() const { return false; }
 
 	/// After a successful save: the files that were written (the document records their new stamps).
 	virtual QStringList writtenFiles() const { return QStringList(); }

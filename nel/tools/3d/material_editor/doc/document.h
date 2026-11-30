@@ -412,6 +412,8 @@ public:
 	/// What save(SaveOverwrite) does to the version on disk now (IBackend::overwriteConsequence), for the
 	/// Overwrite action to say before the user chooses it; empty when there is nothing to say.
 	QString overwriteConsequence() const;
+	/// The version on disk now would be replaced without a copy (IBackend::overwriteWithoutCopy).
+	bool overwriteWithoutCopy() const;
 
 signals:
 	/// The load finished: the tree and the shapes are there.
