@@ -184,6 +184,8 @@ private:
 	QString m_Error;
 	QString m_Hint;
 	QString m_ProjectKey;
+	/// What the last panoply_changed event said.
+	QString m_PanoplyKey;
 };
 
 } // namespace NLMTLCTRL

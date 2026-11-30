@@ -1242,6 +1242,85 @@ TEST(MtledCtrl, GraphicsCheckout)
 	});
 }
 
+TEST(MtledCtrl, PanoplyColors)
+{
+	const QString corpus = corpusGraphics();
+	if (corpus.isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR does not name the graphics checkout";
+	const QString panoplySource = QFileInfo(corpus).absolutePath() + "/leveldesign/workspace/common/characters_maps_hr";
+	if (!QFileInfo(panoplySource + "/directories.py").isFile())
+		GTEST_SKIP() << "the test root has no panoply settings";
+	CCtrlFixture f;
+	QString error;
+	ASSERT_TRUE(f.Editor.Project.copyCorpusFile(NLMTLCORPUS::Character, error)) << error.toStdString();
+	// the panoply settings of the test root's workspace, and the masks of the character's textures
+	const QString panoplyTarget = f.Editor.Project.root() + "/leveldesign/workspace/common/characters_maps_hr";
+	QDir().mkpath(panoplyTarget);
+	for (const QString &file : QDir(panoplySource).entryList(QStringList() << "*.py" << "*.cfg", QDir::Files))
+		QFile::copy(panoplySource + "/" + file, panoplyTarget + "/" + file);
+	for (const QString &relative : f.Editor.Project.copiedFiles())
+	{
+		const QFileInfo info(relative);
+		for (const char *mask : { "skin", "user" })
+		{
+			const QString maskRelative = info.path() + "/mask/" + info.completeBaseName() + "_" + mask + "." + info.suffix().toLower();
+			if (!QFileInfo(corpus + "/" + maskRelative).isFile())
+				continue;
+			QDir().mkpath(QFileInfo(f.Editor.Project.file(maskRelative)).absolutePath());
+			QFile::copy(corpus + "/" + maskRelative, f.Editor.Project.file(maskRelative));
+		}
+	}
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	const std::string character = NLMTLCORPUS::Character;
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "doc.open", CJsonValue::object().set("path", character).set("timeout_ms", 150000), 160000);
+		// what the scene offers, in view.state
+		CJsonValue panoply = ok(client, "view.state").get("panoply");
+		ASSERT_TRUE(panoply.get("available").getBool()) << panoply.toString();
+		EXPECT_FALSE(panoply.get("enabled").getBool());
+		EXPECT_EQ(panoply.get("variant").getString(), "Off");
+		ASSERT_EQ(panoply.get("slots").size(), 2u) << panoply.toString();
+		EXPECT_EQ(panoply.get("slots").at(1).get("mask").getString(), "user");
+		EXPECT_EQ(panoply.get("slots").at(1).get("title").getString(), "User color");
+		EXPECT_EQ(panoply.get("slots").at(1).get("colors").size(), 8u);
+		const QImage off = screenshot(client);
+
+		// a color: the answer at once, the calculation in the background, then the event
+		const uint64 from = nextEvent(client);
+		panoply = ok(client, "view.panoply", json("{\"colors\": {\"user\": \"U5\"}}"));
+		EXPECT_TRUE(panoply.get("enabled").getBool());
+		EXPECT_EQ(panoply.get("variant").getString(), "FY U5");
+		EXPECT_TRUE(hasEvent(events(client, { "panoply_finished" }, from, 60000), "panoply_finished", "FY U5"));
+		EXPECT_TRUE(hasEvent(events(client, { "panoply_changed" }, from, 1000), "panoply_changed", "FY U5"));
+		panoply = ok(client, "view.state").get("panoply");
+		int shown = 0;
+		for (uint i = 0; i < panoply.get("textures").size(); ++i)
+		{
+			const CJsonValue &texture = panoply.get("textures").at(i);
+			if (texture.get("masks").size() == 0)
+				continue;
+			EXPECT_EQ(texture.get("state").getString(), "shown") << texture.toString();
+			EXPECT_EQ(texture.get("panoply").getString(), "common/characters_maps_hr/directories.py:55");
+			const std::string variant = texture.get("variant_file").getString();
+			EXPECT_TRUE(variant.size() > 7 && variant.substr(variant.size() - 7) == "_U5.tga") << variant;
+			++shown;
+		}
+		EXPECT_GT(shown, 0);
+		EXPECT_GT(differingPixels(off, screenshot(client), 24), 100);
+
+		// the arguments are checked before anything changes
+		EXPECT_TRUE(refused(client, "view.panoply", json("{\"colors\": {\"user\": \"U9\"}}")).find("must be one of U1, U2") != std::string::npos);
+		EXPECT_TRUE(refused(client, "view.panoply", json("{\"colors\": {\"user\": 5}}")).find("must be one of") != std::string::npos);
+		EXPECT_TRUE(refused(client, "view.panoply", json("{\"colors\": {\"wings\": \"W1\"}}")).find("do not have") != std::string::npos);
+		EXPECT_TRUE(refused(client, "view.panoply", json("{\"enabled\": \"yes\"}")).find("enabled") != std::string::npos);
+		EXPECT_EQ(ok(client, "view.state").get("panoply").get("variant").getString(), "FY U5");
+
+		// off: the textures as they are
+		EXPECT_EQ(ok(client, "view.panoply", json("{\"enabled\": false}")).get("variant").getString(), "Off");
+		EXPECT_LT(differingPixels(off, screenshot(client), 8), 50);
+	});
+}
+
 TEST(MtledCtrl, AnimationKeys)
 {
 	if (corpusGraphics().isEmpty())

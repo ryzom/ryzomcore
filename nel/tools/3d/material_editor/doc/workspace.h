@@ -100,6 +100,9 @@ struct SWorkspaceEntry
 	TWorkspaceList List = WorkspaceMap;
 	/// The line of directories.py, from 1.
 	int Line = 0;
+	/// A panoply (WorkspaceMapPanoply): every string of the entry as written, in its order (the two configuration
+	/// files, the folder of the textures, the folder of the masks, as the map process reads them).
+	QStringList Parts;
 };
 
 /// A change of a source list the reader does not evaluate.
@@ -154,6 +157,31 @@ struct SWorkspace
 /// False with the reason in error when the reader cannot go on in the file (an unterminated string); what it
 /// read before stays.
 bool parseWorkspaceDirectories(const QByteArray &text, SWorkspaceProject &project, std::vector<SWorkspaceSkip> &skipped, QString &error);
+
+/// What the process.py of a workspace project says of its panoply: the map process builds the panoply of
+/// MapPanoplySourceDirectories when ProcessToComplete has "map" and MapPanoplyFileList is not None.
+struct SWorkspaceProcess
+{
+	/// ProcessToComplete as the reader follows it; ProcessesKnown false with the reason when it does not.
+	QStringList Processes;
+	bool ProcessesKnown = false;
+	QString ProcessesReason;
+	enum TPanoplyList
+	{
+		/// MapPanoplyFileList names a file: the map process builds the panoply.
+		PanoplyListSet,
+		/// MapPanoplyFileList is None: it does not.
+		PanoplyListNone,
+		/// The file does not set it, or sets it to what the reader does not follow (PanoplyListReason).
+		PanoplyListUnknown
+	};
+	TPanoplyList PanoplyList = PanoplyListUnknown;
+	QString PanoplyListReason;
+};
+
+/// Reads one process.py (its text) with the reader of directories.py, within its bounds. False with the reason in
+/// error when the reader cannot go on in the file; what it read before stays.
+bool parseWorkspaceProcess(const QByteArray &text, SWorkspaceProcess &process, QString &error);
 
 /// The bounds of the reader: a file larger than WorkspaceFileBytes is not read; a string value longer than
 /// WorkspaceStringChars (no path is that long) makes its name unknown; a list keeps its first WorkspaceListEntries entries;

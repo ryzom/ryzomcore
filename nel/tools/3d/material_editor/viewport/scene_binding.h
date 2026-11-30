@@ -46,6 +46,7 @@
 #include <set>
 #include <vector>
 
+class CPanoplyView;
 class CViewportCore;
 
 namespace NLMISC {
@@ -161,6 +162,13 @@ public:
 	void setTextureSet(uint index);
 	uint textureSet() const { return m_TextureSet; }
 
+	/// The panoply colors (panoply_view.h): every material shown passes through it after the texture set; null for
+	/// none. refreshShownTextures assigns the built materials again when its variants come.
+	void setPanoply(const CPanoplyView *panoply) { m_Panoply = panoply; }
+	void refreshShownTextures();
+	/// The texture files of the built materials (every file of a multi bitmap), absolute.
+	QStringList textureFiles() const;
+
 	/// Whether a node of the document has a default animation.
 	bool hasAnimation() const;
 	void setAnimationPlaying(bool playing);
@@ -183,6 +191,8 @@ signals:
 	void animationAvailable(bool available);
 	/// The document shown, or none: after setDocument, a revert or a reload, and when it goes.
 	void documentShown(IEditorDocument *document);
+	/// A material was built again (its textures may have changed).
+	void materialsBuilt();
 
 private:
 	struct SNodeInstance
@@ -269,6 +279,7 @@ private:
 	/// build keeps the error material.
 	QMap<TMaterialId, NL3D::CMaterial> m_BuiltLightmap;
 	uint m_TextureSet = 0;
+	const CPanoplyView *m_Panoply = nullptr;
 	int m_AssignCount = 0;
 
 	bool m_HighlightEnabled = true;

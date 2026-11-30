@@ -33,6 +33,7 @@
 
 #include <QByteArray>
 #include <QList>
+#include <QMap>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -112,6 +113,13 @@ public:
 	/// The selected material flashes in the view (View > Highlight Selection).
 	bool highlightSelection() const;
 	void setHighlightSelection(bool highlight);
+
+	/// The panoply colors of the view (the Panoply drop-down): on or off, and the color chosen per mask of the
+	/// panoply ("user" -> "U3"), the same for every project (the color ids are the game's).
+	bool panoplyEnabled() const;
+	void setPanoplyEnabled(bool enabled);
+	QMap<QString, QString> panoplyColors() const;
+	void setPanoplyColors(const QMap<QString, QString> &colors);
 
 	/// Where a glTF model that holds NeL data in neither place keeps it: in the file itself, or in its
 	/// sidecar (the default, which never rewrites the artist's file). The last choice of the Material

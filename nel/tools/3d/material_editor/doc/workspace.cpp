@@ -519,6 +519,8 @@ struct SListItem
 	QString Text;
 	/// The line that wrote it (for a copy made by a loop, the line of the loop's body).
 	int Line = 0;
+	/// A panoply: its strings (the two configuration files, the folder of the textures, the folder of the masks).
+	QStringList Parts;
 };
 
 /// The value a name of directories.py holds at a line of the file, as far as the reader follows it.
@@ -545,6 +547,8 @@ struct SNameValue
 	QString Reason;
 	/// The line of the assignment that gave the value.
 	int Line = 0;
+	/// Unknown: the value is None.
+	bool None = false;
 };
 
 /// A block (for, if...) a line is in.
@@ -1313,6 +1317,7 @@ private:
 				return;
 			}
 			item.Text = strings[2];
+			item.Parts = strings;
 		}
 		if (cleanFolder(item.Text).isEmpty())
 		{
@@ -1361,6 +1366,7 @@ private:
 			entry.Folder = cleanFolder(item.Text);
 			entry.List = list;
 			entry.Line = item.Line;
+			entry.Parts = item.Parts;
 			fresh.push_back(entry);
 		}
 		entries.insert(entries.begin() + std::min(at, entries.size()), fresh.begin(), fresh.end());
@@ -1616,12 +1622,20 @@ private:
 		else
 		{
 			rebind(name, statement, end, reason);
+			// None is no string: what it means is for the reader of the name to say (MapPanoplyFileList)
+			if (end - begin == 1 && begin->Kind == TokenName && begin->Text == QLatin1String("None"))
+				m_Names[name].None = true;
 			return;
 		}
 		unbind(name);
 		m_Names[name] = value;
 	}
 
+public:
+	/// The value of every name the file assigned, as far as the reader follows it.
+	const std::map<QString, SNameValue> &names() const { return m_Names; }
+
+private:
 	const QString &m_Text;
 	SWorkspaceProject &m_Project;
 	std::vector<SWorkspaceSkip> &m_Skipped;
@@ -1673,7 +1687,10 @@ std::map<QString, int> SWorkspace::skippedPerList() const
 	return counts;
 }
 
-bool parseWorkspaceDirectories(const QByteArray &bytes, SWorkspaceProject &project, std::vector<SWorkspaceSkip> &skipped, QString &error)
+namespace {
+
+/// Follows the statements of a file of the workspace; names receives the value of every name it assigned.
+bool readStatements(const QByteArray &bytes, SWorkspaceProject &project, std::vector<SWorkspaceSkip> &skipped, QString &error, std::map<QString, SNameValue> *names)
 {
 	if (bytes.size() > WorkspaceFileBytes)
 	{
@@ -1792,6 +1809,61 @@ bool parseWorkspaceDirectories(const QByteArray &bytes, SWorkspaceProject &proje
 		const SBlock *inside = reasonBlock();
 		for (const std::pair<TTokenIt, TTokenIt> &statement : splitAt(first, line.End, ";"))
 			parser.statement(statement.first, statement.second, inside);
+	}
+	if (names)
+		*names = parser.names();
+	return complete;
+}
+
+} // namespace
+
+bool parseWorkspaceDirectories(const QByteArray &bytes, SWorkspaceProject &project, std::vector<SWorkspaceSkip> &skipped, QString &error)
+{
+	return readStatements(bytes, project, skipped, error, nullptr);
+}
+
+bool parseWorkspaceProcess(const QByteArray &bytes, SWorkspaceProcess &process, QString &error)
+{
+	SWorkspaceProject project;
+	std::vector<SWorkspaceSkip> skipped;
+	std::map<QString, SNameValue> names;
+	const bool complete = readStatements(bytes, project, skipped, error, &names);
+	std::map<QString, SNameValue>::const_iterator processes = names.find("ProcessToComplete");
+	if (processes == names.end())
+	{
+		process.ProcessesReason = "the file does not set ProcessToComplete";
+	}
+	else if (processes->second.Kind != SNameValue::List || processes->second.NotUnderstood > 0)
+	{
+		process.ProcessesReason = processes->second.Kind == SNameValue::List
+		    ? QString("ProcessToComplete holds what the reader does not follow: %1").arg(processes->second.FirstReason)
+		    : QString("ProcessToComplete is not a list the reader follows: %1").arg(processes->second.Reason);
+	}
+	else
+	{
+		process.ProcessesKnown = true;
+		for (const SListItem &item : processes->second.Items)
+			process.Processes << item.Text;
+	}
+	std::map<QString, SNameValue>::const_iterator list = names.find("MapPanoplyFileList");
+	if (list == names.end())
+	{
+		process.PanoplyList = SWorkspaceProcess::PanoplyListUnknown;
+		process.PanoplyListReason = "the file does not set MapPanoplyFileList";
+	}
+	else if (list->second.Kind == SNameValue::String)
+	{
+		process.PanoplyList = SWorkspaceProcess::PanoplyListSet;
+	}
+	else if (list->second.None)
+	{
+		process.PanoplyList = SWorkspaceProcess::PanoplyListNone;
+	}
+	else
+	{
+		process.PanoplyList = SWorkspaceProcess::PanoplyListUnknown;
+		process.PanoplyListReason = list->second.Kind == SNameValue::List ? QString("MapPanoplyFileList is a list, not the name of a file")
+		                                                                  : QString("MapPanoplyFileList is not understood: %1").arg(list->second.Reason);
 	}
 	return complete;
 }

@@ -1,0 +1,407 @@
+/**
+ * \file ut_mtled_panoply.it.cpp
+ * \brief The panoply colors of the view on a character of the graphics checkout with its masks and the panoply
+ * settings of the test root's workspace: the frames with the colors off and in two colors, the Panoply
+ * drop-down, the settings, a scene no panoply takes, and the review pictures (review_panoply).
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include <QAction>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
+#include <QMenu>
+#include <QUndoStack>
+
+#include "integration_support.h"
+#include "ui/main_window.h"
+#include "ui/panoply_selector.h"
+#include "ui/session_controller.h"
+#include "viewport/panoply_view.h"
+#include "viewport/scene_binding.h"
+#include "viewport/viewport_widget.h"
+
+#include <gtest/gtest.h>
+
+#include <iostream>
+
+namespace {
+
+QString reviewPanoplyDir()
+{
+	const QString dir = QString::fromUtf8(MTLED_REVIEW_PANOPLY_OUTPUT);
+	QDir().mkpath(dir);
+	return dir;
+}
+
+const char *s_PanoplyProject = "leveldesign/workspace/common/characters_maps_hr";
+/// A head of hair: masks of the skin and the hair.
+const char *s_Head = "stuff/fyros/agents/actors/visages/fy_hof_cheveux_artistic01.max";
+
+/// The panoply of the test root's workspace in the project, and the masks of the textures copied from the checkout.
+bool copyPanoply(CIntegrationProject &project, QString &error)
+{
+	const QString corpus = corpusGraphics();
+	const QString source = QFileInfo(corpus).absolutePath() + "/" + s_PanoplyProject;
+	if (!QFileInfo(source + "/directories.py").isFile())
+	{
+		error = QString("the test root has no panoply settings in '%1'").arg(source);
+		return false;
+	}
+	const QString target = project.root() + "/" + s_PanoplyProject;
+	QDir().mkpath(target);
+	for (const QString &file : QDir(source).entryList(QStringList() << "*.py" << "*.cfg", QDir::Files))
+	{
+		QFile::remove(target + "/" + file);
+		if (!QFile::copy(source + "/" + file, target + "/" + file))
+		{
+			error = QString("'%1' cannot be copied").arg(file);
+			return false;
+		}
+	}
+	// the masks of each texture of a panoply folder, in the folder of its masks
+	for (const QString &relative : project.copiedFiles())
+	{
+		const QFileInfo info(relative);
+		const QString base = info.completeBaseName();
+		const QString extension = info.suffix().toLower();
+		for (const char *mask : { "skin", "user", "hair", "eyes" })
+		{
+			const QString maskRelative = info.path() + "/mask/" + base + "_" + mask + "." + extension;
+			if (!QFileInfo(corpus + "/" + maskRelative).isFile())
+				continue;
+			QDir().mkpath(QFileInfo(project.file(maskRelative)).absolutePath());
+			if (!QFileInfo(project.file(maskRelative)).exists())
+				QFile::copy(corpus + "/" + maskRelative, project.file(maskRelative));
+		}
+	}
+	return true;
+}
+
+#define PANOPLY_SETUP(f, file, panoply)                                                        \
+	if (corpusGraphics().isEmpty())                                                            \
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";        \
+	{                                                                                          \
+		QString setupError;                                                                    \
+		ASSERT_TRUE((f).Project.copyCorpusFile(file, setupError)) << setupError.toStdString(); \
+		if (panoply && !copyPanoply((f).Project, setupError))                                  \
+			GTEST_SKIP() << setupError.toStdString();                                          \
+		ASSERT_TRUE((f).start(setupError)) << setupError.toStdString();                        \
+		if (!(f).viewReady())                                                                  \
+			GTEST_SKIP() << (f).window()->viewport()->problem().toStdString();                 \
+		ASSERT_TRUE((f).open(file, setupError)) << setupError.toStdString();                   \
+	}
+
+/// Waits until the panoply has calculated what the scene needs and the view took it.
+void settlePanoply(CEditorFixture &f)
+{
+	f.settle(200);
+	EXPECT_TRUE(f.controller()->panoply()->waitIdle(120000)) << "the panoply colors were not calculated in time";
+	f.settle(300);
+}
+
+/// The mean color of the pixels of b that differ from a by more than a tolerance; the count of them.
+int changedMean(const QImage &a, const QImage &b, double &r, double &g, double &bl)
+{
+	r = g = bl = 0.0;
+	int count = 0;
+	const QImage x = a.convertToFormat(QImage::Format_RGB32), y = b.convertToFormat(QImage::Format_RGB32);
+	for (int j = 0; j < x.height() && j < y.height(); ++j)
+	{
+		for (int i = 0; i < x.width() && i < y.width(); ++i)
+		{
+			const QRgb p = x.pixel(i, j), q = y.pixel(i, j);
+			if (qAbs(qRed(p) - qRed(q)) + qAbs(qGreen(p) - qGreen(q)) + qAbs(qBlue(p) - qBlue(q)) <= 30)
+				continue;
+			r += qRed(q);
+			g += qGreen(q);
+			bl += qBlue(q);
+			++count;
+		}
+	}
+	if (count > 0)
+	{
+		r /= count;
+		g /= count;
+		bl /= count;
+	}
+	return count;
+}
+
+NLMTLDOC::TPanoplyChoice colors(const char *mask, const char *color)
+{
+	NLMTLDOC::TPanoplyChoice choice;
+	choice[mask] = color;
+	return choice;
+}
+
+} // namespace
+
+TEST(CUTMtledPanoply, theCharacterInTwoColorsAndOff)
+{
+	CEditorFixture f;
+	PANOPLY_SETUP(f, NLMTLCORPUS::Character, true);
+	CPanoplyView *panoply = f.controller()->panoply();
+	CPanoplySelector *selector = f.window()->panoplySelector();
+	settlePanoply(f);
+
+	// what the scene offers: the color slots of the armor's textures (masks of the skin and the user color), from the
+	// fyros panoply
+	ASSERT_TRUE(panoply->available()) << panoply->unavailableReason().toStdString();
+	std::vector<std::string> masks;
+	for (const CPanoplyView::SSlot &slot : panoply->colorSlots())
+		masks.push_back(slot.Mask);
+	EXPECT_EQ(masks, (std::vector<std::string> { "skin", "user" }));
+	EXPECT_EQ(panoply->colorSlots()[0].Colors, (std::vector<std::string> { "FY", "MA", "TR", "ZO" }));
+	EXPECT_EQ(panoply->colorSlots()[1].Title, QString("User color"));
+	EXPECT_EQ(panoply->colorSlots()[1].Colors.size(), 8u);
+	EXPECT_FALSE(panoply->enabled());
+	EXPECT_EQ(selector->text(), QString("Off"));
+	EXPECT_TRUE(selector->isEnabled());
+	const std::vector<CPanoplyView::STexture> textures = panoply->textures();
+	int withMasks = 0;
+	for (const CPanoplyView::STexture &texture : textures)
+	{
+		withMasks += texture.Masks.isEmpty() ? 0 : 1;
+		EXPECT_EQ(texture.State, CPanoplyView::STexture::Source) << texture.File.toStdString();
+	}
+	std::cout << textures.size() << " textures of the scene in panoply folders, " << withMasks << " with masks" << std::endl;
+	ASSERT_GT(withMasks, 0);
+
+	const int undoBefore = f.active()->undoStack()->count();
+	const QImage off = f.frame();
+	ASSERT_FALSE(off.isNull());
+
+	// the user color U1 (a red) through the drop-down's menu
+	QAction *u1 = selector->action("user", "U1");
+	ASSERT_TRUE(u1);
+	QElapsedTimer timer;
+	timer.start();
+	u1->trigger();
+	const qint64 switched = timer.elapsed();
+	EXPECT_LT(switched, 500) << "the switch blocked the window for " << switched << " ms";
+	EXPECT_TRUE(panoply->enabled());
+	EXPECT_EQ(selector->text(), QString("FY U1"));
+	settlePanoply(f);
+	std::cout << "the colors of the scene took " << timer.elapsed() << " ms, " << panoply->cacheBytes() / 1024 << " KiB in memory" << std::endl;
+	for (const CPanoplyView::STexture &texture : panoply->textures())
+	{
+		if (texture.Masks.isEmpty())
+			continue;
+		EXPECT_EQ(texture.State, CPanoplyView::STexture::Shown) << texture.File.toStdString() << ": " << texture.Reason.toStdString();
+		EXPECT_FALSE(texture.Variant.isEmpty());
+	}
+	const QImage red = f.frame();
+	double r1, g1, b1;
+	const int changed1 = changedMean(off, red, r1, g1, b1);
+	std::cout << "U1: " << changed1 << " pixels changed, mean " << r1 << " " << g1 << " " << b1 << std::endl;
+	EXPECT_GT(changed1, off.width() * off.height() / 200);
+	EXPECT_GT(r1, b1 + 20.0);
+
+	// U5, a blue, through the method the endpoint calls
+	f.controller()->choosePanoply(true, colors("user", "U5"));
+	settlePanoply(f);
+	EXPECT_EQ(selector->text(), QString("FY U5"));
+	const QImage blue = f.frame();
+	double r5, g5, b5;
+	const int changed5 = changedMean(off, blue, r5, g5, b5);
+	std::cout << "U5: " << changed5 << " pixels changed, mean " << r5 << " " << g5 << " " << b5 << std::endl;
+	EXPECT_GT(changed5, off.width() * off.height() / 200);
+	EXPECT_GT(b5, r5 + 20.0);
+	EXPECT_GT(differingPixels(red, blue, 24), off.width() * off.height() / 200);
+	// the settings keep the choice
+	EXPECT_TRUE(f.settings().panoplyEnabled());
+	EXPECT_EQ(f.settings().panoplyColors().value("user"), QString("U5"));
+
+	// Off: the source textures, the frame of before
+	QAction *offAction = selector->action(std::string(), std::string());
+	ASSERT_TRUE(offAction);
+	offAction->trigger();
+	settlePanoply(f);
+	EXPECT_FALSE(panoply->enabled());
+	EXPECT_EQ(selector->text(), QString("Off"));
+	EXPECT_FALSE(f.settings().panoplyEnabled());
+	const QImage offAgain = f.frame();
+	EXPECT_LE(differingPixels(off, offAgain, 8), off.width() * off.height() / 1000);
+	// back to U5: from the memory, without a calculation
+	timer.restart();
+	f.controller()->choosePanoply(true, colors("user", "U5"));
+	EXPECT_EQ(panoply->calculating(), 0);
+	settlePanoply(f);
+	EXPECT_LE(differingPixels(blue, f.frame(), 8), off.width() * off.height() / 1000);
+
+	// a view matter only: no edit, nothing to save
+	EXPECT_EQ(f.active()->undoStack()->count(), undoBefore);
+	EXPECT_FALSE(f.active()->isDirty());
+}
+
+TEST(CUTMtledPanoply, theColorsStayForTheNextSceneAndTheNextStart)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(NLMTLCORPUS::Character, error)) << error.toStdString();
+	ASSERT_TRUE(f.Project.copyCorpusFile(NLMTLCORPUS::Building, error)) << error.toStdString();
+	if (!copyPanoply(f.Project, error))
+		GTEST_SKIP() << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(NLMTLCORPUS::Character, error)) << error.toStdString();
+	CPanoplyView *panoply = f.controller()->panoply();
+	f.controller()->choosePanoply(true, colors("user", "U3"));
+	f.controller()->choosePanoply(true, colors("skin", "MA"));
+	settlePanoply(f);
+	EXPECT_EQ(panoply->variantText(), QString("MA U3"));
+
+	// a scene no panoply takes offers nothing; the colors stay chosen for the next one
+	ASSERT_TRUE(f.open(NLMTLCORPUS::Building, error)) << error.toStdString();
+	settlePanoply(f);
+	EXPECT_FALSE(panoply->available());
+	EXPECT_EQ(f.window()->panoplySelector()->text(), QString("Off"));
+	EXPECT_TRUE(panoply->enabled());
+	ASSERT_TRUE(f.open(NLMTLCORPUS::Character, error)) << error.toStdString();
+	settlePanoply(f);
+	EXPECT_EQ(f.window()->panoplySelector()->text(), QString("MA U3"));
+	int shown = 0;
+	for (const CPanoplyView::STexture &texture : panoply->textures())
+		shown += texture.State == CPanoplyView::STexture::Shown ? 1 : 0;
+	EXPECT_GT(shown, 0);
+
+	// the next start of the editor shows them (the settings, the same for every project)
+	EXPECT_TRUE(f.settings().panoplyEnabled());
+	EXPECT_EQ(f.settings().panoplyColors().value("user"), QString("U3"));
+	EXPECT_EQ(f.settings().panoplyColors().value("skin"), QString("MA"));
+	{
+		CEditorApp next(&f.settings(), ViewportOpenGl);
+		CPanoplyView *nextPanoply = next.window()->controller()->panoply();
+		EXPECT_TRUE(nextPanoply->enabled());
+		EXPECT_EQ(nextPanoply->colors().at("user"), std::string("U3"));
+		EXPECT_EQ(nextPanoply->colors().at("skin"), std::string("MA"));
+	}
+
+	// a color the scene does not offer for a slot shows the first color of the slot, as the game gives a slot it is not told
+	f.controller()->choosePanoply(true, colors("skin", "XX"));
+	EXPECT_EQ(panoply->variantText(), QString("FY U3"));
+}
+
+TEST(CUTMtledPanoply, aHeadOffersTheSkinAndTheHair)
+{
+	CEditorFixture f;
+	PANOPLY_SETUP(f, s_Head, true);
+	settlePanoply(f);
+	CPanoplyView *panoply = f.controller()->panoply();
+	ASSERT_TRUE(panoply->available()) << panoply->unavailableReason().toStdString();
+	std::vector<std::string> masks;
+	for (const CPanoplyView::SSlot &slot : panoply->colorSlots())
+		masks.push_back(slot.Mask);
+	for (const CPanoplyView::STexture &texture : panoply->textures())
+		std::cout << "  " << QFileInfo(texture.File).fileName().toStdString() << ": " << texture.Masks.join(", ").toStdString() << std::endl;
+	EXPECT_EQ(masks, (std::vector<std::string> { "skin", "hair" }));
+	const QImage off = f.frame();
+	f.controller()->choosePanoply(true, colors("hair", "H6"));
+	settlePanoply(f);
+	EXPECT_EQ(panoply->variantText(), QString("FY H6"));
+	EXPECT_EQ(panoply->failed(), 0) << panoply->stateText().toStdString();
+	EXPECT_GT(differingPixels(off, f.frame(), 24), 0);
+	const QString dir = reviewPanoplyDir();
+	off.save(dir + "/head_off.png");
+	f.frame().save(dir + "/head_fy_h6.png");
+	f.controller()->choosePanoply(true, colors("hair", "H2"));
+	f.controller()->choosePanoply(true, colors("skin", "TR"));
+	settlePanoply(f);
+	f.frame().save(dir + "/head_tr_h2.png");
+}
+
+TEST(CUTMtledPanoply, aSceneNoPanoplyTakesOffersOff)
+{
+	CEditorFixture f;
+	PANOPLY_SETUP(f, NLMTLCORPUS::Building, true);
+	settlePanoply(f);
+	CPanoplyView *panoply = f.controller()->panoply();
+	EXPECT_FALSE(panoply->available());
+	EXPECT_TRUE(panoply->unavailableReason().contains("No texture of the scene is in a folder of the panoply settings")) << panoply->unavailableReason().toStdString();
+	CPanoplySelector *selector = f.window()->panoplySelector();
+	EXPECT_FALSE(selector->isEnabled());
+	EXPECT_EQ(selector->text(), QString("Off"));
+	EXPECT_TRUE(selector->toolTip().contains(panoply->unavailableReason())) << selector->toolTip().toStdString();
+	EXPECT_EQ(selector->panoplyMenu()->actions().size(), 1);
+}
+
+TEST(CUTMtledPanoply, withoutAWorkspaceTheSelectorSaysWhy)
+{
+	CEditorFixture f;
+	PANOPLY_SETUP(f, NLMTLCORPUS::Character, false);
+	settlePanoply(f);
+	CPanoplyView *panoply = f.controller()->panoply();
+	EXPECT_FALSE(panoply->available());
+	EXPECT_TRUE(panoply->unavailableReason().contains("no build workspace")) << panoply->unavailableReason().toStdString();
+	EXPECT_FALSE(f.window()->panoplySelector()->isEnabled());
+}
+
+TEST(CUTMtledPanoply, reviewPictures)
+{
+	CEditorFixture f;
+	PANOPLY_SETUP(f, NLMTLCORPUS::Character, true);
+	settlePanoply(f);
+	CPanoplyView *panoply = f.controller()->panoply();
+	ASSERT_TRUE(panoply->available()) << panoply->unavailableReason().toStdString();
+	const QString dir = reviewPanoplyDir();
+	f.frame().save(dir + "/character_off.png");
+	struct SView
+	{
+		const char *Mask;
+		const char *Color;
+		const char *Name;
+	};
+	const SView views[] = {
+		{ "user", "U1", "character_fy_u1.png" },
+		{ "user", "U3", "character_fy_u3.png" },
+		{ "user", "U5", "character_fy_u5.png" },
+		{ "user", "U7", "character_fy_u7.png" },
+		{ "user", "U8", "character_fy_u8.png" },
+		{ "skin", "ZO", "character_zo_u8.png" },
+		{ "hair", "H3", "character_zo_u8_h3.png" },
+	};
+	for (const SView &view : views)
+	{
+		f.controller()->choosePanoply(true, colors(view.Mask, view.Color));
+		settlePanoply(f);
+		EXPECT_EQ(panoply->failed(), 0) << panoply->stateText().toStdString();
+		f.frame().save(dir + "/" + view.Name);
+	}
+	// the window with the drop-down's menu open in its place
+	f.window()->resize(1280, 800);
+	f.settle(300);
+	QString viewError;
+	QImage window = f.window()->grabWindow(&viewError);
+	QMenu *menu = f.window()->panoplySelector()->panoplyMenu();
+	menu->popup(f.window()->panoplySelector()->mapToGlobal(QPoint(0, f.window()->panoplySelector()->height())));
+	f.settle(300);
+	const QImage menuImage = menu->grab().toImage();
+	menu->hide();
+	menuImage.save(dir + "/menu.png");
+	window.save(dir + "/window.png");
+}

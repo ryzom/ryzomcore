@@ -53,6 +53,7 @@
 #include <nel/pipeline/asset_paths.h>
 
 #include "doc_types.h"
+#include "panoply.h"
 #include "probe.h"
 #include "workspace.h"
 
@@ -103,8 +104,15 @@ public:
 	/// What nel.cfg cannot give, one line each (SLoadContext::ConfigMessages).
 	const QStringList &configurationMessages() const { return m_ConfigMessages; }
 	CWorkspaceFolders &workspaceFolders() { return m_WorkspaceFolders; }
-	/// The listings the path rules keep (CSession::forgetListings).
-	void forgetListings() { m_AssetPaths.clearCache(); }
+	/// The panoply of the build workspace (readPanoplySettings), read at the first call (with the workspace when the
+	/// Select Texture dialog has not read it yet), again after forgetListings(). Thread of the window.
+	std::shared_ptr<const SPanoplySettings> panoplySettings();
+	/// The listings the path rules keep (CSession::forgetListings), and the panoply read from the files.
+	void forgetListings()
+	{
+		m_AssetPaths.clearCache();
+		m_Panoply.reset();
+	}
 
 private:
 	QString m_Root;
@@ -113,6 +121,7 @@ private:
 	QString m_ConfigError;
 	QStringList m_ConfigMessages;
 	CWorkspaceFolders m_WorkspaceFolders;
+	std::shared_ptr<const SPanoplySettings> m_Panoply;
 };
 
 class CSession : public QObject
@@ -154,6 +163,8 @@ public:
 	STextureFolderList textureFolderList(const QString &modelPath) { return m_Project->workspaceFolders().list(modelPath); }
 	void reloadTextureFolders() { m_Project->workspaceFolders().reload(); }
 	CWorkspaceFolders &workspaceFolders() { return m_Project->workspaceFolders(); }
+	/// The panoply of the build workspace of the project in use (CSessionProject::panoplySettings).
+	std::shared_ptr<const SPanoplySettings> panoplySettings() { return m_Project->panoplySettings(); }
 	/// The path rules read every folder once: call this when files may have been added, removed or
 	/// renamed (the window has the focus again, a texture was copied in). open() does it before a load.
 	void forgetListings() { m_Project->forgetListings(); }

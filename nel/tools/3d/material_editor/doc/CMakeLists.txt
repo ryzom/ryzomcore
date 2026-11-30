@@ -14,6 +14,8 @@ SET(NL_MATERIAL_EDITOR_DOC_SOURCES
   document.h
   material_node.cpp
   material_node.h
+  panoply.cpp
+  panoply.h
   param_diff.cpp
   param_diff.h
   probe.cpp
@@ -33,7 +35,7 @@ SET(NL_MATERIAL_EDITOR_DOC_SOURCES
   workspace.cpp
   workspace.h
 )
-SET(NL_MATERIAL_EDITOR_DOC_LIBS nel_material nel_gltf NeL::misc NeL::3d NeL::pipeline Qt::Core Qt::Gui)
+SET(NL_MATERIAL_EDITOR_DOC_LIBS nel_material nel_gltf nel_panoply NeL::misc NeL::3d NeL::pipeline Qt::Core Qt::Gui)
 IF(QT_VERSION_MAJOR EQUAL 5)
   LIST(APPEND NL_MATERIAL_EDITOR_DOC_LIBS Qt::Widgets)
 ENDIF()

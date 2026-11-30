@@ -24,6 +24,7 @@ add_test_executable(nl_material_editor_shell_test
   ut_mtled_lighting.it.cpp
   ut_mtled_lightmaps.it.cpp
   ut_mtled_navigation.test.cpp
+  ut_mtled_panoply.it.cpp
   ut_mtled_project.test.cpp
   ut_mtled_rollouts.test.cpp
   ut_mtled_scene.it.cpp
@@ -53,6 +54,7 @@ target_compile_definitions(nl_material_editor_shell_test
   MTLED_REVIEW_GUIDE_OUTPUT="${CMAKE_BINARY_DIR}/review_guide"
   MTLED_REVIEW_LIGHTING_OUTPUT="${CMAKE_BINARY_DIR}/review_lighting"
   MTLED_REVIEW_LIGHTMAPS_OUTPUT="${CMAKE_BINARY_DIR}/review_lightmaps"
+  MTLED_REVIEW_PANOPLY_OUTPUT="${CMAKE_BINARY_DIR}/review_panoply"
   MTLED_EDITOR_EXE="$<TARGET_FILE:nl_material_editor>"
   MTLED_REPO_SOURCE="${CMAKE_SOURCE_DIR}/"
 )

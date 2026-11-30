@@ -26,6 +26,7 @@
  */
 
 #include "viewport/scene_binding.h"
+#include "viewport/panoply_view.h"
 #include "viewport/preview_material.h"
 #include "viewport/viewport_core.h"
 
@@ -431,7 +432,37 @@ NL3D::CMaterial CSceneBinding::withTextureSet(const NL3D::CMaterial &material) c
 		if (texture && texture->isSelectable())
 			result.setTexture((uint8)stage, texture->buildNonSelectableVersion(m_TextureSet));
 	}
+	// the textures in the panoply colors chosen
+	if (m_Panoply)
+		m_Panoply->apply(result);
 	return result;
+}
+
+QStringList CSceneBinding::textureFiles() const
+{
+	QStringList files;
+	for (const QMap<TMaterialId, NL3D::CMaterial> *built : { &m_Built, &m_BuiltLightmap })
+	{
+		for (QMap<TMaterialId, NL3D::CMaterial>::const_iterator it = built->constBegin(); it != built->constEnd(); ++it)
+		{
+			for (uint stage = 0; stage < NL3D::IDRV_MAT_MAXTEXTURES; ++stage)
+			{
+				NL3D::ITexture *texture = it.value().getTexture((uint8)stage);
+				if (const CPreviewTextureFile *file = dynamic_cast<const CPreviewTextureFile *>(texture))
+					files << QString::fromUtf8(file->path().c_str());
+				else if (const CPreviewMultiTexture *multi = dynamic_cast<const CPreviewMultiTexture *>(texture))
+				{
+					for (uint i = 0; i < multi->entryCount(); ++i)
+					{
+						if (!multi->entryPath(i).empty())
+							files << QString::fromUtf8(multi->entryPath(i).c_str());
+					}
+				}
+			}
+		}
+	}
+	files.removeDuplicates();
+	return files;
 }
 
 void CSceneBinding::assign(TMaterialId id, const NL3D::CMaterial &material)
@@ -491,6 +522,7 @@ void CSceneBinding::buildMaterial(TMaterialId id)
 	}
 	m_Built[id] = material;
 	assign(id, material);
+	emit materialsBuilt();
 }
 
 void CSceneBinding::refreshMaterials()
@@ -882,6 +914,12 @@ void CSceneBinding::stopFlash()
 	m_Flash = 0;
 	if (m_Built.contains(id))
 		assign(id, m_Built[id]);
+}
+
+void CSceneBinding::refreshShownTextures()
+{
+	for (QMap<TMaterialId, NL3D::CMaterial>::const_iterator it = m_Built.constBegin(); it != m_Built.constEnd(); ++it)
+		assign(it.key(), it.value());
 }
 
 void CSceneBinding::setTextureSet(uint index)

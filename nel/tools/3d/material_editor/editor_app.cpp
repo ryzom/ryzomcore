@@ -46,6 +46,8 @@ CEditorApp::CEditorApp(CEditorSettings *settings, TViewportDriver driver, QObjec
 	m_Window.reset(new CMainWindow(settings, driver));
 	m_Window->setSession(m_Session.get());
 	m_Window->controller()->setProjectResolver(this);
+	// the panoply colors of the view: the panoply settings of the session's project
+	m_Window->controller()->setPanoplySource([this]() { return m_Documents->panoplySettings(); });
 	// settings that could not be used are said where they are seen, and logged (a program of the
 	// window system has no console for qWarning)
 	const QStringList settingProblems = settings->takeProblems();
