@@ -23,6 +23,7 @@ add_test_executable(nl_material_editor_doc_test
   ut_mtled_doc_scene_survey.test.cpp
   ut_mtled_doc_session.test.cpp
   ut_mtled_doc_sidecar.test.cpp
+  ut_mtled_doc_user_folders.test.cpp
   ut_mtled_doc_workspace.test.cpp
 )
 target_link_libraries(nl_material_editor_doc_test
@@ -69,4 +70,4 @@ ENDIF()
 IF(TARGET mesh_utils)
   target_compile_definitions(nl_material_editor_doc_test PRIVATE NL_MTLED_WITH_ASSIMP)
 ENDIF()
-set_tests_properties(nl_material_editor_doc_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;NL_REPORT_TOOL=0")
+set_tests_properties(nl_material_editor_doc_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;NL_REPORT_TOOL=0;NL_MTLED_USER_DIR=${CMAKE_CURRENT_BINARY_DIR}/user_folder")

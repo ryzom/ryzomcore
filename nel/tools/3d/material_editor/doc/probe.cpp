@@ -45,6 +45,7 @@
 
 #include "document.h"
 #include "session.h"
+#include "user_folders.h"
 
 #ifdef NL_MTLED_WITH_MAX
 #include "../../pipeline_max_export_common/max_load.h"
@@ -224,7 +225,8 @@ QString CProbe::workingFolder() const
 {
 	if (!m_WorkingFolder.isEmpty())
 		return m_WorkingFolder;
-	return QString::fromUtf8(NLMISC::CPath::getApplicationDirectory("NeL").c_str()) + "cache/probe/";
+	// a folder of its own, not the cache: the editor clears the cache, and what a child leaves there is to be read
+	return probeWorkingFolder();
 }
 
 bool CProbe::cachedResult(const QString &file, SProbeResult &result) const

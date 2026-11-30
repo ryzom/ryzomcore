@@ -1799,8 +1799,8 @@ bool CAssimpBackend::saveSidecarOnly(const CDocument &document, QString &error)
 
 	// Written beside the sidecar, read back by the shape process's loader and by the editor's reader,
 	// and only then put in its place
-	std::string temp;
-	if (!writeTempBeside(m_SidecarPath, text, temp, err))
+	CTempBeside written;
+	if (!written.write(m_SidecarPath, text, err))
 	{
 		error = fromUtf8(err);
 		return false;
@@ -1809,7 +1809,7 @@ bool CAssimpBackend::saveSidecarOnly(const CDocument &document, QString &error)
 	{
 		TMaterialMap loaded;
 		NLPIPELINE::CToolLogger logger;
-		std::vector<std::string> paths(1, temp);
+		std::vector<std::string> paths(1, written.name());
 		if (!loadMaterialSidecars(paths, loaded, logger, m_Path))
 		{
 			mismatch = "the shape process's loader refuses the written sidecar";
@@ -1893,11 +1893,11 @@ bool CAssimpBackend::saveSidecarOnly(const CDocument &document, QString &error)
 	}
 	if (!mismatch.isEmpty())
 	{
-		NLMISC::CFile::deleteFile(temp);
+		written.discard();
 		error = QString("The sidecar was not saved: %1. '%2' is as before.").arg(mismatch, fromUtf8(m_SidecarPath));
 		return false;
 	}
-	if (!replaceWithTemp(m_SidecarPath, temp, err))
+	if (!written.replace(err))
 	{
 		error = fromUtf8(err);
 		return false;
@@ -2336,30 +2336,27 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 	// Written beside, then in place: the model first, then the sidecar; a step that fails puts back what
 	// the steps before it changed
 	const SFileStamp modelStamp = SFileStamp::of(model);
-	std::string modelTemp, sidecarTemp;
-	if (modelChanged && !writeTempBeside(m_Path, newModel, modelTemp, err))
+	// the temporary files go with these objects when a step fails
+	CTempBeside modelTemp, sidecarTemp;
+	if (modelChanged && !modelTemp.write(m_Path, newModel, err))
 	{
 		error = fromUtf8(err);
 		return false;
 	}
-	if (sidecarChanged && !deleteSidecar && !writeTempBeside(m_SidecarPath, sidecarText, sidecarTemp, err))
+	if (sidecarChanged && !deleteSidecar && !sidecarTemp.write(m_SidecarPath, sidecarText, err))
 	{
-		if (!modelTemp.empty())
-			NLMISC::CFile::deleteFile(modelTemp);
 		error = fromUtf8(err);
 		return false;
 	}
-	if (modelChanged && !replaceWithTemp(m_Path, modelTemp, err))
+	if (modelChanged && !modelTemp.replace(err))
 	{
-		if (!sidecarTemp.empty())
-			NLMISC::CFile::deleteFile(sidecarTemp);
 		error = fromUtf8(err);
 		return false;
 	}
 	std::string restoreError;
 	if (sidecarChanged)
 	{
-		const bool done = deleteSidecar ? NLMISC::CFile::deleteFile(m_SidecarPath) : replaceWithTemp(m_SidecarPath, sidecarTemp, err);
+		const bool done = deleteSidecar ? NLMISC::CFile::deleteFile(m_SidecarPath) : sidecarTemp.replace(err);
 		if (!done)
 		{
 			const bool restored = !modelChanged || putBack(m_Path, true, m_ModelBytes, modelStamp, restoreError);

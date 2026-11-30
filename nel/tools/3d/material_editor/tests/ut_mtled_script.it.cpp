@@ -59,6 +59,8 @@ SRun runEditor(const CScratchDir &scratch, const QStringList &commands, const QS
 	QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
 	environment.insert("QT_QPA_PLATFORM", "offscreen");
 	environment.insert("NL_REPORT_TOOL", "0");
+	// the log and the caches of the run in its scratch folder
+	environment.insert("NL_MTLED_USER_DIR", scratch.filePath("user"));
 	if (!scaleFactor.isEmpty())
 		environment.insert("QT_SCALE_FACTOR", scaleFactor);
 	process.setProcessEnvironment(environment);
@@ -131,6 +133,33 @@ void checkSketchLayout(const SRun &run)
 }
 
 } // namespace
+
+/// A script run writes nothing into the user's own folders: without a folder named for its settings, log and caches it
+/// does not start.
+TEST(CUTMtledScript, aScriptRunNeedsAFolderForItsFiles)
+{
+	CScratchDir scratch;
+	const QString script = scratch.filePath("script.txt");
+	QFile file(script);
+	ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+	file.write("quit");
+	file.close();
+	QProcess process;
+	QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+	environment.insert("QT_QPA_PLATFORM", "offscreen");
+	environment.insert("NL_REPORT_TOOL", "0");
+	environment.remove("NL_MTLED_USER_DIR");
+	process.setProcessEnvironment(environment);
+	process.setWorkingDirectory(scratch.path());
+	process.start(MTLED_EDITOR_EXE, QStringList() << "--offscreen"
+	                                              << "--settings" << scratch.filePath("settings.ini") << "--script" << script);
+	ASSERT_TRUE(process.waitForStarted(30000));
+	ASSERT_TRUE(process.waitForFinished(60000));
+	EXPECT_EQ(process.exitCode(), 1);
+	const QString errors = QString::fromUtf8(process.readAllStandardError());
+	EXPECT_TRUE(errors.contains("NL_MTLED_USER_DIR")) << errors.toStdString();
+	EXPECT_FALSE(QFileInfo::exists(scratch.filePath("settings.ini")));
+}
 
 TEST(CUTMtledScript, openSelectResizeQuit)
 {

@@ -43,6 +43,7 @@
 #include <QUrl>
 
 #include "ui/session_controller.h"
+#include "doc/user_folders.h"
 #include "editor_settings.h"
 #include "ui/lighting_controller.h"
 #include "ui/main_window.h"
@@ -1471,10 +1472,8 @@ bool CSessionController::chooseTexture(QWidget *parent, const QString &title, co
 	const int size = qRound(NLMTLUI::CThumbnailCache::DefaultSize * qMax<qreal>(1.0, m_Window->devicePixelRatioF()));
 	if (!m_Thumbnails || m_Thumbnails->thumbnailSize() != size)
 	{
-		// the 2016 rule: the per-user NeL application directory
-		const QString cache = m_ThumbnailFolder.isNull()
-		    ? QString::fromUtf8(NLMISC::CPath::getApplicationDirectory("NeL").c_str()) + "cache/thumbnails/"
-		    : m_ThumbnailFolder;
+		// the per-user folder of the editor (NLMTLDOC::thumbnailCacheFolder), which does not roam with the profile
+		const QString cache = m_ThumbnailFolder.isNull() ? NLMTLDOC::thumbnailCacheFolder() : m_ThumbnailFolder;
 		m_Thumbnails.reset(new NLMTLUI::CThumbnailCache(cache, size));
 		connect(m_Thumbnails.get(), &NLMTLUI::CThumbnailCache::cacheError, m_Window, [this](const QString &text) { m_Window->showError(text); });
 	}

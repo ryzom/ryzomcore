@@ -49,4 +49,4 @@ FOREACH(DRIVER nel_drv_opengl_win nel_drv_opengl3_win nel_drv_direct3d_win nel_d
     add_dependencies(nl_material_editor_ctrl_test ${DRIVER})
   ENDIF()
 ENDFOREACH()
-set_tests_properties(nl_material_editor_ctrl_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;NL_REPORT_TOOL=0")
+set_tests_properties(nl_material_editor_ctrl_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;NL_REPORT_TOOL=0;NL_MTLED_USER_DIR=${CMAKE_CURRENT_BINARY_DIR}/user_folder")

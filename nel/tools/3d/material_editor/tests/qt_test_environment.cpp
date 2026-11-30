@@ -44,6 +44,10 @@ class CQtEnvironment : public ::testing::Environment
 public:
 	void SetUp() override
 	{
+		// the per-user files of the editor (settings, log, caches) go to the scratch folder the test run names
+		if (qEnvironmentVariableIsEmpty("NL_MTLED_USER_DIR"))
+			FAIL() << "NL_MTLED_USER_DIR is not set: the tests keep the per-user files of the editor (settings, log, caches) in a scratch "
+			          "folder, never in the user's own. Run them through ctest, which sets it, or set it to a scratch folder.";
 		qputenv("QT_QPA_PLATFORM", "offscreen");
 		qputenv("NL_REPORT_TOOL", "0");
 #ifdef Q_OS_WIN

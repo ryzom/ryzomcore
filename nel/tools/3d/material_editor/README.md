@@ -19,7 +19,7 @@ Material script. The panels and the view work on the interfaces of
 | `project.*` | `CProject`: the project of a file (`ofFile`: the nearest folder above it with `.nel`) or the one the command line states (`stated`), its graphics folder, the files it admits |
 | `editor_settings.*` | `CEditorSettings` over a `QSettings` (`"Ryzom Core"`, `"nl_material_editor"`) |
 | `theme.*`, `icons.*` | Fusion with the light, dark and system palettes; icons painted from code |
-| `app_log.*` | the log file in the per-user NeL application directory |
+| `app_log.*` | the log file in the editor's per-user folder (`doc/user_folders.h`) |
 | `script_runner.*` | `--script`: commands on the real window without showing it |
 | `doc/` | the documents: `CSession` (open files, project paths, the probe), `CDocument` (material tree, shapes, undo stack, saving), the backends `CMaxBackend` (`.max` through the shape exporter's code) and `CAssimpBackend` (generic models and their sidecar, `sidecar.*`), the probe child (`probe.*`), the water preview (`water_preview.*`); library `nl_material_editor_doc` |
 | `ui/` | `CMainWindow` (the menus, the start page, File > Open and Open Recent, drops), `CPanelFrame`, the Scene panel (`CScenePanel`, `CSceneTreeView`, `CSceneTreeModel`), the Materials panel (`CMaterialsPanel`, `CSampleGridView`, `CSampleSlotDelegate`, `CMaterialListModel`), the Material panel (`CMaterialPanel`, `CMaterialRollouts`), the Multi/Sub-Object panel (`CMultiSubPanel`), the samples (`CSampleCache`), the scene in the window (`CSessionController`: opening, the selection, the assignments, saving), the binding to `doc/` (`document_binding.*`), the file types (`model_formats`), the Lighting panel (`CLightingPanel` in its `CLightingPopup`) and the lighting state it edits (`CLightingController`) |
@@ -91,13 +91,28 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
   driver is not switched at run time).
 - `--script` and `--offscreen` are for tests: the window is the real one, never shown; the view
   draws into a hidden native window. `--settings` keeps the settings in an ini file instead of the
-  user's store. The commands are listed in `script_runner.h`.
+  user's store. A script run needs `NL_MTLED_USER_DIR` (see Per-user files), so that it writes
+  nothing into the user's own folders. The commands are listed in `script_runner.h`.
 - `--probe <file>` is the child process that loads a file for the editor (`doc/probe.h`): it loads
   and builds the file as the document backends do, without a window or a driver, prints one
   `PROBE` line (ok, or failed with the reason) and exits with 0 or 1; a file the libraries stop on
   ends it with their exit code. The editor reads the result before it loads the file itself, so a
   file that would stop the editor fails to open with the reason instead.
 - `--ctrl-listen` and `--ctrl-trusted`: the control endpoint (see Control endpoint).
+- Per-user files (`doc/user_folders.h`): the log (`nl_material_editor.log`), the probe results
+  (`cache/probe/`), the thumbnails of Select Texture (`cache/thumbnails/`) and the current folder
+  of the probe children (`nl_material_editor_probe/`, where what the libraries write when they stop
+  lands) are in the local per-user NeL application directory
+  (`CPath::getApplicationDirectory("NeL", true)`, on Windows the local application data, which does
+  not roam with the profile); the settings are in the user's store (the registry on Windows).
+  `NL_MTLED_USER_DIR` names one absolute folder for all of them, the settings included
+  (`nl_material_editor.ini`, unless `--settings` names a file); a folder that is not absolute stops
+  the start with the reason. The tests set it to a scratch folder (ctest does; a test program run
+  without it fails at once). At each start the caches keep their bounds: the files older than 90
+  days go, then the oldest until the probe cache is at most 64 MiB and the thumbnails 512 MiB (only
+  the cache's own files; the log says what went). The log is kept as NeL's file displayer keeps the
+  client's: appended to, moved to `nl_material_editor000.log` (001, ...) past 5 MB, and those
+  removed at the next start.
 - `--write-icon <dir>` writes the application icon at the sizes of the `.ico`. The `.ico` is packed
   from them with Pillow (the externals' Python):
   `Image.open("nl_material_editor_256.png").save("nl_material_editor.ico", sizes=[(16,16), (20,20), (24,24), (32,32), (40,40), (48,48), (64,64), (128,128), (256,256)])`.
@@ -122,7 +137,7 @@ Multi/Sub-Object panel, the right the Material panel.
 | Multi Bitmap | The Additionnal bitmaps rollout of a slot that holds a Multi Bitmap: the files of ID 1 to 8, each with Get (the Select Texture dialog) and View; a texture file dropped on the field of an ID sets that ID with the checks of Get. |
 | Multi/Sub-Object | The slots with their stored material ids and on/off switches, under the view when the current material is a Multi/Sub-Object or one of its sub-materials. The number of slots, their order and the switches are not editable: in a `.max` file they change with new objects of the scene, which the editor does not write; a generic model has no Multi/Sub-Object. |
 | View | `CSceneBinding`: the document's nodes, live materials, texture sets (the toolbar's Texture set counts from 1, as the IDs of the Multi Bitmap rollout and the set macros of the script: set 1 shows ID 1; the document, the files and `view.texture_set` use the engine's index from 0), the flash of the selection (View > Highlight Selection; the animation of the nodes it flashes holds still while it lasts, so that the tint shows while the animation plays). View > Play Animation plays the default animations of the nodes, texture matrix tracks included, as the game does; a generic model's tracks are kept, not played (the game does not play them either). The animations are taken from the document once per load (a `.max` file's are read by its load, in its thread, and again by a save), and a node that shows another instance (a rebuild, a lightmapped shape) gets its animation bound to it again: playing never waits for a load or a lightmap calculation. Water shapes are built again from the edited parameters, so water edits show; the exporter's output is unchanged. View > Grid (G in the view; checkable, kept by the settings) shows the grid. |
-| Saving | Save and Revert act on the scene, disabled with the reason as tooltip; unsaved edits are marked in the title bar; closing the window, or another file in place of the scene, asks about them (Save, Discard, Cancel). A file changed on disk shows a bar at the top of the Material panel (Reload, Overwrite), and so does a file opened read-only because it was read-only on disk, for no other reason, once it can be written (`CDocument::writableAgain`, `SLoadResult::ReadOnlyOnDisk`: Reload alone, which opens it for editing; the window looks when it gets the focus back). Revert and Reload load in the background as an open does, into a new backend: the scene stays shown, read-only, until the new load replaces it; a file that no longer loads leaves no scene, as a file that failed to open. What a save kept as it was, or could not keep in step, is listed under the Material panel's title and in the status bar (`IBackend::saveNotes`). A sidecar keeps what the editor does not own (other glTF members, foreign keys of an entry) through a save; a read-only sidecar is not replaced; a damaged one makes the model read-only. |
+| Saving | Save and Revert act on the scene, disabled with the reason as tooltip; unsaved edits are marked in the title bar; closing the window, or another file in place of the scene, asks about them (Save, Discard, Cancel). A file changed on disk shows a bar at the top of the Material panel (Reload, Overwrite), and so does a file opened read-only because it was read-only on disk, for no other reason, once it can be written (`CDocument::writableAgain`, `SLoadResult::ReadOnlyOnDisk`: Reload alone, which opens it for editing; the window looks when it gets the focus back). Revert and Reload load in the background as an open does, into a new backend: the scene stays shown, read-only, until the new load replaces it; a file that no longer loads leaves no scene, as a file that failed to open. What a save kept as it was, or could not keep in step, is listed under the Material panel's title and in the status bar (`IBackend::saveNotes`). A sidecar keeps what the editor does not own (other glTF members, foreign keys of an entry) through a save; a read-only sidecar is not replaced; a damaged one makes the model read-only. A file is written beside the one it replaces (`<file>.savingN`), flushed to the disk, then put in its place; a save that stops at any step removes it (`CTempBeside`). One that a save left behind (the editor or the system stopped), `<file>.savingN` or the `.max` save's `<file>.tmpN`, is said at each load of the model, with the advice to compare it with the file and remove it; the editor never removes it. |
 | NeL data | The header of the Material panel has the selector "NeL data: in file / sidecar" of the scene (`IEditorDocument::storageState`, over the backend's `IBackend::metadataStorage` and `setMetadataStorage`; a `.max` file has no choice). A glTF saves where its data is: in its own material extras, in the sidecar, or, with both, in the sidecar (which overrides the file; a note says so); with neither, where the setting says (`CEditorSettings::nelDataInFile`, the last choice, the sidecar by default). Switching is one undo step; the next save writes the data to the new place and takes it out of the old one (a sidecar left with nothing but an empty shell is removed, one with other content keeps it). A save into the file replaces only the extras of the written materials (`NLGLTF::CGltfExtrasPatch`); every other byte, the buffers and a `.glb`'s binary chunk stay. Another format keeps its data in the sidecar (the selector disabled, with the reason). A glTF of the `.max` converter keeps it in the file (its exact route reads no sidecar); the materials of its lightmapped shapes are read-only. |
 | Settings | The layout of the window, the recent files, the folder of File > Open, the open sections of the Materials panel, the kinds and Meshes Only of the Scene panel, the view options and the lighting. The keys of the window with the Browse and Models panels (the folders of each project, the recent project roots, the left column of three panes) are dropped when the settings are read (`CEditorSettings::dropObsolete`). |
 | Errors | `showError(text)` keeps a message in the status bar (and the log) until dismissed; `showHint(text)` is a passing message. |
@@ -464,8 +479,8 @@ the endpoint, `call_method` calls the methods, and the pictures come back as ima
 automated work run with `--offscreen`: the window is the real one on Qt's offscreen platform and the view
 draws into a native window that is never shown (Windows; elsewhere the view says that it has no window
 to draw into, and the pictures of the view are refused with that reason), so nothing appears on the
-desktop. `--settings` keeps their settings out of the user's store; the log and the caches go to the
-per-user NeL application directory, as for every run of the editor.
+desktop. `--settings` keeps their settings out of the user's store, and `NL_MTLED_USER_DIR` in the
+environment of the entry puts the log and the caches in a folder of their own as well (Per-user files).
 
 ```json
 {

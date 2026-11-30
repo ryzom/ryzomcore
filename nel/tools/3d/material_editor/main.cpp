@@ -37,6 +37,7 @@
 #include "ctrl/editor_ctrl.h"
 #include "doc/probe.h"
 #include "doc/session.h"
+#include "doc/user_folders.h"
 #include "editor_app.h"
 #include "editor_settings.h"
 #include "icons.h"
@@ -98,6 +99,33 @@ int writeIcons(const QString &directory)
 		}
 	}
 	return 0;
+}
+
+/// The caches keep their bounds: what is too old, then the oldest past their size, go at each start (in the log).
+void evictCaches()
+{
+	const QDateTime now = QDateTime::currentDateTime();
+	const struct
+	{
+		const char *Name;
+		QString Folder;
+		QRegularExpression Names;
+		qint64 Bytes;
+	} caches[] = {
+		{ "probe cache", NLMTLDOC::probeCacheFolder(), NLMTLDOC::probeCacheNames(), NLMTLDOC::ProbeCacheBytes },
+		{ "thumbnail cache", NLMTLDOC::thumbnailCacheFolder(), NLMTLDOC::thumbnailCacheNames(), NLMTLDOC::ThumbnailCacheBytes },
+	};
+	for (const auto &cache : caches)
+	{
+		const NLMTLDOC::SCacheEviction done = NLMTLDOC::evictCache(cache.Folder, cache.Names, cache.Bytes, NLMTLDOC::CacheFileDays, now);
+		if (done.Removed)
+			nlinfo("Material editor: the %s '%s' let go of %d files (%lld bytes) older than %d days or past %lld bytes; %d files (%lld bytes) stay",
+			    cache.Name, cache.Folder.toUtf8().constData(), done.Removed, (long long)done.RemovedBytes, NLMTLDOC::CacheFileDays,
+			    (long long)cache.Bytes, done.Kept, (long long)done.KeptBytes);
+		for (const QString &file : done.Errors)
+			nlwarning("Material editor: the %s file '%s' cannot be removed; the cache stays larger than its bound until it can", cache.Name,
+			    file.toUtf8().constData());
+	}
 }
 
 } // namespace
@@ -172,13 +200,31 @@ int main(int argc, char *argv[])
 		return NLMTLDOC::runProbeMode(commandLine.Probe, project.root(), project.graphics(), commandLine.ProbeAllNodes);
 	}
 
+	// the per-user files (settings, log, caches): a folder named for all of them must be one, and a script run writes
+	// none of them into the user's own folders
+	QString userError;
+	if (NLMTLDOC::userFolderNamed() && NLMTLDOC::userFolder(&userError).isEmpty())
+	{
+		printLine(stderr, userError);
+		return 1;
+	}
+	if (!commandLine.Script.isEmpty() && !NLMTLDOC::userFolderNamed())
+	{
+		printLine(stderr, QString("A script run keeps its settings, log and caches out of the user's own folders: set %1 to the folder for them "
+		                          "(a scratch folder), then run the script again.")
+		                      .arg(NLMTLDOC::UserFolderVariable));
+		return 1;
+	}
+
 	std::string logPath;
 	std::string logError;
 	const bool logged = setupApplicationLog(logPath, logError);
+	evictCaches();
 
 	applyStyle();
-	QSettings *store = commandLine.Settings.isEmpty() ? CEditorSettings::createUserStore(&app)
-	                                                  : new QSettings(commandLine.Settings, QSettings::IniFormat, &app);
+	// the settings: the file of the command line, else the file of the named folder, else the user's own store
+	const QString settingsFile = !commandLine.Settings.isEmpty() ? commandLine.Settings : NLMTLDOC::userSettingsFile();
+	QSettings *store = settingsFile.isEmpty() ? CEditorSettings::createUserStore(&app) : new QSettings(settingsFile, QSettings::IniFormat, &app);
 	CEditorSettings settings(store);
 	applyTheme(settings.theme());
 
@@ -189,8 +235,8 @@ int main(int argc, char *argv[])
 	// the models open in this run, through the document model and its loaders
 	CEditorApp editor(&settings, driver);
 	CMainWindow &window = *editor.window();
-	// the probe results are kept beside the thumbnails, in the per-user NeL application directory
-	editor.documents()->setProbeCacheFolder(QString::fromUtf8(NLMISC::CPath::getApplicationDirectory("NeL").c_str()) + "cache/probe/");
+	// the probe results are kept beside the thumbnails, in the editor's per-user folder
+	editor.documents()->setProbeCacheFolder(NLMTLDOC::probeCacheFolder());
 	// without native windows (--offscreen) the view draws into a window that is never shown, so that
 	// a script can look at its frames
 	if (commandLine.Offscreen)

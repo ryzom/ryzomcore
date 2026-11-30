@@ -26,6 +26,8 @@ SET(NL_MATERIAL_EDITOR_DOC_SOURCES
   sidecar.h
   texture_resolver.cpp
   texture_resolver.h
+  user_folders.cpp
+  user_folders.h
   water_preview.cpp
   water_preview.h
   workspace.cpp

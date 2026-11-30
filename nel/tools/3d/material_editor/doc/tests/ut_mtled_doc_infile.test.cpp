@@ -28,6 +28,7 @@
  */
 
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QString>
 #include <QStringList>
@@ -577,6 +578,48 @@ TEST_F(CUTMtledDocInFile, TheFileChangedOnDisk)
 	EXPECT_EQ(SaveFailed, doc->save(SaveOverwrite, &error));
 	EXPECT_TRUE(error.contains("changed on disk")) << error.toStdString();
 	EXPECT_EQ(other, fileText(model));
+}
+
+/// A file an earlier save left beside the model is said at the load and stays; a save that stops at its replace leaves
+/// no temporary file behind.
+TEST_F(CUTMtledDocInFile, TheTemporaryFilesOfASave)
+{
+	CPreferredStorage preferred(true);
+	const std::string model = m_Project.write("props/temporary.gltf", twoMaterialGltf());
+	const std::string left = m_Project.write("props/temporary.gltf.saving3", "an earlier save");
+	const std::string leftMax = m_Project.write("props/temporary.gltf.tmp0", "an earlier save of another kind");
+	m_Project.write("props/temporary.gltf.savings", "no save's");
+	CSession session;
+	CDocument *doc = open(session, model);
+	ASSERT_TRUE(doc && doc->isLoaded());
+	QStringList said;
+	for (const SProblem &problem : doc->messages())
+	{
+		if (problem.Text.contains("did not end"))
+			said << problem.Text;
+	}
+	ASSERT_EQ(2, said.size()) << said.join('\n').toStdString();
+	EXPECT_TRUE(said.join('\n').contains("temporary.gltf.saving3")) << said.join('\n').toStdString();
+	EXPECT_TRUE(said.join('\n').contains("temporary.gltf.tmp0")) << said.join('\n').toStdString();
+	EXPECT_TRUE(NLMISC::CFile::fileExists(left));
+	EXPECT_TRUE(NLMISC::CFile::fileExists(leftMax));
+	const QDir folder(QFileInfo(QString::fromStdString(model)).absolutePath());
+	const QStringList before = folder.entryList(QStringList() << "temporary.gltf.*", QDir::Files, QDir::Name);
+#ifdef Q_OS_WIN
+	// a file held open by another program cannot be replaced: the save stops there, its temporary file goes
+	ASSERT_TRUE(doc->setParam(named(doc, "Red"), CParamKey(P_bTwoSided), CParamValue::fromBool(true)));
+	{
+		QFile held(QString::fromStdString(model));
+		ASSERT_TRUE(held.open(QIODevice::ReadOnly));
+		QString error;
+		EXPECT_EQ(SaveFailed, doc->save(SaveIfUnchangedOnDisk, &error));
+		EXPECT_TRUE(error.contains("Cannot replace")) << error.toStdString();
+	}
+	EXPECT_EQ(before, folder.entryList(QStringList() << "temporary.gltf.*", QDir::Files, QDir::Name));
+	QString error;
+	EXPECT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+#endif
+	EXPECT_EQ(before, folder.entryList(QStringList() << "temporary.gltf.*", QDir::Files, QDir::Name));
 }
 
 TEST_F(CUTMtledDocInFile, DamagedDataOpensReadOnly)

@@ -1958,6 +1958,18 @@ void CDocument::takeLoadResult(SLoadResult &result)
 	m_ReadOnlyOnDisk = !m_ReadOnlyReason.isEmpty() && result.ReadOnlyOnDisk;
 	if (!result.SidecarPath.isEmpty())
 		m_SidecarPath = result.SidecarPath;
+	// what a save that did not end left beside the files of the model: said at each load, and left to the user
+	for (const QString &file : { m_Path, m_SidecarPath })
+	{
+		if (file.isEmpty())
+			continue;
+		const std::vector<std::string> left = leftSaveFiles(toUtf8(file));
+		for (const std::string &one : left)
+			m_Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+			    QString("'%1' is left from a save of '%2' that did not end, and the editor does not read it: compare it with the file, "
+			            "then remove it.")
+			        .arg(QDir::toNativeSeparators(fromUtf8(one)), QDir::toNativeSeparators(file))));
+	}
 	// The stamps of the files as they were before the backend read them: a change while the load runs
 	// is a change since the load (the next save sees it), not taken for what was read
 	m_Stamps.clear();

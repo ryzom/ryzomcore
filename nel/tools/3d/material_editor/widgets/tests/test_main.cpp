@@ -53,6 +53,10 @@ public:
 		m_Context = new NLMISC::CApplicationContext;
 		// the NeL log goes to the console of the test and to no file: a test run leaves nothing in the folder it started in
 		NLMISC::createDebug(nullptr, false, false);
+		// the per-user files of the editor (settings, log, caches) go to the scratch folder the test run names
+		if (qEnvironmentVariableIsEmpty("NL_MTLED_USER_DIR"))
+			FAIL() << "NL_MTLED_USER_DIR is not set: the tests keep the per-user files of the editor (settings, log, caches) in a scratch "
+			          "folder, never in the user's own. Run them through ctest, which sets it, or set it to a scratch folder.";
 		qputenv("QT_QPA_PLATFORM", "offscreen");
 #ifdef Q_OS_WIN
 		// the offscreen platform has no fonts of its own: without a font folder every text is empty boxes and the
