@@ -385,6 +385,22 @@ public:
 	}
 	//@}
 
+	/// Save As glTF of a model this backend writes as a glTF itself (a glTF or a .glb: a copy of it): the model at target
+	/// (absolute, '/' separators, the format of the model's file) with the NeL data of its materials in their own extras,
+	/// as a save into the model file writes it (the edited materials, the entries of the sidecar, the data the file holds),
+	/// and the materials of the primitives as the document assigns them. The model file, its sidecar and the backend stay
+	/// as they are. written receives the files written (target first), notes what to know about the copy. False, with the
+	/// reason, when nothing was written. The default refuses.
+	virtual bool writeGltfCopy(const CDocument &document, const QString &target, QStringList &written, QStringList &notes, QString &error)
+	{
+		(void)document;
+		(void)target;
+		written.clear();
+		notes.clear();
+		error = "This kind of model is not written as a glTF by the editor.";
+		return false;
+	}
+
 	/// The lightmap scene of the document for the lightmap preview (ILightmapSceneSource), with self the
 	/// document's ownership of this backend, which the source keeps while it collects. NULL with the reason
 	/// when the model gives none (a kind of file that carries no lightmap scene, nothing loaded).

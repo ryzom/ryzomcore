@@ -28,6 +28,7 @@
 #include "model_file_access.h"
 
 #include <QDateTime>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 
@@ -50,6 +51,7 @@
 #include <set>
 
 #include "document.h"
+#include "gltf_files.h"
 #include "param_diff.h"
 
 #include "../../mesh_utils/material_sidecar.h"
@@ -75,6 +77,18 @@ bool setModificationTime(const QString &path, qint64 msecs)
 	if (!file.open(QIODevice::ReadWrite))
 		return false;
 	return file.setFileTime(QDateTime::fromMSecsSinceEpoch(msecs), QFileDevice::FileModificationTime);
+}
+
+/// Two paths name the same file, as the system compares them.
+bool samePathAs(const QString &a, const QString &b)
+{
+	const QString x = QDir::cleanPath(QDir::fromNativeSeparators(a));
+	const QString y = QDir::cleanPath(QDir::fromNativeSeparators(b));
+#ifdef Q_OS_WIN
+	return x.compare(y, Qt::CaseInsensitive) == 0;
+#else
+	return x == y;
+#endif
 }
 
 CColorF colorFrom8(NLMISC::CRGBA c)
@@ -228,9 +242,9 @@ public:
 	}
 	std::string limits() const override
 	{
-		return "The lightmap scene the .max converter stored in the file, as the .max file was when it was converted: its materials are read-only here "
-		       "(edit them in the .max file), and its lights are the .max file's lightmap lights, which the File set lists only when the converter "
-		       "also wrote them as glTF lights.";
+		return "The lightmap scene stored in this glTF when it was saved from its .max file: its materials are read-only here (edit them in the "
+		       ".max file), and its lights are the .max file's lightmap lights, which the File set lists only when they were also saved as glTF "
+		       "lights.";
 	}
 };
 
@@ -435,9 +449,9 @@ std::unique_ptr<ILightmapSceneSource> CAssimpBackend::lightmapSceneSource(const 
 	if (!m_NelSource || m_LightmapMaterials.empty())
 	{
 		reason = m_NelSource
-		    ? QString("This glTF of the .max converter carries no lightmap scene: its .max file has no lightmap receiver.")
+		    ? QString("This glTF, saved from a .max file, carries no lightmap scene: its .max file has no lightmap receiver.")
 		    : QString("A model file carries no lightmap scene: nothing in it says which surfaces take lightmaps, from which UV set, or "
-		              "with which lights and groups. Lightmaps are shown for .max files and for the glTF files of the .max converter: "
+		              "with which lights and groups. Lightmaps are shown for .max files and for the glTF files saved from them: "
 		              "open the .max file for its lightmaps.");
 		return std::unique_ptr<ILightmapSceneSource>();
 	}
@@ -458,8 +472,8 @@ bool CAssimpBackend::canStoreIn(TStorage s, QString *reason) const
 		why = QString("Only a glTF model (.gltf, .glb) can hold its NeL data itself: '%1' keeps it in its sidecar '%2'.")
 		          .arg(fileNameOf(m_Path), fileNameOf(m_SidecarPath));
 	else if (s == StorageSidecar && m_NelSource)
-		why = "This glTF was written by the .max converter: its export reads the NeL "
-		      "data in the file itself, never a sidecar.";
+		why = "This glTF was saved from a .max file: its export reads the NeL data "
+		      "in the file itself, never a sidecar.";
 	else if (s == StorageModelFile && !m_FileUnwritable.empty())
 		why = QString("The editor cannot write into the model file (%1): its NeL data stays in the sidecar.").arg(fromUtf8(m_FileUnwritable));
 	else if (s != m_Storage)
@@ -773,11 +787,11 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 		// Written by the .max converter: its own materials array holds the built materials, the exact
 		// route of the shape process reads them and no sidecar
 		result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad,
-		    "This glTF was written by the .max converter: its export reads the NeL data in the "
+		    "This glTF was saved from a .max file: its export reads the NeL data in the "
 		    "file itself. Edits are saved into the file."));
 		if (QFileInfo::exists(result.SidecarPath))
 			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
-			    QString("The sidecar '%1' is not used: the export of a glTF of the .max converter reads no sidecar.").arg(result.SidecarPath),
+			    QString("The sidecar '%1' is not used: the export of a glTF saved from a .max file reads no sidecar.").arg(result.SidecarPath),
 			    "Move its content into the file, or remove it."));
 	}
 	else
@@ -954,9 +968,9 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 				node.setReadOnlyReason("The parameters of the material's NeL data do not build (see the problems): repair its entry in the sidecar "
 				                       "or in the model file.");
 			else if (m_NelSource && mi.FileIndex >= 0 && m_LightmapMaterials.count((uint)mi.FileIndex))
-				node.setReadOnlyReason("The lightmapper builds the shape of this material from the lightmap scene the .max converter stored in the "
-				                       "file (asset.extras.nel_lmscene), which holds the material as it was converted: an edit would not reach the "
-				                       "lightmapped shape. Edit the material in the .max file and convert it again.");
+				node.setReadOnlyReason("The lightmapper builds the shape of this material from the lightmap scene stored in the file when it was "
+				                       "saved from its .max file (asset.extras.nel_lmscene), which holds the material as it was then: an edit would not "
+				                       "reach the lightmapped shape. Edit the material in the .max file and save it as glTF again.");
 			boundNames.insert(mi.Name);
 		}
 		if (mi.HasName && !mi.Used)
@@ -1121,7 +1135,7 @@ void CAssimpBackend::readSceneNodes(const CMeshUtilsScene &scene, SLoadResult &r
 		if (!NLGLTF::gltfJsonText(m_ModelBytes, json, err) || !root.parse(json, &err))
 		{
 			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
-			    QString("The nodes of the file cannot be read for what the .max converter says of them (%1): the scene tree does not show it.")
+			    QString("The nodes of the file cannot be read for what the .max file they were saved from says of them (%1): the scene tree does not show it.")
 			        .arg(fromUtf8(err))));
 		}
 		else
@@ -1235,9 +1249,9 @@ bool CAssimpBackend::canAssignMaterial(const CDocument &document, TSceneNodeId n
 		why = QString("The materials of the primitives of a model of this format are a part of the model file, which the editor writes only for glTF "
 		              "models: assign the material in the modelling tool and export again.");
 	else if (m_NelSource)
-		why = "This glTF was written by the .max converter, whose meshes were built with their materials (the vertex colors, the UV channels "
-		      "of the texture stages, the vertex format, the lightmaps): another material needs a new conversion. "
-		      "Assign it in the .max file and convert it again.";
+		why = "This glTF was saved from a .max file, its meshes built with their materials (the vertex colors, the UV channels of the "
+		      "texture stages, the vertex format, the lightmaps): another material needs a new glTF. "
+		      "Assign it in the .max file and save it as glTF again.";
 	else if (!m_FileUnwritable.empty())
 		why = QString("The editor cannot write into the file (%1).").arg(fromUtf8(m_FileUnwritable));
 	else if (!QFileInfo(fromUtf8(m_Path)).isWritable())
@@ -1420,7 +1434,7 @@ bool defaultPlacement(const CTextureSlot &slot)
 
 QString CAssimpBackend::meshRemedy() const
 {
-	return m_NelSource ? QString("This is part of the mesh the .max converter stored in this glTF: change it in the .max file and convert it again.")
+	return m_NelSource ? QString("This is part of the mesh stored in this glTF when it was saved from its .max file: change it in the .max file and save it as glTF again.")
 	                   : QString("This is part of the mesh, which the export builds from the model file and not from its NeL data: change it in "
 	                             "the modelling tool and export again.");
 }
@@ -1456,7 +1470,7 @@ QString CAssimpBackend::meshSideReason(const CMaterialParams &params, const CPar
 			break;
 		case P_bExportTextureMatrix:
 			if (m_NelSource)
-				what = "Whether the texture matrix is exported decided whether the .max converter baked the placements into the UVs of the mesh";
+				what = "Whether the texture matrix is exported decided whether the placements were baked into the UVs of the mesh when the glTF was saved from its .max file";
 			break;
 		default:
 			break;
@@ -1487,8 +1501,8 @@ bool CAssimpBackend::canEditTrack(const CDocument &document, TNodeId id, uint sl
 	if (!m_NelSource)
 		return true;
 	if (reason)
-		*reason = "This glTF of the .max converter carries the animation the game plays as it was built (nel_anim): an edit of the keys does not "
-		          "build it again. Edit the animation in the .max file and convert it again.";
+		*reason = "This glTF, saved from a .max file, carries the animation the game plays as it was built (nel_anim): an edit of the keys does not "
+		          "build it again. Edit the animation in the .max file and save it as glTF again.";
 	return false;
 }
 
@@ -2003,7 +2017,9 @@ std::string compactOf(const std::string &json)
 
 bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error, bool primitivesOnly)
 {
-	const bool toFile = m_Storage == StorageModelFile;
+	// a copy (writeGltfCopy) takes the data into the file wherever it is now, and writes it at its target
+	const bool copy = !m_CopyTarget.empty();
+	const bool toFile = copy || m_Storage == StorageModelFile;
 	const QString model = fromUtf8(m_Path);
 	// The data is written into the file as it was loaded, never into another version of it
 	std::string onDisk;
@@ -2024,7 +2040,7 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 		error = QString("The editor cannot write into '%1' (%2).").arg(model, fromUtf8(m_FileUnwritable));
 		return false;
 	}
-	if (!QFileInfo(model).isWritable())
+	if (!copy && !QFileInfo(model).isWritable())
 	{
 		error = QString("'%1' is read-only: make it writable (or check it out), then save again.").arg(model);
 		return false;
@@ -2091,6 +2107,13 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 				std::vector<std::string> errors;
 				if (!buildForStorage(node->params(), built, errors))
 				{
+					if (copy)
+					{
+						error = QString("The material '%1' cannot be written into the copy: its parameters do not build (%2). Correct the material, then "
+						                "save again.")
+						            .arg(node->name(), fromUtf8(errors.empty() ? std::string() : errors[0]));
+						return false;
+					}
 					m_SaveNotes << QString("The material '%1' was not written: its parameters do not build (%2). Its NeL data is kept as it was.")
 					                   .arg(node->name(), fromUtf8(errors.empty() ? std::string() : errors[0]));
 					if (entry)
@@ -2130,14 +2153,20 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 			if (!fileProblem.empty() || index >= patch.numMaterials() || !patch.setNelKeys(index, members, err))
 			{
 				const QString why = fromUtf8(!fileProblem.empty() ? fileProblem : err);
+				if (copy)
+				{
+					error = QString("The material '%1' cannot hold its NeL data in the glTF (%2): the copy would lose it. Keep the data in the sidecar.")
+					            .arg(node->name(), why);
+					return false;
+				}
 				m_SaveNotes << QString("The material '%1' was not written into the model file: %2. Its NeL data is kept where it was.").arg(node->name(), why);
 				if (entry)
 					sidecarMaterials.push_back(keep);
 				continue;
 			}
 			expected[index] = expect;
-			// its sidecar entry would override the file: it goes
-			if (entry)
+			// its sidecar entry would override the file: it goes (a copy leaves the sidecar of the model as it is)
+			if (entry && !copy)
 				sidecarChanged = true;
 		}
 		else
@@ -2302,9 +2331,11 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 	}
 	if (!mismatch.isEmpty())
 	{
-		error = QString("'%1' was not saved: %2. It is as before.").arg(model, mismatch);
+		error = copy ? QString("The copy was not written: %1.").arg(mismatch) : QString("'%1' was not saved: %2. It is as before.").arg(model, mismatch);
 		return false;
 	}
+	if (copy)
+		return writeCopyFiles(modelChanged ? newModel : m_ModelBytes, error);
 
 	// The new sidecar: what stays and what comes in; nothing left but an empty shell: it goes
 	const QFileInfo target(fromUtf8(m_SidecarPath));
@@ -2475,6 +2506,92 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 QStringList CAssimpBackend::writtenFiles() const
 {
 	return m_Written;
+}
+
+bool CAssimpBackend::writeGltfCopy(const CDocument &document, const QString &target, QStringList &written, QStringList &notes, QString &error)
+{
+	written.clear();
+	notes.clear();
+	if (!m_Gltf)
+	{
+		error = QString("'%1' is not a glTF: the editor copies only a glTF model with its NeL data inside.").arg(fileNameOf(m_Path));
+		return false;
+	}
+	// what the sidecar holds besides the entries of the materials (the properties of the nodes, which decide which nodes
+	// give shapes, the data of other tools): the copy cannot take it into the glTF
+	if (m_Sidecar.Exists && !m_Sidecar.RootJson.empty())
+	{
+		NLGLTF::CJsonValue root;
+		QStringList other;
+		if (root.parse(m_Sidecar.RootJson) && root.isObject())
+		{
+			for (size_t i = 0; i < root.members().size(); ++i)
+			{
+				const std::string &key = root.members()[i].first;
+				if (key != "asset" && key != "materials")
+					other << fromUtf8(key);
+			}
+		}
+		if (!other.isEmpty())
+		{
+			error = QString("The sidecar '%1' holds more than the NeL data of materials (%2), which a copy with its data inside cannot hold: keep "
+			                "the model with its sidecar, or move that data into the glTF in the modelling tool first.")
+			            .arg(fileNameOf(m_SidecarPath), other.join(", "));
+			return false;
+		}
+		// an entry with data of another tool beside its NeL data: the copy takes the NeL data only
+		for (const SSidecarEntry &entry : m_Sidecar.Entries)
+		{
+			const std::vector<std::string> foreign = foreignMembersOf(entry.Json);
+			if (foreign.empty())
+				continue;
+			QStringList keys;
+			for (const std::string &k : foreign)
+				keys << fromUtf8(k);
+			error = QString("The entry of the material '%1' in the sidecar '%2' holds data of another tool (%3), which a copy with its data inside cannot "
+			                "hold: keep the model with its sidecar, or remove that data from the entry first.")
+			            .arg(fromUtf8(entry.Name), fileNameOf(m_SidecarPath), keys.join(", "));
+			return false;
+		}
+	}
+	// the notes of the last save stay those of the last save
+	const QStringList saveNotes = m_SaveNotes;
+	m_SaveNotes.clear();
+	m_CopyTarget = toUtf8(QDir::cleanPath(target));
+	m_CopyWritten.clear();
+	const bool ok = saveWithModelFile(document, error);
+	written = m_CopyWritten;
+	notes = m_SaveNotes;
+	m_SaveNotes = saveNotes;
+	m_CopyTarget.clear();
+	m_CopyWritten.clear();
+	return ok;
+}
+
+bool CAssimpBackend::writeCopyFiles(const std::string &bytes, QString &error)
+{
+	const QString target = fromUtf8(m_CopyTarget);
+	const QString targetFolder = QFileInfo(target).absolutePath();
+	const QString modelFolder = QFileInfo(fromUtf8(m_Path)).absolutePath();
+	// the buffers as the import reads them: in the folders it reads from
+	const CModelFileAccess access(fromUtf8(m_Path), m_Context.Graphics);
+	if (!writeGltfCopyFiles(bytes, modelFolder, target, [&access](const QString &file, QString &why) { return access.allowed(file, why); }, m_CopyWritten, error))
+		return false;
+	// the images keep their names: beside the model they are no longer beside the copy
+	if (!samePathAs(targetFolder, modelFolder))
+	{
+		QStringList left;
+		for (const QString &image : gltfImageFiles(bytes))
+		{
+			if (QFileInfo::exists(QDir(modelFolder).filePath(image)) && !QFileInfo::exists(QDir(targetFolder).filePath(image)))
+				left << image;
+		}
+		if (!left.isEmpty())
+			m_SaveNotes << QString("The images the glTF names beside the model (%1) are not copied: the editor and the NeL tools find the textures in the "
+			                       "project's texture folders; a glTF viewer looks for them beside the file.")
+			                   .arg(left.join(", "));
+	}
+	return true;
 }
 
 NL3D::CAnimation *CAssimpBackend::buildAnimation(const CDocument &document, int shape) const

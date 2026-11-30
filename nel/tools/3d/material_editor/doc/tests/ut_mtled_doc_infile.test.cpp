@@ -770,7 +770,7 @@ TEST_F(CUTMtledDocInFile, ASyntheticFileOfTheMaxConverter)
 	EXPECT_EQ(BindingImported, doc->node(m0)->binding());
 	EXPECT_TRUE(doc->node(m0)->params().bUnlighted) << "the file's data, not the sidecar's";
 	// what the converter baked into the meshes it stored, and the animation blob, are not edited: the
-	// reason says to change the .max file and convert it again
+	// reason says to change the .max file and save it as glTF again
 	{
 		const CParamKey baked[] = { CParamKey(textureParam(0), TexFieldMapChannel), CParamKey(textureParam(0), TexFieldCropU), CParamKey(P_bColorVertex),
 			CParamKey(P_iLightMapChannel), CParamKey(P_bExportTextureMatrix) };
@@ -778,7 +778,7 @@ TEST_F(CUTMtledDocInFile, ASyntheticFileOfTheMaxConverter)
 		{
 			QString reason;
 			EXPECT_FALSE(doc->canEditParam(m0, baked[i], &reason)) << i;
-			EXPECT_TRUE(reason.contains("part of the mesh the .max converter stored") && reason.contains("convert it again")) << reason.toStdString();
+			EXPECT_TRUE(reason.contains("part of the mesh stored in this glTF") && reason.contains("save it as glTF again")) << reason.toStdString();
 		}
 		CParamTrack track;
 		track.Keys.push_back(CTrackKey(0, 0.f));
@@ -787,7 +787,7 @@ TEST_F(CUTMtledDocInFile, ASyntheticFileOfTheMaxConverter)
 		EXPECT_FALSE(doc->canEditTrack(m0, 0, TexMatUOffset, &reason));
 		EXPECT_TRUE(reason.contains("nel_anim")) << reason.toStdString();
 		EXPECT_FALSE(doc->setTrack(m0, 0, TexMatUOffset, track, 0, &reason));
-		EXPECT_TRUE(reason.contains("convert it again")) << reason.toStdString();
+		EXPECT_TRUE(reason.contains("save it as glTF again")) << reason.toStdString();
 		EXPECT_FALSE(doc->isDirty());
 	}
 	ASSERT_TRUE(doc->setParam(m0, CParamKey(P_bTwoSided), CParamValue::fromBool(true)));

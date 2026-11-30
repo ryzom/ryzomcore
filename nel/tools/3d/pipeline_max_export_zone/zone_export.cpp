@@ -305,6 +305,18 @@ void tokenize(const std::string &s, std::vector<std::string> &tokens)
 	}
 }
 
+/// The files of a brick are named after its name (<name>.zone, <name>.ligozone): a name that cannot name a file in the
+/// output folders (NLMISC::CFile::isUsableFileName: the part of the file name the brick takes it from may be the name
+/// of a Windows device) is an error of the brick, and it is not built
+bool usableBrickName(const std::string &inputBase, const std::string &name, TZoneMessages &messages)
+{
+	std::string why;
+	if (NLMISC::CFile::isUsableFileName(name + ".ligozone", &why))
+		return true;
+	messages.push_back(NLMISC::toString("ERROR: %s: the brick '%s' cannot name its files (%s): rename the file", inputBase.c_str(), name.c_str(), why.c_str()));
+	return false;
+}
+
 } // namespace
 
 TLigoProtocol ligoProtocol(const std::string &inputBase)
@@ -367,6 +379,8 @@ int buildLigoZones(const std::string &inputBase, CScene &scene, const NLLIGO::CL
 		cats.push_back(std::pair<std::string, std::string>("material", tokens[1]));
 		SExportedZone zone;
 		zone.Name = tokens[1] + "-" + tokens[2];
+		if (!usableBrickName(inputBase, zone.Name, messages))
+			return 1;
 		zone.Node = node;
 		zone.Transformed = symmetry || rotate != 0;
 		if (!buildLigoBrick(ep, objectTM, symmetry, rotate, useBB, passable, cats, config, ctx, zone, err))
@@ -416,6 +430,11 @@ int buildLigoZones(const std::string &inputBase, CScene &scene, const NLLIGO::CL
 			std::string zoneBaseName = tokens[1] + "-" + tokens[2] + "-" + tokens[3] + "-" + NLMISC::toString(brick);
 			CNodeImpl *node = transitionZone[brick];
 			if (!node) continue;
+			if (!usableBrickName(inputBase, zoneBaseName, messages))
+			{
+				rc = 1;
+				continue;
+			}
 			SEvalPatch ep;
 			std::string err;
 			if (!evalNodePatch(node, ep, err))
@@ -493,6 +512,8 @@ int buildLigoZones(const std::string &inputBase, CScene &scene, const NLLIGO::CL
 		cats.push_back(std::pair<std::string, std::string>("material", "special"));
 		SExportedZone zone;
 		zone.Name = tokens[1];
+		if (!usableBrickName(inputBase, zone.Name, messages))
+			return 1;
 		zone.Node = node;
 		zone.Transformed = symmetry || rotate != 0;
 		if (!buildLigoBrick(ep, objectTM, symmetry, rotate, useBB, passable, cats, config, ctx, zone, err))

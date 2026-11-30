@@ -38,6 +38,7 @@
 
 #include <cstdio>
 #include <exception>
+#include <set>
 #include <vector>
 
 using namespace NLMISC;
@@ -87,11 +88,36 @@ static void appendLightmapLog(COFile &outputLog, const char *lightmapName, const
 }
 
 // ---------------------------------------------------------------------------------------------
-void writeLightmapFiles(const CMeshLightmapper::CReceiverResult &result, const std::string &lightmapDir,
-    const std::string &projectName, bool log)
+bool usableReceiverNames(const CLightmapReceiver &recv, const CMeshLightmapper::CReceiverResult &result,
+    const std::string &projectName, bool log, std::string &error)
+{
+	std::vector<std::string> files;
+	files.push_back(NLMISC::toLowerAscii(recv.NodeName) + ".shape");
+	if (result.Status == CMeshLightmapper::StatusLit)
+	{
+		for (uint l = 0; l < result.Layers.size(); ++l)
+			files.push_back(result.Layers[l].TextureName);
+		if (log)
+			files.push_back(projectName + "_" + result.NodeName + ".txt");
+	}
+	for (uint i = 0; i < files.size(); ++i)
+	{
+		std::string why;
+		if (!CFile::isUsableFileName(files[i], &why))
+		{
+			error = toString("the file '%s' cannot be named after it, as %s", files[i].c_str(), why.c_str());
+			return false;
+		}
+	}
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+bool writeLightmapFiles(const CMeshLightmapper::CReceiverResult &result, const std::string &lightmapDir,
+    const std::string &projectName, bool log, std::string &error)
 {
 	if (result.Status != CMeshLightmapper::StatusLit)
-		return;
+		return true;
 
 	// Add lightmap information in the lightmap log
 	COFile outputLog;
@@ -104,41 +130,62 @@ void writeLightmapFiles(const CMeshLightmapper::CReceiverResult &result, const s
 		std::string sSaveName = CPath::standardizePath(lightmapDir, true);
 		sSaveName += layer.TextureName;
 
-		// if first time Remove all lightmaps of the same name over all layers
-		if (layer.Layer == 0)
-		{
-			std::string sBaseName = sSaveName.substr(0, 1 + sSaveName.rfind('_'));
-			for (uint i = 0; i < 256; ++i)
-			{
-				std::string sLMName = sBaseName + NLMISC::toString(i) + ".tga";
-				if (CFile::fileExists(sLMName))
-				{
-					nlinfo("DELETE %s", sLMName.c_str());
-					if (!CFile::deleteFile(sLMName))
-					{
-						nlwarning("Failed to delete file %s", sLMName.c_str());
-					}
-				}
-			}
-		}
-
 		// Write
-		COFile f(sSaveName);
+		COFile f;
+		if (!f.open(sSaveName))
+		{
+			error = toString("the lightmap %s cannot be opened for writing", sSaveName.c_str());
+			return false;
+		}
 		try
 		{
 			nlinfo("SAVE %s", sSaveName.c_str());
 			// With compression too the output is 32 bits: the alpha channel tells where the
 			// lightmap parts are
 			const_cast<CBitmap &>(layer.Bitmap).writeTGA(f, 32);
+			f.close();
 		}
 		catch (const Exception &e)
 		{
-			nlwarning("Can't write the file %s : %s", sSaveName.c_str(), e.what());
+			error = toString("the lightmap %s cannot be written: %s", sSaveName.c_str(), e.what());
+			return false;
 		}
 
 		// Add lightmap information in the lightmap log
 		if (log)
 			appendLightmapLog(outputLog, sSaveName.c_str(), layer);
+	}
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+void removeOlderLightmaps(const CMeshLightmapper::CReceiverResult &result, const std::string &lightmapDir)
+{
+	if (result.Status != CMeshLightmapper::StatusLit || result.Layers.empty())
+		return;
+	// The lightmaps of a receiver are <prefix>_<node>_<n>.tga, n counting its layers from 0: the base is the name of
+	// one of them up to its last '_'
+	const std::string &first = result.Layers[0].TextureName;
+	const std::string::size_type underscore = first.rfind('_');
+	if (underscore == std::string::npos || underscore == 0)
+		return;
+	const std::string base = first.substr(0, underscore + 1);
+	std::set<std::string> written;
+	for (uint l = 0; l < result.Layers.size(); ++l)
+		written.insert(NLMISC::toLowerAscii(result.Layers[l].TextureName));
+	const std::string dir = CPath::standardizePath(lightmapDir, true);
+	for (uint i = 0; i < 256; ++i)
+	{
+		const std::string name = base + NLMISC::toString(i) + ".tga";
+		if (written.count(NLMISC::toLowerAscii(name)))
+			continue;
+		const std::string path = dir + name;
+		if (CFile::fileExists(path))
+		{
+			nlinfo("DELETE %s", path.c_str());
+			if (!CFile::deleteFile(path))
+				nlwarning("Failed to delete file %s", path.c_str());
+		}
 	}
 }
 

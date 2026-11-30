@@ -1795,7 +1795,7 @@ TEST(CUTMtledDocSceneAssimp, ConverterGltfTakesNoAssignment)
 				continue;
 			QString error;
 			EXPECT_FALSE(doc->canAssignMaterial(id, 0, doc->materialList()[0], &error));
-			EXPECT_TRUE(error.contains("written by the .max converter")) << error.toStdString();
+			EXPECT_TRUE(error.contains("saved from a .max file")) << error.toStdString();
 			std::cout << "  " << NLMISC::CFile::getFilename(sized[f].second) << " '" << toUtf8(n->Name) << "': " << toUtf8(n->ExportText) << std::endl;
 			tested = true;
 			break;

@@ -136,6 +136,9 @@ void parseModelMaterials(const NLGLTF::CJsonValue &root, const std::string &wher
 
 /// The nel_* members of the extras of an entry (SSidecarEntry::Json), in their order, as an object.
 void nelMembersOf(const std::string &entryJson, NLGLTF::CJsonValue &members);
+/// What an entry (SSidecarEntry::Json) holds besides its name and the NeL data of its extras: its other members, and the
+/// keys of its extras of other tools ("extras.<key>"), in their order.
+std::vector<std::string> foreignMembersOf(const std::string &entryJson);
 
 /// Adds the NeL members the editor writes for a material to an object: the built keys of built
 /// (NLGLTF::materialToExtras), then nel_material_script with params. False, with the reason, for a

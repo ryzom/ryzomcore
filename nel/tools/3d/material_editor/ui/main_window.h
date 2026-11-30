@@ -50,6 +50,7 @@ class CMaterialPanel;
 class CMaterialsPanel;
 class CPanelFrame;
 class CPanoplySelector;
+class CSceneFileCommands;
 class CScenePanel;
 class CViewportWidget;
 class QAction;
@@ -153,6 +154,8 @@ public:
 	/// The session is not owned and must outlive the window's use of it.
 	void setSession(IDocumentSession *session);
 	CSessionController *controller() const { return m_Controller; }
+	/// File > Save As glTF, Save NeL Data in Sidecar / in Model File, Export Scene, Export Scene and Lightmaps.
+	CSceneFileCommands *fileCommands() const { return m_FileCommands; }
 	/// The scene in the title bar, with the mark of unsaved edits; an empty path shows none.
 	void setDocumentTitle(const QString &path, bool modified);
 
@@ -332,6 +335,7 @@ private:
 	QString m_ErrorText;
 
 	CSessionController *m_Controller = nullptr;
+	CSceneFileCommands *m_FileCommands = nullptr;
 	QString m_DocumentPath;
 	bool m_DocumentModified = false;
 };

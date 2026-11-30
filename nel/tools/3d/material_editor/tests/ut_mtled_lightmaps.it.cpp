@@ -1010,7 +1010,8 @@ public:
 	std::vector<std::pair<std::string, std::vector<std::string>>> Receivers;
 	void receiverDone(CMeshLightmapper::CReceiverResult &result) override
 	{
-		SLMWRITER::writeLightmapFiles(result, Dir, Project, false);
+		std::string error;
+		EXPECT_TRUE(SLMWRITER::writeLightmapFiles(result, Dir, Project, false, error)) << error;
 		std::vector<std::string> names;
 		for (const CMeshLightmapper::CLayer &layer : result.Layers)
 		{

@@ -196,6 +196,8 @@ void methodState(CEditorCtrl &ctrl, CCtrlCall &call)
 	QWidget *modal = CEditorCtrl::modalDialog();
 	r.set("dialog", modal ? toJson(CEditorCtrl::describe(modal)) : CJsonValue());
 	r.set("view", viewJson(ctrl));
+	// the export or Save As glTF that runs or ran last (doc.export_state)
+	r.set("export", exportStateJson(ctrl));
 	r.set("quitting", ctrl.isQuitting());
 	call.reply(r);
 }

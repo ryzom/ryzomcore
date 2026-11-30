@@ -137,6 +137,20 @@ copy "%RC_ROOT%\build_win32\tools\bin\Release\logic_editor_dll_r.dll" "logic_edi
 
 copy "%RC_ROOT%\build_win32\tools\bin\Release\mesh_export.exe" "mesh_export.exe"
 
+rem the export tools of the .max files, which nl_material_editor runs beside itself (File > Export Scene, Save As glTF)
+copy "%RC_ROOT%\build_win32\tools\bin\Release\pipeline_max_export_shape.exe" "pipeline_max_export_shape.exe"
+copy "%RC_ROOT%\build_win32\tools\bin\Release\pipeline_max_export_skel.exe" "pipeline_max_export_skel.exe"
+copy "%RC_ROOT%\build_win32\tools\bin\Release\pipeline_max_export_anim.exe" "pipeline_max_export_anim.exe"
+copy "%RC_ROOT%\build_win32\tools\bin\Release\pipeline_max_export_swt.exe" "pipeline_max_export_swt.exe"
+copy "%RC_ROOT%\build_win32\tools\bin\Release\pipeline_max_export_ig.exe" "pipeline_max_export_ig.exe"
+copy "%RC_ROOT%\build_win32\tools\bin\Release\pipeline_max_export_cmb.exe" "pipeline_max_export_cmb.exe"
+copy "%RC_ROOT%\build_win32\tools\bin\Release\pipeline_max_export_pacs_prim.exe" "pipeline_max_export_pacs_prim.exe"
+copy "%RC_ROOT%\build_win32\tools\bin\Release\pipeline_max_export_veget.exe" "pipeline_max_export_veget.exe"
+copy "%RC_ROOT%\build_win32\tools\bin\Release\pipeline_max_export_zone.exe" "pipeline_max_export_zone.exe"
+copy "%RC_ROOT%\build_win32\tools\bin\Release\pipeline_max_export_clod.exe" "pipeline_max_export_clod.exe"
+copy "%RC_ROOT%\build_win32\tools\bin\Release\pipeline_max_export_gltf.exe" "pipeline_max_export_gltf.exe"
+copy "%RC_ROOT%\build_win32\tools\bin\Release\shape_lightmapper.exe" "shape_lightmapper.exe"
+
 copy "%RC_ROOT%\build_win32\tools\bin\Release\shapes_exporter.exe" "shapes_exporter.exe"
 copy "%RC_ROOT%\build_win32\tools\bin\Release\shape2obj.exe" "shape2obj.exe"
 copy "%RC_ROOT%\build_win32\tools\bin\Release\nl_probe_timers.exe" "nl_probe_timers.exe"

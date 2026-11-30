@@ -35,6 +35,10 @@
 #include <QThread>
 
 #include "ctrl_test_support.h"
+#include "doc/export_tools.h"
+#include "integration_support.h"
+#include "ui/main_window.h"
+#include "ui/scene_file_commands.h"
 
 #ifdef NL_MTLED_WITH_MAX
 #include "doc/backend_max.h"
@@ -810,6 +814,134 @@ TEST(MtledCtrl, TheNelDataOfAGltfAndTheMesh)
 	});
 }
 
+/// Save As glTF, the place of the NeL data with a save, and Export Scene through the endpoint: the plan, the export in the
+/// background with its events and its result, the copy that the editor continues on, the refusals.
+TEST(MtledCtrl, SaveAsTheNelDataAndTheExport)
+{
+	CCtrlFixture f;
+	f.Editor.Project.writeGltfModel("models/quads.gltf");
+	const QString out = f.Editor.Project.scratch().filePath("export_out");
+	QDir().mkpath(out);
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	bool tool = false;
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "doc.open", json("{\"path\": \"models/quads.gltf\"}"), 70000);
+		// what an export would run, for any caller
+		const CJsonValue plan = ok(client, "doc.export_plan");
+		ASSERT_EQ(plan.get("steps").size(), 1u) << plan.toString();
+		EXPECT_EQ(plan.get("steps").at(0).get("tool").getString(), "mesh_export");
+		EXPECT_EQ(plan.get("kind").getString(), "assimp");
+		EXPECT_TRUE(refused(client, "doc.export_plan", json("{\"lightmaps\": true}")).find("no lightmap setup") != std::string::npos);
+		EXPECT_TRUE(refused(client, "doc.export", json("{\"folder\": \"relative/out\"}")).find("absolute") != std::string::npos);
+		tool = plan.get("steps").at(0).get("installed").getBool();
+		// a trusted caller learns where the tool is
+		EXPECT_TRUE(plan.get("steps").at(0).has("tool_path")) << plan.toString();
+		const uint64 from = nextEvent(client);
+		if (tool)
+		{
+			// the export, waited for; its events
+			CJsonValue args = CJsonValue::object();
+			args.set("folder", QDir::toNativeSeparators(out).toStdString());
+			args.set("timeout_ms", (sint32)120000);
+			const CJsonValue state = ok(client, "doc.export", args, 130000);
+			EXPECT_FALSE(state.get("running").getBool()) << state.toString();
+			EXPECT_EQ(state.get("kind").getString(), "export");
+			ASSERT_EQ(state.get("results").size(), 1u) << state.toString();
+			EXPECT_EQ(state.get("results").at(0).get("status").getString(), "written") << state.toString();
+			EXPECT_TRUE(state.get("files").size() > 0) << state.toString();
+			EXPECT_TRUE(state.get("text").getString().find("exported into") != std::string::npos);
+			const CJsonValue list = events(client, { "export_started", "export_progress", "export_finished" }, from, 5000);
+			EXPECT_TRUE(hasEvent(list, "export_started")) << list.toString();
+			EXPECT_TRUE(hasEvent(list, "export_finished")) << list.toString();
+			EXPECT_EQ(ok(client, "app.state").get("export").get("kind").getString(), "export");
+			EXPECT_EQ(ok(client, "doc.export_state").get("files").size(), state.get("files").size());
+			EXPECT_TRUE(refused(client, "doc.export_cancel").find("no export") != std::string::npos);
+		}
+		// the place of the NeL data, with a save
+		ok(client, "material.select", json("{\"name\": \"Red\"}"));
+		ok(client, "material.set", json("{\"values\": {\"bTwoSided\": false}}"));
+		EXPECT_TRUE(refused(client, "doc.export", json("{\"folder\": \"C:/nowhere\"}")).find("unsaved edits") != std::string::npos);
+		const bool rememberedBefore = f.Editor.settings().nelDataInFile();
+		const CJsonValue saved = ok(client, "doc.save_nel_data", json("{\"place\": \"file\"}"));
+		EXPECT_EQ(saved.get("place").getString(), "file");
+		EXPECT_FALSE(saved.get("dirty").getBool()) << saved.toString();
+		EXPECT_EQ(f.Editor.settings().nelDataInFile(), rememberedBefore) << "the endpoint changes the model, not the user's default";
+		EXPECT_EQ(ok(client, "doc.capabilities").get("storage").get("place").getString(), "file");
+		EXPECT_TRUE(refused(client, "doc.save_nel_data", json("{\"place\": \"file\"}")).find("already") != std::string::npos);
+		// Save As glTF: the copy opens in place of the scene, with a history of its own
+		ok(client, "material.set", json("{\"values\": {\"bTwoSided\": true}}"));
+		const CJsonValue copied = ok(client, "doc.save_as", json("{\"path\": \"models/copy.gltf\"}"), 130000);
+		EXPECT_TRUE(copied.get("opened").getBool()) << copied.toString();
+		EXPECT_EQ(ok(client, "app.state").get("scene").get("path").getString(), "models/copy.gltf");
+		EXPECT_EQ(ok(client, "doc.undo_stack").get("count").getInt(-1), 0);
+		EXPECT_FALSE(ok(client, "app.state").get("scene").get("dirty").getBool());
+		// the refusals: an existing file without overwrite, the open file
+		EXPECT_TRUE(refused(client, "doc.save_as", json("{\"path\": \"models/quads.gltf\"}")).find("confirm replacing it") != std::string::npos);
+		EXPECT_TRUE(refused(client, "doc.save_as", json("{\"path\": \"models/copy.gltf\", \"overwrite\": true}")).find("the open file") != std::string::npos);
+		EXPECT_TRUE(refused(client, "doc.save_as", json("{\"path\": \"models/copy.obj\"}")).find("not a .gltf") != std::string::npos);
+	});
+	EXPECT_TRUE(QFileInfo::exists(f.Editor.Project.file("models/copy.gltf")));
+	if (!tool)
+		GTEST_SKIP() << "the export through the endpoint was not run: mesh_export is not beside the test (WITH_ASSIMP builds it)";
+}
+
+/// An untrusted caller follows an export of the user: the folder relative to the graphics folder or null, the tools by
+/// name, the commands and the result without places on disk outside the graphics folder.
+TEST(MtledCtrl, AnUntrustedCallerSeesTheExportWithoutPlacesOutsideTheProject)
+{
+	CCtrlFixture f(false);
+	f.Editor.Project.writeGltfModel("models/quads.gltf");
+	// a folder outside the graphics folder, and the folder of the tools
+	const QString out = f.Editor.Project.scratch().filePath("export_untrusted");
+	QDir().mkpath(out);
+	const std::string places[] = { QDir::cleanPath(out).toStdString(), QDir::toNativeSeparators(QDir::cleanPath(out)).toStdString(),
+		QDir::cleanPath(NLMTLDOC::exportToolFolder()).toStdString(), QDir::toNativeSeparators(QDir::cleanPath(NLMTLDOC::exportToolFolder())).toStdString() };
+	const auto expectNoPlace = [&places](const CJsonValue &answer) {
+		const std::string text = answer.toString();
+		for (const std::string &p : places)
+		{
+			// the JSON text escapes the backslashes of a path
+			std::string escaped;
+			for (char c : p)
+				escaped += c == '\\' ? std::string("\\\\") : std::string(1, c);
+			EXPECT_EQ(std::string::npos, text.find(escaped)) << p << " in " << text;
+		}
+	};
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "doc.open", json("{\"path\": \"models/quads.gltf\"}"), 70000);
+		const CJsonValue plan = ok(client, "doc.export_plan");
+		ASSERT_EQ(plan.get("steps").size(), 1u) << plan.toString();
+		EXPECT_EQ(plan.get("steps").at(0).get("tool").getString(), "mesh_export");
+		EXPECT_TRUE(plan.get("steps").at(0).has("installed")) << plan.toString();
+		EXPECT_FALSE(plan.get("steps").at(0).has("tool_path")) << plan.toString();
+		expectNoPlace(plan);
+	});
+	// the user exports from the window
+	if (!QFileInfo(NLMTLDOC::exportToolPath("mesh_export")).isFile())
+		GTEST_SKIP() << "mesh_export is not beside the test (WITH_ASSIMP builds it)";
+	CSceneFileCommands *commands = f.Editor.window()->fileCommands();
+	ASSERT_TRUE(commands->startExport(out, false, false, error)) << error.toStdString();
+	ASSERT_TRUE(waitUntil([commands]() { return !commands->running(); }, 120000));
+	ASSERT_EQ(0, commands->job()->result().failedCount()) << commands->resultText().toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		const CJsonValue state = ok(client, "doc.export_state");
+		EXPECT_EQ(state.get("kind").getString(), "export");
+		EXPECT_TRUE(state.has("folder") && state.get("folder").isNull()) << state.toString();
+		ASSERT_EQ(state.get("results").size(), 1u) << state.toString();
+		EXPECT_EQ(state.get("results").at(0).get("command").getString().find("mesh_export "), 0u) << state.toString();
+		EXPECT_TRUE(state.get("text").getString().find("exported into '<the export folder>'") != std::string::npos) << state.toString();
+		EXPECT_TRUE(state.get("files").size() > 0) << state.toString();
+		expectNoPlace(state);
+		expectNoPlace(ok(client, "app.state").get("export"));
+		const CJsonValue started = events(client, { "export_started" }, 0, 2000);
+		ASSERT_TRUE(hasEvent(started, "export_started")) << started.toString();
+		expectNoPlace(started);
+	});
+}
+
 namespace {
 
 /// A list of one node id, for the arguments of the scene methods
@@ -1078,7 +1210,8 @@ TEST(MtledCtrl, TrustGate)
 				}
 			}
 			for (const char *name : { "doc.save", "doc.revert", "doc.resolve_disk_change", "app.quit_discarding", "ui.click", "ui.type", "ui.spinner_drag",
-			         "ui.choose", "ui.key", "ui.action", "ui.menu", "ui.texture_dialog_do", "ui.color_dialog_do", "ctrl.run_command" })
+			         "ui.choose", "ui.key", "ui.action", "ui.menu", "ui.texture_dialog_do", "ui.color_dialog_do", "ctrl.run_command", "doc.save_as",
+			         "doc.save_nel_data", "doc.export", "doc.export_cancel" })
 				EXPECT_TRUE(privileged.count(name)) << name << " is not privileged";
 			for (const std::string &name : privileged)
 			{

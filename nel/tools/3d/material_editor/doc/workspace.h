@@ -167,10 +167,29 @@ struct SWorkspace
 /// read before stays.
 bool parseWorkspaceDirectories(const QByteArray &text, SWorkspaceProject &project, std::vector<SWorkspaceSkip> &skipped, QString &error);
 
+/// The value a name of a file of the workspace holds at its end, as the reader follows it: a string (its literals
+/// joined), a number literal as written, None, or what the reader does not follow (Reason says why, with the line).
+struct SWorkspaceValue
+{
+	enum TKind
+	{
+		String,
+		Number,
+		None,
+		Unknown
+	};
+	TKind Kind = Unknown;
+	QString Text;
+	QString Reason;
+	int Line = 0;
+};
+
 /// What the process.py of a workspace project says of its panoply: the map process builds the panoply of
-/// MapPanoplySourceDirectories when ProcessToComplete has "map" and MapPanoplyFileList is not None.
+/// MapPanoplySourceDirectories when ProcessToComplete has "map" and MapPanoplyFileList is not None. Values: every name the
+/// file sets, at the end of the file (the shape options of the shape export among them).
 struct SWorkspaceProcess
 {
+	std::map<QString, SWorkspaceValue> Values;
 	/// ProcessToComplete as the reader follows it; ProcessesKnown false with the reason when it does not.
 	QStringList Processes;
 	bool ProcessesKnown = false;

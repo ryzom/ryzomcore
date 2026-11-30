@@ -1894,6 +1894,14 @@ static int exportLigoIg(CSceneClassContainer *ssc, SNodeTMCache &tmCache, const 
 			// carry any casing (the corpus mixes "converted-164_eg" and "converted-164_EG"
 			// tags on nodes that belong to the same ig) — lowercaseCompare must stay true so
 			// exportIgForName lowercases each candidate node's igname before comparing.
+			// the file is named after the instance group: a name that cannot name a file in the output folder is an error
+			std::string unusable;
+			if (!NLMISC::CFile::isUsableFileName(igNames[i] + ".ig", &unusable))
+			{
+				std::cerr << "ERROR: instance group '" << igNames[i] << "': its name cannot name its file (" << unusable << "): rename it on its nodes\n";
+				ret = 1;
+				continue;
+			}
 			NL3D::CInstanceGroup *ig = exportIgForName(ssc, tmCache, igNames[i], /*lowercaseCompare*/ true, -1, cellSize, stats, /*includeXRefFirst*/ true);
 			if (!ig) continue;
 			std::string outPath = NLMISC::CPath::standardizePath(outDir, true) + igNames[i] + ".ig";
@@ -2630,6 +2638,15 @@ int main(int argc, char **argv)
 	for (uint igIdx = 0; igIdx < igNames.size(); ++igIdx)
 	{
 		const std::string &igName = igNames[igIdx];
+
+		// the file is named after the instance group: a name that cannot name a file in the output folder is an error
+		std::string unusable;
+		if (!NLMISC::CFile::isUsableFileName(igName + ".ig", &unusable))
+		{
+			std::cerr << "ERROR: instance group '" << igName << "': its name cannot name its file (" << unusable << "): rename it on its nodes\n";
+			ret = 1;
+			continue;
+		}
 
 		// Selection: geometry, then lights, then helpers (selectmore passes; selection arrays
 		// keep selection order). Reuses the shared tree-walk-ordered selector (the standalone

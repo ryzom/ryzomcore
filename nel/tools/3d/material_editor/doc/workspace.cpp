@@ -549,6 +549,8 @@ struct SNameValue
 	int Line = 0;
 	/// Unknown: the value is None.
 	bool None = false;
+	/// Unknown: the value is a number literal, this one as written (no string, as None is none).
+	QString Number;
 	/// Unknown: the name was a list the reader followed before the change it does not follow, with these entries.
 	bool WasList = false;
 	std::vector<SListItem> Before;
@@ -1662,9 +1664,12 @@ private:
 		else
 		{
 			rebind(name, statement, end, reason);
-			// None is no string: what it means is for the reader of the name to say (MapPanoplyFileList)
+			// None is no string: what it means is for the reader of the name to say (MapPanoplyFileList); nor is a
+			// number, which a reader of the name may take as written (the shape options of process.py)
 			if (end - begin == 1 && begin->Kind == TokenName && begin->Text == QLatin1String("None"))
 				m_Names[name].None = true;
+			if (end - begin == 1 && begin->Kind == TokenNumber)
+				m_Names[name].Number = begin->Text;
 			return;
 		}
 		unbind(name);
@@ -1904,6 +1909,31 @@ bool parseWorkspaceProcess(const QByteArray &bytes, SWorkspaceProcess &process, 
 		process.PanoplyList = SWorkspaceProcess::PanoplyListUnknown;
 		process.PanoplyListReason = list->second.Kind == SNameValue::List ? QString("MapPanoplyFileList is a list, not the name of a file")
 		                                                                  : QString("MapPanoplyFileList is not understood: %1").arg(list->second.Reason);
+	}
+	// every name the file sets, as far as the reader follows it
+	for (std::map<QString, SNameValue>::const_iterator it = names.begin(); it != names.end(); ++it)
+	{
+		SWorkspaceValue value;
+		value.Line = it->second.Line;
+		if (it->second.Kind == SNameValue::String)
+		{
+			value.Kind = SWorkspaceValue::String;
+			value.Text = it->second.Text;
+		}
+		else if (it->second.Kind == SNameValue::Unknown && !it->second.Number.isEmpty())
+		{
+			value.Kind = SWorkspaceValue::Number;
+			value.Text = it->second.Number;
+		}
+		else if (it->second.Kind == SNameValue::Unknown && it->second.None)
+		{
+			value.Kind = SWorkspaceValue::None;
+		}
+		else
+		{
+			value.Reason = it->second.Kind == SNameValue::List ? QString("a list (line %1)").arg(it->second.Line) : it->second.Reason;
+		}
+		process.Values[it->first] = value;
 	}
 	return complete;
 }

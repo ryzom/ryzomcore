@@ -192,7 +192,18 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 		// Coarse mesh in the LOD set?
 		bool haveCoarse = MAXSHAPE::nodeHasCoarseLod(node, nodes);
 
-		std::string outPath = (haveCoarse ? outDirCoarse : outDir) + "/" + NLMISC::toLowerAscii(name) + ".shape";
+		// The shape file is named after the node: a name that cannot name a file in the output folder is an error of
+		// the node (the lightmap scene of the glTF writer names no file)
+		const std::string shapeFile = NLMISC::toLowerAscii(name) + ".shape";
+		std::string unusable;
+		if (!lmOnly && !NLMISC::CFile::isUsableFileName(shapeFile, &unusable))
+		{
+			fprintf(stderr, "ERROR: node '%s': its name cannot name its shape file (%s): rename the node\n", name.c_str(), unusable.c_str());
+			++stats.Build.Skipped;
+			++stats.Build.SkipReasons["unusable-name"];
+			continue;
+		}
+		std::string outPath = (haveCoarse ? outDirCoarse : outDir) + "/" + shapeFile;
 
 		if (lmc)
 			lmc->CurrentCoarse = haveCoarse;
@@ -305,6 +316,13 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 			if (!SHAPEANIM::isAnimToBeExported(node))
 				continue;
 			std::string name = nodeName(node);
+			// the animation file is named after the node as it is: a name that cannot name a file is the node's error
+			std::string unusable;
+			if (!NLMISC::CFile::isUsableFileName(name + ".anim", &unusable))
+			{
+				fprintf(stderr, "ERROR: node '%s': its name cannot name its animation file (%s): rename the node\n", name.c_str(), unusable.c_str());
+				continue;
+			}
 			NL3D::CAnimation animation;
 			uint nTracks = SHAPEANIM::buildNodeAnim(node, animation);
 			// Always write when the node is flagged — empty NEL_ANIM files exist in the

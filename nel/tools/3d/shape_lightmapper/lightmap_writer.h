@@ -41,14 +41,26 @@ class IShape;
 
 namespace SLMWRITER {
 
-/** Writes the lightmap textures of a lit receiver into lightmapDir as the export did: when the
- *	first layer is kept, the files <prefix>_<node>_0..255.tga of an earlier run are removed
- *	first; every kept layer is written as a 32-bit TGA. With log, the light list log
- *	<project>_<node>.txt is written too (also when no layer is kept). Write failures are
- *	logged and the remaining files still written, as in the export.
+/** Whether the files of a receiver can be named after its names: its shape (the node name), its lightmaps (the
+ *	texture names of the result) and, with log, its light list log (<project>_<node>.txt). False with the reason
+ *	(the file and why) when one of them cannot name a file in its folder (NLMISC::CFile::isUsableFileName).
  */
-void writeLightmapFiles(const NL3D::CMeshLightmapper::CReceiverResult &result, const std::string &lightmapDir,
-    const std::string &projectName, bool log);
+bool usableReceiverNames(const NL3D::CLightmapReceiver &receiver, const NL3D::CMeshLightmapper::CReceiverResult &result,
+    const std::string &projectName, bool log, std::string &error);
+
+/** Writes the lightmap textures of a lit receiver into lightmapDir: every kept layer as a 32-bit TGA. With log,
+ *	the light list log <project>_<node>.txt is written too (also when no layer is kept). False with the reason when
+ *	a lightmap cannot be written (the receiver's shape must not be written then: it would name a lightmap that is
+ *	not there).
+ */
+bool writeLightmapFiles(const NL3D::CMeshLightmapper::CReceiverResult &result, const std::string &lightmapDir,
+    const std::string &projectName, bool log, std::string &error);
+
+/** Removes the older lightmaps of a lit receiver whose files were written: the files <prefix>_<node>_0..255.tga
+ *	in lightmapDir that this result did not write (an earlier run had more layers). Only the names of this
+ *	receiver's lightmaps can match. A file that cannot be removed is reported (nlwarning) and kept.
+ */
+void removeOlderLightmaps(const NL3D::CMeshLightmapper::CReceiverResult &result, const std::string &lightmapDir);
 
 /** The shape of a receiver: the result's mesh build with a copy of the receiver's base build set
  *	up by the result, built from the recipe of the receiver (CMesh or CMeshMRM, animated
