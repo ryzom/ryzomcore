@@ -34,6 +34,7 @@
 #include "viewport/viewport_options.h"
 
 #include <QImage>
+#include <QList>
 #include <QMainWindow>
 #include <QString>
 
@@ -61,6 +62,7 @@ class QSplitter;
 class QStackedWidget;
 class QToolButton;
 class QUndoGroup;
+class QVBoxLayout;
 
 namespace NLMTLUI {
 class CSettingsRolloutStateStore;
@@ -124,7 +126,13 @@ public:
 	QStackedWidget *viewportArea() const { return m_ViewportStack; }
 	QWidget *startPage() const { return m_StartPage; }
 	QLabel *startTitle() const { return m_StartTitle; }
+	/// The message of the start page (rich text, its paths elided to the width) and the message as plain text.
 	QLabel *startText() const { return m_StartText; }
+	QString startMessage() const { return m_StartMessage; }
+	/// The file the start page is about (its path elided in the middle, whole in the tooltip); hidden when none.
+	QLabel *startPath() const { return m_StartPath; }
+	/// The recent files of the start page: one row each, the name and the folder elided in the middle.
+	QList<QLabel *> startRecentRows() const;
 
 	void setMultiSubContent(QWidget *content);
 	void setMultiSubVisible(bool visible);
@@ -223,6 +231,8 @@ private:
 	void onDriverFailed(const QString &message);
 	/// The centre after the state of the scene: the view, or the start page with what it says.
 	void updateSceneView();
+	/// What the start page says: a title, the file it is about (none: empty) and a message.
+	void setStartPage(const QString &title, const QString &file, const QString &message);
 	void applyViewportOptions(const SViewportOptions &options);
 	void chooseBackground();
 	void createLightingMenu();
@@ -253,9 +263,12 @@ private:
 	QStackedWidget *m_ViewportStack = nullptr;
 	QWidget *m_StartPage = nullptr;
 	QLabel *m_StartTitle = nullptr;
+	QLabel *m_StartPath = nullptr;
 	QLabel *m_StartText = nullptr;
+	QString m_StartMessage;
 	QPushButton *m_StartOpen = nullptr;
-	QLabel *m_StartRecent = nullptr;
+	QWidget *m_StartRecent = nullptr;
+	QVBoxLayout *m_StartRecentRows = nullptr;
 	bool m_DriverFailed = false;
 	CPanelFrame *m_TimelineFrame = nullptr;
 	CPanelFrame *m_MultiSubFrame = nullptr;

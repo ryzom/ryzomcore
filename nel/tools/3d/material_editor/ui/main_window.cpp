@@ -49,6 +49,8 @@
 #include <QMimeData>
 #include <QPainter>
 #include <QPushButton>
+#include <QRegularExpression>
+#include <QResizeEvent>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStatusBar>
@@ -94,6 +96,84 @@ const int s_FileLightsInMenu = 40;
 
 /// The entries of the start page's list of recent files.
 const int s_RecentOnStartPage = 6;
+
+/// A label whose text is made for its width each time the width changes (paths elided in the middle to fit).
+class CFittedLabel : public QLabel
+{
+public:
+	typedef std::function<QString(const QFontMetrics &metrics, int width)> TFormat;
+
+	explicit CFittedLabel(QWidget *parent)
+	    : QLabel(parent)
+	{
+	}
+
+	void setFormat(const TFormat &format)
+	{
+		m_Format = format;
+		refit();
+	}
+
+protected:
+	void resizeEvent(QResizeEvent *event) override
+	{
+		QLabel::resizeEvent(event);
+		refit();
+	}
+
+private:
+	void refit()
+	{
+		if (!m_Format)
+			return;
+		const QString text = m_Format(fontMetrics(), qMax(40, contentsRect().width() - 2 * margin() - 4));
+		if (text != this->text())
+			setText(text);
+	}
+
+	TFormat m_Format;
+};
+
+void setFormat(QLabel *label, const CFittedLabel::TFormat &format)
+{
+	static_cast<CFittedLabel *>(label)->setFormat(format);
+}
+
+/// Plain text for a rich text label: escaped, the line breaks kept, a command line option never broken.
+QString plainHtml(const QString &text)
+{
+	static const QRegularExpression option("(--[A-Za-z][A-Za-z0-9-]*)");
+	QString html = text.toHtmlEscaped();
+	html.replace(option, "<nobr>\\1</nobr>");
+	html.replace('\n', "<br>");
+	return html;
+}
+
+/// A message of the start page as rich text for a width: the file the page is about said by its name (its path is
+/// on a line of its own), the other absolute paths in quotes elided in the middle to the width and never broken.
+QString startMessageHtml(const QString &message, const QString &file, const QFontMetrics &metrics, int width)
+{
+	QString text = message;
+	if (!file.isEmpty())
+	{
+		const QString name = QFileInfo(file).fileName();
+		text.replace(QDir::toNativeSeparators(file), name, Qt::CaseInsensitive);
+		text.replace(QDir::fromNativeSeparators(file), name, Qt::CaseInsensitive);
+	}
+	static const QRegularExpression quoted("'((?:[A-Za-z]:|\\\\\\\\|/)[^'\\n]*)'");
+	QString html;
+	int at = 0;
+	QRegularExpressionMatchIterator it = quoted.globalMatch(text);
+	while (it.hasNext())
+	{
+		const QRegularExpressionMatch match = it.next();
+		html += plainHtml(text.mid(at, match.capturedStart() - at));
+		html += "'<nobr>" + metrics.elidedText(match.captured(1), Qt::ElideMiddle, width).toHtmlEscaped() + "</nobr>'";
+		at = match.capturedEnd();
+	}
+	html += plainHtml(text.mid(at));
+	return html;
+}
 
 QColor toQColor(const NLMISC::CRGBA &colour)
 {
@@ -403,15 +483,30 @@ void CMainWindow::createStartPage()
 	titleFont.setBold(true);
 	m_StartTitle->setFont(titleFont);
 	layout->addWidget(m_StartTitle);
-	m_StartText = new QLabel(m_StartPage);
+	// the file the page is about, on one line: its path elided in the middle, whole in the tooltip
+	m_StartPath = new CFittedLabel(m_StartPage);
+	m_StartPath->setObjectName("startPath");
+	m_StartPath->setAlignment(Qt::AlignHCenter);
+	m_StartPath->setTextFormat(Qt::PlainText);
+	m_StartPath->setForegroundRole(QPalette::PlaceholderText);
+	m_StartPath->setMinimumWidth(40);
+	m_StartPath->setMaximumWidth(620);
+	m_StartPath->hide();
+	// the message, its paths elided to the width (the whole message in the tooltip)
+	m_StartText = new CFittedLabel(m_StartPage);
 	m_StartText->setObjectName("startText");
 	m_StartText->setAlignment(Qt::AlignHCenter);
 	m_StartText->setWordWrap(true);
+	m_StartText->setTextFormat(Qt::RichText);
 	m_StartText->setTextInteractionFlags(Qt::TextSelectableByMouse);
 	m_StartText->setMaximumWidth(620);
+	QVBoxLayout *texts = new QVBoxLayout();
+	texts->setSpacing(4);
+	texts->addWidget(m_StartPath);
+	texts->addWidget(m_StartText);
 	QHBoxLayout *centred = new QHBoxLayout();
 	centred->addStretch(1);
-	centred->addWidget(m_StartText, 4);
+	centred->addLayout(texts, 4);
 	centred->addStretch(1);
 	layout->addLayout(centred);
 	m_StartOpen = new QPushButton(Icons::open(), "Open...", m_StartPage);
@@ -424,19 +519,38 @@ void CMainWindow::createStartPage()
 	buttons->addStretch(1);
 	layout->addSpacing(8);
 	layout->addLayout(buttons);
-	m_StartRecent = new QLabel(m_StartPage);
+	// the recent files: a row each, the name as a link and the folder elided in the middle
+	m_StartRecent = new QWidget(m_StartPage);
 	m_StartRecent->setObjectName("startRecent");
-	m_StartRecent->setAlignment(Qt::AlignHCenter);
-	m_StartRecent->setTextFormat(Qt::RichText);
-	m_StartRecent->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
-	connect(m_StartRecent, &QLabel::linkActivated, this, [this](const QString &link) {
-		QString error;
-		if (!openFile(QUrl(link).toLocalFile(), error) && !error.isEmpty())
-			showError(error);
-	});
-	layout->addSpacing(8);
-	layout->addWidget(m_StartRecent);
+	m_StartRecent->setMaximumWidth(620);
+	m_StartRecentRows = new QVBoxLayout(m_StartRecent);
+	m_StartRecentRows->setContentsMargins(0, 0, 0, 0);
+	m_StartRecentRows->setSpacing(2);
+	QHBoxLayout *recent = new QHBoxLayout();
+	recent->addStretch(1);
+	recent->addWidget(m_StartRecent, 4);
+	recent->addStretch(1);
+	layout->addSpacing(12);
+	layout->addLayout(recent);
 	layout->addStretch(3);
+}
+
+QList<QLabel *> CMainWindow::startRecentRows() const
+{
+	return m_StartRecent->findChildren<QLabel *>("startRecentRow");
+}
+
+void CMainWindow::setStartPage(const QString &title, const QString &file, const QString &message)
+{
+	m_StartTitle->setText(title);
+	const QString path = file.isEmpty() ? QString() : QDir::toNativeSeparators(file);
+	setFormat(m_StartPath, [path](const QFontMetrics &metrics, int width) { return metrics.elidedText(path, Qt::ElideMiddle, width); });
+	m_StartPath->setToolTip(path);
+	m_StartPath->setVisible(!path.isEmpty());
+	m_StartMessage = message;
+	setFormat(m_StartText, [message, file](const QFontMetrics &metrics, int width) { return startMessageHtml(message, file, metrics, width); });
+	// a message about a file says it whole in the tooltip (the paths in it may be elided)
+	m_StartText->setToolTip(file.isEmpty() ? QString() : message);
 }
 
 void CMainWindow::createMenus()
@@ -817,10 +931,7 @@ bool CMainWindow::openFile(const QString &path, QString &error)
 			showError(error);
 			// the start page says it too when no scene is shown
 			if (!m_Controller->activeDocument())
-			{
-				m_StartTitle->setText(QString("%1 is not opened").arg(QFileInfo(absolute).fileName()));
-				m_StartText->setText(error);
-			}
+				setStartPage(QString("%1 is not opened").arg(QFileInfo(absolute).fileName()), absolute, error);
 		}
 		return false;
 	}
@@ -844,7 +955,7 @@ void CMainWindow::updateRecentMenu()
 		none->setEnabled(false);
 	}
 	int number = 0;
-	QStringList links;
+	QStringList shown;
 	for (const QString &file : files)
 	{
 		++number;
@@ -863,8 +974,8 @@ void CMainWindow::updateRecentMenu()
 			if (!openFile(file, error) && !error.isEmpty())
 				showError(error);
 		});
-		if (exists && links.size() < s_RecentOnStartPage)
-			links << QString("<a href=\"%1\">%2</a>").arg(QUrl::fromLocalFile(file).toString().toHtmlEscaped(), QFileInfo(file).fileName().toHtmlEscaped());
+		if (exists && shown.size() < s_RecentOnStartPage)
+			shown << file;
 	}
 	if (!files.isEmpty())
 	{
@@ -875,8 +986,56 @@ void CMainWindow::updateRecentMenu()
 		});
 	}
 	m_RecentMenu->setToolTipsVisible(true);
-	m_StartRecent->setText(links.isEmpty() ? QString() : QString("Recent: %1").arg(links.join(" &nbsp; ")));
-	m_StartRecent->setVisible(!links.isEmpty());
+
+	// the start page: a row per file, its name as the link and its folder elided in the middle to the width
+	// (a row goes from the event loop: its link may be what opened the file that changed the list)
+	while (QLayoutItem *item = m_StartRecentRows->takeAt(0))
+	{
+		if (QWidget *widget = item->widget())
+		{
+			widget->hide();
+			widget->setObjectName(QString());
+			widget->deleteLater();
+		}
+		delete item;
+	}
+	if (!shown.isEmpty())
+	{
+		QLabel *heading = new QLabel("Recent", m_StartRecent);
+		heading->setObjectName("startRecentHeading");
+		heading->setAlignment(Qt::AlignHCenter);
+		QFont bold = heading->font();
+		bold.setBold(true);
+		heading->setFont(bold);
+		m_StartRecentRows->addWidget(heading);
+	}
+	for (const QString &file : shown)
+	{
+		CFittedLabel *row = new CFittedLabel(m_StartRecent);
+		row->setObjectName("startRecentRow");
+		row->setAlignment(Qt::AlignHCenter);
+		row->setTextFormat(Qt::RichText);
+		row->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
+		row->setMinimumWidth(40);
+		const QString native = QDir::toNativeSeparators(file);
+		row->setToolTip(native);
+		const QString link = QUrl::fromLocalFile(file).toString();
+		const QString name = QFileInfo(file).fileName();
+		const QString folder = QDir::toNativeSeparators(QFileInfo(file).absolutePath());
+		row->setFormat([link, name, folder](const QFontMetrics &metrics, int width) {
+			const int room = width - metrics.horizontalAdvance(name) - metrics.horizontalAdvance(QString("  "));
+			const QString elided = room > metrics.horizontalAdvance(QString("...")) ? metrics.elidedText(folder, Qt::ElideMiddle, room) : QString();
+			return QString("<a href=\"%1\">%2</a>&nbsp;&nbsp;<span style=\"color:#808080\">%3</span>")
+			    .arg(link.toHtmlEscaped(), name.toHtmlEscaped(), elided.toHtmlEscaped());
+		});
+		connect(row, &QLabel::linkActivated, this, [this](const QString &target) {
+			QString error;
+			if (!openFile(QUrl(target).toLocalFile(), error) && !error.isEmpty())
+				showError(error);
+		});
+		m_StartRecentRows->addWidget(row);
+	}
+	m_StartRecent->setVisible(!shown.isEmpty());
 }
 
 void CMainWindow::updateSceneView()
@@ -895,21 +1054,13 @@ void CMainWindow::updateSceneView()
 		const QString scene = m_Controller ? m_Controller->scenePath() : QString();
 		const QString name = QFileInfo(scene).fileName();
 		if (state == CSessionController::SceneLoading)
-		{
-			m_StartTitle->setText(QString("Opening %1").arg(name));
-			m_StartText->setText(QString("%1\n%2").arg(QDir::toNativeSeparators(scene), m_Controller->sceneDetail()));
-		}
+			setStartPage(QString("Opening %1").arg(name), scene, m_Controller->sceneDetail());
 		else if (state == CSessionController::SceneFailed)
-		{
-			m_StartTitle->setText(QString("%1 did not open").arg(name));
-			m_StartText->setText(m_Controller->sceneDetail());
-		}
+			setStartPage(QString("%1 did not open").arg(name), scene, m_Controller->sceneDetail());
 		else
-		{
-			m_StartTitle->setText("No scene is open");
-			m_StartText->setText("Open a .max file or a model (glTF, GLB, FBX, OBJ, ...) with File > Open (Ctrl+O) or File > Open Recent, or drop "
-			                     "it on the window. The project is found from the file: the folder above it that holds '.nel'.");
-		}
+			setStartPage("No scene is open", QString(),
+			    "Open a .max file or a model (glTF, GLB, FBX, OBJ, ...) with File > Open (Ctrl+O) or File > Open Recent, or drop it on the "
+			    "window. The project is found from the file: the folder above it that holds '.nel'.");
 		m_ScenePanel->setEmptyText(state == CSessionController::SceneLoading ? QString("Opening %1...").arg(name)
 		                                                                     : QString("No scene is open. File > Open opens a .max file or a model; its nodes are listed here."));
 	}

@@ -112,7 +112,7 @@ TEST(CUTMtledRobustness, aFileInNoProjectIsRefused)
 	EXPECT_TRUE(error.contains("'.nel'")) << error.toStdString();
 	EXPECT_TRUE(error.contains("--root")) << error.toStdString();
 	EXPECT_TRUE(app.window()->errorText().contains("is in no project"));
-	EXPECT_TRUE(app.window()->startText()->text().contains("is in no project"));
+	EXPECT_TRUE(app.window()->startMessage().contains("is in no project"));
 	EXPECT_FALSE(app.documents()->initialised());
 	EXPECT_EQ(app.window()->controller()->sceneState(), CSessionController::SceneNone);
 	// nothing is made

@@ -236,7 +236,7 @@ TEST(CUTMtledSession, aModelThatCannotBeOpenedLeavesNoScene)
 	// the start page says why, Open Recent still lists it
 	EXPECT_EQ(f.Window.viewportArea()->currentWidget(), f.Window.startPage());
 	EXPECT_TRUE(f.Window.startTitle()->text().contains("did not open")) << f.Window.startTitle()->text().toStdString();
-	EXPECT_TRUE(f.Window.startText()->text().contains("does not read"));
+	EXPECT_TRUE(f.Window.startMessage().contains("does not read"));
 	EXPECT_EQ(QDir::fromNativeSeparators(f.Window.recentMenu()->actions().first()->data().toString()), path);
 	f.Window.setSession(nullptr);
 }
