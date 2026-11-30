@@ -46,6 +46,8 @@ CEditorApp::CEditorApp(CEditorSettings *settings, TViewportDriver driver, QObjec
 	m_Window.reset(new CMainWindow(settings, driver));
 	m_Window->setSession(m_Session.get());
 	m_Window->controller()->setProjectResolver(this);
+	// the panoply colors of the view: the panoply settings of the session's project
+	m_Window->controller()->setPanoplySource([this]() { return m_Documents->panoplySettings(); });
 	// a probe cache that cannot be written is said once, in the status bar and the log, as the thumbnail cache is:
 	// the results are kept in memory and the files are checked again at every start
 	CMainWindow *window = m_Window.get();

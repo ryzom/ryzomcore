@@ -49,6 +49,7 @@
 #include "ui/session_controller.h"
 #include "viewport/zone_light_preview.h"
 #include "viewport/lightmap_preview.h"
+#include "viewport/panoply_view.h"
 #include "viewport/viewport_widget.h"
 #include "widgets/texture_select_dialog.h"
 
@@ -229,6 +230,26 @@ bool CEditorCtrl::start(const SCtrlOptions &options, QString &error)
 			data.set("path", toJson(relativeToGraphics(*this, controller()->activeDocument()->path())));
 		addEvent("lightmaps_finished", data);
 	});
+	// the panoply colors: what is offered or chosen, and the end of a calculation
+	if (controller())
+	{
+		CPanoplyView *panoply = controller()->panoply();
+		connect(panoply, &CPanoplyView::stateChanged, this, [this, panoply]() {
+			QString key = QString("%1|%2|%3").arg(panoply->available()).arg(panoply->enabled()).arg(panoply->variantText());
+			for (const CPanoplyView::SSlot &slot : panoply->colorSlots())
+				key += "|" + QString::fromStdString(slot.Mask) + ":" + QString::number((int)slot.Colors.size());
+			if (key == m_PanoplyKey)
+				return;
+			m_PanoplyKey = key;
+			CJsonValue data = CJsonValue::object().set("available", panoply->available()).set("enabled", panoply->enabled()).set("variant", toJson(panoply->variantText()));
+			if (!panoply->available())
+				data.set("reason", toJson(panoply->unavailableReason()));
+			addEvent("panoply_changed", data);
+		});
+		connect(panoply, &CPanoplyView::finished, this, [this, panoply]() {
+			addEvent("panoply_finished", CJsonValue::object().set("variant", toJson(panoply->variantText())).set("failed", (sint32)panoply->failed()).set("text", toJson(panoply->stateText())));
+		});
+	}
 	// the lighting of the landscape zones of the shown model changed state or ended
 	if (controller() && controller()->zoneLighting())
 	{

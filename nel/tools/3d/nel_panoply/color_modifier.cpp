@@ -17,6 +17,7 @@
 #include "color_modifier.h"
 #include <nel/misc/bitmap.h>
 
+namespace NLPANOPLY {
 
 /** Calc new value of a component after luminosity and contrast have been applied.
   * As with photoshop, we deal we a contrast that goes from -100 to 100
@@ -155,3 +156,5 @@ void CColorModifier::evalBitmapStats(const NLMISC::CBitmap &srcBitmap,
 	L = (weight != 0) ? lTotal / weight : 0.f;	
 	greyLevel = (weight != 0) ? (uint8) (gTotal / weight) : 0;
 }
+
+} // namespace NLPANOPLY

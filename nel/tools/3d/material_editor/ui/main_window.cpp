@@ -71,6 +71,7 @@
 #include "ui/materials_panel.h"
 #include "ui/model_formats.h"
 #include "ui/panel_frame.h"
+#include "ui/panoply_selector.h"
 #include "ui/scene_panel.h"
 #include "ui/session_controller.h"
 #include "viewport/scene_binding.h"
@@ -643,6 +644,9 @@ void CMainWindow::createToolBar()
 	toolBar->addWidget(m_TextureSet);
 	connect(m_TextureSet, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
 	    [this](int index) { m_Viewport->core().selectTextureSet((uint)qMax(0, index)); });
+	toolBar->addWidget(new QLabel(" Panoply "));
+	m_Panoply = new CPanoplySelector();
+	toolBar->addWidget(m_Panoply);
 }
 
 void CMainWindow::createStatusBar()

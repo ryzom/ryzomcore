@@ -3,6 +3,7 @@ IF(WITH_NEL_TOOLS)
   IF(WITH_3D)
     ADD_SUBDIRECTORY(nel_gltf)
     ADD_SUBDIRECTORY(nel_material)
+    ADD_SUBDIRECTORY(nel_panoply)
     IF(WITH_ASSIMP)
       ADD_SUBDIRECTORY(mesh_utils)
       ADD_SUBDIRECTORY(mesh_export)
@@ -103,21 +104,22 @@ IF(WITH_NEL_TOOLS AND WITH_3D)
     ADD_SUBDIRECTORY(object_viewer_widget)
   ENDIF()
 
-  IF(WITH_QT5 OR WITH_QT6)
-    ADD_SUBDIRECTORY(shared_widgets)
-    ADD_SUBDIRECTORY(panoply_preview)
-    ADD_SUBDIRECTORY(material_editor)
-  ENDIF()
-
   IF(WITH_NEL_TOOLS)
     FIND_PACKAGE(Squish)
   ENDIF()
 
+  # before the material editor, whose tests compare its panoply colors with panoply_maker's files
   IF(SQUISH_FOUND)
     ADD_SUBDIRECTORY(s3tc_compressor_lib)
     ADD_SUBDIRECTORY(panoply_maker)
     ADD_SUBDIRECTORY(tga_2_dds)
     ADD_SUBDIRECTORY(hls_bank_maker)
+  ENDIF()
+
+  IF(WITH_QT5 OR WITH_QT6)
+    ADD_SUBDIRECTORY(shared_widgets)
+    ADD_SUBDIRECTORY(panoply_preview)
+    ADD_SUBDIRECTORY(material_editor)
   ENDIF()
 
   #crash_log_analyser

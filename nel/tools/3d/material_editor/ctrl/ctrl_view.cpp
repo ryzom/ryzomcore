@@ -39,6 +39,7 @@
 #include "ui/main_window.h"
 #include "ui/session_controller.h"
 #include "viewport/lightmap_preview.h"
+#include "viewport/panoply_view.h"
 #include "viewport/scene_binding.h"
 #include "viewport/viewport_widget.h"
 #include "viewport/zone_light_preview.h"
@@ -46,6 +47,7 @@
 #include <nel/misc/matrix.h>
 #include <nel/misc/vector.h>
 
+#include <algorithm>
 #include <cmath>
 
 using NLMISC::CCtrlCall;
@@ -544,6 +546,65 @@ void methodClick(CEditorCtrl &ctrl, CCtrlCall &call)
 	call.reply(r);
 }
 
+/// The panoply colors of the view, as the Panoply drop-down shows them.
+CJsonValue panoplyJson(CEditorCtrl &ctrl)
+{
+	CJsonValue r = CJsonValue::object();
+	CSessionController *controller = ctrl.controller();
+	if (!controller)
+		return r;
+	const CPanoplyView *panoply = controller->panoply();
+	r.set("available", panoply->available());
+	if (!panoply->available())
+		r.set("reason", toJson(panoply->unavailableReason()));
+	r.set("enabled", panoply->enabled());
+	r.set("variant", toJson(panoply->variantText()));
+	CJsonValue colorSlots = CJsonValue::array();
+	for (const CPanoplyView::SSlot &slot : panoply->colorSlots())
+	{
+		CJsonValue colors = CJsonValue::array();
+		for (const std::string &color : slot.Colors)
+			colors.push(CJsonValue(color));
+		colorSlots.push(CJsonValue::object().set("mask", CJsonValue(slot.Mask)).set("title", toJson(slot.Title)).set("colors", colors).set("chosen", CJsonValue(slot.Chosen)));
+	}
+	r.set("slots", colorSlots);
+	// the colors as chosen and kept by the settings, masks the scene does not have included
+	CJsonValue kept = CJsonValue::object();
+	for (NLMTLDOC::TPanoplyChoice::const_iterator it = panoply->colors().begin(); it != panoply->colors().end(); ++it)
+		kept.set(it->first, CJsonValue(it->second));
+	r.set("colors", kept);
+	// the panoply settings whose folders cannot be told
+	CJsonValue unknown = CJsonValue::array();
+	for (const QString &line : panoply->unknownSettings())
+		unknown.push(toJson(line));
+	r.set("unknown_settings", unknown);
+	r.set("calculating", (sint32)panoply->calculating());
+	r.set("failed", (sint32)panoply->failed());
+	r.set("cache_bytes", (sint64)panoply->cacheBytes());
+	r.set("cache_limit_bytes", (sint64)CPanoplyView::CacheBytes);
+	r.set("text", toJson(panoply->stateText()));
+	CJsonValue textures = CJsonValue::array();
+	static const char *s_States[] = { "source", "calculating", "shown", "failed" };
+	for (const CPanoplyView::STexture &texture : panoply->textures())
+	{
+		CJsonValue t = CJsonValue::object();
+		t.set("file", toJson(relativeToGraphics(ctrl, texture.File)));
+		if (!texture.Panoply.isEmpty())
+			t.set("panoply", toJson(texture.Panoply));
+		t.set("masks", toJson(texture.Masks));
+		if (!texture.Variant.isEmpty())
+			t.set("variant_file", toJson(texture.Variant));
+		t.set("state", s_States[texture.State]);
+		if (!texture.Reason.isEmpty())
+			t.set("reason", toJson(texture.Reason));
+		if (!texture.Note.isEmpty())
+			t.set("note", toJson(texture.Note));
+		textures.push(t);
+	}
+	r.set("textures", textures);
+	return r;
+}
+
 CJsonValue stateJson(CEditorCtrl &ctrl)
 {
 	CMainWindow *window = ctrl.window();
@@ -553,6 +614,7 @@ CJsonValue stateJson(CEditorCtrl &ctrl)
 	r.set("lighting", lightingJson(ctrl));
 	r.set("texture_set", (sint32)window->textureSetCombo()->currentIndex());
 	r.set("texture_set_shown", (sint32)window->textureSetCombo()->currentIndex() + 1);
+	r.set("panoply", panoplyJson(ctrl));
 	r.set("highlight", window->highlightAction()->isChecked());
 	r.set("grid", options.Grid);
 	// the selection of nodes of the shown model and its current material (scene.select)
@@ -915,6 +977,58 @@ void methodTextureSet(CEditorCtrl &ctrl, CCtrlCall &call)
 	call.reply(stateJson(ctrl));
 }
 
+void methodPanoply(CEditorCtrl &ctrl, CCtrlCall &call)
+{
+	CSessionController *controller = ctrl.controller();
+	if (!controller)
+	{
+		call.fail("The window has no scene controller.");
+		return;
+	}
+	const CPanoplyView *panoply = controller->panoply();
+	const CJsonValue &enabled = call.getArgs().get("enabled");
+	const CJsonValue &colors = call.getArgs().get("colors");
+	// every argument is checked before anything is applied
+	NLMTLDOC::TPanoplyChoice chosen;
+	if (colors.isObject())
+	{
+		for (const auto &member : colors.members())
+		{
+			const CPanoplyView::SSlot *slot = nullptr;
+			for (const CPanoplyView::SSlot &s : panoply->colorSlots())
+				if (s.Mask == member.first)
+					slot = &s;
+			if (!slot)
+			{
+				std::string offered;
+				for (const CPanoplyView::SSlot &s : panoply->colorSlots())
+					offered += (offered.empty() ? "" : ", ") + s.Mask;
+				call.fail(panoply->available() ? "colors names the mask '" + member.first + "', which the textures of the scene do not have (they have " + offered + ")"
+				                               : "colors names the mask '" + member.first + "': " + toUtf8(panoply->unavailableReason()));
+				return;
+			}
+			if (!member.second.isString() || std::find(slot->Colors.begin(), slot->Colors.end(), member.second.getString()) == slot->Colors.end())
+			{
+				std::string offered;
+				for (const std::string &c : slot->Colors)
+					offered += (offered.empty() ? "" : ", ") + c;
+				call.fail("the color of '" + member.first + "' must be one of " + offered);
+				return;
+			}
+			chosen[member.first] = member.second.getString();
+		}
+	}
+	const bool on = enabled.isBool() ? enabled.getBool() : (colors.isObject() && !chosen.empty() ? true : panoply->enabled());
+	if (on && !panoply->available() && (enabled.isBool() || !chosen.empty()))
+	{
+		call.fail(toUtf8(panoply->unavailableReason()));
+		return;
+	}
+	// the Panoply drop-down of the toolbar: kept by the settings as there
+	controller->choosePanoply(on, chosen);
+	call.reply(panoplyJson(ctrl));
+}
+
 void methodAnimation(CEditorCtrl &ctrl, CCtrlCall &call)
 {
 	QAction *play = ctrl.window()->playAction();
@@ -1067,6 +1181,17 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	                                    "index is the engine's set index, from 0; the drop-down and the IDs of the Multi Bitmap rollout count from 1 (index 0 is set 1, "
 	                                    "the file of ID 1).",
 	    CSchema().integer("index", "The engine's set index, 0 to 7 (the toolbar shows it as 1 to 8).", 0, 7, true), 0, [c](CCtrlCall &call) { methodTextureSet(*c, call); });
+	addMethod(ctrl, "view.panoply",
+	    "The panoply colors of the view, as the Panoply drop-down of the toolbar: the character textures in a color variant as the build's panoply makes it "
+	    "(the panoply settings of the project's build workspace), calculated in the background. enabled turns them on or off; colors chooses a color per "
+	    "mask of the scene ({\"skin\": \"FY\", \"user\": \"U3\"}; a mask not named keeps its color). Answers with the state (view.state's panoply): "
+	    "whether the scene offers colors and why not, the slots with their colors and the one shown, the variant, the textures with the panoply that takes "
+	    "each, their masks, the file the panoply writes for the colors and their state (source, calculating, shown, failed with the reason). The event "
+	    "panoply_finished tells when the textures of the scene are calculated; panoply_changed when what is offered or chosen changes.",
+	    CSchema()
+	        .boolean("enabled", "The colors on (true) or off (false); without it, on when colors are given.")
+	        .object("colors", "Per mask of the scene (view.state panoply.slots[].mask), one of its colors."),
+	    0, [c](CCtrlCall &call) { methodPanoply(*c, call); });
 	addMethod(ctrl, "view.animation",
 	    "Plays or stops the default animations of the model as View > Play Animation (refused with the reason when it has none), or evaluates them at a time in "
 	    "seconds while they do not play.",

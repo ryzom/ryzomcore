@@ -49,6 +49,7 @@ class IDocumentSession;
 class CMaterialPanel;
 class CMaterialsPanel;
 class CPanelFrame;
+class CPanoplySelector;
 class CScenePanel;
 class CViewportWidget;
 class QAction;
@@ -170,6 +171,8 @@ public:
 	QAction *playAction() const { return m_PlayAction; }
 	QAction *highlightAction() const { return m_HighlightAction; }
 	QComboBox *textureSetCombo() const { return m_TextureSet; }
+	/// The Panoply drop-down beside it (the panoply colors of the view).
+	CPanoplySelector *panoplySelector() const { return m_Panoply; }
 	/// The background and the grid of the view, as the View menu sets them; a change is applied to the view
 	/// and the settings as that menu does.
 	const SViewportOptions &viewportOptions() const { return m_ViewportOptions; }
@@ -318,6 +321,7 @@ private:
 	QAction *m_AboutAction = nullptr;
 	QMenu *m_RecentMenu = nullptr;
 	QComboBox *m_TextureSet = nullptr;
+	CPanoplySelector *m_Panoply = nullptr;
 
 	// status bar
 	QLabel *m_ErrorIcon = nullptr;

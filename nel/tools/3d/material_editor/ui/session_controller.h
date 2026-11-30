@@ -39,7 +39,9 @@
 #include <QStringList>
 
 #include <functional>
+#include <map>
 #include <memory>
+#include <string>
 #include <vector>
 
 class CEditorSettings;
@@ -47,10 +49,16 @@ class CLightmapPreview;
 class CZoneLightPreview;
 class CMainWindow;
 class CMultiSubPanel;
+class CPanoplyView;
 class CSampleCache;
 class CSceneBinding;
 class QMimeData;
+class QTimer;
 class QUndoStack;
+
+namespace NLMTLDOC {
+struct SPanoplySettings;
+}
 
 namespace NLMTLUI {
 class CTextureSelectDialog;
@@ -158,6 +166,14 @@ public:
 	CSceneBinding *scene() const { return m_Scene; }
 	/// The lightmap preview of the view (the Lightmaps switch of the lighting).
 	CLightmapPreview *lightmaps() const { return m_Lightmaps; }
+	/// The panoply colors of the view (the Panoply drop-down of the toolbar), kept by the settings.
+	CPanoplyView *panoply() const { return m_Panoply; }
+	/// The panoply settings of the project in use (CEditorApp: those of the session's project); without a source the
+	/// view has none.
+	typedef std::function<std::shared_ptr<const NLMTLDOC::SPanoplySettings>()> TPanoplySource;
+	void setPanoplySource(const TPanoplySource &source);
+	/// The panoply colors as the drop-down chooses them (on or off, a color per mask), kept by the settings.
+	void choosePanoply(bool enabled, const std::map<std::string, std::string> &colors);
 	/// The lightmap preview of the landscape zones (the zone lighter).
 	CZoneLightPreview *zoneLighting() const { return m_ZoneLighting; }
 	CSampleCache *samples() const { return m_Samples; }
@@ -292,6 +308,9 @@ private:
 	void showSaveNotes(IEditorDocument *document);
 	void onWindowActivated();
 	void onDriverReady();
+	/// The textures of the shown scene and the panoply settings of its project to the panoply colors.
+	void updatePanoplyScene();
+	void keepPanoplyChoice();
 	bool saveDocument(IEditorDocument *document, QString &error);
 	/// What the question about the unsaved edits of the scene answers (or the endpoint's choice).
 	bool settleUnsavedEdits(TUnsavedEdits unsaved, QString *error);
@@ -308,6 +327,10 @@ private:
 	CMultiSubPanel *m_MultiSub;
 	CSceneBinding *m_Scene;
 	CLightmapPreview *m_Lightmaps;
+	CPanoplyView *m_Panoply;
+	TPanoplySource m_PanoplySource;
+	/// The materials are built in bursts: the panoply takes the textures once per turn of the event loop.
+	QTimer *m_PanoplyTimer;
 	CZoneLightPreview *m_ZoneLighting;
 	QPointer<IEditorDocument> m_Active;
 

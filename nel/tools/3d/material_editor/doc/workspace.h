@@ -100,6 +100,9 @@ struct SWorkspaceEntry
 	TWorkspaceList List = WorkspaceMap;
 	/// The line of directories.py, from 1.
 	int Line = 0;
+	/// A panoply (WorkspaceMapPanoply): every string of the entry as written, in its order (the two configuration
+	/// files, the folder of the textures, the folder of the masks, as the map process reads them).
+	QStringList Parts;
 };
 
 /// A change of a source list the reader does not evaluate.
@@ -116,6 +119,10 @@ struct SWorkspaceSkip
 	QString Text;
 	/// Why it is not taken.
 	QString Reason;
+	/// An entry of MapPanoplySourceDirectories that is a list of strings: its strings as far as they are understood,
+	/// a null string for one that is not. False for any other skip.
+	bool PanoplyEntry = false;
+	QStringList Parts;
 };
 
 /// One directories.py.
@@ -128,6 +135,8 @@ struct SWorkspaceProject
 	/// The folders of the lists the reader takes, in the order of the lines that write them (an assignment
 	/// with = drops what the list held before, as Python does; a loop's copy has the line of its body).
 	std::vector<SWorkspaceEntry> Entries;
+	/// Why the reader stopped before the end of the file (an unterminated string); empty when it read it whole.
+	QString Incomplete;
 };
 
 /// What the reader found in a workspace folder.
@@ -139,6 +148,9 @@ struct SWorkspace
 	/// By name.
 	std::vector<SWorkspaceProject> Projects;
 	std::vector<SWorkspaceSkip> Skipped;
+	/// The directories.py files that are not read at all (they cannot be opened, or are larger than the bound): the
+	/// project, the file and the reason.
+	std::vector<SWorkspaceSkip> Unread;
 	/// Files that cannot be read, and what stopped the reader in a file (an unterminated string).
 	QStringList Errors;
 	/// The time the reading took.
@@ -154,6 +166,48 @@ struct SWorkspace
 /// False with the reason in error when the reader cannot go on in the file (an unterminated string); what it
 /// read before stays.
 bool parseWorkspaceDirectories(const QByteArray &text, SWorkspaceProject &project, std::vector<SWorkspaceSkip> &skipped, QString &error);
+
+/// What the process.py of a workspace project says of its panoply: the map process builds the panoply of
+/// MapPanoplySourceDirectories when ProcessToComplete has "map" and MapPanoplyFileList is not None.
+struct SWorkspaceProcess
+{
+	/// ProcessToComplete as the reader follows it; ProcessesKnown false with the reason when it does not.
+	QStringList Processes;
+	bool ProcessesKnown = false;
+	QString ProcessesReason;
+	enum TPanoplyList
+	{
+		/// MapPanoplyFileList names a file: the map process builds the panoply.
+		PanoplyListSet,
+		/// MapPanoplyFileList is None: it does not.
+		PanoplyListNone,
+		/// The file does not set it, or sets it to what the reader does not follow (PanoplyListReason).
+		PanoplyListUnknown
+	};
+	TPanoplyList PanoplyList = PanoplyListUnknown;
+	QString PanoplyListReason;
+};
+
+/// Reads one process.py (its text) with the reader of directories.py, within its bounds. False with the reason in
+/// error when the reader cannot go on in the file; what it read before stays.
+bool parseWorkspaceProcess(const QByteArray &text, SWorkspaceProcess &process, QString &error);
+
+/// What the projects.py of a build workspace says of the projects the build runs (ProjectsToProcess).
+struct SWorkspaceProjects
+{
+	/// ProjectsToProcess in its order, folders relative to the workspace as written; Known false with the reason when
+	/// the reader does not follow it to the end of the file. Partial: the list as far as the reader follows it (before a
+	/// change it does not follow, such as the `from projects_exedll import *` of Ryzom's projects.py, which reads a
+	/// file of the build machine's configuration), in Projects.
+	QStringList Projects;
+	bool Known = false;
+	bool Partial = false;
+	QString Reason;
+};
+
+/// Reads the projects.py of a workspace (its text) as process.py is read. False with the reason in error when the
+/// reader cannot go on in the file; what it read before stays.
+bool parseWorkspaceProjects(const QByteArray &text, SWorkspaceProjects &projects, QString &error);
 
 /// The bounds of the reader: a file larger than WorkspaceFileBytes is not read; a string value longer than
 /// WorkspaceStringChars (no path is that long) makes its name unknown; a list keeps its first WorkspaceListEntries entries;

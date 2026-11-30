@@ -52,10 +52,12 @@
 #include "ui/materials_panel.h"
 #include "ui/model_formats.h"
 #include "ui/multi_sub_panel.h"
+#include "ui/panoply_selector.h"
 #include "ui/sample_cache.h"
 #include "ui/scene_panel.h"
 #include "ui/scene_tree_model.h"
 #include "viewport/lightmap_preview.h"
+#include "viewport/panoply_view.h"
 #include "viewport/zone_light_preview.h"
 #include "viewport/scene_binding.h"
 #include "viewport/viewport_widget.h"
@@ -141,6 +143,28 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 		m_Window->scenePanel()->model()->setViewProblems(failed);
 	});
 	connect(m_Window->lighting(), &CLightingController::lightmapsChanged, this, &CSessionController::updateViewLightmaps);
+	// the panoply colors of the view: the textures of the scene in the colors chosen in the toolbar, kept by the settings
+	m_Panoply = new CPanoplyView(this);
+	m_Scene->setPanoply(m_Panoply);
+	m_PanoplyTimer = new QTimer(this);
+	m_PanoplyTimer->setSingleShot(true);
+	m_PanoplyTimer->setInterval(0);
+	connect(m_PanoplyTimer, &QTimer::timeout, this, &CSessionController::updatePanoplyScene);
+	connect(m_Scene, &CSceneBinding::materialsBuilt, m_PanoplyTimer, QOverload<>::of(&QTimer::start));
+	connect(m_Scene, &CSceneBinding::documentShown, m_PanoplyTimer, QOverload<>::of(&QTimer::start));
+	connect(m_Panoply, &CPanoplyView::variantsReady, m_Scene, &CSceneBinding::refreshShownTextures);
+	{
+		const QMap<QString, QString> kept = m_Settings->panoplyColors();
+		NLMTLDOC::TPanoplyChoice colors;
+		for (QMap<QString, QString>::const_iterator it = kept.constBegin(); it != kept.constEnd(); ++it)
+			colors[it.key().toStdString()] = it.value().toStdString();
+		m_Panoply->setChoice(m_Settings->panoplyEnabled(), colors);
+	}
+	m_Window->panoplySelector()->setView(m_Panoply);
+	connect(m_Window->panoplySelector(), &CPanoplySelector::chosen, this, &CSessionController::keepPanoplyChoice);
+	// what the view shows of each texture, in the tooltips of the texture slots
+	m_Window->materialPanel()->rollouts()->setTextureNote([this](const QString &file) { return m_Panoply->textureNote(file); });
+	connect(m_Panoply, &CPanoplyView::stateChanged, m_Window->materialPanel()->rollouts(), &CMaterialRollouts::refreshTextureNotes);
 	m_Window->materialPanel()->rollouts()->setTextureChooser(this);
 	m_Window->materialsPanel()->setSamples(m_Samples);
 	m_Window->materialsPanel()->setPixelRatio(m_Window->devicePixelRatioF());
@@ -283,6 +307,7 @@ CSessionController::~CSessionController()
 	m_Window->setLightmapStatus(QString());
 	m_Window->materialPanel()->setTarget(nullptr);
 	m_Window->materialPanel()->rollouts()->setTextureChooser(nullptr);
+	m_Window->materialPanel()->rollouts()->setTextureNote(CMaterialRollouts::TTextureNote());
 	m_Window->materialsPanel()->setList(nullptr);
 	m_Window->materialsPanel()->setSamples(nullptr);
 	m_Window->scenePanel()->setScene(nullptr, nullptr);
@@ -290,6 +315,36 @@ CSessionController::~CSessionController()
 	m_Window->scenePanel()->setShownQuery(std::function<bool(quint32)>());
 	m_Window->viewport()->setDropHandler(QString(), CViewportWidget::TDropHandler(), std::function<void()>());
 	m_Scene->setDocument(nullptr);
+}
+
+void CSessionController::setPanoplySource(const TPanoplySource &source)
+{
+	m_PanoplySource = source;
+	m_PanoplyTimer->start();
+}
+
+void CSessionController::choosePanoply(bool enabled, const std::map<std::string, std::string> &colors)
+{
+	m_Panoply->setChoice(enabled, colors);
+	keepPanoplyChoice();
+}
+
+void CSessionController::keepPanoplyChoice()
+{
+	QMap<QString, QString> kept;
+	for (NLMTLDOC::TPanoplyChoice::const_iterator it = m_Panoply->colors().begin(); it != m_Panoply->colors().end(); ++it)
+		kept[QString::fromStdString(it->first)] = QString::fromStdString(it->second);
+	m_Settings->setPanoplyEnabled(m_Panoply->enabled());
+	m_Settings->setPanoplyColors(kept);
+}
+
+void CSessionController::updatePanoplyScene()
+{
+	const bool shown = m_Scene->document() != nullptr;
+	std::shared_ptr<const NLMTLDOC::SPanoplySettings> settings;
+	if (shown && m_PanoplySource)
+		settings = m_PanoplySource();
+	m_Panoply->setScene(shown ? m_Scene->textureFiles() : QStringList(), settings, shown);
 }
 
 void CSessionController::setTextureChooser(ITextureChooser *chooser)
@@ -1524,8 +1579,9 @@ bool CSessionController::chooseTexture(QWidget *parent, const QString &title, co
 	dialog.setBrowseBase(m_Session->textureBrowseBase());
 	dialog.setSettings(&settings);
 	connect(&dialog, &NLMTLUI::CTextureSelectDialog::refreshRequested, &dialog, [this, &dialog, model]() {
-		// the workspace and the folders read again, the folder shown listed again
+		// the workspace and the folders read again, the folder shown listed again; the panoply settings with them
 		m_Session->refreshTextureFolders();
+		m_PanoplyTimer->start();
 		dialog.replaceFolders(m_Session->textureFolders(model));
 		const IDocumentSession::STextureFolderNotes again = m_Session->textureFolderNotes();
 		dialog.setNotes(again.Messages, again.Details);

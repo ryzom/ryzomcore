@@ -258,7 +258,7 @@ bool readString(const QString &text, int &i, int &line, bool raw, QString &value
 			case 'N':
 				// a character by its name: the reader has no table of the names
 				if (problem.isEmpty())
-					problem = "an escape \\N{...} (a character by its name), which the reader does not decode";
+					problem = "an escape \\N{...} (a character by its name), which the editor does not read";
 				break;
 			default:
 				// Python keeps an escape it does not know as it is written
@@ -519,6 +519,8 @@ struct SListItem
 	QString Text;
 	/// The line that wrote it (for a copy made by a loop, the line of the loop's body).
 	int Line = 0;
+	/// A panoply: its strings (the two configuration files, the folder of the textures, the folder of the masks).
+	QStringList Parts;
 };
 
 /// The value a name of directories.py holds at a line of the file, as far as the reader follows it.
@@ -545,6 +547,11 @@ struct SNameValue
 	QString Reason;
 	/// The line of the assignment that gave the value.
 	int Line = 0;
+	/// Unknown: the value is None.
+	bool None = false;
+	/// Unknown: the name was a list the reader followed before the change it does not follow, with these entries.
+	bool WasList = false;
+	std::vector<SListItem> Before;
 };
 
 /// A block (for, if...) a line is in.
@@ -701,7 +708,7 @@ public:
 		}
 		if (from->second.Kind != SNameValue::List || from->second.Nested)
 		{
-			why = from->second.Nested ? QString("it goes over %1, a list of panoplies, which the reader does not copy").arg(over)
+			why = from->second.Nested ? QString("it goes over %1, a list of panoplies, which the editor does not follow in a loop").arg(over)
 			                          : QString("it goes over %1, which is not a list of strings").arg(over);
 			return false;
 		}
@@ -724,7 +731,7 @@ public:
 			}
 			if (into->second.Nested)
 			{
-				why = QString("it appends to %1, a list of panoplies, which the reader does not copy into (line %2)").arg(s->Text, QString::number(s->Line));
+				why = QString("it appends to %1, a list of panoplies, which the editor does not follow in a loop (line %2)").arg(s->Text, QString::number(s->Line));
 				return false;
 			}
 		}
@@ -800,7 +807,7 @@ private:
 		return m_Text.mid(begin->Start, (end - 1)->End - begin->Start).simplified();
 	}
 
-	void skip(TTokenIt begin, TTokenIt end, const QString &list, const QString &reason)
+	void skip(TTokenIt begin, TTokenIt end, const QString &list, const QString &reason, const QStringList *panoplyParts = nullptr)
 	{
 		SWorkspaceSkip s;
 		s.File = m_Project.File;
@@ -809,14 +816,19 @@ private:
 		s.List = list;
 		s.Text = source(begin, end) + m_PassNote;
 		s.Reason = reason;
+		if (panoplyParts)
+		{
+			s.PanoplyEntry = true;
+			s.Parts = *panoplyParts;
+		}
 		m_Skipped.push_back(s);
 	}
 
 	static QString blockReason(const SBlock &block)
 	{
 		if (!block.Why.isEmpty())
-			return QString("inside the 'for' loop of line %1, which the reader does not follow: %2").arg(QString::number(block.Line), block.Why);
-		return QString("inside the '%1' block of line %2: the reader does not run the code that decides it").arg(block.Keyword, QString::number(block.Line));
+			return QString("inside the 'for' loop of line %1, which the editor does not follow: %2").arg(QString::number(block.Line), block.Why);
+		return QString("inside the '%1' block of line %2: the editor does not run the code that decides whether it applies").arg(block.Keyword, QString::number(block.Line));
 	}
 
 	/// Why a name has no value at a line.
@@ -824,7 +836,7 @@ private:
 	{
 		QString reason = QString("this file does not assign it before line %1").arg(line);
 		if (!m_StarImports.isEmpty())
-			reason += QString(" (it may come from '%1', which the reader does not follow)").arg(m_StarImports.join("', '"));
+			reason += QString(" (it may come from '%1', which the editor does not read)").arg(m_StarImports.join("', '"));
 		return reason;
 	}
 
@@ -866,7 +878,7 @@ private:
 			for (const std::pair<const QString, SNameValue> &name : m_Names)
 				known.push_back(name.first);
 			for (const QString &name : known)
-				rebind(name, begin, end, block ? blockReason(*block) : QString("'%1' at line %2 may give it another value, which the reader does not follow").arg(import, QString::number(line)));
+				rebind(name, begin, end, block ? blockReason(*block) : QString("'%1' at line %2 may give it another value, which the editor does not read").arg(import, QString::number(line)));
 			return;
 		}
 		TTokenIt namesEnd = end;
@@ -890,7 +902,7 @@ private:
 				continue;
 			// the module: of `from module import`, or the dotted name before `as`
 			const QString from = module.isEmpty() ? source(part.first, bound == part.first ? part.second : bound - 1) : module;
-			rebind(bound->Text, begin, end, block ? blockReason(*block) : QString("it is imported from %1, which the reader does not follow").arg(from));
+			rebind(bound->Text, begin, end, block ? blockReason(*block) : QString("it is imported from %1, which the editor does not read").arg(from));
 		}
 	}
 
@@ -956,6 +968,7 @@ private:
 			return;
 		}
 		SNameValue value;
+		keepBefore(name, value);
 		value.Kind = SNameValue::Unknown;
 		value.Reason = QString("%1 (line %2)").arg(reason, QString::number(begin->Line));
 		value.Line = begin->Line;
@@ -977,10 +990,29 @@ private:
 				continue;
 			}
 			SNameValue value;
+			keepBefore(sharer, value);
 			value.Kind = SNameValue::Unknown;
 			value.Reason = QString("%1 (line %2)").arg(why, QString::number(begin->Line));
 			value.Line = begin->Line;
 			m_Names[sharer] = value;
+		}
+	}
+
+	/// A name becomes unknown: what it held as a list the reader followed is kept (SNameValue::Before).
+	void keepBefore(const QString &name, SNameValue &value) const
+	{
+		std::map<QString, SNameValue>::const_iterator old = m_Names.find(name);
+		if (old == m_Names.end())
+			return;
+		if (old->second.Kind == SNameValue::List && old->second.NotUnderstood == 0)
+		{
+			value.WasList = true;
+			value.Before = old->second.Items;
+		}
+		else if (old->second.Kind == SNameValue::Unknown && old->second.WasList)
+		{
+			value.WasList = true;
+			value.Before = old->second.Before;
 		}
 	}
 
@@ -1056,14 +1088,14 @@ private:
 			bool rebound = false;
 			if (next && isOp(*(it + 1), ":="))
 			{
-				how = "an assignment with :=, which the reader does not follow";
+				how = "an assignment with :=, which the editor does not follow";
 				rebound = true;
 			}
 			else if (it < targetsEnd && it + 1 < targetsEnd && grouped && next && (!annotation || it == begin)
 			    && (isAssignment(*(it + 1)) || isOp(*(it + 1), ",") || (!brackets.empty() && depthChange(*(it + 1)) < 0) || (it == begin && isOp(*(it + 1), ":"))))
 			{
 				// a target: NAME =, one of a tuple or a list of targets, NAME: type = (an annotation)
-				how = "an assignment the reader does not follow (one of several targets, or an annotation)";
+				how = "an assignment the editor does not follow (one of several targets, or an annotation)";
 				rebound = true;
 			}
 			else if (it < targetsEnd && it == begin && next && (isOp(*(it + 1), "[") || isOp(*(it + 1), ".")))
@@ -1074,7 +1106,7 @@ private:
 			{
 				if (next && (isOp(*(it + 1), "[") || isOp(*(it + 1), ".")))
 				{
-					how = "a deletion from the list, which the reader does not follow";
+					how = "a deletion from the list, which the editor does not follow";
 				}
 				else
 				{
@@ -1088,11 +1120,11 @@ private:
 			}
 			else if (next && isOp(*(it + 1), ".") && it + 3 < end && (it + 2)->Kind == TokenName && isOp(*(it + 3), "("))
 			{
-				how = "a method call on the list, which may change it: the reader does not run it";
+				how = "a method call on the list, which may change it: the editor does not run it";
 			}
 			else if (inCall)
 			{
-				how = "the list is passed to a function, which may change it: the reader does not run it";
+				how = "the list is passed to a function, which may change it: the editor does not run it";
 			}
 			if (how.isEmpty())
 				continue;
@@ -1139,28 +1171,28 @@ private:
 			if (isOp(*it, "(") && it != begin && (it - 1)->Kind == TokenName)
 			{
 				if (it - 1 != begin && isOp(*(it - 2), "."))
-					return QString("a method call (.%1(...)), which the reader does not run").arg((it - 1)->Text);
-				return QString("a function call (%1(...)), which the reader does not run").arg((it - 1)->Text);
+					return QString("a method call (.%1(...)), which the editor does not run").arg((it - 1)->Text);
+				return QString("a function call (%1(...)), which the editor does not run").arg((it - 1)->Text);
 			}
 		}
 		for (TTokenIt it = begin; it != end; ++it)
 		{
 			if (isOp(*it, ".") && it + 1 != end && (it + 1)->Kind == TokenName)
-				return QString("an attribute or a method (.%1), which the reader does not follow").arg((it + 1)->Text);
+				return QString("an attribute or a method (.%1), which the editor does not follow").arg((it + 1)->Text);
 			if (isOp(*it, "%"))
-				return "the % operator, which the reader does not evaluate";
+				return "the % operator, which the editor does not calculate";
 			if (isOp(*it, "["))
-				return it == begin ? QString("a list, where a string is expected") : QString("a subscript or a slice, which the reader does not evaluate");
+				return it == begin ? QString("a list, where a string is expected") : QString("a subscript or a slice, which the editor does not calculate");
 			if (it->Kind == TokenString && !it->Plain)
-				return "a formatted or bytes string, which the reader does not evaluate";
+				return "a formatted or bytes string, which the editor does not calculate";
 			if (it->Kind == TokenNumber)
 				return QString("the number %1, not a string").arg(it->Text);
 			if (it->Kind == TokenOp && it->Text != QLatin1String("(") && it->Text != QLatin1String(")"))
-				return QString("the operator %1, which the reader does not evaluate").arg(it->Text);
+				return QString("the operator %1, which the editor does not calculate").arg(it->Text);
 			if (it->Kind == TokenName && (it->Text == QLatin1String("if") || it->Text == QLatin1String("lambda") || it->Text == QLatin1String("for")))
-				return QString("an expression with '%1', which the reader does not evaluate").arg(it->Text);
+				return QString("an expression with '%1', which the editor does not calculate").arg(it->Text);
 		}
-		return "an expression the reader does not evaluate";
+		return "an expression the editor does not calculate";
 	}
 
 	/// A string: literals, names this file assigned a string before (or the variable of the loop), joined with +,
@@ -1278,14 +1310,17 @@ private:
 		{
 			// a panoply: a list of the two configuration files, the folder of the textures and the folder of the
 			// masks, written as one list or as lists joined with +
+			// the strings it holds as far as they are understood (a null string for one that is not), kept with what is
+			// said of an entry that is not taken: whether the map process gets past it depends on them
 			QStringList strings;
+			QString firstReason;
 			for (const std::pair<TTokenIt, TTokenIt> &part : splitAt(begin, end, "+"))
 			{
 				if (!isListLiteral(part.first, part.second))
 				{
 					QString what;
 					if (isName(part.first, part.second))
-						what = QString("%1 is a name, which the reader does not follow there").arg(part.first->Text);
+						what = QString("%1 is a name, which the editor does not follow there").arg(part.first->Text);
 					else if (part.second - part.first == 1 && part.first->Kind == TokenString)
 						what = "this one is a string";
 					else
@@ -1298,21 +1333,30 @@ private:
 				{
 					if (entry.first == entry.second)
 						continue;
-					QString text;
+					QString text = QStringLiteral("");
 					if (!evaluate(entry.first, entry.second, loopValue, text, reason))
 					{
-						notUnderstoodEntry(name, begin, end, reason, value);
-						return;
+						if (firstReason.isEmpty())
+							firstReason = reason;
+						strings << QString();
+						continue;
 					}
 					strings << text;
 				}
 			}
+			if (!firstReason.isEmpty())
+			{
+				notUnderstoodEntry(name, begin, end, firstReason, value, &strings);
+				return;
+			}
 			if (strings.size() < 3)
 			{
-				notUnderstoodEntry(name, begin, end, "a panoply entry has its folder of textures third, after the two configuration files: this one has fewer entries", value);
+				notUnderstoodEntry(name, begin, end, "a panoply entry has its folder of textures third, after the two configuration files: this one has fewer entries", value,
+				    &strings);
 				return;
 			}
 			item.Text = strings[2];
+			item.Parts = strings;
 		}
 		if (cleanFolder(item.Text).isEmpty())
 		{
@@ -1323,10 +1367,10 @@ private:
 	}
 
 	/// An entry of a list that is not understood: said for one of the reader's lists, counted for any.
-	void notUnderstoodEntry(const QString &name, TTokenIt begin, TTokenIt end, const QString &reason, SNameValue &value)
+	void notUnderstoodEntry(const QString &name, TTokenIt begin, TTokenIt end, const QString &reason, SNameValue &value, const QStringList *panoplyParts = nullptr)
 	{
 		if (listOf(name) >= 0)
-			skip(begin, end, name, reason);
+			skip(begin, end, name, reason, panoplyParts);
 		++value.NotUnderstood;
 		if (value.FirstReason.isEmpty())
 			value.FirstReason = QString("line %1: %2").arg(QString::number(begin->Line), reason);
@@ -1361,6 +1405,7 @@ private:
 			entry.Folder = cleanFolder(item.Text);
 			entry.List = list;
 			entry.Line = item.Line;
+			entry.Parts = item.Parts;
 			fresh.push_back(entry);
 		}
 		entries.insert(entries.begin() + std::min(at, entries.size()), fresh.begin(), fresh.end());
@@ -1420,7 +1465,7 @@ private:
 			{
 				QString why;
 				if (isName(term.first, term.second))
-					why = QString("the list %1, which the reader does not follow (a list by two names, or joined with another)").arg(term.first->Text);
+					why = QString("the list %1, which the editor does not follow (a list by two names, or joined with another)").arg(term.first->Text);
 				else if (term.second - term.first == 1 && term.first->Kind == TokenString)
 					why = "a string, not a list of them";
 				else
@@ -1499,7 +1544,7 @@ private:
 		{
 			if (sharer == name)
 				continue;
-			const QString why = QString("a change through its other name %1, which the reader does not follow").arg(name);
+			const QString why = QString("a change through its other name %1, which the editor does not follow").arg(name);
 			if (listOf(sharer) >= 0)
 			{
 				skip(begin, end, sharer, why);
@@ -1507,6 +1552,7 @@ private:
 				continue;
 			}
 			SNameValue value;
+			keepBefore(sharer, value);
 			value.Kind = SNameValue::Unknown;
 			value.Reason = QString("%1 (line %2)").arg(why, QString::number(begin->Line));
 			value.Line = begin->Line;
@@ -1574,7 +1620,7 @@ private:
 			{
 				changed(name, statement, end,
 				    current == m_Names.end() ? QString("an append to an unknown list: %1").arg(notAssigned(line))
-				                             : QString("it is changed with +=, which the reader does not follow for it here"));
+				                             : QString("it is changed with +=, which the editor does not follow for it here"));
 				return;
 			}
 			SNameValue value = current->second;
@@ -1593,7 +1639,7 @@ private:
 		const QString alias = aliasedList(begin, end);
 		if (!alias.isEmpty() && alias != name)
 		{
-			rebind(name, statement, end, QString("another name of the list %1, which the reader does not follow").arg(begin->Text));
+			rebind(name, statement, end, QString("another name of the list %1, which the editor does not follow").arg(begin->Text));
 			m_Aliases[name] = alias;
 			return;
 		}
@@ -1616,12 +1662,20 @@ private:
 		else
 		{
 			rebind(name, statement, end, reason);
+			// None is no string: what it means is for the reader of the name to say (MapPanoplyFileList)
+			if (end - begin == 1 && begin->Kind == TokenName && begin->Text == QLatin1String("None"))
+				m_Names[name].None = true;
 			return;
 		}
 		unbind(name);
 		m_Names[name] = value;
 	}
 
+public:
+	/// The value of every name the file assigned, as far as the reader follows it.
+	const std::map<QString, SNameValue> &names() const { return m_Names; }
+
+private:
 	const QString &m_Text;
 	SWorkspaceProject &m_Project;
 	std::vector<SWorkspaceSkip> &m_Skipped;
@@ -1673,7 +1727,10 @@ std::map<QString, int> SWorkspace::skippedPerList() const
 	return counts;
 }
 
-bool parseWorkspaceDirectories(const QByteArray &bytes, SWorkspaceProject &project, std::vector<SWorkspaceSkip> &skipped, QString &error)
+namespace {
+
+/// Follows the statements of a file of the workspace; names receives the value of every name it assigned.
+bool readStatements(const QByteArray &bytes, SWorkspaceProject &project, std::vector<SWorkspaceSkip> &skipped, QString &error, std::map<QString, SNameValue> *names)
 {
 	if (bytes.size() > WorkspaceFileBytes)
 	{
@@ -1793,6 +1850,92 @@ bool parseWorkspaceDirectories(const QByteArray &bytes, SWorkspaceProject &proje
 		for (const std::pair<TTokenIt, TTokenIt> &statement : splitAt(first, line.End, ";"))
 			parser.statement(statement.first, statement.second, inside);
 	}
+	if (names)
+		*names = parser.names();
+	return complete;
+}
+
+} // namespace
+
+bool parseWorkspaceDirectories(const QByteArray &bytes, SWorkspaceProject &project, std::vector<SWorkspaceSkip> &skipped, QString &error)
+{
+	return readStatements(bytes, project, skipped, error, nullptr);
+}
+
+bool parseWorkspaceProcess(const QByteArray &bytes, SWorkspaceProcess &process, QString &error)
+{
+	SWorkspaceProject project;
+	std::vector<SWorkspaceSkip> skipped;
+	std::map<QString, SNameValue> names;
+	const bool complete = readStatements(bytes, project, skipped, error, &names);
+	std::map<QString, SNameValue>::const_iterator processes = names.find("ProcessToComplete");
+	if (processes == names.end())
+	{
+		process.ProcessesReason = "the file does not set ProcessToComplete";
+	}
+	else if (processes->second.Kind != SNameValue::List || processes->second.NotUnderstood > 0)
+	{
+		process.ProcessesReason = processes->second.Kind == SNameValue::List
+		    ? QString("ProcessToComplete holds what the editor does not follow: %1").arg(processes->second.FirstReason)
+		    : QString("ProcessToComplete is not a list the editor follows: %1").arg(processes->second.Reason);
+	}
+	else
+	{
+		process.ProcessesKnown = true;
+		for (const SListItem &item : processes->second.Items)
+			process.Processes << item.Text;
+	}
+	std::map<QString, SNameValue>::const_iterator list = names.find("MapPanoplyFileList");
+	if (list == names.end())
+	{
+		process.PanoplyList = SWorkspaceProcess::PanoplyListUnknown;
+		process.PanoplyListReason = "the file does not set MapPanoplyFileList";
+	}
+	else if (list->second.Kind == SNameValue::String)
+	{
+		process.PanoplyList = SWorkspaceProcess::PanoplyListSet;
+	}
+	else if (list->second.None)
+	{
+		process.PanoplyList = SWorkspaceProcess::PanoplyListNone;
+	}
+	else
+	{
+		process.PanoplyList = SWorkspaceProcess::PanoplyListUnknown;
+		process.PanoplyListReason = list->second.Kind == SNameValue::List ? QString("MapPanoplyFileList is a list, not the name of a file")
+		                                                                  : QString("MapPanoplyFileList is not understood: %1").arg(list->second.Reason);
+	}
+	return complete;
+}
+
+bool parseWorkspaceProjects(const QByteArray &bytes, SWorkspaceProjects &projects, QString &error)
+{
+	SWorkspaceProject project;
+	std::vector<SWorkspaceSkip> skipped;
+	std::map<QString, SNameValue> names;
+	const bool complete = readStatements(bytes, project, skipped, error, &names);
+	std::map<QString, SNameValue>::const_iterator list = names.find("ProjectsToProcess");
+	if (list == names.end())
+	{
+		projects.Reason = "the file does not set ProjectsToProcess";
+	}
+	else if (list->second.Kind != SNameValue::List || list->second.NotUnderstood > 0)
+	{
+		projects.Reason = list->second.Kind == SNameValue::List
+		    ? QString("ProjectsToProcess holds what the editor does not follow: %1").arg(list->second.FirstReason)
+		    : QString("ProjectsToProcess is not a list the editor follows: %1").arg(list->second.Reason);
+		// the projects it lists as far as the editor follows it
+		const std::vector<SListItem> &items = list->second.Kind == SNameValue::List ? list->second.Items : list->second.Before;
+		projects.Partial = list->second.Kind == SNameValue::List || list->second.WasList;
+		for (const SListItem &item : items)
+			projects.Projects << item.Text;
+	}
+	else
+	{
+		projects.Known = true;
+		for (const SListItem &item : list->second.Items)
+			projects.Projects << item.Text;
+	}
 	return complete;
 }
 
@@ -1822,9 +1965,14 @@ SWorkspace readWorkspace(const QString &workspaceFolder)
 			if (project.Name.isEmpty())
 				project.Name = ".";
 			QFile f(file);
+			SWorkspaceSkip unread;
+			unread.File = file;
+			unread.Project = project.Name;
 			if (!f.open(QIODevice::ReadOnly))
 			{
 				workspace.Errors << QString("'%1' cannot be read: %2").arg(QDir::toNativeSeparators(file), f.errorString());
+				unread.Reason = QString("it cannot be read: %1").arg(f.errorString());
+				workspace.Unread.push_back(unread);
 				continue;
 			}
 			// a file larger than a list of folders is: not read at all
@@ -1835,11 +1983,16 @@ SWorkspace readWorkspace(const QString &workspaceFolder)
 				s.Project = project.Name;
 				s.Reason = QString("the file is larger than %1 bytes, more than a list of folders is: it is not read").arg(WorkspaceFileBytes);
 				workspace.Skipped.push_back(s);
+				unread.Reason = s.Reason;
+				workspace.Unread.push_back(unread);
 				continue;
 			}
 			QString error;
 			if (!parseWorkspaceDirectories(f.read(WorkspaceFileBytes), project, workspace.Skipped, error))
+			{
 				workspace.Errors << QString("'%1', %2: reading stops there; the folders above it are listed").arg(QDir::toNativeSeparators(file), error);
+				project.Incomplete = error;
+			}
 			// the workspace keeps its first WorkspaceEntries entries in all
 			const size_t room = entries < (size_t)WorkspaceEntries ? (size_t)WorkspaceEntries - entries : 0;
 			if (project.Entries.size() > room)
