@@ -34,6 +34,7 @@
 #include <QPointer>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QTimer>
 #include <QVariant>
@@ -390,20 +391,19 @@ SProbeResult CProbe::resultOf(QProcess &process, bool timedOut) const
 	// The probe's own line, the last one, and the files the load read before it
 	const QString prefix = QString(ProbeLinePrefix) + "\t";
 	const QString usesPrefix = QString(ProbeUsesPrefix) + "\t";
-	const QStringList lines = out.split('\n');
+	// a carriage return alone ends a line too: what the libraries print to the console before the probe's lines (a
+	// progress line rewritten in place) may end with one and no line feed
+	static const QRegularExpression lineEnd("[\r\n]");
+	const QStringList lines = out.split(lineEnd);
 	for (int i = 0; i < lines.size(); ++i)
 	{
-		QString line = lines[i];
-		if (line.endsWith('\r'))
-			line.chop(1);
+		const QString &line = lines[i];
 		if (line.startsWith(usesPrefix))
 			r.Uses << line.mid(usesPrefix.size());
 	}
 	for (int i = lines.size() - 1; i >= 0; --i)
 	{
-		QString line = lines[i];
-		if (line.endsWith('\r'))
-			line.chop(1);
+		const QString &line = lines[i];
 		if (!line.startsWith(prefix))
 			continue;
 		const QStringList parts = line.split('\t');
