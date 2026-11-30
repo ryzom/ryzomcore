@@ -12,12 +12,18 @@ SET(NL_MATERIAL_EDITOR_DOC_SOURCES
   doc_types.h
   document.cpp
   document.h
+  export_tools.cpp
+  export_tools.h
+  gltf_files.cpp
+  gltf_files.h
   material_node.cpp
   material_node.h
   param_diff.cpp
   param_diff.h
   probe.cpp
   probe.h
+  scene_export.cpp
+  scene_export.h
   scene_node.cpp
   scene_node.h
   session.cpp

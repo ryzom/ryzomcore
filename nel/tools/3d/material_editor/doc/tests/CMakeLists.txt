@@ -14,6 +14,7 @@ add_test_executable(nl_material_editor_doc_test
   fake_backend.h
   ut_mtled_doc_assimp.test.cpp
   ut_mtled_doc_commands.test.cpp
+  ut_mtled_doc_export.test.cpp
   ut_mtled_doc_infile.test.cpp
   ut_mtled_doc_max.test.cpp
   ut_mtled_doc_max_save.test.cpp
@@ -70,4 +71,12 @@ ENDIF()
 IF(TARGET mesh_utils)
   target_compile_definitions(nl_material_editor_doc_test PRIVATE NL_MTLED_WITH_ASSIMP)
 ENDIF()
+# The export tests run the export tools beside the test program, as the editor runs them beside itself; a tool not built
+# skips the tests of the graphics checkout
+FOREACH(MTLED_TOOL pipeline_max_export_skel pipeline_max_export_anim pipeline_max_export_swt pipeline_max_export_ig pipeline_max_export_cmb
+    pipeline_max_export_pacs_prim pipeline_max_export_veget pipeline_max_export_zone pipeline_max_export_clod pipeline_max_export_gltf shape_lightmapper)
+  IF(TARGET ${MTLED_TOOL})
+    add_dependencies(nl_material_editor_doc_test ${MTLED_TOOL})
+  ENDIF()
+ENDFOREACH()
 set_tests_properties(nl_material_editor_doc_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;NL_REPORT_TOOL=0;NL_MTLED_USER_DIR=${CMAKE_CURRENT_BINARY_DIR}/user_folder;NEL_CTRL_REGISTRY=${CMAKE_CURRENT_BINARY_DIR}/registry")

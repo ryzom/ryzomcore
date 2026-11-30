@@ -1,0 +1,839 @@
+/**
+ * \file ut_mtled_doc_export.test.cpp
+ * \brief Export Scene and Save As glTF in the document model: which exports apply to which content, the shape
+ * options of the workspace, the job of the export tools (a missing tool, a read-only file in the folder, a cancel,
+ * nothing left behind), the outputs against the tools run directly with the same arguments on files of the graphics
+ * checkout (byte for byte, both commands), and the copy of a glTF with its NeL data inside.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include <gtest/gtest.h>
+
+#include <QByteArray>
+#include <QCoreApplication>
+#include <QDir>
+#include <QDirIterator>
+#include <QFile>
+#include <QFileInfo>
+#include <QProcess>
+#include <QProcessEnvironment>
+#include <QRegularExpression>
+
+#include <nel/pipeline/asset_paths.h>
+
+#include <map>
+
+#include "doc_test_util.h"
+
+#include "doc/backend.h"
+#include "doc/export_tools.h"
+#include "doc/gltf_files.h"
+#include "doc/scene_export.h"
+#include "doc/sidecar.h"
+
+#include "../../../nel_gltf/gltf_json_patch.h"
+#include "../../../nel_gltf/json_value.h"
+
+using namespace NLMTLDOC;
+using namespace MTLEDTEST;
+
+namespace {
+
+const SToolStep *stepOf(const SExportPlan &plan, const char *id)
+{
+	for (const SToolStep &s : plan.Steps)
+	{
+		if (s.Id == id)
+			return &s;
+	}
+	return nullptr;
+}
+
+const SExportKind *kindOf(const SExportPlan &plan, const char *id)
+{
+	for (const SExportKind &k : plan.Kinds)
+	{
+		if (k.Id == id)
+			return &k;
+	}
+	return nullptr;
+}
+
+SExportContent maxContent(const QString &file)
+{
+	SExportContent c;
+	c.File = file;
+	c.Kind = DocumentMax;
+	c.Graphics = "C:/project/graphics";
+	return c;
+}
+
+/// Every file below a folder, relative, with its bytes.
+std::map<QString, QByteArray> filesOf(const QString &folder)
+{
+	std::map<QString, QByteArray> files;
+	QDirIterator it(folder, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+	while (it.hasNext())
+	{
+		const QString file = it.next();
+		QFile f(file);
+		if (f.open(QIODevice::ReadOnly))
+			files[QDir(folder).relativeFilePath(file)] = f.readAll();
+	}
+	return files;
+}
+
+/// A tool as a user starts it from a shell: no state of this process (NEL_SE_TRANS), no switches of experiments.
+int runTool(const QString &tool, const QStringList &arguments, const QString &cwd, QString &output)
+{
+	QProcess process;
+	QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+	env.remove("NEL_SE_TRANS");
+	for (const QString &key : env.keys())
+	{
+		if (key.startsWith("PMB_", Qt::CaseInsensitive))
+			env.remove(key);
+	}
+	env.insert("NL_REPORT_TOOL", "0");
+	process.setProcessEnvironment(env);
+	process.setProcessChannelMode(QProcess::MergedChannels);
+	QDir().mkpath(cwd);
+	process.setWorkingDirectory(cwd);
+	process.start(exportToolPath(tool), arguments);
+	if (!process.waitForStarted(30000) || !process.waitForFinished(1800000))
+	{
+		process.kill();
+		process.waitForFinished(5000);
+		return -1;
+	}
+	output = QString::fromUtf8(process.readAll());
+	return process.exitStatus() == QProcess::NormalExit ? process.exitCode() : -2;
+}
+
+/// What the tools of the plan write when run on source directly, each with the plan's arguments, laid out as an export
+/// lays them out (a later step's file replaces an earlier one's).
+std::map<QString, QByteArray> directOutputs(const SExportPlan &plan, const QString &source, const QString &work, const QString &exportFolder, QString &log)
+{
+	std::map<QString, QByteArray> out;
+	std::vector<bool> wrote(plan.Steps.size(), false);
+	static const QRegularExpression stage("\\{stage:([^}]*)\\}");
+	static const QRegularExpression stageOf("\\{stage-of:(\\d+):([^}]*)\\}");
+	auto resolve = [&](int step, QString a) {
+		a.replace("{source}", QDir::toNativeSeparators(source));
+		QRegularExpressionMatch m;
+		while ((m = stageOf.match(a)).hasMatch())
+			a.replace(m.capturedStart(), m.capturedLength(), QDir::toNativeSeparators(QString("%1/%2/%3").arg(work).arg(m.captured(1).toInt()).arg(m.captured(2))));
+		while ((m = stage.match(a)).hasMatch())
+		{
+			const QString folder = QString("%1/%2/%3").arg(work).arg(step).arg(m.captured(1));
+			a.replace(m.capturedStart(), m.capturedLength(), QDir::toNativeSeparators(folder));
+		}
+		return a;
+	};
+	for (size_t i = 0; i < plan.Steps.size(); ++i)
+	{
+		const SToolStep &s = plan.Steps[i];
+		if (s.After >= 0 && !wrote[s.After])
+			continue;
+		if (!s.Requires.isEmpty() && !QFileInfo::exists(QDir::fromNativeSeparators(resolve((int)i, s.Requires))))
+			continue;
+		for (const QString &a : s.Arguments)
+		{
+			QRegularExpressionMatchIterator it = stage.globalMatch(a);
+			while (it.hasNext())
+				QDir().mkpath(QString("%1/%2/%3").arg(work).arg(i).arg(it.next().captured(1)));
+		}
+		for (const SStepOutput &o : s.Outputs)
+			QDir().mkpath(QString("%1/%2/%3").arg(work).arg(i).arg(o.Staged));
+		QStringList arguments;
+		for (const QString &a : s.Arguments)
+			arguments << resolve((int)i, a);
+		QString output;
+		const int code = runTool(s.Tool, arguments, QString("%1/%2/work").arg(work).arg(i), output);
+		log += QString("%1 %2 -> %3\n").arg(s.Tool, arguments.join(' ')).arg(code);
+		if (code == -1 || code == -2)
+			continue;
+		const bool nothing = s.NothingCode >= 0 && code == s.NothingCode && (s.NothingLine.isEmpty() || output.contains(s.NothingLine));
+		if (nothing || (code != 0 && !s.KeepOnFailure))
+			continue;
+		for (const SStepOutput &o : s.Outputs)
+		{
+			if (!o.Keep)
+				continue;
+			const QString from = QString("%1/%2/%3").arg(work).arg(i).arg(o.Staged);
+			for (const auto &f : filesOf(from))
+			{
+				if (!o.Extensions.isEmpty() && !o.Extensions.contains(QFileInfo(f.first).suffix().toLower()))
+					continue;
+				QByteArray bytes = f.second;
+				// the light list log names the lightmaps by their path: as written by a run into the export folder
+				if (s.LightmapFiles && f.first.endsWith(".txt"))
+					bytes.replace(lightmapLogFolder(from).toUtf8(), lightmapLogFolder(QDir::cleanPath(exportFolder + "/" + o.Destination)).toUtf8());
+				out[o.Destination + "/" + f.first] = bytes;
+				wrote[i] = true;
+			}
+		}
+	}
+	return out;
+}
+
+bool runJob(CToolJob &job, int msecs)
+{
+	QString error;
+	if (!job.start(error))
+	{
+		ADD_FAILURE() << error.toStdString();
+		return false;
+	}
+	return waitFor([&job]() { return !job.running(); }, msecs);
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------------------------
+// Which exports apply
+
+TEST(CUTMtledDocExport, aPlainMaxSceneRunsTheShapeExportAndTheToolsThatTellThemselves)
+{
+	SExportPlan plan;
+	QString error;
+	ASSERT_TRUE(planSceneExport(maxContent("C:/project/graphics/stuff/a/crate.max"), false, plan, error)) << error.toStdString();
+	EXPECT_TRUE(plan.Snapshot);
+	ASSERT_TRUE(stepOf(plan, "shape"));
+	const SToolStep &shape = *stepOf(plan, "shape");
+	EXPECT_EQ("pipeline_max_export_shape", shape.Tool.toStdString());
+	EXPECT_TRUE(shape.Arguments.contains("--db"));
+	EXPECT_TRUE(shape.Arguments.contains("--coarse-out"));
+	EXPECT_TRUE(shape.Arguments.contains("--anim-out"));
+	EXPECT_FALSE(shape.Arguments.contains("--lm-scene")) << "no lightmap scene without the lightmaps";
+	EXPECT_EQ("{source}", shape.Arguments[shape.Arguments.size() - 2].toStdString());
+	// what only the tool can tell runs: animation, weight template, character LODs, vegetables
+	for (const char *id : { "anim", "swt", "clod", "veget" })
+		EXPECT_TRUE(stepOf(plan, id)) << id;
+	// what the scene tells does not
+	for (const char *id : { "skel", "ig", "cmb", "pacs_prim", "zone", "lightmap" })
+		EXPECT_FALSE(stepOf(plan, id)) << id;
+	ASSERT_TRUE(kindOf(plan, "skel"));
+	EXPECT_FALSE(kindOf(plan, "skel")->Runs);
+	EXPECT_EQ("The scene has no node Bip01.", kindOf(plan, "skel")->Reason.toStdString());
+	EXPECT_FALSE(kindOf(plan, "ig")->Runs);
+	EXPECT_FALSE(kindOf(plan, "cmb")->Runs);
+	EXPECT_FALSE(kindOf(plan, "pacs_prim")->Runs);
+	EXPECT_FALSE(kindOf(plan, "zone")->Runs);
+	// the names the tools give the files of the whole file: the stem as it is
+	EXPECT_TRUE(stepOf(plan, "anim")->Arguments.contains("{stage:anim}/crate.anim"));
+	EXPECT_EQ(3, stepOf(plan, "anim")->NothingCode);
+	EXPECT_FALSE(stepOf(plan, "anim")->NothingLine.isEmpty()) << "exit code 3 is also the one of a program that stops";
+	// one folder per kind
+	for (const SToolStep &s : plan.Steps)
+	{
+		for (const SStepOutput &o : s.Outputs)
+		{
+			if (o.Keep)
+				EXPECT_FALSE(o.Destination.isEmpty()) << s.Id.toStdString();
+		}
+	}
+	EXPECT_EQ("shape", stepOf(plan, "shape")->Outputs[0].Destination.toStdString());
+	EXPECT_EQ("shape_coarse", stepOf(plan, "shape")->Outputs[1].Destination.toStdString());
+	EXPECT_EQ("shape_anim", stepOf(plan, "shape")->Outputs[2].Destination.toStdString());
+	EXPECT_FALSE(stepOf(plan, "shape")->Outputs[3].Keep) << "the lightmap scene is no output";
+}
+
+TEST(CUTMtledDocExport, theSceneDecidesTheSkeletonInstanceGroupsCollisionAndPacs)
+{
+	SExportContent c = maxContent("C:/project/graphics/stuff/a/Fy_Hom_Skel.max");
+	c.Bip01 = true;
+	SExportPlan plan;
+	QString error;
+	ASSERT_TRUE(planSceneExport(c, false, plan, error));
+	EXPECT_FALSE(stepOf(plan, "skel")) << "a Bip01 below another node: the tool takes one at the top only";
+	EXPECT_FALSE(kindOf(plan, "skel")->Runs);
+	EXPECT_NE(-1, kindOf(plan, "skel")->Reason.indexOf("not at the top"));
+	c.Bip01AtTop = true;
+	c.InstanceGroup = true;
+	c.Collision = true;
+	c.Pacs = true;
+	ASSERT_TRUE(planSceneExport(c, false, plan, error));
+	ASSERT_TRUE(stepOf(plan, "skel"));
+	EXPECT_TRUE(stepOf(plan, "skel")->Arguments.contains("{stage:skel}/Fy_Hom_Skel.skel"));
+	EXPECT_EQ(2, stepOf(plan, "skel")->NothingCode);
+	ASSERT_TRUE(stepOf(plan, "ig"));
+	EXPECT_FALSE(stepOf(plan, "ig")->Arguments.contains("--ligo"));
+	ASSERT_TRUE(stepOf(plan, "cmb"));
+	EXPECT_FALSE(stepOf(plan, "cmb")->Arguments.contains("--ligo"));
+	ASSERT_TRUE(stepOf(plan, "pacs_prim"));
+	EXPECT_TRUE(stepOf(plan, "pacs_prim")->Arguments.contains("{stage:pacs_prim}/Fy_Hom_Skel.pacs_prim"));
+	EXPECT_FALSE(stepOf(plan, "zone"));
+}
+
+TEST(CUTMtledDocExport, aLigoBrickRunsTheLigoZoneInstanceGroupAndCollisionExports)
+{
+	SExportContent c = maxContent("C:/project/graphics/landscape/ligo/desert/max/zonematerial-converted-151_dz.max");
+	c.Patch = true;
+	SExportPlan plan;
+	QString error;
+	ASSERT_TRUE(planSceneExport(c, false, plan, error));
+	ASSERT_TRUE(stepOf(plan, "zone"));
+	const SToolStep &zone = *stepOf(plan, "zone");
+	EXPECT_TRUE(zone.Arguments.contains("--ligo"));
+	EXPECT_FALSE(zone.Arguments.contains("--zone"));
+	ASSERT_EQ(2u, zone.Outputs.size());
+	EXPECT_EQ("zone", zone.Outputs[0].Destination.toStdString());
+	EXPECT_EQ("zoneligo", zone.Outputs[1].Destination.toStdString());
+	// the bank of the ecosystem is not there: said, the tool runs without it
+	EXPECT_FALSE(zone.Arguments.contains("--bank"));
+	bool said = false;
+	for (const QString &n : plan.Notes)
+		said = said || n.contains("tile bank");
+	EXPECT_TRUE(said);
+	// by the ligo protocol, without a node of the scene asking for it
+	ASSERT_TRUE(stepOf(plan, "ig"));
+	EXPECT_TRUE(stepOf(plan, "ig")->Arguments.contains("--ligo"));
+	EXPECT_EQ(-1, stepOf(plan, "ig")->NothingCode) << "the ligo mode never says nothing with 3";
+	ASSERT_TRUE(stepOf(plan, "cmb"));
+	EXPECT_TRUE(stepOf(plan, "cmb")->Arguments.contains("--ligo"));
+	// a patch mesh in another file: the zone process
+	c.File = "C:/project/graphics/landscape/zones/fyros/zone_a.max";
+	ASSERT_TRUE(planSceneExport(c, false, plan, error));
+	ASSERT_TRUE(stepOf(plan, "zone"));
+	EXPECT_TRUE(stepOf(plan, "zone")->Arguments.contains("--zone"));
+	EXPECT_TRUE(stepOf(plan, "zone")->Arguments.contains("{stage:zone}/zone_a.zone"));
+	EXPECT_FALSE(kindOf(plan, "zoneligo")->Runs);
+	EXPECT_FALSE(stepOf(plan, "ig"));
+}
+
+TEST(CUTMtledDocExport, theLightmapsFollowTheShapeExportWithTheProjectsOptions)
+{
+	SExportContent c = maxContent("C:/project/graphics/stuff/a/Hall.max");
+	c.TextureFolders << "C:/project/graphics/stuff/_textures";
+	SExportPlan plan;
+	QString error;
+	ASSERT_TRUE(planSceneExport(c, true, plan, error));
+	ASSERT_TRUE(stepOf(plan, "shape"));
+	EXPECT_TRUE(stepOf(plan, "shape")->Arguments.contains("--lm-scene"));
+	ASSERT_TRUE(stepOf(plan, "lightmap"));
+	const SToolStep &lm = *stepOf(plan, "lightmap");
+	EXPECT_EQ("shape_lightmapper", lm.Tool.toStdString());
+	EXPECT_EQ(0, lm.After);
+	EXPECT_EQ("{stage-of:0:lm}/hall.lmscene", lm.Requires.toStdString()) << "the lightmap scene is named in lower case";
+	EXPECT_TRUE(lm.KeepOnFailure);
+	EXPECT_TRUE(lm.LightmapFiles);
+	EXPECT_TRUE(lm.Arguments.contains("--texture-path"));
+	EXPECT_TRUE(lm.Arguments.contains(QDir::toNativeSeparators("C:/project/graphics/stuff/_textures")));
+	// the project says no lighting: plain shapes, no lightmaps
+	plan.Options.ExportLighting = false;
+	SShapeOptions off;
+	parseShapeOptions("ShapeExportOptExportLighting = \"false\"\n", "process.py", off);
+	EXPECT_FALSE(off.ExportLighting);
+	// a model read through assimp has no lightmap scene
+	SExportContent obj;
+	obj.File = "C:/project/graphics/stuff/a/crate.obj";
+	obj.Kind = DocumentAssimp;
+	EXPECT_FALSE(planSceneExport(obj, true, plan, error));
+	EXPECT_NE(-1, error.indexOf("lightmap scene"));
+	ASSERT_TRUE(planSceneExport(obj, false, plan, error));
+	ASSERT_EQ(1u, plan.Steps.size());
+	EXPECT_EQ("mesh_export", plan.Steps[0].Tool.toStdString());
+	EXPECT_EQ("-d", plan.Steps[0].Arguments[0].toStdString()) << "as the shape process runs it";
+	EXPECT_EQ("out/error.log", plan.Steps[0].Log.toStdString());
+	EXPECT_FALSE(plan.Snapshot) << "a model names its other files relative to itself";
+	// a glTF of the .max converter: the exact route, each kind into its folder, its lightmap scene for the lightmapper
+	SExportContent gltf = obj;
+	gltf.File = "C:/project/graphics/stuff/a/hall_copy.gltf";
+	gltf.ConverterGltf = true;
+	gltf.LightmapScene = true;
+	gltf.LightmapSceneName = "hall";
+	ASSERT_TRUE(planSceneExport(gltf, true, plan, error)) << error.toStdString();
+	ASSERT_EQ(2u, plan.Steps.size());
+	EXPECT_TRUE(plan.Steps[0].Arguments.contains("--coarse-dst"));
+	EXPECT_TRUE(plan.Steps[0].KeepOnFailure);
+	EXPECT_EQ("{stage-of:0:out}/hall.lmscene", plan.Steps[1].Requires.toStdString());
+}
+
+TEST(CUTMtledDocExport, theShapeOptionsAreReadFromProcessPy)
+{
+	SShapeOptions o;
+	parseShapeOptions("# shape\nShapeExportOptExportLighting = \"true\"\nShapeExportOptShadow = \"false\"\nShapeExportOptLightingLimit = 1\n"
+	                  "ShapeExportOptLumelSize = \"0.5\"\nShapeExportOptOversampling = 8 # lacustre\nShapeExportOpt8BitsLightmap = \"false\"\n"
+	                  "ShapeExportOptLightmapLog = \"true\"\nShapeExportOptOversampling = 4\nShapeExportOptLightingLimit = SomeName\n",
+	    "process.py", o);
+	EXPECT_TRUE(o.ExportLighting);
+	EXPECT_FALSE(o.Shadow);
+	EXPECT_EQ(1, o.LightingLimit) << "a value the reader does not understand keeps the one before";
+	EXPECT_EQ("0.5", o.LumelSize.toStdString());
+	EXPECT_EQ(4, o.Oversampling) << "the last assignment wins, as Python runs the file";
+	EXPECT_TRUE(o.LightmapLog);
+	ASSERT_EQ(1, o.Notes.size());
+	EXPECT_NE(-1, o.Notes[0].indexOf("Line 10"));
+	const QStringList a = lightmapperArguments(o);
+	EXPECT_EQ("--lumel-size 0.5 --oversampling 4 --no-shadow --lighting-limit 1 --lightmap-log", a.join(' ').toStdString());
+	EXPECT_TRUE(lightmapperArguments(SShapeOptions()).isEmpty()) << "the tool's defaults are not given";
+}
+
+TEST(CUTMtledDocExport, theShapeOptionsComeFromTheProjectThatExportsTheFolder)
+{
+	CScratchProject project("doc_export_options");
+	const QString root = QString::fromStdString(project.root());
+	const QString graphics = QString::fromStdString(project.graphics());
+	QDir().mkpath(root + "/leveldesign/workspace/continents/lake");
+	QFile d(root + "/leveldesign/workspace/continents/lake/directories.py");
+	ASSERT_TRUE(d.open(QIODevice::WriteOnly));
+	d.write("ShapeSourceDirectories = [ ]\nShapeSourceDirectories += [ \"stuff/lake/decors\" ]\n");
+	d.close();
+	QFile p(root + "/leveldesign/workspace/continents/lake/process.py");
+	ASSERT_TRUE(p.open(QIODevice::WriteOnly));
+	p.write("ShapeExportOptOversampling = 8\nShapeExportOptLightingLimit = 0\n");
+	p.close();
+	SShapeOptions o = shapeOptionsFor(graphics + "/stuff/lake/decors/hut.max", root, graphics);
+	EXPECT_EQ("continents/lake", o.Project.toStdString());
+	EXPECT_EQ(8, o.Oversampling);
+	// a folder no project exports: the tool's own options, said
+	o = shapeOptionsFor(graphics + "/stuff/other/hut.max", root, graphics);
+	EXPECT_TRUE(o.Project.isEmpty());
+	EXPECT_EQ(1, o.Oversampling);
+	ASSERT_EQ(1, o.Notes.size());
+	EXPECT_NE(-1, o.Notes[0].indexOf("No project of the build workspace"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// The job
+
+TEST(CUTMtledDocExport, aMissingToolStopsTheJobBeforeAnythingIsWritten)
+{
+	CScratchProject project("doc_export_missing_tool");
+	const QString empty = QString::fromStdString(project.scratch().mkdir("no_tools"));
+	const QString out = QString::fromStdString(project.scratch().mkdir("out"));
+	setExportToolFolder(empty);
+	SExportPlan plan;
+	QString error;
+	ASSERT_TRUE(planSceneExport(maxContent(QString::fromStdString(project.graphics()) + "/a.max"), false, plan, error));
+	CToolJob job(out, plan.Steps);
+	EXPECT_FALSE(job.start(error));
+	const QString expected = QDir::toNativeSeparators(exportToolPath("pipeline_max_export_shape"));
+	const QString lightmapper = QDir::toNativeSeparators(exportToolPath("shape_lightmapper"));
+	setExportToolFolder(QString());
+	EXPECT_NE(-1, error.indexOf(expected)) << error.toStdString() << ": the expected path is named";
+	EXPECT_NE(-1, error.indexOf("looks nowhere else"));
+	// one tool missing: that one
+	setExportToolFolder(QString());
+	std::vector<SToolStep> one(1, plan.Steps[0]);
+	one[0].Tool = "shape_lightmapper_not_built";
+	CToolJob single(out, one);
+	EXPECT_FALSE(single.start(error));
+	EXPECT_NE(-1, error.indexOf(QDir::toNativeSeparators(exportToolPath("shape_lightmapper_not_built")))) << error.toStdString();
+	EXPECT_NE(-1, error.indexOf("The export tool shape_lightmapper_not_built is not installed"));
+	(void)lightmapper;
+	EXPECT_TRUE(filesOf(out).empty());
+	EXPECT_TRUE(QDir(out).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden).isEmpty());
+}
+
+TEST(CUTMtledDocExport, aFolderThatIsNotThereIsRefused)
+{
+	CScratchProject project("doc_export_no_folder");
+	SExportPlan plan;
+	QString error;
+	ASSERT_TRUE(planSceneExport(maxContent(QString::fromStdString(project.graphics()) + "/a.max"), false, plan, error));
+	CToolJob job(QString::fromStdString(project.scratch().dir()) + "not_there", plan.Steps);
+	EXPECT_FALSE(job.start(error));
+	EXPECT_NE(-1, error.indexOf("does not exist"));
+}
+
+class CUTMtledDocExportCorpus : public testing::Test
+{
+protected:
+	void SetUp() override
+	{
+		m_Graphics = graphicsDir();
+		if (m_Graphics.empty())
+			GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+		if (!QFileInfo(exportToolPath("pipeline_max_export_shape")).isFile())
+			GTEST_SKIP() << "the export tools are not built beside the test";
+		m_Root = NLPIPELINE::CAssetPaths::findProjectRoot(m_Graphics);
+		m_Session.setProbing(false);
+		QString error;
+		ASSERT_TRUE(m_Session.useProject(QString::fromStdString(m_Root), QString::fromStdString(m_Graphics), &error)) << error.toStdString();
+	}
+
+	CDocument *open(const char *rel)
+	{
+		const QString file = QString::fromStdString(m_Graphics + rel);
+		if (!QFileInfo(file).isFile())
+			return nullptr;
+		CDocument *doc = m_Session.open(file, OpenBlocking);
+		EXPECT_TRUE(doc && doc->isLoaded()) << rel << ": " << (doc ? doc->lastMessage().toStdString() : std::string());
+		return doc && doc->isLoaded() ? doc : nullptr;
+	}
+
+	/// The export of a file against the tools run directly; what it wrote, by folder.
+	void compare(const char *rel, bool lightmaps, const char *name, SToolJobResult *resultOut = nullptr, SExportPlan *planOut = nullptr)
+	{
+		CDocument *doc = open(rel);
+		if (!doc)
+		{
+			if (!QFileInfo(QString::fromStdString(m_Graphics + rel)).isFile())
+				GTEST_SKIP() << rel << " is not in the graphics checkout";
+			return;
+		}
+		SExportContent content;
+		SExportPlan plan;
+		QString error;
+		ASSERT_TRUE(exportContentOf(*doc, content, error)) << error.toStdString();
+		ASSERT_TRUE(planSceneExport(content, lightmaps, plan, error)) << error.toStdString();
+		CScratchProject scratch(name);
+		const QString out = QString::fromStdString(scratch.scratch().mkdir("export"));
+		CToolJob job(out, plan.Steps);
+		job.setSource(content.File, plan.Snapshot);
+		ASSERT_TRUE(runJob(job, 1800000)) << rel;
+		const SToolJobResult &result = job.result();
+		EXPECT_FALSE(result.Cancelled);
+		EXPECT_TRUE(result.Error.isEmpty()) << result.Error.toStdString();
+		EXPECT_TRUE(result.NotMoved.isEmpty()) << result.NotMoved.join("; ").toStdString();
+		// nothing left of the staging folder
+		EXPECT_TRUE(QDir(out).entryList(QStringList() << (CToolJob::stagingPrefix() + "*"), QDir::Dirs | QDir::Hidden).isEmpty());
+		// the same files, byte for byte, as the tools run on the file itself with the same arguments
+		QString log;
+		const std::map<QString, QByteArray> expected = directOutputs(plan, content.File, QString::fromStdString(scratch.scratch().mkdir("direct")), out, log);
+		const std::map<QString, QByteArray> written = filesOf(out);
+		QStringList missing, extra, differ;
+		for (const auto &e : expected)
+		{
+			const auto w = written.find(e.first);
+			if (w == written.end())
+				missing << e.first;
+			else if (w->second != e.second)
+				differ << e.first;
+		}
+		for (const auto &w : written)
+		{
+			if (!expected.count(w.first))
+				extra << w.first;
+		}
+		EXPECT_TRUE(missing.isEmpty()) << rel << ": not written: " << missing.join(", ").toStdString() << "\n"
+		                               << log.toStdString();
+		EXPECT_TRUE(extra.isEmpty()) << rel << ": written beyond the tools: " << extra.join(", ").toStdString();
+		QString shown;
+		for (const QString &d : differ)
+		{
+			if (d.endsWith(".txt") && expected.at(d).size() < 4096)
+				shown += QString("\n%1, the tool's:\n%2\nthe export's:\n%3").arg(d, QString::fromUtf8(expected.at(d)), QString::fromUtf8(written.at(d)));
+		}
+		EXPECT_TRUE(differ.isEmpty()) << rel << ": not the tools' bytes: " << differ.join(", ").toStdString() << shown.toStdString();
+		EXPECT_FALSE(written.empty()) << rel << ": the export wrote nothing";
+		EXPECT_EQ((int)written.size(), result.Files.size());
+		m_Last = written;
+		if (resultOut)
+			*resultOut = result;
+		if (planOut)
+			*planOut = plan;
+		m_Session.close(doc);
+	}
+
+	bool has(const char *file) const
+	{
+		for (const auto &w : m_Last)
+		{
+			if (w.first == file)
+				return true;
+		}
+		return false;
+	}
+
+	std::string m_Graphics;
+	std::string m_Root;
+	CSession m_Session;
+	std::map<QString, QByteArray> m_Last;
+};
+
+TEST_F(CUTMtledDocExportCorpus, aBuildingWithLightmaps)
+{
+	SToolJobResult result;
+	SExportPlan plan;
+	compare("stuff/matis/decors/constructions/ma_acc_ascenseur.max", false, "doc_export_ascenseur", &result, &plan);
+	EXPECT_TRUE(has("shape/ma_acc_ascenseur.shape"));
+	// the shape process's options of the project that exports the folder
+	EXPECT_FALSE(plan.Options.Project.isEmpty()) << plan.Options.Notes.join(" ").toStdString();
+	compare("stuff/matis/decors/constructions/ma_acc_ascenseur.max", true, "doc_export_ascenseur_lm", &result, &plan);
+	EXPECT_TRUE(has("shape/ma_acc_ascenseur.shape"));
+	bool lightmap = false;
+	for (const auto &w : m_Last)
+		lightmap = lightmap || (w.first.startsWith("lightmap/") && w.first.endsWith(".tga"));
+	EXPECT_TRUE(lightmap) << "the lightmaps of the receivers";
+	const SToolStep *lm = stepOf(plan, "lightmap");
+	ASSERT_TRUE(lm);
+}
+
+TEST_F(CUTMtledDocExportCorpus, aSkeleton)
+{
+	compare("stuff/fyros/agents/actors/male/animation/skeletons/fy_hom_skel.max", false, "doc_export_skel");
+	EXPECT_TRUE(has("skel/fy_hom_skel.skel"));
+	compare("stuff/fyros/agents/actors/male/animation/skeletons/fy_hom_skel.max", true, "doc_export_skel_lm");
+	EXPECT_TRUE(has("skel/fy_hom_skel.skel"));
+}
+
+TEST_F(CUTMtledDocExportCorpus, aCharacterWithItsSkin)
+{
+	compare("stuff/caravan/agents/actors/ship/ship_tank_karavan.max", false, "doc_export_character");
+	compare("stuff/caravan/agents/actors/ship/ship_tank_karavan.max", true, "doc_export_character_lm");
+}
+
+TEST_F(CUTMtledDocExportCorpus, aSceneWithAnInstanceGroupAndCollision)
+{
+	compare("stuff/matis/decors/constructions/salle_npc/ma_salle_npc.max", false, "doc_export_ig");
+	EXPECT_TRUE(has("ig/MA_salle_NPC.ig"));
+	EXPECT_TRUE(has("cmb/MA_salle_NPC.cmb"));
+	compare("stuff/matis/decors/constructions/salle_npc/ma_salle_npc.max", true, "doc_export_ig_lm");
+}
+
+TEST_F(CUTMtledDocExportCorpus, aFileWithCollision)
+{
+	compare("stuff/fyros/decors/constructions/fy_acc_ascenseur.max", false, "doc_export_cmb");
+	EXPECT_TRUE(has("cmb/unknown_ig.cmb"));
+	compare("stuff/fyros/decors/constructions/fy_acc_ascenseur.max", true, "doc_export_cmb_lm");
+}
+
+TEST_F(CUTMtledDocExportCorpus, aFileWithPacsPrimitives)
+{
+	compare("stuff/tryker/decors/vegetations/tr_asc_1porte.max", false, "doc_export_pacs");
+	EXPECT_TRUE(has("pacs_prim/tr_asc_1porte.pacs_prim"));
+	compare("stuff/tryker/decors/vegetations/tr_asc_1porte.max", true, "doc_export_pacs_lm");
+}
+
+TEST_F(CUTMtledDocExportCorpus, aLigoZone)
+{
+	compare("landscape/ligo/desert/max/zonematerial-converted-151_dz.max", false, "doc_export_ligo");
+	EXPECT_TRUE(has("zone/converted-151_dz.zone"));
+	EXPECT_TRUE(has("zoneligo/converted-151_dz.ligozone"));
+	compare("landscape/ligo/desert/max/zonematerial-converted-151_dz.max", true, "doc_export_ligo_lm");
+}
+
+TEST_F(CUTMtledDocExportCorpus, defaultAnimationsVegetablesCharacterLodsAndCoarseMeshes)
+{
+	compare("stuff/generique/decors/constructions/gen_bt_drapeau_revendication.max", false, "doc_export_anim");
+	EXPECT_TRUE(has("shape_anim/Sun.anim"));
+	compare("landscape/microveget/primes_racines/pr_web.max", false, "doc_export_veget");
+	compare("stuff/lod_actors/lod_fauna/tr_mo_mektoub_hom_lod.max", false, "doc_export_clod");
+	compare("stuff/jungle/decors/vegetations/ma_milestone.max", false, "doc_export_coarse");
+	EXPECT_TRUE(has("shape_coarse/ma_milestone.shape"));
+}
+
+TEST_F(CUTMtledDocExportCorpus, aConverterGltfUnderAnotherNameExportsAsTheToolsWithItsLightmaps)
+{
+	// Save As glTF of a .max file: the converter's glTF, written under another name with its buffer named after it
+	CDocument *doc = open("stuff/matis/decors/constructions/ma_acc_ascenseur.max");
+	if (!doc)
+		GTEST_SKIP() << "ma_acc_ascenseur.max is not in the graphics checkout";
+	SExportContent content;
+	QString error;
+	ASSERT_TRUE(exportContentOf(*doc, content, error));
+	CScratchProject project("doc_export_converter");
+	const QString target = QString::fromStdString(project.graphics()) + "/stuff/Lift Copy.gltf";
+	QDir().mkpath(QFileInfo(target).absolutePath());
+	CToolJob convert(QFileInfo(target).absolutePath(), gltfConverterSteps(content));
+	convert.setSource(content.File, true);
+	convert.setKeepStaging(true);
+	ASSERT_TRUE(runJob(convert, 600000));
+	ASSERT_EQ(SStepResult::Written, convert.result().Steps[0].Status) << convert.result().Steps[0].Error.toStdString();
+	const QString staged = convert.stagePath(0, "gltf");
+	ASSERT_TRUE(QFileInfo::exists(staged + "/ma_acc_ascenseur.gltf")) << "the converter names it after the .max file in lower case";
+	std::string bytes;
+	ASSERT_TRUE(readFileBytes((staged + "/ma_acc_ascenseur.gltf").toStdString(), bytes));
+	QStringList written;
+	ASSERT_TRUE(writeGltfCopyFiles(bytes, staged, target, std::function<bool(const QString &, QString &)>(), written, error)) << error.toStdString();
+	convert.discardStaging();
+	ASSERT_EQ(2, written.size());
+	EXPECT_TRUE(QFileInfo::exists(QFileInfo(target).absolutePath() + "/Lift Copy.bin"));
+	const std::string copy = fileText(target.toStdString());
+	EXPECT_NE(std::string::npos, copy.find("\"uri\":\"Lift Copy.bin\"")) << "the bare file name, as the converter writes it";
+	// every other byte as the converter wrote it
+	std::string renamed = copy;
+	const size_t at = renamed.find("Lift Copy.bin");
+	ASSERT_NE(std::string::npos, at);
+	renamed.replace(at, std::string("Lift Copy.bin").size(), "ma_acc_ascenseur.bin");
+	EXPECT_TRUE(renamed == bytes) << "only the uri of the buffer differs";
+	EXPECT_TRUE(QDir(QFileInfo(target).absolutePath()).entryList(QStringList() << (CToolJob::stagingPrefix() + "*"), QDir::Dirs | QDir::Hidden).isEmpty());
+
+	// the glTF in its project: the exact route of mesh_export, its lightmap scene for the lightmapper
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	CDocument *gltf = session.open(target, OpenBlocking);
+	ASSERT_TRUE(gltf && gltf->isLoaded()) << (gltf ? gltf->lastMessage().toStdString() : std::string());
+	SExportContent gc;
+	ASSERT_TRUE(exportContentOf(*gltf, gc, error)) << error.toStdString();
+	EXPECT_TRUE(gc.ConverterGltf);
+	EXPECT_TRUE(gc.LightmapScene);
+	EXPECT_EQ("ma_acc_ascenseur", gc.LightmapSceneName.toStdString());
+	for (bool lightmaps : { false, true })
+	{
+		SExportPlan plan;
+		ASSERT_TRUE(planSceneExport(gc, lightmaps, plan, error)) << error.toStdString();
+		const QString out = QString::fromStdString(project.scratch().mkdir(lightmaps ? "export_lm" : "export"));
+		CToolJob job(out, plan.Steps);
+		job.setSource(gc.File, plan.Snapshot);
+		ASSERT_TRUE(runJob(job, 600000));
+		EXPECT_EQ(0, job.result().failedCount()) << exportResultText(gc.File, plan, job.result(), out, QStringList()).toStdString();
+		QString log;
+		const std::map<QString, QByteArray> expected = directOutputs(plan, gc.File, QString::fromStdString(project.scratch().mkdir(lightmaps ? "direct_lm" : "direct")), out, log);
+		const std::map<QString, QByteArray> files = filesOf(out);
+		EXPECT_TRUE(files == expected) << log.toStdString();
+		EXPECT_TRUE(files.count("shape/ma_acc_ascenseur.shape"));
+		bool lightmap = false;
+		for (const auto &f : files)
+			lightmap = lightmap || f.first.startsWith("lightmap/");
+		EXPECT_EQ(lightmaps, lightmap);
+		for (const auto &f : files)
+			EXPECT_FALSE(f.first.endsWith(".lmscene")) << "the lightmap scene is no output";
+	}
+}
+
+TEST_F(CUTMtledDocExportCorpus, aCancelInTheMiddleWritesNothing)
+{
+	// the lightmaps of the forge take long: the cancel comes while they are calculated
+	CDocument *doc = open("stuff/fyros/decors/constructions/fy_cn_forge_clusterized.max");
+	if (!doc)
+		GTEST_SKIP() << "fy_cn_forge_clusterized.max is not in the graphics checkout";
+	SExportContent content;
+	SExportPlan plan;
+	QString error;
+	ASSERT_TRUE(exportContentOf(*doc, content, error));
+	ASSERT_TRUE(planSceneExport(content, true, plan, error));
+	CScratchProject scratch("doc_export_cancel");
+	const QString out = QString::fromStdString(scratch.scratch().mkdir("export"));
+	CToolJob job(out, plan.Steps);
+	job.setSource(content.File, plan.Snapshot);
+	int reached = -1;
+	QObject::connect(&job, &CToolJob::progress, [&reached](int step, const QString &) { reached = step; });
+	ASSERT_TRUE(job.start(error)) << error.toStdString();
+	ASSERT_TRUE(waitFor([&reached]() { return reached >= 1; }, 300000)) << "the lightmapper did not start";
+	// while the lightmapper runs, after the shapes were written into the staging folder
+	const int running = job.currentStep();
+	ASSERT_EQ(1, running);
+	EXPECT_EQ(SStepResult::Written, job.result().Steps[0].Status);
+	job.cancel();
+	ASSERT_TRUE(waitFor([&job]() { return !job.running(); }, 30000));
+	EXPECT_TRUE(job.result().Cancelled);
+	EXPECT_EQ(SStepResult::Cancelled, job.result().Steps[1].Status);
+	for (size_t i = 2; i < job.result().Steps.size(); ++i)
+		EXPECT_EQ(SStepResult::NotRun, job.result().Steps[i].Status) << "nothing runs after a cancel";
+	EXPECT_TRUE(job.result().Files.isEmpty());
+	// nothing in the folder: no outputs, no staging folder
+	EXPECT_TRUE(QDir(out).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden).isEmpty())
+	    << QDir(out).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden).join(", ").toStdString();
+	const QString text = exportResultText(content.File, plan, job.result(), out, QStringList());
+	EXPECT_NE(-1, text.indexOf("was cancelled: nothing was written"));
+}
+
+TEST_F(CUTMtledDocExportCorpus, aReadOnlyFileInTheFolderIsNotReplacedAndSaid)
+{
+	CDocument *doc = open("stuff/tryker/decors/vegetations/tr_asc_1porte.max");
+	if (!doc)
+		GTEST_SKIP() << "tr_asc_1porte.max is not in the graphics checkout";
+	SExportContent content;
+	SExportPlan plan;
+	QString error;
+	ASSERT_TRUE(exportContentOf(*doc, content, error));
+	ASSERT_TRUE(planSceneExport(content, false, plan, error));
+	CScratchProject scratch("doc_export_read_only");
+	const QString out = QString::fromStdString(scratch.scratch().mkdir("export"));
+	QDir().mkpath(out + "/pacs_prim");
+	const QString locked = out + "/pacs_prim/tr_asc_1porte.pacs_prim";
+	{
+		QFile f(locked);
+		ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+		f.write("an older export");
+	}
+	ASSERT_TRUE(QFile::setPermissions(locked, QFileDevice::ReadOwner | QFileDevice::ReadUser));
+	CToolJob job(out, plan.Steps);
+	job.setSource(content.File, plan.Snapshot);
+	ASSERT_TRUE(runJob(job, 600000));
+	QFile::setPermissions(locked, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ReadUser | QFileDevice::WriteUser);
+	ASSERT_EQ(1, job.result().NotMoved.size()) << job.result().NotMoved.join("; ").toStdString();
+	EXPECT_NE(-1, job.result().NotMoved[0].indexOf("read-only"));
+	EXPECT_EQ("an older export", fileText(locked.toStdString()));
+	EXPECT_FALSE(job.result().Files.contains("pacs_prim/tr_asc_1porte.pacs_prim"));
+	EXPECT_NE(-1, exportResultText(content.File, plan, job.result(), out, QStringList()).indexOf("Not written:"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Save As glTF: the copy of a glTF with its NeL data inside
+
+#ifdef NL_MTLED_WITH_ASSIMP
+TEST(CUTMtledDocExport, aGltfCopiesWithItsNelDataInsideAndItsBufferNamedAfterIt)
+{
+	CScratchProject project("doc_export_gltf_copy");
+	// a glTF whose buffer is a file beside it
+	std::string text = gltfText("{\"name\":\"Box\",\"mesh\":0}", "{\"name\":\"Wood\"}", std::vector<int>(1, 0), "0");
+	const std::string marker = "data:application/octet-stream;base64,";
+	const size_t at = text.find(marker);
+	ASSERT_NE(std::string::npos, at);
+	const size_t end = text.find('"', at);
+	const QByteArray bin = QByteArray::fromBase64(QByteArray::fromStdString(text.substr(at + marker.size(), end - at - marker.size())));
+	text.replace(at, end - at, "box.bin");
+	const std::string model = project.write("stuff/box.gltf", text);
+	project.write("stuff/box.bin", std::string(bin.constData(), bin.size()));
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	CDocument *doc = session.open(QString::fromStdString(model), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	// an edit that is not saved goes into the copy; the model and its sidecar stay as they are
+	ASSERT_FALSE(doc->topLevel().empty());
+	ASSERT_TRUE(doc->backend());
+	const TNodeId wood = doc->topLevel()[0];
+	QString error;
+	ASSERT_TRUE(doc->setParam(wood, NLMTL::CParamKey(NLMTL::P_bUnlighted), NLMTL::CParamValue::fromBool(true), 0, &error)) << error.toStdString();
+	const std::string modelBefore = fileText(model);
+	const QString target = QString::fromStdString(project.graphics()) + "/other/copy.gltf";
+	QDir().mkpath(QFileInfo(target).absolutePath());
+	QStringList written, notes;
+	ASSERT_TRUE(doc->backend()->writeGltfCopy(*doc, target, written, notes, error)) << error.toStdString();
+	ASSERT_EQ(2, written.size());
+	EXPECT_EQ(target.toStdString(), written[0].toStdString());
+	EXPECT_EQ((QFileInfo(target).absolutePath() + "/copy.bin").toStdString(), written[1].toStdString());
+	EXPECT_EQ(modelBefore, fileText(model)) << "the model is as it was";
+	EXPECT_FALSE(QFileInfo::exists(QString::fromStdString(sidecarPathOf(model)))) << "no sidecar was written for the model";
+	EXPECT_TRUE(doc->isDirty()) << "the document keeps its edits";
+	// the copy: the buffer named after it, the NeL data of the edited material in its own extras
+	const std::string copy = fileText(target.toStdString());
+	EXPECT_NE(std::string::npos, copy.find("\"uri\":\"copy.bin\""));
+	EXPECT_EQ(std::string(bin.constData(), bin.size()), fileText((QFileInfo(target).absolutePath() + "/copy.bin").toStdString()));
+	EXPECT_NE(std::string::npos, copy.find("nel_material_script")) << "the record of the edited material";
+	// it opens with the data in the file, the edit there
+	CSession other;
+	ASSERT_TRUE(project.initSession(other));
+	CDocument *opened = other.open(target, OpenBlocking);
+	ASSERT_TRUE(opened && opened->isLoaded()) << (opened ? opened->lastMessage().toStdString() : std::string());
+	EXPECT_TRUE(opened->metadataStorage().InFile);
+	ASSERT_FALSE(opened->topLevel().empty());
+	ASSERT_TRUE(opened->node(opened->topLevel()[0]));
+	EXPECT_TRUE(opened->node(opened->topLevel()[0])->params().bUnlighted);
+	// the questions of a target: a sidecar beside it, a read-only one
+	const QString second = QString::fromStdString(project.graphics()) + "/other/second.gltf";
+	project.write("other/second.nel.gltf", "{\"asset\":{\"version\":\"2.0\"},\"materials\":[]}");
+	EXPECT_FALSE(doc->backend()->writeGltfCopy(*doc, second, written, notes, error));
+	EXPECT_NE(-1, error.indexOf("would override")) << error.toStdString();
+	EXPECT_FALSE(QFileInfo::exists(second));
+	ASSERT_TRUE(QFile::setPermissions(target, QFileDevice::ReadOwner | QFileDevice::ReadUser));
+	EXPECT_FALSE(doc->backend()->writeGltfCopy(*doc, target, written, notes, error));
+	EXPECT_NE(-1, error.indexOf("read-only")) << error.toStdString();
+	QFile::setPermissions(target, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ReadUser | QFileDevice::WriteUser);
+}
+#endif
