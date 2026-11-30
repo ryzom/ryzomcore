@@ -925,7 +925,10 @@ TEST_F(CUTMtledDocExportCorpus, onlyTheOlderLightmapsOfTheShapesPutInPlaceGo)
 	const QStringList unrelated = { "v_7.tga", "v_42.tga", prefix + "_" + object + "x_7.tga", prefix + "_" + object + "_7.png", object + "_7.tga" };
 	const auto prepare = [&](const QString &folder) {
 		QDir().mkpath(folder + "/lightmap");
-		for (const QString &name : QStringList(unrelated) << older << locked)
+		// a list of its own: the one '<<' returns is the temporary's, gone before the loop reads it
+		QStringList names = unrelated;
+		names << older << locked;
+		for (const QString &name : names)
 		{
 			QFile f(folder + "/lightmap/" + name);
 			EXPECT_TRUE(f.open(QIODevice::WriteOnly));
