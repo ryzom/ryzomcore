@@ -18,6 +18,10 @@ NL_DEFAULT_PROPS(pipeline_max_export_zone_lib "NeL, Tools, 3D: Pipeline Max Expo
 NL_ADD_LIB_SUFFIX(pipeline_max_export_zone_lib)
 NL_ADD_RUNTIME_FLAGS(pipeline_max_export_zone_lib)
 
+IF(WITH_INSTALL_LIBRARIES OR NOT WITH_STATIC)
+  INSTALL(TARGETS pipeline_max_export_zone_lib LIBRARY DESTINATION ${NL_LIB_PREFIX} ARCHIVE DESTINATION ${NL_LIB_PREFIX} COMPONENT libraries)
+ENDIF()
+
 ADD_EXECUTABLE(pipeline_max_export_zone
 	main.cpp
 	pmb_zone_gltf.h
