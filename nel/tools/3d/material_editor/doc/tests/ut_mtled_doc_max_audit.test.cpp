@@ -967,9 +967,14 @@ void recordLoaded(CDocument *doc)
 	key += " | shapes " + (classes.empty() ? std::string("none") : classes);
 	if (kinds.Count.count("multi_sub"))
 		key += " | multi/sub";
+	// a value a controller drives, read at frame 0: by the kind of the parameters' notes, not their words
 	bool driven = false;
-	for (std::map<std::string, uint>::const_iterator it = problems.Count.begin(); it != problems.Count.end() && !driven; ++it)
-		driven = it->first.find("its value at tick 0 is used") != std::string::npos;
+	for (size_t i = 0; i < ids.size() && !driven; ++i)
+	{
+		const CMaterialNode *n = doc->node(ids[i]);
+		for (size_t k = 0; n && k < n->params().Notes.size() && !driven; ++k)
+			driven = n->params().Notes[k].Kind == NLMTL::NoteControllerRead;
+	}
 	if (driven)
 		key += " | driven values";
 	record("classkey", std::vector<std::string>(1, key));

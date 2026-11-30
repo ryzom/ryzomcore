@@ -236,7 +236,11 @@ TEST(NelMaterialExtract, ExporterFallbacks)
 	EXPECT_FALSE(p.bExportTextureMatrix);
 	EXPECT_FALSE(p.isConstant(P_bExportTextureMatrix));
 	EXPECT_EQ(p.Stages[0].iRgbOperation, 0);
-	EXPECT_EQ(p.Notes.size(), 4u);
+	ASSERT_EQ(p.Notes.size(), 4u);
+	// each note says what it is by its kind, not only by its words: none of these controllers is read (the blocks
+	// hold no controller object), and the shader type is not stored at all
+	for (size_t i = 0; i < p.Notes.size(); ++i)
+		EXPECT_EQ(p.Notes[i].Kind, p.Notes[i].Param == P_iShaderType ? NoteNotStored : NoteControllerNotRead) << p.Notes[i].Text;
 
 	// The exporter's build of that: unknown shader type as Normal, white diffuse, black emissive
 	NL3D::CMaterial m;

@@ -333,6 +333,20 @@ struct CStageParams
 	bool operator!=(const CStageParams &o) const { return !(*this == o); }
 };
 
+/// How a parameter that a note marks is held in the file (CParamNote::Kind): what a reader of the
+/// notes tests, whatever their text says.
+enum TParamNoteKind
+{
+	/// Driven by a controller whose value at the start (frame 0) is read: that value is used.
+	NoteControllerRead,
+	/// Driven by a controller that is not read: the exporter uses its fallback value.
+	NoteControllerNotRead,
+	/// Not stored in the file: the exporter uses its fallback value.
+	NoteNotStored,
+	/// Another remark.
+	NoteOther
+};
+
 /// A read-only remark about one parameter, set when the parameter was read from a file: the
 /// parameter is controller-backed (animated) or not stored, and the value shown is the one the
 /// exporter uses.
@@ -340,17 +354,20 @@ struct CParamNote
 {
 	TParamId Param;
 	std::string Text;
+	TParamNoteKind Kind;
 
 	CParamNote()
 	    : Param(P_bTwoSided)
+	    , Kind(NoteOther)
 	{
 	}
-	CParamNote(TParamId param, const std::string &text)
+	CParamNote(TParamId param, const std::string &text, TParamNoteKind kind = NoteOther)
 	    : Param(param)
 	    , Text(text)
+	    , Kind(kind)
 	{
 	}
-	bool operator==(const CParamNote &o) const { return Param == o.Param && Text == o.Text; }
+	bool operator==(const CParamNote &o) const { return Param == o.Param && Text == o.Text && Kind == o.Kind; }
 };
 
 /// What kind of material the parameter set describes.
@@ -449,7 +466,7 @@ public:
 
 	/// False when a note says the parameter is not a stored constant.
 	bool isConstant(TParamId param) const;
-	void addNote(TParamId param, const std::string &text) { Notes.push_back(CParamNote(param, text)); }
+	void addNote(TParamId param, const std::string &text, TParamNoteKind kind = NoteOther) { Notes.push_back(CParamNote(param, text, kind)); }
 };
 
 } /* namespace NLMTL */

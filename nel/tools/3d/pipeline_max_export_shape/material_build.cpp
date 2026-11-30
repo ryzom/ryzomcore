@@ -319,7 +319,8 @@ static void readScalarParam(const std::vector<SPB2Block> &blocks, uint32 version
 			// "a Bezier Float controller", "an On/Off controller"
 			const std::string name = ucstring(controller->classDesc()->displayName()).toUtf8();
 			const bool vowel = !name.empty() && std::strchr("AEIOUaeiou", name[0]) != NULL;
-			params.addNote(id, std::string(vowel ? "driven by an " : "driven by a ") + name + " controller: its value at frame 0 is used");
+			params.addNote(id, std::string(vowel ? "driven by an " : "driven by a ") + name + " controller: its value at frame 0 is used",
+			    NLMTL::NoteControllerRead);
 			return;
 		}
 		const COnOffController *onOff = dynamic_cast<const COnOffController *>(controller);
@@ -330,7 +331,8 @@ static void readScalarParam(const std::vector<SPB2Block> &blocks, uint32 version
 	{
 		// Anything else takes the fallback the material builder always used.
 		NLMTL::setParam(params, id, r.ExportFallback);
-		params.addNote(id, std::string(p ? "driven by a controller that is not read: the exporter uses " : "not stored in the file: the exporter uses ") + r.ExportFallback.toString());
+		params.addNote(id, std::string(p ? "driven by a controller that is not read: the exporter uses " : "not stored in the file: the exporter uses ") + r.ExportFallback.toString(),
+		    p ? NLMTL::NoteControllerNotRead : NLMTL::NoteNotStored);
 		return;
 	}
 	switch (r.Type)
