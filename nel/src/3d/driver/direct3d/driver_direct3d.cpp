@@ -172,6 +172,13 @@ CDriverD3D::CDriverD3D()
 	_HWnd = NULL;
 	_DeviceInterface = NULL;
 	_DestroyWindow = false;
+	m_Diagnostics = 0;
+	m_LastEffectNotCreated = false;
+	m_InternalEffectNotCreated = false;
+	m_InternalEffectNoTechniqueWithoutPixelShader = false;
+	m_LastEffectNoTechniqueWithoutPixelShader = false;
+	m_AbsentEffectWarned = 0;
+	m_QuietEffectErrors = false;
 	_CurrentMode.Width = 640;
 	_CurrentMode.Height = 480;
 	_WindowX = 0;
@@ -281,6 +288,7 @@ CDriverD3D::CDriverD3D()
 	_LightMapDynamicLightDirty= false;
 	_LightMapDynamicLightEnabled= false;
 	_LightTableMode= false;
+	m_NbSetupLightCall = 0;
 	_CurrentMaterialSupportedShader= CMaterial::Normal;
 	// to avoid any problem if light0 never setuped, and ligthmap rendered
 	_UserLight0.setupDirectional(CRGBA::Black, CRGBA::White, CRGBA::White, CVector::K);
@@ -465,11 +473,15 @@ void CDriverD3D::resetRenderVariables()
 	touchRenderVariable (&(_IndexBufferCache));
 	touchRenderVariable (&(_VertexDeclCache));
 
+	// setLights() sets the lights up again
+	forgetLightTableSlots();
 	for (i=0; i<MaxLight; i++)
 	{
 		if (*(uintptr_t*)(&(_LightCache[i].Light)) != 0xcccccccc)
 		{
+			// a reset device has lost its lights: their settings and their enable states are given to it again
 			_LightCache[i].EnabledTouched = true;
+			_LightCache[i].SettingsTouched = true;
 			touchRenderVariable (&(_LightCache[i]));
 		}
 	}
@@ -533,6 +545,9 @@ void CDriverD3D::resetRenderVariables()
 bool CDriverD3D::initRenderVariables()
 {
 	H_AUTO_D3D(CDriver3D_initRenderVariables);
+	// The internal effects first: choosing their techniques writes the device directly (see validateShader), so it
+	// is done before the cache below starts, not knowing any state of the device
+	bool shadersOk = initInternalShaders();
 	uint i;
 	for (i=0; i<MaxRenderState; i++)
 	{
@@ -548,6 +563,8 @@ bool CDriverD3D::initRenderVariables()
 			_TextureStateCache[i][j].StageID = i;
 			_TextureStateCache[i][j].StateID = (D3DTEXTURESTAGESTATETYPE)j;
 			_TextureStateCache[i][j].Value = 0xcccccccc;
+			// what a device made before this one had is not this device's state
+			_TextureStateCache[i][j].DeviceValue = 0xcccccccc;
 			_TextureStateCache[i][j].Modified = false;
 		}
 	}
@@ -588,10 +605,12 @@ bool CDriverD3D::initRenderVariables()
 	_IndexBufferCache.IndexBuffer = NULL;
 	_VertexDeclCache.Modified = false;
 	_VertexDeclCache.Decl = NULL;
+	forgetLightTableSlots();
 	for (i=0; i<MaxLight; ++i)
 	{
 		_LightCache[i].LightIndex = uint8(i);
 		*(uintptr_t*)&(_LightCache[i].Light) = 0xcccccccc;
+		_LightCache[i].FollowsCamera = false;
 		_LightCache[i].Modified = false;
 	}
 	_VertexProgramCache.Modified = false;
@@ -637,9 +656,6 @@ bool CDriverD3D::initRenderVariables()
 	_CurrentMaterial = NULL;
 	_CurrentMaterialInfo = NULL;
 	_CurrentShader = NULL;
-
-	// Shaders
-	bool shadersOk = initInternalShaders();
 
 	// Fog default values
 	_FogStart = 0;
@@ -1629,6 +1645,13 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 		}
 	}
 
+	// Without pixel shaders: in a build with NL_DISABLE_HARDWARE_PIXEL_SHADER, or for the diagnostics of the driver
+#ifdef NL_DISABLE_HARDWARE_PIXEL_SHADER
+	_DisableHardwarePixelShader = true;
+#else
+	_DisableHardwarePixelShader = (m_Diagnostics & DiagnosticNoPixelShaders) != 0;
+#endif
+
 	// Check some caps
 	D3DCAPS9 caps;
 	if (_DeviceInterface->GetDeviceCaps(&caps) == D3D_OK)
@@ -1698,10 +1721,30 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 	_PixelProgramVersion = _DisableHardwareVertexProgram ? 0x0000 : caps.PixelShaderVersion & 0xffff;
 	nldebug("Pixel Program Version: %i.%i", (uint32)((_PixelProgramVersion & 0xFF00) >> 8), (uint32)(_PixelProgramVersion & 0xFF));
 	_PixelProgram = _PixelProgramVersion >= 0x0101;
+	if (_DisableHardwarePixelShader)
+	{
+		// The driver draws without pixel shaders: the materials of the normal shader emulate their texture
+		// environments with the fixed function stages (two of them, see below), the internal effects draw with their
+		// techniques that have no pixel shader (validateShader), and the clouds and the water, whose effects have
+		// none such, are drawn by the scene without them (supportCloudRenderSinglePass, supportWaterShader)
+		_PixelProgramVersion = 0;
+		_PixelProgram = false;
+		_PixelShaderVersion = 0;
+		nlinfo("D3D: the driver draws without pixel shaders (NL_DISABLE_HARDWARE_PIXEL_SHADER, or the diagnostics of the driver)");
+	}
 	_MaxVerticesByVertexBufferHard = caps.MaxVertexIndex;
 	_MaxLight = caps.MaxActiveLights;
 
 	if(_MaxLight > 0xFF) _MaxLight = 3;
+	// the driver has slots for MaxLight lights: setLights() and the other calls enable and disable lights up to
+	// this bound, and the engine is told it
+	if (_MaxLight > MaxLight)
+		_MaxLight = MaxLight;
+	if ((m_Diagnostics & DiagnosticFewerLights) && _MaxLight > 3)
+	{
+		_MaxLight = 3;
+		nlinfo("D3D: the device lights 3 lights at a time, as the diagnostics of the driver ask (it lights %u)", (uint)caps.MaxActiveLights);
+	}
 
 	if (_PixelProgram)
 	{
@@ -1745,16 +1788,33 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 	// Reset render state cache
 	if (!initRenderVariables())
 	{
-		// Without its internal effects the driver cannot draw lightmaps, clouds or water
+		// Without its internal effects the driver cannot draw what they draw: one message, by the cause.
 		// d3dx9_42.dll and d3dx9_43.dll load the effect compiler from a DLL of its own when it is first needed;
 		// the versions before them have it built in.
+		std::string remedy;
+		if (m_InternalEffectNoTechniqueWithoutPixelShader)
+		{
+			remedy = "build the driver without NL_DISABLE_HARDWARE_PIXEL_SHADER, or use another 3D driver";
+		}
+		else if (m_InternalEffectNotCreated)
+		{
 #if defined(D3DX_SDK_VERSION) && (D3DX_SDK_VERSION >= 42)
-		nlwarning("Can't create the internal effects of the Direct3D driver. d3dx9_%d.dll compiles them with D3DCompiler_%d.dll, which the DirectX end-user runtime installs: check that it is there", D3DX_SDK_VERSION, D3DX_SDK_VERSION);
+			remedy = NLMISC::toString("d3dx9_%d.dll compiles the effects with D3DCompiler_%d.dll, which the DirectX end-user runtime installs: "
+			                          "install it, or use another 3D driver",
+			    D3DX_SDK_VERSION, D3DX_SDK_VERSION);
 #elif defined(D3DX_SDK_VERSION)
-		nlwarning("Can't create the internal effects of the Direct3D driver (compiled by d3dx9_%d.dll)", D3DX_SDK_VERSION);
+			remedy = NLMISC::toString("d3dx9_%d.dll compiles the effects: install the DirectX end-user runtime, or use another 3D driver", D3DX_SDK_VERSION);
 #else
-		nlwarning("Can't create the internal effects of the Direct3D driver");
+			remedy = "install the DirectX end-user runtime, or use another 3D driver";
 #endif
+		}
+		else
+		{
+			remedy = "update the graphics driver, or use another 3D driver";
+		}
+		nlwarning("3D: The display is refused: the internal effect %s, on the device of %s. Without it the Direct3D driver cannot draw "
+		          "what it draws; %s",
+		    m_InternalEffectError.empty() ? "(unnamed) failed" : m_InternalEffectError.c_str(), getVideocardInformation(), remedy.c_str());
 		release();
 		return false;
 	}
@@ -1787,6 +1847,7 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 	_PrimitiveProfileOut.reset();
 	_NbSetupMaterialCall= 0;
 	_NbSetupModelMatrixCall= 0;
+	m_NbSetupLightCall = 0;
 	_VBHardProfiling= false;
 	_CurVBHardLockCount= 0;
 	_NumVBHardProfileFrame= 0;
@@ -2252,6 +2313,7 @@ bool CDriverD3D::swapBuffers()
 	_PrimitiveProfileOut.reset();
 	_NbSetupMaterialCall= 0;
 	_NbSetupModelMatrixCall= 0;
+	m_NbSetupLightCall = 0;
 
 	// Reset the texture set
 	_TextureUsed.clear();
@@ -4214,11 +4276,13 @@ void CDriverD3D::CLightState::apply(CDriverD3D *driver)
 		{
 			if (SettingsTouched)
 			{
-				// New position
-				Light.Position.x -= driver->_PZBCameraPos.x;
-				Light.Position.y -= driver->_PZBCameraPos.y;
-				Light.Position.z -= driver->_PZBCameraPos.z;
-				driver->_DeviceInterface->SetLight (LightIndex, &Light);
+				// New position, relative to the camera position. The light keeps its own, for the device to
+				// be given it again when the camera position changes
+				D3DLIGHT9 light = Light;
+				light.Position.x -= driver->_PZBCameraPos.x;
+				light.Position.y -= driver->_PZBCameraPos.y;
+				light.Position.z -= driver->_PZBCameraPos.z;
+				driver->_DeviceInterface->SetLight(LightIndex, &light);
 				SettingsTouched = false;
 			}
 		}

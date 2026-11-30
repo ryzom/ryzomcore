@@ -213,7 +213,8 @@ inline void					CMaterial::texEnvOpRGB(uint stage, TTexOperator ope)
 // ***************************************************************************
 inline CMaterial::TTexOperator	    CMaterial::getTexEnvOpRGB(uint stage) const
 {
-	nlassert(_ShaderType==CMaterial::Normal);
+	// the user color shader has the texture environments that setShader() gives it, which can be read
+	nlassert(_ShaderType == CMaterial::Normal || _ShaderType == CMaterial::UserColor);
 	nlassert(stage<IDRV_MAT_MAXTEXTURES);
 	return (TTexOperator) _TexEnvs[stage].Env.OpRGB;
 }
@@ -257,7 +258,8 @@ inline void					CMaterial::texEnvOpAlpha(uint stage, TTexOperator ope)
 // ***************************************************************************
 inline CMaterial::TTexOperator	    CMaterial::getTexEnvOpAlpha(uint stage) const
 {
-	nlassert(_ShaderType==CMaterial::Normal);
+	// the user color shader has the texture environments that setShader() gives it, which can be read
+	nlassert(_ShaderType == CMaterial::Normal || _ShaderType == CMaterial::UserColor);
 	nlassert(stage<IDRV_MAT_MAXTEXTURES);
 	return (TTexOperator) _TexEnvs[stage].Env.OpAlpha;
 }
@@ -307,7 +309,8 @@ inline void					CMaterial::texConstantColor(uint stage, CRGBA color)
 // ***************************************************************************
 inline uint32				CMaterial::getTexEnvMode(uint stage)
 {
-	nlassert(_ShaderType==CMaterial::Normal);
+	// the user color shader has the texture environments that setShader() gives it, which can be read
+	nlassert(_ShaderType == CMaterial::Normal || _ShaderType == CMaterial::UserColor);
 	nlassert(stage<IDRV_MAT_MAXTEXTURES);
 	return _TexEnvs[stage].EnvPacked;
 }
@@ -322,7 +325,8 @@ inline void					CMaterial::setTexEnvMode(uint stage, uint32 packed)
 // ***************************************************************************
 inline CRGBA				CMaterial::getTexConstantColor(uint stage)
 {
-	nlassert(_ShaderType==CMaterial::Normal);
+	// the user color shader has the texture environments that setShader() gives it, which can be read
+	nlassert(_ShaderType == CMaterial::Normal || _ShaderType == CMaterial::UserColor);
 	nlassert(stage<IDRV_MAT_MAXTEXTURES);
 	return _TexEnvs[stage].ConstantColor;
 }

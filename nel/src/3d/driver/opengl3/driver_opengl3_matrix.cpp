@@ -58,6 +58,18 @@ CMatrix CDriverGL3::getFrustumMatrix()
 }
 
 // ***************************************************************************
+void CDriverGL3::updateSpecularTexMtx()
+{
+	// The reflection vectors of the texture coordinate generation are in the OpenGL eye space, and the faces of the
+	// cube maps are uploaded in the OpenGL basis (NLCubeFaceToGLCubeFace): from the eye space back to the view space
+	// of NeL, its inverse rotation to the world, then the OpenGL basis again, as the legacy OpenGL driver does
+	CMatrix viewGL = _ChangeBasis * _ViewMtx;
+	viewGL.setPos(CVector::Null);
+	viewGL.invert();
+	_SpecularTexMtx = _ChangeBasis * viewGL;
+}
+
+// ***************************************************************************
 void CDriverGL3::setupViewMatrixEx(const CMatrix& mtx, const CVector &cameraPos)
 {
 	H_AUTO_OGL(CDriverGL3_setupViewMatrixEx)
@@ -69,9 +81,7 @@ void CDriverGL3::setupViewMatrixEx(const CMatrix& mtx, const CVector &cameraPos)
 	_ViewMtx.setPos(CVector::Null);
 	_PZBCameraPos= cameraPos;
 
-	_SpecularTexMtx = _ViewMtx;
-	_SpecularTexMtx.setPos(CVector(0.0f,0.0f,0.0f));
-	_SpecularTexMtx.invert();
+	updateSpecularTexMtx();
 	_CameraUBODirty = true;
 }
 
@@ -86,9 +96,7 @@ void CDriverGL3::setupViewMatrix(const CMatrix& mtx)
 	// Just set the PZBCameraPos to 0.
 	_PZBCameraPos= CVector::Null;
 
-	_SpecularTexMtx = _ViewMtx;
-	_SpecularTexMtx.setPos(CVector(0.0f,0.0f,0.0f));
-	_SpecularTexMtx.invert();
+	updateSpecularTexMtx();
 	_CameraUBODirty = true;
 }
 

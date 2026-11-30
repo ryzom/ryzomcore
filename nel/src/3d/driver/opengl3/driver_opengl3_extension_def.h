@@ -104,6 +104,44 @@ typedef void (APIENTRY * NEL_PFNGLXFREEMEMORYNVPROC) (void *pointer);
 
 #endif // USE_OPENGLES3
 
+// GL_KHR_debug, in the core since OpenGL 4.3, an extension of OpenGL ES (the functions with a KHR suffix) and of
+// older desktop contexts (also as GL_ARB_debug_output, with an ARB suffix): the debug messages of the
+// implementation (IDriver::DiagnosticDebugOutput)
+#ifndef NL_GL_KHR_debug
+#define NL_GL_KHR_debug 1
+
+// clang-format off
+#define NL_GL_DEBUG_OUTPUT_SYNCHRONOUS     0x8242
+#define NL_GL_DEBUG_OUTPUT                 0x92E0
+#define NL_GL_DEBUG_SOURCE_API             0x8246
+#define NL_GL_DEBUG_SOURCE_WINDOW_SYSTEM   0x8247
+#define NL_GL_DEBUG_SOURCE_SHADER_COMPILER 0x8248
+#define NL_GL_DEBUG_SOURCE_THIRD_PARTY     0x8249
+#define NL_GL_DEBUG_SOURCE_APPLICATION     0x824A
+#define NL_GL_DEBUG_TYPE_ERROR             0x824C
+#define NL_GL_DEBUG_TYPE_DEPRECATED_BEHAVIOR 0x824D
+#define NL_GL_DEBUG_TYPE_UNDEFINED_BEHAVIOR 0x824E
+#define NL_GL_DEBUG_TYPE_PORTABILITY       0x824F
+#define NL_GL_DEBUG_TYPE_PERFORMANCE       0x8250
+#define NL_GL_DEBUG_SEVERITY_HIGH          0x9146
+#define NL_GL_DEBUG_SEVERITY_MEDIUM        0x9147
+#define NL_GL_DEBUG_SEVERITY_LOW           0x9148
+#define NL_GL_DEBUG_SEVERITY_NOTIFICATION  0x826B
+#define NL_GL_DONT_CARE                    0x1100
+// clang-format on
+
+#ifdef USE_OPENGLES3
+#define NL_GL_DEBUG_APIENTRY GL_APIENTRY
+#else
+#define NL_GL_DEBUG_APIENTRY APIENTRY
+#endif
+
+typedef void(NL_GL_DEBUG_APIENTRY *NEL_GLDEBUGPROC)(GLenum source, GLenum type, GLuint id, GLenum severity, GLsizei length, const GLchar *message, const void *userParam);
+typedef void(NL_GL_DEBUG_APIENTRY *NEL_PFNGLDEBUGMESSAGECALLBACKPROC)(NEL_GLDEBUGPROC callback, const void *userParam);
+typedef void(NL_GL_DEBUG_APIENTRY *NEL_PFNGLDEBUGMESSAGECONTROLPROC)(GLenum source, GLenum type, GLenum severity, GLsizei count, const GLuint *ids, GLboolean enabled);
+
+#endif // NL_GL_KHR_debug
+
 #ifdef __cplusplus
 }
 #endif

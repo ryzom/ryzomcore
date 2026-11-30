@@ -102,6 +102,13 @@ CRenderTrav::CRenderTrav()
 	_LightTableActive= false;
 	_LightTableSize= 0;
 	_MaxLightTableSize= (uint)~0;
+	LightTableLimit = 0;
+	// No light until the first reset of the light setup (resetLightSetup), which sets the lights up
+	_NumLightEnabled = 0;
+	m_DriverLightsPending = false;
+	m_PendingLightContribution = nullptr;
+	m_PendingLocalAttenuation = false;
+	m_PendingAmbient = CRGBA::Black;
 
 	_LayersRenderingOrder= true;
 	_FirstWaterModel = nullptr;
@@ -136,8 +143,9 @@ void		CRenderTrav::traverse(UScene::TRenderPart renderPart, bool newRender, bool
 	setupDriverCamera();
 	getDriver()->setupViewport(_Viewport);
 
-	// reset the light setup, and set global ambient.
-	resetLightSetup();
+	// reset the light setup, and set global ambient. The lights of the models go through the light table
+	// when the traversal draws with one
+	resetLightSetup(true);
 	if (newRender)
 	{
 
@@ -585,9 +593,8 @@ void		CRenderTrav::traverse(UScene::TRenderPart renderPart, bool newRender, bool
 	// END!
 	// =============================
 
-	// clean: reset the light setup
-	resetLightSetup();
-
+	// clean: reset the light setup, the light table ends
+	resetLightSetup(false);
 }
 
 // ***************************************************************************
@@ -661,8 +668,27 @@ void		CRenderTrav::removeRenderModel(CTransform *m)
 
 
 // ***************************************************************************
-void		CRenderTrav::resetLightSetup()
+void CRenderTrav::resetLightSetup(bool lightTable)
 {
+	// _DriverLight is set up here: what the light table left pending is no longer what it holds. That is
+	// done at the end of each render traversal, and no light contribution is kept from one to the next
+	m_DriverLightsPending = false;
+
+	// A light table in use ends. The mode that follows is the one this reset asks for, whatever the resets
+	// before it: the shadow projection resets twice within a traversal, others may reset once
+	if (_LightTableActive)
+	{
+		// Teardown: reset _TableIndex on all tracked point lights
+		for (uint i = 0; i < _LightTablePointLights.size(); ++i)
+			_LightTablePointLights[i]->setTableIndex(-1);
+		_LightTablePointLights.clear();
+		_LightTableSize = 0;
+		_LightTableActive = false;
+
+		// Disable table mode in driver so legacy setLight/enableLight resumes
+		Driver->enableLightTableMode(false);
+	}
+
 	// If lighting System disabled, skip
 	if(!LightingSystemEnabled)
 	{
@@ -681,38 +707,27 @@ void		CRenderTrav::resetLightSetup()
 	{
 		uint i;
 
-		// If in light table mode, handle init/teardown
-		if(_LightTableMode)
+		// A new light table begins when asked for, in a traversal that draws with one
+		if (lightTable && _LightTableMode)
 		{
-			if(_LightTableActive)
+			// Init: entering table mode for this frame
+			_LightTablePointLights.clear();
+			_LightTableSize = 1;
+			_MaxLightTableSize = Driver->getMaxLightTableSize();
+			if (LightTableLimit != 0)
 			{
-				// Teardown: reset _TableIndex on all tracked point lights
-				for(i=0; i<_LightTablePointLights.size(); ++i)
-				{
-					_LightTablePointLights[i]->setTableIndex(-1);
-				}
-				_LightTablePointLights.clear();
-				_LightTableSize= 0;
-				_LightTableActive= false;
-
-				// Disable table mode in driver so legacy setLight/enableLight resumes
-				Driver->enableLightTableMode(false);
+				// a model must fit in an empty table, or the batches of the opaque models never end
+				const uint limit = std::max(LightTableLimit, Scene->getMaxLightContribution() + 1);
+				_MaxLightTableSize = std::min(_MaxLightTableSize, limit);
 			}
-			else
-			{
-				// Init: entering table mode for this frame
-				_LightTablePointLights.clear();
-				_LightTableSize= 1;
-				_MaxLightTableSize= Driver->getMaxLightTableSize();
-				_LightTableActive= true;
+			_LightTableActive = true;
 
-				// Upload sun as entry 0
-				CLight sunLight;
-				sunLight.setupDirectional(SunAmbient, SunDiffuse, SunSpecular, _SunDirection);
-				Driver->enableLightTableMode(true);
-				Driver->setLightTableSize(1);
-				Driver->setLightTableEntry(0, sunLight);
-			}
+			// Upload sun as entry 0
+			CLight sunLight;
+			sunLight.setupDirectional(SunAmbient, SunDiffuse, SunSpecular, _SunDirection);
+			Driver->enableLightTableMode(true);
+			Driver->setLightTableSize(1);
+			Driver->setLightTableEntry(0, sunLight);
 		}
 
 		// Disable all lights.
@@ -800,8 +815,8 @@ void		CRenderTrav::changeLightSetup(CLightContribution	*lightContribution, bool 
 
 				// expand to 0..256.
 				ufactor+= ufactor>>7;	// add 0 or 1.
-				// modulate color with factor of the lightContribution.
-				CRGBA	sunDiffuse, sunSpecular;
+				// modulate color with factor of the lightContribution (the alpha is opaque).
+				CRGBA sunDiffuse(0, 0, 0, 255), sunSpecular(0, 0, 0, 255);
 				sunDiffuse.modulateFromuiRGBOnly(SunDiffuse, ufactor);
 				sunSpecular.modulateFromuiRGBOnly(SunSpecular, ufactor);
 				// setup driver light
@@ -971,68 +986,35 @@ void		CRenderTrav::changeLightSetupTable(CLightContribution *lightContribution, 
 
 	if(lightContribution)
 	{
-		// Check if this object's new lights would overflow the table.
-		// Count how many lights need fresh table slots.
-		{
-			uint newLightsNeeded = 0;
-			uint plId = 0;
-			while(lightContribution->PointLight[plId] != nullptr)
-			{
-				if(lightContribution->PointLight[plId]->getTableIndex() < 0)
-					newLightsNeeded++;
-				plId++;
-				if(plId >= NL3D_MAX_LIGHT_CONTRIBUTION)
-					break;
-			}
-			if(_LightTableSize + newLightsNeeded > _MaxLightTableSize)
-			{
-				flushLightTable();
-			}
-		}
-
-		// Build parallel arrays of table indices and factors
+		// Parallel arrays of table indices and factors, the sun in slot 0
 		sint16 tableIndices[NL3D_MAX_LIGHT_CONTRIBUTION + 1];
 		uint8 lightFactors[NL3D_MAX_LIGHT_CONTRIBUTION + 1];
-		uint numLights = 0;
-
-		// Slot 0: Sun
 		tableIndices[0] = 0;
 		lightFactors[0] = lightContribution->SunContribution;
-		numLights = 1;
+		const uint8 *factors = useLocalAttenuation ? lightContribution->Factor : lightContribution->AttFactor;
 
-		// Also build _DriverLight[] for VP light setup compatibility
-		{
-			uint ufactor = lightContribution->SunContribution;
-			ufactor += ufactor >> 7;
-			CRGBA finalAmbient = lightContribution->computeCurrentAmbient(SunAmbient);
-			if(lightContribution->UseMergedPointLight)
-				finalAmbient.addRGBOnly(finalAmbient, lightContribution->MergedPointLight);
-			finalAmbient.A = 255;
-			CRGBA sunDiffuse, sunSpecular;
-			sunDiffuse.modulateFromuiRGBOnly(SunDiffuse, ufactor);
-			sunSpecular.modulateFromuiRGBOnly(SunSpecular, ufactor);
-			_DriverLight[0].setupDirectional(finalAmbient, sunDiffuse, sunSpecular, _SunDirection);
-		}
-
-		// Point lights
+		// The point lights in one walk: a light that is not in the table yet takes the next entry. When the table
+		// has none left for it, the table is flushed, once, and the walk starts again: the lights of the object take
+		// the first entries of the emptied table
+		bool flushed = false;
 		uint plId = 0;
-		while(lightContribution->PointLight[plId] != nullptr)
+		while (plId < NL3D_MAX_LIGHT_CONTRIBUTION && lightContribution->PointLight[plId] != nullptr)
 		{
 			CPointLight *pl = lightContribution->PointLight[plId];
-			uint8 inf;
-			if(useLocalAttenuation)
-				inf = lightContribution->Factor[plId];
-			else
-				inf = lightContribution->AttFactor[plId];
-
-			// Lazy-assign table index if not yet in table
-			if(pl->getTableIndex() < 0)
+			if (pl->getTableIndex() < 0)
 			{
-				sint16 newIdx = (sint16)_LightTableSize;
-				pl->setTableIndex(newIdx);
-				_LightTablePointLights.push_back(pl);
+				if (_LightTableSize >= _MaxLightTableSize && !flushed)
+				{
+					flushLightTable();
+					flushed = true;
+					plId = 0;
+					continue;
+				}
 
 				// Upload raw light to driver table
+				const sint16 newIdx = (sint16)_LightTableSize;
+				pl->setTableIndex(newIdx);
+				_LightTablePointLights.push_back(pl);
 				CLight rawLight;
 				pl->setupDriverLightRaw(rawLight);
 				_LightTableSize = (uint)(newIdx + 1);
@@ -1040,20 +1022,11 @@ void		CRenderTrav::changeLightSetupTable(CLightContribution *lightContribution, 
 				Driver->setLightTableEntry((uint)newIdx, rawLight);
 			}
 
-			tableIndices[numLights] = pl->getTableIndex();
-			lightFactors[numLights] = inf;
-			numLights++;
-
-			// Also build _DriverLight[] for VP light setup compatibility
-			if(useLocalAttenuation)
-				pl->setupDriverLight(_DriverLight[plId + 1], inf);
-			else
-				pl->setupDriverLightUserAttenuation(_DriverLight[plId + 1], inf);
-
-			plId++;
-			if(plId >= NL3D_MAX_LIGHT_CONTRIBUTION)
-				break;
+			tableIndices[plId + 1] = pl->getTableIndex();
+			lightFactors[plId + 1] = factors[plId];
+			++plId;
 		}
+		const uint numLights = plId + 1;
 
 		// Compute per-object ambient
 		CRGBA perObjectAmbient = lightContribution->computeCurrentAmbient(SunAmbient);
@@ -1061,11 +1034,18 @@ void		CRenderTrav::changeLightSetupTable(CLightContribution *lightContribution, 
 			perObjectAmbient.addRGBOnly(perObjectAmbient, lightContribution->MergedPointLight);
 		perObjectAmbient.A = 255;
 
-		// Send to driver
-		Driver->setLights(tableIndices, lightFactors, numLights, 0, perObjectAmbient);
+		// Send to driver. Without local attenuation, AttFactor holds the attenuation by distance and cone
+		Driver->setLights(tableIndices, lightFactors, numLights, 0, perObjectAmbient, !useLocalAttenuation);
 
 		// Update _NumLightEnabled for VP light setup
-		_NumLightEnabled = plId + 1;
+		_NumLightEnabled = numLights;
+
+		// _DriverLight[] for the VP light setup, set up when it is read (buildPendingDriverLights). Nothing
+		// that it is set up from changes within the render traversal
+		m_DriverLightsPending = true;
+		m_PendingLightContribution = lightContribution;
+		m_PendingLocalAttenuation = useLocalAttenuation;
+		m_PendingAmbient = perObjectAmbient;
 
 		// Cache
 		_CacheLightContribution = lightContribution;
@@ -1074,13 +1054,40 @@ void		CRenderTrav::changeLightSetupTable(CLightContribution *lightContribution, 
 	else
 	{
 		// NULL lightContribution: disable all
-		Driver->setLights(nullptr, nullptr, 0, 0, CRGBA::Black);
+		Driver->setLights(nullptr, nullptr, 0, 0, CRGBA::Black, false);
 
 		_CacheLightContribution = nullptr;
 		_NumLightEnabled = 0;
 	}
 }
 
+// ***************************************************************************
+void CRenderTrav::buildPendingDriverLights() const
+{
+	if (!m_DriverLightsPending)
+		return;
+	m_DriverLightsPending = false;
+
+	// What changeLightSetupTable() set the driver up with, as changeLightSetup() sets the lights up one by one
+	const CLightContribution *lightContribution = m_PendingLightContribution;
+	uint ufactor = lightContribution->SunContribution;
+	ufactor += ufactor >> 7;
+	CRGBA sunDiffuse(0, 0, 0, 255), sunSpecular(0, 0, 0, 255);
+	sunDiffuse.modulateFromuiRGBOnly(SunDiffuse, ufactor);
+	sunSpecular.modulateFromuiRGBOnly(SunSpecular, ufactor);
+	_DriverLight[0].setupDirectional(m_PendingAmbient, sunDiffuse, sunSpecular, _SunDirection);
+
+	uint plId = 0;
+	while (plId < NL3D_MAX_LIGHT_CONTRIBUTION && lightContribution->PointLight[plId] != nullptr)
+	{
+		CPointLight *pl = lightContribution->PointLight[plId];
+		if (m_PendingLocalAttenuation)
+			pl->setupDriverLight(_DriverLight[plId + 1], lightContribution->Factor[plId]);
+		else
+			pl->setupDriverLightUserAttenuation(_DriverLight[plId + 1], lightContribution->AttFactor[plId]);
+		plId++;
+	}
+}
 
 // ***************************************************************************
 // ***************************************************************************
@@ -1106,6 +1113,7 @@ void		CRenderTrav::beginVPLightSetup(CVertexProgramLighted *program, const CMatr
 	// _VPSupportSpecular= supportSpecular;
 	_VPCurrent = program;
 	bool supportSpecular = program->featuresLighted().SupportSpecular;
+	buildPendingDriverLights();
 
 	// Prepare Colors (to be multiplied by material)
 	//================

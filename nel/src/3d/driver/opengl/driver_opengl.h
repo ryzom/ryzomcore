@@ -485,7 +485,10 @@ public:
 
 	virtual	uint32			profileSetupedMaterials() const;
 
+	// clang-format off
 	virtual	uint32			profileSetupedModelMatrix() const;
+	virtual	uint32			profileSetupedLights() const;
+	// clang-format on
 
 	void					enableUsedTextureMemorySum (bool enable);
 
@@ -612,6 +615,7 @@ public:
 
 	virtual void			setLightMapDynamicLight (bool enable, const CLight& light);
 
+	// clang-format off
 	virtual void			enableLightTableMode(bool enable);
 	virtual void			setLightTableSize(uint count);
 	virtual void			setLightTableEntry(uint index, const CLight &light);
@@ -620,7 +624,9 @@ public:
 		const uint8 *factors,
 		uint numLights,
 		uint numPerPixelLights,
-		NLMISC::CRGBA ambient);
+		NLMISC::CRGBA ambient,
+		bool attenuationInFactors);
+	// clang-format on
 
 	virtual void			setAmbientColor (CRGBA color);
 
@@ -729,6 +735,8 @@ public:
 	virtual void			enableClipPlane(uint index, bool enable);
 	virtual void			setClipPlane(uint index, const NLMISC::CPlane &plane);
 	virtual bool			supportVertexProgramClipPlanes() const;
+	/// Why the vertex programs of this context do not clip, NULL when they do (supportVertexProgramClipPlanes)
+	const char *vertexProgramClipPlanesMissing() const;
 
 	GfxMode						_CurrentMode;
 	sint32						_WindowX;
@@ -1013,6 +1021,27 @@ private:
 	// Light table
 	bool						_LightTableMode;
 	std::vector<CLight>			_LightTable;
+	// clang-format off
+	/// What a light slot holds since setLights() set it up from an entry of the table, for setLights() to
+	/// leave a slot that it would set up the same. A setup of the slot by anything else (setLightInternal)
+	/// and a change of the entry (forgetLightTableEntries) clear Valid.
+	struct CLightTableSlot
+	{
+		bool			Valid;
+		sint16			TableIndex;
+		uint8			Factor;
+		bool			AttenuationInFactors;
+		NLMISC::CRGBA	Ambient;	// the ambient of the object, for slot 0
+		CLightTableSlot() : Valid(false), TableIndex(-1), Factor(0), AttenuationInFactors(false), Ambient(0, 0, 0, 0) { }
+	};
+	CLightTableSlot				m_LightTableSlot[MaxLight];
+	/// The slot that _UserLight0 is, when setLights() set it up: slot 0 holds it again at the end of a lightmap
+	CLightTableSlot				m_UserLight0Slot;
+	/// The slots that hold an entry of the table from first to end (excluded) no longer hold what they did
+	void						forgetLightTableEntries(uint first, uint end);
+	/// No slot holds what setLights() set it up with
+	void						forgetLightTableSlots();
+	// clang-format on
 
 	//\name description of the per pixel light
 	// @{
@@ -1392,13 +1421,16 @@ private:
 
 	/// \name Profiling
 	// @{
+	// clang-format off
 	CPrimitiveProfile									_PrimitiveProfileIn;
 	CPrimitiveProfile									_PrimitiveProfileOut;
 	uint32												_AllocatedTextureMemory;
 	uint32												_NbSetupMaterialCall;
 	uint32												_NbSetupModelMatrixCall;
+	uint32												m_NbSetupLightCall;
 	bool												_SumTextureMemoryUsed;
 	std::vector<CTextureDrvInfosGL *>					_TextureUsed;
+	// clang-format on
 	uint							computeMipMapMemoryUsage(uint w, uint h, GLint glfmt) const;
 
 	// VBHard Lock Profiling

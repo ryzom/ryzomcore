@@ -373,6 +373,7 @@ CDriverGL::CDriverGL()
 	_LightMapDynamicLightEnabled = false;
 	_LightMapDynamicLightDirty= false;
 	_LightTableMode= false;
+	m_NbSetupLightCall = 0;
 
 	_CurrentMaterialSupportedShader= CMaterial::Normal;
 
@@ -440,6 +441,8 @@ bool CDriverGL::setupDisplay()
 	uint i;
 	for(i=0;i<MaxLight;i++)
 		_UserLightEnable[i]= false;
+	// and no slot holds a light of the table
+	forgetLightTableSlots();
 
 	// init _DriverGLStates
 	_DriverGLStates.init(_Extensions.ARBTextureCubeMap, (_Extensions.NVTextureRectangle || _Extensions.EXTTextureRectangle || _Extensions.ARBTextureRectangle), _MaxDriverLight);
@@ -647,6 +650,7 @@ bool CDriverGL::setupDisplay()
 	_PrimitiveProfileOut.reset();
 	_NbSetupMaterialCall= 0;
 	_NbSetupModelMatrixCall= 0;
+	m_NbSetupLightCall = 0;
 
 	// check whether per pixel lighting shader is supported
 	checkForPerPixelLightingSupport();
@@ -689,6 +693,11 @@ bool CDriverGL::setupDisplay()
 		}
 	}
 #endif
+
+	// The planar reflections of the water need vertex programs that clip (CWaterReflectionManager asks
+	// supportVertexProgramClipPlanes): said once, for the context
+	if (const char *clipMissing = vertexProgramClipPlanesMissing())
+		nlinfo("3D: the water reflects its environment map on this context, not the scene: %s", clipMissing);
 
 	// Get initial VBL interval
 	_Interval = getSwapVBLInterval();
@@ -1015,6 +1024,7 @@ bool CDriverGL::swapBuffers()
 	_PrimitiveProfileOut.reset();
 	_NbSetupMaterialCall= 0;
 	_NbSetupModelMatrixCall= 0;
+	m_NbSetupLightCall = 0;
 
 	// Reset the texture set
 	_TextureUsed.clear();
@@ -3274,23 +3284,36 @@ void CDriverGL::setClipPlane(uint index, const NLMISC::CPlane &plane)
 bool CDriverGL::supportVertexProgramClipPlanes() const
 {
 	H_AUTO_OGL(CDriverGL_supportVertexProgramClipPlanes)
+	return vertexProgramClipPlanesMissing() == NULL;
+}
 
+// ***************************************************************************
+const char *CDriverGL::vertexProgramClipPlanesMissing() const
+{
 #ifdef USE_OPENGLES
 	// no user clip plane support at all in this driver
-	return false;
+	return "this driver has no user clip planes";
 #else
 	// The NV_vertex_program (VP1.0) path ignores user clip planes by spec,
 	// and without NV_vertex_program2_option there is no clip variant either
 	// (see preferARBVertexProgram). EXT_vertex_shader clip behaviour is
 	// unspecified; that R200-era hardware gets the envmap fallback too.
-	// The ARB path clips (natively on Mesa/AMD, via the clip variant with
-	// NV_vertex_program2_option), and without any vertex program support
-	// the fixed function pipeline clips everything through glClipPlane.
+	// The ARB path clips through the clip variant with NV_vertex_program2_option,
+	// and without any vertex program support the fixed function pipeline clips
+	// everything through glClipPlane.
 	if (_Extensions.NVVertexProgram)
-		return preferARBVertexProgram();
+		return preferARBVertexProgram() ? NULL : "its NV_vertex_program programs ignore the user clip planes, and it has no NV_vertex_program2_option for programs that clip";
 	if (_Extensions.EXTVertexShader && !_Extensions.ARBVertexProgram)
-		return false;
-	return true;
+		return "how its EXT_vertex_shader programs clip is not specified";
+	// ARB_vertex_program does not clip either: "User clipping is not supported in vertex
+	// program mode if the current program is not position-invariant. In this case,
+	// client-defined clip planes are always treated as disabled." (ARB_vertex_program,
+	// section 2.11, issue 20). AMD follows it, NVIDIA clips anyway; the clip variant of
+	// the ARB path needs NV_vertex_program2_option.
+	if (_Extensions.ARBVertexProgram)
+		return preferARBVertexProgram() ? NULL : "its ARB_vertex_program programs treat the user clip planes as disabled (ARB_vertex_program, issue 20), "
+		                                         "and it has no NV_vertex_program2_option for programs that clip";
+	return NULL;
 #endif
 }
 
