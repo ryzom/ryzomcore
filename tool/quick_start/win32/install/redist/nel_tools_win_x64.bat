@@ -1,5 +1,63 @@
 call ..\.nel\path_config.bat
 if not defined RC_SIGNTOOL_SHA1 echo NOTE: SignTool Sha1 is not set in .nel\config.json, the files are not signed
+
+rem The Qt of the package, checked before anything is copied: the one the tools are built with, Qt 6 when the
+rem externals have it, else Qt 5 (Toolchain/Native/Qt), as the cache of the tools tree names it (WITH_QT6 or WITH_QT5
+rem on, and its Qt6Core_DIR or Qt5Core_DIR), which is the Qt whose plugins path_config.bat names (RC_QT_PLUGIN_DIR);
+rem its style of the native look (qmodernwindowsstyle from Qt 6.7 on, qwindowsvistastyle before), and in Qt 6 its TLS
+rem backend for the https reports of crash_report (on the TLS of the system, else OpenSSL, which loads OpenSSL 3)
+set "RC_TOOLS_CACHE=%RC_ROOT%\build_win32\tools\CMakeCache.txt"
+set "RC_QT_MAJOR="
+set "RC_QT_CORE_DIR="
+if not exist "%RC_TOOLS_CACHE%" goto :qtnocache
+findstr /b /c:"WITH_QT6:BOOL=ON" "%RC_TOOLS_CACHE%" > nul && set "RC_QT_MAJOR=6"
+findstr /b /c:"WITH_QT5:BOOL=ON" "%RC_TOOLS_CACHE%" > nul && set "RC_QT_MAJOR=%RC_QT_MAJOR%5"
+if "%RC_QT_MAJOR%"=="65" goto :qtboth
+if not defined RC_QT_MAJOR goto :qtnone
+for /f "tokens=1,* delims==" %%A in ('findstr /b /c:"Qt%RC_QT_MAJOR%Core_DIR:PATH=" "%RC_TOOLS_CACHE%"') do set "RC_QT_CORE_DIR=%%B"
+if not defined RC_QT_CORE_DIR goto :qtnone
+if "%RC_QT_CORE_DIR:~-9%"=="-NOTFOUND" goto :qtnone
+for %%I in ("%RC_QT_CORE_DIR:/=\%\..\..\..") do set "RC_QT_DIR=%%~fI"
+set "RC_QT_BIN_DIR=%RC_QT_DIR%\bin"
+if not exist "%RC_QT_BIN_DIR%\Qt%RC_QT_MAJOR%Core.dll" goto :qtmissing
+for %%I in ("%RC_QT_PLUGIN_DIR%") do set "RC_QT_PLUGIN_DIR_FULL=%%~fI"
+if /i not "%RC_QT_DIR%\plugins"=="%RC_QT_PLUGIN_DIR_FULL%" goto :qtother
+set "RC_QT_STYLE="
+if exist "%RC_QT_PLUGIN_DIR%\styles\qwindowsvistastyle.dll" set "RC_QT_STYLE=qwindowsvistastyle"
+if exist "%RC_QT_PLUGIN_DIR%\styles\qmodernwindowsstyle.dll" set "RC_QT_STYLE=qmodernwindowsstyle"
+if not defined RC_QT_STYLE goto :qtnostyle
+set "RC_QT_TLS="
+if "%RC_QT_MAJOR%"=="5" goto :qtok
+if exist "%RC_QT_PLUGIN_DIR%\tls\qopensslbackend.dll" set "RC_QT_TLS=qopensslbackend"
+if exist "%RC_QT_PLUGIN_DIR%\tls\qschannelbackend.dll" set "RC_QT_TLS=qschannelbackend"
+if not defined RC_QT_TLS goto :qtnotls
+goto :qtok
+:qtnocache
+echo ERROR: the tools are not configured, there is no "%RC_TOOLS_CACHE%": configure and build them, code_configure_rebuild_all.bat
+goto :qtstop
+:qtnone
+echo ERROR: the cache of the tools tree "%RC_TOOLS_CACHE%" names no Qt it found (WITH_QT6 or WITH_QT5 on, and its Qt6Core_DIR or Qt5Core_DIR): run _configure.bat, then build the tools, code_build_game_dev.bat
+goto :qtstop
+:qtboth
+echo ERROR: the tools tree has WITH_QT5 and WITH_QT6 on together, "%RC_TOOLS_CACHE%": configure and build the tools again, code_configure_rebuild_all.bat
+goto :qtstop
+:qtmissing
+echo ERROR: the tools are built with the Qt of "%RC_QT_DIR%", which has no Qt%RC_QT_MAJOR%Core.dll: run _configure.bat, which configures the tools anew with the Qt of the externals, then build the tools, code_build_game_dev.bat
+goto :qtstop
+:qtother
+echo ERROR: the tools are built with the Qt of "%RC_QT_DIR%", path_config.bat names the plugins of "%RC_QT_PLUGIN_DIR%": run _configure.bat, which configures the tools anew with the Qt of the configuration, then build the tools, code_build_game_dev.bat
+goto :qtstop
+:qtnostyle
+echo ERROR: "%RC_QT_PLUGIN_DIR%\styles" has no Windows style, qmodernwindowsstyle.dll or qwindowsvistastyle.dll: the tools of the package would have the plain look
+goto :qtstop
+:qtnotls
+echo ERROR: "%RC_QT_PLUGIN_DIR%\tls" has no TLS backend, qschannelbackend.dll or qopensslbackend.dll: the tools of the package that link Qt Network would have no https
+:qtstop
+echo The package is not made, nel_tools_win_x64 is left as it was.
+pause
+exit 1
+:qtok
+
 rmdir /s /q nel_tools_win_x64
 if %errorlevel% neq 0 pause
 mkdir nel_tools_win_x64
@@ -135,10 +193,21 @@ rem copy "C:\2026q4_external_v143_x64\openssl\bin\libssl-3-x64.dll" "libssl-3-x6
 rem copy "C:\2026q4_external_v143_x64\openssl\bin\libcrypto-3-x64.dll" "libcrypto-3-x64.dll"
 rem copy "C:\2026q4_external_v143_x64\curl\bin\libcurl.dll" "libcurl.dll"
 
-rem The Qt the tools are built with, as path_config.bat names it: its plugins folder, and the bin folder beside it
-set "RC_QT_BIN_DIR=%RC_QT_PLUGIN_DIR%\..\bin"
-if not exist "%RC_QT_BIN_DIR%\Qt5Core.dll" echo ERROR: no Qt5Core.dll in the bin folder beside RC_QT_PLUGIN_DIR of path_config.bat: configure the quick start with the Qt 5 the tools are built with
-if not exist "%RC_QT_BIN_DIR%\Qt5Core.dll" pause
+rem the libraries the Qt tools import, and the TLS backend in Qt 6; Qt 6 needs Windows 10 or later, its core library
+rem uses the ICU of the system
+if "%RC_QT_MAJOR%"=="5" goto :qt5
+copy "%RC_QT_BIN_DIR%\Qt6Core.dll" "Qt6Core.dll"
+copy "%RC_QT_BIN_DIR%\Qt6Gui.dll" "Qt6Gui.dll"
+copy "%RC_QT_BIN_DIR%\Qt6Widgets.dll" "Qt6Widgets.dll"
+copy "%RC_QT_BIN_DIR%\Qt6Network.dll" "Qt6Network.dll"
+rmdir /s /q tls
+mkdir tls
+copy "%RC_QT_PLUGIN_DIR%\tls\%RC_QT_TLS%.dll" "tls\%RC_QT_TLS%.dll"
+if "%RC_QT_TLS%"=="qopensslbackend" copy "C:\2026q4_external_v143_x64\openssl\bin\libssl-3-x64.dll" "libssl-3-x64.dll"
+if "%RC_QT_TLS%"=="qopensslbackend" copy "C:\2026q4_external_v143_x64\openssl\bin\libcrypto-3-x64.dll" "libcrypto-3-x64.dll"
+goto :qtplugins
+
+:qt5
 copy "%RC_QT_BIN_DIR%\Qt5Core.dll" "Qt5Core.dll"
 copy "%RC_QT_BIN_DIR%\Qt5Gui.dll" "Qt5Gui.dll"
 copy "%RC_QT_BIN_DIR%\Qt5Test.dll" "Qt5Test.dll"
@@ -149,6 +218,7 @@ copy "%RC_QT_BIN_DIR%\Qt5PrintSupport.dll" "Qt5PrintSupport.dll"
 copy "%RC_QT_BIN_DIR%\libGLESv2.dll" "libGLESv2.dll"
 copy "%RC_QT_BIN_DIR%\libEGL.dll" "libEGL.dll"
 
+:qtplugins
 rmdir /s /q platforms
 mkdir platforms
 cd platforms
@@ -160,12 +230,14 @@ cd ..
 rmdir /s /q styles
 mkdir styles
 cd styles
-copy "%RC_QT_PLUGIN_DIR%\styles\qwindowsvistastyle.dll" "qwindowsvistastyle.dll"
+copy "%RC_QT_PLUGIN_DIR%\styles\%RC_QT_STYLE%.dll" "%RC_QT_STYLE%.dll"
 cd ..
 
 rmdir /s /q imageformats
 mkdir imageformats
 cd imageformats
+rem the window icon of crash_report
+copy "%RC_QT_PLUGIN_DIR%\imageformats\qico.dll" "qico.dll"
 copy "%RC_QT_PLUGIN_DIR%\imageformats\qjpeg.dll" "qjpeg.dll"
 copy "%RC_QT_PLUGIN_DIR%\imageformats\qgif.dll" "qgif.dll"
 copy "%RC_QT_PLUGIN_DIR%\imageformats\qtga.dll" "qtga.dll"
