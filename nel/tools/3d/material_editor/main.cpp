@@ -161,8 +161,10 @@ int main(int argc, char *argv[])
 		// its output
 		NLMISC::createDebug(nullptr, false);
 		attachParentConsole();
-		const CProject project = CProject::discover(commandLine.Probe, commandLine.Root, commandLine.Graphics);
-		if (!project.canBrowse())
+		// the editor gives the child the project it opens the file in
+		const CProject project = !commandLine.Root.isEmpty() || !commandLine.Graphics.isEmpty() ? CProject::stated(commandLine.Root, commandLine.Graphics)
+		                                                                                        : CProject::ofFile(commandLine.Probe);
+		if (!project.isValid())
 		{
 			printLine(stdout, QString("%1\tfailed\t%2").arg(NLMTLDOC::ProbeLinePrefix, project.problem()));
 			return NLMTLDOC::ProbeExitFailed;
@@ -193,7 +195,9 @@ int main(int argc, char *argv[])
 	// a script can look at its frames
 	if (commandLine.Offscreen)
 		window.viewport()->setHiddenWindowFallback(true);
-	editor.useProject(CProject::discover(commandLine.Open, commandLine.Root, commandLine.Graphics));
+	// the project follows the files opened, unless the command line states it for the whole run
+	if (!commandLine.Root.isEmpty() || !commandLine.Graphics.isEmpty())
+		editor.useStatedProject(CProject::stated(commandLine.Root, commandLine.Graphics));
 	if (!logged)
 		window.showError(QString::fromUtf8(logError.c_str()));
 
@@ -219,7 +223,7 @@ int main(int argc, char *argv[])
 		}
 		QObject::connect(ctrl.get(), &NLMTLCTRL::CEditorCtrl::quitRequested, &app, []() { QApplication::exit(0); });
 	}
-	if (!commandLine.Open.isEmpty() && window.project().canBrowse() && !window.openPath(commandLine.Open, error))
+	if (!commandLine.Open.isEmpty() && !editor.openFile(QDir::current().absoluteFilePath(commandLine.Open), &error) && !error.isEmpty())
 		window.showError(error);
 
 	if (!commandLine.Script.isEmpty())

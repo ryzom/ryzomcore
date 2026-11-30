@@ -32,6 +32,7 @@
 
 #include <QAction>
 #include <QComboBox>
+#include <QDir>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -44,20 +45,18 @@
 
 namespace {
 
-void bindButton(QPushButton *button, QAction *action)
+/// The forms a folder takes in a message: forward slashes and native separators.
+QStringList folderForms(const QString &folder)
 {
-	if (!action)
-	{
-		button->setEnabled(false);
-		return;
-	}
-	button->setEnabled(action->isEnabled());
-	button->setToolTip(action->toolTip());
-	QObject::connect(button, &QPushButton::clicked, action, &QAction::trigger);
-	QObject::connect(action, &QAction::changed, button, [button, action]() {
-		button->setEnabled(action->isEnabled());
-		button->setToolTip(action->toolTip());
-	});
+	QStringList forms;
+	if (folder.isEmpty())
+		return forms;
+	const QString slash = QDir::fromNativeSeparators(folder);
+	forms << (slash.endsWith('/') ? slash : slash + "/");
+	const QString native = QDir::toNativeSeparators(forms.first());
+	if (native != forms.first())
+		forms << native;
+	return forms;
 }
 
 } // namespace
@@ -111,6 +110,14 @@ CMaterialPanel::CMaterialPanel(NLMTLUI::IRolloutStateStore *store, QWidget *pare
 	titleRow->addWidget(m_TitleContext);
 	layout->addLayout(titleRow);
 	connect(m_NameEdit, &QLineEdit::editingFinished, this, &CMaterialPanel::commitName);
+	// where the material is used: on which nodes, in which Multi/Sub-Object, or held by something else
+	m_Use = new QLabel(this);
+	m_Use->setObjectName("materialUse");
+	m_Use->setWordWrap(true);
+	m_Use->setTextInteractionFlags(Qt::TextSelectableByMouse);
+	m_Use->setForegroundRole(QPalette::PlaceholderText);
+	m_Use->hide();
+	layout->addWidget(m_Use);
 
 	m_Message = new QLabel(this);
 	m_Message->setObjectName("materialMessage");
@@ -181,20 +188,28 @@ CMaterialPanel::CMaterialPanel(NLMTLUI::IRolloutStateStore *store, QWidget *pare
 	// panel keeps the rollouts at the left, dense as they were
 	m_Stack->setMaximumContentWidth(qRound(NLMTLUI::CRolloutLayout::LegacyWidth * MaximumWidthFactor * layoutScale) + 8);
 	layout->addWidget(m_Stack, 1);
-
-	QHBoxLayout *buttons = new QHBoxLayout();
-	buttons->addStretch(1);
-	m_Revert = new QPushButton("Revert", this);
-	m_Revert->setObjectName("revertButton");
-	m_Save = new QPushButton("Save", this);
-	m_Save->setObjectName("saveButton");
-	buttons->addWidget(m_Revert);
-	buttons->addWidget(m_Save);
-	layout->addLayout(buttons);
-
-	m_Revert->setEnabled(false);
-	m_Save->setEnabled(false);
 	updateState();
+}
+
+void CMaterialPanel::setPathBase(const QString &root, const QString &graphics)
+{
+	m_Root = root;
+	m_Graphics = graphics;
+	updateState();
+}
+
+QString CMaterialPanel::shortenPaths(const QString &text) const
+{
+	// a path inside the graphics folder relative to it, one elsewhere in the project relative to the root
+	QString shortened = text;
+	// a named list: the range of a loop over 'QStringList() << ...' would be the temporary that ends before it
+	const QStringList folders = QStringList() << m_Graphics << m_Root;
+	for (const QString &folder : folders)
+	{
+		for (const QString &form : folderForms(folder))
+			shortened.replace(form, QString(), Qt::CaseInsensitive);
+	}
+	return shortened;
 }
 
 CMaterialPanel::~CMaterialPanel()
@@ -252,8 +267,12 @@ void CMaterialPanel::updateState()
 		}
 		if (!reason.isEmpty())
 		{
-			lines << reason;
-			html << QString("<span style=\"color:%1\">%2</span>").arg(amber, reason.toHtmlEscaped());
+			// a long path inside the project shown relative to it; the tooltip has it whole
+			const QString shortened = shortenPaths(reason);
+			lines << shortened;
+			html << QString("<span style=\"color:%1\">%2</span>").arg(amber, shortened.toHtmlEscaped());
+			if (shortened != reason)
+				tips.prepend(reason);
 		}
 		// a material of another class that cannot become a NeL Material here: what to do instead, in place of a
 		// button that could never be used (once: a read-only document gives its own reason for both)
@@ -288,11 +307,16 @@ void CMaterialPanel::updateState()
 		setTitle(QString());
 		m_Placeholder->show();
 		m_Convert->hide();
+		m_Use->hide();
 		m_Rollouts->setRolloutsVisible(false);
 		return;
 	}
 	m_Placeholder->hide();
 	setTitle(m_Target->title());
+	const QString uses = m_Target->useText();
+	m_Use->setText(uses.isEmpty() ? QString() : uses.left(1).toUpper() + uses.mid(1));
+	m_Use->setToolTip(uses.isEmpty() ? QString() : QString("Where the material is used. An edit of it is an edit at every place it is used."));
+	m_Use->setVisible(!uses.isEmpty());
 	QString renameReason;
 	const bool renamable = m_Target->canRename(renameReason);
 	setNameEditable(renamable, renamable ? QString("The name of the material: type another one and press Enter to rename it (one undo step)") : renameReason);
@@ -410,12 +434,6 @@ void CMaterialPanel::setDiskChanged(bool changed, const QString &fileName, bool 
 bool CMaterialPanel::isDiskBarVisible() const
 {
 	return !m_DiskBar->isHidden();
-}
-
-void CMaterialPanel::setActions(QAction *revert, QAction *save)
-{
-	bindButton(m_Revert, revert);
-	bindButton(m_Save, save);
 }
 
 void CMaterialPanel::setStorage(const IEditorDocument::SStorageState &state)

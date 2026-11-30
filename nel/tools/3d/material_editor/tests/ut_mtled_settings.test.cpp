@@ -24,7 +24,9 @@
  * <http://www.gnu.org/licenses/>.
  */
 
+#include <QAction>
 #include <QApplication>
+#include <QMenu>
 #include <QSettings>
 #include <QSplitter>
 
@@ -48,11 +50,13 @@ TEST(CUTMtledSettings, roundTrip)
 		settings.setWindowGeometry(geometry);
 		settings.setSplitterSizes("columns", QList<int>() << 320 << 576 << 384);
 		settings.setSplitterSizes("centre", QList<int>() << 500 << 0 << 200);
-		settings.setLastFolder("C:/p1", "C:/p1/graphics/a");
-		settings.setLastFolder("C:/p2", "C:/p2/graphics/b c");
-		for (int i = 0; i < 10; ++i)
-			settings.addRecentRoot(QString("C:/root%1").arg(i));
-		settings.addRecentRoot("C:/root3");
+		settings.setOpenFolder("C:/p1/graphics/b c");
+		for (int i = 0; i < 15; ++i)
+			settings.addRecentFile(QString("C:/p1/graphics/model%1.max").arg(i));
+		settings.addRecentFile("C:/p1/graphics/model3.max");
+		settings.setMaterialSectionOpen("notOnNode", true);
+		settings.setSceneKinds(0x5);
+		settings.setSceneMeshesOnly(true);
 		settings.setDriver(ViewportDirect3d);
 		settings.setViewportOptions(options);
 		settings.setTheme(ThemeDark);
@@ -65,14 +69,17 @@ TEST(CUTMtledSettings, roundTrip)
 		EXPECT_EQ(settings.splitterSizes("columns"), QList<int>() << 320 << 576 << 384);
 		EXPECT_EQ(settings.splitterSizes("centre"), QList<int>() << 500 << 0 << 200);
 		EXPECT_TRUE(settings.splitterSizes("left").isEmpty());
-		EXPECT_EQ(settings.lastFolder("C:/p1"), QString("C:/p1/graphics/a"));
-		EXPECT_EQ(settings.lastFolder("C:/p2"), QString("C:/p2/graphics/b c"));
-		EXPECT_TRUE(settings.lastFolder("C:/p3").isEmpty());
-		const QStringList roots = settings.recentRoots();
-		ASSERT_EQ(roots.size(), CEditorSettings::MaxRecentRoots);
-		EXPECT_EQ(roots[0], QString("C:/root3"));
-		EXPECT_EQ(roots[1], QString("C:/root9"));
-		EXPECT_EQ(roots.count("C:/root3"), 1);
+		EXPECT_EQ(settings.openFolder(), QString("C:/p1/graphics/b c"));
+		// the most recent first, once each, as many as the menu holds
+		const QStringList files = settings.recentFiles();
+		ASSERT_EQ(files.size(), CEditorSettings::MaxRecentFiles);
+		EXPECT_EQ(files[0], QString("C:/p1/graphics/model3.max"));
+		EXPECT_EQ(files[1], QString("C:/p1/graphics/model14.max"));
+		EXPECT_EQ(files.count("C:/p1/graphics/model3.max"), 1);
+		EXPECT_TRUE(settings.materialSectionOpen("notOnNode", false));
+		EXPECT_TRUE(settings.materialSectionOpen("onNodes", true));
+		EXPECT_EQ(settings.sceneKinds(), 0x5u);
+		EXPECT_TRUE(settings.sceneMeshesOnly());
 		EXPECT_EQ(settings.driver(), ViewportDirect3d);
 		EXPECT_TRUE(settings.viewportOptions() == options);
 		EXPECT_EQ(settings.theme(), ThemeDark);
@@ -80,8 +87,11 @@ TEST(CUTMtledSettings, roundTrip)
 		settings.clearLayout();
 		EXPECT_TRUE(settings.windowGeometry().isEmpty());
 		EXPECT_TRUE(settings.splitterSizes("columns").isEmpty());
-		// the folders are not layout
-		EXPECT_EQ(settings.lastFolder("C:/p1"), QString("C:/p1/graphics/a"));
+		// the files and folders are not layout
+		EXPECT_EQ(settings.openFolder(), QString("C:/p1/graphics/b c"));
+		EXPECT_EQ(settings.recentFiles().size(), CEditorSettings::MaxRecentFiles);
+		settings.clearRecentFiles();
+		EXPECT_TRUE(settings.recentFiles().isEmpty());
 	}
 }
 
@@ -93,8 +103,11 @@ TEST(CUTMtledSettings, defaults)
 	EXPECT_EQ(settings.driver(), ViewportOpenGl);
 	EXPECT_EQ(settings.theme(), ThemeSystem);
 	EXPECT_TRUE(settings.viewportOptions() == SViewportOptions());
-	EXPECT_TRUE(settings.recentRoots().isEmpty());
+	EXPECT_TRUE(settings.recentFiles().isEmpty());
+	EXPECT_TRUE(settings.openFolder().isEmpty());
 	EXPECT_TRUE(settings.windowGeometry().isEmpty());
+	EXPECT_FALSE(settings.materialSectionOpen("notOnNode", false)) << "'Not on a node' starts closed";
+	EXPECT_FALSE(settings.sceneMeshesOnly());
 }
 
 TEST(CUTMtledSettings, unreadableValues)
@@ -130,12 +143,12 @@ TEST(CUTMtledSettings, unreadableValues)
 	EXPECT_TRUE(settings.takeProblems().isEmpty());
 }
 
-TEST(CUTMtledSettings, windowLayoutAndFolderRoundTrip)
+TEST(CUTMtledSettings, windowLayoutRoundTrip)
 {
 	CScratchDir scratch;
 	makeTestProject(scratch);
-	const CProject project = CProject::discover(scratch.filePath("project"), QString(), QString());
-	ASSERT_TRUE(project.canBrowse());
+	const CProject project = CProject::stated(scratch.filePath("project"), QString());
+	ASSERT_TRUE(project.isValid()) << project.problem().toStdString();
 	QSettings store(scratch.filePath("window.ini"), QSettings::IniFormat);
 	CEditorSettings settings(&store);
 
@@ -148,7 +161,6 @@ TEST(CUTMtledSettings, windowLayoutAndFolderRoundTrip)
 		window.resize(760, 560);
 		window.show();
 		QApplication::processEvents();
-		ASSERT_TRUE(window.selectFolder(scratch.filePath("project/graphics/landscape")));
 		window.columnsSplitter()->setSizes(QList<int>() << 200 << 270 << 280);
 		QApplication::processEvents();
 		columns = window.columnsSplitter()->sizes();
@@ -165,8 +177,41 @@ TEST(CUTMtledSettings, windowLayoutAndFolderRoundTrip)
 		EXPECT_EQ(window.width(), 760);
 		EXPECT_EQ(window.height(), 560);
 		EXPECT_EQ(window.columnsSplitter()->sizes(), columns);
-		// the last folder of the project comes back
-		EXPECT_EQ(window.currentFolder(), scratch.filePath("project/graphics/landscape"));
 		window.close();
 	}
+}
+
+TEST(CUTMtledSettings, theSettingsOfTheWindowWithBrowseAndModelsStartTheWindow)
+{
+	CScratchDir scratch;
+	QSettings store(scratch.filePath("old.ini"), QSettings::IniFormat);
+	// what the window with the Browse and Models panels left: the folder of each project, the recent project
+	// roots, a left column of three panes
+	QVariantMap folders;
+	folders.insert("C:/p1", "C:/p1/graphics/a");
+	store.setValue("browse/lastFolders", folders);
+	store.setValue("project/recentRoots", QStringList() << "C:/p1" << "C:/p2");
+	store.setValue("splitters/left", QVariantList() << 200 << 300 << 250);
+	store.setValue("splitters/columns", QVariantList() << 250 << 300 << 210);
+	store.setValue("viewport/grid", false);
+	store.sync();
+	CEditorSettings settings(&store);
+	// the keys of the panels that went are dropped, the others kept, nothing to complain about
+	EXPECT_FALSE(store.contains("browse/lastFolders"));
+	EXPECT_FALSE(store.contains("project/recentRoots"));
+	EXPECT_FALSE(store.contains("splitters/left"));
+	EXPECT_EQ(settings.splitterSizes("columns"), QList<int>() << 250 << 300 << 210);
+	EXPECT_FALSE(settings.viewportOptions().Grid);
+	EXPECT_TRUE(settings.takeProblems().isEmpty());
+	// the window starts with Scene and Materials in the left column, both shown
+	CMainWindow window(&settings, ViewportOpenGl);
+	window.resize(760, 560);
+	window.show();
+	QApplication::processEvents();
+	ASSERT_EQ(window.leftSplitter()->count(), 2);
+	for (int size : window.leftSplitter()->sizes())
+		EXPECT_GT(size, 50);
+	EXPECT_FALSE(window.gridAction()->isChecked());
+	EXPECT_TRUE(window.recentMenu()->actions().size() <= 2) << "no recent file yet";
+	window.close();
 }

@@ -45,6 +45,8 @@
 #include "nel_material/material_params.h"
 #include "widgets/texture_select_dialog.h"
 
+#include "doc/scene_node.h"
+
 #include <string>
 #include <vector>
 
@@ -224,6 +226,11 @@ public:
 	/// Renames the material, one undo step; a refusal comes as editRefused.
 	virtual void requestRename(const QString &name);
 
+	/// Where the material is used, in words ("on 3 nodes; sub-material 2 of 'Body'", "not on a node: held
+	/// by the material editor's sample slots"), for the header of the panel; empty when the document does
+	/// not say.
+	virtual QString useText() const { return QString(); }
+
 signals:
 	/// The values of these keys changed; an empty list means any value may have changed.
 	void paramsChanged(const QVector<NLMTL::CParamKey> &keys);
@@ -302,6 +309,20 @@ public:
 	}
 
 	virtual QVector<TMaterialId> topLevel() const = 0;
+	/// Every material of the model, each once: the materials of the nodes, each Multi/Sub-Object followed
+	/// by its sub-materials, then the materials no node uses (held by something else in the file). The
+	/// default: the top level ones and their sub-materials.
+	virtual QVector<TMaterialId> allMaterials() const;
+	/// A node uses the material itself (not only as a sub-material of a Multi/Sub-Object). The default:
+	/// the top level ones.
+	virtual bool isOnNode(TMaterialId id) const;
+	/// Where a material is used, in words, for its tooltip ("on 3 nodes; sub-material 2 of 'Body'", "not
+	/// on a node: held by the material editor's sample slots"); empty when the list does not say.
+	virtual QString useText(TMaterialId id) const
+	{
+		Q_UNUSED(id);
+		return QString();
+	}
 	/// Any material of the document, sub-materials included; false for an unknown id.
 	virtual bool entry(TMaterialId id, SMaterialEntry &out) const = 0;
 	/// The slots of a Multi/Sub-Object; empty for another material.
@@ -345,6 +366,62 @@ struct SPreviewNode
 };
 
 /**
+ * The scene of an open model, for the Scene panel and the view: the node tree of the file
+ * (NLMTLDOC::SSceneNode: kind, class, what the export makes of it, its material or the materials of
+ * its primitives, the shapes it builds), the selection of nodes and the current material (a state of
+ * the model, not an edit: no undo step, never saved), and assigning materials to nodes (edits, one
+ * undo step each).
+ */
+class IEditorScene : public QObject
+{
+	Q_OBJECT
+
+public:
+	explicit IEditorScene(QObject *parent = nullptr)
+	    : QObject(parent)
+	{
+	}
+
+	/// The nodes at the top of the tree, in the order of the file.
+	virtual std::vector<quint32> topLevel() const = 0;
+	/// Every node, ascending ids.
+	virtual std::vector<quint32> nodeIds() const = 0;
+	/// A node; null for an unknown id. Material and Primitives are the assignments as they are now.
+	virtual const NLMTLDOC::SSceneNode *node(quint32 id) const = 0;
+
+	/// The selected nodes, in the order they were selected.
+	virtual std::vector<quint32> selectedNodes() const = 0;
+	/// Selects nodes (none for an empty list); the current material follows: material when given (the
+	/// sub-material of a picked face), else that of the first selected node that has one.
+	virtual void selectNodes(const std::vector<quint32> &nodes, TMaterialId material = 0) = 0;
+	/// The material the panels show; 0 for none.
+	virtual TMaterialId currentMaterial() const = 0;
+	/// Sets the current material; the selection of nodes stays.
+	virtual void setCurrentMaterial(TMaterialId id) = 0;
+
+	/// Whether a node (a primitive of it; -1: the node, or all its primitives) can take a material (0:
+	/// none); false with the reason.
+	virtual bool canAssign(quint32 node, int primitive, TMaterialId material, QString &reason) const = 0;
+	/// Assigns a material (0: none) to nodes, one undo step named after the material and the nodes;
+	/// false with the reason of the first refusal (nothing is assigned then).
+	virtual bool assign(const std::vector<quint32> &nodes, TMaterialId material, int primitive, QString &error) = 0;
+
+	/// The view's nodes (SPreviewNode::Id) that draw a node: the shapes built for it, and with lods also
+	/// the multi-LOD shape of the node it is a LOD of.
+	virtual QVector<quint32> viewNodes(quint32 node, bool lods) const = 0;
+	/// The node a view node is built for (a multi-LOD shape: the node whose LODs it holds); 0 when none.
+	virtual quint32 nodeOfViewNode(quint32 viewNode) const = 0;
+
+signals:
+	/// The whole tree was replaced (a revert, a reload): every node may be another.
+	void treeChanged();
+	void selectionChanged();
+	void currentMaterialChanged(TMaterialId id);
+	/// The materials of these nodes changed (an assignment, its undo or redo).
+	void assignmentChanged(const QList<quint32> &nodes);
+};
+
+/**
  * One open model. Dirty is the undo stack not being clean: saving sets the clean index, undoing
  * past it makes the document dirty again.
  */
@@ -361,6 +438,8 @@ public:
 	/// The model file, absolute, forward slashes.
 	virtual QString path() const = 0;
 	virtual IMaterialList *materials() = 0;
+	/// The node tree of the model, its selection and assignments; null for a model that gives none.
+	virtual IEditorScene *scene() { return nullptr; }
 	virtual QUndoStack *undoStack() = 0;
 	bool isDirty() const;
 
@@ -416,6 +495,15 @@ public:
 		QString Note;
 	};
 	virtual SStorageState storageState() const { return SStorageState(); }
+
+	/// What the view shows of the LightMap materials now: their lightmaps (the Lightmaps switch on), or
+	/// their Normal stand-ins (off, or unavailable for this model with the reason). The materials say it
+	/// (their information line) and tell the change (IMaterialEditTarget::stateChanged).
+	virtual void setViewLightmaps(bool on, const QString &unavailable)
+	{
+		Q_UNUSED(on);
+		Q_UNUSED(unavailable);
+	}
 	/// Puts the data in the other place on the next save (one undo step). False with the reason.
 	virtual bool setStorageInFile(bool inFile, QString &error)
 	{

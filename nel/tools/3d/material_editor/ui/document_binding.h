@@ -40,6 +40,7 @@
 
 #include <map>
 #include <memory>
+#include <set>
 
 namespace NL3D {
 class CMaterial;
@@ -84,6 +85,7 @@ public:
 	QString name() const override;
 	bool canRename(QString &reason) const override;
 	void requestRename(const QString &name) override;
+	QString useText() const override;
 
 private:
 	friend class CDocumentBindingDocument;
@@ -118,6 +120,9 @@ public:
 	explicit CDocumentMaterialList(CDocumentBindingDocument *owner);
 
 	QVector<TMaterialId> topLevel() const override;
+	QVector<TMaterialId> allMaterials() const override;
+	bool isOnNode(TMaterialId id) const override;
+	QString useText(TMaterialId id) const override;
 	bool entry(TMaterialId id, SMaterialEntry &out) const override;
 	QVector<SSubMaterialSlot> subMaterials(TMaterialId multi) const override;
 	bool canEditStructure(TMaterialId multi, QString &reason) const override;
@@ -128,6 +133,35 @@ public:
 
 private:
 	friend class CDocumentBindingDocument;
+	/// The materials a node uses itself, read again after an assignment or a reload.
+	void forgetUses() { m_OnNodeKnown = false; }
+
+	CDocumentBindingDocument *m_Owner;
+	mutable std::set<NLMTLDOC::TNodeId> m_OnNode;
+	mutable bool m_OnNodeKnown = false;
+};
+
+/// The scene of a CDocument: its node tree, selection and assignments.
+class CDocumentBindingScene : public IEditorScene
+{
+	Q_OBJECT
+
+public:
+	explicit CDocumentBindingScene(CDocumentBindingDocument *owner);
+
+	std::vector<quint32> topLevel() const override;
+	std::vector<quint32> nodeIds() const override;
+	const NLMTLDOC::SSceneNode *node(quint32 id) const override;
+	std::vector<quint32> selectedNodes() const override;
+	void selectNodes(const std::vector<quint32> &nodes, TMaterialId material = 0) override;
+	TMaterialId currentMaterial() const override;
+	void setCurrentMaterial(TMaterialId id) override;
+	bool canAssign(quint32 node, int primitive, TMaterialId material, QString &reason) const override;
+	bool assign(const std::vector<quint32> &nodes, TMaterialId material, int primitive, QString &error) override;
+	QVector<quint32> viewNodes(quint32 node, bool lods) const override;
+	quint32 nodeOfViewNode(quint32 viewNode) const override;
+
+private:
 	CDocumentBindingDocument *m_Owner;
 };
 
@@ -146,6 +180,7 @@ public:
 
 	QString path() const override;
 	IMaterialList *materials() override { return m_List; }
+	IEditorScene *scene() override { return m_Scene; }
 	QUndoStack *undoStack() override;
 	bool canSave(QString &reason) const override;
 	bool save(QString &error) override;
@@ -161,6 +196,7 @@ public:
 	quint64 contentRevision() const override { return m_ContentRevision; }
 	SStorageState storageState() const override;
 	bool setStorageInFile(bool inFile, QString &error) override;
+	void setViewLightmaps(bool on, const QString &unavailable) override;
 
 private:
 	void onMaterialChanged(const NLMTLDOC::SMaterialChange &change);
@@ -172,10 +208,15 @@ private:
 	NLMISC::CSmartPtr<NL3D::IShape> waterShape(int shape) const;
 
 	friend class CDocumentEditTarget;
+	friend class CDocumentBindingScene;
 
 	NLMTLDOC::CSession *m_Session;
 	QPointer<NLMTLDOC::CDocument> m_Document;
 	CDocumentMaterialList *m_List;
+	CDocumentBindingScene *m_Scene;
+	/// What the view shows of the LightMap materials (setViewLightmaps).
+	bool m_ViewLightmaps = false;
+	QString m_ViewLightmapsUnavailable;
 	std::map<NLMTLDOC::TNodeId, std::unique_ptr<CDocumentEditTarget>> m_Targets;
 	bool m_ChangedOnDisk = false;
 	bool m_WritableAgain = false;

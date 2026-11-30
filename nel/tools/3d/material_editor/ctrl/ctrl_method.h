@@ -177,14 +177,17 @@ void replyWithImage(NLMISC::CCtrlCall &call, const QImage &image, NLMISC::CJsonV
 // ---------------------------------------------------------------------------------------------
 // The editor
 
-/// A path given to a method: relative to the graphics folder, or absolute; it must lie in the
-/// graphics folder, as everything the window opens. False with the error.
+/// A path given to a method: absolute, or relative to the graphics folder of the project in use. False with
+/// the error (a relative path without a project).
+bool filePath(CEditorCtrl &ctrl, const QString &given, QString &absolute, QString &error);
+/// The same, and it must lie in the graphics folder of the project in use (a texture of a material). False
+/// with the error.
 bool graphicsPath(CEditorCtrl &ctrl, const QString &given, QString &absolute, QString &error);
 /// The path of a file relative to the graphics folder, or the path itself outside it.
 QString relativeToGraphics(CEditorCtrl &ctrl, const QString &path);
 
-/// The open document of the call's "path" (relative to the graphics folder or absolute), else the
-/// shown one; null after failing the call with the reason.
+/// The open scene: the call's "path" (relative to the graphics folder or absolute) must name it when given;
+/// null after failing the call with the reason.
 IEditorDocument *callDocument(CEditorCtrl &ctrl, NLMISC::CCtrlCall &call);
 /// The document model behind an open document; null for a document of another session (tests).
 NLMTLDOC::CDocument *docOf(CEditorCtrl &ctrl, IEditorDocument *document);
@@ -212,8 +215,9 @@ bool valueFromJson(const NLMTL::CParamKey &key, const NLMISC::CJsonValue &json, 
 CSchema documentArgs(CSchema schema = CSchema());
 CSchema materialArgs(CSchema schema = CSchema());
 
-/// The open documents of the session as doc.list gives them
-NLMISC::CJsonValue documentsJson(CEditorCtrl &ctrl);
+/// The scene as app.state and doc.open give it: its path, state (loading with its stage, open, failed with
+/// the reason), kind, unsaved edits, why it is read-only; null without one
+NLMISC::CJsonValue sceneJson(CEditorCtrl &ctrl);
 /// Messages of a document or a material: severity, text, remedy, the key and the file they are about
 NLMISC::CJsonValue messagesJson(const std::vector<NLMTLDOC::SProblem> &messages);
 

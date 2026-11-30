@@ -58,6 +58,27 @@ QIcon modelLoading();
 /// Play the animations.
 QIcon play();
 
+/// File > Open (a folder with a file coming out), File > Close Scene.
+QIcon open();
+QIcon closeScene();
+/// A node of the scene by its kind (NLMTLDOC::TSceneNodeKind): mesh, patch, shape, light, camera,
+/// helper, bone, particles, target, XRef, NeL object, plain node, other.
+QIcon sceneKind(int kind);
+/// A primitive of a node of an import.
+QIcon primitive();
+/// A node shown in the view, and one hidden there.
+QIcon shown();
+QIcon notShown();
+/// The kinds of nodes the Scene panel shows.
+QIcon kindFilter();
+/// Assign the material to the selected nodes, and take it away.
+QIcon assign();
+QIcon removeMaterial();
+/// Frame the selected nodes.
+QIcon frameSelection();
+/// The grid of the view.
+QIcon grid();
+
 /// A round state light.
 QPixmap light(const QColor &color, int size);
 

@@ -146,8 +146,9 @@ public:
 
 	CIntegrationProject Project;
 
-	/// Uses the project (call after the files are in place).
-	bool start(QString &error);
+	/// Shows the window (call after the files are in place); stateProject states the project as --root does,
+	/// else it is found from the files opened.
+	bool start(QString &error, bool stateProject = true);
 
 	CEditorApp *app() const { return m_App.get(); }
 	/// The settings of the run (a file of the scratch folder).
@@ -156,9 +157,13 @@ public:
 	CSessionController *controller() const;
 	CFakeTextureChooser &chooser() { return m_Chooser; }
 
-	/// Selects the model in Browse and Models and waits until it is shown (true) or failed (false,
+	/// Opens a model of the project as File > Open does and waits until it is shown (true) or failed (false,
 	/// with the reason).
 	bool open(const QString &relative, QString &error, int msecs = 120000);
+	/// The same for any file (absolute path).
+	bool openFile(const QString &path, QString &error, int msecs = 120000);
+	/// Waits until the scene of a file is shown (true) or failed (false, with the reason).
+	bool waitOpen(const QString &path, QString &error, int msecs = 120000);
 	/// The shown model and its document.
 	IEditorDocument *active() const;
 	NLMTLDOC::CDocument *document() const;

@@ -27,6 +27,7 @@
 
 // before the NeL headers, which bring the X11 ones on Linux
 #include <QAction>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QUndoStack>
@@ -36,6 +37,7 @@
 
 #include "doc/document.h"
 #include "doc/session.h"
+#include "project.h"
 #include "ui/main_window.h"
 #include "ui/model_formats.h"
 #include "ui/session_controller.h"
@@ -113,12 +115,8 @@ CJsonValue stackJson(IEditorDocument *document, uint maxEntries)
 struct SOpen
 {
 	QString Path;
-	bool Activate = true;
-	int FailuresBefore = 0;
 	qint64 TimeoutMs = 0;
 	QElapsedTimer Timer;
-	/// The document came, and since when it waits to be shown
-	qint64 LoadedAt = -1;
 };
 
 void replyOpened(CEditorCtrl &ctrl, CCtrlCall &call, IEditorDocument *document, const SOpen &state)
@@ -128,6 +126,10 @@ void replyOpened(CEditorCtrl &ctrl, CCtrlCall &call, IEditorDocument *document, 
 	r.set("loaded", true);
 	r.set("active", ctrl.controller() && ctrl.controller()->activeDocument() == document);
 	r.set("materials", (uint32)document->materials()->topLevel().size());
+	r.set("all_materials", (uint32)document->materials()->allMaterials().size());
+	if (IEditorScene *scene = document->scene())
+		r.set("nodes", (uint32)scene->nodeIds().size());
+	r.set("project", toJson(ctrl.window()->project().root().isEmpty() ? ctrl.window()->project().graphics() : ctrl.window()->project().root()));
 	if (!document->loadSummary().isEmpty())
 		r.set("summary", toJson(document->loadSummary()));
 	if (NLMTLDOC::CDocument *doc = docOf(ctrl, document))
@@ -141,12 +143,28 @@ void replyOpened(CEditorCtrl &ctrl, CCtrlCall &call, IEditorDocument *document, 
 	call.reply(r);
 }
 
+/// How the call wants the unsaved edits of the scene: discard (privileged, it drops unsaved work), else the
+/// call is refused while there are some; false after failing the call
+bool unsavedEdits(CEditorCtrl &ctrl, CCtrlCall &call, CSessionController::TUnsavedEdits &unsaved)
+{
+	unsaved = CSessionController::UnsavedRefuse;
+	if (!argBool(call, "discard", false))
+		return true;
+	if (!ctrl.isTrusted())
+	{
+		call.fail("discard drops unsaved work: only a trusted endpoint (--ctrl-trusted) may; save the edits (by the user), or undo them (doc.undo) first");
+		return false;
+	}
+	unsaved = CSessionController::UnsavedDiscard;
+	return true;
+}
+
 void methodOpen(CEditorCtrl &ctrl, CCtrlCall &call)
 {
 	SOpen &state = callState<SOpen>(call);
 	state.Timer.start();
 	QString error;
-	if (!graphicsPath(ctrl, argText(call, "path"), state.Path, error))
+	if (!filePath(ctrl, argText(call, "path"), state.Path, error))
 	{
 		call.fail(toUtf8(error));
 		return;
@@ -154,7 +172,7 @@ void methodOpen(CEditorCtrl &ctrl, CCtrlCall &call)
 	const QFileInfo info(state.Path);
 	if (!info.isFile())
 	{
-		call.fail(toUtf8(QString("'%1' is not a file: project.list shows the models of a folder").arg(argText(call, "path"))));
+		call.fail(toUtf8(QString("'%1' is not a file").arg(QDir::toNativeSeparators(state.Path))));
 		return;
 	}
 	if (!isModelFileName(info.fileName()))
@@ -162,60 +180,52 @@ void methodOpen(CEditorCtrl &ctrl, CCtrlCall &call)
 		call.fail(toUtf8(QString("'%1' is not a model file: the editor opens %2 files").arg(argText(call, "path"), modelFileExtensions().join(", "))));
 		return;
 	}
-	state.Activate = argBool(call, "activate", true);
+	CSessionController::TUnsavedEdits unsaved;
+	if (!unsavedEdits(ctrl, call, unsaved))
+		return;
 	state.TimeoutMs = argInt(call, "timeout_ms", 50000);
-	state.FailuresBefore = ctrl.failureCount(state.Path);
-	if (state.Activate)
+	// as File > Open: in place of the scene, its project found from the file (or the one the command line states)
+	if (!ctrl.controller()->openScene(state.Path, unsaved, &error))
 	{
-		// as a user selects it in Browse and Models
-		if (!ctrl.window()->openPath(state.Path, error))
-		{
-			call.fail(toUtf8(error));
-			return;
-		}
-	}
-	else if (!ctrl.session()->document(state.Path))
-	{
-		ctrl.session()->open(state.Path);
+		CJsonValue details = CJsonValue::object().set("path", toJson(QDir::toNativeSeparators(state.Path)));
+		const QStringList dirty = ctrl.controller()->dirtyFiles();
+		if (!dirty.isEmpty())
+			details.set("unsaved", toJson(dirty));
+		call.fail(toUtf8(error.isEmpty() ? QString("'%1' was not opened").arg(argText(call, "path")) : error), details);
 	}
 }
 
 void pollOpen(CEditorCtrl &ctrl, CCtrlCall &call)
 {
 	SOpen &state = callState<SOpen>(call);
-	IEditorDocument *document = ctrl.session()->document(state.Path);
-	if (document)
+	CSessionController *controller = ctrl.controller();
+	if (state.Path.isEmpty() || !controller)
+		return;
+	const bool ours = CProject::normalisePath(controller->scenePath()).compare(state.Path, Qt::CaseInsensitive) == 0;
+	IEditorDocument *document = controller->activeDocument();
+	if (ours && document && controller->sceneState() == CSessionController::SceneOpen)
 	{
-		const bool shown = ctrl.controller() && ctrl.controller()->activeDocument() == document;
-		if (!state.Activate || shown)
-		{
-			replyOpened(ctrl, call, document, state);
-			return;
-		}
-		// the window shows it as soon as it is adopted; another model selected meanwhile keeps it hidden
-		if (state.LoadedAt < 0)
-			state.LoadedAt = state.Timer.elapsed();
-		if (state.Timer.elapsed() - state.LoadedAt > 500)
-		{
-			replyOpened(ctrl, call, document, state);
-			return;
-		}
+		replyOpened(ctrl, call, document, state);
 		return;
 	}
-	if (ctrl.failureCount(state.Path) > state.FailuresBefore)
+	if (!ours)
+	{
+		call.fail(toUtf8(QString("'%1' was replaced by another scene before it opened (%2)")
+		        .arg(QDir::toNativeSeparators(state.Path), controller->scenePath().isEmpty() ? QString("none is open") : relativeToGraphics(ctrl, controller->scenePath()))));
+		return;
+	}
+	if (controller->sceneState() == CSessionController::SceneFailed)
 	{
 		CJsonValue details = CJsonValue::object();
 		details.set("path", toJson(relativeToGraphics(ctrl, state.Path)));
 		if (NLMTLDOC::CDocument *doc = ctrl.documents()->document(state.Path))
 			details.set("messages", messagesJson(doc->messages()));
-		call.fail(toUtf8(QString("'%1' failed to open: %2").arg(relativeToGraphics(ctrl, state.Path), ctrl.failureReason(state.Path))), details);
+		call.fail(toUtf8(QString("'%1' failed to open: %2").arg(relativeToGraphics(ctrl, state.Path), controller->sceneDetail())), details);
 		return;
 	}
 	if (state.Timer.elapsed() >= state.TimeoutMs)
 	{
-		QString stage;
-		if (NLMTLDOC::CDocument *doc = ctrl.documents()->document(state.Path))
-			stage = doc->loadStageText();
+		const QString stage = controller->sceneDetail();
 		call.fail(toUtf8(QString("'%1' did not finish loading within %2 ms%3; the load goes on: wait for its document_opened or document_failed event (ctrl.events with "
 		                         "kinds and wait_ms), or call doc.open again with a longer timeout_ms")
 		        .arg(relativeToGraphics(ctrl, state.Path))
@@ -226,56 +236,39 @@ void pollOpen(CEditorCtrl &ctrl, CCtrlCall &call)
 
 void methodClose(CEditorCtrl &ctrl, CCtrlCall &call)
 {
-	QString path;
+	CSessionController *controller = ctrl.controller();
+	if (!controller || controller->scenePath().isEmpty())
+	{
+		call.fail("no scene is open");
+		return;
+	}
+	const QString given = argText(call, "path");
+	if (!given.isEmpty())
+	{
+		QString path;
+		QString error;
+		if (!filePath(ctrl, given, path, error))
+		{
+			call.fail(toUtf8(error));
+			return;
+		}
+		if (CProject::normalisePath(controller->scenePath()).compare(path, Qt::CaseInsensitive) != 0)
+		{
+			call.fail(toUtf8(QString("'%1' is not the open scene (%2 is)").arg(given, relativeToGraphics(ctrl, controller->scenePath()))));
+			return;
+		}
+	}
+	CSessionController::TUnsavedEdits unsaved;
+	if (!unsavedEdits(ctrl, call, unsaved))
+		return;
+	const QString path = controller->scenePath();
 	QString error;
-	if (!graphicsPath(ctrl, argText(call, "path"), path, error))
+	if (!controller->closeScene(unsaved, &error))
 	{
-		call.fail(toUtf8(error));
+		call.fail(toUtf8(error), CJsonValue::object().set("unsaved", toJson(controller->dirtyFiles())));
 		return;
 	}
-	if (ctrl.session()->isLoading(path))
-	{
-		call.fail(toUtf8(QString("'%1' is still loading: it can be closed once it opened or failed").arg(argText(call, "path"))));
-		return;
-	}
-	IEditorDocument *document = ctrl.session()->document(path);
-	if (!document)
-	{
-		call.fail(toUtf8(QString("'%1' is not open (doc.list lists the open models)").arg(argText(call, "path"))));
-		return;
-	}
-	if (document->isDirty())
-	{
-		call.fail(toUtf8(QString("'%1' has unsaved edits: save them (doc.save), drop them (doc.revert) or undo them (doc.undo) first").arg(argText(call, "path"))));
-		return;
-	}
-	ctrl.session()->close(path);
 	call.reply(CJsonValue::object().set("closed", toJson(relativeToGraphics(ctrl, path))));
-}
-
-void methodActivate(CEditorCtrl &ctrl, CCtrlCall &call)
-{
-	QString path;
-	QString error;
-	if (!graphicsPath(ctrl, argText(call, "path"), path, error))
-	{
-		call.fail(toUtf8(error));
-		return;
-	}
-	IEditorDocument *document = ctrl.session()->document(path);
-	if (!document)
-	{
-		call.fail(toUtf8(QString("'%1' is not open: doc.open opens and shows it").arg(argText(call, "path"))));
-		return;
-	}
-	// as a user selects it in Models
-	if (!ctrl.window()->openPath(path, error))
-	{
-		call.fail(toUtf8(error));
-		return;
-	}
-	const bool shown = ctrl.controller() && ctrl.controller()->activeDocument() == document;
-	call.reply(CJsonValue::object().set("active", shown).set("path", toJson(relativeToGraphics(ctrl, path))));
 }
 
 /// Where the NeL data is kept, as the selector of the Material panel shows it
@@ -366,23 +359,6 @@ void methodSave(CEditorCtrl &ctrl, CCtrlCall &call)
 	call.reply(savedJson(ctrl, document, wasDirty));
 }
 
-void methodSaveAll(CEditorCtrl &ctrl, CCtrlCall &call)
-{
-	QStringList dirty;
-	for (IEditorDocument *document : ctrl.session()->documents())
-	{
-		if (document->isDirty())
-			dirty << relativeToGraphics(ctrl, document->path());
-	}
-	QString error;
-	if (!ctrl.controller()->saveAll(error))
-	{
-		call.fail(toUtf8(error), CJsonValue::object().set("dirty_before", toJson(dirty)));
-		return;
-	}
-	call.reply(CJsonValue::object().set("written", toJson(dirty)));
-}
-
 /// The state of a revert (call): it loads in the background as an open does
 struct SRevert
 {
@@ -443,7 +419,7 @@ void pollRevert(CEditorCtrl &ctrl, CCtrlCall &call)
 	}
 	if (state.Timer.elapsed() >= state.TimeoutMs)
 		call.fail(toUtf8(QString("'%1' did not finish loading again within %2 ms; the load goes on: wait for its document_reloaded or document_failed event, "
-		                         "or call doc.list to see its state")
+		                         "or call app.state to see the state of the scene")
 		        .arg(relativeToGraphics(ctrl, state.Path))
 		        .arg(state.TimeoutMs)));
 }
@@ -599,62 +575,53 @@ void methodStorage(CEditorCtrl &ctrl, CCtrlCall &call)
 
 } // namespace
 
-CJsonValue documentsJson(CEditorCtrl &ctrl)
+CJsonValue sceneJson(CEditorCtrl &ctrl)
 {
-	CJsonValue list = CJsonValue::array();
-	IEditorDocument *active = ctrl.controller() ? ctrl.controller()->activeDocument() : nullptr;
-	for (NLMTLDOC::CDocument *doc : ctrl.documents()->documents())
+	CSessionController *controller = ctrl.controller();
+	if (!controller || controller->scenePath().isEmpty())
+		return CJsonValue();
+	const char *states[] = { "none", "loading", "open", "failed" };
+	CJsonValue d = CJsonValue::object();
+	d.set("path", toJson(relativeToGraphics(ctrl, controller->scenePath())));
+	d.set("state", states[controller->sceneState()]);
+	if (controller->sceneState() == CSessionController::SceneLoading)
+		d.set("stage", toJson(controller->sceneDetail()));
+	if (controller->sceneState() == CSessionController::SceneFailed)
+		d.set("error", toJson(controller->sceneDetail()));
+	if (NLMTLDOC::CDocument *doc = ctrl.documents()->document(controller->scenePath()))
 	{
-		CJsonValue d = CJsonValue::object();
-		d.set("path", toJson(relativeToGraphics(ctrl, doc->path())));
 		d.set("kind", doc->kind() == NLMTLDOC::DocumentMax ? "max" : "assimp");
-		d.set("state", loadStateName(doc->loadState()));
-		if (doc->isLoading())
-			d.set("stage", toJson(doc->loadStageText()));
-		IEditorDocument *document = ctrl.session()->document(doc->path());
-		d.set("active", document != nullptr && document == active);
+		d.set("load_state", loadStateName(doc->loadState()));
 		d.set("dirty", doc->isDirty());
 		if (doc->readOnly())
 			d.set("read_only_reason", toJson(doc->readOnlyReason()));
-		if (document)
-		{
-			d.set("changed_on_disk", document->isChangedOnDisk());
-			d.set("materials", (uint32)document->materials()->topLevel().size());
-		}
 		if (!doc->sidecarPath().isEmpty())
 			d.set("sidecar", toJson(relativeToGraphics(ctrl, doc->sidecarPath())));
-		if (doc->loadState() == NLMTLDOC::LoadFailed)
-			d.set("error", toJson(doc->lastMessage()));
-		list.push(d);
 	}
-	return list;
+	if (IEditorDocument *document = controller->activeDocument())
+	{
+		d.set("changed_on_disk", document->isChangedOnDisk());
+		d.set("materials", (uint32)document->materials()->topLevel().size());
+		d.set("all_materials", (uint32)document->materials()->allMaterials().size());
+		if (IEditorScene *scene = document->scene())
+			d.set("nodes", (uint32)scene->nodeIds().size());
+	}
+	return d;
 }
 
 void registerDocMethods(CEditorCtrl &ctrl)
 {
 	CEditorCtrl *c = &ctrl;
-	addMethod(ctrl, "doc.list",
-	    "The models open in the session: path, kind (max or assimp), state (probing in the child process, loading, loaded, failed with its error), the shown one, "
-	    "unsaved edits, why it is read-only, whether its file changed on disk, the number of top level materials, its NeL metadata sidecar.",
-	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { call.reply(CJsonValue::object().set("documents", documentsJson(*c))); });
-	addMethod(ctrl, "doc.open", "Opens a model as a user selects it in Browse and Models (activate false: in the background, without showing it), and answers when it is shown or failed, with "
-	                            "the messages of its load, or after timeout_ms with the load still going (it is not cancelled; its document_opened or document_failed event follows). A model "
-	                            "open already is shown at once.",
-	    documentArgs().boolean("activate", "Show it in the window (true, the default), or only open it.").integer("timeout_ms", "How long to wait for the load, 0 to 600000 ms (50000 by default; give nel_mcp's wait_seconds more).", 0, 600000), 0, [c](CCtrlCall &call) { methodOpen(*c, call); }, [c](CCtrlCall &call) { pollOpen(*c, call); });
+	addMethod(ctrl, "doc.open", "Opens a model file as File > Open does, in place of the scene that is open (one scene at a time): its project is found from the file (the "
+	                            "folder above it that holds .nel; a project the command line states holds every file instead, and a file outside it is refused with the "
+	                            "reason), and the session switches to it when it is another one. Refused while the scene has unsaved edits, unless discard (privileged: it "
+	                            "drops them); never a dialog. Answers when the file is shown or failed, with the messages of its load, or after timeout_ms with the load still "
+	                            "going (it is not cancelled; its document_opened or document_failed event follows). The scene that is open already answers at once.",
+	    CSchema().str("path", "The file: absolute, or relative to the graphics folder of the project in use.", true, 1024).boolean("discard", "Drop the unsaved edits of the scene that is open (privileged).").integer("timeout_ms", "How long to wait for the load, 0 to 600000 ms (50000 by default; give nel_mcp's wait_seconds more).", 0, 600000), 0, [c](CCtrlCall &call) { methodOpen(*c, call); }, [c](CCtrlCall &call) { pollOpen(*c, call); });
 	addMethod(ctrl, "doc.close",
-	    "Closes an open model that has no unsaved edits (it refuses one that has: save, revert or undo them first); the window shows no model if it was the shown one.",
-	    documentArgs(), 0, [c](CCtrlCall &call) {
-		    if (argText(call, "path").isEmpty())
-			    call.fail("doc.close needs the path of the model");
-		    else
-			    methodClose(*c, call);
-	    });
-	addMethod(ctrl, "doc.activate", "Shows an open model in the window, as a user selects it in Models.", documentArgs(), 0, [c](CCtrlCall &call) {
-		if (argText(call, "path").isEmpty())
-			call.fail("doc.activate needs the path of the model");
-		else
-			methodActivate(*c, call);
-	});
+	    "Closes the scene, as File > Close Scene (also one that loads: its load goes on unseen and is dropped). Refused while it has unsaved edits, unless "
+	    "discard (privileged); path, when given, must name it.",
+	    documentArgs(CSchema().boolean("discard", "Drop the unsaved edits (privileged).")), 0, [c](CCtrlCall &call) { methodClose(*c, call); });
 	addMethod(ctrl, "doc.save",
 	    "Saves a model as Save does: a .max file in place (its .bak on the first save of the session), a generic model's NeL metadata sidecar beside it, a glTF's NeL "
 	    "data in the glTF itself or in its sidecar as the storage selector has it (doc.capabilities storage; doc.storage changes it, one undo step); "
@@ -664,8 +631,6 @@ void registerDocMethods(CEditorCtrl &ctrl)
 	    "doc.resolve_disk_change), and for a .max file while another model loads in the background (save again when it has opened). Privileged: it writes the model "
 	    "files.",
 	    documentArgs(), MethodPrivileged, [c](CCtrlCall &call) { methodSave(*c, call); });
-	addMethod(ctrl, "doc.save_all", "Saves every model with unsaved edits, as Save All does; the answer lists them. Privileged: it writes the model files.", CSchema(),
-	    MethodPrivileged, [c](CCtrlCall &call) { methodSaveAll(*c, call); });
 	addMethod(ctrl, "doc.revert", "Loads a model again from disk as Revert does, dropping its edits and its undo history: in the background as an open (the probe child, then a thread of "
 	                              "its own; the window stays alive and shows the last load read-only meanwhile), and answers when it is loaded again or failed (a failed reload leaves "
 	                              "the model as one that failed to open), or after timeout_ms with the load still going; its material ids start again. Privileged: unsaved work is lost.",

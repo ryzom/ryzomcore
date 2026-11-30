@@ -54,7 +54,12 @@ public:
 	/// QSettings("Ryzom Core", "nl_material_editor").
 	static QSettings *createUserStore(QObject *parent);
 
-	static const int MaxRecentRoots = 8;
+	static const int MaxRecentFiles = 12;
+
+	/// Takes out what a store of an earlier version keeps that means nothing any more (the folder of the
+	/// Browse panel, the recent project roots, the sizes of the left column of Browse and Models); the rest
+	/// stays. The constructor does it.
+	void dropObsolete();
 
 	QByteArray windowGeometry() const;
 	void setWindowGeometry(const QByteArray &geometry);
@@ -64,13 +69,22 @@ public:
 	/// Forgets the geometry and the splitter sizes.
 	void clearLayout();
 
-	/// The folder last selected in a project (keyed by its root, or its graphics folder without one).
-	QString lastFolder(const QString &project) const;
-	void setLastFolder(const QString &project, const QString &folder);
+	/// The files opened, the last first (File > Open Recent).
+	QStringList recentFiles() const;
+	void addRecentFile(const QString &file);
+	void clearRecentFiles();
+	/// The folder File > Open showed last.
+	QString openFolder() const;
+	void setOpenFolder(const QString &folder);
 
-	/// Project roots, the last opened first.
-	QStringList recentRoots() const;
-	void addRecentRoot(const QString &root);
+	/// How a section of the Materials panel was left ("onNodes", "notOnNode"); the default when never.
+	bool materialSectionOpen(const QString &section, bool defaultOpen) const;
+	void setMaterialSectionOpen(const QString &section, bool open);
+	/// The kinds the Scene panel shows (CSceneTreeModel::TKindGroup bits), and its Meshes Only.
+	uint sceneKinds() const;
+	void setSceneKinds(uint kinds);
+	bool sceneMeshesOnly() const;
+	void setSceneMeshesOnly(bool meshesOnly);
 
 	TViewportDriver driver() const;
 	void setDriver(TViewportDriver driver);

@@ -240,12 +240,13 @@ TEST(MtledCtrlUi, ControlsByInput)
 		ok(client, "view.orbit", json("{\"dx\": 120}"));
 		ok(client, "ui.key", json("{\"name\": \"viewport\", \"key\": \"Z\"}"));
 
-		// the Save button of the panel saves the model
-		ok(client, "ui.click", json("{\"name\": \"saveButton\"}"));
+		// the Material panel has no Save button any more: File > Save saves the scene
+		EXPECT_TRUE(refused(client, "ui.click", json("{\"name\": \"saveButton\"}")).find("no widget named 'saveButton'") != std::string::npos);
+		ok(client, "ui.action", json("{\"action\": \"File/Save\"}"));
 		const std::string sidecar = ok(client, "doc.capabilities").get("sidecar").getString();
 		ASSERT_FALSE(sidecar.empty());
 		EXPECT_TRUE(QFileInfo::exists(f.Editor.Project.file(QString::fromStdString(sidecar))));
-		EXPECT_FALSE(ok(client, "doc.list").get("documents").at(0).get("dirty").getBool());
+		EXPECT_FALSE(ok(client, "app.state").get("scene").get("dirty").getBool());
 	});
 }
 

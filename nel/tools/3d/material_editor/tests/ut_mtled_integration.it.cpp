@@ -51,7 +51,6 @@
 #include "ui/material_list_model.h"
 #include "ui/material_panel.h"
 #include "ui/materials_panel.h"
-#include "ui/model_list_model.h"
 #include "ui/multi_sub_panel.h"
 #include "ui/sample_cache.h"
 #include "ui/session_controller.h"
@@ -116,6 +115,16 @@ QString street()
 	return QString(MTLED_REPO_SOURCE) + "nel/samples/3d/cluster_viewer/max/street.max";
 }
 
+/// Every material of the shown model is listed in the Materials panel (a sub-material in the group of its
+/// Multi/Sub-Object).
+void expectEveryMaterialListed(CEditorFixture &f)
+{
+	NLMTLDOC::CDocument *document = f.document();
+	ASSERT_TRUE(document);
+	for (NLMTLDOC::TNodeId id : document->nodeIds())
+		EXPECT_TRUE(f.window()->materialsPanel()->hasMaterial(id)) << document->node(id)->name().toStdString();
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------------------------
@@ -130,17 +139,14 @@ TEST(CUTMtledIntegration, opensGeneratedModelsAndTheRepositorySample)
 	ASSERT_TRUE(QFile::copy(street(), f.Project.file("samples/street.max")));
 	START_OR_FAIL(f);
 
-	// Models lists the three, no file is loaded before it is selected
-	QString error;
-	ASSERT_TRUE(f.window()->openPath(f.Project.file("props"), error)) << error.toStdString();
-	EXPECT_EQ(f.window()->modelList()->rowCount(), 2);
+	// nothing loads before a file is opened
 	EXPECT_TRUE(f.app()->documents()->documents().empty());
 
 	OPEN_OR_FAIL(f, "props/crate.obj");
 	NLMTLDOC::CDocument *crate = f.document();
 	ASSERT_TRUE(crate);
 	EXPECT_EQ(crate->kind(), NLMTLDOC::DocumentAssimp);
-	EXPECT_EQ(f.window()->materialsPanel()->model()->rowCount(), (int)crate->topLevel().size());
+	expectEveryMaterialListed(f);
 	EXPECT_NE(f.material("Wood"), 0u);
 	EXPECT_NE(f.material("Stone"), 0u);
 	const QImage crateFrame = f.frame();
@@ -152,8 +158,8 @@ TEST(CUTMtledIntegration, opensGeneratedModelsAndTheRepositorySample)
 	EXPECT_NE(f.material("Red"), 0u);
 	EXPECT_NE(f.material("Blue"), 0u);
 	EXPECT_GT(foregroundPixels(f.frame(), background(f)), 2000);
-	// the crate stays open with its stack
-	EXPECT_EQ(f.app()->documents()->documents().size(), 2u);
+	// one scene: the crate is closed
+	EXPECT_EQ(f.app()->documents()->documents().size(), 1u);
 
 	OPEN_OR_FAIL(f, "samples/street.max");
 	EXPECT_EQ(f.document()->kind(), NLMTLDOC::DocumentMax);
@@ -181,7 +187,7 @@ TEST(CUTMtledIntegration, opensCorpusFilesOfEveryKind)
 		ASSERT_TRUE(document);
 		EXPECT_TRUE(document->isLoaded());
 		EXPECT_FALSE(document->shapes().empty());
-		EXPECT_EQ(f.window()->materialsPanel()->model()->rowCount(), (int)document->topLevel().size());
+		expectEveryMaterialListed(f);
 		const QImage frame = f.frame();
 		EXPECT_GT(foregroundPixels(frame, background(f)), 2000) << "the model is drawn";
 		saveReview(frame, QString("integration_view_%1.png").arg(QFileInfo(file).completeBaseName()));
@@ -201,8 +207,9 @@ TEST(CUTMtledIntegration, aFileTheLibrariesStopOnLeavesTheSessionAlive)
 	QString error;
 	EXPECT_FALSE(f.open(NLMTLCORPUS::Crash, error));
 	const QString path = f.Project.file(NLMTLCORPUS::Crash);
-	EXPECT_EQ(f.window()->modelList()->fileState(path), ModelFailed);
-	EXPECT_TRUE(f.window()->modelList()->fileDetail(path).contains("stopped the probe process")) << f.window()->modelList()->fileDetail(path).toStdString();
+	EXPECT_EQ(f.controller()->sceneState(), CSessionController::SceneFailed);
+	EXPECT_EQ(f.controller()->scenePath(), path);
+	EXPECT_TRUE(f.controller()->sceneDetail().contains("stopped the probe process")) << f.controller()->sceneDetail().toStdString();
 	EXPECT_TRUE(f.window()->errorText().contains(QFileInfo(path).fileName())) << f.window()->errorText().toStdString();
 	EXPECT_EQ(f.active(), (IEditorDocument *)nullptr);
 	// the session goes on: the next model opens
@@ -246,17 +253,16 @@ TEST(CUTMtledIntegration, savesTheSidecarAndMeshExportReadsIt)
 	OPEN_OR_FAIL(f, "props/crate.obj");
 	editSelfIllum(f, "Wood", 0.35f);
 	ASSERT_TRUE(f.window()->saveAction()->isEnabled()) << f.window()->saveAction()->toolTip().toStdString();
-	EXPECT_EQ(f.window()->modelList()->fileState(model), ModelDirty);
+	EXPECT_TRUE(f.window()->isWindowModified());
 	f.window()->saveAction()->trigger();
 	EXPECT_TRUE(QFileInfo::exists(sidecar));
 	EXPECT_FALSE(f.active()->isDirty());
-	EXPECT_EQ(f.window()->modelList()->fileState(model), ModelClean);
 	EXPECT_FALSE(f.window()->isWindowModified());
 	EXPECT_FALSE(f.window()->saveAction()->isEnabled());
 	// undoing past the save makes it dirty again, redoing clean
 	f.window()->undoAction()->trigger();
 	EXPECT_TRUE(f.active()->isDirty());
-	EXPECT_EQ(f.window()->modelList()->fileState(model), ModelDirty);
+	EXPECT_TRUE(f.window()->isWindowModified());
 	f.window()->redoAction()->trigger();
 	EXPECT_FALSE(f.active()->isDirty());
 
@@ -272,7 +278,7 @@ TEST(CUTMtledIntegration, savesTheSidecarAndMeshExportReadsIt)
 		EXPECT_TRUE(again->contentEquals(*f.document(), &difference)) << difference.toStdString();
 	}
 	// closed and opened again in the window: the saved value
-	f.app()->session()->close(model);
+	ASSERT_TRUE(f.controller()->closeScene());
 	EXPECT_EQ(f.active(), (IEditorDocument *)nullptr);
 	OPEN_OR_FAIL(f, "props/crate.obj");
 	ASSERT_TRUE(f.controller()->selectMaterial(f.material("Wood")));
@@ -619,7 +625,7 @@ TEST(CUTMtledIntegration, theNameFieldSaysWhyAMaterialOfAModelFileIsNotRenamed)
 	EXPECT_EQ(f.active()->undoStack()->count(), 0);
 }
 
-TEST(CUTMtledIntegration, closingAsksOnceForEveryUnsavedModel)
+TEST(CUTMtledIntegration, theUnsavedEditsOfTheSceneAreAskedAboutBeforeItGoes)
 {
 	CEditorFixture f;
 	const QString crate = f.Project.writeObjModel("props/crate.obj");
@@ -627,8 +633,6 @@ TEST(CUTMtledIntegration, closingAsksOnceForEveryUnsavedModel)
 	START_OR_FAIL(f);
 	OPEN_OR_FAIL(f, "props/crate.obj");
 	editSelfIllum(f, "Wood", 0.3f);
-	OPEN_OR_FAIL(f, "props/pair.gltf");
-	editSelfIllum(f, "Red", 0.4f);
 
 	int asked = 0;
 	QStringList files;
@@ -638,35 +642,50 @@ TEST(CUTMtledIntegration, closingAsksOnceForEveryUnsavedModel)
 		files = dirty;
 		return answer;
 	});
-	// Cancel: the window stays, the edits too
+	// another file, Cancel: the scene stays with its edits
+	QString error;
+	EXPECT_FALSE(f.window()->openFile(pair, error));
+	EXPECT_EQ(asked, 1);
+	EXPECT_EQ(files, QStringList() << "crate.obj");
+	f.settle();
+	EXPECT_EQ(f.active()->path(), crate);
+	EXPECT_TRUE(f.active()->isDirty());
+	// Save: the crate is written, then the other file replaces it
+	answer = CSessionController::CloseSaveAll;
+	OPEN_OR_FAIL(f, "props/pair.gltf");
+	EXPECT_EQ(asked, 2);
+	EXPECT_TRUE(QFileInfo::exists(crate + ".nel.gltf"));
+	EXPECT_EQ(f.app()->documents()->documents().size(), 1u);
+	editSelfIllum(f, "Red", 0.4f);
+
+	// the window closing, Cancel: the window stays, the edits too
+	answer = CSessionController::CloseCancel;
 	QCloseEvent cancel;
 	QApplication::sendEvent(f.window(), &cancel);
 	EXPECT_FALSE(cancel.isAccepted());
-	EXPECT_EQ(asked, 1);
-	EXPECT_EQ(files.size(), 2);
+	EXPECT_EQ(asked, 3);
+	EXPECT_EQ(files, QStringList() << "pair.gltf");
 	EXPECT_TRUE(f.app()->documents()->anyDirty());
 	// Discard: closes without writing
 	answer = CSessionController::CloseDiscard;
 	QCloseEvent discard;
 	QApplication::sendEvent(f.window(), &discard);
 	EXPECT_TRUE(discard.isAccepted());
-	EXPECT_EQ(asked, 2);
-	EXPECT_FALSE(QFileInfo::exists(crate + ".nel.gltf"));
+	EXPECT_EQ(asked, 4);
 	EXPECT_FALSE(QFileInfo::exists(QString::fromStdString(NLGLTF::nelSidecarPathOf(pair.toStdString()))));
-	// Save All: both are written, then it closes
+	// Save: written, then it closes
 	answer = CSessionController::CloseSaveAll;
 	QCloseEvent save;
 	QApplication::sendEvent(f.window(), &save);
 	EXPECT_TRUE(save.isAccepted());
-	EXPECT_EQ(asked, 3);
-	EXPECT_TRUE(QFileInfo::exists(crate + ".nel.gltf"));
+	EXPECT_EQ(asked, 5);
 	EXPECT_TRUE(QFileInfo::exists(QString::fromStdString(NLGLTF::nelSidecarPathOf(pair.toStdString()))));
 	EXPECT_FALSE(f.app()->documents()->anyDirty());
 	// nothing unsaved: no question
 	QCloseEvent clean;
 	QApplication::sendEvent(f.window(), &clean);
 	EXPECT_TRUE(clean.isAccepted());
-	EXPECT_EQ(asked, 3);
+	EXPECT_EQ(asked, 5);
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -212,13 +212,22 @@ void CDocumentEditTarget::collectProblems(QStringList &lines, QVector<int> &leve
 		levels.append(problem.Severity == NLMTLDOC::SeverityError ? ProblemError : (problem.Severity == NLMTLDOC::SeverityWarning ? ProblemWarning : ProblemInformation));
 		detail(problem.Detail);
 	}
-	// without the lightmap preview the view draws a LightMap material with its Normal stand-in (doc/:
-	// lightmaps built with the normal shader), lit by the lights of the view
+	// what the view shows of a LightMap material now: with the Lightmaps switch off (or unavailable for the
+	// model) its Normal stand-in (doc/: lightmaps built with the normal shader), lit by the lights of the view;
+	// on, the lightmaps of the preview
 	if (node->kind() == NLMTLDOC::NodeNel && node->params().iShaderType == NLMTL::ShaderLightMap)
 	{
-		QString line = "With Lightmaps off the view shows this material without its lightmaps: it draws it as a Normal material, lit by the lights of the "
-		               "view. With Lightmaps on (the Lighting panel) it shows the lightmaps calculated in the background and the one light the game lets "
-		               "reach them (the camera light, marked LM).";
+		QString line;
+		if (!m_Owner->m_ViewLightmapsUnavailable.isEmpty())
+			line = QString("The view shows this material without its lightmaps, as a Normal material lit by the lights of the view: Lightmaps cannot "
+			               "be shown for this model (%1).")
+			           .arg(m_Owner->m_ViewLightmapsUnavailable);
+		else if (m_Owner->m_ViewLightmaps)
+			line = "Lightmaps is on: the view shows this material with the lightmaps calculated in the background, and the one dynamic light the "
+			       "game lets reach them (the camera light, marked LM in the Lighting panel).";
+		else
+			line = "Lightmaps is off: the view shows this material without its lightmaps, as a Normal material lit by the lights of the view. Switch "
+			       "Lightmaps on in the Lighting panel to see the lightmaps, calculated in the background.";
 		if (!node->params().Slots[0].Enabled || node->params().Slots[0].Kind == NLMTL::TexMapNone)
 			line += " It has no texture in its first stage: with Lightmaps on the view draws it with a white one (the Direct3D driver cannot draw a "
 			        "LightMap material without).";
@@ -576,6 +585,12 @@ void CDocumentEditTarget::requestRename(const QString &name)
 // ---------------------------------------------------------------------------------------------
 // CDocumentMaterialList
 
+QString CDocumentEditTarget::useText() const
+{
+	NLMTLDOC::CDocument *doc = document();
+	return doc && doc->node(m_Node) ? doc->materialUseText(m_Node) : QString();
+}
+
 CDocumentMaterialList::CDocumentMaterialList(CDocumentBindingDocument *owner)
     : IMaterialList(owner)
     , m_Owner(owner)
@@ -591,6 +606,42 @@ QVector<TMaterialId> CDocumentMaterialList::topLevel() const
 			ids.append(id);
 	}
 	return ids;
+}
+
+QVector<TMaterialId> CDocumentMaterialList::allMaterials() const
+{
+	QVector<TMaterialId> ids;
+	if (NLMTLDOC::CDocument *doc = m_Owner->document())
+	{
+		for (NLMTLDOC::TNodeId id : doc->materialList())
+			ids.append(id);
+	}
+	return ids;
+}
+
+bool CDocumentMaterialList::isOnNode(TMaterialId id) const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	if (!doc)
+		return false;
+	if (!m_OnNodeKnown)
+	{
+		// every material a node or a primitive has now, read once for the whole list
+		m_OnNode.clear();
+		for (NLMTLDOC::TSceneNodeId node : doc->sceneNodeIds())
+		{
+			for (NLMTLDOC::TNodeId material : doc->sceneNode(node)->materials())
+				m_OnNode.insert(material);
+		}
+		m_OnNodeKnown = true;
+	}
+	return m_OnNode.count((NLMTLDOC::TNodeId)id) != 0;
+}
+
+QString CDocumentMaterialList::useText(TMaterialId id) const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	return doc && doc->node((NLMTLDOC::TNodeId)id) ? doc->materialUseText((NLMTLDOC::TNodeId)id) : QString();
 }
 
 bool CDocumentMaterialList::entry(TMaterialId id, SMaterialEntry &out) const
@@ -760,6 +811,104 @@ bool CDocumentMaterialList::previewLightmapMaterial(TMaterialId id, NL3D::CMater
 }
 
 // ---------------------------------------------------------------------------------------------
+// CDocumentBindingScene
+
+CDocumentBindingScene::CDocumentBindingScene(CDocumentBindingDocument *owner)
+    : IEditorScene(owner)
+    , m_Owner(owner)
+{
+}
+
+std::vector<quint32> CDocumentBindingScene::topLevel() const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	return doc ? std::vector<quint32>(doc->sceneTopLevel().begin(), doc->sceneTopLevel().end()) : std::vector<quint32>();
+}
+
+std::vector<quint32> CDocumentBindingScene::nodeIds() const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	if (!doc)
+		return std::vector<quint32>();
+	const std::vector<NLMTLDOC::TSceneNodeId> ids = doc->sceneNodeIds();
+	return std::vector<quint32>(ids.begin(), ids.end());
+}
+
+const NLMTLDOC::SSceneNode *CDocumentBindingScene::node(quint32 id) const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	return doc ? doc->sceneNode((NLMTLDOC::TSceneNodeId)id) : nullptr;
+}
+
+std::vector<quint32> CDocumentBindingScene::selectedNodes() const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	return doc ? std::vector<quint32>(doc->selectedNodes().begin(), doc->selectedNodes().end()) : std::vector<quint32>();
+}
+
+void CDocumentBindingScene::selectNodes(const std::vector<quint32> &nodes, TMaterialId material)
+{
+	if (NLMTLDOC::CDocument *doc = m_Owner->document())
+		doc->selectNodes(std::vector<NLMTLDOC::TSceneNodeId>(nodes.begin(), nodes.end()), (NLMTLDOC::TNodeId)material);
+}
+
+TMaterialId CDocumentBindingScene::currentMaterial() const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	return doc ? (TMaterialId)doc->currentMaterial() : 0;
+}
+
+void CDocumentBindingScene::setCurrentMaterial(TMaterialId id)
+{
+	if (NLMTLDOC::CDocument *doc = m_Owner->document())
+		doc->setCurrentMaterial((NLMTLDOC::TNodeId)id);
+}
+
+bool CDocumentBindingScene::canAssign(quint32 node, int primitive, TMaterialId material, QString &reason) const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	if (!doc)
+	{
+		reason = "The model is not open any more.";
+		return false;
+	}
+	return doc->canAssignMaterial((NLMTLDOC::TSceneNodeId)node, (sint)primitive, (NLMTLDOC::TNodeId)material, &reason);
+}
+
+bool CDocumentBindingScene::assign(const std::vector<quint32> &nodes, TMaterialId material, int primitive, QString &error)
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	if (!doc)
+	{
+		error = "The model is not open any more.";
+		return false;
+	}
+	return doc->assignMaterial(std::vector<NLMTLDOC::TSceneNodeId>(nodes.begin(), nodes.end()), (NLMTLDOC::TNodeId)material, (sint)primitive, &error);
+}
+
+QVector<quint32> CDocumentBindingScene::viewNodes(quint32 node, bool lods) const
+{
+	// the view shows a shape of the document as node shape + 1 (previewNodes)
+	QVector<quint32> result;
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	const NLMTLDOC::SSceneNode *n = doc ? doc->sceneNode((NLMTLDOC::TSceneNodeId)node) : nullptr;
+	if (!n)
+		return result;
+	for (int shape : n->Shapes)
+	{
+		if ((lods || doc->nodeOfShape(shape) == n->Id) && !result.contains((quint32)shape + 1))
+			result.append((quint32)shape + 1);
+	}
+	return result;
+}
+
+quint32 CDocumentBindingScene::nodeOfViewNode(quint32 viewNode) const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	return doc && viewNode > 0 ? (quint32)doc->nodeOfShape((int)viewNode - 1) : 0;
+}
+
+// ---------------------------------------------------------------------------------------------
 // CDocumentBindingDocument
 
 CDocumentBindingDocument::CDocumentBindingDocument(NLMTLDOC::CSession *session, NLMTLDOC::CDocument *document, QObject *parent)
@@ -768,6 +917,17 @@ CDocumentBindingDocument::CDocumentBindingDocument(NLMTLDOC::CSession *session, 
     , m_Document(document)
 {
 	m_List = new CDocumentMaterialList(this);
+	m_Scene = new CDocumentBindingScene(this);
+	connect(document, &NLMTLDOC::CDocument::selectionChanged, m_Scene, &IEditorScene::selectionChanged);
+	connect(document, &NLMTLDOC::CDocument::currentMaterialChanged, m_Scene, [this](NLMTLDOC::TNodeId id) { emit m_Scene->currentMaterialChanged((TMaterialId)id); });
+	connect(document, &NLMTLDOC::CDocument::assignmentChanged, this, [this](const QList<quint32> &nodes) {
+		m_List->forgetUses();
+		// where the materials are used changed: the header of the Material panel, the sections of the Materials
+		// panel
+		for (std::map<NLMTLDOC::TNodeId, std::unique_ptr<CDocumentEditTarget>>::iterator it = m_Targets.begin(); it != m_Targets.end(); ++it)
+			emit it->second->stateChanged();
+		emit m_Scene->assignmentChanged(nodes);
+	});
 	connect(document, &NLMTLDOC::CDocument::materialChanged, this, &CDocumentBindingDocument::onMaterialChanged);
 	connect(document, &NLMTLDOC::CDocument::structureChanged, this, &CDocumentBindingDocument::onStructureChanged);
 	connect(document, &NLMTLDOC::CDocument::shapesRebuilt, this, &CDocumentBindingDocument::onShapesRebuilt);
@@ -1083,8 +1243,24 @@ void CDocumentBindingDocument::onMaterialChanged(const NLMTLDOC::SMaterialChange
 		emit m_List->listChanged();
 }
 
+void CDocumentBindingDocument::setViewLightmaps(bool on, const QString &unavailable)
+{
+	if (on == m_ViewLightmaps && unavailable == m_ViewLightmapsUnavailable)
+		return;
+	m_ViewLightmaps = on;
+	m_ViewLightmapsUnavailable = unavailable;
+	// the information line of the LightMap materials says what the view shows now
+	for (std::map<NLMTLDOC::TNodeId, std::unique_ptr<CDocumentEditTarget>>::iterator it = m_Targets.begin(); it != m_Targets.end(); ++it)
+	{
+		const NLMTLDOC::CMaterialNode *node = m_Document ? m_Document->node(it->first) : nullptr;
+		if (node && node->kind() == NLMTLDOC::NodeNel && node->params().iShaderType == NLMTL::ShaderLightMap)
+			emit it->second->stateChanged();
+	}
+}
+
 void CDocumentBindingDocument::onStructureChanged()
 {
+	m_List->forgetUses();
 	// targets of nodes that left the document go; the panel drops them with their objects
 	for (std::map<NLMTLDOC::TNodeId, std::unique_ptr<CDocumentEditTarget>>::iterator it = m_Targets.begin(); it != m_Targets.end();)
 	{
@@ -1112,9 +1288,11 @@ void CDocumentBindingDocument::onReverted()
 	// the node ids start again from 1: no target holds a valid node any more
 	m_Targets.clear();
 	m_Water.clear();
+	m_List->forgetUses();
 	++m_ContentRevision;
 	checkDisk();
 	emit m_List->listChanged();
+	emit m_Scene->treeChanged();
 	emit contentReplaced();
 }
 

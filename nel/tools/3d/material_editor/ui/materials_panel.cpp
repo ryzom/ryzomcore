@@ -1,6 +1,7 @@
 /**
  * \file materials_panel.cpp
- * \brief The Materials panel: the samples of the open model's materials in a grid.
+ * \brief The Materials panel: every material of the open model as sample slots, in sections (on nodes,
+ * not on a node), each Multi/Sub-Object with its sub-materials in a group of its own.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -25,20 +26,67 @@
  */
 
 #include "ui/materials_panel.h"
+#include "editor_settings.h"
+#include "icons.h"
 #include "ui/material_list_model.h"
+#include "ui/sample_cache.h"
 
+#include <QAction>
+#include <QDrag>
+#include <QHBoxLayout>
 #include <QItemSelectionModel>
-#include <QListView>
+#include <QLabel>
+#include <QMimeData>
 #include <QPainter>
 #include <QPainterPath>
+#include <QResizeEvent>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QToolButton>
 #include <QVBoxLayout>
+
+#include <set>
 
 namespace {
 
 /// Room around the sample for its frame.
 const int s_Frame = 3;
 
+/// The group of a Multi/Sub-Object: a rounded frame with a bar on its left, in the colour of the mark
+/// of a Multi/Sub-Object slot, around its name and its slots.
+class CMaterialGroupFrame : public QFrame
+{
+public:
+	explicit CMaterialGroupFrame(QWidget *parent)
+	    : QFrame(parent)
+	{
+		setObjectName("multiSubGroup");
+		setContentsMargins(9, 3, 3, 3);
+	}
+
+protected:
+	void paintEvent(QPaintEvent *event) override
+	{
+		Q_UNUSED(event);
+		QPainter painter(this);
+		painter.setRenderHint(QPainter::Antialiasing);
+		const QRectF box = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+		QColor fill = palette().color(QPalette::Window).darker(104);
+		painter.setPen(QPen(palette().color(QPalette::Mid), 1));
+		painter.setBrush(fill);
+		painter.drawRoundedRect(box, 4, 4);
+		QPainterPath bar;
+		bar.addRoundedRect(QRectF(box.left() + 1.5, box.top() + 3, 3, box.height() - 6), 1.5, 1.5);
+		painter.setPen(Qt::NoPen);
+		painter.setBrush(QColor(0xD9, 0x82, 0x2B));
+		painter.drawPath(bar);
+	}
+};
+
 } // namespace
+
+// ---------------------------------------------------------------------------------------------
+// CSampleSlotDelegate
 
 CSampleSlotDelegate::CSampleSlotDelegate(QObject *parent)
     : QStyledItemDelegate(parent)
@@ -69,8 +117,14 @@ void CSampleSlotDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
 	painter->fillRect(slot, QColor(24, 24, 24));
 	const QRect inner = slot.adjusted(s_Frame, s_Frame, -s_Frame, -s_Frame);
 	const QImage sample = index.data(CMaterialListModel::SampleRole).value<QImage>();
+	const bool off = index.data(CMaterialListModel::SlotOffRole).toBool();
 	if (!sample.isNull())
+	{
+		if (off)
+			painter->setOpacity(0.35);
 		painter->drawImage(inner, sample);
+		painter->setOpacity(1.0);
+	}
 	if (selected)
 	{
 		// the active slot of the old editor: white, with a dark line around so that it shows on any background
@@ -116,6 +170,24 @@ void CSampleSlotDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
 		painter->setBrush(QColor(235, 150, 30));
 		painter->drawPath(corner);
 	}
+	const int subId = index.data(CMaterialListModel::SubIdRole).toInt();
+	if (subId > 0)
+	{
+		// the ID of the slot of its Multi/Sub-Object, as the Multi/Sub-Object panel numbers it
+		QFont font = option.font;
+		font.setPointSizeF(qMax(6.5, font.pointSizeF() * 0.85));
+		font.setBold(true);
+		painter->setFont(font);
+		const QString text = QString::number(subId);
+		const QFontMetrics metrics(font);
+		const QRectF badge(inner.left() + 1, inner.top() + 1, qMax(metrics.horizontalAdvance(text) + 6, metrics.height()), metrics.height());
+		painter->setPen(Qt::NoPen);
+		painter->setBrush(QColor(0xD9, 0x82, 0x2B, 230));
+		painter->drawRoundedRect(badge, 3, 3);
+		painter->setPen(QColor(255, 255, 255));
+		painter->drawText(badge, Qt::AlignCenter, text);
+		painter->setFont(option.font);
+	}
 	painter->setRenderHint(QPainter::Antialiasing, false);
 
 	// the name under the slot, on the highlight when selected
@@ -132,7 +204,7 @@ void CSampleSlotDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
 	}
 	else
 	{
-		painter->setPen(palette.color(QPalette::Text));
+		painter->setPen(palette.color(off ? QPalette::PlaceholderText : QPalette::Text));
 	}
 	painter->drawText(textRect, Qt::AlignHCenter | Qt::AlignVCenter, shown);
 	if ((option.state & QStyle::State_HasFocus) && !selected)
@@ -144,91 +216,576 @@ void CSampleSlotDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
 	painter->restore();
 }
 
-CMaterialsPanel::CMaterialsPanel(QWidget *parent)
-    : QWidget(parent)
+// ---------------------------------------------------------------------------------------------
+// CSampleGridView
+
+CSampleGridView::CSampleGridView(QWidget *parent)
+    : QListView(parent)
 {
-	QVBoxLayout *layout = new QVBoxLayout(this);
-	layout->setContentsMargins(0, 0, 0, 0);
-	m_View = new QListView(this);
-	m_View->setObjectName("materialsView");
-	m_View->setViewMode(QListView::IconMode);
-	m_View->setMovement(QListView::Static);
-	m_View->setResizeMode(QListView::Adjust);
-	m_View->setFlow(QListView::LeftToRight);
-	m_View->setWrapping(true);
-	m_View->setUniformItemSizes(true);
-	m_View->setWordWrap(true);
-	m_View->setTextElideMode(Qt::ElideMiddle);
-	m_View->setSelectionMode(QAbstractItemView::SingleSelection);
-	m_View->setFrameShape(QFrame::NoFrame);
-	m_Delegate = new CSampleSlotDelegate(m_View);
-	m_View->setItemDelegate(m_Delegate);
+	setObjectName("materialsView");
+	setViewMode(QListView::IconMode);
+	setMovement(QListView::Static);
+	setResizeMode(QListView::Adjust);
+	setFlow(QListView::LeftToRight);
+	setWrapping(true);
+	setUniformItemSizes(true);
+	setWordWrap(true);
+	setTextElideMode(Qt::ElideMiddle);
+	setSelectionMode(QAbstractItemView::SingleSelection);
+	setFrameShape(QFrame::NoFrame);
+	setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	setDragEnabled(true);
+	setDragDropMode(QAbstractItemView::DragOnly);
+	setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 	// the slots sit on the panel's colour, a shade darker, as in the old editor
-	QPalette viewPalette = m_View->palette();
+	QPalette viewPalette = palette();
 	viewPalette.setColor(QPalette::Base, viewPalette.color(QPalette::Window).darker(108));
-	m_View->setPalette(viewPalette);
-	layout->addWidget(m_View);
-	updateGrid();
+	setPalette(viewPalette);
 }
 
-void CMaterialsPanel::setModel(CMaterialListModel *model)
+CMaterialListModel *CSampleGridView::slotModel() const
 {
-	if (m_View->selectionModel())
-		disconnect(m_View->selectionModel(), nullptr, this, nullptr);
-	m_Model = model;
-	m_View->setModel(model);
-	if (model)
+	return qobject_cast<CMaterialListModel *>(model());
+}
+
+int CSampleGridView::heightFor(int width) const
+{
+	const int count = model() ? model()->rowCount() : 0;
+	const QSize cell = gridSize();
+	if (count == 0 || cell.width() <= 0)
+		return cell.height() > 0 ? cell.height() / 2 : 8;
+	const int columns = qMax(1, (width - 2 * frameWidth() - 2) / cell.width());
+	const int rows = (count + columns - 1) / columns;
+	return rows * cell.height() + 2 * frameWidth() + 4;
+}
+
+void CSampleGridView::fitHeight()
+{
+	const int wanted = heightFor(width());
+	if (wanted != height() || minimumHeight() != wanted)
+		setFixedHeight(wanted);
+}
+
+void CSampleGridView::resizeEvent(QResizeEvent *event)
+{
+	QListView::resizeEvent(event);
+	if (event->size().width() != event->oldSize().width())
+		fitHeight();
+}
+
+void CSampleGridView::startDrag(Qt::DropActions supportedActions)
+{
+	Q_UNUSED(supportedActions);
+	const QModelIndex index = currentIndex();
+	CMaterialListModel *slots_ = slotModel();
+	if (!index.isValid() || !slots_ || !slots_->list())
+		return;
+	QDrag *drag = new QDrag(this);
+	drag->setMimeData(CMaterialsPanel::dragData(slots_->list(), slots_->materialIdAt(index.row())));
+	const QImage sample = index.data(CMaterialListModel::SampleRole).value<QImage>();
+	if (!sample.isNull())
 	{
-		model->setSampleSize(m_SampleSize);
-		connect(m_View->selectionModel(), &QItemSelectionModel::currentChanged, this, &CMaterialsPanel::onCurrentChanged);
+		QPixmap pixmap = QPixmap::fromImage(sample.scaled(40, 40, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+		drag->setPixmap(pixmap);
+		drag->setHotSpot(QPoint(pixmap.width() / 2, pixmap.height() / 2));
 	}
+	drag->exec(Qt::CopyAction, Qt::CopyAction);
+}
+
+// ---------------------------------------------------------------------------------------------
+// CMaterialsPanel
+
+const char *CMaterialsPanel::DragMimeType = "application/x-nel-material-editor-material";
+
+QMimeData *CMaterialsPanel::dragData(IMaterialList *list, TMaterialId id)
+{
+	QMimeData *data = new QMimeData();
+	data->setData(DragMimeType, QString("%1:%2").arg((quintptr)list).arg(id).toLatin1());
+	return data;
+}
+
+bool CMaterialsPanel::materialOfDrag(const QMimeData *data, IMaterialList *list, TMaterialId &id)
+{
+	if (!data || !list || !data->hasFormat(DragMimeType))
+		return false;
+	const QString text = QString::fromLatin1(data->data(DragMimeType));
+	bool listOk = false, idOk = false;
+	const quintptr from = (quintptr)text.section(':', 0, 0).toULongLong(&listOk);
+	const TMaterialId material = text.section(':', 1, 1).toULongLong(&idOk);
+	SMaterialEntry entry;
+	// a material of this model only (another model's ids mean other materials)
+	if (!listOk || !idOk || from != (quintptr)list || !list->entry(material, entry))
+		return false;
+	id = material;
+	return true;
+}
+
+CMaterialsPanel::CMaterialsPanel(CEditorSettings *settings, QWidget *parent)
+    : QWidget(parent)
+    , m_Settings(settings)
+{
+	setObjectName("materialsPanelContent");
+	QVBoxLayout *layout = new QVBoxLayout(this);
+	layout->setContentsMargins(0, 0, 0, 0);
+	layout->setSpacing(0);
+
+	// the small toolbar: assigning the selected material to the selected nodes
+	QHBoxLayout *tools = new QHBoxLayout();
+	tools->setContentsMargins(4, 2, 4, 2);
+	tools->setSpacing(2);
+	m_AssignButton = new QToolButton(this);
+	m_AssignButton->setObjectName("assignButton");
+	m_AssignButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+	m_AssignButton->setAutoRaise(true);
+	m_RemoveButton = new QToolButton(this);
+	m_RemoveButton->setObjectName("removeMaterialButton");
+	m_RemoveButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
+	m_RemoveButton->setAutoRaise(true);
+	m_Count = new QLabel(this);
+	m_Count->setObjectName("materialsCount");
+	m_Count->setForegroundRole(QPalette::PlaceholderText);
+	tools->addWidget(m_AssignButton);
+	tools->addWidget(m_RemoveButton);
+	tools->addStretch(1);
+	tools->addWidget(m_Count);
+	layout->addLayout(tools);
+
+	m_Delegate = new CSampleSlotDelegate(this);
+	m_Scroll = new QScrollArea(this);
+	m_Scroll->setObjectName("materialsScroll");
+	m_Scroll->setWidgetResizable(true);
+	m_Scroll->setFrameShape(QFrame::NoFrame);
+	m_Scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	m_Content = new QWidget();
+	m_Content->setObjectName("materialsContent");
+	QPalette contentPalette = m_Content->palette();
+	contentPalette.setColor(QPalette::Window, contentPalette.color(QPalette::Window).darker(108));
+	m_Content->setPalette(contentPalette);
+	m_Content->setAutoFillBackground(true);
+	m_ContentLayout = new QVBoxLayout(m_Content);
+	m_ContentLayout->setContentsMargins(2, 2, 2, 2);
+	m_ContentLayout->setSpacing(2);
+	m_Empty = new QLabel("No scene is open.", m_Content);
+	m_Empty->setObjectName("materialsEmpty");
+	m_Empty->setWordWrap(true);
+	m_Empty->setMargin(6);
+	m_Empty->setForegroundRole(QPalette::PlaceholderText);
+	m_ContentLayout->addWidget(m_Empty);
+	const char *titles[SectionCount] = { "On Nodes", "Not on a Node" };
+	const char *tips[SectionCount] = { "The materials the nodes of the scene use, each Multi/Sub-Object with its sub-materials in a group of its own",
+		"The materials the file holds that no node uses: in a .max file the material editor's sample slots, the scene material library or "
+		"an object such as a modifier; in a glTF the materials no primitive uses" };
+	for (int s = 0; s < SectionCount; ++s)
+	{
+		SSection &section = m_Sections[s];
+		section.Header = new QToolButton(m_Content);
+		section.Header->setObjectName(s == SectionOnNodes ? "onNodesSection" : "notOnNodeSection");
+		section.Header->setText(titles[s]);
+		section.Header->setToolTip(tips[s]);
+		section.Header->setCheckable(true);
+		section.Header->setAutoRaise(true);
+		section.Header->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+		section.Header->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+		QFont bold = section.Header->font();
+		bold.setBold(true);
+		section.Header->setFont(bold);
+		section.Body = new QWidget(m_Content);
+		section.Layout = new QVBoxLayout(section.Body);
+		section.Layout->setContentsMargins(2, 0, 2, 4);
+		section.Layout->setSpacing(4);
+		m_ContentLayout->addWidget(section.Header);
+		m_ContentLayout->addWidget(section.Body);
+		// the samples of the file's sample slots fold away by default, as they were left
+		const bool open = m_Settings ? m_Settings->materialSectionOpen(s == SectionOnNodes ? "onNodes" : "notOnNode", s == SectionOnNodes)
+		                             : s == SectionOnNodes;
+		section.Header->setChecked(open);
+		section.Body->setVisible(open);
+		const TSection id = (TSection)s;
+		connect(section.Header, &QToolButton::toggled, this, [this, id](bool on) { setSectionOpen(id, on); });
+	}
+	m_ContentLayout->addStretch(1);
+	m_Scroll->setWidget(m_Content);
+	layout->addWidget(m_Scroll, 1);
+	rebuild();
+}
+
+void CMaterialsPanel::setSamples(CSampleCache *samples)
+{
+	m_Samples = samples;
+	rebuild();
+}
+
+void CMaterialsPanel::setActions(QAction *assign, QAction *remove)
+{
+	m_AssignButton->setDefaultAction(assign);
+	m_RemoveButton->setDefaultAction(remove);
+}
+
+void CMaterialsPanel::setList(IMaterialList *list)
+{
+	if (m_List)
+		disconnect(m_List, nullptr, this, nullptr);
+	m_List = list;
+	m_Selected = 0;
+	if (list)
+	{
+		// added, removed, renamed materials, another structure, assignments that moved them between the sections
+		connect(list, &IMaterialList::listChanged, this, &CMaterialsPanel::rebuild);
+		connect(list, &QObject::destroyed, this, [this]() {
+			m_List = nullptr;
+			rebuild();
+		});
+	}
+	rebuild();
 	emit selectionCleared();
 }
 
 void CMaterialsPanel::setSampleSize(int size)
 {
 	m_SampleSize = size;
-	if (m_Model)
-		m_Model->setSampleSize(size);
-	updateGrid();
+	rebuild();
 }
 
-void CMaterialsPanel::updateGrid()
+void CMaterialsPanel::setPixelRatio(qreal ratio)
 {
-	// a framed sample with a line of name under it
-	const int text = m_View->fontMetrics().height();
+	if (ratio <= 0.0 || qFuzzyCompare(ratio, m_PixelRatio))
+		return;
+	m_PixelRatio = ratio;
+	for (CSampleGridView *grid : grids())
+		grid->slotModel()->setPixelRatio(ratio);
+}
+
+CSampleGridView *CMaterialsPanel::makeGrid(QWidget *parent)
+{
+	CSampleGridView *grid = new CSampleGridView(parent);
+	grid->setItemDelegate(m_Delegate);
+	CMaterialListModel *model = new CMaterialListModel(m_Samples, grid);
+	model->setSampleSize(m_SampleSize);
+	model->setPixelRatio(m_PixelRatio);
+	grid->setModel(model);
 	m_Delegate->setSampleSize(m_SampleSize);
-	m_View->setIconSize(QSize(m_SampleSize, m_SampleSize));
-	m_View->setGridSize(QSize(m_SampleSize + 18, m_SampleSize + text + 16));
+	const int text = grid->fontMetrics().height();
+	grid->setIconSize(QSize(m_SampleSize, m_SampleSize));
+	grid->setGridSize(QSize(m_SampleSize + 18, m_SampleSize + text + 16));
+	// the grid is the context: what its selection model says while the grid goes (a rebuild) reaches nothing
+	connect(grid->selectionModel(), &QItemSelectionModel::currentChanged, grid, [this, grid](const QModelIndex &current) { onGridCurrent(grid, current); });
+	// a click on the slot already current selects it again (another place of it was selected meanwhile)
+	connect(grid, &QListView::clicked, grid, [this, grid](const QModelIndex &index) { onGridCurrent(grid, index); });
+	return grid;
+}
+
+void CMaterialsPanel::clearSections()
+{
+	for (SSection &section : m_Sections)
+	{
+		if (section.Plain)
+		{
+			delete section.Plain;
+			section.Plain = nullptr;
+		}
+		for (SGroup &group : section.Groups)
+			delete group.Frame;
+		section.Groups.clear();
+		section.Materials.clear();
+	}
+}
+
+void CMaterialsPanel::fillSection(TSection which, const QVector<TMaterialId> &plain, const QVector<TMaterialId> &multis)
+{
+	SSection &section = m_Sections[which];
+	if (!plain.isEmpty())
+	{
+		section.Plain = makeGrid(section.Body);
+		QVector<CMaterialListModel::SSlot> slots_;
+		for (TMaterialId id : plain)
+		{
+			CMaterialListModel::SSlot slot;
+			slot.Id = id;
+			slots_.append(slot);
+			section.Materials.append(id);
+		}
+		section.Plain->slotModel()->setSlots(m_List, slots_);
+		section.Layout->addWidget(section.Plain);
+	}
+	for (TMaterialId multi : multis)
+	{
+		SMaterialEntry entry;
+		m_List->entry(multi, entry);
+		SGroup group;
+		group.Multi = multi;
+		group.Frame = new CMaterialGroupFrame(section.Body);
+		QVBoxLayout *frameLayout = new QVBoxLayout(group.Frame);
+		frameLayout->setContentsMargins(0, 0, 0, 0);
+		frameLayout->setSpacing(0);
+		const QVector<SSubMaterialSlot> subs = m_List->subMaterials(multi);
+		int filled = 0;
+		for (const SSubMaterialSlot &slot : subs)
+			filled += slot.Material != 0 ? 1 : 0;
+		QLabel *title = new QLabel(group.Frame);
+		title->setObjectName("multiSubGroupTitle");
+		title->setText(QString("<b>%1</b> &nbsp;Multi/Sub-Object, %2 %3")
+		        .arg((entry.Name.isEmpty() ? QString("(no name)") : entry.Name).toHtmlEscaped())
+		        .arg(subs.size())
+		        .arg(subs.size() == 1 ? QString("slot") : QString("slots")));
+		title->setToolTip(QString("'%1' and its sub-materials: each slot is the sub-material itself (an edit of either is an edit of both), its ID "
+		                          "on the sample as the Multi/Sub-Object panel numbers it.%2")
+		        .arg(entry.Name, filled < subs.size() ? QString(" %1 slots are empty.").arg(subs.size() - filled) : QString()));
+		title->setContentsMargins(2, 2, 2, 0);
+		frameLayout->addWidget(title);
+		group.Grid = makeGrid(group.Frame);
+		QVector<CMaterialListModel::SSlot> slots_;
+		CMaterialListModel::SSlot own;
+		own.Id = multi;
+		slots_.append(own);
+		section.Materials.append(multi);
+		for (const SSubMaterialSlot &slot : subs)
+		{
+			if (slot.Material == 0)
+				continue;
+			CMaterialListModel::SSlot sub;
+			sub.Id = slot.Material;
+			sub.SubId = slot.StoredId;
+			sub.Off = slot.HasEnable && !slot.Enabled;
+			slots_.append(sub);
+			if (!section.Materials.contains(slot.Material))
+				section.Materials.append(slot.Material);
+		}
+		group.Grid->slotModel()->setSlots(m_List, slots_);
+		frameLayout->addWidget(group.Grid);
+		section.Layout->addWidget(group.Frame);
+		section.Groups.append(group);
+	}
+}
+
+void CMaterialsPanel::rebuild()
+{
+	const TMaterialId selected = m_Selected;
+	const int scroll = m_Scroll->verticalScrollBar()->value();
+	m_Updating = true;
+	clearSections();
+	QVector<TMaterialId> all;
+	if (m_List)
+		all = m_List->allMaterials();
+	m_Empty->setText(m_List ? QString("The scene has no material.") : QString("No scene is open."));
+	m_Empty->setVisible(all.isEmpty());
+	if (!all.isEmpty())
+	{
+		// the materials on nodes; each Multi/Sub-Object in a group with its slots (a nested one too); then what
+		// no node uses and no group listed
+		QVector<TMaterialId> onNodes;
+		QVector<TMaterialId> others;
+		for (TMaterialId id : all)
+			(m_List->isOnNode(id) ? onNodes : others).append(id);
+		std::set<TMaterialId> grouped;
+		std::set<TMaterialId> reached;
+		const auto split = [this, &grouped, &reached](const QVector<TMaterialId> &ids, QVector<TMaterialId> &plain, QVector<TMaterialId> &multis) {
+			for (TMaterialId id : ids)
+			{
+				SMaterialEntry entry;
+				if (!m_List->entry(id, entry))
+					continue;
+				if (entry.Kind == SMaterialEntry::KindMultiSub)
+				{
+					if (grouped.insert(id).second)
+						multis.append(id);
+				}
+				else
+				{
+					plain.append(id);
+				}
+			}
+			// the Multi/Sub-Objects in the slots of the groups get a group of their own after them
+			for (int i = 0; i < multis.size(); ++i)
+			{
+				for (const SSubMaterialSlot &slot : m_List->subMaterials(multis[i]))
+				{
+					if (slot.Material == 0)
+						continue;
+					reached.insert(slot.Material);
+					SMaterialEntry sub;
+					if (m_List->entry(slot.Material, sub) && sub.Kind == SMaterialEntry::KindMultiSub && grouped.insert(slot.Material).second)
+						multis.append(slot.Material);
+				}
+			}
+		};
+		QVector<TMaterialId> plainOn, multisOn, plainOthers, multisOthers;
+		split(onNodes, plainOn, multisOn);
+		QVector<TMaterialId> candidates;
+		for (TMaterialId id : others)
+		{
+			if (!grouped.count(id))
+				candidates.append(id);
+		}
+		split(candidates, plainOthers, multisOthers);
+		// a sub-material no node uses itself is listed in its group only
+		QVector<TMaterialId> loose;
+		for (TMaterialId id : plainOthers)
+		{
+			if (!reached.count(id))
+				loose.append(id);
+		}
+		fillSection(SectionOnNodes, plainOn, multisOn);
+		fillSection(SectionNotOnNode, loose, multisOthers);
+	}
+	updateHeaders();
+	m_Updating = false;
+	if (selected != 0 && hasMaterial(selected))
+		selectMaterial(selected);
+	else if (selected != 0)
+	{
+		m_Selected = 0;
+		emit selectionCleared();
+	}
+	m_Scroll->verticalScrollBar()->setValue(scroll);
+}
+
+void CMaterialsPanel::updateHeaders()
+{
+	int total = 0;
+	for (int s = 0; s < SectionCount; ++s)
+	{
+		SSection &section = m_Sections[s];
+		const int count = section.Materials.size();
+		total += count;
+		const bool show = m_List && (count > 0 || s == SectionOnNodes);
+		section.Header->setVisible(show && count > 0);
+		section.Body->setVisible(show && count > 0 && section.Header->isChecked());
+		section.Header->setArrowType(section.Header->isChecked() ? Qt::DownArrow : Qt::RightArrow);
+		const QString title = s == SectionOnNodes ? QString("On Nodes") : QString("Not on a Node");
+		section.Header->setText(QString("%1 (%2)").arg(title).arg(count));
+	}
+	m_Count->setText(m_List ? QString("%1 %2").arg(total).arg(total == 1 ? QString("material") : QString("materials")) : QString());
+}
+
+bool CMaterialsPanel::isSectionOpen(TSection section) const
+{
+	return m_Sections[section].Header->isChecked();
+}
+
+void CMaterialsPanel::setSectionOpen(TSection which, bool open)
+{
+	SSection &section = m_Sections[which];
+	if (section.Header->isChecked() != open)
+		section.Header->setChecked(open);
+	section.Body->setVisible(open && !section.Materials.isEmpty());
+	section.Header->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
+	if (m_Settings)
+		m_Settings->setMaterialSectionOpen(which == SectionOnNodes ? "onNodes" : "notOnNode", open);
+}
+
+QVector<TMaterialId> CMaterialsPanel::sectionMaterials(TSection section) const
+{
+	return m_Sections[section].Materials;
+}
+
+QList<CSampleGridView *> CMaterialsPanel::grids() const
+{
+	QList<CSampleGridView *> list;
+	for (const SSection &section : m_Sections)
+	{
+		if (section.Plain)
+			list << section.Plain;
+		for (const SGroup &group : section.Groups)
+			list << group.Grid;
+	}
+	return list;
+}
+
+QList<QPair<CSampleGridView *, int>> CMaterialsPanel::placesOf(quint64 id) const
+{
+	QList<QPair<CSampleGridView *, int>> places;
+	for (CSampleGridView *grid : grids())
+	{
+		const QVector<CMaterialListModel::SSlot> &slots_ = grid->slotModel()->slotList();
+		for (int row = 0; row < slots_.size(); ++row)
+		{
+			if (slots_[row].Id == id)
+				places << qMakePair(grid, row);
+		}
+	}
+	return places;
+}
+
+QFrame *CMaterialsPanel::groupOf(quint64 multi) const
+{
+	for (const SSection &section : m_Sections)
+	{
+		for (const SGroup &group : section.Groups)
+		{
+			if (group.Multi == multi)
+				return group.Frame;
+		}
+	}
+	return nullptr;
+}
+
+bool CMaterialsPanel::hasMaterial(quint64 id) const
+{
+	return id != 0 && !placesOf(id).isEmpty();
 }
 
 bool CMaterialsPanel::selectMaterial(quint64 id)
 {
-	if (!m_Model)
+	const QList<QPair<CSampleGridView *, int>> places = placesOf(id);
+	if (places.isEmpty())
 		return false;
-	const int row = m_Model->rowOfMaterial(id);
-	if (row < 0)
-		return false;
-	m_View->setCurrentIndex(m_Model->index(row));
+	const bool updating = m_Updating;
+	const bool changed = id != m_Selected;
+	m_Updating = true;
+	m_Selected = id;
+	// every place of the material: they are one material
+	for (CSampleGridView *grid : grids())
+	{
+		QItemSelectionModel *selection = grid->selectionModel();
+		const int row = grid->slotModel()->rowOfMaterial(id);
+		if (row < 0)
+		{
+			selection->clear();
+			continue;
+		}
+		const QModelIndex index = grid->slotModel()->index(row);
+		selection->setCurrentIndex(index, QItemSelectionModel::ClearAndSelect);
+	}
+	m_Updating = updating;
+	// the first place shown, when its section is open
+	CSampleGridView *first = places.first().first;
+	if (first->isVisibleTo(m_Content))
+	{
+		const QRect cell = first->visualRect(first->slotModel()->index(places.first().second));
+		const QPoint at = first->mapTo(m_Content, cell.center());
+		m_Scroll->ensureVisible(at.x(), at.y(), cell.width(), cell.height());
+	}
+	// as a click on the slot (the owner of the panel ignores what it asked for itself)
+	if (changed && !updating)
+		emit materialSelected(id);
 	return true;
 }
 
 bool CMaterialsPanel::selectedMaterial(quint64 &id) const
 {
-	if (!m_Model || !m_View->selectionModel())
+	if (m_Selected == 0)
 		return false;
-	const QModelIndex current = m_View->selectionModel()->currentIndex();
-	if (!current.isValid())
-		return false;
-	id = m_Model->materialIdAt(current.row());
+	id = m_Selected;
 	return true;
 }
 
-void CMaterialsPanel::onCurrentChanged()
+void CMaterialsPanel::clearSelection()
 {
-	quint64 id = 0;
-	if (selectedMaterial(id))
-		emit materialSelected(id);
-	else
-		emit selectionCleared();
+	m_Updating = true;
+	for (CSampleGridView *grid : grids())
+		grid->selectionModel()->clear();
+	m_Selected = 0;
+	m_Updating = false;
+}
+
+void CMaterialsPanel::onGridCurrent(CSampleGridView *grid, const QModelIndex &index)
+{
+	if (m_Updating || !index.isValid())
+		return;
+	const TMaterialId id = grid->slotModel()->materialIdAt(index.row());
+	if (id == 0)
+		return;
+	// every place of it, and materialSelected when it is another material
+	selectMaterial(id);
 }

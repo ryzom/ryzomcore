@@ -46,7 +46,6 @@
 #include "ui/document_binding.h"
 #include "ui/main_window.h"
 #include "ui/material_panel.h"
-#include "ui/model_list_model.h"
 #include "ui/session_controller.h"
 #include "viewport/preview_material.h"
 #include "viewport/scene_binding.h"
@@ -94,7 +93,7 @@ void writeFile(const QString &path, const QByteArray &content)
 
 } // namespace
 
-TEST(CUTMtledRobustness, aFolderWithoutAProjectRootOffersNothing)
+TEST(CUTMtledRobustness, aFileInNoProjectIsRefused)
 {
 	CScratchDir scratch;
 	scratch.make(QStringList() << "bare/graphics/stuff/model.max");
@@ -105,13 +104,17 @@ TEST(CUTMtledRobustness, aFolderWithoutAProjectRootOffersNothing)
 	QSettings store(scratch.filePath("settings.ini"), QSettings::IniFormat);
 	CEditorSettings settings(&store);
 	CEditorApp app(&settings, ViewportOpenGl);
+	// no project stated: the file names its own, and has none; the reason names the file, the rule and the remedy
 	QString error;
-	EXPECT_FALSE(app.useProject(CProject::discover(scratch.filePath("bare/graphics/stuff/model.max"), QString(), QString()), &error));
-	EXPECT_TRUE(error.contains(".nel")) << error.toStdString();
-	EXPECT_EQ(app.window()->browseMessage()->text(), error);
-	EXPECT_TRUE(app.window()->errorText().contains(".nel"));
+	EXPECT_FALSE(app.openFile(scratch.filePath("bare/graphics/stuff/model.max"), &error));
+	EXPECT_TRUE(error.contains("model.max")) << error.toStdString();
+	EXPECT_TRUE(error.contains("is in no project")) << error.toStdString();
+	EXPECT_TRUE(error.contains("'.nel'")) << error.toStdString();
+	EXPECT_TRUE(error.contains("--root")) << error.toStdString();
+	EXPECT_TRUE(app.window()->errorText().contains("is in no project"));
+	EXPECT_TRUE(app.window()->startText()->text().contains("is in no project"));
 	EXPECT_FALSE(app.documents()->initialised());
-	EXPECT_EQ(app.window()->modelList()->rowCount(), 0);
+	EXPECT_EQ(app.window()->controller()->sceneState(), CSessionController::SceneNone);
 	// nothing is made
 	EXPECT_EQ(scratch.countNelDirectories(), 0);
 }
@@ -152,25 +155,6 @@ TEST(CUTMtledRobustness, aNelCfgWithoutIdentifier)
 	// a .max scene opens
 	OPEN_OR_FAIL(f, "props/street.max");
 	EXPECT_FALSE(f.document()->shapes().empty());
-}
-
-TEST(CUTMtledRobustness, aFolderOfHundredsOfModels)
-{
-	CEditorFixture f;
-	for (int i = 0; i < 600; ++i)
-		writeFile(f.Project.file(QString("crowd/model_%1.obj").arg(i, 3, 10, QChar('0'))), "o nothing\n");
-	f.Project.writeObjModel("crowd/zz_crate.obj");
-	START_OR_FAIL(f);
-	QElapsedTimer timer;
-	timer.start();
-	QString error;
-	ASSERT_TRUE(f.window()->openPath(f.Project.file("crowd"), error)) << error.toStdString();
-	processEvents();
-	EXPECT_LT(timer.elapsed(), 2000) << "listing a folder reads no model";
-	EXPECT_EQ(f.window()->modelList()->rowCount(), 601);
-	EXPECT_TRUE(f.app()->documents()->documents().empty()) << "no model is loaded before it is selected";
-	OPEN_OR_FAIL(f, "crowd/zz_crate.obj");
-	EXPECT_EQ(f.app()->documents()->documents().size(), 1u);
 }
 
 TEST(CUTMtledRobustness, aModelWhoseTexturesAreAllMissing)
@@ -224,7 +208,7 @@ TEST(CUTMtledRobustness, aSidecarThatCannotBeWritten)
 	f.window()->saveAction()->trigger();
 	EXPECT_TRUE(f.active()->isDirty());
 	EXPECT_TRUE(f.window()->errorText().contains("read-only")) << f.window()->errorText().toStdString();
-	EXPECT_EQ(f.window()->modelList()->fileState(model), ModelDirty);
+	EXPECT_TRUE(f.window()->isWindowModified());
 	// writable again: the save goes through
 	ASSERT_TRUE(QFile::setPermissions(sidecar, QFile::ReadOwner | QFile::WriteOwner));
 	f.window()->saveAction()->trigger();
@@ -251,7 +235,7 @@ TEST(CUTMtledRobustness, aSidecarThatIsNotJson)
 	EXPECT_EQ(QFileInfo(model + ".nel.gltf").size(), (qint64)QByteArray("{ \"materials\": [ this is not json").size());
 }
 
-TEST(CUTMtledRobustness, modelsSelectedOneAfterTheOtherWhileTheyOpen)
+TEST(CUTMtledRobustness, filesOpenedOneAfterTheOtherWhileTheyLoad)
 {
 	CEditorFixture f;
 	f.Project.writeObjModel("props/a_crate.obj");
@@ -260,20 +244,25 @@ TEST(CUTMtledRobustness, modelsSelectedOneAfterTheOtherWhileTheyOpen)
 	QDir().mkpath(f.Project.file("props"));
 	ASSERT_TRUE(QFile::copy(QString(MTLED_REPO_SOURCE) + "nel/samples/3d/cluster_viewer/max/street.max", f.Project.file("props/d_street.max")));
 	START_OR_FAIL(f);
-	QString error;
-	ASSERT_TRUE(f.window()->openPath(f.Project.file("props"), error));
-	// one after the other without waiting: the last one is shown, the others open in the background
+	// one after the other without waiting: each replaces the scene that loads, the last one is shown
 	const char *names[] = { "a_crate.obj", "d_street.max", "b_crate.obj", "c_crate.obj", "d_street.max", "a_crate.obj", "c_crate.obj" };
 	for (const char *name : names)
 	{
-		ASSERT_TRUE(f.window()->selectModel(name));
+		QString error;
+		ASSERT_TRUE(f.window()->openFile(f.Project.file(QString("props/") + name), error)) << error.toStdString();
+		EXPECT_EQ(f.controller()->sceneState(), CSessionController::SceneLoading);
 		QApplication::processEvents();
 	}
 	const QString last = f.Project.file("props/c_crate.obj");
 	ASSERT_TRUE(waitUntil([&f, &last]() { return f.active() && f.active()->path() == last; }, 60000));
 	f.settle(500);
 	EXPECT_EQ(f.active()->path(), last);
-	EXPECT_EQ(f.window()->modelList()->fileState(f.Project.file("props/d_street.max")), ModelClean);
+	EXPECT_EQ(f.controller()->sceneState(), CSessionController::SceneOpen);
+	// the loads replaced are gone, none shows up later
+	ASSERT_TRUE(waitUntil([&f]() { return f.app()->documents()->closingCount() == 0; }, 60000));
+	f.settle(200);
+	EXPECT_EQ(f.active()->path(), last);
+	EXPECT_EQ(f.app()->documents()->documents().size(), 1u);
 	EXPECT_FALSE(f.window()->windowTitle().contains("street"));
 }
 
@@ -291,7 +280,7 @@ TEST(CUTMtledRobustness, theWindowClosedWhileAModelLoads)
 			f->app()->documents()->setProbing(false);
 		START_OR_FAIL(*f);
 		QString error;
-		ASSERT_TRUE(f->window()->openPath(f->Project.file(round == 0 ? "props/crate.obj" : "props/street.max"), error));
+		ASSERT_TRUE(f->window()->openFile(f->Project.file(round == 0 ? "props/crate.obj" : "props/street.max"), error)) << error.toStdString();
 		QApplication::processEvents();
 		f->window()->close();
 		f.reset();
@@ -359,7 +348,7 @@ TEST(CUTMtledRobustness, theWindowClosedDuringASlowLoadAndASlowRevert)
 		else
 		{
 			NLMTLDOC::CMaxBackend::setLoadHookForTests(&slowLoadHook);
-			ASSERT_TRUE(f->window()->openPath(street, error)) << error.toStdString();
+			ASSERT_TRUE(f->window()->openFile(street, error)) << error.toStdString();
 		}
 		ASSERT_TRUE(waitUntil([]() { return slowLoadsEntered(1); }, 60000));
 		NLMTLDOC::CMaxBackend::setLoadHookForTests(nullptr);
@@ -370,7 +359,8 @@ TEST(CUTMtledRobustness, theWindowClosedDuringASlowLoadAndASlowRevert)
 		timer.start(5);
 		EXPECT_TRUE(waitUntil([&ticks]() { return ticks >= 5; }, 5000));
 		timer.stop();
-		EXPECT_EQ(f->window()->modelList()->fileState(street), ModelLoading);
+		// an open loads the scene; a revert keeps the scene shown, read-only, until the new load replaces it
+		EXPECT_EQ(f->controller()->sceneState(), round == 1 ? CSessionController::SceneOpen : CSessionController::SceneLoading);
 		EXPECT_TRUE(f->app()->session()->isLoading(street));
 		if (round == 1)
 		{
@@ -410,20 +400,22 @@ TEST(CUTMtledRobustness, aRevertLoadsInTheBackgroundAsAnOpen)
 	ASSERT_TRUE(waitUntil([]() { return slowLoadsEntered(1); }, 60000));
 	NLMTLDOC::CMaxBackend::setLoadHookForTests(nullptr);
 	EXPECT_FALSE(stages.isEmpty());
-	EXPECT_EQ(f.window()->modelList()->fileState(street), ModelLoading);
+	EXPECT_EQ(f.controller()->sceneState(), CSessionController::SceneOpen) << "the scene stays shown while it loads again";
+	EXPECT_TRUE(f.app()->session()->isLoading(street));
 	EXPECT_EQ(f.active(), shown) << "the last load stays shown";
 	releaseSlowLoads();
 	f.settle();
 	EXPECT_EQ(f.active(), shown);
-	EXPECT_EQ(f.window()->modelList()->fileState(street), ModelClean);
+	EXPECT_EQ(f.controller()->sceneState(), CSessionController::SceneOpen);
 	EXPECT_TRUE(f.document()->isLoaded());
-	// a file that does not load any more: the model fails as an open does, and a selection opens it again
+	// a file that does not load any more: the scene fails as an open does, and opening it again loads it
 	QFile file(street);
 	ASSERT_TRUE(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
 	file.write("not a scene");
 	file.close();
 	ASSERT_TRUE(shown->revert(error)) << error.toStdString();
-	ASSERT_TRUE(waitUntil([&f, &street]() { return f.window()->modelList()->fileState(street) == ModelFailed; }, 60000));
+	ASSERT_TRUE(waitUntil([&f]() { return f.controller()->sceneState() == CSessionController::SceneFailed; }, 60000));
+	EXPECT_EQ(f.controller()->scenePath(), street);
 	EXPECT_EQ(f.active(), nullptr);
 	EXPECT_EQ(f.app()->session()->document(street), nullptr);
 	EXPECT_TRUE(f.window()->errorText().contains("street.max")) << f.window()->errorText().toStdString();
@@ -463,7 +455,7 @@ TEST(CUTMtledRobustness, aSceneLoadsWhileTheWindowStaysAlive)
 	ASSERT_TRUE(f.open(NLMTLCORPUS::Character, error)) << error.toStdString();
 	timer.stop();
 	EXPECT_TRUE(sawLoading);
-	EXPECT_TRUE(f.window()->modelList()->fileState(f.Project.file(NLMTLCORPUS::Character)) == ModelClean);
+	EXPECT_EQ(f.controller()->sceneState(), CSessionController::SceneOpen);
 	EXPECT_GT(ticks, 3) << "the window's events ran while the scene loaded";
 	EXPECT_TRUE(stage.contains("building")) << stage.toStdString();
 	EXPECT_TRUE(f.document()->isLoaded());

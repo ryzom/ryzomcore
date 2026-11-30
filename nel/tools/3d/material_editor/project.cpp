@@ -1,6 +1,7 @@
 /**
  * \file project.cpp
- * \brief The project the editor works in: its root and its graphics folder.
+ * \brief The project the editor works in: its root and its graphics folder, found from the file that
+ * is opened, or stated on the command line.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -31,11 +32,10 @@
 
 namespace {
 
-/// The rule and the two ways out, for every message about a missing root.
-const char *s_RootRule = "The project root is the nearest folder that contains a '.nel' folder, searched upward from "
-                         "--root, else from the opened file or folder, else from the current directory. Start the "
-                         "editor inside a project, pass --root <project folder>, or pass --graphics <graphics folder> "
-                         "for a graphics folder outside a project.";
+/// The rule and the ways out, for every message about a file without a project.
+const char *s_RootRule = "The project root of a file is the nearest folder above it that holds a '.nel' folder, and the models of the project "
+                         "lie in its graphics folder '<root>/graphics'. Open a file of a project's graphics folder, or start the editor with "
+                         "--root <project folder> or --graphics <graphics folder> for a layout without '.nel'.";
 
 Qt::CaseSensitivity pathCase()
 {
@@ -63,6 +63,11 @@ bool insideFolder(const QString &folder, const QString &path, QString &relative)
 		return false;
 	relative = normalised.mid(prefix.size());
 	return true;
+}
+
+QString native(const QString &path)
+{
+	return QDir::toNativeSeparators(path);
 }
 
 } // namespace
@@ -110,63 +115,95 @@ QString CProject::findRoot(const QString &start, const SFileSystem &fileSystem)
 	}
 }
 
-CProject CProject::discover(const QString &openPath, const QString &rootOption, const QString &graphicsOption)
+CProject CProject::ofFile(const QString &file)
 {
-	return discover(openPath, rootOption, graphicsOption, realFileSystem());
+	return ofFile(file, realFileSystem());
 }
 
-CProject CProject::discover(const QString &openPath, const QString &rootOption, const QString &graphicsOption, const SFileSystem &fileSystem)
+CProject CProject::ofFile(const QString &file, const SFileSystem &fileSystem)
+{
+	CProject project;
+	project.m_FoundFrom = normalisePath(QDir(fileSystem.CurrentDirectory).absoluteFilePath(file));
+	const QString shown = native(project.m_FoundFrom);
+	if (file.isEmpty() || !fileSystem.Exists(project.m_FoundFrom))
+	{
+		project.m_Problem = QString("'%1' does not exist.").arg(shown);
+		return project;
+	}
+	const QString root = findRoot(project.m_FoundFrom, fileSystem);
+	if (root.isEmpty())
+	{
+		project.m_Problem = QString("'%1' is in no project: no folder above it holds a '.nel' folder. %2").arg(shown, s_RootRule);
+		return project;
+	}
+	const QString graphics = graphicsOfRoot(root);
+	QString relative;
+	if (!insideFolder(graphics, project.m_FoundFrom, relative))
+	{
+		project.m_Root = root;
+		project.m_Problem = QString("'%1' is in the project '%2' (the folder above it that holds '.nel'), but not in its graphics folder '%3'%4: the "
+		                            "editor opens the models of a project's graphics folder. %5")
+		                        .arg(shown, native(root), native(graphics), fileSystem.IsDirectory(graphics) ? QString() : QString(", which does not exist"),
+		                            s_RootRule);
+		return project;
+	}
+	project.m_Root = root;
+	project.m_Graphics = graphics;
+	return project;
+}
+
+CProject CProject::stated(const QString &rootOption, const QString &graphicsOption)
+{
+	return stated(rootOption, graphicsOption, realFileSystem());
+}
+
+CProject CProject::stated(const QString &rootOption, const QString &graphicsOption, const SFileSystem &fileSystem)
 {
 	const auto absolute = [&fileSystem](const QString &path) { return normalisePath(QDir(fileSystem.CurrentDirectory).absoluteFilePath(path)); };
 	CProject project;
-	QString startOption;
-	if (!rootOption.isEmpty())
+	project.m_Stated = true;
+	if (rootOption.isEmpty() && graphicsOption.isEmpty())
 	{
-		project.m_SearchStart = absolute(rootOption);
-		startOption = "--root";
-	}
-	else if (!openPath.isEmpty())
-	{
-		project.m_SearchStart = absolute(openPath);
-		startOption = "the opened path";
-	}
-	else
-	{
-		project.m_SearchStart = absolute(fileSystem.CurrentDirectory);
-		startOption = "the current directory";
-	}
-
-	if (!fileSystem.Exists(project.m_SearchStart))
-	{
-		project.m_Problem = QString("'%1' (%2) does not exist. %3").arg(project.m_SearchStart, startOption, s_RootRule);
+		project.m_Problem = "No project is stated: give --root <project folder> or --graphics <graphics folder>.";
 		return project;
 	}
-	project.m_Root = findRoot(project.m_SearchStart, fileSystem);
-
+	if (!rootOption.isEmpty())
+	{
+		const QString start = absolute(rootOption);
+		if (!fileSystem.Exists(start))
+		{
+			project.m_Problem = QString("The folder '%1' given with --root does not exist.").arg(native(start));
+			return project;
+		}
+		project.m_Root = findRoot(start, fileSystem);
+		if (project.m_Root.isEmpty() && graphicsOption.isEmpty())
+		{
+			project.m_Problem = QString("No folder from '%1' (--root) upward holds a '.nel' folder: the project root is the folder that holds '.nel'. Pass "
+			                            "the project folder with --root, or the graphics folder with --graphics for a layout without '.nel'.")
+			                        .arg(native(start));
+			return project;
+		}
+	}
 	if (!graphicsOption.isEmpty())
 	{
 		project.m_Graphics = absolute(graphicsOption);
 		if (!fileSystem.IsDirectory(project.m_Graphics))
 		{
-			project.m_Problem = QString("The graphics folder '%1' given with --graphics is not a folder.").arg(project.m_Graphics);
+			project.m_Problem = QString("The graphics folder '%1' given with --graphics is not a folder.").arg(native(project.m_Graphics));
 			project.m_Graphics.clear();
+			return project;
 		}
+		// the project the graphics folder lies in, for its build workspace; none for a bare checkout
+		if (rootOption.isEmpty())
+			project.m_Root = findRoot(project.m_Graphics, fileSystem);
 		return project;
 	}
-
-	if (project.m_Root.isEmpty())
-	{
-		project.m_Problem = QString("No project root above '%1': no folder from there upward contains a '.nel' folder. %2")
-		                        .arg(project.m_SearchStart, s_RootRule);
-		return project;
-	}
-
 	project.m_Graphics = graphicsOfRoot(project.m_Root);
 	if (!fileSystem.IsDirectory(project.m_Graphics))
 	{
-		project.m_Problem = QString("The project root '%1' has no graphics folder: '%2' does not exist. Check out the graphics "
-		                            "into it, or pass --graphics <graphics folder>.")
-		                        .arg(project.m_Root, project.m_Graphics);
+		project.m_Problem = QString("The project root '%1' has no graphics folder: '%2' does not exist. Check out the graphics into it, or pass "
+		                            "--graphics <graphics folder>.")
+		                        .arg(native(project.m_Root), native(project.m_Graphics));
 		project.m_Graphics.clear();
 	}
 	return project;
@@ -199,8 +236,31 @@ CProject CProject::forFolders(const QString &root, const QString &graphics)
 	CProject project;
 	project.m_Root = normalisePath(root);
 	project.m_Graphics = normalisePath(graphics);
-	project.m_SearchStart = project.m_Root.isEmpty() ? project.m_Graphics : project.m_Root;
 	return project;
+}
+
+bool CProject::sameAs(const CProject &other) const
+{
+	return m_Root.compare(other.m_Root, pathCase()) == 0 && m_Graphics.compare(other.m_Graphics, pathCase()) == 0;
+}
+
+bool CProject::admits(const QString &file, QString &reason) const
+{
+	if (!isValid())
+	{
+		reason = m_Problem.isEmpty() ? QString("There is no project to open '%1' in.").arg(native(file)) : m_Problem;
+		return false;
+	}
+	if (containsPath(file))
+		return true;
+	if (m_Stated)
+		reason = QString("'%1' is outside the graphics folder '%2' that --root or --graphics state for this run: every file the editor opens in "
+		                 "this run lies there. Start the editor without --root and --graphics to open the files of other projects (the project of "
+		                 "a file is then found from it).")
+		             .arg(native(normalisePath(file)), native(m_Graphics));
+	else
+		reason = QString("'%1' is outside the graphics folder '%2' of the project.").arg(native(normalisePath(file)), native(m_Graphics));
+	return false;
 }
 
 bool CProject::containsPath(const QString &path) const
@@ -212,4 +272,14 @@ bool CProject::containsPath(const QString &path) const
 QString CProject::relativePath(const QString &path) const
 {
 	return relativeTo(m_Graphics, path);
+}
+
+QString CProject::displayPath(const QString &path) const
+{
+	QString relative;
+	if (insideFolder(m_Graphics, path, relative) && !relative.isEmpty())
+		return native(relative);
+	if (insideFolder(m_Root, path, relative) && !relative.isEmpty())
+		return native(relative);
+	return native(path);
 }

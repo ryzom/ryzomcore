@@ -427,7 +427,7 @@ void methodSelect(CEditorCtrl &ctrl, CCtrlCall &call)
 		return;
 	if (!ctrl.controller() || ctrl.controller()->activeDocument() != document)
 	{
-		call.fail("the model is not the shown one: doc.activate shows it, then a material of it can be selected");
+		call.fail("the model is not the scene: doc.open opens it in place of the scene, then a material of it can be selected");
 		return;
 	}
 	if (call.getArgs().get("material").isNull() && argText(call, "name").isEmpty())

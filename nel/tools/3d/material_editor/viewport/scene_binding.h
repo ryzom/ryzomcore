@@ -49,6 +49,7 @@
 class CViewportCore;
 
 namespace NLMISC {
+class CAABBox;
 class CBitmap;
 }
 
@@ -111,9 +112,23 @@ public:
 	/// The nodes shown, with their names (the preview finds the receivers' nodes by name).
 	std::vector<std::pair<quint32, QString>> shownNodes() const;
 
+	/// What a colour of a pick frame stands for: a material index of a node.
+	struct SPickCode
+	{
+		quint32 Node = 0;
+		uint Index = 0;
+		TMaterialId Material = 0;
+	};
+
 	/// The material drawn at a pixel of the view (device pixels, top row 0); 0 for the background, a
 	/// shape without a document material, or a view without a driver.
 	TMaterialId pick(int x, int y);
+	/// What is drawn at every pixel of the view, from one drawing: the code of each pixel, row by row from the
+	/// top (0 for the background, else codes[code - 1]); false without a driver. A drag over the view looks
+	/// the cursor up in it without drawing again.
+	bool pickMap(std::vector<quint32> &pixels, uint &width, uint &height, std::vector<SPickCode> &codes);
+	/// The box the nodes are drawn in (world space); false when none of them is shown.
+	bool boundsOfNodes(const QVector<quint32> &nodes, NLMISC::CAABBox &box) const;
 	/// What is drawn at a pixel: the node (SPreviewNode::Id), its material index there and the document's
 	/// material of that index (0 when none); false for the background, a hidden node and a view without a
 	/// driver. A pick on a face of a Multi/Sub-Object node gives the node and the sub-material of the face.
@@ -135,8 +150,13 @@ public:
 	/// Flashes nodes for a moment, every material of them (when the highlight is on): the highlight of a
 	/// selection of nodes. A flash of a material or of other nodes ends it.
 	void flashNodes(const QVector<quint32> &nodes);
-	bool isFlashingNodes() const { return !m_FlashNodes.isEmpty(); }
+	bool isFlashingNodes() const { return !m_FlashNodes.isEmpty() && !m_HeldHighlight; }
 	const QVector<quint32> &flashedNodes() const { return m_FlashNodes; }
+	/// Highlights nodes steadily until clearHeldHighlight (the target of a drag over the view), whatever the
+	/// highlight of the selection is; it ends a flash.
+	void setHeldHighlight(const QVector<quint32> &nodes);
+	void clearHeldHighlight();
+	bool isHighlightHeld() const { return m_HeldHighlight; }
 
 	void setTextureSet(uint index);
 	uint textureSet() const { return m_TextureSet; }
@@ -194,13 +214,6 @@ private:
 		double End = 0.0;
 	};
 
-	/// What a colour of a pick frame stands for: a material index of a node.
-	struct SPickCode
-	{
-		quint32 Node = 0;
-		uint Index = 0;
-		TMaterialId Material = 0;
-	};
 	/// A material index of an instance a flash of nodes tints, and its material when the flash began.
 	struct SFlashPlace
 	{
@@ -229,6 +242,12 @@ private:
 	void onMaterialChanged(TMaterialId id);
 	void onNodesRebuilt(const QVector<quint32> &nodes);
 	void stopFlash();
+	/// The animations of the nodes a flash tints hold still while it lasts: an animated material of the
+	/// instance writes all its values when its animation moves, which would take the tint away.
+	void holdFlashedAnimations();
+	void releaseHeldAnimations();
+	/// The nodes that show a material (a flash of a material).
+	QVector<quint32> nodesShowing(TMaterialId id) const;
 	/// Takes the animations of the nodes that have none yet and binds those that are not bound.
 	void setupAnimations();
 	void releaseAnimations();
@@ -258,6 +277,10 @@ private:
 	QVector<quint32> m_FlashNodes;
 	std::vector<SFlashPlace> m_FlashPlaces;
 	QElapsedTimer m_NodeFlashClock;
+	/// The flash of nodes is the steady highlight of setHeldHighlight.
+	bool m_HeldHighlight = false;
+	/// The nodes whose animation holds still for a flash (their mixers' weight is 0).
+	std::set<quint32> m_HeldAnimations;
 	std::set<quint32> m_HiddenNodes;
 
 	bool m_Playing = false;

@@ -140,7 +140,7 @@ void reviewWindow(int width, int height)
 	session.addDocument(document);
 	CMainWindow window(&settings, ViewportOpenGl);
 	window.setSession(&session);
-	window.setProject(CProject::discover(scratch.filePath("project"), QString(), QString()));
+	window.setProject(CProject::stated(scratch.filePath("project"), QString()));
 	window.resize(width, height);
 	window.show();
 	processEvents();
@@ -164,7 +164,7 @@ void reviewWindow(int width, int height)
 #endif
 
 	QString message;
-	ASSERT_TRUE(window.openPath(scratch.filePath("project/graphics/stuff/decors/house.max"), message)) << message.toStdString();
+	ASSERT_TRUE(window.openFile(scratch.filePath("project/graphics/stuff/decors/house.max"), message)) << message.toStdString();
 	processEvents(6);
 	ASSERT_EQ(window.controller()->activeDocument(), (IEditorDocument *)document);
 	CSessionController *controller = window.controller();

@@ -257,9 +257,20 @@ bool CViewportCore::render(bool swap)
 			m_Scene->setLightGroupColor(group, m_LightGroupColors[group]);
 		m_Driver->clearBuffers(m_Options.Background);
 		m_Scene->animate(m_AnimationTime);
-		m_Scene->render();
 		if (m_Options.Grid)
+		{
+			// the grid after the opaque part, against its depth, and before the transparent one: a surface that
+			// blends and writes no depth is drawn over the grid behind it, as over the rest of the scene
+			m_Scene->beginPartRender();
+			m_Scene->renderPart(NL3D::UScene::RenderOpaque);
 			drawGrid();
+			m_Scene->renderPart((NL3D::UScene::TRenderPart)(NL3D::UScene::RenderTransparent | NL3D::UScene::RenderFlare));
+			m_Scene->endPartRender();
+		}
+		else
+		{
+			m_Scene->render();
+		}
 		releaseRetiredShapes();
 		updateLightingReport();
 		drawn = true;
@@ -574,9 +585,17 @@ void CViewportCore::frameBox(const NLMISC::CAABBox &box)
 
 bool CViewportCore::sceneBounds(NLMISC::CAABBox &box) const
 {
+	return instanceBounds(instanceIds(), box);
+}
+
+bool CViewportCore::instanceBounds(const std::vector<uint32> &ids, NLMISC::CAABBox &box) const
+{
 	bool any = false;
-	for (std::map<uint32, SInstance>::const_iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
+	for (uint32 id : ids)
 	{
+		std::map<uint32, SInstance>::const_iterator it = m_Instances.find(id);
+		if (it == m_Instances.end())
+			continue;
 		NLMISC::CAABBox local;
 		// a multi LOD mesh is drawn at its first level (see s_LoadBalancingGroup): its box, not the
 		// one of every level

@@ -160,7 +160,6 @@ void CSceneBinding::setDocument(IEditorDocument *document)
 		connect(document, &QObject::destroyed, this, [this]() {
 			m_Document = nullptr;
 			unload();
-			m_Core->setTestObjectVisible(true);
 			emit documentShown(nullptr);
 		});
 	}
@@ -175,6 +174,8 @@ void CSceneBinding::unload()
 	// the places hold materials of the instances that go
 	m_FlashNodes.clear();
 	m_FlashPlaces.clear();
+	m_HeldHighlight = false;
+	m_HeldAnimations.clear();
 	m_Nodes.clear();
 	m_Built.clear();
 	m_BuiltLightmap.clear();
@@ -189,7 +190,7 @@ void CSceneBinding::load()
 	unload();
 	if (!m_Document)
 	{
-		m_Core->setTestObjectVisible(true);
+		// no scene: the view is empty (the window shows its start page instead)
 		emit animationAvailable(false);
 		emit documentShown(nullptr);
 		return;
@@ -615,6 +616,40 @@ bool CSceneBinding::pickPlace(int x, int y, quint32 &node, uint &index, TMateria
 	return true;
 }
 
+bool CSceneBinding::pickMap(std::vector<quint32> &pixels, uint &width, uint &height, std::vector<SPickCode> &codes)
+{
+	pixels.clear();
+	width = height = 0;
+	NLMISC::CBitmap frame;
+	if (!m_Core->isReady() || !drawPickFrame(frame, codes))
+		return false;
+	width = frame.getWidth();
+	height = frame.getHeight();
+	pixels.resize((size_t)width * height, 0);
+	for (uint32 y = 0; y < height; ++y)
+	{
+		for (uint32 x = 0; x < width; ++x)
+		{
+			const NLMISC::CRGBA pixel = frame.getPixelColor((sint)x, (sint)y);
+			const uint32 code = (uint32)pixel.R | ((uint32)pixel.G << 8) | ((uint32)pixel.B << 16);
+			pixels[(size_t)y * width + x] = code >= 1 && code <= codes.size() ? code : 0;
+		}
+	}
+	return true;
+}
+
+bool CSceneBinding::boundsOfNodes(const QVector<quint32> &nodes, NLMISC::CAABBox &box) const
+{
+	std::vector<uint32> instances;
+	for (quint32 id : nodes)
+	{
+		std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.find(id);
+		if (it != m_Nodes.end() && !m_HiddenNodes.count(id))
+			instances.push_back(it->second.shown());
+	}
+	return m_Core->instanceBounds(instances, box);
+}
+
 std::vector<TMaterialId> CSceneBinding::pickAll()
 {
 	std::vector<TMaterialId> result;
@@ -718,6 +753,62 @@ void CSceneBinding::flash(TMaterialId id)
 		return;
 	m_Flash = id;
 	m_FlashClock.start();
+	holdFlashedAnimations();
+}
+
+QVector<quint32> CSceneBinding::nodesShowing(TMaterialId id) const
+{
+	QVector<quint32> nodes;
+	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+	{
+		if (std::find(it->second.Materials.begin(), it->second.Materials.end(), id) != it->second.Materials.end())
+			nodes.append(it->first);
+	}
+	return nodes;
+}
+
+void CSceneBinding::holdFlashedAnimations()
+{
+	// the animation of a flashed node waits while the flash lasts: its mixer at weight 0 evaluates nothing,
+	// so the animated materials of the instance do not write their values over the tint
+	releaseHeldAnimations();
+	const QVector<quint32> nodes = m_Flash != 0 ? nodesShowing(m_Flash) : m_FlashNodes;
+	for (quint32 node : nodes)
+	{
+		SAnimation *entry = animationOf(node);
+		if (!entry || !entry->Mixer)
+			continue;
+		entry->Mixer->setSlotWeight(0, 0.f);
+		m_HeldAnimations.insert(node);
+	}
+}
+
+void CSceneBinding::releaseHeldAnimations()
+{
+	for (quint32 node : m_HeldAnimations)
+	{
+		SAnimation *entry = animationOf(node);
+		if (entry && entry->Mixer)
+			entry->Mixer->setSlotWeight(0, 1.f);
+	}
+	m_HeldAnimations.clear();
+}
+
+void CSceneBinding::setHeldHighlight(const QVector<quint32> &nodes)
+{
+	const bool highlight = m_HighlightEnabled;
+	// the target of a drag shows whatever the highlight of the selection is
+	m_HighlightEnabled = true;
+	flashNodes(nodes);
+	m_HighlightEnabled = highlight;
+	m_HeldHighlight = !m_FlashNodes.isEmpty();
+}
+
+void CSceneBinding::clearHeldHighlight()
+{
+	if (!m_HeldHighlight)
+		return;
+	stopNodeFlash();
 }
 
 void CSceneBinding::flashNodes(const QVector<quint32> &nodes)
@@ -747,13 +838,18 @@ void CSceneBinding::flashNodes(const QVector<quint32> &nodes)
 		}
 	}
 	if (!m_FlashNodes.isEmpty())
+	{
 		m_NodeFlashClock.start();
+		holdFlashedAnimations();
+	}
 }
 
 void CSceneBinding::stopNodeFlash()
 {
+	m_HeldHighlight = false;
 	if (m_FlashNodes.isEmpty() && m_FlashPlaces.empty())
 		return;
+	releaseHeldAnimations();
 	m_FlashNodes.clear();
 	// the document's materials as they are built now (an edit during the flash included), the others as
 	// they were
@@ -780,6 +876,7 @@ void CSceneBinding::stopFlash()
 {
 	if (m_Flash == 0)
 		return;
+	releaseHeldAnimations();
 	const TMaterialId id = m_Flash;
 	m_Flash = 0;
 	if (m_Built.contains(id))
@@ -820,13 +917,14 @@ void CSceneBinding::beforeFrame()
 	if (!m_FlashNodes.isEmpty())
 	{
 		const qint64 elapsed = m_NodeFlashClock.elapsed();
-		if (elapsed >= FlashDuration)
+		if (elapsed >= FlashDuration && !m_HeldHighlight)
 		{
 			stopNodeFlash();
 		}
 		else
 		{
-			const float t = sinf((float)NLMISC::Pi * (float)elapsed / (float)FlashDuration);
+			// up and down once, or held at the middle for the target of a drag
+			const float t = m_HeldHighlight ? 0.7f : sinf((float)NLMISC::Pi * (float)elapsed / (float)FlashDuration);
 			for (const SFlashPlace &place : m_FlashPlaces)
 			{
 				NL3D::CMeshBaseInstance *instance = meshInstance(place.Instance);
@@ -916,6 +1014,9 @@ void CSceneBinding::bindAnimation(SAnimation &entry)
 	// the view placed it with)
 	handle.getObjectPtr()->registerToChannelMixer(entry.Mixer, "");
 	entry.Mixer->setSlotAnimation(0, entry.AnimationId);
+	// a node that a flash tints waits until it ends
+	if (m_HeldAnimations.count(entry.Node))
+		entry.Mixer->setSlotWeight(0, 0.f);
 	entry.Instance = shown;
 	++m_AnimationBinds;
 }

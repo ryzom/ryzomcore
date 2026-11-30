@@ -41,6 +41,8 @@
 #include <nel/3d/material.h>
 #include <nel/3d/mesh.h>
 
+#include <algorithm>
+
 namespace {
 
 QString fromStd(const std::string &text)
@@ -106,6 +108,26 @@ private:
 	TMaterialId m_Material;
 	QVector<CMemoryDocument::SChange> m_Changes;
 	quint64 m_Interaction;
+};
+
+/// One assignment of a memory document: the materials of nodes before and after.
+class CMemoryAssignCommand : public QUndoCommand
+{
+public:
+	CMemoryAssignCommand(CMemoryDocument *document, const QString &text, const QMap<quint32, TMaterialId> &before, const QMap<quint32, TMaterialId> &after)
+	    : QUndoCommand(text)
+	    , m_Document(document)
+	    , m_Before(before)
+	    , m_After(after)
+	{
+	}
+	void redo() override { m_Document->applyAssignment(m_After); }
+	void undo() override { m_Document->applyAssignment(m_Before); }
+
+private:
+	CMemoryDocument *m_Document;
+	QMap<quint32, TMaterialId> m_Before;
+	QMap<quint32, TMaterialId> m_After;
 };
 
 QVector<CMemoryDocument::SChange> toChanges(const NLMTL::CMaterialParams &params, const std::vector<NLMTL::CParamChange> &list)
@@ -558,6 +580,32 @@ QVector<TMaterialId> CMemoryMaterialList::topLevel() const
 	return m_Document->m_TopLevel;
 }
 
+QVector<TMaterialId> CMemoryMaterialList::allMaterials() const
+{
+	QVector<TMaterialId> all = IMaterialList::allMaterials();
+	for (TMaterialId id : m_Document->m_Held)
+	{
+		if (!all.contains(id))
+			all.append(id);
+	}
+	return all;
+}
+
+bool CMemoryMaterialList::isOnNode(TMaterialId id) const
+{
+	return topLevel().contains(id);
+}
+
+QString CMemoryMaterialList::useText(TMaterialId id) const
+{
+	if (m_Document->m_Holders.contains(id))
+		return QString("not on a node: held by %1").arg(m_Document->m_Holders.value(id));
+	int nodes = 0;
+	for (const NLMTLDOC::SSceneNode &node : m_Document->m_SceneNodes)
+		nodes += node.Material == id ? 1 : 0;
+	return nodes > 0 ? QString("on %1 %2").arg(nodes).arg(nodes == 1 ? QString("node") : QString("nodes")) : QString();
+}
+
 bool CMemoryMaterialList::entry(TMaterialId id, SMaterialEntry &out) const
 {
 	const CMemoryDocument::SMaterial *material = m_Document->material(id);
@@ -676,6 +724,7 @@ CMemoryDocument::CMemoryDocument(const QString &path, QObject *parent)
     , m_Path(path)
 {
 	m_List = new CMemoryMaterialList(this);
+	m_Scene = new CMemoryScene(this);
 	m_UndoStack = new QUndoStack(this);
 }
 
@@ -791,7 +840,7 @@ bool CMemoryDocument::setGraphicsFolder(const QString &graphics, const QStringLi
 	return true;
 }
 
-quint32 CMemoryDocument::addNode(const QString &name, NL3D::IShape *shape, const NLMISC::CMatrix &matrix, const std::vector<TMaterialId> &materials)
+quint32 CMemoryDocument::addNode(const QString &name, NL3D::IShape *shape, const NLMISC::CMatrix &matrix, const std::vector<TMaterialId> &materials, quint32 parent)
 {
 	const quint32 id = m_NextNode++;
 	SNode &node = m_Nodes[id];
@@ -800,7 +849,212 @@ quint32 CMemoryDocument::addNode(const QString &name, NL3D::IShape *shape, const
 	node.Node.Shape = shape;
 	node.Node.Matrix = matrix;
 	node.Node.Materials = materials;
+	// the mesh node of the scene: its material, or the Multi/Sub-Object its materials are the slots of
+	NLMTLDOC::SSceneNode &scene = m_SceneNodes[id];
+	scene.Id = id;
+	scene.Parent = parent;
+	scene.Name = name;
+	scene.Kind = NLMTLDOC::SceneNodeMesh;
+	scene.ClassName = "Editable Mesh";
+	scene.Export = NLMTLDOC::ExportShape;
+	scene.ExportText = "a shape";
+	scene.TakesMaterial = true;
+	scene.ShapeProcess = true;
+	scene.Shapes.push_back((int)id - 1);
+	TMaterialId shown = materials.empty() ? 0 : materials.front();
+	bool same = true;
+	for (TMaterialId material : materials)
+		same = same && material == shown;
+	const SMaterial *first = material(shown);
+	if (!same && first && first->Entry.Parent != 0)
+		shown = first->Entry.Parent;
+	scene.Material = (NLMTLDOC::TNodeId)shown;
+	if (parent != 0 && m_SceneNodes.contains(parent))
+		m_SceneNodes[parent].Children.push_back(id);
+	else
+		m_SceneTop.push_back(id);
 	return id;
+}
+
+quint32 CMemoryDocument::addSceneNode(const QString &name, NLMTLDOC::TSceneNodeKind kind, quint32 parent)
+{
+	const quint32 id = m_NextNode++;
+	NLMTLDOC::SSceneNode &scene = m_SceneNodes[id];
+	scene.Id = id;
+	scene.Parent = parent;
+	scene.Name = name;
+	scene.Kind = kind;
+	scene.ClassName = kind == NLMTLDOC::SceneNodeBone ? QString("Bone") : (kind == NLMTLDOC::SceneNodeLight ? QString("Omni") : QString("Dummy"));
+	scene.ExportText = kind == NLMTLDOC::SceneNodeBone ? QString("a part of a skeleton") : QString("not exported: no shape builder for it");
+	scene.Export = kind == NLMTLDOC::SceneNodeBone ? NLMTLDOC::ExportSkeleton : NLMTLDOC::ExportNone;
+	scene.TakesMaterial = false;
+	scene.MaterialUnavailable = QString("a %1 draws nothing and takes no material").arg(kind == NLMTLDOC::SceneNodeBone ? "bone" : "helper");
+	if (parent != 0 && m_SceneNodes.contains(parent))
+		m_SceneNodes[parent].Children.push_back(id);
+	else
+		m_SceneTop.push_back(id);
+	return id;
+}
+
+TMaterialId CMemoryDocument::addHeldMaterial(const NLMTL::CMaterialParams &params, const QString &holder)
+{
+	const TMaterialId id = newMaterial(params, 0, -1);
+	m_Held.append(id);
+	m_Holders.insert(id, holder);
+	emit m_List->listChanged();
+	return id;
+}
+
+void CMemoryDocument::applyAssignment(const QMap<quint32, TMaterialId> &materials)
+{
+	QList<quint32> changed;
+	QVector<quint32> rebuilt;
+	for (QMap<quint32, TMaterialId>::const_iterator it = materials.constBegin(); it != materials.constEnd(); ++it)
+	{
+		if (!m_SceneNodes.contains(it.key()))
+			continue;
+		m_SceneNodes[it.key()].Material = (NLMTLDOC::TNodeId)it.value();
+		changed.append(it.key());
+		// the shape shows the material at each of its indices (a Multi/Sub-Object its slots, wrapping)
+		if (m_Nodes.contains(it.key()))
+		{
+			std::vector<TMaterialId> &indices = m_Nodes[it.key()].Node.Materials;
+			const SMaterial *entry = material(it.value());
+			for (size_t i = 0; i < indices.size(); ++i)
+			{
+				if (entry && entry->Entry.Kind == SMaterialEntry::KindMultiSub && !entry->Slots.isEmpty())
+					indices[i] = entry->Slots[(int)(i % entry->Slots.size())].Material;
+				else
+					indices[i] = it.value();
+			}
+			rebuilt.append(it.key());
+		}
+	}
+	if (!rebuilt.isEmpty())
+		emit nodesRebuilt(rebuilt);
+	emit m_Scene->assignmentChanged(changed);
+}
+
+// ---------------------------------------------------------------------------------------------
+// CMemoryScene
+
+CMemoryScene::CMemoryScene(CMemoryDocument *document)
+    : IEditorScene(document)
+    , m_Document(document)
+{
+}
+
+std::vector<quint32> CMemoryScene::topLevel() const
+{
+	return m_Document->m_SceneTop;
+}
+
+std::vector<quint32> CMemoryScene::nodeIds() const
+{
+	std::vector<quint32> ids;
+	for (QMap<quint32, NLMTLDOC::SSceneNode>::const_iterator it = m_Document->m_SceneNodes.constBegin(); it != m_Document->m_SceneNodes.constEnd(); ++it)
+		ids.push_back(it.key());
+	return ids;
+}
+
+const NLMTLDOC::SSceneNode *CMemoryScene::node(quint32 id) const
+{
+	QMap<quint32, NLMTLDOC::SSceneNode>::const_iterator it = m_Document->m_SceneNodes.constFind(id);
+	return it == m_Document->m_SceneNodes.constEnd() ? nullptr : &it.value();
+}
+
+void CMemoryScene::selectNodes(const std::vector<quint32> &nodes, TMaterialId material)
+{
+	std::vector<quint32> selection;
+	for (quint32 id : nodes)
+	{
+		if (node(id) && std::find(selection.begin(), selection.end(), id) == selection.end())
+			selection.push_back(id);
+	}
+	TMaterialId current = m_Current;
+	if (material != 0)
+		current = material;
+	else
+	{
+		for (quint32 id : selection)
+		{
+			if (node(id)->Material != 0)
+			{
+				current = node(id)->Material;
+				break;
+			}
+		}
+	}
+	const bool selectionChanges = selection != m_Selection;
+	const bool currentChanges = current != m_Current;
+	m_Selection = selection;
+	m_Current = current;
+	if (selectionChanges)
+		emit selectionChanged();
+	if (currentChanges)
+		emit currentMaterialChanged(current);
+}
+
+void CMemoryScene::setCurrentMaterial(TMaterialId id)
+{
+	if (id == m_Current)
+		return;
+	m_Current = id;
+	emit currentMaterialChanged(id);
+}
+
+bool CMemoryScene::canAssign(quint32 id, int primitive, TMaterialId material, QString &reason) const
+{
+	Q_UNUSED(primitive);
+	++m_AssignChecks;
+	const NLMTLDOC::SSceneNode *n = node(id);
+	SMaterialEntry entry;
+	if (!n)
+		reason = "There is no such node.";
+	else if (!n->TakesMaterial)
+		reason = n->MaterialUnavailable;
+	else if (material != 0 && !m_Document->materials()->entry(material, entry))
+		reason = "There is no such material.";
+	else if (!m_Document->m_AssignRefusal.isEmpty())
+		reason = m_Document->m_AssignRefusal;
+	else
+		return true;
+	return false;
+}
+
+bool CMemoryScene::assign(const std::vector<quint32> &nodes, TMaterialId material, int primitive, QString &error)
+{
+	QMap<quint32, TMaterialId> before, after;
+	QStringList names;
+	for (quint32 id : nodes)
+	{
+		if (!canAssign(id, primitive, material, error))
+			return false;
+		before.insert(id, node(id)->Material);
+		after.insert(id, material);
+		names << node(id)->Name;
+	}
+	if (before == after)
+		return true;
+	SMaterialEntry entry;
+	m_Document->materials()->entry(material, entry);
+	const QString text = material != 0 ? QString("Assign '%1' to %2").arg(entry.Name, names.join(", ")) : QString("Remove the material of %1").arg(names.join(", "));
+	m_Document->undoStack()->push(new CMemoryAssignCommand(m_Document, text, before, after));
+	return true;
+}
+
+QVector<quint32> CMemoryScene::viewNodes(quint32 id, bool lods) const
+{
+	Q_UNUSED(lods);
+	QVector<quint32> views;
+	if (m_Document->m_Nodes.contains(id))
+		views.append(id);
+	return views;
+}
+
+quint32 CMemoryScene::nodeOfViewNode(quint32 viewNode) const
+{
+	return m_Document->m_Nodes.contains(viewNode) ? viewNode : 0;
 }
 
 void CMemoryDocument::simulateDiskChange(bool changed)

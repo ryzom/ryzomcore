@@ -30,8 +30,10 @@
 #include <QFont>
 #include <QImage>
 #include <QListView>
+#include <QSettings>
 #include <QUndoStack>
 
+#include "editor_settings.h"
 #include "viewport/hidden_window.h"
 #include "review_support.h"
 #include "test_events.h"
@@ -590,12 +592,13 @@ TEST(CUTMtledScene, panelsWithDrawnSamples)
 		QFont font = QApplication::font();
 		font.setPointSizeF(font.pointSizeF() * scale);
 
-		CMaterialsPanel grid;
+		QSettings store(scratch.filePath(QString("panel_%1.ini").arg(percent)), QSettings::IniFormat);
+		CEditorSettings settings(&store);
+		CMaterialsPanel grid(&settings);
 		grid.setFont(font);
-		CMaterialGridModel model(&cache);
-		grid.setModel(&model);
+		grid.setSamples(&cache);
 		grid.setSampleSize(qRound(64 * scale));
-		model.setList(document->materials());
+		grid.setList(document->materials());
 		grid.resize(qRound(300 * scale), qRound(250 * scale));
 		grid.show();
 		processEvents();

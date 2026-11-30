@@ -139,21 +139,17 @@ TEST(CUTMtledScript, openSelectResizeQuit)
 	const QString picture = testOutputDir() + "/script_window.png";
 	QFile::remove(picture);
 	const SRun run = runEditor(scratch,
-	    QStringList() << "# a folder, its models, one of them"
-	                  << "open characters/fyros"
-	                  << "expect-models 4"
-	                  << "list-models"
-	                  << "select-model fy_hom_armor.MAX"
+	    QStringList() << "# a file of the project the command line states"
+	                  << "open characters/fyros/fy_hom_armor.MAX"
 	                  << "resize 1280 800"
 	                  << "layout"
 	                  << "grab " + picture
 	                  << "quit",
-	    QStringList() << scratch.filePath("project/graphics"));
+	    QStringList() << "--root" << scratch.filePath("project"));
 	ASSERT_EQ(run.ExitCode, 0) << run.Lines.join('\n').toStdString() << run.Errors.toStdString();
-	EXPECT_TRUE(run.Lines.contains("ok: open characters/fyros"));
-	EXPECT_TRUE(run.Lines.contains("model: fy_cape.fbx clean"));
-	EXPECT_TRUE(run.Lines.contains("model: tree.obj clean"));
-	EXPECT_TRUE(run.Lines.contains("model-activated: " + scratch.filePath("project/graphics/characters/fyros/fy_hom_armor.MAX")));
+	EXPECT_TRUE(run.Lines.contains("ok: open characters/fyros/fy_hom_armor.MAX"));
+	EXPECT_TRUE(run.Lines.contains("scene: loading " + scratch.filePath("project/graphics/characters/fyros/fy_hom_armor.MAX")))
+	    << run.Lines.join('\n').toStdString();
 	EXPECT_TRUE(run.Lines.contains("ok: quit"));
 	checkSketchLayout(run);
 	int width, height;
@@ -171,14 +167,15 @@ TEST(CUTMtledScript, firstErrorEndsTheRun)
 	CScratchDir scratch;
 	makeTestProject(scratch);
 	const SRun run = runEditor(scratch,
-	    QStringList() << "open landscape"
-	                  << "select-model missing.max"
+	    QStringList() << "open landscape/canopy.max"
+	                  << "open landscape/missing.max"
 	                  << "quit",
-	    QStringList() << scratch.filePath("project/graphics"));
+	    QStringList() << "--root" << scratch.filePath("project"));
 	EXPECT_EQ(run.ExitCode, 1);
-	EXPECT_TRUE(run.Lines.contains("ok: open landscape"));
+	EXPECT_TRUE(run.Lines.contains("ok: open landscape/canopy.max"));
 	ASSERT_FALSE(run.Lines.isEmpty());
-	EXPECT_TRUE(run.Lines.last().startsWith("error: select-model missing.max"));
+	EXPECT_TRUE(run.Lines.last().startsWith("error: open landscape/missing.max")) << run.Lines.last().toStdString();
+	EXPECT_TRUE(run.Lines.last().contains("is not a file")) << run.Lines.last().toStdString();
 	EXPECT_FALSE(run.Lines.contains("ok: quit"));
 }
 
@@ -186,10 +183,16 @@ TEST(CUTMtledScript, neverWritesIntoTheGraphicsFolder)
 {
 	CScratchDir scratch;
 	makeTestProject(scratch);
-	const SRun run = runEditor(scratch, QStringList() << "grab " + scratch.filePath("project/graphics/shot.png"),
-	    QStringList() << scratch.filePath("project/graphics"));
-	EXPECT_EQ(run.ExitCode, 1);
+	// the project the command line states, and the one the place is in when none is in use yet
+	const SRun stated = runEditor(scratch, QStringList() << "grab " + scratch.filePath("project/graphics/shot.png"),
+	    QStringList() << "--root" << scratch.filePath("project"));
+	EXPECT_EQ(stated.ExitCode, 1);
+	EXPECT_TRUE(stated.Lines.join('\n').contains("never writes into the graphics folder")) << stated.Lines.join('\n').toStdString();
+	const SRun found = runEditor(scratch, QStringList() << "grab " + scratch.filePath("project/graphics/stuff/shot.png"), QStringList());
+	EXPECT_EQ(found.ExitCode, 1);
+	EXPECT_TRUE(found.Lines.join('\n').contains("never writes into the graphics folder")) << found.Lines.join('\n').toStdString();
 	EXPECT_FALSE(QFileInfo::exists(scratch.filePath("project/graphics/shot.png")));
+	EXPECT_FALSE(QFileInfo::exists(scratch.filePath("project/graphics/stuff/shot.png")));
 }
 
 TEST(CUTMtledScript, layoutAtAScaleOf125Percent)
@@ -199,12 +202,11 @@ TEST(CUTMtledScript, layoutAtAScaleOf125Percent)
 	const QString picture = testOutputDir() + "/script_window_125.png";
 	QFile::remove(picture);
 	const SRun run = runEditor(scratch,
-	    QStringList() << "open characters/fyros"
-	                  << "select-model fy_hof_armor.max"
+	    QStringList() << "open characters/fyros/fy_hof_armor.max"
 	                  << "resize 1280 800"
 	                  << "layout"
 	                  << "grab " + picture,
-	    QStringList() << scratch.filePath("project/graphics"), "1.25");
+	    QStringList() << "--root" << scratch.filePath("project"), "1.25");
 	ASSERT_EQ(run.ExitCode, 0) << run.Lines.join('\n').toStdString() << run.Errors.toStdString();
 	checkSketchLayout(run);
 	// the layout is in device independent pixels, the picture in device pixels
@@ -242,9 +244,9 @@ TEST(CUTMtledScript, realModelEditUndoSave)
 	ASSERT_TRUE(broken.open(QIODevice::WriteOnly));
 	broken.write("this is not a model");
 	broken.close();
+	// no project stated: the file names its own (a path relative to the current folder)
 	const SRun run = runEditor(project.scratch(),
-	    QStringList() << "open props"
-	                  << "select-model crate.obj"
+	    QStringList() << "open project/graphics/props/crate.obj"
 	                  << "wait-loaded"
 	                  << "select-material Wood"
 	                  << "expect-material Wood"
@@ -253,7 +255,6 @@ TEST(CUTMtledScript, realModelEditUndoSave)
 	                  << "expect-param pOpacity 0.5"
 	                  << "expect-dirty yes"
 	                  << "expect-undo Undo Opacity"
-	                  << "list-models"
 	                  << "undo"
 	                  << "expect-dirty no"
 	                  << "expect-param pOpacity 1"
@@ -262,14 +263,15 @@ TEST(CUTMtledScript, realModelEditUndoSave)
 	                  << "save"
 	                  << "expect-dirty no"
 	                  << "expect-file props/crate.obj.nel.gltf"
-	                  << "select-model broken.fbx"
+	                  << "open props/broken.fbx"
 	                  << "wait-failed"
 	                  << "quit",
-	    QStringList() << project.graphics());
+	    QStringList());
 	ASSERT_EQ(run.ExitCode, 0) << run.Lines.join('\n').toStdString() << run.Errors.toStdString();
 	EXPECT_TRUE(run.Lines.contains("document-ready: " + project.file("props/crate.obj")));
-	EXPECT_TRUE(run.Lines.contains("model: crate.obj dirty"));
+	EXPECT_TRUE(run.Lines.contains("scene: open " + project.file("props/crate.obj")));
 	EXPECT_TRUE(run.Lines.contains("ok: save"));
+	EXPECT_TRUE(run.Lines.contains("scene: failed " + project.file("props/broken.fbx")));
 	// a model that does not load fails with the reason, and the run goes on
 	bool failed = false;
 	for (const QString &line : run.Lines)
@@ -283,8 +285,7 @@ TEST(CUTMtledScript, closingWithUnsavedEditsAsksTheScript)
 	CIntegrationProject project;
 	project.writeObjModel("props/crate.obj");
 	const SRun run = runEditor(project.scratch(),
-	    QStringList() << "open props"
-	                  << "select-model crate.obj"
+	    QStringList() << "open props/crate.obj"
 	                  << "wait-loaded"
 	                  << "select-material Stone"
 	                  << "edit bTwoSided true"
@@ -294,7 +295,7 @@ TEST(CUTMtledScript, closingWithUnsavedEditsAsksTheScript)
 	                  << "close-answer save"
 	                  << "close"
 	                  << "quit",
-	    QStringList() << project.graphics());
+	    QStringList() << "--root" << project.root());
 	ASSERT_EQ(run.ExitCode, 0) << run.Lines.join('\n').toStdString() << run.Errors.toStdString();
 	EXPECT_EQ(run.Lines.count("close-question: crate.obj"), 2);
 	EXPECT_TRUE(run.Lines.contains("closed: no"));
@@ -308,8 +309,7 @@ TEST(CUTMtledScript, reviewWindowAt125Percent)
 	project.writeObjModel("props/crate.obj");
 	const QString review = reviewDir();
 	const SRun run = runEditor(project.scratch(),
-	    QStringList() << "open props"
-	                  << "select-model crate.obj"
+	    QStringList() << "open props/crate.obj"
 	                  << "wait-loaded"
 	                  << "select-material Wood"
 	                  << "resize 1280 800"
@@ -318,7 +318,7 @@ TEST(CUTMtledScript, reviewWindowAt125Percent)
 	                  << "open-rollouts"
 	                  << "grab " + review + "/window_1920x1080_125.png"
 	                  << "quit",
-	    QStringList() << project.graphics(), "1.25");
+	    QStringList() << "--root" << project.root(), "1.25");
 	ASSERT_EQ(run.ExitCode, 0) << run.Lines.join('\n').toStdString() << run.Errors.toStdString();
 	EXPECT_EQ(QImage(review + "/window_1280x800_125.png").size(), QSize(1600, 1000));
 }

@@ -1,7 +1,8 @@
 /**
  * \file ut_mtled_window.test.cpp
- * \brief The main window on the offscreen platform: the proportions of the sketch, the panels and
- * their seams, the message without a project. Pictures of the window go to the build tree.
+ * \brief The main window on the offscreen platform: the proportions of its layout (Scene above
+ * Materials on the left, the view, the Material panel), File > Open with its folder and filters, Open
+ * Recent, a dropped file, the start page of an empty window, and the containers the panels fill.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -28,25 +29,31 @@
 #include <QAction>
 #include <QApplication>
 #include <QComboBox>
+#include <QDir>
+#include <QDropEvent>
+#include <QFileInfo>
 #include <QLabel>
-#include <QListView>
+#include <QMenu>
+#include <QMimeData>
 #include <QPushButton>
 #include <QSettings>
 #include <QSplitter>
 #include <QStackedWidget>
-#include <QTreeView>
+#include <QToolButton>
 #include <QUndoGroup>
 #include <QUndoStack>
+#include <QUrl>
 
 #include "editor_settings.h"
+#include "memory_document.h"
 #include "project.h"
+#include "test_events.h"
 #include "test_tree.h"
-#include "ui/folder_tree_model.h"
-#include "ui/material_list_model.h"
 #include "ui/material_panel.h"
 #include "ui/materials_panel.h"
-#include "ui/model_list_model.h"
 #include "ui/main_window.h"
+#include "ui/scene_panel.h"
+#include "ui/session_controller.h"
 #include "viewport/viewport_widget.h"
 #include "widgets/rollout.h"
 
@@ -66,7 +73,7 @@ public:
 
 	const CScratchDir &scratch() const { return m_Scratch; }
 	CEditorSettings &settings() { return m_Settings; }
-	CProject project() const { return CProject::discover(m_Scratch.filePath("project"), QString(), QString()); }
+	CProject project() const { return CProject::stated(m_Scratch.filePath("project"), QString()); }
 
 private:
 	CScratchDir m_Scratch;
@@ -99,17 +106,18 @@ void checkProportions(int width, int height)
 	EXPECT_EQ(window.width(), width);
 	EXPECT_EQ(window.height(), height);
 
-	// the sketch: three columns, the left a quarter, the right 30 percent, the view the rest
+	// three columns, the left a quarter, the right 30 percent, the view the rest
 	const QList<int> columns = window.columnsSplitter()->sizes();
 	ASSERT_EQ(columns.size(), 3);
 	EXPECT_NEAR(share(columns, 0), 0.25, 0.02);
 	EXPECT_NEAR(share(columns, 2), 0.30, 0.02);
 	EXPECT_NEAR(share(columns, 1), 0.45, 0.02);
-	// Browse, Models, Materials stacked
+	// what is in the scene above the materials of the scene
 	const QList<int> left = window.leftSplitter()->sizes();
-	ASSERT_EQ(left.size(), 3);
-	for (int size : left)
-		EXPECT_GT(size, height / 6);
+	ASSERT_EQ(left.size(), 2);
+	EXPECT_NEAR(share(left, 0), 0.55, 0.03);
+	EXPECT_EQ(window.leftSplitter()->widget(0)->objectName(), QString("scenePanel"));
+	EXPECT_EQ(window.leftSplitter()->widget(1)->objectName(), QString("materialsPanel"));
 	// the view fills the centre while Multi/Sub-Object and the timeline are hidden
 	EXPECT_FALSE(window.isMultiSubVisible());
 	EXPECT_FALSE(window.isTimelineVisible());
@@ -119,7 +127,7 @@ void checkProportions(int width, int height)
 	EXPECT_EQ(picture.size(), QSize(width, height));
 	picture.save(QString("%1/window_%2x%3.png").arg(testOutputDir()).arg(width).arg(height));
 
-	// Multi/Sub-Object under the view when shown, in the proportions of the sketch
+	// Multi/Sub-Object under the view when shown
 	window.setMultiSubVisible(true);
 	QApplication::processEvents();
 	const QList<int> centre = window.centreSplitter()->sizes();
@@ -128,6 +136,20 @@ void checkProportions(int width, int height)
 	EXPECT_GT(centre[2], height / 6);
 	window.grab().save(QString("%1/window_%2x%3_multisub.png").arg(testOutputDir()).arg(width).arg(height));
 	window.close();
+}
+
+/// A drop of a file on a widget, as a file manager gives it
+bool dropFile(QWidget *target, const QString &file)
+{
+	QMimeData data;
+	data.setUrls(QList<QUrl>() << QUrl::fromLocalFile(file));
+	QDragEnterEvent enter(QPoint(10, 10), Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+	QApplication::sendEvent(target, &enter);
+	if (!enter.isAccepted())
+		return false;
+	QDropEvent drop(QPointF(10, 10), Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+	QApplication::sendEvent(target, &drop);
+	return drop.isAccepted();
 }
 
 } // namespace
@@ -142,69 +164,141 @@ TEST(CUTMtledWindow, proportionsAt1920x1080)
 	checkProportions(1920, 1080);
 }
 
-TEST(CUTMtledWindow, browseAndSelect)
+TEST(CUTMtledWindow, anEmptyWindowSaysHowToOpenAFile)
 {
 	CWindowFixture fixture;
+	CMemorySession session;
 	CMainWindow window(&fixture.settings(), ViewportOpenGl);
-	QStringList activated;
-	QObject::connect(&window, &CMainWindow::modelActivated, [&activated](const QString &path) { activated.append(path); });
-	window.setProject(fixture.project());
+	window.setSession(&session);
 	showAt(window, 1280, 800);
-
-	// the graphics folder at the top, selected as nothing was before
-	EXPECT_EQ(window.folderModel()->rowCount(), 1);
-	EXPECT_EQ(window.currentFolder(), fixture.scratch().filePath("project/graphics"));
-	EXPECT_EQ(window.modelList()->rowCount(), 0);
-
-	QString error;
-	ASSERT_TRUE(window.openPath(fixture.scratch().filePath("project/graphics/characters/fyros"), error)) << error.toStdString();
-	EXPECT_EQ(window.modelList()->rowCount(), 4);
-	EXPECT_TRUE(activated.isEmpty());
-	ASSERT_TRUE(window.selectModel("tree.obj"));
-	ASSERT_EQ(activated.size(), 1);
-	EXPECT_EQ(activated[0], fixture.scratch().filePath("project/graphics/characters/fyros/tree.obj"));
-	EXPECT_EQ(window.currentModel(), activated[0]);
-
-	// a model file given directly
-	ASSERT_TRUE(window.openPath(fixture.scratch().filePath("project/graphics/landscape/canopy.max"), error)) << error.toStdString();
-	EXPECT_EQ(window.currentFolder(), fixture.scratch().filePath("project/graphics/landscape"));
-	EXPECT_EQ(activated.last(), fixture.scratch().filePath("project/graphics/landscape/canopy.max"));
-
-	// refusals name the reason
-	EXPECT_FALSE(window.openPath(fixture.scratch().filePath("project/.nel"), error));
-	EXPECT_TRUE(error.contains("outside the graphics folder"));
-	EXPECT_FALSE(window.openPath(fixture.scratch().filePath("project/graphics/characters/fyros/notes.txt"), error));
-	EXPECT_TRUE(error.contains("not a model file"));
-	EXPECT_FALSE(window.openPath(fixture.scratch().filePath("project/graphics/missing.max"), error));
-	EXPECT_TRUE(error.contains("does not exist"));
-	EXPECT_FALSE(window.selectModel("missing.max"));
-
-	// a state mark set by the document shows in Models
-	window.setModelState(fixture.scratch().filePath("project/graphics/landscape/canopy.max"), ModelDirty, QString());
-	EXPECT_EQ(window.modelList()->fileState(fixture.scratch().filePath("project/graphics/landscape/canopy.max")), ModelDirty);
+	// no project, no scene: the start page in the centre, the Scene and Materials panels empty
+	EXPECT_FALSE(window.project().isValid());
+	EXPECT_EQ(window.viewportArea()->currentWidget(), window.startPage());
+	EXPECT_EQ(window.startTitle()->text(), QString("No scene is open"));
+	EXPECT_TRUE(window.startText()->text().contains("File > Open")) << window.startText()->text().toStdString();
+	EXPECT_TRUE(window.startText()->text().contains(".nel")) << window.startText()->text().toStdString();
+	EXPECT_TRUE(window.scenePanel()->emptyLabel()->isVisible());
+	EXPECT_EQ(window.windowTitle(), QString("NeL Material Editor"));
+	EXPECT_FALSE(window.closeSceneAction()->isEnabled());
+	EXPECT_FALSE(window.saveAction()->isEnabled());
+	EXPECT_FALSE(window.assignAction()->isEnabled());
+	EXPECT_FALSE(window.assignAction()->toolTip().isEmpty());
+	window.grab().save(QString("%1/window_empty.png").arg(testOutputDir()));
+	window.setSession(nullptr);
 	window.close();
 }
 
-TEST(CUTMtledWindow, noProjectShowsTheRule)
+TEST(CUTMtledWindow, fileOpenStartsWhereItShould)
 {
 	CWindowFixture fixture;
-	fixture.scratch().make(QStringList() << "bare/model.max");
-	const CProject project = CProject::discover(fixture.scratch().filePath("bare/model.max"), QString(), QString());
-	if (project.canBrowse())
-		GTEST_SKIP() << "a folder above the build tree contains '.nel'";
+	CMemorySession session;
+	const QString path = fixture.scratch().filePath("project/graphics/characters/fyros/fy_hof_armor.max");
+	session.addDocument(createDemoDocument(path));
 	CMainWindow window(&fixture.settings(), ViewportOpenGl);
-	window.setProject(project);
+	window.setSession(&session);
 	showAt(window, 1280, 800);
-	EXPECT_EQ(window.folderModel()->rowCount(), 0);
-	EXPECT_EQ(window.modelList()->rowCount(), 0);
-	EXPECT_TRUE(window.browseMessage()->isVisible());
-	EXPECT_TRUE(window.browseMessage()->text().contains(".nel"));
-	EXPECT_TRUE(window.browseMessage()->text().contains("--root"));
-	EXPECT_TRUE(window.browseMessage()->text().contains("--graphics"));
-	EXPECT_EQ(window.errorText(), project.problem());
+	QString askedFolder;
+	QString askedFilter;
+	QString answer;
+	window.setFileChooser([&](QWidget *, const QString &folder, const QString &filter) {
+		askedFolder = folder;
+		askedFilter = filter;
+		return answer;
+	});
+	// no scene, no folder used before, no project: the current folder
+	window.openAction()->trigger();
+	EXPECT_EQ(askedFolder, QDir::currentPath());
+	// the formats the editor reads
+	EXPECT_TRUE(askedFilter.contains("*.max"));
+	EXPECT_TRUE(askedFilter.contains("*.gltf"));
+	EXPECT_TRUE(askedFilter.contains("*.glb"));
+	EXPECT_TRUE(askedFilter.contains("*.fbx"));
+	// the graphics folder of the project
+	window.setProject(fixture.project());
+	window.openAction()->trigger();
+	EXPECT_EQ(askedFolder, fixture.scratch().filePath("project/graphics"));
+	// a file chosen opens, and its folder is the last one used
+	answer = path;
+	window.openAction()->trigger();
+	processEvents(6);
+	ASSERT_TRUE(window.controller()->activeDocument());
+	EXPECT_EQ(window.controller()->activeDocument()->path(), path);
+	EXPECT_EQ(fixture.settings().openFolder(), QFileInfo(path).absolutePath());
+	// the folder of the scene that is open
+	answer.clear();
+	fixture.settings().setOpenFolder(fixture.scratch().filePath("project/graphics/landscape"));
+	window.openAction()->trigger();
+	EXPECT_EQ(askedFolder, QFileInfo(path).absolutePath());
+	// the title names the scene and its folder
+	EXPECT_TRUE(window.windowTitle().startsWith("fy_hof_armor.max")) << window.windowTitle().toStdString();
+	EXPECT_TRUE(window.windowTitle().contains(QDir::toNativeSeparators("characters/fyros"))) << window.windowTitle().toStdString();
+	window.setSession(nullptr);
+	window.close();
+}
+
+TEST(CUTMtledWindow, openRecentListsTheFilesTheMissingOnesDisabled)
+{
+	CWindowFixture fixture;
+	CMemorySession session;
+	const QString a = fixture.scratch().filePath("project/graphics/characters/fyros/fy_hof_armor.max");
+	const QString b = fixture.scratch().filePath("project/graphics/landscape/canopy.max");
+	const QString gone = fixture.scratch().filePath("project/graphics/landscape/gone.max");
+	session.addDocument(createDemoDocument(a));
+	session.addDocument(createDemoDocument(b));
+	CMainWindow window(&fixture.settings(), ViewportOpenGl);
+	window.setSession(&session);
+	showAt(window, 1280, 800);
+	window.addRecentFile(gone);
 	QString error;
-	EXPECT_FALSE(window.openPath(fixture.scratch().filePath("bare/model.max"), error));
-	window.grab().save(QString("%1/window_no_project.png").arg(testOutputDir()));
+	ASSERT_TRUE(window.openFile(a, error)) << error.toStdString();
+	processEvents(6);
+	ASSERT_TRUE(window.openFile(b, error)) << error.toStdString();
+	processEvents(6);
+	window.updateRecentMenu();
+	// the last opened first; a file that is not there any more disabled, with the reason
+	QList<QAction *> entries;
+	for (QAction *action : window.recentMenu()->actions())
+	{
+		if (!action->isSeparator() && action->data().isValid())
+			entries << action;
+	}
+	ASSERT_EQ(entries.size(), 3);
+	EXPECT_EQ(QDir::fromNativeSeparators(entries[0]->data().toString()), b);
+	EXPECT_EQ(QDir::fromNativeSeparators(entries[1]->data().toString()), a);
+	EXPECT_TRUE(entries[0]->isEnabled());
+	EXPECT_FALSE(entries[2]->isEnabled());
+	EXPECT_TRUE(entries[2]->text().contains("not found")) << entries[2]->text().toStdString();
+	EXPECT_TRUE(entries[2]->toolTip().contains("does not exist")) << entries[2]->toolTip().toStdString();
+	// an entry opens its file in place of the scene
+	entries[1]->trigger();
+	processEvents(6);
+	ASSERT_TRUE(window.controller()->activeDocument());
+	EXPECT_EQ(window.controller()->activeDocument()->path(), a);
+	// the start page lists the files that are there
+	ASSERT_TRUE(window.controller()->closeScene());
+	processEvents();
+	EXPECT_EQ(window.viewportArea()->currentWidget(), window.startPage());
+	window.grab().save(QString("%1/window_start_recent.png").arg(testOutputDir()));
+	window.setSession(nullptr);
+	window.close();
+}
+
+TEST(CUTMtledWindow, aDroppedFileOpens)
+{
+	CWindowFixture fixture;
+	CMemorySession session;
+	const QString path = fixture.scratch().filePath("project/graphics/characters/fyros/fy_hof_armor.max");
+	session.addDocument(createDemoDocument(path));
+	CMainWindow window(&fixture.settings(), ViewportOpenGl);
+	window.setSession(&session);
+	showAt(window, 1280, 800);
+	// a file the editor does not read is not taken
+	EXPECT_FALSE(dropFile(&window, fixture.scratch().filePath("project/graphics/characters/fyros/notes.txt")));
+	ASSERT_TRUE(dropFile(&window, path));
+	processEvents(6);
+	ASSERT_TRUE(window.controller()->activeDocument());
+	EXPECT_EQ(window.controller()->activeDocument()->path(), path);
+	window.setSession(nullptr);
 	window.close();
 }
 
@@ -222,18 +316,14 @@ TEST(CUTMtledWindow, panelsForTheLaterStages)
 	EXPECT_FALSE(window.viewport()->problem().isEmpty());
 	EXPECT_NE(window.viewportArea()->currentWidget(), (QWidget *)window.viewport());
 
-	// the Material panel: title, the rollouts of the script, Revert and Save follow the actions
+	// the Material panel: title and the rollouts of the script; saving is the File menu's and the toolbar's
 	CMaterialPanel *panel = window.materialPanel();
 	EXPECT_EQ(panel->title(), QString("No material selected"));
 	EXPECT_EQ(panel->rolloutStack()->count(), 8);
-	EXPECT_FALSE(panel->saveButton()->isEnabled());
+	EXPECT_EQ(panel->findChild<QPushButton *>("saveButton"), (QPushButton *)nullptr);
+	EXPECT_EQ(panel->findChild<QPushButton *>("revertButton"), (QPushButton *)nullptr);
 	EXPECT_FALSE(window.saveAction()->toolTip().isEmpty());
-	int saves = 0;
-	QObject::connect(&window, &CMainWindow::saveRequested, [&saves]() { ++saves; });
-	window.saveAction()->setEnabled(true);
-	EXPECT_TRUE(panel->saveButton()->isEnabled());
-	panel->saveButton()->click();
-	EXPECT_EQ(saves, 1);
+	EXPECT_FALSE(window.revertAction()->toolTip().isEmpty());
 
 	// Multi/Sub-Object and the timeline: containers that show and hide
 	window.setMultiSubContent(new QLabel("slots"));
@@ -245,7 +335,7 @@ TEST(CUTMtledWindow, panelsForTheLaterStages)
 	window.setTimelineVisible(true);
 	EXPECT_TRUE(window.isTimelineVisible());
 
-	// undo: one stack per document in the group, the actions follow the active one
+	// undo: the scene's stack in the group, the actions follow it
 	QUndoStack stack;
 	window.undoGroup()->addStack(&stack);
 	window.undoGroup()->setActiveStack(&stack);
@@ -265,20 +355,28 @@ TEST(CUTMtledWindow, panelsForTheLaterStages)
 	EXPECT_EQ(window.textureSetCombo()->currentText(), QString("4"));
 	EXPECT_EQ(window.viewport()->core().textureSet(), 3u);
 
-	// the Materials panel takes the document's model
-	CPlaceholderMaterialList list;
-	CPlaceholderMaterialList::SEntry entry;
-	entry.Id = 5;
-	entry.Name = "bark";
-	entry.Colour = QColor(90, 60, 30);
-	list.setEntries(QVector<CPlaceholderMaterialList::SEntry>() << entry);
-	window.materialsPanel()->setModel(&list);
+	// View > Grid, checkable, kept by the settings
+	EXPECT_TRUE(window.gridAction()->isCheckable());
+	window.gridAction()->trigger();
+	EXPECT_TRUE(window.viewportOptions().Grid);
+	EXPECT_TRUE(fixture.settings().viewportOptions().Grid);
+	window.gridAction()->trigger();
+	EXPECT_FALSE(fixture.settings().viewportOptions().Grid);
+
+	// the Materials panel takes the document's list, the toolbar the window's actions
+	CMemoryDocument document(fixture.scratch().filePath("project/graphics/x.max"));
+	const NLMTL::CMaterialParams bark = NLMTL::newMaterialParams("bark");
+	const TMaterialId id = document.addMaterial(bark);
+	window.materialsPanel()->setList(document.materials());
 	QList<quint64> selected;
-	QObject::connect(&window, &CMainWindow::materialSelected, [&selected](quint64 id) { selected.append(id); });
-	EXPECT_TRUE(window.materialsPanel()->selectMaterial(5));
-	ASSERT_EQ(selected.size(), 1);
-	EXPECT_EQ(selected[0], 5u);
+	QObject::connect(window.materialsPanel(), &CMaterialsPanel::materialSelected, [&selected](quint64 material) { selected.append(material); });
+	EXPECT_TRUE(window.materialsPanel()->selectMaterial(id));
+	quint64 current = 0;
+	EXPECT_TRUE(window.materialsPanel()->selectedMaterial(current));
+	EXPECT_EQ(current, id);
+	EXPECT_EQ(window.materialsPanel()->assignButton()->defaultAction(), window.assignAction());
+	EXPECT_EQ(window.materialsPanel()->removeButton()->defaultAction(), window.removeMaterialAction());
 	window.grab().save(QString("%1/window_panels.png").arg(testOutputDir()));
-	window.materialsPanel()->setModel(window.placeholderMaterials());
+	window.materialsPanel()->setList(nullptr);
 	window.close();
 }

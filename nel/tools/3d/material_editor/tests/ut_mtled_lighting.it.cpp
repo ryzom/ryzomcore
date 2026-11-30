@@ -51,6 +51,7 @@
 #include "viewport/file_lights.h"
 #include "viewport/hidden_window.h"
 #include "viewport/lighting.h"
+#include "viewport/lightmap_preview.h"
 #include "viewport/sample_renderer.h"
 #include "viewport/test_sphere.h"
 #include "viewport/viewport_core.h"
@@ -1337,22 +1338,53 @@ TEST(CUTMtledLighting, aLightMapMaterialSaysItIsShownWithoutItsLightmaps)
 	ASSERT_TRUE(f.controller()->selectMaterial(wood));
 	IMaterialEditTarget *target = f.target();
 	ASSERT_NE(target, nullptr);
-	const auto lightmapLine = [target]() {
+	// the line about what the view shows of it, and its level
+	QString text;
+	const auto lightmapLine = [target, &text]() {
 		const QStringList problems = target->problems();
 		const QVector<int> levels = target->problemLevels();
 		for (int i = 0; i < problems.size(); ++i)
-			if (problems[i].contains("the view shows this material without its lightmaps"))
+		{
+			if (problems[i].contains("the view shows this material", Qt::CaseInsensitive))
+			{
+				text = problems[i];
 				return i < levels.size() ? levels[i] : -1;
+			}
+		}
+		text.clear();
 		return -2;
 	};
 	EXPECT_EQ(lightmapLine(), -2);
 	target->requestPreset(PresetShaderType, NLMTL::ShaderLightMap);
 	f.settle();
 	ASSERT_EQ(f.params().iShaderType, (sint32)NLMTL::ShaderLightMap);
+	QString unavailable;
+	const bool available = f.controller()->lightmaps()->available(&unavailable);
+
+	// the line says what the Lightmaps switch shows: off, the Normal stand-in
+	f.window()->lighting()->setLightmaps(false);
+	f.settle();
 	EXPECT_EQ(lightmapLine(), (int)ProblemInformation);
+	EXPECT_TRUE(text.contains("without its lightmaps")) << text.toStdString();
+	EXPECT_TRUE(text.startsWith(available ? "Lightmaps is off" : "The view shows")) << text.toStdString();
 	EXPECT_TRUE(f.window()->materialPanel()->messageText().contains("without its lightmaps")) << f.window()->materialPanel()->messageText().toStdString();
+	// on: the lightmaps of the preview, when the model can have them
+	f.window()->lighting()->setLightmaps(true);
+	f.settle();
+	EXPECT_EQ(lightmapLine(), (int)ProblemInformation);
+	if (available)
+	{
+		EXPECT_TRUE(text.startsWith("Lightmaps is on")) << text.toStdString();
+		EXPECT_FALSE(text.contains("without its lightmaps")) << text.toStdString();
+		EXPECT_FALSE(f.window()->materialPanel()->messageText().contains("without its lightmaps")) << f.window()->materialPanel()->messageText().toStdString();
+	}
+	else
+	{
+		EXPECT_TRUE(text.contains(unavailable)) << text.toStdString();
+	}
+
 	target->requestPreset(PresetShaderType, NLMTL::ShaderNormal);
 	f.settle();
 	EXPECT_EQ(lightmapLine(), -2);
-	EXPECT_FALSE(f.window()->materialPanel()->messageText().contains("without its lightmaps"));
+	EXPECT_FALSE(f.window()->materialPanel()->messageText().contains("lightmaps"));
 }

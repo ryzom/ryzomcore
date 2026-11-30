@@ -182,7 +182,7 @@ bool CEditorCtrl::start(const SCtrlOptions &options, QString &error)
 		identity.set("log", toJson(QDir::toNativeSeparators(options.LogPath)));
 	identity.set("offscreen", options.Offscreen);
 	const CProject &project = window()->project();
-	if (project.canBrowse())
+	if (project.isValid())
 	{
 		identity.set("root", toJson(project.root()));
 		identity.set("graphics", toJson(project.graphics()));
@@ -238,8 +238,8 @@ bool CEditorCtrl::start(const SCtrlOptions &options, QString &error)
 			m_Endpoint->setIdentity("root", toJson(now.root()));
 			m_Endpoint->setIdentity("graphics", toJson(now.graphics()));
 		}
-		addEvent("project_changed",
-		    CJsonValue::object().set("root", toJson(now.root())).set("graphics", toJson(now.graphics())).set("problem", toJson(now.canBrowse() ? QString() : now.problem())));
+		// the project follows the file opened: another file of another project switches it
+		addEvent("project_changed", CJsonValue::object().set("root", now.isValid() ? toJson(now.root()) : CJsonValue()).set("graphics", now.isValid() ? toJson(now.graphics()) : CJsonValue()).set("stated", m_App->statedProject().isStated()));
 	});
 	IDocumentSession *documentSession = session();
 	connect(documentSession, &IDocumentSession::loadStarted, this,
@@ -473,7 +473,7 @@ void CEditorCtrl::publishState()
 			++dirty;
 	}
 	QWidget *modal = modalDialog();
-	const CProject &project = window()->project();
+	const CProject &stated = m_App->statedProject();
 	if (isQuitting())
 	{
 		state = "quitting";
@@ -485,10 +485,11 @@ void CEditorCtrl::publishState()
 		state = "dialog";
 		detail.set("dialog", toJson(describe(modal)));
 	}
-	else if (!project.canBrowse())
+	else if (stated.isStated() && !stated.isValid())
 	{
+		// the project the command line states cannot be used: no file opens (without it the project follows the files)
 		state = "no_project";
-		detail.set("problem", toJson(project.problem()));
+		detail.set("problem", toJson(stated.problem()));
 	}
 	else if (!loading.isEmpty())
 	{
@@ -499,7 +500,7 @@ void CEditorCtrl::publishState()
 	}
 	IEditorDocument *active = controller() ? controller()->activeDocument() : nullptr;
 	detail.set("active", active ? toJson(relativeToGraphics(*this, active->path())) : CJsonValue());
-	detail.set("documents", (uint32)documents()->documents().size());
+	detail.set("scene", controller() && !controller()->scenePath().isEmpty() ? toJson(relativeToGraphics(*this, controller()->scenePath())) : CJsonValue());
 	detail.set("dirty", (sint32)dirty);
 	m_Endpoint->setState(state, detail, settled);
 }

@@ -26,6 +26,7 @@
 
 // before the NeL headers, which bring the X11 ones on Linux
 #include <QDir>
+#include <QFileInfo>
 
 #include "editor_app.h"
 #include "editor_settings.h"
@@ -43,6 +44,7 @@ CEditorApp::CEditorApp(CEditorSettings *settings, TViewportDriver driver, QObjec
 	m_Session.reset(new CDocumentSessionBinding(m_Documents.get()));
 	m_Window.reset(new CMainWindow(settings, driver));
 	m_Window->setSession(m_Session.get());
+	m_Window->controller()->setProjectResolver(this);
 	// settings that could not be used are said where they are seen, and logged (a program of the
 	// window system has no console for qWarning)
 	const QStringList settingProblems = settings->takeProblems();
@@ -51,11 +53,6 @@ CEditorApp::CEditorApp(CEditorSettings *settings, TViewportDriver driver, QObjec
 		qWarning("%s", qPrintable(settingProblems[i]));
 		m_Window->showError(settingProblems[i]);
 	}
-	connect(m_Window.get(), &CMainWindow::projectRequested, this, [this](const QString &root) {
-		QString error;
-		if (!useProject(CProject::discover(QString(), root, QString()), &error) && !error.isEmpty())
-			m_Window->showError(error);
-	});
 }
 
 CEditorApp::~CEditorApp()
@@ -64,51 +61,81 @@ CEditorApp::~CEditorApp()
 	// its view and driver; then the window lets go of the session's documents before they go
 	if (m_Documents)
 		m_Documents->waitForLoadThreads();
+	if (m_Window && m_Window->controller())
+		m_Window->controller()->setProjectResolver(nullptr);
 	m_Window.reset();
 	m_Session.reset();
 	m_Documents.reset();
 }
 
-bool CEditorApp::useProject(const CProject &project, QString *error)
+bool CEditorApp::useStatedProject(const CProject &project, QString *error)
 {
-	if (!m_Documents->documents().empty())
+	m_Stated = project;
+	if (!project.isValid())
 	{
-		CSessionController *controller = m_Window->controller();
-		if (controller && !controller->confirmClose())
-		{
-			if (error)
-				*error = "The other project was not opened: the models of this one have unsaved edits.";
-			return false;
-		}
-		const std::vector<NLMTLDOC::CDocument *> open = m_Documents->documents();
-		for (NLMTLDOC::CDocument *document : open)
-			m_Documents->close(document);
-	}
-
-	QString sessionError;
-	bool ok = true;
-	if (project.canBrowse() && !m_Documents->useProject(project.root(), project.graphics(), &sessionError))
-	{
-		ok = false;
-		if (sessionError.isEmpty())
-			sessionError = "The document model cannot use the project.";
-	}
-	m_Window->setProject(project);
-	if (!project.canBrowse())
-	{
-		if (error)
-			*error = project.problem();
-		return false;
-	}
-	if (!ok)
-	{
-		const QString message = QString("The models of %1 cannot be opened: %2").arg(QDir::toNativeSeparators(project.graphics()), sessionError);
+		const QString message = project.problem();
 		m_Window->showError(message);
 		if (error)
 			*error = message;
 		return false;
 	}
-	// what nel.cfg lacks is said once; the models still open, their textures found by path only
+	return useProject(project, error);
+}
+
+bool CEditorApp::openFile(const QString &path, QString *error)
+{
+	QString reason;
+	const bool ok = m_Window->openFile(path, reason);
+	if (error)
+		*error = reason;
+	return ok;
+}
+
+bool CEditorApp::checkFile(const QString &file, QString &reason)
+{
+	// a stated project holds every file of the run; else the file says which project it is in
+	if (m_Stated.isStated())
+		return m_Stated.admits(file, reason);
+	const CProject project = CProject::ofFile(file);
+	if (!project.isValid())
+	{
+		reason = project.problem();
+		return false;
+	}
+	return true;
+}
+
+bool CEditorApp::useProjectOf(const QString &file, QString &error)
+{
+	const CProject project = m_Stated.isStated() ? m_Stated : CProject::ofFile(file);
+	if (!project.isValid())
+	{
+		error = project.problem();
+		return false;
+	}
+	// the project in use: nothing changes
+	if (project.sameAs(m_Window->project()) && m_Documents->initialised())
+		return true;
+	return useProject(project, &error);
+}
+
+bool CEditorApp::useProject(const CProject &project, QString *error)
+{
+	QString sessionError;
+	const bool ok = m_Documents->useProject(project.root(), project.graphics(), &sessionError);
+	// the thumbnails, the window's title and status line follow; nothing of the project before stays
+	m_Window->controller()->forgetThumbnails();
+	m_Window->setProject(ok ? project : CProject());
+	if (!ok)
+	{
+		const QString message = QString("The models of %1 cannot be opened: %2")
+		                            .arg(QDir::toNativeSeparators(project.graphics()), sessionError.isEmpty() ? QString("the document model cannot use the project.") : sessionError);
+		m_Window->showError(message);
+		if (error)
+			*error = message;
+		return false;
+	}
+	// what nel.cfg lacks is said once per project; the models still open, their textures found by path only
 	const QStringList problems = m_Documents->textureFolderErrors();
 	if (!problems.isEmpty())
 		m_Window->showError(problems.join("\n"));

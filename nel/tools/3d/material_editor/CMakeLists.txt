@@ -20,8 +20,6 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   theme.h
   ui/edit_interfaces.cpp
   ui/edit_interfaces.h
-  ui/folder_tree_model.cpp
-  ui/folder_tree_model.h
   ui/lighting_controller.cpp
   ui/lighting_controller.h
   ui/lighting_panel.cpp
@@ -38,14 +36,16 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   ui/materials_panel.h
   ui/model_formats.cpp
   ui/model_formats.h
-  ui/model_list_model.cpp
-  ui/model_list_model.h
   ui/multi_sub_panel.cpp
   ui/multi_sub_panel.h
   ui/panel_frame.cpp
   ui/panel_frame.h
   ui/sample_cache.cpp
   ui/sample_cache.h
+  ui/scene_panel.cpp
+  ui/scene_panel.h
+  ui/scene_tree_model.cpp
+  ui/scene_tree_model.h
   ui/session_controller.cpp
   ui/session_controller.h
   viewport/file_lights.cpp
