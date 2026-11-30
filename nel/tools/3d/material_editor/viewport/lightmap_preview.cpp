@@ -177,7 +177,7 @@ CLightmapPreview::~CLightmapPreview()
 	shutdown();
 }
 
-void CLightmapPreview::shutdown()
+void CLightmapPreview::cancelAll()
 {
 	m_ShuttingDown = true;
 	m_Update.stop();
@@ -189,6 +189,11 @@ void CLightmapPreview::shutdown()
 	}
 	for (SOrphan &orphan : m_Orphans)
 		orphan.Work->cancel();
+}
+
+void CLightmapPreview::shutdown()
+{
+	cancelAll();
 	for (std::unique_ptr<SDoc> &doc : m_Docs)
 	{
 		if (doc->Work)

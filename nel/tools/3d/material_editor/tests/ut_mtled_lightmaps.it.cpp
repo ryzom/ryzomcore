@@ -1361,6 +1361,44 @@ private:
 
 } // namespace
 
+/// The window goes while a load waits for the shared shape build a lightmap collection holds: the calculations are
+/// cancelled first, the collection lets go of the build, the load ends and the window goes, without waiting for the
+/// collection to run its course.
+TEST(CUTMtledLightmaps, exitWhileALoadWaitsForACollection)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	CGate gate;
+	gate.close();
+	// a window that would wait for what the gate holds waits a minute, and fails below
+	CGateOpener opener(gate, 60000);
+	std::unique_ptr<CEditorFixture> f(new CEditorFixture());
+	QString error;
+	ASSERT_TRUE(openCorpus(*f, s_StainedGlass, error)) << error.toStdString();
+	previewOf(*f)->setSourceFactory([&gate](IEditorDocument *document) {
+		SLightmapSource real = createLightmapSceneSource(document);
+		if (!real.Source)
+			return real;
+		std::shared_ptr<CTestSource> test = std::make_shared<CTestSource>();
+		test->Inner = real.Source;
+		test->GateUnderLock = &gate;
+		real.Source = test;
+		return real;
+	});
+	f->window()->lighting()->setLightmaps(true);
+	ASSERT_TRUE(waitUntil([&gate]() { return gate.Waiting.load() > 0; }, 60000));
+	// a load again of the scene: past its child process, its thread waits for the shared build the collection holds
+	NLMTLDOC::CDocument *document = f->document();
+	ASSERT_EQ(f->controller()->revertActive(CSessionController::UnsavedDiscard, error), CSessionController::RevertLoading) << error.toStdString();
+	ASSERT_TRUE(waitUntil([document]() { return document->loadState() != NLMTLDOC::LoadProbing; }, 60000));
+	ASSERT_EQ(document->loadState(), NLMTLDOC::LoadLoading);
+	EXPECT_GT(gate.Waiting.load(), 0);
+	QElapsedTimer timer;
+	timer.start();
+	f.reset();
+	EXPECT_LT(timer.elapsed(), 30000) << "the window waited for the collection before the load";
+}
+
 /// A model with animated receivers of lightmaps (the rotors of a tavern): its animation plays while the
 /// scene is collected and while the results land. The window never waits for the shared shape build the
 /// collection holds (the animations come from the load), and a lightmapped shape that replaces a stand-in

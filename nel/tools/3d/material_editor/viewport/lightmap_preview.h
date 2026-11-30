@@ -292,7 +292,10 @@ public:
 	/// The runs whose threads are running (also those of closed models).
 	uint runningWorks() const;
 
-	/// Stops every calculation and waits for their threads (a window that goes).
+	/// Tells every calculation to stop and starts no other, without waiting for their threads (the first step of an
+	/// exit: a collection that holds the shared shape build lets go of it between two nodes).
+	void cancelAll();
+	/// cancelAll, then waits for their threads to end (a window that goes).
 	void shutdown();
 
 	// ILightmapListener

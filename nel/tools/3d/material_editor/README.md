@@ -327,8 +327,10 @@ The Lighting panel's Lightmaps switch (View > Lighting > Lightmaps; the settings
   edits that change only how a lightmapped material is drawn show at once. A calculation starts when
   the changes settle; one that runs is cancelled, and a result of an older state is never applied.
   A model that is no longer shown pauses its calculation (it goes on when it is shown again); one that
-  closes, the window that goes and the switch going off cancel it, without waiting for it (the
-  collection of a `.max` scene stops between nodes).
+  closes and the switch going off cancel it without waiting for it (the collection of a `.max` scene
+  stops between nodes). The window that goes cancels every calculation first, then waits for a load
+  that runs (it runs to its end; one that waits for the shared shape build gets it once the cancelled
+  collection lets go of it), then waits for the threads of the calculations to end.
 - **Not lightmapped.** Multi-LOD receivers (the lightmapper defers them: their stand-in stays),
   receivers without LightMap faces or with lightmap UVs out of range (drawn without lightmaps, black
   but for the camera light, as in the game), skinned meshes (never receivers): the endpoint's
