@@ -1108,6 +1108,10 @@ enum TEditKind
 	EditFlag,
 	EditTexture,
 	EditAssign,
+	/// the file a NeL Multi Bitmap shows in the modelling program (its bitmap, and the copies the delegate shows)
+	EditPreview,
+	/// the U offset of a texture slot (its placement)
+	EditOffset,
 	NumEditKinds
 };
 
@@ -1119,6 +1123,8 @@ const char *editName(TEditKind kind)
 	case EditFlag: return "flag";
 	case EditTexture: return "texture_file";
 	case EditAssign: return "assignment";
+	case EditPreview: return "texture_preview";
+	case EditOffset: return "texture_offset";
 	default: return "?";
 	}
 }
@@ -1130,8 +1136,9 @@ bool makeEdit(CDocument *doc, TEditKind kind, std::set<uint32> &edited, std::str
 	CMaxBackend *backend = maxBackend(doc);
 	const std::vector<TNodeId> ids = doc->nodeIds();
 	QString reason;
-	if (kind == EditColor || kind == EditFlag || kind == EditTexture)
+	if (kind == EditColor || kind == EditFlag || kind == EditTexture || kind == EditPreview || kind == EditOffset)
 	{
+		const std::string noSlot = kind == EditPreview ? "no texture slot of a NeL material holds a NeL Multi Bitmap" : "no texture slot of a NeL material holds a bitmap";
 		uint nel = 0;
 		for (size_t i = 0; i < ids.size(); ++i)
 		{
@@ -1158,20 +1165,25 @@ bool makeEdit(CDocument *doc, TEditKind kind, std::set<uint32> &edited, std::str
 				for (uint s = 0; s < NumTextureSlots; ++s)
 				{
 					const CTextureSlot &slot = n->params().Slots[s];
-					if (slot.Kind == TexMapBitmap)
+					if (kind == EditOffset && (slot.Kind == TexMapBitmap || slot.Kind == TexMapMultiBitmap))
+						tries.push_back(std::make_pair(CParamKey(textureParam(s), TexFieldUOffset), CParamValue::fromFloat(slot.UOffset + 0.25f)));
+					else if (kind == EditPreview && slot.Kind == TexMapMultiBitmap)
+						tries.push_back(std::make_pair(CParamKey(textureParam(s), TexFieldFile),
+						    CParamValue::fromString(NLMISC::toString("R:\\graphics\\mtled_audit\\audit_preview%u.tga", s + 1))));
+					else if (kind == EditTexture && slot.Kind == TexMapBitmap)
 						tries.push_back(std::make_pair(CParamKey(textureParam(s), TexFieldFile),
 						    CParamValue::fromString(NLMISC::toString("R:\\graphics\\mtled_audit\\audit_slot%u.tga", s + 1))));
-					else if (slot.Kind == TexMapMultiBitmap)
+					else if (kind == EditTexture && slot.Kind == TexMapMultiBitmap)
 						tries.push_back(std::make_pair(CParamKey(textureParam(s), TexFieldMultiFile1), CParamValue::fromString(NLMISC::toString("audit_slot%u_set1.tga", s + 1))));
 				}
 				if (tries.empty() && why.empty())
-					why = "no texture slot of a NeL material holds a bitmap";
+					why = noSlot;
 			}
 			for (size_t t = 0; t < tries.size(); ++t)
 			{
 				if (!doc->canEditParam(ids[i], tries[t].first, &reason) || !backend->paramWritable(ids[i], tries[t].first, &reason))
 				{
-					if (why.empty() || why == "no texture slot of a NeL material holds a bitmap")
+					if (why.empty() || why == noSlot)
 						why = toUtf8(reason);
 					continue;
 				}
@@ -1286,6 +1298,13 @@ void runEdits(const std::string &graphics, const std::string &rel, const std::st
 		if (const char *keep = getenv("MTLED_MAX_AUDIT_KEEP"))
 		{
 			const std::string folder = NLMISC::CPath::standardizePath(keep, true);
+			const std::string g = NLMISC::toLowerAscii(NLMISC::CPath::standardizePath(NLMISC::CPath::getFullPath(graphics, false), true));
+			if (NLMISC::toLowerAscii(NLMISC::CPath::standardizePath(NLMISC::CPath::getFullPath(folder, false), true)).compare(0, g.size(), g) == 0)
+			{
+				record("edit", { editName(kind), "refused", what, "the folder of the kept copies " + folder + " is inside the graphics folder" });
+				session.close(doc);
+				continue;
+			}
 			const std::string stem = NLMISC::CFile::getFilenameWithoutExtension(rel);
 			NLMISC::CFile::createDirectoryTree(folder);
 			if (!NLMISC::CFile::fileExists(folder + stem + "_original.max"))
@@ -1598,8 +1617,9 @@ void classify(const SChild &child, int exitCode, bool crashExit, uint memoryMiB,
 		r.Detail = NLMISC::toString("did not finish within %u s (the probe child of the window has the same limit)", timeoutSeconds);
 		return;
 	}
-	// a child at its bound fails an allocation, which may end it or be caught and reported
-	if (r.PeakMiB + 64 >= memoryMiB)
+	// a child at its bound fails an allocation, which may end it or be caught and reported; one that wrote its end
+	// record finished, whatever it took
+	if (r.PeakMiB + 64 >= memoryMiB && !hasRecord(r, "end"))
 	{
 		r.Outcome = "memory";
 		r.Detail = NLMISC::toString("reached the memory bound of %u MiB (exit code %d)", memoryMiB, exitCode) + (lastOther.empty() ? std::string() : ", last output: " + lastOther);
@@ -1813,6 +1833,14 @@ TEST(CUTMtledDocMaxAudit, DISABLED_MaxLoadAudit)
 		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
 	const SAuditOptions opt = auditOptions();
 	ASSERT_FALSE(opt.Out.empty()) << "MTLED_MAX_AUDIT names no out=<folder>";
+	// the tables and the kept copies go outside the graphics folder, which the audit only reads
+	const auto inside = [&graphics](const std::string &folder) {
+		const std::string a = NLMISC::toLowerAscii(NLMISC::CPath::standardizePath(NLMISC::CPath::getFullPath(folder, false), true));
+		const std::string g = NLMISC::toLowerAscii(NLMISC::CPath::standardizePath(NLMISC::CPath::getFullPath(graphics, false), true));
+		return a.compare(0, g.size(), g) == 0;
+	};
+	ASSERT_FALSE(inside(opt.Out)) << "out=" << opt.Out << " is inside the graphics folder " << graphics << ": choose a folder outside it";
+	ASSERT_TRUE(opt.Keep.empty() || !inside(opt.Keep)) << "keep=" << opt.Keep << " is inside the graphics folder " << graphics << ": choose a folder outside it";
 	ASSERT_TRUE(NLMISC::CFile::createDirectoryTree(opt.Out) || NLMISC::CFile::isDirectory(opt.Out)) << opt.Out;
 	const std::vector<std::string> files = auditFiles(graphics, opt);
 	ASSERT_FALSE(files.empty()) << "no .max file selected under " << graphics;
