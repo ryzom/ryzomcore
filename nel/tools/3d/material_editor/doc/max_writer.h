@@ -258,6 +258,9 @@ private:
 	/// The texmap each (material, texture slot) of the pass is pointed at (NULL: none), for the maps
 	/// of its Standard delegate
 	std::map<std::pair<uint32, uint>, PIPELINE::MAX::CSceneClass *> m_SlotTargets;
+	/// The texmap each (material, texture slot) the pass points elsewhere held before it, to tell the maps of the
+	/// Standard delegate that followed it from those it brings in step
+	std::map<std::pair<uint32, uint>, PIPELINE::MAX::CSceneClass *> m_SlotBefore;
 };
 
 } /* namespace NLMTLDOC */

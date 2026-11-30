@@ -309,8 +309,10 @@ public:
 	CLightmapContext();
 	~CLightmapContext();
 
-	/// For the tests: how the calculation of one receiver is made to throw on the thread that
-	/// calculates it, before it starts
+	/** A hook for the tests of the failure paths alone (those of this library and of its callers): how
+	 *	the calculation of one receiver is made to throw on the thread that calculates it, before it
+	 *	starts. It changes nothing unless setTestFailure sets it; no tool sets it.
+	 */
 	enum TTestFailure
 	{
 		TestFailNone = 0,
@@ -342,7 +344,8 @@ public:
 	/// Progress callback (nullptr for none); the context does not own it
 	void setProgressCallback(CMeshLightmapper::IProgressCallback *callback);
 
-	/// For the tests: the calculation of this receiver throws (TestFailNone for none)
+	/// The hook of the tests of the failure paths (TTestFailure): the calculation of this receiver
+	/// throws; TestFailNone, the default, for none.
 	void setTestFailure(uint32 receiver, TTestFailure failure);
 
 	/** Builds the scene-wide data. Returns false when cancelled (the context is then not

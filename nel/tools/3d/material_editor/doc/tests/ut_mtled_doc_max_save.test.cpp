@@ -906,6 +906,41 @@ TEST_F(CUTMtledDocMaxSave, MultiBitmapNamesAndTheAsciiRule)
 	expectUndoAllGivesOriginal(doc, original);
 }
 
+/// A material of a .max file is bound by reference, not by its name: it may take the name another material has, or
+/// that name in another letter case (sub-materials often share names), as the writer stores any name.
+TEST_F(CUTMtledDocMaxSave, ANameAnotherMaterialHas)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, SAVE_WATERFALL, copy);
+	ASSERT_TRUE(doc);
+	CMaxBackend *backend = maxBackend(doc);
+	TNodeId renamed = NoNode, other = NoNode;
+	const std::vector<TNodeId> ids = doc->nodeIds();
+	for (size_t i = 0; i < ids.size() && other == NoNode; ++i)
+	{
+		const CMaterialNode *n = doc->node(ids[i]);
+		if (n->name().isEmpty())
+			continue;
+		if (renamed == NoNode && n->kind() == NodeNel && backend->nameWritable(ids[i]))
+			renamed = ids[i];
+		else if (renamed != NoNode && n->name() != doc->node(renamed)->name())
+			other = ids[i];
+	}
+	ASSERT_NE(NoNode, renamed);
+	ASSERT_NE(NoNode, other);
+	const QString name = doc->node(other)->name();
+	QString error;
+	ASSERT_TRUE(doc->rename(renamed, name, &error)) << error.toStdString();
+	EXPECT_EQ(name, doc->node(renamed)->name());
+	const QString otherCase = name.toUpper() == name ? name.toLower() : name.toUpper();
+	ASSERT_TRUE(doc->rename(renamed, otherCase, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild());
+	expectSaveOk(doc);
+	expectReloadEquals(doc);
+}
+
 TEST_F(CUTMtledDocMaxSave, RenameAndAnimationTrackNames)
 {
 	CSession session;
@@ -1256,6 +1291,101 @@ bool slotTexmapIndex(PIPELINE::MAX::CMaxDocument &doc, uint32 index, uint slot, 
 }
 
 } // namespace
+
+namespace {
+
+/// The save notes that say a Standard delegate was brought in step with the slots
+QStringList inStepNotes(const CDocument *doc)
+{
+	QStringList found;
+	for (const QString &note : doc->saveNotes())
+		if (note.contains("the Standard material under the NeL Material now shows"))
+			found << note;
+	return found;
+}
+
+} // namespace
+
+/// The first save that brings the Standard delegate of a NeL material in step with its slots says so, once for the
+/// material: a delegate whose diffuse map shows another texmap than slot 1 (SAVE_DIFFUSE_ELSEWHERE; an ambient map that
+/// has the layout the writer sets follows slot 1 throughout the corpus, one that has not is said not to be kept in
+/// step) gets the note, the next save of it none; a delegate that follows its slots (SAVE_AMBIENT_IS_DIFFUSE) gets none.
+#define SAVE_DIFFUSE_ELSEWHERE "stuff/fyros/agents/accessories/fy_acc_baniere.max"
+TEST_F(CUTMtledDocMaxSave, ADelegateBroughtInStepIsSaid)
+{
+	// a NeL material with a texmap in slot 1 whose delegate's diffuse map, which the writer can set, shows another
+	const char *files[] = { SAVE_DIFFUSE_ELSEWHERE };
+	std::string file, err;
+	uint32 index = 0;
+	for (size_t f = 0; f < sizeof(files) / sizeof(files[0]) && file.empty(); ++f)
+	{
+		PIPELINE::MAX::CMaxDocument doc;
+		if (!doc.load(m_Graphics + files[f], err, true))
+			continue;
+		for (uint32 i = 0; i < doc.scene()->container()->storageObjectCount() && file.empty(); ++i)
+		{
+			SDelegateMaps maps;
+			uint32 slot = 0xffffffff;
+			PIPELINE::MAX::BUILTIN::CNelMaterial *nel = dynamic_cast<PIPELINE::MAX::BUILTIN::CNelMaterial *>(doc.scene()->container()->getByStorageIndex(i));
+			std::string why;
+			if (delegateMaps(doc, i, maps) && slotTexmapIndex(doc, i, 0, slot, err) && slot != 0xffffffff
+			    && maps.TexmapIndex[PIPELINE::MAX::BUILTIN::CStdMat2::MapDiffuse] != slot
+			    && nel->standardDelegate()->canSetMap(PIPELINE::MAX::BUILTIN::CStdMat2::MapDiffuse, true, why))
+			{
+				file = files[f];
+				index = i;
+			}
+		}
+	}
+	ASSERT_FALSE(file.empty()) << "no delegate whose diffuse map shows another texmap than slot 1";
+	SCOPED_TRACE(file);
+	{
+		CSession session;
+		ASSERT_TRUE(init(session));
+		std::string copy;
+		CDocument *doc = openCopy(session, file.c_str(), copy);
+		ASSERT_TRUE(doc);
+		const TNodeId id = (TNodeId)index + 1;
+		ASSERT_TRUE(doc->node(id) && doc->node(id)->kind() == NodeNel);
+		const bool enabled = doc->node(id)->params().Slots[0].Enabled;
+		QString error;
+		ASSERT_TRUE(doc->setParam(id, CParamKey(enableSlotParam(0)), CParamValue::fromBool(!enabled), 0, &error)) << error.toStdString();
+		ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+		const QStringList said = inStepNotes(doc);
+		ASSERT_EQ(1, said.size()) << doc->saveNotes().join("\n").toStdString();
+		EXPECT_TRUE(said[0].contains(doc->node(id)->name())) << said[0].toStdString();
+		EXPECT_TRUE(said[0].contains("now shows texture slot 1 in its diffuse")) << said[0].toStdString();
+		EXPECT_TRUE(said[0].contains("as 3ds Max does when the material's rollout is opened")) << said[0].toStdString();
+		// in step now: the next save says nothing of it
+		ASSERT_TRUE(doc->setParam(id, CParamKey(enableSlotParam(0)), CParamValue::fromBool(enabled), 0, &error)) << error.toStdString();
+		ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+		EXPECT_TRUE(inStepNotes(doc).isEmpty()) << inStepNotes(doc).join("\n").toStdString();
+	}
+	// a delegate that follows its slots
+	{
+		PIPELINE::MAX::CMaxDocument loaded;
+		ASSERT_TRUE(loaded.load(m_Graphics + SAVE_AMBIENT_IS_DIFFUSE, err, false)) << err;
+		uint32 following = 0xffffffff;
+		for (uint32 i = 0; i < loaded.scene()->container()->storageObjectCount() && following == 0xffffffff; ++i)
+		{
+			SDelegateMaps maps;
+			if (delegateMaps(loaded, i, maps) && maps.Texmap[1] && maps.Texmap[0] == maps.Texmap[1])
+				following = i;
+		}
+		ASSERT_NE(0xffffffffu, following);
+		CSession session;
+		ASSERT_TRUE(init(session));
+		std::string copy;
+		CDocument *doc = openCopy(session, SAVE_AMBIENT_IS_DIFFUSE, copy);
+		ASSERT_TRUE(doc);
+		const TNodeId id = (TNodeId)following + 1;
+		const bool enabled = doc->node(id)->params().Slots[0].Enabled;
+		QString error;
+		ASSERT_TRUE(doc->setParam(id, CParamKey(enableSlotParam(0)), CParamValue::fromBool(!enabled), 0, &error)) << error.toStdString();
+		ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+		EXPECT_TRUE(inStepNotes(doc).isEmpty()) << inStepNotes(doc).join("\n").toStdString();
+	}
+}
 
 TEST_F(CUTMtledDocMaxSave, TheDelegateMapsFollowTheSlotsAsTheScriptSetsThem)
 {

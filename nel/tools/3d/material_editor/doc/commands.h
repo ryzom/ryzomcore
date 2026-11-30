@@ -60,6 +60,11 @@ class CDocumentCommand : public QUndoCommand
 public:
 	CDocumentCommand(CDocument *document, const QString &text, QUndoCommand *parent = nullptr);
 	CDocument *document() const { return m_Document; }
+	/// A number no other command of the run has: what names a step of a history once the stack may have replaced it
+	/// by another (a push after an undo), whose address may be the same.
+	quint64 serial() const { return m_Serial; }
+	/// The serial of a command of an undo stack; 0 for one that is not a CDocumentCommand (or none).
+	static quint64 serialOf(const QUndoCommand *command);
 
 protected:
 	// The document's mutators, for the commands
@@ -76,6 +81,7 @@ protected:
 
 private:
 	CDocument *m_Document;
+	quint64 m_Serial;
 };
 
 /// A step of the parameters of one node: scalar parameters and texmap fields (key, old, new) and whole

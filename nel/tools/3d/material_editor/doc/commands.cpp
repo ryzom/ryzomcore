@@ -28,6 +28,8 @@
 
 #include <nel/misc/debug.h>
 
+#include <atomic>
+
 #include "document.h"
 
 using namespace NLMTL;
@@ -37,10 +39,23 @@ namespace NLMTLDOC {
 // ---------------------------------------------------------------------------------------------
 // CDocumentCommand
 
+namespace {
+
+std::atomic<quint64> s_NextSerial(1);
+
+} // namespace
+
 CDocumentCommand::CDocumentCommand(CDocument *document, const QString &text, QUndoCommand *parent)
     : QUndoCommand(text, parent)
     , m_Document(document)
+    , m_Serial(s_NextSerial++)
 {
+}
+
+quint64 CDocumentCommand::serialOf(const QUndoCommand *command)
+{
+	const CDocumentCommand *ours = dynamic_cast<const CDocumentCommand *>(command);
+	return ours ? ours->serial() : 0;
 }
 
 void CDocumentCommand::applyParams(TNodeId id, const CMaterialParams &before, const CMaterialParams &after)

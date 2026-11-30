@@ -341,6 +341,8 @@ public:
 		return true;
 	}
 	/// Whether a save would write the material under a new name.
+	/// Whether a material may take a name: the backend's rule, as its materials are bound (by reference in a .max file,
+	/// where any name the writer stores will do; by name where a sidecar binds them, whose backend refuses renames).
 	virtual bool canRename(const CDocument &document, TNodeId id, const QString &name, QString *reason) const
 	{
 		(void)document;

@@ -1098,6 +1098,13 @@ TEST_F(CUTMtledDocSceneMax, LargestScenes)
 
 #include "doc/model_file_access.h"
 
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace {
 
 /// A glTF of three nodes: C shows mesh 0 (two primitives: Wood, and one without a material), A and B both
@@ -1464,8 +1471,34 @@ TEST(CUTMtledDocSceneAssimp, AModelReadsItsOwnFilesOnlyInItsProject)
 		EXPECT_FALSE(doc->sceneNodeIds().empty());
 		session.close(doc);
 	}
+	// a reference that is not where it says, found beside the model by the importer's fallback ('<folder>/' + '/' +
+	// name): read, and the shapes are those an import without the rule builds, as the exporter's
+	{
+		project.write("models/ok.bin", bin);
+		const std::string path = project.write("models/fallback.gltf", modelNaming("missingdir/ok.bin"));
+		CDocument *doc = session.open(QString::fromStdString(path), OpenBlocking);
+		ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+		const size_t shapes = doc->shapes().size();
+		EXPECT_GT(shapes, 0u);
+		session.close(doc);
+		const CModelFileAccess rule(QString::fromStdString(path), QString::fromStdString(project.graphics()));
+		std::vector<std::string> built[2];
+		for (int pass = 0; pass < 2; ++pass)
+		{
+			CMeshUtilsSettings settings;
+			settings.SourceFilePath = path;
+			settings.FileAccess = pass == 0 ? &rule : nullptr;
+			CMeshUtilsScene scene;
+			ASSERT_TRUE(importScene(scene, settings)) << scene.error();
+			ASSERT_TRUE(buildScene(scene)) << scene.error();
+			for (const CMeshUtilsShape &shape : scene.shapes())
+				built[pass].push_back(shapeBytes(shape.Shape));
+		}
+		EXPECT_EQ(built[0].size(), shapes);
+		EXPECT_TRUE(built[0] == built[1]) << "the rule changes what the import builds";
+	}
 	// beyond the graphics folder: not read, the load says which file and why
-	const std::string escaping[] = { "../../../outside/outside.bin", (outsideFolder + "/outside.bin").toStdString(), "//server/share/outside.bin" };
+	const std::string escaping[] = { "../../../outside/outside.bin", (outsideFolder + "/outside.bin").toStdString() };
 	for (const std::string &uri : escaping)
 	{
 		SCOPED_TRACE(uri);
@@ -1482,6 +1515,15 @@ TEST(CUTMtledDocSceneAssimp, AModelReadsItsOwnFilesOnlyInItsProject)
 		    << said.toStdString();
 		session.close(doc);
 	}
+	// a network share named by the model: the importer joins it to the folder of the model, where the system takes it
+	// for a folder of that name, so no share is reached; there is none, and the model does not load
+	{
+		const std::string path = project.write("models/share.gltf", modelNaming("//server/share/outside.bin"));
+		CDocument *doc = session.open(QString::fromStdString(path), OpenBlocking);
+		ASSERT_TRUE(doc);
+		EXPECT_FALSE(doc->isLoaded()) << "a buffer of the share was read";
+		session.close(doc);
+	}
 	// the rule itself: device names, streams, device namespaces, and the folders it allows
 	const QString graphics = QString::fromStdString(project.graphics());
 	const CModelFileAccess access(graphics + "/models/a.gltf", graphics);
@@ -1489,12 +1531,62 @@ TEST(CUTMtledDocSceneAssimp, AModelReadsItsOwnFilesOnlyInItsProject)
 	EXPECT_TRUE(access.allowed(graphics + "/models/a.bin", reason)) << reason.toStdString();
 	EXPECT_TRUE(access.allowed(graphics + "/models/../shared/b.bin", reason)) << reason.toStdString();
 	EXPECT_FALSE(access.allowed(graphics + "/../c.bin", reason));
-	EXPECT_FALSE(access.allowed(graphics + "/models/NUL.bin", reason));
-	EXPECT_TRUE(reason.contains("device name")) << reason.toStdString();
 	EXPECT_FALSE(access.allowed(graphics + "/models/a.bin:hidden", reason));
-	EXPECT_FALSE(access.allowed("\\\\.\\COM1", reason));
-	EXPECT_FALSE(access.allowed("\\\\?\\C:\\a.bin", reason));
-	EXPECT_FALSE(access.allowed(graphics + "/models/con.txt", reason));
+	// network shares and device namespaces: two separators at the start only
+	for (const char *network : { "\\\\.\\COM1", "\\\\?\\C:\\a.bin", "//server/share/a.bin", "\\\\server\\share\\a.bin", "  //server/share/a.bin" })
+	{
+		EXPECT_FALSE(access.allowed(network, reason)) << network;
+		EXPECT_TRUE(reason.contains("network or device path")) << network << ": " << reason.toStdString();
+	}
+	// doubled separators inside a path are one, as the importer's fallback gives them
+	EXPECT_TRUE(access.allowed(graphics + "/models//ok.bin", reason)) << reason.toStdString();
+	EXPECT_TRUE(access.allowed(graphics + "/models///ok.bin", reason)) << reason.toStdString();
+	EXPECT_FALSE(access.allowed(graphics + "//..//..//c.bin", reason));
+	// device names, with or without an extension, after the trimming of the system
+	for (const char *name : { "NUL", "NUL.bin", "nul .bin", "con.tar.gz", "COM1", "lpt9.txt", "AuX", "prn. ", "conin$", "COM\xc2\xb9.bin" })
+	{
+		EXPECT_FALSE(access.allowed(graphics + "/models/" + QString::fromUtf8(name), reason)) << name;
+		EXPECT_TRUE(reason.contains("device name")) << name << ": " << reason.toStdString();
+	}
+	EXPECT_FALSE(access.allowed(graphics + "/models/nul/a.bin", reason)) << "a device name as a folder";
+	for (const char *name : { "console.bin", "nullable.bin", "com.bin", "lpt10.bin", "auxiliary.txt" })
+		EXPECT_TRUE(access.allowed(graphics + "/models/" + QString::fromUtf8(name), reason)) << name << ": " << reason.toStdString();
+	// a drive-relative path ('C:name', in the current folder of drive C) and a stream
+	EXPECT_FALSE(access.allowed("C:ok.bin", reason));
+	EXPECT_TRUE(reason.contains("another drive")) << reason.toStdString();
+	EXPECT_FALSE(access.allowed(graphics + "/models/C:ok.bin", reason));
+#ifdef Q_OS_WIN
+	// mixed separators
+	EXPECT_TRUE(access.allowed(QDir::toNativeSeparators(graphics) + "\\models/ok.bin", reason)) << reason.toStdString();
+	EXPECT_FALSE(access.allowed(QDir::toNativeSeparators(graphics) + "\\models/..\\../c.bin", reason));
+	// trailing dots and spaces, which the system drops: a part that keeps a name is that name, one that keeps none is
+	// refused ('...', '.. ')
+	EXPECT_TRUE(access.allowed(graphics + "/models/ok.bin. ", reason)) << reason.toStdString();
+	EXPECT_TRUE(access.allowed(graphics + "/models. /ok.bin", reason)) << reason.toStdString();
+	EXPECT_FALSE(access.allowed(graphics + "/models/.../ok.bin", reason));
+	EXPECT_FALSE(access.allowed(graphics + "/models/.. /../c.bin", reason));
+	// short (8.3) names: the folder of the model by its short name is that folder; a folder outside by its short
+	// name is outside
+	{
+		const auto shortName = [](const QString &path) {
+			const std::wstring wide = QDir::toNativeSeparators(path).toStdWString();
+			wchar_t buffer[MAX_PATH];
+			const DWORD length = GetShortPathNameW(wide.c_str(), buffer, MAX_PATH);
+			return length > 0 && length < MAX_PATH ? QString::fromWCharArray(buffer, (int)length) : QString();
+		};
+		const QString shortModels = shortName(graphics + "/models");
+		const QString shortOutside = shortName(outsideFolder);
+		if (shortModels.isEmpty() || QDir::fromNativeSeparators(shortModels).compare(graphics + "/models", Qt::CaseInsensitive) == 0)
+		{
+			std::cout << "note: the volume makes no short names, the short name cases are not exercised" << std::endl;
+		}
+		else
+		{
+			EXPECT_TRUE(access.allowed(shortModels + "\\ok.bin", reason)) << shortModels.toStdString() << ": " << reason.toStdString();
+			EXPECT_FALSE(access.allowed(shortOutside + "\\outside.bin", reason)) << shortOutside.toStdString();
+		}
+	}
+#endif
 	const CModelFileAccess alone(graphics + "/models/a.gltf", QString());
 	EXPECT_FALSE(alone.allowed(graphics + "/shared/b.bin", reason)) << "without a project, the folder of the model only";
 }

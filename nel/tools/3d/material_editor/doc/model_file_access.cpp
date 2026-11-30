@@ -31,6 +31,13 @@
 #include <QFileInfo>
 #include <QRegularExpression>
 
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace NLMTLDOC {
 
 namespace {
@@ -42,6 +49,34 @@ QString cleanFolder(const QString &folder)
 	if (clean.size() > 1 && clean.endsWith('/') && !clean.endsWith(":/"))
 		clean.chop(1);
 	return clean;
+}
+
+/// Where a file or a folder that exists really is, '/' separators: its links resolved and, on Windows, its short (8.3)
+/// names long (GetFinalPathNameByHandle); empty when it is not there or cannot be opened to ask.
+QString realPath(const QString &path)
+{
+#ifdef Q_OS_WIN
+	const std::wstring wide = QDir::toNativeSeparators(path).toStdWString();
+	// no access asked: the handle only names the file
+	const HANDLE handle = CreateFileW(wide.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+	    FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+	if (handle == INVALID_HANDLE_VALUE)
+		return QString();
+	wchar_t buffer[32768];
+	const DWORD length = GetFinalPathNameByHandleW(handle, buffer, (DWORD)(sizeof(buffer) / sizeof(buffer[0])), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+	CloseHandle(handle);
+	if (length == 0 || length >= sizeof(buffer) / sizeof(buffer[0]))
+		return QString();
+	QString real = QDir::fromNativeSeparators(QString::fromWCharArray(buffer, (int)length));
+	// '\\?\C:\...' and '\\?\UNC\server\...'
+	if (real.startsWith("//?/UNC/", Qt::CaseInsensitive))
+		real = "//" + real.mid(8);
+	else if (real.startsWith("//?/"))
+		real = real.mid(4);
+	return QDir::cleanPath(real);
+#else
+	return QFileInfo(path).canonicalFilePath();
+#endif
 }
 
 /// Whether a clean path lies in a clean folder (the folder itself included).
@@ -66,6 +101,8 @@ CModelFileAccess::CModelFileAccess(const QString &model, const QString &graphics
     : m_Folder(cleanFolder(QFileInfo(model).absolutePath()))
     , m_Graphics(graphics.isEmpty() ? QString() : cleanFolder(graphics))
 {
+	m_RealFolder = realPath(m_Folder);
+	m_RealGraphics = m_Graphics.isEmpty() ? QString() : realPath(m_Graphics);
 }
 
 bool CModelFileAccess::allowFile(const std::string &path, std::string &reason) const
@@ -79,36 +116,68 @@ bool CModelFileAccess::allowFile(const std::string &path, std::string &reason) c
 
 bool CModelFileAccess::allowed(const QString &path, QString &reason) const
 {
-	const QString given = QDir::fromNativeSeparators(path);
-	// a network share or a device namespace ('\\server\share', '\\.\COM1', '\\?\C:\...'): never, also as the reference
-	// of a model joined to its folder ('<folder>///server/share/...')
-	if (given.contains("//"))
+	// a network share or a device namespace ('\\server\share', '\\.\COM1', '\\?\C:\...'): two separators at the start
+	// (white space before them aside), looked at before anything changes the path; two inside a path are one, as the
+	// system takes them
+	int lead = 0;
+	while (lead < path.size() && path[lead].isSpace())
+		++lead;
+	const QString start = path.mid(lead, 2);
+	const auto separator = [](QChar c) { return c == '/' || c == '\\'; };
+	if (start.size() == 2 && separator(start[0]) && separator(start[1]))
 	{
 		reason = "a network or device path is never read; the files of a model lie beside it, or in the graphics folder of its project";
 		return false;
 	}
-	// a device name as a part (CON, NUL, COM1, ... with any extension), an alternate data stream ('file:stream')
-	static const QRegularExpression device("^(con|prn|aux|nul|conin\\$|conout\\$|com[0-9]|lpt[0-9])(\\..*)?$", QRegularExpression::CaseInsensitiveOption);
+	const QString given = QDir::fromNativeSeparators(path);
+	// the parts as the system takes them: no empty one; on Windows without trailing dots and spaces
+	static const QRegularExpression device("^(con|prn|aux|nul|conin\\$|conout\\$|com[0-9\\x{00b9}\\x{00b2}\\x{00b3}]|lpt[0-9\\x{00b9}\\x{00b2}\\x{00b3}])$",
+	    QRegularExpression::CaseInsensitiveOption);
 	const QStringList parts = given.split('/', Qt::SkipEmptyParts);
+	QStringList taken;
 	for (int i = 0; i < parts.size(); ++i)
 	{
-		const QString part = parts[i].trimmed();
-		if (device.match(part).hasMatch())
+		QString part = parts[i];
+#ifdef Q_OS_WIN
+		if (part != "." && part != "..")
+		{
+			while (!part.isEmpty() && (part.endsWith('.') || part.endsWith(' ')))
+				part.chop(1);
+			if (part.isEmpty())
+			{
+				reason = QString("'%1' names nothing once the system drops its trailing dots and spaces, never read").arg(parts[i]);
+				return false;
+			}
+		}
+#endif
+		// a device name before the first dot, its trailing spaces dropped ('nul', 'NUL.bin', 'nul .bin')
+		QString base = part.section('.', 0, 0);
+		while (!base.isEmpty() && base.endsWith(' '))
+			base.chop(1);
+		if (device.match(base).hasMatch())
 		{
 			reason = QString("'%1' is a device name, never read").arg(parts[i]);
 			return false;
 		}
-		// the drive of an absolute path is the only colon
-		if (part.contains(':') && !(i == 0 && part.size() == 2 && part[1] == ':'))
+		// the drive of an absolute path is the only colon ('C:name' is relative to the folder of drive C)
+		if (part.contains(':') && !(i == 0 && part.size() == 2 && part[1] == ':' && QDir::isAbsolutePath(given)))
 		{
 			reason = QString("'%1' names a stream of a file or another drive, never read").arg(parts[i]);
 			return false;
 		}
+		taken << part;
 	}
+	QString joined = taken.join('/');
+	if (given.startsWith('/'))
+		joined.prepend('/');
 	// where the path ends once '.' and '..' are resolved (a relative one from the folder of the model)
-	const QString absolute = QDir::isAbsolutePath(given) ? given : m_Folder + '/' + given;
+	const QString absolute = QDir::isAbsolutePath(joined) ? joined : m_Folder + '/' + joined;
 	const QString clean = QDir::cleanPath(absolute);
-	if (inFolder(clean, m_Folder) || inFolder(clean, m_Graphics))
+	// a file that is there by where it really is (a short name, a link), one that is not by its path
+	const QString real = QFileInfo::exists(clean) ? realPath(clean) : QString();
+	const bool inside = real.isEmpty() ? (inFolder(clean, m_Folder) || inFolder(clean, m_Graphics))
+	                                   : (inFolder(real, m_RealFolder) || inFolder(real, m_RealGraphics));
+	if (inside)
 		return true;
 	reason = m_Graphics.isEmpty()
 	    ? QString("it lies outside the folder of the model ('%1'), and only files in that folder or below it are read").arg(QDir::toNativeSeparators(m_Folder))

@@ -40,9 +40,16 @@ namespace NLMTLDOC {
 /**
  * The rule for the files a model names itself (a glTF its buffers, an OBJ its material library, a format its parts),
  * which the import of assimp opens through it (CMeshUtilsSettings::FileAccess), in the load and in the probe child: a
- * file in the folder of the model or below it, or elsewhere in the project's graphics folder once its path is
- * normalised. Refused: a network (UNC) path, a device path or name, an alternate data stream, and every path that
- * ends outside these folders (an absolute one, or one that leaves them through '..').
+ * file in the folder of the model or below it, or elsewhere in the project's graphics folder, where the system finds
+ * it. The path is taken as the system takes it: doubled separators inside it are one (the importer's fallback for a
+ * reference that is not where it says gives '<folder>/' + '/' + name), and on Windows the trailing dots and spaces of
+ * a part are dropped. A file that exists is judged by its real location (QFileInfo::canonicalFilePath: short names,
+ * links), one that does not by its path once '.' and '..' are resolved.
+ *
+ * Refused: a path that starts with two separators (a network share, a device namespace '\\.\' or '\\?\'), a part
+ * whose name before its first dot is a device name (CON, NUL, COM1... with or without an extension, after the
+ * trimming of the system), a part with a colon but the drive of an absolute path (a stream, a drive-relative path
+ * 'C:name'), a part that names nothing once trimmed ('...'), and every path that ends outside these folders.
  */
 class CModelFileAccess : public IMeshUtilsFileAccess
 {
@@ -57,6 +64,9 @@ public:
 private:
 	QString m_Folder;
 	QString m_Graphics;
+	/// The real locations of the two folders (empty for a folder that is not there).
+	QString m_RealFolder;
+	QString m_RealGraphics;
 };
 
 } // namespace NLMTLDOC
