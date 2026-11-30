@@ -67,6 +67,8 @@ IF(TARGET mesh_utils)
   LIST(APPEND NL_MATERIAL_EDITOR_DOC_SOURCES
     backend_assimp.cpp
     backend_assimp.h
+    model_file_access.cpp
+    model_file_access.h
   )
   LIST(APPEND NL_MATERIAL_EDITOR_DOC_LIBS mesh_utils)
   LIST(APPEND NL_MATERIAL_EDITOR_DOC_DEFINITIONS NL_MTLED_WITH_ASSIMP)

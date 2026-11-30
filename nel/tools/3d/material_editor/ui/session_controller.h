@@ -127,6 +127,7 @@ public:
 	IDocumentSession *session() const { return m_Session; }
 	/// The project step of opening a file (not owned); none opens files where they are (the tests).
 	void setProjectResolver(IProjectResolver *resolver) { m_Projects = resolver; }
+	IProjectResolver *projectResolver() const { return m_Projects; }
 
 	// --- the scene
 	/// The file of the scene: open, loading or failed; empty for none.

@@ -25,6 +25,7 @@
  */
 
 #include "backend_assimp.h"
+#include "model_file_access.h"
 
 #include <QDateTime>
 #include <QFile>
@@ -689,6 +690,10 @@ bool CAssimpBackend::importModel(CMeshUtilsScene &scene, QString &error)
 	settings.ProjectConfiguration = false;
 	for (int i = 0; i < m_Context.ConfigMessages.size(); ++i)
 		settings.ConfigurationMessages.push_back(toUtf8(m_Context.ConfigMessages[i]));
+	// the files the model names itself (a glTF's buffers, an OBJ's material library): the folder of the model and the
+	// project's graphics folder only; what is refused is named in the messages
+	const CModelFileAccess access(fromUtf8(m_Path), m_Context.Graphics);
+	settings.FileAccess = &access;
 	bool imported = false;
 	try
 	{

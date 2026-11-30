@@ -1002,6 +1002,30 @@ TEST(MtledCtrl, TrustGate)
 			ok(client, "doc.open", json("{\"path\": \"models/crate.obj\"}"), 70000);
 			ok(client, "material.select", json("{\"name\": \"Wood\"}"));
 			ok(client, "material.set", json("{\"values\": {\"bTwoSided\": true}}"));
+			// beyond the project an untrusted caller learns nothing of the disk: one answer for a file that is not
+			// there, one that is no model and a model in no project; no network or device path
+			const QString outside = f.Editor.Project.scratch().filePath("outside");
+			QDir().mkpath(outside);
+			for (const char *name : { "notes.txt", "model.obj" })
+			{
+				QFile file(outside + "/" + name);
+				ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+				file.write("o Barrel\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
+			}
+			const auto answerFor = [&](const QString &path) {
+				std::string error = refused(client, "doc.open", CJsonValue::object().set("path", path.toUtf8().constData()));
+				const std::string given = path.toUtf8().constData();
+				const std::string::size_type at = error.find(given);
+				if (at != std::string::npos)
+					error.replace(at, given.size(), "<path>");
+				return error;
+			};
+			const std::string missing = answerFor(outside + "/gone.gltf");
+			EXPECT_TRUE(missing.find("no model file of a project") != std::string::npos) << missing;
+			EXPECT_EQ(answerFor(outside + "/notes.txt"), missing);
+			EXPECT_EQ(answerFor(outside + "/model.obj"), missing);
+			EXPECT_TRUE(answerFor("\\\\server\\share\\model.gltf").find("network or device path") != std::string::npos);
+			EXPECT_TRUE(answerFor("//server/share/model.gltf").find("network or device path") != std::string::npos);
 			EXPECT_FALSE(screenshot(client).isNull());
 			EXPECT_TRUE(ok(client, "ui.tree", json("{\"depth\": 1}")).has("tree"));
 			EXPECT_TRUE(ok(client, "ui.rollout", json("{\"title\": \"NeL Textures\", \"open\": true}")).get("open").getBool());

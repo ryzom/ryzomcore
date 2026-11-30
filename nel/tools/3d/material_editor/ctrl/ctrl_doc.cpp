@@ -164,20 +164,36 @@ void methodOpen(CEditorCtrl &ctrl, CCtrlCall &call)
 	SOpen &state = callState<SOpen>(call);
 	state.Timer.start();
 	QString error;
-	if (!filePath(ctrl, argText(call, "path"), state.Path, error))
+	const QString given = argText(call, "path");
+	const bool trusted = ctrl.isTrusted();
+	// a network share or a device namespace: never for an untrusted caller
+	if (!trusted && (QDir::fromNativeSeparators(given).startsWith("//") || given.startsWith("\\\\")))
+	{
+		call.fail("an untrusted endpoint opens no network or device path: give a file of a project");
+		return;
+	}
+	if (!filePath(ctrl, given, state.Path, error))
 	{
 		call.fail(toUtf8(error));
 		return;
 	}
+	// outside the graphics folder of the project in use, an untrusted caller gets one answer for a file that is not
+	// there, one that is no model and one in no project: it learns nothing of the disk beyond the project
+	const CProject &project = ctrl.window()->project();
+	const bool told = trusted || (project.isValid() && project.containsPath(state.Path));
+	const QString unopenable = QString("'%1' is no model file of a project that the editor opens (%2 files in a project's graphics folder)")
+	                               .arg(given, modelFileExtensions().join(", "));
 	const QFileInfo info(state.Path);
+	QString why;
 	if (!info.isFile())
+		why = told ? QString("'%1' is not a file").arg(QDir::toNativeSeparators(state.Path)) : unopenable;
+	else if (!isModelFileName(info.fileName()))
+		why = told ? QString("'%1' is not a model file: the editor opens %2 files").arg(given, modelFileExtensions().join(", ")) : unopenable;
+	else if (!told && ctrl.controller()->projectResolver() && !ctrl.controller()->projectResolver()->checkFile(state.Path, error))
+		why = unopenable;
+	if (!why.isEmpty())
 	{
-		call.fail(toUtf8(QString("'%1' is not a file").arg(QDir::toNativeSeparators(state.Path))));
-		return;
-	}
-	if (!isModelFileName(info.fileName()))
-	{
-		call.fail(toUtf8(QString("'%1' is not a model file: the editor opens %2 files").arg(argText(call, "path"), modelFileExtensions().join(", "))));
+		call.fail(toUtf8(why));
 		return;
 	}
 	CSessionController::TUnsavedEdits unsaved;
@@ -623,7 +639,8 @@ void registerDocMethods(CEditorCtrl &ctrl)
 	addMethod(ctrl, "doc.open", "Opens a model file as File > Open does, in place of the scene that is open (one scene at a time): its project is found from the file (the "
 	                            "folder above it that holds .nel; a project the command line states holds every file instead, and a file outside it is refused with the "
 	                            "reason), and the session switches to it when it is another one. Refused while the scene has unsaved edits, unless discard (privileged: it "
-	                            "drops them); never a dialog. Answers when the file is shown or failed, with the messages of its load, or after timeout_ms with the load still "
+	                            "drops them); never a dialog. Without --ctrl-trusted: no network or device path, and outside the graphics folder of the project in use one answer "
+	                            "for a file that is not there, one that is no model and one in no project. Answers when the file is shown or failed, with the messages of its load, or after timeout_ms with the load still "
 	                            "going (it is not cancelled; its document_opened or document_failed event follows). The scene that is open already answers at once.",
 	    CSchema().str("path", "The file: absolute, or relative to the graphics folder of the project in use.", true, 1024).boolean("discard", "Drop the unsaved edits of the scene that is open (privileged).").integer("timeout_ms", "How long to wait for the load, 0 to 600000 ms (50000 by default; give nel_mcp's wait_seconds more).", 0, 600000), 0, [c](CCtrlCall &call) { methodOpen(*c, call); }, [c](CCtrlCall &call) { pollOpen(*c, call); });
 	addMethod(ctrl, "doc.close",

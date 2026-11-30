@@ -31,6 +31,7 @@
  * <http://www.gnu.org/licenses/>.
  */
 
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QUndoStack>
@@ -1089,6 +1090,8 @@ TEST_F(CUTMtledDocSceneMax, LargestScenes)
 
 #ifdef NL_MTLED_WITH_ASSIMP
 
+#include "doc/model_file_access.h"
+
 namespace {
 
 /// A glTF of three nodes: C shows mesh 0 (two primitives: Wood, and one without a material), A and B both
@@ -1377,6 +1380,75 @@ void rebuildAfterAssignedSave(const char *fileName, bool binary)
 TEST(CUTMtledDocSceneAssimp, GltfTreeAssignSave)
 {
 	assignAndSaveGltf("model.gltf", false);
+}
+
+/// The files a model names itself are read only in the folder of the model and in the project's graphics folder: a
+/// glTF buffer elsewhere in the graphics folder loads, one beyond it (through '..', an absolute path, a network path)
+/// is not read, and the load says which reference and why.
+TEST(CUTMtledDocSceneAssimp, AModelReadsItsOwnFilesOnlyInItsProject)
+{
+	CScratchProject project("doc_scene_gltf_references");
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	std::string bin;
+	const std::string json = glbJsonOf(sceneGltf(), bin);
+	ASSERT_NE(std::string::npos, json.find("\"buffers\":[{"));
+	// the model naming its buffer by uri
+	const auto modelNaming = [&json](const std::string &uri) {
+		std::string text = json;
+		const std::string buffers = "\"buffers\":[{";
+		text.insert(text.find(buffers) + buffers.size(), "\"uri\":\"" + uri + "\",");
+		return text;
+	};
+	project.write("shared/inside.bin", bin);
+	const QString outsideFolder = QString::fromStdString(project.root()) + "/outside";
+	QDir().mkpath(outsideFolder);
+	{
+		QFile file(outsideFolder + "/outside.bin");
+		ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+		file.write(bin.data(), (qint64)bin.size());
+	}
+	// in the graphics folder, beside the folder of the model: read
+	{
+		const std::string path = project.write("models/inside.gltf", modelNaming("../shared/inside.bin"));
+		CDocument *doc = session.open(QString::fromStdString(path), OpenBlocking);
+		ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+		EXPECT_FALSE(doc->sceneNodeIds().empty());
+		session.close(doc);
+	}
+	// beyond the graphics folder: not read, the load says which file and why
+	const std::string escaping[] = { "../../../outside/outside.bin", (outsideFolder + "/outside.bin").toStdString(), "//server/share/outside.bin" };
+	for (const std::string &uri : escaping)
+	{
+		SCOPED_TRACE(uri);
+		const std::string path = project.write("models/escaping.gltf", modelNaming(uri));
+		CDocument *doc = session.open(QString::fromStdString(path), OpenBlocking);
+		ASSERT_TRUE(doc);
+		QString said = doc->lastMessage();
+		for (const SProblem &problem : doc->messages())
+			said += "\n" + problem.Text;
+		// (an absolute path is joined to the folder of the model by the importer: the drive in the middle is refused)
+		EXPECT_TRUE(said.contains("names the file") && said.contains("is not read")) << said.toStdString();
+		EXPECT_TRUE(said.contains("outside the folder of the model and the graphics folder") || said.contains("network or device path")
+		    || said.contains("another drive"))
+		    << said.toStdString();
+		session.close(doc);
+	}
+	// the rule itself: device names, streams, device namespaces, and the folders it allows
+	const QString graphics = QString::fromStdString(project.graphics());
+	const CModelFileAccess access(graphics + "/models/a.gltf", graphics);
+	QString reason;
+	EXPECT_TRUE(access.allowed(graphics + "/models/a.bin", reason)) << reason.toStdString();
+	EXPECT_TRUE(access.allowed(graphics + "/models/../shared/b.bin", reason)) << reason.toStdString();
+	EXPECT_FALSE(access.allowed(graphics + "/../c.bin", reason));
+	EXPECT_FALSE(access.allowed(graphics + "/models/NUL.bin", reason));
+	EXPECT_TRUE(reason.contains("device name")) << reason.toStdString();
+	EXPECT_FALSE(access.allowed(graphics + "/models/a.bin:hidden", reason));
+	EXPECT_FALSE(access.allowed("\\\\.\\COM1", reason));
+	EXPECT_FALSE(access.allowed("\\\\?\\C:\\a.bin", reason));
+	EXPECT_FALSE(access.allowed(graphics + "/models/con.txt", reason));
+	const CModelFileAccess alone(graphics + "/models/a.gltf", QString());
+	EXPECT_FALSE(alone.allowed(graphics + "/shared/b.bin", reason)) << "without a project, the folder of the model only";
 }
 
 /// A glTF whose NeL data is kept in its sidecar: an assignment is still written into the model file. The notes, the

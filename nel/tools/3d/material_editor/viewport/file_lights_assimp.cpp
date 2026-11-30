@@ -29,6 +29,7 @@
 
 #include "doc/backend_assimp.h"
 #include "doc/document.h"
+#include "doc/model_file_access.h"
 
 #include <nel/misc/common.h>
 #include <nel/misc/matrix.h>
@@ -116,9 +117,13 @@ bool CAssimpFileLights::readLights(std::vector<SLight> &lights, std::string &err
 	}
 	std::vector<CMeshUtilsLight> source;
 	std::string reason;
-	if (!readSceneLights(m_Path, source, reason))
+	// the files the model names itself: its folder only (NLMTLDOC::CModelFileAccess)
+	const NLMTLDOC::CModelFileAccess access(QString::fromUtf8(m_Path.c_str()), QString());
+	std::vector<std::string> refused;
+	if (!readSceneLights(m_Path, &access, source, refused, reason))
 	{
-		error = NLMISC::toString("assimp cannot read the lights of '%s': %s", m_Path.c_str(), reason.c_str());
+		const std::string why = refused.empty() ? std::string() : ". " + refused.front();
+		error = NLMISC::toString("assimp cannot read the lights of '%s': %s%s", m_Path.c_str(), reason.c_str(), why.c_str());
 		return false;
 	}
 	convert(source, m_Path, lights);
