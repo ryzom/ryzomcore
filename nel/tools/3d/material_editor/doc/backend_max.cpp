@@ -692,8 +692,15 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 				s.Export |= ExportShape;
 			what << (b->second->ExportedByShapeProcess ? QString("a shape") : QString("a shape built for the view (the shape process does not write it)"));
 			if (hasNoVertex(b->second->Shape))
-				what << (s.Kind == SceneNodeShape ? QString("without a vertex: an open spline gives no surface, the view draws nothing of it")
-				                                  : QString("without a vertex: the mesh has no surface, the view draws nothing of it"));
+			{
+				// an open spline gives no surface, unless a modifier the editor does not evaluate (an Extrude) gives one
+				std::map<const INode *, QStringList>::const_iterator left = leftOut.find(node);
+				if (left != leftOut.end() && !left->second.isEmpty())
+					what << QString("without a vertex: the view draws nothing of it");
+				else
+					what << (s.Kind == SceneNodeShape ? QString("without a vertex: an open spline gives no surface, the view draws nothing of it")
+					                                  : QString("without a vertex: the mesh has no surface, the view draws nothing of it"));
+			}
 		}
 		std::map<const INode *, std::pair<const INode *, uint>>::const_iterator lod = lodOf.find(node);
 		if (lod != lodOf.end())
