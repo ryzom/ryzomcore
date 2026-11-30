@@ -92,6 +92,7 @@
 #include "../pipeline_max/storage_array.h"
 #include "../pipeline_max/builtin/bitmap_tex.h"
 #include "../pipeline_max/builtin/nel_mtl.h"
+#include "../pipeline_max/builtin/nel_multi_bitmap.h"
 #include "../pipeline_max/builtin/std_mat_2.h"
 
 #include "mtl_tests.h"
@@ -2254,6 +2255,16 @@ static int writeFormsSurvey(CStorageOleIn &in, CSceneClassRegistry *reg)
 		return 2;
 	}
 	scene.parse(VersionUnknown);
+	// the stored definition of the NeL material script, for the texture slots the delegate maps follow
+	CConfig config;
+	SScriptClassDef nelDef;
+	std::string nelDefError = "no Config stream";
+	bool haveNelDef = false;
+	if (loadContainer(in, "Config", config))
+	{
+		config.parse(VersionUnknown);
+		haveNelDef = BUILTIN::CNelMaterial::definition(config, nelDef, nelDefError);
+	}
 	uint counts[6][2] = { { 0 } };
 	const char *kinds[6] = { "pb2", "oldpb", "name", "path", "appdata", "keys" };
 	CSceneClassContainer *ssc = scene.container();
@@ -2355,6 +2366,55 @@ static int writeFormsSurvey(CStorageOleIn &in, CSceneClassRegistry *reg)
 			if (stored)
 				std::cout << " ambient-is-diffuse=" << (texmap[1] && texmap[0] == texmap[1] ? 1 : 0) << " specular=" << (texmap[2] ? 1 : 0)
 				          << " diffuse=" << (texmap[1] ? 1 : 0);
+			// whether each mirrored map and its enable already is what the script sets from texture
+			// slots 1 and 2 (1), is not (0), or cannot be told (-, with the reason)
+			if (stored)
+			{
+				static const uint s_Slot[3] = { 0, 0, 1 }; // ambient, diffuse, specular
+				static const char *s_Name[3] = { "ambient", "diffuse", "specular" };
+				std::string err;
+				for (uint m = 0; m < 3; ++m)
+				{
+					bool known = haveNelDef;
+					if (!known) err = nelDefError;
+					CSceneClass *slotTexmap = nullptr;
+					bool slotEnabled = false;
+					if (known)
+					{
+						err.clear();
+						slotTexmap = dynamic_cast<CSceneClass *>(nel->texture(nelDef, s_Slot[m], err));
+						known = err.empty();
+					}
+					BUILTIN::CParamBlock2 *pb2 = nullptr;
+					uint16 id = 0;
+					if (known)
+						known = nel->findParam(nelDef, s_Slot[m] ? "bEnableSlot_2" : "bEnableSlot_1", pb2, id, err) && pb2->getBool(id, slotEnabled);
+					if (!known)
+					{
+						std::cout << " " << s_Name[m] << "-follows=- (" << (err.empty() ? std::string("the enable has no constant") : err) << ")";
+						continue;
+					}
+					std::cout << " " << s_Name[m] << "-follows=" << (texmap[m] == slotTexmap ? 1 : 0) << "/" << (enabled[m] == slotEnabled ? 1 : 0);
+					// another texmap than the slot's: whether both are bitmaps of the same file, or what they are
+					if (texmap[m] != slotTexmap)
+					{
+						BUILTIN::CBitmapTex *a = dynamic_cast<BUILTIN::CBitmapTex *>(texmap[m]);
+						BUILTIN::CBitmapTex *b = dynamic_cast<BUILTIN::CBitmapTex *>(slotTexmap);
+						std::string pa, pb;
+						if (a && b && a->path(pa, err) && b->path(pb, err))
+							std::cout << " " << s_Name[m] << "-same-file=" << (NLMISC::nlstricmp(pa, pb) == 0 ? 1 : 0);
+						else
+						{
+							std::cout << " " << s_Name[m] << "-other=" << (texmap[m] ? (a ? "bitmap" : "texmap") : "none") << "/"
+							          << (slotTexmap ? (b ? "bitmap" : (dynamic_cast<BUILTIN::CNelMultiBitmap *>(slotTexmap) ? "multibitmap" : "texmap")) : "none");
+							// the delegate map is the slot texmap's own delegate (its reference 0)
+							BUILTIN::CReferenceMaker *sr = dynamic_cast<BUILTIN::CReferenceMaker *>(slotTexmap);
+							if (texmap[m] && sr && sr->nbReferences() > 0)
+								std::cout << " " << s_Name[m] << "-is-slot-ref0=" << (sr->getReference(0) == texmap[m] ? 1 : 0);
+						}
+					}
+				}
+			}
 			std::cout << "\n";
 		}
 	}

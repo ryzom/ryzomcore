@@ -1212,6 +1212,7 @@ namespace {
 // A file whose NeL materials' Standard delegates hold the diffuse map's texmap as their ambient map
 // too, and one whose delegates have a specular map (the corpus has 308 and 1519 of them)
 #define SAVE_AMBIENT_IS_DIFFUSE "stuff/fyros/decors/constructions/work/montage_scene_objets/fy_acc_gpbar_a.max"
+#define SAVE_SPECULAR "sfx/meshtoparticle/ma_wea_dague_trail.max"
 
 struct SDelegateMaps
 {
@@ -1236,6 +1237,21 @@ bool delegateMaps(PIPELINE::MAX::CMaxDocument &doc, uint32 index, SDelegateMaps 
 		out.TexmapIndex[m] = 0xffffffff;
 		if (out.Texmap[m]) c->findStorageIndex(out.Texmap[m], out.TexmapIndex[m]);
 	}
+	return true;
+}
+
+/// The storage index of the texmap of texture slot (0..7) of the NeL material at a storage index of a file
+/// loaded with its Config stream (0xffffffff for none); false when the slot cannot be read
+bool slotTexmapIndex(PIPELINE::MAX::CMaxDocument &doc, uint32 index, uint slot, uint32 &out, std::string &err)
+{
+	PIPELINE::MAX::CSceneClassContainer *c = doc.scene()->container();
+	PIPELINE::MAX::BUILTIN::CNelMaterial *nel = dynamic_cast<PIPELINE::MAX::BUILTIN::CNelMaterial *>(c->getByStorageIndex(index));
+	PIPELINE::MAX::SScriptClassDef def;
+	if (!nel || !doc.config() || !PIPELINE::MAX::BUILTIN::CNelMaterial::definition(*doc.config(), def, err)) return false;
+	PIPELINE::MAX::CSceneClass *texmap = dynamic_cast<PIPELINE::MAX::CSceneClass *>(nel->texture(def, slot, err));
+	if (!err.empty()) return false;
+	out = 0xffffffff;
+	if (texmap) c->findStorageIndex(texmap, out);
 	return true;
 }
 
@@ -1321,6 +1337,105 @@ TEST_F(CUTMtledDocMaxSave, TheDelegateMapsFollowTheSlotsAsTheScriptSetsThem)
 		EXPECT_EQ(enabled, back.Enabled[0]);
 		EXPECT_EQ(enabled, back.Enabled[1]);
 	}
+}
+
+TEST_F(CUTMtledDocMaxSave, TheDelegateSpecularMapFollowsTextureSlot2)
+{
+	// a NeL material whose delegate has a specular map, and another texmap than texture slot 2 holds (the
+	// NeL Multi Bitmap of the slot; the delegate has a Bitmap of its own, as most delegates of the corpus):
+	// an edit of the slot or its enable sets the map from the slot, as the script's rollout does
+	std::string err;
+	uint32 index = 0;
+	uint32 slot2 = 0;
+	SDelegateMaps before;
+	{
+		PIPELINE::MAX::CMaxDocument doc;
+		ASSERT_TRUE(doc.load(m_Graphics + SAVE_SPECULAR, err)) << err;
+		bool found = false;
+		for (uint32 i = 0; i < doc.scene()->container()->storageObjectCount() && !found; ++i)
+		{
+			SDelegateMaps maps;
+			if (delegateMaps(doc, i, maps) && maps.Texmap[2])
+			{
+				index = i;
+				before = maps;
+				found = true;
+			}
+		}
+		ASSERT_TRUE(found) << "no delegate has a specular map";
+		ASSERT_TRUE(slotTexmapIndex(doc, index, 1, slot2, err)) << err;
+		ASSERT_NE(0xffffffff, slot2);
+		ASSERT_NE(before.TexmapIndex[2], slot2) << "the delegate's specular map is the slot's texmap already";
+	}
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, SAVE_SPECULAR, copy);
+	ASSERT_TRUE(doc);
+	const TNodeId id = (TNodeId)index + 1;
+	ASSERT_TRUE(doc->node(id) && doc->node(id)->kind() == NodeNel);
+	const bool enabled = doc->node(id)->params().Slots[1].Enabled;
+
+	// the enable of slot 2: the specular map becomes the slot's texmap with that enable, the
+	// diffuse and ambient maps stay
+	QString error;
+	ASSERT_TRUE(doc->setParam(id, CParamKey(enableSlotParam(1)), CParamValue::fromBool(!enabled)));
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	{
+		PIPELINE::MAX::CMaxDocument saved;
+		ASSERT_TRUE(saved.load(copy, err, false)) << err;
+		SDelegateMaps after;
+		ASSERT_TRUE(delegateMaps(saved, index, after));
+		EXPECT_EQ(slot2, after.TexmapIndex[2]);
+		EXPECT_TRUE(after.Mask[2]);
+		EXPECT_EQ(!enabled, after.Enabled[2]);
+		for (uint m = 0; m < 2; ++m)
+		{
+			EXPECT_EQ(before.TexmapIndex[m], after.TexmapIndex[m]) << m;
+			EXPECT_EQ(before.Mask[m], after.Mask[m]) << m;
+			EXPECT_EQ(before.Enabled[m], after.Enabled[m]) << m;
+		}
+	}
+
+	// no texmap in slot 2: the specular map goes with its mask bit and maps element, the others stay
+	ASSERT_TRUE(doc->setTexMapKind(id, 1, TexMapNone));
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	{
+		PIPELINE::MAX::CMaxDocument saved;
+		ASSERT_TRUE(saved.load(copy, err, false)) << err;
+		SDelegateMaps none;
+		ASSERT_TRUE(delegateMaps(saved, index, none));
+		EXPECT_EQ(nullptr, none.Texmap[2]);
+		EXPECT_EQ(nullptr, none.Reference[2]);
+		EXPECT_FALSE(none.Mask[2]);
+		for (uint m = 0; m < 2; ++m)
+		{
+			EXPECT_EQ(before.TexmapIndex[m], none.TexmapIndex[m]) << m;
+			EXPECT_EQ(before.Mask[m], none.Mask[m]) << m;
+		}
+	}
+
+	// undo both: the file as it was loaded, with the delegate's own specular map (a save writes the
+	// differences from the load, and there are none)
+	doc->undoStack()->undo();
+	doc->undoStack()->undo();
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	{
+		PIPELINE::MAX::CMaxDocument saved;
+		ASSERT_TRUE(saved.load(copy, err)) << err;
+		uint32 slot2Back = 0;
+		ASSERT_TRUE(slotTexmapIndex(saved, index, 1, slot2Back, err)) << err;
+		EXPECT_EQ(slot2, slot2Back);
+		SDelegateMaps back;
+		ASSERT_TRUE(delegateMaps(saved, index, back));
+		for (uint m = 0; m < 3; ++m)
+		{
+			EXPECT_EQ(before.TexmapIndex[m], back.TexmapIndex[m]) << m;
+			EXPECT_EQ(before.Mask[m], back.Mask[m]) << m;
+			EXPECT_EQ(before.Enabled[m], back.Enabled[m]) << m;
+		}
+	}
+	EXPECT_TRUE(bytesOf(m_Graphics + SAVE_SPECULAR) == bytesOf(copy)) << "the file after undoing both edits is the file as it was loaded";
 }
 
 TEST_F(CUTMtledDocMaxSave, TwoSavesInOneSession)
