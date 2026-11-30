@@ -598,6 +598,64 @@ TEST_F(CUTMeshUtilsScene, DuplicateNodeNameFirstWithoutMeshes)
 	EXPECT_EQ(CMeshUtilsNodeIssue::DuplicateName, stl.nodeIssues()[0].Kind);
 }
 
+/// The node issues of names are for the nodes that write a shape file: an instance of another shape and a node the
+/// model switches off (nel_shape false) write none, so two instances of one name raise none, nor a node switched off
+/// (here one without a name in the file, which the glTF reader names after its place), and the export goes on; the
+/// same nodes writing shapes still fail it. (A node without a name comes from formats that carry no NeL data, such
+/// as an STL solid: UnnamedNodeWithMeshes.)
+TEST_F(CUTMeshUtilsScene, NodesThatWriteNoShapeNeedNoNameOfTheirOwn)
+{
+	std::vector<int> meshMaterials;
+	meshMaterials.push_back(0);
+	m_Scratch.write("instances.gltf",
+	    gltf("{\"name\":\"Lamp\",\"mesh\":0,\"extras\":{\"nel_instance_name\":\"lamp_a\"}},"
+	         "{\"name\":\"Lamp\",\"mesh\":0,\"extras\":{\"nel_instance_name\":\"lamp_b\"}},"
+	         "{\"mesh\":0,\"extras\":{\"nel_shape\":false}},{\"name\":\"Base\",\"mesh\":0}",
+	        "{\"name\":\"M0\"}", meshMaterials, "0,1,2,3"));
+	CMeshUtilsScene scene;
+	ASSERT_TRUE(importAndBuild(scene, settingsFor("instances.gltf"))) << scene.error();
+	for (size_t i = 0; i < scene.nodeIssues().size(); ++i)
+		ADD_FAILURE() << scene.nodeIssues()[i].Message;
+	ASSERT_EQ(1u, scene.shapes().size());
+	EXPECT_TRUE(findShape(scene, "Base"));
+	CMeshUtilsSettings settings = settingsFor("instances.gltf");
+	settings.DestinationDirectoryPath = m_Scratch.dir() + "instances_out/";
+	EXPECT_EQ(EXIT_SUCCESS, exportScene(settings));
+	EXPECT_TRUE(NLMISC::CFile::fileExists(settings.DestinationDirectoryPath + "Base.shape"));
+
+	// alone at the top of its scene, which makes it the root: a node switched off is no shape
+	m_Scratch.write("alone.gltf", gltf("{\"mesh\":0,\"extras\":{\"nel_shape\":false}}", "{\"name\":\"M0\"}", meshMaterials, "0"));
+	CMeshUtilsScene alone;
+	ASSERT_TRUE(importAndBuild(alone, settingsFor("alone.gltf"))) << alone.error();
+	EXPECT_TRUE(alone.shapes().empty());
+	EXPECT_TRUE(alone.nodeIssues().empty());
+	for (size_t i = 0; i < alone.messages().size(); ++i)
+		EXPECT_EQ(std::string::npos, alone.messages()[i].find("has no name")) << alone.messages()[i];
+
+	// the same nodes writing shapes: the second node of the name is an issue, the export fails
+	m_Scratch.write("named.gltf",
+	    gltf("{\"name\":\"Lamp\",\"mesh\":0},{\"name\":\"Lamp\",\"mesh\":0},{\"mesh\":0},{\"name\":\"Base\",\"mesh\":0}", "{\"name\":\"M0\"}",
+	        meshMaterials, "0,1,2,3"));
+	CMeshUtilsScene named;
+	ASSERT_TRUE(importAndBuild(named, settingsFor("named.gltf"))) << named.error();
+	ASSERT_EQ(1u, named.nodeIssues().size());
+	EXPECT_EQ(CMeshUtilsNodeIssue::DuplicateName, named.nodeIssues()[0].Kind);
+	EXPECT_EQ("Lamp", named.nodeIssues()[0].Name);
+	CMeshUtilsSettings failing = settingsFor("named.gltf");
+	failing.DestinationDirectoryPath = m_Scratch.dir() + "named_out/";
+	EXPECT_EQ(EXIT_FAILURE, exportScene(failing));
+	EXPECT_FALSE(NLMISC::CFile::fileExists(failing.DestinationDirectoryPath + "Base.shape"));
+
+	// a node that writes its shape under the name of an earlier instance: the name is the earlier node's, an issue
+	m_Scratch.write("after_instance.gltf",
+	    gltf("{\"name\":\"Lamp\",\"mesh\":0,\"extras\":{\"nel_instance_name\":\"lamp_a\"}},{\"name\":\"Lamp\",\"mesh\":0}", "{\"name\":\"M0\"}",
+	        meshMaterials, "0,1"));
+	CMeshUtilsScene after;
+	ASSERT_TRUE(importAndBuild(after, settingsFor("after_instance.gltf"))) << after.error();
+	ASSERT_EQ(1u, after.nodeIssues().size());
+	EXPECT_EQ(CMeshUtilsNodeIssue::DuplicateName, after.nodeIssues()[0].Kind);
+}
+
 TEST_F(CUTMeshUtilsScene, NodeMatrices)
 {
 	// Parent at x 10 without a mesh, child at y 5 with the mesh

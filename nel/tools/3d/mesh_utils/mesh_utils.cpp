@@ -193,6 +193,18 @@ static void importRootShape(CMeshUtilsContext &context, const aiNode *node)
 {
 	// its own name, or the stem of the model file (importScene)
 	const std::string name = context.SceneRootName;
+	// what the model's NeL data makes of it first: a node that writes no shape file needs no name of its own
+	const CNodeProperties properties = nodePropertiesOf(context, node, name);
+	if (!properties.Shape)
+	{
+		nldebug("Shape '%s' not built: nel_shape is false", name.c_str());
+		return;
+	}
+	if (!properties.InstanceName.empty())
+	{
+		nldebug("Shape '%s' not built: it is the instance '%s' (nel_instance_name)", name.c_str(), properties.InstanceName.c_str());
+		return;
+	}
 	if (node->mName.length == 0)
 	{
 		const std::string message = NLMISC::toString("The root node of the scene holds meshes (%u) and has no name: its shape is named after the model file, '%s'. "
@@ -216,6 +228,18 @@ static void importRootShape(CMeshUtilsContext &context, const aiNode *node)
 		tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "%s", issue.Message.c_str());
 		return;
 	}
+	nldebug("Shape '%s' found containing '%u' meshes on the root node", name.c_str(), node->mNumMeshes);
+	context.RootNode.InternalNode = node;
+	context.RootName = name;
+	buildNodeShape(context, node, name, context.RootNode);
+}
+
+/// A node with meshes below the root. What the model's NeL data makes of it comes first: a node that writes no shape
+/// file (nel_shape false, an instance of another shape) needs no name of its own, nor one no other node has. A node
+/// that writes one and has no name, or the name of an earlier node, is a node issue and gives no shape.
+static void importNodeShape(CMeshUtilsContext &context, const aiNode *node)
+{
+	const std::string name = node->mName.C_Str();
 	const CNodeProperties properties = nodePropertiesOf(context, node, name);
 	if (!properties.Shape)
 	{
@@ -227,72 +251,54 @@ static void importRootShape(CMeshUtilsContext &context, const aiNode *node)
 		nldebug("Shape '%s' not built: it is the instance '%s' (nel_instance_name)", name.c_str(), properties.InstanceName.c_str());
 		return;
 	}
-	nldebug("Shape '%s' found containing '%u' meshes on the root node", name.c_str(), node->mNumMeshes);
-	context.RootNode.InternalNode = node;
-	context.RootName = name;
-	buildNodeShape(context, node, name, context.RootNode);
-}
-
-void importShapes(CMeshUtilsContext &context, const aiNode *node)
-{
-	if (node == context.InternalScene->mRootNode && node->mNumMeshes)
-	{
-		importRootShape(context, node);
-	}
-	else if (node != context.InternalScene->mRootNode && node->mName.length == 0)
+	if (node->mName.length == 0)
 	{
 		// A shape is named after its node: a node without a name gives none (validateInternalNodeNames
 		// leaves it out of context.Nodes)
-		if (node->mNumMeshes)
-		{
-			CMeshUtilsNodeIssue issue;
-			issue.Kind = CMeshUtilsNodeIssue::Unnamed;
-			issue.NumMeshes = node->mNumMeshes;
-			issue.Message = NLMISC::toString("A node without a name has %u meshes: no shape is built for it, a shape is named after its node. Name the node in the source file.", node->mNumMeshes);
-			context.NodeIssues.push_back(issue);
-			tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "%s", issue.Message.c_str());
-		}
+		CMeshUtilsNodeIssue issue;
+		issue.Kind = CMeshUtilsNodeIssue::Unnamed;
+		issue.NumMeshes = node->mNumMeshes;
+		issue.Message = NLMISC::toString("A node without a name has %u meshes: no shape is built for it, a shape is named after its node. Name the node in the source file.", node->mNumMeshes);
+		context.NodeIssues.push_back(issue);
+		tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "%s", issue.Message.c_str());
+		return;
 	}
-	else if (node != context.InternalScene->mRootNode && context.Nodes[node->mName.C_Str()].InternalNode != node)
+	CNodeContext &nodeContext = context.Nodes[name];
+	if (nodeContext.InternalNode != node)
 	{
 		// An earlier node has this name, or one that differs only by letter case (validateInternalNodeNames
 		// reported it and kept that one): only that node is built, this one's meshes would be written to the
 		// same file
-		if (node->mNumMeshes)
-		{
-			const aiNode *first = context.Nodes[node->mName.C_Str()].InternalNode;
-			CMeshUtilsNodeIssue issue;
-			issue.Kind = CMeshUtilsNodeIssue::DuplicateName;
-			issue.Name = node->mName.C_Str();
-			issue.NumMeshes = node->mNumMeshes;
-			if (first && strcmp(first->mName.C_Str(), node->mName.C_Str()) != 0)
-				issue.Message = NLMISC::toString("The node '%s' has a name that differs only by letter case from the earlier node '%s': the two are ambiguous, "
-				                                 "and their shapes would be one file where the case of file names is not kept apart, so its %u meshes are not built. "
-				                                 "Give the nodes different names in the source file.",
-				    node->mName.C_Str(), first->mName.C_Str(), node->mNumMeshes);
-			else
-				issue.Message = NLMISC::toString("Node name '%s' appears multiple times: the %u meshes of a later node of that name are not built. Give the nodes different names in the source file.", node->mName.C_Str(), node->mNumMeshes);
-			context.NodeIssues.push_back(issue);
-			tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "%s", issue.Message.c_str());
-		}
+		const aiNode *first = nodeContext.InternalNode;
+		CMeshUtilsNodeIssue issue;
+		issue.Kind = CMeshUtilsNodeIssue::DuplicateName;
+		issue.Name = name;
+		issue.NumMeshes = node->mNumMeshes;
+		if (first && strcmp(first->mName.C_Str(), node->mName.C_Str()) != 0)
+			issue.Message = NLMISC::toString("The node '%s' has a name that differs only by letter case from the earlier node '%s': the two are ambiguous, "
+			                                 "and their shapes would be one file where the case of file names is not kept apart, so its %u meshes are not built. "
+			                                 "Give the nodes different names in the source file.",
+			    node->mName.C_Str(), first->mName.C_Str(), node->mNumMeshes);
+		else
+			issue.Message = NLMISC::toString("Node name '%s' appears multiple times: the %u meshes of a later node of that name are not built. Give the nodes different names in the source file.", node->mName.C_Str(), node->mNumMeshes);
+		context.NodeIssues.push_back(issue);
+		tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "%s", issue.Message.c_str());
+		return;
 	}
-	else if (node != context.InternalScene->mRootNode)
+	nldebug("Shape '%s' found containing '%u' meshes", name.c_str(), node->mNumMeshes);
+	buildNodeShape(context, node, name, nodeContext);
+}
+
+void importShapes(CMeshUtilsContext &context, const aiNode *node)
+{
+	if (node == context.InternalScene->mRootNode)
 	{
-		CNodeContext &nodeContext = context.Nodes[node->mName.C_Str()];
-		const CNodeProperties properties = nodePropertiesOf(context, node, node->mName.C_Str());
-		if (node->mNumMeshes && !properties.Shape)
-		{
-			nldebug("Shape '%s' not built: nel_shape is false", node->mName.C_Str());
-		}
-		else if (node->mNumMeshes && !properties.InstanceName.empty())
-		{
-			nldebug("Shape '%s' not built: it is the instance '%s' (nel_instance_name)", node->mName.C_Str(), properties.InstanceName.c_str());
-		}
-		else if (node->mNumMeshes)
-		{
-			nldebug("Shape '%s' found containing '%u' meshes", node->mName.C_Str(), node->mNumMeshes);
-			buildNodeShape(context, node, node->mName.C_Str(), nodeContext);
-		}
+		if (node->mNumMeshes)
+			importRootShape(context, node);
+	}
+	else if (node->mNumMeshes)
+	{
+		importNodeShape(context, node);
 	}
 
 	for (unsigned int i = 0; i < node->mNumChildren; ++i)
