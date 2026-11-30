@@ -48,6 +48,17 @@ class CSceneClassRegistry;
 /// --mtl-census: print the census lines of one file. Returns 0, or 1 when the file could not be read.
 int mtlCensus(const std::string &maxFile, PIPELINE::MAX::CStorageOleIn &in, PIPELINE::MAX::CSceneClassRegistry *reg, bool verbose);
 
+/// --nel-census: print the census lines of the NeL-specific data of one file besides its materials
+/// (application data entries, the objects of the NeL scripted plugins, how nodes store their chunks).
+/// Returns 0, or 1 when the file could not be read.
+int nelCensus(const std::string &maxFile, PIPELINE::MAX::CStorageOleIn &in, PIPELINE::MAX::CSceneClassRegistry *reg, bool verbose);
+
+/// --layout-census: print the census lines of how the objects a NeL scene setup adds are stored (the
+/// chunks of the nodes of the NeL scripted plugins and of their parts, of the material and texture
+/// classes, the order of the objects, forward references, the directory entries). Returns 0, or 1 when
+/// the file could not be read.
+int layoutCensus(const std::string &maxFile, PIPELINE::MAX::CStorageOleIn &in, PIPELINE::MAX::CSceneClassRegistry *reg, bool verbose);
+
 /// --mtl-null-save: load through the document helper, save without an edit to a scratch copy in
 /// scratchDir, require every stream byte-identical. Returns 0 on success, 1 on failure.
 int mtlNullSave(const std::string &maxFile, const std::string &scratchDir, bool verbose);

@@ -2447,6 +2447,8 @@ int main(int argc, char **argv)
 	bool doUvgenDump = false;
 	bool doWriteForms = false;
 	bool doMtlCensus = false;
+	bool doNelCensus = false;
+	bool doLayoutCensus = false;
 	bool doMtlNullSave = false;
 	bool doMtlEditTest = false;
 	std::string tempDir;
@@ -2478,6 +2480,8 @@ int main(int argc, char **argv)
 		else if (a == "--uvgen-dump") doUvgenDump = true;
 		else if (a == "--write-forms") doWriteForms = true;
 		else if (a == "--mtl-census") doMtlCensus = true;
+		else if (a == "--nel-census") doNelCensus = true;
+		else if (a == "--layout-census") doLayoutCensus = true;
 		else if (a == "--mtl-null-save") doMtlNullSave = true;
 		else if (a == "--mtl-edit-test") doMtlEditTest = true;
 		else if (a == "--temp-dir" && i + 1 < argc) tempDir = argv[++i];
@@ -2535,6 +2539,10 @@ int main(int argc, char **argv)
 
 	if (doMtlCensus)
 		return mtlCensus(maxFile, in, &reg, verbose);
+	if (doNelCensus)
+		return nelCensus(maxFile, in, &reg, verbose);
+	if (doLayoutCensus)
+		return layoutCensus(maxFile, in, &reg, verbose);
 
 	if (doPb2SelfTest)
 	{
