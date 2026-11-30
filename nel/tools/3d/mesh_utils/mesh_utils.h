@@ -116,7 +116,8 @@ struct CMeshUtilsSettings
 
 /// Imports, builds and writes a model file: the shapes and the skeleton go to DestinationDirectoryPath, the depend and
 /// error logs to ToolDependLog and ToolErrorLog. A nel-extras glTF (max2gltf output) takes the exact-tier route
-/// unless IgnoreNelExtras is set. Returns EXIT_SUCCESS or EXIT_FAILURE.
+/// unless IgnoreNelExtras is set. Returns EXIT_SUCCESS, or EXIT_FAILURE when a step fails (importScene, buildScene,
+/// exportSceneFiles; their reason is printed as an ERROR line).
 int exportScene(const CMeshUtilsSettings &settings);
 
 // ---------------------------------------------------------------------------------------------
@@ -129,7 +130,7 @@ enum TMeshUtilsMaterialBinding
 	MeshUtilsMaterialSidecar, ///< bound by name from a materials sidecar (the model's own, or a library)
 	MeshUtilsMaterialFallback, ///< no sidecar entry: converted from the assimp material
 	MeshUtilsMaterialUnnamed, ///< the material has no name: it cannot be bound by name; converted, unless its own extras in the model file give it (Source)
-	MeshUtilsMaterialDuplicate, ///< an earlier material has the same name (ASCII case-insensitive): it cannot be bound on its own by name and shares that one's material, unless its own extras in the model file give it one (Source)
+	MeshUtilsMaterialDuplicate, ///< an earlier material has the same name, exactly as written: it cannot be bound on its own by name and shares that one's material, unless its own extras in the model file give it one (Source). Names that differ only by letter case are two materials (material_sidecar.h).
 	MeshUtilsMaterialModelFile ///< bound from its own extras in the glTF model file (by its place in the file)
 };
 
@@ -225,13 +226,16 @@ struct CMeshUtilsShape
 	}
 };
 
-/// A node with meshes that gives no shape.
+/// A node with meshes that gives no shape. buildScene goes on without it (a viewer shows the rest), and
+/// exportSceneFiles refuses to export the model while there is one: nothing is skipped silently.
 struct CMeshUtilsNodeIssue
 {
 	enum TKind
 	{
 		Unnamed, ///< the node has no name, and a shape is named after its node
-		DuplicateName ///< an earlier node has the same name (ASCII case-insensitive): only that one is built
+		DuplicateName, ///< an earlier node has the same name, or one that differs only by letter case (ambiguous, and the shape files would be one file where the case of file names is not kept apart): only that one is built
+		UnusableName, ///< its name cannot name its shape file (usableFileName in scene_context.h: a separator, a control character, a device name of Windows...)
+		NotBuilt ///< its meshes are not ones a NeL mesh can hold (Message says why)
 	};
 	TKind Kind;
 	std::string Name;
@@ -307,8 +311,21 @@ struct CMeshUtilsNode
 	}
 };
 
+/** The deepest nesting of arrays and objects (NLGLTF::jsonNestingDepth) of a glTF that importScene and
+ *	readSceneLights hand to assimp. assimp's reader of glTF extras takes a time that doubles with each level
+ *	of nesting: about 10 ms at 20 levels, 1.4 s at 27, hours at 40 (measured on an import of one node
+ *	whose extras nest), so a deeper file would hang the tool that reads it. A .gltf or .glb deeper than this
+ *	is refused before assimp reads it, with the place; so is one whose JSON text cannot be found (a damaged
+ *	.glb container, a byte order mark), as its depth cannot be counted. The deepest file of the sample of
+ *	the .max converter (297 files) nests 7.
+ */
+enum
+{
+	MeshUtilsMaxGltfNesting = 20
+};
+
 /// The lights of a model file, read with assimp without importing its meshes. False, with assimp's reason, when it
-/// cannot read the file.
+/// cannot read the file (or a glTF nests deeper than MeshUtilsMaxGltfNesting).
 bool readSceneLights(const std::string &path, std::vector<CMeshUtilsLight> &lights, std::string &error);
 /// The same, opening the other files the model names only as access allows (CMeshUtilsSettings::FileAccess); what it
 /// refused is in refused, one line each.
@@ -370,15 +387,21 @@ private:
 
 /// Reads the model with assimp and prepares it: the texture search paths of the project (CProjectConfig), the
 /// node names, the materials sidecars, the bones. Writes nothing unless the settings name a destination folder
-/// (created) and logs (opened). False, with the reason in scene.error(), when assimp cannot read the file or a
-/// sidecar is invalid; what the project configuration cannot give is in scene.messages() and does not stop it.
+/// (created) and logs (opened). False, with the reason in scene.error(), when assimp cannot read the file, a glTF
+/// nests deeper than MeshUtilsMaxGltfNesting or a sidecar is invalid; what the project configuration cannot give is
+/// in scene.messages() and does not stop it.
 /// A scene imports once.
 bool importScene(CMeshUtilsScene &scene, const CMeshUtilsSettings &settings);
 
-/// Binds the materials and builds the shapes and the skeleton in memory.
+/// Binds the materials and builds the shapes and the skeleton in memory. A node with meshes that gives no shape is
+/// a node issue (nodeIssues), told in the error log, and does not stop the build.
 bool buildScene(CMeshUtilsScene &scene);
 
-/// Writes the built shapes and the skeleton to the destination folder (and their lines to the depend log).
+/// Writes the built shapes and the skeleton to the destination folder (and their lines to the depend log), each
+/// through a temporary file that takes its place once all of it is written. False, with the reason in
+/// scene.error() and in the error log: while a node gives no shape (nodeIssues; nothing is written then), and
+/// when a file cannot be written (each one with its path and why; the others are written, a file that fails is
+/// left as it was and no temporary file stays).
 bool exportSceneFiles(CMeshUtilsScene &scene);
 
 /// The file extensions the assimp importer reads, lowercase without the dot, sorted.

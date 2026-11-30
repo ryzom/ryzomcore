@@ -2,7 +2,8 @@
  * \file asset_paths.h
  * \brief Authored path strings (the absolute paths .max files store, the bare names NeL data
  * stores) to files under the graphics folder of a project, and files back to authored strings.
- * Explicit object, no process-wide state: a tool constructs one per project root.
+ * Explicit object, no process-wide state of its own: a tool constructs one per project root (the
+ * directory listings it reads have some, see CAssetPaths).
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -130,14 +131,29 @@ public:
 	static const char *failureName(TFailure failure);
 };
 
-/// The path rules of one project.
+/** The path rules of one project.
+ *
+ *	The file system as it is given: the components are matched against the directory listings the
+ *	file system gives (NLMISC::CPath::getPathContent, CFile::isDirectory). A symbolic link or a junction
+ *	inside the graphics folder is followed as the file system follows it and keeps its own name in
+ *	Path and Relative: nothing is canonicalised, so a link to a folder elsewhere is taken as the folder
+ *	inside the graphics folder that it stands for. On Windows an entry with the system attribute is not
+ *	listed, and so is not found. Paths of 260 characters and more are not supported on Windows (the file
+ *	calls use no long-path prefix, and the tools declare no long-path awareness): what lies past that
+ *	length is reported as not found.
+ *
+ *	One thread at a time: the const methods fill a cache of the directory listings, and the listings
+ *	come from NLMISC::CPath::getPathContent, which keeps its state in globals of the process, so two
+ *	objects used in two threads at once are not safe either.
+ */
 class CAssetPaths
 {
 public:
 	CAssetPaths();
 
 	/// The nearest directory from start upward (start included) that holds a '.nel' directory, with
-	/// a final slash; empty when there is none. A file as start begins at its directory.
+	/// a final slash; empty when there is none. A file as start begins at its directory. The root of
+	/// the file system ('/', a drive) is one of the directories (CProjectConfig::init walks the same way).
 	static std::string findProjectRoot(const std::string &start);
 
 	/// Uses a project root (the directory that holds '.nel'); the graphics folder is

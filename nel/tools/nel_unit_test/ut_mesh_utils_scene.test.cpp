@@ -46,6 +46,7 @@
 #include <nel/pipeline/project_config.h>
 
 #include <algorithm>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -57,6 +58,7 @@
 #endif
 
 #include "../3d/mesh_utils/mesh_utils.h"
+#include "../3d/mesh_utils/scene_context.h"
 #include "../3d/nel_gltf/gltf_material.h"
 #include "../3d/nel_gltf/json_value.h"
 #include "../3d/nel_gltf/nel_sidecar_name.h"
@@ -345,23 +347,25 @@ TEST_F(CUTMeshUtilsScene, ObjSlotsAndMaterials)
 	EXPECT_EQ(MeshUtilsMaterialFallback, box->Slots[1].Binding);
 	ASSERT_EQ(1u, plane->Slots.size());
 	EXPECT_EQ("wood", plane->Slots[0].MaterialName);
-	// "wood" differs from "Wood" only in case: a duplicate, it shares the first one's material
-	EXPECT_EQ(MeshUtilsMaterialDuplicate, plane->Slots[0].Binding);
+	// "wood" differs from "Wood" only in case: names bind exactly as written, so it is a material of its own
+	EXPECT_EQ(MeshUtilsMaterialFallback, plane->Slots[0].Binding);
 	const CMeshUtilsMaterial *wood = findMaterial(scene, "Wood");
-	const CMeshUtilsMaterial *dup = findMaterial(scene, "wood");
-	ASSERT_TRUE(wood && dup);
-	EXPECT_EQ((sint)wood->Index, dup->DuplicateOf);
+	const CMeshUtilsMaterial *other = findMaterial(scene, "wood");
+	ASSERT_TRUE(wood && other);
+	EXPECT_NE(wood->Index, other->Index);
+	EXPECT_EQ(-1, other->DuplicateOf);
 	EXPECT_EQ(-1, wood->DuplicateOf);
 	EXPECT_TRUE(wood->Used);
-	EXPECT_TRUE(dup->Used);
+	EXPECT_TRUE(other->Used);
 	EXPECT_EQ(box->Slots[0].MaterialIndex, wood->Index);
-	EXPECT_EQ(plane->Slots[0].MaterialIndex, dup->Index);
-	// The shape's material of the duplicate's slot is the first one's
+	EXPECT_EQ(plane->Slots[0].MaterialIndex, other->Index);
+	// Each is converted from its own source material (Kd 0.8 0.6 0.4 and 0.1 0.1 0.1)
 	NL3D::CMeshBase *boxMesh = dynamic_cast<NL3D::CMeshBase *>(box->Shape.getPtr());
 	NL3D::CMeshBase *planeMesh = dynamic_cast<NL3D::CMeshBase *>(plane->Shape.getPtr());
 	ASSERT_TRUE(boxMesh && planeMesh);
 	ASSERT_EQ(2u, boxMesh->getNbMaterial());
-	EXPECT_EQ(materialBytes(boxMesh->getMaterial(0)), materialBytes(planeMesh->getMaterial(0)));
+	EXPECT_NE(materialBytes(boxMesh->getMaterial(0)), materialBytes(planeMesh->getMaterial(0)));
+	EXPECT_TRUE(scene.messages().empty());
 	// Indices are scene order and every material is listed once
 	for (size_t i = 0; i < scene.materials().size(); ++i)
 		EXPECT_EQ(i, scene.materials()[i].Index);
@@ -398,28 +402,31 @@ TEST_F(CUTMeshUtilsScene, SidecarBinding)
 
 TEST_F(CUTMeshUtilsScene, UnnamedAndDuplicateMaterials)
 {
-	// Material 0 has no name, 1 and 2 differ only in case
+	// Material 0 has no name, 1 and 2 have one name, 3 and 4 names that differ only in case
 	std::vector<int> meshMaterials;
-	meshMaterials.push_back(0);
-	meshMaterials.push_back(1);
-	meshMaterials.push_back(2);
-	meshMaterials.push_back(3);
+	for (int i = 0; i < 5; ++i)
+		meshMaterials.push_back(i);
 	m_Scratch.write("materials.gltf",
-	    gltf("{\"name\":\"A\",\"mesh\":0},{\"name\":\"B\",\"mesh\":1},{\"name\":\"C\",\"mesh\":2},{\"name\":\"D\",\"mesh\":3}",
-	        "{},{\"name\":\"Dup\"},{\"name\":\"dup\"},{\"name\":\"Plain\"}", meshMaterials, "0,1,2,3"));
+	    gltf("{\"name\":\"A\",\"mesh\":0},{\"name\":\"B\",\"mesh\":1},{\"name\":\"C\",\"mesh\":2},{\"name\":\"D\",\"mesh\":3},{\"name\":\"E\",\"mesh\":4}",
+	        "{},{\"name\":\"Dup\"},{\"name\":\"Dup\"},{\"name\":\"Plain\"},{\"name\":\"plain\"}", meshMaterials, "0,1,2,3,4"));
 	CMeshUtilsScene scene;
 	ASSERT_TRUE(importAndBuild(scene, settingsFor("materials.gltf"))) << scene.error();
-	ASSERT_EQ(4u, scene.shapes().size());
+	ASSERT_EQ(5u, scene.shapes().size());
 	EXPECT_EQ(MeshUtilsMaterialUnnamed, findShape(scene, "A")->Slots[0].Binding);
 	EXPECT_EQ(MeshUtilsMaterialFallback, findShape(scene, "B")->Slots[0].Binding);
 	EXPECT_EQ(MeshUtilsMaterialDuplicate, findShape(scene, "C")->Slots[0].Binding);
 	EXPECT_EQ(MeshUtilsMaterialFallback, findShape(scene, "D")->Slots[0].Binding);
-	EXPECT_EQ("dup", findShape(scene, "C")->Slots[0].MaterialName);
+	// names bind exactly as written: "plain" is not a duplicate of "Plain"
+	EXPECT_EQ(MeshUtilsMaterialFallback, findShape(scene, "E")->Slots[0].Binding);
+	EXPECT_EQ("plain", findShape(scene, "E")->Slots[0].MaterialName);
 	const CMeshUtilsMaterial &unnamed = scene.materials()[findShape(scene, "A")->Slots[0].MaterialIndex];
 	EXPECT_FALSE(unnamed.HasName);
 	EXPECT_TRUE(unnamed.Name.empty());
 	EXPECT_TRUE(unnamed.Used);
-	EXPECT_EQ((sint)findMaterial(scene, "Dup")->Index, findMaterial(scene, "dup")->DuplicateOf);
+	const CMeshUtilsMaterial &second = scene.materials()[findShape(scene, "C")->Slots[0].MaterialIndex];
+	EXPECT_EQ("Dup", second.Name);
+	EXPECT_EQ((sint)findShape(scene, "B")->Slots[0].MaterialIndex, second.DuplicateOf);
+	EXPECT_EQ(-1, findMaterial(scene, "plain")->DuplicateOf);
 }
 
 TEST_F(CUTMeshUtilsScene, UnnamedNodeWithMeshes)
@@ -435,14 +442,115 @@ TEST_F(CUTMeshUtilsScene, UnnamedNodeWithMeshes)
 	EXPECT_EQ(1u, scene.nodeIssues()[0].NumMeshes);
 	EXPECT_FALSE(scene.nodeIssues()[0].Message.empty());
 
-	// exportScene goes through and logs it
+	// exportScene fails, logs it, and writes no shape
 	CMeshUtilsSettings settings = settingsFor("unnamed_solid.stl");
 	settings.DestinationDirectoryPath = m_Scratch.dir() + "out/";
 	settings.ToolErrorLog = settings.DestinationDirectoryPath + "error.log";
-	EXPECT_EQ(EXIT_SUCCESS, exportScene(settings));
+	EXPECT_EQ(EXIT_FAILURE, exportScene(settings));
 	std::vector<uint8> log = fileBytes(settings.ToolErrorLog);
 	std::string text(log.begin(), log.end());
 	EXPECT_NE(std::string::npos, text.find("without a name")) << text;
+	EXPECT_NE(std::string::npos, text.find("is not exported, nothing of it is written")) << text;
+	std::vector<std::string> files;
+	NLMISC::CPath::getPathContent(settings.DestinationDirectoryPath, false, false, true, files);
+	for (size_t i = 0; i < files.size(); ++i)
+		EXPECT_NE("shape", NLMISC::CFile::getExtension(files[i])) << files[i];
+}
+
+namespace {
+
+/// The files of a folder whose name is one of a temporary file of COFile ('<name>.tmp<n>')
+std::vector<std::string> temporaryFilesIn(const std::string &dir)
+{
+	std::vector<std::string> files, res;
+	NLMISC::CPath::getPathContent(dir, true, false, true, files);
+	for (size_t i = 0; i < files.size(); ++i)
+		if (NLMISC::CFile::isTemporaryOutputFilename(files[i]))
+			res.push_back(files[i]);
+	return res;
+}
+
+} // namespace
+
+TEST_F(CUTMeshUtilsScene, ANodeThatGivesNoShapeFailsTheExport)
+{
+	// a mesh of points without normals, and names that cannot name a file: node issues with the reason; the
+	// build goes on, the export writes nothing and fails
+	std::vector<int> meshMaterials(2, 0);
+	std::string json = gltf("{\"name\":\"Dots\",\"mesh\":0},{\"name\":\"Good\",\"mesh\":1},{\"name\":\"a:b\",\"mesh\":1},{\"name\":\"Con\",\"mesh\":1}",
+	    "{\"name\":\"M\"}", meshMaterials, "0,1,2,3");
+	const std::string primitive = "{\"attributes\":{\"POSITION\":0,\"NORMAL\":1},\"indices\":2";
+	json.replace(json.find(primitive), primitive.size(), "{\"attributes\":{\"POSITION\":0},\"indices\":2,\"mode\":0");
+	m_Scratch.write("no_shape.gltf", json);
+	CMeshUtilsSettings settings = settingsFor("no_shape.gltf");
+	settings.DestinationDirectoryPath = m_Scratch.dir() + "out_no_shape/";
+	settings.ToolErrorLog = m_Scratch.dir() + "no_shape_error.log";
+	{
+		CMeshUtilsScene scene;
+		ASSERT_TRUE(importAndBuild(scene, settings)) << scene.error();
+		ASSERT_EQ(1u, scene.shapes().size());
+		EXPECT_EQ("Good", scene.shapes()[0].Name);
+		ASSERT_EQ(3u, scene.nodeIssues().size());
+		std::map<std::string, const CMeshUtilsNodeIssue *> issues;
+		for (size_t i = 0; i < scene.nodeIssues().size(); ++i)
+			issues[scene.nodeIssues()[i].Name] = &scene.nodeIssues()[i];
+		ASSERT_TRUE(issues["Dots"] && issues["a:b"] && issues["Con"]);
+		EXPECT_EQ(CMeshUtilsNodeIssue::NotBuilt, issues["Dots"]->Kind);
+		EXPECT_NE(std::string::npos, issues["Dots"]->Message.find("The node 'Dots' gives no shape: its mesh 0 has no normals")) << issues["Dots"]->Message;
+		EXPECT_EQ(CMeshUtilsNodeIssue::UnusableName, issues["a:b"]->Kind);
+		EXPECT_NE(std::string::npos, issues["a:b"]->Message.find("it holds ':'")) << issues["a:b"]->Message;
+		EXPECT_EQ(CMeshUtilsNodeIssue::UnusableName, issues["Con"]->Kind);
+		EXPECT_NE(std::string::npos, issues["Con"]->Message.find("the name of a device on Windows")) << issues["Con"]->Message;
+		EXPECT_FALSE(exportSceneFiles(scene));
+		EXPECT_NE(std::string::npos, scene.error().find("is not exported, nothing of it is written: 3 of its nodes with meshes give no shape")) << scene.error();
+		EXPECT_FALSE(NLMISC::CFile::fileExists(settings.DestinationDirectoryPath + "Good.shape"));
+	}
+	EXPECT_EQ(EXIT_FAILURE, exportScene(settings));
+	EXPECT_NE(std::string::npos, fileText(settings.ToolErrorLog).find("its mesh 0 has no normals")) << fileText(settings.ToolErrorLog);
+
+	// the names of the file system's own checks
+	std::string why;
+	EXPECT_TRUE(usableFileName("Box01 .shape", why));
+	EXPECT_TRUE(usableFileName("console.shape", why));
+	EXPECT_TRUE(usableFileName("com10.shape", why));
+	const char *bad[] = { "a/b.shape", "a\\b.shape", "a|b.shape", "a\x01.shape", "nul.shape", "LPT3.shape", "com0.shape", "aux .shape", "\xC3.shape", "" };
+	for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i)
+		EXPECT_FALSE(usableFileName(bad[i], why)) << bad[i];
+	EXPECT_EQ("a\\x01b", printableName(std::string("a\x01") + "b"));
+	EXPECT_EQ("\\xC3x", printableName("\xC3x"));
+}
+
+TEST_F(CUTMeshUtilsScene, AFileThatCannotBeWrittenFailsTheExport)
+{
+	// Box.shape cannot be replaced (a folder has its name): the error says which file and why, Plane.shape is
+	// written, and no temporary file stays
+	CMeshUtilsSettings settings = settingsFor("model.obj");
+	settings.DestinationDirectoryPath = m_Scratch.dir() + "out_locked/";
+	settings.ToolErrorLog = m_Scratch.dir() + "locked_error.log";
+	m_Scratch.mkdir("out_locked/Box.shape");
+	{
+		CMeshUtilsScene scene;
+		ASSERT_TRUE(importAndBuild(scene, settings)) << scene.error();
+		EXPECT_FALSE(exportSceneFiles(scene));
+		EXPECT_NE(std::string::npos, scene.error().find("The shape 'Box' of '" + settings.SourceFilePath + "' is not written: the written file cannot take the place of '"))
+		    << scene.error();
+		EXPECT_TRUE(NLMISC::CFile::fileExists(settings.DestinationDirectoryPath + "Plane.shape"));
+		EXPECT_TRUE(temporaryFilesIn(settings.DestinationDirectoryPath).empty());
+	}
+	EXPECT_EQ(EXIT_FAILURE, exportScene(settings));
+	EXPECT_NE(std::string::npos, fileText(settings.ToolErrorLog).find("The shape 'Box'")) << fileText(settings.ToolErrorLog);
+	EXPECT_TRUE(temporaryFilesIn(settings.DestinationDirectoryPath).empty());
+
+	// a folder that cannot be made: the file cannot be opened, and that is said with the path
+	m_Scratch.write("a_file", "x");
+	CMeshUtilsSettings under = settingsFor("model.obj");
+	under.DestinationDirectoryPath = m_Scratch.dir() + "a_file/out/";
+	CMeshUtilsScene scene;
+	ASSERT_TRUE(importAndBuild(scene, under)) << scene.error();
+	EXPECT_FALSE(exportSceneFiles(scene));
+	EXPECT_NE(std::string::npos, scene.error().find("cannot be opened for writing")) << scene.error();
+	EXPECT_NE(std::string::npos, scene.error().find("a_file/out/Box.shape")) << scene.error();
+	EXPECT_NE(std::string::npos, scene.error().find("a_file/out/Plane.shape")) << scene.error();
 }
 
 TEST_F(CUTMeshUtilsScene, DuplicateNodeNames)
@@ -647,11 +755,85 @@ TEST_F(CUTMeshUtilsScene, SidecarWithMaterialsAndNodes)
 	ASSERT_EQ(1u, scene.shapes().size());
 	const CMeshUtilsShape *plane = findShape(scene, "Plane");
 	ASSERT_TRUE(plane);
-	// Plane's "wood" is a case duplicate of "Wood": it takes Wood's material, the sidecar's
 	EXPECT_EQ(MeshUtilsMaterialSidecar, findMaterial(scene, "Wood")->Binding);
+	// Plane's "wood" differs from the sidecar's "Wood" only by letter case: names bind exactly as written, so
+	// it is converted, and that is told
+	EXPECT_EQ(MeshUtilsMaterialFallback, findMaterial(scene, "wood")->Binding);
 	NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>(plane->Shape.getPtr());
 	ASSERT_TRUE(mesh);
-	EXPECT_FALSE(mesh->getMaterial(0).isLighted());
+	EXPECT_TRUE(mesh->getMaterial(0).isLighted());
+	EXPECT_TRUE(hasMessage(scene, "'wood' is not found in the materials sidecars, which have 'Wood': names bind exactly as written"));
+}
+
+TEST_F(CUTMeshUtilsScene, NamesThatDifferOnlyByLetterCase)
+{
+	// in one sidecar, nodes and materials alike, they are ambiguous: refused, with the place
+	const std::string sidecars[] = {
+		"{\"nodes\":[{\"name\":\"Box\"},{\"name\":\"box\"}]}",
+		"{\"materials\":[" + materialEntry("Stone", unlitMaterial()) + "," + materialEntry("STONE", unlitMaterial()) + "]}",
+	};
+	const char *reasons[] = {
+		"has the nodes 'Box' and 'box', whose names differ only by letter case",
+		"has the material 'STONE', whose name differs only by letter case from the entry 'Stone'",
+	};
+	for (size_t i = 0; i < 2; ++i)
+	{
+		m_Scratch.write("model.obj.nel.gltf", sidecars[i]);
+		CMeshUtilsScene scene;
+		EXPECT_FALSE(importScene(scene, settingsFor("model.obj"))) << sidecars[i];
+		EXPECT_NE(std::string::npos, scene.error().find(reasons[i])) << scene.error();
+		EXPECT_NE(std::string::npos, scene.error().find("model.obj.nel.gltf")) << scene.error();
+	}
+	NLMISC::CFile::deleteFile(m_Scratch.dir() + "model.obj.nel.gltf");
+
+	// and across the materials libraries, which stack
+	m_Scratch.write("shared.gltf", "{\"materials\":[" + materialEntry("Stone", unlitMaterial()) + "]}");
+	m_Scratch.write("asset.gltf", "{\"materials\":[" + materialEntry("stone", litMaterial(1, 2, 3)) + "]}");
+	CMeshUtilsSettings settings = settingsFor("model.obj");
+	settings.MaterialSidecarPaths.push_back(m_Scratch.dir() + "shared.gltf");
+	settings.MaterialSidecarPaths.push_back(m_Scratch.dir() + "asset.gltf");
+	settings.ToolErrorLog = m_Scratch.dir() + "case_error.log";
+	{
+		CMeshUtilsScene scene;
+		EXPECT_FALSE(importScene(scene, settings));
+	}
+	EXPECT_NE(std::string::npos, fileText(settings.ToolErrorLog).find("from the entry 'Stone' of an earlier sidecar")) << fileText(settings.ToolErrorLog);
+
+	// the same name in two libraries is the later one's, as before
+	m_Scratch.write("asset.gltf", "{\"materials\":[" + materialEntry("Stone", litMaterial(1, 2, 3)) + "]}");
+	settings.ToolErrorLog.clear();
+	CMeshUtilsScene scene;
+	ASSERT_TRUE(importAndBuild(scene, settings)) << scene.error();
+	NL3D::CMeshBase *box = dynamic_cast<NL3D::CMeshBase *>(findShape(scene, "Box")->Shape.getPtr());
+	ASSERT_TRUE(box);
+	EXPECT_EQ(NLMISC::CRGBA(1, 2, 3), box->getMaterial(1).getDiffuse());
+
+	// a sidecar node whose name differs only by letter case from the model's is not bound, and that is told
+	m_Scratch.write("model.obj.nel.gltf", "{\"nodes\":[{\"name\":\"plane\",\"extras\":{\"nel_shape\":false}}]}");
+	CMeshUtilsScene nodes;
+	ASSERT_TRUE(importAndBuild(nodes, settingsFor("model.obj"))) << nodes.error();
+	EXPECT_TRUE(findShape(nodes, "Plane"));
+	EXPECT_TRUE(hasMessage(nodes, "has the node 'plane', which the model has not; the model has 'Plane': names bind exactly as written"));
+
+	// two nodes of the model: the shape files would be one file where file names ignore case
+	std::vector<int> meshMaterials(2, 0);
+	m_Scratch.write("case_nodes.gltf", gltf("{\"name\":\"Crate\",\"mesh\":0},{\"name\":\"crate\",\"mesh\":1}", "{\"name\":\"M0\"}", meshMaterials, "0,1"));
+	CMeshUtilsScene model;
+	ASSERT_TRUE(importAndBuild(model, settingsFor("case_nodes.gltf"))) << model.error();
+	EXPECT_EQ(1u, model.shapes().size());
+	ASSERT_EQ(1u, model.nodeIssues().size());
+	EXPECT_EQ(CMeshUtilsNodeIssue::DuplicateName, model.nodeIssues()[0].Kind);
+	EXPECT_NE(std::string::npos, model.nodeIssues()[0].Message.find("'crate' has a name that differs only by letter case from the earlier node 'Crate'"))
+	    << model.nodeIssues()[0].Message;
+}
+
+TEST_F(CUTMeshUtilsScene, AKeyTwiceInAnObjectIsRefused)
+{
+	// before, the node keys took the last of two and the JSON lookups the first
+	m_Scratch.write("model.obj.nel.gltf", "{\"nodes\":[{\"name\":\"Box\",\"extras\":{\"nel_shape\":false,\"nel_shape\":true}}]}");
+	CMeshUtilsScene scene;
+	EXPECT_FALSE(importScene(scene, settingsFor("model.obj")));
+	EXPECT_NE(std::string::npos, scene.error().find("the key \"nel_shape\" stands twice in one object at line 1, column 53")) << scene.error();
 }
 
 TEST_F(CUTMeshUtilsScene, SidecarSkeletonRootAndBoneKeys)
@@ -834,10 +1016,10 @@ TEST(CUTMeshUtilsSource, TheOrderOfThePlaces)
 
 TEST_F(CUTMeshUtilsScene, ModelFileMaterialsAreBoundByTheirPlace)
 {
-	// A has its own data, material 1 has no name but data, Dup has none, dup repeats the name with data of
-	// its own, Plain has none
+	// A has its own data, material 1 has no name but data, Dup has none, the second Dup repeats the name with
+	// data of its own, Plain has none
 	const std::string materials = namedMaterial("A", extrasOf(litMaterial(10, 20, 30))) + ",{\"extras\":" + extrasOf(unlitMaterial()) + "},"
-	    + namedMaterial("Dup", "") + "," + namedMaterial("dup", extrasOf(litMaterial(1, 2, 3))) + "," + namedMaterial("Plain", "{\"blender\":1}");
+	    + namedMaterial("Dup", "") + "," + namedMaterial("Dup", extrasOf(litMaterial(1, 2, 3))) + "," + namedMaterial("Plain", "{\"blender\":1}");
 	m_Scratch.write("own.gltf", gltf(nodesWithMeshes(5), materials, oneMeshPerMaterial(5), sceneNodes(5)));
 	CMeshUtilsScene scene;
 	ASSERT_TRUE(importAndBuild(scene, settingsFor("own.gltf"))) << scene.error();
@@ -1251,6 +1433,99 @@ TEST_F(CUTMeshUtilsScene, TheRootNodeOfTheScene)
 	ASSERT_EQ(1u, scene.nodeIssues().size());
 	EXPECT_EQ(CMeshUtilsNodeIssue::DuplicateName, scene.nodeIssues()[0].Kind);
 	EXPECT_NE(std::string::npos, scene.nodeIssues()[0].Message.find("root node")) << scene.nodeIssues()[0].Message;
+}
+
+TEST_F(CUTMeshUtilsScene, TheRootNodeIsANodeForTheRulesOfNodes)
+{
+	// the one node at the top of the file, which assimp makes the root of its scene: the skeleton root by its
+	// own extras in the model file (before, only the nodes below the root were asked)
+	const std::string withKey = gltf("{\"name\":\"Hips\",\"children\":[1,2],\"extras\":{\"nel_skeleton_root\":true}},{\"name\":\"Spine\",\"translation\":[0,0,1]},"
+	                                 "{\"name\":\"Body\",\"mesh\":0}",
+	    "{\"name\":\"M0\"}", oneMeshPerMaterial(1), "0");
+	const std::string without = gltf("{\"name\":\"Hips\",\"children\":[1,2]},{\"name\":\"Spine\",\"translation\":[0,0,1]},{\"name\":\"Body\",\"mesh\":0}",
+	    "{\"name\":\"M0\"}", oneMeshPerMaterial(1), "0");
+	m_Scratch.write("root_rig.gltf", withKey);
+	{
+		CMeshUtilsScene scene;
+		ASSERT_TRUE(importAndBuild(scene, settingsFor("root_rig.gltf"))) << scene.error();
+		ASSERT_TRUE(scene.skeleton());
+		std::vector<NL3D::CBoneBase> bones;
+		dynamic_cast<NL3D::CSkeletonShape *>(scene.skeleton().getPtr())->retrieve(bones);
+		ASSERT_EQ(3u, bones.size());
+		EXPECT_EQ("Hips", bones[0].Name);
+		EXPECT_EQ(-1, bones[0].FatherId);
+		EXPECT_TRUE(findShape(scene, "Body"));
+	}
+	// and by the sidecar, which also gives its bone keys; the entry is the model's, not one it has not
+	m_Scratch.write("root_rig.gltf", without);
+	{
+		CMeshUtilsScene scene;
+		ASSERT_TRUE(importAndBuild(scene, settingsFor("root_rig.gltf"))) << scene.error();
+		EXPECT_FALSE(scene.skeleton()) << "no root without the key";
+	}
+	m_Scratch.write("root_rig.nel.gltf", "{\"nodes\":[{\"name\":\"Hips\",\"extras\":{\"nel_skeleton_root\":true,\"nel_unheritScale\":true}}]}");
+	{
+		CMeshUtilsScene scene;
+		ASSERT_TRUE(importAndBuild(scene, settingsFor("root_rig.gltf"))) << scene.error();
+		ASSERT_TRUE(scene.skeleton());
+		std::vector<NL3D::CBoneBase> bones;
+		dynamic_cast<NL3D::CSkeletonShape *>(scene.skeleton().getPtr())->retrieve(bones);
+		ASSERT_EQ(3u, bones.size());
+		ASSERT_TRUE(findBone(bones, "Hips"));
+		EXPECT_TRUE(findBone(bones, "Hips")->UnheritScale);
+		EXPECT_TRUE(scene.messages().empty()) << scene.messages()[0];
+	}
+	// one root: the root's own key and a sidecar's on another node are two
+	m_Scratch.write("root_rig.gltf", withKey);
+	m_Scratch.write("root_rig.nel.gltf", "{\"nodes\":[{\"name\":\"Spine\",\"extras\":{\"nel_skeleton_root\":true}}]}");
+	{
+		CMeshUtilsScene scene;
+		EXPECT_FALSE(importScene(scene, settingsFor("root_rig.gltf")));
+		EXPECT_NE(std::string::npos, scene.error().find("'Hips' (by the model file) and 'Spine' (by the sidecar) are both the skeleton root")) << scene.error();
+	}
+	NLMISC::CFile::deleteFile(m_Scratch.dir() + "root_rig.nel.gltf");
+
+	// a root without a name that holds meshes goes by the model's stem, as its shape: the sidecar entry of
+	// that name is its own
+	m_Scratch.write("stem_root.ply", "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\n"
+	                                 "element face 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n");
+	m_Scratch.write("stem_root.ply.nel.gltf", "{\"nodes\":[{\"name\":\"stem_root\",\"extras\":{\"nel_shape\":false}}]}");
+	CMeshUtilsScene scene;
+	ASSERT_TRUE(importAndBuild(scene, settingsFor("stem_root.ply"))) << scene.error();
+	EXPECT_TRUE(scene.shapes().empty());
+	EXPECT_FALSE(hasMessage(scene, "which the model has not"));
+}
+
+TEST_F(CUTMeshUtilsScene, AGltfNestedDeepIsNotHandedToTheImporter)
+{
+	// the root, "nodes" and the node are three levels; the extras hold the others
+	const std::vector<int> meshMaterials(1, 0);
+	for (int depth = MeshUtilsMaxGltfNesting; depth <= MeshUtilsMaxGltfNesting + 1; ++depth)
+	{
+		SCOPED_TRACE(depth);
+		std::string extras = "1";
+		for (int i = 0; i < depth - 3; ++i)
+			extras = "{\"k\":" + extras + "}";
+		m_Scratch.write("deep.gltf", gltf("{\"name\":\"N\",\"mesh\":0,\"extras\":" + extras + "}", "{\"name\":\"M\"}", meshMaterials, "0"));
+		CMeshUtilsScene scene;
+		std::vector<CMeshUtilsLight> lights;
+		std::string error;
+		if (depth <= MeshUtilsMaxGltfNesting)
+		{
+			EXPECT_TRUE(importAndBuild(scene, settingsFor("deep.gltf"))) << scene.error();
+			EXPECT_TRUE(readSceneLights(m_Scratch.dir() + "deep.gltf", lights, error)) << error;
+			continue;
+		}
+		EXPECT_FALSE(importScene(scene, settingsFor("deep.gltf")));
+		EXPECT_NE(std::string::npos, scene.error().find(NLMISC::toString("nests %d arrays and objects deep (at line 1, column", depth))) << scene.error();
+		EXPECT_FALSE(readSceneLights(m_Scratch.dir() + "deep.gltf", lights, error));
+		EXPECT_NE(std::string::npos, error.find("flatten the extras")) << error;
+	}
+	// a JSON text that cannot be found cannot be counted
+	m_Scratch.write("bom.gltf", "\xEF\xBB\xBF" + gltf("{\"name\":\"N\",\"mesh\":0}", "{\"name\":\"M\"}", meshMaterials, "0"));
+	CMeshUtilsScene scene;
+	EXPECT_FALSE(importScene(scene, settingsFor("bom.gltf")));
+	EXPECT_NE(std::string::npos, scene.error().find("its nesting cannot be counted")) << scene.error();
 }
 
 TEST_F(CUTMeshUtilsScene, TheWrapModesOfATextureAreTheSamplers)

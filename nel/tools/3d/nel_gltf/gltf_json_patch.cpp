@@ -105,84 +105,17 @@ public:
 		return pos;
 	}
 
-	/// A string at pos ('"'): its end, the decoded text in decoded when given.
+	/// A string at pos ('"'): its end, the decoded text in decoded when given. The rules of
+	/// CJsonValue::parse (parseJsonString), so that what the reader takes the patcher takes.
 	bool scanString(size_t pos, size_t &end, std::string *decoded, std::string &error) const
 	{
-		if (pos >= m_End || m_Text[pos] != '"')
-			return fail(pos, "a string was expected", error);
-		size_t p = pos + 1;
-		if (decoded)
-			decoded->clear();
-		while (p < m_End)
-		{
-			const char c = m_Text[p];
-			if (c == '"')
-			{
-				end = p + 1;
-				return true;
-			}
-			if ((uint8)c < 0x20)
-				return fail(p, "a control character stands unescaped in a string", error);
-			if (c != '\\')
-			{
-				if (decoded)
-					*decoded += c;
-				++p;
-				continue;
-			}
-			if (p + 1 >= m_End)
-				break;
-			const char e = m_Text[p + 1];
-			p += 2;
-			switch (e)
-			{
-			case '"':
-				if (decoded) *decoded += '"';
-				break;
-			case '\\':
-				if (decoded) *decoded += '\\';
-				break;
-			case '/':
-				if (decoded) *decoded += '/';
-				break;
-			case 'b':
-				if (decoded) *decoded += '\b';
-				break;
-			case 'f':
-				if (decoded) *decoded += '\f';
-				break;
-			case 'n':
-				if (decoded) *decoded += '\n';
-				break;
-			case 'r':
-				if (decoded) *decoded += '\r';
-				break;
-			case 't':
-				if (decoded) *decoded += '\t';
-				break;
-			case 'u': {
-				uint32 cp = 0;
-				if (!hex4(p, cp))
-					return fail(p - 2, "a \\u escape without four hex digits", error);
-				p += 4;
-				if (cp >= 0xD800 && cp <= 0xDBFF && p + 6 <= m_End && m_Text[p] == '\\' && m_Text[p + 1] == 'u')
-				{
-					uint32 lo = 0;
-					if (hex4(p + 2, lo) && lo >= 0xDC00 && lo <= 0xDFFF)
-					{
-						cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
-						p += 6;
-					}
-				}
-				if (decoded)
-					appendUtf8(*decoded, cp);
-				break;
-			}
-			default:
-				return fail(p - 2, "an unknown escape in a string", error);
-			}
-		}
-		return fail(pos, "a string does not end", error);
+		const char *begin = m_Text.c_str();
+		const char *p = begin + pos;
+		std::string why;
+		if (!parseJsonString(p, begin + m_End, decoded, &why))
+			return fail((size_t)(p - begin), why, error);
+		end = (size_t)(p - begin);
+		return true;
 	}
 
 	/// Any value at pos (whitespace skipped before it): its end.
@@ -332,53 +265,6 @@ private:
 	{
 		const size_t n = strlen(word);
 		return pos + n <= m_End && m_Text.compare(pos, n, word) == 0;
-	}
-
-	bool hex4(size_t p, uint32 &out) const
-	{
-		if (p + 4 > m_End)
-			return false;
-		out = 0;
-		for (size_t k = 0; k < 4; ++k)
-		{
-			const char h = m_Text[p + k];
-			out <<= 4;
-			if (h >= '0' && h <= '9')
-				out |= (uint32)(h - '0');
-			else if (h >= 'a' && h <= 'f')
-				out |= (uint32)(h - 'a' + 10);
-			else if (h >= 'A' && h <= 'F')
-				out |= (uint32)(h - 'A' + 10);
-			else
-				return false;
-		}
-		return true;
-	}
-
-	static void appendUtf8(std::string &out, uint32 cp)
-	{
-		if (cp < 0x80)
-		{
-			out += (char)cp;
-		}
-		else if (cp < 0x800)
-		{
-			out += (char)(0xC0 | (cp >> 6));
-			out += (char)(0x80 | (cp & 0x3F));
-		}
-		else if (cp < 0x10000)
-		{
-			out += (char)(0xE0 | (cp >> 12));
-			out += (char)(0x80 | ((cp >> 6) & 0x3F));
-			out += (char)(0x80 | (cp & 0x3F));
-		}
-		else
-		{
-			out += (char)(0xF0 | (cp >> 18));
-			out += (char)(0x80 | ((cp >> 12) & 0x3F));
-			out += (char)(0x80 | ((cp >> 6) & 0x3F));
-			out += (char)(0x80 | (cp & 0x3F));
-		}
 	}
 
 	bool fail(size_t pos, const std::string &what, std::string &error) const

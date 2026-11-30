@@ -202,11 +202,24 @@ static void hookMaterial(CMeshUtilsContext &context, const CMeshUtilsMaterial &i
 		context.Settings.MaterialHook->bindMaterial(info, *context.Materials[name]);
 }
 
+// The entry of a map whose name differs from name only by letter case, empty when none (for the hint of a
+// material that a sidecar does not bind)
+static std::string caseVariantOf(const TMaterialMap &materials, const std::string &name)
+{
+	const std::string lower = toLowerAscii(name);
+	for (TMaterialMap::const_iterator it = materials.begin(); it != materials.end(); ++it)
+		if (it->first != name && toLowerAscii(it->first) == lower)
+			return it->first;
+	return std::string();
+}
+
 void assimpMaterials(CMeshUtilsContext &context)
 {
-	set<CSString> materialNames;
-	// For the caller's material list: the first index of each name, case-insensitively like the binding
-	map<CSString, uint> firstIndex;
+	// Names bind exactly as written (material_sidecar.h): materials whose names differ only by letter case
+	// are two materials
+	set<std::string> materialNames;
+	// For the caller's material list: the first index of each name
+	map<std::string, uint> firstIndex;
 
 	const aiScene *scene = context.InternalScene;
 	const std::vector<CModelFileMaterial> &fileMaterials = context.ModelExtras.Materials;
@@ -252,7 +265,7 @@ void assimpMaterials(CMeshUtilsContext &context)
 			    &context.BuildMessages);
 		bool duplicate = false;
 		{
-			map<CSString, uint>::iterator first = firstIndex.find(amname.C_Str());
+			map<std::string, uint>::iterator first = firstIndex.find(amname.C_Str());
 			if (first != firstIndex.end())
 			{
 				duplicate = true;
@@ -303,8 +316,18 @@ void assimpMaterials(CMeshUtilsContext &context)
 		default:
 			if (!context.LibraryMaterials.empty() || !context.SidecarMaterials.empty())
 			{
-				tlwarning(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
-				    "Material '%s' not found in materials sidecar(s); falling back to source material conversion", amname.C_Str());
+				std::string variant = caseVariantOf(context.SidecarMaterials, amname.C_Str());
+				if (variant.empty())
+					variant = caseVariantOf(context.LibraryMaterials, amname.C_Str());
+				if (variant.empty())
+					tlwarning(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
+					    "Material '%s' not found in materials sidecar(s); falling back to source material conversion", amname.C_Str());
+				else
+					tellSidecarProblem(context.ToolLogger, context.Settings.SourceFilePath, false,
+					    toString("Material %u '%s' is not found in the materials sidecars, which have '%s': names bind exactly as written, so it is converted from "
+					             "the source material; write the name with the same letter case in both",
+					        mi, amname.C_Str(), variant.c_str()),
+					    &context.BuildMessages);
 			}
 			material = assimpMaterial(context, am);
 			break;

@@ -30,6 +30,7 @@
 
 #include <nel/misc/types_nl.h>
 #include <nel/misc/app_context.h>
+#include <nel/misc/config_file.h>
 #include <nel/misc/file.h>
 #include <nel/misc/path.h>
 #include <nel/pipeline/project_config.h>
@@ -162,6 +163,47 @@ TEST_F(CUTProjectConfig, NoConfiguration)
 	if (!enclosing.empty())
 		GTEST_SKIP() << "the scratch folder lies in the project " << enclosing << ", whose configuration a tree without one finds";
 	EXPECT_FALSE(CProjectConfig::init(m_Scratch.dir() + "none/model.max", s_TextureFlags, true));
+}
+
+TEST_F(CUTProjectConfig, AFailedInitLeavesNothingOfThePreviousOne)
+{
+	// a project, then a .nel root without graphics/nel.cfg: false, and nothing of the project is left
+	ASSERT_TRUE(CProjectConfig::init(m_A + "graphics/stuff/model.max", s_TextureFlags, true));
+	ASSERT_FALSE(lookup("ut_pc_one.tga").empty());
+	m_Scratch.mkdir("empty/.nel");
+	m_Scratch.write("empty/graphics/model.max", "max");
+	EXPECT_FALSE(CProjectConfig::init(m_Scratch.dir() + "empty/graphics/model.max", s_TextureFlags, true));
+	EXPECT_TRUE(CProjectConfig::getAssetRoot().empty());
+	EXPECT_TRUE(CProjectConfig::getProjectRoot().empty());
+	EXPECT_TRUE(lookup("ut_pc_one.tga").empty()) << "the search paths of the previous configuration";
+	std::vector<std::string> paths;
+	CProjectConfig::getDatabaseTextureSearchPaths(paths);
+	EXPECT_TRUE(paths.empty());
+	expectUnrelatedIntact();
+}
+
+TEST_F(CUTProjectConfig, AConfigurationItCannotReadLeavesItReleased)
+{
+	// the reader throws: nothing is kept, and a later init of the same file reads it again (before, it found
+	// the file "the same" and returned true with no configuration)
+	m_Scratch.mkdir("broken/.nel");
+	m_Scratch.write("broken/graphics/nel.cfg", "Identifier = \"NL_UT_BROKEN\"\nDatabaseTextureSearchPaths = { \"tex\" ;\n");
+	m_Scratch.write("broken/graphics/model.max", "max");
+	const std::string asset = m_Scratch.dir() + "broken/graphics/model.max";
+	ASSERT_TRUE(CProjectConfig::init(m_A + "graphics/stuff/model.max", s_TextureFlags, true));
+	for (int pass = 0; pass < 2; ++pass)
+	{
+		SCOPED_TRACE(pass);
+		EXPECT_THROW(CProjectConfig::init(asset, s_TextureFlags, true), NLMISC::EConfigFile);
+		EXPECT_TRUE(CProjectConfig::getAssetRoot().empty());
+		EXPECT_TRUE(CProjectConfig::getProjectRoot().empty());
+		EXPECT_TRUE(lookup("ut_pc_one.tga").empty());
+	}
+	// repaired, it is read
+	m_Scratch.write("broken/graphics/nel.cfg", "Identifier = \"NL_UT_BROKEN\";\nDatabaseTextureSearchPaths = { \"tex\" };\n");
+	EXPECT_TRUE(CProjectConfig::init(asset, s_TextureFlags, true));
+	EXPECT_EQ(m_Scratch.dir() + "broken/graphics/", CProjectConfig::getAssetRoot());
+	expectUnrelatedIntact();
 }
 
 TEST_F(CUTProjectConfig, DatabaseTextureSearchPaths)

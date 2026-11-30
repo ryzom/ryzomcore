@@ -23,6 +23,9 @@
 
 #include "nel/misc/common.h"
 #include "nel/misc/file.h"
+#include "nel/misc/mem_stream.h"
+
+#include <algorithm>
 
 using namespace NLMISC;
 
@@ -85,6 +88,9 @@ void CLightmapLight::serial(NLMISC::IStream &f)
 			f.serial(h);
 			if (w && h)
 			{
+				// a damaged file must not overflow the size of the pixels nor ask for gigabytes
+				if (w > MaxProjectorSize || h > MaxProjectorSize)
+					throw NLMISC::EStream(f, NLMISC::toString("lightmap scene: the projector of the light '%s' is %u x %u pixels, more than %u on a side (a damaged file?)", Name.c_str(), w, h, MaxProjectorSize));
 				ProjBitmap.resize(w, h, CBitmap::RGBA);
 				f.serialBuffer(&ProjBitmap.getPixels()[0], w * h * 4);
 				ProjBitmap.buildMipMaps();
@@ -302,7 +308,28 @@ void CLightmapScene::load(const std::string &path)
 	if (!f.open(path))
 		throw EFileNotOpened(path);
 	serial(f);
+	// the scene is all the file holds: bytes after it are a damaged file or a later version read with
+	// an earlier header (a version 1 file whose version reads 0 would lose its material state)
+	const sint32 pos = f.getPos();
+	const uint32 size = f.getFileSize();
 	f.close();
+	if (pos < 0 || (uint32)pos != size)
+		throw NLMISC::EStream(NLMISC::toString("lightmap scene '%s': %u bytes follow the scene (%u of %u read)", path.c_str(),
+		    size - (uint32)std::max(pos, (sint32)0), (uint32)std::max(pos, (sint32)0), size));
+}
+
+// ***************************************************************************
+void CLightmapScene::fromBytes(const std::vector<uint8> &bytes)
+{
+	if (bytes.empty())
+		throw NLMISC::EStream(std::string("lightmap scene: no bytes"));
+	NLMISC::CMemStream stream(true);
+	stream.fill(&bytes[0], (uint32)bytes.size());
+	serial(stream);
+	const sint32 pos = stream.getPos();
+	if (pos < 0 || (uint32)pos != (uint32)bytes.size())
+		throw NLMISC::EStream(NLMISC::toString("lightmap scene: %u bytes follow the scene (%u of %u read)",
+		    (uint32)bytes.size() - (uint32)std::max(pos, (sint32)0), (uint32)std::max(pos, (sint32)0), (uint32)bytes.size()));
 }
 
 } // NL3D

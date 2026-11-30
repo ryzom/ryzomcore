@@ -40,7 +40,7 @@
 #define NL_SCENE_INTERNAL_TYPE aiScene
 #include "scene_context.h"
 
-// Match the case-insensitive Bip01 lookup used by NeL's Max exporter (INode::find).
+// Match the case-insensitive Bip01 lookup used by the reference exporter plugin (its node search).
 static bool nameEqualsCi(const char *a, const char *b)
 {
 	for (; *a && *b; ++a, ++b)
@@ -66,10 +66,13 @@ static const aiNode *findByNameCi(const aiNode *node, const char *target)
 }
 
 // Locate the root of the bone hierarchy. Priority: (1) the node the sidecar or the node's own extras
-// in the model file make the root (nel_skeleton_root; importScene refuses two), (2) case-insensitive
-// "Bip01" descendant of the scene root, (3) NULL (no skeleton to emit).
+// in the model file make the root (nel_skeleton_root; importScene refuses two), the scene root as any
+// other node, (2) case-insensitive "Bip01" in the tree from the scene root, (3) NULL (no skeleton to emit).
 static const aiNode *findSkelRoot(CMeshUtilsContext &context)
 {
+	const aiNode *sceneRoot = context.InternalScene->mRootNode;
+	if (nodePropertiesOf(context, sceneRoot, sceneRoot->mName.C_Str()).SkeletonRoot)
+		return sceneRoot;
 	for (TNodeContextMap::iterator it(context.Nodes.begin()), end(context.Nodes.end()); it != end; ++it)
 	{
 		const aiNode *node = it->second.InternalNode;
@@ -140,7 +143,7 @@ static bool getNelBoolMeta(const aiNode *node, const char *key, bool &out)
 // * Root bone (fatherId==-1) gets DefaultPos and DefaultRotQuat zeroed (NeL buildSkeleton
 //   convention); DefaultScale is preserved.
 // * InvBindPos = inverse of parentWorld * localTM, rebuilt via identity+setRot(I,J,K)+setPos(P)
-//   to match Max exporter's state bits.
+//   to match the reference exporter plugin's state bits.
 static void walkSkelNode(CMeshUtilsContext &context, const aiNode *node,
                          sint32 fatherId, const NLMISC::CMatrix &parentWorld,
                          std::vector<NL3D::CBoneBase> &bones, std::set<std::string> &nameSet)
@@ -274,35 +277,25 @@ void buildSkels(CMeshUtilsContext &context)
 	context.SkeletonFileName = skelOutputName(context.Settings.SourceFilePath);
 }
 
-void writeSkels(CMeshUtilsContext &context)
+bool writeSkels(CMeshUtilsContext &context, std::string &error)
 {
 	if (!context.Skeleton)
-		return;
+		return true;
 
 	std::string skelPath = NLMISC::CPath::standardizePath(context.Settings.DestinationDirectoryPath, true)
 	    + context.SkeletonFileName;
+	std::string why;
+	if (!usableFileName(context.SkeletonFileName, why))
+	{
+		error = NLMISC::toString("The skeleton of '%s' is not written: its file name '%s' (the model's) cannot name a file, as %s; rename the model file",
+		    context.Settings.SourceFilePath.c_str(), printableName(context.SkeletonFileName).c_str(), why.c_str());
+		tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "%s", error.c_str());
+		return false;
+	}
+	if (!writeShapeFile(context, "The skeleton", skelPath, context.Skeleton.getPtr(), error))
+		return false;
 	context.ToolLogger.writeDepend(NLPIPELINE::BUILD, skelPath.c_str(), "*");
-
-	NLMISC::COFile f;
-	if (f.open(skelPath, false, false, true))
-	{
-		try
-		{
-			NL3D::CShapeStream stream(context.Skeleton.getPtr());
-			stream.serial(f);
-			f.close();
-		}
-		catch (...)
-		{
-			tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
-				"Skeleton '%s' serialization failed", skelPath.c_str());
-		}
-	}
-	else
-	{
-		tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
-			"Unable to open '%s' for writing", skelPath.c_str());
-	}
+	return true;
 }
 
 /* end of file */

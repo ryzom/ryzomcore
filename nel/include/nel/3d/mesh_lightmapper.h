@@ -34,7 +34,7 @@ namespace NL3D
 {
 
 /**
- * Standalone mesh lightmapper — the lightmap computation the 3ds Max export plugin ran at
+ * Standalone mesh lightmapper — the lightmap computation the reference exporter plugin ran at
  * export time (nel_mesh_lib calc_lm/calc_lm_plane/calc_lm_rt), ported onto pure NeL types.
  * Operates on a CLightmapScene (the 1_export scene-graph intermediate): per receiver
  * geometry, computes the lightmap layers (one per light group/animation), packs them into
@@ -111,7 +111,13 @@ public:
 	public:
 		virtual ~IProgressCallback() { }
 		/** Called by the threads that prepare and calculate, never by two at the same time.
-		 *	Keep it short; do not call the context from it except CLightmapContext::cancel.
+		 *	Keep it short. It must not call the context but for CLightmapContext::cancel (another
+		 *	call is refused: CLightmapContext's threading). It may throw. A call from within a
+		 *	receiver's calculation (its fraction, on whichever thread calculates it) makes that
+		 *	receiver fail with the exception's message. The other calls (the start of a phase, a
+		 *	receiver done, the end) are on the thread that called prepare or calculate: the exception
+		 *	leaves that call, after its workers were stopped and joined and the scene was put back as
+		 *	it was; the context stays usable (a calculate left so delivered only part of its results).
 		 */
 		virtual void progress(const CProgress &progress) = 0;
 	};
@@ -231,9 +237,14 @@ public:
 	{
 	public:
 		virtual ~IResultSink() { }
-		/// Called on the thread that called calculate, one result at a time, in the order of the
-		/// list or as the receivers are finished (CLightmapContext::setResultOrder). The result may
-		/// be swapped out; it is destroyed after the call.
+		/** Called on the thread that called calculate, one result at a time, in the order of the
+		 *	list or as the receivers are finished (CLightmapContext::setResultOrder). The result may
+		 *	be swapped out; it is destroyed after the call. It must not call the context but for
+		 *	scene(), receiverLights() and cancel(): another call is refused (CLightmapContext's
+		 *	threading), as workers still use the scene and its prepared data. It may throw: the
+		 *	exception leaves calculate after its workers were stopped and joined and the scene was put
+		 *	back as it was; the results not delivered are dropped and the context stays usable.
+		 */
 		virtual void receiverDone(CReceiverResult &result) = 0;
 	};
 
@@ -273,6 +284,14 @@ public:
  * textures of its materials, which a context generates, and the vertex programs of its receivers,
  * whose reference counts the calling threads change: collect or load each scene apart). The texture files are found
  * through NLMISC::CPath and read as by the asynchronous loading, which allows it.
+ *
+ * While prepare, calculate or swapScene runs, another of these calls, or a setter, is refused (a
+ * warning says why; prepare and swapScene return false, calculate returns false without calling the
+ * sink, the one-receiver calculate gives a failed result): the sink, the progress callback or another
+ * thread calling the context would otherwise free or change what the workers use. Nothing thrown on a
+ * worker leaves it: a receiver whose calculation throws (out of memory included) comes as a failed
+ * result with the reason; an exception of the sink or the progress callback on the calling thread
+ * leaves the call once its workers are joined and the scene is as it was.
  */
 class CLightmapContext
 {
@@ -290,9 +309,22 @@ public:
 	CLightmapContext();
 	~CLightmapContext();
 
+	/// For the tests: how the calculation of one receiver is made to throw on the thread that
+	/// calculates it, before it starts
+	enum TTestFailure
+	{
+		TestFailNone = 0,
+		/// a std::runtime_error
+		TestFailException,
+		/// a std::bad_alloc
+		TestFailOutOfMemory,
+		/// a value of a type that is no exception class
+		TestFailOther
+	};
+
 	/// Gives the context a scene, swapped in (scene gets the previous one). The context is no
-	/// longer prepared.
-	void swapScene(CLightmapScene &scene);
+	/// longer prepared. False, nothing swapped, when refused (a call in progress).
+	bool swapScene(CLightmapScene &scene);
 	const CLightmapScene &scene() const;
 
 	void setOptions(const CMeshLightmapper::COptions &options);
@@ -310,8 +342,11 @@ public:
 	/// Progress callback (nullptr for none); the context does not own it
 	void setProgressCallback(CMeshLightmapper::IProgressCallback *callback);
 
+	/// For the tests: the calculation of this receiver throws (TestFailNone for none)
+	void setTestFailure(uint32 receiver, TTestFailure failure);
+
 	/** Builds the scene-wide data. Returns false when cancelled (the context is then not
-	 *	prepared). Again only after the scene changed.
+	 *	prepared) or refused. Again only after the scene changed.
 	 */
 	bool prepare();
 	bool isPrepared() const;
@@ -322,7 +357,7 @@ public:
 	/** Several receivers (indices into the scene's receivers), on threadCount() threads. The
 	 *	results go to the sink on the calling thread, one at a time, in the order resultOrder()
 	 *	says. When cancelled, the receivers not finished come with StatusCancelled and it returns
-	 *	false.
+	 *	false; refused, it returns false and calls the sink for none.
 	 */
 	bool calculate(const std::vector<uint32> &receivers, CMeshLightmapper::IResultSink &sink);
 	/// Every receiver of the scene, listed in order

@@ -68,7 +68,10 @@ struct CNodeContext
 typedef std::map<NLMISC::CSString, CNodeContext> TNodeContextMap;
 struct CMeshUtilsContext
 {
-	CMeshUtilsContext(const CMeshUtilsSettings &settings) : Settings(settings), InternalScene(NULL)
+	CMeshUtilsContext(const CMeshUtilsSettings &settings)
+	    : Settings(settings)
+	    , InternalScene(NULL)
+	    , SceneRootNode(NULL)
 	{
 
 	}
@@ -102,8 +105,16 @@ struct CMeshUtilsContext
 	TNodePropertiesMap NodeProperties;
 
 	TNodeContextMap Nodes; // Impl note: Should never end up containing the scene root node.
+	// The scene root node (assimp's root: the one node at the top of a file's scene, or a node assimp
+	// makes above several) and the name it goes by. The rules of nodes take it as any other node: the
+	// entries of the sidecar, the skeleton root and its one-root check, the keys of a bone
+	// (nodePropertiesOf, nodeRuleName). Its name is its own, or the model's file stem when it has none
+	// and holds meshes (its shape is named so); empty when nothing names it, and then only its own
+	// extras in the model file bind to it, by their place.
+	const void *SceneRootNode;
+	std::string SceneRootName;
 	// The scene root node when it carries meshes (a file with one node at the top of its scene, which
-	// assimp makes the root), built under RootName: the node's name, or the model's file stem without one
+	// assimp makes the root), built under RootName (SceneRootName)
 	CNodeContext RootNode;
 	std::string RootName;
 
@@ -119,8 +130,28 @@ struct CMeshUtilsContext
 	// std::map<const aiMesh *, NLMISC::CSString> MeshNames; // Maps meshes to a node name ********************* todo ***************
 };
 
-/// The properties of a node of the assimp scene (its pointer and name): those of its own extras in the
-/// model file, with the keys of the model's sidecar entry of its name over them (mergeNodeProperties).
+/// Whether a file name the export writes (a shape's '<node name>.shape', the skeleton's '<stem>.skel') is one
+/// file in the destination folder on every system the data goes to: valid UTF-8, no control character, none
+/// of / \ : * ? " < > |, and not a device name of Windows (CON, PRN, AUX, NUL, and COM and LPT with a digit or
+/// a superscript 1, 2 or 3, with any extension). False, with why, else.
+bool usableFileName(const std::string &fileName, std::string &why);
+
+/// A name as messages show it: control characters, and every byte past ASCII when it is not valid UTF-8,
+/// as \xNN.
+std::string printableName(const std::string &name);
+
+/// Writes a shape file (what: "The shape 'Box'", "The skeleton") through a temporary file beside path: false,
+/// with what, the model, the path and why in error (and in the error log), when it cannot be written; the file
+/// is then as it was and no temporary file stays.
+bool writeShapeFile(CMeshUtilsContext &context, const std::string &what, const std::string &path, NL3D::IShape *shape, std::string &error);
+
+/// The name a node of the assimp scene goes by for the rules of nodes: its own (name), or SceneRootName
+/// for the scene root node.
+std::string nodeRuleName(const CMeshUtilsContext &context, const void *node, const std::string &name);
+
+/// The properties of a node of the assimp scene (its pointer and own name): those of its own extras in the
+/// model file, with the keys of the model's sidecar entry of its name (nodeRuleName) over them
+/// (mergeNodeProperties).
 CNodeProperties nodePropertiesOf(const CMeshUtilsContext &context, const void *node, const std::string &name);
 
 #endif /* NL_SCENE_CONTEXT_H */

@@ -96,6 +96,11 @@ bool addSidecarMaterials(const CJsonValue &json, const std::string &path, TMater
 
 		std::string err;
 		std::set<std::string> seenInFile;
+		// the names of the entries met so far, by their letters in lowercase: names bind exactly as written,
+		// so two that differ only by letter case are ambiguous (TMaterialMap)
+		std::map<std::string, std::string> byLowerCase;
+		for (TMaterialMap::const_iterator it = out.begin(); it != out.end(); ++it)
+			byLowerCase[toLowerAscii(it->first)] = it->first;
 		for (size_t i = 0; i < mats->size(); ++i)
 		{
 			const CJsonValue *m = mats->at(i);
@@ -114,6 +119,17 @@ bool addSidecarMaterials(const CJsonValue &json, const std::string &path, TMater
 				    toString("Materials sidecar '%s' has duplicate material name '%s'", path.c_str(), name.c_str()), messages);
 				return false;
 			}
+			std::map<std::string, std::string>::const_iterator other = byLowerCase.find(toLowerAscii(name));
+			if (other != byLowerCase.end() && other->second != name)
+			{
+				tellSidecarProblem(logger, sourceFilePath, true,
+				    toString("Materials sidecar '%s' has the material '%s', whose name differs only by letter case from the entry '%s'%s: names bind "
+				             "exactly as written, so the two are ambiguous; rename or remove one of them",
+				        path.c_str(), name.c_str(), other->second.c_str(), out.count(other->second) ? " of an earlier sidecar" : ""),
+				    messages);
+				return false;
+			}
+			byLowerCase[toLowerAscii(name)] = name;
 			const CJsonValue *ex = m->get("extras");
 			if (!ex || !ex->get("nel_flags"))
 			{
