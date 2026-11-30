@@ -331,7 +331,7 @@ TEST(CUTMtledDocPanoply, thePreprocessorAndTheLineEndsOfTheBuild)
 	EXPECT_EQ(mine.Masks[0].CMs[1].Saturation, 0.2f);
 	// a # line inside a list leaves a #fileline there, which NeL's grammar does not take
 	EXPECT_FALSE(readConfig(oneMask(), "user_hues = { 1,\n# 2,\n3 };\n", mine, error));
-	EXPECT_TRUE(error.contains("#fileline")) << error.toStdString();
+	EXPECT_TRUE(error.contains("a line that starts with #")) << error.toStdString();
 	// a file the preprocessor would read is not read
 	EXPECT_FALSE(readConfig(oneMask(), "\n#include \"C:/elsewhere.cfg\"\n", mine, error));
 	EXPECT_TRUE(error.startsWith("b.cfg line 2:") && error.contains("#include reads another file")) << error.toStdString();
@@ -657,7 +657,7 @@ TEST(CUTMtledDocPanoply, whatStopsTheMapProcessAndWhatItDoesNotBuild)
 	EXPECT_EQ(a.Entry->Project, QString("common/chars"));
 	const STexturePanoply b = texturePanoply(settings, p.Graphics + "/stuff/two/b.png", listings);
 	EXPECT_FALSE(b.covered());
-	EXPECT_TRUE(b.Problem.contains("the map process stops before it, at common/chars/directories.py:2")) << b.Problem.toStdString();
+	EXPECT_TRUE(b.Problem.contains("the build stops before it, at common/chars/directories.py:2")) << b.Problem.toStdString();
 	// only a panoply that is not built takes the folder: why, and no colors
 	const STexturePanoply c = texturePanoply(settings, p.Graphics + "/stuff/three/c.png", listings);
 	EXPECT_FALSE(c.covered());

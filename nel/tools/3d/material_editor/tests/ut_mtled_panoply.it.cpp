@@ -380,7 +380,7 @@ TEST(CUTMtledPanoply, theTexturesAfterTheOneTheBuildStopsAtGetNoColors)
 	EXPECT_TRUE(byName["x.png"].Note.contains("The build writes x_U1.tga again after this texture, from '" + QDir::toNativeSeparators(root + "u/d4/x.png") + "'"))
 	    << byName["x.png"].Note.toStdString();
 	EXPECT_TRUE(view.textureNote(root + "u/x.png").contains("again after this texture")) << view.textureNote(root + "u/x.png").toStdString();
-	EXPECT_TRUE(view.stateText().contains("1 has no such colors in the game")) << view.stateText().toStdString();
+	EXPECT_TRUE(view.stateText().contains("1 texture cannot be shown in these colors (magenta checks)")) << view.stateText().toStdString();
 }
 
 TEST(CUTMtledPanoply, theTextureSlotsSayWhatTheViewShows)

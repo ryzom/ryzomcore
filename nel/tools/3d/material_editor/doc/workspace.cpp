@@ -1876,8 +1876,8 @@ bool parseWorkspaceProcess(const QByteArray &bytes, SWorkspaceProcess &process, 
 	else if (processes->second.Kind != SNameValue::List || processes->second.NotUnderstood > 0)
 	{
 		process.ProcessesReason = processes->second.Kind == SNameValue::List
-		    ? QString("ProcessToComplete holds what the reader does not follow: %1").arg(processes->second.FirstReason)
-		    : QString("ProcessToComplete is not a list the reader follows: %1").arg(processes->second.Reason);
+		    ? QString("ProcessToComplete holds what the editor does not follow: %1").arg(processes->second.FirstReason)
+		    : QString("ProcessToComplete is not a list the editor follows: %1").arg(processes->second.Reason);
 	}
 	else
 	{

@@ -439,7 +439,7 @@ void tokenize(const SCfgText &text, std::vector<SCfgToken> &tokens)
 				bool ok = false;
 				token.Real = normal.toDouble(&ok);
 				if (!ok)
-					token.Problem = QString("the number %1, which the reader does not take").arg(QString::fromLatin1(token.Text));
+					token.Problem = QString("the number %1, which the editor does not read").arg(QString::fromLatin1(token.Text));
 				length = realLength;
 			}
 			else if (hexLength > intDigits)
@@ -601,7 +601,7 @@ public:
 			{
 				// #fileline "file" line: what the messages of CConfigFile name; nothing is assigned
 				if (m_Pos + 2 >= m_Tokens.size() || m_Tokens[m_Pos + 1].Kind != TokString || m_Tokens[m_Pos + 2].Kind != TokInt)
-					return fail(first, "#fileline without its file and line", error);
+					return fail(first, "the word #fileline, which the build takes for a line mark of its own", error);
 				m_Pos += 3;
 				continue;
 			}
@@ -622,7 +622,7 @@ public:
 			if (existing == vars.end())
 			{
 				if ((int)vars.size() >= PanoplyVariables)
-					return fail(first, QString("more than %1 variables: the reader stops here").arg(PanoplyVariables), error);
+					return fail(first, QString("more than %1 variables: the editor stops reading the file here").arg(PanoplyVariables), error);
 				vars[name] = value;
 			}
 			else if (!append)
@@ -645,7 +645,7 @@ public:
 				into.Reals.insert(into.Reals.end(), value.Reals.begin(), value.Reals.end());
 				into.Strings.insert(into.Strings.end(), value.Strings.begin(), value.Strings.end());
 				if (into.size() > PanoplyListEntries)
-					return fail(first, QString("%1 holds more than %2 entries: the reader stops here").arg(QString::fromLatin1(first.Text)).arg(PanoplyListEntries), error);
+					return fail(first, QString("%1 holds more than %2 entries: the editor stops reading the file here").arg(QString::fromLatin1(first.Text)).arg(PanoplyListEntries), error);
 			}
 			// += of a value of another type changes nothing (CVar::add)
 		}
@@ -661,6 +661,9 @@ private:
 
 	QString describe(const SCfgToken &token) const
 	{
+		// what NeL's preprocessor leaves of a line that starts with #
+		if (token.Kind == TokFileline)
+			return "a line that starts with #";
 		if (token.Kind == TokVariable || token.Kind == TokInt || token.Kind == TokReal)
 			return QString("'%1'").arg(QString::fromUtf8(token.Text.left(40)));
 		if (token.Kind == TokString)
@@ -717,7 +720,7 @@ private:
 			if (!expr2(element, depth, error))
 				return false;
 			if (++count > PanoplyListEntries)
-				return fail(at, QString("a list of more than %1 entries: the reader stops here").arg(PanoplyListEntries), error);
+				return fail(at, QString("a list of more than %1 entries: the editor stops reading the file here").arg(PanoplyListEntries), error);
 			addElement(value, element, where(at));
 			if (atEnd(at, error))
 				return false;
@@ -744,7 +747,7 @@ private:
 			return false;
 		while (m_Pos < m_Tokens.size() && (m_Tokens[m_Pos].Kind == TokPlus || m_Tokens[m_Pos].Kind == TokMinus))
 		{
-			scalar.notFollowed(QString("%1: an expression with %2, which the reader does not calculate").arg(where(m_Tokens[m_Pos]), QString::fromLatin1(tokenName(m_Tokens[m_Pos].Kind))));
+			scalar.notFollowed(QString("%1: an expression with %2, which the editor does not calculate").arg(where(m_Tokens[m_Pos]), QString::fromLatin1(tokenName(m_Tokens[m_Pos].Kind))));
 			++m_Pos;
 			SCfgScalar right;
 			if (!expr3(right, depth, error))
@@ -759,7 +762,7 @@ private:
 			return false;
 		while (m_Pos < m_Tokens.size() && (m_Tokens[m_Pos].Kind == TokMult || m_Tokens[m_Pos].Kind == TokDivide))
 		{
-			scalar.notFollowed(QString("%1: an expression with %2, which the reader does not calculate").arg(where(m_Tokens[m_Pos]), QString::fromLatin1(tokenName(m_Tokens[m_Pos].Kind))));
+			scalar.notFollowed(QString("%1: an expression with %2, which the editor does not calculate").arg(where(m_Tokens[m_Pos]), QString::fromLatin1(tokenName(m_Tokens[m_Pos].Kind))));
 			++m_Pos;
 			SCfgScalar right;
 			if (!expr4(right, depth, error))
@@ -775,7 +778,7 @@ private:
 			return false;
 		const SCfgToken &token = m_Tokens[m_Pos];
 		if (depth > PanoplyNesting)
-			return fail(token, QString("a value nested more than %1 deep: the reader stops here").arg(PanoplyNesting), error);
+			return fail(token, QString("a value nested more than %1 deep: the editor stops reading the file here").arg(PanoplyNesting), error);
 		switch (token.Kind)
 		{
 		case TokPlus:
@@ -800,7 +803,7 @@ private:
 			if (m_Pos >= m_Tokens.size() || m_Tokens[m_Pos].Kind != TokRParen)
 				return fail(m_Pos < m_Tokens.size() ? m_Tokens[m_Pos] : token, "a parenthesis that does not close", error);
 			++m_Pos;
-			scalar.notFollowed(QString("%1: an expression in parentheses, which the reader does not calculate").arg(where(token)));
+			scalar.notFollowed(QString("%1: an expression in parentheses, which the editor does not calculate").arg(where(token)));
 			return true;
 		}
 		case TokInt:
@@ -820,7 +823,7 @@ private:
 			return true;
 		case TokVariable:
 			++m_Pos;
-			scalar.notFollowed(QString("%1: the value of the variable %2, which the reader does not follow").arg(where(token), QString::fromLatin1(token.Text.left(60))));
+			scalar.notFollowed(QString("%1: the value of the variable %2, which the editor does not follow").arg(where(token), QString::fromLatin1(token.Text.left(60))));
 			return true;
 		default:
 			return fail(token, QString("%1 where a value goes").arg(describe(token)), error);
@@ -846,7 +849,7 @@ bool stringsOf(const TCfgVars &vars, const std::string &name, std::vector<std::s
 	TCfgVars::const_iterator it = vars.find(name);
 	if (it == vars.end())
 	{
-		error = QString("the configuration does not set %1, which panoply_maker needs").arg(QString::fromStdString(name));
+		error = QString("the configuration does not set %1, which the build's panoply needs").arg(QString::fromStdString(name));
 		return false;
 	}
 	if (!it->second.Followed)
@@ -856,7 +859,7 @@ bool stringsOf(const TCfgVars &vars, const std::string &name, std::vector<std::s
 	}
 	if (it->second.Type == SCfgValue::TypeReal)
 	{
-		error = QString("%1 holds numbers with a fraction where panoply_maker takes names").arg(QString::fromStdString(name));
+		error = QString("%1 holds numbers with a fraction where the build takes names").arg(QString::fromStdString(name));
 		return false;
 	}
 	out.clear();
@@ -874,7 +877,7 @@ bool numbersOf(const TCfgVars &vars, const std::string &name, std::vector<float>
 	TCfgVars::const_iterator it = vars.find(name);
 	if (it == vars.end())
 	{
-		error = QString("the configuration does not set %1, which panoply_maker needs").arg(QString::fromStdString(name));
+		error = QString("the configuration does not set %1, which the build's panoply needs").arg(QString::fromStdString(name));
 		return false;
 	}
 	if (!it->second.Followed)
@@ -884,7 +887,7 @@ bool numbersOf(const TCfgVars &vars, const std::string &name, std::vector<float>
 	}
 	if (it->second.Type == SCfgValue::TypeString)
 	{
-		error = QString("%1 holds strings where panoply_maker takes numbers").arg(QString::fromStdString(name));
+		error = QString("%1 holds strings where the build takes numbers").arg(QString::fromStdString(name));
 		return false;
 	}
 	out.clear();
@@ -1009,7 +1012,7 @@ bool parsePanoplyConfig(const std::vector<SPanoplyConfigFile> &files, SPanoplyCo
 		return false;
 	if ((int)extensions.size() > PanoplyMasks)
 	{
-		error = QString("mask_extensions names more than %1 masks: the reader does not take it").arg(PanoplyMasks);
+		error = QString("mask_extensions names more than %1 masks, more than the editor reads").arg(PanoplyMasks);
 		return false;
 	}
 	SPanoplyConfig result;
@@ -1022,7 +1025,7 @@ bool parsePanoplyConfig(const std::vector<SPanoplyConfigFile> &files, SPanoplyCo
 		}
 		if (result.maskIndex(extension) >= 0)
 		{
-			error = QString("mask_extensions names %1 twice: the game takes a texture name with a color of one mask twice for none").arg(QString::fromStdString(extension));
+			error = QString("mask_extensions names %1 twice: each mask is named once").arg(QString::fromStdString(extension));
 			return false;
 		}
 		std::vector<float> luminosities, contrasts, hues, lightness, saturations;
@@ -1035,7 +1038,7 @@ bool parsePanoplyConfig(const std::vector<SPanoplyConfigFile> &files, SPanoplyCo
 		    || luminosities.size() != saturations.size() || luminosities.size() != ids.size())
 		{
 			error = QString("the colors of the mask %1 do not have the same number of entries in _luminosities, _constrasts, _hues, _lightness, _saturations and "
-			                "_color_id (panoply_maker stops on it)")
+			                "_color_id (the build stops on it)")
 			            .arg(QString::fromStdString(extension));
 			return false;
 		}
@@ -1076,7 +1079,7 @@ bool parsePanoplyConfig(const std::vector<SPanoplyConfigFile> &files, SPanoplyCo
 			return false;
 		if (separator.empty())
 		{
-			error = "default_separator is an empty list (panoply_maker stops on it)";
+			error = "default_separator is an empty list (the build stops on it)";
 			return false;
 		}
 		if (hasPathCharacter(separator[0]))
@@ -1264,7 +1267,7 @@ SPanoplySettings readPanoplySettings(const SWorkspace &workspace, const NLPIPELI
 			QString error;
 			SWorkspaceProcess process;
 			if (!readBounded(processFile, WorkspaceFileBytes, bytes, error))
-				processReason = QString("its process.py cannot be read (%1), which says whether the map process makes the panoply").arg(error);
+				processReason = QString("its process.py cannot be read (%1), which says whether the build makes the panoply").arg(error);
 			else if (!parseWorkspaceProcess(bytes, process, error) && !error.isEmpty())
 				processReason = QString("its process.py cannot be read to its end (%1)").arg(error);
 			else if (!process.ProcessesKnown)
@@ -1272,9 +1275,9 @@ SPanoplySettings readPanoplySettings(const SWorkspace &workspace, const NLPIPELI
 			else if (!process.Processes.contains("map"))
 				processReason = "its process.py does not run the map process (ProcessToComplete has no \"map\")";
 			else if (process.PanoplyList == SWorkspaceProcess::PanoplyListNone)
-				processReason = "its process.py sets MapPanoplyFileList to None: the map process makes no panoply";
+				processReason = "its process.py sets MapPanoplyFileList to None: the build makes no panoply";
 			else if (process.PanoplyList == SWorkspaceProcess::PanoplyListUnknown)
-				processReason = QString("its process.py does not say whether the map process makes the panoply: %1").arg(process.PanoplyListReason);
+				processReason = QString("its process.py does not say whether the build makes the panoply: %1").arg(process.PanoplyListReason);
 		}
 
 		// the map process lists the folders of every entry first: an entry of fewer than four strings stops it before it
@@ -1286,7 +1289,7 @@ SPanoplySettings readPanoplySettings(const SWorkspace &workspace, const NLPIPELI
 				if (item.parts().size() < 4)
 				{
 					processReason = QString("its panoply at %1/directories.py:%2 has fewer than four entries (the two configuration files, the folder of the "
-					                        "textures and the folder of the masks), which stops the map process before it builds any")
+					                        "textures and the folder of the masks), which stops the build before it makes any")
 					                    .arg(project.Name)
 					                    .arg(item.Line);
 					break;
@@ -1333,7 +1336,7 @@ SPanoplySettings readPanoplySettings(const SWorkspace &workspace, const NLPIPELI
 			if (!stoppedAt.isEmpty())
 			{
 				entry->Built = false;
-				entry->Reason = QString("The panoply of %1 is not built: the map process stops before it, %2.").arg(entry->Source, stoppedAt);
+				entry->Reason = QString("The panoply of %1 is not built: the build stops before it, %2.").arg(entry->Source, stoppedAt);
 				continue;
 			}
 			if (++entriesRead > PanoplyEntries)
@@ -1373,7 +1376,7 @@ SPanoplySettings readPanoplySettings(const SWorkspace &workspace, const NLPIPELI
 				{
 					// the map process stops here
 					entry->Built = false;
-					entry->Reason = QString("The panoply of %1 is not built: its configuration file '%2' does not exist, which stops the map process there.").arg(entry->Source, written2);
+					entry->Reason = QString("The panoply of %1 is not built: its configuration file '%2' does not exist, which stops the build there.").arg(entry->Source, written2);
 					stoppedAt = QString("at %1, whose configuration file '%2' does not exist").arg(entry->Source, written2);
 					break;
 				}
@@ -1437,7 +1440,7 @@ SPanoplySettings readPanoplySettings(const SWorkspace &workspace, const NLPIPELI
 				// the map process takes the folder as written: on a system with letter case, another case is another folder
 				if (folder != cleanAbsolute(settings.Graphics + "/" + written->Parts[i]))
 				{
-					entry->Reason = QString("The panoply of %1 is not used: its folder '%2' is '%3' on disk, and on this system the map process takes the "
+					entry->Reason = QString("The panoply of %1 is not used: its folder '%2' is '%3' on disk, and on this system the build takes the "
 					                        "folder as written, which holds none of these files.")
 					                    .arg(entry->Source, written->Parts[i], folder);
 					break;
@@ -1638,7 +1641,7 @@ bool makePanoplyVariantJob(const STexturePanoply &texture, const TPanoplyChoice 
 		const NLPANOPLY::CColorMask &colors = config.Masks[mask.Index];
 		if (colors.CMs.empty())
 		{
-			error = QString("The panoply of %1 defines no color of the mask %2: panoply_maker ends on this texture, and the textures of its folder after it "
+			error = QString("The panoply of %1 defines no color of the mask %2: the build stops at this texture, and the textures of its folder after it "
 			                "get no colors from the build either.")
 			            .arg(texture.Entry->Source, QString::fromStdString(colors.MaskExt));
 			return false;
@@ -1672,7 +1675,7 @@ bool makePanoplyVariantJob(const STexturePanoply &texture, const TPanoplyChoice 
 namespace {
 
 /// What becomes of the build when panoply_maker cannot make the colors of a texture: it ends there.
-const char *s_MakerEnds = " panoply_maker ends on this texture: the textures of its folder after it get no colors from the build either.";
+const char *s_MakerEnds = " The build stops at this texture: the textures of its folder after it get no colors either.";
 
 /// tooLarge: the picture is larger than the editor reads, which the build may read.
 bool readPicture(const QString &path, bool mask, NLMISC::CBitmap &bitmap, QString &error, uint8 *depth = nullptr, bool *tooLarge = nullptr)
@@ -1688,7 +1691,7 @@ bool readPicture(const QString &path, bool mask, NLMISC::CBitmap &bitmap, QStrin
 	bitmap.loadGrayscaleAsAlpha(false);
 	if (!bitmap.loadUntrusted(stream, PanoplyPictureSide))
 	{
-		error = QString("'%1' is not a picture NeL reads, or it is larger than %2 pixels a side.").arg(path).arg(PanoplyPictureSide);
+		error = QString("'%1' cannot be read as a picture, or it is larger than %2 pixels a side, more than the editor reads.").arg(path).arg(PanoplyPictureSide);
 		if (tooLarge)
 		{
 			NLMISC::CMemStream header(true);
@@ -1780,7 +1783,7 @@ bool readInputs(const QString &texture, const std::vector<QString> &maskFiles, N
 	if (!ok || (depth && read == 0))
 	{
 		if (ok)
-			error = QString("'%1' is not a picture NeL reads.").arg(texture);
+			error = QString("'%1' cannot be read as a picture.").arg(texture);
 		return false;
 	}
 	NLPANOPLY::prepareSource(source);

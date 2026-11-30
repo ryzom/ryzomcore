@@ -235,8 +235,8 @@ void CPanoplyView::updateSlots()
 	}
 	if (m_Settings->Workspace.isEmpty())
 	{
-		m_Reason = "The project is a graphics folder without a project root: the panoply settings are in the build workspace of a project root "
-		           "(leveldesign/workspace).";
+		m_Reason = "The editor was started on a graphics folder alone (--graphics): the panoply settings are in the build workspace of a project root "
+		           "(<root>/leveldesign/workspace). Start it with --root instead, or without either.";
 		return;
 	}
 	if (!m_Settings->WorkspaceExists)
@@ -780,7 +780,7 @@ QString CPanoplyView::stateText() const
 		text += QString(", %1 being calculated").arg(waiting);
 	text += ".";
 	if (failures > 0)
-		text += QString(" %1 %2 no such colors in the game (magenta checks): %3").arg(failures).arg(failures == 1 ? "has" : "have").arg(firstFailure);
+		text += QString(" %1 %2 be shown in these colors (magenta checks): %3").arg(failures).arg(failures == 1 ? "texture cannot" : "textures cannot").arg(firstFailure);
 	if (unusable > 0)
 		text += QString(" %1 %2 shown as %3: %4").arg(unusable).arg(unusable == 1 ? "texture is" : "textures are").arg(unusable == 1 ? "it is" : "they are").arg(firstUnusable);
 	return text;

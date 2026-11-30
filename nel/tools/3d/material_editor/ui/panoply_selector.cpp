@@ -33,9 +33,8 @@
 
 namespace {
 
-const char *s_What = "The colors of the character textures as the build's panoply makes them for the game, from the panoply settings of the project's build "
-                     "workspace (MapPanoplySourceDirectories): each texture with masks is shown colored for the skin, user color, hair and eyes chosen here, as "
-                     "the game shows the file of that variant. Off shows the textures as they are. Only the view changes: nothing is saved.";
+const char *s_What = "Shows the character textures in the colors the build makes of them for the game, for the skin, user color, hair and eyes "
+                     "chosen here. Only the view changes: nothing is saved.";
 
 } // namespace
 
