@@ -1058,6 +1058,22 @@ TEST_F(CUTMtledDocSceneMax, LargestScenes)
 		std::cout << "SCENE-TIMING " << files[f] << ": " << doc->sceneNodeIds().size() << " nodes, " << doc->materialList().size() << " materials (" << held
 		          << " on no node), " << doc->shapes().size() << " shapes; load " << seconds << " s, of it the scene and the held materials "
 		          << maxBackend(doc)->sceneReadSeconds() << " s" << std::endl;
+		// the assignment check of every node that takes a material, as the window asks it for a selection of all of them
+		// (the last material listed: the objects of the file are looked up by their place, one far in)
+		const std::vector<TNodeId> materials = doc->materialList();
+		const TNodeId material = materials.empty() ? NoNode : materials.back();
+		uint checked = 0, allowed = 0;
+		const std::chrono::steady_clock::time_point checkStart = std::chrono::steady_clock::now();
+		for (TSceneNodeId id : doc->sceneNodeIds())
+		{
+			if (!doc->sceneNode(id)->TakesMaterial)
+				continue;
+			++checked;
+			allowed += doc->canAssignMaterial(id, -1, material, nullptr) ? 1 : 0;
+		}
+		const double checkSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - checkStart).count();
+		std::cout << "SCENE-TIMING " << files[f] << ": the assignment check of " << checked << " nodes " << checkSeconds * 1000.0 << " ms (" << allowed
+		          << " take the material)" << std::endl;
 		session.close(doc);
 	}
 }
