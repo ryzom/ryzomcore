@@ -67,7 +67,7 @@ bool CScratchProject::initSession(NLMTLDOC::CSession &session, bool probing) con
 {
 	session.setProbing(probing);
 	QString error;
-	return session.init(QString::fromStdString(root()), QString::fromStdString(graphics()), &error);
+	return session.useProject(QString::fromStdString(root()), QString::fromStdString(graphics()), &error);
 }
 
 std::string fileText(const std::string &path)

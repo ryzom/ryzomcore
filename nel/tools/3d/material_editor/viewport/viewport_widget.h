@@ -36,9 +36,11 @@
 #include <QTimer>
 #include <QWidget>
 
+#include <functional>
 #include <memory>
 
 class CHiddenWindow;
+class QMimeData;
 
 /**
  * A plain widget with a native window that the driver binds its own context to (no Qt GL surface).
@@ -92,6 +94,12 @@ public:
 	void setOptions(const SViewportOptions &options) { m_Core.setOptions(options); }
 	void frameAll() { m_Core.frameAll(); }
 
+	/// What a drag over the view carries, at a pixel (device pixels): true when it can be dropped there;
+	/// drop true for the drop itself. left is called when the drag leaves or ends. None takes no drop. The
+	/// view follows the drags of mimeType only; any other one (a file) goes on to the window.
+	typedef std::function<bool(const QPoint &pixel, const QMimeData *data, bool drop)> TDropHandler;
+	void setDropHandler(const QString &mimeType, const TDropHandler &handler, const std::function<void()> &left);
+
 	QPaintEngine *paintEngine() const override;
 	QSize sizeHint() const override;
 
@@ -101,8 +109,8 @@ signals:
 	/// Before each frame is drawn.
 	void frameStarted();
 	/// A click of the left button (pressed and released without moving): the pixel, in device
-	/// pixels of the view.
-	void clicked(const QPoint &pixel);
+	/// pixels of the view, and the keys held (Ctrl adds or removes a node).
+	void clicked(const QPoint &pixel, Qt::KeyboardModifiers modifiers);
 	/// The display scale of the view changed (another monitor, the scale of the system).
 	void pixelRatioChanged(qreal ratio);
 
@@ -118,8 +126,14 @@ protected:
 	void wheelEvent(QWheelEvent *event) override;
 	void keyPressEvent(QKeyEvent *event) override;
 	bool eventFilter(QObject *watched, QEvent *event) override;
+	void dragEnterEvent(QDragEnterEvent *event) override;
+	void dragMoveEvent(QDragMoveEvent *event) override;
+	void dragLeaveEvent(QDragLeaveEvent *event) override;
+	void dropEvent(QDropEvent *event) override;
 
 private:
+	QPoint dropPixel(const QPointF &position) const;
+	static QPointF dropPosition(const QDropEvent *event);
 	void createDriver();
 	void updateTimer();
 	void renderFrame();
@@ -143,6 +157,9 @@ private:
 	qreal m_PixelRatio = 1.0;
 	/// Where the left button went down, (-1, -1) when it is not down.
 	QPoint m_LeftPress = QPoint(-1, -1);
+	QString m_DropMimeType;
+	TDropHandler m_DropHandler;
+	std::function<void()> m_DropLeft;
 };
 
 #endif // NL_MATERIAL_EDITOR_VIEWPORT_WIDGET_H

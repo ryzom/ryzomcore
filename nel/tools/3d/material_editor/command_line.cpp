@@ -66,7 +66,7 @@ bool parseCommandLine(const QStringList &arguments, SCommandLine &result, QStrin
 		{
 			if (!result.Open.isEmpty())
 			{
-				error = QString("Only one file or folder can be opened: '%1' and '%2' were given.").arg(result.Open, argument);
+				error = QString("Only one file can be opened (one scene at a time): '%1' and '%2' were given.").arg(result.Open, argument);
 				return false;
 			}
 			result.Open = argument;
@@ -174,14 +174,16 @@ bool parseCommandLine(const QStringList &arguments, SCommandLine &result, QStrin
 QString commandLineUsage()
 {
 	return QString(
-	    "nl_material_editor [options] [file or folder]\n"
+	    "nl_material_editor [options] [file]\n"
 	    "\n"
-	    "Edits the NeL materials of the models in the graphics folder of a project. The project root is\n"
-	    "the nearest folder that contains a '.nel' folder, searched upward from --root, else from the\n"
-	    "opened file or folder, else from the current directory; the graphics folder is <root>/graphics.\n"
+	    "Edits the NeL materials of a scene of a project, one scene at a time: a .max file, or a model of\n"
+	    "another format. The project is found from each file that is opened: its root is the nearest folder\n"
+	    "above the file that contains a '.nel' folder, and its graphics folder <root>/graphics. Without a\n"
+	    "file the window opens empty.\n"
 	    "\n"
-	    "  --root <dir>        start the search for the project root here\n"
-	    "  --graphics <dir>    the graphics folder, for a layout without a project root\n"
+	    "  --root <dir>        the project of every file of this run, for a layout the files do not say:\n"
+	    "                      the nearest folder from here upward that contains '.nel'\n"
+	    "  --graphics <dir>    the graphics folder of every file of this run (a layout without '.nel')\n"
 	    "  --driver <name>     the 3D driver of this run: opengl, opengl3 or direct3d\n"
 	    "  --probe <file>      load one file and report on it (the editor runs this itself)\n"
 	    "  --probe-all-nodes   with --probe: build every geometry node, not only the exported ones\n"

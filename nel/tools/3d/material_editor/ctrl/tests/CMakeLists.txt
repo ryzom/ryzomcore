@@ -33,6 +33,10 @@ target_compile_definitions(nl_material_editor_ctrl_test
   MTLED_EDITOR_EXE="$<TARGET_FILE:nl_material_editor>"
   MTLED_REPO_SOURCE="${CMAKE_SOURCE_DIR}/"
 )
+# the load in progress is held in the .max backend while the test looks at it (doc/backend_max.h)
+IF(TARGET pipeline_max AND TARGET pipeline_max_export_common)
+  target_compile_definitions(nl_material_editor_ctrl_test PRIVATE NL_MTLED_WITH_MAX)
+ENDIF()
 # the programs the tests start (nel_mcp is built with the tools)
 add_dependencies(nl_material_editor_ctrl_test nl_material_editor)
 require_test_target(nl_material_editor_ctrl_test nel_mcp WITH_NEL_TOOLS "${WITH_NEL_TOOLS}" "the tests of the editor driven through nel_mcp")

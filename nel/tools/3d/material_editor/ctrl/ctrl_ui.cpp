@@ -50,6 +50,7 @@
 #include <QSplitter>
 #include <QStatusBar>
 #include <QTimer>
+#include <QTreeView>
 #include <QUndoStack>
 
 #include "ctrl/ctrl_input.h"
@@ -59,6 +60,8 @@
 #include "ui/main_window.h"
 #include "ui/material_panel.h"
 #include "ui/material_rollouts.h"
+#include "ui/scene_panel.h"
+#include "ui/scene_tree_model.h"
 #include "ui/session_controller.h"
 #include "viewport/viewport_widget.h"
 #include "widgets/color_field.h"
@@ -225,6 +228,54 @@ CJsonValue colourJson(const QColor &colour)
 	return rgb;
 }
 
+/// The rows an item view shows, in the order shown (a tree as it is unfolded), at most max: the text of each
+/// column, the row's depth, whether it is selected; for the Scene tree its node, kind, whether the view shows
+/// it and whether it uses the material marked
+CJsonValue itemRowsJson(QAbstractItemView *view, int max)
+{
+	CJsonValue rows = CJsonValue::array();
+	QAbstractItemModel *model = view->model();
+	QTreeView *tree = qobject_cast<QTreeView *>(view);
+	QItemSelectionModel *selection = view->selectionModel();
+	std::vector<std::pair<QModelIndex, int>> stack;
+	for (int row = model->rowCount(view->rootIndex()) - 1; row >= 0; --row)
+		stack.push_back(std::make_pair(model->index(row, 0, view->rootIndex()), 0));
+	while (!stack.empty() && (int)rows.size() < max)
+	{
+		const QModelIndex index = stack.back().first;
+		const int depth = stack.back().second;
+		stack.pop_back();
+		CJsonValue r = CJsonValue::object();
+		QStringList columns;
+		for (int column = 0; column < model->columnCount(index.parent()); ++column)
+			columns << index.sibling(index.row(), column).data().toString();
+		r.set("text", toJson(columns.size() == 1 ? columns.first() : columns.join(" | ")));
+		if (tree)
+			r.set("depth", depth);
+		if (selection && selection->isSelected(index))
+			r.set("selected", true);
+		if (qobject_cast<CSceneTreeView *>(view))
+		{
+			r.set("node", (uint32)index.data(CSceneTreeModel::NodeRole).toUInt());
+			const int primitive = index.data(CSceneTreeModel::PrimitiveRole).toInt();
+			if (primitive >= 0)
+				r.set("primitive", primitive);
+			r.set("kind", NLMTLDOC::sceneNodeKindName((NLMTLDOC::TSceneNodeKind)index.data(CSceneTreeModel::KindRole).toInt()));
+			if (index.data(CSceneTreeModel::DrawsRole).toBool())
+				r.set("shown", index.data(CSceneTreeModel::ShownRole).toBool());
+			if (index.data(CSceneTreeModel::MarkedRole).toBool())
+				r.set("marked", true);
+		}
+		rows.push(r);
+		if (tree && tree->isExpanded(index))
+		{
+			for (int row = model->rowCount(index) - 1; row >= 0; --row)
+				stack.push_back(std::make_pair(model->index(row, 0, index), depth + 1));
+		}
+	}
+	return rows;
+}
+
 /// What a widget shows and holds, without its children
 CJsonValue widgetJson(QWidget *widget, const QHash<QWidget *, SPanelControl> &panel, bool geometry)
 {
@@ -312,6 +363,8 @@ CJsonValue widgetJson(QWidget *widget, const QHash<QWidget *, SPanelControl> &pa
 			w.set("rows", (sint32)view->model()->rowCount(view->rootIndex()));
 			if (view->currentIndex().isValid())
 				w.set("current", toJson(view->currentIndex().data().toString()));
+			// the rows shown, first ones first (the Scene tree as unfolded, the slots of a grid of the Materials panel)
+			w.set("shown_rows", itemRowsJson(view, 40));
 		}
 	}
 	else if (QSplitter *splitter = qobject_cast<QSplitter *>(widget))
@@ -503,7 +556,7 @@ CSchema targetArgs(CSchema schema = CSchema())
 	    .str("name", "The widget by its object name, unique among what is shown.", false, 256)
 	    .str("param", "The control of a parameter of the Material panel (cDiffuse, tTexture_1, tTexture_1.uOffset).", false, 128)
 	    .str("control", "A control of the Material panel by the id of the NeL Material script (cpAmbient...).", false, 128)
-	    .str("text", "A button by its caption (Save All, Discard...).", false, 256)
+	    .str("text", "A button by its caption (Save, Discard...).", false, 256)
 	    .str("dialog", "Where text and name look: a dialog by its title or class (the dialog that takes the input, else the window, by default).", false, 256)
 	    .str("rollout", "The title bar of a rollout of the Material panel, by its title.", false, 128);
 }
@@ -631,7 +684,7 @@ void methodPanelControls(CEditorCtrl &ctrl, CCtrlCall &call)
 	QList<QPushButton *> list;
 	for (int i = 0; i < 3; ++i)
 		list << rollouts->alphaPresetButton((NLMTL::TAlphaPreset)i);
-	list << rollouts->stagePresetButton() << panel->revertButton() << panel->saveButton() << panel->convertButton() << panel->reloadButton() << panel->overwriteButton();
+	list << rollouts->stagePresetButton() << panel->convertButton() << panel->reloadButton() << panel->overwriteButton();
 	for (QPushButton *button : list)
 	{
 		if (button && (!shownOnly || button->isVisible()))
@@ -646,6 +699,8 @@ void methodPanelControls(CEditorCtrl &ctrl, CCtrlCall &call)
 	}
 	CJsonValue r = CJsonValue::object();
 	r.set("title", toJson(panel->title()));
+	if (!panel->useLabel()->isHidden())
+		r.set("uses", toJson(panel->useLabel()->text()));
 	r.set("message", toJson(panel->messageText()));
 	r.set("disk_bar", panel->isDiskBarVisible());
 	r.set("rollouts", rolloutList);
@@ -1614,12 +1669,12 @@ void registerUiMethods(CEditorCtrl &ctrl)
 	    looking, [c](CCtrlCall &call) { methodTree(*c, call); });
 	addMethod(ctrl, "ui.panel_controls",
 	    "The controls of the Material panel, one per parameter: parameter, script control id, caption, rollout, value as the control shows it (spinners in shown "
-	    "units: percent, degrees), enabled, whether it is shown (its rollout open), tooltip (the reason when it is disabled) and id; the preset buttons, Revert, Save, "
-	    "Convert, Reload and Overwrite; the rollouts with their state, the title of the panel and the text under it.",
+	    "units: percent, degrees), enabled, whether it is shown (its rollout open), tooltip (the reason when it is disabled) and id; the preset buttons, Convert, "
+	    "Reload and Overwrite; the rollouts with their state, the title of the panel, where the material is used and the text under it.",
 	    CSchema().boolean("shown_only", "Only the controls shown now."), looking, [c](CCtrlCall &call) { methodPanelControls(*c, call); });
 	addMethod(ctrl, "ui.grab",
 	    "A picture of the window as the user sees it, the frame of the 3D view drawn into its place (the default), or of one widget or dialog (a panel by name: "
-	    "materialPanel, materialsPanel, browsePanel, modelsPanel, multiSubPanel...). Picture pixels times scale are pixels of the window.",
+	    "scenePanel, materialsPanel, materialPanel, multiSubPanel, startPage...). Picture pixels times scale are pixels of the window.",
 	    imageArgs(targetArgs()), looking, [c](CCtrlCall &call) { methodGrab(*c, call); });
 	addMethod(ctrl, "ui.sample", "The sample sphere of a material as the Materials grid draws it, at a size in pixels (the view's driver draws it; at most the view's size).",
 	    imageArgs(materialArgs()).integer("size", "The side of the sample, 16 to 1024 (128 by default).", 16, 1024), looking,

@@ -33,6 +33,7 @@
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QLineEdit>
@@ -44,6 +45,7 @@
 #include <QUndoStack>
 
 #include "integration_support.h"
+#include "project.h"
 #include "review_support.h"
 #include "test_events.h"
 #include "ui/document_binding.h"
@@ -51,8 +53,8 @@
 #include "ui/material_list_model.h"
 #include "ui/material_panel.h"
 #include "ui/materials_panel.h"
-#include "ui/model_list_model.h"
 #include "ui/multi_sub_panel.h"
+#include "ui/scene_panel.h"
 #include "ui/sample_cache.h"
 #include "ui/session_controller.h"
 #include "viewport/scene_binding.h"
@@ -69,8 +71,10 @@
 #include "doc/sidecar.h"
 
 #include <gtest/gtest.h>
+#include <iostream>
 #include <nel/misc/file.h>
 #include <nel/3d/mesh_base.h>
+#include <nel/3d/mesh_base_instance.h>
 #include <nel/3d/shape.h>
 #include <nel/3d/water_shape.h>
 #include <nel/misc/aabbox.h>
@@ -116,6 +120,16 @@ QString street()
 	return QString(MTLED_REPO_SOURCE) + "nel/samples/3d/cluster_viewer/max/street.max";
 }
 
+/// Every material of the shown model is listed in the Materials panel (a sub-material in the group of its
+/// Multi/Sub-Object).
+void expectEveryMaterialListed(CEditorFixture &f)
+{
+	NLMTLDOC::CDocument *document = f.document();
+	ASSERT_TRUE(document);
+	for (NLMTLDOC::TNodeId id : document->nodeIds())
+		EXPECT_TRUE(f.window()->materialsPanel()->hasMaterial(id)) << document->node(id)->name().toStdString();
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------------------------
@@ -130,17 +144,14 @@ TEST(CUTMtledIntegration, opensGeneratedModelsAndTheRepositorySample)
 	ASSERT_TRUE(QFile::copy(street(), f.Project.file("samples/street.max")));
 	START_OR_FAIL(f);
 
-	// Models lists the three, no file is loaded before it is selected
-	QString error;
-	ASSERT_TRUE(f.window()->openPath(f.Project.file("props"), error)) << error.toStdString();
-	EXPECT_EQ(f.window()->modelList()->rowCount(), 2);
+	// nothing loads before a file is opened
 	EXPECT_TRUE(f.app()->documents()->documents().empty());
 
 	OPEN_OR_FAIL(f, "props/crate.obj");
 	NLMTLDOC::CDocument *crate = f.document();
 	ASSERT_TRUE(crate);
 	EXPECT_EQ(crate->kind(), NLMTLDOC::DocumentAssimp);
-	EXPECT_EQ(f.window()->materialsPanel()->model()->rowCount(), (int)crate->topLevel().size());
+	expectEveryMaterialListed(f);
 	EXPECT_NE(f.material("Wood"), 0u);
 	EXPECT_NE(f.material("Stone"), 0u);
 	const QImage crateFrame = f.frame();
@@ -152,8 +163,8 @@ TEST(CUTMtledIntegration, opensGeneratedModelsAndTheRepositorySample)
 	EXPECT_NE(f.material("Red"), 0u);
 	EXPECT_NE(f.material("Blue"), 0u);
 	EXPECT_GT(foregroundPixels(f.frame(), background(f)), 2000);
-	// the crate stays open with its stack
-	EXPECT_EQ(f.app()->documents()->documents().size(), 2u);
+	// one scene: the crate is closed
+	EXPECT_EQ(f.app()->documents()->documents().size(), 1u);
 
 	OPEN_OR_FAIL(f, "samples/street.max");
 	EXPECT_EQ(f.document()->kind(), NLMTLDOC::DocumentMax);
@@ -181,11 +192,165 @@ TEST(CUTMtledIntegration, opensCorpusFilesOfEveryKind)
 		ASSERT_TRUE(document);
 		EXPECT_TRUE(document->isLoaded());
 		EXPECT_FALSE(document->shapes().empty());
-		EXPECT_EQ(f.window()->materialsPanel()->model()->rowCount(), (int)document->topLevel().size());
+		expectEveryMaterialListed(f);
 		const QImage frame = f.frame();
 		EXPECT_GT(foregroundPixels(frame, background(f)), 2000) << "the model is drawn";
 		saveReview(frame, QString("integration_view_%1.png").arg(QFileInfo(file).completeBaseName()));
 	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// The project of the file
+
+namespace {
+
+/// A quad facing -Y whose material takes a texture by its bare name (found in a texture folder of nel.cfg)
+void writeTexturedQuad(const QString &path, const QString &texture)
+{
+	QDir().mkpath(QFileInfo(path).absolutePath());
+	QFile mtl(QFileInfo(path).absolutePath() + "/" + QFileInfo(path).completeBaseName() + ".mtl");
+	ASSERT_TRUE(mtl.open(QIODevice::WriteOnly | QIODevice::Truncate));
+	mtl.write(QString("newmtl Painted\nKd 1 1 1\nmap_Kd %1\n").arg(texture).toUtf8());
+	mtl.close();
+	QFile obj(path);
+	ASSERT_TRUE(obj.open(QIODevice::WriteOnly | QIODevice::Truncate));
+	obj.write(QString("mtllib %1.mtl\no Panel\nv -0.5 0 0\nv 0.5 0 0\nv 0.5 0 1\nv -0.5 0 1\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nvn 0 -1 0\nusemtl Painted\n"
+	                  "f 1/1/1 2/2/1 3/3/1 4/4/1\n")
+	        .arg(QFileInfo(path).completeBaseName())
+	        .toUtf8());
+}
+
+/// The mean colour of the pixels that are not the background
+QColor meanForeground(const QImage &image, const QColor &background)
+{
+	qint64 r = 0, g = 0, b = 0, n = 0;
+	for (int y = 0; y < image.height(); ++y)
+	{
+		for (int x = 0; x < image.width(); ++x)
+		{
+			const QColor c = image.pixelColor(x, y);
+			if (std::abs(c.red() - background.red()) + std::abs(c.green() - background.green()) + std::abs(c.blue() - background.blue()) < 24)
+				continue;
+			r += c.red();
+			g += c.green();
+			b += c.blue();
+			++n;
+		}
+	}
+	return n ? QColor((int)(r / n), (int)(g / n), (int)(b / n)) : QColor();
+}
+
+} // namespace
+
+TEST(CUTMtledIntegration, theProjectFollowsTheOpenedFile)
+{
+	CEditorFixture f;
+	// two projects: the same model, its texture of the same name in a texture folder of each, red in one, blue in
+	// the other
+	writeTexturedQuad(f.Project.file("props/panel.obj"), "paint.png");
+	f.Project.writeTexture("textures/paint.png", QColor(220, 40, 30), QColor(200, 30, 20));
+	const QString other = f.Project.scratch().filePath("other");
+	QDir().mkpath(other + "/.nel");
+	QDir().mkpath(other + "/graphics/textures");
+	writeTexturedQuad(other + "/graphics/props/panel.obj", "paint.png");
+	ASSERT_TRUE(QFile::copy(f.Project.file("nel.cfg"), other + "/graphics/nel.cfg"));
+	QImage blue(32, 32, QImage::Format_RGB32);
+	blue.fill(QColor(30, 50, 220));
+	ASSERT_TRUE(blue.save(other + "/graphics/textures/paint.png"));
+	// no project stated: none in use until a file is opened
+	QString error;
+	ASSERT_TRUE(f.start(error, false)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	EXPECT_FALSE(f.window()->project().isValid());
+
+	ASSERT_TRUE(f.open("props/panel.obj", error)) << error.toStdString();
+	EXPECT_EQ(CProject::normalisePath(f.window()->project().root()), CProject::normalisePath(f.Project.root()));
+	EXPECT_TRUE(f.window()->windowTitle().contains("panel.obj"));
+	ASSERT_TRUE(f.controller()->selectMaterial(f.material("Painted")));
+	const STextureResolution first = f.target()->resolveTexture("paint.png");
+	ASSERT_TRUE(first.ok()) << first.Message.toStdString();
+	EXPECT_TRUE(CProject::normalisePath(first.Path).startsWith(CProject::normalisePath(f.Project.graphics()), Qt::CaseInsensitive)) << first.Path.toStdString();
+	const QColor red = meanForeground(f.frame(), background(f));
+	EXPECT_GT(red.red(), red.blue() + 40) << red.name().toStdString();
+
+	// the file of the other project: the session takes that project as a whole before the file loads
+	ASSERT_TRUE(f.openFile(other + "/graphics/props/panel.obj", error)) << error.toStdString();
+	EXPECT_EQ(CProject::normalisePath(f.window()->project().root()), CProject::normalisePath(other));
+	ASSERT_TRUE(f.controller()->selectMaterial(f.material("Painted")));
+	const STextureResolution second = f.target()->resolveTexture("paint.png");
+	ASSERT_TRUE(second.ok()) << second.Message.toStdString();
+	EXPECT_TRUE(CProject::normalisePath(second.Path).startsWith(CProject::normalisePath(other), Qt::CaseInsensitive)) << second.Path.toStdString();
+	const QColor shown = meanForeground(f.frame(), background(f));
+	EXPECT_GT(shown.blue(), shown.red() + 40) << "the texture of the second project, not the one of the same name before: " << shown.name().toStdString();
+	EXPECT_EQ(f.app()->documents()->documents().size(), 1u);
+
+	// and back: the first project's texture again (nothing of the second stays)
+	ASSERT_TRUE(f.open("props/panel.obj", error)) << error.toStdString();
+	EXPECT_EQ(CProject::normalisePath(f.window()->project().root()), CProject::normalisePath(f.Project.root()));
+	const QColor again = meanForeground(f.frame(), background(f));
+	EXPECT_GT(again.red(), again.blue() + 40) << again.name().toStdString();
+}
+
+/// The largest scene of the graphics checkout in the window: the time to fill the Scene panel, to select a thousand
+/// nodes (the tree, the view's flash, the assignment check), and of the assignment check alone. The file is read
+/// where it is (nothing is saved).
+TEST(CUTMtledIntegration, timingsOfTheLargestScene)
+{
+	CORPUS_OR_SKIP();
+	if (!getenv("NL_MTLED_SCENE_TIMING"))
+		GTEST_SKIP() << "NL_MTLED_SCENE_TIMING is not set";
+	const QString file = corpusGraphics() + "/landscape/ligo/desert/max/zonematerial-converted-1_mz_city.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.start(error, false)) << error.toStdString();
+	ASSERT_TRUE(f.app()->useStatedProject(CProject::stated(CProject::findRoot(corpusGraphics()), corpusGraphics()), &error)) << error.toStdString();
+	f.settings().setHighlightSelection(true);
+	f.controller()->scene()->setHighlightEnabled(true);
+	QElapsedTimer timer;
+	timer.start();
+	ASSERT_TRUE(f.openFile(file, error, 300000)) << error.toStdString();
+	const qint64 opened = timer.elapsed();
+	IEditorScene *scene = f.controller()->activeScene();
+	ASSERT_TRUE(scene);
+	const std::vector<quint32> ids = scene->nodeIds();
+
+	// the tree made again (as at an open, a revert)
+	CScenePanel *panel = f.window()->scenePanel();
+	timer.restart();
+	panel->setScene(scene, f.active()->materials());
+	QApplication::processEvents();
+	const qint64 fill = timer.elapsed();
+	// a filter, and the whole tree unfolded
+	timer.restart();
+	panel->setFilter("mz");
+	QApplication::processEvents();
+	const qint64 filter = timer.elapsed();
+	panel->setFilter(QString());
+	timer.restart();
+	panel->expandAllRows();
+	QApplication::processEvents();
+	const qint64 unfold = timer.elapsed();
+
+	// a thousand nodes selected: the tree, the flash, the actions
+	std::vector<quint32> thousand(ids.begin(), ids.begin() + std::min<size_t>(1000, ids.size()));
+	timer.restart();
+	f.controller()->selectNodes(thousand);
+	QApplication::processEvents();
+	const qint64 select = timer.elapsed();
+	EXPECT_EQ(scene->selectedNodes().size(), thousand.size());
+	// the check of the selection for another material
+	NLMTLDOC::CDocument *doc = f.document();
+	const std::vector<NLMTLDOC::TNodeId> materials = doc->materialList();
+	QString reason;
+	timer.restart();
+	f.controller()->canAssignToSelection(materials.back(), reason);
+	const qint64 check = timer.elapsed();
+	std::cout << "SCENE-TIMING window " << QFileInfo(file).fileName().toStdString() << ": " << ids.size() << " nodes, open " << opened << " ms, tree " << fill
+	          << " ms, filter " << filter << " ms, unfold " << unfold << " ms, select " << thousand.size() << " nodes " << select << " ms, assignment check of the selection "
+	          << check << " ms" << std::endl;
+	EXPECT_LT(fill, 2000);
+	EXPECT_LT(select, 2000);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -201,8 +366,9 @@ TEST(CUTMtledIntegration, aFileTheLibrariesStopOnLeavesTheSessionAlive)
 	QString error;
 	EXPECT_FALSE(f.open(NLMTLCORPUS::Crash, error));
 	const QString path = f.Project.file(NLMTLCORPUS::Crash);
-	EXPECT_EQ(f.window()->modelList()->fileState(path), ModelFailed);
-	EXPECT_TRUE(f.window()->modelList()->fileDetail(path).contains("stopped the probe process")) << f.window()->modelList()->fileDetail(path).toStdString();
+	EXPECT_EQ(f.controller()->sceneState(), CSessionController::SceneFailed);
+	EXPECT_EQ(f.controller()->scenePath(), path);
+	EXPECT_TRUE(f.controller()->sceneDetail().contains("stopped the probe process")) << f.controller()->sceneDetail().toStdString();
 	EXPECT_TRUE(f.window()->errorText().contains(QFileInfo(path).fileName())) << f.window()->errorText().toStdString();
 	EXPECT_EQ(f.active(), (IEditorDocument *)nullptr);
 	// the session goes on: the next model opens
@@ -246,17 +412,16 @@ TEST(CUTMtledIntegration, savesTheSidecarAndMeshExportReadsIt)
 	OPEN_OR_FAIL(f, "props/crate.obj");
 	editSelfIllum(f, "Wood", 0.35f);
 	ASSERT_TRUE(f.window()->saveAction()->isEnabled()) << f.window()->saveAction()->toolTip().toStdString();
-	EXPECT_EQ(f.window()->modelList()->fileState(model), ModelDirty);
+	EXPECT_TRUE(f.window()->isWindowModified());
 	f.window()->saveAction()->trigger();
 	EXPECT_TRUE(QFileInfo::exists(sidecar));
 	EXPECT_FALSE(f.active()->isDirty());
-	EXPECT_EQ(f.window()->modelList()->fileState(model), ModelClean);
 	EXPECT_FALSE(f.window()->isWindowModified());
 	EXPECT_FALSE(f.window()->saveAction()->isEnabled());
 	// undoing past the save makes it dirty again, redoing clean
 	f.window()->undoAction()->trigger();
 	EXPECT_TRUE(f.active()->isDirty());
-	EXPECT_EQ(f.window()->modelList()->fileState(model), ModelDirty);
+	EXPECT_TRUE(f.window()->isWindowModified());
 	f.window()->redoAction()->trigger();
 	EXPECT_FALSE(f.active()->isDirty());
 
@@ -265,14 +430,14 @@ TEST(CUTMtledIntegration, savesTheSidecarAndMeshExportReadsIt)
 		NLMTLDOC::CSession other;
 		other.setProbing(false);
 		QString error;
-		ASSERT_TRUE(other.init(f.Project.root(), f.Project.graphics(), &error)) << error.toStdString();
+		ASSERT_TRUE(other.useProject(f.Project.root(), f.Project.graphics(), &error)) << error.toStdString();
 		NLMTLDOC::CDocument *again = other.open(model, NLMTLDOC::OpenBlocking, &error);
 		ASSERT_TRUE(again && again->isLoaded()) << error.toStdString();
 		QString difference;
 		EXPECT_TRUE(again->contentEquals(*f.document(), &difference)) << difference.toStdString();
 	}
 	// closed and opened again in the window: the saved value
-	f.app()->session()->close(model);
+	ASSERT_TRUE(f.controller()->closeScene());
 	EXPECT_EQ(f.active(), (IEditorDocument *)nullptr);
 	OPEN_OR_FAIL(f, "props/crate.obj");
 	ASSERT_TRUE(f.controller()->selectMaterial(f.material("Wood")));
@@ -619,7 +784,7 @@ TEST(CUTMtledIntegration, theNameFieldSaysWhyAMaterialOfAModelFileIsNotRenamed)
 	EXPECT_EQ(f.active()->undoStack()->count(), 0);
 }
 
-TEST(CUTMtledIntegration, closingAsksOnceForEveryUnsavedModel)
+TEST(CUTMtledIntegration, theUnsavedEditsOfTheSceneAreAskedAboutBeforeItGoes)
 {
 	CEditorFixture f;
 	const QString crate = f.Project.writeObjModel("props/crate.obj");
@@ -627,8 +792,6 @@ TEST(CUTMtledIntegration, closingAsksOnceForEveryUnsavedModel)
 	START_OR_FAIL(f);
 	OPEN_OR_FAIL(f, "props/crate.obj");
 	editSelfIllum(f, "Wood", 0.3f);
-	OPEN_OR_FAIL(f, "props/pair.gltf");
-	editSelfIllum(f, "Red", 0.4f);
 
 	int asked = 0;
 	QStringList files;
@@ -638,35 +801,50 @@ TEST(CUTMtledIntegration, closingAsksOnceForEveryUnsavedModel)
 		files = dirty;
 		return answer;
 	});
-	// Cancel: the window stays, the edits too
+	// another file, Cancel: the scene stays with its edits
+	QString error;
+	EXPECT_FALSE(f.window()->openFile(pair, error));
+	EXPECT_EQ(asked, 1);
+	EXPECT_EQ(files, QStringList() << "crate.obj");
+	f.settle();
+	EXPECT_EQ(f.active()->path(), crate);
+	EXPECT_TRUE(f.active()->isDirty());
+	// Save: the crate is written, then the other file replaces it
+	answer = CSessionController::CloseSaveAll;
+	OPEN_OR_FAIL(f, "props/pair.gltf");
+	EXPECT_EQ(asked, 2);
+	EXPECT_TRUE(QFileInfo::exists(crate + ".nel.gltf"));
+	EXPECT_EQ(f.app()->documents()->documents().size(), 1u);
+	editSelfIllum(f, "Red", 0.4f);
+
+	// the window closing, Cancel: the window stays, the edits too
+	answer = CSessionController::CloseCancel;
 	QCloseEvent cancel;
 	QApplication::sendEvent(f.window(), &cancel);
 	EXPECT_FALSE(cancel.isAccepted());
-	EXPECT_EQ(asked, 1);
-	EXPECT_EQ(files.size(), 2);
+	EXPECT_EQ(asked, 3);
+	EXPECT_EQ(files, QStringList() << "pair.gltf");
 	EXPECT_TRUE(f.app()->documents()->anyDirty());
 	// Discard: closes without writing
 	answer = CSessionController::CloseDiscard;
 	QCloseEvent discard;
 	QApplication::sendEvent(f.window(), &discard);
 	EXPECT_TRUE(discard.isAccepted());
-	EXPECT_EQ(asked, 2);
-	EXPECT_FALSE(QFileInfo::exists(crate + ".nel.gltf"));
+	EXPECT_EQ(asked, 4);
 	EXPECT_FALSE(QFileInfo::exists(QString::fromStdString(NLGLTF::nelSidecarPathOf(pair.toStdString()))));
-	// Save All: both are written, then it closes
+	// Save: written, then it closes
 	answer = CSessionController::CloseSaveAll;
 	QCloseEvent save;
 	QApplication::sendEvent(f.window(), &save);
 	EXPECT_TRUE(save.isAccepted());
-	EXPECT_EQ(asked, 3);
-	EXPECT_TRUE(QFileInfo::exists(crate + ".nel.gltf"));
+	EXPECT_EQ(asked, 5);
 	EXPECT_TRUE(QFileInfo::exists(QString::fromStdString(NLGLTF::nelSidecarPathOf(pair.toStdString()))));
 	EXPECT_FALSE(f.app()->documents()->anyDirty());
 	// nothing unsaved: no question
 	QCloseEvent clean;
 	QApplication::sendEvent(f.window(), &clean);
 	EXPECT_TRUE(clean.isAccepted());
-	EXPECT_EQ(asked, 3);
+	EXPECT_EQ(asked, 5);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -757,6 +935,79 @@ TEST(CUTMtledIntegration, theWaterfallTextureMoves)
 	EXPECT_EQ(differingPixels(stopped, start, 0), 0) << "stopped at the start";
 	saveReview(start, "integration_waterfall_start.png");
 	saveReview(stopped, "integration_waterfall_stopped.png");
+}
+
+TEST(CUTMtledIntegration, aFlashShowsWhileTheAnimationPlays)
+{
+	CORPUS_OR_SKIP();
+	CEditorFixture f;
+	COPY_OR_FAIL(f, NLMTLCORPUS::Waterfall);
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, NLMTLCORPUS::Waterfall);
+	const TMaterialId waterfall = animatedMaterial(f);
+	ASSERT_NE(waterfall, 0u);
+	frameMaterial(f, waterfall);
+	CViewportCore &core = f.window()->viewport()->core();
+	for (uint32 id : core.instanceIds())
+	{
+		if (dynamic_cast<NL3D::CWaterShape *>(core.shape(id)))
+			core.instance(id).hide();
+	}
+	// the colour the flash mixes toward its own in the materials of the instances that show the material, as the
+	// frame left them (emissive for a lit material, the colour for an unlit one)
+	CSceneBinding *scene = f.controller()->scene();
+	const QVector<QPair<uint32, uint>> places = scene->placesOf(waterfall);
+	ASSERT_FALSE(places.isEmpty());
+	const auto shownColour = [&core, &places]() {
+		NL3D::CMeshBaseInstance *instance = dynamic_cast<NL3D::CMeshBaseInstance *>(core.instance(places.first().first).getObjectPtr());
+		if (!instance || places.first().second >= instance->Materials.size())
+			return NLMISC::CRGBA(0, 0, 0, 0);
+		const NL3D::CMaterial &material = instance->Materials[places.first().second];
+		return material.isLighted() ? material.getEmissive() : material.getColor();
+	};
+	QAction *play = f.window()->playAction();
+	play->setChecked(true);
+	ASSERT_TRUE(scene->isAnimationPlaying());
+	f.frame();
+	f.settle(100);
+	f.frame();
+	const NLMISC::CRGBA before = shownColour();
+	// the animated material of the playing nodes keeps the tint the flash gives it frame after frame (the
+	// animation of the nodes it flashes holds still while the flash lasts, else it writes its values over the tint)
+	scene->setHighlightEnabled(true);
+	scene->flash(waterfall);
+	ASSERT_TRUE(scene->isFlashing());
+	// the frames drawn in the middle of the flash, where its tint is strongest (it rises and falls as a sine),
+	// whatever the speed of the driver: each of them is tinted; a slow frame that leaves the middle is not counted
+	const qint64 middleStart = CSceneBinding::FlashDuration / 4, middleEnd = CSceneBinding::FlashDuration * 3 / 4;
+	int tinted = 0, middle = 0, frames = 0;
+	QElapsedTimer timer;
+	timer.start();
+	while (scene->isFlashing() && timer.elapsed() < 3000)
+	{
+		const qint64 drawStart = timer.elapsed();
+		f.frame();
+		const qint64 drawEnd = timer.elapsed();
+		const NLMISC::CRGBA now = shownColour();
+		++frames;
+		if (drawStart >= middleStart && drawEnd <= middleEnd)
+		{
+			// toward (255, 170, 40)
+			++middle;
+			tinted += (int)now.R > (int)before.R + 20 || (int)now.B + 20 < (int)before.B ? 1 : 0;
+		}
+		waitFor(15);
+	}
+	EXPECT_FALSE(scene->isFlashing());
+	ASSERT_GT(middle, 0) << "no frame of " << frames << " was drawn in the middle of the flash";
+	EXPECT_EQ(tinted, middle) << tinted << " of the " << middle << " frames in the middle of the flash kept its tint";
+	EXPECT_EQ(shownColour(), before) << "the flash ends with the material's own values";
+	// and the animation goes on after it
+	ASSERT_TRUE(scene->isAnimationPlaying());
+	const QImage after = f.frame();
+	f.settle(300);
+	EXPECT_GT(differingPixels(after, f.frame()), 200) << "the texture moves again";
+	play->setChecked(false);
 }
 
 TEST(CUTMtledIntegration, aModelWithoutAnimationCannotPlay)

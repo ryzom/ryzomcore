@@ -42,7 +42,6 @@
 #include "project.h"
 #include "ui/main_window.h"
 #include "ui/material_panel.h"
-#include "ui/model_list_model.h"
 #include "ui/session_controller.h"
 #include "viewport/scene_binding.h"
 #include "viewport/viewport_widget.h"
@@ -139,10 +138,15 @@ CScriptRunner::CScriptRunner(CMainWindow *window, QObject *parent)
 		fprintf(stdout, "%s\n", line.toUtf8().constData());
 		fflush(stdout);
 	};
-	connect(m_Window, &CMainWindow::modelActivated, this, [this](const QString &path) { print("model-activated: " + path); });
-	connect(m_Window, &CMainWindow::folderActivated, this, [this](const QString &path) { print("folder-activated: " + path); });
 	if (CSessionController *controller = m_Window->controller())
 	{
+		connect(controller, &CSessionController::sceneChanged, this, [this, controller]() {
+			const char *states[] = { "none", "loading", "open", "failed" };
+			if (controller->sceneState() != m_SceneState || controller->scenePath() != m_ScenePath)
+				print(QString("scene: %1 %2").arg(states[controller->sceneState()], controller->scenePath()));
+			m_SceneState = controller->sceneState();
+			m_ScenePath = controller->scenePath();
+		});
 		connect(controller->session(), &IDocumentSession::loadFinished, this, [this](const QString &path) { print("document-ready: " + path); });
 		connect(controller->session(), &IDocumentSession::loadFailed, this,
 		    [this](const QString &path, const QString &reason) { print("document-failed: " + path + ": " + reason); });
@@ -212,8 +216,11 @@ void CScriptRunner::step()
 
 QString CScriptRunner::resolve(const QString &path) const
 {
-	if (QDir::isAbsolutePath(path) || m_Window->project().graphics().isEmpty())
+	// relative to the graphics folder of the project in use, else to the current folder
+	if (QDir::isAbsolutePath(path))
 		return path;
+	if (m_Window->project().graphics().isEmpty())
+		return QDir::current().absoluteFilePath(path);
 	return QDir(m_Window->project().graphics()).filePath(path);
 }
 
@@ -222,37 +229,34 @@ bool CScriptRunner::waitForModel(bool loaded, QString &error)
 	CSessionController *controller = m_Window->controller();
 	QElapsedTimer timer;
 	timer.start();
-	const QString wanted = QDir::cleanPath(m_Window->currentModel());
-	if (wanted.isEmpty())
+	if (controller->scenePath().isEmpty())
 	{
-		error = "no model is selected";
+		error = "no scene is being opened";
 		return false;
 	}
 	while (timer.elapsed() < 120000)
 	{
-		IEditorDocument *active = controller->activeDocument();
-		const bool shown = active && QDir::cleanPath(active->path()).compare(wanted, Qt::CaseInsensitive) == 0;
-		const bool failed = m_Window->modelList()->fileState(wanted) == ModelFailed;
-		if (shown)
+		const CSessionController::TSceneState state = controller->sceneState();
+		if (state == CSessionController::SceneOpen && controller->activeDocument())
 		{
 			if (loaded)
 			{
 				print(QString("loaded: %1").arg(timer.elapsed()));
 				return true;
 			}
-			error = "the model opened";
+			error = "the scene opened";
 			return false;
 		}
-		if (failed)
+		if (state == CSessionController::SceneFailed)
 		{
 			if (!loaded)
 				return true;
-			error = "the model failed to open: " + m_Window->modelList()->fileDetail(wanted);
+			error = "the scene failed to open: " + controller->sceneDetail();
 			return false;
 		}
 		QApplication::processEvents(QEventLoop::AllEvents, 20);
 	}
-	error = "the model did not open within two minutes";
+	error = "the scene did not open within two minutes";
 	return false;
 }
 
@@ -263,13 +267,20 @@ bool CScriptRunner::run(const QString &command, QString &error)
 	const QString argument = space < 0 ? QString() : command.mid(space + 1).trimmed();
 
 	if (name == "open")
-		return m_Window->openPath(resolve(argument), error);
-
-	if (name == "select-model")
 	{
-		if (m_Window->selectModel(argument))
+		if (m_Window->openFile(resolve(argument), error))
 			return true;
-		error = QString("no model '%1' in '%2'").arg(argument, m_Window->currentFolder());
+		if (error.isEmpty())
+			error = "the question about the unsaved edits was cancelled";
+		return false;
+	}
+
+	if (name == "close-scene")
+	{
+		if (m_Window->controller()->closeScene(CSessionController::UnsavedAsk, &error))
+			return true;
+		if (error.isEmpty())
+			error = "the question about the unsaved edits was cancelled";
 		return false;
 	}
 
@@ -289,34 +300,41 @@ bool CScriptRunner::run(const QString &command, QString &error)
 		return true;
 	}
 
-	if (name == "expect-models")
+	if (name == "expect-nodes")
 	{
 		bool ok = false;
 		const int expected = argument.toInt(&ok);
-		const int count = m_Window->modelList()->rowCount();
+		IEditorScene *scene = m_Window->controller()->activeScene();
 		if (!ok)
 		{
-			error = "expected: expect-models <count>";
+			error = "expected: expect-nodes <count>";
 			return false;
 		}
+		const int count = scene ? (int)scene->nodeIds().size() : 0;
 		if (count != expected)
 		{
-			error = QString("%1 models listed in '%2'").arg(count).arg(m_Window->currentFolder());
+			error = QString("the scene has %1 nodes").arg(count);
 			return false;
 		}
 		return true;
 	}
 
-	if (name == "list-models")
+	if (name == "select-node")
 	{
-		const CModelListModel *models = m_Window->modelList();
-		for (int row = 0; row < models->rowCount(); ++row)
+		IEditorScene *scene = m_Window->controller()->activeScene();
+		if (scene)
 		{
-			const QString path = models->pathAt(row);
-			const char *states[] = { "clean", "dirty", "failed", "loading" };
-			print(QString("model: %1 %2").arg(QFileInfo(path).fileName(), states[models->fileState(path)]));
+			for (quint32 id : scene->nodeIds())
+			{
+				if (scene->node(id)->Name == argument)
+				{
+					m_Window->controller()->selectNodes(std::vector<quint32>(1, id));
+					return true;
+				}
+			}
 		}
-		return true;
+		error = QString("no node '%1' in the scene").arg(argument);
+		return false;
 	}
 
 	if (name == "layout")
@@ -336,7 +354,9 @@ bool CScriptRunner::run(const QString &command, QString &error)
 	if (name == "grab" || name == "grab-view")
 	{
 		const QString target = QFileInfo(argument).absoluteFilePath();
-		if (m_Window->project().containsPath(target))
+		// the graphics folder of the project in use, and of the project the place is in (none may be in use yet)
+		const QString root = CProject::findRoot(QFileInfo(target).absolutePath());
+		if (m_Window->project().containsPath(target) || (!root.isEmpty() && CProject::stated(root, QString()).containsPath(target)))
 		{
 			error = "the editor never writes into the graphics folder";
 			return false;
@@ -423,8 +443,6 @@ bool CScriptRunner::run(const QString &command, QString &error)
 
 	if (name == "save")
 		return controller->saveActive(error);
-	if (name == "save-all")
-		return controller->saveAll(error);
 	if (name == "revert")
 	{
 		const QString path = controller->activeDocument() ? controller->activeDocument()->path() : QString();
@@ -440,9 +458,9 @@ bool CScriptRunner::run(const QString &command, QString &error)
 			error = "the model was not loaded again within two minutes";
 			return false;
 		}
-		if (!path.isEmpty() && m_Window->modelList()->fileState(path) == ModelFailed)
+		if (!path.isEmpty() && controller->sceneState() == CSessionController::SceneFailed)
 		{
-			error = "the model failed to load again: " + m_Window->modelList()->fileDetail(path);
+			error = "the scene failed to load again: " + controller->sceneDetail();
 			return false;
 		}
 		return true;

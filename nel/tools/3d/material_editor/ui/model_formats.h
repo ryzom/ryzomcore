@@ -31,7 +31,7 @@
 #include <QStringList>
 
 /**
- * The extensions (lower case, without the dot) of the files the Models panel lists: `max`, then the
+ * The extensions (lower case, without the dot) of the files File > Open offers: `max`, then the
  * interchange formats that the generic backend opens through assimp (doc/backend_assimp.h).
  *
  * A fixed list, not the importer's own: assimp reads more formats, among them extensions as

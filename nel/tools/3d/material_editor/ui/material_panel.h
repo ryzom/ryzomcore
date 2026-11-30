@@ -49,11 +49,11 @@ class IRolloutStateStore;
 /**
  * The container of the rollouts: the name of the selected (sub-)material, a field that renames it
  * where the document allows it (one undo step; read-only with the reason as tooltip otherwise), with
- * the Multi/Sub-Object and slot of a sub-material beside it; under it the reason
- * why the material cannot be edited and what is wrong with it, an inline bar when the file changed
- * on disk (Reload, Overwrite), the rollouts of the NeL Material script in a scroll area, and
- * Revert and Save at the bottom. The buttons trigger the window's actions and follow their enabled
- * state and tooltip.
+ * the Multi/Sub-Object and slot of a sub-material beside it, and where the material is used ("on 3
+ * nodes"); under it the reason why the material cannot be edited and what is wrong with it, an inline
+ * bar when the file changed on disk (Reload, Overwrite), and the rollouts of the NeL Material script in
+ * a scroll area. Edits apply at once and Edit > Undo steps back; saving the file and reading it again
+ * are actions of the file (the File menu and the toolbar).
  */
 class CMaterialPanel : public QWidget
 {
@@ -98,11 +98,14 @@ public:
 
 	CMaterialRollouts *rollouts() const { return m_Rollouts; }
 	NLMTLUI::CRolloutStack *rolloutStack() const { return m_Stack; }
-	QPushButton *revertButton() const { return m_Revert; }
-	QPushButton *saveButton() const { return m_Save; }
+	/// Where the shown material is used (IMaterialEditTarget::useText), under its name.
+	QLabel *useLabel() const { return m_Use; }
 
-	/// The buttons trigger these and follow their state; once, by the window that owns the actions.
-	void setActions(QAction *revert, QAction *save);
+	/// The folders of the project: a path inside them is shown relative to them in the messages (the full
+	/// path in the tooltip).
+	void setPathBase(const QString &root, const QString &graphics);
+	/// A text with the paths inside the project shown relative to it.
+	QString shortenPaths(const QString &text) const;
 
 	/// Where the shown model keeps its NeL data: the small selector of the header ("NeL data: in file /
 	/// sidecar"), disabled with the reason as its tooltip when the model has no choice, and the note under
@@ -148,8 +151,9 @@ private:
 	NLMTLUI::CRolloutStack *m_Stack;
 	CMaterialRollouts *m_Rollouts;
 	QLabel *m_Placeholder;
-	QPushButton *m_Revert;
-	QPushButton *m_Save;
+	QLabel *m_Use;
+	QString m_Root;
+	QString m_Graphics;
 };
 
 #endif // NL_MATERIAL_EDITOR_MATERIAL_PANEL_H

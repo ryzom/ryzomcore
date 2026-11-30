@@ -1,8 +1,8 @@
 /**
  * \file main_window.h
- * \brief The main window of the NeL Material Editor, laid out as the sketch: Browse, Models and
- * Materials on the left, the view and the Multi/Sub-Object panel in the centre, the Material panel
- * on the right.
+ * \brief The main window of the NeL Material Editor: the Scene panel above the Materials panel on the
+ * left, the view and the Multi/Sub-Object panel in the centre, the Material panel on the right; one
+ * scene open at a time.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -37,31 +37,29 @@
 #include <QMainWindow>
 #include <QString>
 
+#include <functional>
 #include <memory>
 
 class CEditorSettings;
-class CFolderTreeModel;
 class CLightingController;
 class CLightingPopup;
 class CSessionController;
 class IDocumentSession;
 class CMaterialPanel;
 class CMaterialsPanel;
-class CModelListModel;
 class CPanelFrame;
-class CPlaceholderMaterialList;
+class CScenePanel;
 class CViewportWidget;
 class QAction;
 class QActionGroup;
 class QComboBox;
 class QLabel;
-class QListView;
 class QMenu;
-class QModelIndex;
+class QMimeData;
+class QPushButton;
 class QSplitter;
 class QStackedWidget;
 class QToolButton;
-class QTreeView;
 class QUndoGroup;
 
 namespace NLMTLUI {
@@ -69,17 +67,15 @@ class CSettingsRolloutStateStore;
 }
 
 /**
- * The window owns the panels and the actions; the later stages fill the panels through the
- * accessors below and connect to the signals:
- * - a model selected in Models: modelActivated(path) (nothing is loaded by the window itself);
- * - the open model's materials: materialsPanel()->setModel(), materialSelected(id);
- * - the rollouts of the selected material: materialPanel()->setTitle(), addRollout(), clearRollouts();
- * - Multi/Sub-Object: setMultiSubContent(), setMultiSubVisible(); timeline: setTimelineContent(),
- *   setTimelineVisible();
- * - undo: one QUndoStack per document added to undoGroup(), the active one set on it;
- * - saving: enable saveAction(), saveAllAction(), revertAction() and connect saveRequested(),
- *   saveAllRequested(), revertRequested(); setModelState() marks files in Models;
- * - the scene: viewport()->core() (CViewportCore), samples through viewport()->samples().
+ * The window owns the panels and the actions; the session controller (setSession) fills them:
+ * - files are opened with File > Open (a file dialog), File > Open Recent, a file dropped on the window,
+ *   and the command line (openFile); the controller replaces the scene that is open;
+ * - without a scene the centre shows the start page: the hint to open a file, the file being opened, or
+ *   why it did not open;
+ * - the Scene panel (the nodes), the Materials panel (every material of the file), the Material panel
+ *   (the selected material), Multi/Sub-Object and timeline: setMultiSubContent(), setTimelineContent();
+ * - undo: the scene's QUndoStack in undoGroup();
+ * - saving: saveAction(), revertAction() (File menu and toolbar), their reasons as tooltips.
  */
 class CMainWindow : public QMainWindow
 {
@@ -90,35 +86,45 @@ public:
 	CMainWindow(CEditorSettings *settings, TViewportDriver driver, QWidget *parent = nullptr);
 	~CMainWindow() override;
 
-	// --- project and selection
+	// --- the project and the scene
+	/// The project the scene is in (the title bar, the status line, the folder of File > Open, the paths of
+	/// the Material panel).
 	void setProject(const CProject &project);
 	const CProject &project() const { return m_Project; }
-	/// Opens a folder or a model file of the graphics folder: the folder is selected in Browse, a
-	/// model also in Models. False with the reason in `error`.
-	bool openPath(const QString &path, QString &error);
-	/// Selects a folder of the graphics folder in Browse; false when it is not one.
-	bool selectFolder(const QString &folder);
-	/// Selects a model of the current folder by its file name; false when there is none.
-	bool selectModel(const QString &fileName);
-	QString currentFolder() const;
-	QString currentModel() const;
+	/// Opens a file in place of the scene that is open (through the controller: the question about its
+	/// unsaved edits, the project of the file). False with the reason, also shown in the status bar; a
+	/// cancelled question gives false with an empty reason.
+	bool openFile(const QString &path, QString &error);
+	/// File > Open: the file dialog in openDialogFolder(), with the formats the editor reads.
+	void showOpenDialog();
+	/// Where File > Open starts: the folder of the scene that is open, else the last folder used, else the
+	/// graphics folder of the project, else the current folder.
+	QString openDialogFolder() const;
+	/// What File > Open asks (the folder, the filter): a file dialog by default; the tests answer.
+	typedef std::function<QString(QWidget *parent, const QString &folder, const QString &filter)> TFileChooser;
+	void setFileChooser(const TFileChooser &chooser) { m_FileChooser = chooser; }
+	/// The name filter of File > Open.
+	static QString openFilter();
+	/// File > Open Recent: the file goes first.
+	void addRecentFile(const QString &path);
+	QMenu *recentMenu() const { return m_RecentMenu; }
+	/// The entries of Open Recent as they are now (also made when the menu opens).
+	void updateRecentMenu();
 
 	// --- panels
 	CViewportWidget *viewport() const { return m_Viewport; }
-	CFolderTreeModel *folderModel() const { return m_FolderModel; }
-	CModelListModel *modelList() const { return m_ModelList; }
-	QTreeView *browseView() const { return m_BrowseView; }
-	QListView *modelsView() const { return m_ModelsView; }
+	CScenePanel *scenePanel() const { return m_ScenePanel; }
 	CMaterialsPanel *materialsPanel() const { return m_MaterialsPanel; }
-	CPlaceholderMaterialList *placeholderMaterials() const { return m_PlaceholderMaterials; }
 	CMaterialPanel *materialPanel() const { return m_MaterialPanel; }
 	QUndoGroup *undoGroup() const { return m_UndoGroup; }
 	QSplitter *columnsSplitter() const { return m_Columns; }
 	QSplitter *leftSplitter() const { return m_Left; }
 	QSplitter *centreSplitter() const { return m_Centre; }
-	/// The view and the message shown in its place when there is no 3D view.
+	/// The view, the message shown in its place when there is no 3D view, and the start page.
 	QStackedWidget *viewportArea() const { return m_ViewportStack; }
-	QLabel *browseMessage() const { return m_BrowseMessage; }
+	QWidget *startPage() const { return m_StartPage; }
+	QLabel *startTitle() const { return m_StartTitle; }
+	QLabel *startText() const { return m_StartText; }
 
 	void setMultiSubContent(QWidget *content);
 	void setMultiSubVisible(bool visible);
@@ -127,28 +133,30 @@ public:
 	void setTimelineVisible(bool visible);
 	bool isTimelineVisible() const;
 
-	/// The mark of a file in Models (clean, dirty, failed) and its explanation.
-	void setModelState(const QString &path, int state, const QString &detail);
-
-	/// The models open in a session: the window opens the selected model through it and shows it
-	/// (CSessionController). The session is not owned and must outlive the window's use of it.
+	/// The session of the models: the window opens and shows the scene through it (CSessionController).
+	/// The session is not owned and must outlive the window's use of it.
 	void setSession(IDocumentSession *session);
 	CSessionController *controller() const { return m_Controller; }
-	/// The shown model in the title bar, with the mark of unsaved edits; an empty path shows none.
+	/// The scene in the title bar, with the mark of unsaved edits; an empty path shows none.
 	void setDocumentTitle(const QString &path, bool modified);
 
 	// --- actions
+	QAction *openAction() const { return m_OpenAction; }
+	QAction *closeSceneAction() const { return m_CloseSceneAction; }
 	QAction *saveAction() const { return m_SaveAction; }
-	QAction *saveAllAction() const { return m_SaveAllAction; }
 	QAction *revertAction() const { return m_RevertAction; }
 	QAction *undoAction() const { return m_UndoAction; }
 	QAction *redoAction() const { return m_RedoAction; }
+	QAction *assignAction() const { return m_AssignAction; }
+	QAction *removeMaterialAction() const { return m_RemoveMaterialAction; }
 	QAction *frameAction() const { return m_FrameAction; }
+	QAction *frameSelectionAction() const { return m_FrameSelectionAction; }
+	QAction *gridAction() const { return m_GridAction; }
 	QAction *playAction() const { return m_PlayAction; }
 	QAction *highlightAction() const { return m_HighlightAction; }
 	QComboBox *textureSetCombo() const { return m_TextureSet; }
-	/// The background of the view, as View > Background Colour sets it; a change is applied to the
-	/// view and the settings as that menu does.
+	/// The background and the grid of the view, as the View menu sets them; a change is applied to the view
+	/// and the settings as that menu does.
 	const SViewportOptions &viewportOptions() const { return m_ViewportOptions; }
 	void setViewportOptions(const SViewportOptions &options) { applyViewportOptions(options); }
 	/// The lights of the view: the Lighting panel under the toolbar's lighting button, and View >
@@ -178,22 +186,15 @@ public:
 	QImage grabWindow(QString *viewError = nullptr);
 
 	// --- layout
-	/// The proportions of the sketch at the current size: left a quarter, right 30 percent.
+	/// The proportions of the default layout at the current size: left a quarter, right 30 percent.
 	void resetLayout();
 	/// Writes the geometry and the splitter sizes to the settings.
 	void saveLayout();
 
 signals:
-	void modelActivated(const QString &path);
-	void folderActivated(const QString &path);
-	void materialSelected(quint64 id);
 	void saveRequested();
-	void saveAllRequested();
 	void revertRequested();
 	void projectChanged();
-	/// A project root chosen in File > Recent Roots: the owner of the session closes the open models
-	/// and calls setProject (CEditorApp::useProject).
-	void projectRequested(const QString &root);
 	/// The window became the active window (files may have changed on disk meanwhile).
 	void windowActivated();
 
@@ -204,20 +205,24 @@ protected:
 	/// The undo and redo keys in a text field of the window (a spinner's field) undo the document,
 	/// as Edit > Undo does, not the typing of the field.
 	bool eventFilter(QObject *watched, QEvent *event) override;
+	/// A model file dropped on the window opens.
+	void dragEnterEvent(QDragEnterEvent *event) override;
+	void dragMoveEvent(QDragMoveEvent *event) override;
+	void dropEvent(QDropEvent *event) override;
 
 private:
 	void createActions();
 	void createPanels();
+	void createStartPage();
 	void createMenus();
 	void createToolBar();
 	void createStatusBar();
 	void restoreLayout();
 	void applyDefaultSizes();
-	void onFolderChanged(const QModelIndex &current);
-	void onModelChanged(const QModelIndex &current);
 	void onDriverReady();
 	void onDriverFailed(const QString &message);
-	void updateRecentRoots();
+	/// The centre after the state of the scene: the view, or the start page with what it says.
+	void updateSceneView();
 	void applyViewportOptions(const SViewportOptions &options);
 	void chooseBackground();
 	void createLightingMenu();
@@ -226,30 +231,32 @@ private:
 	/// The entries of the File Lights menu after the lights of the shown model.
 	void rebuildFileLightsMenu();
 	void showAbout();
-	QString projectKey() const;
 	void updateTitle();
+	/// The model file a drag carries (one local file of a format the editor reads); empty otherwise.
+	static QString droppedFile(const QMimeData *data);
 
 	CEditorSettings *m_Settings;
 	TViewportDriver m_ActiveDriver;
 	CProject m_Project;
 	SViewportOptions m_ViewportOptions;
 	bool m_LayoutRestored = false;
+	TFileChooser m_FileChooser;
 
 	// panels
 	QSplitter *m_Columns = nullptr;
 	QSplitter *m_Left = nullptr;
 	QSplitter *m_Centre = nullptr;
-	CFolderTreeModel *m_FolderModel = nullptr;
-	QTreeView *m_BrowseView = nullptr;
-	QLabel *m_BrowseMessage = nullptr;
-	QStackedWidget *m_BrowseStack = nullptr;
-	CModelListModel *m_ModelList = nullptr;
-	QListView *m_ModelsView = nullptr;
+	CScenePanel *m_ScenePanel = nullptr;
 	CMaterialsPanel *m_MaterialsPanel = nullptr;
-	CPlaceholderMaterialList *m_PlaceholderMaterials = nullptr;
 	CViewportWidget *m_Viewport = nullptr;
 	QLabel *m_ViewportMessage = nullptr;
 	QStackedWidget *m_ViewportStack = nullptr;
+	QWidget *m_StartPage = nullptr;
+	QLabel *m_StartTitle = nullptr;
+	QLabel *m_StartText = nullptr;
+	QPushButton *m_StartOpen = nullptr;
+	QLabel *m_StartRecent = nullptr;
+	bool m_DriverFailed = false;
 	CPanelFrame *m_TimelineFrame = nullptr;
 	CPanelFrame *m_MultiSubFrame = nullptr;
 	CMaterialPanel *m_MaterialPanel = nullptr;
@@ -258,13 +265,18 @@ private:
 
 	// actions
 	QUndoGroup *m_UndoGroup = nullptr;
+	QAction *m_OpenAction = nullptr;
+	QAction *m_CloseSceneAction = nullptr;
 	QAction *m_SaveAction = nullptr;
-	QAction *m_SaveAllAction = nullptr;
 	QAction *m_RevertAction = nullptr;
 	QAction *m_ExitAction = nullptr;
 	QAction *m_UndoAction = nullptr;
 	QAction *m_RedoAction = nullptr;
+	QAction *m_AssignAction = nullptr;
+	QAction *m_RemoveMaterialAction = nullptr;
 	QAction *m_FrameAction = nullptr;
+	QAction *m_FrameSelectionAction = nullptr;
+	QAction *m_GridAction = nullptr;
 	QAction *m_PlayAction = nullptr;
 	QAction *m_HighlightAction = nullptr;
 	QAction *m_ViewUndoAction = nullptr;

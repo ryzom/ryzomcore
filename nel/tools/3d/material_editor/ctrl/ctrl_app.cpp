@@ -37,6 +37,7 @@
 
 #include "doc/document.h"
 #include "doc/session.h"
+#include "editor_app.h"
 #include "editor_settings.h"
 #include "project.h"
 #include "theme.h"
@@ -121,16 +122,22 @@ void methodState(CEditorCtrl &ctrl, CCtrlCall &call)
 	CMainWindow *window = ctrl.window();
 	const CProject &project = window->project();
 	CJsonValue r = CJsonValue::object();
-	CJsonValue p = CJsonValue::object();
-	p.set("root", toJson(project.root()));
-	p.set("graphics", toJson(project.graphics()));
-	if (!project.canBrowse())
-		p.set("problem", toJson(project.problem()));
-	p.set("folder", toJson(relativeToGraphics(ctrl, window->currentFolder())));
-	p.set("model", toJson(relativeToGraphics(ctrl, window->currentModel())));
+	CJsonValue p = CJsonValue();
+	if (project.isValid())
+	{
+		p = CJsonValue::object();
+		p.set("root", toJson(project.root()));
+		p.set("graphics", toJson(project.graphics()));
+		p.set("stated", ctrl.app()->statedProject().isStated());
+	}
 	r.set("project", p);
+	// the project follows the file opened, unless the command line states it
+	r.set("project_follows_opened_file", !ctrl.app()->statedProject().isStated());
+	if (ctrl.app()->statedProject().isStated() && !ctrl.app()->statedProject().isValid())
+		r.set("project_problem", toJson(ctrl.app()->statedProject().problem()));
 
-	r.set("documents", documentsJson(ctrl));
+	// one scene at a time
+	r.set("scene", sceneJson(ctrl));
 	CSessionController *controller = ctrl.controller();
 	IEditorDocument *active = controller ? controller->activeDocument() : nullptr;
 	r.set("active", active ? toJson(relativeToGraphics(ctrl, active->path())) : CJsonValue());
@@ -149,6 +156,14 @@ void methodState(CEditorCtrl &ctrl, CCtrlCall &call)
 		}
 	}
 	r.set("selection", selection);
+	if (IEditorScene *scene = controller ? controller->activeScene() : nullptr)
+	{
+		CJsonValue nodes = CJsonValue::array();
+		for (quint32 id : scene->selectedNodes())
+			nodes.push(CJsonValue((uint32)id));
+		r.set("selected_nodes", nodes);
+		r.set("current_material", (uint64)scene->currentMaterial());
+	}
 	QStringList loading;
 	QStringList dirty;
 	for (NLMTLDOC::CDocument *document : ctrl.documents()->documents())
@@ -214,10 +229,9 @@ void methodSettings(CEditorCtrl &ctrl, CCtrlCall &call)
 	kept.set("lights", lights);
 	view.set("lighting", kept);
 	r.set("view", view);
-	r.set("recent_roots", toJson(settings->recentRoots()));
-	const CProject &project = ctrl.window()->project();
-	const QString key = project.root().isEmpty() ? project.graphics() : project.root();
-	r.set("last_folder", toJson(settings->lastFolder(key)));
+	r.set("recent_files", toJson(settings->recentFiles()));
+	r.set("open_folder", toJson(settings->openFolder()));
+	r.set("open_dialog_folder", toJson(ctrl.window()->openDialogFolder()));
 	r.set("texture_dialog_folder", toJson(settings->textureDialogFolder()));
 	call.reply(r);
 }
@@ -256,7 +270,7 @@ void methodQuit(CEditorCtrl &ctrl, CCtrlCall &call, bool discard)
 	const QStringList dirty = ctrl.controller() ? ctrl.controller()->dirtyFiles() : QStringList();
 	if (!dirty.isEmpty() && !discard)
 	{
-		call.fail(toUtf8(QString("%1 %2 unsaved edits: save them (doc.save, doc.save_all), drop them (doc.revert), or quit with app.quit_discarding")
+		call.fail(toUtf8(QString("%1 %2 unsaved edits: save them (doc.save), drop them (doc.revert), or quit with app.quit_discarding")
 		                  .arg(dirty.join(", "), dirty.size() == 1 ? "has" : "have")),
 		    CJsonValue::object().set("unsaved", toJson(dirty)));
 		return;
@@ -279,15 +293,16 @@ void registerAppMethods(CEditorCtrl &ctrl)
 	    "screen (--offscreen), its log file, and the 3D view (driver, ready or why not, size in pixels).",
 	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodInfo(*c, call); });
 	addMethod(ctrl, "app.state",
-	    "The state of the editor: the project (root, graphics folder, or why there is none; the folder of Browse and the model of Models), the open documents with "
-	    "their state (probing, loading with its stage, loaded, failed), the shown one, the material of the Material panel, what loads (busy), the models with unsaved "
-	    "edits, the error of the status bar and its passing message, the title, a dialog that takes the input, the view, and whether the editor is quitting. Paths are "
-	    "relative to the graphics folder.",
+	    "The state of the editor: the project in use (root, graphics folder; null before a file is opened; whether it follows the file opened or the command "
+	    "line states it), the scene (one at a time: its path, state loading with its stage, open, or failed with the reason, kind, unsaved edits, nodes and "
+	    "materials), the shown one, the material of the Material panel, the selected nodes and the current material, what loads (busy), the files with unsaved "
+	    "edits, the error of the status bar and its passing message, the title, a dialog that takes the input, the view, and whether the editor is quitting. Paths "
+	    "are relative to the graphics folder.",
 	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodState(*c, call); });
 	addMethod(ctrl, "app.settings",
 	    "The settings of the editor as it keeps them: the store (the user's, or --settings), the driver saved for the next start and the one of this run, the theme, "
-	    "the highlight of the selection, the view (background, key light, its color and direction, ambient color; colors as [r, g, b] 0 to 255), the recent roots, "
-	    "the last folder of the project, the last folder of the Select Texture dialog.",
+	    "the highlight of the selection, the view (background, the lighting it keeps; colors as [r, g, b] 0 to 255), the recent files of File > Open Recent, the "
+	    "last folder of File > Open and the one it starts in now, the last folder of the Select Texture dialog.",
 	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodSettings(*c, call); });
 	addMethod(ctrl, "app.window_size", "Resizes the window as a user drags its border, for pictures of the window at a size (ui.grab) and of the view (view.screenshot); answers with the sizes once it "
 	                                   "is laid out. The size is the window's own, so it is saved as the window's geometry when the editor closes.",

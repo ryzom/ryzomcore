@@ -44,18 +44,18 @@ class CMainWindow;
  * absolute. Each command answers one line `ok: <command>` or `error: <command>: <reason>`; the first
  * error ends the run with exit code 1, the end of the file or `quit` with 0.
  *
- *   open <path>               a folder or a model file, as on the command line
- *   select-model <name>       a model of the current folder, by file name
+ *   open <path>               a model file, as on the command line or File > Open: it replaces the scene
+ *   close-scene               File > Close Scene
  *   resize <width> <height>   the window
- *   expect-models <count>     the number of models listed for the current folder
- *   list-models               prints `model: <file name> <state>` per model
+ *   expect-nodes <count>      the number of nodes of the scene
+ *   select-node <name>        selects the first node of that name, as a click in the Scene panel
  *   layout                    prints `layout: <splitter> <size> <size> ...` and
  *                             `window: <width> <height> <device pixel ratio>`
  *   grab <png file>           the window as an image, the frame of the 3D view in its place (never
  *                             into the graphics folder)
  *   grab-view <png file>      the frame of the 3D view alone
- *   wait-loaded               waits until the selected model is shown; prints `loaded: <ms>`
- *   wait-failed               waits until the selected model failed to open
+ *   wait-loaded               waits until the scene opened is shown; prints `loaded: <ms>`
+ *   wait-failed               waits until the scene opened failed to open
  *   list-materials            prints `material: <name> (<kind>)` per material of the shown model,
  *                             sub-materials included, and `  problem: <text>` under it
  *   select-material <name>    selects a material of the shown model, a sub-material included
@@ -65,7 +65,7 @@ class CMainWindow;
  *   expect-param <param> <value>  the selected material's value, as edit writes it
  *   undo, redo                Edit > Undo and Edit > Redo of the window
  *   expect-undo <text>        the text of Edit > Undo ("Undo Diffuse color"); `-` when disabled
- *   save, save-all, revert    the actions of the window
+ *   save, revert              the actions of the window
  *   expect-dirty <yes|no>     the shown model has unsaved edits, or not
  *   expect-file <path>        the file exists
  *   open-rollouts             opens every rollout of the Material panel
@@ -78,9 +78,9 @@ class CMainWindow;
  *   close                     closes the window as its close button does; prints `closed: <yes|no>`
  *   quit
  *
- * The window and session signals are printed too: `model-activated: <path>`,
- * `folder-activated: <path>`, `document-ready: <path>`, `document-failed: <path>: <reason>`, and
- * `close-question: <files>` when closing asks about unsaved models.
+ * The window and session signals are printed too: `scene: <none|loading|open|failed> <path>`,
+ * `document-ready: <path>`, `document-failed: <path>: <reason>`, and `close-question: <files>` when
+ * closing or replacing the scene asks about its unsaved edits.
  */
 class CScriptRunner : public QObject
 {
@@ -114,6 +114,8 @@ private:
 	std::function<void(const QString &)> m_Output;
 	CSessionController::TCloseAnswer m_CloseAnswer = CSessionController::CloseDiscard;
 	QMap<QString, QImage> m_Views;
+	int m_SceneState = 0;
+	QString m_ScenePath;
 };
 
 #endif // NL_MATERIAL_EDITOR_SCRIPT_RUNNER_H

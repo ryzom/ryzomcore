@@ -66,50 +66,23 @@ bool samePath(const QString &a, const QString &b)
 
 } // namespace
 
-CSession::CSession(QObject *parent)
-    : QObject(parent)
-    , m_Probe(new CProbe(this))
-    , m_Probing(true)
-    , m_BackgroundLoads(true)
+// ---------------------------------------------------------------------------------------------
+// CSessionProject
+
+CSessionProject::CSessionProject()
 {
-	qRegisterMetaType<NLMTLDOC::SMaterialChange>();
-	qRegisterMetaType<NLMTLDOC::SProbeResult>();
-	NL3D::registerSerial3d();
-	if (QCoreApplication::instance())
-		m_ProbeExecutable = QCoreApplication::applicationFilePath();
-	connect(m_Probe, &CProbe::finished, this, &CSession::onProbeFinished);
-	connect(m_Probe, &CProbe::cacheProblem, this, &CSession::probeCacheProblem);
-	updateProbeSettings();
 }
 
-CSession::~CSession()
-{
-	std::vector<CDocument *> documents;
-	documents.swap(m_Documents);
-	for (size_t i = 0; i < documents.size(); ++i)
-		delete documents[i];
-}
-
-void CSession::waitForLoadThreads()
-{
-	for (size_t i = 0; i < m_Documents.size(); ++i)
-		m_Documents[i]->waitForLoadThread();
-}
-
-QString CSession::graphicsOfRoot(const QString &root)
-{
-	// a root at the top of a drive ('R:/') or of the file system ('/') ends with a separator already
-	return root.isEmpty() ? QString() : cleanPath(QDir(root).filePath("graphics"));
-}
-
-bool CSession::init(const QString &root, const QString &graphics, QString *error)
+bool CSessionProject::read(const QString &root, const QString &graphics, QString *error)
 {
 	m_Root = cleanPath(root);
-	m_Graphics = graphics.isEmpty() ? graphicsOfRoot(m_Root) : cleanPath(graphics);
+	m_Graphics = graphics.isEmpty() ? CSession::graphicsOfRoot(m_Root) : cleanPath(graphics);
 	m_AssetPaths = NLPIPELINE::CAssetPaths();
+	m_ConfigError.clear();
+	m_ConfigMessages.clear();
 	std::string err;
 	bool ok;
-	if (!m_Root.isEmpty() && samePath(m_Graphics, graphicsOfRoot(m_Root)))
+	if (!m_Root.isEmpty() && samePath(m_Graphics, CSession::graphicsOfRoot(m_Root)))
 		ok = m_AssetPaths.initFromRoot(toUtf8(m_Root), err);
 	else
 		ok = m_AssetPaths.initFromGraphicsFolder(toUtf8(m_Graphics), err);
@@ -118,15 +91,12 @@ bool CSession::init(const QString &root, const QString &graphics, QString *error
 		if (error)
 			*error = fromUtf8(err);
 		m_WorkspaceFolders.setProject(m_Root, QString(), QStringList());
-		updateProbeSettings();
 		return false;
 	}
 
 	// The texture folders of graphics/nel.cfg; the configuration is released at once, so that nothing
 	// of it stays in the process-wide search paths
 	std::vector<std::string> folders;
-	m_ConfigError.clear();
-	m_ConfigMessages.clear();
 	const QString configPath = QDir(m_Graphics).filePath("nel.cfg");
 	const std::string config = toUtf8(configPath);
 	try
@@ -160,11 +130,10 @@ bool CSession::init(const QString &root, const QString &graphics, QString *error
 	NLPIPELINE::CProjectConfig::release();
 	m_AssetPaths.setTextureFolders(folders);
 	m_WorkspaceFolders.setProject(m_Root, m_Graphics, textureFolders());
-	updateProbeSettings();
 	return true;
 }
 
-QStringList CSession::textureFolders() const
+QStringList CSessionProject::textureFolders() const
 {
 	QStringList list;
 	const std::vector<std::string> &folders = m_AssetPaths.textureFolders();
@@ -173,7 +142,7 @@ QStringList CSession::textureFolders() const
 	return list;
 }
 
-QStringList CSession::textureFolderErrors() const
+QStringList CSessionProject::textureFolderErrors() const
 {
 	QStringList list;
 	if (!m_ConfigError.isEmpty())
@@ -182,6 +151,69 @@ QStringList CSession::textureFolderErrors() const
 	for (size_t i = 0; i < errors.size(); ++i)
 		list << fromUtf8(errors[i]);
 	return list;
+}
+
+// ---------------------------------------------------------------------------------------------
+// CSession
+
+CSession::CSession(QObject *parent)
+    : QObject(parent)
+    , m_Project(new CSessionProject())
+    , m_Probe(new CProbe(this))
+    , m_Probing(true)
+    , m_BackgroundLoads(true)
+{
+	qRegisterMetaType<NLMTLDOC::SMaterialChange>();
+	qRegisterMetaType<NLMTLDOC::SProbeResult>();
+	NL3D::registerSerial3d();
+	if (QCoreApplication::instance())
+		m_ProbeExecutable = QCoreApplication::applicationFilePath();
+	connect(m_Probe, &CProbe::finished, this, &CSession::onProbeFinished);
+	connect(m_Probe, &CProbe::cacheProblem, this, &CSession::probeCacheProblem);
+	updateProbeSettings();
+}
+
+CSession::~CSession()
+{
+	// the closed documents whose load still runs wait for it in their destructor
+	std::vector<CDocument *> documents;
+	documents.swap(m_Documents);
+	documents.insert(documents.end(), m_Closing.begin(), m_Closing.end());
+	m_Closing.clear();
+	for (size_t i = 0; i < documents.size(); ++i)
+		delete documents[i];
+}
+
+void CSession::waitForLoadThreads()
+{
+	for (size_t i = 0; i < m_Documents.size(); ++i)
+		m_Documents[i]->waitForLoadThread();
+	for (size_t i = 0; i < m_Closing.size(); ++i)
+		m_Closing[i]->waitForLoadThread();
+}
+
+QString CSession::graphicsOfRoot(const QString &root)
+{
+	// a root at the top of a drive ('R:/') or of the file system ('/') ends with a separator already
+	return root.isEmpty() ? QString() : cleanPath(QDir(root).filePath("graphics"));
+}
+
+bool CSession::useProject(const QString &root, const QString &graphics, QString *error)
+{
+	if (!m_Documents.empty())
+	{
+		if (error)
+			*error = QString("The project changes only when no model is open: '%1' is open; close it first.").arg(m_Documents.front()->path());
+		return false;
+	}
+	// the project as a whole: its path rules, the listings they keep, nel.cfg, the workspace; a load that runs
+	// for a closed document keeps the one it started with
+	std::shared_ptr<CSessionProject> project(new CSessionProject());
+	const bool ok = project->read(root, graphics, error);
+	m_Project = project;
+	updateProbeSettings();
+	emit projectChanged();
+	return ok;
 }
 
 void CSession::setOptions(const SDocumentOptions &options)
@@ -203,10 +235,11 @@ void CSession::setProbeCacheFolder(const QString &folder)
 
 void CSession::updateProbeSettings()
 {
+	// the project is a part of the key of the probe's results
 	SProbeSettings settings = m_Probe->settings();
 	settings.Executable = m_ProbeExecutable;
-	settings.Root = m_Root;
-	settings.Graphics = m_Graphics;
+	settings.Root = m_Project->root();
+	settings.Graphics = m_Project->graphics();
 	settings.AllGeometryNodes = m_Options.AllGeometryNodes;
 	m_Probe->setSettings(settings);
 }
@@ -329,10 +362,10 @@ void CSession::takeProbeResult(const QString &file, const SProbeResult &result, 
 void CSession::loadDocument(CDocument *doc, bool blocking)
 {
 	forgetListings();
-	prepareSharedState();
 	// a load of any kind reads and builds in a thread of its own: the backends change no state the
 	// window's thread uses (the shared shape build of .max files takes turns, an assimp import applies no
-	// project configuration of its own)
+	// project configuration of its own), and they reset the shared exporter state they use themselves
+	// (backend_max: the database root and the cached referenced scenes)
 	if (!blocking && m_BackgroundLoads)
 		doc->startBackgroundLoad();
 	else
@@ -346,12 +379,6 @@ void CSession::sharedBuildReleased()
 		m_Documents[i]->retryQueuedRebuild();
 }
 
-void CSession::prepareSharedState()
-{
-	// The backends reset the shared exporter state they use themselves (backend_max: the database
-	// root and the cached referenced scenes; backend_assimp: the project configuration of the import)
-}
-
 void CSession::close(CDocument *doc)
 {
 	std::vector<CDocument *>::iterator it = std::find(m_Documents.begin(), m_Documents.end(), doc);
@@ -359,8 +386,25 @@ void CSession::close(CDocument *doc)
 		return;
 	emit documentClosed(doc);
 	m_Documents.erase(it);
+	if (doc->loadThreadRunning())
+	{
+		// the load cannot be stopped in its thread and the window does not wait for it: the document tells
+		// nothing more and goes when the thread ends (dropClosed); its undo stack leaves the window's group now
+		doc->markClosed();
+		m_Closing.push_back(doc);
+		return;
+	}
 	// the stack leaves the window's undo group as it is deleted
 	delete doc;
+}
+
+void CSession::dropClosed(CDocument *doc)
+{
+	std::vector<CDocument *>::iterator it = std::find(m_Closing.begin(), m_Closing.end(), doc);
+	if (it == m_Closing.end())
+		return;
+	m_Closing.erase(it);
+	doc->deleteLater();
 }
 
 bool CSession::anyDirty() const

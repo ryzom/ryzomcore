@@ -154,6 +154,11 @@ void CSceneClassContainer::parse(uint16 version, uint filter)
 		m_StorageObjectByIndex[i] = static_cast<CSceneClass *>(it->second);
 		++it;
 	}
+	// the index of each object, as build() makes it: findStorageIndex looks objects up in it (a tool asks it per
+	// node and material of a scene of thousands of objects)
+	m_StorageObjectToIndex.clear();
+	for (std::vector<CSceneClass *>::size_type i = 0; i < m_StorageObjectByIndex.size(); ++i)
+		m_StorageObjectToIndex[m_StorageObjectByIndex[i]] = (uint32)i;
 	CSceneClass *builtinScene = m_StorageObjectByIndex[m_StorageObjectByIndex.size() - 1];
 	nlassert(builtinScene);
 	m_BuiltinScene = dynamic_cast<BUILTIN::CSceneImpl *>(builtinScene);
@@ -209,15 +214,12 @@ uint32 CSceneClassContainer::getOrCreateStorageIndex(CSceneClass *storageObject)
 
 bool CSceneClassContainer::findStorageIndex(const CSceneClass *storageObject, uint32 &index) const
 {
-	for (std::vector<CSceneClass *>::size_type i = 0; i < m_StorageObjectByIndex.size(); ++i)
-	{
-		if (m_StorageObjectByIndex[i] == storageObject)
-		{
-			index = (uint32)i;
-			return true;
-		}
-	}
-	return false;
+	// the index parse() made (the objects do not change until the next parse)
+	std::map<CSceneClass *, uint32>::const_iterator it = m_StorageObjectToIndex.find(const_cast<CSceneClass *>(storageObject));
+	if (it == m_StorageObjectToIndex.end())
+		return false;
+	index = it->second;
+	return true;
 }
 
 IStorageObject *CSceneClassContainer::createChunkById(uint16 id, bool container)

@@ -28,15 +28,18 @@
  */
 
 #include <QFile>
+#include <QPointer>
 #include <QTimer>
 #include <QUndoStack>
 
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <thread>
 
@@ -140,7 +143,7 @@ protected:
 	{
 		session.setProbing(false);
 		QString error;
-		bool ok = session.init(QString::fromStdString(m_Root), QString::fromStdString(m_Graphics), &error);
+		bool ok = session.useProject(QString::fromStdString(m_Root), QString::fromStdString(m_Graphics), &error);
 		EXPECT_TRUE(ok) << error.toStdString();
 		return ok;
 	}
@@ -620,20 +623,66 @@ TEST(CUTMtledDocMax, ClosingDuringALoadInTheBackground)
 	CDocument *doc = session.open(QString::fromStdString(a), OpenAsync);
 	ASSERT_TRUE(doc);
 	ASSERT_TRUE(slow.waitEntered(1));
-	// the close waits for the load in the document's destructor: the hook is let go once the close began
-	std::atomic<bool> closing(false);
-	std::thread releaser([&closing, &slow]() {
-		while (!closing)
+	QPointer<CDocument> guarded(doc);
+	int told = 0;
+	QObject::connect(doc, &CDocument::loaded, [&told]() { ++told; });
+	QObject::connect(doc, &CDocument::loadFailed, [&told](const QString &) { ++told; });
+	int closed = 0;
+	QObject::connect(&session, &CSession::documentClosed, [&closed](CDocument *) { ++closed; });
+	// the close does not wait for the load: the document leaves the session at once and goes when its load ends
+	session.close(doc);
+	EXPECT_EQ(closed, 1);
+	EXPECT_TRUE(session.documents().empty());
+	EXPECT_EQ(session.document(QString::fromStdString(a)), (CDocument *)nullptr);
+	EXPECT_EQ(session.closingCount(), 1u);
+	EXPECT_TRUE(guarded);
+	EXPECT_TRUE(guarded->isClosed());
+	// the session may take another project meanwhile: the load keeps the one it started with
+	CScratchProject other("doc_max_background_close_other");
+	ASSERT_TRUE(other.initSession(session));
+	EXPECT_EQ(session.graphics(), QString::fromStdString(other.graphics()));
+	// the same file opens again as another document, which waits for the shared build the first load holds
+	ASSERT_TRUE(project.initSession(session));
+	CDocument *again = session.open(QString::fromStdString(a), OpenAsync);
+	ASSERT_TRUE(again);
+	EXPECT_NE(again, doc);
+	slow.release();
+	EXPECT_TRUE(waitFor([&guarded]() { return !guarded; }, 60000));
+	EXPECT_EQ(session.closingCount(), 0u);
+	EXPECT_EQ(told, 0) << "a closed document tells nothing of its load";
+	EXPECT_TRUE(waitFor([again]() { return again->isLoaded(); }, 60000));
+	EXPECT_EQ(session.documents().size(), 1u);
+}
+
+TEST(CUTMtledDocMax, TheSessionGoesWhileAClosedDocumentLoads)
+{
+	CScratchProject project("doc_max_background_close_end");
+	const std::string a = streetCopy(project, "a.max");
+	std::unique_ptr<CSession> session(new CSession());
+	ASSERT_TRUE(project.initSession(*session));
+	CSlowLoad slow;
+	CDocument *doc = session->open(QString::fromStdString(a), OpenAsync);
+	ASSERT_TRUE(doc);
+	ASSERT_TRUE(slow.waitEntered(1));
+	session->close(doc);
+	ASSERT_EQ(session->closingCount(), 1u);
+	// the session waits for the load of the closed document as it goes: the hook is let go a while after that
+	// began, and the session is gone no sooner
+	std::atomic<bool> going(false);
+	std::thread releaser([&going, &slow]() {
+		while (!going)
 			std::this_thread::yield();
+		std::this_thread::sleep_for(std::chrono::milliseconds(300));
 		slow.release();
 	});
-	closing = true;
-	session.close(doc);
+	const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+	going = true;
+	session.reset();
+	const long long waited = (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
 	releaser.join();
-	EXPECT_TRUE(session.documents().empty());
-	// the end of the load, posted to the session, finds no document
+	EXPECT_GE(waited, 250) << "the session went before the load of the closed document ended";
+	// the end of the load, posted to the session that went, is not delivered
 	EXPECT_FALSE(waitFor([]() { return false; }, 100));
-	EXPECT_TRUE(session.documents().empty());
 }
 
 TEST(CUTMtledDocMax, ARevertLoadsInTheBackground)

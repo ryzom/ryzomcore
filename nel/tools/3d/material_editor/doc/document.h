@@ -128,6 +128,11 @@ public:
 	/// taken from the event loop as always. For a window that goes: nothing reads or builds while its
 	/// view and driver are destroyed.
 	void waitForLoadThread();
+	/// The file is read and built in a thread of its own now.
+	bool loadThreadRunning() const;
+	/// The session closed the document while its load ran (CSession::close): it tells nothing more and
+	/// goes when the load ends.
+	bool isClosed() const { return m_Closed; }
 	/// What the load does now (loadStage()), empty when the document is not loading.
 	QString loadStageText() const;
 
@@ -439,6 +444,8 @@ private:
 	CDocument(CSession *session, const QString &path, TDocumentKind kind, std::unique_ptr<IBackend> backend);
 
 	// Loading (CSession)
+	/// Closed while its load runs (CSession::close).
+	void markClosed();
 	void setProbing();
 	void setFailed(const QString &message, const std::vector<SProblem> &messages);
 	SLoadContext loadContext() const;
@@ -533,6 +540,8 @@ private:
 	/// A revert of startRevert runs, into m_ReloadBackend (the window keeps m_Backend until it is done).
 	bool m_Reloading;
 	std::unique_ptr<IBackend> m_ReloadBackend;
+	/// Closed by the session while its load ran (markClosed).
+	bool m_Closed;
 };
 
 /// Where a glTF model that holds NeL data in neither place keeps it, for the documents loaded after the

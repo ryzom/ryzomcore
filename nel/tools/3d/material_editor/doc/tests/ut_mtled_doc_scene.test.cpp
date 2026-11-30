@@ -407,6 +407,18 @@ void expectConsistentScene(const CDocument &doc)
 	std::set<TNodeId> listed(list.begin(), list.end());
 	EXPECT_EQ(list.size(), listed.size());
 	EXPECT_EQ(doc.nodeIds().size(), list.size());
+	// a material that is not on a node itself comes after a Multi/Sub-Object that holds it (whatever its id)
+	const std::vector<TNodeId> &onNodes = doc.topLevel();
+	for (size_t i = 0; i < list.size(); ++i)
+	{
+		const std::vector<TNodeId> parents = doc.parents(list[i]);
+		if (parents.empty() || std::find(onNodes.begin(), onNodes.end(), list[i]) != onNodes.end())
+			continue;
+		bool after = false;
+		for (TNodeId parent : parents)
+			after = after || std::find(list.begin(), list.begin() + i, parent) != list.begin() + i;
+		EXPECT_TRUE(after) << toUtf8(doc.node(list[i])->name()) << " is listed before every Multi/Sub-Object that holds it";
+	}
 }
 
 class CUTMtledDocSceneMax : public testing::Test
@@ -428,7 +440,7 @@ protected:
 	{
 		session.setProbing(false);
 		QString error;
-		bool ok = session.init(QString::fromStdString(m_Root), QString::fromStdString(m_Graphics), &error);
+		bool ok = session.useProject(QString::fromStdString(m_Root), QString::fromStdString(m_Graphics), &error);
 		EXPECT_TRUE(ok) << error.toStdString();
 		return ok;
 	}
@@ -713,7 +725,7 @@ TEST_F(CUTMtledDocSceneMax, NestedAndSharedSubMaterials)
 	const size_t at = std::find(list.begin(), list.end(), inner) - list.begin();
 	ASSERT_LT(at, list.size());
 	ASSERT_FALSE(doc->node(inner)->subSlots().empty());
-	// its sub-materials are entries (after it, or where they came first), each with its use in it
+	// its sub-materials are entries (after a Multi/Sub-Object that holds them), each with its use in it
 	for (const SSubSlot &slot : doc->node(inner)->subSlots())
 	{
 		EXPECT_TRUE(std::find(list.begin(), list.end(), slot.Child) != list.end());
@@ -1046,6 +1058,22 @@ TEST_F(CUTMtledDocSceneMax, LargestScenes)
 		std::cout << "SCENE-TIMING " << files[f] << ": " << doc->sceneNodeIds().size() << " nodes, " << doc->materialList().size() << " materials (" << held
 		          << " on no node), " << doc->shapes().size() << " shapes; load " << seconds << " s, of it the scene and the held materials "
 		          << maxBackend(doc)->sceneReadSeconds() << " s" << std::endl;
+		// the assignment check of every node that takes a material, as the window asks it for a selection of all of them
+		// (the last material listed: the objects of the file are looked up by their place, one far in)
+		const std::vector<TNodeId> materials = doc->materialList();
+		const TNodeId material = materials.empty() ? NoNode : materials.back();
+		uint checked = 0, allowed = 0;
+		const std::chrono::steady_clock::time_point checkStart = std::chrono::steady_clock::now();
+		for (TSceneNodeId id : doc->sceneNodeIds())
+		{
+			if (!doc->sceneNode(id)->TakesMaterial)
+				continue;
+			++checked;
+			allowed += doc->canAssignMaterial(id, -1, material, nullptr) ? 1 : 0;
+		}
+		const double checkSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - checkStart).count();
+		std::cout << "SCENE-TIMING " << files[f] << ": the assignment check of " << checked << " nodes " << checkSeconds * 1000.0 << " ms (" << allowed
+		          << " take the material)" << std::endl;
 		session.close(doc);
 	}
 }

@@ -26,6 +26,7 @@
 
 #include "icons.h"
 
+#include <QFont>
 #include <QLinearGradient>
 #include <QPainter>
 #include <QPainterPath>
@@ -380,6 +381,454 @@ QPixmap paintPlay(int size)
 	return pixmap;
 }
 
+/// A cube of a colour in a box of the icon, in icon units.
+void paintCubeAt(QPainter &painter, const QRectF &box, const QColor &colour, qreal unit)
+{
+	const qreal x = box.left(), y = box.top(), w = box.width(), h = box.height();
+	const QPointF top(x + w * 0.5, y), left(x, y + h * 0.22), right(x + w, y + h * 0.22), centre(x + w * 0.5, y + h * 0.45),
+	    leftBottom(x, y + h * 0.78), rightBottom(x + w, y + h * 0.78), bottom(x + w * 0.5, y + h);
+	QPainterPath topFace;
+	topFace.moveTo(top);
+	topFace.lineTo(right);
+	topFace.lineTo(centre);
+	topFace.lineTo(left);
+	topFace.closeSubpath();
+	QPainterPath leftFace;
+	leftFace.moveTo(left);
+	leftFace.lineTo(centre);
+	leftFace.lineTo(bottom);
+	leftFace.lineTo(leftBottom);
+	leftFace.closeSubpath();
+	QPainterPath rightFace;
+	rightFace.moveTo(centre);
+	rightFace.lineTo(right);
+	rightFace.lineTo(rightBottom);
+	rightFace.lineTo(bottom);
+	rightFace.closeSubpath();
+	paintGlossy(painter, leftFace, colour, unit * 0.8);
+	paintGlossy(painter, rightFace, shade(colour, -14), unit * 0.8);
+	paintGlossy(painter, topFace, shade(colour, 16), unit * 0.8);
+}
+
+/// The material sample of the application icon, a shaded ball, in a box of the icon.
+void paintBall(QPainter &painter, const QRectF &ball, const QColor &colour, qreal unit)
+{
+	painter.setRenderHint(QPainter::Antialiasing);
+	painter.setPen(Qt::NoPen);
+	QRadialGradient shading(ball.topLeft() + QPointF(ball.width() * 0.33, ball.height() * 0.3), ball.width() * 0.75,
+	    ball.topLeft() + QPointF(ball.width() * 0.29, ball.height() * 0.27));
+	shading.setColorAt(0.0, shade(colour, 32));
+	shading.setColorAt(0.45, colour);
+	shading.setColorAt(1.0, shade(colour, -24));
+	painter.setBrush(shading);
+	painter.drawEllipse(ball);
+	QRadialGradient highlight(ball.topLeft() + QPointF(ball.width() * 0.3, ball.height() * 0.28), ball.width() * 0.22);
+	highlight.setColorAt(0.0, QColor(255, 255, 255, 230));
+	highlight.setColorAt(1.0, QColor(255, 255, 255, 0));
+	painter.setBrush(highlight);
+	painter.drawEllipse(QRectF(ball.left() + ball.width() * 0.1, ball.top() + ball.height() * 0.08, ball.width() * 0.42, ball.height() * 0.42));
+	painter.setPen(QPen(shade(colour, -30), qMax(1.0, 0.35 * unit)));
+	painter.setBrush(Qt::NoBrush);
+	painter.drawEllipse(ball);
+}
+
+const QColor s_Bone(0xE6, 0xDA, 0xB4);
+const QColor s_HelperGrey(0x9A, 0xA4, 0xAE);
+const QColor s_LensBlue(0x3A, 0x7E, 0xC8);
+const QColor s_TargetRed(0xD0, 0x3A, 0x30);
+const QColor s_FlareGold(0xF0, 0xB0, 0x30);
+const QColor s_SplineOrange(0xE0, 0x80, 0x20);
+const QColor s_PatchGreen(0x5C, 0xA8, 0x48);
+
+QPixmap paintKindMesh(int size)
+{
+	return paintCube(size);
+}
+
+QPixmap paintKindPatch(int size)
+{
+	// a curved surface with its patch lines
+	QPixmap pixmap = blank(size);
+	QPainter painter(&pixmap);
+	const qreal unit = size / 16.0;
+	QPainterPath surface;
+	surface.moveTo(1.2 * unit, 10.5 * unit);
+	surface.cubicTo(4 * unit, 6.5 * unit, 9 * unit, 9.5 * unit, 11.5 * unit, 3.5 * unit);
+	surface.lineTo(14.8 * unit, 6.2 * unit);
+	surface.cubicTo(12.5 * unit, 12 * unit, 7.5 * unit, 9.5 * unit, 4.5 * unit, 14 * unit);
+	surface.closeSubpath();
+	paintGlossy(painter, surface, s_PatchGreen, unit);
+	painter.setPen(QPen(shade(s_PatchGreen, -25), qMax(1.0, 0.5 * unit)));
+	painter.setBrush(Qt::NoBrush);
+	painter.drawLine(QPointF(5.4 * unit, 7.9 * unit), QPointF(8.4 * unit, 11.4 * unit));
+	painter.drawLine(QPointF(9.2 * unit, 6.6 * unit), QPointF(12.6 * unit, 9.3 * unit));
+	return pixmap;
+}
+
+QPixmap paintKindShape(int size)
+{
+	// a spline with its two handles
+	QPixmap pixmap = blank(size);
+	QPainter painter(&pixmap);
+	const qreal unit = size / 16.0;
+	QPainterPath curve;
+	curve.moveTo(2.2 * unit, 12.8 * unit);
+	curve.cubicTo(2.5 * unit, 4.5 * unit, 13.5 * unit, 11.5 * unit, 13.8 * unit, 3.2 * unit);
+	QPainterPathStroker stroker;
+	stroker.setWidth(2.4 * unit);
+	stroker.setCapStyle(Qt::RoundCap);
+	paintGlossy(painter, stroker.createStroke(curve).simplified(), s_SplineOrange, unit * 0.7);
+	for (const QPointF &at : { QPointF(2.2 * unit, 12.8 * unit), QPointF(13.8 * unit, 3.2 * unit) })
+	{
+		QPainterPath handle;
+		handle.addRect(QRectF(at.x() - 1.6 * unit, at.y() - 1.6 * unit, 3.2 * unit, 3.2 * unit));
+		paintGlossy(painter, handle, s_Slate, unit * 0.6);
+	}
+	return pixmap;
+}
+
+QPixmap paintKindCamera(int size)
+{
+	QPixmap pixmap = blank(size);
+	QPainter painter(&pixmap);
+	const qreal unit = size / 16.0;
+	QPainterPath body;
+	body.addRoundedRect(QRectF(0.8 * unit, 4.5 * unit, 10.2 * unit, 8 * unit), 1.4 * unit, 1.4 * unit);
+	paintGlossy(painter, body, s_Slate, unit);
+	QPainterPath cone;
+	cone.moveTo(10.6 * unit, 7.2 * unit);
+	cone.lineTo(15.2 * unit, 4.8 * unit);
+	cone.lineTo(15.2 * unit, 12.2 * unit);
+	cone.lineTo(10.6 * unit, 9.8 * unit);
+	cone.closeSubpath();
+	paintGlossy(painter, cone, shade(s_Slate, 10), unit * 0.8);
+	QPainterPath lens;
+	lens.addEllipse(QRectF(3 * unit, 6.3 * unit, 4.4 * unit, 4.4 * unit));
+	paintGlossy(painter, lens, s_LensBlue, unit * 0.7);
+	return pixmap;
+}
+
+QPixmap paintKindHelper(int size)
+{
+	// a dummy: a grey box
+	QPixmap pixmap = blank(size);
+	QPainter painter(&pixmap);
+	const qreal unit = size / 16.0;
+	paintCubeAt(painter, QRectF(2.2 * unit, 2 * unit, 11.6 * unit, 12.4 * unit), s_HelperGrey, unit);
+	return pixmap;
+}
+
+QPixmap paintKindBone(int size)
+{
+	// a bone: a shaft between two knobbed ends, along the diagonal
+	QPixmap pixmap = blank(size);
+	QPainter painter(&pixmap);
+	const qreal unit = size / 16.0;
+	QPainterPath bone;
+	QPainterPath shaft;
+	shaft.moveTo(4.2 * unit, 11.8 * unit);
+	shaft.lineTo(11.8 * unit, 4.2 * unit);
+	QPainterPathStroker stroker;
+	stroker.setWidth(2.6 * unit);
+	stroker.setCapStyle(Qt::FlatCap);
+	bone = stroker.createStroke(shaft);
+	for (const QPointF &at : { QPointF(2.4 * unit, 11.2 * unit), QPointF(4.8 * unit, 13.6 * unit), QPointF(11.2 * unit, 2.4 * unit), QPointF(13.6 * unit, 4.8 * unit) })
+	{
+		QPainterPath knob;
+		knob.addEllipse(at, 2.1 * unit, 2.1 * unit);
+		bone = bone.united(knob);
+	}
+	paintGlossy(painter, bone.simplified(), s_Bone, unit);
+	return pixmap;
+}
+
+QPixmap paintKindParticles(int size)
+{
+	QPixmap pixmap = blank(size);
+	QPainter painter(&pixmap);
+	const qreal unit = size / 16.0;
+	const struct
+	{
+		qreal X, Y, R;
+	} dots[] = { { 4, 11.5, 2.6 }, { 9.5, 12.2, 1.9 }, { 7.4, 6.8, 2.3 }, { 12.6, 6.6, 1.6 }, { 3.6, 4.2, 1.4 }, { 10.2, 2.6, 1.2 } };
+	for (const auto &dot : dots)
+	{
+		QPainterPath shape;
+		shape.addEllipse(QPointF(dot.X * unit, dot.Y * unit), dot.R * unit, dot.R * unit);
+		paintGlossy(painter, shape, s_FlareGold, unit * 0.6);
+	}
+	return pixmap;
+}
+
+QPixmap paintKindTarget(int size)
+{
+	QPixmap pixmap = blank(size);
+	QPainter painter(&pixmap);
+	const qreal unit = size / 16.0;
+	QPainterPath outer;
+	outer.addEllipse(QRectF(1 * unit, 1 * unit, 14 * unit, 14 * unit));
+	paintGlossy(painter, outer, s_TargetRed, unit);
+	QPainterPath ring;
+	ring.addEllipse(QRectF(3.6 * unit, 3.6 * unit, 8.8 * unit, 8.8 * unit));
+	paintGlossy(painter, ring, s_Paper, unit * 0.7);
+	QPainterPath centre;
+	centre.addEllipse(QRectF(5.9 * unit, 5.9 * unit, 4.2 * unit, 4.2 * unit));
+	paintGlossy(painter, centre, s_TargetRed, unit * 0.6);
+	return pixmap;
+}
+
+QPixmap paintKindXRef(int size)
+{
+	// the object of another file: a cube with a link arrow
+	QPixmap pixmap = blank(size);
+	QPainter painter(&pixmap);
+	const qreal unit = size / 16.0;
+	paintCubeAt(painter, QRectF(0.8 * unit, 0.8 * unit, 11 * unit, 11.5 * unit), s_CubeBlue, unit);
+	QPainterPath arrow;
+	arrow.moveTo(8.2 * unit, 15.2 * unit);
+	arrow.lineTo(8.2 * unit, 11.4 * unit);
+	arrow.lineTo(6.6 * unit, 11.4 * unit);
+	arrow.lineTo(11.4 * unit, 7.2 * unit);
+	arrow.lineTo(15.4 * unit, 11.4 * unit);
+	arrow.lineTo(13.8 * unit, 11.4 * unit);
+	arrow.lineTo(13.8 * unit, 15.2 * unit);
+	arrow.closeSubpath();
+	paintGlossy(painter, arrow, s_MaterialGreen, unit * 0.7);
+	return pixmap;
+}
+
+QPixmap paintKindNelObject(int size)
+{
+	// a NeL object (a flare, a PACS primitive): a four pointed star
+	QPixmap pixmap = blank(size);
+	QPainter painter(&pixmap);
+	const qreal unit = size / 16.0;
+	QPainterPath star;
+	const QPointF c(8 * unit, 8 * unit);
+	for (int i = 0; i < 8; ++i)
+	{
+		const qreal angle = i * 3.14159265358979323846 / 4.0 - 3.14159265358979323846 / 2.0;
+		const qreal radius = (i % 2 == 0 ? 7.2 : 2.4) * unit;
+		const QPointF at(c.x() + radius * std::cos(angle), c.y() + radius * std::sin(angle));
+		if (i == 0)
+			star.moveTo(at);
+		else
+			star.lineTo(at);
+	}
+	star.closeSubpath();
+	paintGlossy(painter, star, s_FlareGold, unit);
+	return pixmap;
+}
+
+QPixmap paintKindPlain(int size)
+{
+	// a node that holds nothing (a transform of an import): a small diamond
+	QPixmap pixmap = blank(size);
+	QPainter painter(&pixmap);
+	const qreal unit = size / 16.0;
+	QPainterPath diamond;
+	diamond.moveTo(8 * unit, 2.5 * unit);
+	diamond.lineTo(13.5 * unit, 8 * unit);
+	diamond.lineTo(8 * unit, 13.5 * unit);
+	diamond.lineTo(2.5 * unit, 8 * unit);
+	diamond.closeSubpath();
+	paintGlossy(painter, diamond, s_HelperGrey, unit);
+	return pixmap;
+}
+
+QPixmap paintKindOther(int size)
+{
+	QPixmap pixmap = blank(size);
+	QPainter painter(&pixmap);
+	const qreal unit = size / 16.0;
+	QPainterPath shape;
+	shape.addRoundedRect(QRectF(3 * unit, 3 * unit, 10 * unit, 10 * unit), 2 * unit, 2 * unit);
+	paintGlossy(painter, shape, s_HelperGrey, unit);
+	painter.setPen(QPen(shade(s_HelperGrey, -35), qMax(1.0, 0.9 * unit)));
+	QFont font;
+	font.setPixelSize(qMax(6, (int)(8 * unit)));
+	font.setBold(true);
+	painter.setFont(font);
+	painter.drawText(QRectF(3 * unit, 3 * unit, 10 * unit, 10 * unit), Qt::AlignCenter, "?");
+	return pixmap;
+}
+
+QPixmap paintPrimitive(int size)
+{
+	// a triangle of a mesh
+	QPixmap pixmap = blank(size);
+	QPainter painter(&pixmap);
+	const qreal unit = size / 16.0;
+	QPainterPath triangle;
+	triangle.moveTo(8 * unit, 2 * unit);
+	triangle.lineTo(14.2 * unit, 13.5 * unit);
+	triangle.lineTo(1.8 * unit, 13.5 * unit);
+	triangle.closeSubpath();
+	paintGlossy(painter, triangle, shade(s_CubeBlue, 8), unit);
+	return pixmap;
+}
+
+QPixmap paintEye(int size, bool open)
+{
+	QPixmap pixmap = blank(size);
+	QPainter painter(&pixmap);
+	const qreal unit = size / 16.0;
+	QPainterPath almond;
+	almond.moveTo(0.8 * unit, 8 * unit);
+	almond.cubicTo(4 * unit, 2.6 * unit, 12 * unit, 2.6 * unit, 15.2 * unit, 8 * unit);
+	almond.cubicTo(12 * unit, 13.4 * unit, 4 * unit, 13.4 * unit, 0.8 * unit, 8 * unit);
+	almond.closeSubpath();
+	paintGlossy(painter, almond, open ? s_Paper : QColor(0xB8, 0xBC, 0xC2), unit);
+	QPainterPath iris;
+	iris.addEllipse(QRectF(5 * unit, 5 * unit, 6 * unit, 6 * unit));
+	paintGlossy(painter, iris, open ? s_LensBlue : QColor(0x8A, 0x90, 0x98), unit * 0.7);
+	QPainterPath pupil;
+	pupil.addEllipse(QRectF(6.9 * unit, 6.9 * unit, 2.2 * unit, 2.2 * unit));
+	painter.setPen(Qt::NoPen);
+	painter.setBrush(QColor(20, 24, 30));
+	painter.drawPath(pupil);
+	if (!open)
+	{
+		QPainterPath slash;
+		slash.moveTo(2 * unit, 14.4 * unit);
+		slash.lineTo(14.4 * unit, 2 * unit);
+		QPainterPathStroker stroker;
+		stroker.setWidth(2.2 * unit);
+		stroker.setCapStyle(Qt::RoundCap);
+		paintGlossy(painter, stroker.createStroke(slash), s_FailedRed, unit * 0.6);
+	}
+	return pixmap;
+}
+
+QPixmap paintShown(int size)
+{
+	return paintEye(size, true);
+}
+
+QPixmap paintNotShown(int size)
+{
+	return paintEye(size, false);
+}
+
+QPixmap paintKindFilter(int size)
+{
+	// a funnel
+	QPixmap pixmap = blank(size);
+	QPainter painter(&pixmap);
+	const qreal unit = size / 16.0;
+	QPainterPath funnel;
+	funnel.moveTo(1 * unit, 2 * unit);
+	funnel.lineTo(15 * unit, 2 * unit);
+	funnel.lineTo(9.6 * unit, 8.6 * unit);
+	funnel.lineTo(9.6 * unit, 14.4 * unit);
+	funnel.lineTo(6.4 * unit, 12.6 * unit);
+	funnel.lineTo(6.4 * unit, 8.6 * unit);
+	funnel.closeSubpath();
+	paintGlossy(painter, funnel, s_ControlBlue, unit);
+	return pixmap;
+}
+
+QPixmap paintOpen(int size)
+{
+	// a folder with a file coming out of it
+	QPixmap pixmap = paintFolder(size);
+	QPainter painter(&pixmap);
+	const qreal unit = size / 16.0;
+	QPainterPath sheet;
+	sheet.addRoundedRect(QRectF(5.5 * unit, 0.8 * unit, 7.5 * unit, 8 * unit), 0.6 * unit, 0.6 * unit);
+	paintGlossy(painter, sheet, s_Paper, unit * 0.7);
+	QPainterPath front;
+	front.addRoundedRect(QRectF(1 * unit, 7.5 * unit, 14 * unit, 6 * unit), 0.6 * unit, 0.6 * unit);
+	paintGlossy(painter, front, s_FolderYellow, unit);
+	return pixmap;
+}
+
+QPixmap paintCloseScene(int size)
+{
+	QPixmap pixmap = blank(size);
+	QPainter painter(&pixmap);
+	const qreal unit = size / 16.0;
+	QPainterPath cross;
+	QPainterPath a, b;
+	a.moveTo(3.5 * unit, 3.5 * unit);
+	a.lineTo(12.5 * unit, 12.5 * unit);
+	b.moveTo(12.5 * unit, 3.5 * unit);
+	b.lineTo(3.5 * unit, 12.5 * unit);
+	QPainterPathStroker stroker;
+	stroker.setWidth(3.4 * unit);
+	stroker.setCapStyle(Qt::RoundCap);
+	cross = stroker.createStroke(a).united(stroker.createStroke(b)).simplified();
+	paintGlossy(painter, cross, s_FailedRed, unit);
+	return pixmap;
+}
+
+QPixmap paintAssign(int size)
+{
+	// the material ball over the cube it goes to
+	QPixmap pixmap = blank(size);
+	QPainter painter(&pixmap);
+	const qreal unit = size / 16.0;
+	paintCubeAt(painter, QRectF(5 * unit, 5 * unit, 10.5 * unit, 10.5 * unit), s_CubeBlue, unit);
+	paintBall(painter, QRectF(0.6 * unit, 0.6 * unit, 8.8 * unit, 8.8 * unit), s_MaterialGreen, unit);
+	return pixmap;
+}
+
+QPixmap paintRemoveMaterial(int size)
+{
+	// the cube without its ball
+	QPixmap pixmap = blank(size);
+	QPainter painter(&pixmap);
+	const qreal unit = size / 16.0;
+	paintCubeAt(painter, QRectF(1 * unit, 1.5 * unit, 11 * unit, 11 * unit), s_CubeBlue, unit);
+	QPainterPath minus;
+	minus.addRoundedRect(QRectF(8 * unit, 11 * unit, 7.5 * unit, 3.4 * unit), 1 * unit, 1 * unit);
+	paintGlossy(painter, minus, s_FailedRed, unit * 0.7);
+	return pixmap;
+}
+
+QPixmap paintFrameSelection(int size)
+{
+	QPixmap pixmap = blank(size);
+	QPainter painter(&pixmap);
+	const qreal unit = size / 16.0;
+	QPainterPath brackets;
+	const qreal arm = 4.2 * unit, bar = 1.7 * unit, lo = 0.8 * unit, hi = 15.2 * unit;
+	brackets.addRect(QRectF(lo, lo, arm, bar));
+	brackets.addRect(QRectF(lo, lo, bar, arm));
+	brackets.addRect(QRectF(hi - arm, lo, arm, bar));
+	brackets.addRect(QRectF(hi - bar, lo, bar, arm));
+	brackets.addRect(QRectF(lo, hi - bar, arm, bar));
+	brackets.addRect(QRectF(lo, hi - arm, bar, arm));
+	brackets.addRect(QRectF(hi - arm, hi - bar, arm, bar));
+	brackets.addRect(QRectF(hi - bar, hi - arm, bar, arm));
+	paintGlossy(painter, brackets.simplified(), s_Slate, unit * 0.6);
+	paintCubeAt(painter, QRectF(4.4 * unit, 4.2 * unit, 7.2 * unit, 7.6 * unit), s_DirtyOrange, unit);
+	return pixmap;
+}
+
+QPixmap paintGrid(int size)
+{
+	QPixmap pixmap = blank(size);
+	QPainter painter(&pixmap);
+	const qreal unit = size / 16.0;
+	QPainterPath plane;
+	plane.moveTo(4.5 * unit, 4 * unit);
+	plane.lineTo(15.2 * unit, 4 * unit);
+	plane.lineTo(11.5 * unit, 13.5 * unit);
+	plane.lineTo(0.8 * unit, 13.5 * unit);
+	plane.closeSubpath();
+	paintGlossy(painter, plane, QColor(0x8A, 0x90, 0x98), unit);
+	painter.setRenderHint(QPainter::Antialiasing);
+	painter.setPen(QPen(QColor(0x30, 0x34, 0x3A), qMax(1.0, 0.6 * unit)));
+	for (int i = 1; i < 4; ++i)
+	{
+		const qreal t = i / 4.0;
+		painter.drawLine(QPointF((4.5 + (0.8 - 4.5) * t) * unit, (4 + 9.5 * t) * unit), QPointF((15.2 + (11.5 - 15.2) * t) * unit, (4 + 9.5 * t) * unit));
+		painter.drawLine(QPointF((4.5 + 10.7 * t) * unit, 4 * unit), QPointF((0.8 + 10.7 * t) * unit, 13.5 * unit));
+	}
+	return pixmap;
+}
+
 } // namespace
 
 namespace Icons {
@@ -516,6 +965,78 @@ QIcon modelLoading()
 QIcon play()
 {
 	static const QIcon s_Icon = iconOf(paintPlay);
+	return s_Icon;
+}
+
+QIcon open()
+{
+	static const QIcon s_Icon = iconOf(paintOpen);
+	return s_Icon;
+}
+
+QIcon closeScene()
+{
+	static const QIcon s_Icon = iconOf(paintCloseScene);
+	return s_Icon;
+}
+
+QIcon sceneKind(int kind)
+{
+	static const TPaint s_Paints[] = { paintKindMesh, paintKindPatch, paintKindShape, paintLighting, paintKindCamera, paintKindHelper, paintKindBone,
+		paintKindParticles, paintKindTarget, paintKindXRef, paintKindNelObject, paintKindPlain, paintKindOther };
+	static const int s_Count = (int)(sizeof(s_Paints) / sizeof(s_Paints[0]));
+	static QIcon s_Icons[s_Count];
+	const int at = kind >= 0 && kind < s_Count ? kind : s_Count - 1;
+	if (s_Icons[at].isNull())
+		s_Icons[at] = iconOf(s_Paints[at]);
+	return s_Icons[at];
+}
+
+QIcon primitive()
+{
+	static const QIcon s_Icon = iconOf(paintPrimitive);
+	return s_Icon;
+}
+
+QIcon shown()
+{
+	static const QIcon s_Icon = iconOf(paintShown);
+	return s_Icon;
+}
+
+QIcon notShown()
+{
+	static const QIcon s_Icon = iconOf(paintNotShown);
+	return s_Icon;
+}
+
+QIcon kindFilter()
+{
+	static const QIcon s_Icon = iconOf(paintKindFilter);
+	return s_Icon;
+}
+
+QIcon assign()
+{
+	static const QIcon s_Icon = iconOf(paintAssign);
+	return s_Icon;
+}
+
+QIcon removeMaterial()
+{
+	static const QIcon s_Icon = iconOf(paintRemoveMaterial);
+	return s_Icon;
+}
+
+QIcon frameSelection()
+{
+	static const QIcon s_Icon = iconOf(paintFrameSelection);
+	return s_Icon;
+}
+
+QIcon grid()
+{
+	static const QIcon s_Icon = iconOf(paintGrid);
 	return s_Icon;
 }
 

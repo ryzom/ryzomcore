@@ -110,6 +110,8 @@ public:
 	void frameBox(const NLMISC::CAABBox &box);
 	/// The box of everything in the scene; false when the scene is empty.
 	bool sceneBounds(NLMISC::CAABBox &box) const;
+	/// The box of some instances (a multi-LOD shape by its first level); false when none of them is there.
+	bool instanceBounds(const std::vector<uint32> &ids, NLMISC::CAABBox &box) const;
 	/// Recomputes the projection from the window size and the scene; render() does it every frame.
 	void updateFrustum();
 

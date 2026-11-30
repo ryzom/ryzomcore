@@ -34,8 +34,10 @@
 #include <QFileInfo>
 #include <QLabel>
 #include <QListView>
+#include <QMenu>
 #include <QPushButton>
 #include <QSettings>
+#include <QStackedWidget>
 #include <QUndoGroup>
 #include <QUndoStack>
 
@@ -48,7 +50,6 @@
 #include "ui/material_panel.h"
 #include "ui/materials_panel.h"
 #include "memory_document.h"
-#include "ui/model_list_model.h"
 #include "ui/multi_sub_panel.h"
 #include "ui/sample_cache.h"
 #include "ui/session_controller.h"
@@ -79,23 +80,30 @@ public:
 		Window.setSession(&Session);
 		// Revert and Reload drop the edits without the question (the tests of the question set their own)
 		if (controller())
+		{
 			controller()->setRevertQuestion([this](const QString &, int) {
 				++RevertQuestions;
 				return RevertAnswer;
 			});
-		Window.setProject(CProject::discover(m_Scratch.filePath("project"), QString(), QString()));
+			// the question about the unsaved edits of the scene, never a dialog
+			controller()->setCloseQuestion([this](const QStringList &files) {
+				++CloseQuestions;
+				AskedFiles = files;
+				return CloseAnswer;
+			});
+		}
+		Window.setProject(CProject::stated(m_Scratch.filePath("project"), QString()));
 		Window.resize(1280, 800);
 		Window.show();
-		processEvents();
-		QString error;
-		Window.openPath(m_Scratch.filePath("project/graphics/characters/fyros"), error);
 		processEvents();
 	}
 
 	CSessionController *controller() const { return Window.controller(); }
+	/// As File > Open; the question about unsaved edits answers Discard unless a test sets it
 	bool open(const QString &path)
 	{
-		if (!Window.selectModel(QFileInfo(path).fileName()))
+		QString error;
+		if (!Window.openFile(path, error))
 			return false;
 		processEvents(6);
 		return controller()->activeDocument() && controller()->activeDocument()->path() == path;
@@ -116,6 +124,9 @@ public:
 	CMemoryDocument *B = nullptr;
 	int RevertQuestions = 0;
 	bool RevertAnswer = true;
+	int CloseQuestions = 0;
+	QStringList AskedFiles;
+	CSessionController::TCloseAnswer CloseAnswer = CSessionController::CloseDiscard;
 };
 
 void editDiffuse(CMemoryDocument *document, float red)
@@ -126,56 +137,132 @@ void editDiffuse(CMemoryDocument *document, float red)
 
 } // namespace
 
-TEST(CUTMtledSession, selectingAModelOpensItAndKeepsItsUndoStack)
+TEST(CUTMtledSession, openingAFileReplacesTheScene)
 {
 	CSessionFixture f;
-	ASSERT_TRUE(f.Window.selectModel("fy_hof_armor.max"));
-	// opening is in the background: the mark first, the document from the event loop
-	EXPECT_EQ(f.Window.modelList()->fileState(f.PathA), ModelLoading);
+	QString error;
+	ASSERT_TRUE(f.Window.openFile(f.PathA, error)) << error.toStdString();
+	// opening is in the background: the scene loads first, the document comes from the event loop
+	EXPECT_EQ(f.controller()->sceneState(), CSessionController::SceneLoading);
 	EXPECT_EQ(f.controller()->activeDocument(), (IEditorDocument *)nullptr);
+	EXPECT_EQ(f.Window.viewportArea()->currentWidget(), f.Window.startPage());
 	processEvents(6);
 	ASSERT_EQ(f.controller()->activeDocument(), (IEditorDocument *)f.A);
-	EXPECT_EQ(f.Window.modelList()->fileState(f.PathA), ModelClean);
-	EXPECT_EQ(f.Window.materialsPanel()->model()->rowCount(), 6);
+	EXPECT_EQ(f.controller()->sceneState(), CSessionController::SceneOpen);
+	EXPECT_EQ(f.Window.materialsPanel()->sectionMaterials(CMaterialsPanel::SectionOnNodes).size(), 9);
 	EXPECT_EQ(f.Window.undoGroup()->activeStack(), f.A->undoStack());
 	EXPECT_TRUE(f.Window.windowTitle().contains("fy_hof_armor.max"));
 	EXPECT_FALSE(f.Window.isWindowModified());
+	EXPECT_TRUE(f.Window.closeSceneAction()->isEnabled());
 
-	// an edit: dirty in Models and in the title bar, Save enabled
+	// an edit: dirty in the title bar, Save enabled
 	EXPECT_FALSE(f.Window.saveAction()->isEnabled());
 	editDiffuse(f.A, 1.f);
-	EXPECT_EQ(f.Window.modelList()->fileState(f.PathA), ModelDirty);
 	EXPECT_TRUE(f.Window.isWindowModified());
 	EXPECT_TRUE(f.Window.saveAction()->isEnabled());
-	EXPECT_TRUE(f.Window.saveAllAction()->isEnabled());
 	EXPECT_TRUE(f.Window.revertAction()->isEnabled());
-	EXPECT_TRUE(f.Window.modelList()->data(f.Window.modelList()->index(f.Window.modelList()->rowOfPath(f.PathA)), Qt::DisplayRole).toString().endsWith("*"));
 
-	// another model: the first stays open with its stack
+	// another file with unsaved edits: the question; Cancel keeps the scene with its edits
+	f.CloseAnswer = CSessionController::CloseCancel;
+	error.clear();
+	EXPECT_FALSE(f.Window.openFile(f.PathB, error));
+	EXPECT_TRUE(error.isEmpty()) << error.toStdString();
+	EXPECT_EQ(f.CloseQuestions, 1);
+	EXPECT_EQ(f.AskedFiles, QStringList() << "fy_hof_armor.max");
+	processEvents(6);
+	EXPECT_EQ(f.controller()->activeDocument(), (IEditorDocument *)f.A);
+	EXPECT_TRUE(f.A->isDirty());
+	EXPECT_EQ(f.Window.undoGroup()->activeStack(), f.A->undoStack());
+
+	// Save writes it and goes on
+	f.CloseAnswer = CSessionController::CloseSaveAll;
 	ASSERT_TRUE(f.open(f.PathB));
+	EXPECT_EQ(f.CloseQuestions, 2);
+	EXPECT_EQ(f.A->saveCount(), 1);
+	// one scene: the other file is closed, the undo history is the new scene's alone
+	EXPECT_EQ(f.Session.document(f.PathA), (IEditorDocument *)nullptr);
+	EXPECT_EQ(f.Session.documents().size(), 1);
 	EXPECT_EQ(f.Window.undoGroup()->activeStack(), f.B->undoStack());
-	EXPECT_EQ(f.Window.undoGroup()->stacks().size(), 2);
+	EXPECT_EQ(f.Window.undoGroup()->stacks().size(), 1);
 	EXPECT_FALSE(f.Window.isWindowModified());
-	EXPECT_EQ(f.Window.modelList()->fileState(f.PathA), ModelDirty);
+
+	// Discard drops the edits
+	editDiffuse(f.B, 0.3f);
+	f.CloseAnswer = CSessionController::CloseDiscard;
 	ASSERT_TRUE(f.open(f.PathA));
-	EXPECT_EQ(f.A->undoStack()->count(), 1);
-	EXPECT_TRUE(f.Window.undoAction()->isEnabled());
-	f.Window.undoAction()->trigger();
-	EXPECT_EQ(f.Window.modelList()->fileState(f.PathA), ModelClean);
-	EXPECT_FALSE(f.Window.isWindowModified());
+	EXPECT_EQ(f.CloseQuestions, 3);
+	EXPECT_EQ(f.B->saveCount(), 0);
+	// the file of the scene asked for again: as it is, no question
+	ASSERT_TRUE(f.open(f.PathA));
+	EXPECT_EQ(f.CloseQuestions, 3);
+
+	// Close Scene: no scene, the start page
+	f.Window.closeSceneAction()->trigger();
+	processEvents();
+	EXPECT_EQ(f.controller()->sceneState(), CSessionController::SceneNone);
+	EXPECT_EQ(f.controller()->activeDocument(), (IEditorDocument *)nullptr);
+	EXPECT_EQ(f.Session.documents().size(), 0);
+	EXPECT_TRUE(f.Window.undoGroup()->stacks().isEmpty());
+	EXPECT_FALSE(f.Window.closeSceneAction()->isEnabled());
 	f.Window.setSession(nullptr);
 }
 
-TEST(CUTMtledSession, aModelThatCannotBeOpenedIsMarked)
+TEST(CUTMtledSession, aFileThatIsNoModelIsRefusedAndTheSceneStays)
+{
+	CSessionFixture f;
+	ASSERT_TRUE(f.open(f.PathA));
+	QString error;
+	EXPECT_FALSE(f.Window.openFile(f.scratch().filePath("project/graphics/characters/fyros/notes.txt"), error));
+	EXPECT_TRUE(error.contains("not a model file")) << error.toStdString();
+	EXPECT_FALSE(f.Window.openFile(f.scratch().filePath("project/graphics/missing.max"), error));
+	EXPECT_TRUE(error.contains("not a file")) << error.toStdString();
+	EXPECT_EQ(f.controller()->activeDocument(), (IEditorDocument *)f.A);
+	EXPECT_EQ(f.CloseQuestions, 0);
+	f.Window.setSession(nullptr);
+}
+
+TEST(CUTMtledSession, aModelThatCannotBeOpenedLeavesNoScene)
 {
 	CSessionFixture f;
 	const QString path = f.scratch().filePath("project/graphics/characters/fyros/fy_cape.fbx");
-	ASSERT_TRUE(f.Window.selectModel("fy_cape.fbx"));
-	processEvents(6);
-	EXPECT_EQ(f.Window.modelList()->fileState(path), ModelFailed);
-	EXPECT_FALSE(f.Window.modelList()->fileDetail(path).isEmpty());
+	f.Session.setLoadFailure(path, "the importer does not read this file");
+	ASSERT_TRUE(f.open(f.PathA));
+	ASSERT_FALSE(f.open(path));
+	EXPECT_EQ(f.controller()->sceneState(), CSessionController::SceneFailed);
+	EXPECT_EQ(f.controller()->scenePath(), path);
+	EXPECT_TRUE(f.controller()->sceneDetail().contains("does not read")) << f.controller()->sceneDetail().toStdString();
 	EXPECT_TRUE(f.Window.errorText().contains("fy_cape.fbx"));
 	EXPECT_EQ(f.controller()->activeDocument(), (IEditorDocument *)nullptr);
+	// the start page says why, Open Recent still lists it
+	EXPECT_EQ(f.Window.viewportArea()->currentWidget(), f.Window.startPage());
+	EXPECT_TRUE(f.Window.startTitle()->text().contains("did not open")) << f.Window.startTitle()->text().toStdString();
+	EXPECT_TRUE(f.Window.startText()->text().contains("does not read"));
+	EXPECT_EQ(QDir::fromNativeSeparators(f.Window.recentMenu()->actions().first()->data().toString()), path);
+	f.Window.setSession(nullptr);
+}
+
+TEST(CUTMtledSession, aReadOnlyReasonShowsItsPathsInTheProject)
+{
+	CSessionFixture f;
+	ASSERT_TRUE(f.open(f.PathA));
+	const TMaterialId locked = f.A->findMaterial("locked_trim");
+	const QString file = QDir::toNativeSeparators(f.scratch().filePath("project/graphics/characters/fyros/fy_hof_armor.max"));
+	const QString elsewhere = QDir::toNativeSeparators(f.scratch().filePath("project/leveldesign/notes.txt"));
+	f.A->setReadOnly(locked, QString("'%1' is read-only on disk (see '%2').").arg(file, elsewhere));
+	ASSERT_TRUE(f.controller()->selectMaterial(locked));
+	// relative to the graphics folder, or to the project root outside it; the tooltip has them whole
+	const QString text = f.Window.materialPanel()->messageText();
+	EXPECT_TRUE(text.contains(QString("'%1' is read-only on disk").arg(QDir::toNativeSeparators("characters/fyros/fy_hof_armor.max")))) << text.toStdString();
+	EXPECT_TRUE(text.contains(QString("'%1'").arg(QDir::toNativeSeparators("leveldesign/notes.txt")))) << text.toStdString();
+	EXPECT_FALSE(text.contains(QDir::toNativeSeparators(f.scratch().path()))) << text.toStdString();
+	QLabel *message = f.Window.materialPanel()->findChild<QLabel *>("materialMessage");
+	ASSERT_TRUE(message);
+	EXPECT_TRUE(message->toolTip().contains(file)) << message->toolTip().toStdString();
+	// the header says where the material is used
+	QLabel *use = f.Window.materialPanel()->findChild<QLabel *>("materialUse");
+	ASSERT_TRUE(use);
+	ASSERT_TRUE(f.controller()->selectMaterial(f.A->findMaterial("stone_wall")));
+	EXPECT_EQ(use->text(), QString("On 1 node")) << use->text().toStdString();
 	f.Window.setSession(nullptr);
 }
 
@@ -185,13 +272,11 @@ TEST(CUTMtledSession, saveAndRevert)
 	ASSERT_TRUE(f.open(f.PathA));
 	editDiffuse(f.A, 0.5f);
 	ASSERT_TRUE(f.Window.saveAction()->isEnabled());
-	// the Material panel's buttons follow the actions
-	EXPECT_TRUE(f.Window.materialPanel()->saveButton()->isEnabled());
 	f.Window.saveAction()->trigger();
 	EXPECT_EQ(f.A->saveCount(), 1);
 	EXPECT_FALSE(f.A->isDirty());
 	EXPECT_FALSE(f.Window.saveAction()->isEnabled());
-	EXPECT_EQ(f.Window.modelList()->fileState(f.PathA), ModelClean);
+	EXPECT_FALSE(f.Window.isWindowModified());
 
 	// undoing past the save makes it dirty again
 	f.Window.undoAction()->trigger();
@@ -202,7 +287,6 @@ TEST(CUTMtledSession, saveAndRevert)
 	editDiffuse(f.A, 0.25f);
 	EXPECT_FALSE(f.Window.saveAction()->isEnabled());
 	EXPECT_TRUE(f.Window.saveAction()->toolTip().contains("read-only"));
-	EXPECT_TRUE(f.Window.materialPanel()->saveButton()->toolTip().contains("read-only"));
 	f.A->setSaveRefusal(QString());
 
 	// revert: loaded again, the stack cleared, the panels follow
@@ -215,7 +299,7 @@ TEST(CUTMtledSession, saveAndRevert)
 	f.Window.setSession(nullptr);
 }
 
-TEST(CUTMtledSession, closingAsksOnceForAllUnsavedModels)
+TEST(CUTMtledSession, closingAsksAboutTheUnsavedEditsOfTheScene)
 {
 	CSessionFixture f;
 	ASSERT_TRUE(f.open(f.PathA));
@@ -235,14 +319,15 @@ TEST(CUTMtledSession, closingAsksOnceForAllUnsavedModels)
 	QApplication::sendEvent(&f.Window, &cancel);
 	EXPECT_FALSE(cancel.isAccepted());
 	EXPECT_EQ(asked, 1);
-	EXPECT_EQ(files.size(), 2);
+	EXPECT_EQ(files, QStringList() << "tree.obj");
 
 	answer = CSessionController::CloseSaveAll;
 	QCloseEvent save;
 	QApplication::sendEvent(&f.Window, &save);
 	EXPECT_TRUE(save.isAccepted());
 	EXPECT_EQ(asked, 2);
-	EXPECT_EQ(f.A->saveCount(), 1);
+	// the scene before was closed with its edits dropped (the fixture's answer), the scene is saved
+	EXPECT_EQ(f.A->saveCount(), 0);
 	EXPECT_EQ(f.B->saveCount(), 1);
 
 	// nothing unsaved: no question
@@ -314,8 +399,9 @@ TEST(CUTMtledSession, gridAndMultiSubObjectSelection)
 	EXPECT_FALSE(f.Window.isMultiSubVisible());
 
 	// the keyboard moves through the grid
-	grid->view()->setFocus();
-	keyClick(grid->view(), Qt::Key_Right);
+	CSampleGridView *plain = grid->grids().first();
+	plain->setFocus();
+	keyClick(plain, Qt::Key_Right);
 	EXPECT_EQ(f.controller()->editedMaterial(), f.A->findMaterial("glass"));
 
 	// a Multi/Sub-Object: its panel with the slots, the first one edited
@@ -341,18 +427,28 @@ TEST(CUTMtledSession, gridAndMultiSubObjectSelection)
 	EXPECT_EQ(f.controller()->editedMaterial(), parts[2]);
 	EXPECT_EQ(f.Window.materialPanel()->title(), QString("window_trim (building, ID 3)"));
 
-	// selecting a sub-material from elsewhere (the view) marks its Multi/Sub-Object and slot
+	// a sub-material in a slot of its own in the group of its Multi/Sub-Object: the same material, its place in
+	// the Multi/Sub-Object panel
 	ASSERT_TRUE(grid->selectMaterial(stone));
 	ASSERT_TRUE(f.controller()->selectMaterial(parts[1]));
 	quint64 selected = 0;
 	ASSERT_TRUE(grid->selectedMaterial(selected));
-	EXPECT_EQ(selected, building);
+	EXPECT_EQ(selected, parts[1]);
+	EXPECT_TRUE(f.Window.isMultiSubVisible());
 	EXPECT_EQ(multi->selectedSlot(), 1);
 	EXPECT_EQ(f.controller()->editedMaterial(), parts[1]);
+	const QList<QPair<CSampleGridView *, int>> places = grid->placesOf(parts[1]);
+	ASSERT_EQ(places.size(), 1);
+	EXPECT_EQ(places.first().first->parentWidget(), grid->groupOf(building));
+	EXPECT_EQ(places.first().first->slotModel()->data(places.first().first->slotModel()->index(places.first().second), CMaterialListModel::SubIdRole).toInt(), 2);
+	EXPECT_TRUE(places.first().first->selectionModel()->isSelected(places.first().first->slotModel()->index(places.first().second)));
 
 	// the marks of the slots in the grid
-	CMaterialListModel *model = grid->model();
-	EXPECT_TRUE(model->data(model->index(model->rowOfMaterial(building)), CMaterialListModel::MultiSubRole).toBool());
+	CMaterialListModel *model = plain->slotModel();
+	CMaterialListModel *group = grid->placesOf(building).first().first->slotModel();
+	EXPECT_TRUE(group->data(group->index(group->rowOfMaterial(building)), CMaterialListModel::MultiSubRole).toBool());
+	EXPECT_EQ(group->rowOfMaterial(building), 0) << "the Multi/Sub-Object first in its group";
+	EXPECT_EQ(model->rowOfMaterial(building), -1);
 	EXPECT_TRUE(model->data(model->index(model->rowOfMaterial(f.A->findMaterial("locked_trim"))), CMaterialListModel::ReadOnlyRole).toBool());
 	EXPECT_TRUE(model->data(model->index(model->rowOfMaterial(f.A->findMaterial("legacy_standard"))), CMaterialListModel::ReadOnlyRole).toBool());
 	EXPECT_FALSE(model->data(model->index(model->rowOfMaterial(stone)), CMaterialListModel::ReadOnlyRole).toBool());

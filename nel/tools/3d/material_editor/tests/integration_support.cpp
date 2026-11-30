@@ -37,7 +37,6 @@
 #include "ui/document_binding.h"
 #include "ui/main_window.h"
 #include "ui/material_panel.h"
-#include "ui/model_list_model.h"
 #include "ui/sample_cache.h"
 #include "ui/session_controller.h"
 #include "viewport/viewport_widget.h"
@@ -271,7 +270,7 @@ bool CIntegrationProject::copyCorpusFile(const QString &relative, QString &error
 	const QString corpusRoot = CProject::findRoot(corpus);
 	NLMTLDOC::CSession session;
 	session.setProbing(false);
-	if (!session.init(corpusRoot, corpus, &error))
+	if (!session.useProject(corpusRoot, corpus, &error))
 		return false;
 	NLMTLDOC::CDocument *document = session.open(source, NLMTLDOC::OpenBlocking, &error);
 	if (!document || !document->isLoaded())
@@ -346,6 +345,8 @@ CEditorFixture::CEditorFixture(TViewportDriver driver)
 	controller()->setTextureChooser(&m_Chooser);
 	// Revert and Reload drop the edits as asked; the thumbnails of the real dialog go to the scratch
 	controller()->setRevertQuestion([](const QString &, int) { return true; });
+	// another file replaces the scene with its edits dropped, never a dialog (the tests of the question set their own)
+	controller()->setCloseQuestion([](const QStringList &) { return CSessionController::CloseDiscard; });
 	controller()->setThumbnailFolder(Project.scratch().filePath("thumbnails/"));
 }
 
@@ -357,11 +358,12 @@ CEditorFixture::~CEditorFixture()
 	m_App.reset();
 }
 
-bool CEditorFixture::start(QString &error)
+bool CEditorFixture::start(QString &error, bool stateProject, const QSize &size)
 {
-	if (!m_App->useProject(CProject::discover(QString(), Project.root(), QString()), &error))
+	// the project as --root states it; without, it is found from the file opened
+	if (stateProject && !m_App->useStatedProject(CProject::stated(Project.root(), QString()), &error))
 		return false;
-	window()->resize(1280, 800);
+	window()->resize(size);
 	window()->show();
 	if (!waitUntil([this]() { return viewReady() || !window()->viewport()->problem().isEmpty(); }, 20000))
 	{
@@ -388,16 +390,29 @@ bool CEditorFixture::viewReady() const
 
 bool CEditorFixture::open(const QString &relative, QString &error, int msecs)
 {
-	const QString path = Project.file(relative);
-	if (!window()->openPath(path, error))
+	return openFile(QDir::isAbsolutePath(relative) ? relative : Project.file(relative), error, msecs);
+}
+
+bool CEditorFixture::openFile(const QString &path, QString &error, int msecs)
+{
+	if (!window()->openFile(path, error))
+	{
+		if (error.isEmpty())
+			error = "the question about the unsaved edits was cancelled";
 		return false;
+	}
+	return waitOpen(path, error, msecs);
+}
+
+bool CEditorFixture::waitOpen(const QString &path, QString &error, int msecs)
+{
 	bool failed = false;
 	const bool done = waitUntil(
 	    [this, path, &failed]() {
 		    IEditorDocument *shown = controller()->activeDocument();
-		    if (shown && shown->path().compare(path, Qt::CaseInsensitive) == 0)
+		    if (shown && shown->path().compare(QDir::cleanPath(path), Qt::CaseInsensitive) == 0)
 			    return true;
-		    failed = window()->modelList()->fileState(path) == ModelFailed;
+		    failed = controller()->sceneState() == CSessionController::SceneFailed;
 		    return failed;
 	    },
 	    msecs);
@@ -408,7 +423,7 @@ bool CEditorFixture::open(const QString &relative, QString &error, int msecs)
 	}
 	if (failed)
 	{
-		error = window()->modelList()->fileDetail(path);
+		error = controller()->sceneDetail();
 		return false;
 	}
 	settle(50);

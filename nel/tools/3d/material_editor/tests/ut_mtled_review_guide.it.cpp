@@ -26,19 +26,28 @@
  * <http://www.gnu.org/licenses/>.
  */
 
+#include <QAction>
 #include <QApplication>
 #include <QDialog>
 #include <QDir>
 #include <QDirIterator>
+#include <QDragEnterEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QLabel>
 #include <QMenu>
+#include <QMimeData>
 #include <QPushButton>
 #include <QPainter>
+#include <QStatusBar>
 #include <QTimer>
+#include <QTreeView>
 #include <QTreeWidget>
+
+#include <memory>
 
 #include "integration_support.h"
 #include "test_events.h"
@@ -47,6 +56,9 @@
 #include "ui/main_window.h"
 #include "ui/material_panel.h"
 #include "ui/materials_panel.h"
+#include "ui/sample_cache.h"
+#include "ui/scene_panel.h"
+#include "ui/scene_tree_model.h"
 #include "ui/session_controller.h"
 #include "viewport/lightmap_preview.h"
 #include "viewport/viewport_core.h"
@@ -463,4 +475,217 @@ TEST(CUTMtledReviewGuide, generatedModels)
 	EXPECT_TRUE(f.window()->materialPanel()->isDiskBarVisible());
 	EXPECT_TRUE(f.window()->materialPanel()->overwriteButton()->isEnabled());
 	save(materialFrame(f)->grab().toImage(), "disk_changed_bar.png");
+}
+
+namespace {
+
+QWidget *panelFrame(CEditorFixture &f, const char *name)
+{
+	return f.window()->findChild<QWidget *>(name);
+}
+
+/// The first node of the scene of a kind that has a material, 0 when none.
+quint32 meshWithMaterial(CEditorFixture &f)
+{
+	IEditorScene *scene = f.controller()->activeScene();
+	for (quint32 id : scene->nodeIds())
+	{
+		const NLMTLDOC::SSceneNode *node = scene->node(id);
+		if (node->Kind == NLMTLDOC::SceneNodeMesh && node->TakesMaterial && node->Material != 0 && !node->Shapes.empty())
+			return id;
+	}
+	return 0;
+}
+
+/// The window of one scene at a size of the review (its first size, as a window that starts there): a building with
+/// a node selected (the tree, the view, the Materials panel, the Material panel), the Scene panel with a filter, the
+/// Materials panel with the groups of the Multi/Sub-Objects and the section of the materials on no node open, the
+/// view with the grid.
+void oneSceneWindowAt(const QSize &size)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(s_ContinentBuilding, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error, true, size)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(s_ContinentBuilding, error)) << error.toStdString();
+	{
+		const QString tag = QString("%1x%2").arg(size.width()).arg(size.height());
+		f.settle(200);
+		const quint32 node = meshWithMaterial(f);
+		ASSERT_NE(node, 0u);
+		f.controller()->selectNodes(std::vector<quint32>(1, node));
+		f.window()->viewport()->frameAll();
+		f.settle(300);
+		save(f.window()->grabWindow(), QString("scene_building_node_selected_%1.png").arg(tag));
+
+		// the filter by name
+		const QString name = f.controller()->activeScene()->node(node)->Name;
+		f.window()->scenePanel()->setFilter(name.left(qMax(3, name.size() / 2)));
+		f.settle(100);
+		save(panelFrame(f, "scenePanel")->grab().toImage(), QString("scene_panel_filter_%1.png").arg(tag));
+		f.window()->scenePanel()->setFilter(QString());
+
+		// the materials: the groups of the Multi/Sub-Objects, the section of the materials on no node open, a
+		// sub-material selected
+		CMaterialsPanel *materials = f.window()->materialsPanel();
+		materials->setSectionOpen(CMaterialsPanel::SectionNotOnNode, true);
+		NLMTLDOC::CDocument *doc = f.document();
+		for (NLMTLDOC::TNodeId id : doc->materialList())
+		{
+			if (doc->node(id)->kind() == NLMTLDOC::NodeMultiSub && !doc->node(id)->subSlots().empty())
+			{
+				f.controller()->selectMaterial(doc->node(id)->subSlots().front().Child);
+				break;
+			}
+		}
+		f.controller()->samples()->flush();
+		f.settle(300);
+		save(panelFrame(f, "materialsPanel")->grab().toImage(), QString("materials_panel_groups_%1.png").arg(tag));
+		// the whole list of the panel, every section
+		QWidget *content = materials->findChild<QWidget *>("materialsContent");
+		ASSERT_TRUE(content);
+		f.controller()->samples()->flush();
+		f.settle(100);
+		save(content->grab().toImage(), QString("materials_panel_all_%1.png").arg(tag));
+		// a material on no node selected: its section in the panel, its use in the Material panel
+		const QVector<TMaterialId> held = materials->sectionMaterials(CMaterialsPanel::SectionNotOnNode);
+		if (!held.isEmpty())
+			f.controller()->selectMaterial(held.first());
+		f.controller()->samples()->flush();
+		f.settle(300);
+		save(f.window()->grabWindow(), QString("materials_not_on_node_open_%1.png").arg(tag));
+		materials->setSectionOpen(CMaterialsPanel::SectionNotOnNode, false);
+
+		// the view with the grid
+		f.controller()->selectNodes(std::vector<quint32>());
+		f.window()->gridAction()->setChecked(true);
+		f.settle(200);
+		save(f.window()->grabWindow(), QString("view_grid_%1.png").arg(tag));
+		f.window()->gridAction()->setChecked(false);
+	}
+}
+
+} // namespace
+
+TEST(CUTMtledReviewGuide, oneSceneWindowAt1280x800)
+{
+	oneSceneWindowAt(QSize(1280, 800));
+}
+
+TEST(CUTMtledReviewGuide, oneSceneWindowAt1920x1080)
+{
+	oneSceneWindowAt(QSize(1920, 1080));
+}
+
+/// A material dragged over a node of the tree: the row it would go to, the hint in the status bar; then the
+/// assignment it made, one undo step.
+TEST(CUTMtledReviewGuide, assignmentByADrop)
+{
+	CEditorFixture f;
+	GUIDE_SETUP(f, s_ContinentBuilding);
+	f.window()->resize(1280, 800);
+	f.settle(200);
+	const quint32 node = meshWithMaterial(f);
+	ASSERT_NE(node, 0u);
+	IEditorScene *scene = f.controller()->activeScene();
+	// another material than the node's
+	TMaterialId other = 0;
+	for (NLMTLDOC::TNodeId id : f.document()->topLevel())
+	{
+		if (id != scene->node(node)->Material)
+			other = id;
+	}
+	ASSERT_NE(other, 0u);
+	CScenePanel *panel = f.window()->scenePanel();
+	QTreeView *view = panel->view();
+	const QModelIndex row = panel->model()->indexOfNode(node);
+	view->scrollTo(row);
+	const QPoint at = view->visualRect(row).center();
+	std::unique_ptr<QMimeData> data(CMaterialsPanel::dragData(f.active()->materials(), other));
+	QDragEnterEvent enter(at, Qt::CopyAction, data.get(), Qt::LeftButton, Qt::NoModifier);
+	QApplication::sendEvent(view->viewport(), &enter);
+	QDragMoveEvent move(at, Qt::CopyAction, data.get(), Qt::LeftButton, Qt::NoModifier);
+	QApplication::sendEvent(view->viewport(), &move);
+	f.settle(100);
+	save(f.window()->grabWindow(), "scene_drag_over_node.png");
+	QDropEvent drop(at, Qt::CopyAction, data.get(), Qt::LeftButton, Qt::NoModifier);
+	QApplication::sendEvent(view->viewport(), &drop);
+	f.settle(300);
+	EXPECT_EQ(scene->node(node)->Material, other) << f.window()->statusBar()->currentMessage().toStdString();
+	save(f.window()->grabWindow(), "scene_after_drop.png");
+}
+
+/// A character: its bones folded under their helpers, its meshes shown.
+TEST(CUTMtledReviewGuide, characterWithItsBones)
+{
+	CEditorFixture f;
+	GUIDE_SETUP(f, NLMTLCORPUS::Character);
+	f.window()->resize(1280, 800);
+	f.settle(300);
+	save(f.window()->grabWindow(), "scene_character_bones_folded.png");
+	save(panelFrame(f, "scenePanel")->grab().toImage(), "scene_panel_character.png");
+}
+
+/// A glTF of the converter: the primitives of its meshes, each a row with its material.
+TEST(CUTMtledReviewGuide, gltfPrimitivesInTheTree)
+{
+	const QString samples = qEnvironmentVariable("NEL_GLTF_SAMPLE_DIR");
+	const QString folder = samples + "/stuff/matis/decors/constructions/ma_mairie_annexe.max";
+	if (samples.isEmpty() || !QFileInfo(folder + "/ma_mairie_annexe.gltf").exists())
+		GTEST_SKIP() << "NEL_GLTF_SAMPLE_DIR with the glTF of ma_mairie_annexe.max is needed";
+	CEditorFixture f;
+	QDir().mkpath(f.Project.file("converted"));
+	ASSERT_TRUE(QFile::copy(folder + "/ma_mairie_annexe.gltf", f.Project.file("converted/ma_mairie_annexe.gltf")));
+	ASSERT_TRUE(QFile::copy(folder + "/ma_mairie_annexe.bin", f.Project.file("converted/ma_mairie_annexe.bin")));
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open("converted/ma_mairie_annexe.gltf", error)) << error.toStdString();
+	f.window()->resize(1280, 800);
+	CScenePanel *panel = f.window()->scenePanel();
+	// the first node with several primitives, unfolded and selected
+	IEditorScene *scene = f.controller()->activeScene();
+	for (quint32 id : scene->nodeIds())
+	{
+		if (scene->node(id)->Primitives.size() > 1)
+		{
+			const QModelIndex row = panel->model()->indexOfNode(id);
+			panel->view()->expand(row);
+			panel->view()->scrollTo(row, QAbstractItemView::PositionAtTop);
+			f.controller()->selectNodes(std::vector<quint32>(1, id));
+			break;
+		}
+	}
+	f.settle(300);
+	save(f.window()->grabWindow(), "scene_gltf_primitives.png");
+}
+
+/// The window without a scene: the hint of how to open a file; and the message for a file in no project.
+TEST(CUTMtledReviewGuide, emptyWindowAndAFileInNoProject)
+{
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.start(error, false)) << error.toStdString();
+	f.window()->resize(1280, 800);
+	f.settle(200);
+	save(f.window()->grabWindow(), "empty_window.png");
+	// a model in a folder above which no folder holds '.nel': beside the project of the scratch folder (which lies in
+	// the build tree; a build tree in a project root would give that project)
+	const QString loose = f.Project.scratch().filePath("loose");
+	QDir().mkpath(loose);
+	QFile file(loose + "/barrel.obj");
+	ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+	file.write("o Barrel\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
+	file.close();
+	if (!CProject::findRoot(loose).isEmpty())
+		GTEST_SKIP() << "a folder above the build tree holds '.nel': " << CProject::findRoot(loose).toStdString();
+	EXPECT_FALSE(f.openFile(loose + "/barrel.obj", error));
+	EXPECT_TRUE(error.contains("is in no project")) << error.toStdString();
+	f.settle(100);
+	save(f.window()->grabWindow(), "file_in_no_project.png");
 }

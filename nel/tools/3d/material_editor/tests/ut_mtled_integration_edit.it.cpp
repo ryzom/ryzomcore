@@ -53,8 +53,8 @@
 #include "ui/material_list_model.h"
 #include "ui/material_panel.h"
 #include "ui/materials_panel.h"
-#include "ui/model_list_model.h"
 #include "ui/multi_sub_panel.h"
+#include "ui/scene_panel.h"
 #include "ui/sample_cache.h"
 #include "ui/session_controller.h"
 #include "viewport/preview_material.h"
@@ -96,17 +96,21 @@ namespace {
 		ASSERT_TRUE((f).open(file, openError)) << openError.toStdString(); \
 	}
 
-/// Clicks a material in the Materials grid.
+/// Clicks a material in the Materials panel (its first place; the section opened when it is closed).
 bool clickInGrid(CEditorFixture &f, TMaterialId id)
 {
-	CMaterialsPanel *grid = f.window()->materialsPanel();
-	CMaterialListModel *model = grid->model();
-	const int row = model->rowOfMaterial(id);
-	if (row < 0)
+	CMaterialsPanel *panel = f.window()->materialsPanel();
+	QList<QPair<CSampleGridView *, int>> places = panel->placesOf(id);
+	if (places.isEmpty())
 		return false;
-	QListView *view = grid->view();
-	view->scrollTo(model->index(row));
-	clickAt(view->viewport(), view->visualRect(model->index(row)).center());
+	if (!places.first().first->isVisibleTo(panel))
+	{
+		panel->setSectionOpen(CMaterialsPanel::SectionNotOnNode, true);
+		processEvents();
+	}
+	CSampleGridView *grid = places.first().first;
+	const QModelIndex index = grid->slotModel()->index(places.first().second);
+	clickAt(grid->viewport(), grid->visualRect(index).center());
 	processEvents();
 	return true;
 }
@@ -160,14 +164,14 @@ bool pixelOf(CEditorFixture &f, TMaterialId id, QPoint &pixel)
 	return true;
 }
 
-/// A left click in the view at a pixel (device pixels).
-void clickView(CEditorFixture &f, const QPoint &pixel)
+/// A left click in the view at a pixel (device pixels), with the keys held.
+void clickView(CEditorFixture &f, const QPoint &pixel, Qt::KeyboardModifiers modifiers = Qt::NoModifier)
 {
 	CViewportWidget *view = f.window()->viewport();
 	const qreal ratio = view->devicePixelRatioF();
 	const QPoint at(qRound(pixel.x() / ratio), qRound(pixel.y() / ratio));
-	sendMouse(view, QEvent::MouseButtonPress, at, Qt::LeftButton, Qt::LeftButton);
-	sendMouse(view, QEvent::MouseButtonRelease, at, Qt::LeftButton, Qt::NoButton);
+	sendMouse(view, QEvent::MouseButtonPress, at, Qt::LeftButton, Qt::LeftButton, modifiers);
+	sendMouse(view, QEvent::MouseButtonRelease, at, Qt::LeftButton, Qt::NoButton, modifiers);
 	processEvents();
 }
 
@@ -324,7 +328,8 @@ TEST(CUTMtledIntegration, selectsTheSlotsOfAMultiSubObject)
 	EXPECT_EQ(f.controller()->editedMaterial(), slots_[2].Child);
 	EXPECT_TRUE(f.window()->materialPanel()->title().contains(doc->node(multi)->name()));
 
-	// picking a sub-material in the view marks its Multi/Sub-Object and its slot
+	// picking a sub-material in the view selects the node and the sub-material: its slot in the group of its
+	// Multi/Sub-Object, its place in the Multi/Sub-Object panel
 	QPoint pixel;
 	ASSERT_TRUE(pixelOf(f, slots_[1].Child, pixel));
 	clickView(f, pixel);
@@ -332,8 +337,22 @@ TEST(CUTMtledIntegration, selectsTheSlotsOfAMultiSubObject)
 	EXPECT_EQ(panel->selectedSlot(), 1);
 	quint64 selected = 0;
 	ASSERT_TRUE(f.window()->materialsPanel()->selectedMaterial(selected));
-	EXPECT_EQ(selected, multi);
+	EXPECT_EQ(selected, slots_[1].Child);
+	EXPECT_EQ(f.window()->materialsPanel()->placesOf(selected).first().first->parentWidget(), f.window()->materialsPanel()->groupOf(multi));
+	ASSERT_EQ(f.controller()->activeScene()->selectedNodes().size(), 1u);
+	EXPECT_EQ(f.window()->scenePanel()->selectedNodes(), f.controller()->activeScene()->selectedNodes());
 	saveReview(f.window()->grabWindow(), "integration_building_slot.png");
+
+	// Ctrl takes the node away (the current material stays) and adds it again with the sub-material of the
+	// face clicked
+	const std::vector<quint32> node = f.controller()->activeScene()->selectedNodes();
+	ASSERT_TRUE(clickInGrid(f, slots_[2].Child));
+	clickView(f, pixel, Qt::ControlModifier);
+	EXPECT_TRUE(f.controller()->activeScene()->selectedNodes().empty());
+	EXPECT_EQ(f.controller()->editedMaterial(), slots_[2].Child);
+	clickView(f, pixel, Qt::ControlModifier);
+	EXPECT_EQ(f.controller()->activeScene()->selectedNodes(), node);
+	EXPECT_EQ(f.controller()->editedMaterial(), slots_[1].Child) << "the sub-material of the face clicked";
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1063,34 +1082,33 @@ TEST(CUTMtledIntegration, aBurstOfWheelNotchesOrKeysOnASpinnerIsOneUndoStep)
 	EXPECT_TRUE(stack->canRedo()) << "the burst can be redone";
 }
 
-TEST(CUTMtledIntegration, twoModelsKeepTheirOwnHistories)
+TEST(CUTMtledIntegration, eachSceneHasItsOwnHistory)
 {
 	CEditorFixture f;
 	f.Project.writeObjModel("props/crate.obj");
 	f.Project.writeGltfModel("props/pair.gltf");
 	START_OR_FAIL(f);
 	OPEN_OR_FAIL(f, "props/crate.obj");
-	IEditorDocument *crate = f.active();
 	ASSERT_TRUE(clickInGrid(f, f.material("Wood")));
 	typeInto(static_cast<NLMTLUI::CSpinner *>(f.rollouts()->control(CParamKey(P_pSelfIllumAmount))), "40");
 	EXPECT_EQ(undoText(f), QString("Undo Self Illum"));
+	EXPECT_TRUE(f.window()->isWindowModified());
 
+	// another scene (its edits dropped by the fixture's answer): a history of its own, nothing to undo
 	OPEN_OR_FAIL(f, "props/pair.gltf");
 	IEditorDocument *pair = f.active();
-	ASSERT_NE(crate, pair);
 	EXPECT_EQ(f.window()->undoGroup()->activeStack(), pair->undoStack());
+	EXPECT_EQ(f.window()->undoGroup()->stacks().size(), 1);
 	EXPECT_FALSE(f.window()->undoAction()->isEnabled()) << "the pair has no step";
+	EXPECT_FALSE(f.window()->isWindowModified());
 	ASSERT_TRUE(clickInGrid(f, f.material("Red")));
 	QCheckBox *twoSided = static_cast<QCheckBox *>(f.rollouts()->control(CParamKey(P_bTwoSided)));
 	clickAt(twoSided, QPoint(6, twoSided->height() / 2));
 	EXPECT_EQ(undoText(f), QString("Undo 2-Sided"));
-	// the dirty marks of both in Models; the title names the shown one
-	EXPECT_EQ(f.window()->modelList()->fileState(crate->path()), ModelDirty);
-	EXPECT_EQ(f.window()->modelList()->fileState(pair->path()), ModelDirty);
 	EXPECT_TRUE(f.window()->windowTitle().contains("pair.gltf"));
 	EXPECT_TRUE(f.window()->isWindowModified());
 
-	// the undo keys act on the shown model, also from a spinner's field
+	// the undo keys act on the scene, also from a spinner's field
 	NLMTLUI::CSpinner *selfIllum = static_cast<NLMTLUI::CSpinner *>(f.rollouts()->control(CParamKey(P_pSelfIllumAmount)));
 	selfIllum->lineEdit()->setFocus();
 	QKeyEvent undoKey(QEvent::ShortcutOverride, Qt::Key_Z, Qt::ControlModifier);
@@ -1098,21 +1116,15 @@ TEST(CUTMtledIntegration, twoModelsKeepTheirOwnHistories)
 	EXPECT_FALSE(undoKey.isAccepted()) << "the field does not keep the undo key";
 	f.window()->undoAction()->trigger();
 	EXPECT_FALSE(pair->isDirty());
-	EXPECT_TRUE(crate->isDirty());
-	EXPECT_EQ(f.window()->modelList()->fileState(pair->path()), ModelClean);
-	EXPECT_EQ(f.window()->modelList()->fileState(crate->path()), ModelDirty);
-
-	// back to the crate: its step is there
-	OPEN_OR_FAIL(f, "props/crate.obj");
-	EXPECT_EQ(f.active(), crate);
-	EXPECT_EQ(f.window()->undoGroup()->activeStack(), crate->undoStack());
-	EXPECT_EQ(undoText(f), QString("Undo Self Illum"));
-	f.window()->undoAction()->trigger();
-	EXPECT_FALSE(crate->isDirty());
 	EXPECT_FALSE(f.window()->isWindowModified());
 	f.window()->redoAction()->trigger();
-	EXPECT_TRUE(crate->isDirty());
-	EXPECT_TRUE(f.window()->modelList()->data(f.window()->modelList()->index(f.window()->modelList()->rowOfPath(crate->path())), Qt::DisplayRole).toString().endsWith("*"));
+	EXPECT_TRUE(pair->isDirty());
+
+	// the crate again: as on disk, with no history
+	OPEN_OR_FAIL(f, "props/crate.obj");
+	EXPECT_FALSE(f.active()->isDirty());
+	EXPECT_EQ(f.window()->undoGroup()->activeStack(), f.active()->undoStack());
+	EXPECT_FALSE(f.window()->undoAction()->isEnabled());
 }
 
 // ---------------------------------------------------------------------------------------------

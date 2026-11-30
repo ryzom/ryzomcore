@@ -70,6 +70,7 @@
 #include <nel/3d/driver_user.h>
 #include <nel/3d/lightmap_scene.h>
 #include <nel/3d/mesh.h>
+#include <nel/3d/mesh_base_instance.h>
 #include <nel/3d/mesh_lightmapper.h>
 #include <nel/3d/u_driver.h>
 
@@ -102,37 +103,6 @@ using NLMISC::CVector;
 namespace {
 
 const uint32 s_Size = 320;
-
-/**
- * Watches the warnings while a driver starts: the OpenGL 3 driver falls back to its per-material shaders
- * when its mega vertex program does not compile, and then stops on an assertion for every LightMap
- * material (CDriverGL3::setupLightMapPass, driver_opengl3_material.cpp): the tests that draw lightmaps
- * with it are skipped then, with that reason.
- */
-class CDriverFallbackWatch : public NLMISC::IDisplayer
-{
-public:
-	CDriverFallbackWatch()
-	    : NLMISC::IDisplayer("lightmap test driver watch")
-	{
-		// the logs of NeL exist from the first one on
-		NLMISC::createDebug();
-		NLMISC::INelContext::getInstance().getWarningLog()->addDisplayer(this);
-	}
-	~CDriverFallbackWatch() override { NLMISC::INelContext::getInstance().getWarningLog()->removeDisplayer(this); }
-	bool Fallback = false;
-
-protected:
-	void doDisplay(const NLMISC::CLog::TDisplayInfo &args, const char *message) override
-	{
-		(void)args;
-		if (std::string(message).find("Failed to init mega vertex programs") != std::string::npos)
-			Fallback = true;
-	}
-};
-
-const char *s_Gl3Fallback = "the OpenGL 3 driver of this machine runs its per-material shaders (its mega vertex program does not compile here), and "
-                            "with them it stops on an assertion for every LightMap material (CDriverGL3::setupLightMapPass): a driver defect";
 
 QString lightmapReviewDir()
 {
@@ -384,13 +354,7 @@ public:
 		}
 		else
 		{
-			CDriverFallbackWatch watch;
 			Ready = Core.init(driver, m_Window.child(), s_Size, s_Size, Error);
-			if (Ready && driver == ViewportOpenGl3 && watch.Fallback)
-			{
-				Ready = false;
-				Error = std::string(s_Gl3Fallback) + ": cannot be loaded for lightmaps";
-			}
 		}
 		Lighting = new CLightingController(&m_Settings, &Core);
 		Preview = new CLightmapPreview(Lighting, &Binding, &Core);
@@ -522,9 +486,9 @@ int nodesLightmapped(CSceneBinding &binding)
 	return count;
 }
 
-/// threads: of the calculation, 0 for the preview's (the machine's cores but one); with one the results
-/// land in a fixed order.
-void checkCodeScene(TViewportDriver driver, uint threads = 0)
+/// On the threads of the preview (the machine's cores but one): the results land as they are finished, the
+/// lightmapped shapes come into the view in another order from run to run.
+void checkCodeScene(TViewportDriver driver)
 {
 	CCodeView v(driver);
 	if (!v.Ready)
@@ -533,7 +497,6 @@ void checkCodeScene(TViewportDriver driver, uint threads = 0)
 			GTEST_SKIP() << v.Error;
 		FAIL() << v.Error;
 	}
-	v.Preview->setThreadCount(threads);
 	const QString tag = QString::fromLatin1(viewportDriverName(driver));
 	NLMISC::CBitmap standIn, lit, frame;
 	ASSERT_TRUE(v.frame(standIn));
@@ -666,19 +629,7 @@ TEST(CUTMtledLightmaps, codeSceneOpenGl3)
 	checkCodeScene(ViewportOpenGl3);
 }
 
-/// On one thread: the results land in the order the calculation starts them in. With several
-/// threads they land as they are finished, the lightmapped shapes come into the view in another order
-/// from run to run, and the Direct3D driver then draws the lightmaps wrong in about one run in ten (see
-/// codeSceneDirect3dAnyOrder): a layer switched off leaves a receiver white, a tint does not reach it,
-/// the stand-ins drawn after the lightmaps differ from those drawn before, once the first lightmaps
-/// themselves. The driver keeps per material lightmap state (CDriverD3D::setupMaterial and its effect
-/// cache, CFXCache), as in corpusLayerSwitchDirect3d; OpenGL draws every order alike.
 TEST(CUTMtledLightmaps, codeSceneDirect3d)
-{
-	checkCodeScene(ViewportDirect3d, 1);
-}
-
-TEST(CUTMtledLightmaps, DISABLED_codeSceneDirect3dAnyOrder)
 {
 	checkCodeScene(ViewportDirect3d);
 }
@@ -1071,13 +1022,14 @@ void compareWithTool(CEditorFixture &f, bool throughFile)
 	std::cout << "compared " << compared << " lightmaps of " << receivers.size() << " receivers with the standalone lightmapper's" << (throughFile ? " (through its file)" : " (in memory)") << std::endl;
 }
 
-/// checkLayerSwitch false: the picture of a layer switched off is saved, not checked (the Direct3D driver
-/// does not follow the factors of the atelier's lightmaps, see corpusLayerSwitchDirect3d).
+/// The lightmaps of a file of the corpus with a driver: drawn, shaded, a layer switched off and on again
+/// without a calculation (the picture changes, then is the one of before), and the stand-ins again.
+/// checkLayerSwitch false: the pictures of the layer switch are saved, not checked (the atelier with the
+/// Direct3D driver, see corpusAtelierLayerSwitchDirect3d).
 void checkCorpus(const char *file, TViewportDriver driver, bool checkLayerSwitch = true)
 {
 	if (corpusGraphics().isEmpty())
 		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
-	CDriverFallbackWatch watch;
 	CEditorFixture f(driver);
 	QString error;
 	if (!openCorpus(f, file, error))
@@ -1086,8 +1038,6 @@ void checkCorpus(const char *file, TViewportDriver driver, bool checkLayerSwitch
 			GTEST_SKIP() << error.toStdString();
 		FAIL() << error.toStdString();
 	}
-	if (driver == ViewportOpenGl3 && watch.Fallback)
-		GTEST_SKIP() << s_Gl3Fallback;
 	CLightmapPreview *preview = previewOf(f);
 	ASSERT_TRUE(preview->available());
 	f.window()->viewport()->frameAll();
@@ -1142,8 +1092,9 @@ void checkCorpus(const char *file, TViewportDriver driver, bool checkLayerSwitch
 		std::cout << "the layer " << layers[biggest].Id << " switched off changes " << differingPixels(lit, without) << " pixels (not checked)" << std::endl;
 	ASSERT_TRUE(preview->setLayer(layers[biggest].Id, &on, nullptr, refused));
 	EXPECT_EQ(preview->counters().Runs, runs);
-	if (checkLayerSwitch)
-		EXPECT_EQ(differingPixels(lit, f.frame(), 0), 0);
+	const QImage again = f.frame();
+	again.save(lightmapReviewDir() + QString("/corpus_%1_%2_on_again.png").arg(tag, QString::fromStdString(layers[biggest].Id)));
+	EXPECT_EQ(differingPixels(lit, again, 0), 0) << layers[biggest].Id;
 	// off again: exactly the stand-ins
 	f.window()->lighting()->setLightmaps(false);
 	f.settle(100);
@@ -1189,20 +1140,127 @@ TEST(CUTMtledLightmaps, corpusAtelierDirect3d)
 	checkCorpus(s_Atelier, ViewportDirect3d, false);
 }
 
-/// Disabled: with the Direct3D driver the atelier's lightmaps do not follow the factors of their light
-/// groups (a layer switched off changes no pixel), and those of the smokehouse do not come back to the
-/// same picture when a layer is switched on again, while those of the scene built in code follow them
-/// and the OpenGL driver follows all. CDriverD3D::setupMaterial sets the lightmap factors into its effect only
-/// when the material object changes between draws (driver_direct3d_material.cpp, _CurrentMaterial) and
-/// through its effect cache; a defect of the driver to look into there.
-TEST(CUTMtledLightmaps, DISABLED_corpusLayerSwitchDirect3d)
+/// Disabled: with the Direct3D driver the atelier's materials of one lightmap never follow the factor of its
+/// light group, and those of three lightmaps not at the first change after the lit frame (layer group.1 switched
+/// off first changes no pixel; OpenGL changes 26912). describeAtelierLayerSwitchDirect3d prints the sequence and
+/// the colours; a defect of the driver's LightMap setup (CDriverD3D::setupMaterial).
+TEST(CUTMtledLightmaps, DISABLED_corpusAtelierLayerSwitchDirect3d)
 {
 	checkCorpus(s_Atelier, ViewportDirect3d, true);
 }
 
+namespace {
+
+/// The layers of the shown model and the lightmaps of the LightMap materials the view draws, with their factors
+void printLightmapState(CEditorFixture &f, CLightmapPreview *preview, const char *when)
+{
+	std::cout << "== " << when << ": scene mode " << (int)preview->sceneMode() << std::endl;
+	for (const SLightmapLayerState &l : preview->layers())
+		std::cout << "  layer " << l.Id << " group " << l.Group << " view group " << l.ViewGroup << " receivers " << l.Receivers << " enabled " << l.Enabled
+		          << " factor " << (int)l.Factor.R << "," << (int)l.Factor.G << "," << (int)l.Factor.B << std::endl;
+	CViewportCore &core = f.window()->viewport()->core();
+	for (uint32 id : core.instanceIds())
+	{
+		NL3D::CMeshBaseInstance *instance = dynamic_cast<NL3D::CMeshBaseInstance *>(core.instance(id).getObjectPtr());
+		if (!instance)
+			continue;
+		for (uint m = 0; m < instance->Materials.size(); ++m)
+		{
+			const NL3D::CMaterial &material = instance->Materials[m];
+			if (material.getShader() != NL3D::CMaterial::LightMap)
+				continue;
+			std::cout << "  instance " << id << " material " << m << " (texture 0 " << (material.getTexture(0) ? "set" : "none") << ", mulx2 " << material._LightMapsMulx2
+			          << "):";
+			for (size_t s = 0; s < material._LightMaps.size(); ++s)
+			{
+				const NL3D::CMaterial::CLightMap &lightmap = material._LightMaps[s];
+				std::cout << " [" << s << " factor " << (int)lightmap.Factor.R << "," << (int)lightmap.Factor.G << "," << (int)lightmap.Factor.B << " lmc "
+				          << (int)lightmap.LMCAmbient.R << "/" << (int)lightmap.LMCDiffuse.R << "]";
+			}
+			std::cout << std::endl;
+		}
+	}
+}
+
+/// The atelier lit, then each layer of order switched off (a frame) and on again (a frame), with a driver: the
+/// frames, the lit one first; the state of the layers and materials printed at each step
+void atelierLayerFrames(TViewportDriver driver, const std::vector<std::string> &order, std::vector<QImage> &frames)
+{
+	CEditorFixture f(driver);
+	QString error;
+	ASSERT_TRUE(openCorpus(f, s_Atelier, error)) << error.toStdString();
+	CLightmapPreview *preview = previewOf(f);
+	f.window()->viewport()->frameAll();
+	f.settle();
+	f.window()->lighting()->setLightmaps(true);
+	ASSERT_TRUE(waitForLightmaps(f)) << preview->status().Text.toStdString();
+	f.settle(100);
+	frames.push_back(f.frame());
+	printLightmapState(f, preview, (std::string(viewportDriverName(driver)) + " lit").c_str());
+	QString refused;
+	const bool off = false, on = true;
+	for (const std::string &layer : order)
+	{
+		ASSERT_TRUE(preview->setLayer(layer, &off, nullptr, refused)) << refused.toStdString();
+		frames.push_back(f.frame());
+		printLightmapState(f, preview, (std::string(viewportDriverName(driver)) + " " + layer + " off").c_str());
+		ASSERT_TRUE(preview->setLayer(layer, &on, nullptr, refused));
+		frames.push_back(f.frame());
+	}
+}
+
+std::string colourText(const QImage &image, const QPoint &at)
+{
+	const QColor c = image.pixelColor(at);
+	return NLMISC::toString("%d,%d,%d", c.red(), c.green(), c.blue());
+}
+
+} // namespace
+
+/// The layer switches of the atelier with Direct3D against OpenGL: per step the pixels that changed from the lit
+/// frame, and the colours at the pixels OpenGL changes most. Disabled: it describes what the Direct3D driver draws
+/// for its defect (see corpusAtelierLayerSwitchDirect3d), it checks nothing.
+TEST(CUTMtledLightmaps, DISABLED_describeAtelierLayerSwitchDirect3d)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	// the order of checkCorpus first (its biggest layer), then the others
+	const std::vector<std::string> order = { "group.1", "group.0", "group.2", "group.1" };
+	std::vector<QImage> gl, d3d;
+	atelierLayerFrames(ViewportOpenGl, order, gl);
+	atelierLayerFrames(ViewportDirect3d, order, d3d);
+	ASSERT_EQ(gl.size(), d3d.size());
+	for (size_t step = 0; step < order.size(); ++step)
+	{
+		const QImage &glOff = gl[1 + step * 2], &d3dOff = d3d[1 + step * 2];
+		const QImage &glOn = gl[2 + step * 2], &d3dOn = d3d[2 + step * 2];
+		std::cout << "step " << step + 1 << " " << order[step] << " off: changed pixels OpenGL " << differingPixels(gl[0], glOff) << ", Direct3D "
+		          << differingPixels(d3d[0], d3dOff) << "; on again, differing from lit: OpenGL " << differingPixels(gl[0], glOn, 0) << ", Direct3D "
+		          << differingPixels(d3d[0], d3dOn, 0) << std::endl;
+		// the pixels OpenGL changes most
+		std::vector<std::pair<int, QPoint>> changes;
+		for (int y = 0; y < glOff.height(); y += 3)
+		{
+			for (int x = 0; x < glOff.width(); x += 3)
+			{
+				const QColor a = gl[0].pixelColor(x, y), b = glOff.pixelColor(x, y);
+				changes.push_back(std::make_pair(std::abs(a.red() - b.red()) + std::abs(a.green() - b.green()) + std::abs(a.blue() - b.blue()), QPoint(x, y)));
+			}
+		}
+		std::sort(changes.begin(), changes.end(), [](const std::pair<int, QPoint> &a, const std::pair<int, QPoint> &b) { return a.first > b.first; });
+		for (size_t i = 0; i < 4 && i < changes.size(); ++i)
+		{
+			const QPoint at = changes[i].second;
+			std::cout << "  pixel " << at.x() << "," << at.y() << ": lit OpenGL " << colourText(gl[0], at) << " Direct3D " << colourText(d3d[0], at) << "; off OpenGL "
+			          << colourText(glOff, at) << " Direct3D " << colourText(d3dOff, at) << "; on again OpenGL " << colourText(glOn, at) << " Direct3D " << colourText(d3dOn, at)
+			          << std::endl;
+		}
+	}
+}
+
 TEST(CUTMtledLightmaps, corpusStainedGlassDirect3d)
 {
-	checkCorpus(s_StainedGlass, ViewportDirect3d, false);
+	checkCorpus(s_StainedGlass, ViewportDirect3d);
 }
 
 TEST(CUTMtledLightmaps, sameLightmapsAsTheStandaloneLightmapper)

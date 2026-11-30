@@ -1,8 +1,9 @@
 /**
  * \file session_controller.h
- * \brief The open models in the window: opening a model selected in Models, the undo stack of the
- * shown one, the dirty marks, saving and reverting, the question on closing, a file changed on disk,
- * and the panels and the view bound to the shown model.
+ * \brief The scene open in the window: opening a file (replacing the scene that is open), the undo
+ * stack of the scene, the dirty mark, saving and reverting, the question about unsaved edits, a file
+ * changed on disk, the selection of nodes and materials, assigning materials, and the panels and the
+ * view bound to the scene.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -39,14 +40,15 @@
 
 #include <functional>
 #include <memory>
+#include <vector>
 
 class CEditorSettings;
 class CLightmapPreview;
 class CMainWindow;
-class CMaterialGridModel;
 class CMultiSubPanel;
 class CSampleCache;
 class CSceneBinding;
+class QMimeData;
 
 namespace NLMTLUI {
 class CTextureSelectDialog;
@@ -54,15 +56,34 @@ class CThumbnailCache;
 }
 
 /**
- * Binds a session of open models to the window:
- * - a model selected in Models is opened (in the background; the Models mark and the status bar
- *   show the progress and a failure) and shown when it is ready; the models opened before stay open
- *   with their undo stacks, the group's active stack is the shown model's;
- * - the Materials grid, the Multi/Sub-Object panel, the Material panel and the view follow the
- *   shown model and the selected material; a click in the view selects the material under it;
- * - Save, Save All and Revert act on the models, disabled with the reason as tooltip when the
- *   model cannot be saved; dirty models are marked in Models and in the title bar;
- * - closing the window with unsaved models asks once (Save All, Discard, Cancel);
+ * Where the files the window opens belong (CEditorApp): the project of a file is found from it, and the
+ * session uses it before the file loads.
+ */
+class IProjectResolver
+{
+public:
+	virtual ~IProjectResolver() { }
+	/// Whether a file can be opened: false with the reason (no project above it, outside the project the
+	/// command line states). Nothing changes.
+	virtual bool checkFile(const QString &file, QString &reason) = 0;
+	/// The session uses the project of the file (nothing when it is the one in use): called with no scene
+	/// open, before the file loads. False with the reason.
+	virtual bool useProjectOf(const QString &file, QString &error) = 0;
+};
+
+/**
+ * Binds a session of models to the window, one scene at a time:
+ * - a file is opened (File > Open, Open Recent, a drop, the command line, the endpoint) in place of
+ *   the scene that is open, after the question about its unsaved edits; it loads in the background
+ *   (the status bar shows the progress, a failure leaves no scene with the reason); the undo history is
+ *   the scene's;
+ * - the Scene panel, the Materials panel, the Multi/Sub-Object panel, the Material panel and the view
+ *   follow the scene and its selection: nodes selected in the tree or picked in the view, the current
+ *   material (the sub-material of a picked face);
+ * - materials are assigned to the selected nodes (Assign to Selection, Remove Material, a material
+ *   dropped on a node of the tree or on a surface of the view), one undo step each;
+ * - Save and Revert act on the scene, disabled with the reason as tooltip when it cannot be saved;
+ *   unsaved edits are marked in the title bar;
  * - a model file changed on disk shows a bar at the top of the Material panel (Reload, Overwrite).
  */
 class CSessionController : public QObject, public ITextureChooser
@@ -76,38 +97,106 @@ public:
 		CloseDiscard,
 		CloseCancel
 	};
-	/// Asks what to do with the unsaved models on closing; the default is a message box.
+	/// Asks what to do with the unsaved edits of the scene before it closes or another file replaces it;
+	/// the default is a message box.
 	typedef std::function<TCloseAnswer(const QStringList &files)> TCloseQuestion;
+
+	/// What to do with the unsaved edits of the scene when it closes or is replaced.
+	enum TUnsavedEdits
+	{
+		/// The question (setCloseQuestion).
+		UnsavedAsk,
+		/// Dropped without a question (the endpoint's discard).
+		UnsavedDiscard,
+		/// Refused with the reason (the endpoint never leaves a dialog open).
+		UnsavedRefuse
+	};
+
+	enum TSceneState
+	{
+		SceneNone,
+		SceneLoading,
+		SceneOpen,
+		/// The file did not open (or did not load again): no scene, sceneDetail() says why.
+		SceneFailed
+	};
 
 	CSessionController(CMainWindow *window, IDocumentSession *session, CEditorSettings *settings, QObject *parent = nullptr);
 	~CSessionController() override;
 
 	IDocumentSession *session() const { return m_Session; }
-	/// The model shown; null while none is (or while the selected one loads).
+	/// The project step of opening a file (not owned); none opens files where they are (the tests).
+	void setProjectResolver(IProjectResolver *resolver) { m_Projects = resolver; }
+
+	// --- the scene
+	/// The file of the scene: open, loading or failed; empty for none.
+	const QString &scenePath() const { return m_ScenePath; }
+	TSceneState sceneState() const { return m_SceneState; }
+	/// What the load does now, or why the file did not open.
+	const QString &sceneDetail() const { return m_SceneDetail; }
+	/// Opens a file in place of the scene: refused, with the reason and the scene kept, for a file that is
+	/// no model or has no project; the unsaved edits of the scene as unsaved says (a cancelled question is
+	/// false with an empty error). The file then loads in the background (sceneChanged tells each stage).
+	/// The scene asked for again stays as it is.
+	bool openScene(const QString &path, TUnsavedEdits unsaved = UnsavedAsk, QString *error = nullptr);
+	/// Closes the scene (also one that loads); false when the edits are kept (a cancelled question, an
+	/// edit refused, a save that failed), with the reason.
+	bool closeScene(TUnsavedEdits unsaved = UnsavedAsk, QString *error = nullptr);
+	/// The model shown; null while none is (or while the scene loads).
 	IEditorDocument *activeDocument() const { return m_Active; }
+	/// The node tree of the shown model; null without one.
+	IEditorScene *activeScene() const { return m_Active ? m_Active->scene() : nullptr; }
 	CSceneBinding *scene() const { return m_Scene; }
 	/// The lightmap preview of the view (the Lightmaps switch of the lighting).
 	CLightmapPreview *lightmaps() const { return m_Lightmaps; }
 	CSampleCache *samples() const { return m_Samples; }
-	CMaterialGridModel *gridModel() const { return m_Grid; }
 	CMultiSubPanel *multiSubPanel() const { return m_MultiSub; }
 
+	// --- materials
 	/// The material of the Material panel (top level or a sub-material); 0 when none.
 	TMaterialId editedMaterial() const { return m_Edited; }
-	/// Selects a material of the shown model: a sub-material selects its Multi/Sub-Object in the
-	/// grid and its slot. False for an unknown id.
+	/// The material selected in the Materials panel (a Multi/Sub-Object, or a slot of its own); 0 when none.
+	TMaterialId selectedMaterial() const { return m_Selected; }
+	/// Selects a material of the shown model in the Materials panel (every place it is listed): the
+	/// Material panel shows it (a Multi/Sub-Object its first slot), the Scene panel marks the nodes that
+	/// use it, the selection of nodes stays. False for an unknown id.
 	bool selectMaterial(TMaterialId id);
-	/// The first material of this name (top level first, then the sub-materials); 0 when none.
+	/// The first material of this name (top level first, then the sub-materials, then the others); 0 when
+	/// none.
 	TMaterialId findMaterial(const QString &name) const;
 
+	// --- nodes
+	/// Selects nodes (the view flashes them, the current material follows), as the Scene panel does.
+	void selectNodes(const std::vector<quint32> &nodes, TMaterialId material = 0);
+	/// A click in the view at a pixel (device pixels): the node and the sub-material of the face; with
+	/// toggle (Ctrl) the node joins or leaves the selection; empty space clears it.
+	void clickView(const QPoint &pixel, bool toggle);
+	/// Frames the selected nodes in the view (View > Frame Selection); false with the reason.
+	bool frameSelection(QString *error = nullptr);
+	/// Shows or hides nodes in the view (the editor's own state, never saved).
+	void setNodesShown(const std::vector<quint32> &nodes, bool shown);
+	bool isNodeShown(quint32 node) const;
+
+	// --- assignment
+	/// The material Assign to Selection gives: the one selected in the Materials panel, else the current one.
+	TMaterialId assignableMaterial() const;
+	/// Whether the selected nodes take the material (0: none, Remove Material); false with the reason
+	/// (the answers are kept while the selection, the material and the assignments stay).
+	bool canAssignToSelection(TMaterialId material, QString &reason) const;
+	bool assignToSelection(TMaterialId material, QString *error = nullptr);
+	/// A material dropped on a node (a primitive of it; -1: the node).
+	bool assignTo(quint32 node, int primitive, TMaterialId material, QString *error = nullptr);
+	/// The material a drag carries (CMaterialsPanel's mime data); 0 for another drag.
+	TMaterialId draggedMaterial(const QMimeData *data) const;
+
+	// --- files
 	bool saveActive(QString &error);
-	bool saveAll(QString &error);
 	bool revertActive(QString &error);
 	bool overwriteActive(QString &error);
 	/// Where the shown model keeps its NeL data, as its selector in the Material panel chooses: one undo
 	/// step of the model, and the default of the next glTF that holds none (the settings).
 	bool chooseStorage(bool inFile, QString &error);
-	/// The unsaved models.
+	/// The scene's file when it has unsaved edits.
 	QStringList dirtyFiles() const;
 
 	void setCloseQuestion(const TCloseQuestion &question) { m_CloseQuestion = question; }
@@ -124,6 +213,8 @@ public:
 	/// The folder of the thumbnail cache of the Select Texture dialog; null (the default) is the
 	/// per-user NeL application directory's 'cache/thumbnails/' (the tests give a scratch folder).
 	void setThumbnailFolder(const QString &folder);
+	/// The thumbnails are the project's: the cache is made again for another project.
+	void forgetThumbnails();
 	/// Called with the Select Texture dialog once it runs (the tests drive the real dialog from there).
 	void setTextureDialogObserver(const std::function<void(NLMTLUI::CTextureSelectDialog &)> &observer) { m_DialogObserver = observer; }
 
@@ -131,42 +222,98 @@ public:
 	bool chooseTexture(QWidget *parent, const QString &title, const QString &currentFile, QString &chosen) override;
 	void showInFolder(const QString &file) override;
 
+signals:
+	/// The scene's file, its state or its detail changed.
+	void sceneChanged();
+
 private:
-	void onModelActivated(const QString &path);
+	void setSceneState(TSceneState state, const QString &detail);
 	void onLoadStarted(const QString &path);
 	void onLoadProgress(const QString &path, const QString &message);
 	void onLoadFinished(const QString &path);
 	void onLoadFailed(const QString &path, const QString &reason);
+	void onDocumentClosed(const QString &path);
 	void adopt(IEditorDocument *document);
 	void activate(IEditorDocument *document);
 	void onGridSelected(TMaterialId id);
 	void onSubMaterialSelected(TMaterialId id, int slot);
 	void setEdited(TMaterialId id);
-	void onViewClicked(const QPoint &pixel);
+	void onTreeSelected(const std::vector<quint32> &nodes);
+	void onSceneSelectionChanged();
+	void onCurrentMaterialChanged(TMaterialId id);
+	void onAssignmentChanged();
+	void onViewClicked(const QPoint &pixel, Qt::KeyboardModifiers modifiers);
+	/// The view's nodes of the selected nodes (a LOD with the shape of its node).
+	QVector<quint32> selectedViewNodes() const;
 	void updateDirty(IEditorDocument *document);
 	void updateActions();
+	/// Assign to Selection and Remove Material, enabled per the document's answers.
+	void updateAssignActions();
+	void forgetAssignChecks();
 	void updateDiskBar();
 	/// The NeL data selector of the Material panel, for the shown model.
 	void updateStorage();
+	/// The information line of the LightMap materials follows the Lightmaps switch.
+	void updateViewLightmaps();
 	/// What the last save of a document said besides its result (IEditorDocument::saveNotes), in the
 	/// status line; the Material panel follows saveNotesChanged.
 	void showSaveNotes(IEditorDocument *document);
 	void onWindowActivated();
 	void onDriverReady();
 	bool saveDocument(IEditorDocument *document, QString &error);
+	/// What the question about the unsaved edits of the scene answers (or the endpoint's choice).
+	bool settleUnsavedEdits(TUnsavedEdits unsaved, QString *error);
+	bool sameFile(const QString &a, const QString &b) const;
+	// a drag over the view
+	bool viewDropAt(const QPoint &pixel, const QMimeData *data, bool drop);
+	void endViewDrag();
 
 	CMainWindow *m_Window;
 	IDocumentSession *m_Session;
 	CEditorSettings *m_Settings;
+	IProjectResolver *m_Projects = nullptr;
 	CSampleCache *m_Samples;
-	CMaterialGridModel *m_Grid;
 	CMultiSubPanel *m_MultiSub;
 	CSceneBinding *m_Scene;
 	CLightmapPreview *m_Lightmaps;
 	QPointer<IEditorDocument> m_Active;
-	QString m_Wanted;
+
+	QString m_ScenePath;
+	TSceneState m_SceneState = SceneNone;
+	QString m_SceneDetail;
+
 	TMaterialId m_Edited = 0;
+	TMaterialId m_Selected = 0;
+	/// The window follows a change it made itself (no echo back to the document).
 	bool m_Selecting = false;
+	bool m_FollowingSelection = false;
+	/// The selection of nodes comes from the tree (it is not set into the tree again).
+	bool m_SelectingInTree = false;
+
+	/// The answers of the document for the selection, kept until it, the material or an assignment
+	/// changes.
+	struct SAssignCheck
+	{
+		bool Known = false;
+		TMaterialId Material = 0;
+		bool Allowed = false;
+		QString Reason;
+	};
+	mutable SAssignCheck m_AssignCheck;
+	mutable SAssignCheck m_RemoveCheck;
+
+	// the drag of a material over the view: the node under the cursor, highlighted
+	quint32 m_DropViewNode = 0;
+	std::vector<quint32> m_DropPick;
+	uint m_DropPickWidth = 0;
+	uint m_DropPickHeight = 0;
+	struct SPickPlace
+	{
+		quint32 ViewNode = 0;
+		uint Index = 0;
+	};
+	std::vector<SPickPlace> m_DropPlaces;
+
 	ITextureChooser *m_Chooser;
 	TCloseQuestion m_CloseQuestion;
 	TRevertQuestion m_RevertQuestion;

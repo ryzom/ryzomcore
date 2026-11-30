@@ -1,8 +1,8 @@
 /**
  * \file main_window.cpp
- * \brief The main window of the NeL Material Editor, laid out as the sketch: Browse, Models and
- * Materials on the left, the view and the Multi/Sub-Object panel in the centre, the Material panel
- * on the right.
+ * \brief The main window of the NeL Material Editor: the Scene panel above the Materials panel on the
+ * left, the view and the Multi/Sub-Object panel in the centre, the Material panel on the right; one
+ * scene open at a time.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -34,39 +34,42 @@
 #include <QColorDialog>
 #include <QComboBox>
 #include <QDir>
+#include <QDragEnterEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
-#include <QItemSelectionModel>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
-#include <QListView>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QPainter>
+#include <QPushButton>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QToolBar>
 #include <QToolButton>
-#include <QTreeView>
 #include <QUndoGroup>
+#include <QUrl>
+#include <QVBoxLayout>
 
 #include "ui/main_window.h"
 #include "editor_settings.h"
 #include "icons.h"
 #include "theme.h"
-#include "ui/folder_tree_model.h"
 #include "ui/lighting_controller.h"
 #include "ui/lighting_panel.h"
 #include "viewport/lightmap_preview.h"
-#include "ui/material_list_model.h"
 #include "ui/material_panel.h"
 #include "ui/materials_panel.h"
 #include "ui/model_formats.h"
-#include "ui/model_list_model.h"
 #include "ui/panel_frame.h"
+#include "ui/scene_panel.h"
 #include "ui/session_controller.h"
 #include "viewport/scene_binding.h"
 #include "viewport/viewport_widget.h"
@@ -76,17 +79,21 @@
 
 namespace {
 
-/// The names the splitter sizes are saved under.
+/// The names the splitter sizes are saved under ("left" held Browse, Models and Materials before: the
+/// settings drop it, CEditorSettings::dropObsolete).
 const char *s_ColumnsName = "columns";
-const char *s_LeftName = "left";
+const char *s_LeftName = "sceneMaterials";
 const char *s_CentreName = "centre";
 
-/// Proportions of the sketch, in percent.
+/// Proportions of the default layout, in percent.
 const int s_LeftColumn = 25;
 const int s_RightColumn = 30;
 
 /// View > Lighting > File Lights lists this many lights of a file; the panel lists them all.
 const int s_FileLightsInMenu = 40;
+
+/// The entries of the start page's list of recent files.
+const int s_RecentOnStartPage = 6;
 
 QColor toQColor(const NLMISC::CRGBA &colour)
 {
@@ -116,6 +123,7 @@ CMainWindow::CMainWindow(CEditorSettings *settings, TViewportDriver driver, QWid
 	setObjectName("mainWindow");
 	setWindowTitle("NeL Material Editor");
 	setWindowIcon(Icons::app());
+	setAcceptDrops(true);
 
 	m_UndoGroup = new QUndoGroup(this);
 	qApp->installEventFilter(this);
@@ -127,13 +135,12 @@ CMainWindow::CMainWindow(CEditorSettings *settings, TViewportDriver driver, QWid
 	createToolBar();
 	createStatusBar();
 
-	// until a model is loaded the view shows a sphere, so it is never empty
-	m_Viewport->core().setTestObjectVisible(true);
 	applyViewportOptions(m_Settings->viewportOptions());
 
 	const QByteArray geometry = m_Settings->windowGeometry();
 	if (geometry.isEmpty() || !restoreGeometry(geometry))
 		resize(1280, 800);
+	updateSceneView();
 }
 
 CMainWindow::~CMainWindow()
@@ -150,7 +157,11 @@ void CMainWindow::setSession(IDocumentSession *session)
 	// the lights of the shown model are the File set of the lighting
 	m_Lighting->setDocument(m_Controller ? m_Controller->activeDocument() : nullptr);
 	if (m_Controller)
+	{
 		connect(m_Controller->scene(), &CSceneBinding::documentShown, m_Lighting, &CLightingController::setDocument);
+		connect(m_Controller, &CSessionController::sceneChanged, this, &CMainWindow::updateSceneView);
+	}
+	updateSceneView();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -158,20 +169,32 @@ void CMainWindow::setSession(IDocumentSession *session)
 
 void CMainWindow::createActions()
 {
+	m_OpenAction = new QAction(Icons::open(), "&Open...", this);
+	m_OpenAction->setObjectName("openAction");
+	m_OpenAction->setShortcut(QKeySequence::Open);
+	m_OpenAction->setToolTip("Open a .max file or a model (glTF, FBX, OBJ...): it replaces the scene that is open; its project is found from it");
+	connect(m_OpenAction, &QAction::triggered, this, &CMainWindow::showOpenDialog);
+
+	m_CloseSceneAction = new QAction(Icons::closeScene(), "&Close Scene", this);
+	m_CloseSceneAction->setObjectName("closeSceneAction");
+	m_CloseSceneAction->setShortcut(QKeySequence::Close);
+	m_CloseSceneAction->setEnabled(false);
+	connect(m_CloseSceneAction, &QAction::triggered, this, [this]() {
+		QString error;
+		if (m_Controller && !m_Controller->closeScene(CSessionController::UnsavedAsk, &error) && !error.isEmpty())
+			showError(error);
+	});
+
 	m_SaveAction = new QAction(Icons::save(), "&Save", this);
+	m_SaveAction->setObjectName("saveAction");
 	m_SaveAction->setShortcut(QKeySequence::Save);
-	m_SaveAction->setToolTip("Save the materials of the open model (no model is open)");
+	m_SaveAction->setToolTip("Save the materials of the scene (no scene is open)");
 	m_SaveAction->setEnabled(false);
 	connect(m_SaveAction, &QAction::triggered, this, &CMainWindow::saveRequested);
 
-	m_SaveAllAction = new QAction(Icons::saveAll(), "Save A&ll", this);
-	m_SaveAllAction->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S));
-	m_SaveAllAction->setToolTip("No model has unsaved edits");
-	m_SaveAllAction->setEnabled(false);
-	connect(m_SaveAllAction, &QAction::triggered, this, &CMainWindow::saveAllRequested);
-
-	m_RevertAction = new QAction(Icons::revert(), "&Revert", this);
-	m_RevertAction->setToolTip("Load the open model again from disk, dropping its edits (no model is open)");
+	m_RevertAction = new QAction(Icons::revert(), "&Revert to Saved", this);
+	m_RevertAction->setObjectName("revertAction");
+	m_RevertAction->setToolTip("Load the scene again from disk, dropping its edits (no scene is open)");
 	m_RevertAction->setEnabled(false);
 	connect(m_RevertAction, &QAction::triggered, this, &CMainWindow::revertRequested);
 
@@ -180,30 +203,58 @@ void CMainWindow::createActions()
 	connect(m_ExitAction, &QAction::triggered, this, &QWidget::close);
 
 	m_UndoAction = m_UndoGroup->createUndoAction(this, "&Undo");
+	m_UndoAction->setObjectName("undoAction");
 	m_UndoAction->setIcon(Icons::undo());
 	m_UndoAction->setShortcut(QKeySequence::Undo);
 	m_RedoAction = m_UndoGroup->createRedoAction(this, "&Redo");
+	m_RedoAction->setObjectName("redoAction");
 	m_RedoAction->setIcon(Icons::redo());
 	m_RedoAction->setShortcut(QKeySequence::Redo);
 
+	m_AssignAction = new QAction(Icons::assign(), "&Assign to Selection", this);
+	m_AssignAction->setObjectName("assignAction");
+	m_AssignAction->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_A));
+	m_AssignAction->setEnabled(false);
+	m_RemoveMaterialAction = new QAction(Icons::removeMaterial(), "Re&move Material", this);
+	m_RemoveMaterialAction->setObjectName("removeMaterialAction");
+	m_RemoveMaterialAction->setEnabled(false);
+
 	// the view keys work in the view (as in the Zone Painter); the menu shows them
 	m_FrameAction = new QAction(Icons::frame(), "&Frame All\tZ", this);
-	m_FrameAction->setToolTip("Frame the whole model (Z in the view)");
+	m_FrameAction->setObjectName("frameAllAction");
+	m_FrameAction->setToolTip("Frame the whole scene (Z in the view)");
 	connect(m_FrameAction, &QAction::triggered, this, [this]() { m_Viewport->frameAll(); });
+	m_FrameSelectionAction = new QAction(Icons::frameSelection(), "Frame &Selection", this);
+	m_FrameSelectionAction->setObjectName("frameSelectionAction");
+	m_FrameSelectionAction->setShortcut(QKeySequence(Qt::Key_F));
+	m_FrameSelectionAction->setToolTip("Frame the selected nodes (F in the view)");
 	m_ViewUndoAction = new QAction("&Previous View\tShift+Z", this);
 	connect(m_ViewUndoAction, &QAction::triggered, this, [this]() { m_Viewport->core().navigation().viewUndo(); });
 	m_ViewRedoAction = new QAction("&Next View\tShift+Y", this);
 	connect(m_ViewRedoAction, &QAction::triggered, this, [this]() { m_Viewport->core().navigation().viewRedo(); });
 
+	m_GridAction = new QAction(Icons::grid(), "&Grid", this);
+	m_GridAction->setObjectName("gridAction");
+	m_GridAction->setCheckable(true);
+	m_GridAction->setShortcut(QKeySequence(Qt::Key_G));
+	m_GridAction->setToolTip("The grid in the plane z = 0 (G in the view)");
+	connect(m_GridAction, &QAction::triggered, this, [this](bool on) {
+		SViewportOptions options = m_ViewportOptions;
+		options.Grid = on;
+		applyViewportOptions(options);
+	});
+
 	m_PlayAction = new QAction(Icons::play(), "&Play Animation", this);
+	m_PlayAction->setObjectName("playAction");
 	m_PlayAction->setCheckable(true);
 	m_PlayAction->setEnabled(false);
 	m_PlayAction->setToolTip("The model has no animation to play");
 
 	m_HighlightAction = new QAction("&Highlight Selection", this);
+	m_HighlightAction->setObjectName("highlightAction");
 	m_HighlightAction->setCheckable(true);
 	m_HighlightAction->setChecked(true);
-	m_HighlightAction->setToolTip("The selected material flashes in the view when the selection changes");
+	m_HighlightAction->setToolTip("The selected nodes, or the selected material, flash in the view when the selection changes");
 
 	m_BackgroundAction = new QAction(Icons::background(), "&Background Color...", this);
 	m_BackgroundAction->setToolTip("Background color of the view");
@@ -247,66 +298,45 @@ void CMainWindow::createActions()
 
 void CMainWindow::createPanels()
 {
-	// left: Browse, Models, Materials
-	m_FolderModel = new CFolderTreeModel(this);
-	m_BrowseView = new QTreeView();
-	m_BrowseView->setObjectName("browseView");
-	m_BrowseView->setModel(m_FolderModel);
-	m_BrowseView->setHeaderHidden(true);
-	m_BrowseView->setUniformRowHeights(true);
-	m_BrowseView->setEditTriggers(QAbstractItemView::NoEditTriggers);
-	m_BrowseView->setSelectionMode(QAbstractItemView::SingleSelection);
-	m_BrowseView->setFrameShape(QFrame::NoFrame);
-	m_BrowseMessage = new QLabel();
-	m_BrowseMessage->setObjectName("browseMessage");
-	m_BrowseMessage->setWordWrap(true);
-	m_BrowseMessage->setAlignment(Qt::AlignLeft | Qt::AlignTop);
-	m_BrowseMessage->setTextInteractionFlags(Qt::TextSelectableByMouse);
-	m_BrowseMessage->setMargin(8);
-	m_BrowseStack = new QStackedWidget();
-	m_BrowseStack->addWidget(m_BrowseView);
-	m_BrowseStack->addWidget(m_BrowseMessage);
-	CPanelFrame *browse = new CPanelFrame("Browse", m_BrowseStack);
-	browse->setObjectName("browsePanel");
+	// left: what is in the scene, above the materials of the scene
+	m_ScenePanel = new CScenePanel(m_Settings);
+	m_ScenePanel->setContextActions(QList<QAction *>() << m_AssignAction << m_RemoveMaterialAction << nullptr << m_FrameSelectionAction);
+	CPanelFrame *scene = new CPanelFrame("Scene", m_ScenePanel);
+	scene->setObjectName("scenePanel");
 
-	m_ModelList = new CModelListModel(this);
-	m_ModelsView = new QListView();
-	m_ModelsView->setObjectName("modelsView");
-	m_ModelsView->setModel(m_ModelList);
-	m_ModelsView->setEditTriggers(QAbstractItemView::NoEditTriggers);
-	m_ModelsView->setSelectionMode(QAbstractItemView::SingleSelection);
-	m_ModelsView->setUniformItemSizes(true);
-	m_ModelsView->setFrameShape(QFrame::NoFrame);
-	CPanelFrame *models = new CPanelFrame("Models", m_ModelsView);
-	models->setObjectName("modelsPanel");
-
-	m_MaterialsPanel = new CMaterialsPanel();
-	m_PlaceholderMaterials = new CPlaceholderMaterialList(this);
-	m_MaterialsPanel->setModel(m_PlaceholderMaterials);
+	m_MaterialsPanel = new CMaterialsPanel(m_Settings);
+	m_MaterialsPanel->setActions(m_AssignAction, m_RemoveMaterialAction);
 	CPanelFrame *materials = new CPanelFrame("Materials", m_MaterialsPanel);
 	materials->setObjectName("materialsPanel");
 
 	m_Left = new QSplitter(Qt::Vertical);
 	m_Left->setObjectName("leftSplitter");
 	m_Left->setChildrenCollapsible(false);
-	m_Left->addWidget(browse);
-	m_Left->addWidget(models);
+	m_Left->addWidget(scene);
 	m_Left->addWidget(materials);
-	m_Left->setMinimumWidth(160);
+	m_Left->setMinimumWidth(180);
 
-	// centre: the view, the timeline strip, Multi/Sub-Object
+	// centre: the view (or the start page), the timeline strip, Multi/Sub-Object
 	m_Viewport = new CViewportWidget();
 	m_Viewport->setDriverChoice(m_ActiveDriver);
+	// F and G are keys of the view, as Z is: the tree, the sample grids and the fields keep their type-ahead
+	for (QAction *action : { m_FrameSelectionAction, m_GridAction })
+	{
+		action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+		m_Viewport->addAction(action);
+	}
 	m_ViewportMessage = new QLabel();
 	m_ViewportMessage->setObjectName("viewportMessage");
 	m_ViewportMessage->setWordWrap(true);
 	m_ViewportMessage->setAlignment(Qt::AlignCenter);
 	m_ViewportMessage->setTextInteractionFlags(Qt::TextSelectableByMouse);
 	m_ViewportMessage->setMargin(16);
+	createStartPage();
 	m_ViewportStack = new QStackedWidget();
 	m_ViewportStack->setObjectName("viewportArea");
 	m_ViewportStack->addWidget(m_Viewport);
 	m_ViewportStack->addWidget(m_ViewportMessage);
+	m_ViewportStack->addWidget(m_StartPage);
 	m_ViewportStack->setMinimumSize(200, 150);
 
 	m_TimelineFrame = new CPanelFrame("Timeline", nullptr);
@@ -329,7 +359,6 @@ void CMainWindow::createPanels()
 	// right: Material
 	m_RolloutStates.reset(new NLMTLUI::CSettingsRolloutStateStore(m_Settings->store()));
 	m_MaterialPanel = new CMaterialPanel(m_RolloutStates.get());
-	m_MaterialPanel->setActions(m_RevertAction, m_SaveAction);
 	m_MaterialFrame = new CPanelFrame("Material", m_MaterialPanel);
 	m_MaterialFrame->setObjectName("materialPanel");
 	m_MaterialFrame->setMinimumWidth(220);
@@ -346,41 +375,99 @@ void CMainWindow::createPanels()
 	m_Columns->setStretchFactor(2, 0);
 	setCentralWidget(m_Columns);
 
-	connect(m_BrowseView->selectionModel(), &QItemSelectionModel::currentChanged, this,
-	    [this](const QModelIndex &current) { onFolderChanged(current); });
-	connect(m_ModelsView->selectionModel(), &QItemSelectionModel::currentChanged, this,
-	    [this](const QModelIndex &current) { onModelChanged(current); });
-	// a click on the selected model asks for it again (it was closed, or it failed to open)
-	connect(m_ModelsView, &QListView::clicked, this, [this](const QModelIndex &index) {
-		if (index.row() == m_ModelsView->currentIndex().row())
-			onModelChanged(index);
-	});
-	connect(m_MaterialsPanel, &CMaterialsPanel::materialSelected, this, &CMainWindow::materialSelected);
 	connect(m_Viewport, &CViewportWidget::driverReady, this, &CMainWindow::onDriverReady);
 	connect(m_Viewport, &CViewportWidget::driverFailed, this, &CMainWindow::onDriverFailed);
+}
+
+void CMainWindow::createStartPage()
+{
+	// the centre of a window without a scene: what to do, what is being opened, or why it did not open
+	m_StartPage = new QWidget();
+	m_StartPage->setObjectName("startPage");
+	m_StartPage->setAutoFillBackground(true);
+	QPalette palette = m_StartPage->palette();
+	palette.setColor(QPalette::Window, palette.color(QPalette::Window).darker(112));
+	m_StartPage->setPalette(palette);
+	QVBoxLayout *layout = new QVBoxLayout(m_StartPage);
+	layout->setContentsMargins(32, 24, 32, 24);
+	layout->addStretch(2);
+	QLabel *icon = new QLabel(m_StartPage);
+	icon->setPixmap(Icons::app().pixmap(64, 64));
+	icon->setAlignment(Qt::AlignHCenter);
+	layout->addWidget(icon);
+	m_StartTitle = new QLabel(m_StartPage);
+	m_StartTitle->setObjectName("startTitle");
+	m_StartTitle->setAlignment(Qt::AlignHCenter);
+	QFont titleFont = m_StartTitle->font();
+	titleFont.setPointSizeF(titleFont.pointSizeF() * 1.5);
+	titleFont.setBold(true);
+	m_StartTitle->setFont(titleFont);
+	layout->addWidget(m_StartTitle);
+	m_StartText = new QLabel(m_StartPage);
+	m_StartText->setObjectName("startText");
+	m_StartText->setAlignment(Qt::AlignHCenter);
+	m_StartText->setWordWrap(true);
+	m_StartText->setTextInteractionFlags(Qt::TextSelectableByMouse);
+	m_StartText->setMaximumWidth(620);
+	QHBoxLayout *centred = new QHBoxLayout();
+	centred->addStretch(1);
+	centred->addWidget(m_StartText, 4);
+	centred->addStretch(1);
+	layout->addLayout(centred);
+	m_StartOpen = new QPushButton(Icons::open(), "Open...", m_StartPage);
+	m_StartOpen->setObjectName("startOpenButton");
+	m_StartOpen->setToolTip(m_OpenAction->toolTip());
+	connect(m_StartOpen, &QPushButton::clicked, this, &CMainWindow::showOpenDialog);
+	QHBoxLayout *buttons = new QHBoxLayout();
+	buttons->addStretch(1);
+	buttons->addWidget(m_StartOpen);
+	buttons->addStretch(1);
+	layout->addSpacing(8);
+	layout->addLayout(buttons);
+	m_StartRecent = new QLabel(m_StartPage);
+	m_StartRecent->setObjectName("startRecent");
+	m_StartRecent->setAlignment(Qt::AlignHCenter);
+	m_StartRecent->setTextFormat(Qt::RichText);
+	m_StartRecent->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
+	connect(m_StartRecent, &QLabel::linkActivated, this, [this](const QString &link) {
+		QString error;
+		if (!openFile(QUrl(link).toLocalFile(), error) && !error.isEmpty())
+			showError(error);
+	});
+	layout->addSpacing(8);
+	layout->addWidget(m_StartRecent);
+	layout->addStretch(3);
 }
 
 void CMainWindow::createMenus()
 {
 	QMenu *file = menuBar()->addMenu("&File");
-	file->addAction(m_SaveAction);
-	file->addAction(m_SaveAllAction);
-	file->addAction(m_RevertAction);
+	file->addAction(m_OpenAction);
+	m_RecentMenu = file->addMenu("Open &Recent");
+	m_RecentMenu->setObjectName("recentMenu");
+	connect(m_RecentMenu, &QMenu::aboutToShow, this, &CMainWindow::updateRecentMenu);
+	updateRecentMenu();
+	file->addAction(m_CloseSceneAction);
 	file->addSeparator();
-	m_RecentMenu = file->addMenu("Recent &Roots");
-	updateRecentRoots();
+	file->addAction(m_SaveAction);
+	file->addAction(m_RevertAction);
 	file->addSeparator();
 	file->addAction(m_ExitAction);
 
 	QMenu *edit = menuBar()->addMenu("&Edit");
 	edit->addAction(m_UndoAction);
 	edit->addAction(m_RedoAction);
+	edit->addSeparator();
+	edit->addAction(m_AssignAction);
+	edit->addAction(m_RemoveMaterialAction);
 
 	QMenu *view = menuBar()->addMenu("&View");
 	view->addAction(m_FrameAction);
+	view->addAction(m_FrameSelectionAction);
 	view->addAction(m_ViewUndoAction);
 	view->addAction(m_ViewRedoAction);
 	view->addSeparator();
+	view->addAction(m_GridAction);
 	view->addAction(m_HighlightAction);
 	view->addAction(m_PlayAction);
 	view->addSeparator();
@@ -403,14 +490,17 @@ void CMainWindow::createToolBar()
 	QToolBar *toolBar = addToolBar("Main");
 	toolBar->setObjectName("mainToolBar");
 	toolBar->setMovable(false);
+	toolBar->addAction(m_OpenAction);
+	toolBar->addSeparator();
 	toolBar->addAction(m_UndoAction);
 	toolBar->addAction(m_RedoAction);
 	toolBar->addSeparator();
 	toolBar->addAction(m_SaveAction);
-	toolBar->addAction(m_SaveAllAction);
 	toolBar->addAction(m_RevertAction);
 	toolBar->addSeparator();
 	toolBar->addAction(m_FrameAction);
+	toolBar->addAction(m_FrameSelectionAction);
+	toolBar->addAction(m_GridAction);
 	toolBar->addAction(m_BackgroundAction);
 	m_LightingButton = new QToolButton();
 	m_LightingButton->setObjectName("lightingButton");
@@ -483,8 +573,9 @@ void CMainWindow::applyDefaultSizes()
 {
 	const int width = qMax(m_Columns->width(), 1);
 	m_Columns->setSizes(percentages(width, QList<int>() << s_LeftColumn << (100 - s_LeftColumn - s_RightColumn) << s_RightColumn));
+	// the scene above the materials, the larger part to the scene
 	const int leftHeight = qMax(m_Left->height(), 1);
-	m_Left->setSizes(percentages(leftHeight, QList<int>() << 35 << 30 << 35));
+	m_Left->setSizes(percentages(leftHeight, QList<int>() << 55 << 45));
 	const int centreHeight = qMax(m_Centre->height(), 1);
 	m_Centre->setSizes(percentages(centreHeight, QList<int>() << 62 << 8 << 30));
 }
@@ -523,7 +614,7 @@ void CMainWindow::saveLayout()
 
 void CMainWindow::closeEvent(QCloseEvent *event)
 {
-	// one question for every model with unsaved edits
+	// the question about the unsaved edits of the scene
 	if (m_Controller && !m_Controller->confirmClose())
 	{
 		event->ignore();
@@ -592,13 +683,18 @@ void CMainWindow::setDocumentTitle(const QString &path, bool modified)
 
 void CMainWindow::updateTitle()
 {
+	// the scene and its folder in the project, then the program and the project
 	QString title = "NeL Material Editor";
-	if (m_Project.canBrowse())
-		title += " - " + QDir::toNativeSeparators(projectKey());
-	if (!m_DocumentPath.isEmpty())
+	if (m_Project.isValid())
+		title += " - " + QDir::toNativeSeparators(m_Project.root().isEmpty() ? m_Project.graphics() : m_Project.root());
+	const QString scene = !m_DocumentPath.isEmpty() ? m_DocumentPath : (m_Controller ? m_Controller->scenePath() : QString());
+	const bool loading = m_DocumentPath.isEmpty() && m_Controller && m_Controller->sceneState() == CSessionController::SceneLoading;
+	if (!m_DocumentPath.isEmpty() || loading)
 	{
-		const QString relative = m_Project.relativePath(m_DocumentPath);
-		title = QString("%1[*] - %2").arg(QDir::toNativeSeparators(relative.isEmpty() ? QFileInfo(m_DocumentPath).fileName() : relative), title);
+		const QString relative = m_Project.relativePath(QFileInfo(scene).absolutePath());
+		const QString folder = relative.isNull() ? QDir::toNativeSeparators(QFileInfo(scene).absolutePath()) : QDir::toNativeSeparators(relative);
+		const QString name = loading ? QString("Opening %1").arg(QFileInfo(scene).fileName()) : QFileInfo(scene).fileName() + "[*]";
+		title = folder.isEmpty() ? QString("%1 - %2").arg(name, title) : QString("%1 (%2) - %3").arg(name, folder, title);
 	}
 	setWindowTitle(title);
 	setWindowModified(!m_DocumentPath.isEmpty() && m_DocumentModified);
@@ -636,166 +732,234 @@ bool CMainWindow::isTimelineVisible() const
 	return !m_TimelineFrame->isHidden();
 }
 
-void CMainWindow::setModelState(const QString &path, int state, const QString &detail)
-{
-	m_ModelList->setFileState(path, (TModelState)state, detail);
-}
-
 // ---------------------------------------------------------------------------------------------
-// Project and selection
-
-QString CMainWindow::projectKey() const
-{
-	return m_Project.root().isEmpty() ? m_Project.graphics() : m_Project.root();
-}
+// The project and the scene
 
 void CMainWindow::setProject(const CProject &project)
 {
+	const bool changed = !project.sameAs(m_Project) || project.isValid() != m_Project.isValid();
 	m_Project = project;
-	if (!project.canBrowse())
-	{
-		m_FolderModel->setRootFolder(QString(), QString());
-		m_ModelList->setFolder(QString());
-		m_BrowseMessage->setText(project.problem());
-		m_BrowseStack->setCurrentWidget(m_BrowseMessage);
-		updateTitle();
-		showError(project.problem());
-		emit projectChanged();
-		return;
-	}
-
-	m_BrowseStack->setCurrentWidget(m_BrowseView);
-	m_FolderModel->setRootFolder(project.graphics(), QFileInfo(project.graphics()).fileName());
-	m_BrowseView->expand(m_FolderModel->index(0, 0));
-	if (!project.root().isEmpty())
-	{
-		m_Settings->addRecentRoot(project.root());
-		updateRecentRoots();
-	}
+	m_MaterialPanel->setPathBase(project.root(), project.graphics());
 	updateTitle();
-	const QString last = m_Settings->lastFolder(projectKey());
-	if (last.isEmpty() || !selectFolder(last))
-		selectFolder(project.graphics());
-	if (project.root().isEmpty())
-		showHint(QString("Graphics folder %1 (no project root)").arg(QDir::toNativeSeparators(project.graphics())));
-	else
-		showHint(QString("Project %1").arg(QDir::toNativeSeparators(project.root())));
+	if (!changed)
+		return;
+	if (project.isValid())
+		showHint(project.root().isEmpty() ? QString("Graphics folder %1 (no project root)").arg(QDir::toNativeSeparators(project.graphics()))
+		                                  : QString("Project %1").arg(QDir::toNativeSeparators(project.root())),
+		    8000);
 	emit projectChanged();
 }
 
-bool CMainWindow::selectFolder(const QString &folder)
+QString CMainWindow::openFilter()
 {
-	const QModelIndex index = m_FolderModel->indexOf(folder);
-	if (!index.isValid())
-		return false;
-	m_BrowseView->setCurrentIndex(index);
-	m_BrowseView->scrollTo(index);
-	return true;
+	QStringList patterns;
+	for (const QString &extension : modelFileExtensions())
+		patterns << "*." + extension;
+	QStringList others;
+	for (const QString &extension : modelFileExtensions())
+	{
+		if (extension != "max")
+			others << "*." + extension;
+	}
+	return QString("Scenes and models (%1);;.max scenes (*.max);;glTF models (*.gltf *.glb);;Other models (%2)").arg(patterns.join(' '), others.join(' '));
 }
 
-bool CMainWindow::selectModel(const QString &fileName)
+QString CMainWindow::openDialogFolder() const
 {
-	const int row = m_ModelList->rowOfName(fileName);
-	if (row < 0)
-		return false;
-	// the selected model asked for again opens again (it was closed, or it failed)
-	if (m_ModelsView->currentIndex().row() == row)
-		onModelChanged(m_ModelList->index(row));
+	const QString scene = m_Controller ? m_Controller->scenePath() : QString();
+	if (!scene.isEmpty() && QFileInfo(QFileInfo(scene).absolutePath()).isDir())
+		return QFileInfo(scene).absolutePath();
+	const QString last = m_Settings->openFolder();
+	if (!last.isEmpty() && QFileInfo(last).isDir())
+		return last;
+	if (m_Project.isValid())
+		return m_Project.graphics();
+	return QDir::currentPath();
+}
+
+void CMainWindow::showOpenDialog()
+{
+	const QString folder = openDialogFolder();
+	QString chosen;
+	if (m_FileChooser)
+	{
+		chosen = m_FileChooser(this, folder, openFilter());
+	}
 	else
-		m_ModelsView->setCurrentIndex(m_ModelList->index(row));
-	return true;
-}
-
-QString CMainWindow::currentFolder() const
-{
-	return m_ModelList->folder();
-}
-
-QString CMainWindow::currentModel() const
-{
-	return m_ModelList->pathAt(m_ModelsView->currentIndex().row());
-}
-
-bool CMainWindow::openPath(const QString &path, QString &error)
-{
-	if (!m_Project.canBrowse())
 	{
-		error = QString("'%1' cannot be opened: %2").arg(path, m_Project.problem());
-		return false;
+		QFileDialog dialog(this, "Open a Scene", folder, openFilter());
+		dialog.setObjectName("openDialog");
+		dialog.setFileMode(QFileDialog::ExistingFile);
+		dialog.setAcceptMode(QFileDialog::AcceptOpen);
+		if (dialog.exec() == QDialog::Accepted && !dialog.selectedFiles().isEmpty())
+			chosen = dialog.selectedFiles().first();
 	}
-	const QFileInfo info(path);
-	if (!info.exists())
-	{
-		error = QString("'%1' does not exist.").arg(QDir::toNativeSeparators(path));
-		return false;
-	}
-	const QString absolute = CProject::normalisePath(info.absoluteFilePath());
-	if (!m_Project.containsPath(absolute))
-	{
-		error = QString("'%1' is outside the graphics folder '%2': the editor works in the graphics folder only.")
-		            .arg(QDir::toNativeSeparators(absolute), QDir::toNativeSeparators(m_Project.graphics()));
-		return false;
-	}
-	if (info.isDir())
-	{
-		if (!selectFolder(absolute))
-		{
-			error = QString("The folder '%1' is not shown in Browse (folders whose name starts with a dot are left out).")
-			            .arg(QDir::toNativeSeparators(absolute));
-			return false;
-		}
-		return true;
-	}
-	if (!isModelFileName(info.fileName()))
-	{
-		error = QString("'%1' is not a model file: the editor opens %2 files.")
-		            .arg(QDir::toNativeSeparators(absolute), modelFileExtensions().join(", "));
-		return false;
-	}
-	if (!selectFolder(CProject::normalisePath(info.absolutePath())) || !selectModel(info.fileName()))
-	{
-		error = QString("'%1' is not shown in Models (it lies in a folder whose name starts with a dot).").arg(QDir::toNativeSeparators(absolute));
-		return false;
-	}
-	return true;
-}
-
-void CMainWindow::onFolderChanged(const QModelIndex &current)
-{
-	const QString folder = m_FolderModel->pathOf(current);
-	m_ModelList->setFolder(folder);
-	if (!folder.isEmpty())
-	{
-		m_Settings->setLastFolder(projectKey(), folder);
-		emit folderActivated(folder);
-	}
-}
-
-void CMainWindow::onModelChanged(const QModelIndex &current)
-{
-	const QString path = m_ModelList->pathAt(current.row());
-	if (path.isEmpty())
+	if (chosen.isEmpty())
 		return;
-	const QString relative = m_Project.relativePath(path);
-	showHint(QDir::toNativeSeparators(relative.isEmpty() ? path : relative));
-	emit modelActivated(path);
+	m_Settings->setOpenFolder(QFileInfo(chosen).absolutePath());
+	QString error;
+	if (!openFile(chosen, error) && !error.isEmpty())
+		showError(error);
 }
 
-void CMainWindow::updateRecentRoots()
+bool CMainWindow::openFile(const QString &path, QString &error)
+{
+	if (!m_Controller)
+	{
+		error = "The window has no session to open files in.";
+		return false;
+	}
+	const QString absolute = QFileInfo(path).absoluteFilePath();
+	if (!m_Controller->openScene(absolute, CSessionController::UnsavedAsk, &error))
+	{
+		if (!error.isEmpty())
+		{
+			showError(error);
+			// the start page says it too when no scene is shown
+			if (!m_Controller->activeDocument())
+			{
+				m_StartTitle->setText(QString("%1 is not opened").arg(QFileInfo(absolute).fileName()));
+				m_StartText->setText(error);
+			}
+		}
+		return false;
+	}
+	showHint(QString("Opening %1...").arg(QDir::toNativeSeparators(absolute)));
+	return true;
+}
+
+void CMainWindow::addRecentFile(const QString &path)
+{
+	m_Settings->addRecentFile(QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath()));
+	updateRecentMenu();
+}
+
+void CMainWindow::updateRecentMenu()
 {
 	m_RecentMenu->clear();
-	const QStringList roots = m_Settings->recentRoots();
-	if (roots.isEmpty())
+	const QStringList files = m_Settings->recentFiles();
+	if (files.isEmpty())
 	{
-		QAction *none = m_RecentMenu->addAction("No project opened yet");
+		QAction *none = m_RecentMenu->addAction("No file opened yet");
 		none->setEnabled(false);
+	}
+	int number = 0;
+	QStringList links;
+	for (const QString &file : files)
+	{
+		++number;
+		const bool exists = QFileInfo(file).isFile();
+		QString text = QDir::toNativeSeparators(file);
+		text = m_RecentMenu->fontMetrics().elidedText(text, Qt::ElideMiddle, 520).replace('&', "&&");
+		if (number < 10)
+			text = QString("&%1 %2").arg(number).arg(text);
+		QAction *action = m_RecentMenu->addAction(exists ? text : QString("%1 (not found)").arg(text));
+		action->setToolTip(exists ? QDir::toNativeSeparators(file) : QString("%1 does not exist any more").arg(QDir::toNativeSeparators(file)));
+		action->setStatusTip(action->toolTip());
+		action->setEnabled(exists);
+		action->setData(file);
+		connect(action, &QAction::triggered, this, [this, file]() {
+			QString error;
+			if (!openFile(file, error) && !error.isEmpty())
+				showError(error);
+		});
+		if (exists && links.size() < s_RecentOnStartPage)
+			links << QString("<a href=\"%1\">%2</a>").arg(QUrl::fromLocalFile(file).toString().toHtmlEscaped(), QFileInfo(file).fileName().toHtmlEscaped());
+	}
+	if (!files.isEmpty())
+	{
+		m_RecentMenu->addSeparator();
+		connect(m_RecentMenu->addAction("&Clear Recent Files"), &QAction::triggered, this, [this]() {
+			m_Settings->clearRecentFiles();
+			updateRecentMenu();
+		});
+	}
+	m_RecentMenu->setToolTipsVisible(true);
+	m_StartRecent->setText(links.isEmpty() ? QString() : QString("Recent: %1").arg(links.join(" &nbsp; ")));
+	m_StartRecent->setVisible(!links.isEmpty());
+}
+
+void CMainWindow::updateSceneView()
+{
+	const CSessionController::TSceneState state = m_Controller ? m_Controller->sceneState() : CSessionController::SceneNone;
+	const bool open = state == CSessionController::SceneOpen && m_Controller->activeDocument();
+	if (open)
+	{
+		m_ViewportStack->setCurrentWidget(m_DriverFailed ? (QWidget *)m_ViewportMessage : (QWidget *)m_Viewport);
+	}
+	else
+	{
+		// the view makes its driver when it is first shown: it stays until the driver came (or failed)
+		if (m_Viewport->isReady() || m_DriverFailed)
+			m_ViewportStack->setCurrentWidget(m_StartPage);
+		const QString scene = m_Controller ? m_Controller->scenePath() : QString();
+		const QString name = QFileInfo(scene).fileName();
+		if (state == CSessionController::SceneLoading)
+		{
+			m_StartTitle->setText(QString("Opening %1").arg(name));
+			m_StartText->setText(QString("%1\n%2").arg(QDir::toNativeSeparators(scene), m_Controller->sceneDetail()));
+		}
+		else if (state == CSessionController::SceneFailed)
+		{
+			m_StartTitle->setText(QString("%1 did not open").arg(name));
+			m_StartText->setText(m_Controller->sceneDetail());
+		}
+		else
+		{
+			m_StartTitle->setText("No scene is open");
+			m_StartText->setText("Open a .max file or a model (glTF, GLB, FBX, OBJ, ...) with File > Open (Ctrl+O) or File > Open Recent, or drop "
+			                     "it on the window. The project is found from the file: the folder above it that holds '.nel'.");
+		}
+		m_ScenePanel->setEmptyText(state == CSessionController::SceneLoading ? QString("Opening %1...").arg(name)
+		                                                                     : QString("No scene is open. File > Open opens a .max file or a model; its nodes are listed here."));
+	}
+	m_StartOpen->setEnabled(state != CSessionController::SceneLoading);
+	updateTitle();
+}
+
+QString CMainWindow::droppedFile(const QMimeData *data)
+{
+	if (!data || !data->hasUrls() || data->urls().size() != 1)
+		return QString();
+	const QUrl url = data->urls().first();
+	if (!url.isLocalFile())
+		return QString();
+	const QString file = url.toLocalFile();
+	return isModelFileName(QFileInfo(file).fileName()) ? file : QString();
+}
+
+void CMainWindow::dragEnterEvent(QDragEnterEvent *event)
+{
+	if (!droppedFile(event->mimeData()).isEmpty())
+		event->acceptProposedAction();
+	else
+		event->ignore();
+}
+
+void CMainWindow::dragMoveEvent(QDragMoveEvent *event)
+{
+	if (!droppedFile(event->mimeData()).isEmpty())
+		event->acceptProposedAction();
+	else
+		event->ignore();
+}
+
+void CMainWindow::dropEvent(QDropEvent *event)
+{
+	const QString file = droppedFile(event->mimeData());
+	if (file.isEmpty())
+	{
+		event->ignore();
 		return;
 	}
-	for (const QString &root : roots)
-	{
-		QAction *action = m_RecentMenu->addAction(QDir::toNativeSeparators(root));
-		connect(action, &QAction::triggered, this, [this, root]() { emit projectRequested(root); });
-	}
+	event->acceptProposedAction();
+	// the drop ends first: the question about unsaved edits is not asked inside it
+	const std::function<void()> open = [this, file]() {
+		QString error;
+		if (!openFile(file, error) && !error.isEmpty())
+			showError(error);
+	};
+	QMetaObject::invokeMethod(this, open, Qt::QueuedConnection);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -803,14 +967,16 @@ void CMainWindow::updateRecentRoots()
 
 void CMainWindow::onDriverReady()
 {
-	m_ViewportStack->setCurrentWidget(m_Viewport);
+	m_DriverFailed = false;
+	updateSceneView();
 	showHint(QString("%1 view ready").arg(viewportDriverLabel(m_ActiveDriver)));
 }
 
 void CMainWindow::onDriverFailed(const QString &message)
 {
+	m_DriverFailed = true;
 	m_ViewportMessage->setText(message);
-	m_ViewportStack->setCurrentWidget(m_ViewportMessage);
+	updateSceneView();
 	// a platform without native windows (the offscreen one of the tests) is a fact, not a fault
 	if (CViewportWidget::nativePlatform())
 		showError(message);
@@ -822,6 +988,7 @@ void CMainWindow::applyViewportOptions(const SViewportOptions &options)
 {
 	m_ViewportOptions = options;
 	m_Viewport->setOptions(options);
+	m_GridAction->setChecked(options.Grid);
 	if (m_Settings->viewportOptions() != options)
 		m_Settings->setViewportOptions(options);
 }
@@ -965,10 +1132,13 @@ void CMainWindow::updateLightingMenu()
 void CMainWindow::showAbout()
 {
 	QMessageBox::about(this, "About NeL Material Editor",
-	    QString("<b>NeL Material Editor</b><p>Edits the NeL materials of the models in the graphics folder of a Ryzom Core project. "
-	            "A .max file keeps them in itself: a save writes the edited NeL Materials into the .max file. A glTF model keeps them in "
-	            "its own file or in the model's sidecar <i>&lt;model&gt;.nel.gltf</i> beside it, and a model of another format in its "
-	            "sidecar.</p>"
+	    QString("<b>NeL Material Editor</b><p>Edits the NeL materials of a scene of a Ryzom Core project, one scene at a time: open a .max file "
+	            "or a model with File &gt; Open, and its project is found from it (the folder above it that holds <i>.nel</i>). The Scene "
+	            "panel lists its nodes, the Materials panel every material of the file, and materials are assigned to the selected nodes.</p>"
+	            "<p>A .max file keeps its materials in itself: a save writes the edited NeL Materials and the assignments into the .max "
+	            "file. A glTF model keeps them in its own file or in the model's sidecar <i>&lt;model&gt;.nel.gltf</i> beside it, and a model "
+	            "of another format in its sidecar. Edits apply at once; Edit &gt; Undo steps back, File &gt; Save writes the file and File "
+	            "&gt; Revert to Saved reads it again.</p>"
 	            "<p>View: %1</p>")
 	        .arg(viewportDriverLabel(m_ActiveDriver)));
 }

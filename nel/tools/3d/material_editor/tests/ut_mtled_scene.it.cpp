@@ -30,8 +30,10 @@
 #include <QFont>
 #include <QImage>
 #include <QListView>
+#include <QSettings>
 #include <QUndoStack>
 
+#include "editor_settings.h"
 #include "viewport/hidden_window.h"
 #include "review_support.h"
 #include "test_events.h"
@@ -157,6 +159,66 @@ int countPixels(const NLMISC::CBitmap &frame, const QRect &area, const std::func
 void savePicture(const NLMISC::CBitmap &frame, const QString &name)
 {
 	saveReview(CSampleRenderer::toImage(frame), name);
+}
+
+/// The grid seen through a blended surface that writes no depth: under it (the surface blends over the lines),
+/// not drawn over it. The lines show as their own colours around it.
+void theGridIsUnderABlendedSurface(TViewportDriver driver)
+{
+#ifdef NL_OS_WINDOWS
+	CSceneFixture f(driver);
+	SCENE_OR_SKIP(f);
+	CMaterialParams glass = flatMaterial("glass", CColorF(0.9f, 0.1f, 0.1f));
+	glass.bAlphaBlend = true;
+	applyAlphaPreset(glass, AlphaPresetBlend);
+	glass.pOpacity = 0.5f;
+	const TMaterialId id = f.Document.addMaterial(glass);
+	NLMISC::CMatrix matrix;
+	matrix.identity();
+	f.Document.addNode("glass_ball", buildSphereMesh(0.5f, 32, 16, testObjectMaterial()), matrix, std::vector<TMaterialId>(1, id));
+	f.Binding.setDocument(&f.Document);
+	f.Core.frameAll();
+	SViewportOptions options = f.Core.options();
+	options.Grid = false;
+	f.Core.setOptions(options);
+	NLMISC::CBitmap plain, grid;
+	ASSERT_TRUE(f.frame(plain));
+	options.Grid = true;
+	f.Core.setOptions(options);
+	ASSERT_TRUE(f.frame(grid));
+	savePicture(grid, QString("grid_under_glass_%1.png").arg(QString::fromLatin1(viewportDriverName(driver))));
+	const NLMISC::CRGBA background = options.Background;
+	const NLMISC::CRGBA lines[] = { NLMISC::CRGBA(64, 66, 72), NLMISC::CRGBA(100, 102, 110), NLMISC::CRGBA(150, 152, 160) };
+	int inside = 0, insideLineColour = 0, outsideLineColour = 0;
+	for (uint32 y = 0; y < s_Size; ++y)
+	{
+		for (uint32 x = 0; x < s_Size; ++x)
+		{
+			const NLMISC::CRGBA a = plain.getPixelColor((sint)x, (sint)y), b = grid.getPixelColor((sint)x, (sint)y);
+			if (a == b)
+				continue;
+			bool lineColour = false;
+			for (const NLMISC::CRGBA &line : lines)
+				lineColour = lineColour || (std::abs((int)b.R - line.R) <= 2 && std::abs((int)b.G - line.G) <= 2 && std::abs((int)b.B - line.B) <= 2);
+			const bool inGlass = !(std::abs((int)a.R - background.R) <= 2 && std::abs((int)a.G - background.G) <= 2 && std::abs((int)a.B - background.B) <= 2);
+			if (inGlass)
+			{
+				++inside;
+				insideLineColour += lineColour ? 1 : 0;
+			}
+			else
+			{
+				outsideLineColour += lineColour ? 1 : 0;
+			}
+		}
+	}
+	EXPECT_GT(outsideLineColour, 100) << "the grid shows around the ball";
+	EXPECT_GT(inside, 50) << "the grid shows through the ball";
+	EXPECT_EQ(insideLineColour, 0) << "a line drawn over the blended surface instead of under it";
+#else
+	(void)driver;
+	GTEST_SKIP() << "the hidden window of the views is made on Windows";
+#endif
 }
 
 void materialChangeChangesTheImage(TViewportDriver driver)
@@ -471,6 +533,21 @@ TEST(CUTMtledScene, materialChangeChangesTheImageDirect3d)
 	materialChangeChangesTheImage(ViewportDirect3d);
 }
 
+TEST(CUTMtledScene, theGridIsUnderABlendedSurfaceOpenGl)
+{
+	theGridIsUnderABlendedSurface(ViewportOpenGl);
+}
+
+TEST(CUTMtledScene, theGridIsUnderABlendedSurfaceOpenGl3)
+{
+	theGridIsUnderABlendedSurface(ViewportOpenGl3);
+}
+
+TEST(CUTMtledScene, theGridIsUnderABlendedSurfaceDirect3d)
+{
+	theGridIsUnderABlendedSurface(ViewportDirect3d);
+}
+
 TEST(CUTMtledScene, textureChangeLoadsTheResolvedFileOpenGl)
 {
 	textureChangeLoadsTheResolvedFile(ViewportOpenGl);
@@ -590,12 +667,13 @@ TEST(CUTMtledScene, panelsWithDrawnSamples)
 		QFont font = QApplication::font();
 		font.setPointSizeF(font.pointSizeF() * scale);
 
-		CMaterialsPanel grid;
+		QSettings store(scratch.filePath(QString("panel_%1.ini").arg(percent)), QSettings::IniFormat);
+		CEditorSettings settings(&store);
+		CMaterialsPanel grid(&settings);
 		grid.setFont(font);
-		CMaterialGridModel model(&cache);
-		grid.setModel(&model);
+		grid.setSamples(&cache);
 		grid.setSampleSize(qRound(64 * scale));
-		model.setList(document->materials());
+		grid.setList(document->materials());
 		grid.resize(qRound(300 * scale), qRound(250 * scale));
 		grid.show();
 		processEvents();

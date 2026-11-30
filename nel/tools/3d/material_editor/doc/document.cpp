@@ -157,6 +157,7 @@ CDocument::CDocument(CSession *session, const QString &path, TDocumentKind kind,
     , m_RebuildTimer(new QTimer(this))
     , m_WaitingForBuild(false)
     , m_Reloading(false)
+    , m_Closed(false)
 {
 	if (m_Backend)
 		m_Capabilities = m_Backend->capabilities();
@@ -184,6 +185,21 @@ void CDocument::waitForLoadThread()
 {
 	if (m_Job && m_Job->Thread.joinable())
 		m_Job->Thread.join();
+}
+
+bool CDocument::loadThreadRunning() const
+{
+	return m_Job && m_Job->Thread.joinable();
+}
+
+void CDocument::markClosed()
+{
+	m_Closed = true;
+	// no edit of it is undone any more; the rebuilds it scheduled do not run
+	m_UndoStack->clear();
+	m_PendingRebuild.clear();
+	m_PendingSceneRebuild.clear();
+	m_RebuildTimer->stop();
 }
 
 QString CDocument::lastMessage() const
@@ -1207,6 +1223,20 @@ std::vector<TNodeId> CDocument::materialList() const
 	};
 	for (TNodeId id : m_TopLevel)
 		add(id);
+	// the others: those no Multi/Sub-Object holds first, each with its sub-materials, so that a sub-material
+	// with a lower id than its Multi/Sub-Object comes after it; then whatever is left (a holder in a loop)
+	std::set<TNodeId> held;
+	for (std::map<TNodeId, CMaterialNode>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+	{
+		if (it->second.kind() == NodeMultiSub)
+			for (const SSubSlot &slot : it->second.subSlots())
+				held.insert(slot.Child);
+	}
+	for (std::map<TNodeId, CMaterialNode>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+	{
+		if (!held.count(it->first))
+			add(it->first);
+	}
 	for (std::map<TNodeId, CMaterialNode>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
 		add(it->first);
 	return list;
@@ -1906,10 +1936,12 @@ SLoadContext CDocument::loadContext() const
 	context.Path = m_Path;
 	if (m_Session)
 	{
-		context.Graphics = m_Session->graphics();
-		context.AssetPaths = &m_Session->assetPaths();
+		// the project stays while the load runs, also when the session takes another one meanwhile
+		context.Project = m_Session->project();
+		context.Graphics = context.Project->graphics();
+		context.AssetPaths = &context.Project->assetPaths();
 		context.Options = m_Session->options();
-		context.ConfigMessages = m_Session->configurationMessages();
+		context.ConfigMessages = context.Project->configurationMessages();
 	}
 	context.PreferStorageInFile = preferredMetadataStorage();
 	return context;
@@ -2000,6 +2032,16 @@ void CDocument::finishBackgroundLoad(const std::shared_ptr<SLoadJob> &job)
 	if (m_Job != job)
 		return;
 	m_Job.reset();
+	if (m_Closed)
+	{
+		// closed while it loaded: nothing of the load is taken or told, and the document goes
+		if (m_Session)
+		{
+			m_Session->sharedBuildReleased();
+			m_Session->dropClosed(this);
+		}
+		return;
+	}
 	if (m_LoadState == LoadLoading)
 	{
 		if (m_Reloading)

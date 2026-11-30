@@ -852,14 +852,14 @@ TEST(CUTMtledDocSession, AGraphicsFolderWithoutConfigurationReadsNoOtherOne)
 	CSession session;
 	session.setProbing(false);
 	QString error;
-	ASSERT_TRUE(session.init(QString(), QString::fromStdString(inner), &error)) << error.toStdString();
+	ASSERT_TRUE(session.useProject(QString(), QString::fromStdString(inner), &error)) << error.toStdString();
 	EXPECT_TRUE(session.textureFolders().isEmpty()) << session.textureFolders().join(", ").toStdString();
 	ASSERT_EQ(1, session.textureFolderErrors().size());
 	EXPECT_TRUE(session.textureFolderErrors()[0].contains("checkout/nel.cfg' does not exist")) << session.textureFolderErrors()[0].toStdString();
 	// the project's own graphics folder reads its own
 	CSession own;
 	own.setProbing(false);
-	ASSERT_TRUE(own.init(QString::fromStdString(scratch.dir() + "other"), QString(), &error)) << error.toStdString();
+	ASSERT_TRUE(own.useProject(QString::fromStdString(scratch.dir() + "other"), QString(), &error)) << error.toStdString();
 	EXPECT_EQ(1, own.textureFolders().size());
 	EXPECT_TRUE(own.textureFolderErrors().isEmpty()) << own.textureFolderErrors().join(", ").toStdString();
 }

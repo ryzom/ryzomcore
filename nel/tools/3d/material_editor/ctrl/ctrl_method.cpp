@@ -492,24 +492,37 @@ void replyWithImage(CCtrlCall &call, const QImage &image, CJsonValue result)
 // ---------------------------------------------------------------------------------------------
 // The editor
 
-bool graphicsPath(CEditorCtrl &ctrl, const QString &given, QString &absolute, QString &error)
+bool filePath(CEditorCtrl &ctrl, const QString &given, QString &absolute, QString &error)
 {
-	const CProject &project = ctrl.window()->project();
-	if (!project.canBrowse())
-	{
-		error = "the editor has no graphics folder: " + project.problem();
-		return false;
-	}
 	if (given.isEmpty())
 	{
-		error = "the path is empty: give a path relative to the graphics folder, or an absolute one inside it";
+		error = "the path is empty: give an absolute path, or one relative to the graphics folder of the project in use";
+		return false;
+	}
+	const CProject &project = ctrl.window()->project();
+	if (!QDir::isAbsolutePath(given) && !project.isValid())
+	{
+		error = QString("'%1' is relative, and no project is in use yet: give an absolute path (the project is found from the file)").arg(given);
 		return false;
 	}
 	const QString joined = QDir::isAbsolutePath(given) ? given : project.graphics() + "/" + given;
 	absolute = CProject::normalisePath(QFileInfo(QDir::cleanPath(joined)).absoluteFilePath());
+	return true;
+}
+
+bool graphicsPath(CEditorCtrl &ctrl, const QString &given, QString &absolute, QString &error)
+{
+	const CProject &project = ctrl.window()->project();
+	if (!project.isValid())
+	{
+		error = "no project is in use: open a model first (doc.open), its project is found from it";
+		return false;
+	}
+	if (!filePath(ctrl, given, absolute, error))
+		return false;
 	if (!project.containsPath(absolute))
 	{
-		error = QString("'%1' is outside the graphics folder '%2': the editor works in the graphics folder only")
+		error = QString("'%1' is outside the graphics folder '%2' of the project in use")
 		            .arg(QDir::toNativeSeparators(absolute), QDir::toNativeSeparators(project.graphics()));
 		return false;
 	}
@@ -526,28 +539,36 @@ QString relativeToGraphics(CEditorCtrl &ctrl, const QString &path)
 
 IEditorDocument *callDocument(CEditorCtrl &ctrl, CCtrlCall &call)
 {
+	// the scene: one is open at a time; a path given names it
 	const QString given = argText(call, "path");
+	CSessionController *controller = ctrl.controller();
+	IEditorDocument *active = controller ? controller->activeDocument() : nullptr;
 	if (given.isEmpty())
 	{
-		IEditorDocument *active = ctrl.controller() ? ctrl.controller()->activeDocument() : nullptr;
-		if (!active)
-			call.fail("no model is shown: give its path, or open one (doc.open)");
-		return active;
+		if (active)
+			return active;
+		if (controller && controller->sceneState() == CSessionController::SceneLoading)
+			call.fail(toUtf8(QString("'%1' is still loading: wait for its document_opened event, or call doc.open with a timeout")
+			        .arg(relativeToGraphics(ctrl, controller->scenePath()))));
+		else
+			call.fail("no scene is open: doc.open opens one");
+		return nullptr;
 	}
 	QString absolute;
 	QString error;
-	if (!graphicsPath(ctrl, given, absolute, error))
+	if (!filePath(ctrl, given, absolute, error))
 	{
 		call.fail(toUtf8(error));
 		return nullptr;
 	}
-	IEditorDocument *document = ctrl.session()->document(absolute);
-	if (document)
-		return document;
+	if (active && CProject::samePath(active->path(), absolute))
+		return active;
 	if (ctrl.session()->isLoading(absolute))
 		call.fail(toUtf8(QString("'%1' is still loading: wait for its document_opened event, or call doc.open with a timeout").arg(given)));
-	else if (ctrl.failureCount(absolute) > 0)
-		call.fail(toUtf8(QString("'%1' failed to open: %2").arg(given, ctrl.failureReason(absolute))));
+	else if (controller && controller->sceneState() == CSessionController::SceneFailed && CProject::samePath(controller->scenePath(), absolute))
+		call.fail(toUtf8(QString("'%1' failed to open: %2").arg(given, controller->sceneDetail())));
+	else if (active)
+		call.fail(toUtf8(QString("'%1' is not the open scene (%2 is): doc.open opens it in its place").arg(given, relativeToGraphics(ctrl, active->path()))));
 	else
 		call.fail(toUtf8(QString("'%1' is not open: doc.open opens it").arg(given)));
 	return nullptr;
@@ -594,6 +615,13 @@ TMaterialId callMaterial(CEditorCtrl &ctrl, CCtrlCall &call, IEditorDocument *do
 				if (slot.Material != 0 && list->entry(slot.Material, entry) && entry.Name == name)
 					return slot.Material;
 			}
+		}
+		// then the materials no node uses
+		for (TMaterialId id : list->allMaterials())
+		{
+			SMaterialEntry entry;
+			if (list->entry(id, entry) && entry.Name == name)
+				return id;
 		}
 		call.fail(toUtf8(QString("the model has no material named '%1': material.tree lists them").arg(name)));
 		return 0;

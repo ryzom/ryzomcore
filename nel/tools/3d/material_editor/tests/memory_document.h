@@ -108,6 +108,7 @@ public:
 	bool canConvertToNel(QString &reason) const override;
 	const NLMTL::CMaterialParams &params() const override;
 	QString readOnlyReason() const override;
+	QString useText() const override;
 	QStringList problems() const override;
 	STextureResolution resolveTexture(const std::string &authored) const override;
 	bool canChangeTexture(uint slot, STextureChange::TKind kind, QString &reason) const override;
@@ -129,6 +130,9 @@ public:
 	explicit CMemoryMaterialList(CMemoryDocument *document);
 
 	QVector<TMaterialId> topLevel() const override;
+	QVector<TMaterialId> allMaterials() const override;
+	bool isOnNode(TMaterialId id) const override;
+	QString useText(TMaterialId id) const override;
 	bool entry(TMaterialId id, SMaterialEntry &out) const override;
 	QVector<SSubMaterialSlot> subMaterials(TMaterialId multi) const override;
 	bool canEditStructure(TMaterialId multi, QString &reason) const override;
@@ -140,6 +144,38 @@ public:
 private:
 	friend class CMemoryDocument;
 	CMemoryDocument *m_Document;
+};
+
+/// The node tree of a memory document: a mesh node per node with a shape, the nodes added without one
+/// (helpers, bones), the selection and the assignments (undo steps of the document).
+class CMemoryScene : public IEditorScene
+{
+	Q_OBJECT
+
+public:
+	explicit CMemoryScene(CMemoryDocument *document);
+
+	std::vector<quint32> topLevel() const override;
+	std::vector<quint32> nodeIds() const override;
+	const NLMTLDOC::SSceneNode *node(quint32 id) const override;
+	std::vector<quint32> selectedNodes() const override { return m_Selection; }
+	void selectNodes(const std::vector<quint32> &nodes, TMaterialId material = 0) override;
+	TMaterialId currentMaterial() const override { return m_Current; }
+	void setCurrentMaterial(TMaterialId id) override;
+	bool canAssign(quint32 node, int primitive, TMaterialId material, QString &reason) const override;
+	bool assign(const std::vector<quint32> &nodes, TMaterialId material, int primitive, QString &error) override;
+	QVector<quint32> viewNodes(quint32 node, bool lods) const override;
+	quint32 nodeOfViewNode(quint32 viewNode) const override;
+
+	/// How many times canAssign was asked (the window keeps its answers per selection).
+	int assignChecks() const { return m_AssignChecks; }
+
+private:
+	friend class CMemoryDocument;
+	CMemoryDocument *m_Document;
+	std::vector<quint32> m_Selection;
+	TMaterialId m_Current = 0;
+	mutable int m_AssignChecks = 0;
 };
 
 /**
@@ -168,8 +204,17 @@ public:
 	/// The texture rules: a project's graphics folder (and its texture search paths).
 	bool setGraphicsFolder(const QString &graphics, const QStringList &textureFolders, QString &error);
 	const CMemoryTextureResolver &resolver() const { return m_Resolver; }
-	/// A node showing a shape; materials maps each material index of the shape to a material.
-	quint32 addNode(const QString &name, NL3D::IShape *shape, const NLMISC::CMatrix &matrix, const std::vector<TMaterialId> &materials);
+	/// A node showing a shape; materials maps each material index of the shape to a material. It is a mesh
+	/// node of the scene too (at the top, or under parent), whose material is that one (or the
+	/// Multi/Sub-Object its materials are the slots of).
+	quint32 addNode(const QString &name, NL3D::IShape *shape, const NLMISC::CMatrix &matrix, const std::vector<TMaterialId> &materials, quint32 parent = 0);
+	/// A node of the scene that draws nothing (a helper, a bone, a light), under parent (0: the top).
+	quint32 addSceneNode(const QString &name, NLMTLDOC::TSceneNodeKind kind, quint32 parent = 0);
+	/// A material no node uses, held by something else (the sample slots of the file).
+	TMaterialId addHeldMaterial(const NLMTL::CMaterialParams &params, const QString &holder);
+	/// The assignments refused with this reason (the backend cannot write them); empty takes them.
+	void setAssignRefusal(const QString &reason) { m_AssignRefusal = reason; }
+	CMemoryScene *memoryScene() const { return m_Scene; }
 	/// Rebuilt shapes for a material whose edit affects them; by default the shapes stay.
 	void setShapeRebuilder(const std::function<NL3D::IShape *(quint32 node)> &rebuilder) { m_Rebuilder = rebuilder; }
 
@@ -192,6 +237,7 @@ public:
 	// --- IEditorDocument
 	QString path() const override { return m_Path; }
 	IMaterialList *materials() override { return m_List; }
+	IEditorScene *scene() override { return m_Scene; }
 	QUndoStack *undoStack() override { return m_UndoStack; }
 	bool canSave(QString &reason) const override;
 	bool save(QString &error) override;
@@ -214,10 +260,13 @@ public:
 	/// Pushes the changes as one undo step (merging into the open step of the interaction).
 	void pushChanges(TMaterialId id, const QString &text, const QVector<SChange> &changes, quint64 interaction);
 	CMemoryTextureResolver &resolverRef() { return m_Resolver; }
+	/// Sets the material of nodes (no undo); announces it.
+	void applyAssignment(const QMap<quint32, TMaterialId> &materials);
 
 private:
 	friend class CMemoryEditTarget;
 	friend class CMemoryMaterialList;
+	friend class CMemoryScene;
 
 	struct SMaterial
 	{
@@ -243,7 +292,13 @@ private:
 
 	QString m_Path;
 	CMemoryMaterialList *m_List;
+	CMemoryScene *m_Scene;
 	QUndoStack *m_UndoStack;
+	QMap<quint32, NLMTLDOC::SSceneNode> m_SceneNodes;
+	std::vector<quint32> m_SceneTop;
+	QVector<TMaterialId> m_Held;
+	QMap<TMaterialId, QString> m_Holders;
+	QString m_AssignRefusal;
 	CMemoryTextureResolver m_Resolver;
 	QMap<TMaterialId, SMaterial *> m_Materials;
 	QVector<TMaterialId> m_TopLevel;

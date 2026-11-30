@@ -35,14 +35,22 @@
 
 #include "ctrl_test_support.h"
 
+#ifdef NL_MTLED_WITH_MAX
+#include "doc/backend_max.h"
+#endif
+
 #include <nel/misc/common.h>
 #include <nel/misc/json.h>
 #include <nel/misc/time_nl.h>
 
 #include <gtest/gtest.h>
 
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
+#include <mutex>
 #include <set>
+#include <thread>
 
 using NLMISC::CJsonValue;
 
@@ -115,6 +123,45 @@ bool hasEvent(const CJsonValue &list, const std::string &kind, const std::string
 	return false;
 }
 
+#ifdef NL_MTLED_WITH_MAX
+/// A load that stops in the .max backend, in its thread, until the test lets it go on: what the endpoint says
+/// while a load runs is looked at without racing the load (a hook, not a timing)
+std::mutex s_HeldMutex;
+std::condition_variable s_HeldCondition;
+int s_HeldEntered = 0;
+bool s_HeldRelease = false;
+
+void heldLoadHook()
+{
+	std::unique_lock<std::mutex> lock(s_HeldMutex);
+	++s_HeldEntered;
+	s_HeldCondition.notify_all();
+	s_HeldCondition.wait(lock, [] { return s_HeldRelease; });
+}
+
+void holdLoads()
+{
+	std::lock_guard<std::mutex> lock(s_HeldMutex);
+	s_HeldEntered = 0;
+	s_HeldRelease = false;
+}
+
+bool waitHeld(int msecs)
+{
+	std::unique_lock<std::mutex> lock(s_HeldMutex);
+	return s_HeldCondition.wait_for(lock, std::chrono::milliseconds(msecs), [] { return s_HeldEntered > 0; });
+}
+
+void releaseLoads()
+{
+	{
+		std::lock_guard<std::mutex> lock(s_HeldMutex);
+		s_HeldRelease = true;
+	}
+	s_HeldCondition.notify_all();
+}
+#endif
+
 QImage screenshot(CCtrlTestClient &client, const CJsonValue &args = CJsonValue())
 {
 	const SCtrlAnswer answer = client.call("view.screenshot", args);
@@ -146,8 +193,11 @@ TEST(MtledCtrl, AppProjectAndDocuments)
 		EXPECT_TRUE(info.get("trusted").getBool());
 		EXPECT_TRUE(info.get("offscreen").getBool());
 		CJsonValue state = ok(client, "app.state");
-		EXPECT_EQ(state.get("documents").size(), 0u);
+		EXPECT_TRUE(state.get("scene").isNull()) << state.toString();
 		EXPECT_FALSE(state.get("busy").getBool());
+		// the fixture states the project (--root): it holds every file of the run
+		EXPECT_FALSE(state.get("project_follows_opened_file").getBool());
+		EXPECT_TRUE(state.get("project").get("stated").getBool());
 		EXPECT_FALSE(state.get("project").get("graphics").getString().empty());
 		EXPECT_TRUE(ok(client, "app.settings").get("store").getString().find("settings.ini") != std::string::npos);
 
@@ -174,7 +224,12 @@ TEST(MtledCtrl, AppProjectAndDocuments)
 
 		state = ok(client, "app.state");
 		EXPECT_EQ(state.get("active").getString(), "models/crate.obj");
-		EXPECT_EQ(ok(client, "doc.list").get("documents").at(0).get("state").getString(), "loaded");
+		EXPECT_EQ(state.get("scene").get("path").getString(), "models/crate.obj");
+		EXPECT_EQ(state.get("scene").get("state").getString(), "open");
+		EXPECT_EQ(state.get("scene").get("load_state").getString(), "loaded");
+		// the methods of several open models went with them
+		EXPECT_TRUE(refused(client, "doc.list").find("no method 'doc.list'") != std::string::npos);
+		EXPECT_TRUE(refused(client, "doc.activate", json("{\"path\": \"models/crate.obj\"}")).find("no method 'doc.activate'") != std::string::npos);
 		const CJsonValue capabilities = ok(client, "doc.capabilities");
 		EXPECT_TRUE(capabilities.get("can_save").getBool()) << capabilities.toString();
 		EXPECT_FALSE(capabilities.get("capabilities").get("rename").get("available").getBool());
@@ -183,13 +238,14 @@ TEST(MtledCtrl, AppProjectAndDocuments)
 		EXPECT_TRUE(refused(client, "doc.open", json("{\"path\": \"models/none.obj\"}")).find("is not a file") != std::string::npos);
 		EXPECT_TRUE(refused(client, "doc.open", json("{\"path\": \"textures/stone.png\"}")).find("not a model file") != std::string::npos);
 
-		// the second model in the background, then shown
-		const CJsonValue background = ok(client, "doc.open", json("{\"path\": \"models/quads.gltf\", \"activate\": false}"), 70000);
-		EXPECT_FALSE(background.get("active").getBool());
+		// another file replaces the scene; the one asked for again answers at once; then the crate again
+		const CJsonValue other = ok(client, "doc.open", json("{\"path\": \"models/quads.gltf\"}"), 70000);
+		EXPECT_TRUE(other.get("active").getBool());
+		EXPECT_EQ(ok(client, "app.state").get("active").getString(), "models/quads.gltf");
+		EXPECT_EQ(ok(client, "doc.open", json("{\"path\": \"models/quads.gltf\"}")).get("waited_ms").getInt(-1) < 1000, true);
+		EXPECT_TRUE(refused(client, "doc.close", json("{\"path\": \"models/crate.obj\"}")).find("is not the open scene") != std::string::npos);
+		ok(client, "doc.open", json("{\"path\": \"models/crate.obj\"}"), 70000);
 		EXPECT_EQ(ok(client, "app.state").get("active").getString(), "models/crate.obj");
-		EXPECT_TRUE(ok(client, "doc.activate", json("{\"path\": \"models/quads.gltf\"}")).get("active").getBool());
-		EXPECT_TRUE(ok(client, "doc.close", json("{\"path\": \"models/quads.gltf\"}")).has("closed"));
-		ok(client, "doc.activate", json("{\"path\": \"models/crate.obj\"}"));
 
 		// an edit, saved into the scratch project
 		const CJsonValue tree = ok(client, "material.tree");
@@ -199,7 +255,13 @@ TEST(MtledCtrl, AppProjectAndDocuments)
 		const uint64 dirtyFrom = nextEvent(client);
 		ok(client, "material.set", args);
 		EXPECT_TRUE(hasEvent(events(client, std::vector<std::string> { "dirty_changed" }, dirtyFrom, 5000), "dirty_changed", "true"));
-		EXPECT_TRUE(ok(client, "doc.list").get("documents").at(0).get("dirty").getBool());
+		EXPECT_TRUE(ok(client, "app.state").get("scene").get("dirty").getBool());
+		// another file while the scene has unsaved edits: refused with the reason, never a dialog; the scene stays
+		const SCtrlAnswer kept = client.call("doc.open", json("{\"path\": \"models/quads.gltf\"}"));
+		EXPECT_FALSE(kept.Ok);
+		EXPECT_TRUE(kept.Error.find("has unsaved edits") != std::string::npos) << kept.Error;
+		EXPECT_EQ(ok(client, "app.state").get("active").getString(), "models/crate.obj");
+		EXPECT_TRUE(refused(client, "doc.close").find("has unsaved edits") != std::string::npos);
 		// the model's NeL metadata sidecar, as the document names it
 		const std::string sidecarName = ok(client, "doc.capabilities").get("sidecar").getString();
 		ASSERT_FALSE(sidecarName.empty());
@@ -245,6 +307,47 @@ TEST(MtledCtrl, AppProjectAndDocuments)
 		EXPECT_FALSE(ok(client, "doc.check_disk").get("changed_on_disk").getBool());
 		EXPECT_TRUE(ok(client, "doc.close", json("{\"path\": \"models/crate.obj\"}")).has("closed"));
 		EXPECT_EQ(ok(client, "app.state").get("active").toString(), "null");
+	});
+}
+
+TEST(MtledCtrl, TheProjectFollowsTheOpenedFile)
+{
+	// untrusted: a trusted endpoint needs the project on the command line
+	CCtrlFixture f(false);
+	f.Editor.Project.writeObjModel("models/crate.obj");
+	const QString other = f.Editor.Project.scratch().filePath("other");
+	QDir().mkpath(other + "/.nel");
+	QDir().mkpath(other + "/graphics/models");
+	ASSERT_TRUE(QFile::copy(f.Editor.Project.file("models/crate.obj"), other + "/graphics/models/crate.obj"));
+	ASSERT_TRUE(QFile::copy(f.Editor.Project.file("models/crate.mtl"), other + "/graphics/models/crate.mtl"));
+	QString error;
+	ASSERT_TRUE(f.start(error, false)) << error.toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		CJsonValue state = ok(client, "app.state");
+		EXPECT_TRUE(state.get("project").isNull()) << state.toString();
+		EXPECT_TRUE(state.get("project_follows_opened_file").getBool());
+		EXPECT_TRUE(ok(client, "project.info").get("root").isNull());
+		// a relative path needs a project in use
+		EXPECT_FALSE(refused(client, "doc.open", json("{\"path\": \"models/crate.obj\"}")).empty());
+
+		const uint64 from = nextEvent(client);
+		const std::string first = QDir::toNativeSeparators(f.Editor.Project.file("models/crate.obj")).toStdString();
+		ok(client, "doc.open", CJsonValue::object().set("path", first), 70000);
+		CJsonValue info = ok(client, "project.info");
+		EXPECT_EQ(CProject::normalisePath(QString::fromStdString(info.get("root").getString())), CProject::normalisePath(f.Editor.Project.root())) << info.toString();
+		EXPECT_EQ(info.get("found_from").getString().find("crate.obj") != std::string::npos, true) << info.toString();
+		EXPECT_FALSE(info.get("stated").getBool());
+		EXPECT_TRUE(hasEvent(events(client, std::vector<std::string> { "project_changed" }, from, 5000), "project_changed"));
+		// the paths of the answers are relative to the project in use
+		EXPECT_EQ(ok(client, "app.state").get("active").getString(), "models/crate.obj");
+
+		// the file of another project: the project changes with it
+		const uint64 again = nextEvent(client);
+		ok(client, "doc.open", CJsonValue::object().set("path", QDir::toNativeSeparators(other + "/graphics/models/crate.obj").toStdString()), 70000);
+		info = ok(client, "project.info");
+		EXPECT_EQ(CProject::normalisePath(QString::fromStdString(info.get("root").getString())), CProject::normalisePath(other)) << info.toString();
+		EXPECT_TRUE(hasEvent(events(client, std::vector<std::string> { "project_changed" }, again, 5000), "project_changed", "other"));
+		EXPECT_EQ(ok(client, "app.state").get("active").getString(), "models/crate.obj");
 	});
 }
 
@@ -550,43 +653,71 @@ TEST(MtledCtrl, LoadInProgress)
 	ASSERT_TRUE(QFile::copy(street, f.Editor.Project.file("max/street.max")));
 	QString error;
 	ASSERT_TRUE(f.start(error)) << error.toStdString();
+#ifdef NL_MTLED_WITH_MAX
+	// the load stops in its thread (after the probe child) until the test has looked at it
+	holdLoads();
+	NLMTLDOC::CMaxBackend::setLoadHookForTests(&heldLoadHook);
+#endif
 	f.run([&](CCtrlTestClient &client) {
 		const uint64 from = nextEvent(client);
 		// no time to wait: the load goes on after the answer
 		const std::string late = refused(client, "doc.open", json("{\"path\": \"max/street.max\", \"timeout_ms\": 0}"));
 		EXPECT_TRUE(late.find("did not finish loading within 0 ms") != std::string::npos) << late;
+#ifdef NL_MTLED_WITH_MAX
 		// while it loads, the other methods answer, and what needs the model says it loads
+		EXPECT_TRUE(waitHeld(90000)) << "the load did not reach the .max backend";
+		NLMTLDOC::CMaxBackend::setLoadHookForTests(nullptr);
 		const CJsonValue state = ok(client, "app.state");
+		EXPECT_TRUE(state.get("busy").getBool()) << state.toString();
+		EXPECT_EQ(state.get("scene").get("state").getString(), "loading") << state.toString();
 		const std::string tree = client.call("material.tree", json("{\"path\": \"max/street.max\"}")).Error;
-		if (state.get("busy").getBool())
-		{
-			EXPECT_TRUE(tree.find("still loading") != std::string::npos) << tree;
-			EXPECT_EQ(ok(client, "ctrl.state").get("state").getString(), "loading");
-		}
+		EXPECT_TRUE(tree.find("still loading") != std::string::npos) << tree;
+		EXPECT_EQ(ok(client, "ctrl.state").get("state").getString(), "loading");
+		releaseLoads();
+#endif
 		const CJsonValue waited = ok(client, "ctrl.wait_state", json("{\"state\": \"ready\", \"timeout_ms\": 90000}"), 100000);
 		EXPECT_TRUE(waited.get("matched").getBool()) << waited.toString();
 		const CJsonValue opened = events(client, std::vector<std::string> { "document_opened", "document_failed" }, from, 60000);
 		EXPECT_TRUE(hasEvent(opened, "document_opened", "street.max")) << opened.toString();
 		EXPECT_TRUE(ok(client, "material.tree", json("{\"path\": \"max/street.max\"}")).get("materials").isArray());
-		EXPECT_EQ(ok(client, "doc.list").get("documents").at(0).get("state").getString(), "loaded");
+		EXPECT_EQ(ok(client, "app.state").get("scene").get("load_state").getString(), "loaded");
 		// open already: at once
 		EXPECT_TRUE(ok(client, "doc.open", json("{\"path\": \"max/street.max\", \"timeout_ms\": 0}")).get("loaded").getBool());
 		EXPECT_FALSE(ok(client, "doc.capabilities").get("kind").getString().empty());
 		EXPECT_FALSE(ok(client, "doc.capabilities").get("capabilities").get("choose_storage").get("available").getBool());
 
 		// a revert loads in the background as an open: with no time to wait, the answer says that the load goes on
-		const sint64 materials = ok(client, "doc.list").get("documents").at(0).get("materials").getInt(-1);
+		const sint64 materials = ok(client, "app.state").get("scene").get("materials").getInt(-1);
 		const uint64 revertFrom = nextEvent(client);
+#ifdef NL_MTLED_WITH_MAX
+		// held as the open was: the answer cannot race the load
+		holdLoads();
+		NLMTLDOC::CMaxBackend::setLoadHookForTests(&heldLoadHook);
+#endif
 		const std::string revertLate = refused(client, "doc.revert", json("{\"path\": \"max/street.max\", \"timeout_ms\": 0}"));
 		EXPECT_TRUE(revertLate.find("did not finish loading again within 0 ms") != std::string::npos) << revertLate;
+#ifdef NL_MTLED_WITH_MAX
+		EXPECT_TRUE(waitHeld(90000)) << "the load did not reach the .max backend";
+		NLMTLDOC::CMaxBackend::setLoadHookForTests(nullptr);
+		// the scene stays shown, read-only, while it loads again
+		const CJsonValue reloading = ok(client, "app.state");
+		EXPECT_TRUE(reloading.get("busy").getBool()) << reloading.toString();
+		EXPECT_EQ(reloading.get("scene").get("state").getString(), "open") << reloading.toString();
+		releaseLoads();
+#endif
 		const CJsonValue reloaded = events(client, std::vector<std::string> { "document_reloaded", "document_failed" }, revertFrom, 60000);
 		EXPECT_TRUE(hasEvent(reloaded, "document_reloaded", "street.max")) << reloaded.toString();
 		ok(client, "ctrl.wait_state", json("{\"state\": \"ready\", \"timeout_ms\": 90000}"), 100000);
 		const CJsonValue reverted = ok(client, "doc.revert", json("{\"path\": \"max/street.max\", \"timeout_ms\": 90000}"), 100000);
 		EXPECT_FALSE(reverted.get("dropped_edits").getBool());
 		EXPECT_EQ(reverted.get("materials").getInt(-2), materials) << reverted.toString();
-		EXPECT_EQ(ok(client, "doc.list").get("documents").at(0).get("state").getString(), "loaded");
+		EXPECT_EQ(ok(client, "app.state").get("scene").get("load_state").getString(), "loaded");
 	});
+#ifdef NL_MTLED_WITH_MAX
+	// a failed check above leaves no load held
+	NLMTLDOC::CMaxBackend::setLoadHookForTests(nullptr);
+	releaseLoads();
+#endif
 }
 
 TEST(MtledCtrl, TheNelDataOfAGltfAndTheMesh)
@@ -788,8 +919,11 @@ TEST(MtledCtrl, SceneNodesSelectionAndAssignment)
 		EXPECT_FALSE(withGrid == picture) << "the grid shows";
 		EXPECT_FALSE(ok(client, "view.grid", json("{\"enabled\": false}")).get("enabled").getBool());
 
-		// a .max file of Scene version 0x2004: its tree, and assignments refused with the reason
-		ok(client, "doc.open", json("{\"path\": \"max/street.max\"}"), 70000);
+		// a .max file of Scene version 0x2004 in place of the glTF, whose undone assignment is dropped (discard): its tree,
+		// and assignments refused with the reason
+		EXPECT_TRUE(refused(client, "doc.open", json("{\"path\": \"max/street.max\"}")).find("quads.gltf has unsaved edits") != std::string::npos);
+		ok(client, "doc.open", json("{\"path\": \"max/street.max\", \"discard\": true}"), 70000);
+		EXPECT_EQ(ok(client, "app.state").get("active").getString(), "max/street.max");
 		const CJsonValue streetScene = ok(client, "scene.nodes", json("{\"kind\": \"mesh\"}"));
 		ASSERT_GT(streetScene.get("nodes").size(), 0u) << streetScene.toString();
 		const sint64 mesh = streetScene.get("nodes").at(0).get("id").getInt(0);
@@ -827,7 +961,7 @@ TEST(MtledCtrl, TrustGate)
 					EXPECT_FALSE(m.get("available").getBool()) << m.get("name").getString();
 				}
 			}
-			for (const char *name : { "doc.save", "doc.save_all", "doc.revert", "doc.resolve_disk_change", "app.quit_discarding", "ui.click", "ui.type", "ui.spinner_drag",
+			for (const char *name : { "doc.save", "doc.revert", "doc.resolve_disk_change", "app.quit_discarding", "ui.click", "ui.type", "ui.spinner_drag",
 			         "ui.choose", "ui.key", "ui.action", "ui.menu", "ui.texture_dialog_do", "ui.color_dialog_do", "ctrl.run_command" })
 				EXPECT_TRUE(privileged.count(name)) << name << " is not privileged";
 			for (const std::string &name : privileged)

@@ -58,6 +58,27 @@ bool IMaterialEditTarget::canEditParam(const NLMTL::CParamKey &key, QString &rea
 	return true;
 }
 
+QVector<TMaterialId> IMaterialList::allMaterials() const
+{
+	QVector<TMaterialId> all;
+	for (TMaterialId id : topLevel())
+	{
+		if (!all.contains(id))
+			all.append(id);
+		for (const SSubMaterialSlot &slot : subMaterials(id))
+		{
+			if (slot.Material != 0 && !all.contains(slot.Material))
+				all.append(slot.Material);
+		}
+	}
+	return all;
+}
+
+bool IMaterialList::isOnNode(TMaterialId id) const
+{
+	return topLevel().contains(id);
+}
+
 bool IMaterialList::previewLightmapMaterial(TMaterialId id, NL3D::CMaterial &material, QString &error)
 {
 	Q_UNUSED(id);

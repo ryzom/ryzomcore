@@ -131,6 +131,19 @@ CEditorSettings::CEditorSettings(QSettings *store, QObject *parent)
     : QObject(parent)
     , m_Store(store)
 {
+	dropObsolete();
+}
+
+void CEditorSettings::dropObsolete()
+{
+	// the Browse and Models panels went, and the project is found from the file opened
+	if (m_Store->contains("browse/lastFolders"))
+		m_Store->remove("browse");
+	if (m_Store->contains("project/recentRoots"))
+		m_Store->remove("project/recentRoots");
+	// the left column held Browse, Models and Materials; it holds Scene and Materials now
+	if (m_Store->contains("splitters/left"))
+		m_Store->remove("splitters/left");
 }
 
 QSettings *CEditorSettings::createUserStore(QObject *parent)
@@ -171,32 +184,75 @@ void CEditorSettings::clearLayout()
 	m_Store->remove("splitters");
 }
 
-QString CEditorSettings::lastFolder(const QString &project) const
+QStringList CEditorSettings::recentFiles() const
 {
-	return m_Store->value("browse/lastFolders").toMap().value(project).toString();
+	return m_Store->value("files/recent").toStringList();
 }
 
-void CEditorSettings::setLastFolder(const QString &project, const QString &folder)
+void CEditorSettings::addRecentFile(const QString &file)
 {
-	QVariantMap folders = m_Store->value("browse/lastFolders").toMap();
-	folders.insert(project, folder);
-	m_Store->setValue("browse/lastFolders", folders);
-}
-
-QStringList CEditorSettings::recentRoots() const
-{
-	return m_Store->value("project/recentRoots").toStringList();
-}
-
-void CEditorSettings::addRecentRoot(const QString &root)
-{
-	QStringList roots = recentRoots();
-	roots.removeAll(root);
-	roots.prepend(root);
-	while (roots.size() > MaxRecentRoots)
-		roots.removeLast();
-	m_Store->setValue("project/recentRoots", roots);
+	QStringList files = recentFiles();
+	for (int i = files.size() - 1; i >= 0; --i)
+	{
+#ifdef Q_OS_WIN
+		if (files[i].compare(file, Qt::CaseInsensitive) == 0)
+#else
+		if (files[i] == file)
+#endif
+			files.removeAt(i);
+	}
+	files.prepend(file);
+	while (files.size() > MaxRecentFiles)
+		files.removeLast();
+	m_Store->setValue("files/recent", files);
 	emit changed();
+}
+
+void CEditorSettings::clearRecentFiles()
+{
+	m_Store->remove("files/recent");
+	emit changed();
+}
+
+QString CEditorSettings::openFolder() const
+{
+	return m_Store->value("files/openFolder").toString();
+}
+
+void CEditorSettings::setOpenFolder(const QString &folder)
+{
+	m_Store->setValue("files/openFolder", folder);
+}
+
+bool CEditorSettings::materialSectionOpen(const QString &section, bool defaultOpen) const
+{
+	return switchValue(m_Store, "materials/" + section + "Open", defaultOpen, m_Problems);
+}
+
+void CEditorSettings::setMaterialSectionOpen(const QString &section, bool open)
+{
+	m_Store->setValue("materials/" + section + "Open", open);
+}
+
+uint CEditorSettings::sceneKinds() const
+{
+	// every kind of the Scene panel (eleven groups) by default
+	return countValue(m_Store, "scene/kinds", 0x7ff, 0, 0x7ff, m_Problems);
+}
+
+void CEditorSettings::setSceneKinds(uint kinds)
+{
+	m_Store->setValue("scene/kinds", (int)kinds);
+}
+
+bool CEditorSettings::sceneMeshesOnly() const
+{
+	return switchValue(m_Store, "scene/meshesOnly", false, m_Problems);
+}
+
+void CEditorSettings::setSceneMeshesOnly(bool meshesOnly)
+{
+	m_Store->setValue("scene/meshesOnly", meshesOnly);
 }
 
 TViewportDriver CEditorSettings::driver() const

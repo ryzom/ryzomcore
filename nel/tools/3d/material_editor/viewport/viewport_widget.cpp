@@ -25,8 +25,13 @@
  */
 
 // before the NeL headers, which bring the X11 ones on Linux
+#include <QDragEnterEvent>
+#include <QDragLeaveEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
 #include <QGuiApplication>
 #include <QKeyEvent>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QResizeEvent>
 #include <QScreen>
@@ -342,7 +347,7 @@ void CViewportWidget::mouseReleaseEvent(QMouseEvent *event)
 		if ((at - m_LeftPress).manhattanLength() <= 3)
 		{
 			const qreal ratio = devicePixelRatioF();
-			emit clicked(QPoint(qRound(at.x() * ratio), qRound(at.y() * ratio)));
+			emit clicked(QPoint(qRound(at.x() * ratio), qRound(at.y() * ratio)), event->modifiers());
 		}
 		m_LeftPress = QPoint(-1, -1);
 	}
@@ -362,6 +367,67 @@ void CViewportWidget::wheelEvent(QWheelEvent *event)
 {
 	m_Input.wheel(event->position(), QSizeF(size()), CNavInput::wheelDelta(event->angleDelta(), event->modifiers()), event->buttons(), event->modifiers());
 	event->accept();
+}
+
+void CViewportWidget::setDropHandler(const QString &mimeType, const TDropHandler &handler, const std::function<void()> &left)
+{
+	m_DropMimeType = mimeType;
+	m_DropHandler = handler;
+	m_DropLeft = left;
+	setAcceptDrops(bool(handler));
+}
+
+QPoint CViewportWidget::dropPixel(const QPointF &position) const
+{
+	const qreal ratio = devicePixelRatioF();
+	return QPoint(qRound(position.x() * ratio), qRound(position.y() * ratio));
+}
+
+void CViewportWidget::dragEnterEvent(QDragEnterEvent *event)
+{
+	// a drag of the handler's kind is followed over the whole view (what it takes is told per point, as the
+	// cursor moves); any other (a file from the desktop) goes on to the window
+	const bool ours = m_DropHandler && event->mimeData() && event->mimeData()->hasFormat(m_DropMimeType);
+	if (ours && m_DropHandler(dropPixel(dropPosition(event)), event->mimeData(), false))
+		event->acceptProposedAction();
+	else if (ours)
+		event->accept();
+	else
+		event->ignore();
+}
+
+void CViewportWidget::dragMoveEvent(QDragMoveEvent *event)
+{
+	if (m_DropHandler && m_DropHandler(dropPixel(dropPosition(event)), event->mimeData(), false))
+		event->acceptProposedAction();
+	else
+		event->ignore();
+}
+
+void CViewportWidget::dragLeaveEvent(QDragLeaveEvent *event)
+{
+	if (m_DropLeft)
+		m_DropLeft();
+	event->accept();
+}
+
+void CViewportWidget::dropEvent(QDropEvent *event)
+{
+	if (m_DropHandler && m_DropHandler(dropPixel(dropPosition(event)), event->mimeData(), true))
+		event->acceptProposedAction();
+	else
+		event->ignore();
+	if (m_DropLeft)
+		m_DropLeft();
+}
+
+QPointF CViewportWidget::dropPosition(const QDropEvent *event)
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+	return event->position();
+#else
+	return QPointF(event->pos());
+#endif
 }
 
 void CViewportWidget::keyPressEvent(QKeyEvent *event)

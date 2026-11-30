@@ -36,6 +36,7 @@
 
 #include "doc/document.h"
 #include "ui/main_window.h"
+#include "ui/scene_panel.h"
 #include "ui/session_controller.h"
 #include "viewport/scene_binding.h"
 #include "viewport/viewport_widget.h"
@@ -221,7 +222,7 @@ bool shownModel(CEditorCtrl &ctrl, CCtrlCall &call, IEditorDocument *document)
 {
 	if (!ctrl.controller() || ctrl.controller()->activeDocument() != document)
 	{
-		call.fail("the model is not the shown one: doc.activate shows it");
+		call.fail("the model is not the scene shown (it is still loading)");
 		return false;
 	}
 	return true;
@@ -242,6 +243,8 @@ void methodSelect(CEditorCtrl &ctrl, CCtrlCall &call)
 		call.fail(NLMISC::toString("there is no material %u in the model", (uint32)material));
 		return;
 	}
+	// the window follows the selection of the document as it follows a click in the Scene panel: the tree
+	// selects the rows, the Material panel shows the current material, the view flashes the nodes
 	model->selectNodes(nodes, (NLMTLDOC::TNodeId)material);
 	CJsonValue r = CJsonValue::object();
 	CJsonValue selection = CJsonValue::array();
@@ -249,17 +252,13 @@ void methodSelect(CEditorCtrl &ctrl, CCtrlCall &call)
 		selection.push(CJsonValue((uint32)id));
 	r.set("selection", selection);
 	r.set("current_material", materialRef(*model, model->currentMaterial()));
-	// the window of today follows as a pick does: the Material panel shows the current material, the view
-	// flashes the nodes
 	if (ctrl.controller() && ctrl.controller()->activeDocument() == document)
 	{
-		bool panel = false;
-		if (model->currentMaterial() != NLMTLDOC::NoNode)
-			panel = ctrl.controller()->selectMaterial(model->currentMaterial());
-		r.set("material_panel", panel);
-		if (argBool(call, "flash", true))
-			ctrl.controller()->scene()->flashNodes(viewNodes(*model, model->selectedNodes(), true));
+		r.set("material_panel", ctrl.controller()->editedMaterial() != 0);
+		if (!argBool(call, "flash", true))
+			ctrl.controller()->scene()->flashNodes(QVector<quint32>());
 		r.set("flashed", ctrl.controller()->scene()->isFlashingNodes());
+		r.set("tree_selection", (uint32)ctrl.window()->scenePanel()->selectedNodes().size());
 	}
 	call.reply(r);
 }
@@ -499,10 +498,8 @@ void methodPickNode(CEditorCtrl &ctrl, CCtrlCall &call)
 	r.set("material", materialRef(*model, (NLMTLDOC::TNodeId)material));
 	if (argBool(call, "select", false) && node != NLMTLDOC::NoSceneNode)
 	{
-		// as a click in the view will: the node, and the material of the face
-		model->selectNodes(std::vector<NLMTLDOC::TSceneNodeId>(1, node), (NLMTLDOC::TNodeId)material);
-		if (model->currentMaterial() != NLMTLDOC::NoNode)
-			ctrl.controller()->selectMaterial(model->currentMaterial());
+		// as a click in the view: the node, and the material of the face (the window follows the document)
+		ctrl.controller()->selectNodes(std::vector<quint32>(1, (quint32)node), (TMaterialId)material);
 		r.set("current_material", materialRef(*model, model->currentMaterial()));
 	}
 	call.reply(r);

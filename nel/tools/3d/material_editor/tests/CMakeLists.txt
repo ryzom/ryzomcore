@@ -19,7 +19,6 @@ add_test_executable(nl_material_editor_shell_test
   test_tree.h
   ../widgets/tests/test_rollouts.cpp
   ../widgets/tests/test_rollouts.h
-  ut_mtled_browse.test.cpp
   ut_mtled_integration.it.cpp
   ut_mtled_integration_edit.it.cpp
   ut_mtled_lighting.it.cpp
@@ -28,6 +27,7 @@ add_test_executable(nl_material_editor_shell_test
   ut_mtled_project.test.cpp
   ut_mtled_rollouts.test.cpp
   ut_mtled_scene.it.cpp
+  ut_mtled_scene_panel.test.cpp
   ut_mtled_session.test.cpp
   ut_mtled_settings.test.cpp
   ut_mtled_window.test.cpp

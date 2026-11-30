@@ -116,9 +116,9 @@ public:
 	/// Use while building to get an index for an object. Throws EStorage (after a warning that
 	/// names the object) for an object that is not in the container.
 	uint32 getOrCreateStorageIndex(CSceneClass *storageObject);
-	/// The storage index of an object while the scene is parsed (linear search over the objects
-	/// in storage order), for edits that write a raw storage index (TEXMAP_TAB elements). False
-	/// when the object is not in the container.
+	/// The storage index of an object while the scene is parsed (from the index parse makes of the
+	/// objects in storage order), for edits that write a raw storage index (TEXMAP_TAB elements) and
+	/// the checks of a material assignment. False when the object is not in the container.
 	bool findStorageIndex(const CSceneClass *storageObject, uint32 &index) const;
 	/// Number of objects in storage order
 	inline uint32 storageObjectCount() const { return (uint32)m_StorageObjectByIndex.size(); }
