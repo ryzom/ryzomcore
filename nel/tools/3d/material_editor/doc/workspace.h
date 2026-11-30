@@ -155,6 +155,18 @@ struct SWorkspace
 /// read before stays.
 bool parseWorkspaceDirectories(const QByteArray &text, SWorkspaceProject &project, std::vector<SWorkspaceSkip> &skipped, QString &error);
 
+/// The bounds of the reader: a file larger than WorkspaceFileBytes is not read; a string value longer than
+/// WorkspaceStringChars (no path is that long) makes its name unknown; a list keeps its first WorkspaceListEntries entries;
+/// a file its first WorkspaceFileEntries entries in all, a workspace WorkspaceEntries; a loop of more than
+/// WorkspaceLoopPasses passes, or past WorkspaceFilePasses passes in the file, is not followed. Each is said as a skip.
+constexpr qint64 WorkspaceFileBytes = 1024 * 1024;
+constexpr int WorkspaceStringChars = 4096;
+constexpr int WorkspaceListEntries = 2000;
+constexpr int WorkspaceFileEntries = 5000;
+constexpr int WorkspaceEntries = 50000;
+constexpr int WorkspaceLoopPasses = 2000;
+constexpr int WorkspaceFilePasses = 10000;
+
 /// Reads every directories.py below a workspace folder.
 SWorkspace readWorkspace(const QString &workspaceFolder);
 

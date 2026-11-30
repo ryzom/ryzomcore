@@ -51,13 +51,18 @@ struct SParsed
 	QString Error;
 };
 
-SParsed parse(const char *text)
+SParsed parseBytes(const QByteArray &text)
 {
 	SParsed parsed;
 	parsed.Project.Name = "test/project";
 	parsed.Project.File = "C:/workspace/test/project/directories.py";
-	parsed.Complete = parseWorkspaceDirectories(QByteArray(text), parsed.Project, parsed.Skipped, parsed.Error);
+	parsed.Complete = parseWorkspaceDirectories(text, parsed.Project, parsed.Skipped, parsed.Error);
 	return parsed;
+}
+
+SParsed parse(const char *text)
+{
+	return parseBytes(QByteArray(text));
 }
 
 QStringList folders(const SParsed &parsed, TWorkspaceList list)
@@ -135,6 +140,103 @@ TEST(CUTMtledDocWorkspace, literalsAssignedAndAppended)
 	EXPECT_EQ(p.Project.Entries[1].Line, 4);
 	EXPECT_EQ(p.Project.Entries[3].Line, 6);
 	EXPECT_EQ(p.Project.Entries[4].Line, 7);
+}
+
+namespace {
+
+/// A list literal of count folders named prefix0, prefix1, ...
+QByteArray folderList(const char *prefix, int count)
+{
+	QByteArray text = "[ ";
+	for (int i = 0; i < count; ++i)
+		text += "\"" + QByteArray(prefix) + QByteArray::number(i) + "\", ";
+	return text + "]";
+}
+
+} // namespace
+
+TEST(CUTMtledDocWorkspace, hostileFilesStayWithinTheBounds)
+{
+	// a string doubled line after line: past WorkspaceStringChars the name is unknown, with the reason
+	{
+		QByteArray text = "S = \"0123456789abcdef\"\n";
+		for (int i = 0; i < 30; ++i)
+			text += "S = S + S\n";
+		text += "MapSourceDirectories = [ S ]\n";
+		const SParsed p = parseBytes(text);
+		EXPECT_TRUE(folders(p, WorkspaceMap).isEmpty());
+		EXPECT_TRUE(skipsText(p.Skipped).contains("longer than 4096 characters")) << skipsText(p.Skipped).toStdString();
+	}
+	// a list doubled: it keeps its first WorkspaceListEntries entries, the rest said
+	{
+		QByteArray text = "MapSourceDirectories = [ \"a\", \"b\", \"c\", \"d\" ]\n";
+		for (int i = 0; i < 40; ++i)
+			text += "MapSourceDirectories = MapSourceDirectories + MapSourceDirectories\n";
+		const SParsed p = parseBytes(text);
+		EXPECT_EQ(folders(p, WorkspaceMap).size(), WorkspaceListEntries);
+		EXPECT_TRUE(skipsText(p.Skipped).contains("more than 2000 entries")) << skipsText(p.Skipped).left(500).toStdString();
+		// another name doubled the same way becomes unknown
+		QByteArray other = "L = [ \"a\", \"b\" ]\n";
+		for (int i = 0; i < 40; ++i)
+			other += "L = L + L + [ ]\n";
+		other += "MapSourceDirectories = [ ]\nfor x in L: MapSourceDirectories += [ x ]\n";
+		const SParsed q = parseBytes(other);
+		EXPECT_TRUE(folders(q, WorkspaceMap).isEmpty());
+		EXPECT_TRUE(skipsText(q.Skipped).contains("more than 2000 entries")) << skipsText(q.Skipped).left(500).toStdString();
+	}
+	// the entries of a file in all: past WorkspaceFileEntries the rest is said, not taken
+	{
+		QByteArray text;
+		for (const char *list : { "MapSourceDirectories", "MapUncompressedSourceDirectories", "ShapeSourceDirectories" })
+			text += QByteArray(list) + " = " + folderList("f", 1900) + "\n";
+		const SParsed p = parseBytes(text);
+		EXPECT_EQ((int)p.Project.Entries.size(), WorkspaceFileEntries);
+		EXPECT_TRUE(skipsText(p.Skipped).contains("more than 5000 entries in all")) << skipsText(p.Skipped).left(500).toStdString();
+	}
+	// the passes of the loops: a loop over more than WorkspaceLoopPasses entries, and more than WorkspaceFilePasses
+	// passes in all, are not followed
+	{
+		QByteArray text = "Long = " + folderList("l", 1900) + " + " + folderList("m", 200) + "\n";
+		text += "L = " + folderList("p", 1900) + "\n";
+		for (int i = 0; i < 6; ++i)
+			text += "M" + QByteArray::number(i) + " = [ ]\nfor x in L: M" + QByteArray::number(i) + " += [ x ]\n";
+		text += "MapSourceDirectories = [ ]\nfor x in L: MapSourceDirectories += [ x ]\n";
+		text += "ShapeSourceDirectories = [ ]\nfor x in Long: ShapeSourceDirectories += [ x ]\n";
+		const SParsed p = parseBytes(text);
+		const QString skips = skipsText(p.Skipped);
+		EXPECT_TRUE(skips.contains("more than 10000 passes in all")) << skips.left(500).toStdString();
+		EXPECT_TRUE(folders(p, WorkspaceMap).isEmpty());
+		EXPECT_TRUE(skips.contains("more than 2000 entries") || skips.contains("passes, more than 2000")) << skips.left(500).toStdString();
+		EXPECT_TRUE(folders(p, WorkspaceShape).isEmpty());
+	}
+	// a file larger than WorkspaceFileBytes: not read
+	{
+		QByteArray text = "MapSourceDirectories = [ \"a\" ]\n# ";
+		text += QByteArray((int)WorkspaceFileBytes, 'x');
+		const SParsed p = parseBytes(text);
+		EXPECT_FALSE(p.Complete);
+		EXPECT_TRUE(p.Error.contains("larger than")) << p.Error.toStdString();
+		EXPECT_TRUE(p.Project.Entries.empty());
+	}
+}
+
+TEST(CUTMtledDocWorkspace, aWorkspaceKeepsItsBounds)
+{
+	// a file too large is said as a skip and not read; the entries of the workspace in all are bounded
+	MTLEDTEST::CScratchProject project("workspace_bounds");
+	const QString folder = QString::fromStdString(project.root()) + "/workspace";
+	writeText(folder + "/big/directories.py", "MapSourceDirectories = [ \"a\" ]\n# " + QByteArray((int)WorkspaceFileBytes, 'x'));
+	const QByteArray many = "MapSourceDirectories = " + folderList("w", 1900) + "\nShapeSourceDirectories = " + folderList("s", 1900) + "\n";
+	for (int i = 0; i < 14; ++i)
+		writeText(folder + QString("/p%1/directories.py").arg(i, 2, 10, QChar('0')), many);
+	const SWorkspace workspace = readWorkspace(folder);
+	int entries = 0;
+	for (const SWorkspaceProject &one : workspace.Projects)
+		entries += (int)one.Entries.size();
+	EXPECT_EQ(entries, WorkspaceEntries);
+	const QString skips = skipsText(workspace.Skipped);
+	EXPECT_TRUE(skips.contains("larger than")) << skips.left(500).toStdString();
+	EXPECT_TRUE(skips.contains("the workspace holds more than 50000 entries")) << skips.left(500).toStdString();
 }
 
 TEST(CUTMtledDocWorkspace, anAssignmentStartsTheListAgain)

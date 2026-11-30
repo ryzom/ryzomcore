@@ -84,7 +84,7 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
   (`CAssetPaths::resolveFolder`, which also gives the case of the disk) as missing; then the texture
   search paths of `nel.cfg` no project names, then the folder of the model. Without a workspace (none
   at that path, or `--graphics` without a project root) it says so once with the path and lists the
-  texture search paths as before. The workspace is read at the first opening of the dialog (about
+  texture search paths as before. The reader is bounded, each bound said as a skip like the others: a `directories.py` larger than 1 MiB is not read, a string value longer than 4096 characters (no path is that long) makes its name unknown, a list keeps its first 2000 entries, a file its first 5000 and the workspace its first 50000, and a loop of more than 2000 passes, or past 10000 passes in its file, is not followed (`doc/workspace.h`). The workspace is read at the first opening of the dialog (about
   20 ms for the 48 projects of the Ryzom workspace, 50 ms with its 96 folders resolved) and again
   by the dialog's Refresh. Name resolution when a model loads is unchanged: `nel.cfg`'s folders.
 - `--driver` chooses the driver of this run; View > Driver saves the choice for the next start (the
