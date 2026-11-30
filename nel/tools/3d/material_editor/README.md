@@ -407,7 +407,8 @@ nl_material_editor --offscreen --root=<root> --settings=<ini> --ctrl-listen[=<na
   `doc.revert` and the reload of `doc.resolve_disk_change`, with their `timeout_ms`), and input for the widgets is delivered from the event loop after the call, so a dialog
   it opens runs outside the endpoint and the call answers with that dialog. No other method opens a
   dialog or a question: the unsaved edits of the scene (`doc.open`, `doc.close`, `doc.revert`, the reload of
-  `doc.resolve_disk_change`, `app.quit`) are dropped when the call says `discard` and refused otherwise. While a modal dialog is open,
+  `doc.resolve_disk_change`) are dropped when the call says `discard` and refused otherwise; `app.quit` takes no
+  `discard` and refuses while there are unsaved edits, and `app.quit_discarding` drops them. While a modal dialog is open,
   the methods that act as the window would are refused with its title, as the window behind it takes no
   input; the read-only methods and those that answer dialogs run.
 - Every method checks its arguments against its schema first (the names it has, their types, the bounds
