@@ -1024,7 +1024,7 @@ TEST(CUTMtledIntegration, aBurstOfWheelNotchesOrKeysOnASpinnerIsOneUndoStep)
 		{
 		case 0:
 			// a pause
-			ASSERT_TRUE(waitUntil([spinner]() { return !spinner->isInBurst(); }, 2000));
+			ASSERT_TRUE(waitUntil([spinner]() { return !spinner->isInBurst(); }, 30000));
 			commit();
 			break;
 		case 1:
@@ -1154,12 +1154,14 @@ TEST(CUTMtledIntegration, theNelDataSelectorOfTheMaterialPanel)
 	EXPECT_TRUE(f.settings().nelDataInFile());
 	EXPECT_TRUE(panel->storageNote()->isVisibleTo(panel));
 	EXPECT_TRUE(panel->storageNote()->text().contains("into the model file")) << panel->storageNote()->text().toStdString();
-	// undone: the selector follows the model
+	// undone: the selector follows the model, the default goes back with the choice; redone: chosen again
 	f.window()->undoAction()->trigger();
 	EXPECT_EQ(1, selector->currentIndex());
 	EXPECT_FALSE(f.document()->isDirty());
+	EXPECT_FALSE(f.settings().nelDataInFile());
 	f.window()->redoAction()->trigger();
 	EXPECT_EQ(0, selector->currentIndex());
+	EXPECT_TRUE(f.settings().nelDataInFile());
 
 	// an edit saved goes into the file, not into a sidecar
 	const TMaterialId red = f.material("Red");

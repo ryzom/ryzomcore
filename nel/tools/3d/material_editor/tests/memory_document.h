@@ -211,6 +211,8 @@ public:
 	quint32 addNode(const QString &name, NL3D::IShape *shape, const NLMISC::CMatrix &matrix, const std::vector<TMaterialId> &materials, quint32 parent = 0);
 	/// A node of the scene that draws nothing (a helper, a bone, a light), under parent (0: the top).
 	quint32 addSceneNode(const QString &name, NLMTLDOC::TSceneNodeKind kind, quint32 parent = 0);
+	/// Why a node of the scene gives no shape (SSceneNode::Problem), as an import says it.
+	void setSceneNodeProblem(quint32 node, const QString &problem) { m_SceneNodes[node].Problem = problem; }
 	/// A material no node uses, held by something else (the sample slots of the file).
 	TMaterialId addHeldMaterial(const NLMTL::CMaterialParams &params, const QString &holder);
 	/// The assignments refused with this reason (the backend cannot write them); empty takes them.

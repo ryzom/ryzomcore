@@ -7,7 +7,7 @@
  * \author Claude Opus 5.5
  *
  * Binding of a named material, in the order of the shape process (meshUtilsMaterialSource): the
- * sidecar entry with its name (ASCII case-insensitive, as the shape process's loader binds), else the
+ * sidecar entry with its name (exactly as written, as the shape process's loader binds), else the
  * NeL data of the material in a glTF model file itself (by its place in the file), gives the
  * parameters from its nel_material_script object (BindingScript), or, without one, from its built keys
  * (BindingImported); a material with neither gets a new material's parameters seeded from assimp's

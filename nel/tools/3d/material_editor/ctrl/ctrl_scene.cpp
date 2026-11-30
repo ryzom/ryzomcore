@@ -122,6 +122,9 @@ CJsonValue nodeJson(const NLMTLDOC::CDocument &model, const NLMTLDOC::SSceneNode
 		exportFlags.push(CJsonValue(flag));
 	j.set("export", exportFlags);
 	j.set("export_text", toJson(n.ExportText));
+	// why a node with meshes gives no shape, as the import says it
+	if (!n.Problem.isEmpty())
+		j.set("problem", toJson(n.Problem));
 	if (n.LodOf != NLMTLDOC::NoSceneNode)
 		j.set("lod_of", (uint32)n.LodOf).set("lod", (uint32)n.Lod);
 	if (!n.InstanceGroup.isEmpty())
@@ -537,7 +540,7 @@ void registerSceneMethods(CEditorCtrl &ctrl)
 	addMethod(ctrl, "scene.nodes",
 	    "The node tree of a model (the shown one, or path): each node with its id (stable while the model stays loaded; a load of the same file gives "
 	    "the same ids), name, kind (mesh, patch, shape, light, camera, helper, bone, particles, target, xref, nel_object, plain, other), class as the "
-	    "file names it, parent, children, whether the file hides it, what the NeL export makes of it (flags and text), its material (a .max node) or "
+	    "file names it, parent, children, whether the file hides it, what the NeL export makes of it (flags and text; problem: why a node with meshes gives no shape), its material (a .max node) or "
 	    "the materials of its primitives (a model read through assimp: each with its index in the node, from 0, and file_mesh and file_primitive, the "
 	    "indices of the file itself; the window counts the primitives of a node from 1), the shapes it builds, whether it takes a material and why "
 	    "not. Paged with "

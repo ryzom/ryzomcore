@@ -25,6 +25,7 @@
  */
 
 #include "app_log.h"
+#include "doc/user_folders.h"
 
 #include <nel/misc/common.h>
 #include <nel/misc/debug.h>
@@ -39,20 +40,22 @@ bool setupApplicationLog(std::string &logPath, std::string &error)
 	// no log file of the default kind: it lands in the current directory
 	NLMISC::createDebug(nullptr, false);
 
-	const std::string directory = NLMISC::CPath::getApplicationDirectory("NeL", true);
-	if (directory.empty())
+	QString reason;
+	const QString file = NLMTLDOC::userLogFile(&reason);
+	if (file.isEmpty())
 	{
-		error = "The per-user NeL application directory is not known on this system: the editor runs without a log file.";
+		error = reason.toStdString() + " The editor runs without a log file.";
 		return false;
 	}
+	const std::string directory = NLMISC::CFile::getPath(file.toUtf8().constData());
 	if (!NLMISC::CFile::isDirectory(directory) && !NLMISC::CFile::createDirectoryTree(directory))
 	{
-		error = NLMISC::toString("Cannot create the per-user NeL application directory '%s' for the log: the editor runs without a log "
-		                         "file. Check the permissions of its parent.",
+		error = NLMISC::toString("Cannot create the folder '%s' for the log: the editor runs without a log file. Check the permissions of "
+		                         "its parent.",
 		    directory.c_str());
 		return false;
 	}
-	logPath = directory + "nl_material_editor.log";
+	logPath = file.toUtf8().constData();
 	// the displayer opens its file on the first line; check here that it can
 	FILE *probe = NLMISC::nlfopen(logPath, "a");
 	if (!probe)

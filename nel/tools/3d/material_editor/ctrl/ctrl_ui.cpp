@@ -1375,23 +1375,11 @@ void methodRollout(CEditorCtrl &ctrl, CCtrlCall &call)
 		return;
 	}
 	const bool open = argBool(call, "open", true);
+	// no input reaches the panel, and the state the panel keeps for the next start is the user's: this run only
+	ctrl.window()->materialPanel()->rolloutStack()->setOpenUnsaved(rollout, open);
 	if (rollout->isOpen() != open)
 	{
-		QAbstractButton *bar = rollout->titleButton();
-		QWidget *hit = nullptr;
-		QString error;
-		if (!reachPoint(bar, bar->rect().center(), hit, error))
-		{
-			call.fail(toUtf8(error));
-			return;
-		}
-		// a click on its title bar; nothing of a rollout opens a dialog
-		CEditorCtrl::CInjectScope scope(ctrl);
-		sendClick(hit, hit->mapFrom(bar, bar->rect().center()), Qt::LeftButton, Qt::NoModifier, false);
-	}
-	if (rollout->isOpen() != open)
-	{
-		call.fail("the title bar of the rollout did not toggle it");
+		call.fail("the rollout did not open or close");
 		return;
 	}
 	call.reply(CJsonValue::object().set("title", toJson(title)).set("open", rollout->isOpen()));
@@ -1707,7 +1695,8 @@ void registerUiMethods(CEditorCtrl &ctrl)
 	                             "tooltip when it is disabled. The answer comes when it was handled, or when it opened a dialog. Privileged.",
 	    CSchema().str("action", "The entry: its text, or its menu path.", true, 256).boolean("checked", "For an on/off entry: the state wanted."), input, [c](CCtrlCall &call) { methodAction(*c, call); }, pollInputStep, cancelInputStep);
 	addMethod(ctrl, "ui.menu", "Chooses an entry of the menu that is open (the context menu of a map button...), as a click on it. Privileged.", CSchema().str("item", "The entry by its text.", true, 256), input, [c](CCtrlCall &call) { methodMenu(*c, call); }, pollInputStep, cancelInputStep);
-	addMethod(ctrl, "ui.rollout", "Opens or closes a rollout of the Material panel by a click on its title bar, as a user does.",
+	addMethod(ctrl, "ui.rollout", "Opens or closes a rollout of the Material panel for this run, without input to the window: the state the panel keeps for the next start "
+	                              "stays the user's.",
 	    CSchema().str("title", "The title of the rollout (NeL Textures...).", true, 128).boolean("open", "Open (true, the default) or closed.", false), 0,
 	    [c](CCtrlCall &call) { methodRollout(*c, call); });
 	addMethod(ctrl, "ui.texture_dialog",

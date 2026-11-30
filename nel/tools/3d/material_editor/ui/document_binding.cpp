@@ -485,18 +485,9 @@ void CDocumentEditTarget::requestTextureChange(const STextureChange &change)
 				refused(error);
 			return;
 		}
-		// a new bitmap texmap with its file: one step
-		QUndoStack *stack = doc->undoStack();
-		stack->beginMacro(QString("Texture %1").arg(change.Slot + 1));
-		const bool made = doc->setTexMapKind(m_Node, change.Slot, NLMTL::TexMapBitmap, &error)
-		    && doc->setParam(m_Node, NLMTL::CParamKey(param, NLMTL::TexFieldFile), NLMTL::CParamValue::fromString(authored), 0, &error);
-		stack->endMacro();
-		if (!made)
-		{
-			// nothing half done stays
-			stack->undo();
+		// a new bitmap texmap with its file: one step, checked whole before it is taken
+		if (!doc->setTexMapFile(m_Node, change.Slot, authored, &error))
 			refused(error);
-		}
 		return;
 	}
 	case STextureChange::Clear:

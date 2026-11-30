@@ -28,6 +28,7 @@
  */
 
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QString>
 #include <QStringList>
@@ -43,6 +44,7 @@
 #include <nel/misc/file.h>
 #include <nel/misc/mem_stream.h>
 #include <nel/misc/path.h>
+#include <nel/3d/lightmap_scene.h>
 #include <nel/3d/material.h>
 #include <nel/3d/mesh_base.h>
 #include <nel/3d/shape.h>
@@ -579,6 +581,48 @@ TEST_F(CUTMtledDocInFile, TheFileChangedOnDisk)
 	EXPECT_EQ(other, fileText(model));
 }
 
+/// A file an earlier save left beside the model is said at the load and stays; a save that stops at its replace leaves
+/// no temporary file behind.
+TEST_F(CUTMtledDocInFile, TheTemporaryFilesOfASave)
+{
+	CPreferredStorage preferred(true);
+	const std::string model = m_Project.write("props/temporary.gltf", twoMaterialGltf());
+	const std::string left = m_Project.write("props/temporary.gltf.saving3", "an earlier save");
+	const std::string leftMax = m_Project.write("props/temporary.gltf.tmp0", "an earlier save of another kind");
+	m_Project.write("props/temporary.gltf.savings", "no save's");
+	CSession session;
+	CDocument *doc = open(session, model);
+	ASSERT_TRUE(doc && doc->isLoaded());
+	QStringList said;
+	for (const SProblem &problem : doc->messages())
+	{
+		if (problem.Text.contains("did not end"))
+			said << problem.Text;
+	}
+	ASSERT_EQ(2, said.size()) << said.join('\n').toStdString();
+	EXPECT_TRUE(said.join('\n').contains("temporary.gltf.saving3")) << said.join('\n').toStdString();
+	EXPECT_TRUE(said.join('\n').contains("temporary.gltf.tmp0")) << said.join('\n').toStdString();
+	EXPECT_TRUE(NLMISC::CFile::fileExists(left));
+	EXPECT_TRUE(NLMISC::CFile::fileExists(leftMax));
+	const QDir folder(QFileInfo(QString::fromStdString(model)).absolutePath());
+	const QStringList before = folder.entryList(QStringList() << "temporary.gltf.*", QDir::Files, QDir::Name);
+#ifdef Q_OS_WIN
+	// a file held open by another program cannot be replaced: the save stops there, its temporary file goes
+	ASSERT_TRUE(doc->setParam(named(doc, "Red"), CParamKey(P_bTwoSided), CParamValue::fromBool(true)));
+	{
+		QFile held(QString::fromStdString(model));
+		ASSERT_TRUE(held.open(QIODevice::ReadOnly));
+		QString error;
+		EXPECT_EQ(SaveFailed, doc->save(SaveIfUnchangedOnDisk, &error));
+		EXPECT_TRUE(error.contains("Cannot replace")) << error.toStdString();
+	}
+	EXPECT_EQ(before, folder.entryList(QStringList() << "temporary.gltf.*", QDir::Files, QDir::Name));
+	QString error;
+	EXPECT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+#endif
+	EXPECT_EQ(before, folder.entryList(QStringList() << "temporary.gltf.*", QDir::Files, QDir::Name));
+}
+
 TEST_F(CUTMtledDocInFile, DamagedDataOpensReadOnly)
 {
 	struct SCase
@@ -964,6 +1008,66 @@ TEST_F(CUTMtledDocInFile, FilesOfTheMaxConverter)
 		EXPECT_GT(lightmapped, 0u);
 	}
 	printf("converter files: %u edited and exported, %u null saves, %u read-only lightmapped materials seen\n", edited, nullSaves, lightmapped);
+}
+
+/// The lightmap scene a glTF of the .max converter carries holds the scene alone: one with bytes after it does not
+/// collect (the stream of a damaged file, or of a later version whose version reads an earlier one), with the reason.
+TEST_F(CUTMtledDocInFile, ALightmapSceneWithBytesAfterIt)
+{
+	const std::vector<std::string> samples = converterSamples(3000000);
+	if (samples.empty())
+		GTEST_SKIP() << "NEL_GLTF_SAMPLE_DIR is not set (the glTF files of the .max converter)";
+	std::string sample;
+	for (size_t f = 0; f < samples.size() && sample.empty(); ++f)
+	{
+		const std::string text = fileText(samples[f]);
+		if (text.find("\"nel_lmscene\"") != std::string::npos && text.find("\"nel_lightmap\":true") != std::string::npos)
+			sample = samples[f];
+	}
+	if (sample.empty())
+		GTEST_SKIP() << "no glTF of the sample carries a lightmap scene";
+	SCOPED_TRACE(sample);
+	const std::string model = copyConverterFile(sample, m_Project.graphics() + "/converted/trailing");
+	// as written, the scene collects
+	{
+		CSession session;
+		ASSERT_TRUE(m_Project.initSession(session));
+		CDocument *doc = session.open(QString::fromStdString(model), OpenBlocking);
+		ASSERT_TRUE(doc && doc->isLoaded()) << doc->lastMessage().toStdString();
+		QString reason;
+		std::unique_ptr<ILightmapSceneSource> source = doc->lightmapSceneSource(reason);
+		ASSERT_TRUE(source) << reason.toStdString();
+		NL3D::CLightmapScene scene;
+		std::string error;
+		EXPECT_TRUE(source->collect(scene, error, nullptr, std::function<void(float)>())) << error;
+		session.close(doc);
+	}
+	// a byte after it: refused
+	std::string text = fileText(model);
+	const size_t blob = text.find("\"nel_lmscene\"");
+	ASSERT_NE(std::string::npos, blob);
+	const size_t data = text.find("\"data\":\"", blob);
+	ASSERT_NE(std::string::npos, data);
+	const size_t end = text.find('"', data + 8);
+	ASSERT_NE(std::string::npos, end);
+	text.insert(end, "00");
+	{
+		FILE *f = NLMISC::nlfopen(model, "wb");
+		ASSERT_TRUE(f);
+		fwrite(text.data(), 1, text.size(), f);
+		fclose(f);
+	}
+	CSession session;
+	ASSERT_TRUE(m_Project.initSession(session));
+	CDocument *doc = session.open(QString::fromStdString(model), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << doc->lastMessage().toStdString();
+	QString reason;
+	std::unique_ptr<ILightmapSceneSource> source = doc->lightmapSceneSource(reason);
+	ASSERT_TRUE(source) << reason.toStdString();
+	NL3D::CLightmapScene scene;
+	std::string error;
+	EXPECT_FALSE(source->collect(scene, error, nullptr, std::function<void(float)>()));
+	EXPECT_NE(std::string::npos, error.find("does not read")) << error;
 }
 
 #endif // NL_MTLED_WITH_ASSIMP

@@ -33,6 +33,7 @@
 #include "ui/document_binding.h"
 #include "ui/main_window.h"
 #include "ui/session_controller.h"
+#include "viewport/lightmap_preview.h"
 
 #include "doc/document.h"
 #include "doc/session.h"
@@ -57,8 +58,12 @@ CEditorApp::CEditorApp(CEditorSettings *settings, TViewportDriver driver, QObjec
 
 CEditorApp::~CEditorApp()
 {
-	// a load in a thread of its own ends first: it builds shapes with NeL while the window would destroy
-	// its view and driver; then the window lets go of the session's documents before they go
+	// everything that can stop is told to first: the lightmap calculations (a collection that holds the shared
+	// shape build lets go of it between two nodes, so a load that waits for it goes on at once); then a load in a
+	// thread of its own runs to its end (it builds shapes with NeL while the window would destroy its view and
+	// driver); then the window waits for the calculations' threads and lets go of the session's documents
+	if (m_Window && m_Window->controller())
+		m_Window->controller()->lightmaps()->cancelAll();
 	if (m_Documents)
 		m_Documents->waitForLoadThreads();
 	if (m_Window && m_Window->controller())

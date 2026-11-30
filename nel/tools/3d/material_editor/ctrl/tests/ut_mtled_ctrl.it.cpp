@@ -31,6 +31,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QSettings>
 #include <QThread>
 
 #include "ctrl_test_support.h"
@@ -216,8 +217,8 @@ TEST(MtledCtrl, AppProjectAndDocuments)
 		const CJsonValue opened = ok(client, "doc.open", json("{\"path\": \"models/crate.obj\", \"timeout_ms\": 60000}"), 70000);
 		EXPECT_TRUE(opened.get("loaded").getBool());
 		EXPECT_TRUE(opened.get("active").getBool());
-		// Wood and Stone, and the importer's default material
-		EXPECT_GE(opened.get("materials").getInt(0), 2);
+		// Wood and Stone; the default material the importer adds, which no face uses, is not listed
+		EXPECT_EQ(opened.get("materials").getInt(0), 2);
 		const CJsonValue seen = events(client, std::vector<std::string> { "load_started", "document_opened", "document_activated" }, from, 0);
 		EXPECT_TRUE(hasEvent(seen, "document_opened", "crate.obj")) << seen.toString();
 		EXPECT_TRUE(hasEvent(seen, "document_activated", "crate.obj")) << seen.toString();
@@ -305,6 +306,35 @@ TEST(MtledCtrl, AppProjectAndDocuments)
 		const CJsonValue overwritten = ok(client, "doc.resolve_disk_change", json("{\"action\": \"overwrite\"}"));
 		EXPECT_FALSE(overwritten.get("dirty").getBool()) << overwritten.toString();
 		EXPECT_FALSE(ok(client, "doc.check_disk").get("changed_on_disk").getBool());
+
+		// an edited scene whose file changed on disk: reload refuses without discard (the edits stay, no question is
+		// asked), drops them with it
+		ok(client, "material.set", CJsonValue::object().set("material", materialId(ok(client, "material.tree"), "Wood")).set("values", json("{\"bTwoSided\": false}")));
+		QThread::msleep(1100);
+		{
+			QFile file(sidecar);
+			ASSERT_TRUE(file.open(QIODevice::Append));
+			file.write("\n");
+		}
+		EXPECT_TRUE(ok(client, "doc.check_disk").get("changed_on_disk").getBool());
+		const std::string reloadKept = refused(client, "doc.resolve_disk_change", json("{\"action\": \"reload\"}"));
+		EXPECT_TRUE(reloadKept.find("unsaved edits") != std::string::npos && reloadKept.find("discard") != std::string::npos) << reloadKept;
+		EXPECT_TRUE(ok(client, "app.state").get("scene").get("dirty").getBool());
+		const CJsonValue reloadDropped = ok(client, "doc.resolve_disk_change", json("{\"action\": \"reload\", \"discard\": true}"));
+		EXPECT_TRUE(reloadDropped.get("dropped_edits").getBool()) << reloadDropped.toString();
+		EXPECT_FALSE(ok(client, "app.state").get("scene").get("dirty").getBool());
+		EXPECT_FALSE(ok(client, "doc.check_disk").get("changed_on_disk").getBool());
+		// an edited scene reverted: the same (the file holds two-sided since the overwrite)
+		ok(client, "material.set", CJsonValue::object().set("material", materialId(ok(client, "material.tree"), "Wood")).set("values", json("{\"bTwoSided\": false}")));
+		ASSERT_TRUE(ok(client, "app.state").get("scene").get("dirty").getBool());
+		const std::string revertKept = refused(client, "doc.revert");
+		EXPECT_TRUE(revertKept.find("unsaved edits") != std::string::npos && revertKept.find("discard") != std::string::npos) << revertKept;
+		EXPECT_TRUE(ok(client, "app.state").get("scene").get("dirty").getBool());
+		const CJsonValue revertDropped = ok(client, "doc.revert", json("{\"discard\": true}"));
+		EXPECT_TRUE(revertDropped.get("dropped_edits").getBool()) << revertDropped.toString();
+		EXPECT_FALSE(ok(client, "app.state").get("scene").get("dirty").getBool());
+		// a scene without edits is loaded again without discard
+		EXPECT_FALSE(ok(client, "doc.revert").get("dropped_edits").getBool());
 		EXPECT_TRUE(ok(client, "doc.close", json("{\"path\": \"models/crate.obj\"}")).has("closed"));
 		EXPECT_EQ(ok(client, "app.state").get("active").toString(), "null");
 	});
@@ -741,8 +771,10 @@ TEST(MtledCtrl, TheNelDataOfAGltfAndTheMesh)
 		// the selector of the Material panel: one undo step, the place the next save writes to
 		const bool wasInFile = storage.get("place").getString() == "file";
 		const std::string place = wasInFile ? "sidecar" : "file";
+		const bool rememberedBefore = f.Editor.settings().nelDataInFile();
 		const CJsonValue chosen = ok(client, "doc.storage", CJsonValue::object().set("place", place));
 		EXPECT_EQ(chosen.get("storage").get("place").getString(), place) << chosen.toString();
+		EXPECT_EQ(f.Editor.settings().nelDataInFile(), rememberedBefore) << "the endpoint changes the model, not the user's default";
 		EXPECT_EQ(ok(client, "doc.capabilities").get("storage").get("place").getString(), place);
 		EXPECT_EQ(ok(client, "doc.undo_stack").get("count").getInt(-1), 1);
 		ok(client, "material.set", json("{\"values\": {\"bTwoSided\": false}}"));
@@ -945,7 +977,17 @@ TEST(MtledCtrl, TrustGate)
 	std::set<std::string> privileged;
 	{
 		CCtrlFixture f(false);
-		f.Editor.Project.writeObjModel("models/crate.obj");
+		const QString crate = f.Editor.Project.writeObjModel("models/crate.obj");
+		f.Editor.Project.writeObjModel("models/barrel.obj");
+		// the user's recent files: one of the project, one elsewhere
+		const QString elsewhere = QDir::toNativeSeparators(f.Editor.Project.scratch().filePath("elsewhere/far.obj"));
+		f.Editor.settings().addRecentFile(elsewhere);
+		f.Editor.settings().addRecentFile(QDir::toNativeSeparators(crate));
+		const QStringList recentBefore = f.Editor.settings().recentFiles();
+		QSettings *store = f.Editor.settings().store();
+		store->beginGroup("rollouts");
+		const QStringList rolloutKeys = store->allKeys();
+		store->endGroup();
 		QString error;
 		ASSERT_TRUE(f.start(error)) << error.toStdString();
 		f.run([&](CCtrlTestClient &client) {
@@ -970,14 +1012,55 @@ TEST(MtledCtrl, TrustGate)
 				EXPECT_TRUE(error.find("runs only in a process started with --ctrl-trusted") != std::string::npos) << name << ": " << error;
 			}
 			// looking, and editing in memory, need no trust
+			ok(client, "doc.open", json("{\"path\": \"models/barrel.obj\"}"), 70000);
 			ok(client, "doc.open", json("{\"path\": \"models/crate.obj\"}"), 70000);
+			// what lies outside the project stays with a trusted caller: the executable, the log, the store of the
+			// settings, the recent files and folders elsewhere
+			const CJsonValue info = ok(client, "app.info");
+			EXPECT_FALSE(info.has("executable")) << info.toString();
+			EXPECT_FALSE(info.has("log")) << info.toString();
+			const CJsonValue settings = ok(client, "app.settings");
+			EXPECT_FALSE(settings.has("store")) << settings.toString();
+			ASSERT_EQ(settings.get("recent_files").size(), 1u) << settings.toString();
+			EXPECT_EQ(settings.get("recent_files").at(0).getString(), "models/crate.obj");
 			ok(client, "material.select", json("{\"name\": \"Wood\"}"));
 			ok(client, "material.set", json("{\"values\": {\"bTwoSided\": true}}"));
+			// beyond the project an untrusted caller learns nothing of the disk: one answer for a file that is not
+			// there, one that is no model and a model in no project; no network or device path
+			const QString outside = f.Editor.Project.scratch().filePath("outside");
+			QDir().mkpath(outside);
+			for (const char *name : { "notes.txt", "model.obj" })
+			{
+				QFile file(outside + "/" + name);
+				ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+				file.write("o Barrel\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
+			}
+			const auto answerFor = [&](const QString &path) {
+				std::string error = refused(client, "doc.open", CJsonValue::object().set("path", path.toUtf8().constData()));
+				const std::string given = path.toUtf8().constData();
+				const std::string::size_type at = error.find(given);
+				if (at != std::string::npos)
+					error.replace(at, given.size(), "<path>");
+				return error;
+			};
+			const std::string missing = answerFor(outside + "/gone.gltf");
+			EXPECT_TRUE(missing.find("no model file of a project") != std::string::npos) << missing;
+			EXPECT_EQ(answerFor(outside + "/notes.txt"), missing);
+			EXPECT_EQ(answerFor(outside + "/model.obj"), missing);
+			EXPECT_TRUE(answerFor("\\\\server\\share\\model.gltf").find("network or device path") != std::string::npos);
+			EXPECT_TRUE(answerFor("//server/share/model.gltf").find("network or device path") != std::string::npos);
 			EXPECT_FALSE(screenshot(client).isNull());
 			EXPECT_TRUE(ok(client, "ui.tree", json("{\"depth\": 1}")).has("tree"));
+			EXPECT_FALSE(ok(client, "ui.rollout", json("{\"title\": \"NeL Textures\", \"open\": false}")).get("open").getBool());
 			EXPECT_TRUE(ok(client, "ui.rollout", json("{\"title\": \"NeL Textures\", \"open\": true}")).get("open").getBool());
 			ok(client, "doc.undo");
 		});
+		// the openings of an untrusted caller are not the user's recent files, and a rollout it opened or closed is not
+		// kept for the next start
+		EXPECT_EQ(f.Editor.settings().recentFiles(), recentBefore);
+		store->beginGroup("rollouts");
+		EXPECT_EQ(store->allKeys(), rolloutKeys);
+		store->endGroup();
 	}
 	ASSERT_FALSE(privileged.empty());
 	// the same methods are not refused for trust in a trusted endpoint (they may want other arguments)

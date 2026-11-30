@@ -35,6 +35,13 @@
 #include <cstdio>
 #include <map>
 
+#ifdef NL_OS_WINDOWS
+#include <io.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
 #include "../../nel_gltf/gltf_material.h"
 #include "../../nel_gltf/json_value.h"
 #include "../../nel_gltf/nel_sidecar_name.h"
@@ -195,9 +202,9 @@ const SSidecarEntry *SSidecarContent::find(const std::string &name) const
 {
 	if (name.empty())
 		return nullptr;
-	const std::string lower = NLMISC::toLowerAscii(name);
+	// exactly as written, as the loader binds (material_sidecar.h)
 	for (size_t i = 0; i < Entries.size(); ++i)
-		if (!Entries[i].Name.empty() && NLMISC::toLowerAscii(Entries[i].Name) == lower)
+		if (Entries[i].Name == name)
 			return &Entries[i];
 	return nullptr;
 }
@@ -304,8 +311,8 @@ void parseSidecarText(const std::string &text, const std::string &where, SSideca
 			if (seen->second == e.Name)
 				content.Errors.push_back(at + ": the name is used by an earlier entry, which the loader refuses: remove one of them");
 			else
-				content.Errors.push_back(at + ": the name differs only in case from the earlier entry '" + seen->second
-				    + "', and the loader binds names ignoring case: remove or rename one of them");
+				content.Errors.push_back(at + ": the name differs only by letter case from the earlier entry '" + seen->second
+				    + "', which the loader refuses as ambiguous: remove or rename one of them");
 		}
 		else
 		{
@@ -467,8 +474,10 @@ bool writeSidecarText(const std::vector<SSidecarMaterial> &materials, const std:
 		const std::string lower = NLMISC::toLowerAscii(material.Name);
 		if (names.find(lower) != names.end())
 		{
-			error = "The materials '" + names[lower] + "' and '" + material.Name
-			    + "' have names that differ at most in case: the loader binds names ignoring case";
+			error = names[lower] == material.Name
+			    ? "Two materials are named '" + material.Name + "': a sidecar entry is bound by its name, which the loader refuses twice"
+			    : "The materials '" + names[lower] + "' and '" + material.Name
+			        + "' have names that differ only by letter case, which the loader refuses in a sidecar as ambiguous";
 			return false;
 		}
 		names[lower] = material.Name;
@@ -528,11 +537,27 @@ bool writeSidecarText(const std::vector<SSidecarMaterial> &materials, const std:
 	for (size_t i = 0; i < keptEntries.size(); ++i)
 	{
 		std::string err;
-		if (!array->push()->parse(keptEntries[i], &err))
+		CJsonValue *kept = array->push();
+		if (!kept->parse(keptEntries[i], &err))
 		{
 			error = toString("A kept sidecar entry does not parse again (%s)", err.c_str());
 			return false;
 		}
+		// an entry the editor keeps as it was, beside the materials it writes: one name, or two that differ only by
+		// letter case, would make the file one the loader refuses as ambiguous
+		const CJsonValue *name = kept->get("name");
+		if (!name || !name->isString() || name->asString().empty())
+			continue;
+		const std::string lower = NLMISC::toLowerAscii(name->asString());
+		std::map<std::string, std::string>::const_iterator other = names.find(lower);
+		if (other != names.end())
+		{
+			error = "The sidecar entry '" + name->asString() + "', which matches no material of the model and is kept as it is, and the material '"
+			    + other->second + "' have names that " + (other->second == name->asString() ? "are the same" : "differ only by letter case")
+			    + ", which the loader refuses in a sidecar as ambiguous: remove or rename the entry in the sidecar";
+			return false;
+		}
+		names[lower] = name->asString();
 	}
 	// a sidecar whose materials all went elsewhere has no materials array
 	if (materials.empty() && keptEntries.empty())
@@ -549,15 +574,29 @@ bool writeSidecarText(const std::vector<SSidecarMaterial> &materials, const std:
 	return true;
 }
 
-bool writeTempBeside(const std::string &path, const std::string &content, std::string &temp, std::string &error)
+CTempBeside::~CTempBeside()
 {
+	discard();
+}
+
+void CTempBeside::discard()
+{
+	if (!m_Temp.empty() && NLMISC::CFile::fileExists(m_Temp))
+		NLMISC::CFile::deleteFile(m_Temp);
+	m_Temp.clear();
+}
+
+bool CTempBeside::write(const std::string &path, const std::string &content, std::string &error)
+{
+	discard();
+	m_Path = path;
 	const std::string dir = NLMISC::CFile::getPath(path);
 	if (!dir.empty() && !NLMISC::CFile::isDirectory(dir))
 	{
 		error = "The folder '" + dir + "' does not exist";
 		return false;
 	}
-	temp.clear();
+	std::string temp;
 	for (uint i = 0; i < 1000 && temp.empty(); ++i)
 	{
 		std::string candidate = path + toString(".saving%u", i);
@@ -575,33 +614,95 @@ bool writeTempBeside(const std::string &path, const std::string &content, std::s
 		error = "Cannot create '" + temp + "' to write '" + path + "': check that the folder can be written";
 		return false;
 	}
+	m_Temp = temp;
 	bool ok = content.empty() || fwrite(content.data(), 1, content.size(), f) == content.size();
 	ok = fflush(f) == 0 && ok;
+	// on the disk before the replace that names it
+#ifdef NL_OS_WINDOWS
+	ok = ok && _commit(_fileno(f)) == 0;
+#else
+	ok = ok && fsync(fileno(f)) == 0;
+#endif
 	ok = fclose(f) == 0 && ok;
 	if (!ok)
 	{
-		NLMISC::CFile::deleteFile(temp);
+		discard();
 		error = "Writing '" + temp + "' failed (disk full?): '" + path + "' is as before";
 		return false;
 	}
 	return true;
 }
 
-bool replaceWithTemp(const std::string &path, const std::string &temp, std::string &error)
+bool CTempBeside::replace(std::string &error)
 {
-	if (!NLMISC::CFile::replaceFile(path, temp))
+	if (m_Temp.empty())
 	{
-		NLMISC::CFile::deleteFile(temp);
-		error = "Cannot replace '" + path + "' (another program has it open, or it is read-only): it is as before";
+		error = "Nothing was written to replace '" + m_Path + "' with: it is as before";
 		return false;
 	}
+	if (!NLMISC::CFile::replaceFile(m_Path, m_Temp))
+	{
+		discard();
+		error = "Cannot replace '" + m_Path + "' (another program has it open, or it is read-only): it is as before";
+		return false;
+	}
+	m_Temp.clear();
+#ifndef NL_OS_WINDOWS
+	// the rename reaches the disk with the folder's flush
+	std::string dir = NLMISC::CFile::getPath(m_Path);
+	if (dir.empty())
+		dir = ".";
+	const int fd = open(dir.c_str(), O_RDONLY);
+	if (fd >= 0)
+	{
+		fsync(fd);
+		close(fd);
+	}
+#endif
 	return true;
 }
 
 bool writeFileReplacing(const std::string &path, const std::string &content, std::string &error)
 {
-	std::string temp;
-	return writeTempBeside(path, content, temp, error) && replaceWithTemp(path, temp, error);
+	CTempBeside temp;
+	return temp.write(path, content, error) && temp.replace(error);
+}
+
+std::vector<std::string> leftSaveFiles(const std::string &path)
+{
+	std::vector<std::string> left;
+	// the names as the file system compares them
+	const auto fold = [](const std::string &name) {
+#ifdef NL_OS_WINDOWS
+		return NLMISC::toLowerAscii(name);
+#else
+		return name;
+#endif
+	};
+	const std::string dir = NLMISC::CFile::getPath(path);
+	const std::string name = fold(NLMISC::CFile::getFilename(path));
+	if (name.empty())
+		return left;
+	std::vector<std::string> files;
+	NLMISC::CPath::getPathContent(dir.empty() ? std::string(".") : dir, false, false, true, files);
+	for (size_t i = 0; i < files.size(); ++i)
+	{
+		const std::string file = fold(NLMISC::CFile::getFilename(files[i]));
+		if (file.size() <= name.size() || file.compare(0, name.size(), name) != 0)
+			continue;
+		const std::string rest = file.substr(name.size());
+		std::string::size_type digits = 0;
+		if (rest.compare(0, 7, ".saving") == 0)
+			digits = 7;
+		else if (rest.compare(0, 4, ".tmp") == 0)
+			digits = 4;
+		else
+			continue;
+		if (rest.size() == digits || rest.find_first_not_of("0123456789", digits) != std::string::npos)
+			continue;
+		left.push_back(files[i]);
+	}
+	return left;
 }
 
 std::string materialBytes(const NL3D::CMaterial &material)

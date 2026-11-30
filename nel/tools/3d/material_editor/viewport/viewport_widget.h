@@ -63,6 +63,15 @@ public:
 
 	/// Whether windows of this Qt platform are native windows a driver can draw into.
 	static bool nativePlatform();
+	/// The window a driver draws into with its own OpenGL context and the visual of the window (X11): the widget gets a
+	/// window of its own, of the OpenGL surface type, with a depth and a stencil buffer, asked for before the system
+	/// window exists, which takes the visual from them. False, with the reason, when the system window exists already
+	/// or Qt gives the widget no window to ask on.
+	static bool requestDriverWindow(QWidget *widget, QString &error);
+	/// The 3D view needs a native window: the Qt platform of a Wayland session has none, the X11 one (through
+	/// XWayland) has. The platform to use in its place before the application is made, when the user chose none
+	/// (QT_QPA_PLATFORM, -platform) and an X display is there ('xcb;wayland', the X11 one first); empty otherwise.
+	static QByteArray platformForWaylandSession(int argc, char *argv[]);
 
 	/// The driver the view is created with when first shown.
 	void setDriverChoice(TViewportDriver driver) { m_DriverChoice = driver; }

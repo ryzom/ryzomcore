@@ -120,8 +120,10 @@ TEST(CUTMtledDocSidecar, WritesADeterministicMaterialsOnlyGltf)
 	parseSidecarText(text, "test", content);
 	EXPECT_TRUE(content.clean());
 	ASSERT_EQ(3u, content.Entries.size());
-	const SSidecarEntry *w = content.find("wood");
+	const SSidecarEntry *w = content.find(materials[0].Name);
 	ASSERT_TRUE(w);
+	// exactly as written
+	EXPECT_FALSE(content.find(NLMISC::toUpperAscii(materials[0].Name)));
 	EXPECT_TRUE(w->HasScript);
 	EXPECT_TRUE(w->HasBuilt);
 	ASSERT_TRUE(w->Built);
@@ -174,7 +176,7 @@ TEST(CUTMtledDocSidecar, DamagedSidecars)
 	parseSidecarText("[{\"name\":\"A\"}]", "s", c);
 	EXPECT_TRUE(hasLineContaining(c.Errors, "not a glTF object"));
 	parseSidecarText("{\"materials\":[{\"name\":\"A\"},{\"name\":\"a\"}]}", "s", c);
-	EXPECT_TRUE(hasLineContaining(c.Errors, "only in case"));
+	EXPECT_TRUE(hasLineContaining(c.Errors, "only by letter case"));
 	parseSidecarText("{\"materials\":[{\"name\":\"A\"},{\"name\":\"A\"}]}", "s", c);
 	EXPECT_TRUE(hasLineContaining(c.Errors, "earlier entry"));
 	parseSidecarText("{\"materials\":[{\"extras\":{}},5]}", "s", c);

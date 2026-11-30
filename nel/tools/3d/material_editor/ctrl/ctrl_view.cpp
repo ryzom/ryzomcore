@@ -156,7 +156,7 @@ CJsonValue lightmapPreviewJson(CEditorCtrl &ctrl, CJsonValue &lightmaps)
 		}
 		l.set("lights", lights);
 		l.set("enabled", layer.Enabled);
-		l.set("colour", colourJson(layer.Colour));
+		l.set("color", colourJson(layer.Colour));
 		l.set("factor", colourJson(layer.Factor));
 		l.set("view_group", (uint32)layer.ViewGroup);
 		l.set("receivers", (uint32)layer.Receivers);
@@ -831,9 +831,9 @@ void methodLighting(CEditorCtrl &ctrl, CCtrlCall &call)
 					continue;
 				if (member.first == "enabled" && member.second.isBool())
 					enabled = member.second.getBool() ? 1 : 0;
-				else if (member.first == "colour")
+				else if (member.first == "color")
 				{
-					if (!colourArg(member.second, where + ".colour", colour.second, error))
+					if (!colourArg(member.second, where + ".color", colour.second, error))
 					{
 						call.fail(error);
 						return;
@@ -842,7 +842,7 @@ void methodLighting(CEditorCtrl &ctrl, CCtrlCall &call)
 				}
 				else
 				{
-					call.fail(where + " has '" + member.first + "': a layer takes id, enabled (true or false), colour (its color, [r, g, b] 0 to 255)");
+					call.fail(where + " has '" + member.first + "': a layer takes id, enabled (true or false), color ([r, g, b] 0 to 255)");
 					return;
 				}
 			}
@@ -921,7 +921,7 @@ void methodHighlight(CEditorCtrl &ctrl, CCtrlCall &call)
 	{
 		if (!ctrl.controller() || !ctrl.controller()->activeDocument())
 		{
-			call.fail("no model is shown");
+			call.fail("no scene is open");
 			return;
 		}
 		if (!highlight->isChecked())
@@ -1006,8 +1006,8 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	    "Lightmaps switch; the lights of the file are on whenever a model opens), in this order: reset, preset, ambient, lights_per_model, sets, lights, "
 	    "lightmaps, layers. Everything is checked first: a refused argument applies nothing. Answers with view.state, whose lighting.lightmaps has the light that "
 	    "reaches lightmapped surfaces (the panel's LM marker) and the engine's rule, the switch, the state of the calculation (off, no_model, unavailable with "
-	    "the reason, waiting, collecting, preparing, calculating with receivers done and total, done, paused, failed with the reason), the layer rule, the "
-	    "layers (id, name, group, animated light, lights, on or off, colour (its color), the factor drawn now) and the receivers shown; every light has its lightmap_use "
+	    "the reason, waiting, collecting, preparing, calculating with receivers done and total, done, failed with the reason), the layer rule, the "
+	    "layers (id, name, group, animated light, lights, on or off, color, the factor drawn now) and the receivers shown; every light has its lightmap_use "
 	    "(baked into a layer, baking, dynamic, reaches_lightmaps, not_used, no_room, off). The event lightmaps_finished tells the end of a calculation.",
 	    CSchema()
 	        .numbers("background", "The background color [r, g, b], 0 to 255.", 3, 3, 0, 255)
@@ -1025,7 +1025,7 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	        .boolean("lightmaps", "The Lightmaps switch: LightMap materials with their lightmaps, calculated in the background (false: their Normal stand-ins).")
 	        .list("layers",
 	            "Switches and colors of the layers of the shown model's lightmaps as they are now: objects with the id of a layer (lighting.lightmaps.layers) "
-	            "and enabled (true or false) and/or colour (its color, [r, g, b] 0 to 255); a Scene light's layer is its light (its check and diffuse color). None of them "
+	            "and enabled (true or false) and/or color ([r, g, b] 0 to 255); a Scene light's layer is its light (its check and diffuse color). None of them "
 	            "calculates the lightmaps again.",
 	            64),
 	    0, [c](CCtrlCall &call) { methodLighting(*c, call); });

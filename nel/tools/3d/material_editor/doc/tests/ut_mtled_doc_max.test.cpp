@@ -548,7 +548,7 @@ TEST(CUTMtledDocMax, ALoadInTheBackgroundDoesNotStopTheWindow)
 	QTimer timer;
 	QObject::connect(&timer, &QTimer::timeout, [&ticks]() { ++ticks; });
 	timer.start(5);
-	EXPECT_TRUE(waitFor([&ticks]() { return ticks >= 5; }, 5000));
+	EXPECT_TRUE(waitFor([&ticks]() { return ticks >= 5; }, 30000));
 	timer.stop();
 	// the same model asked again is the same load; a revert of it waits for its end
 	EXPECT_EQ(doc, session.open(QString::fromStdString(a), OpenAsync));

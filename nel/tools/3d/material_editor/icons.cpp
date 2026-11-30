@@ -992,6 +992,26 @@ QIcon sceneKind(int kind)
 	return s_Icons[at];
 }
 
+QIcon sceneKindProblem(int kind)
+{
+	static QIcon s_Icons[16];
+	const int at = kind >= 0 && kind < 16 ? kind : 15;
+	if (s_Icons[at].isNull())
+	{
+		const QIcon plain = sceneKind(kind);
+		for (int size : s_IconSizes)
+		{
+			QPixmap pixmap = plain.pixmap(size, size);
+			QPainter painter(&pixmap);
+			const int side = qMax(6, size * 9 / 16);
+			painter.drawPixmap(size - side, size - side, Icons::light(s_FailedRed, side));
+			painter.end();
+			s_Icons[at].addPixmap(pixmap);
+		}
+	}
+	return s_Icons[at];
+}
+
 QIcon primitive()
 {
 	static const QIcon s_Icon = iconOf(paintPrimitive);

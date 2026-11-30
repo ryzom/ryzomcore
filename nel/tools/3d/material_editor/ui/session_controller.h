@@ -49,6 +49,7 @@ class CMultiSubPanel;
 class CSampleCache;
 class CSceneBinding;
 class QMimeData;
+class QUndoStack;
 
 namespace NLMTLUI {
 class CTextureSelectDialog;
@@ -127,6 +128,7 @@ public:
 	IDocumentSession *session() const { return m_Session; }
 	/// The project step of opening a file (not owned); none opens files where they are (the tests).
 	void setProjectResolver(IProjectResolver *resolver) { m_Projects = resolver; }
+	IProjectResolver *projectResolver() const { return m_Projects; }
 
 	// --- the scene
 	/// The file of the scene: open, loading or failed; empty for none.
@@ -137,8 +139,14 @@ public:
 	/// Opens a file in place of the scene: refused, with the reason and the scene kept, for a file that is
 	/// no model or has no project; the unsaved edits of the scene as unsaved says (a cancelled question is
 	/// false with an empty error). The file then loads in the background (sceneChanged tells each stage).
-	/// The scene asked for again stays as it is.
-	bool openScene(const QString &path, TUnsavedEdits unsaved = UnsavedAsk, QString *error = nullptr);
+	/// The scene asked for again stays as it is. The file goes into File > Open Recent unless recent says not (an opening
+	/// that is not the user's own).
+	enum TRecentFiles
+	{
+		RecentFilesAdd,
+		RecentFilesKeep
+	};
+	bool openScene(const QString &path, TUnsavedEdits unsaved = UnsavedAsk, QString *error = nullptr, TRecentFiles recent = RecentFilesAdd);
 	/// Closes the scene (also one that loads); false when the edits are kept (a cancelled question, an
 	/// edit refused, a save that failed), with the reason.
 	bool closeScene(TUnsavedEdits unsaved = UnsavedAsk, QString *error = nullptr);
@@ -191,11 +199,30 @@ public:
 
 	// --- files
 	bool saveActive(QString &error);
-	bool revertActive(QString &error);
+	/// What a revert of the scene did.
+	enum TRevertResult
+	{
+		/// The scene loads again (in the background; contentReplaced or the failure of the load follows).
+		RevertLoading,
+		/// The question about the unsaved edits was answered Cancel: nothing happened.
+		RevertCancelled,
+		/// Refused or failed, with the reason (unsaved edits with UnsavedRefuse among them).
+		RevertFailed
+	};
+	/// Loads the scene again from disk. Unsaved edits: asked (UnsavedAsk, the window), dropped (UnsavedDiscard)
+	/// or refused (UnsavedRefuse); the endpoint never asks.
+	TRevertResult revertActive(TUnsavedEdits unsaved, QString &error);
 	bool overwriteActive(QString &error);
 	/// Where the shown model keeps its NeL data, as its selector in the Material panel chooses: one undo
 	/// step of the model, and the default of the next glTF that holds none (the settings).
-	bool chooseStorage(bool inFile, QString &error);
+	/// Who chose the place: the user in the panel (it becomes the default of the next glTF that holds none, and the
+	/// step of the choice carries it through undo and redo), or the endpoint (the document only).
+	enum TStorageChoice
+	{
+		StorageChosenByUser,
+		StorageChosenByEndpoint
+	};
+	bool chooseStorage(bool inFile, TStorageChoice by, QString &error);
 	/// The scene's file when it has unsaved edits.
 	QStringList dirtyFiles() const;
 
@@ -281,6 +308,19 @@ private:
 	QString m_ScenePath;
 	TSceneState m_SceneState = SceneNone;
 	QString m_SceneDetail;
+
+	/// A choice of the storage place the user made: the step (the index of its stack once done) and the default before
+	/// and after it.
+	struct SStorageChoice
+	{
+		QPointer<QUndoStack> Stack;
+		int Index = 0;
+		bool Before = false;
+		bool After = false;
+	};
+	std::vector<SStorageChoice> m_StorageChoices;
+	void rememberStorage(bool inFile);
+	void followStorageChoices(QUndoStack *stack);
 
 	TMaterialId m_Edited = 0;
 	TMaterialId m_Selected = 0;

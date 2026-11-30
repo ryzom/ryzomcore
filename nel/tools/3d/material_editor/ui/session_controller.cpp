@@ -43,6 +43,7 @@
 #include <QUrl>
 
 #include "ui/session_controller.h"
+#include "doc/user_folders.h"
 #include "editor_settings.h"
 #include "ui/lighting_controller.h"
 #include "ui/main_window.h"
@@ -185,7 +186,7 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 	});
 	connect(m_Window, &CMainWindow::revertRequested, this, [this]() {
 		QString error;
-		if (!revertActive(error) && !error.isEmpty())
+		if (revertActive(UnsavedAsk, error) == RevertFailed && !error.isEmpty())
 			m_Window->showError(error);
 	});
 	connect(m_Window->assignAction(), &QAction::triggered, this, [this]() {
@@ -206,7 +207,7 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 	connect(m_Window, &CMainWindow::windowActivated, this, &CSessionController::onWindowActivated);
 	connect(m_Window->materialPanel(), &CMaterialPanel::reloadRequested, this, [this]() {
 		QString error;
-		if (!revertActive(error) && !error.isEmpty())
+		if (revertActive(UnsavedAsk, error) == RevertFailed && !error.isEmpty())
 			m_Window->showError(error);
 	});
 	connect(m_Window->materialPanel(), &CMaterialPanel::overwriteRequested, this, [this]() {
@@ -220,7 +221,7 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 	m_Session->setPreferredStorage(m_Settings->nelDataInFile());
 	connect(m_Window->materialPanel(), &CMaterialPanel::storageRequested, this, [this](bool inFile) {
 		QString error;
-		if (!chooseStorage(inFile, error) && !error.isEmpty())
+		if (!chooseStorage(inFile, StorageChosenByUser, error) && !error.isEmpty())
 			m_Window->showError(error);
 	});
 	connect(m_Window->textureSetCombo(), QOverload<int>::of(&QComboBox::currentIndexChanged), this,
@@ -271,7 +272,7 @@ void CSessionController::onDriverReady()
 	m_Samples->setRenderer([viewport, this](TMaterialId id, int size, QImage &image, QString &error) -> bool {
 		if (!m_Active)
 		{
-			error = "No model is shown.";
+			error = "No scene is open.";
 			return false;
 		}
 		NL3D::CMaterial material;
@@ -304,7 +305,7 @@ void CSessionController::setSceneState(TSceneState state, const QString &detail)
 	emit sceneChanged();
 }
 
-bool CSessionController::openScene(const QString &path, TUnsavedEdits unsaved, QString *error)
+bool CSessionController::openScene(const QString &path, TUnsavedEdits unsaved, QString *error, TRecentFiles recent)
 {
 	const QString clean = cleanFile(path);
 	const QFileInfo info(clean);
@@ -328,7 +329,8 @@ bool CSessionController::openScene(const QString &path, TUnsavedEdits unsaved, Q
 	if (!closeScene(unsaved, error))
 		return false;
 	m_ScenePath = clean;
-	m_Window->addRecentFile(clean);
+	if (recent == RecentFilesAdd)
+		m_Window->addRecentFile(clean);
 	if (m_Projects && !m_Projects->useProjectOf(clean, reason))
 	{
 		setSceneState(SceneFailed, reason);
@@ -429,17 +431,9 @@ void CSessionController::onLoadProgress(const QString &path, const QString &mess
 
 void CSessionController::onLoadFinished(const QString &path)
 {
+	// a model that is closed tells nothing more: what ends is the scene's load
 	if (!sameFile(path, m_ScenePath))
-	{
-		// one scene at a time: a model of another file that comes is not kept; closed from the event loop, as
-		// this is told inside the document's own signal
-		const QPointer<CSessionController> self(this);
-		QTimer::singleShot(0, m_Session, [self, path]() {
-			if (self && !self->sameFile(path, self->m_ScenePath))
-				self->m_Session->close(path);
-		});
 		return;
-	}
 	IEditorDocument *document = m_Session->document(path);
 	if (!document)
 	{
@@ -505,7 +499,9 @@ void CSessionController::adopt(IEditorDocument *document)
 		if (guarded)
 			updateDirty(guarded);
 	});
-	connect(stack, &QUndoStack::indexChanged, this, [this, guarded]() {
+	connect(stack, &QUndoStack::indexChanged, this, [this, guarded, stack]() {
+		// the default the user's choices of the storage place give follows their undo and redo
+		followStorageChoices(stack);
 		if (guarded && guarded == m_Active)
 			updateActions();
 	});
@@ -1291,21 +1287,31 @@ bool CSessionController::saveActive(QString &error)
 	return saveDocument(m_Active, error);
 }
 
-bool CSessionController::revertActive(QString &error)
+CSessionController::TRevertResult CSessionController::revertActive(TUnsavedEdits unsaved, QString &error)
 {
 	if (!m_Active)
 	{
 		error = "No scene is open.";
-		return false;
+		return RevertFailed;
 	}
 	IEditorDocument *document = m_Active;
 	if (document->isDirty())
 	{
-		// the edits and their undo steps go: asked once, as closing asks
+		// the edits and their undo steps go: asked once, as closing asks; the endpoint never asks (it drops them when
+		// told to, else it refuses)
 		QUndoStack *stack = document->undoStack();
 		const int steps = stack ? (stack->cleanIndex() >= 0 ? qAbs(stack->index() - stack->cleanIndex()) : stack->count()) : 0;
 		bool drop = false;
-		if (m_RevertQuestion)
+		if (unsaved == UnsavedRefuse)
+		{
+			error = QString("%1 has unsaved edits (%2 %3): they are lost when it is loaded again").arg(fileNameOf(document->path())).arg(steps).arg(steps == 1 ? QString("step") : QString("steps"));
+			return RevertFailed;
+		}
+		if (unsaved == UnsavedDiscard)
+		{
+			drop = true;
+		}
+		else if (m_RevertQuestion)
 		{
 			drop = m_RevertQuestion(fileNameOf(document->path()), steps);
 		}
@@ -1323,18 +1329,18 @@ bool CSessionController::revertActive(QString &error)
 			drop = box.clickedButton() == dropButton;
 		}
 		if (!drop)
-			return true;
+			return RevertCancelled;
 	}
 	// as the model opened: in the background, the progress in the status bar; contentReplaced (or the failure
 	// of the load) follows
 	if (!document->revert(error))
 	{
 		error = QString("%1 was not loaded again: %2").arg(fileNameOf(document->path()), error);
-		return false;
+		return RevertFailed;
 	}
 	updateDiskBar();
 	updateActions();
-	return true;
+	return RevertLoading;
 }
 
 bool CSessionController::overwriteActive(QString &error)
@@ -1356,18 +1362,77 @@ bool CSessionController::overwriteActive(QString &error)
 	return true;
 }
 
-bool CSessionController::chooseStorage(bool inFile, QString &error)
+bool CSessionController::chooseStorage(bool inFile, TStorageChoice by, QString &error)
 {
-	const bool chosen = m_Active ? m_Active->setStorageInFile(inFile, error) : false;
 	if (!m_Active)
-		error = "No scene is open.";
-	if (chosen)
 	{
-		m_Settings->setNelDataInFile(inFile);
-		m_Session->setPreferredStorage(inFile);
+		error = "No scene is open.";
+		return false;
+	}
+	const bool before = m_Settings->nelDataInFile();
+	const bool chosen = m_Active->setStorageInFile(inFile, error);
+	if (chosen && by == StorageChosenByUser)
+	{
+		// the default of the next glTF that holds no NeL data is what the user chose in the panel; the step of the
+		// choice carries it (undoing it puts the default back, redoing it chooses again)
+		QUndoStack *stack = m_Active->undoStack();
+		if (stack)
+		{
+			SStorageChoice choice;
+			choice.Stack = stack;
+			choice.Index = stack->index();
+			choice.Before = before;
+			choice.After = inFile;
+			m_StorageChoices.push_back(choice);
+		}
+		rememberStorage(inFile);
 	}
 	updateStorage();
 	return chosen;
+}
+
+void CSessionController::rememberStorage(bool inFile)
+{
+	if (m_Settings->nelDataInFile() != inFile)
+		m_Settings->setNelDataInFile(inFile);
+	m_Session->setPreferredStorage(inFile);
+}
+
+void CSessionController::followStorageChoices(QUndoStack *stack)
+{
+	// the choices of the user in this history that are done now: the last gives the default; none done: the default
+	// before the first
+	bool any = false;
+	bool remembered = false;
+	for (std::vector<SStorageChoice>::iterator it = m_StorageChoices.begin(); it != m_StorageChoices.end();)
+	{
+		if (!it->Stack)
+		{
+			it = m_StorageChoices.erase(it);
+			continue;
+		}
+		if (it->Stack != stack)
+		{
+			++it;
+			continue;
+		}
+		// a step dropped by an edit after its undo is no choice any more (its undo put the default back)
+		if (it->Index > stack->count())
+		{
+			it = m_StorageChoices.erase(it);
+			continue;
+		}
+		if (!any)
+		{
+			any = true;
+			remembered = it->Before;
+		}
+		if (stack->index() >= it->Index)
+			remembered = it->After;
+		++it;
+	}
+	if (any)
+		rememberStorage(remembered);
 }
 
 bool CSessionController::confirmClose()
@@ -1400,10 +1465,8 @@ bool CSessionController::chooseTexture(QWidget *parent, const QString &title, co
 	const int size = qRound(NLMTLUI::CThumbnailCache::DefaultSize * qMax<qreal>(1.0, m_Window->devicePixelRatioF()));
 	if (!m_Thumbnails || m_Thumbnails->thumbnailSize() != size)
 	{
-		// the 2016 rule: the per-user NeL application directory
-		const QString cache = m_ThumbnailFolder.isNull()
-		    ? QString::fromUtf8(NLMISC::CPath::getApplicationDirectory("NeL").c_str()) + "cache/thumbnails/"
-		    : m_ThumbnailFolder;
+		// the per-user folder of the editor (NLMTLDOC::thumbnailCacheFolder), which does not roam with the profile
+		const QString cache = m_ThumbnailFolder.isNull() ? NLMTLDOC::thumbnailCacheFolder() : m_ThumbnailFolder;
 		m_Thumbnails.reset(new NLMTLUI::CThumbnailCache(cache, size));
 		connect(m_Thumbnails.get(), &NLMTLUI::CThumbnailCache::cacheError, m_Window, [this](const QString &text) { m_Window->showError(text); });
 	}

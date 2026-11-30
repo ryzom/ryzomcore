@@ -32,6 +32,7 @@
 #include <QTimer>
 #include <QUndoStack>
 
+#include <nel/misc/common.h>
 #include <nel/misc/debug.h>
 #include <nel/misc/path.h>
 #include <nel/3d/material.h>
@@ -953,36 +954,70 @@ bool CDocument::setTexMapKind(TNodeId id, uint slot, TTexMapKind kind, QString *
 		return false;
 	}
 	CMaterialParams after = node(id)->params();
-	CTextureSlot &s = after.Slots[slot];
+	if (!applyTexMapKind(after.Slots[slot], slot, kind, error))
+		return false;
+	static const char *names[] = { "None", "Bitmap", "Multi Bitmap", "Cube", "" };
+	return pushParamsCommand(id, after, 0, QString("Texture slot %1: %2").arg(slot + 1).arg(names[kind]), true, error);
+}
+
+bool CDocument::applyTexMapKind(CTextureSlot &s, uint slot, TTexMapKind kind, QString *error)
+{
 	if (s.Kind == TexMapUnsupported && kind != TexMapNone)
 	{
 		if (error)
 			*error = QString("Texture slot %1 holds a texmap of a class the exporter does not build: clear it first.").arg(slot + 1);
 		return false;
 	}
-	static const char *names[] = { "None", "Bitmap", "Multi Bitmap", "Cube", "" };
 	if (kind == TexMapNone)
 	{
 		s.resetTexMap();
+		return true;
 	}
-	else
+	if (kind == TexMapBitmap && s.Kind == TexMapMultiBitmap && s.File.empty())
 	{
-		if (kind == TexMapBitmap && s.Kind == TexMapMultiBitmap && s.File.empty())
-		{
-			for (uint k = 0; k < NumMultiBitmapFiles && s.File.empty(); ++k)
-				s.File = s.MultiFiles[k];
-		}
-		if (kind == TexMapMultiBitmap)
-		{
-			bool any = false;
-			for (uint k = 0; k < NumMultiBitmapFiles; ++k)
-				any = any || !s.MultiFiles[k].empty();
-			if (!any)
-				s.MultiFiles[0] = s.File;
-		}
-		s.Kind = kind;
+		for (uint k = 0; k < NumMultiBitmapFiles && s.File.empty(); ++k)
+			s.File = s.MultiFiles[k];
 	}
-	return pushParamsCommand(id, after, 0, QString("Texture slot %1: %2").arg(slot + 1).arg(names[kind]), true, error);
+	if (kind == TexMapMultiBitmap)
+	{
+		bool any = false;
+		for (uint k = 0; k < NumMultiBitmapFiles; ++k)
+			any = any || !s.MultiFiles[k].empty();
+		if (!any)
+			s.MultiFiles[0] = s.File;
+	}
+	s.Kind = kind;
+	return true;
+}
+
+bool CDocument::setTexMapFile(TNodeId id, uint slot, const std::string &file, QString *error)
+{
+	if (slot >= NumTextureSlots)
+	{
+		if (error)
+			*error = QString("There is no texture slot %1 (1 to %2).").arg(slot + 1).arg(NumTextureSlots);
+		return false;
+	}
+	// everything is checked before the one step is pushed: a refusal leaves the history as it was
+	const CParamKey kindKey(textureParam(slot), TexFieldKind);
+	const CParamKey fileKey(textureParam(slot), TexFieldFile);
+	if (!canEditParam(id, kindKey, error) || !canEditParam(id, fileKey, error))
+		return false;
+	CMaterialParams after = node(id)->params();
+	CTextureSlot &s = after.Slots[slot];
+	if (s.Kind != TexMapBitmap && s.Kind != TexMapMultiBitmap && !applyTexMapKind(s, slot, TexMapBitmap, error))
+		return false;
+	const CParamValue value = CParamValue::fromString(file);
+	if (!checkValue(fileKey, value, error))
+		return false;
+	std::string err;
+	if (!setValue(after, fileKey, value, &err))
+	{
+		if (error)
+			*error = fromUtf8(err);
+		return false;
+	}
+	return pushParamsCommand(id, after, 0, QString("Texture %1").arg(slot + 1), true, error);
 }
 
 bool CDocument::canEditTrack(TNodeId id, uint slot, TTexMatCoord coord, QString *reason) const
@@ -1044,6 +1079,8 @@ bool CDocument::rename(TNodeId id, const QString &name, QString *error)
 		why = n->readOnlyReason();
 	else if (name.isEmpty())
 		why = "A material needs a name.";
+	else if (n->name() != name && !nameFree(id, name, &why) && why.isEmpty())
+		why = "Another material has that name.";
 	else if (n->name() != name && m_Backend && !m_Backend->canRename(*this, id, name, &why) && why.isEmpty())
 		why = "The name cannot be written back into the file.";
 	if (!why.isEmpty())
@@ -1055,6 +1092,36 @@ bool CDocument::rename(TNodeId id, const QString &name, QString *error)
 	if (n->name() == name)
 		return true;
 	m_UndoStack->push(new CRenameCommand(this, id, n->name(), name));
+	return true;
+}
+
+bool CDocument::nameFree(TNodeId id, const QString &name, QString *reason) const
+{
+	// a material is bound by its name exactly as written (the sidecar, the shape process); two of one name, or two
+	// whose names differ only by letter case, are ambiguous, which a sidecar refuses
+	const std::string wanted = toUtf8(name);
+	const std::string lower = NLMISC::toLowerAscii(wanted);
+	for (std::map<TNodeId, CMaterialNode>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+	{
+		if (it->first == id || it->second.name().isEmpty())
+			continue;
+		const std::string other = toUtf8(it->second.name());
+		if (other == wanted)
+		{
+			if (reason)
+				*reason = QString("Another material is named '%1': a material is bound by its name, so two of one name are ambiguous. Choose another name.")
+				              .arg(name);
+			return false;
+		}
+		if (NLMISC::toLowerAscii(other) == lower)
+		{
+			if (reason)
+				*reason = QString("'%1' differs only by letter case from the name of another material, '%2': names bind exactly as written, and two "
+				                  "such names are ambiguous in a sidecar, which refuses them. Choose another name.")
+				              .arg(name, it->second.name());
+			return false;
+		}
+	}
 	return true;
 }
 
@@ -1320,7 +1387,13 @@ QString CDocument::materialUseText(TNodeId id) const
 		parts << QString("on %1 nodes").arg(nodes.size());
 	parts << subs;
 	if (parts.isEmpty())
+	{
+		// a material that lost its last node: what holds it then (a glTF's material: the model file)
+		std::map<TNodeId, QString>::const_iterator unused = m_HolderWhenUnused.find(id);
+		if (holders.isEmpty() && unused != m_HolderWhenUnused.end())
+			holders << unused->second;
 		return holders.isEmpty() ? QString("not used: nothing in the file holds it") : QString("not on a node: held by %1").arg(holders.join(", "));
+	}
 	return parts.join("; ");
 }
 
@@ -1876,6 +1949,7 @@ void CDocument::setFailed(const QString &message, const std::vector<SProblem> &m
 	m_LoadedSceneNodes.clear();
 	m_SceneTopLevel.clear();
 	m_Holders.clear();
+	m_HolderWhenUnused.clear();
 	m_PendingSceneRebuild.clear();
 	clearSelection();
 	m_Messages.insert(m_Messages.end(), messages.begin(), messages.end());
@@ -1905,6 +1979,7 @@ void CDocument::takeLoadResult(SLoadResult &result)
 	m_LoadedSceneNodes = m_SceneNodes;
 	m_SceneTopLevel = result.SceneTopLevel;
 	m_Holders = result.Holders;
+	m_HolderWhenUnused = result.HolderWhenUnused;
 	m_TopLevelFromNodes = result.TopLevelFromNodes;
 	// the same rule as after an assignment
 	if (m_TopLevelFromNodes)
@@ -1916,6 +1991,18 @@ void CDocument::takeLoadResult(SLoadResult &result)
 	m_ReadOnlyOnDisk = !m_ReadOnlyReason.isEmpty() && result.ReadOnlyOnDisk;
 	if (!result.SidecarPath.isEmpty())
 		m_SidecarPath = result.SidecarPath;
+	// what a save that did not end left beside the files of the model: said at each load, and left to the user
+	for (const QString &file : { m_Path, m_SidecarPath })
+	{
+		if (file.isEmpty())
+			continue;
+		const std::vector<std::string> left = leftSaveFiles(toUtf8(file));
+		for (const std::string &one : left)
+			m_Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+			    QString("'%1' is left from a save of '%2' that did not end, and the editor does not read it: compare it with the file, "
+			            "then remove it.")
+			        .arg(QDir::toNativeSeparators(fromUtf8(one)), QDir::toNativeSeparators(file))));
+	}
 	// The stamps of the files as they were before the backend read them: a change while the load runs
 	// is a change since the load (the next save sees it), not taken for what was read
 	m_Stamps.clear();

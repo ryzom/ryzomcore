@@ -728,6 +728,18 @@ public:
 				return false;
 			}
 		}
+		// the passes: a loop, and the loops of the file in all, are bounded
+		if (from->second.Items.size() > (size_t)WorkspaceLoopPasses)
+		{
+			why = QString("it would run %1 passes, more than %2").arg(QString::number(from->second.Items.size()), QString::number(WorkspaceLoopPasses));
+			return false;
+		}
+		if (m_Passes + from->second.Items.size() > (size_t)WorkspaceFilePasses)
+		{
+			why = QString("the loops of the file would run more than %1 passes in all").arg(WorkspaceFilePasses);
+			return false;
+		}
+		m_Passes += from->second.Items.size();
 		// done: every pass appends, the entries of the source as they are before the loop; what a pass does not
 		// understand is said with the value of the pass
 		const std::vector<SListItem> items = from->second.Items;
@@ -1153,6 +1165,15 @@ private:
 
 	/// A string: literals, names this file assigned a string before (or the variable of the loop), joined with +,
 	/// in parentheses or not. False with the reason otherwise.
+	/// A string value longer than a path can be (WorkspaceStringChars): true, with the reason.
+	static bool tooLong(const QString &value, QString &reason)
+	{
+		if (value.size() <= WorkspaceStringChars)
+			return false;
+		reason = QString("the value is longer than %1 characters, more than a path can be").arg(WorkspaceStringChars);
+		return true;
+	}
+
 	bool evaluate(TTokenIt begin, TTokenIt end, const SLoopValue *loopValue, QString &out, QString &reason, int nesting = 0) const
 	{
 		out.clear();
@@ -1180,6 +1201,8 @@ private:
 				if (!evaluate(term.first + 1, term.second - 1, loopValue, inner, reason, nesting + 1))
 					return false;
 				out += inner;
+				if (tooLong(out, reason))
+					return false;
 				continue;
 			}
 			if (isName(term.first, term.second))
@@ -1188,6 +1211,8 @@ private:
 				if (loopValue && name == loopValue->Name)
 				{
 					out += loopValue->Text;
+					if (tooLong(out, reason))
+						return false;
 					continue;
 				}
 				std::map<QString, SNameValue>::const_iterator value = m_Names.find(name);
@@ -1207,6 +1232,8 @@ private:
 					return false;
 				}
 				out += value->second.Text;
+				if (tooLong(out, reason))
+					return false;
 				continue;
 			}
 			// string literals, one or several written side by side ("a" "b")
@@ -1226,6 +1253,8 @@ private:
 					return false;
 				}
 				out += it->Text;
+				if (tooLong(out, reason))
+					return false;
 			}
 		}
 		return true;
@@ -1312,8 +1341,22 @@ private:
 		const size_t at = first - entries.begin();
 		entries.erase(std::remove_if(entries.begin(), entries.end(), [list](const SWorkspaceEntry &e) { return e.List == list; }), entries.end());
 		std::vector<SWorkspaceEntry> fresh;
+		// the file keeps its first WorkspaceFileEntries entries in all
+		const size_t room = entries.size() < (size_t)WorkspaceFileEntries ? (size_t)WorkspaceFileEntries - entries.size() : 0;
 		for (const SListItem &item : value.Items)
 		{
+			if (fresh.size() >= room)
+			{
+				SWorkspaceSkip s;
+				s.File = m_Project.File;
+				s.Project = m_Project.Name;
+				s.Line = item.Line;
+				s.List = QString::fromLatin1(workspaceListName(list));
+				s.Text = item.Text;
+				s.Reason = QString("the file holds more than %1 entries in all: the rest is not taken").arg(WorkspaceFileEntries);
+				m_Skipped.push_back(s);
+				break;
+			}
 			SWorkspaceEntry entry;
 			entry.Folder = cleanFolder(item.Text);
 			entry.List = list;
@@ -1330,8 +1373,15 @@ private:
 	{
 		const bool ours = list != WorkspaceListCount;
 		std::map<QString, SNameValue>::const_iterator current = m_Names.find(name);
+		// a list keeps its first WorkspaceListEntries entries; what is beyond them is said once
+		bool full = false;
 		for (const std::pair<TTokenIt, TTokenIt> &term : splitAt(begin, end, "+"))
 		{
+			if ((int)value.Items.size() >= WorkspaceListEntries)
+			{
+				full = true;
+				break;
+			}
 			if (term.first == term.second)
 			{
 				if (!ours)
@@ -1347,7 +1397,10 @@ private:
 			{
 				if (current != m_Names.end() && current->second.Kind == SNameValue::List)
 				{
-					value.Items.insert(value.Items.end(), current->second.Items.begin(), current->second.Items.end());
+					const size_t room = (size_t)WorkspaceListEntries - value.Items.size();
+					const size_t taken = std::min(room, current->second.Items.size());
+					full = full || current->second.Items.size() > room;
+					value.Items.insert(value.Items.end(), current->second.Items.begin(), current->second.Items.begin() + taken);
 					value.NotUnderstood += current->second.NotUnderstood;
 					if (value.FirstReason.isEmpty())
 						value.FirstReason = current->second.FirstReason;
@@ -1386,6 +1439,11 @@ private:
 				// a final comma leaves an empty last entry
 				if (entries[i].first == entries[i].second && i + 1 == entries.size())
 					continue;
+				if ((int)value.Items.size() >= WorkspaceListEntries)
+				{
+					full = true;
+					break;
+				}
 				if (entries[i].first == entries[i].second)
 				{
 					notUnderstoodEntry(name, term.first, term.second, "an empty entry", value);
@@ -1404,6 +1462,19 @@ private:
 				else
 					notUnderstoodEntry(name, entries[i].first, entries[i].second, why, value);
 			}
+		}
+		if (full)
+		{
+			const QString why = QString("the list holds more than %1 entries: the rest is not taken").arg(WorkspaceListEntries);
+			if (!ours)
+			{
+				reason = why;
+				return false;
+			}
+			skip(begin, end, name, why);
+			++value.NotUnderstood;
+			if (value.FirstReason.isEmpty())
+				value.FirstReason = why;
 		}
 		return true;
 	}
@@ -1562,6 +1633,8 @@ private:
 	QStringList m_StarImports;
 	/// In a pass of a loop the reader follows: the value of the pass, after the text of what is said.
 	QString m_PassNote;
+	/// The passes of the loops of the file so far.
+	size_t m_Passes = 0;
 };
 
 } // namespace
@@ -1602,6 +1675,11 @@ std::map<QString, int> SWorkspace::skippedPerList() const
 
 bool parseWorkspaceDirectories(const QByteArray &bytes, SWorkspaceProject &project, std::vector<SWorkspaceSkip> &skipped, QString &error)
 {
+	if (bytes.size() > WorkspaceFileBytes)
+	{
+		error = QString("the file is larger than %1 bytes, more than a list of folders is: it is not read").arg(WorkspaceFileBytes);
+		return false;
+	}
 	const QString text = QString::fromUtf8(bytes);
 	std::vector<SToken> tokens;
 	const bool complete = tokenize(text, tokens, error);
@@ -1733,6 +1811,7 @@ SWorkspace readWorkspace(const QString &workspaceFolder)
 	if (workspace.Exists)
 	{
 		const QDir base(workspace.Folder);
+		size_t entries = 0;
 		QDirIterator it(workspace.Folder, QStringList() << "directories.py", QDir::Files, QDirIterator::Subdirectories);
 		while (it.hasNext())
 		{
@@ -1748,9 +1827,32 @@ SWorkspace readWorkspace(const QString &workspaceFolder)
 				workspace.Errors << QString("'%1' cannot be read: %2").arg(QDir::toNativeSeparators(file), f.errorString());
 				continue;
 			}
+			// a file larger than a list of folders is: not read at all
+			if (f.size() > WorkspaceFileBytes)
+			{
+				SWorkspaceSkip s;
+				s.File = file;
+				s.Project = project.Name;
+				s.Reason = QString("the file is larger than %1 bytes, more than a list of folders is: it is not read").arg(WorkspaceFileBytes);
+				workspace.Skipped.push_back(s);
+				continue;
+			}
 			QString error;
-			if (!parseWorkspaceDirectories(f.readAll(), project, workspace.Skipped, error))
+			if (!parseWorkspaceDirectories(f.read(WorkspaceFileBytes), project, workspace.Skipped, error))
 				workspace.Errors << QString("'%1', %2: the reader stops there; the folders before it are taken").arg(QDir::toNativeSeparators(file), error);
+			// the workspace keeps its first WorkspaceEntries entries in all
+			const size_t room = entries < (size_t)WorkspaceEntries ? (size_t)WorkspaceEntries - entries : 0;
+			if (project.Entries.size() > room)
+			{
+				SWorkspaceSkip s;
+				s.File = file;
+				s.Project = project.Name;
+				s.Line = project.Entries[room].Line;
+				s.Reason = QString("the workspace holds more than %1 entries in all: the rest is not taken").arg(WorkspaceEntries);
+				workspace.Skipped.push_back(s);
+				project.Entries.resize(room);
+			}
+			entries += project.Entries.size();
 			workspace.Projects.push_back(project);
 		}
 		std::sort(workspace.Projects.begin(), workspace.Projects.end(),

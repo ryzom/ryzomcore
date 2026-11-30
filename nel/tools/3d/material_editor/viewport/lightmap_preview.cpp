@@ -105,8 +105,6 @@ const char *lightmapStateName(TLightmapState state)
 		return "calculating";
 	case LightmapDone:
 		return "done";
-	case LightmapPaused:
-		return "paused";
 	case LightmapFailed:
 		return "failed";
 	default:
@@ -177,7 +175,7 @@ CLightmapPreview::~CLightmapPreview()
 	shutdown();
 }
 
-void CLightmapPreview::shutdown()
+void CLightmapPreview::cancelAll()
 {
 	m_ShuttingDown = true;
 	m_Update.stop();
@@ -189,6 +187,11 @@ void CLightmapPreview::shutdown()
 	}
 	for (SOrphan &orphan : m_Orphans)
 		orphan.Work->cancel();
+}
+
+void CLightmapPreview::shutdown()
+{
+	cancelAll();
 	for (std::unique_ptr<SDoc> &doc : m_Docs)
 	{
 		if (doc->Work)
@@ -292,19 +295,13 @@ void CLightmapPreview::forget(IEditorDocument *document)
 
 void CLightmapPreview::setDocument(IEditorDocument *document)
 {
+	// one scene at a time: the model that is no longer shown is closed or replaced, and its calculation and its results
+	// go with it (a run that goes on ends unseen)
 	if (m_Shown && m_Shown != document)
 	{
-		// the model that is no longer shown pauses: what landed stays for when it comes back
-		if (SDoc *old = docOf(m_Shown))
-		{
-			if (old->Running)
-			{
-				old->Work->cancel();
-				old->Pending = false;
-			}
-			for (std::map<uint32, SResultView>::iterator it = old->Results.begin(); it != old->Results.end(); ++it)
-				it->second.Applied = false;
-		}
+		m_Shown->disconnect(this);
+		m_Shown->materials()->disconnect(this);
+		forget(m_Shown);
 	}
 	m_Shown = document;
 	if (document)
@@ -514,7 +511,7 @@ void CLightmapPreview::update()
 	{
 		m_Status = SLightmapStatus();
 		m_Status.State = LightmapNoModel;
-		m_Status.Text = "Lightmaps: no model is shown.";
+		m_Status.Text = "Lightmaps: no scene is open.";
 		emit changed();
 		return;
 	}
@@ -535,13 +532,13 @@ void CLightmapPreview::update()
 		invalidate(doc, true);
 	else if (wanted != doc.Bake)
 		invalidate(doc, false);
-	// a calculation to start, or to go on after a pause
+	// a calculation to start
 	const bool missing = !doc.SceneKnown || doc.Results.size() < doc.Receivers.size() || doc.NeedsCollect || doc.WorkGeneration != doc.Generation;
 	if (missing && doc.Status.State != LightmapFailed)
 	{
-		// a run that still ends (cancelled by a pause or the switch) starts the next one when it does
+		// a run that still ends (cancelled by the switch) starts the next one when it does
 		doc.Pending = true;
-		if (doc.Status.State == LightmapOff || doc.Status.State == LightmapPaused)
+		if (doc.Status.State == LightmapOff)
 			doc.Status.State = LightmapWaiting;
 		if (!doc.Running && !m_Settle.isActive())
 			startRun(doc);
@@ -622,6 +619,8 @@ void CLightmapPreview::startRun(SDoc &doc)
 	run.Limit = m_Core->lightmapsPerMaterial();
 	run.Options = toolOptions();
 	run.Threads = threadCount();
+	run.TestFailReceiver = m_TestFailReceiver;
+	run.TestFailure = m_TestFailure;
 	if (!run.SetLights)
 	{
 		// the receivers that have no result yet
@@ -788,7 +787,10 @@ void CLightmapPreview::lightmapMessage(uint64 work, const std::shared_ptr<SLight
 			}
 			else if (!doc->Pending && doc->Status.State != LightmapFailed)
 			{
-				doc->Status.State = LightmapPaused;
+				// the runs of the shown model are cancelled by a change (which asks for the next) or by the switch
+				// (which makes them of another generation): one that ends so is said, not left as if it ran
+				doc->Status.State = LightmapFailed;
+				doc->Status.Reason = "the calculation was cancelled without a change that calculates again";
 			}
 		}
 		if (doc->Pending && shown && enabled() && !m_Settle.isActive())
@@ -1031,7 +1033,7 @@ bool CLightmapPreview::setLayer(const std::string &id, const bool *enabled, cons
 	SDoc *doc = m_Shown ? docOf(m_Shown) : nullptr;
 	if (!doc)
 	{
-		error = "no model is shown";
+		error = "no scene is open";
 		return false;
 	}
 	const std::vector<SLightmapLayerState> layers = layersOf(*doc);
@@ -1337,14 +1339,11 @@ void CLightmapPreview::updateStatus(SDoc &doc)
 	case LightmapDone:
 		s.Text = QString("Lightmaps: %1 of %2 receivers lit%3, in %4 s.").arg(s.Lit).arg(s.Total).arg(others).arg(s.DoneSeconds, 0, 'f', 1);
 		break;
-	case LightmapPaused:
-		s.Text = QString("Lightmaps: paused at %1 of %2 receivers; it goes on when the model is shown.").arg(s.Done).arg(s.Total);
-		break;
 	case LightmapFailed:
 		s.Text = QString("Lightmaps failed: %1").arg(s.Reason);
 		break;
 	default:
-		s.Text = "Lightmaps: no model is shown.";
+		s.Text = "Lightmaps: no scene is open.";
 		break;
 	}
 }

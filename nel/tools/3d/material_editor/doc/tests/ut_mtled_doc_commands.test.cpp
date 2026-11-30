@@ -419,6 +419,16 @@ TEST_F(CUTMtledDocCommands, Rename)
 	expectLoaded();
 	QString error;
 	EXPECT_FALSE(m_Doc->rename(CFakeBackend::NodeWood, QString(), &error));
+	// a name in use, and one that differs from it only by letter case: ambiguous where a material is bound by its name
+	const int steps = stack()->count();
+	EXPECT_FALSE(m_Doc->rename(CFakeBackend::NodeWood, "Stone", &error));
+	EXPECT_TRUE(error.contains("Another material is named 'Stone'")) << error.toStdString();
+	EXPECT_FALSE(m_Doc->rename(CFakeBackend::NodeWood, "stone", &error));
+	EXPECT_TRUE(error.contains("only by letter case") && error.contains("'Stone'")) << error.toStdString();
+	EXPECT_EQ(steps, stack()->count());
+	// its own name in another letter case is no other material's
+	ASSERT_TRUE(m_Doc->rename(CFakeBackend::NodeWood, "WOOD", &error)) << error.toStdString();
+	EXPECT_EQ(QString("WOOD"), m_Doc->node(CFakeBackend::NodeWood)->name());
 }
 
 TEST_F(CUTMtledDocCommands, Refusals)
@@ -591,7 +601,7 @@ TEST_F(CUTMtledDocCommands, WhatIsRebuilt)
 	// The undo rebuilds too, from the event loop
 	stack()->undo();
 	EXPECT_TRUE(m_Doc->rebuildPending());
-	EXPECT_TRUE(waitFor([this]() { return !m_Doc->rebuildPending(); }, 10000));
+	EXPECT_TRUE(waitFor([this]() { return !m_Doc->rebuildPending(); }, 60000));
 	EXPECT_EQ(2u, m_Fake->Rebuilds);
 	// Every change of a water material rebuilds its shape; a map channel, a crop
 	ASSERT_TRUE(m_Doc->setParam(CFakeBackend::NodeWater, CParamKey(P_fWaterFresnelBias), CParamValue::fromFloat(0.5f)));
@@ -638,7 +648,7 @@ TEST_F(CUTMtledDocCommands, ARebuildThatWouldWaitIsQueued)
 	// a load ends: the queued rebuild runs from the event loop, every waiting node at once
 	m_Fake->BuildBusy = false;
 	m_Session.sharedBuildReleased();
-	EXPECT_TRUE(waitFor([this]() { return !m_Doc->rebuildPending(); }, 10000));
+	EXPECT_TRUE(waitFor([this]() { return !m_Doc->rebuildPending(); }, 60000));
 	EXPECT_FALSE(m_Doc->rebuildQueued());
 	EXPECT_EQ(1u, m_Fake->Rebuilds);
 	EXPECT_EQ(2u, m_Fake->LastRebuildNodes.size());

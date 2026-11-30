@@ -286,6 +286,17 @@ void CLightmapWork::run()
 			heldKeys.push_back(layer.Key);
 	}
 	std::vector<uint32> kept;
+	// the end of a run that cannot go on: a call the context refused (CLightmapContext's threading) is said, never
+	// taken for a cancel
+	const auto failed = [this, &run](const std::string &error) {
+		SLightmapMessage *finished = new SLightmapMessage();
+		finished->Kind = SLightmapMessage::KindFinished;
+		finished->Generation = run.Generation;
+		finished->Ok = false;
+		finished->Cancelled = false;
+		finished->Error = error;
+		post(finished);
+	};
 
 	// a new scene: the source collects it (the shared shape build, for a .max file)
 	if (run.Source)
@@ -370,8 +381,12 @@ void CLightmapWork::run()
 		post(collected);
 		// the scene goes into the context with its lights below
 		scene.Lights.clear();
-		m_Lightmapper.swapScene(scene);
 		m_HasScene = false;
+		if (!m_Lightmapper.swapScene(scene))
+		{
+			failed("the lightmapper refused the collected scene, as a call of its context still runs");
+			return;
+		}
 		run.SetLights = true;
 	}
 
@@ -380,7 +395,11 @@ void CLightmapWork::run()
 	if (run.SetLights)
 	{
 		NL3D::CLightmapScene scene;
-		m_Lightmapper.swapScene(scene);
+		if (!m_Lightmapper.swapScene(scene))
+		{
+			failed("the lightmapper refused to give its scene for the lights, as a call of its context still runs");
+			return;
+		}
 		// the file's lights but the excluded ones, by name and occurrence, in the order of the scene
 		scene.Lights.clear();
 		std::vector<sint32> indices;
@@ -436,7 +455,13 @@ void CLightmapWork::run()
 			m_Layers[index].Lights.push_back(light.Name);
 			m_Layers[index].Indices.push_back(indices[i]);
 		}
-		m_Lightmapper.swapScene(scene);
+		if (!m_Lightmapper.swapScene(scene))
+		{
+			// the scene is out of the context: the next run collects it again
+			m_HasScene = false;
+			failed("the lightmapper refused the scene with its lights, as a call of its context still runs");
+			return;
+		}
 		m_HasScene = true;
 		if (keepable)
 		{
@@ -489,16 +514,23 @@ void CLightmapWork::run()
 		{
 			ready = m_Lightmapper.prepare();
 			prepared = ready;
+			// false and not cancelled: refused
+			if (!ready && m_Cancel.load() == 0)
+				failure = "the lightmapper refused to prepare the scene, as a call of its context still runs";
 		}
 		if (ready)
 		{
 			m_Lightmapper.setOptions(run.Options);
 			m_Lightmapper.setThreadCount(run.Threads);
+			m_Lightmapper.setTestFailure(run.TestFailReceiver, run.TestFailure);
 			const std::vector<uint32> order = lightmapOrder(m_Receivers, wanted, run.Camera, run.Frustum);
 			CSink sink(*this, run.Generation);
 			try
 			{
 				calculated = m_Lightmapper.calculate(order, sink);
+				// false and not cancelled: refused, no result given
+				if (!calculated && m_Cancel.load() == 0)
+					failure = "the lightmapper refused the calculation, as a call of its context still runs";
 			}
 			catch (const std::exception &e)
 			{

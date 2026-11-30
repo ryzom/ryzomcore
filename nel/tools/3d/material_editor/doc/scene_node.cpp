@@ -121,6 +121,8 @@ bool SSceneNode::sameContent(const SSceneNode &o, QString *difference) const
 		what = "whether it takes a material";
 	else if (ShapeProcess != o.ShapeProcess)
 		what = "whether the shape process considers it";
+	else if (Problem != o.Problem)
+		what = QString("problem ('%1' / '%2')").arg(Problem, o.Problem);
 	if (what.isEmpty())
 		return true;
 	if (difference)

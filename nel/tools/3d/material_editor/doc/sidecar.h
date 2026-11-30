@@ -106,9 +106,9 @@ struct SSidecarContent
 	/// carries what it does not own (other top-level members such as nodes or extensionsUsed, the
 	/// members of asset and asset.extras other than version and generator) into the next save.
 	std::string RootJson;
-	/// Problems of the file as a whole: not JSON, no materials array, an entry that is not an object,
-	/// two entries whose names differ only in ASCII case (the loader binds case-insensitively). Each
-	/// names the file and the place.
+	/// Problems of the file as a whole: not JSON (a key twice in an object among it), no materials array, an
+	/// entry that is not an object, two entries of one name or whose names differ only by letter case (the
+	/// loader refuses them as ambiguous). Each names the file and the place.
 	std::vector<std::string> Errors;
 	/// Entries without a name (the loader ignores them; they are kept on save).
 	std::vector<std::string> Warnings;
@@ -117,7 +117,7 @@ struct SSidecarContent
 	    : Exists(false)
 	{
 	}
-	/// The entry of a material name (ASCII case-insensitive, as the loader binds), NULL when none.
+	/// The entry of a material name, exactly as written (as the loader binds), NULL when none.
 	const SSidecarEntry *find(const std::string &name) const;
 	/// No error in the file or in any entry.
 	bool clean() const;
@@ -171,7 +171,8 @@ struct SSidecarMaterial
  * The sidecar text for the materials, then the kept entries (compact JSON objects, as
  * SSidecarEntry::Json). False, with the reason, when a material cannot be written: a built
  * material the codec refuses, a colour that does not fit 8 bits per channel (the sidecar stores
- * rrggbb), or a name that is empty or repeated (ASCII case-insensitive).
+ * rrggbb), or a name that is empty, repeated, or that differs from another (of a material or a kept entry)
+ * only by letter case, which the loader refuses as ambiguous.
  *
  * What the writer owns and writes again: of the file, "materials", and "version" and "generator"
  * of "asset"; of a material entry, "name", "alphaMode", "alphaCutoff", "doubleSided", the factors of
@@ -187,15 +188,35 @@ struct SSidecarMaterial
 bool writeSidecarText(const std::vector<SSidecarMaterial> &materials, const std::vector<std::string> &keptEntries, std::string &text,
     std::string &error, const std::string &previousRoot = std::string());
 
-/// Writes content to a temporary file in the directory of path ('<path>.savingN', a name no file
-/// has); temp receives its name. False, with the reason, when it cannot be written (nothing is left
-/// behind).
-bool writeTempBeside(const std::string &path, const std::string &content, std::string &temp, std::string &error);
-/// Replaces path with the temporary file (NLMISC::CFile::replaceFile); the temporary file is
-/// removed when that fails, and path is then as before.
-bool replaceWithTemp(const std::string &path, const std::string &temp, std::string &error);
+/// A temporary file in the directory of a file it is to replace ('<path>.savingN', a name no file has), its content
+/// flushed to the disk before it is closed, so that the replace never reaches the disk before the data. The file is
+/// removed when the object goes, unless replace() put it in place: a save that stops at any step leaves nothing behind.
+class CTempBeside
+{
+public:
+	CTempBeside() { }
+	~CTempBeside();
+	/// Writes content; false with the reason when it cannot be written (nothing is left behind).
+	bool write(const std::string &path, const std::string &content, std::string &error);
+	/// Replaces the file with the temporary one (NLMISC::CFile::replaceFile); false with the reason when that fails,
+	/// the temporary file removed and the file as before.
+	bool replace(std::string &error);
+	/// Removes the temporary file now.
+	void discard();
+	/// Its name; empty when nothing is written.
+	const std::string &name() const { return m_Temp; }
+
+private:
+	CTempBeside(const CTempBeside &);
+	CTempBeside &operator=(const CTempBeside &);
+	std::string m_Path;
+	std::string m_Temp;
+};
 /// Both steps.
 bool writeFileReplacing(const std::string &path, const std::string &content, std::string &error);
+/// The files a save of path that did not end left beside it: '<path>.savingN' (a save of the editor) and
+/// '<path>.tmpN' (NLMISC::CFile::getTemporaryOutputFilename, the save of a .max file), absolute.
+std::vector<std::string> leftSaveFiles(const std::string &path);
 /// The bytes of a file; false when it cannot be read.
 bool readFileBytes(const std::string &path, std::string &content);
 

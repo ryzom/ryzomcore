@@ -26,14 +26,19 @@
  * <http://www.gnu.org/licenses/>.
  */
 
+#include <QByteArray>
 #include <QImage>
 #include <QString>
+#include <QSurfaceFormat>
+#include <QWidget>
+#include <QWindow>
 
 #include "viewport/hidden_window.h"
 #include "test_tree.h"
 #include "viewport/sample_renderer.h"
 #include "viewport/test_sphere.h"
 #include "viewport/viewport_core.h"
+#include "viewport/viewport_widget.h"
 
 #include <nel/misc/bitmap.h>
 
@@ -42,6 +47,7 @@
 #include <nel/3d/texture_mem.h>
 
 #include <cstdlib>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -259,4 +265,106 @@ TEST(CUTMtledViewport, sampleRendererWithoutADriver)
 	QString message;
 	EXPECT_TRUE(samples.renderImage(testObjectMaterial(), 64, message).isNull());
 	EXPECT_FALSE(message.isEmpty());
+}
+
+/// The window a driver draws into with the visual of the window (X11): asked for on the widget's QWindow before its
+/// system window exists, kept when Qt makes the system window. The Qt side of it, which is the same on every platform.
+TEST(CUTMtledViewport, theDriverWindowIsAskedForBeforeItExists)
+{
+	QWidget parent;
+	QWidget *view = new QWidget(&parent);
+	QString error;
+	ASSERT_TRUE(CViewportWidget::requestDriverWindow(view, error)) << error.toStdString();
+	QWindow *window = view->windowHandle();
+	ASSERT_TRUE(window);
+	EXPECT_FALSE(window->handle()) << "no system window yet";
+	EXPECT_EQ(window->surfaceType(), QSurface::OpenGLSurface);
+	EXPECT_EQ(window->requestedFormat().depthBufferSize(), 24);
+	EXPECT_EQ(window->requestedFormat().stencilBufferSize(), 8);
+	// the system window is made with them
+	parent.resize(200, 100);
+	view->winId();
+	ASSERT_TRUE(window->handle());
+	EXPECT_EQ(view->windowHandle(), window);
+	EXPECT_EQ(window->surfaceType(), QSurface::OpenGLSurface);
+	EXPECT_EQ(window->requestedFormat().depthBufferSize(), 24);
+	EXPECT_EQ(window->requestedFormat().stencilBufferSize(), 8);
+	// too late once it exists, with the reason
+	EXPECT_FALSE(CViewportWidget::requestDriverWindow(view, error));
+	EXPECT_NE(error.indexOf("exists already"), -1) << error.toStdString();
+}
+
+namespace {
+
+/// Sets or clears environment variables for a test and puts them back.
+class CEnvironment
+{
+public:
+	~CEnvironment()
+	{
+		for (const SWas &was : m_Was)
+		{
+			if (was.Set)
+				qputenv(was.Name.constData(), was.Value);
+			else
+				qunsetenv(was.Name.constData());
+		}
+	}
+	void set(const char *name, const QByteArray &value)
+	{
+		m_Was.push_back(SWas { name, qgetenv(name), qEnvironmentVariableIsSet(name) });
+		if (value.isNull())
+			qunsetenv(name);
+		else
+			qputenv(name, value);
+	}
+
+private:
+	struct SWas
+	{
+		QByteArray Name;
+		QByteArray Value;
+		bool Set;
+	};
+	std::vector<SWas> m_Was;
+};
+
+} // namespace
+
+/// In a Wayland session with an X display the editor takes the X11 platform first, unless the user chose one.
+TEST(CUTMtledViewport, aWaylandSessionGoesThroughXWayland)
+{
+	char name[] = "nl_material_editor";
+	char platformOption[] = "-platform";
+	char platform[] = "wayland";
+	char *plain[] = { name, nullptr };
+	char *chosen[] = { name, platformOption, platform, nullptr };
+	CEnvironment environment;
+	environment.set("QT_QPA_PLATFORM", QByteArray());
+	environment.set("XDG_SESSION_TYPE", QByteArray());
+	environment.set("WAYLAND_DISPLAY", "wayland-0");
+	environment.set("DISPLAY", ":0");
+	EXPECT_EQ(CViewportWidget::platformForWaylandSession(1, plain), QByteArray("xcb;wayland"));
+	EXPECT_TRUE(CViewportWidget::platformForWaylandSession(3, chosen).isEmpty()) << "-platform";
+	{
+		CEnvironment session;
+		session.set("WAYLAND_DISPLAY", QByteArray());
+		session.set("XDG_SESSION_TYPE", "wayland");
+		EXPECT_EQ(CViewportWidget::platformForWaylandSession(1, plain), QByteArray("xcb;wayland"));
+	}
+	{
+		CEnvironment user;
+		user.set("QT_QPA_PLATFORM", "wayland");
+		EXPECT_TRUE(CViewportWidget::platformForWaylandSession(1, plain).isEmpty()) << "QT_QPA_PLATFORM";
+	}
+	{
+		CEnvironment noX;
+		noX.set("DISPLAY", QByteArray());
+		EXPECT_TRUE(CViewportWidget::platformForWaylandSession(1, plain).isEmpty()) << "no X display";
+	}
+	{
+		CEnvironment x11;
+		x11.set("WAYLAND_DISPLAY", QByteArray());
+		EXPECT_TRUE(CViewportWidget::platformForWaylandSession(1, plain).isEmpty()) << "an X11 session";
+	}
 }

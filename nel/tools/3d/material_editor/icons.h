@@ -64,6 +64,8 @@ QIcon closeScene();
 /// A node of the scene by its kind (NLMTLDOC::TSceneNodeKind): mesh, patch, shape, light, camera,
 /// helper, bone, particles, target, XRef, NeL object, plain node, other.
 QIcon sceneKind(int kind);
+/// The same with the red mark of a problem (a node that gives no shape).
+QIcon sceneKindProblem(int kind);
 /// A primitive of a node of an import.
 QIcon primitive();
 /// A node shown in the view, and one hidden there.

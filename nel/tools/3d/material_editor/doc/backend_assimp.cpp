@@ -25,6 +25,7 @@
  */
 
 #include "backend_assimp.h"
+#include "model_file_access.h"
 
 #include <QDateTime>
 #include <QFile>
@@ -195,9 +196,8 @@ public:
 			progress(0.5f);
 		try
 		{
-			NLMISC::CMemStream stream(true);
-			stream.fill(&data[0], (uint32)data.size());
-			scene.serial(stream);
+			// the stream holds the scene alone: bytes after it are refused as a damaged or a later scene
+			scene.fromBytes(data);
 		}
 		catch (const NLMISC::Exception &e)
 		{
@@ -689,6 +689,10 @@ bool CAssimpBackend::importModel(CMeshUtilsScene &scene, QString &error)
 	settings.ProjectConfiguration = false;
 	for (int i = 0; i < m_Context.ConfigMessages.size(); ++i)
 		settings.ConfigurationMessages.push_back(toUtf8(m_Context.ConfigMessages[i]));
+	// the files the model names itself (a glTF's buffers, an OBJ's material library): the folder of the model and the
+	// project's graphics folder only; what is refused is named in the messages
+	const CModelFileAccess access(fromUtf8(m_Path), m_Context.Graphics);
+	settings.FileAccess = &access;
 	bool imported = false;
 	try
 	{
@@ -886,6 +890,10 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 	for (size_t i = 0; i < m_Materials.size(); ++i)
 	{
 		const CMeshUtilsMaterial &mi = m_Materials[i];
+		// the default material the importer adds of its own (AI_DEFAULT_MATERIAL_NAME), which no primitive uses: not a
+		// material of the file, not listed
+		if (!mi.Used && mi.FileIndex < 0 && (m_Gltf || !mi.HasName || mi.Name == "DefaultMaterial"))
+			continue;
 		CMaterialNode node;
 		node.setId(nodeIdOf(mi.Index));
 		node.setSourceIndex((sint)mi.Index);
@@ -925,7 +933,7 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 			node.setName(fromUtf8(mi.Name));
 			node.setBinding(BindingDuplicate);
 			QString firstName = first >= 0 && (size_t)first < m_Materials.size() ? fromUtf8(m_Materials[first].Name) : QString();
-			node.setReadOnlyReason(QString("Another material of the model, '%1', has the same name ignoring case: the shape process gives "
+			node.setReadOnlyReason(QString("Another material of the model, '%1', has the same name: the shape process gives "
 			                               "its slots that material. Give the materials different names in the source file.")
 			        .arg(firstName));
 		}
@@ -949,14 +957,40 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 				node.setReadOnlyReason("The lightmapper builds the shape of this material from the lightmap scene the .max converter stored in the "
 				                       "file (asset.extras.nel_lmscene), which holds the material as it was converted: an edit would not reach the "
 				                       "lightmapped shape. Edit the material in the .max file and convert it again.");
-			boundNames.insert(lowerName(mi.Name));
+			boundNames.insert(mi.Name);
 		}
 		if (mi.HasName && !mi.Used)
 			node.addProblem(SProblem(SeverityInfo, ProblemLoad, "No mesh of the model uses this material."));
 		if (!mi.Used)
 			result.Holders[node.id()] << "the model file (no mesh uses it)";
+		// a material of the file that loses its last primitive is still held by the file
+		else if (m_Gltf && mi.FileIndex >= 0)
+			result.HolderWhenUnused[node.id()] = QString("the model file (material %1, no primitive uses it)").arg(mi.FileIndex);
 		result.Nodes.push_back(node);
 		result.TopLevel.push_back(node.id());
+	}
+
+	// Two materials whose names differ only by letter case are two materials (names bind exactly as written), but
+	// a sidecar cannot hold the NeL data of both: the loader refuses such entries as ambiguous
+	{
+		std::map<std::string, std::string> byLower;
+		for (size_t i = 0; i < m_Materials.size(); ++i)
+		{
+			const CMeshUtilsMaterial &mi = m_Materials[i];
+			if (!mi.HasName || mi.Name.empty() || mi.Binding == MeshUtilsMaterialDuplicate)
+				continue;
+			std::map<std::string, std::string>::const_iterator seen = byLower.find(lowerName(mi.Name));
+			if (seen == byLower.end())
+				byLower[lowerName(mi.Name)] = mi.Name;
+			else if (seen->second != mi.Name)
+				result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad,
+				    QString("The materials '%1' and '%2' have names that differ only by letter case: they are two materials, but a sidecar "
+				            "cannot hold the NeL data of both (the loader refuses such entries as ambiguous), so a save of both into the sidecar "
+				            "is refused. %3")
+				        .arg(fromUtf8(seen->second), fromUtf8(mi.Name),
+				            m_Gltf ? QString("Keep their NeL data in the model file, or rename one in the source file.")
+				                   : QString("Rename one in the source file."))));
+		}
 	}
 
 	// The entries that match no material of the model are kept as they are
@@ -965,12 +999,25 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 		for (size_t e = 0; e < m_Sidecar.Entries.size(); ++e)
 		{
 			const SSidecarEntry &entry = m_Sidecar.Entries[e];
-			if (!entry.Name.empty() && boundNames.count(lowerName(entry.Name)))
+			if (!entry.Name.empty() && boundNames.count(entry.Name))
 				continue;
 			m_KeptEntries.push_back(entry.Json);
-			if (!entry.Name.empty())
+			if (entry.Name.empty())
+				continue;
+			// names bind exactly as written: a material whose name differs only by letter case is said
+			std::string variant;
+			for (std::set<std::string>::const_iterator b = boundNames.begin(); b != boundNames.end() && variant.empty(); ++b)
+				if (lowerName(*b) == lowerName(entry.Name))
+					variant = *b;
+			if (variant.empty())
 				result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad,
 				    QString("The sidecar entry '%1' matches no material of the model: it is kept as it is.").arg(fromUtf8(entry.Name))));
+			else
+				result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+				    QString("The sidecar entry '%1' matches no material of the model, which has '%2': names bind exactly as written, so it is not used; "
+				            "it is kept as it is, and a save of '%2' into the sidecar is refused as long as both are there (the loader refuses names that "
+				            "differ only by letter case). Write the name with the same letter case in both.")
+				        .arg(fromUtf8(entry.Name), fromUtf8(variant))));
 		}
 	}
 
@@ -1154,7 +1201,13 @@ void CAssimpBackend::readSceneNodes(const CMeshUtilsScene &scene, SLoadResult &r
 		if (!n.Meshes.empty() && s.Shapes.empty())
 		{
 			s.Export |= ExportNoShape;
-			what << "no shape (the load messages say why)";
+			// why, as the import says it of the node of this name (an unusable or repeated name, meshes a NeL mesh
+			// cannot hold)
+			const std::vector<CMeshUtilsNodeIssue> &issues = scene.nodeIssues();
+			for (size_t k = 0; k < issues.size() && s.Problem.isEmpty(); ++k)
+				if (issues[k].Name == n.Name)
+					s.Problem = fromUtf8(issues[k].Message);
+			what << (s.Problem.isEmpty() ? QString("no shape (the load messages say why)") : QString("no shape"));
 		}
 		if (n.Bone)
 		{
@@ -1182,7 +1235,7 @@ bool CAssimpBackend::canAssignMaterial(const CDocument &document, TSceneNodeId n
 		why = QString("The materials of the primitives of a model of this format are a part of the model file, which the editor writes only for glTF "
 		              "models: assign the material in the modelling tool and export again.");
 	else if (m_NelSource)
-		why = "This glTF was written by the .max converter, whose meshes carry what it built from their materials: the vertex colours modulated by the "
+		why = "This glTF was written by the .max converter, whose meshes carry what it built from their materials: the vertex colors modulated by the "
 		      "material's diffuse and opacity (COLOR_0), the UV channel of each texture stage (nel_uv_routing, nel_uv_stages) and the vertex format "
 		      "(nel_vertex_flags); its lightmap scene (nel_lmscene) holds the materials of the receivers. Another material needs the conversion again: "
 		      "assign it in the .max file and convert it again.";
@@ -1326,7 +1379,7 @@ uint32 CAssimpBackend::refineRebuild(const CDocument &document, const SMaterialC
 	(void)document;
 	if (!(generic & RebuildShape))
 		return generic;
-	// The assimp mesh build reads no mesh-side parameter (UV routing, crop, vertex colours) and builds
+	// The assimp mesh build reads no mesh-side parameter (UV routing, crop, vertex colors) and builds
 	// no water shape: only whether the material is lit is taken into the shape (CMeshBase lightable)
 	for (size_t i = 0; i < change.Keys.size(); ++i)
 	{
@@ -1787,8 +1840,8 @@ bool CAssimpBackend::saveSidecarOnly(const CDocument &document, QString &error)
 
 	// Written beside the sidecar, read back by the shape process's loader and by the editor's reader,
 	// and only then put in its place
-	std::string temp;
-	if (!writeTempBeside(m_SidecarPath, text, temp, err))
+	CTempBeside written;
+	if (!written.write(m_SidecarPath, text, err))
 	{
 		error = fromUtf8(err);
 		return false;
@@ -1797,7 +1850,7 @@ bool CAssimpBackend::saveSidecarOnly(const CDocument &document, QString &error)
 	{
 		TMaterialMap loaded;
 		NLPIPELINE::CToolLogger logger;
-		std::vector<std::string> paths(1, temp);
+		std::vector<std::string> paths(1, written.name());
 		if (!loadMaterialSidecars(paths, loaded, logger, m_Path))
 		{
 			mismatch = "the shape process's loader refuses the written sidecar";
@@ -1836,7 +1889,7 @@ bool CAssimpBackend::saveSidecarOnly(const CDocument &document, QString &error)
 		{
 			bool matched = false;
 			for (size_t i = 0; i < materials.size() && !matched; ++i)
-				matched = lowerName(back.Entries[e].Name) == lowerName(materials[i].Name);
+				matched = back.Entries[e].Name == materials[i].Name;
 			if (!matched)
 				++unmatched;
 		}
@@ -1881,11 +1934,11 @@ bool CAssimpBackend::saveSidecarOnly(const CDocument &document, QString &error)
 	}
 	if (!mismatch.isEmpty())
 	{
-		NLMISC::CFile::deleteFile(temp);
+		written.discard();
 		error = QString("The sidecar was not saved: %1. '%2' is as before.").arg(mismatch, fromUtf8(m_SidecarPath));
 		return false;
 	}
-	if (!replaceWithTemp(m_SidecarPath, temp, err))
+	if (!written.replace(err))
 	{
 		error = fromUtf8(err);
 		return false;
@@ -2324,30 +2377,27 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 	// Written beside, then in place: the model first, then the sidecar; a step that fails puts back what
 	// the steps before it changed
 	const SFileStamp modelStamp = SFileStamp::of(model);
-	std::string modelTemp, sidecarTemp;
-	if (modelChanged && !writeTempBeside(m_Path, newModel, modelTemp, err))
+	// the temporary files go with these objects when a step fails
+	CTempBeside modelTemp, sidecarTemp;
+	if (modelChanged && !modelTemp.write(m_Path, newModel, err))
 	{
 		error = fromUtf8(err);
 		return false;
 	}
-	if (sidecarChanged && !deleteSidecar && !writeTempBeside(m_SidecarPath, sidecarText, sidecarTemp, err))
+	if (sidecarChanged && !deleteSidecar && !sidecarTemp.write(m_SidecarPath, sidecarText, err))
 	{
-		if (!modelTemp.empty())
-			NLMISC::CFile::deleteFile(modelTemp);
 		error = fromUtf8(err);
 		return false;
 	}
-	if (modelChanged && !replaceWithTemp(m_Path, modelTemp, err))
+	if (modelChanged && !modelTemp.replace(err))
 	{
-		if (!sidecarTemp.empty())
-			NLMISC::CFile::deleteFile(sidecarTemp);
 		error = fromUtf8(err);
 		return false;
 	}
 	std::string restoreError;
 	if (sidecarChanged)
 	{
-		const bool done = deleteSidecar ? NLMISC::CFile::deleteFile(m_SidecarPath) : replaceWithTemp(m_SidecarPath, sidecarTemp, err);
+		const bool done = deleteSidecar ? NLMISC::CFile::deleteFile(m_SidecarPath) : sidecarTemp.replace(err);
 		if (!done)
 		{
 			const bool restored = !modelChanged || putBack(m_Path, true, m_ModelBytes, modelStamp, restoreError);

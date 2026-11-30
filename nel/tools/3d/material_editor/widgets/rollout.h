@@ -144,6 +144,9 @@ public:
 	int count() const { return m_Rollouts.size(); }
 	CRollout *rolloutAt(int index) const { return m_Rollouts.value(index, nullptr); }
 	CRollout *rollout(const QString &title) const;
+	/// Opens or closes one of its rollouts for as long as it is shown, without a click and without the store: the state
+	/// kept for the next start stays as it is
+	void setOpenUnsaved(CRollout *rollout, bool open);
 
 	QSize sizeHint() const override;
 
@@ -153,6 +156,8 @@ private slots:
 private:
 	QString m_Name;
 	IRolloutStateStore *m_Store = nullptr;
+	/// setOpenUnsaved runs: the store is left as it is
+	bool m_Unsaved = false;
 	bool m_FillWidth = false;
 	QWidget *m_Container = nullptr;
 	QVBoxLayout *m_Layout = nullptr;

@@ -75,15 +75,10 @@ CViewportWidget::CViewportWidget(QWidget *parent)
 		setAttribute(Qt::WA_OpaquePaintEvent, true);
 		setAttribute(Qt::WA_NoSystemBackground, true);
 #if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
-		// on X11 the driver draws with the visual of the window: depth and stencil are asked for
-		// before the window exists
-		if (QWindow *window = windowHandle())
-		{
-			QSurfaceFormat format = window->requestedFormat();
-			format.setDepthBufferSize(24);
-			format.setStencilBufferSize(8);
-			window->setFormat(format);
-		}
+		// on X11 the driver draws with the visual of the window
+		QString error;
+		if (!requestDriverWindow(this, error))
+			nlwarning("Material editor: %s", error.toUtf8().constData());
 #endif
 	}
 	m_Timer.setInterval(16);
@@ -101,6 +96,47 @@ bool CViewportWidget::nativePlatform()
 {
 	const QString platform = QGuiApplication::platformName();
 	return platform == "windows" || platform == "xcb" || platform == "cocoa";
+}
+
+bool CViewportWidget::requestDriverWindow(QWidget *widget, QString &error)
+{
+	// the widget's QWindow comes with the attribute, its system window with the first show or winId()
+	widget->setAttribute(Qt::WA_NativeWindow, true);
+	QWindow *window = widget->windowHandle();
+	if (!window)
+	{
+		error = "Qt gives the 3D view no window before it is shown: the depth and stencil buffers of its visual cannot be asked for, and the view may draw "
+		        "without them";
+		return false;
+	}
+	if (window->handle())
+	{
+		error = "the window of the 3D view exists already: its visual stays as it is, and the view may draw without a depth or a stencil buffer";
+		return false;
+	}
+	// an OpenGL surface: the X11 platform then takes the visual from the format (a raster window has the default one,
+	// which may have no depth buffer)
+	window->setSurfaceType(QSurface::OpenGLSurface);
+	QSurfaceFormat format = window->requestedFormat();
+	format.setDepthBufferSize(24);
+	format.setStencilBufferSize(8);
+	window->setFormat(format);
+	return true;
+}
+
+QByteArray CViewportWidget::platformForWaylandSession(int argc, char *argv[])
+{
+	if (!qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
+		return QByteArray();
+	for (int i = 1; i < argc; ++i)
+	{
+		if (qstrcmp(argv[i], "-platform") == 0 || qstrcmp(argv[i], "--platform") == 0)
+			return QByteArray();
+	}
+	const bool wayland = !qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY") || qgetenv("XDG_SESSION_TYPE") == "wayland";
+	if (!wayland || qEnvironmentVariableIsEmpty("DISPLAY"))
+		return QByteArray();
+	return QByteArray("xcb;wayland");
 }
 
 QPaintEngine *CViewportWidget::paintEngine() const
@@ -185,7 +221,11 @@ void CViewportWidget::createDriver()
 	}
 	else
 	{
-		m_Problem = QString("The 3D view needs a native window, and the '%1' platform has none.").arg(QGuiApplication::platformName());
+		if (QGuiApplication::platformName() == "wayland")
+			m_Problem = "The 3D view draws into a native X11 window, which the 'wayland' platform does not give: start the editor through XWayland "
+			            "(QT_QPA_PLATFORM=xcb, with DISPLAY set).";
+		else
+			m_Problem = QString("The 3D view needs a native window, and the '%1' platform has none.").arg(QGuiApplication::platformName());
 		emit driverFailed(m_Problem);
 		return;
 	}

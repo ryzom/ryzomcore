@@ -40,6 +40,7 @@
 #include <QUndoStack>
 
 #include "editor_settings.h"
+#include "icons.h"
 #include "memory_document.h"
 #include "project.h"
 #include "test_events.h"
@@ -85,6 +86,8 @@ public:
 		matrix.identity();
 		Lamp = Doc->addNode("lamp", buildSphereMesh(0.2f, 8, 4, testObjectMaterial()), matrix, std::vector<TMaterialId>(1, Doc->findMaterial("glass")), Props);
 		Spare = Doc->addHeldMaterial(NLMTL::newMaterialParams("spare"), "the material editor's sample slots");
+		Unbuilt = Doc->addSceneNode("unbuilt", NLMTLDOC::SceneNodeHelper, Props);
+		Doc->setSceneNodeProblem(Unbuilt, "The node 'unbuilt' gives no shape: its meshes have no normals.");
 		Session.addDocument(Doc);
 		Window.setSession(&Session);
 		controller()->setCloseQuestion([](const QStringList &) { return CSessionController::CloseDiscard; });
@@ -143,7 +146,7 @@ public:
 	QString Path;
 	CMemoryDocument *Doc = nullptr;
 	bool Opened = false;
-	quint32 StoneBall = 0, BuildingBall = 0, Rig = 0, Bip = 0, Spine = 0, Props = 0, Lamp = 0;
+	quint32 StoneBall = 0, BuildingBall = 0, Rig = 0, Bip = 0, Spine = 0, Props = 0, Lamp = 0, Unbuilt = 0;
 	TMaterialId Spare = 0;
 };
 
@@ -166,6 +169,13 @@ TEST(CUTMtledScenePanel, theTreeOfTheScene)
 	EXPECT_TRUE(f.text(f.StoneBall, CSceneTreeModel::ColumnName, Qt::ToolTipRole).contains("Export: a shape"));
 	EXPECT_TRUE(f.text(f.Bip, CSceneTreeModel::ColumnName, Qt::ToolTipRole).contains("Takes no material: a bone draws nothing")) << f.text(f.Bip, 0, Qt::ToolTipRole).toStdString();
 	EXPECT_EQ(f.text(f.Rig, CSceneTreeModel::ColumnMaterial), QString());
+	// a node that gives no shape: the mark of a problem, and the reason in the tooltip
+	EXPECT_TRUE(f.text(f.Unbuilt, CSceneTreeModel::ColumnName, Qt::ToolTipRole).contains("its meshes have no normals"))
+	    << f.text(f.Unbuilt, 0, Qt::ToolTipRole).toStdString();
+	const QIcon marked = qvariant_cast<QIcon>(f.model()->data(f.cell(f.Unbuilt, CSceneTreeModel::ColumnName), Qt::DecorationRole));
+	const QIcon plain = qvariant_cast<QIcon>(f.model()->data(f.cell(f.Rig, CSceneTreeModel::ColumnName), Qt::DecorationRole));
+	EXPECT_EQ(marked.cacheKey(), Icons::sceneKindProblem(NLMTLDOC::SceneNodeHelper).cacheKey());
+	EXPECT_EQ(plain.cacheKey(), Icons::sceneKind(NLMTLDOC::SceneNodeHelper).cacheKey());
 	// the helpers and bones with nothing that draws under them start folded; the helper over the lamp is open
 	EXPECT_FALSE(f.panel()->view()->isExpanded(f.model()->indexOfNode(f.Rig)));
 	EXPECT_TRUE(f.panel()->view()->isExpanded(f.model()->indexOfNode(f.Props)));

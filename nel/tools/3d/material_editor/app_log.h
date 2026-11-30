@@ -31,8 +31,10 @@
 
 /**
  * Sets up the NeL logs: no log.log in the current directory (which may be the graphics folder), and
- * every log level into `<per-user NeL application directory>/nl_material_editor.log`, written anew
- * at each start. The path is returned; when the directory cannot be made or written, false with a
+ * every log level into NLMTLDOC::userLogFile() (`nl_material_editor.log` in the editor's per-user
+ * folder). The log is kept the way NeL's file displayer keeps the client's: appended to, moved to
+ * `nl_material_editor000.log` (001, ...) when it grows past 5 MB, and those moved logs removed at
+ * the next start. The path is returned; when the folder cannot be made or written, false with a
  * message that names the path, and the editor runs without a log file (the message goes to the
  * status bar).
  */

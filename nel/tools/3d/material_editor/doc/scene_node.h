@@ -184,6 +184,10 @@ struct SSceneNode
 	/// meshes (an import). The materials of these nodes are the top level of the document
 	/// (CDocument::topLevel, the Materials panel); the other materials are in CDocument::materialList.
 	bool ShapeProcess;
+	/// Why a node with meshes gives no shape, as the import says it (a name that cannot name its file or that
+	/// another node has, meshes a NeL mesh cannot hold); empty when it gives one. The export refuses the model
+	/// while there is one.
+	QString Problem;
 
 	SSceneNode()
 	    : Id(NoSceneNode)

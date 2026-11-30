@@ -33,12 +33,14 @@
 #include <nel/misc/string_common.h>
 
 #include <algorithm>
+#include <cstring>
 #include <set>
 
 #include <nel/3d/shape.h>
 #include <nel/3d/mesh.h>
 #include <nel/3d/texture_file.h>
 
+#include <assimp/DefaultIOSystem.h>
 #include <assimp/light.h>
 #include <assimp/metadata.h>
 #include <assimp/postprocess.h>
@@ -60,12 +62,84 @@
 #include "../nel_gltf/json_value.h"
 #include "../nel_gltf/shape_export_bytes.h"
 
+namespace {
+
+/// The files of assimp opened through a caller's rule (IMeshUtilsFileAccess): the model file itself, and what the rule
+/// allows; a file refused is not opened (Exists says it is not there, Open gives none), and is noted once with the
+/// reason. Only reading: an import writes no file. Owned by the importer it is given to.
+class CMeshUtilsGatedIO : public Assimp::IOSystem
+{
+public:
+	CMeshUtilsGatedIO(const IMeshUtilsFileAccess *access, const std::string &model)
+	    : m_Access(access)
+	    , m_Model(model)
+	{
+	}
+
+	virtual bool Exists(const char *file) const
+	{
+		std::string reason;
+		return allowed(file, "rb", reason) && m_Default.Exists(file);
+	}
+
+	virtual char getOsSeparator() const
+	{
+		return m_Default.getOsSeparator();
+	}
+
+	virtual Assimp::IOStream *Open(const char *file, const char *mode)
+	{
+		std::string reason;
+		if (!allowed(file, mode, reason))
+			return NULL;
+		return m_Default.Open(file, mode);
+	}
+
+	virtual void Close(Assimp::IOStream *stream)
+	{
+		m_Default.Close(stream);
+	}
+
+	virtual bool ComparePaths(const char *one, const char *second) const
+	{
+		return m_Default.ComparePaths(one, second);
+	}
+
+	/// What was refused, one line each.
+	const std::vector<std::string> &refused() const { return m_Refused; }
+
+private:
+	bool allowed(const char *file, const char *mode, std::string &reason) const
+	{
+		const std::string path = file ? file : "";
+		if (mode && (strchr(mode, 'w') || strchr(mode, 'a') || strchr(mode, '+')))
+			reason = "an import writes no file";
+		else if (path == m_Model)
+			return true;
+		else if (m_Access->allowFile(path, reason))
+			return true;
+		const std::string line = NLMISC::toString("'%s' names the file '%s', which is not read: %s", NLMISC::CFile::getFilename(m_Model).c_str(), path.c_str(),
+		    reason.c_str());
+		if (std::find(m_Refused.begin(), m_Refused.end(), line) == m_Refused.end())
+			m_Refused.push_back(line);
+		return false;
+	}
+
+	const IMeshUtilsFileAccess *m_Access;
+	std::string m_Model;
+	mutable Assimp::DefaultIOSystem m_Default;
+	mutable std::vector<std::string> m_Refused;
+};
+
+} // namespace
+
 CMeshUtilsSettings::CMeshUtilsSettings()
     : IgnoreNelExtras(false)
     , MaterialHook(NULL)
     , ModelSidecar(true)
     , ModelExtras(true)
     , ProjectConfiguration(true)
+    , FileAccess(NULL)
 {
 	/*ShapeDirectory = "shape";
 	IGDirectory = "ig";
@@ -718,12 +792,25 @@ static bool gltfAssimpCanRead(const std::string &path, std::string &error)
 
 bool readSceneLights(const std::string &path, std::vector<CMeshUtilsLight> &lights, std::string &error)
 {
+	std::vector<std::string> refused;
+	return readSceneLights(path, NULL, lights, refused, error);
+}
+
+bool readSceneLights(const std::string &path, const IMeshUtilsFileAccess *access, std::vector<CMeshUtilsLight> &lights, std::vector<std::string> &refused,
+    std::string &error)
+{
 	lights.clear();
+	refused.clear();
 	if (!gltfAssimpCanRead(path, error))
 		return false;
 	Assimp::Importer importer;
+	CMeshUtilsGatedIO *gate = access ? new CMeshUtilsGatedIO(access, path) : NULL;
+	if (gate)
+		importer.SetIOHandler(gate); // the importer owns it
 	// the lights need no processing of the meshes
 	const aiScene *scene = importer.ReadFile(path, 0);
+	if (gate)
+		refused = gate->refused();
 	if (!scene)
 	{
 		const char *reason = importer.GetErrorString();
@@ -801,17 +888,26 @@ bool importScene(CMeshUtilsScene &meshUtilsScene, const CMeshUtilsSettings &sett
 	}
 
 	Assimp::Importer &importer = impl.Importer;
+	// the other files the model names, through the caller's rule (the importer owns the gate)
+	CMeshUtilsGatedIO *gate = settings.FileAccess ? new CMeshUtilsGatedIO(settings.FileAccess, settings.SourceFilePath) : NULL;
+	if (gate)
+		importer.SetIOHandler(gate);
 	const aiScene *scene = importer.ReadFile(settings.SourceFilePath, 0
-		| aiProcess_Triangulate 
+		| aiProcess_Triangulate
 		| aiProcess_ValidateDataStructure
 		| aiProcess_GenNormals // Or GenSmoothNormals? TODO: Validate smoothness between material boundaries!
 		); // aiProcess_SplitLargeMeshes | aiProcess_LimitBoneWeights
+	if (gate)
+		impl.Messages.insert(impl.Messages.end(), gate->refused().begin(), gate->refused().end());
 	if (!scene)
 	{
 		const char *errs = importer.GetErrorString();
 		if (errs) tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "Assimp failed to load the scene: '%s'", errs);
 		else tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "Unable to load scene");
 		impl.Error = NLMISC::toString("Assimp cannot read '%s': %s", settings.SourceFilePath.c_str(), errs ? errs : "no reason given");
+		// a file of the model the rule refused may be why
+		if (gate && !gate->refused().empty())
+			impl.Error += ". " + gate->refused().front();
 		return false;
 	}
 	// aiProcess_Triangulate

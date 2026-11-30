@@ -26,6 +26,8 @@ SET(NL_MATERIAL_EDITOR_DOC_SOURCES
   sidecar.h
   texture_resolver.cpp
   texture_resolver.h
+  user_folders.cpp
+  user_folders.h
   water_preview.cpp
   water_preview.h
   workspace.cpp
@@ -67,6 +69,8 @@ IF(TARGET mesh_utils)
   LIST(APPEND NL_MATERIAL_EDITOR_DOC_SOURCES
     backend_assimp.cpp
     backend_assimp.h
+    model_file_access.cpp
+    model_file_access.h
   )
   LIST(APPEND NL_MATERIAL_EDITOR_DOC_LIBS mesh_utils)
   LIST(APPEND NL_MATERIAL_EDITOR_DOC_DEFINITIONS NL_MTLED_WITH_ASSIMP)

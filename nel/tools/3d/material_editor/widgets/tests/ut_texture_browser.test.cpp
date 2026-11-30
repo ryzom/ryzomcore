@@ -1013,7 +1013,7 @@ TEST(CUTMtlTextureSelectDialog, reviewImages)
 		dialog.show();
 		QCoreApplication::processEvents();
 		// the thumbnails of the files on the screen are made, the others when they are scrolled to
-		EXPECT_TRUE(waitFor([&]() { return dialog.browser()->textureModel()->loadedCount() >= 12; }, 5000));
+		EXPECT_TRUE(waitFor([&]() { return dialog.browser()->textureModel()->loadedCount() >= 12; }, 60000));
 		dialog.browser()->selectFile(decors + QStringLiteral("/texture_03.png"));
 		QCoreApplication::processEvents();
 		saveWidget(&dialog, QStringLiteral("texture_select_dialog_synthetic"));

@@ -27,6 +27,7 @@
  */
 
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -249,6 +250,44 @@ TEST_F(CUTMtledDocProbe, ACacheFolderThatCannotBeWritten)
 	EXPECT_TRUE(probe.run(good).FromCache);
 	EXPECT_TRUE(probe.run(QString::fromStdString(m_Bad)).Outcome == SProbeResult::Failed);
 	EXPECT_EQ(1, problems);
+}
+
+/// A glTF nested deeper than the import takes (MeshUtilsMaxGltfNesting) is refused before assimp reads it: the probe
+/// child says so with the reason, well within its time limit, and so does a load without a probe.
+TEST_F(CUTMtledDocProbe, AGltfNestedTooDeep)
+{
+	std::string deep = "1";
+	for (int i = 0; i < 30; ++i)
+		deep = "{\"a\":" + deep + "}";
+	const std::vector<int> meshMaterials(1, 0);
+	const std::string model = m_Project.write("props/deep.gltf", gltfText("{\"name\":\"A\",\"mesh\":0,\"extras\":" + deep + "}", "{\"name\":\"Wood\"}", meshMaterials, "0"));
+	CProbe probe;
+	configure(probe, m_Project.graphics(), m_Project.root());
+	QElapsedTimer timer;
+	timer.start();
+	const SProbeResult result = probe.run(QString::fromStdString(model));
+	EXPECT_EQ(SProbeResult::Failed, result.Outcome) << result.Message.toStdString() << "\n"
+	                                                << result.Output.toStdString();
+	EXPECT_TRUE(result.Message.contains("nests")) << result.Message.toStdString();
+	EXPECT_LT(timer.elapsed(), 60000);
+	// a load without a probe
+	{
+		CSession session;
+		ASSERT_TRUE(m_Project.initSession(session));
+		CDocument *doc = session.open(QString::fromStdString(model), OpenBlocking);
+		ASSERT_TRUE(doc);
+		EXPECT_EQ(LoadFailed, doc->loadState());
+		EXPECT_TRUE(doc->lastMessage().contains("nests")) << doc->lastMessage().toStdString();
+	}
+	// the session's probe, as the window opens a file
+	CSession session;
+	ASSERT_TRUE(m_Project.initSession(session, true));
+	session.setProbeExecutable(MTLED_EDITOR_EXE);
+	session.setProbeCacheFolder(QString::fromStdString(m_Cache));
+	CDocument *doc = session.open(QString::fromStdString(model), OpenBlocking);
+	ASSERT_TRUE(doc);
+	EXPECT_EQ(LoadFailed, doc->loadState());
+	EXPECT_TRUE(doc->lastMessage().contains("nests")) << doc->lastMessage().toStdString();
 }
 
 TEST_F(CUTMtledDocProbe, TheSessionProbesBeforeItLoads)

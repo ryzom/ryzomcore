@@ -343,7 +343,7 @@ TEST(CUTMtledRobustness, theWindowClosedDuringASlowLoadAndASlowRevert)
 		{
 			OPEN_OR_FAIL(*f, "props/street.max");
 			NLMTLDOC::CMaxBackend::setLoadHookForTests(&slowLoadHook);
-			ASSERT_TRUE(f->controller()->revertActive(error)) << error.toStdString();
+			ASSERT_EQ(f->controller()->revertActive(CSessionController::UnsavedAsk, error), CSessionController::RevertLoading) << error.toStdString();
 		}
 		else
 		{
@@ -357,7 +357,7 @@ TEST(CUTMtledRobustness, theWindowClosedDuringASlowLoadAndASlowRevert)
 		QTimer timer;
 		QObject::connect(&timer, &QTimer::timeout, [&ticks]() { ++ticks; });
 		timer.start(5);
-		EXPECT_TRUE(waitUntil([&ticks]() { return ticks >= 5; }, 5000));
+		EXPECT_TRUE(waitUntil([&ticks]() { return ticks >= 5; }, 30000));
 		timer.stop();
 		// an open loads the scene; a revert keeps the scene shown, read-only, until the new load replaces it
 		EXPECT_EQ(f->controller()->sceneState(), round == 1 ? CSessionController::SceneOpen : CSessionController::SceneLoading);

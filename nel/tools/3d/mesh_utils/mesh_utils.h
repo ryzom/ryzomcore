@@ -32,6 +32,18 @@ class CMaterial;
 
 class IMeshUtilsMaterialHook;
 
+/// Which files an import may open besides the model file itself: a model names other files (a glTF its buffers, an
+/// OBJ its material library, a format its parts), which the import of assimp opens through this rule when a caller
+/// gives one. Without it (the exporters) the import opens what the format names.
+class IMeshUtilsFileAccess
+{
+public:
+	virtual ~IMeshUtilsFileAccess() { }
+	/// Whether the import may open a file it asks for (the path as assimp gives it: the reference of the model joined
+	/// to the folder of the model, or as the model names it); false with the reason.
+	virtual bool allowFile(const std::string &path, std::string &reason) const = 0;
+};
+
 struct CMeshUtilsSettings
 {
 	CMeshUtilsSettings();
@@ -90,6 +102,11 @@ struct CMeshUtilsSettings
 	// writes them into the file (the material editor); empty for the exporters. buildScene stops on an index that
 	// names no material of the import, or on a mesh the scene has not.
 	std::vector<sint> MeshMaterials;
+
+	// The files the import of assimp may open besides the model file (IMeshUtilsFileAccess); NULL opens what the format
+	// names (the exporters). A file refused is not read: the format goes on without it or fails, and the scene's
+	// messages name it with the reason. Not owned.
+	const IMeshUtilsFileAccess *FileAccess;
 
 	// Relative Directories
 	/*std::string ShapeDirectory;
@@ -310,6 +327,10 @@ enum
 /// The lights of a model file, read with assimp without importing its meshes. False, with assimp's reason, when it
 /// cannot read the file (or a glTF nests deeper than MeshUtilsMaxGltfNesting).
 bool readSceneLights(const std::string &path, std::vector<CMeshUtilsLight> &lights, std::string &error);
+/// The same, opening the other files the model names only as access allows (CMeshUtilsSettings::FileAccess); what it
+/// refused is in refused, one line each.
+bool readSceneLights(const std::string &path, const IMeshUtilsFileAccess *access, std::vector<CMeshUtilsLight> &lights, std::vector<std::string> &refused,
+    std::string &error);
 
 /// An imported model, owned by the caller: the assimp importer and its scene, a copy of the settings, and after
 /// buildScene the shapes and the skeleton. Not copyable.

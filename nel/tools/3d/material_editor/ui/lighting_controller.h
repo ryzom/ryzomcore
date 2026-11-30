@@ -86,7 +86,7 @@ public:
 
 	/// The model shown, whose lights become the File set; null for none.
 	void setDocument(IEditorDocument *document);
-	/// One line about the File set when it has no lights: no model is shown, the file has none, or
+	/// One line about the File set when it has no lights: no scene is open, the file has none, or
 	/// why they cannot be read; empty when it has lights.
 	const QString &fileMessage() const { return m_FileMessage; }
 	/// What the decode of the shown model's lights does not see (IFileLights::limits).
@@ -101,7 +101,7 @@ signals:
 	void lightingChanged();
 	/// The lightmap preview's state, progress or layers changed (CLightmapPreview::changed).
 	void lightmapsChanged();
-	/// A calculation of the shown model ended: "done", "paused" or "failed" (CLightmapPreview::finished).
+	/// A calculation of the shown model ended: "done" or "failed" (CLightmapPreview::finished).
 	void lightmapsFinished(const QString &state);
 	/// The File set was replaced (another model, or the same one read again).
 	void fileLightsChanged();

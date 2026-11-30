@@ -164,28 +164,45 @@ void methodOpen(CEditorCtrl &ctrl, CCtrlCall &call)
 	SOpen &state = callState<SOpen>(call);
 	state.Timer.start();
 	QString error;
-	if (!filePath(ctrl, argText(call, "path"), state.Path, error))
+	const QString given = argText(call, "path");
+	const bool trusted = ctrl.isTrusted();
+	// a network share or a device namespace: never for an untrusted caller
+	if (!trusted && (QDir::fromNativeSeparators(given).startsWith("//") || given.startsWith("\\\\")))
+	{
+		call.fail("an untrusted endpoint opens no network or device path: give a file of a project");
+		return;
+	}
+	if (!filePath(ctrl, given, state.Path, error))
 	{
 		call.fail(toUtf8(error));
 		return;
 	}
+	// outside the graphics folder of the project in use, an untrusted caller gets one answer for a file that is not
+	// there, one that is no model and one in no project: it learns nothing of the disk beyond the project
+	const CProject &project = ctrl.window()->project();
+	const bool told = trusted || (project.isValid() && project.containsPath(state.Path));
+	const QString unopenable = QString("'%1' is no model file of a project that the editor opens (%2 files in a project's graphics folder)")
+	                               .arg(given, modelFileExtensions().join(", "));
 	const QFileInfo info(state.Path);
+	QString why;
 	if (!info.isFile())
+		why = told ? QString("'%1' is not a file").arg(QDir::toNativeSeparators(state.Path)) : unopenable;
+	else if (!isModelFileName(info.fileName()))
+		why = told ? QString("'%1' is not a model file: the editor opens %2 files").arg(given, modelFileExtensions().join(", ")) : unopenable;
+	else if (!told && ctrl.controller()->projectResolver() && !ctrl.controller()->projectResolver()->checkFile(state.Path, error))
+		why = unopenable;
+	if (!why.isEmpty())
 	{
-		call.fail(toUtf8(QString("'%1' is not a file").arg(QDir::toNativeSeparators(state.Path))));
-		return;
-	}
-	if (!isModelFileName(info.fileName()))
-	{
-		call.fail(toUtf8(QString("'%1' is not a model file: the editor opens %2 files").arg(argText(call, "path"), modelFileExtensions().join(", "))));
+		call.fail(toUtf8(why));
 		return;
 	}
 	CSessionController::TUnsavedEdits unsaved;
 	if (!unsavedEdits(ctrl, call, unsaved))
 		return;
 	state.TimeoutMs = argInt(call, "timeout_ms", 50000);
-	// as File > Open: in place of the scene, its project found from the file (or the one the command line states)
-	if (!ctrl.controller()->openScene(state.Path, unsaved, &error))
+	// as File > Open: in place of the scene, its project found from the file (or the one the command line states); the
+	// recent files of the user are the user's, a trusted caller acts as the user
+	if (!ctrl.controller()->openScene(state.Path, unsaved, &error, trusted ? CSessionController::RecentFilesAdd : CSessionController::RecentFilesKeep))
 	{
 		CJsonValue details = CJsonValue::object().set("path", toJson(QDir::toNativeSeparators(state.Path)));
 		const QStringList dirty = ctrl.controller()->dirtyFiles();
@@ -337,17 +354,8 @@ void methodSave(CEditorCtrl &ctrl, CCtrlCall &call)
 	}
 	const bool wasDirty = document->isDirty();
 	QString error;
-	bool ok = true;
-	if (ctrl.controller() && document == ctrl.controller()->activeDocument())
-	{
-		ok = ctrl.controller()->saveActive(error);
-	}
-	else if (wasDirty)
-	{
-		ok = document->save(error);
-		if (!ok)
-			error = QString("%1 was not saved: %2").arg(QFileInfo(document->path()).fileName(), error);
-	}
+	// the scene, as File > Save
+	const bool ok = ctrl.controller()->saveActive(error);
 	if (!ok)
 	{
 		CJsonValue details = CJsonValue::object().set("changed_on_disk", document->isChangedOnDisk()).set("notes", saveNotesJson(document));
@@ -381,14 +389,22 @@ void methodRevert(CEditorCtrl &ctrl, CCtrlCall &call, bool needChange)
 		call.fail("the file did not change on disk since it was loaded (doc.check_disk looks again): there is nothing to decide");
 		return;
 	}
-	state.Path = document->path();
+	// unsaved edits are dropped only when the call says so (discard), else refused: the endpoint never asks
+	const bool discard = argBool(call, "discard", false);
+	const QString path = document->path();
 	state.WasDirty = document->isDirty();
-	state.FailuresBefore = ctrl.failureCount(state.Path);
+	state.FailuresBefore = ctrl.failureCount(path);
 	state.TimeoutMs = argInt(call, "timeout_ms", 50000);
 	QString error;
-	const bool ok = (ctrl.controller() && document == ctrl.controller()->activeDocument()) ? ctrl.controller()->revertActive(error) : document->revert(error);
-	if (!ok)
-		call.fail(toUtf8(error));
+	if (ctrl.controller()->revertActive(discard ? CSessionController::UnsavedDiscard : CSessionController::UnsavedRefuse, error) != CSessionController::RevertLoading)
+	{
+		if (state.WasDirty && !discard)
+			error += ": discard: true drops them";
+		call.fail(toUtf8(error), CJsonValue::object().set("unsaved", state.WasDirty));
+		return;
+	}
+	// the call waits for the load (pollRevert)
+	state.Path = path;
 }
 
 void pollRevert(CEditorCtrl &ctrl, CCtrlCall &call)
@@ -442,8 +458,8 @@ void methodResolveDisk(CEditorCtrl &ctrl, CCtrlCall &call)
 		return;
 	}
 	QString error;
-	const bool ok = (ctrl.controller() && document == ctrl.controller()->activeDocument()) ? ctrl.controller()->overwriteActive(error) : document->overwrite(error);
-	if (!ok)
+	// the scene, as Overwrite of the bar of the Material panel
+	if (!ctrl.controller()->overwriteActive(error))
 	{
 		call.fail(toUtf8(error));
 		return;
@@ -468,29 +484,15 @@ void methodUndoRedo(CEditorCtrl &ctrl, CCtrlCall &call, bool undo)
 	IEditorDocument *document = callDocument(ctrl, call);
 	if (!document)
 		return;
-	QUndoStack *stack = document->undoStack();
 	const int steps = (int)argInt(call, "steps", 1);
-	const bool shown = ctrl.controller() && document == ctrl.controller()->activeDocument();
 	int done = 0;
 	for (; done < steps; ++done)
 	{
-		if (shown)
-		{
-			// Edit > Undo and Edit > Redo of the window, as the toolbar and the shortcuts
-			QAction *action = undo ? ctrl.window()->undoAction() : ctrl.window()->redoAction();
-			if (!action->isEnabled())
-				break;
-			action->trigger();
-		}
-		else
-		{
-			if (undo ? !stack->canUndo() : !stack->canRedo())
-				break;
-			if (undo)
-				stack->undo();
-			else
-				stack->redo();
-		}
+		// Edit > Undo and Edit > Redo of the window, as the toolbar and the shortcuts
+		QAction *action = undo ? ctrl.window()->undoAction() : ctrl.window()->redoAction();
+		if (!action->isEnabled())
+			break;
+		action->trigger();
 	}
 	if (done == 0)
 	{
@@ -557,10 +559,8 @@ void methodStorage(CEditorCtrl &ctrl, CCtrlCall &call)
 		return;
 	const bool inFile = argText(call, "place") == "file";
 	QString error;
-	// the shown model as its selector does (the choice is also the default of the next glTF); another one
-	// by its own document
-	const bool shown = ctrl.controller() && document == ctrl.controller()->activeDocument();
-	const bool chosen = shown ? ctrl.controller()->chooseStorage(inFile, error) : document->setStorageInFile(inFile, error);
+	// the scene, one undo step as its selector makes; the default of the next glTF stays the user's
+	const bool chosen = ctrl.controller()->chooseStorage(inFile, CSessionController::StorageChosenByEndpoint, error);
 	if (!chosen)
 	{
 		call.fail(toUtf8(error.isEmpty() ? QString("the place of the NeL data was not changed") : error), CJsonValue::object().set("storage", storageJson(document)));
@@ -615,7 +615,8 @@ void registerDocMethods(CEditorCtrl &ctrl)
 	addMethod(ctrl, "doc.open", "Opens a model file as File > Open does, in place of the scene that is open (one scene at a time): its project is found from the file (the "
 	                            "folder above it that holds .nel; a project the command line states holds every file instead, and a file outside it is refused with the "
 	                            "reason), and the session switches to it when it is another one. Refused while the scene has unsaved edits, unless discard (privileged: it "
-	                            "drops them); never a dialog. Answers when the file is shown or failed, with the messages of its load, or after timeout_ms with the load still "
+	                            "drops them); never a dialog. Without --ctrl-trusted: no network or device path, and outside the graphics folder of the project in use one answer "
+	                            "for a file that is not there, one that is no model and one in no project, and the file does not go into File > Open Recent. Answers when the file is shown or failed, with the messages of its load, or after timeout_ms with the load still "
 	                            "going (it is not cancelled; its document_opened or document_failed event follows). The scene that is open already answers at once.",
 	    CSchema().str("path", "The file: absolute, or relative to the graphics folder of the project in use.", true, 1024).boolean("discard", "Drop the unsaved edits of the scene that is open (privileged).").integer("timeout_ms", "How long to wait for the load, 0 to 600000 ms (50000 by default; give nel_mcp's wait_seconds more).", 0, 600000), 0, [c](CCtrlCall &call) { methodOpen(*c, call); }, [c](CCtrlCall &call) { pollOpen(*c, call); });
 	addMethod(ctrl, "doc.close",
@@ -633,11 +634,13 @@ void registerDocMethods(CEditorCtrl &ctrl)
 	    documentArgs(), MethodPrivileged, [c](CCtrlCall &call) { methodSave(*c, call); });
 	addMethod(ctrl, "doc.revert", "Loads a model again from disk as Revert does, dropping its edits and its undo history: in the background as an open (the probe child, then a thread of "
 	                              "its own; the window stays alive and shows the last load read-only meanwhile), and answers when it is loaded again or failed (a failed reload leaves "
-	                              "the model as one that failed to open), or after timeout_ms with the load still going; its material ids start again. Privileged: unsaved work is lost.",
-	    documentArgs().integer("timeout_ms", "How long to wait for the load, 0 to 600000 ms (50000 by default).", 0, 600000), MethodPrivileged, [c](CCtrlCall &call) { methodRevert(*c, call, false); }, [c](CCtrlCall &call) { pollRevert(*c, call); });
+	                              "the model as one that failed to open), or after timeout_ms with the load still going; its material ids start again. Unsaved edits are dropped only with "
+	                              "discard, else the call is refused; never a dialog. Privileged.",
+	    documentArgs().boolean("discard", "Drop the unsaved edits of the scene; without it a scene with unsaved edits is refused.").integer("timeout_ms", "How long to wait for the load, 0 to 600000 ms (50000 by default).", 0, 600000), MethodPrivileged, [c](CCtrlCall &call) { methodRevert(*c, call, false); }, [c](CCtrlCall &call) { pollRevert(*c, call); });
 	addMethod(ctrl, "doc.resolve_disk_change", "The answer to a model whose file changed on disk since it was loaded, as the bar of the Material panel: reload (drop the edits, read the file again, as "
-	                                           "doc.revert) or overwrite (write the edited model over the file). Privileged: it writes the model files or drops unsaved work.",
-	    documentArgs().choice("action", "reload|overwrite", "What to do with the file that changed.", true).integer("timeout_ms", "reload: how long to wait for the load, 0 to 600000 ms (50000 by default).", 0, 600000), MethodPrivileged, [c](CCtrlCall &call) { methodResolveDisk(*c, call); }, [c](CCtrlCall &call) { pollRevert(*c, call); });
+	                                           "doc.revert; its unsaved edits only with discard, else refused) or overwrite (write the edited model over the file); never a dialog. Privileged: it "
+	                                           "writes the model files or drops unsaved work.",
+	    documentArgs().choice("action", "reload|overwrite", "What to do with the file that changed.", true).boolean("discard", "reload: drop the unsaved edits of the scene; without it a scene with unsaved edits is refused.").integer("timeout_ms", "reload: how long to wait for the load, 0 to 600000 ms (50000 by default).", 0, 600000), MethodPrivileged, [c](CCtrlCall &call) { methodResolveDisk(*c, call); }, [c](CCtrlCall &call) { pollRevert(*c, call); });
 	addMethod(ctrl, "doc.check_disk",
 	    "Looks again whether the file of a model changed on disk since it was loaded, as the window does when it gets the focus back; a change shows the bar of the Material "
 	    "panel. writable_again: the file did not change, but it was read-only on disk when it was loaded and can be written now; the bar offers Reload "
@@ -667,8 +670,8 @@ void registerDocMethods(CEditorCtrl &ctrl)
 	    documentArgs(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodCapabilities(*c, call); });
 	addMethod(ctrl, "doc.storage",
 	    "Chooses where a glTF keeps the NeL data of its materials, as the storage selector of the Material panel: in the glTF file itself or in its sidecar. One undo "
-	    "step; the next save moves the data (its notes say so). For the shown model the choice is also the default of the next glTF that holds none, as the "
-	    "selector's. Refused with the reason where the model cannot switch (not a glTF, a glTF of the .max converter, a material the sidecar cannot bind by "
+	    "step; the next save moves the data (its notes say so). The default of the next glTF that holds none stays what the user chose in the panel. "
+	    "Refused with the reason where the model cannot switch (not a glTF, a glTF of the .max converter, a material the sidecar cannot bind by "
 	    "name, a file the editor cannot write); answers with the storage state of doc.capabilities.",
 	    documentArgs().choice("place", "file|sidecar", "Where the NeL data goes.", true), 0, [c](CCtrlCall &call) { methodStorage(*c, call); });
 }
