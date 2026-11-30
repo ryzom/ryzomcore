@@ -732,6 +732,10 @@ bool	registerGlExtensions(CGlExtensions &ext)
 	// Check GL_ARB_separate_shader_objects
 	ext.ARBSeparateShaderObjects = setupARBSeparateShaderObjects(glext);
 
+	// The OpenGL ES 3.00 shading language (#version 300 es) is in the core since OpenGL 4.3, an
+	// extension before that. A context of an older version may well give more than it is asked for.
+	ext.ARBES3Compatibility = (a > 4) || (a == 4 && b >= 3) || checkExt2(glext, "GL_ARB_ES3_compatibility");
+
 	// Compression S3TC
 	ext.EXTTextureCompressionS3TC = setupEXTTextureCompressionS3TC(glext);
 
@@ -960,6 +964,9 @@ bool	registerGlExtensions(CGlExtensions &ext)
 	// SSO not available in GLES 3.0 core
 	ext.ARBSeparateShaderObjects = false;
 
+	// The shading language of the linked programs is the one of the context
+	ext.ARBES3Compatibility = true;
+
 	// S3TC may be available as extension on some ES implementations
 	ext.EXTTextureCompressionS3TC = false;
 
@@ -1006,6 +1013,64 @@ bool	registerGlExtensions(CGlExtensions &ext)
 }
 
 #endif // USE_OPENGLES3
+
+// ***************************************************************************
+NEL_PFNGLDEBUGMESSAGECALLBACKPROC nglDebugMessageCallback = nullptr;
+NEL_PFNGLDEBUGMESSAGECONTROLPROC nglDebugMessageControl = nullptr;
+
+bool setupDebugOutput(bool &khrDebug)
+{
+	H_AUTO_OGL(setupDebugOutput);
+	khrDebug = true;
+	nglDebugMessageCallback = nullptr;
+	nglDebugMessageControl = nullptr;
+
+	std::vector<const char *> glext;
+	GLint numExt = 0;
+	glGetIntegerv(GL_NUM_EXTENSIONS, &numExt);
+	for (GLint i = 0; i < numExt; ++i)
+	{
+#ifdef USE_OPENGLES3
+		glext.push_back(reinterpret_cast<const char *>(glGetStringi(GL_EXTENSIONS, i)));
+#else
+		glext.push_back(reinterpret_cast<const char *>(nglGetStringi(GL_EXTENSIONS, i)));
+#endif
+	}
+
+#if defined(USE_OPENGLES3)
+#if NL3D_GL3_EGL
+	// an extension of OpenGL ES 3.0, its functions have the KHR suffix
+	if (checkExt2(glext, "GL_KHR_debug"))
+	{
+		nglDebugMessageCallback = (NEL_PFNGLDEBUGMESSAGECALLBACKPROC)eglGetProcAddress("glDebugMessageCallbackKHR");
+		nglDebugMessageControl = (NEL_PFNGLDEBUGMESSAGECONTROLPROC)eglGetProcAddress("glDebugMessageControlKHR");
+	}
+#endif
+#else
+	sint a = 0, b = 0;
+	sscanf((const char *)glGetString(GL_VERSION), "%d.%d", &a, &b);
+	if (a > 4 || (a == 4 && b >= 3) || checkExt2(glext, "GL_KHR_debug"))
+	{
+		nglDebugMessageCallback = (NEL_PFNGLDEBUGMESSAGECALLBACKPROC)nglGetProcAddress("glDebugMessageCallback");
+		nglDebugMessageControl = (NEL_PFNGLDEBUGMESSAGECONTROLPROC)nglGetProcAddress("glDebugMessageControl");
+	}
+	else if (checkExt2(glext, "GL_ARB_debug_output"))
+	{
+		// the same functions with an ARB suffix
+		khrDebug = false;
+		nglDebugMessageCallback = (NEL_PFNGLDEBUGMESSAGECALLBACKPROC)nglGetProcAddress("glDebugMessageCallbackARB");
+		nglDebugMessageControl = (NEL_PFNGLDEBUGMESSAGECONTROLPROC)nglGetProcAddress("glDebugMessageControlARB");
+	}
+#endif
+
+	if (!nglDebugMessageCallback || !nglDebugMessageControl)
+	{
+		nglDebugMessageCallback = nullptr;
+		nglDebugMessageControl = nullptr;
+		return false;
+	}
+	return true;
+}
 
 } // NLDRIVERGL3
 } // NL3D

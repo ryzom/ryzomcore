@@ -545,8 +545,9 @@ void			CShadowMapManager::renderProject(CScene *scene)
 	/* Light case: CVisualCollisionManager use a fakeLight to avoid ShadowMapping on backFaces of meshs
 		Hence must clean all lights, and enable only the Light0 in driver
 	*/
-	// Use CRenderTrav::resetLightSetup() to do so, to reset its Cache information
-	scene->getRenderTrav().resetLightSetup();
+	// Use CRenderTrav::resetLightSetup() to do so, to reset its Cache information. The lights are set up one by
+	// one here (setLight), outside the light table
+	scene->getRenderTrav().resetLightSetup(false);
 	driver->enableLight(0, true);
 
 
@@ -646,9 +647,8 @@ void			CShadowMapManager::renderProject(CScene *scene)
 	// Restore fog color
 	driver->setupFog(driver->getFogStart(), driver->getFogEnd(), bkupFogColor);
 
-	// Leave Light Setup in a clean State
-	scene->getRenderTrav().resetLightSetup();
-
+	// Leave Light Setup in a clean State, the light table again for the models that follow
+	scene->getRenderTrav().resetLightSetup(true);
 
 	// TestYoyo. Display Projection BBox.
 	/*{

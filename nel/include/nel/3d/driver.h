@@ -874,6 +874,7 @@ public:
 
 
 
+	// clang-format off
 	/// \name Profiling.
 	// @{
 	/** Get the number of primitives rendered from the last swapBuffers() call.
@@ -895,6 +896,11 @@ public:
 	/** Get the number of matrix setuped from the last swapBuffers() call.
 	 */
 	virtual	uint32			profileSetupedModelMatrix() const = 0;
+
+	/** Get the number of lights set up in the light slots of the driver (light parameters given to the graphics
+	 *	API) from the last swapBuffers() call. 0 for a driver that does not count them.
+	 */
+	virtual	uint32			profileSetupedLights() const { return 0; }
 
 	/** Enable the sum of texture memory used since last swapBuffers() call. To retrieve the memory used call getUsedTextureMemory().
 	 */
@@ -933,6 +939,7 @@ public:
 	 */
 	void					profileTextureUsage(std::vector<std::string> &result);
 	// @}
+	// clang-format on
 
 
 
@@ -1207,6 +1214,7 @@ public:
 	// @}
 
 
+	// clang-format off
 	/** \name Light Table
 	  *
 	  * The light table is a resizable array of CLight entries in the driver,
@@ -1223,9 +1231,16 @@ public:
 	  *   setLight()/enableLight() work as before.
 	  *
 	  * setLights() applies per-object factor modulation internally: each
-	  * factor (0-255) scales the table entry's diffuse and specular colors.
-	  * The ambient parameter replaces the ambient of slot 0 (sun); point
-	  * light slots receive black ambient.
+	  * factor (0-255) scales the table entry's ambient, diffuse and specular
+	  * colors, as CPointLight::setupDriverLight() does. The ambient parameter
+	  * replaces the ambient of slot 0 (sun), which is the ambient of the object.
+	  *
+	  * The render traversal passes the attenuation of a model without local
+	  * attenuation in its factors (CLightContribution::AttFactor): those
+	  * already hold the attenuation by the distance and by the cone of the
+	  * spot, and the driver lights the point and spot lights of such an object
+	  * as point lights without attenuation, as
+	  * CPointLight::setupDriverLightUserAttenuation() sets them up.
 	  */
 	// @{
 
@@ -1248,15 +1263,21 @@ public:
 	  * \param numLights          Number of entries in tableIndices/factors.
 	  * \param numPerPixelLights  First N lights evaluated per-pixel in PP (0 = all VP).
 	  * \param ambient            Per-object ambient color, written to slot 0's ambient.
+	  * \param attenuationInFactors  The factors hold the attenuation of the point and spot
+	  *                           lights by distance and cone: they are lit as point lights
+	  *                           without attenuation. False: they are attenuated with the
+	  *                           attenuation and the cone of their table entry.
 	  */
 	virtual void setLights(
 		const sint16 *tableIndices,
 		const uint8 *factors,
 		uint numLights,
 		uint numPerPixelLights,
-		NLMISC::CRGBA ambient) = 0;
+		NLMISC::CRGBA ambient,
+		bool attenuationInFactors) = 0;
 
 	// @}
+	// clang-format on
 
 
 
@@ -1608,7 +1629,67 @@ public:
 	virtual void			displayBench (class NLMISC::CLog *log) =0;
 	// @}
 
+	// clang-format off
+	/// \name Diagnostics, for tests and support
+	// @{
+	/// The options of setDiagnostics()
+	enum TDiagnostic
+	{
+		/// The context is a debug context, and the debug messages of the graphics API go into the log as they come
+		DiagnosticDebugOutput = 0x1,
+		/// Every variant of the driver's own programs that the context can run is built, also the variants the driver
+		/// never selects for it, so that each is seen to compile; a variant that is not selected and fails is logged
+		/// and left out
+		DiagnosticAllPrograms = 0x2,
+		/// The source of every program the driver compiles goes into the debug log
+		DiagnosticProgramSources = 0x4,
+		/// For tests of the paths of a lesser context: the driver does as on a context without separable programs
+		/// (GL_ARB_separate_shader_objects)
+		DiagnosticNoSeparablePrograms = 0x8,
+		/// For tests of the paths of a lesser context: the first combined vertex program the context needs does not
+		/// build, as when its compiler refuses it
+		DiagnosticFailCombinedVertexProgram = 0x10,
+		/// For tests of the paths of a lesser context: the first linked pair of combined programs the context needs
+		/// does not link
+		DiagnosticFailLinkedProgram = 0x20,
+		/// For tests of the paths of a lesser device: the driver does as on a device that lights three lights at a
+		/// time, fewer than the driver has slots for
+		DiagnosticFewerLights = 0x40,
+		/// For tests of the paths of a lesser device: the driver draws without pixel shaders, as a build with
+		/// NL_DISABLE_HARDWARE_PIXEL_SHADER does (Direct3D)
+		DiagnosticNoPixelShaders = 0x80
+	};
+	/** Sets the diagnostic options (TDiagnostic bits). Call it before setDisplay(): they take effect when the
+	  * display is set. Returns the options the driver has, the others are ignored.
+	  */
+	virtual uint32			setDiagnostics(uint32 options) { (void)options; return 0; }
 
+	/// The programs a driver with programs of its own draws with (see getProgramStats())
+	struct CProgramStats
+	{
+		CProgramStats()
+		    : CombinedPrograms(false), LinkedPrograms(false), PixelClipPlanes(false)
+		    , LinkedDraws(0), SeparableDraws(0), UnlinkedDraws(0), PerMaterialDraws(0), FailedDraws(0) { }
+		/// The driver draws its own materials with its combined programs; false when it fell back to programs
+		/// generated for each material
+		bool CombinedPrograms;
+		/// Some of the combined programs are linked programs, the others are separable programs in a pipeline
+		bool LinkedPrograms;
+		/// Clip planes are applied in the pixel programs, not through clip distances of the vertex programs
+		bool PixelClipPlanes;
+		/// The draws since the display was set: with linked programs; with separable programs in a pipeline; with
+		/// separable programs because a program of the user could not be linked; with programs generated for the
+		/// material; and the draws whose programs could not be set up
+		uint32 LinkedDraws;
+		uint32 SeparableDraws;
+		uint32 UnlinkedDraws;
+		uint32 PerMaterialDraws;
+		uint32 FailedDraws;
+	};
+	/// Returns false for a driver without programs of its own
+	virtual bool			getProgramStats(CProgramStats &stats) const { (void)stats; return false; }
+	// @}
+	// clang-format on
 
 	/// \name Occlusion query mechanism
 	// @{
