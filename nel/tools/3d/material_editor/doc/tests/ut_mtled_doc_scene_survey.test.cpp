@@ -68,6 +68,8 @@
 #include "../../../pipeline_max_export_common/export_ids.h"
 #include "../../../pipeline_max_export_common/max_load.h"
 #include "../../../pipeline_max_export_shape/max_shape_build.h"
+#include "../../../pipeline_max_export_shape/material_build.h"
+#include "../../../pipeline_max/builtin/param_block_2.h"
 
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
@@ -550,6 +552,108 @@ TEST(CUTMtledDocSceneSurvey, DISABLED_LightGroupSurvey)
 		file.serialBuffer((uint8 *)text.data(), (uint)text.size());
 		file.close();
 	}
+}
+
+namespace {
+
+/// The values of a NeL Material the water build reads, with the value it took for a parameter not stored as
+/// a constant before it read them through the extraction (the CWaterShape default, or 0 for a flag)
+struct SWaterValue
+{
+	NLMTL::TParamId Id;
+	float OldDefault;
+};
+
+std::vector<SWaterValue> waterValues()
+{
+	std::vector<SWaterValue> v;
+	const SWaterValue fixed[] = { { NLMTL::P_bWater, 0.f }, { NLMTL::P_iShaderType, 0.f }, { NLMTL::P_fBumpUScale, 1.f }, { NLMTL::P_fBumpVScale, 1.f },
+		{ NLMTL::P_fBumpUSpeed, 0.f }, { NLMTL::P_fBumpVSpeed, 0.f }, { NLMTL::P_fDisplaceMapUScale, 1.f }, { NLMTL::P_fDisplaceMapVScale, 1.f },
+		{ NLMTL::P_fDisplaceMapUSpeed, 0.f }, { NLMTL::P_fDisplaceMapVSpeed, 0.f }, { NLMTL::P_fWaterHeightFactor, 1.f }, { NLMTL::P_iWaterPoolID, 0.f } };
+	v.assign(fixed, fixed + sizeof(fixed) / sizeof(fixed[0]));
+	for (uint s = 0; s < 7; ++s)
+	{
+		SWaterValue e = { NLMTL::enableSlotParam(s), 0.f };
+		v.push_back(e);
+	}
+	return v;
+}
+
+float asNumber(const NLMTL::CParamValue &v)
+{
+	switch (v.type())
+	{
+	case NLMTL::CParamValue::TypeBool: return v.asBool() ? 1.f : 0.f;
+	case NLMTL::CParamValue::TypeInt: return (float)v.asInt();
+	default: return v.asFloat();
+	}
+}
+
+} // namespace
+
+TEST(CUTMtledDocSceneSurvey, DISABLED_WaterControllerSurvey)
+{
+	const std::string graphics = graphicsDir();
+	if (graphics.empty()) GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	const SSurveyOptions opt = surveyOptions();
+	std::vector<std::string> all;
+	{
+		std::vector<std::string> files;
+		NLMISC::CPath::getPathContent(graphics, true, false, true, files);
+		for (size_t i = 0; i < files.size(); ++i)
+			if (NLMISC::toLowerAscii(NLMISC::CFile::getExtension(files[i])) == "max") all.push_back(files[i].substr(graphics.size()));
+		std::sort(all.begin(), all.end());
+	}
+	const std::vector<SWaterValue> values = waterValues();
+	uint files = 0, failed = 0, nelMaterials = 0, waterMaterials = 0, driven = 0;
+	for (size_t f = 0; f < all.size(); ++f)
+	{
+		if (f % opt.Slices != opt.Slice) continue;
+		const std::string &rel = all[f];
+		PMAXLOAD::SLoadedMax lm;
+		if (!PMAXLOAD::loadMaxFile(graphics + rel, lm))
+		{
+			++failed;
+			continue;
+		}
+		++files;
+		CSceneClassContainer *container = lm.Scene->container();
+		for (uint32 i = 0; i < container->storageObjectCount(); ++i)
+		{
+			CNelMaterial *nel = dynamic_cast<CNelMaterial *>(container->getByStorageIndex(i));
+			if (!nel || !MATBUILD::nelMaterialHasParamTable(nel)) continue;
+			++nelMaterials;
+			NLMTL::CMaterialParams params;
+			std::vector<std::string> messages;
+			const bool extracted = MATBUILD::extractNelMaterial(nel, params, messages);
+			bool constantWater = false;
+			{
+				CParamBlock2 *pb2 = nel->positionalBlock((uint)NLMTL::paramInfo(NLMTL::P_bWater).Block);
+				const CParamBlock2::SParam *p = pb2 ? pb2->findParam(MATBUILD::nelParamIdFor(nel, NLMTL::P_bWater)) : nullptr;
+				constantWater = p && p->HasConstant && p->I != 0;
+			}
+			const bool water = constantWater || (extracted && params.bWater);
+			if (water) ++waterMaterials;
+			for (size_t k = 0; k < values.size(); ++k)
+			{
+				const NLMTL::TParamId id = values[k].Id;
+				// a value the water build reads only for a water material, the water flag and the shader of every one
+				if (!water && id != NLMTL::P_bWater && id != NLMTL::P_iShaderType) continue;
+				CParamBlock2 *pb2 = nel->positionalBlock((uint)NLMTL::paramInfo(id).Block);
+				const CParamBlock2::SParam *p = pb2 ? pb2->findParam(MATBUILD::nelParamIdFor(nel, id)) : nullptr;
+				if (p && p->HasConstant) continue;
+				++driven;
+				const CSceneClass *controller = p && p->RefBacked ? pb2->refValue(*p) : nullptr;
+				std::cout << "WATERVALUE\t" << rel << "\t" << MATBUILD::materialName(nel) << "\t" << NLMTL::paramInfo(id).Name << "\t"
+				          << (p ? (controller ? ucstring(controller->classDesc()->displayName()).toUtf8() : std::string("no controller")) : std::string("not stored")) << "\t"
+				          << values[k].OldDefault << "\t" << (extracted ? asNumber(NLMTL::getParam(params, id)) : -1.f) << "\t" << (constantWater ? "water" : (water ? "water at tick 0" : "not water"))
+				          << std::endl;
+			}
+		}
+		PMAXLOAD::freeLoadedMax(lm);
+	}
+	std::cout << "WATERSURVEY files=" << files << " failed=" << failed << " nel-materials=" << nelMaterials << " water=" << waterMaterials << " driven=" << driven
+	          << std::endl;
 }
 
 #endif // NL_MTLED_WITH_MAX
