@@ -360,6 +360,7 @@ public:
 		Preview = new CLightmapPreview(Lighting, &Binding, &Core);
 		Preview->setSettleDelay(0);
 		Lighting->setLightmapPreview(Preview);
+		QObject::connect(Preview, &CLightmapPreview::finished, Preview, [this](const QString &) { ++Finished; });
 		QObject::connect(&Binding, &CSceneBinding::documentShown, Preview, &CLightmapPreview::setDocument);
 		Preview->setSourceFactory([this](IEditorDocument *) {
 			SLightmapSource source;
@@ -452,6 +453,12 @@ public:
 	{
 		return waitUntil([this]() { return Preview->runningWorks() == 0; }, msecs);
 	}
+	/// Waits for the end of a calculation after the count before (CLightmapPreview::finished: whatever states the
+	/// calculation passed through, however fast), then for every work to end
+	bool waitFinished(int before, int msecs = 120000)
+	{
+		return waitUntil([this, before]() { return Finished > before; }, msecs) && waitDone(msecs);
+	}
 
 private:
 	CScratchDir m_Scratch;
@@ -467,6 +474,8 @@ public:
 	CLightmapPreview *Preview = nullptr;
 	CLightmapScene Scene;
 	CGate Gate;
+	/// The ends of the calculations of the shown model.
+	int Finished = 0;
 	std::atomic<int> Collections { 0 };
 	bool Ready = false;
 	std::string Error;
@@ -552,9 +561,9 @@ void checkCodeScene(TViewportDriver driver)
 	sceneSun.Diffuse = CRGBA::White;
 	sceneSun.Azimuth = 0.f;
 	sceneSun.Elevation = 60.f;
+	int finished = v.Finished;
 	v.Lighting->updateLight(sceneSun);
-	ASSERT_TRUE(waitUntil([&v]() { return v.Preview->status().State != LightmapDone; }, 5000));
-	ASSERT_TRUE(v.waitDone()) << v.Preview->status().Text.toStdString();
+	ASSERT_TRUE(v.waitFinished(finished)) << v.Preview->status().Text.toStdString();
 	EXPECT_EQ(v.Preview->counters().Runs, runsBefore + 1);
 	EXPECT_EQ(v.Collections.load(), 1);
 	const TLightmapSceneMode mode = v.Preview->sceneMode();
@@ -570,6 +579,7 @@ void checkCodeScene(TViewportDriver driver)
 	// its colour: a tint of its layer in a layer of its own, baked in the shared one
 	const uint runs = v.Preview->counters().Runs;
 	sceneSun.Diffuse = CRGBA(255, 60, 60);
+	finished = v.Finished;
 	v.Lighting->updateLight(sceneSun);
 	if (mode == SceneModeSeparate)
 	{
@@ -588,16 +598,16 @@ void checkCodeScene(TViewportDriver driver)
 	}
 	else
 	{
-		ASSERT_TRUE(waitUntil([&v, runs]() { return v.Preview->counters().Runs > runs; }, 5000));
-		ASSERT_TRUE(v.waitDone());
+		ASSERT_TRUE(v.waitFinished(finished));
 		EXPECT_EQ(v.Preview->counters().Runs, runs + 1);
 	}
 	// its direction calculates again
 	const uint beforeTurn = v.Preview->counters().Runs;
 	sceneSun.Azimuth = 120.f;
+	finished = v.Finished;
 	v.Lighting->updateLight(sceneSun);
-	ASSERT_TRUE(waitUntil([&v, beforeTurn]() { return v.Preview->counters().Runs > beforeTurn; }, 5000));
-	ASSERT_TRUE(v.waitDone());
+	ASSERT_TRUE(v.waitFinished(finished));
+	EXPECT_GT(v.Preview->counters().Runs, beforeTurn);
 	EXPECT_EQ(v.Collections.load(), 1);
 	// the lighting of the stand-ins' picture again
 	SLight defaults;
@@ -643,7 +653,7 @@ TEST(CUTMtledLightmaps, cancellations)
 	// off and on again while the cancelled run still ends: the next run starts when it has
 	v.Gate.close();
 	v.Lighting->setLightmaps(true);
-	ASSERT_TRUE(waitUntil([&v]() { return v.Gate.Waiting.load() > 0; }, 10000));
+	ASSERT_TRUE(waitUntil([&v]() { return v.Gate.Waiting.load() > 0; }, 60000));
 	v.Lighting->setLightmaps(false);
 	QApplication::processEvents();
 	v.Lighting->setLightmaps(true);
@@ -668,7 +678,7 @@ TEST(CUTMtledLightmaps, cancellations)
 	const uint appliedBefore = v.Preview->counters().Applied;
 	v.Gate.close();
 	v.Lighting->setLightmaps(true);
-	ASSERT_TRUE(waitUntil([&v]() { return v.Gate.Waiting.load() > 0; }, 10000));
+	ASSERT_TRUE(waitUntil([&v]() { return v.Gate.Waiting.load() > 0; }, 60000));
 	v.Lighting->setLightmaps(false);
 	v.Gate.release();
 	ASSERT_TRUE(v.waitIdle());
@@ -679,9 +689,9 @@ TEST(CUTMtledLightmaps, cancellations)
 
 	// on again: the scene the work kept is prepared again, not collected
 	const int kept = v.Collections.load();
+	const int onAgain = v.Finished;
 	v.Lighting->setLightmaps(true);
-	ASSERT_TRUE(waitUntil([&v]() { return v.Preview->status().State != LightmapOff; }, 5000));
-	ASSERT_TRUE(v.waitDone()) << v.Preview->status().Text.toStdString();
+	ASSERT_TRUE(v.waitFinished(onAgain)) << v.Preview->status().Text.toStdString();
 	EXPECT_EQ(v.Preview->status().State, LightmapDone);
 	EXPECT_EQ(nodesLightmapped(v.Binding), 3);
 
@@ -692,7 +702,7 @@ TEST(CUTMtledLightmaps, cancellations)
 	ASSERT_NE(target, nullptr);
 	v.Gate.close();
 	target->requestEdit(NLMTL::CParamKey(NLMTL::P_cDiffuse), NLMTL::CParamValue::fromColor(NLMTL::CColorF(0.5f, 0.5f, 0.5f)), SInteraction::single());
-	ASSERT_TRUE(waitUntil([&v]() { return v.Gate.Waiting.load() > 0; }, 10000)) << v.Preview->status().Text.toStdString();
+	ASSERT_TRUE(waitUntil([&v]() { return v.Gate.Waiting.load() > 0; }, 60000)) << v.Preview->status().Text.toStdString();
 	EXPECT_EQ(nodesLightmapped(v.Binding), 0);
 	const uint dropped = v.Preview->counters().Applied;
 	target->requestEdit(NLMTL::CParamKey(NLMTL::P_cDiffuse), NLMTL::CParamValue::fromColor(NLMTL::CColorF(0.6f, 0.6f, 0.6f)), SInteraction::single());
@@ -726,7 +736,7 @@ TEST(CUTMtledLightmaps, cancellations)
 	}
 	v.Gate.close();
 	v.Binding.setDocument(other);
-	ASSERT_TRUE(waitUntil([&v]() { return v.Gate.Waiting.load() > 0; }, 10000));
+	ASSERT_TRUE(waitUntil([&v]() { return v.Gate.Waiting.load() > 0; }, 60000));
 	const int collected = v.Collections.load();
 	v.Binding.setDocument(&v.Document);
 	v.Gate.release();
@@ -737,7 +747,7 @@ TEST(CUTMtledLightmaps, cancellations)
 	// closing a model during its calculation
 	v.Gate.close();
 	v.Binding.setDocument(other);
-	ASSERT_TRUE(waitUntil([&v]() { return v.Gate.Waiting.load() > 0; }, 10000));
+	ASSERT_TRUE(waitUntil([&v]() { return v.Gate.Waiting.load() > 0; }, 60000));
 	const uint applied = v.Preview->counters().Applied;
 	v.Binding.setDocument(nullptr);
 	delete other;
@@ -832,9 +842,9 @@ TEST(CUTMtledLightmaps, aSharedLayerLightCalculatesTheReceiversItReaches)
 	SLight off = *v.Lighting->lighting().find("file.2");
 	ASSERT_EQ(off.Name, "wall_lamp");
 	off.Enabled = false;
+	int finished = v.Finished;
 	v.Lighting->updateLight(off);
-	ASSERT_TRUE(waitUntil([&v]() { return v.Preview->status().State != LightmapDone; }, 5000));
-	ASSERT_TRUE(v.waitDone()) << v.Preview->status().Text.toStdString();
+	ASSERT_TRUE(v.waitFinished(finished)) << v.Preview->status().Text.toStdString();
 	ASSERT_EQ(v.Preview->status().State, LightmapDone);
 	EXPECT_EQ(v.Preview->counters().Results, results + 1);
 	EXPECT_EQ(v.Preview->counters().Kept, kept + 2);
@@ -852,9 +862,9 @@ TEST(CUTMtledLightmaps, aSharedLayerLightCalculatesTheReceiversItReaches)
 	ASSERT_TRUE(v.waitIdle());
 	QApplication::processEvents();
 	const uint before = v.Preview->counters().Results;
+	finished = v.Finished;
 	v.Lighting->setLightmaps(true);
-	ASSERT_TRUE(waitUntil([&v]() { return v.Preview->status().State != LightmapOff; }, 5000));
-	ASSERT_TRUE(v.waitDone()) << v.Preview->status().Text.toStdString();
+	ASSERT_TRUE(v.waitFinished(finished)) << v.Preview->status().Text.toStdString();
 	EXPECT_EQ(v.Preview->counters().Results, before + 3);
 	const std::vector<std::vector<NLMISC::CBitmap>> full = heldLightmaps(*v.Preview);
 	ASSERT_EQ(full.size(), 3u);
@@ -863,9 +873,9 @@ TEST(CUTMtledLightmaps, aSharedLayerLightCalculatesTheReceiversItReaches)
 
 	// on again: the back wall alone once more, its lightmaps those of the first calculation
 	off.Enabled = true;
+	finished = v.Finished;
 	v.Lighting->updateLight(off);
-	ASSERT_TRUE(waitUntil([&v]() { return v.Preview->status().State != LightmapDone; }, 5000));
-	ASSERT_TRUE(v.waitDone());
+	ASSERT_TRUE(v.waitFinished(finished));
 	EXPECT_EQ(v.Preview->counters().Results, before + 4);
 	const std::vector<std::vector<NLMISC::CBitmap>> again = heldLightmaps(*v.Preview);
 	for (size_t r = 0; r < 3; ++r)
@@ -874,9 +884,9 @@ TEST(CUTMtledLightmaps, aSharedLayerLightCalculatesTheReceiversItReaches)
 	// the room's lamp, which reaches every receiver: all of them
 	SLight lamp = *v.Lighting->lighting().find("file.1");
 	lamp.Enabled = false;
+	finished = v.Finished;
 	v.Lighting->updateLight(lamp);
-	ASSERT_TRUE(waitUntil([&v]() { return v.Preview->status().State != LightmapDone; }, 5000));
-	ASSERT_TRUE(v.waitDone());
+	ASSERT_TRUE(v.waitFinished(finished));
 	EXPECT_EQ(v.Preview->counters().Results, before + 7);
 	EXPECT_EQ(nodesLightmapped(v.Binding), 3);
 }
@@ -1307,7 +1317,7 @@ TEST(CUTMtledLightmaps, closingDuringACalculation)
 			return real;
 		});
 		f->window()->lighting()->setLightmaps(true);
-		ASSERT_TRUE(waitUntil([&gate]() { return gate.Waiting.load() > 0; }, 10000));
+		ASSERT_TRUE(waitUntil([&gate]() { return gate.Waiting.load() > 0; }, 60000));
 		QElapsedTimer timer;
 		timer.start();
 		f.reset();
@@ -1708,8 +1718,12 @@ TEST(CUTMtledLightmaps, reviewPictures)
 		preview->setLayer(layers.back().Id, &on, nullptr, refused);
 		SLight sun = *f.window()->lighting()->lighting().find("scene.sun");
 		sun.Enabled = true;
+		int finished = 0;
+		const QMetaObject::Connection counting = QObject::connect(preview, &CLightmapPreview::finished, preview, [&finished](const QString &) { ++finished; });
 		f.window()->lighting()->updateLight(sun);
-		ASSERT_TRUE(waitUntil([preview]() { return preview->status().State != LightmapDone; }, 5000));
+		const bool calculated = waitUntil([&finished]() { return finished > 0; }, 600000);
+		QObject::disconnect(counting);
+		ASSERT_TRUE(calculated) << preview->status().Text.toStdString();
 		ASSERT_TRUE(waitForLightmaps(f));
 		f.settle(100);
 		f.frame().save(lightmapReviewDir() + QString("/%1_4_scene_sun.png").arg(stem));

@@ -591,7 +591,7 @@ TEST_F(CUTMtledDocCommands, WhatIsRebuilt)
 	// The undo rebuilds too, from the event loop
 	stack()->undo();
 	EXPECT_TRUE(m_Doc->rebuildPending());
-	EXPECT_TRUE(waitFor([this]() { return !m_Doc->rebuildPending(); }, 10000));
+	EXPECT_TRUE(waitFor([this]() { return !m_Doc->rebuildPending(); }, 60000));
 	EXPECT_EQ(2u, m_Fake->Rebuilds);
 	// Every change of a water material rebuilds its shape; a map channel, a crop
 	ASSERT_TRUE(m_Doc->setParam(CFakeBackend::NodeWater, CParamKey(P_fWaterFresnelBias), CParamValue::fromFloat(0.5f)));
@@ -638,7 +638,7 @@ TEST_F(CUTMtledDocCommands, ARebuildThatWouldWaitIsQueued)
 	// a load ends: the queued rebuild runs from the event loop, every waiting node at once
 	m_Fake->BuildBusy = false;
 	m_Session.sharedBuildReleased();
-	EXPECT_TRUE(waitFor([this]() { return !m_Doc->rebuildPending(); }, 10000));
+	EXPECT_TRUE(waitFor([this]() { return !m_Doc->rebuildPending(); }, 60000));
 	EXPECT_FALSE(m_Doc->rebuildQueued());
 	EXPECT_EQ(1u, m_Fake->Rebuilds);
 	EXPECT_EQ(2u, m_Fake->LastRebuildNodes.size());

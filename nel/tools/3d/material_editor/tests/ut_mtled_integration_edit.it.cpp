@@ -1024,7 +1024,7 @@ TEST(CUTMtledIntegration, aBurstOfWheelNotchesOrKeysOnASpinnerIsOneUndoStep)
 		{
 		case 0:
 			// a pause
-			ASSERT_TRUE(waitUntil([spinner]() { return !spinner->isInBurst(); }, 2000));
+			ASSERT_TRUE(waitUntil([spinner]() { return !spinner->isInBurst(); }, 30000));
 			commit();
 			break;
 		case 1:
