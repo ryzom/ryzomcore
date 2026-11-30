@@ -2266,6 +2266,8 @@ public:
 	~CProgramDrvInfosGL3() NL_OVERRIDE;
 	// The driver the program is compiled for: it forgets the pairs of the program when the program goes
 	CDriverGL3 *Owner;
+	// The destructor runs: the driver passes the info by when it walks its infos (CDriverGL3::forgetProgram)
+	bool Destroying;
 	uint getUniformIndex(const char *name) const NL_OVERRIDE;
 	GLuint getProgramId() const { return programId; }
 	void setProgramId(GLuint id) { programId = id; }
@@ -2335,6 +2337,9 @@ private:
 	GLuint cameraBlockIndex;
 	GLuint objectBlockIndex;
 	GLuint materialBlockIndex;
+
+	// Lets go of the linked programs and the variants that the info holds (see the destructor)
+	void releaseHeldPrograms();
 };
 
 /*

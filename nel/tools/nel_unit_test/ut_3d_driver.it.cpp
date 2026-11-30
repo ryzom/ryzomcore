@@ -2359,6 +2359,77 @@ void testUnlinkablePair(CDriverIT<D> &fixture)
 	fixture.m_StatsBefore.FailedDraws = after.FailedDraws;
 }
 
+// A driver released while programs of the user that it linked are alive: the infos of the programs and of the linked
+// programs go with the driver, the programs after it.
+template <TTestDriver D>
+void testReleaseWithLinkedPrograms(CDriverIT<D> &)
+{
+	if (D != TestDriverOpenGl3 && D != TestDriverOpenGlEs3)
+		GTEST_SKIP() << "the " << testDriverName(D) << " driver has no programs of its own";
+	NLMISC::CSmartPtr<CVertexProgram> vp = new CVertexProgram();
+	{
+		IProgram::CSource *source = new IProgram::CSource();
+		source->Profile = IProgram::glsl300esv;
+		source->DisplayName = "test vertex program linked with a pixel program of the user";
+		source->Features.NoUniforms = true;
+		source->setSource("#version 300 es\nprecision highp float;\nlayout(location = 0) in vec4 vposition;\n"
+		                  "void main()\n{\n\tgl_Position = vec4(vposition.xz * 0.5, 0.0, 1.0);\n}\n");
+		vp->addSource(source);
+	}
+	NLMISC::CSmartPtr<CPixelProgram> pp = new CPixelProgram();
+	{
+		IProgram::CSource *source = new IProgram::CSource();
+		source->Profile = IProgram::glsl300esf;
+		source->DisplayName = "test pixel program linked with a vertex program of the user and the combined one";
+		source->Features.NoUniforms = true;
+		source->setSource("#version 300 es\nprecision highp float;\nout vec4 fragColor;\nvoid main()\n{\n\tfragColor = vec4(0.0, 1.0, 0.0, 1.0);\n}\n");
+		pp->addSource(source);
+	}
+	{
+		CTestDriver own;
+		std::string skip, error;
+		if (!own.open(D, s_Size, s_Size, skip, error))
+		{
+			if (!skip.empty())
+				GTEST_SKIP() << skip;
+			FAIL() << error;
+		}
+		IDriver *drv = own.driver();
+		CVertexBuffer vb;
+		CIndexBuffer ib;
+		buildRect(vb, ib, -1.f, -1.f, 1.f, 1.f, 0.f, 1, 0);
+		CMaterial mat;
+		mat.initUnlit();
+		// the pair (held by the info of the vertex program), then the pixel program with the combined vertex program
+		// (held by the info of the pixel program)
+		for (uint pass = 0; pass < 2; ++pass)
+		{
+			CBitmap picture;
+			for (uint frame = 0; frame < 2; ++frame)
+			{
+				beginFrame(drv);
+				setupFrontView(drv, s_Size, s_Size);
+				if (pass == 0)
+					EXPECT_TRUE(drv->activeVertexProgram(vp));
+				EXPECT_TRUE(drv->activePixelProgram(pp));
+				drawMesh(drv, vb, ib, mat);
+				drv->activeVertexProgram(nullptr);
+				drv->activePixelProgram(nullptr);
+				endFrame(drv, picture);
+			}
+			EXPECT_TRUE(nearColor(pixelAt(picture, s_Size / 2, s_Size / 2), CRGBA(0, 255, 0), 3)) << "pass " << pass << ": "
+			                                                                                      << pixelAt(picture, s_Size / 2, s_Size / 2).toString();
+		}
+		IDriver::CProgramStats stats;
+		ASSERT_TRUE(drv->getProgramStats(stats));
+		EXPECT_EQ(stats.FailedDraws, 0u);
+		// the driver goes while the programs are alive
+		own.close();
+	}
+	vp = nullptr;
+	pp = nullptr;
+}
+
 // The lights of the device. A device that lights fewer lights at a time than the driver has slots (simulated through
 // the diagnostics of the driver) has the slots after them neither enabled nor left enabled; a device that is reset
 // is given the settings of its lights again, as it lost them.
@@ -2665,6 +2736,7 @@ NL_DRIVER_TEST(startup, testStartup)
 NL_DRIVER_TEST(programVariants, testProgramVariants)
 NL_DRIVER_TEST(lesserContexts, testLesserContexts)
 NL_DRIVER_TEST(unlinkablePair, testUnlinkablePair)
+NL_DRIVER_TEST(releaseWithLinkedPrograms, testReleaseWithLinkedPrograms)
 NL_DRIVER_TEST(linkedVersionLines, testLinkedVersionLines)
 NL_DRIVER_TEST(deviceLights, testDeviceLights)
 NL_DRIVER_TEST(readBack, testReadBack)

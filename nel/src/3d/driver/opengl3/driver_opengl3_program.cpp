@@ -3228,14 +3228,27 @@ void CDriverGL3::forgetProgram(CProgramDrvInfosGL3 *drvInfo)
 		else
 			++it;
 	}
-	// every program info of the driver is one of this driver's (compileProgram, compileInsertVertexProgram, linkPrograms)
+	// Every program info of the driver is one of this driver's (compileProgram, compileInsertVertexProgram,
+	// linkPrograms). An info whose destructor runs is passed by: it has let go of what it held, and its members go
+	// after its destructor. The linked programs taken out go after the walk: as they go, their infos have the
+	// driver forget them, which walks the infos again.
+	std::vector<NLMISC::CSmartPtr<CShaderProgram> > released;
 	for (ItGPUPrgDrvInfoPtrList it = _GPUPrgDrvInfos.begin(); it != _GPUPrgDrvInfos.end(); ++it)
 	{
 		if (!*it || *it == programKey)
 			continue;
 		CProgramDrvInfosGL3 *other = static_cast<CProgramDrvInfosGL3 *>(*it);
+		if (other->Destroying)
+			continue;
 		for (uint clip = 0; clip < 2; ++clip)
-			other->LinkedUserVPPP[clip].erase(drvInfo);
+		{
+			std::map<CProgramDrvInfosGL3 *, NLMISC::CSmartPtr<CShaderProgram> >::iterator pair = other->LinkedUserVPPP[clip].find(drvInfo);
+			if (pair == other->LinkedUserVPPP[clip].end())
+				continue;
+			if (pair->second)
+				released.push_back(pair->second);
+			other->LinkedUserVPPP[clip].erase(pair);
+		}
 	}
 }
 
@@ -3482,6 +3495,7 @@ CProgramDrvInfosGL3::CProgramDrvInfosGL3(CDriverGL3 *drv, ItGPUPrgDrvInfoPtrList
 IProgramDrvInfos(drv, it)
 {
 	Owner = drv;
+	Destroying = false;
 	programId = 0;
 	lightTableBlockIndex = GL_INVALID_INDEX;
 	cameraBlockIndex = GL_INVALID_INDEX;
@@ -3501,10 +3515,57 @@ IProgramDrvInfos(drv, it)
 
 CProgramDrvInfosGL3::~CProgramDrvInfosGL3()
 {
+	// The programs this info holds are let go of while it is whole: the info of a linked program that goes with
+	// them has the driver forget it, and the driver walks its infos then, this one too until the base class
+	// takes it out of the list. From here on the driver passes this one by.
+	Destroying = true;
+	releaseHeldPrograms();
 	if (Owner)
 		Owner->forgetProgram(this);
 	// FIXME GL3: Is this not released?!
 	programId = 0;
+}
+
+void CProgramDrvInfosGL3::releaseHeldPrograms()
+{
+	// Into locals first, the members empty: what the programs do as they go finds nothing of them in this info
+	std::vector<NLMISC::CSmartPtr<CShaderProgram> > linked;
+	std::vector<NLMISC::CSmartPtr<CVertexProgram> > variants;
+	std::map<CProgramDrvInfosGL3 *, NLMISC::CSmartPtr<CShaderProgram> > userPairs[2];
+	for (uint clip = 0; clip < 2; ++clip)
+		userPairs[clip].swap(LinkedUserVPPP[clip]);
+	for (uint i = 0; i < sizeof(LinkedVPMegaPP) / sizeof(LinkedVPMegaPP[0][0][0][0]); ++i)
+	{
+		NLMISC::CSmartPtr<CShaderProgram> &p = (&LinkedVPMegaPP[0][0][0][0])[i];
+		if (p)
+			linked.push_back(p);
+		p = nullptr;
+	}
+	for (uint i = 0; i < sizeof(LinkedMegaVPPP) / sizeof(LinkedMegaVPPP[0][0]); ++i)
+	{
+		NLMISC::CSmartPtr<CShaderProgram> &p = (&LinkedMegaVPPP[0][0])[i];
+		if (p)
+			linked.push_back(p);
+		p = nullptr;
+	}
+	for (uint i = 0; i < sizeof(InsertLinkedVPMegaPP) / sizeof(InsertLinkedVPMegaPP[0][0][0][0]); ++i)
+	{
+		NLMISC::CSmartPtr<CShaderProgram> &p = (&InsertLinkedVPMegaPP[0][0][0][0])[i];
+		if (p)
+			linked.push_back(p);
+		p = nullptr;
+	}
+	for (uint i = 0; i < sizeof(InsertMegaVP) / sizeof(InsertMegaVP[0][0][0]); ++i)
+	{
+		NLMISC::CSmartPtr<CVertexProgram> &p = (&InsertMegaVP[0][0][0])[i];
+		if (p)
+			variants.push_back(p);
+		p = nullptr;
+	}
+	if (NelvpClipVP)
+		variants.push_back(NelvpClipVP);
+	NelvpClipVP = nullptr;
+	// and they go here, the info still whole
 }
 
 uint CProgramDrvInfosGL3::getUniformIndex(const char *name) const
