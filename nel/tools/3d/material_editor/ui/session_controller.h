@@ -195,9 +195,29 @@ public:
 	// --- nodes
 	/// Selects nodes (the view flashes them, the current material follows), as the Scene panel does.
 	void selectNodes(const std::vector<quint32> &nodes, TMaterialId material = 0);
-	/// A click in the view at a pixel (device pixels): the node and the sub-material of the face; with
-	/// toggle (Ctrl) the node joins or leaves the selection; empty space clears it.
-	void clickView(const QPoint &pixel, bool toggle);
+	/// What a left click in the view does to the selection, from the keys held: as the navigation listener reserves the
+	/// modified left button for selection (Ctrl+Left adds, Alt+Left subtracts) and as the Scene panel takes Ctrl (a node in or
+	/// out) and Shift (the selection extended).
+	enum TPick
+	{
+		/// No key: the node alone (nothing clears the selection).
+		PickReplace,
+		/// Ctrl: the node in, or out when it is selected.
+		PickToggle,
+		/// Shift: the node added.
+		PickAdd,
+		/// Alt: the node taken away.
+		PickRemove
+	};
+	/// The pick of the keys held: Alt before Ctrl before Shift; Meta (the Control key of macOS) picks nothing of its own.
+	static TPick pickOf(Qt::KeyboardModifiers modifiers);
+	/// A click in the view at a pixel (device pixels): the node and the sub-material of the face, as pick says; empty space
+	/// clears the selection without a key and keeps it with one.
+	void clickView(const QPoint &pixel, TPick pick = PickReplace);
+	/// A press of the left button in the view (CViewportWidget::setPressHandler): on a node it selects it as a click does,
+	/// with modifiers it is a click wherever it is; false for empty space without modifiers (the view pans, or the release
+	/// of a click clears the selection).
+	bool pressView(const QPoint &pixel, Qt::KeyboardModifiers modifiers);
 	/// Frames the selected nodes in the view (View > Frame Selection); false with the reason.
 	bool frameSelection(QString *error = nullptr);
 	/// Shows or hides nodes in the view (the editor's own state, never saved).
@@ -289,6 +309,8 @@ private:
 	void onCurrentMaterialChanged(TMaterialId id);
 	void onAssignmentChanged();
 	void onViewClicked(const QPoint &pixel, Qt::KeyboardModifiers modifiers);
+	/// What a pick of the view does to the selection (clickView, pressView).
+	void applyPick(bool hit, quint32 view, TMaterialId material, TPick pick);
 	/// The view's nodes of the selected nodes (a LOD with the shape of its node).
 	QVector<quint32> selectedViewNodes() const;
 	void updateDirty(IEditorDocument *document);

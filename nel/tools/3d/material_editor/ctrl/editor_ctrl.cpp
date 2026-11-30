@@ -231,6 +231,15 @@ bool CEditorCtrl::start(const SCtrlOptions &options, QString &error)
 			data.set("path", toJson(relativeToGraphics(*this, controller()->activeDocument()->path())));
 		addEvent("lightmaps_finished", data);
 	});
+	// the options of the view (the menu, a key, a tool button, a method)
+	connect(window(), &CMainWindow::viewportOptionsChanged, this, [this]() {
+		const SViewportOptions &options = window()->viewportOptions();
+		CJsonValue background = CJsonValue::array();
+		background.push(CJsonValue((uint32)options.Background.R));
+		background.push(CJsonValue((uint32)options.Background.G));
+		background.push(CJsonValue((uint32)options.Background.B));
+		addEvent("view_options_changed", CJsonValue::object().set("grid", options.Grid).set("surface", toJson(QString::fromLatin1(surfaceModeName(options.Surface)))).set("textures", toJson(QString::fromLatin1(textureModeName(options.Textures)))).set("outline", options.Outline).set("background", background));
+	});
 	// the panoply colors: what is offered or chosen, and the end of a calculation
 	if (controller())
 	{

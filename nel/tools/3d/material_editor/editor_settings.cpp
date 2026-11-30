@@ -278,6 +278,15 @@ SViewportOptions CEditorSettings::viewportOptions() const
 	SViewportOptions options;
 	options.Background = colourValue(m_Store, "viewport/background", defaults.Background, m_Problems);
 	options.Grid = switchValue(m_Store, "viewport/grid", defaults.Grid, m_Problems);
+	const QString surface = m_Store->value("viewport/surface", QString(surfaceModeName(defaults.Surface))).toString();
+	if (!surfaceModeFromName(surface.toStdString(), options.Surface))
+		m_Problems << QString("Settings: the surfaces '%1' in '%2' are not one of shaded, shaded_wire, wire; the view draws them shaded until one is chosen")
+		                  .arg(surface, m_Store->fileName());
+	const QString textures = m_Store->value("viewport/textures", QString(textureModeName(defaults.Textures))).toString();
+	if (!textureModeFromName(textures.toStdString(), options.Textures))
+		m_Problems << QString("Settings: the textures '%1' in '%2' are not one of textured, checker, off; the view shows the textures until one is chosen")
+		                  .arg(textures, m_Store->fileName());
+	options.Outline = switchValue(m_Store, "viewport/outline", defaults.Outline, m_Problems);
 	return options;
 }
 
@@ -285,6 +294,9 @@ void CEditorSettings::setViewportOptions(const SViewportOptions &options)
 {
 	m_Store->setValue("viewport/background", colourText(options.Background));
 	m_Store->setValue("viewport/grid", options.Grid);
+	m_Store->setValue("viewport/surface", QString(surfaceModeName(options.Surface)));
+	m_Store->setValue("viewport/textures", QString(textureModeName(options.Textures)));
+	m_Store->setValue("viewport/outline", options.Outline);
 	emit changed();
 }
 

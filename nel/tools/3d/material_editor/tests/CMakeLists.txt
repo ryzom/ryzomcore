@@ -19,6 +19,8 @@ add_test_executable(nl_material_editor_shell_test
   test_tree.h
   ../widgets/tests/test_rollouts.cpp
   ../widgets/tests/test_rollouts.h
+  ut_mtled_display.it.cpp
+  ut_mtled_zone_display.it.cpp
   ut_mtled_file_commands.it.cpp
   ut_mtled_integration.it.cpp
   ut_mtled_integration_edit.it.cpp
@@ -38,6 +40,7 @@ add_test_executable(nl_material_editor_shell_test
   ut_mtled_review_guide.it.cpp
   ut_mtled_robustness.it.cpp
   ut_mtled_script.it.cpp
+  ut_mtled_view_input.it.cpp
   ut_mtled_viewport.it.cpp
   ut_mtled_zones.it.cpp
 )
@@ -94,4 +97,14 @@ FOREACH(DRIVER nel_drv_opengl_win nel_drv_opengl3_win nel_drv_direct3d_win nel_d
     add_dependencies(nl_material_editor_shell_test ${DRIVER})
   ENDIF()
 ENDFOREACH()
+# the drivers of the build by the view's kinds: a test that needs one of them fails when it cannot load it
+IF(TARGET nel_drv_opengl_win OR TARGET nel_drv_opengl)
+  target_compile_definitions(nl_material_editor_shell_test PRIVATE MTLED_BUILT_OPENGL)
+ENDIF()
+IF(TARGET nel_drv_opengl3_win OR TARGET nel_drv_opengl3)
+  target_compile_definitions(nl_material_editor_shell_test PRIVATE MTLED_BUILT_OPENGL3)
+ENDIF()
+IF(TARGET nel_drv_direct3d_win)
+  target_compile_definitions(nl_material_editor_shell_test PRIVATE MTLED_BUILT_DIRECT3D)
+ENDIF()
 set_tests_properties(nl_material_editor_shell_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;NL_REPORT_TOOL=0;NL_MTLED_USER_DIR=${CMAKE_CURRENT_BINARY_DIR}/user_folder;NEL_CTRL_REGISTRY=${CMAKE_CURRENT_BINARY_DIR}/registry")
