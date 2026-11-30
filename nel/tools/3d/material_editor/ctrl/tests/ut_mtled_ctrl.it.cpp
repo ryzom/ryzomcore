@@ -1034,7 +1034,9 @@ TEST(MtledCtrl, SceneNodesSelectionAndAssignment)
 		EXPECT_EQ(display.get("textures").getString(), "textured");
 		EXPECT_TRUE(display.get("outline").getBool());
 		EXPECT_EQ(display.get("outlined_view_nodes").size(), 1u) << display.toString();
-		EXPECT_EQ(display.get("checker_cell_texels").getInt(0), 32);
+		EXPECT_EQ(display.get("checker_cell_texels").getInt(0), 64) << "the trame's cells";
+		EXPECT_EQ(display.get("textures_without_alpha").getInt(-1), 0);
+		EXPECT_TRUE(display.get("textures_problem").getString().empty());
 		const QImage outlined = screenshot(client);
 		EXPECT_EQ(ok(client, "view.state").get("outlined_in_last_frame").getInt(0), 1);
 		const CJsonValue changed = ok(client, "view.display", json("{\"surface\": \"wire\", \"textures\": \"checker\", \"outline\": false}"));
