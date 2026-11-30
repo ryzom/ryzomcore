@@ -201,7 +201,7 @@ void pollOpen(CEditorCtrl &ctrl, CCtrlCall &call)
 	CSessionController *controller = ctrl.controller();
 	if (state.Path.isEmpty() || !controller)
 		return;
-	const bool ours = CProject::normalisePath(controller->scenePath()).compare(state.Path, Qt::CaseInsensitive) == 0;
+	const bool ours = CProject::samePath(controller->scenePath(), state.Path);
 	IEditorDocument *document = controller->activeDocument();
 	if (ours && document && controller->sceneState() == CSessionController::SceneOpen)
 	{
@@ -252,7 +252,7 @@ void methodClose(CEditorCtrl &ctrl, CCtrlCall &call)
 			call.fail(toUtf8(error));
 			return;
 		}
-		if (CProject::normalisePath(controller->scenePath()).compare(path, Qt::CaseInsensitive) != 0)
+		if (!CProject::samePath(controller->scenePath(), path))
 		{
 			call.fail(toUtf8(QString("'%1' is not the open scene (%2 is)").arg(given, relativeToGraphics(ctrl, controller->scenePath()))));
 			return;

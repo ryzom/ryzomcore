@@ -83,6 +83,13 @@ QString CProject::normalisePath(const QString &path)
 	return result;
 }
 
+bool CProject::samePath(const QString &a, const QString &b)
+{
+	if (a.isEmpty() || b.isEmpty())
+		return false;
+	return normalisePath(a).compare(normalisePath(b), pathCase()) == 0;
+}
+
 CProject::SFileSystem CProject::realFileSystem()
 {
 	SFileSystem fileSystem;

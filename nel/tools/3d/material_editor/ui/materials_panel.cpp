@@ -42,6 +42,7 @@
 #include <QResizeEvent>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -290,7 +291,9 @@ void CSampleGridView::startDrag(Qt::DropActions supportedActions)
 		drag->setPixmap(pixmap);
 		drag->setHotSpot(QPoint(pixmap.width() / 2, pixmap.height() / 2));
 	}
+	emit dragStarted();
 	drag->exec(Qt::CopyAction, Qt::CopyAction);
+	emit dragEnded();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -472,6 +475,15 @@ CSampleGridView *CMaterialsPanel::makeGrid(QWidget *parent)
 	connect(grid->selectionModel(), &QItemSelectionModel::currentChanged, grid, [this, grid](const QModelIndex &current) { onGridCurrent(grid, current); });
 	// a click on the slot already current selects it again (another place of it was selected meanwhile)
 	connect(grid, &QListView::clicked, grid, [this, grid](const QModelIndex &index) { onGridCurrent(grid, index); });
+	// the grid a drag starts from stays while the drag runs (the view of the grid is on the stack under it); a
+	// rebuild asked meanwhile runs from the event loop once the drag is over
+	connect(grid, &CSampleGridView::dragStarted, this, [this]() { ++m_Dragging; });
+	connect(grid, &CSampleGridView::dragEnded, this, [this]() {
+		if (--m_Dragging > 0 || !m_RebuildPending)
+			return;
+		m_RebuildPending = false;
+		QTimer::singleShot(0, this, &CMaterialsPanel::rebuild);
+	});
 	return grid;
 }
 
@@ -560,6 +572,11 @@ void CMaterialsPanel::fillSection(TSection which, const QVector<TMaterialId> &pl
 
 void CMaterialsPanel::rebuild()
 {
+	if (m_Dragging > 0)
+	{
+		m_RebuildPending = true;
+		return;
+	}
 	const TMaterialId selected = m_Selected;
 	const int scroll = m_Scroll->verticalScrollBar()->value();
 	m_Updating = true;

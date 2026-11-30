@@ -561,11 +561,11 @@ IEditorDocument *callDocument(CEditorCtrl &ctrl, CCtrlCall &call)
 		call.fail(toUtf8(error));
 		return nullptr;
 	}
-	if (active && CProject::normalisePath(active->path()).compare(absolute, Qt::CaseInsensitive) == 0)
+	if (active && CProject::samePath(active->path(), absolute))
 		return active;
 	if (ctrl.session()->isLoading(absolute))
 		call.fail(toUtf8(QString("'%1' is still loading: wait for its document_opened event, or call doc.open with a timeout").arg(given)));
-	else if (controller && controller->sceneState() == CSessionController::SceneFailed && controller->scenePath().compare(absolute, Qt::CaseInsensitive) == 0)
+	else if (controller && controller->sceneState() == CSessionController::SceneFailed && CProject::samePath(controller->scenePath(), absolute))
 		call.fail(toUtf8(QString("'%1' failed to open: %2").arg(given, controller->sceneDetail())));
 	else if (active)
 		call.fail(toUtf8(QString("'%1' is not the open scene (%2 is): doc.open opens it in its place").arg(given, relativeToGraphics(ctrl, active->path()))));

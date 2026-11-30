@@ -79,6 +79,9 @@ public:
 	/// Absolute, forward slashes, no trailing slash (but for the root of a drive, 'X:/', or of the file
 	/// system, '/').
 	static QString normalisePath(const QString &path);
+	/// Whether two paths name the same file or folder, compared as normalisePath gives them, without regard
+	/// to case on Windows; false when either is empty.
+	static bool samePath(const QString &a, const QString &b);
 	/// The graphics folder of a project root: '<root>/graphics', 'R:/graphics' for the root 'R:/'.
 	static QString graphicsOfRoot(const QString &root);
 	/// A name inside a folder: '<folder>/<name>', with one separator also for a folder at the top of a

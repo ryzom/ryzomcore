@@ -384,8 +384,9 @@ QModelIndex CSceneTreeModel::index(int row, int column, const QModelIndex &paren
 		return QModelIndex();
 	if (!parent.isValid())
 		return row < m_Top.size() ? createIndex(row, column, (quintptr)m_Top[row]) : QModelIndex();
+	// children hang under the first column only, as rowCount says
 	const int item = (int)parent.internalId();
-	if (item >= m_Items.size() || row >= m_Items[item].Children.size())
+	if (parent.column() != 0 || item >= m_Items.size() || row >= m_Items[item].Children.size())
 		return QModelIndex();
 	return createIndex(row, column, (quintptr)m_Items[item].Children[row]);
 }
@@ -450,6 +451,9 @@ QString CSceneTreeModel::toolTip(const NLMTLDOC::SSceneNode &node, int primitive
 	const QString name = node.Name.isEmpty() ? QString("(no name)") : node.Name;
 	if (primitive >= 0)
 	{
+		// a row of a primitive the node no longer has (the tree is made again right after the node changes)
+		if (primitive >= (int)node.Primitives.size())
+			return QString("Primitive %1 of '%2': no longer in the node").arg(primitive + 1).arg(name);
 		const NLMTLDOC::SScenePrimitive &p = node.Primitives[primitive];
 		lines << QString("Primitive %1 of '%2'").arg(primitive + 1).arg(name);
 		if (p.FileMesh >= 0)

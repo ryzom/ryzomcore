@@ -33,6 +33,7 @@
 #include <QDropEvent>
 #include <QLabel>
 #include <QMimeData>
+#include <QPointer>
 #include <QSettings>
 #include <QStatusBar>
 #include <QTreeView>
@@ -332,6 +333,22 @@ TEST(CUTMtledScenePanel, assignToTheSelectionAndByADrop)
 	EXPECT_EQ(f.Doc->undoStack()->text(steps), QString("Assign 'stone_wall' to lamp"));
 	EXPECT_FALSE(f.dragOnto(f.Bip, stone, true));
 	EXPECT_EQ(f.Doc->undoStack()->index(), steps + 1);
+	// the grid a drag starts from stays while the drag runs (the drop happens inside the drag); the Materials
+	// panel is made again once it is over
+	CMaterialsPanel *materials = f.Window.materialsPanel();
+	ASSERT_FALSE(materials->placesOf(glass).isEmpty());
+	const QPointer<CSampleGridView> source = materials->placesOf(glass).first().first;
+	emit source->dragStarted();
+	EXPECT_TRUE(f.dragOnto(f.StoneBall, glass, true));
+	EXPECT_EQ(scene->node(f.StoneBall)->Material, glass);
+	EXPECT_FALSE(source.isNull()) << "the grid of the drag was deleted inside it";
+	emit source->dragEnded();
+	EXPECT_FALSE(source.isNull()) << "made again from the event loop, not inside the drag's own mouse handler";
+	processEvents();
+	EXPECT_TRUE(source.isNull()) << "the panel was not made again after the drag";
+	EXPECT_FALSE(materials->placesOf(glass).isEmpty());
+	f.Window.undoAction()->trigger();
+	processEvents();
 	// a backend that cannot write an assignment: refused before the drop, with its reason
 	f.Doc->setAssignRefusal("the file version stores no material per node");
 	f.controller()->selectNodes(std::vector<quint32>(1, f.StoneBall), glass);

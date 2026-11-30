@@ -977,21 +977,30 @@ TEST(CUTMtledIntegration, aFlashShowsWhileTheAnimationPlays)
 	scene->setHighlightEnabled(true);
 	scene->flash(waterfall);
 	ASSERT_TRUE(scene->isFlashing());
-	int tinted = 0, frames = 0;
+	// the frames drawn in the middle of the flash, where its tint is strongest (it rises and falls as a sine),
+	// whatever the speed of the driver: each of them is tinted; a slow frame that leaves the middle is not counted
+	const qint64 middleStart = CSceneBinding::FlashDuration / 4, middleEnd = CSceneBinding::FlashDuration * 3 / 4;
+	int tinted = 0, middle = 0, frames = 0;
 	QElapsedTimer timer;
 	timer.start();
 	while (scene->isFlashing() && timer.elapsed() < 3000)
 	{
+		const qint64 drawStart = timer.elapsed();
 		f.frame();
+		const qint64 drawEnd = timer.elapsed();
 		const NLMISC::CRGBA now = shownColour();
-		// toward (255, 170, 40)
-		tinted += (int)now.R > (int)before.R + 20 || (int)now.B + 20 < (int)before.B ? 1 : 0;
 		++frames;
-		waitFor(30);
+		if (drawStart >= middleStart && drawEnd <= middleEnd)
+		{
+			// toward (255, 170, 40)
+			++middle;
+			tinted += (int)now.R > (int)before.R + 20 || (int)now.B + 20 < (int)before.B ? 1 : 0;
+		}
+		waitFor(15);
 	}
 	EXPECT_FALSE(scene->isFlashing());
-	EXPECT_GT(frames, 5);
-	EXPECT_GT(tinted * 2, frames) << tinted << " of " << frames << " frames of the flash kept its tint";
+	ASSERT_GT(middle, 0) << "no frame of " << frames << " was drawn in the middle of the flash";
+	EXPECT_EQ(tinted, middle) << tinted << " of the " << middle << " frames in the middle of the flash kept its tint";
 	EXPECT_EQ(shownColour(), before) << "the flash ends with the material's own values";
 	// and the animation goes on after it
 	ASSERT_TRUE(scene->isAnimationPlaying());

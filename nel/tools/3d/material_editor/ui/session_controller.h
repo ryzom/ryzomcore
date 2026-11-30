@@ -287,6 +287,8 @@ private:
 	/// The window follows a change it made itself (no echo back to the document).
 	bool m_Selecting = false;
 	bool m_FollowingSelection = false;
+	/// The selection of nodes comes from the tree (it is not set into the tree again).
+	bool m_SelectingInTree = false;
 
 	/// The answers of the document for the selection, kept until it, the material or an assignment
 	/// changes.

@@ -164,14 +164,14 @@ bool pixelOf(CEditorFixture &f, TMaterialId id, QPoint &pixel)
 	return true;
 }
 
-/// A left click in the view at a pixel (device pixels).
-void clickView(CEditorFixture &f, const QPoint &pixel)
+/// A left click in the view at a pixel (device pixels), with the keys held.
+void clickView(CEditorFixture &f, const QPoint &pixel, Qt::KeyboardModifiers modifiers = Qt::NoModifier)
 {
 	CViewportWidget *view = f.window()->viewport();
 	const qreal ratio = view->devicePixelRatioF();
 	const QPoint at(qRound(pixel.x() / ratio), qRound(pixel.y() / ratio));
-	sendMouse(view, QEvent::MouseButtonPress, at, Qt::LeftButton, Qt::LeftButton);
-	sendMouse(view, QEvent::MouseButtonRelease, at, Qt::LeftButton, Qt::NoButton);
+	sendMouse(view, QEvent::MouseButtonPress, at, Qt::LeftButton, Qt::LeftButton, modifiers);
+	sendMouse(view, QEvent::MouseButtonRelease, at, Qt::LeftButton, Qt::NoButton, modifiers);
 	processEvents();
 }
 
@@ -342,6 +342,17 @@ TEST(CUTMtledIntegration, selectsTheSlotsOfAMultiSubObject)
 	ASSERT_EQ(f.controller()->activeScene()->selectedNodes().size(), 1u);
 	EXPECT_EQ(f.window()->scenePanel()->selectedNodes(), f.controller()->activeScene()->selectedNodes());
 	saveReview(f.window()->grabWindow(), "integration_building_slot.png");
+
+	// Ctrl takes the node away (the current material stays) and adds it again with the sub-material of the
+	// face clicked
+	const std::vector<quint32> node = f.controller()->activeScene()->selectedNodes();
+	ASSERT_TRUE(clickInGrid(f, slots_[2].Child));
+	clickView(f, pixel, Qt::ControlModifier);
+	EXPECT_TRUE(f.controller()->activeScene()->selectedNodes().empty());
+	EXPECT_EQ(f.controller()->editedMaterial(), slots_[2].Child);
+	clickView(f, pixel, Qt::ControlModifier);
+	EXPECT_EQ(f.controller()->activeScene()->selectedNodes(), node);
+	EXPECT_EQ(f.controller()->editedMaterial(), slots_[1].Child) << "the sub-material of the face clicked";
 }
 
 // ---------------------------------------------------------------------------------------------

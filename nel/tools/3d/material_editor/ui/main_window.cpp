@@ -227,7 +227,7 @@ void CMainWindow::createActions()
 	m_FrameSelectionAction = new QAction(Icons::frameSelection(), "Frame &Selection", this);
 	m_FrameSelectionAction->setObjectName("frameSelectionAction");
 	m_FrameSelectionAction->setShortcut(QKeySequence(Qt::Key_F));
-	m_FrameSelectionAction->setToolTip("Frame the selected nodes (F)");
+	m_FrameSelectionAction->setToolTip("Frame the selected nodes (F in the view)");
 	m_ViewUndoAction = new QAction("&Previous View\tShift+Z", this);
 	connect(m_ViewUndoAction, &QAction::triggered, this, [this]() { m_Viewport->core().navigation().viewUndo(); });
 	m_ViewRedoAction = new QAction("&Next View\tShift+Y", this);
@@ -237,7 +237,7 @@ void CMainWindow::createActions()
 	m_GridAction->setObjectName("gridAction");
 	m_GridAction->setCheckable(true);
 	m_GridAction->setShortcut(QKeySequence(Qt::Key_G));
-	m_GridAction->setToolTip("The grid in the plane z = 0 (G)");
+	m_GridAction->setToolTip("The grid in the plane z = 0 (G in the view)");
 	connect(m_GridAction, &QAction::triggered, this, [this](bool on) {
 		SViewportOptions options = m_ViewportOptions;
 		options.Grid = on;
@@ -319,6 +319,12 @@ void CMainWindow::createPanels()
 	// centre: the view (or the start page), the timeline strip, Multi/Sub-Object
 	m_Viewport = new CViewportWidget();
 	m_Viewport->setDriverChoice(m_ActiveDriver);
+	// F and G are keys of the view, as Z is: the tree, the sample grids and the fields keep their type-ahead
+	for (QAction *action : { m_FrameSelectionAction, m_GridAction })
+	{
+		action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+		m_Viewport->addAction(action);
+	}
 	m_ViewportMessage = new QLabel();
 	m_ViewportMessage->setObjectName("viewportMessage");
 	m_ViewportMessage->setWordWrap(true);

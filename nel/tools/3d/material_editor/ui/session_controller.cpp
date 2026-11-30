@@ -312,8 +312,8 @@ bool CSessionController::openScene(const QString &path, TUnsavedEdits unsaved, Q
 		reason = QString("'%1' is not a file.").arg(QDir::toNativeSeparators(clean.isEmpty() ? path : clean));
 	else if (!isModelFileName(info.fileName()))
 		reason = QString("'%1' is not a model file: the editor opens %2 files.").arg(QDir::toNativeSeparators(clean), modelFileExtensions().join(", "));
-	else if (m_Projects)
-		m_Projects->checkFile(clean, reason);
+	else if (m_Projects && !m_Projects->checkFile(clean, reason) && reason.isEmpty())
+		reason = QString("'%1' is refused by the project rules, which give no reason.").arg(QDir::toNativeSeparators(clean));
 	if (!reason.isEmpty())
 	{
 		// the scene stays as it is
@@ -427,8 +427,13 @@ void CSessionController::onLoadFinished(const QString &path)
 {
 	if (!sameFile(path, m_ScenePath))
 	{
-		// one scene at a time: a model of another file that comes is not kept
-		m_Session->close(path);
+		// one scene at a time: a model of another file that comes is not kept; closed from the event loop, as
+		// this is told inside the document's own signal
+		const QPointer<CSessionController> self(this);
+		QTimer::singleShot(0, m_Session, [self, path]() {
+			if (self && !self->sameFile(path, self->m_ScenePath))
+				self->m_Session->close(path);
+		});
 		return;
 	}
 	IEditorDocument *document = m_Session->document(path);
@@ -503,7 +508,16 @@ void CSessionController::adopt(IEditorDocument *document)
 	connect(document, &IEditorDocument::diskStateChanged, this, [this, guarded]() {
 		if (guarded && guarded == m_Active)
 			updateDiskBar();
+		// read-only or writable again: the assignments may be taken or refused now
+		forgetAssignChecks();
 		updateActions();
+	});
+	// materials added, removed or restructured: the answers of the assignment check are asked again
+	connect(document->materials(), &IMaterialList::listChanged, this, [this, guarded]() {
+		if (!guarded || guarded != m_Active)
+			return;
+		forgetAssignChecks();
+		updateAssignActions();
 	});
 	connect(document, &IEditorDocument::contentReplaced, this, [this, guarded]() {
 		if (!guarded)
@@ -740,7 +754,11 @@ void CSessionController::onTreeSelected(const std::vector<quint32> &nodes)
 {
 	if (m_FollowingSelection)
 		return;
+	// the tree has the selection already: it is not set into it again while the tree tells it (a drag over its rows
+	// goes on, the rows stay where they are)
+	m_SelectingInTree = true;
 	selectNodes(nodes);
+	m_SelectingInTree = false;
 }
 
 void CSessionController::onSceneSelectionChanged()
@@ -749,9 +767,12 @@ void CSessionController::onSceneSelectionChanged()
 	if (!scene)
 		return;
 	forgetAssignChecks();
-	m_FollowingSelection = true;
-	m_Window->scenePanel()->showSelection(scene->selectedNodes());
-	m_FollowingSelection = false;
+	if (!m_SelectingInTree)
+	{
+		m_FollowingSelection = true;
+		m_Window->scenePanel()->showSelection(scene->selectedNodes());
+		m_FollowingSelection = false;
+	}
 	// the selected nodes flash in the view (View > Highlight Selection)
 	m_Scene->flashNodes(selectedViewNodes());
 	updateAssignActions();
@@ -853,12 +874,14 @@ void CSessionController::clickView(const QPoint &pixel, bool toggle)
 	}
 	if (toggle)
 	{
-		std::vector<quint32>::iterator it = std::find(selection.begin(), selection.end(), node);
-		if (it != selection.end())
-			selection.erase(it);
-		else
+		// a node added makes the sub-material of its face current; one taken away leaves the current material
+		const std::vector<quint32>::iterator it = std::find(selection.begin(), selection.end(), node);
+		const bool adding = it == selection.end();
+		if (adding)
 			selection.push_back(node);
-		scene->selectNodes(selection, it == selection.end() ? material : 0);
+		else
+			selection.erase(it);
+		scene->selectNodes(selection, adding ? material : 0);
 		return;
 	}
 	scene->selectNodes(std::vector<quint32>(1, node), material);

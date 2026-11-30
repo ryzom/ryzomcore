@@ -82,6 +82,11 @@ public:
 	/// The height the slots take at a width.
 	int heightFor(int width) const;
 
+signals:
+	/// A drag of a slot runs (the drop it ends with happens inside it), and is over.
+	void dragStarted();
+	void dragEnded();
+
 protected:
 	void resizeEvent(QResizeEvent *event) override;
 	void startDrag(Qt::DropActions supportedActions) override;
@@ -206,6 +211,10 @@ private:
 	qreal m_PixelRatio = 1.0;
 	TMaterialId m_Selected = 0;
 	bool m_Updating = false;
+	/// A drag from a grid runs: the grids stay until it is over (a drop that assigns the material changes the
+	/// list inside the drag of the grid it started from); the rebuild asked meanwhile runs after it.
+	int m_Dragging = 0;
+	bool m_RebuildPending = false;
 };
 
 #endif // NL_MATERIAL_EDITOR_MATERIALS_PANEL_H

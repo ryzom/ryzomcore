@@ -35,6 +35,7 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <iostream>
 #include <map>
@@ -665,16 +666,21 @@ TEST(CUTMtledDocMax, TheSessionGoesWhileAClosedDocumentLoads)
 	ASSERT_TRUE(slow.waitEntered(1));
 	session->close(doc);
 	ASSERT_EQ(session->closingCount(), 1u);
-	// the session waits for the load of the closed document as it goes: the hook is let go once that began
+	// the session waits for the load of the closed document as it goes: the hook is let go a while after that
+	// began, and the session is gone no sooner
 	std::atomic<bool> going(false);
 	std::thread releaser([&going, &slow]() {
 		while (!going)
 			std::this_thread::yield();
+		std::this_thread::sleep_for(std::chrono::milliseconds(300));
 		slow.release();
 	});
+	const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
 	going = true;
 	session.reset();
+	const long long waited = (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
 	releaser.join();
+	EXPECT_GE(waited, 250) << "the session went before the load of the closed document ended";
 	// the end of the load, posted to the session that went, is not delivered
 	EXPECT_FALSE(waitFor([]() { return false; }, 100));
 }

@@ -68,7 +68,7 @@ CJsonValue modelJson(CEditorCtrl &ctrl, const QString &path)
 	QString state = "closed";
 	QString detail;
 	CSessionController *controller = ctrl.controller();
-	if (controller && CProject::normalisePath(controller->scenePath()).compare(CProject::normalisePath(path), Qt::CaseInsensitive) == 0)
+	if (controller && CProject::samePath(controller->scenePath(), path))
 	{
 		switch (controller->sceneState())
 		{

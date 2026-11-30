@@ -305,6 +305,22 @@ TEST(CUTMtledProject, pathsInsideTheGraphicsFolder)
 	EXPECT_EQ(project.displayPath(scratch.filePath("elsewhere/x.max")), QDir::toNativeSeparators(scratch.filePath("elsewhere/x.max")));
 }
 
+TEST(CUTMtledProject, theSamePath)
+{
+	// as normalisePath gives them; the case counts where the file system tells it apart
+	EXPECT_TRUE(CProject::samePath("Q:/graphics/x.max", "Q:/graphics/stuff/../x.max"));
+	EXPECT_TRUE(CProject::samePath("Q:/graphics/", "Q:/graphics"));
+	EXPECT_FALSE(CProject::samePath("Q:/graphics/x.max", "Q:/graphics/y.max"));
+	EXPECT_FALSE(CProject::samePath(QString(), QString()));
+	EXPECT_FALSE(CProject::samePath("Q:/graphics/x.max", QString()));
+#ifdef Q_OS_WIN
+	EXPECT_TRUE(CProject::samePath("Q:/Graphics/X.max", "q:/graphics/x.MAX"));
+	EXPECT_TRUE(CProject::samePath("Q:/graphics/x.max", "Q:\\graphics\\x.max"));
+#else
+	EXPECT_FALSE(CProject::samePath("/graphics/X.max", "/graphics/x.max"));
+#endif
+}
+
 TEST(CUTMtledProject, thePathFunctionsAtTheTopOfADrive)
 {
 	// A drive mapped to the project root ('R:/' at NeL level) or a graphics folder at the top of a
