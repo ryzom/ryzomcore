@@ -1061,6 +1061,10 @@ bool CDriverGL::release()
 		return true;
 	}
 
+	// The objects of the display are deleted in its own context: the current one can be another driver's, whose
+	// objects of the same names would go instead
+	activate();
+
 	// hide window
 	showWindow(false);
 
