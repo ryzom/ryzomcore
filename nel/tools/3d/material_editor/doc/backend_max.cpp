@@ -1551,6 +1551,13 @@ QString CMaxBackend::overwriteConsequence() const
 	    .arg(name, backupTime(bak));
 }
 
+bool CMaxBackend::overwriteWithoutCopy() const
+{
+	// the case of overwriteConsequence that keeps the backup as it is
+	const QString bak = m_Context.Path + ".bak";
+	return QFileInfo::exists(bak) && PIPELINE::MAX::CMaxDocument::isCompleteBackup(toUtf8(bak));
+}
+
 bool CMaxBackend::storageIndex(TNodeId id, uint32 &index) const
 {
 	std::map<TNodeId, uint32>::const_iterator it = m_StorageOf.find(id);

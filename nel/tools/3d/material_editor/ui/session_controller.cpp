@@ -54,6 +54,7 @@
 #include "ui/multi_sub_panel.h"
 #include "ui/sample_cache.h"
 #include "ui/scene_panel.h"
+#include "ui/scene_tree_model.h"
 #include "viewport/lightmap_preview.h"
 #include "viewport/scene_binding.h"
 #include "viewport/viewport_widget.h"
@@ -120,6 +121,15 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 	connect(m_Lightmaps, &CLightmapPreview::changed, this, [this]() {
 		m_Window->setLightmapStatus(m_Lightmaps->enabled() ? m_Lightmaps->status().Text : QString());
 		updateViewLightmaps();
+		// the receivers whose calculation failed, on their nodes while the preview is on
+		std::map<quint32, QString> failed;
+		if (m_Lightmaps->enabled())
+		{
+			for (const SLightmapReceiverState &receiver : m_Lightmaps->receivers())
+				if (receiver.Status == "failed" && receiver.ViewNode != 0)
+					failed[receiver.ViewNode] = QString("Its lightmaps failed: %1").arg(receiver.Reason.isEmpty() ? QString("the lightmapper gave no reason") : receiver.Reason);
+		}
+		m_Window->scenePanel()->model()->setViewProblems(failed);
 	});
 	connect(m_Window->lighting(), &CLightingController::lightmapsChanged, this, &CSessionController::updateViewLightmaps);
 	m_Window->materialPanel()->rollouts()->setTextureChooser(this);
@@ -1231,7 +1241,7 @@ void CSessionController::updateDiskBar()
 {
 	const bool changed = m_Active && m_Active->isChangedOnDisk();
 	m_Window->materialPanel()->setDiskChanged(changed, m_Active ? fileNameOf(m_Active->path()) : QString(), m_Active && m_Active->isDirty(),
-	    m_Active && m_Active->isWritableAgain());
+	    m_Active && m_Active->isWritableAgain(), changed ? m_Active->overwriteConsequence() : QString(), changed && m_Active->overwriteWithoutCopy());
 }
 
 void CSessionController::showSaveNotes(IEditorDocument *document)
@@ -1247,9 +1257,14 @@ void CSessionController::showSaveNotes(IEditorDocument *document)
 
 void CSessionController::onWindowActivated()
 {
-	// the file may have changed while another program had the focus
+	// the file may have changed while another program had the focus, and so may its backup, which decides what Overwrite
+	// does to the version on disk
 	if (m_Active)
+	{
 		m_Active->checkDisk();
+		if (m_Active->isChangedOnDisk())
+			updateDiskBar();
+	}
 }
 
 QStringList CSessionController::dirtyFiles() const

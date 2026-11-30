@@ -408,7 +408,8 @@ QString CMaterialPanel::messageText() const
 	return m_Message->isHidden() ? QString() : m_MessageText;
 }
 
-void CMaterialPanel::setDiskChanged(bool changed, const QString &fileName, bool hasEdits, bool writableAgain)
+void CMaterialPanel::setDiskChanged(bool changed, const QString &fileName, bool hasEdits, bool writableAgain, const QString &consequence,
+    bool withoutCopy)
 {
 	const QString name = fileName.isEmpty() ? QString("The file") : fileName;
 	if (writableAgain)
@@ -422,11 +423,16 @@ void CMaterialPanel::setDiskChanged(bool changed, const QString &fileName, bool 
 	}
 	m_Reload->setToolTip("Load the file again from disk; the edits made here are dropped");
 	m_Overwrite->show();
-	m_DiskText->setText(hasEdits ? QString("%1 changed on disk since it was loaded.").arg(name)
-	                             : QString("%1 changed on disk since it was loaded; it has no edits here.").arg(name));
+	QString text = hasEdits ? QString("%1 changed on disk since it was loaded.").arg(name)
+	                        : QString("%1 changed on disk since it was loaded; it has no edits here.").arg(name);
+	// a version Overwrite would replace without a copy: said where the user decides, not only on hovering
+	if (hasEdits && withoutCopy && !consequence.isEmpty())
+		text += "\n" + consequence;
+	m_DiskText->setText(text);
 	// without edits there is nothing to write over the file: Reload takes it as it is now
 	m_Overwrite->setEnabled(hasEdits);
-	m_Overwrite->setToolTip(hasEdits ? QString("Save the edits made here over the file on disk")
+	m_Overwrite->setToolTip(hasEdits ? (consequence.isEmpty() ? QString("Save the edits made here over the file on disk")
+	                                                          : QString("Save the edits made here over the file on disk. %1").arg(consequence))
 	                                 : QString("There are no edits to write over the file; Reload takes the file as it is now"));
 	m_DiskBar->setVisible(changed);
 }

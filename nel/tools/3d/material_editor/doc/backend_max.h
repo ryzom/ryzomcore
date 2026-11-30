@@ -123,6 +123,7 @@ public:
 	/// disk now has no copy; without one (or with one that is not complete) the version on disk now
 	/// becomes the backup.
 	QString overwriteConsequence() const override;
+	bool overwriteWithoutCopy() const override;
 	/// From the animation the load read (in its thread, under the shared build; a save reads it again):
 	/// no lock, the scene is not read.
 	NL3D::CAnimation *buildAnimation(const CDocument &document, int shape) const override;

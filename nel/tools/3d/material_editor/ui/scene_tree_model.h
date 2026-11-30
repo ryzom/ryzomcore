@@ -38,6 +38,7 @@
 #include <QVector>
 
 #include <functional>
+#include <map>
 #include <set>
 
 /**
@@ -124,6 +125,10 @@ public:
 	/// 0 marks none.
 	void setMarkedMaterial(TMaterialId id);
 	TMaterialId markedMaterial() const { return m_MarkedMaterial; }
+	/// Problems of the view on nodes, beside those of the document (SSceneNode::Problem): a lightmap receiver whose
+	/// calculation failed, while the preview is on. The node shows the mark of a problem and the text in its tooltip.
+	void setViewProblems(const std::map<quint32, QString> &problems);
+	const std::map<quint32, QString> &viewProblems() const { return m_ViewProblems; }
 	/// Whether the view shows a node; every node by default.
 	void setShownQuery(const std::function<bool(quint32)> &query) { m_ShownQuery = query; }
 	/// The view showed or hid nodes: the column follows.
@@ -183,6 +188,7 @@ private:
 	uint m_KindMask = AllKinds;
 	bool m_MeshesOnly = false;
 	TMaterialId m_MarkedMaterial = 0;
+	std::map<quint32, QString> m_ViewProblems;
 	/// The marked material and the Multi/Sub-Objects that hold it.
 	std::set<TMaterialId> m_Marked;
 	std::function<bool(quint32)> m_ShownQuery;

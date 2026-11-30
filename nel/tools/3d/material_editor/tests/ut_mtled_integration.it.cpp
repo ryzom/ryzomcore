@@ -36,6 +36,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QLabel>
 #include <QLineEdit>
 #include <QListView>
 #include <QProcess>
@@ -904,6 +905,66 @@ TEST(CUTMtledIntegration, aFileChangedOnDiskShowsTheBar)
 	EXPECT_FALSE(f.active()->isDirty());
 	EXPECT_FALSE(f.window()->materialPanel()->isDiskBarVisible());
 	EXPECT_TRUE(QFileInfo::exists(model + ".nel.gltf"));
+}
+
+/// What Overwrite does to the version on disk now, by what the backup beside a .max file holds: the Overwrite button
+/// says it in its tooltip in every case, and the bar shows it too when the version would be replaced without a copy.
+TEST(CUTMtledIntegration, theOverwriteSaysWhatBecomesOfTheVersionOnDisk)
+{
+	CORPUS_OR_SKIP();
+	CEditorFixture f;
+	COPY_OR_FAIL(f, NLMTLCORPUS::StaticMesh);
+	const QString original = corpusGraphics() + "/" + NLMTLCORPUS::StaticMesh;
+	const QString model = f.Project.file(NLMTLCORPUS::StaticMesh);
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, NLMTLCORPUS::StaticMesh);
+	const NLMTLDOC::TNodeId id = [&f]() {
+		for (const NLMTLDOC::TNodeId n : f.document()->nodeIds())
+			if (f.document()->node(n)->kind() == NLMTLDOC::NodeNel && f.document()->canEdit(n))
+				return n;
+		return NLMTLDOC::NoNode;
+	}();
+	ASSERT_NE(NLMTLDOC::NoNode, id);
+	QString error;
+	ASSERT_TRUE(f.document()->setParam(id, CParamKey(P_bTwoSided), CParamValue::fromBool(!f.document()->node(id)->params().bTwoSided), 0, &error))
+	    << error.toStdString();
+	// another program writes the file
+	{
+		QFile file(model);
+		ASSERT_TRUE(file.open(QIODevice::Append));
+		file.write("x");
+	}
+	CMaterialPanel *panel = f.window()->materialPanel();
+	const QString bak = model + ".bak";
+	QFile::remove(bak);
+	struct SCase
+	{
+		const char *Backup;
+		const char *Said;
+		bool OnTheBar;
+	};
+	const SCase cases[] = {
+		{ nullptr, "is copied to the backup 'chutea.max.bak' before it is replaced", false },
+		{ "not a max file", "The backup 'chutea.max.bak' is not a complete file", false },
+		{ "complete", "The version on disk now is replaced without a copy: the backup 'chutea.max.bak'", true },
+	};
+	for (const SCase &c : cases)
+	{
+		SCOPED_TRACE(c.Said);
+		QFile::remove(bak);
+		if (c.Backup && QByteArray(c.Backup) == "complete")
+			ASSERT_TRUE(QFile::copy(original, bak));
+		else if (c.Backup)
+		{
+			QFile file(bak);
+			ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+			file.write(c.Backup);
+		}
+		emit f.window()->windowActivated();
+		ASSERT_TRUE(panel->isDiskBarVisible());
+		EXPECT_TRUE(panel->overwriteButton()->toolTip().contains(c.Said)) << panel->overwriteButton()->toolTip().toStdString();
+		EXPECT_EQ(panel->diskText()->text().contains(c.Said), c.OnTheBar) << panel->diskText()->text().toStdString();
+	}
 }
 
 TEST(CUTMtledIntegration, aReadOnlyMaxFileMadeWritableIsReloadedForEditing)

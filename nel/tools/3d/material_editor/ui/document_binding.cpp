@@ -1063,6 +1063,16 @@ bool CDocumentBindingDocument::isChangedOnDisk() const
 	return m_ChangedOnDisk;
 }
 
+QString CDocumentBindingDocument::overwriteConsequence() const
+{
+	return m_Document ? m_Document->overwriteConsequence() : QString();
+}
+
+bool CDocumentBindingDocument::overwriteWithoutCopy() const
+{
+	return m_Document && m_Document->overwriteWithoutCopy();
+}
+
 bool CDocumentBindingDocument::isWritableAgain() const
 {
 	return m_WritableAgain;

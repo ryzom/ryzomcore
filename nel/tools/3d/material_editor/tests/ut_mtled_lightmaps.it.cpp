@@ -35,6 +35,7 @@
 #include <QFileInfo>
 #include <QImage>
 #include <QLabel>
+#include <QPlainTextEdit>
 #include <QSettings>
 
 #include "editor_settings.h"
@@ -47,6 +48,9 @@
 #include "ui/main_window.h"
 #include "ui/sample_cache.h"
 #include "ui/session_controller.h"
+#include "icons.h"
+#include "ui/scene_tree_model.h"
+#include "ui/scene_panel.h"
 #include "viewport/hidden_window.h"
 #include "viewport/lightmap_preview.h"
 #include "viewport/sample_renderer.h"
@@ -1333,6 +1337,61 @@ TEST(CUTMtledLightmaps, sameLightmapsAsTheStandaloneLightmapper)
 		if (file == s_StainedGlass)
 			compareWithTool(f, false);
 	}
+}
+
+/// The receivers whose calculation failed, in the window: the Lighting panel's lightmap status lists them with their
+/// reasons in its tooltip, and "Show them" opens the whole list; the Scene tree marks their nodes with the problem and the
+/// reason while the preview is on.
+TEST(CUTMtledLightmaps, theFailedReceiversShowInTheWindow)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(openCorpus(f, s_StainedGlass, error)) << error.toStdString();
+	CLightmapPreview *preview = previewOf(f);
+	ASSERT_TRUE(preview->available());
+	preview->setTestReceiverFailure(0, NL3D::CLightmapContext::TestFailException);
+	f.window()->lighting()->setLightmaps(true);
+	ASSERT_TRUE(waitForLightmaps(f)) << preview->status().Text.toStdString();
+	QApplication::processEvents();
+	std::vector<SLightmapReceiverState> receivers = preview->receivers();
+	ASSERT_FALSE(receivers.empty());
+	ASSERT_EQ(receivers[0].Status, QString("failed"));
+	// the Lighting panel
+	f.window()->showLightingPanel();
+	CLightingPanel *panel = f.window()->lightingPopup()->panel();
+	panel->refresh();
+	QApplication::processEvents();
+	const QString tip = panel->lightmapStatus()->toolTip();
+	EXPECT_TRUE(tip.contains("Receivers that failed")) << tip.toStdString();
+	EXPECT_TRUE(tip.contains(receivers[0].Node + ": ")) << tip.toStdString();
+	EXPECT_TRUE(tip.contains("the test failure of the receiver")) << tip.toStdString();
+	EXPECT_TRUE(panel->lightmapStatus()->text().contains("Show them")) << panel->lightmapStatus()->text().toStdString();
+	EXPECT_TRUE(panel->lightmapFailures()->isHidden());
+	emit panel->lightmapStatus()->linkActivated("failed");
+	QApplication::processEvents();
+	EXPECT_FALSE(panel->lightmapFailures()->isHidden());
+	EXPECT_TRUE(panel->lightmapFailures()->toPlainText().contains(receivers[0].Node)) << panel->lightmapFailures()->toPlainText().toStdString();
+	EXPECT_TRUE(panel->lightmapStatus()->text().contains("Hide them"));
+	// the Scene tree
+	CSceneTreeModel *tree = f.window()->scenePanel()->model();
+	ASSERT_NE(receivers[0].ViewNode, 0u);
+	ASSERT_TRUE(tree->viewProblems().count(receivers[0].ViewNode));
+	const QModelIndex row = tree->indexOfNode(receivers[0].ViewNode);
+	ASSERT_TRUE(row.isValid());
+	EXPECT_TRUE(tree->data(row, Qt::ToolTipRole).toString().contains("the test failure of the receiver")) << tree->data(row, Qt::ToolTipRole).toString().toStdString();
+	const NLMTLDOC::SSceneNode *node = f.controller()->activeScene()->node(receivers[0].ViewNode);
+	ASSERT_TRUE(node);
+	EXPECT_EQ(qvariant_cast<QIcon>(tree->data(row, Qt::DecorationRole)).cacheKey(), Icons::sceneKindProblem((int)node->Kind).cacheKey());
+	// the preview off: no failure is shown
+	f.window()->lighting()->setLightmaps(false);
+	ASSERT_TRUE(waitUntil([preview]() { return preview->runningWorks() == 0; }, 60000));
+	QApplication::processEvents();
+	EXPECT_TRUE(tree->viewProblems().empty());
+	panel->refresh();
+	EXPECT_FALSE(panel->lightmapStatus()->toolTip().contains("Receivers that failed"));
+	preview->setTestReceiverFailure(0, NL3D::CLightmapContext::TestFailNone);
 }
 
 TEST(CUTMtledLightmaps, closingDuringACalculation)

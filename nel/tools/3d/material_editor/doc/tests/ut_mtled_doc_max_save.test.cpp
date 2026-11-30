@@ -92,6 +92,7 @@
 #include "../../../pipeline_max/builtin/control_on_off.h"
 #include "../../../pipeline_max/builtin/nel_mtl.h"
 #include "../../../pipeline_max/builtin/std_mat_2.h"
+#include "../../../pipeline_max/builtin/texmap_container.h"
 #include "../../../pipeline_max_export_shape/material_build.h"
 
 using namespace NLMTL;
@@ -1385,6 +1386,107 @@ TEST_F(CUTMtledDocMaxSave, ADelegateBroughtInStepIsSaid)
 		ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
 		EXPECT_TRUE(inStepNotes(doc).isEmpty()) << inStepNotes(doc).join("\n").toStdString();
 	}
+}
+
+namespace {
+
+/// The save notes of the maps of a Standard delegate (brought in step, or left out of step)
+QStringList delegateMapNotes(const CDocument *doc)
+{
+	QStringList found;
+	for (const QString &note : doc->saveNotes())
+		if (note.contains("the Standard material under the NeL Material") || note.contains("map, which the script sets"))
+			found << note;
+	return found;
+}
+
+} // namespace
+
+/// A delegate map that did not follow its slot before an edit (most files have no ambient map at all, which the writer
+/// cannot add) still does not after it: the edit did not cause that, and the save says nothing of it.
+TEST_F(CUTMtledDocMaxSave, ADelegateMapThatDidNotFollowIsNotSaid)
+{
+	// a NeL material with a texmap in slot 1, a delegate without an ambient map and with the diffuse map following
+	std::string err;
+	uint32 index = 0;
+	bool found = false;
+	{
+		PIPELINE::MAX::CMaxDocument doc;
+		ASSERT_TRUE(doc.load(m_Graphics + SAVE_STATIC, err, true)) << err;
+		for (uint32 i = 0; i < doc.scene()->container()->storageObjectCount() && !found; ++i)
+		{
+			SDelegateMaps maps;
+			uint32 slot = 0xffffffff;
+			if (delegateMaps(doc, i, maps) && slotTexmapIndex(doc, i, 0, slot, err) && slot != 0xffffffff && !maps.Texmap[PIPELINE::MAX::BUILTIN::CStdMat2::MapAmbient]
+			    && maps.TexmapIndex[PIPELINE::MAX::BUILTIN::CStdMat2::MapDiffuse] == slot)
+			{
+				index = i;
+				found = true;
+			}
+		}
+	}
+	ASSERT_TRUE(found) << "no delegate without an ambient map whose diffuse map follows slot 1";
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, SAVE_STATIC, copy);
+	ASSERT_TRUE(doc);
+	const TNodeId id = (TNodeId)index + 1;
+	ASSERT_TRUE(doc->node(id) && doc->node(id)->kind() == NodeNel);
+	const bool enabled = doc->node(id)->params().Slots[0].Enabled;
+	QString error;
+	ASSERT_TRUE(doc->setParam(id, CParamKey(enableSlotParam(0)), CParamValue::fromBool(!enabled), 0, &error)) << error.toStdString();
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	EXPECT_TRUE(delegateMapNotes(doc).isEmpty()) << delegateMapNotes(doc).join("\n").toStdString();
+	// the diffuse map followed: it still does, with the slot's enable
+	PIPELINE::MAX::CMaxDocument saved;
+	ASSERT_TRUE(saved.load(copy, err, false)) << err;
+	SDelegateMaps after;
+	ASSERT_TRUE(delegateMaps(saved, index, after));
+	EXPECT_EQ(!enabled, after.Enabled[PIPELINE::MAX::BUILTIN::CStdMat2::MapDiffuse]);
+	EXPECT_EQ(nullptr, after.Texmap[PIPELINE::MAX::BUILTIN::CStdMat2::MapAmbient]);
+}
+
+/// A delegate map that followed its slot and cannot be written (here the ambient map, its amount controller taken away
+/// in memory, which leaves it showing the slot's texmap while setMap cannot write it) no longer matches the slot after the
+/// edit: the note says which map and which slot, in the artist's words.
+TEST_F(CUTMtledDocMaxSave, AFollowingDelegateMapLeftOutOfStepIsSaid)
+{
+	PIPELINE::MAX::CMaxDocument doc;
+	std::string err;
+	ASSERT_TRUE(doc.load(m_Graphics + SAVE_AMBIENT_IS_DIFFUSE, err, true)) << err;
+	uint32 index = 0xffffffff;
+	for (uint32 i = 0; i < doc.scene()->container()->storageObjectCount() && index == 0xffffffff; ++i)
+	{
+		SDelegateMaps maps;
+		uint32 slot = 0xffffffff;
+		if (delegateMaps(doc, i, maps) && slotTexmapIndex(doc, i, 0, slot, err) && slot != 0xffffffff && maps.Texmap[0] && maps.TexmapIndex[0] == slot
+		    && maps.TexmapIndex[1] == slot && maps.Enabled[0] == maps.Enabled[1])
+			index = i;
+	}
+	ASSERT_NE(0xffffffffu, index) << "no delegate whose ambient and diffuse maps follow slot 1";
+	PIPELINE::MAX::BUILTIN::CNelMaterial *nel = dynamic_cast<PIPELINE::MAX::BUILTIN::CNelMaterial *>(doc.scene()->container()->getByStorageIndex(index));
+	ASSERT_TRUE(nel && nel->standardDelegate() && nel->standardDelegate()->texmaps());
+	nel->standardDelegate()->texmaps()->setReference(2 * PIPELINE::MAX::BUILTIN::CStdMat2::MapAmbient, nullptr);
+	CMaxMaterialWriter writer(doc);
+	CMaterialParams params;
+	ASSERT_TRUE(writer.fileParams(index, params, err)) << err;
+	params.Slots[0].Enabled = !params.Slots[0].Enabled;
+	writer.beginPass();
+	std::vector<std::string> problems, notes;
+	writer.writeMaterial(index, params, false, problems, notes);
+	EXPECT_TRUE(problems.empty()) << (problems.empty() ? std::string() : problems[0]);
+	std::vector<std::string> said;
+	for (size_t i = 0; i < notes.size(); ++i)
+		if (notes[i].find("Standard") != std::string::npos)
+			said.push_back(notes[i]);
+	ASSERT_EQ(1u, said.size()) << (said.empty() ? std::string() : said[0]);
+	EXPECT_NE(std::string::npos, said[0].find("the Standard material under the NeL Material no longer matches texture slot 1 in its ambient map; 3ds Max "
+	                                          "brings it in line when the material's rollout is opened"))
+	    << said[0];
+	EXPECT_EQ(std::string::npos, said[0].find("Texmaps object")) << said[0];
+	EXPECT_EQ(std::string::npos, said[0].find("amount controller")) << said[0];
+	EXPECT_EQ(std::string::npos, said[0].find("structural")) << said[0];
 }
 
 TEST_F(CUTMtledDocMaxSave, TheDelegateMapsFollowTheSlotsAsTheScriptSetsThem)

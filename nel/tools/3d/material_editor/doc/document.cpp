@@ -2218,6 +2218,11 @@ QString CDocument::overwriteConsequence() const
 	return m_Backend ? m_Backend->overwriteConsequence() : QString();
 }
 
+bool CDocument::overwriteWithoutCopy() const
+{
+	return m_Backend && m_Backend->overwriteWithoutCopy();
+}
+
 void CDocument::setSaveNotes(const QStringList &notes)
 {
 	m_SaveNotes = notes;

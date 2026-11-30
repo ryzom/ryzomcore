@@ -440,6 +440,18 @@ void pollRevert(CEditorCtrl &ctrl, CCtrlCall &call)
 		        .arg(state.TimeoutMs)));
 }
 
+/// What an overwrite does to the version on disk now, for a model whose file changed on disk (CDocument::overwriteConsequence)
+void setOverwriteConsequence(CJsonValue &r, IEditorDocument *document)
+{
+	if (!document->isChangedOnDisk() || document->isWritableAgain())
+		return;
+	const QString consequence = document->overwriteConsequence();
+	if (consequence.isEmpty())
+		return;
+	r.set("overwrite_consequence", toJson(consequence));
+	r.set("overwrite_without_copy", document->overwriteWithoutCopy());
+}
+
 void methodResolveDisk(CEditorCtrl &ctrl, CCtrlCall &call)
 {
 	const QString action = argText(call, "action");
@@ -458,13 +470,22 @@ void methodResolveDisk(CEditorCtrl &ctrl, CCtrlCall &call)
 		return;
 	}
 	QString error;
+	// what it does to the version on disk now, said before it is done
+	CJsonValue consequence = CJsonValue::object();
+	setOverwriteConsequence(consequence, document);
 	// the scene, as Overwrite of the bar of the Material panel
 	if (!ctrl.controller()->overwriteActive(error))
 	{
-		call.fail(toUtf8(error));
+		call.fail(toUtf8(error), consequence);
 		return;
 	}
-	call.reply(savedJson(ctrl, document, true));
+	CJsonValue r = savedJson(ctrl, document, true);
+	if (consequence.has("overwrite_consequence"))
+	{
+		r.set("overwrite_consequence", consequence.get("overwrite_consequence"));
+		r.set("overwrite_without_copy", consequence.get("overwrite_without_copy"));
+	}
+	call.reply(r);
 }
 
 void methodCheckDisk(CEditorCtrl &ctrl, CCtrlCall &call)
@@ -473,10 +494,12 @@ void methodCheckDisk(CEditorCtrl &ctrl, CCtrlCall &call)
 	if (!document)
 		return;
 	document->checkDisk();
-	call.reply(CJsonValue::object()
-	        .set("path", toJson(relativeToGraphics(ctrl, document->path())))
-	        .set("changed_on_disk", document->isChangedOnDisk())
-	        .set("writable_again", document->isWritableAgain()));
+	CJsonValue r = CJsonValue::object()
+	                   .set("path", toJson(relativeToGraphics(ctrl, document->path())))
+	                   .set("changed_on_disk", document->isChangedOnDisk())
+	                   .set("writable_again", document->isWritableAgain());
+	setOverwriteConsequence(r, document);
+	call.reply(r);
 }
 
 void methodUndoRedo(CEditorCtrl &ctrl, CCtrlCall &call, bool undo)
@@ -601,6 +624,7 @@ CJsonValue sceneJson(CEditorCtrl &ctrl)
 	if (IEditorDocument *document = controller->activeDocument())
 	{
 		d.set("changed_on_disk", document->isChangedOnDisk());
+		setOverwriteConsequence(d, document);
 		d.set("materials", (uint32)document->materials()->topLevel().size());
 		d.set("all_materials", (uint32)document->materials()->allMaterials().size());
 		if (IEditorScene *scene = document->scene())
@@ -638,12 +662,14 @@ void registerDocMethods(CEditorCtrl &ctrl)
 	                              "discard, else the call is refused; never a dialog. Privileged.",
 	    documentArgs().boolean("discard", "Drop the unsaved edits of the scene; without it a scene with unsaved edits is refused.").integer("timeout_ms", "How long to wait for the load, 0 to 600000 ms (50000 by default).", 0, 600000), MethodPrivileged, [c](CCtrlCall &call) { methodRevert(*c, call, false); }, [c](CCtrlCall &call) { pollRevert(*c, call); });
 	addMethod(ctrl, "doc.resolve_disk_change", "The answer to a model whose file changed on disk since it was loaded, as the bar of the Material panel: reload (drop the edits, read the file again, as "
-	                                           "doc.revert; its unsaved edits only with discard, else refused) or overwrite (write the edited model over the file); never a dialog. Privileged: it "
+	                                           "doc.revert; its unsaved edits only with discard, else refused) or overwrite (write the edited model over the file; the answer says what it did "
+	                                           "to the version on disk then, overwrite_consequence, as doc.check_disk said it before); never a dialog. Privileged: it "
 	                                           "writes the model files or drops unsaved work.",
 	    documentArgs().choice("action", "reload|overwrite", "What to do with the file that changed.", true).boolean("discard", "reload: drop the unsaved edits of the scene; without it a scene with unsaved edits is refused.").integer("timeout_ms", "reload: how long to wait for the load, 0 to 600000 ms (50000 by default).", 0, 600000), MethodPrivileged, [c](CCtrlCall &call) { methodResolveDisk(*c, call); }, [c](CCtrlCall &call) { pollRevert(*c, call); });
 	addMethod(ctrl, "doc.check_disk",
 	    "Looks again whether the file of a model changed on disk since it was loaded, as the window does when it gets the focus back; a change shows the bar of the Material "
-	    "panel. writable_again: the file did not change, but it was read-only on disk when it was loaded and can be written now; the bar offers Reload "
+	    "panel, and overwrite_consequence says what an overwrite would do to the version on disk now (overwrite_without_copy: it would be replaced without a "
+	    "copy, which the bar shows). writable_again: the file did not change, but it was read-only on disk when it was loaded and can be written now; the bar offers Reload "
 	    "(doc.resolve_disk_change reload), which opens it for editing.",
 	    documentArgs(), 0, [c](CCtrlCall &call) { methodCheckDisk(*c, call); });
 	addMethod(ctrl, "doc.undo",
