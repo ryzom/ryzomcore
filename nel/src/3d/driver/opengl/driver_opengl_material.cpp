@@ -735,6 +735,18 @@ void CDriverGL::computeLightMapInfos (const CMaterial &mat)
 	}
 
 	// Compute how many pass, according to driver caps.
+	// The lightmaps of a pass are summed stage by stage, each stage clamped to white, and the passes are added by
+	// blending. With four texture units and the combine extensions, three lightmaps a pass: the path that the
+	// OpenGL 3 programs and the Direct3D effects draw as this driver does. The known differences of the other paths:
+	// - with two or three texture units, this driver draws one or two lightmaps a pass, each pass clamped on its own;
+	// - without the combine extensions (_LightMapNoMulAddFallBack), one lightmap a pass lit through the vertex colour,
+	//   which multiplies the dynamic light by the lightmap where the other paths add it;
+	// - the one pass of four lightmaps of the Direct3D effects sums the first three and the fourth apart, each up to
+	//   white, then adds them before blending and fog, where this driver adds its second pass by blending after the
+	//   fog of that pass; and it sums the ambient of the compressed fourth lightmap in the first sum, where this
+	//   driver adds it in the second pass;
+	// - the Direct3D effects without pixel shaders light one lightmap a pass (their fixed function stages have one
+	//   texture factor), each pass clamped on its own.
 	_NLightMapPerPass = inlGetNumTextStages()-1;
 	// Can do more than 2 texture stages only if NVTextureEnvCombine4 or ATITextureEnvCombine3
 	if (!_Extensions.NVTextureEnvCombine4 && !_Extensions.ATITextureEnvCombine3)
@@ -802,7 +814,7 @@ void			CDriverGL::setupLightMapPass(uint pass)
 	// No lightmap or all blacks??, just setup "black texture" for stage 0.
 	if(_NLightMaps==0)
 	{
-		ITexture	*text= mat.getTexture(0);
+		ITexture *text = lightMapBaseTexture(mat);
 		activateTexture(0,text);
 
 		// setup std modulate env
@@ -1012,7 +1024,7 @@ void			CDriverGL::setupLightMapPass(uint pass)
 			if(pass==0 || (pass==_NLightMapPass-1 && stage!=_NLightMapPerPass))
 			{
 				// activate the texture at last stage.
-				ITexture	*text= mat.getTexture(0);
+				ITexture *text = lightMapBaseTexture(mat);
 				activateTexture(stage,text);
 
 				// setup ModulateRGB/ReplaceAlpha env. (this may disable possible COMBINE4_NV setup).
@@ -1113,6 +1125,28 @@ void			CDriverGL::setupLightMapPass(uint pass)
 	// no need to reset for pass after 1, since same than prec pass (black)!
 	else if(pass==1)
 		_DriverGLStates.setDiffuse(packedColorBlack, glcolBlack);
+}
+
+// ***************************************************************************
+ITexture *CDriverGL::lightMapBaseTexture(const CMaterial &mat)
+{
+	// A LightMap material without a texture at stage 0 is drawn as with a white one: its lightmaps as they are lit,
+	// doubled in the x2 mode, in every driver. (The texture stages of legacy OpenGL left a stage without a texture
+	// out, the doubling of the x2 mode with it; the effects of Direct3D sample a texture there)
+	ITexture *text = mat.getTexture(0);
+	if (text)
+		return text;
+	if (!m_WhiteTexture)
+	{
+		uint8 *pixels = new uint8[4];
+		memset(pixels, 255, 4);
+		CTextureMem *white = new CTextureMem(pixels, 4, true, false, 1, 1);
+		white->setFilterMode(ITexture::Nearest, ITexture::NearestMipMapOff);
+		m_WhiteTexture = white;
+	}
+	if (!setupTexture(*m_WhiteTexture))
+		return nullptr;
+	return m_WhiteTexture;
 }
 
 // ***************************************************************************

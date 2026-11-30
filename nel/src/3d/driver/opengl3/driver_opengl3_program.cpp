@@ -1620,7 +1620,7 @@ bool CDriverGL3::setupBuiltinVertexProgram(CVertexProgram *effectiveVP, CPixelPr
 
 	// Set canonical PPL count — single source of truth for all paths
 	{
-		uint8 numPpl = (uint8)(m_ProgramSupportsPPL ? _NumPerPixelLights : 0);
+		uint8 numPpl = (uint8)(m_ProgramSupportsPPL ? drawNumPerPixelLights() : 0);
 		if (m_VPBuiltinCurrent.NumPerPixelLights != numPpl)
 		{
 			m_VPBuiltinCurrent.NumPerPixelLights = numPpl;
@@ -1781,8 +1781,7 @@ bool CDriverGL3::setupBuiltinVertexProgram(CVertexProgram *effectiveVP, CPixelPr
 		m_VPBuiltinTouched = false;
 	}
 
-	m_VPSpecularOutput = m_VPBuiltinCurrent.Lighting
-		|| (m_VPBuiltinCurrent.VertexFormat & g_VertexFlags[SecondaryColor]);
+	m_VPSpecularOutput = m_VPBuiltinCurrent.Lighting; // the specular of the lights only (vpGenerate)
 	m_VPNormalOutput = m_VPBuiltinCurrent.WorldSpaceNormal
 		&& (m_VPBuiltinCurrent.VertexFormat & g_VertexFlags[Normal]);
 	m_VPWorldSpacePositionOutput = m_VPBuiltinCurrent.WorldSpacePosition;
@@ -2141,10 +2140,13 @@ void CDriverGL3::setupUniforms(TProgram program)
 		}
 		else
 		{
+			// the vertex program of each material attenuates the ambient of a point or spot light lit per vertex after
+			// the first slot with the light (lightNColAmb), as uploadObjectUBO leaves it to the combined programs
+			const bool builtinVP = p == static_cast<IProgram *>((CVertexProgram *)m_VPBuiltinCurrent.VertexProgram);
 			NLMISC::CRGBAF selfIllumination = NLMISC::CRGBAF(_AmbientGlobal);
 			for (uint i = 0; i < NL_OPENGL3_MAX_LIGHT; ++i)
 			{
-				if (_LightEnable[i])
+				if (_LightEnable[i] && !(builtinVP && vpLightAmbient(i)))
 					selfIllumination += NLMISC::CRGBAF(_UserLight[i].getAmbiant());
 			}
 			CMaterialDrvInfosGL3 *siMatDrv = static_cast<CMaterialDrvInfosGL3 *>((IMaterialDrvInfos *)(mat._MatDrvInfo));
@@ -2432,21 +2434,15 @@ void CDriverGL3::setupUniforms(TProgram program)
 				nglProgramUniform3f(progId, ld, v.x, v.y, v.z);
 			}
 
-			// Raw diffuse
+			// Raw diffuse and specular
+			NLMISC::CRGBAF ambient, diffuse, specular;
+			getLightColors(i, ambient, diffuse, specular);
 			uint ldc = p->getUniformIndex(CProgramIndex::TName(CProgramIndex::PpLight0ColDiff + i));
 			if (ldc != ~0u)
-			{
-				NLMISC::CRGBAF diffuse = NLMISC::CRGBAF(_UserLight[i].getDiffuse());
 				nglProgramUniform4f(progId, ldc, diffuse.R, diffuse.G, diffuse.B, 0.0f);
-			}
-
-			// Raw specular
 			uint lsc = p->getUniformIndex(CProgramIndex::TName(CProgramIndex::PpLight0ColSpec + i));
 			if (lsc != ~0u)
-			{
-				NLMISC::CRGBAF specular = NLMISC::CRGBAF(_UserLight[i].getSpecular());
 				nglProgramUniform4f(progId, lsc, specular.R, specular.G, specular.B, 0.0f);
-			}
 
 			// Attenuation (same raw values)
 			uint lca = p->getUniformIndex(CProgramIndex::TName(CProgramIndex::PpLight0ConstAttn + i));
@@ -2470,7 +2466,7 @@ void CDriverGL3::setupUniforms(TProgram program)
 				}
 				uint lsc2 = p->getUniformIndex(CProgramIndex::TName(CProgramIndex::PpLight0SpotCutoff + i));
 				if (lsc2 != ~0u)
-					nglProgramUniform1f(progId, lsc2, cosf(_UserLight[i].getCutoff()));
+					nglProgramUniform1f(progId, lsc2, spotCutoffCos(_UserLight[i]));
 				uint lse = p->getUniformIndex(CProgramIndex::TName(CProgramIndex::PpLight0SpotExp + i));
 				if (lse != ~0u)
 					nglProgramUniform1f(progId, lse, _UserLight[i].getExponent());
@@ -2563,18 +2559,32 @@ void CDriverGL3::setupUniforms(TProgram program)
 				continue; // Unknown light mode
 			}
 
+			NLMISC::CRGBAF ambient, diffuse, specular;
+			getLightColors(src, ambient, diffuse, specular);
 			uint ldc = p->getUniformIndex(CProgramIndex::TName(CProgramIndex::Light0ColDiff + i));
 			if (ldc != ~0)
 			{
-				NLMISC::CRGBAF diffuse = NLMISC::CRGBAF(_UserLight[src].getDiffuse()) * matDiffuse;
+				diffuse *= matDiffuse;
 				nglProgramUniform4f(progId, ldc, diffuse.R, diffuse.G, diffuse.B, 0.0f); // 1.0f?
 			}
 
 			uint lsc = p->getUniformIndex(CProgramIndex::TName(CProgramIndex::Light0ColSpec + i));
 			if (lsc != ~0)
 			{
-				NLMISC::CRGBAF specular = NLMISC::CRGBAF(_UserLight[src].getSpecular()) * matSpecular;
+				specular *= matSpecular;
 				nglProgramUniform4f(progId, lsc, specular.R, specular.G, specular.B, 0.0f); // 1.0f?
+			}
+
+			// The ambient of a point or spot light, times the ambient of the material, which the program attenuates
+			// with the light; where the self illumination has it, none
+			uint lam = p->getUniformIndex(CProgramIndex::TName(CProgramIndex::Light0ColAmb + i));
+			if (lam != ~0)
+			{
+				if (vpLightAmbient(src))
+					ambient *= matDrv2->Ambient;
+				else
+					ambient.set(0.0f, 0.0f, 0.0f, 0.0f);
+				nglProgramUniform4f(progId, lam, ambient.R, ambient.G, ambient.B, 0.0f);
 			}
 
 			uint shl = p->getUniformIndex(CProgramIndex::TName(CProgramIndex::Light0Shininess + i));
@@ -2613,7 +2623,7 @@ void CDriverGL3::setupUniforms(TProgram program)
 				uint lsc2 = p->getUniformIndex(CProgramIndex::TName(CProgramIndex::Light0SpotCutoff + i));
 				if (lsc2 != ~0)
 				{
-					nglProgramUniform1f(progId, lsc2, cosf(_UserLight[src].getCutoff()));
+					nglProgramUniform1f(progId, lsc2, spotCutoffCos(_UserLight[src]));
 				}
 
 				uint lse = p->getUniformIndex(CProgramIndex::TName(CProgramIndex::Light0SpotExp + i));
@@ -2878,7 +2888,7 @@ bool CDriverGL3::setupUserLinkedPrograms(CVertexProgram *vpProg, CPixelProgram *
 		m_ProgramSupportsPPL = m_ProgramSupportsPPL && vpProg->features().SupportPPL;
 
 	{
-		uint8 numPpl = (uint8)(m_ProgramSupportsPPL ? _NumPerPixelLights : 0);
+		uint8 numPpl = (uint8)(m_ProgramSupportsPPL ? drawNumPerPixelLights() : 0);
 		if (m_VPBuiltinCurrent.NumPerPixelLights != numPpl)
 		{
 			m_VPBuiltinCurrent.NumPerPixelLights = numPpl;
@@ -3451,7 +3461,7 @@ bool CDriverGL3::setupMegaLinkedPrograms()
 	// PPL support: mega VP+PP always supports PPL, no user programs to check
 	m_ProgramSupportsPPL = true;
 	{
-		uint8 numPpl = (uint8)_NumPerPixelLights;
+		uint8 numPpl = (uint8)drawNumPerPixelLights();
 		if (m_VPBuiltinCurrent.NumPerPixelLights != numPpl)
 		{
 			m_VPBuiltinCurrent.NumPerPixelLights = numPpl;

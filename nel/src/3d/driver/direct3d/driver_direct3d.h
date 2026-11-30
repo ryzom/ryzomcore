@@ -488,7 +488,9 @@ public:
 		// TODO: add memory leaks detector
 		return CStateRecord::Allocator.allocate(size);
 	}
-	void operator delete(void *block) { CStateRecord::Allocator.deallocate((uint8 *) block, 1); }
+	// freed with the size it was allocated with, which the allocator is given back (the size of the record, by its
+	// virtual destructor)
+	void operator delete(void *block, size_t size) { CStateRecord::Allocator.deallocate((uint8 *)block, size); }
 	void operator delete(void *block, int /* blockUse */, char const* /* fileName */, int /* lineNumber */)
 	{
 		// TODO: add memory leaks detector
@@ -607,10 +609,15 @@ public:
 	std::vector<CFXPassRecord> Passes;
 	uint					   Steadyness;
 	uint					   NumPasses;
+	// The effect that the parameters are steady for and the passes are recorded from: the effect of a material changes
+	// with how it is drawn (the lightmaps that its factors leave, for one), and nothing else need change with it
+	const CShaderDrvInfosD3D *m_Shader;
+
 public:
 	CFXCache()
 	    : Steadyness(0)
 	    , NumPasses(0)
+	    , m_Shader(nullptr)
 	{
 	}
 	/// Returns the number of passes of the technique of the effect, which the draw applies
@@ -2270,6 +2277,10 @@ public:
 	bool m_QuietEffectErrors;
 	void releaseInternalShaders();
 	bool setShaderTexture (uint textureHandle, ITexture *texture, CFXCache *cache);
+	/// The texture of stage 0 of a LightMap material, or a white one when it has none
+	ITexture *lightMapBaseTexture(const CMaterial &mat);
+	/// The white texture of lightMapBaseTexture
+	NLMISC::CSmartPtr<ITexture> m_WhiteTexture;
 
 	/** Chooses the technique of an effect that activeShader has just created, and makes the driver the state
 	 * manager of the effect. False when no technique of the effect is valid on this device (the log names it).

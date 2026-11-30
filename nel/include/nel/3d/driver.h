@@ -1657,7 +1657,10 @@ public:
 		DiagnosticFewerLights = 0x40,
 		/// For tests of the paths of a lesser device: the driver draws without pixel shaders, as a build with
 		/// NL_DISABLE_HARDWARE_PIXEL_SHADER does (Direct3D)
-		DiagnosticNoPixelShaders = 0x80
+		DiagnosticNoPixelShaders = 0x80,
+		/// The display draws with the programs that the driver generates for each material instead of its combined
+		/// ones, as a reference of the same definition (OpenGL 3 on a desktop context with separable programs)
+		DiagnosticPerMaterialPrograms = 0x100
 	};
 	/** Sets the diagnostic options (TDiagnostic bits). Call it before setDisplay(): they take effect when the
 	  * display is set. Returns the options the driver has, the others are ignored.
@@ -1669,7 +1672,7 @@ public:
 	{
 		CProgramStats()
 		    : CombinedPrograms(false), LinkedPrograms(false), PixelClipPlanes(false)
-		    , LinkedDraws(0), SeparableDraws(0), UnlinkedDraws(0), PerMaterialDraws(0), FailedDraws(0) { }
+		    , LinkedDraws(0), SeparableDraws(0), UnlinkedDraws(0), PerMaterialDraws(0), FailedDraws(0), HeldPrograms(0) { }
 		/// The driver draws its own materials with its combined programs; false when it fell back to programs
 		/// generated for each material
 		bool CombinedPrograms;
@@ -1685,6 +1688,9 @@ public:
 		uint32 UnlinkedDraws;
 		uint32 PerMaterialDraws;
 		uint32 FailedDraws;
+		/// The programs the driver holds for the display: its combined programs (vertex, pixel and linked) and the
+		/// programs it generated for the materials it drew; they go with the display
+		uint32 HeldPrograms;
 	};
 	/// Returns false for a driver without programs of its own
 	virtual bool			getProgramStats(CProgramStats &stats) const { (void)stats; return false; }

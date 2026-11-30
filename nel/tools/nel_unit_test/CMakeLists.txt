@@ -94,8 +94,10 @@ if (WITH_3D)
             endif ()
         endforeach ()
     endif ()
-    # Each driver compiles its programs when it starts: a driver that hangs must fail the test, not the run
-    set_tests_properties(nel_3d_driver_it PROPERTIES TIMEOUT 600)
+    # Each driver compiles its programs when it starts: a driver that hangs must fail the test, not the run. The
+    # OpenGL ES driver compiles them through ANGLE for each display it sets, up to half a minute on a slow machine,
+    # and its tests set more than a dozen
+    set_tests_properties(nel_3d_driver_it PROPERTIES TIMEOUT 1200)
 
     # Draws with every 3D driver of the build, in a window that is never shown. The drivers are built with the test,
     # so that an incomplete build cannot leave a driver out.
@@ -126,6 +128,8 @@ if (WITH_3D)
     endif ()
     if (WITH_DRIVER_OPENGL3)
         add_test(NAME nel_3d_light_table_it_OpenGl3 COMMAND nel_3d_light_table_it --gtest_filter=*/OpenGl3)
+        # The programs of each material of the OpenGL 3 driver against its combined ones and legacy OpenGL
+        add_test(NAME nel_3d_light_table_it_OpenGl3_per_material COMMAND nel_3d_light_table_it --gtest_filter=CUT3DLightTablePerMaterial.*)
     endif ()
     if (WIN32 AND WITH_DRIVER_DIRECT3D)
         add_test(NAME nel_3d_light_table_it_Direct3d COMMAND nel_3d_light_table_it --gtest_filter=*/Direct3d)

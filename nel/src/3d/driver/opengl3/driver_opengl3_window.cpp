@@ -3044,14 +3044,63 @@ bool CDriverGL3::activate()
 
 #elif defined (NL_OS_UNIX) && !defined(__EMSCRIPTEN__)
 
-	GLXContext nctx = glXGetCurrentContext();
-
-	if (nctx != nullptr && nctx != _ctx)
+	// also when no context is current: the release of the display deletes its objects in it
+	if (glXGetCurrentContext() != _ctx)
 		glXMakeCurrent(_dpy, _win, _ctx);
 
 #endif
 
 	return true;
+}
+
+// --------------------------------------------------
+void CDriverGL3::getCurrentContext(CCurrentContext &context) const
+{
+	context.Own = false;
+#if NL3D_GL3_EGL
+	context.Display = eglGetCurrentDisplay();
+	context.Draw = eglGetCurrentSurface(EGL_DRAW);
+	context.Read = eglGetCurrentSurface(EGL_READ);
+	context.Context = eglGetCurrentContext();
+	context.Own = context.Context == m_EglContext;
+#elif defined(USE_OPENGLES3)
+#elif defined(NL_OS_WINDOWS)
+	context.DC = wglGetCurrentDC();
+	context.Context = wglGetCurrentContext();
+	context.Own = context.Context == _hRC;
+#elif defined(NL_OS_MAC)
+	context.Context = [NSOpenGLContext currentContext];
+	context.Own = context.Context == _ctx;
+#elif defined(NL_OS_UNIX)
+	context.XDisplay = glXGetCurrentDisplay();
+	context.Draw = glXGetCurrentDrawable();
+	context.Context = glXGetCurrentContext();
+	context.Own = context.Context == _ctx;
+#endif
+}
+
+// --------------------------------------------------
+void CDriverGL3::makeCurrentAgain(const CCurrentContext &context) const
+{
+	// The context of this driver is gone with its display; when none was current, none is
+	if (context.Own)
+		return;
+#if NL3D_GL3_EGL
+	if (context.Context != EGL_NO_CONTEXT && !eglMakeCurrent(context.Display, context.Draw, context.Read, context.Context))
+		nlwarning("3D: the context that was current before the release of the display cannot be made current again (eglMakeCurrent 0x%x)",
+		    (uint)eglGetError());
+#elif defined(USE_OPENGLES3)
+#elif defined(NL_OS_WINDOWS)
+	if (context.Context && !wglMakeCurrent(context.DC, context.Context))
+		nlwarning("3D: the context that was current before the release of the display cannot be made current again (wglMakeCurrent %u)",
+		    (uint)GetLastError());
+#elif defined(NL_OS_MAC)
+	if (context.Context)
+		[context.Context makeCurrentContext];
+#elif defined(NL_OS_UNIX)
+	if (context.Context && !glXMakeCurrent(context.XDisplay, context.Draw, context.Context))
+		nlwarning("3D: the context that was current before the release of the display cannot be made current again (glXMakeCurrent)");
+#endif
 }
 
 // --------------------------------------------------

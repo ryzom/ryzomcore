@@ -157,13 +157,14 @@ std::vector<std::string> problemLines(const std::vector<CLogCapture::CLine> &lin
 
 std::string formatProgramStats(const IDriver::CProgramStats &stats)
 {
-	return toString("combined programs %s, linked %s, clip planes in the %s; draws: %u linked, %u separable, %u separable because not linkable, %u per-material, %u failed",
+	return toString("combined programs %s, linked %s, clip planes in the %s; draws: %u linked, %u separable, %u separable because not linkable, %u per-material, %u failed; %u programs held",
 	    stats.CombinedPrograms ? "yes" : "NO", stats.LinkedPrograms ? "yes" : "no", stats.PixelClipPlanes ? "pixel programs" : "vertex programs",
-	    stats.LinkedDraws, stats.SeparableDraws, stats.UnlinkedDraws, stats.PerMaterialDraws, stats.FailedDraws);
+	    stats.LinkedDraws, stats.SeparableDraws, stats.UnlinkedDraws, stats.PerMaterialDraws, stats.FailedDraws, stats.HeldPrograms);
 }
 
 /** The programs a driver with programs of its own drew with since before: the combined programs only, never a fall
- * back to the programs generated for each material (which the driver is to lose), no draw it could not set up. */
+ * back to the programs generated for each material (a reference that the tests select where they compare it, see
+ * testPerMaterialCases), no draw it could not set up. */
 void checkProgramStats(IDriver *drv, const IDriver::CProgramStats &before, const char *what)
 {
 	IDriver::CProgramStats stats;
@@ -447,10 +448,10 @@ const char *s_ClipNelVP = "!!VP1.0\n"
                           "MOV o[COL0], c[4];\n"
                           "END\n";
 
-template <TTestDriver D>
-void testClipPlane(CDriverIT<D> &)
+/// The clip cases drawn by a driver, named name in the pictures it saves; the pictures by case and pass in pictures
+/// when it is given
+void drawClipCases(IDriver *drv, const std::string &name, std::map<std::string, CBitmap> *pictures)
 {
-	IDriver *drv = CDriverIT<D>::s_Driver->driver();
 	const CRGBA drawn(230, 200, 30);
 	CSmartPtr<ITexture> white = makeSolid(CRGBA::White);
 	CSmartPtr<CVertexProgram> nelvp = new CVertexProgram();
@@ -580,7 +581,9 @@ void testClipPlane(CDriverIT<D> &)
 					drv->enableFog(false);
 				endFrame(drv, picture);
 			}
-			savePicture(picture, toString("%s_clip_%s_%s.tga", testDriverName(D), cc.Name, clip ? "on" : "off"));
+			savePicture(picture, toString("%s_clip_%s_%s.tga", name.c_str(), cc.Name, clip ? "on" : "off"));
+			if (pictures)
+				(*pictures)[toString("%s_%s", cc.Name, clip ? "on" : "off")] = picture;
 			const CRGBA top = pixelAt(picture, s_Size / 2, s_Size / 4);
 			const CRGBA bottom = pixelAt(picture, s_Size / 2, (s_Size * 3) / 4);
 			// the colour is the one of the drivers' shading (compared in materialCases); here only the plane matters:
@@ -603,6 +606,12 @@ void testClipPlane(CDriverIT<D> &)
 	}
 }
 
+template <TTestDriver D>
+void testClipPlane(CDriverIT<D> &)
+{
+	drawClipCases(CDriverIT<D>::s_Driver->driver(), testDriverName(D), nullptr);
+}
+
 // ***************************************************************************
 // Materials and states drawn by every driver, compared with the legacy OpenGL driver
 
@@ -612,7 +621,8 @@ struct CMaterialCase
 	uint Format; // TTestVertexFormat
 	bool Sphere;
 	CMaterial::TShader Shader;
-	int Lights; // 0 none, 1 directional, 2 point, 3 spot, 4 all three, 5 spot with a cutoff of a half turn, 6 spot of exponent 0
+	int Lights; // 0 none, 1 directional, 2 point, 3 spot, 4 all three, 5 spot with a cutoff of a half turn, 6 spot of exponent 0,
+	            // 7 spot of exponent 0 with a cutoff between a quarter and a half turn, turned away from the sphere
 	bool Specular;
 	bool VertexColorLighted;
 	int Textures; // 2D textures on the first stages
@@ -639,6 +649,7 @@ const CMaterialCase s_MaterialCases[] = {
 	{ "lit_spot",                 TestVertexNormal,                                 true,  CMaterial::Normal,     3,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
 	{ "lit_spot_half_turn",       TestVertexNormal,                                 true,  CMaterial::Normal,     5,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
 	{ "lit_spot_exponent_0",      TestVertexNormal,                                 true,  CMaterial::Normal,     6,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
+	{ "lit_spot_wide_cutoff",     TestVertexNormal,                                 true,  CMaterial::Normal,     7,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
 	{ "lit_all_specular",         TestVertexNormal,                                 true,  CMaterial::Normal,     4,     true,  false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
 	{ "lit_vertex_color",         TestVertexNormal | TestVertexColor,               true,  CMaterial::Normal,     1,     false, true,  0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
 	{ "lit_no_normal",            0,                                                true,  CMaterial::Normal,     1,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
@@ -713,6 +724,23 @@ void setupCaseLights(IDriver *drv, const CMaterialCase &mc)
 			light.setupSpotLight(CRGBA::Black, CRGBA(255, 120, 60), CRGBA(255, 255, 255), pos, (CVector::Null - pos).normed(), 2.f, (float)NLMISC::Pi);
 		else
 			light.setupSpotLight(CRGBA::Black, CRGBA(255, 120, 60), CRGBA(255, 255, 255), pos, (CVector::Null - pos).normed(), 0.f, 0.6f);
+		light.setupAttenuation(2.f, 8.f);
+		drv->setLight(2, light);
+		drv->enableLight(2, true);
+	}
+	if (mc.Lights == 7)
+	{
+		// a cutoff between a quarter and a half turn, which legacy OpenGL does not take (GL_SPOT_CUTOFF is [0, 90] or
+		// 180 degrees): a half space in every driver. The axis of the spot is 95 degrees from the centre of the
+		// sphere, which is seen within 20 degrees of it: a cutoff of 126 degrees would light all of it, the half space
+		// lights the side nearest to its axis
+		CLight light;
+		const CVector pos(1.5f, -2.5f, 1.f);
+		const CVector toSphere = (CVector::Null - pos).normed();
+		const CVector side = (CVector::K ^ toSphere).normed(); // towards the viewer
+		const float away = (float)NLMISC::Pi * 95.f / 180.f;
+		const CVector axis = (toSphere * cosf(away) + side * sinf(away)).normed();
+		light.setupSpotLight(CRGBA::Black, CRGBA(255, 120, 60), CRGBA(255, 255, 255), pos, axis, 0.f, (float)NLMISC::Pi * 0.7f);
 		light.setupAttenuation(2.f, 8.f);
 		drv->setLight(2, light);
 		drv->enableLight(2, true);
@@ -988,12 +1016,6 @@ CCaseBound caseBound(TTestDriver d, const CMaterialCase &mc)
 		bound.Mean = 0.2;
 		bound.Difference = 8;
 	}
-	else if (mc.LightMapX2)
-	{
-		// lightmaps doubled: the fixed function texture stages double and clamp at 8 bits
-		bound.Mean = 0.2;
-		bound.Difference = 12;
-	}
 	if (d == TestDriverDirect3d)
 	{
 		if (mc.Fog >= 0)
@@ -1031,11 +1053,12 @@ void checkKnownPixels(const CMaterialCase &mc, const CBitmap &picture, const cha
 }
 
 /// Compares the pictures of a case, reports it, and checks it against its bound
-void compareCase(TTestDriver d, const CMaterialCase &mc, const CBitmap &picture, const CBitmap &reference, const char *with, std::stringstream &report)
+void compareCase(TTestDriver d, const CMaterialCase &mc, const CBitmap &picture, const CBitmap &reference, const char *with, std::stringstream &report,
+    const CCaseBound *boundOf = nullptr)
 {
 	double mean, share;
 	compareBitmaps(picture, reference, 24, mean, share);
-	const CCaseBound bound = caseBound(d, mc);
+	const CCaseBound bound = boundOf ? *boundOf : caseBound(d, mc);
 	const int largest = differenceOverShare(picture, reference, 0.0);
 	const int overShare = differenceOverShare(picture, reference, bound.Share);
 	const int over1 = differenceOverShare(picture, reference, 0.01);
@@ -1493,6 +1516,31 @@ void testStateAfterLightmap(CDriverIT<D> &)
 	EXPECT_TRUE(nearColor(middle, CRGBA(220, 20, 20), 3)) << middle.toString();
 	// and into a render target
 	checkRenderTarget(drv, D, "render_target_after_lightmap");
+}
+
+// The lights that setLights gives to be lit per pixel are lights of the light table mode: the user lights that are set
+// up after it, with the mode left, are lit as they were before it
+template <TTestDriver D>
+void testStateAfterLightTable(CDriverIT<D> &)
+{
+	IDriver *drv = CDriverIT<D>::s_Driver->driver();
+	const CMaterialCase *lit = nullptr, *table = nullptr;
+	for (uint c = 0; c < s_NumMaterialCases; ++c)
+	{
+		if (strcmp(s_MaterialCases[c].Name, "lit_all_specular") == 0)
+			lit = &s_MaterialCases[c];
+		if (strcmp(s_MaterialCases[c].Name, "table_lights_pixel") == 0)
+			table = &s_MaterialCases[c];
+	}
+	ASSERT_TRUE(lit && table);
+	CBitmap before, between, after;
+	renderMaterialCase(drv, *lit, before);
+	renderMaterialCase(drv, *table, between);
+	renderMaterialCase(drv, *lit, after);
+	savePicture(after, toString("%s_lit_after_light_table.tga", testDriverName(D)));
+	const int difference = differenceOverShare(before, after, 0.0);
+	std::cout << "  " << lit->Name << " after " << table->Name << " differs from it before by " << difference << std::endl;
+	EXPECT_EQ(difference, 0) << lit->Name << " is lit otherwise after the lights of a light table were lit per pixel";
 }
 
 // ***************************************************************************
@@ -2015,29 +2063,76 @@ public:
 	}
 };
 
-template <TTestDriver D>
-void testEngineVertexPrograms(CDriverIT<D> &)
+/// A vertex program of the engine, for the driver test
+struct CEngineProgram
 {
-#ifndef NL_OS_WINDOWS
-	GTEST_SKIP() << "the hidden window of the driver tests is made on Windows only";
-#else
-	// the skinning inserts are static programs of the engine (see runInOwnProcess)
-	const TOwnProcess own = runInOwnProcess(testing::UnitTest::GetInstance()->current_test_info()->test_suite_name(), "engineVertexPrograms");
-	if (own == SkippedElsewhere)
-		GTEST_SKIP() << "skipped in its own process";
-	if (own == RanElsewhere)
-		return;
-	IDriver *drv = CDriverIT<D>::s_Driver->driver();
-	struct CProgram
+	const char *Name;
+	CSmartPtr<CVertexProgram> Program;
+	bool Insert;
+	CSmartPtr<CUniformBuffer> Bones; // the skeleton block of an insert
+	CSmartPtr<CUniformBuffer> Morph; // the morph block of an insert that has one
+};
+
+/// A copy of a program of the engine: the same sources, compiled by the driver object that draws it
+CVertexProgram *copyProgram(const CVertexProgram *program)
+{
+	CVertexProgram *copy = new CVertexProgram();
+	for (size_t i = 0; i < program->getSourceNb(); ++i)
+		copy->addSource(program->getSource(i));
+	return copy;
+}
+
+/// The skeleton block of the skinning inserts with every bone the identity
+CUniformBuffer *makeIdentityBones()
+{
+	CUniformBuffer *bones = new CUniformBuffer();
+	bones->Format.Name = "NlSkeleton";
+	bones->Format.push("bones", CUniformBufferFormat::FloatVec4, NL3D_GPU_SKIN_MAX_BONES * 3);
+	bones->UsageHint = CUniformBuffer::StreamDraw;
+	bones->lock();
+	for (uint bone = 0; bone < NL3D_GPU_SKIN_MAX_BONES; ++bone)
 	{
-		const char *Name;
-		CSmartPtr<CVertexProgram> Program;
-		bool Insert;
-	};
-	std::vector<CProgram> programs;
+		bones->set(bones->Format.offset(0, bone * 3), 1.f, 0.f, 0.f, 0.f);
+		bones->set(bones->Format.offset(0, bone * 3 + 1), 0.f, 1.f, 0.f, 0.f);
+		bones->set(bones->Format.offset(0, bone * 3 + 2), 0.f, 0.f, 1.f, 0.f);
+	}
+	bones->unlock();
+	return bones;
+}
+
+/// The morph block of the skinning insert of MRM meshes: no vertex morphs, the skeleton skins
+CUniformBuffer *makeNoMorph()
+{
+	CUniformBuffer *morph = new CUniformBuffer();
+	morph->Format.Name = "NlMorph";
+	morph->Format.push("morphThreshold", CUniformBufferFormat::SInt, 1);
+	morph->Format.push("morphAlpha", CUniformBufferFormat::Float, 1);
+	morph->Format.push("useSkeleton", CUniformBufferFormat::SInt, 1);
+	morph->UsageHint = CUniformBuffer::StreamDraw;
+	morph->lock();
+	morph->setSInt(morph->Format.offset(0), 0x7fffffff);
+	morph->set(morph->Format.offset(1), 1.f);
+	morph->setSInt(morph->Format.offset(2), 1);
+	morph->unlock();
+	return morph;
+}
+
+/// Which skinning inserts makeEngineVertexPrograms gives
+enum TEngineInserts
+{
+	NoInserts,
+	EngineInserts, // the static programs and bone block of the engine, which one driver object of a process compiles (see runInOwnProcess)
+	CopiedInserts // copies of them with blocks of their own (identity bones, no morph), which any driver object compiles
+};
+
+/** The vertex programs of the engine that a driver has: landscape and vegetables (NeL vertex programs), and the
+ * skinning inserts as inserts says */
+std::vector<CEngineProgram> makeEngineVertexPrograms(IDriver *drv, TEngineInserts inserts)
+{
+	std::vector<CEngineProgram> programs;
 	if (drv->supportVertexProgram(IProgram::nelvp))
 	{
-		CProgram p;
+		CEngineProgram p;
 		p.Insert = false;
 		p.Name = "landscape far 0";
 		p.Program = new CVertexProgramLandscape(CLandscapeVBAllocator::Far0);
@@ -2070,20 +2165,31 @@ void testEngineVertexPrograms(CDriverIT<D> &)
 		p.Program = new CTestVegetableProgram(NL3D_VEGETABLE_RDRPASS_UNLIT_2SIDED_ZSORT, true);
 		programs.push_back(p);
 	}
-	if (drv->supportVertexProgram(IProgram::glsl3vi))
+	if (inserts != NoInserts && drv->supportVertexProgram(IProgram::glsl3vi))
 	{
-		CProgram p;
+		const bool copies = inserts == CopiedInserts;
+		CEngineProgram p;
 		p.Insert = true;
 		p.Name = "GPU skinning insert";
-		p.Program = getGPUSkinInsertVP();
+		p.Program = copies ? copyProgram(getGPUSkinInsertVP()) : getGPUSkinInsertVP();
+		p.Bones = copies ? makeIdentityBones() : getGPUSkinBoneUBO();
+		if (copies)
+			p.Morph = makeNoMorph();
 		programs.push_back(p);
 		p.Name = "GPU skinning insert, simple";
-		p.Program = getGPUSkinSimpleInsertVP();
+		p.Program = copies ? copyProgram(getGPUSkinSimpleInsertVP()) : getGPUSkinSimpleInsertVP();
+		p.Morph = nullptr;
 		programs.push_back(p);
 	}
-	if (programs.empty())
-		GTEST_SKIP() << "the driver has neither NeL vertex programs nor vertex program inserts";
+	return programs;
+}
 
+/** Draws each program with and without fog, with and without a clip plane, and checks that the driver says nothing
+ * and draws each with the programs it is to draw with (its combined ones, or those of each material when perMaterial);
+ * the pictures by program and pass in pictures when it is given */
+void drawEngineVertexPrograms(IDriver *drv, CTestDriver *d, const std::string &driverName, const std::vector<CEngineProgram> &programs,
+    bool perMaterial, std::map<std::string, CBitmap> *pictures)
+{
 	CVertexBuffer vb;
 	CIndexBuffer ib;
 	buildRect(vb, ib, -0.8f, -0.8f, 0.8f, 0.8f, 0.f, 2, TestVertexNormal | TestVertexColor | TestVertexUV0 | TestVertexUV1);
@@ -2092,7 +2198,6 @@ void testEngineVertexPrograms(CDriverIT<D> &)
 	mat.initUnlit();
 	mat.setDoubleSided(true);
 	mat.setTexture(0, texture);
-	CTestDriver *d = CDriverIT<D>::s_Driver;
 	for (size_t i = 0; i < programs.size(); ++i)
 	{
 		const size_t logStart = d->log().size();
@@ -2103,6 +2208,9 @@ void testEngineVertexPrograms(CDriverIT<D> &)
 		{
 			beginFrame(drv);
 			setupFrontView(drv, s_Size, s_Size);
+			// a fog of its own, which the tests before did not set (the rectangle is 5 away, the fog a little more than half)
+			drv->setupFog(2.f, 9.f, CRGBA(60, 90, 140));
+			drv->setupFogMode(IDriver::FogLinear);
 			drv->enableFog((pass & 1) != 0);
 			if (pass & 2)
 			{
@@ -2112,33 +2220,71 @@ void testEngineVertexPrograms(CDriverIT<D> &)
 				drv->enableClipPlane(0, true);
 			}
 			if (programs[i].Insert)
-				drv->bindUniformBuffer(UBBindingSkeleton, getGPUSkinBoneUBO());
+			{
+				drv->bindUniformBuffer(UBBindingSkeleton, programs[i].Bones);
+				if (programs[i].Morph)
+					drv->bindUniformBuffer(UBBindingVertexProgram, programs[i].Morph);
+			}
 			EXPECT_TRUE(drv->activeVertexProgram(programs[i].Program)) << programs[i].Name;
 			drawMesh(drv, vb, ib, mat);
 			drv->activeVertexProgram(nullptr);
+			if (programs[i].Morph)
+				drv->bindUniformBuffer(UBBindingVertexProgram, nullptr);
 			drv->enableClipPlane(0, false);
 			drv->enableFog(false);
 			CBitmap picture;
 			endFrame(drv, picture);
+			if (pictures)
+			{
+				(*pictures)[toString("%s_%u", programs[i].Name, pass)] = picture;
+				std::string file = toString("%s_engine_%s_%u.tga", driverName.c_str(), programs[i].Name, pass);
+				for (size_t k = 0; k < file.size(); ++k)
+					if (file[k] == ' ' || file[k] == ',')
+						file[k] = '_';
+				savePicture(picture, file);
+			}
 		}
 		const std::vector<std::string> problems = problemLines(d->log().lines(logStart));
 		for (size_t k = 0; k < problems.size(); ++k)
-			std::cout << "  [" << testDriverName(D) << " " << programs[i].Name << "] " << problems[k] << std::endl;
+			std::cout << "  [" << driverName << " " << programs[i].Name << "] " << problems[k] << std::endl;
 		EXPECT_TRUE(problems.empty()) << programs[i].Name;
 		IDriver::CProgramStats stats;
 		if (drv->getProgramStats(stats))
 		{
 			EXPECT_EQ(stats.FailedDraws, before.FailedDraws) << programs[i].Name << ": " << formatProgramStats(stats);
 			EXPECT_EQ(stats.UnlinkedDraws, before.UnlinkedDraws) << programs[i].Name << ": " << formatProgramStats(stats);
-			EXPECT_EQ(stats.PerMaterialDraws, before.PerMaterialDraws) << programs[i].Name << ": " << formatProgramStats(stats);
+			if (perMaterial)
+				EXPECT_EQ(stats.LinkedDraws, before.LinkedDraws) << programs[i].Name << ": " << formatProgramStats(stats);
+			else
+				EXPECT_EQ(stats.PerMaterialDraws, before.PerMaterialDraws) << programs[i].Name << ": " << formatProgramStats(stats);
 			std::cout << "  " << programs[i].Name << ": " << (stats.LinkedDraws - before.LinkedDraws) << " linked draws, "
-			          << (stats.SeparableDraws - before.SeparableDraws) << " separable" << std::endl;
+			          << (stats.SeparableDraws - before.SeparableDraws) << " separable, " << (stats.PerMaterialDraws - before.PerMaterialDraws)
+			          << " per material" << std::endl;
 		}
 		else
 		{
 			std::cout << "  " << programs[i].Name << ": drawn" << std::endl;
 		}
 	}
+}
+
+template <TTestDriver D>
+void testEngineVertexPrograms(CDriverIT<D> &)
+{
+#ifndef NL_OS_WINDOWS
+	GTEST_SKIP() << "the hidden window of the driver tests is made on Windows only";
+#else
+	// the skinning inserts are static programs of the engine (see runInOwnProcess)
+	const TOwnProcess own = runInOwnProcess(testing::UnitTest::GetInstance()->current_test_info()->test_suite_name(), "engineVertexPrograms");
+	if (own == SkippedElsewhere)
+		GTEST_SKIP() << "skipped in its own process";
+	if (own == RanElsewhere)
+		return;
+	IDriver *drv = CDriverIT<D>::s_Driver->driver();
+	const std::vector<CEngineProgram> programs = makeEngineVertexPrograms(drv, EngineInserts);
+	if (programs.empty())
+		GTEST_SKIP() << "the driver has neither NeL vertex programs nor vertex program inserts";
+	drawEngineVertexPrograms(drv, CDriverIT<D>::s_Driver, testDriverName(D), programs, false, nullptr);
 #endif
 }
 
@@ -2214,6 +2360,441 @@ void testAntiAlias(CDriverIT<D> &)
 	// present): what comes back is up to the implementation (black on AMD, the samples of one pixel on NVIDIA)
 	if (between == 0)
 		GTEST_SKIP() << "a multisampled display opens, its frame cannot be read back with getBuffer to see its edges";
+}
+
+// ***************************************************************************
+// The programs that the OpenGL 3 driver generates for each material: a reference of the same definition as its
+// combined programs (IDriver::DiagnosticPerMaterialPrograms selects them for a display). The cases are drawn with them
+// and compared with the combined programs and with legacy OpenGL, under the bounds of the combined programs: a change
+// of the combined programs that is not made in the programs of each material fails here. What the programs of each
+// material cannot draw as the combined ones do is a stated limit of the reference (perMaterialLimit), not compared.
+
+/** Why the programs of each material cannot draw a case as the combined programs do, or null when they can. The
+ *  programs of each material are those of the OpenGL 3 driver on a desktop context with separable programs: OpenGL
+ *  ES has none (they are separable GLSL 3.30 programs), and a context without separable programs draws with the
+ *  combined ones whatever the diagnostics ask. */
+const char *perMaterialLimit(const std::string &name)
+{
+	if (name.compare(0, 19, "GPU skinning insert") == 0)
+		return "a vertex program insert is a function spliced into the combined vertex program, and no vertex program "
+		       "of each material has it: the display draws it with that vertex program and the pixel program of each "
+		       "material, which is what is compared";
+	return nullptr;
+}
+
+/// A driver of its own that draws with the programs of each material
+bool openPerMaterial(CTestDriver &own, std::string &skip, std::string &error)
+{
+	return own.open(TestDriverOpenGl3, s_Size, s_Size, skip, error, -1, IDriver::DiagnosticDebugOutput | IDriver::DiagnosticPerMaterialPrograms);
+}
+
+/// The program statistics of a driver that draws with the programs of each material: none of its draws failed
+void checkPerMaterialStats(IDriver *drv)
+{
+	IDriver::CProgramStats stats;
+	ASSERT_TRUE(drv->getProgramStats(stats));
+	EXPECT_FALSE(stats.CombinedPrograms) << formatProgramStats(stats);
+	EXPECT_GT(stats.PerMaterialDraws, 0u) << formatProgramStats(stats);
+	EXPECT_EQ(stats.LinkedDraws, 0u) << formatProgramStats(stats);
+	EXPECT_EQ(stats.FailedDraws, 0u) << formatProgramStats(stats);
+}
+
+template <TTestDriver D>
+void testPerMaterialCases(CDriverIT<D> &)
+{
+	if (D != TestDriverOpenGl3)
+		GTEST_SKIP() << "the programs of each material are the OpenGL 3 driver's (OpenGL ES has none: they are separable GLSL 3.30 programs)";
+	std::string legacyReason, combinedReason;
+	const bool legacy = casePictures(TestDriverOpenGl, legacyReason);
+	const bool combined = casePictures(TestDriverOpenGl3, combinedReason);
+	ASSERT_TRUE(combined) << combinedReason;
+	if (!legacy)
+		std::cout << "  not compared with legacy OpenGL: " << legacyReason << std::endl;
+	CTestDriver own;
+	std::string skip, error;
+	if (!openPerMaterial(own, skip, error))
+	{
+		if (!skip.empty())
+			GTEST_SKIP() << skip;
+		FAIL() << error;
+	}
+	IDriver *drv = own.driver();
+	std::stringstream report;
+	CBitmap floor;
+	renderMaterialCase(drv, s_MaterialCases[0], floor, false, false);
+	for (uint c = 0; c < s_NumMaterialCases; ++c)
+	{
+		const CMaterialCase &mc = s_MaterialCases[c];
+		const size_t logStart = own.log().size();
+		CBitmap picture;
+		renderMaterialCase(drv, mc, picture);
+		savePicture(picture, toString("%s_per_material_case_%s.tga", testDriverName(D), mc.Name));
+		const std::vector<std::string> problems = problemLines(own.log().lines(logStart));
+		for (size_t i = 0; i < problems.size(); ++i)
+			report << "  " << mc.Name << " log: " << problems[i] << "\n";
+		EXPECT_TRUE(problems.empty()) << mc.Name;
+		EXPECT_GT(countDiffering(picture, floor, 8), 300u) << mc.Name << ": the sphere is not drawn";
+		checkKnownPixels(mc, picture, "OpenGL3 per material");
+		const char *limit = perMaterialLimit(mc.Name);
+		if (limit)
+		{
+			report << "  " << mc.Name << ": a limit of the programs of each material, not compared (" << limit << ")\n";
+			continue;
+		}
+		compareCase(TestDriverOpenGl3, mc, picture, s_CasePictures[TestDriverOpenGl3][mc.Name], "the combined programs", report);
+		const char *difference = legacyDifference(TestDriverOpenGl3, mc.Name);
+		if (legacy && !difference)
+			compareCase(TestDriverOpenGl3, mc, picture, s_CasePictures[TestDriverOpenGl][mc.Name], testDriverName(TestDriverOpenGl), report);
+	}
+	std::cout << report.str();
+	saveText(report.str(), toString("%s_per_material_cases.txt", testDriverName(D)));
+	checkPerMaterialStats(drv);
+}
+
+template <TTestDriver D>
+void testPerMaterialClip(CDriverIT<D> &)
+{
+	if (D != TestDriverOpenGl3)
+		GTEST_SKIP() << "the programs of each material are the OpenGL 3 driver's";
+	std::map<std::string, CBitmap> combined, perMaterial;
+	drawClipCases(CDriverIT<D>::s_Driver->driver(), testDriverName(D), &combined);
+	CTestDriver own;
+	std::string skip, error;
+	if (!openPerMaterial(own, skip, error))
+	{
+		if (!skip.empty())
+			GTEST_SKIP() << skip;
+		FAIL() << error;
+	}
+	drawClipCases(own.driver(), "OpenGL3_per_material", &perMaterial);
+	for (std::map<std::string, CBitmap>::const_iterator it = combined.begin(); it != combined.end(); ++it)
+	{
+		SCOPED_TRACE(it->first);
+		ASSERT_TRUE(perMaterial.count(it->first) != 0);
+		const int difference = differenceOverShare(it->second, perMaterial[it->first], 0.005);
+		std::cout << "  clip " << it->first << ": the programs of each material differ from the combined ones by " << difference
+		          << " (0.5 %), " << differenceOverShare(it->second, perMaterial[it->first], 0.0) << " at most" << std::endl;
+		EXPECT_LE(difference, 2);
+	}
+	checkPerMaterialStats(own.driver());
+	CDriverIT<D>::s_Driver->driver()->activate();
+}
+
+template <TTestDriver D>
+void testPerMaterialEngineVertexPrograms(CDriverIT<D> &)
+{
+	if (D != TestDriverOpenGl3)
+		GTEST_SKIP() << "the programs of each material are the OpenGL 3 driver's";
+	// each driver object compiles programs of its own, the skinning inserts as copies of the engine's. A limit of the
+	// reference: an insert is a function spliced into the combined vertex program, which has no program of each
+	// material; a display that draws with the programs of each material draws it with that vertex program and the
+	// pixel program of each material (perMaterialLimit)
+	IDriver *shared = CDriverIT<D>::s_Driver->driver();
+	std::map<std::string, CBitmap> combined, perMaterial;
+	drawEngineVertexPrograms(shared, CDriverIT<D>::s_Driver, testDriverName(D), makeEngineVertexPrograms(shared, CopiedInserts), false, &combined);
+	CTestDriver own;
+	std::string skip, error;
+	if (!openPerMaterial(own, skip, error))
+	{
+		if (!skip.empty())
+			GTEST_SKIP() << skip;
+		FAIL() << error;
+	}
+	drawEngineVertexPrograms(own.driver(), &own, "OpenGL3 per material", makeEngineVertexPrograms(own.driver(), CopiedInserts), true, &perMaterial);
+	std::cout << "  GPU skinning inserts: " << perMaterialLimit("GPU skinning insert") << std::endl;
+	for (std::map<std::string, CBitmap>::const_iterator it = combined.begin(); it != combined.end(); ++it)
+	{
+		SCOPED_TRACE(it->first);
+		ASSERT_TRUE(perMaterial.count(it->first) != 0);
+		const int difference = differenceOverShare(it->second, perMaterial[it->first], 0.005);
+		std::cout << "  " << it->first << ": the programs of each material differ from the combined ones by " << difference << " (0.5 %), "
+		          << differenceOverShare(it->second, perMaterial[it->first], 0.0) << " at most" << std::endl;
+		EXPECT_LE(difference, 2);
+	}
+	shared->activate();
+}
+
+// ***************************************************************************
+// The lightmap factors of a material that stays the same object: the scene changes them for the light groups that it
+// switches (CMeshBaseInstance::traverseAnimDetail), and the next draw of the material is lit by the factors it has then,
+// with nothing else drawn in between. The material is drawn alone a few frames before (Direct3D records the states of
+// the effect of a material that is drawn with the same parameters a few times). A LightMap material without a texture
+// at stage 0 is drawn as with a white one.
+
+struct CLightmapFactorCase
+{
+	const char *Name;
+	int LightMaps;
+	bool X2;
+	bool Texture; // a texture at stage 0
+};
+
+const CLightmapFactorCase s_LightmapFactorCases[] = {
+	{ "lightmaps_1", 1, false, true },
+	{ "lightmaps_1_x2", 1, true, true },
+	{ "lightmaps_2", 2, false, true },
+	{ "lightmaps_2_x2", 2, true, true },
+	{ "lightmaps_3", 3, false, true },
+	{ "lightmaps_3_x2", 3, true, true },
+	{ "lightmaps_4", 4, false, true },
+	{ "lightmaps_4_x2", 4, true, true },
+	{ "lightmaps_1_no_texture", 1, false, false },
+	{ "lightmaps_2_x2_no_texture", 2, true, false },
+};
+
+/** The steps of a case, the factors of its lightmaps: all white; the last black; all white; the first black; the first
+ * half and the last black (the one lightmap half); all white */
+const uint s_NumLightmapFactorSteps = 6;
+
+CRGBA lightmapStepFactor(uint step, int lightmap, int count)
+{
+	const CRGBA white(255, 255, 255), half(128, 110, 90);
+	switch (step)
+	{
+	case 1: return lightmap == count - 1 ? CRGBA::Black : white;
+	case 3: return lightmap == 0 ? CRGBA::Black : white;
+	case 4:
+		if (lightmap == 0)
+			return half;
+		return lightmap == count - 1 ? CRGBA::Black : white;
+	default: return white;
+	}
+}
+
+/// The factors of a step, a letter for each lightmap from the first: white, half or black
+std::string lightmapStepName(uint step, int count)
+{
+	std::string name;
+	for (int l = 0; l < count; ++l)
+	{
+		const CRGBA f = lightmapStepFactor(step, l, count);
+		name += f == CRGBA::Black ? 'b' : (f == CRGBA(255, 255, 255) ? 'w' : 'h');
+	}
+	return name;
+}
+
+/// The material case of a lightmap factor case, for its bound against legacy OpenGL (caseBound)
+CMaterialCase lightmapFactorMaterialCase(const CLightmapFactorCase &lc)
+{
+	const CMaterialCase mc = { lc.Name, TestVertexUV0 | TestVertexUV1, true, CMaterial::LightMap, 0, false, false, lc.Texture ? 1 : 0, 0, -1, false, 0, -1,
+		false, false, lc.LightMaps, lc.X2, 0, false };
+	return mc;
+}
+
+/// The pictures of every step of every case (by "<case>_<step>"), one material object for each case
+void drawLightmapFactorCases(IDriver *drv, const std::string &driverName, std::map<std::string, CBitmap> &pictures)
+{
+	CVertexBuffer vb;
+	CIndexBuffer ib;
+	buildSphere(vb, ib, 1.4f, 32, 16, TestVertexUV0 | TestVertexUV1);
+	const CRGBA lightmapColors[4] = { CRGBA(200, 100, 50), CRGBA(40, 150, 40), CRGBA(30, 30, 160), CRGBA(90, 60, 20) };
+	for (uint c = 0; c < sizeof(s_LightmapFactorCases) / sizeof(s_LightmapFactorCases[0]); ++c)
+	{
+		const CLightmapFactorCase &lc = s_LightmapFactorCases[c];
+		std::vector<CSmartPtr<ITexture>> keep;
+		CMaterial mat;
+		mat.initUnlit();
+		mat.setShader(CMaterial::LightMap);
+		if (lc.Texture)
+		{
+			keep.push_back(makeChecker(CRGBA(250, 200, 150), CRGBA(120, 160, 220), 4));
+			mat.setTexture(0, keep.back());
+		}
+		for (int l = 0; l < lc.LightMaps; ++l)
+		{
+			keep.push_back(makeChecker(lightmapColors[l], CRGBA(80, 80, 80), 2));
+			mat.setLightMap((uint)l, keep.back());
+		}
+		mat.setLightMapMulx2(lc.X2);
+		for (uint step = 0; step < s_NumLightmapFactorSteps; ++step)
+		{
+			for (int l = 0; l < lc.LightMaps; ++l)
+				mat.setLightMapFactor((uint)l, lightmapStepFactor(step, l, lc.LightMaps));
+			CBitmap picture;
+			for (uint frame = 0; frame < (step == 0 ? 6u : 1u); ++frame)
+			{
+				beginFrame(drv);
+				setupPerspectiveView(drv, s_Size, s_Size);
+				for (uint i = 0; i < 8; ++i)
+					drv->enableLight((uint8)i, false);
+				drv->setLightMapDynamicLight(false, CLight());
+				CMatrix model;
+				model.identity();
+				drv->setupModelMatrix(model);
+				drv->activeVertexBuffer(vb);
+				drv->activeIndexBuffer(ib);
+				drv->renderTriangles(mat, 0, ib.getNumIndexes() / 3);
+				endFrame(drv, picture);
+			}
+			pictures[toString("%s_%u", lc.Name, step)] = picture;
+			savePicture(picture, toString("%s_%s_%u.tga", driverName.c_str(), lc.Name, step));
+		}
+	}
+}
+
+/// The pictures of the lightmap factor cases by a driver of its own, kept for the tests of the other drivers
+std::map<std::string, CBitmap> s_LightmapFactorPictures[TestDriverCount];
+
+bool lightmapFactorPictures(TTestDriver d, std::string &reason, uint32 diagnostics = IDriver::DiagnosticDebugOutput)
+{
+	if (!s_LightmapFactorPictures[d].empty())
+		return true;
+	if (!testDriverBuilt(d))
+	{
+		reason = toString("this build has no %s driver to compare with", testDriverName(d));
+		return false;
+	}
+	CTestDriver own;
+	std::string skip, error;
+	if (!own.open(d, s_Size, s_Size, skip, error, -1, diagnostics))
+	{
+		reason = toString("the %s driver, to compare with, cannot draw here: %s", testDriverName(d), (skip.empty() ? error : skip).c_str());
+		return false;
+	}
+	drawLightmapFactorCases(own.driver(), testDriverName(d), s_LightmapFactorPictures[d]);
+	return true;
+}
+
+/** Checks the pictures of the lightmap factor cases of a driver: a step with the factors of the first is drawn as the
+ * first, a step with other factors otherwise; and each step as by the reference, under the bound of the case */
+void checkLightmapFactorPictures(TTestDriver d, std::map<std::string, CBitmap> &pictures, std::map<std::string, CBitmap> *reference,
+    const char *with, std::stringstream &report)
+{
+	for (uint c = 0; c < sizeof(s_LightmapFactorCases) / sizeof(s_LightmapFactorCases[0]); ++c)
+	{
+		const CLightmapFactorCase &lc = s_LightmapFactorCases[c];
+		const CBitmap &first = pictures[toString("%s_0", lc.Name)];
+		for (uint step = 0; step < s_NumLightmapFactorSteps; ++step)
+		{
+			const std::string name = toString("%s_%u", lc.Name, step);
+			SCOPED_TRACE(name);
+			const CBitmap &picture = pictures[name];
+			bool sameFactors = true;
+			for (int l = 0; l < lc.LightMaps; ++l)
+				sameFactors = sameFactors && lightmapStepFactor(step, l, lc.LightMaps) == lightmapStepFactor(0, l, lc.LightMaps);
+			const int fromFirst = differenceOverShare(picture, first, 0.0);
+			report << toString("  %-26s step %u (%-3s): from the first step %3d", lc.Name, step, lightmapStepName(step, lc.LightMaps).c_str(), fromFirst);
+			if (sameFactors)
+				EXPECT_EQ(fromFirst, 0) << "the factors of the first step are drawn otherwise";
+			else
+				EXPECT_GT(countDiffering(picture, first, 8), 100u) << "other factors are drawn as the factors of the first step";
+			if (reference)
+			{
+				double mean, share;
+				compareBitmaps(picture, (*reference)[name], 24, mean, share);
+				const CMaterialCase mc = lightmapFactorMaterialCase(lc);
+				const CCaseBound bound = caseBound(d, mc);
+				const int overShare = differenceOverShare(picture, (*reference)[name], bound.Share);
+				report << toString(", with %s: mean %5.2f, largest %3d, over %.1f %% %3d (bound %3d)", with, mean,
+				    differenceOverShare(picture, (*reference)[name], 0.0), bound.Share * 100.0, overShare, bound.Difference);
+				EXPECT_LE(mean, bound.Mean) << "drawn otherwise than by " << with;
+				EXPECT_LE(overShare, bound.Difference) << "drawn otherwise than by " << with;
+			}
+			report << "\n";
+		}
+	}
+}
+
+template <TTestDriver D>
+void testLightmapFactors(CDriverIT<D> &)
+{
+	std::stringstream report;
+	std::map<std::string, CBitmap> pictures;
+	const size_t logStart = CDriverIT<D>::s_Driver->log().size();
+	drawLightmapFactorCases(CDriverIT<D>::s_Driver->driver(), testDriverName(D), pictures);
+	const std::vector<std::string> problems = problemLines(CDriverIT<D>::s_Driver->log().lines(logStart));
+	for (size_t i = 0; i < problems.size(); ++i)
+		report << "  log: " << problems[i] << "\n";
+	EXPECT_TRUE(problems.empty());
+	std::string reason;
+	const bool legacy = D != TestDriverOpenGl && lightmapFactorPictures(TestDriverOpenGl, reason);
+	if (D != TestDriverOpenGl && !legacy)
+		report << "  not compared with legacy OpenGL: " << reason << "\n";
+	checkLightmapFactorPictures(D, pictures, legacy ? &s_LightmapFactorPictures[TestDriverOpenGl] : nullptr, testDriverName(TestDriverOpenGl), report);
+	if (D == TestDriverOpenGl3)
+	{
+		// the programs of each material, against the combined programs and legacy OpenGL
+		std::map<std::string, CBitmap> perMaterial;
+		CTestDriver own;
+		std::string skip, error;
+		if (openPerMaterial(own, skip, error))
+		{
+			drawLightmapFactorCases(own.driver(), "OpenGL3_per_material", perMaterial);
+			report << " the programs of each material:\n";
+			checkLightmapFactorPictures(D, perMaterial, &pictures, "the combined programs", report);
+			if (legacy)
+				checkLightmapFactorPictures(D, perMaterial, &s_LightmapFactorPictures[TestDriverOpenGl], testDriverName(TestDriverOpenGl), report);
+			checkPerMaterialStats(own.driver());
+			CDriverIT<D>::s_Driver->driver()->activate();
+		}
+		else
+			ADD_FAILURE() << (skip.empty() ? error : skip);
+	}
+	std::cout << report.str();
+	saveText(report.str(), toString("%s_lightmap_factors.txt", testDriverName(D)));
+}
+
+// ***************************************************************************
+// Two driver objects of OpenGL drivers in a process: the release of one deletes the objects of its display in its own
+// context, and leaves the context that was current before it, the other's, current again. The other draws on without
+// making its context current itself, and says nothing.
+
+/// The release of a driver of type first while a driver of type second is current; second draws without activate()
+void checkReleaseKeepsContext(TTestDriver first, TTestDriver second)
+{
+	SCOPED_TRACE(toString("%s released while %s is current", testDriverName(first), testDriverName(second)));
+	CTestDriver a, b;
+	std::string skip, error;
+	if (!a.open(first, s_Size, s_Size, skip, error) || !b.open(second, s_Size, s_Size, skip, error))
+	{
+		if (!skip.empty())
+			GTEST_SKIP() << skip;
+		FAIL() << error;
+	}
+	IDriver *drv = b.driver();
+	ASSERT_TRUE(drv->activate());
+	const size_t logStart = b.log().size();
+	const size_t debugStart = b.debugMessageCount();
+	a.close();
+
+	// an unlit rectangle of one colour in the middle, drawn without drv->activate()
+	CVertexBuffer vb;
+	CIndexBuffer ib;
+	buildRect(vb, ib, -0.5f, -0.5f, 0.5f, 0.5f, 0.f, 1, 0);
+	CMaterial colour;
+	colour.initUnlit();
+	colour.setDoubleSided(true);
+	colour.setColor(CRGBA(220, 20, 20));
+	CBitmap picture;
+	beginFrame(drv);
+	setupFrontView(drv, s_Size, s_Size);
+	drawMesh(drv, vb, ib, colour);
+	endFrame(drv, picture);
+	ASSERT_EQ(picture.getWidth(), s_Size);
+	const CRGBA middle = pixelAt(picture, s_Size / 2, s_Size / 2);
+	const CRGBA corner = pixelAt(picture, 4, 4);
+	EXPECT_TRUE(nearColor(middle, CRGBA(220, 20, 20), 3)) << "the middle is " << middle.toString();
+	EXPECT_TRUE(nearColor(corner, s_Background, 3)) << "the corner is " << corner.toString();
+	const std::vector<std::string> problems = problemLines(b.log().lines(logStart));
+	for (size_t i = 0; i < problems.size(); ++i)
+		ADD_FAILURE() << "log: " << problems[i];
+	const std::vector<CGlDebugMessage> messages = b.debugMessages(debugStart);
+	for (size_t i = 0; i < messages.size(); ++i)
+		ADD_FAILURE() << "GL debug: " << messages[i].Text;
+}
+
+template <TTestDriver D>
+void testReleaseKeepsContext(CDriverIT<D> &)
+{
+	if (D == TestDriverDirect3d)
+		GTEST_SKIP() << "the Direct3D driver has no context current on a thread";
+	checkReleaseKeepsContext(D, D);
+	// one of each: legacy OpenGL and OpenGL 3, both ways
+	if (D == TestDriverOpenGl3)
+	{
+		checkReleaseKeepsContext(TestDriverOpenGl, TestDriverOpenGl3);
+		checkReleaseKeepsContext(TestDriverOpenGl3, TestDriverOpenGl);
+	}
 }
 
 // ***************************************************************************
@@ -2322,6 +2903,17 @@ void testLesserContexts(CDriverIT<D> &)
 
 // A display set again on the same driver object after a lesser or a refused one: what the first display chose for
 // itself (no separable programs, no combined programs) is not the second one's, which draws with the combined programs.
+/// The programs that a driver holds for its display after it drew a lit case (IDriver::CProgramStats::HeldPrograms)
+uint32 drawnHeldPrograms(IDriver *drv)
+{
+	CBitmap picture;
+	renderMaterialCase(drv, s_MaterialCases[2], picture);
+	IDriver::CProgramStats stats;
+	EXPECT_TRUE(drv->getProgramStats(stats));
+	EXPECT_EQ(stats.FailedDraws, 0u) << formatProgramStats(stats);
+	return stats.HeldPrograms;
+}
+
 template <TTestDriver D>
 void testDisplayAgain(CDriverIT<D> &)
 {
@@ -2368,6 +2960,43 @@ void testDisplayAgain(CDriverIT<D> &)
 			EXPECT_TRUE(drv->activeVertexProgram(separable)) << "the display has no separable programs";
 			drv->activeVertexProgram(nullptr);
 		}
+	}
+
+	// The programs of a display go with it: after a display with every variant of the combined programs, and on
+	// OpenGL 3 one with the programs of each material, the display of the first holds the programs it held, as many
+	// each time it is set again
+	CTestDriver own;
+	std::string skip, error;
+	own.open(D, s_Size, s_Size, skip, error);
+	if (!skip.empty())
+		GTEST_SKIP() << skip;
+	ASSERT_TRUE(own.driver() != nullptr) << error;
+	const uint32 held = drawnHeldPrograms(own.driver());
+	std::cout << "  the display holds " << held << " programs" << std::endl;
+	EXPECT_GT(held, 0u);
+	ASSERT_TRUE(own.displayAgain(IDriver::DiagnosticDebugOutput | IDriver::DiagnosticAllPrograms, error)) << error;
+	const uint32 all = drawnHeldPrograms(own.driver());
+	std::cout << "  with every variant of the combined programs: " << all << std::endl;
+	// an OpenGL ES context has linked programs only: where it clips in its pixel programs, it uses all of them
+	IDriver::CProgramStats stats;
+	ASSERT_TRUE(own.driver()->getProgramStats(stats));
+	if (D == TestDriverOpenGl3 || !stats.PixelClipPlanes)
+		EXPECT_GT(all, held) << "every variant of the combined programs, more than the display uses";
+	else
+		EXPECT_EQ(all, held) << "every variant of the combined programs of an OpenGL ES context that clips in its pixel programs, all of which it uses";
+	if (D == TestDriverOpenGl3)
+	{
+		ASSERT_TRUE(own.displayAgain(IDriver::DiagnosticDebugOutput | IDriver::DiagnosticPerMaterialPrograms, error)) << error;
+		const uint32 perMaterial = drawnHeldPrograms(own.driver());
+		std::cout << "  with the programs of each material: " << perMaterial << std::endl;
+		EXPECT_LT(perMaterial, held) << "the display with the programs of each material holds combined programs";
+	}
+	for (uint again = 0; again < 2; ++again)
+	{
+		ASSERT_TRUE(own.displayAgain(IDriver::DiagnosticDebugOutput, error)) << error;
+		const uint32 heldAgain = drawnHeldPrograms(own.driver());
+		std::cout << "  the first display again: " << heldAgain << std::endl;
+		EXPECT_EQ(heldAgain, held) << "the display holds programs of the displays before it";
 	}
 }
 
@@ -2638,7 +3267,14 @@ void testNoPixelShaders(CDriverIT<D> &)
 			CBitmap picture;
 			renderMaterialCase(drv, *mc, picture);
 			savePicture(picture, toString("%s_%s_%s.tga", testDriverName(D), noPixelShaders ? "no_ps" : "no_tex_shdr", mc->Name));
-			compareCase(D, *mc, picture, s_CasePictures[TestDriverOpenGl][mc->Name], testDriverName(TestDriverOpenGl), report);
+			// The techniques without a pixel shader light one lightmap a pass with the fixed function stages, which
+			// have one texture factor, and add the passes: the sum of each pass is clamped to white apart, where
+			// legacy OpenGL clamps the sum of the three lightmaps of its pass
+			CCaseBound onePerPass = caseBound(D, *mc);
+			onePerPass.Mean = 0.2;
+			onePerPass.Difference = 12;
+			compareCase(D, *mc, picture, s_CasePictures[TestDriverOpenGl][mc->Name], testDriverName(TestDriverOpenGl), report,
+			    noPixelShaders && mc->LightMaps > 1 ? &onePerPass : nullptr);
 			// the setting of the client changes nothing: the pictures are those of the driver of the test
 			if (!noPixelShaders && s_CasePictures[D].count(mc->Name))
 				EXPECT_EQ(countDiffering(picture, s_CasePictures[D][mc->Name], 0), 0u) << mc->Name << ": the setting of the client changed the picture";
@@ -2977,6 +3613,7 @@ NL_DRIVER_TEST(startup, testStartup)
 NL_DRIVER_TEST(programVariants, testProgramVariants)
 NL_DRIVER_TEST(lesserContexts, testLesserContexts)
 NL_DRIVER_TEST(displayAgain, testDisplayAgain)
+NL_DRIVER_TEST(releaseKeepsContext, testReleaseKeepsContext)
 NL_DRIVER_TEST(unlinkablePair, testUnlinkablePair)
 NL_DRIVER_TEST(separableFallback, testSeparableFallback)
 NL_DRIVER_TEST(releaseWithLinkedPrograms, testReleaseWithLinkedPrograms)
@@ -2986,6 +3623,9 @@ NL_DRIVER_TEST(noPixelShaders, testNoPixelShaders)
 NL_DRIVER_TEST(readBack, testReadBack)
 NL_DRIVER_TEST(clipPlane, testClipPlane)
 NL_DRIVER_TEST(materialCases, testMaterialCases)
+NL_DRIVER_TEST(perMaterialCases, testPerMaterialCases)
+NL_DRIVER_TEST(perMaterialClip, testPerMaterialClip)
+NL_DRIVER_TEST(perMaterialEngineVertexPrograms, testPerMaterialEngineVertexPrograms)
 NL_DRIVER_TEST(occlusionQuery, testOcclusionQuery)
 NL_DRIVER_TEST(renderTarget, testRenderTarget)
 NL_DRIVER_TEST(compressedTextures, testCompressedTextures)
@@ -2993,6 +3633,8 @@ NL_DRIVER_TEST(states, testStates)
 NL_DRIVER_TEST(streamedVertices, testStreamedVertices)
 NL_DRIVER_TEST(antiAlias, testAntiAlias)
 NL_DRIVER_TEST(stateAfterLightmap, testStateAfterLightmap)
+NL_DRIVER_TEST(stateAfterLightTable, testStateAfterLightTable)
+NL_DRIVER_TEST(lightmapFactors, testLightmapFactors)
 NL_DRIVER_TEST(viewSetup, testViewSetup)
 NL_DRIVER_TEST(windTree, testWindTree)
 NL_DRIVER_TEST(engineVertexPrograms, testEngineVertexPrograms)
