@@ -327,6 +327,133 @@ void pickingReturnsTheMaterialUnderAPixel(TViewportDriver driver)
 #endif
 }
 
+void nodesInTheView(TViewportDriver driver)
+{
+#ifdef NL_OS_WINDOWS
+	CSceneFixture f(driver);
+	SCENE_OR_SKIP(f);
+	const TMaterialId left = f.Document.addMaterial(flatMaterial("left", CColorF(0.8f, 0.2f, 0.2f)));
+	QVector<CMaterialParams> subs;
+	subs << flatMaterial("top", CColorF(0.2f, 0.8f, 0.2f)) << flatMaterial("bottom", CColorF(0.2f, 0.2f, 0.8f));
+	const TMaterialId multi = f.Document.addMultiSub("right", subs);
+	const QVector<TMaterialId> parts = f.Document.subMaterialIds(multi);
+	NLMISC::CMatrix matrix;
+	matrix.identity();
+	matrix.setPos(NLMISC::CVector(-0.6f, 0.f, 0.f));
+	const quint32 leftNode = f.Document.addNode("left_ball", buildSphereMesh(0.5f, 24, 12, testObjectMaterial()), matrix, std::vector<TMaterialId>(1, left));
+	matrix.setPos(NLMISC::CVector(0.6f, 0.f, 0.f));
+	const quint32 rightNode = f.Document.addNode("right_ball", buildBandedSphereMesh(0.5f, 24, 12, std::vector<NL3D::CMaterial>(2, testObjectMaterial())), matrix,
+	    std::vector<TMaterialId>(parts.begin(), parts.end()));
+	f.Binding.setDocument(&f.Document);
+
+	// a pick gives the node, the material index of the face and its material
+	const QPoint leftCentre = f.pixelOf(NLMISC::CVector(-0.6f, 0.f, 0.f));
+	const QPoint rightBottom = f.pixelOf(NLMISC::CVector(0.6f, -0.2f, -0.3f));
+	quint32 node = 0;
+	uint index = 9;
+	TMaterialId material = 0;
+	ASSERT_TRUE(f.Binding.pickPlace(leftCentre.x(), leftCentre.y(), node, index, material));
+	EXPECT_EQ(leftNode, node);
+	EXPECT_EQ(0u, index);
+	EXPECT_EQ(left, material);
+	ASSERT_TRUE(f.Binding.pickPlace(rightBottom.x(), rightBottom.y(), node, index, material));
+	EXPECT_EQ(rightNode, node);
+	EXPECT_EQ(1u, index) << "the face of the second sub-material";
+	EXPECT_EQ(parts[1], material);
+	EXPECT_FALSE(f.Binding.pickPlace(2, 2, node, index, material)) << "the background";
+
+	// a hidden node is not drawn and not picked; shown again it is as it was
+	NLMISC::CBitmap frame;
+	ASSERT_TRUE(f.frame(frame));
+	const NLMISC::CRGBA shown = frame.getPixelColor(leftCentre.x(), leftCentre.y());
+	f.Binding.setNodeVisible(leftNode, false);
+	EXPECT_FALSE(f.Binding.isNodeVisible(leftNode));
+	ASSERT_TRUE(f.frame(frame));
+	EXPECT_EQ(f.Core.options().Background, frame.getPixelColor(leftCentre.x(), leftCentre.y()));
+	savePicture(frame, QString("scene_hidden_node_%1.png").arg(viewportDriverName(driver)));
+	EXPECT_FALSE(f.Binding.pickPlace(leftCentre.x(), leftCentre.y(), node, index, material));
+	ASSERT_TRUE(f.frame(frame));
+	EXPECT_EQ(f.Core.options().Background, frame.getPixelColor(leftCentre.x(), leftCentre.y())) << "the picking pass keeps it hidden";
+	f.Binding.setNodeVisible(leftNode, true);
+	ASSERT_TRUE(f.frame(frame));
+	EXPECT_EQ(shown, frame.getPixelColor(leftCentre.x(), leftCentre.y()));
+
+	// the flash of a selection of nodes: every material of the right ball, the left one as it is
+	const QPoint rightTop = f.pixelOf(NLMISC::CVector(0.6f, -0.2f, 0.3f));
+	const NLMISC::CRGBA top = frame.getPixelColor(rightTop.x(), rightTop.y());
+	const NLMISC::CRGBA bottom = frame.getPixelColor(rightBottom.x(), rightBottom.y());
+	f.Binding.setHighlightEnabled(true);
+	f.Binding.flashNodes(QVector<quint32>() << rightNode);
+	EXPECT_TRUE(f.Binding.isFlashingNodes());
+	waitFor(CSceneBinding::FlashDuration / 2);
+	f.Binding.beforeFrame();
+	ASSERT_TRUE(f.frame(frame));
+	EXPECT_GT(frame.getPixelColor(rightTop.x(), rightTop.y()).R, top.R + 40);
+	EXPECT_GT(frame.getPixelColor(rightBottom.x(), rightBottom.y()).R, bottom.R + 40);
+	EXPECT_EQ(shown, frame.getPixelColor(leftCentre.x(), leftCentre.y()));
+	savePicture(frame, QString("scene_flash_nodes_%1.png").arg(viewportDriverName(driver)));
+	waitFor(CSceneBinding::FlashDuration);
+	f.Binding.beforeFrame();
+	EXPECT_FALSE(f.Binding.isFlashingNodes());
+	ASSERT_TRUE(f.frame(frame));
+	EXPECT_EQ(top, frame.getPixelColor(rightTop.x(), rightTop.y()));
+	EXPECT_EQ(bottom, frame.getPixelColor(rightBottom.x(), rightBottom.y()));
+
+	// the grid at z = 0: its lines differ from the background where no ball covers them, the picking
+	// ignores it, and off the view is as it was
+	float step, half;
+	NLMISC::CVector centre;
+	uint lines;
+	f.Core.gridLayout(step, centre, half, lines);
+	EXPECT_GT(step, 0.f);
+	EXPECT_GE(lines, 3u);
+	NLMISC::CBitmap before;
+	ASSERT_TRUE(f.frame(before));
+	SViewportOptions options = f.Core.options();
+	options.Grid = true;
+	f.Core.setOptions(options);
+	ASSERT_TRUE(f.frame(frame));
+	savePicture(frame, QString("scene_grid_%1.png").arg(viewportDriverName(driver)));
+	// points on grid lines, in front of the balls (toward the camera) and beside them
+	int differing = 0, probed = 0;
+	for (int k = -(int)(lines / 2); k <= (int)(lines / 2); ++k)
+	{
+		for (float t = -half; t <= half; t += step * 0.5f)
+		{
+			const NLMISC::CVector world(centre.x + (float)k * step, centre.y + t, 0.f);
+			const QPoint p = f.pixelOf(world);
+			if (p.x() < 2 || p.y() < 2 || p.x() >= (int)s_Size - 2 || p.y() >= (int)s_Size - 2)
+				continue;
+			// not where a ball is drawn
+			if (!(before.getPixelColor(p.x(), p.y()) == f.Core.options().Background))
+				continue;
+			++probed;
+			bool near = false;
+			for (int dy = -1; dy <= 1 && !near; ++dy)
+				for (int dx = -1; dx <= 1 && !near; ++dx)
+					near = !(frame.getPixelColor(p.x() + dx, p.y() + dy) == f.Core.options().Background);
+			differing += near ? 1 : 0;
+		}
+	}
+	EXPECT_GT(probed, 10);
+	EXPECT_GT(differing, probed * 9 / 10) << "the pixels on the grid lines show them";
+	EXPECT_FALSE(f.Binding.pickPlace(2, 2, node, index, material)) << "the grid is not picked";
+	ASSERT_TRUE(f.Binding.pickPlace(leftCentre.x(), leftCentre.y(), node, index, material));
+	EXPECT_EQ(leftNode, node);
+	options.Grid = false;
+	f.Core.setOptions(options);
+	ASSERT_TRUE(f.frame(frame));
+	uint same = 0;
+	for (uint y = 0; y < s_Size; ++y)
+		for (uint x = 0; x < s_Size; ++x)
+			same += frame.getPixelColor(x, y) == before.getPixelColor(x, y) ? 1 : 0;
+	EXPECT_EQ(s_Size * s_Size, same) << "without the grid the view is as it was";
+#else
+	(void)driver;
+	GTEST_SKIP() << "the hidden native window of this test is made for Windows only";
+#endif
+}
+
 } // namespace
 
 TEST(CUTMtledScene, materialChangeChangesTheImageOpenGl)
@@ -372,6 +499,21 @@ TEST(CUTMtledScene, pickingOpenGl3)
 TEST(CUTMtledScene, pickingDirect3d)
 {
 	pickingReturnsTheMaterialUnderAPixel(ViewportDirect3d);
+}
+
+TEST(CUTMtledScene, nodesInTheViewOpenGl)
+{
+	nodesInTheView(ViewportOpenGl);
+}
+
+TEST(CUTMtledScene, nodesInTheViewOpenGl3)
+{
+	nodesInTheView(ViewportOpenGl3);
+}
+
+TEST(CUTMtledScene, nodesInTheViewDirect3d)
+{
+	nodesInTheView(ViewportDirect3d);
 }
 
 TEST(CUTMtledScene, previewTexturesWithoutADriver)

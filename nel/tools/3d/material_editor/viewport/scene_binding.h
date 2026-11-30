@@ -43,6 +43,8 @@
 
 #include <map>
 #include <memory>
+#include <set>
+#include <vector>
 
 class CViewportCore;
 
@@ -112,6 +114,15 @@ public:
 	/// The material drawn at a pixel of the view (device pixels, top row 0); 0 for the background, a
 	/// shape without a document material, or a view without a driver.
 	TMaterialId pick(int x, int y);
+	/// What is drawn at a pixel: the node (SPreviewNode::Id), its material index there and the document's
+	/// material of that index (0 when none); false for the background, a hidden node and a view without a
+	/// driver. A pick on a face of a Multi/Sub-Object node gives the node and the sub-material of the face.
+	bool pickPlace(int x, int y, quint32 &node, uint &index, TMaterialId &material);
+
+	/// Shows or hides a node: a hidden node's instance is not drawn and not picked, nothing is built again;
+	/// it stays hidden when it is built again or lightmapped, until another model is shown.
+	void setNodeVisible(quint32 node, bool visible);
+	bool isNodeVisible(quint32 node) const;
 	/// The material drawn at every pixel of the view, row by row from the top, from one drawing;
 	/// empty without a driver.
 	std::vector<TMaterialId> pickAll();
@@ -121,6 +132,11 @@ public:
 	/// Flashes a material for a moment (when the highlight is on).
 	void flash(TMaterialId id);
 	bool isFlashing() const { return m_Flash != 0; }
+	/// Flashes nodes for a moment, every material of them (when the highlight is on): the highlight of a
+	/// selection of nodes. A flash of a material or of other nodes ends it.
+	void flashNodes(const QVector<quint32> &nodes);
+	bool isFlashingNodes() const { return !m_FlashNodes.isEmpty(); }
+	const QVector<quint32> &flashedNodes() const { return m_FlashNodes; }
 
 	void setTextureSet(uint index);
 	uint textureSet() const { return m_TextureSet; }
@@ -178,11 +194,29 @@ private:
 		double End = 0.0;
 	};
 
+	/// What a colour of a pick frame stands for: a material index of a node.
+	struct SPickCode
+	{
+		quint32 Node = 0;
+		uint Index = 0;
+		TMaterialId Material = 0;
+	};
+	/// A material index of an instance a flash of nodes tints, and its material when the flash began.
+	struct SFlashPlace
+	{
+		uint32 Instance = 0;
+		uint Index = 0;
+		TMaterialId Material = 0;
+		NL3D::CMaterial Original;
+	};
+
 	void load();
 	void unload();
-	/// Draws the scene with one flat colour per material and reads it back; codes receives the
-	/// material of each colour (colour c is codes[c - 1]).
-	bool drawPickFrame(NLMISC::CBitmap &frame, std::vector<TMaterialId> &codes);
+	/// Draws the scene with one flat colour per material index of each node shown and reads it back; codes
+	/// receives what each colour stands for (colour c is codes[c - 1]).
+	bool drawPickFrame(NLMISC::CBitmap &frame, std::vector<SPickCode> &codes);
+	void applyVisibility(quint32 node);
+	void stopNodeFlash();
 	void addNode(const SPreviewNode &node);
 	void buildMaterial(TMaterialId id);
 	void assign(TMaterialId id, const NL3D::CMaterial &material);
@@ -221,6 +255,10 @@ private:
 	bool m_HighlightEnabled = true;
 	TMaterialId m_Flash = 0;
 	QElapsedTimer m_FlashClock;
+	QVector<quint32> m_FlashNodes;
+	std::vector<SFlashPlace> m_FlashPlaces;
+	QElapsedTimer m_NodeFlashClock;
+	std::set<quint32> m_HiddenNodes;
 
 	bool m_Playing = false;
 	QElapsedTimer m_PlayClock;

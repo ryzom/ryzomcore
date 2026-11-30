@@ -40,6 +40,7 @@
 #include <nel/3d/frustum.h>
 #include <nel/3d/nav_mouse_listener.h>
 #include <nel/3d/u_instance.h>
+#include <nel/3d/u_material.h>
 #include <nel/3d/u_point_light.h>
 
 #include <map>
@@ -133,6 +134,11 @@ public:
 	// --- view options
 	void setOptions(const SViewportOptions &options) { m_Options = options; }
 	const SViewportOptions &options() const { return m_Options; }
+	/// The grid of SViewportOptions::Grid, in the plane z = 0 and drawn after the scene (the scene hides it
+	/// where it is in front): a power of ten as the step that gives 10 to 100 cells across the scene, a
+	/// brighter line every ten steps and on the axes, around the scene's centre and one and a half scene
+	/// radius beyond it on each side; lines lines each way.
+	void gridLayout(float &step, NLMISC::CVector &centre, float &halfExtent, uint &lines) const;
 	/// The lights; they are set into the scene before each frame (nothing is rebuilt).
 	void setLighting(const SLighting &lighting);
 	const SLighting &lighting() const { return m_Lighting; }
@@ -180,6 +186,7 @@ private:
 	void updateLightingReport();
 	/// Tells the driver the size of a window it did not create.
 	void notifyDriverSize();
+	void drawGrid();
 
 	NL3D::UDriver *m_Driver;
 	NL3D::UScene *m_Scene;
@@ -211,6 +218,8 @@ private:
 	std::vector<NLMISC::CRGBA> m_LightGroupColors;
 	uint m_TextureSet;
 	double m_AnimationTime;
+	/// The material of the grid's lines (with the driver)
+	NL3D::UMaterial m_GridMaterial;
 };
 
 #endif // NL_MATERIAL_EDITOR_VIEWPORT_CORE_H
