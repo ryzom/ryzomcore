@@ -216,9 +216,11 @@ public:
 	// -----------------------------------------------------------------------------------------
 	// Assigning materials to nodes (undoable commands)
 
-	/// Whether a node (a primitive of it; -1: the node's material or all its primitives) can take a
-	/// material (NoNode: none): the document takes edits, the node takes materials, the material is one of
-	/// the document, and the backend can write it (IBackend::canAssignMaterial). reason says why not.
+	/// Whether a node (a primitive of it, its index in SSceneNode::Primitives from 0; -1: the node's material or
+	/// all its primitives) can take a material (NoNode: none): the document takes edits, the node takes
+	/// materials, the material is one of the document, and the backend can write it
+	/// (IBackend::canAssignMaterial). reason says why not. The reasons and the descriptions of the commands
+	/// count the primitives of a node from 1, as the window shows them.
 	bool canAssignMaterial(TSceneNodeId node, sint primitive, TNodeId material, QString *reason = nullptr) const;
 	/// Assigns a material (NoNode: none) to nodes as one command (a primitive of each when primitive is not
 	/// -1). A node read through assimp that shares a mesh with others changes them too (the material is a

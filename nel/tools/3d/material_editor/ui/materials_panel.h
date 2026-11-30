@@ -29,17 +29,18 @@
 #define NL_MATERIAL_EDITOR_MATERIALS_PANEL_H
 
 #include "ui/edit_interfaces.h"
+#include "ui/material_list_model.h"
 
 #include <QFrame>
 #include <QHash>
 #include <QListView>
 #include <QPair>
 #include <QPointer>
+#include <QSet>
 #include <QStyledItemDelegate>
 #include <QWidget>
 
 class CEditorSettings;
-class CMaterialListModel;
 class CSampleCache;
 class QAction;
 class QLabel;
@@ -136,8 +137,12 @@ public:
 	/// The materials shown; null empties the panel.
 	void setList(IMaterialList *list);
 	IMaterialList *list() const { return m_List; }
-	/// The sections made again (the uses of the materials changed: an assignment); the selection stays.
+	/// The sections made again; the selection stays.
 	void refresh() { rebuild(); }
+	/// The uses of the materials changed (an assignment, its undo): the sections are made again only when a material
+	/// moves between them or a group comes or goes; otherwise the grids stay (their tooltips ask the uses as they
+	/// are). True when the panel was made again.
+	bool refreshUses();
 	/// The window's actions on the toolbar of the panel.
 	void setActions(QAction *assign, QAction *remove);
 
@@ -159,9 +164,10 @@ public:
 	void setSectionOpen(TSection section, bool open);
 	/// The materials of a section, in its order (plain slots first, then each group).
 	QVector<TMaterialId> sectionMaterials(TSection section) const;
-	/// Every grid: the plain grid of each section, then the grid of each group.
+	/// Every grid: the plain grid of each section, then the grid of each group that was opened (a folded group makes its
+	/// grid when it is first opened).
 	QList<CSampleGridView *> grids() const;
-	/// The grids and rows that show a material.
+	/// The grids and rows that show a material (not the groups whose grid is not made yet).
 	QList<QPair<CSampleGridView *, int>> placesOf(quint64 id) const;
 	/// The frame of the group of a Multi/Sub-Object (in the section it is listed in); null when none.
 	QFrame *groupOf(quint64 multi) const;
@@ -186,8 +192,20 @@ private:
 	{
 		TMaterialId Multi = 0;
 		QFrame *Frame = nullptr;
+		QVBoxLayout *Layout = nullptr;
 		QToolButton *Fold = nullptr;
+		/// Made when the group is first open (ensureGrid).
 		CSampleGridView *Grid = nullptr;
+		QVector<CMaterialListModel::SSlot> Slots;
+	};
+	/// What the sections list: the plain materials and the groups of each.
+	struct SLayout
+	{
+		QVector<TMaterialId> PlainOn, MultisOn, PlainOthers, MultisOthers;
+		bool operator==(const SLayout &o) const
+		{
+			return PlainOn == o.PlainOn && MultisOn == o.MultisOn && PlainOthers == o.PlainOthers && MultisOthers == o.MultisOthers;
+		}
 	};
 	struct SSection
 	{
@@ -197,6 +215,8 @@ private:
 		CSampleGridView *Plain = nullptr;
 		QVector<SGroup> Groups;
 		QVector<TMaterialId> Materials;
+		/// The same, to look up (a file lists twenty thousand slots).
+		QSet<TMaterialId> Listed;
 	};
 
 	void rebuild();
@@ -205,7 +225,11 @@ private:
 	void fillSection(TSection section, const QVector<TMaterialId> &plain, const QVector<TMaterialId> &multis);
 	void onGridCurrent(CSampleGridView *grid, const QModelIndex &index);
 	void updateHeaders();
-	const SGroup *groupOfGrid(const CSampleGridView *grid) const;
+	SLayout computeLayout() const;
+	/// The grid of a group, made with the selection of the panel in it when it is not there yet.
+	CSampleGridView *ensureGrid(SGroup &group);
+	/// The samples of slots no grid shows yet, asked for after those shown.
+	void prefetch(const QVector<CMaterialListModel::SSlot> &slots_);
 
 	CEditorSettings *m_Settings;
 	QPointer<IMaterialList> m_List;
@@ -232,6 +256,10 @@ private:
 	/// The slots of all the groups of the file, counted when the panel is made: above FoldGroupsAbove every group
 	/// starts folded.
 	int m_GroupSlots = 0;
+	/// What the sections list since the last rebuild (refreshUses compares).
+	SLayout m_Layout;
+	/// The materials whose sample a rebuild asked for already (a material in many groups is asked once).
+	QSet<TMaterialId> m_Prefetched;
 };
 
 #endif // NL_MATERIAL_EDITOR_MATERIALS_PANEL_H

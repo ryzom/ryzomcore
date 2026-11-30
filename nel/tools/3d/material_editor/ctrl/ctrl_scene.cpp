@@ -538,7 +538,9 @@ void registerSceneMethods(CEditorCtrl &ctrl)
 	    "The node tree of a model (the shown one, or path): each node with its id (stable while the model stays loaded; a load of the same file gives "
 	    "the same ids), name, kind (mesh, patch, shape, light, camera, helper, bone, particles, target, xref, nel_object, plain, other), class as the "
 	    "file names it, parent, children, whether the file hides it, what the NeL export makes of it (flags and text), its material (a .max node) or "
-	    "the materials of its primitives (a model read through assimp), the shapes it builds, whether it takes a material and why not. Paged with "
+	    "the materials of its primitives (a model read through assimp: each with its index in the node, from 0, and file_mesh and file_primitive, the "
+	    "indices of the file itself; the window counts the primitives of a node from 1), the shapes it builds, whether it takes a material and why "
+	    "not. Paged with "
 	    "offset and limit, filtered by a name part, a kind or a parent; the top level, the selection and the current material come with it.",
 	    documentArgs(CSchema()
 	            .str("filter", "A part of the name (any case).", false, 256)
@@ -574,7 +576,10 @@ void registerSceneMethods(CEditorCtrl &ctrl)
 	            .integer("material", "The material id.", 0, 4294967295.0)
 	            .str("name", "The material by its name.", false, 1024)
 	            .boolean("none", "Take the material away.")
-	            .integer("primitive", "One primitive of each node (from 0).", 0, 100000)
+	            .integer("primitive",
+	                "One primitive of each node: its index in the node as scene.nodes gives it, from 0 (the window, the undo texts and the "
+	                "messages count the primitives from 1).",
+	                0, 100000)
 	            .boolean("check", "Only tell whether each node would take it.")),
 	    0, [c](CCtrlCall &call) { methodAssign(*c, call); });
 	addMethod(ctrl, "view.visibility",

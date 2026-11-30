@@ -533,8 +533,11 @@ void CSessionController::adopt(IEditorDocument *document)
 			activate(guarded);
 	});
 	connect(document, &IEditorDocument::storageChanged, this, [this, guarded]() {
-		if (guarded && guarded == m_Active)
-			updateStorage();
+		if (!guarded || guarded != m_Active)
+			return;
+		updateStorage();
+		// the tooltip of Save names the files a save writes
+		updateActions();
 	});
 	// what a save said, whoever saved (Save, the control endpoint), and its end at a revert
 	connect(document, &IEditorDocument::saveNotesChanged, this, [this, guarded]() {
@@ -823,9 +826,9 @@ void CSessionController::onCurrentMaterialChanged(TMaterialId id)
 void CSessionController::onAssignmentChanged()
 {
 	forgetAssignChecks();
-	// a material a node takes or leaves may move between the sections of the Materials panel
+	// a material a node takes or leaves may move between the sections of the Materials panel: made again only then
 	m_Selecting = true;
-	m_Window->materialsPanel()->refresh();
+	m_Window->materialsPanel()->refreshUses();
 	m_Selecting = false;
 	updateAssignActions();
 }
@@ -1204,8 +1207,11 @@ void CSessionController::updateActions()
 	else
 	{
 		save->setEnabled(m_Active->isDirty());
-		save->setToolTip(m_Active->isDirty() ? QString("Save the materials of %1").arg(fileNameOf(m_Active->path()))
-		                                     : QString("%1 has no unsaved edits").arg(fileNameOf(m_Active->path())));
+		// a glTF whose NeL data is in its sidecar: the assignments go into the model file
+		const QString targets = m_Active->storageState().Targets;
+		save->setToolTip((m_Active->isDirty() ? QString("Save the materials of %1").arg(fileNameOf(m_Active->path()))
+		                                      : QString("%1 has no unsaved edits").arg(fileNameOf(m_Active->path())))
+		    + (targets.isEmpty() ? QString() : QString("\n") + targets));
 	}
 	if (m_Active)
 	{
@@ -1399,7 +1405,7 @@ bool CSessionController::chooseTexture(QWidget *parent, const QString &title, co
 		    ? QString::fromUtf8(NLMISC::CPath::getApplicationDirectory("NeL").c_str()) + "cache/thumbnails/"
 		    : m_ThumbnailFolder;
 		m_Thumbnails.reset(new NLMTLUI::CThumbnailCache(cache, size));
-		connect(m_Thumbnails.get(), &NLMTLUI::CThumbnailCache::cacheError, m_Window, &CMainWindow::showError);
+		connect(m_Thumbnails.get(), &NLMTLUI::CThumbnailCache::cacheError, m_Window, [this](const QString &text) { m_Window->showError(text); });
 	}
 	CDialogSettings settings(m_Settings);
 	NLMTLUI::CTextureSelectDialog dialog(m_Thumbnails.get(), parent ? parent : m_Window);

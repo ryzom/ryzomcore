@@ -145,6 +145,11 @@ private:
 	/// What to know about the place (both places hold data and the sidecar wins, the data is moving);
 	/// empty when there is nothing to say.
 	QString storageNote() const;
+	/// What the note says of the place of the NeL data alone (a move, both places): storageNote adds the
+	/// assignments.
+	QString storagePlaceNote() const;
+	/// SMetadataStorage::Targets: the two files of a glTF whose NeL data is in the sidecar.
+	QString saveTargets() const;
 	/// Why a key is part of the mesh for parameters like these (canEditParam); empty when it is not.
 	QString meshSideReason(const NLMTL::CMaterialParams &params, const NLMTL::CParamKey &key) const;
 	/// The end of a reason of meshSideReason and canEditTrack: where the data comes from, what to do.

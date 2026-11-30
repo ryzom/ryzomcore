@@ -506,6 +506,134 @@ TEST(CUTMtledIntegration, theSamplesOfAFileFillThePanel)
 	EXPECT_TRUE(materials->placesOf(sub).first().first->isVisibleTo(materials));
 }
 
+namespace {
+
+const char *s_GridBuilding = "stuff/fyros/decors/constructions/fy_cn_sheriff.max";
+
+/// The grid on a file of the corpus in the window, as View > Grid shows it on the model framed: the points of the lines
+/// near the model that the model does not cover show the lines plainly, and the lines have faded into the background
+/// at the end of the grid.
+void theGridShowsOnACorpusFile(TViewportDriver driver, const char *file)
+{
+	CEditorFixture f(driver);
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	CViewportCore &core = f.window()->viewport()->core();
+	ASSERT_EQ(core.driverType(), driver);
+	f.window()->viewport()->frameAll();
+	f.window()->gridAction()->setChecked(false);
+	f.settle(100);
+	const QImage plain = f.frame();
+	f.window()->gridAction()->setChecked(true);
+	EXPECT_TRUE(f.window()->viewportOptions().Grid) << "the action is the option";
+	f.settle(100);
+	const QImage grid = f.frame();
+	ASSERT_EQ(plain.size(), grid.size());
+	saveReview(grid, QString("grid_%1_%2.png").arg(QFileInfo(file).baseName(), QString::fromLatin1(viewportDriverName(driver))));
+	const NLMISC::CRGBA back = f.window()->viewportOptions().Background;
+	const QColor background(back.R, back.G, back.B);
+	const auto alike = [](const QColor &a, const QColor &b, int tolerance) {
+		return std::abs(a.red() - b.red()) <= tolerance && std::abs(a.green() - b.green()) <= tolerance && std::abs(a.blue() - b.blue()) <= tolerance;
+	};
+	float step = 0.f, half = 0.f;
+	NLMISC::CVector centre;
+	uint lines = 0;
+	core.gridLayout(step, centre, half, lines);
+	core.updateFrustum();
+	const NLMISC::CMatrix view = core.navigation().getViewMatrix().inverted();
+	int probed = 0, shown = 0, edges = 0, faded = 0;
+	for (int k = -(int)(lines / 2); k <= (int)(lines / 2); ++k)
+	{
+		for (float t = -half; t <= half; t += step * 0.5f)
+		{
+			for (int direction = 0; direction < 2; ++direction)
+			{
+				const NLMISC::CVector world = direction == 0 ? NLMISC::CVector(centre.x + (float)k * step, centre.y + t, 0.f)
+				                                             : NLMISC::CVector(centre.x + t, centre.y + (float)k * step, 0.f);
+				const NLMISC::CVector local = view * world;
+				if (local.y <= core.frustum().Near)
+					continue;
+				const NLMISC::CVector p = core.frustum().project(local);
+				const int x = (int)(p.x * (float)grid.width()), y = (int)((1.f - p.y) * (float)grid.height());
+				if (x < 2 || y < 2 || x >= grid.width() - 2 || y >= grid.height() - 2)
+					continue;
+				// where the model covers the plane, nothing to see
+				if (!alike(plain.pixelColor(x, y), background, 0))
+					continue;
+				const float fade = core.gridFade((world - centre).norm());
+				bool line = false, faint = true;
+				for (int dy = -1; dy <= 1; ++dy)
+				{
+					for (int dx = -1; dx <= 1; ++dx)
+					{
+						const QColor c = grid.pixelColor(x + dx, y + dy);
+						line = line || !alike(c, background, 12);
+						faint = faint && alike(c, background, 6);
+					}
+				}
+				if (fade < 0.3f)
+				{
+					++probed;
+					shown += line ? 1 : 0;
+				}
+				else if (fade > 0.98f)
+				{
+					++edges;
+					faded += faint ? 1 : 0;
+				}
+			}
+		}
+	}
+	std::cout << "GRID " << viewportDriverName(driver) << " " << QFileInfo(file).fileName().toStdString() << ": step " << step << ", " << lines
+	          << " lines; " << shown << " of " << probed << " points near the model show a line, " << faded << " of " << edges << " at the end have faded"
+	          << std::endl;
+	EXPECT_GT(probed, 40) << "the view shows the grid around the model";
+	EXPECT_GT(shown, probed * 9 / 10) << "the lines near the model show plainly against the background";
+	EXPECT_GT(faded, edges * 9 / 10) << "the lines fade into the background at the end of the grid";
+}
+
+} // namespace
+
+TEST(CUTMtledIntegration, theGridShowsAroundABuildingOpenGl)
+{
+	CORPUS_OR_SKIP();
+	theGridShowsOnACorpusFile(ViewportOpenGl, s_GridBuilding);
+}
+
+TEST(CUTMtledIntegration, theGridShowsAroundABuildingOpenGl3)
+{
+	CORPUS_OR_SKIP();
+	theGridShowsOnACorpusFile(ViewportOpenGl3, s_GridBuilding);
+}
+
+TEST(CUTMtledIntegration, theGridShowsAroundABuildingDirect3d)
+{
+	CORPUS_OR_SKIP();
+	theGridShowsOnACorpusFile(ViewportDirect3d, s_GridBuilding);
+}
+
+TEST(CUTMtledIntegration, theGridShowsUnderACharacterOpenGl)
+{
+	CORPUS_OR_SKIP();
+	theGridShowsOnACorpusFile(ViewportOpenGl, NLMTLCORPUS::Character);
+}
+
+TEST(CUTMtledIntegration, theGridShowsUnderACharacterOpenGl3)
+{
+	CORPUS_OR_SKIP();
+	theGridShowsOnACorpusFile(ViewportOpenGl3, NLMTLCORPUS::Character);
+}
+
+TEST(CUTMtledIntegration, theGridShowsUnderACharacterDirect3d)
+{
+	CORPUS_OR_SKIP();
+	theGridShowsOnACorpusFile(ViewportDirect3d, NLMTLCORPUS::Character);
+}
+
 /// The same for the file of the graphics checkout with the most materials, read where it is.
 TEST(CUTMtledIntegration, timingsOfTheSamplesOfTheLargestFile)
 {
@@ -549,6 +677,33 @@ TEST(CUTMtledIntegration, timingsOfTheSamplesOfTheLargestFile)
 	EXPECT_TRUE(f.window()->findChild<QWidget *>("materialsPanel")->grab().toImage().save(dir + "/materials_panel_largest_file.png", "PNG"));
 	std::cout << "SAMPLE-TIMING " << QFileInfo(file).fileName().toStdString() << ": " << groups << " groups, all folded; the content is " << content->height()
 	          << " pixels high" << std::endl;
+	EXPECT_EQ(materials->grids().size(), 2) << "a folded group makes its grid when it is first opened";
+
+	// after an assignment that moves no material between the sections the panel stays as it is
+	QElapsedTimer timer;
+	timer.start();
+	EXPECT_FALSE(materials->refreshUses());
+	const qint64 uses = timer.elapsed();
+	// a group opened the first time makes its grid
+	TMaterialId firstMulti = 0;
+	for (NLMTLDOC::TNodeId id : doc->materialList())
+	{
+		if (materials->groupOf(id) == first)
+			firstMulti = id;
+	}
+	ASSERT_NE(firstMulti, 0u);
+	timer.restart();
+	materials->setGroupOpen(firstMulti, true);
+	QApplication::processEvents();
+	const qint64 opened = timer.elapsed();
+	EXPECT_EQ(materials->grids().size(), 3);
+	// a full rebuild, as at an open or a change of the list
+	timer.restart();
+	materials->refresh();
+	QApplication::processEvents();
+	const qint64 rebuilt = timer.elapsed();
+	std::cout << "SAMPLE-TIMING " << QFileInfo(file).fileName().toStdString() << ": after an assignment " << uses << " ms (nothing made again), a group opened "
+	          << opened << " ms, the panel made again " << rebuilt << " ms" << std::endl;
 }
 
 // ---------------------------------------------------------------------------------------------

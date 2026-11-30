@@ -329,8 +329,11 @@ struct SMetadataStorage
 	bool CanChoose;
 	QString Reason;
 	/// What to know about the place: both places hold data and the sidecar wins, the data moves on the
-	/// next save. Empty when there is nothing to say.
+	/// next save, a material assignment is written into the model file whatever the place. Empty when
+	/// there is nothing to say.
 	QString Note;
+	/// The files a save writes and what goes into each (the Save action's tooltip); empty when it is one file.
+	QString Targets;
 
 	SMetadataStorage()
 	    : Applies(false)

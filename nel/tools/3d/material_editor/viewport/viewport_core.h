@@ -38,10 +38,12 @@
 #include <nel/misc/smart_ptr.h>
 
 #include <nel/3d/frustum.h>
+#include <nel/3d/index_buffer.h>
 #include <nel/3d/nav_mouse_listener.h>
 #include <nel/3d/u_instance.h>
 #include <nel/3d/u_material.h>
 #include <nel/3d/u_point_light.h>
+#include <nel/3d/vertex_buffer.h>
 
 #include <map>
 #include <string>
@@ -136,11 +138,18 @@ public:
 	// --- view options
 	void setOptions(const SViewportOptions &options) { m_Options = options; }
 	const SViewportOptions &options() const { return m_Options; }
-	/// The grid of SViewportOptions::Grid, in the plane z = 0 and drawn after the scene (the scene hides it
-	/// where it is in front): a power of ten as the step that gives 10 to 100 cells across the scene, a
-	/// brighter line every ten steps and on the axes, around the scene's centre and one and a half scene
-	/// radius beyond it on each side; lines lines each way.
+	/// The grid of SViewportOptions::Grid, in the plane z = 0 and drawn after the opaque part of the scene (the
+	/// scene hides it where it is in front): a power of ten as the step that gives 10 to 100 cells across the
+	/// scene, a brighter line every ten steps and on the axes, around the scene's centre and one and a half scene
+	/// radius beyond it on each side; lines lines each way. The lines fade into the background from the scene's
+	/// radius to the end of the grid (gridFade).
 	void gridLayout(float &step, NLMISC::CVector &centre, float &halfExtent, uint &lines) const;
+	/// The colours of the lines on a background: lighter than a dark one, darker than a light one; a minor line,
+	/// a line every ten steps, an axis.
+	static void gridColours(const NLMISC::CRGBA &background, NLMISC::CRGBA &minor, NLMISC::CRGBA &major, NLMISC::CRGBA &axis);
+	/// How much a point of the grid at a distance from its centre has faded into the background: 0 within the
+	/// scene's radius, 1 at the end of the grid.
+	float gridFade(float distance) const;
 	/// The lights; they are set into the scene before each frame (nothing is rebuilt).
 	void setLighting(const SLighting &lighting);
 	const SLighting &lighting() const { return m_Lighting; }
@@ -222,6 +231,17 @@ private:
 	double m_AnimationTime;
 	/// The material of the grid's lines (with the driver)
 	NL3D::UMaterial m_GridMaterial;
+	/// The lines of the grid, a segment per step with the colours of their fade, made again when the layout or the
+	/// background changes (one draw for the whole grid).
+	NL3D::CVertexBuffer m_GridVertices;
+	NL3D::CIndexBuffer m_GridIndices;
+	uint32 m_GridSegments = 0;
+	float m_GridStep = 0.f;
+	float m_GridHalf = 0.f;
+	float m_GridRadius = 0.f;
+	NLMISC::CVector m_GridCentre;
+	NLMISC::CRGBA m_GridBackground;
+	void buildGrid();
 };
 
 #endif // NL_MATERIAL_EDITOR_VIEWPORT_CORE_H

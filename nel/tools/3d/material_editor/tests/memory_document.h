@@ -36,6 +36,7 @@
 #include <QHash>
 #include <QMap>
 #include <QPointer>
+#include <QSet>
 
 #include <functional>
 #include <memory>
@@ -295,6 +296,8 @@ private:
 	CMemoryScene *m_Scene;
 	QUndoStack *m_UndoStack;
 	QMap<quint32, NLMTLDOC::SSceneNode> m_SceneNodes;
+	/// The materials the nodes had when they were added: one no node has any more left them (isOnNode).
+	QSet<TMaterialId> m_FirstNodeMaterials;
 	std::vector<quint32> m_SceneTop;
 	QVector<TMaterialId> m_Held;
 	QMap<TMaterialId, QString> m_Holders;

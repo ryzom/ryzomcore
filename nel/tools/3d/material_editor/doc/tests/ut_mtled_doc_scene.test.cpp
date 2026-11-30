@@ -31,6 +31,8 @@
  * <http://www.gnu.org/licenses/>.
  */
 
+#include <QFile>
+#include <QFileInfo>
 #include <QUndoStack>
 
 #include <gtest/gtest.h>
@@ -295,9 +297,11 @@ TEST_F(CUTMtledDocScene, RefusalsAndSharedMeshes)
 	EXPECT_FALSE(m_Doc->canAssignMaterial(1, -1, 99, &error));
 	EXPECT_FALSE(m_Doc->canAssignMaterial(1, 0, CFakeBackend::NodeWood, &error));
 	EXPECT_FALSE(m_Doc->canAssignMaterial(CFakeBackend::SceneShareA, 2, CFakeBackend::NodeWood, &error));
+	EXPECT_TRUE(error.contains("there is no primitive 3 (they are counted from 1)")) << error.toStdString();
 	// a primitive of a shared mesh: both nodes take it, the command says so
 	ASSERT_TRUE(m_Doc->assignMaterial(std::vector<TSceneNodeId>(1, CFakeBackend::SceneShareA), CFakeBackend::NodeGlass, 1, &error)) << error.toStdString();
-	EXPECT_EQ("Assign 'Glass' to primitive 1 of 'shareA' (the mesh is shared: 'shareB' takes it too)", m_Doc->undoStack()->undoText().toStdString());
+	// the primitives counted from 1 in the text, as the window shows them
+	EXPECT_EQ("Assign 'Glass' to primitive 2 of 'shareA' (the mesh is shared: 'shareB' takes it too)", m_Doc->undoStack()->undoText().toStdString());
 	EXPECT_EQ((TNodeId)CFakeBackend::NodeGlass, m_Doc->sceneNode(CFakeBackend::SceneShareB)->Primitives[1].Material);
 	EXPECT_EQ((TNodeId)CFakeBackend::NodeWood, m_Doc->sceneNode(CFakeBackend::SceneShareB)->Primitives[0].Material);
 	// a whole node: every primitive
@@ -1231,7 +1235,7 @@ void assignAndSaveGltf(const char *fileName, bool binary)
 
 	// a primitive without a material takes Stone; the shared mesh takes Wood for both nodes
 	ASSERT_TRUE(doc->assignMaterial(std::vector<TSceneNodeId>(1, c), stone, 1, &error)) << error.toStdString();
-	EXPECT_EQ("Assign 'Stone' to primitive 1 of 'C'", doc->undoStack()->undoText().toStdString());
+	EXPECT_EQ("Assign 'Stone' to primitive 2 of 'C'", doc->undoStack()->undoText().toStdString());
 	ASSERT_TRUE(doc->assignMaterial(std::vector<TSceneNodeId>(1, a), wood, -1, &error)) << error.toStdString();
 	EXPECT_EQ("Assign 'Wood' to 'A' (the mesh is shared: 'B' takes it too)", doc->undoStack()->undoText().toStdString());
 	EXPECT_EQ("Wood", primitiveMaterials(*doc, b));
@@ -1373,6 +1377,95 @@ void rebuildAfterAssignedSave(const char *fileName, bool binary)
 TEST(CUTMtledDocSceneAssimp, GltfTreeAssignSave)
 {
 	assignAndSaveGltf("model.gltf", false);
+}
+
+/// A glTF whose NeL data is kept in its sidecar: an assignment is still written into the model file. The notes, the
+/// storage note and the save targets say so; a read-only model file refuses the assignment up front; both files are
+/// watched for changes on disk.
+TEST(CUTMtledDocSceneAssimp, GltfAssignmentsGoIntoTheModelFileWithTheDataInTheSidecar)
+{
+	CScratchProject project("doc_scene_gltf_two_files");
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	const bool preferred = preferredMetadataStorage();
+	setPreferredMetadataStorage(false);
+	const std::string path = project.write("model.gltf", sceneGltf());
+	CDocument *doc = session.open(QString::fromStdString(path), OpenBlocking);
+	setPreferredMetadataStorage(preferred);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	const QString model = QString::fromStdString(path), sidecar = doc->sidecarPath();
+	ASSERT_FALSE(doc->metadataStorage().InFile);
+	EXPECT_TRUE(doc->metadataStorage().Note.contains("Material assignments are always written into the model file 'model.gltf'"))
+	    << doc->metadataStorage().Note.toStdString();
+	EXPECT_TRUE(doc->metadataStorage().Targets.contains(QFileInfo(sidecar).fileName())) << doc->metadataStorage().Targets.toStdString();
+	EXPECT_TRUE(doc->metadataStorage().Targets.contains("material assignments into the model file 'model.gltf'"));
+	const TSceneNodeId a = nodeNamed(*doc, "A");
+	const TNodeId wood = materialNamed(*doc, "Wood");
+	ASSERT_NE(NoSceneNode, a);
+	ASSERT_NE(NoNode, wood);
+
+	// a read-only model file: refused up front, the sidecar writable or not
+	QString error;
+	const QFileDevice::Permissions permissions = QFile::permissions(model);
+	ASSERT_TRUE(QFile::setPermissions(model, QFileDevice::ReadOwner | QFileDevice::ReadUser | QFileDevice::ReadGroup | QFileDevice::ReadOther));
+	EXPECT_FALSE(doc->canAssignMaterial(a, -1, wood, &error));
+	EXPECT_TRUE(error.contains("'model.gltf' is read-only, and a material assignment is always written into the model file")) << error.toStdString();
+	EXPECT_FALSE(doc->assignMaterial(std::vector<TSceneNodeId>(1, a), wood, -1, &error));
+	EXPECT_EQ(0, doc->undoStack()->count());
+	ASSERT_TRUE(QFile::setPermissions(model, permissions));
+
+	// an assignment alone: the model file is written, the sidecar is not, and the note says so
+	ASSERT_TRUE(doc->assignMaterial(std::vector<TSceneNodeId>(1, a), wood, -1, &error)) << error.toStdString();
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	EXPECT_FALSE(QFileInfo::exists(sidecar));
+	ASSERT_FALSE(doc->saveNotes().isEmpty());
+	EXPECT_TRUE(doc->saveNotes().join(" ").contains("into the model file 'model.gltf'")) << doc->saveNotes().join(" | ").toStdString();
+	EXPECT_FALSE(doc->changedOnDisk()) << "the stamp of the model file follows the save";
+
+	// an edit and an assignment (Wood to the primitive of C without a material; Stone is on no primitive of the saved
+	// file now): both files, named in the notes
+	ASSERT_TRUE(doc->setParam(wood, CParamKey(P_pSelfIllumAmount), CParamValue::fromFloat(0.25f)));
+	ASSERT_TRUE(doc->assignMaterial(std::vector<TSceneNodeId>(1, nodeNamed(*doc, "C")), wood, 1, &error)) << error.toStdString();
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	EXPECT_TRUE(QFileInfo::exists(sidecar));
+	const QString notes = doc->saveNotes().join(" ");
+	EXPECT_TRUE(notes.contains("'model.gltf'") && notes.contains(QString("'%1'").arg(QFileInfo(sidecar).fileName()))) << notes.toStdString();
+	EXPECT_FALSE(doc->changedOnDisk()) << "the stamps of both files follow the save";
+	// another program writes either file: the next save sees it
+	{
+		QFile out(sidecar);
+		ASSERT_TRUE(out.open(QIODevice::Append));
+		out.write(" ");
+	}
+	QString what;
+	EXPECT_TRUE(doc->changedOnDisk(&what));
+	EXPECT_TRUE(what.contains(QFileInfo(sidecar).fileName())) << what.toStdString();
+
+	session.close(doc);
+
+	// an edit and an assignment made while the file could be written, saved once it is read-only: refused at the save,
+	// nothing written (the model file is written first, the sidecar after it)
+	const std::string secondPath = project.write("second.gltf", sceneGltf());
+	const QString second = QString::fromStdString(secondPath);
+	CSession again;
+	ASSERT_TRUE(project.initSession(again));
+	setPreferredMetadataStorage(false);
+	doc = again.open(second, OpenBlocking);
+	setPreferredMetadataStorage(preferred);
+	ASSERT_TRUE(doc && doc->isLoaded());
+	ASSERT_FALSE(doc->metadataStorage().InFile);
+	ASSERT_TRUE(doc->setParam(materialNamed(*doc, "Wood"), CParamKey(P_pSelfIllumAmount), CParamValue::fromFloat(0.5f)));
+	ASSERT_TRUE(doc->assignMaterial(std::vector<TSceneNodeId>(1, nodeNamed(*doc, "A")), materialNamed(*doc, "Wood"), -1, &error)) << error.toStdString();
+	ASSERT_EQ(2, doc->undoStack()->count()) << "the edit and the assignment";
+	const QString secondSidecar = doc->sidecarPath();
+	const std::string modelBefore = fileText(secondPath);
+	ASSERT_TRUE(QFile::setPermissions(second, QFileDevice::ReadOwner | QFileDevice::ReadUser | QFileDevice::ReadGroup | QFileDevice::ReadOther));
+	EXPECT_EQ(SaveFailed, doc->save(SaveIfUnchangedOnDisk, &error));
+	EXPECT_TRUE(error.contains("read-only")) << error.toStdString();
+	EXPECT_FALSE(QFileInfo::exists(secondSidecar)) << "the model file is written first: the sidecar waits for it";
+	EXPECT_TRUE(fileText(secondPath) == modelBefore);
+	ASSERT_TRUE(QFile::setPermissions(second, permissions));
+	again.close(doc);
 }
 
 TEST(CUTMtledDocSceneAssimp, GlbAssignSave)

@@ -188,7 +188,8 @@ void theGridIsUnderABlendedSurface(TViewportDriver driver)
 	ASSERT_TRUE(f.frame(grid));
 	savePicture(grid, QString("grid_under_glass_%1.png").arg(QString::fromLatin1(viewportDriverName(driver))));
 	const NLMISC::CRGBA background = options.Background;
-	const NLMISC::CRGBA lines[] = { NLMISC::CRGBA(64, 66, 72), NLMISC::CRGBA(100, 102, 110), NLMISC::CRGBA(150, 152, 160) };
+	NLMISC::CRGBA lines[3];
+	CViewportCore::gridColours(background, lines[0], lines[1], lines[2]);
 	int inside = 0, insideLineColour = 0, outsideLineColour = 0;
 	for (uint32 y = 0; y < s_Size; ++y)
 	{
@@ -476,13 +477,16 @@ void nodesInTheView(TViewportDriver driver)
 	f.Core.setOptions(options);
 	ASSERT_TRUE(f.frame(frame));
 	savePicture(frame, QString("scene_grid_%1.png").arg(viewportDriverName(driver)));
-	// points on grid lines, in front of the balls (toward the camera) and beside them
+	// points on grid lines, in front of the balls (toward the camera) and beside them, where the lines have not
+	// faded much into the background
 	int differing = 0, probed = 0;
 	for (int k = -(int)(lines / 2); k <= (int)(lines / 2); ++k)
 	{
 		for (float t = -half; t <= half; t += step * 0.5f)
 		{
 			const NLMISC::CVector world(centre.x + (float)k * step, centre.y + t, 0.f);
+			if (f.Core.gridFade((world - centre).norm()) > 0.5f)
+				continue;
 			const QPoint p = f.pixelOf(world);
 			if (p.x() < 2 || p.y() < 2 || p.x() >= (int)s_Size - 2 || p.y() >= (int)s_Size - 2)
 				continue;

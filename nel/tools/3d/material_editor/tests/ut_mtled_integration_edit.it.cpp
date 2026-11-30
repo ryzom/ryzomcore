@@ -1170,8 +1170,17 @@ TEST(CUTMtledIntegration, theNelDataSelectorOfTheMaterialPanel)
 	QFile file(gltf);
 	ASSERT_TRUE(file.open(QIODevice::ReadOnly));
 	EXPECT_TRUE(file.readAll().contains("nel_material_script"));
+	file.close();
 	EXPECT_FALSE(QFileInfo::exists(f.Project.file("props/quads.nel.gltf")));
-	EXPECT_FALSE(panel->storageNote()->isVisibleTo(panel)) << panel->storageNote()->text().toStdString();
+	// the move is done: the note says only where an assignment goes, the save writes one file
+	EXPECT_EQ(panel->storageNote()->text(), QString("Material assignments are always written into the model file 'quads.gltf'."));
+	EXPECT_FALSE(f.window()->saveAction()->toolTip().contains("sidecar")) << f.window()->saveAction()->toolTip().toStdString();
+	// back to the sidecar: Save names both files
+	selector->setCurrentIndex(1);
+	emit selector->activated(1);
+	ASSERT_TRUE(f.controller()->saveActive(error)) << error.toStdString();
+	EXPECT_TRUE(f.window()->saveAction()->toolTip().contains("into the sidecar 'quads.nel.gltf' and the material assignments into the model file 'quads.gltf'"))
+	    << f.window()->saveAction()->toolTip().toStdString();
 
 	// an OBJ keeps its data in the sidecar: the selector is shown disabled, with the reason
 	OPEN_OR_FAIL(f, "props/crate.obj");

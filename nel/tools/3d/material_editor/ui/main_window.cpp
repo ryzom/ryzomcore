@@ -318,7 +318,10 @@ void CMainWindow::createActions()
 	m_GridAction->setCheckable(true);
 	m_GridAction->setShortcut(QKeySequence(Qt::Key_G));
 	m_GridAction->setToolTip("The grid in the plane z = 0 (G in the view)");
-	connect(m_GridAction, &QAction::triggered, this, [this](bool on) {
+	// the state of the action is the option: a click, a key, setChecked (the endpoint, a test) all show or hide the grid
+	connect(m_GridAction, &QAction::toggled, this, [this](bool on) {
+		if (on == m_ViewportOptions.Grid)
+			return;
 		SViewportOptions options = m_ViewportOptions;
 		options.Grid = on;
 		applyViewportOptions(options);
@@ -543,9 +546,10 @@ QList<QLabel *> CMainWindow::startRecentRows() const
 void CMainWindow::setStartPage(const QString &title, const QString &file, const QString &message)
 {
 	m_StartTitle->setText(title);
-	const QString path = file.isEmpty() ? QString() : QDir::toNativeSeparators(file);
+	// the path as the window shows paths (shownPath), elided in the middle; whole in the tooltip
+	const QString path = file.isEmpty() ? QString() : shownPath(file);
 	setFormat(m_StartPath, [path](const QFontMetrics &metrics, int width) { return metrics.elidedText(path, Qt::ElideMiddle, width); });
-	m_StartPath->setToolTip(path);
+	m_StartPath->setToolTip(file.isEmpty() ? QString() : QDir::toNativeSeparators(CProject::normalisePath(file)));
 	m_StartPath->setVisible(!path.isEmpty());
 	m_StartMessage = message;
 	setFormat(m_StartText, [message, file](const QFontMetrics &metrics, int width) { return startMessageHtml(message, file, metrics, width); });
@@ -880,15 +884,26 @@ QString CMainWindow::openFilter()
 
 QString CMainWindow::openDialogFolder() const
 {
+	const CProject::SFileSystem fileSystem = m_FileSystem.IsDirectory ? m_FileSystem : CProject::realFileSystem();
 	const QString scene = m_Controller ? m_Controller->scenePath() : QString();
-	if (!scene.isEmpty() && QFileInfo(QFileInfo(scene).absolutePath()).isDir())
+	if (!scene.isEmpty() && fileSystem.IsDirectory(QFileInfo(scene).absolutePath()))
 		return QFileInfo(scene).absolutePath();
 	const QString last = m_Settings->openFolder();
-	if (!last.isEmpty() && QFileInfo(last).isDir())
+	if (!last.isEmpty() && fileSystem.IsDirectory(last))
 		return last;
 	if (m_Project.isValid())
 		return m_Project.graphics();
-	return QDir::currentPath();
+	// the project of the current folder (the editor started from a folder of the project, its tools for one), as a
+	// file finds its project
+	const QString current = CProject::normalisePath(fileSystem.CurrentDirectory);
+	const QString root = CProject::findRoot(current, fileSystem);
+	if (!root.isEmpty())
+	{
+		const QString graphics = CProject::graphicsOfRoot(root);
+		if (fileSystem.IsDirectory(graphics))
+			return graphics;
+	}
+	return current;
 }
 
 void CMainWindow::showOpenDialog()
@@ -928,15 +943,29 @@ bool CMainWindow::openFile(const QString &path, QString &error)
 	{
 		if (!error.isEmpty())
 		{
-			showError(error);
+			// the status line names the file as the window shows it (whole in the start page's tooltip)
+			QString shown = error;
+			shown.replace(QDir::toNativeSeparators(absolute), shownPath(absolute), Qt::CaseInsensitive);
+			showError(error, shown);
 			// the start page says it too when no scene is shown
 			if (!m_Controller->activeDocument())
 				setStartPage(QString("%1 is not opened").arg(QFileInfo(absolute).fileName()), absolute, error);
 		}
 		return false;
 	}
-	showHint(QString("Opening %1...").arg(QDir::toNativeSeparators(absolute)));
+	showHint(QString("Opening %1...").arg(shownPath(absolute)));
 	return true;
+}
+
+QString CMainWindow::shownPath(const QString &file) const
+{
+	// in the project: from its graphics folder or its root; else from the current folder when the file lies in it
+	if (m_Project.isValid() && !m_Project.relativePath(file).isNull())
+		return m_Project.displayPath(file);
+	const QString fromCurrent = CProject::relativeTo(QDir::currentPath(), file);
+	if (!fromCurrent.isEmpty())
+		return QDir::toNativeSeparators(fromCurrent);
+	return QDir::toNativeSeparators(CProject::normalisePath(file));
 }
 
 void CMainWindow::addRecentFile(const QString &path)
@@ -1302,11 +1331,11 @@ void CMainWindow::showHint(const QString &text, int timeout)
 	statusBar()->showMessage(text, timeout);
 }
 
-void CMainWindow::showError(const QString &text)
+void CMainWindow::showError(const QString &text, const QString &shown)
 {
-	m_ErrorText = text;
+	m_ErrorText = shown.isEmpty() ? text : shown;
 	nlwarning("Material editor: %s", text.toUtf8().constData());
-	const QString firstLine = text.section('\n', 0, 0);
+	const QString firstLine = m_ErrorText.section('\n', 0, 0);
 	m_ErrorLabel->setText(m_ErrorLabel->fontMetrics().elidedText(firstLine, Qt::ElideRight, 600));
 	m_ErrorLabel->setToolTip(text);
 	m_ErrorIcon->show();

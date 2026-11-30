@@ -639,6 +639,49 @@ TEST(CUTMtledReviewGuide, assignmentByADrop)
 	save(f.window()->grabWindow(), "scene_after_drop.png");
 }
 
+/// The context menu of the Scene panel on a node of a building: Assign and Remove Material, Frame Selection, the switches
+/// of the view, folding. The menu is a window of its own: it is drawn over the picture of the window where it opened.
+TEST(CUTMtledReviewGuide, scenePanelContextMenu)
+{
+	CEditorFixture f;
+	GUIDE_SETUP(f, s_ContinentBuilding);
+	f.window()->resize(1280, 800);
+	f.settle(200);
+	const quint32 node = meshWithMaterial(f);
+	ASSERT_NE(node, 0u);
+	f.controller()->selectNodes(std::vector<quint32>(1, node));
+	f.settle(100);
+	CScenePanel *panel = f.window()->scenePanel();
+	QTreeView *view = panel->view();
+	const QModelIndex row = panel->model()->indexOfNode(node);
+	view->scrollTo(row);
+	const QPoint at = view->visualRect(row).center();
+	QImage picture;
+	QStringList entries;
+	// while the menu runs its own loop: the window, the menu over it, then the menu closed
+	QTimer::singleShot(300, [&]() {
+		QWidget *popup = QApplication::activePopupWidget();
+		QMenu *menu = qobject_cast<QMenu *>(popup);
+		if (!menu)
+			return;
+		for (QAction *action : menu->actions())
+		{
+			if (!action->isSeparator())
+				entries << action->text();
+		}
+		picture = f.window()->grabWindow();
+		QPainter painter(&picture);
+		painter.drawImage(f.window()->mapFromGlobal(menu->pos()), menu->grab().toImage());
+		painter.end();
+		menu->close();
+	});
+	emit view->customContextMenuRequested(at);
+	ASSERT_FALSE(picture.isNull()) << "the context menu did not open";
+	EXPECT_TRUE(entries.filter("Assign").size() == 1) << entries.join(" | ").toStdString();
+	EXPECT_TRUE(entries.contains("Frame &Selection")) << entries.join(" | ").toStdString();
+	save(picture, "scene_panel_context_menu.png");
+}
+
 /// A character: its bones folded under their helpers, its meshes shown.
 TEST(CUTMtledReviewGuide, characterWithItsBones)
 {
@@ -694,18 +737,30 @@ TEST(CUTMtledReviewGuide, emptyWindowAndAFileInNoProject)
 	f.window()->resize(1280, 800);
 	f.settle(200);
 	save(f.window()->grabWindow(), "empty_window.png");
-	// a model in a folder above which no folder holds '.nel': beside the project of the scratch folder (which lies in
-	// the build tree; a build tree in a project root would give that project)
-	const QString loose = f.Project.scratch().filePath("loose");
-	QDir().mkpath(loose);
-	QFile file(loose + "/barrel.obj");
+	// a model in a folder 'models' at the top of the scratch tree, above which no folder holds '.nel' (the scratch tree
+	// lies in the build tree; a build tree in a project root would give that project). The editor runs from the top of the
+	// scratch tree: the window names the file from there, as a user who started it in that folder sees it
+	const QString models = f.Project.scratch().filePath("models");
+	QDir().mkpath(models);
+	QFile file(models + "/barrel.obj");
 	ASSERT_TRUE(file.open(QIODevice::WriteOnly));
 	file.write("o Barrel\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
 	file.close();
-	if (!CProject::findRoot(loose).isEmpty())
-		GTEST_SKIP() << "a folder above the build tree holds '.nel': " << CProject::findRoot(loose).toStdString();
-	EXPECT_FALSE(f.openFile(loose + "/barrel.obj", error));
+	if (!CProject::findRoot(models).isEmpty())
+		GTEST_SKIP() << "a folder above the build tree holds '.nel': " << CProject::findRoot(models).toStdString();
+	// the current folder of the process back as it was, whatever the end of the test
+	struct SCurrentFolder
+	{
+		const QString Before = QDir::currentPath();
+		~SCurrentFolder() { QDir::setCurrent(Before); }
+	} restore;
+	ASSERT_TRUE(QDir::setCurrent(f.Project.scratch().path()));
+	EXPECT_FALSE(f.openFile(models + "/barrel.obj", error));
 	EXPECT_TRUE(error.contains("is in no project")) << error.toStdString();
+	EXPECT_EQ(f.window()->startPath()->text(), QDir::toNativeSeparators("models/barrel.obj"));
+	EXPECT_EQ(f.window()->startPath()->toolTip(), QDir::toNativeSeparators(CProject::normalisePath(models + "/barrel.obj")));
+	EXPECT_TRUE(f.window()->errorText().contains(QString("'%1' is in no project").arg(QDir::toNativeSeparators("models/barrel.obj"))))
+	    << f.window()->errorText().toStdString();
 	f.settle(100);
 	save(f.window()->grabWindow(), "file_in_no_project.png");
 }
