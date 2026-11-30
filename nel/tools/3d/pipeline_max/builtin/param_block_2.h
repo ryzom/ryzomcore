@@ -237,9 +237,17 @@ public:
 	//@}
 
 	//! \name In-place modify (rewrites the owning record's payload bytes; returns false on a
-	//! type mismatch or an unsupported/absent parameter). The chunk stays byte-exact for every
-	//! unmodified parameter.
+	//! type mismatch or an unsupported/absent parameter, and when canWrite refuses). The chunk stays
+	//! byte-exact for every unmodified parameter.
 	//@{
+	/// Whether the record of a parameter can be written: the scene is of a version whose layouts the
+	/// edits were checked on (CSceneClass::layoutVersionKnown), and the record is in the form its setter
+	/// writes, so an edit changes the value and nothing the reader passed over: a value of exactly its
+	/// size after the record header (4 bytes, 12 for a colour or point); a string as { u32 length with
+	/// the terminator, the characters without NUL, one NUL } or the null form { 0xffffffff }, and nothing
+	/// after either; a tab read to the end of its record, each string element in the same form. False
+	/// with the reason, which names the parameter and the block, otherwise.
+	bool canWrite(uint16 id, std::string &why) const;
 	bool setFloat(uint16 id, float v);
 	bool setInt(uint16 id, sint32 v);
 	bool setBool(uint16 id, bool v);
@@ -253,7 +261,8 @@ public:
 	/// shrinks; its header bytes are kept.
 	bool setString(uint16 id, const std::string &utf8, std::string &err);
 	/// Write the stored bytes as getString returned them (and the null form when \a null), for
-	/// restoring a value read from the same file. Refuses an embedded NUL.
+	/// restoring a value read from the same file. Refuses an embedded NUL, and a record canWrite
+	/// refuses.
 	bool setStringRaw(uint16 id, const std::string &bytes, bool null, std::string &err);
 	/// True when the string decodes as 7-bit ASCII (the only 8-bit content that has the same
 	/// meaning in every code page); out receives it as UTF-8. False (out empty) otherwise.
@@ -289,6 +298,10 @@ private:
 	SParam *findParamMutable(uint16 id);
 	SParam *findTabElement(uint16 id, uint index, uint elemSize);
 	bool writeStringPayload(SParam &p, const std::string &bytes, bool null);
+	/// The record form canWrite requires, for a parameter of this block
+	bool recordCanonical(const SParam &p, std::string &why) const;
+	/// "parameter <id> (type 0x..) of block <id>", for the reasons
+	std::string paramLabel(const SParam &p) const;
 
 	bool m_HasHeader;
 	uint32 m_ScriptVersion;

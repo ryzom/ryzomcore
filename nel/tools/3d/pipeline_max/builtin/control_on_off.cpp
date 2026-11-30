@@ -211,6 +211,7 @@ bool COnOffController::stateAt(sint32 tick) const
 
 bool COnOffController::setInitialState(bool state, std::string &err)
 {
+	if (!layoutVersionKnown(err)) return false;
 	if (!m_Valid)
 	{
 		err = m_LayoutError;
@@ -222,6 +223,7 @@ bool COnOffController::setInitialState(bool state, std::string &err)
 
 bool COnOffController::setStateAt0(bool state, std::string &err)
 {
+	if (!layoutVersionKnown(err)) return false;
 	if (!m_Valid)
 	{
 		err = m_LayoutError;
@@ -233,6 +235,7 @@ bool COnOffController::setStateAt0(bool state, std::string &err)
 
 bool COnOffController::setToggleTimes(const std::vector<sint32> &times, std::string &err)
 {
+	if (!layoutVersionKnown(err)) return false;
 	if (!m_Valid)
 	{
 		err = m_LayoutError;
@@ -247,6 +250,7 @@ bool COnOffController::setToggleTimes(const std::vector<sint32> &times, std::str
 
 bool COnOffController::setToggleKeys(const std::vector<sint32> &times, const std::vector<uint32> &flags, std::string &err)
 {
+	if (!layoutVersionKnown(err)) return false;
 	if (!m_Valid)
 	{
 		err = m_LayoutError;

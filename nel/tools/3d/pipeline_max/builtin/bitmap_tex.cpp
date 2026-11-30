@@ -217,7 +217,7 @@ bool CBitmapTex::canSetCropValue(TCrop c, std::string &why) const
 {
 	CParamBlock2 *pb2 = paramsBlock();
 	const CParamBlock2::SParam *p = pb2 ? pb2->findParam((uint16)c) : nullptr;
-	if (p && !p->IsTab && p->HasConstant && CParamBlock2::typeIsFloat(p->Type)) return true;
+	if (p && !p->IsTab && p->HasConstant && CParamBlock2::typeIsFloat(p->Type)) return pb2->canWrite((uint16)c, why);
 	why = "the crop value is not stored as a constant float";
 	return false;
 }
@@ -232,7 +232,7 @@ bool CBitmapTex::canSetCropApply(std::string &why) const
 {
 	CParamBlock2 *pb2 = paramsBlock();
 	const CParamBlock2::SParam *p = pb2 ? pb2->findParam(PMB_BMTEX_APPLY_PARAM) : nullptr;
-	if (p && !p->IsTab && p->HasConstant && (CParamBlock2::typeIsBool(p->Type) || CParamBlock2::typeIsInt(p->Type))) return true;
+	if (p && !p->IsTab && p->HasConstant && (CParamBlock2::typeIsBool(p->Type) || CParamBlock2::typeIsInt(p->Type))) return pb2->canWrite(PMB_BMTEX_APPLY_PARAM, why);
 	why = "the crop's apply flag is not stored as a constant";
 	return false;
 }
@@ -332,18 +332,39 @@ bool CBitmapTex::legacyFileName(std::string &bytes) const
 bool CBitmapTex::canSetPath(const std::string &utf8, std::string &why) const
 {
 	if (pathLayout(why) != PathInline) return false;
+	// The stored path in the form the edit writes: UTF-16 code units without a NUL, which give the
+	// same units back through UTF-8 (the reader drops trailing NULs, which the edit would not keep)
+	const std::vector<uint8> &stored = pathChunk()->Value;
+	ucstring units;
+	units.resize(stored.size() / 2);
+	for (ucstring::size_type i = 0; i < units.size(); ++i)
+		units[i] = (ucchar)(stored[i * 2] | (stored[i * 2 + 1] << 8));
+	for (ucstring::size_type i = 0; i < units.size(); ++i)
+	{
+		if (units[i] == 0)
+		{
+			why = NLMISC::toString("the stored path has a NUL at character %u of %u; the edit would not write it back in the form it was read", (uint32)i, (uint32)units.size());
+			return false;
+		}
+	}
+	if (NLMISC::CUtfStringView(NLMISC::CUtfStringView(units).toUtf8()).toUtf16() != units)
+	{
+		why = "the stored path is not valid UTF-16 (an unpaired surrogate); the edit would not write it back in the form it was read";
+		return false;
+	}
 	ucstring us;
 	if (!utf8ToUtf16(utf8, us, why)) return false;
-	if (isAscii(utf8)) return true;
 	// The legacy file name parameter follows a path it held, and holds 8-bit text only
 	std::string oldPath, err;
 	path(oldPath, err);
 	const CParamBlock2::SParam *p16 = paramsBlock()->findParam(PMB_BMTEX_FILENAME_PARAM);
-	if (p16 && !p16->IsTab && p16->HasConstant && !p16->StringNull && !p16->S.empty() && NLMISC::nlstricmp(p16->S, oldPath) == 0)
+	const bool follows = p16 && !p16->IsTab && p16->HasConstant && !p16->StringNull && !p16->S.empty() && NLMISC::nlstricmp(p16->S, oldPath) == 0;
+	if (follows && !isAscii(utf8))
 	{
 		why = "the path has characters outside 7-bit ASCII, which the legacy file name parameter (8-bit text of an unrecorded code page) that follows the path cannot hold";
 		return false;
 	}
+	if (follows && !paramsBlock()->canWrite(PMB_BMTEX_FILENAME_PARAM, why)) return false;
 	return true;
 }
 

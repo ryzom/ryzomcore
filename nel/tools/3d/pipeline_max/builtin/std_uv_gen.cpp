@@ -139,6 +139,7 @@ bool CStdUVGen::wrapV() const
 
 bool CStdUVGen::canSetWrap(std::string &why) const
 {
+	if (!layoutVersionKnown(why)) return false;
 	if (m_Flags) return true;
 	why = "the placement stores no flags chunk (0x9002)";
 	return false;
@@ -163,6 +164,7 @@ bool CStdUVGen::mapChannel(sint32 &out) const
 
 bool CStdUVGen::canSetMapChannel(sint32 channel, std::string &why) const
 {
+	if (!layoutVersionKnown(why)) return false;
 	if (!m_Channel)
 	{
 		why = "the placement stores no map channel chunk (0x900b)";
@@ -220,7 +222,7 @@ bool CStdUVGen::canSetValue(TCoord c, std::string &why) const
 		why = "the placement does not store the value as a constant float (adding it is a structural edit)";
 		return false;
 	}
-	return true;
+	return paramBlock()->canWrite((sint32)c, why);
 }
 
 bool CStdUVGen::setValue(TCoord c, float v, std::string &err)
@@ -242,6 +244,7 @@ CStdUVGen::TCoord CStdUVGen::animatableCoord(uint i)
 
 bool CStdUVGen::canSetKeys(TCoord c, const std::vector<sint32> &times, bool hasRange, sint32 rangeBegin, sint32 rangeEnd, std::string &why) const
 {
+	if (!layoutVersionKnown(why)) return false;
 	CReferenceMaker *ctrl = controller(c);
 	CControlFloatLinear *lin = dynamic_cast<CControlFloatLinear *>(ctrl);
 	if (!ctrl)
@@ -279,6 +282,7 @@ bool CStdUVGen::canSetKeys(TCoord c, const std::vector<sint32> &times, bool hasR
 
 bool CStdUVGen::setKeys(TCoord c, const std::vector<sint32> &times, const std::vector<float> &values, std::string &err)
 {
+	if (!layoutVersionKnown(err)) return false;
 	CControlFloatLinear *lin = dynamic_cast<CControlFloatLinear *>(controller(c));
 	if (!lin)
 	{

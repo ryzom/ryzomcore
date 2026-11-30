@@ -229,7 +229,7 @@ bool CStdMat2::canSetValue(TValue v, std::string &why) const
 		why = "it is stored with another type";
 		return false;
 	}
-	return true;
+	return pb2->canWrite(id, why);
 }
 
 bool CStdMat2::setBool(TValue v, bool value, std::string &err)

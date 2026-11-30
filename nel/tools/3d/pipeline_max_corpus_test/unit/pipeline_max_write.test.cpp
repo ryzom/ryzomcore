@@ -9,10 +9,11 @@
  * through the typed API, write the object back and compare with the bytes the edit must give.
  * The sample file tests (nel/samples/3d/cluster_viewer/max/street.max, a file of the Scene version
  * 0x2004, with names and null strings and no material of the edited kinds) save through
- * PIPELINE::MAX::CMaxDocument into a scratch folder with a non-ASCII name: the saves, and the name
- * and string edits on that version. The edits whose layouts differ between versions refuse files
- * other than 0x200e and 0x2012 (CSceneClass::layoutVersionKnown); they are covered by the corpus
- * tests (mtl_write_corpus.py, NEL_GRAPHICS_DIR), whose files are all of those versions.
+ * PIPELINE::MAX::CMaxDocument into a scratch folder with a non-ASCII name: the saves, with changes
+ * made to the raw bytes of a name, and the refusal of every typed edit on that version. The edits
+ * refuse files other than 0x200e and 0x2012 (CSceneClass::layoutVersionKnown); they are covered by
+ * the synthetic tests and by the corpus tests (mtl_write_corpus.py, NEL_GRAPHICS_DIR), whose files
+ * are all of those versions.
  */
 
 /*
@@ -61,6 +62,7 @@
 #include "../../pipeline_max/builtin/control_on_off.h"
 #include "../../pipeline_max/builtin/std_uv_gen.h"
 #include "../../pipeline_max/builtin/nel_mtl.h"
+#include "../../pipeline_max/builtin/storage/app_data.h"
 #include "../../pipeline_max/max_document.h"
 
 #ifdef NL_OS_WINDOWS
@@ -736,9 +738,21 @@ TEST(PipelineMaxWrite, MtlBaseNameRaw)
 	ASSERT_TRUE(m.nameBytes());
 	const TBytes stored = *m.nameBytes();
 	std::string err;
-	EXPECT_TRUE(m.setName("X", err));
-	EXPECT_TRUE(m.setNameRaw(stored, err));
+	// the reader drops the odd byte, which an edit would not write back
+	EXPECT_FALSE(m.setName("X", err));
+	EXPECT_NE(err.find("not whole UTF-16 characters"), std::string::npos) << err;
+	TBytes one = utf16("X");
+	EXPECT_TRUE(m.setNameRaw(one, err)) << err;
+	EXPECT_TRUE(m.setNameRaw(stored, err)) << err;
 	EXPECT_EQ(writeObject(m), bare);
+	// A NUL in the stored name, at its end or inside, is not written over either
+	TBytes trailing = utf16("Map");
+	put16(trailing, 0);
+	CMtlBase t(nullptr);
+	readObject(t, concat({ leaf(0x4001, trailing) }));
+	EXPECT_FALSE(t.setName("Map", err));
+	EXPECT_NE(err.find("has a NUL at character 3 of 4"), std::string::npos) << err;
+	EXPECT_EQ(writeObject(t), concat({ leaf(0x4001, trailing) }));
 }
 
 TEST(PipelineMaxWrite, ClassDirectoryKeysOnSuperclass)
@@ -775,6 +789,178 @@ TEST(PipelineMaxWrite, StorageIndexOfUnknownObjectThrows)
 	EXPECT_THROW(c.getOrCreateStorageIndex(&m), EStorage);
 	uint32 index;
 	EXPECT_FALSE(c.findStorageIndex(&m, index));
+}
+
+namespace {
+
+/// A block of one string record of this payload, read; the setters on it must refuse and change nothing
+void expectStringRefused(const TBytes &payload, const char *reason)
+{
+	SCOPED_TRACE(reason);
+	const TBytes bytes = concat({ pb2Header(0, 1), record(0, CParamBlock2::TYPE_STRING, 0x40, payload) });
+	CParamBlock2 pb(nullptr);
+	readObject(pb, bytes);
+	std::string err;
+	EXPECT_FALSE(pb.canWrite(0, err));
+	EXPECT_NE(err.find("parameter 0 (type 0x8) of block 0"), std::string::npos) << err;
+	EXPECT_NE(err.find(reason), std::string::npos) << err;
+	EXPECT_FALSE(pb.setString(0, "abc", err));
+	EXPECT_NE(err.find(reason), std::string::npos) << err;
+	EXPECT_FALSE(pb.setStringRaw(0, "abc", false, err));
+	EXPECT_EQ(writeObject(pb), bytes);
+}
+
+} /* anonymous namespace */
+
+TEST(PipelineMaxWrite, StringRecordsOfAnotherFormAreRefused)
+{
+	// The canonical form takes the edit
+	{
+		const TBytes bytes = concat({ pb2Header(0, 1), record(0, CParamBlock2::TYPE_STRING, 0x40, strPayload("abc")) });
+		CParamBlock2 pb(nullptr);
+		readObject(pb, bytes);
+		std::string err;
+		EXPECT_TRUE(pb.canWrite(0, err)) << err;
+		EXPECT_TRUE(pb.setString(0, "xyz", err)) << err;
+		EXPECT_EQ(writeObject(pb), concat({ pb2Header(0, 1), record(0, CParamBlock2::TYPE_STRING, 0x40, strPayload("xyz")) }));
+	}
+	TBytes after = strPayload("abc");
+	after.push_back(0x5a);
+	after.push_back(0x5b);
+	expectStringRefused(after, "the length of the string says 4 bytes and 6 follow it");
+	TBytes twoNuls;
+	put32(twoNuls, 5);
+	putStr(twoNuls, "abc");
+	twoNuls.push_back(0);
+	twoNuls.push_back(0);
+	expectStringRefused(twoNuls, "has a NUL at character 3 of 4");
+	TBytes longer;
+	put32(longer, 10);
+	putStr(longer, "abc");
+	longer.push_back(0);
+	expectStringRefused(longer, "the length of the string says 10 bytes and 4 follow it");
+	TBytes inside;
+	put32(inside, 5);
+	putStr(inside, "a");
+	inside.push_back(0);
+	putStr(inside, "bc");
+	inside.push_back(0);
+	expectStringRefused(inside, "has a NUL at character 1 of 4");
+	TBytes unterminated;
+	put32(unterminated, 3);
+	putStr(unterminated, "abc");
+	expectStringRefused(unterminated, "has no terminating NUL");
+	TBytes nullAndMore = nullStrPayload();
+	nullAndMore.push_back(0);
+	expectStringRefused(nullAndMore, "the null string is followed by 1 bytes");
+	TBytes cut;
+	put16(cut, 3);
+	expectStringRefused(cut, "the record ends inside the length of its string");
+}
+
+TEST(PipelineMaxWrite, ValueRecordsOfAnotherFormAreRefused)
+{
+	// a float record with bytes after its value, a colour record of 16 bytes
+	TBytes f;
+	putF(f, 1.0f);
+	put32(f, 7);
+	TBytes c;
+	for (int i = 0; i < 4; ++i) putF(c, 0.5f);
+	const TBytes bytes = concat({ pb2Header(0, 2), record(0, CParamBlock2::TYPE_FLOAT, 0x40, f), record(1, CParamBlock2::TYPE_RGBA, 0x40, c) });
+	CParamBlock2 pb(nullptr);
+	readObject(pb, bytes);
+	std::string err;
+	EXPECT_FALSE(pb.canWrite(0, err));
+	EXPECT_NE(err.find("holds 8 bytes after its header where its value takes 4"), std::string::npos) << err;
+	EXPECT_FALSE(pb.setFloat(0, 2.0f));
+	EXPECT_FALSE(pb.canWrite(1, err));
+	EXPECT_NE(err.find("holds 16 bytes after its header where its value takes 12"), std::string::npos) << err;
+	const float rgb[3] = { 1.f, 0.f, 0.f };
+	EXPECT_FALSE(pb.setColor(1, rgb));
+	EXPECT_EQ(writeObject(pb), bytes);
+
+	// the value leaf of an old ParamBlock entry of 8 bytes: the reader takes no value of it, the setters
+	// write none
+	TBytes f8;
+	putF(f8, 0.25f);
+	put32(f8, 0);
+	TBytes idx0;
+	put32(idx0, 0);
+	const TBytes old = concat({ leaf(0x0001, TBytes(4, 0)), leaf(0x0005, TBytes(2, 0)), cont(0x0002, { leaf(0x0003, idx0), leaf(0x0100, f8) }) });
+	CParamBlock opb(nullptr);
+	readObject(opb, old);
+	EXPECT_FALSE(opb.canWrite(0, err));
+	EXPECT_NE(err.find("entry 0 of the parameter block"), std::string::npos) << err;
+	EXPECT_FALSE(opb.setFloat(0, 0.5f));
+	EXPECT_EQ(writeObject(opb), old);
+}
+
+namespace {
+
+/// An AppData chunk stream of one script entry
+TBytes scriptAppData(uint32 subId, const TBytes &value)
+{
+	TBytes key;
+	put32(key, STORAGE::CAppData::ScriptClassId.a());
+	put32(key, STORAGE::CAppData::ScriptClassId.b());
+	put32(key, STORAGE::CAppData::ScriptSuperClassId);
+	put32(key, subId);
+	put32(key, (uint32)value.size());
+	TBytes one;
+	put32(one, 1);
+	return concat({ leaf(0x0100, one), cont(0x0110, { leaf(0x0120, key), leaf(0x0130, value) }) });
+}
+
+} /* anonymous namespace */
+
+TEST(PipelineMaxWrite, ScriptAppDataOfAnotherFormIsRefused)
+{
+	const uint32 id = 1423062700;
+	std::string s, why;
+	{
+		TBytes value;
+		putStr(value, "C:\\interfaces\\a.max");
+		value.push_back(0);
+		STORAGE::CAppData ad;
+		readObject(ad, scriptAppData(id, value));
+		ASSERT_TRUE(ad.getScriptString(id, s));
+		EXPECT_TRUE(ad.scriptStringWritable(id, why)) << why;
+		EXPECT_FALSE(ad.setScriptString(id, std::string("a\0b", 3)));
+		EXPECT_TRUE(ad.setScriptString(id, "b"));
+		TBytes b;
+		putStr(b, "b");
+		b.push_back(0);
+		EXPECT_EQ(writeObject(ad), scriptAppData(id, b));
+	}
+	// a NUL inside: the reader returns the bytes after it too, which the write would drop
+	{
+		TBytes inside;
+		putStr(inside, "a");
+		inside.push_back(0);
+		putStr(inside, "z");
+		inside.push_back(0);
+		const TBytes bytes = scriptAppData(id, inside);
+		STORAGE::CAppData ad;
+		readObject(ad, bytes);
+		ASSERT_TRUE(ad.getScriptString(id, s));
+		EXPECT_EQ(s, std::string("a\0z", 3));
+		EXPECT_FALSE(ad.scriptStringWritable(id, why));
+		EXPECT_NE(why.find("has a NUL at character 1 of 3"), std::string::npos) << why;
+		EXPECT_FALSE(ad.setScriptString(id, "b"));
+		EXPECT_EQ(writeObject(ad), bytes);
+	}
+	// no terminator
+	{
+		TBytes open;
+		putStr(open, "abc");
+		const TBytes bytes = scriptAppData(id, open);
+		STORAGE::CAppData ad;
+		readObject(ad, bytes);
+		EXPECT_FALSE(ad.scriptStringWritable(id, why));
+		EXPECT_NE(why.find("has no terminating NUL"), std::string::npos) << why;
+		EXPECT_FALSE(ad.setScriptString(id, "b"));
+		EXPECT_EQ(writeObject(ad), bytes);
+	}
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -829,6 +1015,23 @@ protected:
 	SStreams m_Orig;
 };
 
+// A change of the document for the tests of the saves: the stored bytes of the first material name
+// get one more character. The typed edits refuse the Scene version of the sample (0x2004).
+bool changeAName(CMaxDocument &doc, char c)
+{
+	CSceneClassContainer *container = doc.scene()->container();
+	for (uint32 i = 0; i < container->storageObjectCount(); ++i)
+	{
+		CMtlBase *mb = dynamic_cast<CMtlBase *>(container->getByStorageIndex(i));
+		if (!mb || !mb->hasName() || mb->name().empty()) continue;
+		std::vector<uint8> &bytes = const_cast<std::vector<uint8> &>(*mb->nameBytes());
+		bytes.push_back((uint8)c);
+		bytes.push_back(0);
+		return true;
+	}
+	return false;
+}
+
 } /* anonymous namespace */
 
 TEST_F(CSampleFile, NullSaveIsIdentical)
@@ -852,14 +1055,7 @@ TEST_F(CSampleFile, NullSaveIsIdentical)
 	ASSERT_TRUE(doc.saveCopy(m_Dir + "copy.max", err)) << err;
 	EXPECT_TRUE(readStreams(m_Dir + "copy.max") == m_Orig);
 	// A save of an edit keeps the backup of the file as it was before the first save
-	CSceneClassContainer *c = doc.scene()->container();
-	bool edited = false;
-	for (uint32 i = 0; i < c->storageObjectCount() && !edited; ++i)
-	{
-		CMtlBase *mb = dynamic_cast<CMtlBase *>(c->getByStorageIndex(i));
-		if (mb && mb->hasName() && !mb->name().empty()) edited = mb->setName(mb->name() + "_b", err);
-	}
-	ASSERT_TRUE(edited);
+	ASSERT_TRUE(changeAName(doc, 'b'));
 	ASSERT_TRUE(doc.save(err)) << err;
 	EXPECT_FALSE(readStreams(m_File) == m_Orig);
 	EXPECT_TRUE(readStreams(m_File + ".bak") == m_Orig);
@@ -922,14 +1118,7 @@ TEST_F(CSampleFile, ChangedWhileItIsSavedIsNotReplaced)
 	CMaxDocument doc;
 	std::string err;
 	ASSERT_TRUE(doc.load(m_File, err)) << err;
-	CSceneClassContainer *c = doc.scene()->container();
-	bool edited = false;
-	for (uint32 i = 0; i < c->storageObjectCount() && !edited; ++i)
-	{
-		CMtlBase *mb = dynamic_cast<CMtlBase *>(c->getByStorageIndex(i));
-		if (mb && mb->hasName() && !mb->name().empty()) edited = mb->setName(mb->name() + "_c", err);
-	}
-	ASSERT_TRUE(edited);
+	ASSERT_TRUE(changeAName(doc, 'c'));
 	std::vector<uint8> loaded, now;
 	ASSERT_TRUE(readFileBytes(m_File, loaded, err)) << err;
 	s_OtherVersion = loaded;
@@ -987,15 +1176,13 @@ TEST_F(CSampleFile, UnknownStreamIsCarried)
 	EXPECT_TRUE(readStreams(m_File) == before);
 }
 
-TEST_F(CSampleFile, NameAndStringEdits)
+TEST_F(CSampleFile, TypedEditsRefuseTheVersionOfTheFile)
 {
 	std::string err;
-	uint32 mtlIndex = 0, pbIndex = 0;
-	uint16 strId = 0;
-	std::string oldName;
 	{
 		CMaxDocument doc;
 		ASSERT_TRUE(doc.load(m_File, err)) << err;
+		ASSERT_EQ(doc.sceneVersion(), 0x2004);
 		CSceneClassContainer *c = doc.scene()->container();
 		bool haveName = false, haveStr = false;
 		for (uint32 i = 0; i < c->storageObjectCount(); ++i)
@@ -1003,10 +1190,10 @@ TEST_F(CSampleFile, NameAndStringEdits)
 			CMtlBase *mb = dynamic_cast<CMtlBase *>(c->getByStorageIndex(i));
 			if (!haveName && mb && mb->hasName() && !mb->name().empty())
 			{
-				mtlIndex = i;
-				oldName = mb->name();
 				haveName = true;
-				EXPECT_TRUE(mb->setName(oldName + " \xc3\xa9", err)) << err;
+				EXPECT_FALSE(mb->setName(mb->name() + " \xc3\xa9", err));
+				EXPECT_NE(err.find("this file is 0x2004"), std::string::npos) << err;
+				EXPECT_FALSE(mb->setNameRaw(*mb->nameBytes(), err));
 			}
 			CParamBlock2 *pb = dynamic_cast<CParamBlock2 *>(c->getByStorageIndex(i));
 			if (!haveStr && pb)
@@ -1015,40 +1202,18 @@ TEST_F(CSampleFile, NameAndStringEdits)
 					const CParamBlock2::SParam &p = pb->params()[k];
 					if (!p.IsTab && p.HasConstant && p.StringNull)
 					{
-						pbIndex = i;
-						strId = p.Id;
 						haveStr = true;
-						EXPECT_TRUE(pb->setString(strId, "R:\\graphics\\test.tga", err)) << err;
+						EXPECT_FALSE(pb->setString(p.Id, "R:\\graphics\\test.tga", err));
+						EXPECT_NE(err.find("this file is 0x2004"), std::string::npos) << err;
+						EXPECT_FALSE(pb->setStringRaw(p.Id, "", true, err));
+						EXPECT_FALSE(pb->canWrite(p.Id, err));
 					}
 				}
 		}
 		ASSERT_TRUE(haveName && haveStr);
 		ASSERT_TRUE(doc.save(err)) << err;
-		// The document is usable after the save.
-		CMtlBase *mb = dynamic_cast<CMtlBase *>(doc.scene()->container()->getByStorageIndex(mtlIndex));
-		EXPECT_EQ(mb->name(), oldName + " \xc3\xa9");
 	}
-	SStreams edited = readStreams(m_File);
-	for (size_t i = 0; i < m_Orig.S.size(); ++i)
-	{
-		if (m_Orig.S[i].first == "Scene") EXPECT_NE(edited.S[i].second, m_Orig.S[i].second);
-		else EXPECT_EQ(edited.S[i].second, m_Orig.S[i].second) << m_Orig.S[i].first;
-	}
-	{
-		CMaxDocument doc;
-		ASSERT_TRUE(doc.load(m_File, err)) << err;
-		CMtlBase *mb = dynamic_cast<CMtlBase *>(doc.scene()->container()->getByStorageIndex(mtlIndex));
-		CParamBlock2 *pb = dynamic_cast<CParamBlock2 *>(doc.scene()->container()->getByStorageIndex(pbIndex));
-		ASSERT_TRUE(mb && pb);
-		EXPECT_EQ(mb->name(), oldName + " \xc3\xa9");
-		std::string s;
-		EXPECT_TRUE(pb->getString(strId, s));
-		EXPECT_EQ(s, "R:\\graphics\\test.tga");
-		EXPECT_TRUE(mb->setName(oldName, err));
-		EXPECT_TRUE(pb->setStringRaw(strId, "", true, err));
-		ASSERT_TRUE(doc.save(err)) << err;
-	}
-	EXPECT_TRUE(readStreams(m_File) == m_Orig);
+	EXPECT_TRUE(readStreams(m_File) == m_Orig) << "nothing was written";
 }
 
 namespace {
