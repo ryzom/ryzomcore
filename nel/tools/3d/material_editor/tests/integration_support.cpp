@@ -271,7 +271,7 @@ bool CIntegrationProject::copyCorpusFile(const QString &relative, QString &error
 	const QString corpusRoot = CProject::findRoot(corpus);
 	NLMTLDOC::CSession session;
 	session.setProbing(false);
-	if (!session.init(corpusRoot, corpus, &error))
+	if (!session.useProject(corpusRoot, corpus, &error))
 		return false;
 	NLMTLDOC::CDocument *document = session.open(source, NLMTLDOC::OpenBlocking, &error);
 	if (!document || !document->isLoaded())

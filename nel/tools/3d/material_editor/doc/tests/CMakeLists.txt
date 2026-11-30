@@ -21,6 +21,7 @@ add_test_executable(nl_material_editor_doc_test
   ut_mtled_doc_property.test.cpp
   ut_mtled_doc_scene.test.cpp
   ut_mtled_doc_scene_survey.test.cpp
+  ut_mtled_doc_session.test.cpp
   ut_mtled_doc_sidecar.test.cpp
   ut_mtled_doc_workspace.test.cpp
 )

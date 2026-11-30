@@ -65,13 +65,17 @@ class CAssetPaths;
 namespace NLMTLDOC {
 
 class CDocument;
+class CSessionProject;
 
 /// What a backend is given to load a file.
 struct SLoadContext
 {
 	/// The model file, absolute, '/' separators.
 	QString Path;
-	/// The project's graphics folder (no trailing slash) and path rules.
+	/// The project of the load: it stays while the context does, also when the session takes another
+	/// project meanwhile (the load of a document closed while it ran). Null for a load without a session.
+	std::shared_ptr<const CSessionProject> Project;
+	/// The project's graphics folder (no trailing slash) and path rules (those of Project).
 	QString Graphics;
 	const NLPIPELINE::CAssetPaths *AssetPaths;
 	SDocumentOptions Options;

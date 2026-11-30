@@ -87,7 +87,7 @@ bool CEditorApp::useProject(const CProject &project, QString *error)
 
 	QString sessionError;
 	bool ok = true;
-	if (project.canBrowse() && !m_Documents->init(project.root(), project.graphics(), &sessionError))
+	if (project.canBrowse() && !m_Documents->useProject(project.root(), project.graphics(), &sessionError))
 	{
 		ok = false;
 		if (sessionError.isEmpty())

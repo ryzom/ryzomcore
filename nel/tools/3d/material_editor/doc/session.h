@@ -1,16 +1,17 @@
 /**
  * \file session.h
  * \brief The project the NeL Material Editor works in and the model files open in it: the project
- * root and graphics folder, the path rules (NLPIPELINE::CAssetPaths) with the texture folders of
- * graphics/nel.cfg, the open documents, and the probe that loads a file in a child process before
- * the editor loads it itself.
+ * (CSessionProject: the root and graphics folder, the path rules with the texture folders of
+ * graphics/nel.cfg, the folders of the build workspace), the open documents, and the probe that loads
+ * a file in a child process before the editor loads it itself.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  *
- * Everything of a project is held here: no process-wide root is assumed. The shared exporter code
- * keeps process-wide caches (the database root of the .max build, cached referenced scenes); the
- * session resets them when it loads a file of another root and drops what changed on disk before
- * every load.
+ * Everything of a project is held in its CSessionProject: no process-wide root is assumed. The session
+ * takes another project as a whole (useProject), once no document of the old one is open; a load that
+ * still runs in a thread of its own keeps the project it started with. The shared exporter code keeps
+ * process-wide caches (the database root of the .max build, cached referenced scenes); the backends
+ * reset them for the file they load, and the session drops what changed on disk before every load.
  *
  * Each document has its own undo stack (CDocument::undoStack). The stacks are gathered in one
  * QUndoGroup by the window that shows the documents (a stack belongs to one group at a time): the
@@ -70,23 +71,27 @@ enum TOpenMode
 	OpenBlocking
 };
 
-class CSession : public QObject
+/**
+ * A project as a session uses it, read once when the session takes it: the project root (the folder
+ * that holds '.nel'; empty for a graphics folder given alone), the graphics folder, the path rules
+ * (NLPIPELINE::CAssetPaths) with the texture folders of DatabaseTextureSearchPaths of graphics/nel.cfg
+ * (that file only, not one of a parent folder), what that file cannot give, and the texture folders of
+ * the build workspace (CWorkspaceFolders). Nothing of it is changed for another project: another
+ * project is another object (CSession::useProject).
+ */
+class CSessionProject
 {
-	Q_OBJECT
-
 public:
-	explicit CSession(QObject *parent = nullptr);
-	~CSession() override;
+	/// No project: no graphics folder, valid() is false.
+	CSessionProject();
 
-	/// Uses a project: root is the folder that holds '.nel' (may be empty), graphics the graphics
-	/// folder ('<root>/graphics', or --graphics). Reads DatabaseTextureSearchPaths of graphics/nel.cfg
-	/// (that file only, not one of a parent folder) for the texture folders. False, with the reason,
-	/// when the folders cannot be used; a texture folder that does not exist, a missing nel.cfg and
-	/// what the configuration cannot give are listed in textureFolderErrors() and do not fail.
-	bool init(const QString &root, const QString &graphics, QString *error = nullptr);
-	/// '<root>/graphics' as init takes it ('R:/' gives 'R:/graphics'); empty for an empty root.
-	static QString graphicsOfRoot(const QString &root);
-	bool initialised() const { return m_AssetPaths.valid(); }
+	/// Reads the project of these folders: root may be empty, graphics is '<root>/graphics' or the one
+	/// given with --graphics. False, with the reason, when the folders cannot be used (valid() stays
+	/// false, the folders are kept for the messages); a texture folder that does not exist, a missing
+	/// nel.cfg and what the configuration cannot give are listed in textureFolderErrors() and do not fail.
+	bool read(const QString &root, const QString &graphics, QString *error);
+
+	bool valid() const { return m_AssetPaths.valid(); }
 	/// Absolute, '/' separators, no trailing slash; empty without a project root.
 	const QString &root() const { return m_Root; }
 	const QString &graphics() const { return m_Graphics; }
@@ -95,20 +100,63 @@ public:
 	QStringList textureFolders() const;
 	/// The folders of nel.cfg that are left out, and a nel.cfg that is missing or cannot be read.
 	QStringList textureFolderErrors() const;
+	/// What nel.cfg cannot give, one line each (SLoadContext::ConfigMessages).
+	const QStringList &configurationMessages() const { return m_ConfigMessages; }
+	CWorkspaceFolders &workspaceFolders() { return m_WorkspaceFolders; }
+	/// The listings the path rules keep (CSession::forgetListings).
+	void forgetListings() { m_AssetPaths.clearCache(); }
+
+private:
+	QString m_Root;
+	QString m_Graphics;
+	NLPIPELINE::CAssetPaths m_AssetPaths;
+	QString m_ConfigError;
+	QStringList m_ConfigMessages;
+	CWorkspaceFolders m_WorkspaceFolders;
+};
+
+class CSession : public QObject
+{
+	Q_OBJECT
+
+public:
+	explicit CSession(QObject *parent = nullptr);
+	~CSession() override;
+
+	/// Uses a project, in place of the one before as a whole (CSessionProject::read): root is the folder
+	/// that holds '.nel' (may be empty), graphics the graphics folder ('<root>/graphics', or --graphics).
+	/// Refused, with the reason, while a document is open (close it first); a load of a closed document
+	/// that still runs keeps the project it started with. False, with the reason, when the folders cannot
+	/// be used: the session then has no project (initialised() is false), nothing of the one before.
+	/// projectChanged follows.
+	bool useProject(const QString &root, const QString &graphics, QString *error = nullptr);
+	/// '<root>/graphics' as useProject takes it ('R:/' gives 'R:/graphics'); empty for an empty root.
+	static QString graphicsOfRoot(const QString &root);
+	bool initialised() const { return m_Project->valid(); }
+	/// The project in use (never null; an empty one before useProject).
+	std::shared_ptr<CSessionProject> project() const { return m_Project; }
+	/// Absolute, '/' separators, no trailing slash; empty without a project root.
+	const QString &root() const { return m_Project->root(); }
+	const QString &graphics() const { return m_Project->graphics(); }
+	const NLPIPELINE::CAssetPaths &assetPaths() const { return m_Project->assetPaths(); }
+	/// The texture folders in use (absolute, as CAssetPaths uses them).
+	QStringList textureFolders() const { return m_Project->textureFolders(); }
+	/// The folders of nel.cfg that are left out, and a nel.cfg that is missing or cannot be read.
+	QStringList textureFolderErrors() const { return m_Project->textureFolderErrors(); }
 	/// What nel.cfg cannot give (a file without Identifier, one its reader refuses), one line each, as a
 	/// load tells it with the messages of a model (SLoadContext::ConfigMessages): the loads apply no
 	/// configuration of their own.
-	const QStringList &configurationMessages() const { return m_ConfigMessages; }
+	const QStringList &configurationMessages() const { return m_Project->configurationMessages(); }
 	/// The folders of the Select Texture dialog for a model (an absolute path, empty for none): the texture
 	/// folders the build workspace of the project names (<root>/leveldesign/workspace), the texture search
 	/// paths of nel.cfg, the folder of the model; and what the dialog says about them (CWorkspaceFolders).
 	/// The workspace is read at the first call, again after reloadTextureFolders().
-	STextureFolderList textureFolderList(const QString &modelPath) { return m_WorkspaceFolders.list(modelPath); }
-	void reloadTextureFolders() { m_WorkspaceFolders.reload(); }
-	CWorkspaceFolders &workspaceFolders() { return m_WorkspaceFolders; }
+	STextureFolderList textureFolderList(const QString &modelPath) { return m_Project->workspaceFolders().list(modelPath); }
+	void reloadTextureFolders() { m_Project->workspaceFolders().reload(); }
+	CWorkspaceFolders &workspaceFolders() { return m_Project->workspaceFolders(); }
 	/// The path rules read every folder once: call this when files may have been added, removed or
 	/// renamed (the window has the focus again, a texture was copied in). open() does it before a load.
-	void forgetListings() { m_AssetPaths.clearCache(); }
+	void forgetListings() { m_Project->forgetListings(); }
 
 	/// How documents build their shapes. A change applies to documents opened afterwards.
 	const SDocumentOptions &options() const { return m_Options; }
@@ -136,9 +184,11 @@ public:
 	/// A load in a thread of its own ended (done, failed or its document closed): the rebuilds that
 	/// waited for the shared build (IBackend::tryRebuildShapes) run again.
 	void sharedBuildReleased();
-	/// Waits until no load runs in a thread of its own (CDocument::waitForLoadThread): before the window
-	/// that shows the documents goes, its view and driver with it.
+	/// Waits until no load runs in a thread of its own (CDocument::waitForLoadThread), those of closed
+	/// documents included: before the window that shows the documents goes, its view and driver with it.
 	void waitForLoadThreads();
+	/// Closed documents whose load still runs in its thread (close): they go when it ends.
+	size_t closingCount() const { return m_Closing.size(); }
 
 	// -----------------------------------------------------------------------------------------
 	// Documents
@@ -156,8 +206,9 @@ public:
 	/// The open document of a file, NULL when none.
 	CDocument *document(const QString &path) const;
 	const std::vector<CDocument *> &documents() const { return m_Documents; }
-	/// Closes a document (unsaved edits are lost: ask first). documentClosed is emitted before it is
-	/// deleted.
+	/// Closes a document (unsaved edits are lost: ask first). documentClosed is emitted before it leaves
+	/// the session. A document whose load runs in a thread of its own is not waited for: it is no open
+	/// document any more and tells nothing of its load, and it is deleted when its thread ends.
 	void close(CDocument *document);
 	/// Some document has unsaved edits.
 	bool anyDirty() const;
@@ -165,6 +216,8 @@ public:
 signals:
 	void documentOpened(NLMTLDOC::CDocument *document);
 	void documentClosed(NLMTLDOC::CDocument *document);
+	/// useProject took another project (or none, when it failed).
+	void projectChanged();
 	/// The probe cache could not be written (once per session); results are kept in memory.
 	void probeCacheProblem(const QString &message);
 
@@ -174,22 +227,20 @@ private:
 	void onProbeFinished(const QString &file, const NLMTLDOC::SProbeResult &result);
 	void takeProbeResult(const QString &file, const NLMTLDOC::SProbeResult &result, bool blocking);
 	void loadDocument(CDocument *document, bool blocking);
-	/// Before a document loads: the process-wide state of the shared exporter code for this session.
-	void prepareSharedState();
+	/// A closed document's load ended in its thread (CDocument::finishBackgroundLoad): it goes.
+	void dropClosed(CDocument *document);
 	void updateProbeSettings();
 
-	QString m_Root;
-	QString m_Graphics;
-	NLPIPELINE::CAssetPaths m_AssetPaths;
-	QString m_ConfigError;
-	QStringList m_ConfigMessages;
-	CWorkspaceFolders m_WorkspaceFolders;
+	/// Shared with the loads that run in threads of their own (SLoadContext::Project).
+	std::shared_ptr<CSessionProject> m_Project;
 	SDocumentOptions m_Options;
 	CProbe *m_Probe;
 	QString m_ProbeExecutable;
 	bool m_Probing;
 	bool m_BackgroundLoads;
 	std::vector<CDocument *> m_Documents;
+	/// Closed while their load ran in its thread.
+	std::vector<CDocument *> m_Closing;
 };
 
 } /* namespace NLMTLDOC */

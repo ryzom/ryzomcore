@@ -298,7 +298,7 @@ TEST_F(CUTMtledDocProbe, AFileTheLibrariesStopOn)
 	ASSERT_TRUE(NLMISC::CFile::fileExists(file));
 	CSession session;
 	session.setProbing(true);
-	ASSERT_TRUE(session.init(QString::fromStdString(root), QString::fromStdString(graphics)));
+	ASSERT_TRUE(session.useProject(QString::fromStdString(root), QString::fromStdString(graphics)));
 	session.setProbeExecutable(MTLED_EDITOR_EXE);
 	SProbeResult result = session.probe()->run(QString::fromStdString(file));
 	EXPECT_EQ(SProbeResult::Crashed, result.Outcome) << result.Message.toStdString();

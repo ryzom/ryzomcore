@@ -265,7 +265,7 @@ TEST(CUTMtledIntegration, savesTheSidecarAndMeshExportReadsIt)
 		NLMTLDOC::CSession other;
 		other.setProbing(false);
 		QString error;
-		ASSERT_TRUE(other.init(f.Project.root(), f.Project.graphics(), &error)) << error.toStdString();
+		ASSERT_TRUE(other.useProject(f.Project.root(), f.Project.graphics(), &error)) << error.toStdString();
 		NLMTLDOC::CDocument *again = other.open(model, NLMTLDOC::OpenBlocking, &error);
 		ASSERT_TRUE(again && again->isLoaded()) << error.toStdString();
 		QString difference;

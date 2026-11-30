@@ -550,7 +550,7 @@ int runProbeMode(const QString &file, const QString &root, const QString &graphi
 	options.AllGeometryNodes = allGeometryNodes;
 	session.setOptions(options);
 	QString error;
-	if (!session.init(root, graphics, &error))
+	if (!session.useProject(root, graphics, &error))
 	{
 		printProbeLine(false, error);
 		return ProbeExitFailed;

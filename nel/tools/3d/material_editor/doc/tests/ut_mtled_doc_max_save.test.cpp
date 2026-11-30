@@ -459,7 +459,7 @@ protected:
 	{
 		session.setProbing(false);
 		QString error;
-		bool ok = session.init(QString::fromStdString(m_Root), QString::fromStdString(m_Graphics), &error);
+		bool ok = session.useProject(QString::fromStdString(m_Root), QString::fromStdString(m_Graphics), &error);
 		EXPECT_TRUE(ok) << error.toStdString();
 		return ok;
 	}
