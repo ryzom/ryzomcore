@@ -582,6 +582,98 @@ TEST_F(CUTMtledDocExportCorpus, aBuildingWithLightmaps)
 	ASSERT_TRUE(lm);
 }
 
+TEST_F(CUTMtledDocExportCorpus, onlyTheOlderLightmapsOfTheShapesPutInPlaceGo)
+{
+	CDocument *doc = open("stuff/matis/decors/constructions/ma_acc_ascenseur.max");
+	if (!doc)
+		GTEST_SKIP() << "ma_acc_ascenseur.max is not in the graphics checkout";
+	SExportContent content;
+	SExportPlan plan;
+	QString error;
+	ASSERT_TRUE(exportContentOf(*doc, content, error));
+	ASSERT_TRUE(planSceneExport(content, true, plan, error)) << error.toStdString();
+	CScratchProject scratch("doc_export_older_lightmaps");
+	const auto exportInto = [&](const QString &folder) {
+		CToolJob *job = new CToolJob(folder, plan.Steps);
+		job->setSource(content.File, plan.Snapshot);
+		EXPECT_TRUE(runJob(*job, 1800000));
+		return std::unique_ptr<CToolJob>(job);
+	};
+	// an object with lightmaps: '<p>_<object>_<n>.tga' beside 'shape/<object>.shape'
+	const QString first = QString::fromStdString(scratch.scratch().mkdir("first"));
+	ASSERT_EQ(0, exportInto(first)->result().failedCount());
+	static const QRegularExpression lightmap("^(.)_(.+)_(\\d+)\\.tga$");
+	QString prefix, object;
+	for (const QString &tga : QDir(first + "/lightmap").entryList(QStringList() << "*.tga", QDir::Files))
+	{
+		const QRegularExpressionMatch m = lightmap.match(tga);
+		if (m.hasMatch() && QFileInfo::exists(first + "/shape/" + m.captured(2) + ".shape"))
+		{
+			prefix = m.captured(1);
+			object = m.captured(2);
+			break;
+		}
+	}
+	ASSERT_FALSE(object.isEmpty()) << "no lightmapped object in the export";
+	const QString older = prefix + "_" + object + "_7.tga", locked = prefix + "_" + object + "_8.tga";
+	const QStringList unrelated = { "v_7.tga", "v_42.tga", prefix + "_" + object + "x_7.tga", prefix + "_" + object + "_7.png", object + "_7.tga" };
+	const auto prepare = [&](const QString &folder) {
+		QDir().mkpath(folder + "/lightmap");
+		for (const QString &name : QStringList(unrelated) << older << locked)
+		{
+			QFile f(folder + "/lightmap/" + name);
+			EXPECT_TRUE(f.open(QIODevice::WriteOnly));
+			f.write("older");
+		}
+		QFile::setPermissions(folder + "/lightmap/" + locked, QFileDevice::ReadOwner | QFileDevice::ReadUser);
+	};
+	// the shape of the object put in place: its older lightmaps go, one that cannot be removed is said; no other file goes
+	const QString second = QString::fromStdString(scratch.scratch().mkdir("second"));
+	prepare(second);
+	{
+		std::unique_ptr<CToolJob> job = exportInto(second);
+		const SToolJobResult &r = job->result();
+		EXPECT_EQ(0, r.failedCount());
+		EXPECT_FALSE(QFileInfo::exists(second + "/lightmap/" + older));
+		EXPECT_TRUE(r.Removed.contains("lightmap/" + older)) << r.Removed.join(", ").toStdString();
+		EXPECT_TRUE(QFileInfo::exists(second + "/lightmap/" + locked));
+		ASSERT_EQ(1, r.NotRemoved.size()) << r.NotRemoved.join(", ").toStdString();
+		EXPECT_TRUE(r.NotRemoved[0].startsWith("lightmap/" + locked + ": it cannot be removed")) << r.NotRemoved[0].toStdString();
+		for (const QString &name : unrelated)
+			EXPECT_TRUE(QFileInfo::exists(second + "/lightmap/" + name)) << name.toStdString();
+		EXPECT_NE(-1, exportResultText(content.File, plan, r, second, QStringList()).indexOf("Older lightmaps of these objects, not removed:"));
+	}
+	QFile::setPermissions(second + "/lightmap/" + locked, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ReadUser | QFileDevice::WriteUser);
+	// its shape not put in place (read-only): its older lightmaps stay with it
+	const QString third = QString::fromStdString(scratch.scratch().mkdir("third"));
+	prepare(third);
+	QFile::setPermissions(third + "/lightmap/" + locked, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ReadUser | QFileDevice::WriteUser);
+	QDir().mkpath(third + "/shape");
+	{
+		QFile shape(third + "/shape/" + object + ".shape");
+		ASSERT_TRUE(shape.open(QIODevice::WriteOnly));
+		shape.write("the user's");
+	}
+	QFile::setPermissions(third + "/shape/" + object + ".shape", QFileDevice::ReadOwner | QFileDevice::ReadUser);
+	{
+		std::unique_ptr<CToolJob> job = exportInto(third);
+		const SToolJobResult &r = job->result();
+		EXPECT_FALSE(r.NotMoved.isEmpty());
+		EXPECT_TRUE(QFileInfo::exists(third + "/lightmap/" + older)) << "the shape that uses it stays";
+		EXPECT_TRUE(QFileInfo::exists(third + "/lightmap/" + locked));
+		EXPECT_FALSE(r.Removed.contains("lightmap/" + older)) << r.Removed.join(", ").toStdString();
+		// nor are its new lightmaps put beside the shape that stays
+		const QString layer0 = "lightmap/" + prefix + "_" + object + "_0.tga";
+		EXPECT_FALSE(QFileInfo::exists(third + "/" + layer0));
+		bool said = false;
+		for (const QString &n : r.NotMoved)
+			said = said || n.startsWith(layer0 + ": its lightmapped shape could not be put in place");
+		EXPECT_TRUE(said) << r.NotMoved.join("\n").toStdString();
+	}
+	QFile::setPermissions(third + "/shape/" + object + ".shape", QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ReadUser | QFileDevice::WriteUser);
+	m_Session.close(doc);
+}
+
 TEST_F(CUTMtledDocExportCorpus, aSkeleton)
 {
 	compare("stuff/fyros/agents/actors/male/animation/skeletons/fy_hom_skel.max", false, "doc_export_skel");

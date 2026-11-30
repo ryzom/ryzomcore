@@ -99,9 +99,11 @@ struct SToolStep
 	bool KeepOnFailure = false;
 	/// A file of the step's staging folder whose lines are a part of the tool's messages (mesh_export's error.log).
 	QString Log;
-	/// The files of the lightmapper: on moving them into place, the older lightmaps of each base name the
-	/// step wrote ('<base>_0.tga' to '<base>_255.tga' that it did not write) go, as the lightmapper takes them
-	/// out of its own output folder.
+	/// The files of the lightmapper: once the lightmapped shape of an object is in place, the older lightmaps of that
+	/// object go ('<p>_<object>_0.tga' to '<p>_<object>_255.tga' that the step did not write, <object> the shape's name
+	/// with '_' for its spaces), as the lightmapper takes them out of its own output folder. An object whose lightmapped
+	/// shape cannot be put in place keeps its shape and its lightmaps as they were (the new lightmaps are not moved either),
+	/// and the files of other names stay.
 	bool LightmapFiles = false;
 };
 
@@ -153,8 +155,10 @@ struct SToolJobResult
 	std::vector<SStepResult> Steps;
 	/// Files that could not be moved into place (with the reason), relative to the target folder.
 	QStringList NotMoved;
-	/// Older lightmaps of the written ones taken out of the target folder.
+	/// Older lightmaps of the objects whose lightmapped shapes were put in place, taken out of the target folder; those
+	/// that could not be removed, with the reason.
 	QStringList Removed;
+	QStringList NotRemoved;
 	/// Every file moved into place, relative to the target folder, each once (a later step that wrote
 	/// the same file replaced the earlier one's).
 	QStringList Files;

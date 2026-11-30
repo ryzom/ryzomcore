@@ -752,7 +752,9 @@ QString exportResultText(const QString &source, const SExportPlan &plan, const S
 	if (!result.NotMoved.isEmpty())
 		lines << QString() << "Not written:" << result.NotMoved;
 	if (!result.Removed.isEmpty())
-		lines << QString() << "Older lightmaps of the written ones, taken out (the lightmapper does that in its folder):" << result.Removed;
+		lines << QString() << "Older lightmaps of these objects, removed:" << result.Removed;
+	if (!result.NotRemoved.isEmpty())
+		lines << QString() << "Older lightmaps of these objects, not removed:" << result.NotRemoved;
 	if (!plan.Notes.isEmpty())
 		lines << QString() << plan.Notes;
 	if (!leftovers.isEmpty())

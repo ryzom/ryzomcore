@@ -519,15 +519,23 @@ void CToolJob::commit()
 		SStepResult &result = m_Result.Steps[s];
 		if (result.Status != SStepResult::Written && !result.Partial)
 			continue;
+		// the lightmapper: the objects whose lightmapped shapes are put in place, and the lightmaps it wrote of each
+		// object ('<p>_<object>_<n>.tga', <object> the shape's name with '_' for its spaces, as the lightmapper names them)
+		struct SLightmaps
+		{
+			QString Folder;
+			QString Base;
+			QString Object;
+			std::set<int> Written;
+		};
+		std::set<QString> replaced, kept;
+		std::map<QString, SLightmaps> lightmaps;
 		for (const SStepOutput &o : step.Outputs)
 		{
 			if (!o.Keep)
 				continue;
 			const QString from = stagePath((int)s, o.Staged);
 			const QString destination = o.Destination.isEmpty() ? m_Target : m_Target + "/" + o.Destination;
-			// the lightmaps of each base name the step wrote: the older ones of that name go, as the tool takes
-			// them out of its own folder
-			std::map<QString, std::set<int>> lightmapBases;
 			QDirIterator it(from, QDir::Files, QDirIterator::Subdirectories);
 			while (it.hasNext())
 			{
@@ -553,36 +561,77 @@ void CToolJob::commit()
 					}
 				}
 				// a lightmap the step wrote is never taken as an older one, also when it could not be put in place
-				if (step.LightmapFiles)
+				const QString suffix = QFileInfo(file).suffix().toLower();
+				if (step.LightmapFiles && suffix == "tga" && !relative.contains('/'))
 				{
-					static const QRegularExpression lightmap("^(.*)_(\\d{1,3})\\.tga$", QRegularExpression::CaseInsensitiveOption);
+					static const QRegularExpression lightmap("^(.)_(.+)_(\\d{1,3})\\.tga$", QRegularExpression::CaseInsensitiveOption);
 					const QRegularExpressionMatch m = lightmap.match(relative);
 					if (m.hasMatch())
-						lightmapBases[m.captured(1)].insert(m.captured(2).toInt());
+					{
+						const QString base = m.captured(1) + "_" + m.captured(2) + "_";
+						SLightmaps &l = lightmaps[destination + "/" + base];
+						l.Folder = destination;
+						l.Base = base;
+						l.Object = m.captured(2);
+						l.Written.insert(m.captured(3).toInt());
+						// the lightmaps of a shape that stays as it was stay as they were with it
+						if (kept.count(l.Object))
+						{
+							const QString why = "its lightmapped shape could not be put in place, so the lightmap there stays the one that shape uses";
+							m_Result.NotMoved << shown + ": " + why;
+							result.NotMoved << shown + ": " + why;
+							continue;
+						}
+					}
+				}
+				// the name of a lightmapped shape as the lightmapper puts it into the names of its lightmaps
+				QString object;
+				if (step.LightmapFiles && suffix == "shape")
+				{
+					object = QFileInfo(file).completeBaseName();
+					for (QChar &c : object)
+					{
+						if (c.unicode() == ' ')
+							c = QChar('_');
+						else if (c.unicode() >= 'A' && c.unicode() <= 'Z')
+							c = QChar(c.unicode() + ('a' - 'A'));
+					}
 				}
 				QString why;
 				if (!moveReplacing(file, to, why))
 				{
 					m_Result.NotMoved << shown + ": " + why;
 					result.NotMoved << shown + ": " + why;
+					if (!object.isEmpty())
+						kept.insert(object);
 					continue;
 				}
+				if (!object.isEmpty())
+					replaced.insert(object);
 				std::map<QString, int>::iterator was = owner.find(shown.toLower());
 				if (was != owner.end())
 					m_Result.Steps[was->second].Files.removeAll(shown);
 				owner[shown.toLower()] = (int)s;
 				result.Files << shown;
 			}
-			for (std::map<QString, std::set<int>>::const_iterator b = lightmapBases.begin(); b != lightmapBases.end(); ++b)
+		}
+		// the older lightmaps of the objects whose shapes are in place go; a shape left as it was keeps its own
+		for (std::map<QString, SLightmaps>::const_iterator l = lightmaps.begin(); l != lightmaps.end(); ++l)
+		{
+			if (!replaced.count(l->second.Object))
+				continue;
+			for (int n = 0; n < 256; ++n)
 			{
-				for (int n = 0; n < 256; ++n)
-				{
-					if (b->second.count(n))
-						continue;
-					const QString old = destination + "/" + b->first + "_" + QString::number(n) + ".tga";
-					if (QFileInfo::exists(old) && QFile::remove(old))
-						m_Result.Removed << QDir(m_Target).relativeFilePath(old);
-				}
+				if (l->second.Written.count(n))
+					continue;
+				const QString old = l->second.Folder + "/" + l->second.Base + QString::number(n) + ".tga";
+				if (!QFileInfo::exists(old))
+					continue;
+				const QString shown = QDir(m_Target).relativeFilePath(old);
+				if (QFile::remove(old))
+					m_Result.Removed << shown;
+				else
+					m_Result.NotRemoved << shown + ": it cannot be removed (it is read-only, or another program holds it); its shape no longer uses it";
 			}
 		}
 	}

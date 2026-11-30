@@ -827,8 +827,8 @@ TEST_F(CUTLightmapper, InMemoryResultsWriteTheToolsFiles)
 	CCollect r = calculateAll(scene, defaultOptions(), 2, true);
 	for (size_t i = 0; i < scene.Receivers.size(); ++i)
 	{
-		SLMWRITER::writeLightmapFiles(r.Results[i], memLightmaps, scene.ProjectName, true);
 		std::string error;
+		EXPECT_TRUE(SLMWRITER::writeLightmapFiles(r.Results[i], memLightmaps, scene.ProjectName, true, error)) << error;
 		NL3D::IShape *shape = SLMWRITER::buildReceiverShape(scene.Receivers[i], r.Results[i], error);
 		ASSERT_NE(nullptr, shape) << error;
 		EXPECT_TRUE(SLMWRITER::writeShapeCompat(shape, SLMWRITER::receiverShapePath(scene.Receivers[i], memShapes, memShapes),
@@ -895,6 +895,33 @@ TEST_F(CUTLightmapper, TheToolWritesNothingForANameThatCannotNameAFile)
 	CPath::getPathContent(m_Scratch->dir(), true, false, true, files, nullptr, true);
 	for (size_t i = 0; i < files.size(); ++i)
 		EXPECT_EQ(std::string::npos, CFile::getFilename(files[i]).find("wall_x")) << files[i];
+}
+
+TEST_F(CUTLightmapper, TheToolRemovesOnlyTheOlderLightmapsOfTheShapesItReplaced)
+{
+	CLightmapScene scene = makeRoom();
+	const std::string scenePath = m_Scratch->dir() + "room.lmscene";
+	scene.save(scenePath);
+	const std::string shapes = m_Scratch->mkdir("shapes");
+	const std::string lightmaps = m_Scratch->mkdir("lightmaps");
+	// the floor had more lightmaps in an earlier run; the shape of wall_y cannot be replaced (a folder holds its name)
+	const char *older[] = { "r_floor_7.tga", "r_floor_42.tga" };
+	const char *kept[] = { "r_wall_y_9.tga", "v_7.tga", "v_42.tga", "r_floor_x_3.tga", "r_floorx_7.tga", "r_floor_7.png", "r_floor_.tga",
+		"r_floor_256.tga", "floor_7.tga" };
+	for (size_t i = 0; i < sizeof(older) / sizeof(older[0]); ++i)
+		m_Scratch->write(std::string("lightmaps/") + older[i], "older");
+	for (size_t i = 0; i < sizeof(kept) / sizeof(kept[0]); ++i)
+		m_Scratch->write(std::string("lightmaps/") + kept[i], "unrelated");
+	m_Scratch->mkdir("shapes/wall_y.shape");
+	std::string output;
+	const int code = runTool("--lightmaps \"" + lightmaps + "\" --texture-path \"" + m_TextureDir + "\" \"" + scenePath + "\" \"" + shapes + "\"", output);
+	EXPECT_EQ(1, code) << output; // the shape of wall_y
+	EXPECT_TRUE(CFile::fileExists(shapes + "floor.shape")) << output;
+	EXPECT_TRUE(CFile::fileExists(lightmaps + "r_floor_0.tga")) << output;
+	for (size_t i = 0; i < sizeof(older) / sizeof(older[0]); ++i)
+		EXPECT_FALSE(CFile::fileExists(lightmaps + older[i])) << older[i];
+	for (size_t i = 0; i < sizeof(kept) / sizeof(kept[0]); ++i)
+		EXPECT_TRUE(CFile::fileExists(lightmaps + kept[i])) << kept[i];
 }
 
 TEST_F(CUTLightmapper, UnpreparedOrUnknownReceiverFails)

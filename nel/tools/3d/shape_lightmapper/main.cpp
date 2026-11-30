@@ -132,7 +132,13 @@ public:
 		TTicks t0 = CTime::getPerformanceTime();
 		try
 		{
-			SLMWRITER::writeLightmapFiles(result, LightmapDir, Scene->ProjectName, Log);
+			std::string error;
+			if (!SLMWRITER::writeLightmapFiles(result, LightmapDir, Scene->ProjectName, Log, error))
+			{
+				fprintf(stderr, "ERROR: the lightmaps of '%s' cannot be written: %s\n", recv.NodeName.c_str(), error.c_str());
+				++Failed;
+				return;
+			}
 		}
 		catch (const NLMISC::Exception &e)
 		{
@@ -162,6 +168,8 @@ public:
 				++Exported;
 				if (Verbose)
 					printf("OK %s\n", outPath.c_str());
+				// the shape that used the lightmaps of an earlier run is replaced: those it no longer uses go
+				SLMWRITER::removeOlderLightmaps(result, LightmapDir);
 			}
 			else
 				++Failed;
