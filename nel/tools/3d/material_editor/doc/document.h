@@ -494,6 +494,8 @@ private:
 	bool expandAssignment(TSceneNodeId node, sint primitive, TNodeId material, std::vector<SMaterialAssignment> &out, QString *error) const;
 
 	bool pushParamsCommand(TNodeId id, const NLMTL::CMaterialParams &after, int interaction, const QString &text, bool macro, QString *error);
+	/// Whether no other material has the name, or one that differs from it only by letter case; false with the reason.
+	bool nameFree(TNodeId id, const QString &name, QString *reason) const;
 	/// The kind of texmap of a slot as setTexMapKind changes it; false with the reason (a texmap the exporter does not
 	/// build).
 	static bool applyTexMapKind(NLMTL::CTextureSlot &s, uint slot, NLMTL::TTexMapKind kind, QString *error);

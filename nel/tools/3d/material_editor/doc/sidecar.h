@@ -106,9 +106,9 @@ struct SSidecarContent
 	/// carries what it does not own (other top-level members such as nodes or extensionsUsed, the
 	/// members of asset and asset.extras other than version and generator) into the next save.
 	std::string RootJson;
-	/// Problems of the file as a whole: not JSON, no materials array, an entry that is not an object,
-	/// two entries whose names differ only in ASCII case (the loader binds case-insensitively). Each
-	/// names the file and the place.
+	/// Problems of the file as a whole: not JSON (a key twice in an object among it), no materials array, an
+	/// entry that is not an object, two entries of one name or whose names differ only by letter case (the
+	/// loader refuses them as ambiguous). Each names the file and the place.
 	std::vector<std::string> Errors;
 	/// Entries without a name (the loader ignores them; they are kept on save).
 	std::vector<std::string> Warnings;
@@ -117,7 +117,7 @@ struct SSidecarContent
 	    : Exists(false)
 	{
 	}
-	/// The entry of a material name (ASCII case-insensitive, as the loader binds), NULL when none.
+	/// The entry of a material name, exactly as written (as the loader binds), NULL when none.
 	const SSidecarEntry *find(const std::string &name) const;
 	/// No error in the file or in any entry.
 	bool clean() const;
@@ -171,7 +171,8 @@ struct SSidecarMaterial
  * The sidecar text for the materials, then the kept entries (compact JSON objects, as
  * SSidecarEntry::Json). False, with the reason, when a material cannot be written: a built
  * material the codec refuses, a colour that does not fit 8 bits per channel (the sidecar stores
- * rrggbb), or a name that is empty or repeated (ASCII case-insensitive).
+ * rrggbb), or a name that is empty, repeated, or that differs from another (of a material or a kept entry)
+ * only by letter case, which the loader refuses as ambiguous.
  *
  * What the writer owns and writes again: of the file, "materials", and "version" and "generator"
  * of "asset"; of a material entry, "name", "alphaMode", "alphaCutoff", "doubleSided", the factors of

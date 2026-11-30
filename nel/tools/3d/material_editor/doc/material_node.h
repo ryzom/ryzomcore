@@ -72,7 +72,7 @@ enum TBinding
 	/// The model's material has no name: a sidecar binds by name, so it cannot be edited until it is
 	/// named in the source file.
 	BindingUnnamed,
-	/// Another material of the model has the same name (ASCII case-insensitive): the model's slots
+	/// Another material of the model has the same name, exactly as written: the model's slots
 	/// that use it get that material, and it cannot be edited on its own until it is renamed in the
 	/// source file.
 	BindingDuplicate

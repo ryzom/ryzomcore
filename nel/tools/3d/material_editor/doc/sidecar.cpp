@@ -202,9 +202,9 @@ const SSidecarEntry *SSidecarContent::find(const std::string &name) const
 {
 	if (name.empty())
 		return nullptr;
-	const std::string lower = NLMISC::toLowerAscii(name);
+	// exactly as written, as the loader binds (material_sidecar.h)
 	for (size_t i = 0; i < Entries.size(); ++i)
-		if (!Entries[i].Name.empty() && NLMISC::toLowerAscii(Entries[i].Name) == lower)
+		if (Entries[i].Name == name)
 			return &Entries[i];
 	return nullptr;
 }
@@ -311,8 +311,8 @@ void parseSidecarText(const std::string &text, const std::string &where, SSideca
 			if (seen->second == e.Name)
 				content.Errors.push_back(at + ": the name is used by an earlier entry, which the loader refuses: remove one of them");
 			else
-				content.Errors.push_back(at + ": the name differs only in case from the earlier entry '" + seen->second
-				    + "', and the loader binds names ignoring case: remove or rename one of them");
+				content.Errors.push_back(at + ": the name differs only by letter case from the earlier entry '" + seen->second
+				    + "', which the loader refuses as ambiguous: remove or rename one of them");
 		}
 		else
 		{
@@ -474,8 +474,10 @@ bool writeSidecarText(const std::vector<SSidecarMaterial> &materials, const std:
 		const std::string lower = NLMISC::toLowerAscii(material.Name);
 		if (names.find(lower) != names.end())
 		{
-			error = "The materials '" + names[lower] + "' and '" + material.Name
-			    + "' have names that differ at most in case: the loader binds names ignoring case";
+			error = names[lower] == material.Name
+			    ? "Two materials are named '" + material.Name + "': a sidecar entry is bound by its name, which the loader refuses twice"
+			    : "The materials '" + names[lower] + "' and '" + material.Name
+			        + "' have names that differ only by letter case, which the loader refuses in a sidecar as ambiguous";
 			return false;
 		}
 		names[lower] = material.Name;
@@ -535,11 +537,27 @@ bool writeSidecarText(const std::vector<SSidecarMaterial> &materials, const std:
 	for (size_t i = 0; i < keptEntries.size(); ++i)
 	{
 		std::string err;
-		if (!array->push()->parse(keptEntries[i], &err))
+		CJsonValue *kept = array->push();
+		if (!kept->parse(keptEntries[i], &err))
 		{
 			error = toString("A kept sidecar entry does not parse again (%s)", err.c_str());
 			return false;
 		}
+		// an entry the editor keeps as it was, beside the materials it writes: one name, or two that differ only by
+		// letter case, would make the file one the loader refuses as ambiguous
+		const CJsonValue *name = kept->get("name");
+		if (!name || !name->isString() || name->asString().empty())
+			continue;
+		const std::string lower = NLMISC::toLowerAscii(name->asString());
+		std::map<std::string, std::string>::const_iterator other = names.find(lower);
+		if (other != names.end())
+		{
+			error = "The sidecar entry '" + name->asString() + "', which matches no material of the model and is kept as it is, and the material '"
+			    + other->second + "' have names that " + (other->second == name->asString() ? "are the same" : "differ only by letter case")
+			    + ", which the loader refuses in a sidecar as ambiguous: remove or rename the entry in the sidecar";
+			return false;
+		}
+		names[lower] = name->asString();
 	}
 	// a sidecar whose materials all went elsewhere has no materials array
 	if (materials.empty() && keptEntries.empty())

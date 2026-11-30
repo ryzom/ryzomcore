@@ -419,6 +419,16 @@ TEST_F(CUTMtledDocCommands, Rename)
 	expectLoaded();
 	QString error;
 	EXPECT_FALSE(m_Doc->rename(CFakeBackend::NodeWood, QString(), &error));
+	// a name in use, and one that differs from it only by letter case: ambiguous where a material is bound by its name
+	const int steps = stack()->count();
+	EXPECT_FALSE(m_Doc->rename(CFakeBackend::NodeWood, "Stone", &error));
+	EXPECT_TRUE(error.contains("Another material is named 'Stone'")) << error.toStdString();
+	EXPECT_FALSE(m_Doc->rename(CFakeBackend::NodeWood, "stone", &error));
+	EXPECT_TRUE(error.contains("only by letter case") && error.contains("'Stone'")) << error.toStdString();
+	EXPECT_EQ(steps, stack()->count());
+	// its own name in another letter case is no other material's
+	ASSERT_TRUE(m_Doc->rename(CFakeBackend::NodeWood, "WOOD", &error)) << error.toStdString();
+	EXPECT_EQ(QString("WOOD"), m_Doc->node(CFakeBackend::NodeWood)->name());
 }
 
 TEST_F(CUTMtledDocCommands, Refusals)

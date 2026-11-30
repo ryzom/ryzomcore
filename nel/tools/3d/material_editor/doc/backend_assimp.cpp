@@ -934,7 +934,7 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 			node.setName(fromUtf8(mi.Name));
 			node.setBinding(BindingDuplicate);
 			QString firstName = first >= 0 && (size_t)first < m_Materials.size() ? fromUtf8(m_Materials[first].Name) : QString();
-			node.setReadOnlyReason(QString("Another material of the model, '%1', has the same name ignoring case: the shape process gives "
+			node.setReadOnlyReason(QString("Another material of the model, '%1', has the same name: the shape process gives "
 			                               "its slots that material. Give the materials different names in the source file.")
 			        .arg(firstName));
 		}
@@ -958,7 +958,7 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 				node.setReadOnlyReason("The lightmapper builds the shape of this material from the lightmap scene the .max converter stored in the "
 				                       "file (asset.extras.nel_lmscene), which holds the material as it was converted: an edit would not reach the "
 				                       "lightmapped shape. Edit the material in the .max file and convert it again.");
-			boundNames.insert(lowerName(mi.Name));
+			boundNames.insert(mi.Name);
 		}
 		if (mi.HasName && !mi.Used)
 			node.addProblem(SProblem(SeverityInfo, ProblemLoad, "No mesh of the model uses this material."));
@@ -971,18 +971,54 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 		result.TopLevel.push_back(node.id());
 	}
 
+	// Two materials whose names differ only by letter case are two materials (names bind exactly as written), but
+	// a sidecar cannot hold the NeL data of both: the loader refuses such entries as ambiguous
+	{
+		std::map<std::string, std::string> byLower;
+		for (size_t i = 0; i < m_Materials.size(); ++i)
+		{
+			const CMeshUtilsMaterial &mi = m_Materials[i];
+			if (!mi.HasName || mi.Name.empty() || mi.Binding == MeshUtilsMaterialDuplicate)
+				continue;
+			std::map<std::string, std::string>::const_iterator seen = byLower.find(lowerName(mi.Name));
+			if (seen == byLower.end())
+				byLower[lowerName(mi.Name)] = mi.Name;
+			else if (seen->second != mi.Name)
+				result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad,
+				    QString("The materials '%1' and '%2' have names that differ only by letter case: they are two materials, but a sidecar "
+				            "cannot hold the NeL data of both (the loader refuses such entries as ambiguous), so a save of both into the sidecar "
+				            "is refused. %3")
+				        .arg(fromUtf8(seen->second), fromUtf8(mi.Name),
+				            m_Gltf ? QString("Keep their NeL data in the model file, or rename one in the source file.")
+				                   : QString("Rename one in the source file."))));
+		}
+	}
+
 	// The entries that match no material of the model are kept as they are
 	if (!m_NelSource)
 	{
 		for (size_t e = 0; e < m_Sidecar.Entries.size(); ++e)
 		{
 			const SSidecarEntry &entry = m_Sidecar.Entries[e];
-			if (!entry.Name.empty() && boundNames.count(lowerName(entry.Name)))
+			if (!entry.Name.empty() && boundNames.count(entry.Name))
 				continue;
 			m_KeptEntries.push_back(entry.Json);
-			if (!entry.Name.empty())
+			if (entry.Name.empty())
+				continue;
+			// names bind exactly as written: a material whose name differs only by letter case is said
+			std::string variant;
+			for (std::set<std::string>::const_iterator b = boundNames.begin(); b != boundNames.end() && variant.empty(); ++b)
+				if (lowerName(*b) == lowerName(entry.Name))
+					variant = *b;
+			if (variant.empty())
 				result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad,
 				    QString("The sidecar entry '%1' matches no material of the model: it is kept as it is.").arg(fromUtf8(entry.Name))));
+			else
+				result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+				    QString("The sidecar entry '%1' matches no material of the model, which has '%2': names bind exactly as written, so it is not used; "
+				            "it is kept as it is, and a save of '%2' into the sidecar is refused as long as both are there (the loader refuses names that "
+				            "differ only by letter case). Write the name with the same letter case in both.")
+				        .arg(fromUtf8(entry.Name), fromUtf8(variant))));
 		}
 	}
 
@@ -1848,7 +1884,7 @@ bool CAssimpBackend::saveSidecarOnly(const CDocument &document, QString &error)
 		{
 			bool matched = false;
 			for (size_t i = 0; i < materials.size() && !matched; ++i)
-				matched = lowerName(back.Entries[e].Name) == lowerName(materials[i].Name);
+				matched = back.Entries[e].Name == materials[i].Name;
 			if (!matched)
 				++unmatched;
 		}

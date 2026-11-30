@@ -337,7 +337,7 @@ TEST_F(CUTMtledDocAssimp, UnnamedAndDuplicateNames)
 	meshMaterials.push_back(3);
 	m_Model = m_Project.write("props/names.gltf",
 	    gltfText("{\"name\":\"A\",\"mesh\":0},{\"name\":\"B\",\"mesh\":1},{\"name\":\"C\",\"mesh\":2},{\"name\":\"D\",\"mesh\":3}",
-	        "{},{\"name\":\"Dup\"},{\"name\":\"dup\"},{\"name\":\"Plain\"}", meshMaterials, "0,1,2,3"));
+	        "{},{\"name\":\"Dup\"},{\"name\":\"Dup\"},{\"name\":\"Plain\"}", meshMaterials, "0,1,2,3"));
 	m_Sidecar = sidecarPathOf(m_Model);
 	CSession session;
 	CDocument *doc = open(session);
@@ -353,8 +353,14 @@ TEST_F(CUTMtledDocAssimp, UnnamedAndDuplicateNames)
 	QString reason;
 	EXPECT_FALSE(doc->canEdit(unnamed->id(), &reason));
 	EXPECT_TRUE(reason.contains("no name"));
-	const TNodeId first = named(doc, "Dup");
-	const TNodeId second = named(doc, "dup");
+	// the same name exactly: the second is a duplicate of the first
+	std::vector<TNodeId> dups;
+	for (const TNodeId id : doc->topLevel())
+		if (doc->node(id)->name() == QString("Dup"))
+			dups.push_back(id);
+	ASSERT_EQ(2u, dups.size());
+	const TNodeId first = doc->node(dups[0])->binding() == BindingDuplicate ? dups[1] : dups[0];
+	const TNodeId second = first == dups[0] ? dups[1] : dups[0];
 	EXPECT_EQ(BindingConverted, doc->node(first)->binding());
 	EXPECT_EQ(BindingDuplicate, doc->node(second)->binding());
 	EXPECT_FALSE(doc->canEdit(second, &reason));
@@ -383,6 +389,48 @@ TEST_F(CUTMtledDocAssimp, UnnamedAndDuplicateNames)
 	EXPECT_FALSE(content.find("Plain"));
 	EXPECT_EQ(BindingScript, doc->node(first)->binding());
 	EXPECT_EQ(BindingConverted, doc->node(named(doc, "Plain"))->binding());
+}
+
+/// Names bind exactly as written: two materials whose names differ only by letter case are two materials, each
+/// with its own slots; a sidecar cannot hold both, so a save of both into it is refused with the reason.
+TEST_F(CUTMtledDocAssimp, NamesThatDifferOnlyByLetterCase)
+{
+	std::vector<int> meshMaterials;
+	meshMaterials.push_back(0);
+	meshMaterials.push_back(1);
+	m_Model = m_Project.write("props/case.gltf",
+	    gltfText("{\"name\":\"A\",\"mesh\":0},{\"name\":\"B\",\"mesh\":1}", "{\"name\":\"Pair\"},{\"name\":\"pair\"}", meshMaterials, "0,1"));
+	m_Sidecar = sidecarPathOf(m_Model);
+	CSession session;
+	CDocument *doc = open(session);
+	ASSERT_TRUE(doc && doc->isLoaded());
+	const TNodeId upper = named(doc, "Pair"), lower = named(doc, "pair");
+	ASSERT_NE(NoNode, upper);
+	ASSERT_NE(NoNode, lower);
+	ASSERT_NE(upper, lower);
+	EXPECT_EQ(BindingConverted, doc->node(upper)->binding());
+	EXPECT_EQ(BindingConverted, doc->node(lower)->binding());
+	QString reason;
+	EXPECT_TRUE(doc->canEdit(upper, &reason)) << reason.toStdString();
+	EXPECT_TRUE(doc->canEdit(lower, &reason)) << reason.toStdString();
+	EXPECT_EQ(1u, doc->places(upper).size());
+	EXPECT_EQ(1u, doc->places(lower).size());
+	EXPECT_TRUE(hasProblem(doc->messages(), "differ only by letter case"));
+	// one of them into the sidecar: saved
+	QString error;
+	ASSERT_TRUE(doc->setParam(upper, CParamKey(P_bTwoSided), CParamValue::fromBool(true), 0, &error)) << error.toStdString();
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	SSidecarContent content;
+	readSidecarFile(m_Sidecar, content);
+	EXPECT_TRUE(content.clean());
+	EXPECT_TRUE(content.find("Pair"));
+	EXPECT_FALSE(content.find("pair")) << "an entry binds exactly as written";
+	// both: refused, the sidecar as it was
+	const std::string before = fileText(m_Sidecar);
+	ASSERT_TRUE(doc->setParam(lower, CParamKey(P_bTwoSided), CParamValue::fromBool(true), 0, &error)) << error.toStdString();
+	EXPECT_EQ(SaveFailed, doc->save(SaveIfUnchangedOnDisk, &error));
+	EXPECT_TRUE(error.contains("differ only by letter case")) << error.toStdString();
+	EXPECT_EQ(before, fileText(m_Sidecar));
 }
 
 TEST_F(CUTMtledDocAssimp, SidecarWithBuiltKeysOnly)
@@ -431,7 +479,9 @@ TEST_F(CUTMtledDocAssimp, DamagedSidecarsOpenReadOnly)
 		{ "{ not json", "not valid JSON" },
 		{ "{\"materials\":[{\"name\":\"Wood\",\"extras\":{\"nel_mtl\":1,\"nel_flags\":12345,\"nel_lighted\":true}}]}", "do not decode" },
 		{ "{\"materials\":[{\"name\":\"Wood\",\"extras\":{\"nel_material_script\":{\"version\":15,\"pOpacity\":\"half\"}}}]}", "pOpacity" },
-		{ "{\"materials\":[{\"name\":\"Wood\"},{\"name\":\"WOOD\"}]}", "only in case" },
+		{ "{\"materials\":[{\"name\":\"Wood\"},{\"name\":\"WOOD\"}]}", "only by letter case" },
+		// a key twice in an object: the shared reader refuses the text
+		{ "{\"materials\":[{\"name\":\"Wood\",\"name\":\"Oak\"}]}", "not valid JSON" },
 	};
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
 	{

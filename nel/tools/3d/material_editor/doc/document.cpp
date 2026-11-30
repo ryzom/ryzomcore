@@ -32,6 +32,7 @@
 #include <QTimer>
 #include <QUndoStack>
 
+#include <nel/misc/common.h>
 #include <nel/misc/debug.h>
 #include <nel/misc/path.h>
 #include <nel/3d/material.h>
@@ -1078,6 +1079,8 @@ bool CDocument::rename(TNodeId id, const QString &name, QString *error)
 		why = n->readOnlyReason();
 	else if (name.isEmpty())
 		why = "A material needs a name.";
+	else if (n->name() != name && !nameFree(id, name, &why) && why.isEmpty())
+		why = "Another material has that name.";
 	else if (n->name() != name && m_Backend && !m_Backend->canRename(*this, id, name, &why) && why.isEmpty())
 		why = "The name cannot be written back into the file.";
 	if (!why.isEmpty())
@@ -1089,6 +1092,36 @@ bool CDocument::rename(TNodeId id, const QString &name, QString *error)
 	if (n->name() == name)
 		return true;
 	m_UndoStack->push(new CRenameCommand(this, id, n->name(), name));
+	return true;
+}
+
+bool CDocument::nameFree(TNodeId id, const QString &name, QString *reason) const
+{
+	// a material is bound by its name exactly as written (the sidecar, the shape process); two of one name, or two
+	// whose names differ only by letter case, are ambiguous, which a sidecar refuses
+	const std::string wanted = toUtf8(name);
+	const std::string lower = NLMISC::toLowerAscii(wanted);
+	for (std::map<TNodeId, CMaterialNode>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+	{
+		if (it->first == id || it->second.name().isEmpty())
+			continue;
+		const std::string other = toUtf8(it->second.name());
+		if (other == wanted)
+		{
+			if (reason)
+				*reason = QString("Another material is named '%1': a material is bound by its name, so two of one name are ambiguous. Choose another name.")
+				              .arg(name);
+			return false;
+		}
+		if (NLMISC::toLowerAscii(other) == lower)
+		{
+			if (reason)
+				*reason = QString("'%1' differs only by letter case from the name of another material, '%2': names bind exactly as written, and two "
+				                  "such names are ambiguous in a sidecar, which refuses them. Choose another name.")
+				              .arg(name, it->second.name());
+			return false;
+		}
+	}
 	return true;
 }
 
