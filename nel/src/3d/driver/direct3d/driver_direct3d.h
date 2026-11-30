@@ -488,7 +488,9 @@ public:
 		// TODO: add memory leaks detector
 		return CStateRecord::Allocator.allocate(size);
 	}
-	void operator delete(void *block) { CStateRecord::Allocator.deallocate((uint8 *) block, 1); }
+	// freed with the size it was allocated with, which the allocator is given back (the size of the record, by its
+	// virtual destructor)
+	void operator delete(void *block, size_t size) { CStateRecord::Allocator.deallocate((uint8 *)block, size); }
 	void operator delete(void *block, int /* blockUse */, char const* /* fileName */, int /* lineNumber */)
 	{
 		// TODO: add memory leaks detector
