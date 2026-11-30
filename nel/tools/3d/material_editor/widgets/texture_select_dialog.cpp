@@ -41,6 +41,7 @@
 #include <QPainterPath>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QShowEvent>
 #include <QSignalBlocker>
 #include <QSortFilterProxyModel>
 #include <QSplitter>
@@ -799,8 +800,10 @@ void CTextureSelectDialog::updateStatus()
 void CTextureSelectDialog::showEvent(QShowEvent *event)
 {
 	QDialog::showEvent(event);
-	// the folder was placed before the list had its size: in view again with the size it has now
-	scrollToCurrentFolder();
+	// the folder was placed before the list had its size: in view again with the size it has now (once, when the
+	// dialog opens, not when its window comes back from minimized with the place the user scrolled to)
+	if (!event->spontaneous())
+		scrollToCurrentFolder();
 }
 
 void CTextureSelectDialog::done(int result)
