@@ -429,7 +429,7 @@ void CTile_browser_dlg::on_batchLoadPushButton_clicked()
 
 	if (!fileName.isEmpty())
 	{
-		QRegExp rx("\\d{2}$");
+		QRegularExpression rx("\\d{2}\\z", QRegularExpression::UseUnicodePropertiesOption);
 		baseName = baseName.remove(rx);
 	
 		

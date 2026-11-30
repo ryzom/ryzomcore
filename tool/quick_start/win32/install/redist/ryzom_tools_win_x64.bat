@@ -245,39 +245,6 @@ copy "C:\2026q4_external_v143_x64\openssl\bin\libcrypto-3-x64.dll" "libcrypto-3-
 rem copy "C:\2026q4_external_v143_x64\curl\bin\libcurl.dll" "libcurl.dll"
 copy "C:\2026q4_external_v143_x64\mariadb-connector-c\bin\libmariadb.dll" "libmariadb.dll"
 
-copy C:\2026q4_external_v143_x64\qt5\bin\Qt5Core.dll Qt5Core.dll
-copy C:\2026q4_external_v143_x64\qt5\bin\Qt5Gui.dll Qt5Gui.dll
-copy C:\2026q4_external_v143_x64\qt5\bin\Qt5Test.dll Qt5Test.dll
-copy C:\2026q4_external_v143_x64\qt5\bin\Qt5Xml.dll Qt5Xml.dll
-copy C:\2026q4_external_v143_x64\qt5\bin\Qt5Widgets.dll Qt5Widgets.dll
-copy C:\2026q4_external_v143_x64\qt5\bin\Qt5Network.dll Qt5Network.dll
-copy C:\2026q4_external_v143_x64\qt5\bin\Qt5PrintSupport.dll Qt5PrintSupport.dll
-copy C:\2026q4_external_v143_x64\qt5\bin\libGLESv2.dll libGLESv2.dll
-copy C:\2026q4_external_v143_x64\qt5\bin\libEGL.dll libEGL.dll
-
-rmdir /s /q platforms
-mkdir platforms
-cd platforms
-copy C:\2026q4_external_v143_x64\qt5\plugins\platforms\qwindows.dll qwindows.dll
-cd ..
-
-rmdir /s /q styles
-mkdir styles
-cd styles
-copy C:\2026q4_external_v143_x64\qt5\plugins\styles\qwindowsvistastyle.dll qwindowsvistastyle.dll
-cd ..
-
-rmdir /s /q imageformats
-mkdir imageformats
-cd imageformats
-copy C:\2026q4_external_v143_x64\qt5\plugins\imageformats\qjpeg.dll qjpeg.dll
-copy C:\2026q4_external_v143_x64\qt5\plugins\imageformats\qgif.dll qgif.dll
-copy C:\2026q4_external_v143_x64\qt5\plugins\imageformats\qtga.dll qtga.dll
-copy C:\2026q4_external_v143_x64\qt5\plugins\imageformats\qwbmp.dll qwbmp.dll
-copy C:\2026q4_external_v143_x64\qt5\plugins\imageformats\qtiff.dll qtiff.dll
-copy C:\2026q4_external_v143_x64\qt5\plugins\imageformats\qwebp.dll qwebp.dll
-cd ..
-
 cd ..
 
 exit

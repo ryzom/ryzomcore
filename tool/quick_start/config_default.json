@@ -107,7 +107,8 @@
         { "OS": "Win7", "Platform": "x64", "Hunter": false },
         { "OS": "Win7", "Platform": "x64" }
       ],
-      "Qt": [ "qt5", "qt4", "qt6" ]
+      "Qt": [ "qt6", "qt5", "qt4" ],
+      "GameQt": [ "qt5", "qt4", "qt6" ]
     },
     "Server": {
       "Filter": [
