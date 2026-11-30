@@ -491,8 +491,11 @@ public:
 		/// The user may switch it; Reason says why not.
 		bool Enabled = false;
 		QString Reason;
-		/// What to know about the place (both hold data, the data moves on the next save).
+		/// What to know about the place (both hold data, the data moves on the next save, an assignment goes
+		/// into the model file).
 		QString Note;
+		/// The files a save writes and what goes into each; empty when it is one file.
+		QString Targets;
 	};
 	virtual SStorageState storageState() const { return SStorageState(); }
 

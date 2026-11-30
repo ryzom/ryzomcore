@@ -1040,6 +1040,7 @@ IEditorDocument::SStorageState CDocumentBindingDocument::storageState() const
 	state.Enabled = s.CanChoose;
 	state.Reason = s.Reason;
 	state.Note = s.Note;
+	state.Targets = s.Targets;
 	return state;
 }
 

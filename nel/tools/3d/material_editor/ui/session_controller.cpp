@@ -533,8 +533,11 @@ void CSessionController::adopt(IEditorDocument *document)
 			activate(guarded);
 	});
 	connect(document, &IEditorDocument::storageChanged, this, [this, guarded]() {
-		if (guarded && guarded == m_Active)
-			updateStorage();
+		if (!guarded || guarded != m_Active)
+			return;
+		updateStorage();
+		// the tooltip of Save names the files a save writes
+		updateActions();
 	});
 	// what a save said, whoever saved (Save, the control endpoint), and its end at a revert
 	connect(document, &IEditorDocument::saveNotesChanged, this, [this, guarded]() {
@@ -1204,8 +1207,11 @@ void CSessionController::updateActions()
 	else
 	{
 		save->setEnabled(m_Active->isDirty());
-		save->setToolTip(m_Active->isDirty() ? QString("Save the materials of %1").arg(fileNameOf(m_Active->path()))
-		                                     : QString("%1 has no unsaved edits").arg(fileNameOf(m_Active->path())));
+		// a glTF whose NeL data is in its sidecar: the assignments go into the model file
+		const QString targets = m_Active->storageState().Targets;
+		save->setToolTip((m_Active->isDirty() ? QString("Save the materials of %1").arg(fileNameOf(m_Active->path()))
+		                                      : QString("%1 has no unsaved edits").arg(fileNameOf(m_Active->path())))
+		    + (targets.isEmpty() ? QString() : QString("\n") + targets));
 	}
 	if (m_Active)
 	{

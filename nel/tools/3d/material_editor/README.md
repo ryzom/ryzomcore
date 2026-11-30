@@ -170,7 +170,11 @@ What each kind of file allows:
   in the order it meets them: after a save that changed them, the view's rebuilds read the saved file and
   map its materials to the document's by their place in the file (`mapImport`); a material the saved file
   uses on no primitive is refused, and an undo that gives a primitive one shows why the view cannot build it
-  until a save writes it into the file again.
+  until a save writes it into the file again. The assignment goes into the model file also while the NeL
+  data is kept in the sidecar: the storage note under the "NeL data:" selector and the tooltip of Save say
+  so, a save that writes both files names both in its notes (the model file first; when the sidecar then
+  cannot be written, the model file is put back), both files are watched for changes on disk, and a
+  read-only model file refuses the assignment up front with the reason.
 - **Refused:** a glTF of the `.max` converter (its meshes carry what it built from their materials: the
   modulated vertex colours `COLOR_0`, `nel_uv_routing`, `nel_uv_stages`, `nel_vertex_flags`, the lightmap
   scene `nel_lmscene`), and the other formats (OBJ, FBX, ...), whose files the editor does not write.

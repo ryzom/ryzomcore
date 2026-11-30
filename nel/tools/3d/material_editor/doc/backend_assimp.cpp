@@ -496,6 +496,24 @@ bool CAssimpBackend::canStoreIn(TStorage s, QString *reason) const
 
 QString CAssimpBackend::storageNote() const
 {
+	const QString place = storagePlaceNote();
+	// the material of a primitive is a part of the glTF: an assignment goes into it wherever the NeL data is
+	if (!m_Gltf || m_NelSource)
+		return place;
+	const QString assignments = QString("Material assignments are always written into the model file '%1'.").arg(fileNameOf(m_Path));
+	return place.isEmpty() ? assignments : place + " " + assignments;
+}
+
+QString CAssimpBackend::saveTargets() const
+{
+	if (!m_Gltf || m_NelSource || m_Storage == StorageModelFile)
+		return QString();
+	return QString("Saving writes the NeL data of the materials into the sidecar '%1' and the material assignments into the model file '%2'.")
+	    .arg(fileNameOf(m_SidecarPath), fileNameOf(m_Path));
+}
+
+QString CAssimpBackend::storagePlaceNote() const
+{
 	if (m_Storage != m_SavedStorage)
 	{
 		// what the place it leaves holds moves with it
@@ -523,6 +541,7 @@ SMetadataStorage CAssimpBackend::metadataStorage() const
 	s.InFile = m_Storage == StorageModelFile;
 	s.CanChoose = canStoreIn(s.InFile ? StorageSidecar : StorageModelFile, &s.Reason);
 	s.Note = storageNote();
+	s.Targets = saveTargets();
 	return s;
 }
 
@@ -1169,6 +1188,10 @@ bool CAssimpBackend::canAssignMaterial(const CDocument &document, TSceneNodeId n
 		      "assign it in the .max file and convert it again.";
 	else if (!m_FileUnwritable.empty())
 		why = QString("The editor cannot write into the file (%1).").arg(fromUtf8(m_FileUnwritable));
+	else if (!QFileInfo(fromUtf8(m_Path)).isWritable())
+		why = QString("'%1' is read-only, and a material assignment is always written into the model file (the material of a primitive is a part "
+		              "of the glTF, wherever its NeL data is kept): make it writable (or check it out) first.")
+		          .arg(fileNameOf(m_Path));
 	else if (!s || primitive < 0 || primitive >= (sint)s->Primitives.size())
 		why = "The node has no such primitive.";
 	else if (s->Primitives[primitive].FileMesh < 0)
@@ -1620,7 +1643,14 @@ bool CAssimpBackend::save(const CDocument &document, QString &error)
 	for (TNodeId id : document.topLevel())
 		edited = edited || document.isEditedSinceLoad(id);
 	if (!edited)
-		return saveWithModelFile(document, error, true);
+	{
+		if (!saveWithModelFile(document, error, true))
+			return false;
+		m_SaveNotes << QString("The material assignments were written into the model file '%1' (an assignment always goes into the model "
+		                       "file); the sidecar '%2' did not change.")
+		                   .arg(fileNameOf(m_Path), fileNameOf(m_SidecarPath));
+		return true;
+	}
 	// Else the model first, put back when the sidecar is not saved
 	const std::string before = m_ModelBytes;
 	const SFileStamp stamp = SFileStamp::of(fromUtf8(m_Path));
@@ -1653,6 +1683,9 @@ bool CAssimpBackend::save(const CDocument &document, QString &error)
 	for (int i = 0; i < written.size(); ++i)
 		if (!m_Written.contains(written[i]))
 			m_Written << written[i];
+	m_SaveNotes << QString("Two files were written: the material assignments into the model file '%1' (an assignment always goes into the "
+	                       "model file), the NeL data of the materials into the sidecar '%2'.")
+	                   .arg(fileNameOf(m_Path), fileNameOf(m_SidecarPath));
 	return true;
 }
 

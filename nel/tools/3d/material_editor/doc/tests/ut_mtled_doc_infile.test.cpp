@@ -437,7 +437,9 @@ TEST_F(CUTMtledDocInFile, TheDataMovesBetweenTheFileAndTheSidecar)
 		// the file has its NeL keys out of the extras again: it is the original file, byte for byte
 		EXPECT_EQ(original, fileText(model));
 		ASSERT_TRUE(NLMISC::CFile::fileExists(sidecar));
-		EXPECT_TRUE(doc->metadataStorage().Note.isEmpty());
+		// the move is done: the note says only where an assignment goes
+		EXPECT_EQ(doc->metadataStorage().Note,
+		    QString("Material assignments are always written into the model file '%1'.").arg(QString::fromStdString(NLMISC::CFile::getFilename(model))));
 	}
 	{
 		SSidecarContent content;
