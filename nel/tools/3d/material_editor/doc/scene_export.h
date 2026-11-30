@@ -160,8 +160,11 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 QString exportFolderOf(const QString &kind);
 
 /// What an export did, in words for the user: a line of the whole, per step what it wrote (the files by folder), why it
-/// wrote nothing or failed (the tool's error lines, per node where it names them), the kinds that do not apply and why,
-/// the tools' warnings, the notes of the plan, and the staging folders an export that did not end left in the folder.
+/// wrote nothing or failed, what it left undone, and the error lines of its tool (per node where it names them), the
+/// kinds that do not apply and why, the tools' warnings, the files not put in place and the older lightmaps removed or
+/// not, the notes of the plan, and the staging folders an export that did not end left in the folder. folder is the
+/// folder as the text names it (the endpoint's untrusted callers get it relative to the graphics folder); the leftovers
+/// are named by their folder names.
 QString exportResultText(const QString &source, const SExportPlan &plan, const SToolJobResult &result, const QString &folder, const QStringList &leftovers);
 
 /// Save As glTF of a .max file: the step of the .max converter (pipeline_max_export_gltf, with the project's graphics

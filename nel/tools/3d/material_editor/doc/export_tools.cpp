@@ -39,6 +39,7 @@
 #include <QRegularExpression>
 #include <QTimer>
 
+#include <algorithm>
 #include <map>
 #include <set>
 
@@ -142,20 +143,46 @@ int SToolJobResult::failedCount() const
 	return n;
 }
 
-void classifyToolOutput(const QString &output, QStringList &errors, QStringList &warnings)
+void classifyToolOutput(const QString &output, QStringList &errors, QStringList &warnings, QStringList &undone)
 {
-	const QStringList lines = output.split('\n');
+	// a line of the NeL log: its kind, the thread, the place in the sources and the program, then " : " and the message
+	static const QRegularExpression logLine("^(ERR|AST|WRN)\\s+[0-9a-fA-F]+\\s.*? : (.*)$");
+	// a line of a tool's error log: its kind, the file, the time and the message, between tabs
+	static const QRegularExpression errorLogLine("^(ERROR|WARNING)\\t[^\\t]*\\t[^\\t]*\\t(.*)$");
+	static const QRegularExpression lineEnd("[\r\n]");
+	const QStringList lines = output.split(lineEnd);
+	QStringList found[3];
 	for (QString line : lines)
 	{
+		const QRegularExpressionMatch errorLog = errorLogLine.match(line);
 		line = line.trimmed();
 		if (line.isEmpty())
 			continue;
+		const QRegularExpressionMatch log = logLine.match(line);
+		if (log.hasMatch() || errorLog.hasMatch())
+		{
+			const bool warning = log.hasMatch() ? log.captured(1) == "WRN" : errorLog.captured(1) == "WARNING";
+			const QString message = (log.hasMatch() ? log.captured(2) : errorLog.captured(2)).trimmed();
+			found[warning ? 1 : 0] << (warning ? "WARNING: " : "ERROR: ") + message;
+			continue;
+		}
 		const QString upper = line.left(12).toUpper();
 		if (upper.startsWith("ERROR") || upper.startsWith("FATAL") || upper.startsWith("FAIL"))
-			errors << line;
+			found[0] << line;
 		else if (upper.startsWith("WARNING") || upper.startsWith("WARN ") || upper.startsWith("WARN:") || upper.startsWith("SKIP"))
-			warnings << line;
+			found[1] << line;
+		else if (upper.startsWith("DEFERRED"))
+			found[2] << line;
 	}
+	// a message the tool both logs and writes as an error (into its error log) is the error once
+	for (const QString &e : found[0])
+	{
+		if (e.startsWith("ERROR: "))
+			found[1].removeAll("WARNING: " + e.mid(7));
+	}
+	errors << found[0];
+	warnings << found[1];
+	undone << found[2];
 }
 
 CToolJob::CToolJob(const QString &target, const std::vector<SToolStep> &steps, QObject *parent)
@@ -297,6 +324,36 @@ QString CToolJob::argument(int step, const QString &a) const
 		from = m.capturedEnd();
 	}
 	return r + a.mid(from);
+}
+
+QString CToolJob::presentable(int step, const QString &line) const
+{
+	if (line.isEmpty() || m_Staging.isEmpty())
+		return line;
+#ifdef Q_OS_WIN
+	const Qt::CaseSensitivity cs = Qt::CaseInsensitive;
+#else
+	const Qt::CaseSensitivity cs = Qt::CaseSensitive;
+#endif
+	// the staged folders of the step's outputs are their folders of the target, the copy of the scene is the scene
+	std::vector<std::pair<QString, QString>> places;
+	for (const SStepOutput &o : m_Steps[step].Outputs)
+	{
+		if (o.Keep)
+			places.push_back(std::make_pair(stagePath(step, o.Staged), o.Destination.isEmpty() ? m_Target : m_Target + "/" + o.Destination));
+	}
+	if (m_Read != m_Source && !m_Read.isEmpty())
+		places.push_back(std::make_pair(m_Read, m_Source));
+	// the longest first: a folder whose name starts with another's
+	std::sort(places.begin(), places.end(),
+	    [](const std::pair<QString, QString> &a, const std::pair<QString, QString> &b) { return a.first.size() > b.first.size(); });
+	QString r = line;
+	for (const std::pair<QString, QString> &p : places)
+	{
+		r.replace(native(p.first), native(p.second), cs);
+		r.replace(p.first, p.second, cs);
+	}
+	return r;
 }
 
 void CToolJob::startStep(int index)
@@ -454,24 +511,29 @@ void CToolJob::onStepFinished(int exitCode, bool crashed)
 				result.Output += "\n" + text;
 		}
 	}
-	classifyToolOutput(result.Output, result.Errors, result.Warnings);
+	classifyToolOutput(result.Output, result.Errors, result.Warnings, result.Undone);
+	for (QStringList *list : { &result.Errors, &result.Warnings, &result.Undone })
+	{
+		for (QString &line : *list)
+			line = presentable(index, line);
+	}
 	if (m_Cancelling)
 	{
 		result.Status = SStepResult::Cancelled;
 		finish();
 		return;
 	}
-	QString last = m_LastLine;
+	QString last = presentable(index, m_LastLine);
 	if (failedToStart)
 	{
 		result.Status = SStepResult::Failed;
-		result.Error = QString("%1 could not be started: %2").arg(step.Tool, startError);
+		result.Error = QString("the tool could not be started: %1").arg(startError);
 	}
 	else if (crashed)
 	{
 		result.Status = SStepResult::Failed;
-		result.Error = QString("%1 stopped before it ended (it crashed)%2: this file is not exported by it.")
-		                   .arg(step.Tool, last.isEmpty() ? QString() : QString(", its last line: %1").arg(last));
+		result.Error = QString("the tool stopped before it ended (it crashed)%1, so nothing of it is written.")
+		                   .arg(last.isEmpty() ? QString() : QString("; its last line: %1").arg(last));
 	}
 	else if (step.NothingCode >= 0 && exitCode == step.NothingCode && (step.NothingLine.isEmpty() || result.Output.contains(step.NothingLine)))
 	{
@@ -497,12 +559,22 @@ void CToolJob::onStepFinished(int exitCode, bool crashed)
 		{
 			result.Status = SStepResult::Failed;
 			const QString first = result.Errors.isEmpty() ? last : result.Errors.first();
-			result.Error = QString("%1 failed (exit code %2)%3.").arg(step.Tool).arg(exitCode).arg(first.isEmpty() ? QString() : QString(": %1").arg(first));
+			result.Error = QString("the tool failed (exit code %1)%2").arg(exitCode).arg(first.isEmpty() ? QString(".") : QString(": %1").arg(first));
 			result.Partial = step.KeepOnFailure && any;
+		}
+		else if (any)
+		{
+			result.Status = SStepResult::Written;
+		}
+		else if (!result.Errors.isEmpty())
+		{
+			// the tool says what went wrong without an error code (the shape tool on a file it cannot write)
+			result.Status = SStepResult::Failed;
+			result.Error = QString("the tool reported errors and wrote nothing: %1").arg(result.Errors.first());
 		}
 		else
 		{
-			result.Status = any ? SStepResult::Written : SStepResult::Nothing;
+			result.Status = SStepResult::Nothing;
 		}
 	}
 	m_Current = -1;

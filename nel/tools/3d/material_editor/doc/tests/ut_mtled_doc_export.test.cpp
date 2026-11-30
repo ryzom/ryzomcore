@@ -458,6 +458,24 @@ TEST(CUTMtledDocExport, aFolderThatIsNotThereIsRefused)
 	EXPECT_NE(-1, error.indexOf("does not exist"));
 }
 
+TEST(CUTMtledDocExport, whatTheToolsReportIsKeptWithoutThePlaceInTheSources)
+{
+	QStringList errors, warnings, undone;
+	classifyToolOutput("INF  1a2b lightmap_writer.cpp 129 SLMWRITER::writeLightmapFiles shape_lightmapper.exe : SAVE C:/x/m_door_0.tga\n"
+	                   "WRN  1a2b lightmap_writer.cpp 136 SLMWRITER::writeLightmapFiles shape_lightmapper.exe : Failed to delete file C:/x/m_door_3.tga\r\n"
+	                   "ERR  1a2b file.cpp 325 NLMISC::COFile::open mesh_export.exe : cannot open the file\n"
+	                   "AST  1a2b debug.cpp 10 f tool.exe : an assertion\n"
+	                   "\r\rDEFERRED multi-lod receiver 'tower' (3 geoms) - not lightmapped yet\n"
+	                   "ERROR\tC:/x/model.gltf\t1700000000\tThe node 'a:b' gives no shape\n"
+	                   "WRN  1a2b mesh_utils.cpp 186 buildNodeShape mesh_export.exe : The node 'a:b' gives no shape\n"
+	                   "SKIPCLASS mesh-eval 1\nEXPORTED 1 shapes\n",
+	    errors, warnings, undone);
+	EXPECT_EQ(QStringList({ "ERROR: cannot open the file", "ERROR: an assertion", "ERROR: The node 'a:b' gives no shape" }), errors);
+	EXPECT_EQ(QStringList({ "WARNING: Failed to delete file C:/x/m_door_3.tga", "SKIPCLASS mesh-eval 1" }), warnings)
+	    << "a message both logged and written as an error is the error once";
+	EXPECT_EQ(QStringList({ "DEFERRED multi-lod receiver 'tower' (3 geoms) - not lightmapped yet" }), undone);
+}
+
 TEST(CUTMtledDocExport, namesThatCannotNameTheirFilesStopTheExportBeforeAnyTool)
 {
 	SExportContent c = maxContent("C:/project/graphics/stuff/a/door.max");
@@ -507,6 +525,68 @@ TEST(CUTMtledDocExport, aConvertedGltfWithANameThatCannotNameItsFileIsNotExporte
 	EXPECT_FALSE(planSceneExport(content, false, plan, error));
 	EXPECT_NE(-1, error.indexOf("save the .max file as glTF again")) << error.toStdString();
 }
+
+#ifdef NL_MTLED_WITH_MAX
+TEST(CUTMtledDocExport, aMaxSceneWithRenamedObjectsIsRefusedAndTheToolWritesNothingOfThem)
+{
+	if (!QFileInfo(exportToolPath("pipeline_max_export_shape")).isFile())
+		GTEST_SKIP() << "the export tools are not built beside the test";
+	// the street sample with its eight spheres renamed (each name stored once, as UTF-16, of the same length) so that their
+	// shapes would be written two folders up
+	std::string bytes;
+	ASSERT_TRUE(readFileBytes(std::string(NEL_REPO_SOURCE) + "nel/samples/3d/cluster_viewer/max/street.max", bytes));
+	for (int i = 1; i <= 8; ++i)
+	{
+		const std::string from = NLMISC::toString("Sphere0%d", i), to = NLMISC::toString("..\\..\\e%d", i);
+		std::string a, b;
+		for (size_t k = 0; k < from.size(); ++k)
+		{
+			a += from[k];
+			a += '\0';
+			b += to[k];
+			b += '\0';
+		}
+		const size_t at = bytes.find(a);
+		ASSERT_NE(std::string::npos, at) << from;
+		bytes.replace(at, a.size(), b);
+	}
+	CScratchProject project("doc_export_renamed");
+	const QString file = QString::fromStdString(project.write("stuff/x/y/street.max", bytes));
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	CDocument *doc = session.open(file, OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	// the editor: refused before any tool runs, the objects named
+	SExportContent content;
+	QString error;
+	ASSERT_TRUE(exportContentOf(*doc, content, error)) << error.toStdString();
+	EXPECT_EQ(8, content.UnusableNames.size()) << content.UnusableNames.join("; ").toStdString();
+	SExportPlan plan;
+	EXPECT_FALSE(planSceneExport(content, false, plan, error));
+	EXPECT_NE(-1, error.indexOf("the object '..\\..\\e1' (it holds '\\'")) << error.toStdString();
+	// the tool itself, given the file all the same: an error per object, no file anywhere, and the step says so
+	content.UnusableNames.clear();
+	ASSERT_TRUE(planSceneExport(content, false, plan, error)) << error.toStdString();
+	const QString out = QString::fromStdString(project.scratch().mkdir("a/b/export"));
+	CToolJob job(out, std::vector<SToolStep>(1, *stepOf(plan, "shape")));
+	job.setSource(content.File, true);
+	ASSERT_TRUE(runJob(job, 600000));
+	const SStepResult &r = job.result().Steps[0];
+	EXPECT_EQ(SStepResult::Failed, r.Status) << "an exit code of 0 with errors and no file is no 'nothing of this kind'";
+	EXPECT_NE(-1, r.Error.indexOf("the tool reported errors and wrote nothing")) << r.Error.toStdString();
+	ASSERT_EQ(8, r.Errors.size()) << r.Errors.join("\n").toStdString();
+	EXPECT_NE(-1, r.Errors[0].indexOf("its name cannot name its shape file")) << r.Errors[0].toStdString();
+	const QString text = exportResultText(content.File, plan, job.result(), out, QStringList());
+	EXPECT_NE(-1, text.indexOf("Shapes: failed, nothing of it was written")) << text.toStdString();
+	EXPECT_EQ(-1, text.indexOf(CToolJob::stagingPrefix())) << "the lines name the scene, not its staged copy: " << text.toStdString();
+	QDirIterator it(QString::fromStdString(project.scratch().dir()), QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+	while (it.hasNext())
+	{
+		const QString f = it.next();
+		EXPECT_FALSE(QFileInfo(f).fileName().startsWith("e") && f.endsWith(".shape")) << f.toStdString();
+	}
+}
+#endif
 
 class CUTMtledDocExportCorpus : public testing::Test
 {

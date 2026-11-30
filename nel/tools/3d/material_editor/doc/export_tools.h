@@ -136,10 +136,12 @@ struct SStepResult
 	QStringList Files;
 	/// Its files that could not be put in place, with the reason (also in SToolJobResult::NotMoved).
 	QStringList NotMoved;
-	/// The lines of the tool that say what went wrong or what it left out (errors first), and the rest of
-	/// its output (bounded).
+	/// The lines of the tool that say what went wrong or what it left out (errors first), what it left undone (the
+	/// objects the lightmapper does not calculate), and the rest of its output (bounded). The lines name the scene and
+	/// the export folder where the tool read and wrote their staged copies.
 	QStringList Errors;
 	QStringList Warnings;
+	QStringList Undone;
 	QString Output;
 	qint64 Milliseconds = 0;
 };
@@ -230,6 +232,8 @@ private:
 	void finish();
 	void commit();
 	QString argument(int step, const QString &argument) const;
+	/// A line of a tool with the scene and the export folder in place of their staged copies.
+	QString presentable(int step, const QString &line) const;
 
 	QString m_Target;
 	std::vector<SToolStep> m_Steps;
@@ -255,9 +259,11 @@ private:
 /// separators and a final '/'): the log of a lightmapping step is moved into place with the destination folder in it.
 QString lightmapLogFolder(const QString &folder);
 
-/// The lines of a tool's output that report an error or something left out, by the prefixes the tools
-/// write ("ERROR", "FATAL", "WARNING", "SKIP"); errors and warnings receive them in order.
-void classifyToolOutput(const QString &output, QStringList &errors, QStringList &warnings);
+/// The lines of a tool's output that report a problem, in order: errors ("ERROR", "FATAL", "FAIL", and the NeL log's
+/// "ERR" and "AST" lines), warnings ("WARNING", "WARN", "SKIP", the log's "WRN" lines), and what it left undone
+/// ("DEFERRED"). A line of the log is given as "ERROR: " or "WARNING: " and its message, without the place in the
+/// sources it was written from.
+void classifyToolOutput(const QString &output, QStringList &errors, QStringList &warnings, QStringList &undone);
 
 } /* namespace NLMTLDOC */
 

@@ -818,28 +818,30 @@ QString exportResultText(const QString &source, const SExportPlan &plan, const S
 		lines << QString("%1 exported into '%2' in %3 s: %4 %5 written%6.")
 		             .arg(name, native(folder), QString::number(seconds, 'f', 1), QString::number(result.Files.size()),
 		                 result.Files.size() == 1 ? QString("file") : QString("files"),
-		                 failed ? QString(", %1 of the %2 tools failed").arg(failed).arg(result.Steps.size()) : QString());
+		                 failed ? QString(", %1 of its %2 steps failed").arg(failed).arg(result.Steps.size()) : QString());
 	lines << QString();
 	const int maxListed = 40;
+	const auto count = [](int n, const char *one, const char *many) { return QString("%1 %2").arg(n).arg(n == 1 ? one : many); };
 	for (size_t i = 0; i < plan.Steps.size() && i < result.Steps.size(); ++i)
 	{
 		const SToolStep &step = plan.Steps[i];
 		const SStepResult &r = result.Steps[i];
-		QString head = QString("%1 (%2): ").arg(step.Title, step.Tool);
+		QString head = QString("%1: ").arg(step.Title);
 		switch (r.Status)
 		{
 		case SStepResult::Written:
 			if (!r.NotMoved.isEmpty())
-				head += QString("%1 %2, %3 not put in place (below).").arg(r.Files.size()).arg(r.Files.size() == 1 ? "file" : "files").arg(r.NotMoved.size());
+				head += QString("%1, %2 not put in place (below).").arg(count(r.Files.size(), "file", "files")).arg(r.NotMoved.size());
 			else
-				head += r.Files.isEmpty() ? QString("its files were replaced by a later step.")
-				                          : QString("%1 %2.").arg(r.Files.size()).arg(r.Files.size() == 1 ? "file" : "files");
+				head += r.Files.isEmpty() ? QString("its files were replaced by a later step.") : count(r.Files.size(), "file.", "files.");
+			if (!r.Errors.isEmpty())
+				head += QString(" The tool reported %1 (below): what they name is not written.").arg(count(r.Errors.size(), "error", "errors"));
 			break;
 		case SStepResult::Nothing:
 			head += r.Error.isEmpty() ? QString("nothing of this kind in the file.") : QString("nothing of this kind in the file (%1).").arg(r.Error);
 			break;
 		case SStepResult::Failed:
-			head += r.Partial ? QString("failed for some nodes, %1 %2 written: %3").arg(r.Files.size()).arg(r.Files.size() == 1 ? "file" : "files").arg(r.Error)
+			head += r.Partial ? QString("failed for some objects, %1 written: %2").arg(count(r.Files.size(), "file", "files"), r.Error)
 			                  : QString("failed, nothing of it was written: %1").arg(r.Error);
 			break;
 		case SStepResult::Cancelled:
@@ -849,16 +851,23 @@ QString exportResultText(const QString &source, const SExportPlan &plan, const S
 			head += r.Error.isEmpty() ? QString("not run.") : QString("not run: %1").arg(r.Error);
 			break;
 		}
+		// what the step left undone (the objects with LODs, which the lightmapper does not calculate)
+		if (!r.Undone.isEmpty() && step.LightmapFiles)
+			head += QString(" %1 left without lightmaps: the lightmapper does not calculate objects with LODs, so their shapes stay without "
+			                "lightmaps.")
+			            .arg(r.Undone.size() == 1 ? QString("1 object with LODs is") : QString("%1 objects with LODs are").arg(r.Undone.size()));
+		else if (!r.Undone.isEmpty())
+			head += QString(" %1 (below).").arg(count(r.Undone.size(), "thing was left undone", "things were left undone"));
 		lines << head;
 		for (int f = 0; f < r.Files.size() && f < maxListed; ++f)
 			lines << "    " + r.Files[f];
 		if (r.Files.size() > maxListed)
 			lines << QString("    and %1 more").arg(r.Files.size() - maxListed);
-		if (r.Status == SStepResult::Failed || r.Partial)
-		{
-			for (int e = 0; e < r.Errors.size() && e < maxListed; ++e)
-				lines << "    " + r.Errors[e];
-		}
+		const QStringList problems = r.Errors + r.Undone;
+		for (int e = 0; e < problems.size() && e < maxListed; ++e)
+			lines << "    " + problems[e];
+		if (problems.size() > maxListed)
+			lines << QString("    and %1 more (the log of the editor has them all)").arg(problems.size() - maxListed);
 	}
 	QStringList skipped;
 	for (const SExportKind &k : plan.Kinds)
@@ -873,11 +882,6 @@ QString exportResultText(const QString &source, const SExportPlan &plan, const S
 	{
 		for (const QString &w : r.Warnings)
 			warnings << "    " + w;
-		if (r.Status != SStepResult::Failed && !r.Partial)
-		{
-			for (const QString &e : r.Errors)
-				warnings << "    " + e;
-		}
 	}
 	if (!warnings.isEmpty())
 	{
@@ -896,9 +900,9 @@ QString exportResultText(const QString &source, const SExportPlan &plan, const S
 		lines << QString() << plan.Notes;
 	if (!leftovers.isEmpty())
 	{
-		lines << QString() << "Staging folders an export that did not end left in the folder (they hold no output; remove them):";
+		lines << QString() << "Folders left in it by an export that did not finish (they hold no output: remove them):";
 		for (const QString &l : leftovers)
-			lines << "    " + native(l);
+			lines << "    " + QFileInfo(l).fileName();
 	}
 	return lines.join('\n');
 }
