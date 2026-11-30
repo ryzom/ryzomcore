@@ -225,9 +225,9 @@ private:
 	bool writeSlot(uint32 index, uint slot, const NLMTL::CTextureSlot &before, const NLMTL::CTextureSlot &after, bool apply,
 	    std::vector<std::string> &problems, std::vector<std::string> &notes);
 	/// track: record the texmap as edited (the writes of a save and their check, not the probes of
-	/// the capability queries)
+	/// the capability queries); notes (may be NULL) receives what the save note says of the write
 	bool writeSlotInPlace(uint32 index, uint slot, const NLMTL::CTextureSlot &before, const NLMTL::CTextureSlot &after, bool apply,
-	    std::vector<std::string> &problems, bool track);
+	    std::vector<std::string> &problems, bool track, std::vector<std::string> *notes = nullptr);
 	PIPELINE::MAX::CSceneClass *findTexmapWith(const NLMTL::CTextureSlot &content) const;
 	const NLMTL::CTextureSlot &texmapContent(PIPELINE::MAX::CSceneClass *texmap) const;
 	bool pointSlot(uint32 index, uint slot, PIPELINE::MAX::CSceneClass *texmap, bool apply, std::vector<std::string> &problems,
