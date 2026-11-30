@@ -41,6 +41,9 @@
 #include "viewport/panoply_view.h"
 #include "viewport/scene_binding.h"
 #include "viewport/viewport_widget.h"
+#include "ui/material_rollouts.h"
+#include "doc/document.h"
+#include "widgets/map_button.h"
 
 #include <gtest/gtest.h>
 
@@ -254,6 +257,89 @@ TEST(CUTMtledPanoply, theCharacterInTwoColorsAndOff)
 	// a view matter only: no edit, nothing to save
 	EXPECT_EQ(f.active()->undoStack()->count(), undoBefore);
 	EXPECT_FALSE(f.active()->isDirty());
+}
+
+TEST(CUTMtledPanoply, aTextureThePanoplyCannotUseSaysWhy)
+{
+	// two panoply folders, one that the editor cannot use: its texture is shown as it is, the state and the texture's
+	// own line say why, beside the colored one
+	CScratchDir scratch;
+	const QString root = scratch.path() + "/";
+	QImage picture(16, 16, QImage::Format_RGB32);
+	picture.fill(QColor(150, 110, 60));
+	QImage mask(16, 16, QImage::Format_Grayscale8);
+	mask.fill(QColor(255, 255, 255));
+	QDir().mkpath(root + "a/mask");
+	QDir().mkpath(root + "b");
+	ASSERT_TRUE(picture.save(root + "a/x.png"));
+	ASSERT_TRUE(mask.save(root + "a/mask/x_user.png"));
+	ASSERT_TRUE(picture.save(root + "b/y.png"));
+	std::vector<NLMTLDOC::SPanoplyConfigFile> files(1);
+	files[0].Name = "c.cfg";
+	files[0].Text = "mask_extensions = { \"user\" }; bitmap_extensions = { \"png\" }; user_hues = { 10 }; user_lightness = { 0 }; user_saturations = { 0 };"
+	                " user_luminosities = { 0 }; user_constrasts = { 0 }; user_color_id = { \"U1\" };";
+	std::shared_ptr<NLMTLDOC::SPanoplySettings> settings(new NLMTLDOC::SPanoplySettings());
+	settings->WorkspaceExists = true;
+	settings->Workspace = root + "workspace";
+	std::shared_ptr<NLMTLDOC::SPanoplyEntry> usable(new NLMTLDOC::SPanoplyEntry());
+	QString error;
+	ASSERT_TRUE(NLMTLDOC::parsePanoplyConfig(files, usable->Config, error)) << error.toStdString();
+	usable->Source = "common/chars/directories.py:1";
+	usable->TextureFolder = QDir::cleanPath(root + "a");
+	usable->MaskFolder = QDir::cleanPath(root + "a/mask");
+	usable->Usable = true;
+	std::shared_ptr<NLMTLDOC::SPanoplyEntry> unusable(new NLMTLDOC::SPanoplyEntry());
+	unusable->Source = "common/chars/directories.py:2";
+	unusable->TextureFolder = QDir::cleanPath(root + "b");
+	unusable->Reason = "The panoply of common/chars/directories.py:2 is not used: a reason.";
+	settings->Entries.push_back(usable);
+	settings->Entries.push_back(unusable);
+
+	CPanoplyView view;
+	view.setScene(QStringList() << root + "a/x.png" << root + "b/y.png", settings, true);
+	ASSERT_TRUE(view.available()) << view.unavailableReason().toStdString();
+	view.setChoice(true, colors("user", "U1"));
+	ASSERT_TRUE(view.waitIdle(30000));
+	EXPECT_TRUE(view.stateText().contains("1 texture in these colors")) << view.stateText().toStdString();
+	EXPECT_TRUE(view.stateText().contains("1 texture is shown as it is: " + unusable->Reason)) << view.stateText().toStdString();
+	EXPECT_EQ(view.textureNote(root + "a/x.png"), QString("Panoply colors: shown as x_U1.tga, as the build writes it."));
+	EXPECT_EQ(view.textureNote(root + "b/y.png"), "Panoply colors: shown as it is. " + unusable->Reason);
+	// with the colors off, no line
+	view.setChoice(false, NLMTLDOC::TPanoplyChoice());
+	EXPECT_TRUE(view.textureNote(root + "b/y.png").isEmpty());
+}
+
+TEST(CUTMtledPanoply, theTextureSlotsSayWhatTheViewShows)
+{
+	CEditorFixture f;
+	PANOPLY_SETUP(f, NLMTLCORPUS::Character, true);
+	f.controller()->choosePanoply(true, colors("user", "U1"));
+	settlePanoply(f);
+	// the tooltips of the texture slots (the Multi Bitmap's IDs among them) say what the view shows of each texture
+	NLMTLDOC::CDocument *doc = f.document();
+	ASSERT_TRUE(doc);
+	bool colored = false;
+	for (NLMTLDOC::TNodeId id : doc->nodeIds())
+	{
+		if (!f.controller()->selectMaterial((TMaterialId)id))
+			continue;
+		f.settle(20);
+		for (uint slot = 0; slot < 8; ++slot)
+		{
+			NLMTLUI::CMapButton *button = f.rollouts()->mapButton(slot);
+			if (!button)
+				continue;
+			colored = colored || (button->note().contains("Panoply colors: shown as ") && button->note().contains("_U1.tga"));
+			EXPECT_TRUE(button->note().isEmpty() || button->toolTip().endsWith(button->note())) << button->toolTip().toStdString();
+		}
+	}
+	EXPECT_TRUE(colored);
+	// with the colors off, no line
+	f.controller()->choosePanoply(false, NLMTLDOC::TPanoplyChoice());
+	f.settle(50);
+	for (uint slot = 0; slot < 8; ++slot)
+		if (NLMTLUI::CMapButton *button = f.rollouts()->mapButton(slot))
+			EXPECT_TRUE(button->note().isEmpty()) << button->note().toStdString();
 }
 
 TEST(CUTMtledPanoply, theColorsStayForTheNextSceneAndTheNextStart)

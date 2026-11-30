@@ -111,6 +111,11 @@ public:
 	void setTarget(IMaterialEditTarget *target);
 	IMaterialEditTarget *target() const { return m_Target; }
 	void setTextureChooser(ITextureChooser *chooser) { m_Chooser = chooser; }
+	/// A line about what the view shows of a texture file (absolute; its panoply colors), under the tooltips of the
+	/// texture slots and the Multi Bitmap IDs; empty for none. refreshTextureNotes takes the lines again.
+	typedef std::function<QString(const QString &file)> TTextureNote;
+	void setTextureNote(const TTextureNote &note) { m_TextureNote = note; }
+	void refreshTextureNotes();
 
 	/// Shows or hides all rollouts (a Standard material shows none).
 	void setRolloutsVisible(bool visible);
@@ -216,6 +221,7 @@ private:
 
 	QPointer<IMaterialEditTarget> m_Target;
 	ITextureChooser *m_Chooser = nullptr;
+	TTextureNote m_TextureNote;
 	SRolloutPanel m_Rollouts[RolloutCount];
 	QVector<SBinding> m_Bindings;
 	QHash<NLMTL::CParamKey, int> m_ByKey;

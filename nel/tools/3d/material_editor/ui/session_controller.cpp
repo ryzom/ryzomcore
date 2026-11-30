@@ -153,6 +153,9 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 	}
 	m_Window->panoplySelector()->setView(m_Panoply);
 	connect(m_Window->panoplySelector(), &CPanoplySelector::chosen, this, &CSessionController::keepPanoplyChoice);
+	// what the view shows of each texture, in the tooltips of the texture slots
+	m_Window->materialPanel()->rollouts()->setTextureNote([this](const QString &file) { return m_Panoply->textureNote(file); });
+	connect(m_Panoply, &CPanoplyView::stateChanged, m_Window->materialPanel()->rollouts(), &CMaterialRollouts::refreshTextureNotes);
 	m_Window->materialPanel()->rollouts()->setTextureChooser(this);
 	m_Window->materialsPanel()->setSamples(m_Samples);
 	m_Window->materialsPanel()->setPixelRatio(m_Window->devicePixelRatioF());
@@ -283,6 +286,7 @@ CSessionController::~CSessionController()
 	m_Window->setLightmapStatus(QString());
 	m_Window->materialPanel()->setTarget(nullptr);
 	m_Window->materialPanel()->rollouts()->setTextureChooser(nullptr);
+	m_Window->materialPanel()->rollouts()->setTextureNote(CMaterialRollouts::TTextureNote());
 	m_Window->materialsPanel()->setList(nullptr);
 	m_Window->materialsPanel()->setSamples(nullptr);
 	m_Window->scenePanel()->setScene(nullptr, nullptr);

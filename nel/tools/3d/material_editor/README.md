@@ -389,7 +389,11 @@ no edit, nothing in the undo stack, nothing saved in the model.
   is the variant shown ("FY U3", the suffixes of the files in their order), or Off. A scene whose textures no panoply
   takes offers Off alone: the drop-down is disabled, its tooltip says why (no scene, no project root, no build workspace,
   no panoply in it, no texture of the scene in a panoply folder, textures without masks, a panoply the editor cannot
-  read and why). The settings keep the choice.
+  read and why). The settings keep the choice. With colors shown, the tooltip counts the textures in colors, those
+  being calculated, those shown as magenta checks and those shown as they are because their panoply cannot be used,
+  with the first reason of each; the tooltip of a texture slot of the Material panel (and of each ID of a Multi Bitmap)
+  says in a last line what the view shows of that texture: the variant file, the magenta checks or the texture as it is,
+  and why.
 - **Which panoply takes a texture**, as the pipeline decides it (`readPanoplySettings`, `texturePanoply`): the
   workspace reader of `directories.py` (`doc/workspace.h`) keeps the four strings of each panoply entry (the two
   configuration files, relative to the project folder; the folder of the textures and the folder of the masks, relative

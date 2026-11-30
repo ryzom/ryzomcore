@@ -120,6 +120,8 @@ public:
 		TState State = Source;
 		QString Reason;
 		QString Note;
+		/// A texture of a panoply folder that the editor cannot show in colors (Reason says why).
+		bool Unusable = false;
 	};
 
 	explicit CPanoplyView(QObject *parent = nullptr);
@@ -150,6 +152,9 @@ public:
 	qint64 cacheBytes() const { return m_CacheBytes; }
 	/// What the selector says of the state (the variant, what is calculated, what fails), for its tooltip.
 	QString stateText() const;
+	/// What the view shows of a texture file (absolute) in the colors chosen, for its tooltip in the Material panel;
+	/// empty for a texture no panoply takes or with the colors off.
+	QString textureNote(const QString &file) const;
 
 	/// The textures of a material as the view shows them in the colors chosen.
 	void apply(NL3D::CMaterial &material) const;

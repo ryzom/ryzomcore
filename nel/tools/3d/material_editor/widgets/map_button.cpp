@@ -105,14 +105,18 @@ void CMapButton::setHint(const QString &hint)
 	updateToolTip();
 }
 
+void CMapButton::setNote(const QString &note)
+{
+	if (note == m_Note)
+		return;
+	m_Note = note;
+	updateToolTip();
+}
+
 void CMapButton::updateToolTip()
 {
-	if (!m_Error.isEmpty())
-		setToolTip(m_Error);
-	else if (!m_File.isEmpty())
-		setToolTip(m_File);
-	else
-		setToolTip(m_Hint);
+	const QString tip = !m_Error.isEmpty() ? m_Error : (!m_File.isEmpty() ? m_File : m_Hint);
+	setToolTip(m_Note.isEmpty() ? tip : (tip.isEmpty() ? m_Note : tip + "\n" + m_Note));
 }
 
 QSize CMapButton::sizeHint() const

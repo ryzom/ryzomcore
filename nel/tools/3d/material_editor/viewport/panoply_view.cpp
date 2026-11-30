@@ -501,6 +501,7 @@ std::vector<CPanoplyView::STexture> CPanoplyView::textures() const
 		if (!texture.covered())
 		{
 			t.Reason = texture.Problem;
+			t.Unusable = true;
 			result.push_back(t);
 			continue;
 		}
@@ -542,8 +543,8 @@ QString CPanoplyView::stateText() const
 		return m_Reason;
 	if (!m_Enabled)
 		return QString("Off: the textures as they are.");
-	int shown = 0, waiting = 0, failures = 0;
-	QString firstFailure;
+	int shown = 0, waiting = 0, failures = 0, unusable = 0;
+	QString firstFailure, firstUnusable;
 	for (const STexture &t : textures())
 	{
 		shown += t.State == STexture::Shown ? 1 : 0;
@@ -554,6 +555,12 @@ QString CPanoplyView::stateText() const
 			if (firstFailure.isEmpty())
 				firstFailure = t.Reason;
 		}
+		if (t.Unusable)
+		{
+			++unusable;
+			if (firstUnusable.isEmpty())
+				firstUnusable = t.Reason;
+		}
 	}
 	QString text = QString("%1: %2 %3 in these colors").arg(variantText()).arg(shown).arg(shown == 1 ? "texture" : "textures");
 	if (waiting > 0)
@@ -561,7 +568,43 @@ QString CPanoplyView::stateText() const
 	text += ".";
 	if (failures > 0)
 		text += QString(" %1 %2 no such colors in the game (magenta checks): %3").arg(failures).arg(failures == 1 ? "has" : "have").arg(firstFailure);
+	if (unusable > 0)
+		text += QString(" %1 %2 shown as %3: %4").arg(unusable).arg(unusable == 1 ? "texture is" : "textures are").arg(unusable == 1 ? "it is" : "they are").arg(firstUnusable);
 	return text;
+}
+
+QString CPanoplyView::textureNote(const QString &file) const
+{
+	if (!m_Enabled || m_Slots.empty())
+		return QString();
+	const QString key = keyOf(file);
+	std::map<QString, NLMTLDOC::STexturePanoply>::const_iterator found = m_Textures.find(key);
+	if (found == m_Textures.end())
+		return QString();
+	const NLMTLDOC::STexturePanoply &texture = found->second;
+	QString note;
+	if (!texture.covered())
+		note = texture.Problem.isEmpty() ? QString() : QString("Panoply colors: shown as it is. %1").arg(texture.Problem);
+	else if (texture.Masks.empty())
+		note = "Panoply colors: it has no masks, so the build writes it as it is.";
+	else
+	{
+		std::map<QString, SWanted>::const_iterator wanted = m_Wanted.find(key);
+		if (wanted == m_Wanted.end())
+			return QString();
+		std::map<QString, QString>::const_iterator failure = m_Failed.find(wanted->second.VariantKey);
+		if (!wanted->second.Error.isEmpty())
+			note = QString("Panoply colors: magenta checks. %1").arg(wanted->second.Error);
+		else if (failure != m_Failed.end())
+			note = QString("Panoply colors: magenta checks. %1").arg(failure->second);
+		else if (m_Cache.count(wanted->second.VariantKey))
+			note = QString("Panoply colors: shown as %1, as the build writes it.").arg(wanted->second.Job.FileName);
+		else
+			note = QString("Panoply colors: %1 is being calculated; the texture is shown as it is until then.").arg(wanted->second.Job.FileName);
+	}
+	if (!note.isEmpty() && !texture.Note.isEmpty())
+		note += " " + texture.Note;
+	return note;
 }
 
 void CPanoplyView::apply(NL3D::CMaterial &material) const
