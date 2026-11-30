@@ -43,6 +43,7 @@
 #include <QListWidget>
 #include <QMouseEvent>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QSortFilterProxyModel>
 #include <QLabel>
 #include <QPlainTextEdit>
@@ -896,7 +897,7 @@ TEST(CUTMtlTextureSelectDialog, notesAboveTheFoldersAndTheirDetails)
 	EXPECT_EQ(dialog.folderText(0), QStringLiteral("a/"));
 
 	// entries not understood: the count, and each with its file and line under the link
-	const QStringList details = QStringList() << QStringLiteral("continents/fyros/directories.py:57: MapSourceDirectories: \"stuff/\" + ContinentName: not a plain string literal")
+	const QStringList details = QStringList() << QStringLiteral("continents/fyros/directories.py:57: MapSourceDirectories: \"stuff/\" + EcosystemName: EcosystemName is unknown: this file does not assign it before line 57")
 	                                          << QStringLiteral("continents/fyros/directories.py:73: WaterMapSourceDirectories: ...");
 	dialog.setNotes(QStringList() << QStringLiteral("2 entries of the build workspace were not understood and left out."), details);
 	EXPECT_TRUE(dialog.notesLabel()->text().contains(QStringLiteral("Show them")));
@@ -908,6 +909,45 @@ TEST(CUTMtlTextureSelectDialog, notesAboveTheFoldersAndTheirDetails)
 	EXPECT_TRUE(dialog.notesLabel()->text().contains(QStringLiteral("Hide them")));
 	emit dialog.notesLabel()->linkActivated(QStringLiteral("details"));
 	EXPECT_FALSE(dialog.notesDetails()->isVisible());
+}
+
+TEST(CUTMtlTextureSelectDialog, theGroupOfTheShownFolderIsInViewWithItsHeader)
+{
+	CScratchDir dir;
+	const QString a = makeFolder(dir, QStringLiteral("a"), QStringList() << QStringLiteral("a1.png"));
+	CThumbnailCache cache(dir.file(QStringLiteral("cache")));
+	// many projects of one folder each, the model's first
+	QList<STextureFolder> folders;
+	for (int i = 0; i < 60; ++i)
+	{
+		STextureFolder f;
+		f.DisplayPath = QStringLiteral("stuff/a/");
+		f.AbsolutePath = a;
+		f.Group = QStringLiteral("continents/project_%1").arg(i, 2, 10, QLatin1Char('0'));
+		f.ModelProject = i == 0;
+		folders << f;
+	}
+	for (int chosen : { 0, 40 })
+	{
+		SCOPED_TRACE(chosen);
+		CTextureSelectDialog dialog(&cache);
+		dialog.setFolders(folders);
+		// placed before the dialog is shown, when the list has no size of its own yet
+		dialog.setCurrentFolderRow(chosen);
+		dialog.resize(900, 500);
+		dialog.show();
+		QCoreApplication::processEvents();
+		QTreeWidget *list = dialog.folderList();
+		QTreeWidgetItem *item = dialog.folderItem(chosen);
+		ASSERT_TRUE(item && item->parent());
+		const QRect viewport = list->viewport()->rect();
+		const QRect header = list->visualItemRect(item->parent());
+		const QRect row = list->visualItemRect(item);
+		EXPECT_TRUE(viewport.contains(header)) << "the header of the group, with its mark";
+		EXPECT_TRUE(viewport.contains(row));
+		if (chosen == 0)
+			EXPECT_EQ(list->verticalScrollBar()->value(), 0) << "the model's project is at the top";
+	}
 }
 
 TEST(CUTMtlTextureSelectDialog, theGroupShownLastIsRemembered)

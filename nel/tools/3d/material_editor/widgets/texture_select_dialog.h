@@ -180,6 +180,7 @@ signals:
 
 protected:
 	void done(int result) override;
+	void showEvent(QShowEvent *event) override;
 
 private slots:
 	void onFolderItemChanged(QTreeWidgetItem *current);
@@ -194,6 +195,8 @@ private slots:
 
 private:
 	void rebuildFolderList();
+	/// The current folder of the list in view, under the header of its group.
+	void scrollToCurrentFolder();
 	/// Shows a folder in the grid and in the list or the tree; \return false when the dialog has no place for it
 	bool showFolder(const QString &absolutePath);
 	void applyInitialSelection();

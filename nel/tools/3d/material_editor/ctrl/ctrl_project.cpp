@@ -344,7 +344,7 @@ void registerProjectMethods(CEditorCtrl &ctrl)
 	    "workspace (<root>/leveldesign/workspace, the lists of each directories.py; the projects that export the model first, model_project), each with the marks of "
 	    "its lists (map, uncompressed, panoply, water) and missing when it is not on disk; the texture search paths of nel.cfg no project names; the folder of the "
 	    "model. Also the folder its free browse entry starts in, the workspace read, and what the dialog says about it (messages; not_understood: each entry of "
-	    "the workspace that is not a plain string literal, with its file and line).",
+	    "the workspace the reader does not understand, with its file, line and reason).",
 	    documentArgs(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodTextureFolders(*c, call); });
 	addMethod(ctrl, "project.browse", "Selects a folder in Browse, as a user clicks it: Models lists its models.",
 	    CSchema().str("folder", "The folder, relative to the graphics folder.", true, 1024), 0, [c](CCtrlCall &call) { methodBrowse(*c, call); });

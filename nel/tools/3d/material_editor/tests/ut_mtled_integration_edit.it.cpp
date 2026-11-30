@@ -902,10 +902,12 @@ TEST(CUTMtledIntegration, theSelectTextureDialogListsTheFoldersOfTheBuildWorkspa
 	// the folder of the model is one of the project's: no entry of its own; the browse entry last
 	EXPECT_EQ(seen.Texts.size(), 6);
 	EXPECT_EQ(seen.Texts[5], QString("Browse folders..."));
-	// the entry that is not a literal, said once with its file and line
+	// the entry with a name the file does not assign, said once with its file, line and the name
 	EXPECT_TRUE(seen.Notes.contains("1 entry of the build workspace was not understood")) << seen.Notes.toStdString();
+	EXPECT_FALSE(seen.Notes.contains("plain string literals")) << seen.Notes.toStdString();
 	ASSERT_EQ(seen.Details.size(), 1);
 	EXPECT_TRUE(seen.Details[0].startsWith("common/another/directories.py:2: WaterMapSourceDirectories")) << seen.Details[0].toStdString();
+	EXPECT_TRUE(seen.Details[0].contains("EcosystemName is unknown")) << seen.Details[0].toStdString();
 	// the slot has no file: the first folder of the list
 	EXPECT_EQ(seen.Current, 0);
 
