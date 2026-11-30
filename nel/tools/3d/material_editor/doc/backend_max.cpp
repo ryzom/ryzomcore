@@ -290,8 +290,14 @@ struct CNodeMaker
 					for (size_t i = 0; i < messages.size(); ++i)
 						node.addProblem(SProblem(SeverityWarning, ProblemLoad, fromUtf8(messages[i])));
 					for (size_t i = 0; i < params.Notes.size(); ++i)
+					{
+						// a flag that follows the shader type is set from it whatever drives it in the file: its note
+						// (kept, the flag is not a stored constant) is no remark about the material
+						if (NLMTL::paramInfo(params.Notes[i].Param).Flags & NLMTL::FlagDerived)
+							continue;
 						node.addProblem(SProblem(SeverityInfo, ProblemLoad,
 						    QString("%1: %2").arg(fromUtf8(NLMTL::paramInfo(params.Notes[i].Param).Name), fromUtf8(params.Notes[i].Text))));
+					}
 					// values NeL stops on: the shapes show the default material for it until one is chosen
 					NLMTL::CBuildOptions check;
 					check.ExportLighting = false;

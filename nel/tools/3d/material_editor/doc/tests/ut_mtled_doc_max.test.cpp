@@ -403,6 +403,36 @@ TEST_F(CUTMtledDocMaxCorpus, VertexColorsAndAllGeometryNodes)
 		std::cout << "note: no shape with vertex colours among the files, the vertex colour rule is not exercised here" << std::endl;
 }
 
+// The flags that follow the shader type are driven by controllers in most NeL materials of the characters: they are
+// no remark about the material (no load note), and the parameters still know they are not stored constants; a
+// value a controller drives that the build reads keeps its note
+TEST_F(CUTMtledDocMaxCorpus, TheFlagsThatFollowTheShaderTypeAreNoRemark)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	CDocument *doc = open(session, "interfaces/anims_max/cp_hof_select.max");
+	ASSERT_TRUE(doc);
+	uint driven = 0, read = 0;
+	const std::vector<TNodeId> ids = doc->nodeIds();
+	for (size_t i = 0; i < ids.size(); ++i)
+	{
+		const CMaterialNode *n = doc->node(ids[i]);
+		if (n->kind() != NodeNel)
+			continue;
+		if (!n->params().isConstant(P_bLightMap))
+			++driven;
+		for (const SProblem &p : n->problems())
+		{
+			for (TParamId flag : { P_bLightMap, P_bNormalShader, P_bSpecular, P_bUserColor, P_bWater, P_bPerPixelLightingShader })
+				EXPECT_FALSE(p.Text.startsWith(QString::fromStdString(paramInfo(flag).Name + ":"))) << p.Text.toStdString();
+			read += p.Text.startsWith("iShader:") ? 1 : 0;
+		}
+	}
+	EXPECT_GT(driven, 0u) << "no NeL material of the file has a controller on bLightMap";
+	EXPECT_GT(read, 0u) << "the note of iShader, driven by a controller whose value is read, is gone";
+	session.close(doc);
+}
+
 // A node whose shape has no vertex (an open spline converts to an empty mesh) says so in what the export makes of
 // it, which the Scene panel shows; a spline that gives a surface does not
 TEST_F(CUTMtledDocMaxCorpus, AShapeWithoutAVertexIsSaid)
