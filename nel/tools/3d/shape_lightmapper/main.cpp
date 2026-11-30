@@ -315,7 +315,11 @@ int main(int argc, char **argv)
 
 	// The calculation, in memory; the files are written here as each receiver's result comes
 	CLightmapContext context;
-	context.swapScene(scene);
+	if (!context.swapScene(scene))
+	{
+		fprintf(stderr, "ERROR: cannot give %s to the lightmap context\n", scenePath.c_str());
+		return 1;
+	}
 	context.setOptions(options);
 	context.setThreadCount(threads);
 	TTicks tPrepare = CTime::getPerformanceTime();
@@ -335,7 +339,23 @@ int main(int argc, char **argv)
 	sink.Log = lightmapLog;
 	sink.Verbose = verbose;
 	sink.Timing = timing;
-	context.calculateAll(sink);
+	// a receiver that fails comes as a failed result (counted by the sink); what else stops the
+	// calculation is reported here
+	try
+	{
+		context.calculateAll(sink);
+	}
+	catch (const std::exception &e)
+	{
+		fprintf(stderr, "ERROR: the lightmap calculation of %s stopped after %u shapes: %s\n", scenePath.c_str(), sink.Exported, e.what());
+		return 1;
+	}
+	catch (...)
+	{
+		fprintf(stderr, "ERROR: the lightmap calculation of %s stopped after %u shapes on an exception of an unknown type\n", scenePath.c_str(),
+		    sink.Exported);
+		return 1;
+	}
 
 	if (timing)
 	{

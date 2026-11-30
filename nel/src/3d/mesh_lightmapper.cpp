@@ -23,6 +23,8 @@
 #include <exception>
 #include <list>
 #include <map>
+#include <new>
+#include <stdexcept>
 #include <vector>
 
 #include "nel/misc/time_nl.h"
@@ -65,21 +67,24 @@ struct SLMCalc
 	CLightmapJob *Job;
 };
 
-// Cancel flag and progress of one receiver's calculation
+// Cancel flag and progress of one receiver's calculation; abort, when given, stops it as cancel does
+// (a calculate call that ends on an exception of its calling thread)
 class CLightmapJob
 {
 public:
-	CLightmapJob(const CAtomicInt &cancel)
+	CLightmapJob(const CAtomicInt &cancel, const CAtomicInt *abort = nullptr)
 	    : m_Cancel(cancel)
+	    , m_Abort(abort)
 	{
 	}
 	virtual ~CLightmapJob() { }
-	bool cancelled() const { return m_Cancel.load() != 0; }
+	bool cancelled() const { return m_Cancel.load() != 0 || (m_Abort && m_Abort->load() != 0); }
 	/// Done part of this receiver, 0 to 1
 	virtual void progress(float fraction) { (void)fraction; }
 
 private:
 	const CAtomicInt &m_Cancel;
+	const CAtomicInt *m_Abort;
 };
 
 // ***********************************************************************************************
@@ -2756,24 +2761,24 @@ public:
 		report(true);
 	}
 
-	// Done part of one receiver (slot); never goes back
+	// Done part of one receiver (slot); never goes back. The callback may throw: the lock is released
+	// (on a worker, the receiver then fails with the exception)
 	void update(uint32 slot, float fraction)
 	{
+		CAutoMutex<CMutex> lock(m_Mutex);
 		if (!m_Callback)
 			return;
-		m_Mutex.enter();
 		if (slot < m_Slots.size() && fraction > m_Slots[slot])
 		{
 			m_Sum += fraction - m_Slots[slot];
 			m_Slots[slot] = fraction;
 			report(false);
 		}
-		m_Mutex.leave();
 	}
 
 	void receiverDone(uint32 slot)
 	{
-		m_Mutex.enter();
+		CAutoMutex<CMutex> lock(m_Mutex);
 		if (slot < m_Slots.size())
 		{
 			m_Sum += 1.0f - m_Slots[slot];
@@ -2781,11 +2786,11 @@ public:
 		}
 		++m_Done;
 		report(true);
-		m_Mutex.leave();
 	}
 
 	void finish()
 	{
+		CAutoMutex<CMutex> lock(m_Mutex);
 		if (!m_Callback)
 			return;
 		CMeshLightmapper::CProgress p;
@@ -2793,9 +2798,14 @@ public:
 		p.Fraction = 1.0f;
 		p.ReceiversDone = m_Done;
 		p.ReceiversTotal = m_Total;
-		m_Mutex.enter();
 		m_Callback->progress(p);
-		m_Mutex.leave();
+	}
+
+	/// No call of the callback any more (a calculate call that ends on an exception: its workers stop)
+	void silence()
+	{
+		CAutoMutex<CMutex> lock(m_Mutex);
+		m_Callback = nullptr;
 	}
 
 private:
@@ -2834,8 +2844,8 @@ private:
 class CReceiverJob : public CLightmapJob
 {
 public:
-	CReceiverJob(const CAtomicInt &cancel, CProgressState *progress, uint32 slot)
-	    : CLightmapJob(cancel)
+	CReceiverJob(const CAtomicInt &cancel, const CAtomicInt *abort, CProgressState *progress, uint32 slot)
+	    : CLightmapJob(cancel, abort)
 	    , m_Progress(progress)
 	    , m_Slot(slot)
 	{
@@ -2983,18 +2993,129 @@ struct CLightmapContext::CImpl
 	CMutex Mutex;
 	CRTScene RT;
 	bool Prepared;
+	/// 1 while a call changes or uses the context (prepare, calculate, swapScene): another one, from the
+	/// sink, the progress callback or another thread, is refused
+	CAtomicInt Busy;
+	/// For the tests: the receiver whose calculation throws, and how
+	uint32 TestFailReceiver;
+	CLightmapContext::TTestFailure TestFailure;
 
 	CImpl()
 	    : Threads(1)
 	    , Order(CLightmapContext::ResultsInListOrder)
 	    , Callback(nullptr)
 	    , Prepared(false)
+	    , TestFailReceiver(0)
+	    , TestFailure(CLightmapContext::TestFailNone)
 	{
 		Cancel.store(0);
+		Busy.store(0);
 	}
 };
 
 namespace {
+
+/// Why a receiver failed on the thread that calculated it, outside the calculation's own handling
+enum TWorkFailure
+{
+	WorkFailureNone = 0,
+	WorkFailureOutOfMemory,
+	WorkFailureException,
+	WorkFailureUnknown
+};
+
+/// The test hook (CLightmapContext::setTestFailure): throws for its receiver, before its calculation
+void throwTestFailure(CLightmapContext::TTestFailure failure)
+{
+	switch (failure)
+	{
+	case CLightmapContext::TestFailException:
+		throw std::runtime_error("the test failure of the receiver");
+	case CLightmapContext::TestFailOutOfMemory:
+		throw std::bad_alloc();
+	case CLightmapContext::TestFailOther:
+		throw 42;
+	default:
+		break;
+	}
+}
+
+/** One receiver on the thread that calculates it: every exception becomes the failure of the
+ *	receiver (out of memory named as such), none leaves the thread. result is null when it failed so.
+ */
+TWorkFailure computeGuarded(const CRTScene &rtScene, uint32 receiver, const CMeshLightmapper::COptions &options,
+    CLightmapJob &job, CLightmapContext::TTestFailure testFailure, CMeshLightmapper::CReceiverResult *&result,
+    bool &geometry, std::string &message)
+{
+	result = nullptr;
+	geometry = false;
+	try
+	{
+		throwTestFailure(testFailure);
+		result = new CMeshLightmapper::CReceiverResult();
+		geometry = computeReceiver(rtScene, receiver, options, *result, job);
+		return WorkFailureNone;
+	}
+	catch (const std::bad_alloc &)
+	{
+		delete result;
+		result = nullptr;
+		return WorkFailureOutOfMemory;
+	}
+	catch (const std::exception &e)
+	{
+		delete result;
+		result = nullptr;
+		try
+		{
+			message = e.what();
+		}
+		catch (...)
+		{
+		}
+		return WorkFailureException;
+	}
+	catch (...)
+	{
+		delete result;
+		result = nullptr;
+		return WorkFailureUnknown;
+	}
+}
+
+/// The failed result of a receiver that failed outside the calculation (computeGuarded), made on the
+/// calling thread: its mesh build is the receiver's geometry as in the scene, as for any failed result
+void makeFailedResult(const CLightmapScene &scene, uint32 receiver, TWorkFailure failure, const std::string &message,
+    CMeshLightmapper::CReceiverResult &result, bool &geometry)
+{
+	result = CMeshLightmapper::CReceiverResult();
+	result.Receiver = receiver;
+	result.Status = CMeshLightmapper::StatusFailed;
+	switch (failure)
+	{
+	case WorkFailureOutOfMemory:
+		result.Error = "out of memory while the receiver was calculated";
+		break;
+	case WorkFailureException:
+		result.Error = "the calculation of the receiver stopped: " + (message.empty() ? std::string("an exception without a message") : message);
+		break;
+	default:
+		result.Error = "the calculation of the receiver stopped on an exception of an unknown type";
+		break;
+	}
+	geometry = false;
+	if (receiver < scene.Receivers.size())
+	{
+		const CLightmapReceiver &recv = scene.Receivers[receiver];
+		result.NodeName = recv.NodeName;
+		if (!recv.Geoms.empty() && !recv.MultiLod)
+		{
+			result.FirstMaterial = recv.Geoms[0].FirstMaterial;
+			result.MeshBuild = recv.Geoms[0].MeshBuild;
+			geometry = true;
+		}
+	}
+}
 
 // A calculate call over several receivers on several threads
 struct CBatch
@@ -3004,10 +3125,17 @@ struct CBatch
 	const vector<uint32> *Receivers;
 	const CAtomicInt *Cancel;
 	CProgressState *Progress;
+	uint32 TestFailReceiver;
+	CLightmapContext::TTestFailure TestFailure;
 	CAtomicInt Next;
+	/// Set when the call ends on an exception of its calling thread: the workers stop as cancelled
+	CAtomicInt Abort;
 	vector<CMeshLightmapper::CReceiverResult *> Results;
-	/// Per slot: whether the result's mesh build is the receiver's geometry (set before Done)
+	/// Per slot: whether the result's mesh build is the receiver's geometry, and why it failed when it has
+	/// no result (set before Done)
 	vector<uint8> Geometry;
+	vector<uint8> Failure;
+	vector<std::string> FailureMessage;
 	CAtomicInt *Done; // per slot: 1 when its result is in Results
 	/// The slots in the order they were finished: entry k is the slot + 1 of the k-th finished, 0 until then
 	CAtomicInt Finished;
@@ -3019,18 +3147,24 @@ struct CBatch
 	    , Receivers(nullptr)
 	    , Cancel(nullptr)
 	    , Progress(nullptr)
+	    , TestFailReceiver(0)
+	    , TestFailure(CLightmapContext::TestFailNone)
 	    , Done(nullptr)
 	    , FinishedSlots(nullptr)
 	{
+		Next.store(0);
+		Abort.store(0);
 		Finished.store(0);
 	}
 	~CBatch()
 	{
+		for (uint32 i = 0; i < Results.size(); ++i)
+			delete Results[i];
 		delete[] Done;
 		delete[] FinishedSlots;
 	}
 
-	// Calculate receivers until none is left
+	// Calculate receivers until none is left; nothing thrown leaves this function
 	void work()
 	{
 		for (;;)
@@ -3038,9 +3172,13 @@ struct CBatch
 			int slot = Next.fetchAdd(1);
 			if (slot < 0 || slot >= (int)Receivers->size())
 				return;
-			CMeshLightmapper::CReceiverResult *result = new CMeshLightmapper::CReceiverResult();
-			CReceiverJob job(*Cancel, Progress, (uint32)slot);
-			Geometry[slot] = computeReceiver(*RT, (*Receivers)[slot], *Options, *result, job) ? 1 : 0;
+			const uint32 receiver = (*Receivers)[slot];
+			CReceiverJob job(*Cancel, &Abort, Progress, (uint32)slot);
+			CMeshLightmapper::CReceiverResult *result;
+			bool geometry;
+			Failure[slot] = (uint8)computeGuarded(*RT, receiver, *Options, job, receiver == TestFailReceiver ? TestFailure : CLightmapContext::TestFailNone,
+			    result, geometry, FailureMessage[slot]);
+			Geometry[slot] = geometry ? 1 : 0;
 			Results[slot] = result;
 			Done[slot].store(1);
 			const int place = Finished.fetchAdd(1);
@@ -3062,6 +3200,94 @@ private:
 	CBatch &m_Batch;
 };
 
+/** The workers of a batch and the vertex programs held for it: on every exit of the calling thread's
+ *	code (the end, or an exception of the sink or of the progress callback), the workers are stopped
+ *	and joined, the vertex programs go back into the scene and the progress callback is called no more;
+ *	the results not handed over are deleted with the batch.
+ */
+class CBatchWorkers
+{
+public:
+	CBatchWorkers(CBatch &batch, CHeldVertexPrograms &held, CProgressState &progress)
+	    : m_Batch(batch)
+	    , m_Held(held)
+	    , m_Progress(progress)
+	    , m_Ended(false)
+	{
+	}
+
+	void start(uint32 threads)
+	{
+		for (uint32 t = 0; t < threads; ++t)
+		{
+			m_Runnables.push_back(nullptr);
+			m_Runnables.back() = new CBatchRunnable(m_Batch);
+			m_Workers.push_back(nullptr);
+			m_Workers.back() = IThread::create(m_Runnables.back());
+			m_Workers.back()->start();
+		}
+	}
+
+	/// Every result was handed over
+	void end() { m_Ended = true; }
+
+	~CBatchWorkers()
+	{
+		if (!m_Ended)
+		{
+			m_Progress.silence();
+			m_Batch.Abort.store(1);
+		}
+		for (uint32 t = 0; t < m_Workers.size(); ++t)
+		{
+			if (m_Workers[t])
+			{
+				m_Workers[t]->wait();
+				delete m_Workers[t];
+			}
+		}
+		for (uint32 t = 0; t < m_Runnables.size(); ++t)
+			delete m_Runnables[t];
+		m_Held.restore();
+	}
+
+private:
+	CBatchWorkers(const CBatchWorkers &);
+	CBatchWorkers &operator=(const CBatchWorkers &);
+
+	CBatch &m_Batch;
+	CHeldVertexPrograms &m_Held;
+	CProgressState &m_Progress;
+	vector<CBatchRunnable *> m_Runnables;
+	vector<IThread *> m_Workers;
+	bool m_Ended;
+};
+
+/// Marks the context busy for one call; refused when it already is (Acquired false)
+class CBusyCall
+{
+public:
+	explicit CBusyCall(CAtomicInt &busy)
+	    : m_Busy(busy)
+	    , Acquired(busy.exchange(1) == 0)
+	{
+	}
+	~CBusyCall()
+	{
+		if (Acquired)
+			m_Busy.store(0);
+	}
+
+private:
+	CBusyCall(const CBusyCall &);
+	CBusyCall &operator=(const CBusyCall &);
+	CAtomicInt &m_Busy;
+
+public:
+	const bool Acquired;
+};
+
+const char *s_BusyReason = "the lightmap context is in use by another call (its sink or its progress callback called it, or another thread)";
 }
 
 CLightmapContext::CLightmapContext()
@@ -3074,14 +3300,21 @@ CLightmapContext::~CLightmapContext()
 	delete m_Impl;
 }
 
-void CLightmapContext::swapScene(CLightmapScene &scene)
+bool CLightmapContext::swapScene(CLightmapScene &scene)
 {
+	CBusyCall busy(m_Impl->Busy);
+	if (!busy.Acquired)
+	{
+		nlwarning("CLightmapContext::swapScene refused: %s", s_BusyReason);
+		return false;
+	}
 	m_Impl->RT.clear();
 	m_Impl->Prepared = false;
 	std::swap(m_Impl->Scene.ProjectName, scene.ProjectName);
 	m_Impl->Scene.Lights.swap(scene.Lights);
 	m_Impl->Scene.Occluders.swap(scene.Occluders);
 	m_Impl->Scene.Receivers.swap(scene.Receivers);
+	return true;
 }
 
 const CLightmapScene &CLightmapContext::scene() const
@@ -3091,6 +3324,11 @@ const CLightmapScene &CLightmapContext::scene() const
 
 void CLightmapContext::setOptions(const CMeshLightmapper::COptions &options)
 {
+	if (m_Impl->Busy.load() != 0)
+	{
+		nlwarning("CLightmapContext::setOptions refused: %s", s_BusyReason);
+		return;
+	}
 	m_Impl->Options = options;
 }
 
@@ -3101,6 +3339,11 @@ const CMeshLightmapper::COptions &CLightmapContext::options() const
 
 void CLightmapContext::setThreadCount(uint32 threads)
 {
+	if (m_Impl->Busy.load() != 0)
+	{
+		nlwarning("CLightmapContext::setThreadCount refused: %s", s_BusyReason);
+		return;
+	}
 	m_Impl->Threads = threads ? threads : 1;
 }
 
@@ -3111,6 +3354,11 @@ uint32 CLightmapContext::threadCount() const
 
 void CLightmapContext::setResultOrder(TResultOrder order)
 {
+	if (m_Impl->Busy.load() != 0)
+	{
+		nlwarning("CLightmapContext::setResultOrder refused: %s", s_BusyReason);
+		return;
+	}
 	m_Impl->Order = order;
 }
 
@@ -3121,12 +3369,34 @@ CLightmapContext::TResultOrder CLightmapContext::resultOrder() const
 
 void CLightmapContext::setProgressCallback(CMeshLightmapper::IProgressCallback *callback)
 {
+	if (m_Impl->Busy.load() != 0)
+	{
+		nlwarning("CLightmapContext::setProgressCallback refused: %s", s_BusyReason);
+		return;
+	}
 	m_Impl->Callback = callback;
+}
+
+void CLightmapContext::setTestFailure(uint32 receiver, TTestFailure failure)
+{
+	if (m_Impl->Busy.load() != 0)
+	{
+		nlwarning("CLightmapContext::setTestFailure refused: %s", s_BusyReason);
+		return;
+	}
+	m_Impl->TestFailReceiver = receiver;
+	m_Impl->TestFailure = failure;
 }
 
 bool CLightmapContext::prepare()
 {
 	CImpl &d = *m_Impl;
+	CBusyCall busy(d.Busy);
+	if (!busy.Acquired)
+	{
+		nlwarning("CLightmapContext::prepare refused: %s", s_BusyReason);
+		return false;
+	}
 	d.Prepared = false;
 	CProgressState progress(d.Callback, d.Mutex);
 	progress.start(CMeshLightmapper::PhasePrepare, 1);
@@ -3152,18 +3422,32 @@ bool CLightmapContext::isPrepared() const
 void CLightmapContext::calculate(uint32 receiver, CMeshLightmapper::CReceiverResult &result)
 {
 	CImpl &d = *m_Impl;
-	if (!d.Prepared)
+	CBusyCall busy(d.Busy);
+	if (!busy.Acquired || !d.Prepared)
 	{
 		result = CMeshLightmapper::CReceiverResult();
 		result.Receiver = receiver;
 		result.Status = CMeshLightmapper::StatusFailed;
-		result.Error = "the lightmap context is not prepared (CLightmapContext::prepare)";
+		result.Error = !busy.Acquired ? std::string(s_BusyReason) : std::string("the lightmap context is not prepared (CLightmapContext::prepare)");
 		return;
 	}
 	CProgressState progress(d.Callback, d.Mutex);
 	progress.start(CMeshLightmapper::PhaseCalculate, 1);
-	CReceiverJob job(d.Cancel, &progress, 0);
-	computeReceiver(d.RT, receiver, d.Options, result, job);
+	CReceiverJob job(d.Cancel, nullptr, &progress, 0);
+	CMeshLightmapper::CReceiverResult *computed;
+	bool geometry;
+	std::string message;
+	const TWorkFailure failure = computeGuarded(d.RT, receiver, d.Options, job, receiver == d.TestFailReceiver ? d.TestFailure : TestFailNone, computed,
+	    geometry, message);
+	if (computed)
+	{
+		std::swap(result, *computed);
+		delete computed;
+	}
+	else
+	{
+		makeFailedResult(d.Scene, receiver, failure, message, result, geometry);
+	}
 	progress.receiverDone(0);
 	progress.finish();
 }
@@ -3171,6 +3455,13 @@ void CLightmapContext::calculate(uint32 receiver, CMeshLightmapper::CReceiverRes
 bool CLightmapContext::calculate(const vector<uint32> &receivers, CMeshLightmapper::IResultSink &sink)
 {
 	CImpl &d = *m_Impl;
+	CBusyCall busy(d.Busy);
+	if (!busy.Acquired)
+	{
+		// the sink is not called: it may be the caller
+		nlwarning("CLightmapContext::calculate refused: %s", s_BusyReason);
+		return false;
+	}
 	if (!d.Prepared)
 	{
 		for (uint32 i = 0; i < receivers.size(); ++i)
@@ -3191,8 +3482,21 @@ bool CLightmapContext::calculate(const vector<uint32> &receivers, CMeshLightmapp
 		for (uint32 i = 0; i < receivers.size(); ++i)
 		{
 			CMeshLightmapper::CReceiverResult result;
-			CReceiverJob job(d.Cancel, &progress, i);
-			computeReceiver(d.RT, receivers[i], d.Options, result, job);
+			CReceiverJob job(d.Cancel, nullptr, &progress, i);
+			CMeshLightmapper::CReceiverResult *computed;
+			bool geometry;
+			std::string message;
+			const TWorkFailure failure = computeGuarded(d.RT, receivers[i], d.Options, job,
+			    receivers[i] == d.TestFailReceiver ? d.TestFailure : TestFailNone, computed, geometry, message);
+			if (computed)
+			{
+				std::swap(result, *computed);
+				delete computed;
+			}
+			else
+			{
+				makeFailedResult(d.Scene, receivers[i], failure, message, result, geometry);
+			}
 			progress.receiverDone(i);
 			sink.receiverDone(result);
 		}
@@ -3205,9 +3509,12 @@ bool CLightmapContext::calculate(const vector<uint32> &receivers, CMeshLightmapp
 		batch.Receivers = &receivers;
 		batch.Cancel = &d.Cancel;
 		batch.Progress = &progress;
-		batch.Next.store(0);
+		batch.TestFailReceiver = d.TestFailReceiver;
+		batch.TestFailure = d.TestFailure;
 		batch.Results.resize(receivers.size(), nullptr);
 		batch.Geometry.resize(receivers.size(), 0);
+		batch.Failure.resize(receivers.size(), WorkFailureNone);
+		batch.FailureMessage.resize(receivers.size());
 		batch.Done = new CAtomicInt[receivers.size()];
 		batch.FinishedSlots = new CAtomicInt[receivers.size()];
 		for (uint32 i = 0; i < receivers.size(); ++i)
@@ -3216,19 +3523,12 @@ bool CLightmapContext::calculate(const vector<uint32> &receivers, CMeshLightmapp
 			batch.FinishedSlots[i].store(0);
 		}
 
-		// The workers copy the receivers' mesh builds: their vertex programs stay with this thread
+		// The workers copy the receivers' mesh builds: their vertex programs stay with this thread. The
+		// workers are joined and the vertex programs put back on every way out of this block.
 		CHeldVertexPrograms held(d.Scene);
+		CBatchWorkers workers(batch, held, progress);
 		held.take(receivers);
-
-		uint32 threads = std::min(d.Threads, (uint32)receivers.size());
-		vector<CBatchRunnable *> runnables;
-		vector<IThread *> workers;
-		for (uint32 t = 0; t < threads; ++t)
-		{
-			runnables.push_back(new CBatchRunnable(batch));
-			workers.push_back(IThread::create(runnables.back()));
-			workers.back()->start();
-		}
+		workers.start(std::min(d.Threads, (uint32)receivers.size()));
 
 		// Hand the results over one at a time, in the order of the list or as they are finished
 		const bool asFinished = d.Order == ResultsAsFinished;
@@ -3244,21 +3544,24 @@ bool CLightmapContext::calculate(const vector<uint32> &receivers, CMeshLightmapp
 			}
 			while (!batch.Done[slot].load())
 				nlSleep(1);
+			CMeshLightmapper::CReceiverResult failed;
 			CMeshLightmapper::CReceiverResult *result = batch.Results[slot];
-			batch.Results[slot] = nullptr;
-			held.give(*result, batch.Geometry[slot] != 0);
+			bool geometry = batch.Geometry[slot] != 0;
+			if (!result)
+			{
+				makeFailedResult(d.Scene, receivers[slot], (TWorkFailure)batch.Failure[slot], batch.FailureMessage[slot], failed, geometry);
+				result = &failed;
+			}
+			held.give(*result, geometry);
 			progress.receiverDone(slot);
 			sink.receiverDone(*result);
-			delete result;
+			if (result != &failed)
+			{
+				batch.Results[slot] = nullptr;
+				delete result;
+			}
 		}
-
-		for (uint32 t = 0; t < threads; ++t)
-		{
-			workers[t]->wait();
-			delete workers[t];
-			delete runnables[t];
-		}
-		held.restore();
+		workers.end();
 	}
 	progress.finish();
 	return d.Cancel.load() == 0;

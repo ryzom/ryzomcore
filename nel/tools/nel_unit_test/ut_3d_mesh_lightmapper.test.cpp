@@ -54,6 +54,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -1024,6 +1025,241 @@ TEST_F(CUTLightmapper, ResultsDependOnTheLightsThatReachTheReceiver)
 	EXPECT_EQ(std::vector<uint32>({ 1, 2, 3 }), lights);
 	other.receiverLights(1, lights);
 	EXPECT_EQ(room, lights);
+}
+
+namespace {
+
+/// The scene as its stream writes it (the vertex programs of the receivers included)
+std::vector<uint8> sceneBytes(const CLightmapScene &scene)
+{
+	CLightmapScene copy = scene;
+	CMemStream s(false);
+	copy.serial(s);
+	return std::vector<uint8>(s.buffer(), s.buffer() + s.length());
+}
+
+/// The room with a vertex program on each receiver (shared): what a calculate call takes and puts back
+CLightmapScene roomWithProgram()
+{
+	CLightmapScene scene = makeRoom();
+	NLMISC::CSmartPtr<IMeshVertexProgram> program = new CMeshVPWindTree();
+	for (size_t i = 0; i < scene.Receivers.size(); ++i)
+		scene.Receivers[i].Geoms[0].MeshBuild.MeshVertexProgram = program;
+	return scene;
+}
+
+/// A sink that throws at its n-th result, or calls the context
+class CTroubleSink : public CMeshLightmapper::IResultSink
+{
+public:
+	CCollect Collect;
+	uint32 ThrowAt;
+	CLightmapContext *Context;
+	uint32 Calls;
+	bool PrepareRefused, SwapRefused;
+
+	CTroubleSink(size_t receivers, uint32 throwAt, CLightmapContext *context)
+	    : Collect(receivers)
+	    , ThrowAt(throwAt)
+	    , Context(context)
+	    , Calls(0)
+	    , PrepareRefused(true)
+	    , SwapRefused(true)
+	{
+	}
+	void receiverDone(CMeshLightmapper::CReceiverResult &result) override
+	{
+		++Calls;
+		if (Calls == ThrowAt)
+			throw std::runtime_error("the sink stops");
+		if (Context)
+		{
+			// what would free the raytrace data under the running workers
+			PrepareRefused = PrepareRefused && !Context->prepare();
+			CLightmapScene other;
+			SwapRefused = SwapRefused && !Context->swapScene(other);
+			Context->setThreadCount(1);
+		}
+		Collect.receiverDone(result);
+	}
+};
+
+/// A progress callback that throws: on a receiver done (on the calling thread), or within the
+/// calculation of a receiver (its fraction, before any receiver is done)
+class CTroubleProgress : public CMeshLightmapper::IProgressCallback
+{
+public:
+	bool OnReceiverDone;
+	explicit CTroubleProgress(bool onReceiverDone)
+	    : OnReceiverDone(onReceiverDone)
+	{
+	}
+	void progress(const CMeshLightmapper::CProgress &p) override
+	{
+		if (p.Phase != CMeshLightmapper::PhaseCalculate)
+			return;
+		if (OnReceiverDone ? p.ReceiversDone >= 1 : (p.ReceiversDone == 0 && p.Fraction > 0.f))
+			throw std::runtime_error("the progress callback stops");
+	}
+};
+
+/// A context on the room with programs, prepared
+void prepareRoom(CLightmapContext &context, uint32 threads)
+{
+	CLightmapScene scene = roomWithProgram();
+	context.swapScene(scene);
+	context.setOptions(defaultOptions());
+	context.setThreadCount(threads);
+	ASSERT_TRUE(context.prepare());
+}
+
+/// After a trouble: the scene as it was, the context usable, with the results of an untroubled one
+void checkUsable(CLightmapContext &context, const std::vector<uint8> &scene, const CCollect &reference)
+{
+	EXPECT_TRUE(sceneBytes(context.scene()) == scene);
+	context.setProgressCallback(nullptr);
+	context.setTestFailure(0, CLightmapContext::TestFailNone);
+	CCollect again(context.scene().Receivers.size());
+	EXPECT_TRUE(context.calculateAll(again));
+	EXPECT_EQ(reference.Bytes, again.Bytes);
+}
+
+} // namespace
+
+TEST_F(CUTLightmapper, ASinkThatThrowsLeavesTheContextUsable)
+{
+	const CCollect reference = calculateAll(roomWithProgram(), defaultOptions());
+	const std::vector<uint8> scene = sceneBytes(roomWithProgram());
+	for (uint32 threads = 1; threads <= 8; threads += 7)
+	{
+		for (uint32 o = 0; o < 2; ++o)
+		{
+			SCOPED_TRACE(threads * 10 + o);
+			CLightmapContext context;
+			prepareRoom(context, threads);
+			context.setResultOrder(o ? CLightmapContext::ResultsAsFinished : CLightmapContext::ResultsInListOrder);
+			CTroubleSink sink(3, 2, nullptr);
+			bool thrown = false;
+			try
+			{
+				context.calculateAll(sink);
+			}
+			catch (const std::runtime_error &e)
+			{
+				thrown = std::string(e.what()) == "the sink stops";
+			}
+			EXPECT_TRUE(thrown);
+			EXPECT_EQ(2u, sink.Calls);
+			checkUsable(context, scene, reference);
+		}
+	}
+}
+
+TEST_F(CUTLightmapper, AProgressCallbackThatThrows)
+{
+	const CCollect reference = calculateAll(roomWithProgram(), defaultOptions());
+	const std::vector<uint8> scene = sceneBytes(roomWithProgram());
+	for (uint32 threads = 1; threads <= 8; threads += 7)
+	{
+		SCOPED_TRACE(threads);
+		// on a receiver done, on the calling thread: the exception leaves calculate
+		{
+			CLightmapContext context;
+			prepareRoom(context, threads);
+			CTroubleProgress callback(true);
+			context.setProgressCallback(&callback);
+			CCollect collect(3);
+			bool thrown = false;
+			try
+			{
+				context.calculateAll(collect);
+			}
+			catch (const std::runtime_error &e)
+			{
+				thrown = std::string(e.what()) == "the progress callback stops";
+			}
+			EXPECT_TRUE(thrown);
+			checkUsable(context, scene, reference);
+		}
+		// within the calculation of a receiver: that receiver fails with the message, the call goes on
+		{
+			CLightmapContext context;
+			prepareRoom(context, threads);
+			CTroubleProgress callback(false);
+			context.setProgressCallback(&callback);
+			CCollect collect(3, true);
+			EXPECT_TRUE(context.calculateAll(collect));
+			uint32 failed = 0;
+			for (uint32 i = 0; i < 3; ++i)
+			{
+				if (collect.Status[i] != CMeshLightmapper::StatusFailed)
+					continue;
+				++failed;
+				EXPECT_NE(std::string::npos, collect.Results[i].Error.find("the progress callback stops")) << collect.Results[i].Error;
+			}
+			EXPECT_GE(failed, 1u);
+			EXPECT_EQ(3u, (uint32)collect.Order.size());
+			checkUsable(context, scene, reference);
+		}
+	}
+}
+
+TEST_F(CUTLightmapper, ASinkThatCallsTheContextIsRefused)
+{
+	const CCollect reference = calculateAll(roomWithProgram(), defaultOptions());
+	const std::vector<uint8> scene = sceneBytes(roomWithProgram());
+	for (uint32 threads = 1; threads <= 8; threads += 7)
+	{
+		SCOPED_TRACE(threads);
+		CLightmapContext context;
+		prepareRoom(context, threads);
+		CTroubleSink sink(3, 0, &context);
+		EXPECT_TRUE(context.calculateAll(sink));
+		EXPECT_TRUE(sink.PrepareRefused);
+		EXPECT_TRUE(sink.SwapRefused);
+		EXPECT_EQ(threads, context.threadCount()) << "a setter called from the sink is refused";
+		EXPECT_EQ(reference.Bytes, sink.Collect.Bytes);
+		EXPECT_TRUE(context.isPrepared());
+		checkUsable(context, scene, reference);
+	}
+}
+
+TEST_F(CUTLightmapper, AReceiverThatThrowsOnItsThreadFails)
+{
+	const CCollect reference = calculateAll(roomWithProgram(), defaultOptions());
+	const std::vector<uint8> scene = sceneBytes(roomWithProgram());
+	const CLightmapContext::TTestFailure failures[3] = { CLightmapContext::TestFailException, CLightmapContext::TestFailOutOfMemory,
+		CLightmapContext::TestFailOther };
+	const char *reasons[3] = { "the test failure of the receiver", "out of memory", "unknown type" };
+	for (uint32 threads = 1; threads <= 8; threads += 7)
+	{
+		for (uint32 f = 0; f < 3; ++f)
+		{
+			SCOPED_TRACE(threads * 10 + f);
+			CLightmapContext context;
+			prepareRoom(context, threads);
+			context.setTestFailure(1, failures[f]);
+			CCollect collect(3, true);
+			EXPECT_TRUE(context.calculateAll(collect));
+			EXPECT_EQ(CMeshLightmapper::StatusLit, collect.Status[0]);
+			EXPECT_EQ(CMeshLightmapper::StatusLit, collect.Status[2]);
+			EXPECT_EQ(reference.Bytes[0], collect.Bytes[0]);
+			EXPECT_EQ(reference.Bytes[2], collect.Bytes[2]);
+			ASSERT_EQ(CMeshLightmapper::StatusFailed, collect.Status[1]);
+			const CMeshLightmapper::CReceiverResult &failed = collect.Results[1];
+			EXPECT_NE(std::string::npos, failed.Error.find(reasons[f])) << failed.Error;
+			EXPECT_EQ("wall_x", failed.NodeName);
+			// the geometry as in the scene, as for any failed result, its vertex program with it
+			EXPECT_EQ(context.scene().Receivers[1].Geoms[0].MeshBuild.Vertices.size(), failed.MeshBuild.Vertices.size());
+			EXPECT_TRUE(failed.MeshBuild.MeshVertexProgram != nullptr);
+			// the one-receiver calculation too
+			CMeshLightmapper::CReceiverResult alone;
+			context.calculate(1, alone);
+			EXPECT_EQ(CMeshLightmapper::StatusFailed, alone.Status);
+			EXPECT_NE(std::string::npos, alone.Error.find(reasons[f])) << alone.Error;
+			checkUsable(context, scene, reference);
+		}
+	}
 }
 
 /* end of file */
