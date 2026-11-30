@@ -638,6 +638,13 @@ bool CDocumentMaterialList::isOnNode(TMaterialId id) const
 	return m_OnNode.count((NLMTLDOC::TNodeId)id) != 0;
 }
 
+bool CDocumentMaterialList::isMultiSub(TMaterialId id) const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	const NLMTLDOC::CMaterialNode *node = doc ? doc->node((NLMTLDOC::TNodeId)id) : nullptr;
+	return node && node->kind() == NLMTLDOC::NodeMultiSub;
+}
+
 QString CDocumentMaterialList::useText(TMaterialId id) const
 {
 	NLMTLDOC::CDocument *doc = m_Owner->document();

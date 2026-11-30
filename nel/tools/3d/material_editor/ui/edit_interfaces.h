@@ -316,6 +316,8 @@ public:
 	/// A node uses the material itself (not only as a sub-material of a Multi/Sub-Object). The default:
 	/// the top level ones.
 	virtual bool isOnNode(TMaterialId id) const;
+	/// The material is a Multi/Sub-Object (without making its whole entry). The default: the kind of its entry.
+	virtual bool isMultiSub(TMaterialId id) const;
 	/// Where a material is used, in words, for its tooltip ("on 3 nodes; sub-material 2 of 'Body'", "not
 	/// on a node: held by the material editor's sample slots"); empty when the list does not say.
 	virtual QString useText(TMaterialId id) const

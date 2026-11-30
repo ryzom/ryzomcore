@@ -677,6 +677,33 @@ TEST(CUTMtledIntegration, timingsOfTheSamplesOfTheLargestFile)
 	EXPECT_TRUE(f.window()->findChild<QWidget *>("materialsPanel")->grab().toImage().save(dir + "/materials_panel_largest_file.png", "PNG"));
 	std::cout << "SAMPLE-TIMING " << QFileInfo(file).fileName().toStdString() << ": " << groups << " groups, all folded; the content is " << content->height()
 	          << " pixels high" << std::endl;
+	EXPECT_EQ(materials->grids().size(), 2) << "a folded group makes its grid when it is first opened";
+
+	// after an assignment that moves no material between the sections the panel stays as it is
+	QElapsedTimer timer;
+	timer.start();
+	EXPECT_FALSE(materials->refreshUses());
+	const qint64 uses = timer.elapsed();
+	// a group opened the first time makes its grid
+	TMaterialId firstMulti = 0;
+	for (NLMTLDOC::TNodeId id : doc->materialList())
+	{
+		if (materials->groupOf(id) == first)
+			firstMulti = id;
+	}
+	ASSERT_NE(firstMulti, 0u);
+	timer.restart();
+	materials->setGroupOpen(firstMulti, true);
+	QApplication::processEvents();
+	const qint64 opened = timer.elapsed();
+	EXPECT_EQ(materials->grids().size(), 3);
+	// a full rebuild, as at an open or a change of the list
+	timer.restart();
+	materials->refresh();
+	QApplication::processEvents();
+	const qint64 rebuilt = timer.elapsed();
+	std::cout << "SAMPLE-TIMING " << QFileInfo(file).fileName().toStdString() << ": after an assignment " << uses << " ms (nothing made again), a group opened "
+	          << opened << " ms, the panel made again " << rebuilt << " ms" << std::endl;
 }
 
 // ---------------------------------------------------------------------------------------------

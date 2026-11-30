@@ -598,7 +598,14 @@ QVector<TMaterialId> CMemoryMaterialList::allMaterials() const
 
 bool CMemoryMaterialList::isOnNode(TMaterialId id) const
 {
-	return topLevel().contains(id);
+	// the materials the nodes have now (an assignment moves a material); one an assignment took from every node it was
+	// on is on no node; the others as the top level says (the demo lists materials no node shows on the top level)
+	for (const NLMTLDOC::SSceneNode &node : m_Document->m_SceneNodes)
+	{
+		if (node.Material == id)
+			return true;
+	}
+	return !m_Document->m_FirstNodeMaterials.contains(id) && topLevel().contains(id);
 }
 
 QString CMemoryMaterialList::useText(TMaterialId id) const
@@ -875,6 +882,7 @@ quint32 CMemoryDocument::addNode(const QString &name, NL3D::IShape *shape, const
 	if (!same && first && first->Entry.Parent != 0)
 		shown = first->Entry.Parent;
 	scene.Material = (NLMTLDOC::TNodeId)shown;
+	m_FirstNodeMaterials.insert(shown);
 	if (parent != 0 && m_SceneNodes.contains(parent))
 		m_SceneNodes[parent].Children.push_back(id);
 	else

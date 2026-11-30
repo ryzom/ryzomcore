@@ -47,6 +47,7 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <set>
 
 namespace {
@@ -547,6 +548,7 @@ void CMaterialsPanel::clearSections()
 			delete group.Frame;
 		section.Groups.clear();
 		section.Materials.clear();
+		section.Listed.clear();
 	}
 }
 
@@ -563,6 +565,7 @@ void CMaterialsPanel::fillSection(TSection which, const QVector<TMaterialId> &pl
 			slot.Id = id;
 			slots_.append(slot);
 			section.Materials.append(id);
+			section.Listed.insert(id);
 		}
 		section.Plain->slotModel()->setSlots(m_List, slots_);
 		section.Layout->addWidget(section.Plain);
@@ -607,12 +610,12 @@ void CMaterialsPanel::fillSection(TSection which, const QVector<TMaterialId> &pl
 		titleRow->addWidget(group.Fold);
 		titleRow->addWidget(title, 1);
 		frameLayout->addLayout(titleRow);
-		group.Grid = makeGrid(group.Frame);
-		QVector<CMaterialListModel::SSlot> slots_;
+		group.Layout = frameLayout;
 		CMaterialListModel::SSlot own;
 		own.Id = multi;
-		slots_.append(own);
+		group.Slots.append(own);
 		section.Materials.append(multi);
+		section.Listed.insert(multi);
 		for (const SSubMaterialSlot &slot : subs)
 		{
 			if (slot.Material == 0)
@@ -621,21 +624,62 @@ void CMaterialsPanel::fillSection(TSection which, const QVector<TMaterialId> &pl
 			sub.Id = slot.Material;
 			sub.SubId = slot.StoredId;
 			sub.Off = slot.HasEnable && !slot.Enabled;
-			slots_.append(sub);
-			if (!section.Materials.contains(slot.Material))
+			group.Slots.append(sub);
+			if (!section.Listed.contains(slot.Material))
+			{
 				section.Materials.append(slot.Material);
+				section.Listed.insert(slot.Material);
+			}
 		}
-		group.Grid->slotModel()->setSlots(m_List, slots_);
-		frameLayout->addWidget(group.Grid);
 		const QHash<TMaterialId, bool>::const_iterator kept = m_GroupOpen.constFind(multi);
-		const bool open = kept != m_GroupOpen.constEnd() ? kept.value() : (slots_.size() <= FoldSlotsAbove && m_GroupSlots <= FoldGroupsAbove);
+		const bool open = kept != m_GroupOpen.constEnd() ? kept.value() : (group.Slots.size() <= FoldSlotsAbove && m_GroupSlots <= FoldGroupsAbove);
 		group.Fold->setChecked(open);
 		group.Fold->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
-		group.Grid->setVisible(open);
 		connect(group.Fold, &QToolButton::toggled, group.Fold, [this, multi](bool on) { setGroupOpen(multi, on); });
 		section.Layout->addWidget(group.Frame);
 		group.Frame->show();
+		// the grid of a folded group is made when it is first opened; its samples are drawn meanwhile all the same
+		if (open)
+			ensureGrid(group);
+		else
+			prefetch(group.Slots);
 		section.Groups.append(group);
+	}
+}
+
+CSampleGridView *CMaterialsPanel::ensureGrid(SGroup &group)
+{
+	if (group.Grid)
+		return group.Grid;
+	group.Grid = makeGrid(group.Frame);
+	group.Grid->slotModel()->setSlots(m_List, group.Slots);
+	group.Layout->addWidget(group.Grid);
+	group.Grid->show();
+	// the material selected in the panel is selected here too
+	const int row = m_Selected != 0 ? group.Grid->slotModel()->rowOfMaterial(m_Selected) : -1;
+	if (row >= 0)
+	{
+		const bool updating = m_Updating;
+		m_Updating = true;
+		group.Grid->selectionModel()->setCurrentIndex(group.Grid->slotModel()->index(row), QItemSelectionModel::ClearAndSelect);
+		m_Updating = updating;
+	}
+	return group.Grid;
+}
+
+void CMaterialsPanel::prefetch(const QVector<CMaterialListModel::SSlot> &slots_)
+{
+	if (!m_Samples || !m_List)
+		return;
+	const int pixels = qMax(1, qRound(m_SampleSize * m_PixelRatio));
+	for (const CMaterialListModel::SSlot &slot : slots_)
+	{
+		SMaterialEntry entry;
+		if (!m_Prefetched.contains(slot.Id) && m_List->entry(slot.Id, entry))
+		{
+			m_Samples->prefetch(entry.Id, entry.Revision, pixels);
+			m_Prefetched.insert(slot.Id);
+		}
 	}
 }
 
@@ -667,22 +711,12 @@ void CMaterialsPanel::setGroupOpen(quint64 multi, bool open)
 				group.Fold->setChecked(open);
 			}
 			group.Fold->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
-			group.Grid->setVisible(open);
+			if (open)
+				ensureGrid(group);
+			if (group.Grid)
+				group.Grid->setVisible(open);
 		}
 	}
-}
-
-const CMaterialsPanel::SGroup *CMaterialsPanel::groupOfGrid(const CSampleGridView *grid) const
-{
-	for (const SSection &section : m_Sections)
-	{
-		for (const SGroup &group : section.Groups)
-		{
-			if (group.Grid == grid)
-				return &group;
-		}
-	}
-	return nullptr;
 }
 
 void CMaterialsPanel::rebuild()
@@ -696,70 +730,16 @@ void CMaterialsPanel::rebuild()
 	const int scroll = m_Scroll->verticalScrollBar()->value();
 	m_Updating = true;
 	clearSections();
-	QVector<TMaterialId> all;
-	if (m_List)
-		all = m_List->allMaterials();
+	m_Prefetched.clear();
+	m_Layout = computeLayout();
+	const bool empty = m_Layout.PlainOn.isEmpty() && m_Layout.MultisOn.isEmpty() && m_Layout.PlainOthers.isEmpty() && m_Layout.MultisOthers.isEmpty();
 	m_Empty->setText(m_List ? QString("The scene has no material.") : QString("No scene is open."));
-	m_Empty->setVisible(all.isEmpty());
-	if (!all.isEmpty())
+	m_Empty->setVisible(empty);
+	if (!empty)
 	{
-		// the materials on nodes; each Multi/Sub-Object in a group with its slots (a nested one too); then what
-		// no node uses and no group listed
-		QVector<TMaterialId> onNodes;
-		QVector<TMaterialId> others;
-		for (TMaterialId id : all)
-			(m_List->isOnNode(id) ? onNodes : others).append(id);
-		std::set<TMaterialId> grouped;
-		std::set<TMaterialId> reached;
-		const auto split = [this, &grouped, &reached](const QVector<TMaterialId> &ids, QVector<TMaterialId> &plain, QVector<TMaterialId> &multis) {
-			for (TMaterialId id : ids)
-			{
-				SMaterialEntry entry;
-				if (!m_List->entry(id, entry))
-					continue;
-				if (entry.Kind == SMaterialEntry::KindMultiSub)
-				{
-					if (grouped.insert(id).second)
-						multis.append(id);
-				}
-				else
-				{
-					plain.append(id);
-				}
-			}
-			// the Multi/Sub-Objects in the slots of the groups get a group of their own after them
-			for (int i = 0; i < multis.size(); ++i)
-			{
-				for (const SSubMaterialSlot &slot : m_List->subMaterials(multis[i]))
-				{
-					if (slot.Material == 0)
-						continue;
-					reached.insert(slot.Material);
-					SMaterialEntry sub;
-					if (m_List->entry(slot.Material, sub) && sub.Kind == SMaterialEntry::KindMultiSub && grouped.insert(slot.Material).second)
-						multis.append(slot.Material);
-				}
-			}
-		};
-		QVector<TMaterialId> plainOn, multisOn, plainOthers, multisOthers;
-		split(onNodes, plainOn, multisOn);
-		QVector<TMaterialId> candidates;
-		for (TMaterialId id : others)
-		{
-			if (!grouped.count(id))
-				candidates.append(id);
-		}
-		split(candidates, plainOthers, multisOthers);
-		// a sub-material no node uses itself is listed in its group only
-		QVector<TMaterialId> loose;
-		for (TMaterialId id : plainOthers)
-		{
-			if (!reached.count(id))
-				loose.append(id);
-		}
 		// the slots of all the groups: a file with many folds every group at first
 		m_GroupSlots = 0;
-		for (const QVector<TMaterialId> *multis : { &multisOn, &multisOthers })
+		for (const QVector<TMaterialId> *multis : { &m_Layout.MultisOn, &m_Layout.MultisOthers })
 		{
 			for (TMaterialId multi : *multis)
 			{
@@ -768,8 +748,8 @@ void CMaterialsPanel::rebuild()
 					m_GroupSlots += slot.Material != 0 ? 1 : 0;
 			}
 		}
-		fillSection(SectionOnNodes, plainOn, multisOn);
-		fillSection(SectionNotOnNode, loose, multisOthers);
+		fillSection(SectionOnNodes, m_Layout.PlainOn, m_Layout.MultisOn);
+		fillSection(SectionNotOnNode, m_Layout.PlainOthers, m_Layout.MultisOthers);
 	}
 	updateHeaders();
 	m_Updating = false;
@@ -781,6 +761,74 @@ void CMaterialsPanel::rebuild()
 		emit selectionCleared();
 	}
 	m_Scroll->verticalScrollBar()->setValue(scroll);
+}
+
+CMaterialsPanel::SLayout CMaterialsPanel::computeLayout() const
+{
+	SLayout layout;
+	if (!m_List)
+		return layout;
+	const QVector<TMaterialId> all = m_List->allMaterials();
+	// the materials on nodes; each Multi/Sub-Object in a group with its slots (a nested one too); then what no node uses
+	// and no group listed
+	QVector<TMaterialId> onNodes;
+	QVector<TMaterialId> others;
+	for (TMaterialId id : all)
+		(m_List->isOnNode(id) ? onNodes : others).append(id);
+	std::set<TMaterialId> grouped;
+	std::set<TMaterialId> reached;
+	// (the kind of a material, not its whole entry: the layout is made again after every assignment)
+	const auto split = [this, &grouped, &reached](const QVector<TMaterialId> &ids, QVector<TMaterialId> &plain, QVector<TMaterialId> &multis) {
+		for (TMaterialId id : ids)
+		{
+			if (m_List->isMultiSub(id))
+			{
+				if (grouped.insert(id).second)
+					multis.append(id);
+			}
+			else
+			{
+				plain.append(id);
+			}
+		}
+		// the Multi/Sub-Objects in the slots of the groups get a group of their own after them
+		for (int i = 0; i < multis.size(); ++i)
+		{
+			for (const SSubMaterialSlot &slot : m_List->subMaterials(multis[i]))
+			{
+				if (slot.Material == 0)
+					continue;
+				reached.insert(slot.Material);
+				if (m_List->isMultiSub(slot.Material) && grouped.insert(slot.Material).second)
+					multis.append(slot.Material);
+			}
+		}
+	};
+	split(onNodes, layout.PlainOn, layout.MultisOn);
+	QVector<TMaterialId> candidates;
+	for (TMaterialId id : others)
+	{
+		if (!grouped.count(id))
+			candidates.append(id);
+	}
+	QVector<TMaterialId> plainOthers;
+	split(candidates, plainOthers, layout.MultisOthers);
+	// a sub-material no node uses itself is listed in its group only
+	for (TMaterialId id : plainOthers)
+	{
+		if (!reached.count(id))
+			layout.PlainOthers.append(id);
+	}
+	return layout;
+}
+
+bool CMaterialsPanel::refreshUses()
+{
+	// the same sections and groups: nothing to make again (the uses are asked by the tooltips as they are)
+	if (computeLayout() == m_Layout)
+		return false;
+	rebuild();
+	return true;
 }
 
 void CMaterialsPanel::updateHeaders()
@@ -830,7 +878,10 @@ QList<CSampleGridView *> CMaterialsPanel::grids() const
 		if (section.Plain)
 			list << section.Plain;
 		for (const SGroup &group : section.Groups)
-			list << group.Grid;
+		{
+			if (group.Grid)
+				list << group.Grid;
+		}
 	}
 	return list;
 }
@@ -865,14 +916,43 @@ QFrame *CMaterialsPanel::groupOf(quint64 multi) const
 
 bool CMaterialsPanel::hasMaterial(quint64 id) const
 {
-	return id != 0 && !placesOf(id).isEmpty();
+	// the grids made and the groups whose grid is not made yet
+	if (id == 0)
+		return false;
+	for (const SSection &section : m_Sections)
+	{
+		if (section.Listed.contains(id))
+			return true;
+	}
+	return false;
 }
 
 bool CMaterialsPanel::selectMaterial(quint64 id)
 {
-	const QList<QPair<CSampleGridView *, int>> places = placesOf(id);
-	if (places.isEmpty())
+	if (!hasMaterial(id))
 		return false;
+	// shown nowhere: the first group of an open section that holds it is opened (its grid made)
+	bool opened = false;
+	bool shownSomewhere = false;
+	for (const QPair<CSampleGridView *, int> &place : placesOf(id))
+		shownSomewhere = shownSomewhere || place.first->isVisibleTo(m_Content);
+	for (int s = 0; !shownSomewhere && !opened && s < SectionCount; ++s)
+	{
+		SSection &section = m_Sections[s];
+		if (!section.Body->isVisibleTo(m_Content))
+			continue;
+		for (SGroup &group : section.Groups)
+		{
+			const bool holds = std::any_of(group.Slots.begin(), group.Slots.end(), [id](const CMaterialListModel::SSlot &slot) { return slot.Id == id; });
+			if (holds && !group.Fold->isChecked())
+			{
+				setGroupOpen(group.Multi, true);
+				opened = true;
+				break;
+			}
+		}
+	}
+	const QList<QPair<CSampleGridView *, int>> places = placesOf(id);
 	const bool updating = m_Updating;
 	const bool changed = id != m_Selected;
 	m_Updating = true;
@@ -891,7 +971,7 @@ bool CMaterialsPanel::selectMaterial(quint64 id)
 		selection->setCurrentIndex(index, QItemSelectionModel::ClearAndSelect);
 	}
 	m_Updating = updating;
-	// the first place shown; else the first folded group that holds it, opened (its section open)
+	// the first place shown
 	QPair<CSampleGridView *, int> shown(nullptr, -1);
 	for (const QPair<CSampleGridView *, int> &place : places)
 	{
@@ -899,17 +979,6 @@ bool CMaterialsPanel::selectMaterial(quint64 id)
 		{
 			shown = place;
 			break;
-		}
-	}
-	bool opened = false;
-	for (int i = 0; !shown.first && i < places.size(); ++i)
-	{
-		const SGroup *group = groupOfGrid(places[i].first);
-		if (group && group->Frame->isVisibleTo(m_Content))
-		{
-			setGroupOpen(group->Multi, true);
-			shown = places[i];
-			opened = true;
 		}
 	}
 	if (shown.first)

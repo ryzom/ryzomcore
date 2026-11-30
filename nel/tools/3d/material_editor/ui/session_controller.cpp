@@ -826,9 +826,9 @@ void CSessionController::onCurrentMaterialChanged(TMaterialId id)
 void CSessionController::onAssignmentChanged()
 {
 	forgetAssignChecks();
-	// a material a node takes or leaves may move between the sections of the Materials panel
+	// a material a node takes or leaves may move between the sections of the Materials panel: made again only then
 	m_Selecting = true;
-	m_Window->materialsPanel()->refresh();
+	m_Window->materialsPanel()->refreshUses();
 	m_Selecting = false;
 	updateAssignActions();
 }

@@ -273,6 +273,34 @@ TEST(CUTMtledScenePanel, oneSelectionForTheTreeTheSceneAndTheMaterials)
 	EXPECT_TRUE(scene->selectedNodes().empty());
 }
 
+TEST(CUTMtledScenePanel, anAssignmentMakesThePanelAgainOnlyWhenAMaterialMoves)
+{
+	CScenePanelFixture f;
+	ASSERT_TRUE(f.Opened);
+	CMaterialsPanel *materials = f.Window.materialsPanel();
+	IEditorScene *scene = f.Doc->scene();
+	const TMaterialId stone = f.Doc->findMaterial("stone_wall");
+	const TMaterialId glass = f.Doc->findMaterial("glass");
+	const TMaterialId building = f.Doc->findMaterial("building");
+	QString error;
+	// the lamp takes the stone: the glass is on no node now, the panel is made again
+	QPointer<CSampleGridView> grid = materials->grids().first();
+	ASSERT_TRUE(scene->assign(std::vector<quint32>(1, f.Lamp), stone, -1, error)) << error.toStdString();
+	processEvents();
+	EXPECT_TRUE(grid.isNull()) << "a material moved between the sections";
+	EXPECT_TRUE(materials->sectionMaterials(CMaterialsPanel::SectionNotOnNode).contains(glass));
+	// the lamp takes the Multi/Sub-Object of the other ball: the stone stays on the stone ball, nothing moves, the grids stay
+	grid = materials->grids().first();
+	ASSERT_TRUE(scene->assign(std::vector<quint32>(1, f.Lamp), building, -1, error)) << error.toStdString();
+	processEvents();
+	EXPECT_FALSE(grid.isNull()) << "no material moved: the panel stays";
+	EXPECT_TRUE(materials->sectionMaterials(CMaterialsPanel::SectionOnNodes).contains(stone));
+	// the uses of a slot are asked as they are
+	const QPair<CSampleGridView *, int> place = materials->placesOf(building).first();
+	const QString tip = place.first->slotModel()->data(place.first->slotModel()->index(place.second), Qt::ToolTipRole).toString();
+	EXPECT_TRUE(tip.contains("on 2 nodes")) << tip.toStdString();
+}
+
 TEST(CUTMtledScenePanel, assignToTheSelectionAndByADrop)
 {
 	CScenePanelFixture f;

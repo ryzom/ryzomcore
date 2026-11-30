@@ -79,6 +79,12 @@ bool IMaterialList::isOnNode(TMaterialId id) const
 	return topLevel().contains(id);
 }
 
+bool IMaterialList::isMultiSub(TMaterialId id) const
+{
+	SMaterialEntry found;
+	return entry(id, found) && found.Kind == SMaterialEntry::KindMultiSub;
+}
+
 bool IMaterialList::previewLightmapMaterial(TMaterialId id, NL3D::CMaterial &material, QString &error)
 {
 	Q_UNUSED(id);
