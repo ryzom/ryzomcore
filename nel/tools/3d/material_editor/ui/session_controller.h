@@ -179,6 +179,10 @@ public:
 	/// A click in the view at a pixel (device pixels): the node and the sub-material of the face; with
 	/// toggle (Ctrl) the node joins or leaves the selection; empty space clears it.
 	void clickView(const QPoint &pixel, bool toggle);
+	/// A press of the left button in the view (CViewportWidget::setPressHandler): on a node it selects it as a click does,
+	/// with modifiers it is a click wherever it is; false for empty space without modifiers (the view pans, or the release
+	/// of a click clears the selection).
+	bool pressView(const QPoint &pixel, Qt::KeyboardModifiers modifiers);
 	/// Frames the selected nodes in the view (View > Frame Selection); false with the reason.
 	bool frameSelection(QString *error = nullptr);
 	/// Shows or hides nodes in the view (the editor's own state, never saved).
@@ -270,6 +274,8 @@ private:
 	void onCurrentMaterialChanged(TMaterialId id);
 	void onAssignmentChanged();
 	void onViewClicked(const QPoint &pixel, Qt::KeyboardModifiers modifiers);
+	/// What a pick of the view does to the selection (clickView, pressView).
+	void applyPick(bool hit, quint32 view, TMaterialId material, bool toggle);
 	/// The view's nodes of the selected nodes (a LOD with the shape of its node).
 	QVector<quint32> selectedViewNodes() const;
 	void updateDirty(IEditorDocument *document);

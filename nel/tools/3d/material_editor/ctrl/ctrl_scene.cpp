@@ -651,7 +651,8 @@ void registerSceneMethods(CEditorCtrl &ctrl)
 	    "The display switches of the view, as View > Surfaces, View > Textures and View > Selection Outline set them (the settings keep them; "
 	    "nothing of the model changes): surface shaded, shaded_wire (the edges of the triangles over the surfaces) or wire (the edges alone); "
 	    "textures textured, checker (a checker at the size of each texture, cells of checker_cell_texels texels) or off; outline on or off. "
-	    "Answers them with the nodes the outline goes around and how many instances the last frame outlined.",
+	    "Answers them with the nodes the outline goes around and how many instances the last frame outlined (a pick, as a press in the view "
+	    "makes, draws a frame of its own without the outline: 0 until the view draws again).",
 	    CSchema()
 	        .choice("surface", "shaded|shaded_wire|wire", "How the surfaces are drawn.")
 	        .choice("textures", "textured|checker|off", "What the textures show.")

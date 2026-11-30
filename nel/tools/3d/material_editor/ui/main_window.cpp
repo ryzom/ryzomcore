@@ -300,14 +300,14 @@ void CMainWindow::createActions()
 	m_RemoveMaterialAction->setEnabled(false);
 
 	// the view keys work in the view (as in the Zone Painter); the menu shows them
-	m_FrameAction = new QAction(Icons::frame(), "&Frame All\tZ", this);
+	m_FrameAction = new QAction(Icons::frame(), "&Frame All", this);
 	m_FrameAction->setObjectName("frameAllAction");
-	m_FrameAction->setToolTip("Frame the whole scene (Z in the view)");
+	m_FrameAction->setToolTip("Frame the whole scene (Z in the view frames the selected nodes, or the whole scene when none is selected)");
 	connect(m_FrameAction, &QAction::triggered, this, [this]() { m_Viewport->frameAll(); });
 	m_FrameSelectionAction = new QAction(Icons::frameSelection(), "Frame &Selection", this);
 	m_FrameSelectionAction->setObjectName("frameSelectionAction");
 	m_FrameSelectionAction->setShortcut(QKeySequence(Qt::Key_F));
-	m_FrameSelectionAction->setToolTip("Frame the selected nodes (F in the view)");
+	m_FrameSelectionAction->setToolTip("Frame the selected nodes (F in the view; Z frames them too, or the whole scene when none is selected)");
 	m_ViewUndoAction = new QAction("&Previous View\tShift+Z", this);
 	connect(m_ViewUndoAction, &QAction::triggered, this, [this]() { m_Viewport->core().navigation().viewUndo(); });
 	m_ViewRedoAction = new QAction("&Next View\tShift+Y", this);

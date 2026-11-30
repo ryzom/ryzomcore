@@ -149,6 +149,17 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 	// the samples are drawn at the display scale of the window, which can change while it runs
 	connect(viewport, &CViewportWidget::pixelRatioChanged, this, [this](qreal ratio) { m_Window->materialsPanel()->setPixelRatio(ratio); });
 	connect(viewport, &CViewportWidget::clicked, this, &CSessionController::onViewClicked);
+	// a left press selects what is under it, on empty space it pans or is a click (the navigation sample); Z frames the
+	// selection, else everything; Escape clears the selection
+	viewport->setPressHandler([this](const QPoint &pixel, Qt::KeyboardModifiers modifiers) { return pressView(pixel, modifiers); });
+	connect(viewport, &CViewportWidget::frameRequested, this, [this, viewport]() {
+		if (selectedViewNodes().isEmpty() || !frameSelection(nullptr))
+			viewport->frameAll();
+	});
+	connect(viewport, &CViewportWidget::escapePressed, this, [this]() {
+		if (IEditorScene *scene = activeScene())
+			scene->selectNodes(std::vector<quint32>());
+	});
 	viewport->setDropHandler(
 	    QString::fromLatin1(CMaterialsPanel::DragMimeType), [this](const QPoint &pixel, const QMimeData *data, bool drop) { return viewDropAt(pixel, data, drop); },
 	    [this]() { endViewDrag(); });
@@ -268,6 +279,7 @@ CSessionController::~CSessionController()
 	m_Window->scenePanel()->setDropChecker(CScenePanel::TDropChecker());
 	m_Window->scenePanel()->setShownQuery(std::function<bool(quint32)>());
 	m_Window->viewport()->setDropHandler(QString(), CViewportWidget::TDropHandler(), std::function<void()>());
+	m_Window->viewport()->setPressHandler(CViewportWidget::TPressHandler());
 	m_Scene->setDocument(nullptr);
 }
 
@@ -865,13 +877,34 @@ void CSessionController::onViewClicked(const QPoint &pixel, Qt::KeyboardModifier
 	clickView(pixel, (modifiers & Qt::ControlModifier) != 0);
 }
 
-void CSessionController::clickView(const QPoint &pixel, bool toggle)
+bool CSessionController::pressView(const QPoint &pixel, Qt::KeyboardModifiers modifiers)
 {
-	IEditorScene *scene = activeScene();
 	quint32 view = 0;
 	uint index = 0;
 	TMaterialId material = 0;
 	const bool hit = m_Scene->pickPlace(pixel.x(), pixel.y(), view, index, material);
+	IEditorScene *scene = activeScene();
+	const bool something = scene ? (hit && scene->nodeOfViewNode(view) != 0) : (hit && material != 0);
+	const bool modified = (modifiers & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) != 0;
+	// empty space without modifiers: the view pans, or clears the selection on the release of a click (clickView)
+	if (!something && !modified)
+		return false;
+	applyPick(hit, view, material, (modifiers & Qt::ControlModifier) != 0);
+	return true;
+}
+
+void CSessionController::clickView(const QPoint &pixel, bool toggle)
+{
+	quint32 view = 0;
+	uint index = 0;
+	TMaterialId material = 0;
+	const bool hit = m_Scene->pickPlace(pixel.x(), pixel.y(), view, index, material);
+	applyPick(hit, view, material, toggle);
+}
+
+void CSessionController::applyPick(bool hit, quint32 view, TMaterialId material, bool toggle)
+{
+	IEditorScene *scene = activeScene();
 	if (!scene)
 	{
 		// a model without a node tree: the material under the cursor

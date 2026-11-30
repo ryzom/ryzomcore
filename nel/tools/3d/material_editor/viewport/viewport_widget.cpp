@@ -29,8 +29,10 @@
 #include <QDragLeaveEvent>
 #include <QDragMoveEvent>
 #include <QDropEvent>
+#include <QFocusEvent>
 #include <QGuiApplication>
 #include <QKeyEvent>
+#include <QMetaMethod>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QResizeEvent>
@@ -401,7 +403,7 @@ void CViewportWidget::updateCursor(Qt::MouseButtons buttons, Qt::KeyboardModifie
 	// the drag in flight, as the navigation classifies it
 	const uint32 mask = CNavInput::buttonMask(buttons, modifiers);
 	const uint32 middle = NLMISC::middleButton;
-	if (mask == middle || mask == (middle | NLMISC::ctrlButton) || mask == (middle | NLMISC::shiftButton))
+	if (m_Input.emptyPressPans() || mask == middle || mask == (middle | NLMISC::ctrlButton) || mask == (middle | NLMISC::shiftButton))
 		setCursor(Qt::ClosedHandCursor);
 	else if (mask == (middle | NLMISC::altButton))
 		setCursor(Qt::SizeAllCursor);
@@ -414,11 +416,28 @@ void CViewportWidget::updateCursor(Qt::MouseButtons buttons, Qt::KeyboardModifie
 void CViewportWidget::mousePressEvent(QMouseEvent *event)
 {
 	setFocus(Qt::MouseFocusReason);
-	// the left button selects; the navigation has the middle one
+	// a press of another button ends a left press on empty space
+	m_Input.cancelEmptyPress();
+	m_LeftPress = QPoint(-1, -1);
 	if (event->button() == Qt::LeftButton && event->buttons() == Qt::LeftButton)
-		m_LeftPress = eventPosition(event).toPoint();
-	else
-		m_LeftPress = QPoint(-1, -1);
+	{
+		// the left button selects what is under it (the handler); on empty space a press without modifiers pans the
+		// view when it moves and clicks when it does not, as in the navigation sample; a modified one is left to the
+		// selection
+		const QPoint at = eventPosition(event).toPoint();
+		const qreal ratio = devicePixelRatioF();
+		const bool taken = m_PressHandler && m_PressHandler(QPoint(qRound(at.x() * ratio), qRound(at.y() * ratio)), event->modifiers());
+		const bool modified = (event->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) != 0;
+		if (!taken && !modified)
+		{
+			m_Input.beginEmptyPress(eventPosition(event), QSizeF(size()));
+			m_EmptyPress = at;
+		}
+		else if (!taken)
+		{
+			m_LeftPress = at;
+		}
+	}
 	m_Input.mousePress(eventPosition(event), QSizeF(size()), event->button(), event->modifiers());
 	updateCursor(event->buttons(), event->modifiers());
 	event->accept();
@@ -429,12 +448,24 @@ void CViewportWidget::mouseReleaseEvent(QMouseEvent *event)
 	if (event->button() == Qt::LeftButton)
 	{
 		const QPoint at = eventPosition(event).toPoint();
-		if ((at - m_LeftPress).manhattanLength() <= 3)
+		const qreal ratio = devicePixelRatioF();
+		// a press on empty space that did not pan is a click there (the selection is cleared), on its release so that a pan
+		// is not a click too; a pan ends
+		bool click = false;
+		QPoint where = at;
+		if (m_Input.emptyPress())
 		{
-			const qreal ratio = devicePixelRatioF();
-			emit clicked(QPoint(qRound(at.x() * ratio), qRound(at.y() * ratio)), event->modifiers());
+			// where the press found nothing: the release may be a few pixels away, on the edge of a node
+			click = m_Input.endEmptyPress();
+			where = m_EmptyPress;
+		}
+		else if (m_LeftPress.x() >= 0)
+		{
+			click = (at - m_LeftPress).manhattanLength() <= 3;
 		}
 		m_LeftPress = QPoint(-1, -1);
+		if (click)
+			emit clicked(QPoint(qRound(where.x() * ratio), qRound(where.y() * ratio)), event->modifiers());
 	}
 	m_Input.mouseRelease(eventPosition(event), QSizeF(size()), event->button(), event->modifiers());
 	updateCursor(event->buttons(), event->modifiers());
@@ -443,6 +474,8 @@ void CViewportWidget::mouseReleaseEvent(QMouseEvent *event)
 
 void CViewportWidget::mouseMoveEvent(QMouseEvent *event)
 {
+	if (m_Input.emptyPress() && (event->buttons() & Qt::LeftButton))
+		m_Input.emptyPressMove(eventPosition(event), QSizeF(size()));
 	m_Input.mouseMove(eventPosition(event), QSizeF(size()), event->buttons(), event->modifiers());
 	updateCursor(event->buttons(), event->modifiers());
 	event->accept();
@@ -519,11 +552,32 @@ void CViewportWidget::keyPressEvent(QKeyEvent *event)
 {
 	const CNavInput::TKeyAction action = m_Input.key(event->key(), event->modifiers());
 	if (action == CNavInput::KeyFrame)
-		m_Core.frameAll();
+	{
+		// the selection, else everything (the receiver knows the selection)
+		if (isSignalConnected(QMetaMethod::fromSignal(&CViewportWidget::frameRequested)))
+			emit frameRequested();
+		else
+			m_Core.frameAll();
+	}
 	if (action != CNavInput::KeyNone)
 	{
 		event->accept();
 		return;
 	}
+	if (event->key() == Qt::Key_Escape && (event->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) == 0)
+	{
+		emit escapePressed();
+		event->accept();
+		return;
+	}
 	QWidget::keyPressEvent(event);
+}
+
+void CViewportWidget::focusOutEvent(QFocusEvent *event)
+{
+	// the release of a press may never come (another window took the focus): a pan from empty space ends, without a click
+	m_Input.cancelEmptyPress();
+	m_LeftPress = QPoint(-1, -1);
+	unsetCursor();
+	QWidget::focusOutEvent(event);
 }

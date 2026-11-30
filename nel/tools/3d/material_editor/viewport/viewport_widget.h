@@ -109,6 +109,14 @@ public:
 	/// view follows the drags of mimeType only; any other one (a file) goes on to the window.
 	typedef std::function<bool(const QPoint &pixel, const QMimeData *data, bool drop)> TDropHandler;
 	void setDropHandler(const QString &mimeType, const TDropHandler &handler, const std::function<void()> &left);
+	/// A press of the left button at a pixel (device pixels), as the navigation sample takes it: the handler selects what
+	/// is under it and answers true, or answers false for empty space, where a press without modifiers pans the view when
+	/// it moves (CNavInput::beginEmptyPress) and is a click otherwise (clicked on its release). Without a handler every
+	/// press is on empty space.
+	typedef std::function<bool(const QPoint &pixel, Qt::KeyboardModifiers modifiers)> TPressHandler;
+	void setPressHandler(const TPressHandler &handler) { m_PressHandler = handler; }
+	/// Whether a left press on empty space pans the view now.
+	bool isPanningFromEmptySpace() const { return m_Input.emptyPressPans(); }
 
 	QPaintEngine *paintEngine() const override;
 	QSize sizeHint() const override;
@@ -118,9 +126,14 @@ signals:
 	void driverFailed(const QString &message);
 	/// Before each frame is drawn.
 	void frameStarted();
-	/// A click of the left button (pressed and released without moving): the pixel, in device
-	/// pixels of the view, and the keys held (Ctrl adds or removes a node).
+	/// A click of the left button that no press handler took (pressed and released without moving; with a handler, on
+	/// empty space): the pixel, in device pixels of the view, and the keys held.
 	void clicked(const QPoint &pixel, Qt::KeyboardModifiers modifiers);
+	/// Z in the view: the receiver frames what it wants framed (the selection, else everything); without a receiver the
+	/// view frames everything.
+	void frameRequested();
+	/// Escape in the view (the selection is cleared).
+	void escapePressed();
 	/// The display scale of the view changed (another monitor, the scale of the system).
 	void pixelRatioChanged(qreal ratio);
 
@@ -135,6 +148,7 @@ protected:
 	void mouseMoveEvent(QMouseEvent *event) override;
 	void wheelEvent(QWheelEvent *event) override;
 	void keyPressEvent(QKeyEvent *event) override;
+	void focusOutEvent(QFocusEvent *event) override;
 	bool eventFilter(QObject *watched, QEvent *event) override;
 	void dragEnterEvent(QDragEnterEvent *event) override;
 	void dragMoveEvent(QDragMoveEvent *event) override;
@@ -174,11 +188,14 @@ private:
 	QString m_Problem;
 	QWidget *m_WatchedWindow = nullptr;
 	qreal m_PixelRatio = 1.0;
-	/// Where the left button went down, (-1, -1) when it is not down.
+	/// Where the left button went down for a click on its release (a modified press no handler took), (-1, -1) otherwise.
 	QPoint m_LeftPress = QPoint(-1, -1);
 	QString m_DropMimeType;
 	TDropHandler m_DropHandler;
 	std::function<void()> m_DropLeft;
+	TPressHandler m_PressHandler;
+	/// Where a left press on empty space went down.
+	QPoint m_EmptyPress;
 };
 
 #endif // NL_MATERIAL_EDITOR_VIEWPORT_WIDGET_H

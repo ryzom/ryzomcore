@@ -1048,6 +1048,24 @@ TEST(MtledCtrl, SceneNodesSelectionAndAssignment)
 		EXPECT_FALSE(refused(client, "view.display", json("{\"surface\": \"solid\"}")).empty());
 		EXPECT_EQ(ok(client, "view.state").get("surface").getString(), "wire") << "a refused call changes nothing";
 		ok(client, "view.display", json("{\"surface\": \"shaded\", \"textures\": \"textured\", \"outline\": true}"));
+		// the left button as in the window: a drag from empty space pans, a drag from the node selects it without panning
+		const std::string atStart = ok(client, "view.camera").get("position").toString();
+		ok(client, "scene.select", json("{\"nodes\": []}"));
+		const CJsonValue panned = ok(client, "view.pan", json("{\"left\": true, \"x\": 2, \"y\": 2, \"dx\": 60, \"dy\": 10}"));
+		EXPECT_NE(panned.get("position").toString(), atStart) << panned.toString();
+		EXPECT_EQ(ok(client, "app.state").get("selected_nodes").size(), 0u);
+		ok(client, "view.history", json("{\"step\": \"previous\"}"));
+		const CJsonValue fromNode = ok(client, "view.pan", CJsonValue::object().set("left", true).set("x", (sint32)pickedX).set("y", (sint32)pickedY).set("dx", (sint32)60));
+		EXPECT_EQ(fromNode.get("position").toString(), atStart) << "a drag that starts on a node does not pan";
+		EXPECT_EQ(ok(client, "app.state").get("selected_nodes").size(), 1u) << "it selects the node";
+		EXPECT_FALSE(refused(client, "view.pan", json("{\"left\": true, \"fast\": true, \"dx\": 10}")).empty());
+		EXPECT_FALSE(refused(client, "view.pan", json("{\"left\": true, \"x\": 5, \"dx\": 10}")).empty()) << "x without y";
+		EXPECT_FALSE(refused(client, "view.pan", json("{\"x\": 5, \"y\": 5, \"dx\": 10}")).empty()) << "a point without left";
+		// the selected node framed (F), then the model (Frame All)
+		EXPECT_FALSE(ok(client, "view.frame", json("{\"selection\": true}")).get("target").isNull());
+		ok(client, "scene.select", json("{\"nodes\": []}"));
+		EXPECT_TRUE(refused(client, "view.frame", json("{\"selection\": true}")).find("No node is selected") != std::string::npos);
+		ok(client, "view.frame");
 		EXPECT_EQ(ok(client, "app.state").get("dirty").toString(), dirtyBefore) << "no display switch is an edit";
 
 		// a .max file of Scene version 0x2004 in place of the glTF, whose undone assignment is dropped (discard): its tree,

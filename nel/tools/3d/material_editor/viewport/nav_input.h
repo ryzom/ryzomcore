@@ -49,8 +49,11 @@ class CNavMouseListener;
  *
  * The bindings are therefore the Zone Painter's: middle drag pans, Ctrl+middle pans faster,
  * Shift+middle pans along one axis, Alt+middle orbits, Ctrl+Alt+middle dollies, the wheel zooms,
- * Z frames, Shift+Z and Shift+Y step back and forth through the view history. The left and right
- * buttons are never navigation.
+ * Z frames, Shift+Z and Shift+Y step back and forth through the view history. The right button is
+ * never navigation; the left one only as the navigation sample has it (nel/samples/3d/navigation):
+ * a press without modifiers on empty space (the caller knows what is under it) pans the view once
+ * it moves farther than PanSlop, through the listener's host gesture, and is a click otherwise; on
+ * a laptop touchpad without a middle button it is the only pan there is.
  */
 class CNavInput
 {
@@ -86,8 +89,27 @@ public:
 	/// the action of the key.
 	TKeyAction key(int key, Qt::KeyboardModifiers modifiers);
 
+	/// How far a left press on empty space moves before it pans instead of clicking, as a fraction of the view on each
+	/// axis (the sample's kPanSlop).
+	static const float PanSlop;
+	/// A left press on empty space: a pan of the view once it moves farther than PanSlop (CNavMouseListener::beginHostGesture,
+	/// panBetween, endHostGesture), else a click.
+	void beginEmptyPress(const QPointF &position, const QSizeF &size);
+	bool emptyPress() const { return m_EmptyPress; }
+	bool emptyPressPans() const { return m_EmptyPans; }
+	/// The pointer moved while that press is held.
+	void emptyPressMove(const QPointF &position, const QSizeF &size);
+	/// Its release: true when it was a click (it never moved farther than the slop); a pan ends.
+	bool endEmptyPress();
+	/// It ends without a release (the view lost the focus): a pan ends, there is no click.
+	void cancelEmptyPress();
+
 private:
 	NL3D::CNavMouseListener &m_Listener;
+	bool m_EmptyPress = false;
+	bool m_EmptyPans = false;
+	float m_PressX = 0.f;
+	float m_PressY = 0.f;
 };
 
 #endif // NL_MATERIAL_EDITOR_NAV_INPUT_H
