@@ -24,7 +24,7 @@ Material script. The panels and the view work on the interfaces of
 | `doc/` | the documents: `CSession` (open files, project paths, the probe), `CDocument` (material tree, shapes, undo stack, saving), the backends `CMaxBackend` (`.max` through the shape exporter's code) and `CAssimpBackend` (generic models and their sidecar, `sidecar.*`), the probe child (`probe.*`), the water preview (`water_preview.*`); library `nl_material_editor_doc` |
 | `ui/` | `CMainWindow` (the menus, the start page, File > Open and Open Recent, drops), `CPanelFrame`, the Scene panel (`CScenePanel`, `CSceneTreeView`, `CSceneTreeModel`), the Materials panel (`CMaterialsPanel`, `CSampleGridView`, `CSampleSlotDelegate`, `CMaterialListModel`), the Material panel (`CMaterialPanel`, `CMaterialRollouts`), the Multi/Sub-Object panel (`CMultiSubPanel`), the samples (`CSampleCache`), the scene in the window (`CSessionController`: opening, the selection, the assignments, saving), the binding to `doc/` (`document_binding.*`), the file types (`model_formats`), the Lighting panel (`CLightingPanel` in its `CLightingPopup`) and the lighting state it edits (`CLightingController`) |
 | `ui/edit_interfaces.h` | what the panels and the view need from a document: `IMaterialEditTarget` (one material), `IMaterialList` (the materials, their uses and the Multi/Sub-Object slots), `IEditorScene` (the node tree, the selection, the assignments), `IEditorDocument` (one model), `IDocumentSession` (the models of the session) |
-| `viewport/` | `CViewportCore` (driver, scene, camera, lights, navigation; no Qt), `CViewportWidget` (the native widget, or a hidden native window on the offscreen platform), `CHiddenWindow`, `CNavInput` (Qt input to `NL3D::CNavMouseListener`), `CSampleRenderer`, `CSceneBinding` (a document in the view, picking, the default animations, the outlined nodes), `buildPreviewMaterial` (textures from exactly the resolved files), the Textures switch (`display_modes.*`: `CCheckerTexture`, `CTextureModes`), the test sphere, the lighting (`lighting.*`: the lights, their sets, the presets and how they map onto NeL), the lights of a model (`file_lights.h`: `IFileLights`; `file_lights_max.*`, `file_lights_assimp.*`), the lightmap preview (`lightmap_preview.*`: `CLightmapPreview`; `lightmap_job.*`: the calculation of one model in a thread of its own; `lightmap_source.*`: the lightmap scene of a document) |
+| `viewport/` | `CViewportCore` (driver, scene, camera, lights, navigation; no Qt), `CViewportWidget` (the native widget, or a hidden native window on the offscreen platform), `CHiddenWindow`, `CNavInput` (Qt input to `NL3D::CNavMouseListener`), `CSampleRenderer`, `CSceneBinding` (a document in the view, picking, the default animations, the outlined nodes), `buildPreviewMaterial` (textures from exactly the resolved files), the Textures switch (`display_modes.*`: `CCheckerTexture`, `CWhiteTexture`, `CTextureModes`), the test sphere, the lighting (`lighting.*`: the lights, their sets, the presets and how they map onto NeL), the lights of a model (`file_lights.h`: `IFileLights`; `file_lights_max.*`, `file_lights_assimp.*`), the lightmap preview (`lightmap_preview.*`: `CLightmapPreview`; `lightmap_job.*`: the calculation of one model in a thread of its own; `lightmap_source.*`: the lightmap scene of a document) |
 | `widgets/` | the property widgets and dialogs (rollout layout, spinner, color swatch, map button, Select Texture, Color Selector) |
 | `ctrl/` | the control endpoint (`--ctrl-listen`, see Control endpoint): `CEditorCtrl`, the method groups, the input for the widgets; library `nl_material_editor_ctrl` |
 | `tests/`, `doc/tests/`, `widgets/tests/`, `ctrl/tests/` | the test programs (see Tests) |
@@ -298,24 +298,36 @@ What each kind of file allows:
   are lighter than a dark background, darker than a light one, those at the back seen through, and the grid
   goes with them.
 - The Textures switch (View > Textures, `SViewportOptions::Textures`, `viewport/textures`; `display_modes.h`):
-  Textured, Checker and Textures Off. It replaces the textures of a material that are read from a picture
-  of the model and mapped with the mesh's own texture coordinates: every stage whose texture is not a cube
-  (an environment map, the specular map of the Specular shader) and whose coordinates are not generated,
-  after the texture set (the file of the set a Multi Bitmap shows). Checker: the procedural checker at the
-  size of that texture's file (`CCheckerTexture`, generated in code, shared by the driver between the
-  textures of a size), drawn after the trame pictures of the graphics repository
-  (`stuff/lod_actors/texture_lod/trame.png`): square cells of 64 texels, light and dark, coloured by a
-  gradient between four corners (orange top left, magenta top right, blue bottom left, green bottom right,
-  darker toward the bottom; the trame's tones, a fit of its cells), every texel in one of two tones of its
-  cell as the trame's noise has them (the lighter one 1.77 times the darker in the dark half of the range,
-  a third of the way to white in the light half, so less saturated); a denser mapping shows smaller
-  cells, and the colours show where the mapping turns, mirrors or is cut. A texture that is not found keeps
-  its placeholder. Textures Off: a white texel for each, so the material shows its colours, vertex colours
-  and lighting. The cut-outs of a texture's alpha go with it (the checker is opaque). Lightmaps are not
-  textures of the stages: with the Lightmaps switch on they stay, under the checker or alone (the lighting
-  of the lightmaps). A bump map and the lightmaps' white base stay as they are. The materials of the view
-  follow the switch at the next frame (`CSceneBinding::applyTextureMode`); the document, its undo stack
-  and its files are not touched, and the samples and thumbnails show the textures.
+  Textured, Checker and Textures Off. It stands in for the textures of a material that are mapped with the
+  mesh's own texture coordinates: every stage whose texture is not a cube (an environment map, the
+  specular map of the Specular shader) and whose coordinates are not generated (stage 0 alone for the
+  UserColor and LightMap shaders), applied last (`CSceneBinding::shownMaterial`), after the texture set
+  (the file of the set a Multi Bitmap shows) and any texture put in place of a file before it, so the
+  stand-in takes the size and the alpha of the texture actually shown. Checker: the procedural checker
+  at the size of that texture (`CCheckerTexture`, generated in code), drawn after the trame pictures of
+  the graphics repository (`stuff/lod_actors/texture_lod/trame.png`): square cells of 64 texels, light
+  and dark, coloured by a gradient between four corners (orange top left, magenta top right, blue bottom
+  left, green bottom right, darker toward the bottom; the trame's tones, a fit of its cells), every texel
+  in one of two tones of its cell as the trame's noise has them (the lighter one 1.77 times the darker in
+  the dark half of the range, a third of the way to white in the light half, so less saturated); a
+  denser mapping shows smaller cells, and the colours show where the mapping turns, mirrors or is cut. A
+  texture that is not found, or that the view cannot read, keeps its placeholder. Textures Off: white
+  (`CWhiteTexture`), so the material shows its colours, vertex colours and lighting. The checker and the
+  white keep the alpha of the texture they stand for wherever the material reads it, so cut-outs,
+  transparency and specular and user color masks stay as with the textures (and the outline follows the
+  same cut-outs): an alpha test or a blend reads it, the Specular and UserColor shaders read the alpha of
+  stage 0 as their mask (the per pixel lighting shaders are taken as reading it too), and a Normal stage
+  that mixes by an alpha reads it. Such a stand-in has that alpha texel for texel at the texture's size,
+  read once per texture and shared by the materials that show it; one that reads no alpha, or of a
+  texture opaque everywhere, is shared by size (the white is one texel). The alpha kept is bounded: up to
+  32 million texels for a scene (32 MB, and four bytes a texel on the card while a mode shows them, as the
+  stand-ins are RGBA); a texture with an alpha met beyond that gets an opaque stand-in, the status bar says
+  how many and that Textured shows them, and `view.display` has the counts (`alpha_texels_kept`,
+  `textures_without_alpha`, `textures_problem`). Lightmaps are not textures of the stages: with the
+  Lightmaps switch on they stay, under the checker or alone (the lighting of the lightmaps). The lightmaps'
+  white base stays as it is. The materials of the view follow the switch at the next frame
+  (`CSceneBinding::applyTextureMode`); the document, its undo stack and its files are not touched, and the
+  samples and thumbnails show the textures.
 - Picking draws its own frame with the faces shaded, without the outline and the edges: a click picks the
   faces in every mode.
 - A press selects the node under the cursor and makes the sub-material of the face current (Ctrl adds or

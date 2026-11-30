@@ -169,6 +169,9 @@ public:
 	/// The Textures switch of the view's options as the materials of the view show it now: it follows the options at the next
 	/// frame (beforeFrame), every material of the view built again with it (display_modes.h). Never an edit of the document.
 	TTextureMode shownTextures() const { return m_ShownTextures; }
+	/// The stand-ins of the Textures switch: what they know of the textures of the scene (the alpha kept, the textures beyond
+	/// its budget).
+	const CTextureModes &textureModes() const { return m_TextureModes; }
 	void applyTextureMode();
 
 	/// Whether a node of the document has a default animation.
@@ -193,6 +196,9 @@ signals:
 	void animationAvailable(bool available);
 	/// The document shown, or none: after setDocument, a revert or a reload, and when it goes.
 	void documentShown(IEditorDocument *document);
+	/// Something the view does not show as it should, said for the user (once, when it is new): textures shown without their
+	/// alpha in Checker and Textures Off.
+	void viewProblem(const QString &text);
 
 private:
 	struct SNodeInstance
@@ -285,6 +291,7 @@ private:
 	int m_AssignCount = 0;
 	TTextureMode m_ShownTextures = TexturesShown;
 	CTextureModes m_TextureModes;
+	std::string m_ReportedTextureProblem;
 	QVector<quint32> m_OutlinedNodes;
 
 	bool m_HighlightEnabled = true;

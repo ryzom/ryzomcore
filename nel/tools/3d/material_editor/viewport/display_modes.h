@@ -1,7 +1,7 @@
 /**
  * \file display_modes.h
- * \brief The Textures switch of the view: the procedural checker that stands in for a texture at its size, and the
- * textures of a material the switch replaces.
+ * \brief The Textures switch of the view: the stand-ins of a texture (the procedural checker at its size, the white of
+ * Textures Off, each with the texture's alpha where the material reads it), and the textures of a material it replaces.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -35,23 +35,61 @@
 #include <nel/3d/texture.h>
 
 #include <map>
+#include <memory>
 #include <string>
+#include <vector>
 
 namespace NL3D {
 class CMaterial;
 }
 
 /**
- * The checker that stands in for a texture: generated in code (no file), at the size the texture has, so that a texel of
- * the checker covers what a texel of the texture covers. It is drawn after the trame pictures of the graphics repository
- * (stuff/lod_actors/texture_lod/trame.png): square cells of CellTexels texels, light and dark (a texture that is not square
- * keeps square cells), coloured by a gradient between four corner colours across the whole texture (orange at the top
- * left, magenta at the top right, blue at the bottom left, green at the bottom right, darker toward the bottom: the
- * orientation, a mirroring and the seams of the mapping read from it), and every texel in one of two tones of its cell,
- * the lighter one less saturated where the colour is light, as the trame's noise. Deterministic: the same size gives the
- * same picture, and the driver shares it between the materials of that size (getShareName).
+ * A texture the Textures switch puts in place of another (a stand-in): a picture of its own at the size of the texture it
+ * stands for, generated in code (no file), opaque, or with the alpha channel of that texture when the material reads it (its
+ * cut-outs, its transparency, a specular or user color mask). An opaque stand-in is shared by the driver between the
+ * textures of a size, one with an alpha between the materials that show that texture (getShareName).
  */
-class CCheckerTexture : public NL3D::ITexture
+class CStandInTexture : public NL3D::ITexture
+{
+public:
+	/// The alpha of the texture stood for, one byte a texel of its first level, rows from the top.
+	typedef std::shared_ptr<const std::vector<uint8>> TAlpha;
+
+	uint32 standInWidth() const { return m_Width; }
+	uint32 standInHeight() const { return m_Height; }
+	/// Whether it has the alpha of the texture it stands for.
+	bool keepsAlpha() const { return (bool)m_Alpha; }
+
+	void doGenerate(bool async = false) NL_OVERRIDE;
+	bool supportSharing() const NL_OVERRIDE { return !m_Alpha || !m_Source.empty(); }
+	std::string getShareName() const NL_OVERRIDE;
+	void serial(NLMISC::IStream &f) NL_OVERRIDE;
+
+protected:
+	/// alpha (of width x height texels) with source, the share name of the texture stood for; or no alpha (opaque).
+	CStandInTexture(uint32 width, uint32 height, const TAlpha &alpha, const std::string &source);
+	/// The picture of the stand-in, opaque (RGBA).
+	virtual void makeColours(NLMISC::CBitmap &dest) const = 0;
+	/// The first part of the share name.
+	virtual const char *kind() const = 0;
+
+private:
+	uint32 m_Width;
+	uint32 m_Height;
+	TAlpha m_Alpha;
+	std::string m_Source;
+};
+
+/**
+ * The checker that stands in for a texture, so that a texel of the checker covers what a texel of the texture covers. It is
+ * drawn after the trame pictures of the graphics repository (stuff/lod_actors/texture_lod/trame.png): square cells of
+ * CellTexels texels, light and dark (a texture that is not square keeps square cells), coloured by a gradient between four
+ * corner colours across the whole texture (orange at the top left, magenta at the top right, blue at the bottom left,
+ * green at the bottom right, darker toward the bottom: the orientation, a mirroring and the seams of the mapping read from
+ * it), and every texel in one of two tones of its cell, the lighter one less saturated where the colour is light, as the
+ * trame's noise. Deterministic: the same size gives the same picture.
+ */
+class CCheckerTexture : public CStandInTexture
 {
 public:
 	/// The side of a cell, in texels: the trame's.
@@ -62,10 +100,10 @@ public:
 	static const NLMISC::CRGBA DarkCorners[4];
 
 	CCheckerTexture();
-	CCheckerTexture(uint32 width, uint32 height);
+	CCheckerTexture(uint32 width, uint32 height, const TAlpha &alpha = TAlpha(), const std::string &source = std::string());
 
-	uint32 checkerWidth() const { return m_Width; }
-	uint32 checkerHeight() const { return m_Height; }
+	uint32 checkerWidth() const { return standInWidth(); }
+	uint32 checkerHeight() const { return standInHeight(); }
 
 	/// The texel at a place of a checker of a size: the gradient of the corners of its kind of cell, in one of the two tones.
 	static NLMISC::CRGBA texel(uint32 x, uint32 y, uint32 width, uint32 height);
@@ -74,47 +112,82 @@ public:
 	/// Fills a bitmap with the checker of a size (RGBA, opaque).
 	static void makePicture(NLMISC::CBitmap &dest, uint32 width, uint32 height);
 
-	void doGenerate(bool async = false) NL_OVERRIDE;
-	bool supportSharing() const NL_OVERRIDE { return true; }
-	std::string getShareName() const NL_OVERRIDE;
-	void serial(NLMISC::IStream &f) NL_OVERRIDE;
 	NLMISC_DECLARE_CLASS(CCheckerTexture);
 
-private:
-	uint32 m_Width;
-	uint32 m_Height;
+protected:
+	void makeColours(NLMISC::CBitmap &dest) const NL_OVERRIDE { makePicture(dest, standInWidth(), standInHeight()); }
+	const char *kind() const NL_OVERRIDE { return "checker"; }
+};
+
+/// The white that stands in for a texture with Textures Off: one texel, or the texture's size with its alpha.
+class CWhiteTexture : public CStandInTexture
+{
+public:
+	CWhiteTexture();
+	CWhiteTexture(uint32 width, uint32 height, const TAlpha &alpha, const std::string &source);
+	NLMISC_DECLARE_CLASS(CWhiteTexture);
+
+protected:
+	void makeColours(NLMISC::CBitmap &dest) const NL_OVERRIDE;
+	const char *kind() const NL_OVERRIDE { return "textures_off"; }
 };
 
 /**
- * Applies the Textures switch to a material the view shows (after its texture set: the file of the set a Multi Bitmap
- * shows). The textures it replaces are those of the material read from a picture file of the model and sampled with the
- * mesh's own texture coordinates: every stage of the material whose texture is not a cube (an environment map, the
- * specular map of the Specular shader) and whose coordinates are not generated (a reflection). With the checker each of
- * them becomes the checker at the size of its file; a texture whose file is not found keeps its placeholder, which says
- * so. With the textures off each becomes a white texel, so that the material shows its colours, its vertex colours and
- * its lighting. The cut-outs of a texture's alpha go with the texture (the checker and the white texel are opaque). The
- * lightmaps of a LightMap material are not textures of its stages: they stay, multiplied with the checker or alone.
- * Generated textures (a lightmap's white base, a bump map) and the environment maps stay as they are.
+ * Applies the Textures switch to a material the view shows, after the replacements made before it (the file of the set a
+ * Multi Bitmap shows, another texture put in place of a file): it stands in for the texture actually there. The textures it
+ * replaces are those sampled with the mesh's own texture coordinates: every stage of the material whose texture is not a
+ * cube (an environment map, the specular map of the Specular shader) and whose coordinates are not generated (a
+ * reflection); stage 0 alone for the UserColor and LightMap shaders (their other stages follow it, or are not textures of
+ * the material). With the checker each of them becomes the checker at the size of its picture; a texture whose file is
+ * not found, or cannot be read, keeps its placeholder, which says so. With the textures off each becomes white, so that the
+ * material shows its colours, its vertex colours and its lighting. Where the material reads the alpha of the texture (an
+ * alpha test, a blend, the mask of the Specular or UserColor shader, a stage that mixes by an alpha), the stand-in has that
+ * alpha, texel for texel, so the cut-outs, the transparency and the masks stay as they are with the texture; up to
+ * AlphaBudgetTexels texels of alpha are kept for a scene, and a texture met beyond it gets an opaque stand-in (droppedAlpha
+ * counts them, problem() says so). The lightmaps of a LightMap material are not textures of its stages: they stay,
+ * multiplied with the checker or alone.
  */
 class CTextureModes
 {
 public:
+	/// The texels of alpha kept for the stand-ins of a scene (a byte each, and four on the card while they are shown).
+	static const uint64 AlphaBudgetTexels = 32ull * 1024 * 1024;
+
+	explicit CTextureModes(uint64 alphaBudgetTexels = AlphaBudgetTexels);
+
 	/// The material with the textures of the mode; TexturesShown leaves it as it is.
 	void apply(NL3D::CMaterial &material, TTextureMode mode);
-	/// The size of the picture of a file (its header alone), cached per file; false when it is not a picture NeL reads or
-	/// is larger than the view reads (it shows the placeholder then).
-	bool fileSize(const std::string &path, uint32 &width, uint32 &height);
-	/// Forgets the sizes of the files (another model, a texture changed on disk).
-	void clear() { m_Sizes.clear(); }
+	/// Whether the material reads the alpha of the texture of a stage.
+	static bool readsAlpha(const NL3D::CMaterial &material, uint stage);
+	/// Forgets what was read of the textures (another scene, textures changed on disk).
+	void clear();
+
+	/// The texels of alpha kept, and the textures whose alpha is not kept for the budget.
+	uint64 alphaTexels() const { return m_AlphaTexels; }
+	uint droppedAlpha() const { return m_Dropped; }
+	/// What the user is told when the budget leaves textures without their alpha; empty otherwise.
+	const std::string &problem() const { return m_Problem; }
 
 private:
-	struct SSize
+	struct SSource
 	{
+		bool Sized = false;
+		/// Whether the view reads its picture: false shows the placeholder (a file not found or not read).
 		bool Read = false;
 		uint32 Width = 0;
 		uint32 Height = 0;
+		bool AlphaRead = false;
+		CStandInTexture::TAlpha Alpha;
 	};
-	std::map<std::string, SSize> m_Sizes;
+	SSource &source(NL3D::ITexture *texture, bool alpha, SSource &unshared);
+	bool readPicture(NL3D::ITexture *texture, NLMISC::CBitmap &picture, bool headerOnly, uint32 &width, uint32 &height);
+	void readAlpha(NL3D::ITexture *texture, const std::string &key, SSource &source);
+
+	uint64 m_Budget;
+	uint64 m_AlphaTexels = 0;
+	uint m_Dropped = 0;
+	std::string m_Problem;
+	std::map<std::string, SSource> m_Sources;
 };
 
 #endif // NL_MATERIAL_EDITOR_DISPLAY_MODES_H

@@ -37,6 +37,7 @@
 #include <nel/3d/texture_mem.h>
 
 #include <algorithm>
+#include <cstring>
 
 // the lighter tone of the cells of trame.png at its corners (a fit of its 64 cells: within 5 of every one)
 const NLMISC::CRGBA CCheckerTexture::LightCorners[4] = { NLMISC::CRGBA(236, 171, 123), NLMISC::CRGBA(237, 125, 208), NLMISC::CRGBA(24, 91, 128), NLMISC::CRGBA(25, 126, 44) };
@@ -65,30 +66,98 @@ uint8 channel(float value)
 	return (uint8)std::min(255.f, std::max(0.f, value + 0.5f));
 }
 
-/// The white texel of the textures off.
-NL3D::ITexture *whiteTexel()
+/// The alpha of the first level of a picture, a byte a texel; false when it is opaque (no alpha channel, as a luminance
+/// picture, or 255 everywhere) or of a kind with no alpha to read.
+bool alphaOf(NLMISC::CBitmap &picture, std::vector<uint8> &alpha)
 {
-	uint8 *pixel = new uint8[4];
-	pixel[0] = pixel[1] = pixel[2] = pixel[3] = 255;
-	NL3D::CTextureMem *texture = new NL3D::CTextureMem(pixel, 4, true, false, 1, 1);
-	texture->setShareName("nl_material_editor:textures_off");
-	return texture;
+	const uint32 count = picture.getWidth() * picture.getHeight();
+	alpha.clear();
+	if (count == 0)
+		return false;
+	switch (picture.getPixelFormat())
+	{
+	case NLMISC::CBitmap::Luminance:
+		// drawn opaque
+		return false;
+	case NLMISC::CBitmap::Alpha:
+		alpha.assign(&picture.getPixels(0)[0], &picture.getPixels(0)[0] + count);
+		break;
+	case NLMISC::CBitmap::AlphaLuminance:
+		alpha.resize(count);
+		for (uint32 i = 0; i < count; ++i)
+			alpha[i] = picture.getPixels(0)[i * 2 + 1];
+		break;
+	default:
+		// RGBA, and the compressed kinds through it
+		if (picture.getPixelFormat() != NLMISC::CBitmap::RGBA && !picture.convertToType(NLMISC::CBitmap::RGBA))
+			return false;
+		alpha.resize(count);
+		for (uint32 i = 0; i < count; ++i)
+			alpha[i] = picture.getPixels(0)[i * 4 + 3];
+		break;
+	}
+	return std::any_of(alpha.begin(), alpha.end(), [](uint8 a) { return a != 255; });
+}
+
+/// Whether an argument of a stage reads an alpha: of its texture (only at the stage of the texture itself) or of what the
+/// stages before it made.
+bool argumentReadsAlpha(uint source, uint operand, bool ownStage)
+{
+	const bool alpha = operand == NL3D::CMaterial::SrcAlpha || operand == NL3D::CMaterial::InvSrcAlpha;
+	return alpha && (source == NL3D::CMaterial::Previous || (ownStage && source == NL3D::CMaterial::Texture));
 }
 
 } // namespace
 
 // ---------------------------------------------------------------------------------------------
-// CCheckerTexture
+// CStandInTexture
 
-CCheckerTexture::CCheckerTexture()
-    : m_Width(CellTexels)
-    , m_Height(CellTexels)
+CStandInTexture::CStandInTexture(uint32 width, uint32 height, const TAlpha &alpha, const std::string &source)
+    : m_Width(std::max<uint32>(width, 1))
+    , m_Height(std::max<uint32>(height, 1))
+    , m_Alpha(alpha && alpha->size() == (size_t)std::max<uint32>(width, 1) * std::max<uint32>(height, 1) ? alpha : TAlpha())
+    , m_Source(m_Alpha ? source : std::string())
 {
 }
 
-CCheckerTexture::CCheckerTexture(uint32 width, uint32 height)
-    : m_Width(std::max<uint32>(width, 1))
-    , m_Height(std::max<uint32>(height, 1))
+void CStandInTexture::doGenerate(bool async)
+{
+	(void)async;
+	makeColours(*this);
+	if (!m_Alpha)
+		return;
+	NLMISC::CRGBA *pixels = (NLMISC::CRGBA *)&getPixels()[0];
+	const std::vector<uint8> &alpha = *m_Alpha;
+	for (size_t i = 0; i < alpha.size(); ++i)
+		pixels[i].A = alpha[i];
+}
+
+std::string CStandInTexture::getShareName() const
+{
+	// an opaque stand-in by its size; one with an alpha by the texture whose alpha it has
+	std::string name = NLMISC::toString("nl_material_editor:%s:%ux%u", kind(), m_Width, m_Height);
+	if (m_Alpha)
+		name += ":alpha:" + m_Source;
+	return name;
+}
+
+void CStandInTexture::serial(NLMISC::IStream &f)
+{
+	(void)f;
+	// the editor's textures live in memory only
+	nlstop;
+}
+
+// ---------------------------------------------------------------------------------------------
+// CCheckerTexture
+
+CCheckerTexture::CCheckerTexture()
+    : CStandInTexture(CellTexels, CellTexels, TAlpha(), std::string())
+{
+}
+
+CCheckerTexture::CCheckerTexture(uint32 width, uint32 height, const TAlpha &alpha, const std::string &source)
+    : CStandInTexture(width, height, alpha, source)
 {
 }
 
@@ -128,80 +197,205 @@ void CCheckerTexture::makePicture(NLMISC::CBitmap &dest, uint32 width, uint32 he
 	}
 }
 
-void CCheckerTexture::doGenerate(bool async)
+// ---------------------------------------------------------------------------------------------
+// CWhiteTexture
+
+CWhiteTexture::CWhiteTexture()
+    : CStandInTexture(1, 1, TAlpha(), std::string())
 {
-	(void)async;
-	makePicture(*this, m_Width, m_Height);
 }
 
-std::string CCheckerTexture::getShareName() const
+CWhiteTexture::CWhiteTexture(uint32 width, uint32 height, const TAlpha &alpha, const std::string &source)
+    : CStandInTexture(alpha ? width : 1, alpha ? height : 1, alpha, source)
 {
-	return NLMISC::toString("nl_material_editor:checker:%ux%u", m_Width, m_Height);
 }
 
-void CCheckerTexture::serial(NLMISC::IStream &f)
+void CWhiteTexture::makeColours(NLMISC::CBitmap &dest) const
 {
-	(void)f;
-	// the editor's textures live in memory only
-	nlstop;
+	dest.resize(standInWidth(), standInHeight(), NLMISC::CBitmap::RGBA);
+	std::memset(&dest.getPixels()[0], 255, dest.getPixels().size());
 }
 
 // ---------------------------------------------------------------------------------------------
 // CTextureModes
 
-bool CTextureModes::fileSize(const std::string &path, uint32 &width, uint32 &height)
+CTextureModes::CTextureModes(uint64 alphaBudgetTexels)
+    : m_Budget(alphaBudgetTexels)
 {
-	std::map<std::string, SSize>::iterator found = m_Sizes.find(path);
-	if (found == m_Sizes.end())
+}
+
+void CTextureModes::clear()
+{
+	m_Sources.clear();
+	m_AlphaTexels = 0;
+	m_Dropped = 0;
+	m_Problem.clear();
+}
+
+bool CTextureModes::readsAlpha(const NL3D::CMaterial &material, uint stage)
+{
+	switch (material.getShader())
 	{
-		SSize size;
-		NLMISC::CIFile file;
-		if (!path.empty() && NLMISC::CFile::fileExists(path) && file.open(path))
+	case NL3D::CMaterial::Specular:
+	case NL3D::CMaterial::UserColor:
+	case NL3D::CMaterial::PerPixelLighting:
+	case NL3D::CMaterial::PerPixelLightingNoSpec:
+		// the specular mask, the user color mask; the per pixel lighting taken as reading it too (the drivers' passes differ,
+		// and a stand-in with an alpha nothing reads costs only memory)
+		return stage == 0;
+	case NL3D::CMaterial::Normal:
+		break;
+	default:
+		// a LightMap material and the others: their alpha for an alpha test or a blend
+		return material.getAlphaTest() || material.getBlend();
+	}
+	if (material.getAlphaTest() || material.getBlend())
+		return true;
+	// a stage that mixes by an alpha: its own texture's, or what the stages before it made from this one
+	for (uint s = stage; s < NL3D::IDRV_MAT_MAXTEXTURES; ++s)
+	{
+		if (s > stage && !material.getTexture((uint8)s))
+			break;
+		const NL3D::CMaterial::CTexEnv &env = material._TexEnvs[s];
+		const bool own = s == stage;
+		switch (env.Env.OpRGB)
 		{
+		case NL3D::CMaterial::InterpolateTexture:
+			if (own)
+				return true;
+			break;
+		case NL3D::CMaterial::InterpolatePrevious:
+			if (!own)
+				return true;
+			break;
+		default:
+			break;
+		}
+		if (argumentReadsAlpha(env.Env.SrcArg0RGB, env.Env.OpArg0RGB, own) || argumentReadsAlpha(env.Env.SrcArg1RGB, env.Env.OpArg1RGB, own)
+		    || argumentReadsAlpha(env.Env.SrcArg2RGB, env.Env.OpArg2RGB, own))
+			return true;
+	}
+	return false;
+}
+
+bool CTextureModes::readPicture(NL3D::ITexture *texture, NLMISC::CBitmap &picture, bool headerOnly, uint32 &width, uint32 &height)
+{
+	width = height = 0;
+	if (const CPreviewTextureFile *file = dynamic_cast<const CPreviewTextureFile *>(texture))
+	{
+		// as the view reads the file: a picture larger than it reads shows the placeholder
+		if (headerOnly)
+		{
+			NLMISC::CIFile stream;
+			if (file->path().empty() || !NLMISC::CFile::fileExists(file->path()) || !stream.open(file->path()))
+				return false;
 			try
 			{
-				NLMISC::CBitmap::loadSize(file, size.Width, size.Height);
+				NLMISC::CBitmap::loadSize(stream, width, height);
 			}
 			catch (const NLMISC::Exception &)
 			{
-				size.Width = size.Height = 0;
+				return false;
 			}
+			return width != 0 && height != 0 && width <= CPreviewTextureFile::MaxSize && height <= CPreviewTextureFile::MaxSize;
 		}
-		// as the view reads the file (CPreviewTextureFile): a picture larger than it reads shows the placeholder
-		size.Read = size.Width != 0 && size.Height != 0 && size.Width <= CPreviewTextureFile::MaxSize && size.Height <= CPreviewTextureFile::MaxSize;
-		found = m_Sizes.insert(std::make_pair(path, size)).first;
+		std::string error;
+		if (!CPreviewTextureFile::loadFile(picture, file->path(), error))
+			return false;
 	}
-	width = found->second.Width;
-	height = found->second.Height;
-	return found->second.Read;
+	else
+	{
+		// another texture, which stands in for a file (the colors of a panoply...): as the driver generates it
+		const bool generated = !texture->getPixels(0).empty();
+		texture->generate();
+		picture = static_cast<const NLMISC::CBitmap &>(*texture);
+		if (!generated)
+			texture->release();
+	}
+	width = picture.getWidth();
+	height = picture.getHeight();
+	return width != 0 && height != 0;
+}
+
+void CTextureModes::readAlpha(NL3D::ITexture *texture, const std::string &key, SSource &source)
+{
+	source.AlphaRead = true;
+	NLMISC::CBitmap picture;
+	uint32 width = 0, height = 0;
+	if (!readPicture(texture, picture, false, width, height))
+	{
+		source.Read = false;
+		return;
+	}
+	std::shared_ptr<std::vector<uint8>> alpha = std::make_shared<std::vector<uint8>>();
+	if (!alphaOf(picture, *alpha))
+		return;
+	const uint64 texels = alpha->size();
+	if (!key.empty() && m_AlphaTexels + texels > m_Budget)
+	{
+		// beyond the budget: an opaque stand-in
+		++m_Dropped;
+		if (m_Problem.empty())
+			nlwarning("Material editor: the Checker and Textures Off keep the alpha of textures up to %u million texels for a scene; '%s' and the "
+			          "textures with an alpha after it are shown without theirs",
+			    (uint)(m_Budget >> 20), key.c_str());
+		m_Problem = NLMISC::toString("Checker and Textures Off: %u texture%s with an alpha channel %s shown without it (no cut-outs, transparency or "
+		                             "masks), as the view keeps the alpha of textures up to %u million texels for a scene. Switch to Textured to see them.",
+		    m_Dropped, m_Dropped == 1 ? "" : "s", m_Dropped == 1 ? "is" : "are", (uint)(m_Budget >> 20));
+		return;
+	}
+	if (!key.empty())
+		m_AlphaTexels += texels;
+	source.Width = width;
+	source.Height = height;
+	source.Alpha = alpha;
+}
+
+CTextureModes::SSource &CTextureModes::source(NL3D::ITexture *texture, bool alpha, SSource &unshared)
+{
+	// what is read of a texture the driver shares is kept by its share name (a file's path, a panoply's colors)
+	const std::string key = texture->supportSharing() ? texture->getShareName() : std::string();
+	SSource &source = key.empty() ? unshared : m_Sources[key];
+	if (!source.Sized)
+	{
+		source.Sized = true;
+		NLMISC::CBitmap picture;
+		source.Read = readPicture(texture, picture, true, source.Width, source.Height);
+	}
+	if (alpha && source.Read && !source.AlphaRead)
+		readAlpha(texture, key, source);
+	return source;
 }
 
 void CTextureModes::apply(NL3D::CMaterial &material, TTextureMode mode)
 {
 	if (mode == TexturesShown)
 		return;
-	for (uint8 stage = 0; stage < NL3D::IDRV_MAT_MAXTEXTURES; ++stage)
+	// the UserColor and LightMap shaders take a texture on stage 0 alone (UserColor puts it on stage 1 too)
+	const uint8 stages = (material.getShader() == NL3D::CMaterial::UserColor || material.getShader() == NL3D::CMaterial::LightMap) ? 1 : NL3D::IDRV_MAT_MAXTEXTURES;
+	for (uint8 stage = 0; stage < stages; ++stage)
 	{
 		NL3D::ITexture *texture = material.getTexture(stage);
 		// the textures mapped with the mesh's coordinates: not an environment map, not generated coordinates
-		if (!texture || texture->isTextureCube() || material.getTexCoordGen(stage))
+		if (!texture || texture->isTextureCube() || material.getTexCoordGen(stage) || dynamic_cast<const CStandInTexture *>(texture))
 			continue;
-		const CPreviewTextureFile *file = dynamic_cast<const CPreviewTextureFile *>(texture);
 		const bool placeholder = dynamic_cast<const CPlaceholderTexture *>(texture) != nullptr;
-		if (!file && !placeholder)
-			continue;
+		SSource unshared;
+		const bool alpha = readsAlpha(material, stage);
+		const SSource *found = placeholder ? nullptr : &source(texture, alpha, unshared);
+		const bool read = found && found->Read;
+		const std::string key = texture->supportSharing() ? texture->getShareName() : std::string();
 		NL3D::ITexture *shown = nullptr;
 		if (mode == TexturesOff)
 		{
-			shown = whiteTexel();
+			shown = read && alpha ? new CWhiteTexture(found->Width, found->Height, found->Alpha, key) : new CWhiteTexture();
 		}
 		else
 		{
-			uint32 width = 0, height = 0;
 			// a texture that is not found, or that the view cannot read, keeps its placeholder: it has no size to show
-			if (!file || !fileSize(file->path(), width, height))
+			if (!read)
 				continue;
-			shown = new CCheckerTexture(width, height);
+			shown = new CCheckerTexture(found->Width, found->Height, alpha ? found->Alpha : CStandInTexture::TAlpha(), key);
 		}
 		shown->setWrapS(texture->getWrapS());
 		shown->setWrapT(texture->getWrapT());

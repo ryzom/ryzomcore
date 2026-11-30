@@ -254,6 +254,7 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 	});
 	m_Window->highlightAction()->setChecked(m_Settings->highlightSelection());
 	connect(m_Window->playAction(), &QAction::toggled, m_Scene, &CSceneBinding::setAnimationPlaying);
+	connect(m_Scene, &CSceneBinding::viewProblem, m_Window, [this](const QString &text) { m_Window->showError(text); });
 	connect(m_Scene, &CSceneBinding::animationAvailable, this, [this](bool available) {
 		QAction *play = m_Window->playAction();
 		if (!available && play->isChecked())

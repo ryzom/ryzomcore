@@ -538,18 +538,26 @@ CJsonValue displayJson(CEditorCtrl &ctrl)
 	const SViewportOptions &options = window->viewportOptions();
 	const CViewportCore &core = window->viewport()->core();
 	CJsonValue outlined = CJsonValue::array();
-	CJsonValue shown;
+	CJsonValue shown, alphaTexels, withoutAlpha, texturesProblem;
 	if (CSessionController *controller = ctrl.controller())
 	{
 		for (quint32 view : controller->scene()->outlinedNodes())
 			outlined.push(CJsonValue((uint32)view));
 		shown = toJson(QString::fromLatin1(textureModeName(controller->scene()->shownTextures())));
+		const CTextureModes &modes = controller->scene()->textureModes();
+		alphaTexels = CJsonValue((uint64)modes.alphaTexels());
+		withoutAlpha = CJsonValue((uint32)modes.droppedAlpha());
+		texturesProblem = toJson(QString::fromUtf8(modes.problem().c_str()));
 	}
 	return CJsonValue::object()
 	    .set("surface", toJson(QString::fromLatin1(surfaceModeName(options.Surface))))
 	    .set("textures", toJson(QString::fromLatin1(textureModeName(options.Textures))))
 	    .set("textures_shown", shown)
 	    .set("checker_cell_texels", (uint32)CCheckerTexture::CellTexels)
+	    .set("alpha_texels_kept", alphaTexels)
+	    .set("alpha_texels_budget", (uint64)CTextureModes::AlphaBudgetTexels)
+	    .set("textures_without_alpha", withoutAlpha)
+	    .set("textures_problem", texturesProblem)
 	    .set("outline", options.Outline)
 	    .set("outlined_view_nodes", outlined)
 	    .set("outlined_in_last_frame", (uint32)core.outlinedInLastFrame())

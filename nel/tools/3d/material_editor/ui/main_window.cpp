@@ -380,8 +380,10 @@ void CMainWindow::createActions()
 	const char *texturesTexts[TextureModeCount] = { "&Textured", "&Checker", "Textures &Off" };
 	const char *texturesTips[TextureModeCount] = { "The textures of the materials",
 		"A checker of colored cells in place of each texture, at the size of that texture: a cell is 64 texels, so the cells show where "
-		"the mapping is denser or stretched, and their colors where it is turned, mirrored or cut",
-		"The colors, vertex colors and lighting of the materials without their textures; lightmaps stay" };
+		"the mapping is denser or stretched, and their colors where it is turned, mirrored or cut. Cut-outs, transparency and specular "
+		"and user color masks stay.",
+		"The colors, vertex colors and lighting of the materials without their textures; lightmaps stay. Cut-outs, transparency and "
+		"specular and user color masks stay." };
 	const QIcon texturesIcons[TextureModeCount] = { Icons::texturesShown(), Icons::texturesChecker(), Icons::texturesOff() };
 	for (int i = 0; i < TextureModeCount; ++i)
 	{

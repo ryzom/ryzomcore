@@ -950,6 +950,13 @@ void CSceneBinding::beforeFrame()
 	// the Textures switch changed since the materials were shown (the window, the endpoint)
 	if (m_Core->options().Textures != m_ShownTextures)
 		applyTextureMode();
+	// what the stand-ins could not keep, once it is new
+	if (m_TextureModes.problem() != m_ReportedTextureProblem)
+	{
+		m_ReportedTextureProblem = m_TextureModes.problem();
+		if (!m_ReportedTextureProblem.empty())
+			emit viewProblem(QString::fromUtf8(m_ReportedTextureProblem.c_str()));
+	}
 	if (m_Flash != 0)
 	{
 		const qint64 elapsed = m_FlashClock.elapsed();

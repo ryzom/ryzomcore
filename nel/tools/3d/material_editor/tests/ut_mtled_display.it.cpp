@@ -396,11 +396,6 @@ TEST(CUTMtledDisplay, theTexturesSwitchReplacesTheTexturesMappedOnTheMesh)
 	ASSERT_TRUE(writePicture(file, 128, 64, QColor(200, 30, 30)));
 	const std::string path = file.toUtf8().constData();
 	CTextureModes modes;
-	uint32 width = 0, height = 0;
-	ASSERT_TRUE(modes.fileSize(path, width, height));
-	EXPECT_EQ(width, 128u);
-	EXPECT_EQ(height, 64u);
-	EXPECT_FALSE(modes.fileSize(scratch.filePath("pictures/missing.png").toUtf8().constData(), width, height));
 
 	// a Normal material: a file on stage 0, an environment cube on stage 1, generated coordinates on stage 2
 	NL3D::CMaterial material;
@@ -420,15 +415,30 @@ TEST(CUTMtledDisplay, theTexturesSwitchReplacesTheTexturesMappedOnTheMesh)
 	ASSERT_TRUE(checker);
 	EXPECT_EQ(checker->checkerWidth(), 128u);
 	EXPECT_EQ(checker->checkerHeight(), 64u);
+	EXPECT_FALSE(checker->keepsAlpha()) << "an opaque material";
+	EXPECT_EQ(checker->getShareName(), CCheckerTexture(128, 64).getShareName()) << "shared by size";
 	EXPECT_EQ(checker->getWrapS(), NL3D::ITexture::Clamp) << "the wrapping of the texture it stands for";
 	EXPECT_EQ(shown.getTexture(1), material.getTexture(1)) << "an environment map stays";
 	EXPECT_EQ(shown.getTexture(2), material.getTexture(2)) << "generated coordinates stay";
 	EXPECT_TRUE(dynamic_cast<const CPlaceholderTexture *>(shown.getTexture(3))) << "a texture not found keeps its placeholder";
+	// a file that is not there keeps the texture, which draws the placeholder
+	NL3D::CMaterial missing;
+	missing.initUnlit();
+	missing.setTexture(0, new CPreviewTextureFile(scratch.filePath("pictures/missing.png").toUtf8().constData()));
+	NL3D::CMaterial missingShown = missing;
+	modes.apply(missingShown, TexturesChecker);
+	EXPECT_EQ(missingShown.getTexture(0), missing.getTexture(0));
 	shown = material;
 	modes.apply(shown, TexturesOff);
-	ASSERT_TRUE(dynamic_cast<NL3D::CTextureMem *>(shown.getTexture(0)));
-	EXPECT_TRUE(dynamic_cast<NL3D::CTextureMem *>(shown.getTexture(3))) << "off: the placeholder goes too";
+	const CWhiteTexture *white = dynamic_cast<const CWhiteTexture *>(shown.getTexture(0));
+	ASSERT_TRUE(white);
+	EXPECT_EQ(white->standInWidth(), 1u) << "one white texel for an opaque material";
+	EXPECT_TRUE(dynamic_cast<const CWhiteTexture *>(shown.getTexture(3))) << "off: the placeholder goes too";
 	EXPECT_EQ(shown.getTexture(1), material.getTexture(1));
+	// applied again on what it made: nothing more changes
+	NL3D::CMaterial again = shown;
+	modes.apply(again, TexturesChecker);
+	EXPECT_EQ(again.getTexture(0), shown.getTexture(0));
 
 	// a LightMap material: its diffuse texture replaced, its lightmaps kept
 	NL3D::CMaterial lightmapped;
@@ -440,6 +450,131 @@ TEST(CUTMtledDisplay, theTexturesSwitchReplacesTheTexturesMappedOnTheMesh)
 	EXPECT_TRUE(dynamic_cast<const CCheckerTexture *>(lightmapped.getTexture(0)));
 	ASSERT_EQ(lightmapped._LightMaps.size(), 1u);
 	EXPECT_TRUE(lightmapped._LightMaps[0].Texture != nullptr);
+}
+
+TEST(CUTMtledDisplay, theStandInsKeepTheAlphaTheMaterialReads)
+{
+	CScratchDir scratch;
+	// 64 x 32, the right half transparent
+	const std::string half = scratch.filePath("pictures/half.png").toUtf8().constData();
+	ASSERT_TRUE(writePicture(QString::fromUtf8(half.c_str()), 64, 32, QColor(200, 30, 30), true));
+	const std::string opaque = scratch.filePath("pictures/opaque.png").toUtf8().constData();
+	ASSERT_TRUE(writePicture(QString::fromUtf8(opaque.c_str()), 64, 32, QColor(200, 30, 30)));
+	const std::string other = scratch.filePath("pictures/other.png").toUtf8().constData();
+	ASSERT_TRUE(writePicture(QString::fromUtf8(other.c_str()), 64, 32, QColor(30, 200, 30), true));
+	const auto picture = [](NL3D::ITexture *texture) {
+		texture->generate();
+		NLMISC::CBitmap bitmap = static_cast<const NLMISC::CBitmap &>(*texture);
+		texture->release();
+		return bitmap;
+	};
+	const auto normal = [](const std::string &file, bool alphaTest) {
+		NL3D::CMaterial material;
+		material.initUnlit();
+		material.setTexture(0, new CPreviewTextureFile(file));
+		material.setAlphaTest(alphaTest);
+		return material;
+	};
+	CTextureModes modes;
+
+	// an alpha-tested material: the checker with the texture's alpha, texel for texel
+	NL3D::CMaterial cut = normal(half, true);
+	modes.apply(cut, TexturesChecker);
+	const CCheckerTexture *checker = dynamic_cast<const CCheckerTexture *>(cut.getTexture(0));
+	ASSERT_TRUE(checker);
+	EXPECT_TRUE(checker->keepsAlpha());
+	const NLMISC::CBitmap checks = picture(cut.getTexture(0));
+	ASSERT_EQ(checks.getWidth(), 64u);
+	EXPECT_EQ(checks.getPixelColor(10, 5).A, 255);
+	EXPECT_EQ(checks.getPixelColor(50, 5).A, 0);
+	const NLMISC::CRGBA texel = CCheckerTexture::texel(50, 5, 64, 32);
+	EXPECT_TRUE(near(checks.getPixelColor(50, 5), texel, 0)) << "the checker's colours";
+	EXPECT_EQ(modes.alphaTexels(), 64u * 32u);
+	// the same texture in another material that reads its alpha: the same stand-in; opaque, another one shared by size
+	NL3D::CMaterial cutToo = normal(half, true);
+	modes.apply(cutToo, TexturesChecker);
+	EXPECT_EQ(cutToo.getTexture(0)->getShareName(), cut.getTexture(0)->getShareName());
+	EXPECT_EQ(modes.alphaTexels(), 64u * 32u) << "read once";
+	NL3D::CMaterial plain = normal(half, false);
+	modes.apply(plain, TexturesChecker);
+	EXPECT_FALSE(dynamic_cast<const CStandInTexture *>(plain.getTexture(0))->keepsAlpha()) << "an opaque material reads no alpha";
+	EXPECT_EQ(plain.getTexture(0)->getShareName(), CCheckerTexture(64, 32).getShareName());
+	EXPECT_NE(plain.getTexture(0)->getShareName(), cut.getTexture(0)->getShareName());
+	// a texture opaque everywhere: shared by size, also where the material reads its alpha
+	NL3D::CMaterial full = normal(opaque, true);
+	modes.apply(full, TexturesChecker);
+	EXPECT_FALSE(dynamic_cast<const CStandInTexture *>(full.getTexture(0))->keepsAlpha());
+
+	// Textures Off: white at the texture's size with its alpha
+	NL3D::CMaterial off = normal(half, true);
+	modes.apply(off, TexturesOff);
+	const CWhiteTexture *white = dynamic_cast<const CWhiteTexture *>(off.getTexture(0));
+	ASSERT_TRUE(white && white->keepsAlpha());
+	const NLMISC::CBitmap whites = picture(off.getTexture(0));
+	EXPECT_EQ(whites.getPixelColor(10, 5), NLMISC::CRGBA(255, 255, 255, 255));
+	EXPECT_EQ(whites.getPixelColor(50, 5), NLMISC::CRGBA(255, 255, 255, 0));
+
+	// the shaders whose stage 0 alpha is a mask: Specular (its cube stays), UserColor (stage 1 is stage 0)
+	// (setShader takes the textures away: they are set after it)
+	NL3D::CMaterial specular;
+	specular.initLighted();
+	specular.setShader(NL3D::CMaterial::Specular);
+	specular.setTexture(0, new CPreviewTextureFile(half));
+	specular.setTexture(1, new NL3D::CTextureCube());
+	NL3D::ITexture *cube = specular.getTexture(1);
+	modes.apply(specular, TexturesChecker);
+	EXPECT_TRUE(dynamic_cast<const CStandInTexture *>(specular.getTexture(0))->keepsAlpha()) << "the specular mask";
+	EXPECT_EQ(specular.getTexture(1), cube);
+	NL3D::CMaterial userColor;
+	userColor.initUnlit();
+	userColor.setShader(NL3D::CMaterial::UserColor);
+	userColor.setTexture(0, new CPreviewTextureFile(half));
+	modes.apply(userColor, TexturesOff);
+	EXPECT_TRUE(dynamic_cast<const CStandInTexture *>(userColor.getTexture(0))->keepsAlpha()) << "the user color mask";
+	EXPECT_EQ(userColor.getTexture(1), userColor.getTexture(0));
+	// a Normal material whose second stage mixes by the alpha of the first
+	NL3D::CMaterial mixed = normal(half, false);
+	mixed.setTexture(1, new CPreviewTextureFile(opaque));
+	mixed.texEnvOpRGB(1, NL3D::CMaterial::InterpolatePrevious);
+	EXPECT_TRUE(CTextureModes::readsAlpha(mixed, 0));
+	EXPECT_FALSE(CTextureModes::readsAlpha(mixed, 1));
+	EXPECT_FALSE(CTextureModes::readsAlpha(normal(half, false), 0));
+
+	// a texture put in place of the file before the switch (as the panoply's colors are): its own size and alpha
+	uint8 *pixels = new uint8[8 * 4 * 4];
+	for (uint i = 0; i < 8 * 4; ++i)
+	{
+		pixels[i * 4] = pixels[i * 4 + 1] = pixels[i * 4 + 2] = 128;
+		pixels[i * 4 + 3] = (i % 8) < 2 ? 0 : 255;
+	}
+	NL3D::CTextureMem *replaced = new NL3D::CTextureMem(pixels, 8 * 4 * 4, true, false, 8, 4);
+	replaced->setShareName("test:replaced");
+	NL3D::CMaterial composed;
+	composed.initUnlit();
+	composed.setAlphaTest(true);
+	composed.setTexture(0, replaced);
+	modes.apply(composed, TexturesChecker);
+	const CCheckerTexture *composedChecker = dynamic_cast<const CCheckerTexture *>(composed.getTexture(0));
+	ASSERT_TRUE(composedChecker);
+	EXPECT_EQ(composedChecker->checkerWidth(), 8u);
+	EXPECT_EQ(composedChecker->checkerHeight(), 4u);
+	ASSERT_TRUE(composedChecker->keepsAlpha());
+	const NLMISC::CBitmap composedPicture = picture(composed.getTexture(0));
+	EXPECT_EQ(composedPicture.getPixelColor(1, 2).A, 0);
+	EXPECT_EQ(composedPicture.getPixelColor(5, 2).A, 255);
+
+	// the budget: past it a texture gets an opaque stand-in, and the user is told
+	CTextureModes small(64 * 32 + 16);
+	NL3D::CMaterial first = normal(half, true), second = normal(other, true);
+	small.apply(first, TexturesChecker);
+	small.apply(second, TexturesChecker);
+	EXPECT_TRUE(dynamic_cast<const CStandInTexture *>(first.getTexture(0))->keepsAlpha());
+	EXPECT_FALSE(dynamic_cast<const CStandInTexture *>(second.getTexture(0))->keepsAlpha()) << "beyond the budget";
+	EXPECT_EQ(small.droppedAlpha(), 1u);
+	EXPECT_NE(small.problem().find("1 texture with an alpha channel is shown without it"), std::string::npos) << small.problem();
+	small.clear();
+	EXPECT_TRUE(small.problem().empty());
+	EXPECT_EQ(small.alphaTexels(), 0u);
 }
 
 TEST(CUTMtledDisplay, theOptionsHaveNamesAndTheSettingsKeepThem)
@@ -715,20 +850,31 @@ void theOutlineFollowsTheCutOutsOfATexture(TViewportDriver driver)
 	const QPoint topLeft = f.pixelOf(NLMISC::CVector(-0.5f, 0.f, 0.5f)), bottomRight = f.pixelOf(NLMISC::CVector(0.5f, 0.f, -0.5f));
 	const QPoint middle = f.pixelOf(NLMISC::CVector(0.f, 0.f, 0.f));
 	const int y = middle.y();
-	for (int m = 0; m < 2; ++m)
+	const NLMISC::CRGBA background = f.Core.options().Background;
+	// alpha tested with the textures, the checker and the textures off (their stand-ins keep the alpha), then blended
+	struct SStep
 	{
-		SCOPED_TRACE(m == 0 ? "alpha tested" : "blended");
-		if (m == 1)
+		int Material;
+		TTextureMode Textures;
+		const char *Name;
+	};
+	const SStep steps[] = { { 0, TexturesShown, "outline_cut_out" }, { 0, TexturesChecker, "outline_cut_out_checker" }, { 0, TexturesOff, "outline_cut_out_off" },
+		{ 1, TexturesShown, "outline_blended_cut_out" } };
+	for (const SStep &step : steps)
+	{
+		SCOPED_TRACE(step.Name);
+		if (step.Material == 1)
 		{
 			QString assignError;
 			ASSERT_TRUE(f.Document.scene()->assign(std::vector<quint32>(1, quad), materials[1], -1, assignError)) << assignError.toStdString();
 		}
+		f.setOptions([&step](SViewportOptions &o) { o.Textures = step.Textures; });
 		// the frame after the one the change is drawn in, as the view draws them one after the other: with the legacy OpenGL
 		// driver, the first frame after the material changes from alpha tested to blended outlines all of its polygons
 		NLMISC::CBitmap frame;
 		ASSERT_TRUE(f.frame(frame));
 		ASSERT_TRUE(f.frame(frame));
-		f.save(frame, m == 0 ? "outline_cut_out" : "outline_blended_cut_out");
+		f.save(frame, step.Name);
 		// the drawn half: its left edge and the cut in the middle are outlined; the right edge of the quad, where nothing is
 		// drawn, is not
 		int leftEdge = 0, cutEdge = 0, rightEdge = 0;
@@ -741,6 +887,10 @@ void theOutlineFollowsTheCutOutsOfATexture(TViewportDriver driver)
 		EXPECT_GE(leftEdge, 1);
 		EXPECT_GE(cutEdge, 1) << "the cut of the alpha is outlined";
 		EXPECT_EQ(rightEdge, 0) << "the edge of the quad where its texture is cut out";
+		// the cut-out half is not drawn, the other is
+		const int inCut = (middle.x() + bottomRight.x()) / 2, inDrawn = (topLeft.x() + middle.x()) / 2;
+		EXPECT_TRUE(near(frame.getPixelColor(inCut, y + 10), background, 3)) << "the cut-out half";
+		EXPECT_FALSE(near(frame.getPixelColor(inDrawn, y + 10), background, 3)) << "the drawn half";
 	}
 #else
 	(void)driver;
