@@ -51,9 +51,10 @@ class CThumbnailProvider;
 ///
 /// Roles: DisplayRole is the file name; FilePathRole the absolute path; DecorationRole and ThumbnailRole the thumbnail
 /// as a QPixmap, its alpha drawn as transparency (an empty one until it is made); ColorThumbnailRole the color channels
-/// as stored, opaque; AlphaThumbnailRole the alpha channel as a grey picture (an empty one for a texture without an
-/// alpha channel); HasAlphaRole whether the file has one; BrokenRole whether the file could not be read; ToolTipRole
-/// the path, the size of the picture, whether it has an alpha channel and, for a broken file, the reason.
+/// as stored, opaque (an empty one for a grey picture, which NeL loads as an alpha texture without color);
+/// AlphaThumbnailRole the alpha channel as a grey picture (an empty one for a texture without an alpha channel);
+/// HasAlphaRole and HasColorRole whether the file has them; BrokenRole whether the file could not be read; ToolTipRole
+/// the path, the size of the picture, its channels and, for a broken file, the reason.
 ///
 /// The model keeps the thumbnail as the cache gives it (straight alpha) and makes the pictures of a row from it when a
 /// view asks for them, so that both presentations come from one thumbnail without reading the file again; the
@@ -71,7 +72,8 @@ public:
 		LoadedRole,
 		ColorThumbnailRole,
 		AlphaThumbnailRole,
-		HasAlphaRole
+		HasAlphaRole,
+		HasColorRole
 	};
 
 	/// The memory the pictures made from the thumbnails may take, in KiB
@@ -120,6 +122,7 @@ private:
 		bool Loaded = false;
 		bool Broken = false;
 		bool HasAlpha = false;
+		bool HasColor = true;
 		QString Error;
 		QSize SourceSize;
 		/// The thumbnail as it came, 8 bit RGBA with straight alpha
@@ -152,7 +155,8 @@ private:
 ///
 /// With the channels split, each cell holds two pictures side by side: the color channels as stored, opaque, and the
 /// alpha channel in grey. A texture without an alpha channel shows a hatched box marked "no alpha" in the place of the
-/// second picture, so that it is never taken for an alpha of 255; a broken file shows its broken picture once.
+/// second picture, so that it is never taken for an alpha of 255; a grey picture, which NeL loads as an alpha texture,
+/// shows a hatched box marked "no color" in the place of the first; a broken file shows its broken picture once.
 class CTextureBrowser : public QListView
 {
 	Q_OBJECT

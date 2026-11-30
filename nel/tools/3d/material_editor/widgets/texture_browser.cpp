@@ -109,7 +109,7 @@ public:
 		const QRect right = left.translated(thumbnail + CTextureBrowser::SplitGap, 0);
 		// asking for the first picture of a row makes its thumbnail, the first time
 		const QPixmap first = index.data(m_Split ? CTextureListModel::ColorThumbnailRole : CTextureListModel::ThumbnailRole).value<QPixmap>();
-		if (first.isNull())
+		if (!index.data(CTextureListModel::LoadedRole).toBool())
 		{
 			// not made yet
 			paintWaiting(painter, option, m_Split ? left : pictures);
@@ -126,16 +126,24 @@ public:
 		}
 		else
 		{
-			// the two pictures as a pair, centred together: a picture smaller than its box stays beside the other
-			const QSize size = first.size() / first.devicePixelRatio();
+			// the two pictures as a pair, centred together: a picture smaller than its box stays beside the other; a grey
+			// picture has its alpha only
+			const bool hasColor = index.data(CTextureListModel::HasColorRole).toBool();
+			const bool hasAlpha = index.data(CTextureListModel::HasAlphaRole).toBool();
+			const QPixmap alpha = hasAlpha ? index.data(CTextureListModel::AlphaThumbnailRole).value<QPixmap>() : QPixmap();
+			const QPixmap &sized = hasColor ? first : alpha;
+			const QSize size = sized.size() / sized.devicePixelRatio();
 			const QRect pair = centredIn(pictures, QSize(2 * size.width() + CTextureBrowser::SplitGap, size.height()));
 			const QRect image(pair.topLeft(), size);
-			paintPicture(painter, option, image, first);
-			const QRect alphaImage = image.translated(size.width() + CTextureBrowser::SplitGap, 0);
-			if (index.data(CTextureListModel::HasAlphaRole).toBool())
-				paintPicture(painter, option, alphaImage, index.data(CTextureListModel::AlphaThumbnailRole).value<QPixmap>());
+			if (hasColor)
+				paintPicture(painter, option, image, first);
 			else
-				paintNoAlpha(painter, option, alphaImage, pictures, selected);
+				paintNone(painter, option, CTextureBrowser::tr("no color"), image, pictures, selected, true);
+			const QRect alphaImage = image.translated(size.width() + CTextureBrowser::SplitGap, 0);
+			if (hasAlpha)
+				paintPicture(painter, option, alphaImage, alpha);
+			else
+				paintNone(painter, option, CTextureBrowser::tr("no alpha"), alphaImage, pictures, selected, false);
 		}
 
 		const QString name = index.data(Qt::DisplayRole).toString();
@@ -154,15 +162,15 @@ private:
 		painter->drawRect(image.adjusted(-1, -1, 0, 0));
 	}
 
-	/// In the place of the alpha picture of a texture without an alpha channel: a hatched box of the size of the color
-	/// picture (wider and taller when the text needs it, growing away from the color picture, within the pictures of
-	/// the cell), marked "no alpha"
-	void paintNoAlpha(QPainter *painter, const QStyleOptionViewItem &option, const QRect &image, const QRect &bounds, bool selected) const
+	/// In the place of a picture the texture has no channels for ("no alpha", "no color"): a hatched box of the size of
+	/// the other picture (wider and taller when the text needs it, growing away from the other picture, within the
+	/// pictures of the cell), marked with the label
+	void paintNone(QPainter *painter, const QStyleOptionViewItem &option, const QString &label, const QRect &image, const QRect &bounds, bool selected, bool growLeft) const
 	{
-		const QString label = CTextureBrowser::tr("no alpha");
 		const QSize needed(option.fontMetrics.horizontalAdvance(label) + 10, option.fontMetrics.height() + 8);
 		const QSize size = image.size().expandedTo(needed);
-		const QRect place = QRect(QPoint(image.left(), image.center().y() - size.height() / 2), size).intersected(bounds);
+		const QPoint topLeft(growLeft ? image.right() + 1 - size.width() : image.left(), image.center().y() - size.height() / 2);
+		const QRect place = QRect(topLeft, size).intersected(bounds);
 		const QColor ink = option.palette.color(selected ? QPalette::HighlightedText : QPalette::Text);
 		QColor hatch = ink;
 		hatch.setAlpha(50);
@@ -308,12 +316,14 @@ QVariant CTextureListModel::data(const QModelIndex &index, int role) const
 		return picture(index.row(), PictureComposite);
 	case ColorThumbnailRole:
 		requestThumbnail(index.row());
-		return picture(index.row(), PictureColor);
+		return entry.HasColor ? picture(index.row(), PictureColor) : QPixmap();
 	case AlphaThumbnailRole:
 		requestThumbnail(index.row());
 		return entry.HasAlpha ? picture(index.row(), PictureAlpha) : QPixmap();
 	case HasAlphaRole:
 		return entry.HasAlpha;
+	case HasColorRole:
+		return entry.HasColor;
 	case BrokenRole:
 		return entry.Broken;
 	case LoadedRole:
@@ -322,7 +332,9 @@ QVariant CTextureListModel::data(const QModelIndex &index, int role) const
 		QString text = QDir::toNativeSeparators(entry.Path);
 		if (entry.Loaded && entry.SourceSize.isValid())
 			text += QStringLiteral("\n%1 x %2").arg(entry.SourceSize.width()).arg(entry.SourceSize.height());
-		if (entry.Loaded && !entry.Broken)
+		if (entry.Loaded && !entry.Broken && !entry.HasColor)
+			text += QStringLiteral("\n") + tr("A grey picture: NeL loads it as an alpha channel, without color");
+		else if (entry.Loaded && !entry.Broken)
 			text += QStringLiteral("\n") + (entry.HasAlpha ? tr("With an alpha channel") : tr("No alpha channel"));
 		if (entry.Broken)
 			text += QStringLiteral("\n") + entry.Error;
@@ -373,6 +385,7 @@ void CTextureListModel::onThumbnail(quint64 generation, const QString &file, con
 	entry.Loaded = true;
 	entry.Broken = thumbnail.Broken;
 	entry.HasAlpha = thumbnail.HasAlpha && !thumbnail.Broken;
+	entry.HasColor = thumbnail.HasColor || thumbnail.Broken;
 	entry.Error = thumbnail.Error;
 	entry.SourceSize = thumbnail.SourceSize;
 	entry.Image = thumbnail.Image;

@@ -212,7 +212,8 @@ TEST(CUTMtledReview, windowAt1920x1080)
 }
 
 // Select Texture on texture folders of the graphics checkout, with the textures as they are and with the color and
-// the alpha side by side: alpha used as specular (monsters), as a cutout (vegetation), and buildings, most without alpha
+// the alpha side by side: alpha used as specular (monsters), as a cutout (vegetation), buildings, most without alpha, and
+// grey masks, which are alpha textures without color
 TEST(CUTMtledReview, selectTextureSplitsRgbAndAlpha)
 {
 	const QString graphics = qEnvironmentVariable("NEL_GRAPHICS_DIR");
@@ -220,9 +221,10 @@ TEST(CUTMtledReview, selectTextureSplitsRgbAndAlpha)
 		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
 	CScratchDir scratch;
 	NLMTLUI::CThumbnailCache cache(scratch.filePath("thumbnails"));
-	const char *const folders[] = { "stuff/tryker/agents/_textures/monster", "stuff/fyros/decors/_textures/vegetations", "stuff/matis/decors/_textures/batiments" };
-	const char *const names[] = { "monster", "vegetation", "buildings" };
-	for (int i = 0; i < 3; ++i)
+	const char *const folders[] = { "stuff/tryker/agents/_textures/monster", "stuff/fyros/decors/_textures/vegetations", "stuff/matis/decors/_textures/batiments",
+		"stuff/fyros/agents/_textures/actors/mask" };
+	const char *const names[] = { "monster", "vegetation", "buildings", "masks" };
+	for (int i = 0; i < 4; ++i)
 	{
 		SCOPED_TRACE(folders[i]);
 		const QString folder = QDir(graphics).filePath(QString::fromLatin1(folders[i]));

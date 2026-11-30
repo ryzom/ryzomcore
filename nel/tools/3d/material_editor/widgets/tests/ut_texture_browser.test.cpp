@@ -150,6 +150,27 @@ SThumbnail channelThumbnail(bool hasAlpha)
 	return thumbnail;
 }
 
+/// The thumbnail of a grey picture as the cache makes it: an alpha texture of 200, without color (black)
+SThumbnail greyThumbnail()
+{
+	SThumbnail thumbnail;
+	thumbnail.Image = QImage(64, 64, QImage::Format_RGBA8888);
+	thumbnail.Image.fill(QColor(0, 0, 0, 200));
+	thumbnail.HasAlpha = true;
+	thumbnail.HasColor = false;
+	thumbnail.SourceSize = QSize(64, 64);
+	return thumbnail;
+}
+
+/// A thumbnail by the name of the file: "grey..." a grey picture, "with_alpha..." with an alpha channel, else without
+SThumbnail namedThumbnail(const QString &file)
+{
+	const QString name = QFileInfo(file).fileName();
+	if (name.startsWith(QLatin1String("grey")))
+		return greyThumbnail();
+	return channelThumbnail(name.startsWith(QLatin1String("with_alpha")));
+}
+
 /// The number of different colors in a rectangle of an image
 int colorCount(const QImage &image, const QRect &rect)
 {
@@ -491,25 +512,27 @@ TEST(CUTMtlTextureBrowser, doubleClickChoosesTheFileUnderThePointer)
 TEST(CUTMtlTextureModel, theColorAndTheAlphaPicturesComeFromOneThumbnail)
 {
 	CScratchDir dir;
-	const QString folder = makeFolder(dir, QStringLiteral("tex"), QStringList() << QStringLiteral("plain.png") << QStringLiteral("with_alpha.png"));
+	const QString folder = makeFolder(dir, QStringLiteral("tex"), QStringList() << QStringLiteral("plain.png") << QStringLiteral("with_alpha.png") << QStringLiteral("grey_mask.png"));
 	std::atomic<int> calls(0);
 	CThumbnailProvider provider(
 	    [&calls](const QString &file) {
 		    ++calls;
-		    return channelThumbnail(QFileInfo(file).fileName().startsWith(QLatin1String("with_alpha")));
+		    return namedThumbnail(file);
 	    },
 	    1);
 	CTextureListModel model(&provider);
 	ASSERT_TRUE(model.setDirectory(folder));
-	const QModelIndex plain = model.index(0, 0);
-	const QModelIndex alpha = model.index(1, 0);
+	const QModelIndex plain = model.index(model.rowOfFile(folder + QStringLiteral("/plain.png")), 0);
+	const QModelIndex alpha = model.index(model.rowOfFile(folder + QStringLiteral("/with_alpha.png")), 0);
+	const QModelIndex mask = model.index(model.rowOfFile(folder + QStringLiteral("/grey_mask.png")), 0);
 	ASSERT_EQ(QStringLiteral("with_alpha.png"), alpha.data(Qt::DisplayRole).toString());
 
 	// asking for the color picture makes the thumbnail, as asking for the thumbnail does
 	EXPECT_TRUE(alpha.data(CTextureListModel::ColorThumbnailRole).value<QPixmap>().isNull()) << "nothing until it is made";
 	plain.data(CTextureListModel::AlphaThumbnailRole);
-	ASSERT_TRUE(waitFor([&]() { return model.loadedCount() == 2; }));
-	EXPECT_EQ(2, calls.load());
+	mask.data(CTextureListModel::ColorThumbnailRole);
+	ASSERT_TRUE(waitFor([&]() { return model.loadedCount() == 3; }));
+	EXPECT_EQ(3, calls.load());
 
 	EXPECT_TRUE(alpha.data(CTextureListModel::HasAlphaRole).toBool());
 	EXPECT_FALSE(plain.data(CTextureListModel::HasAlphaRole).toBool());
@@ -528,26 +551,34 @@ TEST(CUTMtlTextureModel, theColorAndTheAlphaPicturesComeFromOneThumbnail)
 
 	EXPECT_TRUE(alpha.data(Qt::ToolTipRole).toString().contains(QStringLiteral("With an alpha channel")));
 	EXPECT_TRUE(plain.data(Qt::ToolTipRole).toString().contains(QStringLiteral("No alpha channel")));
+	// a grey picture: an alpha channel, no color
+	EXPECT_TRUE(mask.data(CTextureListModel::HasAlphaRole).toBool());
+	EXPECT_FALSE(mask.data(CTextureListModel::HasColorRole).toBool());
+	EXPECT_TRUE(plain.data(CTextureListModel::HasColorRole).toBool());
+	EXPECT_TRUE(mask.data(CTextureListModel::ColorThumbnailRole).value<QPixmap>().isNull()) << "no color picture without color";
+	EXPECT_EQ(200, qGray(mask.data(CTextureListModel::AlphaThumbnailRole).value<QPixmap>().toImage().pixel(10, 10)));
+	EXPECT_TRUE(mask.data(Qt::ToolTipRole).toString().contains(QStringLiteral("NeL loads it as an alpha channel, without color")));
 	// every picture again: nothing is made again
 	for (int round = 0; round < 3; ++round)
 		for (int role : { (int)CTextureListModel::ThumbnailRole, (int)CTextureListModel::ColorThumbnailRole, (int)CTextureListModel::AlphaThumbnailRole })
 		{
 			plain.data(role);
 			alpha.data(role);
+			mask.data(role);
 		}
 	QCoreApplication::processEvents();
-	EXPECT_EQ(2, calls.load());
+	EXPECT_EQ(3, calls.load());
 }
 
 TEST(CUTMtlTextureBrowser, splitChannelsShowsTheColorAndTheAlphaSideBySide)
 {
 	CScratchDir dir;
-	const QString folder = makeFolder(dir, QStringLiteral("tex"), QStringList() << QStringLiteral("plain.png") << QStringLiteral("with_alpha.png"));
+	const QString folder = makeFolder(dir, QStringLiteral("tex"), QStringList() << QStringLiteral("plain.png") << QStringLiteral("with_alpha.png") << QStringLiteral("grey_mask.png"));
 	std::atomic<int> calls(0);
 	CThumbnailProvider provider(
 	    [&calls](const QString &file) {
 		    ++calls;
-		    return channelThumbnail(QFileInfo(file).fileName().startsWith(QLatin1String("with_alpha")));
+		    return namedThumbnail(file);
 	    },
 	    1);
 	CTextureBrowser browser(&provider);
@@ -555,12 +586,15 @@ TEST(CUTMtlTextureBrowser, splitChannelsShowsTheColorAndTheAlphaSideBySide)
 	browser.show();
 	ASSERT_TRUE(browser.setDirectory(folder));
 	QCoreApplication::processEvents();
-	ASSERT_TRUE(waitFor([&]() { return browser.textureModel()->loadedCount() == 2; }));
+	ASSERT_TRUE(waitFor([&]() { return browser.textureModel()->loadedCount() == 3; }));
 	QCoreApplication::processEvents();
 	EXPECT_FALSE(browser.splitChannels());
 
-	const QModelIndex plain = browser.filterModel()->index(0, 0);
-	const QModelIndex alpha = browser.filterModel()->index(1, 0);
+	// by name: grey_mask.png, plain.png, with_alpha.png
+	const QModelIndex mask = browser.filterModel()->index(0, 0);
+	const QModelIndex plain = browser.filterModel()->index(1, 0);
+	const QModelIndex alpha = browser.filterModel()->index(2, 0);
+	ASSERT_EQ(QStringLiteral("grey_mask.png"), mask.data(Qt::DisplayRole).toString());
 	// where the delegate puts a picture of 64 pixels in a cell: alone, or the first or the second of the pair, which is
 	// centred as a whole
 	const auto pictureRect = [&browser](const QModelIndex &index, int which) {
@@ -587,7 +621,7 @@ TEST(CUTMtlTextureBrowser, splitChannelsShowsTheColorAndTheAlphaSideBySide)
 	EXPECT_EQ(CTextureBrowser::splitCellSize(), browser.visualRect(alpha).size()) << "the cells hold two pictures";
 	EXPECT_EQ(CTextureBrowser::splitCellSize(), browser.visualRect(plain).size());
 	EXPECT_EQ(QSize(268, 160), CTextureBrowser::splitCellSize());
-	EXPECT_EQ(2, browser.visualRect(alpha).left() / CTextureBrowser::splitCellSize().width() + 1) << "two cells on a line of 640";
+	EXPECT_EQ(2, browser.visualRect(plain).left() / CTextureBrowser::splitCellSize().width() + 1) << "two cells on a line of 640";
 	shown = browser.viewport()->grab().toImage();
 	saveWidget(&browser, QStringLiteral("texture_browser_split"));
 	// the color as stored, opaque, and beside it the alpha in grey
@@ -603,13 +637,19 @@ TEST(CUTMtlTextureBrowser, splitChannelsShowsTheColorAndTheAlphaSideBySide)
 	EXPECT_EQ(QColor(255, 0, 255), shown.pixelColor(image.left() + 8, image.center().y()));
 	const QRect noAlpha = pictureRect(plain, 1);
 	EXPECT_GE(colorCount(shown, noAlpha.adjusted(1, 1, -1, -1)), 3) << "the hatching, the strip and the text";
-	EXPECT_EQ(2, calls.load()) << "the switch makes no thumbnail again";
+	// a grey picture: the hatched box that says "no color", and its grey as the alpha
+	const QRect noColor = pictureRect(mask, 0);
+	EXPECT_GE(colorCount(shown, noColor.adjusted(1, 1, -1, -1)), 3) << "the hatching, the strip and the text";
+	const QRect maskAlpha = pictureRect(mask, 1);
+	EXPECT_EQ(QColor(200, 200, 200), shown.pixelColor(maskAlpha.center()));
+	EXPECT_EQ(1, colorCount(shown, maskAlpha.adjusted(1, 1, -1, -1)));
+	EXPECT_EQ(3, calls.load()) << "the switch makes no thumbnail again";
 
 	// back: the one picture again
 	browser.setSplitChannels(false);
 	QCoreApplication::processEvents();
 	EXPECT_EQ(CTextureBrowser::cellSize(), browser.visualRect(alpha).size());
-	EXPECT_EQ(2, calls.load());
+	EXPECT_EQ(3, calls.load());
 }
 
 TEST(CUTMtlTextureSelectDialog, listsTheFoldersAndShowsTheFirst)

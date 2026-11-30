@@ -42,12 +42,16 @@ struct SThumbnail
 	/// The thumbnail, 8 bit RGBA with straight alpha (not multiplied into the color), at most the thumbnail size on its
 	/// long side with the aspect of the source (a source smaller than that is not enlarged). The color and the alpha
 	/// are resampled apart, as NeL builds the mipmaps of a texture, so the color under transparent texels is the
-	/// stored one. A texture without an alpha channel is opaque. For a file that could not be read, the image of a
-	/// broken thumbnail.
+	/// stored one. A texture without an alpha channel is opaque. A grey picture of 8 bits is read as NeL reads it for
+	/// a material, as an alpha texture: its grey is the alpha, and its color is black, as the OpenGL and Direct3D
+	/// drivers draw such a texture. For a file that could not be read, the image of a broken thumbnail.
 	QImage Image;
-	/// The file stores an alpha channel: a TGA or PNG of 32 bits, a PNG of grey and alpha, a DDS of DXT1 with alpha,
-	/// DXT3 or DXT5. False for a TGA or PNG of 24, 16 or 8 bits, a JPEG and a DXT1 without alpha.
+	/// The file stores an alpha channel: a TGA or PNG of 32 bits, a PNG of grey and alpha, a PNG with a transparency
+	/// chunk, a grey TGA, PNG or JPEG of 8 bits (its grey), a DDS of DXT1 with alpha, DXT3 or DXT5. False for a TGA or
+	/// PNG of 24 or 16 bits, a color JPEG and a DXT1 without alpha.
 	bool HasAlpha = false;
+	/// The file stores color channels: false for a grey picture of 8 bits, which holds an alpha channel only
+	bool HasColor = true;
 	/// The file could not be read as an image; Error says why
 	bool Broken = false;
 	QString Error;
@@ -62,7 +66,7 @@ struct SThumbnail
 ///  - The cache is a folder the application names (the per-user NeL application directory plus `cache/thumbnails/`).
 ///    A thumbnail is the file `<SHA-1 of the absolute path>.png` in it, RGBA with straight alpha. The size and the
 ///    modification time of the source file, the size of the thumbnail, the version of this format and whether the
-///    source has an alpha channel are stored in the text chunks of the PNG and are checked every time a cache file is
+///    source has an alpha channel and color channels are stored in the text chunks of the PNG and are checked every time a cache file is
 ///    used; a thumbnail that does not match (a file of an older version among them), or a cache file that cannot be
 ///    read, is made again and replaced. Cache files are written whole or not at all.
 ///  - A cache folder that cannot be created or written is reported once through cacheError() with the path, what
@@ -84,8 +88,9 @@ public:
 	/// The largest width or height of a source picture that is read; more is refused as broken
 	static const int MaxSourceSize = 8192;
 	/// Version of the cache file format: bump it when the look of the thumbnails changes. 2: the color resampled apart
-	/// from the alpha, and the alpha channel of the source recorded.
-	static const int FormatVersion = 2;
+	/// from the alpha, and the alpha channel of the source recorded; 3: a grey picture read as an alpha texture, and
+	/// the color channels of the source recorded.
+	static const int FormatVersion = 3;
 
 	explicit CThumbnailCache(const QString &cacheDirectory, int thumbnailSize = DefaultSize, QObject *parent = nullptr);
 

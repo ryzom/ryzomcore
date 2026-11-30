@@ -53,6 +53,7 @@ const char *const s_KeyThumbnailSize = "NL_THUMBNAIL_SIZE";
 const char *const s_KeyVersion = "NL_THUMBNAIL_VERSION";
 const char *const s_KeySourceSize = "NL_SOURCE_SIZE";
 const char *const s_KeyAlpha = "NL_SOURCE_ALPHA";
+const char *const s_KeyColor = "NL_SOURCE_COLOR";
 
 /// Whether a picture NeL read stores an alpha channel, from its format before any conversion and the depth the reader
 /// gave: a 24 bit TGA or PNG is read as RGBA too, with its alpha at 255
@@ -192,11 +193,15 @@ bool CThumbnailCache::readCached(const QString &cacheFile, const QString &source
 	const QString alpha = image.text(QString::fromLatin1(s_KeyAlpha));
 	if (alpha != QLatin1String("0") && alpha != QLatin1String("1"))
 		return false;
+	const QString color = image.text(QString::fromLatin1(s_KeyColor));
+	if (color != QLatin1String("0") && color != QLatin1String("1"))
+		return false;
 	if (std::max(image.width(), image.height()) > m_Size)
 		return false;
 
 	result.Image = image.convertToFormat(QImage::Format_RGBA8888);
 	result.HasAlpha = alpha == QLatin1String("1");
+	result.HasColor = color == QLatin1String("1");
 	result.Broken = false;
 	result.FromCache = true;
 	result.SourceSize = QSize(dimensions[0].toInt(), dimensions[1].toInt());
@@ -212,6 +217,7 @@ void CThumbnailCache::writeCached(const QString &cacheFile, const SThumbnail &th
 	image.setText(QString::fromLatin1(s_KeyVersion), QString::number(FormatVersion));
 	image.setText(QString::fromLatin1(s_KeySourceSize), QStringLiteral("%1x%2").arg(thumbnail.SourceSize.width()).arg(thumbnail.SourceSize.height()));
 	image.setText(QString::fromLatin1(s_KeyAlpha), thumbnail.HasAlpha ? QStringLiteral("1") : QStringLiteral("0"));
+	image.setText(QString::fromLatin1(s_KeyColor), thumbnail.HasColor ? QStringLiteral("1") : QStringLiteral("0"));
 
 	// whole or not at all: the file appears under its name when it is complete. A scanner or an indexer may hold the
 	// new file for a moment, so a failed write is tried again a few times before it counts.
@@ -252,12 +258,14 @@ SThumbnail CThumbnailCache::generate(const QString &sourceFile) const
 		return brokenThumbnail(m_Size, tr("The file cannot be opened."));
 
 	NLMISC::CBitmap bitmap;
-	// a grey picture is a picture, not an alpha mask
-	bitmap.loadGrayscaleAsAlpha(false);
+	// a grey picture as a material gets it: the texture of a NeL Material (CTextureFile, the view's textures) keeps
+	// the default of CBitmap, which reads a grey picture of 8 bits as an alpha texture
+	bitmap.loadGrayscaleAsAlpha(true);
 	uint8 depth = 0;
 	if (!bitmap.loadUntrusted(stream, MaxSourceSize, 0, &depth))
 		return brokenThumbnail(m_Size, tr("The file cannot be read as a tga, png, dds or jpg picture: it is damaged, cut short, of another format, or larger than %1 pixels. The log has the details.").arg(MaxSourceSize));
 	const bool hasAlpha = storesAlpha(bitmap.getPixelFormat(), depth);
+	const bool hasColor = bitmap.getPixelFormat() != NLMISC::CBitmap::Alpha;
 
 	// the compressed and the 8 bit formats are turned into RGBA before anything else is done to them
 	if (!bitmap.convertToType(NLMISC::CBitmap::RGBA))
@@ -266,12 +274,21 @@ SThumbnail CThumbnailCache::generate(const QString &sourceFile) const
 	const int height = int(bitmap.getHeight());
 	if (width <= 0 || height <= 0 || bitmap.getPixels().size() < size_t(width) * size_t(height) * 4)
 		return brokenThumbnail(m_Size, tr("The picture is empty."));
+	if (!hasColor)
+	{
+		// an alpha texture has no color: the OpenGL driver uploads it as GL_ALPHA8 and Direct3D as D3DFMT_A8, whose
+		// color reads black (CBitmap's conversion made it white)
+		uint8 *pixels = bitmap.getPixels().getPtr();
+		for (size_t i = 0; i < size_t(width) * size_t(height); ++i)
+			pixels[i * 4 + 0] = pixels[i * 4 + 1] = pixels[i * 4 + 2] = 0;
+	}
 
 	// NeL keeps the pixels as the bytes red, green, blue, alpha
 	const QImage view(bitmap.getPixels().getPtr(), width, height, width * 4, QImage::Format_RGBA8888);
 	SThumbnail result;
 	result.SourceSize = QSize(width, height);
 	result.HasAlpha = hasAlpha;
+	result.HasColor = hasColor;
 	// a picture without an alpha channel is opaque, whatever its reader left there (the fourth color of a DXT1 block)
 	result.Image = resample(hasAlpha ? view : colorPicture(view), m_Size).convertToFormat(QImage::Format_RGBA8888);
 	return result;

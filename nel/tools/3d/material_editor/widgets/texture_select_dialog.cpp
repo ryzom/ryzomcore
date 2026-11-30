@@ -236,7 +236,7 @@ CTextureSelectDialog::CTextureSelectDialog(CThumbnailCache *cache, QWidget *pare
 	fileTools->addWidget(m_Filter, 1);
 	m_SplitChannels = new QCheckBox(tr("Split RGB and Alpha"), right);
 	m_SplitChannels->setObjectName(QStringLiteral("splitChannels"));
-	m_SplitChannels->setToolTip(tr("Show the color of each texture as stored, without its alpha, beside its alpha channel in grey. A texture without an alpha channel says so."));
+	m_SplitChannels->setToolTip(tr("Show the color of each texture as stored, without its alpha, beside its alpha channel in grey. A texture without an alpha channel says so, and so does a grey one, which is an alpha channel without color."));
 	fileTools->addWidget(m_SplitChannels);
 	rightLayout->addLayout(fileTools);
 	m_Browser = new CTextureBrowser(m_Provider, right);

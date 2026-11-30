@@ -1447,7 +1447,10 @@ void methodTextureDialog(CEditorCtrl &ctrl, CCtrlCall &call)
 		if (!source.data(NLMTLUI::CTextureListModel::LoadedRole).toBool())
 			f.set("thumbnail", "not made yet");
 		else if (!source.data(NLMTLUI::CTextureListModel::BrokenRole).toBool())
+		{
 			f.set("alpha", source.data(NLMTLUI::CTextureListModel::HasAlphaRole).toBool());
+			f.set("color", source.data(NLMTLUI::CTextureListModel::HasColorRole).toBool());
+		}
 		files.push(f);
 	}
 	r.set("split_channels", dialog->splitChannels());
@@ -1715,7 +1718,8 @@ void registerUiMethods(CEditorCtrl &ctrl)
 	    "of nel.cfg), its folders by row with their group, their marks (map, uncompressed, panoply, water, missing) and whether the filter of the folders hides "
 	    "them (the row of the free browse entry marked), what it says about the folders (notes; the number of workspace entries not understood), the folder "
 	    "shown, the filters, whether Split RGB and Alpha is on (split_channels), the files of the grid (broken ones marked; once a thumbnail is made, whether "
-	    "the file has an alpha channel), the selected file, and whether Select is enabled.",
+	    "the file has an alpha channel and color channels: a grey picture is read as an alpha texture without color), the selected file, and whether Select is "
+	    "enabled.",
 	    CSchema().integer("max", "The most files listed, 1 to 5000 (500 by default).", 1, 5000), looking, [c](CCtrlCall &call) { methodTextureDialog(*c, call); });
 	addMethod(ctrl, "ui.texture_dialog_do", "Acts in the Select Texture dialog as a user does: folder (a click on a row of the folder list, its group opened), folder_filter (typed into the filter of "
 	                                        "the folders), refresh (Refresh: the folders read again), file (a click on a file of the grid), open_file (a double click: "

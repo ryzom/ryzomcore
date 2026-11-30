@@ -264,6 +264,10 @@ TEST(MtledCtrlUi, ColourSelectorAndSelectTexture)
 	QImage glass(16, 16, QImage::Format_ARGB32);
 	glass.fill(QColor(40, 120, 220, 100));
 	ASSERT_TRUE(glass.save(f.Editor.Project.file("textures/glass.png"), "PNG"));
+	// and a grey one, which NeL loads as an alpha texture
+	QImage mask(16, 16, QImage::Format_Grayscale8);
+	mask.fill(QColor(200, 200, 200));
+	ASSERT_TRUE(mask.save(f.Editor.Project.file("textures/mask.png"), "PNG"));
 	QString error;
 	ASSERT_TRUE(f.start(error)) << error.toStdString();
 	f.run([&](CCtrlTestClient &client) {
@@ -319,21 +323,26 @@ TEST(MtledCtrlUi, ColourSelectorAndSelectTexture)
 		EXPECT_TRUE(ok(client, "app.settings").get("texture_dialog_split_channels").getBool());
 		// asked as it is: no click
 		EXPECT_TRUE(ok(client, "ui.texture_dialog_do", json("{\"action\": \"split_channels\", \"checked\": true}")).get("split_channels").getBool());
-		// once its thumbnail is made, a file says whether it has an alpha channel: an RGB PNG has none, an RGBA one has
+		// once its thumbnail is made, a file says whether it has an alpha channel and color channels: an RGB PNG has no
+		// alpha, an RGBA one has both, a grey one is an alpha channel without color
 		std::map<std::string, CJsonValue> made;
-		for (int attempt = 0; attempt < 100 && made.size() < 2; ++attempt)
+		for (int attempt = 0; attempt < 100 && made.size() < 3; ++attempt)
 		{
 			made.clear();
 			const CJsonValue files = ok(client, "ui.texture_dialog").get("files");
 			for (uint i = 0; i < files.size(); ++i)
 				if (files.at(i).has("alpha"))
 					made[files.at(i).get("name").getString()] = files.at(i);
-			if (made.size() < 2)
+			if (made.size() < 3)
 				std::this_thread::sleep_for(std::chrono::milliseconds(50));
 		}
-		ASSERT_EQ(made.size(), 2u) << ok(client, "ui.texture_dialog").toString();
+		ASSERT_EQ(made.size(), 3u) << ok(client, "ui.texture_dialog").toString();
 		EXPECT_FALSE(made["stone.png"].get("alpha").getBool()) << made["stone.png"].toString();
+		EXPECT_TRUE(made["stone.png"].get("color").getBool());
 		EXPECT_TRUE(made["glass.png"].get("alpha").getBool()) << made["glass.png"].toString();
+		EXPECT_TRUE(made["glass.png"].get("color").getBool());
+		EXPECT_TRUE(made["mask.png"].get("alpha").getBool()) << made["mask.png"].toString();
+		EXPECT_FALSE(made["mask.png"].get("color").getBool());
 		EXPECT_FALSE(ok(client, "ui.texture_dialog_do", json("{\"action\": \"split_channels\", \"checked\": false}")).get("split_channels").getBool());
 		EXPECT_FALSE(ok(client, "app.settings").get("texture_dialog_split_channels").getBool());
 		const CJsonValue selected = ok(client, "ui.texture_dialog_do", json("{\"action\": \"file\", \"file\": \"stone.png\"}"));
