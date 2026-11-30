@@ -299,7 +299,9 @@ void vpLightFunctions(std::stringstream &ss, sint mode, int i)
 		// Spot cone attenuation
 		ss << "vec3 spotDir = normalize(mat3(viewMatrix) * light" << i << "SpotDir);" << std::endl;
 		ss << "float spotDot = dot(-lightDirection, spotDir);" << std::endl;
-		ss << "float spotAttn = (spotDot >= light" << i << "SpotCutoff) ? pow(max(spotDot, 0.0), light" << i << "SpotExp) : 0.0;" << std::endl;
+		// the spot factor of fixed-function OpenGL, an exponent of 0 being no falloff (see megaVPGenerate)
+		ss << "float spotAttn = (spotDot >= light" << i << "SpotCutoff) ? (light" << i << "SpotExp > 0.0 ? pow(max(spotDot, 0.0), light" << i
+		   << "SpotExp) : 1.0) : 0.0;" << std::endl;
 
 		// Distance attenuation
 		ss << "float attenuation = light" << i << "ConstAttn + ";

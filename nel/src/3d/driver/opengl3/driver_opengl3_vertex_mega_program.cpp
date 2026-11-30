@@ -319,8 +319,9 @@ void megaVPGenerate(std::string &result, bool fogOrPpl, bool hwClip, bool tableU
 	ss << "      vec3 spotDirView = normalize(mat3(viewMatrix) * spotDir);" << std::endl;
 	ss << "      float spotDot = dot(-lightDir, spotDirView);" << std::endl;
 	// the spot factor of fixed-function OpenGL, max(dot, 0) ^ exponent: a cone wider than a half space has
-	// cosines below zero, which pow is undefined for
-	ss << "      attnFactor *= (spotDot >= spotCutoff) ? pow(max(spotDot, 0.0), spotExp) : 0.0;" << std::endl;
+	// cosines below zero, which pow is undefined for, and pow(0, 0) is undefined too: an exponent of 0 is no
+	// falloff, 1 in the cone
+	ss << "      attnFactor *= (spotDot >= spotCutoff) ? (spotExp > 0.0 ? pow(max(spotDot, 0.0), spotExp) : 1.0) : 0.0;" << std::endl;
 	ss << "    }" << std::endl;
 	ss << "  }" << std::endl;
 	ss << std::endl;

@@ -612,7 +612,7 @@ struct CMaterialCase
 	uint Format; // TTestVertexFormat
 	bool Sphere;
 	CMaterial::TShader Shader;
-	int Lights; // 0 none, 1 directional, 2 point, 3 spot, 4 all three
+	int Lights; // 0 none, 1 directional, 2 point, 3 spot, 4 all three, 5 spot with a cutoff of a half turn, 6 spot of exponent 0
 	bool Specular;
 	bool VertexColorLighted;
 	int Textures; // 2D textures on the first stages
@@ -637,6 +637,8 @@ const CMaterialCase s_MaterialCases[] = {
 	{ "lit_directional",          TestVertexNormal,                                 true,  CMaterial::Normal,     1,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
 	{ "lit_point",                TestVertexNormal,                                 true,  CMaterial::Normal,     2,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
 	{ "lit_spot",                 TestVertexNormal,                                 true,  CMaterial::Normal,     3,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
+	{ "lit_spot_half_turn",       TestVertexNormal,                                 true,  CMaterial::Normal,     5,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
+	{ "lit_spot_exponent_0",      TestVertexNormal,                                 true,  CMaterial::Normal,     6,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
 	{ "lit_all_specular",         TestVertexNormal,                                 true,  CMaterial::Normal,     4,     true,  false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
 	{ "lit_vertex_color",         TestVertexNormal | TestVertexColor,               true,  CMaterial::Normal,     1,     false, true,  0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
 	{ "lit_no_normal",            0,                                                true,  CMaterial::Normal,     1,     false, false, 0,  0,  -1, false, 0,   -1,  false, false, 0, false, 0,    false },
@@ -698,6 +700,20 @@ void setupCaseLights(IDriver *drv, const CMaterialCase &mc)
 		light.setupSpotLight(CRGBA::Black, CRGBA(255, 120, 60), CRGBA(255, 255, 255), pos, (CVector::Null - pos).normed(), 1.f, 0.6f);
 		light.setupAttenuation(2.f, 8.f);
 		light.setupSpotExponent(0.3f);
+		drv->setLight(2, light);
+		drv->enableLight(2, true);
+	}
+	if (mc.Lights == 5 || mc.Lights == 6)
+	{
+		// a cutoff of a half turn is no cone (legacy OpenGL takes it as 180 degrees: a point light, its exponent left
+		// out); an exponent of 0 is no falloff in the cone
+		CLight light;
+		const CVector pos(1.5f, -2.5f, 1.f);
+		if (mc.Lights == 5)
+			light.setupSpotLight(CRGBA::Black, CRGBA(255, 120, 60), CRGBA(255, 255, 255), pos, (CVector::Null - pos).normed(), 2.f, (float)NLMISC::Pi);
+		else
+			light.setupSpotLight(CRGBA::Black, CRGBA(255, 120, 60), CRGBA(255, 255, 255), pos, (CVector::Null - pos).normed(), 0.f, 0.6f);
+		light.setupAttenuation(2.f, 8.f);
 		drv->setLight(2, light);
 		drv->enableLight(2, true);
 	}

@@ -61,6 +61,18 @@ CLight	CDriverGL3::getLight (uint8 num)
 
 
 // ***************************************************************************
+// The mode that the programs light a light with: a spot whose cutoff is a half turn or more has no cone, as a cutoff
+// of 180 degrees in legacy OpenGL and in Direct3D (CDriverD3D::setLightInternal), and is lit as a point light, whose
+// exponent does not matter
+static CLight::TLightMode programLightMode(const CLight &light)
+{
+	const CLight::TLightMode mode = light.getMode();
+	if (mode == CLight::SpotLight && light.getCutoff() >= (float)NLMISC::Pi)
+		return CLight::PointLight;
+	return mode;
+}
+
+// ***************************************************************************
 void	CDriverGL3::setLightInternal(uint8 num, const CLight& light)
 {
 	H_AUTO_OGL(CDriverGL3_setLightInternal)
@@ -74,7 +86,7 @@ void	CDriverGL3::setLightInternal(uint8 num, const CLight& light)
 		GLenum lightNum = (GLenum)(GL_LIGHT0+num);
 
 		// Get light mode
-		CLight::TLightMode mode = light.getMode ();
+		CLight::TLightMode mode = programLightMode(light);
 
 		// Copy the mode
 		_LightMode[num] = mode;
@@ -257,7 +269,7 @@ void CDriverGL3::setLights(
 		// Build modulated CLight. With the attenuation in the factor, a point or spot light is
 		// a point light without attenuation, which also selects that mode in the programs
 		// generated for each material
-		CLight::TLightMode mode = rawLight.getMode();
+		CLight::TLightMode mode = programLightMode(rawLight);
 		if (attenuationInFactors && mode != CLight::DirectionalLight)
 			mode = CLight::PointLight;
 		_LightMode[i] = mode;
@@ -323,7 +335,7 @@ void	CDriverGL3::setAmbientColor (CRGBA color)
 
 static void packLightToEntry(CLightTableUBOEntry &e, const CLight &light)
 {
-	CLight::TLightMode lmode = light.getMode();
+	CLight::TLightMode lmode = programLightMode(light);
 	e.mode = (sint32)lmode;
 
 	if (lmode == CLight::DirectionalLight)

@@ -417,7 +417,7 @@ void megaPPGenerate(std::string &result, bool fogOrPpl, int cube, bool specular,
 		ss << "    if (lightMode == " << (int)CLight::SpotLight << ") {" << std::endl;
 		ss << "      float sd = dot(-lightDir, normalize(spotDir));" << std::endl;
 		// the spot factor of fixed-function OpenGL, max(dot, 0) ^ exponent (see megaVPGenerate)
-		ss << "      attnFactor *= (sd >= spotCutoff) ? pow(max(sd, 0.0), spotExp) : 0.0;" << std::endl;
+		ss << "      attnFactor *= (sd >= spotCutoff) ? (spotExp > 0.0 ? pow(max(sd, 0.0), spotExp) : 1.0) : 0.0;" << std::endl;
 		ss << "    }" << std::endl;
 		ss << "  }" << std::endl;
 		ss << "  float diff = max(0.0, dot(lightDir, wsNormal));" << std::endl;
