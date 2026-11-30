@@ -1015,7 +1015,8 @@ bool CDriverD3D::setupMaterial(CMaterial &mat)
 				}
 
 
-				// activate the appropriate shader
+				// activate the appropriate shader (what the effects draw otherwise than legacy OpenGL:
+				// CDriverGL::computeLightMapInfos)
 				if (mat.getBlend())
 				{
 					if(mat._LightMapsMulx2)

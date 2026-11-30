@@ -735,6 +735,18 @@ void CDriverGL::computeLightMapInfos (const CMaterial &mat)
 	}
 
 	// Compute how many pass, according to driver caps.
+	// The lightmaps of a pass are summed stage by stage, each stage clamped to white, and the passes are added by
+	// blending. With four texture units and the combine extensions, three lightmaps a pass: the path that the
+	// OpenGL 3 programs and the Direct3D effects draw as this driver does. The known differences of the other paths:
+	// - with two or three texture units, this driver draws one or two lightmaps a pass, each pass clamped on its own;
+	// - without the combine extensions (_LightMapNoMulAddFallBack), one lightmap a pass lit through the vertex colour,
+	//   which multiplies the dynamic light by the lightmap where the other paths add it;
+	// - the one pass of four lightmaps of the Direct3D effects sums the first three and the fourth apart, each up to
+	//   white, then adds them before blending and fog, where this driver adds its second pass by blending after the
+	//   fog of that pass; and it sums the ambient of the compressed fourth lightmap in the first sum, where this
+	//   driver adds it in the second pass;
+	// - the Direct3D effects without pixel shaders light one lightmap a pass (their fixed function stages have one
+	//   texture factor), each pass clamped on its own.
 	_NLightMapPerPass = inlGetNumTextStages()-1;
 	// Can do more than 2 texture stages only if NVTextureEnvCombine4 or ATITextureEnvCombine3
 	if (!_Extensions.NVTextureEnvCombine4 && !_Extensions.ATITextureEnvCombine3)
