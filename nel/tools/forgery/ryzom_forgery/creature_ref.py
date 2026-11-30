@@ -511,6 +511,50 @@ def build_anim_cache_from_bytes(
 	return result
 
 
+def build_anim_set_index_from_bytes(animset_list_packed_sheets_bytes: bytes) -> Dict[str, Dict[str, str]]:
+	"""Every anim set of animset_list.packed_sheets, not only the ones a
+	CreatureRecord's own base name composes to (see
+	build_anim_cache_from_bytes()): {anim set name (lowercase, as stored in
+	the sheet): {animation label: real .anim filename}}. The label is the
+	TAnimStateSheetId name ("Idle", "Walk", ...), suffixed " #2", " #3"...
+	for the extra Next/NextWeight alternatives of a state. Stored by
+	creature_full_index.build_index() under "anim_sets"."""
+	from pynel import ryzom_packed_sheets as ps
+
+	packed = ps.parse_animation_set_list_packed_sheets(animset_list_packed_sheets_bytes)
+	if len(packed.entries) != 1:
+		raise ValueError(f"expected exactly 1 top-level ANIMATION_SET_LIST entry, got {len(packed.entries)}")
+	sheet = next(iter(packed.entries.values()))
+	result: Dict[str, Dict[str, str]] = {}
+	for anim_set in sheet.anim_set_list:
+		animations: Dict[str, str] = {}
+		for state in anim_set.animation_states:
+			state_name = (
+				ps.ANIM_STATE_NAMES[state.state] if 0 <= state.state < len(ps.ANIM_STATE_NAMES) else str(state.state))
+			for index, animation in enumerate(state.animations):
+				if animation.id_anim:
+					animations[state_name if index == 0 else f"{state_name} #{index + 1}"] = animation.id_anim
+		if animations:
+			result[anim_set.name.lower()] = animations
+	return result
+
+
+def list_anim_sets() -> List[str]:
+	"""Sorted names of every anim set known to the live data index (see
+	build_anim_set_index_from_bytes()); [] while the index was never built."""
+	from . import creature_full_index
+
+	return sorted(creature_full_index.load_index().get("anim_sets", {}))
+
+
+def anim_set_animations(anim_set_name: str) -> Dict[str, str]:
+	"""{animation label: .anim filename} of one anim set, in the sheet's own
+	state order; {} for an unknown set."""
+	from . import creature_full_index
+
+	return creature_full_index.load_index().get("anim_sets", {}).get(anim_set_name, {})
+
+
 def save_anim_cache(path: Path, cache: Dict[str, Dict[str, Dict[str, str]]]) -> None:
 	path.parent.mkdir(parents=True, exist_ok=True)
 	path.write_text(json.dumps(cache, indent="\t", sort_keys=True), encoding="utf-8")

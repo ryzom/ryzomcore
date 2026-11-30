@@ -1,6 +1,6 @@
 # export_dialog
 
-**Fichier :** `nel/tools/forgery/ryzom_forgery/export_dialog.py` (~215 lignes)
+**Fichier :** `nel/tools/forgery/ryzom_forgery/export_dialog.py` (~365 lignes)
 
 ## Rôle
 
@@ -12,6 +12,7 @@ UI ImGui du flux d'export `.shape` → `.obj`/`.dae`/`.stl`/`.gltf`/`.glb` dans 
 - `ExportDialog.__init__` (`export_dialog.py`) — charge la config export courante depuis `app_settings.load.export`, initialise l'état de dialogue en attente.
 - `ExportDialog._save` (`export_dialog.py`) — recharge le fichier de settings à neuf et n'écrase que la section `export`, pour ne pas écraser d'autres sections modifiées entretemps par d'autres composants (Explorer favorites, search paths, data_root).
 - `ExportDialog.export(shape_value, name, export_format, texture_finder, source_folder=None)` (`export_dialog.py`) — point d'entrée appelé par `object_editor.py` (bouton Export). Si un dossier de sortie est déjà mémorisé (`remember_output_folder`), saute directement à la confirmation ; sinon ouvre le sélecteur de dossier natif.
+- `ExportDialog.export_workspace_bnp(workspace_dir, source_folder=None)` (`export_dialog.py`) — section FULL WORKSPACE de la barre du bas : sélecteur de dossier puis `_write_workspace_bnp` (`pack_workspace_bnp`), sans popup de textures. `quick_export_workspace_bnp` (export `.bnp` rapide sans prompt) a été supprimé : le `.bnp` demande toujours le dossier.
 - `ExportDialog.draw` (`export_dialog.py`) — à appeler chaque frame ImGui ; poll les dialogues de fichier et dessine le popup de confirmation.
 - `_poll_folder_dialog` (`export_dialog.py`) — récupère le résultat du sélecteur de dossier une fois prêt (non bloquant, `ready(0)`), annule si l'utilisateur ferme sans choisir.
 - `_open_confirmation_if_needed` (`export_dialog.py`) — décide si un popup de confirmation est nécessaire (dossier venant d'être choisi sans mémorisation active, ou format à matériaux sans mode texture mémorisé) ; sinon lance l'export directement.
@@ -33,7 +34,8 @@ UI ImGui du flux d'export `.shape` → `.obj`/`.dae`/`.stl`/`.gltf`/`.glb` dans 
 - `ExportDialog.export`/`quick_export` acceptent maintenant `skeleton=None, animation=None` en plus des paramètres existants -- passés par `settings_dialogs.py::_draw_bottom_bar()` depuis `self._bone_preview_skeleton`/`self._bone_preview_animation` (Skinning preview du shape courant, pas le PNJ assemblé).
 - `_draw_skel_anim_popup()` -- déclenchée dans `_start_export()` uniquement quand le format choisi supporte le skin (`.dae`/`.fbx`/`.gltf`/`.glb`, `_SKIN_CAPABLE_EXTENSIONS`) ET qu'un squelette est fourni. Cases Mesh (toujours cochée, grisée), Skel, Anim (grisée si aucune anim chargée), radio Séparé/Combiné.
 - `_run_skel_anim_export()` -- "Combiné" : un seul `shape_export.export_mesh_with_skin()`. "Séparé" : le mesh est réexporté dans chacun des 3 fichiers cochés (pas de mesh sans skel/anim autrement), seule la présence skel/anim change par fichier -- une animation ciblant forcément des os, un fichier "Anim" embarque toujours le squelette avec elle.
-- `export_assembled_creature(shape_values, skeleton, animation, name, export_format, texture_finder, weapon_shape_value=None, weapon_bone_name=None, source_folder=None)` -- point d'entrée pour l'export "PNJ" (bind pose assemblée, bouton dans `creature_bind.py::_draw_bind_controls()`), toujours combiné (rien à choisir, le masquage par slot est déjà résolu en amont). Préfixe le nom de fichier de sortie par `__skip__` pour que `import_watcher.py` ne le réimporte jamais comme une nouvelle source.
+- `quick_export_assembled_creature(shape_values, skeleton, animation, name, export_format, texture_finder, output_dir, weapon_shape_value=None, weapon_bone_name=None)` -- chemin rapide de la section FULL SCENE de la barre du bas (`settings_dialogs.py::_draw_bottom_bar()`), réservé au workspace : même sortie que `export_assembled_creature` (`__skip__<nom>.<ext>`, tout combiné) mais écrite directement dans `output_dir` (toujours `<workspace>/exports/`), sans sélecteur de dossier ni popup de textures (toujours `TEXTURE_MODE_REFERENCE_ONLY`). Les erreurs vont dans `self._status`, pas de re-raise.
+- `export_assembled_creature(shape_values, skeleton, animation, name, export_format, texture_finder, weapon_shape_value=None, weapon_bone_name=None, source_folder=None)` -- point d'entrée pour l'export "PNJ" avec sélecteur de dossier (bind pose assemblée ; plus appelé par l'UI depuis le retrait du bouton du panneau Bind, la barre du bas passe par `quick_export_assembled_creature`), toujours combiné (rien à choisir, le masquage par slot est déjà résolu en amont). Préfixe le nom de fichier de sortie par `__skip__` pour que `import_watcher.py` ne le réimporte jamais comme une nouvelle source.
 
 ## Points notables / pièges
 

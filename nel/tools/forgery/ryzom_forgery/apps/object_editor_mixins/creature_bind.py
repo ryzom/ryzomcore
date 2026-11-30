@@ -28,7 +28,6 @@ from ryzom_forgery import creature_full_index
 from ryzom_forgery import creature_ref
 from ryzom_forgery import panoply
 from ryzom_forgery import settings as app_settings
-from ryzom_forgery.shape_export import EXPORT_FORMATS
 from ryzom_forgery.shape_geometry import iter_render_passes, shape_bbox, shape_geom
 from ryzom_forgery.apps.object_editor_mixins.geometry_helpers import (
 	_AXIS_LENGTH, _AXIS_MARGIN_FACTOR, _build_axes_geom, _build_geom, _build_skeleton_lines_geom,
@@ -895,6 +894,22 @@ class CreatureBindMixin:
 		# is what belongs on the per-shape-load path.
 		self._apply_loaded_shape_to_creature()
 
+	def _resolve_bind_animation_name(self, record):
+		"""The .anim filename the Bind preview must play, from the active
+		animation level (self._bind_anim_level): "pose" -> the Mode combo's
+		resolution (creature_ref.resolve_animation()), "set" -> the picked
+		animation of the picked anim set, "file" -> the picked .anim. None
+		when that level has nothing picked (raw bind pose)."""
+		if self._bind_anim_level == "set":
+			if not self._bind_anim_set or not self._bind_anim_set_anim:
+				return None
+			return creature_ref.anim_set_animations(self._bind_anim_set).get(self._bind_anim_set_anim)
+		if self._bind_anim_level == "file":
+			return self._bind_anim_file or None
+		if self._bind_mode:
+			return creature_ref.resolve_animation(record, self._bind_mode, "Idle")
+		return None
+
 	def _rebuild_assembled_creature(self):
 		"""(Re)builds the full-body reference under _assembled_creature_root
 		from the currently-picked Bind-preview creature -- skeleton + every
@@ -957,18 +972,17 @@ class CreatureBindMixin:
 		# actually animate every live-capable body-part shape, not just pose
 		# a static snapshot at t=0 (2026-08-31, User: "Possible d'avoir un
 		# bouton pour lancer l'animation?").
-		if self._bind_mode:
-			anim_name = creature_ref.resolve_animation(record, self._bind_mode, "Idle")
-			if anim_name is not None:
-				entry = self.search_paths_dialog.find_file(anim_name)
-				if entry is not None:
-					try:
-						self._bind_animation = parse_animation(entry.read_bytes())
-						self._bind_anim_duration = animation_duration(self._bind_animation)
-					except AnimationParseError as exc:
-						print(f"[object_editor] Bind preview: cannot parse animation {anim_name!r}: {exc}")
-				else:
-					print(f"[object_editor] Bind preview: animation {anim_name!r} not found in scanned search paths")
+		anim_name = self._resolve_bind_animation_name(record)
+		if anim_name is not None:
+			entry = self.search_paths_dialog.find_file(anim_name)
+			if entry is not None:
+				try:
+					self._bind_animation = parse_animation(entry.read_bytes())
+					self._bind_anim_duration = animation_duration(self._bind_animation)
+				except AnimationParseError as exc:
+					print(f"[object_editor] Bind preview: cannot parse animation {anim_name!r}: {exc}")
+			else:
+				print(f"[object_editor] Bind preview: animation {anim_name!r} not found in scanned search paths")
 
 		bone_world_matrices = evaluate_all_bone_world_matrices(skeleton, self._bind_animation, self._bind_anim_time)
 		self._assembled_creature_bone_matrices = bone_world_matrices
@@ -1449,25 +1463,69 @@ class CreatureBindMixin:
 				if _icon_button(f"{fa_icons.ICON_FA_GEAR}##creatures-ref", tooltip, disabled=workspace_dir is None):
 					self._copy_creatures_ref_to_workspace()
 
-			# Poses the standing reference against a real animation instead of
-			# the skeleton's raw bind pose (creature_ref.resolve_animation(),
-			# see _rebuild_assembled_creature()'s own note on the full
-			# Mode->AnimSet->.anim resolution chain). Disabled without a
-			# creature picked -- nothing to pose.
-			imgui.set_next_item_width(220)
-			preview = self._bind_mode or "(bind pose)"
+			# Animation level: POSE (Mode combo -> real animation through
+			# creature_ref.resolve_animation(), see _rebuild_assembled_creature()'s
+			# own note on the Mode->AnimSet->.anim chain), ANIM SET (one anim
+			# set of animset_list.packed_sheets + one of its animations) or
+			# .anim (one specific file of the search paths). One level active
+			# at a time. Disabled without a creature picked -- nothing to pose.
 			imgui.begin_disabled(not self._bind_creature_name)
-			if imgui.begin_combo("##bind-mode-combo", preview):
-				clicked, _ = imgui.selectable("(bind pose)", self._bind_mode == "")
-				if clicked:
-					self._bind_mode = ""
+			for level_index, (level_key, level_label) in enumerate((("pose", "Pose"), ("set", "Anim set"), ("file", ".anim"))):
+				if level_index:
+					imgui.same_line()
+				if imgui.radio_button(f"{level_label}##bind-anim-level-{level_key}", self._bind_anim_level == level_key):
+					self._bind_anim_level = level_key
 					self._rebuild_assembled_creature()
-				for mode_name in creature_ref.ANIM_MODES:
-					clicked, _ = imgui.selectable(mode_name, mode_name == self._bind_mode)
+
+			imgui.set_next_item_width(220)
+			if self._bind_anim_level == "pose":
+				preview = self._bind_mode or "(bind pose)"
+				if imgui.begin_combo("##bind-mode-combo", preview):
+					clicked, _ = imgui.selectable("(bind pose)", self._bind_mode == "")
 					if clicked:
-						self._bind_mode = mode_name
+						self._bind_mode = ""
 						self._rebuild_assembled_creature()
-				imgui.end_combo()
+					for mode_name in creature_ref.ANIM_MODES:
+						clicked, _ = imgui.selectable(mode_name, mode_name == self._bind_mode)
+						if clicked:
+							self._bind_mode = mode_name
+							self._rebuild_assembled_creature()
+					imgui.end_combo()
+			elif self._bind_anim_level == "set":
+				anim_set_names = creature_ref.list_anim_sets()
+				if imgui.begin_combo("##bind-anim-set-combo", self._bind_anim_set or "(choose an anim set)"):
+					for set_name in anim_set_names:
+						clicked, _ = imgui.selectable(set_name, set_name == self._bind_anim_set)
+						if clicked and set_name != self._bind_anim_set:
+							self._bind_anim_set = set_name
+							set_animations = creature_ref.anim_set_animations(set_name)
+							self._bind_anim_set_anim = "Idle" if "Idle" in set_animations else next(iter(set_animations), "")
+							self._rebuild_assembled_creature()
+					imgui.end_combo()
+				if not anim_set_names:
+					imgui.text_disabled("No anim set in the live data index: click the refresh button next to the Ryzom Live data path in Settings")
+				imgui.set_next_item_width(220)
+				imgui.begin_disabled(not self._bind_anim_set)
+				if imgui.begin_combo("##bind-anim-set-anim-combo", self._bind_anim_set_anim or "(choose an animation)"):
+					for label in creature_ref.anim_set_animations(self._bind_anim_set):
+						clicked, _ = imgui.selectable(label, label == self._bind_anim_set_anim)
+						if clicked:
+							self._bind_anim_set_anim = label
+							self._rebuild_assembled_creature()
+					imgui.end_combo()
+				imgui.end_disabled()
+			else:
+				if imgui.begin_combo("##bind-anim-file-combo", self._bind_anim_file or "(choose a .anim)"):
+					_, self._bind_anim_file_filter = imgui.input_text("##bind-anim-file-filter", self._bind_anim_file_filter)
+					wanted = self._bind_anim_file_filter.lower()
+					for name in self.search_paths_dialog.scanned_animation_names():
+						if wanted and wanted not in name.lower():
+							continue
+						clicked, _ = imgui.selectable(name, name == self._bind_anim_file)
+						if clicked:
+							self._bind_anim_file = name
+							self._rebuild_assembled_creature()
+					imgui.end_combo()
 			imgui.end_disabled()
 
 			# Live playback (Play button, 2026-08-31: "Possible d'avoir un
@@ -1549,35 +1607,6 @@ class CreatureBindMixin:
 					self._show_assembled_creature, disabled=not self._bind_creature_name):
 				self._show_assembled_creature = not self._show_assembled_creature
 				self._rebuild_assembled_creature()
-
-			# "Export PNJ" (mesh_skel_anim_io.md item 7) -- only meaningful
-			# once the assembled creature is actually shown AND something is
-			# bound into it (a slot override or an attach-point weapon),
-			# otherwise there's nothing of the LOADED shape reflected in the
-			# export beyond the creature's own defaults.
-			can_export_pnj = self._show_assembled_creature and bool(self._bind_slot_override or self._bind_attach_point)
-			imgui.same_line()
-			if _icon_button(
-					fa_icons.ICON_FA_DOWNLOAD, "Export this assembled creature (mesh+skeleton+animation, masked "
-					"parts excluded) -- named __skip__* so it's never re-imported",
-					False, disabled=not can_export_pnj):
-				imgui.open_popup("##pnj-export-format-popup")
-			if imgui.begin_popup("##pnj-export-format-popup"):
-				for export_format in EXPORT_FORMATS:
-					if export_format.extension not in ("dae", "fbx", "gltf", "glb"):
-						continue  # skin-capable formats only, see export_dialog.py's own _SKIN_CAPABLE_EXTENSIONS
-					clicked, _ = imgui.selectable(f"{export_format.label} (.{export_format.extension})", False)
-					if clicked:
-						weapon_shape_value = None
-						weapon_bone_name = None
-						if self._bind_attach_point:
-							weapon_shape_value = self.shape_file.value
-							weapon_bone_name = self._bind_attach_point
-						self.export_dialog.export_assembled_creature(
-							dict(self._assembled_creature_shape_values), self._bind_skeleton, self._bind_animation,
-							self._bind_creature_name or "creature", export_format, self.search_paths_dialog.find_file,
-							weapon_shape_value=weapon_shape_value, weapon_bone_name=weapon_bone_name)
-				imgui.end_popup()
 
 			scene_others = [e for e in self._scene.entries if e.id != self._scene.edited_id]
 			if scene_others and self._bind_creature_name:

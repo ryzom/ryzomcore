@@ -90,12 +90,6 @@ class ExportDialog:
 		self._pending = {"kind": "bnp", "workspace_dir": workspace_dir}
 		self._folder_dialog = pfd.select_folder("Choose export folder", str(source_folder or ""))
 
-	def quick_export_workspace_bnp(self, workspace_dir, output_dir):
-		"""Workspace-only fast path (see quick_export()'s docstring) for the
-		"Full workspace" format choice -- no folder prompt, writes straight
-		to `output_dir` (always `<workspace>/exports/`)."""
-		self._write_workspace_bnp(workspace_dir, output_dir)
-
 	def export_assembled_creature(
 			self, shape_values, skeleton, animation, name, export_format, texture_finder,
 			weapon_shape_value=None, weapon_bone_name=None, source_folder=None):
@@ -116,6 +110,26 @@ class ExportDialog:
 			"weapon_shape_value": weapon_shape_value, "weapon_bone_name": weapon_bone_name,
 		}
 		self._folder_dialog = pfd.select_folder("Choose export folder", str(source_folder or ""))
+
+	def quick_export_assembled_creature(
+			self, shape_values, skeleton, animation, name, export_format, texture_finder, output_dir,
+			weapon_shape_value=None, weapon_bone_name=None):
+		"""Workspace-only fast path for the bottom bar's FULL SCENE [Export]
+		(see quick_export()'s docstring): same output as
+		export_assembled_creature() -- `__skip__<name>.<ext>`, everything
+		combined in one file -- but written straight to `output_dir` (always
+		`<workspace>/exports/`), no folder prompt, no texture popup (always
+		TEXTURE_MODE_REFERENCE_ONLY)."""
+		try:
+			output_path = Path(output_dir) / f"__skip__{Path(name).stem}.{export_format.extension}"
+			written = export_assembled_creature(
+				shape_values, skeleton, animation, output_path, TEXTURE_MODE_REFERENCE_ONLY, texture_finder,
+				weapon_shape_value=weapon_shape_value, weapon_bone_name=weapon_bone_name)
+			self._status = f"Exported {len(written)} file(s) to {output_dir}"
+			print(f"[export] {self._status}: {[str(path) for path in written]}")
+		except Exception as exc:
+			self._status = f"Export failed: {exc}"
+			print(f"[export] {self._status}")
 
 	def draw(self):
 		"""Call once per ImGui frame."""

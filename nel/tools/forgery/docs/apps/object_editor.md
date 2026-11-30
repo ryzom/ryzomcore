@@ -214,7 +214,11 @@ déplié, appelé juste avant), `_begin_attention_flash(field_key)`/`_end_attent
 - **Convention couleurs des popups Oui/Non strictement binaires** : lightgreen (`_CONFIRM_YES_COLOR`) pour l'action de confirmation, pink (`_CONFIRM_NO_COLOR`) pour l'annulation, via `_colored_button` — `_draw_load_shape_unsaved_popup` (boutons OK/Cancel), `_draw_replace_match_popup` (Replace/Cancel), `_draw_reopen_shape_popup` (Yes/No), `_draw_save_confirmation_popup` (Overwrite/Cancel). Hors périmètre : `_draw_import_conflict_popup` (4 choix, garde ses couleurs sémantiques orange/pink/vert/jaune) et `_draw_restore_scan_popup` (aucun bouton, se ferme seule).
 - `_write_shape`/`_on_save_clicked`/`_draw_save_confirmation_popup` (object_editor.py) : confirmation d'écrasement demandée une seule fois par session (`_save_overwrite_confirmed`). Une sauvegarde redéfinit aussi la baseline de rotation pour Ctrl+Reset (object_editor.py).
 - Seuls les types listés dans `_WRITABLE_SHAPE_TYPES = {"Mesh", "MeshMRM", "MeshMRMSkinned", "MeshMultiLod"}` (object_editor.py) affichent le bouton Save/Export — correspond à ce que `pynel.ryzom_shape.save_shape` sait réellement réécrire.
-- Export (`_draw_bottom_bar`, object_editor.py) : menu de formats (`EXPORT_FORMATS`, shape_export.py) puis délégation à `self.export_dialog.export(...)` sur l'état en mémoire du shape (éditions incluses), pas une relecture depuis le disque/bnp.
+- Export (`_draw_bottom_bar`, settings_dialogs.py) : menu de formats (`EXPORT_FORMATS`, shape_export.py) puis délégation à `self.export_dialog.export(...)` sur l'état en mémoire du shape (éditions incluses), pas une relecture depuis le disque/bnp.
+- La barre du bas est découpée en trois sections, chacune avec son libellé gris :
+  - **SHAPE** (`SHAPE <nom>`, uniquement pour un type de `_WRITABLE_SHAPE_TYPES`) : Save, Export (rapide vers `<workspace>/exports`, sans prompt, `ExportDialog.quick_export`) et Export as... (dossier + options demandés, `ExportDialog.export`).
+  - **FULL SCENE** (affichée seulement si le PNJ assemblé du Bind preview est visible et qu'un PNJ est choisi) : bouton Export grisé sans workspace actif ; export rapide vers `<workspace>/exports` via `ExportDialog.quick_export_assembled_creature` (PNJ assemblé + animation courante du Bind preview + arme éventuelle au point d'attache). Le popup de format ne propose que les formats capables de skin (`dae`/`fbx`/`gltf`/`glb`). Remplace l'ancien bouton « Export PNJ » du panneau Bind.
+  - **FULL WORKSPACE** (workspace actif requis) : bouton Export qui ouvre le sélecteur de dossier et écrit le `.bnp` du workspace (`ExportDialog.export_workspace_bnp`). Ce n'est plus un choix du menu de formats.
 
 ### Bind preview (créature/PNJ)
 
@@ -280,7 +284,13 @@ skinné), soit collé à un point d'attache d'arme (objet rigide).
   la race du PNJ (`panoply.RACES[record.race]`), les autres boutons de race grisés tant
   que c'est forcé.
 
-**Mode/animation + lecture live.** Un combo "Mode" (NORMAL/COMBAT/
+**Niveaux d'animation.** Trois boutons radio (un seul niveau actif, `_bind_anim_level`, grisés sans PNJ choisi) décident de l'animation jouée (`_resolve_bind_animation_name`) :
+- **Pose** : le combo Mode ci-dessous (résolution `creature_ref.resolve_animation()`) ;
+- **Anim set** : un combo d'anim set (`creature_ref.list_anim_sets()`) puis un combo d'animation de ce set (`creature_ref.anim_set_animations()`, « Idle » présélectionnée si elle existe) ; le fichier `.anim` joué est celui du set choisi ;
+- **.anim** : un combo de fichiers `.anim` des search paths scannés (`search_paths_dialog.scanned_animation_names()`) avec un champ de filtre (sous-chaîne, insensible à la casse).
+Le niveau Anim set lit la clé `anim_sets` de l'index live : tant qu'il n'a pas été reconstruit, la liste est vide et le panneau affiche un message demandant de cliquer sur le bouton de rafraîchissement à côté du chemin « Ryzom Live data » dans Settings.
+
+**Mode/animation + lecture live.** Un combo "Mode" (niveau Pose ; NORMAL/COMBAT/
 SWIM/SIT/MOUNT_NORMAL/REST/DEATH, `creature_ref.ANIM_MODES`) pose le PNJ assemblé sur
 l'animation réelle que le jeu jouerait pour ce `MBEHAV::EMode`, résolue via la même
 chaîne que `computeAnimSet()` (`creature_ref.resolve_animation()`, cache bundlé

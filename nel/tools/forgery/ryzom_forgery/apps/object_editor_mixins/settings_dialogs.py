@@ -275,7 +275,11 @@ class SettingsDialogsMixin:
 		imgui.separator()
 
 		writable = self.shape_file is not None and self.shape_file.type_name in _WRITABLE_SHAPE_TYPES
+		workspace_dir = self.workspace_setup_dialog.active_workspace_dir
+
+		# SHAPE: the loaded shape only.
 		if writable:
+			imgui.text_colored((0.7, 0.7, 0.7, 1.0), f"SHAPE {self._shape_source_name or ''}".rstrip())
 			save_path = self._workspace_shape_save_path()
 			imgui.begin_disabled(save_path is None)
 			if _colored_button(f"{fa_icons.ICON_FA_FLOPPY_DISK} Save", _SAVE_BUTTON_COLOR):
@@ -285,7 +289,6 @@ class SettingsDialogsMixin:
 				imgui.set_tooltip("Save unavailable -- set up a Workspaces folder and pick an active workspace first")
 			imgui.same_line()
 
-			workspace_dir = self.workspace_setup_dialog.active_workspace_dir
 			if workspace_dir is not None:
 				if _colored_button("Export", _QUICK_EXPORT_BUTTON_COLOR):
 					imgui.open_popup("##quick-export-format-popup")
@@ -301,12 +304,6 @@ class SettingsDialogsMixin:
 								self.shape_file.value, self._shape_source_name or "shape", export_format,
 								self.search_paths_dialog.find_file, exports_dir,
 								skeleton=self._bone_preview_skeleton, animation=self._bone_preview_animation)
-					imgui.separator()
-					bnp_clicked, _ = imgui.selectable(f"Full workspace ({workspace_dir.name}.bnp)", False)
-					if bnp_clicked:
-						exports_dir = workspace_dir / "exports"
-						exports_dir.mkdir(parents=True, exist_ok=True)
-						self.export_dialog.quick_export_workspace_bnp(workspace_dir, exports_dir)
 					imgui.end_popup()
 				imgui.same_line()
 
@@ -322,14 +319,47 @@ class SettingsDialogsMixin:
 							self.shape_file.value, self._shape_source_name or "shape", export_format,
 							self.search_paths_dialog.find_file, source_folder=source_folder,
 							skeleton=self._bone_preview_skeleton, animation=self._bone_preview_animation)
-				if workspace_dir is not None:
-					imgui.separator()
-					bnp_clicked, _ = imgui.selectable(f"Full workspace ({workspace_dir.name}.bnp)", False)
-					if bnp_clicked:
-						source_folder = (
-							self._shape_source_path.parent if self._shape_source_path is not None else None)
-						self.export_dialog.export_workspace_bnp(workspace_dir, source_folder=source_folder)
 				imgui.end_popup()
+
+		# FULL SCENE: the assembled creature shown in the Bind preview, with
+		# the animation currently chosen there.
+		scene_shown = bool(self._show_assembled_creature and self._bind_creature_name)
+		if scene_shown:
+			imgui.text_colored((0.7, 0.7, 0.7, 1.0), "FULL SCENE")
+			imgui.begin_disabled(workspace_dir is None)
+			if _colored_button("Export##full-scene", _QUICK_EXPORT_BUTTON_COLOR):
+				imgui.open_popup("##full-scene-export-format-popup")
+			imgui.end_disabled()
+			if imgui.is_item_hovered():
+				imgui.set_tooltip(
+					"Export the assembled creature with its animation to the workspace's exports folder"
+					if workspace_dir is not None else "Export unavailable -- pick an active workspace first")
+			if imgui.begin_popup("##full-scene-export-format-popup"):
+				for export_format in EXPORT_FORMATS:
+					if export_format.extension not in ("dae", "fbx", "gltf", "glb"):
+						continue  # skin-capable formats only, see export_dialog.py's own _SKIN_CAPABLE_EXTENSIONS
+					clicked, _ = imgui.selectable(f"{export_format.label} (.{export_format.extension})", False)
+					if clicked and workspace_dir is not None:
+						exports_dir = workspace_dir / "exports"
+						exports_dir.mkdir(parents=True, exist_ok=True)
+						weapon_shape_value = None
+						weapon_bone_name = None
+						if self._bind_attach_point:
+							weapon_shape_value = self.shape_file.value if self.shape_file is not None else None
+							weapon_bone_name = self._bind_attach_point if weapon_shape_value is not None else None
+						self.export_dialog.quick_export_assembled_creature(
+							dict(self._assembled_creature_shape_values), self._bind_skeleton, self._bind_animation,
+							self._bind_creature_name or "creature", export_format, self.search_paths_dialog.find_file,
+							exports_dir, weapon_shape_value=weapon_shape_value, weapon_bone_name=weapon_bone_name)
+				imgui.end_popup()
+
+		# FULL WORKSPACE: the whole active workspace as a .bnp, output folder
+		# asked every time.
+		if workspace_dir is not None:
+			imgui.text_colored((0.7, 0.7, 0.7, 1.0), "FULL WORKSPACE")
+			if _colored_button("Export##full-workspace", _EXPORT_AS_BUTTON_COLOR):
+				source_folder = self._shape_source_path.parent if self._shape_source_path is not None else None
+				self.export_dialog.export_workspace_bnp(workspace_dir, source_folder=source_folder)
 			imgui.same_line()
 
 		quit_label = "Quit"

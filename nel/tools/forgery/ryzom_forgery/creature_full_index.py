@@ -180,6 +180,7 @@ def build_index(live_data_dir: Path, progress: Optional[dict] = None) -> dict:
 		"creatures": {name: record.to_dict() for name, record in records.items()},
 		"shapes": {shape: [list(entry) for entry in entries] for shape, entries in shape_index.items()},
 		"anim_cache": anim_cache,
+		"anim_sets": creature_ref.build_anim_set_index_from_bytes(blobs["animset_list.packed_sheets"]),
 	}
 
 

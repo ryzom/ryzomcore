@@ -601,6 +601,14 @@ class ObjectEditorApp(
 		self._bind_anim_duration = 0.0
 		self._bind_anim_time = 0.0
 		self._bind_anim_playing = True
+		# Bind preview animation level (see creature_bind.py's _resolve_bind_animation_name()):
+		# "pose" (_bind_mode combo), "set" (anim set + one of its animations)
+		# or "file" (one specific .anim from the search paths).
+		self._bind_anim_level = "pose"
+		self._bind_anim_set = ""
+		self._bind_anim_set_anim = ""  # label key of creature_ref.anim_set_animations(_bind_anim_set)
+		self._bind_anim_file = ""
+		self._bind_anim_file_filter = ""
 		# self._bind_slot_overrides itself (shape-stem-lowercased ->
 		# manually-picked slot, persisted to the active workspace's own
 		# build/bind_slot_overrides.json) is set by _on_active_workspace_changed()

@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-11-30 — ✨ Patina: Bind preview animation levels (Pose / Anim set / .anim) and scene / workspace exports in the bottom bar, Forgery 4.30.0
+
+Bind preview: the animation played on the creature can now be chosen at three levels. Pose is the existing Mode combo
+(`creature_ref.ANIM_MODES`); Anim set is a combo of every set of `animset_list.packed_sheets` plus a combo of the
+animations of the chosen set (`creature_ref.list_anim_sets()`, `anim_set_animations()`, stored under `"anim_sets"` in
+the live data index, which needs one refresh from Settings to be filled); .anim is a filterable combo of the `.anim`
+files found in the search paths. Play/Pause and the duration are unchanged.
+Bottom bar of the right panel: three sections. SHAPE keeps Save / Export / Export as...; FULL SCENE (shown while a
+creature is displayed) exports the assembled creature with the chosen animation to `<workspace>/exports` after a format
+choice (`ExportDialog.quick_export_assembled_creature()`), and replaces the Export PNJ button of the Bind preview;
+FULL WORKSPACE exports the workspace `.bnp` and asks for the output folder (it no longer appears in the SHAPE popups, and
+`quick_export_workspace_bnp()` is removed). Docs updated: `docs/apps/object_editor.md`, `docs/export_dialog.md`,
+`docs/import_dialog.md`.
+
 ## 2026-11-30 — 🐛 Export: skinned exports are now Y-up (no more lying down in Blender), Forgery 4.29.5
 
 A skinned export (the assembled creature, or a skinned shape exported with its skeleton) was written in Ryzom's raw
