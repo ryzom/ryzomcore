@@ -818,16 +818,20 @@ void CMainWindow::createStatusBar()
 	m_ErrorLabel = new QLabel();
 	m_ErrorLabel->setObjectName("errorLabel");
 	m_ErrorLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+	m_ErrorMore = new QLabel();
+	m_ErrorMore->setObjectName("errorMore");
 	m_DismissError = new QToolButton();
+	m_DismissError->setObjectName("dismissError");
 	m_DismissError->setText("Dismiss");
 	m_DismissError->setAutoRaise(true);
-	connect(m_DismissError, &QToolButton::clicked, this, &CMainWindow::clearError);
+	connect(m_DismissError, &QToolButton::clicked, this, &CMainWindow::dismissError);
 	m_LightmapStatus = new QLabel();
 	m_LightmapStatus->setObjectName("lightmapStatus");
 	m_LightmapStatus->hide();
 	statusBar()->addPermanentWidget(m_LightmapStatus);
 	statusBar()->addPermanentWidget(m_ErrorIcon);
 	statusBar()->addPermanentWidget(m_ErrorLabel);
+	statusBar()->addPermanentWidget(m_ErrorMore);
 	statusBar()->addPermanentWidget(m_DismissError);
 	clearError();
 }
@@ -1522,27 +1526,82 @@ void CMainWindow::showHint(const QString &text, int timeout)
 
 void CMainWindow::showError(const QString &text, const QString &shown)
 {
-	m_ErrorText = shown.isEmpty() ? text : shown;
 	nlwarning("Material editor: %s", text.toUtf8().constData());
-	const QString firstLine = m_ErrorText.section('\n', 0, 0);
-	m_ErrorLabel->setText(m_ErrorLabel->fontMetrics().elidedText(firstLine, Qt::ElideRight, 600));
-	m_ErrorLabel->setToolTip(text);
-	m_ErrorIcon->show();
-	m_ErrorLabel->show();
-	m_DismissError->show();
+	const SPendingError error = { shown.isEmpty() ? text : shown, text };
+	// said again: the same message, on top
+	for (int i = m_Errors.size() - 1; i >= 0; --i)
+	{
+		if (m_Errors[i].Shown == error.Shown)
+			m_Errors.removeAt(i);
+	}
+	m_Errors.append(error);
+	while (m_Errors.size() > MaxPendingErrors)
+		m_Errors.removeFirst();
+	showPendingErrors();
+}
+
+void CMainWindow::dismissError()
+{
+	if (!m_Errors.isEmpty())
+		m_Errors.removeLast();
+	showPendingErrors();
 }
 
 void CMainWindow::clearError()
 {
-	m_ErrorText.clear();
-	m_ErrorLabel->clear();
-	m_ErrorLabel->setToolTip(QString());
-	m_ErrorIcon->hide();
-	m_ErrorLabel->hide();
-	m_DismissError->hide();
+	m_Errors.clear();
+	showPendingErrors();
+}
+
+void CMainWindow::showPendingErrors()
+{
+	if (m_Errors.isEmpty())
+	{
+		m_ErrorLabel->clear();
+		m_ErrorLabel->setToolTip(QString());
+		m_ErrorMore->clear();
+		m_ErrorMore->setToolTip(QString());
+		m_ErrorIcon->hide();
+		m_ErrorLabel->hide();
+		m_ErrorMore->hide();
+		m_DismissError->hide();
+		return;
+	}
+	const SPendingError &top = m_Errors.last();
+	m_ErrorLabel->setText(m_ErrorLabel->fontMetrics().elidedText(top.Shown.section('\n', 0, 0), Qt::ElideRight, 600));
+	m_ErrorLabel->setToolTip(top.Text);
+	const int earlier = m_Errors.size() - 1;
+	if (earlier > 0)
+	{
+		// the messages it was shown over, the newest first: each comes back as the one above it is dismissed
+		QStringList lines;
+		for (int i = earlier - 1; i >= 0; --i)
+			lines << m_Errors[i].Shown.section('\n', 0, 0);
+		m_ErrorMore->setText(QString("+%1").arg(earlier));
+		m_ErrorMore->setToolTip(QString("Earlier messages, not dismissed yet (Dismiss shows the one before):\n%1").arg(lines.join("\n")));
+		m_DismissError->setToolTip("Dismiss this message: the one before it is shown again");
+	}
+	else
+	{
+		m_ErrorMore->clear();
+		m_ErrorMore->setToolTip(QString());
+		m_DismissError->setToolTip("Dismiss this message (the log of the editor keeps it)");
+	}
+	m_ErrorIcon->show();
+	m_ErrorLabel->show();
+	m_ErrorMore->setVisible(earlier > 0);
+	m_DismissError->show();
 }
 
 QString CMainWindow::errorText() const
 {
-	return m_ErrorText;
+	return m_Errors.isEmpty() ? QString() : m_Errors.last().Shown;
+}
+
+QStringList CMainWindow::pendingErrors() const
+{
+	QStringList list;
+	for (int i = m_Errors.size() - 1; i >= 0; --i)
+		list << m_Errors[i].Shown;
+	return list;
 }

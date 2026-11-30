@@ -193,6 +193,8 @@ void methodState(CEditorCtrl &ctrl, CCtrlCall &call)
 	r.set("dirty", toJson(dirty));
 	// the texts of the window, as every text of it goes to the caller (windowText)
 	r.set("error", windowJson(ctrl, window->errorText()));
+	// the errors it was shown over, not dismissed yet: each comes back as the one above it is dismissed
+	r.set("earlier_errors", windowJson(ctrl, window->pendingErrors().mid(1)));
 	r.set("status", windowJson(ctrl, window->statusBar()->currentMessage()));
 	r.set("title", windowJson(ctrl, window->windowTitle()));
 	QWidget *modal = CEditorCtrl::modalDialog();
@@ -343,9 +345,11 @@ void registerAppMethods(CEditorCtrl &ctrl)
 	                                   "is laid out. The size is the window's own, so it is saved as the window's geometry when the editor closes.",
 	    CSchema().integer("width", "The width in pixels, 640 to 7680.", 640, 7680, true).integer("height", "The height in pixels, 400 to 4320.", 400, 4320, true), 0, [c](CCtrlCall &call) { methodWindowSize(*c, call); }, [c](CCtrlCall &call) { pollWindowSize(*c, call); });
 	addMethod(ctrl, "app.dismiss_error",
-	    "Clears the error of the status bar, as its Dismiss button does; the log keeps it.", CSchema(), 0, [c](CCtrlCall &call) {
-		    c->window()->clearError();
-		    call.reply(CJsonValue::object().set("error", ""));
+	    "Dismisses the error the status bar shows, as its Dismiss button does: the one it was shown over, not dismissed yet, is shown again (the answer's error); "
+	    "the log keeps them all.",
+	    CSchema(), 0, [c](CCtrlCall &call) {
+		    c->window()->dismissError();
+		    call.reply(CJsonValue::object().set("error", windowJson(*c, c->window()->errorText())).set("earlier_errors", (sint32)qMax(0, c->window()->pendingErrors().size() - 1)));
 	    });
 	addMethod(ctrl, "app.quit",
 	    "Closes the window and ends the editor, as its close button does, when no model has unsaved edits; it refuses with their list otherwise (save them, revert them, "

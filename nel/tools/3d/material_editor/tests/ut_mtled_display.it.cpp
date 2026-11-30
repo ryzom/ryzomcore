@@ -31,6 +31,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QImage>
+#include <QLabel>
 #include <QSettings>
 #include <QToolButton>
 #include <QUndoStack>
@@ -703,6 +704,49 @@ TEST(CUTMtledDisplay, theViewsProblemsReachTheStatusBar)
 	const QString outline("The Direct3D driver cannot draw the selection outline of a view of 800x600 pixels: the selection is not outlined.");
 	emit window.viewport()->viewProblem(outline);
 	EXPECT_EQ(window.errorText(), outline);
+}
+
+/// The view's problem said once, then the load summary of a new scene and the notes of the Save As that made it: none
+/// replaces another; Dismiss steps back through them, the newest first, and the window shows how many wait.
+TEST(CUTMtledDisplay, anErrorShownOverAnotherKeepsItUntilItIsDismissed)
+{
+	CScratchDir scratch;
+	QSettings store(scratch.filePath("settings.ini"), QSettings::IniFormat);
+	CEditorSettings settings(&store);
+	CMainWindow window(&settings, ViewportOpenGl);
+	const QString outline("The Direct3D driver cannot draw the selection outline of a view of 800x600 pixels: the selection is not outlined.");
+	emit window.viewport()->viewProblem(outline);
+	const QString load("door.gltf: 2 textures of the scene's materials are not found.");
+	window.showError(load);
+	const QString notes("door.gltf: Save As glTF of door.max said: WARNING: the node 'Box01' has no material.");
+	window.showError(notes);
+	EXPECT_EQ(window.errorText(), notes);
+	EXPECT_EQ(window.pendingErrors(), QStringList({ notes, load, outline }));
+	QLabel *more = window.findChild<QLabel *>("errorMore");
+	ASSERT_TRUE(more);
+	EXPECT_EQ(more->text().toStdString(), "+2");
+	EXPECT_TRUE(more->toolTip().contains(load) && more->toolTip().contains(outline)) << more->toolTip().toStdString();
+	// the same message again: on top, once
+	window.showError(load);
+	EXPECT_EQ(window.pendingErrors(), QStringList({ load, notes, outline }));
+	// Dismiss: the one it was shown over comes back
+	QToolButton *dismiss = window.findChild<QToolButton *>("dismissError");
+	ASSERT_TRUE(dismiss);
+	dismiss->click();
+	EXPECT_EQ(window.errorText(), notes);
+	dismiss->click();
+	EXPECT_EQ(window.errorText(), outline) << "the view's problem, said once, is still there";
+	EXPECT_TRUE(more->text().isEmpty());
+	dismiss->click();
+	EXPECT_TRUE(window.errorText().isEmpty());
+	EXPECT_TRUE(window.pendingErrors().isEmpty());
+	// at most MaxPendingErrors are kept, the newest
+	for (int i = 0; i < CMainWindow::MaxPendingErrors + 5; ++i)
+		window.showError(QString("message %1").arg(i));
+	EXPECT_EQ(window.pendingErrors().size(), CMainWindow::MaxPendingErrors);
+	EXPECT_EQ(window.errorText(), QString("message %1").arg(CMainWindow::MaxPendingErrors + 4));
+	window.clearError();
+	EXPECT_TRUE(window.pendingErrors().isEmpty());
 }
 
 #ifdef NL_OS_WINDOWS
