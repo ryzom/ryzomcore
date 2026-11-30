@@ -1223,6 +1223,20 @@ std::vector<TNodeId> CDocument::materialList() const
 	};
 	for (TNodeId id : m_TopLevel)
 		add(id);
+	// the others: those no Multi/Sub-Object holds first, each with its sub-materials, so that a sub-material
+	// with a lower id than its Multi/Sub-Object comes after it; then whatever is left (a holder in a loop)
+	std::set<TNodeId> held;
+	for (std::map<TNodeId, CMaterialNode>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+	{
+		if (it->second.kind() == NodeMultiSub)
+			for (const SSubSlot &slot : it->second.subSlots())
+				held.insert(slot.Child);
+	}
+	for (std::map<TNodeId, CMaterialNode>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+	{
+		if (!held.count(it->first))
+			add(it->first);
+	}
 	for (std::map<TNodeId, CMaterialNode>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
 		add(it->first);
 	return list;

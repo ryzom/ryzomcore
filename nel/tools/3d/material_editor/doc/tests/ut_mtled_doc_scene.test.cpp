@@ -407,6 +407,18 @@ void expectConsistentScene(const CDocument &doc)
 	std::set<TNodeId> listed(list.begin(), list.end());
 	EXPECT_EQ(list.size(), listed.size());
 	EXPECT_EQ(doc.nodeIds().size(), list.size());
+	// a material that is not on a node itself comes after a Multi/Sub-Object that holds it (whatever its id)
+	const std::vector<TNodeId> &onNodes = doc.topLevel();
+	for (size_t i = 0; i < list.size(); ++i)
+	{
+		const std::vector<TNodeId> parents = doc.parents(list[i]);
+		if (parents.empty() || std::find(onNodes.begin(), onNodes.end(), list[i]) != onNodes.end())
+			continue;
+		bool after = false;
+		for (TNodeId parent : parents)
+			after = after || std::find(list.begin(), list.begin() + i, parent) != list.begin() + i;
+		EXPECT_TRUE(after) << toUtf8(doc.node(list[i])->name()) << " is listed before every Multi/Sub-Object that holds it";
+	}
 }
 
 class CUTMtledDocSceneMax : public testing::Test
@@ -713,7 +725,7 @@ TEST_F(CUTMtledDocSceneMax, NestedAndSharedSubMaterials)
 	const size_t at = std::find(list.begin(), list.end(), inner) - list.begin();
 	ASSERT_LT(at, list.size());
 	ASSERT_FALSE(doc->node(inner)->subSlots().empty());
-	// its sub-materials are entries (after it, or where they came first), each with its use in it
+	// its sub-materials are entries (after a Multi/Sub-Object that holds them), each with its use in it
 	for (const SSubSlot &slot : doc->node(inner)->subSlots())
 	{
 		EXPECT_TRUE(std::find(list.begin(), list.end(), slot.Child) != list.end());
