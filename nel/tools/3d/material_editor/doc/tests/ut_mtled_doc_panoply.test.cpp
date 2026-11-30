@@ -820,6 +820,36 @@ TEST(CUTMtledDocPanoply, theSessionReadsThePanoplyAgainAtEachLoadAndWithTheWorks
 	EXPECT_NE(session.panoplySettings(), second);
 }
 
+TEST(CUTMtledDocPanoply, aConfigurationNamedWithABackslash)
+{
+	SMappingProject p("mtled_panoply_backslash");
+	p.graphicsFile("stuff/one/actors/a.png");
+	p.graphicsFile("stuff/one/actors/mask/a_user.png");
+	p.workspaceFile("common/chars/sub/c.cfg", oneMask());
+	p.workspaceFile("common/chars/process.py", s_Process);
+	p.workspaceFile("common/chars/directories.py", "MapPanoplySourceDirectories = [ ]\n"
+	                                               "MapPanoplySourceDirectories += [ [ \"sub\\\\c.cfg\", \"sub\\\\c.cfg\", \"stuff/one/actors\", \"stuff/one/actors/mask\" ] ]\n");
+	const SPanoplySettings settings = p.settings();
+	ASSERT_EQ(settings.Entries.size(), 1u);
+#ifdef NL_OS_WINDOWS
+	// a folder on Windows, where the map process runs
+	EXPECT_TRUE(settings.Entries[0]->Usable) << settings.Entries[0]->Reason.toStdString();
+#else
+	// a file of that name elsewhere, which is not there
+	EXPECT_FALSE(settings.Entries[0]->Usable);
+	EXPECT_TRUE(settings.Entries[0]->Reason.contains("does not exist")) << settings.Entries[0]->Reason.toStdString();
+#endif
+	// out of the workspace with backslashes all the same
+	p.workspaceFile("common/chars/directories.py", "MapPanoplySourceDirectories = [ ]\n"
+	                                               "MapPanoplySourceDirectories += [ [ \"..\\\\..\\\\..\\\\c.cfg\", \"c.cfg\", \"stuff/one/actors\", \"stuff/one/actors/mask\" ] ]\n");
+	const SPanoplySettings outside = p.settings();
+	ASSERT_EQ(outside.Entries.size(), 1u);
+	EXPECT_FALSE(outside.Entries[0]->Usable);
+#ifdef NL_OS_WINDOWS
+	EXPECT_TRUE(outside.Entries[0]->Reason.contains("which is not in the workspace folder")) << outside.Entries[0]->Reason.toStdString();
+#endif
+}
+
 TEST(CUTMtledDocPanoply, aSessionInNoProjectHasNoPanoplySettings)
 {
 	NLMTLDOC::CSession session;

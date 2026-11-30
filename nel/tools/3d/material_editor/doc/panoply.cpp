@@ -1299,8 +1299,14 @@ SPanoplySettings readPanoplySettings(const SWorkspace &workspace, const NLPIPELI
 			for (int i = 0; i < 2; ++i)
 			{
 				const QString written2 = written->Parts[i];
-				const QString path = cleanAbsolute(projectFolder + "/" + written2);
-				if (QDir::isAbsolutePath(written2) || written2.contains('\\') || !path.startsWith(workspaceFolder + "/", fileCase()))
+#ifdef NL_OS_WINDOWS
+				// a backslash separates folders on Windows, where the map process opens the file
+				const QString relative = QString(written2).replace('\\', '/');
+#else
+				const QString relative = written2;
+#endif
+				const QString path = cleanAbsolute(projectFolder + "/" + relative);
+				if (QDir::isAbsolutePath(relative) || !path.startsWith(workspaceFolder + "/", fileCase()))
 				{
 					entry->Reason = QString("The panoply of %1 names the configuration file '%2', which is not in the workspace folder: the editor does not read it.").arg(entry->Source, written2);
 					break;

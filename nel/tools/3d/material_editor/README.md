@@ -403,7 +403,8 @@ no edit, nothing in the undo stack, nothing saved in the model.
   say why. The map process lists the folders of every entry first, so an entry of fewer than four strings stops it
   before it builds any panoply of the project; a configuration file that does not exist stops it at that entry, and
   the entries after it are not built either. A panoply that is not built takes no texture (its reason is said for a
-  texture no other panoply takes). A configuration file outside the workspace folder is not read. What the reader of
+  texture no other panoply takes). A configuration file outside the workspace folder is not read; on Windows, where the
+  map process opens it, a backslash in its name separates folders. What the reader of
   `directories.py` does not take is kept: an entry it cannot evaluate (with the strings it could), a change of the list
   it does not follow, a file it does not read to its end make the panoply of that project not known. Its entries then
   take their folders all the same (an earlier panoply of the folder does not stand in), their textures are shown as they
