@@ -318,7 +318,10 @@ void CMainWindow::createActions()
 	m_GridAction->setCheckable(true);
 	m_GridAction->setShortcut(QKeySequence(Qt::Key_G));
 	m_GridAction->setToolTip("The grid in the plane z = 0 (G in the view)");
-	connect(m_GridAction, &QAction::triggered, this, [this](bool on) {
+	// the state of the action is the option: a click, a key, setChecked (the endpoint, a test) all show or hide the grid
+	connect(m_GridAction, &QAction::toggled, this, [this](bool on) {
+		if (on == m_ViewportOptions.Grid)
+			return;
 		SViewportOptions options = m_ViewportOptions;
 		options.Grid = on;
 		applyViewportOptions(options);

@@ -202,7 +202,12 @@ What each kind of file allows:
   `viewport/grid`): lines in the plane z = 0 drawn after the opaque part of the scene with the depth
   test and before its transparent part, so that a surface that blends and writes no depth is drawn over
   the lines behind it; the step a power of ten giving 10 to 100 cells across the scene, every tenth line
-  and the axes brighter (`CViewportCore::gridLayout`); the picking pass does not draw it.
+  and the axes brighter (`CViewportCore::gridLayout`), the lines lighter than a dark background and
+  darker than a light one (`gridColours`), fading into the background from the scene's radius to the end
+  of the grid, one and a half radius from the centre (`gridFade`); the far plane reaches the far corners
+  of the grid wherever the scene stands; one draw of a vertex buffer for all the lines; the picking pass
+  does not draw it. The action is the option: a click, the key, the endpoint and the settings all go
+  through its checked state.
 - A click selects the node under the cursor and makes the sub-material of the face current (Ctrl adds or
   removes the node); a material of the Materials panel dragged over the view highlights the node under the
   cursor and says in the status bar whether it takes it (`CSessionController::viewDropAt`, one pick frame

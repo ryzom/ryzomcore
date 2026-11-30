@@ -296,34 +296,106 @@ void CViewportCore::gridLayout(float &step, NLMISC::CVector &centre, float &half
 	lines = (uint)(halfExtent / step + 0.5f) * 2 + 1;
 }
 
-void CViewportCore::drawGrid()
+void CViewportCore::gridColours(const NLMISC::CRGBA &background, NLMISC::CRGBA &minor, NLMISC::CRGBA &major, NLMISC::CRGBA &axis)
 {
-	if (m_GridMaterial.empty())
-		return;
+	// lighter than a dark background, darker than a light one, by steps a line of one pixel shows with
+	const bool dark = (299 * background.R + 587 * background.G + 114 * background.B) < 128 * 1000;
+	const auto shifted = [&background, dark](int amount) {
+		const int signedAmount = dark ? amount : -amount;
+		return NLMISC::CRGBA((uint8)std::clamp((int)background.R + signedAmount, 0, 255), (uint8)std::clamp((int)background.G + signedAmount, 0, 255),
+		    (uint8)std::clamp((int)background.B + signedAmount, 0, 255));
+	};
+	minor = shifted(30);
+	major = shifted(62);
+	axis = shifted(105);
+}
+
+float CViewportCore::gridFade(float distance) const
+{
 	float step, half;
 	NLMISC::CVector centre;
 	uint lines;
 	gridLayout(step, centre, half, lines);
+	const float inner = std::min(m_SceneRadius, half * 0.9f);
+	const float t = std::clamp((distance - inner) / std::max(half - inner, 0.0001f), 0.f, 1.f);
+	return t * t * (3.f - 2.f * t);
+}
+
+void CViewportCore::buildGrid()
+{
+	float step, half;
+	NLMISC::CVector centre;
+	uint lines;
+	gridLayout(step, centre, half, lines);
+	if (m_GridSegments != 0 && step == m_GridStep && half == m_GridHalf && centre == m_GridCentre && m_SceneRadius == m_GridRadius
+	    && m_Options.Background == m_GridBackground)
+		return;
+	m_GridStep = step;
+	m_GridHalf = half;
+	m_GridCentre = centre;
+	m_GridRadius = m_SceneRadius;
+	m_GridBackground = m_Options.Background;
+	NLMISC::CRGBA minor, major, axis;
+	gridColours(m_Options.Background, minor, major, axis);
+	// each line a segment per step, its points faded into the background by their distance from the centre
+	const sint first = -(sint)(lines / 2);
+	const uint points = lines;
+	m_GridVertices.setVertexFormat(NL3D::CVertexBuffer::PositionFlag | NL3D::CVertexBuffer::PrimaryColorFlag);
+	m_GridVertices.setName("CViewportCore::m_GridVertices");
+	m_GridVertices.setNumVertices(2 * lines * points);
+	// at most 151 lines each way (fewer than 75 steps on each side): 45602 points, 16 bit indices
+	m_GridIndices.setFormat(NL3D::CIndexBuffer::Indices16);
+	m_GridSegments = 2 * lines * (points - 1);
+	m_GridIndices.setNumIndexes(2 * m_GridSegments);
+	NL3D::CVertexBufferReadWrite vertices;
+	m_GridVertices.lock(vertices);
+	NL3D::CIndexBufferReadWrite indices;
+	m_GridIndices.lock(indices);
+	uint32 vertex = 0, segment = 0;
+	for (uint direction = 0; direction < 2; ++direction)
+	{
+		for (sint i = first; i <= -first; ++i)
+		{
+			// the line at i steps from the centre, along y (direction 0) or along x (direction 1)
+			const float offset = (direction == 0 ? centre.x : centre.y) + (float)i * step;
+			const sint64 index = (sint64)floorf(offset / step + 0.5f);
+			const NLMISC::CRGBA colour = index == 0 ? axis : (index % 10 == 0 ? major : minor);
+			for (sint j = first; j <= -first; ++j)
+			{
+				const float along = (direction == 0 ? centre.y : centre.x) + (float)j * step;
+				const NLMISC::CVector point = direction == 0 ? NLMISC::CVector(offset, along, 0.f) : NLMISC::CVector(along, offset, 0.f);
+				const float fade = gridFade((point - centre).norm());
+				NLMISC::CRGBA shown;
+				shown.blendFromui(colour, m_Options.Background, (uint)(fade * 256.f));
+				shown.A = 255;
+				vertices.setVertexCoord(vertex, point);
+				vertices.setColor(vertex, shown);
+				if (j != first)
+				{
+					indices.setLine(2 * segment, vertex - 1, vertex);
+					++segment;
+				}
+				++vertex;
+			}
+		}
+	}
+}
+
+void CViewportCore::drawGrid()
+{
+	if (m_GridMaterial.empty())
+		return;
+	buildGrid();
+	if (m_GridSegments == 0)
+		return;
 	NL3D::UCamera camera = m_Scene->getCam();
 	m_Driver->setMatrixMode3D(camera);
 	m_Driver->setModelMatrix(NLMISC::CMatrix::Identity);
-	const NLMISC::CRGBA minor(64, 66, 72), major(100, 102, 110), axis(150, 152, 160);
-	const sint first = -(sint)(lines / 2);
-	for (sint i = first; i <= -first; ++i)
-	{
-		const float x = centre.x + (float)i * step, y = centre.y + (float)i * step;
-		const sint64 nx = (sint64)floorf(x / step + 0.5f), ny = (sint64)floorf(y / step + 0.5f);
-		NLMISC::CLineColor along;
-		along.V0 = NLMISC::CVector(x, centre.y - half, 0.f);
-		along.V1 = NLMISC::CVector(x, centre.y + half, 0.f);
-		along.Color0 = along.Color1 = nx == 0 ? axis : (nx % 10 == 0 ? major : minor);
-		m_Driver->drawLine(along, m_GridMaterial);
-		NLMISC::CLineColor across;
-		across.V0 = NLMISC::CVector(centre.x - half, y, 0.f);
-		across.V1 = NLMISC::CVector(centre.x + half, y, 0.f);
-		across.Color0 = across.Color1 = ny == 0 ? axis : (ny % 10 == 0 ? major : minor);
-		m_Driver->drawLine(across, m_GridMaterial);
-	}
+	// one draw for the whole grid (the driver of the scene, with the matrices set above)
+	NL3D::IDriver *driver = static_cast<NL3D::CDriverUser *>(m_Driver)->getDriver();
+	driver->activeVertexBuffer(m_GridVertices);
+	driver->activeIndexBuffer(m_GridIndices);
+	driver->renderLines(*m_GridMaterial.getObjectPtr(), 0, m_GridSegments);
 }
 
 uint CViewportCore::lightmapsPerMaterial() const
@@ -515,7 +587,21 @@ void CViewportCore::updateFrustum()
 	nearPlane = std::max(nearPlane, m_Navigation.targetDistance() * 0.01f);
 	nearPlane = std::max(nearPlane, m_SceneRadius * 0.0005f);
 	nearPlane = std::max(nearPlane, 0.0001f);
-	const float farPlane = std::max((distance + m_SceneRadius) * 2.f, nearPlane * 100.f);
+	float farPlane = std::max((distance + m_SceneRadius) * 2.f, nearPlane * 100.f);
+	if (m_Options.Grid)
+	{
+		// the far corners of the grid, which lies in the plane z = 0 wherever the scene stands
+		float step, half;
+		NLMISC::CVector centre;
+		uint lines;
+		gridLayout(step, centre, half, lines);
+		const NLMISC::CVector eye = m_Navigation.getViewMatrix().getPos();
+		for (int corner = 0; corner < 4; ++corner)
+		{
+			const NLMISC::CVector point(centre.x + ((corner & 1) ? half : -half), centre.y + ((corner & 2) ? half : -half), 0.f);
+			farPlane = std::max(farPlane, (point - eye).norm() * 1.05f);
+		}
+	}
 	m_Frustum.initPerspective(horizontalFov, aspect, nearPlane, farPlane);
 	m_Navigation.setFrustrum(m_Frustum);
 }
