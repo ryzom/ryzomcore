@@ -105,8 +105,9 @@ public:
 	/// Save As glTF to target (absolute): refused for a .max scene with unsaved edits (save it first), a scene whose
 	/// files changed on disk (reload it first), an existing target without overwrite, the open file itself, a target the
 	/// editor would not open (in no project, outside the project the command line states), a read-only target, a
-	/// sidecar beside the target. byEndpoint: no question ever (edits made while the .max file was converted keep the
-	/// scene; saveAsNotOpened says why).
+	/// sidecar beside the target. A .max file is converted from a copy taken at the start; at the end, edits made meanwhile
+	/// and a file saved (or written by another program) meanwhile are asked about before the glTF opens. byEndpoint: no
+	/// question ever (the scene stays; saveAsNotOpened says why).
 	TStart saveAsGltf(const QString &target, bool overwrite, QString &error, bool byEndpoint = false);
 	/// Why the glTF of the last Save As was written and not opened; empty when it opened.
 	const QString &saveAsNotOpened() const { return m_SaveAsNotOpened; }
@@ -185,9 +186,10 @@ private:
 	/// The end of a Save As of a .max file: the converter's glTF named as the target, put in place, opened.
 	void finishSaveAs();
 	/// The new glTF in place of the scene (askAboutEdits: edits made meanwhile are asked about, else dropped: they are in
-	/// the copy); the status bar says what to know.
-	bool openSaved(const QString &target, const QString &source, const QStringList &written, const QStringList &notes, bool askAboutEdits, bool byEndpoint,
-	    QString &error);
+	/// the copy; sourceChanged: the file is no longer the version that was converted, which is asked about the same way);
+	/// the status bar says what to know.
+	bool openSaved(const QString &target, const QString &source, const QStringList &written, const QStringList &notes, bool askAboutEdits, bool sourceChanged,
+	    bool byEndpoint, QString &error);
 	void showResult();
 	/// The message of a Save As once its glTF is shown.
 	void onSceneChanged();
@@ -218,6 +220,8 @@ private:
 	QString m_SaveAsNotOpened;
 	QStringList m_SaveAsNotes;
 	bool m_SaveAsByEndpoint = false;
+	/// The version (size and time) of the .max file a Save As converts, taken before its copy.
+	QString m_SourceStamp;
 	QStringList m_Leftovers;
 	/// The export facts of the shown scene, for the state of the commands: the file's version they were read from
 	/// (path, size, time).
