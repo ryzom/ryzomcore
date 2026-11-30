@@ -118,6 +118,16 @@ public:
 			break;
 		}
 
+		// its files are named after the node (the name read from the scene file): a name that cannot name a file in
+		// its output folder is the receiver's error, and nothing of it is written
+		std::string unusable;
+		if (!SLMWRITER::usableReceiverNames(recv, result, Scene->ProjectName, Log, unusable))
+		{
+			fprintf(stderr, "ERROR: receiver '%s': %s: rename the node\n", recv.NodeName.c_str(), unusable.c_str());
+			++Failed;
+			return;
+		}
+
 		bool lit = result.Status == CMeshLightmapper::StatusLit;
 		TTicks t0 = CTime::getPerformanceTime();
 		try

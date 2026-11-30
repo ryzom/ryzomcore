@@ -67,6 +67,7 @@
 #include <nel/misc/types_nl.h>
 #include <nel/misc/file.h>
 #include <nel/misc/mem_stream.h>
+#include <nel/misc/path.h>
 #include <nel/misc/vector.h>
 #include <nel/misc/matrix.h>
 #include <nel/misc/aabbox.h>
@@ -833,6 +834,14 @@ int main(int argc, char **argv)
 	int written = 0;
 	for (size_t i = 0; i < files.size(); ++i)
 	{
+		// the file is named after the instance group: a name that cannot name a file in the output folder is an error
+		std::string unusable;
+		if (!NLMISC::CFile::isUsableFileName(files[i].first + ".cmb", &unusable))
+		{
+			std::cerr << "ERROR: instance group '" << files[i].first << "': its name cannot name its collision file (" << unusable << "): rename it on its nodes\n";
+			hadError = true;
+			continue;
+		}
 		std::string outPath = outputDir + "/" + files[i].first + ".cmb";
 		NLMISC::COFile file;
 		if (!file.open(outPath)) { std::cerr << "ERROR: cannot open output " << outPath << "\n"; hadError = true; continue; }

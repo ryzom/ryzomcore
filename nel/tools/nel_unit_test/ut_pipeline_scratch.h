@@ -37,6 +37,10 @@
 #include <string>
 #include <vector>
 
+#ifndef NL_OS_WINDOWS
+#include <sys/wait.h>
+#endif
+
 #ifndef NEL_UNIT_SCRATCH
 #error NEL_UNIT_SCRATCH must name a scratch directory under the build tree
 #endif
@@ -118,6 +122,30 @@ public:
 private:
 	std::string m_Dir;
 };
+
+/// Runs a program (the path of a tool) with arguments as one command line; returns its exit code, output receives
+/// what it wrote (stdout and stderr).
+inline int runProgram(const std::string &program, const std::string &arguments, std::string &output)
+{
+#ifdef NL_OS_WINDOWS
+	const std::string command = "\"\"" + program + "\" " + arguments + " 2>&1\"";
+	FILE *child = _popen(command.c_str(), "r");
+#else
+	const std::string command = "'" + program + "' " + arguments + " 2>&1";
+	FILE *child = popen(command.c_str(), "r");
+#endif
+	if (!child)
+		return -1;
+	char buffer[512];
+	while (fgets(buffer, sizeof(buffer), child))
+		output += buffer;
+#ifdef NL_OS_WINDOWS
+	return _pclose(child);
+#else
+	const int status = pclose(child);
+	return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+#endif
+}
 
 } /* namespace NLUTPIPELINE */
 

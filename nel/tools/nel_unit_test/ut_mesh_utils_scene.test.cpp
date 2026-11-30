@@ -57,6 +57,7 @@
 #include <windows.h>
 #endif
 
+#include "../3d/mesh_utils/gltf_nel_scene.h"
 #include "../3d/mesh_utils/mesh_utils.h"
 #include "../3d/mesh_utils/scene_context.h"
 #include "../3d/nel_gltf/gltf_material.h"
@@ -513,9 +514,17 @@ TEST_F(CUTMeshUtilsScene, ANodeThatGivesNoShapeFailsTheExport)
 	EXPECT_TRUE(usableFileName("Box01 .shape", why));
 	EXPECT_TRUE(usableFileName("console.shape", why));
 	EXPECT_TRUE(usableFileName("com10.shape", why));
-	const char *bad[] = { "a/b.shape", "a\\b.shape", "a|b.shape", "a\x01.shape", "nul.shape", "LPT3.shape", "com0.shape", "aux .shape", "\xC3.shape", "" };
+	// dots, spaces and letters of any language are names like any other (the rule every tool uses)
+	const char *good[] = { "Tour d'\xC3\xA9t\xC3\xA9.v2.shape", "a..b.shape", "..shape", "\xE5\xA1\x94.ig", "fy_acc_planche_a_1.shape" };
+	for (size_t i = 0; i < sizeof(good) / sizeof(good[0]); ++i)
+		EXPECT_TRUE(NLMISC::CFile::isUsableFileName(good[i])) << good[i];
+	const char *bad[] = { "a/b.shape", "a\\b.shape", "a|b.shape", "a\x01.shape", "nul.shape", "LPT3.shape", "com0.shape", "aux .shape", "\xC3.shape", "",
+		"..\\..\\esc_p1.shape", "c:esc.shape", "com\xC2\xB9.shape", "\xC0\xAF.shape", "\xED\xA0\x80.shape" };
 	for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i)
+	{
 		EXPECT_FALSE(usableFileName(bad[i], why)) << bad[i];
+		EXPECT_FALSE(NLMISC::CFile::isUsableFileName(bad[i])) << bad[i];
+	}
 	EXPECT_EQ("a\\x01b", printableName(std::string("a\x01") + "b"));
 	EXPECT_EQ("\\xC3x", printableName("\xC3x"));
 }
@@ -1382,6 +1391,47 @@ TEST_F(CUTMeshUtilsScene, FileOfTheMaxConverterThroughTheAssimpImport)
 	EXPECT_TRUE(scene.messages().empty()) << scene.messages()[0];
 	EXPECT_EQ(MeshUtilsSourceModelFile, scene.materials()[0].Source);
 	EXPECT_EQ(materialBytes(unlitMaterial()), materialBytes(shapeMaterial(scene, "N0")));
+}
+
+TEST_F(CUTMeshUtilsScene, TheExactRouteRefusesNamesThatCannotNameAFile)
+{
+	// A file of the converter whose names would put files into other folders, beside names that are fine
+	const std::string blob = "\"data\":\"4e454c00\"";
+	const std::string json = "{\"asset\":{\"version\":\"2.0\",\"extras\":{\"nel_source\":\"a.max\",\"nel_igs\":[{\"name\":\"..\\\\..\\\\escape_ig\","
+	    + blob + "},{\"name\":\"Tour d'\xC3\xA9t\xC3\xA9.v2\"," + blob + "}],\"nel_anim\":{\"name\":\"nul\"," + blob
+	    + "},\"nel_vegets\":[{\"name\":\"a/escape_veget\"," + blob + "}],\"nel_swt\":{\"name\":\"c:escape\"," + blob
+	    + "},\"nel_zones\":[{\"name\":\"zones/../../escape.zone\"," + blob + "},{\"name\":\"other/escape.zone\"," + blob
+	    + "},{\"name\":\"zones/fine.zone\"," + blob + "}]}},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
+	    + "\"nodes\":[{\"name\":\"Box\",\"extras\":{\"nel_shape\":true,\"nel_shape_name\":\"../../escape_shape\"}}]}";
+	m_Scratch.write("conv/a.gltf", json);
+	CMeshUtilsSettings settings;
+	settings.SourceFilePath = m_Scratch.dir() + "conv/a.gltf";
+	settings.DestinationDirectoryPath = m_Scratch.mkdir("out/x/shape");
+	testing::internal::CaptureStderr();
+	const int ret = exportNelGltfScene(settings);
+	const std::string err = testing::internal::GetCapturedStderr();
+	EXPECT_EQ(EXIT_FAILURE, ret) << err;
+	const char *expected[] = { "ERROR: node 'Box': its shape name '../../escape_shape' cannot name its shape file, as it holds '/'",
+		"ERROR: instance group '..\\..\\escape_ig': its name cannot name its file, as it holds '\\'",
+		"ERROR: animation 'nul': its name cannot name its file, as it is the name of a device on Windows",
+		"ERROR: nel_vegets 'a/escape_veget': its name cannot name its file, as it holds '/'",
+		"ERROR: nel_swt 'c:escape': its name cannot name its file, as it holds ':'",
+		"ERROR: zone 'zones/../../escape.zone': its name cannot name its file, as it holds '/'",
+		"ERROR: zone 'other/escape.zone': it is neither zones/<name>.zone nor zoneligos/<name>.ligozone" };
+	for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); ++i)
+		EXPECT_NE(std::string::npos, err.find(expected[i])) << expected[i] << "\n"
+		                                                    << err;
+
+	// the names that are fine are written, nothing of the others anywhere
+	EXPECT_TRUE(NLMISC::CFile::fileExists(settings.DestinationDirectoryPath + "Tour d'\xC3\xA9t\xC3\xA9.v2.ig"));
+	EXPECT_TRUE(NLMISC::CFile::fileExists(settings.DestinationDirectoryPath + "zones/fine.zone"));
+	std::vector<std::string> files;
+	NLMISC::CPath::getPathContent(m_Scratch.dir(), true, false, true, files, nullptr, true);
+	for (size_t i = 0; i < files.size(); ++i)
+	{
+		EXPECT_EQ(std::string::npos, NLMISC::CFile::getFilename(files[i]).find("escape")) << files[i];
+		EXPECT_NE("nul.anim", NLMISC::CFile::getFilename(files[i])) << files[i];
+	}
 }
 
 TEST_F(CUTMeshUtilsScene, AFolderWithAGltfAndAnObjModelOfOneName)

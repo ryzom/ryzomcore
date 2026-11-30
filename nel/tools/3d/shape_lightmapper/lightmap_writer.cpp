@@ -87,6 +87,31 @@ static void appendLightmapLog(COFile &outputLog, const char *lightmapName, const
 }
 
 // ---------------------------------------------------------------------------------------------
+bool usableReceiverNames(const CLightmapReceiver &recv, const CMeshLightmapper::CReceiverResult &result,
+    const std::string &projectName, bool log, std::string &error)
+{
+	std::vector<std::string> files;
+	files.push_back(NLMISC::toLowerAscii(recv.NodeName) + ".shape");
+	if (result.Status == CMeshLightmapper::StatusLit)
+	{
+		for (uint l = 0; l < result.Layers.size(); ++l)
+			files.push_back(result.Layers[l].TextureName);
+		if (log)
+			files.push_back(projectName + "_" + result.NodeName + ".txt");
+	}
+	for (uint i = 0; i < files.size(); ++i)
+	{
+		std::string why;
+		if (!CFile::isUsableFileName(files[i], &why))
+		{
+			error = toString("the file '%s' cannot be named after it, as %s", files[i].c_str(), why.c_str());
+			return false;
+		}
+	}
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------
 void writeLightmapFiles(const CMeshLightmapper::CReceiverResult &result, const std::string &lightmapDir,
     const std::string &projectName, bool log)
 {

@@ -41,6 +41,13 @@ class IShape;
 
 namespace SLMWRITER {
 
+/** Whether the files of a receiver can be named after its names: its shape (the node name), its lightmaps (the
+ *	texture names of the result) and, with log, its light list log (<project>_<node>.txt). False with the reason
+ *	(the file and why) when one of them cannot name a file in its folder (NLMISC::CFile::isUsableFileName).
+ */
+bool usableReceiverNames(const NL3D::CLightmapReceiver &receiver, const NL3D::CMeshLightmapper::CReceiverResult &result,
+    const std::string &projectName, bool log, std::string &error);
+
 /** Writes the lightmap textures of a lit receiver into lightmapDir as the export did: when the
  *	first layer is kept, the files <prefix>_<node>_0..255.tga of an earlier run are removed
  *	first; every kept layer is written as a 32-bit TGA. With log, the light list log

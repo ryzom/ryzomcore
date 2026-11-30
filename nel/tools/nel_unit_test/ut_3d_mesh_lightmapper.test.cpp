@@ -861,6 +861,42 @@ TEST_F(CUTLightmapper, InMemoryResultsWriteTheToolsFiles)
 	}
 }
 
+namespace {
+
+/// The tool's exit code and what it wrote (stdout and stderr).
+int runTool(const std::string &arguments, std::string &output)
+{
+	return NLUTPIPELINE::runProgram(SLM_TOOL, arguments, output);
+}
+
+}
+
+TEST_F(CUTLightmapper, TheToolWritesNothingForANameThatCannotNameAFile)
+{
+	// A receiver whose name would put its shape, its lightmaps and its log into other folders
+	CLightmapScene scene = makeRoom();
+	ASSERT_EQ(std::string("wall_x"), scene.Receivers[1].NodeName);
+	scene.Receivers[1].NodeName = "..\\../wall_x";
+	scene.Receivers[1].Geoms[0].NodeName = scene.Receivers[1].NodeName;
+	const std::string scenePath = m_Scratch->dir() + "room.lmscene";
+	scene.save(scenePath);
+	const std::string shapes = m_Scratch->mkdir("a/b/shapes");
+	const std::string lightmaps = m_Scratch->mkdir("a/b/lightmaps");
+	std::string output;
+	const int code = runTool("--lightmap-log --lightmaps \"" + lightmaps + "\" --texture-path \"" + m_TextureDir + "\" \"" + scenePath + "\" \"" + shapes + "\"", output);
+	EXPECT_EQ(1, code) << output;
+	EXPECT_NE(std::string::npos, output.find("ERROR: receiver '..\\../wall_x': ")) << output;
+	EXPECT_NE(std::string::npos, output.find("rename the node")) << output;
+
+	// the others are written, nothing of the refused one anywhere
+	EXPECT_TRUE(CFile::fileExists(shapes + "floor.shape"));
+	EXPECT_TRUE(CFile::fileExists(shapes + "wall_y.shape"));
+	std::vector<std::string> files;
+	CPath::getPathContent(m_Scratch->dir(), true, false, true, files, nullptr, true);
+	for (size_t i = 0; i < files.size(); ++i)
+		EXPECT_EQ(std::string::npos, CFile::getFilename(files[i]).find("wall_x")) << files[i];
+}
+
 TEST_F(CUTLightmapper, UnpreparedOrUnknownReceiverFails)
 {
 	CLightmapScene copy = makeRoom();
