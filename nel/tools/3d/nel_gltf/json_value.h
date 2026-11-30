@@ -111,8 +111,21 @@ public:
 	// object or array is {} or []. Lines end with '\n'; there is none after the last one.
 	void writePretty(std::string &out, const std::string &indent = "  ") const;
 
-	// Strict-enough parser for glTF JSON. Returns false on malformed input; *this becomes the
-	// root value on success.
+	/// The deepest nesting of arrays and objects parse takes (the root value is at depth 0).
+	enum
+	{
+		MaxDepth = 128
+	};
+
+	/** Parser strict to RFC 8259, so that a text it accepts is one the glTF patcher
+	 *	(gltf_json_patch.h) reads and saves alike: no unescaped control character in a string, a
+	 *	string valid UTF-8 (no overlong form, no encoded surrogate, nothing past U+10FFFF), a \u
+	 *	escape of a surrogate only as the pair of one character, numbers that fit a finite double,
+	 *	no nesting deeper than MaxDepth, no UTF-8 byte order mark before the value (refused, as the
+	 *	patcher and the importer refuse it), nothing but white space after it. Returns false on
+	 *	anything else, with the reason and the place (line, column and byte) in err, and *this
+	 *	empty; *this becomes the root value on success.
+	 */
 	bool parse(const std::string &in, std::string *err = nullptr);
 
 	void clear();
@@ -145,8 +158,23 @@ std::string formatJsonDouble(double v);
 // Reads one JSON number at p (the strict JSON grammar, no leading '+' or zeros, digits after a '.'
 // and in an exponent) and moves p past it. A number without fraction or exponent that fits in 64
 // bits is an integer (isInt, intValue), any other a double (doubleValue). The result does not
-// depend on the numeric locale of the process. False with the reason in err on a malformed number.
+// depend on the numeric locale of the process. False with the reason in err on a malformed number,
+// and on one that does not fit a finite double (1e999).
 bool parseJsonNumber(const char *&p, const char *end, bool &isInt, sint64 &intValue, double &doubleValue, std::string *err);
+
+// Reads one JSON string at p (its '"'), the rules of CJsonValue::parse, and moves p past it; the
+// decoded text in out when given. False with the reason in err, p at the place of the fault.
+bool parseJsonString(const char *&p, const char *end, std::string *out, std::string *err);
+
+// Reads one UTF-8 character at p (as parseJsonString takes it) and moves p past it. False on bytes
+// that are not one, p unmoved.
+bool decodeUtf8(const char *&p, const char *end, uint32 &cp);
+
+// Whether a text is valid UTF-8 (decodeUtf8 over all of it).
+bool isValidUtf8(const std::string &text);
+
+// "line L, column C (byte B)" of a place of a text, from 1 (bytes from 0), for messages.
+std::string jsonPlaceOf(const char *begin, const char *pos);
 
 } /* namespace NLGLTF */
 

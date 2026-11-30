@@ -611,7 +611,7 @@ TEST(NelMaterialJson, MalformedNumbersAreRefused)
 	CJsonValue v;
 	std::string err;
 	ASSERT_FALSE(v.parse("[1, 2.5e, 3]", &err));
-	EXPECT_EQ(err, "bad number '2.5e'");
+	EXPECT_EQ(err, "bad number '2.5e' at line 1, column 5 (byte 4)");
 }
 
 TEST(NelMaterialJson, NumbersDoNotFollowTheNumericLocale)

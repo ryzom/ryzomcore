@@ -194,8 +194,17 @@ bool parseJsonNumber(const char *&p, const char *end, bool &isInt, sint64 &intVa
 	const double value = strtod(digits.c_str(), &stop);
 	if (stop != digits.c_str() + digits.size())
 	{
+		p = start;
 		if (err)
 			*err = "number '" + std::string(start, q) + "' not read";
+		return false;
+	}
+	// an infinity (whose difference with itself is NaN) is no JSON number, and none could be written back
+	if (value - value != 0.0)
+	{
+		p = start;
+		if (err)
+			*err = "the number '" + std::string(start, q) + "' does not fit a finite double";
 		return false;
 	}
 	isInt = false;
@@ -476,136 +485,320 @@ static void skipWs(const char *&p, const char *end)
 		++p;
 }
 
-static bool parseString(const char *&p, const char *end, std::string &out, std::string *err)
+std::string jsonPlaceOf(const char *begin, const char *pos)
+{
+	unsigned int line = 1;
+	const char *lineStart = begin;
+	for (const char *q = begin; q < pos; ++q)
+	{
+		if (*q == '\n')
+		{
+			++line;
+			lineStart = q + 1;
+		}
+	}
+	char buf[96];
+	snprintf(buf, sizeof(buf), "line %u, column %u (byte %u)", line, (unsigned int)(pos - lineStart + 1), (unsigned int)(pos - begin));
+	return buf;
+}
+
+bool decodeUtf8(const char *&p, const char *end, uint32 &cp)
+{
+	if (p >= end)
+		return false;
+	const unsigned char c = (unsigned char)*p;
+	uint32 length;
+	uint32 min;
+	if (c < 0x80)
+	{
+		cp = c;
+		++p;
+		return true;
+	}
+	if ((c & 0xE0) == 0xC0)
+	{
+		length = 2;
+		min = 0x80;
+		cp = c & 0x1F;
+	}
+	else if ((c & 0xF0) == 0xE0)
+	{
+		length = 3;
+		min = 0x800;
+		cp = c & 0x0F;
+	}
+	else if ((c & 0xF8) == 0xF0)
+	{
+		length = 4;
+		min = 0x10000;
+		cp = c & 0x07;
+	}
+	else
+	{
+		return false;
+	}
+	if ((size_t)(end - p) < length)
+		return false;
+	for (uint32 k = 1; k < length; ++k)
+	{
+		const unsigned char t = (unsigned char)p[k];
+		if ((t & 0xC0) != 0x80)
+			return false;
+		cp = (cp << 6) | (t & 0x3F);
+	}
+	// no overlong form, no surrogate, nothing past the last code point
+	if (cp < min || (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF)
+		return false;
+	p += length;
+	return true;
+}
+
+bool isValidUtf8(const std::string &text)
+{
+	const char *p = text.c_str();
+	const char *end = p + text.size();
+	while (p < end)
+	{
+		uint32 cp;
+		if (!decodeUtf8(p, end, cp))
+			return false;
+	}
+	return true;
+}
+
+static void appendUtf8(std::string &out, uint32 cp)
+{
+	if (cp < 0x80)
+	{
+		out += (char)cp;
+	}
+	else if (cp < 0x800)
+	{
+		out += (char)(0xC0 | (cp >> 6));
+		out += (char)(0x80 | (cp & 0x3F));
+	}
+	else if (cp < 0x10000)
+	{
+		out += (char)(0xE0 | (cp >> 12));
+		out += (char)(0x80 | ((cp >> 6) & 0x3F));
+		out += (char)(0x80 | (cp & 0x3F));
+	}
+	else
+	{
+		out += (char)(0xF0 | (cp >> 18));
+		out += (char)(0x80 | ((cp >> 12) & 0x3F));
+		out += (char)(0x80 | ((cp >> 6) & 0x3F));
+		out += (char)(0x80 | (cp & 0x3F));
+	}
+}
+
+static bool hex4(const char *p, const char *end, uint32 &out)
+{
+	if (end - p < 4)
+		return false;
+	out = 0;
+	for (int k = 0; k < 4; ++k)
+	{
+		const char h = p[k];
+		out <<= 4;
+		if (h >= '0' && h <= '9')
+			out |= (uint32)(h - '0');
+		else if (h >= 'a' && h <= 'f')
+			out |= (uint32)(h - 'a' + 10);
+		else if (h >= 'A' && h <= 'F')
+			out |= (uint32)(h - 'A' + 10);
+		else
+			return false;
+	}
+	return true;
+}
+
+bool parseJsonString(const char *&p, const char *end, std::string *out, std::string *err)
 {
 	if (p >= end || *p != '"')
 	{
-		if (err) *err = "expected string";
+		if (err)
+			*err = "a string was expected";
 		return false;
 	}
-	++p;
-	out.clear();
-	while (p < end)
+	const char *start = p;
+	const char *q = p + 1;
+	if (out)
+		out->clear();
+	while (q < end)
 	{
-		char c = *p++;
-		if (c == '"') return true;
-		if (c == '\\')
+		const unsigned char c = (unsigned char)*q;
+		if (c == '"')
 		{
-			if (p >= end) break;
-			char e = *p++;
-			switch (e)
+			p = q + 1;
+			return true;
+		}
+		if (c < 0x20)
+		{
+			p = q;
+			if (err)
+				*err = "a control character stands unescaped in a string";
+			return false;
+		}
+		if (c >= 0x80)
+		{
+			const char *s = q;
+			uint32 cp;
+			if (!decodeUtf8(q, end, cp))
 			{
-			case '"': out += '"'; break;
-			case '\\': out += '\\'; break;
-			case '/': out += '/'; break;
-			case 'b': out += '\b'; break;
-			case 'f': out += '\f'; break;
-			case 'n': out += '\n'; break;
-			case 'r': out += '\r'; break;
-			case 't': out += '\t'; break;
-			case 'u':
-			{
-				if (end - p < 4) { if (err) *err = "bad \\u escape"; return false; }
-				unsigned int cp = 0;
-				for (int k = 0; k < 4; ++k)
-				{
-					char h = *p++;
-					cp <<= 4;
-					if (h >= '0' && h <= '9') cp |= (unsigned)(h - '0');
-					else if (h >= 'a' && h <= 'f') cp |= (unsigned)(h - 'a' + 10);
-					else if (h >= 'A' && h <= 'F') cp |= (unsigned)(h - 'A' + 10);
-					else { if (err) *err = "bad \\u escape"; return false; }
-				}
-				// surrogate pair
-				if (cp >= 0xD800 && cp <= 0xDBFF && end - p >= 6 && p[0] == '\\' && p[1] == 'u')
-				{
-					unsigned int lo = 0;
-					const char *q = p + 2;
-					bool ok = true;
-					for (int k = 0; k < 4; ++k)
-					{
-						char h = q[k];
-						lo <<= 4;
-						if (h >= '0' && h <= '9') lo |= (unsigned)(h - '0');
-						else if (h >= 'a' && h <= 'f') lo |= (unsigned)(h - 'a' + 10);
-						else if (h >= 'A' && h <= 'F') lo |= (unsigned)(h - 'A' + 10);
-						else { ok = false; break; }
-					}
-					if (ok && lo >= 0xDC00 && lo <= 0xDFFF)
-					{
-						cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
-						p = q + 4;
-					}
-				}
-				// UTF-8 encode
-				if (cp < 0x80) out += (char)cp;
-				else if (cp < 0x800)
-				{
-					out += (char)(0xC0 | (cp >> 6));
-					out += (char)(0x80 | (cp & 0x3F));
-				}
-				else if (cp < 0x10000)
-				{
-					out += (char)(0xE0 | (cp >> 12));
-					out += (char)(0x80 | ((cp >> 6) & 0x3F));
-					out += (char)(0x80 | (cp & 0x3F));
-				}
-				else
-				{
-					out += (char)(0xF0 | (cp >> 18));
-					out += (char)(0x80 | ((cp >> 12) & 0x3F));
-					out += (char)(0x80 | ((cp >> 6) & 0x3F));
-					out += (char)(0x80 | (cp & 0x3F));
-				}
-				break;
-			}
-			default:
-				if (err) *err = "bad escape";
+				p = s;
+				if (err)
+					*err = "a string holds bytes that are not UTF-8";
 				return false;
 			}
+			if (out)
+				out->append(s, q);
+			continue;
 		}
-		else out += c;
+		if (c != '\\')
+		{
+			if (out)
+				*out += (char)c;
+			++q;
+			continue;
+		}
+		const char *escape = q;
+		if (q + 1 >= end)
+			break;
+		const char e = q[1];
+		q += 2;
+		switch (e)
+		{
+		case '"':
+			if (out) *out += '"';
+			break;
+		case '\\':
+			if (out) *out += '\\';
+			break;
+		case '/':
+			if (out) *out += '/';
+			break;
+		case 'b':
+			if (out) *out += '\b';
+			break;
+		case 'f':
+			if (out) *out += '\f';
+			break;
+		case 'n':
+			if (out) *out += '\n';
+			break;
+		case 'r':
+			if (out) *out += '\r';
+			break;
+		case 't':
+			if (out) *out += '\t';
+			break;
+		case 'u': {
+			uint32 cp = 0;
+			if (!hex4(q, end, cp))
+			{
+				p = escape;
+				if (err)
+					*err = "a \\u escape without four hex digits";
+				return false;
+			}
+			q += 4;
+			if (cp >= 0xDC00 && cp <= 0xDFFF)
+			{
+				p = escape;
+				if (err)
+					*err = "a \\u escape of a low surrogate without the high one before it (not a character)";
+				return false;
+			}
+			if (cp >= 0xD800 && cp <= 0xDBFF)
+			{
+				// the pair of a character past U+FFFF, together
+				uint32 lo = 0;
+				if (end - q < 6 || q[0] != '\\' || q[1] != 'u' || !hex4(q + 2, end, lo) || lo < 0xDC00 || lo > 0xDFFF)
+				{
+					p = escape;
+					if (err)
+						*err = "a \\u escape of a high surrogate without its low one after it (not a character)";
+					return false;
+				}
+				cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+				q += 6;
+			}
+			if (out)
+				appendUtf8(*out, cp);
+			break;
+		}
+		default:
+			p = escape;
+			if (err)
+				*err = "an unknown escape in a string";
+			return false;
+		}
 	}
-	if (err) *err = "unterminated string";
+	p = start;
+	if (err)
+		*err = "a string does not end";
 	return false;
 }
 
 bool CJsonValue::parseValue(const char *&p, const char *end, std::string *err, int depth)
 {
-	if (depth > 128)
+	if (depth > MaxDepth)
 	{
-		if (err) *err = "nesting too deep";
+		if (err)
+			*err = "the values nest deeper than the reader takes";
 		return false;
 	}
 	skipWs(p, end);
 	if (p >= end)
 	{
-		if (err) *err = "unexpected end";
+		if (err)
+			*err = "a value was expected";
 		return false;
 	}
 	clear();
-	char c = *p;
+	const char c = *p;
 	if (c == '{')
 	{
 		++p;
 		m_Type = Object;
 		skipWs(p, end);
-		if (p < end && *p == '}') { ++p; return true; }
+		if (p < end && *p == '}')
+		{
+			++p;
+			return true;
+		}
 		for (;;)
 		{
 			skipWs(p, end);
 			std::string key;
-			if (!parseString(p, end, key, err)) return false;
+			if (!parseJsonString(p, end, &key, err))
+				return false;
 			skipWs(p, end);
-			if (p >= end || *p != ':') { if (err) *err = "expected ':'"; return false; }
+			if (p >= end || *p != ':')
+			{
+				if (err)
+					*err = "':' was expected";
+				return false;
+			}
 			++p;
 			CJsonValue *v = new CJsonValue();
 			m_Object.push_back(std::make_pair(key, v));
-			if (!v->parseValue(p, end, err, depth + 1)) return false;
+			if (!v->parseValue(p, end, err, depth + 1))
+				return false;
 			skipWs(p, end);
-			if (p < end && *p == ',') { ++p; continue; }
-			if (p < end && *p == '}') { ++p; return true; }
-			if (err) *err = "expected ',' or '}'";
+			if (p < end && *p == ',')
+			{
+				++p;
+				continue;
+			}
+			if (p < end && *p == '}')
+			{
+				++p;
+				return true;
+			}
+			if (err)
+				*err = "',' or '}' was expected";
 			return false;
 		}
 	}
@@ -614,23 +807,37 @@ bool CJsonValue::parseValue(const char *&p, const char *end, std::string *err, i
 		++p;
 		m_Type = Array;
 		skipWs(p, end);
-		if (p < end && *p == ']') { ++p; return true; }
+		if (p < end && *p == ']')
+		{
+			++p;
+			return true;
+		}
 		for (;;)
 		{
 			CJsonValue *v = new CJsonValue();
 			m_Array.push_back(v);
-			if (!v->parseValue(p, end, err, depth + 1)) return false;
+			if (!v->parseValue(p, end, err, depth + 1))
+				return false;
 			skipWs(p, end);
-			if (p < end && *p == ',') { ++p; continue; }
-			if (p < end && *p == ']') { ++p; return true; }
-			if (err) *err = "expected ',' or ']'";
+			if (p < end && *p == ',')
+			{
+				++p;
+				continue;
+			}
+			if (p < end && *p == ']')
+			{
+				++p;
+				return true;
+			}
+			if (err)
+				*err = "',' or ']' was expected";
 			return false;
 		}
 	}
 	if (c == '"')
 	{
 		m_Type = String;
-		return parseString(p, end, m_String, err);
+		return parseJsonString(p, end, &m_String, err);
 	}
 	if (c == 't' && end - p >= 4 && !strncmp(p, "true", 4))
 	{
@@ -655,7 +862,8 @@ bool CJsonValue::parseValue(const char *&p, const char *end, std::string *err, i
 	// number
 	if (c != '-' && (c < '0' || c > '9'))
 	{
-		if (err) *err = "unexpected character";
+		if (err)
+			*err = "an unexpected character";
 		return false;
 	}
 	bool isInt = false;
@@ -667,16 +875,37 @@ bool CJsonValue::parseValue(const char *&p, const char *end, std::string *err, i
 
 bool CJsonValue::parse(const std::string &in, std::string *err)
 {
-	const char *p = in.c_str();
+	const char *begin = in.c_str();
+	const char *p = begin;
 	const char *end = p + in.size();
-	if (!parseValue(p, end, err, 0)) return false;
-	skipWs(p, end);
-	if (p != end)
+	std::string why;
+	bool ok = true;
+	if (end - p >= 3 && (unsigned char)p[0] == 0xEF && (unsigned char)p[1] == 0xBB && (unsigned char)p[2] == 0xBF)
 	{
-		if (err) *err = "trailing data";
-		return false;
+		// as the glTF patcher, and the importer of the shape process, refuse it
+		why = "the text starts with a UTF-8 byte order mark: save it as UTF-8 without one";
+		ok = false;
 	}
-	return true;
+	else if (!parseValue(p, end, &why, 0))
+	{
+		ok = false;
+	}
+	else
+	{
+		skipWs(p, end);
+		if (p != end)
+		{
+			why = "data follows the value";
+			ok = false;
+		}
+	}
+	if (!ok)
+	{
+		clear();
+		if (err)
+			*err = why + " at " + jsonPlaceOf(begin, p);
+	}
+	return ok;
 }
 
 } /* namespace NLGLTF */
