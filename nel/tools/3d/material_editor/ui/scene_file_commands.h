@@ -102,10 +102,11 @@ public:
 		/// Refused or failed, with the reason; nothing was written.
 		StartRefused
 	};
-	/// Save As glTF to target (absolute): refused for a .max scene with unsaved edits (save it first), an existing
-	/// target without overwrite, the open file itself, a target the editor would not open (in no project, outside
-	/// the project the command line states), a read-only target, a sidecar beside the target.
-	/// byEndpoint: no question ever (edits made while the converter ran keep the scene; saveAsNotOpened says why).
+	/// Save As glTF to target (absolute): refused for a .max scene with unsaved edits (save it first), a scene whose
+	/// files changed on disk (reload it first), an existing target without overwrite, the open file itself, a target the
+	/// editor would not open (in no project, outside the project the command line states), a read-only target, a
+	/// sidecar beside the target. byEndpoint: no question ever (edits made while the .max file was converted keep the
+	/// scene; saveAsNotOpened says why).
 	TStart saveAsGltf(const QString &target, bool overwrite, QString &error, bool byEndpoint = false);
 	/// Why the glTF of the last Save As was written and not opened; empty when it opened.
 	const QString &saveAsNotOpened() const { return m_SaveAsNotOpened; }
@@ -114,10 +115,13 @@ public:
 	/// The selector's move (one undo step) and a save, as File > Save saves. byEndpoint: the move is the document's only
 	/// (CSessionController::StorageChosenByEndpoint), not the default of the next glTF.
 	bool saveNelData(bool inFile, QString &error, bool byEndpoint = false);
+	/// Whether the export applies to the scene: refused while a job runs, while the scene's files changed on disk (the
+	/// tools read them: reload first), when names of its parts cannot name their files, for a model whose nodes give
+	/// no shape, and with lightmaps for a model without a lightmap setup.
 	bool canExport(bool lightmaps, QString &reason) const;
 	/// What an export of the scene would run.
 	bool exportPlan(bool lightmaps, NLMTLDOC::SExportContent &content, NLMTLDOC::SExportPlan &plan, QString &error) const;
-	/// Starts the export into folder (absolute, existing): refused with unsaved edits (save first), while a job runs.
+	/// Starts the export into folder (absolute, existing): refused with unsaved edits (save first) and as canExport.
 	/// byEndpoint: no result window at the end (the endpoint reads the result).
 	bool startExport(const QString &folder, bool lightmaps, bool byEndpoint, QString &error);
 
@@ -185,6 +189,8 @@ private:
 	void showResult();
 	/// The message of a Save As once its glTF is shown.
 	void onSceneChanged();
+	/// Follows the disk state and the reloads of the scene shown (the commands refuse a scene changed on disk).
+	void watchDocument();
 	QString projectKey() const;
 	/// The checks of a Save As target that do not depend on the kind of the scene.
 	bool checkTarget(const QString &target, bool overwrite, QString &error) const;
@@ -192,6 +198,7 @@ private:
 	CMainWindow *m_Window;
 	CEditorSettings *m_Settings;
 	QPointer<CSessionController> m_Controller;
+	QPointer<IEditorDocument> m_Watched;
 	QAction *m_SaveAsGltf;
 	QAction *m_DataSidecar;
 	QAction *m_DataFile;
@@ -209,8 +216,8 @@ private:
 	QString m_SaveAsNotOpened;
 	bool m_SaveAsByEndpoint = false;
 	QStringList m_Leftovers;
-	/// The export facts of the shown model read through assimp, for the state of the commands: the file's version they
-	/// were read from (path, size, time).
+	/// The export facts of the shown scene, for the state of the commands: the file's version they were read from
+	/// (path, size, time).
 	mutable QString m_ContentKey;
 	mutable NLMTLDOC::SExportContent m_Content;
 	mutable QString m_ContentError;

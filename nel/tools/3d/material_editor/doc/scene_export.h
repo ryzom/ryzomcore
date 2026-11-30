@@ -81,10 +81,20 @@ struct SExportContent
 	bool Pacs = false;
 	bool InstanceGroup = false;
 	bool Patch = false;
+	/// The names the tools would name files after and cannot (NLMISC::CFile::isUsableFileName), each with its reason, in
+	/// words: the objects of the shapes and the instance groups of a .max file, the objects and the entries of the NeL
+	/// data of a converted glTF. The export refuses the scene while there is one.
+	QStringList UnusableNames;
+	/// A model of the modelling tool: why its nodes give no shape (SSceneNode::Problem), which makes the export refuse it.
+	QStringList NodeProblems;
 };
 
 /// The facts of a loaded document; false with the reason (not loaded, no project).
 bool exportContentOf(const CDocument &document, SExportContent &content, QString &error);
+
+/// Whether a file can be named name (NLMISC::CFile::isUsableFileName, the rule of the export tools); false with the
+/// reason in words.
+bool usableExportName(const QString &name, QString &why);
 
 /// The shape options of the build pipeline for a file (ShapeExportOpt* of the process.py of the workspace project
 /// whose ShapeSourceDirectories hold the file's folder), as the lightmapper takes them.

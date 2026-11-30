@@ -458,6 +458,56 @@ TEST(CUTMtledDocExport, aFolderThatIsNotThereIsRefused)
 	EXPECT_NE(-1, error.indexOf("does not exist"));
 }
 
+TEST(CUTMtledDocExport, namesThatCannotNameTheirFilesStopTheExportBeforeAnyTool)
+{
+	SExportContent c = maxContent("C:/project/graphics/stuff/a/door.max");
+	c.UnusableNames << "the object '..\\..\\esc' (it holds '\\', which a file name cannot hold on every system)";
+	SExportPlan plan;
+	QString error;
+	EXPECT_FALSE(planSceneExport(c, false, plan, error));
+	EXPECT_TRUE(plan.Steps.empty());
+	EXPECT_NE(-1, error.indexOf("door.max is not exported: the names of this part cannot name its file: the object '..\\..\\esc'")) << error.toStdString();
+	EXPECT_NE(-1, error.indexOf("Rename them in 3ds Max")) << error.toStdString();
+	// a model whose nodes give no shape: their reasons
+	SExportContent m;
+	m.File = "C:/project/graphics/stuff/a/crate.obj";
+	m.Kind = DocumentAssimp;
+	m.NodeProblems << "The node 'a:b' gives no shape: its name cannot name the shape file.";
+	EXPECT_FALSE(planSceneExport(m, false, plan, error));
+	EXPECT_NE(-1, error.indexOf("crate.obj is not exported: The node 'a:b' gives no shape")) << error.toStdString();
+	// the rule of the tools: dots, spaces and letters of any language are fine
+	QString why;
+	EXPECT_TRUE(usableExportName(QString::fromUtf8("Tour d'\xC3\xA9t\xC3\xA9.v2.shape"), why));
+	EXPECT_FALSE(usableExportName("nul.shape", why));
+	EXPECT_NE(-1, why.indexOf("device"));
+}
+
+TEST(CUTMtledDocExport, aConvertedGltfWithANameThatCannotNameItsFileIsNotExported)
+{
+	// a glTF saved from a .max file whose shape name and instance group climb out of the export's folders
+	CScratchProject project("doc_export_converted_names");
+	std::string text = gltfText("{\"name\":\"Plank\",\"mesh\":0,\"extras\":{\"nel_shape\":true,\"nel_shape_name\":\"../../../../escape_e2e\"}}",
+	    "{\"name\":\"Wood\"}", std::vector<int>(1, 0), "0");
+	const size_t at = text.find("{\"version\":\"2.0\"}");
+	ASSERT_NE(std::string::npos, at);
+	text.replace(at, 17, "{\"version\":\"2.0\",\"extras\":{\"nel_source\":\"plank.max\",\"nel_igs\":[{\"name\":\"..\\\\up\",\"data\":\"00\"},{\"name\":\"fine one\",\"data\":\"00\"}]}}");
+	const QString model = QString::fromStdString(project.write("stuff/conv/planche.gltf", text));
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	CDocument *doc = session.open(model, OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	SExportContent content;
+	QString error;
+	ASSERT_TRUE(exportContentOf(*doc, content, error)) << error.toStdString();
+	ASSERT_TRUE(content.ConverterGltf);
+	ASSERT_EQ(2, content.UnusableNames.size()) << content.UnusableNames.join("; ").toStdString();
+	EXPECT_NE(-1, content.UnusableNames[0].indexOf("the shape name of the object 'Plank': '../../../../escape_e2e' (it holds '/'")) << content.UnusableNames[0].toStdString();
+	EXPECT_NE(-1, content.UnusableNames[1].indexOf("the instance group '..\\up' (it holds '\\'")) << content.UnusableNames[1].toStdString();
+	SExportPlan plan;
+	EXPECT_FALSE(planSceneExport(content, false, plan, error));
+	EXPECT_NE(-1, error.indexOf("save the .max file as glTF again")) << error.toStdString();
+}
+
 class CUTMtledDocExportCorpus : public testing::Test
 {
 protected:

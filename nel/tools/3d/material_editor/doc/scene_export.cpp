@@ -27,6 +27,7 @@
 #include "scene_export.h"
 
 #include <nel/misc/common.h>
+#include <nel/misc/path.h>
 
 #include <QDir>
 #include <QDirIterator>
@@ -117,6 +118,96 @@ QString literalValue(const QString &text)
 	return t;
 }
 
+/// The text in lower case as the tools put a name in lower case (ASCII letters only).
+QString asciiLower(const QString &text)
+{
+	QString r = text;
+	for (QChar &c : r)
+	{
+		if (c.unicode() >= 'A' && c.unicode() <= 'Z')
+			c = QChar(c.unicode() + ('a' - 'A'));
+	}
+	return r;
+}
+
+/// A name the tools name a file after: refused when it cannot name it, into names with what it is and why.
+void checkName(const QString &what, const QString &name, const QString &file, QStringList &names)
+{
+	QString why;
+	if (!usableExportName(file, why))
+	{
+		const QString entry = QString("%1 '%2' (%3)").arg(what, name, why);
+		if (!names.contains(entry))
+			names << entry;
+	}
+}
+
+/// The names of the NeL data of a converted glTF that become file names in the export (as mesh_export takes them).
+void checkConvertedNames(const NLGLTF::CJsonValue &root, QStringList &names)
+{
+	const NLGLTF::CJsonValue *nodes = root.get("nodes");
+	for (size_t i = 0; nodes && nodes->isArray() && i < nodes->size(); ++i)
+	{
+		const NLGLTF::CJsonValue *node = nodes->at(i);
+		const NLGLTF::CJsonValue *extras = node ? node->get("extras") : nullptr;
+		if (!extras || !extras->isObject() || !extras->getBool("nel_shape", false))
+			continue;
+		const QString name = QString::fromUtf8(node->getString("name", std::string()).c_str());
+		const NLGLTF::CJsonValue *shapeName = extras->get("nel_shape_name");
+		const QString shape = shapeName ? QString::fromUtf8(extras->getString("nel_shape_name", std::string()).c_str()) : asciiLower(name);
+		checkName(shape == asciiLower(name) ? QString("the object") : QString("the shape name of the object '%1':").arg(name), shape, shape + ".shape", names);
+	}
+	const NLGLTF::CJsonValue *asset = root.get("asset");
+	const NLGLTF::CJsonValue *extras = asset ? asset->get("extras") : nullptr;
+	if (!extras || !extras->isObject())
+		return;
+	// clang-format off
+	static const struct { const char *Key; const char *Ext; const char *What; bool List; } s_Entries[] = {
+		{ "nel_igs", ".ig", "the instance group", true },
+		{ "nel_vegets", ".veget", "the vegetable", true },
+		{ "nel_clods", ".clod", "the character LOD", true },
+		{ "nel_cmbs", ".cmb", "the collision mesh", true },
+		{ "nel_anim", ".anim", "the animation", false },
+		{ "nel_swt", ".swt", "the skeleton weight template", false },
+		{ "nel_pacs_prim", ".pacs_prim", "the PACS primitives", false },
+		{ "nel_skel", ".skel", "the skeleton", false },
+		{ "nel_lmscene", ".lmscene", "the lightmap setup", false },
+	};
+	// clang-format on
+	for (const auto &e : s_Entries)
+	{
+		const NLGLTF::CJsonValue *value = extras->get(e.Key);
+		if (!value)
+			continue;
+		const size_t count = e.List ? (value->isArray() ? value->size() : 0) : 1;
+		for (size_t i = 0; i < count; ++i)
+		{
+			const NLGLTF::CJsonValue *entry = e.List ? value->at(i) : value;
+			if (!entry || !entry->isObject())
+				continue;
+			const QString name = QString::fromUtf8(entry->getString("name", std::string()).c_str());
+			checkName(e.What, name, name + e.Ext, names);
+		}
+	}
+	// the zones carry the folder of their kind in their names
+	const NLGLTF::CJsonValue *zones = extras->get("nel_zones");
+	for (size_t i = 0; zones && zones->isArray() && i < zones->size(); ++i)
+	{
+		const NLGLTF::CJsonValue *entry = zones->at(i);
+		if (!entry || !entry->isObject())
+			continue;
+		const QString name = QString::fromUtf8(entry->getString("name", std::string()).c_str());
+		const int slash = name.indexOf('/');
+		const QString folder = slash < 0 ? QString() : name.left(slash);
+		const QString file = slash < 0 ? name : name.mid(slash + 1);
+		const QString ext = QFileInfo(file).suffix().toLower();
+		if ((folder == "zones" && ext == "zone") || (folder == "zoneligos" && ext == "ligozone"))
+			checkName("the zone", name, file, names);
+		else if (!names.contains(QString("the zone '%1' (it is neither zones/<name>.zone nor zoneligos/<name>.ligozone)").arg(name)))
+			names << QString("the zone '%1' (it is neither zones/<name>.zone nor zoneligos/<name>.ligozone)").arg(name);
+	}
+}
+
 bool parseSwitch(const QString &value, bool &out)
 {
 	if (value == "true" || value == "True" || value == "1")
@@ -133,6 +224,15 @@ bool parseSwitch(const QString &value, bool &out)
 QString exportFolderOf(const QString &kind)
 {
 	return kind;
+}
+
+bool usableExportName(const QString &name, QString &why)
+{
+	std::string reason;
+	if (NLMISC::CFile::isUsableFileName(name.toUtf8().constData(), &reason))
+		return true;
+	why = QString::fromUtf8(reason.c_str());
+	return false;
 }
 
 bool exportContentOf(const CDocument &document, SExportContent &content, QString &error)
@@ -170,15 +270,37 @@ bool exportContentOf(const CDocument &document, SExportContent &content, QString
 				content.LightmapScene = scene && scene->isObject();
 				if (content.LightmapScene)
 					content.LightmapSceneName = QString::fromUtf8(scene->getString("name", std::string()).c_str());
+				if (content.ConverterGltf)
+					checkConvertedNames(root, content.UnusableNames);
+			}
+		}
+		// a node that gives no shape makes mesh_export refuse the model (a converted glTF takes another route)
+		if (!content.ConverterGltf)
+		{
+			for (TSceneNodeId id : document.sceneNodeIds())
+			{
+				const SSceneNode *n = document.sceneNode(id);
+				if (n && !n->Problem.isEmpty() && !content.NodeProblems.contains(n->Problem))
+					content.NodeProblems << n->Problem;
 			}
 		}
 		return true;
 	}
+	// the names of the files the tools write after the scene's objects and instance groups (the instance groups of a ligo
+	// brick in lower case)
+	const bool ligo = isLigoFile(content.File);
 	for (TSceneNodeId id : document.sceneNodeIds())
 	{
 		const SSceneNode *n = document.sceneNode(id);
 		if (!n)
 			continue;
+		if (n->Export & ExportShape)
+			checkName("the object", n->Name, asciiLower(n->Name) + ".shape", content.UnusableNames);
+		if ((n->Export & ExportInstanceGroup) && !n->InstanceGroup.isEmpty())
+		{
+			const QString ig = ligo ? asciiLower(n->InstanceGroup) : n->InstanceGroup;
+			checkName("the instance group", ig, ig + ".ig", content.UnusableNames);
+		}
 		if (n->Name.compare("Bip01", Qt::CaseInsensitive) == 0)
 		{
 			content.Bip01 = true;
@@ -322,6 +444,21 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 	const QString lowerStem = QString::fromUtf8(NLMISC::toLowerAscii(std::string(stem.toUtf8().constData())).c_str());
 	const QString textures = "The shapes name their textures by file name and the export does not copy them: to look at the shapes in a NeL viewer, "
 	                         "give it the project's texture folders (DatabaseTextureSearchPaths of graphics/nel.cfg)";
+	// the names the tools would name files after: one that cannot name its file is never handed to them
+	if (!content.UnusableNames.isEmpty())
+	{
+		error = QString("%1 is not exported: the names of %2 cannot name %3: %4. %5")
+		            .arg(info.fileName(), content.UnusableNames.size() == 1 ? QString("this part") : QString("these parts"),
+		                content.UnusableNames.size() == 1 ? QString("its file") : QString("their files"), content.UnusableNames.join("; "),
+		                content.Kind == DocumentMax ? QString("Rename them in 3ds Max, save, then export again.")
+		                                            : QString("Rename them in 3ds Max, then save the .max file as glTF again."));
+		return false;
+	}
+	if (!content.NodeProblems.isEmpty())
+	{
+		error = QString("%1 is not exported: %2").arg(info.fileName(), content.NodeProblems.join(" "));
+		return false;
+	}
 	if (content.Kind == DocumentAssimp)
 	{
 		if (lightmaps && !content.LightmapScene)

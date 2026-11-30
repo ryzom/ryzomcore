@@ -394,6 +394,41 @@ TEST_F(CFileCommandsTest, saveAsGltfOfAGltfCopiesItWithItsEditsAndRefusesAReadOn
 	EXPECT_TRUE(f.readAll() == sourceBytes);
 }
 
+TEST_F(CFileCommandsTest, aSceneChangedOnDiskIsNotExportedNorSavedAsGltfUntilItIsReloaded)
+{
+	m_Fixture.Project.writeGltfModel("props/quads.gltf");
+	ASSERT_TRUE(startWith("props/quads.gltf", false));
+	CSceneFileCommands *c = commands();
+	ASSERT_TRUE(c->exportAction()->isEnabled()) << c->exportAction()->statusTip().toStdString();
+	ASSERT_TRUE(c->saveAsGltfAction()->isEnabled()) << c->saveAsGltfAction()->statusTip().toStdString();
+	// another program saves the file: the scene shown is no longer what the tools would read
+	const QString model = m_Fixture.Project.file("props/quads.gltf");
+	{
+		QFile f(model);
+		ASSERT_TRUE(f.open(QIODevice::Append));
+		f.write("\n ");
+	}
+	c->updateActions();
+	EXPECT_FALSE(c->exportAction()->isEnabled());
+	EXPECT_NE(-1, c->exportAction()->statusTip().indexOf("changed on disk")) << c->exportAction()->statusTip().toStdString();
+	EXPECT_NE(-1, c->exportAction()->statusTip().indexOf("Reload the scene first")) << c->exportAction()->statusTip().toStdString();
+	EXPECT_FALSE(c->exportLightmapsAction()->isEnabled());
+	EXPECT_FALSE(c->saveAsGltfAction()->isEnabled());
+	EXPECT_NE(-1, c->saveAsGltfAction()->statusTip().indexOf("Reload the scene first")) << c->saveAsGltfAction()->statusTip().toStdString();
+	QString error;
+	const QString out = m_Fixture.Project.scratch().filePath("out_changed");
+	QDir().mkpath(out);
+	EXPECT_FALSE(c->startExport(out, false, false, error));
+	EXPECT_NE(-1, error.indexOf("changed on disk")) << error.toStdString();
+	EXPECT_EQ(CSceneFileCommands::StartRefused, c->saveAsGltf(m_Fixture.Project.file("props/copy.gltf"), false, error));
+	EXPECT_TRUE(filesBelow(out).isEmpty());
+	EXPECT_FALSE(QFileInfo::exists(m_Fixture.Project.file("props/copy.gltf")));
+	// reloaded: the scene is the file again
+	ASSERT_TRUE(m_Fixture.controller()->activeDocument()->revert(error)) << error.toStdString();
+	ASSERT_TRUE(waitUntil([this]() { return m_Fixture.controller()->sceneState() == CSessionController::SceneOpen && commands()->exportAction()->isEnabled(); }, 60000))
+	    << commands()->exportAction()->statusTip().toStdString();
+}
+
 TEST_F(CFileCommandsTest, theNelDataMovesToTheSidecarAndBackAsTheSelectorMovesItWithASave)
 {
 	m_Fixture.Project.writeGltfModel("props/quads.gltf");

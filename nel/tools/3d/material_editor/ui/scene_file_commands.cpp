@@ -177,11 +177,29 @@ void CSceneFileCommands::setController(CSessionController *controller)
 	m_Controller = controller;
 	if (controller)
 	{
+		connect(controller, &CSessionController::sceneChanged, this, &CSceneFileCommands::watchDocument);
 		connect(controller, &CSessionController::sceneChanged, this, &CSceneFileCommands::updateActions);
 		connect(controller, &CSessionController::sceneChanged, this, &CSceneFileCommands::onSceneChanged);
 		connect(controller->session(), &IDocumentSession::loadFinished, this, &CSceneFileCommands::updateActions);
 	}
+	watchDocument();
 	updateActions();
+}
+
+void CSceneFileCommands::watchDocument()
+{
+	// the scene's file changed on disk, or was read again: what the commands may do follows
+	IEditorDocument *a = active();
+	if (a == m_Watched)
+		return;
+	if (m_Watched)
+		m_Watched->disconnect(this);
+	m_Watched = a;
+	if (a)
+	{
+		connect(a, &IEditorDocument::diskStateChanged, this, &CSceneFileCommands::updateActions);
+		connect(a, &IEditorDocument::contentReplaced, this, &CSceneFileCommands::updateActions);
+	}
 }
 
 IEditorDocument *CSceneFileCommands::active() const
@@ -231,10 +249,14 @@ bool CSceneFileCommands::canSaveAsGltf(QString &reason) const
 	}
 	if (d->kind() == DocumentAssimp && !isGltfName(d->path()))
 	{
-		reason = QString("%1 is not a glTF: the editor writes a glTF from a .max file (with the .max converter) or as a copy of a glTF. A model of another "
-		                 "format would be written again by assimp from what it imported, not from the file: export the model as glTF from the "
-		                 "modelling program, then open that file.")
-		             .arg(nameOf(d->path()));
+		reason = QString("%1 is not a glTF. Export it as glTF from the modelling tool, then open that file.").arg(nameOf(d->path()));
+		return false;
+	}
+	// what is written comes from the file on disk (a .max file is converted from it, the buffers of a glTF are copied)
+	QString changed;
+	if (d->changedOnDisk(&changed))
+	{
+		reason = QString("%1 Reload the scene first: Save As glTF reads the files on disk.").arg(changed);
 		return false;
 	}
 	if (d->kind() == DocumentMax && a->isDirty())
@@ -313,9 +335,15 @@ bool CSceneFileCommands::canExport(bool lightmaps, QString &reason) const
 		return false;
 	}
 	CDocument *d = document();
-	if (!lightmaps || d->kind() == DocumentMax)
-		return true;
-	// a model read through assimp: whether it carries a lightmap scene (the file's header, read once per version of it)
+	// the tools read the files on disk: the scene shown must be what they read
+	QString changed;
+	if (d->changedOnDisk(&changed))
+	{
+		reason = QString("%1 Reload the scene first: the export reads the files on disk.").arg(changed);
+		return false;
+	}
+	// what the scene holds (the names of its parts; for a model, whether it carries a lightmap setup), read once per
+	// version of the file
 	const QFileInfo file(d->path());
 	const QString key = QString("%1\t%2\t%3").arg(d->path()).arg(file.size()).arg(file.lastModified().toMSecsSinceEpoch());
 	if (key != m_ContentKey)
@@ -333,9 +361,9 @@ bool CSceneFileCommands::canExport(bool lightmaps, QString &reason) const
 	SExportContent content = m_Content;
 	content.TextureFolders.clear();
 	SExportPlan plan;
-	// the plan of a model read through assimp reads no workspace without the lightmaps it lacks
-	if (!content.LightmapScene)
-		return planSceneExport(content, true, plan, reason);
+	// the refusals that come before the plan reads the build workspace
+	if (!content.UnusableNames.isEmpty() || !content.NodeProblems.isEmpty() || (lightmaps && d->kind() == DocumentAssimp && !content.LightmapScene))
+		return planSceneExport(content, lightmaps, plan, reason);
 	return true;
 }
 
