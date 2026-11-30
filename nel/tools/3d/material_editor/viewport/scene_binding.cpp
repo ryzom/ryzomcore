@@ -510,14 +510,19 @@ void CSceneBinding::setOutlinedNodes(const QVector<quint32> &nodes)
 
 void CSceneBinding::updateOutline()
 {
-	std::vector<uint32> instances;
+	// a zone the landscape draws is outlined through the mesh of its patches, which the view keeps hidden
+	std::vector<uint32> instances, standIns;
 	for (quint32 node : m_OutlinedNodes)
 	{
 		std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.find(node);
-		if (it != m_Nodes.end() && !m_HiddenNodes.count(node))
+		if (it == m_Nodes.end() || m_HiddenNodes.count(node))
+			continue;
+		if (it->second.Landscape)
+			standIns.push_back(it->second.Instance);
+		else
 			instances.push_back(it->second.shown());
 	}
-	m_Core->setOutlinedInstances(instances);
+	m_Core->setOutlinedInstances(instances, standIns);
 }
 
 NL3D::CMaterial CSceneBinding::withTextureSet(const NL3D::CMaterial &material) const

@@ -176,9 +176,16 @@ public:
 	void setOptions(const SViewportOptions &options) { m_Options = options; }
 	const SViewportOptions &options() const { return m_Options; }
 	/// The instances the selection outline goes around (SViewportOptions::Outline): their silhouette as the view draws them,
-	/// all of them together, over everything else; a hidden instance has none.
-	void setOutlinedInstances(const std::vector<uint32> &ids) { m_Outlined = ids; }
+	/// all of them together, over everything else; a hidden instance has none. standIns are instances the view keeps hidden
+	/// whose silhouette is that of what the scene draws in their place (the mesh of a landscape zone's patches): they are
+	/// drawn into the outline's coverage alone.
+	void setOutlinedInstances(const std::vector<uint32> &ids, const std::vector<uint32> &standIns = std::vector<uint32>())
+	{
+		m_Outlined = ids;
+		m_OutlineStandIns = standIns;
+	}
 	const std::vector<uint32> &outlinedInstances() const { return m_Outlined; }
+	const std::vector<uint32> &outlineStandIns() const { return m_OutlineStandIns; }
 	/// The display scale of the view (device pixels per pixel): the outline keeps its thickness on the screen.
 	void setDisplayScale(float scale) { m_DisplayScale = scale > 0.f ? scale : 1.f; }
 	float displayScale() const { return m_DisplayScale; }
@@ -365,6 +372,7 @@ private:
 	/// The display options: the outlined instances, the display scale, the wire colour's texel, the materials and the quad of
 	/// the outline passes, what the last frame outlined.
 	std::vector<uint32> m_Outlined;
+	std::vector<uint32> m_OutlineStandIns;
 	float m_DisplayScale = 1.f;
 	NLMISC::CSmartPtr<NL3D::ITexture> m_WireTexture;
 	NLMISC::CRGBA m_WireTextureColour;

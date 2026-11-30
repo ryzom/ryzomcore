@@ -646,13 +646,22 @@ void CViewportCore::drawMaskQuad(NL3D::CMaterial &material, const float offsets[
 
 uint CViewportCore::drawOutline()
 {
-	// the outlined instances that are shown
-	std::set<uint32> outlined;
+	// the outlined instances that are shown, and the hidden stand-ins of what the landscape draws
+	std::set<uint32> outlined, standIns;
 	for (uint32 id : m_Outlined)
 	{
 		std::map<uint32, SInstance>::const_iterator it = m_Instances.find(id);
 		if (it != m_Instances.end() && !it->second.Hidden && !it->second.Instance.empty())
 			outlined.insert(id);
+	}
+	for (uint32 id : m_OutlineStandIns)
+	{
+		std::map<uint32, SInstance>::const_iterator it = m_Instances.find(id);
+		if (it != m_Instances.end() && !it->second.Instance.empty() && m_LandscapeModel && m_LandscapeVisible)
+		{
+			outlined.insert(id);
+			standIns.insert(id);
+		}
 	}
 	if (outlined.empty())
 		return 0;
@@ -682,8 +691,9 @@ uint CViewportCore::drawOutline()
 
 	// 1. what the outlined instances cover, in the stencil of the target: the scene drawn once more with the others hidden,
 	// no colour written, every fragment that is drawn (an alpha tested cut-out is not) marking its pixel; the materials that
-	// blend by their alpha are alpha tested for it (swapped as for the wireframe)
-	std::vector<NL3D::UInstance> hidden;
+	// blend by their alpha are alpha tested for it (swapped as for the wireframe). The landscape is not drawn (it is not an
+	// instance: its zones are outlined through the meshes of their patches, shown for this drawing alone)
+	std::vector<NL3D::UInstance> hidden, shownStandIns;
 	struct SSwapped
 	{
 		NL3D::CMeshBaseInstance *Mesh;
@@ -694,8 +704,17 @@ uint CViewportCore::drawOutline()
 	std::vector<SSwapped> swapped;
 	for (std::map<uint32, SInstance>::iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
 	{
-		if (it->second.Hidden || it->second.Instance.empty())
+		if (it->second.Instance.empty())
 			continue;
+		if (standIns.count(it->first) && it->second.Hidden)
+		{
+			it->second.Instance.show();
+			shownStandIns.push_back(it->second.Instance);
+		}
+		else if (it->second.Hidden)
+		{
+			continue;
+		}
 		if (outlined.count(it->first))
 		{
 			if (NL3D::CMeshBaseInstance *mesh = dynamic_cast<NL3D::CMeshBaseInstance *>(it->second.Instance.getObjectPtr()))
@@ -712,6 +731,9 @@ uint CViewportCore::drawOutline()
 		it->second.Instance.hide();
 		hidden.push_back(it->second.Instance);
 	}
+	const bool landscapeShown = m_LandscapeModel && m_LandscapeVisible;
+	if (landscapeShown)
+		m_LandscapeModel->hide();
 	driver->setColorMask(false, false, false, false);
 	driver->enableStencilTest(true);
 	driver->stencilFunc(NL3D::IDriver::always, 1, 0xff);
@@ -725,6 +747,10 @@ uint CViewportCore::drawOutline()
 	}
 	for (NL3D::UInstance &instance : hidden)
 		instance.show();
+	for (NL3D::UInstance &instance : shownStandIns)
+		instance.hide();
+	if (landscapeShown)
+		m_LandscapeModel->show();
 	driver->setColorMask(true, true, true, true);
 
 	// 2. the mask: white where the stencil was marked, transparent black elsewhere

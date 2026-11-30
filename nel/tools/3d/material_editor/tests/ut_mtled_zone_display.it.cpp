@@ -1,0 +1,300 @@
+/**
+ * \file ut_mtled_zone_display.it.cpp
+ * \brief The landscape of a scene with patch meshes in the view's display modes: the selection outline, the wireframe,
+ * Checker and Textures Off, with the three drivers.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include "integration_support.h"
+
+#include "doc/document.h"
+#include "ui/edit_interfaces.h"
+#include "ui/main_window.h"
+#include "ui/session_controller.h"
+#include "viewport/scene_binding.h"
+#include "viewport/viewport_core.h"
+#include "viewport/viewport_widget.h"
+
+#include <nel/misc/aabbox.h>
+#include <nel/3d/frustum.h>
+#include <nel/3d/zone.h>
+
+#include <QDir>
+#include <QFileInfo>
+#include <QImage>
+#include <QPainter>
+
+#include <algorithm>
+#include <cstdlib>
+#include <iostream>
+
+#include <gtest/gtest.h>
+
+namespace {
+
+/// The Matis capital: zones and the buildings on them.
+const char *Yrkanis = "landscape/ligo/jungle/max/zonematerial-foret-18_village_a.max";
+/// One zone alone.
+const char *PlainZone = "landscape/ligo/jungle/max/zonematerial-jungle-1.max";
+/// Zones in a folder that names no ecosystem: no tile bank, the zones in checks.
+const char *NoBank = "landscape/water/datasreusable/ecume/testzone.max";
+
+const char *driverName(TViewportDriver driver)
+{
+	return driver == ViewportOpenGl ? "opengl" : driver == ViewportOpenGl3 ? "opengl3"
+	                                                                       : "direct3d";
+}
+
+QString reviewDir()
+{
+	const QString dir = QString::fromUtf8(MTLED_REVIEW_APP_OUTPUT) + "/zone_display";
+	QDir().mkpath(dir);
+	return dir;
+}
+
+bool nearColour(const QColor &a, const QColor &b, int tolerance)
+{
+	return qAbs(a.red() - b.red()) <= tolerance && qAbs(a.green() - b.green()) <= tolerance && qAbs(a.blue() - b.blue()) <= tolerance;
+}
+
+/// The pixels of the selection outline's colour in a frame, or in a box of it.
+int outlinePixels(const QImage &frame, const QRect &area = QRect())
+{
+	const NLMISC::CRGBA c = CViewportCore::outlineColour();
+	const QColor outline(c.R, c.G, c.B);
+	const QRect box = area.isNull() ? frame.rect() : area.intersected(frame.rect());
+	int count = 0;
+	for (int y = box.top(); y <= box.bottom(); ++y)
+		for (int x = box.left(); x <= box.right(); ++x)
+			count += nearColour(frame.pixelColor(x, y), outline, 2) ? 1 : 0;
+	return count;
+}
+
+/// The view nodes of the zones (ZoneViewNodeBase and on, one per zone of the document), and of the other nodes shown.
+void viewNodes(CEditorFixture &f, std::vector<quint32> &zones, std::vector<quint32> &meshes)
+{
+	const NLMTLDOC::CDocument *doc = f.document();
+	for (size_t i = 0; doc && i < doc->zones().size(); ++i)
+		zones.push_back(ZoneViewNodeBase + (quint32)i);
+	for (const std::pair<quint32, QString> &node : f.controller()->scene()->shownNodes())
+	{
+		if (node.first < ZoneViewNodeBase)
+			meshes.push_back(node.first);
+	}
+}
+
+/// The camera straight above the middle of a box, looking down, the box filling about two thirds of the view's height.
+void lookDown(CViewportCore &core, const NLMISC::CAABBox &box)
+{
+	const NLMISC::CVector centre = box.getCenter();
+	const float half = std::max(box.getHalfSize().x, box.getHalfSize().y);
+	const float distance = half / tanf((float)(30.0 * NLMISC::Pi / 180.0)) * 1.5f;
+	NLMISC::CMatrix camera;
+	camera.identity();
+	camera.setRot(NLMISC::CVector::I, -NLMISC::CVector::K, NLMISC::CVector::J, true);
+	camera.setPos(NLMISC::CVector(centre.x, centre.y, box.getMax().z + distance));
+	core.navigation().setMatrix(camera);
+	core.navigation().setTarget(NLMISC::CVector(centre.x, centre.y, box.getMin().z));
+}
+
+/// Where a point of the world is in a frame of the view.
+QPoint pixelOf(CViewportCore &core, const QImage &frame, const NLMISC::CVector &world)
+{
+	core.updateFrustum();
+	const NLMISC::CMatrix view = core.navigation().getViewMatrix().inverted();
+	const NLMISC::CVector p = core.frustum().project(view * world);
+	return QPoint((int)(p.x * (float)frame.width()), (int)((1.f - p.y) * (float)frame.height()));
+}
+
+} // namespace
+
+/// The window on a file of the graphics folder, read where it is (nothing is written).
+#define ZONE_DISPLAY_SETUP(f, file)                                                                         \
+	if (corpusGraphics().isEmpty())                                                                         \
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";                     \
+	{                                                                                                       \
+		QString setupError;                                                                                 \
+		ASSERT_TRUE((f).start(setupError, false)) << setupError.toStdString();                              \
+		if (!(f).viewReady())                                                                               \
+			GTEST_SKIP() << (f).window()->viewport()->problem().toStdString();                              \
+		ASSERT_TRUE((f).openFile(corpusGraphics() + "/" + (file), setupError)) << setupError.toStdString(); \
+		(f).settle(300);                                                                                    \
+	}
+
+/// A mesh selected over the landscape is outlined alone: the landscape, which is no instance of the view, is not drawn into
+/// the outline's coverage (else the edge of the ground is outlined too).
+TEST(CUTMtledZoneDisplay, aMeshOverTheLandscapeIsOutlinedAlone)
+{
+	for (int d = 0; d < ViewportDriverCount; ++d)
+	{
+		SCOPED_TRACE(driverName((TViewportDriver)d));
+		CEditorFixture f((TViewportDriver)d);
+		ZONE_DISPLAY_SETUP(f, Yrkanis);
+		CViewportCore &core = f.window()->viewport()->core();
+		ASSERT_TRUE(core.hasLandscape());
+		CSceneBinding *scene = f.controller()->scene();
+		std::vector<quint32> zones, meshes;
+		viewNodes(f, zones, meshes);
+		ASSERT_FALSE(zones.empty());
+		ASSERT_FALSE(meshes.empty());
+		// the whole scene, the edge of the ground in the view; a mesh selected
+		core.frameAll();
+		// the largest mesh of the scene
+		quint32 mesh = meshes.front();
+		float largest = 0.f;
+		for (quint32 node : meshes)
+		{
+			NLMISC::CAABBox bounds;
+			if (scene->boundsOfNodes(QVector<quint32>() << node, bounds) && bounds.getRadius() > largest)
+			{
+				largest = bounds.getRadius();
+				mesh = node;
+			}
+		}
+		f.controller()->selectNodes(std::vector<quint32>(1, f.active()->scene()->nodeOfViewNode(mesh)));
+		f.settle(200);
+		const QImage withGround = f.frame();
+		withGround.save(reviewDir() + QString("/yrkanis_mesh_selected_%1.png").arg(driverName((TViewportDriver)d)));
+		EXPECT_EQ(core.outlinedInLastFrame(), 1u);
+		const int outlined = outlinePixels(withGround);
+		// the same outline with the zones hidden
+		for (quint32 zone : zones)
+			scene->setNodeVisible(zone, false);
+		const QImage withoutGround = f.frame();
+		const int alone = outlinePixels(withoutGround);
+		std::cout << "[ OUTLINE  ] " << driverName((TViewportDriver)d) << ": " << outlined << " pixels with the ground, " << alone << " without" << std::endl;
+		EXPECT_GT(alone, 20);
+		EXPECT_LE(outlined, alone + alone / 5 + 40) << "the ground is not outlined with the mesh";
+	}
+}
+
+/// A zone selected: its outline goes around the zone as its patches cover it (the mesh of its patches, drawn into the
+/// outline's coverage alone): seen from above, along the edges of the zone, nothing inside it.
+TEST(CUTMtledZoneDisplay, aSelectedZoneIsOutlinedByItsPatches)
+{
+	for (int d = 0; d < ViewportDriverCount; ++d)
+	{
+		SCOPED_TRACE(driverName((TViewportDriver)d));
+		CEditorFixture f((TViewportDriver)d);
+		ZONE_DISPLAY_SETUP(f, PlainZone);
+		CViewportCore &core = f.window()->viewport()->core();
+		ASSERT_TRUE(core.hasLandscape());
+		CSceneBinding *scene = f.controller()->scene();
+		std::vector<quint32> zones, meshes;
+		viewNodes(f, zones, meshes);
+		ASSERT_FALSE(zones.empty());
+		const quint32 zone = zones.front();
+		NLMISC::CAABBox box;
+		ASSERT_TRUE(scene->boundsOfNodes(QVector<quint32>() << zone, box));
+		lookDown(core, box);
+		const QImage plain = f.frame();
+		EXPECT_EQ(outlinePixels(plain), 0) << "nothing selected";
+		f.controller()->selectNodes(std::vector<quint32>(1, f.active()->scene()->nodeOfViewNode(zone)));
+		f.settle(200);
+		const QImage selected = f.frame();
+		selected.save(reviewDir() + QString("/plain_zone_selected_%1.png").arg(driverName((TViewportDriver)d)));
+		EXPECT_EQ(core.outlinedInLastFrame(), 1u);
+		// around what the zone covers: the box of the outline is that of the zone drawn, a pixel or two larger, it runs all
+		// around (more pixels than its perimeter) and nothing of it is inside
+		const QColor background = plain.pixelColor(0, 0);
+		QRect drawn, ring;
+		for (int y = 0; y < plain.height(); ++y)
+		{
+			for (int x = 0; x < plain.width(); ++x)
+			{
+				if (!nearColour(plain.pixelColor(x, y), background, 6))
+					drawn = drawn.united(QRect(x, y, 1, 1));
+				const NLMISC::CRGBA c = CViewportCore::outlineColour();
+				if (nearColour(selected.pixelColor(x, y), QColor(c.R, c.G, c.B), 2))
+					ring = ring.united(QRect(x, y, 1, 1));
+			}
+		}
+		ASSERT_GT(drawn.width(), 100);
+		EXPECT_LE(std::abs(ring.left() - drawn.left()), 4) << "left";
+		EXPECT_LE(std::abs(ring.right() - drawn.right()), 4) << "right";
+		EXPECT_LE(std::abs(ring.top() - drawn.top()), 4) << "top";
+		EXPECT_LE(std::abs(ring.bottom() - drawn.bottom()), 4) << "bottom";
+		EXPECT_GT(outlinePixels(selected), 2 * (drawn.width() + drawn.height())) << "all around";
+		const QRect inside = drawn.adjusted(drawn.width() / 4, drawn.height() / 4, -drawn.width() / 4, -drawn.height() / 4);
+		EXPECT_EQ(outlinePixels(selected, inside), 0) << "nothing inside the zone";
+		// the zone hidden: no outline
+		scene->setNodeVisible(zone, false);
+		EXPECT_EQ(outlinePixels(f.frame()), 0) << "a hidden zone has no outline";
+	}
+}
+
+/// The pictures to look at: Yrkanis and a plain zone, a zone selected, in the outline of its patches' silhouette and, for
+/// the comparison, the zone's border as the Zone Painter draws it (lines over everything, painted over the frame here).
+TEST(CUTMtledZoneDisplay, reviewPicturesOfTheOutline)
+{
+	const char *files[] = { Yrkanis, PlainZone };
+	for (const char *file : files)
+	{
+		CEditorFixture f;
+		ZONE_DISPLAY_SETUP(f, file);
+		const QString name = QFileInfo(QString::fromUtf8(file)).completeBaseName();
+		CViewportCore &core = f.window()->viewport()->core();
+		std::vector<quint32> zones, meshes;
+		viewNodes(f, zones, meshes);
+		ASSERT_FALSE(zones.empty());
+		const quint32 zone = zones[zones.size() / 2];
+		core.frameAll();
+		f.settle(200);
+		const QImage plain = f.frame();
+		f.controller()->selectNodes(std::vector<quint32>(1, f.active()->scene()->nodeOfViewNode(zone)));
+		f.settle(200);
+		f.frame().save(reviewDir() + "/" + name + "_zone_outline_silhouette.png");
+		// the border of the zone: the edges of its patches no other patch of the zone shares
+		const std::vector<SPreviewZone> previews = f.active()->previewZones();
+		const SPreviewZone *preview = nullptr;
+		for (const SPreviewZone &z : previews)
+			if (z.Id == zone)
+				preview = &z;
+		ASSERT_TRUE(preview);
+		QImage border = plain;
+		QPainter painter(&border);
+		const NLMISC::CRGBA c = CViewportCore::outlineColour();
+		painter.setPen(QPen(QColor(c.R, c.G, c.B), 2.0));
+		for (const NL3D::CPatchInfo &patch : preview->Patches)
+		{
+			for (int e = 0; e < 4; ++e)
+			{
+				const NL3D::CPatchInfo::CBindInfo &bind = patch.BindEdges[e];
+				if (bind.NPatchs != 0 && bind.ZoneId == preview->ZoneId)
+					continue;
+				QPoint last;
+				for (int i = 0; i <= 16; ++i)
+				{
+					const float a = (float)i / 16.f;
+					const float st[4][2] = { { 0.f, a }, { a, 1.f }, { 1.f, 1.f - a }, { 1.f - a, 0.f } };
+					const QPoint at = pixelOf(core, border, patch.Patch.eval(st[e][0], st[e][1]));
+					if (i > 0)
+						painter.drawLine(last, at);
+					last = at;
+				}
+			}
+		}
+		painter.end();
+		border.save(reviewDir() + "/" + name + "_zone_outline_border.png");
+	}
+}

@@ -324,7 +324,14 @@ What each kind of file allows:
   what stands in front of them included (the Zone Painter's outline of a zone is drawn without a depth test
   too); a hidden node has none, a node outside the view none either. `CSceneBinding::setOutlinedNodes`
   takes the selection (`CSessionController`), the view outlines the instance each node shows (its
-  lightmapped one while the preview is on). The last part of a frame (`CViewportCore::drawOutline`): the
+  lightmapped one while the preview is on); a landscape zone (a patch node the landscape draws) is
+  outlined by the silhouette of the mesh of its patches (`buildZoneMesh`, the mesh its picking uses,
+  without the tessellation and the tile noise), which the view keeps hidden and draws into the outline's
+  coverage alone (`CViewportCore::setOutlinedInstances`, its stand-ins): seen as a ground is seen, that
+  is the zone's border, as the Zone Painter draws it (the review pictures put the two side by side); a
+  zone shown without a tile bank is a mesh of the view and outlined as one. The landscape itself is never
+  drawn into the coverage, so a mesh selected over it has its own outline alone. The last part of a frame
+  (`CViewportCore::drawOutline`): the
   scene drawn once more into a render target of the view's size with the other nodes hidden and no
   colour written, every fragment of the outlined nodes marking the stencil of the target, so any kind of
   model counts as it is drawn (multi-LOD shapes at their first level, the rigid build of skinned meshes,
