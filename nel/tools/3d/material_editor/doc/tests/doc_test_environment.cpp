@@ -56,10 +56,12 @@ public:
 		SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
 		_set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 #endif
-		// the per-user files of the editor (settings, log, caches) go to the scratch folder the test run names
-		if (qEnvironmentVariableIsEmpty("NL_MTLED_USER_DIR"))
-			FAIL() << "NL_MTLED_USER_DIR is not set: the tests keep the per-user files of the editor (settings, log, caches) in a scratch "
-			          "folder, never in the user's own. Run them through ctest, which sets it, or set it to a scratch folder.";
+		// the per-user files of the editor (settings, log, caches) and the records of the control endpoints go to the
+		// folders the test run names
+		if (qEnvironmentVariableIsEmpty("NL_MTLED_USER_DIR") || qEnvironmentVariableIsEmpty("NEL_CTRL_REGISTRY"))
+			FAIL() << "NL_MTLED_USER_DIR or NEL_CTRL_REGISTRY is not set: the tests keep the per-user files of the editor (settings, log, "
+			          "caches) and the records of the control endpoints in folders of their own, never in the user's. Run them through "
+			          "ctest, which sets both, or set them to scratch folders.";
 		qputenv("QT_QPA_PLATFORM", "offscreen");
 		qputenv("NL_REPORT_TOOL", "0");
 		if (!NLMISC::INelContext::isContextInitialised())

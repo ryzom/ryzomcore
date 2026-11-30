@@ -37,7 +37,8 @@
 
 namespace NLMTLDOC {
 
-/// The environment variable that names one folder for every per-user file of the editor (the tests, the script runs).
+/// The environment variable that names one folder for every per-user file of the editor (the tests, the script runs) but
+/// the record of its control endpoint, which stays in the registry of the control endpoints (NEL_CTRL_REGISTRY moves it).
 extern const char *const UserFolderVariable;
 
 /// Whether UserFolderVariable is set.

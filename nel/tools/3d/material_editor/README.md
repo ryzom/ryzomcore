@@ -107,10 +107,12 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
   lands) are in the local per-user NeL application directory
   (`CPath::getApplicationDirectory("NeL", true)`, on Windows the local application data, which does
   not roam with the profile); the settings are in the user's store (the registry on Windows).
-  `NL_MTLED_USER_DIR` names one absolute folder for all of them, the settings included
+  `NL_MTLED_USER_DIR` names one absolute folder for all of these, the settings included
   (`nl_material_editor.ini`, unless `--settings` names a file); a folder that is not absolute stops
-  the start with the reason. The tests set it to a scratch folder (ctest does; a test program run
-  without it fails at once). At each start the caches keep their bounds: the files older than 90
+  the start with the reason. The record of the control endpoint is not among them: it stays in the
+  registry of the control endpoints, which `NEL_CTRL_REGISTRY` moves (see Control endpoint). The
+  tests set both to folders of the build tree (ctest does; a test program run without them fails
+  at once). At each start the caches keep their bounds: the files older than 90
   days go, then the oldest until the probe cache is at most 64 MiB and the thumbnails 512 MiB (only
   the cache's own files; the log says what went). The log is kept as NeL's file displayer keeps the
   client's: appended to, moved to `nl_material_editor000.log` (001, ...) past 5 MB, and those
@@ -483,9 +485,11 @@ question on closing among them): `doc.save`, `doc.revert`, `doc.resolve_disk_cha
 `ui.action`, `ui.menu`, `ui.texture_dialog_do`, `ui.color_dialog_do`) and `ctrl.run_command`. An
 untrusted endpoint still looks at the scene (state, parameters, pictures, the widget tree), opens and
 closes a scene without unsaved edits, and edits in memory through the API (`material.*`, undo and redo), which no file sees
-until a trusted session or the user saves. Of the machine beyond the project it learns nothing: `app.info`
-leaves out the executable and the log, `app.settings` the store and every recent file and folder outside the
-graphics folder of the project in use (the others relative to it). What it does is not the user's: a file it
+until a trusted session or the user saves. `app.info` leaves out the executable and the log, and
+`app.settings` the store and every recent file and folder outside the graphics folder of the project in use
+(the others relative to it). Without a project stated on the command line (`--root`, `--graphics`), the
+project follows the file opened: an untrusted `doc.open` opens a model of any project on disk, and the
+answers say what lies in that project, by design; with one stated, a file outside it is refused. What it does is not the user's: a file it
 opens does not go into File > Open Recent, and `ui.rollout` opens or closes a rollout for this run only,
 without input to the window and without the state kept for the next start. Otherwise the settings store is
 written as the window writes it (its layout when it closes, the view options and the lighting a method changes). What the window would start outside itself, the file manager of
