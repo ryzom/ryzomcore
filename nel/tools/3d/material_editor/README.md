@@ -209,7 +209,13 @@ What each kind of file allows:
   left for selection.
 - The driver gets no native messages of the widget; on Windows it is told the size of the window
   through a WM_SIZE handed to its window procedure (the OpenGL drivers learn the size of a window
-  they did not create only from that message), on X11 through `setMode`.
+  they did not create only from that message, and read the window's client area then), on X11 through
+  `setMode`. On Windows that happens when the view's native window itself changes size (its own
+  WM_SIZE, which the widget sees in `nativeEvent`), not at the widget's resize event: Qt sends the
+  resize event of a widget resized while hidden when it is shown, before its window takes the size (the
+  view behind the start page while the Multi/Sub-Object panel below it hides, then shown with the
+  scene), and the driver would keep the old size. The hidden window of `--offscreen` is resized first,
+  then the driver is told.
 - On X11 the OpenGL drivers draw with the visual of the view's window: the view's QWindow is made
   an OpenGL surface with a depth (24) and a stencil (8) buffer before its system window exists
   (`CViewportWidget::requestDriverWindow`), so that the X11 platform takes a GLX visual that has
@@ -562,7 +568,10 @@ does not look). The results of an untrusted editor come in nel_mcp's frame of co
   samples, twenty switches without growth; `NL_MTLED_LIGHTMAP_TIMING` times the largest scenes; disabled:
   the layer switch of the atelier with Direct3D, which the driver does not draw, and the description of
   it against OpenGL), `NL_MTLED_SCENE_TIMING=1` times the Scene panel on the largest scene,
-  `--script`, and the review pictures. It
+  `--script`, the view in native windows (`ut_mtled_viewport.it.cpp`: the program again as a child
+  process on the windows platform, `MTLED_TEST_NATIVE_CHILD`, every window of it inside a native window
+  that is never shown, the driver's size against its window after each way the view changes size), and
+  the review pictures. It
   depends on the driver libraries of the build and on `nl_material_editor` (the probe) and `mesh_export`.
 - `nl_material_editor_ctrl_test`: the control endpoint. Every method group against the editor in the
   test process (its real session and window on the offscreen platform, the steps on a thread of their

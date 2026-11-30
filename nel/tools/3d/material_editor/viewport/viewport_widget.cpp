@@ -46,6 +46,13 @@
 #include <nel/misc/debug.h>
 #include <nel/misc/events.h>
 
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace {
 
 QPointF eventPosition(const QMouseEvent *event)
@@ -200,11 +207,17 @@ bool CViewportWidget::eventFilter(QObject *watched, QEvent *event)
 void CViewportWidget::createDriver()
 {
 	m_CreationTried = true;
-	const QSize size = devicePixelSize();
+	QSize size = devicePixelSize();
 	nlWindow window;
 	if (m_Native)
 	{
 		window = (nlWindow)winId();
+#ifdef Q_OS_WIN
+		// the size the native window has, which its WM_SIZE tells from now on
+		RECT client;
+		if (GetClientRect((HWND)window, &client))
+			size = QSize(client.right - client.left, client.bottom - client.top);
+#endif
 	}
 	else if (m_HiddenFallback)
 	{
@@ -266,12 +279,25 @@ void CViewportWidget::resizeEvent(QResizeEvent *event)
 	updateDrawingSize();
 }
 
+bool CViewportWidget::sizeFromNativeWindow() const
+{
+#ifdef Q_OS_WIN
+	return m_Native;
+#else
+	// X11: the driver takes the size given to setMode, whatever its window has now
+	return false;
+#endif
+}
+
 void CViewportWidget::updateDrawingSize()
 {
-	const QSize size = devicePixelSize();
-	if (m_Hidden)
-		m_Hidden->resize(size.width(), size.height());
-	m_Core.resize((uint32)size.width(), (uint32)size.height());
+	if (!sizeFromNativeWindow())
+	{
+		const QSize size = devicePixelSize();
+		if (m_Hidden)
+			m_Hidden->resize(size.width(), size.height());
+		m_Core.resize((uint32)size.width(), (uint32)size.height());
+	}
 	if (devicePixelRatioF() != m_PixelRatio)
 	{
 		m_PixelRatio = devicePixelRatioF();
@@ -291,6 +317,23 @@ bool CViewportWidget::event(QEvent *event)
 	if (event->type() == QEvent::ScreenChangeInternal)
 		updateDrawingSize();
 	return result;
+}
+
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+bool CViewportWidget::nativeEvent(const QByteArray &eventType, void *message, qintptr *result)
+#else
+bool CViewportWidget::nativeEvent(const QByteArray &eventType, void *message, long *result)
+#endif
+{
+#ifdef Q_OS_WIN
+	// The size of the native window, when that window has it: every way the view changes size (the window, a panel
+	// that shows or hides, a splitter, the first show, a widget shown after it was resized while hidden) ends in this
+	// message, after the window has the new client area the OpenGL drivers read
+	const MSG *msg = static_cast<const MSG *>(message);
+	if (m_Native && msg->message == WM_SIZE && msg->hwnd == (HWND)internalWinId() && msg->wParam != SIZE_MINIMIZED)
+		m_Core.resize((uint32)LOWORD(msg->lParam), (uint32)HIWORD(msg->lParam));
+#endif
+	return QWidget::nativeEvent(eventType, message, result);
 }
 
 QImage CViewportWidget::grabFrame(QString *error)

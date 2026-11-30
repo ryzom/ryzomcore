@@ -51,7 +51,8 @@ class QMimeData;
  *
  * Input comes from Qt only: mouse, wheel and keys are handed to the navigation through CNavInput,
  * with the modifier state Qt reports. Native messages are not passed to the driver; the driver is
- * told the size of the window when it changes (CViewportCore::resize).
+ * told the size of the window when it changes (CViewportCore::resize): on Windows when the native
+ * window itself changes size (its WM_SIZE), elsewhere and for the hidden window when the widget does.
  */
 class CViewportWidget : public QWidget
 {
@@ -139,6 +140,11 @@ protected:
 	void dragMoveEvent(QDragMoveEvent *event) override;
 	void dragLeaveEvent(QDragLeaveEvent *event) override;
 	void dropEvent(QDropEvent *event) override;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+	bool nativeEvent(const QByteArray &eventType, void *message, qintptr *result) override;
+#else
+	bool nativeEvent(const QByteArray &eventType, void *message, long *result) override;
+#endif
 
 private:
 	QPoint dropPixel(const QPointF &position) const;
@@ -149,6 +155,10 @@ private:
 	QSize devicePixelSize() const;
 	/// The drawing size of the driver, and of the hidden window, after the size and the display scale.
 	void updateDrawingSize();
+	/// The native window the driver draws into tells its own size (Windows): the OpenGL drivers read the size of the
+	/// window when they are told of a change, and Qt may resize a widget before its native window (a widget resized
+	/// while hidden has its resize event sent when it is shown, before its window takes the size).
+	bool sizeFromNativeWindow() const;
 	void updateCursor(Qt::MouseButtons buttons, Qt::KeyboardModifiers modifiers);
 
 	/// Before m_Core: the core releases its driver while the window still exists.
