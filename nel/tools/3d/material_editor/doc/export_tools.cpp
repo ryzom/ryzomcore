@@ -130,9 +130,7 @@ bool findExportTool(const QString &tool, QString &path, QString &error)
 	path = exportToolPath(tool);
 	if (QFileInfo(path).isFile())
 		return true;
-	error = QString("The export tool %1 is not installed: the editor runs it from '%2', beside its own program, and looks nowhere else. "
-	                "Install the NeL tools with the editor (the tools package and the tools build put them there), then try again.")
-	            .arg(tool, native(path));
+	error = QString("The export tool %1 is missing: the editor looks for it at '%2'. Install the NeL tools with the editor, then try again.").arg(tool, native(path));
 	return false;
 }
 
@@ -292,8 +290,7 @@ bool CToolJob::start(QString &error)
 	}
 	if (!missing.isEmpty())
 	{
-		error = QString("%1 export tools are not installed: the editor runs them from the folder of its own program and looks nowhere else, and "
-		                "'%2' are not there. Install the NeL tools with the editor (the tools package and the tools build put them there), then try again.")
+		error = QString("%1 export tools are missing: the editor looks for them at '%2'. Install the NeL tools with the editor, then try again.")
 		            .arg(missing.size())
 		            .arg(missing.join("', '"));
 		return false;

@@ -337,7 +337,7 @@ TEST(CUTMtledDocExport, aPlainMaxSceneRunsTheShapeExportAndTheToolsThatTellThems
 		EXPECT_FALSE(stepOf(plan, id)) << id;
 	ASSERT_TRUE(kindOf(plan, "skel"));
 	EXPECT_FALSE(kindOf(plan, "skel")->Runs);
-	EXPECT_EQ("The scene has no node Bip01.", kindOf(plan, "skel")->Reason.toStdString());
+	EXPECT_EQ("The scene has no Bip01.", kindOf(plan, "skel")->Reason.toStdString());
 	EXPECT_FALSE(kindOf(plan, "ig")->Runs);
 	EXPECT_FALSE(kindOf(plan, "cmb")->Runs);
 	EXPECT_FALSE(kindOf(plan, "pacs_prim")->Runs);
@@ -452,7 +452,7 @@ TEST(CUTMtledDocExport, theLightmapsFollowTheShapeExportWithTheProjectsOptions)
 	obj.File = "C:/project/graphics/stuff/a/crate.obj";
 	obj.Kind = DocumentAssimp;
 	EXPECT_FALSE(planSceneExport(obj, true, plan, error));
-	EXPECT_NE(-1, error.indexOf("lightmap scene"));
+	EXPECT_NE(-1, error.indexOf("no lightmap setup"));
 	ASSERT_TRUE(planSceneExport(obj, false, plan, error));
 	ASSERT_EQ(1u, plan.Steps.size());
 	EXPECT_EQ("mesh_export", plan.Steps[0].Tool.toStdString());
@@ -535,7 +535,7 @@ TEST(CUTMtledDocExport, aMissingToolStopsTheJobBeforeAnythingIsWritten)
 	const QString lightmapper = QDir::toNativeSeparators(exportToolPath("shape_lightmapper"));
 	setExportToolFolder(QString());
 	EXPECT_NE(-1, error.indexOf(expected)) << error.toStdString() << ": the expected path is named";
-	EXPECT_NE(-1, error.indexOf("looks nowhere else"));
+	EXPECT_NE(-1, error.indexOf("the editor looks for them at"));
 	// one tool missing: that one
 	setExportToolFolder(QString());
 	std::vector<SToolStep> one(1, plan.Steps[0]);
@@ -543,7 +543,7 @@ TEST(CUTMtledDocExport, aMissingToolStopsTheJobBeforeAnythingIsWritten)
 	CToolJob single(out, one);
 	EXPECT_FALSE(single.start(error));
 	EXPECT_NE(-1, error.indexOf(QDir::toNativeSeparators(exportToolPath("shape_lightmapper_not_built")))) << error.toStdString();
-	EXPECT_NE(-1, error.indexOf("The export tool shape_lightmapper_not_built is not installed"));
+	EXPECT_NE(-1, error.indexOf("The export tool shape_lightmapper_not_built is missing"));
 	(void)lightmapper;
 	EXPECT_TRUE(filesOf(out).empty());
 	EXPECT_TRUE(QDir(out).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden).isEmpty());

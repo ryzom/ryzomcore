@@ -370,7 +370,7 @@ SShapeOptions shapeOptionsFor(const QString &file, const QString &root, const QS
 	SShapeOptions options;
 	const QString folder = QFileInfo(file).absolutePath();
 	const QString relative = QDir(graphics).relativeFilePath(folder);
-	const QString defaults = "the lightmapper's own options are used (shadows, lumels of 0.25 m, no oversampling, lighting limit 0, no log)";
+	const QString defaults = "the default lightmap options are used (shadows, lumels of 0.25 m, no oversampling, lighting limit 0, no log)";
 	if (root.isEmpty())
 	{
 		options.Notes << QString("The project has no root folder, so no build workspace: %1.").arg(defaults);
@@ -463,9 +463,9 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 	{
 		if (lightmaps && !content.LightmapScene)
 		{
-			error = content.ConverterGltf ? QString("This glTF of the .max converter carries no lightmap scene: its .max file has no lightmap receiver. Use Export Scene.")
-			                              : QString("A model read through assimp carries no lightmap scene: nothing in it says which surfaces take lightmaps, from which "
-			                                        "UV set, or with which lights. Use Export Scene, or export the .max file with its lightmaps.");
+			error = content.ConverterGltf ? QString("Nothing in this glTF takes lightmaps: use Export Scene.")
+			                              : QString("This model has no lightmap setup (which surfaces take lightmaps, their UV channel, the lights): use Export Scene, "
+			                                        "or export its .max file with its lightmaps.");
 			return false;
 		}
 		if (lightmaps)
@@ -481,7 +481,7 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 			mesh.Outputs.push_back(output("out", "shape", QStringList() << "shape"));
 			mesh.Outputs.push_back(output("out", "skel", QStringList() << "skel"));
 			mesh.Log = "out/error.log";
-			plan.Kinds.push_back(kind("shape", "Shapes", true, "One shape per node with meshes, named after the node."));
+			plan.Kinds.push_back(kind("shape", "Shapes", true, "One shape per object with meshes, named after it."));
 			plan.Kinds.push_back(kind("skel", "Skeleton", true, "The skeleton of the bones of the model, when it has one."));
 		}
 		else
@@ -495,7 +495,7 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 			for (const auto &k : kinds)
 			{
 				mesh.Outputs.push_back(output("out", k[0], QStringList() << k[1]));
-				plan.Kinds.push_back(kind(k[0], k[2], true, "As the .max converter stored it in the glTF."));
+				plan.Kinds.push_back(kind(k[0], k[2], true, "From the glTF."));
 			}
 			mesh.Outputs.push_back(output("coarse", "shape_coarse", QStringList() << "shape"));
 			mesh.Outputs.push_back(output("ig", "ig", QStringList() << "ig"));
@@ -503,13 +503,13 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 			mesh.Outputs.push_back(output("zone/zones", "zone", QStringList() << "zone"));
 			mesh.Outputs.push_back(output("zone/zoneligos", "zoneligo", QStringList() << "ligozone"));
 			mesh.Outputs.push_back(output("out", QString(), QStringList() << "lmscene"));
-			plan.Kinds.push_back(kind("shape_coarse", "Shapes with a coarse mesh", true, "As the .max converter stored it in the glTF."));
-			plan.Kinds.push_back(kind("ig", "Instance groups", true, "As the .max converter stored it in the glTF."));
-			plan.Kinds.push_back(kind("anim", "Animation", true, "As the .max converter stored it in the glTF."));
-			plan.Kinds.push_back(kind("zone", "Zones", true, "As the .max converter stored it in the glTF."));
-			plan.Kinds.push_back(kind("zoneligo", "Ligo zones", true, "As the .max converter stored it in the glTF."));
-			plan.Kinds.push_back(kind("shape_anim", "Default animations of the nodes", false,
-			    "The .max converter does not store the default animations of the nodes: export the .max file for them."));
+			plan.Kinds.push_back(kind("shape_coarse", "Shapes with a coarse mesh", true, "From the glTF."));
+			plan.Kinds.push_back(kind("ig", "Instance groups", true, "From the glTF."));
+			plan.Kinds.push_back(kind("anim", "Animation", true, "From the glTF."));
+			plan.Kinds.push_back(kind("zone", "Zones", true, "From the glTF."));
+			plan.Kinds.push_back(kind("zoneligo", "Ligo zones", true, "From the glTF."));
+			plan.Kinds.push_back(kind("shape_anim", "Default animations of the objects", false,
+			    "A glTF saved from a .max file does not hold the default animations of its objects: export the .max file for them."));
 		}
 		mesh.KeepOnFailure = content.ConverterGltf;
 		plan.Steps.push_back(mesh);
@@ -527,14 +527,14 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 			const QString scene = QString("{stage-of:0:out}/%1.lmscene").arg(content.LightmapSceneName);
 			lm.Arguments << scene << "{stage:shape}";
 			lm.Requires = scene;
-			lm.RequiresMissing = QString("mesh_export did not write the lightmap scene '%1.lmscene' of the glTF.").arg(content.LightmapSceneName);
+			lm.RequiresMissing = "The lightmap setup of this glTF could not be read: save the .max file as glTF again.";
 			lm.KeepOnFailure = true;
 			lm.LightmapFiles = true;
 			lm.Outputs.push_back(output("shape", "shape"));
 			lm.Outputs.push_back(output("shape_coarse", "shape_coarse"));
 			lm.Outputs.push_back(output("lightmap", "lightmap"));
 			plan.Steps.push_back(lm);
-			plan.Kinds.push_back(kind("lightmap", "Lightmaps", true, "The lightmaps of the receivers of the glTF's lightmap scene; their shapes replace the plain ones."));
+			plan.Kinds.push_back(kind("lightmap", "Lightmaps", true, "The lightmaps of the objects that take them; their lightmapped shapes replace the plain ones."));
 			plan.Notes << textures + " and the folder 'lightmap'.";
 		}
 		else
@@ -568,17 +568,16 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 	shape.Outputs.push_back(output("shape_anim", "shape_anim", QStringList() << "anim"));
 	shape.Outputs.push_back(output("lm", QString()));
 	plan.Steps.push_back(shape);
-	plan.Kinds.push_back(kind("shape", "Shapes", true, "The shape process: a shape per geometry node it exports, named after the node in lower case."));
-	plan.Kinds.push_back(kind("shape_coarse", "Shapes with a coarse mesh", true, "The shapes of the nodes whose LODs hold a coarse mesh."));
-	plan.Kinds.push_back(kind("shape_anim", "Default animations of the nodes", true, "The nodes flagged for automatic animation, one .anim each."));
+	plan.Kinds.push_back(kind("shape", "Shapes", true, "One shape per exported object, named after it in lower case."));
+	plan.Kinds.push_back(kind("shape_coarse", "Shapes with a coarse mesh", true, "The shapes of the objects whose LODs hold a coarse mesh."));
+	plan.Kinds.push_back(kind("shape_anim", "Default animations of the objects", true, "The objects flagged for automatic animation, one .anim each."));
 
 	// 1. The lightmaps, with the project's options
 	if (lightmaps)
 	{
 		if (!lighting)
 		{
-			plan.Kinds.push_back(kind("lightmap", "Lightmaps", false,
-			    QString("The project '%1' exports this file without lighting (ShapeExportOptExportLighting is false): it has no lightmaps.").arg(plan.Options.Project)));
+			plan.Kinds.push_back(kind("lightmap", "Lightmaps", false, QString("The project '%1' exports this file without lighting, so it has no lightmaps.").arg(plan.Options.Project)));
 		}
 		else
 		{
@@ -594,16 +593,14 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 			const QString scene = QString("{stage-of:0:lm}/%1.lmscene").arg(lowerStem);
 			lm.Arguments << scene << "{stage:shape}";
 			lm.Requires = scene;
-			lm.RequiresMissing = "No surface of the scene takes lightmaps: no node the shape process exports has a LightMap material (skinned nodes never take "
-			                     "lightmaps).";
+			lm.RequiresMissing = "No exported object has a LightMap material (skinned objects never take lightmaps).";
 			lm.KeepOnFailure = true;
 			lm.LightmapFiles = true;
 			lm.Outputs.push_back(output("shape", "shape"));
 			lm.Outputs.push_back(output("shape_coarse", "shape_coarse"));
 			lm.Outputs.push_back(output("lightmap", "lightmap"));
 			plan.Steps.push_back(lm);
-			plan.Kinds.push_back(kind("lightmap", "Lightmaps", true,
-			    "The lightmapper on the shapes with LightMap materials: their lightmapped shapes replace the plain ones, the lightmaps go beside."));
+			plan.Kinds.push_back(kind("lightmap", "Lightmaps", true, "The lightmaps of the objects with LightMap materials; their lightmapped shapes replace the plain ones."));
 		}
 	}
 
@@ -624,8 +621,7 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 	else
 	{
 		plan.Kinds.push_back(kind("skel", "Skeleton", false,
-		    content.Bip01 ? QString("The node Bip01 is not at the top of the scene: the skeleton tool takes a Bip01 there only.")
-		                  : QString("The scene has no node Bip01.")));
+		    content.Bip01 ? QString("Bip01 is not at the top of the scene, and only a Bip01 there is exported as a skeleton.") : QString("The scene has no Bip01.")));
 	}
 
 	// 3. The animation of the file: Bip01 and the nodes flagged to export theirs (the tool tells)
@@ -639,7 +635,7 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 		anim.NothingLine = "no node animated to export";
 		anim.Outputs.push_back(output("anim", "anim"));
 		plan.Steps.push_back(anim);
-		plan.Kinds.push_back(kind("anim", "Animation", true, "The animation of Bip01 and of the nodes flagged to export their animation, when the scene has them."));
+		plan.Kinds.push_back(kind("anim", "Animation", true, "The animation of Bip01 and of the objects flagged to export their animation, when the scene has them."));
 	}
 
 	// 4. The skeleton weight template (the tool tells)
@@ -653,7 +649,7 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 		swt.NothingLine = "no node flagged for swt export";
 		swt.Outputs.push_back(output("swt", "swt"));
 		plan.Steps.push_back(swt);
-		plan.Kinds.push_back(kind("swt", "Skeleton weight template", true, "The visible nodes flagged for the skeleton weight template, when the scene has them."));
+		plan.Kinds.push_back(kind("swt", "Skeleton weight template", true, "The visible objects flagged for the skeleton weight template, when the scene has them."));
 	}
 
 	// 5, 6. The character LODs and the vegetables (the tools tell)
@@ -665,7 +661,7 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 		clod.Arguments << "--db" << db << "{source}" << "{stage:clod}";
 		clod.Outputs.push_back(output("clod", "clod"));
 		plan.Steps.push_back(clod);
-		plan.Kinds.push_back(kind("clod", "Character LODs", true, "The nodes at the top of the scene flagged as character LODs, when the scene has them."));
+		plan.Kinds.push_back(kind("clod", "Character LODs", true, "The objects at the top of the scene flagged as character LODs, when the scene has them."));
 		SToolStep veget;
 		veget.Id = "veget";
 		veget.Title = "Vegetables";
@@ -673,7 +669,7 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 		veget.Arguments << "--db" << db << "{source}" << "{stage:veget}";
 		veget.Outputs.push_back(output("veget", "veget"));
 		plan.Steps.push_back(veget);
-		plan.Kinds.push_back(kind("veget", "Vegetables", true, "The nodes at the top of the scene flagged as vegetables, when the scene has them."));
+		plan.Kinds.push_back(kind("veget", "Vegetables", true, "The objects at the top of the scene flagged as vegetables, when the scene has them."));
 	}
 
 	// 7. The instance groups: of a ligo brick by its protocol, else of the nodes that name one
@@ -699,11 +695,11 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 		ig.Outputs.push_back(output("ig", "ig"));
 		plan.Steps.push_back(ig);
 		plan.Kinds.push_back(kind("ig", "Instance groups", true,
-		    ligo ? QString("The instance groups of the ligo brick, as the ligo process exports them.") : QString("One per instance group the nodes name.")));
+		    ligo ? QString("The instance groups of the ligo brick.") : QString("One per instance group of the scene's objects.")));
 	}
 	else
 	{
-		plan.Kinds.push_back(kind("ig", "Instance groups", false, "No node of the scene is in an instance group."));
+		plan.Kinds.push_back(kind("ig", "Instance groups", false, "No object of the scene is in an instance group."));
 	}
 
 	// 8. The collision meshes
@@ -720,11 +716,11 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 		cmb.NothingLine = "no collision geometry";
 		cmb.Outputs.push_back(output("cmb", "cmb"));
 		plan.Steps.push_back(cmb);
-		plan.Kinds.push_back(kind("cmb", "Collision meshes", true, "One per instance group of the nodes flagged for collision."));
+		plan.Kinds.push_back(kind("cmb", "Collision meshes", true, "One per instance group of the objects flagged for collision."));
 	}
 	else
 	{
-		plan.Kinds.push_back(kind("cmb", "Collision meshes", false, "No node of the scene is flagged for collision."));
+		plan.Kinds.push_back(kind("cmb", "Collision meshes", false, "No object of the scene is flagged for collision."));
 	}
 
 	// 9. The PACS primitives
@@ -771,7 +767,7 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 			zone.Arguments << "{source}";
 			zone.Outputs.push_back(output("ligo/zones", "zone", QStringList() << "zone"));
 			zone.Outputs.push_back(output("ligo/zoneligos", "zoneligo", QStringList() << "ligozone"));
-			plan.Kinds.push_back(kind("zone", "Zones", true, "The zone of the ligo brick (its file name follows the ligo protocol)."));
+			plan.Kinds.push_back(kind("zone", "Zones", true, "The zone of the ligo brick."));
 			plan.Kinds.push_back(kind("zoneligo", "Ligo zones", true, "The ligo description of the brick."));
 		}
 		else
@@ -780,8 +776,8 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 			zone.NothingCode = 2;
 			zone.NothingLine = "no zone found";
 			zone.Outputs.push_back(output("zone", "zone", QStringList() << "zone"));
-			plan.Kinds.push_back(kind("zone", "Zones", true, "The zone of the first patch mesh, as the zone process exports it."));
-			plan.Kinds.push_back(kind("zoneligo", "Ligo zones", false, "The file name does not follow the ligo protocol (zonematerial-, zonetransition-, zonespecial-)."));
+			plan.Kinds.push_back(kind("zone", "Zones", true, "The zone of the first patch mesh of the scene."));
+			plan.Kinds.push_back(kind("zoneligo", "Ligo zones", false, "The file name is not one of a ligo brick (zonematerial-, zonetransition-, zonespecial-)."));
 		}
 		plan.Steps.push_back(zone);
 	}

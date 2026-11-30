@@ -376,42 +376,34 @@ void CSceneFileCommands::updateActions()
 	if (canSaveAsGltf(reason))
 	{
 		setAction(m_SaveAsGltf, true,
-		    d->kind() == DocumentMax
-		        ? QString("Write %1 as a glTF with the NeL data of its materials inside (the .max converter writes it from the file as saved), then continue "
-		                  "on the glTF: its undo history starts with it, and %1 stays as it is")
-		              .arg(name)
-		        : QString("Write a copy of %1 with the NeL data of its materials inside, then continue on the copy: its undo history starts with it, and "
-		                  "%1 on disk stays as it was last saved")
-		              .arg(name));
+		    d->kind() == DocumentMax ? QString("Save the scene, as last saved, as a glTF with its NeL material data inside, and continue on the glTF (the undo "
+		                                       "history starts again)")
+		                             : QString("Save a copy of the scene with its edits and its NeL material data inside, and continue on the copy (the undo "
+		                                       "history starts again; %1 stays as last saved)")
+		                                   .arg(name));
 	}
 	else
 	{
 		setAction(m_SaveAsGltf, false, reason);
 	}
-	const IEditorDocument::SStorageState state = a ? a->storageState() : IEditorDocument::SStorageState();
 	if (canSaveNelData(false, reason))
 		setAction(m_DataSidecar, true,
-		    QString("Save the NeL data of the materials in the sidecar '%1', leaving %2 a plain glTF (the NeL data selector of the Material panel set to "
-		            "'sidecar', then Save)")
+		    QString("Move the NeL data of the materials into the sidecar '%1' and save; %2 becomes a plain glTF")
 		        .arg(QString::fromUtf8(sidecarPathOf(QFileInfo(a->path()).fileName().toUtf8().constData()).c_str()), name));
 	else
 		setAction(m_DataSidecar, false, reason);
 	if (canSaveNelData(true, reason))
-		setAction(m_DataFile, true,
-		    QString("Save the NeL data of the materials in %1 itself (the NeL data selector of the Material panel set to 'in file', then Save)").arg(name));
+		setAction(m_DataFile, true, QString("Move the NeL data of the materials into %1 itself and save").arg(name));
 	else
 		setAction(m_DataFile, false, reason);
-	(void)state;
 	if (canExport(false, reason))
 		setAction(m_Export, true,
-		    QString("Write what the build pipeline's export tools make of %1 into a folder you choose: its shapes, and its skeleton, animations, "
-		            "instance groups, collision meshes, PACS primitives, vegetables or zones where it has them")
-		        .arg(name));
+		    QString("Export the scene into a folder you choose, as the build pipeline does: its shapes, and its skeleton, animations, instance groups, "
+		            "collision meshes, PACS primitives, vegetables or zones where it has them"));
 	else
 		setAction(m_Export, false, reason);
 	if (canExport(true, reason))
-		setAction(m_ExportLightmaps, true,
-		    QString("Export Scene, and calculate the lightmaps as the pipeline does after the shape export: the lightmapped shapes and their lightmaps"));
+		setAction(m_ExportLightmaps, true, QString("Export the scene and calculate its lightmaps, as the build pipeline does: the lightmapped shapes replace the plain ones"));
 	else
 		setAction(m_ExportLightmaps, false, reason);
 }

@@ -178,7 +178,7 @@ TEST_F(CFileCommandsTest, aModelOfAnotherFormatIsNotSavedAsGltfAndKeepsItsDataIn
 	// the export runs mesh_export; the lightmaps do not apply
 	EXPECT_TRUE(c->exportAction()->isEnabled()) << c->exportAction()->statusTip().toStdString();
 	EXPECT_FALSE(c->exportLightmapsAction()->isEnabled());
-	EXPECT_NE(-1, c->exportLightmapsAction()->statusTip().indexOf("lightmap scene"));
+	EXPECT_NE(-1, c->exportLightmapsAction()->statusTip().indexOf("no lightmap setup"));
 	if (!QFileInfo(exportToolPath("mesh_export")).isFile())
 		GTEST_SKIP() << "mesh_export is not built beside the test";
 	m_Folder = m_Fixture.Project.scratch().filePath("out_obj");
@@ -472,7 +472,7 @@ TEST_F(CFileCommandsTest, theNelDataMovesToTheSidecarAndBackAsTheSelectorMovesIt
 	ASSERT_TRUE(doc->setParam(id, CParamKey(P_bUnlighted), CParamValue::fromBool(true)));
 	ASSERT_TRUE(c->nelDataSidecarAction()->isEnabled()) << "the edit goes into the sidecar with the save: the command saves";
 	ASSERT_TRUE(c->nelDataFileAction()->isEnabled()) << c->nelDataFileAction()->statusTip().toStdString();
-	EXPECT_NE(-1, c->nelDataFileAction()->statusTip().indexOf("'in file'"));
+	EXPECT_NE(-1, c->nelDataFileAction()->statusTip().indexOf("Move the NeL data of the materials into quads.gltf itself"));
 	const int steps = doc->undoStack()->count();
 	c->nelDataFileAction()->trigger();
 	EXPECT_FALSE(doc->isDirty()) << m_Fixture.window()->errorText().toStdString();
