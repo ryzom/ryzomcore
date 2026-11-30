@@ -2448,6 +2448,79 @@ void testUnlinkablePair(CDriverIT<D> &fixture)
 	fixture.m_StatsBefore.FailedDraws = after.FailedDraws;
 }
 
+// A pair of programs of the user with a linked and a separable source each, whose linked sources do not link (the type
+// of a varying differs): on a context with separable programs the pair is drawn with its separable sources, with one
+// warning that says so; the draws are counted as separable because not linkable.
+template <TTestDriver D>
+void testSeparableFallback(CDriverIT<D> &fixture)
+{
+	if (D != TestDriverOpenGl3)
+		GTEST_SKIP() << "the " << testDriverName(D) << " driver has no separable programs to draw a pair with";
+	IDriver *drv = CDriverIT<D>::s_Driver->driver();
+	NLMISC::CSmartPtr<CVertexProgram> vp = new CVertexProgram();
+	{
+		IProgram::CSource *linked = new IProgram::CSource();
+		linked->Profile = IProgram::glsl300esv;
+		linked->DisplayName = "test vertex program with both sources (linked)";
+		linked->Features.NoUniforms = true;
+		linked->setSource("#version 300 es\nprecision highp float;\nlayout(location = 0) in vec4 vposition;\nout vec2 vData;\n"
+		                  "void main()\n{\n\tvData = vposition.xz;\n\tgl_Position = vec4(vposition.xz * 0.5, 0.0, 1.0);\n}\n");
+		vp->addSource(linked);
+		IProgram::CSource *separable = new IProgram::CSource();
+		separable->Profile = IProgram::glsl330v;
+		separable->DisplayName = "test vertex program with both sources (separable)";
+		separable->Features.NoUniforms = true;
+		separable->setSource("#version 330\nlayout(location = 0) in vec4 vposition;\nout gl_PerVertex\n{\n\tvec4 gl_Position;\n};\n"
+		                     "void main()\n{\n\tgl_Position = vec4(vposition.xz * 0.5, 0.0, 1.0);\n}\n");
+		vp->addSource(separable);
+	}
+	NLMISC::CSmartPtr<CPixelProgram> pp = new CPixelProgram();
+	{
+		IProgram::CSource *linked = new IProgram::CSource();
+		linked->Profile = IProgram::glsl300esf;
+		linked->DisplayName = "test pixel program with both sources (linked, a varying of another type)";
+		linked->Features.NoUniforms = true;
+		linked->setSource("#version 300 es\nprecision highp float;\nin vec4 vData;\nout vec4 fragColor;\nvoid main()\n{\n"
+		                  "\tfragColor = vec4(0.0, 1.0, 0.0, 1.0);\n\tif (vData.w > 100.0)\n\t\tfragColor = vec4(1.0, 0.0, 0.0, 1.0);\n}\n");
+		pp->addSource(linked);
+		IProgram::CSource *separable = new IProgram::CSource();
+		separable->Profile = IProgram::glsl330f;
+		separable->DisplayName = "test pixel program with both sources (separable)";
+		separable->Features.NoUniforms = true;
+		separable->setSource("#version 330\nout vec4 fragColor;\nvoid main()\n{\n\tfragColor = vec4(0.0, 1.0, 0.0, 1.0);\n}\n");
+		pp->addSource(separable);
+	}
+	CVertexBuffer vb;
+	CIndexBuffer ib;
+	buildRect(vb, ib, -1.f, -1.f, 1.f, 1.f, 0.f, 1, 0);
+	CMaterial mat;
+	mat.initUnlit();
+	IDriver::CProgramStats before, after;
+	drv->getProgramStats(before);
+	const size_t logStart = CDriverIT<D>::s_Driver->log().size();
+	CBitmap picture;
+	for (uint frame = 0; frame < 2; ++frame)
+	{
+		beginFrame(drv);
+		setupFrontView(drv, s_Size, s_Size);
+		EXPECT_TRUE(drv->activeVertexProgram(vp));
+		EXPECT_TRUE(drv->activePixelProgram(pp));
+		drawMesh(drv, vb, ib, mat);
+		drv->activeVertexProgram(nullptr);
+		drv->activePixelProgram(nullptr);
+		endFrame(drv, picture);
+	}
+	drv->getProgramStats(after);
+	const std::vector<CLogCapture::CLine> lines = CDriverIT<D>::s_Driver->log().lines(logStart);
+	EXPECT_TRUE(nearColor(pixelAt(picture, s_Size / 2, s_Size / 2), CRGBA(0, 255, 0), 3)) << pixelAt(picture, s_Size / 2, s_Size / 2).toString();
+	EXPECT_EQ(after.UnlinkedDraws - before.UnlinkedDraws, 2u) << "the draws of the pair are not drawn as separable programs";
+	EXPECT_EQ(after.FailedDraws, before.FailedDraws);
+	EXPECT_EQ(countLines(lines, CLog::LOG_WARNING, "drawn as separable programs"), 1u) << formatLog(lines);
+	EXPECT_EQ(countLines(lines, CLog::LOG_WARNING, "are not drawn"), 0u) << formatLog(lines);
+	// the draws as separable programs are the ones the test made: the checks of the fixture count from after them
+	fixture.m_StatsBefore.UnlinkedDraws = after.UnlinkedDraws;
+}
+
 // A driver released while programs of the user that it linked are alive: the infos of the programs and of the linked
 // programs go with the driver, the programs after it.
 template <TTestDriver D>
@@ -2903,6 +2976,7 @@ NL_DRIVER_TEST(programVariants, testProgramVariants)
 NL_DRIVER_TEST(lesserContexts, testLesserContexts)
 NL_DRIVER_TEST(displayAgain, testDisplayAgain)
 NL_DRIVER_TEST(unlinkablePair, testUnlinkablePair)
+NL_DRIVER_TEST(separableFallback, testSeparableFallback)
 NL_DRIVER_TEST(releaseWithLinkedPrograms, testReleaseWithLinkedPrograms)
 NL_DRIVER_TEST(linkedVersionLines, testLinkedVersionLines)
 NL_DRIVER_TEST(deviceLights, testDeviceLights)

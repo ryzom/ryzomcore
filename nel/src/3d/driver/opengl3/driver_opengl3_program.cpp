@@ -1557,21 +1557,34 @@ bool CDriverGL3::setupBuiltinPrograms()
 		// a stage of the pipeline, and the draw would take the stage that the draw before left there
 		unlinked = true;
 		const char *notSeparable = nullptr;
+		// a program of a linked profile is drawn with the program of its separable sources, where it has them
+		IProgram *stageVP = effectiveVP;
+		IProgram *stagePP = effectivePP;
 #ifdef USE_OPENGLES3
 		notSeparable = "OpenGL ES has no separable programs";
 #else
 		if (!m_SupportSSO)
 			notSeparable = "this context has no separable programs";
-		else if (effectiveVP && !isSeparableProgram(effectiveVP))
-			notSeparable = "the vertex program is of a linked profile, which has no separable form";
-		else if (effectivePP && !isSeparableProgram(effectivePP))
-			notSeparable = "the pixel program is of a linked profile, which has no separable form";
+		if (!notSeparable && effectiveVP && !isSeparableProgram(effectiveVP))
+			stageVP = separableVariant(effectiveVP, true, notSeparable);
+		if (!notSeparable && effectivePP && !isSeparableProgram(effectivePP))
+			stagePP = separableVariant(effectivePP, false, notSeparable);
 #endif
 		warnUnlinked(effectiveVP, effectivePP, notSeparable);
 		if (notSeparable)
 		{
 			++m_ProgramStats.FailedDraws;
 			return false;
+		}
+		if (stageVP != effectiveVP)
+		{
+			useSeparableStage(stageVP, true);
+			effectiveVP = static_cast<CVertexProgram *>(stageVP);
+		}
+		if (stagePP != effectivePP)
+		{
+			useSeparableStage(stagePP, false);
+			effectivePP = static_cast<CPixelProgram *>(stagePP);
 		}
 	}
 
@@ -3196,6 +3209,70 @@ bool CDriverGL3::isSeparableProgram(IProgram *program)
 	return drvInfo->isSeparable || drvInfo->isInsertProgram;
 }
 
+IProgram *CDriverGL3::separableVariant(IProgram *program, bool vertex, const char *&why)
+{
+	CProgramDrvInfosGL3 *info = program->m_DrvInfo ? static_cast<CProgramDrvInfosGL3 *>((IProgramDrvInfos *)program->m_DrvInfo) : nullptr;
+	const char *none = vertex ? "the vertex program is of a linked profile and has no separable source"
+	                          : "the pixel program is of a linked profile and has no separable source";
+	if (!info)
+	{
+		why = none;
+		return nullptr;
+	}
+	if (!info->m_SeparableVariantTried)
+	{
+		info->m_SeparableVariantTried = true;
+		const IProgram::TProfile profile = vertex ? IProgram::glsl330v : IProgram::glsl330f;
+		NLMISC::CSmartPtr<IProgram> variant;
+		if (vertex)
+			variant = new CVertexProgram();
+		else
+			variant = new CPixelProgram();
+		bool sources = false;
+		for (int i = 0; i < program->getSourceNb(); ++i)
+		{
+			if (program->getSource(i)->Profile == profile)
+			{
+				variant->addSource(program->getSource(i));
+				sources = true;
+			}
+		}
+		const bool compiled = sources
+		    && (vertex ? compileVertexProgram(static_cast<CVertexProgram *>((IProgram *)variant))
+		               : compilePixelProgram(static_cast<CPixelProgram *>((IProgram *)variant)));
+		// the uniforms of the program of the user are set on the program of its linked profile, whose uniforms are
+		// in uniform blocks (compileProgram): a separable source with uniforms of its own would draw without them
+		if (compiled && (variant->features().NoUniforms || variant->features().OnlyUBOs))
+			info->m_SeparableVariant = variant;
+		else if (compiled)
+			nlwarning("GL3: The separable source of '%s' has uniforms outside the uniform blocks, which are set for its linked "
+			          "source: it is not drawn with it",
+			    program->source() ? program->source()->DisplayName.c_str() : "a program");
+	}
+	if (!info->m_SeparableVariant)
+		why = none;
+	return info->m_SeparableVariant;
+}
+
+void CDriverGL3::useSeparableStage(IProgram *program, bool vertex)
+{
+	// the pipeline again, after a linked program
+	if (!m_PPOBound)
+	{
+		_DriverGLStates.forceUseProgram(0);
+		_DriverGLStates.forceBindProgramPipeline(ppoId);
+		m_PPOBound = true;
+		m_DriverShaderProgram = nullptr;
+	}
+	CProgramDrvInfosGL3 *info = static_cast<CProgramDrvInfosGL3 *>((IProgramDrvInfos *)program->m_DrvInfo);
+	nglUseProgramStages(ppoId, vertex ? GL_VERTEX_SHADER_BIT : GL_FRAGMENT_SHADER_BIT, info->getProgramId());
+	// the stage the pipeline has; the program of the user stays the one the user set
+	if (vertex)
+		m_DriverVertexProgram = static_cast<CVertexProgram *>(program);
+	else
+		m_DriverPixelProgram = static_cast<CPixelProgram *>(program);
+}
+
 void CDriverGL3::warnUnlinked(CVertexProgram *vpProg, CPixelProgram *ppProg, const char *notSeparable)
 {
 	// once for each pair: this is called for every draw of the pair. The pair is known by the driver infos of its
@@ -3496,6 +3573,7 @@ IProgramDrvInfos(drv, it)
 {
 	m_Owner = drv;
 	m_Destroying = false;
+	m_SeparableVariantTried = false;
 	programId = 0;
 	lightTableBlockIndex = GL_INVALID_INDEX;
 	cameraBlockIndex = GL_INVALID_INDEX;
@@ -3565,6 +3643,8 @@ void CProgramDrvInfosGL3::releaseHeldPrograms()
 	if (NelvpClipVP)
 		variants.push_back(NelvpClipVP);
 	NelvpClipVP = nullptr;
+	NLMISC::CSmartPtr<IProgram> separable = m_SeparableVariant;
+	m_SeparableVariant = nullptr;
 	// and they go here, the info still whole
 }
 

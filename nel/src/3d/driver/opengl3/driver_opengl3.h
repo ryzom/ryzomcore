@@ -2012,6 +2012,12 @@ private:
 	void warnUnlinked(CVertexProgram *vpProg, CPixelProgram *ppProg, const char *notSeparable);
 	/// Whether the program can be a stage of the program pipeline
 	static bool isSeparableProgram(IProgram *program);
+	/** The program made of the separable sources of a program of a linked profile, compiled once, for the draws in
+	 * which the program cannot be linked with its partner; null when it has none, or when one of them has
+	 * uniforms outside the uniform blocks, which are set on the program of the linked profile (why says it) */
+	IProgram *separableVariant(IProgram *program, bool vertex, const char *&why);
+	/// Makes the program a stage of the pipeline for the draw, as the driver's own (the program of the user stays)
+	void useSeparableStage(IProgram *program, bool vertex);
 	/// The pairs of programs that warnUnlinked() spoke of, by their driver infos (or the programs, before they have any)
 	typedef std::pair<const void *, const void *> TProgramPair;
 	std::set<TProgramPair> m_UnlinkedWarned;
@@ -2321,6 +2327,11 @@ public:
 	// program carries no clip cost in ordinary passes. Shares the outer
 	// program's NelvpConstantUB (this variant's own drvinfo has none).
 	NLMISC::CSmartPtr<CVertexProgram> NelvpClipVP;
+
+	// The program made of the separable sources of a program of a linked profile, for the draws in which it cannot
+	// be linked (CDriverGL3::separableVariant); tried once
+	NLMISC::CSmartPtr<IProgram> m_SeparableVariant;
+	bool m_SeparableVariantTried;
 
 	// The program object was made with glCreateShaderProgramv (GL_PROGRAM_SEPARABLE) and can be a stage of the
 	// pipeline; a single-stage program of a linked profile cannot (only the programs linked from it are used)
