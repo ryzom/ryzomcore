@@ -124,6 +124,7 @@ public:
 	bool isOnNode(TMaterialId id) const override;
 	bool isMultiSub(TMaterialId id) const override;
 	QString useText(TMaterialId id) const override;
+	QString emptyText() const override;
 	bool entry(TMaterialId id, SMaterialEntry &out) const override;
 	QVector<SSubMaterialSlot> subMaterials(TMaterialId multi) const override;
 	bool canEditStructure(TMaterialId multi, QString &reason) const override;

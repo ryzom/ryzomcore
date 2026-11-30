@@ -642,6 +642,24 @@ QString CDocumentMaterialList::useText(TMaterialId id) const
 	return doc && doc->node((NLMTLDOC::TNodeId)id) ? doc->materialUseText((NLMTLDOC::TNodeId)id) : QString();
 }
 
+QString CDocumentMaterialList::emptyText() const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	if (!doc || doc->zones().empty())
+		return QString();
+	for (NLMTLDOC::TSceneNodeId id : doc->sceneNodeIds())
+		if (doc->sceneNode(id)->TakesMaterial)
+			return QString();
+	const size_t held = doc->materialList().size();
+	QString text = QString("No node of this scene takes a material: its patches are landscape zones, which take their look from the tiles and colors "
+	                       "painted on them.");
+	if (held != 0)
+		text += QString(" The %1 %2 the file holds elsewhere (the sample slots of the material editor, the scene material library) %3 not listed.")
+		            .arg(held)
+		            .arg(held == 1 ? "material" : "materials", held == 1 ? "is" : "are");
+	return text;
+}
+
 bool CDocumentMaterialList::entry(TMaterialId id, SMaterialEntry &out) const
 {
 	NLMTLDOC::CDocument *doc = m_Owner->document();

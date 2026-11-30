@@ -730,6 +730,9 @@ bool CViewportCore::createInstance(SInstance &entry)
 		entry.Instance.hide();
 	entry.Instance.selectTextureSet(m_TextureSet);
 	entry.Instance.setLoadBalancingGroup(s_LoadBalancingGroup);
+	// at any distance: the distance past which the game no longer draws a shape (300 m for the buildings of a
+	// zone scene, which the view of a whole city frames from further away) is not the view's
+	entry.Instance.setDistMax(-1.f);
 	if (dynamic_cast<NL3D::CMeshMultiLod *>((NL3D::IShape *)entry.Shape))
 	{
 		// A multi LOD mesh puts its instance in the opaque and the transparent pass after the flags of

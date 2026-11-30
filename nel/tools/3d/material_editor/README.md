@@ -164,6 +164,23 @@ comes from), the shapes the document built from it, and whether it takes a mater
 | Selection | `CDocument::selectNodes` (nodes, and the material that becomes current), `selectedNodes`, `currentMaterial`; signals `selectionChanged`, `currentMaterialChanged`. Not an edit: no undo step, never saved. The current material is the one given (as a pick on a face of a Multi/Sub-Object node gives its sub-material), else that of the first selected node that has one. |
 | Assignment | `CDocument::canAssignMaterial` (with the reason) and `assignMaterial` (nodes, a material or none, a primitive by its index in the node, from 0): one undo step (`CAssignMaterialCommand`), named after the material and the nodes, the text and the reasons counting the primitives of a node from 1 as the window does; the view's shapes are built again as for a material edit, Multi/Sub-Object face ids wrapping as the exporter wraps them, lightmaps calculated again. Signal `assignmentChanged`. |
 
+The patch nodes (NeL patch objects, the surface of a landscape zone) are read by the zone exporter's own
+code, the library `pipeline_max_export_zone_lib` (`MAXZONE::buildLigoZones`, `buildDirectZone`,
+`buildAuthoredPatches`, the code `pipeline_max_export_zone` writes its files from), in the load
+(`CMaxBackend::readZones`, `doc/landscape.h` for the tile bank its symmetries need): the export of the file as
+its process runs it, the ligo export for a file named after a brick (`zonematerial-`, `zonetransition-`,
+`zonespecial-`), the zone process for any other. Per patch node the document has a zone (`SDocZone`,
+`CDocument::zones`): the patches the export builds, byte for byte its `.zone` once built and serialised, when
+the export writes the node where it lies; the patches as authored, where the node is, for a frozen neighbour
+brick (never written), a transition brick (mirrored, rotated and placed on the transition scheme by the
+export) and a brick mirrored or rotated by its zone properties. What the export makes of the node is its
+export text (the brick `zones/<name>.zone` and `zoneligos/<name>.ligozone` of the ligo export, the zone of the
+zone process with the id from the node's name, a frozen neighbour brick, a patch the zone process does not
+take as it exports the first one only); the messages of the export are load messages. A patch node takes no
+material: its look is the tiles and colors painted on it, and no zone export reads a material. A scene whose
+nodes take no material (zones only) lists no material in the Materials panel, which says why and how many
+materials the file holds elsewhere (`IMaterialList::emptyText`).
+
 What each kind of file allows:
 
 - **`.max`.** The node's material is the reference of slot 3 of its references chunk (`CNodeImpl::material`,
@@ -220,7 +237,8 @@ What each kind of file allows:
   the platform (`QT_QPA_PLATFORM`, `-platform`); the log says so. On the `wayland` platform the view
   says that it needs XWayland and how to start the editor with it (`QT_QPA_PLATFORM=xcb`).
 - Models are drawn at their finest level of detail (a load balancing group of its own), multi-LOD
-  shapes in both passes whatever their opacity flags say.
+  shapes in both passes whatever their opacity flags say, and at any distance: the distance past which
+  the game no longer draws a shape (300 m for the buildings of a zone scene) is not applied.
 - The framing and the closest approach follow the size of the scene
   (`CNavMouseListener::setMinFrameRadius`, `setMinTargetDistance`), so small models frame closely.
 - Frames are drawn on a timer while the view is shown and its window not minimised; losing the

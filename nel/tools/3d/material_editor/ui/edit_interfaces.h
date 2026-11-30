@@ -325,6 +325,9 @@ public:
 		Q_UNUSED(id);
 		return QString();
 	}
+	/// Why the list is empty, when the scene says more than that it has no material (a scene of landscape
+	/// zones only); empty otherwise.
+	virtual QString emptyText() const { return QString(); }
 	/// Any material of the document, sub-materials included; false for an unknown id.
 	virtual bool entry(TMaterialId id, SMaterialEntry &out) const = 0;
 	/// The slots of a Multi/Sub-Object; empty for another material.

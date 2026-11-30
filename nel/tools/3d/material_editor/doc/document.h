@@ -238,6 +238,8 @@ public:
 	/// The shapes of the file, built in memory (the .max shape build or the assimp import and build,
 	/// skinned meshes rigid, lightmapped materials with the normal shader).
 	const std::vector<SDocShape> &shapes() const { return m_Shapes; }
+	/// The landscape zones of the patch nodes (a .max file), as the zone export builds them.
+	const std::vector<SDocZone> &zones() const { return m_Zones; }
 	/// Where a material is used: every material index of a shape built from it (an assimp material
 	/// that duplicates its name gives its slots too). A material the optimisation dropped, or that a
 	/// water shape is built from, has no place.
@@ -528,6 +530,7 @@ private:
 	std::vector<TNodeId> m_TopLevel;
 	std::map<TNodeId, CMaterialNode> m_LoadedNodes;
 	std::vector<SDocShape> m_Shapes;
+	std::vector<SDocZone> m_Zones;
 	TNodeId m_LastId;
 	/// The scene, as it is now and as the load or the last save had it
 	std::map<TSceneNodeId, SSceneNode> m_SceneNodes;

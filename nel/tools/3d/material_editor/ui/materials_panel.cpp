@@ -732,8 +732,17 @@ void CMaterialsPanel::rebuild()
 	clearSections();
 	m_Prefetched.clear();
 	m_Layout = computeLayout();
+	// a scene whose nodes take no material (landscape zones only) lists nothing, and says why
+	const QString reason = m_List ? m_List->emptyText() : QString();
+	if (!reason.isEmpty())
+		m_Layout = SLayout();
 	const bool empty = m_Layout.PlainOn.isEmpty() && m_Layout.MultisOn.isEmpty() && m_Layout.PlainOthers.isEmpty() && m_Layout.MultisOthers.isEmpty();
-	m_Empty->setText(m_List ? QString("The scene has no material.") : QString("No scene is open."));
+	QString emptyText = QString("The scene has no material.");
+	if (!m_List)
+		emptyText = QString("No scene is open.");
+	else if (!reason.isEmpty())
+		emptyText = reason;
+	m_Empty->setText(emptyText);
 	m_Empty->setVisible(empty);
 	if (!empty)
 	{

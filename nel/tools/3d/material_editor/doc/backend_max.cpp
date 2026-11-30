@@ -50,6 +50,7 @@
 #include <set>
 
 #include "document.h"
+#include "landscape.h"
 #include "max_writer.h"
 #include "param_diff.h"
 
@@ -62,6 +63,7 @@
 #include "../../pipeline_max_export_shape/max_shape_build.h"
 #include "../../pipeline_max_export_shape/material_scene.h"
 #include "../../pipeline_max_export_shape/scene_lib.h"
+#include "../../pipeline_max_export_zone/zone_export.h"
 #include "../../pipeline_max/class_directory_3.h"
 #include "../../pipeline_max/config.h"
 #include "../../pipeline_max/dll_directory.h"
@@ -511,6 +513,131 @@ const char *kindWords(TSceneNodeKind kind)
 
 } // namespace
 
+namespace {
+
+/// A line of the zone export's messages ("ERROR: ...", "WARNING: ...") as a load message.
+SProblem zoneExportMessage(const std::string &line)
+{
+	QString text = fromUtf8(line);
+	TSeverity severity = SeverityInfo;
+	if (text.startsWith("ERROR: "))
+	{
+		severity = SeverityWarning;
+		text = text.mid(7);
+	}
+	else if (text.startsWith("WARNING: "))
+	{
+		text = text.mid(9);
+	}
+	return SProblem(severity, ProblemLoad, QString("The zone export of this file says: %1.").arg(text));
+}
+
+} // namespace
+
+void CMaxBackend::readZones(SLoadResult &result)
+{
+	using PIPELINE::MAX::BUILTIN::CNodeImpl;
+	m_ZoneExports.clear();
+	std::vector<MAXZONE::SPatchNode> patchNodes;
+	MAXZONE::collectPatchNodes(*m_Scene.Scene, patchNodes);
+	if (patchNodes.empty())
+		return;
+	// the export as the zone processes run it: the ligo export for a file named after a brick, else the zone
+	// process; the tile bank for the symmetry and the rotation of a brick
+	const std::string base = NLMISC::CFile::getFilenameWithoutExtension(toUtf8(m_Context.Path));
+	const MAXZONE::TLigoProtocol protocol = MAXZONE::ligoProtocol(base);
+	const SZoneBankPlace bank = findZoneBank(m_Context.Graphics, m_Context.Path);
+	std::vector<MAXZONE::SExportedZone> exported;
+	MAXZONE::TZoneMessages messages;
+	int rc = 0;
+	if (protocol != MAXZONE::LigoNone)
+	{
+		NLLIGO::CLigoConfig config;
+		config.CellSize = 160.f;
+		config.Snap = 1.f;
+		rc = MAXZONE::buildLigoZones(base, *m_Scene.Scene, config, toUtf8(bank.Path), exported, messages);
+	}
+	else
+	{
+		MAXZONE::SExportedZone zone;
+		rc = MAXZONE::buildDirectZone(*m_Scene.Scene, toUtf8(bank.Path), -1, zone, messages);
+		if (rc == 0)
+			exported.push_back(zone);
+	}
+	for (const std::string &line : messages)
+		result.Messages.push_back(zoneExportMessage(line));
+
+	for (const MAXZONE::SPatchNode &patch : patchNodes)
+	{
+		const MAXZONE::SExportedZone *zone = nullptr;
+		for (const MAXZONE::SExportedZone &z : exported)
+			if (z.Node == patch.Node)
+				zone = &z;
+		SDocZone doc;
+		doc.Name = fromUtf8(ucstring(patch.Node->userName()).toUtf8());
+		SZoneExport what;
+		if (zone && !zone->Transformed)
+		{
+			doc.Patches = zone->Patches;
+			doc.ZoneId = zone->ZoneId;
+			doc.Exported = true;
+		}
+		else
+		{
+			// the patches as authored, where the node is (the export of a brick it mirrors, rotates or places
+			// elsewhere does not lie there)
+			std::string error;
+			if (!MAXZONE::buildAuthoredPatches(patch.Node, 0, doc.Patches, error))
+			{
+				result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+				    QString("The patch '%1' gives no zone to show: %2.").arg(doc.Name, fromUtf8(error))));
+				doc.Patches.clear();
+			}
+		}
+		if (zone)
+		{
+			what.Exports = true;
+			if (protocol == MAXZONE::LigoNone)
+			{
+				doc.Name = fromUtf8(base);
+				what.Text = QString("the zone of the zone process (zone id %1, from the node's name)").arg(zone->ZoneId);
+			}
+			else
+			{
+				doc.Name = fromUtf8(zone->Name);
+				what.Text = QString("the zone '%1' of the ligo export (zones/%1.zone and zoneligos/%1.ligozone)").arg(doc.Name);
+			}
+			if (zone->Transformed)
+				what.Text += protocol == MAXZONE::LigoTransition ? QString(", mirrored, rotated and placed on the transition scheme as the export does; the view "
+				                                                           "shows the patch where it is")
+				                                                 : QString(", mirrored or rotated as its zone properties say; the view shows the patch "
+				                                                           "where it is");
+		}
+		else if (patch.Frozen && protocol != MAXZONE::LigoNone)
+		{
+			what.Text = QString("a frozen neighbour brick: the ligo export does not write it");
+		}
+		else if (rc != 0 && protocol != MAXZONE::LigoNone)
+		{
+			what.Text = QString("no zone: the ligo export refuses the file (the load messages say why)");
+		}
+		else if (protocol == MAXZONE::LigoNone && !exported.empty())
+		{
+			what.Text = QString("no zone: the zone process exports the first patch of the file only ('%1')")
+			                .arg(fromUtf8(ucstring(exported.front().Node->userName()).toUtf8()));
+		}
+		else
+		{
+			what.Text = QString("no zone (the load messages say why)");
+		}
+		if (doc.Patches.empty())
+			what.Text += QString(", not shown");
+		what.Zone = result.Zones.size();
+		result.Zones.push_back(doc);
+		m_ZoneExports[patch.Node] = what;
+	}
+}
+
 void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShapes &shapes)
 {
 	using PIPELINE::MAX::BUILTIN::CNodeImpl;
@@ -642,8 +769,18 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 			}
 			if (s.Kind == SceneNodePatch)
 			{
-				s.Export |= ExportZone;
-				what << "a landscape zone";
+				std::map<const INode *, SZoneExport>::const_iterator zone = m_ZoneExports.find(node);
+				if (zone != m_ZoneExports.end())
+				{
+					result.Zones[zone->second.Zone].SceneNode = s.Id;
+					if (zone->second.Exports)
+						s.Export |= ExportZone;
+					what << zone->second.Text;
+				}
+				else
+				{
+					what << QString("no zone: the zone export does not take this patch");
+				}
 			}
 			if (s.Kind == SceneNodeParticles)
 			{
@@ -668,8 +805,12 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 		// what can take a material: the geometry and the shapes of this file
 		switch (s.Kind)
 		{
-		case SceneNodeMesh:
 		case SceneNodePatch:
+			s.MaterialUnavailable = QString("'%1' is a patch of a landscape zone: its look comes from the tiles and colors painted on it. The zone "
+			                                "export reads no material, so a material given to it does nothing in the game.")
+			                            .arg(s.Name);
+			break;
+		case SceneNodeMesh:
 		case SceneNodeShape:
 		case SceneNodeBone:
 		case SceneNodeParticles:
@@ -1026,6 +1167,7 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	}
 	// the nodes of the scene, and what the window takes from the scene, read here under the shared build
 	const NLMISC::TTime nodesStart = NLMISC::CTime::getLocalTime();
+	readZones(result);
 	readSceneNodes(result, shapes);
 	m_SceneReadSeconds = (double)(heldEnd - sceneReadStart + NLMISC::CTime::getLocalTime() - nodesStart) / 1000.0;
 	readSceneData();

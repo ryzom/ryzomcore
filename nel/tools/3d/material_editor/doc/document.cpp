@@ -1912,6 +1912,7 @@ void CDocument::setFailed(const QString &message, const std::vector<SProblem> &m
 	m_LoadedNodes.clear();
 	m_TopLevel.clear();
 	m_Shapes.clear();
+	m_Zones.clear();
 	m_SceneNodes.clear();
 	m_LoadedSceneNodes.clear();
 	m_SceneTopLevel.clear();
@@ -1940,6 +1941,7 @@ void CDocument::takeLoadResult(SLoadResult &result)
 	}
 	m_TopLevel = result.TopLevel;
 	m_Shapes = result.Shapes;
+	m_Zones = result.Zones;
 	m_SceneNodes.clear();
 	for (size_t i = 0; i < result.SceneNodes.size(); ++i)
 		m_SceneNodes[result.SceneNodes[i].Id] = result.SceneNodes[i];

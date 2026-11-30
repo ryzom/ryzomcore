@@ -34,6 +34,7 @@
 #include <nel/misc/smart_ptr.h>
 
 #include <nel/3d/shape.h>
+#include <nel/3d/zone.h>
 
 #include <QMetaType>
 #include <QString>
@@ -268,6 +269,31 @@ struct SDocShape
 	    , VertexColors(false)
 	    , Revision(0)
 	    , HasAnimation(false)
+	{
+	}
+};
+
+/// A landscape zone of the document: what the zone export makes of a patch node (doc/backend_max.cpp, the
+/// zone exporter's library pipeline_max_export_zone_lib), shown in the view as landscape.
+struct SDocZone
+{
+	/// The patch node (SSceneNode::Id).
+	quint32 SceneNode;
+	/// The name of the zone: the brick of the ligo export (its file name), else the node's.
+	QString Name;
+	/// The patches CZone::build takes, in the space of the scene, bound within the zone of id ZoneId.
+	std::vector<NL3D::CPatchInfo> Patches;
+	/// The zone id the export gives it (0 for a ligo brick).
+	sint32 ZoneId;
+	/// The zone export writes exactly these patches; false for a frozen neighbour brick, a node the export
+	/// mirrors, rotates or places elsewhere (the patches as authored, where the node is), or a node it does not
+	/// export.
+	bool Exported;
+
+	SDocZone()
+	    : SceneNode(0)
+	    , ZoneId(0)
+	    , Exported(false)
 	{
 	}
 };

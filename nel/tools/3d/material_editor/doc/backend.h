@@ -124,6 +124,8 @@ struct SLoadResult
 	std::vector<CMaterialNode> Nodes;
 	std::vector<TNodeId> TopLevel;
 	std::vector<SDocShape> Shapes;
+	/// The landscape zones of the patch nodes (a .max file).
+	std::vector<SDocZone> Zones;
 	/// The files the document depends on (the model, the sidecar even when it does not exist yet): the
 	/// document compares their stamps before it saves.
 	QStringList Files;
