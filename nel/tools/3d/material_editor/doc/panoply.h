@@ -88,6 +88,13 @@ constexpr int PanoplyListEntries = 256;
 constexpr int PanoplyVariables = 1000;
 constexpr int PanoplyNesting = 32;
 constexpr int PanoplyMasks = 16;
+/// The bounds of the reading of a workspace's panoply settings, whatever the number of entries: at most
+/// PanoplyEntries entries are read, the configuration files read hold at most PanoplyWorkspaceBytes in all (each file
+/// read once), and the configurations parsed (each pair of files once) at most PanoplyParsedBytes. What is past a bound
+/// is not read, and its entries say which bound.
+constexpr int PanoplyEntries = 256;
+constexpr qint64 PanoplyWorkspaceBytes = 1024 * 1024;
+constexpr qint64 PanoplyParsedBytes = 1024 * 1024;
 /// The largest side of a texture or mask the editor colors; the largest file it reads for it.
 constexpr uint32 PanoplyPictureSide = 8192;
 constexpr qint64 PanoplyPictureBytes = 256 * 1024 * 1024;

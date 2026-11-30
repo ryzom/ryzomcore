@@ -41,6 +41,7 @@
 #include <nel/pipeline/asset_paths.h>
 
 #include <algorithm>
+#include <functional>
 #include <cstring>
 #include <iostream>
 
@@ -729,6 +730,76 @@ TEST(CUTMtledDocPanoply, entriesTheWorkspaceReaderCannotTakeAreKept)
 	settings = p.settings();
 	ASSERT_EQ(settings.Unknown.size(), 1);
 	EXPECT_TRUE(settings.Unknown[0].contains("is not read")) << settings.Unknown[0].toStdString();
+}
+
+TEST(CUTMtledDocPanoply, theReadingOfTheSettingsIsBounded)
+{
+	SMappingProject p("mtled_panoply_work");
+	p.graphicsFile("stuff/one/a.png");
+	p.graphicsFile("stuff/one/mask/a_user.png");
+	p.workspaceFile("common/chars/process.py", s_Process);
+	// lines of '#', which the preprocessor turns each into a line of its own: the most work per byte of a file
+	QByteArray hashes;
+	while (hashes.size() + 2 <= 262000)
+		hashes += "#\n";
+	const auto entries = [](int count, const std::function<QString(int)> &first, const std::function<QString(int)> &second) {
+		QByteArray text = "MapPanoplySourceDirectories = [ ]\n";
+		for (int i = 0; i < count; ++i)
+			text += QString("MapPanoplySourceDirectories += [ [ \"%1\", \"%2\", \"stuff/one\", \"stuff/one/mask\" ] ]\n").arg(first(i), second(i)).toUtf8();
+		return text;
+	};
+	QElapsedTimer timer;
+
+	// the reviewer's workspace: two files of 262000 bytes named by 200 entries, read and parsed once
+	p.workspaceFile("common/chars/a.cfg", hashes);
+	p.workspaceFile("common/chars/b.cfg", hashes);
+	p.workspaceFile("common/chars/directories.py", entries(200, [](int) { return QString("a.cfg"); }, [](int) { return QString("b.cfg"); }));
+	timer.start();
+	SPanoplySettings settings = p.settings();
+	const qint64 sameFiles = timer.elapsed();
+	ASSERT_EQ(settings.Entries.size(), 200u);
+	EXPECT_TRUE(settings.Entries[199]->Reason.contains("does not set mask_extensions")) << settings.Entries[199]->Reason.toStdString();
+
+	// more entries than the bound: the rest are not read, and they say so
+	p.workspaceFile("common/chars/directories.py", entries(300, [](int) { return QString("a.cfg"); }, [](int) { return QString("b.cfg"); }));
+	settings = p.settings();
+	ASSERT_EQ(settings.Entries.size(), 300u);
+	EXPECT_FALSE(settings.Entries[256]->Known);
+	EXPECT_TRUE(settings.Entries[256]->Reason.contains("more than 256 panoply entries")) << settings.Entries[256]->Reason.toStdString();
+
+	// sixteen distinct files of 262000 bytes: those past 1 MiB in all are not read
+	for (int i = 0; i < 16; ++i)
+		p.workspaceFile(QString("common/chars/f%1.cfg").arg(i), hashes);
+	p.workspaceFile("common/chars/directories.py",
+	    entries(8, [](int i) { return QString("f%1.cfg").arg(2 * i); }, [](int i) { return QString("f%1.cfg").arg(2 * i + 1); }));
+	timer.restart();
+	settings = p.settings();
+	const qint64 manyFiles = timer.elapsed();
+	ASSERT_EQ(settings.Entries.size(), 8u);
+	EXPECT_TRUE(settings.Entries[7]->Reason.contains("more than 1048576 bytes in all, and the editor reads no more")) << settings.Entries[7]->Reason.toStdString();
+
+	// four files read, every pair of them parsed: those past 1 MiB of configurations are not parsed
+	p.workspaceFile("common/chars/directories.py", entries(16, [](int i) { return QString("f%1.cfg").arg(i / 4); }, [](int i) { return QString("f%1.cfg").arg(i % 4); }));
+	timer.restart();
+	settings = p.settings();
+	const qint64 manyPairs = timer.elapsed();
+	ASSERT_EQ(settings.Entries.size(), 16u);
+	EXPECT_TRUE(settings.Entries[15]->Reason.contains("configurations of the build workspace hold more than 1048576 bytes")) << settings.Entries[15]->Reason.toStdString();
+
+	// the densest assignments, one token a byte, up to the bound of the configurations parsed
+	QByteArray assignments;
+	while (assignments.size() + 4 <= 262000)
+		assignments += "x=1;";
+	for (int i = 0; i < 4; ++i)
+		p.workspaceFile(QString("common/chars/f%1.cfg").arg(i), assignments);
+	timer.restart();
+	settings = p.settings();
+	const qint64 manyTokens = timer.elapsed();
+
+	std::cout << "panoply settings read in " << sameFiles << " ms (200 entries, 2 files of # lines), " << manyFiles << " ms (16 files, 1 MiB read), "
+	          << manyPairs << " ms (16 pairs of 4 files of # lines, 1 MiB parsed), " << manyTokens << " ms (16 pairs of 4 files of assignments, 1 MiB parsed)"
+	          << std::endl;
+	EXPECT_LT(qMax(qMax(sameFiles, manyFiles), qMax(manyPairs, manyTokens)), 2000);
 }
 
 TEST(CUTMtledDocPanoply, theProcessDecidesWhetherThePanoplyIsBuilt)

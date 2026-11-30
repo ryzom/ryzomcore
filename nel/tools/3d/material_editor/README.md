@@ -424,7 +424,13 @@ no edit, nothing in the undo stack, nothing saved in the model.
   `additionnal_paths` or `RootConfigFilename` set in a configuration take the panoply elsewhere: it is not used. Bounds:
   256 KiB per file, strings of 4096 characters, lists of 256 entries, 1000 variables, values nested 32 deep, 16 masks;
   each stops the reader with the reason. What it reads of the real configurations equals what `panoply_maker` builds
-  from CConfigFile, float for float (`ut_mtled_doc_panoply.test.cpp`).
+  from CConfigFile, float for float (`ut_mtled_doc_panoply.test.cpp`). The whole reading is bounded whatever the
+  project folder holds: each configuration file is read once and each pair of files parsed once per reading, however
+  many entries name them, at most 256 entries are read, 1 MiB of configuration files and 1 MiB of configurations
+  parsed (`PanoplyEntries`, `PanoplyWorkspaceBytes`, `PanoplyParsedBytes`); what is past a bound is not read and says
+  which bound (an entry past the first 256 still takes its folder). It runs on the window's thread when a scene is
+  shown after a load: about 10 ms for the Ryzom workspace, at most about a quarter of a second for the worst the bounds
+  allow (`theReadingOfTheSettingsIsBounded` measures it).
 - **The variants** (`computePanoplyVariant`): the source and its masks read as `panoply_maker` reads them
   (`loadGrayscaleAsAlpha(false)`, through `CBitmap::loadUntrusted`, 8192 pixels a side at most), the color modifier of
   each mask applied in the order of the masks on the result of the one before, half size in `d4`: the functions of

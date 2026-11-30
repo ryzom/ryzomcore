@@ -186,7 +186,13 @@ QByteArray universalNewlines(const QByteArray &text)
 bool startsWith(const QByteArray &s, int i, const char *token)
 {
 	const int length = (int)strlen(token);
-	return s.mid(i, length) == QByteArray(token, length);
+	return i >= 0 && i + length <= s.size() && memcmp(s.constData() + i, token, length) == 0;
+}
+
+/// A part of the text without a copy: the text outlives the tokens.
+QByteArray slice(const QByteArray &s, int i, int length)
+{
+	return QByteArray::fromRawData(s.constData() + i, length);
 }
 
 /**
@@ -278,12 +284,11 @@ bool preprocess(const QByteArray &in, const std::vector<SPanoplyConfigFile> &fil
 		}
 		else if (active)
 		{
-			const QByteArray line = in.mid(start, next - start);
-			for (int k = 0; k < line.size(); ++k)
-			{
-				out.Text += line[k];
-				out.Source.push_back(start + k);
-			}
+			const size_t from = out.Source.size();
+			out.Text.append(in.constData() + start, next - start);
+			out.Source.resize(from + (size_t)(next - start));
+			for (int k = 0; k < next - start; ++k)
+				out.Source[from + k] = start + k;
 		}
 		i = next;
 	}
@@ -345,7 +350,7 @@ void tokenize(const SCfgText &text, std::vector<SCfgToken> &tokens)
 			token.Kind = TokAddAssign;
 			length = 2;
 		}
-		else if (c == '#' && s.mid(i, 9) == "#fileline")
+		else if (c == '#' && startsWith(s, i, "#fileline"))
 		{
 			token.Kind = TokFileline;
 			length = 9;
@@ -369,7 +374,7 @@ void tokenize(const SCfgText &text, std::vector<SCfgToken> &tokens)
 				continue;
 			}
 			token.Kind = TokString;
-			token.Text = s.mid(i + 1, end - i - 1);
+			token.Text = slice(s, i + 1, end - i - 1);
 			if (token.Text.size() > PanoplyStringChars)
 				token.Problem = QString("a string longer than %1 characters").arg(PanoplyStringChars);
 			length = end - i + 1;
@@ -380,7 +385,7 @@ void tokenize(const SCfgText &text, std::vector<SCfgToken> &tokens)
 			while (end < s.size() && (isNameStart(s[end]) || isDigit(s[end])))
 				++end;
 			token.Kind = TokVariable;
-			token.Text = s.mid(i, end - i);
+			token.Text = slice(s, i, end - i);
 			if (token.Text.size() > PanoplyStringChars)
 				token.Problem = QString("a name longer than %1 characters").arg(PanoplyStringChars);
 			length = end - i;
@@ -426,7 +431,7 @@ void tokenize(const SCfgText &text, std::vector<SCfgToken> &tokens)
 			if (realLength > 0 && realLength >= intDigits && realLength >= hexLength)
 			{
 				token.Kind = TokReal;
-				token.Text = s.mid(i, realLength);
+				token.Text = slice(s, i, realLength);
 				// the same value as atof, whatever the locale of the process
 				QByteArray normal = (intDigits > 0 ? s.mid(i, intDigits) : QByteArray("0")) + "." + (fraction > 0 ? s.mid(i + intDigits + 1, fraction) : QByteArray("0"));
 				if (exponentLength > 0)
@@ -440,7 +445,7 @@ void tokenize(const SCfgText &text, std::vector<SCfgToken> &tokens)
 			else if (hexLength > intDigits)
 			{
 				token.Kind = TokInt;
-				token.Text = s.mid(i, hexLength);
+				token.Text = slice(s, i, hexLength);
 				if (hexLength - 2 > 8)
 					token.Problem = QString("the number %1, larger than the configuration files hold").arg(QString::fromLatin1(token.Text));
 				else
@@ -450,9 +455,12 @@ void tokenize(const SCfgText &text, std::vector<SCfgToken> &tokens)
 			else
 			{
 				token.Kind = TokInt;
-				token.Text = s.mid(i, intDigits);
-				bool ok = false;
-				const qlonglong value = intDigits <= 18 ? token.Text.toLongLong(&ok) : 0;
+				token.Text = slice(s, i, intDigits);
+				// atoi of the digits, refused past what an int holds
+				bool ok = intDigits <= 10;
+				qlonglong value = 0;
+				for (int k = 0; k < intDigits && ok; ++k)
+					value = value * 10 + (s[i + k] - '0');
 				if (!ok || value > INT_MAX)
 					token.Problem = QString("the number %1, larger than the configuration files hold").arg(QString::fromLatin1(token.Text));
 				else
@@ -1113,6 +1121,31 @@ SPanoplySettings readPanoplySettings(const SWorkspace &workspace, const NLPIPELI
 	settings.Graphics = cleanAbsolute(QString::fromUtf8(paths.graphicsFolder().c_str()));
 	const QString workspaceFolder = cleanAbsolute(workspace.Folder);
 	const QString panoplyList = QString::fromLatin1(workspaceListName(WorkspaceMapPanoply));
+	// each configuration file is read once and each pair of files parsed once, whatever the number of entries that name
+	// them, within the bounds of the whole workspace
+	struct SRead
+	{
+		bool Ok = false;
+		QByteArray Text;
+		QString Error;
+	};
+	std::map<QString, SRead> files;
+	struct SParsed
+	{
+		bool Ok = false;
+		SPanoplyConfig Config;
+		QString Error;
+	};
+	std::map<QString, SParsed> parsed;
+	qint64 bytesRead = 0, bytesParsed = 0;
+	int entriesRead = 0;
+	const auto fileKey = [](const QString &path) {
+#ifdef Q_OS_WIN
+		return path.toLower();
+#else
+		return path;
+#endif
+	};
 	// a directories.py not read at all: whether its build colors textures is not known
 	for (const SWorkspaceSkip &unread : workspace.Unread)
 		settings.Unknown << QString("The directories.py of %1 is not read (%2): the editor cannot tell whether its build colors character textures.").arg(unread.Project, unread.Reason);
@@ -1248,7 +1281,21 @@ SPanoplySettings readPanoplySettings(const SWorkspace &workspace, const NLPIPELI
 				entry->Reason = QString("The panoply of %1 is not built: the map process stops before it, %2.").arg(entry->Source, stoppedAt);
 				continue;
 			}
-			std::vector<SPanoplyConfigFile> files;
+			if (++entriesRead > PanoplyEntries)
+			{
+				// it takes its folder all the same: an earlier panoply does not stand in
+				entry->Known = false;
+				entry->Reason = QString("The panoply of %1 is not read: the build workspace has more than %2 panoply entries, and the editor reads the "
+				                        "first %2.")
+				                    .arg(entry->Source)
+				                    .arg(PanoplyEntries);
+				std::string resolved, why;
+				if (paths.resolveFolder(entry->TextureFolderWritten.toUtf8().constData(), resolved, why))
+					entry->TextureFolder = cleanAbsolute(QString::fromUtf8(resolved.c_str()));
+				continue;
+			}
+			std::vector<SPanoplyConfigFile> configFiles;
+			QString pairKey;
 			for (int i = 0; i < 2; ++i)
 			{
 				const QString written2 = written->Parts[i];
@@ -1261,7 +1308,6 @@ SPanoplySettings readPanoplySettings(const SWorkspace &workspace, const NLPIPELI
 				entry->ConfigFiles << path;
 				SPanoplyConfigFile file;
 				file.Name = QString("%1/%2").arg(project.Name, written2);
-				QString error;
 				if (!QFileInfo(path).isFile())
 				{
 					// the map process stops here
@@ -1270,21 +1316,52 @@ SPanoplySettings readPanoplySettings(const SWorkspace &workspace, const NLPIPELI
 					stoppedAt = QString("at %1, whose configuration file '%2' does not exist").arg(entry->Source, written2);
 					break;
 				}
-				if (!readBounded(path, PanoplyFileBytes, file.Text, error))
+				const QString key = fileKey(path);
+				std::map<QString, SRead>::iterator read = files.find(key);
+				if (read == files.end())
 				{
-					entry->Reason = QString("The panoply of %1 is not used: %2.").arg(entry->Source, error);
+					SRead fresh;
+					const qint64 size = QFileInfo(path).size();
+					if (bytesRead + size > PanoplyWorkspaceBytes)
+						fresh.Error = QString("the configuration files of the build workspace hold more than %1 bytes in all, and the editor reads no more").arg(PanoplyWorkspaceBytes);
+					else if (readBounded(path, PanoplyFileBytes, fresh.Text, fresh.Error))
+					{
+						fresh.Ok = true;
+						bytesRead += fresh.Text.size();
+					}
+					read = files.insert(std::make_pair(key, fresh)).first;
+				}
+				if (!read->second.Ok)
+				{
+					entry->Reason = QString("The panoply of %1 is not used: %2.").arg(entry->Source, read->second.Error);
 					break;
 				}
-				files.push_back(file);
+				file.Text = read->second.Text;
+				configFiles.push_back(file);
+				pairKey += key + "|";
 			}
 			if (!entry->Reason.isEmpty())
 				continue;
-			QString error;
-			if (!parsePanoplyConfig(files, entry->Config, error))
+			std::map<QString, SParsed>::iterator done = parsed.find(pairKey);
+			if (done == parsed.end())
 			{
-				entry->Reason = QString("The panoply of %1 (%2) is not used: %3.").arg(entry->Source, written->Parts.mid(0, 2).join(" + "), error);
+				SParsed fresh;
+				const qint64 size = (qint64)configFiles[0].Text.size() + configFiles[1].Text.size();
+				if (bytesParsed + size > PanoplyParsedBytes)
+					fresh.Error = QString("the configurations of the build workspace hold more than %1 bytes in all, and the editor reads no more").arg(PanoplyParsedBytes);
+				else
+				{
+					bytesParsed += size;
+					fresh.Ok = parsePanoplyConfig(configFiles, fresh.Config, fresh.Error);
+				}
+				done = parsed.insert(std::make_pair(pairKey, fresh)).first;
+			}
+			if (!done->second.Ok)
+			{
+				entry->Reason = QString("The panoply of %1 (%2) is not used: %3.").arg(entry->Source, written->Parts.mid(0, 2).join(" + "), done->second.Error);
 				continue;
 			}
+			entry->Config = done->second.Config;
 			for (int i = 2; i < 4; ++i)
 			{
 				std::string resolved, why;
