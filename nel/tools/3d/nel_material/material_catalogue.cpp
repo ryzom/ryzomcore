@@ -416,7 +416,7 @@ private:
 		ui(*r, "Force No ZWrite", "Z buffer", "cbForceNoZWrite");
 		r = &addBool(P_bWater, "bWater", M, 2, false, &CMaterialParams::bWater);
 		r->Flags |= FlagDerived;
-		// First seen in the v11 backup; absent from the Max 3 era schema (v7 to v9).
+		// First seen in the v11 backup; absent from the schema of the oldest scripts (v7 to v9, the files of Scene 0x2004).
 		r = &addBool(P_bWaterUseSceneEnvMapAbove, "bWaterUseSceneEnvMapAbove", M, 11, false, &CMaterialParams::bWaterUseSceneEnvMapAbove);
 		ui(*r, "Use scene envmap above water", "Water", "cbWaterUseSceneEnvMapAbove");
 		r = &addBool(P_bWaterUseSceneEnvMapUnder, "bWaterUseSceneEnvMapUnder", M, 11, false, &CMaterialParams::bWaterUseSceneEnvMapUnder);
