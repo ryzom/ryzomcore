@@ -647,6 +647,164 @@ TEST(MtledCtrl, TheNelDataOfAGltfAndTheMesh)
 	});
 }
 
+namespace {
+
+/// A list of one node id, for the arguments of the scene methods
+CJsonValue idList(sint64 id)
+{
+	CJsonValue list = CJsonValue::array();
+	list.push(CJsonValue(id));
+	return list;
+}
+
+} // namespace
+
+TEST(MtledCtrl, SceneNodesSelectionAndAssignment)
+{
+	CCtrlFixture f;
+	f.Editor.Project.writeGltfModel("models/quads.gltf");
+	const QString street = QString::fromUtf8(MTLED_REPO_SOURCE) + "nel/samples/3d/cluster_viewer/max/street.max";
+	ASSERT_TRUE(QFileInfo(street).isFile()) << street.toStdString();
+	QDir().mkpath(f.Editor.Project.file("max"));
+	ASSERT_TRUE(QFile::copy(street, f.Editor.Project.file("max/street.max")));
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "doc.open", json("{\"path\": \"models/quads.gltf\"}"), 70000);
+		// the tree: two meshes at the top, their primitives and materials
+		const CJsonValue scene = ok(client, "scene.nodes");
+		EXPECT_EQ(scene.get("top_level").size(), 2u) << scene.toString();
+		const CJsonValue *found[2] = { nullptr, nullptr };
+		for (uint i = 0; i < scene.get("nodes").size(); ++i)
+		{
+			const std::string name = scene.get("nodes").at(i).get("name").getString();
+			if (name == "Left" || name == "Right")
+				found[name == "Left" ? 0 : 1] = &scene.get("nodes").at(i);
+		}
+		ASSERT_TRUE(found[0] && found[1]) << scene.toString();
+		const CJsonValue &left = *found[0];
+		EXPECT_EQ(left.get("kind").getString(), "mesh");
+		ASSERT_EQ(left.get("primitives").size(), 1u);
+		EXPECT_EQ(left.get("primitives").at(0).get("material").get("name").getString(), "Red");
+		EXPECT_EQ(left.get("primitives").at(0).get("file_mesh").getInt(-1), 0);
+		EXPECT_TRUE(left.get("takes_material").getBool());
+		const sint64 leftId = left.get("id").getInt(0);
+		const sint64 rightId = found[1]->get("id").getInt(0);
+		const CJsonValue filtered = ok(client, "scene.nodes", json("{\"filter\": \"righ\"}"));
+		ASSERT_EQ(filtered.get("nodes").size(), 1u) << filtered.toString();
+		EXPECT_EQ(filtered.get("nodes").at(0).get("id").getInt(0), rightId);
+		const uint total = (uint)scene.get("total").getInt(0);
+		const CJsonValue page = ok(client, "scene.nodes", CJsonValue::object().set("offset", total - 1).set("limit", 1));
+		ASSERT_EQ(page.get("nodes").size(), 1u) << page.toString();
+		EXPECT_EQ(page.get("nodes").at(0).get("id").getInt(0), scene.get("nodes").at(total - 1).get("id").getInt(0));
+		EXPECT_EQ(ok(client, "scene.nodes", json("{\"kind\": \"light\"}")).get("nodes").size(), 0u);
+
+		// every material with its uses
+		const CJsonValue list = ok(client, "material.list");
+		uint64 red = 0, blue = 0;
+		for (uint i = 0; i < list.get("materials").size(); ++i)
+		{
+			const CJsonValue &m = list.get("materials").at(i);
+			if (m.get("name").getString() == "Red")
+			{
+				red = (uint64)m.get("id").getInt(0);
+				ASSERT_EQ(m.get("uses").size(), 1u) << m.toString();
+				EXPECT_EQ(m.get("uses").at(0).get("kind").getString(), "node");
+				EXPECT_EQ(m.get("uses").at(0).get("node").getInt(0), leftId);
+				EXPECT_EQ(m.get("use_text").getString(), "on 'Left'");
+			}
+			if (m.get("name").getString() == "Blue")
+				blue = (uint64)m.get("id").getInt(0);
+		}
+		ASSERT_NE(red, 0u);
+		ASSERT_NE(blue, 0u);
+
+		// the selection of nodes: the current material follows, the Material panel shows it
+		uint64 from = nextEvent(client);
+		const CJsonValue selected = ok(client, "scene.select", CJsonValue::object().set("nodes", idList(rightId)));
+		EXPECT_EQ(selected.get("current_material").get("name").getString(), "Blue") << selected.toString();
+		EXPECT_TRUE(selected.get("material_panel").getBool());
+		const CJsonValue state = ok(client, "view.state");
+		ASSERT_EQ(state.get("selection").get("nodes").size(), 1u) << state.toString();
+		EXPECT_EQ((uint64)state.get("selection").get("current_material").getInt(0), blue);
+		EXPECT_TRUE(hasEvent(events(client, { "node_selection_changed" }, from, 5000), "node_selection_changed"));
+		EXPECT_TRUE(refused(client, "scene.select", json("{\"nodes\": [99]}")).find("no node 99") != std::string::npos);
+
+		// assigning: a check, the command, its undo; the save writes the material index of the primitive
+		const CJsonValue check = ok(client, "material.assign", CJsonValue::object().set("nodes", idList(leftId)).set("material", blue).set("check", true));
+		EXPECT_TRUE(check.get("checks").at(0).get("allowed").getBool()) << check.toString();
+		const CJsonValue none = ok(client, "material.assign", CJsonValue::object().set("nodes", idList(leftId)).set("none", true).set("check", true));
+		EXPECT_FALSE(none.get("checks").at(0).get("allowed").getBool()) << none.toString();
+		from = nextEvent(client);
+		const CJsonValue assigned = ok(client, "material.assign", CJsonValue::object().set("nodes", idList(leftId)).set("material", blue));
+		EXPECT_TRUE(assigned.get("changed").getBool()) << assigned.toString();
+		EXPECT_EQ(assigned.get("undo_text").getString(), "Assign 'Blue' to 'Left'");
+		EXPECT_EQ(assigned.get("uses").getString(), "on 2 nodes");
+		EXPECT_TRUE(hasEvent(events(client, { "assignment_changed" }, from, 5000), "assignment_changed"));
+		EXPECT_TRUE(refused(client, "material.assign", json("{\"nodes\": [1]}")).find("needs material") != std::string::npos);
+		const CJsonValue saved = ok(client, "doc.save");
+		EXPECT_TRUE(saved.get("written").getBool()) << saved.toString();
+		QFile model(f.Editor.Project.file("models/quads.gltf"));
+		ASSERT_TRUE(model.open(QIODevice::ReadOnly));
+		const QByteArray text = model.readAll();
+		EXPECT_TRUE(text.contains("\"indices\":4,\"material\":1}]},{\"primitives\":[{\"attributes\":{\"POSITION\":1,\"NORMAL\":3},\"indices\":4,\"material\":1}")) << text.left(700).toStdString();
+		ok(client, "doc.undo");
+		EXPECT_EQ(ok(client, "scene.nodes").get("nodes").at(0).get("primitives").at(0).get("material").get("name").getString(), "Red");
+
+		// the view: the node under a point, hidden and shown, the flash of the selection, the grid
+		const QImage picture = screenshot(client);
+		ASSERT_FALSE(picture.isNull());
+		sint64 pickedX = -1, pickedY = -1, picked = 0;
+		for (int y = picture.height() / 4; y < picture.height() * 3 / 4 && picked == 0; y += 8)
+		{
+			for (int x = picture.width() / 8; x < picture.width() * 7 / 8 && picked == 0; x += 8)
+			{
+				const CJsonValue at = ok(client, "view.pick_node", CJsonValue::object().set("x", (sint32)x).set("y", (sint32)y));
+				if (!at.get("node").isNull())
+				{
+					picked = at.get("node").getInt(0);
+					pickedX = x;
+					pickedY = y;
+					EXPECT_FALSE(at.get("material").isNull()) << at.toString();
+				}
+			}
+		}
+		ASSERT_NE(picked, 0) << "a quad is under some point of the view";
+		const CJsonValue hidden = ok(client, "view.visibility", CJsonValue::object().set("nodes", idList(picked)).set("visible", false));
+		ASSERT_EQ(hidden.get("hidden").size(), 1u) << hidden.toString();
+		const CJsonValue under = ok(client, "view.pick_node", CJsonValue::object().set("x", (sint32)pickedX).set("y", (sint32)pickedY));
+		EXPECT_TRUE(under.get("node").isNull() || under.get("node").getInt(0) != picked) << under.toString();
+		EXPECT_EQ(ok(client, "view.visibility", CJsonValue::object().set("nodes", idList(picked)).set("visible", true)).get("hidden").size(), 0u);
+		const CJsonValue reselect = ok(client, "view.pick_node", CJsonValue::object().set("x", (sint32)pickedX).set("y", (sint32)pickedY).set("select", true));
+		EXPECT_EQ(reselect.get("node").getInt(0), picked);
+		EXPECT_FALSE(reselect.get("current_material").isNull()) << reselect.toString();
+		ok(client, "view.highlight", json("{\"enabled\": true}"));
+		EXPECT_TRUE(ok(client, "view.highlight_nodes").get("flashing").getBool());
+		const CJsonValue grid = ok(client, "view.grid", json("{\"enabled\": true}"));
+		EXPECT_TRUE(grid.get("enabled").getBool()) << grid.toString();
+		EXPECT_GT(grid.get("step").getNumber(), 0.0);
+		EXPECT_TRUE(ok(client, "view.state").get("grid").getBool());
+		const QImage withGrid = screenshot(client);
+		EXPECT_FALSE(withGrid == picture) << "the grid shows";
+		EXPECT_FALSE(ok(client, "view.grid", json("{\"enabled\": false}")).get("enabled").getBool());
+
+		// a .max file of Scene version 0x2004: its tree, and assignments refused with the reason
+		ok(client, "doc.open", json("{\"path\": \"max/street.max\"}"), 70000);
+		const CJsonValue streetScene = ok(client, "scene.nodes", json("{\"kind\": \"mesh\"}"));
+		ASSERT_GT(streetScene.get("nodes").size(), 0u) << streetScene.toString();
+		const sint64 mesh = streetScene.get("nodes").at(0).get("id").getInt(0);
+		const CJsonValue streetList = ok(client, "material.list");
+		ASSERT_GT(streetList.get("materials").size(), 0u);
+		bool held = false;
+		for (uint i = 0; i < streetList.get("materials").size(); ++i)
+			held = held || streetList.get("materials").at(i).get("use_text").getString().find("sample slots") != std::string::npos;
+		EXPECT_TRUE(held) << streetList.toString().substr(0, 600);
+		const std::string refusal = refused(client, "material.assign",
+		    CJsonValue::object().set("nodes", idList(mesh)).set("material", streetList.get("materials").at(0).get("id").getInt(0)));
+		EXPECT_TRUE(refusal.find("0x2004") != std::string::npos) << refusal;
+	});
+}
+
 TEST(MtledCtrl, TrustGate)
 {
 	// what an endpoint without --ctrl-trusted refuses, and that it still looks and edits in memory

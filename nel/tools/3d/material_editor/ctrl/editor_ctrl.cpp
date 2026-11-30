@@ -200,6 +200,7 @@ bool CEditorCtrl::start(const SCtrlOptions &options, QString &error)
 	registerProjectMethods(*this);
 	registerDocMethods(*this);
 	registerMaterialMethods(*this);
+	registerSceneMethods(*this);
 	registerViewMethods(*this);
 	registerUiMethods(*this);
 
@@ -414,6 +415,27 @@ void CEditorCtrl::watchDocModel(NLMTLDOC::CDocument *document)
 	connect(document, &NLMTLDOC::CDocument::rebuildFailed, this, [this, guarded](const QString &message) {
 		if (guarded)
 			addEvent("rebuild_failed", CJsonValue::object().set("path", toJson(relativeToGraphics(*this, guarded->path()))).set("message", toJson(message)));
+	});
+	// the selection of nodes and the current material of the document, the materials of its nodes
+	connect(document, &NLMTLDOC::CDocument::selectionChanged, this, [this, guarded]() {
+		if (!guarded)
+			return;
+		CJsonValue nodes = CJsonValue::array();
+		for (NLMTLDOC::TSceneNodeId id : guarded->selectedNodes())
+			nodes.push(CJsonValue((uint32)id));
+		addEvent("node_selection_changed", CJsonValue::object().set("path", toJson(relativeToGraphics(*this, guarded->path()))).set("nodes", nodes));
+	});
+	connect(document, &NLMTLDOC::CDocument::currentMaterialChanged, this, [this, guarded](NLMTLDOC::TNodeId id) {
+		if (guarded)
+			addEvent("current_material_changed", CJsonValue::object().set("path", toJson(relativeToGraphics(*this, guarded->path()))).set("material", (uint64)id));
+	});
+	connect(document, &NLMTLDOC::CDocument::assignmentChanged, this, [this, guarded](const QList<quint32> &changed) {
+		if (!guarded)
+			return;
+		CJsonValue nodes = CJsonValue::array();
+		for (quint32 id : changed)
+			nodes.push(CJsonValue((uint32)id));
+		addEvent("assignment_changed", CJsonValue::object().set("path", toJson(relativeToGraphics(*this, guarded->path()))).set("nodes", nodes));
 	});
 }
 

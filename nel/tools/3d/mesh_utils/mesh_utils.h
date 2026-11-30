@@ -85,6 +85,12 @@ struct CMeshUtilsSettings
 	bool ProjectConfiguration;
 	std::vector<std::string> ConfigurationMessages;
 
+	// Per mesh of the assimp scene (CMeshUtilsNode::Meshes), the material index the build gives it instead of its
+	// own; -1, or a mesh past the end, keeps its own. For a tool that changes the materials of a model before it
+	// writes them into the file (the material editor); empty for the exporters. buildScene stops on an index that
+	// names no material of the import, or on a mesh the scene has not.
+	std::vector<sint> MeshMaterials;
+
 	// Relative Directories
 	/*std::string ShapeDirectory;
 	std::string IGDirectory;
@@ -194,6 +200,12 @@ struct CMeshUtilsShape
 	NLMISC::CMatrix LocalMatrix;
 	NLMISC::CMatrix WorldMatrix;
 	std::vector<CMeshUtilsShapeSlot> Slots;
+	sint Node; ///< the node it is built from, an index in CMeshUtilsScene::nodes() (-1 when that has none)
+
+	CMeshUtilsShape()
+	    : Node(-1)
+	{
+	}
 };
 
 /// A node with meshes that gives no shape.
@@ -252,6 +264,32 @@ struct CMeshUtilsLight
 	CMeshUtilsLight();
 };
 
+/// One node of the assimp scene, as data (CMeshUtilsScene::nodes): the tree in pre-order, the scene's root left out
+/// unless it carries meshes itself (a file whose scene has one node).
+struct CMeshUtilsNode
+{
+	std::string Name; ///< as stored (the model file's stem for a root with meshes and no name, as its shape is named)
+	sint Parent; ///< index in nodes(), -1 at the top
+	std::vector<uint> Children; ///< indices in nodes()
+	std::vector<uint> Meshes; ///< assimp mesh indices (one per glTF primitive)
+	std::vector<uint> MeshMaterials; ///< the assimp material index of each mesh, as imported
+	bool Light; ///< a light of the scene has its name
+	bool Camera; ///< a camera of the scene has its name
+	bool Bone; ///< a bone of the skeleton
+	sint FileNode; ///< a glTF paired with the import: the node of the file, else -1
+	sint FileMesh; ///< the glTF mesh of that node, -1 without one; its primitives are Meshes in order
+
+	CMeshUtilsNode()
+	    : Parent(-1)
+	    , Light(false)
+	    , Camera(false)
+	    , Bone(false)
+	    , FileNode(-1)
+	    , FileMesh(-1)
+	{
+	}
+};
+
 /// The lights of a model file, read with assimp without importing its meshes. False, with assimp's reason, when it
 /// cannot read the file.
 bool readSceneLights(const std::string &path, std::vector<CMeshUtilsLight> &lights, std::string &error);
@@ -279,6 +317,17 @@ public:
 	const std::string &modelFileUnpaired() const;
 	/// After importScene: the lights of the scene, in the order assimp gives them.
 	const std::vector<CMeshUtilsLight> &lights() const;
+	/// After importScene: the nodes of the scene (CMeshUtilsNode).
+	const std::vector<CMeshUtilsNode> &nodes() const;
+	/// After importScene: the number of materials of the import, and per material its index in the "materials"
+	/// array of a glTF model file paired with the import (-1 when it has none there, as the default material assimp
+	/// adds); empty when the file is not paired (modelFileUnpaired) or not read. A glTF import holds only the
+	/// materials its primitives use, in the order it meets them, so its material indices change with the file.
+	uint numImportedMaterials() const;
+	const std::vector<sint> &fileMaterialIndices() const;
+	/// Between importScene and buildScene: the materials the build gives the meshes instead of their own
+	/// (CMeshUtilsSettings::MeshMaterials), for a caller that maps its materials onto those of this import.
+	void setMeshMaterials(const std::vector<sint> &meshMaterials);
 
 	/// After buildScene.
 	const std::vector<CMeshUtilsMaterial> &materials() const;

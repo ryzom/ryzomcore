@@ -534,6 +534,7 @@ uint SJsonObjectSpan::count(const std::string &key) const
 CGltfExtrasPatch::CGltfExtrasPatch()
     : m_HasMaterials(false)
     , m_MaterialsMember(-1)
+    , m_MeshesMember(-1)
 {
 }
 
@@ -548,6 +549,11 @@ bool CGltfExtrasPatch::init(const std::string &bytes, std::string &error)
 	m_Materials.clear();
 	m_Edits.clear();
 	m_Edited.clear();
+	m_MeshesMember = -1;
+	m_Meshes.clear();
+	m_Primitives.clear();
+	m_PrimitiveEdited.clear();
+	m_MeshesProblem.clear();
 	if (!splitGltfBytes(m_Bytes, m_Container, error))
 		return false;
 	m_Json = m_Bytes.substr(m_Container.JsonBegin, m_Container.JsonEnd - m_Container.JsonBegin);
@@ -593,6 +599,61 @@ bool CGltfExtrasPatch::init(const std::string &bytes, std::string &error)
 			const std::string between = m_Json.substr(first.ValueEnd, m_Root.Members[1].KeyBegin - first.ValueEnd);
 			if (between.find('\n') == std::string::npos)
 				m_Style.ItemSeparator = between;
+		}
+	}
+
+	// The primitives of the meshes: a member of another type than the glTF gives is data the patch does not
+	// edit (the materials are edited all the same)
+	if (m_Root.count("meshes") > 1)
+		m_MeshesProblem = "the glTF root has the member \"meshes\" more than once";
+	m_MeshesMember = m_MeshesProblem.empty() ? m_Root.find("meshes") : -1;
+	if (m_MeshesMember >= 0 && m_Root.Members[m_MeshesMember].ValueKind != '[')
+	{
+		m_MeshesProblem = "the glTF \"meshes\" member is not an array at " + placeOf(m_Json, m_Root.Members[m_MeshesMember].ValueBegin);
+	}
+	else if (m_MeshesMember >= 0)
+	{
+		std::vector<std::pair<size_t, size_t> > meshes;
+		if (!scanner.scanArray(m_Root.Members[m_MeshesMember].ValueBegin, meshes, 1, error))
+			return false;
+		m_Meshes.resize(meshes.size());
+		m_Primitives.resize(meshes.size());
+		m_PrimitiveEdited.resize(meshes.size());
+		for (size_t i = 0; i < meshes.size(); ++i)
+		{
+			if (m_Json[meshes[i].first] != '{')
+			{
+				m_MeshesProblem = toString("mesh %u of the glTF is not an object at %s", (uint)i, placeOf(m_Json, meshes[i].first).c_str());
+				continue;
+			}
+			SJsonObjectSpan &mesh = m_Meshes[i];
+			if (!scanner.scanObject(meshes[i].first, mesh, 2, true, error))
+				return false;
+			const sint primitives = mesh.find("primitives");
+			if (primitives < 0)
+				continue;
+			if (mesh.count("primitives") > 1 || mesh.Members[primitives].ValueKind != '[')
+			{
+				m_MeshesProblem = toString("the primitives of mesh %u of the glTF are not one array at %s", (uint)i,
+				    placeOf(m_Json, mesh.Members[primitives].ValueBegin).c_str());
+				continue;
+			}
+			std::vector<std::pair<size_t, size_t> > elements;
+			if (!scanner.scanArray(mesh.Members[primitives].ValueBegin, elements, 3, error))
+				return false;
+			m_Primitives[i].resize(elements.size());
+			m_PrimitiveEdited[i].resize(elements.size(), false);
+			for (size_t p = 0; p < elements.size(); ++p)
+			{
+				SGltfPrimitiveSpan &s = m_Primitives[i][p];
+				s.IsObject = m_Json[elements[p].first] == '{';
+				if (!s.IsObject)
+					continue;
+				if (!scanner.scanObject(elements[p].first, s.Object, 4, true, error))
+					return false;
+				s.Material = s.Object.find("material");
+				s.DuplicateMaterial = s.Object.count("material") > 1;
+			}
 		}
 	}
 
@@ -973,10 +1034,124 @@ bool CGltfExtrasPatch::setNelKeys(uint material, const CJsonValue &nelMembers, s
 	return true;
 }
 
+bool CGltfExtrasPatch::primitiveMaterial(uint mesh, uint index, sint &material, std::string &error) const
+{
+	if (mesh >= m_Primitives.size() || index >= m_Primitives[mesh].size())
+	{
+		error = toString("the glTF has no primitive %u of mesh %u", index, mesh);
+		return false;
+	}
+	const SGltfPrimitiveSpan &p = m_Primitives[mesh][index];
+	if (!p.IsObject)
+	{
+		error = toString("primitive %u of mesh %u of the glTF is not an object", index, mesh);
+		return false;
+	}
+	if (p.DuplicateMaterial)
+	{
+		error = toString("primitive %u of mesh %u of the glTF has the member \"material\" more than once", index, mesh);
+		return false;
+	}
+	material = -1;
+	if (p.Material < 0)
+		return true;
+	const SJsonMemberSpan &member = p.Object.Members[p.Material];
+	const std::string text = m_Json.substr(member.ValueBegin, member.ValueEnd - member.ValueBegin);
+	uint32 value = 0;
+	if (text.empty() || text.find_first_not_of("0123456789") != std::string::npos || !NLMISC::fromString(text, value))
+	{
+		error = toString("the material of primitive %u of mesh %u of the glTF is not a material index at %s", index, mesh, placeOf(m_Json, member.ValueBegin).c_str());
+		return false;
+	}
+	material = (sint)value;
+	return true;
+}
+
+bool CGltfExtrasPatch::setPrimitiveMaterial(uint mesh, uint index, sint material, std::string &error)
+{
+	if (!m_MeshesProblem.empty())
+	{
+		error = "The primitives of the glTF cannot be edited: " + m_MeshesProblem;
+		return false;
+	}
+	sint current;
+	if (!primitiveMaterial(mesh, index, current, error))
+		return false;
+	if (m_PrimitiveEdited[mesh][index])
+	{
+		error = toString("Primitive %u of mesh %u is edited twice in one patch", index, mesh);
+		return false;
+	}
+	if (material >= (sint)m_Materials.size() || material < -1)
+	{
+		error = toString("The glTF has %u materials, there is no material %d", (uint)m_Materials.size(), material);
+		return false;
+	}
+	const SGltfPrimitiveSpan &p = m_Primitives[mesh][index];
+	CJsonValue value;
+	value.setInt((sint64)material);
+	std::vector<SEdit> edits;
+	SEdit edit;
+	edit.Material = material >= 0 ? (uint)material : 0;
+	if (material < 0)
+	{
+		// the member goes (a primitive without it stays as it is)
+		if (p.Material < 0)
+		{
+			m_PrimitiveEdited[mesh][index] = true;
+			return true;
+		}
+		if (p.Object.Members.size() == 1)
+		{
+			edit.Begin = p.Object.Begin + 1;
+			edit.End = p.Object.End - 1;
+			edits.push_back(edit);
+		}
+		else
+		{
+			std::vector<bool> remove(p.Object.Members.size(), false);
+			remove[p.Material] = true;
+			removeAndAppend(p.Object, remove, std::string(), edit.Material, edits);
+		}
+	}
+	else if (p.Material >= 0)
+	{
+		// the integer of the member
+		const SJsonMemberSpan &member = p.Object.Members[p.Material];
+		edit.Begin = member.ValueBegin;
+		edit.End = member.ValueEnd;
+		edit.Text = toString("%d", material);
+		edits.push_back(edit);
+	}
+	else if (p.Object.Members.empty())
+	{
+		// the whole (empty) primitive
+		CJsonValue object(CJsonValue::Object);
+		object.set("material")->setInt((sint64)material);
+		edit.Begin = p.Object.Begin;
+		edit.End = p.Object.End;
+		edit.Text = formatValue(object, m_Style.Pretty, lineIndentAt(p.Object.Begin));
+		edits.push_back(edit);
+	}
+	else
+	{
+		std::string memberIndent;
+		const bool pretty = objectIsPretty(p.Object, memberIndent);
+		const std::string separator = pretty ? "," + m_Style.LineEnd + memberIndent : itemSeparatorOf(p.Object);
+		removeAndAppend(p.Object, std::vector<bool>(p.Object.Members.size(), false), separator + memberText("material", value, pretty, memberIndent),
+		    edit.Material, edits);
+	}
+	addEdits(edits);
+	m_PrimitiveEdited[mesh][index] = true;
+	return true;
+}
+
 void CGltfExtrasPatch::clearEdits()
 {
 	m_Edits.clear();
 	m_Edited.assign(m_Materials.size(), false);
+	for (size_t i = 0; i < m_PrimitiveEdited.size(); ++i)
+		m_PrimitiveEdited[i].assign(m_PrimitiveEdited[i].size(), false);
 }
 
 bool CGltfExtrasPatch::applyText(std::string &text, std::string &error) const

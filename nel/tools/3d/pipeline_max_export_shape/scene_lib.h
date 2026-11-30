@@ -281,7 +281,7 @@ CSceneClass *baseObjectOf(CSceneClass *obj, std::vector<CSceneClass *> *mods = n
 CSceneClass *baseObjectOf(INode &node, std::vector<CSceneClass *> *mods = nullptr,
                           std::vector<CStorageContainer *> *modApps = nullptr);
 
-// The material reference of a node (reference 3), NULL if none.
+// The material of a node (CNodeImpl::material, reference 3), NULL if none.
 CSceneClass *materialOf(INode &node);
 
 // Node user name (utf8)

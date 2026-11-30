@@ -220,12 +220,14 @@ SViewportOptions CEditorSettings::viewportOptions() const
 	const SViewportOptions defaults;
 	SViewportOptions options;
 	options.Background = colourValue(m_Store, "viewport/background", defaults.Background, m_Problems);
+	options.Grid = switchValue(m_Store, "viewport/grid", defaults.Grid, m_Problems);
 	return options;
 }
 
 void CEditorSettings::setViewportOptions(const SViewportOptions &options)
 {
 	m_Store->setValue("viewport/background", colourText(options.Background));
+	m_Store->setValue("viewport/grid", options.Grid);
 	emit changed();
 }
 

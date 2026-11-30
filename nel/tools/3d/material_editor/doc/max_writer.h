@@ -146,6 +146,16 @@ public:
 	/// The name of a Multi/Sub-Object (NeL materials take theirs from writeMaterial).
 	bool writeName(uint32 index, const std::string &name, bool apply, std::vector<std::string> &problems);
 
+	/// No material (writeNodeMaterial takes the node's material away).
+	static const uint32 NoMaterial = 0xffffffff;
+	/// Whether the node at a storage index can take the material at another (NoMaterial: none): the node's
+	/// own material reference holds it (PIPELINE::MAX::BUILTIN::CNodeImpl::canSetMaterial), not an XRef
+	/// object or material, in a file of a Scene version the edits were checked on. reason says why not.
+	bool nodeMaterialWritable(uint32 node, uint32 material, std::string &reason) const;
+	/// The material of a node: checked, and written with apply (the reference is read back); problems
+	/// receives what cannot be written.
+	bool writeNodeMaterial(uint32 node, uint32 material, bool apply, std::vector<std::string> &problems);
+
 private:
 	CMaxMaterialWriter(const CMaxMaterialWriter &);
 	CMaxMaterialWriter &operator=(const CMaxMaterialWriter &);

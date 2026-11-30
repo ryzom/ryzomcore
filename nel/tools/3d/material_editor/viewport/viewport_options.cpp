@@ -67,10 +67,11 @@ bool viewportDriverFromName(const std::string &name, TViewportDriver &driver)
 
 SViewportOptions::SViewportOptions()
     : Background(78, 80, 84)
+    , Grid(false)
 {
 }
 
 bool SViewportOptions::operator==(const SViewportOptions &other) const
 {
-	return Background == other.Background;
+	return Background == other.Background && Grid == other.Grid;
 }

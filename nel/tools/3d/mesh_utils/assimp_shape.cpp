@@ -96,14 +96,19 @@ void assimpBuildBaseMesh(CMeshBase::CMeshBaseBuild &buildBaseMesh, CMeshUtilsCon
 	for (unsigned int mi = 0; mi < node->mNumMeshes; ++mi)
 	{
 		const aiMesh *mesh = context.InternalScene->mMeshes[node->mMeshes[mi]];
-		const aiMaterial *am = context.InternalScene->mMaterials[mesh->mMaterialIndex];
-		nodeContext.SlotMaterials.push_back(mesh->mMaterialIndex);
+		// the material the caller gives the mesh instead of its own (CMeshUtilsSettings::MeshMaterials)
+		uint materialIndex = mesh->mMaterialIndex;
+		const std::vector<sint> &overrides = context.Settings.MeshMaterials;
+		if (node->mMeshes[mi] < overrides.size() && overrides[node->mMeshes[mi]] >= 0 && (uint)overrides[node->mMeshes[mi]] < context.InternalScene->mNumMaterials)
+			materialIndex = (uint)overrides[node->mMeshes[mi]];
+		const aiMaterial *am = context.InternalScene->mMaterials[materialIndex];
+		nodeContext.SlotMaterials.push_back(materialIndex);
 
 		aiString amname;
-		if (mesh->mMaterialIndex < context.IndexMaterials.size() && context.IndexMaterials[mesh->mMaterialIndex])
+		if (materialIndex < context.IndexMaterials.size() && context.IndexMaterials[materialIndex])
 		{
 			// as assimpMaterials bound it, by its index (a material without a name that the model file gives)
-			buildBaseMesh.Materials[mi] = *context.IndexMaterials[mesh->mMaterialIndex];
+			buildBaseMesh.Materials[mi] = *context.IndexMaterials[materialIndex];
 		}
 		else if (am->Get(AI_MATKEY_NAME, amname) != aiReturn_SUCCESS)
 		{

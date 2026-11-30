@@ -224,6 +224,7 @@ void registerAppMethods(CEditorCtrl &ctrl);
 void registerProjectMethods(CEditorCtrl &ctrl);
 void registerDocMethods(CEditorCtrl &ctrl);
 void registerMaterialMethods(CEditorCtrl &ctrl);
+void registerSceneMethods(CEditorCtrl &ctrl);
 void registerViewMethods(CEditorCtrl &ctrl);
 void registerUiMethods(CEditorCtrl &ctrl);
 

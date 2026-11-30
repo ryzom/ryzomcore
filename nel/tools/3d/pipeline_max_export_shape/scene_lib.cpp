@@ -425,7 +425,9 @@ CSceneClass *baseObjectOf(INode &node, std::vector<CSceneClass *> *mods,
 
 CSceneClass *materialOf(INode &node)
 {
-	return dynamic_cast<CSceneClass *>(node.getReference(3));
+	// the node's material reference, as the library reads it (the scene root has no material)
+	CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
+	return n ? dynamic_cast<CSceneClass *>(n->material()) : nullptr;
 }
 
 std::string nodeName(INode &node)

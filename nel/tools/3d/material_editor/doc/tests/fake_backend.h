@@ -63,10 +63,10 @@ public:
 	NLMTLDOC::SBackendCapabilities capabilities() const override;
 	bool load(const NLMTLDOC::SLoadContext &context, NLMTLDOC::SLoadResult &result) override;
 	bool fixedMaterial(NLMTLDOC::TNodeId id, NL3D::CMaterial &material) const override;
-	bool rebuildShapes(const NLMTLDOC::CDocument &document, const std::vector<NLMTLDOC::TNodeId> &nodes,
-	    std::vector<NLMTLDOC::TShapeUpdate> &updates, QString &error) override;
+	bool rebuildShapes(const NLMTLDOC::CDocument &document, const NLMTLDOC::SRebuildRequest &request, std::vector<NLMTLDOC::TShapeUpdate> &updates,
+	    QString &error) override;
 	/// Busy while BuildBusy is set, as a backend whose shared build a load in another thread holds.
-	NLMTLDOC::TRebuildOutcome tryRebuildShapes(const NLMTLDOC::CDocument &document, const std::vector<NLMTLDOC::TNodeId> &nodes,
+	NLMTLDOC::TRebuildOutcome tryRebuildShapes(const NLMTLDOC::CDocument &document, const NLMTLDOC::SRebuildRequest &request,
 	    std::vector<NLMTLDOC::TShapeUpdate> &updates, QString &error) override
 	{
 		if (BuildBusy)
@@ -74,9 +74,23 @@ public:
 			error = "the fake shared build is held";
 			return NLMTLDOC::RebuildBusy;
 		}
-		return NLMTLDOC::IBackend::tryRebuildShapes(document, nodes, updates, error);
+		return NLMTLDOC::IBackend::tryRebuildShapes(document, request, updates, error);
 	}
+	/// Any material on the nodes that take one, but the Standard material on the first shape's node (a
+	/// refusal to test).
+	bool canAssignMaterial(const NLMTLDOC::CDocument &document, NLMTLDOC::TSceneNodeId node, sint primitive, NLMTLDOC::TNodeId material,
+	    QString *reason) const override;
 	bool save(const NLMTLDOC::CDocument &document, QString &error) override;
+
+	/// The scene: one node per shape (ids 1 to 6, the materials of the top level in order; node 5 holds the
+	/// Multi/Sub-Object), the Helper (7, no material, the parent of node 1), and two nodes that show the
+	/// same two-primitive mesh (8 and 9, Wood and Stone on the primitives).
+	enum TSceneNodes
+	{
+		SceneHelper = 7,
+		SceneShareA = 8,
+		SceneShareB = 9
+	};
 
 	/// The text the last save wrote.
 	const std::string &saved() const { return m_Saved; }
@@ -87,6 +101,7 @@ public:
 	uint Saves;
 	uint Rebuilds;
 	std::vector<NLMTLDOC::TNodeId> LastRebuildNodes;
+	std::vector<NLMTLDOC::TSceneNodeId> LastRebuildSceneNodes;
 	/// The next save fails with this message.
 	QString FailNextSave;
 	/// tryRebuildShapes is busy.

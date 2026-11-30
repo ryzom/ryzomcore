@@ -141,6 +141,8 @@ void CSceneBinding::setDocument(IEditorDocument *document)
 			disconnect(m_Document->materials(), nullptr, this, nullptr);
 	}
 	m_Document = document;
+	// what was hidden was of the other model
+	m_HiddenNodes.clear();
 	if (document)
 	{
 		IMaterialList *list = document->materials();
@@ -170,6 +172,9 @@ void CSceneBinding::unload()
 	releaseAnimations();
 	m_Playing = false;
 	m_Flash = 0;
+	// the places hold materials of the instances that go
+	m_FlashNodes.clear();
+	m_FlashPlaces.clear();
 	m_Nodes.clear();
 	m_Built.clear();
 	m_BuiltLightmap.clear();
@@ -215,6 +220,39 @@ void CSceneBinding::addNode(const SPreviewNode &node)
 	entry.Materials = node.Materials;
 	entry.Name = node.Name;
 	entry.Matrix = node.Matrix;
+	applyVisibility(node.Id);
+}
+
+void CSceneBinding::applyVisibility(quint32 node)
+{
+	std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.find(node);
+	if (it == m_Nodes.end())
+		return;
+	const bool visible = !m_HiddenNodes.count(node);
+	// a lightmapped node shows its lightmapped shape, its stand-in stays hidden
+	if (it->second.LightmappedInstance)
+	{
+		m_Core->setInstanceVisible(it->second.Instance, false);
+		m_Core->setInstanceVisible(it->second.LightmappedInstance, visible);
+	}
+	else
+	{
+		m_Core->setInstanceVisible(it->second.Instance, visible);
+	}
+}
+
+void CSceneBinding::setNodeVisible(quint32 node, bool visible)
+{
+	if (visible)
+		m_HiddenNodes.erase(node);
+	else
+		m_HiddenNodes.insert(node);
+	applyVisibility(node);
+}
+
+bool CSceneBinding::isNodeVisible(quint32 node) const
+{
+	return !m_HiddenNodes.count(node);
 }
 
 bool CSceneBinding::setLightmappedShape(quint32 node, const NLMISC::CSmartPtr<NL3D::IShape> &shape, QString *error)
@@ -239,6 +277,9 @@ bool CSceneBinding::setLightmappedShape(quint32 node, const NLMISC::CSmartPtr<NL
 	}
 	if (entry.Lightmapped == shape)
 		return true;
+	// a flash of the node holds places of the instance it showed
+	if (m_FlashNodes.contains(node))
+		stopNodeFlash();
 	// the node's animation stays: its mixer goes with the instance it refers to, and a new one follows the
 	// instance shown now
 	unbindAnimation(node);
@@ -249,7 +290,7 @@ bool CSceneBinding::setLightmappedShape(quint32 node, const NLMISC::CSmartPtr<NL
 	// the stand-in stays, hidden, so that it comes back exactly as it was
 	if (shape)
 		entry.LightmappedInstance = m_Core->addInstance(shape, entry.Matrix);
-	m_Core->setInstanceVisible(entry.Instance, !shape);
+	applyVisibility(node);
 	QVector<TMaterialId> touched;
 	for (TMaterialId id : entry.Materials)
 	{
@@ -504,6 +545,10 @@ void CSceneBinding::onNodesRebuilt(const QVector<quint32> &rebuilt)
 {
 	if (!m_Document)
 		return;
+	// a flash of these nodes holds places of the instances that go
+	for (quint32 id : rebuilt)
+		if (m_FlashNodes.contains(id))
+			stopNodeFlash();
 	// the instances of the rebuilt nodes go, also those whose node now gives no shape; their animations go
 	// first (their mixers refer to the instances) and are taken again from the shapes built now
 	for (quint32 id : rebuilt)
@@ -542,22 +587,39 @@ void CSceneBinding::onNodesRebuilt(const QVector<quint32> &rebuilt)
 
 TMaterialId CSceneBinding::pick(int x, int y)
 {
+	quint32 node;
+	uint index;
+	TMaterialId material = 0;
+	pickPlace(x, y, node, index, material);
+	return material;
+}
+
+bool CSceneBinding::pickPlace(int x, int y, quint32 &node, uint &index, TMaterialId &material)
+{
+	node = 0;
+	index = 0;
+	material = 0;
 	if (!m_Core->isReady() || x < 0 || y < 0 || x >= (int)m_Core->width() || y >= (int)m_Core->height())
-		return 0;
+		return false;
 	NLMISC::CBitmap frame;
-	std::vector<TMaterialId> codes;
+	std::vector<SPickCode> codes;
 	if (!drawPickFrame(frame, codes) || frame.getWidth() <= (uint32)x || frame.getHeight() <= (uint32)y)
-		return 0;
+		return false;
 	const NLMISC::CRGBA pixel = frame.getPixelColor((sint)x, (sint)y);
 	const uint32 code = (uint32)pixel.R | ((uint32)pixel.G << 8) | ((uint32)pixel.B << 16);
-	return code >= 1 && code <= codes.size() ? codes[code - 1] : 0;
+	if (code < 1 || code > codes.size())
+		return false;
+	node = codes[code - 1].Node;
+	index = codes[code - 1].Index;
+	material = codes[code - 1].Material;
+	return true;
 }
 
 std::vector<TMaterialId> CSceneBinding::pickAll()
 {
 	std::vector<TMaterialId> result;
 	NLMISC::CBitmap frame;
-	std::vector<TMaterialId> codes;
+	std::vector<SPickCode> codes;
 	if (!m_Core->isReady() || !drawPickFrame(frame, codes))
 		return result;
 	result.resize((size_t)frame.getWidth() * frame.getHeight(), 0);
@@ -567,16 +629,16 @@ std::vector<TMaterialId> CSceneBinding::pickAll()
 		{
 			const NLMISC::CRGBA pixel = frame.getPixelColor((sint)x, (sint)y);
 			const uint32 code = (uint32)pixel.R | ((uint32)pixel.G << 8) | ((uint32)pixel.B << 16);
-			result[(size_t)y * frame.getWidth() + x] = code >= 1 && code <= codes.size() ? codes[code - 1] : 0;
+			result[(size_t)y * frame.getWidth() + x] = code >= 1 && code <= codes.size() ? codes[code - 1].Material : 0;
 		}
 	}
 	return result;
 }
 
-bool CSceneBinding::drawPickFrame(NLMISC::CBitmap &frame, std::vector<TMaterialId> &codes)
+bool CSceneBinding::drawPickFrame(NLMISC::CBitmap &frame, std::vector<SPickCode> &codes)
 {
 	codes.clear();
-	// every place of a document material in a colour of its own; the rest hidden
+	// every material index of every node shown in a colour of its own; the rest hidden
 	struct SSaved
 	{
 		NL3D::CMeshBaseInstance *Instance;
@@ -587,6 +649,9 @@ bool CSceneBinding::drawPickFrame(NLMISC::CBitmap &frame, std::vector<TMaterialI
 	std::vector<NL3D::UInstance> hidden;
 	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
 	{
+		// a hidden node is not drawn, not picked
+		if (m_HiddenNodes.count(it->first))
+			continue;
 		NL3D::CMeshBaseInstance *instance = meshInstance(it->second.shown());
 		if (!instance)
 		{
@@ -600,21 +665,12 @@ bool CSceneBinding::drawPickFrame(NLMISC::CBitmap &frame, std::vector<TMaterialI
 		}
 		for (uint i = 0; i < instance->Materials.size(); ++i)
 		{
-			const TMaterialId id = i < it->second.Materials.size() ? it->second.Materials[i] : 0;
-			uint32 code = 0;
-			if (id != 0)
-			{
-				std::vector<TMaterialId>::const_iterator found = std::find(codes.begin(), codes.end(), id);
-				if (found == codes.end())
-				{
-					codes.push_back(id);
-					code = (uint32)codes.size();
-				}
-				else
-				{
-					code = (uint32)(found - codes.begin()) + 1;
-				}
-			}
+			SPickCode place;
+			place.Node = it->first;
+			place.Index = i;
+			place.Material = i < it->second.Materials.size() ? it->second.Materials[i] : 0;
+			codes.push_back(place);
+			const uint32 code = (uint32)codes.size();
 			SSaved entry;
 			entry.Instance = instance;
 			entry.Index = i;
@@ -625,10 +681,11 @@ bool CSceneBinding::drawPickFrame(NLMISC::CBitmap &frame, std::vector<TMaterialI
 		// the pick colours are opaque: a mesh whose materials all blend is drawn in the opaque pass too
 		updatePasses(instance);
 	}
-	// the view of the drawing as the user sees it, on black
+	// the view of the drawing as the user sees it, on black, without the grid
 	const SViewportOptions options = m_Core->options();
 	SViewportOptions flat = options;
 	flat.Background = NLMISC::CRGBA::Black;
+	flat.Grid = false;
 	m_Core->setOptions(flat);
 	const bool drawn = m_Core->render(false);
 	if (drawn)
@@ -647,16 +704,76 @@ void CSceneBinding::setHighlightEnabled(bool enabled)
 {
 	m_HighlightEnabled = enabled;
 	if (!enabled)
+	{
 		stopFlash();
+		stopNodeFlash();
+	}
 }
 
 void CSceneBinding::flash(TMaterialId id)
 {
 	stopFlash();
+	stopNodeFlash();
 	if (!m_HighlightEnabled || id == 0 || !m_Built.contains(id))
 		return;
 	m_Flash = id;
 	m_FlashClock.start();
+}
+
+void CSceneBinding::flashNodes(const QVector<quint32> &nodes)
+{
+	stopFlash();
+	stopNodeFlash();
+	if (!m_HighlightEnabled)
+		return;
+	// every material index of the instance each node shows, as it is now
+	for (quint32 id : nodes)
+	{
+		std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.find(id);
+		if (it == m_Nodes.end() || m_HiddenNodes.count(id) || m_FlashNodes.contains(id))
+			continue;
+		NL3D::CMeshBaseInstance *instance = meshInstance(it->second.shown());
+		if (!instance)
+			continue;
+		m_FlashNodes.append(id);
+		for (uint i = 0; i < instance->Materials.size(); ++i)
+		{
+			SFlashPlace place;
+			place.Instance = it->second.shown();
+			place.Index = i;
+			place.Material = i < it->second.Materials.size() ? it->second.Materials[i] : 0;
+			place.Original = instance->Materials[i];
+			m_FlashPlaces.push_back(place);
+		}
+	}
+	if (!m_FlashNodes.isEmpty())
+		m_NodeFlashClock.start();
+}
+
+void CSceneBinding::stopNodeFlash()
+{
+	if (m_FlashNodes.isEmpty() && m_FlashPlaces.empty())
+		return;
+	m_FlashNodes.clear();
+	// the document's materials as they are built now (an edit during the flash included), the others as
+	// they were
+	QVector<TMaterialId> ids;
+	for (const SFlashPlace &place : m_FlashPlaces)
+	{
+		if (place.Material != 0)
+		{
+			if (!ids.contains(place.Material))
+				ids.append(place.Material);
+			continue;
+		}
+		NL3D::CMeshBaseInstance *instance = meshInstance(place.Instance);
+		if (instance && place.Index < instance->Materials.size())
+			instance->Materials[place.Index] = place.Original;
+	}
+	m_FlashPlaces.clear();
+	for (TMaterialId id : ids)
+		if (m_Built.contains(id))
+			assign(id, m_Built[id]);
 }
 
 void CSceneBinding::stopFlash()
@@ -698,6 +815,30 @@ void CSceneBinding::beforeFrame()
 			else
 				tinted.setColor(mix(tinted.getColor(), s_FlashColour, t * 0.85f));
 			assign(m_Flash, tinted);
+		}
+	}
+	if (!m_FlashNodes.isEmpty())
+	{
+		const qint64 elapsed = m_NodeFlashClock.elapsed();
+		if (elapsed >= FlashDuration)
+		{
+			stopNodeFlash();
+		}
+		else
+		{
+			const float t = sinf((float)NLMISC::Pi * (float)elapsed / (float)FlashDuration);
+			for (const SFlashPlace &place : m_FlashPlaces)
+			{
+				NL3D::CMeshBaseInstance *instance = meshInstance(place.Instance);
+				if (!instance || place.Index >= instance->Materials.size())
+					continue;
+				NL3D::CMaterial tinted = place.Original;
+				if (tinted.isLighted())
+					tinted.setEmissive(mix(tinted.getEmissive(), s_FlashColour, t * 0.85f));
+				else
+					tinted.setColor(mix(tinted.getColor(), s_FlashColour, t * 0.85f));
+				instance->Materials[place.Index] = tinted;
+			}
 		}
 	}
 	if (m_Playing)

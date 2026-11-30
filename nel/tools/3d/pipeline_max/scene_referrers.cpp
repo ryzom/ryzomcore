@@ -59,8 +59,17 @@ const sint32 CReferrerIndex::AnySlot = -0x7fffffff;
 
 bool CReferrerIndex::isMaterialView(const CSceneClass *sc)
 {
-	return sc && sc->classDesc()->superClassId() == s_SClassReferenceTarget
-	    && (sc->classDesc()->classId() == s_MaterialEditorClassId || sc->classDesc()->classId() == s_MtlBaseLibClassId);
+	return isMaterialEditorSlots(sc) || isMaterialLibrary(sc);
+}
+
+bool CReferrerIndex::isMaterialEditorSlots(const CSceneClass *sc)
+{
+	return sc && sc->classDesc()->superClassId() == s_SClassReferenceTarget && sc->classDesc()->classId() == s_MaterialEditorClassId;
+}
+
+bool CReferrerIndex::isMaterialLibrary(const CSceneClass *sc)
+{
+	return sc && sc->classDesc()->superClassId() == s_SClassReferenceTarget && sc->classDesc()->classId() == s_MtlBaseLibClassId;
 }
 
 CReferrerIndex::CReferrerIndex(CSceneClassContainer *container)

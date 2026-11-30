@@ -47,6 +47,7 @@
 #include "../../pipeline_max/builtin/std_mat_2.h"
 #include "../../pipeline_max/builtin/nel_mtl.h"
 #include "../../pipeline_max/builtin/nel_multi_bitmap.h"
+#include "../../pipeline_max/builtin/node_impl.h"
 #include "../../pipeline_max_export_shape/material_build.h"
 
 using namespace PIPELINE::MAX;
@@ -536,6 +537,61 @@ bool CMaxMaterialWriter::writeName(uint32 index, const std::string &name, bool a
 		return false;
 	}
 	if (apply) forgetReads();
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The material of a node
+
+bool CMaxMaterialWriter::nodeMaterialWritable(uint32 node, uint32 material, std::string &reason) const
+{
+	if (!fileWritable(reason)) return false;
+	if (!m_EditReason.empty())
+	{
+		reason = m_EditReason;
+		return false;
+	}
+	CNodeImpl *n = dynamic_cast<CNodeImpl *>(object(node));
+	if (!n)
+	{
+		reason = "storage index " + NLMISC::toString(node) + " is not a node";
+		return false;
+	}
+	CReferenceMaker *mtl = nullptr;
+	if (material != NoMaterial)
+	{
+		mtl = dynamic_cast<CReferenceMaker *>(object(material));
+		if (!mtl)
+		{
+			reason = "storage index " + NLMISC::toString(material) + " is not an object of the scene";
+			return false;
+		}
+	}
+	return n->canSetMaterial(mtl, reason);
+}
+
+bool CMaxMaterialWriter::writeNodeMaterial(uint32 node, uint32 material, bool apply, std::vector<std::string> &problems)
+{
+	CNodeImpl *n = dynamic_cast<CNodeImpl *>(object(node));
+	const std::string label = "node " + quoted(n ? ucstring(n->userName()).toUtf8() : NLMISC::toString("#%u", node));
+	std::string reason;
+	if (!nodeMaterialWritable(node, material, reason))
+	{
+		problems.push_back(label + ": its material cannot be written: " + reason);
+		return false;
+	}
+	if (!apply) return true;
+	CReferenceMaker *mtl = material != NoMaterial ? dynamic_cast<CReferenceMaker *>(object(material)) : nullptr;
+	if (!n->setMaterial(mtl, reason))
+	{
+		problems.push_back(label + ": its material cannot be written: " + reason);
+		return false;
+	}
+	if (n->material() != mtl)
+	{
+		problems.push_back(label + ": its material does not read back as written");
+		return false;
+	}
 	return true;
 }
 

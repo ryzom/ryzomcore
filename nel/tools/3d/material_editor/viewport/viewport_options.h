@@ -48,10 +48,12 @@ const char *viewportDriverLabel(TViewportDriver driver);
 /// The driver of a name; false for an unknown name.
 bool viewportDriverFromName(const std::string &name, TViewportDriver &driver);
 
-/// What the user sets on the view besides its lights (lighting.h): the background.
+/// What the user sets on the view besides its lights (lighting.h): the background, the grid.
 struct SViewportOptions
 {
 	NLMISC::CRGBA Background;
+	/// A grid in the plane z = 0 (CViewportCore::gridLayout), off by default.
+	bool Grid;
 
 	SViewportOptions();
 	bool operator==(const SViewportOptions &other) const;

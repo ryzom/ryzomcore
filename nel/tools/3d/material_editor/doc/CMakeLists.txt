@@ -18,6 +18,8 @@ SET(NL_MATERIAL_EDITOR_DOC_SOURCES
   param_diff.h
   probe.cpp
   probe.h
+  scene_node.cpp
+  scene_node.h
   session.cpp
   session.h
   sidecar.cpp

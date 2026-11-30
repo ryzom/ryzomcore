@@ -30,6 +30,7 @@
 
 #include <nel/misc/bitmap.h>
 #include <nel/misc/debug.h>
+#include <nel/misc/line.h>
 
 #include <nel/3d/driver.h>
 #include <nel/3d/driver_user.h>
@@ -169,6 +170,12 @@ bool CViewportCore::init(TViewportDriver driverType, nlWindow window, uint32 wid
 	bank->setShapeCacheSize(s_ShapeCache, 0);
 	m_Scene->setPolygonBalancingMode(NL3D::UScene::PolygonBalancingOn);
 	m_Scene->setGroupLoadMaxPolygon(s_LoadBalancingGroup, s_LoadBalancingFaces);
+	// the lines of the grid take their colours, behind what the scene drew
+	m_GridMaterial = m_Driver->createMaterial();
+	m_GridMaterial.initUnlit();
+	m_GridMaterial.setZWrite(false);
+	m_GridMaterial.setZFunc(NL3D::UMaterial::lessequal);
+	m_GridMaterial.setDoubleSided(true);
 
 	for (std::map<uint32, SInstance>::iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
 		createInstance(it->second);
@@ -185,6 +192,9 @@ void CViewportCore::release()
 	for (std::map<uint32, SInstance>::iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
 		destroyInstance(it->second);
 	releaseLights();
+	if (!m_GridMaterial.empty())
+		m_Driver->deleteMaterial(m_GridMaterial);
+	m_GridMaterial = NL3D::UMaterial();
 	if (m_Scene)
 	{
 		m_Driver->deleteScene(m_Scene);
@@ -248,6 +258,8 @@ bool CViewportCore::render(bool swap)
 		m_Driver->clearBuffers(m_Options.Background);
 		m_Scene->animate(m_AnimationTime);
 		m_Scene->render();
+		if (m_Options.Grid)
+			drawGrid();
 		releaseRetiredShapes();
 		updateLightingReport();
 		drawn = true;
@@ -260,6 +272,47 @@ bool CViewportCore::render(bool swap)
 void CViewportCore::setLightGroupColors(const std::vector<NLMISC::CRGBA> &colours)
 {
 	m_LightGroupColors = colours;
+}
+
+void CViewportCore::gridLayout(float &step, NLMISC::CVector &centre, float &halfExtent, uint &lines) const
+{
+	// a power of ten that gives 10 to 100 cells across the scene
+	const float size = std::max(m_SceneRadius * 2.f, 0.001f);
+	step = powf(10.f, floorf(log10f(size / 10.f)));
+	// on the steps, under the scene, and beyond it
+	centre = NLMISC::CVector(floorf(m_SceneCentre.x / step + 0.5f) * step, floorf(m_SceneCentre.y / step + 0.5f) * step, 0.f);
+	halfExtent = ceilf(m_SceneRadius * 1.5f / step) * step;
+	lines = (uint)(halfExtent / step + 0.5f) * 2 + 1;
+}
+
+void CViewportCore::drawGrid()
+{
+	if (m_GridMaterial.empty())
+		return;
+	float step, half;
+	NLMISC::CVector centre;
+	uint lines;
+	gridLayout(step, centre, half, lines);
+	NL3D::UCamera camera = m_Scene->getCam();
+	m_Driver->setMatrixMode3D(camera);
+	m_Driver->setModelMatrix(NLMISC::CMatrix::Identity);
+	const NLMISC::CRGBA minor(64, 66, 72), major(100, 102, 110), axis(150, 152, 160);
+	const sint first = -(sint)(lines / 2);
+	for (sint i = first; i <= -first; ++i)
+	{
+		const float x = centre.x + (float)i * step, y = centre.y + (float)i * step;
+		const sint64 nx = (sint64)floorf(x / step + 0.5f), ny = (sint64)floorf(y / step + 0.5f);
+		NLMISC::CLineColor along;
+		along.V0 = NLMISC::CVector(x, centre.y - half, 0.f);
+		along.V1 = NLMISC::CVector(x, centre.y + half, 0.f);
+		along.Color0 = along.Color1 = nx == 0 ? axis : (nx % 10 == 0 ? major : minor);
+		m_Driver->drawLine(along, m_GridMaterial);
+		NLMISC::CLineColor across;
+		across.V0 = NLMISC::CVector(centre.x - half, y, 0.f);
+		across.V1 = NLMISC::CVector(centre.x + half, y, 0.f);
+		across.Color0 = across.Color1 = ny == 0 ? axis : (ny % 10 == 0 ? major : minor);
+		m_Driver->drawLine(across, m_GridMaterial);
+	}
 }
 
 uint CViewportCore::lightmapsPerMaterial() const

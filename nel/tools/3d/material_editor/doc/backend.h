@@ -43,6 +43,7 @@
 
 #include "doc_types.h"
 #include "material_node.h"
+#include "scene_node.h"
 
 #include "../../nel_material/material_catalogue.h"
 #include "../../nel_material/material_params.h"
@@ -122,12 +123,36 @@ struct SLoadResult
 	/// The files the document depends on (the model, the sidecar even when it does not exist yet): the
 	/// document compares their stamps before it saves.
 	QStringList Files;
+	/// The nodes of the scene, with ids from 1 in the order of the file (SSceneNode); SceneTopLevel the
+	/// nodes at the top of the scene, in order.
+	std::vector<SSceneNode> SceneNodes;
+	std::vector<TSceneNodeId> SceneTopLevel;
+	/// The materials something else than a node or a Multi/Sub-Object holds, and what holds them (the
+	/// material editor's sample slots of a .max file, its scene material library, another object), one
+	/// line per holder.
+	std::map<TNodeId, QStringList> Holders;
+	/// TopLevel is the materials of the nodes in the order of the nodes (a .max file): an assignment
+	/// changes it. False: TopLevel is every material of the model, in the order of the file (an import).
+	bool TopLevelFromNodes;
 
 	SLoadResult()
 	    : Ok(false)
 	    , ReadOnlyOnDisk(false)
+	    , TopLevelFromNodes(false)
 	{
 	}
+};
+
+/// What a rebuild of shapes is for (IBackend::rebuildShapes).
+struct SRebuildRequest
+{
+	/// Materials that changed: every shape whose build read one of them is built again.
+	std::vector<TNodeId> Materials;
+	/// Scene nodes whose material changed (an assignment): the shapes they build or are a part of are built
+	/// again, with the materials the document assigns now.
+	std::vector<TSceneNodeId> SceneNodes;
+
+	bool empty() const { return Materials.empty() && SceneNodes.empty(); }
 };
 
 /// One rebuilt shape: its index in the document's shapes and its new content.
@@ -203,19 +228,32 @@ public:
 		return generic;
 	}
 
-	/// Builds the shapes that use the nodes again from the document's current parameters; updates
-	/// receives every shape that was built again (a shape that now gives none has a NULL Shape and
-	/// its SkipReason). False, with the reason, when nothing could be built.
-	virtual bool rebuildShapes(const CDocument &document, const std::vector<TNodeId> &nodes, std::vector<TShapeUpdate> &updates,
-	    QString &error)
-	    = 0;
+	/// Builds the shapes of the request again from the document's current parameters and material
+	/// assignments; updates receives every shape that was built again (a shape that now gives none has a
+	/// NULL Shape and its SkipReason). False, with the reason, when nothing could be built.
+	virtual bool rebuildShapes(const CDocument &document, const SRebuildRequest &request, std::vector<TShapeUpdate> &updates, QString &error) = 0;
 	/// rebuildShapes without waiting on the thread of the window: RebuildBusy when the build would wait
 	/// for state a load in another thread holds (backend_max: the shared shape build). The default never
 	/// waits.
-	virtual TRebuildOutcome tryRebuildShapes(const CDocument &document, const std::vector<TNodeId> &nodes, std::vector<TShapeUpdate> &updates,
+	virtual TRebuildOutcome tryRebuildShapes(const CDocument &document, const SRebuildRequest &request, std::vector<TShapeUpdate> &updates,
 	    QString &error)
 	{
-		return rebuildShapes(document, nodes, updates, error) ? RebuildDone : RebuildFailed;
+		return rebuildShapes(document, request, updates, error) ? RebuildDone : RebuildFailed;
+	}
+
+	/// Whether a node of the scene (a primitive of it, -1: the node's material or every primitive of it)
+	/// can take a material of the document (NoNode: none), so that a save writes it; reason names what
+	/// the file cannot hold. The document checked its own rules before (the node takes materials, the
+	/// document takes edits). The default refuses.
+	virtual bool canAssignMaterial(const CDocument &document, TSceneNodeId node, sint primitive, TNodeId material, QString *reason) const
+	{
+		(void)document;
+		(void)node;
+		(void)primitive;
+		(void)material;
+		if (reason)
+			*reason = "This kind of model has no material assignment.";
+		return false;
 	}
 	/// A backend of the same kind with nothing loaded, for a load beside this one: a revert loads the file
 	/// into it in a thread of its own while the window keeps using this one, and the document takes it

@@ -174,10 +174,29 @@ struct SGltfMaterialSpan
 	}
 };
 
+/// One primitive of a mesh of the "meshes" array as the tokenizer found it.
+struct SGltfPrimitiveSpan
+{
+	/// The element is an object (its members are in Object).
+	bool IsObject;
+	SJsonObjectSpan Object;
+	/// The member "material" of the object, -1 without one; the object has it more than once.
+	sint Material;
+	bool DuplicateMaterial;
+
+	SGltfPrimitiveSpan()
+	    : IsObject(false)
+	    , Material(-1)
+	    , DuplicateMaterial(false)
+	{
+	}
+};
+
 /**
- * The edits of the material extras of one glTF file. init() reads the bytes; setExtras() and
- * setNelKeys() record edits (one per material); apply() gives the new bytes. Offsets are in the JSON
- * text (json()); for a .gltf they are the offsets in the file.
+ * The edits of the material extras of one glTF file, and of the materials of its mesh primitives. init()
+ * reads the bytes; setExtras() and setNelKeys() record edits (one per material), setPrimitiveMaterial()
+ * one per primitive; apply() gives the new bytes. Offsets are in the JSON text (json()); for a .gltf they
+ * are the offsets in the file.
  */
 class CGltfExtrasPatch
 {
@@ -229,6 +248,25 @@ public:
 	/// a material without extras gets one with the new members.
 	bool setNelKeys(uint material, const CJsonValue &nelMembers, std::string &error);
 
+	/// The "meshes" member of the root, -1 without one; the primitives of each mesh (empty for a mesh that is
+	/// not an object or has no "primitives" array). meshesProblem says why the meshes cannot be edited (the
+	/// member or a mesh of another type than the glTF gives), empty when they can.
+	sint meshesMember() const { return m_MeshesMember; }
+	uint numMeshes() const { return (uint)m_Primitives.size(); }
+	/// A mesh as the tokenizer found it (no members for a mesh that is not an object).
+	const SJsonObjectSpan &mesh(uint mesh) const { return m_Meshes[mesh]; }
+	uint numPrimitives(uint mesh) const { return mesh < m_Primitives.size() ? (uint)m_Primitives[mesh].size() : 0; }
+	const SGltfPrimitiveSpan &primitive(uint mesh, uint index) const { return m_Primitives[mesh][index]; }
+	const std::string &meshesProblem() const { return m_MeshesProblem; }
+	/// The material index a primitive names (-1 for none); false, with the reason, when the value is not a
+	/// material index.
+	bool primitiveMaterial(uint mesh, uint index, sint &material, std::string &error) const;
+	/// A primitive takes material (an index of the "materials" array): the value of its "material" member is
+	/// replaced, or the member is added at the end of the primitive; -1 takes the member away (the primitive
+	/// has no material then). Every other byte stays. False, with the reason, for a primitive this cannot edit
+	/// (see meshesProblem, a "material" given twice or of another type) or one edited already in this patch.
+	bool setPrimitiveMaterial(uint mesh, uint index, sint material, std::string &error);
+
 	const std::vector<SEdit> &edits() const { return m_Edits; }
 	void clearEdits();
 
@@ -267,6 +305,11 @@ private:
 	std::vector<SGltfMaterialSpan> m_Materials;
 	std::vector<SEdit> m_Edits;
 	std::vector<bool> m_Edited;
+	sint m_MeshesMember;
+	std::vector<SJsonObjectSpan> m_Meshes;
+	std::vector<std::vector<SGltfPrimitiveSpan> > m_Primitives;
+	std::vector<std::vector<bool> > m_PrimitiveEdited;
+	std::string m_MeshesProblem;
 };
 
 } /* namespace NLGLTF */

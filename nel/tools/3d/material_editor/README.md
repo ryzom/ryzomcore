@@ -114,6 +114,54 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
 | NeL data | The header of the Material panel has the selector "NeL data: in file / sidecar" of the shown model (`IEditorDocument::storageState`, over the backend's `IBackend::metadataStorage` and `setMetadataStorage`; a `.max` file has no choice). A glTF saves where its data is: in its own material extras, in the sidecar, or, with both, in the sidecar (which overrides the file; a note says so); with neither, where the setting says (`CEditorSettings::nelDataInFile`, the last choice, the sidecar by default). Switching is one undo step; the next save writes the data to the new place and takes it out of the old one (a sidecar left with nothing but an empty shell is removed, one with other content keeps it). A save into the file replaces only the extras of the written materials (`NLGLTF::CGltfExtrasPatch`); every other byte, the buffers and a `.glb`'s binary chunk stay. Another format keeps its data in the sidecar (the selector disabled, with the reason). A glTF of the `.max` converter keeps it in the file (its exact route reads no sidecar); the materials of its lightmapped shapes are read-only. |
 | Errors | `showError(text)` keeps a message in the status bar (and the log) until dismissed; `showHint(text)` is a passing message. |
 
+## The scene
+
+The document holds the node tree of its file besides its materials (`doc/scene_node.h`), read by the load
+in its thread: per node its id, parent and children, name, kind (`TSceneNodeKind`: mesh, patch, shape,
+light, camera, helper, bone, particles, target, XRef, NeL object, plain node, other) and the class name
+the file gives, whether the file hides it, what the NeL export makes of it (`TSceneExportFlag` and a line
+of text: shape, LOD of another node, collision or PACS primitive, accelerator, lightmap or realtime light,
+sun, skeleton, zone, particle system, instance group, not exported), its material (a `.max` node) or the
+materials of its primitives (a model read through assimp, with the mesh and primitive of the file each
+comes from), the shapes the document built from it, and whether it takes a material and why not.
+
+| Part | What |
+|---|---|
+| Ids | A `.max` node is its place in the node tree as the shape exporter walks it + 1, a material its storage index in the file + 1 (before, the materials were numbered in the order the load met them): the same file loads with the same ids, and they stay while the model is open (an assignment, a save, a revert of the unchanged file keep them). A model read through assimp numbers its nodes depth first in the order of the import's tree (its root only when the root carries meshes), the same for every load of the same file. |
+| Material list | `CDocument::materialList`: the materials of the nodes in the order of the tree, each sub-material of a Multi/Sub-Object after it (the same object as its slot, so an edit of either is an edit of both), then the materials no node uses. `materialUses` names every use: on a node or one of its primitives, in a slot of a Multi/Sub-Object (position and stored slot), held by something else (`.max`: the material editor's sample slots, the scene material library, an object of another class such as the Unwrap UVW modifier; a glTF: the file itself, for a material no primitive uses, which the importer leaves out and the list shows read-only). `materialUseText` says it in a line. |
+| Selection | `CDocument::selectNodes` (nodes, and the material that becomes current), `selectedNodes`, `currentMaterial`; signals `selectionChanged`, `currentMaterialChanged`. Not an edit: no undo step, never saved. The current material is the one given (as a pick on a face of a Multi/Sub-Object node gives its sub-material), else that of the first selected node that has one. |
+| Assignment | `CDocument::canAssignMaterial` (with the reason) and `assignMaterial` (nodes, a material or none, a primitive): one undo step (`CAssignMaterialCommand`), named after the material and the nodes; the view's shapes are built again as for a material edit, Multi/Sub-Object face ids wrapping as the exporter wraps them, lightmaps calculated again. Signal `assignmentChanged`. |
+
+What each kind of file allows:
+
+- **`.max`.** The node's material is the reference of slot 3 of its references chunk (`CNodeImpl::material`,
+  `setMaterial` in `pipeline_max`; every node of the corpus stores the sparse form, header 16 and pairs of
+  slot and storage index). The writer refuses with the reason a node without a references chunk, one with a
+  flat array too short for slot 3, a node that shows an XRef object or has an XRef material, a material
+  that is not a material of this scene, and a file the editor does not write (Scene version 0x2004 and the
+  others `CMaxMaterialWriter` refuses); a save verifies that every node reads back with its material. A
+  node may lose its material: it then exports with the exporter's default material, which the view builds
+  as the exporter does. Nothing is added to or removed from the scene: the material a node no longer uses
+  stays in the scene material library and the sample slots, which keep it in the file; a material from the
+  list a node takes is not added to the library. The view builds again the shapes the load built: a node
+  that built none (the load messages say why, such as a water material without its maps) shows none after
+  an assignment either, until the saved file is opened again. The words of what the export makes of a node
+  are the load's too: a material that changes the class of its shape (water, remanence) shows in them when
+  the saved file is opened again.
+- **glTF and `.glb`.** The primitive's `material` index, written by the surgical patcher
+  (`NLGLTF::CGltfExtrasPatch::setPrimitiveMaterial`: the integer replaced, the member inserted or taken
+  out; a `.glb`'s chunk lengths rewritten), every other byte kept; the save reads the meshes back and
+  compares them. Nodes that show the same mesh of the file take the material together, and the undo text
+  names them. A primitive cannot lose its material (the importer would give it a default material of its
+  own), nor take a material the importer left out. The import holds only the materials the primitives use,
+  in the order it meets them: after a save that changed them, the view's rebuilds read the saved file and
+  map its materials to the document's by their place in the file (`mapImport`); a material the saved file
+  uses on no primitive is refused, and an undo that gives a primitive one shows why the view cannot build it
+  until a save writes it into the file again.
+- **Refused:** a glTF of the `.max` converter (its meshes carry what it built from their materials: the
+  modulated vertex colours `COLOR_0`, `nel_uv_routing`, `nel_uv_stages`, `nel_vertex_flags`, the lightmap
+  scene `nel_lmscene`), and the other formats (OBJ, FBX, ...), whose files the editor does not write.
+
 ## The view
 
 - A plain widget with a native window; the driver binds its own context to it. It is created when
@@ -133,6 +181,14 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
 - Frames are drawn on a timer while the view is shown and its window not minimised; losing the
   focus does not slow it.
 - The background color is in View > Background Color; the lights are in the Lighting panel.
+- The nodes of the scene (`CSceneBinding`): `setNodeVisible` hides a node's shapes without building
+  anything again (not drawn, not picked); `flashNodes` flashes every material of the given nodes, as the
+  flash of a selected material does (no other shader); `pickPlace` gives the node, the material index of
+  the face and the document's material under a pixel (`pick` the material alone).
+- The grid (`SViewportOptions::Grid`, off by default, kept by the settings as `viewport/grid`): lines in
+  the plane z = 0 drawn after the scene with the depth test, the step a power of ten giving 10 to 100
+  cells across the scene, every tenth line and the axes brighter (`CViewportCore::gridLayout`); the
+  picking pass does not draw it.
 
 ## Lighting
 
@@ -258,7 +314,7 @@ game client has (`development/client_control` on the wiki): a tool on the same m
 model session or a test, drives the editor and sees what the user would see, without input of the
 system or pictures of the desktop. The code is `ctrl/`, the library `nl_material_editor_ctrl` the program
 links: `CEditorCtrl` (`editor_ctrl.*`), the method groups (`ctrl_app`, `ctrl_project`, `ctrl_doc`,
-`ctrl_material`, `ctrl_view`, `ctrl_ui`), the input for the widgets (`ctrl_input.*`) and the method helper
+`ctrl_material`, `ctrl_scene`, `ctrl_view`, `ctrl_ui`), the input for the widgets (`ctrl_input.*`) and the method helper
 with its argument schemas (`ctrl_method.*`).
 
 ```
@@ -299,7 +355,7 @@ nl_material_editor --offscreen --root=<root> --settings=<ini> --ctrl-listen[=<na
 `wait_ms`): `load_started`, `load_progress`, `document_opened`, `document_failed`, `document_activated`,
 `document_closed`, `document_saved` (with the model's NeL metadata sidecar), `document_reloaded`, `rebuild_failed`,
 `dirty_changed`, `undo_changed`, `material_changed`, `materials_changed`, `disk_changed`, `lightmaps_finished`,
-`selection_changed`, `dialog_opened`, `popup_opened`, `dialog_closed`, `error_shown`, `error_cleared`,
+`selection_changed`, `node_selection_changed`, `current_material_changed`, `assignment_changed`, `dialog_opened`, `popup_opened`, `dialog_closed`, `error_shown`, `error_cleared`,
 `status` (the passing message of the status bar), `project_changed`, `program_not_started`, `exit`,
 `exit_refused`, and the endpoint's own `state`. Paths are relative to the graphics folder.
 
@@ -314,8 +370,9 @@ marks the privileged ones. Besides the endpoint's own (`ctrl.identity`, `ctrl.st
 | `app` | `info` (version, build, Qt, endpoint, trust, view), `state` (project, documents, shown model, selection, busy, dirty models, error, status line, dialog), `settings`, `window_size`, `dismiss_error`, `quit` (refused with the list of unsaved models), `quit_discarding` (P) |
 | `project` | `info` (root, graphics folder, the texture folders of `nel.cfg`), `list` (the folders and models of a folder with their state), `search` (models by name pattern, in slices), `texture_folders` (the folders of the Select Texture dialog in its groups, the workspace read, what was not understood), `browse` (selects a folder in Browse) |
 | `doc` | `list`, `open` (answers when loaded or failed, with the messages, or after `timeout_ms`), `close` (a model without unsaved edits), `activate`, `save` (P: the files the backend wrote, the place of the NeL data, the notes of the save as the Material panel lists them), `save_all` (P), `revert` (P: loads in the background as an open, answers when loaded again or failed, or after `timeout_ms`), `resolve_disk_change` (reload or overwrite, P), `check_disk`, `undo`, `redo`, `undo_stack` (entries, index, clean index), `capabilities` (with the reasons; the storage selector of the Material panel), `storage` (where a glTF keeps its NeL data, as that selector: one undo step) |
-| `material` | `tree` (ids, names, kinds, Multi/Sub-Object slots, problems), `select`, `get` (every parameter by the catalogue's names: value, enabled now or why not, a part of the mesh of a model file among the reasons, range, items; the texture slots; the problems, the line that the view shows a LightMap material without its lightmaps among them), `set` (several values, one undo step, the refusals of the panel), `preset`, `shader`, `texture` (a file, none, the kind, the files of a multi bitmap), `rename`, `tracks` (whether each track can be edited, the reason when not), `set_track`, `convert`, `sub_material_enabled`, `built` (the NeL material the view shows) |
-| `view` | `screenshot` (the driver's frame, at the view's size, or another with `--offscreen`), `state` (with the whole lighting and the light the Lighting panel marks for lightmaps), `camera`, `set_camera`, `frame`, `history`, `orbit`, `pan`, `dolly`, `zoom` (through the view's own input), `pick`, `click`, `lighting` (below), `texture_set`, `animation`, `highlight` |
+| `material` | `tree` (ids, names, kinds, Multi/Sub-Object slots, problems), `select`, `get` (every parameter by the catalogue's names: value, enabled now or why not, a part of the mesh of a model file among the reasons, range, items; the texture slots; the problems, the line that the view shows a LightMap material without its lightmaps among them), `set` (several values, one undo step, the refusals of the panel), `preset`, `shader`, `texture` (a file, none, the kind, the files of a multi bitmap), `rename`, `tracks` (whether each track can be edited, the reason when not), `set_track`, `convert`, `sub_material_enabled`, `built` (the NeL material the view shows), `list` (every material of the file with its uses and whether it takes edits), `assign` (nodes, else the selection; a material by id or name, or `none`; a primitive; `check` answers per node whether it would be allowed and why not; an edit in memory, saved by `doc.save`) |
+| `scene` | `nodes` (the node tree: kind, class, hidden, export, material or primitives, shapes, whether it takes a material; paged with `offset` and `limit`, filtered by name, kind or parent; the top level, the selection and the current material), `select` (nodes and the current material; the Material panel follows, the view flashes the nodes) |
+| `view` | `screenshot` (the driver's frame, at the view's size, or another with `--offscreen`), `state` (with the whole lighting and the light the Lighting panel marks for lightmaps), `camera`, `set_camera`, `frame`, `history`, `orbit`, `pan`, `dolly`, `zoom` (through the view's own input), `pick` (the material, and the node and material index there), `pick_node` (the node under a point; `select` selects it as a click will), `click`, `lighting` (below), `texture_set`, `animation`, `highlight`, `highlight_nodes`, `visibility` (nodes shown or hidden without building again), `grid` |
 | `ui` | `tree` (the widgets with ids, values, enabled state and tooltips; the controls of the Material panel with their parameter and script control id), `panel_controls`, `grab` (the window with the view's frame in its place, a panel, a dialog), `sample`, `dialogs`, `rollout`; `click`, `type`, `spinner_drag`, `choose`, `key`, `action`, `menu` (P); `texture_dialog` (its groups and rows), `texture_dialog_do` (P), `color_dialog`, `color_dialog_do` (P) |
 
 `view.lighting` sets up the lighting of a picture in one call, as the Lighting panel would: `reset`,
@@ -403,14 +460,23 @@ does not look). The results of an untrusted editor come in nel_mcp's frame of co
 - `nl_material_editor_widgets_test`: the widgets and dialogs.
 - `nl_material_editor_doc_test`: documents, commands, backends, sidecar, the NeL data in a glTF model
   file, probe, loads and reverts in the background (a test hook holds a `.max` load in the shared
-  build: `CMaxBackend::setLoadHookForTests`). The tests on the files of the `.max` converter read them
-  from `NEL_GLTF_SAMPLE_DIR` and are skipped without it.
+  build: `CMaxBackend::setLoadHookForTests`), the scene (`ut_mtled_doc_scene.test.cpp`: the tree, the
+  material list and its uses, the selection, assignments with undo on the fake backend, on `.max` files
+  of the graphics checkout saved, reloaded and exported against the exporter, nested and shared
+  sub-materials, glTF and `.glb` saves, the refusals). The tests on the files of the `.max` converter
+  read them from `NEL_GLTF_SAMPLE_DIR` and are skipped without it. Disabled by default: the property
+  test of assignments over the graphics folder (`*AssignProperty*`, `MTLED_ASSIGN_PROPERTY`, for example
+  `count=300;seed=1`), the survey of the node classes and material holders (`*SceneSurvey*`,
+  `MTLED_SCENE_SURVEY`) and that of the light groups (`*LightGroupSurvey*`, `MTLED_LIGHT_SURVEY_LIST`,
+  `MTLED_LIGHT_SURVEY_OUT`); `NL_MTLED_SCENE_TIMING=1` times the scene read of the largest scenes.
 - `nl_material_editor_shell_test`: the window on the offscreen Qt platform with the real documents
   and real drivers drawing into a hidden native window (Windows): opening every kind of model,
   selection, editing every kind of control, undo, saving, the animation, water, the Multi/Sub-Object
   panel, robustness (`ut_mtled_robustness.it.cpp`), the lighting (`ut_mtled_lighting.it.cpp`: the
   model and its presets, each light on the ball with the three drivers, the engine's limits, the
-  lights of a file, the panel, the menu and the settings), the lightmap preview
+  lights of a file, the panel, the menu and the settings), the nodes in the view with the three drivers
+  (`ut_mtled_scene.it.cpp`: picking the node, hiding, the flash of nodes, the grid against the
+  background), the lightmap preview
   (`ut_mtled_lightmaps.it.cpp`: a scene built in code and files of the graphics checkout with the three
   drivers, the layers, the cancellations, the lightmaps against the standalone lightmapper's, the
   samples, twenty switches without growth; `NL_MTLED_LIGHTMAP_TIMING` times the largest scenes),
