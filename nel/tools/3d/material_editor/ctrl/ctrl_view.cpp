@@ -554,6 +554,11 @@ CJsonValue stateJson(CEditorCtrl &ctrl)
 	r.set("texture_set_shown", (sint32)window->textureSetCombo()->currentIndex() + 1);
 	r.set("highlight", window->highlightAction()->isChecked());
 	r.set("grid", options.Grid);
+	// the display switches and the selection outline (view.display has the details)
+	r.set("surface", toJson(QString::fromLatin1(surfaceModeName(options.Surface))));
+	r.set("textures", toJson(QString::fromLatin1(textureModeName(options.Textures))));
+	r.set("outline", options.Outline);
+	r.set("outlined_in_last_frame", (uint32)window->viewport()->core().outlinedInLastFrame());
 	// the selection of nodes of the shown model and its current material (scene.select)
 	if (CSessionController *controller = ctrl.controller())
 	{

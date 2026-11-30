@@ -65,13 +65,68 @@ bool viewportDriverFromName(const std::string &name, TViewportDriver &driver)
 	return false;
 }
 
+const char *surfaceModeName(TSurfaceMode mode)
+{
+	switch (mode)
+	{
+	case SurfaceShadedWire:
+		return "shaded_wire";
+	case SurfaceWire:
+		return "wire";
+	default:
+		return "shaded";
+	}
+}
+
+bool surfaceModeFromName(const std::string &name, TSurfaceMode &mode)
+{
+	for (int i = 0; i < SurfaceModeCount; ++i)
+	{
+		if (name == surfaceModeName((TSurfaceMode)i))
+		{
+			mode = (TSurfaceMode)i;
+			return true;
+		}
+	}
+	return false;
+}
+
+const char *textureModeName(TTextureMode mode)
+{
+	switch (mode)
+	{
+	case TexturesChecker:
+		return "checker";
+	case TexturesOff:
+		return "off";
+	default:
+		return "textured";
+	}
+}
+
+bool textureModeFromName(const std::string &name, TTextureMode &mode)
+{
+	for (int i = 0; i < TextureModeCount; ++i)
+	{
+		if (name == textureModeName((TTextureMode)i))
+		{
+			mode = (TTextureMode)i;
+			return true;
+		}
+	}
+	return false;
+}
+
 SViewportOptions::SViewportOptions()
     : Background(78, 80, 84)
     , Grid(false)
+    , Surface(SurfaceShaded)
+    , Textures(TexturesShown)
+    , Outline(true)
 {
 }
 
 bool SViewportOptions::operator==(const SViewportOptions &other) const
 {
-	return Background == other.Background && Grid == other.Grid;
+	return Background == other.Background && Grid == other.Grid && Surface == other.Surface && Textures == other.Textures && Outline == other.Outline;
 }

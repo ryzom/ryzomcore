@@ -585,6 +585,7 @@ void CSessionController::activate(IEditorDocument *document)
 	m_Window->scenePanel()->setScene(document ? document->scene() : nullptr, document ? document->materials() : nullptr);
 	m_Selecting = false;
 	m_Scene->setDocument(document);
+	m_Scene->setOutlinedNodes(selectedViewNodes());
 	if (document)
 	{
 		m_Window->undoGroup()->setActiveStack(document->undoStack());
@@ -787,8 +788,9 @@ void CSessionController::onSceneSelectionChanged()
 		m_Window->scenePanel()->showSelection(scene->selectedNodes());
 		m_FollowingSelection = false;
 	}
-	// the selected nodes flash in the view (View > Highlight Selection)
+	// the selected nodes flash in the view (View > Highlight Selection) and keep their outline (View > Selection Outline)
 	m_Scene->flashNodes(selectedViewNodes());
+	m_Scene->setOutlinedNodes(selectedViewNodes());
 	updateAssignActions();
 	const std::vector<quint32> selected = scene->selectedNodes();
 	if (selected.size() == 1)

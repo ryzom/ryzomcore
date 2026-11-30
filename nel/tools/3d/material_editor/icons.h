@@ -80,6 +80,14 @@ QIcon removeMaterial();
 QIcon frameSelection();
 /// The grid of the view.
 QIcon grid();
+/// The Surfaces switch of the view: shaded, shaded with the wireframe, the wireframe.
+QIcon surfaceShaded();
+QIcon surfaceShadedWire();
+QIcon surfaceWire();
+/// The Textures switch of the view: the textures, the checker, no textures.
+QIcon texturesShown();
+QIcon texturesChecker();
+QIcon texturesOff();
 
 /// A round state light.
 QPixmap light(const QColor &color, int size);

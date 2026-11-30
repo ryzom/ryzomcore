@@ -252,6 +252,7 @@ void CViewportWidget::createDriver()
 		return;
 	}
 	m_Problem.clear();
+	m_Core.setDisplayScale((float)devicePixelRatioF());
 	m_Samples.setDriver(m_Core.driver(), m_DriverChoice);
 	updateTimer();
 	emit driverReady();
@@ -298,6 +299,7 @@ void CViewportWidget::updateDrawingSize()
 			m_Hidden->resize(size.width(), size.height());
 		m_Core.resize((uint32)size.width(), (uint32)size.height());
 	}
+	m_Core.setDisplayScale((float)devicePixelRatioF());
 	if (devicePixelRatioF() != m_PixelRatio)
 	{
 		m_PixelRatio = devicePixelRatioF();
@@ -424,7 +426,7 @@ void CViewportWidget::mousePressEvent(QMouseEvent *event)
 
 void CViewportWidget::mouseReleaseEvent(QMouseEvent *event)
 {
-	if (event->button() == Qt::LeftButton && m_LeftPress.x() >= 0)
+	if (event->button() == Qt::LeftButton)
 	{
 		const QPoint at = eventPosition(event).toPoint();
 		if ((at - m_LeftPress).manhattanLength() <= 3)

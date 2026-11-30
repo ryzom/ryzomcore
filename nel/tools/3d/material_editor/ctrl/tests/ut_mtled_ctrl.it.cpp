@@ -1024,6 +1024,31 @@ TEST(MtledCtrl, SceneNodesSelectionAndAssignment)
 		const QImage withGrid = screenshot(client);
 		EXPECT_FALSE(withGrid == picture) << "the grid shows";
 		EXPECT_FALSE(ok(client, "view.grid", json("{\"enabled\": false}")).get("enabled").getBool());
+		// the display switches and the outline of the selected node (selected above)
+		const std::string dirtyBefore = ok(client, "app.state").get("dirty").toString();
+		const CJsonValue display = ok(client, "view.display");
+		EXPECT_EQ(display.get("surface").getString(), "shaded") << display.toString();
+		EXPECT_EQ(display.get("textures").getString(), "textured");
+		EXPECT_TRUE(display.get("outline").getBool());
+		EXPECT_EQ(display.get("outlined_view_nodes").size(), 1u) << display.toString();
+		EXPECT_EQ(display.get("checker_cell_texels").getInt(0), 32);
+		const QImage outlined = screenshot(client);
+		EXPECT_EQ(ok(client, "view.state").get("outlined_in_last_frame").getInt(0), 1);
+		const CJsonValue changed = ok(client, "view.display", json("{\"surface\": \"wire\", \"textures\": \"checker\", \"outline\": false}"));
+		EXPECT_EQ(changed.get("surface").getString(), "wire") << changed.toString();
+		EXPECT_EQ(changed.get("textures").getString(), "checker");
+		EXPECT_FALSE(changed.get("outline").getBool());
+		const CJsonValue viewState = ok(client, "view.state");
+		EXPECT_EQ(viewState.get("surface").getString(), "wire") << viewState.toString();
+		EXPECT_EQ(viewState.get("textures").getString(), "checker");
+		const QImage wired = screenshot(client);
+		EXPECT_FALSE(wired == outlined) << "the wireframe shows";
+		EXPECT_EQ(ok(client, "view.state").get("outlined_in_last_frame").getInt(0), 0) << "the outline off";
+		EXPECT_EQ(ok(client, "view.display").get("textures_shown").getString(), "checker") << "the materials of the view follow at the frame";
+		EXPECT_FALSE(refused(client, "view.display", json("{\"surface\": \"solid\"}")).empty());
+		EXPECT_EQ(ok(client, "view.state").get("surface").getString(), "wire") << "a refused call changes nothing";
+		ok(client, "view.display", json("{\"surface\": \"shaded\", \"textures\": \"textured\", \"outline\": true}"));
+		EXPECT_EQ(ok(client, "app.state").get("dirty").toString(), dirtyBefore) << "no display switch is an edit";
 
 		// a .max file of Scene version 0x2004 in place of the glTF, whose undone assignment is dropped (discard): its tree,
 		// and assignments refused with the reason

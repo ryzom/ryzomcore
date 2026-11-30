@@ -1,0 +1,1093 @@
+/**
+ * \file ut_mtled_display.it.cpp
+ * \brief The display switches of the view and the selection outline: the checker and the textures it replaces, the options,
+ * the settings and the window's entries, and the frames of the three drivers (the outline around the selected nodes, the
+ * wireframe, the checker at the size of the textures, the textures off, picking and the samples in every mode).
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include <QAction>
+#include <QApplication>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QImage>
+#include <QSettings>
+#include <QToolButton>
+#include <QUndoStack>
+
+#include "doc/document.h"
+#include "doc/scene_node.h"
+#include "editor_settings.h"
+#include "integration_support.h"
+#include "memory_document.h"
+#include "review_support.h"
+#include "test_tree.h"
+#include "ui/main_window.h"
+#include "ui/session_controller.h"
+#include "viewport/display_modes.h"
+#include "viewport/hidden_window.h"
+#include "viewport/preview_material.h"
+#include "viewport/sample_renderer.h"
+#include "viewport/scene_binding.h"
+#include "viewport/test_sphere.h"
+#include "viewport/viewport_core.h"
+#include "viewport/viewport_widget.h"
+
+#include <nel/misc/bitmap.h>
+
+#include <nel/3d/material.h>
+#include <nel/3d/mesh.h>
+#include <nel/3d/mesh_base_instance.h>
+#include <nel/3d/texture_cube.h>
+#include <nel/3d/texture_mem.h>
+
+#include <cmath>
+#include <cstring>
+#include <functional>
+#include <iostream>
+
+#include <gtest/gtest.h>
+
+using namespace NLMTL;
+
+namespace {
+
+const uint32 s_Size = 256;
+
+bool near(const NLMISC::CRGBA &a, const NLMISC::CRGBA &b, int tolerance)
+{
+	return std::abs((int)a.R - b.R) <= tolerance && std::abs((int)a.G - b.G) <= tolerance && std::abs((int)a.B - b.B) <= tolerance;
+}
+
+bool samePixels(const NLMISC::CBitmap &a, const NLMISC::CBitmap &b)
+{
+	return a.getWidth() == b.getWidth() && a.getHeight() == b.getHeight() && a.getPixels().size() == b.getPixels().size()
+	    && std::memcmp(&a.getPixels()[0], &b.getPixels()[0], a.getPixels().size()) == 0;
+}
+
+int luminance(const NLMISC::CRGBA &c)
+{
+	return (299 * c.R + 587 * c.G + 114 * c.B) / 1000;
+}
+
+/// A picture file of a size (PNG), one colour.
+bool writePicture(const QString &path, int width, int height, const QColor &colour, bool transparentRight = false)
+{
+	QDir().mkpath(QFileInfo(path).absolutePath());
+	QImage image(width, height, QImage::Format_ARGB32);
+	image.fill(colour);
+	if (transparentRight)
+	{
+		for (int y = 0; y < height; ++y)
+			for (int x = width / 2; x < width; ++x)
+				image.setPixelColor(x, y, QColor(colour.red(), colour.green(), colour.blue(), 0));
+	}
+	return image.save(path, "PNG");
+}
+
+/// A quad of one metre in the plane y = 0, facing -Y, mapped 0 to 1 (u to the right, v down).
+NL3D::CMesh *buildQuadMesh()
+{
+	NL3D::CMesh::CMeshBuild build;
+	build.VertexFlags = NL3D::CVertexBuffer::PositionFlag | NL3D::CVertexBuffer::NormalFlag | NL3D::CVertexBuffer::TexCoord0Flag;
+	for (uint stage = 0; stage < NL3D::CVertexBuffer::MaxStage; ++stage)
+	{
+		build.NumCoords[stage] = 2;
+		build.UVRouting[stage] = (uint8)stage;
+	}
+	build.Vertices.push_back(NLMISC::CVector(-0.5f, 0.f, 0.5f));
+	build.Vertices.push_back(NLMISC::CVector(0.5f, 0.f, 0.5f));
+	build.Vertices.push_back(NLMISC::CVector(0.5f, 0.f, -0.5f));
+	build.Vertices.push_back(NLMISC::CVector(-0.5f, 0.f, -0.5f));
+	const float uvs[4][2] = { { 0.f, 0.f }, { 1.f, 0.f }, { 1.f, 1.f }, { 0.f, 1.f } };
+	const int triangles[2][3] = { { 0, 2, 1 }, { 0, 3, 2 } };
+	build.Faces.resize(2);
+	for (int t = 0; t < 2; ++t)
+	{
+		NL3D::CMesh::CFace &face = build.Faces[t];
+		face.MaterialId = 0;
+		face.SmoothGroup = 1;
+		for (int k = 0; k < 3; ++k)
+		{
+			const int v = triangles[t][k];
+			face.Corner[k].Vertex = v;
+			face.Corner[k].Normal = NLMISC::CVector(0.f, -1.f, 0.f);
+			face.Corner[k].Uvws[0] = NLMISC::CUVW(uvs[v][0], uvs[v][1], 0.f);
+		}
+	}
+	NL3D::CMeshBase::CMeshBaseBuild base;
+	base.Materials.push_back(testObjectMaterial());
+	NL3D::CMesh *mesh = new NL3D::CMesh();
+	mesh->build(base, build);
+	return mesh;
+}
+
+/// An unlit material of a colour, no texture.
+CMaterialParams flatParams(const char *name, const CColorF &colour)
+{
+	CMaterialParams params = newMaterialParams(name);
+	params.bUnlighted = true;
+	params.cDiffuse = colour;
+	params.Slots[0].Enabled = false;
+	return params;
+}
+
+/// An unlit white material of a texture of the graphics folder.
+CMaterialParams texturedParams(const char *name, const char *file)
+{
+	CMaterialParams params = flatParams(name, CColorF(1.f, 1.f, 1.f));
+	params.Slots[0].Enabled = true;
+	params.Slots[0].Kind = TexMapBitmap;
+	params.Slots[0].File = file;
+	return params;
+}
+
+#ifdef NL_OS_WINDOWS
+
+/// A view in a hidden window with a memory document bound to it.
+class CDisplayFixture
+{
+public:
+	explicit CDisplayFixture(TViewportDriver driver)
+	    : m_Window(s_Size, s_Size)
+	    , Document(m_Scratch.filePath("project/graphics/model.max"))
+	    , Binding(&Core)
+	{
+		makeTestProject(m_Scratch);
+		SViewportOptions options;
+		Core.setOptions(options);
+		if (!m_Window.isValid())
+			Error = "the hidden window could not be made";
+		else
+			Ready = Core.init(driver, m_Window.child(), s_Size, s_Size, Error);
+		Graphics = m_Scratch.filePath("project/graphics");
+		QString error;
+		Document.setGraphicsFolder(Graphics, QStringList() << "textures", error);
+		Driver = driver;
+	}
+	~CDisplayFixture()
+	{
+		Binding.setDocument(nullptr);
+		Core.release();
+	}
+
+	/// The texture folder of the project again, once the test has written its pictures into it.
+	void texturesWritten()
+	{
+		QString error;
+		Document.setGraphicsFolder(Graphics, QStringList() << "textures", error);
+	}
+
+	void setOptions(const std::function<void(SViewportOptions &)> &change)
+	{
+		SViewportOptions options = Core.options();
+		change(options);
+		Core.setOptions(options);
+		Binding.beforeFrame();
+	}
+
+	/// Draws a frame (after the binding's work of a frame) and reads it back.
+	bool frame(NLMISC::CBitmap &bitmap)
+	{
+		Binding.beforeFrame();
+		if (!Core.render(false))
+			return false;
+		Core.readBack(bitmap);
+		return bitmap.getWidth() == s_Size && bitmap.getHeight() == s_Size;
+	}
+
+	QPoint pixelOf(const NLMISC::CVector &world)
+	{
+		Core.updateFrustum();
+		const NLMISC::CMatrix view = Core.navigation().getViewMatrix().inverted();
+		const NLMISC::CVector p = Core.frustum().project(view * world);
+		return QPoint((int)(p.x * (float)s_Size), (int)((1.f - p.y) * (float)s_Size));
+	}
+
+	/// The camera on the axis -Y, looking at the origin from a distance.
+	void lookFromFront(float distance)
+	{
+		NLMISC::CMatrix camera;
+		camera.identity();
+		camera.setRot(NLMISC::CVector::I, NLMISC::CVector::J, NLMISC::CVector::K, true);
+		camera.setPos(NLMISC::CVector(0.f, -distance, 0.f));
+		Core.navigation().setMatrix(camera);
+		Core.navigation().setTarget(NLMISC::CVector::Null);
+		Core.updateFrustum();
+	}
+
+	NL3D::CMeshBaseInstance *meshOf(quint32 node)
+	{
+		NL3D::UInstance instance = Core.instance(Binding.instanceOfNode(node));
+		return instance.empty() ? nullptr : dynamic_cast<NL3D::CMeshBaseInstance *>(instance.getObjectPtr());
+	}
+
+	void save(const NLMISC::CBitmap &frame, const QString &name)
+	{
+		saveReview(CSampleRenderer::toImage(frame), QString("display_%1_%2.png").arg(name, QString::fromLatin1(viewportDriverName(Driver))));
+	}
+
+private:
+	CScratchDir m_Scratch;
+	CHiddenWindow m_Window;
+
+public:
+	CViewportCore Core;
+	CMemoryDocument Document;
+	CSceneBinding Binding;
+	QString Graphics;
+	TViewportDriver Driver = ViewportOpenGl;
+	bool Ready = false;
+	std::string Error;
+};
+
+#define DISPLAY_OR_SKIP(f)                                           \
+	if (!(f).Ready)                                                  \
+	{                                                                \
+		if ((f).Error.find("cannot be loaded") != std::string::npos) \
+			GTEST_SKIP() << (f).Error;                               \
+		FAIL() << (f).Error;                                         \
+	}
+
+/// The pixels of a colour in an area.
+int countColour(const NLMISC::CBitmap &frame, const QRect &area, const NLMISC::CRGBA &colour, int tolerance)
+{
+	int count = 0;
+	const QRect clipped = area.intersected(QRect(0, 0, (int)frame.getWidth(), (int)frame.getHeight()));
+	for (int y = clipped.top(); y <= clipped.bottom(); ++y)
+		for (int x = clipped.left(); x <= clipped.right(); ++x)
+			count += near(frame.getPixelColor(x, y), colour, tolerance) ? 1 : 0;
+	return count;
+}
+
+/// The pixels of a colour inside the disk a box holds, a margin inside its edge.
+int countInDisk(const NLMISC::CBitmap &frame, const QRect &box, int margin, const NLMISC::CRGBA &colour)
+{
+	const double cx = box.left() + box.width() / 2.0, cy = box.top() + box.height() / 2.0, r = box.width() / 2.0 - margin;
+	int count = 0;
+	for (int y = box.top(); y <= box.bottom(); ++y)
+		for (int x = box.left(); x <= box.right(); ++x)
+			if ((x + 0.5 - cx) * (x + 0.5 - cx) + (y + 0.5 - cy) * (y + 0.5 - cy) < r * r)
+				count += near(frame.getPixelColor(x, y), colour, 2) ? 1 : 0;
+	return count;
+}
+
+/// The box of the pixels that are not the background.
+QRect drawnBox(const NLMISC::CBitmap &frame, const NLMISC::CRGBA &background, const QRect &within)
+{
+	QRect box;
+	for (int y = within.top(); y <= within.bottom(); ++y)
+		for (int x = within.left(); x <= within.right(); ++x)
+			if (!near(frame.getPixelColor(x, y), background, 3))
+				box = box.united(QRect(x, y, 1, 1));
+	return box;
+}
+
+/// The number of changes between light and dark cells along a row (or a column) of the frame, from a to b: the
+/// luminance smoothed over a few pixels (the noise of the texels goes) against the middle of its range.
+int cellChanges(const NLMISC::CBitmap &frame, QPoint a, QPoint b)
+{
+	const int steps = std::max(std::abs(b.x() - a.x()), std::abs(b.y() - a.y()));
+	std::vector<int> values;
+	for (int i = 0; i <= steps; ++i)
+	{
+		int sum = 0, n = 0;
+		for (int k = -3; k <= 3; ++k)
+		{
+			const int j = std::min(std::max(i + k, 0), steps);
+			const int x = a.x() + (b.x() - a.x()) * j / std::max(steps, 1), y = a.y() + (b.y() - a.y()) * j / std::max(steps, 1);
+			sum += luminance(frame.getPixelColor(x, y));
+			++n;
+		}
+		values.push_back(sum / n);
+	}
+	const int low = *std::min_element(values.begin(), values.end()), high = *std::max_element(values.begin(), values.end());
+	const int middle = (low + high) / 2;
+	int changes = 0;
+	bool light = values.front() > middle;
+	for (int v : values)
+	{
+		const bool now = v > middle;
+		if (now != light)
+			++changes;
+		light = now;
+	}
+	return changes;
+}
+
+#endif
+
+} // namespace
+
+// ---------------------------------------------------------------------------------------------
+// The checker, the textures it replaces, the options
+
+TEST(CUTMtledDisplay, theCheckerIsTheTramePictureAtASize)
+{
+	NLMISC::CBitmap a, b;
+	CCheckerTexture::makePicture(a, 256, 128);
+	CCheckerTexture::makePicture(b, 256, 128);
+	ASSERT_EQ(a.getWidth(), 256u);
+	ASSERT_EQ(a.getHeight(), 128u);
+	EXPECT_TRUE(samePixels(a, b)) << "deterministic";
+	// square cells of CellTexels texels, light and dark in turn: the mean of a cell row is light, dark, light...
+	const uint cell = CCheckerTexture::CellTexels;
+	const auto cellLuminance = [&a, cell](uint cx, uint cy) {
+		int sum = 0;
+		for (uint y = cy * cell; y < (cy + 1) * cell; ++y)
+			for (uint x = cx * cell; x < (cx + 1) * cell; ++x)
+				sum += luminance(a.getPixelColor((sint)x, (sint)y));
+		return sum / (int)(cell * cell);
+	};
+	for (uint cy = 0; cy < 128 / cell; ++cy)
+	{
+		for (uint cx = 0; cx + 1 < 256 / cell; ++cx)
+		{
+			const bool light = CCheckerTexture::lightCell(cx * cell, cy * cell);
+			EXPECT_EQ(light, ((cx + cy) & 1) == 0);
+			if (light)
+				EXPECT_GT(cellLuminance(cx, cy), cellLuminance(cx + 1, cy) + 20) << cx << "," << cy;
+			else
+				EXPECT_LT(cellLuminance(cx, cy) + 20, cellLuminance(cx + 1, cy)) << cx << "," << cy;
+		}
+	}
+	// the corners in their colours: orange at the top left, magenta at the top right, blue at the bottom left, green at the
+	// bottom right (a light cell at each, as 256 / 32 and 128 / 32 are even... the bottom right cell is light too)
+	const auto mean = [&a](uint x0, uint y0) {
+		int r = 0, g = 0, bl = 0;
+		for (uint y = y0; y < y0 + 8; ++y)
+			for (uint x = x0; x < x0 + 8; ++x)
+			{
+				const NLMISC::CRGBA c = a.getPixelColor((sint)x, (sint)y);
+				r += c.R;
+				g += c.G;
+				bl += c.B;
+			}
+		return NLMISC::CRGBA((uint8)(r / 64), (uint8)(g / 64), (uint8)(bl / 64));
+	};
+	const NLMISC::CRGBA topLeft = mean(0, 0), topRight = mean(248, 0), bottomLeft = mean(0, 120);
+	EXPECT_GT(topLeft.R, topLeft.B + 60) << "orange";
+	EXPECT_GT(topRight.B, topRight.G + 40) << "magenta";
+	EXPECT_GT(bottomLeft.B, bottomLeft.R + 40) << "blue";
+	// the bottom right cell is dark (7 + 3 is even... 7 + 3 = 10: light) : green dominates either way
+	const NLMISC::CRGBA bottomRight = mean(248, 120);
+	EXPECT_GT(bottomRight.G, bottomRight.R) << "green";
+	EXPECT_GT(bottomRight.G, bottomRight.B) << "green";
+	// a noise of its own in every texel: neighbours differ
+	int differing = 0;
+	for (uint x = 0; x < 31; ++x)
+		differing += a.getPixelColor((sint)x, 5) == a.getPixelColor((sint)x + 1, 5) ? 0 : 1;
+	EXPECT_GT(differing, 25);
+	// shared by size
+	EXPECT_EQ(CCheckerTexture(256, 128).getShareName(), CCheckerTexture(256, 128).getShareName());
+	EXPECT_NE(CCheckerTexture(256, 128).getShareName(), CCheckerTexture(128, 256).getShareName());
+}
+
+TEST(CUTMtledDisplay, theTexturesSwitchReplacesTheTexturesMappedOnTheMesh)
+{
+	CScratchDir scratch;
+	const QString file = scratch.filePath("pictures/wide.png");
+	ASSERT_TRUE(writePicture(file, 128, 64, QColor(200, 30, 30)));
+	const std::string path = file.toUtf8().constData();
+	CTextureModes modes;
+	uint32 width = 0, height = 0;
+	ASSERT_TRUE(modes.fileSize(path, width, height));
+	EXPECT_EQ(width, 128u);
+	EXPECT_EQ(height, 64u);
+	EXPECT_FALSE(modes.fileSize(scratch.filePath("pictures/missing.png").toUtf8().constData(), width, height));
+
+	// a Normal material: a file on stage 0, an environment cube on stage 1, generated coordinates on stage 2
+	NL3D::CMaterial material;
+	material.initUnlit();
+	material.setTexture(0, new CPreviewTextureFile(path));
+	material.getTexture(0)->setWrapS(NL3D::ITexture::Clamp);
+	material.setTexture(1, new NL3D::CTextureCube());
+	material.setTexture(2, new CPreviewTextureFile(path));
+	material.setTexCoordGen(2, true);
+	material.setTexture(3, new CPlaceholderTexture());
+	NL3D::CMaterial shown = material;
+	modes.apply(shown, TexturesShown);
+	EXPECT_EQ(shown.getTexture(0), material.getTexture(0)) << "textured: as it is";
+	shown = material;
+	modes.apply(shown, TexturesChecker);
+	const CCheckerTexture *checker = dynamic_cast<const CCheckerTexture *>(shown.getTexture(0));
+	ASSERT_TRUE(checker);
+	EXPECT_EQ(checker->checkerWidth(), 128u);
+	EXPECT_EQ(checker->checkerHeight(), 64u);
+	EXPECT_EQ(checker->getWrapS(), NL3D::ITexture::Clamp) << "the wrapping of the texture it stands for";
+	EXPECT_EQ(shown.getTexture(1), material.getTexture(1)) << "an environment map stays";
+	EXPECT_EQ(shown.getTexture(2), material.getTexture(2)) << "generated coordinates stay";
+	EXPECT_TRUE(dynamic_cast<const CPlaceholderTexture *>(shown.getTexture(3))) << "a texture not found keeps its placeholder";
+	shown = material;
+	modes.apply(shown, TexturesOff);
+	ASSERT_TRUE(dynamic_cast<NL3D::CTextureMem *>(shown.getTexture(0)));
+	EXPECT_TRUE(dynamic_cast<NL3D::CTextureMem *>(shown.getTexture(3))) << "off: the placeholder goes too";
+	EXPECT_EQ(shown.getTexture(1), material.getTexture(1));
+
+	// a LightMap material: its diffuse texture replaced, its lightmaps kept
+	NL3D::CMaterial lightmapped;
+	lightmapped.initLighted();
+	lightmapped.setShader(NL3D::CMaterial::LightMap);
+	lightmapped.setTexture(0, new CPreviewTextureFile(path));
+	lightmapped.setLightMap(0, new NL3D::CTextureMem());
+	modes.apply(lightmapped, TexturesChecker);
+	EXPECT_TRUE(dynamic_cast<const CCheckerTexture *>(lightmapped.getTexture(0)));
+	ASSERT_EQ(lightmapped._LightMaps.size(), 1u);
+	EXPECT_TRUE(lightmapped._LightMaps[0].Texture != nullptr);
+}
+
+TEST(CUTMtledDisplay, theOptionsHaveNamesAndTheSettingsKeepThem)
+{
+	for (int i = 0; i < SurfaceModeCount; ++i)
+	{
+		TSurfaceMode mode = SurfaceShaded;
+		EXPECT_TRUE(surfaceModeFromName(surfaceModeName((TSurfaceMode)i), mode));
+		EXPECT_EQ(mode, (TSurfaceMode)i);
+	}
+	for (int i = 0; i < TextureModeCount; ++i)
+	{
+		TTextureMode mode = TexturesShown;
+		EXPECT_TRUE(textureModeFromName(textureModeName((TTextureMode)i), mode));
+		EXPECT_EQ(mode, (TTextureMode)i);
+	}
+	EXPECT_STREQ(surfaceModeName(SurfaceShadedWire), "shaded_wire");
+	EXPECT_STREQ(textureModeName(TexturesChecker), "checker");
+	const SViewportOptions defaults;
+	EXPECT_EQ(defaults.Surface, SurfaceShaded);
+	EXPECT_EQ(defaults.Textures, TexturesShown);
+	EXPECT_TRUE(defaults.Outline) << "the outline is on by default";
+
+	CScratchDir scratch;
+	{
+		QSettings store(scratch.filePath("settings.ini"), QSettings::IniFormat);
+		CEditorSettings settings(&store);
+		SViewportOptions options = settings.viewportOptions();
+		EXPECT_TRUE(options == defaults);
+		options.Surface = SurfaceWire;
+		options.Textures = TexturesOff;
+		options.Outline = false;
+		settings.setViewportOptions(options);
+	}
+	{
+		QSettings store(scratch.filePath("settings.ini"), QSettings::IniFormat);
+		CEditorSettings settings(&store);
+		const SViewportOptions options = settings.viewportOptions();
+		EXPECT_EQ(options.Surface, SurfaceWire);
+		EXPECT_EQ(options.Textures, TexturesOff);
+		EXPECT_FALSE(options.Outline);
+		store.setValue("viewport/surface", "solid");
+		store.setValue("viewport/textures", "plaid");
+		const SViewportOptions bad = settings.viewportOptions();
+		EXPECT_EQ(bad.Surface, SurfaceShaded);
+		EXPECT_EQ(bad.Textures, TexturesShown);
+		const QString problems = settings.takeProblems().join("\n");
+		EXPECT_TRUE(problems.contains("'solid'")) << problems.toStdString();
+		EXPECT_TRUE(problems.contains("'plaid'")) << problems.toStdString();
+	}
+}
+
+TEST(CUTMtledDisplay, theWindowsEntriesAreTheOptions)
+{
+	CScratchDir scratch;
+	QSettings store(scratch.filePath("settings.ini"), QSettings::IniFormat);
+	CEditorSettings settings(&store);
+	SViewportOptions start;
+	start.Textures = TexturesChecker;
+	settings.setViewportOptions(start);
+	CMainWindow window(&settings, ViewportOpenGl);
+	int changes = 0;
+	QObject::connect(&window, &CMainWindow::viewportOptionsChanged, [&changes]() { ++changes; });
+	// as the settings had them
+	EXPECT_TRUE(window.outlineAction()->isChecked());
+	EXPECT_TRUE(window.surfaceAction(SurfaceShaded)->isChecked());
+	EXPECT_TRUE(window.texturesAction(TexturesChecker)->isChecked());
+	EXPECT_FALSE(window.texturesButton()->icon().isNull());
+	// an entry, the option, the view and the settings
+	window.surfaceAction(SurfaceShadedWire)->trigger();
+	EXPECT_EQ(window.viewportOptions().Surface, SurfaceShadedWire);
+	EXPECT_EQ(window.viewport()->core().options().Surface, SurfaceShadedWire);
+	EXPECT_EQ(settings.viewportOptions().Surface, SurfaceShadedWire);
+	EXPECT_EQ(window.surfaceButton()->text(), QString("Shaded + Wireframe"));
+	EXPECT_EQ(changes, 1);
+	// F3 between the wireframe and the shaded view it came from, F4 the edges on and off
+	QAction *f3 = window.findChild<QAction *>("wireframeKeyAction");
+	QAction *f4 = window.findChild<QAction *>("edgedFacesKeyAction");
+	ASSERT_TRUE(f3 && f4);
+	EXPECT_EQ(f3->shortcut(), QKeySequence(Qt::Key_F3));
+	EXPECT_EQ(f4->shortcut(), QKeySequence(Qt::Key_F4));
+	f3->trigger();
+	EXPECT_EQ(window.viewportOptions().Surface, SurfaceWire);
+	EXPECT_TRUE(window.surfaceAction(SurfaceWire)->isChecked());
+	f3->trigger();
+	EXPECT_EQ(window.viewportOptions().Surface, SurfaceShadedWire) << "back to the shaded view it came from";
+	f4->trigger();
+	EXPECT_EQ(window.viewportOptions().Surface, SurfaceShaded);
+	f4->trigger();
+	EXPECT_EQ(window.viewportOptions().Surface, SurfaceShadedWire);
+	// the outline and the textures
+	window.outlineAction()->trigger();
+	EXPECT_FALSE(window.viewportOptions().Outline);
+	EXPECT_FALSE(settings.viewportOptions().Outline);
+	window.texturesAction(TexturesOff)->trigger();
+	EXPECT_EQ(settings.viewportOptions().Textures, TexturesOff);
+	// setViewportOptions (the endpoint) moves the entries
+	SViewportOptions options = window.viewportOptions();
+	options.Surface = SurfaceShaded;
+	options.Textures = TexturesShown;
+	options.Outline = true;
+	window.setViewportOptions(options);
+	EXPECT_TRUE(window.surfaceAction(SurfaceShaded)->isChecked());
+	EXPECT_TRUE(window.texturesAction(TexturesShown)->isChecked());
+	EXPECT_TRUE(window.outlineAction()->isChecked());
+	const int before = changes;
+	window.setViewportOptions(options);
+	EXPECT_EQ(changes, before) << "no change, no signal";
+}
+
+// ---------------------------------------------------------------------------------------------
+// The frames
+
+namespace {
+
+/// Two balls side by side, left and right, flat grey; the outline around the left one, then around both, hidden,
+/// off. Then the left one blended (glass), and a quad whose texture's right half is cut out by its alpha.
+void theOutlineGoesAroundTheSelectedNodes(TViewportDriver driver)
+{
+#ifdef NL_OS_WINDOWS
+	CDisplayFixture f(driver);
+	DISPLAY_OR_SKIP(f);
+	const TMaterialId grey = f.Document.addMaterial(flatParams("grey", CColorF(0.5f, 0.5f, 0.5f)));
+	CMaterialParams glassParams = flatParams("glass", CColorF(0.2f, 0.4f, 0.9f));
+	glassParams.bAlphaBlend = true;
+	applyAlphaPreset(glassParams, AlphaPresetBlend);
+	glassParams.pOpacity = 0.5f;
+	const TMaterialId glass = f.Document.addMaterial(glassParams);
+	NLMISC::CMatrix left, right;
+	left.identity();
+	left.setPos(NLMISC::CVector(-0.7f, 0.f, 0.f));
+	right.identity();
+	right.setPos(NLMISC::CVector(0.7f, 0.f, 0.f));
+	const quint32 leftNode = f.Document.addNode("left", buildSphereMesh(0.5f, 32, 16, testObjectMaterial()), left, std::vector<TMaterialId>(1, grey));
+	const quint32 rightNode = f.Document.addNode("right", buildSphereMesh(0.5f, 32, 16, testObjectMaterial()), right, std::vector<TMaterialId>(1, grey));
+	f.Binding.setDocument(&f.Document);
+	f.lookFromFront(3.2f);
+	const NLMISC::CRGBA background = f.Core.options().Background;
+	const NLMISC::CRGBA outline = CViewportCore::outlineColour();
+
+	NLMISC::CBitmap plain, framed;
+	ASSERT_TRUE(f.frame(plain));
+	EXPECT_EQ(countColour(plain, QRect(0, 0, s_Size, s_Size), outline, 2), 0) << "nothing selected, no outline";
+	const QPoint leftCentre = f.pixelOf(left.getPos()), rightCentre = f.pixelOf(right.getPos());
+	const QRect leftBox = drawnBox(plain, background, QRect(0, 0, s_Size / 2, s_Size));
+	const QRect rightBox = drawnBox(plain, background, QRect(s_Size / 2, 0, s_Size / 2, s_Size));
+	ASSERT_GT(leftBox.width(), 40);
+
+	f.Binding.setOutlinedNodes(QVector<quint32>() << leftNode);
+	ASSERT_TRUE(f.frame(framed));
+	f.save(framed, "outline_left");
+	EXPECT_EQ(f.Core.outlinedInLastFrame(), 1u);
+	EXPECT_TRUE(f.Core.outlineProblem().empty()) << f.Core.outlineProblem();
+	// around the left ball, all around, just outside its silhouette; nothing over the ball itself, nothing at the right one
+	const int thickness = (int)f.Core.outlineThickness();
+	EXPECT_EQ(thickness, 2);
+	const QPoint around[4] = { QPoint(leftBox.left() - 1, leftCentre.y()), QPoint(leftBox.right() + 1, leftCentre.y()), QPoint(leftCentre.x(), leftBox.top() - 1),
+		QPoint(leftCentre.x(), leftBox.bottom() + 1) };
+	for (const QPoint &p : around)
+		EXPECT_TRUE(near(framed.getPixelColor(p.x(), p.y()), outline, 2)) << "the outline at " << p.x() << "," << p.y();
+	EXPECT_FALSE(near(framed.getPixelColor(leftBox.left() - thickness - 2, leftCentre.y()), outline, 2)) << "thicker than it should be";
+	EXPECT_EQ(countInDisk(framed, leftBox, 3, outline), 0) << "the outline over the ball";
+	EXPECT_TRUE(near(framed.getPixelColor(leftCentre.x(), leftCentre.y()), plain.getPixelColor(leftCentre.x(), leftCentre.y()), 2));
+	EXPECT_EQ(countColour(framed, rightBox.adjusted(-6, -6, 6, 6), outline, 2), 0) << "the right ball is not selected";
+	const int ring = countColour(framed, QRect(0, 0, s_Size, s_Size), outline, 2);
+	// a ring of two pixels around the ball's circle
+	const double circle = 3.14159 * (leftBox.width() + 2);
+	EXPECT_GT(ring, (int)(circle * 1.5));
+	EXPECT_LT(ring, (int)(circle * 3.0));
+
+	// picking takes no outline
+	quint32 node = 0;
+	uint index = 0;
+	TMaterialId material = 0;
+	EXPECT_TRUE(f.Binding.pickPlace(leftCentre.x(), leftCentre.y(), node, index, material));
+	EXPECT_EQ(node, leftNode);
+	EXPECT_FALSE(f.Binding.pickPlace(leftBox.left() - 1, leftCentre.y(), node, index, material)) << "the outline is not a thing to pick";
+
+	// both selected: both outlined; one hidden: only the other; the option off: none
+	f.Binding.setOutlinedNodes(QVector<quint32>() << leftNode << rightNode);
+	ASSERT_TRUE(f.frame(framed));
+	EXPECT_EQ(f.Core.outlinedInLastFrame(), 2u);
+	EXPECT_TRUE(near(framed.getPixelColor(rightBox.right() + 1, rightCentre.y()), outline, 2));
+	EXPECT_TRUE(near(framed.getPixelColor(leftBox.left() - 1, leftCentre.y()), outline, 2));
+	f.Binding.setNodeVisible(leftNode, false);
+	ASSERT_TRUE(f.frame(framed));
+	EXPECT_EQ(f.Core.outlinedInLastFrame(), 1u);
+	EXPECT_EQ(countColour(framed, leftBox.adjusted(-6, -6, 6, 6), outline, 2), 0) << "a hidden node has no outline";
+	EXPECT_TRUE(near(framed.getPixelColor(rightBox.right() + 1, rightCentre.y()), outline, 2));
+	f.Binding.setNodeVisible(leftNode, true);
+	f.setOptions([](SViewportOptions &o) { o.Outline = false; });
+	ASSERT_TRUE(f.frame(framed));
+	EXPECT_EQ(countColour(framed, QRect(0, 0, s_Size, s_Size), outline, 2), 0) << "the option off";
+	EXPECT_EQ(f.Core.outlinedInLastFrame(), 0u);
+	f.setOptions([](SViewportOptions &o) { o.Outline = true; });
+
+	// a blended material is outlined as well
+	QString assignError;
+	ASSERT_TRUE(f.Document.scene()->assign(std::vector<quint32>(1, leftNode), glass, -1, assignError)) << assignError.toStdString();
+	f.Binding.setOutlinedNodes(QVector<quint32>() << leftNode);
+	ASSERT_TRUE(f.frame(framed));
+	f.save(framed, "outline_glass");
+	EXPECT_TRUE(near(framed.getPixelColor(leftBox.left() - 1, leftCentre.y()), outline, 2)) << "around the blended ball";
+	EXPECT_EQ(countInDisk(framed, leftBox, 3, outline), 0);
+#else
+	(void)driver;
+	GTEST_SKIP() << "the hidden native window of this test is made for Windows only";
+#endif
+}
+
+/// A ball well above the middle of the view and one below at the side: each outline is around its own ball, not at
+/// the place mirrored across the middle (a render target read upside down).
+void theOutlineIsAroundItsOwnNode(TViewportDriver driver)
+{
+#ifdef NL_OS_WINDOWS
+	CDisplayFixture f(driver);
+	DISPLAY_OR_SKIP(f);
+	const TMaterialId grey = f.Document.addMaterial(flatParams("grey", CColorF(0.5f, 0.5f, 0.5f)));
+	NLMISC::CMatrix up, low;
+	up.identity();
+	up.setPos(NLMISC::CVector(-0.6f, 0.f, 0.8f));
+	low.identity();
+	low.setPos(NLMISC::CVector(0.7f, 0.f, -0.5f));
+	const quint32 upNode = f.Document.addNode("up", buildSphereMesh(0.35f, 32, 16, testObjectMaterial()), up, std::vector<TMaterialId>(1, grey));
+	f.Document.addNode("low", buildSphereMesh(0.35f, 32, 16, testObjectMaterial()), low, std::vector<TMaterialId>(1, grey));
+	f.Binding.setDocument(&f.Document);
+	f.lookFromFront(3.6f);
+	const NLMISC::CRGBA background = f.Core.options().Background;
+	const NLMISC::CRGBA outline = CViewportCore::outlineColour();
+	NLMISC::CBitmap plain, framed;
+	ASSERT_TRUE(f.frame(plain));
+	const QRect upBox = drawnBox(plain, background, QRect(0, 0, s_Size / 2, s_Size / 2));
+	const QRect lowBox = drawnBox(plain, background, QRect(s_Size / 2, s_Size / 2, s_Size / 2, s_Size / 2));
+	ASSERT_GT(upBox.width(), 20);
+	ASSERT_GT(lowBox.width(), 20);
+	f.Binding.setOutlinedNodes(QVector<quint32>() << upNode);
+	ASSERT_TRUE(f.frame(framed));
+	f.save(framed, "outline_off_centre");
+	const QPoint centre = upBox.center();
+	EXPECT_TRUE(near(framed.getPixelColor(centre.x(), upBox.top() - 1), outline, 2)) << "above the upper ball";
+	EXPECT_TRUE(near(framed.getPixelColor(centre.x(), upBox.bottom() + 1), outline, 2)) << "below the upper ball";
+	EXPECT_TRUE(near(framed.getPixelColor(upBox.left() - 1, centre.y()), outline, 2)) << "left of the upper ball";
+	EXPECT_EQ(countColour(framed, QRect(0, s_Size / 2, s_Size, s_Size / 2), outline, 2), 0) << "no outline in the lower half";
+	EXPECT_EQ(countInDisk(framed, upBox, 3, outline), 0);
+#else
+	(void)driver;
+	GTEST_SKIP() << "the hidden native window of this test is made for Windows only";
+#endif
+}
+
+/// A quad whose texture's right half is cut out by its alpha, alpha tested, then blended: the outline follows the half that is
+/// drawn.
+void theOutlineFollowsTheCutOutsOfATexture(TViewportDriver driver)
+{
+#ifdef NL_OS_WINDOWS
+	CDisplayFixture f(driver);
+	DISPLAY_OR_SKIP(f);
+	ASSERT_TRUE(writePicture(f.Graphics + "/textures/half.png", 64, 64, QColor(240, 240, 240), true));
+	f.texturesWritten();
+	CMaterialParams tested = texturedParams("cut", "half.png");
+	tested.bAlphaTest = true;
+	CMaterialParams blended = texturedParams("leaf", "half.png");
+	blended.bAlphaBlend = true;
+	applyAlphaPreset(blended, AlphaPresetBlend);
+	const TMaterialId materials[2] = { f.Document.addMaterial(tested), f.Document.addMaterial(blended) };
+	NLMISC::CMatrix matrix;
+	matrix.identity();
+	const quint32 quad = f.Document.addNode("quad", buildQuadMesh(), matrix, std::vector<TMaterialId>(1, materials[0]));
+	f.Binding.setDocument(&f.Document);
+	f.lookFromFront(1.6f);
+	f.Binding.setOutlinedNodes(QVector<quint32>() << quad);
+	const NLMISC::CRGBA outline = CViewportCore::outlineColour();
+	const QPoint topLeft = f.pixelOf(NLMISC::CVector(-0.5f, 0.f, 0.5f)), bottomRight = f.pixelOf(NLMISC::CVector(0.5f, 0.f, -0.5f));
+	const QPoint middle = f.pixelOf(NLMISC::CVector(0.f, 0.f, 0.f));
+	const int y = middle.y();
+	for (int m = 0; m < 2; ++m)
+	{
+		SCOPED_TRACE(m == 0 ? "alpha tested" : "blended");
+		if (m == 1)
+		{
+			QString assignError;
+			ASSERT_TRUE(f.Document.scene()->assign(std::vector<quint32>(1, quad), materials[1], -1, assignError)) << assignError.toStdString();
+		}
+		// the frame after the one the change is drawn in, as the view draws them one after the other: with the legacy OpenGL
+		// driver, the first frame after the material changes from alpha tested to blended outlines all of its polygons
+		NLMISC::CBitmap frame;
+		ASSERT_TRUE(f.frame(frame));
+		ASSERT_TRUE(f.frame(frame));
+		f.save(frame, m == 0 ? "outline_cut_out" : "outline_blended_cut_out");
+		// the drawn half: its left edge and the cut in the middle are outlined; the right edge of the quad, where nothing is
+		// drawn, is not
+		int leftEdge = 0, cutEdge = 0, rightEdge = 0;
+		for (int x = topLeft.x() - 4; x <= topLeft.x() + 1; ++x)
+			leftEdge += near(frame.getPixelColor(x, y), outline, 2) ? 1 : 0;
+		for (int x = middle.x() - 1; x <= middle.x() + 4; ++x)
+			cutEdge += near(frame.getPixelColor(x, y), outline, 2) ? 1 : 0;
+		for (int x = bottomRight.x() - 3; x <= bottomRight.x() + 4; ++x)
+			rightEdge += near(frame.getPixelColor(x, y), outline, 2) ? 1 : 0;
+		EXPECT_GE(leftEdge, 1);
+		EXPECT_GE(cutEdge, 1) << "the cut of the alpha is outlined";
+		EXPECT_EQ(rightEdge, 0) << "the edge of the quad where its texture is cut out";
+	}
+#else
+	(void)driver;
+	GTEST_SKIP() << "the hidden native window of this test is made for Windows only";
+#endif
+}
+
+/// The edges of the triangles over the surfaces and alone, the faces still picked, the samples untouched.
+void theWireframeShowsTheTriangles(TViewportDriver driver)
+{
+#ifdef NL_OS_WINDOWS
+	CDisplayFixture f(driver);
+	DISPLAY_OR_SKIP(f);
+	const TMaterialId grey = f.Document.addMaterial(flatParams("grey", CColorF(0.6f, 0.6f, 0.6f)));
+	NLMISC::CMatrix matrix;
+	matrix.identity();
+	const quint32 ball = f.Document.addNode("ball", buildSphereMesh(0.5f, 16, 8, testObjectMaterial()), matrix, std::vector<TMaterialId>(1, grey));
+	f.Binding.setDocument(&f.Document);
+	f.lookFromFront(2.f);
+	const NLMISC::CRGBA background = f.Core.options().Background;
+	const NLMISC::CRGBA surface(153, 153, 153);
+	CSampleRenderer samples;
+	samples.setDriver(f.Core.driver(), driver);
+	NL3D::CMaterial previewed;
+	QString error;
+	ASSERT_TRUE(f.Document.materials()->previewMaterial(grey, previewed, error)) << error.toStdString();
+	NLMISC::CBitmap sampleBefore, sampleAfter;
+	std::string sampleError;
+	ASSERT_TRUE(samples.render(previewed, 64, sampleBefore, sampleError)) << sampleError;
+
+	NLMISC::CBitmap shaded, overlay, wire;
+	ASSERT_TRUE(f.frame(shaded));
+	const QRect box = drawnBox(shaded, background, QRect(0, 0, s_Size, s_Size));
+	ASSERT_GT(box.width(), 60);
+	EXPECT_EQ(countColour(shaded, box, CViewportCore::wireColour(background, true), 6), 0);
+
+	f.setOptions([](SViewportOptions &o) { o.Surface = SurfaceShadedWire; });
+	ASSERT_TRUE(f.frame(overlay));
+	f.save(overlay, "shaded_wire");
+	const int dark = countColour(overlay, box, CViewportCore::wireColour(background, true), 6);
+	const int stillSurface = countColour(overlay, box, surface, 6);
+	EXPECT_GT(dark, 300) << "the edges over the surface";
+	EXPECT_GT(stillSurface, dark) << "and the surface between them";
+
+	f.setOptions([](SViewportOptions &o) { o.Surface = SurfaceWire; });
+	ASSERT_TRUE(f.frame(wire));
+	f.save(wire, "wire");
+	const int light = countColour(wire, box, CViewportCore::wireColour(background, false), 6);
+	EXPECT_GT(light, 300) << "the edges alone";
+	EXPECT_EQ(countColour(wire, box, surface, 6), 0) << "no surface";
+	EXPECT_GT(countColour(wire, box, background, 3), light) << "the background between the edges";
+	// the same front edges in both: over the surface none is lost to the surface's depth
+	EXPECT_GT(dark, light * 85 / 100) << "edges hidden by their own triangles";
+
+	// the faces are picked as in the shaded view
+	const QPoint centre = f.pixelOf(NLMISC::CVector::Null);
+	quint32 node = 0;
+	uint index = 0;
+	TMaterialId material = 0;
+	EXPECT_TRUE(f.Binding.pickPlace(centre.x(), centre.y(), node, index, material));
+	EXPECT_EQ(node, ball);
+	EXPECT_EQ(material, grey);
+	// the next frame is the wireframe again (the pick drew its own frame)
+	NLMISC::CBitmap again;
+	ASSERT_TRUE(f.frame(again));
+	EXPECT_EQ(countColour(again, box, CViewportCore::wireColour(background, false), 6), light);
+
+	// a sample drawn after the wireframe is the same (the driver is back to filled polygons)
+	ASSERT_TRUE(samples.render(previewed, 64, sampleAfter, sampleError)) << sampleError;
+	EXPECT_TRUE(samePixels(sampleBefore, sampleAfter)) << "the samples are not drawn as lines";
+	EXPECT_FALSE(f.Document.isDirty());
+#else
+	(void)driver;
+	GTEST_SKIP() << "the hidden native window of this test is made for Windows only";
+#endif
+}
+
+/// A quad mapped once with a texture: the checker's cells across it follow the size of the texture, square in texels; the
+/// textures off show the material's colour; the document and the samples are untouched.
+void theCheckerHasTheSizeOfTheTexture(TViewportDriver driver)
+{
+#ifdef NL_OS_WINDOWS
+	CDisplayFixture f(driver);
+	DISPLAY_OR_SKIP(f);
+	ASSERT_TRUE(writePicture(f.Graphics + "/textures/wide.png", 128, 64, QColor(40, 160, 40)));
+	ASSERT_TRUE(writePicture(f.Graphics + "/textures/small.png", 64, 64, QColor(40, 160, 40)));
+	f.texturesWritten();
+	CMaterialParams wideParams = texturedParams("wide", "wide.png");
+	wideParams.cDiffuse = CColorF(0.9f, 0.7f, 0.3f);
+	const TMaterialId wide = f.Document.addMaterial(wideParams);
+	const TMaterialId small = f.Document.addMaterial(texturedParams("small", "small.png"));
+	NLMISC::CMatrix matrix;
+	matrix.identity();
+	const quint32 quad = f.Document.addNode("quad", buildQuadMesh(), matrix, std::vector<TMaterialId>(1, wide));
+	f.Binding.setDocument(&f.Document);
+	// the quad about 200 pixels across
+	f.lookFromFront(1.1f);
+	const int undoSteps = f.Document.undoStack()->count();
+	const QPoint topLeft = f.pixelOf(NLMISC::CVector(-0.5f, 0.f, 0.5f)), bottomRight = f.pixelOf(NLMISC::CVector(0.5f, 0.f, -0.5f));
+	ASSERT_GT(bottomRight.x() - topLeft.x(), 150);
+	const int inset = 6;
+	const int y = (topLeft.y() + bottomRight.y()) / 2, x = (topLeft.x() + bottomRight.x()) / 2;
+	const QPoint rowFrom(topLeft.x() + inset, y + 12), rowTo(bottomRight.x() - inset, y + 12);
+	const QPoint columnFrom(x + 12, topLeft.y() + inset), columnTo(x + 12, bottomRight.y() - inset);
+
+	NLMISC::CBitmap frame;
+	ASSERT_TRUE(f.frame(frame));
+	EXPECT_LE(cellChanges(frame, rowFrom, rowTo), 1) << "the texture itself, one colour";
+
+	f.setOptions([](SViewportOptions &o) { o.Textures = TexturesChecker; });
+	EXPECT_EQ(f.Binding.shownTextures(), TexturesChecker);
+	NL3D::CMeshBaseInstance *instance = f.meshOf(quad);
+	ASSERT_TRUE(instance);
+	const CCheckerTexture *checker = dynamic_cast<const CCheckerTexture *>(instance->Materials[0].getTexture(0));
+	ASSERT_TRUE(checker);
+	EXPECT_EQ(checker->checkerWidth(), 128u);
+	EXPECT_EQ(checker->checkerHeight(), 64u);
+	ASSERT_TRUE(f.frame(frame));
+	f.save(frame, "checker_128x64");
+	// 128 texels across: four cells, three changes; 64 down: two cells, one change
+	EXPECT_EQ(cellChanges(frame, rowFrom, rowTo), 3);
+	EXPECT_EQ(cellChanges(frame, columnFrom, columnTo), 1);
+	// the 64 texture on the same quad: two cells across
+	QString assignError;
+	ASSERT_TRUE(f.Document.scene()->assign(std::vector<quint32>(1, quad), small, -1, assignError)) << assignError.toStdString();
+	ASSERT_TRUE(f.frame(frame));
+	f.save(frame, "checker_64x64");
+	EXPECT_EQ(cellChanges(frame, rowFrom, rowTo), 1);
+	EXPECT_EQ(cellChanges(frame, columnFrom, columnTo), 1);
+	f.Document.undoStack()->undo();
+
+	// the textures off: the material's colour alone, all over the quad
+	f.setOptions([](SViewportOptions &o) { o.Textures = TexturesOff; });
+	ASSERT_TRUE(f.frame(frame));
+	f.save(frame, "textures_off");
+	const NLMISC::CRGBA colour(230, 179, 77);
+	EXPECT_GT(countColour(frame, QRect(rowFrom, QPoint(rowTo.x(), rowTo.y() + 20)), colour, 6), (rowTo.x() - rowFrom.x()) * 20);
+
+	// back: the texture
+	f.setOptions([](SViewportOptions &o) { o.Textures = TexturesShown; });
+	ASSERT_TRUE(f.frame(frame));
+	EXPECT_TRUE(dynamic_cast<const CPreviewTextureFile *>(f.meshOf(quad)->Materials[0].getTexture(0)));
+	EXPECT_EQ(f.Document.undoStack()->count(), undoSteps + 1) << "only the assignment of the test";
+	// the material the samples are drawn from has its file whatever the switch says
+	f.setOptions([](SViewportOptions &o) { o.Textures = TexturesChecker; });
+	NL3D::CMaterial previewed;
+	QString error;
+	ASSERT_TRUE(f.Document.materials()->previewMaterial(wide, previewed, error));
+	EXPECT_TRUE(dynamic_cast<const CPreviewTextureFile *>(previewed.getTexture(0)));
+#else
+	(void)driver;
+	GTEST_SKIP() << "the hidden native window of this test is made for Windows only";
+#endif
+}
+
+/// Many nodes, all of them or one of them outlined: the frame stays in the same order of time.
+void manyNodesOutlined(TViewportDriver driver)
+{
+#ifdef NL_OS_WINDOWS
+	CDisplayFixture f(driver);
+	DISPLAY_OR_SKIP(f);
+	const TMaterialId grey = f.Document.addMaterial(flatParams("grey", CColorF(0.5f, 0.5f, 0.5f)));
+	QVector<quint32> nodes;
+	const int side = 40;
+	for (int i = 0; i < side * side; ++i)
+	{
+		NLMISC::CMatrix matrix;
+		matrix.identity();
+		matrix.setPos(NLMISC::CVector((float)(i % side) - side / 2.f, 0.f, (float)(i / side) - side / 2.f));
+		nodes << f.Document.addNode(QString("ball%1").arg(i), buildSphereMesh(0.3f, 10, 5, testObjectMaterial()), matrix, std::vector<TMaterialId>(1, grey));
+	}
+	f.Binding.setDocument(&f.Document);
+	f.lookFromFront(60.f);
+	NLMISC::CBitmap frame;
+	// the fastest of a few frames: the machine may be busy with something else for some of them
+	const auto timeFrames = [&f, &frame]() {
+		f.frame(frame);
+		double best = 1e9;
+		for (int i = 0; i < 8; ++i)
+		{
+			QElapsedTimer clock;
+			clock.start();
+			f.frame(frame);
+			best = std::min(best, (double)clock.nsecsElapsed() / 1e6);
+		}
+		return best;
+	};
+	const double plain = timeFrames();
+	f.Binding.setOutlinedNodes(nodes);
+	const double all = timeFrames();
+	EXPECT_EQ(f.Core.outlinedInLastFrame(), (uint)nodes.size());
+	f.save(frame, "outline_1600_nodes");
+	f.Binding.setOutlinedNodes(QVector<quint32>() << nodes[side * side / 2]);
+	const double one = timeFrames();
+	std::cout << "[ TIMING   ] " << viewportDriverName(driver) << ": " << nodes.size() << " nodes, a frame " << plain << " ms, all outlined " << all
+	          << " ms, one outlined " << one << " ms" << std::endl;
+	// the outline draws the outlined nodes once more and a few quads
+	EXPECT_LT(all, plain * 3.0 + 25.0);
+	EXPECT_LT(one, plain * 3.0 + 25.0);
+#else
+	(void)driver;
+	GTEST_SKIP() << "the hidden native window of this test is made for Windows only";
+#endif
+}
+
+} // namespace
+
+TEST(CUTMtledDisplay, outlineLegacyOpenGl) { theOutlineGoesAroundTheSelectedNodes(ViewportOpenGl); }
+TEST(CUTMtledDisplay, outlineOpenGl3) { theOutlineGoesAroundTheSelectedNodes(ViewportOpenGl3); }
+TEST(CUTMtledDisplay, outlineDirect3d) { theOutlineGoesAroundTheSelectedNodes(ViewportDirect3d); }
+TEST(CUTMtledDisplay, outlineOffCentreLegacyOpenGl) { theOutlineIsAroundItsOwnNode(ViewportOpenGl); }
+TEST(CUTMtledDisplay, outlineOffCentreOpenGl3) { theOutlineIsAroundItsOwnNode(ViewportOpenGl3); }
+TEST(CUTMtledDisplay, outlineOffCentreDirect3d) { theOutlineIsAroundItsOwnNode(ViewportDirect3d); }
+TEST(CUTMtledDisplay, outlineCutOutLegacyOpenGl) { theOutlineFollowsTheCutOutsOfATexture(ViewportOpenGl); }
+TEST(CUTMtledDisplay, outlineCutOutOpenGl3) { theOutlineFollowsTheCutOutsOfATexture(ViewportOpenGl3); }
+TEST(CUTMtledDisplay, outlineCutOutDirect3d) { theOutlineFollowsTheCutOutsOfATexture(ViewportDirect3d); }
+TEST(CUTMtledDisplay, wireframeLegacyOpenGl) { theWireframeShowsTheTriangles(ViewportOpenGl); }
+TEST(CUTMtledDisplay, wireframeOpenGl3) { theWireframeShowsTheTriangles(ViewportOpenGl3); }
+TEST(CUTMtledDisplay, wireframeDirect3d) { theWireframeShowsTheTriangles(ViewportDirect3d); }
+TEST(CUTMtledDisplay, checkerLegacyOpenGl) { theCheckerHasTheSizeOfTheTexture(ViewportOpenGl); }
+TEST(CUTMtledDisplay, checkerOpenGl3) { theCheckerHasTheSizeOfTheTexture(ViewportOpenGl3); }
+TEST(CUTMtledDisplay, checkerDirect3d) { theCheckerHasTheSizeOfTheTexture(ViewportDirect3d); }
+TEST(CUTMtledDisplay, manyNodesOutlinedLegacyOpenGl) { manyNodesOutlined(ViewportOpenGl); }
+TEST(CUTMtledDisplay, manyNodesOutlinedOpenGl3) { manyNodesOutlined(ViewportOpenGl3); }
+TEST(CUTMtledDisplay, manyNodesOutlinedDirect3d) { manyNodesOutlined(ViewportDirect3d); }
+
+// ---------------------------------------------------------------------------------------------
+// The review pictures on files of the graphics checkout: every display mode with selected nodes outlined
+
+namespace {
+
+QString reviewDisplayDir()
+{
+	const QString dir = QString::fromUtf8(MTLED_REVIEW_APP_OUTPUT) + "/display";
+	QDir().mkpath(dir);
+	return dir;
+}
+
+/// The nodes of the shown model that draw, in the order of the file.
+std::vector<quint32> drawingNodes(CEditorFixture &f)
+{
+	std::vector<quint32> nodes;
+	NLMTLDOC::CDocument *doc = f.document();
+	for (NLMTLDOC::TSceneNodeId id : doc->sceneNodeIds())
+	{
+		const NLMTLDOC::SSceneNode *node = doc->sceneNode(id);
+		if (node && !node->Shapes.empty())
+			nodes.push_back((quint32)id);
+	}
+	return nodes;
+}
+
+/// The model with some of its nodes selected (the outline) in each display mode, the view's frame alone, and the whole
+/// window once.
+void reviewDisplay(const QString &file, const QString &name, const std::vector<int> &selected)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	const std::vector<quint32> nodes = drawingNodes(f);
+	ASSERT_FALSE(nodes.empty());
+	std::vector<quint32> selection;
+	for (int index : selected)
+		selection.push_back(nodes[std::min((size_t)index, nodes.size() - 1)]);
+	CMainWindow *window = f.window();
+	f.controller()->selectNodes(selection);
+	f.settle(300);
+	const SViewportOptions start = window->viewportOptions();
+	for (int t = 0; t < TextureModeCount; ++t)
+	{
+		for (int s = 0; s < SurfaceModeCount; ++s)
+		{
+			SViewportOptions options = start;
+			options.Surface = (TSurfaceMode)s;
+			options.Textures = (TTextureMode)t;
+			window->setViewportOptions(options);
+			f.settle(150);
+			const QImage frame = f.frame();
+			ASSERT_FALSE(frame.isNull());
+			EXPECT_GT(window->viewport()->core().outlinedInLastFrame(), 0u) << "the selection is outlined";
+			EXPECT_TRUE(frame.save(QString("%1/%2_%3_%4.png").arg(reviewDisplayDir(), name, QString::fromLatin1(surfaceModeName((TSurfaceMode)s)), QString::fromLatin1(textureModeName((TTextureMode)t)))));
+		}
+	}
+	SViewportOptions options = start;
+	options.Outline = false;
+	window->setViewportOptions(options);
+	f.settle(150);
+	EXPECT_TRUE(f.frame().save(QString("%1/%2_no_outline.png").arg(reviewDisplayDir(), name)));
+	options = start;
+	options.Surface = SurfaceShadedWire;
+	options.Textures = TexturesChecker;
+	window->setViewportOptions(options);
+	f.settle(150);
+	EXPECT_TRUE(window->grabWindow().save(QString("%1/%2_window.png").arg(reviewDisplayDir(), name)));
+	EXPECT_FALSE(f.active()->isDirty()) << "no display mode is an edit";
+	window->setViewportOptions(start);
+}
+
+} // namespace
+
+TEST(CUTMtledReviewDisplay, building)
+{
+	reviewDisplay(NLMTLCORPUS::Building, "building", std::vector<int>(1, 0));
+}
+
+TEST(CUTMtledReviewDisplay, character)
+{
+	reviewDisplay(NLMTLCORPUS::Character, "character", std::vector<int>(1, 0));
+}
+
+TEST(CUTMtledReviewDisplay, multiBitmap)
+{
+	reviewDisplay(NLMTLCORPUS::MultiBitmap, "plant", std::vector<int>(1, 0));
+}
+
+TEST(CUTMtledReviewDisplay, tree)
+{
+	std::vector<int> three;
+	for (int i = 0; i < 3; ++i)
+		three.push_back(i);
+	reviewDisplay("stuff/jungle/decors/vegetations/ju_s3_fantree.max", "tree", three);
+}
+
+TEST(CUTMtledReviewDisplay, smokehouse)
+{
+	std::vector<int> two;
+	two.push_back(1);
+	two.push_back(3);
+	reviewDisplay("stuff/fyros/decors/constructions/fy_cn_smokehouse.max", "smokehouse", two);
+}

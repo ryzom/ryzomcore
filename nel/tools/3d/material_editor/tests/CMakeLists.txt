@@ -19,6 +19,7 @@ add_test_executable(nl_material_editor_shell_test
   test_tree.h
   ../widgets/tests/test_rollouts.cpp
   ../widgets/tests/test_rollouts.h
+  ut_mtled_display.it.cpp
   ut_mtled_integration.it.cpp
   ut_mtled_integration_edit.it.cpp
   ut_mtled_lighting.it.cpp

@@ -39,7 +39,9 @@
 
 #include <nel/3d/frustum.h>
 #include <nel/3d/index_buffer.h>
+#include <nel/3d/material.h>
 #include <nel/3d/nav_mouse_listener.h>
+#include <nel/3d/texture.h>
 #include <nel/3d/u_instance.h>
 #include <nel/3d/u_material.h>
 #include <nel/3d/u_point_light.h>
@@ -138,6 +140,22 @@ public:
 	// --- view options
 	void setOptions(const SViewportOptions &options) { m_Options = options; }
 	const SViewportOptions &options() const { return m_Options; }
+	/// The instances the selection outline goes around (SViewportOptions::Outline): their silhouette as the view draws them,
+	/// all of them together, over everything else; a hidden instance has none.
+	void setOutlinedInstances(const std::vector<uint32> &ids) { m_Outlined = ids; }
+	const std::vector<uint32> &outlinedInstances() const { return m_Outlined; }
+	/// The display scale of the view (device pixels per pixel): the outline keeps its thickness on the screen.
+	void setDisplayScale(float scale) { m_DisplayScale = scale > 0.f ? scale : 1.f; }
+	float displayScale() const { return m_DisplayScale; }
+	/// The colour of the selection outline (the colour of the flash of the selection) and its thickness in device pixels.
+	static NLMISC::CRGBA outlineColour();
+	float outlineThickness() const;
+	/// The colour of the edges of the triangles: over the surfaces, or alone on a background (lighter than a dark one,
+	/// darker than a light one).
+	static NLMISC::CRGBA wireColour(const NLMISC::CRGBA &background, bool overSurfaces);
+	/// What the last frame drew of the display options: the instances it outlined, and why it could not (empty when it could).
+	uint outlinedInLastFrame() const { return m_OutlinedDrawn; }
+	const std::string &outlineProblem() const { return m_OutlineProblem; }
 	/// The grid of SViewportOptions::Grid, in the plane z = 0 and drawn after the opaque part of the scene (the
 	/// scene hides it where it is in front): a power of ten as the step that gives 10 to 100 cells across the
 	/// scene, a brighter line every ten steps and on the axes, around the scene's centre and one and a half scene
@@ -174,6 +192,23 @@ public:
 	double animationTime() const { return m_AnimationTime; }
 
 private:
+	/// What a material of the outline's coverage depends on: when a material of the instance changes any of it, its
+	/// coverage material is made again.
+	struct SCoverageKey
+	{
+		const NL3D::ITexture *Textures[NL3D::IDRV_MAT_MAXTEXTURES];
+		uint32 Flags = 0;
+		uint32 Shader = 0;
+		uint32 SrcBlend = 0;
+		uint32 DstBlend = 0;
+		float Threshold = 0.f;
+		uint8 ColorAlpha = 0;
+		uint8 DiffuseAlpha = 0;
+		SCoverageKey();
+		explicit SCoverageKey(const NL3D::CMaterial &material);
+		bool operator==(const SCoverageKey &other) const;
+	};
+
 	struct SInstance
 	{
 		NLMISC::CSmartPtr<NL3D::IShape> Shape;
@@ -181,6 +216,13 @@ private:
 		std::string BankName;
 		NL3D::UInstance Instance;
 		bool Hidden = false;
+		/// The materials of the wireframe, one per material of the instance (drawWireframe), and the texture they were made with.
+		std::vector<NL3D::CMaterial> Wire;
+		NL3D::ITexture *WireTexture = nullptr;
+		/// The materials of the outline's coverage (drawOutline): the instance's own, alpha tested where they blend by their
+		/// alpha, and what each was made from.
+		std::vector<NL3D::CMaterial> Coverage;
+		std::vector<SCoverageKey> CoverageKeys;
 	};
 
 	bool createInstance(SInstance &entry);
@@ -198,6 +240,22 @@ private:
 	/// Tells the driver the size of a window it did not create.
 	void notifyDriverSize();
 	void drawGrid();
+	/// The scene once, with the grid after its opaque part when asked.
+	void renderScene(bool grid);
+	/// The edges of the triangles of the scene as the shapes draw them: the scene again with the driver's line mode, every mesh
+	/// instance shown with a flat material of the wire colour in place of each of its materials (swapped for the drawing, so
+	/// that the values its animations write stay in its own); over the surfaces nearer by a small depth offset, so that the
+	/// edges of a triangle win over the triangle.
+	void drawWireframe(bool overSurfaces);
+	void updateWireMaterials(SInstance &entry, const std::vector<NL3D::CMaterial> &own, float zBias);
+	static void updateCoverageMaterials(SInstance &entry, const std::vector<NL3D::CMaterial> &own);
+	/// The selection outline: the coverage of the outlined instances in the stencil of a render target of the view's size (the
+	/// others hidden for that drawing, the colours not written), made a mask there, and the ring around the mask drawn over
+	/// the frame. The number of instances outlined.
+	uint drawOutline();
+	/// A quad over the whole target with four sets of texture coordinates: the mask's at the pixel offsets of stages 0 to 2,
+	/// and at the pixel itself on stage 3.
+	void drawMaskQuad(NL3D::CMaterial &material, const float offsets[3][2]);
 
 	NL3D::UDriver *m_Driver;
 	NL3D::UScene *m_Scene;
@@ -242,6 +300,18 @@ private:
 	NLMISC::CVector m_GridCentre;
 	NLMISC::CRGBA m_GridBackground;
 	void buildGrid();
+
+	/// The display options: the outlined instances, the display scale, the wire colour's texel, the materials and the quad of
+	/// the outline passes, what the last frame outlined.
+	std::vector<uint32> m_Outlined;
+	float m_DisplayScale = 1.f;
+	NLMISC::CSmartPtr<NL3D::ITexture> m_WireTexture;
+	NLMISC::CRGBA m_WireTextureColour;
+	NL3D::CMaterial m_MaskMaterial;
+	NL3D::CMaterial m_RingMaterial;
+	NL3D::CVertexBuffer m_QuadVertices;
+	uint m_OutlinedDrawn = 0;
+	std::string m_OutlineProblem;
 };
 
 #endif // NL_MATERIAL_EDITOR_VIEWPORT_CORE_H

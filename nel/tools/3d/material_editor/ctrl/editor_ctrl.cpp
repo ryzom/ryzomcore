@@ -227,6 +227,11 @@ bool CEditorCtrl::start(const SCtrlOptions &options, QString &error)
 			data.set("path", toJson(relativeToGraphics(*this, controller()->activeDocument()->path())));
 		addEvent("lightmaps_finished", data);
 	});
+	// the options of the view (the menu, a key, a tool button, a method)
+	connect(window(), &CMainWindow::viewportOptionsChanged, this, [this]() {
+		const SViewportOptions &options = window()->viewportOptions();
+		addEvent("view_options_changed", CJsonValue::object().set("grid", options.Grid).set("surface", toJson(QString::fromLatin1(surfaceModeName(options.Surface)))).set("textures", toJson(QString::fromLatin1(textureModeName(options.Textures)))).set("outline", options.Outline));
+	});
 	connect(window(), &CMainWindow::projectChanged, this, [this]() {
 		const CProject &now = window()->project();
 		const QString key = now.root() + "|" + now.graphics();

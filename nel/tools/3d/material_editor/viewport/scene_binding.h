@@ -29,6 +29,7 @@
 #define NL_MATERIAL_EDITOR_SCENE_BINDING_H
 
 #include "ui/edit_interfaces.h"
+#include "viewport/display_modes.h"
 
 #include <QElapsedTimer>
 #include <QMap>
@@ -161,6 +162,15 @@ public:
 	void setTextureSet(uint index);
 	uint textureSet() const { return m_TextureSet; }
 
+	/// The nodes the selection outline goes around (the selected ones): the view outlines the instance each shows, a hidden
+	/// node none (CViewportCore::setOutlinedInstances, kept up to date before every frame).
+	void setOutlinedNodes(const QVector<quint32> &nodes);
+	const QVector<quint32> &outlinedNodes() const { return m_OutlinedNodes; }
+	/// The Textures switch of the view's options as the materials of the view show it now: it follows the options at the next
+	/// frame (beforeFrame), every material of the view built again with it (display_modes.h). Never an edit of the document.
+	TTextureMode shownTextures() const { return m_ShownTextures; }
+	void applyTextureMode();
+
 	/// Whether a node of the document has a default animation.
 	bool hasAnimation() const;
 	void setAnimationPlaying(bool playing);
@@ -238,6 +248,9 @@ private:
 	bool lightmappedMaterial(const SNodeInstance &node, uint index, TMaterialId id, NL3D::CMaterial &shown);
 	const SNodeInstance *nodeOfInstance(uint32 instance) const;
 	NL3D::CMaterial withTextureSet(const NL3D::CMaterial &material) const;
+	/// A material as the view shows it: its texture set, then the Textures switch.
+	NL3D::CMaterial shownMaterial(const NL3D::CMaterial &material);
+	void updateOutline();
 	NL3D::CMeshBaseInstance *meshInstance(uint32 instance) const;
 	void onMaterialChanged(TMaterialId id);
 	void onNodesRebuilt(const QVector<quint32> &nodes);
@@ -270,6 +283,9 @@ private:
 	QMap<TMaterialId, NL3D::CMaterial> m_BuiltLightmap;
 	uint m_TextureSet = 0;
 	int m_AssignCount = 0;
+	TTextureMode m_ShownTextures = TexturesShown;
+	CTextureModes m_TextureModes;
+	QVector<quint32> m_OutlinedNodes;
 
 	bool m_HighlightEnabled = true;
 	TMaterialId m_Flash = 0;

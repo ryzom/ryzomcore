@@ -37,11 +37,16 @@
 #include <nel/3d/init_3d.h>
 #include <nel/3d/light_contribution.h>
 #include <nel/3d/mesh.h>
+#include <nel/3d/mesh_base_instance.h>
 #include <nel/3d/mesh_multi_lod.h>
 #include <nel/3d/point_light_model.h>
+#include <nel/3d/render_target_manager.h>
 #include <nel/3d/scene_user.h>
+#include <nel/3d/scissor.h>
 #include <nel/3d/shape.h>
 #include <nel/3d/shape_bank.h>
+#include <nel/3d/texture_mem.h>
+#include <nel/3d/texture_user.h>
 #include <nel/3d/u_camera.h>
 #include <nel/3d/u_driver.h>
 #include <nel/3d/u_scene.h>
@@ -77,6 +82,54 @@ const float s_VerticalFov = (float)(60.0 * NLMISC::Pi / 180.0);
 
 /// The test object: a ball of a metre.
 const float s_TestObjectRadius = 0.5f;
+
+/// The window depth the wireframe over the surfaces is drawn nearer by, as a fraction of the depth range: the edges of a
+/// triangle win over the triangle also where it is seen at a grazing angle (the drivers offer no offset that follows the
+/// slope of a polygon). The price: a surface less than a few centimetres in front of another, at the distance a building
+/// is framed from (about 15 cm at its back), lets the other's edges show through.
+const float s_WireDepthOffset = 0.001f;
+
+/// The thickness of the selection outline, in pixels at a display scale of 100 %.
+const float s_OutlinePixels = 2.f;
+
+/// The flat material of a line of the wireframe for one material of an instance: its colour from a texel, which no vertex
+/// colour and no light changes; drawn in the pass of the material it stands for (its blend flag), from the same sides.
+NL3D::CMaterial wireMaterial(NL3D::ITexture *texel, const NL3D::CMaterial &own)
+{
+	NL3D::CMaterial material;
+	material.initUnlit();
+	material.setColor(NLMISC::CRGBA::White);
+	material.setTexture(0, texel);
+	material.texEnvOpRGB(0, NL3D::CMaterial::Replace);
+	material.texEnvArg0RGB(0, NL3D::CMaterial::Texture, NL3D::CMaterial::SrcColor);
+	material.texEnvOpAlpha(0, NL3D::CMaterial::Replace);
+	material.texEnvArg0Alpha(0, NL3D::CMaterial::Texture, NL3D::CMaterial::SrcAlpha);
+	material.setDoubleSided(own.getDoubleSided());
+	material.setBlend(own.getBlend());
+	material.setSrcBlend(NL3D::CMaterial::one);
+	material.setDstBlend(NL3D::CMaterial::zero);
+	material.setAlphaTest(false);
+	material.setZWrite(true);
+	material.setZFunc(NL3D::CMaterial::lessequal);
+	return material;
+}
+
+/// The offsets of the outline's ring, in pixels for a thickness of 1: sixteen around its edge and eight half way, so that a
+/// part thinner than the thickness is still ringed all around. Three to a pass (the mask at the pixel takes the fourth stage).
+void outlineOffsets(std::vector<NLMISC::CVector2f> &offsets)
+{
+	offsets.clear();
+	for (int i = 0; i < 16; ++i)
+	{
+		const float angle = (float)i * (float)NLMISC::Pi / 8.f;
+		offsets.push_back(NLMISC::CVector2f(cosf(angle), sinf(angle)));
+	}
+	for (int i = 0; i < 8; ++i)
+	{
+		const float angle = ((float)i + 0.5f) * (float)NLMISC::Pi / 4.f;
+		offsets.push_back(NLMISC::CVector2f(0.5f * cosf(angle), 0.5f * sinf(angle)));
+	}
+}
 
 NL3D::UDriver::TDriver nelDriver(TViewportDriver driver)
 {
@@ -176,6 +229,41 @@ bool CViewportCore::init(TViewportDriver driverType, nlWindow window, uint32 wid
 	m_GridMaterial.setZWrite(false);
 	m_GridMaterial.setZFunc(NL3D::UMaterial::lessequal);
 	m_GridMaterial.setDoubleSided(true);
+	// the selection outline (drawOutline): the mask made from the stencil, white and opaque
+	m_MaskMaterial = NL3D::CMaterial();
+	m_MaskMaterial.initUnlit();
+	m_MaskMaterial.setColor(NLMISC::CRGBA(255, 255, 255, 255));
+	m_MaskMaterial.setBlend(false);
+	m_MaskMaterial.setZWrite(false);
+	m_MaskMaterial.setZFunc(NL3D::CMaterial::always);
+	m_MaskMaterial.setDoubleSided(true);
+	// and the ring: the outline's colour where the mask is set at one of three offsets (stages 0 to 2, added) and not at the
+	// pixel itself (stage 3), kept where that is above a half
+	m_RingMaterial = NL3D::CMaterial();
+	m_RingMaterial.initUnlit();
+	m_RingMaterial.setColor(outlineColour());
+	for (uint8 stage = 0; stage < 4; ++stage)
+	{
+		m_RingMaterial.texEnvOpRGB(stage, NL3D::CMaterial::Replace);
+		m_RingMaterial.texEnvArg0RGB(stage, stage == 0 ? NL3D::CMaterial::Diffuse : NL3D::CMaterial::Previous, NL3D::CMaterial::SrcColor);
+	}
+	m_RingMaterial.texEnvOpAlpha(0, NL3D::CMaterial::Replace);
+	m_RingMaterial.texEnvArg0Alpha(0, NL3D::CMaterial::Texture, NL3D::CMaterial::SrcAlpha);
+	for (uint8 stage = 1; stage < 3; ++stage)
+	{
+		m_RingMaterial.texEnvOpAlpha(stage, NL3D::CMaterial::Add);
+		m_RingMaterial.texEnvArg0Alpha(stage, NL3D::CMaterial::Previous, NL3D::CMaterial::SrcAlpha);
+		m_RingMaterial.texEnvArg1Alpha(stage, NL3D::CMaterial::Texture, NL3D::CMaterial::SrcAlpha);
+	}
+	m_RingMaterial.texEnvOpAlpha(3, NL3D::CMaterial::Modulate);
+	m_RingMaterial.texEnvArg0Alpha(3, NL3D::CMaterial::Previous, NL3D::CMaterial::SrcAlpha);
+	m_RingMaterial.texEnvArg1Alpha(3, NL3D::CMaterial::Texture, NL3D::CMaterial::InvSrcAlpha);
+	m_RingMaterial.setAlphaTest(true);
+	m_RingMaterial.setAlphaTestThreshold(0.5f);
+	m_RingMaterial.setBlend(false);
+	m_RingMaterial.setZWrite(false);
+	m_RingMaterial.setZFunc(NL3D::CMaterial::always);
+	m_RingMaterial.setDoubleSided(true);
 
 	for (std::map<uint32, SInstance>::iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
 		createInstance(it->second);
@@ -190,7 +278,17 @@ void CViewportCore::release()
 	if (!m_Driver)
 		return;
 	for (std::map<uint32, SInstance>::iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
+	{
 		destroyInstance(it->second);
+		it->second.Wire.clear();
+		it->second.WireTexture = nullptr;
+		it->second.Coverage.clear();
+		it->second.CoverageKeys.clear();
+	}
+	// the materials of the display passes refer to textures of this driver's (the outline's render target)
+	m_MaskMaterial = NL3D::CMaterial();
+	m_RingMaterial = NL3D::CMaterial();
+	m_WireTexture = nullptr;
 	releaseLights();
 	if (!m_GridMaterial.empty())
 		m_Driver->deleteMaterial(m_GridMaterial);
@@ -257,22 +355,23 @@ bool CViewportCore::render(bool swap)
 			m_Scene->setLightGroupColor(group, m_LightGroupColors[group]);
 		m_Driver->clearBuffers(m_Options.Background);
 		m_Scene->animate(m_AnimationTime);
-		if (m_Options.Grid)
+		// the surfaces, or the edges alone; what the engine lit is that of this drawing, in which every node shown takes part
+		if (m_Options.Surface == SurfaceWire)
 		{
-			// the grid after the opaque part, against its depth, and before the transparent one: a surface that
-			// blends and writes no depth is drawn over the grid behind it, as over the rest of the scene
-			m_Scene->beginPartRender();
-			m_Scene->renderPart(NL3D::UScene::RenderOpaque);
-			drawGrid();
-			m_Scene->renderPart((NL3D::UScene::TRenderPart)(NL3D::UScene::RenderTransparent | NL3D::UScene::RenderFlare));
-			m_Scene->endPartRender();
+			drawWireframe(false);
 		}
 		else
 		{
-			m_Scene->render();
+			renderScene(m_Options.Grid);
+			updateLightingReport();
+			if (m_Options.Surface == SurfaceShadedWire)
+				drawWireframe(true);
 		}
+		if (m_Options.Surface == SurfaceWire)
+			updateLightingReport();
+		// over everything, last: its mask's drawing may take the depth of the frame (Direct3D shares it with the target)
+		m_OutlinedDrawn = m_Options.Outline ? drawOutline() : 0;
 		releaseRetiredShapes();
-		updateLightingReport();
 		drawn = true;
 	}
 	if (swap)
@@ -283,6 +382,347 @@ bool CViewportCore::render(bool swap)
 void CViewportCore::setLightGroupColors(const std::vector<NLMISC::CRGBA> &colours)
 {
 	m_LightGroupColors = colours;
+}
+
+void CViewportCore::renderScene(bool grid)
+{
+	if (grid)
+	{
+		// the grid after the opaque part, against its depth, and before the transparent one: a surface that
+		// blends and writes no depth is drawn over the grid behind it, as over the rest of the scene
+		m_Scene->beginPartRender();
+		m_Scene->renderPart(NL3D::UScene::RenderOpaque);
+		drawGrid();
+		m_Scene->renderPart((NL3D::UScene::TRenderPart)(NL3D::UScene::RenderTransparent | NL3D::UScene::RenderFlare));
+		m_Scene->endPartRender();
+	}
+	else
+	{
+		m_Scene->render();
+	}
+}
+
+NLMISC::CRGBA CViewportCore::outlineColour()
+{
+	// the colour of the flash of the selection, and of the selected zone's outline in the Zone Painter
+	return NLMISC::CRGBA(255, 170, 40);
+}
+
+float CViewportCore::outlineThickness() const
+{
+	return std::max(1.f, floorf(s_OutlinePixels * m_DisplayScale + 0.5f));
+}
+
+NLMISC::CRGBA CViewportCore::wireColour(const NLMISC::CRGBA &background, bool overSurfaces)
+{
+	if (overSurfaces)
+		return NLMISC::CRGBA(16, 18, 22);
+	// alone on the background: lighter than a dark one, darker than a light one
+	const bool dark = (299 * background.R + 587 * background.G + 114 * background.B) < 128 * 1000;
+	return dark ? NLMISC::CRGBA(210, 216, 226) : NLMISC::CRGBA(34, 38, 46);
+}
+
+void CViewportCore::updateWireMaterials(SInstance &entry, const std::vector<NL3D::CMaterial> &own, float zBias)
+{
+	bool same = entry.Wire.size() == own.size() && entry.WireTexture == (NL3D::ITexture *)m_WireTexture;
+	for (size_t i = 0; same && i < own.size(); ++i)
+		same = entry.Wire[i].getBlend() == own[i].getBlend() && entry.Wire[i].getDoubleSided() == own[i].getDoubleSided();
+	if (!same)
+	{
+		entry.Wire.clear();
+		for (const NL3D::CMaterial &material : own)
+			entry.Wire.push_back(wireMaterial(m_WireTexture, material));
+		entry.WireTexture = m_WireTexture;
+	}
+	for (NL3D::CMaterial &material : entry.Wire)
+	{
+		if (material.getZBias() != zBias)
+			material.setZBias(zBias);
+	}
+}
+
+CViewportCore::SCoverageKey::SCoverageKey()
+{
+	for (uint stage = 0; stage < NL3D::IDRV_MAT_MAXTEXTURES; ++stage)
+		Textures[stage] = nullptr;
+}
+
+CViewportCore::SCoverageKey::SCoverageKey(const NL3D::CMaterial &material)
+    : Flags(material.getFlags())
+    , Shader((uint32)material.getShader())
+    , SrcBlend((uint32)material.getSrcBlend())
+    , DstBlend((uint32)material.getDstBlend())
+    , Threshold(material.getAlphaTestThreshold())
+    , ColorAlpha(material.getColor().A)
+    , DiffuseAlpha(material.getDiffuse().A)
+{
+	for (uint stage = 0; stage < NL3D::IDRV_MAT_MAXTEXTURES; ++stage)
+		Textures[stage] = material.getTexture((uint8)stage);
+}
+
+bool CViewportCore::SCoverageKey::operator==(const SCoverageKey &other) const
+{
+	for (uint stage = 0; stage < NL3D::IDRV_MAT_MAXTEXTURES; ++stage)
+	{
+		if (Textures[stage] != other.Textures[stage])
+			return false;
+	}
+	return Flags == other.Flags && Shader == other.Shader && SrcBlend == other.SrcBlend && DstBlend == other.DstBlend && Threshold == other.Threshold
+	    && ColorAlpha == other.ColorAlpha && DiffuseAlpha == other.DiffuseAlpha;
+}
+
+void CViewportCore::updateCoverageMaterials(SInstance &entry, const std::vector<NL3D::CMaterial> &own)
+{
+	// made again as a whole when one of them changes (an edit, the Textures switch, another texture set)
+	bool same = entry.Coverage.size() == own.size();
+	for (size_t i = 0; same && i < own.size(); ++i)
+		same = entry.CoverageKeys[i] == SCoverageKey(own[i]);
+	if (same)
+		return;
+	std::vector<NL3D::CMaterial> made(own.size());
+	std::vector<SCoverageKey> keys(own.size());
+	for (size_t i = 0; i < own.size(); ++i)
+	{
+		// What the material covers: all of its polygons, or, where it uses the alpha of its first texture (an alpha test, a
+		// blend by the alpha), the texels at least as opaque as its alpha test asks (a fifth for a blend). No colour is
+		// written and none blends: the instance is drawn in the opaque pass for it (drawOutline)
+		const NL3D::CMaterial &material = own[i];
+		const bool blendsByAlpha = material.getBlend() && material.getSrcBlend() == NL3D::CMaterial::srcalpha;
+		NL3D::CMaterial coverage;
+		coverage.initUnlit();
+		coverage.setBlend(false);
+		coverage.setDoubleSided(material.getDoubleSided());
+		coverage.setZWrite(true);
+		coverage.setZFunc(NL3D::CMaterial::lessequal);
+		if ((material.getAlphaTest() || blendsByAlpha) && material.getTexture(0) && !material.getTexCoordGen(0))
+		{
+			// the alpha of the texture times the material's opacity, as the Normal shader of the material makes it
+			const uint8 opacity = material.isLighted() ? material.getDiffuse().A : material.getColor().A;
+			coverage.setColor(NLMISC::CRGBA(255, 255, 255, opacity));
+			coverage.setTexture(0, material.getTexture(0));
+			coverage.texEnvOpRGB(0, NL3D::CMaterial::Replace);
+			coverage.texEnvArg0RGB(0, NL3D::CMaterial::Diffuse, NL3D::CMaterial::SrcColor);
+			coverage.texEnvOpAlpha(0, NL3D::CMaterial::Modulate);
+			coverage.texEnvArg0Alpha(0, NL3D::CMaterial::Texture, NL3D::CMaterial::SrcAlpha);
+			coverage.texEnvArg1Alpha(0, NL3D::CMaterial::Diffuse, NL3D::CMaterial::SrcAlpha);
+			coverage.setAlphaTest(true);
+			coverage.setAlphaTestThreshold(material.getAlphaTest() ? material.getAlphaTestThreshold() : 0.2f);
+		}
+		made[i] = coverage;
+		keys[i] = SCoverageKey(own[i]);
+	}
+	entry.Coverage.swap(made);
+	entry.CoverageKeys.swap(keys);
+}
+
+void CViewportCore::drawWireframe(bool overSurfaces)
+{
+	const NLMISC::CRGBA colour = wireColour(m_Options.Background, overSurfaces);
+	if (!m_WireTexture || colour != m_WireTextureColour)
+	{
+		uint8 *pixel = new uint8[4];
+		pixel[0] = colour.R;
+		pixel[1] = colour.G;
+		pixel[2] = colour.B;
+		pixel[3] = 255;
+		NL3D::CTextureMem *texel = new NL3D::CTextureMem(pixel, 4, true, false, 1, 1);
+		texel->setShareName(NLMISC::toString("nl_material_editor:wire:%02x%02x%02x", colour.R, colour.G, colour.B));
+		texel->setFilterMode(NL3D::ITexture::Nearest, NL3D::ITexture::NearestMipMapOff);
+		m_WireTexture = texel;
+		m_WireTextureColour = colour;
+	}
+	// a negative bias is nearer to the camera; NeL divides the bias of a material by the depth of the frustum
+	const float zBias = overSurfaces ? -s_WireDepthOffset * (m_Frustum.Far - m_Frustum.Near) : 0.f;
+	std::vector<std::pair<NL3D::CMeshBaseInstance *, SInstance *>> swapped;
+	std::vector<NL3D::UInstance> hidden;
+	for (std::map<uint32, SInstance>::iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
+	{
+		SInstance &entry = it->second;
+		if (entry.Hidden || entry.Instance.empty())
+			continue;
+		NL3D::CMeshBaseInstance *mesh = dynamic_cast<NL3D::CMeshBaseInstance *>(entry.Instance.getObjectPtr());
+		if (!mesh)
+		{
+			// a model without a material list (water) draws its own lines when the edges are alone; over the surfaces its
+			// edges in its own colours would not show
+			if (overSurfaces)
+			{
+				entry.Instance.hide();
+				hidden.push_back(entry.Instance);
+			}
+			continue;
+		}
+		updateWireMaterials(entry, mesh->Materials, zBias);
+		mesh->Materials.swap(entry.Wire);
+		swapped.push_back(std::make_pair(mesh, &entry));
+	}
+	NL3D::IDriver *driver = static_cast<NL3D::CDriverUser *>(m_Driver)->getDriver();
+	driver->setPolygonMode(NL3D::IDriver::Line);
+	renderScene(!overSurfaces && m_Options.Grid);
+	driver->setPolygonMode(NL3D::IDriver::Filled);
+	for (const std::pair<NL3D::CMeshBaseInstance *, SInstance *> &entry : swapped)
+		entry.first->Materials.swap(entry.second->Wire);
+	for (NL3D::UInstance &instance : hidden)
+		instance.show();
+}
+
+void CViewportCore::drawMaskQuad(NL3D::CMaterial &material, const float offsets[3][2])
+{
+	NL3D::IDriver *driver = static_cast<NL3D::CDriverUser *>(m_Driver)->getDriver();
+	// the same coordinates with every driver: the Direct3D one turns its projection over while it draws into a render
+	// target, so the mask lies in the texture as with OpenGL (CDriverUser::endDefaultRenderTarget draws a target so too)
+	const float width = (float)std::max<uint32>(m_Width, 1), height = (float)std::max<uint32>(m_Height, 1);
+	if (m_QuadVertices.getNumVertices() != 4)
+	{
+		m_QuadVertices.setName("CViewportCore::m_QuadVertices");
+		m_QuadVertices.setVertexFormat(NL3D::CVertexBuffer::PositionFlag | NL3D::CVertexBuffer::TexCoord0Flag | NL3D::CVertexBuffer::TexCoord1Flag
+		    | NL3D::CVertexBuffer::TexCoord2Flag | NL3D::CVertexBuffer::TexCoord3Flag);
+		m_QuadVertices.setBufferUsage(NL3D::CVertexBuffer::SmallStream, false);
+		m_QuadVertices.setNumVertices(4);
+	}
+	{
+		NL3D::CVertexBufferReadWrite vertices;
+		m_QuadVertices.lock(vertices);
+		const float corners[4][2] = { { 0.f, 0.f }, { 1.f, 0.f }, { 1.f, 1.f }, { 0.f, 1.f } };
+		for (uint32 v = 0; v < 4; ++v)
+		{
+			const float x = corners[v][0], y = corners[v][1];
+			// the 2D projection of CDRU: x to the right, z up, y the depth
+			vertices.setVertexCoord(v, NLMISC::CVector(x, 0.f, y));
+			for (uint8 stage = 0; stage < 4; ++stage)
+			{
+				// an offset in pixels, y up as the frame
+				const float dx = stage < 3 ? offsets[stage][0] : 0.f, dy = stage < 3 ? offsets[stage][1] : 0.f;
+				const float t = y + dy / height;
+				vertices.setTexCoord(v, stage, x + dx / width, t);
+			}
+		}
+	}
+	NLMISC::CMatrix identity;
+	identity.identity();
+	driver->setupViewMatrix(identity);
+	driver->setupModelMatrix(identity);
+	driver->setFrustum(0.f, 1.f, 0.f, 1.f, -1.f, 1.f, false);
+	driver->activeVertexBuffer(m_QuadVertices);
+	driver->renderRawQuads(material, 0, 1);
+}
+
+uint CViewportCore::drawOutline()
+{
+	// the outlined instances that are shown
+	std::set<uint32> outlined;
+	for (uint32 id : m_Outlined)
+	{
+		std::map<uint32, SInstance>::const_iterator it = m_Instances.find(id);
+		if (it != m_Instances.end() && !it->second.Hidden && !it->second.Instance.empty())
+			outlined.insert(id);
+	}
+	if (outlined.empty())
+		return 0;
+	NL3D::IDriver *driver = static_cast<NL3D::CDriverUser *>(m_Driver)->getDriver();
+	NL3D::CRenderTargetManager &targets = m_Driver->getRenderTargetManager();
+	NL3D::CTextureUser *target = targets.getRenderTarget(m_Width, m_Height, true, NL3D::UTexture::RGBA8888);
+	NL3D::ITexture *mask = target->getITexture();
+	if (!driver->setRenderTarget(mask))
+	{
+		targets.recycleRenderTarget(target);
+		if (m_OutlineProblem.empty())
+		{
+			m_OutlineProblem = NLMISC::toString("The %s driver cannot draw into a render target of %ux%u pixels: the selection is not outlined. Choose "
+			                                    "another driver in View > Driver, or turn View > Selection Outline off.",
+			    viewportDriverLabel(m_DriverType), m_Width, m_Height);
+			nlwarning("Material editor: %s", m_OutlineProblem.c_str());
+		}
+		return 0;
+	}
+	m_OutlineProblem.clear();
+	driver->setupViewport(NL3D::CViewport());
+	driver->setupScissor(NL3D::CScissor());
+	driver->stencilMask(0xff);
+	driver->clear2D(NLMISC::CRGBA(0, 0, 0, 0));
+	driver->clearZBuffer();
+	driver->clearStencilBuffer(0);
+
+	// 1. what the outlined instances cover, in the stencil of the target: the scene drawn once more with the others hidden,
+	// no colour written, every fragment that is drawn (an alpha tested cut-out is not) marking its pixel; the materials that
+	// blend by their alpha are alpha tested for it (swapped as for the wireframe)
+	std::vector<NL3D::UInstance> hidden;
+	struct SSwapped
+	{
+		NL3D::CMeshBaseInstance *Mesh;
+		SInstance *Entry;
+		bool Opaque;
+		bool Transparent;
+	};
+	std::vector<SSwapped> swapped;
+	for (std::map<uint32, SInstance>::iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
+	{
+		if (it->second.Hidden || it->second.Instance.empty())
+			continue;
+		if (outlined.count(it->first))
+		{
+			if (NL3D::CMeshBaseInstance *mesh = dynamic_cast<NL3D::CMeshBaseInstance *>(it->second.Instance.getObjectPtr()))
+			{
+				updateCoverageMaterials(it->second, mesh->Materials);
+				const SSwapped entry = { mesh, &it->second, mesh->isOpaque() != 0, mesh->isTransparent() != 0 };
+				mesh->Materials.swap(it->second.Coverage);
+				mesh->setOpacity(true);
+				mesh->setTransparency(false);
+				swapped.push_back(entry);
+			}
+			continue;
+		}
+		it->second.Instance.hide();
+		hidden.push_back(it->second.Instance);
+	}
+	driver->setColorMask(false, false, false, false);
+	driver->enableStencilTest(true);
+	driver->stencilFunc(NL3D::IDriver::always, 1, 0xff);
+	driver->stencilOp(NL3D::IDriver::keep, NL3D::IDriver::replace, NL3D::IDriver::replace);
+	m_Scene->render();
+	for (const SSwapped &entry : swapped)
+	{
+		entry.Mesh->Materials.swap(entry.Entry->Coverage);
+		entry.Mesh->setOpacity(entry.Opaque);
+		entry.Mesh->setTransparency(entry.Transparent);
+	}
+	for (NL3D::UInstance &instance : hidden)
+		instance.show();
+	driver->setColorMask(true, true, true, true);
+
+	// 2. the mask: white where the stencil was marked, transparent black elsewhere
+	driver->stencilFunc(NL3D::IDriver::equal, 1, 0xff);
+	driver->stencilOp(NL3D::IDriver::keep, NL3D::IDriver::keep, NL3D::IDriver::keep);
+	const float none[3][2] = { { 0.f, 0.f }, { 0.f, 0.f }, { 0.f, 0.f } };
+	driver->setupViewport(NL3D::CViewport());
+	drawMaskQuad(m_MaskMaterial, none);
+	driver->enableStencilTest(false);
+
+	// 3. over the frame, the ring: where the mask is set at one of the offsets around the pixel and not at the pixel itself
+	driver->setRenderTarget(nullptr);
+	driver->setupViewport(NL3D::CViewport());
+	driver->setupScissor(NL3D::CScissor());
+	if (m_RingMaterial.getTexture(0) != mask)
+	{
+		for (uint8 stage = 0; stage < 4; ++stage)
+			m_RingMaterial.setTexture(stage, mask);
+	}
+	std::vector<NLMISC::CVector2f> ring;
+	outlineOffsets(ring);
+	const float thickness = outlineThickness();
+	for (size_t first = 0; first < ring.size(); first += 3)
+	{
+		float offsets[3][2];
+		for (size_t k = 0; k < 3; ++k)
+		{
+			const NLMISC::CVector2f &offset = ring[std::min(first + k, ring.size() - 1)];
+			offsets[k][0] = offset.x * thickness;
+			offsets[k][1] = offset.y * thickness;
+		}
+		drawMaskQuad(m_RingMaterial, offsets);
+	}
+	targets.recycleRenderTarget(target);
+	return (uint)outlined.size();
 }
 
 void CViewportCore::gridLayout(float &step, NLMISC::CVector &centre, float &halfExtent, uint &lines) const

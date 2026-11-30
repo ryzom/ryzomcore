@@ -141,8 +141,10 @@ void CSceneBinding::setDocument(IEditorDocument *document)
 		if (m_Document->materials())
 			disconnect(m_Document->materials(), nullptr, this, nullptr);
 	}
+	// what was hidden or outlined was of the other model
+	if (document != m_Document)
+		m_OutlinedNodes.clear();
 	m_Document = document;
-	// what was hidden was of the other model
 	m_HiddenNodes.clear();
 	if (document)
 	{
@@ -181,6 +183,7 @@ void CSceneBinding::unload()
 	m_Built.clear();
 	m_BuiltLightmap.clear();
 	m_Core->clear();
+	updateOutline();
 }
 
 void CSceneBinding::load()
@@ -201,7 +204,11 @@ void CSceneBinding::load()
 		addNode(node);
 	// a new model: the three-quarter view on all of it
 	m_Core->resetView();
+	// the sizes of its textures read again, the Textures switch as it is now
+	m_TextureModes.clear();
+	m_ShownTextures = m_Core->options().Textures;
 	refreshMaterials();
+	updateOutline();
 	const bool animated = hasAnimation();
 	if (playing && animated)
 	{
@@ -250,6 +257,8 @@ void CSceneBinding::setNodeVisible(quint32 node, bool visible)
 	else
 		m_HiddenNodes.insert(node);
 	applyVisibility(node);
+	// a hidden node has no outline
+	updateOutline();
 }
 
 bool CSceneBinding::isNodeVisible(quint32 node) const
@@ -293,6 +302,8 @@ bool CSceneBinding::setLightmappedShape(quint32 node, const NLMISC::CSmartPtr<NL
 	if (shape)
 		entry.LightmappedInstance = m_Core->addInstance(shape, entry.Matrix);
 	applyVisibility(node);
+	// the outline goes around the instance shown now
+	updateOutline();
 	QVector<TMaterialId> touched;
 	for (TMaterialId id : entry.Materials)
 	{
@@ -364,7 +375,7 @@ bool CSceneBinding::lightmappedMaterial(const SNodeInstance &node, uint index, T
 			m_BuiltLightmap[id] = built;
 		}
 	}
-	shown = withTextureSet(m_BuiltLightmap[id]);
+	shown = shownMaterial(m_BuiltLightmap[id]);
 	if (shown.getShader() != NL3D::CMaterial::LightMap)
 		return true;
 	if (!shown.getTexture(0))
@@ -421,6 +432,41 @@ NL3D::CMeshBaseInstance *CSceneBinding::meshInstance(uint32 instance) const
 	return dynamic_cast<NL3D::CMeshBaseInstance *>(handle.getObjectPtr());
 }
 
+NL3D::CMaterial CSceneBinding::shownMaterial(const NL3D::CMaterial &material)
+{
+	NL3D::CMaterial shown = withTextureSet(material);
+	m_TextureModes.apply(shown, m_ShownTextures);
+	return shown;
+}
+
+void CSceneBinding::applyTextureMode()
+{
+	m_ShownTextures = m_Core->options().Textures;
+	// a flash holds the materials it tints as they were shown: they are shown again as the switch makes them
+	stopFlash();
+	stopNodeFlash();
+	for (QMap<TMaterialId, NL3D::CMaterial>::const_iterator it = m_Built.constBegin(); it != m_Built.constEnd(); ++it)
+		assign(it.key(), it.value());
+}
+
+void CSceneBinding::setOutlinedNodes(const QVector<quint32> &nodes)
+{
+	m_OutlinedNodes = nodes;
+	updateOutline();
+}
+
+void CSceneBinding::updateOutline()
+{
+	std::vector<uint32> instances;
+	for (quint32 node : m_OutlinedNodes)
+	{
+		std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.find(node);
+		if (it != m_Nodes.end() && !m_HiddenNodes.count(node))
+			instances.push_back(it->second.shown());
+	}
+	m_Core->setOutlinedInstances(instances);
+}
+
 NL3D::CMaterial CSceneBinding::withTextureSet(const NL3D::CMaterial &material) const
 {
 	// as CMeshBaseInstance::selectTextureSet does with the shape's materials
@@ -452,7 +498,7 @@ void CSceneBinding::assign(TMaterialId id, const NL3D::CMaterial &material)
 	}
 	if (places.isEmpty())
 		return;
-	const NL3D::CMaterial shown = withTextureSet(material);
+	const NL3D::CMaterial shown = shownMaterial(material);
 	for (const QPair<uint32, uint> &place : places)
 	{
 		NL3D::CMeshBaseInstance *instance = meshInstance(place.first);
@@ -585,6 +631,8 @@ void CSceneBinding::onNodesRebuilt(const QVector<quint32> &rebuilt)
 	}
 	if (m_Playing || !m_Animations.empty())
 		setupAnimations();
+	// the nodes built again show other instances
+	updateOutline();
 }
 
 TMaterialId CSceneBinding::pick(int x, int y)
@@ -717,11 +765,14 @@ bool CSceneBinding::drawPickFrame(NLMISC::CBitmap &frame, std::vector<SPickCode>
 		// the pick colours are opaque: a mesh whose materials all blend is drawn in the opaque pass too
 		updatePasses(instance);
 	}
-	// the view of the drawing as the user sees it, on black, without the grid
+	// the view of the drawing as the user sees it, on black, without the grid, the edges of the wireframe and the outline:
+	// the faces are picked in every display mode
 	const SViewportOptions options = m_Core->options();
 	SViewportOptions flat = options;
 	flat.Background = NLMISC::CRGBA::Black;
 	flat.Grid = false;
+	flat.Surface = SurfaceShaded;
+	flat.Outline = false;
 	m_Core->setOptions(flat);
 	const bool drawn = m_Core->render(false);
 	if (drawn)
@@ -896,6 +947,9 @@ void CSceneBinding::setTextureSet(uint index)
 
 void CSceneBinding::beforeFrame()
 {
+	// the Textures switch changed since the materials were shown (the window, the endpoint)
+	if (m_Core->options().Textures != m_ShownTextures)
+		applyTextureMode();
 	if (m_Flash != 0)
 	{
 		const qint64 elapsed = m_FlashClock.elapsed();
