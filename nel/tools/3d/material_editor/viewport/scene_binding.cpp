@@ -101,7 +101,8 @@ void updatePasses(NL3D::CMeshBaseInstance *instance)
 }
 
 /// The texture of the first stage of a LightMap material that has none: white, so that the lightmaps
-/// show as they are (the Direct3D driver cannot draw a LightMap material without one).
+/// show as they are. The Direct3D driver stops on a LightMap material without one (CDriverD3D::setShaderTexture
+/// reads the texture before it looks whether there is one), and the OpenGL 3 driver draws it black.
 NL3D::ITexture *whiteLightmapBase()
 {
 	uint8 *pixel = new uint8[4];
