@@ -43,9 +43,10 @@
       "C:\\2026q4_external_v143_x64\\gles\\bin",
       "C:\\2026q4_external_v143_x64\\lua\\bin",
       "C:\\2026q4_external_v143_x64\\mariadb-connector-c\\bin",
+      "C:\\2026q4_external_v143_x64\\qt6\\bin",
       "C:\\2026q4_external_v143_x64\\qt5\\bin"
     ],
-    "QtPluginBin": "C:\\2026q4_external_v143_x64\\qt5\\plugins",
+    "QtPluginBin": "C:\\2026q4_external_v143_x64\\qt6\\plugins",
     "Client": "build_win32/client_dev",
     "Server": "build_win32/server_dev",
     "Tools": "build_win32/tools"

@@ -387,8 +387,8 @@ QString CMemoryEditTarget::readOnlyReason() const
 	if (!material->ReadOnlyReason.isEmpty())
 		return material->ReadOnlyReason;
 	if (material->Params.Kind == NLMTL::MaterialOther)
-		return QStringLiteral("A Standard material: the editor edits NeL materials. Convert it to a NeL Material in the modelling program (Convert to "
-		                      "NeL Material comes with the structural edits).");
+		return QStringLiteral("A Standard material: the editor edits NeL Materials. Make it a NeL Material in 3ds Max "
+		                      "to edit it here.");
 	return material->ReadOnlyReason;
 }
 
@@ -421,7 +421,7 @@ bool CMemoryEditTarget::canChangeTexture(uint slot, STextureChange::TKind kind, 
 	case STextureChange::SetKind:
 		if (!m_Document->m_KindChangeable)
 		{
-			reason = QStringLiteral("This file's texmaps cannot be converted between Bitmap and Multi Bitmap yet (a structural edit).");
+			reason = QStringLiteral("The editor does not change a Bitmap into a Multi Bitmap in this file: change it in 3ds Max.");
 			return false;
 		}
 		if (texture.Kind != NLMTL::TexMapBitmap && texture.Kind != NLMTL::TexMapMultiBitmap)
@@ -641,7 +641,7 @@ bool CMemoryMaterialList::canEditStructure(TMaterialId multi, QString &reason) c
 	Q_UNUSED(multi);
 	if (!m_Document->m_StructureEditable)
 	{
-		reason = QStringLiteral("Adding, removing and switching sub-materials comes with the structural edits.");
+		reason = QStringLiteral("The editor does not add, remove or switch sub-materials: change them in 3ds Max.");
 		return false;
 	}
 	return true;
@@ -1296,7 +1296,7 @@ std::vector<SPreviewNode> CMemoryDocument::previewNodes() const
 
 CMemorySession::CMemorySession(QObject *parent)
     : IDocumentSession(parent)
-    , m_NoLoader(QStringLiteral("This build of the editor has no model loader yet: models cannot be opened."))
+    , m_NoLoader(QStringLiteral("This build of the editor cannot open models."))
 {
 }
 

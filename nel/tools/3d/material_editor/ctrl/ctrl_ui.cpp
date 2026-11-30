@@ -1446,8 +1446,14 @@ void methodTextureDialog(CEditorCtrl &ctrl, CCtrlCall &call)
 			f.set("broken", true);
 		if (!source.data(NLMTLUI::CTextureListModel::LoadedRole).toBool())
 			f.set("thumbnail", "not made yet");
+		else if (!source.data(NLMTLUI::CTextureListModel::BrokenRole).toBool())
+		{
+			f.set("alpha", source.data(NLMTLUI::CTextureListModel::HasAlphaRole).toBool());
+			f.set("color", source.data(NLMTLUI::CTextureListModel::HasColorRole).toBool());
+		}
 		files.push(f);
 	}
+	r.set("split_channels", dialog->splitChannels());
 	r.set("files", files);
 	r.set("file_count", (sint32)proxy->rowCount());
 	r.set("listed", (sint32)model->rowCount());
@@ -1521,6 +1527,13 @@ void methodTextureDialogDo(CEditorCtrl &ctrl, CCtrlCall &call)
 	{
 		typeSteps(*job, dialog->filterEdit(), argText(call, "text"), true, false);
 	}
+	else if (action == "split_channels")
+	{
+		// a click on the switch when it is not as asked (without checked, a click)
+		QCheckBox *box = dialog->splitChannelsCheck();
+		if (argBool(call, "checked", !box->isChecked()) != box->isChecked())
+			job = clickJob(ctrl, box, box->rect().center(), Qt::LeftButton, Qt::NoModifier, false);
+	}
 	else if (action == "accept" || action == "cancel")
 	{
 		QPushButton *button = action == "accept" ? dialog->selectButton() : dialog->cancelButton();
@@ -1541,6 +1554,7 @@ void methodTextureDialogDo(CEditorCtrl &ctrl, CCtrlCall &call)
 			const QModelIndex current = guarded->browser()->currentIndex();
 			r.set("selected", current.isValid() ? toJson(current.data(Qt::DisplayRole).toString()) : CJsonValue());
 			r.set("directory", toJson(relativeToGraphics(*c, guarded->currentDirectory())));
+			r.set("split_channels", guarded->splitChannels());
 		}
 		j.Result = r;
 	};
@@ -1703,12 +1717,15 @@ void registerUiMethods(CEditorCtrl &ctrl)
 	    "The Select Texture dialog that is open: its groups (the projects of the build workspace, the one that exports the model first; the texture search paths "
 	    "of nel.cfg), its folders by row with their group, their marks (map, uncompressed, panoply, water, missing) and whether the filter of the folders hides "
 	    "them (the row of the free browse entry marked), what it says about the folders (notes; the number of workspace entries not understood), the folder "
-	    "shown, the filters, the files of the grid (broken ones marked), the selected file, and whether Select is enabled.",
+	    "shown, the filters, whether Split RGB and Alpha is on (split_channels), the files of the grid (broken ones marked; once a thumbnail is made, whether "
+	    "the file has an alpha channel and color channels: a grey picture is read as an alpha texture without color), the selected file, and whether Select is "
+	    "enabled.",
 	    CSchema().integer("max", "The most files listed, 1 to 5000 (500 by default).", 1, 5000), looking, [c](CCtrlCall &call) { methodTextureDialog(*c, call); });
 	addMethod(ctrl, "ui.texture_dialog_do", "Acts in the Select Texture dialog as a user does: folder (a click on a row of the folder list, its group opened), folder_filter (typed into the filter of "
 	                                        "the folders), refresh (Refresh: the folders read again), file (a click on a file of the grid), open_file (a double click: "
-	                                        "select and close), filter (typed into the filter of the file names), accept (Select), cancel (Cancel). Privileged.",
-	    CSchema().choice("action", "folder|folder_filter|refresh|file|open_file|filter|accept|cancel", "What to do.", true).integer("row", "The row of the folder list, from 0 (ui.texture_dialog lists them).", 0, 10000).str("file", "The file of the grid by its name.", false, 256).str("text", "The filter.", false, 256), input, [c](CCtrlCall &call) { methodTextureDialogDo(*c, call); }, pollInputStep, cancelInputStep);
+	                                        "select and close), filter (typed into the filter of the file names), split_channels (a click on Split RGB and Alpha when it "
+	                                        "is not as checked says; without checked, a click), accept (Select), cancel (Cancel). Privileged.",
+	    CSchema().choice("action", "folder|folder_filter|refresh|file|open_file|filter|split_channels|accept|cancel", "What to do.", true).integer("row", "The row of the folder list, from 0 (ui.texture_dialog lists them).", 0, 10000).str("file", "The file of the grid by its name.", false, 256).str("text", "The filter.", false, 256).boolean("checked", "For split_channels: the color and the alpha side by side (true) or the textures with their alpha (false)."), input, [c](CCtrlCall &call) { methodTextureDialogDo(*c, call); }, pollInputStep, cancelInputStep);
 	addMethod(ctrl, "ui.color_dialog",
 	    "The Color Selector that is open: the swatch it edits, its color and the one it opened with ([r, g, b] 0 to 255), and the values of its six spinners.",
 	    CSchema(), looking, [c](CCtrlCall &call) { methodColorDialog(*c, call); });

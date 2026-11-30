@@ -137,7 +137,7 @@ void readEntryExtras(const CJsonValue *extras, const std::string &at, const std:
 		e.HasBuilt = true;
 		if (!flags->isInt())
 		{
-			e.BuiltError = "nel_flags is not an integer, so the loader would not verify the material";
+			e.BuiltError = "nel_flags is not an integer, so the export cannot check the material";
 			e.Errors.push_back(at + ": " + e.BuiltError + ": write the flags of the material as an integer");
 		}
 		else
@@ -148,7 +148,7 @@ void readEntryExtras(const CJsonValue *extras, const std::string &at, const std:
 			{
 				e.BuiltError = builtErr;
 				e.Built = nullptr;
-				e.Errors.push_back(at + ": the built nel_* keys do not decode (" + builtErr + "), and " + stops
+				e.Errors.push_back(at + ": the nel_* keys do not decode (" + builtErr + "), and " + stops
 				    + ": repair the keys, or remove them to keep only the " + NLMTL::ScriptJsonKey + " object");
 			}
 		}
@@ -255,7 +255,7 @@ void parseSidecarText(const std::string &text, const std::string &where, SSideca
 	content.Exists = true;
 	if (text.size() >= 3 && (uint8)text[0] == 0xef && (uint8)text[1] == 0xbb && (uint8)text[2] == 0xbf)
 	{
-		content.Errors.push_back(where + " starts with a UTF-8 byte order mark, which the shape process's loader does not read: save it as UTF-8 without one");
+		content.Errors.push_back(where + " starts with a UTF-8 byte order mark, which the export does not read: save it as UTF-8 without one");
 		return;
 	}
 	CJsonValue root;
@@ -278,7 +278,7 @@ void parseSidecarText(const std::string &text, const std::string &where, SSideca
 		return;
 	if (!mats->isArray())
 	{
-		content.Errors.push_back(where + " has a \"materials\" member that is not an array: a sidecar is a glTF whose materials array holds the entries");
+		content.Errors.push_back(where + " has a \"materials\" member that is not an array: repair it, or move it away to start the materials again");
 		return;
 	}
 
@@ -300,7 +300,7 @@ void parseSidecarText(const std::string &text, const std::string &where, SSideca
 		const std::string at = entryWhere(where, (uint)i, e.Name);
 		if (e.Name.empty())
 		{
-			content.Warnings.push_back(at + " has no name: the loader binds by name and ignores it; it is kept as it is");
+			content.Warnings.push_back(at + " has no name, so the export ignores it (it finds an entry by its name); it is kept as it is");
 			content.Entries.push_back(e);
 			continue;
 		}
@@ -309,10 +309,10 @@ void parseSidecarText(const std::string &text, const std::string &where, SSideca
 		if (seen != namesByLower.end())
 		{
 			if (seen->second == e.Name)
-				content.Errors.push_back(at + ": the name is used by an earlier entry, which the loader refuses: remove one of them");
+				content.Errors.push_back(at + ": the name is used by an earlier entry, which the export refuses: remove one of them");
 			else
 				content.Errors.push_back(at + ": the name differs only by letter case from the earlier entry '" + seen->second
-				    + "', which the loader refuses as ambiguous: remove or rename one of them");
+				    + "', which the export refuses as ambiguous: remove or rename one of them");
 		}
 		else
 		{
@@ -326,9 +326,9 @@ void parseSidecarText(const std::string &text, const std::string &where, SSideca
 			content.Entries.push_back(e);
 			continue;
 		}
-		readEntryExtras(extras, at, "the shape process's loader stops on them", e);
+		readEntryExtras(extras, at, "the export stops on them", e);
 		if (!e.HasScript && !e.HasBuilt)
-			e.Warnings.push_back(at + " has no nel_* extras: the loader ignores it, and the material is converted from the model");
+			e.Warnings.push_back(at + " has no nel_* extras, so the export ignores it and converts the material from the model");
 		content.Entries.push_back(e);
 	}
 }
@@ -363,7 +363,7 @@ void parseModelMaterials(const CJsonValue &root, const std::string &where, SSide
 		// extras of another type than an object are another tool's: no NeL data
 		const CJsonValue *extras = m->get("extras");
 		if (extras && extras->isObject())
-			readEntryExtras(extras, entryWhere(where, (uint)i, e.Name), "the shape process stops on them", e);
+			readEntryExtras(extras, entryWhere(where, (uint)i, e.Name), "the export stops on them", e);
 		content.Entries.push_back(e);
 	}
 }
@@ -468,16 +468,16 @@ bool writeSidecarText(const std::vector<SSidecarMaterial> &materials, const std:
 		const SSidecarMaterial &material = materials[i];
 		if (material.Name.empty())
 		{
-			error = toString("Material %u has no name: a sidecar entry is bound by name", (uint)i);
+			error = toString("Material %u has no name, and the sidecar finds a material by its name: name the material", (uint)i);
 			return false;
 		}
 		const std::string lower = NLMISC::toLowerAscii(material.Name);
 		if (names.find(lower) != names.end())
 		{
 			error = names[lower] == material.Name
-			    ? "Two materials are named '" + material.Name + "': a sidecar entry is bound by its name, which the loader refuses twice"
+			    ? "Two materials are named '" + material.Name + "', and the sidecar finds a material by its name: rename one of them"
 			    : "The materials '" + names[lower] + "' and '" + material.Name
-			        + "' have names that differ only by letter case, which the loader refuses in a sidecar as ambiguous";
+			        + "' have names that differ only by letter case, which the export refuses in a sidecar as ambiguous: rename one of them";
 			return false;
 		}
 		names[lower] = material.Name;
@@ -554,7 +554,7 @@ bool writeSidecarText(const std::vector<SSidecarMaterial> &materials, const std:
 		{
 			error = "The sidecar entry '" + name->asString() + "', which matches no material of the model and is kept as it is, and the material '"
 			    + other->second + "' have names that " + (other->second == name->asString() ? "are the same" : "differ only by letter case")
-			    + ", which the loader refuses in a sidecar as ambiguous: remove or rename the entry in the sidecar";
+			    + ", which the export refuses in a sidecar as ambiguous: remove or rename the entry in the sidecar";
 			return false;
 		}
 		names[lower] = name->asString();

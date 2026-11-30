@@ -3,7 +3,7 @@
 # Useful for locating all dynamic libraries
 # Standard library only: dump_wine.py imports it as a plain module to probe the externals of a Wine prefix
 
-import os
+import os, re
 
 def FilterExternalDirs(libs, prefixPaths):
 	filterMap = {
@@ -27,10 +27,12 @@ def FilterExternalDirs(libs, prefixPaths):
 		"openal": "include/AL/al.h",
 		"openssl": "include/openssl/opensslconf.h",
 		"protobuf": "include/google/protobuf/message.h",
+		# a file that only that one of the four Qt folders has: the shared builds have their libraries in bin,
+		# the static builds the import source or the dependencies of their static Windows plugins
 		"qt5": "bin/Qt5Core.dll",
 		"qt5_static": "lib/cmake/Qt5Widgets/Qt5Widgets_QWindowsVistaStylePlugin_Import.cpp",
 		"qt6": "bin/Qt6Core.dll",
-		"qt6_static": "lib/cmake/Qt6Widgets/Qt6WidgetsPlugins.cmake",
+		"qt6_static": "lib/cmake/Qt6Gui/Qt6QWindowsIntegrationPluginDependencies.cmake",
 		"squish": "include/squish.h",
 		"vorbis": "include/vorbis/codec.h",
 		"zlib": "include/zlib.h"
@@ -44,6 +46,62 @@ def FilterExternalDirs(libs, prefixPaths):
 					res += [ dir ]
 					break
 	return res
+
+# The Qt of a target: the folder of the first Qt of the order (the names of filterMap: qt6, qt5, ...) that the
+# prefix paths have, and that name; (None, None) when they have none of them
+def FindQtDir(order, prefixPaths):
+	for qt in order:
+		found = FilterExternalDirs([ qt ], prefixPaths)
+		if len(found):
+			return found[0], qt
+	return None, None
+
+# The Qt folder of prefix paths, and a description: the first that is one of the Qt folders of filterMap
+def PrefixQt(prefixPaths):
+	for dir in prefixPaths:
+		for name in [ "qt6", "qt6_static", "qt5", "qt5_static" ]:
+			if len(FilterExternalDirs([ name ], [ dir ])):
+				return dir, "Qt " + name[2] + " from " + dir
+	return None, "no Qt"
+
+# The Qt a configured build tree has, from its cache: the Qt6Core_DIR or Qt5Core_DIR of the one of WITH_QT6 and
+# WITH_QT5 that is on, and a description; that folder is None for a tree without Qt, one whose Qt was not found, or one
+# with both on. None for a tree that is not configured.
+def TreeQt(buildDir):
+	cachePath = os.path.join(buildDir, "CMakeCache.txt")
+	if not os.path.isfile(cachePath):
+		return None
+	values = {}
+	fi = open(cachePath, "r", errors="replace")
+	for line in fi:
+		m = re.match(r"^([A-Za-z0-9_]+):[A-Za-z]+=(.*)$", line.strip())
+		if m:
+			values[m.group(1)] = m.group(2)
+	fi.close()
+	on = [ major for major in [ "6", "5" ] if values.get("WITH_QT" + major, "OFF").upper() == "ON" ]
+	if not on:
+		return None, "no Qt"
+	if len(on) > 1:
+		return None, "Qt 6 and Qt 5 together"
+	core = values.get("Qt" + on[0] + "Core_DIR", "")
+	if not core or core.endswith("-NOTFOUND"):
+		return None, "Qt " + on[0] + ", which it did not find"
+	# the Qt folder, where the package folder is the usual lib/cmake/Qt<N>Core of it
+	shown = core
+	if os.path.basename(SamePath(core)) == os.path.normcase("Qt" + on[0] + "Core"):
+		shown = os.path.normpath(os.path.join(core, "..", "..", ".."))
+	return core, "Qt " + on[0] + " from " + shown
+
+# A path spelled one way: absolute, separators, no trailing one, no . and .. components, and the case of the system
+def SamePath(path):
+	return os.path.normcase(os.path.normpath(os.path.abspath(path)))
+
+# Whether the Qt of a tree (the Qt6Core_DIR or Qt5Core_DIR of its cache, from TreeQt) is the Qt folder that a
+# configuration gives it (from PrefixQt): both none, or that package folder in that Qt folder
+def SameQt(treeCoreDir, qtDir):
+	if not treeCoreDir or not qtDir:
+		return not treeCoreDir and not qtDir
+	return SamePath(treeCoreDir).startswith(SamePath(qtDir).rstrip(os.sep) + os.sep)
 
 def FindQtPluginPath(prefixPaths):
 	for dir in prefixPaths:
@@ -86,7 +144,7 @@ def FindPrefixPaths(externalDir):
 		"bin/Qt5Core.dll",
 		"lib/cmake/Qt5Widgets/Qt5Widgets_QWindowsVistaStylePlugin_Import.cpp",
 		"bin/Qt6Core.dll",
-		"lib/cmake/Qt6Widgets/Qt6WidgetsPlugins.cmake",
+		"lib/cmake/Qt6Gui/Qt6QWindowsIntegrationPluginDependencies.cmake",
 		"include/squish.h",
 		"include/vorbis/codec.h",
 		"include/zlib.h"

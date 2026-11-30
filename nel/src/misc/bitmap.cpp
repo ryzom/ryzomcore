@@ -112,8 +112,10 @@ uint8 CBitmap::load(NLMISC::IStream &f, uint mipMapSkip)
 /*-------------------------------------------------------------------*\
 								loadUntrusted
 \*-------------------------------------------------------------------*/
-bool CBitmap::loadUntrusted(NLMISC::IStream &f, uint32 maxSize, uint mipMapSkip)
+bool CBitmap::loadUntrusted(NLMISC::IStream &f, uint32 maxSize, uint mipMapSkip, uint8 *loadedDepth)
 {
+	if (loadedDepth)
+		*loadedDepth = 0;
 	uint8 depth = 0;
 	try
 	{
@@ -143,6 +145,8 @@ bool CBitmap::loadUntrusted(NLMISC::IStream &f, uint32 maxSize, uint mipMapSkip)
 		return false;
 	}
 
+	if (loadedDepth)
+		*loadedDepth = depth;
 	return true;
 }
 

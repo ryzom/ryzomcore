@@ -520,7 +520,51 @@ void nodesInTheView(TViewportDriver driver)
 #endif
 }
 
+/// A shape whose LOD distance is shorter than the distance of the camera is drawn all the same: the scene
+/// would skip it (the LOD distance of its node, the last level of a multi LOD mesh), the view shows the whole
+/// scene
+void farShapesAreDrawn(TViewportDriver driver)
+{
+#ifdef NL_OS_WINDOWS
+	CSceneFixture f(driver);
+	SCENE_OR_SKIP(f);
+	const TMaterialId id = f.Document.addMaterial(flatMaterial("flat", CColorF(1.f, 0.1f, 0.f)));
+	NL3D::CMesh *mesh = buildSphereMesh(0.5f, 24, 12, testObjectMaterial());
+	mesh->setDistMax(0.25f);
+	NLMISC::CMatrix matrix;
+	matrix.identity();
+	f.Document.addNode("far_ball", mesh, matrix, std::vector<TMaterialId>(1, id));
+	f.Binding.setDocument(&f.Document);
+	f.Core.frameAll();
+	ASSERT_GT((f.Core.navigation().getViewMatrix().getPos() - matrix.getPos()).norm(), 0.25f) << "the camera is beyond the LOD distance";
+	NLMISC::CBitmap frame;
+	ASSERT_TRUE(f.frame(frame));
+	savePicture(frame, QString("scene_far_shape_%1.png").arg(viewportDriverName(driver)));
+	const NLMISC::CRGBA centre = frame.getPixelColor(s_Size / 2, s_Size / 2);
+	EXPECT_GT(centre.R, 230) << "the ball beyond its LOD distance is not drawn";
+	EXPECT_LT(centre.G, 50);
+#else
+	(void)driver;
+	GTEST_SKIP() << "the hidden native window of this test is made for Windows only";
+#endif
+}
+
 } // namespace
+
+TEST(CUTMtledScene, farShapesAreDrawnOpenGl)
+{
+	farShapesAreDrawn(ViewportOpenGl);
+}
+
+TEST(CUTMtledScene, farShapesAreDrawnOpenGl3)
+{
+	farShapesAreDrawn(ViewportOpenGl3);
+}
+
+TEST(CUTMtledScene, farShapesAreDrawnDirect3d)
+{
+	farShapesAreDrawn(ViewportDirect3d);
+}
 
 TEST(CUTMtledScene, materialChangeChangesTheImageOpenGl)
 {

@@ -26,6 +26,7 @@ add_test_executable(nl_material_editor_doc_test
   ut_mtled_doc_sidecar.test.cpp
   ut_mtled_doc_user_folders.test.cpp
   ut_mtled_doc_workspace.test.cpp
+  ut_mtled_doc_zones.test.cpp
 )
 target_link_libraries(nl_material_editor_doc_test
   PRIVATE
@@ -67,6 +68,11 @@ ENDIF()
 IF(TARGET pipeline_max_export_shape)
   add_dependencies(nl_material_editor_doc_test pipeline_max_export_shape)
   target_compile_definitions(nl_material_editor_doc_test PRIVATE MTLED_SHAPE_EXPORT_EXE="$<TARGET_FILE:pipeline_max_export_shape>")
+ENDIF()
+# The zone tests compare the zones of a document with the zone exporter's files
+IF(TARGET pipeline_max_export_zone)
+  add_dependencies(nl_material_editor_doc_test pipeline_max_export_zone)
+  target_compile_definitions(nl_material_editor_doc_test PRIVATE MTLED_ZONE_EXPORT_EXE="$<TARGET_FILE:pipeline_max_export_zone>")
 ENDIF()
 IF(TARGET mesh_utils)
   target_compile_definitions(nl_material_editor_doc_test PRIVATE NL_MTLED_WITH_ASSIMP)

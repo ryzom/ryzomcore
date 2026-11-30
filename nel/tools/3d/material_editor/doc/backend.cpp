@@ -203,7 +203,7 @@ std::unique_ptr<IBackend> createBackend(const QString &path, QString *error)
 	if (!modelFileKind(path, kind))
 	{
 		if (error)
-			*error = QString("'%1' is not a model file: the editor opens .max files and the formats assimp reads.").arg(path);
+			*error = QString("'%1' is not a model file: the editor opens .max files and models such as glTF, FBX or OBJ.").arg(path);
 		return std::unique_ptr<IBackend>();
 	}
 	if (kind == DocumentMax)
@@ -212,7 +212,7 @@ std::unique_ptr<IBackend> createBackend(const QString &path, QString *error)
 		return std::unique_ptr<IBackend>(new CMaxBackend());
 #else
 		if (error)
-			*error = "This build of the editor reads no .max files (the .max library was not built).";
+			*error = "This build of the editor does not open .max files.";
 		return std::unique_ptr<IBackend>();
 #endif
 	}
@@ -220,7 +220,7 @@ std::unique_ptr<IBackend> createBackend(const QString &path, QString *error)
 	return std::unique_ptr<IBackend>(new CAssimpBackend());
 #else
 	if (error)
-		*error = "This build of the editor has no assimp importer.";
+		*error = "This build of the editor opens .max files only.";
 	return std::unique_ptr<IBackend>();
 #endif
 }

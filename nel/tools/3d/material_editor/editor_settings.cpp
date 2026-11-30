@@ -398,6 +398,16 @@ void CEditorSettings::setTextureDialogGroup(const QString &group)
 	m_Store->setValue("textureDialog/group", group);
 }
 
+bool CEditorSettings::textureDialogSplitChannels() const
+{
+	return switchValue(m_Store, "textureDialog/splitChannels", false, m_Problems);
+}
+
+void CEditorSettings::setTextureDialogSplitChannels(bool split)
+{
+	m_Store->setValue("textureDialog/splitChannels", split);
+}
+
 bool CEditorSettings::highlightSelection() const
 {
 	return m_Store->value("view/highlightSelection", true).toBool();

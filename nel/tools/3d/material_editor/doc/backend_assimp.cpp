@@ -311,11 +311,11 @@ SBackendCapabilities CAssimpBackend::capabilities() const
 	c.CanRename = false;
 	c.RenameUnavailable = "A material of a model file is bound to its sidecar entry by its name: rename it in the source file.";
 	c.CanEditSubMaterials = false;
-	c.SubMaterialsUnavailable = "A model file read through assimp has no Multi/Sub-Object materials: each of its materials is one material here.";
+	c.SubMaterialsUnavailable = "A model file (glTF, FBX, OBJ, ...) has no Multi/Sub-Object materials: each of its materials is one material here.";
 	c.CanAddMaterial = false;
 	c.AddMaterialUnavailable = "A sidecar entry belongs to a material of the model: add the material in the source file.";
 	c.CanConvertStandard = false;
-	c.ConvertStandardUnavailable = "The materials of a model file read through assimp are NeL Materials already.";
+	c.ConvertStandardUnavailable = "The materials of a model file are NeL Materials here already.";
 	// a glTF in itself or in its sidecar: metadataStorage says per model
 	c.CanChooseStorage = true;
 	return c;
@@ -436,9 +436,9 @@ std::unique_ptr<ILightmapSceneSource> CAssimpBackend::lightmapSceneSource(const 
 	{
 		reason = m_NelSource
 		    ? QString("This glTF of the .max converter carries no lightmap scene: its .max file has no lightmap receiver.")
-		    : QString("A model read through assimp carries no lightmap scene: nothing in it says which surfaces take lightmaps, from which UV set, or "
-		              "with which lights and groups (the lightmapper's receivers come from a .max file, or from the scene a glTF of the .max converter "
-		              "stores). Open the .max file for its lightmaps.");
+		    : QString("A model file carries no lightmap scene: nothing in it says which surfaces take lightmaps, from which UV set, or "
+		              "with which lights and groups. Lightmaps are shown for .max files and for the glTF files of the .max converter: "
+		              "open the .max file for its lightmaps.");
 		return std::unique_ptr<ILightmapSceneSource>();
 	}
 	std::unique_ptr<CConverterLightmapSource> source(new CConverterLightmapSource());
@@ -458,8 +458,8 @@ bool CAssimpBackend::canStoreIn(TStorage s, QString *reason) const
 		why = QString("Only a glTF model (.gltf, .glb) can hold its NeL data itself: '%1' keeps it in its sidecar '%2'.")
 		          .arg(fileNameOf(m_Path), fileNameOf(m_SidecarPath));
 	else if (s == StorageSidecar && m_NelSource)
-		why = "This glTF was written by the .max converter: the shape process builds it through its exact route, which reads the NeL "
-		      "data of the file itself and no sidecar.";
+		why = "This glTF was written by the .max converter: its export reads the NeL "
+		      "data in the file itself, never a sidecar.";
 	else if (s == StorageModelFile && !m_FileUnwritable.empty())
 		why = QString("The editor cannot write into the model file (%1): its NeL data stays in the sidecar.").arg(fromUtf8(m_FileUnwritable));
 	else if (s != m_Storage)
@@ -584,7 +584,7 @@ void CAssimpBackend::bindMaterial(const CMeshUtilsMaterial &info, NL3D::CMateria
 	if (sidecar && own && own->HasNelKeys)
 		bound.Problems.push_back(SProblem(SeverityInfo, ProblemLoad,
 		    "The material has NeL data both in the sidecar and in the model file: the sidecar's entry overrides the file's own data, as in "
-		    "the shape process."));
+		    "the export."));
 	if (entry && entry->HasScript && entry->ScriptReport.Errors.empty())
 	{
 		bound.Params = entry->ScriptParams;
@@ -598,8 +598,8 @@ void CAssimpBackend::bindMaterial(const CMeshUtilsMaterial &info, NL3D::CMateria
 		importFromBuiltMaterial(*entry->Built, info.Name, bound.Params, undetermined);
 		bound.Binding = BindingImported;
 		bound.Problems.push_back(SProblem(SeverityInfo, ProblemLoad,
-		    QString("Imported from the built keys of %1, which has no nel_material_script object: what the built material does not "
-		            "determine has the values of a new material. Saving an edit writes the full record.")
+		    QString("Read from the built material of %1, which has no NeL Material record (nel_material_script): what the built material does not "
+		            "tell has the values of a new material. Saving an edit writes the full record.")
 		        .arg(place)));
 		addLines(bound.Problems, SeverityInfo, undetermined);
 		addLines(bound.Problems, SeverityWarning, entry->Warnings);
@@ -633,13 +633,13 @@ void CAssimpBackend::bindMaterial(const CMeshUtilsMaterial &info, NL3D::CMateria
 		if (entry && entry->HasScript && entry->Built && buildForStorage(bound.Params, stored, ignored)
 		    && (materialBytes(stored) != materialBytes(*entry->Built) || entry->Built->getStainedGlassWindow() != bound.Params.bStainedGlassWindow))
 			bound.Problems.push_back(SProblem(SeverityWarning, ProblemLoad,
-			    QString("The built nel_* keys of %1 differ from what its nel_material_script object builds (it was changed outside the "
-			            "editor): the view shows what the script object builds, and saving an edit writes the built keys from it.")
+			    QString("The built material of %1 (its nel_* keys) differs from what its NeL Material record builds (it was changed outside the "
+			            "editor): the view shows what the record builds, and saving an edit writes the built material from it.")
 			        .arg(place)));
 		if (bound.Binding == BindingConverted && materialBytes(built) != materialBytes(material))
 			bound.Problems.push_back(SProblem(SeverityInfo, ProblemLoad,
-			    "The view shows the NeL Material made from the model's material. Until it is edited and saved, the shape process "
-			    "converts the model's material itself, which builds a different material."));
+			    "The view shows the NeL Material made from the model's material. Until it is edited and saved, the export "
+			    "converts the model's material itself, which gives a different material."));
 		material = built;
 		bound.Ok = true;
 	}
@@ -657,7 +657,7 @@ bool CAssimpBackend::nodePartUsable(std::string &problem) const
 	NLGLTF::CJsonValue json;
 	if (!json.parse(m_Sidecar.RootJson))
 	{
-		problem = "it does not parse again";
+		problem = "it cannot be read again";
 		return false;
 	}
 	NLPIPELINE::CToolLogger quiet;
@@ -705,7 +705,7 @@ bool CAssimpBackend::importModel(CMeshUtilsScene &scene, QString &error)
 	}
 	if (!imported)
 	{
-		error = QString("Assimp cannot read '%1': %2").arg(fromUtf8(m_Path), fromUtf8(scene.error()));
+		error = QString("'%1' cannot be read as a model: %2").arg(fromUtf8(m_Path), fromUtf8(scene.error()));
 		return false;
 	}
 	return true;
@@ -773,11 +773,11 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 		// Written by the .max converter: its own materials array holds the built materials, the exact
 		// route of the shape process reads them and no sidecar
 		result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad,
-		    "This glTF was written by the .max converter: the shape process builds it through its exact route, from the NeL data of the "
-		    "file. Edits are saved into the file."));
+		    "This glTF was written by the .max converter: its export reads the NeL data in the "
+		    "file itself. Edits are saved into the file."));
 		if (QFileInfo::exists(result.SidecarPath))
 			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
-			    QString("The sidecar '%1' is not used: the exact route of a glTF of the .max converter reads no sidecar.").arg(result.SidecarPath),
+			    QString("The sidecar '%1' is not used: the export of a glTF of the .max converter reads no sidecar.").arg(result.SidecarPath),
 			    "Move its content into the file, or remove it."));
 	}
 	else
@@ -803,7 +803,7 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 		// The editor does not own the nodes: they stay as they are when it saves
 		m_UseModelSidecar = false;
 		result.Messages.push_back(SProblem(SeverityError, ProblemLoad,
-		    QString("The shape process cannot use the sidecar: %1").arg(fromUtf8(nodeProblem)),
+		    QString("The export cannot use the sidecar: %1").arg(fromUtf8(nodeProblem)),
 		    "Repair the node part of the sidecar; the view shows the model without the properties of its nodes until then."));
 	}
 
@@ -865,7 +865,7 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 	if (m_Gltf && m_FileUnwritable.empty() && !m_UseModelExtras)
 		m_FileUnwritable = "its NeL data cannot be used";
 	else if (m_Gltf && m_FileUnwritable.empty() && !scene.modelFileUnpaired().empty())
-		m_FileUnwritable = "the scene assimp reads cannot be paired with the file: " + scene.modelFileUnpaired();
+		m_FileUnwritable = "the editor cannot match the meshes and materials it reads to the file: " + scene.modelFileUnpaired();
 
 	// Where the data is saved: where it is (both places: the sidecar, which wins), else the setting
 	{
@@ -933,7 +933,7 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 			node.setName(fromUtf8(mi.Name));
 			node.setBinding(BindingDuplicate);
 			QString firstName = first >= 0 && (size_t)first < m_Materials.size() ? fromUtf8(m_Materials[first].Name) : QString();
-			node.setReadOnlyReason(QString("Another material of the model, '%1', has the same name: the shape process gives "
+			node.setReadOnlyReason(QString("Another material of the model, '%1', has the same name: the export gives "
 			                               "its slots that material. Give the materials different names in the source file.")
 			        .arg(firstName));
 		}
@@ -985,7 +985,7 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 			else if (seen->second != mi.Name)
 				result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad,
 				    QString("The materials '%1' and '%2' have names that differ only by letter case: they are two materials, but a sidecar "
-				            "cannot hold the NeL data of both (the loader refuses such entries as ambiguous), so a save of both into the sidecar "
+				            "cannot hold the NeL data of both (the export refuses such entries as ambiguous), so a save of both into the sidecar "
 				            "is refused. %3")
 				        .arg(fromUtf8(seen->second), fromUtf8(mi.Name),
 				            m_Gltf ? QString("Keep their NeL data in the model file, or rename one in the source file.")
@@ -1015,7 +1015,7 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 			else
 				result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
 				    QString("The sidecar entry '%1' matches no material of the model, which has '%2': names bind exactly as written, so it is not used; "
-				            "it is kept as it is, and a save of '%2' into the sidecar is refused as long as both are there (the loader refuses names that "
+				            "it is kept as it is, and a save of '%2' into the sidecar is refused as long as both are there (the export refuses names that "
 				            "differ only by letter case). Write the name with the same letter case in both.")
 				        .arg(fromUtf8(entry.Name), fromUtf8(variant))));
 		}
@@ -1058,7 +1058,7 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 			params.Name = entry.Name;
 			node.setParams(params);
 			node.setName(fromUtf8(entry.Name));
-			node.setReadOnlyReason(QString("Material %1 of the file is used by no primitive, and the importer leaves such a material out: it is shown as the "
+			node.setReadOnlyReason(QString("Material %1 of the file is used by no primitive, so it is not read with the model: it is shown as the "
 			                               "file holds it%2. Use it on a primitive in the modelling tool to edit it here.")
 			        .arg(f)
 			        .arg(entry.HasNelKeys ? QString(" (its NeL data)") : QString(" (it has no NeL data: a new material's values)")));
@@ -1235,10 +1235,9 @@ bool CAssimpBackend::canAssignMaterial(const CDocument &document, TSceneNodeId n
 		why = QString("The materials of the primitives of a model of this format are a part of the model file, which the editor writes only for glTF "
 		              "models: assign the material in the modelling tool and export again.");
 	else if (m_NelSource)
-		why = "This glTF was written by the .max converter, whose meshes carry what it built from their materials: the vertex colors modulated by the "
-		      "material's diffuse and opacity (COLOR_0), the UV channel of each texture stage (nel_uv_routing, nel_uv_stages) and the vertex format "
-		      "(nel_vertex_flags); its lightmap scene (nel_lmscene) holds the materials of the receivers. Another material needs the conversion again: "
-		      "assign it in the .max file and convert it again.";
+		why = "This glTF was written by the .max converter, whose meshes were built with their materials (the vertex colors, the UV channels "
+		      "of the texture stages, the vertex format, the lightmaps): another material needs a new conversion. "
+		      "Assign it in the .max file and convert it again.";
 	else if (!m_FileUnwritable.empty())
 		why = QString("The editor cannot write into the file (%1).").arg(fromUtf8(m_FileUnwritable));
 	else if (!QFileInfo(fromUtf8(m_Path)).isWritable())
@@ -1248,7 +1247,7 @@ bool CAssimpBackend::canAssignMaterial(const CDocument &document, TSceneNodeId n
 	else if (!s || primitive < 0 || primitive >= (sint)s->Primitives.size())
 		why = "The node has no such primitive.";
 	else if (s->Primitives[primitive].FileMesh < 0)
-		why = "The import is not paired with the meshes of the file: the primitive's place in the file is not known.";
+		why = "The editor cannot find this primitive in the file: its material cannot be written there.";
 	else if (!m_MeshesProblem.empty())
 		why = QString("The editor cannot write the meshes of the file (%1).").arg(fromUtf8(m_MeshesProblem));
 	else if (m_PrimitiveProblems.count(std::make_pair((uint)s->Primitives[primitive].FileMesh, (uint)s->Primitives[primitive].FilePrimitive)))
@@ -1257,16 +1256,16 @@ bool CAssimpBackend::canAssignMaterial(const CDocument &document, TSceneNodeId n
 		          .arg(s->Primitives[primitive].FileMesh)
 		          .arg(fromUtf8(m_PrimitiveProblems.find(std::make_pair((uint)s->Primitives[primitive].FileMesh, (uint)s->Primitives[primitive].FilePrimitive))->second));
 	else if (material == NoNode)
-		why = "Taking the material away from a primitive is not available: the importer then gives it a default material of its own, which this "
-		      "import of the file does not hold to build the view with. Give it another material.";
+		why = "The material of a glTF primitive cannot be taken away here: read without one, the primitive gets a default material that the "
+		      "editor does not hold. Give it another material instead.";
 	else if (m_FileOnlyMaterials.count(material))
-		why = "The importer left this material out (no primitive uses it): the view cannot build a primitive with it. Use it on a primitive in the "
-		      "modelling tool first.";
+		why = "No primitive uses this material, so it is not read with the model and the view cannot draw a primitive with it. Use it on a "
+		      "primitive in the modelling tool first.";
 	else if (indexOf(material) >= m_Materials.size() || m_Materials[indexOf(material)].FileIndex < 0)
-		why = "This material is the importer's own (the file has no such material).";
+		why = "This material is a default made when the model was read (the file has no such material).";
 	else if (m_PrimitivesSaved && !m_DiskMaterials.count(m_Materials[indexOf(material)].FileIndex))
-		why = "The file was saved without a primitive that uses this material, and its import holds only the materials its primitives use: the "
-		      "view cannot build a primitive with it. Use it on a primitive in the modelling tool first.";
+		why = "The file was saved without a primitive that uses this material, and only the materials that primitives use are read with the "
+		      "model: the view cannot draw a primitive with it. Use it on a primitive in the modelling tool first.";
 	if (why.isEmpty())
 		return true;
 	if (reason)
@@ -1422,7 +1421,7 @@ bool defaultPlacement(const CTextureSlot &slot)
 QString CAssimpBackend::meshRemedy() const
 {
 	return m_NelSource ? QString("This is part of the mesh the .max converter stored in this glTF: change it in the .max file and convert it again.")
-	                   : QString("This is part of the mesh, which the shape process builds from the model file and not from its NeL data: change it in "
+	                   : QString("This is part of the mesh, which the export builds from the model file and not from its NeL data: change it in "
 	                             "the modelling tool and export again.");
 }
 
@@ -1522,7 +1521,7 @@ bool CAssimpBackend::canWriteParams(const CDocument &document, TNodeId id, const
 			const CTextureSlot &slot = after.Slots[s];
 			if (slot.Kind != TexMapNone && !defaultPlacement(slot))
 				why = QString("Without the texture matrix the offset, tiling and angles of texture slot %1 would have to be baked into the UVs of the mesh, "
-				              "which the shape process builds from the model file: set them back to their defaults first, or keep the texture matrix.")
+				              "which the export builds from the model file: set them back to their defaults first, or keep the texture matrix.")
 				          .arg(s + 1);
 		}
 	}
@@ -1623,12 +1622,11 @@ bool CAssimpBackend::mapImport(const CDocument &document, CMeshUtilsScene &scene
 					m_ImportToLoaded[j] = (sint)i;
 			if (m_ImportToLoaded[j] < 0)
 			{
-				error = files[j] >= 0 ? QString("The import of '%1' as saved has material %2 of the file, which its import did not hold when it was opened: "
+				error = files[j] >= 0 ? QString("'%1' as saved uses material %2 of the file, which was not read with the model when it was opened: "
 				                                "revert to open it again.")
-				                            .arg(fromUtf8(m_Path))
-				                            .arg(files[j])
-				                      : QString("The import of '%1' as saved gives a primitive the importer's default material, which its import did not "
-				                                "hold when it was opened: revert to open it again.")
+				                            .arg(fromUtf8(m_Path), QString::number(files[j]))
+				                      : QString("'%1' as saved gives a primitive a default material, which was not read with the model when it was "
+				                                "opened: revert to open it again.")
 				                            .arg(fromUtf8(m_Path));
 				return false;
 			}
@@ -1805,7 +1803,7 @@ bool CAssimpBackend::saveSidecarOnly(const CDocument &document, QString &error)
 			else
 			{
 				m_SaveNotes << QString("The material '%1' was not written: its parameters do not build (%2). It has no entry in the "
-				                       "sidecar; the shape process converts the model's material.")
+				                       "sidecar; the export converts the model's material itself.")
 				                   .arg(node->name(), why);
 			}
 			continue;
@@ -1853,7 +1851,7 @@ bool CAssimpBackend::saveSidecarOnly(const CDocument &document, QString &error)
 		std::vector<std::string> paths(1, written.name());
 		if (!loadMaterialSidecars(paths, loaded, logger, m_Path))
 		{
-			mismatch = "the shape process's loader refuses the written sidecar";
+			mismatch = "the export refuses the written sidecar";
 		}
 		else
 		{
@@ -1867,14 +1865,14 @@ bool CAssimpBackend::saveSidecarOnly(const CDocument &document, QString &error)
 					// keys, which the loader skips, too)
 					if (entry && entry->Built
 					    && (it == loaded.end() || materialBytes(*it->second) != materialBytes(*entry->Built)))
-						mismatch = QString("the shape process's loader builds another material for '%1' than before").arg(fromUtf8(materials[i].Name));
+						mismatch = QString("the export builds another material for '%1' than before").arg(fromUtf8(materials[i].Name));
 				}
 				else if (it == loaded.end())
-					mismatch = QString("the shape process's loader does not find the material '%1' in it").arg(fromUtf8(materials[i].Name));
+					mismatch = QString("the export does not find the material '%1' in it").arg(fromUtf8(materials[i].Name));
 				else if (materialBytes(*it->second) != materialBytes(materials[i].Built))
-					mismatch = QString("the shape process's loader builds another material for '%1' than the editor").arg(fromUtf8(materials[i].Name));
+					mismatch = QString("the export builds another material for '%1' than the editor").arg(fromUtf8(materials[i].Name));
 				else if (it->second->getStainedGlassWindow() != materials[i].Params.bStainedGlassWindow)
-					mismatch = QString("the shape process's loader reads another stained glass flag for '%1'").arg(fromUtf8(materials[i].Name));
+					mismatch = QString("the export reads another stained glass flag for '%1'").arg(fromUtf8(materials[i].Name));
 			}
 		}
 	}
@@ -1907,7 +1905,7 @@ bool CAssimpBackend::saveSidecarOnly(const CDocument &document, QString &error)
 			}
 			if (!entry || !entry->HasScript)
 			{
-				mismatch = QString("the material '%1' has no nel_material_script object in it").arg(fromUtf8(materials[i].Name));
+				mismatch = QString("the material '%1' has no NeL Material record (nel_material_script) in it").arg(fromUtf8(materials[i].Name));
 				continue;
 			}
 			SParamsDiff diff = diffParams(materials[i].Params, entry->ScriptParams);
@@ -2239,7 +2237,7 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 			NLPIPELINE::CToolLogger quiet;
 			std::vector<std::string> told;
 			if (!readModelExtrasBytes(newModel, m_Path, extras, quiet, m_Path, &told))
-				mismatch = QString("the shape process's reader refuses the written file (%1)").arg(fromUtf8(told.empty() ? std::string() : told.back()));
+				mismatch = QString("the export refuses the written file (%1)").arg(fromUtf8(told.empty() ? std::string() : told.back()));
 		}
 		for (size_t i = 0; i < back.Entries.size() && mismatch.isEmpty(); ++i)
 		{
@@ -2256,13 +2254,13 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 			if (!x.HasBuilt && !x.HasMembers && !x.HasParams)
 			{
 				if (now.HasNelKeys)
-					mismatch = QString("material %1 keeps NeL keys that were taken out").arg(i);
+					mismatch = QString("material %1 keeps NeL data that was taken out").arg(i);
 				continue;
 			}
 			if (x.HasBuilt && (!now.Built || materialBytes(*now.Built) != x.Built || now.Built->getStainedGlassWindow() != x.StainedGlass))
 				mismatch = QString("material %1 reads back with another built material than the one written").arg(i);
 			else if (x.HasParams && (!now.HasScript || !diffParams(x.Params, now.ScriptParams).empty() || now.ScriptParams.Version != x.Params.Version))
-				mismatch = QString("material %1 reads back with another nel_material_script record").arg(i);
+				mismatch = QString("material %1 reads back with another NeL Material record").arg(i);
 			else if (x.HasMembers)
 			{
 				NLGLTF::CJsonValue members;
@@ -2365,7 +2363,7 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 			TMaterialMap loaded;
 			NLPIPELINE::CToolLogger logger;
 			if (!json.parse(sidecarText, &why) || !addSidecarMaterials(json, m_SidecarPath, loaded, logger, m_Path, false))
-				mismatch = "the shape process's loader refuses the written sidecar";
+				mismatch = "the export refuses the written sidecar";
 		}
 	}
 	if (!mismatch.isEmpty())

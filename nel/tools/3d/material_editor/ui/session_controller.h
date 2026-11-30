@@ -46,6 +46,7 @@
 
 class CEditorSettings;
 class CLightmapPreview;
+class CZoneLightPreview;
 class CMainWindow;
 class CMultiSubPanel;
 class CPanoplyView;
@@ -173,6 +174,8 @@ public:
 	void setPanoplySource(const TPanoplySource &source);
 	/// The panoply colors as the drop-down chooses them (on or off, a color per mask), kept by the settings.
 	void choosePanoply(bool enabled, const std::map<std::string, std::string> &colors);
+	/// The lightmap preview of the landscape zones (the zone lighter).
+	CZoneLightPreview *zoneLighting() const { return m_ZoneLighting; }
 	CSampleCache *samples() const { return m_Samples; }
 	CMultiSubPanel *multiSubPanel() const { return m_MultiSub; }
 
@@ -298,6 +301,8 @@ private:
 	void updateStorage();
 	/// The information line of the LightMap materials follows the Lightmaps switch.
 	void updateViewLightmaps();
+	/// The line of the Lighting panel: the state of the shapes' lightmaps and of the landscape's lumels.
+	void updateLightmapStatus();
 	/// What the last save of a document said besides its result (IEditorDocument::saveNotes), in the
 	/// status line; the Material panel follows saveNotesChanged.
 	void showSaveNotes(IEditorDocument *document);
@@ -326,6 +331,7 @@ private:
 	TPanoplySource m_PanoplySource;
 	/// The materials are built in bursts: the panoply takes the textures once per turn of the event loop.
 	QTimer *m_PanoplyTimer;
+	CZoneLightPreview *m_ZoneLighting;
 	QPointer<IEditorDocument> m_Active;
 
 	QString m_ScenePath;

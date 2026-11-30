@@ -95,7 +95,7 @@ bool IMaterialList::previewLightmapMaterial(TMaterialId id, NL3D::CMaterial &mat
 
 bool IMaterialEditTarget::canConvertToNel(QString &reason) const
 {
-	reason = QStringLiteral("Converting a Standard material comes with the structural edits of the model files.");
+	reason = QStringLiteral("A Standard material cannot be converted here.");
 	return false;
 }
 

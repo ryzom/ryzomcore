@@ -95,9 +95,9 @@ CAssimpFileLights::CAssimpFileLights(const std::string &path)
 
 std::string CAssimpFileLights::limits() const
 {
-	return "Read with assimp from the model file. Light falloff becomes NeL's linear falloff (full color until the light's brightness drops to 1, "
-	       "nothing beyond an eighth or the glTF range); brightness above 1 without falloff is clamped; spot cone angles are taken as half-angles; "
-	       "the formats give no light groups, no realtime or lightmap switches and no shadow flags.";
+	return "The lights of a model file: their falloff becomes NeL's linear falloff (full color until the brightness drops to 1, no light from where "
+	       "it drops to an eighth, or beyond the glTF range); a brightness above 1 without falloff is clamped; spot cone angles are taken as half-angles; "
+	       "these formats have no light groups, no realtime or lightmap switches and no shadow flags.";
 }
 
 bool CAssimpFileLights::readLights(std::vector<SLight> &lights, std::string &error)
@@ -175,7 +175,7 @@ void CAssimpFileLights::convert(const std::vector<CMeshUtilsLight> &source, cons
 			light.Kind = LightPoint;
 			light.Decoded = false;
 			light.Enabled = false;
-			light.Note = NLMISC::toString("assimp gives this light no type (%d): it is not lit", (int)from.AssimpType);
+			light.Note = NLMISC::toString("the file gives this light no type the editor knows (type %d): it is not lit", (int)from.AssimpType);
 			lights.push_back(light);
 			continue;
 		}

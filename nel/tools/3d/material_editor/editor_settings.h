@@ -109,6 +109,9 @@ public:
 	void setTextureDialogFolder(const QString &folder);
 	QString textureDialogGroup() const;
 	void setTextureDialogGroup(const QString &group);
+	/// Its switch Split RGB and Alpha (off by default)
+	bool textureDialogSplitChannels() const;
+	void setTextureDialogSplitChannels(bool split);
 
 	/// The selected material flashes in the view (View > Highlight Selection).
 	bool highlightSelection() const;

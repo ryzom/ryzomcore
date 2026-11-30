@@ -44,6 +44,8 @@ struct SCommandLine
 	QString Driver;
 	/// --probe <file>: load one file in this process and report on it (the child process of the editor)
 	QString Probe;
+	/// --zone-light <request>: light the zones of a request (the child process of the lightmap preview of zones)
+	QString ZoneLight;
 	/// --script <file>: run the commands of the file without showing the window
 	QString Script;
 	/// --write-icon <dir>: write the application icon as PNG files and exit

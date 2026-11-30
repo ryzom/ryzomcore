@@ -38,6 +38,7 @@ add_test_executable(nl_material_editor_shell_test
   ut_mtled_robustness.it.cpp
   ut_mtled_script.it.cpp
   ut_mtled_viewport.it.cpp
+  ut_mtled_zones.it.cpp
 )
 target_link_libraries(nl_material_editor_shell_test
   PRIVATE

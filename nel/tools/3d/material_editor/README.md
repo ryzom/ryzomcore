@@ -38,7 +38,7 @@ link. The color math of the panoply is the library `nel_panoply` beside it (`nel
 ```
 nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|direct3d]
                    [--script <file>] [--offscreen] [--settings <ini>] [--probe <file>]
-                   [--write-icon <dir>] [--ctrl-listen[=<name>]] [--ctrl-trusted]
+                   [--write-icon <dir>] [--ctrl-listen[=<name>]] [--ctrl-trusted] [--zone-light <request>]
                    [file]
 ```
 
@@ -102,6 +102,8 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
   takes (`MeshUtilsMaxGltfNesting`, 20) is refused before assimp reads it, by the child and by the load
   alike, with the place: it fails at once with the reason, never on the time limit of the child.
 - `--ctrl-listen` and `--ctrl-trusted`: the control endpoint (see Control endpoint).
+- `--zone-light <request>` is the child process of the lightmap preview of landscape zones (see Lightmaps): it
+  lights the zones of a request file of the per-user cache and writes each beside it.
 - Per-user files (`doc/user_folders.h`): the log (`nl_material_editor.log`), the probe results
   (`cache/probe/`), the thumbnails of Select Texture (`cache/thumbnails/`) and the current folder
   of the probe children (`nl_material_editor_probe/`, where what the libraries write when they stop
@@ -113,7 +115,14 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
   the start with the reason. The record of the control endpoint is not among them: it stays in the
   registry of the control endpoints, which `NEL_CTRL_REGISTRY` moves (see Control endpoint). The
   tests set both to folders of the build tree (ctest does; a test program run without them fails
-  at once). At each start the caches keep their bounds: the files older than 90
+  at once). A thumbnail is a PNG of straight RGBA whose text chunks name the size and time of its
+  texture, the size of the thumbnail, whether the texture has an alpha channel and the version of
+  the format (`CThumbnailCache::FormatVersion`, 3: the color resampled apart from the alpha, a
+  grey picture read as an alpha texture, whether the texture has color channels); a
+  thumbnail that does not match, of an older version among them, is made again in its place. A
+  cache folder that cannot be created or written is said once in the status bar and the log (the
+  thumbnails, `CThumbnailCache::cacheError`; the probe results, `CSession::probeCacheProblem`), and its
+  results are kept in memory for the run. At each start the caches keep their bounds: the files older than 90
   days go, then the oldest until the probe cache is at most 64 MiB and the thumbnails 512 MiB (only
   the cache's own files; the log says what went). The log is kept as NeL's file displayer keeps the
   client's: appended to, moved to `nl_material_editor000.log` (001, ...) past 5 MB, and those
@@ -139,12 +148,13 @@ Multi/Sub-Object panel, the right the Material panel.
 | Selection | The scene keeps the selected nodes and the current material (`IEditorScene`, over `CDocument::selectNodes`); the tree, the view and the Materials panel follow it. A click in the view selects the node under the cursor and makes the sub-material of the face current (`CSceneBinding::pickPlace`), Ctrl adds or removes the node, a click on nothing clears the selection. A selection in the tree flashes its nodes in the view and makes the material of the first current. A material selected in the Materials panel becomes current without changing the selection of nodes; the tree marks the nodes that use it (a sub-material marks the nodes of its Multi/Sub-Object). View > Frame Selection (F in the view) frames the selected nodes; the LOD of a node follows the shape of its parent. |
 | Assignment | Assign to Selection (Ctrl+Shift+A; the Materials panel, the context menu of the Scene panel, Edit) gives the material selected in the Materials panel, else the current one, to the selected nodes; Remove Material takes it away. A material dropped on a row of the tree, or on a surface of the view (the node under the cursor highlighted while the drag is over it, the reason in the status bar when it cannot take it), goes to that node or primitive. Each is one undo step named after the material and the nodes (`CDocument::assignMaterial`). The actions are enabled as `CDocument::canAssignMaterial` says, with the reason as tooltip; their answers are kept while the selection, the material and the assignments stay. A view that cannot build a shape again shows the reason, and the assignment stays undoable. |
 | Material panel | The header: the name of the material, where it is used (`IMaterialEditTarget::useText`), the reason it cannot be edited and its problems; long paths of the project in them are shown relative to the graphics folder or the project root, whole in the tooltip. The name renames the material where the document allows it (`IMaterialEditTarget::canRename`, `requestRename`: `CDocument::rename`, the command of the endpoint's `material.rename`, one undo step; Enter takes it, Esc puts it back), and is read-only with the reason as tooltip elsewhere (a material of a model file is bound to its sidecar entry by its name). The backend decides the name: a material of a model file is bound by its name exactly as written (a glTF name is case-sensitive) and is renamed in the source file; a material of a .max file is bound by reference and takes any name the writer stores, the name of another material included. Two materials of a model whose names differ only by letter case are two materials; a load message says that a sidecar cannot hold both, and a save of both into it is refused. `CMaterialRollouts` builds the script's rollouts from the catalogue and binds them to the target; a control the document cannot change is disabled with the reason as tooltip (`IMaterialEditTarget::canEditParam`). For a model file (a generic model, a glTF of the `.max` converter) what is part of its mesh is disabled so: the map channel of each stage, its crop, the placement when the texture matrix is not exported, the vertex colour and vertex alpha, the lightmap channel ("change it in the modelling tool and export again"; for a converter glTF, in the `.max` file); a `.max` file builds its meshes from these parameters and keeps them editable. The animation keys of a converter glTF are not edited either (its animation is a built blob). Select Texture opens with the session's folders in their groups (`ITextureChooser`, `IDocumentSession::textureFolders` and `textureFolderNotes`). A LightMap material has the information line of what the view shows of it: with Lightmaps off (or unavailable for the model, with the reason) its Normal stand-in lit by the lights of the view, with Lightmaps on the lightmaps of the preview. Save and Revert are in the File menu and the toolbar; the bars of a file changed on disk and of a file writable again stay in the panel. |
+| Select Texture | `CTextureSelectDialog` (`widgets/`): the texture folders in their groups on the left (see Command line), the thumbnails of the folder shown on the right (`CTextureBrowser`, made on worker threads by `CThumbnailProvider` from the thumbnail cache, `CThumbnailCache`, for the rows on the screen first), a filter of the file names, and beside it the switch Split RGB and Alpha (`splitChannels`, kept by the settings as `textureDialog/splitChannels`, off by default). Off, each texture is one picture, its alpha as transparency over checks. On, each cell holds two pictures side by side: the color channels as stored, opaque (the alpha taken away, never multiplied in, so the color under transparent texels shows), and the alpha channel in grey. A texture without an alpha channel shows a hatched box marked "no alpha" in the place of the second picture, so that it is not taken for an alpha of 255; its tooltip says "No alpha channel" ("With an alpha channel" for the others), and a broken file shows its broken picture once. Has an alpha channel: a TGA or PNG of 32 bits, a PNG of grey and alpha, a PNG with a transparency chunk, a DDS of DXT1 with alpha (the alpha depth of its header), DXT3, DXT5; not: a TGA or PNG of 24 or 16 bits, a color JPEG, a DXT1 without alpha (`CBitmap::loadUntrusted` gives the depth of the file). A grey TGA, PNG or JPEG of 8 bits is read as a material gets it: the texture of a NeL Material keeps CBitmap's default, which loads it as an alpha texture, so its grey is the alpha and it has no color; the OpenGL driver uploads it as `GL_ALPHA8` and Direct3D as `D3DFMT_A8`, whose color reads black (the OpenGL 3 driver replicates the grey into the color instead). The dialog shows such a file as the game's drivers draw it: black with its grey as transparency, and with the channels split a hatched box marked "no color" beside its grey; its tooltip says "A grey picture: NeL loads it as an alpha channel, without color". The thumbnail does not merge the `<name>_usercolor` mask the game and the view merge into the alpha of an uncompressed texture. Both presentations come from one thumbnail (`CTextureListModel` keeps it and makes the pictures of a row when the view asks, in a cache of 64 MiB): the switch reads no file again. The thumbnails resample the color and the alpha apart, as NeL builds the mipmaps of a texture (`CThumbnailCache::resample`); a texture without an alpha channel is opaque in both presentations. The dialog has no larger preview, and the map buttons of the Material panel show the file name only (no thumbnail). |
 | Multi Bitmap | The Additionnal bitmaps rollout of a slot that holds a Multi Bitmap: the files of ID 1 to 8, each with Get (the Select Texture dialog) and View; a texture file dropped on the field of an ID sets that ID with the checks of Get. |
 | Multi/Sub-Object | The slots with their stored material ids and on/off switches, under the view when the current material is a Multi/Sub-Object or one of its sub-materials. The number of slots, their order and the switches are not editable: in a `.max` file they change with new objects of the scene, which the editor does not write; a generic model has no Multi/Sub-Object. |
 | View | `CSceneBinding`: the document's nodes, live materials, texture sets (the toolbar's Texture set counts from 1, as the IDs of the Multi Bitmap rollout and the set macros of the script: set 1 shows ID 1; the document, the files and `view.texture_set` use the engine's index from 0), the flash of the selection (View > Highlight Selection; the animation of the nodes it flashes holds still while it lasts, so that the tint shows while the animation plays). View > Play Animation plays the default animations of the nodes, texture matrix tracks included, as the game does; a generic model's tracks are kept, not played (the game does not play them either). The animations are taken from the document once per load (a `.max` file's are read by its load, in its thread, and again by a save), and a node that shows another instance (a rebuild, a lightmapped shape) gets its animation bound to it again: playing never waits for a load or a lightmap calculation. Water shapes are built again from the edited parameters, so water edits show; the exporter's output is unchanged. View > Grid (G in the view; checkable, kept by the settings) shows the grid. The toolbar's Panoply drop-down beside the texture set shows the character textures in the colors of the build's panoply (see Panoply colors). |
 | Saving | Save and Revert act on the scene, disabled with the reason as tooltip; unsaved edits are marked in the title bar; closing the window, or another file in place of the scene, asks about them (Save, Discard, Cancel). A file changed on disk shows a bar at the top of the Material panel (Reload, Overwrite; Overwrite says in its tooltip what becomes of the version on disk now: a `.max` file's is copied to its backup `<file>.bak`, or, when that backup holds an older version, is replaced without a copy, which the bar says too, visible without hovering; the endpoint's `doc.check_disk` and `app.state` give it as `overwrite_consequence`, and the overwrite's answer says what it did), and so does a file opened read-only because it was read-only on disk, for no other reason, once it can be written (`CDocument::writableAgain`, `SLoadResult::ReadOnlyOnDisk`: Reload alone, which opens it for editing; the window looks when it gets the focus back). Revert and Reload load in the background as an open does, into a new backend: the scene stays shown, read-only, until the new load replaces it; a file that no longer loads leaves no scene, as a file that failed to open. What a save kept as it was, or could not keep in step, is listed under the Material panel's title and in the status bar (`IBackend::saveNotes`). A save of a `.max` file keeps the Standard material under each NeL Material in step with texture slots 1 and 2 (its diffuse and ambient maps show slot 1, its specular map slot 2, with their enables), as the material's script does; where it did not follow its slots before, which older scripts did not keep, one note per material says which of its maps now show which slot, as 3ds Max does when the material's rollout is opened. A map that followed its slot and cannot be written (a delegate shared with another material, or one whose layout lacks what the write needs) no longer matches the slot after the save: one note per material says which map no longer matches which slot, and that 3ds Max brings it in line when the material's rollout is opened (the reason in the library's terms goes to the log). A map that did not follow before, such as the ambient map most files lack, gets no note: the edit did not change that. A sidecar keeps what the editor does not own (other glTF members, foreign keys of an entry) through a save; a read-only sidecar is not replaced; a damaged one makes the model read-only. A file is written beside the one it replaces (`<file>.savingN`), flushed to the disk, then put in its place; a save that stops at any step removes it (`CTempBeside`). One that a save left behind (the editor or the system stopped), `<file>.savingN` or the `.max` save's `<file>.tmpN`, is said at each load of the model, with the advice to compare it with the file and remove it; the editor never removes it. |
 | NeL data | The header of the Material panel has the selector "NeL data: in file / sidecar" of the scene (`IEditorDocument::storageState`, over the backend's `IBackend::metadataStorage` and `setMetadataStorage`; a `.max` file has no choice). A glTF saves where its data is: in its own material extras, in the sidecar, or, with both, in the sidecar (which overrides the file; a note says so); with neither, where the setting says (`CEditorSettings::nelDataInFile`, the last choice, the sidecar by default). Switching is one undo step; the next save writes the data to the new place and takes it out of the old one (a sidecar left with nothing but an empty shell is removed, one with other content keeps it). A save into the file replaces only the extras of the written materials (`NLGLTF::CGltfExtrasPatch`); every other byte, the buffers and a `.glb`'s binary chunk stay. Another format keeps its data in the sidecar (the selector disabled, with the reason). A glTF of the `.max` converter keeps it in the file (its exact route reads no sidecar); the materials of its lightmapped shapes are read-only. |
-| Settings | The layout of the window, the recent files, the folder of File > Open, the open sections of the Materials panel, the kinds and Meshes Only of the Scene panel, the view options, the lighting and the panoply colors (`view/panoply`, `view/panoplyColors`: on or off and the color of each mask, the same for every project, as the color ids are the game's). The keys of the window with the Browse and Models panels (the folders of each project, the recent project roots, the left column of three panes) are dropped when the settings are read (`CEditorSettings::dropObsolete`). |
+| Settings | The layout of the window, the recent files, the folder of File > Open, the open sections of the Materials panel, the kinds and Meshes Only of the Scene panel, the view options, the lighting, the size of Select Texture, the folder and group it showed last and its Split RGB and Alpha, and the panoply colors (`view/panoply`, `view/panoplyColors`: on or off and the color of each mask, the same for every project, as the color ids are the game's). The keys of the window with the Browse and Models panels (the folders of each project, the recent project roots, the left column of three panes) are dropped when the settings are read (`CEditorSettings::dropObsolete`). |
 | Errors | `showError(text)` keeps a message in the status bar (and the log) until dismissed; `showHint(text)` is a passing message. |
 
 ## The scene
@@ -161,9 +171,26 @@ comes from), the shapes the document built from it, and whether it takes a mater
 | Part | What |
 |---|---|
 | Ids | A `.max` node is its place in the node tree as the shape exporter walks it + 1, a material its storage index in the file + 1 (before, the materials were numbered in the order the load met them): the same file loads with the same ids, and they stay while the model is open (an assignment, a save, a revert of the unchanged file keep them). A model read through assimp numbers its nodes depth first in the order of the import's tree (its root only when the root carries meshes), the same for every load of the same file. |
-| Material list | `CDocument::materialList`: the materials of the nodes in the order of the tree, each sub-material of a Multi/Sub-Object after it (the same object as its slot, so an edit of either is an edit of both), then the materials no node uses. `materialUses` names every use: on a node or one of its primitives, in a slot of a Multi/Sub-Object (position and stored slot), held by something else (`.max`: the material editor's sample slots, the scene material library, an object of another class such as the Unwrap UVW modifier; a glTF: the file itself, for a material no primitive uses, which the importer leaves out and the list shows read-only). `materialUseText` says it in a line. |
+| Material list | `CDocument::materialList`: the materials of the nodes in the order of the tree, each sub-material of a Multi/Sub-Object after it (the same object as its slot, so an edit of either is an edit of both), then the materials no node uses. `materialUses` names every use: on a node or one of its primitives, in a slot of a Multi/Sub-Object (position and stored slot), held by something else (`.max`: the sample slots of the modelling program's material editor, the scene material library, an object of another class such as the Unwrap UVW modifier; a glTF: the file itself, for a material no primitive uses, which the importer leaves out and the list shows read-only). `materialUseText` says it in a line. |
 | Selection | `CDocument::selectNodes` (nodes, and the material that becomes current), `selectedNodes`, `currentMaterial`; signals `selectionChanged`, `currentMaterialChanged`. Not an edit: no undo step, never saved. The current material is the one given (as a pick on a face of a Multi/Sub-Object node gives its sub-material), else that of the first selected node that has one. |
 | Assignment | `CDocument::canAssignMaterial` (with the reason) and `assignMaterial` (nodes, a material or none, a primitive by its index in the node, from 0): one undo step (`CAssignMaterialCommand`), named after the material and the nodes, the text and the reasons counting the primitives of a node from 1 as the window does; the view's shapes are built again as for a material edit, Multi/Sub-Object face ids wrapping as the exporter wraps them, lightmaps calculated again. Signal `assignmentChanged`. |
+
+The patch nodes (NeL patch objects, the surface of a landscape zone) are read by the zone exporter's own
+code, the library `pipeline_max_export_zone_lib` (`MAXZONE::buildLigoZones`, `buildDirectZone`,
+`buildAuthoredPatches`, the code `pipeline_max_export_zone` writes its files from), in the load
+(`CMaxBackend::readZones`, `doc/landscape.h` for the tile bank its symmetries need): the export of the file as
+its process runs it, the ligo export for a file named after a brick (`zonematerial-`, `zonetransition-`,
+`zonespecial-`), the zone process for any other. Per patch node the document has a zone (`SDocZone`,
+`CDocument::zones`): the patches the export builds, byte for byte its `.zone` once built and serialised, when
+the export writes the node where it lies; the patches as authored, where the node is, for a frozen neighbour
+brick (never written), a transition brick (mirrored, rotated and placed on the transition scheme by the
+export) and a brick mirrored or rotated by its zone properties. What the export makes of the node is its
+export text (the brick `zones/<name>.zone` and `zoneligos/<name>.ligozone` of the ligo export, the zone of the
+zone process with the id from the node's name, a frozen neighbour brick, a patch the zone process does not
+take as it exports the first one only); the messages of the export are load messages. A patch node takes no
+material: its look is the tiles and colors painted on it, and no zone export reads a material. A scene whose
+nodes take no material (zones only) lists no material in the Materials panel, which says why and how many
+materials the file holds elsewhere (`IMaterialList::emptyText`).
 
 What each kind of file allows:
 
@@ -221,7 +248,10 @@ What each kind of file allows:
   the platform (`QT_QPA_PLATFORM`, `-platform`); the log says so. On the `wayland` platform the view
   says that it needs XWayland and how to start the editor with it (`QT_QPA_PLATFORM=xcb`).
 - Models are drawn at their finest level of detail (a load balancing group of its own), multi-LOD
-  shapes in both passes whatever their opacity flags say.
+  shapes in both passes whatever their opacity flags say, and at any distance from the camera: the LOD
+  distance of a shape (that of its node, 1000 m by default; the last level of a multi-LOD mesh), beyond
+  which the game skips the model, is not applied, since the framing of a large scene (a zone, a village)
+  places the camera farther than it.
 - The framing and the closest approach follow the size of the scene
   (`CNavMouseListener::setMinFrameRadius`, `setMinTargetDistance`), so small models frame closely.
 - Frames are drawn on a timer while the view is shown and its window not minimised; losing the
@@ -231,6 +261,25 @@ What each kind of file allows:
   anything again (not drawn, not picked); `flashNodes` flashes every material of the given nodes, as the
   flash of a selected material does (no other shader); `pickPlace` gives the node, the material index of
   the face and the document's material under a pixel (`pick` the material alone).
+- The landscape zones (`CSceneBinding::addZones`, `viewport/zone_view.h`): each zone of the document (see
+  The scene) is a zone of an `NL3D::CLandscape` in the view's scene, drawn as the Zone Painter draws it,
+  every tile near (no far bank is needed), the additive tiles and the tile noise on, each zone under a view
+  id of its own (`buildViewZone`). The tile bank is made from its source in the graphics folder
+  (`doc/landscape.h`, in the load): `landscape/_texture_tiles/<ecosystem>/<ecosystem>.bank` for a file of
+  `landscape/ligo/<ecosystem>/max`, each tile texture the file of the spring season folder `<ecosystem>_sp`
+  that the tiles process converts, looked up by its name with the season postfix, each displacement map the
+  file of the bank's folder; a load message counts the textures not found and names the first. The
+  micro-vegetation is not shown: its shapes are an export of the `.max` files of `landscape/microveget`, and
+  a load message says so. Without a bank (a file outside such a folder, a bank that is not there) the load
+  message says what was looked for and where, and each zone is a mesh of its patches in the checks of a
+  texture not found, unlit. A zone is a node of the view (`ZoneViewNodeBase` + its index, `viewNodes` of its
+  patch node): picked by the mesh of its patches, which the pick frames draw in place of the landscape
+  (`buildZoneMesh`: two triangles per tile on the Bezier surface, the tile noise left out), hidden by taking
+  its zone out of the landscape, framed by that mesh's box; a zone the export does not write as it is shown (a
+  frozen neighbour brick, a patch the export does not take, a brick it mirrors or moves) is drawn at half its
+  painted colors (`previewZones`), so that it is not taken for the exported zone; the flash of a selection does not tint the
+  landscape, which has no material. `view.state` gives `landscape`: whether the tile bank was found, the
+  problem, per zone its node, name, patches, whether the export writes it as shown and whether it is shown.
 - The grid (View > Grid, `SViewportOptions::Grid`, off by default, kept by the settings as
   `viewport/grid`): lines in the plane z = 0 drawn after the opaque part of the scene with the depth
   test and before its transparent part, so that a surface that blends and writes no depth is drawn over
@@ -273,6 +322,17 @@ How each light reaches NeL (`TLightRole`):
   built-in ones have no attenuation) beyond the limit are all merged.
 - **Ambient**: an ambient-only light with radii is an ambient point light model; without radii its
   colour is added to the sun's ambient.
+- **The landscape**: a `CLandscape` takes the scene's point light models, all of them, through its
+  dynamic lightmaps (`CLandscape::computeDynamicLighting`: no per-model limit, no merge), but not the
+  scene's sun: its tiles show their lumels through a static light of a diffuse and an ambient colour
+  (`setupStaticLight`), and the zones the export writes hold no lighting (every lumel 255). The view gives
+  it the sun's diffuse and ambient as that static light and, with Lightmaps off, the direction of the sun that
+  stands in the world as its automatic lighting (`enableAutomaticLighting`: the lumels computed from the sun on
+  the ground's normals, without shadows; `CViewportCore::setLandscapeStaticLighting`; `worldSunDirection`: the
+  scene's sun when it is a light of the Scene or the File set, else the Scene Sun, switched on or not). It is
+  computed again in whole when that direction or the colours change (`landscapeRelights`), never for a light
+  that turns with the camera: under the View Key an orbit of Yrkanis relit the whole landscape every frame
+  (330 ms a frame); the ground keeps the world's sun while the models take the key light.
 - **Lightmap only**: a light of a `.max` file not exported as a realtime light, and a directional one
   not marked as the sun, lights nothing dynamically in the game, nor here.
 - LightMap materials are shown with their stand-in Normal material (`doc/`), lit as above, without
@@ -290,7 +350,7 @@ materials; a preset leaves the View camera light as it is, a working light for l
 part of a look), Reset (the camera light off with the rest), the Ambient, the lights per model, and per set a check box (all, none or some on)
 with a row per light: its switch, its color (the Color Selector; the row's menu has the ambient and
 the specular colors), what the engine made of it in the last frame (sun, point, far point, merged,
-out of reach, lightmap only, not decoded) and, for the built-in lights, azimuth and elevation (for the
+out of reach, lightmap only, not read) and, for the built-in lights, azimuth and elevation (for the
 camera light the begin and end radii of its attenuation in their place). The
 line at the bottom names the sun and counts the models whose lights were merged. View > Lighting has
 the same switches, the presets and Reset for the keyboard. The settings keep the built-in lights (the
@@ -330,6 +390,22 @@ The Lighting panel's Lightmaps switch (View > Lighting > Lightmaps; the settings
   Each receiver shows its lightmaps when its result lands (`CSceneBinding::setLightmappedShape`; the
   stand-in stays, hidden, for when the switch goes off). The panel and the status bar say what runs
   (reading the scene, preparing it, receivers done of all) and what came of it.
+- **The landscape zones** (`viewport/zone_light_preview.h`: `CZoneLightPreview`): with the switch on, the zones
+  of the shown model are lit as the zone_light process lights them, with `NL3D::CZoneLighter` (the zone
+  lighter's library code) in a child process of the editor (`--zone-light <request>`, `runZoneLightChild`:
+  NeL's landscape keeps process-wide state, `CLandscapeGlobals`, so a second landscape cannot be lit in a
+  thread beside the view's), the request and the results in `cache/zone_light/` of the per-user folder, each
+  zone shown as soon as it is written, the folder removed at the end. The landscape is the file's zones with
+  the tile bank made from its source; the shadow casters are the zones themselves and the meshes the file's
+  instance groups place whose node casts shadows and is not flagged to cast none on the exterior (as
+  zone_lighter takes the instances of the groups placed on a zone; `CDocument::zoneCasters`, serialised by
+  the load); the sun is the view's sun when it stands in the world (the Scene or the File set), else the Sun
+  of the Scene set (a light that moves with the camera is never baked); shadows and the sky as a final build
+  has them, the library's settings otherwise. The view then shows the lumels through the sun's colours
+  (`CViewportCore::setLandscapeStaticLighting`); off, the zones as the export writes them. The status line of
+  the Lighting panel and `view.state`'s `landscape.lighting` say what runs, the zones lit and failed, and
+  that it is the file alone: no neighbour zones, no placement on a continent, the view's sun in place of the
+  continent's. The shapes' lightmaps above are calculated without the landscape, as the tools do.
 - **Layers.** The lightmapper makes a layer per light group and animated light of the lights; the
   view gives each layer a light group of its own and switches and tints it through the scene's group
   colours (`CScene::setLightGroupColor`), as the game switches its groups: no calculation. The Lighting
@@ -537,7 +613,10 @@ nl_material_editor --offscreen --root=<root> --settings=<ini> --ctrl-listen[=<na
 `wait_ms`): `load_started`, `load_progress`, `document_opened` (the scene), `document_failed`, `document_activated`,
 `document_closed`, `document_saved` (with the model's NeL metadata sidecar), `document_reloaded`, `rebuild_failed`,
 `dirty_changed`, `undo_changed`, `material_changed`, `materials_changed`, `disk_changed`, `lightmaps_finished`,
-`selection_changed`, `node_selection_changed`, `current_material_changed`, `assignment_changed`, `dialog_opened`, `popup_opened`, `dialog_closed`, `error_shown`, `error_cleared`,
+`landscape_lighting` (the state of the lighting of the landscape zones: off, waiting, calculating, done,
+failed, none), `landscape_lighting_finished` (its end: state, zones done and total, seconds, failures, the
+shadow textures not found),
+`selection_changed`, `node_selection_changed`, `current_material_changed`, `assignment_changed`, `dialog_opened`, `popup_opened`, `dialog_closed`, `split_channels_changed` (Split RGB and Alpha of Select Texture), `error_shown`, `error_cleared`,
 `panoply_changed` (what the Panoply drop-down offers or shows), `panoply_finished` (the variants of the scene are calculated),
 `status` (the passing message of the status bar), `project_changed` (the project of the file opened:
 root, graphics folder, stated), `program_not_started`, `exit`, `exit_refused`, and the endpoint's own
@@ -557,7 +636,7 @@ marks the privileged ones. Besides the endpoint's own (`ctrl.identity`, `ctrl.st
 | `material` | `tree` (ids, names, kinds, Multi/Sub-Object slots, problems), `select`, `get` (every parameter by the catalogue's names: value, enabled now or why not, a part of the mesh of a model file among the reasons, range, items; the texture slots; the problems, the line that the view shows a LightMap material without its lightmaps among them), `set` (several values, one undo step, the refusals of the panel), `preset`, `shader`, `texture` (a file, none, the kind, the files of a multi bitmap), `rename`, `tracks` (whether each track can be edited, the reason when not), `set_track`, `convert`, `sub_material_enabled`, `built` (the NeL material the view shows), `list` (every material of the file with its uses and whether it takes edits), `assign` (nodes, else the selection; a material by id or name, or `none`; a primitive by its index in the node, from 0, as `scene.nodes` gives it, which the window counts from 1; `check` answers per node whether it would be allowed and why not; an edit in memory, saved by `doc.save`) |
 | `scene` | `nodes` (the node tree: kind, class, hidden, export, material or primitives, shapes, whether it takes a material; paged with `offset` and `limit`, filtered by name, kind or parent; the top level, the selection and the current material), `select` (nodes and the current material; the Material panel follows, the view flashes the nodes) |
 | `view` | `screenshot` (the driver's frame, at the view's size, or another with `--offscreen`), `state` (with the whole lighting and the light the Lighting panel marks for lightmaps, and the panoply colors), `camera`, `set_camera`, `frame`, `history`, `orbit`, `pan`, `dolly`, `zoom` (through the view's own input), `pick` (the material, and the node and material index there), `pick_node` (the node under a point; `select` selects it as a click will), `click`, `lighting` (below), `texture_set`, `animation`, `highlight`, `highlight_nodes`, `visibility` (nodes shown or hidden without building again), `grid`, `panoply` (the Panoply drop-down: `enabled`, `colors` per mask; the state: the slots, the variant, each texture with its panoply, masks, variant file and state) |
-| `ui` | `tree` (the widgets with ids, values, enabled state and tooltips; the controls of the Material panel with their parameter and script control id), `panel_controls`, `grab` (the window with the view's frame in its place, a panel, a dialog), `sample`, `dialogs`, `rollout`; `click`, `type`, `spinner_drag`, `choose`, `key`, `action`, `menu` (P); `texture_dialog` (its groups and rows), `texture_dialog_do` (P), `color_dialog`, `color_dialog_do` (P) |
+| `ui` | `tree` (the widgets with ids, values, enabled state and tooltips; the controls of the Material panel with their parameter and script control id), `panel_controls`, `grab` (the window with the view's frame in its place, a panel, a dialog), `sample`, `dialogs`, `rollout`; `click`, `type`, `spinner_drag`, `choose`, `key`, `action`, `menu` (P); `texture_dialog` (its groups and rows, `split_channels`, the files and, once a thumbnail is made, whether each has an alpha channel), `texture_dialog_do` (P; `split_channels` with `checked` clicks Split RGB and Alpha when it is not as asked), `color_dialog`, `color_dialog_do` (P) |
 
 `view.lighting` sets up the lighting of a picture in one call, as the Lighting panel would: `reset`,
 `preset` (neutral, day, dusk, night, flat), `ambient`, `lights_per_model`, `sets` (`{"view": true,

@@ -83,6 +83,10 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   viewport/viewport_options.h
   viewport/viewport_widget.cpp
   viewport/viewport_widget.h
+  viewport/zone_light_preview.cpp
+  viewport/zone_light_preview.h
+  viewport/zone_view.cpp
+  viewport/zone_view.h
 )
 
 ADD_LIBRARY(nl_material_editor_lib STATIC ${NL_MATERIAL_EDITOR_SOURCES})
