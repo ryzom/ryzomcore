@@ -44,7 +44,11 @@ struct CMeshUtilsSettings;
 /// Is this file a nel-extras glTF (extension .gltf and asset.extras.nel_source present)?
 bool isNelGltfFile(const std::string &filePath);
 
-/// Export the nel-extras glTF to .shape files. Returns EXIT_SUCCESS / EXIT_FAILURE.
+/// Export the nel-extras glTF to .shape files. Returns EXIT_SUCCESS / EXIT_FAILURE: a file that cannot be
+/// written, an entry that cannot be decoded and a node whose data cannot be built are errors (an ERROR line
+/// each, with the place), and the export goes on with the others; the classes the route leaves out as the
+/// direct exporter does (the converter's nel_skip_class, a skinned mesh past the vertex limit, a node
+/// without a mesh) are said by the SKIP and SKIPCLASS lines and are not errors.
 int exportNelGltfScene(const CMeshUtilsSettings &settings);
 
 #endif /* NL_MESH_UTILS_GLTF_NEL_SCENE_H */

@@ -197,6 +197,10 @@ bool readNodeSidecar(const CJsonValue &json, const std::string &path, TNodePrope
 	}
 	std::set<std::string> notRead;
 	std::string rootName;
+	// the names of the entries by their letters in lowercase: two that differ only by letter case are ambiguous
+	std::map<std::string, std::string> byLowerCase;
+	for (TNodePropertiesMap::const_iterator it = nodes.begin(); it != nodes.end(); ++it)
+		byLowerCase[toLowerAscii(it->first)] = it->first;
 	for (uint i = 0; list && i < (uint)list->size(); ++i)
 	{
 		const CJsonValue *node = list->at(i);
@@ -216,6 +220,17 @@ bool readNodeSidecar(const CJsonValue &json, const std::string &path, TNodePrope
 			tellSidecarProblem(logger, sourceFilePath, true, toString("The sidecar '%s' has two nodes named '%s': remove one of them", path.c_str(), name.c_str()), messages);
 			return false;
 		}
+		std::map<std::string, std::string>::const_iterator other = byLowerCase.find(toLowerAscii(name));
+		if (other != byLowerCase.end())
+		{
+			tellSidecarProblem(logger, sourceFilePath, true,
+			    toString("The sidecar '%s' has the nodes '%s' and '%s', whose names differ only by letter case: names bind exactly as written, so the two are "
+			             "ambiguous (and their shape files would be one file where the case of names is not kept apart); rename or remove one of them",
+			        path.c_str(), other->second.c_str(), name.c_str()),
+			    messages);
+			return false;
+		}
+		byLowerCase[toLowerAscii(name)] = name;
 		CNodeProperties properties;
 		const CJsonValue *extras = node->get("extras");
 		if (extras && !extras->isObject())

@@ -8,9 +8,9 @@
  * \author Claude Opus 5.5
  *
  * The JSON is read by a tokenizer that records the byte offsets of the members it walks: the root
- * object, its "materials" array, each material object and its "extras" object. It accepts the JSON
- * grammar of CJsonValue::parse, and in addition refuses unescaped control characters in strings
- * (which JSON forbids, and which the glTF importer refuses). A text that starts with a UTF-8 byte
+ * object, its "materials" array, each material object and its "extras" object. Its strings and
+ * numbers follow the rules of CJsonValue::parse (parseJsonString, parseJsonNumber: no unescaped
+ * control character, valid UTF-8, surrogates only in pairs, finite numbers). A text that starts with a UTF-8 byte
  * order mark is refused: the glTF importer of the shape process does not read such a file.
  *
  * A .glb is a 12-byte header (magic "glTF", version 2, total length) and chunks (length, type,

@@ -93,8 +93,8 @@ INSTALL(TARGETS zone_painter RUNTIME DESTINATION bin COMPONENT toolsmisc)
 
 # Saves of the painter, run as a program in its headless modes (no window, no 3D driver) over the
 # landscape files of NEL_GRAPHICS_DIR, checked with the document class of the library; skipped
-# when NEL_GRAPHICS_DIR is not set.
-IF(COMMAND add_test_executable)
+# when NEL_GRAPHICS_DIR is not set. Built with the other tests of NeL (WITH_NEL_TESTS).
+IF(WITH_NEL_TESTS)
 	add_test_executable(zone_painter_save_test
 		tests/zone_painter_save.test.cpp
 	)

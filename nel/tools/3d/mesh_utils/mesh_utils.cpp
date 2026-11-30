@@ -56,7 +56,9 @@
 #include "material_sidecar.h"
 #include "nel_sidecar.h"
 
+#include "../nel_gltf/gltf_json_patch.h"
 #include "../nel_gltf/json_value.h"
+#include "../nel_gltf/shape_export_bytes.h"
 
 CMeshUtilsSettings::CMeshUtilsSettings()
     : IgnoreNelExtras(false)
@@ -83,15 +85,42 @@ TMeshUtilsMaterialSource meshUtilsMaterialSource(bool inModelSidecar, bool inMod
 	return MeshUtilsSourceConversion;
 }
 
+/// The shape of a node with meshes, under name. A name that cannot name its file and meshes a NeL mesh cannot hold
+/// are a node issue, told in the error log: the node gives no shape, and the export refuses the model.
+static void buildNodeShape(CMeshUtilsContext &context, const aiNode *node, const std::string &name, CNodeContext &nodeContext)
+{
+	CMeshUtilsNodeIssue issue;
+	issue.Name = name;
+	issue.NumMeshes = node->mNumMeshes;
+	std::string why;
+	if (!usableFileName(name + ".shape", why))
+	{
+		issue.Kind = CMeshUtilsNodeIssue::UnusableName;
+		issue.Message = NLMISC::toString("The node '%s' gives no shape: its name cannot name the shape file, as %s. Rename the node in the source file.",
+		    printableName(name).c_str(), why.c_str());
+	}
+	else if (!assimpShape(context, nodeContext, why))
+	{
+		issue.Kind = CMeshUtilsNodeIssue::NotBuilt;
+		issue.Message = NLMISC::toString("The node '%s' gives no shape: %s.", printableName(name).c_str(), why.c_str());
+	}
+	else
+	{
+		return;
+	}
+	context.NodeIssues.push_back(issue);
+	tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "%s", issue.Message.c_str());
+}
+
 /// The scene root node with meshes: a file with one node at the top of its scene (a glTF of one object),
 /// which assimp makes the root. Its shape is named after the node, or after the model file when the node
 /// has no name (a load message says so).
 static void importRootShape(CMeshUtilsContext &context, const aiNode *node)
 {
-	std::string name = node->mName.C_Str();
-	if (name.empty())
+	// its own name, or the stem of the model file (importScene)
+	const std::string name = context.SceneRootName;
+	if (node->mName.length == 0)
 	{
-		name = NLMISC::CFile::getFilenameWithoutExtension(context.Settings.SourceFilePath);
 		const std::string message = NLMISC::toString("The root node of the scene holds meshes (%u) and has no name: its shape is named after the model file, '%s'. "
 		                                             "Name the node in the source file to give the shape another name.",
 		    node->mNumMeshes, name.c_str());
@@ -127,7 +156,7 @@ static void importRootShape(CMeshUtilsContext &context, const aiNode *node)
 	nldebug("Shape '%s' found containing '%u' meshes on the root node", name.c_str(), node->mNumMeshes);
 	context.RootNode.InternalNode = node;
 	context.RootName = name;
-	assimpShape(context, context.RootNode);
+	buildNodeShape(context, node, name, context.RootNode);
 }
 
 void importShapes(CMeshUtilsContext &context, const aiNode *node)
@@ -152,16 +181,25 @@ void importShapes(CMeshUtilsContext &context, const aiNode *node)
 	}
 	else if (node != context.InternalScene->mRootNode && context.Nodes[node->mName.C_Str()].InternalNode != node)
 	{
-		// An earlier node has this name (validateInternalNodeNames reported it and kept that one): only that
-		// node is built, this one's meshes would be written to the same file
+		// An earlier node has this name, or one that differs only by letter case (validateInternalNodeNames
+		// reported it and kept that one): only that node is built, this one's meshes would be written to the
+		// same file
 		if (node->mNumMeshes)
 		{
+			const aiNode *first = context.Nodes[node->mName.C_Str()].InternalNode;
 			CMeshUtilsNodeIssue issue;
 			issue.Kind = CMeshUtilsNodeIssue::DuplicateName;
 			issue.Name = node->mName.C_Str();
 			issue.NumMeshes = node->mNumMeshes;
-			issue.Message = NLMISC::toString("Node name '%s' appears multiple times: the %u meshes of a later node of that name are not built. Give the nodes different names in the source file.", node->mName.C_Str(), node->mNumMeshes);
+			if (first && strcmp(first->mName.C_Str(), node->mName.C_Str()) != 0)
+				issue.Message = NLMISC::toString("The node '%s' has a name that differs only by letter case from the earlier node '%s': the two are ambiguous, "
+				                                 "and their shapes would be one file where the case of file names is not kept apart, so its %u meshes are not built. "
+				                                 "Give the nodes different names in the source file.",
+				    node->mName.C_Str(), first->mName.C_Str(), node->mNumMeshes);
+			else
+				issue.Message = NLMISC::toString("Node name '%s' appears multiple times: the %u meshes of a later node of that name are not built. Give the nodes different names in the source file.", node->mName.C_Str(), node->mNumMeshes);
 			context.NodeIssues.push_back(issue);
+			tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "%s", issue.Message.c_str());
 		}
 	}
 	else if (node != context.InternalScene->mRootNode)
@@ -179,7 +217,7 @@ void importShapes(CMeshUtilsContext &context, const aiNode *node)
 		else if (node->mNumMeshes)
 		{
 			nldebug("Shape '%s' found containing '%u' meshes", node->mName.C_Str(), node->mNumMeshes);
-			assimpShape(context, nodeContext);
+			buildNodeShape(context, node, node->mName.C_Str(), nodeContext);
 		}
 	}
 
@@ -204,8 +242,11 @@ void validateInternalNodeNames(CMeshUtilsContext &context, const aiNode *node)
 
 		if (nodeContext.InternalNode && nodeContext.InternalNode != node)
 		{
-			tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), 
-				"Node name '%s' appears multiple times", node->mName.C_Str());
+			if (strcmp(nodeContext.InternalNode->mName.C_Str(), node->mName.C_Str()) != 0)
+				tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "The node names '%s' and '%s' differ only by letter case",
+				    nodeContext.InternalNode->mName.C_Str(), node->mName.C_Str());
+			else
+				tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "Node name '%s' appears multiple times", node->mName.C_Str());
 		}
 		else
 		{
@@ -227,6 +268,12 @@ void flagAssimpBones(CMeshUtilsContext &context)
 		const aiMesh *mesh = scene->mMeshes[i];
 		for (unsigned int j = 0; j < mesh->mNumBones; ++j)
 		{
+			// the scene root is a node as the others: a bone too when a mesh is skinned to it
+			if (scene->mRootNode->mName.length && mesh->mBones[j]->mName == scene->mRootNode->mName)
+			{
+				context.RootNode.IsBone = true;
+				continue;
+			}
 			CNodeContext &nodeContext = context.Nodes[mesh->mBones[j]->mName.C_Str()];
 			if (!nodeContext.InternalNode)
 			{
@@ -280,37 +327,60 @@ void flagExpandedBones(CMeshUtilsContext &context)
 	}
 }
 
-static void exportShape(CMeshUtilsContext &context, const std::string &name, CNodeContext &nodeContext);
-
-void exportShapes(CMeshUtilsContext &context)
+bool writeShapeFile(CMeshUtilsContext &context, const std::string &what, const std::string &path, NL3D::IShape *shape, std::string &error)
 {
-	for (TNodeContextMap::iterator it(context.Nodes.begin()), end(context.Nodes.end()); it != end; ++it)
-		exportShape(context, it->first, it->second);
-	if (context.RootNode.Shape)
-		exportShape(context, context.RootName, context.RootNode);
-}
-
-static void exportShape(CMeshUtilsContext &context, const std::string &name, CNodeContext &nodeContext)
-{
-	if (!nodeContext.Shape)
-		return;
-	std::string shapePath = NLMISC::CPath::standardizePath(context.Settings.DestinationDirectoryPath, true) + name + ".shape";
-	context.ToolLogger.writeDepend(NLPIPELINE::BUILD, shapePath.c_str(), "*");
+	// through a temporary file beside it (NLGLTF::openOutputFile): a failure leaves the file as it was
 	NLMISC::COFile f;
-	if (f.open(shapePath, false, false, true))
+	std::string reason;
+	bool written = false;
+	if (NLGLTF::openOutputFile(f, path, &reason))
 	{
+		bool serialised = false;
 		try
 		{
-			NL3D::CShapeStream shapeStream(nodeContext.Shape);
+			NL3D::CShapeStream shapeStream(shape);
 			shapeStream.serial(f);
-			f.close();
+			serialised = true;
 		}
-		catch (...)
+		catch (const std::exception &e)
 		{
-			tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
-			    "Shape '%s' serialization failed!", name.c_str());
+			// the destructor of f gives the temporary file up
+			reason = NLMISC::toString("it cannot be serialised (%s): '%s' is as it was", e.what(), path.c_str());
 		}
+		written = serialised && NLGLTF::closeOutputFile(f, path, &reason);
 	}
+	if (written)
+		return true;
+	error = NLMISC::toString("%s of '%s' is not written: %s", what.c_str(), context.Settings.SourceFilePath.c_str(), reason.c_str());
+	tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "%s", error.c_str());
+	return false;
+}
+
+static bool exportShape(CMeshUtilsContext &context, const std::string &name, CNodeContext &nodeContext, std::vector<std::string> &errors);
+
+/// Every built shape, the ones after a failure too; false with each failure in errors
+bool exportShapes(CMeshUtilsContext &context, std::vector<std::string> &errors)
+{
+	bool ok = true;
+	for (TNodeContextMap::iterator it(context.Nodes.begin()), end(context.Nodes.end()); it != end; ++it)
+		ok = exportShape(context, it->first, it->second, errors) && ok;
+	if (context.RootNode.Shape)
+		ok = exportShape(context, context.RootName, context.RootNode, errors) && ok;
+	return ok;
+}
+
+static bool exportShape(CMeshUtilsContext &context, const std::string &name, CNodeContext &nodeContext, std::vector<std::string> &errors)
+{
+	if (!nodeContext.Shape)
+		return true;
+	std::string shapePath = NLMISC::CPath::standardizePath(context.Settings.DestinationDirectoryPath, true) + name + ".shape";
+	std::string error;
+	if (!writeShapeFile(context, NLMISC::toString("The shape '%s'", name.c_str()), shapePath, nodeContext.Shape, error))
+	{
+		errors.push_back(error);
+		return false;
+	}
+	context.ToolLogger.writeDepend(NLPIPELINE::BUILD, shapePath.c_str(), "*");
 	if (NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>(nodeContext.Shape.getPtr()))
 	{
 		for (uint mi = 0; mi < mesh->getNbMaterial(); ++mi)
@@ -339,6 +409,7 @@ static void exportShape(CMeshUtilsContext &context, const std::string &name, CNo
 			}
 		}
 	}
+	return true;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -463,7 +534,7 @@ static bool collectNodes(const CMeshUtilsContext &context, const aiNode *node, s
 		for (uint c = 0; c < scene->mNumCameras && node->mName.length; ++c)
 			n.Camera = n.Camera || scene->mCameras[c]->mName == node->mName;
 		TNodeContextMap::const_iterator nc = context.Nodes.find(node->mName.C_Str());
-		n.Bone = nc != context.Nodes.end() && nc->second.InternalNode == node && nc->second.IsBone;
+		n.Bone = root ? context.RootNode.IsBone : nc != context.Nodes.end() && nc->second.InternalNode == node && nc->second.IsBone;
 		std::map<const void *, uint>::const_iterator fileNode = context.ModelFileNodeIndex.find(node);
 		if (fileNode != context.ModelFileNodeIndex.end())
 		{
@@ -609,9 +680,47 @@ static void collectLights(const aiScene *scene, std::vector<CMeshUtilsLight> &li
 	}
 }
 
+/// A glTF assimp may read: one that nests no deeper than MeshUtilsMaxGltfNesting (its reader of extras takes a
+/// time that doubles with each level). Other formats are not looked at. False with the reason in error.
+static bool gltfAssimpCanRead(const std::string &path, std::string &error)
+{
+	if (!isGltfModelFile(path))
+		return true;
+	std::string bytes;
+	{
+		NLMISC::CIFile f;
+		if (!f.open(path))
+		{
+			error = NLMISC::toString("'%s' cannot be opened for reading", path.c_str());
+			return false;
+		}
+		bytes.resize(f.getFileSize());
+		if (!bytes.empty())
+			f.serialBuffer((uint8 *)&bytes[0], (uint)bytes.size());
+	}
+	std::string json, why;
+	if (!NLGLTF::gltfJsonText(bytes, json, why))
+	{
+		error = NLMISC::toString("the JSON text of the glTF '%s' cannot be found, so its nesting cannot be counted: %s", path.c_str(), why.c_str());
+		return false;
+	}
+	size_t at = 0;
+	const uint depth = NLGLTF::jsonNestingDepth(json, &at);
+	if (depth > (uint)MeshUtilsMaxGltfNesting)
+	{
+		error = NLMISC::toString("the glTF '%s' nests %u arrays and objects deep (at %s), more than the %u the import takes: the importer's reader of glTF "
+		                         "extras takes a time that doubles with each level, so it is not read; flatten the extras of the file",
+		    path.c_str(), depth, NLGLTF::jsonPlaceOf(json.data(), json.data() + at).c_str(), (uint)MeshUtilsMaxGltfNesting);
+		return false;
+	}
+	return true;
+}
+
 bool readSceneLights(const std::string &path, std::vector<CMeshUtilsLight> &lights, std::string &error)
 {
 	lights.clear();
+	if (!gltfAssimpCanRead(path, error))
+		return false;
 	Assimp::Importer importer;
 	// the lights need no processing of the meshes
 	const aiScene *scene = importer.ReadFile(path, 0);
@@ -684,6 +793,13 @@ bool importScene(CMeshUtilsScene &meshUtilsScene, const CMeshUtilsSettings &sett
 	else
 		impl.Messages.insert(impl.Messages.end(), settings.ConfigurationMessages.begin(), settings.ConfigurationMessages.end());
 
+	// a glTF nested deep would hold the importer for hours
+	if (!gltfAssimpCanRead(settings.SourceFilePath, impl.Error))
+	{
+		tlerror(context.ToolLogger, settings.SourceFilePath.c_str(), "%s", impl.Error.c_str());
+		return false;
+	}
+
 	Assimp::Importer &importer = impl.Importer;
 	const aiScene *scene = importer.ReadFile(settings.SourceFilePath, 0
 		| aiProcess_Triangulate 
@@ -705,6 +821,12 @@ bool importScene(CMeshUtilsScene &meshUtilsScene, const CMeshUtilsSettings &sett
 	//scene->mRootNode->mMetaData
 
 	context.InternalScene = scene;
+	// the scene root is a node as the others for the rules of nodes, under its name, or the file's stem
+	// when it has none and holds meshes (importRootShape names its shape so)
+	context.SceneRootNode = scene->mRootNode;
+	context.SceneRootName = scene->mRootNode->mName.C_Str();
+	if (context.SceneRootName.empty() && scene->mRootNode->mNumMeshes)
+		context.SceneRootName = NLMISC::CFile::getFilenameWithoutExtension(settings.SourceFilePath);
 	collectLights(scene, impl.Lights);
 
 	validateInternalNodeNames(context, context.InternalScene->mRootNode);
@@ -752,11 +874,30 @@ bool importScene(CMeshUtilsScene &meshUtilsScene, const CMeshUtilsSettings &sett
 			for (TNodeContextMap::const_iterator it = context.Nodes.begin(); it != context.Nodes.end(); ++it)
 				if (it->second.InternalNode)
 					sceneNodes.insert(it->second.InternalNode->mName.C_Str());
+			if (!context.SceneRootName.empty())
+				sceneNodes.insert(context.SceneRootName);
 			for (TNodePropertiesMap::const_iterator it = context.NodeProperties.begin(); it != context.NodeProperties.end(); ++it)
-				if (sceneNodes.find(it->first) == sceneNodes.end())
+			{
+				if (sceneNodes.find(it->first) != sceneNodes.end())
+					continue;
+				// a node of the model whose name differs only by letter case: said, as names bind exactly as written
+				std::string variant;
+				TNodeContextMap::const_iterator other = context.Nodes.find(it->first);
+				if (other != context.Nodes.end() && other->second.InternalNode)
+					variant = other->second.InternalNode->mName.C_Str();
+				else if (NLMISC::toLowerAscii(context.SceneRootName) == NLMISC::toLowerAscii(it->first))
+					variant = context.SceneRootName;
+				if (!variant.empty())
+					tellSidecarProblem(context.ToolLogger, settings.SourceFilePath, false,
+					    NLMISC::toString("The sidecar '%s' has the node '%s', which the model has not; the model has '%s': names bind exactly as written, so it is "
+					                     "not used; write the name with the same letter case in both",
+					        own.c_str(), it->first.c_str(), variant.c_str()),
+					    &impl.Messages);
+				else
 					tellSidecarProblem(context.ToolLogger, settings.SourceFilePath, false,
 					    NLMISC::toString("The sidecar '%s' has the node '%s', which the model has not: it is not used", own.c_str(), it->first.c_str()),
 					    &impl.Messages);
+			}
 		}
 	}
 
@@ -788,24 +929,32 @@ bool importScene(CMeshUtilsScene &meshUtilsScene, const CMeshUtilsSettings &sett
 		}
 	}
 
-	// One skeleton root, whatever gives it
+	// One skeleton root, whatever gives it, the scene root included
 	{
-		std::string first, firstWhere;
+		std::vector<const aiNode *> candidates(1, scene->mRootNode);
 		for (TNodeContextMap::const_iterator it = context.Nodes.begin(); it != context.Nodes.end(); ++it)
+			if (it->second.InternalNode)
+				candidates.push_back(it->second.InternalNode);
+		std::string first, firstWhere;
+		bool found = false;
+		for (size_t i = 0; i < candidates.size(); ++i)
 		{
-			const aiNode *node = it->second.InternalNode;
-			if (!node || !nodePropertiesOf(context, node, node->mName.C_Str()).SkeletonRoot)
+			const aiNode *node = candidates[i];
+			if (!nodePropertiesOf(context, node, node->mName.C_Str()).SkeletonRoot)
 				continue;
-			const CNodeProperties *sidecar = findNodeProperties(context.NodeProperties, node->mName.C_Str());
+			const std::string name = nodeRuleName(context, node, node->mName.C_Str());
+			const CNodeProperties *sidecar = name.empty() ? NULL : findNodeProperties(context.NodeProperties, name);
 			const std::string where = sidecar && sidecar->HasSkeletonRoot ? "the sidecar" : "the model file";
-			if (first.empty())
+			const std::string shown = name.empty() ? std::string("the root node of the scene, without a name,") : "'" + name + "'";
+			if (!found)
 			{
-				first = node->mName.C_Str();
+				found = true;
+				first = shown;
 				firstWhere = where;
 				continue;
 			}
-			impl.Error = NLMISC::toString("'%s' (by %s) and '%s' (by %s) are both the skeleton root of '%s': keep nel_skeleton_root on one of them",
-			    first.c_str(), firstWhere.c_str(), node->mName.C_Str(), where.c_str(), settings.SourceFilePath.c_str());
+			impl.Error = NLMISC::toString("%s (by %s) and %s (by %s) are both the skeleton root of '%s': keep nel_skeleton_root on one of them",
+			    first.c_str(), firstWhere.c_str(), shown.c_str(), where.c_str(), settings.SourceFilePath.c_str());
 			tlerror(context.ToolLogger, settings.SourceFilePath.c_str(), "%s", impl.Error.c_str());
 			return false;
 		}
@@ -917,12 +1066,31 @@ bool exportSceneFiles(CMeshUtilsScene &meshUtilsScene)
 	}
 	CMeshUtilsContext &context = impl.Context;
 
-	// Export shapes
-	exportShapes(context);
+	// A node that gives no shape fails the export, before anything is written: nothing is skipped silently
+	if (!context.NodeIssues.empty())
+	{
+		std::string issues;
+		for (size_t i = 0; i < context.NodeIssues.size(); ++i)
+			issues += (i ? " " : "") + context.NodeIssues[i].Message;
+		impl.Error = NLMISC::toString("'%s' is not exported, nothing of it is written: %u of its nodes with meshes give no shape. %s",
+		    impl.Settings.SourceFilePath.c_str(), (uint)context.NodeIssues.size(), issues.c_str());
+		tlerror(context.ToolLogger, impl.Settings.SourceFilePath.c_str(), "%s", impl.Error.c_str());
+		return false;
+	}
 
-	// Export skeletons
-	writeSkels(context);
-
+	// Every file, those after one that fails too; each failure is told
+	std::vector<std::string> errors;
+	exportShapes(context, errors);
+	std::string skeletonError;
+	if (!writeSkels(context, skeletonError))
+		errors.push_back(skeletonError);
+	if (!errors.empty())
+	{
+		impl.Error = errors[0];
+		for (size_t i = 1; i < errors.size(); ++i)
+			impl.Error += "; " + errors[i];
+		return false;
+	}
 	return true;
 }
 
@@ -942,12 +1110,12 @@ int exportScene(const CMeshUtilsSettings &settings)
 	}
 
 	CMeshUtilsScene scene;
-	if (!importScene(scene, settings))
+	if (!importScene(scene, settings) || !buildScene(scene) || !exportSceneFiles(scene))
+	{
+		// the reason of the step that failed, whichever it is
+		fprintf(stderr, "ERROR: %s\n", scene.error().c_str());
 		return EXIT_FAILURE;
-	if (!buildScene(scene))
-		return EXIT_FAILURE;
-	if (!exportSceneFiles(scene))
-		return EXIT_FAILURE;
+	}
 	return EXIT_SUCCESS;
 }
 

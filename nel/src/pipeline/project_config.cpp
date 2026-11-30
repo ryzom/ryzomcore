@@ -35,6 +35,8 @@
 #include <nel/misc/path.h>
 #include <nel/misc/config_file.h>
 
+#include "nel/pipeline/asset_paths.h"
+
 using namespace std;
 using namespace NLMISC;
 
@@ -67,32 +69,60 @@ CProjectConfig::~CProjectConfig()
 	cleanup();
 }
 
+// A name in a directory of the walk: "/" + name in the root of a POSIX file system, no "//"
+static TPathString childOf(const TPathString &dir, const char *name)
+{
+	TPathString res = dir;
+	if (res != "/")
+		res += "/";
+	res += name;
+	return res;
+}
+
 bool CProjectConfig::init(const std::string &asset, Flags flags, bool partial)
 {
+	// A failed init leaves nothing of the previous one, and nothing of its own when a file it loads throws
+	try
+	{
+		if (initFrom(asset, flags, partial))
+			return true;
+	}
+	catch (...)
+	{
+		release();
+		throw;
+	}
+	release();
+	return false;
+}
+
+bool CProjectConfig::initFrom(const std::string &asset, Flags flags, bool partial)
+{
 	TPathString rootPath = NLMISC::CPath::standardizePath(asset, false);
-	TPathString configPath = rootPath + "/nel.cfg";
-	TPathString projectPath = rootPath + "/.nel";
+	TPathString configPath = childOf(rootPath, "nel.cfg");
+	TPathString projectPath = childOf(rootPath, ".nel");
 	while (!CFile::fileExists(configPath) && !CFile::isDirectory(projectPath))
 	{
 		std::string::size_type sep = CFile::getLastSeparator(rootPath);
-		if (sep == string::npos)
+		if (sep == string::npos || rootPath == "/")
 			return false;
 
-		rootPath = rootPath.substr(0, sep);
+		// the root of a POSIX file system is a directory of the walk too, as CAssetPaths::findProjectRoot takes it
+		rootPath = sep == 0 ? TPathString("/") : TPathString(rootPath.substr(0, sep));
 		if (rootPath.empty())
 			return false;
 
-		configPath = rootPath + "/nel.cfg";
-		projectPath = rootPath + "/.nel";
+		configPath = childOf(rootPath, "nel.cfg");
+		projectPath = childOf(rootPath, ".nel");
 	}
 	if (CFile::fileExists(configPath))
 	{
-		rootPath += "/";
+		rootPath = childOf(rootPath, "");
 		projectPath = TPathString();
 	}
 	else
 	{
-		rootPath += "/graphics/";
+		rootPath = childOf(rootPath, "graphics/");
 		configPath = rootPath + "nel.cfg";
 		if (!CFile::fileExists(configPath))
 			return false;
@@ -179,23 +209,9 @@ bool CProjectConfig::init(const std::string &asset, Flags flags, bool partial)
 	s_ConfigPaths = configRootPaths;
 
 	// The project root: the nearest parent directory of the asset holding a '.nel' directory, independent of
-	// where the walk above found 'nel.cfg' (in the '.nel' layout an asset under graphics finds graphics/nel.cfg first)
-	s_ProjectRoot.clear();
-	{
-		std::string dir = NLMISC::CPath::standardizePath(asset, false);
-		while (!dir.empty())
-		{
-			if (CFile::isDirectory(dir + "/.nel"))
-			{
-				s_ProjectRoot = dir + "/";
-				break;
-			}
-			std::string::size_type sep = CFile::getLastSeparator(dir);
-			if (sep == string::npos)
-				break;
-			dir = dir.substr(0, sep);
-		}
-	}
+	// where the walk above found 'nel.cfg' (in the '.nel' layout an asset under graphics finds graphics/nel.cfg first).
+	// The one rule of CAssetPaths, the root of a POSIX file system included.
+	s_ProjectRoot = CAssetPaths::findProjectRoot(asset);
 
 	std::map<std::string, CConfigFile *> configFiles;
 	for (std::vector<TPathString>::iterator it(configRootPaths.begin()), end(configRootPaths.end()); it != end; ++it)
@@ -203,7 +219,16 @@ bool CProjectConfig::init(const std::string &asset, Flags flags, bool partial)
 		const std::string &dir = *it;
 		const std::string &cfgPath = *it + "nel.cfg";
 		CConfigFile *cfgFile = new CConfigFile();
-		cfgFile->load(cfgPath);
+		try
+		{
+			cfgFile->load(cfgPath);
+		}
+		catch (...)
+		{
+			// not kept, and init releases the rest
+			delete cfgFile;
+			throw;
+		}
 		CConfigFile::CVar *identifierVar = cfgFile->getVarPtr("Identifier");
 		std::string identifier;
 		if (identifierVar && identifierVar->Type == CConfigFile::CVar::T_STRING && identifierVar->size() == 1)

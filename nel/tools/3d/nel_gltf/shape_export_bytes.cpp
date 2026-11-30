@@ -32,8 +32,11 @@
 #endif
 #include "shape_export_bytes.h"
 
+#include <cerrno>
 #include <cstdio>
+#include <cstring>
 
+#include <nel/misc/common.h>
 #include <nel/misc/file.h>
 #include <nel/misc/path.h>
 #include <nel/3d/shape.h>
@@ -132,29 +135,98 @@ bool shapeToExportFileBytes(IShape *shape, std::vector<uint8> &out, std::string 
 	return ok;
 }
 
+#ifdef NL_OS_WINDOWS
+namespace {
+
+// The characters of a UTF-8 path in UTF-16, as Windows counts them
+size_t utf16Length(const std::string &path)
+{
+	size_t n = 0;
+	for (size_t i = 0; i < path.size(); ++i)
+	{
+		const uint8 c = (uint8)path[i];
+		if ((c & 0xC0) != 0x80)
+			n += c >= 0xF0 ? 2 : 1;
+	}
+	return n;
+}
+
+} // namespace
+#endif
+
+bool openOutputFile(COFile &file, const std::string &path, std::string *err)
+{
+	if (file.open(path, false, false, true))
+		return true;
+	const int error = errno;
+	if (err)
+	{
+		*err = toString("'%s' cannot be opened for writing (%s): check that its folder exists and can be written to, and that the file is not "
+		                "read-only",
+		    path.c_str(), error ? strerror(error) : "no reason given");
+#ifdef NL_OS_WINDOWS
+		// the temporary file beside it has ".tmp" and a number more
+		if (utf16Length(path) + 5 > 259)
+			*err += "; its path and that of the temporary file written beside it are longer than the 259 characters Windows takes, "
+			        "which is not supported: write to a shorter path";
+#endif
+	}
+	return false;
+}
+
+bool closeOutputFile(COFile &file, const std::string &path, std::string *err)
+{
+	try
+	{
+		file.close();
+		return true;
+	}
+	catch (const ERenameError &e)
+	{
+		// what was written is not kept beside a file it could not replace: the export writes it again
+		CFile::deleteFile(e.TempFilename);
+		if (err)
+			*err = toString("the written file cannot take the place of '%s' (is it open in another program?): it is as it was", path.c_str());
+	}
+	catch (const EDiskFullError &)
+	{
+		if (err)
+			*err = toString("the disk is full: '%s' is as it was", path.c_str());
+	}
+	catch (const NLMISC::Exception &e)
+	{
+		if (err)
+			*err = toString("%s: '%s' is as it was", e.what(), path.c_str());
+	}
+	return false;
+}
+
+bool writeOutputFile(const std::string &path, const std::vector<uint8> &bytes, std::string *err)
+{
+	COFile file;
+	if (!openOutputFile(file, path, err))
+		return false;
+	try
+	{
+		if (!bytes.empty())
+			file.serialBuffer(const_cast<uint8 *>(&bytes[0]), (uint)bytes.size());
+	}
+	catch (const NLMISC::Exception &e)
+	{
+		// the destructor gives the temporary file up
+		if (err)
+			*err = toString("%s: '%s' is as it was", e.what(), path.c_str());
+		return false;
+	}
+	return closeOutputFile(file, path, err);
+}
+
 bool writeShapeExportFile(IShape *shape, const std::string &outPath, std::string *err)
 {
 	std::vector<uint8> bytes;
 	if (!shapeToExportFileBytes(shape, bytes, err))
 		return false;
-	try
-	{
-		COFile file;
-		if (!file.open(outPath))
-		{
-			if (err) *err = "cannot open " + outPath;
-			return false;
-		}
-		if (!bytes.empty())
-			file.serialBuffer(&bytes[0], (uint)bytes.size());
-		file.close();
-	}
-	catch (const NLMISC::Exception &e)
-	{
-		if (err) *err = e.what();
-		return false;
-	}
-	return true;
+	return writeOutputFile(outPath, bytes, err);
 }
 
 } /* namespace NLGLTF */

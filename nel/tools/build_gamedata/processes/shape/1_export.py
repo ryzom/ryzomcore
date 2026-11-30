@@ -97,7 +97,12 @@ if MeshExport != "":
 					printLog(log, "SKIP " + srcFile)
 					continue
 				printLog(log, "MESH EXPORT " + srcFile)
-				subprocess.call([ MeshExport, "-d", outDirWithoutCoarse, srcFile ])
+				if subprocess.call([ MeshExport, "-d", outDirWithoutCoarse, srcFile ]) != 0:
+					# no tag for a model mesh_export did not export (it said why): the next run tries again
+					printLog(log, "FAIL mesh_export " + srcFile)
+					if os.path.isfile(tagFile):
+						os.remove(tagFile)
+					continue
 				fo = open(tagFile, "w")
 				fo.write(time.strftime("%Y-%m-%d %H:%MGMT", time.gmtime(time.time())) + "\n")
 				fo.close()

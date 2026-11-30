@@ -114,10 +114,17 @@ const CNodeProperties *findNodeProperties(const TNodePropertiesMap &nodes, const
 bool readSidecarJson(const std::string &path, NLGLTF::CJsonValue &json, NLPIPELINE::CToolLogger &logger, const std::string &sourceFilePath,
     std::vector<std::string> *messages = NULL);
 
-/// The "nodes" of a sidecar (none is fine). A node without a name, and nel_* keys the assimp route
-/// does not read (the rest of the vocabulary the .max converter writes, those of asset.extras), are
-/// warned and left; two entries of one name, a key of the wrong type and a second skeleton root are
-/// errors (false): an ambiguous or malformed sidecar never builds silently.
+/** The "nodes" of a sidecar (none is fine). A node without a name, and nel_* keys the assimp route
+ *	does not read (the rest of the vocabulary the .max converter writes, those of asset.extras), are
+ *	warned and left; two entries of one name, two whose names differ only by letter case, a key of the
+ *	wrong type and a second skeleton root are errors (false): an ambiguous or malformed sidecar never
+ *	builds silently.
+ *
+ *	The rule of names, for the nodes and the materials of a sidecar alike (material_sidecar.h): a name
+ *	binds exactly as written, as glTF names are case-sensitive; two entries whose names differ only by
+ *	letter case are refused as ambiguous; and the JSON reader refuses an object that has a key twice
+ *	(NLGLTF::CJsonValue::parse), so no entry has two values of one key.
+ */
 bool readNodeSidecar(const NLGLTF::CJsonValue &json, const std::string &path, TNodePropertiesMap &nodes,
     NLPIPELINE::CToolLogger &logger, const std::string &sourceFilePath, std::vector<std::string> *messages = NULL);
 

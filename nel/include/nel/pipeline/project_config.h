@@ -53,8 +53,11 @@ public:
 	~CProjectConfig();
 
 	/// Searches for the configuration for the specified asset path by recursively going through all parent directories looking for 'nel.cfg', matches it to a project cfg if partial is not set, initializes and applies the configuration.
-	/// The nearest parent directory that holds a 'nel.cfg' file or a '.nel' directory decides; with '.nel' the configuration is '<that directory>/graphics/nel.cfg'.
+	/// The nearest parent directory that holds a 'nel.cfg' file or a '.nel' directory decides, the asset's own directory and the root of the file system
+	/// included (the rule of CAssetPaths::findProjectRoot); with '.nel' the configuration is '<that directory>/graphics/nel.cfg'.
 	/// With DatabaseTextureSearchPaths, the entries of that variable are added as alternative NLMISC::CPath search paths; nothing else of NLMISC::CPath is changed.
+	/// False when no configuration is found: the previous one is released then (release), its search paths and roots included. An exception of a file
+	/// it loads (NLMISC::EConfigFile) leaves the same released state and is passed on: a later init of the same file loads it again.
 	static bool init(const std::string &asset, Flags flags, bool partial = false);
 	/// Undo init: removes the alternative search paths init added (and only those) and unloads the configuration.
 	/// An entry of DatabaseTextureSearchPaths that names a file instead of a directory was indexed into the CPath file map, which has no removal of single files: it stays until the caller clears CPath.
@@ -72,6 +75,8 @@ public:
 	static void getProblems(std::vector<std::string> &problems);
 
 private:
+	/// init without the release of its failures
+	static bool initFrom(const std::string &asset, Flags flags, bool partial);
 	static void cleanup();
 	static void searchDirectories(const char *var);
 	static void getSearchPaths(std::vector<std::string> &paths, const char *var);

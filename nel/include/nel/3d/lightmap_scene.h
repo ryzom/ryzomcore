@@ -38,7 +38,7 @@ namespace NL3D
  * Standalone-lightmapper scene-graph intermediate.
  *
  * One CLightmapScene is written per source scene at the 1_export stage (by the headless
- * .max exporter, the in-Max NeL export plugin, or the assimp mesh exporter) and consumed
+ * .max exporter, the reference exporter plugin, or the assimp mesh exporter) and consumed
  * by the standalone lightmapper at the 2_build stage. The lightmapper never reads any
  * source scene format — this file carries everything the lightmap computation reads from
  * the scene: receiver meshes as PRE-BUILD CMeshBuild/CMeshBaseBuild (the lightmapper
@@ -58,7 +58,7 @@ namespace NL3D
  */
 
 // ***************************************************************************
-/// A light, at source-scene fidelity (port of the Max exporter's SLightBuild).
+/// A light, at source-scene fidelity (port of the reference exporter plugin's SLightBuild).
 class CLightmapLight
 {
 public:
@@ -86,6 +86,12 @@ public:
 
 	float			rSoftShadowRadius;
 	float			rSoftShadowConeLength;
+
+	/// The largest side of a projector a stream holds (a larger one is refused as damaged)
+	enum
+	{
+		MaxProjectorSize = 16384
+	};
 
 	CLightmapLight();
 
@@ -205,9 +211,13 @@ public:
 	 */
 	void serial(NLMISC::IStream &f);
 
-	/// File helpers (throw NLMISC::Exception on failure)
+	/** File helpers (throw NLMISC::Exception on failure). load and fromBytes take a stream that
+	 *	holds the scene alone: bytes after it are refused (a damaged file, or a later version whose
+	 *	version byte reads an earlier one, which would lose its data unseen).
+	 */
 	void save(const std::string &path);
 	void load(const std::string &path);
+	void fromBytes(const std::vector<uint8> &bytes);
 };
 
 } // NL3D
