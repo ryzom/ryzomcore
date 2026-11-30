@@ -191,7 +191,19 @@ public:
 
 	// --- files
 	bool saveActive(QString &error);
-	bool revertActive(QString &error);
+	/// What a revert of the scene did.
+	enum TRevertResult
+	{
+		/// The scene loads again (in the background; contentReplaced or the failure of the load follows).
+		RevertLoading,
+		/// The question about the unsaved edits was answered Cancel: nothing happened.
+		RevertCancelled,
+		/// Refused or failed, with the reason (unsaved edits with UnsavedRefuse among them).
+		RevertFailed
+	};
+	/// Loads the scene again from disk. Unsaved edits: asked (UnsavedAsk, the window), dropped (UnsavedDiscard)
+	/// or refused (UnsavedRefuse); the endpoint never asks.
+	TRevertResult revertActive(TUnsavedEdits unsaved, QString &error);
 	bool overwriteActive(QString &error);
 	/// Where the shown model keeps its NeL data, as its selector in the Material panel chooses: one undo
 	/// step of the model, and the default of the next glTF that holds none (the settings).

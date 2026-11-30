@@ -343,7 +343,7 @@ TEST(CUTMtledRobustness, theWindowClosedDuringASlowLoadAndASlowRevert)
 		{
 			OPEN_OR_FAIL(*f, "props/street.max");
 			NLMTLDOC::CMaxBackend::setLoadHookForTests(&slowLoadHook);
-			ASSERT_TRUE(f->controller()->revertActive(error)) << error.toStdString();
+			ASSERT_EQ(f->controller()->revertActive(CSessionController::UnsavedAsk, error), CSessionController::RevertLoading) << error.toStdString();
 		}
 		else
 		{

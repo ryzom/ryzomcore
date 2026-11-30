@@ -446,7 +446,11 @@ bool CScriptRunner::run(const QString &command, QString &error)
 	if (name == "revert")
 	{
 		const QString path = controller->activeDocument() ? controller->activeDocument()->path() : QString();
-		if (!controller->revertActive(error))
+		// the script's revert question answers
+		const CSessionController::TRevertResult result = controller->revertActive(CSessionController::UnsavedAsk, error);
+		if (result == CSessionController::RevertCancelled)
+			error = "the question about the unsaved edits was answered Cancel";
+		if (result != CSessionController::RevertLoading)
 			return false;
 		// it loads again in the background, as it opened: the next command sees the new load
 		QElapsedTimer timer;

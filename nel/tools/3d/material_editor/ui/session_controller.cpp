@@ -185,7 +185,7 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 	});
 	connect(m_Window, &CMainWindow::revertRequested, this, [this]() {
 		QString error;
-		if (!revertActive(error) && !error.isEmpty())
+		if (revertActive(UnsavedAsk, error) == RevertFailed && !error.isEmpty())
 			m_Window->showError(error);
 	});
 	connect(m_Window->assignAction(), &QAction::triggered, this, [this]() {
@@ -206,7 +206,7 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 	connect(m_Window, &CMainWindow::windowActivated, this, &CSessionController::onWindowActivated);
 	connect(m_Window->materialPanel(), &CMaterialPanel::reloadRequested, this, [this]() {
 		QString error;
-		if (!revertActive(error) && !error.isEmpty())
+		if (revertActive(UnsavedAsk, error) == RevertFailed && !error.isEmpty())
 			m_Window->showError(error);
 	});
 	connect(m_Window->materialPanel(), &CMaterialPanel::overwriteRequested, this, [this]() {
@@ -1291,21 +1291,31 @@ bool CSessionController::saveActive(QString &error)
 	return saveDocument(m_Active, error);
 }
 
-bool CSessionController::revertActive(QString &error)
+CSessionController::TRevertResult CSessionController::revertActive(TUnsavedEdits unsaved, QString &error)
 {
 	if (!m_Active)
 	{
 		error = "No scene is open.";
-		return false;
+		return RevertFailed;
 	}
 	IEditorDocument *document = m_Active;
 	if (document->isDirty())
 	{
-		// the edits and their undo steps go: asked once, as closing asks
+		// the edits and their undo steps go: asked once, as closing asks; the endpoint never asks (it drops them when
+		// told to, else it refuses)
 		QUndoStack *stack = document->undoStack();
 		const int steps = stack ? (stack->cleanIndex() >= 0 ? qAbs(stack->index() - stack->cleanIndex()) : stack->count()) : 0;
 		bool drop = false;
-		if (m_RevertQuestion)
+		if (unsaved == UnsavedRefuse)
+		{
+			error = QString("%1 has unsaved edits (%2 %3): they are lost when it is loaded again").arg(fileNameOf(document->path())).arg(steps).arg(steps == 1 ? QString("step") : QString("steps"));
+			return RevertFailed;
+		}
+		if (unsaved == UnsavedDiscard)
+		{
+			drop = true;
+		}
+		else if (m_RevertQuestion)
 		{
 			drop = m_RevertQuestion(fileNameOf(document->path()), steps);
 		}
@@ -1323,18 +1333,18 @@ bool CSessionController::revertActive(QString &error)
 			drop = box.clickedButton() == dropButton;
 		}
 		if (!drop)
-			return true;
+			return RevertCancelled;
 	}
 	// as the model opened: in the background, the progress in the status bar; contentReplaced (or the failure
 	// of the load) follows
 	if (!document->revert(error))
 	{
 		error = QString("%1 was not loaded again: %2").arg(fileNameOf(document->path()), error);
-		return false;
+		return RevertFailed;
 	}
 	updateDiskBar();
 	updateActions();
-	return true;
+	return RevertLoading;
 }
 
 bool CSessionController::overwriteActive(QString &error)

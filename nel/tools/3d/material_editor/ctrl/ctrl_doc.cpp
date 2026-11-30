@@ -381,14 +381,22 @@ void methodRevert(CEditorCtrl &ctrl, CCtrlCall &call, bool needChange)
 		call.fail("the file did not change on disk since it was loaded (doc.check_disk looks again): there is nothing to decide");
 		return;
 	}
-	state.Path = document->path();
+	// unsaved edits are dropped only when the call says so (discard), else refused: the endpoint never asks
+	const bool discard = argBool(call, "discard", false);
+	const QString path = document->path();
 	state.WasDirty = document->isDirty();
-	state.FailuresBefore = ctrl.failureCount(state.Path);
+	state.FailuresBefore = ctrl.failureCount(path);
 	state.TimeoutMs = argInt(call, "timeout_ms", 50000);
 	QString error;
-	const bool ok = (ctrl.controller() && document == ctrl.controller()->activeDocument()) ? ctrl.controller()->revertActive(error) : document->revert(error);
-	if (!ok)
-		call.fail(toUtf8(error));
+	if (ctrl.controller()->revertActive(discard ? CSessionController::UnsavedDiscard : CSessionController::UnsavedRefuse, error) != CSessionController::RevertLoading)
+	{
+		if (state.WasDirty && !discard)
+			error += ": discard: true drops them";
+		call.fail(toUtf8(error), CJsonValue::object().set("unsaved", state.WasDirty));
+		return;
+	}
+	// the call waits for the load (pollRevert)
+	state.Path = path;
 }
 
 void pollRevert(CEditorCtrl &ctrl, CCtrlCall &call)
@@ -633,11 +641,13 @@ void registerDocMethods(CEditorCtrl &ctrl)
 	    documentArgs(), MethodPrivileged, [c](CCtrlCall &call) { methodSave(*c, call); });
 	addMethod(ctrl, "doc.revert", "Loads a model again from disk as Revert does, dropping its edits and its undo history: in the background as an open (the probe child, then a thread of "
 	                              "its own; the window stays alive and shows the last load read-only meanwhile), and answers when it is loaded again or failed (a failed reload leaves "
-	                              "the model as one that failed to open), or after timeout_ms with the load still going; its material ids start again. Privileged: unsaved work is lost.",
-	    documentArgs().integer("timeout_ms", "How long to wait for the load, 0 to 600000 ms (50000 by default).", 0, 600000), MethodPrivileged, [c](CCtrlCall &call) { methodRevert(*c, call, false); }, [c](CCtrlCall &call) { pollRevert(*c, call); });
+	                              "the model as one that failed to open), or after timeout_ms with the load still going; its material ids start again. Unsaved edits are dropped only with "
+	                              "discard, else the call is refused; never a dialog. Privileged.",
+	    documentArgs().boolean("discard", "Drop the unsaved edits of the scene; without it a scene with unsaved edits is refused.").integer("timeout_ms", "How long to wait for the load, 0 to 600000 ms (50000 by default).", 0, 600000), MethodPrivileged, [c](CCtrlCall &call) { methodRevert(*c, call, false); }, [c](CCtrlCall &call) { pollRevert(*c, call); });
 	addMethod(ctrl, "doc.resolve_disk_change", "The answer to a model whose file changed on disk since it was loaded, as the bar of the Material panel: reload (drop the edits, read the file again, as "
-	                                           "doc.revert) or overwrite (write the edited model over the file). Privileged: it writes the model files or drops unsaved work.",
-	    documentArgs().choice("action", "reload|overwrite", "What to do with the file that changed.", true).integer("timeout_ms", "reload: how long to wait for the load, 0 to 600000 ms (50000 by default).", 0, 600000), MethodPrivileged, [c](CCtrlCall &call) { methodResolveDisk(*c, call); }, [c](CCtrlCall &call) { pollRevert(*c, call); });
+	                                           "doc.revert; its unsaved edits only with discard, else refused) or overwrite (write the edited model over the file); never a dialog. Privileged: it "
+	                                           "writes the model files or drops unsaved work.",
+	    documentArgs().choice("action", "reload|overwrite", "What to do with the file that changed.", true).boolean("discard", "reload: drop the unsaved edits of the scene; without it a scene with unsaved edits is refused.").integer("timeout_ms", "reload: how long to wait for the load, 0 to 600000 ms (50000 by default).", 0, 600000), MethodPrivileged, [c](CCtrlCall &call) { methodResolveDisk(*c, call); }, [c](CCtrlCall &call) { pollRevert(*c, call); });
 	addMethod(ctrl, "doc.check_disk",
 	    "Looks again whether the file of a model changed on disk since it was loaded, as the window does when it gets the focus back; a change shows the bar of the Material "
 	    "panel. writable_again: the file did not change, but it was read-only on disk when it was loaded and can be written now; the bar offers Reload "

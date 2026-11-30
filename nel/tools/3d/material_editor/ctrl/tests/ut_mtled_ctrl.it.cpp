@@ -305,6 +305,35 @@ TEST(MtledCtrl, AppProjectAndDocuments)
 		const CJsonValue overwritten = ok(client, "doc.resolve_disk_change", json("{\"action\": \"overwrite\"}"));
 		EXPECT_FALSE(overwritten.get("dirty").getBool()) << overwritten.toString();
 		EXPECT_FALSE(ok(client, "doc.check_disk").get("changed_on_disk").getBool());
+
+		// an edited scene whose file changed on disk: reload refuses without discard (the edits stay, no question is
+		// asked), drops them with it
+		ok(client, "material.set", CJsonValue::object().set("material", materialId(ok(client, "material.tree"), "Wood")).set("values", json("{\"bTwoSided\": false}")));
+		QThread::msleep(1100);
+		{
+			QFile file(sidecar);
+			ASSERT_TRUE(file.open(QIODevice::Append));
+			file.write("\n");
+		}
+		EXPECT_TRUE(ok(client, "doc.check_disk").get("changed_on_disk").getBool());
+		const std::string reloadKept = refused(client, "doc.resolve_disk_change", json("{\"action\": \"reload\"}"));
+		EXPECT_TRUE(reloadKept.find("unsaved edits") != std::string::npos && reloadKept.find("discard") != std::string::npos) << reloadKept;
+		EXPECT_TRUE(ok(client, "app.state").get("scene").get("dirty").getBool());
+		const CJsonValue reloadDropped = ok(client, "doc.resolve_disk_change", json("{\"action\": \"reload\", \"discard\": true}"));
+		EXPECT_TRUE(reloadDropped.get("dropped_edits").getBool()) << reloadDropped.toString();
+		EXPECT_FALSE(ok(client, "app.state").get("scene").get("dirty").getBool());
+		EXPECT_FALSE(ok(client, "doc.check_disk").get("changed_on_disk").getBool());
+		// an edited scene reverted: the same (the file holds two-sided since the overwrite)
+		ok(client, "material.set", CJsonValue::object().set("material", materialId(ok(client, "material.tree"), "Wood")).set("values", json("{\"bTwoSided\": false}")));
+		ASSERT_TRUE(ok(client, "app.state").get("scene").get("dirty").getBool());
+		const std::string revertKept = refused(client, "doc.revert");
+		EXPECT_TRUE(revertKept.find("unsaved edits") != std::string::npos && revertKept.find("discard") != std::string::npos) << revertKept;
+		EXPECT_TRUE(ok(client, "app.state").get("scene").get("dirty").getBool());
+		const CJsonValue revertDropped = ok(client, "doc.revert", json("{\"discard\": true}"));
+		EXPECT_TRUE(revertDropped.get("dropped_edits").getBool()) << revertDropped.toString();
+		EXPECT_FALSE(ok(client, "app.state").get("scene").get("dirty").getBool());
+		// a scene without edits is loaded again without discard
+		EXPECT_FALSE(ok(client, "doc.revert").get("dropped_edits").getBool());
 		EXPECT_TRUE(ok(client, "doc.close", json("{\"path\": \"models/crate.obj\"}")).has("closed"));
 		EXPECT_EQ(ok(client, "app.state").get("active").toString(), "null");
 	});
