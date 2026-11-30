@@ -1262,4 +1262,90 @@ TEST_F(CUTLightmapper, AReceiverThatThrowsOnItsThreadFails)
 	}
 }
 
+TEST_F(CUTLightmapper, SceneStreamsRefuseWhatFollowsAndHugeProjectors)
+{
+	CLightmapScene room = makeRoom(true);
+	CMemStream out(false);
+	room.serial(out);
+	std::vector<uint8> bytes(out.buffer(), out.buffer() + out.length());
+	ASSERT_EQ(0, memcmp(&bytes[0], "NLMS", 4));
+	ASSERT_EQ(1, bytes[4]);
+
+	// the whole scene reads, from memory and from a file
+	{
+		CLightmapScene loaded;
+		loaded.fromBytes(bytes);
+		EXPECT_EQ(room.Receivers.size(), loaded.Receivers.size());
+		const std::string path = m_Scratch->dir() + "room.lmscene";
+		room.save(path);
+		CLightmapScene fromFile;
+		fromFile.load(path);
+		EXPECT_EQ(room.Receivers.size(), fromFile.Receivers.size());
+	}
+
+	// a version 1 scene whose version byte reads 0: its material state follows a version 0 scene
+	{
+		std::vector<uint8> damaged = bytes;
+		damaged[4] = 0;
+		CLightmapScene loaded;
+		std::string error;
+		try
+		{
+			loaded.fromBytes(damaged);
+		}
+		catch (const NLMISC::Exception &e)
+		{
+			error = e.what();
+		}
+		EXPECT_NE(std::string::npos, error.find("bytes follow the scene")) << error;
+		const std::string path = m_Scratch->dir() + "damaged.lmscene";
+		{
+			COFile f(path);
+			f.serialBuffer(&damaged[0], (uint)damaged.size());
+		}
+		error.clear();
+		try
+		{
+			loaded.load(path);
+		}
+		catch (const NLMISC::Exception &e)
+		{
+			error = e.what();
+		}
+		EXPECT_NE(std::string::npos, error.find("bytes follow the scene")) << error;
+		EXPECT_NE(std::string::npos, error.find("damaged.lmscene")) << error;
+	}
+
+	// a light whose projector is said to be 70000 x 70000 pixels: refused before anything is made of it
+	{
+		CLightmapScene one;
+		one.ProjectName = "p";
+		CLightmapLight light = pointLight("projector", CVector(0, 0, 1), 0, "", 5.f, CRGBA::White);
+		light.ProjBitmap.resize(1, 1, CBitmap::RGBA);
+		one.Lights.push_back(light);
+		CMemStream s(false);
+		one.serial(s);
+		std::vector<uint8> lb(s.buffer(), s.buffer() + s.length());
+		// the projector's width and height follow the light's multiplier: find the 1 x 1 and make it huge
+		const uint8 size1[8] = { 1, 0, 0, 0, 1, 0, 0, 0 };
+		std::vector<uint8>::iterator at = std::search(lb.begin(), lb.end(), size1, size1 + 8);
+		ASSERT_TRUE(at != lb.end());
+		const uint32 huge = 70000;
+		memcpy(&*at, &huge, 4);
+		memcpy(&*at + 4, &huge, 4);
+		CLightmapScene loaded;
+		std::string error;
+		try
+		{
+			loaded.fromBytes(lb);
+		}
+		catch (const NLMISC::Exception &e)
+		{
+			error = e.what();
+		}
+		EXPECT_NE(std::string::npos, error.find("70000 x 70000")) << error;
+		EXPECT_NE(std::string::npos, error.find("'projector'")) << error;
+	}
+}
+
 /* end of file */

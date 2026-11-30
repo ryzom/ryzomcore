@@ -87,6 +87,12 @@ public:
 	float			rSoftShadowRadius;
 	float			rSoftShadowConeLength;
 
+	/// The largest side of a projector a stream holds (a larger one is refused as damaged)
+	enum
+	{
+		MaxProjectorSize = 16384
+	};
+
 	CLightmapLight();
 
 	void serial(NLMISC::IStream &f);
@@ -205,9 +211,13 @@ public:
 	 */
 	void serial(NLMISC::IStream &f);
 
-	/// File helpers (throw NLMISC::Exception on failure)
+	/** File helpers (throw NLMISC::Exception on failure). load and fromBytes take a stream that
+	 *	holds the scene alone: bytes after it are refused (a damaged file, or a later version whose
+	 *	version byte reads an earlier one, which would lose its data unseen).
+	 */
 	void save(const std::string &path);
 	void load(const std::string &path);
+	void fromBytes(const std::vector<uint8> &bytes);
 };
 
 } // NL3D
