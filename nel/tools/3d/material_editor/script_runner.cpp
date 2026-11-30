@@ -482,15 +482,19 @@ bool CScriptRunner::run(const QString &command, QString &error)
 		return true;
 	}
 
-	if (name == "play-water")
+	// a check of View > While Playing by its name: play-water
+	if (name.startsWith("play-"))
 	{
-		if (argument != "on" && argument != "off")
+		if (QAction *check = m_Window->whilePlayingAction(name.mid(5)))
 		{
-			error = "expected: play-water <on|off>";
-			return false;
+			if (argument != "on" && argument != "off")
+			{
+				error = QString("expected: %1 <on|off>").arg(name);
+				return false;
+			}
+			check->setChecked(argument == "on");
+			return true;
 		}
-		m_Window->playWaterAction()->setChecked(argument == "on");
-		return true;
 	}
 
 	if (name == "animation-time")

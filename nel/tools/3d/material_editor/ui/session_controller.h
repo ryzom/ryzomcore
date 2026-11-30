@@ -274,6 +274,8 @@ private:
 	QVector<quint32> selectedViewNodes() const;
 	void updateDirty(IEditorDocument *document);
 	void updateActions();
+	/// The tooltip of Play: what it moves, or why it moves nothing
+	QString playToolTip() const;
 	/// Assign to Selection and Remove Material, enabled per the document's answers.
 	void updateAssignActions();
 	void forgetAssignChecks();

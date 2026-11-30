@@ -184,6 +184,10 @@ public:
 	/// default; what plays sets them (CSceneBinding).
 	void setAnimateFlags(uint32 flags) { m_AnimateFlags = flags; }
 	uint32 animateFlags() const { return m_AnimateFlags; }
+	/// The most a frame moves the scene's time, in seconds: after a while the view did not draw (hidden, minimized,
+	/// behind a dialog) what moves goes on from where it stood, a particle system or a trail does not leap by all of
+	/// that time at once.
+	static constexpr double MaxFrameSeconds = 0.25;
 
 private:
 	struct SInstance
@@ -241,8 +245,9 @@ private:
 	std::vector<NLMISC::CRGBA> m_LightGroupColors;
 	uint m_TextureSet;
 	uint32 m_AnimateFlags = StillKinds;
-	/// The start of the real time the scene is animated with
-	NLMISC::TTicks m_ClockStart = 0;
+	/// The time the scene is animated with, in seconds, and the real time of the frame before
+	double m_SceneTime = 0.0;
+	NLMISC::TTicks m_LastFrameTicks = 0;
 	/// The material of the grid's lines (with the driver)
 	NL3D::UMaterial m_GridMaterial;
 	/// The lines of the grid, a segment per step with the colours of their fade, made again when the layout or the

@@ -234,6 +234,14 @@ private:
 	};
 	/// The view's water shapes by shape index, made again when the material or the shape changes.
 	mutable std::map<int, SWaterView> m_Water;
+	/// The view's copy of a flare, its textures as the path rules find them
+	struct SFlareView
+	{
+		NLMISC::CSmartPtr<NL3D::IShape> Shape;
+		uint32 ShapeRevision = 0;
+	};
+	mutable std::map<int, SFlareView> m_Flares;
+	NLMISC::CSmartPtr<NL3D::IShape> flareShape(int shape) const;
 };
 
 /**

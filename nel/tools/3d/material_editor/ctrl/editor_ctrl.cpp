@@ -213,10 +213,14 @@ bool CEditorCtrl::start(const SCtrlOptions &options, QString &error)
 	});
 	// View > Play Animation and what moves while it plays (View > While Playing)
 	const auto animationChanged = [this]() {
-		addEvent("animation_changed", CJsonValue::object().set("playing", window()->playAction()->isChecked()).set("water", window()->playWaterAction()->isChecked()));
+		CJsonValue data = CJsonValue::object().set("playing", window()->playAction()->isChecked());
+		for (const QAction *check : window()->whilePlayingActions())
+			data.set(toUtf8(check->data().toString()), check->isChecked());
+		addEvent("animation_changed", data);
 	};
 	connect(window()->playAction(), &QAction::toggled, this, animationChanged);
-	connect(window()->playWaterAction(), &QAction::toggled, this, animationChanged);
+	for (QAction *check : window()->whilePlayingActions())
+		connect(check, &QAction::toggled, this, animationChanged);
 	// a lightmap calculation of the shown model ended
 	connect(window()->lighting(), &CLightingController::lightmapsFinished, this, [this](const QString &state) {
 		CJsonValue data = CJsonValue::object().set("state", toJson(state));
@@ -305,7 +309,8 @@ void CEditorCtrl::stop(const QString &reason)
 	disconnect(window()->viewport(), nullptr, this, nullptr);
 	disconnect(window()->statusBar(), nullptr, this, nullptr);
 	disconnect(window()->playAction(), nullptr, this, nullptr);
-	disconnect(window()->playWaterAction(), nullptr, this, nullptr);
+	for (QAction *check : window()->whilePlayingActions())
+		disconnect(check, nullptr, this, nullptr);
 	disconnect(window(), nullptr, this, nullptr);
 	disconnect(session(), nullptr, this, nullptr);
 	disconnect(documents(), nullptr, this, nullptr);

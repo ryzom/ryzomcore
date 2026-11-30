@@ -336,11 +336,18 @@ void CMainWindow::createActions()
 	// button, View > While Playing)
 	m_WhilePlayingMenu = new QMenu("&While Playing", this);
 	m_WhilePlayingMenu->setObjectName("whilePlayingMenu");
-	m_PlayWaterAction = m_WhilePlayingMenu->addAction("&Water");
-	m_PlayWaterAction->setObjectName("playWaterAction");
-	m_PlayWaterAction->setCheckable(true);
-	m_PlayWaterAction->setChecked(true);
-	m_PlayWaterAction->setToolTip("Water moves while the animation plays: its bump and displace maps scroll at the speeds of its material");
+	// a check for each row of the table (CSceneBinding::playedKindTable): water, ...
+	for (const SPlayedKind &row : CSceneBinding::playedKindTable())
+	{
+		QAction *check = m_WhilePlayingMenu->addAction(row.Text);
+		const QString name = QString::fromUtf8(row.Name);
+		check->setObjectName("play" + name.left(1).toUpper() + name.mid(1) + "Action");
+		check->setData(name);
+		check->setCheckable(true);
+		check->setChecked(true);
+		check->setToolTip(row.ToolTip);
+		m_WhilePlayingActions.append(check);
+	}
 	m_WhilePlayingMenu->setToolTipsVisible(true);
 
 	m_HighlightAction = new QAction("&Highlight Selection", this);
@@ -565,6 +572,16 @@ void CMainWindow::setStartPage(const QString &title, const QString &file, const 
 	setFormat(m_StartText, [message, file](const QFontMetrics &metrics, int width) { return startMessageHtml(message, file, metrics, width); });
 	// a message about a file says it whole in the tooltip (the paths in it may be elided)
 	m_StartText->setToolTip(file.isEmpty() ? QString() : message);
+}
+
+QAction *CMainWindow::whilePlayingAction(const QString &name) const
+{
+	for (QAction *check : m_WhilePlayingActions)
+	{
+		if (check->data().toString() == name)
+			return check;
+	}
+	return nullptr;
 }
 
 void CMainWindow::createMenus()

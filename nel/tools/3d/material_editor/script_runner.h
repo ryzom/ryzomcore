@@ -72,7 +72,8 @@ class CMainWindow;
  *   remember-view <name>      keeps the frame of the 3D view under a name
  *   expect-view <same|different> <name>  the frame of the 3D view against a kept one
  *   play <on|off>             View > Play Animation
- *   play-water <on|off>       View > While Playing > Water: the water moves while the animation plays
+ *   play-<check> <on|off>     a check of View > While Playing by its name: play-water, the water moves while the
+ *                             animation plays
  *   animation-time <seconds>  evaluates the default animations at a time
  *   close-answer <save|discard|cancel>  the answer to the question about unsaved models when the
  *                             window closes (discard by default); never a dialog

@@ -594,8 +594,9 @@ CJsonValue stateJson(CEditorCtrl &ctrl)
 	CJsonValue animation = CJsonValue::object();
 	animation.set("available", window->playAction()->isEnabled());
 	animation.set("playing", window->playAction()->isChecked());
-	// View > While Playing
-	animation.set("water", window->playWaterAction()->isChecked());
+	// View > While Playing: a member for each check
+	for (const QAction *check : window->whilePlayingActions())
+		animation.set(toUtf8(check->data().toString()), check->isChecked());
 	// the kinds of animation of the scene that move now, with the real time
 	animation.set("moving", animateKindsJson(window->viewport()->core().animateFlags()));
 	animation.set("time", 0.0);
@@ -910,10 +911,13 @@ void methodTextureSet(CEditorCtrl &ctrl, CCtrlCall &call)
 void methodAnimation(CEditorCtrl &ctrl, CCtrlCall &call)
 {
 	QAction *play = ctrl.window()->playAction();
-	// View > While Playing > Water
-	const CJsonValue &water = call.getArgs().get("water");
-	if (water.isBool())
-		ctrl.window()->playWaterAction()->setChecked(water.getBool());
+	// the checks of View > While Playing, by their names
+	for (QAction *check : ctrl.window()->whilePlayingActions())
+	{
+		const CJsonValue &on = call.getArgs().get(toUtf8(check->data().toString()));
+		if (on.isBool())
+			check->setChecked(on.getBool());
+	}
 	const CJsonValue &playing = call.getArgs().get("play");
 	if (playing.isBool())
 	{
@@ -994,7 +998,7 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	    "reaches none as it is (lightmaps: light, rule, note), and every light: id, set, name, "
 	    "kind, switch, role in the NeL scene, colors, place, attenuation, the models it lit in the last frame), the texture set (texture_set: the engine's index "
 	    "from 0; texture_set_shown: as the toolbar shows it, from 1), the highlight of the selection, "
-	    "the animation (available, playing, water: the check of View > While Playing, moving: the kinds of animation of the scene that move now with the real "
+	    "the animation (available, playing, a member for each check of View > While Playing by its name (water), moving: the kinds of animation of the scene that move now with the real "
 	    "time, of flares, shadow_fades, particles, water, wind, auto_animations, lightmaps, trails; its range and the time of the animations in seconds) and "
 	    "the camera.",
 	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { call.reply(stateJson(*c)); });
@@ -1065,17 +1069,20 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	                                    "index is the engine's set index, from 0; the drop-down and the IDs of the Multi Bitmap rollout count from 1 (index 0 is set 1, "
 	                                    "the file of ID 1).",
 	    CSchema().integer("index", "The engine's set index, 0 to 7 (the toolbar shows it as 1 to 8).", 0, 7, true), 0, [c](CCtrlCall &call) { methodTextureSet(*c, call); });
+	// a switch for each check of View > While Playing, by its name
+	CSchema animationSchema = CSchema().boolean("play", "Play (true) or stop (false).").number("time", "The time to show, in seconds.", -1.0e6, 1.0e6);
+	for (const SPlayedKind &row : CSceneBinding::playedKindTable())
+	{
+		const std::string description = std::string("View > While Playing > ") + toUtf8(QString::fromUtf8(row.Text).remove('&')) + " on or off.";
+		animationSchema.boolean(row.Name, description.c_str());
+	}
 	addMethod(ctrl, "view.animation",
-	    "Plays or stops the default animations of the model as View > Play Animation (refused with the reason when it has none), or evaluates them at a time in "
-	    "seconds while they do not play; water turns View > While Playing > Water on or off (the water moves while the animation plays). The scene moves "
-	    "with the real time: its flares and the fades of its shadows always, what moves by itself (water, particles, wind, animated lightmaps, trails) while "
-	    "the animation plays, the water when its check is on; view.state says which (animation.moving). The event animation_changed tells a change of Play "
-	    "or of the check.",
-	    CSchema()
-	        .boolean("play", "Play (true) or stop (false).")
-	        .number("time", "The time to show, in seconds.", -1.0e6, 1.0e6)
-	        .boolean("water", "View > While Playing > Water on or off."),
-	    0, [c](CCtrlCall &call) { methodAnimation(*c, call); });
+	    "Plays or stops the default animations of the model and what moves by itself in it as View > Play Animation (refused with the reason when it has "
+	    "nothing to move), or evaluates the animations at a time in seconds while they do not play; the name of a check of View > While Playing (water) "
+	    "turns it on or off. The scene moves with the real time: its flares and the fades of its shadows always, what moves by itself (water, particles, "
+	    "wind, animated lightmaps, trails) while the animation plays, each kind with a check when its check is on; view.state says which "
+	    "(animation.moving). The event animation_changed tells a change of Play or of a check.",
+	    animationSchema, 0, [c](CCtrlCall &call) { methodAnimation(*c, call); });
 	addMethod(ctrl, "view.highlight", "Turns View > Highlight Selection on or off, and flashes a material of the shown model as a selection does.",
 	    CSchema().boolean("enabled", "The highlight on or off.").integer("flash", "A material id to flash now.", 1, 4294967295.0), 0,
 	    [c](CCtrlCall &call) { methodHighlight(*c, call); });

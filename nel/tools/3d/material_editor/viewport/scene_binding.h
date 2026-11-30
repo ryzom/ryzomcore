@@ -58,7 +58,26 @@ namespace NL3D {
 class CAnimationSet;
 class CChannelMixer;
 class CMeshBaseInstance;
+class IShape;
 }
+
+/**
+ * What moves by itself in the view while the animation plays, a check each under Play (View > While Playing, the menu
+ * of the arrow of the toolbar's Play button), on until it is taken off: the kinds of animation of the scene it moves
+ * (NL3D::UScene::TAnimateFlag, of CSceneBinding::AmbientKinds), its name (the settings' view/whilePlaying/<name>, the
+ * argument of view.animation, the member of view.state's animation, of app.settings' while_playing and of the event
+ * animation_changed, the script's play-<name>), the text and tooltip of its check, and the shapes of the view it
+ * moves (Play is there for them). A row of CSceneBinding::playedKinds() is all a new check takes.
+ */
+struct SPlayedKind
+{
+	uint32 Kinds;
+	const char *Name;
+	const char *Text;
+	const char *ToolTip;
+	/// Whether a shape the view shows moves with these kinds
+	bool (*Moves)(const NL3D::IShape &shape);
+};
 
 /**
  * Shows the nodes of a document in a CViewportCore and keeps their materials live: when a material
@@ -187,6 +206,13 @@ public:
 	/// default.
 	void setPlayedKinds(uint32 kinds);
 	uint32 playedKinds() const { return m_PlayedKinds; }
+	/// The checks under Play in the window, one row each (SPlayedKind).
+	static const std::vector<SPlayedKind> &playedKindTable();
+	/// The kinds of the rows of playedKindTable() whose shapes the view shows (whether their checks are on or off).
+	uint32 shownPlayedKinds() const;
+	/// Whether Play moves anything in the view: the animations of the nodes, or a shape that a check that is on moves.
+	/// animationAvailable tells a change.
+	bool playable() const;
 	/// The times the animations of the shown nodes cover, in seconds; false when there is none.
 	bool animationRange(double &begin, double &end);
 	/// For the tests: the animations taken from the document (once per node and load of the model, again

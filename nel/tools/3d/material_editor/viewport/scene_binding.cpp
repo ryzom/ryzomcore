@@ -41,11 +41,17 @@
 #include <nel/3d/mesh_multi_lod_instance.h>
 #include <nel/3d/texture_mem.h>
 #include <nel/3d/transform_shape.h>
+#include <nel/3d/water_shape.h>
 
 #include <algorithm>
 #include <cmath>
 
 namespace {
+
+bool isWater(const NL3D::IShape &shape)
+{
+	return dynamic_cast<const NL3D::CWaterShape *>(&shape) != nullptr;
+}
 
 /// The colour of the flash.
 const NLMISC::CRGBA s_FlashColour(255, 170, 40);
@@ -211,15 +217,16 @@ void CSceneBinding::load()
 	// a new model: the three-quarter view on all of it
 	m_Core->resetView();
 	refreshMaterials();
-	const bool animated = hasAnimation();
-	if (playing && animated)
+	// Play moves the animations of the nodes and what moves by itself (the checks under Play)
+	const bool available = playable();
+	if (playing && available)
 	{
 		m_Playing = true;
 		setupAnimations();
 		m_PlayClock.start();
 		applyAnimateFlags();
 	}
-	emit animationAvailable(animated);
+	emit animationAvailable(available);
 	emit documentShown(m_Document);
 }
 
@@ -1090,10 +1097,46 @@ void CSceneBinding::setAnimationPlaying(bool playing)
 	applyAnimateFlags();
 }
 
+const std::vector<SPlayedKind> &CSceneBinding::playedKindTable()
+{
+	static const std::vector<SPlayedKind> table = {
+		{ NL3D::UScene::AnimateWater, "water", "&Water", "Water moves while the animation plays: its bump and displace maps scroll at the speeds of its material", isWater },
+	};
+	return table;
+}
+
+uint32 CSceneBinding::shownPlayedKinds() const
+{
+	if (!m_Document)
+		return 0;
+	uint32 shown = 0;
+	const std::vector<SPreviewNode> nodes = m_Document->previewNodes();
+	for (const SPreviewNode &node : nodes)
+	{
+		for (const SPlayedKind &row : playedKindTable())
+		{
+			if (node.Shape && row.Moves(*node.Shape))
+				shown |= row.Kinds;
+		}
+	}
+	return shown;
+}
+
+bool CSceneBinding::playable() const
+{
+	return hasAnimation() || (shownPlayedKinds() & m_PlayedKinds) != 0;
+}
+
 void CSceneBinding::setPlayedKinds(uint32 kinds)
 {
-	m_PlayedKinds = kinds & AmbientKinds;
+	kinds &= AmbientKinds;
+	if (kinds == m_PlayedKinds)
+		return;
+	m_PlayedKinds = kinds;
 	applyAnimateFlags();
+	// a check taken off can leave Play nothing to move, a check put back can give it something
+	if (m_Document)
+		emit animationAvailable(playable());
 }
 
 void CSceneBinding::applyAnimateFlags()

@@ -106,7 +106,7 @@ CViewportCore::CViewportCore()
     , m_NextId(1)
     , m_TestObjectId(0)
     , m_TextureSet(0)
-    , m_ClockStart(NLMISC::CTime::getPerformanceTime())
+    , m_LastFrameTicks(NLMISC::CTime::getPerformanceTime())
 {
 	// the shapes and materials are made before the driver
 	NL3D::init3d();
@@ -256,8 +256,11 @@ bool CViewportCore::render(bool swap)
 		for (uint group = 0; group < m_LightGroupColors.size(); ++group)
 			m_Scene->setLightGroupColor(group, m_LightGroupColors[group]);
 		m_Driver->clearBuffers(m_Options.Background);
-		// the real time: the kinds of animation left out stand still
-		m_Scene->animate(NLMISC::CTime::ticksToSecond(NLMISC::CTime::getPerformanceTime() - m_ClockStart), m_AnimateFlags);
+		// the real time since the frame before, at most MaxFrameSeconds; the kinds of animation left out stand still
+		const NLMISC::TTicks now = NLMISC::CTime::getPerformanceTime();
+		m_SceneTime += std::min(NLMISC::CTime::ticksToSecond(now - m_LastFrameTicks), MaxFrameSeconds);
+		m_LastFrameTicks = now;
+		m_Scene->animate(m_SceneTime, m_AnimateFlags);
 		if (m_Options.Grid)
 		{
 			// the grid after the opaque part, against its depth, and before the transparent one: a surface that

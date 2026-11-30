@@ -27,6 +27,7 @@
  */
 
 #include <QAction>
+#include <QFileInfo>
 #include <QImage>
 #include <QMenu>
 #include <QToolButton>
@@ -35,6 +36,7 @@
 #include "review_support.h"
 #include "ui/main_window.h"
 #include "ui/session_controller.h"
+#include "viewport/preview_material.h"
 #include "viewport/scene_binding.h"
 #include "viewport/viewport_core.h"
 #include "viewport/viewport_widget.h"
@@ -125,6 +127,44 @@ qint64 addedLight(const QImage &before, const QImage &after)
 	return sum;
 }
 
+/// Of the box of the pixels a picture has lighter than another, the part whose added light is a quarter of the most
+/// added or more
+double litFill(const QImage &before, const QImage &after)
+{
+	if (before.size() != after.size())
+		return 1.0;
+	const QImage a = before.convertToFormat(QImage::Format_RGB32), b = after.convertToFormat(QImage::Format_RGB32);
+	std::vector<int> added((size_t)a.width() * a.height(), 0);
+	int most = 0, left = a.width(), right = -1, top = a.height(), bottom = -1;
+	for (int y = 0; y < a.height(); ++y)
+	{
+		const QRgb *rowA = reinterpret_cast<const QRgb *>(a.constScanLine(y));
+		const QRgb *rowB = reinterpret_cast<const QRgb *>(b.constScanLine(y));
+		for (int x = 0; x < a.width(); ++x)
+		{
+			const int light = std::max(0, qRed(rowB[x]) - qRed(rowA[x])) + std::max(0, qGreen(rowB[x]) - qGreen(rowA[x])) + std::max(0, qBlue(rowB[x]) - qBlue(rowA[x]));
+			added[(size_t)y * a.width() + x] = light;
+			most = std::max(most, light);
+			if (light > 0)
+			{
+				left = std::min(left, x);
+				right = std::max(right, x);
+				top = std::min(top, y);
+				bottom = std::max(bottom, y);
+			}
+		}
+	}
+	if (right < left)
+		return 1.0;
+	int bright = 0;
+	for (int y = top; y <= bottom; ++y)
+	{
+		for (int x = left; x <= right; ++x)
+			bright += added[(size_t)y * a.width() + x] * 4 >= most ? 1 : 0;
+	}
+	return (double)bright / ((double)(right - left + 1) * (bottom - top + 1));
+}
+
 /// A flare of the graphics checkout fades in while nothing plays, and then holds still: the flares move with the real
 /// time in a still view, whatever the animations of the model do
 void aFlareFadesInInAStillView(TViewportDriver driver)
@@ -157,11 +197,15 @@ void aFlareFadesInInAStillView(TViewportDriver driver)
 	camera.setPos(at - distance * NLMISC::CVector::J);
 	core.navigation().setMatrix(camera);
 	core.navigation().setTarget(at);
+	// the view draws the flare's own texture, as the path rules find it (the file the flare names, in the effects' maps),
+	// not the engine's stand-in for a file it does not find
 	const NL3D::ITexture *texture = shape->getTexture(0);
-	const NL3D::CTextureFile *file = dynamic_cast<const NL3D::CTextureFile *>(texture);
+	const CPreviewTextureFile *file = dynamic_cast<const CPreviewTextureFile *>(texture);
+	ASSERT_TRUE(file) << "the flare's texture is not the view's: " << (texture ? typeid(*texture).name() : "none");
+	EXPECT_TRUE(QFileInfo::exists(QString::fromStdString(file->path()))) << file->path();
 	std::cout << "  " << flares.size() << " flare(s), the longest fade " << persistence << " s; the first seen from " << distance << " m (its size "
 	          << shape->getSize(0) << ", keeps its size " << shape->getFirstFlareKeepSize() << ", attenuable " << shape->getAttenuable() << ", texture "
-	          << (file ? file->getFileName() : std::string(texture ? typeid(*texture).name() : "none")) << ")" << std::endl;
+	          << file->path() << ")" << std::endl;
 
 	// without the flares, then with them: shown again, a flare starts out of view and fades in over its persistence
 	showInstances(core, flares, false);
@@ -181,6 +225,11 @@ void aFlareFadesInInAStillView(TViewportDriver driver)
 	EXPECT_GT(drawn, 30) << "the flare does not show in a still view";
 	if (persistence > 0.5f)
 		EXPECT_LT(early, light / 2) << "the flare showed at once, without its fade";
+	// a glow: its light gathers toward its middle and fades out to the edges of its square; the stand-in of a texture
+	// not found adds its grey to the whole square
+	const double filled = litFill(without, faded);
+	std::cout << "  " << (int)(filled * 100.0) << "% of the square the flare lights takes a quarter of its brightest light or more" << std::endl;
+	EXPECT_LT(filled, 0.6) << "the flare lights its square evenly, as the stand-in of a texture not found does";
 	// faded in, it holds still, as everything else does while nothing plays
 	f.settle(300);
 	EXPECT_EQ(differingPixels(faded, f.frame(), 0), 0) << "the still view moves once the flare has faded in";
@@ -241,7 +290,8 @@ TEST(CUTMtledViewAnimation, theWaterCheckStartsAndStopsTheWater)
 	CMainWindow *window = f.window();
 	CViewportCore &core = window->viewport()->core();
 	QAction *play = window->playAction();
-	QAction *water = window->playWaterAction();
+	QAction *water = window->whilePlayingAction("water");
+	ASSERT_TRUE(water);
 	ASSERT_TRUE(play->isEnabled()) << play->toolTip().toStdString();
 	EXPECT_TRUE(water->isChecked()) << "the water moves while playing by default";
 	EXPECT_EQ(window->playButton()->menu(), window->whilePlayingMenu()) << "the check is under the Play button";
@@ -285,4 +335,44 @@ TEST(CUTMtledViewAnimation, theWaterCheckStartsAndStopsTheWater)
 	EXPECT_EQ(core.animateFlags(), CViewportCore::StillKinds);
 	EXPECT_EQ(moves(500), 0) << "the water moves while nothing plays";
 	std::cout << "  " << playing << " pixels of the water changed in half a second of play" << std::endl;
+}
+
+// Play is there whenever something in the view would move while playing: water without an animation plays while its
+// check is on; with the check off, and for a model in which nothing moves, the tooltip says why Play is not there
+TEST(CUTMtledViewAnimation, playIsThereWhenSomethingWouldMove)
+{
+	CORPUS_OR_SKIP();
+	CEditorFixture f;
+	COPY_OR_FAIL(f, NLMTLCORPUS::Water);
+	COPY_OR_FAIL(f, NLMTLCORPUS::Building);
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, NLMTLCORPUS::Water);
+	CMainWindow *window = f.window();
+	CSceneBinding *scene = f.controller()->scene();
+	QAction *play = window->playAction();
+	QAction *water = window->whilePlayingAction("water");
+	ASSERT_TRUE(water);
+	ASSERT_FALSE(scene->hasAnimation()) << NLMTLCORPUS::Water << " has an animation: the test needs water without one";
+	EXPECT_NE(scene->shownPlayedKinds() & NL3D::UScene::AnimateWater, 0u);
+	EXPECT_TRUE(play->isEnabled()) << play->toolTip().toStdString();
+	EXPECT_TRUE(play->toolTip().contains("Water")) << play->toolTip().toStdString();
+	play->setChecked(true);
+	EXPECT_TRUE(scene->isAnimationPlaying());
+	EXPECT_NE(window->viewport()->core().animateFlags() & NL3D::UScene::AnimateWater, 0u);
+
+	// the check off: nothing to play, and Play stops
+	water->setChecked(false);
+	EXPECT_FALSE(play->isEnabled());
+	EXPECT_FALSE(play->isChecked());
+	EXPECT_FALSE(scene->isAnimationPlaying());
+	EXPECT_TRUE(play->toolTip().contains("While Playing") && play->toolTip().contains("Water")) << play->toolTip().toStdString();
+	water->setChecked(true);
+	EXPECT_TRUE(play->isEnabled());
+
+	// nothing moves in a building
+	OPEN_OR_FAIL(f, NLMTLCORPUS::Building);
+	ASSERT_FALSE(scene->hasAnimation());
+	EXPECT_EQ(scene->shownPlayedKinds(), 0u);
+	EXPECT_FALSE(play->isEnabled());
+	EXPECT_TRUE(play->toolTip().contains("nothing in it moves by itself")) << play->toolTip().toStdString();
 }

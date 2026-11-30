@@ -43,6 +43,8 @@
 #include <nel/3d/texture_blend.h>
 #include <nel/3d/texture_cube.h>
 #include <nel/3d/water_shape.h>
+#include <nel/3d/flare_shape.h>
+#include <nel/3d/mesh.h>
 #include <nel/3d/texture_file.h>
 #include <nel/3d/texture_multi_file.h>
 
@@ -1115,6 +1117,11 @@ std::vector<SPreviewNode> CDocumentBindingDocument::previewNodes() const
 			if (!node.Shape)
 				continue;
 		}
+		// a flare shows its textures as the path rules find them
+		else if (dynamic_cast<NL3D::CFlareShape *>((NL3D::IShape *)shapes[i].Shape))
+		{
+			node.Shape = flareShape((int)i);
+		}
 		node.Matrix = shapes[i].WorldMatrix;
 		node.HasAnimation = shapes[i].HasAnimation;
 		for (NLMTLDOC::TNodeId material : shapes[i].Materials)
@@ -1213,6 +1220,31 @@ NLMISC::CSmartPtr<NL3D::IShape> CDocumentBindingDocument::waterShape(int shape) 
 	return built;
 }
 
+NLMISC::CSmartPtr<NL3D::IShape> CDocumentBindingDocument::flareShape(int shape) const
+{
+	SFlareView &view = m_Flares[shape];
+	const NLMTLDOC::SDocShape &source = m_Document->shapes()[shape];
+	if (view.Shape && view.ShapeRevision == source.Revision)
+		return view.Shape;
+	// a copy the view owns: the document's shape keeps the names the file stores
+	const NL3D::CFlareShape *flare = static_cast<const NL3D::CFlareShape *>((NL3D::IShape *)source.Shape);
+	NL3D::CFlareShape *copy = new NL3D::CFlareShape(*flare);
+	for (uint k = 0; k < NL3D::MaxFlareNum; ++k)
+	{
+		const NL3D::CTextureFile *file = dynamic_cast<const NL3D::CTextureFile *>(flare->getTexture(k));
+		if (!file)
+			continue;
+		// exactly the file the path rules find, the placeholder for a miss
+		const NLPIPELINE::CAssetPathResult r = m_Document->resolveTexture(file->getFileName());
+		NL3D::CTextureFile resolved(*file);
+		resolved.setFileName(r.ok() ? r.Path : std::string());
+		copy->setTexture(k, previewOf(&resolved));
+	}
+	view.Shape = copy;
+	view.ShapeRevision = source.Revision;
+	return view.Shape;
+}
+
 NL3D::CAnimation *CDocumentBindingDocument::buildNodeAnimation(quint32 node) const
 {
 	// the node ids of previewNodes are the shape indices + 1
@@ -1297,6 +1329,7 @@ void CDocumentBindingDocument::onReverted()
 	// the node ids start again from 1: no target holds a valid node any more
 	m_Targets.clear();
 	m_Water.clear();
+	m_Flares.clear();
 	m_List->forgetUses();
 	++m_ContentRevision;
 	checkDisk();

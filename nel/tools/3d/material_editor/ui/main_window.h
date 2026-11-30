@@ -170,7 +170,11 @@ public:
 	QAction *playAction() const { return m_PlayAction; }
 	/// What moves by itself while the animation plays: View > While Playing, the menu of the Play button
 	QMenu *whilePlayingMenu() const { return m_WhilePlayingMenu; }
-	QAction *playWaterAction() const { return m_PlayWaterAction; }
+	/// Its checks, one for each row of CSceneBinding::playedKindTable() in its order; the name of the row is the data of
+	/// the action
+	const QList<QAction *> &whilePlayingActions() const { return m_WhilePlayingActions; }
+	/// The check of a row by its name ("water"), or none
+	QAction *whilePlayingAction(const QString &name) const;
 	QToolButton *playButton() const { return m_PlayButton; }
 	QAction *highlightAction() const { return m_HighlightAction; }
 	QComboBox *textureSetCombo() const { return m_TextureSet; }
@@ -305,7 +309,7 @@ private:
 	QAction *m_GridAction = nullptr;
 	QAction *m_PlayAction = nullptr;
 	QMenu *m_WhilePlayingMenu = nullptr;
-	QAction *m_PlayWaterAction = nullptr;
+	QList<QAction *> m_WhilePlayingActions;
 	QToolButton *m_PlayButton = nullptr;
 	QAction *m_HighlightAction = nullptr;
 	QAction *m_ViewUndoAction = nullptr;

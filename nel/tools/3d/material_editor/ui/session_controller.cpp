@@ -244,24 +244,32 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 	m_Window->highlightAction()->setChecked(m_Settings->highlightSelection());
 	connect(m_Window->playAction(), &QAction::toggled, m_Scene, &CSceneBinding::setAnimationPlaying);
 	// what moves by itself while the animation plays: the checks of View > While Playing, kept by the settings
-	QAction *water = m_Window->playWaterAction();
-	water->setChecked(m_Settings->whilePlaying("water"));
 	const auto applyPlayed = [this]() {
-		const uint32 left = m_Window->playWaterAction()->isChecked() ? 0 : (uint32)NL3D::UScene::AnimateWater;
+		uint32 left = 0;
+		for (const SPlayedKind &row : CSceneBinding::playedKindTable())
+		{
+			if (!m_Window->whilePlayingAction(row.Name)->isChecked())
+				left |= row.Kinds;
+		}
 		m_Scene->setPlayedKinds(CSceneBinding::AmbientKinds & ~left);
 	};
-	connect(water, &QAction::toggled, this, [this, applyPlayed](bool on) {
-		applyPlayed();
-		m_Settings->setWhilePlaying("water", on);
-	});
+	for (const SPlayedKind &row : CSceneBinding::playedKindTable())
+	{
+		const QString name = QString::fromUtf8(row.Name);
+		QAction *check = m_Window->whilePlayingAction(name);
+		check->setChecked(m_Settings->whilePlaying(name));
+		connect(check, &QAction::toggled, this, [this, applyPlayed, name](bool on) {
+			applyPlayed();
+			m_Settings->setWhilePlaying(name, on);
+		});
+	}
 	applyPlayed();
 	connect(m_Scene, &CSceneBinding::animationAvailable, this, [this](bool available) {
 		QAction *play = m_Window->playAction();
 		if (!available && play->isChecked())
 			play->setChecked(false);
 		play->setEnabled(available);
-		play->setToolTip(available ? QString("Play the texture animations of the model, and what moves by itself with them (View > While Playing)")
-		                           : QString("The model has no animation to play"));
+		play->setToolTip(playToolTip());
 	});
 
 	updateActions();
@@ -1204,6 +1212,28 @@ void CSessionController::updateDirty(IEditorDocument *document)
 		updateDiskBar();
 	}
 	updateActions();
+}
+
+QString CSessionController::playToolTip() const
+{
+	if (m_Scene->hasAnimation())
+		return "Play the texture animations of the model, and what moves by itself with them (View > While Playing)";
+	// the checks under Play whose shapes the view shows, on and off
+	const uint32 shown = m_Scene->shownPlayedKinds();
+	QStringList on, off;
+	for (const SPlayedKind &row : CSceneBinding::playedKindTable())
+	{
+		if (!(shown & row.Kinds))
+			continue;
+		const QString text = QString::fromUtf8(row.Text).remove('&');
+		(m_Scene->playedKinds() & row.Kinds ? on : off) << text;
+	}
+	if (!on.isEmpty())
+		return QString("The model has no animation: Play moves what moves by itself in it (View > While Playing: %1)").arg(on.join(", "));
+	if (!off.isEmpty())
+		return QString("The model has no animation, and View > While Playing leaves out what moves by itself in it (%1): Play has nothing to move")
+		    .arg(off.join(", "));
+	return "The model has no animation, and nothing in it moves by itself: Play has nothing to move";
 }
 
 void CSessionController::updateActions()
