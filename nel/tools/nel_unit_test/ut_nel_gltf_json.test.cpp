@@ -2,7 +2,8 @@
  * \file ut_nel_gltf_json.test.cpp
  * \brief The JSON reader of the NeL glTF tools (NLGLTF::CJsonValue::parse) strict to RFC 8259: what
  * it refuses (control characters, lone surrogates, bytes that are not UTF-8, numbers past a finite
- * double, nesting past its depth, a byte order mark), with the place, and what it reads.
+ * double, a key twice in an object, nesting past its depth, a byte order mark), with the place, and what
+ * it reads.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -130,6 +131,22 @@ TEST(CUTNelGltfJson, NestingDepth)
 	CJsonValue v;
 	EXPECT_TRUE(v.parse(std::string(most, '[') + std::string(most, ']')));
 	EXPECT_TRUE(has(refusal(std::string(most + 1, '[') + std::string(most + 1, ']')), "nest deeper"));
+}
+
+TEST(CUTNelGltfJson, AKeyOnceInAnObject)
+{
+	const std::string err = refusal("{\"a\": 1, \"b\": 2, \"a\": 3}");
+	EXPECT_TRUE(has(err, "the key \"a\" stands twice in one object at line 1, column 18")) << err;
+	// in an object of many members too
+	std::string many = "{";
+	for (int i = 0; i < 40; ++i)
+		many += NLMISC::toString("\"k%d\": %d, ", i, i);
+	EXPECT_TRUE(has(refusal(many + "\"k7\": 0}"), "the key \"k7\" stands twice"));
+	EXPECT_TRUE(refusal(many + "\"k40\": 0}").empty());
+	// one key in two objects, and keys that differ by letter case, are other keys
+	CJsonValue v;
+	ASSERT_TRUE(v.parse("{\"a\": {\"a\": 1}, \"A\": 2, \"b\": [{\"a\": 1}, {\"a\": 2}]}"));
+	EXPECT_EQ(2, v.getInt("A", 0));
 }
 
 TEST(CUTNelGltfJson, ByteOrderMarkAndWhatFollows)

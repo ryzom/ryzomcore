@@ -152,15 +152,23 @@ void importShapes(CMeshUtilsContext &context, const aiNode *node)
 	}
 	else if (node != context.InternalScene->mRootNode && context.Nodes[node->mName.C_Str()].InternalNode != node)
 	{
-		// An earlier node has this name (validateInternalNodeNames reported it and kept that one): only that
-		// node is built, this one's meshes would be written to the same file
+		// An earlier node has this name, or one that differs only by letter case (validateInternalNodeNames
+		// reported it and kept that one): only that node is built, this one's meshes would be written to the
+		// same file
 		if (node->mNumMeshes)
 		{
+			const aiNode *first = context.Nodes[node->mName.C_Str()].InternalNode;
 			CMeshUtilsNodeIssue issue;
 			issue.Kind = CMeshUtilsNodeIssue::DuplicateName;
 			issue.Name = node->mName.C_Str();
 			issue.NumMeshes = node->mNumMeshes;
-			issue.Message = NLMISC::toString("Node name '%s' appears multiple times: the %u meshes of a later node of that name are not built. Give the nodes different names in the source file.", node->mName.C_Str(), node->mNumMeshes);
+			if (first && strcmp(first->mName.C_Str(), node->mName.C_Str()) != 0)
+				issue.Message = NLMISC::toString("The node '%s' has a name that differs only by letter case from the earlier node '%s': the two are ambiguous, "
+				                                 "and their shapes would be one file where the case of file names is not kept apart, so its %u meshes are not built. "
+				                                 "Give the nodes different names in the source file.",
+				    node->mName.C_Str(), first->mName.C_Str(), node->mNumMeshes);
+			else
+				issue.Message = NLMISC::toString("Node name '%s' appears multiple times: the %u meshes of a later node of that name are not built. Give the nodes different names in the source file.", node->mName.C_Str(), node->mNumMeshes);
 			context.NodeIssues.push_back(issue);
 		}
 	}
@@ -204,8 +212,11 @@ void validateInternalNodeNames(CMeshUtilsContext &context, const aiNode *node)
 
 		if (nodeContext.InternalNode && nodeContext.InternalNode != node)
 		{
-			tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), 
-				"Node name '%s' appears multiple times", node->mName.C_Str());
+			if (strcmp(nodeContext.InternalNode->mName.C_Str(), node->mName.C_Str()) != 0)
+				tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "The node names '%s' and '%s' differ only by letter case",
+				    nodeContext.InternalNode->mName.C_Str(), node->mName.C_Str());
+			else
+				tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "Node name '%s' appears multiple times", node->mName.C_Str());
 		}
 		else
 		{
@@ -753,10 +764,22 @@ bool importScene(CMeshUtilsScene &meshUtilsScene, const CMeshUtilsSettings &sett
 				if (it->second.InternalNode)
 					sceneNodes.insert(it->second.InternalNode->mName.C_Str());
 			for (TNodePropertiesMap::const_iterator it = context.NodeProperties.begin(); it != context.NodeProperties.end(); ++it)
-				if (sceneNodes.find(it->first) == sceneNodes.end())
+			{
+				if (sceneNodes.find(it->first) != sceneNodes.end())
+					continue;
+				// a node of the model whose name differs only by letter case: said, as names bind exactly as written
+				TNodeContextMap::const_iterator variant = context.Nodes.find(it->first);
+				if (variant != context.Nodes.end() && variant->second.InternalNode)
+					tellSidecarProblem(context.ToolLogger, settings.SourceFilePath, false,
+					    NLMISC::toString("The sidecar '%s' has the node '%s', which the model has not; the model has '%s': names bind exactly as written, so it is "
+					                     "not used; write the name with the same letter case in both",
+					        own.c_str(), it->first.c_str(), variant->second.InternalNode->mName.C_Str()),
+					    &impl.Messages);
+				else
 					tellSidecarProblem(context.ToolLogger, settings.SourceFilePath, false,
 					    NLMISC::toString("The sidecar '%s' has the node '%s', which the model has not: it is not used", own.c_str(), it->first.c_str()),
 					    &impl.Messages);
+			}
 		}
 	}
 

@@ -121,7 +121,8 @@ public:
 	 *	(gltf_json_patch.h) reads and saves alike: no unescaped control character in a string, a
 	 *	string valid UTF-8 (no overlong form, no encoded surrogate, nothing past U+10FFFF), a \u
 	 *	escape of a surrogate only as the pair of one character, numbers that fit a finite double,
-	 *	no nesting deeper than MaxDepth, no UTF-8 byte order mark before the value (refused, as the
+	 *	a key once in an object (of two of one name, which one counts would be left to the reader:
+	 *	refused), no nesting deeper than MaxDepth, no UTF-8 byte order mark before the value (refused, as the
 	 *	patcher and the importer refuse it), nothing but white space after it. Returns false on
 	 *	anything else, with the reason and the place (line, column and byte) in err, and *this
 	 *	empty; *this becomes the root value on success.

@@ -345,23 +345,25 @@ TEST_F(CUTMeshUtilsScene, ObjSlotsAndMaterials)
 	EXPECT_EQ(MeshUtilsMaterialFallback, box->Slots[1].Binding);
 	ASSERT_EQ(1u, plane->Slots.size());
 	EXPECT_EQ("wood", plane->Slots[0].MaterialName);
-	// "wood" differs from "Wood" only in case: a duplicate, it shares the first one's material
-	EXPECT_EQ(MeshUtilsMaterialDuplicate, plane->Slots[0].Binding);
+	// "wood" differs from "Wood" only in case: names bind exactly as written, so it is a material of its own
+	EXPECT_EQ(MeshUtilsMaterialFallback, plane->Slots[0].Binding);
 	const CMeshUtilsMaterial *wood = findMaterial(scene, "Wood");
-	const CMeshUtilsMaterial *dup = findMaterial(scene, "wood");
-	ASSERT_TRUE(wood && dup);
-	EXPECT_EQ((sint)wood->Index, dup->DuplicateOf);
+	const CMeshUtilsMaterial *other = findMaterial(scene, "wood");
+	ASSERT_TRUE(wood && other);
+	EXPECT_NE(wood->Index, other->Index);
+	EXPECT_EQ(-1, other->DuplicateOf);
 	EXPECT_EQ(-1, wood->DuplicateOf);
 	EXPECT_TRUE(wood->Used);
-	EXPECT_TRUE(dup->Used);
+	EXPECT_TRUE(other->Used);
 	EXPECT_EQ(box->Slots[0].MaterialIndex, wood->Index);
-	EXPECT_EQ(plane->Slots[0].MaterialIndex, dup->Index);
-	// The shape's material of the duplicate's slot is the first one's
+	EXPECT_EQ(plane->Slots[0].MaterialIndex, other->Index);
+	// Each is converted from its own source material (Kd 0.8 0.6 0.4 and 0.1 0.1 0.1)
 	NL3D::CMeshBase *boxMesh = dynamic_cast<NL3D::CMeshBase *>(box->Shape.getPtr());
 	NL3D::CMeshBase *planeMesh = dynamic_cast<NL3D::CMeshBase *>(plane->Shape.getPtr());
 	ASSERT_TRUE(boxMesh && planeMesh);
 	ASSERT_EQ(2u, boxMesh->getNbMaterial());
-	EXPECT_EQ(materialBytes(boxMesh->getMaterial(0)), materialBytes(planeMesh->getMaterial(0)));
+	EXPECT_NE(materialBytes(boxMesh->getMaterial(0)), materialBytes(planeMesh->getMaterial(0)));
+	EXPECT_TRUE(scene.messages().empty());
 	// Indices are scene order and every material is listed once
 	for (size_t i = 0; i < scene.materials().size(); ++i)
 		EXPECT_EQ(i, scene.materials()[i].Index);
@@ -398,28 +400,31 @@ TEST_F(CUTMeshUtilsScene, SidecarBinding)
 
 TEST_F(CUTMeshUtilsScene, UnnamedAndDuplicateMaterials)
 {
-	// Material 0 has no name, 1 and 2 differ only in case
+	// Material 0 has no name, 1 and 2 have one name, 3 and 4 names that differ only in case
 	std::vector<int> meshMaterials;
-	meshMaterials.push_back(0);
-	meshMaterials.push_back(1);
-	meshMaterials.push_back(2);
-	meshMaterials.push_back(3);
+	for (int i = 0; i < 5; ++i)
+		meshMaterials.push_back(i);
 	m_Scratch.write("materials.gltf",
-	    gltf("{\"name\":\"A\",\"mesh\":0},{\"name\":\"B\",\"mesh\":1},{\"name\":\"C\",\"mesh\":2},{\"name\":\"D\",\"mesh\":3}",
-	        "{},{\"name\":\"Dup\"},{\"name\":\"dup\"},{\"name\":\"Plain\"}", meshMaterials, "0,1,2,3"));
+	    gltf("{\"name\":\"A\",\"mesh\":0},{\"name\":\"B\",\"mesh\":1},{\"name\":\"C\",\"mesh\":2},{\"name\":\"D\",\"mesh\":3},{\"name\":\"E\",\"mesh\":4}",
+	        "{},{\"name\":\"Dup\"},{\"name\":\"Dup\"},{\"name\":\"Plain\"},{\"name\":\"plain\"}", meshMaterials, "0,1,2,3,4"));
 	CMeshUtilsScene scene;
 	ASSERT_TRUE(importAndBuild(scene, settingsFor("materials.gltf"))) << scene.error();
-	ASSERT_EQ(4u, scene.shapes().size());
+	ASSERT_EQ(5u, scene.shapes().size());
 	EXPECT_EQ(MeshUtilsMaterialUnnamed, findShape(scene, "A")->Slots[0].Binding);
 	EXPECT_EQ(MeshUtilsMaterialFallback, findShape(scene, "B")->Slots[0].Binding);
 	EXPECT_EQ(MeshUtilsMaterialDuplicate, findShape(scene, "C")->Slots[0].Binding);
 	EXPECT_EQ(MeshUtilsMaterialFallback, findShape(scene, "D")->Slots[0].Binding);
-	EXPECT_EQ("dup", findShape(scene, "C")->Slots[0].MaterialName);
+	// names bind exactly as written: "plain" is not a duplicate of "Plain"
+	EXPECT_EQ(MeshUtilsMaterialFallback, findShape(scene, "E")->Slots[0].Binding);
+	EXPECT_EQ("plain", findShape(scene, "E")->Slots[0].MaterialName);
 	const CMeshUtilsMaterial &unnamed = scene.materials()[findShape(scene, "A")->Slots[0].MaterialIndex];
 	EXPECT_FALSE(unnamed.HasName);
 	EXPECT_TRUE(unnamed.Name.empty());
 	EXPECT_TRUE(unnamed.Used);
-	EXPECT_EQ((sint)findMaterial(scene, "Dup")->Index, findMaterial(scene, "dup")->DuplicateOf);
+	const CMeshUtilsMaterial &second = scene.materials()[findShape(scene, "C")->Slots[0].MaterialIndex];
+	EXPECT_EQ("Dup", second.Name);
+	EXPECT_EQ((sint)findShape(scene, "B")->Slots[0].MaterialIndex, second.DuplicateOf);
+	EXPECT_EQ(-1, findMaterial(scene, "plain")->DuplicateOf);
 }
 
 TEST_F(CUTMeshUtilsScene, UnnamedNodeWithMeshes)
@@ -647,11 +652,85 @@ TEST_F(CUTMeshUtilsScene, SidecarWithMaterialsAndNodes)
 	ASSERT_EQ(1u, scene.shapes().size());
 	const CMeshUtilsShape *plane = findShape(scene, "Plane");
 	ASSERT_TRUE(plane);
-	// Plane's "wood" is a case duplicate of "Wood": it takes Wood's material, the sidecar's
 	EXPECT_EQ(MeshUtilsMaterialSidecar, findMaterial(scene, "Wood")->Binding);
+	// Plane's "wood" differs from the sidecar's "Wood" only by letter case: names bind exactly as written, so
+	// it is converted, and that is told
+	EXPECT_EQ(MeshUtilsMaterialFallback, findMaterial(scene, "wood")->Binding);
 	NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>(plane->Shape.getPtr());
 	ASSERT_TRUE(mesh);
-	EXPECT_FALSE(mesh->getMaterial(0).isLighted());
+	EXPECT_TRUE(mesh->getMaterial(0).isLighted());
+	EXPECT_TRUE(hasMessage(scene, "'wood' is not found in the materials sidecars, which have 'Wood': names bind exactly as written"));
+}
+
+TEST_F(CUTMeshUtilsScene, NamesThatDifferOnlyByLetterCase)
+{
+	// in one sidecar, nodes and materials alike, they are ambiguous: refused, with the place
+	const std::string sidecars[] = {
+		"{\"nodes\":[{\"name\":\"Box\"},{\"name\":\"box\"}]}",
+		"{\"materials\":[" + materialEntry("Stone", unlitMaterial()) + "," + materialEntry("STONE", unlitMaterial()) + "]}",
+	};
+	const char *reasons[] = {
+		"has the nodes 'Box' and 'box', whose names differ only by letter case",
+		"has the material 'STONE', whose name differs only by letter case from the entry 'Stone'",
+	};
+	for (size_t i = 0; i < 2; ++i)
+	{
+		m_Scratch.write("model.obj.nel.gltf", sidecars[i]);
+		CMeshUtilsScene scene;
+		EXPECT_FALSE(importScene(scene, settingsFor("model.obj"))) << sidecars[i];
+		EXPECT_NE(std::string::npos, scene.error().find(reasons[i])) << scene.error();
+		EXPECT_NE(std::string::npos, scene.error().find("model.obj.nel.gltf")) << scene.error();
+	}
+	NLMISC::CFile::deleteFile(m_Scratch.dir() + "model.obj.nel.gltf");
+
+	// and across the materials libraries, which stack
+	m_Scratch.write("shared.gltf", "{\"materials\":[" + materialEntry("Stone", unlitMaterial()) + "]}");
+	m_Scratch.write("asset.gltf", "{\"materials\":[" + materialEntry("stone", litMaterial(1, 2, 3)) + "]}");
+	CMeshUtilsSettings settings = settingsFor("model.obj");
+	settings.MaterialSidecarPaths.push_back(m_Scratch.dir() + "shared.gltf");
+	settings.MaterialSidecarPaths.push_back(m_Scratch.dir() + "asset.gltf");
+	settings.ToolErrorLog = m_Scratch.dir() + "case_error.log";
+	{
+		CMeshUtilsScene scene;
+		EXPECT_FALSE(importScene(scene, settings));
+	}
+	EXPECT_NE(std::string::npos, fileText(settings.ToolErrorLog).find("from the entry 'Stone' of an earlier sidecar")) << fileText(settings.ToolErrorLog);
+
+	// the same name in two libraries is the later one's, as before
+	m_Scratch.write("asset.gltf", "{\"materials\":[" + materialEntry("Stone", litMaterial(1, 2, 3)) + "]}");
+	settings.ToolErrorLog.clear();
+	CMeshUtilsScene scene;
+	ASSERT_TRUE(importAndBuild(scene, settings)) << scene.error();
+	NL3D::CMeshBase *box = dynamic_cast<NL3D::CMeshBase *>(findShape(scene, "Box")->Shape.getPtr());
+	ASSERT_TRUE(box);
+	EXPECT_EQ(NLMISC::CRGBA(1, 2, 3), box->getMaterial(1).getDiffuse());
+
+	// a sidecar node whose name differs only by letter case from the model's is not bound, and that is told
+	m_Scratch.write("model.obj.nel.gltf", "{\"nodes\":[{\"name\":\"plane\",\"extras\":{\"nel_shape\":false}}]}");
+	CMeshUtilsScene nodes;
+	ASSERT_TRUE(importAndBuild(nodes, settingsFor("model.obj"))) << nodes.error();
+	EXPECT_TRUE(findShape(nodes, "Plane"));
+	EXPECT_TRUE(hasMessage(nodes, "has the node 'plane', which the model has not; the model has 'Plane': names bind exactly as written"));
+
+	// two nodes of the model: the shape files would be one file where file names ignore case
+	std::vector<int> meshMaterials(2, 0);
+	m_Scratch.write("case_nodes.gltf", gltf("{\"name\":\"Crate\",\"mesh\":0},{\"name\":\"crate\",\"mesh\":1}", "{\"name\":\"M0\"}", meshMaterials, "0,1"));
+	CMeshUtilsScene model;
+	ASSERT_TRUE(importAndBuild(model, settingsFor("case_nodes.gltf"))) << model.error();
+	EXPECT_EQ(1u, model.shapes().size());
+	ASSERT_EQ(1u, model.nodeIssues().size());
+	EXPECT_EQ(CMeshUtilsNodeIssue::DuplicateName, model.nodeIssues()[0].Kind);
+	EXPECT_NE(std::string::npos, model.nodeIssues()[0].Message.find("'crate' has a name that differs only by letter case from the earlier node 'Crate'"))
+	    << model.nodeIssues()[0].Message;
+}
+
+TEST_F(CUTMeshUtilsScene, AKeyTwiceInAnObjectIsRefused)
+{
+	// before, the node keys took the last of two and the JSON lookups the first
+	m_Scratch.write("model.obj.nel.gltf", "{\"nodes\":[{\"name\":\"Box\",\"extras\":{\"nel_shape\":false,\"nel_shape\":true}}]}");
+	CMeshUtilsScene scene;
+	EXPECT_FALSE(importScene(scene, settingsFor("model.obj")));
+	EXPECT_NE(std::string::npos, scene.error().find("the key \"nel_shape\" stands twice in one object at line 1, column 53")) << scene.error();
 }
 
 TEST_F(CUTMeshUtilsScene, SidecarSkeletonRootAndBoneKeys)
@@ -834,10 +913,10 @@ TEST(CUTMeshUtilsSource, TheOrderOfThePlaces)
 
 TEST_F(CUTMeshUtilsScene, ModelFileMaterialsAreBoundByTheirPlace)
 {
-	// A has its own data, material 1 has no name but data, Dup has none, dup repeats the name with data of
-	// its own, Plain has none
+	// A has its own data, material 1 has no name but data, Dup has none, the second Dup repeats the name with
+	// data of its own, Plain has none
 	const std::string materials = namedMaterial("A", extrasOf(litMaterial(10, 20, 30))) + ",{\"extras\":" + extrasOf(unlitMaterial()) + "},"
-	    + namedMaterial("Dup", "") + "," + namedMaterial("dup", extrasOf(litMaterial(1, 2, 3))) + "," + namedMaterial("Plain", "{\"blender\":1}");
+	    + namedMaterial("Dup", "") + "," + namedMaterial("Dup", extrasOf(litMaterial(1, 2, 3))) + "," + namedMaterial("Plain", "{\"blender\":1}");
 	m_Scratch.write("own.gltf", gltf(nodesWithMeshes(5), materials, oneMeshPerMaterial(5), sceneNodes(5)));
 	CMeshUtilsScene scene;
 	ASSERT_TRUE(importAndBuild(scene, settingsFor("own.gltf"))) << scene.error();

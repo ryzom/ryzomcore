@@ -685,17 +685,15 @@ TEST(NelMaterialJson, AKeyGivenTwiceIsAnError)
 		"{\"version\":15,\"tTexture_1\":{\"tracks\":{\"uOffset\":{\"keys\":[],\"keys\":[[0,1.0]]}}}}",
 		"{\"version\":15,\"tTexture_1\":{\"tracks\":{}},\"tTexture_1\":null}",
 	};
-	const char *keys[] = { "bTwoSided", "version", "tTexture_1.file", "tTexture_1.tracks.uOffset", "tTexture_1.tracks.uOffset.keys", "tTexture_1" };
+	// the JSON reader refuses them before the script reader sees them, with the key and its place
+	const char *keys[] = { "bTwoSided", "version", "file", "uOffset", "keys", "tTexture_1" };
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
 	{
 		SCOPED_TRACE(cases[i]);
 		CJsonValue obj;
-		ASSERT_TRUE(obj.parse(cases[i]));
-		CMaterialParams p;
-		CScriptJsonReport report;
-		EXPECT_FALSE(scriptParamsFromJson(obj, p, report));
-		ASSERT_EQ(report.Errors.size(), 1u);
-		EXPECT_EQ(report.Errors[0], std::string(keys[i]) + " is given twice: remove one of them");
+		std::string err;
+		EXPECT_FALSE(obj.parse(cases[i], &err));
+		EXPECT_EQ(err.find(std::string("the key \"") + keys[i] + "\" stands twice in one object at line 1, column "), 0u) << err;
 	}
 }
 

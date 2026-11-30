@@ -112,7 +112,7 @@ enum TMeshUtilsMaterialBinding
 	MeshUtilsMaterialSidecar, ///< bound by name from a materials sidecar (the model's own, or a library)
 	MeshUtilsMaterialFallback, ///< no sidecar entry: converted from the assimp material
 	MeshUtilsMaterialUnnamed, ///< the material has no name: it cannot be bound by name; converted, unless its own extras in the model file give it (Source)
-	MeshUtilsMaterialDuplicate, ///< an earlier material has the same name (ASCII case-insensitive): it cannot be bound on its own by name and shares that one's material, unless its own extras in the model file give it one (Source)
+	MeshUtilsMaterialDuplicate, ///< an earlier material has the same name, exactly as written: it cannot be bound on its own by name and shares that one's material, unless its own extras in the model file give it one (Source). Names that differ only by letter case are two materials (material_sidecar.h).
 	MeshUtilsMaterialModelFile ///< bound from its own extras in the glTF model file (by its place in the file)
 };
 
@@ -214,7 +214,7 @@ struct CMeshUtilsNodeIssue
 	enum TKind
 	{
 		Unnamed, ///< the node has no name, and a shape is named after its node
-		DuplicateName ///< an earlier node has the same name (ASCII case-insensitive): only that one is built
+		DuplicateName ///< an earlier node has the same name, or one that differs only by letter case (ambiguous, and the shape files would be one file where the case of file names is not kept apart): only that one is built
 	};
 	TKind Kind;
 	std::string Name;

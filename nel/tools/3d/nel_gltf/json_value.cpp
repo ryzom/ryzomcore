@@ -36,6 +36,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cmath>
+#include <set>
 
 namespace NLGLTF {
 
@@ -768,12 +769,38 @@ bool CJsonValue::parseValue(const char *&p, const char *end, std::string *err, i
 			++p;
 			return true;
 		}
+		// a key once in an object: of two of one name, which one counts would be left to the reader (an
+		// object of many members looks its keys up in a set)
+		std::set<std::string> keys;
 		for (;;)
 		{
 			skipWs(p, end);
+			const char *keyAt = p;
 			std::string key;
 			if (!parseJsonString(p, end, &key, err))
 				return false;
+			bool twice = false;
+			if (m_Object.size() < 16)
+			{
+				for (size_t i = 0; i < m_Object.size() && !twice; ++i)
+					twice = m_Object[i].first == key;
+			}
+			else
+			{
+				if (keys.empty())
+				{
+					for (size_t i = 0; i < m_Object.size(); ++i)
+						keys.insert(m_Object[i].first);
+				}
+				twice = !keys.insert(key).second;
+			}
+			if (twice)
+			{
+				p = keyAt;
+				if (err)
+					*err = "the key \"" + key + "\" stands twice in one object";
+				return false;
+			}
 			skipWs(p, end);
 			if (p >= end || *p != ':')
 			{
