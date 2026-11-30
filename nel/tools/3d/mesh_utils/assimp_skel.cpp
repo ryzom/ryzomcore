@@ -66,10 +66,13 @@ static const aiNode *findByNameCi(const aiNode *node, const char *target)
 }
 
 // Locate the root of the bone hierarchy. Priority: (1) the node the sidecar or the node's own extras
-// in the model file make the root (nel_skeleton_root; importScene refuses two), (2) case-insensitive
-// "Bip01" descendant of the scene root, (3) NULL (no skeleton to emit).
+// in the model file make the root (nel_skeleton_root; importScene refuses two), the scene root as any
+// other node, (2) case-insensitive "Bip01" in the tree from the scene root, (3) NULL (no skeleton to emit).
 static const aiNode *findSkelRoot(CMeshUtilsContext &context)
 {
+	const aiNode *sceneRoot = context.InternalScene->mRootNode;
+	if (nodePropertiesOf(context, sceneRoot, sceneRoot->mName.C_Str()).SkeletonRoot)
+		return sceneRoot;
 	for (TNodeContextMap::iterator it(context.Nodes.begin()), end(context.Nodes.end()); it != end; ++it)
 	{
 		const aiNode *node = it->second.InternalNode;

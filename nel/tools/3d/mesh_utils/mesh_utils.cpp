@@ -88,10 +88,10 @@ TMeshUtilsMaterialSource meshUtilsMaterialSource(bool inModelSidecar, bool inMod
 /// has no name (a load message says so).
 static void importRootShape(CMeshUtilsContext &context, const aiNode *node)
 {
-	std::string name = node->mName.C_Str();
-	if (name.empty())
+	// its own name, or the stem of the model file (importScene)
+	const std::string name = context.SceneRootName;
+	if (node->mName.length == 0)
 	{
-		name = NLMISC::CFile::getFilenameWithoutExtension(context.Settings.SourceFilePath);
 		const std::string message = NLMISC::toString("The root node of the scene holds meshes (%u) and has no name: its shape is named after the model file, '%s'. "
 		                                             "Name the node in the source file to give the shape another name.",
 		    node->mNumMeshes, name.c_str());
@@ -238,6 +238,12 @@ void flagAssimpBones(CMeshUtilsContext &context)
 		const aiMesh *mesh = scene->mMeshes[i];
 		for (unsigned int j = 0; j < mesh->mNumBones; ++j)
 		{
+			// the scene root is a node as the others: a bone too when a mesh is skinned to it
+			if (scene->mRootNode->mName.length && mesh->mBones[j]->mName == scene->mRootNode->mName)
+			{
+				context.RootNode.IsBone = true;
+				continue;
+			}
 			CNodeContext &nodeContext = context.Nodes[mesh->mBones[j]->mName.C_Str()];
 			if (!nodeContext.InternalNode)
 			{
@@ -474,7 +480,7 @@ static bool collectNodes(const CMeshUtilsContext &context, const aiNode *node, s
 		for (uint c = 0; c < scene->mNumCameras && node->mName.length; ++c)
 			n.Camera = n.Camera || scene->mCameras[c]->mName == node->mName;
 		TNodeContextMap::const_iterator nc = context.Nodes.find(node->mName.C_Str());
-		n.Bone = nc != context.Nodes.end() && nc->second.InternalNode == node && nc->second.IsBone;
+		n.Bone = root ? context.RootNode.IsBone : nc != context.Nodes.end() && nc->second.InternalNode == node && nc->second.IsBone;
 		std::map<const void *, uint>::const_iterator fileNode = context.ModelFileNodeIndex.find(node);
 		if (fileNode != context.ModelFileNodeIndex.end())
 		{
@@ -716,6 +722,12 @@ bool importScene(CMeshUtilsScene &meshUtilsScene, const CMeshUtilsSettings &sett
 	//scene->mRootNode->mMetaData
 
 	context.InternalScene = scene;
+	// the scene root is a node as the others for the rules of nodes, under its name, or the file's stem
+	// when it has none and holds meshes (importRootShape names its shape so)
+	context.SceneRootNode = scene->mRootNode;
+	context.SceneRootName = scene->mRootNode->mName.C_Str();
+	if (context.SceneRootName.empty() && scene->mRootNode->mNumMeshes)
+		context.SceneRootName = NLMISC::CFile::getFilenameWithoutExtension(settings.SourceFilePath);
 	collectLights(scene, impl.Lights);
 
 	validateInternalNodeNames(context, context.InternalScene->mRootNode);
@@ -763,17 +775,24 @@ bool importScene(CMeshUtilsScene &meshUtilsScene, const CMeshUtilsSettings &sett
 			for (TNodeContextMap::const_iterator it = context.Nodes.begin(); it != context.Nodes.end(); ++it)
 				if (it->second.InternalNode)
 					sceneNodes.insert(it->second.InternalNode->mName.C_Str());
+			if (!context.SceneRootName.empty())
+				sceneNodes.insert(context.SceneRootName);
 			for (TNodePropertiesMap::const_iterator it = context.NodeProperties.begin(); it != context.NodeProperties.end(); ++it)
 			{
 				if (sceneNodes.find(it->first) != sceneNodes.end())
 					continue;
 				// a node of the model whose name differs only by letter case: said, as names bind exactly as written
-				TNodeContextMap::const_iterator variant = context.Nodes.find(it->first);
-				if (variant != context.Nodes.end() && variant->second.InternalNode)
+				std::string variant;
+				TNodeContextMap::const_iterator other = context.Nodes.find(it->first);
+				if (other != context.Nodes.end() && other->second.InternalNode)
+					variant = other->second.InternalNode->mName.C_Str();
+				else if (NLMISC::toLowerAscii(context.SceneRootName) == NLMISC::toLowerAscii(it->first))
+					variant = context.SceneRootName;
+				if (!variant.empty())
 					tellSidecarProblem(context.ToolLogger, settings.SourceFilePath, false,
 					    NLMISC::toString("The sidecar '%s' has the node '%s', which the model has not; the model has '%s': names bind exactly as written, so it is "
 					                     "not used; write the name with the same letter case in both",
-					        own.c_str(), it->first.c_str(), variant->second.InternalNode->mName.C_Str()),
+					        own.c_str(), it->first.c_str(), variant.c_str()),
 					    &impl.Messages);
 				else
 					tellSidecarProblem(context.ToolLogger, settings.SourceFilePath, false,
@@ -811,24 +830,32 @@ bool importScene(CMeshUtilsScene &meshUtilsScene, const CMeshUtilsSettings &sett
 		}
 	}
 
-	// One skeleton root, whatever gives it
+	// One skeleton root, whatever gives it, the scene root included
 	{
-		std::string first, firstWhere;
+		std::vector<const aiNode *> candidates(1, scene->mRootNode);
 		for (TNodeContextMap::const_iterator it = context.Nodes.begin(); it != context.Nodes.end(); ++it)
+			if (it->second.InternalNode)
+				candidates.push_back(it->second.InternalNode);
+		std::string first, firstWhere;
+		bool found = false;
+		for (size_t i = 0; i < candidates.size(); ++i)
 		{
-			const aiNode *node = it->second.InternalNode;
-			if (!node || !nodePropertiesOf(context, node, node->mName.C_Str()).SkeletonRoot)
+			const aiNode *node = candidates[i];
+			if (!nodePropertiesOf(context, node, node->mName.C_Str()).SkeletonRoot)
 				continue;
-			const CNodeProperties *sidecar = findNodeProperties(context.NodeProperties, node->mName.C_Str());
+			const std::string name = nodeRuleName(context, node, node->mName.C_Str());
+			const CNodeProperties *sidecar = name.empty() ? NULL : findNodeProperties(context.NodeProperties, name);
 			const std::string where = sidecar && sidecar->HasSkeletonRoot ? "the sidecar" : "the model file";
-			if (first.empty())
+			const std::string shown = name.empty() ? std::string("the root node of the scene, without a name,") : "'" + name + "'";
+			if (!found)
 			{
-				first = node->mName.C_Str();
+				found = true;
+				first = shown;
 				firstWhere = where;
 				continue;
 			}
-			impl.Error = NLMISC::toString("'%s' (by %s) and '%s' (by %s) are both the skeleton root of '%s': keep nel_skeleton_root on one of them",
-			    first.c_str(), firstWhere.c_str(), node->mName.C_Str(), where.c_str(), settings.SourceFilePath.c_str());
+			impl.Error = NLMISC::toString("%s (by %s) and %s (by %s) are both the skeleton root of '%s': keep nel_skeleton_root on one of them",
+			    first.c_str(), firstWhere.c_str(), shown.c_str(), where.c_str(), settings.SourceFilePath.c_str());
 			tlerror(context.ToolLogger, settings.SourceFilePath.c_str(), "%s", impl.Error.c_str());
 			return false;
 		}

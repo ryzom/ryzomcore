@@ -1332,6 +1332,67 @@ TEST_F(CUTMeshUtilsScene, TheRootNodeOfTheScene)
 	EXPECT_NE(std::string::npos, scene.nodeIssues()[0].Message.find("root node")) << scene.nodeIssues()[0].Message;
 }
 
+TEST_F(CUTMeshUtilsScene, TheRootNodeIsANodeForTheRulesOfNodes)
+{
+	// the one node at the top of the file, which assimp makes the root of its scene: the skeleton root by its
+	// own extras in the model file (before, only the nodes below the root were asked)
+	const std::string withKey = gltf("{\"name\":\"Hips\",\"children\":[1,2],\"extras\":{\"nel_skeleton_root\":true}},{\"name\":\"Spine\",\"translation\":[0,0,1]},"
+	                                 "{\"name\":\"Body\",\"mesh\":0}",
+	    "{\"name\":\"M0\"}", oneMeshPerMaterial(1), "0");
+	const std::string without = gltf("{\"name\":\"Hips\",\"children\":[1,2]},{\"name\":\"Spine\",\"translation\":[0,0,1]},{\"name\":\"Body\",\"mesh\":0}",
+	    "{\"name\":\"M0\"}", oneMeshPerMaterial(1), "0");
+	m_Scratch.write("root_rig.gltf", withKey);
+	{
+		CMeshUtilsScene scene;
+		ASSERT_TRUE(importAndBuild(scene, settingsFor("root_rig.gltf"))) << scene.error();
+		ASSERT_TRUE(scene.skeleton());
+		std::vector<NL3D::CBoneBase> bones;
+		dynamic_cast<NL3D::CSkeletonShape *>(scene.skeleton().getPtr())->retrieve(bones);
+		ASSERT_EQ(3u, bones.size());
+		EXPECT_EQ("Hips", bones[0].Name);
+		EXPECT_EQ(-1, bones[0].FatherId);
+		EXPECT_TRUE(findShape(scene, "Body"));
+	}
+	// and by the sidecar, which also gives its bone keys; the entry is the model's, not one it has not
+	m_Scratch.write("root_rig.gltf", without);
+	{
+		CMeshUtilsScene scene;
+		ASSERT_TRUE(importAndBuild(scene, settingsFor("root_rig.gltf"))) << scene.error();
+		EXPECT_FALSE(scene.skeleton()) << "no root without the key";
+	}
+	m_Scratch.write("root_rig.nel.gltf", "{\"nodes\":[{\"name\":\"Hips\",\"extras\":{\"nel_skeleton_root\":true,\"nel_unheritScale\":true}}]}");
+	{
+		CMeshUtilsScene scene;
+		ASSERT_TRUE(importAndBuild(scene, settingsFor("root_rig.gltf"))) << scene.error();
+		ASSERT_TRUE(scene.skeleton());
+		std::vector<NL3D::CBoneBase> bones;
+		dynamic_cast<NL3D::CSkeletonShape *>(scene.skeleton().getPtr())->retrieve(bones);
+		ASSERT_EQ(3u, bones.size());
+		ASSERT_TRUE(findBone(bones, "Hips"));
+		EXPECT_TRUE(findBone(bones, "Hips")->UnheritScale);
+		EXPECT_TRUE(scene.messages().empty()) << scene.messages()[0];
+	}
+	// one root: the root's own key and a sidecar's on another node are two
+	m_Scratch.write("root_rig.gltf", withKey);
+	m_Scratch.write("root_rig.nel.gltf", "{\"nodes\":[{\"name\":\"Spine\",\"extras\":{\"nel_skeleton_root\":true}}]}");
+	{
+		CMeshUtilsScene scene;
+		EXPECT_FALSE(importScene(scene, settingsFor("root_rig.gltf")));
+		EXPECT_NE(std::string::npos, scene.error().find("'Hips' (by the model file) and 'Spine' (by the sidecar) are both the skeleton root")) << scene.error();
+	}
+	NLMISC::CFile::deleteFile(m_Scratch.dir() + "root_rig.nel.gltf");
+
+	// a root without a name that holds meshes goes by the model's stem, as its shape: the sidecar entry of
+	// that name is its own
+	m_Scratch.write("stem_root.ply", "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\n"
+	                                 "element face 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n");
+	m_Scratch.write("stem_root.ply.nel.gltf", "{\"nodes\":[{\"name\":\"stem_root\",\"extras\":{\"nel_shape\":false}}]}");
+	CMeshUtilsScene scene;
+	ASSERT_TRUE(importAndBuild(scene, settingsFor("stem_root.ply"))) << scene.error();
+	EXPECT_TRUE(scene.shapes().empty());
+	EXPECT_FALSE(hasMessage(scene, "which the model has not"));
+}
+
 TEST_F(CUTMeshUtilsScene, TheWrapModesOfATextureAreTheSamplers)
 {
 	// a converted material takes the U mode from wrapS and the V mode from wrapT of the glTF sampler
