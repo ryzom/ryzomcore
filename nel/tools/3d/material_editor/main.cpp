@@ -107,6 +107,14 @@ void evictCaches()
 {
 	evictZoneLightCache();
 	const QDateTime now = QDateTime::currentDateTime();
+	// the staging folders of Save As glTF that an editor that stopped left
+	const QString saveAs = NLMTLDOC::saveAsCacheFolder();
+	const NLMTLDOC::SCacheEviction staged = NLMTLDOC::evictFolders(saveAs, NLMTLDOC::CacheFolderDays, now);
+	if (staged.Removed)
+		nlinfo("Material editor: %d folders of Save As glTF older than %d day (%lld bytes) left by an editor that stopped are removed from '%s'", staged.Removed,
+		    NLMTLDOC::CacheFolderDays, (long long)staged.RemovedBytes, saveAs.toUtf8().constData());
+	for (const QString &folder : staged.Errors)
+		nlwarning("Material editor: the folder of Save As glTF '%s' cannot be removed", folder.toUtf8().constData());
 	const struct
 	{
 		const char *Name;

@@ -54,6 +54,7 @@
 #include "doc/export_tools.h"
 #include "doc/gltf_files.h"
 #include "doc/sidecar.h"
+#include "doc/user_folders.h"
 #include "editor_settings.h"
 #include "project.h"
 #include "ui/document_binding.h"
@@ -537,6 +538,15 @@ CSceneFileCommands::TStart CSceneFileCommands::saveAsGltf(const QString &given, 
 		SExportContent content;
 		if (!exportContentOf(*d, content, error))
 			return StartRefused;
+		// the copy of the scene and the converter's work go to the per-user cache, never beside the glTF in the graphics
+		// folder, where one left by an editor that stopped would stay with the project
+		QString cacheError;
+		const QString cache = saveAsCacheFolder(&cacheError);
+		if (cache.isEmpty())
+		{
+			error = QString("Save As glTF of a .max file works in the editor's per-user cache folder, which is not known: %1").arg(cacheError);
+			return StartRefused;
+		}
 		m_SaveAsTarget = target;
 		m_SaveAsError.clear();
 		m_SaveAsByEndpoint = byEndpoint;
@@ -544,6 +554,7 @@ CSceneFileCommands::TStart CSceneFileCommands::saveAsGltf(const QString &given, 
 		m_Job = new CToolJob(QFileInfo(target).absolutePath(), gltfConverterSteps(content), this);
 		m_Job->setSource(content.File, true);
 		m_Job->setKeepStaging(true);
+		m_Job->setStagingParent(cache);
 		m_JobKind = JobSaveAs;
 		m_Source = content.File;
 		// the version the converter reads: taken before the copy, so that a write during the copy differs from it too

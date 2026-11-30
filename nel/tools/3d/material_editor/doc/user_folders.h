@@ -64,6 +64,11 @@ QString thumbnailCacheFolder(QString *error = nullptr);
 /// '<user folder>nl_material_editor_probe/': the current folder of the probe children, where what the libraries write
 /// when they stop (dumps, reports) lands; never a cache folder, which the editor clears.
 QString probeWorkingFolder(QString *error = nullptr);
+/// '<user folder>cache/save_as/': the staging folders of Save As glTF of a .max file (the copy of the scene the converter
+/// reads, its glTF), each removed when its Save As ends; one an editor that stopped left goes after a day (evictFolders).
+QString saveAsCacheFolder(QString *error = nullptr);
+/// The age past which the folders of cache/save_as and cache/zone_light go at a start.
+constexpr int CacheFolderDays = 1;
 
 /// The bounds of the caches, applied at each start (evictCache): the probe results, the thumbnails, and the age of
 /// a file of either.
@@ -91,6 +96,10 @@ struct SCacheEviction
 /// then the oldest of the others until the rest is at most maxBytes. Other files and the subfolders are not touched;
 /// a folder that does not exist is no error.
 SCacheEviction evictCache(const QString &folder, const QRegularExpression &names, qint64 maxBytes, int maxDays, const QDateTime &now);
+/// Removes the subfolders of folder (with what they hold) whose modification time is older than maxDays: what editors
+/// that stopped left in a folder of work; the files of folder itself are not touched. The counts are of folders and of
+/// the bytes they held; a folder that does not exist is no error.
+SCacheEviction evictFolders(const QString &folder, int maxDays, const QDateTime &now);
 
 } /* namespace NLMTLDOC */
 

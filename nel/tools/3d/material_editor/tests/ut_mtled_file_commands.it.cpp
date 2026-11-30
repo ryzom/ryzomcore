@@ -45,6 +45,7 @@
 #include "doc/document.h"
 #include "doc/export_tools.h"
 #include "doc/sidecar.h"
+#include "doc/user_folders.h"
 #include "integration_support.h"
 #include "ui/main_window.h"
 #include "ui/scene_file_commands.h"
@@ -456,6 +457,47 @@ TEST_F(CFileCommandsTest, editsMadeWhileAMaxFileIsConvertedAreSaidToBeLeftOutOfT
 	EXPECT_EQ(m_Fixture.document(), doc) << "the scene stays the .max file with its edits";
 	EXPECT_TRUE(doc->isDirty());
 	EXPECT_NE(-1, c->saveAsNotOpened().indexOf("keeps its edits")) << c->saveAsNotOpened().toStdString();
+}
+
+TEST_F(CFileCommandsTest, saveAsGltfOfAMaxFileStagesItsCopyInThePerUserCacheAndLeavesNothing)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	if (!QFileInfo(exportToolPath("pipeline_max_export_gltf")).isFile())
+		GTEST_SKIP() << "the .max converter is not built beside the test";
+	ASSERT_TRUE(startWith(NLMTLCORPUS::StaticMesh, true));
+	CSceneFileCommands *c = commands();
+	const QString cache = QDir::cleanPath(saveAsCacheFolder());
+	ASSERT_FALSE(cache.isEmpty());
+	const QString folder = m_Fixture.Project.file("converted");
+	QDir().mkpath(folder);
+	const auto staged = [](const QString &where) {
+		return QDir(where).entryList(QStringList() << (CToolJob::stagingPrefix() + "*"), QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot);
+	};
+	const QStringList before = staged(cache);
+	const QString max = QFileInfo(m_Fixture.document()->path()).fileName();
+	// cancelled: the copy of the scene was in the per-user cache, and goes
+	m_Target = folder + "/staged.gltf";
+	c->saveAsGltfAction()->trigger();
+	ASSERT_TRUE(c->running()) << m_Fixture.window()->errorText().toStdString();
+	const QString first = c->job()->staging();
+	EXPECT_TRUE(first.startsWith(cache + "/")) << first.toStdString();
+	EXPECT_TRUE(QFileInfo::exists(first + "/source/" + max));
+	EXPECT_TRUE(staged(folder).isEmpty()) << "nothing beside the glTF in the graphics folder";
+	c->cancel();
+	ASSERT_TRUE(waitJob(60000));
+	EXPECT_FALSE(QFileInfo::exists(first));
+	EXPECT_EQ(before, staged(cache));
+	EXPECT_TRUE(filesBelow(folder).isEmpty()) << filesBelow(folder).join(", ").toStdString();
+	// to its end: written beside the glTF are the glTF and its buffer alone, and the cache is as it was
+	QString savedAs;
+	QObject::connect(c, &CSceneFileCommands::savedAs, [&savedAs](const QString &t) { savedAs = t; });
+	c->saveAsGltfAction()->trigger();
+	ASSERT_TRUE(c->running()) << m_Fixture.window()->errorText().toStdString();
+	EXPECT_TRUE(c->job()->staging().startsWith(cache + "/")) << c->job()->staging().toStdString();
+	ASSERT_TRUE(waitUntil([&savedAs]() { return !savedAs.isEmpty(); }, 600000)) << m_Fixture.window()->errorText().toStdString();
+	EXPECT_EQ(before, staged(cache));
+	EXPECT_EQ(QStringList({ "staged.bin", "staged.gltf" }), filesBelow(folder));
 }
 
 TEST_F(CFileCommandsTest, aMaxFileSavedWhileItIsConvertedIsAskedAboutBeforeTheGltfOpens)

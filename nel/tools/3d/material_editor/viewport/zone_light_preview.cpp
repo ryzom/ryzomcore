@@ -237,7 +237,7 @@ void evictZoneLightCache()
 	const QString root = NLMTLDOC::userFolder(&error);
 	if (root.isEmpty())
 		return;
-	const QDateTime limit = QDateTime::currentDateTime().addDays(-1);
+	const QDateTime limit = QDateTime::currentDateTime().addDays(-NLMTLDOC::CacheFolderDays);
 	QDir cache(root + "/cache/zone_light");
 	for (const QFileInfo &folder : cache.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))
 	{

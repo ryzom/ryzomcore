@@ -165,3 +165,37 @@ TEST(CUTMtledDocUserFolders, aCacheKeepsItsBounds)
 	EXPECT_EQ(none.Removed + none.Kept, 0);
 	EXPECT_TRUE(none.Errors.isEmpty());
 }
+
+TEST(CUTMtledDocUserFolders, theFoldersOfWorkThatAStoppedEditorLeftGoAfterADay)
+{
+	MTLEDTEST::CScratchProject project("user_folders_work");
+	// the staging folders of Save As glTF, in the per-user cache
+	EXPECT_TRUE(saveAsCacheFolder().endsWith("/cache/save_as/")) << saveAsCacheFolder().toStdString();
+	const QDir folder(QString::fromStdString(project.root()) + "/cache/save_as");
+	ASSERT_TRUE(folder.mkpath(".nl_material_editor_export_12_1/source"));
+	{
+		QFile copy(folder.filePath(".nl_material_editor_export_12_1/source/door.max"));
+		ASSERT_TRUE(copy.open(QIODevice::WriteOnly));
+		copy.write(QByteArray(1000, 'x'));
+	}
+	{
+		// a file of the folder itself is no folder of work
+		QFile note(folder.filePath("note.txt"));
+		ASSERT_TRUE(note.open(QIODevice::WriteOnly));
+		note.write("kept");
+	}
+	// made now: it stays while the day lasts (it may be the work of an editor that runs)
+	const SCacheEviction early = evictFolders(folder.path(), CacheFolderDays, QDateTime::currentDateTime());
+	EXPECT_EQ(early.Removed, 0);
+	EXPECT_EQ(early.Kept, 1);
+	EXPECT_EQ(early.KeptBytes, 1000);
+	EXPECT_TRUE(QFileInfo::exists(folder.filePath(".nl_material_editor_export_12_1/source/door.max")));
+	// a day later it goes, with what it holds; the file stays
+	const SCacheEviction late = evictFolders(folder.path(), CacheFolderDays, QDateTime::currentDateTime().addDays(CacheFolderDays).addSecs(60));
+	EXPECT_TRUE(late.Errors.isEmpty()) << late.Errors.join('\n').toStdString();
+	EXPECT_EQ(late.Removed, 1);
+	EXPECT_EQ(late.RemovedBytes, 1000);
+	EXPECT_FALSE(QFileInfo::exists(folder.filePath(".nl_material_editor_export_12_1")));
+	EXPECT_TRUE(QFileInfo::exists(folder.filePath("note.txt")));
+	EXPECT_EQ(evictFolders(folder.filePath("missing"), CacheFolderDays, QDateTime::currentDateTime()).Removed, 0);
+}
