@@ -189,8 +189,10 @@ TEST(CUTMtledDocWorkspace, whatIsNotUnderstoodIsSkippedWithItsLineAndReason)
 	EXPECT_TRUE(p.Skipped[6].Reason.contains("inside the 'if' block of line 12")) << p.Skipped[6].Reason.toStdString();
 	EXPECT_EQ(p.Skipped[7].Line, 13);
 	EXPECT_TRUE(p.Skipped[7].Reason.contains("formatted")) << p.Skipped[7].Reason.toStdString();
+	// a change of the list the reader does not follow is said, and the entries taken before it stay listed: Python
+	// would give [ "stuff/chained" ], the reader cannot tell
 	EXPECT_EQ(p.Skipped[8].Line, 15);
-	EXPECT_TRUE(p.Skipped[8].Reason.contains("not of the form")) << p.Skipped[8].Reason.toStdString();
+	EXPECT_TRUE(p.Skipped[8].Reason.contains("one of several targets")) << p.Skipped[8].Reason.toStdString();
 	for (const SWorkspaceSkip &skip : p.Skipped)
 		EXPECT_EQ(skip.Project, QString("test/project"));
 }
@@ -380,6 +382,7 @@ TEST(CUTMtledDocWorkspace, aPanoplyGivesItsFolderOfTextures)
 	EXPECT_EQ(p.Skipped[0].Line, 4);
 	EXPECT_TRUE(p.Skipped[0].Reason.contains("fewer entries")) << p.Skipped[0].Reason.toStdString();
 	EXPECT_EQ(p.Skipped[1].Line, 5);
+	EXPECT_TRUE(p.Skipped[1].Reason.contains("this one is a string")) << p.Skipped[1].Reason.toStdString();
 	EXPECT_EQ(p.Skipped[2].Line, 6);
 	EXPECT_TRUE(p.Skipped[2].Reason.contains("Race")) << p.Skipped[2].Reason.toStdString();
 }
@@ -390,9 +393,165 @@ TEST(CUTMtledDocWorkspace, aListAssignedWithItselfKeepsWhatItHeld)
 	                        "MapSourceDirectories = MapSourceDirectories + [ \"stuff/b\" ]\n"
 	                        "MapSourceDirectories = [ \"stuff/c\" ] + MapSourceDirectories\n");
 	EXPECT_TRUE(p.Skipped.empty()) << skipsText(p.Skipped).toStdString();
-	EXPECT_EQ(folders(p, WorkspaceMap), QStringList() << "stuff/a"
-	                                                  << "stuff/b"
-	                                                  << "stuff/c");
+	// in the order Python gives
+	EXPECT_EQ(folders(p, WorkspaceMap), QStringList() << "stuff/c"
+	                                                  << "stuff/a"
+	                                                  << "stuff/b");
+}
+
+TEST(CUTMtledDocWorkspace, aListByTwoNamesIsSaidWhenItChangesThroughTheOther)
+{
+	const SParsed p = parse("MapSourceDirectories = [ \"stuff/a\" ]\n"
+	                        "Dirs = MapSourceDirectories\n"
+	                        "Dirs += [ \"stuff/b\" ]\n"
+	                        "Dirs.append(\"stuff/c\")\n"
+	                        "Other = [ \"stuff/x\" ]\n"
+	                        "Same = Other\n"
+	                        "Same += [ \"stuff/y\" ]\n"
+	                        "ShapeSourceDirectories = [ ]\n"
+	                        "for d in Other:\n"
+	                        "\tShapeSourceDirectories += [ d ]\n"
+	                        "Dirs = [ \"stuff/fresh\" ]\n"
+	                        "Dirs += [ \"stuff/z\" ]\n");
+	EXPECT_EQ(folders(p, WorkspaceMap), QStringList() << "stuff/a");
+	EXPECT_TRUE(folders(p, WorkspaceShape).isEmpty());
+	const QString all = skipsText(p.Skipped);
+	ASSERT_EQ(p.Skipped.size(), 3u) << all.toStdString();
+	EXPECT_EQ(p.Skipped[0].Line, 3);
+	EXPECT_EQ(p.Skipped[0].List, QString("MapSourceDirectories"));
+	EXPECT_TRUE(p.Skipped[0].Reason.contains("a change through its other name Dirs")) << p.Skipped[0].Reason.toStdString();
+	EXPECT_EQ(p.Skipped[1].Line, 4);
+	EXPECT_TRUE(p.Skipped[1].Reason.contains("a change through its other name Dirs")) << p.Skipped[1].Reason.toStdString();
+	// the other list changed through its second name: a loop over it is not followed
+	EXPECT_EQ(p.Skipped[2].Line, 10);
+	EXPECT_TRUE(p.Skipped[2].Reason.contains("it goes over Other, which is not understood: a change through its other name Same")) << p.Skipped[2].Reason.toStdString();
+}
+
+TEST(CUTMtledDocWorkspace, whatALoopCopiesKeepsWhatWasNotUnderstood)
+{
+	// through a list that is not one of the reader's
+	const SParsed copied = parse("Base = [ \"stuff/a\", \"stuff/\" + Unknown ]\n"
+	                             "Copy = [ ]\n"
+	                             "for d in Base:\n"
+	                             "\tCopy += [ d ]\n"
+	                             "ShapeSourceDirectories = [ ]\n"
+	                             "for d in Copy:\n"
+	                             "\tShapeSourceDirectories += [ d ]\n");
+	EXPECT_EQ(folders(copied, WorkspaceShape), QStringList() << "stuff/a");
+	ASSERT_EQ(copied.Skipped.size(), 1u) << skipsText(copied.Skipped).toStdString();
+	EXPECT_EQ(copied.Skipped[0].Line, 6);
+	EXPECT_TRUE(copied.Skipped[0].Reason.contains("the loop copies Copy, of which 1 entry was not understood")) << copied.Skipped[0].Reason.toStdString();
+	EXPECT_TRUE(copied.Skipped[0].Reason.contains("Unknown is unknown")) << copied.Skipped[0].Reason.toStdString();
+
+	// the variable after the loop: the last entry may be the one that was not understood
+	const SParsed last = parse("ShapeSourceDirectories = [ \"stuff/a\", \"stuff/\" + Unknown ]\n"
+	                           "IgOtherSourceDirectories = [ ]\n"
+	                           "for d in ShapeSourceDirectories:\n"
+	                           "\tIgOtherSourceDirectories += [ d ]\n"
+	                           "ClodSourceDirectories = [ d ]\n");
+	EXPECT_TRUE(folders(last, WorkspaceClod).isEmpty());
+	ASSERT_EQ(last.Skipped.size(), 3u) << skipsText(last.Skipped).toStdString();
+	EXPECT_EQ(last.Skipped[2].Line, 5);
+	EXPECT_TRUE(last.Skipped[2].Reason.contains("d is not understood: the loop of line 3 leaves it with the last entry")) << last.Skipped[2].Reason.toStdString();
+
+	// every pass says what it does not understand, with the value of the pass
+	const SParsed passes = parse("Base = [ \"stuff/a\", \"\", \"stuff/b\" ]\n"
+	                             "ShapeSourceDirectories = [ ]\n"
+	                             "for d in Base:\n"
+	                             "\tShapeSourceDirectories += [ d ]\n");
+	EXPECT_EQ(folders(passes, WorkspaceShape), QStringList() << "stuff/a"
+	                                                         << "stuff/b");
+	ASSERT_EQ(passes.Skipped.size(), 1u) << skipsText(passes.Skipped).toStdString();
+	EXPECT_EQ(passes.Skipped[0].Text, QString("d (in the pass with d = '')"));
+	EXPECT_TRUE(passes.Skipped[0].Reason.contains("an empty folder name")) << passes.Skipped[0].Reason.toStdString();
+}
+
+TEST(CUTMtledDocWorkspace, namesGivenAnotherValueTheReaderDoesNotFollow)
+{
+	const SParsed p = parse("ContinentName = \"fyros\"\n"
+	                        "(ContinentName, Other) = (\"matis\", \"x\")\n"
+	                        "MapSourceDirectories = [ \"stuff/\" + ContinentName ]\n"
+	                        "Name = \"a\"\n"
+	                        "X = (Name := \"b\")\n"
+	                        "MapSourceDirectories += [ Name ]\n"
+	                        "Path = \"p\"\n"
+	                        "import some.module as Path\n"
+	                        "MapSourceDirectories += [ Path ]\n"
+	                        "Tmp = \"t\"\n"
+	                        "with open(\"f\") as Tmp:\n"
+	                        "\tpass\n"
+	                        "MapSourceDirectories += [ Tmp ]\n"
+	                        "if check(MapSourceDirectories):\n"
+	                        "\tpass\n"
+	                        "[A, B] = [ \"a\", \"b\" ]\n"
+	                        "MapSourceDirectories += [ A ]\n"
+	                        "Kept = \"k\"\n"
+	                        "if Kept:\n"
+	                        "\tKept = \"changed\"\n"
+	                        "MapSourceDirectories += [ Kept ]\n"
+	                        "for d in sorted(MapSourceDirectories):\n"
+	                        "\tpass\n"
+	                        "match = \"m\"\n"
+	                        "MapSourceDirectories += [ \"stuff/\" + match ]\n"
+	                        "match Kept:\n"
+	                        "\tcase \"k\":\n"
+	                        "\t\tMapSourceDirectories += [ \"stuff/case\" ]\n");
+	EXPECT_EQ(folders(p, WorkspaceMap), QStringList() << "stuff/m");
+	const QString all = skipsText(p.Skipped);
+	ASSERT_EQ(p.Skipped.size(), 8u) << all.toStdString();
+	// a tuple of targets in parentheses
+	EXPECT_EQ(p.Skipped[0].Line, 3);
+	EXPECT_TRUE(p.Skipped[0].Reason.contains("ContinentName is not understood: an assignment the reader does not follow")) << p.Skipped[0].Reason.toStdString();
+	// :=
+	EXPECT_EQ(p.Skipped[1].Line, 6);
+	EXPECT_TRUE(p.Skipped[1].Reason.contains("Name is not understood: an assignment with :=")) << p.Skipped[1].Reason.toStdString();
+	// import ... as
+	EXPECT_EQ(p.Skipped[2].Line, 9);
+	EXPECT_TRUE(p.Skipped[2].Reason.contains("Path is not understood: it is imported from some.module")) << p.Skipped[2].Reason.toStdString();
+	// with ... as
+	EXPECT_EQ(p.Skipped[3].Line, 13);
+	EXPECT_TRUE(p.Skipped[3].Reason.contains("Tmp is not understood: inside the 'with' block of line 11")) << p.Skipped[3].Reason.toStdString();
+	// the header of a block runs: the list handed to a function there
+	EXPECT_EQ(p.Skipped[4].Line, 14);
+	EXPECT_TRUE(p.Skipped[4].Reason.contains("passed to a function")) << p.Skipped[4].Reason.toStdString();
+	// a list of targets
+	EXPECT_EQ(p.Skipped[5].Line, 17);
+	EXPECT_TRUE(p.Skipped[5].Reason.contains("A is not understood")) << p.Skipped[5].Reason.toStdString();
+	// a string given another value in a block the reader does not run
+	EXPECT_EQ(p.Skipped[6].Line, 21);
+	EXPECT_TRUE(p.Skipped[6].Reason.contains("Kept is not understood: inside the 'if' block of line 19")) << p.Skipped[6].Reason.toStdString();
+	// sorted() only reads the list; `match = ...` is an assignment, `match Kept:` a block
+	EXPECT_EQ(p.Skipped[7].Line, 28);
+	EXPECT_TRUE(p.Skipped[7].Reason.contains("inside the 'case' block of line 27")) << p.Skipped[7].Reason.toStdString();
+}
+
+TEST(CUTMtledDocWorkspace, aStarImportMayGiveTheNamesKnownBeforeAnotherValue)
+{
+	const SParsed p = parse("Name = \"a\"\n"
+	                        "MapSourceDirectories = [ \"stuff/x\" ]\n"
+	                        "from buildsite import *\n"
+	                        "MapSourceDirectories += [ Name ]\n");
+	EXPECT_EQ(folders(p, WorkspaceMap), QStringList() << "stuff/x");
+	ASSERT_EQ(p.Skipped.size(), 2u) << skipsText(p.Skipped).toStdString();
+	EXPECT_EQ(p.Skipped[0].Line, 3);
+	EXPECT_TRUE(p.Skipped[0].Reason.contains("'from buildsite import *' at line 3 may give it another value")) << p.Skipped[0].Reason.toStdString();
+	EXPECT_EQ(p.Skipped[1].Line, 4);
+	EXPECT_TRUE(p.Skipped[1].Reason.contains("Name is not understood: 'from buildsite import *'")) << p.Skipped[1].Reason.toStdString();
+}
+
+TEST(CUTMtledDocWorkspace, escapesAreDecodedAsPythonDecodesThem)
+{
+	const SParsed p = parse("MapSourceDirectories = [ \"stuff\\fyros\", \"stuff\\x41\", \"oct\\101\", r\"raw\\fyros\", \"\\N{EN DASH}\" ]\n"
+	                        "MapUncompressedSourceDirectories = [ r\"a\\\nb\" ]\n");
+	// \f is a form feed in Python
+	const QString formFeed = QString("stuff") + QChar(0x0c) + QString("yros");
+	EXPECT_EQ(folders(p, WorkspaceMap), QStringList() << formFeed << "stuffA"
+	                                                  << "octA"
+	                                                  << "raw/fyros");
+	// a raw string keeps the backslash and the line end
+	EXPECT_EQ(folders(p, WorkspaceMapUncompressed), QStringList() << "a/\nb");
+	ASSERT_EQ(p.Skipped.size(), 1u) << skipsText(p.Skipped).toStdString();
+	EXPECT_TRUE(p.Skipped[0].Reason.contains("\\N{...}")) << p.Skipped[0].Reason.toStdString();
 }
 
 TEST(CUTMtledDocWorkspace, deletionsAndCallsAreListedReadsAreNot)

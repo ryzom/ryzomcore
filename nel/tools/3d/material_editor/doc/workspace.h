@@ -12,12 +12,16 @@
  * joined with + (in parentheses or not), a name having the value of its last assignment above the line;
  * a list is list literals of such strings, assigned (=) or appended (+=), and the list itself
  * (NAME = NAME + [...]). The one loop it follows is `for NAME in LIST:` over a list the file built, whose
- * body only appends to lists (OTHER += [ NAME ], or the variable in a concatenation). Nothing runs: no
- * function call, no % or method, no subscript, no import (a name of `from module import *` is unknown).
- * An entry of the source lists it knows that is not understood (a name it does not know, a construct it
- * does not evaluate, a change in another block or loop, a method call, a deletion, the list passed to a
- * function) is skipped and listed with its file, line and reason. A string or a bracket that does not
- * close stops the reader in that file, with the line.
+ * body only appends to lists (OTHER += [ NAME ], or the variable in a concatenation). Escapes are decoded as
+ * Python decodes them. Nothing runs: no function call, no % or method, no subscript, no import (a name of
+ * `from module import *`, or imported by its name, is unknown, and a star import makes the names known
+ * before it unknown). A name given a value the reader does not follow (in a block or another loop, one of
+ * several targets, :=, `as NAME`, del) is unknown from there on; a list by two names (X = LIST) changed
+ * through either is not followed for both. An entry of the source lists it knows that is not understood,
+ * and a change of one of them the reader does not follow (a method call, a deletion, the list passed to a
+ * function, another value in a block), is skipped and listed with its file, line and reason; the entries
+ * taken before such a change stay listed. A string or a bracket that does not close stops the reader in
+ * that file, with the line.
  */
 
 /*

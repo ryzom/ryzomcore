@@ -68,9 +68,11 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
   over a list the file built, whose body only appends (`OTHER += [ x ]`, or `x` in a
   concatenation): the indoors project copies its shape folders that way. Anything else (a name the
   file does not assign, such as one of `from buildsite import *`, a function call, `%` or a method,
-  a subscript, a change in another block or loop, a deletion, the list passed to a function) is
-  not evaluated: it is left out and listed with its file, line and reason (in the dialog, the
-  endpoint and the log). On the Ryzom workspace every entry is understood (322 folders). The tile,
+  a subscript, a change in another block or loop, a deletion, the list passed to a function, a list
+  by two names changed through the other) is not evaluated: it is left out and listed with its
+  file, line and reason (in the dialog, the endpoint and the log), and the entries a list held
+  before a change the reader does not follow stay listed. On the Ryzom workspace every entry is
+  understood (322 folders). The tile,
   displace and interface lists are landscape and interface data, not material
   textures, and are not read. The dialog groups the folders by project (a folder two projects name is
   under each), the projects that list the folder of the model among their `.max` files first and
