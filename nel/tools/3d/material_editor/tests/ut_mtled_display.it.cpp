@@ -780,6 +780,39 @@ TEST(CUTMtledDisplay, texturesBeyondTheAlphaBudgetAreSaid)
 	f.Binding.beforeFrame();
 	EXPECT_EQ(said.size(), 1);
 }
+
+/// Play on a scene whose nodes have no animation (water alone moves in it): the frames do not copy the nodes of the document
+/// to look for an animation each time; a change of its animations has them looked at again, once.
+TEST(CUTMtledDisplay, playWithoutAnimationsOfTheNodesCopiesNoNodesPerFrame)
+{
+	CDisplayFixture f(ViewportOpenGl);
+	DISPLAY_OR_SKIP(f);
+	const TMaterialId stone = f.Document.addMaterial(flatParams("stone", CColorF(0.5f, 0.5f, 0.5f)));
+	NLMISC::CMatrix matrix;
+	matrix.identity();
+	for (int i = 0; i < 3; ++i)
+	{
+		matrix.setPos(NLMISC::CVector(1.2f * (float)i, 0.f, 0.f));
+		f.Document.addNode(QString("quad %1").arg(i), buildQuadMesh(), matrix, std::vector<TMaterialId>(1, stone));
+	}
+	f.Binding.setDocument(&f.Document);
+	ASSERT_FALSE(f.Binding.hasAnimation());
+	f.Binding.setAnimationPlaying(true);
+	ASSERT_TRUE(f.Binding.isAnimationPlaying());
+	const int before = f.Document.previewNodesCalls();
+	for (int i = 0; i < 30; ++i)
+		f.Binding.beforeFrame();
+	EXPECT_EQ(f.Document.previewNodesCalls(), before) << "the nodes are copied by frames of Play";
+	// the document read its animations again: looked at with that change, not by the frames after it
+	emit f.Document.animationsChanged();
+	f.Binding.beforeFrame();
+	const int changed = f.Document.previewNodesCalls();
+	EXPECT_GT(changed, before);
+	for (int i = 0; i < 30; ++i)
+		f.Binding.beforeFrame();
+	EXPECT_EQ(f.Document.previewNodesCalls(), changed);
+	EXPECT_FALSE(f.Binding.hasAnimation());
+}
 #endif
 
 TEST(CUTMtledDisplay, theWindowsEntriesAreTheOptions)

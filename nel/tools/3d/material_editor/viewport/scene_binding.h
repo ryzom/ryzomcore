@@ -207,7 +207,8 @@ public:
 	/// The texture files of the built materials (every file of a multi bitmap), absolute.
 	QStringList textureFiles() const;
 
-	/// Whether a node of the document has a default animation.
+	/// Whether a node of the document has a default animation: read from the document once per load, rebuild of nodes,
+	/// change of its animations or of a material (a generic model's animations are keys of its materials), not per frame.
 	bool hasAnimation() const;
 	/// Plays the animations of the nodes, and moves what moves by itself in the view (the played kinds); stopped, the
 	/// animations are back at their start and only the kinds of CViewportCore::StillKinds move.
@@ -373,6 +374,8 @@ private:
 	std::set<quint32> m_HiddenNodes;
 
 	bool m_Playing = false;
+	/// hasAnimation() as last read from the document; -1 when it is to be read again.
+	mutable int m_HasAnimation = -1;
 	QElapsedTimer m_PlayClock;
 	double m_AnimationTime = 0.0;
 	uint32 m_PlayedKinds = AmbientKinds;

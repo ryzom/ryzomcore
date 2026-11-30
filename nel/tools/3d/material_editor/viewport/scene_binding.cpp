@@ -170,6 +170,7 @@ void CSceneBinding::setDocument(IEditorDocument *document)
 		connect(document, &IEditorDocument::contentReplaced, this, &CSceneBinding::load);
 		connect(document, &IEditorDocument::animationsChanged, this, [this]() {
 			// taken again from the document, which read them again
+			m_HasAnimation = -1;
 			const bool taken = !m_Animations.empty();
 			releaseAnimations();
 			if (taken || m_Playing)
@@ -187,6 +188,7 @@ void CSceneBinding::setDocument(IEditorDocument *document)
 void CSceneBinding::unload()
 {
 	releaseAnimations();
+	m_HasAnimation = -1;
 	m_Playing = false;
 	m_AnimationTime = 0.0;
 	applyAnimateFlags();
@@ -674,6 +676,7 @@ void CSceneBinding::refreshMaterials()
 
 void CSceneBinding::onMaterialChanged(TMaterialId id)
 {
+	m_HasAnimation = -1;
 	m_BuiltLightmap.remove(id);
 	if (m_Flash == id)
 		stopFlash();
@@ -699,6 +702,7 @@ void CSceneBinding::onNodesRebuilt(const QVector<quint32> &rebuilt)
 {
 	if (!m_Document)
 		return;
+	m_HasAnimation = -1;
 	// a flash of these nodes holds places of the instances that go
 	for (quint32 id : rebuilt)
 		if (m_FlashNodes.contains(id))
@@ -1134,13 +1138,18 @@ bool CSceneBinding::hasAnimation() const
 {
 	if (!m_Document)
 		return false;
-	const std::vector<SPreviewNode> nodes = m_Document->previewNodes();
-	for (const SPreviewNode &node : nodes)
+	// every frame of Play asks while no animation of a node is set up (water alone moves): the nodes are copied once
+	if (m_HasAnimation < 0)
 	{
-		if (node.HasAnimation)
-			return true;
+		m_HasAnimation = 0;
+		const std::vector<SPreviewNode> nodes = m_Document->previewNodes();
+		for (const SPreviewNode &node : nodes)
+		{
+			if (node.HasAnimation)
+				m_HasAnimation = 1;
+		}
 	}
-	return false;
+	return m_HasAnimation != 0;
 }
 
 void CSceneBinding::releaseAnimations()

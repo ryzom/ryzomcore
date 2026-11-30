@@ -1285,6 +1285,7 @@ void CMemoryDocument::checkDisk()
 
 std::vector<SPreviewNode> CMemoryDocument::previewNodes() const
 {
+	++m_PreviewNodesCalls;
 	std::vector<SPreviewNode> nodes;
 	for (QMap<quint32, SNode>::const_iterator it = m_Nodes.constBegin(); it != m_Nodes.constEnd(); ++it)
 		nodes.push_back(it.value().Node);
