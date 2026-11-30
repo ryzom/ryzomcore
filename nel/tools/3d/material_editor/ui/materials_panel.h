@@ -31,6 +31,7 @@
 #include "ui/edit_interfaces.h"
 
 #include <QFrame>
+#include <QHash>
 #include <QListView>
 #include <QPair>
 #include <QPointer>
@@ -99,7 +100,8 @@ private:
  * Every material of the open model (IMaterialList::allMaterials), in two sections that fold:
  * - On Nodes: the materials nodes use themselves, in a grid; each Multi/Sub-Object among them in a group
  *   of its own, a frame with its name, its own slot first and each of its slots after it, the ID of the
- *   slot on the sample (the same material as the slot: an edit of either is an edit of both);
+ *   slot on the sample (the same material as the slot: an edit of either is an edit of both); a group
+ *   folds to its title (isGroupOpen);
  * - Not on a Node: the materials the file holds that no node uses (the material editor's sample slots, the
  *   scene material library, an object of another class; a glTF's materials no primitive uses), folded
  *   by default; the settings keep how each section was left.
@@ -163,6 +165,14 @@ public:
 	QList<QPair<CSampleGridView *, int>> placesOf(quint64 id) const;
 	/// The frame of the group of a Multi/Sub-Object (in the section it is listed in); null when none.
 	QFrame *groupOf(quint64 multi) const;
+	/// A group shows its slots, or only its title (folded). A group of more than FoldSlotsAbove slots, and every
+	/// group of a file whose groups hold more than FoldGroupsAbove slots in all, starts folded; what is opened or
+	/// folded by hand stays while the file is open. Selecting a material that is shown nowhere else opens the
+	/// first group that holds it.
+	bool isGroupOpen(quint64 multi) const;
+	void setGroupOpen(quint64 multi, bool open);
+	static constexpr int FoldSlotsAbove = 40;
+	static constexpr int FoldGroupsAbove = 400;
 	QScrollArea *scrollArea() const { return m_Scroll; }
 	QToolButton *assignButton() const { return m_AssignButton; }
 	QToolButton *removeButton() const { return m_RemoveButton; }
@@ -176,6 +186,7 @@ private:
 	{
 		TMaterialId Multi = 0;
 		QFrame *Frame = nullptr;
+		QToolButton *Fold = nullptr;
 		CSampleGridView *Grid = nullptr;
 	};
 	struct SSection
@@ -194,6 +205,7 @@ private:
 	void fillSection(TSection section, const QVector<TMaterialId> &plain, const QVector<TMaterialId> &multis);
 	void onGridCurrent(CSampleGridView *grid, const QModelIndex &index);
 	void updateHeaders();
+	const SGroup *groupOfGrid(const CSampleGridView *grid) const;
 
 	CEditorSettings *m_Settings;
 	QPointer<IMaterialList> m_List;
@@ -215,6 +227,11 @@ private:
 	/// list inside the drag of the grid it started from); the rebuild asked meanwhile runs after it.
 	int m_Dragging = 0;
 	bool m_RebuildPending = false;
+	/// The groups opened or folded by hand in the open file (by Multi/Sub-Object), kept across the rebuilds.
+	QHash<TMaterialId, bool> m_GroupOpen;
+	/// The slots of all the groups of the file, counted when the panel is made: above FoldGroupsAbove every group
+	/// starts folded.
+	int m_GroupSlots = 0;
 };
 
 #endif // NL_MATERIAL_EDITOR_MATERIALS_PANEL_H

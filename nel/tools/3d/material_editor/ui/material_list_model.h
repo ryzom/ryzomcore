@@ -42,7 +42,9 @@ class CSampleCache;
  * The roles:
  * - Qt::DisplayRole: the material name;
  * - Qt::DecorationRole and SampleRole: the sample, a QImage sampleSize() pixels square (times the
- *   pixel ratio), the placeholder while it is not drawn yet;
+ *   pixel ratio): the last one drawn of the material, else the picture of a sample that waits or that
+ *   cannot be drawn (CSampleCache); asking for it draws it before the samples not shown;
+ * - SampleStateRole: CSampleCache::TState of the sample of the material as it is now;
  * - MaterialIdRole: the id of the material in the document (quint64, stable across edits);
  * - ProblemRole: why the material cannot be edited or is not what it should be, empty when all is well;
  * - Qt::ToolTipRole: the name, the kind, where the material is used, the problem;
@@ -50,7 +52,8 @@ class CSampleCache;
  *   too); SubIdRole: the ID of the slot of a Multi/Sub-Object the row stands for (from 1), -1 for a
  *   material in a place of its own; SlotOffRole: that slot is switched off.
  * The model draws its samples at the sample size the panel gives (setSampleSize) through the sample cache
- * and signals dataChanged when one is ready or its material changed.
+ * and signals dataChanged when one is ready or its material changed. Every slot's sample is asked for when
+ * the slots are set (CSampleCache::prefetch): the slots scrolled away are drawn after the slots shown.
  */
 class CMaterialListModel : public QAbstractListModel
 {
@@ -65,7 +68,8 @@ public:
 		MultiSubRole,
 		ReadOnlyRole,
 		SubIdRole,
-		SlotOffRole
+		SlotOffRole,
+		SampleStateRole
 	};
 
 	/// A slot: a material, and the slot of a Multi/Sub-Object it stands for.
@@ -103,6 +107,9 @@ private:
 	void onMaterialChanged(TMaterialId id);
 	void onSampleReady(TMaterialId id);
 	void changedRows(TMaterialId id, const QVector<int> &roles);
+	/// The samples of the slots (all, or of one material) asked for, to be drawn after those shown.
+	void prefetch(TMaterialId only = 0);
+	int samplePixels() const;
 
 	QPointer<CSampleCache> m_Cache;
 	QPointer<IMaterialList> m_List;

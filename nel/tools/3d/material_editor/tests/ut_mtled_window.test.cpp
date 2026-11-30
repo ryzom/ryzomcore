@@ -31,6 +31,7 @@
 #include <QComboBox>
 #include <QDir>
 #include <QDropEvent>
+#include <QFile>
 #include <QFileInfo>
 #include <QLabel>
 #include <QMenu>
@@ -175,8 +176,8 @@ TEST(CUTMtledWindow, anEmptyWindowSaysHowToOpenAFile)
 	EXPECT_FALSE(window.project().isValid());
 	EXPECT_EQ(window.viewportArea()->currentWidget(), window.startPage());
 	EXPECT_EQ(window.startTitle()->text(), QString("No scene is open"));
-	EXPECT_TRUE(window.startText()->text().contains("File > Open")) << window.startText()->text().toStdString();
-	EXPECT_TRUE(window.startText()->text().contains(".nel")) << window.startText()->text().toStdString();
+	EXPECT_TRUE(window.startMessage().contains("File > Open")) << window.startMessage().toStdString();
+	EXPECT_TRUE(window.startMessage().contains(".nel")) << window.startMessage().toStdString();
 	EXPECT_TRUE(window.scenePanel()->emptyLabel()->isVisible());
 	EXPECT_EQ(window.windowTitle(), QString("NeL Material Editor"));
 	EXPECT_FALSE(window.closeSceneAction()->isEnabled());
@@ -184,6 +185,80 @@ TEST(CUTMtledWindow, anEmptyWindowSaysHowToOpenAFile)
 	EXPECT_FALSE(window.assignAction()->isEnabled());
 	EXPECT_FALSE(window.assignAction()->toolTip().isEmpty());
 	window.grab().save(QString("%1/window_empty.png").arg(testOutputDir()));
+	window.setSession(nullptr);
+	window.close();
+}
+
+namespace {
+
+/// The project rule of the editor for a file: the one found from it, else the refusal with the reason.
+class CProjectOfFile : public IProjectResolver
+{
+public:
+	bool checkFile(const QString &file, QString &reason) override
+	{
+		const CProject project = CProject::ofFile(file);
+		reason = project.isValid() ? QString() : project.problem();
+		return project.isValid();
+	}
+	bool useProjectOf(const QString &file, QString &error) override { return checkFile(file, error); }
+};
+
+} // namespace
+
+TEST(CUTMtledWindow, longPathsOnTheStartPageAreElidedInTheMiddle)
+{
+	CWindowFixture fixture;
+	CMemorySession session;
+	CMainWindow window(&fixture.settings(), ViewportOpenGl);
+	window.setSession(&session);
+	CProjectOfFile projects;
+	window.controller()->setProjectResolver(&projects);
+	// a file in no project, deep in folders; and recent files as deep
+	const QString deep = "loose/a_folder_with_a_rather_long_name/another_folder_with_a_long_name/and_one_more_folder_of_the_kind/the_last";
+	QStringList files;
+	for (int i = 0; i < 3; ++i)
+	{
+		const QString file = fixture.scratch().filePath(QString("%1/barrel_%2.obj").arg(deep).arg(i));
+		QDir().mkpath(QFileInfo(file).absolutePath());
+		QFile out(file);
+		ASSERT_TRUE(out.open(QIODevice::WriteOnly));
+		out.write("o barrel\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
+		out.close();
+		files << file;
+		window.addRecentFile(file);
+	}
+	showAt(window, 1280, 800);
+	QString error;
+	EXPECT_FALSE(window.openFile(files.first(), error));
+	processEvents();
+	const QString native = QDir::toNativeSeparators(files.first());
+	// the file on a line of its own, elided in the middle, whole in the tooltip
+	QLabel *path = window.startPath();
+	EXPECT_TRUE(path->isVisible());
+	EXPECT_EQ(path->toolTip(), native);
+	EXPECT_NE(path->text(), native);
+	EXPECT_TRUE(path->text().contains(QChar(0x2026))) << path->text().toStdString();
+	EXPECT_LE(path->fontMetrics().horizontalAdvance(path->text()), path->width());
+	EXPECT_TRUE(path->text().endsWith("barrel_0.obj")) << path->text().toStdString();
+	// the message names the file by its name, whole in the tooltip; an option is never broken
+	EXPECT_TRUE(window.startMessage().contains(native)) << window.startMessage().toStdString();
+	EXPECT_FALSE(window.startText()->text().contains(native));
+	EXPECT_TRUE(window.startText()->text().contains("'barrel_0.obj' is in no project")) << window.startText()->text().toStdString();
+	EXPECT_TRUE(window.startText()->text().contains("<nobr>--graphics</nobr>")) << window.startText()->text().toStdString();
+	EXPECT_EQ(window.startText()->toolTip(), window.startMessage());
+	// the recent files: a row each, the name and the folder elided in the middle, the path whole in the tooltip
+	const QList<QLabel *> rows = window.startRecentRows();
+	ASSERT_EQ(rows.size(), 3);
+	for (QLabel *row : rows)
+	{
+		EXPECT_TRUE(row->isVisible());
+		EXPECT_TRUE(files.contains(QDir::fromNativeSeparators(row->toolTip()))) << row->toolTip().toStdString();
+		EXPECT_TRUE(row->text().contains(QFileInfo(row->toolTip()).fileName())) << row->text().toStdString();
+		EXPECT_TRUE(row->text().contains(QChar(0x2026))) << row->text().toStdString();
+	}
+	window.grab().save(QString("%1/window_long_paths.png").arg(testOutputDir()));
+	window.controller()->setProjectResolver(nullptr);
 	window.setSession(nullptr);
 	window.close();
 }

@@ -46,6 +46,25 @@ void CMaterialListModel::setSlots(IMaterialList *list, const QVector<SSlot> &slo
 	endResetModel();
 	if (list)
 		connect(list, &IMaterialList::materialChanged, this, [this](TMaterialId id) { onMaterialChanged(id); });
+	prefetch();
+}
+
+int CMaterialListModel::samplePixels() const
+{
+	return qMax(1, qRound(sampleSize() * m_PixelRatio));
+}
+
+void CMaterialListModel::prefetch(TMaterialId only)
+{
+	if (!m_List || !m_Cache)
+		return;
+	const int pixels = samplePixels();
+	for (const SSlot &slot : m_Slots)
+	{
+		SMaterialEntry entry;
+		if ((only == 0 || slot.Id == only) && m_List->entry(slot.Id, entry))
+			m_Cache->prefetch(entry.Id, entry.Revision, pixels);
+	}
 }
 
 void CMaterialListModel::setSampleSize(int size)
@@ -56,6 +75,7 @@ void CMaterialListModel::setSampleSize(int size)
 	emit sampleSizeChanged(size);
 	if (rowCount() > 0)
 		emit dataChanged(index(0), index(rowCount() - 1));
+	prefetch();
 }
 
 void CMaterialListModel::setPixelRatio(qreal ratio)
@@ -65,6 +85,7 @@ void CMaterialListModel::setPixelRatio(qreal ratio)
 	m_PixelRatio = ratio;
 	if (rowCount() > 0)
 		emit dataChanged(index(0), index(rowCount() - 1));
+	prefetch();
 }
 
 void CMaterialListModel::changedRows(TMaterialId id, const QVector<int> &roles)
@@ -85,17 +106,19 @@ void CMaterialListModel::onMaterialChanged(TMaterialId id)
 	TMaterialId shown = id;
 	m_Cache->noteEdited(id);
 	changedRows(id, QVector<int>());
+	prefetch(id);
 	while (m_List->entry(shown, entry) && entry.Parent != 0)
 	{
 		shown = entry.Parent;
 		m_Cache->noteEdited(shown);
 		changedRows(shown, QVector<int>());
+		prefetch(shown);
 	}
 }
 
 void CMaterialListModel::onSampleReady(TMaterialId id)
 {
-	changedRows(id, QVector<int>() << Qt::DecorationRole << SampleRole);
+	changedRows(id, QVector<int>() << Qt::DecorationRole << SampleRole << SampleStateRole << Qt::ToolTipRole);
 }
 
 quint64 CMaterialListModel::materialIdAt(int row) const
@@ -140,11 +163,13 @@ QVariant CMaterialListModel::data(const QModelIndex &index, int role) const
 		return entry.Name.isEmpty() ? QString("(no name)") : entry.Name;
 	case Qt::DecorationRole:
 	case SampleRole: {
-		const int pixels = qMax(1, qRound(sampleSize() * m_PixelRatio));
-		QImage image = m_Cache ? m_Cache->sample(entry.Id, entry.Revision, pixels) : CSampleCache::placeholder(pixels);
+		const int pixels = samplePixels();
+		QImage image = m_Cache ? m_Cache->sample(entry.Id, entry.Revision, pixels) : CSampleCache::pendingPicture(pixels);
 		image.setDevicePixelRatio(m_PixelRatio);
 		return image;
 	}
+	case SampleStateRole:
+		return (int)(m_Cache ? m_Cache->state(entry.Id, entry.Revision, samplePixels()) : CSampleCache::StatePending);
 	case Qt::ToolTipRole: {
 		QStringList lines;
 		lines << (entry.Name.isEmpty() ? QString("(no name)") : entry.Name);

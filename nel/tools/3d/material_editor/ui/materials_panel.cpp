@@ -37,6 +37,7 @@
 #include <QItemSelectionModel>
 #include <QLabel>
 #include <QMimeData>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QResizeEvent>
@@ -82,6 +83,31 @@ protected:
 		painter.setBrush(QColor(0xD9, 0x82, 0x2B));
 		painter.drawPath(bar);
 	}
+};
+
+/// A click on the title of a group folds or opens it, as its arrow does.
+class CTitleClick : public QObject
+{
+public:
+	CTitleClick(QToolButton *button, QObject *parent)
+	    : QObject(parent)
+	    , m_Button(button)
+	{
+	}
+
+protected:
+	bool eventFilter(QObject *watched, QEvent *event) override
+	{
+		if (event->type() == QEvent::MouseButtonRelease && static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton && m_Button)
+		{
+			m_Button->toggle();
+			return true;
+		}
+		return QObject::eventFilter(watched, event);
+	}
+
+private:
+	QPointer<QToolButton> m_Button;
 };
 
 } // namespace
@@ -159,7 +185,25 @@ void CSampleSlotDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
 			painter->drawRect(square);
 		}
 	}
-	if (index.data(CMaterialListModel::ReadOnlyRole).toBool())
+	const bool readOnly = index.data(CMaterialListModel::ReadOnlyRole).toBool();
+	const bool failed = index.data(CMaterialListModel::SampleStateRole).toInt() == CSampleCache::StateFailed;
+	if (failed || (!readOnly && !index.data(CMaterialListModel::ProblemRole).toString().isEmpty()))
+	{
+		// a problem of the material (a texture not found, ...) or a sample that cannot be drawn: a red mark with
+		// an exclamation mark in the lower left corner, the reason in the tooltip
+		const QRectF badge(inner.left() + 1, inner.bottom() - mark + 1, mark, mark);
+		painter->setPen(QPen(QColor(0, 0, 0, 160), 1));
+		painter->setBrush(QColor(205, 55, 40));
+		painter->drawEllipse(badge);
+		QFont font = option.font;
+		font.setBold(true);
+		font.setPixelSize(qMax(6, (int)(mark * 0.8)));
+		painter->setFont(font);
+		painter->setPen(QColor(255, 255, 255));
+		painter->drawText(badge, Qt::AlignCenter, QString("!"));
+		painter->setFont(option.font);
+	}
+	if (readOnly)
 	{
 		// a triangle in the corner, as the old slots marked a material
 		QPainterPath corner;
@@ -429,6 +473,9 @@ void CMaterialsPanel::setList(IMaterialList *list)
 {
 	if (m_List)
 		disconnect(m_List, nullptr, this, nullptr);
+	// the groups opened or folded by hand belong to the file
+	if (list != m_List)
+		m_GroupOpen.clear();
 	m_List = list;
 	m_Selected = 0;
 	if (list)
@@ -519,6 +566,8 @@ void CMaterialsPanel::fillSection(TSection which, const QVector<TMaterialId> &pl
 		}
 		section.Plain->slotModel()->setSlots(m_List, slots_);
 		section.Layout->addWidget(section.Plain);
+		// shown now, not from the event loop: the selection made at the end of a rebuild scrolls to its place
+		section.Plain->show();
 	}
 	for (TMaterialId multi : multis)
 	{
@@ -544,7 +593,20 @@ void CMaterialsPanel::fillSection(TSection which, const QVector<TMaterialId> &pl
 		                          "on the sample as the Multi/Sub-Object panel numbers it.%2")
 		        .arg(entry.Name, filled < subs.size() ? QString(" %1 slots are empty.").arg(subs.size() - filled) : QString()));
 		title->setContentsMargins(2, 2, 2, 0);
-		frameLayout->addWidget(title);
+		title->setCursor(Qt::PointingHandCursor);
+		// the arrow (and the title) folds the slots away; a large group, or every group of a large file, starts folded
+		group.Fold = new QToolButton(group.Frame);
+		group.Fold->setObjectName("multiSubGroupFold");
+		group.Fold->setAutoRaise(true);
+		group.Fold->setCheckable(true);
+		group.Fold->setToolTip(QString("Show or fold the slots of '%1'").arg(entry.Name));
+		title->installEventFilter(new CTitleClick(group.Fold, title));
+		QHBoxLayout *titleRow = new QHBoxLayout();
+		titleRow->setContentsMargins(0, 0, 0, 0);
+		titleRow->setSpacing(0);
+		titleRow->addWidget(group.Fold);
+		titleRow->addWidget(title, 1);
+		frameLayout->addLayout(titleRow);
 		group.Grid = makeGrid(group.Frame);
 		QVector<CMaterialListModel::SSlot> slots_;
 		CMaterialListModel::SSlot own;
@@ -565,9 +627,62 @@ void CMaterialsPanel::fillSection(TSection which, const QVector<TMaterialId> &pl
 		}
 		group.Grid->slotModel()->setSlots(m_List, slots_);
 		frameLayout->addWidget(group.Grid);
+		const QHash<TMaterialId, bool>::const_iterator kept = m_GroupOpen.constFind(multi);
+		const bool open = kept != m_GroupOpen.constEnd() ? kept.value() : (slots_.size() <= FoldSlotsAbove && m_GroupSlots <= FoldGroupsAbove);
+		group.Fold->setChecked(open);
+		group.Fold->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
+		group.Grid->setVisible(open);
+		connect(group.Fold, &QToolButton::toggled, group.Fold, [this, multi](bool on) { setGroupOpen(multi, on); });
 		section.Layout->addWidget(group.Frame);
+		group.Frame->show();
 		section.Groups.append(group);
 	}
+}
+
+bool CMaterialsPanel::isGroupOpen(quint64 multi) const
+{
+	for (const SSection &section : m_Sections)
+	{
+		for (const SGroup &group : section.Groups)
+		{
+			if (group.Multi == multi)
+				return group.Fold->isChecked();
+		}
+	}
+	return false;
+}
+
+void CMaterialsPanel::setGroupOpen(quint64 multi, bool open)
+{
+	m_GroupOpen[multi] = open;
+	for (SSection &section : m_Sections)
+	{
+		for (SGroup &group : section.Groups)
+		{
+			if (group.Multi != multi)
+				continue;
+			if (group.Fold->isChecked() != open)
+			{
+				const QSignalBlocker blocker(group.Fold);
+				group.Fold->setChecked(open);
+			}
+			group.Fold->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
+			group.Grid->setVisible(open);
+		}
+	}
+}
+
+const CMaterialsPanel::SGroup *CMaterialsPanel::groupOfGrid(const CSampleGridView *grid) const
+{
+	for (const SSection &section : m_Sections)
+	{
+		for (const SGroup &group : section.Groups)
+		{
+			if (group.Grid == grid)
+				return &group;
+		}
+	}
+	return nullptr;
 }
 
 void CMaterialsPanel::rebuild()
@@ -641,6 +756,17 @@ void CMaterialsPanel::rebuild()
 		{
 			if (!reached.count(id))
 				loose.append(id);
+		}
+		// the slots of all the groups: a file with many folds every group at first
+		m_GroupSlots = 0;
+		for (const QVector<TMaterialId> *multis : { &multisOn, &multisOthers })
+		{
+			for (TMaterialId multi : *multis)
+			{
+				++m_GroupSlots;
+				for (const SSubMaterialSlot &slot : m_List->subMaterials(multi))
+					m_GroupSlots += slot.Material != 0 ? 1 : 0;
+			}
 		}
 		fillSection(SectionOnNodes, plainOn, multisOn);
 		fillSection(SectionNotOnNode, loose, multisOthers);
@@ -765,13 +891,43 @@ bool CMaterialsPanel::selectMaterial(quint64 id)
 		selection->setCurrentIndex(index, QItemSelectionModel::ClearAndSelect);
 	}
 	m_Updating = updating;
-	// the first place shown, when its section is open
-	CSampleGridView *first = places.first().first;
-	if (first->isVisibleTo(m_Content))
+	// the first place shown; else the first folded group that holds it, opened (its section open)
+	QPair<CSampleGridView *, int> shown(nullptr, -1);
+	for (const QPair<CSampleGridView *, int> &place : places)
 	{
-		const QRect cell = first->visualRect(first->slotModel()->index(places.first().second));
-		const QPoint at = first->mapTo(m_Content, cell.center());
-		m_Scroll->ensureVisible(at.x(), at.y(), cell.width(), cell.height());
+		if (place.first->isVisibleTo(m_Content))
+		{
+			shown = place;
+			break;
+		}
+	}
+	bool opened = false;
+	for (int i = 0; !shown.first && i < places.size(); ++i)
+	{
+		const SGroup *group = groupOfGrid(places[i].first);
+		if (group && group->Frame->isVisibleTo(m_Content))
+		{
+			setGroupOpen(group->Multi, true);
+			shown = places[i];
+			opened = true;
+		}
+	}
+	if (shown.first)
+	{
+		const QPointer<CSampleGridView> grid(shown.first);
+		const int row = shown.second;
+		const auto reveal = [this, grid, row]() {
+			if (!grid)
+				return;
+			const QRect cell = grid->visualRect(grid->slotModel()->index(row));
+			const QPoint at = grid->mapTo(m_Content, cell.center());
+			m_Scroll->ensureVisible(at.x(), at.y(), cell.width(), cell.height());
+		};
+		// a group just opened has its place once the layout ran
+		if (opened)
+			QTimer::singleShot(0, grid.data(), reveal);
+		else
+			reveal();
 	}
 	// as a click on the slot (the owner of the panel ignores what it asked for itself)
 	if (changed && !updating)

@@ -40,6 +40,8 @@
 #include <QListView>
 #include <QProcess>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QStatusBar>
 #include <QUndoGroup>
 #include <QUndoStack>
@@ -351,6 +353,202 @@ TEST(CUTMtledIntegration, timingsOfTheLargestScene)
 	          << check << " ms" << std::endl;
 	EXPECT_LT(fill, 2000);
 	EXPECT_LT(select, 2000);
+}
+
+namespace {
+
+/// What the Materials panel shows of the samples of the open file after they were all drawn.
+struct SSampleCensus
+{
+	int Grids = 0;
+	int Groups = 0;
+	int Slots = 0;
+	int Drawn = 0;
+	int Failed = 0;
+	int Pending = 0;
+	int Problems = 0;
+	QStringList Reasons;
+};
+
+SSampleCensus sampleCensus(CEditorFixture &f)
+{
+	SSampleCensus census;
+	CMaterialsPanel *materials = f.window()->materialsPanel();
+	for (CSampleGridView *grid : materials->grids())
+	{
+		++census.Grids;
+		CMaterialListModel *model = grid->slotModel();
+		for (int row = 0; row < model->rowCount(); ++row)
+		{
+			const QModelIndex index = model->index(row);
+			++census.Slots;
+			switch (model->data(index, CMaterialListModel::SampleStateRole).toInt())
+			{
+			case CSampleCache::StateDrawn: ++census.Drawn; break;
+			case CSampleCache::StateFailed:
+				++census.Failed;
+				census.Reasons << model->data(index, Qt::DisplayRole).toString() + ": " + f.controller()->samples()->error(model->materialIdAt(row));
+				break;
+			default: ++census.Pending; break;
+			}
+			if (!model->data(index, CMaterialListModel::ReadOnlyRole).toBool() && !model->data(index, CMaterialListModel::ProblemRole).toString().isEmpty())
+				++census.Problems;
+		}
+	}
+	census.Groups = materials->findChildren<QFrame *>("multiSubGroup").size();
+	return census;
+}
+
+/// The Materials panel of the open file made again with no sample drawn, then filled from the event loop as the window
+/// does: the time to make the panel, to draw every sample, the longest turn of the event loop spent drawing, the
+/// memory of the samples, and a scroll through the whole panel; printed as SAMPLE-TIMING.
+SSampleCensus fillThePanel(CEditorFixture &f, const QString &label, const QString &pendingPicture = QString())
+{
+	CMaterialsPanel *materials = f.window()->materialsPanel();
+	CSampleCache *samples = f.controller()->samples();
+	materials->setSectionOpen(CMaterialsPanel::SectionNotOnNode, true);
+	samples->clear();
+	samples->resetLongestTurn();
+	const int drawnBefore = samples->drawCount();
+	QElapsedTimer timer;
+	timer.start();
+	materials->refresh();
+	const qint64 made = timer.elapsed();
+	const int asked = samples->pendingCount();
+	// the panel before a sample is drawn: each slot shows that its sample waits
+	if (!pendingPicture.isEmpty())
+	{
+		QWidget *frame = f.window()->findChild<QWidget *>("materialsPanel");
+		const QString dir = QString::fromUtf8(MTLED_REVIEW_GUIDE_OUTPUT);
+		QDir().mkpath(dir);
+		EXPECT_TRUE(frame && frame->grab().toImage().save(dir + "/" + pendingPicture, "PNG"));
+	}
+	timer.restart();
+	while (samples->hasPending() && timer.elapsed() < 600000)
+		QApplication::processEvents(QEventLoop::AllEvents, 50);
+	const qint64 filled = timer.elapsed();
+	const int drawn = samples->drawCount() - drawnBefore;
+	// a scroll through the panel, a page at a time, every page painted
+	QScrollBar *bar = materials->scrollArea()->verticalScrollBar();
+	int pages = 0;
+	timer.restart();
+	for (int value = 0; value <= bar->maximum(); value += qMax(1, bar->pageStep()))
+	{
+		bar->setValue(value);
+		materials->scrollArea()->viewport()->repaint();
+		++pages;
+	}
+	const qint64 scrolled = timer.elapsed();
+	bar->setValue(0);
+	const SSampleCensus census = sampleCensus(f);
+	std::cout << "SAMPLE-TIMING " << label.toStdString() << ": " << census.Slots << " slots in " << census.Grids << " grids (" << census.Groups
+	          << " groups), panel made in " << made << " ms; " << asked << " samples asked, " << drawn << " drawn in " << filled << " ms ("
+	          << (drawn > 0 ? filled / drawn : 0) << " ms each), longest turn " << samples->longestTurn() << " ms; " << samples->imageCount() << " images, "
+	          << samples->imageBytes() / 1024 << " KiB; " << pages << " pages scrolled in " << scrolled << " ms; drawn " << census.Drawn << ", failed "
+	          << census.Failed << ", pending " << census.Pending << ", with a problem " << census.Problems << std::endl;
+	for (const QString &reason : census.Reasons)
+		std::cout << "  failed " << reason.toStdString() << std::endl;
+	EXPECT_FALSE(samples->hasPending()) << "the samples were not all drawn in 10 minutes";
+	return census;
+}
+
+} // namespace
+
+/// The samples of a building of 88 materials: every slot of the Materials panel drawn from the event loop (the slots
+/// shown first, the others after them), none left as a picture that waits, the window answering meanwhile.
+TEST(CUTMtledIntegration, theSamplesOfAFileFillThePanel)
+{
+	CORPUS_OR_SKIP();
+	const char *sheriff = "stuff/fyros/decors/constructions/fy_cn_sheriff.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(sheriff, error)) << error.toStdString();
+	START_OR_FAIL(f);
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	OPEN_OR_FAIL(f, sheriff);
+	const SSampleCensus census = fillThePanel(f, "fy_cn_sheriff.max", "materials_panel_pending_1280x800.png");
+	EXPECT_EQ(census.Pending, 0);
+	EXPECT_EQ(census.Drawn + census.Failed, census.Slots);
+	EXPECT_EQ(census.Failed, 0) << census.Reasons.join("; ").toStdString();
+	EXPECT_EQ(f.document()->materialList().size(), 88u);
+	EXPECT_LT(f.controller()->samples()->longestTurn(), 1000) << "one turn of the event loop drew for a second";
+
+	// the groups of a building start open; one folded by hand stays folded when the panel is made again, and
+	// opens to show a sub-material it alone lists when that is selected
+	CMaterialsPanel *materials = f.window()->materialsPanel();
+	NLMTLDOC::CDocument *doc = f.document();
+	TMaterialId multi = 0, sub = 0;
+	for (NLMTLDOC::TNodeId id : doc->materialList())
+	{
+		if (doc->node(id)->kind() != NLMTLDOC::NodeMultiSub)
+			continue;
+		for (const NLMTLDOC::SSubSlot &slot : doc->node(id)->subSlots())
+		{
+			if (slot.Child != 0 && materials->placesOf(slot.Child).size() == 1)
+			{
+				multi = id;
+				sub = slot.Child;
+				break;
+			}
+		}
+		if (multi != 0)
+			break;
+	}
+	ASSERT_NE(multi, 0u);
+	EXPECT_TRUE(materials->isGroupOpen(multi));
+	materials->setGroupOpen(multi, false);
+	EXPECT_FALSE(materials->placesOf(sub).first().first->isVisibleTo(materials));
+	materials->refresh();
+	EXPECT_FALSE(materials->isGroupOpen(multi)) << "folded by hand, kept through a rebuild";
+	ASSERT_TRUE(f.controller()->selectMaterial(sub));
+	EXPECT_TRUE(materials->isGroupOpen(multi)) << "opened to show the material selected";
+	EXPECT_TRUE(materials->placesOf(sub).first().first->isVisibleTo(materials));
+}
+
+/// The same for the file of the graphics checkout with the most materials, read where it is.
+TEST(CUTMtledIntegration, timingsOfTheSamplesOfTheLargestFile)
+{
+	CORPUS_OR_SKIP();
+	if (!getenv("NL_MTLED_SCENE_TIMING"))
+		GTEST_SKIP() << "NL_MTLED_SCENE_TIMING is not set";
+	const QString file = corpusGraphics() + "/landscape/ligo/desert/max/zonematerial-converted-1_mz_city.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.start(error, false)) << error.toStdString();
+	ASSERT_TRUE(f.app()->useStatedProject(CProject::stated(CProject::findRoot(corpusGraphics()), corpusGraphics()), &error)) << error.toStdString();
+	ASSERT_TRUE(f.openFile(file, error, 300000)) << error.toStdString();
+	std::cout << "SAMPLE-TIMING " << QFileInfo(file).fileName().toStdString() << ": " << f.document()->materialList().size() << " materials" << std::endl;
+	const SSampleCensus census = fillThePanel(f, QFileInfo(file).fileName());
+	EXPECT_EQ(census.Pending, 0);
+	// a file with this many slots in its groups folds every group at first
+	CMaterialsPanel *materials = f.window()->materialsPanel();
+	NLMTLDOC::CDocument *doc = f.document();
+	int groups = 0, open = 0;
+	QFrame *first = nullptr;
+	for (NLMTLDOC::TNodeId id : doc->materialList())
+	{
+		if (QFrame *group = materials->groupOf(id))
+		{
+			++groups;
+			open += materials->isGroupOpen(id) ? 1 : 0;
+			if (!first || group->y() < first->y())
+				first = group;
+		}
+	}
+	EXPECT_GT(groups, 0);
+	EXPECT_EQ(open, 0);
+	QWidget *content = materials->findChild<QWidget *>("materialsContent");
+	// the picture: the first groups, folded
+	ASSERT_TRUE(first);
+	materials->scrollArea()->ensureWidgetVisible(first, 0, 0);
+	materials->scrollArea()->verticalScrollBar()->setValue(first->mapTo(content, QPoint(0, 0)).y() - 30);
+	QApplication::processEvents();
+	const QString dir = QString::fromUtf8(MTLED_REVIEW_GUIDE_OUTPUT);
+	QDir().mkpath(dir);
+	EXPECT_TRUE(f.window()->findChild<QWidget *>("materialsPanel")->grab().toImage().save(dir + "/materials_panel_largest_file.png", "PNG"));
+	std::cout << "SAMPLE-TIMING " << QFileInfo(file).fileName().toStdString() << ": " << groups << " groups, all folded; the content is " << content->height()
+	          << " pixels high" << std::endl;
 }
 
 // ---------------------------------------------------------------------------------------------

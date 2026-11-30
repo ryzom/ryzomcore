@@ -128,7 +128,11 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 	CViewportWidget *viewport = m_Window->viewport();
 	if (viewport->isReady())
 		onDriverReady();
+	else if (!viewport->problem().isEmpty())
+		m_Samples->setUnavailable(QString("No sample is drawn: %1").arg(viewport->problem()));
 	connect(viewport, &CViewportWidget::driverReady, this, &CSessionController::onDriverReady);
+	// without a driver the samples say why, rather than wait
+	connect(viewport, &CViewportWidget::driverFailed, this, [this](const QString &message) { m_Samples->setUnavailable(QString("No sample is drawn: %1").arg(message)); });
 	connect(viewport, &CViewportWidget::frameStarted, m_Scene, &CSceneBinding::beforeFrame);
 	// the samples are drawn at the display scale of the window, which can change while it runs
 	connect(viewport, &CViewportWidget::pixelRatioChanged, this, [this](qreal ratio) { m_Window->materialsPanel()->setPixelRatio(ratio); });

@@ -205,11 +205,19 @@ void CMultiSubPanel::refreshSample(int slot)
 	QImage image;
 	SMaterialEntry entry;
 	if (row.Material != 0 && m_List && m_List->entry(row.Material, entry))
+	{
 		image = m_Cache->sample(row.Material, entry.Revision, pixels);
+		// a sample that waits or cannot be drawn says so (its picture is no material)
+		const CSampleCache::TState state = m_Cache->state(row.Material, entry.Revision, pixels);
+		row.Sample->setToolTip(state == CSampleCache::StateFailed ? QString("Sample: %1").arg(m_Cache->error(row.Material))
+		        : state == CSampleCache::StatePending             ? QString("The sample is being drawn.")
+		                                                          : QString());
+	}
 	else
 	{
 		image = QImage(pixels, pixels, QImage::Format_RGB32);
 		image.fill(QColor(40, 40, 40));
+		row.Sample->setToolTip(QString());
 	}
 	image.setDevicePixelRatio(ratio);
 	row.Sample->setPixmap(QPixmap::fromImage(image));
