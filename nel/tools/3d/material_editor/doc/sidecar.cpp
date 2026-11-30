@@ -388,6 +388,31 @@ void nelMembersOf(const std::string &entryJson, CJsonValue &members)
 	}
 }
 
+std::vector<std::string> foreignMembersOf(const std::string &entryJson)
+{
+	std::vector<std::string> foreign;
+	CJsonValue entry;
+	if (!entry.parse(entryJson) || !entry.isObject())
+		return foreign;
+	for (size_t i = 0; i < entry.members().size(); ++i)
+	{
+		const std::pair<std::string, CJsonValue *> &member = entry.members()[i];
+		if (member.first == "extras" && member.second->isObject())
+		{
+			for (size_t k = 0; k < member.second->members().size(); ++k)
+			{
+				if (!isOwnedExtrasKey(member.second->members()[k].first))
+					foreign.push_back("extras." + member.second->members()[k].first);
+			}
+		}
+		else if (member.first != "name")
+		{
+			foreign.push_back(member.first);
+		}
+	}
+	return foreign;
+}
+
 bool addNelMembers(const NL3D::CMaterial &built, const NLMTL::CMaterialParams &params, CJsonValue &object, std::string &error)
 {
 	std::string err;

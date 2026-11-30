@@ -130,70 +130,172 @@ int runTool(const QString &tool, const QStringList &arguments, const QString &cw
 	return process.exitStatus() == QProcess::NormalExit ? process.exitCode() : -2;
 }
 
-/// What the tools of the plan write when run on source directly, each with the plan's arguments, laid out as an export
-/// lays them out (a later step's file replaces an earlier one's).
-std::map<QString, QByteArray> directOutputs(const SExportPlan &plan, const QString &source, const QString &work, const QString &exportFolder, QString &log)
+/// What the build pipeline's tools write for a scene, each run as the pipeline's corpus harnesses run it
+/// (nel/tools/3d/pipeline_max_corpus_test: shape_corpus.py, lightmap_corpus.py, skel_corpus.py, anim_corpus.py,
+/// swt_corpus.py, clod_corpus.py, veget_corpus.py, gltf_corpus.py for the instance groups, the collision meshes and a
+/// converted glTF, ligo_ig_corpus.py, pacs_prim_corpus.py, zone_corpus.py), every tool on every scene whatever it holds (a
+/// tool with nothing to do writes nothing), laid out one folder per kind, the lightmapped shapes over the plain ones. Nothing
+/// of the export plan is used: what it decides is checked against this.
+std::map<QString, QByteArray> pipelineOutputs(const SExportContent &c, bool lightmaps, const QString &workFolder, const QString &exportFolder, QString &log)
 {
 	std::map<QString, QByteArray> out;
-	std::vector<bool> wrote(plan.Steps.size(), false);
-	static const QRegularExpression stage("\\{stage:([^}]*)\\}");
-	static const QRegularExpression stageOf("\\{stage-of:(\\d+):([^}]*)\\}");
-	auto resolve = [&](int step, QString a) {
-		a.replace("{source}", QDir::toNativeSeparators(source));
-		QRegularExpressionMatch m;
-		while ((m = stageOf.match(a)).hasMatch())
-			a.replace(m.capturedStart(), m.capturedLength(), QDir::toNativeSeparators(QString("%1/%2/%3").arg(work).arg(m.captured(1).toInt()).arg(m.captured(2))));
-		while ((m = stage.match(a)).hasMatch())
-		{
-			const QString folder = QString("%1/%2/%3").arg(work).arg(step).arg(m.captured(1));
-			a.replace(m.capturedStart(), m.capturedLength(), QDir::toNativeSeparators(folder));
-		}
-		return a;
+	const QString work = QDir::cleanPath(workFolder);
+	const QString g = QDir::toNativeSeparators(c.Graphics);
+	const QString src = QDir::toNativeSeparators(c.File);
+	const QString stem = QFileInfo(c.File).completeBaseName();
+	const QString lowerStem = stem.toLower();
+	const auto folder = [&work](const QString &name) {
+		const QString f = work + "/" + name;
+		QDir().mkpath(f);
+		return f;
 	};
-	for (size_t i = 0; i < plan.Steps.size(); ++i)
-	{
-		const SToolStep &s = plan.Steps[i];
-		if (s.After >= 0 && !wrote[s.After])
-			continue;
-		if (!s.Requires.isEmpty() && !QFileInfo::exists(QDir::fromNativeSeparators(resolve((int)i, s.Requires))))
-			continue;
-		for (const QString &a : s.Arguments)
-		{
-			QRegularExpressionMatchIterator it = stage.globalMatch(a);
-			while (it.hasNext())
-				QDir().mkpath(QString("%1/%2/%3").arg(work).arg(i).arg(it.next().captured(1)));
-		}
-		for (const SStepOutput &o : s.Outputs)
-			QDir().mkpath(QString("%1/%2/%3").arg(work).arg(i).arg(o.Staged));
-		QStringList arguments;
-		for (const QString &a : s.Arguments)
-			arguments << resolve((int)i, a);
+	const auto run = [&](const QString &tool, const QStringList &arguments) {
 		QString output;
-		const int code = runTool(s.Tool, arguments, QString("%1/%2/work").arg(work).arg(i), output);
-		log += QString("%1 %2 -> %3\n").arg(s.Tool, arguments.join(' ')).arg(code);
-		if (code == -1 || code == -2)
-			continue;
-		const bool nothing = s.NothingCode >= 0 && code == s.NothingCode && (s.NothingLine.isEmpty() || output.contains(s.NothingLine));
-		if (nothing || (code != 0 && !s.KeepOnFailure))
-			continue;
-		for (const SStepOutput &o : s.Outputs)
+		const int code = runTool(tool, arguments, folder("cwd"), output);
+		log += QString("%1 %2 -> %3\n").arg(tool, arguments.join(' ')).arg(code);
+		return code;
+	};
+	// the files of a folder into the kind's folder (with an extension only), the later over the earlier
+	const auto take = [&](const QString &from, const QString &kind, const QString &extension) {
+		for (const auto &f : filesOf(from))
 		{
-			if (!o.Keep)
-				continue;
-			const QString from = QString("%1/%2/%3").arg(work).arg(i).arg(o.Staged);
-			for (const auto &f : filesOf(from))
-			{
-				if (!o.Extensions.isEmpty() && !o.Extensions.contains(QFileInfo(f.first).suffix().toLower()))
-					continue;
-				QByteArray bytes = f.second;
-				// the light list log names the lightmaps by their path: as written by a run into the export folder
-				if (s.LightmapFiles && f.first.endsWith(".txt"))
-					bytes.replace(lightmapLogFolder(from).toUtf8(), lightmapLogFolder(QDir::cleanPath(exportFolder + "/" + o.Destination)).toUtf8());
-				out[o.Destination + "/" + f.first] = bytes;
-				wrote[i] = true;
-			}
+			if (extension.isEmpty() || QFileInfo(f.first).suffix().compare(extension, Qt::CaseInsensitive) == 0)
+				out[kind + "/" + f.first] = f.second;
 		}
+	};
+	// the particle system folders of the graphics folder (gltf_corpus.py gives the build's sfx/ps folder)
+	QStringList ps;
+	{
+		QDirIterator it(c.Graphics + "/sfx", QStringList() << "*.ps", QDir::Files, QDirIterator::Subdirectories);
+		while (it.hasNext())
+		{
+			const QString f = QDir::toNativeSeparators(QFileInfo(it.next()).absolutePath());
+			if (!ps.contains(f))
+				ps << f;
+		}
+		ps.sort();
 	}
+	QStringList psArguments;
+	for (const QString &f : ps)
+		psArguments << "--ps-path" << f;
+	const SShapeOptions options = shapeOptionsFor(c.File, c.Root, c.Graphics);
+	const bool ligo = QFileInfo(c.File).fileName().toLower().startsWith("zonematerial-") || QFileInfo(c.File).fileName().toLower().startsWith("zonetransition-")
+	    || QFileInfo(c.File).fileName().toLower().startsWith("zonespecial-");
+	// the lightmapper on a lightmap scene, as lightmap_corpus.py runs it (its texture folders, the project's options)
+	const auto lightmapper = [&](const QString &scene) {
+		if (!QFileInfo::exists(scene))
+			return;
+		QStringList a;
+		const QStringList parts = QDir(c.Graphics).relativeFilePath(c.File).split('/');
+		QStringList textures;
+		if (parts.size() > 2)
+			textures << c.Graphics + "/" + parts[0] + "/" + parts[1] + "/decors/_textures";
+		textures << c.Graphics + "/stuff/generique/decors/_textures" << QFileInfo(c.File).absolutePath();
+		for (const QString &t : textures)
+		{
+			if (QFileInfo(t).isDir())
+				a << "--texture-path" << QDir::toNativeSeparators(t);
+		}
+		if (options.Oversampling != 1)
+			a << "--oversampling" << QString::number(options.Oversampling);
+		if (options.LumelSize != "0.25")
+			a << "--lumel-size" << options.LumelSize;
+		if (!options.Shadow)
+			a << "--no-shadow";
+		if (options.LightingLimit != 0)
+			a << "--lighting-limit" << QString::number(options.LightingLimit);
+		if (options.LightmapLog)
+			a << "--lightmap-log";
+		const QString lm = folder("lightmap");
+		run("shape_lightmapper", a << "--lightmaps" << QDir::toNativeSeparators(lm) << "--coarse-out" << QDir::toNativeSeparators(folder("lm_coarse")) << QDir::toNativeSeparators(scene) << QDir::toNativeSeparators(folder("lm_shape")));
+		take(work + "/lm_shape", "shape", QString());
+		take(work + "/lm_coarse", "shape_coarse", QString());
+		// the light list log names the lightmaps by their folder: as a run into the export folder
+		const QString from = QDir::cleanPath(lm) + "/";
+		const QString to = QDir::cleanPath(exportFolder + "/lightmap") + "/";
+		for (const auto &f : filesOf(lm))
+		{
+			QByteArray bytes = f.second;
+			if (f.first.endsWith(".txt"))
+				bytes.replace(from.toUtf8(), to.toUtf8());
+			out["lightmap/" + f.first] = bytes;
+		}
+	};
+	if (c.Kind == DocumentAssimp)
+	{
+		if (!c.ConverterGltf)
+		{
+			// the shape process on a model
+			run("mesh_export", QStringList() << "-d" << QDir::toNativeSeparators(folder("out")) << src);
+			take(work + "/out", "shape", "shape");
+			take(work + "/out", "skel", "skel");
+			return out;
+		}
+		// gltf_corpus.py
+		run("mesh_export", QStringList() << "-d" << QDir::toNativeSeparators(folder("out")) << "--coarse-dst" << QDir::toNativeSeparators(folder("coarse")) << "--ig-dst" << QDir::toNativeSeparators(folder("ig")) << "--anim-dst" << QDir::toNativeSeparators(folder("anim")) << "--zone-dst" << QDir::toNativeSeparators(folder("zone")) << src);
+		for (const char *kind : { "shape", "veget", "clod", "cmb", "swt", "pacs_prim", "skel" })
+			take(work + "/out", kind, kind);
+		take(work + "/coarse", "shape_coarse", "shape");
+		take(work + "/ig", "ig", "ig");
+		take(work + "/anim", "anim", "anim");
+		take(work + "/zone/zones", "zone", "zone");
+		take(work + "/zone/zoneligos", "zoneligo", "ligozone");
+		if (lightmaps)
+			lightmapper(work + "/out/" + c.LightmapSceneName + ".lmscene");
+		return out;
+	}
+	// shape_corpus.py, with the lightmap scene of lightmap_corpus.py
+	QStringList shape;
+	shape << "--db" << g << "--coarse-out" << QDir::toNativeSeparators(folder("shape_coarse")) << "--anim-out" << QDir::toNativeSeparators(folder("shape_anim"));
+	if (lightmaps && options.ExportLighting)
+		shape << "--lm-scene" << QDir::toNativeSeparators(folder("lm"));
+	if (!options.ExportLighting)
+		shape << "--no-lighting";
+	run("pipeline_max_export_shape", shape << src << QDir::toNativeSeparators(folder("shape")));
+	take(work + "/shape", "shape", "shape");
+	take(work + "/shape_coarse", "shape_coarse", "shape");
+	take(work + "/shape_anim", "shape_anim", "anim");
+	if (lightmaps && options.ExportLighting)
+		lightmapper(work + "/lm/" + lowerStem + ".lmscene");
+	// skel_corpus.py, anim_corpus.py, swt_corpus.py, pacs_prim_corpus.py: the file names
+	run("pipeline_max_export_skel", QStringList() << src << QDir::toNativeSeparators(folder("skel") + "/" + stem + ".skel"));
+	run("pipeline_max_export_anim", QStringList() << src << QDir::toNativeSeparators(folder("anim") + "/" + stem + ".anim"));
+	run("pipeline_max_export_swt", QStringList() << src << QDir::toNativeSeparators(folder("swt") + "/" + stem + ".swt"));
+	run("pipeline_max_export_pacs_prim", QStringList() << src << QDir::toNativeSeparators(folder("pacs_prim") + "/" + stem + ".pacs_prim"));
+	// clod_corpus.py and veget_corpus.py
+	run("pipeline_max_export_clod", QStringList() << "--db" << g << src << QDir::toNativeSeparators(folder("clod")));
+	run("pipeline_max_export_veget", QStringList() << "--db" << g << src << QDir::toNativeSeparators(folder("veget")));
+	// gltf_corpus.py, ligo_ig_corpus.py
+	if (ligo)
+		run("pipeline_max_export_ig", QStringList() << "--ligo" << QDir::toNativeSeparators(folder("ig")) << "--db" << g << psArguments << src);
+	else
+		run("pipeline_max_export_ig", QStringList() << "--db" << g << psArguments << src << QDir::toNativeSeparators(folder("ig")));
+	QStringList cmb;
+	cmb << "--db" << g;
+	if (ligo)
+		cmb << "--ligo";
+	run("pipeline_max_export_cmb", cmb << src << QDir::toNativeSeparators(folder("cmb")));
+	// zone_corpus.py (the bank of the ecosystem of the brick), else the zone process
+	if (ligo)
+	{
+		static const QRegularExpression ecosystem("/landscape/ligo/([^/]+)/max/[^/]+$", QRegularExpression::CaseInsensitiveOption);
+		const QRegularExpressionMatch m = ecosystem.match(c.File);
+		const QString bank = m.hasMatch() ? QString("%1/landscape/_texture_tiles/%2/%2.bank").arg(c.Graphics, m.captured(1)) : QString();
+		QStringList zone;
+		zone << "--ligo" << QDir::toNativeSeparators(folder("ligo"));
+		if (!bank.isEmpty() && QFileInfo(bank).isFile())
+			zone << "--bank" << QDir::toNativeSeparators(bank);
+		run("pipeline_max_export_zone", zone << src);
+		take(work + "/ligo/zones", "zone", "zone");
+		take(work + "/ligo/zoneligos", "zoneligo", "ligozone");
+	}
+	else
+	{
+		run("pipeline_max_export_zone", QStringList() << "--zone" << QDir::toNativeSeparators(folder("zone") + "/" + stem + ".zone") << src);
+		take(work + "/zone", "zone", "zone");
+	}
+	for (const char *kind : { "skel", "anim", "swt", "pacs_prim", "clod", "veget", "ig", "cmb" })
+		take(work + "/" + kind, kind, kind == std::string("pacs_prim") ? QString("pacs_prim") : QString(kind));
 	return out;
 }
 
@@ -566,6 +668,27 @@ TEST(CUTMtledDocExport, theConversionOfSaveAsGetsTheArgumentsOfTheExport)
 	EXPECT_TRUE(stepOf(plan, "shape")->Arguments.contains("--no-lighting"));
 }
 
+TEST(CUTMtledDocExport, aPathTheToolsCannotReadIsRefusedBeforeAnythingIsWritten)
+{
+	CScratchProject project("doc_export_code_page");
+	const QString out = QString::fromStdString(project.scratch().mkdir(std::string("export_\xC3\xA9t\xC3\xA9")));
+	SExportPlan plan;
+	QString error;
+	ASSERT_TRUE(planSceneExport(maxContent(QString::fromStdString(project.graphics()) + "/a.max"), false, plan, error));
+	// a system whose code page is not UTF-8: a letter outside ASCII does not reach the tools
+	setExportToolsTakeAnyPath(0);
+	CToolJob job(out, plan.Steps);
+	const bool started = job.start(error);
+	setExportToolsTakeAnyPath(-1);
+	if (!started && error.indexOf("is missing") >= 0)
+		GTEST_SKIP() << "the export tools are not built beside the test";
+	EXPECT_FALSE(started);
+	EXPECT_NE(-1, error.indexOf("cannot read the path")) << error.toStdString();
+	EXPECT_NE(-1, error.indexOf(QString::fromUtf8("'\xC3\xA9'"))) << error.toStdString();
+	EXPECT_TRUE(QDir(out).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden).isEmpty());
+	EXPECT_TRUE(exportToolPathUsable("C:/plain/ascii", error));
+}
+
 #ifdef NL_MTLED_WITH_MAX
 TEST(CUTMtledDocExport, aMaxSceneWithRenamedObjectsIsRefusedAndTheToolWritesNothingOfThem)
 {
@@ -677,12 +800,13 @@ protected:
 		const SToolJobResult &result = job.result();
 		EXPECT_FALSE(result.Cancelled);
 		EXPECT_TRUE(result.Error.isEmpty()) << result.Error.toStdString();
+		EXPECT_EQ(0, result.failedCount()) << exportResultText(content.File, plan, result, out, QStringList()).toStdString();
 		EXPECT_TRUE(result.NotMoved.isEmpty()) << result.NotMoved.join("; ").toStdString();
 		// nothing left of the staging folder
 		EXPECT_TRUE(QDir(out).entryList(QStringList() << (CToolJob::stagingPrefix() + "*"), QDir::Dirs | QDir::Hidden).isEmpty());
-		// the same files, byte for byte, as the tools run on the file itself with the same arguments
+		// the same files, byte for byte, as the pipeline's tools run on the file itself as its harnesses run them
 		QString log;
-		const std::map<QString, QByteArray> expected = directOutputs(plan, content.File, QString::fromStdString(scratch.scratch().mkdir("direct")), out, log);
+		const std::map<QString, QByteArray> expected = pipelineOutputs(content, lightmaps, QString::fromStdString(scratch.scratch().mkdir("direct")), out, log);
 		const std::map<QString, QByteArray> written = filesOf(out);
 		QStringList missing, extra, differ;
 		for (const auto &e : expected)
@@ -723,6 +847,17 @@ protected:
 		for (const auto &w : m_Last)
 		{
 			if (w.first == file)
+				return true;
+		}
+		return false;
+	}
+
+	/// A file of the last export in the folder of a kind ("veget/"), with its extension.
+	bool hasIn(const char *folder, const char *extension) const
+	{
+		for (const auto &w : m_Last)
+		{
+			if (w.first.startsWith(folder) && w.first.endsWith(extension))
 				return true;
 		}
 		return false;
@@ -893,7 +1028,10 @@ TEST_F(CUTMtledDocExportCorpus, defaultAnimationsVegetablesCharacterLodsAndCoars
 	compare("stuff/generique/decors/constructions/gen_bt_drapeau_revendication.max", false, "doc_export_anim");
 	EXPECT_TRUE(has("shape_anim/Sun.anim"));
 	compare("landscape/microveget/primes_racines/pr_web.max", false, "doc_export_veget");
-	compare("stuff/lod_actors/lod_fauna/tr_mo_mektoub_hom_lod.max", false, "doc_export_clod");
+	EXPECT_TRUE(hasIn("veget/", ".veget"));
+	// (tr_mo_mektoub_hom_lod.max has no character LOD the tool exports: its node has no skinning, which the tool reports)
+	compare("stuff/lod_actors/lod_characters/hom_lod.max", false, "doc_export_clod");
+	EXPECT_TRUE(hasIn("clod/", ".clod"));
 	compare("stuff/jungle/decors/vegetations/ma_milestone.max", false, "doc_export_coarse");
 	EXPECT_TRUE(has("shape_coarse/ma_milestone.shape"));
 }
@@ -954,7 +1092,7 @@ TEST_F(CUTMtledDocExportCorpus, aConverterGltfUnderAnotherNameExportsAsTheToolsW
 		ASSERT_TRUE(runJob(job, 600000));
 		EXPECT_EQ(0, job.result().failedCount()) << exportResultText(gc.File, plan, job.result(), out, QStringList()).toStdString();
 		QString log;
-		const std::map<QString, QByteArray> expected = directOutputs(plan, gc.File, QString::fromStdString(project.scratch().mkdir(lightmaps ? "direct_lm" : "direct")), out, log);
+		const std::map<QString, QByteArray> expected = pipelineOutputs(gc, lightmaps, QString::fromStdString(project.scratch().mkdir(lightmaps ? "direct_lm" : "direct")), out, log);
 		const std::map<QString, QByteArray> files = filesOf(out);
 		EXPECT_TRUE(files == expected) << log.toStdString();
 		EXPECT_TRUE(files.count("shape/ma_acc_ascenseur.shape"));
@@ -1131,6 +1269,61 @@ TEST(CUTMtledDocExport, aSidecarWithNodePropertiesIsNotCopiedIntoTheGltf)
 	EXPECT_FALSE(doc->backend()->writeGltfCopy(*doc, target, written, notes, error));
 	EXPECT_NE(-1, error.indexOf("holds more than the NeL data of materials (nodes)")) << error.toStdString();
 	EXPECT_FALSE(QFileInfo::exists(target));
+}
+
+TEST(CUTMtledDocExport, aSidecarEntryWithDataOfAnotherToolIsNotCopiedIntoTheGltf)
+{
+	CScratchProject project("doc_export_gltf_foreign");
+	const std::string model = project.write("stuff/box.gltf", gltfText("{\"name\":\"Box\",\"mesh\":0}", "{\"name\":\"Wood\"}", std::vector<int>(1, 0), "0"));
+	project.write("stuff/box.nel.gltf",
+	    "{\"asset\":{\"version\":\"2.0\"},\"materials\":[{\"name\":\"Wood\",\"extras\":{\"other_tool\":{\"x\":1}},\"pbrMetallicRoughness\":{}}]}");
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	CDocument *doc = session.open(QString::fromStdString(model), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	QStringList written, notes;
+	QString error;
+	const QString target = QString::fromStdString(project.graphics()) + "/stuff/copy.gltf";
+	EXPECT_FALSE(doc->backend()->writeGltfCopy(*doc, target, written, notes, error));
+	EXPECT_NE(-1, error.indexOf("The entry of the material 'Wood' in the sidecar 'box.nel.gltf' holds data of another tool (extras.other_tool, pbrMetallicRoughness)"))
+	    << error.toStdString();
+	EXPECT_FALSE(QFileInfo::exists(target));
+}
+
+TEST(CUTMtledDocExport, aBufferThatAnotherModelOfTheFolderNamesIsNotReplaced)
+{
+	// rock.gltf and a hand copy of it name the same buffer: Save As over rock.gltf would change the copy too
+	CScratchProject project("doc_export_gltf_shared_buffer");
+	std::string text = gltfText("{\"name\":\"Box\",\"mesh\":0}", "{\"name\":\"Wood\"}", std::vector<int>(1, 0), "0");
+	const std::string marker = "data:application/octet-stream;base64,";
+	const size_t at = text.find(marker);
+	ASSERT_NE(std::string::npos, at);
+	const size_t end = text.find('"', at);
+	const QByteArray bin = QByteArray::fromBase64(QByteArray::fromStdString(text.substr(at + marker.size(), end - at - marker.size())));
+	text.replace(at, end - at, "rock.bin");
+	project.write("stuff/rock.gltf", text);
+	project.write("stuff/rock_v2.gltf", text);
+	project.write("stuff/rock.bin", std::string(bin.constData(), bin.size()));
+	const std::string model = project.write("other/box.gltf", gltfText("{\"name\":\"Box\",\"mesh\":0}", "{\"name\":\"Wood\"}", std::vector<int>(1, 0), "0"));
+	std::string boxText = fileText(model);
+	const size_t boxAt = boxText.find(marker);
+	ASSERT_NE(std::string::npos, boxAt);
+	boxText.replace(boxAt, boxText.find('"', boxAt) - boxAt, "box.bin");
+	project.write("other/box.gltf", boxText);
+	project.write("other/box.bin", std::string(bin.constData(), bin.size()));
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	CDocument *doc = session.open(QString::fromStdString(model), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	QStringList written, notes;
+	QString error;
+	const QString target = QString::fromStdString(project.graphics()) + "/stuff/rock.gltf";
+	EXPECT_FALSE(doc->backend()->writeGltfCopy(*doc, target, written, notes, error));
+	EXPECT_NE(-1, error.indexOf("'rock.bin' is also a file of the model 'rock_v2.gltf'")) << error.toStdString();
+	EXPECT_EQ(text, fileText(target.toStdString())) << "rock.gltf as it was";
+	// without the other model, the glTF it replaces takes its buffer with it
+	ASSERT_TRUE(QFile::remove(QString::fromStdString(project.graphics()) + "/stuff/rock_v2.gltf"));
+	EXPECT_TRUE(doc->backend()->writeGltfCopy(*doc, target, written, notes, error)) << error.toStdString();
 }
 #endif
 

@@ -247,6 +247,31 @@ QString readOnlyText(const QString &file)
 	return QString("'%1' is read-only: make it writable (or check it out), then save again.").arg(QDir::toNativeSeparators(file));
 }
 
+/// Another glTF of the folder (besides except) that names file as one of its buffers or images; empty when none does.
+QString otherModelUsing(const QString &folder, const QString &file, const QString &except)
+{
+	const QStringList models = QDir(folder).entryList(QStringList() << "*.gltf" << "*.glb", QDir::Files);
+	for (const QString &model : models)
+	{
+		const QString path = QDir(folder).filePath(model);
+		if (samePath(path, except))
+			continue;
+		std::string bytes, error;
+		std::vector<SGltfBufferFile> buffers;
+		if (!readFileBytes(path.toUtf8().constData(), bytes) || !gltfBufferFiles(bytes, buffers, error))
+			continue;
+		QStringList used = gltfImageFiles(bytes);
+		for (const SGltfBufferFile &b : buffers)
+			used << b.Path;
+		for (const QString &u : used)
+		{
+			if (samePath(QDir(folder).filePath(u), file))
+				return model;
+		}
+	}
+	return QString();
+}
+
 } // namespace
 
 bool writeGltfCopyFiles(const std::string &bytes, const QString &sourceFolder, const QString &target,
@@ -320,6 +345,14 @@ bool writeGltfCopyFiles(const std::string &bytes, const QString &sourceFolder, c
 			if (!own)
 			{
 				error = QString("'%1' lies beside the target and is no buffer of the file it replaces: choose another name, or move it away first.").arg(names[(int)i]);
+				return false;
+			}
+			// a buffer the replaced glTF shares with another model of the folder stays that model's
+			const QString other = otherModelUsing(targetFolder, to, target);
+			if (!other.isEmpty())
+			{
+				error = QString("'%1' is also a file of the model '%2' beside the target: replacing it would change that model. Choose another name.")
+				            .arg(names[(int)i], other);
 				return false;
 			}
 		}

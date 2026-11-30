@@ -2537,8 +2537,22 @@ bool CAssimpBackend::writeGltfCopy(const CDocument &document, const QString &tar
 		if (!other.isEmpty())
 		{
 			error = QString("The sidecar '%1' holds more than the NeL data of materials (%2), which a copy with its data inside cannot hold: keep "
-			                "the model with its sidecar, or move that data into the glTF in the modelling program first.")
+			                "the model with its sidecar, or move that data into the glTF in the modelling tool first.")
 			            .arg(fileNameOf(m_SidecarPath), other.join(", "));
+			return false;
+		}
+		// an entry with data of another tool beside its NeL data: the copy takes the NeL data only
+		for (const SSidecarEntry &entry : m_Sidecar.Entries)
+		{
+			const std::vector<std::string> foreign = foreignMembersOf(entry.Json);
+			if (foreign.empty())
+				continue;
+			QStringList keys;
+			for (const std::string &k : foreign)
+				keys << fromUtf8(k);
+			error = QString("The entry of the material '%1' in the sidecar '%2' holds data of another tool (%3), which a copy with its data inside cannot "
+			                "hold: keep the model with its sidecar, or remove that data from the entry first.")
+			            .arg(fromUtf8(entry.Name), fileNameOf(m_SidecarPath), keys.join(", "));
 			return false;
 		}
 	}
