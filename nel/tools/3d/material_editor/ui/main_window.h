@@ -49,6 +49,8 @@ class IDocumentSession;
 class CMaterialPanel;
 class CMaterialsPanel;
 class CPanelFrame;
+class CPanoplySelector;
+class CSceneFileCommands;
 class CScenePanel;
 class CViewportWidget;
 class QAction;
@@ -152,6 +154,8 @@ public:
 	/// The session is not owned and must outlive the window's use of it.
 	void setSession(IDocumentSession *session);
 	CSessionController *controller() const { return m_Controller; }
+	/// File > Save As glTF, Save NeL Data in Sidecar / in Model File, Export Scene, Export Scene and Lightmaps.
+	CSceneFileCommands *fileCommands() const { return m_FileCommands; }
 	/// The scene in the title bar, with the mark of unsaved edits; an empty path shows none.
 	void setDocumentTitle(const QString &path, bool modified);
 
@@ -177,6 +181,8 @@ public:
 	QToolButton *surfaceButton() const { return m_SurfaceButton; }
 	QToolButton *texturesButton() const { return m_TexturesButton; }
 	QComboBox *textureSetCombo() const { return m_TextureSet; }
+	/// The Panoply drop-down beside it (the panoply colors of the view).
+	CPanoplySelector *panoplySelector() const { return m_Panoply; }
 	/// The background, the grid, the display switches and the outline of the view, as the View menu sets them; a change is
 	/// applied to the view and the settings as that menu does.
 	const SViewportOptions &viewportOptions() const { return m_ViewportOptions; }
@@ -338,6 +344,7 @@ private:
 	QAction *m_AboutAction = nullptr;
 	QMenu *m_RecentMenu = nullptr;
 	QComboBox *m_TextureSet = nullptr;
+	CPanoplySelector *m_Panoply = nullptr;
 
 	// status bar
 	QLabel *m_ErrorIcon = nullptr;
@@ -348,6 +355,7 @@ private:
 	QString m_ErrorText;
 
 	CSessionController *m_Controller = nullptr;
+	CSceneFileCommands *m_FileCommands = nullptr;
 	QString m_DocumentPath;
 	bool m_DocumentModified = false;
 };

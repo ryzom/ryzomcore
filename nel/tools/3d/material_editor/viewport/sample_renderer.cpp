@@ -139,8 +139,8 @@ bool CSampleRenderer::render(const NL3D::CMaterial &material, uint32 size, NLMIS
 	driver->getWindowSize(windowWidth, windowHeight);
 	if (size > windowWidth || size > windowHeight)
 	{
-		error = NLMISC::toString("The window of the 3D view is %ux%u pixels, smaller than a sample of %u pixels: the %s driver reads back "
-		                         "within its window. Make the view larger.",
+		error = NLMISC::toString("The 3D view is %ux%u pixels, smaller than a sample of %u pixels, and the %s driver draws the samples "
+		                         "inside it. Make the view larger.",
 		    windowWidth, windowHeight, size, viewportDriverLabel(m_Type));
 		return false;
 	}

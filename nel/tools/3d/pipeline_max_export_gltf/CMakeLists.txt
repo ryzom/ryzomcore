@@ -38,7 +38,7 @@ SET(ANIM_SHARED
 SET_SOURCE_FILES_PROPERTIES(../pipeline_max_export_anim/main.cpp PROPERTIES COMPILE_DEFINITIONS PMB_ANIM_NO_MAIN)
 
 # The ligo zone exporter's whole per-file flow backs the nel_zones blob + the tessellated
-# nel_proxy viewing meshes — same guarded-main pattern.
+# nel_proxy viewing meshes — same guarded-main pattern; it builds the zones with pipeline_max_export_zone_lib.
 SET(ZONE_SHARED ../pipeline_max_export_zone/main.cpp)
 SET_SOURCE_FILES_PROPERTIES(${ZONE_SHARED} PROPERTIES COMPILE_DEFINITIONS PMB_ZONE_NO_MAIN)
 
@@ -77,6 +77,7 @@ ADD_EXECUTABLE(pipeline_max_export_gltf
 	)
 
 TARGET_LINK_LIBRARIES(pipeline_max_export_gltf
+	pipeline_max_export_zone_lib
 	pipeline_max
 	pipeline_max_export_common
 	nel_material

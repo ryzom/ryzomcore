@@ -3378,6 +3378,106 @@ bool CFile::setExecutable(const std::string &filename)
 	return true;
 }
 
+// Whether text is well-formed UTF-8: no overlong form, no surrogate, nothing past the last code point
+static bool isWellFormedUtf8(const std::string &text)
+{
+	size_t i = 0;
+	while (i < text.size())
+	{
+		const unsigned char c = (unsigned char)text[i];
+		uint32 length;
+		uint32 min;
+		uint32 cp;
+		if (c < 0x80)
+		{
+			++i;
+			continue;
+		}
+		if ((c & 0xE0) == 0xC0)
+		{
+			length = 2;
+			min = 0x80;
+			cp = c & 0x1F;
+		}
+		else if ((c & 0xF0) == 0xE0)
+		{
+			length = 3;
+			min = 0x800;
+			cp = c & 0x0F;
+		}
+		else if ((c & 0xF8) == 0xF0)
+		{
+			length = 4;
+			min = 0x10000;
+			cp = c & 0x07;
+		}
+		else
+		{
+			return false;
+		}
+		if (text.size() - i < length)
+			return false;
+		for (uint32 k = 1; k < length; ++k)
+		{
+			const unsigned char t = (unsigned char)text[i + k];
+			if ((t & 0xC0) != 0x80)
+				return false;
+			cp = (cp << 6) | (t & 0x3F);
+		}
+		if (cp < min || (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF)
+			return false;
+		i += length;
+	}
+	return true;
+}
+
+bool CFile::isUsableFileName(const std::string &fileName, std::string *why)
+{
+	std::string reason;
+	if (fileName.empty())
+	{
+		reason = "it is empty";
+	}
+	else if (!isWellFormedUtf8(fileName))
+	{
+		reason = "it is not valid UTF-8";
+	}
+	else
+	{
+		for (size_t i = 0; i < fileName.size() && reason.empty(); ++i)
+		{
+			const unsigned char c = (unsigned char)fileName[i];
+			if (c < 0x20 || c == 0x7F)
+				reason = "it holds a control character";
+			else if (strchr("/\\:*?\"<>|", c))
+				reason = toString("it holds '%c', which a file name cannot hold on every system", (char)c);
+		}
+	}
+	if (reason.empty())
+	{
+		// Windows takes the part before the first dot, without the spaces that end it, for the device
+		std::string base = fileName.substr(0, fileName.find('.'));
+		while (!base.empty() && base[base.size() - 1] == ' ')
+			base.erase(base.size() - 1);
+		base = toLowerAscii(base);
+		bool device = base == "con" || base == "prn" || base == "aux" || base == "nul";
+		// COM and LPT with a digit, or with a superscript 1, 2 or 3
+		if (base.size() >= 4 && (base.compare(0, 3, "com") == 0 || base.compare(0, 3, "lpt") == 0))
+		{
+			const std::string number = base.substr(3);
+			device = device || (number.size() == 1 && number[0] >= '0' && number[0] <= '9') || number == "\xC2\xB9" || number == "\xC2\xB2"
+			    || number == "\xC2\xB3";
+		}
+		if (device)
+			reason = "it is the name of a device on Windows";
+	}
+	if (reason.empty())
+		return true;
+	if (why)
+		*why = reason;
+	return false;
+}
+
 bool CFile::deleteFile(const std::string &filename)
 {
 	setRWAccess(filename);

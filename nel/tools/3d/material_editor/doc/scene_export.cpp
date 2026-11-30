@@ -1,0 +1,956 @@
+/**
+ * \file scene_export.cpp
+ * \brief What the build pipeline's export tools make of the file of a scene.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include "scene_export.h"
+
+#include <nel/misc/common.h>
+#include <nel/misc/path.h>
+
+#include <QDir>
+#include <QDirIterator>
+#include <QFile>
+#include <QFileInfo>
+#include <QRegularExpression>
+
+#include "document.h"
+#include "scene_node.h"
+#include "session.h"
+#include "sidecar.h"
+#include "workspace.h"
+
+#include "../../nel_gltf/gltf_json_patch.h"
+#include "../../nel_gltf/json_value.h"
+
+#ifdef NL_MTLED_WITH_MAX
+#include "landscape.h"
+
+#include "../../pipeline_max_export_zone/zone_export.h"
+#endif
+
+namespace NLMTLDOC {
+
+namespace {
+
+QString native(const QString &path)
+{
+	return QDir::toNativeSeparators(path);
+}
+
+/// The key of a path as the system compares them.
+QString pathKey(const QString &path)
+{
+	const QString clean = QDir::cleanPath(QDir::fromNativeSeparators(path));
+#ifdef Q_OS_WIN
+	return clean.toLower();
+#else
+	return clean;
+#endif
+}
+
+/// A ligo brick by the protocol of the ligo process, as the zone exporter's library reads the file name
+/// (MAXZONE::ligoProtocol: zonematerial-<a>-<b>, zonetransition-<a>-<b>-<c>, zonespecial-<a>), the reading the
+/// document's zones and the Scene panel follow.
+bool isLigoFile(const QString &file)
+{
+#ifdef NL_MTLED_WITH_MAX
+	return MAXZONE::ligoProtocol(QFileInfo(file).completeBaseName().toUtf8().constData()) != MAXZONE::LigoNone;
+#else
+	(void)file;
+	return false;
+#endif
+}
+
+/// The folders below the graphics folder's sfx that hold particle systems, for the instance group tool (it checks
+/// the shapes of the FX instances there).
+QStringList particleFolders(const QString &graphics)
+{
+	QStringList folders;
+	QDirIterator it(graphics + "/sfx", QStringList() << "*.ps", QDir::Files, QDirIterator::Subdirectories);
+	while (it.hasNext())
+	{
+		const QString folder = QFileInfo(it.next()).absolutePath();
+		if (!folders.contains(folder))
+			folders << folder;
+	}
+	folders.sort();
+	return folders;
+}
+
+SStepOutput output(const QString &staged, const QString &kind, const QStringList &extensions = QStringList())
+{
+	SStepOutput o;
+	o.Staged = staged;
+	o.Destination = kind.isEmpty() ? QString() : exportFolderOf(kind);
+	o.Keep = !kind.isEmpty();
+	o.Extensions = extensions;
+	return o;
+}
+
+SExportKind kind(const QString &id, const QString &title, bool runs, const QString &reason)
+{
+	SExportKind k;
+	k.Id = id;
+	k.Title = title;
+	k.Folder = exportFolderOf(id);
+	k.Runs = runs;
+	k.Reason = reason;
+	return k;
+}
+
+/// The text in lower case as the tools put a name in lower case (ASCII letters only).
+QString asciiLower(const QString &text)
+{
+	QString r = text;
+	for (QChar &c : r)
+	{
+		if (c.unicode() >= 'A' && c.unicode() <= 'Z')
+			c = QChar(c.unicode() + ('a' - 'A'));
+	}
+	return r;
+}
+
+/// A name the tools name a file after: refused when it cannot name it, into names with what it is and why.
+void checkName(const QString &what, const QString &name, const QString &file, QStringList &names)
+{
+	QString why;
+	if (!usableExportName(file, why))
+	{
+		const QString entry = QString("%1 '%2' (%3)").arg(what, name, why);
+		if (!names.contains(entry))
+			names << entry;
+	}
+}
+
+/// The names of the NeL data of a converted glTF that become file names in the export (as mesh_export takes them).
+void checkConvertedNames(const NLGLTF::CJsonValue &root, QStringList &names)
+{
+	const NLGLTF::CJsonValue *nodes = root.get("nodes");
+	for (size_t i = 0; nodes && nodes->isArray() && i < nodes->size(); ++i)
+	{
+		const NLGLTF::CJsonValue *node = nodes->at(i);
+		const NLGLTF::CJsonValue *extras = node ? node->get("extras") : nullptr;
+		if (!extras || !extras->isObject() || !extras->getBool("nel_shape", false))
+			continue;
+		const QString name = QString::fromUtf8(node->getString("name", std::string()).c_str());
+		const NLGLTF::CJsonValue *shapeName = extras->get("nel_shape_name");
+		const QString shape = shapeName ? QString::fromUtf8(extras->getString("nel_shape_name", std::string()).c_str()) : asciiLower(name);
+		checkName(shape == asciiLower(name) ? QString("the object") : QString("the shape name of the object '%1':").arg(name), shape, shape + ".shape", names);
+	}
+	const NLGLTF::CJsonValue *asset = root.get("asset");
+	const NLGLTF::CJsonValue *extras = asset ? asset->get("extras") : nullptr;
+	if (!extras || !extras->isObject())
+		return;
+	// clang-format off
+	static const struct { const char *Key; const char *Ext; const char *What; bool List; } s_Entries[] = {
+		{ "nel_igs", ".ig", "the instance group", true },
+		{ "nel_vegets", ".veget", "the vegetable", true },
+		{ "nel_clods", ".clod", "the character LOD", true },
+		{ "nel_cmbs", ".cmb", "the collision mesh", true },
+		{ "nel_anim", ".anim", "the animation", false },
+		{ "nel_swt", ".swt", "the skeleton weight template", false },
+		{ "nel_pacs_prim", ".pacs_prim", "the PACS primitives", false },
+		{ "nel_skel", ".skel", "the skeleton", false },
+		{ "nel_lmscene", ".lmscene", "the lightmap setup", false },
+	};
+	// clang-format on
+	for (const auto &e : s_Entries)
+	{
+		const NLGLTF::CJsonValue *value = extras->get(e.Key);
+		if (!value)
+			continue;
+		const size_t count = e.List ? (value->isArray() ? value->size() : 0) : 1;
+		for (size_t i = 0; i < count; ++i)
+		{
+			const NLGLTF::CJsonValue *entry = e.List ? value->at(i) : value;
+			if (!entry || !entry->isObject())
+				continue;
+			const QString name = QString::fromUtf8(entry->getString("name", std::string()).c_str());
+			checkName(e.What, name, name + e.Ext, names);
+		}
+	}
+	// the zones carry the folder of their kind in their names
+	const NLGLTF::CJsonValue *zones = extras->get("nel_zones");
+	for (size_t i = 0; zones && zones->isArray() && i < zones->size(); ++i)
+	{
+		const NLGLTF::CJsonValue *entry = zones->at(i);
+		if (!entry || !entry->isObject())
+			continue;
+		const QString name = QString::fromUtf8(entry->getString("name", std::string()).c_str());
+		const int slash = name.indexOf('/');
+		const QString folder = slash < 0 ? QString() : name.left(slash);
+		const QString file = slash < 0 ? name : name.mid(slash + 1);
+		const QString ext = QFileInfo(file).suffix().toLower();
+		if ((folder == "zones" && ext == "zone") || (folder == "zoneligos" && ext == "ligozone"))
+			checkName("the zone", name, file, names);
+		else if (!names.contains(QString("the zone '%1' (it is neither zones/<name>.zone nor zoneligos/<name>.ligozone)").arg(name)))
+			names << QString("the zone '%1' (it is neither zones/<name>.zone nor zoneligos/<name>.ligozone)").arg(name);
+	}
+}
+
+bool parseSwitch(const QString &value, bool &out)
+{
+	if (value == "true" || value == "True" || value == "1")
+		out = true;
+	else if (value == "false" || value == "False" || value == "0")
+		out = false;
+	else
+		return false;
+	return true;
+}
+
+} // namespace
+
+QString exportFolderOf(const QString &kind)
+{
+	return kind;
+}
+
+bool usableExportName(const QString &name, QString &why)
+{
+	std::string reason;
+	if (NLMISC::CFile::isUsableFileName(name.toUtf8().constData(), &reason))
+		return true;
+	why = QString::fromUtf8(reason.c_str());
+	return false;
+}
+
+bool exportContentOf(const CDocument &document, SExportContent &content, QString &error)
+{
+	content = SExportContent();
+	if (!document.isLoaded())
+	{
+		error = "The scene is not loaded.";
+		return false;
+	}
+	const CSession *session = document.session();
+	if (!session || !session->initialised())
+	{
+		error = "The scene is in no project: the export tools need its graphics folder.";
+		return false;
+	}
+	content.File = document.path();
+	content.Kind = document.kind();
+	content.Root = session->root();
+	content.Graphics = session->graphics();
+	content.TextureFolders = session->textureFolders();
+	if (content.Kind == DocumentAssimp)
+	{
+		// a glTF of the .max converter takes the exact route of mesh_export (a .gltf only)
+		if (QFileInfo(content.File).suffix().compare("gltf", Qt::CaseInsensitive) == 0)
+		{
+			std::string bytes, json, err;
+			NLGLTF::CJsonValue root;
+			if (readFileBytes(content.File.toUtf8().constData(), bytes) && NLGLTF::gltfJsonText(bytes, json, err) && root.parse(json, &err))
+			{
+				const NLGLTF::CJsonValue *asset = root.get("asset");
+				const NLGLTF::CJsonValue *extras = asset ? asset->get("extras") : nullptr;
+				content.ConverterGltf = extras && extras->isObject() && extras->get("nel_source");
+				const NLGLTF::CJsonValue *scene = content.ConverterGltf ? extras->get("nel_lmscene") : nullptr;
+				content.LightmapScene = scene && scene->isObject();
+				if (content.LightmapScene)
+					content.LightmapSceneName = QString::fromUtf8(scene->getString("name", std::string()).c_str());
+				if (content.ConverterGltf)
+					checkConvertedNames(root, content.UnusableNames);
+			}
+		}
+		// a node that gives no shape makes mesh_export refuse the model (a converted glTF takes another route)
+		if (!content.ConverterGltf)
+		{
+			for (TSceneNodeId id : document.sceneNodeIds())
+			{
+				const SSceneNode *n = document.sceneNode(id);
+				if (n && !n->Problem.isEmpty() && !content.NodeProblems.contains(n->Problem))
+					content.NodeProblems << n->Problem;
+			}
+		}
+		return true;
+	}
+	// the names of the files the tools write after the scene's objects and instance groups (the instance groups of a ligo
+	// brick in lower case)
+	const bool ligo = isLigoFile(content.File);
+	for (TSceneNodeId id : document.sceneNodeIds())
+	{
+		const SSceneNode *n = document.sceneNode(id);
+		if (!n)
+			continue;
+		if (n->Export & ExportShape)
+			checkName("the object", n->Name, asciiLower(n->Name) + ".shape", content.UnusableNames);
+		if ((n->Export & ExportInstanceGroup) && !n->InstanceGroup.isEmpty())
+		{
+			const QString ig = ligo ? asciiLower(n->InstanceGroup) : n->InstanceGroup;
+			checkName("the instance group", ig, ig + ".ig", content.UnusableNames);
+		}
+		if (n->Name.compare("Bip01", Qt::CaseInsensitive) == 0)
+		{
+			content.Bip01 = true;
+			content.Bip01AtTop = content.Bip01AtTop || n->Parent == NoSceneNode;
+		}
+		content.Collision = content.Collision || (n->Export & ExportCollision) != 0;
+		content.Pacs = content.Pacs || (n->Export & ExportPacs) != 0;
+		content.InstanceGroup = content.InstanceGroup || (n->Export & ExportInstanceGroup) != 0;
+		// a zone the export writes, as the document read the zones with the zone exporter's library (the Scene panel says
+		// what it makes of each patch)
+		content.Patch = content.Patch || (n->Export & ExportZone) != 0;
+		content.PatchNodes = content.PatchNodes || n->Kind == SceneNodePatch;
+	}
+	return true;
+}
+
+void parseShapeOptions(const QByteArray &bytes, const QString &file, SShapeOptions &options)
+{
+	// the reader of the build workspace, within its bounds: a plain literal is taken, nothing else is guessed
+	SWorkspaceProcess process;
+	QString error;
+	if (!parseWorkspaceProcess(bytes, process, error))
+		options.Notes << QString("'%1' is not read to its end (%2): the shape options it sets after that are not known.").arg(native(file), error);
+	// each option and where it goes: a switch, a whole number, a number kept as written
+	const struct
+	{
+		const char *Name;
+		bool *Switch;
+		int *Whole;
+		QString *Written;
+	} s_Options[] = {
+		{ "ShapeExportOptExportLighting", &options.ExportLighting, nullptr, nullptr },
+		{ "ShapeExportOptShadow", &options.Shadow, nullptr, nullptr },
+		{ "ShapeExportOptLightmapLog", &options.LightmapLog, nullptr, nullptr },
+		{ "ShapeExportOptLightingLimit", nullptr, &options.LightingLimit, nullptr },
+		{ "ShapeExportOptOversampling", nullptr, &options.Oversampling, nullptr },
+		{ "ShapeExportOptLumelSize", nullptr, nullptr, &options.LumelSize },
+	};
+	for (const auto &o : s_Options)
+	{
+		const std::map<QString, SWorkspaceValue>::const_iterator it = process.Values.find(o.Name);
+		if (it == process.Values.end())
+			continue;
+		const SWorkspaceValue &v = it->second;
+		const bool literal = v.Kind == SWorkspaceValue::String || v.Kind == SWorkspaceValue::Number;
+		bool ok = literal;
+		if (ok && o.Switch)
+		{
+			ok = parseSwitch(v.Text, *o.Switch);
+		}
+		else if (ok && o.Whole)
+		{
+			const int value = v.Text.toInt(&ok);
+			if (ok)
+				*o.Whole = value;
+		}
+		else if (ok && o.Written)
+		{
+			v.Text.toFloat(&ok);
+			if (ok)
+				*o.Written = v.Text;
+		}
+		if (!ok)
+			options.Notes << QString("Line %1 of '%2' gives %3 what the editor does not read (%4): the export uses the tools' default for it.")
+			                     .arg(v.Line)
+			                     .arg(native(file), QLatin1String(o.Name), literal ? QString("'%1'").arg(v.Text) : v.Reason);
+	}
+}
+
+SShapeOptions shapeOptionsFor(const QString &file, const QString &root, const QString &graphics)
+{
+	SShapeOptions options;
+	const QString folder = QFileInfo(file).absolutePath();
+	const QString relative = QDir(graphics).relativeFilePath(folder);
+	const QString defaults = "the default lightmap options are used (shadows, lumels of 0.25 m, no oversampling, lighting limit 0, no log)";
+	if (root.isEmpty())
+	{
+		options.Notes << QString("The project has no root folder, so no build workspace: %1.").arg(defaults);
+		return options;
+	}
+	const SWorkspace workspace = readWorkspace(workspaceFolderOfRoot(root));
+	if (!workspace.Exists)
+	{
+		options.Notes << QString("The project has no build workspace ('%1'): %2.").arg(native(workspace.Folder), defaults);
+		return options;
+	}
+	QStringList projects;
+	const SWorkspaceProject *first = nullptr;
+	for (const SWorkspaceProject &p : workspace.Projects)
+	{
+		for (const SWorkspaceEntry &e : p.Entries)
+		{
+			if (e.List == WorkspaceShape && pathKey(e.Folder) == pathKey(relative))
+			{
+				if (!first)
+					first = &p;
+				else if (!projects.contains(p.Name))
+					projects << p.Name;
+				break;
+			}
+		}
+	}
+	if (!first)
+	{
+		options.Notes << QString("No project of the build workspace exports the folder '%1' (ShapeSourceDirectories): %2.").arg(relative, defaults);
+		return options;
+	}
+	options.Project = first->Name;
+	options.File = QFileInfo(first->File).absolutePath() + "/process.py";
+	QFile process(options.File);
+	if (!process.open(QIODevice::ReadOnly))
+	{
+		options.Notes << QString("The project '%1' exports the folder, but its '%2' cannot be read: %3.").arg(first->Name, native(options.File), defaults);
+		options.Project.clear();
+		options.File.clear();
+		return options;
+	}
+	// one byte past the reader's bound, which it then refuses with the reason
+	parseShapeOptions(process.read(WorkspaceFileBytes + 1), options.File, options);
+	if (!projects.isEmpty())
+		options.Notes << QString("The projects %1 export the folder too: the options of '%2' are used.").arg(projects.join(", "), first->Name);
+	return options;
+}
+
+QStringList lightmapperArguments(const SShapeOptions &options)
+{
+	QStringList a;
+	if (options.LumelSize.toFloat() != 0.25f)
+		a << "--lumel-size" << options.LumelSize;
+	if (options.Oversampling != 1)
+		a << "--oversampling" << QString::number(options.Oversampling);
+	if (!options.Shadow)
+		a << "--no-shadow";
+	if (options.LightingLimit != 0)
+		a << "--lighting-limit" << QString::number(options.LightingLimit);
+	if (options.LightmapLog)
+		a << "--lightmap-log";
+	return a;
+}
+
+bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan &plan, QString &error)
+{
+	plan = SExportPlan();
+	plan.Lightmaps = lightmaps;
+	const QFileInfo info(content.File);
+	const QString stem = info.completeBaseName();
+	const QString lowerStem = QString::fromUtf8(NLMISC::toLowerAscii(std::string(stem.toUtf8().constData())).c_str());
+	const QString textures = "The shapes name their textures by file name and the export does not copy them: to look at the shapes in a NeL viewer, "
+	                         "give it the project's texture folders (DatabaseTextureSearchPaths of graphics/nel.cfg)";
+	// the names the tools would name files after: one that cannot name its file is never handed to them
+	if (!content.UnusableNames.isEmpty())
+	{
+		error = QString("%1 is not exported: the names of %2 cannot name %3: %4. %5")
+		            .arg(info.fileName(), content.UnusableNames.size() == 1 ? QString("this part") : QString("these parts"),
+		                content.UnusableNames.size() == 1 ? QString("its file") : QString("their files"), content.UnusableNames.join("; "),
+		                content.Kind == DocumentMax ? QString("Rename them in 3ds Max, save, then export again.")
+		                                            : QString("Rename them in 3ds Max, then save the .max file as glTF again."));
+		return false;
+	}
+	if (!content.NodeProblems.isEmpty())
+	{
+		error = QString("%1 is not exported: %2").arg(info.fileName(), content.NodeProblems.join(" "));
+		return false;
+	}
+	if (content.Kind == DocumentAssimp)
+	{
+		if (lightmaps && !content.LightmapScene)
+		{
+			error = content.ConverterGltf ? QString("Nothing in this glTF takes lightmaps: use Export Scene.")
+			                              : QString("This model has no lightmap setup (which surfaces take lightmaps, their UV channel, the lights): use Export Scene, "
+			                                        "or export its .max file with its lightmaps.");
+			return false;
+		}
+		if (lightmaps)
+			plan.Options = shapeOptionsFor(content.File, content.Root, content.Graphics);
+		SToolStep mesh;
+		mesh.Id = "mesh";
+		mesh.Title = "Shapes";
+		mesh.Tool = "mesh_export";
+		if (!content.ConverterGltf)
+		{
+			// as the shape process runs it; its logs stay in the staging folder, error.log read into the messages
+			mesh.Arguments << "-d" << "{stage:out}" << "{source}";
+			mesh.Outputs.push_back(output("out", "shape", QStringList() << "shape"));
+			mesh.Outputs.push_back(output("out", "skel", QStringList() << "skel"));
+			mesh.Log = "out/error.log";
+			plan.Kinds.push_back(kind("shape", "Shapes", true, "One shape per object with meshes, named after it."));
+			plan.Kinds.push_back(kind("skel", "Skeleton", true, "The skeleton of the bones of the model, when it has one."));
+		}
+		else
+		{
+			// the exact route writes every process's files: each kind into its folder
+			mesh.Arguments << "-d" << "{stage:out}" << "--coarse-dst" << "{stage:coarse}" << "--ig-dst" << "{stage:ig}" << "--anim-dst" << "{stage:anim}"
+			               << "--zone-dst" << "{stage:zone}" << "{source}";
+			const char *kinds[][3] = { { "shape", "shape", "Shapes" }, { "veget", "veget", "Vegetables" }, { "clod", "clod", "Character LODs" },
+				{ "cmb", "cmb", "Collision meshes" }, { "swt", "swt", "Skeleton weight template" }, { "pacs_prim", "pacs_prim", "PACS primitives" },
+				{ "skel", "skel", "Skeleton" } };
+			for (const auto &k : kinds)
+			{
+				mesh.Outputs.push_back(output("out", k[0], QStringList() << k[1]));
+				plan.Kinds.push_back(kind(k[0], k[2], true, "From the glTF."));
+			}
+			mesh.Outputs.push_back(output("coarse", "shape_coarse", QStringList() << "shape"));
+			mesh.Outputs.push_back(output("ig", "ig", QStringList() << "ig"));
+			mesh.Outputs.push_back(output("anim", "anim", QStringList() << "anim"));
+			mesh.Outputs.push_back(output("zone/zones", "zone", QStringList() << "zone"));
+			mesh.Outputs.push_back(output("zone/zoneligos", "zoneligo", QStringList() << "ligozone"));
+			mesh.Outputs.push_back(output("out", QString(), QStringList() << "lmscene"));
+			plan.Kinds.push_back(kind("shape_coarse", "Shapes with a coarse mesh", true, "From the glTF."));
+			plan.Kinds.push_back(kind("ig", "Instance groups", true, "From the glTF."));
+			plan.Kinds.push_back(kind("anim", "Animation", true, "From the glTF."));
+			plan.Kinds.push_back(kind("zone", "Zones", true, "From the glTF."));
+			plan.Kinds.push_back(kind("zoneligo", "Ligo zones", true, "From the glTF."));
+			plan.Kinds.push_back(kind("shape_anim", "Default animations of the objects", false,
+			    "A glTF saved from a .max file does not hold the default animations of its objects: export the .max file for them."));
+		}
+		mesh.KeepOnFailure = content.ConverterGltf;
+		plan.Steps.push_back(mesh);
+		if (lightmaps)
+		{
+			SToolStep lm;
+			lm.Id = "lightmap";
+			lm.Title = "Lightmaps";
+			lm.Tool = "shape_lightmapper";
+			lm.After = 0;
+			lm.Arguments << lightmapperArguments(plan.Options) << "--lightmaps" << "{stage:lightmap}" << "--coarse-out" << "{stage:shape_coarse}";
+			for (const QString &f : content.TextureFolders)
+				lm.Arguments << "--texture-path" << native(f);
+			lm.Arguments << "--texture-path" << native(info.absolutePath());
+			const QString scene = QString("{stage-of:0:out}/%1.lmscene").arg(content.LightmapSceneName);
+			lm.Arguments << scene << "{stage:shape}";
+			lm.Requires = scene;
+			lm.RequiresMissing = "The lightmap setup of this glTF could not be read: save the .max file as glTF again.";
+			lm.KeepOnFailure = true;
+			lm.LightmapFiles = true;
+			lm.Outputs.push_back(output("shape", "shape"));
+			lm.Outputs.push_back(output("shape_coarse", "shape_coarse"));
+			lm.Outputs.push_back(output("lightmap", "lightmap"));
+			plan.Steps.push_back(lm);
+			plan.Kinds.push_back(kind("lightmap", "Lightmaps", true, "The lightmaps of the objects that take them; their lightmapped shapes replace the plain ones."));
+			plan.Notes << textures + " and the folder 'lightmap'.";
+		}
+		else
+		{
+			plan.Notes << textures + ".";
+		}
+		plan.Notes << plan.Options.Notes;
+		return true;
+	}
+
+	// A .max file: every tool reads the same copy of it
+	plan.Snapshot = true;
+	plan.Options = shapeOptionsFor(content.File, content.Root, content.Graphics);
+	const bool ligo = isLigoFile(content.File);
+	const QString db = native(content.Graphics);
+
+	// 0. The shapes, the coarse ones and the default animations; the lightmap scene for the lightmaps
+	SToolStep shape;
+	shape.Id = "shape";
+	shape.Title = "Shapes";
+	shape.Tool = "pipeline_max_export_shape";
+	shape.Arguments << "--db" << db << "--coarse-out" << "{stage:shape_coarse}" << "--anim-out" << "{stage:shape_anim}";
+	const bool lighting = plan.Options.ExportLighting;
+	if (lightmaps && lighting)
+		shape.Arguments << "--lm-scene" << "{stage:lm}";
+	if (!lighting)
+		shape.Arguments << "--no-lighting";
+	shape.Arguments << "{source}" << "{stage:shape}";
+	shape.Outputs.push_back(output("shape", "shape", QStringList() << "shape"));
+	shape.Outputs.push_back(output("shape_coarse", "shape_coarse", QStringList() << "shape"));
+	shape.Outputs.push_back(output("shape_anim", "shape_anim", QStringList() << "anim"));
+	shape.Outputs.push_back(output("lm", QString()));
+	plan.Steps.push_back(shape);
+	plan.Kinds.push_back(kind("shape", "Shapes", true, "One shape per exported object, named after it in lower case."));
+	plan.Kinds.push_back(kind("shape_coarse", "Shapes with a coarse mesh", true, "The shapes of the objects whose LODs hold a coarse mesh."));
+	plan.Kinds.push_back(kind("shape_anim", "Default animations of the objects", true, "The objects flagged for automatic animation, one .anim each."));
+
+	// 1. The lightmaps, with the project's options
+	if (lightmaps)
+	{
+		if (!lighting)
+		{
+			plan.Kinds.push_back(kind("lightmap", "Lightmaps", false, QString("The project '%1' exports this file without lighting, so it has no lightmaps.").arg(plan.Options.Project)));
+		}
+		else
+		{
+			SToolStep lm;
+			lm.Id = "lightmap";
+			lm.Title = "Lightmaps";
+			lm.Tool = "shape_lightmapper";
+			lm.After = 0;
+			lm.Arguments << lightmapperArguments(plan.Options) << "--lightmaps" << "{stage:lightmap}" << "--coarse-out" << "{stage:shape_coarse}";
+			for (const QString &f : content.TextureFolders)
+				lm.Arguments << "--texture-path" << native(f);
+			lm.Arguments << "--texture-path" << native(info.absolutePath());
+			const QString scene = QString("{stage-of:0:lm}/%1.lmscene").arg(lowerStem);
+			lm.Arguments << scene << "{stage:shape}";
+			lm.Requires = scene;
+			lm.RequiresMissing = "No exported object has a LightMap material (skinned objects never take lightmaps).";
+			lm.KeepOnFailure = true;
+			lm.LightmapFiles = true;
+			lm.Outputs.push_back(output("shape", "shape"));
+			lm.Outputs.push_back(output("shape_coarse", "shape_coarse"));
+			lm.Outputs.push_back(output("lightmap", "lightmap"));
+			plan.Steps.push_back(lm);
+			plan.Kinds.push_back(kind("lightmap", "Lightmaps", true, "The lightmaps of the objects with LightMap materials; their lightmapped shapes replace the plain ones."));
+		}
+	}
+
+	// 2. The skeleton: the tool takes the node Bip01 at the top of the scene
+	if (content.Bip01AtTop)
+	{
+		SToolStep skel;
+		skel.Id = "skel";
+		skel.Title = "Skeleton";
+		skel.Tool = "pipeline_max_export_skel";
+		skel.Arguments << "{source}" << QString("{stage:skel}/%1.skel").arg(stem);
+		skel.NothingCode = 2;
+		skel.NothingLine = "Bip01 not found";
+		skel.Outputs.push_back(output("skel", "skel"));
+		plan.Steps.push_back(skel);
+		plan.Kinds.push_back(kind("skel", "Skeleton", true, "The skeleton of the node Bip01 and the bones below it."));
+	}
+	else
+	{
+		plan.Kinds.push_back(kind("skel", "Skeleton", false,
+		    content.Bip01 ? QString("Bip01 is not at the top of the scene, and only a Bip01 there is exported as a skeleton.") : QString("The scene has no Bip01.")));
+	}
+
+	// 3. The animation of the file: Bip01 and the nodes flagged to export theirs (the tool tells)
+	{
+		SToolStep anim;
+		anim.Id = "anim";
+		anim.Title = "Animation";
+		anim.Tool = "pipeline_max_export_anim";
+		anim.Arguments << "{source}" << QString("{stage:anim}/%1.anim").arg(stem);
+		anim.NothingCode = 3;
+		anim.NothingLine = "no node animated to export";
+		anim.Outputs.push_back(output("anim", "anim"));
+		plan.Steps.push_back(anim);
+		plan.Kinds.push_back(kind("anim", "Animation", true, "The animation of Bip01 and of the objects flagged to export their animation, when the scene has them."));
+	}
+
+	// 4. The skeleton weight template (the tool tells)
+	{
+		SToolStep swt;
+		swt.Id = "swt";
+		swt.Title = "Skeleton weight template";
+		swt.Tool = "pipeline_max_export_swt";
+		swt.Arguments << "{source}" << QString("{stage:swt}/%1.swt").arg(stem);
+		swt.NothingCode = 3;
+		swt.NothingLine = "no node flagged for swt export";
+		swt.Outputs.push_back(output("swt", "swt"));
+		plan.Steps.push_back(swt);
+		plan.Kinds.push_back(kind("swt", "Skeleton weight template", true, "The visible objects flagged for the skeleton weight template, when the scene has them."));
+	}
+
+	// 5, 6. The character LODs and the vegetables (the tools tell)
+	{
+		SToolStep clod;
+		clod.Id = "clod";
+		clod.Title = "Character LODs";
+		clod.Tool = "pipeline_max_export_clod";
+		clod.Arguments << "--db" << db << "{source}" << "{stage:clod}";
+		clod.Outputs.push_back(output("clod", "clod"));
+		plan.Steps.push_back(clod);
+		plan.Kinds.push_back(kind("clod", "Character LODs", true, "The objects at the top of the scene flagged as character LODs, when the scene has them."));
+		SToolStep veget;
+		veget.Id = "veget";
+		veget.Title = "Vegetables";
+		veget.Tool = "pipeline_max_export_veget";
+		veget.Arguments << "--db" << db << "{source}" << "{stage:veget}";
+		veget.Outputs.push_back(output("veget", "veget"));
+		plan.Steps.push_back(veget);
+		plan.Kinds.push_back(kind("veget", "Vegetables", true, "The objects at the top of the scene flagged as vegetables, when the scene has them."));
+	}
+
+	// 7. The instance groups: of a ligo brick by its protocol, else of the nodes that name one
+	const QStringList ps = particleFolders(content.Graphics);
+	QStringList psArguments;
+	for (const QString &f : ps)
+		psArguments << "--ps-path" << native(f);
+	if (ligo || content.InstanceGroup)
+	{
+		SToolStep ig;
+		ig.Id = "ig";
+		ig.Title = "Instance groups";
+		ig.Tool = "pipeline_max_export_ig";
+		ig.Arguments << "--db" << db << psArguments;
+		if (ligo)
+			ig.Arguments << "--ligo" << "{stage:ig}" << "{source}";
+		else
+		{
+			ig.Arguments << "{source}" << "{stage:ig}";
+			ig.NothingCode = 3;
+			ig.NothingLine = "nothing exported";
+		}
+		ig.Outputs.push_back(output("ig", "ig"));
+		plan.Steps.push_back(ig);
+		plan.Kinds.push_back(kind("ig", "Instance groups", true,
+		    ligo ? QString("The instance groups of the ligo brick.") : QString("One per instance group of the scene's objects.")));
+	}
+	else
+	{
+		plan.Kinds.push_back(kind("ig", "Instance groups", false, "No object of the scene is in an instance group."));
+	}
+
+	// 8. The collision meshes
+	if (ligo || content.Collision)
+	{
+		SToolStep cmb;
+		cmb.Id = "cmb";
+		cmb.Title = "Collision meshes";
+		cmb.Tool = "pipeline_max_export_cmb";
+		if (ligo)
+			cmb.Arguments << "--ligo";
+		cmb.Arguments << "--db" << db << "{source}" << "{stage:cmb}";
+		cmb.NothingCode = 3;
+		cmb.NothingLine = "no collision geometry";
+		cmb.Outputs.push_back(output("cmb", "cmb"));
+		plan.Steps.push_back(cmb);
+		plan.Kinds.push_back(kind("cmb", "Collision meshes", true, "One per instance group of the objects flagged for collision."));
+	}
+	else
+	{
+		plan.Kinds.push_back(kind("cmb", "Collision meshes", false, "No object of the scene is flagged for collision."));
+	}
+
+	// 9. The PACS primitives
+	if (content.Pacs)
+	{
+		SToolStep pacs;
+		pacs.Id = "pacs_prim";
+		pacs.Title = "PACS primitives";
+		pacs.Tool = "pipeline_max_export_pacs_prim";
+		pacs.Arguments << "{source}" << QString("{stage:pacs_prim}/%1.pacs_prim").arg(stem);
+		pacs.NothingCode = 3;
+		pacs.NothingLine = "no PACS primitives";
+		pacs.Outputs.push_back(output("pacs_prim", "pacs_prim"));
+		plan.Steps.push_back(pacs);
+		plan.Kinds.push_back(kind("pacs_prim", "PACS primitives", true, "The PACS boxes and cylinders of the scene, in one file."));
+	}
+	else
+	{
+		plan.Kinds.push_back(kind("pacs_prim", "PACS primitives", false, "The scene has no PACS box or cylinder."));
+	}
+
+	// 10. The zone: a ligo brick, else a zone of the zone process
+	if (content.Patch)
+	{
+		SToolStep zone;
+		zone.Id = "zone";
+		zone.Title = "Zones";
+		zone.Tool = "pipeline_max_export_zone";
+		if (ligo)
+		{
+			// the tile bank of the ecosystem, for the bricks with symmetry or rotation (the one the view draws the zones with)
+			QString problem;
+			const QString bank = ligoTileBank(content, &problem);
+			zone.Arguments << "--ligo" << "{stage:ligo}";
+			if (!bank.isEmpty())
+			{
+				zone.Arguments << "--bank" << native(bank);
+				plan.Notes << QString("The zone uses the tile bank '%1'.").arg(QDir(content.Graphics).relativeFilePath(bank));
+			}
+			else
+			{
+				plan.Notes << QString("No tile bank for this brick, so a brick with symmetry or rotation is not exported: %1").arg(problem);
+			}
+			zone.Arguments << "{source}";
+			zone.Outputs.push_back(output("ligo/zones", "zone", QStringList() << "zone"));
+			zone.Outputs.push_back(output("ligo/zoneligos", "zoneligo", QStringList() << "ligozone"));
+			plan.Kinds.push_back(kind("zone", "Zones", true, "The zone of the ligo brick."));
+			plan.Kinds.push_back(kind("zoneligo", "Ligo zones", true, "The ligo description of the brick."));
+		}
+		else
+		{
+			zone.Arguments << "--zone" << QString("{stage:zone}/%1.zone").arg(stem) << "{source}";
+			zone.NothingCode = 2;
+			zone.NothingLine = "no zone found";
+			zone.Outputs.push_back(output("zone", "zone", QStringList() << "zone"));
+			plan.Kinds.push_back(kind("zone", "Zones", true, "The zone of the first patch mesh of the scene."));
+			plan.Kinds.push_back(kind("zoneligo", "Ligo zones", false, "The file name is not one of a ligo brick (zonematerial-, zonetransition-, zonespecial-)."));
+		}
+		plan.Steps.push_back(zone);
+	}
+	else
+	{
+		const QString why = content.PatchNodes ? QString("No patch of the scene gives a zone: the Scene panel says why for each one.") : QString("The scene has no patch mesh.");
+		plan.Kinds.push_back(kind("zone", "Zones", false, why));
+		plan.Kinds.push_back(kind("zoneligo", "Ligo zones", false, why));
+	}
+
+	if (lightmaps && lighting)
+		plan.Notes << textures + " and the folder 'lightmap'.";
+	else
+		plan.Notes << textures + "."
+		           << (lightmaps ? QString() : QString("The shapes with LightMap materials are written without their lightmaps: Export Scene and Lightmaps calculates them."));
+	plan.Notes.removeAll(QString());
+	plan.Notes << plan.Options.Notes;
+	return true;
+}
+
+QString exportResultText(const QString &source, const SExportPlan &plan, const SToolJobResult &result, const QString &folder, const QStringList &leftovers)
+{
+	QStringList lines;
+	const QString name = QFileInfo(source).fileName();
+	const int failed = result.failedCount();
+	const double seconds = (double)result.Milliseconds / 1000.0;
+	if (result.Cancelled)
+		lines << QString("The export of %1 was cancelled: nothing was written into '%2'.").arg(name, native(folder));
+	else if (!result.Error.isEmpty())
+		lines << QString("%1 was not exported: %2").arg(name, result.Error);
+	else
+		lines << QString("%1 exported into '%2' in %3 s: %4 %5 written%6.")
+		             .arg(name, native(folder), QString::number(seconds, 'f', 1), QString::number(result.Files.size()),
+		                 result.Files.size() == 1 ? QString("file") : QString("files"),
+		                 failed ? QString(", %1 of its %2 steps failed").arg(failed).arg(result.Steps.size()) : QString());
+	lines << QString();
+	const int maxListed = 40;
+	const auto count = [](int n, const char *one, const char *many) { return QString("%1 %2").arg(n).arg(n == 1 ? one : many); };
+	for (size_t i = 0; i < plan.Steps.size() && i < result.Steps.size(); ++i)
+	{
+		const SToolStep &step = plan.Steps[i];
+		const SStepResult &r = result.Steps[i];
+		QString head = QString("%1: ").arg(step.Title);
+		switch (r.Status)
+		{
+		case SStepResult::Written:
+			if (!r.NotMoved.isEmpty())
+				head += QString("%1, %2 not put in place (below).").arg(count(r.Files.size(), "file", "files")).arg(r.NotMoved.size());
+			else
+				head += r.Files.isEmpty() ? QString("its files were replaced by a later step.") : count(r.Files.size(), "file.", "files.");
+			if (!r.Errors.isEmpty())
+				head += QString(" The tool reported %1 (below): what they name is not written.").arg(count(r.Errors.size(), "error", "errors"));
+			break;
+		case SStepResult::Nothing:
+			head += r.Error.isEmpty() ? QString("nothing of this kind in the file.") : QString("nothing of this kind in the file (%1).").arg(r.Error);
+			break;
+		case SStepResult::Failed:
+			head += r.Partial ? QString("failed for some objects, %1 written: %2").arg(count(r.Files.size(), "file", "files"), r.Error)
+			                  : QString("failed, nothing of it was written: %1").arg(r.Error);
+			break;
+		case SStepResult::Cancelled:
+			head += "cancelled.";
+			break;
+		default:
+			head += r.Error.isEmpty() ? QString("not run.") : QString("not run: %1").arg(r.Error);
+			break;
+		}
+		// what the step left undone (the objects with LODs, which the lightmapper does not calculate)
+		if (!r.Undone.isEmpty() && step.LightmapFiles)
+			head += QString(" %1 left without lightmaps: the lightmapper does not calculate objects with LODs, so their shapes stay without "
+			                "lightmaps.")
+			            .arg(r.Undone.size() == 1 ? QString("1 object with LODs is") : QString("%1 objects with LODs are").arg(r.Undone.size()));
+		else if (!r.Undone.isEmpty())
+			head += QString(" %1 (below).").arg(count(r.Undone.size(), "thing was left undone", "things were left undone"));
+		lines << head;
+		for (int f = 0; f < r.Files.size() && f < maxListed; ++f)
+			lines << "    " + r.Files[f];
+		if (r.Files.size() > maxListed)
+			lines << QString("    and %1 more").arg(r.Files.size() - maxListed);
+		const QStringList problems = r.Errors + r.Undone;
+		for (int e = 0; e < problems.size() && e < maxListed; ++e)
+			lines << "    " + problems[e];
+		if (problems.size() > maxListed)
+			lines << QString("    and %1 more (the log of the editor has them all)").arg(problems.size() - maxListed);
+	}
+	QStringList skipped;
+	for (const SExportKind &k : plan.Kinds)
+	{
+		if (!k.Runs)
+			skipped << QString("    %1: %2").arg(k.Title, k.Reason);
+	}
+	if (!skipped.isEmpty())
+		lines << QString() << "Not exported for this file:" << skipped;
+	QStringList warnings;
+	for (const SStepResult &r : result.Steps)
+	{
+		for (const QString &w : r.Warnings)
+			warnings << "    " + w;
+	}
+	if (!warnings.isEmpty())
+	{
+		lines << QString() << QString("What the tools said (%1):").arg(warnings.size());
+		lines << warnings.mid(0, 200);
+		if (warnings.size() > 200)
+			lines << QString("    and %1 more (the log of the editor has them all)").arg(warnings.size() - 200);
+	}
+	if (!result.NotMoved.isEmpty())
+		lines << QString() << "Not written:" << result.NotMoved;
+	if (!result.Removed.isEmpty())
+		lines << QString() << "Older lightmaps of these objects, removed:" << result.Removed;
+	if (!result.NotRemoved.isEmpty())
+		lines << QString() << "Older lightmaps of these objects, not removed:" << result.NotRemoved;
+	if (!plan.Notes.isEmpty())
+		lines << QString() << plan.Notes;
+	if (!leftovers.isEmpty())
+	{
+		lines << QString() << "Folders left in it by an export that did not finish (they hold no output: remove them):";
+		for (const QString &l : leftovers)
+			lines << "    " + QFileInfo(l).fileName();
+	}
+	return lines.join('\n');
+}
+
+QString ligoTileBank(const SExportContent &content, QString *problem)
+{
+#ifdef NL_MTLED_WITH_MAX
+	// the bank the document draws the zones with (doc/landscape.h)
+	const SZoneBankPlace place = findZoneBank(QDir::cleanPath(content.Graphics), QDir::cleanPath(QDir::fromNativeSeparators(content.File)));
+	if (problem)
+		*problem = place.Problem;
+	return place.Path;
+#else
+	if (problem)
+		*problem = "this build of the editor reads no .max files.";
+	return QString();
+#endif
+}
+
+std::vector<SToolStep> gltfConverterSteps(const SExportContent &content)
+{
+	SToolStep convert;
+	convert.Id = "gltf";
+	convert.Title = "glTF";
+	convert.Tool = "pipeline_max_export_gltf";
+	// what the export plan gives the tools for the same file: the particle systems for the instance groups, the
+	// ecosystem's tile bank of a ligo brick, no lighting where the project says so
+	convert.Arguments << "--db" << native(content.Graphics);
+	for (const QString &f : particleFolders(content.Graphics))
+		convert.Arguments << "--ps-path" << native(f);
+	if (isLigoFile(content.File))
+	{
+		const QString bank = ligoTileBank(content);
+		if (!bank.isEmpty())
+			convert.Arguments << "--zone-bank" << native(bank);
+	}
+	if (!shapeOptionsFor(content.File, content.Root, content.Graphics).ExportLighting)
+		convert.Arguments << "--no-lighting";
+	convert.Arguments << "{source}" << "{stage:gltf}";
+	SStepOutput o;
+	o.Staged = "gltf";
+	o.Keep = false;
+	convert.Outputs.push_back(o);
+	return std::vector<SToolStep>(1, convert);
+}
+
+} /* namespace NLMTLDOC */
+
+/* end of file */

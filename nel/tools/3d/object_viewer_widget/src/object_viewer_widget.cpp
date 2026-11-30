@@ -821,7 +821,7 @@ namespace NLQT
 		_Scene->animate ( fdelta);
 	}
 
-	bool CObjectViewerWidget::nativeEvent(const QByteArray &eventType, void *message, long *result)
+	bool CObjectViewerWidget::nativeEvent(const QByteArray &eventType, void *message, NLQT_NATIVE_EVENT_RESULT *result)
 	{
 		if (getDriver() && getDriver()->isActive())
 		{

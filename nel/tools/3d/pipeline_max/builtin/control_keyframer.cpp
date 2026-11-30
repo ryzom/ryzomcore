@@ -621,7 +621,7 @@ bool canSetFloatAt0(const CControlKeyFramerBase &kf, const std::vector<sint32> &
 	uint key;
 	if (!keyAt0(times, key))
 	{
-		why = "tick 0 lies between two keys of its " + name + " controller, where its value is interpolated";
+		why = "frame 0 lies between two keys of its " + name + " controller, where its value is interpolated: put a key at frame 0 in 3ds Max";
 		return false;
 	}
 	return true;

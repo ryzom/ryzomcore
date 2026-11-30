@@ -231,6 +231,10 @@ void registerMaterialMethods(CEditorCtrl &ctrl);
 void registerSceneMethods(CEditorCtrl &ctrl);
 void registerViewMethods(CEditorCtrl &ctrl);
 void registerUiMethods(CEditorCtrl &ctrl);
+/// doc.save_as, doc.save_nel_data, doc.export_plan, doc.export, doc.export_state, doc.export_cancel (ctrl_export.cpp)
+void registerExportMethods(CEditorCtrl &ctrl);
+/// The export or Save As glTF that runs or ran last, as doc.export_state and app.state give it
+NLMISC::CJsonValue exportStateJson(CEditorCtrl &ctrl);
 
 } // namespace NLMTLCTRL
 

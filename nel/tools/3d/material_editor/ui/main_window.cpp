@@ -71,6 +71,8 @@
 #include "ui/materials_panel.h"
 #include "ui/model_formats.h"
 #include "ui/panel_frame.h"
+#include "ui/panoply_selector.h"
+#include "ui/scene_file_commands.h"
 #include "ui/scene_panel.h"
 #include "ui/session_controller.h"
 #include "viewport/scene_binding.h"
@@ -241,6 +243,7 @@ void CMainWindow::setSession(IDocumentSession *session)
 		connect(m_Controller->scene(), &CSceneBinding::documentShown, m_Lighting, &CLightingController::setDocument);
 		connect(m_Controller, &CSessionController::sceneChanged, this, &CMainWindow::updateSceneView);
 	}
+	m_FileCommands->setController(m_Controller);
 	updateSceneView();
 }
 
@@ -252,7 +255,7 @@ void CMainWindow::createActions()
 	m_OpenAction = new QAction(Icons::open(), "&Open...", this);
 	m_OpenAction->setObjectName("openAction");
 	m_OpenAction->setShortcut(QKeySequence::Open);
-	m_OpenAction->setToolTip("Open a .max file or a model (glTF, FBX, OBJ...): it replaces the scene that is open; its project is found from it");
+	m_OpenAction->setToolTip("Open a .max file or a model (glTF, FBX, OBJ...) in place of the scene that is open");
 	connect(m_OpenAction, &QAction::triggered, this, &CMainWindow::showOpenDialog);
 
 	m_CloseSceneAction = new QAction(Icons::closeScene(), "&Close Scene", this);
@@ -277,6 +280,9 @@ void CMainWindow::createActions()
 	m_RevertAction->setToolTip("Load the scene again from disk, dropping its edits (no scene is open)");
 	m_RevertAction->setEnabled(false);
 	connect(m_RevertAction, &QAction::triggered, this, &CMainWindow::revertRequested);
+
+	// Save As glTF, the place of the NeL data, Export Scene (their state follows the controller, setSession)
+	m_FileCommands = new CSceneFileCommands(this, m_Settings);
 
 	m_ExitAction = new QAction("E&xit", this);
 	m_ExitAction->setShortcut(QKeySequence::Quit);
@@ -317,7 +323,7 @@ void CMainWindow::createActions()
 	m_GridAction->setObjectName("gridAction");
 	m_GridAction->setCheckable(true);
 	m_GridAction->setShortcut(QKeySequence(Qt::Key_G));
-	m_GridAction->setToolTip("The grid in the plane z = 0 (G in the view)");
+	m_GridAction->setToolTip("Show a grid on the ground plane, z = 0 (G in the view)");
 	// the state of the action is the option: a click, a key, setChecked (the endpoint, a test) all show or hide the grid
 	connect(m_GridAction, &QAction::toggled, this, [this](bool on) {
 		if (on == m_ViewportOptions.Grid)
@@ -331,7 +337,7 @@ void CMainWindow::createActions()
 	m_PlayAction->setObjectName("playAction");
 	m_PlayAction->setCheckable(true);
 	m_PlayAction->setEnabled(false);
-	m_PlayAction->setToolTip("The model has no animation to play");
+	m_PlayAction->setToolTip("The scene has no animation to play");
 
 	m_HighlightAction = new QAction("&Highlight Selection", this);
 	m_HighlightAction->setObjectName("highlightAction");
@@ -651,6 +657,14 @@ void CMainWindow::createMenus()
 	file->addAction(m_SaveAction);
 	file->addAction(m_RevertAction);
 	file->addSeparator();
+	for (QAction *action : m_FileCommands->menuActions())
+	{
+		if (action)
+			file->addAction(action);
+		else
+			file->addSeparator();
+	}
+	file->addSeparator();
 	file->addAction(m_ExitAction);
 
 	QMenu *edit = menuBar()->addMenu("&Edit");
@@ -736,7 +750,7 @@ void CMainWindow::createToolBar()
 	m_LightingButton->setObjectName("lightingButton");
 	m_LightingButton->setIcon(Icons::lighting());
 	m_LightingButton->setText("Lighting");
-	m_LightingButton->setToolTip("Lighting: the presets and every light of the view, of the scene and of the file");
+	m_LightingButton->setToolTip("Open the Lighting panel: the presets and every light of the view, of the scene and of the file");
 	m_LightingButton->setAutoRaise(true);
 	connect(m_LightingButton, &QToolButton::clicked, this, &CMainWindow::showLightingPanel);
 	toolBar->addWidget(m_LightingButton);
@@ -755,6 +769,9 @@ void CMainWindow::createToolBar()
 	toolBar->addWidget(m_TextureSet);
 	connect(m_TextureSet, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
 	    [this](int index) { m_Viewport->core().selectTextureSet((uint)qMax(0, index)); });
+	toolBar->addWidget(new QLabel(" Panoply "));
+	m_Panoply = new CPanoplySelector();
+	toolBar->addWidget(m_Panoply);
 }
 
 void CMainWindow::createStatusBar()
@@ -1201,7 +1218,7 @@ void CMainWindow::updateSceneView()
 		else
 			setStartPage("No scene is open", QString(),
 			    "Open a .max file or a model (glTF, GLB, FBX, OBJ, ...) with File > Open (Ctrl+O) or File > Open Recent, or drop it on the "
-			    "window. The project is found from the file: the folder above it that holds '.nel'.");
+			    "window. Its project is the nearest folder above it that holds '.nel'.");
 		m_ScenePanel->setEmptyText(state == CSessionController::SceneLoading ? QString("Opening %1...").arg(name)
 		                                                                     : QString("No scene is open. File > Open opens a .max file or a model; its nodes are listed here."));
 	}
@@ -1357,7 +1374,7 @@ void CMainWindow::createLightingMenu()
 	m_LightmapsAction = menu->addAction("Light&maps");
 	m_LightmapsAction->setObjectName("lightmapsAction");
 	m_LightmapsAction->setCheckable(true);
-	m_LightmapsAction->setToolTip("LightMap materials with their lightmaps, calculated in the background (off: their Normal stand-ins lit by the lights)");
+	m_LightmapsAction->setToolTip("Show LightMap materials with their lightmaps, calculated in the background. Off, they are drawn as Normal materials lit by the lights.");
 	connect(m_LightmapsAction, &QAction::triggered, this, [this](bool checked) { m_Lighting->setLightmaps(checked); });
 	menu->addSeparator();
 	m_PresetGroup = new QActionGroup(this);
@@ -1436,7 +1453,7 @@ void CMainWindow::updateLightingMenu()
 	QString unavailable;
 	const bool available = !m_Lighting->lightmapPreview() || m_Lighting->lightmapPreview()->available(&unavailable);
 	m_LightmapsAction->setEnabled(available);
-	m_LightmapsAction->setToolTip(available ? QString("LightMap materials with their lightmaps, calculated in the background (off: their Normal stand-ins lit by the lights)") : unavailable);
+	m_LightmapsAction->setToolTip(available ? QString("Show LightMap materials with their lightmaps, calculated in the background. Off, they are drawn as Normal materials lit by the lights.") : unavailable);
 	// the preset the lighting matches; none checked when it matches none
 	const int preset = m_Lighting->preset();
 	const QList<QAction *> presets = m_PresetGroup->actions();

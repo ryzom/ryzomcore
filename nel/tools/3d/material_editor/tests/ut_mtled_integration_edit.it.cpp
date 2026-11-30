@@ -311,7 +311,7 @@ TEST(CUTMtledIntegration, selectsTheSlotsOfAMultiSubObject)
 	// the count and the switches wait for structural edits, with the reason; the switches show what
 	// the file stores, the ids the stored material ids
 	EXPECT_FALSE(panel->countSpinner()->isEnabled());
-	EXPECT_TRUE(panel->countSpinner()->toolTip().contains("modelling program")) << panel->countSpinner()->toolTip().toStdString();
+	EXPECT_TRUE(panel->countSpinner()->toolTip().contains("3ds Max")) << panel->countSpinner()->toolTip().toStdString();
 	for (int i = 0; i < panel->rowCount(); ++i)
 	{
 		SCOPED_TRACE(i);
@@ -909,7 +909,7 @@ TEST(CUTMtledIntegration, theSelectTextureDialogListsTheFoldersOfTheBuildWorkspa
 	EXPECT_EQ(seen.Groups, QStringList() << "common/props"
 	                                     << "common/another"
 	                                     << "Texture search paths of nel.cfg");
-	EXPECT_EQ(seen.FirstGroupMark, QString("this model's project"));
+	EXPECT_EQ(seen.FirstGroupMark, QString("exports this scene"));
 	ASSERT_GE(seen.Texts.size(), 6) << seen.Texts.join(" | ").toStdString();
 	EXPECT_EQ(seen.Texts[0], QString("props/"));
 	EXPECT_EQ(seen.Marks[0], QString("map"));

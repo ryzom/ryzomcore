@@ -925,7 +925,7 @@ TEST_F(CUTMtledDocAssimp, AConfigurationWithoutIdentifierStillOpensModels)
 	CDocument *again = broken.open(QString::fromStdString(m_Model), OpenBlocking);
 	ASSERT_TRUE(again);
 	ASSERT_TRUE(again->isLoaded()) << again->lastMessage().toStdString();
-	EXPECT_TRUE(hasProblem(again->messages(), "The project configuration cannot be read"));
+	EXPECT_TRUE(hasProblem(again->messages(), "graphics/nel.cfg cannot be read"));
 }
 
 TEST(CUTMtledDocSession, AGraphicsFolderWithoutConfigurationReadsNoOtherOne)

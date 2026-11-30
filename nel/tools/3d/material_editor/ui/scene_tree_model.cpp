@@ -474,7 +474,7 @@ QString CSceneTreeModel::toolTip(const NLMTLDOC::SSceneNode &node, int primitive
 	lines << name;
 	lines << QString("%1: %2").arg(kindLabel(node.Kind), node.ClassName.isEmpty() ? QString("(no class name)") : node.ClassName);
 	if (!node.ExportText.isEmpty())
-		lines << QString("Export: %1 (as loaded)").arg(node.ExportText);
+		lines << QString("Export: %1 (as the file was opened)").arg(node.ExportText);
 	if (!node.Problem.isEmpty())
 		lines << node.Problem;
 	std::map<quint32, QString>::const_iterator problem = m_ViewProblems.find(node.Id);
@@ -549,7 +549,7 @@ QVariant CSceneTreeModel::data(const QModelIndex &index, int role) const
 		{
 			if (!draws || item.Primitive >= 0)
 				return QString("This node draws nothing in the view.");
-			return shown(item.Node) ? QString("Shown in the view: click to hide it (the editor's own view of the scene; nothing of it is saved)")
+			return shown(item.Node) ? QString("Shown in the view: click to hide it (in the view only; not saved)")
 			                        : QString("Hidden in the view: click to show it again");
 		}
 		return toolTip(*n, item.Primitive);
@@ -616,7 +616,7 @@ QVariant CSceneTreeModel::headerData(int section, Qt::Orientation orientation, i
 		{
 		case ColumnName: return QString("The nodes of the scene, with the icon of their kind");
 		case ColumnMaterial: return QString("The material of the node, or of its primitives");
-		default: return QString("Whether the view shows the node (the editor's own view; nothing of it is saved)");
+		default: return QString("Whether the view shows the node (in the view only; not saved)");
 		}
 	}
 	return QVariant();

@@ -28,10 +28,15 @@
 
 #include <QApplication>
 #include <QDir>
+#include <QElapsedTimer>
+#include <QFileInfo>
 #include <QFont>
 #include <QImage>
 #include <QPainter>
 #include <QSettings>
+#include <QSortFilterProxyModel>
+
+#include <algorithm>
 
 #include "editor_settings.h"
 #include "viewport/hidden_window.h"
@@ -48,6 +53,9 @@
 #include "viewport/sample_renderer.h"
 #include "viewport/viewport_core.h"
 #include "widgets/rollout.h"
+#include "widgets/texture_browser.h"
+#include "widgets/texture_select_dialog.h"
+#include "widgets/thumbnail_cache.h"
 
 #include <nel/3d/material.h>
 
@@ -201,4 +209,50 @@ TEST(CUTMtledReview, windowAt1280x800)
 TEST(CUTMtledReview, windowAt1920x1080)
 {
 	reviewWindow(1920, 1080);
+}
+
+// Select Texture on texture folders of the graphics checkout, with the textures as they are and with the color and
+// the alpha side by side: alpha used as specular (monsters), as a cutout (vegetation), buildings, most without alpha, and
+// grey masks, which are alpha textures without color
+TEST(CUTMtledReview, selectTextureSplitsRgbAndAlpha)
+{
+	const QString graphics = qEnvironmentVariable("NEL_GRAPHICS_DIR");
+	if (graphics.isEmpty() || !QFileInfo(graphics).isDir())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	CScratchDir scratch;
+	NLMTLUI::CThumbnailCache cache(scratch.filePath("thumbnails"));
+	const char *const folders[] = { "stuff/tryker/agents/_textures/monster", "stuff/fyros/decors/_textures/vegetations", "stuff/matis/decors/_textures/batiments",
+		"stuff/fyros/agents/_textures/actors/mask" };
+	const char *const names[] = { "monster", "vegetation", "buildings", "masks" };
+	for (int i = 0; i < 4; ++i)
+	{
+		SCOPED_TRACE(folders[i]);
+		const QString folder = QDir(graphics).filePath(QString::fromLatin1(folders[i]));
+		ASSERT_TRUE(QFileInfo(folder).isDir());
+		NLMTLUI::CTextureSelectDialog dialog(&cache);
+		dialog.setFolders(QList<NLMTLUI::STextureFolder>() << NLMTLUI::STextureFolder { QString::fromLatin1(folders[i]) + "/", folder });
+		dialog.resize(1080, 620);
+		dialog.show();
+		NLMTLUI::CTextureListModel *model = dialog.browser()->textureModel();
+		const auto settle = [&]() {
+			QElapsedTimer timer;
+			timer.start();
+			while (timer.elapsed() < 30000 && model->loadedCount() < std::min(model->rowCount(), 12))
+				QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+			processEvents(4);
+		};
+		settle();
+		ASSERT_GT(model->rowCount(), 0);
+		dialog.browser()->setCurrentIndex(dialog.browser()->filterModel()->index(1, 0));
+		processEvents(2);
+		saveReview(dialog.grab().toImage(), QString("select_texture_%1.png").arg(names[i]));
+		dialog.setSplitChannels(true);
+		settle();
+		saveReview(dialog.grab().toImage(), QString("select_texture_%1_split.png").arg(names[i]));
+		int withAlpha = 0;
+		for (int row = 0; row < model->rowCount(); ++row)
+			withAlpha += model->index(row, 0).data(NLMTLUI::CTextureListModel::HasAlphaRole).toBool() ? 1 : 0;
+		RecordProperty(names[i], withAlpha);
+		dialog.reject();
+	}
 }

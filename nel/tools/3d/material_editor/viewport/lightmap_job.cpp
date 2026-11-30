@@ -325,7 +325,7 @@ void CLightmapWork::run()
 		catch (const std::exception &e)
 		{
 			ok = false;
-			error = std::string("the collection of the scene stopped: ") + e.what();
+			error = std::string("reading the scene stopped: ") + e.what();
 		}
 		const bool cancelled = !ok && error.empty();
 		SLightmapMessage *collected = new SLightmapMessage();
@@ -384,7 +384,7 @@ void CLightmapWork::run()
 		m_HasScene = false;
 		if (!m_Lightmapper.swapScene(scene))
 		{
-			failed("the lightmapper refused the collected scene, as a call of its context still runs");
+			failed("the lightmapper was busy and did not take the scene; switch Lightmaps off and on to calculate again");
 			return;
 		}
 		run.SetLights = true;
@@ -397,7 +397,7 @@ void CLightmapWork::run()
 		NL3D::CLightmapScene scene;
 		if (!m_Lightmapper.swapScene(scene))
 		{
-			failed("the lightmapper refused to give its scene for the lights, as a call of its context still runs");
+			failed("the lightmapper was busy and did not give back the scene for its lights; switch Lightmaps off and on to calculate again");
 			return;
 		}
 		// the file's lights but the excluded ones, by name and occurrence, in the order of the scene
@@ -459,7 +459,7 @@ void CLightmapWork::run()
 		{
 			// the scene is out of the context: the next run collects it again
 			m_HasScene = false;
-			failed("the lightmapper refused the scene with its lights, as a call of its context still runs");
+			failed("the lightmapper was busy and did not take the scene with its lights; switch Lightmaps off and on to calculate again");
 			return;
 		}
 		m_HasScene = true;
@@ -516,7 +516,7 @@ void CLightmapWork::run()
 			prepared = ready;
 			// false and not cancelled: refused
 			if (!ready && m_Cancel.load() == 0)
-				failure = "the lightmapper refused to prepare the scene, as a call of its context still runs";
+				failure = "the lightmapper was busy and did not prepare the scene; switch Lightmaps off and on to calculate again";
 		}
 		if (ready)
 		{
@@ -530,7 +530,7 @@ void CLightmapWork::run()
 				calculated = m_Lightmapper.calculate(order, sink);
 				// false and not cancelled: refused, no result given
 				if (!calculated && m_Cancel.load() == 0)
-					failure = "the lightmapper refused the calculation, as a call of its context still runs";
+					failure = "the lightmapper was busy and did not start the calculation; switch Lightmaps off and on to calculate again";
 			}
 			catch (const std::exception &e)
 			{
@@ -541,7 +541,7 @@ void CLightmapWork::run()
 	}
 	else if (!m_HasScene && !(m_Cancel.load() != 0))
 	{
-		failure = "there is no scene to calculate (it was not collected)";
+		failure = "there is no scene to calculate (it was not read)";
 	}
 
 	SLightmapMessage *finished = new SLightmapMessage();
@@ -657,7 +657,7 @@ void CLightmapWork::buildResult(NL3D::CMeshLightmapper::CReceiverResult &result,
 	if (!shape)
 	{
 		out.Status = NL3D::CMeshLightmapper::StatusFailed;
-		out.Error = "the shape build failed: " + error;
+		out.Error = "the lightmapped shape could not be built: " + error;
 		return;
 	}
 	// nothing of the shape refers to the scene's textures or the library's lightmap textures: the view

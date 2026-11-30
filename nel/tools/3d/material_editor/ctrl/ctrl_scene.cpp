@@ -615,7 +615,7 @@ void registerSceneMethods(CEditorCtrl &ctrl)
 	addMethod(ctrl, "material.list",
 	    "Every material of a model, for the Materials panel: the materials of the nodes, each sub-material of a Multi/Sub-Object as an entry of its own "
 	    "(the object of the slot), then the materials no node uses; each with its id, name, kind, whether it is top level, its uses (on nodes or "
-	    "primitives, sub-material of a Multi/Sub-Object at a position and stored slot, held by the material editor's sample slots, the scene "
+	    "primitives, sub-material of a Multi/Sub-Object at a position and stored slot, held by the sample slots of the modelling program's material editor, the scene "
 	    "material library, another object or the model file), the uses in words, whether it takes edits and why not, and whether it is current.",
 	    documentArgs(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodList(*c, call); });
 	addMethod(ctrl, "material.assign",

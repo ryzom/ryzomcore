@@ -67,6 +67,9 @@ public:
 
 	/// The tooltip of a button with no file and no error (the script's "Select the texture 1")
 	void setHint(const QString &hint);
+	/// A line under the tooltip about what the view shows of the texture (its panoply colors); empty for none.
+	void setNote(const QString &note);
+	QString note() const { return m_Note; }
 
 	/// The extensions a dropped or pasted file may have (lower case, without the dot)
 	QStringList acceptedExtensions() const { return m_Extensions; }
@@ -136,6 +139,7 @@ private:
 	QString m_File;
 	QString m_Error;
 	QString m_Hint;
+	QString m_Note;
 	bool m_None = true;
 	QStringList m_Extensions;
 	TKind m_Kind = KindOther;

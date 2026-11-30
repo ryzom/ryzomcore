@@ -27,6 +27,7 @@
 #include "editor_settings.h"
 
 #include <QColor>
+#include <QDir>
 #include <QSettings>
 #include <QVariant>
 #include <QVariantList>
@@ -410,6 +411,16 @@ void CEditorSettings::setTextureDialogGroup(const QString &group)
 	m_Store->setValue("textureDialog/group", group);
 }
 
+bool CEditorSettings::textureDialogSplitChannels() const
+{
+	return switchValue(m_Store, "textureDialog/splitChannels", false, m_Problems);
+}
+
+void CEditorSettings::setTextureDialogSplitChannels(bool split)
+{
+	m_Store->setValue("textureDialog/splitChannels", split);
+}
+
 bool CEditorSettings::highlightSelection() const
 {
 	return m_Store->value("view/highlightSelection", true).toBool();
@@ -420,6 +431,40 @@ void CEditorSettings::setHighlightSelection(bool highlight)
 	m_Store->setValue("view/highlightSelection", highlight);
 }
 
+bool CEditorSettings::panoplyEnabled() const
+{
+	return switchValue(m_Store, "view/panoply", false, m_Problems);
+}
+
+void CEditorSettings::setPanoplyEnabled(bool enabled)
+{
+	m_Store->setValue("view/panoply", enabled);
+}
+
+QMap<QString, QString> CEditorSettings::panoplyColors() const
+{
+	// "mask=color" entries; an entry of another form is not a color: left out, and said
+	QMap<QString, QString> colors;
+	for (const QString &entry : m_Store->value("view/panoplyColors").toStringList())
+	{
+		const int equals = entry.indexOf('=');
+		if (equals > 0 && equals + 1 < entry.size())
+			colors[entry.left(equals)] = entry.mid(equals + 1);
+		else
+			m_Problems << QString("Settings: '%1' in 'view/panoplyColors' of '%2' is not a panoply color (mask=color); it is left out until a color is chosen again")
+			                  .arg(entry, m_Store->fileName());
+	}
+	return colors;
+}
+
+void CEditorSettings::setPanoplyColors(const QMap<QString, QString> &colors)
+{
+	QStringList entries;
+	for (QMap<QString, QString>::const_iterator it = colors.constBegin(); it != colors.constEnd(); ++it)
+		entries << it.key() + "=" + it.value();
+	m_Store->setValue("view/panoplyColors", entries);
+}
+
 bool CEditorSettings::nelDataInFile() const
 {
 	return switchValue(m_Store, "models/nelDataInFile", false, m_Problems);
@@ -428,5 +473,48 @@ bool CEditorSettings::nelDataInFile() const
 void CEditorSettings::setNelDataInFile(bool inFile)
 {
 	m_Store->setValue("models/nelDataInFile", inFile);
+	emit changed();
+}
+
+namespace {
+
+/// The key of a project in the list of export folders: its folder as the system compares paths.
+QString projectKey(const QString &projectRoot)
+{
+	const QString clean = QDir::cleanPath(QDir::fromNativeSeparators(projectRoot));
+#ifdef Q_OS_WIN
+	return clean.toLower();
+#else
+	return clean;
+#endif
+}
+
+} // namespace
+
+QString CEditorSettings::exportFolder(const QString &projectRoot) const
+{
+	// pairs of the project's folder and the export folder, the last chosen first
+	const QStringList pairs = m_Store->value("export/folders").toStringList();
+	const QString key = projectKey(projectRoot);
+	for (int i = 0; i + 1 < pairs.size(); i += 2)
+	{
+		if (projectKey(pairs[i]) == key)
+			return pairs[i + 1];
+	}
+	return QString();
+}
+
+void CEditorSettings::setExportFolder(const QString &projectRoot, const QString &folder)
+{
+	const QStringList pairs = m_Store->value("export/folders").toStringList();
+	const QString key = projectKey(projectRoot);
+	QStringList kept;
+	kept << projectRoot << folder;
+	for (int i = 0; i + 1 < pairs.size() && kept.size() < 2 * MaxExportFolders; i += 2)
+	{
+		if (projectKey(pairs[i]) != key)
+			kept << pairs[i] << pairs[i + 1];
+	}
+	m_Store->setValue("export/folders", kept);
 	emit changed();
 }

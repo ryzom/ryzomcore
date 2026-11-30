@@ -52,10 +52,13 @@
 #include "ui/materials_panel.h"
 #include "ui/model_formats.h"
 #include "ui/multi_sub_panel.h"
+#include "ui/panoply_selector.h"
 #include "ui/sample_cache.h"
 #include "ui/scene_panel.h"
 #include "ui/scene_tree_model.h"
 #include "viewport/lightmap_preview.h"
+#include "viewport/panoply_view.h"
+#include "viewport/zone_light_preview.h"
 #include "viewport/scene_binding.h"
 #include "viewport/viewport_widget.h"
 #include "widgets/texture_select_dialog.h"
@@ -84,6 +87,8 @@ public:
 	void setLastFolder(const QString &folder) override { m_Settings->setTextureDialogFolder(folder); }
 	QString lastGroup() const override { return m_Settings->textureDialogGroup(); }
 	void setLastGroup(const QString &group) override { m_Settings->setTextureDialogGroup(group); }
+	bool splitChannels() const override { return m_Settings->textureDialogSplitChannels(); }
+	void setSplitChannels(bool split) override { m_Settings->setTextureDialogSplitChannels(split); }
 
 private:
 	CEditorSettings *m_Settings;
@@ -118,8 +123,14 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 	m_Lightmaps = new CLightmapPreview(m_Window->lighting(), m_Scene, &m_Window->viewport()->core(), this);
 	m_Window->lighting()->setLightmapPreview(m_Lightmaps);
 	connect(m_Scene, &CSceneBinding::documentShown, m_Lightmaps, &CLightmapPreview::setDocument);
+	// the lumels of the landscape zones, with the same switch
+	m_ZoneLighting = new CZoneLightPreview(m_Window->lighting(), m_Scene, &m_Window->viewport()->core(), this);
+	connect(m_Scene, &CSceneBinding::documentShown, m_ZoneLighting, &CZoneLightPreview::setDocument);
+	connect(m_ZoneLighting, &CZoneLightPreview::changed, this, [this]() {
+		updateLightmapStatus();
+	});
 	connect(m_Lightmaps, &CLightmapPreview::changed, this, [this]() {
-		m_Window->setLightmapStatus(m_Lightmaps->enabled() ? m_Lightmaps->status().Text : QString());
+		updateLightmapStatus();
 		updateViewLightmaps();
 		// the receivers whose calculation failed, on their nodes while the preview is on
 		std::map<quint32, QString> failed;
@@ -132,6 +143,28 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 		m_Window->scenePanel()->model()->setViewProblems(failed);
 	});
 	connect(m_Window->lighting(), &CLightingController::lightmapsChanged, this, &CSessionController::updateViewLightmaps);
+	// the panoply colors of the view: the textures of the scene in the colors chosen in the toolbar, kept by the settings
+	m_Panoply = new CPanoplyView(this);
+	m_Scene->setPanoply(m_Panoply);
+	m_PanoplyTimer = new QTimer(this);
+	m_PanoplyTimer->setSingleShot(true);
+	m_PanoplyTimer->setInterval(0);
+	connect(m_PanoplyTimer, &QTimer::timeout, this, &CSessionController::updatePanoplyScene);
+	connect(m_Scene, &CSceneBinding::materialsBuilt, m_PanoplyTimer, QOverload<>::of(&QTimer::start));
+	connect(m_Scene, &CSceneBinding::documentShown, m_PanoplyTimer, QOverload<>::of(&QTimer::start));
+	connect(m_Panoply, &CPanoplyView::variantsReady, m_Scene, &CSceneBinding::refreshShownTextures);
+	{
+		const QMap<QString, QString> kept = m_Settings->panoplyColors();
+		NLMTLDOC::TPanoplyChoice colors;
+		for (QMap<QString, QString>::const_iterator it = kept.constBegin(); it != kept.constEnd(); ++it)
+			colors[it.key().toStdString()] = it.value().toStdString();
+		m_Panoply->setChoice(m_Settings->panoplyEnabled(), colors);
+	}
+	m_Window->panoplySelector()->setView(m_Panoply);
+	connect(m_Window->panoplySelector(), &CPanoplySelector::chosen, this, &CSessionController::keepPanoplyChoice);
+	// what the view shows of each texture, in the tooltips of the texture slots
+	m_Window->materialPanel()->rollouts()->setTextureNote([this](const QString &file) { return m_Panoply->textureNote(file); });
+	connect(m_Panoply, &CPanoplyView::stateChanged, m_Window->materialPanel()->rollouts(), &CMaterialRollouts::refreshTextureNotes);
 	m_Window->materialPanel()->rollouts()->setTextureChooser(this);
 	m_Window->materialsPanel()->setSamples(m_Samples);
 	m_Window->materialsPanel()->setPixelRatio(m_Window->devicePixelRatioF());
@@ -260,20 +293,33 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 		if (!available && play->isChecked())
 			play->setChecked(false);
 		play->setEnabled(available);
-		play->setToolTip(available ? QString("Play the texture animations of the model") : QString("The model has no animation to play"));
+		play->setToolTip(available ? QString("Play the animations of the scene (of its nodes and of its texture placements), as the game plays them") : QString("The scene has no animation to play"));
 	});
 
 	updateActions();
+}
+
+void CSessionController::updateLightmapStatus()
+{
+	// the shapes' lightmaps, then the landscape's lumels
+	QStringList lines;
+	if (m_Lightmaps->enabled() && !m_Lightmaps->status().Text.isEmpty())
+		lines << m_Lightmaps->status().Text;
+	if (!m_ZoneLighting->status().Text.isEmpty())
+		lines << m_ZoneLighting->status().Text;
+	m_Window->setLightmapStatus(lines.join(QChar('\n')));
 }
 
 CSessionController::~CSessionController()
 {
 	// no calculation runs while the view goes
 	m_Lightmaps->shutdown();
+	m_ZoneLighting->shutdown();
 	m_Window->lighting()->setLightmapPreview(nullptr);
 	m_Window->setLightmapStatus(QString());
 	m_Window->materialPanel()->setTarget(nullptr);
 	m_Window->materialPanel()->rollouts()->setTextureChooser(nullptr);
+	m_Window->materialPanel()->rollouts()->setTextureNote(CMaterialRollouts::TTextureNote());
 	m_Window->materialsPanel()->setList(nullptr);
 	m_Window->materialsPanel()->setSamples(nullptr);
 	m_Window->scenePanel()->setScene(nullptr, nullptr);
@@ -282,6 +328,36 @@ CSessionController::~CSessionController()
 	m_Window->viewport()->setDropHandler(QString(), CViewportWidget::TDropHandler(), std::function<void()>());
 	m_Window->viewport()->setPressHandler(CViewportWidget::TPressHandler());
 	m_Scene->setDocument(nullptr);
+}
+
+void CSessionController::setPanoplySource(const TPanoplySource &source)
+{
+	m_PanoplySource = source;
+	m_PanoplyTimer->start();
+}
+
+void CSessionController::choosePanoply(bool enabled, const std::map<std::string, std::string> &colors)
+{
+	m_Panoply->setChoice(enabled, colors);
+	keepPanoplyChoice();
+}
+
+void CSessionController::keepPanoplyChoice()
+{
+	QMap<QString, QString> kept;
+	for (NLMTLDOC::TPanoplyChoice::const_iterator it = m_Panoply->colors().begin(); it != m_Panoply->colors().end(); ++it)
+		kept[QString::fromStdString(it->first)] = QString::fromStdString(it->second);
+	m_Settings->setPanoplyEnabled(m_Panoply->enabled());
+	m_Settings->setPanoplyColors(kept);
+}
+
+void CSessionController::updatePanoplyScene()
+{
+	const bool shown = m_Scene->document() != nullptr;
+	std::shared_ptr<const NLMTLDOC::SPanoplySettings> settings;
+	if (shown && m_PanoplySource)
+		settings = m_PanoplySource();
+	m_Panoply->setScene(shown ? m_Scene->textureFiles() : QStringList(), settings, shown);
 }
 
 void CSessionController::setTextureChooser(ITextureChooser *chooser)
@@ -1555,8 +1631,9 @@ bool CSessionController::chooseTexture(QWidget *parent, const QString &title, co
 	dialog.setBrowseBase(m_Session->textureBrowseBase());
 	dialog.setSettings(&settings);
 	connect(&dialog, &NLMTLUI::CTextureSelectDialog::refreshRequested, &dialog, [this, &dialog, model]() {
-		// the workspace and the folders read again, the folder shown listed again
+		// the workspace and the folders read again, the folder shown listed again; the panoply settings with them
 		m_Session->refreshTextureFolders();
+		m_PanoplyTimer->start();
 		dialog.replaceFolders(m_Session->textureFolders(model));
 		const IDocumentSession::STextureFolderNotes again = m_Session->textureFolderNotes();
 		dialog.setNotes(again.Messages, again.Details);

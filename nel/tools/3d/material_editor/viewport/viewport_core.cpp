@@ -35,6 +35,7 @@
 #include <nel/3d/driver.h>
 #include <nel/3d/driver_user.h>
 #include <nel/3d/init_3d.h>
+#include <nel/3d/landscape_model.h>
 #include <nel/3d/light_contribution.h>
 #include <nel/3d/mesh.h>
 #include <nel/3d/mesh_base_instance.h>
@@ -51,6 +52,8 @@
 #include <nel/3d/u_driver.h>
 #include <nel/3d/u_scene.h>
 #include <nel/3d/viewport.h>
+
+#include "viewport/zone_view.h"
 
 #include <algorithm>
 #include <cmath>
@@ -272,6 +275,7 @@ bool CViewportCore::init(TViewportDriver driverType, nlWindow window, uint32 wid
 
 	for (std::map<uint32, SInstance>::iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
 		createInstance(it->second);
+	createLandscape();
 	if (!m_ViewPlaced)
 		resetView();
 	updateFrustum();
@@ -294,6 +298,7 @@ void CViewportCore::release()
 	m_MaskMaterial = NL3D::CMaterial();
 	m_RingMaterial = NL3D::CMaterial();
 	m_WireTexture = nullptr;
+	destroyLandscape();
 	releaseLights();
 	if (!m_GridMaterial.empty())
 		m_Driver->deleteMaterial(m_GridMaterial);
@@ -356,6 +361,7 @@ bool CViewportCore::render(bool swap)
 		camera.setMatrix(m_Navigation.getViewMatrix());
 		camera.setFrustum(m_Frustum);
 		applyLights();
+		updateLandscapeLighting();
 		for (uint group = 0; group < m_LightGroupColors.size(); ++group)
 			m_Scene->setLightGroupColor(group, m_LightGroupColors[group]);
 		m_Driver->clearBuffers(m_Options.Background);
@@ -1197,6 +1203,10 @@ bool CViewportCore::createInstance(SInstance &entry)
 	}
 	entry.Instance.setTransformMode(NL3D::UTransformable::DirectMatrix);
 	entry.Instance.setMatrix(entry.Matrix);
+	// The view shows the whole scene: the scene would skip a model farther from the camera than the LOD
+	// distance of its shape (1000 m by default, the last level of a multi LOD mesh), which the framing of a
+	// large scene is
+	entry.Instance.setDistMax(-1.f);
 	if (entry.Hidden)
 		entry.Instance.hide();
 	entry.Instance.selectTextureSet(m_TextureSet);
@@ -1276,8 +1286,154 @@ void CViewportCore::releaseRetiredShapes()
 	m_Retired.swap(kept);
 }
 
+void CViewportCore::setLandscapeBank(const NL3D::CTileBank *bank)
+{
+	destroyLandscape();
+	m_LandscapeZones.clear();
+	m_LandscapeBank.reset(bank ? new NL3D::CTileBank(*bank) : nullptr);
+	createLandscape();
+}
+
+void CViewportCore::createLandscape()
+{
+	if (!m_Scene || !m_LandscapeBank || m_LandscapeModel)
+		return;
+	m_LandscapeLit = false;
+	NL3D::CScene &scene = static_cast<NL3D::CSceneUser *>(m_Scene)->getScene();
+	m_LandscapeModel = static_cast<NL3D::CLandscapeModel *>(scene.createModel(NL3D::LandscapeModelId));
+	NL3D::CLandscape &land = m_LandscapeModel->Landscape;
+	// every tile near, with its own textures (the far tiles would need the far bank, a build output)
+	land.setTileNear(100000.f);
+	land.TileBank = *m_LandscapeBank;
+	land.initTileBanks();
+	m_LandscapeModel->enableAdditive(true);
+	if (!m_LandscapeVisible)
+		m_LandscapeModel->hide();
+	for (std::map<uint16, SLandscapeZone>::const_iterator it = m_LandscapeZones.begin(); it != m_LandscapeZones.end(); ++it)
+		if (it->second.Visible)
+			addLandscapeZone(it->first);
+}
+
+void CViewportCore::destroyLandscape()
+{
+	if (!m_LandscapeModel)
+		return;
+	if (m_Scene)
+		static_cast<NL3D::CSceneUser *>(m_Scene)->getScene().deleteModel(m_LandscapeModel);
+	m_LandscapeModel = nullptr;
+}
+
+void CViewportCore::addLandscapeZone(uint16 id)
+{
+	std::map<uint16, SLandscapeZone>::const_iterator it = m_LandscapeZones.find(id);
+	if (!m_LandscapeModel || it == m_LandscapeZones.end())
+		return;
+	NL3D::CZone zone;
+	buildViewZone(it->second.Patches, it->second.ExportId, id, zone);
+	if (!m_LandscapeModel->Landscape.addZone(zone))
+		nlwarning("Material editor: the landscape refused zone %u", (uint)id);
+}
+
+void CViewportCore::setLandscapeZone(uint16 id, const std::vector<NL3D::CPatchInfo> &patches, sint32 exportId)
+{
+	if (!m_LandscapeBank)
+		return;
+	// a zone the view hides stays hidden with its new patches
+	std::map<uint16, SLandscapeZone>::const_iterator old = m_LandscapeZones.find(id);
+	const bool visible = old == m_LandscapeZones.end() || old->second.Visible;
+	removeLandscapeZone(id);
+	SLandscapeZone &zone = m_LandscapeZones[id];
+	zone.Patches = patches;
+	zone.ExportId = exportId;
+	zone.Visible = visible;
+	if (visible)
+		addLandscapeZone(id);
+}
+
+const std::vector<NL3D::CPatchInfo> *CViewportCore::landscapeZonePatches(uint16 id) const
+{
+	std::map<uint16, SLandscapeZone>::const_iterator it = m_LandscapeZones.find(id);
+	return it != m_LandscapeZones.end() ? &it->second.Patches : nullptr;
+}
+
+void CViewportCore::removeLandscapeZone(uint16 id)
+{
+	std::map<uint16, SLandscapeZone>::iterator it = m_LandscapeZones.find(id);
+	if (it == m_LandscapeZones.end())
+		return;
+	if (m_LandscapeModel && it->second.Visible)
+		m_LandscapeModel->Landscape.removeZone(id);
+	m_LandscapeZones.erase(it);
+}
+
+void CViewportCore::setLandscapeZoneVisible(uint16 id, bool visible)
+{
+	std::map<uint16, SLandscapeZone>::iterator it = m_LandscapeZones.find(id);
+	if (it == m_LandscapeZones.end() || it->second.Visible == visible)
+		return;
+	it->second.Visible = visible;
+	if (!m_LandscapeModel)
+		return;
+	if (visible)
+		addLandscapeZone(id);
+	else
+		m_LandscapeModel->Landscape.removeZone(id);
+}
+
+void CViewportCore::setLandscapeVisible(bool visible)
+{
+	m_LandscapeVisible = visible;
+	if (!m_LandscapeModel)
+		return;
+	if (visible)
+		m_LandscapeModel->show();
+	else
+		m_LandscapeModel->hide();
+}
+
+NL3D::CLandscape *CViewportCore::landscape() const
+{
+	return m_LandscapeModel ? &m_LandscapeModel->Landscape : nullptr;
+}
+
+void CViewportCore::setLandscapeStaticLighting(bool lumels)
+{
+	m_LandscapeStaticLighting = lumels;
+}
+
+void CViewportCore::updateLandscapeLighting()
+{
+	if (!m_LandscapeModel)
+	{
+		m_LandscapeLit = false;
+		return;
+	}
+	const SLightingFrame &frame = m_LightingFrame;
+	// the landscape's lighting is its tiles' lightmaps, computed again in whole: it takes the sun that stands in the
+	// world, never a light that turns with the camera (an orbit would light the whole landscape again every frame),
+	// and with the lumels of the zone lighter the direction plays no part
+	const NLMISC::CVector direction = worldSunDirection(m_Lighting, frame);
+	const bool sameDirection = m_LandscapeStaticLighting || (direction - m_LandscapeLitDirection).norm() < 1e-4f;
+	if (m_LandscapeLit && m_LandscapeLitStatic == m_LandscapeStaticLighting && sameDirection && m_LandscapeLitDiffuse == frame.SunDiffuse
+	    && m_LandscapeLitAmbient == frame.SunAmbient)
+		return;
+	NL3D::CLandscape &land = m_LandscapeModel->Landscape;
+	// the lumels through the static light, as the game lights its landscape with the colours of its sun
+	land.setupStaticLight(frame.SunDiffuse, frame.SunAmbient, 1.f);
+	land.enableAutomaticLighting(!m_LandscapeStaticLighting);
+	land.setupAutomaticLightDir(direction);
+	land.updateLightingAll();
+	m_LandscapeLit = true;
+	m_LandscapeLitStatic = m_LandscapeStaticLighting;
+	m_LandscapeLitDirection = direction;
+	m_LandscapeLitDiffuse = frame.SunDiffuse;
+	m_LandscapeLitAmbient = frame.SunAmbient;
+	++m_LandscapeRelights;
+}
+
 void CViewportCore::clear()
 {
+	setLandscapeBank(nullptr);
 	for (std::map<uint32, SInstance>::iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
 		destroyInstance(it->second);
 	m_Instances.clear();

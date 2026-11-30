@@ -46,6 +46,7 @@
 #include "ui/session_controller.h"
 #include "viewport/display_modes.h"
 #include "viewport/hidden_window.h"
+#include "viewport/panoply_view.h"
 #include "viewport/preview_material.h"
 #include "viewport/sample_renderer.h"
 #include "viewport/scene_binding.h"
@@ -594,6 +595,52 @@ TEST(CUTMtledDisplay, theStandInsKeepTheAlphaTheMaterialReads)
 	small.clear();
 	EXPECT_TRUE(small.problem().empty());
 	EXPECT_EQ(small.alphaTexels(), 0u);
+}
+
+TEST(CUTMtledDisplay, theCheckerStandsForThePanoplyVariantShown)
+{
+	// a file of 64 x 32 without an alpha, and the variant the panoply colors put in its place: 32 x 16, its left quarter
+	// transparent (the stand-in takes the size and the alpha of the texture shown, not of the file)
+	CScratchDir scratch;
+	const std::string file = scratch.filePath("pictures/armour.png").toUtf8().constData();
+	ASSERT_TRUE(writePicture(QString::fromUtf8(file.c_str()), 64, 32, QColor(200, 30, 30)));
+	std::shared_ptr<NLMISC::CBitmap> variant = std::make_shared<NLMISC::CBitmap>();
+	variant->resize(32, 16, NLMISC::CBitmap::RGBA);
+	NLMISC::CRGBA *texels = (NLMISC::CRGBA *)&variant->getPixels()[0];
+	for (uint i = 0; i < 32 * 16; ++i)
+		texels[i] = NLMISC::CRGBA(90, 120, 60, (i % 32) < 8 ? 0 : 255);
+	NL3D::CMaterial material;
+	material.initUnlit();
+	material.setAlphaTest(true);
+	CPreviewTextureFile *original = new CPreviewTextureFile(file);
+	material.setTexture(0, original);
+	// as CPanoplyView::apply does after the texture set
+	NL3D::ITexture *shown = new CPanoplyTexture(variant, "nl_material_editor:panoply:test_variant");
+	(NL3D::ITexture &)*shown = (NL3D::ITexture &)*original;
+	material.setTexture(0, shown);
+	CTextureModes modes;
+	modes.apply(material, TexturesChecker);
+	const CCheckerTexture *checker = dynamic_cast<const CCheckerTexture *>(material.getTexture(0));
+	ASSERT_TRUE(checker);
+	EXPECT_EQ(checker->checkerWidth(), 32u) << "the variant's size";
+	EXPECT_EQ(checker->checkerHeight(), 16u);
+	ASSERT_TRUE(checker->keepsAlpha()) << "the variant's alpha";
+	EXPECT_NE(checker->getShareName().find("nl_material_editor:panoply:test_variant"), std::string::npos) << checker->getShareName();
+	NL3D::ITexture *made = material.getTexture(0);
+	made->generate();
+	const NLMISC::CBitmap picture = static_cast<const NLMISC::CBitmap &>(*made);
+	made->release();
+	EXPECT_EQ(picture.getPixelColor(3, 5).A, 0);
+	EXPECT_EQ(picture.getPixelColor(20, 5).A, 255);
+	// Textures Off: white at the variant's size with its alpha
+	NL3D::CMaterial off;
+	off.initUnlit();
+	off.setAlphaTest(true);
+	off.setTexture(0, new CPanoplyTexture(variant, "nl_material_editor:panoply:test_variant"));
+	modes.apply(off, TexturesOff);
+	const CWhiteTexture *white = dynamic_cast<const CWhiteTexture *>(off.getTexture(0));
+	ASSERT_TRUE(white && white->keepsAlpha());
+	EXPECT_EQ(white->standInWidth(), 32u);
 }
 
 TEST(CUTMtledDisplay, theOptionsHaveNamesAndTheSettingsKeepThem)

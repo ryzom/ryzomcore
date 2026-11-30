@@ -363,9 +363,11 @@ public:
 	 * browser: an image of more than maxSize pixels a side is refused, and so is any error of the readers, exceptions
 	 * included.
 	 * \param maxSize the largest width or height accepted, MAX_BITMAP_SIZE at most
+	 * \param depth when given, the image depth load() returns (the bits per pixel the file stores: 8, 16, 24 or 32;
+	 * a DXTC1 24, DXTC1 with alpha, DXTC3 and DXTC5 32), 0 when the image was not loaded
 	 * \return true if the image was loaded; false after a warning naming the stream, with the bitmap left empty
 	 */
-	bool	loadUntrusted(NLMISC::IStream &f, uint32 maxSize, uint mipMapSkip=0);
+	bool loadUntrusted(NLMISC::IStream &f, uint32 maxSize, uint mipMapSkip = 0, uint8 *depth = nullptr);
 
 
 	/**

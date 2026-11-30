@@ -284,7 +284,7 @@ TEST(CUTMtledDocWorkspace, whatIsNotUnderstoodIsSkippedWithItsLineAndReason)
 	EXPECT_TRUE(p.Skipped[3].Reason.contains("not an assignment")) << p.Skipped[3].Reason.toStdString();
 	// a loop over a list written in place is not the loop the reader follows
 	EXPECT_EQ(p.Skipped[4].Line, 9);
-	EXPECT_TRUE(p.Skipped[4].Reason.contains("inside the 'for' loop of line 8, which the reader does not follow: it is not of the form")) << p.Skipped[4].Reason.toStdString();
+	EXPECT_TRUE(p.Skipped[4].Reason.contains("inside the 'for' loop of line 8, which the editor does not follow: it is not of the form")) << p.Skipped[4].Reason.toStdString();
 	EXPECT_EQ(p.Skipped[5].Line, 10);
 	EXPECT_EQ(p.Skipped[6].Line, 12);
 	EXPECT_EQ(p.Skipped[6].List, QString("WaterMapSourceDirectories"));
@@ -603,7 +603,7 @@ TEST(CUTMtledDocWorkspace, namesGivenAnotherValueTheReaderDoesNotFollow)
 	ASSERT_EQ(p.Skipped.size(), 8u) << all.toStdString();
 	// a tuple of targets in parentheses
 	EXPECT_EQ(p.Skipped[0].Line, 3);
-	EXPECT_TRUE(p.Skipped[0].Reason.contains("ContinentName is not understood: an assignment the reader does not follow")) << p.Skipped[0].Reason.toStdString();
+	EXPECT_TRUE(p.Skipped[0].Reason.contains("ContinentName is not understood: an assignment the editor does not follow")) << p.Skipped[0].Reason.toStdString();
 	// :=
 	EXPECT_EQ(p.Skipped[1].Line, 6);
 	EXPECT_TRUE(p.Skipped[1].Reason.contains("Name is not understood: an assignment with :=")) << p.Skipped[1].Reason.toStdString();

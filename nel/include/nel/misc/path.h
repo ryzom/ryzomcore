@@ -831,6 +831,15 @@ struct CFile
 	 */
 	static bool setExecutable(const std::string &filename);
 
+	/** Whether a name can name a file in a folder on every system the tools run on, so that a name read from a file (the
+	 * name of a node, of an instance group) never names a file of another folder or a device. Refused: an empty name,
+	 * one that is not valid UTF-8, a control character, one of the characters / \ : * ? " < > |, and the names of the
+	 * devices of Windows (CON, PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9, also with a superscript digit, the part before
+	 * the first dot without its final spaces, any case). Dots, spaces and letters of any language are fine.
+	 * \param why receives the reason when the name is refused (may be NULL).
+	 */
+	static bool isUsableFileName(const std::string &fileName, std::string *why = NULL);
+
 	/** Delete a file if possible (change the write access if possible)
 	* \return true if the delete occurs.
 	*/

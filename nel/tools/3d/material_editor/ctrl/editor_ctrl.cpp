@@ -47,8 +47,11 @@
 #include "ui/lighting_controller.h"
 #include "ui/main_window.h"
 #include "ui/session_controller.h"
+#include "viewport/zone_light_preview.h"
 #include "viewport/lightmap_preview.h"
+#include "viewport/panoply_view.h"
 #include "viewport/viewport_widget.h"
+#include "widgets/texture_select_dialog.h"
 
 #include <nel/misc/ctrl_endpoint.h>
 #include <nel/misc/debug.h>
@@ -203,6 +206,7 @@ bool CEditorCtrl::start(const SCtrlOptions &options, QString &error)
 	registerSceneMethods(*this);
 	registerViewMethods(*this);
 	registerUiMethods(*this);
+	registerExportMethods(*this);
 
 	// what the window and the documents do, as events
 	connect(window()->viewport(), &CViewportWidget::frameStarted, this, [this]() { ++m_Frame; });
@@ -236,6 +240,47 @@ bool CEditorCtrl::start(const SCtrlOptions &options, QString &error)
 		background.push(CJsonValue((uint32)options.Background.B));
 		addEvent("view_options_changed", CJsonValue::object().set("grid", options.Grid).set("surface", toJson(QString::fromLatin1(surfaceModeName(options.Surface)))).set("textures", toJson(QString::fromLatin1(textureModeName(options.Textures)))).set("outline", options.Outline).set("background", background));
 	});
+	// the panoply colors: what is offered or chosen, and the end of a calculation
+	if (controller())
+	{
+		CPanoplyView *panoply = controller()->panoply();
+		connect(panoply, &CPanoplyView::stateChanged, this, [this, panoply]() {
+			QString key = QString("%1|%2|%3").arg(panoply->available()).arg(panoply->enabled()).arg(panoply->variantText());
+			for (const CPanoplyView::SSlot &slot : panoply->colorSlots())
+				key += "|" + QString::fromStdString(slot.Mask) + ":" + QString::number((int)slot.Colors.size());
+			if (key == m_PanoplyKey)
+				return;
+			m_PanoplyKey = key;
+			CJsonValue data = CJsonValue::object().set("available", panoply->available()).set("enabled", panoply->enabled()).set("variant", toJson(panoply->variantText()));
+			if (!panoply->available())
+				data.set("reason", toJson(panoply->unavailableReason()));
+			addEvent("panoply_changed", data);
+		});
+		connect(panoply, &CPanoplyView::finished, this, [this, panoply]() {
+			addEvent("panoply_finished", CJsonValue::object().set("variant", toJson(panoply->variantText())).set("failed", (sint32)panoply->failed()).set("text", toJson(panoply->stateText())));
+		});
+	}
+	// the lighting of the landscape zones of the shown model changed state or ended
+	if (controller() && controller()->zoneLighting())
+	{
+		CZoneLightPreview *zones = controller()->zoneLighting();
+		connect(zones, &CZoneLightPreview::changed, this, [this, zones]() {
+			const QString state = zones->status().State;
+			if (state == m_LandscapeLightingState)
+				return;
+			m_LandscapeLightingState = state;
+			addEvent("landscape_lighting", CJsonValue::object().set("state", toJson(state)));
+		});
+		connect(zones, &CZoneLightPreview::finished, this, [this, zones](const QString &state) {
+			const CZoneLightPreview::SStatus &status = zones->status();
+			CJsonValue data = CJsonValue::object().set("state", toJson(state));
+			data.set("zones_done", (uint32)status.Done).set("zones_total", (uint32)status.Total).set("seconds", status.Seconds);
+			data.set("failures", toJson(status.Failures)).set("missing_textures", toJson(status.MissingTextures));
+			if (controller() && controller()->activeDocument())
+				data.set("path", toJson(relativeToGraphics(*this, controller()->activeDocument()->path())));
+			addEvent("landscape_lighting_finished", data);
+		});
+	}
 	connect(window(), &CMainWindow::projectChanged, this, [this]() {
 		const CProject &now = window()->project();
 		const QString key = now.root() + "|" + now.graphics();
@@ -528,9 +573,18 @@ void CEditorCtrl::trackDialogs()
 	}
 	for (const QPointer<QWidget> &widget : shown)
 	{
-		if (!m_Dialogs.contains(widget))
-			addEvent(widget->windowType() == Qt::Popup || widget->property("dropDownPanel").toBool() ? "popup_opened" : "dialog_opened",
-			    CJsonValue::object().set("dialog", toJson(describe(widget))).set("modal", widget->isModal() || widget == modalDialog()));
+		if (m_Dialogs.contains(widget))
+			continue;
+		addEvent(widget->windowType() == Qt::Popup || widget->property("dropDownPanel").toBool() ? "popup_opened" : "dialog_opened",
+		    CJsonValue::object().set("dialog", toJson(describe(widget))).set("modal", widget->isModal() || widget == modalDialog()));
+		// the switch of Select Texture, as it changes (once per dialog, which may be shown again)
+		NLMTLUI::CTextureSelectDialog *textures = qobject_cast<NLMTLUI::CTextureSelectDialog *>(widget.data());
+		if (textures && !textures->property("ctrlSplitChannelsEvent").toBool())
+		{
+			textures->setProperty("ctrlSplitChannelsEvent", true);
+			connect(textures, &NLMTLUI::CTextureSelectDialog::splitChannelsChanged, this,
+			    [this](bool split) { addEvent("split_channels_changed", CJsonValue::object().set("split_channels", split)); });
+		}
 	}
 	for (const QPointer<QWidget> &widget : m_Dialogs)
 	{

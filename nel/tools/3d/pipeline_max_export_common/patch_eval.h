@@ -14,11 +14,12 @@
  * loading) and RklPatch node collection.
  *
  * DELIBERATELY A HEADER-ONLY STATIC IMPLEMENTATION UNIT, moved verbatim from
- * pipeline_max_export_zone/main.cpp and included at the exact position the code occupied
- * there: the zone x87 tier is bit-sensitive to the translation unit's optimization context
- * (extended-precision intermediates round at codegen-chosen spill points), so the extraction
- * must not move the code into a separate TU. Every consumer gets its own static copy — the
- * zone exporter TU is textually unchanged, so its output stays bit-exact by construction.
+ * pipeline_max_export_zone/main.cpp: the zone x87 tier is bit-sensitive to the translation
+ * unit's optimization context (extended-precision intermediates round at codegen-chosen spill
+ * points). Every consumer gets its own static copy. The zone export itself now runs from
+ * pipeline_max_export_zone/zone_export.cpp (pipeline_max_export_zone_lib, which the tool and the
+ * NeL Material Editor share); its outputs were compared before and after that move on the x64
+ * build, not on an x87 toolchain, where the move of the TU may change the rounding.
  *
  * Include contract (the delegating-main convention): include AFTER nel/misc + nel/3d
  * (tile_bank, zone, zone_symmetrisation), the pipeline_max scene headers (node_impl, i_node,

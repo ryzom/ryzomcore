@@ -42,12 +42,15 @@
 
 #include "viewport/hidden_window.h"
 #include "test_tree.h"
+#include "viewport/preview_material.h"
 #include "viewport/sample_renderer.h"
 #include "viewport/test_sphere.h"
 #include "viewport/viewport_core.h"
 #include "viewport/viewport_widget.h"
 
 #include <nel/misc/bitmap.h>
+#include <nel/misc/common.h>
+#include <nel/misc/file.h>
 
 #include <nel/3d/material.h>
 #include <nel/3d/mesh.h>
@@ -55,6 +58,7 @@
 #include <nel/3d/u_driver.h>
 
 #include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <iostream>
 #include <vector>
@@ -195,6 +199,31 @@ void checkDriver(TViewportDriver driver)
 	}
 	EXPECT_GT(red, 200);
 	EXPECT_GT(white, 200);
+
+	// a grey picture of 8 bits in a slot, as the view loads it: NeL reads it as an alpha texture, without color. The
+	// OpenGL driver uploads it as GL_ALPHA8, whose color reads black in the texture stages, as Select Texture shows it
+	// (Direct3D uploads D3DFMT_A8 the same way; the OpenGL 3 driver replicates the grey into the color)
+	{
+		const QString file = testOutputDir() + "/grey_200.tga";
+		NLMISC::CBitmap grey;
+		grey.resize(8, 8, NLMISC::CBitmap::Alpha);
+		memset(&grey.getPixels()[0], 200, 8 * 8);
+		NLMISC::COFile out;
+		ASSERT_TRUE(out.open(file.toUtf8().constData()));
+		ASSERT_TRUE(grey.writeTGA(out, 8));
+		out.close();
+		NL3D::CMaterial greyMaterial;
+		greyMaterial.initUnlit();
+		greyMaterial.setColor(NLMISC::CRGBA::White);
+		greyMaterial.setTexture(0, new CPreviewTextureFile(file.toUtf8().constData()));
+		ASSERT_TRUE(samples.render(greyMaterial, 128, sample, error)) << error;
+		savePicture(sample, QString("sample_%1_grey_texture.png").arg(viewportDriverName(driver)));
+		const NLMISC::CRGBA centre = sample.getPixelColor(64, 64);
+		::testing::Test::RecordProperty("grey_texture_color", NLMISC::toString("%u %u %u", centre.R, centre.G, centre.B));
+		std::cout << "the color of a grey texture with the " << viewportDriverName(driver) << " driver: " << (int)centre.R << " " << (int)centre.G << " " << (int)centre.B << std::endl;
+		if (driver == ViewportOpenGl)
+			EXPECT_LE(centre.R + centre.G + centre.B, 6) << "the color of an alpha texture: " << (int)centre.R << " " << (int)centre.G << " " << (int)centre.B;
+	}
 
 	// the frames of the view still come after the samples
 	ASSERT_TRUE(core.render(false));

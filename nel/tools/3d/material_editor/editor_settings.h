@@ -33,6 +33,7 @@
 
 #include <QByteArray>
 #include <QList>
+#include <QMap>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -108,16 +109,33 @@ public:
 	void setTextureDialogFolder(const QString &folder);
 	QString textureDialogGroup() const;
 	void setTextureDialogGroup(const QString &group);
+	/// Its switch Split RGB and Alpha (off by default)
+	bool textureDialogSplitChannels() const;
+	void setTextureDialogSplitChannels(bool split);
 
 	/// The selected material flashes in the view (View > Highlight Selection).
 	bool highlightSelection() const;
 	void setHighlightSelection(bool highlight);
+
+	/// The panoply colors of the view (the Panoply drop-down): on or off, and the color chosen per mask of the
+	/// panoply ("user" -> "U3"), the same for every project (the color ids are the game's).
+	bool panoplyEnabled() const;
+	void setPanoplyEnabled(bool enabled);
+	QMap<QString, QString> panoplyColors() const;
+	void setPanoplyColors(const QMap<QString, QString> &colors);
 
 	/// Where a glTF model that holds NeL data in neither place keeps it: in the file itself, or in its
 	/// sidecar (the default, which never rewrites the artist's file). The last choice of the Material
 	/// panel's selector.
 	bool nelDataInFile() const;
 	void setNelDataInFile(bool inFile);
+
+	/// The folder File > Export Scene wrote into last for the project of this root (its root folder, or its
+	/// graphics folder for a project without one); empty when none was chosen for it. The last
+	/// MaxExportFolders projects are kept.
+	static const int MaxExportFolders = 32;
+	QString exportFolder(const QString &projectRoot) const;
+	void setExportFolder(const QString &projectRoot, const QString &folder);
 
 	/// Writes what is pending to the store.
 	void sync();

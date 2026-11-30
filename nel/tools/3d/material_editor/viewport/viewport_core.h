@@ -47,7 +47,10 @@
 #include <nel/3d/u_point_light.h>
 #include <nel/3d/vertex_buffer.h>
 
+#include <nel/3d/zone.h>
+
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -56,6 +59,9 @@ class CBitmap;
 }
 
 namespace NL3D {
+class CLandscape;
+class CLandscapeModel;
+class CTileBank;
 class IShape;
 class UDriver;
 class UScene;
@@ -136,6 +142,35 @@ public:
 	/// The sphere shown while nothing is loaded.
 	void setTestObjectVisible(bool visible);
 	bool testObjectVisible() const { return m_TestObjectId != 0; }
+
+	// --- landscape
+	/// The tile bank the landscape draws its zones with (copied); null removes the landscape and its zones. The
+	/// landscape is NL3D::CLandscape as the Zone Painter draws it: every tile near (its own textures; no far
+	/// bank is needed), the additive tiles and the tile noise on. It stays when the driver comes again (init);
+	/// clear() removes it.
+	void setLandscapeBank(const NL3D::CTileBank *bank);
+	bool hasLandscape() const { return m_LandscapeBank != nullptr; }
+	/// A zone of the landscape under a view id of its own (zone_view.h: buildViewZone); replaces the zone of
+	/// that id. Nothing without a bank.
+	void setLandscapeZone(uint16 id, const std::vector<NL3D::CPatchInfo> &patches, sint32 exportId);
+	void removeLandscapeZone(uint16 id);
+	/// The patches of a zone of the landscape (the lightmap preview's lumels in them); null for an unknown id.
+	const std::vector<NL3D::CPatchInfo> *landscapeZonePatches(uint16 id) const;
+	/// Draws a zone or not (it stays in the landscape's list).
+	void setLandscapeZoneVisible(uint16 id, bool visible);
+	/// The landscape drawn at all or not (a pick frame leaves it out).
+	void setLandscapeVisible(bool visible);
+	/// The landscape of the scene; null without a bank or a driver.
+	NL3D::CLandscape *landscape() const;
+	/// How the landscape is lit before each frame from the sun of the lighting (the scene's directional light 0):
+	/// dynamic, its lumels computed from the sun's direction (CLandscape's automatic lighting, which casts no
+	/// shadow), or static, the lumels its zones hold (the zone lighter's, the lightmap preview); both through the
+	/// static light of the sun's diffuse and ambient colours. The point light models of the scene light it
+	/// dynamically either way (CLandscape::computeDynamicLighting).
+	void setLandscapeStaticLighting(bool lumels);
+	bool landscapeStaticLighting() const { return m_LandscapeStaticLighting; }
+	/// The times the landscape's lighting was computed again (a change of the sun, of the mode; the tests).
+	uint landscapeRelights() const { return m_LandscapeRelights; }
 
 	// --- view options
 	void setOptions(const SViewportOptions &options) { m_Options = options; }
@@ -257,6 +292,12 @@ private:
 	/// A quad over the whole target with four sets of texture coordinates: the mask's at the pixel offsets of stages 0 to 2,
 	/// and at the pixel itself on stage 3.
 	void drawMaskQuad(NL3D::CMaterial &material, const float offsets[3][2]);
+	/// The landscape model in the scene, made with the scene or the bank, its visible zones added.
+	void createLandscape();
+	void destroyLandscape();
+	void addLandscapeZone(uint16 id);
+	/// The sun of the frame into the landscape, its lighting computed again when it changed.
+	void updateLandscapeLighting();
 
 	NL3D::UDriver *m_Driver;
 	NL3D::UScene *m_Scene;
@@ -278,6 +319,25 @@ private:
 	uint32 m_NextBankName = 1;
 	uint32 m_NextId;
 	uint32 m_TestObjectId;
+
+	struct SLandscapeZone
+	{
+		std::vector<NL3D::CPatchInfo> Patches;
+		sint32 ExportId = 0;
+		bool Visible = true;
+	};
+	std::unique_ptr<NL3D::CTileBank> m_LandscapeBank;
+	std::map<uint16, SLandscapeZone> m_LandscapeZones;
+	NL3D::CLandscapeModel *m_LandscapeModel = nullptr;
+	bool m_LandscapeVisible = true;
+	bool m_LandscapeStaticLighting = false;
+	/// The lighting the landscape was computed with.
+	bool m_LandscapeLit = false;
+	bool m_LandscapeLitStatic = false;
+	NLMISC::CVector m_LandscapeLitDirection;
+	NLMISC::CRGBA m_LandscapeLitDiffuse;
+	NLMISC::CRGBA m_LandscapeLitAmbient;
+	uint m_LandscapeRelights = 0;
 
 	SViewportOptions m_Options;
 	SLighting m_Lighting;
