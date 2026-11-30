@@ -437,11 +437,11 @@ void CViewportWidget::mousePressEvent(QMouseEvent *event)
 	{
 		// the left button selects what is under it (the handler); on empty space a press without modifiers pans the
 		// view when it moves and clicks when it does not, as in the navigation sample; a modified one is left to the
-		// selection
+		// selection (Ctrl, Shift and Alt: Meta, the Control key of macOS, is none of them, as CSessionController::pickOf)
 		const QPoint at = eventPosition(event).toPoint();
 		const qreal ratio = devicePixelRatioF();
 		const bool taken = m_PressHandler && m_PressHandler(QPoint(qRound(at.x() * ratio), qRound(at.y() * ratio)), event->modifiers());
-		const bool modified = (event->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) != 0;
+		const bool modified = (event->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier)) != 0;
 		if (!taken && !modified)
 		{
 			m_Input.beginEmptyPress(eventPosition(event), QSizeF(size()));

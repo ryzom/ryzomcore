@@ -236,6 +236,13 @@ TEST(CUTMtledViewInput, theLeftButtonAsTheNavigationSample)
 	drag(f, empty, QPoint(60, 20), Qt::LeftButton, Qt::ShiftModifier);
 	EXPECT_EQ(selection(f), std::vector<quint32>(1, left)) << "Shift and Alt on empty space keep the selection";
 	EXPECT_TRUE(sameCamera(camera(f), start));
+	// Meta (the Control key of macOS) is no key of a pick: a plain press
+	press(f, onRight, Qt::LeftButton, Qt::MetaModifier);
+	release(f, onRight, Qt::LeftButton, Qt::MetaModifier);
+	EXPECT_EQ(selection(f), std::vector<quint32>(1, right)) << "Meta selects as a plain press";
+	press(f, onLeft);
+	release(f, onLeft);
+	EXPECT_EQ(selection(f), std::vector<quint32>(1, left));
 
 	// a drag from empty space pans the view and keeps the selection
 	drag(f, empty, QPoint(80, -30));

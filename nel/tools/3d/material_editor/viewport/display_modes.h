@@ -163,9 +163,15 @@ public:
 	static bool readsAlpha(const NL3D::CMaterial &material, uint stage);
 	/// Forgets what was read of the textures (another scene, textures changed on disk).
 	void clear();
+	/// Around the application of the switch to every material of the view: the textures no material of the pass shows are
+	/// forgotten and give their alpha back to the budget, and those the budget left without their alpha are tried again
+	/// (the budget counts what the view shows, not every texture seen since the scene opened).
+	void beginPass();
+	void endPass();
 
-	/// The texels of alpha kept, and the textures whose alpha is not kept for the budget.
+	/// The texels of alpha kept, the bound, and the textures whose alpha is not kept for the budget.
 	uint64 alphaTexels() const { return m_AlphaTexels; }
+	uint64 alphaBudget() const { return m_Budget; }
 	uint droppedAlpha() const { return m_Dropped; }
 	/// What the user is told when the budget leaves textures without their alpha; empty otherwise.
 	const std::string &problem() const { return m_Problem; }
@@ -180,14 +186,20 @@ private:
 		uint32 Height = 0;
 		bool AlphaRead = false;
 		CStandInTexture::TAlpha Alpha;
+		/// Its alpha was not kept for the budget.
+		bool Dropped = false;
+		/// The pass that last showed it.
+		uint Pass = 0;
 	};
 	SSource &source(NL3D::ITexture *texture, bool alpha, SSource &unshared);
 	bool readPicture(NL3D::ITexture *texture, NLMISC::CBitmap &picture, bool headerOnly, uint32 &width, uint32 &height);
 	void readAlpha(NL3D::ITexture *texture, const std::string &key, SSource &source);
+	void dropAlpha(const std::string &key, SSource &source);
 
 	uint64 m_Budget;
 	uint64 m_AlphaTexels = 0;
 	uint m_Dropped = 0;
+	uint m_Pass = 0;
 	std::string m_Problem;
 	std::map<std::string, SSource> m_Sources;
 };

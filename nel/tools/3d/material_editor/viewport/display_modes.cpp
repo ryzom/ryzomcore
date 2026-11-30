@@ -74,6 +74,9 @@ bool alphaOf(NLMISC::CBitmap &picture, std::vector<uint8> &alpha)
 	alpha.clear();
 	if (count == 0)
 		return false;
+	// the first level alone is read: a compressed picture is decompressed without its other levels
+	if (picture.getMipMapCount() > 1)
+		picture.releaseMipMaps();
 	switch (picture.getPixelFormat())
 	{
 	case NLMISC::CBitmap::Luminance:
@@ -232,6 +235,54 @@ void CTextureModes::clear()
 	m_Problem.clear();
 }
 
+void CTextureModes::beginPass()
+{
+	++m_Pass;
+	// counted again by the pass, as the materials show the textures; a texture left without its alpha for the budget is
+	// tried again
+	m_AlphaTexels = 0;
+	m_Dropped = 0;
+	m_Problem.clear();
+	for (std::map<std::string, SSource>::iterator it = m_Sources.begin(); it != m_Sources.end(); ++it)
+	{
+		if (it->second.Dropped)
+		{
+			it->second.Dropped = false;
+			it->second.AlphaRead = false;
+		}
+	}
+}
+
+void CTextureModes::endPass()
+{
+	// the textures no material of the pass showed are forgotten (their alpha was not counted by the pass)
+	for (std::map<std::string, SSource>::iterator it = m_Sources.begin(); it != m_Sources.end();)
+	{
+		if (it->second.Pass != m_Pass)
+		{
+			it = m_Sources.erase(it);
+		}
+		else
+		{
+			++it;
+		}
+	}
+}
+
+void CTextureModes::dropAlpha(const std::string &key, SSource &source)
+{
+	// beyond the budget: an opaque stand-in
+	source.Dropped = true;
+	++m_Dropped;
+	if (m_Problem.empty())
+		nlwarning("Material editor: the Checker and Textures Off keep the alpha of textures up to %u million texels for a scene; '%s' and the "
+		          "textures with an alpha after it are shown without theirs",
+		    (uint)(m_Budget >> 20), key.c_str());
+	m_Problem = NLMISC::toString("Checker and Textures Off: %u texture%s of the scene %s shown without %s alpha channel (no cut-outs, transparency "
+	                             "or masks): the view keeps the alpha of up to %u million texels. Textured shows them as they are.",
+	    m_Dropped, m_Dropped == 1 ? "" : "s", m_Dropped == 1 ? "is" : "are", m_Dropped == 1 ? "its" : "their", (uint)(m_Budget >> 20));
+}
+
 bool CTextureModes::readsAlpha(const NL3D::CMaterial &material, uint stage)
 {
 	switch (material.getShader())
@@ -320,28 +371,25 @@ bool CTextureModes::readPicture(NL3D::ITexture *texture, NLMISC::CBitmap &pictur
 void CTextureModes::readAlpha(NL3D::ITexture *texture, const std::string &key, SSource &source)
 {
 	source.AlphaRead = true;
-	NLMISC::CBitmap picture;
-	uint32 width = 0, height = 0;
-	if (!readPicture(texture, picture, false, width, height))
+	// beyond the budget by the size alone: not read at all
+	if (!key.empty() && m_AlphaTexels + (uint64)source.Width * source.Height > m_Budget)
 	{
-		source.Read = false;
+		dropAlpha(key, source);
 		return;
 	}
+	NLMISC::CBitmap picture;
+	uint32 width = 0, height = 0;
+	// a picture whose header reads and whose content does not: the stand-in at the header's size, without an alpha, for
+	// every material that shows it (Textured shows the placeholder)
+	if (!readPicture(texture, picture, false, width, height))
+		return;
 	std::shared_ptr<std::vector<uint8>> alpha = std::make_shared<std::vector<uint8>>();
 	if (!alphaOf(picture, *alpha))
 		return;
 	const uint64 texels = alpha->size();
 	if (!key.empty() && m_AlphaTexels + texels > m_Budget)
 	{
-		// beyond the budget: an opaque stand-in
-		++m_Dropped;
-		if (m_Problem.empty())
-			nlwarning("Material editor: the Checker and Textures Off keep the alpha of textures up to %u million texels for a scene; '%s' and the "
-			          "textures with an alpha after it are shown without theirs",
-			    (uint)(m_Budget >> 20), key.c_str());
-		m_Problem = NLMISC::toString("Checker and Textures Off: %u texture%s of the scene %s shown without %s alpha channel (no cut-outs, transparency "
-		                             "or masks): the view keeps the alpha of up to %u million texels. Textured shows them as they are.",
-		    m_Dropped, m_Dropped == 1 ? "" : "s", m_Dropped == 1 ? "is" : "are", m_Dropped == 1 ? "its" : "their", (uint)(m_Budget >> 20));
+		dropAlpha(key, source);
 		return;
 	}
 	if (!key.empty())
@@ -356,6 +404,23 @@ CTextureModes::SSource &CTextureModes::source(NL3D::ITexture *texture, bool alph
 	// what is read of a texture the driver shares is kept by its share name (a file's path, a panoply's colors)
 	const std::string key = texture->supportSharing() ? texture->getShareName() : std::string();
 	SSource &source = key.empty() ? unshared : m_Sources[key];
+	if (!key.empty() && source.Pass != m_Pass)
+	{
+		// first shown in this pass: its alpha counts again, if it still fits
+		source.Pass = m_Pass;
+		if (source.Alpha)
+		{
+			if (m_AlphaTexels + source.Alpha->size() > m_Budget)
+			{
+				source.Alpha.reset();
+				dropAlpha(key, source);
+			}
+			else
+			{
+				m_AlphaTexels += source.Alpha->size();
+			}
+		}
+	}
 	if (!source.Sized)
 	{
 		source.Sized = true;

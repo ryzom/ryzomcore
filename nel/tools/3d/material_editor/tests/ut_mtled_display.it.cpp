@@ -572,6 +572,25 @@ TEST(CUTMtledDisplay, theStandInsKeepTheAlphaTheMaterialReads)
 	EXPECT_FALSE(dynamic_cast<const CStandInTexture *>(second.getTexture(0))->keepsAlpha()) << "beyond the budget";
 	EXPECT_EQ(small.droppedAlpha(), 1u);
 	EXPECT_NE(small.problem().find("1 texture of the scene is shown without its alpha channel"), std::string::npos) << small.problem();
+	// a pass of the switch that shows the second texture alone: the first gives its alpha back, the second is read again and
+	// keeps its alpha
+	small.beginPass();
+	NL3D::CMaterial secondAgain = normal(other, true);
+	small.apply(secondAgain, TexturesChecker);
+	small.endPass();
+	EXPECT_TRUE(dynamic_cast<const CStandInTexture *>(secondAgain.getTexture(0))->keepsAlpha()) << "within the budget now";
+	EXPECT_EQ(small.droppedAlpha(), 0u);
+	EXPECT_TRUE(small.problem().empty());
+	EXPECT_EQ(small.alphaTexels(), 64u * 32u);
+	// the first shown again in a pass after the second: beyond the budget, in its turn
+	small.beginPass();
+	NL3D::CMaterial secondThird = normal(other, true), firstAgain = normal(half, true);
+	small.apply(secondThird, TexturesChecker);
+	small.apply(firstAgain, TexturesChecker);
+	small.endPass();
+	EXPECT_TRUE(dynamic_cast<const CStandInTexture *>(secondThird.getTexture(0))->keepsAlpha());
+	EXPECT_FALSE(dynamic_cast<const CStandInTexture *>(firstAgain.getTexture(0))->keepsAlpha());
+	EXPECT_EQ(small.droppedAlpha(), 1u);
 	small.clear();
 	EXPECT_TRUE(small.problem().empty());
 	EXPECT_EQ(small.alphaTexels(), 0u);
@@ -833,6 +852,17 @@ void theOutlineGoesAroundTheSelectedNodes(TViewportDriver driver)
 	f.save(framed, "outline_glass");
 	EXPECT_TRUE(near(framed.getPixelColor(leftBox.left() - 1, leftCentre.y()), outline, 2)) << "around the blended ball";
 	EXPECT_EQ(countInDisk(framed, leftBox, 3, outline), 0);
+
+	// an alpha-tested material without a texture whose opacity is below its alpha test: nothing is drawn, nothing outlined
+	CMaterialParams hiddenParams = flatParams("below the alpha test", CColorF(0.5f, 0.5f, 0.5f));
+	hiddenParams.bAlphaTest = true;
+	hiddenParams.pOpacity = 0.1f;
+	const TMaterialId below = f.Document.addMaterial(hiddenParams);
+	ASSERT_TRUE(f.Document.scene()->assign(std::vector<quint32>(1, leftNode), below, -1, assignError)) << assignError.toStdString();
+	ASSERT_TRUE(f.frame(framed));
+	f.save(framed, "outline_below_alpha_test");
+	EXPECT_TRUE(near(framed.getPixelColor(leftCentre.x(), leftCentre.y()), background, 3)) << "the ball is not drawn";
+	EXPECT_EQ(countColour(framed, leftBox.adjusted(-6, -6, 6, 6), outline, 2), 0) << "and not outlined";
 #else
 	(void)driver;
 	GTEST_SKIP() << "the hidden native window of this test is made for Windows only";
@@ -1237,6 +1267,22 @@ void theWireframeShowsTheTriangles(TViewportDriver driver)
 	EXPECT_EQ(gapsOnEdges(edges, wire, light, -91.f, -10.f, checked), 0) << "the edges of the faces facing away";
 	EXPECT_GT(checked, 200);
 	EXPECT_EQ(strayPixels(edges, wire, box, light, -91.f), 0) << "edges where the ball has none";
+	// the edges over the surfaces on the very pixels of the same edges alone: the nearer frustum moves no point on the
+	// screen (a frustum made larger in x and y by its half percent would move the edges at the ball's rim by a pixel)
+	int overlayEdge = 0, elsewhere = 0;
+	for (int py = box.top(); py <= box.bottom(); ++py)
+	{
+		for (int px = box.left(); px <= box.right(); ++px)
+		{
+			if (!near(overlay.getPixelColor(px, py), dark, 6))
+				continue;
+			++overlayEdge;
+			elsewhere += near(wire.getPixelColor(px, py), light, 6) ? 0 : 1;
+		}
+	}
+	std::cout << "[ EDGES    ] " << viewportDriverName(driver) << ": " << overlayEdge << " pixels of edges over the surfaces, " << elsewhere
+	          << " not on an edge drawn alone" << std::endl;
+	EXPECT_LE(elsewhere, overlayEdge / 100) << "the edges over the surfaces where the edges alone are";
 	EXPECT_EQ(countColour(wire, box, surface, 6), 0) << "no surface";
 	EXPECT_GT(countColour(wire, box, background, 3), countColour(wire, box, light, 6)) << "the background between the edges";
 

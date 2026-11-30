@@ -428,6 +428,37 @@ void settle()
 		QApplication::processEvents(QEventLoop::AllEvents, 20);
 }
 
+/// Whether the build made the driver of a kind of the view (tests/CMakeLists.txt).
+bool driverBuilt(TViewportDriver driver)
+{
+	switch (driver)
+	{
+#ifdef MTLED_BUILT_OPENGL
+	case ViewportOpenGl:
+		return true;
+#endif
+#ifdef MTLED_BUILT_OPENGL3
+	case ViewportOpenGl3:
+		return true;
+#endif
+#ifdef MTLED_BUILT_DIRECT3D
+	case ViewportDirect3d:
+		return true;
+#endif
+	default:
+		return false;
+	}
+}
+
+/// The drivers the build made.
+int driversBuilt()
+{
+	int built = 0;
+	for (int d = 0; d < ViewportDriverCount; ++d)
+		built += driverBuilt((TViewportDriver)d) ? 1 : 0;
+	return built;
+}
+
 } // namespace
 
 /// Runs in a child process of this program on the windows platform (theDriverFollowsTheViewInNativeWindows): the view in a
@@ -444,6 +475,12 @@ TEST(CUTMtledNativeView, DISABLED_theDriverDrawsAtTheSizeOfItsWindow)
 	{
 		const TViewportDriver driver = (TViewportDriver)d;
 		SCOPED_TRACE(viewportDriverName(driver));
+		if (!driverBuilt(driver))
+		{
+			// said, and counted by the parent against the drivers the build has
+			std::cout << "[ NOT BUILT ] " << viewportDriverName(driver) << std::endl;
+			continue;
+		}
 		CHiddenWindow host(900, 700);
 		ASSERT_TRUE(host.isValid());
 		QWidget column;
@@ -472,7 +509,7 @@ TEST(CUTMtledNativeView, DISABLED_theDriverDrawsAtTheSizeOfItsWindow)
 		splitter->setStretchFactor(1, 0);
 		column.show();
 		ASSERT_TRUE(runUntil([view]() { return view->isReady() || !view->problem().isEmpty(); }, 10000)) << "no driver after 10 s";
-		// every driver is checked: the parent counts them
+		// every driver the build has is checked: the parent counts them
 		ASSERT_TRUE(view->isReady()) << view->problem().toStdString();
 		const SViewportOptions options;
 		view->core().setOptions(options);
@@ -553,8 +590,9 @@ TEST(CUTMtledViewport, theDriverFollowsTheViewInNativeWindows)
 	EXPECT_EQ(child.exitStatus(), QProcess::NormalExit) << output.toStdString();
 	EXPECT_EQ(child.exitCode(), 0) << output.toStdString();
 	EXPECT_TRUE(output.contains("[  PASSED  ] 1 test")) << output.toStdString();
-	// the three drivers, each through all of its steps
-	EXPECT_EQ(output.count("[ CHECKED  ] "), (int)ViewportDriverCount) << output.toStdString();
+	// every driver of the build (the three in a full one), each through all of its steps
+	ASSERT_GT(driversBuilt(), 0) << "the build has no driver of the view";
+	EXPECT_EQ(output.count("[ CHECKED  ] "), driversBuilt()) << output.toStdString();
 #else
 	GTEST_SKIP() << "the native windows of this test are made for Windows only";
 #endif

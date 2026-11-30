@@ -445,8 +445,20 @@ void CSceneBinding::applyTextureMode()
 	// a flash holds the materials it tints as they were shown: they are shown again as the switch makes them
 	stopFlash();
 	stopNodeFlash();
+	reassignAll();
+}
+
+void CSceneBinding::reassignAll()
+{
+	// every material of the view: the stand-ins' budget counts the textures they show now (with the textures shown, what was
+	// read of them is kept for the next switch)
+	const bool pass = m_ShownTextures != TexturesShown;
+	if (pass)
+		m_TextureModes.beginPass();
 	for (QMap<TMaterialId, NL3D::CMaterial>::const_iterator it = m_Built.constBegin(); it != m_Built.constEnd(); ++it)
 		assign(it.key(), it.value());
+	if (pass)
+		m_TextureModes.endPass();
 }
 
 void CSceneBinding::setOutlinedNodes(const QVector<quint32> &nodes)
@@ -941,8 +953,7 @@ void CSceneBinding::setTextureSet(uint index)
 	// the materials no document material is bound to take the set from their shape; the bound ones
 	// from their built material
 	m_Core->selectTextureSet(index);
-	for (QMap<TMaterialId, NL3D::CMaterial>::const_iterator it = m_Built.constBegin(); it != m_Built.constEnd(); ++it)
-		assign(it.key(), it.value());
+	reassignAll();
 }
 
 void CSceneBinding::beforeFrame()

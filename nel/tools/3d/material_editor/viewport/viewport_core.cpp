@@ -501,14 +501,16 @@ void CViewportCore::updateCoverageMaterials(SInstance &entry, const std::vector<
 		coverage.setDoubleSided(material.getDoubleSided());
 		coverage.setZWrite(true);
 		coverage.setZFunc(NL3D::CMaterial::lessequal);
-		if ((material.getAlphaTest() || blendsByAlpha) && !textureAlpha)
+		const bool textureCuts = textureAlpha && material.getTexture(0) && !material.getTexCoordGen(0);
+		if ((material.getAlphaTest() || blendsByAlpha) && !textureCuts)
 		{
-			// the opacity alone: all of the polygons, or none of them
+			// the opacity alone (also for a material without a texture mapped on stage 0): all of the polygons, or none of
+			// them
 			coverage.setColor(NLMISC::CRGBA(255, 255, 255, opacity));
 			coverage.setAlphaTest(true);
 			coverage.setAlphaTestThreshold(material.getAlphaTest() ? material.getAlphaTestThreshold() : 0.2f);
 		}
-		else if ((material.getAlphaTest() || blendsByAlpha) && material.getTexture(0) && !material.getTexCoordGen(0))
+		else if (material.getAlphaTest() || blendsByAlpha)
 		{
 			// the alpha of the texture times the material's opacity, as the Normal shader of the material makes it
 			coverage.setColor(NLMISC::CRGBA(255, 255, 255, opacity));

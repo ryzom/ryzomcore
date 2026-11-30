@@ -897,7 +897,8 @@ bool CSessionController::pressView(const QPoint &pixel, Qt::KeyboardModifiers mo
 	const bool hit = m_Scene->pickPlace(pixel.x(), pixel.y(), view, index, material);
 	IEditorScene *scene = activeScene();
 	const bool something = scene ? (hit && scene->nodeOfViewNode(view) != 0) : (hit && material != 0);
-	const bool modified = (modifiers & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) != 0;
+	// the keys of a pick (pickOf): Meta is not one of them, so a press with it alone is a plain one
+	const bool modified = pickOf(modifiers) != PickReplace;
 	// empty space without modifiers: the view pans, or clears the selection on the release of a click (clickView)
 	if (!something && !modified)
 		return false;

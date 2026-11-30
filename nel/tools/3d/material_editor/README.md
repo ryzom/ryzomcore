@@ -218,7 +218,8 @@ What each kind of file allows:
   listener reserves the modified left button for it (Ctrl+Left add, Alt+Left subtract) and as the Scene
   panel takes Ctrl and Shift: Ctrl adds the node or takes it away when it is selected, Shift adds it, Alt
   takes it away (Alt before Ctrl before Shift when several are held; `CSessionController::pickOf`); on
-  empty space they keep the selection, and none of them pans. Z frames the selected
+  empty space they keep the selection, and none of them pans. Meta (the Control key of macOS) is none of
+  them: a press with it is a plain one. Z frames the selected
   nodes, or everything when none is selected, as in the sample; F frames the selected nodes (View >
   Frame Selection), View > Frame All everything; Escape clears the selection. A pan ends with the
   release wherever it happens (Qt keeps the pointer for the view while a button is held) and when
@@ -276,11 +277,15 @@ What each kind of file allows:
   water); a material that cuts by its alpha (an alpha test, a blend by the alpha, kept from a fifth up)
   covers only what it shows: by its first texture's alpha times its opacity for the Normal and LightMap
   shaders (and the per pixel lighting ones), by its opacity alone for the Specular and UserColor shaders,
-  whose texture alpha is a mask and whose drawn alpha is the diffuse one; an additive one covers all of its
+  whose texture alpha is a mask and whose drawn alpha is the diffuse one, and for a material without a
+  texture mapped on its first stage; an additive one covers all of its
   polygons (its visibility is its colour, which no stage of the drivers turns into an alpha test); the
   stencil becomes a white mask there, and the outline is where the mask is set at one of 24 offsets
-  around a pixel (a ring and a half ring) and not at the pixel itself, three offsets to a pass. Nothing
-  new in the drivers: stencil, colour mask and render targets of the three. When the driver cannot draw
+  around a pixel (a ring and a half ring) and not at the pixel itself, three offsets to a pass. It uses
+  what the three drivers have (stencil, colour mask and render targets); the legacy OpenGL one needed a
+  fix: the activation of a render target unbound the texture of the active stage behind its texture
+  cache, so the coverage of a material drawn after one with the same texture lost its texture
+  (`CDriverGL::activeFrameBufferObject`). When the driver cannot draw
   into a render target of the view's size, the selection is not outlined and the status bar says so and
   what to do, once while it lasts (`CViewportWidget::viewProblem`; `view.display` has it as
   `outline_problem`). 1600 nodes outlined take a
@@ -320,7 +325,9 @@ What each kind of file allows:
   in one of two tones of its cell as the trame's noise has them (the lighter one 1.77 times the darker in
   the dark half of the range, a third of the way to white in the light half, so less saturated); a
   denser mapping shows smaller cells, and the colours show where the mapping turns, mirrors or is cut. A
-  texture that is not found, or that the view cannot read, keeps its placeholder. Textures Off: white
+  texture that is not found, or whose header the view cannot read, keeps its placeholder; one whose header
+  reads and whose picture does not gets the checker at the header's size, without an alpha (Textured shows
+  its placeholder). Textures Off: white
   (`CWhiteTexture`), so the material shows its colours, vertex colours and lighting. The checker and the
   white keep the alpha of the texture they stand for wherever the material reads it, so cut-outs,
   transparency and specular and user color masks stay as with the textures (and the outline follows the
@@ -329,10 +336,15 @@ What each kind of file allows:
   that mixes by an alpha reads it. Such a stand-in has that alpha texel for texel at the texture's size,
   read once per texture and shared by the materials that show it; one that reads no alpha, or of a
   texture opaque everywhere, is shared by size (the white is one texel). The alpha kept is bounded: up to
-  32 million texels for a scene (32 MB, and four bytes a texel on the card while a mode shows them, as the
-  stand-ins are RGBA); a texture with an alpha met beyond that gets an opaque stand-in, the status bar says
-  how many and that Textured shows them, and `view.display` has the counts (`alpha_texels_kept`,
-  `textures_without_alpha`, `textures_problem`). Water keeps its textures in every mode: a water shape has
+  32 million texels for the textures the view shows (32 MB, and four bytes a texel on the card while a mode
+  shows them, as the stand-ins are RGBA; only the first level of a picture is decompressed to read it). A
+  texture whose material reads its alpha and that does not fit in what is left, by the size of its header,
+  is not read and gets an opaque stand-in; the status bar says how many and that Textured shows them, and
+  `view.display` has the counts (`alpha_texels_kept`, `alpha_texels_budget`, `textures_without_alpha`,
+  `textures_problem`). Every switch of the mode or of the texture set counts again what the materials show
+  (`CTextureModes::beginPass`, `endPass`): the textures no longer shown give their alpha back and those
+  left without it are tried again; with the textures shown, what was read is kept for the next switch,
+  and a new scene forgets it. Water keeps its textures in every mode: a water shape has
   no material list for the switch to change (its maps, environment maps and bump maps are its own).
   Lightmaps are not textures of the stages: with the
   Lightmaps switch on they stay, under the checker or alone (the lighting of the lightmaps). The lightmaps'

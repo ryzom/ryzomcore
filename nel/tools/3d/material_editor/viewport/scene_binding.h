@@ -175,6 +175,8 @@ public:
 	/// The bound of the alpha the stand-ins keep (CTextureModes::AlphaBudgetTexels unless set).
 	void setTextureAlphaBudget(uint64 texels) { m_TextureModes.setAlphaBudget(texels); }
 	void applyTextureMode();
+	/// Shows every built material again (the Textures switch, another texture set).
+	void reassignAll();
 
 	/// Whether a node of the document has a default animation.
 	bool hasAnimation() const;

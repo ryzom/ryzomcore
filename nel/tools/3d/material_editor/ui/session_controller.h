@@ -190,7 +190,7 @@ public:
 		/// Alt: the node taken away.
 		PickRemove
 	};
-	/// The pick of the keys held: Alt before Ctrl before Shift.
+	/// The pick of the keys held: Alt before Ctrl before Shift; Meta (the Control key of macOS) picks nothing of its own.
 	static TPick pickOf(Qt::KeyboardModifiers modifiers);
 	/// A click in the view at a pixel (device pixels): the node and the sub-material of the face, as pick says; empty space
 	/// clears the selection without a key and keeps it with one.
