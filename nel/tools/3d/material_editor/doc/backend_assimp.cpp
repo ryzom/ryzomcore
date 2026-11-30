@@ -1608,7 +1608,7 @@ bool CAssimpBackend::mapImport(const CDocument &document, CMeshUtilsScene &scene
 				                "only the materials its primitives use, and the file was saved without a primitive that uses it). Save, then "
 				                "revert to open the file again.")
 				            .arg(node ? node->name() : QString::number(p.Material))
-				            .arg(k)
+				            .arg(k + 1)
 				            .arg(s->Name);
 				return false;
 			}
