@@ -57,6 +57,7 @@
 #include "nel_sidecar.h"
 
 #include "../nel_gltf/json_value.h"
+#include "../nel_gltf/shape_export_bytes.h"
 
 CMeshUtilsSettings::CMeshUtilsSettings()
     : IgnoreNelExtras(false)
@@ -81,6 +82,33 @@ TMeshUtilsMaterialSource meshUtilsMaterialSource(bool inModelSidecar, bool inMod
 	if (inLibrary)
 		return MeshUtilsSourceLibrary;
 	return MeshUtilsSourceConversion;
+}
+
+/// The shape of a node with meshes, under name. A name that cannot name its file and meshes a NeL mesh cannot hold
+/// are a node issue, told in the error log: the node gives no shape, and the export refuses the model.
+static void buildNodeShape(CMeshUtilsContext &context, const aiNode *node, const std::string &name, CNodeContext &nodeContext)
+{
+	CMeshUtilsNodeIssue issue;
+	issue.Name = name;
+	issue.NumMeshes = node->mNumMeshes;
+	std::string why;
+	if (!usableFileName(name + ".shape", why))
+	{
+		issue.Kind = CMeshUtilsNodeIssue::UnusableName;
+		issue.Message = NLMISC::toString("The node '%s' gives no shape: its name cannot name the shape file, as %s. Rename the node in the source file.",
+		    printableName(name).c_str(), why.c_str());
+	}
+	else if (!assimpShape(context, nodeContext, why))
+	{
+		issue.Kind = CMeshUtilsNodeIssue::NotBuilt;
+		issue.Message = NLMISC::toString("The node '%s' gives no shape: %s.", printableName(name).c_str(), why.c_str());
+	}
+	else
+	{
+		return;
+	}
+	context.NodeIssues.push_back(issue);
+	tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "%s", issue.Message.c_str());
 }
 
 /// The scene root node with meshes: a file with one node at the top of its scene (a glTF of one object),
@@ -127,7 +155,7 @@ static void importRootShape(CMeshUtilsContext &context, const aiNode *node)
 	nldebug("Shape '%s' found containing '%u' meshes on the root node", name.c_str(), node->mNumMeshes);
 	context.RootNode.InternalNode = node;
 	context.RootName = name;
-	assimpShape(context, context.RootNode);
+	buildNodeShape(context, node, name, context.RootNode);
 }
 
 void importShapes(CMeshUtilsContext &context, const aiNode *node)
@@ -170,6 +198,7 @@ void importShapes(CMeshUtilsContext &context, const aiNode *node)
 			else
 				issue.Message = NLMISC::toString("Node name '%s' appears multiple times: the %u meshes of a later node of that name are not built. Give the nodes different names in the source file.", node->mName.C_Str(), node->mNumMeshes);
 			context.NodeIssues.push_back(issue);
+			tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "%s", issue.Message.c_str());
 		}
 	}
 	else if (node != context.InternalScene->mRootNode)
@@ -187,7 +216,7 @@ void importShapes(CMeshUtilsContext &context, const aiNode *node)
 		else if (node->mNumMeshes)
 		{
 			nldebug("Shape '%s' found containing '%u' meshes", node->mName.C_Str(), node->mNumMeshes);
-			assimpShape(context, nodeContext);
+			buildNodeShape(context, node, node->mName.C_Str(), nodeContext);
 		}
 	}
 
@@ -297,37 +326,60 @@ void flagExpandedBones(CMeshUtilsContext &context)
 	}
 }
 
-static void exportShape(CMeshUtilsContext &context, const std::string &name, CNodeContext &nodeContext);
-
-void exportShapes(CMeshUtilsContext &context)
+bool writeShapeFile(CMeshUtilsContext &context, const std::string &what, const std::string &path, NL3D::IShape *shape, std::string &error)
 {
-	for (TNodeContextMap::iterator it(context.Nodes.begin()), end(context.Nodes.end()); it != end; ++it)
-		exportShape(context, it->first, it->second);
-	if (context.RootNode.Shape)
-		exportShape(context, context.RootName, context.RootNode);
-}
-
-static void exportShape(CMeshUtilsContext &context, const std::string &name, CNodeContext &nodeContext)
-{
-	if (!nodeContext.Shape)
-		return;
-	std::string shapePath = NLMISC::CPath::standardizePath(context.Settings.DestinationDirectoryPath, true) + name + ".shape";
-	context.ToolLogger.writeDepend(NLPIPELINE::BUILD, shapePath.c_str(), "*");
+	// through a temporary file beside it (NLGLTF::openOutputFile): a failure leaves the file as it was
 	NLMISC::COFile f;
-	if (f.open(shapePath, false, false, true))
+	std::string reason;
+	bool written = false;
+	if (NLGLTF::openOutputFile(f, path, &reason))
 	{
+		bool serialised = false;
 		try
 		{
-			NL3D::CShapeStream shapeStream(nodeContext.Shape);
+			NL3D::CShapeStream shapeStream(shape);
 			shapeStream.serial(f);
-			f.close();
+			serialised = true;
 		}
-		catch (...)
+		catch (const std::exception &e)
 		{
-			tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
-			    "Shape '%s' serialization failed!", name.c_str());
+			// the destructor of f gives the temporary file up
+			reason = NLMISC::toString("it cannot be serialised (%s): '%s' is as it was", e.what(), path.c_str());
 		}
+		written = serialised && NLGLTF::closeOutputFile(f, path, &reason);
 	}
+	if (written)
+		return true;
+	error = NLMISC::toString("%s of '%s' is not written: %s", what.c_str(), context.Settings.SourceFilePath.c_str(), reason.c_str());
+	tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "%s", error.c_str());
+	return false;
+}
+
+static bool exportShape(CMeshUtilsContext &context, const std::string &name, CNodeContext &nodeContext, std::vector<std::string> &errors);
+
+/// Every built shape, the ones after a failure too; false with each failure in errors
+bool exportShapes(CMeshUtilsContext &context, std::vector<std::string> &errors)
+{
+	bool ok = true;
+	for (TNodeContextMap::iterator it(context.Nodes.begin()), end(context.Nodes.end()); it != end; ++it)
+		ok = exportShape(context, it->first, it->second, errors) && ok;
+	if (context.RootNode.Shape)
+		ok = exportShape(context, context.RootName, context.RootNode, errors) && ok;
+	return ok;
+}
+
+static bool exportShape(CMeshUtilsContext &context, const std::string &name, CNodeContext &nodeContext, std::vector<std::string> &errors)
+{
+	if (!nodeContext.Shape)
+		return true;
+	std::string shapePath = NLMISC::CPath::standardizePath(context.Settings.DestinationDirectoryPath, true) + name + ".shape";
+	std::string error;
+	if (!writeShapeFile(context, NLMISC::toString("The shape '%s'", name.c_str()), shapePath, nodeContext.Shape, error))
+	{
+		errors.push_back(error);
+		return false;
+	}
+	context.ToolLogger.writeDepend(NLPIPELINE::BUILD, shapePath.c_str(), "*");
 	if (NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>(nodeContext.Shape.getPtr()))
 	{
 		for (uint mi = 0; mi < mesh->getNbMaterial(); ++mi)
@@ -356,6 +408,7 @@ static void exportShape(CMeshUtilsContext &context, const std::string &name, CNo
 			}
 		}
 	}
+	return true;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -967,12 +1020,31 @@ bool exportSceneFiles(CMeshUtilsScene &meshUtilsScene)
 	}
 	CMeshUtilsContext &context = impl.Context;
 
-	// Export shapes
-	exportShapes(context);
+	// A node that gives no shape fails the export, before anything is written: nothing is skipped silently
+	if (!context.NodeIssues.empty())
+	{
+		std::string issues;
+		for (size_t i = 0; i < context.NodeIssues.size(); ++i)
+			issues += (i ? " " : "") + context.NodeIssues[i].Message;
+		impl.Error = NLMISC::toString("'%s' is not exported, nothing of it is written: %u of its nodes with meshes give no shape. %s",
+		    impl.Settings.SourceFilePath.c_str(), (uint)context.NodeIssues.size(), issues.c_str());
+		tlerror(context.ToolLogger, impl.Settings.SourceFilePath.c_str(), "%s", impl.Error.c_str());
+		return false;
+	}
 
-	// Export skeletons
-	writeSkels(context);
-
+	// Every file, those after one that fails too; each failure is told
+	std::vector<std::string> errors;
+	exportShapes(context, errors);
+	std::string skeletonError;
+	if (!writeSkels(context, skeletonError))
+		errors.push_back(skeletonError);
+	if (!errors.empty())
+	{
+		impl.Error = errors[0];
+		for (size_t i = 1; i < errors.size(); ++i)
+			impl.Error += "; " + errors[i];
+		return false;
+	}
 	return true;
 }
 
@@ -992,12 +1064,12 @@ int exportScene(const CMeshUtilsSettings &settings)
 	}
 
 	CMeshUtilsScene scene;
-	if (!importScene(scene, settings))
+	if (!importScene(scene, settings) || !buildScene(scene) || !exportSceneFiles(scene))
+	{
+		// the reason of the step that failed, whichever it is
+		fprintf(stderr, "ERROR: %s\n", scene.error().c_str());
 		return EXIT_FAILURE;
-	if (!buildScene(scene))
-		return EXIT_FAILURE;
-	if (!exportSceneFiles(scene))
-		return EXIT_FAILURE;
+	}
 	return EXIT_SUCCESS;
 }
 

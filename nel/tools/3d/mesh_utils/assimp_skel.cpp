@@ -277,35 +277,25 @@ void buildSkels(CMeshUtilsContext &context)
 	context.SkeletonFileName = skelOutputName(context.Settings.SourceFilePath);
 }
 
-void writeSkels(CMeshUtilsContext &context)
+bool writeSkels(CMeshUtilsContext &context, std::string &error)
 {
 	if (!context.Skeleton)
-		return;
+		return true;
 
 	std::string skelPath = NLMISC::CPath::standardizePath(context.Settings.DestinationDirectoryPath, true)
 	    + context.SkeletonFileName;
+	std::string why;
+	if (!usableFileName(context.SkeletonFileName, why))
+	{
+		error = NLMISC::toString("The skeleton of '%s' is not written: its file name '%s' (the model's) cannot name a file, as %s; rename the model file",
+		    context.Settings.SourceFilePath.c_str(), printableName(context.SkeletonFileName).c_str(), why.c_str());
+		tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "%s", error.c_str());
+		return false;
+	}
+	if (!writeShapeFile(context, "The skeleton", skelPath, context.Skeleton.getPtr(), error))
+		return false;
 	context.ToolLogger.writeDepend(NLPIPELINE::BUILD, skelPath.c_str(), "*");
-
-	NLMISC::COFile f;
-	if (f.open(skelPath, false, false, true))
-	{
-		try
-		{
-			NL3D::CShapeStream stream(context.Skeleton.getPtr());
-			stream.serial(f);
-			f.close();
-		}
-		catch (...)
-		{
-			tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
-				"Skeleton '%s' serialization failed", skelPath.c_str());
-		}
-	}
-	else
-	{
-		tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
-			"Unable to open '%s' for writing", skelPath.c_str());
-	}
+	return true;
 }
 
 /* end of file */

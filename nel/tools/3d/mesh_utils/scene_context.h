@@ -130,6 +130,21 @@ struct CMeshUtilsContext
 	// std::map<const aiMesh *, NLMISC::CSString> MeshNames; // Maps meshes to a node name ********************* todo ***************
 };
 
+/// Whether a file name the export writes (a shape's '<node name>.shape', the skeleton's '<stem>.skel') is one
+/// file in the destination folder on every system the data goes to: valid UTF-8, no control character, none
+/// of / \ : * ? " < > |, and not a device name of Windows (CON, PRN, AUX, NUL, and COM and LPT with a digit or
+/// a superscript 1, 2 or 3, with any extension). False, with why, else.
+bool usableFileName(const std::string &fileName, std::string &why);
+
+/// A name as messages show it: control characters, and every byte past ASCII when it is not valid UTF-8,
+/// as \xNN.
+std::string printableName(const std::string &name);
+
+/// Writes a shape file (what: "The shape 'Box'", "The skeleton") through a temporary file beside path: false,
+/// with what, the model, the path and why in error (and in the error log), when it cannot be written; the file
+/// is then as it was and no temporary file stays.
+bool writeShapeFile(CMeshUtilsContext &context, const std::string &what, const std::string &path, NL3D::IShape *shape, std::string &error);
+
 /// The name a node of the assimp scene goes by for the rules of nodes: its own (name), or SceneRootName
 /// for the scene root node.
 std::string nodeRuleName(const CMeshUtilsContext &context, const void *node, const std::string &name);

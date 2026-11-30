@@ -99,7 +99,8 @@ struct CMeshUtilsSettings
 
 /// Imports, builds and writes a model file: the shapes and the skeleton go to DestinationDirectoryPath, the depend and
 /// error logs to ToolDependLog and ToolErrorLog. A nel-extras glTF (max2gltf output) takes the exact-tier route
-/// unless IgnoreNelExtras is set. Returns EXIT_SUCCESS or EXIT_FAILURE.
+/// unless IgnoreNelExtras is set. Returns EXIT_SUCCESS, or EXIT_FAILURE when a step fails (importScene, buildScene,
+/// exportSceneFiles; their reason is printed as an ERROR line).
 int exportScene(const CMeshUtilsSettings &settings);
 
 // ---------------------------------------------------------------------------------------------
@@ -208,13 +209,16 @@ struct CMeshUtilsShape
 	}
 };
 
-/// A node with meshes that gives no shape.
+/// A node with meshes that gives no shape. buildScene goes on without it (a viewer shows the rest), and
+/// exportSceneFiles refuses to export the model while there is one: nothing is skipped silently.
 struct CMeshUtilsNodeIssue
 {
 	enum TKind
 	{
 		Unnamed, ///< the node has no name, and a shape is named after its node
-		DuplicateName ///< an earlier node has the same name, or one that differs only by letter case (ambiguous, and the shape files would be one file where the case of file names is not kept apart): only that one is built
+		DuplicateName, ///< an earlier node has the same name, or one that differs only by letter case (ambiguous, and the shape files would be one file where the case of file names is not kept apart): only that one is built
+		UnusableName, ///< its name cannot name its shape file (usableFileName in scene_context.h: a separator, a control character, a device name of Windows...)
+		NotBuilt ///< its meshes are not ones a NeL mesh can hold (Message says why)
 	};
 	TKind Kind;
 	std::string Name;
@@ -354,10 +358,15 @@ private:
 /// A scene imports once.
 bool importScene(CMeshUtilsScene &scene, const CMeshUtilsSettings &settings);
 
-/// Binds the materials and builds the shapes and the skeleton in memory.
+/// Binds the materials and builds the shapes and the skeleton in memory. A node with meshes that gives no shape is
+/// a node issue (nodeIssues), told in the error log, and does not stop the build.
 bool buildScene(CMeshUtilsScene &scene);
 
-/// Writes the built shapes and the skeleton to the destination folder (and their lines to the depend log).
+/// Writes the built shapes and the skeleton to the destination folder (and their lines to the depend log), each
+/// through a temporary file that takes its place once all of it is written. False, with the reason in
+/// scene.error() and in the error log: while a node gives no shape (nodeIssues; nothing is written then), and
+/// when a file cannot be written (each one with its path and why; the others are written, a file that fails is
+/// left as it was and no temporary file stays).
 bool exportSceneFiles(CMeshUtilsScene &scene);
 
 /// The file extensions the assimp importer reads, lowercase without the dot, sorted.

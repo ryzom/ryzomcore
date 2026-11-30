@@ -146,7 +146,8 @@ void assimpBuildBaseMesh(CMeshBase::CMeshBaseBuild &buildBaseMesh, CMeshUtilsCon
 	// TODO: Morph
 }
 
-bool assimpBuildMesh(CMesh::CMeshBuild &buildMesh, CMeshBase::CMeshBaseBuild &buildBaseMesh, CMeshUtilsContext &context, CNodeContext &nodeContext)
+bool assimpBuildMesh(CMesh::CMeshBuild &buildMesh, CMeshBase::CMeshBaseBuild &buildBaseMesh, CMeshUtilsContext &context, CNodeContext &nodeContext,
+    std::string &reason)
 {
 	// TODO
 	// *** If the mesh is skined, vertices will be exported in world space.
@@ -161,23 +162,26 @@ bool assimpBuildMesh(CMesh::CMeshBuild &buildMesh, CMeshBase::CMeshBaseBuild &bu
 	for (unsigned int mi = 0; mi < node->mNumMeshes; ++mi)
 	{
 		// TODO: Maybe needs to be the same count too for all meshes, so compare with mesh 0
+		// what the caller reports, with the node (importShapes)
 		const aiMesh *mesh = context.InternalScene->mMeshes[node->mMeshes[mi]];
 		if (mesh->GetNumColorChannels() > 2)
 		{
-			tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
-				"(%s) mesh->GetNumColorChannels() > 2", node->mName.C_Str());
+			reason = toString("its mesh %u has %u vertex colour sets, and a NeL mesh holds two (the colour and the specular colour): keep two in the "
+			                  "source file",
+			    mi, mesh->GetNumColorChannels());
 			return false;
 		}
 		if (mesh->GetNumUVChannels() > CVertexBuffer::MaxStage)
 		{
-			tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
-				"(%s) mesh->GetNumUVChannels() > CVertexBuffer::MaxStage", node->mName.C_Str());
+			reason = toString("its mesh %u has %u texture coordinate sets, and a NeL mesh holds %u: keep %u in the source file", mi, mesh->GetNumUVChannels(),
+			    (uint)CVertexBuffer::MaxStage, (uint)CVertexBuffer::MaxStage);
 			return false;
 		}
 		if (!mesh->HasNormals())
 		{
-			tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
-				"(%s) !mesh->HasNormals()", node->mName.C_Str());
+			reason = toString("its mesh %u has no normals (a mesh of points or lines has none, and the importer makes them for faces only): give it "
+			                  "faces in the source file, or leave it out",
+			    mi);
 			return false;
 		}
 	}
@@ -270,14 +274,15 @@ bool assimpBuildMesh(CMesh::CMeshBuild &buildMesh, CMeshBase::CMeshBaseBuild &bu
 			tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
 				"Shape '%s' mismatch of nb uv channel in mesh '%i', please contact developer", node->mName.C_Str(), mi);
 
+		uint pointsAndLines = 0;
 		for (unsigned int fi = 0; fi < mesh->mNumFaces; ++fi)
 		{
 			const aiFace &af = mesh->mFaces[fi];
 			if (af.mNumIndices != 3)
 			{
-				tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
-					"(%s) Face %i on mesh %i has %i faces", node->mName.C_Str(), fi, mi, af.mNumIndices);
-				continue; // return false; Keep going, just drop the face for better user experience
+				// points and lines (the faces are triangulated): no surface, left out, and said below
+				++pointsAndLines;
+				continue;
 			}
 			if (cleanupMesh)
 			{
@@ -337,6 +342,14 @@ bool assimpBuildMesh(CMesh::CMeshBuild &buildMesh, CMeshBase::CMeshBaseBuild &bu
 			// TODO: Color modulate, alpha, use color alpha for vp tree, etc
 			++numFaces;
 		}
+		if (pointsAndLines)
+		{
+			const std::string message = toString("Mesh %u of the node '%s' has %u faces that are points or lines, which a NeL mesh cannot hold: they are "
+			                                     "left out of its shape",
+			    mi, node->mName.C_Str(), pointsAndLines);
+			tlwarning(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "%s", message.c_str());
+			context.BuildMessages.push_back(message);
+		}
 	}
 	if (numFaces != buildMesh.Faces.size())
 	{
@@ -355,7 +368,7 @@ bool assimpBuildMesh(CMesh::CMeshBuild &buildMesh, CMeshBase::CMeshBaseBuild &bu
 	return true;
 }
 
-bool assimpShape(CMeshUtilsContext &context, CNodeContext &nodeContext)
+bool assimpShape(CMeshUtilsContext &context, CNodeContext &nodeContext, std::string &reason)
 {
 	// Reference: export_mesh.cpp, buildShape
 	nodeContext.Shape = NULL;
@@ -368,7 +381,7 @@ bool assimpShape(CMeshUtilsContext &context, CNodeContext &nodeContext)
 	assimpBuildBaseMesh(buildBaseMesh, context, nodeContext);
 
 	CMesh::CMeshBuild buildMesh;
-	if (!assimpBuildMesh(buildMesh, buildBaseMesh, context, nodeContext))
+	if (!assimpBuildMesh(buildMesh, buildBaseMesh, context, nodeContext, reason))
 		return false;
 
 	// Make a CMesh object

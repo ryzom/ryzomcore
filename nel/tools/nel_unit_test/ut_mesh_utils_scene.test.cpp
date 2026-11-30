@@ -46,6 +46,7 @@
 #include <nel/pipeline/project_config.h>
 
 #include <algorithm>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -57,6 +58,7 @@
 #endif
 
 #include "../3d/mesh_utils/mesh_utils.h"
+#include "../3d/mesh_utils/scene_context.h"
 #include "../3d/nel_gltf/gltf_material.h"
 #include "../3d/nel_gltf/json_value.h"
 #include "../3d/nel_gltf/nel_sidecar_name.h"
@@ -440,14 +442,115 @@ TEST_F(CUTMeshUtilsScene, UnnamedNodeWithMeshes)
 	EXPECT_EQ(1u, scene.nodeIssues()[0].NumMeshes);
 	EXPECT_FALSE(scene.nodeIssues()[0].Message.empty());
 
-	// exportScene goes through and logs it
+	// exportScene fails, logs it, and writes no shape
 	CMeshUtilsSettings settings = settingsFor("unnamed_solid.stl");
 	settings.DestinationDirectoryPath = m_Scratch.dir() + "out/";
 	settings.ToolErrorLog = settings.DestinationDirectoryPath + "error.log";
-	EXPECT_EQ(EXIT_SUCCESS, exportScene(settings));
+	EXPECT_EQ(EXIT_FAILURE, exportScene(settings));
 	std::vector<uint8> log = fileBytes(settings.ToolErrorLog);
 	std::string text(log.begin(), log.end());
 	EXPECT_NE(std::string::npos, text.find("without a name")) << text;
+	EXPECT_NE(std::string::npos, text.find("is not exported, nothing of it is written")) << text;
+	std::vector<std::string> files;
+	NLMISC::CPath::getPathContent(settings.DestinationDirectoryPath, false, false, true, files);
+	for (size_t i = 0; i < files.size(); ++i)
+		EXPECT_NE("shape", NLMISC::CFile::getExtension(files[i])) << files[i];
+}
+
+namespace {
+
+/// The files of a folder whose name is one of a temporary file of COFile ('<name>.tmp<n>')
+std::vector<std::string> temporaryFilesIn(const std::string &dir)
+{
+	std::vector<std::string> files, res;
+	NLMISC::CPath::getPathContent(dir, true, false, true, files);
+	for (size_t i = 0; i < files.size(); ++i)
+		if (NLMISC::CFile::isTemporaryOutputFilename(files[i]))
+			res.push_back(files[i]);
+	return res;
+}
+
+} // namespace
+
+TEST_F(CUTMeshUtilsScene, ANodeThatGivesNoShapeFailsTheExport)
+{
+	// a mesh of points without normals, and names that cannot name a file: node issues with the reason; the
+	// build goes on, the export writes nothing and fails
+	std::vector<int> meshMaterials(2, 0);
+	std::string json = gltf("{\"name\":\"Dots\",\"mesh\":0},{\"name\":\"Good\",\"mesh\":1},{\"name\":\"a:b\",\"mesh\":1},{\"name\":\"Con\",\"mesh\":1}",
+	    "{\"name\":\"M\"}", meshMaterials, "0,1,2,3");
+	const std::string primitive = "{\"attributes\":{\"POSITION\":0,\"NORMAL\":1},\"indices\":2";
+	json.replace(json.find(primitive), primitive.size(), "{\"attributes\":{\"POSITION\":0},\"indices\":2,\"mode\":0");
+	m_Scratch.write("no_shape.gltf", json);
+	CMeshUtilsSettings settings = settingsFor("no_shape.gltf");
+	settings.DestinationDirectoryPath = m_Scratch.dir() + "out_no_shape/";
+	settings.ToolErrorLog = m_Scratch.dir() + "no_shape_error.log";
+	{
+		CMeshUtilsScene scene;
+		ASSERT_TRUE(importAndBuild(scene, settings)) << scene.error();
+		ASSERT_EQ(1u, scene.shapes().size());
+		EXPECT_EQ("Good", scene.shapes()[0].Name);
+		ASSERT_EQ(3u, scene.nodeIssues().size());
+		std::map<std::string, const CMeshUtilsNodeIssue *> issues;
+		for (size_t i = 0; i < scene.nodeIssues().size(); ++i)
+			issues[scene.nodeIssues()[i].Name] = &scene.nodeIssues()[i];
+		ASSERT_TRUE(issues["Dots"] && issues["a:b"] && issues["Con"]);
+		EXPECT_EQ(CMeshUtilsNodeIssue::NotBuilt, issues["Dots"]->Kind);
+		EXPECT_NE(std::string::npos, issues["Dots"]->Message.find("The node 'Dots' gives no shape: its mesh 0 has no normals")) << issues["Dots"]->Message;
+		EXPECT_EQ(CMeshUtilsNodeIssue::UnusableName, issues["a:b"]->Kind);
+		EXPECT_NE(std::string::npos, issues["a:b"]->Message.find("it holds ':'")) << issues["a:b"]->Message;
+		EXPECT_EQ(CMeshUtilsNodeIssue::UnusableName, issues["Con"]->Kind);
+		EXPECT_NE(std::string::npos, issues["Con"]->Message.find("the name of a device on Windows")) << issues["Con"]->Message;
+		EXPECT_FALSE(exportSceneFiles(scene));
+		EXPECT_NE(std::string::npos, scene.error().find("is not exported, nothing of it is written: 3 of its nodes with meshes give no shape")) << scene.error();
+		EXPECT_FALSE(NLMISC::CFile::fileExists(settings.DestinationDirectoryPath + "Good.shape"));
+	}
+	EXPECT_EQ(EXIT_FAILURE, exportScene(settings));
+	EXPECT_NE(std::string::npos, fileText(settings.ToolErrorLog).find("its mesh 0 has no normals")) << fileText(settings.ToolErrorLog);
+
+	// the names of the file system's own checks
+	std::string why;
+	EXPECT_TRUE(usableFileName("Box01 .shape", why));
+	EXPECT_TRUE(usableFileName("console.shape", why));
+	EXPECT_TRUE(usableFileName("com10.shape", why));
+	const char *bad[] = { "a/b.shape", "a\\b.shape", "a|b.shape", "a\x01.shape", "nul.shape", "LPT3.shape", "com0.shape", "aux .shape", "\xC3.shape", "" };
+	for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i)
+		EXPECT_FALSE(usableFileName(bad[i], why)) << bad[i];
+	EXPECT_EQ("a\\x01b", printableName(std::string("a\x01") + "b"));
+	EXPECT_EQ("\\xC3x", printableName("\xC3x"));
+}
+
+TEST_F(CUTMeshUtilsScene, AFileThatCannotBeWrittenFailsTheExport)
+{
+	// Box.shape cannot be replaced (a folder has its name): the error says which file and why, Plane.shape is
+	// written, and no temporary file stays
+	CMeshUtilsSettings settings = settingsFor("model.obj");
+	settings.DestinationDirectoryPath = m_Scratch.dir() + "out_locked/";
+	settings.ToolErrorLog = m_Scratch.dir() + "locked_error.log";
+	m_Scratch.mkdir("out_locked/Box.shape");
+	{
+		CMeshUtilsScene scene;
+		ASSERT_TRUE(importAndBuild(scene, settings)) << scene.error();
+		EXPECT_FALSE(exportSceneFiles(scene));
+		EXPECT_NE(std::string::npos, scene.error().find("The shape 'Box' of '" + settings.SourceFilePath + "' is not written: the written file cannot take the place of '"))
+		    << scene.error();
+		EXPECT_TRUE(NLMISC::CFile::fileExists(settings.DestinationDirectoryPath + "Plane.shape"));
+		EXPECT_TRUE(temporaryFilesIn(settings.DestinationDirectoryPath).empty());
+	}
+	EXPECT_EQ(EXIT_FAILURE, exportScene(settings));
+	EXPECT_NE(std::string::npos, fileText(settings.ToolErrorLog).find("The shape 'Box'")) << fileText(settings.ToolErrorLog);
+	EXPECT_TRUE(temporaryFilesIn(settings.DestinationDirectoryPath).empty());
+
+	// a folder that cannot be made: the file cannot be opened, and that is said with the path
+	m_Scratch.write("a_file", "x");
+	CMeshUtilsSettings under = settingsFor("model.obj");
+	under.DestinationDirectoryPath = m_Scratch.dir() + "a_file/out/";
+	CMeshUtilsScene scene;
+	ASSERT_TRUE(importAndBuild(scene, under)) << scene.error();
+	EXPECT_FALSE(exportSceneFiles(scene));
+	EXPECT_NE(std::string::npos, scene.error().find("cannot be opened for writing")) << scene.error();
+	EXPECT_NE(std::string::npos, scene.error().find("a_file/out/Box.shape")) << scene.error();
+	EXPECT_NE(std::string::npos, scene.error().find("a_file/out/Plane.shape")) << scene.error();
 }
 
 TEST_F(CUTMeshUtilsScene, DuplicateNodeNames)
