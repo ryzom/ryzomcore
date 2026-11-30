@@ -562,9 +562,12 @@ void emptyShapesAreDrawn(TViewportDriver driver)
 	NLMISC::CMatrix matrix;
 	matrix.identity();
 	f.Document.addNode("ball", buildSphereMesh(0.5f, 24, 12, testObjectMaterial()), matrix, std::vector<TMaterialId>(1, id));
+	// a ball built again without geometry: the flags of its first build must not survive the empty one (the view then
+	// drew it by a matrix block it no longer has), which makes the test independent of what the heap holds
 	NL3D::CMeshBase::CMeshBaseBuild noMaterials;
 	NL3D::CMesh::CMeshBuild noGeometry;
-	NL3D::CMesh *empty = new NL3D::CMesh();
+	NL3D::CMesh *empty = buildSphereMesh(0.2f, 8, 4, testObjectMaterial());
+	ASSERT_TRUE(empty->getMeshGeom().supportMeshBlockRendering()) << "the precondition: the ball takes the mesh block rendering";
 	empty->build(noMaterials, noGeometry);
 	ASSERT_EQ(0u, empty->getMeshGeom().getNbMatrixBlock());
 	NLMISC::CMatrix beside;

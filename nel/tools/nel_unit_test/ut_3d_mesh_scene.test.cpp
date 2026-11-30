@@ -23,8 +23,13 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <new>
+#include <thread>
 
 #include <nel/3d/mesh.h>
 #include <nel/3d/scene.h>
@@ -46,6 +51,29 @@ TEST(CUT3DMeshScene, emptyMeshTakesNoMeshBlockRendering)
 	::operator delete(memory);
 }
 
+// A geometry built again empty after a build of one triangle (whose single matrix block took the mesh block rendering)
+// no longer takes it: the empty build resets what the earlier build set
+TEST(CUT3DMeshScene, aMeshBuiltAgainEmptyTakesNoMeshBlockRendering)
+{
+	NL3D::CMeshGeom geom;
+	NL3D::CMesh::CMeshBuild triangle;
+	triangle.VertexFlags = NL3D::CVertexBuffer::PositionFlag;
+	triangle.Vertices.push_back(NLMISC::CVector(0.f, 0.f, 0.f));
+	triangle.Vertices.push_back(NLMISC::CVector(1.f, 0.f, 0.f));
+	triangle.Vertices.push_back(NLMISC::CVector(0.f, 0.f, 1.f));
+	triangle.Faces.resize(1);
+	triangle.Faces[0].MaterialId = 0;
+	for (uint k = 0; k < 3; ++k)
+		triangle.Faces[0].Corner[k].Vertex = (sint32)k;
+	geom.build(triangle, 1);
+	ASSERT_EQ(geom.getNbMatrixBlock(), 1u);
+	ASSERT_TRUE(geom.supportMeshBlockRendering()) << "the precondition: one matrix block with one render pass takes the mesh block rendering";
+	NL3D::CMesh::CMeshBuild empty;
+	geom.build(empty, 0);
+	EXPECT_EQ(geom.getNbMatrixBlock(), 0u);
+	EXPECT_FALSE(geom.supportMeshBlockRendering()) << "the empty geometry keeps the flags of the triangle";
+}
+
 // A scene released while a render has begun and not ended (an exception left the render) deletes its models and
 // returns: the deletions a render defers until its end must not wait for it then
 TEST(CUT3DMeshScene, sceneReleasedDuringARenderEnds)
@@ -57,7 +85,23 @@ TEST(CUT3DMeshScene, sceneReleasedDuringARenderEnds)
 	scene->createModel(NL3D::TransformId);
 	scene->beginPartRender();
 	ASSERT_TRUE(scene->isRendering());
-	scene->release();
+	// Before the fix the release took the same model again and again, its list growing until the memory ran out: a
+	// release that has not returned in a second stops the program here, with the failure
+	std::atomic<bool> released(false);
+	std::thread release([scene, &released]() {
+		scene->release();
+		released = true;
+	});
+	for (uint i = 0; i < 100 && !released; ++i)
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	if (!released)
+	{
+		fprintf(stderr, "CUT3DMeshScene.sceneReleasedDuringARenderEnds: the release did not return within a second (it defers the deletions to "
+		                "an end of render that never comes): the test program stops\n");
+		fflush(stderr);
+		std::_Exit(1);
+	}
+	release.join();
 	EXPECT_FALSE(scene->isRendering());
 	delete scene;
 }
