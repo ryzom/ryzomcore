@@ -53,8 +53,9 @@ void addTextSearchPaths(CCfgFile &config, const CStartup &startup);
 const std::vector<CLanguage> &getLanguages();
 
 /**
- * Loads the texts of a language: English with ForceLanguage, and English with a warning in the log when the data has
- * no texts in the language (as the client). False when the data has no texts at all; the error is in English.
+ * Loads the texts of a language: English with ForceLanguage (in a build that is not final, as the client), and English
+ * with a warning in the log when the data has no texts in the language (as the client). False when the data has no
+ * texts at all; the error is in English.
  */
 bool loadLanguage(CCfgFile &config, const std::string &languageCode, std::string &error);
 

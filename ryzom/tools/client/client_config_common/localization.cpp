@@ -149,8 +149,12 @@ const std::vector<CLanguage> &getLanguages()
 bool loadLanguage(CCfgFile &config, const std::string &languageCode, std::string &error)
 {
 	std::string code = languageCode;
+#if !FINAL_VERSION
+	// a variable of the development builds of the client (READ_BOOL_DEV in client_cfg.cpp): a final client does not
+	// read it, and neither do the tools built with it
 	if (config.getOptionalInt("ForceLanguage", 0))
 		code = "en";
+#endif
 
 	if (code != "en" && CPath::lookup(code + ".uxt", false, false).empty())
 	{

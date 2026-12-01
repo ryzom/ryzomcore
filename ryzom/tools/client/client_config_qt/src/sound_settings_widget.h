@@ -34,16 +34,17 @@ class CSoundSettingsWidget : public CWidgetBase, public Ui::sound_settings_widge
 {
 	Q_OBJECT
 public:
-	CSoundSettingsWidget(QWidget *parent = NULL);
+	CSoundSettingsWidget(QWidget *parent = nullptr);
 	virtual ~CSoundSettingsWidget();
 
-	void save(CLIENT_CONFIG::CSettings &settings) const;
+	void save(CLIENT_CONFIG::CSettings &settings) const NL_OVERRIDE;
 
 protected:
-	void loadSettings(const CLIENT_CONFIG::CSettings &settings);
-	void retranslateTexts();
+	void loadSettings(const CLIENT_CONFIG::CSettings &settings) NL_OVERRIDE;
+	void retranslateTexts() NL_OVERRIDE;
 
 private slots:
+	void onDriverClicked();
 	void onTracksSliderChange();
 	void onSoundChanged();
 
@@ -59,8 +60,10 @@ private:
 	void updateState();
 
 	QButtonGroup *m_DriverGroup;
-	/// The range of the tracks slider
-	CLIENT_CONFIG::CSettings m_Range;
+	/// The driver that is selected, to tell a click that changes it from a click on what is selected already
+	CLIENT_CONFIG::TSoundDriver m_Driver;
+	/// The places of the tracks slider
+	CLIENT_CONFIG::CTrackRange m_Range;
 };
 
 #endif // SOUNDSETTINGSWIDGET_H

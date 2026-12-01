@@ -74,8 +74,8 @@ TSoundDriver getSoundDriverFromConfig(const std::string &value);
 /// The label of a driver: its name, and for Auto the text of the language that is loaded
 std::string getSoundDriverText(TSoundDriver driver);
 
-/// A fullscreen mode, of 32 bits per pixel. All zero is the mode the client chooses (the one of the desktop), which
-/// is what the default configuration has.
+/// A fullscreen mode, of 32 bits per pixel. Without a width or a height it is the mode the client chooses (the one of
+/// the desktop): all zero in the list of modes, and in the default configuration.
 struct CVideoMode
 {
 	CVideoMode()
@@ -91,7 +91,7 @@ struct CVideoMode
 	{
 	}
 
-	bool isAuto() const { return Width == 0 && Height == 0 && Frequency == 0; }
+	bool isAuto() const { return Width == 0 || Height == 0; }
 
 	bool operator==(const CVideoMode &other) const
 	{
@@ -111,7 +111,8 @@ struct CVideoMode
 };
 
 /// The modes the tools offer among those a driver tells: the mode the client chooses first, then the modes of 32
-/// bits per pixel and at least 800x600, each once, by width, height and frequency
+/// bits per pixel (or of a depth the driver does not tell) and at least 800x600, each once, by width, height and
+/// frequency
 void buildVideoModes(const std::vector<NL3D::GfxMode> &driverModes, std::vector<CVideoMode> &modes);
 
 /// The text of a mode in the language that is loaded: "1920x1080 32 bits 60 Hz", and the text of Auto
@@ -125,8 +126,8 @@ std::string getVideoDriverVersionText(const std::string &deviceName, uint64 driv
  * of the system information pages.
  *
  * A 3D driver is installed when NeL can create it, a sound driver when NeL finds its library (or has it built in).
- * Auto is always there. Its video modes are those of the driver the client takes for Auto: OpenGL3 in a 64-bit
- * build, else Direct3D on Windows, else OpenGL, each when it is installed.
+ * Auto is always there. Its video modes are those of the driver the client takes for Auto, which its build decides:
+ * OpenGL3 in a 64-bit build with that driver, else Direct3D on Windows, else OpenGL.
  */
 class CHardware
 {
@@ -169,7 +170,7 @@ public:
 	void detect();
 
 	bool isDriver3DInstalled(TDriver3D driver) const;
-	/// The driver Auto stands for; Driver3DAuto when no driver is installed
+	/// The driver Auto stands for; when that one is not installed, the next one that is; Driver3DAuto when none is
 	TDriver3D getAutoDriver3D() const;
 	/// The modes of a driver: Auto first, then the modes of at least 800x600 by width, height and frequency. For
 	/// Driver3DOther, those of Auto.

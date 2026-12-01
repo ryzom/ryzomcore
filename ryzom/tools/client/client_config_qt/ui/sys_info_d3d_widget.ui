@@ -35,6 +35,9 @@
             <property name="text">
              <string>Description</string>
             </property>
+            <property name="wordWrap">
+             <bool>true</bool>
+            </property>
            </widget>
           </item>
           <item row="0" column="1">
@@ -63,6 +66,9 @@
             <property name="text">
              <string notr="true">S3 Trio 64</string>
             </property>
+            <property name="wordWrap">
+             <bool>true</bool>
+            </property>
            </widget>
           </item>
           <item row="1" column="0">
@@ -72,6 +78,9 @@
             </property>
             <property name="text">
              <string>Driver</string>
+            </property>
+            <property name="wordWrap">
+             <bool>true</bool>
             </property>
            </widget>
           </item>
@@ -101,6 +110,9 @@
             <property name="text">
              <string notr="true">s3trio64_d3d.dll</string>
             </property>
+            <property name="wordWrap">
+             <bool>true</bool>
+            </property>
            </widget>
           </item>
           <item row="2" column="0">
@@ -110,6 +122,9 @@
             </property>
             <property name="text">
              <string>Driver version</string>
+            </property>
+            <property name="wordWrap">
+             <bool>true</bool>
             </property>
            </widget>
           </item>
@@ -138,6 +153,9 @@
             </property>
             <property name="text">
              <string notr="true">66.6</string>
+            </property>
+            <property name="wordWrap">
+             <bool>true</bool>
             </property>
            </widget>
           </item>

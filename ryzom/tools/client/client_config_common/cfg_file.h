@@ -43,13 +43,15 @@ class CCfgFile
 {
 public:
 	CCfgFile();
+	~CCfgFile();
 
 	/// Creates a client.cfg that refers to the root file, with the language of the system when the game has it
 	static bool create(const std::string &fileName, const std::string &defaultFileName, std::string &error);
 
-	/// Reads client.cfg and its root file, under the lock the clients of the directory share for it. The error is
-	/// in English: the texts of the game are found through this file.
-	bool load(const std::string &fileName, std::string &error);
+	/// Reads client.cfg and its root file, under the lock the clients of the directory share for it (useLock; without
+	/// it, nothing is written beside the file, the lock file neither). The error is in English: the texts of the
+	/// game are found through this file. Loading again, the same file or another one, forgets what was loaded.
+	bool load(const std::string &fileName, std::string &error, bool useLock = true);
 
 	/// Writes client.cfg, under the same lock
 	bool save(std::string &error);
@@ -81,10 +83,14 @@ public:
 	std::vector<std::string> takeMissingVariables();
 
 private:
+	CCfgFile(const CCfgFile &);
+	CCfgFile &operator=(const CCfgFile &);
+
 	NLMISC::CConfigFile::CVar *getVar(const char *key);
 
-	NLMISC::CConfigFile m_File;
-	NLMISC::CConfigFile m_Default;
+	/// A CConfigFile keeps its variables when it loads again: each load has new ones
+	NLMISC::CConfigFile *m_File;
+	NLMISC::CConfigFile *m_Default;
 	std::string m_FileName;
 	std::string m_DefaultFileName;
 	std::vector<std::string> m_Missing;

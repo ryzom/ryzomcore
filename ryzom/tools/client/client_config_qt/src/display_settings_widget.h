@@ -35,25 +35,25 @@ class CDisplaySettingsWidget : public CWidgetBase, public Ui::display_settings_w
 {
 	Q_OBJECT
 public:
-	CDisplaySettingsWidget(QWidget *parent = NULL);
+	CDisplaySettingsWidget(QWidget *parent = nullptr);
 	virtual ~CDisplaySettingsWidget();
 
-	void save(CLIENT_CONFIG::CSettings &settings) const;
+	void save(CLIENT_CONFIG::CSettings &settings) const NL_OVERRIDE;
 
 protected:
-	void loadSettings(const CLIENT_CONFIG::CSettings &settings);
-	void retranslateTexts();
+	void loadSettings(const CLIENT_CONFIG::CSettings &settings) NL_OVERRIDE;
+	void retranslateTexts() NL_OVERRIDE;
 
 private slots:
 	/**
-	 @brief The user selected a driver: the video modes are those of that driver.
+	 @brief The user clicked a driver: the video modes are those of that driver.
 	*/
-	void onDriverChanged();
+	void onDriverClicked();
 
 	/**
-	 @brief The user selected full screen or a window.
+	 @brief The user clicked full screen or window.
 	*/
-	void onWindowedChanged();
+	void onWindowedClicked();
 
 private:
 	/**
@@ -73,6 +73,11 @@ private:
 	void updateState();
 
 	QButtonGroup *m_DriverGroup;
+	/// Full screen (1) or window (0)
+	QButtonGroup *m_ModeGroup;
+	/// What is selected, to tell a click that changes it from a click on what is selected already
+	CLIENT_CONFIG::TDriver3D m_Driver;
+	bool m_FullScreen;
 };
 
 #endif // DISPLAYSETTINGSWIDGET_H

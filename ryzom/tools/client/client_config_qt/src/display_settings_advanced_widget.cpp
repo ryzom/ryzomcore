@@ -20,12 +20,15 @@
 #include "stdpch.h"
 #include "display_settings_advanced_widget.h"
 
+#include "button_text.h"
+
 #include "client_config_common/settings.h"
 
 CDisplaySettingsAdvancedWidget::CDisplaySettingsAdvancedWidget(QWidget *parent)
     : CWidgetBase(parent)
 {
 	setupUi(this);
+	ButtonText::wrapAll(this);
 
 	connect(texcompressionCheckBox, SIGNAL(clicked(bool)), this, SLOT(onSomethingChanged()));
 	connect(vertexshaderCheckBox, SIGNAL(clicked(bool)), this, SLOT(onSomethingChanged()));

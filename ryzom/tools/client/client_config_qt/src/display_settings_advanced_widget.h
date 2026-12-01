@@ -33,10 +33,10 @@ public:
 	CDisplaySettingsAdvancedWidget(QWidget *parent);
 	virtual ~CDisplaySettingsAdvancedWidget();
 
-	void save(CLIENT_CONFIG::CSettings &settings) const;
+	void save(CLIENT_CONFIG::CSettings &settings) const NL_OVERRIDE;
 
 protected:
-	void loadSettings(const CLIENT_CONFIG::CSettings &settings);
+	void loadSettings(const CLIENT_CONFIG::CSettings &settings) NL_OVERRIDE;
 };
 
 #endif // DISPLAYSETTINGSADVANCEDWIDGET_H

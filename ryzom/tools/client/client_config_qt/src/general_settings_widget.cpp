@@ -20,6 +20,8 @@
 #include "stdpch.h"
 #include "general_settings_widget.h"
 
+#include "button_text.h"
+
 #include "client_config_common/localization.h"
 #include "client_config_common/settings.h"
 
@@ -27,6 +29,7 @@ CGeneralSettingsWidget::CGeneralSettingsWidget(QWidget *parent)
     : CWidgetBase(parent)
 {
 	setupUi(this);
+	ButtonText::wrapAll(this);
 
 	// the languages of the game, each under its own name
 	const std::vector<CLIENT_CONFIG::CLanguage> &languages = CLIENT_CONFIG::getLanguages();

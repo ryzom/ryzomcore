@@ -22,6 +22,8 @@
 
 #include "ui_client_config_dialog.h"
 
+#include "nel/misc/types_nl.h"
+
 #include "client_config_common/pages.h"
 #include "client_config_common/settings.h"
 
@@ -37,7 +39,7 @@ class CClientConfigDialog : public QDialog, public Ui::client_config_dialog
 	Q_OBJECT
 
 public:
-	CClientConfigDialog(QWidget *parent = NULL);
+	CClientConfigDialog(QWidget *parent = nullptr);
 	virtual ~CClientConfigDialog();
 
 	/**
@@ -56,6 +58,11 @@ public:
 	void showPage(CLIENT_CONFIG::TPage page);
 
 	/**
+	 @brief The item of a page in the tree.
+	*/
+	QTreeWidgetItem *pageItem(CLIENT_CONFIG::TPage page) const { return m_Items[page]; }
+
+	/**
 	 @brief Puts the tool in a language, as the language list of the general page does, without the
 	        configuration counting as changed.
 	 @return Returns false when the texts of the game can't be loaded.
@@ -71,14 +78,14 @@ public slots:
 	/**
 	 @brief Cancel, Escape and the close button: asks before unsaved changes are lost.
 	*/
-	void reject();
+	void reject() NL_OVERRIDE;
 
 protected:
-	void showEvent(QShowEvent *event);
+	void showEvent(QShowEvent *event) NL_OVERRIDE;
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-	bool nativeEvent(const QByteArray &eventType, void *message, qintptr *result);
+	bool nativeEvent(const QByteArray &eventType, void *message, qintptr *result) NL_OVERRIDE;
 #else
-	bool nativeEvent(const QByteArray &eventType, void *message, long *result);
+	bool nativeEvent(const QByteArray &eventType, void *message, long *result) NL_OVERRIDE;
 #endif
 
 private slots:
@@ -106,15 +113,15 @@ private:
 	void reloadPages();
 
 	/**
+	 @brief Loads the texts of a language of the game and sets every text of the tool again.
+	 @return Returns false when the texts of the game can't be loaded (the user was told).
+	*/
+	bool loadLanguage(const QString &languageCode);
+
+	/**
 	 @brief Sets every text of the dialog and of its pages in the language that is loaded.
 	*/
 	void retranslate();
-
-	/**
-	 @brief Gives the dialog its size, which the user can't change: the size of the form, or as much more as the
-	        texts of the language need.
-	*/
-	void updateSize();
 
 	/**
 	 @brief The configuration differs from the file, or not: Apply button and title.
@@ -133,13 +140,6 @@ private:
 	bool isOKToQuit();
 
 	CLIENT_CONFIG::CSettings m_Settings;
-	/// The size of the form, and of a page in it
-	QSize m_FormSize;
-	QSize m_PageSize;
-	/// The width of the tree in the form
-	int m_TreeWidth;
-	/// The width of the page name in the title bar of the form
-	int m_CategoryLabelWidth;
 	bool m_Modified;
 	QTreeWidgetItem *m_Items[CLIENT_CONFIG::PageCount];
 	QAction *m_AboutAction;

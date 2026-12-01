@@ -62,11 +62,11 @@ TEST(Settings, ReadTheDefaults)
 	EXPECT_TRUE(settings.SoundOn);
 	EXPECT_FALSE(settings.UseEax);
 	EXPECT_TRUE(settings.ForceSoftwareBuffer);
-	EXPECT_EQ(settings.MaxTrackPosition, 7);
+	EXPECT_EQ(settings.TrackRange.MaxPosition, 7);
 	EXPECT_EQ(settings.TrackPosition, 7);
-	EXPECT_EQ(settings.getTracks(0), 4);
-	EXPECT_EQ(settings.getTracks(7), 32);
-	EXPECT_EQ(settings.getTracksText(7), "32 Tracks");
+	EXPECT_EQ(settings.TrackRange.getTracks(0), 4);
+	EXPECT_EQ(settings.TrackRange.getTracks(7), 32);
+	EXPECT_EQ(settings.TrackRange.getTracksText(7), "32 Tracks");
 
 	EXPECT_TRUE(config.takeMissingVariables().empty());
 }
@@ -166,6 +166,28 @@ TEST(Settings, FullScreenMode)
 	EXPECT_EQ(config.getInt("Height"), 0);
 	EXPECT_EQ(config.getInt("Frequency"), 0);
 	EXPECT_EQ(config.getInt("Depth"), 32);
+}
+
+TEST(Settings, NoWidthOrNoHeightIsTheModeTheClientChooses)
+{
+	// as the client reads it (init.cpp), whatever the other values are
+	CHardware hardware;
+	CSettings settings;
+
+	CCfgFile frequency;
+	loadTestConfig(frequency, "settings_auto_frequency", "FullScreen = 1;\nFrequency = 60;\n");
+	readSettings(frequency, hardware, settings);
+	EXPECT_EQ(settings.VideoMode, 0);
+
+	CCfgFile width;
+	loadTestConfig(width, "settings_auto_width", "FullScreen = 1;\nWidth = 1920;\nFrequency = 60;\n");
+	readSettings(width, hardware, settings);
+	EXPECT_EQ(settings.VideoMode, 0);
+
+	CCfgFile height;
+	loadTestConfig(height, "settings_auto_height", "FullScreen = 1;\nHeight = 1080;\n");
+	readSettings(height, hardware, settings);
+	EXPECT_EQ(settings.VideoMode, 0);
 }
 
 TEST(Settings, AModeTheDriverDoesNotHaveStays)

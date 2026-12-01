@@ -18,10 +18,12 @@
 #include "render_pages.h"
 
 #include "client_config_dialog.h"
+#include "localize.h"
 
 #include "nel/misc/i18n.h"
 
 namespace {
+
 /// The names of the pages in the file names, indexed by TPage
 const char *s_PageNames[CLIENT_CONFIG::PageCount] = {
 	"general",
@@ -38,30 +40,175 @@ const char *s_PageNames[CLIENT_CONFIG::PageCount] = {
 void prepare(QWidget *widget)
 {
 	widget->ensurePolished();
-	if (widget->layout() != NULL)
+	if (widget->layout() != nullptr)
 		widget->layout()->activate();
 	widget->adjustSize();
 	QCoreApplication::sendPostedEvents();
 }
 
-/// The labels and buttons of the widget that are too narrow for their text
-QStringList findClippedTexts(QWidget *root)
+int textWidth(const QWidget *widget, const QString &text)
 {
-	QStringList clipped;
-	const QList<QWidget *> children = root->findChildren<QWidget *>();
+	return widget->fontMetrics().horizontalAdvance(text);
+}
+
+/// "Segoe UI 9 pt", with what makes a font stand out
+QString describeFont(const QFont &font)
+{
+	QFontInfo info(font);
+	QString description = QStringLiteral("%1 %2 pt").arg(info.family()).arg(info.pointSizeF());
+	if (info.bold())
+		description += QStringLiteral(" bold");
+	if (info.italic())
+		description += QStringLiteral(" italic");
+	return description;
+}
+
+/// The fonts of the dialog, one line for each font with the kinds of widgets that have it: all the texts are meant
+/// to be in the font of the system, the page name in the title bar and the pages at the top of the tree apart
+void reportFonts(CClientConfigDialog &dialog, QTextStream &report)
+{
+	QMap<QString, QStringList> fonts;
+	const QList<QWidget *> children = dialog.findChildren<QWidget *>();
 	for (QWidget *child : children)
 	{
-		if (!child->isVisibleTo(root))
-			continue;
-		QLabel *label = qobject_cast<QLabel *>(child);
-		if (label != NULL && (label->wordWrap() || label->text().isEmpty()))
-			continue;
-		if (label == NULL && qobject_cast<QAbstractButton *>(child) == NULL)
-			continue;
-		if (child->sizeHint().width() > child->width())
-			clipped << QStringLiteral("%1 (%2 of %3 pixels)").arg(child->objectName()).arg(child->width()).arg(child->sizeHint().width());
+		QString kind = QLatin1String(child->metaObject()->className());
+		if (child == dialog.categoryLabel)
+			kind = QStringLiteral("page name in the title bar");
+		QStringList &kinds = fonts[describeFont(child->font())];
+		if (!kinds.contains(kind))
+			kinds << kind;
 	}
-	return clipped;
+	for (int i = 0; i < CLIENT_CONFIG::PageCount; ++i)
+	{
+		QTreeWidgetItem *item = dialog.pageItem((CLIENT_CONFIG::TPage)i);
+		QFont itemFont = item->data(0, Qt::FontRole).isValid() ? item->font(0) : dialog.treeWidget->font();
+		QString kind = item->parent() == nullptr ? QStringLiteral("page at the top of the tree") : QStringLiteral("page under another in the tree");
+		QStringList &kinds = fonts[describeFont(itemFont)];
+		if (!kinds.contains(kind))
+			kinds << kind;
+	}
+	fonts[describeFont(QApplication::font("QMessageBox"))] << QStringLiteral("message boxes");
+
+	QDialog *about = dialog.createAboutDialog();
+	const QList<QWidget *> aboutChildren = about->findChildren<QWidget *>();
+	for (QWidget *child : aboutChildren)
+	{
+		QString kind = QStringLiteral("About box ") + QLatin1String(child->metaObject()->className());
+		QStringList &kinds = fonts[describeFont(child->font())];
+		if (!kinds.contains(kind))
+			kinds << kind;
+	}
+	delete about;
+
+	report << "\nFonts\n";
+	for (QMap<QString, QStringList>::const_iterator it = fonts.constBegin(); it != fonts.constEnd(); ++it)
+		report << it.key() << "\t" << it.value().join(QStringLiteral(", ")) << "\n";
+}
+
+/// One text that does not fit its place
+struct CMisfit
+{
+	QString Widget;
+	QString Key;
+	QString Text;
+	QString Reason;
+};
+
+void addMisfit(QList<CMisfit> &misfits, const QWidget *widget, const QString &key, const QString &text, const QString &reason)
+{
+	CMisfit misfit;
+	misfit.Widget = widget->objectName();
+	misfit.Key = key.isEmpty() ? QStringLiteral("-") : key;
+	misfit.Text = text;
+	misfit.Text.replace(QLatin1Char('\n'), QLatin1Char(' '));
+	misfit.Reason = reason;
+	misfits << misfit;
+}
+
+/// The texts of the dialog, as it is laid out, that are cut, elided or squeezed. The page name in the title bar and
+/// the names of the tree are known by the key of their page.
+QList<CMisfit> findMisfits(CClientConfigDialog &dialog, CLIENT_CONFIG::TPage page)
+{
+	QList<CMisfit> misfits;
+	const QList<QWidget *> children = dialog.findChildren<QWidget *>();
+	for (QWidget *child : children)
+	{
+		if (!child->isVisibleTo(&dialog))
+			continue;
+		QString key = child->property(Localize::KeyProperty).toString();
+
+		if (QLabel *label = qobject_cast<QLabel *>(child))
+		{
+			if (label->text().isEmpty())
+				continue;
+			if (label == dialog.categoryLabel)
+				key = QLatin1String(CLIENT_CONFIG::Pages[page].TextKey);
+			if (label->wordWrap())
+			{
+				// the lines the text takes at the width the label has
+				int needed = label->heightForWidth(label->width());
+				if (needed > label->height())
+					addMisfit(misfits, label, key, label->text(), QStringLiteral("wraps to %1 pixels of height, has %2").arg(needed).arg(label->height()));
+				// a word wider than the label
+				int minimumWidth = label->minimumSizeHint().width();
+				if (minimumWidth > label->width())
+					addMisfit(misfits, label, key, label->text(), QStringLiteral("a word needs %1 pixels of width, has %2").arg(minimumWidth).arg(label->width()));
+			}
+			else if (label->sizeHint().width() > label->width())
+			{
+				addMisfit(misfits, label, key, label->text(), QStringLiteral("needs %1 pixels of width, has %2").arg(label->sizeHint().width()).arg(label->width()));
+			}
+		}
+		else if (QPushButton *button = qobject_cast<QPushButton *>(child))
+		{
+			if (button->sizeHint().width() > button->width())
+				addMisfit(misfits, button, key, button->text(), QStringLiteral("needs %1 pixels of width, has %2").arg(button->sizeHint().width()).arg(button->width()));
+		}
+		else if (QGroupBox *groupBox = qobject_cast<QGroupBox *>(child))
+		{
+			int needed = textWidth(groupBox, groupBox->title()) + 2 * groupBox->style()->pixelMetric(QStyle::PM_LayoutLeftMargin, nullptr, groupBox);
+			if (needed > groupBox->width())
+				addMisfit(misfits, groupBox, key, groupBox->title(), QStringLiteral("needs %1 pixels of width, has %2").arg(needed).arg(groupBox->width()));
+		}
+		else if (QComboBox *comboBox = qobject_cast<QComboBox *>(child))
+		{
+			// the room of the text in the box, without its arrow
+			QStyleOptionComboBox option;
+			option.initFrom(comboBox);
+			int room = comboBox->style()->subControlRect(QStyle::CC_ComboBox, &option, QStyle::SC_ComboBoxEditField, comboBox).width();
+			for (int i = 0; i < comboBox->count(); ++i)
+			{
+				int needed = textWidth(comboBox, comboBox->itemText(i));
+				if (needed > room)
+					addMisfit(misfits, comboBox, key, comboBox->itemText(i), QStringLiteral("needs %1 pixels of width, has %2").arg(needed).arg(room));
+			}
+		}
+		else if (QTreeWidget *tree = qobject_cast<QTreeWidget *>(child))
+		{
+			for (int i = 0; i < CLIENT_CONFIG::PageCount; ++i)
+			{
+				QTreeWidgetItem *item = dialog.pageItem((CLIENT_CONFIG::TPage)i);
+				if (item->isHidden())
+					continue;
+				// the place of the text of the item, which the tree elides when it is too narrow
+				QRect itemRect = tree->visualItemRect(item);
+				int needed = QFontMetrics(item->font(0)).horizontalAdvance(item->text(0)) + 2 * (tree->style()->pixelMetric(QStyle::PM_FocusFrameHMargin, nullptr, tree) + 1);
+				int room = tree->viewport()->width() - itemRect.left();
+				if (needed > room)
+					addMisfit(misfits, tree, QLatin1String(CLIENT_CONFIG::Pages[i].TextKey), item->text(0), QStringLiteral("elided: needs %1 pixels of width, has %2").arg(needed).arg(room));
+			}
+		}
+
+		// a control the layout made smaller than it can be
+		if (qobject_cast<QLineEdit *>(child) != nullptr || qobject_cast<QComboBox *>(child) != nullptr || qobject_cast<QSlider *>(child) != nullptr
+		    || qobject_cast<QCheckBox *>(child) != nullptr || qobject_cast<QRadioButton *>(child) != nullptr || qobject_cast<QPushButton *>(child) != nullptr)
+		{
+			QSize minimum = child->minimumSizeHint();
+			if (minimum.height() > child->height())
+				addMisfit(misfits, child, key, QString(), QStringLiteral("squeezed: needs %1 pixels of height, has %2").arg(minimum.height()).arg(child->height()));
+		}
+	}
+	return misfits;
 }
 
 bool grabTo(QWidget *widget, const QString &fileName, QTextStream &report)
@@ -72,9 +219,6 @@ bool grabTo(QWidget *widget, const QString &fileName, QTextStream &report)
 	report << QFileInfo(fileName).fileName() << "\t" << widget->width() << "x" << widget->height();
 	if (!saved)
 		report << "\tNOT WRITTEN";
-	const QStringList clipped = findClippedTexts(widget);
-	if (!clipped.isEmpty())
-		report << "\ttexts that do not fit: " << clipped.join(QStringLiteral(", "));
 	report << "\n";
 	return saved;
 }
@@ -85,24 +229,31 @@ int renderPages(CClientConfigDialog &dialog, const QString &directory, const QSt
 	QDir dir(directory);
 	if (!dir.mkpath(QStringLiteral(".")))
 	{
-		nlwarning("Can't make the directory '%s' for the pictures of the pages", directory.toUtf8().constData());
+		Localize::error(nullptr, QStringLiteral("Can't make the directory '%1' for the pictures of the pages").arg(directory), false);
 		return 1;
 	}
 
 	QFile reportFile(dir.filePath(QStringLiteral("render_pages.txt")));
 	if (!reportFile.open(QIODevice::WriteOnly | QIODevice::Text))
 	{
-		nlwarning("Can't write '%s'", reportFile.fileName().toUtf8().constData());
+		Localize::error(nullptr, QStringLiteral("Can't write '%1'").arg(reportFile.fileName()), false);
 		return 1;
 	}
 	QTextStream report(&reportFile);
-	report << "Qt " << qVersion() << ", platform " << QGuiApplication::platformName() << ", style " << QApplication::style()->objectName() << "\n";
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+	report.setCodec("UTF-8");
+#endif
+	report << "Qt " << qVersion() << ", platform " << QGuiApplication::platformName() << ", style " << QApplication::style()->objectName()
+	       << ", scale " << dialog.devicePixelRatioF() << "\n";
+	reportFonts(dialog, report);
+	report << "\nPictures (the size of the dialog in the units of its form)\n";
 
 	QStringList codes = languages;
 	if (codes.isEmpty())
 		codes << QString::fromUtf8(NLMISC::CI18N::getCurrentLanguageCode().c_str());
 
 	bool ok = true;
+	QStringList misfitLines;
 	for (const QString &code : codes)
 	{
 		if (!dialog.showLanguage(code))
@@ -120,12 +271,26 @@ int renderPages(CClientConfigDialog &dialog, const QString &directory, const QSt
 			dialog.showPage(page);
 			QString fileName = QStringLiteral("%1_%2_%3.png").arg(code).arg(i).arg(QLatin1String(s_PageNames[i]));
 			ok = grabTo(&dialog, dir.filePath(fileName), report) && ok;
+
+			const QList<CMisfit> misfits = findMisfits(dialog, page);
+			for (const CMisfit &misfit : misfits)
+			{
+				// the tree is the same on every page
+				QString where = misfit.Widget == dialog.treeWidget->objectName() ? QStringLiteral("tree") : QLatin1String(s_PageNames[i]);
+				QString line = QStringLiteral("%1\t%2\t%3\t%4\t%5\t%6").arg(code, where, misfit.Key, misfit.Widget, misfit.Reason, misfit.Text);
+				if (!misfitLines.contains(line))
+					misfitLines << line;
+			}
 		}
 
 		QDialog *about = dialog.createAboutDialog();
 		ok = grabTo(about, dir.filePath(QStringLiteral("%1_about.png").arg(code)), report) && ok;
 		delete about;
 	}
+
+	report << "\nTexts that do not fit (language, page, text key, widget, what is missing, text): " << misfitLines.size() << "\n";
+	for (const QString &line : misfitLines)
+		report << line << "\n";
 
 	return ok ? 0 : 1;
 }

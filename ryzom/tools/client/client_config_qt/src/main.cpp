@@ -33,7 +33,11 @@
 #include <QSplashScreen>
 
 #include <clocale>
+#include <cstring>
 
+// The import macros end without a semicolon, and the formatter reads the declarations after them as their
+// continuation: off up to the function
+// clang-format off
 #ifdef QT_STATICPLUGIN
 
 #include <QtPlugin>
@@ -47,47 +51,83 @@
 	Q_IMPORT_PLUGIN(QXcbGlxIntegrationPlugin)
 #endif
 
+	// the icon of the tool is an .ico file
+	Q_IMPORT_PLUGIN(QICOPlugin)
+
 #endif
 
 NLMISC::CCmdArgs Args;
 
 namespace {
+
+const char *const s_RenderPagesArg = "render-pages";
+const char *const s_RenderLanguageArg = "render-language";
+
 /// An error before the tool has its texts: in English, as its message says where the texts are looked for
 int fail(const std::string &error)
 {
-	Localize::error(NULL, QString::fromUtf8(error.c_str()), false);
+	Localize::error(nullptr, QString::fromUtf8(error.c_str()), false);
 	return 1;
 }
+
 }
+// clang-format on
 
 int main(int argc, char **argv)
 {
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+	// On a display that is scaled (125%), Qt 5 by itself draws the texts larger and leaves the sizes of the form as
+	// they are, so that the texts do not fit the places the form has for them. With this the whole dialog is
+	// scaled, as Qt 6 does and as the dialog units of the MFC tool do.
+	QCoreApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
+	QCoreApplication::setAttribute(Qt::AA_UseHighDpiPixmaps);
+#if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
+	QGuiApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
+#endif
+#endif
+
 	QApplication app(argc, argv);
 
 	// Qt sets the locale of the user on some systems, and the configuration files are read and written with the
 	// numbers of the C locale
 	setlocale(LC_NUMERIC, "C");
 
+	// The arguments as Qt has them: in Unicode, and without the options Qt took for itself (-platform, -style),
+	// which the letters of the options of the tool would be read into ("-platform" as the profile "latform")
+	std::vector<std::string> arguments;
+	arguments.push_back(QCoreApplication::applicationFilePath().toUtf8().constData());
+	const QStringList qtArguments = QCoreApplication::arguments();
+	for (int i = 1; i < qtArguments.size(); ++i)
+		arguments.push_back(qtArguments[i].toUtf8().constData());
+
+	// The pages rendered into pictures: nothing is shown, no message and no report window of NeL either, and
+	// nothing is written where the configuration is: no log file in the directory the tool is started from, no
+	// client.cfg, no lock file. This is known before anything of NeL is logged.
+	bool renderOnly = false;
+	for (size_t i = 1; i < arguments.size(); ++i)
+	{
+		if (arguments[i].compare(0, 2 + strlen(s_RenderPagesArg), std::string("--") + s_RenderPagesArg) == 0)
+			renderOnly = true;
+	}
+
 	NLMISC::CApplicationContext applicationContext;
+	NLMISC::createDebug(nullptr, !renderOnly);
+	Localize::setHeadless(renderOnly);
+	if (renderOnly)
+		NLMISC::setReportToolEnabled(false);
 
 	// parse command-line arguments
 	Args.setDescription("Ryzom Configuration");
 	CLIENT_CONFIG::addArgs(Args);
-	Args.addArg("", "render-pages", "directory", "Render every page into a picture in this directory and quit, without showing a window");
-	Args.addArg("", "render-language", "code", "A language of the rendered pages, or all (default: the language of the configuration)", false);
+	Args.addArg("", s_RenderPagesArg, "directory", "Render every page into a picture in this directory and quit, without showing a window and without writing a configuration");
+	Args.addArg("", s_RenderLanguageArg, "code", "A language of the rendered pages, or all (default: the language of the configuration)", false);
+	if (!Args.parse(arguments)) return 1;
 
-#ifdef NL_OS_WINDOWS
-	// the command line of the system: the arguments of main() are in the code page of the system
-	if (!Args.parseCommandLine()) return 1;
-#else
-	if (!Args.parse(argc, argv)) return 1;
+#ifdef Q_OS_WIN
+	// Every text is in the font of the system for messages and dialogs (Segoe UI, 9 points), which Qt 5 has for
+	// its message boxes and item views only: its other widgets would be in the older and smaller dialog font
+	QApplication::setFont(QApplication::font("QMessageBox"));
 #endif
-
-	// the pages rendered into pictures: nothing is shown, no message and no report window of NeL either
-	bool renderOnly = Args.haveLongArg("render-pages");
-	Localize::setHeadless(renderOnly);
-	if (renderOnly)
-		NLMISC::setReportToolEnabled(false);
 
 	CSystem &system = CSystem::GetInstance();
 	CLIENT_CONFIG::readArgs(Args, system.Startup);
@@ -109,7 +149,7 @@ int main(int argc, char **argv)
 	// Where client.cfg and client_default.cfg are is in client_config_common/startup.h. The texts are those of the
 	// game, found through the configuration.
 	std::string error;
-	if (!CLIENT_CONFIG::openConfig(system.Startup, system.Config, error))
+	if (!CLIENT_CONFIG::openConfig(system.Startup, system.Config, error, renderOnly))
 		return fail(error);
 
 	CLIENT_CONFIG::addTextSearchPaths(system.Config, system.Startup);
@@ -123,7 +163,7 @@ int main(int argc, char **argv)
 	if (renderOnly)
 	{
 		QStringList languages;
-		const std::vector<std::string> renderLanguages = Args.getLongArg("render-language");
+		const std::vector<std::string> renderLanguages = Args.getLongArg(s_RenderLanguageArg);
 		for (size_t i = 0; i < renderLanguages.size(); ++i)
 		{
 			if (renderLanguages[i] == "all")
@@ -137,7 +177,7 @@ int main(int argc, char **argv)
 				languages << QString::fromUtf8(renderLanguages[i].c_str());
 			}
 		}
-		std::vector<std::string> directory = Args.getLongArg("render-pages");
+		std::vector<std::string> directory = Args.getLongArg(s_RenderPagesArg);
 		if (directory.empty())
 			return fail("--render-pages needs the directory for the pictures");
 		return renderPages(d, QString::fromUtf8(directory.front().c_str()), languages);

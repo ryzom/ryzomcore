@@ -124,18 +124,23 @@ bool findDefaultConfigFile(const CStartup &startup, std::string &fileName, std::
 	return false;
 }
 
-bool openConfig(const CStartup &startup, CCfgFile &config, std::string &error)
+bool openConfig(const CStartup &startup, CCfgFile &config, std::string &error, bool readOnly)
 {
 	std::string fileName = getConfigFileName(startup);
 	if (!CFile::fileExists(fileName))
 	{
+		if (readOnly)
+		{
+			error = toString("There is no configuration file '%s', and none is made when the pages are only shown: start the game or the configuration tool once", fileName.c_str());
+			return false;
+		}
 		std::string defaultFileName;
 		if (!findDefaultConfigFile(startup, defaultFileName, error))
 			return false;
 		if (!CCfgFile::create(fileName, defaultFileName, error))
 			return false;
 	}
-	return config.load(fileName, error);
+	return config.load(fileName, error, !readOnly);
 }
 
 bool canLaunchClient()
@@ -149,10 +154,13 @@ bool canLaunchClient()
 
 std::string getClientFileName(const CStartup &startup)
 {
-	// the names the build gives the client (ryzom/client/src/CMakeLists.txt)
-#if defined(NL_OS_MAC)
-	return startup.ProgramPath + "Ryzom";
+#ifdef RYZOM_CLIENT_FILE_NAME
+	// the file name of the client of this build, in this configuration (CMakeLists.txt): with its suffixes, and
+	// the name of the program in the bundle on macOS
+	return startup.ProgramPath + RYZOM_CLIENT_FILE_NAME;
 #else
+	// A build without the client (the MFC tool with the level design tools): the name ryzom/client/src/CMakeLists.txt
+	// gives the client of the same kind of build
 	std::string name = "ryzom_client";
 #if !FINAL_VERSION
 	name += "_dev";
@@ -197,7 +205,7 @@ bool launchClient(const CStartup &startup)
 
 CSingleInstance::CSingleInstance()
 #ifdef NL_OS_WINDOWS
-    : m_Mutex(nullptr)
+    : m_Mutex(NULL)
 #endif
 {
 }
@@ -215,7 +223,7 @@ bool CSingleInstance::acquire()
 #ifdef NL_OS_WINDOWS
 	if (m_Mutex)
 		return true;
-	HANDLE mutex = CreateMutexW(nullptr, FALSE, L"RyzomConfig");
+	HANDLE mutex = CreateMutexW(NULL, FALSE, L"RyzomConfig");
 	if (mutex && GetLastError() == ERROR_ALREADY_EXISTS)
 	{
 		CloseHandle(mutex);

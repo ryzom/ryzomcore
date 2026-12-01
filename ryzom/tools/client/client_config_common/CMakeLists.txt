@@ -36,6 +36,13 @@ IF(WITH_RYZOM_STEAM)
   TARGET_COMPILE_DEFINITIONS(ryzom_client_config_common PRIVATE RZ_USE_STEAM)
 ENDIF()
 
+# The tools start the client of this build under its own file name: with the suffixes of the configuration, and on
+# macOS the program of the bundle. (The target is made after this directory; the expression is read when the build
+# files are written.) A build without the client names it as such a build of the client would be named.
+IF(WITH_RYZOM_CLIENT)
+  TARGET_COMPILE_DEFINITIONS(ryzom_client_config_common PRIVATE "RYZOM_CLIENT_FILE_NAME=\"$<TARGET_FILE_NAME:ryzom_client>\"")
+ENDIF()
+
 # built in a tree with Qt, of which it has nothing
 SET_TARGET_PROPERTIES(ryzom_client_config_common PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
 

@@ -1,11 +1,27 @@
 ADD_EXECUTABLE(ryzom_configuration_qt WIN32)
 
-# The texts of the tool are those of the game (the uiConfig* entries of the .uxt files), so there are no Qt
-# translations to build.
+# The texts of the tool are those of the game (the uiConfig* entries of the .uxt files), so it has no translations of
+# its own. The texts of Qt itself (the context menu of an edit field) follow the language of the game through the
+# qtbase translations of the Qt installation, which go into the resources of the tool: nothing more to deploy.
+SET(CLIENT_CONFIG_QT_TRANSLATIONS "<RCC>\n    <qresource prefix=\"/qt_translations\">\n")
+FOREACH(CLIENT_CONFIG_LANGUAGE en fr de ru es ja)
+  SET(CLIENT_CONFIG_QM "${QT_TRANSLATIONS_DIR}/qtbase_${CLIENT_CONFIG_LANGUAGE}.qm")
+  IF(EXISTS "${CLIENT_CONFIG_QM}")
+    FILE(TO_CMAKE_PATH "${CLIENT_CONFIG_QM}" CLIENT_CONFIG_QM)
+    STRING(APPEND CLIENT_CONFIG_QT_TRANSLATIONS "        <file alias=\"qtbase_${CLIENT_CONFIG_LANGUAGE}.qm\">${CLIENT_CONFIG_QM}</file>\n")
+  ELSE()
+    MESSAGE(STATUS "Ryzom Configuration Qt: Qt has no qtbase_${CLIENT_CONFIG_LANGUAGE}.qm in ${QT_TRANSLATIONS_DIR}, its own texts are in English in that language")
+  ENDIF()
+ENDFOREACH()
+STRING(APPEND CLIENT_CONFIG_QT_TRANSLATIONS "    </qresource>\n</RCC>\n")
+# written anew only when it changes
+FILE(WRITE ${CMAKE_CURRENT_BINARY_DIR}/qt_translations.qrc.in "${CLIENT_CONFIG_QT_TRANSLATIONS}")
+CONFIGURE_FILE(${CMAKE_CURRENT_BINARY_DIR}/qt_translations.qrc.in ${CMAKE_CURRENT_BINARY_DIR}/qt_translations.qrc COPYONLY)
 target_sources(ryzom_configuration_qt
         PRIVATE
         resources/resources.qrc
         resources/client_config_qt.rc
+        ${CMAKE_CURRENT_BINARY_DIR}/qt_translations.qrc
         ui/client_config_dialog.ui
         ui/display_settings_advanced_widget.ui
         ui/display_settings_details_widget.ui
@@ -15,6 +31,8 @@ target_sources(ryzom_configuration_qt
         ui/sys_info_d3d_widget.ui
         ui/sys_info_opengl_widget.ui
         ui/sys_info_widget.ui
+        src/button_text.cpp
+        src/button_text.h
         src/client_config_dialog.cpp
         src/client_config_dialog.h
         src/display_settings_advanced_widget.cpp

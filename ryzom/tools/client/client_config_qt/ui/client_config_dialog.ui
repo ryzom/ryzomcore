@@ -91,15 +91,6 @@
            <height>61</height>
           </size>
          </property>
-         <property name="font">
-          <font>
-           <pointsize>20</pointsize>
-           <weight>50</weight>
-           <italic>true</italic>
-           <bold>false</bold>
-           <stylestrategy>PreferAntialias</stylestrategy>
-          </font>
-         </property>
          <property name="styleSheet">
           <string notr="true">border-image: url(:/resources/top_right.png) 0 0 0 0 stretch stretch;</string>
          </property>
@@ -118,8 +109,14 @@
           <widget class="QTreeWidget" name="treeWidget">
            <property name="minimumSize">
             <size>
-             <width>235</width>
+             <width>252</width>
              <height>431</height>
+            </size>
+           </property>
+           <property name="maximumSize">
+            <size>
+             <width>252</width>
+             <height>16777215</height>
             </size>
            </property>
            <attribute name="headerVisible">
@@ -166,9 +163,25 @@
           </spacer>
          </item>
          <item>
-          <widget class="QDialogButtonBox" name="buttonBox">
-           <property name="standardButtons">
-            <set>QDialogButtonBox::Cancel|QDialogButtonBox::Ok</set>
+          <widget class="QPushButton" name="okButton">
+           <property name="uxtKey" stdset="0">
+            <string notr="true">uiConfigOK</string>
+           </property>
+           <property name="text">
+            <string>OK</string>
+           </property>
+           <property name="default">
+            <bool>true</bool>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="cancelButton">
+           <property name="uxtKey" stdset="0">
+            <string notr="true">uiConfigCancel</string>
+           </property>
+           <property name="text">
+            <string>Cancel</string>
            </property>
           </widget>
          </item>

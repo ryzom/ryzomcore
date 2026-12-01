@@ -109,6 +109,7 @@ TEST(Hardware, VideoModes)
 
 	ASSERT_EQ(modes.size(), 7u);
 	EXPECT_TRUE(modes[0].isAuto());
+	EXPECT_EQ(modes[0], CVideoMode());
 	EXPECT_EQ(modes[1], CVideoMode(800, 600, 60));
 	EXPECT_EQ(modes[2], CVideoMode(1024, 768, 60));
 	EXPECT_EQ(modes[3], CVideoMode(1024, 768, 75));
@@ -118,9 +119,28 @@ TEST(Hardware, VideoModes)
 	EXPECT_EQ(modes[6], CVideoMode(2560, 1440, 360));
 }
 
+TEST(Hardware, VideoModesOfADriverThatDoesNotTellTheDepth)
+{
+	// the OpenGL drivers on X11 leave the depth at 0
+	std::vector<NL3D::GfxMode> driverModes;
+	driverModes.push_back(makeMode(1920, 1080, 0, 60));
+	driverModes.push_back(makeMode(1280, 720, 0, 60));
+	driverModes.push_back(makeMode(640, 480, 0, 60));
+
+	std::vector<CVideoMode> modes;
+	buildVideoModes(driverModes, modes);
+
+	ASSERT_EQ(modes.size(), 3u);
+	EXPECT_EQ(modes[1], CVideoMode(1280, 720, 60));
+	EXPECT_EQ(modes[2], CVideoMode(1920, 1080, 60));
+}
+
 TEST(Hardware, VideoModeText)
 {
 	EXPECT_EQ(getVideoModeText(CVideoMode()), "Auto");
+	// the client chooses the mode itself without a width or a height
+	EXPECT_EQ(getVideoModeText(CVideoMode(0, 0, 60)), "Auto");
+	EXPECT_EQ(getVideoModeText(CVideoMode(1920, 0, 60)), "Auto");
 	EXPECT_EQ(getVideoModeText(CVideoMode(1920, 1080, 60)), "1920x1080 32 bits 60 Hz");
 	// a system that does not tell the frequency
 	EXPECT_EQ(getVideoModeText(CVideoMode(1920, 1080, 0)), "1920x1080 32 bits");

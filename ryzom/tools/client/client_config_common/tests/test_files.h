@@ -32,7 +32,8 @@ std::string makeTestDirectory(const std::string &name);
 void writeTestFile(const std::string &fileName, const std::string &content);
 std::string readTestFile(const std::string &fileName);
 
-/// A default configuration with every variable the tools read, as client_default.cfg has them
+/// A default configuration with every variable the tools read (the values are those of the tests, not the ones
+/// the game ships)
 std::string getTestDefaultConfig();
 
 /// Makes client_default.cfg (getTestDefaultConfig) and a client.cfg that refers to it, followed by the lines given,

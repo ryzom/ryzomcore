@@ -13,6 +13,7 @@ add_test_executable(ryzom_client_config_common_test
         cfg_file.test.cpp
         hardware.test.cpp
         settings.test.cpp
+        startup.test.cpp
 )
 # as the library: built in a tree with Qt, of which it has nothing
 set_target_properties(ryzom_client_config_common_test PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)

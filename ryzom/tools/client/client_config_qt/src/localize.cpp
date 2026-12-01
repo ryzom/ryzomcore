@@ -19,11 +19,16 @@
 
 #include "client_config_common/localization.h"
 
+#include "nel/misc/i18n.h"
+
 #include <QAbstractButton>
 #include <QGroupBox>
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QTranslator>
+
+#include <cstdio>
 
 namespace Localize {
 
@@ -31,6 +36,10 @@ const char *const KeyProperty = "uxtKey";
 
 namespace {
 bool s_Headless = false;
+
+/// The translation of Qt that is installed, and its language
+QTranslator *s_QtTranslator = nullptr;
+QString s_QtLanguage;
 
 void applyTo(QWidget *widget)
 {
@@ -72,6 +81,34 @@ void apply(QWidget *root)
 		applyTo(child);
 }
 
+void loadQtTranslation()
+{
+	QString language = QString::fromUtf8(NLMISC::CI18N::getCurrentLanguageCode().c_str());
+	if (language == s_QtLanguage)
+		return;
+	s_QtLanguage = language;
+
+	if (s_QtTranslator != nullptr)
+	{
+		QCoreApplication::removeTranslator(s_QtTranslator);
+		delete s_QtTranslator;
+		s_QtTranslator = nullptr;
+	}
+
+	// the translations of the Qt the tool is built with (CMakeLists.txt)
+	QTranslator *translator = new QTranslator(QCoreApplication::instance());
+	if (translator->load(QStringLiteral(":/qt_translations/qtbase_%1.qm").arg(language)))
+	{
+		QCoreApplication::installTranslator(translator);
+		s_QtTranslator = translator;
+	}
+	else
+	{
+		nlinfo("Qt has no translation of its own texts in the language '%s', they are in English", language.toUtf8().constData());
+		delete translator;
+	}
+}
+
 void setHeadless(bool headless)
 {
 	s_Headless = headless;
@@ -90,7 +127,7 @@ bool question(QWidget *parent, const QString &message)
 		return true;
 	}
 
-	QMessageBox box(QMessageBox::Warning, plainText("uiConfigTitle"), message, QMessageBox::NoButton, parent);
+	QMessageBox box(QMessageBox::Question, plainText("uiConfigTitle"), message, QMessageBox::NoButton, parent);
 	QPushButton *yes = box.addButton(text("uiYes"), QMessageBox::YesRole);
 	box.addButton(text("uiNo"), QMessageBox::NoRole);
 	box.setDefaultButton(yes);
@@ -102,7 +139,11 @@ void error(QWidget *parent, const QString &message, bool localized)
 {
 	nlwarning("%s", message.toUtf8().constData());
 	if (s_Headless)
+	{
+		// there may be no log file: the tool writes none while it only renders its pages
+		fprintf(stderr, "%s\n", message.toUtf8().constData());
 		return;
+	}
 
 	QString title = localized ? plainText("uiConfigTitle") : QStringLiteral("Ryzom Configuration");
 	QMessageBox box(QMessageBox::Warning, title, message, QMessageBox::NoButton, parent);

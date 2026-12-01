@@ -62,24 +62,26 @@ const UINT s_AboutCommand = 0x0010;
 CClientConfigDialog::CClientConfigDialog(QWidget *parent)
     : QDialog(parent)
     , m_Modified(false)
-    , m_AboutAction(NULL)
+    , m_AboutAction(nullptr)
     , m_SystemMenuDone(false)
 {
 	setWindowFlags(windowFlags() & ~Qt::WindowContextHelpButtonHint);
 
 	setupUi(this);
 
-	// the dialog keeps the size it is given, as the dialog of the original tool (updateSize)
-	m_FormSize = size();
-	m_PageSize = CategoryStackedWidget->minimumSize();
-	m_TreeWidth = treeWidget->minimumWidth();
-	m_CategoryLabelWidth = categoryLabel->minimumWidth();
+	// The dialog has the size of its form in every language, and the user can't change it, as the dialog of the
+	// original tool: the texts wrap in their places.
+	setFixedSize(size());
 
-	buttonBox->button(QDialogButtonBox::Ok)->setProperty(Localize::KeyProperty, "uiConfigOK");
-	buttonBox->button(QDialogButtonBox::Cancel)->setProperty(Localize::KeyProperty, "uiConfigCancel");
+	// Every text is in the font of the application, which is the one of the system (main.cpp). The name of the
+	// page in the title bar is larger, by the proportion of a main instruction to the body text in the guidelines
+	// of Windows (12 points to 9).
+	QFont headingFont = font();
+	headingFont.setPointSizeF(QFontInfo(headingFont).pointSizeF() * 12.0 / 9.0);
+	categoryLabel->setFont(headingFont);
 
-	connect(buttonBox->button(QDialogButtonBox::Cancel), SIGNAL(clicked()), this, SLOT(reject()));
-	connect(buttonBox->button(QDialogButtonBox::Ok), SIGNAL(clicked()), this, SLOT(onClickOK()));
+	connect(cancelButton, SIGNAL(clicked()), this, SLOT(reject()));
+	connect(okButton, SIGNAL(clicked()), this, SLOT(onClickOK()));
 	connect(applyButton, SIGNAL(clicked()), this, SLOT(onClickApply()));
 	connect(defaultButton, SIGNAL(clicked()), this, SLOT(onClickDefault()));
 	connect(playButton, SIGNAL(clicked()), this, SLOT(onClickPlay()));
@@ -102,9 +104,9 @@ CClientConfigDialog::CClientConfigDialog(QWidget *parent)
 		if (page.Parent == CLIENT_CONFIG::PageNone)
 		{
 			item = new QTreeWidgetItem(treeWidget);
-			QFont font = item->font(0);
-			font.setBold(true);
-			item->setFont(0, font);
+			QFont itemFont = treeWidget->font();
+			itemFont.setBold(true);
+			item->setFont(0, itemFont);
 		}
 		else
 		{
@@ -125,7 +127,7 @@ CClientConfigDialog::CClientConfigDialog(QWidget *parent)
 	{
 		// The sysinfo pages are not derived from CWidgetBase, so they don't have this signal!
 		CWidgetBase *page = qobject_cast<CWidgetBase *>(CategoryStackedWidget->widget(i));
-		if (page != NULL)
+		if (page != nullptr)
 			connect(page, SIGNAL(changed()), this, SLOT(onSomethingChanged()));
 	}
 	connect(CategoryStackedWidget->widget(CLIENT_CONFIG::PageGeneral), SIGNAL(languageSelected(const QString &)),
@@ -178,12 +180,8 @@ void CClientConfigDialog::showPage(CLIENT_CONFIG::TPage page)
 
 bool CClientConfigDialog::showLanguage(const QString &languageCode)
 {
-	std::string error;
-	if (!CLIENT_CONFIG::loadLanguage(CSystem::GetInstance().Config, languageCode.toUtf8().constData(), error))
-	{
-		Localize::error(this, QString::fromUtf8(error.c_str()));
+	if (!loadLanguage(languageCode))
 		return false;
-	}
 
 	// the language list of the general page shows it
 	CWidgetBase *general = qobject_cast<CWidgetBase *>(CategoryStackedWidget->widget(CLIENT_CONFIG::PageGeneral));
@@ -191,7 +189,17 @@ bool CClientConfigDialog::showLanguage(const QString &languageCode)
 	general->save(settings);
 	settings.LanguageCode = languageCode.toUtf8().constData();
 	general->load(settings);
+	return true;
+}
 
+bool CClientConfigDialog::loadLanguage(const QString &languageCode)
+{
+	std::string error;
+	if (!CLIENT_CONFIG::loadLanguage(CSystem::GetInstance().Config, languageCode.toUtf8().constData(), error))
+	{
+		Localize::error(this, QString::fromUtf8(error.c_str()));
+		return false;
+	}
 	retranslate();
 	return true;
 }
@@ -302,7 +310,7 @@ void CClientConfigDialog::onClickPlay()
 
 void CClientConfigDialog::onCurrentCategoryChanged(QTreeWidgetItem *item)
 {
-	if (item == NULL)
+	if (item == nullptr)
 		return;
 
 	sint32 index = item->data(0, Qt::UserRole).toInt();
@@ -323,13 +331,7 @@ void CClientConfigDialog::onSomethingChanged()
 void CClientConfigDialog::onLanguageSelected(const QString &languageCode)
 {
 	// The tool is in the language of the game at once
-	std::string error;
-	if (!CLIENT_CONFIG::loadLanguage(CSystem::GetInstance().Config, languageCode.toUtf8().constData(), error))
-	{
-		Localize::error(this, QString::fromUtf8(error.c_str()));
-		return;
-	}
-	retranslate();
+	loadLanguage(languageCode);
 }
 
 void CClientConfigDialog::onAbout()
@@ -348,7 +350,7 @@ bool CClientConfigDialog::saveChanges()
 	{
 		// The system information pages are not derived from CWidgetBase, so they can't save!
 		CWidgetBase *page = qobject_cast<CWidgetBase *>(CategoryStackedWidget->widget(i));
-		if (page != NULL)
+		if (page != nullptr)
 			page->save(m_Settings);
 	}
 	CLIENT_CONFIG::writeSettings(m_Settings, system.Hardware, system.Config);
@@ -375,7 +377,7 @@ void CClientConfigDialog::reloadPages()
 	{
 		// The system information pages are not derived from CWidgetBase, so they can't load!
 		CWidgetBase *page = qobject_cast<CWidgetBase *>(CategoryStackedWidget->widget(i));
-		if (page != NULL)
+		if (page != nullptr)
 			page->load(m_Settings);
 	}
 }
@@ -387,59 +389,25 @@ void CClientConfigDialog::retranslate()
 
 	for (int i = 0; i < CLIENT_CONFIG::PageCount; ++i)
 		m_Items[i]->setText(0, Localize::plainText(CLIENT_CONFIG::Pages[i].TextKey));
-	if (treeWidget->currentItem() != NULL)
+	if (treeWidget->currentItem() != nullptr)
 		categoryLabel->setText(treeWidget->currentItem()->text(0));
 
 	for (sint32 i = 0; i < CategoryStackedWidget->count(); i++)
 	{
 		CWidgetBase *page = qobject_cast<CWidgetBase *>(CategoryStackedWidget->widget(i));
-		if (page != NULL)
+		if (page != nullptr)
 			page->retranslate();
 	}
 
 	setModified(m_Modified);
 
-	if (m_AboutAction != NULL)
+	if (m_AboutAction != nullptr)
 		m_AboutAction->setText(Localize::text("uiConfigMenuAbout"));
 	if (m_SystemMenuDone)
 		updateSystemMenu();
 
-	updateSize();
-}
-
-void CClientConfigDialog::updateSize()
-{
-	// the title bar has room for the longest page name
-	QString category = categoryLabel->text();
-	int width = m_CategoryLabelWidth;
-	for (int i = 0; i < CLIENT_CONFIG::PageCount; ++i)
-	{
-		categoryLabel->setText(m_Items[i]->text(0));
-		width = qMax(width, categoryLabel->sizeHint().width());
-	}
-	categoryLabel->setText(category);
-	categoryLabel->setMinimumWidth(width);
-
-	// the tree is as wide as its longest page name needs, and the pages have the rest
-	int treeWidth = m_TreeWidth;
-	for (int i = 0; i < CLIENT_CONFIG::PageCount; ++i)
-	{
-		QFont font = treeWidget->font();
-		font.setBold(m_Items[i]->font(0).bold());
-		int depth = CLIENT_CONFIG::Pages[i].Parent == CLIENT_CONFIG::PageNone ? 1 : 2;
-		int itemWidth = depth * treeWidget->indentation() + QFontMetrics(font).horizontalAdvance(m_Items[i]->text(0));
-		treeWidth = qMax(treeWidth, itemWidth + 2 * treeWidget->frameWidth() + 16);
-	}
-	treeWidget->setFixedWidth(treeWidth);
-
-	// The pages have the room of the largest one, also of those that are not shown: the size does not change
-	// from page to page. (A minimum size that is set counts for a layout in place of what the contents need.)
-	ensurePolished();
-	const QList<QLayout *> layouts = findChildren<QLayout *>();
-	for (QLayout *childLayout : layouts)
-		childLayout->invalidate();
-	CategoryStackedWidget->setMinimumSize(m_PageSize.expandedTo(CategoryStackedWidget->minimumSizeHint()));
-	setFixedSize(m_FormSize.expandedTo(minimumSizeHint()));
+	// the texts of Qt itself follow
+	Localize::loadQtTranslation();
 }
 
 void CClientConfigDialog::setModified(bool modified)
@@ -457,13 +425,13 @@ void CClientConfigDialog::updateSystemMenu()
 		return;
 
 	HMENU menu = GetSystemMenu((HWND)winId(), FALSE);
-	if (menu == NULL)
+	if (menu == nullptr)
 		return;
 
 	std::wstring text = Localize::text("uiConfigMenuAbout").toStdWString();
 	if (!m_SystemMenuDone)
 	{
-		AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+		AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 		AppendMenuW(menu, MF_STRING, s_AboutCommand, text.c_str());
 		m_SystemMenuDone = true;
 	}

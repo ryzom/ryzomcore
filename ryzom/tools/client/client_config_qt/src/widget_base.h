@@ -22,6 +22,8 @@
 
 #include <QWidget>
 
+#include "nel/misc/types_nl.h"
+
 namespace CLIENT_CONFIG {
 struct CSettings;
 }
@@ -36,7 +38,7 @@ class CWidgetBase : public QWidget
 	Q_OBJECT
 
 public:
-	CWidgetBase(QWidget *parent = NULL)
+	CWidgetBase(QWidget *parent = nullptr)
 	    : QWidget(parent)
 	    , m_Loading(false)
 	{

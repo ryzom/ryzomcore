@@ -130,7 +130,7 @@ void writeQuality(CCfgFile &config, TDetailGroup group, sint quality)
 }
 
 /// The range of the sound track slider, from the default configuration as in the options of the game
-void readTrackRange(CCfgFile &config, CSettings &settings)
+void readTrackRange(CCfgFile &config, CTrackRange &range)
 {
 	sint32 trackMin = config.getInt("MaxTrack_min");
 	sint32 trackMax = config.getInt("MaxTrack_max");
@@ -142,15 +142,16 @@ void readTrackRange(CCfgFile &config, CSettings &settings)
 		trackStep = 1;
 		trackMax = trackMin;
 	}
-	settings.TrackMin = trackMin;
-	settings.TrackStep = trackStep;
-	settings.MaxTrackPosition = (trackMax - trackMin) / trackStep;
+	range.Min = trackMin;
+	range.Step = trackStep;
+	range.MaxPosition = (trackMax - trackMin) / trackStep;
 }
 
-sint getTrackPosition(const CSettings &settings, sint32 tracks)
+/// The place of the slider nearest to a number of tracks
+sint getTrackPosition(const CTrackRange &range, sint32 tracks)
 {
-	sint position = (tracks - settings.TrackMin + settings.TrackStep / 2) / settings.TrackStep;
-	return std::max((sint)0, std::min(position, settings.MaxTrackPosition));
+	sint position = (tracks - range.Min + range.Step / 2) / range.Step;
+	return std::max((sint)0, std::min(position, range.MaxPosition));
 }
 
 } /* anonymous namespace */
@@ -190,15 +191,12 @@ CSettings::CSettings()
     , UseEax(false)
     , ForceSoftwareBuffer(false)
     , TrackPosition(0)
-    , MaxTrackPosition(0)
-    , TrackMin(0)
-    , TrackStep(1)
 {
 	for (sint i = 0; i < DetailGroupCount; ++i)
 		Quality[i] = 0;
 }
 
-std::string CSettings::getTracksText(sint position) const
+std::string CTrackRange::getTracksText(sint position) const
 {
 	return toString("%d %s", getTracks(position), CI18N::get("uiConfigTracks").c_str());
 }
@@ -225,7 +223,11 @@ void readSettings(CCfgFile &config, const CHardware &hardware, CSettings &settin
 	settings.Height = config.getInt("Height");
 	settings.PositionX = config.getInt("PositionX");
 	settings.PositionY = config.getInt("PositionY");
-	settings.VideoMode = hardware.findVideoMode(settings.Driver3D, CVideoMode(settings.Width, settings.Height, config.getInt("Frequency")));
+	// without a width or a height, the client chooses the mode itself (init.cpp), whatever the frequency says
+	if (settings.Width == 0 || settings.Height == 0)
+		settings.VideoMode = 0;
+	else
+		settings.VideoMode = hardware.findVideoMode(settings.Driver3D, CVideoMode(settings.Width, settings.Height, config.getInt("Frequency")));
 
 	// *** Display details
 
@@ -261,8 +263,8 @@ void readSettings(CCfgFile &config, const CHardware &hardware, CSettings &settin
 	settings.SoundOn = config.getInt("SoundOn") != 0;
 	settings.UseEax = config.getInt("UseEax") != 0;
 	settings.ForceSoftwareBuffer = config.getInt("SoundForceSoftwareBuffer") != 0;
-	readTrackRange(config, settings);
-	settings.TrackPosition = getTrackPosition(settings, config.getInt("MaxTrack"));
+	readTrackRange(config, settings.TrackRange);
+	settings.TrackPosition = getTrackPosition(settings.TrackRange, config.getInt("MaxTrack"));
 }
 
 void writeSettings(const CSettings &settings, const CHardware &hardware, CCfgFile &config)
@@ -327,8 +329,8 @@ void writeSettings(const CSettings &settings, const CHardware &hardware, CCfgFil
 	config.setInt("UseEax", settings.UseEax ? 1 : 0);
 	config.setInt("SoundForceSoftwareBuffer", settings.ForceSoftwareBuffer ? 1 : 0);
 	// a number of tracks between two places of the slider stays until the slider is moved
-	if (settings.TrackPosition != getTrackPosition(settings, config.getInt("MaxTrack")))
-		config.setInt("MaxTrack", settings.getTracks(settings.TrackPosition));
+	if (settings.TrackPosition != getTrackPosition(settings.TrackRange, config.getInt("MaxTrack")))
+		config.setInt("MaxTrack", settings.TrackRange.getTracks(settings.TrackPosition));
 }
 
 } /* namespace CLIENT_CONFIG */

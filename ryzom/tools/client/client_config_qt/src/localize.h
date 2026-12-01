@@ -40,8 +40,13 @@ QString plainText(const char *key);
 /// Gives every widget under the root, and the root, the text of its key
 void apply(QWidget *root);
 
-/// No message is shown from here on: a question is logged and answered with yes, an error is logged.
-/// For the tool rendering its pages into pictures.
+/// Puts the texts of Qt itself (the context menu of an edit field) in the language of the game that is loaded:
+/// the qtbase translation of Qt for that language, which the tool has in its resources. To call each time the
+/// language of the game is loaded.
+void loadQtTranslation();
+
+/// No message is shown from here on: a question is logged and answered with yes, an error goes to the log and
+/// to the standard error output. For the tool rendering its pages into pictures.
 void setHeadless(bool headless);
 bool isHeadless();
 

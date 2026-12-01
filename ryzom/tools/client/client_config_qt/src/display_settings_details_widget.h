@@ -32,14 +32,14 @@ class CDisplaySettingsDetailsWidget : public CWidgetBase, public Ui::display_set
 {
 	Q_OBJECT
 public:
-	CDisplaySettingsDetailsWidget(QWidget *parent = NULL);
+	CDisplaySettingsDetailsWidget(QWidget *parent = nullptr);
 	virtual ~CDisplaySettingsDetailsWidget();
 
-	void save(CLIENT_CONFIG::CSettings &settings) const;
+	void save(CLIENT_CONFIG::CSettings &settings) const NL_OVERRIDE;
 
 protected:
-	void loadSettings(const CLIENT_CONFIG::CSettings &settings);
-	void retranslateTexts();
+	void loadSettings(const CLIENT_CONFIG::CSettings &settings) NL_OVERRIDE;
+	void retranslateTexts() NL_OVERRIDE;
 
 private slots:
 	void onSliderChange();

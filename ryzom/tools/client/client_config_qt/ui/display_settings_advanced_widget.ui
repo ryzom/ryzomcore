@@ -24,6 +24,9 @@
        <property name="text">
         <string>Modify these settings only if you have trouble launching the game</string>
        </property>
+       <property name="wordWrap">
+        <bool>true</bool>
+       </property>
       </widget>
      </item>
      <item>

@@ -33,10 +33,10 @@ class CGeneralSettingsWidget : public CWidgetBase, public Ui::general_settings_w
 	Q_OBJECT
 
 public:
-	CGeneralSettingsWidget(QWidget *parent = NULL);
+	CGeneralSettingsWidget(QWidget *parent = nullptr);
 	virtual ~CGeneralSettingsWidget();
 
-	void save(CLIENT_CONFIG::CSettings &settings) const;
+	void save(CLIENT_CONFIG::CSettings &settings) const NL_OVERRIDE;
 
 signals:
 	/**
@@ -45,7 +45,7 @@ signals:
 	void languageSelected(const QString &languageCode);
 
 protected:
-	void loadSettings(const CLIENT_CONFIG::CSettings &settings);
+	void loadSettings(const CLIENT_CONFIG::CSettings &settings) NL_OVERRIDE;
 
 private slots:
 	void onLanguageChanged(int index);

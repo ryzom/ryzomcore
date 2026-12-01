@@ -50,6 +50,28 @@ const sint TextureQualityCount = 3;
 const char *getQualityTextKey(sint quality);
 const char *getTextureQualityTextKey(sint quality);
 
+/// The places of the sound track slider: MaxTrack_min, MaxTrack_max and MaxTrack_step of the default configuration,
+/// which the options of the game use as well
+struct CTrackRange
+{
+	CTrackRange()
+	    : Min(0)
+	    , Step(1)
+	    , MaxPosition(0)
+	{
+	}
+
+	/// The number of sound tracks at a place of the slider
+	sint32 getTracks(sint position) const { return Min + position * Step; }
+	/// "32 Tracks", in the language that is loaded
+	std::string getTracksText(sint position) const;
+
+	sint32 Min;
+	sint32 Step;
+	/// The last place of the slider, the first one is 0
+	sint MaxPosition;
+};
+
 /**
  * What the pages of the tools show, as it is in the configuration. Both tools fill their controls from it and
  * read them back into it, and all the rules between the controls and the variables are in readSettings and
@@ -80,8 +102,9 @@ struct CSettings
 	// @{
 	TDriver3D Driver3D;
 	bool FullScreen;
-	/// The place of the full screen mode in the modes of the driver, -1 when the mode of the file is not one of
-	/// them: nothing is selected, and the mode of the file stays
+	/// The place of the full screen mode in the modes of the driver: 0 is the mode the client chooses, which a
+	/// width or a height of 0 stands for; -1 when the mode of the file is not one of them: nothing is selected,
+	/// and the mode of the file stays
 	sint VideoMode;
 	/// The size of the window, 0 for the size the client chooses
 	sint32 Width;
@@ -115,18 +138,10 @@ struct CSettings
 	bool SoundOn;
 	bool UseEax;
 	bool ForceSoftwareBuffer;
-	/// The place of the track slider, 0 to MaxTrackPosition
+	/// The place of the track slider, 0 to TrackRange.MaxPosition
 	sint TrackPosition;
-	sint MaxTrackPosition;
-	/// MaxTrack_min and MaxTrack_step of the default configuration (MaxTrack_max gives MaxTrackPosition)
-	sint32 TrackMin;
-	sint32 TrackStep;
+	CTrackRange TrackRange;
 	// @}
-
-	/// The number of sound tracks at a place of the slider
-	sint32 getTracks(sint position) const { return TrackMin + position * TrackStep; }
-	/// "32 Tracks", in the language that is loaded
-	std::string getTracksText(sint position) const;
 };
 
 /// Reads the settings from the configuration

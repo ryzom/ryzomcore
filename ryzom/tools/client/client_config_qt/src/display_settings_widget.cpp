@@ -20,6 +20,7 @@
 #include "stdpch.h"
 #include "display_settings_widget.h"
 
+#include "button_text.h"
 #include "system.h"
 
 #include "client_config_common/settings.h"
@@ -29,8 +30,11 @@
 
 CDisplaySettingsWidget::CDisplaySettingsWidget(QWidget *parent)
     : CWidgetBase(parent)
+    , m_Driver(CLIENT_CONFIG::Driver3DOther)
+    , m_FullScreen(true)
 {
 	setupUi(this);
+	ButtonText::wrapAll(this);
 
 	// the size of a window, and its position, which is negative on a screen at the left of the main one
 	widthLineEdit->setValidator(new QIntValidator(0, 99999, widthLineEdit));
@@ -47,14 +51,17 @@ CDisplaySettingsWidget::CDisplaySettingsWidget(QWidget *parent)
 	m_DriverGroup->addButton(opengles3RadioButton, CLIENT_CONFIG::Driver3DOpenGLES3);
 	const CLIENT_CONFIG::CHardware &hardware = CSystem::GetInstance().Hardware;
 	for (int i = 0; i < CLIENT_CONFIG::Driver3DCount; ++i)
-		m_DriverGroup->button(i)->setVisible(hardware.isDriver3DInstalled((CLIENT_CONFIG::TDriver3D)i));
-
-	for (int i = 0; i < CLIENT_CONFIG::Driver3DCount; ++i)
 	{
-		connect(m_DriverGroup->button(i), SIGNAL(clicked(bool)), this, SLOT(onDriverChanged()));
+		ButtonText::setVisible(m_DriverGroup->button(i), hardware.isDriver3DInstalled((CLIENT_CONFIG::TDriver3D)i));
+		connect(m_DriverGroup->button(i), SIGNAL(clicked(bool)), this, SLOT(onDriverClicked()));
 	}
-	connect(fullscreenRadioButton, SIGNAL(clicked(bool)), this, SLOT(onWindowedChanged()));
-	connect(windowedRadioButton, SIGNAL(clicked(bool)), this, SLOT(onWindowedChanged()));
+
+	m_ModeGroup = new QButtonGroup(this);
+	m_ModeGroup->addButton(fullscreenRadioButton, 1);
+	m_ModeGroup->addButton(windowedRadioButton, 0);
+	connect(fullscreenRadioButton, SIGNAL(clicked(bool)), this, SLOT(onWindowedClicked()));
+	connect(windowedRadioButton, SIGNAL(clicked(bool)), this, SLOT(onWindowedClicked()));
+
 	connect(widthLineEdit, SIGNAL(textChanged(const QString &)), this, SLOT(onSomethingChanged()));
 	connect(heightLineEdit, SIGNAL(textChanged(const QString &)), this, SLOT(onSomethingChanged()));
 	connect(xpositionLineEdit, SIGNAL(textChanged(const QString &)), this, SLOT(onSomethingChanged()));
@@ -73,9 +80,11 @@ void CDisplaySettingsWidget::loadSettings(const CLIENT_CONFIG::CSettings &settin
 	for (int i = 0; i < CLIENT_CONFIG::Driver3DCount; ++i)
 		m_DriverGroup->button(i)->setChecked(i == settings.Driver3D);
 	m_DriverGroup->setExclusive(true);
+	m_Driver = settings.Driver3D;
 
 	fullscreenRadioButton->setChecked(settings.FullScreen);
 	windowedRadioButton->setChecked(!settings.FullScreen);
+	m_FullScreen = settings.FullScreen;
 
 	updateVideoModes(settings.VideoMode);
 
@@ -101,14 +110,19 @@ void CDisplaySettingsWidget::save(CLIENT_CONFIG::CSettings &settings) const
 void CDisplaySettingsWidget::retranslateTexts()
 {
 	for (int i = 0; i < CLIENT_CONFIG::Driver3DCount; ++i)
-		m_DriverGroup->button(i)->setText(QString::fromUtf8(CLIENT_CONFIG::getDriver3DText((CLIENT_CONFIG::TDriver3D)i).c_str()));
+		ButtonText::setText(m_DriverGroup->button(i), QString::fromUtf8(CLIENT_CONFIG::getDriver3DText((CLIENT_CONFIG::TDriver3D)i).c_str()));
 
 	// the texts of the modes
 	updateVideoModes(videomodeComboBox->currentIndex());
 }
 
-void CDisplaySettingsWidget::onDriverChanged()
+void CDisplaySettingsWidget::onDriverClicked()
 {
+	// a click on the driver that is selected changes nothing
+	if (currentDriver() == m_Driver)
+		return;
+	m_Driver = currentDriver();
+
 	// the mode that was selected, in the list of the driver that is selected now
 	QVariant mode = videomodeComboBox->itemData(videomodeComboBox->currentIndex());
 	sint selected = -1;
@@ -116,15 +130,19 @@ void CDisplaySettingsWidget::onDriverChanged()
 	{
 		const QList<QVariant> values = mode.toList();
 		CLIENT_CONFIG::CVideoMode videoMode(values[0].toUInt(), values[1].toUInt(), values[2].toUInt());
-		selected = CSystem::GetInstance().Hardware.findVideoMode(currentDriver(), videoMode);
+		selected = CSystem::GetInstance().Hardware.findVideoMode(m_Driver, videoMode);
 	}
 
 	updateVideoModes(selected);
 	emit changed();
 }
 
-void CDisplaySettingsWidget::onWindowedChanged()
+void CDisplaySettingsWidget::onWindowedClicked()
 {
+	if (fullscreenRadioButton->isChecked() == m_FullScreen)
+		return;
+	m_FullScreen = fullscreenRadioButton->isChecked();
+
 	updateState();
 	emit changed();
 }

@@ -54,7 +54,15 @@ bool isNumber(const CConfigFile::CVar &var)
 } /* anonymous namespace */
 
 CCfgFile::CCfgFile()
+    : m_File(new CConfigFile())
+    , m_Default(new CConfigFile())
 {
+}
+
+CCfgFile::~CCfgFile()
+{
+	delete m_File;
+	delete m_Default;
 }
 
 bool CCfgFile::create(const std::string &fileName, const std::string &defaultFileName, std::string &error)
@@ -67,7 +75,7 @@ bool CCfgFile::create(const std::string &fileName, const std::string &defaultFil
 	}
 
 	FILE *fp = nlfopen(fileName, "w");
-	if (fp == nullptr)
+	if (fp == NULL)
 	{
 		error = toString("Can't create the configuration file '%s': %s", fileName.c_str(), strerror(errno));
 		return false;
@@ -86,19 +94,26 @@ bool CCfgFile::create(const std::string &fileName, const std::string &defaultFil
 	return true;
 }
 
-bool CCfgFile::load(const std::string &fileName, std::string &error)
+bool CCfgFile::load(const std::string &fileName, std::string &error, bool useLock)
 {
 	m_FileName = fileName;
 	m_DefaultFileName.clear();
 	m_Missing.clear();
 	m_MissingSet.clear();
 
+	// nothing of an earlier load stays
+	delete m_File;
+	m_File = new CConfigFile();
+	delete m_Default;
+	m_Default = new CConfigFile();
+
 	CFileLock lock;
-	lockConfigFile(lock, fileName, "read");
+	if (useLock)
+		lockConfigFile(lock, fileName, "read");
 
 	try
 	{
-		m_File.load(fileName);
+		m_File->load(fileName);
 	}
 	catch (const Exception &e)
 	{
@@ -107,8 +122,8 @@ bool CCfgFile::load(const std::string &fileName, std::string &error)
 	}
 
 	// The root file a second time, by itself, for the values to go back to. It is found as CConfigFile finds it.
-	CConfigFile::CVar *root = m_File.getVarPtr("RootConfigFilename");
-	if (root == nullptr)
+	CConfigFile::CVar *root = m_File->getVarPtr("RootConfigFilename");
+	if (root == NULL)
 	{
 		error = toString("The file '%s' does not say where the default configuration is: it has no RootConfigFilename. The game writes it when it starts: start the game once, or delete this file to have a new one made", fileName.c_str());
 		return false;
@@ -120,7 +135,7 @@ bool CCfgFile::load(const std::string &fileName, std::string &error)
 
 	try
 	{
-		m_Default.load(defaultFileName);
+		m_Default->load(defaultFileName);
 	}
 	catch (const Exception &e)
 	{
@@ -138,7 +153,7 @@ bool CCfgFile::save(std::string &error)
 
 	// CConfigFile::save only logs when it can't write the file
 	FILE *fp = nlfopen(m_FileName, "a");
-	if (fp == nullptr)
+	if (fp == NULL)
 	{
 		error = toString("'%s': %s", m_FileName.c_str(), strerror(errno));
 		return false;
@@ -147,7 +162,7 @@ bool CCfgFile::save(std::string &error)
 
 	try
 	{
-		m_File.save();
+		m_File->save();
 	}
 	catch (const Exception &e)
 	{
@@ -161,10 +176,10 @@ void CCfgFile::revertToDefault()
 {
 	// The loop of the original tool: every variable client.cfg has, whose value is a number or a string in both
 	// files, gets the value of the root file
-	uint count = m_File.getNumVar();
+	uint count = m_File->getNumVar();
 	for (uint i = 0; i < count; ++i)
 	{
-		CConfigFile::CVar *dst = m_File.getVar(i);
+		CConfigFile::CVar *dst = m_File->getVar(i);
 		if (dst->Root)
 			continue;
 
@@ -172,8 +187,8 @@ void CCfgFile::revertToDefault()
 		if (dst->Name == "HDTextureInstalled")
 			continue;
 
-		CConfigFile::CVar *src = m_Default.getVarPtr(dst->Name);
-		if (src == nullptr)
+		CConfigFile::CVar *src = m_Default->getVarPtr(dst->Name);
+		if (src == NULL)
 			continue;
 
 		if (src->Comp || dst->Comp)
@@ -213,13 +228,13 @@ void CCfgFile::revertToDefault()
 
 CConfigFile::CVar *CCfgFile::getVar(const char *key)
 {
-	CConfigFile::CVar *var = m_File.getVarPtr(key);
-	if (var == nullptr || var->Comp)
+	CConfigFile::CVar *var = m_File->getVarPtr(key);
+	if (var == NULL || var->Comp)
 	{
 		nlwarning("The variable '%s' is neither in '%s' nor in its default configuration '%s'", key, m_FileName.c_str(), m_DefaultFileName.c_str());
 		if (m_MissingSet.insert(key).second)
 			m_Missing.push_back(key);
-		return nullptr;
+		return NULL;
 	}
 	return var;
 }
@@ -245,7 +260,7 @@ std::string CCfgFile::getString(const char *key)
 void CCfgFile::setInt(const char *key, sint32 value)
 {
 	CConfigFile::CVar *var = getVar(key);
-	if (var == nullptr)
+	if (var == NULL)
 		return;
 	if (var->Type != CConfigFile::CVar::T_INT)
 		var->forceAsInt(value);
@@ -256,7 +271,7 @@ void CCfgFile::setInt(const char *key, sint32 value)
 void CCfgFile::setFloat(const char *key, float value)
 {
 	CConfigFile::CVar *var = getVar(key);
-	if (var == nullptr)
+	if (var == NULL)
 		return;
 	if (var->Type != CConfigFile::CVar::T_REAL)
 		var->forceAsDouble(value);
@@ -267,7 +282,7 @@ void CCfgFile::setFloat(const char *key, float value)
 void CCfgFile::setString(const char *key, const std::string &value)
 {
 	CConfigFile::CVar *var = getVar(key);
-	if (var == nullptr)
+	if (var == NULL)
 		return;
 	if (var->Type != CConfigFile::CVar::T_STRING)
 		var->forceAsString(value);
@@ -277,20 +292,20 @@ void CCfgFile::setString(const char *key, const std::string &value)
 
 bool CCfgFile::exists(const char *key)
 {
-	return m_File.getVarPtr(key) != nullptr;
+	return m_File->getVarPtr(key) != NULL;
 }
 
 sint32 CCfgFile::getOptionalInt(const char *key, sint32 defaultValue)
 {
-	CConfigFile::CVar *var = m_File.getVarPtr(key);
+	CConfigFile::CVar *var = m_File->getVarPtr(key);
 	return (var && !var->Comp) ? var->asInt() : defaultValue;
 }
 
 void CCfgFile::getOptionalStrings(const char *key, std::vector<std::string> &values)
 {
 	values.clear();
-	CConfigFile::CVar *var = m_File.getVarPtr(key);
-	if (var == nullptr)
+	CConfigFile::CVar *var = m_File->getVarPtr(key);
+	if (var == NULL)
 		return;
 	for (uint i = 0; i < var->size(); ++i)
 		values.push_back(var->asString(i));

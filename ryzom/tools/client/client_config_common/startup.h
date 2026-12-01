@@ -75,12 +75,14 @@ std::string getClientRunPath(const CStartup &startup);
 bool findDefaultConfigFile(const CStartup &startup, std::string &fileName, std::string &error);
 
 /// Reads client.cfg, which is made first when it is missing. The error is in English (see CCfgFile::load).
-bool openConfig(const CStartup &startup, CCfgFile &config, std::string &error);
+/// With readOnly nothing is written where the configuration is: a missing client.cfg is an error, and the file is
+/// read without its lock file (for a tool that only shows its pages).
+bool openConfig(const CStartup &startup, CCfgFile &config, std::string &error, bool readOnly = false);
 
 /// The tools start the game themselves, except in a build for Steam, which starts it
 bool canLaunchClient();
 
-/// The client beside the tool
+/// The client beside the tool, under the file name the build gives it
 std::string getClientFileName(const CStartup &startup);
 
 /// Starts the client, with the profile of the tool

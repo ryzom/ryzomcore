@@ -173,6 +173,35 @@ TEST(CfgFile, OptionalStrings)
 	EXPECT_TRUE(config.takeMissingVariables().empty());
 }
 
+TEST(CfgFile, LoadingAgainForgetsWhatWasLoaded)
+{
+	CCfgFile config;
+	loadTestConfig(config, "cfg_load_first", "Width = 1024;\nOnlyHere = 7;\n");
+	EXPECT_EQ(config.getInt("Width"), 1024);
+	EXPECT_EQ(config.getInt("NotAVariable"), 0);
+
+	// another file into the same object
+	std::string second = makeTestConfig("cfg_load_second", "Height = 768;\n");
+	std::string error;
+	ASSERT_TRUE(config.load(second, error)) << error;
+	EXPECT_EQ(config.getFileName(), second);
+	EXPECT_TRUE(config.takeMissingVariables().empty());
+	EXPECT_EQ(config.getInt("Width"), 0);
+	EXPECT_EQ(config.getInt("Height"), 768);
+	EXPECT_EQ(config.getOptionalInt("OnlyHere", -1), -1);
+
+	// and the same file again, after a change that is not saved
+	config.setInt("Height", 600);
+	ASSERT_TRUE(config.load(second, error)) << error;
+	EXPECT_EQ(config.getInt("Height"), 768);
+
+	// what is saved is the file that is loaded
+	config.setInt("Height", 600);
+	ASSERT_TRUE(config.save(error)) << error;
+	EXPECT_NE(readTestFile(second).find("600"), std::string::npos);
+	EXPECT_EQ(readTestFile(second).find("1024"), std::string::npos);
+}
+
 TEST(CfgFile, RevertToDefault)
 {
 	CCfgFile config;

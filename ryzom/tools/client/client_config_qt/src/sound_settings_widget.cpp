@@ -21,14 +21,17 @@
 #include "stdpch.h"
 #include "sound_settings_widget.h"
 
+#include "button_text.h"
 #include "system.h"
 
 #include <QButtonGroup>
 
 CSoundSettingsWidget::CSoundSettingsWidget(QWidget *parent)
     : CWidgetBase(parent)
+    , m_Driver(CLIENT_CONFIG::SoundDriverOther)
 {
 	setupUi(this);
+	ButtonText::wrapAll(this);
 
 	// the drivers that are installed
 	m_DriverGroup = new QButtonGroup(this);
@@ -40,8 +43,8 @@ CSoundSettingsWidget::CSoundSettingsWidget(QWidget *parent)
 	const CLIENT_CONFIG::CHardware &hardware = CSystem::GetInstance().Hardware;
 	for (int i = 0; i < CLIENT_CONFIG::SoundDriverCount; ++i)
 	{
-		m_DriverGroup->button(i)->setVisible(hardware.isSoundDriverInstalled((CLIENT_CONFIG::TSoundDriver)i));
-		connect(m_DriverGroup->button(i), SIGNAL(clicked(bool)), this, SLOT(onSomethingChanged()));
+		ButtonText::setVisible(m_DriverGroup->button(i), hardware.isSoundDriverInstalled((CLIENT_CONFIG::TSoundDriver)i));
+		connect(m_DriverGroup->button(i), SIGNAL(clicked(bool)), this, SLOT(onDriverClicked()));
 	}
 
 	connect(tracksSlider, SIGNAL(valueChanged(int)), this, SLOT(onTracksSliderChange()));
@@ -61,14 +64,15 @@ void CSoundSettingsWidget::loadSettings(const CLIENT_CONFIG::CSettings &settings
 	for (int i = 0; i < CLIENT_CONFIG::SoundDriverCount; ++i)
 		m_DriverGroup->button(i)->setChecked(i == settings.SoundDriver);
 	m_DriverGroup->setExclusive(true);
+	m_Driver = settings.SoundDriver;
 
 	soundCheckBox->setChecked(settings.SoundOn);
 	eaxCheckBox->setChecked(settings.UseEax);
 	softwareCheckBox->setChecked(settings.ForceSoftwareBuffer);
 
 	// the range of the tracks is the one of the options of the game
-	m_Range = settings;
-	tracksSlider->setRange(0, settings.MaxTrackPosition);
+	m_Range = settings.TrackRange;
+	tracksSlider->setRange(0, m_Range.MaxPosition);
 	tracksSlider->setSingleStep(1);
 	tracksSlider->setPageStep(1);
 	tracksSlider->setValue(settings.TrackPosition);
@@ -90,9 +94,19 @@ void CSoundSettingsWidget::save(CLIENT_CONFIG::CSettings &settings) const
 void CSoundSettingsWidget::retranslateTexts()
 {
 	for (int i = 0; i < CLIENT_CONFIG::SoundDriverCount; ++i)
-		m_DriverGroup->button(i)->setText(QString::fromUtf8(CLIENT_CONFIG::getSoundDriverText((CLIENT_CONFIG::TSoundDriver)i).c_str()));
+		ButtonText::setText(m_DriverGroup->button(i), QString::fromUtf8(CLIENT_CONFIG::getSoundDriverText((CLIENT_CONFIG::TSoundDriver)i).c_str()));
 
 	updateTracksLabel();
+}
+
+void CSoundSettingsWidget::onDriverClicked()
+{
+	// a click on the driver that is selected changes nothing
+	CLIENT_CONFIG::TSoundDriver driver = (CLIENT_CONFIG::TSoundDriver)m_DriverGroup->checkedId();
+	if (driver == m_Driver)
+		return;
+	m_Driver = driver;
+	onSomethingChanged();
 }
 
 void CSoundSettingsWidget::onTracksSliderChange()

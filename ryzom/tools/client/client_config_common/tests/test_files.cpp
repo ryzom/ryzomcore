@@ -64,7 +64,8 @@ std::string readTestFile(const std::string &fileName)
 
 std::string getTestDefaultConfig()
 {
-	// the values of client_default.cfg where the tests rest on them
+	// The variables of client_default.cfg the tools read, with values of their kind. The presets are those the tests
+	// expect, not a copy of the ones the game ships.
 	return "SaveConfig = 1;\n"
 	       "ProcessPriority = 0;\n"
 	       "LanguageCode = \"en\";\n"

@@ -27,8 +27,16 @@
 #include "nel/3d/dru.h"
 #include "nel/sound/driver/sound_driver.h"
 
+#ifdef HAVE_CONFIG_H
+#include "config.h"
+#else
+// the drivers of a build without the configuration header (as nel/src/3d/dru.cpp)
+#ifdef NL_OS_WINDOWS
+#define NL_DIRECT3D_AVAILABLE
+#endif
+#endif
+
 #include <algorithm>
-#include <cstdint>
 
 #ifdef NL_OS_WINDOWS
 #ifndef NL_COMP_MINGW
@@ -54,33 +62,21 @@ const char *s_SoundDriverConfigNames[SoundDriverCount] = { "Auto", "OpenAL", "XA
 
 #ifdef NL_OS_WINDOWS
 
-void splitWords(const char *text, std::vector<std::string> &words)
+/// The words of a list of extensions, added to the list
+void addExtensions(const char *text, std::vector<std::string> &extensions)
 {
-	if (text == nullptr)
+	if (text == NULL)
 		return;
-	std::string word;
-	for (const char *c = text; *c; ++c)
-	{
-		if (*c == ' ')
-		{
-			if (!word.empty())
-				words.push_back(word);
-			word.clear();
-		}
-		else
-		{
-			word += *c;
-		}
-	}
-	if (!word.empty())
-		words.push_back(word);
+	std::vector<std::string> words;
+	explode(std::string(text), std::string(" "), words, true);
+	extensions.insert(extensions.end(), words.begin(), words.end());
 }
 
 /// The OpenGL of the system, asked through a context on a window that is never shown
 void readOpenGLInfo(std::string &vendor, std::string &renderer, std::string &version, std::vector<std::string> &extensions)
 {
 	const wchar_t *className = L"RyzomConfigurationOpenGLInfo";
-	HINSTANCE instance = GetModuleHandleW(nullptr);
+	HINSTANCE instance = GetModuleHandleW(NULL);
 
 	WNDCLASSW wc;
 	memset(&wc, 0, sizeof(wc));
@@ -94,9 +90,9 @@ void readOpenGLInfo(std::string &vendor, std::string &renderer, std::string &ver
 		return;
 	}
 
-	HWND window = CreateWindowW(className, L"", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, CW_USEDEFAULT, CW_USEDEFAULT, 100, 100, nullptr, nullptr, instance, nullptr);
-	HDC dc = window ? GetDC(window) : nullptr;
-	HGLRC context = nullptr;
+	HWND window = CreateWindowW(className, L"", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, CW_USEDEFAULT, CW_USEDEFAULT, 100, 100, NULL, NULL, instance, NULL);
+	HDC dc = window ? GetDC(window) : NULL;
+	HGLRC context = NULL;
 	if (dc)
 	{
 		int depth = GetDeviceCaps(dc, BITSPIXEL);
@@ -130,14 +126,14 @@ void readOpenGLInfo(std::string &vendor, std::string &renderer, std::string &ver
 		if (text) renderer = text;
 		text = (const char *)glGetString(GL_VERSION);
 		if (text) version = text;
-		splitWords((const char *)glGetString(GL_EXTENSIONS), extensions);
+		addExtensions((const char *)glGetString(GL_EXTENSIONS), extensions);
 
 		typedef const char *(APIENTRY * TGetExtensionsStringARB)(HDC);
 		TGetExtensionsStringARB getExtensionsStringARB = (TGetExtensionsStringARB)wglGetProcAddress("wglGetExtensionsStringARB");
 		if (getExtensionsStringARB)
-			splitWords(getExtensionsStringARB(dc), extensions);
+			addExtensions(getExtensionsStringARB(dc), extensions);
 
-		wglMakeCurrent(nullptr, nullptr);
+		wglMakeCurrent(NULL, NULL);
 	}
 	else
 	{
@@ -209,7 +205,11 @@ void buildVideoModes(const std::vector<NL3D::GfxMode> &driverModes, std::vector<
 	for (size_t i = 0; i < driverModes.size(); ++i)
 	{
 		const NL3D::GfxMode &driverMode = driverModes[i];
-		if (driverMode.Depth != 32 || driverMode.Width < 800 || driverMode.Height < 600)
+		// a driver that does not tell the depth of its modes (the OpenGL drivers on X11) leaves it at 0: those are
+		// the modes of the screen as it is, taken as modes of 32 bits
+		if (driverMode.Depth != 32 && driverMode.Depth != 0)
+			continue;
+		if (driverMode.Width < 800 || driverMode.Height < 600)
 			continue;
 		modes.push_back(CVideoMode(driverMode.Width, driverMode.Height, driverMode.Frequency));
 	}
@@ -284,7 +284,7 @@ void CHardware::detect()
 void CHardware::detectDriver3D(TDriver3D driverId)
 {
 	const char *name = getDriver3DConfigName(driverId);
-	NL3D::IDriver *driver = nullptr;
+	NL3D::IDriver *driver = NULL;
 	try
 	{
 		// clang-format off
@@ -306,7 +306,7 @@ void CHardware::detectDriver3D(TDriver3D driverId)
 		nlinfo("The 3D driver %s is not installed: %s", name, e.what());
 		return;
 	}
-	if (driver == nullptr)
+	if (driver == NULL)
 	{
 		nlinfo("The 3D driver %s is not part of this build or of this system", name);
 		return;
@@ -394,17 +394,28 @@ bool CHardware::isDriver3DInstalled(TDriver3D driver) const
 
 TDriver3D CHardware::getAutoDriver3D() const
 {
-	// what the client makes of Auto (init.cpp), among the drivers that are installed
-#if INTPTR_MAX == INT64_MAX
-	if (m_Driver3DInstalled[Driver3DOpenGL3])
-		return Driver3DOpenGL3;
+	// What the client makes of Auto is decided when it is built (init.cpp): OpenGL3 in a 64-bit build that has it,
+	// else Direct3D on Windows in a build that has it, else OpenGL. The tools are built with the client, from the
+	// same options.
+	TDriver3D driver = Driver3DOpenGL;
+#if defined(NL_OS_WINDOWS) && defined(NL_DIRECT3D_AVAILABLE)
+	driver = Driver3DDirect3D;
 #endif
-#ifdef NL_OS_WINDOWS
-	if (m_Driver3DInstalled[Driver3DDirect3D])
-		return Driver3DDirect3D;
+#ifdef NL_OPENGL3_AVAILABLE
+	if (sizeof(void *) == 8)
+		driver = Driver3DOpenGL3;
 #endif
-	if (m_Driver3DInstalled[Driver3DOpenGL])
-		return Driver3DOpenGL;
+	if (m_Driver3DInstalled[driver])
+		return driver;
+
+	// That driver is not beside the tool, so the client would not start with Auto. The mode list of Auto is then
+	// the one of the next driver of that order that is installed, so that the tool still has modes to show.
+	static const TDriver3D s_Order[] = { Driver3DOpenGL3, Driver3DDirect3D, Driver3DOpenGL, Driver3DOpenGLES3 };
+	for (size_t i = 0; i < sizeof(s_Order) / sizeof(s_Order[0]); ++i)
+	{
+		if (m_Driver3DInstalled[s_Order[i]])
+			return s_Order[i];
+	}
 	return Driver3DAuto;
 }
 
