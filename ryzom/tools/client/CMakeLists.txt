@@ -4,7 +4,9 @@ IF(WITH_RYZOM_CLIENT)
     ADD_SUBDIRECTORY(client_patcher)
   ENDIF()
 
+  # The configuration tool, with what it shares with the MFC one
   IF(WITH_QT5)
+    ADD_SUBDIRECTORY(client_config_common)
     ADD_SUBDIRECTORY(client_config_qt)
   ENDIF()
 
