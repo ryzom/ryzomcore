@@ -65,8 +65,10 @@ class CToolJob;
  * - Export Scene and Export Scene and Lightmaps run the export tools on the file into a folder the user chooses
  *   (remembered per project), in the background: the progress and Cancel in the status bar, the result in a window
  *   of its own at the end.
- * One job runs at a time. The window stays usable meanwhile; a scene opened or saved meanwhile does not change what
- * the export reads (a .max file is read through a copy, a model once by mesh_export).
+ * One job runs at a time. The window stays usable meanwhile, and a save never changes what a job reads: a .max file is
+ * read through a copy taken at the start (saving it stays possible; a Save As asks at the end about what came after the
+ * copy), a model where it is (mesh_export finds its sidecar and its buffers beside it), so saving that model waits until
+ * its export ends (holdsSave, the controller's save hold).
  */
 class CSceneFileCommands : public QObject
 {
@@ -122,6 +124,9 @@ public:
 	/// tools read them: reload first), when names of its parts cannot name their files, for a model whose nodes give
 	/// no shape, and with lightmaps for a model without a lightmap setup.
 	bool canExport(bool lightmaps, QString &reason) const;
+	/// Whether a save of the file waits for the job, with the reason: while an export reads a model where it is (not a
+	/// .max file, which it reads through a copy).
+	bool holdsSave(const QString &path, QString &reason) const;
 	/// What an export of the scene would run.
 	bool exportPlan(bool lightmaps, NLMTLDOC::SExportContent &content, NLMTLDOC::SExportPlan &plan, QString &error) const;
 	/// Starts the export into folder (absolute, existing): refused with unsaved edits (save first) and as canExport.

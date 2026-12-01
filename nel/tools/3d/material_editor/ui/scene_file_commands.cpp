@@ -170,6 +170,8 @@ CSceneFileCommands::CSceneFileCommands(CMainWindow *window, CEditorSettings *set
 
 CSceneFileCommands::~CSceneFileCommands()
 {
+	if (m_Controller)
+		m_Controller->setSaveHold(CSessionController::TSaveHold());
 	// a job that runs when the window goes is cancelled: its staging folder goes with it
 	delete m_Job;
 	m_Job = nullptr;
@@ -183,10 +185,15 @@ QList<QAction *> CSceneFileCommands::menuActions() const
 void CSceneFileCommands::setController(CSessionController *controller)
 {
 	if (m_Controller)
+	{
 		m_Controller->disconnect(this);
+		m_Controller->setSaveHold(CSessionController::TSaveHold());
+	}
 	m_Controller = controller;
 	if (controller)
 	{
+		// an export reads a model where it is: saving it waits until the export ends
+		controller->setSaveHold([this](const QString &path, QString &reason) { return holdsSave(path, reason); });
 		connect(controller, &CSessionController::sceneChanged, this, &CSceneFileCommands::watchDocument);
 		connect(controller, &CSessionController::sceneChanged, this, &CSceneFileCommands::updateActions);
 		connect(controller, &CSessionController::sceneChanged, this, &CSceneFileCommands::onSceneChanged);
@@ -301,6 +308,8 @@ bool CSceneFileCommands::canSaveNelData(bool inFile, QString &reason) const
 		reason = "A Save As glTF runs: wait for it to end, or cancel it.";
 		return false;
 	}
+	if (holdsSave(a->path(), reason))
+		return false;
 	const IEditorDocument::SStorageState state = a->storageState();
 	CDocument *d = document();
 	if (!state.Shown)
@@ -323,6 +332,18 @@ bool CSceneFileCommands::canSaveNelData(bool inFile, QString &reason) const
 		return false;
 	}
 	return a->canSave(reason);
+}
+
+bool CSceneFileCommands::holdsSave(const QString &path, QString &reason) const
+{
+	// a .max file is read through a copy taken at the start; a model, where it is (mesh_export finds its sidecar and its
+	// buffers beside it), so a save of it waits
+	if (!running() || m_JobKind != JobExport || m_Plan.Snapshot || !CProject::samePath(path, m_Source))
+		return false;
+	reason = QString("The export reads %1 and its sidecar where they are: saving waits until the export ends (or cancel it), so that the export reads "
+	                 "one version of them.")
+	             .arg(nameOf(path));
+	return true;
 }
 
 bool CSceneFileCommands::canExport(bool lightmaps, QString &reason) const
@@ -861,6 +882,8 @@ bool CSceneFileCommands::startExport(const QString &given, bool lightmaps, bool 
 	m_CancelButton->setToolTip("Stop the export: nothing of it is written");
 	m_Progress->show();
 	updateActions();
+	if (m_Controller)
+		m_Controller->refreshSaveState();
 	emit jobStarted();
 	return true;
 }
@@ -935,6 +958,8 @@ void CSceneFileCommands::onJobFinished()
 			showResult();
 	}
 	updateActions();
+	if (m_Controller)
+		m_Controller->refreshSaveState();
 	emit jobFinished();
 }
 

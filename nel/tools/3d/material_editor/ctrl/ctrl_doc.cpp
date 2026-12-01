@@ -646,7 +646,8 @@ void registerDocMethods(CEditorCtrl &ctrl)
 	    "written and read back, the files the backend wrote or removed in the answer (files) with the place of the NeL data (storage) where a choice applies. "
 	    "The answer (or the details of a refusal) has the notes of the save, as the Material panel lists them: what it kept as it was and why, what it could not keep in "
 	    "step, where the NeL data moved. Refused with the reason when the model cannot be saved, when its file changed on disk since the load (then "
-	    "doc.resolve_disk_change), and for a .max file while another model loads in the background (save again when it has opened). Privileged: it writes the model "
+	    "doc.resolve_disk_change), for a .max file while another model loads in the background (save again when it has opened), and for a model while its export "
+	    "reads it where it is (save again when it has ended). Privileged: it writes the model "
 	    "files.",
 	    documentArgs(), MethodPrivileged, [c](CCtrlCall &call) { methodSave(*c, call); });
 	addMethod(ctrl, "doc.revert", "Loads a model again from disk as Revert does, dropping its edits and its undo history: in the background as an open (the probe child, then a thread of "

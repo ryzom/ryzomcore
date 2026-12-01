@@ -1385,6 +1385,11 @@ void CSessionController::updateActions()
 		save->setEnabled(false);
 		save->setToolTip(QString("This scene cannot be saved: %1").arg(reason));
 	}
+	else if (saveHeld(m_Active->path(), reason))
+	{
+		save->setEnabled(false);
+		save->setToolTip(reason);
+	}
 	else
 	{
 		save->setEnabled(m_Active->isDirty());
@@ -1454,6 +1459,8 @@ bool CSessionController::saveDocument(IEditorDocument *document, QString &error)
 {
 	if (!document->isDirty())
 		return true;
+	if (saveHeld(document->path(), error))
+		return false;
 	if (!document->save(error))
 	{
 		if (document->isChangedOnDisk() && document == m_Active)
@@ -1538,6 +1545,8 @@ bool CSessionController::overwriteActive(QString &error)
 		error = "No scene is open.";
 		return false;
 	}
+	if (saveHeld(m_Active->path(), error))
+		return false;
 	if (!m_Active->overwrite(error))
 	{
 		error = QString("%1 was not saved: %2").arg(fileNameOf(m_Active->path()), error);

@@ -431,6 +431,49 @@ TEST_F(CFileCommandsTest, aSceneChangedOnDiskIsNotExportedNorSavedAsGltfUntilItI
 	    << commands()->exportAction()->statusTip().toStdString();
 }
 
+TEST_F(CFileCommandsTest, aModelIsNotSavedWhileItsExportReadsIt)
+{
+	m_Fixture.Project.writeGltfModel("props/quads.gltf");
+	ASSERT_TRUE(startWith("props/quads.gltf", false));
+	if (!QFileInfo(exportToolPath("mesh_export")).isFile())
+		GTEST_SKIP() << "mesh_export is not built beside the test";
+	CSceneFileCommands *c = commands();
+	CDocument *doc = m_Fixture.document();
+	const TNodeId id = editable(doc);
+	ASSERT_NE(NoNode, id);
+	const QString model = m_Fixture.Project.file("props/quads.gltf");
+	const QString sidecar = QString::fromStdString(sidecarPathOf(model.toStdString()));
+	const auto bytes = [](const QString &path) {
+		QFile f(path);
+		return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+	};
+	const QByteArray modelBefore = bytes(model);
+	m_Folder = m_Fixture.Project.scratch().filePath("out_held");
+	QDir().mkpath(m_Folder);
+	QString error;
+	ASSERT_TRUE(c->startExport(m_Folder, false, false, error)) << error.toStdString();
+	ASSERT_TRUE(c->running());
+	// an edit and a save while mesh_export reads the model and its sidecar where they are: the save waits, with the reason
+	ASSERT_TRUE(doc->setParam(id, CParamKey(P_bUnlighted), CParamValue::fromBool(true)));
+	ASSERT_TRUE(doc->isDirty());
+	QAction *save = m_Fixture.window()->saveAction();
+	EXPECT_FALSE(save->isEnabled());
+	EXPECT_NE(-1, save->toolTip().indexOf("saving waits until the export ends")) << save->toolTip().toStdString();
+	EXPECT_FALSE(m_Fixture.controller()->saveActive(error));
+	EXPECT_NE(-1, error.indexOf("The export reads quads.gltf and its sidecar where they are")) << error.toStdString();
+	EXPECT_FALSE(c->nelDataFileAction()->isEnabled());
+	EXPECT_NE(-1, c->nelDataFileAction()->statusTip().indexOf("saving waits until the export ends")) << c->nelDataFileAction()->statusTip().toStdString();
+	EXPECT_TRUE(doc->isDirty());
+	EXPECT_TRUE(bytes(model) == modelBefore);
+	EXPECT_FALSE(QFileInfo::exists(sidecar));
+	// the export ended: the save goes
+	ASSERT_TRUE(waitJob());
+	EXPECT_EQ(0, c->job()->result().failedCount()) << c->resultText().toStdString();
+	EXPECT_TRUE(save->isEnabled()) << save->toolTip().toStdString();
+	ASSERT_TRUE(m_Fixture.controller()->saveActive(error)) << error.toStdString();
+	EXPECT_FALSE(doc->isDirty());
+}
+
 TEST_F(CFileCommandsTest, editsMadeWhileAMaxFileIsConvertedAreSaidToBeLeftOutOfTheGltf)
 {
 	if (corpusGraphics().isEmpty())
