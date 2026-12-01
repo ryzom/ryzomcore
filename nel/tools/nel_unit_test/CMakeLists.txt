@@ -54,11 +54,18 @@ if (WITH_3D)
             ut_3d_mesh_scene.test.cpp
             ut_3d_point_light.test.cpp
             ut_3d_scene_animate.test.cpp
+            ut_3d_skeleton_shape.test.cpp
             ut_3d_skyline_packer.test.cpp
+            ut_pipeline_scratch.h
     )
     target_link_libraries(nel_3d_test
             PRIVATE
             NeL::3d
+    )
+    # The shape bank tests read their files from here
+    target_compile_definitions(nel_3d_test
+            PRIVATE
+            NEL_UNIT_SCRATCH="${CMAKE_CURRENT_BINARY_DIR}/nel_3d_test_scratch/"
     )
 
     # The 3D drivers on the graphics card of the machine: a driver this build does not have is skipped, a driver it

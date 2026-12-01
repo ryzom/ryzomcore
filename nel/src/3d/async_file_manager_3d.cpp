@@ -242,8 +242,21 @@ void CAsyncFileManager3D::CMeshLoad::run()
 		CIFile meshfile;
 		meshfile.setAsyncLoading (true);
 		meshfile.setCacheFileOnOpen (true);
-		meshfile.open (CPath::lookup(MeshName));
-		meshfile.serial (mesh);
+		const string path = CPath::lookup(MeshName);
+		meshfile.open(path);
+		// A file its shape refuses (damaged, or not written by the build of NeL) is not loaded, as one that is not
+		// found, rather than ending the program from this thread
+		try
+		{
+			meshfile.serial(mesh);
+		}
+		catch (const EStream &e)
+		{
+			nlwarning("ASSET ERROR: the shape file '%s' does not read and is not loaded: %s", path.c_str(), e.what());
+			*_ppShp = (IShape *)-1;
+			delete this;
+			return;
+		}
 		meshfile.close ();
 
 		// Is the pointer is invalid return -1

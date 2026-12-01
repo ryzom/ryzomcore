@@ -476,9 +476,19 @@ void CShapeBank::load (const string &shapeNameNotLwr)
 
 		CShapeStream mesh;
 		CIFile meshfile;
-		if (meshfile.open(CPath::lookup(shapeName, false)))
+		const string path = CPath::lookup(shapeName, false);
+		if (meshfile.open(path))
 		{
-			meshfile.serial( mesh );
+			// A file its shape refuses (damaged, or not written by the build of NeL) is not loaded, as one that cannot
+			// be opened, rather than ending the program
+			try
+			{
+				meshfile.serial(mesh);
+			}
+			catch (const EStream &e)
+			{
+				nlwarning("ASSET ERROR: the shape file '%s' does not read and is not loaded: %s", path.c_str(), e.what());
+			}
 			meshfile.close();
 		}
 		else
