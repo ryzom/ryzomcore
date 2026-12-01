@@ -244,13 +244,16 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 		if (lmc)
 			lmc->CurrentCoarse = haveCoarse;
 
-		const uint unreadBefore = stats.Build.SkipReasons["unread-material"] + stats.Build.SkipReasons["ambiguous-lod-name"];
+		const uint unreadBefore = stats.Build.SkipReasons["unread-material"] + stats.Build.SkipReasons["ambiguous-lod-name"]
+		    + stats.Build.SkipReasons["mrm-numbers"];
 		NL3D::IShape *shape = MAXSHAPE::buildNodeShape(node, tmCache, nodes, buildOptions, stats.Build, ssc, lmc, lmOnly, nullptr);
 		if (!shape)
 		{
-			// a material of a LOD of the node is not read, or its LOD list names a name several nodes have (the build
-			// said which): an error of the run, as above
-			if (stats.Build.SkipReasons["unread-material"] + stats.Build.SkipReasons["ambiguous-lod-name"] != unreadBefore && !lmOnly)
+			// a material of a LOD of the node is not read, its LOD list names a name several nodes have, or the
+			// numbers of an MRM are not ones the builder takes (the build said which): an error of the run, as above
+			if (stats.Build.SkipReasons["unread-material"] + stats.Build.SkipReasons["ambiguous-lod-name"] + stats.Build.SkipReasons["mrm-numbers"]
+			        != unreadBefore
+			    && !lmOnly)
 				ret = 1;
 			continue;
 		}

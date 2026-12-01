@@ -460,6 +460,40 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 	// the parent/slave carries Physique (hasPhysique covers the parent; slaves re-detect).
 	uint lodCount = (uint)getScriptAppDataInt(n, NEL3D_APPDATA_LOD_NAME_COUNT, 0);
 
+	// The numbers of an MRM the builder does not take (it ends the program on them): no shape, with the node and
+	// the numbers said. Asked of the node and of each of its LOD nodes that gives an MRM, before anything of the
+	// node is collected.
+	{
+		std::vector<CNodeImpl *> mrmNodes;
+		if (getScriptAppDataInt(n, NEL3D_APPDATA_LOD_MRM, 0) != 0 && (lodCount > 0 ? !isCoarseMeshSlot(n) : !options.NoMrm))
+			mrmNodes.push_back(n);
+		for (uint i = 0; i < lodCount && i < 10; ++i)
+		{
+			std::map<std::string, INode *>::const_iterator it = nodes.NodesByName.find(NLMISC::toLowerAscii(getScriptAppDataStr(n, NEL3D_APPDATA_LOD_NAME + i, "")));
+			CNodeImpl *sn = it != nodes.NodesByName.end() ? dynamic_cast<CNodeImpl *>(it->second) : NULL;
+			if (sn && getScriptAppDataInt(sn, NEL3D_APPDATA_LOD_MRM, 0) != 0 && !isCoarseMeshSlot(sn))
+				mrmNodes.push_back(sn);
+		}
+		for (size_t i = 0; i < mrmNodes.size(); ++i)
+		{
+			NL3D::CMRMParameters parameters;
+			buildMRMParameters(mrmNodes[i], parameters);
+			const std::string problem = NLGLTF::mrmParametersProblem(parameters);
+			if (problem.empty())
+				continue;
+			if (!lmOnly)
+			{
+				if (mrmNodes[i] == n)
+					fprintf(stderr, "ERROR: node '%s': its shape is not built: %s\n", name.c_str(), problem.c_str());
+				else
+					fprintf(stderr, "ERROR: node '%s': its shape is not built: its LOD '%s': %s\n", name.c_str(), nodeName(*mrmNodes[i]).c_str(),
+					    problem.c_str());
+			}
+			stats.skip("mrm-numbers");
+			return nullptr;
+		}
+	}
+
 	// Interface meshes (border normal welding against another .max via INTERFACE_FILE appdata)
 	// are applied post-build per mesh below (IFACEBUILD::applyInterfaceToMeshBuild — the
 	// headless replication of the reference's export_mesh_interface.cpp).

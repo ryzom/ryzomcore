@@ -52,6 +52,12 @@ namespace NLGLTF {
 NL3D::IMeshGeom *buildMeshGeom(NL3D::CMesh::CMeshBuild &mb, uint numMaxMaterial,
                                bool wantMrm, const NL3D::CMRMParameters &params);
 
+/// Why the MRM builder does not take these numbers, in words with the values; empty when it takes them. The
+/// builder ends the program on a finest distance below 0, a middle distance that is not above the finest, a
+/// coarsest that is not above the middle, and a count of steps or a divisor below 1: a caller asks here first, and
+/// builds no shape of a node with such numbers.
+std::string mrmParametersProblem(const NL3D::CMRMParameters &params);
+
 /// The flags IsOpaque and IsTransparent of a slot of a multi-LOD shape (CMeshMultiLodBuild::CBuildSlot), from the
 /// materials its mesh is built against, \a count materials of the base mesh from \a first: transparent when one of
 /// them blends, opaque when one does not, as the reference exporter plugin sets them. The instance of a multi-LOD

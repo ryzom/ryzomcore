@@ -27,6 +27,7 @@
 #include <nel/misc/types_nl.h>
 #include "mesh_shape_build.h"
 
+#include <nel/misc/common.h>
 #include <nel/3d/mesh_mrm.h>
 #include <nel/3d/mesh_multi_lod.h>
 #include <nel/3d/mesh_mrm_skinned.h>
@@ -35,6 +36,18 @@
 using namespace NL3D;
 
 namespace NLGLTF {
+
+std::string mrmParametersProblem(const CMRMParameters &params)
+{
+	if (!(params.DistanceFinest >= 0) || !(params.DistanceMiddle > params.DistanceFinest) || !(params.DistanceCoarsest > params.DistanceMiddle))
+		return NLMISC::toString("the distances of its MRM are not in order (finest %g, middle %g, coarsest %g): the finest is 0 or more, the "
+		                        "middle is above the finest and the coarsest is above the middle",
+		    params.DistanceFinest, params.DistanceMiddle, params.DistanceCoarsest);
+	// (a negative number of the file reads as a very large one here)
+	if ((sint32)params.NLods < 1 || (sint32)params.Divisor < 1)
+		return NLMISC::toString("the steps count (%d) and the divisor (%d) of its MRM are 1 or more", (sint32)params.NLods, (sint32)params.Divisor);
+	return std::string();
+}
 
 IMeshGeom *buildMeshGeom(CMesh::CMeshBuild &mb, uint numMaxMaterial,
                          bool wantMrm, const CMRMParameters &params)

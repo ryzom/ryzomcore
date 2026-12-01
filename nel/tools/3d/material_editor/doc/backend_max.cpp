@@ -713,6 +713,9 @@ QString skipWords(const std::string &reason)
 		return "no shape is built for a node of its kind";
 	if (reason == "ambiguous-lod-name")
 		return "its LOD list names a node by a name several nodes have";
+	if (reason == "mrm-numbers")
+		return "the MRM distances, steps count or divisor of the node or of one of its LODs are not ones an MRM can be built with (the finest "
+		       "distance is 0 or more, the middle one above it, the coarsest above the middle; steps and divisor are 1 or more)";
 	return fromUtf8(reason);
 }
 

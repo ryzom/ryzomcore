@@ -345,7 +345,9 @@ def main():
 		if not wrong and not missing and test_fails == ref_fails:
 			outcome = 'same'
 			note = ('the outputs change' if changed else 'no output depends on it here') + ('; both exports fail on it' if ref_fails else '')
-		elif test_fails and named and not wrong:
+		elif test_code != 0 and named and not wrong:
+			# (also where the export of the unedited glTF fails already, for a reason of its own: a preset whose
+			# numbers the builder does not take)
 			shapes = [k for k in missing if k.split('/')[0] in SHAPE_KINDS]
 			outcome = 'refused' if shapes else 'partly'
 			note = 'not written: %s%s' % (', '.join(missing[:4]), '' if changed else '; no output depends on it here')

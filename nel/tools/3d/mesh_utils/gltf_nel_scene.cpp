@@ -717,7 +717,16 @@ IMeshGeom *buildGeomForSlot(const SGltfDoc &doc, const CJsonValue &slotExtras,
 	bool wantMrm = slotExtras.getBool("nel_lod_mrm", false);
 	CMRMParameters parameters;
 	if (wantMrm)
+	{
 		mrmParamsFromExtras(slotExtras, fileCarriesProps(doc), parameters);
+		// (numbers the builder would end the program on: no shape, as the build of the .max file)
+		const std::string problem = mrmParametersProblem(parameters);
+		if (!problem.empty())
+		{
+			if (err) *err = problem;
+			return NULL;
+		}
+	}
 	return buildMeshGeom(mb, numMaxMaterial, wantMrm, parameters);
 }
 
@@ -988,6 +997,25 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 					childNode[(size_t)child] = true;
 			}
 		}
+		// The nodes with LightMap materials: a receiver of the lightmap scene, each, once it gives a shape. A file
+		// that has such nodes and no lightmap scene is one where none of them gave a shape at the conversion (or
+		// that was converted without lighting): a change of a property this build reads from the node may make one
+		// build that did not (the numbers of an MRM the builder did not take), the node itself or the multi-LOD
+		// shape it is a level of, and the scene of the .max file then has a receiver.
+		uint lightmapNodes = 0;
+		for (size_t ni = 0; carriesProps && nodes && ni < nodes->size(); ++ni)
+		{
+			const CJsonValue *nodeExtras = nodes->at(ni)->get("extras");
+			lightmapNodes += nodeExtras && nodeExtras->getBool("nel_lightmap", false) ? 1 : 0;
+		}
+		// The zones of a ligo brick (zoneligos/<name>.ligozone): the brick flow of the zone process takes the patch of
+		// the file whether it is flagged not to export or not
+		bool brickZones = false;
+		{
+			const CJsonValue *zones = assetExtras ? assetExtras->get("nel_zones") : NULL;
+			for (size_t i = 0; zones && zones->isArray() && i < zones->size(); ++i)
+				brickZones = brickZones || zones->at(i)->getString("name", "").compare(0, 10, "zoneligos/") == 0;
+		}
 		for (size_t k = 0; carriesProps && k < sizeof(kept) / sizeof(kept[0]); ++k)
 		{
 			// (an output the caller does not ask for is not missed)
@@ -997,16 +1025,25 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 			const bool has = assetExtras->get(kept[k].Key) != NULL;
 			uint changes = 0;
 			std::string first;
+			bool firstByBuild = false;
 			for (size_t ni = 0; nodes && ni < nodes->size(); ++ni)
 			{
 				for (size_t c = 0; c < changedOfNode[ni].size(); ++c)
 				{
-					if (!(NLSCENEPROPS::nodePropKeptOutputs(changedOfNode[ni][c]) & kept[k].Kind))
-						continue;
-					if (!has && !mayGiveKeptOutput(nodes->at(ni)->get("extras"), !childNode[ni], changedOfNode[ni][c], kept[k].Kind))
+					const NLSCENEPROPS::TNodeProp prop = changedOfNode[ni][c];
+					bool counts = (NLSCENEPROPS::nodePropKeptOutputs(prop) & kept[k].Kind) != 0
+					    && (has || mayGiveKeptOutput(nodes->at(ni)->get("extras"), !childNode[ni], prop, kept[k].Kind));
+					if (counts && has && kept[k].Kind == NLSCENEPROPS::KeptZones && prop == NLSCENEPROPS::DontExport && brickZones)
+						counts = false;
+					const bool byBuild = !counts && !has && kept[k].Kind == NLSCENEPROPS::KeptLightmapScene && lightmapNodes
+					    && NLSCENEPROPS::nodePropBuiltFromGltf(prop);
+					if (!counts && !byBuild)
 						continue;
 					if (!changes)
-						first = changedPropText(*nodes->at(ni), changedOfNode[ni][c]);
+					{
+						first = changedPropText(*nodes->at(ni), prop);
+						firstByBuild = byBuild;
+					}
 					++changes;
 				}
 			}
@@ -1018,6 +1055,12 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 				fprintf(stderr, "ERROR: %s: %s: not written. That data of this file was made from the .max file when it was converted, and %s%s. "
 				                "A build from the glTF does not make it from the nodes yet: set the property in the .max file and convert it again\n",
 				    settings.SourceFilePath.c_str(), kept[k].What, first.c_str(), more.c_str());
+			else if (firstByBuild)
+				fprintf(stderr, "ERROR: %s: %s: this file holds none: none of its %u nodes with LightMap materials was a receiver of lightmaps "
+				                "when the file was converted. And %s%s, which the build reads from the node: a shape that is built now where none "
+				                "was then takes lightmaps, and a build from the glTF does not make the lightmap scene from the nodes yet: set the "
+				                "property in the .max file and convert it again\n",
+				    settings.SourceFilePath.c_str(), kept[k].What, lightmapNodes, first.c_str(), more.c_str());
 			else
 				fprintf(stderr, "ERROR: %s: %s: this file holds none, and %s%s, which sets the node up for that data. Whether the scene then has "
 				                "some is for the build of that data to tell, and a build from the glTF does not make it from the nodes yet: set the "
@@ -1530,6 +1573,9 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 				const CMeshBase::TCameraCollisionGenerate lod0CollisionMeshGeneration = base.CollisionMeshGeneration;
 				uint numMaterials = (uint)base.Materials.size();
 				bool slotFail = false;
+				// (MRM numbers of a slot that the builder does not take: an error of the values, said of the node that
+				// holds them as the build of the .max file says it, and no file to write again)
+				std::string mrmProblem;
 				for (size_t s = 0; s < slots.size(); ++s)
 				{
 					const CJsonValue *sx = slots[s].first->get("extras");
@@ -1569,6 +1615,19 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 						slot.Flags |= CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::CoarseMesh;
 					// the render passes of the slot, from the materials of its node as the direct route sets them
 					slot.Flags |= NLGLTF::lodSlotOpacityFlags(base.Materials, firstMaterial, slotMaterials);
+					if (sx->getBool("nel_lod_mrm", false))
+					{
+						CMRMParameters slotParameters;
+						mrmParamsFromExtras(*sx, carriesProps, slotParameters);
+						mrmProblem = mrmParametersProblem(slotParameters);
+						if (!mrmProblem.empty())
+						{
+							if (slots[s].first != node)
+								mrmProblem = "its LOD '" + printableName(slots[s].first->getString("name", "")) + "': " + mrmProblem;
+							slotFail = true;
+							break;
+						}
+					}
 					slot.MeshGeom = buildGeomForSlot(doc, *sx, *slots[s].second, numMaterials, firstMaterial, &err);
 					if (!slot.MeshGeom)
 					{
@@ -1581,7 +1640,14 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 				{
 					for (size_t s = 0; s < mlBuild.LodMeshes.size(); ++s)
 						delete mlBuild.LodMeshes[s].MeshGeom;
-					nodeNotBuilt(settings, stats, ret, "mesh-build", name, err);
+					if (!mrmProblem.empty())
+					{
+						stats.skip("mrm-numbers");
+						fprintf(stderr, "ERROR: node '%s': its shape is not built: %s\n", printableName(name).c_str(), mrmProblem.c_str());
+						ret = EXIT_FAILURE;
+					}
+					else
+						nodeNotBuilt(settings, stats, ret, "mesh-build", name, err);
 					continue;
 				}
 				base.DefaultScale = lod0Scale;
@@ -1642,7 +1708,20 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 			{
 				CMRMParameters parameters;
 				if (wantMrm)
+				{
 					mrmParamsFromExtras(*extras, carriesProps, parameters);
+					// (numbers the builder would end the program on: no shape, as the build of the .max file)
+					const std::string problem = mrmParametersProblem(parameters);
+					if (!problem.empty())
+					{
+						for (size_t k = 0; k < bsList.size(); ++k)
+							delete bsList[k];
+						stats.skip("mrm-numbers");
+						fprintf(stderr, "ERROR: node '%s': its shape is not built: %s\n", printableName(name).c_str(), problem.c_str());
+						ret = EXIT_FAILURE;
+						continue;
+					}
+				}
 				std::string skipReason;
 				meshBase = buildMeshShape(bbm, mb, bsList, wantMrm, parameters, materialRemap,
 				                          &skipReason);
