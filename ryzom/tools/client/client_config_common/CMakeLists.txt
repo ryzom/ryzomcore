@@ -31,8 +31,7 @@ TARGET_LINK_LIBRARIES(ryzom_client_config_common
 )
 
 IF(WIN32)
-  # the OpenGL information comes from a context of its own
-  TARGET_LINK_LIBRARIES(ryzom_client_config_common PRIVATE opengl32 gdi32 user32)
+  TARGET_LINK_LIBRARIES(ryzom_client_config_common PRIVATE user32)
 ENDIF()
 
 IF(WITH_RYZOM_STEAM)

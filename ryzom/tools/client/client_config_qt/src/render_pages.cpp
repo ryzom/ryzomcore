@@ -36,7 +36,9 @@ const char *s_PageNames[CLIENT_CONFIG::PageCount] = {
 	"sound",
 	"system_info",
 	"opengl_info",
-	"direct3d_info"
+	"opengl3_info",
+	"direct3d_info",
+	"opengles3_info"
 };
 
 /// Lays the widget out as showing it would, without showing it

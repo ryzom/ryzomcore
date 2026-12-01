@@ -17,6 +17,7 @@
 #include <gtest/gtest.h>
 
 #include "client_config_common/driver_probe.h"
+#include "client_config_common/pages.h"
 
 #include "nel/misc/common.h"
 #include "nel/misc/time_nl.h"
@@ -96,6 +97,25 @@ TEST(DriverProbe, ArgumentOfTheProbe)
 	std::vector<std::string> program;
 	program.push_back("--probe-driver=OpenGL");
 	EXPECT_FALSE(findDriverProbeArg(program, driver));
+}
+
+TEST(DriverProbe, PagesOfTheDrivers)
+{
+	EXPECT_EQ(getDriverPage(Driver3DAuto), PageNone);
+	EXPECT_EQ(getDriverPage(Driver3DOther), PageNone);
+	EXPECT_EQ(getDriverPage(Driver3DOpenGL), PageOpenGLInfo);
+	EXPECT_EQ(getDriverPage(Driver3DOpenGL3), PageOpenGL3Info);
+	EXPECT_EQ(getDriverPage(Driver3DDirect3D), PageDirect3DInfo);
+	EXPECT_EQ(getDriverPage(Driver3DOpenGLES3), PageOpenGLES3Info);
+	for (sint i = 0; i < PageCount; ++i)
+	{
+		EXPECT_EQ(Pages[i].Id, (TPage)i);
+		if (Pages[i].Driver != Driver3DOther)
+		{
+			EXPECT_EQ(Pages[i].Parent, PageSystemInfo);
+			EXPECT_EQ(getDriverPage(Pages[i].Driver), Pages[i].Id);
+		}
+	}
 }
 
 TEST(DriverProbe, DriverThatStarts)

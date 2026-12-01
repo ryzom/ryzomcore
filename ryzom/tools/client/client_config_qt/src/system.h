@@ -21,11 +21,13 @@
 #define SYSTEM_H
 
 #include "client_config_common/cfg_file.h"
+#include "client_config_common/driver_probe.h"
 #include "client_config_common/hardware.h"
 #include "client_config_common/startup.h"
 
 /**
- @brief Singleton class that holds what the tool works on: how it was started, the configuration, the hardware
+ @brief Singleton class that holds what the tool works on: how it was started, the configuration, the hardware,
+        the probes of the 3D drivers
  @details All of it is the library the Qt tool and the MFC tool share (client_config_common).
 */
 class CSystem
@@ -40,13 +42,7 @@ public:
 	CLIENT_CONFIG::CStartup Startup;
 	CLIENT_CONFIG::CCfgFile Config;
 	CLIENT_CONFIG::CHardware Hardware;
-
-	/**
-	 @brief Looks at the computer (CHardware::detect)
-	 @details Where the library does not read the OpenGL information itself (outside Windows), it is the one of
-	          an OpenGL context of Qt.
-	*/
-	void detectHardware();
+	CLIENT_CONFIG::CDriverProbes Probes;
 
 private:
 	CSystem();

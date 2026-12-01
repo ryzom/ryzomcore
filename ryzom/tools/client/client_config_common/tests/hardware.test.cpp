@@ -174,22 +174,4 @@ TEST(Hardware, WithoutDrivers)
 	EXPECT_FALSE(hardware.isSoundDriverInstalled(SoundDriverOther));
 }
 
-TEST(Hardware, OpenGLExtensionsAreSorted)
-{
-	CHardware hardware;
-	std::vector<std::string> extensions;
-	extensions.push_back("WGL_ARB_extensions_string");
-	extensions.push_back("GL_EXT_texture");
-	extensions.push_back("GL_ARB_multitexture");
-	extensions.push_back("GL_EXT_texture");
-	hardware.setOpenGLInfo("vendor", "renderer", "4.6", extensions);
-
-	const CHardware::COpenGLInfo &info = hardware.getOpenGLInfo();
-	EXPECT_EQ(info.Vendor, "vendor");
-	ASSERT_EQ(info.Extensions.size(), 3u);
-	EXPECT_EQ(info.Extensions[0], "GL_ARB_multitexture");
-	EXPECT_EQ(info.Extensions[1], "GL_EXT_texture");
-	EXPECT_EQ(info.Extensions[2], "WGL_ARB_extensions_string");
-}
-
 /* end of file */

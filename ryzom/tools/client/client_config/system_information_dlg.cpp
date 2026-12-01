@@ -28,9 +28,16 @@
 
 namespace {
 
-const int s_RowCount = 5;
-const int s_Labels[s_RowCount] = { IDC_SYS_INFO_OS_TEXT, IDC_SYS_INFO_CPU_TEXT, IDC_SYS_INFO_PHY_MEM_TEXT, IDC_SYS_INFO_VIDEO_TEXT, IDC_SYS_INFO_VIDEO_DRIVER_TEXT };
-const int s_Values[s_RowCount] = { IDC_SYS_INFO_OS, IDC_SYS_INFO_CPU, IDC_SYS_INFO_PHY_MEM, IDC_SYS_INFO_VIDEO, IDC_SYS_INFO_VIDEO_DRIVER };
+/// What the computer is, and the 3D driver the game takes for Auto
+const int s_RowCount = 6;
+const int s_Labels[s_RowCount] = { IDC_SYS_INFO_OS_TEXT, IDC_SYS_INFO_CPU_TEXT, IDC_SYS_INFO_PHY_MEM_TEXT, IDC_SYS_INFO_VIDEO_TEXT, IDC_SYS_INFO_VIDEO_DRIVER_TEXT, IDC_SYS_INFO_AUTO_TEXT };
+const int s_Values[s_RowCount] = { IDC_SYS_INFO_OS, IDC_SYS_INFO_CPU, IDC_SYS_INFO_PHY_MEM, IDC_SYS_INFO_VIDEO, IDC_SYS_INFO_VIDEO_DRIVER, IDC_SYS_INFO_AUTO };
+
+/// Whether each 3D driver starts on this computer: a row for each driver that is installed
+const int s_DriverCount = 4;
+const CLIENT_CONFIG::TDriver3D s_Drivers[s_DriverCount] = { CLIENT_CONFIG::Driver3DOpenGL, CLIENT_CONFIG::Driver3DOpenGL3, CLIENT_CONFIG::Driver3DDirect3D, CLIENT_CONFIG::Driver3DOpenGLES3 };
+const int s_DriverLabels[s_DriverCount] = { IDC_SYS_INFO_OPENGL_TEXT, IDC_SYS_INFO_OPENGL3_TEXT, IDC_SYS_INFO_DIRECT3D_TEXT, IDC_SYS_INFO_OPENGLES3_TEXT };
+const int s_DriverValues[s_DriverCount] = { IDC_SYS_INFO_OPENGL, IDC_SYS_INFO_OPENGL3, IDC_SYS_INFO_DIRECT3D, IDC_SYS_INFO_OPENGLES3 };
 
 } /* anonymous namespace */
 
@@ -62,15 +69,38 @@ BOOL CSystemInformationDlg::OnInitDialog()
 {
 	CBaseDialog::OnInitDialog();
 
-	const CLIENT_CONFIG::CHardware::CSystemInfo &info = theApp.getSystem().Hardware.getSystemInfo();
+	const CLIENT_CONFIG::CHardware &hardware = theApp.getSystem().Hardware;
+	const CLIENT_CONFIG::CHardware::CSystemInfo &info = hardware.getSystemInfo();
 	setText(IDC_SYS_INFO_OS, info.OS);
 	setText(IDC_SYS_INFO_CPU, info.CPU);
 	setText(IDC_SYS_INFO_PHY_MEM, info.PhysicalMemory);
 	setText(IDC_SYS_INFO_VIDEO, info.VideoDevice);
 	setText(IDC_SYS_INFO_VIDEO_DRIVER, info.VideoDriverVersion);
 
+	// a driver that is not installed has no row
+	for (int i = 0; i < s_DriverCount; ++i)
+	{
+		int show = hardware.isDriver3DInstalled(s_Drivers[i]) ? SW_SHOWNA : SW_HIDE;
+		GetDlgItem(s_DriverLabels[i])->ShowWindow(show);
+		GetDlgItem(s_DriverValues[i])->ShowWindow(show);
+	}
+
 	return TRUE; // return TRUE unless you set the focus to a control
 	             // EXCEPTION: OCX Property Pages should return FALSE
+}
+
+// ***************************************************************************
+
+void CSystemInformationDlg::retranslateTexts()
+{
+	const CSystem &system = theApp.getSystem();
+
+	// the driver the game takes for Auto; no driver when none is installed
+	CLIENT_CONFIG::TDriver3D autoDriver = system.Hardware.getAutoDriver3D();
+	setText(IDC_SYS_INFO_AUTO, autoDriver == CLIENT_CONFIG::Driver3DAuto ? std::string() : CLIENT_CONFIG::getDriver3DText(autoDriver));
+
+	for (int i = 0; i < s_DriverCount; ++i)
+		setText(s_DriverValues[i], CLIENT_CONFIG::getDriverStateText(system.Probes.getResult(s_Drivers[i])));
 }
 
 // ***************************************************************************
@@ -83,7 +113,26 @@ void CSystemInformationDlg::layout()
 	const int y = FORM::PageMargin;
 	const int width = FORM::PageWidth - 2 * FORM::PageMargin;
 	form.place(GetDlgItem(IDC_SYS_INFO_GROUP), x, y, width, FORM::PageHeight - 2 * FORM::PageMargin);
-	layoutInfoRows(form, s_Labels, s_Values, s_RowCount, x + FORM::GroupLeft, y + FORM::GroupTop, width - FORM::GroupLeft - FORM::GroupRight);
+
+	// the rows that are shown
+	int labels[s_RowCount + s_DriverCount];
+	int values[s_RowCount + s_DriverCount];
+	int count = 0;
+	for (int i = 0; i < s_RowCount; ++i, ++count)
+	{
+		labels[count] = s_Labels[i];
+		values[count] = s_Values[i];
+	}
+	const CLIENT_CONFIG::CHardware &hardware = theApp.getSystem().Hardware;
+	for (int i = 0; i < s_DriverCount; ++i)
+	{
+		if (!hardware.isDriver3DInstalled(s_Drivers[i]))
+			continue;
+		labels[count] = s_DriverLabels[i];
+		values[count] = s_DriverValues[i];
+		++count;
+	}
+	layoutInfoRows(form, labels, values, count, x + FORM::GroupLeft, y + FORM::GroupTop, width - FORM::GroupLeft - FORM::GroupRight);
 }
 
 // ***************************************************************************

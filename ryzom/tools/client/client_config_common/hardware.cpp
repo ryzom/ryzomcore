@@ -33,14 +33,6 @@
 
 #include <algorithm>
 
-#ifdef NL_OS_WINDOWS
-#ifndef NL_COMP_MINGW
-#define NOMINMAX
-#endif
-#include <windows.h>
-#include <GL/gl.h>
-#endif
-
 using namespace NLMISC;
 
 namespace CLIENT_CONFIG {
@@ -54,97 +46,6 @@ const char *s_Driver3DTextKeys[Driver3DCount]    = { "uiConfigAuto", "uiConfigOp
 
 const char *s_SoundDriverConfigNames[SoundDriverCount] = { "Auto", "OpenAL", "XAudio2", "DirectSound", "FMod" };
 // clang-format on
-
-#ifdef NL_OS_WINDOWS
-
-/// The words of a list of extensions, added to the list
-void addExtensions(const char *text, std::vector<std::string> &extensions)
-{
-	if (text == nullptr)
-		return;
-	std::vector<std::string> words;
-	explode(std::string(text), std::string(" "), words, true);
-	extensions.insert(extensions.end(), words.begin(), words.end());
-}
-
-/// The OpenGL of the system, asked through a context on a window that is never shown
-void readOpenGLInfo(std::string &vendor, std::string &renderer, std::string &version, std::vector<std::string> &extensions)
-{
-	const wchar_t *className = L"RyzomConfigurationOpenGLInfo";
-	HINSTANCE instance = GetModuleHandleW(nullptr);
-
-	WNDCLASSW wc;
-	memset(&wc, 0, sizeof(wc));
-	wc.style = CS_OWNDC;
-	wc.lpfnWndProc = DefWindowProcW;
-	wc.hInstance = instance;
-	wc.lpszClassName = className;
-	if (!RegisterClassW(&wc))
-	{
-		nlwarning("OpenGL information: can't register the window class (%s)", formatErrorMessage(getLastError()).c_str());
-		return;
-	}
-
-	HWND window = CreateWindowW(className, L"", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, CW_USEDEFAULT, CW_USEDEFAULT, 100, 100, nullptr, nullptr, instance, nullptr);
-	HDC dc = window ? GetDC(window) : nullptr;
-	HGLRC context = nullptr;
-	if (dc)
-	{
-		int depth = GetDeviceCaps(dc, BITSPIXEL);
-		PIXELFORMATDESCRIPTOR pfd;
-		memset(&pfd, 0, sizeof(pfd));
-		pfd.nSize = sizeof(pfd);
-		pfd.nVersion = 1;
-		pfd.dwFlags = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER;
-		pfd.iPixelType = PFD_TYPE_RGBA;
-		pfd.cColorBits = (BYTE)depth;
-		if (depth <= 16)
-		{
-			pfd.cDepthBits = 16;
-		}
-		else
-		{
-			pfd.cDepthBits = 24;
-			pfd.cAlphaBits = 8;
-		}
-		pfd.iLayerType = PFD_MAIN_PLANE;
-		int pixelFormat = ChoosePixelFormat(dc, &pfd);
-		if (pixelFormat && SetPixelFormat(dc, pixelFormat, &pfd))
-			context = wglCreateContext(dc);
-	}
-
-	if (context && wglMakeCurrent(dc, context))
-	{
-		const char *text = (const char *)glGetString(GL_VENDOR);
-		if (text) vendor = text;
-		text = (const char *)glGetString(GL_RENDERER);
-		if (text) renderer = text;
-		text = (const char *)glGetString(GL_VERSION);
-		if (text) version = text;
-		addExtensions((const char *)glGetString(GL_EXTENSIONS), extensions);
-
-		typedef const char *(APIENTRY * TGetExtensionsStringARB)(HDC);
-		TGetExtensionsStringARB getExtensionsStringARB = (TGetExtensionsStringARB)wglGetProcAddress("wglGetExtensionsStringARB");
-		if (getExtensionsStringARB)
-			addExtensions(getExtensionsStringARB(dc), extensions);
-
-		wglMakeCurrent(nullptr, nullptr);
-	}
-	else
-	{
-		nlwarning("OpenGL information: can't create an OpenGL context (%s)", formatErrorMessage(getLastError()).c_str());
-	}
-
-	if (context)
-		wglDeleteContext(context);
-	if (dc)
-		ReleaseDC(window, dc);
-	if (window)
-		DestroyWindow(window);
-	UnregisterClassW(className, instance);
-}
-
-#endif // NL_OS_WINDOWS
 
 } /* anonymous namespace */
 
@@ -168,6 +69,12 @@ std::string getDriver3DText(TDriver3D driver)
 {
 	nlassert(driver >= 0 && driver < Driver3DCount);
 	return CI18N::get(s_Driver3DTextKeys[driver]);
+}
+
+const char *getDriver3DTextKey(TDriver3D driver)
+{
+	nlassert(driver >= 0 && driver < Driver3DCount);
+	return s_Driver3DTextKeys[driver];
 }
 
 const char *getSoundDriverConfigName(TSoundDriver driver)
@@ -268,12 +175,6 @@ void CHardware::detect()
 		nlwarning("No 3D driver of the game is installed beside the configuration tool");
 
 	detectSoundDrivers();
-
-#ifdef NL_OS_WINDOWS
-	std::vector<std::string> extensions;
-	readOpenGLInfo(m_OpenGLInfo.Vendor, m_OpenGLInfo.Renderer, m_OpenGLInfo.Version, extensions);
-	setOpenGLInfo(m_OpenGLInfo.Vendor, m_OpenGLInfo.Renderer, m_OpenGLInfo.Version, extensions);
-#endif
 }
 
 void CHardware::detectDriver3D(TDriver3D driverId)
@@ -319,22 +220,6 @@ void CHardware::detectDriver3D(TDriver3D driverId)
 		std::vector<NL3D::GfxMode> driverModes;
 		driver->getModes(driverModes);
 		buildVideoModes(driverModes, m_VideoModes[driverId]);
-
-		if (driverId == Driver3DDirect3D)
-		{
-			NL3D::IDriver::CAdapter adapter;
-			if (driver->getAdapter(0xffffffff, adapter))
-			{
-				m_Direct3DInfo.Available = true;
-				m_Direct3DInfo.Description = adapter.Description;
-				m_Direct3DInfo.Driver = adapter.Driver;
-				m_Direct3DInfo.DriverVersion = getVideoDriverVersionText(adapter.Description, (uint64)adapter.DriverVersion);
-			}
-			else
-			{
-				nlwarning("The 3D driver %s does not tell about its adapter", name);
-			}
-		}
 	}
 	catch (const Exception &e)
 	{
@@ -435,25 +320,6 @@ sint CHardware::findVideoMode(TDriver3D driver, const CVideoMode &mode) const
 bool CHardware::isSoundDriverInstalled(TSoundDriver driver) const
 {
 	return driver >= 0 && driver < SoundDriverCount && m_SoundDriverInstalled[driver];
-}
-
-bool CHardware::readsOpenGLInfo()
-{
-#ifdef NL_OS_WINDOWS
-	return true;
-#else
-	return false;
-#endif
-}
-
-void CHardware::setOpenGLInfo(const std::string &vendor, const std::string &renderer, const std::string &version, const std::vector<std::string> &extensions)
-{
-	m_OpenGLInfo.Vendor = vendor;
-	m_OpenGLInfo.Renderer = renderer;
-	m_OpenGLInfo.Version = version;
-	m_OpenGLInfo.Extensions = extensions;
-	std::sort(m_OpenGLInfo.Extensions.begin(), m_OpenGLInfo.Extensions.end());
-	m_OpenGLInfo.Extensions.erase(std::unique(m_OpenGLInfo.Extensions.begin(), m_OpenGLInfo.Extensions.end()), m_OpenGLInfo.Extensions.end());
 }
 
 } /* namespace CLIENT_CONFIG */

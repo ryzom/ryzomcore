@@ -34,18 +34,20 @@
 #include "resource.h" // main symbols
 
 #include "client_config_common/cfg_file.h"
+#include "client_config_common/driver_probe.h"
 #include "client_config_common/hardware.h"
 #include "client_config_common/startup.h"
 
 /**
- * What the tool works on: how it was started, the configuration, the hardware. All of it is the library the Qt
- * tool and the MFC tool share (client_config_common).
+ * What the tool works on: how it was started, the configuration, the hardware, the probes of the 3D drivers. All of
+ * it is the library the Qt tool and the MFC tool share (client_config_common).
  */
 struct CSystem
 {
 	CLIENT_CONFIG::CStartup Startup;
 	CLIENT_CONFIG::CCfgFile Config;
 	CLIENT_CONFIG::CHardware Hardware;
+	CLIENT_CONFIG::CDriverProbes Probes;
 };
 
 /////////////////////////////////////////////////////////////////////////////

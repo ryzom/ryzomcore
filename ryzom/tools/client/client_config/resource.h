@@ -94,13 +94,12 @@
 #define IDD_DISPLAY_DETAILS             146
 #define IDS_TRACKS                      146
 #define IDD_DISPLAY_ADVANCED            147
-#define IDD_DISPLAY_INFO                148
 #define IDD_PRESET                      149
-#define IDD_DISPLAY_D3D                 150
 #define IDS_DISPLAY_D3D_INFO            151
 #define IDS_Q_RESTAURE_DEFAULT          152
 #define IDD_SYSTEM_INFO                 153
 #define IDB_SLASH_SCREEN                155
+#define IDD_DRIVER_INFO                 156
 #define IDC_TREE1                       1000
 #define IDC_BAR                         1001
 #define IDC_STATIC_UP                   1004
@@ -205,25 +204,37 @@
 #define IDC_SYS_INFO_PHY_MEM_TEXT       1227
 #define IDC_SYS_INFO_VIDEO_TEXT         1228
 #define IDC_SYS_INFO_VIDEO_DRIVER_TEXT  1229
-#define IDC_GL_GROUP                    1230
-#define IDC_GL_VENDOR_TEXT              1231
-#define IDC_GL_RENDERER_TEXT            1232
-#define IDC_GL_VERSION_TEXT             1233
-#define IDC_EXTENSION_TEXT              1234
-#define IDC_D3D_GROUP                   1235
-#define IDC_D3D_DESCRIPTION_TEXT        1236
-#define IDC_D3D_DRIVER_TEXT             1237
-#define IDC_D3D_DRIVER_VERSION_TEXT     1238
 #define IDC_ABOUT_VERSION               1240
 #define IDC_ABOUT_COPYRIGHT             1241
+#define IDC_DRV_GROUP                   1303
+#define IDC_DRV_STATE_TEXT              1304
+#define IDC_DRV_STATE                   1305
+#define IDC_DRV_ROW1_TEXT               1306
+#define IDC_DRV_ROW1                    1307
+#define IDC_DRV_ROW2_TEXT               1308
+#define IDC_DRV_ROW2                    1309
+#define IDC_DRV_ROW3_TEXT               1310
+#define IDC_DRV_ROW3                    1311
+#define IDC_DRV_REPORT_TEXT             1312
+#define IDC_DRV_REPORT                  1313
+#define IDC_SYS_INFO_AUTO_TEXT          1314
+#define IDC_SYS_INFO_AUTO               1315
+#define IDC_SYS_INFO_OPENGL_TEXT        1316
+#define IDC_SYS_INFO_OPENGL             1317
+#define IDC_SYS_INFO_OPENGL3_TEXT       1318
+#define IDC_SYS_INFO_OPENGL3            1319
+#define IDC_SYS_INFO_DIRECT3D_TEXT      1320
+#define IDC_SYS_INFO_DIRECT3D           1321
+#define IDC_SYS_INFO_OPENGLES3_TEXT     1322
+#define IDC_SYS_INFO_OPENGLES3          1323
 
 // Next default values for new objects
 // 
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
-#define _APS_NEXT_RESOURCE_VALUE        156
+#define _APS_NEXT_RESOURCE_VALUE        157
 #define _APS_NEXT_COMMAND_VALUE         32771
-#define _APS_NEXT_CONTROL_VALUE         1303
+#define _APS_NEXT_CONTROL_VALUE         1324
 #define _APS_NEXT_SYMED_VALUE           101
 #endif
 #endif

@@ -47,6 +47,9 @@ public:
 
 	// Implementation
 protected:
+	/// Shows what is known of the 3D drivers, in the language that is loaded
+	virtual void retranslateTexts() NL_OVERRIDE;
+
 	// Generated message map functions
 	//{{AFX_MSG(CSystemInformationDlg)
 	virtual BOOL OnInitDialog() NL_OVERRIDE;

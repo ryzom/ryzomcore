@@ -22,6 +22,8 @@
 
 #include "nel/misc/types_nl.h"
 
+#include "hardware.h"
+
 namespace CLIENT_CONFIG {
 
 /// The pages of the tools, in the order of the tree
@@ -34,8 +36,11 @@ enum TPage
 	PageDisplayAdvanced,
 	PageSound,
 	PageSystemInfo,
+	/// The pages of the 3D drivers, in the order of TDriver3D; a driver that is not installed has no page
 	PageOpenGLInfo,
+	PageOpenGL3Info,
 	PageDirect3DInfo,
+	PageOpenGLES3Info,
 	PageCount
 };
 
@@ -58,10 +63,15 @@ struct CPageDesc
 	/// The name of the page in the tree and in the title bar
 	const char *TextKey;
 	TPageIcon Icon;
+	/// The 3D driver the page tells about, Driver3DOther for a page that is not the one of a driver
+	TDriver3D Driver;
 };
 
 /// The pages, indexed by TPage
 extern const CPageDesc Pages[PageCount];
+
+/// The page of a 3D driver, PageNone for Auto and for no driver
+TPage getDriverPage(TDriver3D driver);
 
 } /* namespace CLIENT_CONFIG */
 

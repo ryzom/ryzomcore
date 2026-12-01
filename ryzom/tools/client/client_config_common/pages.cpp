@@ -23,16 +23,30 @@ namespace CLIENT_CONFIG {
 
 // clang-format off
 const CPageDesc Pages[PageCount] = {
-	{ PageGeneral,         PageNone,       "uiConfigGeneral",           IconGeneral },
-	{ PageDisplay,         PageNone,       "uiConfigDisplay",           IconDisplay },
-	{ PageDisplayDetails,  PageDisplay,    "uiConfigDisplayDetails",    IconDisplayDetails },
-	{ PageDisplayAdvanced, PageDisplay,    "uiConfigDisplayAdvanced",   IconDisplayAdvanced },
-	{ PageSound,           PageNone,       "uiConfigSound",             IconSound },
-	{ PageSystemInfo,      PageNone,       "uiConfigDisplaySysInfo",    IconGeneral },
-	{ PageOpenGLInfo,      PageSystemInfo, "uiConfigDisplayOpenGLInfo", IconCard },
-	{ PageDirect3DInfo,    PageSystemInfo, "uiConfigDisplayD3DInfo",    IconCard },
+	{ PageGeneral,         PageNone,       "uiConfigGeneral",              IconGeneral,         Driver3DOther },
+	{ PageDisplay,         PageNone,       "uiConfigDisplay",              IconDisplay,         Driver3DOther },
+	{ PageDisplayDetails,  PageDisplay,    "uiConfigDisplayDetails",       IconDisplayDetails,  Driver3DOther },
+	{ PageDisplayAdvanced, PageDisplay,    "uiConfigDisplayAdvanced",      IconDisplayAdvanced, Driver3DOther },
+	{ PageSound,           PageNone,       "uiConfigSound",                IconSound,           Driver3DOther },
+	{ PageSystemInfo,      PageNone,       "uiConfigDisplaySysInfo",       IconGeneral,         Driver3DOther },
+	{ PageOpenGLInfo,      PageSystemInfo, "uiConfigDisplayOpenGLInfo",    IconCard,            Driver3DOpenGL },
+	{ PageOpenGL3Info,     PageSystemInfo, "uiConfigDisplayOpenGL3Info",   IconCard,            Driver3DOpenGL3 },
+	{ PageDirect3DInfo,    PageSystemInfo, "uiConfigDisplayD3DInfo",       IconCard,            Driver3DDirect3D },
+	{ PageOpenGLES3Info,   PageSystemInfo, "uiConfigDisplayOpenGLES3Info", IconCard,            Driver3DOpenGLES3 },
 };
 // clang-format on
+
+TPage getDriverPage(TDriver3D driver)
+{
+	if (driver <= Driver3DAuto)
+		return PageNone;
+	for (sint i = 0; i < PageCount; ++i)
+	{
+		if (Pages[i].Driver == driver)
+			return Pages[i].Id;
+	}
+	return PageNone;
+}
 
 } /* namespace CLIENT_CONFIG */
 

@@ -24,6 +24,7 @@
 #include "render_pages.h"
 #include "system.h"
 
+#include "client_config_common/driver_probe.h"
 #include "client_config_common/localization.h"
 
 #include "nel/misc/app_context.h"
@@ -91,6 +92,16 @@ int fail(const std::string &error)
 
 int main(int argc, char **argv)
 {
+	// The tool started to probe a 3D driver, by the tool that shows its pages (--probe-driver=<driver>): it starts
+	// the display of the driver on a window that is never shown, writes the report of the driver to its standard
+	// output, and ends. Nothing of the tool itself is started: no Qt, no window, no configuration, no log file.
+	{
+		std::vector<std::string> probeArguments(argv, argv + argc);
+		std::string probeDriver;
+		if (CLIENT_CONFIG::findDriverProbeArg(probeArguments, probeDriver))
+			return CLIENT_CONFIG::runDriverProbe(probeDriver);
+	}
+
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
 	// On a display that is scaled (125%), Qt 5 by itself draws the texts larger and leaves the sizes of the form as
 	// they are, so that the texts do not fit the places the form has for them. With this the whole dialog is
@@ -192,7 +203,13 @@ int main(int argc, char **argv)
 	if (!CLIENT_CONFIG::loadLanguage(system.Config, system.Config.getString("LanguageCode"), error))
 		return fail(error);
 
-	system.detectHardware();
+	system.Hardware.detect();
+
+	// The 3D drivers are probed in the background, each by a program of its own: the pages of the drivers tell what
+	// they find as it comes in. The pictures of the pages wait for it.
+	system.Probes.start(system.Startup, system.Hardware);
+	if (renderOnly)
+		system.Probes.wait();
 
 	CClientConfigDialog d;
 
@@ -244,5 +261,8 @@ int main(int argc, char **argv)
 	}
 	d.reportConfigProblems();
 
-	return app.exec();
+	int result = app.exec();
+	// the probes that still run go with the tool
+	system.Probes.stop();
+	return result;
 }

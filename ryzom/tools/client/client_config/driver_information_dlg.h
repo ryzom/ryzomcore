@@ -17,44 +17,51 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-#if !defined(AFX_DISPLAY_INFORMATION_D3D_DLG_H__90FE554C_8224_4A68_94CE_65D71FED52F8__INCLUDED_)
-#define AFX_DISPLAY_INFORMATION_D3D_DLG_H__90FE554C_8224_4A68_94CE_65D71FED52F8__INCLUDED_
-
-#if _MSC_VER > 1000
-#pragma once
-#endif // _MSC_VER > 1000
-// display_information_d3d_dlg.h : header file
-//
+#ifndef NL_DRIVER_INFORMATION_DLG_H
+#define NL_DRIVER_INFORMATION_DLG_H
 
 #include "base_dialog.h"
 #include "resource.h"
 
-/////////////////////////////////////////////////////////////////////////////
-// CDisplayInformationD3DDlg dialog
+#include "client_config_common/hardware.h"
 
-class CDisplayInformationD3DDlg : public CBaseDialog
+/**
+ * The information page of a 3D driver: whether the driver starts on this computer, its device, and what the driver
+ * reports of itself (what the game gets with it, what the device can do, what the driver chose for its display, its
+ * extensions). The driver is probed in the background (client_config_common/driver_probe.h): the page says that
+ * it is being checked until its report is there.
+ */
+class CDriverInformationDlg : public CBaseDialog
 {
 	// Construction
 public:
-	CDisplayInformationD3DDlg(CWnd *pParent = nullptr); // standard constructor
+	CDriverInformationDlg(CLIENT_CONFIG::TDriver3D driver, CWnd *pParent = nullptr);
 
 	virtual void layout() NL_OVERRIDE;
 
 	// Dialog Data
-	//{{AFX_DATA(CDisplayInformationD3DDlg)
-	enum { IDD = IDD_DISPLAY_D3D };
+	//{{AFX_DATA(CDriverInformationDlg)
+	enum { IDD = IDD_DRIVER_INFO };
 	//}}AFX_DATA
 
 	// Implementation
 protected:
+	/// Shows what is known of the driver, in the language that is loaded
+	virtual void retranslateTexts() NL_OVERRIDE;
+
 	// Generated message map functions
-	//{{AFX_MSG(CDisplayInformationD3DDlg)
+	//{{AFX_MSG(CDriverInformationDlg)
 	virtual BOOL OnInitDialog() NL_OVERRIDE;
+	afx_msg HBRUSH OnCtlColor(CDC *pDC, CWnd *pWnd, UINT nCtlColor);
 	//}}AFX_MSG
 	DECLARE_MESSAGE_MAP()
+
+private:
+	CLIENT_CONFIG::TDriver3D m_Driver;
+	/// The report as the text box has it
+	std::string m_Report;
 };
 
-//{{AFX_INSERT_LOCATION}}
-// Microsoft Visual C++ will insert additional declarations immediately before the previous line.
+#endif // NL_DRIVER_INFORMATION_DLG_H
 
-#endif // !defined(AFX_DISPLAY_INFORMATION_D3D_DLG_H__90FE554C_8224_4A68_94CE_65D71FED52F8__INCLUDED_)
+/* End of driver_information_dlg.h */

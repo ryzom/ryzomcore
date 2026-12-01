@@ -68,8 +68,7 @@ target_sources(ryzom_configuration_qt
         ui/display_settings_widget.ui
         ui/general_settings_widget.ui
         ui/sound_settings_widget.ui
-        ui/sys_info_d3d_widget.ui
-        ui/sys_info_opengl_widget.ui
+        ui/sys_info_driver_widget.ui
         ui/sys_info_widget.ui
         src/button_text.cpp
         src/button_text.h
@@ -92,10 +91,8 @@ target_sources(ryzom_configuration_qt
         src/sound_settings_widget.h
         src/stdpch.cpp
         src/stdpch.h
-        src/sys_info_d3d_widget.cpp
-        src/sys_info_d3d_widget.h
-        src/sys_info_opengl_widget.cpp
-        src/sys_info_opengl_widget.h
+        src/sys_info_driver_widget.cpp
+        src/sys_info_driver_widget.h
         src/sys_info_widget.cpp
         src/sys_info_widget.h
         src/system.cpp

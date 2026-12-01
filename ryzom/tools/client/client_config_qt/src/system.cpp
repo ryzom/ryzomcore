@@ -20,55 +20,10 @@
 #include "stdpch.h"
 #include "system.h"
 
-#include <QOffscreenSurface>
-#include <QOpenGLContext>
-#include <QOpenGLFunctions>
-
 CSystem::CSystem()
 {
 }
 
 CSystem::~CSystem()
 {
-}
-
-void CSystem::detectHardware()
-{
-	Hardware.detect();
-
-	if (CLIENT_CONFIG::CHardware::readsOpenGLInfo())
-		return;
-
-	// An OpenGL context of Qt on a surface that is never shown. The extensions are those of OpenGL: Qt does not
-	// tell the ones of the window system.
-	QOffscreenSurface surface;
-	surface.create();
-	QOpenGLContext context;
-	if (!surface.isValid() || !context.create() || !context.makeCurrent(&surface))
-	{
-		nlwarning("OpenGL information: can't create an OpenGL context");
-		return;
-	}
-
-	QOpenGLFunctions *functions = context.functions();
-	std::string strings[3];
-	const GLenum names[3] = { GL_VENDOR, GL_RENDERER, GL_VERSION };
-	for (int i = 0; i < 3; ++i)
-	{
-		const char *value = reinterpret_cast<const char *>(functions->glGetString(names[i]));
-		if (value != nullptr)
-			strings[i] = value;
-	}
-
-	std::vector<std::string> extensions;
-	const QSet<QByteArray> contextExtensions = context.extensions();
-	for (const QByteArray &extension : contextExtensions)
-	{
-		if (!extension.isEmpty())
-			extensions.push_back(std::string(extension.constData(), (size_t)extension.size()));
-	}
-
-	context.doneCurrent();
-
-	Hardware.setOpenGLInfo(strings[0], strings[1], strings[2], extensions);
 }

@@ -42,8 +42,10 @@ const uint s_PageTemplates[CLIENT_CONFIG::PageCount] = {
 	IDD_DISPLAY_ADVANCED,
 	IDD_SOUND,
 	IDD_SYSTEM_INFO,
-	IDD_DISPLAY_INFO,
-	IDD_DISPLAY_D3D
+	IDD_DRIVER_INFO,
+	IDD_DRIVER_INFO,
+	IDD_DRIVER_INFO,
+	IDD_DRIVER_INFO
 };
 
 /// The pictures of TPageIcon
@@ -68,6 +70,10 @@ const int s_AboutIconSize = 32;
 
 /// Posted when the dialog is created, and so handled once it is shown
 const UINT s_ShownMessage = WM_APP + 1;
+
+/// The timer on which the dialog looks whether a probe of a 3D driver is back, and its time in milliseconds
+const UINT_PTR s_ProbeTimer = 1;
+const UINT s_ProbeInterval = 100;
 
 CRect toPixels(int x, int y, int width, int height)
 {
@@ -197,6 +203,10 @@ CRect CAboutDlg::getIconRect() const
 
 CClient_configDlg::CClient_configDlg(CWnd *pParent /*=nullptr*/)
     : CDialog(CClient_configDlg::IDD, pParent)
+    , OpenGLInformationDlg(CLIENT_CONFIG::Driver3DOpenGL)
+    , OpenGL3InformationDlg(CLIENT_CONFIG::Driver3DOpenGL3)
+    , Direct3DInformationDlg(CLIENT_CONFIG::Driver3DDirect3D)
+    , OpenGLES3InformationDlg(CLIENT_CONFIG::Driver3DOpenGLES3)
     , m_Modified(false)
     , m_CurrentPage(CLIENT_CONFIG::PageGeneral)
     , m_SplashScreen(nullptr)
@@ -217,8 +227,10 @@ CClient_configDlg::CClient_configDlg(CWnd *pParent /*=nullptr*/)
 	Dialogs[CLIENT_CONFIG::PageDisplayAdvanced] = &DisplayAdvancedDlg;
 	Dialogs[CLIENT_CONFIG::PageSound] = &SoundDlg;
 	Dialogs[CLIENT_CONFIG::PageSystemInfo] = &SystemInformationDlg;
-	Dialogs[CLIENT_CONFIG::PageOpenGLInfo] = &DisplayInformationGLDlg;
-	Dialogs[CLIENT_CONFIG::PageDirect3DInfo] = &DisplayInformationD3DDlg;
+	Dialogs[CLIENT_CONFIG::PageOpenGLInfo] = &OpenGLInformationDlg;
+	Dialogs[CLIENT_CONFIG::PageOpenGL3Info] = &OpenGL3InformationDlg;
+	Dialogs[CLIENT_CONFIG::PageDirect3DInfo] = &Direct3DInformationDlg;
+	Dialogs[CLIENT_CONFIG::PageOpenGLES3Info] = &OpenGLES3InformationDlg;
 
 	for (int i = 0; i < CLIENT_CONFIG::PageCount; ++i)
 		m_Items[i] = nullptr;
@@ -248,6 +260,7 @@ BEGIN_MESSAGE_MAP(CClient_configDlg, CDialog)
 	ON_WM_PAINT()
 	ON_MESSAGE(WM_PRINTCLIENT, OnPrintClient)
 	ON_MESSAGE(s_ShownMessage, OnShown)
+	ON_WM_TIMER()
 	ON_WM_QUERYDRAGICON()
 	ON_WM_DESTROY()
 	ON_BN_CLICKED(ID_APPLY, OnApply)
@@ -313,7 +326,7 @@ BOOL CClient_configDlg::OnInitDialog()
 		Dialogs[i]->SetWindowPos(&Tree, pageRect.left, pageRect.top, pageRect.Width(), pageRect.Height(), SWP_NOACTIVATE);
 	}
 
-	// Build the tree: the pages at the top in bold, all of them open. No Direct3D, no page about it.
+	// Build the tree: the pages at the top in bold, all of them open. A 3D driver that is not installed has no page.
 	for (int i = 0; i < CLIENT_CONFIG::PageCount; ++i)
 	{
 		const CLIENT_CONFIG::CPageDesc &page = CLIENT_CONFIG::Pages[i];
@@ -346,6 +359,10 @@ BOOL CClient_configDlg::OnInitDialog()
 
 	setModified(false);
 
+	// the probes of the 3D drivers run in the background: the information pages show what they find as it comes
+	if (!theApp.getSystem().Probes.isFinished())
+		SetTimer(s_ProbeTimer, s_ProbeInterval, nullptr);
+
 	// The dialog is shown once it is made (OnShown), unless its pages are only rendered into pictures
 	if (!Localize::isHeadless())
 		PostMessage(s_ShownMessage);
@@ -357,6 +374,8 @@ BOOL CClient_configDlg::OnInitDialog()
 
 void CClient_configDlg::OnDestroy()
 {
+	KillTimer(s_ProbeTimer);
+
 	Localize::unregisterKeys(this);
 	CFormLayout::forget(this);
 	CDialog::OnDestroy();
@@ -397,6 +416,25 @@ LRESULT CClient_configDlg::OnShown(WPARAM /* wParam */, LPARAM /* lParam */)
 
 // ***************************************************************************
 
+void CClient_configDlg::OnTimer(UINT_PTR nIDEvent)
+{
+	if (nIDEvent != s_ProbeTimer)
+	{
+		CDialog::OnTimer(nIDEvent);
+		return;
+	}
+
+	CLIENT_CONFIG::CDriverProbes &probes = theApp.getSystem().Probes;
+	if (probes.update())
+	{
+		// the information pages show what they have each time their texts are set, and are laid out for it
+		for (int i = CLIENT_CONFIG::PageSystemInfo; i < CLIENT_CONFIG::PageCount; ++i)
+			Dialogs[i]->retranslate();
+	}
+	if (probes.isFinished())
+		KillTimer(s_ProbeTimer);
+}
+
 void CClient_configDlg::reportConfigProblems()
 {
 	CLIENT_CONFIG::CCfgFile &config = theApp.getSystem().Config;
@@ -409,9 +447,8 @@ void CClient_configDlg::reportConfigProblems()
 
 bool CClient_configDlg::hasPage(CLIENT_CONFIG::TPage page) const
 {
-	if (page == CLIENT_CONFIG::PageDirect3DInfo)
-		return theApp.getSystem().Hardware.getDirect3DInfo().Available;
-	return true;
+	CLIENT_CONFIG::TDriver3D driver = CLIENT_CONFIG::Pages[page].Driver;
+	return driver == CLIENT_CONFIG::Driver3DOther || theApp.getSystem().Hardware.isDriver3DInstalled(driver);
 }
 
 // ***************************************************************************

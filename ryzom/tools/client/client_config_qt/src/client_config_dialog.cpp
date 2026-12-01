@@ -26,8 +26,7 @@
 #include "display_settings_advanced_widget.h"
 #include "sound_settings_widget.h"
 #include "sys_info_widget.h"
-#include "sys_info_opengl_widget.h"
-#include "sys_info_d3d_widget.h"
+#include "sys_info_driver_widget.h"
 
 #include "localize.h"
 #include "system.h"
@@ -57,6 +56,9 @@ const char *s_IconNames[] = {
 /// The command of the About entry in the system menu, the one of the original tool (IDM_ABOUTBOX)
 const UINT s_AboutCommand = 0x0010;
 #endif
+
+/// How often the dialog looks whether a probe of a 3D driver is back, in milliseconds
+const int s_ProbeInterval = 100;
 }
 
 CClientConfigDialog::CClientConfigDialog(QWidget *parent)
@@ -64,6 +66,7 @@ CClientConfigDialog::CClientConfigDialog(QWidget *parent)
     , m_Modified(false)
     , m_AboutAction(nullptr)
     , m_SystemMenuDone(false)
+    , m_ProbeTimer(nullptr)
 {
 	setWindowFlags(windowFlags() & ~Qt::WindowContextHelpButtonHint);
 
@@ -93,8 +96,8 @@ CClientConfigDialog::CClientConfigDialog(QWidget *parent)
 	CategoryStackedWidget->addWidget(new CDisplaySettingsAdvancedWidget(CategoryStackedWidget));
 	CategoryStackedWidget->addWidget(new CSoundSettingsWidget(CategoryStackedWidget));
 	CategoryStackedWidget->addWidget(new CSysInfoWidget(CategoryStackedWidget));
-	CategoryStackedWidget->addWidget(new CSysInfoOpenGLWidget(CategoryStackedWidget));
-	CategoryStackedWidget->addWidget(new CSysInfoD3DWidget(CategoryStackedWidget));
+	for (int i = CLIENT_CONFIG::PageSystemInfo + 1; i < CLIENT_CONFIG::PageCount; ++i)
+		CategoryStackedWidget->addWidget(new CSysInfoDriverWidget(CLIENT_CONFIG::Pages[i].Driver, CategoryStackedWidget));
 	nlassert(CategoryStackedWidget->count() == CLIENT_CONFIG::PageCount);
 
 	for (int i = 0; i < CLIENT_CONFIG::PageCount; ++i)
@@ -117,15 +120,15 @@ CClientConfigDialog::CClientConfigDialog(QWidget *parent)
 	}
 	treeWidget->expandAll();
 
-	// no Direct3D, no page about it
-	m_Items[CLIENT_CONFIG::PageDirect3DInfo]->setHidden(!hasPage(CLIENT_CONFIG::PageDirect3DInfo));
+	// a 3D driver that is not installed has no page
+	for (int i = 0; i < CLIENT_CONFIG::PageCount; ++i)
+		m_Items[i]->setHidden(!hasPage((CLIENT_CONFIG::TPage)i));
 
 	// the game is started by Steam in a build for Steam
 	playButton->setHidden(!CLIENT_CONFIG::canLaunchClient());
 
 	for (int i = 0; i < CategoryStackedWidget->count(); i++)
 	{
-		// The sysinfo pages are not derived from CWidgetBase, so they don't have this signal!
 		CWidgetBase *page = qobject_cast<CWidgetBase *>(CategoryStackedWidget->widget(i));
 		if (page != nullptr)
 			connect(page, SIGNAL(changed()), this, SLOT(onSomethingChanged()));
@@ -168,6 +171,14 @@ CClientConfigDialog::CClientConfigDialog(QWidget *parent)
 	treeWidget->setFocus();
 
 	setModified(false);
+
+	// the probes of the 3D drivers run in the background: the information pages show what they find as it comes
+	if (!CSystem::GetInstance().Probes.isFinished())
+	{
+		m_ProbeTimer = new QTimer(this);
+		connect(m_ProbeTimer, SIGNAL(timeout()), this, SLOT(onProbeTimer()));
+		m_ProbeTimer->start(s_ProbeInterval);
+	}
 }
 
 CClientConfigDialog::~CClientConfigDialog()
@@ -184,9 +195,8 @@ void CClientConfigDialog::reportConfigProblems()
 
 bool CClientConfigDialog::hasPage(CLIENT_CONFIG::TPage page) const
 {
-	if (page == CLIENT_CONFIG::PageDirect3DInfo)
-		return CSystem::GetInstance().Hardware.getDirect3DInfo().Available;
-	return true;
+	CLIENT_CONFIG::TDriver3D driver = CLIENT_CONFIG::Pages[page].Driver;
+	return driver == CLIENT_CONFIG::Driver3DOther || CSystem::GetInstance().Hardware.isDriver3DInstalled(driver);
 }
 
 void CClientConfigDialog::showPage(CLIENT_CONFIG::TPage page)
@@ -357,6 +367,23 @@ void CClientConfigDialog::onLanguageSelected(const QString &languageCode)
 	loadLanguage(languageCode);
 }
 
+void CClientConfigDialog::onProbeTimer()
+{
+	CLIENT_CONFIG::CDriverProbes &probes = CSystem::GetInstance().Probes;
+	if (probes.update())
+	{
+		// the information pages show what they have each time their texts are set
+		for (int i = CLIENT_CONFIG::PageSystemInfo; i < CategoryStackedWidget->count(); ++i)
+		{
+			CWidgetBase *page = qobject_cast<CWidgetBase *>(CategoryStackedWidget->widget(i));
+			if (page != nullptr)
+				page->retranslate();
+		}
+	}
+	if (probes.isFinished())
+		m_ProbeTimer->stop();
+}
+
 void CClientConfigDialog::onAbout()
 {
 	QDialog *dialog = createAboutDialog();
@@ -373,7 +400,6 @@ bool CClientConfigDialog::saveChanges()
 	// First we tell the pages to save their changes into the settings, which go into the cached config file
 	for (sint32 i = 0; i < CategoryStackedWidget->count(); i++)
 	{
-		// The system information pages are not derived from CWidgetBase, so they can't save!
 		CWidgetBase *page = qobject_cast<CWidgetBase *>(CategoryStackedWidget->widget(i));
 		if (page != nullptr)
 			page->save(m_Settings);
@@ -400,7 +426,6 @@ void CClientConfigDialog::reloadPages()
 
 	for (sint32 i = 0; i < CategoryStackedWidget->count(); i++)
 	{
-		// The system information pages are not derived from CWidgetBase, so they can't load!
 		CWidgetBase *page = qobject_cast<CWidgetBase *>(CategoryStackedWidget->widget(i));
 		if (page != nullptr)
 			page->load(m_Settings);

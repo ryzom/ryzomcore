@@ -16,10 +16,8 @@ SET(SRC
         display_details_dlg.h
         display_dlg.cpp
         display_dlg.h
-        display_information_d3d_dlg.cpp
-        display_information_d3d_dlg.h
-        display_information_gl_dlg.cpp
-        display_information_gl_dlg.h
+        driver_information_dlg.cpp
+        driver_information_dlg.h
         general_dlg.cpp
         general_dlg.h
         int_edit.cpp

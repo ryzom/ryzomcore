@@ -154,6 +154,21 @@ const char *const s_RenderLanguageArg = "render-language";
 const wchar_t *const s_RenderDesktopName = L"RyzomConfigurationRenderPages";
 const wchar_t *const s_RenderDesktopVariable = L"RYZOM_CONFIGURATION_RENDER_DESKTOP";
 
+/// The desktop of the user, for the tool that renders: the 3D drivers are probed there, where they start their
+/// displays as they do for the game (on the desktop of the rendering Direct3D gives no back buffer)
+const wchar_t *const s_UserDesktopVariable = L"RYZOM_CONFIGURATION_USER_DESKTOP";
+
+/// The name of a window station or of a desktop
+std::wstring getUserObjectName(HANDLE object)
+{
+	wchar_t name[256];
+	name[0] = 0;
+	DWORD needed = 0;
+	if (object == nullptr || !::GetUserObjectInformationW(object, UOI_NAME, name, sizeof(name), &needed))
+		return std::wstring();
+	return name;
+}
+
 /// How long the rendering may take, in milliseconds
 const DWORD s_RenderTimeout = 10 * 60 * 1000;
 
@@ -248,6 +263,10 @@ int runOnRenderDesktop()
 	memset(&process, 0, sizeof(process));
 	DWORD exitCode = 1;
 	::SetEnvironmentVariableW(s_RenderDesktopVariable, L"1");
+	std::wstring userStation = getUserObjectName(::GetProcessWindowStation());
+	std::wstring userDesktop = getUserObjectName(::GetThreadDesktop(::GetCurrentThreadId()));
+	if (!userStation.empty() && !userDesktop.empty())
+		::SetEnvironmentVariableW(s_UserDesktopVariable, (userStation + L"\\" + userDesktop).c_str());
 	if (::CreateProcessW(program, &commandLine[0], nullptr, nullptr, hasOutput ? TRUE : FALSE, CREATE_SUSPENDED, nullptr, nullptr, &startup, &process))
 	{
 		if (job && !::AssignProcessToJobObject(job, process.hProcess))
@@ -277,6 +296,7 @@ int runOnRenderDesktop()
 		fprintf(stderr, "Can't start the tool on the desktop the pages are rendered on: %s\n", NLMISC::formatErrorMessage(NLMISC::getLastError()).c_str());
 	}
 	::SetEnvironmentVariableW(s_RenderDesktopVariable, nullptr);
+	::SetEnvironmentVariableW(s_UserDesktopVariable, nullptr);
 	if (job)
 		::CloseHandle(job);
 	::CloseDesktop(desktop);
@@ -333,6 +353,27 @@ CClientConfigApp theApp;
 
 BOOL CClientConfigApp::InitInstance()
 {
+	// The tool started to probe a 3D driver, by the tool that shows its pages (--probe-driver=<driver>): it starts
+	// the display of the driver on a window that is never shown, writes the report of the driver to its standard
+	// output, and ends. Nothing of the tool itself is started: no window, no configuration, no log file.
+	{
+		std::vector<std::string> arguments;
+		int argc = 0;
+		LPWSTR *argv = ::CommandLineToArgvW(::GetCommandLineW(), &argc);
+		if (argv != nullptr)
+		{
+			for (int i = 0; i < argc; ++i)
+				arguments.push_back(NLMISC::wideToUtf8(argv[i]));
+			::LocalFree(argv);
+		}
+		std::string probeDriver;
+		if (CLIENT_CONFIG::findDriverProbeArg(arguments, probeDriver))
+		{
+			m_ExitCode = CLIENT_CONFIG::runDriverProbe(probeDriver);
+			return FALSE;
+		}
+	}
+
 	// the controls of the system in their current look
 	INITCOMMONCONTROLSEX controls;
 	controls.dwSize = sizeof(controls);
@@ -450,6 +491,22 @@ int CClientConfigApp::run()
 		return fail(error);
 
 	system.Hardware.detect();
+
+	// The 3D drivers are probed in the background, each by a program of its own: the pages of the drivers tell what
+	// they find as it comes in. The pictures of the pages wait for it.
+#if !FINAL_VERSION
+	if (renderOnly)
+	{
+		// the tool that renders is on a desktop of its own: the drivers are probed on the desktop of the user
+		wchar_t userDesktop[512];
+		DWORD length = ::GetEnvironmentVariableW(s_UserDesktopVariable, userDesktop, 512);
+		if (length > 0 && length < 512)
+			system.Probes.setDesktop(NLMISC::wideToUtf8(userDesktop));
+	}
+#endif
+	system.Probes.start(system.Startup, system.Hardware);
+	if (renderOnly)
+		system.Probes.wait();
 
 	CClient_configDlg dlg;
 	m_pMainWnd = &dlg;

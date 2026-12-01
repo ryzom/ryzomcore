@@ -66,6 +66,8 @@ const char *getDriver3DConfigName(TDriver3D driver);
 TDriver3D getDriver3DFromConfig(const std::string &value);
 /// The label of a driver, in the language that is loaded
 std::string getDriver3DText(TDriver3D driver);
+/// The text key of that label
+const char *getDriver3DTextKey(TDriver3D driver);
 
 /// The value of DriverSound for a driver ("Auto", "OpenAL", "XAudio2", "DirectSound", "FMod")
 const char *getSoundDriverConfigName(TSoundDriver driver);
@@ -123,7 +125,8 @@ std::string getVideoDriverVersionText(const std::string &deviceName, uint64 driv
 
 /**
  * What the computer has for the game: the NeL drivers that are installed with their video modes, and the information
- * of the system information pages.
+ * of the system information page. What a 3D driver does once it starts its display is not looked at here: see
+ * driver_probe.h.
  *
  * A 3D driver is installed when NeL can create it, a sound driver when NeL finds its library (or has it built in).
  * Auto is always there. Its video modes are those of the driver the client takes for Auto, which its build decides:
@@ -141,32 +144,10 @@ public:
 		std::string VideoDriverVersion;
 	};
 
-	struct CDirect3DInfo
-	{
-		CDirect3DInfo()
-		    : Available(false)
-		{
-		}
-		/// The Direct3D driver is installed and told about its adapter
-		bool Available;
-		std::string Description;
-		std::string Driver;
-		std::string DriverVersion;
-	};
-
-	struct COpenGLInfo
-	{
-		std::string Vendor;
-		std::string Renderer;
-		std::string Version;
-		/// Sorted, each once: the extensions of OpenGL and those of the window system
-		std::vector<std::string> Extensions;
-	};
-
 	CHardware();
 
 	/// Looks at the computer. It creates every 3D driver once, which takes a moment: the tools show their splash
-	/// screen meanwhile. No window is shown.
+	/// screen meanwhile. No display is started, and no window is shown.
 	void detect();
 
 	bool isDriver3DInstalled(TDriver3D driver) const;
@@ -181,13 +162,6 @@ public:
 	bool isSoundDriverInstalled(TSoundDriver driver) const;
 
 	const CSystemInfo &getSystemInfo() const { return m_SystemInfo; }
-	const CDirect3DInfo &getDirect3DInfo() const { return m_Direct3DInfo; }
-	const COpenGLInfo &getOpenGLInfo() const { return m_OpenGLInfo; }
-
-	/// On Windows detect() reads the OpenGL information from a context of its own. Elsewhere the tool gives what
-	/// its window system tells (false here), through setOpenGLInfo.
-	static bool readsOpenGLInfo();
-	void setOpenGLInfo(const std::string &vendor, const std::string &renderer, const std::string &version, const std::vector<std::string> &extensions);
 
 private:
 	void detectDriver3D(TDriver3D driver);
@@ -198,8 +172,6 @@ private:
 	std::vector<CVideoMode> m_VideoModes[Driver3DCount];
 	bool m_SoundDriverInstalled[SoundDriverCount];
 	CSystemInfo m_SystemInfo;
-	CDirect3DInfo m_Direct3DInfo;
-	COpenGLInfo m_OpenGLInfo;
 };
 
 } /* namespace CLIENT_CONFIG */

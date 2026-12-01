@@ -45,7 +45,9 @@ const char *s_PageNames[CLIENT_CONFIG::PageCount] = {
 	"sound",
 	"system_info",
 	"opengl_info",
-	"direct3d_info"
+	"opengl3_info",
+	"direct3d_info",
+	"opengles3_info"
 };
 
 /// The page of the controls of the dialog itself
@@ -145,28 +147,41 @@ const CControlName s_ControlNames[] = {
 	{ CLIENT_CONFIG::PageSystemInfo, IDC_SYS_INFO_VIDEO, "gfxcardLabel" },
 	{ CLIENT_CONFIG::PageSystemInfo, IDC_SYS_INFO_VIDEO_DRIVER_TEXT, "label_9" },
 	{ CLIENT_CONFIG::PageSystemInfo, IDC_SYS_INFO_VIDEO_DRIVER, "gfxdriverLabel" },
-
-	{ CLIENT_CONFIG::PageOpenGLInfo, IDC_GL_GROUP, "groupBox" },
-	{ CLIENT_CONFIG::PageOpenGLInfo, IDC_GL_VENDOR_TEXT, "label" },
-	{ CLIENT_CONFIG::PageOpenGLInfo, IDC_GL_VENDOR, "vendorLabel" },
-	{ CLIENT_CONFIG::PageOpenGLInfo, IDC_GL_RENDERER_TEXT, "label_3" },
-	{ CLIENT_CONFIG::PageOpenGLInfo, IDC_GL_RENDERER, "rendererLabel" },
-	{ CLIENT_CONFIG::PageOpenGLInfo, IDC_GL_VERSION_TEXT, "label_5" },
-	{ CLIENT_CONFIG::PageOpenGLInfo, IDC_GL_VERSION, "versionLabel" },
-	{ CLIENT_CONFIG::PageOpenGLInfo, IDC_EXTENSION_TEXT, "label_7" },
-	{ CLIENT_CONFIG::PageOpenGLInfo, IDC_EXTENSION, "extensionsBox" },
-
-	{ CLIENT_CONFIG::PageDirect3DInfo, IDC_D3D_GROUP, "groupBox" },
-	{ CLIENT_CONFIG::PageDirect3DInfo, IDC_D3D_DESCRIPTION_TEXT, "label" },
-	{ CLIENT_CONFIG::PageDirect3DInfo, IDC_D3D_DESCRIPTION, "descriptionLabel" },
-	{ CLIENT_CONFIG::PageDirect3DInfo, IDC_D3D_DRIVER_TEXT, "label_3" },
-	{ CLIENT_CONFIG::PageDirect3DInfo, IDC_D3D_DRIVER, "driverLabel" },
-	{ CLIENT_CONFIG::PageDirect3DInfo, IDC_D3D_DRIVER_VERSION_TEXT, "label_5" },
-	{ CLIENT_CONFIG::PageDirect3DInfo, IDC_D3D_DRIVER_VERSION, "versionLabel" },
+	{ CLIENT_CONFIG::PageSystemInfo, IDC_SYS_INFO_AUTO_TEXT, "autoDriverTextLabel" },
+	{ CLIENT_CONFIG::PageSystemInfo, IDC_SYS_INFO_AUTO, "autoDriverLabel" },
+	{ CLIENT_CONFIG::PageSystemInfo, IDC_SYS_INFO_OPENGL_TEXT, "openglTextLabel" },
+	{ CLIENT_CONFIG::PageSystemInfo, IDC_SYS_INFO_OPENGL, "openglStateLabel" },
+	{ CLIENT_CONFIG::PageSystemInfo, IDC_SYS_INFO_OPENGL3_TEXT, "opengl3TextLabel" },
+	{ CLIENT_CONFIG::PageSystemInfo, IDC_SYS_INFO_OPENGL3, "opengl3StateLabel" },
+	{ CLIENT_CONFIG::PageSystemInfo, IDC_SYS_INFO_DIRECT3D_TEXT, "direct3dTextLabel" },
+	{ CLIENT_CONFIG::PageSystemInfo, IDC_SYS_INFO_DIRECT3D, "direct3dStateLabel" },
+	{ CLIENT_CONFIG::PageSystemInfo, IDC_SYS_INFO_OPENGLES3_TEXT, "opengles3TextLabel" },
+	{ CLIENT_CONFIG::PageSystemInfo, IDC_SYS_INFO_OPENGLES3, "opengles3StateLabel" },
 };
 // clang-format on
 
 const size_t s_ControlNameCount = sizeof(s_ControlNames) / sizeof(s_ControlNames[0]);
+
+/// The controls of the page of a 3D driver, which every such page has (s_DriverPage stands for all of them)
+const sint s_DriverPage = -2;
+
+// clang-format off
+const CControlName s_DriverControlNames[] = {
+	{ s_DriverPage, IDC_DRV_GROUP, "groupBox" },
+	{ s_DriverPage, IDC_DRV_STATE_TEXT, "stateTextLabel" },
+	{ s_DriverPage, IDC_DRV_STATE, "stateLabel" },
+	{ s_DriverPage, IDC_DRV_ROW1_TEXT, "row1TextLabel" },
+	{ s_DriverPage, IDC_DRV_ROW1, "row1Label" },
+	{ s_DriverPage, IDC_DRV_ROW2_TEXT, "row2TextLabel" },
+	{ s_DriverPage, IDC_DRV_ROW2, "row2Label" },
+	{ s_DriverPage, IDC_DRV_ROW3_TEXT, "row3TextLabel" },
+	{ s_DriverPage, IDC_DRV_ROW3, "row3Label" },
+	{ s_DriverPage, IDC_DRV_REPORT_TEXT, "reportTextLabel" },
+	{ s_DriverPage, IDC_DRV_REPORT, "reportBox" },
+};
+// clang-format on
+
+const size_t s_DriverControlNameCount = sizeof(s_DriverControlNames) / sizeof(s_DriverControlNames[0]);
 
 /// Pixels in the units of the form, to the nearest
 int toUnits(int pixels)
@@ -270,19 +285,20 @@ void reportGeometry(CClient_configDlg &dialog, const std::string &language, CLIE
 	reportPlace(geometry, language, pageName, "categoryLabel", unitsOf(dialog.getTitleRect()), true);
 	reportPlace(geometry, language, pageName, "CategoryStackedWidget", unitsOf(dialog.getPageRect()), true);
 
-	for (size_t i = 0; i < s_ControlNameCount; ++i)
+	const bool driverPage = CLIENT_CONFIG::Pages[page].Driver != CLIENT_CONFIG::Driver3DOther;
+	for (size_t i = 0; i < s_ControlNameCount + s_DriverControlNameCount; ++i)
 	{
-		const CControlName &control = s_ControlNames[i];
-		if (control.Page != s_NoPage && control.Page != page)
+		const CControlName &control = i < s_ControlNameCount ? s_ControlNames[i] : s_DriverControlNames[i - s_ControlNameCount];
+		if (control.Page == s_DriverPage ? !driverPage : (control.Page != s_NoPage && control.Page != page))
 			continue;
-		CWnd *parent = control.Page == s_NoPage ? (CWnd *)&dialog : (CWnd *)dialog.Dialogs[control.Page];
+		CWnd *parent = control.Page == s_NoPage ? (CWnd *)&dialog : (CWnd *)dialog.Dialogs[page];
 		CWnd *window = parent->GetDlgItem(control.Id);
 		if (window == nullptr || !(window->GetStyle() & WS_VISIBLE))
 			continue;
 
 		bool enabled = window->IsWindowEnabled() != FALSE;
 		if (control.Page != s_NoPage)
-			enabled = enabled && dialog.Dialogs[control.Page]->isLabelEnabled(control.Id);
+			enabled = enabled && dialog.Dialogs[page]->isLabelEnabled(control.Id);
 		reportControl(geometry, language, pageName, control.Name, window, &dialog, enabled);
 	}
 

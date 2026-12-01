@@ -28,6 +28,7 @@
 #include "client_config_common/settings.h"
 
 class QAction;
+class QTimer;
 
 /**
  @brief The main dialog of the configuration tool
@@ -48,7 +49,8 @@ public:
 	void reportConfigProblems();
 
 	/**
-	 @brief Tells if the page is one of this computer (the Direct3D information is not, without Direct3D).
+	 @brief Tells if the page is one of this computer (the page of a 3D driver is not, when the driver is not
+	        installed).
 	*/
 	bool hasPage(CLIENT_CONFIG::TPage page) const;
 
@@ -99,6 +101,10 @@ private slots:
 	void onSomethingChanged();
 	void onLanguageSelected(const QString &languageCode);
 	void onAbout();
+	/**
+	 @brief Looks whether a probe of a 3D driver is back, and has the information pages show what it found.
+	*/
+	void onProbeTimer();
 
 private:
 	/**
@@ -144,6 +150,7 @@ private:
 	QTreeWidgetItem *m_Items[CLIENT_CONFIG::PageCount];
 	QAction *m_AboutAction;
 	bool m_SystemMenuDone;
+	QTimer *m_ProbeTimer;
 };
 
 #endif // CLIENT_CONFIG_DIALOG_H

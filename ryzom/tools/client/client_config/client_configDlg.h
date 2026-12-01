@@ -32,8 +32,7 @@
 #include "display_details_dlg.h"
 #include "display_advanced_dlg.h"
 #include "system_information_dlg.h"
-#include "display_information_gl_dlg.h"
-#include "display_information_d3d_dlg.h"
+#include "driver_information_dlg.h"
 #include "sound_dlg.h"
 
 #include "client_config_common/pages.h"
@@ -93,15 +92,17 @@ public:
 	CDisplayAdvancedDlg DisplayAdvancedDlg;
 	CSoundDlg SoundDlg;
 	CSystemInformationDlg SystemInformationDlg;
-	CDisplayInformationGlDlg DisplayInformationGLDlg;
-	CDisplayInformationD3DDlg DisplayInformationD3DDlg;
+	CDriverInformationDlg OpenGLInformationDlg;
+	CDriverInformationDlg OpenGL3InformationDlg;
+	CDriverInformationDlg Direct3DInformationDlg;
+	CDriverInformationDlg OpenGLES3InformationDlg;
 
 	// Methods
 
 	/// Shows the variables the pages asked for that the configuration files do not have, if any
 	void reportConfigProblems();
 
-	/// Tells if the page is one of this computer (the Direct3D information is not, without Direct3D)
+	/// Tells if the page is one of this computer (the page of a 3D driver is not, when the driver is not installed)
 	bool hasPage(CLIENT_CONFIG::TPage page) const;
 
 	/// Selects a page in the tree
@@ -147,6 +148,7 @@ protected:
 	afx_msg void OnPaint();
 	afx_msg LRESULT OnPrintClient(WPARAM wParam, LPARAM lParam);
 	afx_msg LRESULT OnShown(WPARAM wParam, LPARAM lParam);
+	afx_msg void OnTimer(UINT_PTR nIDEvent);
 	afx_msg HCURSOR OnQueryDragIcon();
 	afx_msg void OnDestroy();
 	afx_msg void OnApply();
