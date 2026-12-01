@@ -140,6 +140,14 @@ public:
 	*/
 	bool loadLibrary(const std::string &libName, bool addNelDecoration, bool tryLibPath, bool ownership = true);
 
+	/** Finds the file loadLibrary would load, without loading it: nothing of the library runs.
+	 *	The name is made and looked for as loadLibrary does (addNelDecoration, tryLibPath), then in the directories
+	 *	the system loads the libraries of this program from.
+	 *	Return the file, or an empty string when there is none. That a file is there does not tell that it loads:
+	 *	what it needs of the system is only known by loading it.
+	 */
+	static std::string findLibraryFile(const std::string &libName, bool addNelDecoration, bool tryLibPath);
+
 	/** Unload (free) the assigned/loaded library.
 	*	The object must have ownership over the library or the call will assert.
 	*	After this call, you can recall loadLibrary.

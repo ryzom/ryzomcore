@@ -130,6 +130,100 @@ std::string CLibrary::cleanLibName(const std::string &decoratedName)
 	return ret;
 }
 
+#ifdef NL_OS_UNIX
+/// The directories the system looks in for a library that this program loads by its name alone
+static void getSystemLibPaths(std::vector<std::string> &paths)
+{
+	// (the C library of GNU has the request as a value, others as a macro)
+#if defined(__GLIBC__) || defined(RTLD_DI_SERINFO)
+	// As the loader has them for this program: the paths the program was linked with, those of the environment, and
+	// those of the system
+	void *program = dlopen(nullptr, RTLD_LAZY);
+	if (program != nullptr)
+	{
+		Dl_serinfo size;
+		if (dlinfo(program, RTLD_DI_SERINFOSIZE, &size) == 0)
+		{
+			Dl_serinfo *info = (Dl_serinfo *)malloc(size.dls_size);
+			if (info != nullptr)
+			{
+				if (dlinfo(program, RTLD_DI_SERINFOSIZE, info) == 0 && dlinfo(program, RTLD_DI_SERINFO, info) == 0)
+				{
+					for (unsigned int i = 0; i < info->dls_cnt; ++i)
+						paths.push_back(CPath::standardizePath(info->dls_serpath[i].dls_name));
+				}
+				free(info);
+			}
+		}
+		dlclose(program);
+	}
+#else
+	// Where the loader does not tell: the paths of the environment, and the usual ones of the system
+#ifdef NL_OS_MAC
+	const char *const variables[] = { "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH" };
+#else
+	const char *const variables[] = { "LD_LIBRARY_PATH" };
+#endif
+	for (size_t i = 0; i < sizeof(variables) / sizeof(variables[0]); ++i)
+	{
+		const char *value = getenv(variables[i]);
+		if (value == nullptr)
+			continue;
+		std::vector<std::string> directories;
+		explode(std::string(value), std::string(":"), directories, true);
+		for (size_t j = 0; j < directories.size(); ++j)
+			paths.push_back(CPath::standardizePath(directories[j]));
+	}
+	paths.push_back("/usr/local/lib/");
+	paths.push_back("/usr/lib/");
+	paths.push_back("/lib/");
+#endif
+}
+#endif
+
+std::string CLibrary::findLibraryFile(const std::string &libName, bool addNelDecoration, bool tryLibPath)
+{
+	string libPath = libName;
+
+	if (addNelDecoration)
+		libPath = makeLibName(libPath);
+
+	if (tryLibPath)
+	{
+		// remove any directory spec
+		string filename = CFile::getFilename(libPath);
+
+		for (uint i = 0; i < _LibPaths.size(); ++i)
+		{
+			string pathname = _LibPaths[i] + filename;
+			if (CFile::isExists(pathname))
+				return pathname;
+		}
+	}
+
+	// a name with a directory is that file
+	if (libPath.find('/') != string::npos || libPath.find('\\') != string::npos)
+		return CFile::isExists(libPath) ? libPath : string();
+
+#ifdef NL_OS_WINDOWS
+	// the directories LoadLibrary looks in
+	wchar_t found[4096];
+	DWORD length = SearchPathW(nullptr, nlUtf8ToWide(libPath), nullptr, 4096, found, nullptr);
+	if (length > 0 && length < 4096)
+		return wideToUtf8(found);
+#elif defined(NL_OS_UNIX)
+	std::vector<std::string> paths;
+	getSystemLibPaths(paths);
+	for (size_t i = 0; i < paths.size(); ++i)
+	{
+		string pathname = paths[i] + libPath;
+		if (CFile::isExists(pathname))
+			return pathname;
+	}
+#endif
+	return string();
+}
+
 void CLibrary::addLibPaths(const std::vector<std::string> &paths)
 {
 	for (uint i=0; i<paths.size(); ++i)
