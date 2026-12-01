@@ -52,6 +52,13 @@ namespace NLGLTF {
 NL3D::IMeshGeom *buildMeshGeom(NL3D::CMesh::CMeshBuild &mb, uint numMaxMaterial,
                                bool wantMrm, const NL3D::CMRMParameters &params);
 
+/// The flags IsOpaque and IsTransparent of a slot of a multi-LOD shape (CMeshMultiLodBuild::CBuildSlot), from the
+/// materials its mesh is built against, \a count materials of the base mesh from \a first: transparent when one of
+/// them blends, opaque when one does not, as the reference exporter plugin sets them. The instance of a multi-LOD
+/// shape takes its render passes from the slot it draws (CMeshMultiLodInstance): a slot with neither flag is drawn
+/// in neither pass once it is no longer blending.
+uint8 lodSlotOpacityFlags(const std::vector<NL3D::CMaterial> &materials, uint first, uint count);
+
 /// The single-mesh shape build: CMeshMRMSkinned when compatible and no morph targets, CMeshMRM
 /// when `wantMrm` (a non-empty bsList forces this branch via the isCompatible gate — how the
 /// visage files ship as CMeshMRM-with-SkinWeights), plain CMesh otherwise;

@@ -28,6 +28,7 @@
 #include "mesh_shape_build.h"
 
 #include <nel/3d/mesh_mrm.h>
+#include <nel/3d/mesh_multi_lod.h>
 #include <nel/3d/mesh_mrm_skinned.h>
 #include <nel/3d/mesh_geom.h>
 
@@ -48,6 +49,15 @@ IMeshGeom *buildMeshGeom(CMesh::CMeshBuild &mb, uint numMaxMaterial,
 	CMeshGeom *g = new CMeshGeom;
 	g->build(mb, numMaxMaterial);
 	return g;
+}
+
+uint8 lodSlotOpacityFlags(const std::vector<CMaterial> &materials, uint first, uint count)
+{
+	uint8 flags = 0;
+	for (uint i = first; i < first + count && i < materials.size(); ++i)
+		flags |= materials[i].getBlend() ? (uint8)CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::IsTransparent
+		                                 : (uint8)CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::IsOpaque;
+	return flags;
 }
 
 CMeshBase *buildMeshShape(CMeshBase::CMeshBaseBuild &bbm,

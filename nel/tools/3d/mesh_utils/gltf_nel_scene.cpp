@@ -1087,6 +1087,8 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 						slot.Flags |= CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::BlendOut;
 					if (sx->getBool("nel_lod_coarse_mesh", false))
 						slot.Flags |= CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::CoarseMesh;
+					// the render passes of the slot, from the materials of the base mesh as the direct route sets them
+					slot.Flags |= NLGLTF::lodSlotOpacityFlags(mlBuild.BaseMesh.Materials, 0, numMaterials);
 					slot.MeshGeom = buildGeomForSlot(doc, *sx, *slots[s].second, numMaterials, &err);
 					if (!slot.MeshGeom)
 					{

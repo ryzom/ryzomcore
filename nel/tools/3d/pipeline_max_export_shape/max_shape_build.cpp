@@ -580,7 +580,8 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 				NL3D::CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot slot;
 				slot.DistMax = getScriptAppDataFloat(n, NEL3D_APPDATA_LOD_DIST_MAX, 1000.f);
 				slot.BlendLength = NODEPROPS::nodePropFloat(n, NLSCENEPROPS::LodBlendLength);
-				slot.Flags = lodSlotFlags(n);
+				slot.Flags = lodSlotFlags(n)
+				    | NLGLTF::lodSlotOpacityFlags(buildBaseMesh.Materials, maxBaseBuild.FirstMaterial, (uint)maxBaseBuild.MaterialInfo.size());
 				if (lmCollect)
 				{
 					NL3D::CLightmapReceiverGeom lmGeom;
@@ -650,7 +651,9 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 			NL3D::CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot slot;
 			slot.DistMax = getScriptAppDataFloat(sn, NEL3D_APPDATA_LOD_DIST_MAX, 1000.f);
 			slot.BlendLength = NODEPROPS::nodePropFloat(sn, NLSCENEPROPS::LodBlendLength);
-			slot.Flags = lodSlotFlags(sn);
+			// a slot is built against the materials of the node with the LOD list
+			slot.Flags = lodSlotFlags(sn)
+			    | NLGLTF::lodSlotOpacityFlags(buildBaseMesh.Materials, maxBaseBuild.FirstMaterial, (uint)maxBaseBuild.MaterialInfo.size());
 			if (lmCollect && !slavePhys)
 			{
 				NL3D::CLightmapReceiverGeom lmGeom;

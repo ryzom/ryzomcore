@@ -1368,9 +1368,9 @@ bool CViewportCore::createInstance(SInstance &entry)
 	if (dynamic_cast<NL3D::CMeshMultiLod *>((NL3D::IShape *)entry.Shape))
 	{
 		// A multi LOD mesh puts its instance in the opaque and the transparent pass after the flags of
-		// the slot it draws. The headless shape build leaves both flags off (the reference exporter
-		// set them from the materials), which would draw it in neither pass: the view draws it in
-		// both, and the mesh draws each material in its own pass.
+		// the slot it draws, which the shape build set from the materials the shape was built with. The
+		// materials of the view's instance are the edited ones, and those of a pick frame: the view draws
+		// it in both passes, and the mesh draws each material in its own pass.
 		entry.Instance.setBypassLODOpacityFlag(true);
 		entry.Instance.setOpacity(true);
 		entry.Instance.setTransparency(true);
