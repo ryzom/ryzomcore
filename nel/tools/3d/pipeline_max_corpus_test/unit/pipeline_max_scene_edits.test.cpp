@@ -50,6 +50,7 @@
 #include "../../pipeline_max/config.h"
 #include "../../pipeline_max/scene.h"
 #include "../../pipeline_max/full_registry.h"
+#include "../../pipeline_max/builtin/storage/app_data.h"
 #include "../../pipeline_max/builtin/node_impl.h"
 #include "../../pipeline_max/builtin/root_node.h"
 #include "../../pipeline_max/builtin/scene_impl.h"
@@ -665,6 +666,276 @@ TEST(PipelineMaxSceneEdits, NelMaterialTextureReferences)
 		EXPECT_NE(why.find("flat array of 0, without reference slot 0"), std::string::npos) << why;
 		EXPECT_EQ(s.write(), stream);
 	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// Application data of a node
+
+namespace {
+
+struct SEntry
+{
+	uint32 SubId;
+	std::string Text;
+	SEntry(uint32 subId, const std::string &text)
+	    : SubId(subId)
+	    , Text(text)
+	{
+	}
+};
+
+/// The application data chunk of script entries, as the modelling program stores it: the count, then one
+/// container per entry with its key (class, superclass, sub-id, size) and its terminated text
+TBytes appDataChunk(const std::vector<SEntry> &entries)
+{
+	std::vector<TBytes> children;
+	children.push_back(leaf(0x0100, u32((uint32)entries.size())));
+	for (size_t i = 0; i < entries.size(); ++i)
+	{
+		TBytes value(entries[i].Text.begin(), entries[i].Text.end());
+		value.push_back(0);
+		TBytes key;
+		put32(key, STORAGE::CAppData::ScriptClassId.a());
+		put32(key, STORAGE::CAppData::ScriptClassId.b());
+		put32(key, STORAGE::CAppData::ScriptSuperClassId);
+		put32(key, entries[i].SubId);
+		put32(key, (uint32)value.size());
+		children.push_back(cont(0x0110, { leaf(0x0120, key), leaf(0x0130, value) }));
+	}
+	return cont(0x2150, children);
+}
+
+/// A scene whose node (5) stores these chunks before its references
+std::vector<SObject> appDataScene(const std::vector<TBytes> &before)
+{
+	std::vector<SObject> o = sceneStart();
+	o.push_back(SObject(CStdMat2::ClassId, CStdMat2::SuperClassId));
+	o.push_back(SObject(CStdMat2::ClassId, CStdMat2::SuperClassId));
+	std::vector<TBytes> node = before;
+	node.push_back(refsMap(pairs(1, 1, 6, 1)));
+	node.push_back(leaf(0x09ce, u32(0x0c)));
+	TBytes parent;
+	put32(parent, 0);
+	put32(parent, 0);
+	node.push_back(leaf(0x0960, parent));
+	node.push_back(leaf(0x0962, utf16("Box01")));
+	o.push_back(SObject(CNodeImpl::ClassId, CNodeImpl::SuperClassId, node));
+	o.push_back(sceneObject());
+	return o;
+}
+
+TBytes appDataStream(const std::vector<TBytes> &before, uint16 version = Version9)
+{
+	TBytes cd, stream;
+	sceneBytes(version, appDataScene(before), cd, stream);
+	return stream;
+}
+
+TBytes appDataDirectory()
+{
+	TBytes cd, stream;
+	sceneBytes(Version9, appDataScene(std::vector<TBytes>()), cd, stream);
+	return cd;
+}
+
+const uint32 s_DontExport = 1423062565, s_IgName = 1423062564, s_DistMax = 1423062552;
+
+} /* anonymous namespace */
+
+TEST(PipelineMaxSceneEdits, AppDataOnANodeThatHasNone)
+{
+	// The chunk is made as the first chunk of the node, before its references: where every node of the
+	// graphics repository that has one stores it, and where the modelling program puts it on a node that
+	// had none (probe H_storage_steps, step 01)
+	const TBytes plain = appDataStream({});
+	const TBytes want = appDataStream({ appDataChunk({ SEntry(s_DontExport, "1") }) });
+	{
+		CMemoryScene s(appDataDirectory(), plain);
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(s.object(s_Node));
+		ASSERT_TRUE(node);
+		EXPECT_EQ(node->existingAppData(), nullptr);
+		ASSERT_TRUE(node->appData()->setScriptString(s_DontExport, "1"));
+		EXPECT_FALSE(node->appData()->storedInFile());
+		EXPECT_EQ(s.write(), want);
+	}
+	// read again: the entry is there; taken out again, the node is stored as it was, without a chunk
+	{
+		CMemoryScene s(appDataDirectory(), want);
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(s.object(s_Node));
+		ASSERT_TRUE(node && node->existingAppData());
+		std::string text, why;
+		EXPECT_TRUE(node->existingAppData()->getScriptString(s_DontExport, text));
+		EXPECT_EQ(text, "1");
+		EXPECT_TRUE(node->existingAppData()->storedInFile());
+		EXPECT_EQ(s.write(), want);
+	}
+	{
+		CMemoryScene s(appDataDirectory(), plain);
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(s.object(s_Node));
+		ASSERT_TRUE(node);
+		std::string why;
+		ASSERT_TRUE(node->appData()->setScriptString(s_DontExport, "1"));
+		ASSERT_TRUE(node->appData()->eraseScriptString(s_DontExport, why)) << why;
+		EXPECT_EQ(s.write(), plain);
+	}
+	// after the chunk 0x2140 of a node that has one
+	{
+		const TBytes other = leaf(0x2140, u32(7));
+		CMemoryScene s(appDataDirectory(), appDataStream({ other }));
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(s.object(s_Node));
+		ASSERT_TRUE(node);
+		ASSERT_TRUE(node->appData()->setScriptString(s_IgName, "street"));
+		EXPECT_EQ(s.write(), appDataStream({ other, appDataChunk({ SEntry(s_IgName, "street") }) }));
+	}
+}
+
+TEST(PipelineMaxSceneEdits, AppDataEntriesAddedChangedAndErased)
+{
+	const TBytes one = appDataStream({ appDataChunk({ SEntry(s_DontExport, "1") }) });
+	// a new entry goes after the stored ones (the modelling program appends, step 02 of the probe); a value
+	// of another length changes the sizes above it only
+	{
+		CMemoryScene s(appDataDirectory(), one);
+		STORAGE::CAppData *ad = dynamic_cast<CNodeImpl *>(s.object(s_Node))->existingAppData();
+		ASSERT_TRUE(ad);
+		ASSERT_TRUE(ad->setScriptString(s_IgName, "probe_ig"));
+		ASSERT_TRUE(ad->setScriptString(s_DontExport, "0"));
+		ASSERT_TRUE(ad->setScriptString(s_DistMax, "250.5"));
+		EXPECT_TRUE(ad->hasScriptEntry(s_DistMax));
+		EXPECT_EQ(ad->getScriptFloat(s_DistMax, 0.0f), 250.5f);
+		EXPECT_EQ(ad->getScriptInt(s_DontExport, 7), 0);
+		EXPECT_EQ(s.write(), appDataStream({ appDataChunk({ SEntry(s_DontExport, "0"), SEntry(s_IgName, "probe_ig"), SEntry(s_DistMax, "250.5") }) }));
+	}
+	// an entry in the middle taken out: the others keep their order
+	{
+		CMemoryScene s(appDataDirectory(), appDataStream({ appDataChunk({ SEntry(s_DontExport, "0"), SEntry(s_IgName, "probe_ig"), SEntry(s_DistMax, "250.5") }) }));
+		STORAGE::CAppData *ad = dynamic_cast<CNodeImpl *>(s.object(s_Node))->existingAppData();
+		ASSERT_TRUE(ad);
+		std::string why;
+		ASSERT_TRUE(ad->eraseScriptString(s_IgName, why)) << why;
+		EXPECT_FALSE(ad->hasScriptEntry(s_IgName));
+		// an entry that is not there: nothing to do
+		EXPECT_TRUE(ad->eraseScriptString(s_IgName, why));
+		EXPECT_EQ(s.write(), appDataStream({ appDataChunk({ SEntry(s_DontExport, "0"), SEntry(s_DistMax, "250.5") }) }));
+	}
+	// the last entry of a chunk the file stores taken out: the chunk stays, empty, as the modelling program
+	// stores a node whose entries were all deleted (step 03 of the probe)
+	{
+		CMemoryScene s(appDataDirectory(), one);
+		STORAGE::CAppData *ad = dynamic_cast<CNodeImpl *>(s.object(s_Node))->existingAppData();
+		ASSERT_TRUE(ad);
+		std::string why;
+		ASSERT_TRUE(ad->eraseScriptString(s_DontExport, why)) << why;
+		EXPECT_EQ(s.write(), appDataStream({ appDataChunk({}) }));
+	}
+}
+
+TEST(PipelineMaxSceneEdits, AnEmptyAppDataChunkIsReadAndKept)
+{
+	const TBytes empty = appDataStream({ appDataChunk({}) });
+	{
+		CMemoryScene s(appDataDirectory(), empty);
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(s.object(s_Node));
+		ASSERT_TRUE(node && node->existingAppData());
+		EXPECT_TRUE(node->existingAppData()->entries().empty());
+		EXPECT_EQ(s.write(), empty);
+	}
+	{
+		CMemoryScene s(appDataDirectory(), empty);
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(s.object(s_Node));
+		ASSERT_TRUE(node && node->existingAppData());
+		ASSERT_TRUE(node->existingAppData()->setScriptString(s_DontExport, "1"));
+		EXPECT_EQ(s.write(), appDataStream({ appDataChunk({ SEntry(s_DontExport, "1") }) }));
+	}
+}
+
+TEST(PipelineMaxSceneEdits, AppDataRefusals)
+{
+	// a file of a Scene version the edits were not checked on: nothing is written, nothing erased
+	{
+		TBytes cd, stream;
+		sceneBytes(0x2004, appDataScene({ appDataChunk({ SEntry(s_DontExport, "1") }) }), cd, stream);
+		CMemoryScene s(cd, stream);
+		STORAGE::CAppData *ad = dynamic_cast<CNodeImpl *>(s.object(s_Node))->existingAppData();
+		ASSERT_TRUE(ad);
+		std::string why;
+		EXPECT_FALSE(ad->setScriptString(s_DontExport, "0"));
+		EXPECT_FALSE(ad->eraseScriptString(s_DontExport, why));
+		EXPECT_NE(why.find("0x2004"), std::string::npos) << why;
+		EXPECT_EQ(s.write(), stream);
+	}
+	// a text with a NUL is not a value of an entry
+	{
+		CMemoryScene s(appDataDirectory(), appDataStream({}));
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(s.object(s_Node));
+		ASSERT_TRUE(node);
+		EXPECT_FALSE(node->appData()->setScriptString(s_IgName, std::string("a\0b", 3)));
+		EXPECT_EQ(s.write(), appDataStream({}));
+	}
+}
+
+TEST(PipelineMaxSceneEdits, ScriptValueTexts)
+{
+	typedef STORAGE::CAppData A;
+	EXPECT_EQ(A::scriptTextOfInt(32), "32");
+	EXPECT_EQ(A::scriptTextOfInt(-1), "-1");
+	EXPECT_EQ(A::scriptTextOfFloat(1000.0f), "1000");
+	EXPECT_EQ(A::scriptTextOfFloat(0.1f), "0.1");
+	EXPECT_EQ(A::scriptTextOfFloat(1.4f), "1.4");
+	EXPECT_EQ(A::scriptTextOfFloat(0.005f), "0.005");
+	EXPECT_EQ(A::scriptTextOfColor(39, 57, 97, 255), "39 57 97 255");
+	sint32 i = 0;
+	EXPECT_TRUE(A::scriptTextToInt("32", i));
+	EXPECT_EQ(i, 32);
+	EXPECT_FALSE(A::scriptTextToInt("street", i));
+	float f = 0.0f;
+	EXPECT_TRUE(A::scriptTextToFloat("250.5", f));
+	EXPECT_EQ(f, 250.5f);
+	// what the dialog wrote under a locale with a decimal comma (47 950 bone distances and 254 interface
+	// thresholds of the graphics repository): the reference exporter plugin reads the comma as a point
+	EXPECT_TRUE(A::scriptTextToFloat("10,000000", f));
+	EXPECT_EQ(f, 10.0f);
+	EXPECT_TRUE(A::scriptTextToFloat("0,100000", f));
+	EXPECT_EQ(f, 0.1f);
+	EXPECT_TRUE(A::scriptTextToFloat("0.005", f));
+	EXPECT_EQ(f, 0.005f);
+	EXPECT_TRUE(A::scriptTextToFloat(" -1.5e2x", f));
+	EXPECT_EQ(f, -150.0f);
+	EXPECT_TRUE(A::scriptTextToFloat("1.0", f));
+	EXPECT_EQ(f, 1.0f);
+	EXPECT_TRUE(A::scriptTextToFloat("5.", f));
+	EXPECT_EQ(f, 5.0f);
+	EXPECT_TRUE(A::scriptTextToFloat(".5", f));
+	EXPECT_EQ(f, 0.5f);
+	f = 3.0f;
+	EXPECT_FALSE(A::scriptTextToFloat("", f));
+	EXPECT_FALSE(A::scriptTextToFloat("<different values>", f));
+	EXPECT_FALSE(A::scriptTextToFloat("-", f));
+	EXPECT_EQ(f, 3.0f);
+	// every float written reads back as itself
+	const float values[] = { 0.0f, 1.0f, 0.02f, 1.4f, 15.0f, 0.1f, 200.0f, 1e-5f, 123456.7f, -0.25f };
+	for (size_t k = 0; k < sizeof(values) / sizeof(values[0]); ++k)
+	{
+		float back = -1.0f;
+		ASSERT_TRUE(A::scriptTextToFloat(A::scriptTextOfFloat(values[k]), back));
+		// "%g" keeps six digits: the value read back is the one a second write gives again
+		EXPECT_EQ(A::scriptTextOfFloat(back), A::scriptTextOfFloat(values[k]));
+	}
+	uint8 c[4] = { 1, 2, 3, 4 };
+	A::scriptTextToColor("39 57 97 255", c);
+	EXPECT_EQ(c[0], 39);
+	EXPECT_EQ(c[1], 57);
+	EXPECT_EQ(c[2], 97);
+	EXPECT_EQ(c[3], 255);
+	A::scriptTextToColor("12 34", c);
+	EXPECT_EQ(c[0], 12);
+	EXPECT_EQ(c[1], 34);
+	EXPECT_EQ(c[2], 255);
+	EXPECT_EQ(c[3], 255);
+	A::scriptTextToColor("300 -5 0 0", c);
+	EXPECT_EQ(c[0], 255);
+	EXPECT_EQ(c[1], 0);
+	EXPECT_EQ(c[3], 0);
 }
 
 /* end of file */

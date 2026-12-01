@@ -105,9 +105,11 @@ void CAnimatable::build(uint16 version, uint filter)
 	}
 	if (m_AppData)
 	{
-		if (m_AppData->entries().size() == 0)
+		if (m_AppData->entries().size() == 0 && !m_AppData->storedInFile())
 		{
-			// Discard appdata if it has no entries
+			// An AppData made here that holds no entry is not stored: the object is written as it
+			// was read. One the file stores stays, also without entries (the modelling program
+			// itself stores the empty chunk after the last entry of an object was deleted).
 			delete m_AppData;
 			m_AppData = nullptr;
 		}

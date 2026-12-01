@@ -26,6 +26,8 @@ import sys
 SKIP_CODE = 77
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 EXAMPLES = 4
+# mode: the flag of pipeline_max_corpus_test and the prefix of its lines
+MODES = {'nel': ('--nel-census', 'N '), 'layout': ('--layout-census', 'L '), 'appdata': ('--appdata-structural-test', 'A ')}
 
 
 def list_max(root):
@@ -47,7 +49,7 @@ def list_max(root):
 
 def run_one(exe, path, mode):
 	try:
-		r = subprocess.run([exe, '--%s-census' % mode, path], capture_output=True, text=True, errors='replace', timeout=900)
+		r = subprocess.run([exe, MODES[mode][0], path], capture_output=True, text=True, errors='replace', timeout=900)
 	except subprocess.TimeoutExpired:
 		return path, None, '', 'TIMEOUT'
 	return path, r.returncode, r.stdout, r.stderr
@@ -61,7 +63,7 @@ def main():
 	ap.add_argument('--out', required=True)
 	ap.add_argument('--match', default='')
 	ap.add_argument('--limit', type=int, default=0)
-	ap.add_argument('--mode', default='nel', choices=['nel', 'layout'], help='nel: --nel-census (lines "N "); layout: --layout-census (lines "L ")')
+	ap.add_argument('--mode', default='nel', choices=sorted(MODES), help='nel: --nel-census (lines "N "); layout: --layout-census (lines "L "); appdata: --appdata-structural-test (lines "A ")')
 	args = ap.parse_args()
 	if not args.graphics or not os.path.isdir(args.graphics):
 		print('SKIP: no graphics folder (set NEL_GRAPHICS_DIR)')
@@ -84,7 +86,7 @@ def main():
 	objects = []
 	done = 0
 	with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as ex:
-		prefix = 'N ' if args.mode == 'nel' else 'L '
+		prefix = MODES[args.mode][1]
 		for path, rc, out, err in ex.map(lambda p: run_one(exe, p, args.mode), files):
 			done += 1
 			rel = os.path.relpath(path, args.graphics).replace('\\', '/')

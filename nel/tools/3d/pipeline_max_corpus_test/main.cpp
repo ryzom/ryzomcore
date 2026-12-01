@@ -2449,6 +2449,8 @@ int main(int argc, char **argv)
 	bool doMtlCensus = false;
 	bool doNelCensus = false;
 	bool doLayoutCensus = false;
+	bool doObjectDump = false;
+	bool doAppDataStructural = false;
 	bool doMtlNullSave = false;
 	bool doMtlEditTest = false;
 	std::string tempDir;
@@ -2482,6 +2484,8 @@ int main(int argc, char **argv)
 		else if (a == "--mtl-census") doMtlCensus = true;
 		else if (a == "--nel-census") doNelCensus = true;
 		else if (a == "--layout-census") doLayoutCensus = true;
+		else if (a == "--object-dump") doObjectDump = true;
+		else if (a == "--appdata-structural-test") doAppDataStructural = true;
 		else if (a == "--mtl-null-save") doMtlNullSave = true;
 		else if (a == "--mtl-edit-test") doMtlEditTest = true;
 		else if (a == "--temp-dir" && i + 1 < argc) tempDir = argv[++i];
@@ -2543,6 +2547,10 @@ int main(int argc, char **argv)
 		return nelCensus(maxFile, in, &reg, verbose);
 	if (doLayoutCensus)
 		return layoutCensus(maxFile, in, &reg, verbose);
+	if (doObjectDump)
+		return objectDump(maxFile, in, &reg, verbose);
+	if (doAppDataStructural)
+		return appDataStructuralTest(maxFile, in, &reg, verbose);
 
 	if (doPb2SelfTest)
 	{

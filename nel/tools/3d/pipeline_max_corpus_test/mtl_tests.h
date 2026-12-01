@@ -59,6 +59,18 @@ int nelCensus(const std::string &maxFile, PIPELINE::MAX::CStorageOleIn &in, PIPE
 /// the file could not be read.
 int layoutCensus(const std::string &maxFile, PIPELINE::MAX::CStorageOleIn &in, PIPELINE::MAX::CSceneClassRegistry *reg, bool verbose);
 
+/// --object-dump: print the streams, the directories, the stored script definitions and every object
+/// of a file with its chunks, application data entries and references, as text for comparing two saves
+/// (--verbose: every byte of a chunk instead of its first 40). Returns 0, or 1 when the file could not
+/// be read.
+int objectDump(const std::string &maxFile, PIPELINE::MAX::CStorageOleIn &in, PIPELINE::MAX::CSceneClassRegistry *reg, bool verbose);
+
+/// --appdata-structural-test: script application data written to nodes that had none, added to and
+/// changed on nodes that had some, read back from the written Scene stream with every other object
+/// unchanged, and taken off again. Prints "A result=ok ..." or "A result=fail ... what=..."; a file of
+/// a Scene version the edits are not made for prints "A result=refused-version". Returns 0 on success.
+int appDataStructuralTest(const std::string &maxFile, PIPELINE::MAX::CStorageOleIn &in, PIPELINE::MAX::CSceneClassRegistry *reg, bool verbose);
+
 /// --mtl-null-save: load through the document helper, save without an edit to a scratch copy in
 /// scratchDir, require every stream byte-identical. Returns 0 on success, 1 on failure.
 int mtlNullSave(const std::string &maxFile, const std::string &scratchDir, bool verbose);
