@@ -22,6 +22,8 @@ SET(NL_MATERIAL_EDITOR_DOC_SOURCES
   panoply.h
   param_diff.cpp
   param_diff.h
+  path_text.cpp
+  path_text.h
   probe.cpp
   probe.h
   scene_export.cpp

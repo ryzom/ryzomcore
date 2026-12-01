@@ -25,6 +25,7 @@
  */
 
 #include "scene_export.h"
+#include "doc/path_text.h"
 
 #include <nel/misc/common.h>
 #include <nel/misc/path.h>
@@ -56,7 +57,7 @@ namespace {
 
 QString native(const QString &path)
 {
-	return QDir::toNativeSeparators(path);
+	return pathInText(path);
 }
 
 /// The key of a path as the system compares them.

@@ -26,6 +26,7 @@
  */
 
 #include "doc/model_file_access.h"
+#include "doc/path_text.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -180,9 +181,9 @@ bool CModelFileAccess::allowed(const QString &path, QString &reason) const
 	if (inside)
 		return true;
 	reason = m_Graphics.isEmpty()
-	    ? QString("it lies outside the folder of the model ('%1'), and only files in that folder or below it are read").arg(QDir::toNativeSeparators(m_Folder))
+	    ? QString("it lies outside the folder of the model ('%1'), and only files in that folder or below it are read").arg(pathInText(m_Folder))
 	    : QString("it lies outside the folder of the model and the graphics folder of the project ('%1'), and only files in these are read")
-	          .arg(QDir::toNativeSeparators(m_Graphics));
+	          .arg(pathInText(m_Graphics));
 	return false;
 }
 

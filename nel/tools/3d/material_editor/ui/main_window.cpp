@@ -62,6 +62,7 @@
 #include <QVBoxLayout>
 
 #include "ui/main_window.h"
+#include "doc/path_text.h"
 #include "editor_settings.h"
 #include "icons.h"
 #include "theme.h"
@@ -186,7 +187,7 @@ QString startMessageHtml(const QString &message, const QString &file, const QFon
 	{
 		const QRegularExpressionMatch match = it.next();
 		html += plainHtml(text.mid(at, match.capturedStart() - at));
-		html += "'<nobr>" + metrics.elidedText(match.captured(1), Qt::ElideMiddle, width).toHtmlEscaped() + "</nobr>'";
+		html += "'<nobr>" + NLMTLDOC::shownPathForm(metrics.elidedText(match.captured(1), Qt::ElideMiddle, width)).toHtmlEscaped() + "</nobr>'";
 		at = match.capturedEnd();
 	}
 	html += plainHtml(text.mid(at));
@@ -829,8 +830,8 @@ void CMainWindow::setStartPage(const QString &title, const QString &file, const 
 	m_StartTitle->setText(title);
 	// the path as the window shows paths (shownPath), elided in the middle; whole in the tooltip
 	const QString path = file.isEmpty() ? QString() : shownPath(file);
-	setFormat(m_StartPath, [path](const QFontMetrics &metrics, int width) { return metrics.elidedText(path, Qt::ElideMiddle, width); });
-	m_StartPath->setToolTip(file.isEmpty() ? QString() : QDir::toNativeSeparators(CProject::normalisePath(file)));
+	setFormat(m_StartPath, [path](const QFontMetrics &metrics, int width) { return NLMTLDOC::shownPathForm(metrics.elidedText(path, Qt::ElideMiddle, width)); });
+	m_StartPath->setToolTip(file.isEmpty() ? QString() : NLMTLDOC::pathInText(CProject::normalisePath(file)));
 	m_StartPath->setVisible(!path.isEmpty());
 	m_StartMessage = message;
 	setFormat(m_StartText, [message, file](const QFontMetrics &metrics, int width) { return startMessageHtml(message, file, metrics, width); });
@@ -1180,13 +1181,13 @@ void CMainWindow::updateTitle()
 	// the scene and its folder in the project, then the program and the project
 	QString title = "NeL Material Editor";
 	if (m_Project.isValid())
-		title += " - " + QDir::toNativeSeparators(m_Project.root().isEmpty() ? m_Project.graphics() : m_Project.root());
+		title += " - " + NLMTLDOC::pathInText(m_Project.root().isEmpty() ? m_Project.graphics() : m_Project.root());
 	const QString scene = !m_DocumentPath.isEmpty() ? m_DocumentPath : (m_Controller ? m_Controller->scenePath() : QString());
 	const bool loading = m_DocumentPath.isEmpty() && m_Controller && m_Controller->sceneState() == CSessionController::SceneLoading;
 	if (!m_DocumentPath.isEmpty() || loading)
 	{
 		const QString relative = m_Project.relativePath(QFileInfo(scene).absolutePath());
-		const QString folder = relative.isNull() ? QDir::toNativeSeparators(QFileInfo(scene).absolutePath()) : QDir::toNativeSeparators(relative);
+		const QString folder = relative.isNull() ? NLMTLDOC::pathInText(QFileInfo(scene).absolutePath()) : NLMTLDOC::pathInText(relative);
 		const QString name = loading ? QString("Opening %1").arg(QFileInfo(scene).fileName()) : QFileInfo(scene).fileName() + "[*]";
 		title = folder.isEmpty() ? QString("%1 - %2").arg(name, title) : QString("%1 (%2) - %3").arg(name, folder, title);
 	}
@@ -1238,8 +1239,8 @@ void CMainWindow::setProject(const CProject &project)
 	if (!changed)
 		return;
 	if (project.isValid())
-		showHint(project.root().isEmpty() ? QString("Graphics folder %1 (no project root)").arg(QDir::toNativeSeparators(project.graphics()))
-		                                  : QString("Project %1").arg(QDir::toNativeSeparators(project.root())),
+		showHint(project.root().isEmpty() ? QString("Graphics folder %1 (no project root)").arg(NLMTLDOC::pathInText(project.graphics()))
+		                                  : QString("Project %1").arg(NLMTLDOC::pathInText(project.root())),
 		    8000);
 	emit projectChanged();
 }
@@ -1340,8 +1341,8 @@ QString CMainWindow::shownPath(const QString &file) const
 		return m_Project.displayPath(file);
 	const QString fromCurrent = CProject::relativeTo(QDir::currentPath(), file);
 	if (!fromCurrent.isEmpty())
-		return QDir::toNativeSeparators(fromCurrent);
-	return QDir::toNativeSeparators(CProject::normalisePath(file));
+		return NLMTLDOC::pathInText(fromCurrent);
+	return NLMTLDOC::pathInText(CProject::normalisePath(file));
 }
 
 void CMainWindow::addRecentFile(const QString &path)
@@ -1365,12 +1366,12 @@ void CMainWindow::updateRecentMenu()
 	{
 		++number;
 		const bool exists = QFileInfo(file).isFile();
-		QString text = QDir::toNativeSeparators(file);
-		text = m_RecentMenu->fontMetrics().elidedText(text, Qt::ElideMiddle, 520).replace('&', "&&");
+		QString text = NLMTLDOC::pathInText(file);
+		text = NLMTLDOC::shownPathForm(m_RecentMenu->fontMetrics().elidedText(text, Qt::ElideMiddle, 520)).replace('&', "&&");
 		if (number < 10)
 			text = QString("&%1 %2").arg(number).arg(text);
 		QAction *action = m_RecentMenu->addAction(exists ? text : QString("%1 (not found)").arg(text));
-		action->setToolTip(exists ? QDir::toNativeSeparators(file) : QString("%1 does not exist any more").arg(QDir::toNativeSeparators(file)));
+		action->setToolTip(exists ? NLMTLDOC::pathInText(file) : QString("%1 does not exist any more").arg(NLMTLDOC::pathInText(file)));
 		action->setStatusTip(action->toolTip());
 		action->setEnabled(exists);
 		action->setData(file);
@@ -1422,14 +1423,14 @@ void CMainWindow::updateRecentMenu()
 		row->setTextFormat(Qt::RichText);
 		row->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
 		row->setMinimumWidth(40);
-		const QString native = QDir::toNativeSeparators(file);
+		const QString native = NLMTLDOC::pathInText(file);
 		row->setToolTip(native);
 		const QString link = QUrl::fromLocalFile(file).toString();
 		const QString name = QFileInfo(file).fileName();
-		const QString folder = QDir::toNativeSeparators(QFileInfo(file).absolutePath());
+		const QString folder = NLMTLDOC::pathInText(QFileInfo(file).absolutePath());
 		row->setFormat([link, name, folder](const QFontMetrics &metrics, int width) {
 			const int room = width - metrics.horizontalAdvance(name) - metrics.horizontalAdvance(QString("  "));
-			const QString elided = room > metrics.horizontalAdvance(QString("...")) ? metrics.elidedText(folder, Qt::ElideMiddle, room) : QString();
+			const QString elided = room > metrics.horizontalAdvance(QString("...")) ? NLMTLDOC::shownPathForm(metrics.elidedText(folder, Qt::ElideMiddle, room)) : QString();
 			return QString("<a href=\"%1\">%2</a>&nbsp;&nbsp;<span style=\"color:#808080\">%3</span>")
 			    .arg(link.toHtmlEscaped(), name.toHtmlEscaped(), elided.toHtmlEscaped());
 		});

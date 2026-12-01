@@ -193,11 +193,15 @@ struct SNamedPlace
 	QString Path;
 	QString Name;
 };
-/// text without the places on disk outside the graphics folder: every absolute path in it (a drive, a share or a root;
-/// quoted, or up to the end of its last part) that lies in graphics stays as it is; one in a named place becomes the name
-/// of the place and the rest of the path below it (the longest place first); any other becomes "<a path outside the
-/// graphics folder>". Separators either way, the letter case as the system compares paths.
-QString withoutOutsidePaths(const QString &text, const QString &graphics, const std::vector<SNamedPlace> &places);
+/// text without the places on disk outside the graphics folder: every absolute path in it that lies in graphics stays as it is;
+/// one in a named place becomes the name of the place and the rest of the path below it (the longest place first); any other
+/// becomes "<a path outside the graphics folder>". Separators either way, the letter case as the system compares paths. The
+/// paths noted (the editor wrote them through NLMTLDOC::pathInText) are found by their exact spelling; the rest of the text is
+/// read by a guess where a path starts (a drive, a share, a device path, a root, a file: URL) and ends (its closing quote, or
+/// the end of its last part). A rich text keeps its markup: its tags are no paths, the values of their attributes and the text
+/// between them are read as above.
+QString withoutOutsidePaths(const QString &text, const QString &graphics, const std::vector<SNamedPlace> &places,
+    const std::vector<QString> &noted = std::vector<QString>());
 /// The places the endpoint names: the folder of the window's last export, the folder of the editor (its tools), the
 /// per-user folder (settings, log, caches), the temporary folder, the home folder, the project in use.
 std::vector<SNamedPlace> namedPlaces(CEditorCtrl &ctrl);

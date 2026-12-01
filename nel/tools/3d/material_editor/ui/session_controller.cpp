@@ -43,6 +43,7 @@
 #include <QUrl>
 
 #include "ui/session_controller.h"
+#include "doc/path_text.h"
 #include "doc/commands.h"
 #include "doc/user_folders.h"
 #include "editor_settings.h"
@@ -438,11 +439,11 @@ bool CSessionController::openScene(const QString &path, TUnsavedEdits unsaved, Q
 	if (sameFile(clean, m_ScenePath) && (m_SceneState == SceneOpen || m_SceneState == SceneLoading))
 		return true;
 	if (clean.isEmpty() || !info.isFile())
-		reason = QString("'%1' is not a file.").arg(QDir::toNativeSeparators(clean.isEmpty() ? path : clean));
+		reason = QString("'%1' is not a file.").arg(NLMTLDOC::pathInText(clean.isEmpty() ? path : clean));
 	else if (!isModelFileName(info.fileName()))
-		reason = QString("'%1' is not a model file: the editor opens %2 files.").arg(QDir::toNativeSeparators(clean), modelFileExtensions().join(", "));
+		reason = QString("'%1' is not a model file: the editor opens %2 files.").arg(NLMTLDOC::pathInText(clean), modelFileExtensions().join(", "));
 	else if (m_Projects && !m_Projects->checkFile(clean, reason) && reason.isEmpty())
-		reason = QString("'%1' is refused by the project rules, which give no reason.").arg(QDir::toNativeSeparators(clean));
+		reason = QString("'%1' is refused by the project rules, which give no reason.").arg(NLMTLDOC::pathInText(clean));
 	if (!reason.isEmpty())
 	{
 		// the scene stays as it is
@@ -1774,7 +1775,7 @@ void CSessionController::showInFolder(const QString &file)
 {
 	const QFileInfo info(file);
 #ifdef Q_OS_WIN
-	QProcess::startDetached("explorer.exe", QStringList() << "/select," + QDir::toNativeSeparators(info.absoluteFilePath()));
+	QProcess::startDetached("explorer.exe", QStringList() << "/select," + NLMTLDOC::pathInText(info.absoluteFilePath()));
 #else
 	QDesktopServices::openUrl(QUrl::fromLocalFile(info.absolutePath()));
 #endif

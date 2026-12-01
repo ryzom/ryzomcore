@@ -48,6 +48,7 @@
 #include <QVBoxLayout>
 
 #include "ui/scene_file_commands.h"
+#include "doc/path_text.h"
 
 #include <nel/misc/debug.h>
 
@@ -490,7 +491,7 @@ bool CSceneFileCommands::checkTarget(const QString &given, bool overwrite, QStri
 	}
 	if (info.suffix().compare(suffix, Qt::CaseInsensitive) != 0)
 	{
-		error = QString("'%1' is not a .%2 file: Save As glTF writes %3.").arg(QDir::toNativeSeparators(target), suffix, suffix == "glb" ? QString("a .glb, as the model is one") : QString("a .gltf with its .bin"));
+		error = QString("'%1' is not a .%2 file: Save As glTF writes %3.").arg(NLMTLDOC::pathInText(target), suffix, suffix == "glb" ? QString("a .glb, as the model is one") : QString("a .gltf with its .bin"));
 		return false;
 	}
 	if (isSidecarFileName(target.toUtf8().constData()))
@@ -505,29 +506,29 @@ bool CSceneFileCommands::checkTarget(const QString &given, bool overwrite, QStri
 	}
 	if (!QFileInfo(info.absolutePath()).isDir())
 	{
-		error = QString("The folder of '%1' does not exist: choose an existing folder.").arg(QDir::toNativeSeparators(target));
+		error = QString("The folder of '%1' does not exist: choose an existing folder.").arg(NLMTLDOC::pathInText(target));
 		return false;
 	}
 	if (info.exists() && info.isDir())
 	{
-		error = QString("'%1' is a folder.").arg(QDir::toNativeSeparators(target));
+		error = QString("'%1' is a folder.").arg(NLMTLDOC::pathInText(target));
 		return false;
 	}
 	if (info.exists() && !overwrite)
 	{
-		error = QString("'%1' exists: choose another name, or confirm replacing it.").arg(QDir::toNativeSeparators(target));
+		error = QString("'%1' exists: choose another name, or confirm replacing it.").arg(NLMTLDOC::pathInText(target));
 		return false;
 	}
 	if (info.exists() && !info.isWritable())
 	{
-		error = QString("'%1' is read-only: make it writable (or check it out), then save again.").arg(QDir::toNativeSeparators(target));
+		error = QString("'%1' is read-only: make it writable (or check it out), then save again.").arg(NLMTLDOC::pathInText(target));
 		return false;
 	}
 	// the editor continues on the new file: one it opens
 	QString why;
 	if (m_Controller->projectResolver() && !m_Controller->projectResolver()->checkFile(target, why))
 	{
-		error = QString("The editor would not open '%1' (%2): save it inside a project.").arg(QDir::toNativeSeparators(target), why);
+		error = QString("The editor would not open '%1' (%2): save it inside a project.").arg(NLMTLDOC::pathInText(target), why);
 		return false;
 	}
 	const QString sidecar = QString::fromUtf8(sidecarPathOf(target.toUtf8().constData()).c_str());
@@ -765,7 +766,7 @@ void CSceneFileCommands::onSaveAsGltf()
 		asked = false;
 		if (QFileInfo::exists(target))
 		{
-			if (!m_SaveQuestion(QString("'%1' exists. Replace it?").arg(QDir::toNativeSeparators(target)), "Replace"))
+			if (!m_SaveQuestion(QString("'%1' exists. Replace it?").arg(NLMTLDOC::pathInText(target)), "Replace"))
 				return;
 			asked = true;
 		}

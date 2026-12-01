@@ -25,6 +25,7 @@
  */
 
 #include "export_tools.h"
+#include "doc/path_text.h"
 
 #include <nel/misc/common.h>
 #include <nel/misc/file.h>
@@ -66,7 +67,7 @@ const int s_MaxOutput = 4 * 1024 * 1024;
 
 QString native(const QString &path)
 {
-	return QDir::toNativeSeparators(path);
+	return pathInText(path);
 }
 
 /// A file moved over another (or into a free place), inside one folder tree; false with the reason. A read-only file
