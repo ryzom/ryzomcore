@@ -63,6 +63,7 @@
 #include "../../pipeline_max/builtin/param_block_2.h"
 #include "../../pipeline_max/builtin/scripted_plugin.h"
 #include "../../pipeline_max/builtin/nel_mtl.h"
+#include "../../pipeline_max_export_common/node_props.h"
 
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
@@ -1073,6 +1074,114 @@ TEST(PipelineMaxSceneEdits, ScriptEntryText)
 		EXPECT_FALSE(ad->setScriptText(s_IgName, std::string("a\0b", 3)));
 		EXPECT_EQ(s.write(), appDataStream({ appDataChunk({ SEntry(s_IgName, "for\xeat__"), SEntry(interfaceFile, tail) }) }));
 	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// The NeL properties of a node through the catalogue
+
+TEST(PipelineMaxSceneEdits, NodePropertiesAreReadAsTheExportReadsThem)
+{
+	using namespace NLSCENEPROPS;
+	const uint32 lodCount = 1423062537, accel = 1423062561, collision = 1423062613, blendLength = 1423062553, lmcSun = 1423062640;
+	const TBytes stored = appDataStream({ appDataChunk({ SEntry(s_IgName, "fy_inn"), SEntry(s_DontExport, "2"), SEntry(collision, "2"), SEntry(s_DistMax, "250,5"),
+	    SEntry(accel, "34"), SEntry(lodCount, "2"), SEntry(lodCount + 1, "tree_lod1"), SEntry(lodCount + 2, "tree_lod2"), SEntry(lodCount + 3, "left over"),
+	    SEntry(lmcSun, "10 20 30 255"), SEntry(blendLength, "soon") }) });
+	CMemoryScene s(appDataDirectory(), stored);
+	CSceneClass *node = s.object(s_Node);
+	NODEPROPS::CMaxNodeProps props(node);
+	EXPECT_EQ(NODEPROPS::nodePropString(node, InstanceGroup), "fy_inn");
+	// a switch the reference tests for "not 0", and one it tests for "1"
+	EXPECT_TRUE(NODEPROPS::nodePropBool(node, DontExport));
+	EXPECT_FALSE(NODEPROPS::nodePropBool(node, Collision));
+	// a decimal comma, as a dialog on a machine of that locale wrote it
+	EXPECT_EQ(NODEPROPS::nodePropFloat(node, LodDistMax), 250.5f);
+	// the parts of the accelerator entry: a cluster, clusterized, audible like visible (the bit is stored the other way round)
+	EXPECT_EQ(NODEPROPS::nodePropInt(node, AccelType), 2);
+	EXPECT_TRUE(NODEPROPS::nodePropBool(node, AccelClusterize));
+	EXPECT_FALSE(NODEPROPS::nodePropBool(node, AccelDynamicPortal));
+	EXPECT_TRUE(NODEPROPS::nodePropBool(node, AccelAudibleLikeVisible));
+	// the list has as many names as its count says
+	std::vector<std::string> names;
+	NODEPROPS::nodePropStringList(node, LodNames, names);
+	ASSERT_EQ(names.size(), 2u);
+	EXPECT_EQ(names[0], "tree_lod1");
+	EXPECT_EQ(names[1], "tree_lod2");
+	EXPECT_EQ(NODEPROPS::nodePropColor(node, LmcAmbientSun), NLMISC::CRGBA(10, 20, 30));
+	// a text where a number is read: the default of the export, and the entry is there all the same
+	CPropValue value;
+	EXPECT_FALSE(props.stored(LodBlendLength, value));
+	EXPECT_TRUE(props.hasEntry(LodBlendLength));
+	EXPECT_EQ(NODEPROPS::nodePropFloat(node, LodBlendLength), 5.f);
+	// nothing stored: the defaults of the reference exporter plugin
+	EXPECT_FALSE(props.hasEntry(LodBlendIn));
+	EXPECT_TRUE(NODEPROPS::nodePropBool(node, LodBlendIn));
+	EXPECT_TRUE(NODEPROPS::nodePropBool(node, RealtimeLight));
+	EXPECT_EQ(NODEPROPS::nodePropString(node, OcclusionModel), "no occlusion");
+	// a property a .max file does not store
+	EXPECT_FALSE(props.stored(SkeletonRoot, value));
+	// an object that carries no entries, and none at all
+	EXPECT_TRUE(NODEPROPS::nodePropBool(s.object(s_MatA), LodBlendOut));
+	EXPECT_EQ(NODEPROPS::nodePropFloat(NULL, LodDistMax), 1000.f);
+	EXPECT_EQ(s.write(), stored);
+}
+
+TEST(PipelineMaxSceneEdits, NodePropertiesAreWrittenAsTheScriptsWriteThem)
+{
+	using namespace NLSCENEPROPS;
+	const uint32 lodCount = 1423062537, accel = 1423062561, lmcSun = 1423062640;
+	const TBytes none = appDataStream(std::vector<TBytes>());
+	CMemoryScene s(appDataDirectory(), none);
+	CSceneClass *node = s.object(s_Node);
+	NODEPROPS::CMaxNodeProps props(node);
+	std::string why;
+	uint replaced = 7;
+	// a part of the accelerator entry on a node without one: the other parts as the export reads them
+	ASSERT_TRUE(props.set(AccelDynamicPortal, CPropValue::fromBool(true), why)) << why;
+	ASSERT_TRUE(props.set(AccelType, CPropValue::fromInt(1), why)) << why;
+	ASSERT_TRUE(props.set(AccelAudibleLikeVisible, CPropValue::fromBool(false), why)) << why;
+	EXPECT_EQ(NODEPROPS::nodePropInt(node, AccelType), 1);
+	EXPECT_TRUE(NODEPROPS::nodePropBool(node, AccelClusterize));
+	EXPECT_FALSE(NODEPROPS::nodePropBool(node, AccelAudibleLikeVisible));
+	// a part has no entry of its own: taking it out sets it to its default
+	ASSERT_TRUE(props.erase(AccelDynamicPortal, why)) << why;
+	EXPECT_FALSE(NODEPROPS::nodePropBool(node, AccelDynamicPortal));
+	ASSERT_TRUE(props.set(LodNames, CPropValue::fromStringList({ "tree_lod1", "tree_lod2" }), why, &replaced)) << why;
+	EXPECT_EQ(replaced, 0u);
+	ASSERT_TRUE(props.set(LodDistMax, CPropValue::fromFloat(12.5f), why)) << why;
+	ASSERT_TRUE(props.set(LodBlendIn, CPropValue::fromBool(false), why)) << why;
+	ASSERT_TRUE(props.set(LmcAmbientSun, CPropValue::fromColor(NLMISC::CRGBA(1, 2, 3)), why)) << why;
+	// a text is stored in the code page of the file; what that cannot hold is replaced, and counted
+	ASSERT_TRUE(props.set(InstanceGroup, CPropValue::fromString("for\xc3\xaat_\xc5\x82"), why, &replaced)) << why;
+	EXPECT_EQ(replaced, 1u);
+	EXPECT_EQ(NODEPROPS::nodePropString(node, InstanceGroup), "for\xc3\xaat__");
+	// refused: a value of another type, outside the range, a property of another kind of file
+	EXPECT_FALSE(props.set(LodDistMax, CPropValue::fromInt(3), why));
+	EXPECT_FALSE(props.set(LodDistMax, CPropValue::fromFloat(-2.f), why));
+	EXPECT_FALSE(props.set(LightGroup, CPropValue::fromInt(9), why));
+	EXPECT_FALSE(props.set(SkeletonRoot, CPropValue::fromBool(true), why));
+	EXPECT_NE(why.find("skeleton.root"), std::string::npos) << why;
+	EXPECT_EQ(s.write(), appDataStream({ appDataChunk({ SEntry(accel, "97"), SEntry(lodCount + 1, "tree_lod1"), SEntry(lodCount + 2, "tree_lod2"), SEntry(lodCount, "2"), SEntry(s_DistMax, "12.5"), SEntry(1423062548, "0"), SEntry(lmcSun, "1 2 3 255"), SEntry(s_IgName, "for\xeat__") }) }));
+}
+
+TEST(PipelineMaxSceneEdits, NodePropertiesTakenOutGiveTheFileBack)
+{
+	using namespace NLSCENEPROPS;
+	const TBytes none = appDataStream(std::vector<TBytes>());
+	CMemoryScene s(appDataDirectory(), none);
+	NODEPROPS::CMaxNodeProps props(s.object(s_Node));
+	std::string why;
+	ASSERT_TRUE(props.set(InstanceGroup, CPropValue::fromString("fy_inn"), why)) << why;
+	ASSERT_TRUE(props.set(LodNames, CPropValue::fromStringList({ "a", "b", "c" }), why)) << why;
+	ASSERT_TRUE(props.set(AccelClusterize, CPropValue::fromBool(false), why)) << why;
+	ASSERT_TRUE(props.erase(InstanceGroup, why)) << why;
+	ASSERT_TRUE(props.erase(LodNames, why)) << why;
+	// a part of an entry goes back to its default; the entry itself is taken out through one of its parts
+	// only by the caller that knows every part is at its default again
+	ASSERT_TRUE(props.erase(AccelClusterize, why)) << why;
+	EXPECT_TRUE(props.hasEntry(AccelClusterize));
+	EXPECT_TRUE(props.erase(InstanceGroup, why));
+	EXPECT_TRUE(props.erase(SkeletonRoot, why));
+	EXPECT_EQ(s.write(), appDataStream({ appDataChunk({ SEntry(1423062561, "32") }) }));
 }
 
 // ---------------------------------------------------------------------------------------------
