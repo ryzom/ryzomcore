@@ -575,7 +575,7 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 				tryApplyInterface(node, buildMesh, tmCache, hasPhysique);
 				NL3D::CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot slot;
 				slot.DistMax = getScriptAppDataFloat(n, NEL3D_APPDATA_LOD_DIST_MAX, 1000.f);
-				slot.BlendLength = getScriptAppDataFloat(n, NEL3D_APPDATA_LOD_BLEND_LENGTH, 0.f);
+				slot.BlendLength = NODEPROPS::nodePropFloat(n, NLSCENEPROPS::LodBlendLength);
 				slot.Flags = lodSlotFlags(n);
 				if (lmCollect)
 				{
@@ -641,7 +641,7 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 			tryApplyInterface(*slave, buildMesh, tmCache, slavePhys);
 			NL3D::CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot slot;
 			slot.DistMax = getScriptAppDataFloat(sn, NEL3D_APPDATA_LOD_DIST_MAX, 1000.f);
-			slot.BlendLength = getScriptAppDataFloat(sn, NEL3D_APPDATA_LOD_BLEND_LENGTH, 0.f);
+			slot.BlendLength = NODEPROPS::nodePropFloat(sn, NLSCENEPROPS::LodBlendLength);
 			slot.Flags = lodSlotFlags(sn);
 			if (lmCollect && !slavePhys)
 			{

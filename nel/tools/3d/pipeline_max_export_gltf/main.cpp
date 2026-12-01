@@ -778,7 +778,7 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 
 		// LOD slot data (used whether this node is a multilod LOD0, a plain mesh, or a slave)
 		extras->setDouble("nel_lod_dist_max", getScriptAppDataFloat(n, NEL3D_APPDATA_LOD_DIST_MAX, 1000.f));
-		extras->setDouble("nel_lod_blend_length", getScriptAppDataFloat(n, NEL3D_APPDATA_LOD_BLEND_LENGTH, 0.f));
+		extras->setDouble("nel_lod_blend_length", NODEPROPS::nodePropFloat(n, NLSCENEPROPS::LodBlendLength));
 		if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::LodBlendIn))
 			extras->setBool("nel_lod_blend_in", true);
 		if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::LodBlendOut))
