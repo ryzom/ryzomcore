@@ -938,4 +938,90 @@ TEST(PipelineMaxSceneEdits, ScriptValueTexts)
 	EXPECT_EQ(c[3], 0);
 }
 
+// ---------------------------------------------------------------------------------------------
+// Objects added to a scene
+
+TEST(PipelineMaxSceneEdits, AnObjectAddedBeforeTheSceneObject)
+{
+	TBytes cd, stream;
+	sceneBytes(Version9, nodeScene(refsMap(pairs(1, 1, 6, 1))), cd, stream);
+	{
+		CMemoryScene s(cd, stream);
+		CSceneClassContainer *container = s.scene().container();
+		const uint32 count = container->storageObjectCount();
+		std::string why;
+		// a Standard material (class 3 of the directory) without a chunk of its own
+		CSceneClass *added = container->appendObject(3, TBytes(), why);
+		ASSERT_TRUE(added) << why;
+		EXPECT_TRUE(dynamic_cast<CStdMat2 *>(added));
+		// it takes the index the scene object had, which moves up by one; the others keep theirs
+		EXPECT_EQ(container->storageObjectCount(), count + 1);
+		EXPECT_EQ(s.object(count - 1), added);
+		EXPECT_TRUE(dynamic_cast<CSceneImpl *>(s.object(count)));
+		EXPECT_EQ(container->scene(), s.object(count));
+		uint32 index = 0;
+		EXPECT_TRUE(container->findStorageIndex(added, index));
+		EXPECT_EQ(index, count - 1);
+		// the node takes it as its material: a reference to an object stored after the node
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(s.object(s_Node));
+		ASSERT_TRUE(node);
+		ASSERT_TRUE(node->setMaterial(dynamic_cast<CReferenceMaker *>(added), why)) << why;
+		// written: the objects of the file in their places, the new one, the scene object last
+		const std::vector<SObject> want = nodeScene(refsMap(pairs(1, 1, 3, (sint32)(count - 1), 6, 1)));
+		std::vector<TBytes> chunks;
+		for (size_t i = 0; i + 1 < want.size(); ++i) chunks.push_back(cont((uint16)i, want[i].Chunks));
+		chunks.push_back(cont(3, std::vector<TBytes>()));
+		chunks.push_back(cont((uint16)(want.size() - 1), want.back().Chunks));
+		const TBytes written = s.write();
+		EXPECT_EQ(written, cont(Version9, chunks));
+		// read again: the node has the added material
+		CMemoryScene again(cd, written);
+		CNodeImpl *back = dynamic_cast<CNodeImpl *>(again.object(s_Node));
+		ASSERT_TRUE(back);
+		EXPECT_EQ(back->material(), again.object(count - 1));
+		EXPECT_EQ(again.write(), written);
+	}
+	// an object with content, which refers to the one added before it
+	{
+		CMemoryScene s(cd, stream);
+		CSceneClassContainer *container = s.scene().container();
+		const uint32 count = container->storageObjectCount();
+		std::string why;
+		ASSERT_TRUE(container->appendObject(3, TBytes(), why)) << why;
+		TBytes parent;
+		put32(parent, 0);
+		put32(parent, 0);
+		TBytes content;
+		const TBytes parts[] = { refsMap(pairs(1, 1, 3, (sint32)(count - 1), 6, 1)), leaf(0x09ce, u32(0x0c)), leaf(0x0960, parent), leaf(0x0962, utf16("Box02")) };
+		for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); ++i) content.insert(content.end(), parts[i].begin(), parts[i].end());
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(container->appendObject((uint16)s_Node, content, why));
+		ASSERT_TRUE(node) << why;
+		EXPECT_EQ(node->material(), s.object(count - 1));
+		EXPECT_EQ(node->userName(), ucstring("Box02"));
+		EXPECT_EQ(node->parent(), dynamic_cast<INode *>(s.object(0)));
+		const TBytes written = s.write();
+		CMemoryScene again(cd, written);
+		EXPECT_EQ(again.scene().container()->storageObjectCount(), count + 2);
+		EXPECT_EQ(again.write(), written);
+	}
+	// refused: a class the directory has not, and nothing changes
+	{
+		CMemoryScene s(cd, stream);
+		std::string why;
+		EXPECT_FALSE(s.scene().container()->appendObject(99, TBytes(), why));
+		EXPECT_NE(why.find("no class 99"), std::string::npos) << why;
+		EXPECT_EQ(s.write(), stream);
+	}
+	// refused: a file of a Scene version the edits were not checked on
+	{
+		TBytes cdOld, old;
+		sceneBytes(0x2004, nodeScene(refsMap(pairs(1, 1, 6, 1))), cdOld, old);
+		CMemoryScene s(cdOld, old);
+		std::string why;
+		EXPECT_FALSE(s.scene().container()->appendObject(3, TBytes(), why));
+		EXPECT_NE(why.find("0x2004"), std::string::npos) << why;
+		EXPECT_EQ(s.write(), old);
+	}
+}
+
 /* end of file */

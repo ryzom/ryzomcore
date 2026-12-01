@@ -71,6 +71,23 @@ int objectDump(const std::string &maxFile, PIPELINE::MAX::CStorageOleIn &in, PIP
 /// a Scene version the edits are not made for prints "A result=refused-version". Returns 0 on success.
 int appDataStructuralTest(const std::string &maxFile, PIPELINE::MAX::CStorageOleIn &in, PIPELINE::MAX::CSceneClassRegistry *reg, bool verbose);
 
+/// --nel-object-test: the PACS primitives and particle systems of a file changed through the classes of
+/// the NeL scripted objects (parameters, sizes, the file name with its application data entry), read back
+/// and put back. Prints "O result=ok pacs=<n> ps=<n> refused=<n>" or "O result=fail ... what=...". Returns
+/// 0 on success.
+int nelObjectTest(const std::string &maxFile, PIPELINE::MAX::CStorageOleIn &in, PIPELINE::MAX::CSceneClassRegistry *reg, bool verbose);
+
+/// --nel-write-samples: saves copies of the file into outDir (with a trailing separator), each with one
+/// kind of edit of the application data and of the NeL scripted objects (<name>_appdata_new.max,
+/// _appdata_more, _appdata_erased, _pacs_values, _ps_file), for a check in the modelling program. Returns 0
+/// when at least one was written.
+int nelWriteSamples(const std::string &maxFile, const std::string &outDir);
+
+/// --nel-clone-test: copies the first node of each kind of NeL scripted object into the scene (new objects
+/// stored before the scene object) and checks the copy and that every object of the file is written as it
+/// was. Prints "K result=ok nodes=<n> objects=<n>" or "K result=fail ... what=...". Returns 0 on success.
+int nelCloneTest(const std::string &maxFile, PIPELINE::MAX::CStorageOleIn &in, PIPELINE::MAX::CSceneClassRegistry *reg, bool verbose);
+
 /// --mtl-null-save: load through the document helper, save without an edit to a scratch copy in
 /// scratchDir, require every stream byte-identical. Returns 0 on success, 1 on failure.
 int mtlNullSave(const std::string &maxFile, const std::string &scratchDir, bool verbose);

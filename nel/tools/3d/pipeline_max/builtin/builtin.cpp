@@ -72,6 +72,7 @@
 #include "bitmap_tex.h"
 #include "std_uv_gen.h"
 #include "nel_mtl.h"
+#include "nel_objects.h"
 #include "nel_multi_bitmap.h"
 #include "control_on_off.h"
 
@@ -324,6 +325,10 @@ void CBuiltin::registerClasses(CSceneClassRegistry *registry)
 	registry->add(&MultiMtlClassDesc);
 	registry->add(&StdMat2ClassDesc);
 	registry->add(&NelMaterialClassDesc);
+	registry->add(&NelPacsBoxClassDesc);
+	registry->add(&NelPacsCylinderClassDesc);
+	registry->add(&NelParticleSystemClassDesc);
+	registry->add(&NelFlareClassDesc);
 
 	// texmaps and their parts (overlay classes, raw chunks authoritative): the bitmap texmap, the
 	// NeL Multi Bitmap, the placement of a bitmap, the Texmaps object of a Standard material

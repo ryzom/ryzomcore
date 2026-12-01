@@ -80,9 +80,9 @@
 #include "../pipeline_max/builtin/node_impl.h"
 #include "../pipeline_max/builtin/reference_maker.h"
 #include "../pipeline_max/builtin/param_block_2.h"
+#include "../pipeline_max/builtin/nel_objects.h"
 
 #include "../pipeline_max_export_common/max_scene.h"
-#include "../pipeline_max_export_common/old_param_block.h"
 #include "../pipeline_max_export_common/export_ids.h"
 #include "../pipeline_max_export_common/max_load.h"
 
@@ -99,8 +99,6 @@ namespace {
 
 using PMAX_EXPORT_IDS::CLASSID_PACS_BOX;
 using PMAX_EXPORT_IDS::CLASSID_PACS_CYL;
-const TSClassId SCLASS_GEOMOBJECT = 0x00000010;
-const TSClassId SCLASS_PARAMBLOCK2 = 0x00000082;
 
 // CExportNel::getZRot (nel_mesh_lib/export_collision.cpp): the signed angle in [0, 2pi) from
 // global X to the (Z-flattened, normalized) I axis.
@@ -114,68 +112,36 @@ float getZRot(const NLMISC::CVector &i)
 	return (sina > 0) ? (float)acos(cosa) : (float)(2.0 * NLMISC::Pi - acos(cosa));
 }
 
-// Find the reference among obj's own references whose classDesc superclass matches; returns
-// NULL when absent. Mirrors the "extends" scripted-plugin routing already established for
-// nel_ps/nel_flare (pipeline_max_design.md §7): the delegate GeomObject and the custom
-// ParamBlock2 are just references on the node's object, found by superclass, not by fixed index
-// (robust against declaration-order differences across plugin versions).
-CSceneClass *findReferenceBySuperClass(CSceneClass *obj, TSClassId superClassId, CSceneClass *exclude)
-{
-	CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(obj);
-	if (!rm) return nullptr;
-	for (uint i = 0; i < rm->nbReferences(); ++i)
-	{
-		CSceneClass *r = dynamic_cast<CSceneClass *>(rm->getReference(i));
-		if (!r || r == exclude) continue;
-		if (r->classDesc()->superClassId() == superClassId) return r;
-	}
-	return nullptr;
-}
-
 // Decode one PACS primitive node. Returns false (logging why) on any missing piece — the
 // reference exporter's buildPrimitiveBlock clears the WHOLE output block if any single node
 // fails this decode (§ design), so a hard failure here should abort the whole file, not just
 // skip the node.
 bool decodePrimitive(INode &node, MAXSCENE::SNodeTMCache &tmCache, NLPACS::CPrimitiveDesc &desc, std::string &err)
 {
+	// The object of the node, read through the library's class of the PACS primitives
+	// (CNelPacsPrimitive: the twelve parameters of the script, the sizes of the primitive it extends)
 	CSceneClass *obj = dynamic_cast<CSceneClass *>(node.getReference(1));
 	if (!obj) { err = "node has no object reference"; return false; }
-	NLMISC::CClassId cid = obj->classDesc()->classId();
-	bool isBox = (cid == CLASSID_PACS_BOX);
-	bool isCyl = (cid == CLASSID_PACS_CYL);
-	if (!isBox && !isCyl) { err = "not a PACS primitive"; return false; }
+	CNelPacsPrimitive *prim = dynamic_cast<CNelPacsPrimitive *>(obj);
+	if (!prim)
+	{
+		err = "not a PACS primitive";
+		return false;
+	}
+	const bool isBox = prim->isBox();
 
-	CSceneClass *delegate = findReferenceBySuperClass(obj, SCLASS_GEOMOBJECT, obj);
-	CSceneClass *pb2Obj = findReferenceBySuperClass(obj, SCLASS_PARAMBLOCK2, obj);
-	if (!delegate) { err = "no delegate Box/Cylinder reference"; return false; }
-	if (!pb2Obj) { err = "no ParamBlock2 reference"; return false; }
-	CParamBlock2 *pb2 = dynamic_cast<CParamBlock2 *>(pb2Obj);
-	if (!pb2) { err = "ParamBlock2 reference did not parse as CParamBlock2"; return false; }
+	CNelPacsPrimitive::SValues values;
+	if (!prim->values(values, err)) return false;
+	const sint32 reaction = values.Reaction;
+	const bool enterTrigger = values.EnterTrigger, exitTrigger = values.ExitTrigger, overlapTrigger = values.OverlapTrigger;
+	const sint32 collisionMask = values.CollisionMask, occlusionMask = values.OcclusionMask;
+	const bool obstacle = values.Obstacle;
+	const float absorbtion = values.Absorbtion;
+	const sint32 userData0 = values.UserData[0], userData1 = values.UserData[1], userData2 = values.UserData[2], userData3 = values.UserData[3];
 
-	// The 12 custom params, by declaration index (nel_pacs_box.ms / nel_pacs_cylinder.ms).
-	sint32 reaction = 1; bool enterTrigger = false, exitTrigger = false, overlapTrigger = false;
-	sint32 collisionMask = 0, occlusionMask = 1; bool obstacle = true; float absorbtion = 1.0f;
-	sint32 userData0 = 0, userData1 = 0, userData2 = 0, userData3 = 0;
-	bool ok = true;
-	ok &= pb2->getInt(0, reaction);
-	ok &= pb2->getBool(1, enterTrigger);
-	ok &= pb2->getBool(2, exitTrigger);
-	ok &= pb2->getBool(3, overlapTrigger);
-	ok &= pb2->getInt(4, collisionMask);
-	ok &= pb2->getInt(5, occlusionMask);
-	ok &= pb2->getBool(6, obstacle);
-	ok &= pb2->getFloat(7, absorbtion);
-	ok &= pb2->getInt(8, userData0);
-	ok &= pb2->getInt(9, userData1);
-	ok &= pb2->getInt(10, userData2);
-	ok &= pb2->getInt(11, userData3);
-	if (!ok) { err = "missing ParamBlock2 param(s)"; return false; }
-
-	// Delegate's own dimensions, via its old-style ParamBlock (reference 0 of the delegate).
-	CSceneClass *delegatePBlock = findReferenceBySuperClass(delegate, 0x00000008, nullptr);
-	if (!delegatePBlock) { err = "delegate has no old ParamBlock"; return false; }
-	std::map<sint32, OLDPBLOCK::SParam> dims;
-	OLDPBLOCK::readOldParamBlock(delegatePBlock, dims);
+	// The sizes of the primitive: a box 0 length, 1 width, 2 height; a cylinder 0 radius, 1 height
+	float size[3];
+	if (!prim->size(size, err)) return false;
 
 	float height, length0, length1, orientation;
 	NLMISC::CMatrix mt;
@@ -183,15 +149,15 @@ bool decodePrimitive(INode &node, MAXSCENE::SNodeTMCache &tmCache, NLPACS::CPrim
 	MAXSCENE::convertMatrix(mt, nodeTM);
 	if (isBox)
 	{
-		height = OLDPBLOCK::paramFloat(dims, 2);
-		length0 = OLDPBLOCK::paramFloat(dims, 1); // box.width
-		length1 = OLDPBLOCK::paramFloat(dims, 0); // box.length
+		height = size[2];
+		length0 = size[1]; // box.width
+		length1 = size[0]; // box.length
 		orientation = getZRot(mt.getI());
 	}
 	else
 	{
-		height = OLDPBLOCK::paramFloat(dims, 1);
-		length0 = OLDPBLOCK::paramFloat(dims, 0); // cylinder.radius
+		height = size[1];
+		length0 = size[0]; // cylinder.radius
 		length1 = 0.0f;
 		orientation = 0.0f;
 	}

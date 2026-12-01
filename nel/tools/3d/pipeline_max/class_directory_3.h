@@ -77,6 +77,8 @@ public:
 	// public
 	// Get a class entry corresponding to a chunk index, pointers become invalid after reset
 	const CClassEntry *get(uint16 index) const;
+	/// Whether the directory has an entry of that index (get stops on an index it has not)
+	bool hasIndex(uint16 index) const;
 	// Reset the class directory, all class entry pointers become invalid, use class id and scene class registry
 	void reset();
 	// Get or create the chunk index for a class by class description (looked up by superclass

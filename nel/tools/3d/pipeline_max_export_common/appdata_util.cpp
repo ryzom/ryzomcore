@@ -62,8 +62,9 @@ int getScriptAppDataInt(CSceneClass *sc, uint32 subId, int def)
 {
 	std::string s;
 	if (!getScriptAppData(sc, subId, s)) return def;
-	int value = 0;
-	if (NLMISC::fromString(s, value)) return value;
+	// the value as the reference exporter plugin reads it (CAppData::scriptTextToInt)
+	sint32 value = 0;
+	if (STORAGE::CAppData::scriptTextToInt(s, value)) return (int)value;
 	return def;
 }
 
@@ -71,8 +72,10 @@ float getScriptAppDataFloat(CSceneClass *sc, uint32 subId, float def)
 {
 	std::string s;
 	if (!getScriptAppData(sc, subId, s)) return def;
+	// the value as the reference exporter plugin reads it: the first comma of the text is a point (entries
+	// the node properties dialog wrote under a locale with a decimal comma, "0,100000")
 	float value = 0.0f;
-	if (NLMISC::fromString(s, value)) return value;
+	if (STORAGE::CAppData::scriptTextToFloat(s, value)) return value;
 	return def;
 }
 
