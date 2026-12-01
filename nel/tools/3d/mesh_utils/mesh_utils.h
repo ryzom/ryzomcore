@@ -318,6 +318,9 @@ struct CMeshUtilsNode
 	std::string ObjectKind;
 	std::string ObjectClassName;
 	bool XRef;
+	/// The name the node has in the scene a converter made the file from, where it is not Name
+	/// (CNodeProperties::SceneName); empty else
+	std::string SceneName;
 
 	CMeshUtilsNode()
 	    : Parent(-1)

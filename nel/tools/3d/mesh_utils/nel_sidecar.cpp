@@ -143,6 +143,13 @@ bool readNodeKeys(const CJsonValue &extras, CNodeProperties &properties, std::se
 			else
 				expected = "a string";
 		}
+		else if (key == "nel_name")
+		{
+			if (value.isString())
+				properties.SceneName = value.asString();
+			else
+				expected = "a string";
+		}
 		else if (key == "nel_xref")
 		{
 			if (value.isBool())
@@ -217,6 +224,8 @@ void mergeNodeProperties(const CNodeProperties &over, CNodeProperties &into)
 		into.ObjectClassName = over.ObjectClassName;
 		into.XRef = over.XRef;
 	}
+	if (!over.SceneName.empty())
+		into.SceneName = over.SceneName;
 }
 
 bool readSidecarJson(const std::string &path, CJsonValue &json, NLPIPELINE::CToolLogger &logger, const std::string &sourceFilePath,

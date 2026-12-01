@@ -1334,6 +1334,16 @@ TEST_F(CUTMtledDocExportCorpus, aNameSeveralNodesHaveIsAMistakeOfTheFileInBothSt
 	CDocument *gltf = session.open(target, OpenBlocking);
 	ASSERT_TRUE(gltf && gltf->isLoaded()) << (gltf ? gltf->lastMessage().toStdString() : std::string());
 	EXPECT_EQ(ofMax, mistakesOf(*gltf));
+	// the two helpers of one name are shown by that name, as in the .max file: the converter writes the second
+	// under another name, and the node keeps the name of the scene
+	uint ofTheName = 0, withTheSuffix = 0;
+	for (TSceneNodeId id : gltf->sceneNodeIds())
+	{
+		ofTheName += gltf->sceneNode(id)->Name == "Bigzo_imm_TreeDummy" ? 1 : 0;
+		withTheSuffix += gltf->sceneNode(id)->Name.endsWith("_Second") ? 1 : 0;
+	}
+	EXPECT_EQ(2u, ofTheName);
+	EXPECT_EQ(0u, withTheSuffix);
 	session.close(gltf);
 }
 

@@ -90,6 +90,10 @@ struct CNodeProperties
 	std::string ObjectKind;
 	std::string ObjectClassName;
 	bool XRef;
+	/// nel_name: the name the node has in the scene a converter made the file from, where the file writes the node
+	/// under another name (a node before it has that name). Empty: the name of the file is its name. For what a
+	/// node is shown as: the import knows a node by the name of the file.
+	std::string SceneName;
 
 	CNodeProperties()
 	    : HasShape(false)

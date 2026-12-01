@@ -1214,7 +1214,9 @@ void CAssimpBackend::readSceneNodes(const CMeshUtilsScene &scene, SLoadResult &r
 		s.Parent = n.Parent >= 0 ? (TSceneNodeId)n.Parent + 1 : NoSceneNode;
 		for (size_t c = 0; c < n.Children.size(); ++c)
 			s.Children.push_back((TSceneNodeId)n.Children[c] + 1);
-		s.Name = fromUtf8(n.Name);
+		// (a node a converter wrote under another name, as a node before it has its name, is shown by the name it
+		// has in the scene, as the .max file shows it)
+		s.Name = fromUtf8(n.SceneName.empty() ? n.Name : n.SceneName);
 		if (!n.ObjectKind.empty())
 		{
 			// a file a converter made from a scene says what the object of each node was

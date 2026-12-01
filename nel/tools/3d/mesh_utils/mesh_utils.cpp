@@ -625,6 +625,7 @@ static bool collectNodes(const CMeshUtilsContext &context, const aiNode *node, s
 			n.ObjectKind = properties.ObjectKind;
 			n.ObjectClassName = properties.ObjectClassName;
 			n.XRef = properties.XRef;
+			n.SceneName = properties.SceneName;
 		}
 		std::map<const void *, uint>::const_iterator fileNode = context.ModelFileNodeIndex.find(node);
 		if (fileNode != context.ModelFileNodeIndex.end())
