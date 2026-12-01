@@ -108,12 +108,12 @@ bool parseCommandLine(const QStringList &arguments, SCommandLine &result, QStrin
 		}
 		if (argument == "--ctrl-trusted")
 		{
-			result.CtrlTrusted = true;
+			result.CtrlTrustedContent = true;
 			continue;
 		}
 		if (argument.startsWith("--ctrl-trusted="))
 		{
-			error = "--ctrl-trusted takes no value: give it alone for an endpoint whose privileged methods run, or leave it out.";
+			error = "--ctrl-trusted takes no value: give it alone when the files of the project come from authors you trust, or leave it out.";
 			return false;
 		}
 		// --name value and --name=value
@@ -154,7 +154,7 @@ bool parseCommandLine(const QStringList &arguments, SCommandLine &result, QStrin
 		error = QString("Unknown driver '%1': the drivers are opengl, opengl3 and direct3d.").arg(result.Driver);
 		return false;
 	}
-	if (result.CtrlTrusted && !result.CtrlListen)
+	if (result.CtrlTrustedContent && !result.CtrlListen)
 	{
 		error = "--ctrl-trusted is about the control endpoint: give --ctrl-listen too, or leave it out.";
 		return false;
@@ -164,10 +164,11 @@ bool parseCommandLine(const QStringList &arguments, SCommandLine &result, QStrin
 		error = "--ctrl-listen runs with the window and its event loop: it does not go with --script, --probe or --write-icon.";
 		return false;
 	}
-	// what a trusted endpoint may write is the graphics folder its command line names, never one a file to open chooses
-	if (result.CtrlTrusted && result.Root.isEmpty() && result.Graphics.isEmpty())
+	// the statement is about the files of one project: the one the command line names, never one a file to open brings in
+	if (result.CtrlTrustedContent && result.Root.isEmpty() && result.Graphics.isEmpty())
 	{
-		error = "--ctrl-trusted needs the project on the command line (--root or --graphics): the folder a trusted endpoint saves into is not chosen by a file to open.";
+		error = "--ctrl-trusted says that the files of the project come from authors you trust: name that project on the command line (--root or --graphics), so "
+		        "that a file to open never brings in another one.";
 		return false;
 	}
 	return true;
@@ -196,8 +197,9 @@ QString commandLineUsage()
 	    "  --ctrl-listen[=<name>]  listen for a control tool on this machine (nel_mcp) on a local pipe of the\n"
 	    "                      user, under this name (nl_material_editor by default); whoever opens it acts\n"
 	    "                      as you in this editor\n"
-	    "  --ctrl-trusted      the control tool may save, drop edits and use every control of the window\n"
-	    "                      (with --ctrl-listen, and --root or --graphics)\n"
+	    "  --ctrl-trusted      the files of the project (--root or --graphics) come from authors you trust:\n"
+	    "                      what the editor shows cannot steer the control tool, which may then save,\n"
+	    "                      drop edits and use every control of the window (with --ctrl-listen)\n"
 	    "  --write-icon <dir>  write the application icon as PNG files\n"
 	    "  --help              show this text\n");
 }

@@ -64,8 +64,9 @@ struct SCtrlOptions
 {
 	/// The name of the endpoint (letters, digits, '_', '-', '.')
 	QString Name;
-	/// --ctrl-trusted: the privileged methods run (see README.md, "Control endpoint")
-	bool Trusted = false;
+	/// --ctrl-trusted: the files of the project come from authors the user trusts, so the privileged methods run (see
+	/// README.md, "Trusted content")
+	bool TrustedContent = false;
 	/// --offscreen: no window of the editor is on a screen; nothing outside the window is started
 	bool Offscreen = false;
 	/// The log file of the run, for the record; may be empty
@@ -104,7 +105,10 @@ public:
 
 	NLMISC::CCtrlEndpoint *endpoint() const { return m_Endpoint.get(); }
 	const SCtrlOptions &options() const { return m_Options; }
-	bool isTrusted() const { return m_Options.Trusted; }
+	/// Whether what the editor shows (the files of the project) comes from authors the user trusts (--ctrl-trusted): while
+	/// it does not, the content could steer a session that reads it, so the endpoint refuses its privileged methods and
+	/// gives nothing of the machine beyond the project. It says nothing of whoever opens the endpoint.
+	bool isContentTrusted() const { return m_Options.TrustedContent; }
 
 	CEditorApp *app() const { return m_App; }
 	CMainWindow *window() const;

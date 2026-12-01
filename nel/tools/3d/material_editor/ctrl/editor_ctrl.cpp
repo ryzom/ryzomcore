@@ -169,8 +169,8 @@ bool CEditorCtrl::start(const SCtrlOptions &options, QString &error)
 	m_Options = options;
 	m_ExitReason.clear();
 	m_Endpoint.reset(new NLMISC::CCtrlEndpoint());
-	// only the command line says it (SCtrlOptions::Trusted from --ctrl-trusted)
-	m_Endpoint->setTrusted(options.Trusted);
+	// only the command line says it (SCtrlOptions::TrustedContent from --ctrl-trusted)
+	m_Endpoint->setTrusted(options.TrustedContent);
 
 	CJsonValue identity = CJsonValue::object();
 	identity.set("kind", "nl_material_editor");

@@ -72,7 +72,8 @@ QImage decodeImage(const std::string &bytes);
 class CCtrlFixture
 {
 public:
-	explicit CCtrlFixture(bool trusted = true);
+	/// trustedContent: the endpoint is started as --ctrl-trusted starts it
+	explicit CCtrlFixture(bool trustedContent = true);
 	~CCtrlFixture();
 
 	CEditorFixture Editor;
@@ -87,7 +88,7 @@ public:
 	void run(const std::function<void(CCtrlTestClient &client)> &steps, int timeoutMs = 240000);
 
 private:
-	bool m_Trusted;
+	bool m_TrustedContent;
 	std::string m_Name;
 	/// The settings the window writes, read through a store of the same file
 	QSettings m_Store;
@@ -115,7 +116,7 @@ private:
 };
 
 /// The editor started as a program, --offscreen, on a project, listening under a name
-bool startEditor(CChildProcess &child, const QString &project, const QString &settings, const std::string &name, bool trusted, QString &error,
+bool startEditor(CChildProcess &child, const QString &project, const QString &settings, const std::string &name, bool trustedContent, QString &error,
     const QStringList &more = QStringList());
 
 /// nel_mcp over its standard input and output, speaking MCP

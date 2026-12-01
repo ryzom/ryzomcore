@@ -405,7 +405,7 @@ TEST(CUTMtledCommandLine, refusals)
 	                                            << "vulkan",
 	    commandLine, error));
 	EXPECT_TRUE(error.contains("vulkan"));
-	// a trusted endpoint writes into the project the command line states
+	// --ctrl-trusted is about the files of the project the command line states
 	EXPECT_FALSE(parseCommandLine(QStringList() << "editor"
 	                                            << "--ctrl-listen"
 	                                            << "--ctrl-trusted",

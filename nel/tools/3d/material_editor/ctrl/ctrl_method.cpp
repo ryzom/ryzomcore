@@ -544,7 +544,7 @@ QString relativeToGraphics(CEditorCtrl &ctrl, const QString &path)
 }
 
 // ---------------------------------------------------------------------------------------------
-// The texts of the window for an untrusted caller
+// The texts of the window while the content is untrusted
 
 namespace {
 
@@ -742,7 +742,7 @@ std::vector<SNamedPlace> namedPlaces(CEditorCtrl &ctrl)
 QString windowText(CEditorCtrl &ctrl, const QString &text)
 {
 	// most texts of the window hold no path: those are given without looking for the places
-	if (ctrl.isTrusted() || text.isEmpty() || (!text.contains(':') && !text.contains('/') && !text.contains('\\')))
+	if (ctrl.isContentTrusted() || text.isEmpty() || (!text.contains(':') && !text.contains('/') && !text.contains('\\')))
 		return text;
 	CMainWindow *window = ctrl.window();
 	const QString graphics = window && window->project().isValid() ? window->project().graphics() : QString();

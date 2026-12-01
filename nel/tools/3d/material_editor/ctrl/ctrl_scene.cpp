@@ -622,7 +622,7 @@ void registerSceneMethods(CEditorCtrl &ctrl)
 	    "Assigns a material of the model to nodes (nodes, else the selected ones) as one undo step: material (an id) or name, or none: true to take "
 	    "the material away; primitive for one primitive of a model read through assimp (a glTF: the nodes that show the same mesh take it too). "
 	    "Refused with the reason when the file cannot hold it (check: true answers per node whether it would be allowed and why not). The edit is "
-	    "in memory: doc.save (trusted) writes it.",
+	    "in memory: doc.save (with trusted content) writes it.",
 	    documentArgs(CSchema()
 	            .numbers("nodes", "The node ids (default: the selection).", 0, 100000, 1, 4294967295.0)
 	            .integer("material", "The material id.", 0, 4294967295.0)

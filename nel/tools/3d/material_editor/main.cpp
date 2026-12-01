@@ -282,7 +282,7 @@ int main(int argc, char *argv[])
 	{
 		NLMTLCTRL::SCtrlOptions options;
 		options.Name = commandLine.CtrlName;
-		options.Trusted = commandLine.CtrlTrusted;
+		options.TrustedContent = commandLine.CtrlTrustedContent;
 		options.Offscreen = commandLine.Offscreen;
 		options.LogPath = logged ? QString::fromUtf8(logPath.c_str()) : QString();
 		ctrl.reset(new NLMTLCTRL::CEditorCtrl(&editor, &settings));
