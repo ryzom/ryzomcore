@@ -325,7 +325,7 @@ bool CToolJob::start(QString &error)
 	if (!QDir().mkpath(m_Staging))
 	{
 		error = m_StagingParent.isEmpty()
-		    ? QString("The folder '%1' cannot be written into (a staging folder could not be made there): check its rights and the free space.").arg(native(m_Target))
+		    ? QString("The folder '%1' cannot be written into: check its rights and the free space.").arg(native(m_Target))
 		    : QString("The folder '%1' of the editor's per-user cache cannot be written into: check its rights and the free space.").arg(native(parent));
 		m_Staging.clear();
 		return false;

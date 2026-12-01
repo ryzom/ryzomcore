@@ -417,7 +417,8 @@ void CZoneLightPreview::start()
 		// a program that does not start gives no end of its own
 		if (error != QProcess::FailedToStart || !m_Process)
 			return;
-		m_Status.Failures << QString("The landscape lighting cannot start '%1': %2").arg(QDir::toNativeSeparators(m_Executable), m_Process->errorString());
+		// the program is the editor itself: said without its place on disk
+		m_Status.Failures << QString("The landscape lighting could not start: %1").arg(m_Process->errorString());
 		takeEnd();
 	});
 	m_Process->start();
@@ -555,7 +556,7 @@ void CZoneLightPreview::setText()
 {
 	// what the tools have and this scene alone does not, and what the lighting takes from the editor instead
 	const QString alone = QString("This scene alone, lit by %1, without neighbour zones, continent placement or the scene's point lights, the sky at "
-	                              "the default intensity (0.25; the builds use 0.20), the meshes as the scene was opened.")
+	                              "the default intensity (0.25; the builds use 0.20); material edits made since the scene was opened do not change the shadows.")
 	                          .arg(m_SunName.isEmpty() ? QString("the Scene Sun") : m_SunName);
 	QString missing;
 	if (!m_Status.MissingTextures.isEmpty())
