@@ -1184,6 +1184,60 @@ TEST(PipelineMaxSceneEdits, NodePropertiesTakenOutGiveTheFileBack)
 	EXPECT_EQ(s.write(), appDataStream({ appDataChunk({ SEntry(1423062561, "32") }) }));
 }
 
+// The Interface file of most nodes that have one was written by the reference dialog from its buffer: the path, a
+// NUL and what the buffer held behind it. It is changed and cleared like any property, and what the edit replaced
+// puts the node back as the file had it, with the entry at its place
+TEST(PipelineMaxSceneEdits, NodePropertyWrittenFromABufferIsEditedAndPutBack)
+{
+	using namespace NLSCENEPROPS;
+	const uint32 interfaceFile = 1423062700;
+	const std::string buffer("C:\\interfaces\\a.max\0rest of the buffer", 38);
+	const TBytes stored = appDataStream({ appDataChunk({ SEntry(s_DontExport, "0"), SEntry(interfaceFile, buffer), SEntry(s_IgName, "street") }) });
+	std::string why;
+	// changed: the entry holds the new text alone, in its place
+	{
+		CMemoryScene s(appDataDirectory(), stored);
+		CSceneClass *node = s.object(s_Node);
+		NODEPROPS::CMaxNodeProps props(node);
+		// read as the reference exporter plugin reads it: to the first NUL
+		EXPECT_EQ(NODEPROPS::nodePropString(node, InterfaceFile), "C:\\interfaces\\a.max");
+		EXPECT_TRUE(props.canSet(InterfaceFile, CPropValue::fromString("b.max"), why)) << why;
+		ASSERT_TRUE(props.set(InterfaceFile, CPropValue::fromString("b.max"), why)) << why;
+		EXPECT_EQ(s.write(), appDataStream({ appDataChunk({ SEntry(s_DontExport, "0"), SEntry(interfaceFile, "b.max"), SEntry(s_IgName, "street") }) }));
+	}
+	// cleared: the entry goes
+	{
+		CMemoryScene s(appDataDirectory(), stored);
+		NODEPROPS::CMaxNodeProps props(s.object(s_Node));
+		ASSERT_TRUE(props.erase(InterfaceFile, why)) << why;
+		EXPECT_EQ(s.write(), appDataStream({ appDataChunk({ SEntry(s_DontExport, "0"), SEntry(s_IgName, "street") }) }));
+	}
+	// each taken back with the entry as it was read before the edit: the bytes of the file, between the two others
+	{
+		CMemoryScene s(appDataDirectory(), stored);
+		NODEPROPS::CMaxNodeProps props(s.object(s_Node));
+		std::vector<NODEPROPS::CMaxNodeProps::SStoredEntry> before;
+		props.storedEntries(InterfaceFile, before);
+		ASSERT_EQ(before.size(), 1u);
+		EXPECT_TRUE(before[0].Stored);
+		EXPECT_EQ(before[0].Position, 1u);
+		EXPECT_EQ(before[0].Bytes.size(), buffer.size() + 1);
+		ASSERT_TRUE(props.set(InterfaceFile, CPropValue::fromString("b.max"), why)) << why;
+		ASSERT_TRUE(props.restoreEntries(before, why)) << why;
+		ASSERT_TRUE(props.erase(InterfaceFile, why)) << why;
+		EXPECT_FALSE(props.hasEntry(InterfaceFile));
+		ASSERT_TRUE(props.restoreEntries(before, why)) << why;
+		// a property the node did not store is taken out again by what was read before it was set
+		std::vector<NODEPROPS::CMaxNodeProps::SStoredEntry> none;
+		props.storedEntries(LodNames, none);
+		ASSERT_EQ(none.size(), 11u);
+		EXPECT_FALSE(none[0].Stored);
+		ASSERT_TRUE(props.set(LodNames, CPropValue::fromStringList({ "a", "b" }), why)) << why;
+		ASSERT_TRUE(props.restoreEntries(none, why)) << why;
+		EXPECT_EQ(s.write(), stored);
+	}
+}
+
 // ---------------------------------------------------------------------------------------------
 // Objects added to a scene
 

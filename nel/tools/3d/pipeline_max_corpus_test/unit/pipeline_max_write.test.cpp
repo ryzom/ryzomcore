@@ -1159,7 +1159,9 @@ TBytes scriptAppData(uint32 subId, const TBytes &value)
 
 } /* anonymous namespace */
 
-TEST(PipelineMaxWrite, ScriptAppDataOfAnotherFormIsRefused)
+// An entry the reference dialog wrote from its buffer (the text, a NUL and what the buffer held behind it, or the
+// buffer without a terminator) is replaced or taken out like any other, and its bytes put it back as it was
+TEST(PipelineMaxWrite, ScriptAppDataOfAnotherFormIsReplacedAndPutBack)
 {
 	const uint32 id = 1423062700;
 	std::string s, why;
@@ -1178,7 +1180,8 @@ TEST(PipelineMaxWrite, ScriptAppDataOfAnotherFormIsRefused)
 		b.push_back(0);
 		EXPECT_EQ(writeObject(ad), scriptAppData(id, b));
 	}
-	// a NUL inside: the reader returns the bytes after it too, which the write would drop
+	// a NUL inside: the text is what is before it, the write replaces the whole value, and the bytes read before the
+	// write put the entry back as the file had it
 	{
 		TBytes inside;
 		putStr(inside, "a");
@@ -1190,21 +1193,51 @@ TEST(PipelineMaxWrite, ScriptAppDataOfAnotherFormIsRefused)
 		readObject(ad, bytes);
 		ASSERT_TRUE(ad.getScriptString(id, s));
 		EXPECT_EQ(s, std::string("a\0z", 3));
-		EXPECT_FALSE(ad.scriptStringWritable(id, why));
-		EXPECT_NE(why.find("has a NUL at character 1 of 3"), std::string::npos) << why;
-		EXPECT_FALSE(ad.setScriptString(id, "b"));
+		ASSERT_TRUE(ad.getScriptText(id, s));
+		EXPECT_EQ(s, "a");
+		EXPECT_TRUE(ad.scriptStringWritable(id, why)) << why;
+		std::vector<uint8> before;
+		uint32 position = 99;
+		ASSERT_TRUE(ad.getScriptBytes(id, before, &position));
+		EXPECT_EQ(before, inside);
+		EXPECT_EQ(position, 0u);
+		ASSERT_TRUE(ad.setScriptString(id, "b"));
+		ASSERT_TRUE(ad.getScriptString(id, s));
+		EXPECT_EQ(s, "b");
+		ASSERT_TRUE(ad.setScriptBytes(id, before, position, why)) << why;
+		ASSERT_TRUE(ad.getScriptString(id, s));
+		EXPECT_EQ(s, std::string("a\0z", 3));
+		// taken out, and put back
+		ASSERT_TRUE(ad.eraseScriptString(id, why)) << why;
+		EXPECT_FALSE(ad.hasScriptEntry(id));
+		ASSERT_TRUE(ad.setScriptBytes(id, before, position, why)) << why;
 		EXPECT_EQ(writeObject(ad), bytes);
+		// written with the new text, the entry is in the form of any written one
+		STORAGE::CAppData changed;
+		readObject(changed, bytes);
+		ASSERT_TRUE(changed.setScriptString(id, "b"));
+		TBytes b;
+		putStr(b, "b");
+		b.push_back(0);
+		EXPECT_EQ(writeObject(changed), scriptAppData(id, b));
 	}
-	// no terminator
+	// no terminator: the readers see no text (an entry without one reads as absent), the write gives it one
 	{
 		TBytes open;
 		putStr(open, "abc");
 		const TBytes bytes = scriptAppData(id, open);
 		STORAGE::CAppData ad;
 		readObject(ad, bytes);
-		EXPECT_FALSE(ad.scriptStringWritable(id, why));
-		EXPECT_NE(why.find("has no terminating NUL"), std::string::npos) << why;
-		EXPECT_FALSE(ad.setScriptString(id, "b"));
+		EXPECT_FALSE(ad.getScriptString(id, s));
+		EXPECT_TRUE(ad.hasScriptEntry(id));
+		EXPECT_TRUE(ad.scriptStringWritable(id, why)) << why;
+		std::vector<uint8> before;
+		ASSERT_TRUE(ad.getScriptBytes(id, before));
+		EXPECT_EQ(before, open);
+		ASSERT_TRUE(ad.setScriptString(id, "b"));
+		ASSERT_TRUE(ad.getScriptString(id, s));
+		EXPECT_EQ(s, "b");
+		ASSERT_TRUE(ad.setScriptBytes(id, before, 0, why)) << why;
 		EXPECT_EQ(writeObject(ad), bytes);
 	}
 }

@@ -62,7 +62,7 @@ public:
 
 	/// Whether a value can be stored: the catalogue takes it (NLSCENEPROPS::nodePropAccepts), a
 	/// .max file stores the property, and the entry can be written (CAppData::scriptStringWritable:
-	/// the version of the file, the stored form of the entry). False with the reason.
+	/// the version of the file). False with the reason.
 	bool canSet(NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue &value, std::string &why) const;
 	/// Stores a value as the scripts store it (a switch as "1" or "0", a number in the form of the
 	/// script language, a text in the code page of the file, a color as "r g b a"). A property that
@@ -75,6 +75,31 @@ public:
 	/// property that is a part of an entry has no entry of its own: it is set to its default
 	/// instead. True when there is nothing to take out.
 	bool erase(NLSCENEPROPS::TNodeProp prop, std::string &why);
+
+	/// One entry a property is stored in, as the file has it: stored or not, its bytes whatever their
+	/// form (the reference dialog wrote some entries from a buffer, with bytes behind the text) and its
+	/// place among the entries of the node.
+	struct SStoredEntry
+	{
+		uint32 SubId;
+		bool Stored;
+		std::vector<uint8> Bytes;
+		uint32 Position;
+
+		SStoredEntry()
+		    : SubId(0)
+		    , Stored(false)
+		    , Position(0)
+		{
+		}
+	};
+	/// The entries a set or an erase of the property writes (the list of names: its count and its ten
+	/// names), as they are now: what restoreEntries takes the edit back with.
+	void storedEntries(NLSCENEPROPS::TNodeProp prop, std::vector<SStoredEntry> &entries) const;
+	/// Puts entries back as storedEntries gave them: those that were stored with their bytes at their
+	/// place, the others taken out, so that the node is written as it was (a node that had no application
+	/// data loses the one the edit made). False with why, when the file cannot be written.
+	bool restoreEntries(const std::vector<SStoredEntry> &entries, std::string &why);
 
 private:
 	bool entryText(uint32 subId, std::string &text) const;

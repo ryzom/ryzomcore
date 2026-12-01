@@ -139,16 +139,32 @@ struct SEdit
 	uint32 NewId; // the entry added
 	bool HasChanged; // an existing entry was given a longer value
 	uint32 ChangedId;
-	std::string Before, After;
+	std::string After;
+	// the entry as the file stores it and its place among the entries, which put it back
+	std::vector<uint8> BeforeBytes;
+	uint32 Position;
+	// the entry was stored in another form than the written one (a NUL inside, no terminator)
+	bool BufferForm;
 	SEdit()
 	    : Object(0)
 	    , HadAppData(false)
 	    , NewId(0)
 	    , HasChanged(false)
 	    , ChangedId(0)
+	    , Position(0)
+	    , BufferForm(false)
 	{
 	}
 };
+
+// Whether the bytes of a script entry are the form a write gives: characters without a NUL, then one NUL
+bool isWrittenForm(const std::vector<uint8> &bytes)
+{
+	if (bytes.empty() || bytes[bytes.size() - 1] != 0) return false;
+	for (size_t i = 0; i + 1 < bytes.size(); ++i)
+		if (bytes[i] == 0) return false;
+	return true;
+}
 
 } // namespace
 
@@ -239,22 +255,34 @@ int appDataStructuralTest(const std::string &maxFile, CStorageOleIn &in, CSceneC
 						if (!had->hasScriptEntry(s_TestIds[k])) e.NewId = s_TestIds[k];
 					if (e.NewId && !had->setScriptString(e.NewId, "1"))
 					{
-						// an entry of this object in a form the write refuses is no fault of the test
-						e.NewId = 0;
+						fail = NLMISC::toString("new entry refused on object %u with application data", e.Object);
+						break;
 					}
-					// the first stored script entry in the written form gets a longer value
-					for (STORAGE::CAppData::TMap::const_iterator it = had->entries().begin(); it != had->entries().end(); ++it)
+					// a stored script entry gets a longer value: one the reference dialog wrote from its buffer (a NUL inside,
+					// no terminator) when the node has one, else the first
+					uint32 chosen = 0;
+					bool have = false, haveBuffer = false;
+					for (STORAGE::CAppData::TMap::const_iterator it = had->entries().begin(); it != had->entries().end() && !haveBuffer; ++it)
 					{
 						if (it->first.ClassId != STORAGE::CAppData::ScriptClassId || it->first.SuperClassId != STORAGE::CAppData::ScriptSuperClassId) continue;
 						if (it->first.SubId == e.NewId) continue;
-						std::string text, w;
-						if (!had->getScriptString(it->first.SubId, text) || !had->scriptStringWritable(it->first.SubId, w)) continue;
+						std::vector<uint8> bytes;
+						if (!had->getScriptBytes(it->first.SubId, bytes)) continue;
+						haveBuffer = !isWrittenForm(bytes);
+						if (haveBuffer || !have) chosen = it->first.SubId;
+						have = true;
+					}
+					if (have)
+					{
 						e.HasChanged = true;
-						e.ChangedId = it->first.SubId;
-						e.Before = text;
+						e.ChangedId = chosen;
+						e.BufferForm = haveBuffer;
+						had->getScriptBytes(chosen, e.BeforeBytes, &e.Position);
+						// the text the readers see: the characters before the first NUL
+						std::string text;
+						for (size_t k = 0; k < e.BeforeBytes.size() && e.BeforeBytes[k] != 0; ++k) text += (char)e.BeforeBytes[k];
 						e.After = text + "_longer_value_of_the_test";
 						if (!had->setScriptString(e.ChangedId, e.After)) fail = NLMISC::toString("change refused on object %u entry %u", e.Object, e.ChangedId);
-						break;
 					}
 					if (!e.NewId && !e.HasChanged) continue;
 					++existing;
@@ -296,8 +324,8 @@ int appDataStructuralTest(const std::string &maxFile, CStorageOleIn &in, CSceneC
 						fail = NLMISC::toString("object %u entry %u does not read back its longer value", e.Object, e.ChangedId);
 					else if (e.NewId && !ad->eraseScriptString(e.NewId, why))
 						fail = NLMISC::toString("object %u entry %u is not erased: ", e.Object, e.NewId) + why;
-					else if (e.HasChanged && !ad->setScriptString(e.ChangedId, e.Before))
-						fail = NLMISC::toString("object %u entry %u is not put back", e.Object, e.ChangedId);
+					else if (e.HasChanged && !ad->setScriptBytes(e.ChangedId, e.BeforeBytes, e.Position, why))
+						fail = NLMISC::toString("object %u entry %u is not put back: ", e.Object, e.ChangedId) + why;
 				}
 				if (fail.empty()) erased = s.write();
 			}
@@ -329,7 +357,7 @@ int appDataStructuralTest(const std::string &maxFile, CStorageOleIn &in, CSceneC
 				STORAGE::CAppData *ad = node->appData();
 				if (e.NewId && !ad->setScriptString(e.NewId, "1")) fail = "the edit is refused the second time";
 				if (e.HasChanged && !ad->setScriptString(e.ChangedId, e.After)) fail = "the change is refused the second time";
-				if (e.HasChanged && !ad->setScriptString(e.ChangedId, e.Before)) fail = "the value is not put back";
+				if (e.HasChanged && !ad->setScriptBytes(e.ChangedId, e.BeforeBytes, e.Position, why)) fail = "the value is not put back: " + why;
 				if (e.NewId && !ad->eraseScriptString(e.NewId, why)) fail = "the entry is not erased: " + why;
 			}
 			if (fail.empty() && s.write() != original) fail = "edits taken back in their session do not give the original stream";
@@ -341,7 +369,7 @@ int appDataStructuralTest(const std::string &maxFile, CStorageOleIn &in, CSceneC
 	}
 	if (verbose)
 		for (size_t i = 0; i < edits.size(); ++i)
-			std::cout << "A edit object=" << edits[i].Object << " had=" << edits[i].HadAppData << " new=" << edits[i].NewId << " changed=" << (edits[i].HasChanged ? edits[i].ChangedId : 0) << "\n";
+			std::cout << "A edit object=" << edits[i].Object << " had=" << edits[i].HadAppData << " new=" << edits[i].NewId << " changed=" << (edits[i].HasChanged ? edits[i].ChangedId : 0) << " buffer=" << edits[i].BufferForm << "\n";
 	std::string f = fail;
 	for (std::string::size_type i = 0; i < f.size(); ++i)
 		if (f[i] == ' ') f[i] = '_';

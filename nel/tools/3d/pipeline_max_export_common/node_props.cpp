@@ -271,6 +271,52 @@ bool CMaxNodeProps::erase(TNodeProp prop, std::string &why)
 	return ad->eraseScriptString(d.MaxSubId, why);
 }
 
+void CMaxNodeProps::storedEntries(TNodeProp prop, std::vector<SStoredEntry> &entries) const
+{
+	entries.clear();
+	const SNodePropDesc &d = nodePropDesc(prop);
+	if (!d.MaxSubId) return;
+	STORAGE::CAppData *ad = existingAppData(m_Node);
+	const uint32 count = d.Type == PropStringList ? 1 + LodNamesMax : 1;
+	for (uint32 i = 0; i < count; ++i)
+	{
+		SStoredEntry e;
+		e.SubId = d.MaxSubId + i;
+		e.Stored = ad && ad->getScriptBytes(e.SubId, e.Bytes, &e.Position);
+		entries.push_back(e);
+	}
+}
+
+bool CMaxNodeProps::restoreEntries(const std::vector<SStoredEntry> &entries, std::string &why)
+{
+	CAnimatable *anim = dynamic_cast<CAnimatable *>(m_Node);
+	if (!anim)
+	{
+		why = "The object cannot carry NeL properties.";
+		return false;
+	}
+	// what was not stored goes first, then the stored ones from the first place on, so that each lands on its own
+	for (size_t i = 0; i < entries.size(); ++i)
+	{
+		STORAGE::CAppData *ad = anim->existingAppData();
+		if (!entries[i].Stored && ad && !ad->eraseScriptString(entries[i].SubId, why)) return false;
+	}
+	std::vector<size_t> order;
+	for (size_t i = 0; i < entries.size(); ++i)
+	{
+		if (!entries[i].Stored) continue;
+		size_t at = 0;
+		while (at < order.size() && entries[order[at]].Position <= entries[i].Position) ++at;
+		order.insert(order.begin() + at, i);
+	}
+	for (size_t i = 0; i < order.size(); ++i)
+	{
+		const SStoredEntry &e = entries[order[i]];
+		if (!anim->appData()->setScriptBytes(e.SubId, e.Bytes, e.Position, why)) return false;
+	}
+	return true;
+}
+
 bool nodePropBool(CSceneClass *node, TNodeProp prop)
 {
 	return NLSCENEPROPS::nodePropBool(CMaxNodeProps(node), prop);

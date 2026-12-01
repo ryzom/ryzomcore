@@ -120,24 +120,36 @@ public:
 	/// Create-or-overwrite a script entry with the null-terminated string convention — the
 	/// write half of programmatic export-flag editing (e.g. toggling DONOTEXPORT). The entry
 	/// value re-serializes through the normal entry build, so the rewrite stays byte-exact for
-	/// an unchanged value and byte-local for a changed one. False (nothing written) for a value
-	/// with a NUL, an entry stored in another form than the one written (no terminator, a NUL
-	/// inside or more than one at the end, which the reader keeps and the write would not), and an
-	/// owner in a scene of a version whose layouts the edits were not checked on
-	/// (CSceneClass::layoutVersionKnown).
+	/// an unchanged value and byte-local for a changed one. An entry stored in another form than
+	/// the one written (the reference dialog wrote some from a fixed buffer: the text, a NUL and
+	/// what the buffer held behind it, or the buffer without a terminator) is replaced as a whole.
+	/// What the readers see of the first form is the text before its first NUL; of the second they
+	/// see no value at all (an entry without a terminator reads as absent). What a caller needs to
+	/// put the entry back as it was is its bytes (getScriptBytes before the write, setScriptBytes to
+	/// take it back). False
+	/// (nothing written) for a value with a NUL, and an owner in a scene of a version whose layouts
+	/// the edits were not checked on (CSceneClass::layoutVersionKnown).
 	bool setScriptString(uint32 subId, const std::string &value);
 	/// Stores a text as a script entry in the form the file takes it: Windows-1252, and a character
 	/// it cannot hold as the replacement character, counted in \a replaced when given (the caller
 	/// then shows the text as stored, getScriptText, and says so). The rules of setScriptString.
 	bool setScriptText(uint32 subId, const std::string &utf8, uint *replaced = NULL);
-	/// Whether setScriptString can write a script entry (the form and the version above); why otherwise
+	/// Whether setScriptString can write a script entry (the version above; an entry that is not stored
+	/// as bytes); why otherwise
 	bool scriptStringWritable(uint32 subId, std::string &why) const;
+	/// The bytes of a script entry exactly as the file stores them, whatever their form, and with
+	/// \a position its place among the entries of this application data. False when it is not stored.
+	bool getScriptBytes(uint32 subId, std::vector<uint8> &bytes, uint32 *position = NULL) const;
+	/// Stores a script entry with exactly these bytes: over the entry when it is stored, else as a new
+	/// entry at \a position among the entries (at the end when there are fewer). With the bytes and the
+	/// place getScriptBytes gave before a setScriptString or an eraseScriptString, it takes that edit back
+	/// and the application data is written as it was. False with why under scriptStringWritable.
+	bool setScriptBytes(uint32 subId, const std::vector<uint8> &bytes, uint32 position, std::string &why);
 	/// Whether the script entry is stored (whatever its form)
 	bool hasScriptEntry(uint32 subId) const;
 	/// Takes a script entry out (the reverse of a setScriptString that made it). True when it is gone,
 	/// also when it was not there; false with why, and nothing changed, under the rules of
-	/// scriptStringWritable (an entry in a form the reader would not give back is not dropped either:
-	/// the write that puts it back could not make it again). An AppData read from a file stays in the
+	/// scriptStringWritable (setScriptBytes puts an entry back as it was). An AppData read from a file stays in the
 	/// file when its last entry goes, as an empty one (the form the modelling program itself stores
 	/// after the last entry of a node was deleted); one made by CAnimatable::appData() goes with its
 	/// last entry, so that the object is stored as it was before.

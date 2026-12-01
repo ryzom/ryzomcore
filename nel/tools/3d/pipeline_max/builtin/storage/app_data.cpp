@@ -387,8 +387,6 @@ bool CAppData::setScriptText(uint32 subId, const std::string &utf8, uint *replac
 bool CAppData::scriptStringWritable(uint32 subId, std::string &why) const
 {
 	if (m_Owner && !m_Owner->layoutVersionKnown(why)) return false;
-	// An entry stored in another form than { characters without NUL, one NUL } is not overwritten:
-	// the reader keeps what it would lose
 	TMap::const_iterator it = m_Entries.find(TKey(ScriptClassId, ScriptSuperClassId, subId));
 	if (it == m_Entries.end()) return true;
 	CStorageRaw *stored = it->second->value<CStorageRaw>();
@@ -397,19 +395,54 @@ bool CAppData::scriptStringWritable(uint32 subId, std::string &why) const
 		why = NLMISC::toString("the script entry %u is not stored as bytes", subId);
 		return false;
 	}
-	if (stored->Value.empty() || stored->Value[stored->Value.size() - 1] != '\0')
+	return true;
+}
+
+bool CAppData::getScriptBytes(uint32 subId, std::vector<uint8> &bytes, uint32 *position) const
+{
+	if (m_ChunksOwnsPointers) return false; // not parsed
+	TMap::const_iterator it = m_Entries.find(TKey(ScriptClassId, ScriptSuperClassId, subId));
+	if (it == m_Entries.end()) return false;
+	CStorageRaw *raw = it->second->value<CStorageRaw>();
+	if (!raw) return false;
+	bytes = raw->Value;
+	if (position)
 	{
-		why = NLMISC::toString("the script entry %u has no terminating NUL", subId);
+		*position = (uint32)m_EntryOrder.size();
+		for (std::vector<CAppDataEntry *>::size_type i = 0; i < m_EntryOrder.size(); ++i)
+		{
+			if (m_EntryOrder[i] == it->second)
+			{
+				*position = (uint32)i;
+				break;
+			}
+		}
+	}
+	return true;
+}
+
+bool CAppData::setScriptBytes(uint32 subId, const std::vector<uint8> &bytes, uint32 position, std::string &why)
+{
+	if (m_ChunksOwnsPointers)
+	{
+		why = "the application data is not parsed";
 		return false;
 	}
-	for (size_t i = 0; i + 1 < stored->Value.size(); ++i)
+	if (!scriptStringWritable(subId, why)) return false;
+	const bool stored = m_Entries.find(TKey(ScriptClassId, ScriptSuperClassId, subId)) != m_Entries.end();
+	CStorageRaw *raw = getOrCreate<CStorageRaw>(ScriptClassId, ScriptSuperClassId, subId);
+	if (!raw)
 	{
-		if (stored->Value[i] == '\0')
-		{
-			why = NLMISC::toString("the script entry %u has a NUL at character %u of %u; the edit would not write it back in the form it was read", subId, (uint32)i,
-			    (uint32)stored->Value.size() - 1);
-			return false;
-		}
+		why = NLMISC::toString("the script entry %u is not stored as bytes", subId);
+		return false;
+	}
+	raw->Value = bytes;
+	if (!stored && position + 1 < m_EntryOrder.size())
+	{
+		// a new entry is the last one: to its place
+		CAppDataEntry *entry = m_EntryOrder.back();
+		m_EntryOrder.pop_back();
+		m_EntryOrder.insert(m_EntryOrder.begin() + position, entry);
 	}
 	return true;
 }
