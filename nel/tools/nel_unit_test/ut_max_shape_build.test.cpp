@@ -40,7 +40,9 @@
 
 #include <nel/3d/animation.h>
 #include <nel/3d/material.h>
+#include <nel/3d/mesh.h>
 #include <nel/3d/mesh_base.h>
+#include <nel/3d/mesh_mrm.h>
 #include <nel/3d/register_3d.h>
 #include <nel/3d/seg_remanence_shape.h>
 #include <nel/3d/lightmap_scene.h>
@@ -69,12 +71,16 @@
 #include "../3d/pipeline_max_export_shape/max_shape_build.h"
 #include "../3d/pipeline_max_export_shape/material_scene.h"
 #include "../3d/pipeline_max_export_shape/material_build.h"
+#include "../3d/pipeline_max_export_shape/mesh_eval.h"
+#include "../3d/pipeline_max_export_shape/scene_lib.h"
 #include "../3d/pipeline_max_export_common/max_load.h"
 #include "../3d/pipeline_max_export_common/db_path.h"
 #include "../3d/nel_gltf/shape_export_bytes.h"
 #include "../3d/pipeline_max/scene.h"
 #include "../3d/pipeline_max/builtin/i_node.h"
 #include "../3d/pipeline_max/builtin/reference_maker.h"
+#include "../3d/pipeline_max/builtin/geom_object.h"
+#include "../3d/pipeline_max/builtin/storage/geom_buffers.h"
 
 #include "ut_pipeline_scratch.h"
 
@@ -523,6 +529,8 @@ namespace {
 #define CORPUS_WATER "landscape/water/meshes/desert/waterfyrosoasis.max"
 #define CORPUS_WATERFALL "landscape/ligo/jungle/max/zonematerial-jungle-2_waterfall.max"
 #define CORPUS_XREF "stuff/fyros/decors/constructions/fy_cn_hall_conseil/fy_hall_conseil.max"
+// The one file of the folder with Editable Poly objects (untextured, each with a map channel 1)
+#define CORPUS_EDITABLE_POLY "stuff/generique/agents/accessories/mesh_wip/newweapons_max8.max"
 
 struct SCorpusFile
 {
@@ -691,6 +699,63 @@ TEST_F(CUTMaxShapeCorpus, AllGeometryNodes)
 		if (!all.Shapes[i].ExportedByShapeProcess)
 			++notExported;
 	EXPECT_EQ(all.Shapes.size() - exported.Shapes.size(), notExported);
+	freeScene(lm);
+}
+
+TEST_F(CUTMaxShapeCorpus, EditablePolyMapChannels)
+{
+	// An Editable Poly stores its map channels per corner of its faces: every channel it stores reaches the evaluated
+	// mesh, parallel to the triangles, and each corner of a triangle takes the map vertex that its corner of the poly
+	// face has in the file (without them a textured poly maps every corner to (0, 0) and shows one texel of its texture)
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(m_Graphics + CORPUS_EDITABLE_POLY, lm));
+	MAXSHAPE::SSceneShapes shapes;
+	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), shapes);
+	uint checked = 0;
+	for (size_t i = 0; i < shapes.Shapes.size(); ++i)
+	{
+		const MAXSHAPE::SBuiltShape &s = shapes.Shapes[i];
+		std::vector<CSceneClass *> mods;
+		CSceneClass *base = SCENELIB::baseObjectOf(*s.Node, &mods);
+		if (!base || base->classDesc()->classId() != SCENELIB::CLASSID_EDITABLE_POLY || !mods.empty())
+			continue;
+		SCOPED_TRACE(s.NodeName);
+		EXPECT_TRUE(s.EvalWarnings.empty());
+		const STORAGE::CGeomBuffers *gb = dynamic_cast<CGeomObject *>(base)->geomBuffers();
+		const std::vector<STORAGE::CGeomPolyFaceInfo> *faces = gb->polyFaces();
+		ASSERT_TRUE(faces);
+		std::vector<STORAGE::CGeomBuffers::CPolyMapChannelView> stored;
+		gb->polyMapChannels(stored);
+		MESHEVAL::SEvalMesh mesh;
+		ASSERT_TRUE(MESHEVAL::evalNodeMesh(*s.Node, mesh));
+		ASSERT_EQ(mesh.Maps.size(), stored.size());
+		for (size_t c = 0; c < stored.size(); ++c)
+		{
+			SCOPED_TRACE(stored[c].Channel);
+			ASSERT_TRUE(stored[c].HasIndex && stored[c].Channel >= 0 && stored[c].Problem.empty()) << stored[c].Problem;
+			std::map<int, MESHEVAL::SMapChannel>::const_iterator ch = mesh.Maps.find(stored[c].Channel);
+			ASSERT_TRUE(ch != mesh.Maps.end());
+			ASSERT_EQ(ch->second.Faces.size(), mesh.Faces.size());
+			ASSERT_TRUE(stored[c].Verts && stored[c].Faces);
+			ASSERT_EQ(ch->second.Verts.size(), stored[c].Verts->size());
+			for (size_t v = 0; v < ch->second.Verts.size(); ++v)
+				EXPECT_TRUE(ch->second.Verts[v].x == (*stored[c].Verts)[v].x && ch->second.Verts[v].y == (*stored[c].Verts)[v].y
+				    && ch->second.Verts[v].z == (*stored[c].Verts)[v].z);
+			// the (vertex, map vertex) pairs of the corners of the poly faces
+			ASSERT_EQ(stored[c].Faces->size(), faces->size());
+			std::set<std::pair<uint32, uint32>> corners;
+			for (size_t f = 0; f < faces->size(); ++f)
+				for (size_t k = 0; k < (*faces)[f].Vertices.size(); ++k)
+					corners.insert(std::make_pair((*faces)[f].Vertices[k], (*stored[c].Faces)[f][k]));
+			for (size_t t = 0; t < mesh.Faces.size(); ++t)
+				for (uint k = 0; k < 3; ++k)
+					EXPECT_TRUE(corners.count(std::make_pair(mesh.Faces[t].V[k], ch->second.Faces[t].T[k])))
+					    << "triangle " << t << " corner " << k << ": vertex " << mesh.Faces[t].V[k] << " with map vertex " << ch->second.Faces[t].T[k];
+			++checked;
+		}
+	}
+	EXPECT_GT(checked, 0u) << "no map channel of an Editable Poly in the file: the test lost its point";
 	freeScene(lm);
 }
 

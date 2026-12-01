@@ -62,7 +62,9 @@
 #include "../../pipeline_max/builtin/control_on_off.h"
 #include "../../pipeline_max/builtin/std_uv_gen.h"
 #include "../../pipeline_max/builtin/nel_mtl.h"
+#include "../../pipeline_max/builtin/geom_object.h"
 #include "../../pipeline_max/builtin/storage/app_data.h"
+#include "../../pipeline_max/builtin/storage/geom_buffers.h"
 #include "../../pipeline_max/max_document.h"
 
 #ifdef NL_OS_WINDOWS
@@ -586,6 +588,228 @@ TEST(PipelineMaxWrite, PlacementValues)
 	EXPECT_EQ(dynamic_cast<CStorageRaw *>(orphans.back().second)->Value, chan2);
 	EXPECT_EQ(writeObject(pb), concat({ leaf(0x0001, TBytes(4, 0)), leaf(0x0005, TBytes(2, 0)), cont(0x0002, { leaf(0x0003, idx0), leaf(0x0100, f1) }), cont(0x0002, { leaf(0x0003, idx1), leaf(0x0200, TBytes()) }) }));
 	uv.setReference(0, nullptr);
+}
+
+namespace {
+
+// The buffers of a poly mesh: a quad on the vertices 3 0 4 1 (cut from its corner 0 to its corner 2), a triangle on
+// the vertices 2 4 0 and, with withEmpty, a face without a vertex; then the channel count (0x0120) and the chunks
+// given
+TBytes polyBuffers(const std::vector<TBytes> &chunks, bool withEmpty = false, const TBytes &count = TBytes())
+{
+	TBytes verts;
+	put32(verts, 5);
+	for (uint32 i = 0; i < 5; ++i)
+	{
+		put32(verts, 0);
+		putF(verts, (float)i);
+		putF(verts, (float)(i * i));
+		putF(verts, 0.f);
+	}
+	TBytes faces;
+	put32(faces, withEmpty ? 3 : 2);
+	for (uint32 v : { 4u, 3u, 0u, 4u, 1u })
+		put32(faces, v);
+	put16(faces, 0x0020);
+	put32(faces, 0);
+	put32(faces, 2);
+	for (uint32 v : { 3u, 2u, 4u, 0u })
+		put32(faces, v);
+	put16(faces, 0x0000);
+	if (withEmpty)
+	{
+		put32(faces, 0);
+		put16(faces, 0x0000);
+	}
+	TBytes two;
+	put32(two, 2);
+	std::vector<TBytes> parts;
+	parts.push_back(leaf(0x0100, verts));
+	parts.push_back(leaf(0x011a, faces));
+	parts.push_back(count.empty() ? leaf(0x0120, two) : count);
+	parts.insert(parts.end(), chunks.begin(), chunks.end());
+	return concat(parts);
+}
+
+TBytes u32Leaf(uint16 id, uint32 v)
+{
+	TBytes b;
+	put32(b, v);
+	return leaf(id, b);
+}
+
+// The map vertices: a count, then the vertices (vertex i at (base + i / 8, 1 - i / 8, 0))
+TBytes mapVertsLeaf(uint32 count, float base = 0.f, uint32 stored = ~0u)
+{
+	TBytes b;
+	put32(b, count);
+	for (uint32 i = 0; i < (stored == ~0u ? count : stored); ++i)
+	{
+		putF(b, base + 0.125f * (float)i);
+		putF(b, 1.f - 0.125f * (float)i);
+		putF(b, 0.f);
+	}
+	return leaf(0x0128, b);
+}
+
+TBytes mapFacesLeaf(const std::vector<uint32> &words)
+{
+	TBytes b;
+	for (size_t i = 0; i < words.size(); ++i)
+		put32(b, words[i]);
+	return leaf(0x012b, b);
+}
+
+// The map faces of a channel that fits polyBuffers: the quad, then the triangle
+const std::vector<uint32> s_GoodFaces = { 4, 5, 1, 0, 2, 3, 0, 4, 2 };
+
+TBytes polyChannel(uint32 index, uint32 mapVerts, const std::vector<uint32> &faces = s_GoodFaces, float base = 0.f)
+{
+	return concat({ u32Leaf(0x0124, index), mapVertsLeaf(mapVerts, base), mapFacesLeaf(faces) });
+}
+
+// The map channels of buffers read from bytes, then the check that the buffers write back as read
+struct CPolyRead
+{
+	explicit CPolyRead(const TBytes &bytes)
+	    : Bytes(bytes)
+	{
+		readObject(Buffers, bytes);
+		Buffers.polyMapChannels(Channels);
+	}
+	~CPolyRead() { EXPECT_EQ(writeObject(Buffers), Bytes) << "the buffers are not written back as read"; }
+	TBytes Bytes;
+	STORAGE::CGeomBuffers Buffers;
+	std::vector<STORAGE::CGeomBuffers::CPolyMapChannelView> Channels;
+};
+
+// The problem of the one map channel of buffers
+std::string polyProblem(const std::vector<TBytes> &chunks, bool withEmpty = false, const TBytes &count = TBytes())
+{
+	CPolyRead r(polyBuffers(chunks, withEmpty, count));
+	EXPECT_EQ(r.Channels.size(), 1u);
+	return r.Channels.empty() ? std::string("no channel") : r.Channels[0].Problem;
+}
+
+std::vector<uint32> flat(const std::vector<STORAGE::CGeomTriIndex> &tris)
+{
+	std::vector<uint32> r;
+	for (size_t i = 0; i < tris.size(); ++i)
+	{
+		r.push_back(tris[i].a);
+		r.push_back(tris[i].b);
+		r.push_back(tris[i].c);
+	}
+	return r;
+}
+
+} /* anonymous namespace */
+
+TEST(PipelineMaxWrite, PolyMapChannels)
+{
+	// Two channels: each group takes the map vertices and faces that follow its index
+	{
+		CPolyRead r(polyBuffers({ polyChannel(0, 3, { 4, 0, 1, 2, 0, 3, 2, 1, 0 }, 0.5f), polyChannel(2, 6) }));
+		ASSERT_EQ(r.Channels.size(), 2u);
+		const STORAGE::CGeomBuffers::CPolyMapChannelView &c0 = r.Channels[0], &c2 = r.Channels[1];
+		EXPECT_TRUE(c0.HasIndex && c2.HasIndex);
+		EXPECT_EQ(c0.Channel, 0);
+		EXPECT_EQ(c2.Channel, 2);
+		EXPECT_EQ(c0.Problem, std::string());
+		EXPECT_EQ(c2.Problem, std::string());
+		ASSERT_TRUE(c0.Verts && c0.Faces && c2.Verts && c2.Faces);
+		ASSERT_EQ(c0.Verts->size(), 3u);
+		EXPECT_EQ((*c0.Verts)[2], NLMISC::CVector(0.75f, 0.75f, 0.f));
+		ASSERT_EQ(c2.Verts->size(), 6u);
+		EXPECT_EQ((*c2.Verts)[5], NLMISC::CVector(0.625f, 0.375f, 0.f));
+		ASSERT_EQ(c0.Faces->size(), 2u);
+		EXPECT_EQ((*c0.Faces)[0], (std::vector<uint32> { 0, 1, 2, 0 }));
+		EXPECT_EQ((*c0.Faces)[1], (std::vector<uint32> { 2, 1, 0 }));
+		ASSERT_EQ(c2.Faces->size(), 2u);
+		EXPECT_EQ((*c2.Faces)[0], (std::vector<uint32> { 5, 1, 0, 2 }));
+		EXPECT_EQ((*c2.Faces)[1], (std::vector<uint32> { 0, 4, 2 }));
+
+		// The triangles by corner, and by vertex through the corners: the quad 3 0 4 1 cut from its corner 0 to its
+		// corner 2 gives the corners (1 2 0) and (2 3 0), the triangle 2 4 0 the corners (1 2 0)
+		const std::vector<STORAGE::CGeomPolyFaceInfo> *faces = r.Buffers.polyFaces();
+		ASSERT_TRUE(faces && faces->size() == 2);
+		std::vector<STORAGE::CGeomTriIndex> tris, corners;
+		CGeomObject::triangulatePolyFaceCorners(corners, (*faces)[0]);
+		CGeomObject::triangulatePolyFace(tris, (*faces)[0]);
+		EXPECT_EQ(flat(corners), (std::vector<uint32> { 1, 2, 0, 2, 3, 0 }));
+		EXPECT_EQ(flat(tris), (std::vector<uint32> { 0, 4, 3, 4, 1, 3 }));
+		corners.clear();
+		tris.clear();
+		CGeomObject::triangulatePolyFaceCorners(corners, (*faces)[1]);
+		CGeomObject::triangulatePolyFace(tris, (*faces)[1]);
+		EXPECT_EQ(flat(corners), (std::vector<uint32> { 1, 2, 0 }));
+		EXPECT_EQ(flat(tris), (std::vector<uint32> { 4, 0, 2 }));
+	}
+
+	// A negative index is a hidden channel: read as such, without a problem
+	{
+		CPolyRead r(polyBuffers({ polyChannel(0xffffffffu, 6) }));
+		ASSERT_EQ(r.Channels.size(), 1u);
+		EXPECT_TRUE(r.Channels[0].HasIndex);
+		EXPECT_EQ(r.Channels[0].Channel, -1);
+		EXPECT_EQ(r.Channels[0].Problem, std::string());
+	}
+
+	// A face without a vertex has a map face of degree 0
+	{
+		std::vector<uint32> words = s_GoodFaces;
+		words.push_back(0);
+		CPolyRead r(polyBuffers({ polyChannel(1, 6, words) }, true));
+		ASSERT_EQ(r.Channels.size(), 1u);
+		EXPECT_EQ(r.Channels[0].Problem, std::string());
+		ASSERT_TRUE(r.Channels[0].Faces && r.Channels[0].Faces->size() == 3);
+		EXPECT_TRUE((*r.Channels[0].Faces)[2].empty());
+		words.back() = 1;
+		words.push_back(0);
+		EXPECT_EQ(polyProblem({ polyChannel(1, 6, words) }, true), "has a map face of 1 corners for face 2 of 0 corners");
+	}
+
+	// Chunks of another form load and save as read; the channel says what is wrong with it
+	{
+		TBytes shortIndex;
+		put16(shortIndex, 1);
+		EXPECT_EQ(polyProblem({ leaf(0x0124, shortIndex), mapVertsLeaf(6), mapFacesLeaf(s_GoodFaces) }), "has an index that is not readable");
+		EXPECT_EQ(polyProblem({ cont(0x0124, { leaf(0x0001, TBytes(4, 0)) }), mapVertsLeaf(6), mapFacesLeaf(s_GoodFaces) }),
+		    "has an index that is not readable");
+		EXPECT_EQ(polyProblem({ u32Leaf(0x0124, 1), mapVertsLeaf(6, 0.f, 5), mapFacesLeaf(s_GoodFaces) }), "has map vertices that are not readable");
+		EXPECT_EQ(polyProblem({ u32Leaf(0x0124, 1), leaf(0x0128, TBytes()), mapFacesLeaf(s_GoodFaces) }), "has map vertices that are not readable");
+		EXPECT_EQ(polyProblem({ u32Leaf(0x0124, 1), cont(0x0128, { leaf(0x0001, TBytes(4, 0)) }), mapFacesLeaf(s_GoodFaces) }),
+		    "has map vertices that are not readable");
+		EXPECT_EQ(polyProblem({ polyChannel(1, 6, { 4, 5, 1, 0, 2, 9, 0 }) }), "has map faces that are not readable");
+		EXPECT_EQ(polyProblem({ u32Leaf(0x0124, 1), mapVertsLeaf(6), leaf(0x012b, TBytes(6, 0)) }), "has map faces that are not readable");
+		EXPECT_EQ(polyProblem({ u32Leaf(0x0124, 1), mapVertsLeaf(6), cont(0x012b, { leaf(0x0001, TBytes(4, 0)) }) }),
+		    "has map faces that are not readable");
+		// the channel count is not read: another form of it changes nothing
+		EXPECT_EQ(polyProblem({ polyChannel(1, 6) }, false, leaf(0x0120, shortIndex)), std::string());
+		EXPECT_EQ(polyProblem({ polyChannel(1, 6) }, false, cont(0x0120, { leaf(0x0001, TBytes(4, 0)) })), std::string());
+	}
+
+	// What does not fit
+	{
+		EXPECT_EQ(polyProblem({ mapVertsLeaf(6), mapFacesLeaf(s_GoodFaces) }), "is stored without its index");
+		EXPECT_EQ(polyProblem({ u32Leaf(0x0124, 1), mapFacesLeaf(s_GoodFaces) }), "is stored without its map vertices");
+		EXPECT_EQ(polyProblem({ u32Leaf(0x0124, 1), mapVertsLeaf(6) }), "is stored without its map faces");
+		EXPECT_EQ(polyProblem({ u32Leaf(0x0124, 1), mapVertsLeaf(6), mapVertsLeaf(6), mapFacesLeaf(s_GoodFaces) }), "stores its map vertices twice");
+		EXPECT_EQ(polyProblem({ u32Leaf(0x0124, 1), mapVertsLeaf(6), mapFacesLeaf(s_GoodFaces), mapFacesLeaf(s_GoodFaces) }),
+		    "stores its map faces twice");
+		EXPECT_EQ(polyProblem({ polyChannel(1, 6, { 4, 5, 1, 0, 2, 3, 0, 4, 2, 3, 0, 1, 2 }) }), "has 3 map faces for 2 faces");
+		EXPECT_EQ(polyProblem({ polyChannel(1, 6, { 3, 5, 1, 0, 3, 0, 4, 2 }) }), "has a map face of 3 corners for face 0 of 4 corners");
+		EXPECT_EQ(polyProblem({ polyChannel(1, 6, { 4, 5, 1, 0, 6, 3, 0, 4, 2 }) }), "uses map vertex 6 of 6 on face 0");
+	}
+
+	// An index stored more than once: no copy is used, whichever fits
+	{
+		CPolyRead r(polyBuffers({ polyChannel(1, 6), polyChannel(2, 6), polyChannel(1, 6, { 4, 5, 1, 0, 9, 3, 0, 4, 2 }) }));
+		ASSERT_EQ(r.Channels.size(), 3u);
+		EXPECT_EQ(r.Channels[0].Problem, "is stored 2 times");
+		EXPECT_EQ(r.Channels[1].Problem, std::string());
+		EXPECT_EQ(r.Channels[2].Problem, "is stored 2 times");
+	}
 }
 
 namespace {

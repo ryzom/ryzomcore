@@ -615,6 +615,10 @@ QStringList evalWarningWords(const PMAXLOAD::SLoadedMax &scene, const std::vecto
 			text = QString("its %1 spline").arg(className(what));
 		else if (kind == "object")
 			text = QString("its %1 object").arg(className(what));
+		else if (kind == "polymap" && what.empty())
+			text = "a map channel stored without a readable index";
+		else if (kind == "polymap")
+			text = QString("the %1 of its map channel %2 (not readable)").arg(what == "0" ? "vertex colors" : "texture coordinates", fromUtf8(what));
 		else
 			text = fromUtf8(w);
 		if (!words.contains(text))

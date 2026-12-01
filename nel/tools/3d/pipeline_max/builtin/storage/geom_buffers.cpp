@@ -5,6 +5,7 @@
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 4.8
  * \author Claude Fable 5
+ * \author Claude Opus 5.5
  * CGeomBuffers
  */
 
@@ -31,6 +32,7 @@
 #include "geom_buffers.h"
 
 // STL includes
+#include <map>
 #include <sstream>
 
 // NeL includes
@@ -38,6 +40,7 @@
 
 // Project includes
 #include "../../storage_array.h"
+#include "../../storage_stream.h"
 #include "../../storage_value.h"
 
 // using namespace std;
@@ -79,6 +82,12 @@ namespace STORAGE {
 #define PMBS_GEOM_BUFFERS_MAP_SUPPORT_CHUNK_ID 0x2398
 #define PMBS_GEOM_BUFFERS_MAP_VERTEX_CHUNK_ID 0x2394
 #define PMBS_GEOM_BUFFERS_MAP_FACE_CHUNK_ID 0x2396
+// Map channels of the poly mesh: the channel count (0x0120, not read), then per stored channel its
+// index, its map vertices (CGeomPolyMapVerts) and its map faces (CGeomPolyMapFaces); EditablePoly
+// only. The count and the index stay raw leaves (CStorageRaw::getU32).
+#define PMBS_GEOM_BUFFERS_POLY_MAP_CHANNEL_CHUNK_ID 0x0124
+#define PMBS_GEOM_BUFFERS_POLY_MAP_VERTEX_CHUNK_ID 0x0128
+#define PMBS_GEOM_BUFFERS_POLY_MAP_FACE_CHUNK_ID 0x012b
 
 ////////////////////////////////////////////////////////////////////////
 ////////////////////////////////////////////////////////////////////////
@@ -238,6 +247,126 @@ std::string CGeomPolyFaceInfo::toString() const
 ////////////////////////////////////////////////////////////////////////
 ////////////////////////////////////////////////////////////////////////
 
+CGeomPolyMapLeaf::CGeomPolyMapLeaf()
+    : m_Decoded(false)
+{
+}
+
+CGeomPolyMapLeaf::~CGeomPolyMapLeaf()
+{
+}
+
+void CGeomPolyMapLeaf::serial(NLMISC::IStream &stream)
+{
+	// The bytes as read, written back as they are
+	if (!m_Bytes.empty())
+		stream.serialBuffer(&m_Bytes[0], (uint)m_Bytes.size());
+	if (stream.isReading())
+		m_Decoded = decode();
+}
+
+void CGeomPolyMapLeaf::setSize(sint32 size)
+{
+	m_Bytes.resize(size > 0 ? (size_t)size : 0);
+}
+
+bool CGeomPolyMapLeaf::getSize(sint32 &size) const
+{
+	size = (sint32)m_Bytes.size();
+	return true;
+}
+
+////////////////////////////////////////////////////////////////////////
+
+std::string CGeomPolyMapVerts::className() const
+{
+	return "GeomPolyMapVerts";
+}
+
+bool CGeomPolyMapVerts::decode()
+{
+	m_Verts.clear();
+	if (m_Bytes.size() < 4)
+		return false;
+	CStorageStream stream(m_Bytes);
+	uint32 count;
+	stream.serial(count);
+	if ((m_Bytes.size() - 4) / 12 != count || (m_Bytes.size() - 4) % 12)
+		return false;
+	std::vector<NLMISC::CVector> verts(count);
+	for (uint32 i = 0; i < count; ++i)
+		stream.serial(verts[i]);
+	m_Verts.swap(verts);
+	return true;
+}
+
+void CGeomPolyMapVerts::toString(std::ostream &ostream, const std::string &pad) const
+{
+	if (!decoded())
+	{
+		ostream << "(" << className() << ") { not decoded, " << m_Bytes.size() << " bytes } ";
+		return;
+	}
+	ostream << "(" << className() << ") [" << m_Verts.size() << "] { ";
+	for (size_t i = 0; i < m_Verts.size(); ++i)
+		ostream << "{ " << m_Verts[i].toString() << " } ";
+	ostream << "} ";
+}
+
+////////////////////////////////////////////////////////////////////////
+
+std::string CGeomPolyMapFaces::className() const
+{
+	return "GeomPolyMapFaces";
+}
+
+bool CGeomPolyMapFaces::decode()
+{
+	m_Faces.clear();
+	if (m_Bytes.size() % 4)
+		return false;
+	CStorageStream stream(m_Bytes);
+	size_t left = m_Bytes.size() / 4;
+	std::vector<std::vector<uint32> > faces;
+	while (left)
+	{
+		// A degree of 0 is a face without corners (the geometry skips faces under three vertices)
+		uint32 degree;
+		stream.serial(degree);
+		--left;
+		if (degree > left)
+			return false;
+		faces.push_back(std::vector<uint32>(degree));
+		for (uint32 k = 0; k < degree; ++k)
+			stream.serial(faces.back()[k]);
+		left -= degree;
+	}
+	m_Faces.swap(faces);
+	return true;
+}
+
+void CGeomPolyMapFaces::toString(std::ostream &ostream, const std::string &pad) const
+{
+	if (!decoded())
+	{
+		ostream << "(" << className() << ") { not decoded, " << m_Bytes.size() << " bytes } ";
+		return;
+	}
+	ostream << "(" << className() << ") [" << m_Faces.size() << "] { ";
+	for (size_t i = 0; i < m_Faces.size(); ++i)
+	{
+		ostream << "( ";
+		for (size_t j = 0; j < m_Faces[i].size(); ++j)
+			ostream << m_Faces[i][j] << " ";
+		ostream << ") ";
+	}
+	ostream << "} ";
+}
+
+////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////////////////
+
 CGeomBuffers::CGeomBuffers()
 {
 
@@ -368,11 +497,118 @@ void CGeomBuffers::mapChannels(std::vector<CMapChannelView> &out) const
 	}
 }
 
+void CGeomBuffers::polyMapChannels(std::vector<CPolyMapChannelView> &out) const
+{
+	// The groups in file order: 0x0124 opens a group, the map vertices and faces that follow attach to it
+	out.clear();
+	std::vector<uint8> stored; // per group: 1 its map vertices, 2 its map faces
+	for (TStorageObjectConstIt it = m_Chunks.begin(), end = m_Chunks.end(); it != end; ++it)
+	{
+		const uint16 id = it->first;
+		if (id == PMBS_GEOM_BUFFERS_POLY_MAP_CHANNEL_CHUNK_ID)
+		{
+			out.resize(out.size() + 1);
+			stored.push_back(0);
+			const CStorageRaw *raw = dynamic_cast<const CStorageRaw *>(it->second);
+			uint32 index;
+			if (raw && raw->getU32(index))
+			{
+				out.back().Channel = (sint32)index;
+				out.back().HasIndex = true;
+			}
+			else
+			{
+				out.back().Problem = "has an index that is not readable";
+			}
+			continue;
+		}
+		if (id != PMBS_GEOM_BUFFERS_POLY_MAP_VERTEX_CHUNK_ID && id != PMBS_GEOM_BUFFERS_POLY_MAP_FACE_CHUNK_ID)
+			continue;
+		if (out.empty())
+		{
+			out.resize(1);
+			stored.push_back(0);
+			out.back().Problem = "is stored without its index";
+		}
+		CPolyMapChannelView &group = out.back();
+		const bool verts = id == PMBS_GEOM_BUFFERS_POLY_MAP_VERTEX_CHUNK_ID;
+		const uint8 bit = verts ? 1 : 2;
+		if (stored.back() & bit)
+		{
+			if (group.Problem.empty())
+				group.Problem = verts ? "stores its map vertices twice" : "stores its map faces twice";
+			continue;
+		}
+		stored.back() |= bit;
+		if (verts)
+		{
+			const CGeomPolyMapVerts *v = dynamic_cast<const CGeomPolyMapVerts *>(it->second);
+			if (v && v->decoded())
+				group.Verts = &v->verts();
+			else if (group.Problem.empty())
+				group.Problem = "has map vertices that are not readable";
+		}
+		else
+		{
+			const CGeomPolyMapFaces *f = dynamic_cast<const CGeomPolyMapFaces *>(it->second);
+			if (f && f->decoded())
+				group.Faces = &f->faces();
+			else if (group.Problem.empty())
+				group.Problem = "has map faces that are not readable";
+		}
+	}
+
+	// An index stored more than once: no copy is used
+	std::map<sint32, uint> copies;
+	for (size_t g = 0; g < out.size(); ++g)
+		if (out[g].HasIndex)
+			++copies[out[g].Channel];
+	for (size_t g = 0; g < out.size(); ++g)
+		if (out[g].HasIndex && copies[out[g].Channel] > 1)
+			out[g].Problem = NLMISC::toString("is stored %u times", copies[out[g].Channel]);
+
+	// The fit to the poly faces: a map face per poly face, with as many corners, on map vertices of the channel
+	const std::vector<CGeomPolyFaceInfo> *faces = polyFaces();
+	for (size_t g = 0; g < out.size(); ++g)
+	{
+		CPolyMapChannelView &group = out[g];
+		if (!group.Problem.empty())
+			continue;
+		if (!group.Verts)
+			group.Problem = "is stored without its map vertices";
+		else if (!group.Faces)
+			group.Problem = "is stored without its map faces";
+		else if (!faces)
+			group.Problem = "has no poly faces to map";
+		else if (group.Faces->size() != faces->size())
+			group.Problem = NLMISC::toString("has %u map faces for %u faces", (uint)group.Faces->size(), (uint)faces->size());
+		for (size_t i = 0; group.Problem.empty() && i < group.Faces->size(); ++i)
+		{
+			const std::vector<uint32> &corners = (*group.Faces)[i];
+			if (corners.size() != (*faces)[i].Vertices.size())
+				group.Problem = NLMISC::toString("has a map face of %u corners for face %u of %u corners", (uint)corners.size(), (uint)i,
+				    (uint)(*faces)[i].Vertices.size());
+			for (size_t k = 0; group.Problem.empty() && k < corners.size(); ++k)
+				if (corners[k] >= group.Verts->size())
+					group.Problem = NLMISC::toString("uses map vertex %u of %u on face %u", corners[k], (uint)group.Verts->size(), (uint)i);
+		}
+	}
+}
+
 IStorageObject *CGeomBuffers::createChunkById(uint16 id, bool container)
 {
 #if PMBS_GEOM_BUFFERS_PARSE
 	switch (id)
 	{
+	// the channel count and index stay raw leaves; a container of one of these ids is kept as a container
+	case PMBS_GEOM_BUFFERS_POLY_MAP_VERTEX_CHUNK_ID:
+		if (!container)
+			return new CGeomPolyMapVerts();
+		break;
+	case PMBS_GEOM_BUFFERS_POLY_MAP_FACE_CHUNK_ID:
+		if (!container)
+			return new CGeomPolyMapFaces();
+		break;
 	//	nlassert(!container);
 	//	return new CStorageArray<float>();
 	//case PBMS_GEOM_BUFFERS_POLY_A_INDEX_B_CHUNK_ID:
