@@ -1293,30 +1293,11 @@ public:
 			return;
 		}
 
-		// Parse any tokens in the text
-		if ( ! CInterfaceManager::parseTokens(text))
-		{
-			pEB->setInputString(std::string());
-			return;
-		}
-
 		// if, it s a command, execute it and don't send the command to the server
 		if(text[0] == '/')
 		{
 			CChatWindow::_ChatWindowLaunchingCommand = chat;
-			string str = text;
-			string cmdWithArgs = str.substr(1);
-
-			// Get the command name from the string, can contain spaces
-			string cmd = cmdWithArgs.substr(0, cmdWithArgs.find(' '));
-			if (cmdWithArgs.find('"') == 0)
-			{
-				string::size_type pos = cmdWithArgs.find('"', 1);
-				if (string::npos != pos)
-				{
-					cmd = cmdWithArgs.substr(1, pos - 1);
-				}
-			}
+			string cmdWithArgs = text.substr(1);
 
 			// a control tool that drives a client whose content is not trusted may type what it read there: the command
 			// would do what the privileged methods of the endpoint are refused for
@@ -1324,18 +1305,39 @@ public:
 			{
 				// the warning and the system message say why
 			}
-			else if ( NLMISC::ICommand::exists( cmd ) )
-			{
-				NLMISC::ICommand::execute( cmdWithArgs, g_log );
-			}
 			else
 			{
-				CInterfaceManager *im = CInterfaceManager::getInstance();
-				im->displaySystemInfo (cmd + ": " + CI18N::get ("uiCommandNotExists"));
+				// The line is split into its commands first; the values of the tokens go into the split commands
+				std::vector<NLMISC::CParsedCommand> commands;
+				if (!CInterfaceManager::parseCommandLineWithTokens(cmdWithArgs, commands, g_log))
+				{
+					pEB->setInputString(std::string());
+					return;
+				}
+
+				// The command name is the name of the first command of the line
+				string cmd = commands.empty() ? string() : commands[0].CommandName;
+				if (NLMISC::ICommand::exists(cmd))
+				{
+					for (uint i = 0; i < commands.size(); ++i)
+						NLMISC::ICommand::executeParsed(commands[i], g_log);
+				}
+				else
+				{
+					CInterfaceManager *im = CInterfaceManager::getInstance();
+					im->displaySystemInfo(cmd + ": " + CI18N::get("uiCommandNotExists"));
+				}
 			}
 		}
 		else
 		{
+			// Parse any tokens in the text, unless it is a command line: the listener splits it first
+			if (!(chat->getListener() && chat->getListener()->msgIsCommandLine()) && !CInterfaceManager::parseTokens(text))
+			{
+				pEB->setInputString(std::string());
+				return;
+			}
+
 			if (chat->getListener())
 			{
 				chat->getListener()->msgEntered(text, chat);

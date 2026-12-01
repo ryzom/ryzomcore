@@ -57,6 +57,10 @@ public:
 	// release memory
 	static void release();
 
+	/// True while an interface command runs its action handler: what the handler is given was put
+	/// together from the arguments of that command, and is not a line that somebody wrote.
+	static bool isRunningAction() { return s_RunningActions != 0; }
+
 	// The command map
 	static std::map<std::string, CUserCommand*> CommandMap;
 
@@ -65,6 +69,17 @@ public:
 	std::map<uint, CMode>					FixedArgModes;
 	std::string	CommandName;
 	std::string	Params;
+
+private:
+	static uint s_RunningActions;
+
+	/// Counts an action handler that runs, also when it leaves by an exception
+	struct CRunningAction
+	{
+		CRunningAction() { ++s_RunningActions; }
+		~CRunningAction() { --s_RunningActions; }
+	};
+	friend struct CRunningAction;
 };
 
 #endif // CL_COMMANDS_H

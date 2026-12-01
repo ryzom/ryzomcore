@@ -898,23 +898,32 @@ class CHandlerContactEntry : public IActionHandler
 		if(text.empty())
 			return;
 
-		// Parse any tokens in the text
-		if ( ! CInterfaceManager::parseTokens(text))
-		{
-			pEB->setInputString (std::string());
-			return;
-		}
-
 		// is it a command ?
 		if(text[0] == '/')
 		{
 			CChatWindow::_ChatWindowLaunchingCommand = nullptr; // no CChatWindow instance there ..
 			std::string str = text.substr(1);
 			if (!ClientCtrl::refuseTypedCommand(str))
-				NLMISC::ICommand::execute( str, g_log );
+			{
+				// The line is split into its commands first; the values of the tokens go into the split commands
+				std::vector<NLMISC::CParsedCommand> commands;
+				if (CInterfaceManager::parseCommandLineWithTokens(str, commands, g_log))
+				{
+					for (uint i = 0; i < commands.size(); ++i)
+						NLMISC::ICommand::executeParsed(commands[i], g_log);
+				}
+			}
 			pEB->setInputString (std::string());
 			return;
 		}
+
+		// Parse any tokens in the text
+		if (!CInterfaceManager::parseTokens(text))
+		{
+			pEB->setInputString(std::string());
+			return;
+		}
+
 		// Well, we could have used CChatWindow class to handle this, but CPeopleList was written earlier, so for now
 		// it is simpler to keep it as it and to just use this action handler to manage user input.
 		if (!pCaller || !pCaller->getParent()) return;

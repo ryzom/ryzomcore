@@ -1300,9 +1300,14 @@ NLMISC_COMMAND(execScript, "Execute a script file (.cmd)","<FileName>")
 						inComment++;
 					if(inComment<=0)
 					{
-						string ucline(line);
-						CInterfaceManager::parseTokens(ucline);
-						ICommand::execute(ucline, g_log);
+						// The line is split into its commands first; the values of the tokens go into the split
+						// commands. A line with a token that has no value is not run.
+						std::vector<NLMISC::CParsedCommand> commands;
+						if (CInterfaceManager::parseCommandLineWithTokens(line, commands, g_log))
+						{
+							for (uint i = 0; i < commands.size(); ++i)
+								ICommand::executeParsed(commands[i], g_log);
+						}
 					}
 					if(strncmp(line, "*/", 2)==0)
 						inComment--;
@@ -5412,6 +5417,7 @@ NLMISC_COMMAND(luaGC, "Force a garbage collector of lua", "")
 // ***************************************************************************
 
 std::map<std::string, CUserCommand*> CUserCommand::CommandMap;
+uint CUserCommand::s_RunningActions = 0;
 
 // release memory
 void CUserCommand::release()
@@ -5466,6 +5472,13 @@ bool CUserCommand::execute(const std::string &/* rawCommandString */, const std:
 		uint i;
 		uint index = 0;
 		const vector<string> &keywords = mode->Keywords;
+		// The "command" action parses its parameters as a command line again: every argument is written
+		// into it escaped, so that it is read back as the one argument it is.
+		const bool composesCommandLine = (mode->Action == "command");
+		// For other actions the arguments are text of the action's parameter string. Arguments with a
+		// space keep the quotes they had on a command line with control characters; the text of a
+		// command without them (the chat commands) is kept as it was typed.
+		const bool quotesArgsWithSpaces = ICommand::isControlCharForCommandEnabled(CommandName);
 		for (i=0; i<keywords.size(); i++)
 		{
 			if ((keywords[i] == "$") || (keywords[i] == "+"))
@@ -5479,14 +5492,23 @@ bool CUserCommand::execute(const std::string &/* rawCommandString */, const std:
 				else
 				{
 					if (keywords[i] == "$")
-						finalArgs += args[index++];
+					{
+						if (composesCommandLine)
+							finalArgs += ICommand::escapeArg(args[index++]);
+						else
+							finalArgs += args[index++];
+					}
 					else
 					{
 						while (index<args.size())
 						{
 							finalArgs += (index > 0) ? " " : "";
+							if (composesCommandLine)
+							{
+								finalArgs += ICommand::escapeArg(args[index++]);
+							}
 							// If arg contains spaces then put it in quotes
-							if (string::npos != args[index].find(" "))
+							else if (quotesArgsWithSpaces && string::npos != args[index].find(" "))
 							{
 								finalArgs += "\"" + args[index++] + "\"";
 							}
@@ -5505,6 +5527,7 @@ bool CUserCommand::execute(const std::string &/* rawCommandString */, const std:
 		}
 
 		// Run the action handler
+		CRunningAction runningAction;
 		CAHManager::getInstance()->runActionHandler (mode->Action, CWidgetManager::getInstance()->getOldCaptureKeyboard(), finalArgs);
 	}
 	else

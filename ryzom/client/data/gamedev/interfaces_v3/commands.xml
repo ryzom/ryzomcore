@@ -99,13 +99,13 @@
 	<command name="guildinvite" action="command" params="a guildInvite $" />
 	<command name="invite" action="command" params="a teamInvite $" />
 
-	<command name="channel" action="command" params='a connectUserChannel "$"' />
-	<command name="channel" action="command" params='a connectUserChannel "$" +' />
+	<command name="channel" action="command" params='a connectUserChannel $' />
+	<command name="channel" action="command" params='a connectUserChannel $ +' />
 
 	<command name="leaguekick" action="command" params="a leagueKick $" />
 	<command name="leaguequit" action="command" params="a setLeague" />
 	<command name="leagueinvite" action="command" params="a leagueInvite $" />
-	<command name="league" action="command" params='a setLeague "$"' />
+	<command name="league" action="command" params='a setLeague $' />
 
 	<command name="resetname" action="command" params="a resetName"/>
 
@@ -119,7 +119,7 @@
 	<command name="setuiscale" action="set_ui_scale" params="scale=$"/>
 	<command name="setmousescale" action="set_mouse_scale" params="scale=$"/>
 
-	<command name="mapsearch" action="proc" params="map_search_show_set|+" />
+	<command name="mapsearch" action="proc" params="map_search_show_set|+" ctrlchar="false" />
 	<command name="mapsearch" action="proc" params="map_search_show" />
 
 </interface_config>

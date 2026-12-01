@@ -3331,7 +3331,7 @@ void CEditor::reloadUI(const char *filename)
 	if (fileDate > lastUIModificationDate || !ClientCfg.R2EDDontReparseUnchangedUIFiles) // TMP (init not complete else ...)
 	{
 		// reload the ui files
-		NLMISC::ICommand::execute(toString("loadui %s", filename).c_str(), g_log);
+		NLMISC::ICommand::executeArgs("loadui", std::vector<std::string>(1, filename), g_log);
 		lastUIModificationDate = fileDate;
 	}
 	else

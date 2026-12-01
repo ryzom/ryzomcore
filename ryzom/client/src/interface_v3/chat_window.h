@@ -47,6 +47,9 @@ struct IChatWindowListener
 {
 	// the user entered a msg in the given chat box
 	virtual void msgEntered(const std::string &msg, CChatWindow *chatWindow) = 0;
+	// true when every line of the chat box is a command line: msgEntered then gets the line as it was
+	// written, with its chat tokens, which go into the commands once the line is split
+	virtual bool msgIsCommandLine() const { return false; }
 };
 
 
