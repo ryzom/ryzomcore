@@ -17,13 +17,21 @@
 // A program that stands for a tool started with --probe-driver in the tests of CDriverProbes: it has no driver, and
 // writes what the test asks for with --stub=<what>, the first of its arguments.
 //
-//     report    the output of a driver that starts, whole
-//     refused   the output of a driver that refuses its display, whole
-//     slow      the output of report in pieces that are no whole lines, with a moment between them
-//     exit      some lines of the log, then the program ends with the exit code 7
-//     crash     some lines of the log, then the program crashes
-//     hang      some lines of the log, then the program never ends
-//     noise     lines that are none of a probe, and no end line
+//     report      the output of a driver that starts, whole: its log, its video modes, its report
+//     refused     the output of a driver that refuses its display, whole
+//     slow        the output of report in pieces that are no whole lines, with a moment between them
+//     after       the output of report, then the program stays for half a minute
+//     modes_hang  the log and the video modes, then the program never ends
+//     exit        some lines of the log, then the program ends with the exit code 7
+//     crash       some lines of the log, then the program crashes
+//     hang        some lines of the log, then the program never ends
+//     spam        text without a line end, without end
+//     noise       lines that are none of a probe, and no last line
+//     cut         the output of report without its last line
+//     noeol       the output of report, its last line not ended
+//     version     the output of report, in a format of a later version
+//     other       the output of report, of another driver than the one that was asked for
+//     unchecked   the video modes, and that the display is not started on this system
 
 #include <cstdio>
 #include <cstdlib>
@@ -57,6 +65,12 @@ void put(const std::string &text)
 const char *const s_Log = "log\tINF\t3D: the stub starts its display\n"
                           "log\tWRN\t3D: a warning with a tab\\tand a backslash \\\\ in it\n";
 
+const char *const s_Modes = "mode\t1024\t768\t60\n"
+                            "mode\t800\t600\t60\n"
+                            "mode\t1920\t1080\t144\n"
+                            "mode\t1920\t1080\t60\n"
+                            "modes\t4\n";
+
 const char *const s_Report = "display\tstarted\t\n"
                              "identity\tdriver\tNeL driver\tStub driver\t\n"
                              "identity\tvendor\tVendor\tStub vendor\t\n"
@@ -68,8 +82,9 @@ const char *const s_Report = "display\tstarted\t\n"
                              "limit\ttexture_stages\tTexture stages of a material\t4\t\n"
                              "decision\tbuffer_mode\tBuffer mode\tper-buffer\tthe context has no buffer storage\n"
                              "extension\tGL_STUB_second\n"
-                             "extension\tGL_STUB_first\n"
-                             "end\n";
+                             "extension\tGL_STUB_first\n";
+
+const char *const s_End = "driver_report_end\n";
 
 } /* anonymous namespace */
 
@@ -90,31 +105,60 @@ int main(int argc, char **argv)
 		return 2;
 	}
 
+	if (what == "version")
+	{
+		put("ryzom_driver_probe\t2\t" + driver + "\n");
+		put(std::string(s_Log) + s_Modes + s_Report + s_End);
+		return 0;
+	}
+	if (what == "other")
+	{
+		put("ryzom_driver_probe\t1\tSomeOtherDriver\n");
+		put(std::string(s_Log) + s_Modes + s_Report + s_End);
+		return 0;
+	}
+
 	put("ryzom_driver_probe\t1\t" + driver + "\n");
 	if (what == "report")
 	{
 		put(s_Log);
+		put(s_Modes);
 		put(s_Report);
+		put(s_End);
 		return 0;
 	}
 	if (what == "refused")
 	{
 		put(s_Log);
+		put(s_Modes);
 		put("display\trefused\t3D: The display is refused: the stub has nothing to draw with\\nMissing required stub\n"
 		    "identity\tdriver\tNeL driver\tStub driver\t\n"
-		    "decision\tseparable_programs\tSeparable programs\tnot used\tas the diagnostics ask\n"
-		    "end\n");
+		    "decision\tseparable_programs\tSeparable programs\tnot used\tas the diagnostics ask\n");
+		put(s_End);
 		return 0;
 	}
 	if (what == "slow")
 	{
-		std::string all = std::string(s_Log) + s_Report;
+		std::string all = std::string(s_Log) + s_Modes + s_Report + s_End;
 		for (size_t i = 0; i < all.size(); i += 37)
 		{
 			put(all.substr(i, 37));
 			pause(15);
 		}
 		return 0;
+	}
+	if (what == "after")
+	{
+		put(std::string(s_Log) + s_Modes + s_Report + s_End);
+		pause(30000);
+		return 9;
+	}
+	if (what == "modes_hang")
+	{
+		put(s_Log);
+		put(s_Modes);
+		for (;;)
+			pause(1000);
 	}
 	if (what == "exit")
 	{
@@ -143,9 +187,33 @@ int main(int argc, char **argv)
 		for (;;)
 			pause(1000);
 	}
+	if (what == "spam")
+	{
+		put(s_Log);
+		const std::string piece(8192, 'x');
+		for (;;)
+			put(piece);
+	}
 	if (what == "noise")
 	{
 		put("Loading the stub library 1.0\n\nidentity\tbroken\n");
+		return 0;
+	}
+	if (what == "cut")
+	{
+		put(std::string(s_Log) + s_Modes + s_Report);
+		return 0;
+	}
+	if (what == "noeol")
+	{
+		put(std::string(s_Log) + s_Modes + s_Report + "driver_report_end");
+		return 0;
+	}
+	if (what == "unchecked")
+	{
+		put(s_Modes);
+		put("not_checked\tthe stub does not start a display on this system\n");
+		put(s_End);
 		return 0;
 	}
 	fprintf(stderr, "the stub does not know '%s'\n", what.c_str());

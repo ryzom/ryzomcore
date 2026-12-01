@@ -172,8 +172,8 @@ CClientConfigDialog::CClientConfigDialog(QWidget *parent)
 
 	setModified(false);
 
-	// the probes of the 3D drivers run in the background: the information pages show what they find as it comes
-	if (!CSystem::GetInstance().Probes.isFinished())
+	// the probes of the 3D drivers run in the background: the pages show what they find as it comes
+	if (!CSystem::GetInstance().Probes.isIdle())
 	{
 		m_ProbeTimer = new QTimer(this);
 		connect(m_ProbeTimer, SIGNAL(timeout()), this, SLOT(onProbeTimer()));
@@ -372,6 +372,11 @@ void CClientConfigDialog::onProbeTimer()
 	CLIENT_CONFIG::CDriverProbes &probes = CSystem::GetInstance().Probes;
 	if (probes.update())
 	{
+		// the video modes of the driver that is selected
+		CDisplaySettingsWidget *display = qobject_cast<CDisplaySettingsWidget *>(CategoryStackedWidget->widget(CLIENT_CONFIG::PageDisplay));
+		if (display != nullptr)
+			display->updateVideoModes();
+
 		// the information pages show what they have each time their texts are set
 		for (int i = CLIENT_CONFIG::PageSystemInfo; i < CategoryStackedWidget->count(); ++i)
 		{
@@ -380,7 +385,7 @@ void CClientConfigDialog::onProbeTimer()
 				page->retranslate();
 		}
 	}
-	if (probes.isFinished())
+	if (probes.isIdle())
 		m_ProbeTimer->stop();
 }
 
@@ -404,7 +409,7 @@ bool CClientConfigDialog::saveChanges()
 		if (page != nullptr)
 			page->save(m_Settings);
 	}
-	CLIENT_CONFIG::writeSettings(m_Settings, system.Hardware, system.Config);
+	CLIENT_CONFIG::writeSettings(m_Settings, system.Config);
 
 	// Then we write the cache to the disk
 	std::string error;

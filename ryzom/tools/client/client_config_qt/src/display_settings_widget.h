@@ -40,6 +40,13 @@ public:
 
 	void save(CLIENT_CONFIG::CSettings &settings) const NL_OVERRIDE;
 
+	/**
+	 @brief Fills the video modes combo box with what is known of the modes of the selected driver, and selects the
+	        mode of the settings in it. Also called when the probe of a driver tells something new: it changes
+	        nothing of the settings.
+	*/
+	void updateVideoModes();
+
 protected:
 	void loadSettings(const CLIENT_CONFIG::CSettings &settings) NL_OVERRIDE;
 	void retranslateTexts() NL_OVERRIDE;
@@ -55,17 +62,16 @@ private slots:
 	*/
 	void onWindowedClicked();
 
+	/**
+	 @brief The user selected a video mode.
+	*/
+	void onVideoModeChanged(int index);
+
 private:
 	/**
 	 @brief The driver that is selected, Driver3DOther when none is.
 	*/
 	CLIENT_CONFIG::TDriver3D currentDriver() const;
-
-	/**
-	 @brief Fills the video modes combo box with the modes of the selected driver.
-	 @param selected  -  the place in the list of the mode to select, -1 for none
-	*/
-	void updateVideoModes(sint selected);
 
 	/**
 	 @brief Enables the controls of the full screen mode or those of the window.
@@ -78,6 +84,10 @@ private:
 	/// What is selected, to tell a click that changes it from a click on what is selected already
 	CLIENT_CONFIG::TDriver3D m_Driver;
 	bool m_FullScreen;
+	/// The full screen mode of the settings: it stays until the user selects another one
+	CLIENT_CONFIG::CVideoMode m_VideoMode;
+	/// The modes the combo box lists
+	std::vector<CLIENT_CONFIG::CVideoMode> m_VideoModes;
 };
 
 #endif // DISPLAYSETTINGSWIDGET_H

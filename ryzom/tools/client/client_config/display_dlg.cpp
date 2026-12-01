@@ -136,7 +136,8 @@ void CDisplayDlg::loadSettings(const CLIENT_CONFIG::CSettings &settings)
 	CheckDlgButton(IDC_WINDOW, settings.FullScreen ? BST_UNCHECKED : BST_CHECKED);
 	m_FullScreen = settings.FullScreen;
 
-	updateVideoModes(settings.VideoMode);
+	m_VideoMode = settings.VideoMode;
+	updateVideoModes();
 
 	WidthCtrl.setValue(settings.Width);
 	HeightCtrl.setValue(settings.Height);
@@ -152,7 +153,7 @@ void CDisplayDlg::save(CLIENT_CONFIG::CSettings &settings) const
 {
 	settings.Driver3D = currentDriver();
 	settings.FullScreen = IsDlgButtonChecked(IDC_FULLSCREEN) == BST_CHECKED;
-	settings.VideoMode = (sint)::SendDlgItemMessageW(m_hWnd, IDC_MODE, CB_GETCURSEL, 0, 0);
+	settings.VideoMode = m_VideoMode;
 	settings.Width = WidthCtrl.getValue();
 	settings.Height = HeightCtrl.getValue();
 	settings.PositionX = PositionXCtrl.getValue();
@@ -167,7 +168,8 @@ void CDisplayDlg::retranslateTexts()
 		setText(s_DriverButtons[i], CLIENT_CONFIG::getDriver3DText((CLIENT_CONFIG::TDriver3D)i));
 
 	// the texts of the modes
-	updateVideoModes((sint)::SendDlgItemMessageW(m_hWnd, IDC_MODE, CB_GETCURSEL, 0, 0));
+	m_VideoModes.clear();
+	updateVideoModes();
 }
 
 // ***************************************************************************
@@ -261,15 +263,10 @@ void CDisplayDlg::OnDriver()
 	if (currentDriver() == m_Driver)
 		return;
 
-	// the mode that was selected, in the list of the driver that is selected now
-	const CLIENT_CONFIG::CHardware &hardware = theApp.getSystem().Hardware;
-	const std::vector<CLIENT_CONFIG::CVideoMode> &modes = hardware.getVideoModes(m_Driver);
+	// the mode of the settings, in the list of the driver that is selected now
 	m_Driver = currentDriver();
-	sint selected = -1;
-	if (m_Mode >= 0 && m_Mode < (sint)modes.size())
-		selected = hardware.findVideoMode(m_Driver, modes[m_Mode]);
-
-	updateVideoModes(selected);
+	m_VideoModes.clear();
+	updateVideoModes();
 	changed();
 }
 
@@ -301,9 +298,10 @@ void CDisplayDlg::OnSelchangeMode()
 	if (::SendDlgItemMessageW(m_hWnd, IDC_MODE, CB_GETDROPPEDSTATE, 0, 0))
 		return;
 	sint mode = (sint)::SendDlgItemMessageW(m_hWnd, IDC_MODE, CB_GETCURSEL, 0, 0);
-	if (isLoading() || mode == m_Mode)
+	if (isLoading() || mode == m_Mode || mode < 0 || mode >= (sint)m_VideoModes.size())
 		return;
 	m_Mode = mode;
+	m_VideoMode = m_VideoModes[mode];
 	changed();
 }
 
@@ -321,19 +319,27 @@ CLIENT_CONFIG::TDriver3D CDisplayDlg::currentDriver() const
 
 // ***************************************************************************
 
-void CDisplayDlg::updateVideoModes(sint selected)
+void CDisplayDlg::updateVideoModes()
 {
-	const std::vector<CLIENT_CONFIG::CVideoMode> &modes = theApp.getSystem().Hardware.getVideoModes(currentDriver());
+	CSystem &system = theApp.getSystem();
+	CLIENT_CONFIG::CVideoModeList modes;
+	CLIENT_CONFIG::buildVideoModeList(system.Probes.getVideoModeResult(currentDriver(), system.Hardware), m_VideoMode, modes);
+
+	// a list that is the one shown is left alone: the player may have it open
+	CWnd *list = GetDlgItem(IDC_MODE);
+	if (modes.Modes == m_VideoModes && (sint)list->SendMessage(CB_GETCOUNT, 0, 0) == (sint)modes.Modes.size() && m_Mode == modes.Selected)
+		return;
+	m_VideoModes = modes.Modes;
+	CLIENT_CONFIG::logVideoModeList(currentDriver(), modes);
 
 	// Fill the combobox values
-	CWnd *list = GetDlgItem(IDC_MODE);
 	list->SendMessage(WM_SETREDRAW, FALSE, 0);
 	list->SendMessage(CB_RESETCONTENT, 0, 0);
-	for (size_t i = 0; i < modes.size(); ++i)
-		list->SendMessage(CB_ADDSTRING, 0, (LPARAM)nlUtf8ToWide(CLIENT_CONFIG::getVideoModeText(modes[i])));
+	for (size_t i = 0; i < modes.Modes.size(); ++i)
+		list->SendMessage(CB_ADDSTRING, 0, (LPARAM)nlUtf8ToWide(CLIENT_CONFIG::getVideoModeText(modes.Modes[i])));
 
 	// Select the string
-	m_Mode = selected < (sint)modes.size() ? selected : -1;
+	m_Mode = modes.Selected;
 	list->SendMessage(CB_SETCURSEL, (WPARAM)m_Mode, 0);
 	list->SendMessage(WM_SETREDRAW, TRUE, 0);
 	list->Invalidate();

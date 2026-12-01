@@ -158,18 +158,24 @@ TEST(Hardware, VideoDriverVersion)
 	EXPECT_EQ(getVideoDriverVersionText("NVIDIA GeForce RTX 4070", version), "572.05");
 }
 
+TEST(Hardware, NamesOfTheSystem)
+{
+	// the name of a processor as Windows pads it
+	EXPECT_EQ(collapseSpaces("AMD Ryzen 9 7950X 16-Core Processor            / AMD64 Family 25"), "AMD Ryzen 9 7950X 16-Core Processor / AMD64 Family 25");
+	EXPECT_EQ(collapseSpaces("  Intel(R)   Core(TM)  "), "Intel(R) Core(TM)");
+	EXPECT_EQ(collapseSpaces("one"), "one");
+	EXPECT_EQ(collapseSpaces("   "), "");
+	EXPECT_EQ(collapseSpaces(""), "");
+}
+
 TEST(Hardware, WithoutDrivers)
 {
-	// before detect(): Auto alone, with the one mode of Auto
+	// before detect(): Auto alone
 	CHardware hardware;
 	EXPECT_TRUE(hardware.isDriver3DInstalled(Driver3DAuto));
 	EXPECT_FALSE(hardware.isDriver3DInstalled(Driver3DOpenGL));
 	EXPECT_FALSE(hardware.isDriver3DInstalled(Driver3DOther));
 	EXPECT_EQ(hardware.getAutoDriver3D(), Driver3DAuto);
-	ASSERT_EQ(hardware.getVideoModes(Driver3DAuto).size(), 1u);
-	EXPECT_EQ(hardware.getVideoModes(Driver3DOther).size(), 1u);
-	EXPECT_EQ(hardware.findVideoMode(Driver3DAuto, CVideoMode()), 0);
-	EXPECT_EQ(hardware.findVideoMode(Driver3DAuto, CVideoMode(1024, 768, 60)), -1);
 	EXPECT_TRUE(hardware.isSoundDriverInstalled(SoundDriverAuto));
 	EXPECT_FALSE(hardware.isSoundDriverInstalled(SoundDriverOther));
 }

@@ -175,7 +175,6 @@ CSettings::CSettings()
     , LowPriority(false)
     , Driver3D(Driver3DAuto)
     , FullScreen(true)
-    , VideoMode(0)
     , Width(0)
     , Height(0)
     , PositionX(0)
@@ -224,10 +223,10 @@ void readSettings(CCfgFile &config, const CHardware &hardware, CSettings &settin
 	settings.PositionX = config.getInt("PositionX");
 	settings.PositionY = config.getInt("PositionY");
 	// without a width or a height, the client chooses the mode itself (init.cpp), whatever the frequency says
-	if (settings.Width == 0 || settings.Height == 0)
-		settings.VideoMode = 0;
+	if (settings.Width <= 0 || settings.Height <= 0)
+		settings.VideoMode = CVideoMode();
 	else
-		settings.VideoMode = hardware.findVideoMode(settings.Driver3D, CVideoMode(settings.Width, settings.Height, config.getInt("Frequency")));
+		settings.VideoMode = CVideoMode((uint32)settings.Width, (uint32)settings.Height, (uint32)std::max((sint32)0, config.getInt("Frequency")));
 
 	// *** Display details
 
@@ -267,7 +266,7 @@ void readSettings(CCfgFile &config, const CHardware &hardware, CSettings &settin
 	settings.TrackPosition = getTrackPosition(settings.TrackRange, config.getInt("MaxTrack"));
 }
 
-void writeSettings(const CSettings &settings, const CHardware &hardware, CCfgFile &config)
+void writeSettings(const CSettings &settings, CCfgFile &config)
 {
 	// *** General
 
@@ -285,14 +284,10 @@ void writeSettings(const CSettings &settings, const CHardware &hardware, CCfgFil
 	config.setInt("FullScreen", settings.FullScreen ? 1 : 0);
 	if (settings.FullScreen)
 	{
-		const std::vector<CVideoMode> &modes = hardware.getVideoModes(settings.Driver3D);
-		if (settings.VideoMode >= 0 && settings.VideoMode < (sint)modes.size())
-		{
-			const CVideoMode &mode = modes[settings.VideoMode];
-			config.setInt("Width", (sint32)mode.Width);
-			config.setInt("Height", (sint32)mode.Height);
-			config.setInt("Frequency", (sint32)mode.Frequency);
-		}
+		// the mode the player selected, else the one that was read: a mode the driver does not list stays
+		config.setInt("Width", (sint32)settings.VideoMode.Width);
+		config.setInt("Height", (sint32)settings.VideoMode.Height);
+		config.setInt("Frequency", (sint32)settings.VideoMode.Frequency);
 	}
 	else
 	{

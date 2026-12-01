@@ -25,6 +25,10 @@
 
 #include "nel/misc/i18n.h"
 
+#include <QPlainTextEdit>
+#include <QTextBlock>
+#include <QTextLayout>
+
 namespace {
 
 /// The names of the pages in the file names, indexed by TPage
@@ -305,6 +309,7 @@ int renderPages(CClientConfigDialog &dialog, const QString &directory, const QSt
 
 	bool ok = true;
 	QStringList misfitLines;
+	QStringList reportLines;
 	for (const QString &code : codes)
 	{
 		if (!dialog.showLanguage(code))
@@ -325,6 +330,21 @@ int renderPages(CClientConfigDialog &dialog, const QString &directory, const QSt
 			reportGeometry(&dialog, code, QLatin1String(s_PageNames[i]), geometry);
 			reportTreeGeometry(dialog, code, QLatin1String(s_PageNames[i]), geometry);
 
+			// The report of a driver comes broken into lines that fit its box (getDriverReportText): a line the
+			// box breaks again is one that does not
+			QPlainTextEdit *reportBox = dialog.CategoryStackedWidget->currentWidget()->findChild<QPlainTextEdit *>(QStringLiteral("reportBox"));
+			if (reportBox != nullptr)
+			{
+				int textLines = 0;
+				int shownLines = 0;
+				for (QTextBlock block = reportBox->document()->begin(); block.isValid(); block = block.next())
+				{
+					++textLines;
+					shownLines += block.layout() != nullptr ? qMax(1, block.layout()->lineCount()) : 1;
+				}
+				reportLines << QStringLiteral("%1\t%2\t%3\t%4%5").arg(code, QLatin1String(s_PageNames[i])).arg(textLines).arg(shownLines).arg(shownLines != textLines ? QStringLiteral("\tBROKEN AGAIN") : QString());
+			}
+
 			const QList<CMisfit> misfits = findMisfits(dialog, page);
 			for (const CMisfit &misfit : misfits)
 			{
@@ -344,6 +364,10 @@ int renderPages(CClientConfigDialog &dialog, const QString &directory, const QSt
 
 	report << "\nTexts that do not fit (language, page, text key, widget, what is missing, text): " << misfitLines.size() << "\n";
 	for (const QString &line : misfitLines)
+		report << line << "\n";
+
+	report << "\nReports of the drivers (language, page, lines of the text, lines the box shows them on)\n";
+	for (const QString &line : reportLines)
 		report << line << "\n";
 
 	return ok ? 0 : 1;

@@ -417,6 +417,7 @@ int renderPages(CClient_configDlg &dialog, const std::string &directory, const s
 		codes.push_back(NLMISC::CI18N::getCurrentLanguageCode());
 
 	bool ok = true;
+	std::vector<std::string> reportLines;
 	for (size_t language = 0; language < codes.size(); ++language)
 	{
 		const std::string &code = codes[language];
@@ -438,6 +439,23 @@ int renderPages(CClient_configDlg &dialog, const std::string &directory, const s
 				active.SetActiveWindow();
 			ok = grab(&dialog, path + fileName, report) && ok;
 			reportGeometry(dialog, code, page, geometry);
+
+			// The report of a driver comes broken into lines that fit its box (getDriverReportText): a line the
+			// box breaks again is one that does not
+			CWnd *reportBox = dialog.Dialogs[page]->GetDlgItem(IDC_DRV_REPORT);
+			if (reportBox != nullptr)
+			{
+				CString text;
+				reportBox->GetWindowText(text);
+				int textLines = 1;
+				for (int c = 0; c < text.GetLength(); ++c)
+				{
+					if (text[c] == L'\n')
+						++textLines;
+				}
+				int shownLines = (int)reportBox->SendMessage(EM_GETLINECOUNT, 0, 0);
+				reportLines.push_back(NLMISC::toString("%s\t%s\t%d\t%d%s", code.c_str(), s_PageNames[i], textLines, shownLines, shownLines != textLines ? "\tBROKEN AGAIN" : ""));
+			}
 		}
 
 		CAboutDlg about;
@@ -459,6 +477,10 @@ int renderPages(CClient_configDlg &dialog, const std::string &directory, const s
 			ok = false;
 		}
 	}
+
+	fprintf(report, "\nReports of the drivers (language, page, lines of the text, lines the box shows them on)\n");
+	for (size_t i = 0; i < reportLines.size(); ++i)
+		fprintf(report, "%s\n", reportLines[i].c_str());
 
 	fclose(report);
 	fclose(geometry);

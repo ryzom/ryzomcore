@@ -66,7 +66,7 @@ CDisplaySettingsWidget::CDisplaySettingsWidget(QWidget *parent)
 	connect(heightLineEdit, SIGNAL(textChanged(const QString &)), this, SLOT(onSomethingChanged()));
 	connect(xpositionLineEdit, SIGNAL(textChanged(const QString &)), this, SLOT(onSomethingChanged()));
 	connect(ypositionLineEdit, SIGNAL(textChanged(const QString &)), this, SLOT(onSomethingChanged()));
-	connect(videomodeComboBox, SIGNAL(currentIndexChanged(int)), this, SLOT(onSomethingChanged()));
+	connect(videomodeComboBox, SIGNAL(currentIndexChanged(int)), this, SLOT(onVideoModeChanged(int)));
 }
 
 CDisplaySettingsWidget::~CDisplaySettingsWidget()
@@ -86,7 +86,8 @@ void CDisplaySettingsWidget::loadSettings(const CLIENT_CONFIG::CSettings &settin
 	windowedRadioButton->setChecked(!settings.FullScreen);
 	m_FullScreen = settings.FullScreen;
 
-	updateVideoModes(settings.VideoMode);
+	m_VideoMode = settings.VideoMode;
+	updateVideoModes();
 
 	widthLineEdit->setText(QString::number(settings.Width));
 	heightLineEdit->setText(QString::number(settings.Height));
@@ -100,7 +101,7 @@ void CDisplaySettingsWidget::save(CLIENT_CONFIG::CSettings &settings) const
 {
 	settings.Driver3D = currentDriver();
 	settings.FullScreen = fullscreenRadioButton->isChecked();
-	settings.VideoMode = videomodeComboBox->currentIndex();
+	settings.VideoMode = m_VideoMode;
 	settings.Width = widthLineEdit->text().toInt();
 	settings.Height = heightLineEdit->text().toInt();
 	settings.PositionX = xpositionLineEdit->text().toInt();
@@ -113,7 +114,8 @@ void CDisplaySettingsWidget::retranslateTexts()
 		ButtonText::setText(m_DriverGroup->button(i), QString::fromUtf8(CLIENT_CONFIG::getDriver3DText((CLIENT_CONFIG::TDriver3D)i).c_str()));
 
 	// the texts of the modes
-	updateVideoModes(videomodeComboBox->currentIndex());
+	m_VideoModes.clear();
+	updateVideoModes();
 }
 
 void CDisplaySettingsWidget::onDriverClicked()
@@ -123,18 +125,19 @@ void CDisplaySettingsWidget::onDriverClicked()
 		return;
 	m_Driver = currentDriver();
 
-	// the mode that was selected, in the list of the driver that is selected now
-	QVariant mode = videomodeComboBox->itemData(videomodeComboBox->currentIndex());
-	sint selected = -1;
-	if (mode.isValid())
-	{
-		const QList<QVariant> values = mode.toList();
-		CLIENT_CONFIG::CVideoMode videoMode(values[0].toUInt(), values[1].toUInt(), values[2].toUInt());
-		selected = CSystem::GetInstance().Hardware.findVideoMode(m_Driver, videoMode);
-	}
-
-	updateVideoModes(selected);
+	// the mode of the settings, in the list of the driver that is selected now
+	m_VideoModes.clear();
+	updateVideoModes();
 	emit changed();
+}
+
+void CDisplaySettingsWidget::onVideoModeChanged(int index)
+{
+	// (the list is filled with its signals blocked: this is the user)
+	if (index < 0 || index >= (int)m_VideoModes.size())
+		return;
+	m_VideoMode = m_VideoModes[index];
+	onSomethingChanged();
 }
 
 void CDisplaySettingsWidget::onWindowedClicked()
@@ -153,20 +156,24 @@ CLIENT_CONFIG::TDriver3D CDisplaySettingsWidget::currentDriver() const
 	return (CLIENT_CONFIG::TDriver3D)m_DriverGroup->checkedId();
 }
 
-void CDisplaySettingsWidget::updateVideoModes(sint selected)
+void CDisplaySettingsWidget::updateVideoModes()
 {
-	const std::vector<CLIENT_CONFIG::CVideoMode> &modes = CSystem::GetInstance().Hardware.getVideoModes(currentDriver());
+	CSystem &system = CSystem::GetInstance();
+	CLIENT_CONFIG::CVideoModeList list;
+	CLIENT_CONFIG::buildVideoModeList(system.Probes.getVideoModeResult(currentDriver(), system.Hardware), m_VideoMode, list);
+
+	// a list that is the one shown is left alone: the user may have it open
+	if (list.Modes == m_VideoModes && videomodeComboBox->count() == (int)list.Modes.size() && videomodeComboBox->currentIndex() == list.Selected)
+		return;
+	m_VideoModes = list.Modes;
+	CLIENT_CONFIG::logVideoModeList(currentDriver(), list);
 
 	// the list is filled by the widget, not by the user
 	bool blocked = videomodeComboBox->blockSignals(true);
 	videomodeComboBox->clear();
-	for (size_t i = 0; i < modes.size(); ++i)
-	{
-		QList<QVariant> values;
-		values << modes[i].Width << modes[i].Height << modes[i].Frequency;
-		videomodeComboBox->addItem(QString::fromUtf8(CLIENT_CONFIG::getVideoModeText(modes[i]).c_str()), values);
-	}
-	videomodeComboBox->setCurrentIndex(selected < (sint)modes.size() ? selected : -1);
+	for (size_t i = 0; i < list.Modes.size(); ++i)
+		videomodeComboBox->addItem(QString::fromUtf8(CLIENT_CONFIG::getVideoModeText(list.Modes[i]).c_str()));
+	videomodeComboBox->setCurrentIndex(list.Selected);
 	videomodeComboBox->blockSignals(blocked);
 }
 

@@ -53,7 +53,6 @@
 	Q_IMPORT_PLUGIN(QCocoaIntegrationPlugin)
 #elif defined(Q_OS_UNIX)
 	Q_IMPORT_PLUGIN(QXcbIntegrationPlugin)
-	Q_IMPORT_PLUGIN(QXcbGlxIntegrationPlugin)
 #endif
 
 	// the icon of the tool is an .ico file
@@ -62,6 +61,7 @@
 #endif
 
 NLMISC::CCmdArgs Args;
+
 #ifdef NL_OS_WINDOWS
 // The programs that probe the 3D drivers are this program: on a computer with two graphics cards they run where the
 // client runs, which exports the same (client.cpp)
@@ -70,7 +70,6 @@ extern "C"
 	__declspec(dllexport) unsigned long NvOptimusEnablement = 0x00000001;
 }
 #endif
-
 
 namespace {
 
@@ -214,8 +213,8 @@ int main(int argc, char **argv)
 
 	system.Hardware.detect();
 
-	// The 3D drivers are probed in the background, each by a program of its own: the pages of the drivers tell what
-	// they find as it comes in. The pictures of the pages wait for it.
+	// The 3D drivers are probed in the background, each by a program of its own: the display page has their video
+	// modes and the pages of the drivers tell what they find as it comes in. The pictures of the pages wait for it.
 	system.Probes.start(system.Startup, system.Hardware);
 	if (renderOnly)
 		system.Probes.wait();

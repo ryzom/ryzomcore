@@ -114,7 +114,7 @@ struct CVideoMode
 
 /// The modes the tools offer among those a driver tells: the mode the client chooses first, then the modes of 32
 /// bits per pixel (or of a depth the driver does not tell) and at least 800x600, each once, by width, height and
-/// frequency
+/// frequency. The program that probes a driver tells them to the tool (driver_probe.h).
 void buildVideoModes(const std::vector<NL3D::GfxMode> &driverModes, std::vector<CVideoMode> &modes);
 
 /// The text of a mode in the language that is loaded: "1920x1080 32 bits 60 Hz", and the text of Auto
@@ -123,14 +123,19 @@ std::string getVideoModeText(const CVideoMode &mode);
 /// The version of a video driver: its four numbers, and for NVIDIA the version NVIDIA gives it
 std::string getVideoDriverVersionText(const std::string &deviceName, uint64 driverVersion);
 
+/// A name as the system gives it, which may be padded with spaces (the name of a processor): without spaces at its
+/// ends, and with one space where it has several
+std::string collapseSpaces(const std::string &text);
+
 /**
- * What the computer has for the game: the NeL drivers that are installed with their video modes, and the information
- * of the system information page. What a 3D driver does once it starts its display is not looked at here: see
- * driver_probe.h.
+ * What the computer has for the game: the NeL drivers that are installed, and the information of the system
+ * information page. What a 3D driver does on this computer (its video modes, whether it starts its display, what it
+ * chooses) is not looked at here: a tool neither loads nor creates a 3D driver itself, see driver_probe.h.
  *
- * A 3D driver is installed when NeL can create it, a sound driver when NeL finds its library (or has it built in).
- * Auto is always there. Its video modes are those of the driver the client takes for Auto, which its build decides:
- * OpenGL3 in a 64-bit build with that driver, else Direct3D on Windows, else OpenGL.
+ * A 3D driver is installed when its library is where NeL loads it from, or when it is linked into the tool
+ * (NL3D::CDRU), a sound driver when NeL can load its library (or has it built in). Auto is always there: it stands
+ * for the driver the client takes for it, which its build decides: OpenGL3 in a 64-bit build with that driver, else
+ * Direct3D on Windows, else OpenGL.
  */
 class CHardware
 {
@@ -146,30 +151,22 @@ public:
 
 	CHardware();
 
-	/// Looks at the computer. It creates every 3D driver once, which takes a moment: the tools show their splash
-	/// screen meanwhile. No display is started, and no window is shown.
+	/// Looks at the computer. No 3D driver is loaded.
 	void detect();
 
 	bool isDriver3DInstalled(TDriver3D driver) const;
 	/// The driver Auto stands for; when that one is not installed, the next one that is; Driver3DAuto when none is
 	TDriver3D getAutoDriver3D() const;
-	/// The modes of a driver: Auto first, then the modes of at least 800x600 by width, height and frequency. For
-	/// Driver3DOther, those of Auto.
-	const std::vector<CVideoMode> &getVideoModes(TDriver3D driver) const;
-	/// The place of a mode in the modes of a driver, -1 when the driver does not have it
-	sint findVideoMode(TDriver3D driver, const CVideoMode &mode) const;
 
 	bool isSoundDriverInstalled(TSoundDriver driver) const;
 
 	const CSystemInfo &getSystemInfo() const { return m_SystemInfo; }
 
 private:
-	void detectDriver3D(TDriver3D driver);
 	void detectSoundDrivers();
 	void detectSystemInfo();
 
 	bool m_Driver3DInstalled[Driver3DCount];
-	std::vector<CVideoMode> m_VideoModes[Driver3DCount];
 	bool m_SoundDriverInstalled[SoundDriverCount];
 	CSystemInfo m_SystemInfo;
 };

@@ -50,6 +50,7 @@
 #include <cerrno>
 #include <fcntl.h>
 #include <unistd.h>
+#include <sys/resource.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #ifdef __linux__
@@ -70,26 +71,42 @@ namespace {
 const char *const s_HeaderLine = "ryzom_driver_probe";
 const uint s_Format = 1;
 const char *const s_LogLine = "log";
-const char *const s_EndLine = "end";
+const char *const s_ModeLine = "mode";
+const char *const s_ModesLine = "modes";
+const char *const s_NotCheckedLine = "not_checked";
 
 /// How many of the last lines of the log of a probe are kept
 const size_t s_MaxLastLines = 12;
+
+/// How many video modes are read of a probe
+const size_t s_MaxVideoModes = 4096;
 
 /// The size of the display the driver is asked for: a window that is never shown
 const uint16 s_ProbeWidth = 640;
 const uint16 s_ProbeHeight = 480;
 
+/// What is read of the output of a probe at a time, so that a program that writes without end does not keep the
+/// tool from anything else; and how long a line of it may be: the rest of a longer one is left out
+const size_t s_MaxReadAtOnce = 64 * 1024;
+const size_t s_MaxLineLength = 64 * 1024;
+
+/// How long a program the tool is done with is looked after until it is gone, in milliseconds: then it is ended,
+/// and after as long again it is left to the system
+const TTime s_LeaveTime = 10 * 1000;
+
 #if !FINAL_VERSION
 /// For the tests of the tools, in a build that is not final: "OpenGL3:hang" has the program that probes that driver
 /// do something else than probing it (hang: it never ends; crash: it crashes; exit: it ends without a report;
-/// refuse: the driver is set so that it refuses its display, where it has the diagnostics for that), several are
-/// separated by commas. And how long a probe may take, in milliseconds.
+/// refuse: the driver is set so that it refuses its display, where it has the diagnostics for that; slow: it waits
+/// some seconds before it creates the driver), several are separated by commas. And how long a probe may take, in
+/// milliseconds.
 const char *const s_FaultVariable = "RYZOM_CONFIGURATION_PROBE_FAULT";
 const char *const s_TimeoutVariable = "RYZOM_CONFIGURATION_PROBE_TIMEOUT";
+const uint s_SlowFaultTime = 4000;
 #endif
 
 /// Writes to the standard output of the program as the system has it: a program without a console has it too when
-/// it was started with one
+/// it was started with one. Nothing is kept back: what is written is with the tool when this returns.
 void writeOutput(const std::string &text)
 {
 	const char *data = text.c_str();
@@ -144,15 +161,14 @@ protected:
 		default: return;
 		}
 		// clang-format on
-		std::string text = message ? message : "";
-		while (!text.empty() && (text[text.size() - 1] == '\n' || text[text.size() - 1] == '\r' || text[text.size() - 1] == ' '))
-			text.resize(text.size() - 1);
+		std::string text = NL3D::CDriverReport::trimLineEnd(message ? message : "");
 		writeOutput(std::string(s_LogLine) + "\t" + type + "\t" + NL3D::CDriverReport::escapeField(text) + "\n");
 	}
 };
 
 /// Nothing of the program shows, whatever happens to it: no window of the report tool, no box of the system for a
-/// crash or a missing library, no message of abort()
+/// crash or a missing library, no message of abort(). And a crash leaves nothing behind: no report of the system
+/// with a window, no core file.
 void quietProcess()
 {
 	setReportToolEnabled(false);
@@ -161,7 +177,36 @@ void quietProcess()
 #ifndef NL_COMP_MINGW
 	_set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 #endif
+	// the error reporting of the system without its window, where the system has the function for it
+	// (WerSetFlags, with WER_FAULT_REPORTING_NO_UI)
+	typedef HRESULT(WINAPI * TWerSetFlags)(DWORD);
+	const DWORD faultReportingNoUi = 0x20;
+	HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
+	TWerSetFlags werSetFlags = nullptr;
+	if (kernel)
+		werSetFlags = (TWerSetFlags)GetProcAddress(kernel, "WerSetFlags");
+	if (werSetFlags)
+		werSetFlags(faultReportingNoUi);
+#else
+	struct rlimit noCore;
+	noCore.rlim_cur = 0;
+	noCore.rlim_max = 0;
+	setrlimit(RLIMIT_CORE, &noCore);
+#ifdef __linux__
+	prctl(PR_SET_DUMPABLE, 0);
 #endif
+#endif
+}
+
+/// Ends the program that probes at once, with nothing of it torn down: all it has to tell is written by now, and
+/// what a driver and the libraries do when a program ends in the usual way (the release of the display, which sets
+/// the colours of the monitor again; the destructors) can only crash or hang after a good report
+void quitProbe(int exitCode)
+{
+#ifdef NL_OS_WINDOWS
+	TerminateProcess(GetCurrentProcess(), (UINT)exitCode);
+#endif
+	_exit(exitCode);
 }
 
 #if !FINAL_VERSION
@@ -183,32 +228,33 @@ std::string getProbeFault(const std::string &driver)
 }
 #endif
 
-/// The fields of a line of the output of a probe, as they are written
-void splitFields(const std::string &line, std::vector<std::string> &fields)
+/// The video modes the tools offer of those the driver tells, each on a line, and the line that tells that they are
+/// all there
+void writeVideoModes(NL3D::IDriver *driver)
 {
-	fields.clear();
-	std::string::size_type start = 0;
-	for (;;)
+	std::vector<NL3D::GfxMode> driverModes;
+	if (!driver->getModes(driverModes) && driverModes.empty())
+		nlwarning("The driver does not tell its video modes");
+	std::vector<CVideoMode> modes;
+	buildVideoModes(driverModes, modes);
+	std::string text;
+	uint count = 0;
+	for (size_t i = 0; i < modes.size() && count < s_MaxVideoModes; ++i)
 	{
-		std::string::size_type tab = line.find('\t', start);
-		if (tab == std::string::npos)
-		{
-			fields.push_back(line.substr(start));
-			return;
-		}
-		fields.push_back(line.substr(start, tab - start));
-		start = tab + 1;
+		if (modes[i].isAuto())
+			continue;
+		text += toString("%s\t%u\t%u\t%u\n", s_ModeLine, modes[i].Width, modes[i].Height, modes[i].Frequency);
+		++count;
 	}
+	text += toString("%s\t%u\n", s_ModesLine, count);
+	writeOutput(text);
 }
 
 #ifdef NL_OS_WINDOWS
 /// The text of an error of the system, without the line break the system ends it with
 std::string systemErrorText(uint error)
 {
-	std::string text = formatErrorMessage(error);
-	while (!text.empty() && (text[text.size() - 1] == '\n' || text[text.size() - 1] == '\r' || text[text.size() - 1] == ' '))
-		text.resize(text.size() - 1);
-	return text;
+	return NL3D::CDriverReport::trimLineEnd(formatErrorMessage(error));
 }
 #endif
 
@@ -221,12 +267,14 @@ void addLastLine(CDriverProbeResult &result, const std::string &line)
 	result.LastLines.push_back(line);
 }
 
-/// What an exit code of Windows that is the code of an exception means, empty for another one
+/// What an exit code means, empty for one that tells nothing more
 const char *describeExitCode(uint32 exitCode)
 {
 	// clang-format off
 	switch (exitCode)
 	{
+	case 3:          return "the program ended itself on an error it could not go on from";
+	case 127:        return "the program of the tool was not found, or could not be run";
 	case 0x80000003: return "a check of the program did not hold, and stopped it";
 	case 0xC0000005: return "access violation: the driver crashed";
 	case 0xC000001D: return "illegal instruction: the driver crashed";
@@ -259,6 +307,29 @@ const char *describeSignal(uint32 signalNumber)
 	(void)signalNumber;
 	return "";
 #endif
+}
+
+/// How the program that probes ended, for the reason of a result: "with the exit code 7 (0x00000007)", "by the
+/// signal 11", each with what it means
+std::string describeEnd(bool exited, uint32 exitCode)
+{
+	if (exited)
+	{
+		const char *meaning = describeExitCode(exitCode);
+		return toString("with the exit code %u (0x%08X)%s%s", exitCode, exitCode, meaning[0] ? ": " : "", meaning);
+	}
+	const char *meaning = describeSignal(exitCode);
+	return toString("by the signal %u%s%s", exitCode, meaning[0] ? ": " : "", meaning);
+}
+
+/// A time in milliseconds as seconds: "60 seconds", "1 second", "1.5 seconds"
+std::string describeSeconds(uint milliseconds)
+{
+	if (milliseconds == 1000)
+		return "1 second";
+	if (milliseconds % 1000 == 0)
+		return toString("%u seconds", milliseconds / 1000);
+	return toString("%.1f seconds", (double)milliseconds / 1000.0);
 }
 
 /// What the lines of a section of the text of a report are indented by, and those of a reason
@@ -322,6 +393,13 @@ void addReportEntry(std::string &text, const NL3D::CDriverReportEntry &entry)
 	addReportLines(text, entry.Reason, s_ReasonIndent, s_ReasonIndent);
 }
 
+/// The text without the line breaks at its end
+void trimLineBreaks(std::string &text)
+{
+	while (!text.empty() && text[text.size() - 1] == '\n')
+		text.resize(text.size() - 1);
+}
+
 } /* anonymous namespace */
 
 bool findDriverProbeArg(const std::vector<std::string> &arguments, std::string &driver)
@@ -352,7 +430,8 @@ int runDriverProbe(const std::string &driverName)
 	createDebug(nullptr, false);
 
 	// What the driver logs goes to the standard output in the lines of the probe, not as the log writes it there.
-	// A fatal error writes no report file: the program ends on it, and the tool is told by its exit code.
+	// A fatal error writes no report file and asks nobody: it ends the program, and the tool is told by the exit
+	// code.
 	CLog *logs[5] = { DebugLog, InfoLog, WarningLog, ErrorLog, AssertLog };
 	CProbeLogDisplayer logDisplayer;
 	for (uint i = 0; i < 5; ++i)
@@ -361,6 +440,7 @@ int runDriverProbe(const std::string &driverName)
 		logs[i]->removeDisplayer("DEFAULT_MBD");
 		logs[i]->addDisplayer(&logDisplayer);
 	}
+	INelContext::getInstance().setAbortAfterError(true);
 	// Nor does a crash: the handlers of NeL, which write a report file, are taken out again, and the program ends
 	// as the system ends one that crashes
 #ifdef NL_OS_WINDOWS
@@ -395,12 +475,17 @@ int runDriverProbe(const std::string &driverName)
 	else if (fault == "exit")
 	{
 		nlinfo("The probe ends without a report, as the test asks (%s)", s_FaultVariable);
-		return 7;
+		quitProbe(7);
 	}
 	else if (fault == "refuse")
 	{
 		// a context that has nothing to draw with (the diagnostics of the OpenGL 3 driver)
 		diagnostics = NL3D::IDriver::DiagnosticNoSeparablePrograms | NL3D::IDriver::DiagnosticFailCombinedVertexProgram;
+	}
+	else if (fault == "slow")
+	{
+		nlinfo("The probe waits before it creates the driver, as the test asks (%s)", s_FaultVariable);
+		nlSleep(s_SlowFaultTime);
 	}
 #endif
 
@@ -431,35 +516,51 @@ int runDriverProbe(const std::string &driverName)
 		}
 		catch (const Exception &e)
 		{
-			failure = std::string("The driver is not installed: ") + e.what();
+			failure = std::string("The driver cannot be created: ") + e.what();
 		}
 	}
 
 	if (driver != nullptr)
 	{
-#ifdef NL_OS_MAC
-		// The OpenGL drivers put their window in front when they create it on macOS, also when they are asked not
-		// to show it: the display is not started here, where nothing may show
-		driver->getDriverReport(report);
-		failure = "Not checked: on macOS the driver shows its window when it creates it";
-#else
 		std::string thrown;
+		bool displayed = false;
 		try
 		{
 			driver->setDiagnostics(diagnostics);
 			// The window of the driver is never shown, and never activated. The driver is asked for a window of its
-			// own, not shown: what the tests of the drivers do.
+			// own, not shown: what the tests of the drivers do with a window of theirs.
 			driver->setWindowActivation(false);
 			if (!driver->init())
 				nlwarning("The driver does not reach the window system (init)");
+
+			// The video modes first: the tool has them while the display starts, which may take long
+			writeVideoModes(driver);
+
+#ifndef NL_OS_MAC
 			NL3D::GfxMode mode(s_ProbeWidth, s_ProbeHeight, 32, true);
-			driver->setDisplay(EmptyWindow, mode, false, false);
+			displayed = driver->setDisplay(EmptyWindow, mode, false, false);
+#endif
 		}
 		catch (const Exception &e)
 		{
 			thrown = e.what();
 		}
+
+#ifdef NL_OS_MAC
+		// The OpenGL drivers put their window in front when they create it on macOS, also when they are asked not
+		// to show it: the display is not started here, where nothing may show
+		(void)displayed;
+		if (!thrown.empty())
+			nlwarning("%s", thrown.c_str());
+		writeOutput(toString("%s\t%s\n%s\n", s_NotCheckedLine, "on macOS a driver shows its window when it creates it, and a check may show nothing",
+		    NL3D::CDriverReport::getEndLine()));
+		quitProbe(0);
+#endif
+
 		driver->getDriverReport(report);
+		if (displayed != (report.DisplayState == NL3D::CDriverReport::DisplayStarted))
+			nlwarning("The driver %s that its display is set, and its report has the display as '%s'", displayed ? "tells" : "does not tell",
+			    NL3D::CDriverReport::getDisplayStateName(report.DisplayState));
 		if (report.DisplayState != NL3D::CDriverReport::DisplayStarted)
 		{
 			// the driver said why in its warnings, which the report has; what it threw is the same text or more
@@ -467,16 +568,6 @@ int runDriverProbe(const std::string &driverName)
 			if (!thrown.empty() && report.DisplayFailure.find(thrown) == std::string::npos)
 				report.DisplayFailure += (report.DisplayFailure.empty() ? "" : "\n") + thrown;
 		}
-		try
-		{
-			driver->release();
-			delete driver;
-		}
-		catch (const Exception &e)
-		{
-			nlwarning("The release of the driver: %s", e.what());
-		}
-#endif
 	}
 
 	if (!failure.empty())
@@ -485,26 +576,38 @@ int runDriverProbe(const std::string &driverName)
 		report.DisplayFailure = failure;
 	}
 
-	// The lines of the log are no longer written between those of the report
-	for (uint i = 0; i < 5; ++i)
-		logs[i]->removeDisplayer(&logDisplayer);
-	writeOutput(report.toText() + s_EndLine + "\n");
+	// The report, whose last line tells the tool that all is written. Nothing is released: the display goes with
+	// the program (see quitProbe).
+	writeOutput(report.toText());
+	quitProbe(0);
 	return 0;
 }
 
 void readDriverProbeLine(CDriverProbeResult &result, const std::string &text)
 {
-	std::string line = text;
-	while (!line.empty() && (line[line.size() - 1] == '\r' || line[line.size() - 1] == '\n'))
-		line.resize(line.size() - 1);
+	// what the program writes after its last line is not looked at
+	if (result.Complete)
+		return;
+	std::string line = NL3D::CDriverReport::trimLineEnd(text);
 	if (line.empty())
 		return;
 
 	std::vector<std::string> fields;
-	splitFields(line, fields);
+	explode(line, std::string("\t"), fields, false);
 	if (fields[0] == s_HeaderLine)
+	{
+		// a program of another version of the tool, or one that answers for another driver, is not read
+		std::string driver = fields.size() > 2 ? NL3D::CDriverReport::unescapeField(fields[2]) : std::string();
+		if (fields.size() < 2 || fields[1] != toString("%u", s_Format))
+			result.ProtocolError = toString("the program that checks the driver writes the format '%s', and this tool reads the format %u",
+			    fields.size() > 1 ? fields[1].c_str() : "", s_Format);
+		else if (!result.Driver.empty() && nlstricmp(driver, result.Driver) != 0)
+			result.ProtocolError = "the program that checks the driver answers for the driver '" + driver + "'";
 		return;
-	if (fields[0] == s_EndLine && fields.size() == 1)
+	}
+	if (!result.ProtocolError.empty())
+		return;
+	if (line == NL3D::CDriverReport::getEndLine())
 	{
 		result.Complete = true;
 		return;
@@ -518,17 +621,61 @@ void readDriverProbeLine(CDriverProbeResult &result, const std::string &text)
 		addLastLine(result, logText);
 		return;
 	}
+	if (fields[0] == s_ModeLine)
+	{
+		uint32 width = 0, height = 0, frequency = 0;
+		if (!result.HasVideoModes && result.PendingVideoModes.size() < s_MaxVideoModes && fields.size() >= 4
+		    && fromString(fields[1], width) && fromString(fields[2], height) && fromString(fields[3], frequency) && width > 0 && height > 0)
+			result.PendingVideoModes.push_back(CVideoMode(width, height, frequency));
+		return;
+	}
+	if (fields[0] == s_ModesLine)
+	{
+		// all of them, or none: a list with a line missing is not one of the driver
+		uint32 count = 0;
+		if (!result.HasVideoModes && fields.size() >= 2 && fromString(fields[1], count) && count == result.PendingVideoModes.size())
+		{
+			result.VideoModes = result.PendingVideoModes;
+			std::sort(result.VideoModes.begin(), result.VideoModes.end());
+			result.VideoModes.erase(std::unique(result.VideoModes.begin(), result.VideoModes.end()), result.VideoModes.end());
+			result.VideoModes.insert(result.VideoModes.begin(), CVideoMode());
+			result.HasVideoModes = true;
+		}
+		result.PendingVideoModes.clear();
+		return;
+	}
+	if (fields[0] == s_NotCheckedLine)
+	{
+		result.NotChecked = fields.size() > 1 ? NL3D::CDriverReport::unescapeField(fields[1]) : std::string();
+		if (result.NotChecked.empty())
+			result.NotChecked = "the program that checks the driver does not start its display on this system";
+		return;
+	}
 	if (result.Report.addTextLine(line))
 		return;
 	// something else of the program wrote this
 	addLastLine(result, line);
 }
 
-void endDriverProbe(CDriverProbeResult &result, bool exited, uint32 exitCode, bool timedOut, uint timeoutSeconds)
+void endDriverProbe(CDriverProbeResult &result, bool exited, uint32 exitCode, bool timedOut, uint timeout)
 {
-	if (result.Complete)
+	result.PendingVideoModes.clear();
+	if (!result.ProtocolError.empty())
 	{
-		// the report is whole: what the program did after it does not matter
+		result.State = CDriverProbeResult::NotProbed;
+		result.Failure = "Not checked: " + result.ProtocolError;
+		return;
+	}
+	if (result.Complete && !result.NotChecked.empty())
+	{
+		result.State = CDriverProbeResult::NotProbed;
+		result.Failure = "Not checked: " + result.NotChecked;
+		return;
+	}
+	if (result.Complete || result.Report.DisplayState == NL3D::CDriverReport::DisplayRefused)
+	{
+		// The report is whole: what became of the program after it does not matter. And a driver that refused its
+		// display did, whatever is missing of what it told after that.
 		if (result.Report.DisplayState == NL3D::CDriverReport::DisplayStarted)
 		{
 			result.State = CDriverProbeResult::Started;
@@ -542,21 +689,33 @@ void endDriverProbe(CDriverProbeResult &result, bool exited, uint32 exitCode, bo
 		return;
 	}
 
+	if (result.Report.DisplayState == NL3D::CDriverReport::DisplayStarted)
+	{
+		// The driver had its display, and the program did not get to the end of its report: what is there is cut
+		// somewhere, and is not shown as the report of a driver that starts
+		result.State = CDriverProbeResult::NotProbed;
+		if (timedOut)
+			result.Failure = "Not checked: the program that checks the driver was stopped after " + describeSeconds(timeout) + ", before its report was whole";
+		else
+			result.Failure = "Not checked: the program that checks the driver ended before its report was whole, " + describeEnd(exited, exitCode);
+		return;
+	}
+
+	if (!timedOut && exited && exitCode == 127 && !result.HasVideoModes && result.LastLines.empty())
+	{
+		// (how a program that could not be run ends where the system starts it from a copy of the tool)
+		result.State = CDriverProbeResult::NotProbed;
+		result.Failure = "Not checked: the program that checks the driver did not start, " + describeEnd(exited, exitCode);
+		return;
+	}
+
 	result.State = CDriverProbeResult::DoesNotStart;
 	if (timedOut)
-	{
-		result.Failure = toString("The check of the driver did not end within %u seconds and was stopped: the driver hangs when it starts its display, or takes that long", timeoutSeconds);
-	}
+		result.Failure = "The check of the driver did not end within " + describeSeconds(timeout) + " and was stopped: the driver hangs when it starts its display, or takes that long";
 	else if (exited)
-	{
-		const char *meaning = describeExitCode(exitCode);
-		result.Failure = toString("The program that checks the driver ended before the driver had started, with the exit code %u (0x%08X)%s%s", exitCode, exitCode, meaning[0] ? ": " : "", meaning);
-	}
+		result.Failure = "The program that checks the driver ended before the driver had started, " + describeEnd(exited, exitCode);
 	else
-	{
-		const char *meaning = describeSignal(exitCode);
-		result.Failure = toString("The program that checks the driver was ended by the signal %u before the driver had started%s%s", exitCode, meaning[0] ? ": " : "", meaning);
-	}
+		result.Failure = "The program that checks the driver was ended before the driver had started, " + describeEnd(exited, exitCode);
 }
 
 struct CDriverProbes::CProcess
@@ -564,6 +723,9 @@ struct CDriverProbes::CProcess
 	CProcess()
 	    : Timeout(0)
 	    , Started(0)
+	    , Skipping(false)
+	    , Left(0)
+	    , Ended(false)
 #ifdef NL_OS_WINDOWS
 	    , Process(nullptr)
 	    , Job(nullptr)
@@ -580,11 +742,17 @@ struct CDriverProbes::CProcess
 	TTime Started;
 	/// What was read of the output and is no whole line yet
 	std::string Pending;
+	/// The line that is being read is longer than a line may be: the rest of it is left out
+	bool Skipping;
+	/// When the tool was done with the program, which may still run; and whether it was told to end
+	TTime Left;
+	bool Ended;
 #ifdef NL_OS_WINDOWS
 	HANDLE Process;
 	HANDLE Job;
 	HANDLE Output;
 #else
+	/// -1 once the system has told how the program ended
 	pid_t Pid;
 	int Output;
 #endif
@@ -599,6 +767,10 @@ CDriverProbes::CDriverProbes()
 CDriverProbes::~CDriverProbes()
 {
 	stop();
+	// the programs the tool is done with are not waited for: they are ended, as they are when the tool ends
+	for (size_t i = 0; i < m_Leaving.size(); ++i)
+		closeProcess(m_Leaving[i], true);
+	m_Leaving.clear();
 }
 
 void CDriverProbes::setDesktop(const std::string &desktop)
@@ -639,9 +811,10 @@ void CDriverProbes::startOne(TDriver3D driver, const std::string &program, const
 	nlassert(driver > Driver3DAuto && driver < Driver3DCount);
 	nlassert(m_Processes[driver] == nullptr);
 
+	// a driver whose program does not start is not checked
 	CDriverProbeResult &result = m_Results[driver];
 	result = CDriverProbeResult();
-	result.State = CDriverProbeResult::DoesNotStart;
+	result.Driver = getDriver3DConfigName(driver);
 
 	std::vector<std::string> allArguments = arguments;
 	allArguments.push_back(std::string("--") + DriverProbeArg + "=" + getDriver3DConfigName(driver));
@@ -651,8 +824,9 @@ void CDriverProbes::startOne(TDriver3D driver, const std::string &program, const
 	process->Started = CTime::getLocalTime();
 
 #ifdef NL_OS_WINDOWS
-	// The output of the program comes through a pipe. The end the program writes to is the only handle made for it
-	// to inherit, and is closed here once the program has it: the next program does not get it.
+	// The output of the program comes through a pipe. The end the program writes to and its empty input are the
+	// only handles it is given, where the system can be told so (since Windows Vista); they are the only ones this
+	// makes for a program to inherit, and are closed here once the program has them.
 	SECURITY_ATTRIBUTES inherit;
 	memset(&inherit, 0, sizeof(inherit));
 	inherit.nLength = sizeof(inherit);
@@ -660,8 +834,8 @@ void CDriverProbes::startOne(TDriver3D driver, const std::string &program, const
 	HANDLE readEnd = nullptr, writeEnd = nullptr;
 	if (!CreatePipe(&readEnd, &writeEnd, &inherit, 0))
 	{
-		result.Failure = "The driver is not checked: no pipe for the program that checks it (" + systemErrorText(getLastError()) + ")";
-		nlwarning("%s", result.Failure.c_str());
+		result.Failure = "Not checked: no pipe for the program that checks the driver (" + systemErrorText(getLastError()) + ")";
+		nlwarning("The 3D driver %s: %s", result.Driver.c_str(), result.Failure.c_str());
 		delete process;
 		return;
 	}
@@ -683,8 +857,6 @@ void CDriverProbes::startOne(TDriver3D driver, const std::string &program, const
 			job = nullptr;
 		}
 	}
-	if (job == nullptr)
-		nlwarning("The program that checks the driver %s is not tied to the tool, and may outlive it (%s)", getDriver3DConfigName(driver), systemErrorText(getLastError()).c_str());
 
 	// the command line, each argument quoted as the run-time library takes it apart
 	std::string commandLine = "\"" + program + "\"";
@@ -716,40 +888,124 @@ void CDriverProbes::startOne(TDriver3D driver, const std::string &program, const
 		commandLine += "\"";
 	}
 	std::wstring wideProgram = utf8ToWide(program);
-	std::wstring wideCommandLine = utf8ToWide(commandLine);
+	std::wstring wideDesktop = utf8ToWide(m_Desktop);
 
-	// Nothing of the program is shown: should it show a window by the default of the system, that is hidden
+	// Nothing of the program is shown: should it show a window by the default of the system, that is hidden, and
+	// the pointer does not tell that a program starts
 	STARTUPINFOW startupInfo;
 	memset(&startupInfo, 0, sizeof(startupInfo));
 	startupInfo.cb = sizeof(startupInfo);
-	startupInfo.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+	startupInfo.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW | STARTF_FORCEOFFFEEDBACK;
 	startupInfo.wShowWindow = SW_HIDE;
 	startupInfo.hStdInput = input;
 	startupInfo.hStdOutput = writeEnd;
 	startupInfo.hStdError = writeEnd;
-	std::wstring wideDesktop = utf8ToWide(m_Desktop);
 	if (!wideDesktop.empty())
 		startupInfo.lpDesktop = &wideDesktop[0];
+	STARTUPINFOW *startupPointer = &startupInfo;
+	DWORD creationFlags = CREATE_SUSPENDED | CREATE_NO_WINDOW;
 
+#ifdef PROC_THREAD_ATTRIBUTE_HANDLE_LIST
+	// the list of the handles the program inherits, by functions that the system may not have
+	typedef BOOL(WINAPI * TInitializeList)(LPPROC_THREAD_ATTRIBUTE_LIST, DWORD, DWORD, PSIZE_T);
+	typedef BOOL(WINAPI * TUpdateList)(LPPROC_THREAD_ATTRIBUTE_LIST, DWORD, DWORD_PTR, PVOID, SIZE_T, PVOID, PSIZE_T);
+	typedef VOID(WINAPI * TDeleteList)(LPPROC_THREAD_ATTRIBUTE_LIST);
+	TInitializeList initializeList = nullptr;
+	TUpdateList updateList = nullptr;
+	TDeleteList deleteList = nullptr;
+	HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
+	if (kernel)
+	{
+		initializeList = (TInitializeList)GetProcAddress(kernel, "InitializeProcThreadAttributeList");
+		updateList = (TUpdateList)GetProcAddress(kernel, "UpdateProcThreadAttribute");
+		deleteList = (TDeleteList)GetProcAddress(kernel, "DeleteProcThreadAttributeList");
+	}
+	HANDLE inherited[2];
+	DWORD inheritedCount = 0;
+	inherited[inheritedCount++] = writeEnd;
+	if (input)
+		inherited[inheritedCount++] = input;
+	STARTUPINFOEXW startupInfoEx;
+	LPPROC_THREAD_ATTRIBUTE_LIST attributeList = nullptr;
+	bool listInitialized = false;
+	if (initializeList && updateList && deleteList)
+	{
+		SIZE_T listSize = 0;
+		initializeList(nullptr, 1, 0, &listSize);
+		if (listSize > 0)
+			attributeList = (LPPROC_THREAD_ATTRIBUTE_LIST)malloc(listSize);
+		if (attributeList && initializeList(attributeList, 1, 0, &listSize))
+		{
+			listInitialized = true;
+			if (updateList(attributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, inheritedCount * sizeof(HANDLE), nullptr, nullptr))
+			{
+				memset(&startupInfoEx, 0, sizeof(startupInfoEx));
+				startupInfoEx.StartupInfo = startupInfo;
+				startupInfoEx.StartupInfo.cb = sizeof(startupInfoEx);
+				startupInfoEx.lpAttributeList = attributeList;
+				startupPointer = &startupInfoEx.StartupInfo;
+				creationFlags |= EXTENDED_STARTUPINFO_PRESENT;
+			}
+		}
+	}
+#endif
+
+	// The program is tied to the job before it runs. A tool that is itself in a job that takes no other job in it
+	// starts the program outside of that one; where that is not allowed either, the program is not tied to the
+	// tool.
 	PROCESS_INFORMATION processInfo;
 	memset(&processInfo, 0, sizeof(processInfo));
-	BOOL created = CreateProcessW(wideProgram.c_str(), &wideCommandLine[0], nullptr, nullptr, TRUE, CREATE_SUSPENDED | CREATE_NO_WINDOW, nullptr, nullptr, &startupInfo, &processInfo);
-	uint createError = created ? 0 : getLastError();
+	bool created = false;
+	uint createError = 0;
+	for (uint attempt = 0; attempt < 3 && !created; ++attempt)
+	{
+		if (attempt == 2 && job)
+		{
+			CloseHandle(job);
+			job = nullptr;
+		}
+		std::wstring wideCommandLine = utf8ToWide(commandLine);
+		memset(&processInfo, 0, sizeof(processInfo));
+		if (!CreateProcessW(wideProgram.c_str(), &wideCommandLine[0], nullptr, nullptr, TRUE, creationFlags | (attempt == 1 ? CREATE_BREAKAWAY_FROM_JOB : 0), nullptr, nullptr,
+		        startupPointer, &processInfo))
+		{
+			createError = getLastError();
+			// outside of the job of the tool it may not be allowed: then as at first, and not tied
+			if (attempt == 1)
+				continue;
+			break;
+		}
+		if (job == nullptr || AssignProcessToJobObject(job, processInfo.hProcess))
+		{
+			created = true;
+			break;
+		}
+		// not tied: this one is given up, and another one started
+		createError = getLastError();
+		TerminateProcess(processInfo.hProcess, 1);
+		CloseHandle(processInfo.hThread);
+		CloseHandle(processInfo.hProcess);
+	}
+#ifdef PROC_THREAD_ATTRIBUTE_HANDLE_LIST
+	if (listInitialized)
+		deleteList(attributeList);
+	free(attributeList);
+#endif
 	CloseHandle(writeEnd);
 	if (input)
 		CloseHandle(input);
 	if (!created)
 	{
-		result.Failure = "The driver is not checked: the program that checks it, '" + program + "', does not start (" + systemErrorText(createError) + ")";
-		nlwarning("%s", result.Failure.c_str());
+		result.Failure = "Not checked: the program that checks the driver, '" + program + "', does not start (" + systemErrorText(createError) + ")";
+		nlwarning("The 3D driver %s: %s", result.Driver.c_str(), result.Failure.c_str());
 		CloseHandle(readEnd);
 		if (job)
 			CloseHandle(job);
 		delete process;
 		return;
 	}
-	if (job && !AssignProcessToJobObject(job, processInfo.hProcess))
-		nlwarning("The program that checks the driver %s is not tied to the tool, and may outlive it (%s)", getDriver3DConfigName(driver), systemErrorText(getLastError()).c_str());
+	if (job == nullptr)
+		nlwarning("The program that checks the 3D driver %s is not tied to the tool: it is ended by the tool, or after its time", result.Driver.c_str());
 	ResumeThread(processInfo.hThread);
 	CloseHandle(processInfo.hThread);
 
@@ -763,17 +1019,20 @@ void CDriverProbes::startOne(TDriver3D driver, const std::string &program, const
 	for (size_t i = 0; i < allArguments.size(); ++i)
 		argv.push_back(const_cast<char *>(allArguments[i].c_str()));
 	argv.push_back(nullptr);
+	// the files of the tool, which the program is not to have: every one above its outputs
+	long maxFiles = sysconf(_SC_OPEN_MAX);
+	if (maxFiles < 0 || maxFiles > 65536)
+		maxFiles = 65536;
 
 	int ends[2];
 	if (pipe(ends) != 0)
 	{
-		result.Failure = std::string("The driver is not checked: no pipe for the program that checks it (") + strerror(errno) + ")";
-		nlwarning("%s", result.Failure.c_str());
+		result.Failure = std::string("Not checked: no pipe for the program that checks the driver (") + strerror(errno) + ")";
+		nlwarning("The 3D driver %s: %s", result.Driver.c_str(), result.Failure.c_str());
 		delete process;
 		return;
 	}
-	// the end that is read is not for the programs started after this one, and reading it does not wait
-	fcntl(ends[0], F_SETFD, FD_CLOEXEC);
+	// reading does not wait
 	fcntl(ends[0], F_SETFL, fcntl(ends[0], F_GETFL) | O_NONBLOCK);
 
 	pid_t parent = getpid();
@@ -790,13 +1049,11 @@ void CDriverProbes::startOne(TDriver3D driver, const std::string &program, const
 #endif
 		int input = open("/dev/null", O_RDONLY);
 		if (input >= 0)
-		{
 			dup2(input, STDIN_FILENO);
-			close(input);
-		}
 		dup2(ends[1], STDOUT_FILENO);
 		dup2(ends[1], STDERR_FILENO);
-		close(ends[1]);
+		for (int file = STDERR_FILENO + 1; file < (int)maxFiles; ++file)
+			close(file);
 		execv(program.c_str(), &argv[0]);
 		_exit(127);
 	}
@@ -804,8 +1061,8 @@ void CDriverProbes::startOne(TDriver3D driver, const std::string &program, const
 	close(ends[1]);
 	if (pid < 0)
 	{
-		result.Failure = "The driver is not checked: the program that checks it, '" + program + "', does not start (" + strerror(forkError) + ")";
-		nlwarning("%s", result.Failure.c_str());
+		result.Failure = "Not checked: the program that checks the driver, '" + program + "', does not start (" + strerror(forkError) + ")";
+		nlwarning("The 3D driver %s: %s", result.Driver.c_str(), result.Failure.c_str());
 		close(ends[0]);
 		delete process;
 		return;
@@ -818,11 +1075,16 @@ void CDriverProbes::startOne(TDriver3D driver, const std::string &program, const
 	m_Processes[driver] = process;
 }
 
-void CDriverProbes::readOutput(TDriver3D driver, bool atEnd)
+/// Reads what the program wrote, no more at a time than the tool has the time for. Returns whether there was
+/// something. At the end of the program, what it wrote last without ending the line is taken as a line of its log.
+bool CDriverProbes::readOutput(TDriver3D driver, bool atEnd)
 {
 	CProcess *process = m_Processes[driver];
+	CDriverProbeResult &result = m_Results[driver];
+
 	char buffer[4096];
-	for (;;)
+	size_t total = 0;
+	while (total < s_MaxReadAtOnce)
 	{
 #ifdef NL_OS_WINDOWS
 		DWORD available = 0;
@@ -838,57 +1100,155 @@ void CDriverProbes::readOutput(TDriver3D driver, bool atEnd)
 		if (got <= 0)
 			break;
 #endif
-		process->Pending.append(buffer, (size_t)got);
+		total += (size_t)got;
+
+		// the whole lines; a line that is longer than a line may be is cut there
+		size_t start = 0;
+		for (size_t i = 0; i < (size_t)got; ++i)
+		{
+			if (buffer[i] != '\n')
+				continue;
+			if (!process->Skipping)
+				process->Pending.append(buffer + start, i - start);
+			readDriverProbeLine(result, process->Pending);
+			process->Pending.clear();
+			process->Skipping = false;
+			start = i + 1;
+		}
+		if (!process->Skipping)
+		{
+			process->Pending.append(buffer + start, (size_t)got - start);
+			if (process->Pending.size() > s_MaxLineLength)
+			{
+				process->Pending.resize(s_MaxLineLength);
+				process->Skipping = true;
+			}
+		}
 	}
 
-	// the whole lines
-	std::string::size_type start = 0;
-	for (;;)
-	{
-		std::string::size_type end = process->Pending.find('\n', start);
-		if (end == std::string::npos)
-			break;
-		readDriverProbeLine(m_Results[driver], process->Pending.substr(start, end - start));
-		start = end + 1;
-	}
-	process->Pending.erase(0, start);
+	// a line that is not ended is none of a report: it may be cut anywhere
 	if (atEnd && !process->Pending.empty())
 	{
-		readDriverProbeLine(m_Results[driver], process->Pending);
+		if (!result.Complete && result.ProtocolError.empty())
+			addLastLine(result, NL3D::CDriverReport::trimLineEnd(process->Pending));
 		process->Pending.clear();
 	}
+	return total > 0;
 }
 
-void CDriverProbes::endProcess(TDriver3D driver, bool exited, uint32 exitCode, bool timedOut)
+void CDriverProbes::closeProcess(CProcess *process, bool end)
 {
-	CProcess *process = m_Processes[driver];
-	readOutput(driver, true);
 #ifdef NL_OS_WINDOWS
-	CloseHandle(process->Output);
+	if (end)
+		TerminateProcess(process->Process, 1);
+	if (process->Output)
+		CloseHandle(process->Output);
 	CloseHandle(process->Process);
+	// (this ends what is left of the program)
 	if (process->Job)
 		CloseHandle(process->Job);
 #else
-	close(process->Output);
+	if (process->Pid > 0)
+	{
+		if (end)
+			kill(process->Pid, SIGKILL);
+		// not waited for: a program that is not gone by now is left to the system
+		waitpid(process->Pid, nullptr, WNOHANG);
+	}
+	if (process->Output >= 0)
+		close(process->Output);
 #endif
-	endDriverProbe(m_Results[driver], exited, exitCode, timedOut, process->Timeout / 1000);
-	if (m_Results[driver].State == CDriverProbeResult::DoesNotStart)
+	delete process;
+}
+
+void CDriverProbes::leaveProcess(TDriver3D driver, bool end)
+{
+	// The tool is done with the program, and does not wait for it: it is looked after by the next updates, until
+	// it is gone
+	CProcess *process = m_Processes[driver];
+	m_Processes[driver] = nullptr;
+#ifdef NL_OS_WINDOWS
+	if (end)
+		TerminateProcess(process->Process, 1);
+	CloseHandle(process->Output);
+	process->Output = nullptr;
+#else
+	if (end)
+		kill(process->Pid, SIGKILL);
+	close(process->Output);
+	process->Output = -1;
+#endif
+	process->Left = CTime::getLocalTime();
+	process->Ended = end;
+	m_Leaving.push_back(process);
+}
+
+void CDriverProbes::updateLeaving()
+{
+	for (size_t i = 0; i < m_Leaving.size();)
+	{
+		CProcess *process = m_Leaving[i];
+		bool gone;
+#ifdef NL_OS_WINDOWS
+		gone = WaitForSingleObject(process->Process, 0) != WAIT_TIMEOUT;
+#else
+		pid_t waited = waitpid(process->Pid, nullptr, WNOHANG);
+		gone = waited == process->Pid || (waited < 0 && errno != EINTR);
+		if (gone)
+			process->Pid = -1;
+#endif
+		const bool late = !gone && CTime::getLocalTime() - process->Left > s_LeaveTime;
+		if (late && !process->Ended)
+		{
+			// a program that wrote all it had and does not go by itself is ended
+#ifdef NL_OS_WINDOWS
+			TerminateProcess(process->Process, 1);
+#else
+			kill(process->Pid, SIGKILL);
+#endif
+			process->Ended = true;
+			process->Left = CTime::getLocalTime();
+			++i;
+		}
+		else if (gone || late)
+		{
+			// (one that does not go when it is ended is left to the system)
+			closeProcess(process, false);
+			m_Leaving.erase(m_Leaving.begin() + i);
+		}
+		else
+		{
+			++i;
+		}
+	}
+}
+
+void CDriverProbes::finishResult(TDriver3D driver, bool exited, uint32 exitCode, bool timedOut)
+{
+	CDriverProbeResult &result = m_Results[driver];
+	endDriverProbe(result, exited, exitCode, timedOut, m_Processes[driver]->Timeout);
+	if (result.State == CDriverProbeResult::Started)
+	{
+		nlinfo("The 3D driver %s starts on this computer", result.Driver.c_str());
+	}
+	else
 	{
 		// on one line of the log
-		std::string failure = m_Results[driver].Failure;
+		std::string failure = result.Failure;
 		std::string::size_type pos = 0;
 		while ((pos = failure.find('\n', pos)) != std::string::npos)
 			failure.replace(pos, 1, " / ");
-		nlinfo("The 3D driver %s does not start on this computer: %s", getDriver3DConfigName(driver), failure.c_str());
+		if (result.State == CDriverProbeResult::DoesNotStart)
+			nlinfo("The 3D driver %s does not start on this computer: %s", result.Driver.c_str(), failure.c_str());
+		else
+			nlinfo("The 3D driver %s: %s", result.Driver.c_str(), failure.c_str());
 	}
-	else
-		nlinfo("The 3D driver %s starts on this computer", getDriver3DConfigName(driver));
-	delete process;
-	m_Processes[driver] = nullptr;
 }
 
 bool CDriverProbes::update()
 {
+	updateLeaving();
+
 	bool changed = false;
 	for (sint i = 0; i < Driver3DCount; ++i)
 	{
@@ -896,8 +1256,9 @@ bool CDriverProbes::update()
 		if (process == nullptr)
 			continue;
 		TDriver3D driver = (TDriver3D)i;
-		readOutput(driver, false);
+		CDriverProbeResult &result = m_Results[i];
 
+		// whether the program ended is asked before its output is read, so that all it wrote is read when it did
 		bool ended = false;
 		bool exited = true;
 		uint32 exitCode = 0;
@@ -924,23 +1285,53 @@ bool CDriverProbes::update()
 			{
 				exitCode = (uint32)WEXITSTATUS(status);
 			}
+			process->Pid = -1;
 		}
 #endif
-		if (ended)
+		const bool hadVideoModes = result.HasVideoModes;
+		readOutput(driver, false);
+		if (result.HasVideoModes && !hadVideoModes)
 		{
-			endProcess(driver, exited, exitCode, false);
+			nlinfo("The 3D driver %s told its video modes (%u)", result.Driver.c_str(), (uint)result.VideoModes.size() - 1);
+			changed = true;
+		}
+
+		if (result.Complete || !result.ProtocolError.empty())
+		{
+			// All is told (or the program is none this tool reads): the result is there, whatever becomes of the
+			// program from here on
+			finishResult(driver, true, 0, false);
+			if (ended)
+			{
+				m_Processes[i] = nullptr;
+				closeProcess(process, false);
+			}
+			else
+			{
+				leaveProcess(driver, !result.Complete);
+			}
+			changed = true;
+		}
+		else if (ended)
+		{
+			// what is left of its output, as much of it as a program that probes can have
+			for (uint pass = 0; pass < 16 && !result.Complete; ++pass)
+			{
+				if (!readOutput(driver, false))
+					break;
+			}
+			readOutput(driver, true);
+			finishResult(driver, exited, exitCode, false);
+			m_Processes[i] = nullptr;
+			closeProcess(process, false);
 			changed = true;
 		}
 		else if (CTime::getLocalTime() - process->Started > (TTime)process->Timeout)
 		{
-#ifdef NL_OS_WINDOWS
-			TerminateProcess(process->Process, 1);
-			WaitForSingleObject(process->Process, 5000);
-#else
-			kill(process->Pid, SIGKILL);
-			waitpid(process->Pid, nullptr, 0);
-#endif
-			endProcess(driver, true, 1, true);
+			// stopped, and not waited for
+			readOutput(driver, true);
+			finishResult(driver, true, 1, true);
+			leaveProcess(driver, true);
 			changed = true;
 		}
 	}
@@ -957,9 +1348,14 @@ bool CDriverProbes::isFinished() const
 	return true;
 }
 
+bool CDriverProbes::isIdle() const
+{
+	return isFinished() && m_Leaving.empty();
+}
+
 void CDriverProbes::wait()
 {
-	// update() ends the programs that run for too long
+	// update() stops the programs that run for too long
 	while (!isFinished())
 	{
 		update();
@@ -970,27 +1366,15 @@ void CDriverProbes::wait()
 
 void CDriverProbes::stop()
 {
+	// ended, and not waited for
 	for (sint i = 0; i < Driver3DCount; ++i)
 	{
-		CProcess *process = m_Processes[i];
-		if (process == nullptr)
+		if (m_Processes[i] == nullptr)
 			continue;
-#ifdef NL_OS_WINDOWS
-		TerminateProcess(process->Process, 1);
-		WaitForSingleObject(process->Process, 5000);
-		CloseHandle(process->Output);
-		CloseHandle(process->Process);
-		if (process->Job)
-			CloseHandle(process->Job);
-#else
-		kill(process->Pid, SIGKILL);
-		waitpid(process->Pid, nullptr, 0);
-		close(process->Output);
-#endif
-		delete process;
-		m_Processes[i] = nullptr;
+		leaveProcess((TDriver3D)i, true);
 		m_Results[i] = CDriverProbeResult();
 	}
+	updateLeaving();
 }
 
 const CDriverProbeResult &CDriverProbes::getResult(TDriver3D driver) const
@@ -999,6 +1383,61 @@ const CDriverProbeResult &CDriverProbes::getResult(TDriver3D driver) const
 	if (driver <= Driver3DAuto || driver >= Driver3DCount)
 		return s_NotProbed;
 	return m_Results[driver];
+}
+
+const CDriverProbeResult &CDriverProbes::getVideoModeResult(TDriver3D driver, const CHardware &hardware) const
+{
+	if (driver <= Driver3DAuto || driver >= Driver3DCount)
+		driver = hardware.getAutoDriver3D();
+	return getResult(driver);
+}
+
+void buildVideoModeList(const CDriverProbeResult &result, const CVideoMode &mode, CVideoModeList &list)
+{
+	list.Modes.clear();
+	list.Selected = -1;
+	list.Pending = false;
+	if (result.HasVideoModes)
+	{
+		list.Modes = result.VideoModes;
+	}
+	else
+	{
+		list.Modes.push_back(CVideoMode());
+		if (result.State == CDriverProbeResult::Checking)
+		{
+			list.Pending = true;
+			if (!mode.isAuto())
+				list.Modes.push_back(mode);
+		}
+	}
+	// (the first one is the mode the client chooses, which a mode without a width or a height is)
+	if (mode.isAuto())
+	{
+		list.Selected = 0;
+		return;
+	}
+	for (size_t i = 0; i < list.Modes.size(); ++i)
+	{
+		if (list.Modes[i] == mode)
+		{
+			list.Selected = (sint)i;
+			break;
+		}
+	}
+}
+
+void logVideoModeList(TDriver3D driver, const CVideoModeList &list)
+{
+	const char *name = driver > Driver3DOther && driver < Driver3DCount ? getDriver3DConfigName(driver) : "(none)";
+	std::string selected = "none is selected";
+	if (list.Selected >= 0 && list.Selected < (sint)list.Modes.size())
+	{
+		const CVideoMode &mode = list.Modes[list.Selected];
+		selected = mode.isAuto() ? std::string("the mode the client chooses is selected") : toString("%ux%u %u Hz is selected", mode.Width, mode.Height, mode.Frequency);
+	}
+	nlinfo("Display page: video mode list of the driver %s (%u)%s, %s", name, (uint)list.Modes.size(),
+	    list.Pending ? ", which has not told its modes yet" : "", selected.c_str());
 }
 
 std::string getDriverStateText(const CDriverProbeResult &result)
@@ -1045,20 +1484,31 @@ std::string getDriverPageRowValue(TDriver3D driver, const CDriverProbeResult &re
 std::string getDriverReportText(const CDriverProbeResult &result)
 {
 	std::string text;
-	if (result.State == CDriverProbeResult::NotProbed || result.State == CDriverProbeResult::Checking)
+	if (result.State == CDriverProbeResult::Checking)
 		return text;
 
-	if (result.State == CDriverProbeResult::DoesNotStart)
+	if (result.State == CDriverProbeResult::NotProbed)
+	{
+		// why not, when something was tried
+		addReportLines(text, result.Failure, 0, s_LineIndent);
+	}
+	else if (result.State == CDriverProbeResult::DoesNotStart)
 	{
 		text += getText("uiConfigDriverFailure") + "\n";
 		addReportLines(text, result.Failure, s_LineIndent, s_ReasonIndent);
-		// what the driver said last, when the program did not get to tell why itself
-		if (!result.Complete && !result.LastLines.empty())
-		{
-			text += "\n" + getText("uiConfigDriverLastLines") + "\n";
-			for (size_t i = 0; i < result.LastLines.size(); ++i)
-				addReportLines(text, result.LastLines[i], s_LineIndent, s_ReasonIndent);
-		}
+	}
+	// what the driver said last, when the program did not get to tell all itself
+	if (result.State != CDriverProbeResult::Started && !result.Complete && !result.LastLines.empty())
+	{
+		text += (text.empty() ? "" : "\n") + getText("uiConfigDriverLastLines") + "\n";
+		for (size_t i = 0; i < result.LastLines.size(); ++i)
+			addReportLines(text, result.LastLines[i], s_LineIndent, s_ReasonIndent);
+	}
+	// a report that is not whole is not shown as one
+	if (result.State == CDriverProbeResult::NotProbed)
+	{
+		trimLineBreaks(text);
+		return text;
 	}
 
 	static const char *const s_SectionKeys[NL3D::CDriverReportEntry::KindCount] = {
@@ -1083,14 +1533,12 @@ std::string getDriverReportText(const CDriverProbeResult &result)
 
 	if (!result.Report.Extensions.empty())
 	{
-		text += (text.empty() ? "" : "\n") + getText("uiConfigExtensions") + "\n";
+		text += (text.empty() ? "" : "\n") + getText("uiConfigDriverExtensions") + "\n";
 		for (size_t i = 0; i < result.Report.Extensions.size(); ++i)
 			text += std::string(s_LineIndent, ' ') + result.Report.Extensions[i] + "\n";
 	}
 
-	// no line break at the end
-	while (!text.empty() && text[text.size() - 1] == '\n')
-		text.resize(text.size() - 1);
+	trimLineBreaks(text);
 	return text;
 }
 

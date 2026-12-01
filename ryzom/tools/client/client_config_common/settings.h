@@ -78,9 +78,10 @@ struct CTrackRange
  * writeSettings.
  *
  * Rules of the pages themselves, the same in both tools:
- * - the video mode list is the one of the selected driver (CHardware::getVideoModes), with the texts of
- *   getVideoModeText; when the driver changes, the mode that was selected is selected again if the new driver has it
- *   (CHardware::findVideoMode), else none;
+ * - the video mode list is the one of the selected driver, which comes when the driver was checked
+ *   (buildVideoModeList in driver_probe.h), with the texts of getVideoModeText; the mode of the settings is selected
+ *   in it when the driver has it, else nothing is selected, and the mode stays as it is until the player selects
+ *   another one, also when the driver changes or its list comes;
  * - in full screen the video mode and its label are enabled, in a window the width, the height, the position and
  *   their labels are;
  * - with the sound off, every other control of the sound page is disabled;
@@ -104,10 +105,10 @@ struct CSettings
 	// @{
 	TDriver3D Driver3D;
 	bool FullScreen;
-	/// The place of the full screen mode in the modes of the driver: 0 is the mode the client chooses, which a
-	/// width or a height of 0 stands for; -1 when the mode of the file is not one of them: nothing is selected,
-	/// and the mode of the file stays
-	sint VideoMode;
+	/// The full screen mode: the one of the file, until the player selects another one. Without a width or a height
+	/// it is the mode the client chooses. Whether the driver has it does not matter here: a mode it does not list
+	/// stays as it is.
+	CVideoMode VideoMode;
 	/// The size of the window, 0 for the size the client chooses
 	sint32 Width;
 	sint32 Height;
@@ -150,7 +151,7 @@ struct CSettings
 void readSettings(CCfgFile &config, const CHardware &hardware, CSettings &settings);
 
 /// Puts the settings into the configuration, which is not saved by this
-void writeSettings(const CSettings &settings, const CHardware &hardware, CCfgFile &config);
+void writeSettings(const CSettings &settings, CCfgFile &config);
 
 } /* namespace CLIENT_CONFIG */
 

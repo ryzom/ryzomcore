@@ -25,8 +25,8 @@
 
 using namespace CLIENT_CONFIG;
 
-// The hardware of these tests is the one before CHardware::detect(): no driver but Auto, and Auto has the one video
-// mode the client chooses itself. The drivers of a computer are not something a test can rest on.
+// The hardware of these tests is the one before CHardware::detect(): no driver but Auto. The drivers of a computer
+// are not something a test can rest on.
 
 TEST(Settings, ReadTheDefaults)
 {
@@ -42,7 +42,7 @@ TEST(Settings, ReadTheDefaults)
 
 	EXPECT_EQ(settings.Driver3D, Driver3DAuto);
 	EXPECT_TRUE(settings.FullScreen);
-	EXPECT_EQ(settings.VideoMode, 0);
+	EXPECT_TRUE(settings.VideoMode.isAuto());
 	EXPECT_EQ(settings.Width, 0);
 	EXPECT_EQ(settings.Height, 0);
 
@@ -78,7 +78,7 @@ TEST(Settings, WritingWhatWasReadChangesNothing)
 	CHardware hardware;
 	CSettings settings;
 	readSettings(config, hardware, settings);
-	writeSettings(settings, hardware, config);
+	writeSettings(settings, config);
 
 	std::string error;
 	ASSERT_TRUE(config.save(error)) << error;
@@ -100,17 +100,17 @@ TEST(Settings, General)
 	// a priority the tools do not offer stays
 	settings.LanguageCode = "ja";
 	settings.SaveConfig = false;
-	writeSettings(settings, hardware, config);
+	writeSettings(settings, config);
 	EXPECT_EQ(config.getString("LanguageCode"), "ja");
 	EXPECT_EQ(config.getInt("SaveConfig"), 0);
 	EXPECT_EQ(config.getInt("ProcessPriority"), 2);
 
 	settings.LowPriority = true;
-	writeSettings(settings, hardware, config);
+	writeSettings(settings, config);
 	EXPECT_EQ(config.getInt("ProcessPriority"), -1);
 
 	settings.LowPriority = false;
-	writeSettings(settings, hardware, config);
+	writeSettings(settings, config);
 	EXPECT_EQ(config.getInt("ProcessPriority"), 0);
 }
 
@@ -128,7 +128,7 @@ TEST(Settings, Window)
 	settings.Height = 720;
 	settings.PositionX = -1600;
 	settings.PositionY = -20;
-	writeSettings(settings, hardware, config);
+	writeSettings(settings, config);
 
 	CCfgFile reloaded;
 	reloadTestConfig(config, reloaded);
@@ -144,8 +144,8 @@ TEST(Settings, Window)
 	EXPECT_FALSE(again.FullScreen);
 	EXPECT_EQ(again.Width, 1280);
 	EXPECT_EQ(again.PositionX, -1600);
-	// the size of the window is not a mode of the driver
-	EXPECT_EQ(again.VideoMode, -1);
+	// the size of the window is the mode a change to full screen starts from
+	EXPECT_EQ(again.VideoMode, CVideoMode(1280, 720, 0));
 }
 
 TEST(Settings, FullScreenMode)
@@ -159,8 +159,9 @@ TEST(Settings, FullScreenMode)
 
 	// the mode the client chooses, the first one of every driver
 	settings.FullScreen = true;
-	settings.VideoMode = 0;
-	writeSettings(settings, hardware, config);
+	EXPECT_EQ(settings.VideoMode, CVideoMode(1280, 720, 60));
+	settings.VideoMode = CVideoMode();
+	writeSettings(settings, config);
 	EXPECT_EQ(config.getInt("FullScreen"), 1);
 	EXPECT_EQ(config.getInt("Width"), 0);
 	EXPECT_EQ(config.getInt("Height"), 0);
@@ -177,17 +178,17 @@ TEST(Settings, NoWidthOrNoHeightIsTheModeTheClientChooses)
 	CCfgFile frequency;
 	loadTestConfig(frequency, "settings_auto_frequency", "FullScreen = 1;\nFrequency = 60;\n");
 	readSettings(frequency, hardware, settings);
-	EXPECT_EQ(settings.VideoMode, 0);
+	EXPECT_EQ(settings.VideoMode, CVideoMode());
 
 	CCfgFile width;
 	loadTestConfig(width, "settings_auto_width", "FullScreen = 1;\nWidth = 1920;\nFrequency = 60;\n");
 	readSettings(width, hardware, settings);
-	EXPECT_EQ(settings.VideoMode, 0);
+	EXPECT_EQ(settings.VideoMode, CVideoMode());
 
 	CCfgFile height;
 	loadTestConfig(height, "settings_auto_height", "FullScreen = 1;\nHeight = 1080;\n");
 	readSettings(height, hardware, settings);
-	EXPECT_EQ(settings.VideoMode, 0);
+	EXPECT_EQ(settings.VideoMode, CVideoMode());
 }
 
 TEST(Settings, AModeTheDriverDoesNotHaveStays)
@@ -198,13 +199,21 @@ TEST(Settings, AModeTheDriverDoesNotHaveStays)
 	CSettings settings;
 	readSettings(config, hardware, settings);
 	EXPECT_TRUE(settings.FullScreen);
-	EXPECT_EQ(settings.VideoMode, -1);
+	// whatever the driver lists, and whenever its list comes: the mode is the one of the file
+	EXPECT_EQ(settings.VideoMode, CVideoMode(1234, 567, 89));
 
 	settings.SaveConfig = false;
-	writeSettings(settings, hardware, config);
+	writeSettings(settings, config);
 	EXPECT_EQ(config.getInt("Width"), 1234);
 	EXPECT_EQ(config.getInt("Height"), 567);
 	EXPECT_EQ(config.getInt("Frequency"), 89);
+
+	// until the player selects another one
+	settings.VideoMode = CVideoMode(1920, 1080, 60);
+	writeSettings(settings, config);
+	EXPECT_EQ(config.getInt("Width"), 1920);
+	EXPECT_EQ(config.getInt("Height"), 1080);
+	EXPECT_EQ(config.getInt("Frequency"), 60);
 }
 
 TEST(Settings, ADriverThatIsNotInstalledStays)
@@ -218,14 +227,14 @@ TEST(Settings, ADriverThatIsNotInstalledStays)
 	EXPECT_EQ(settings.SoundDriver, SoundDriverOther);
 
 	settings.SaveConfig = false;
-	writeSettings(settings, hardware, config);
+	writeSettings(settings, config);
 	EXPECT_EQ(config.getString("Driver3D"), "OpenGL");
 	EXPECT_EQ(config.getString("DriverSound"), "FMod");
 
 	// until one is selected
 	settings.Driver3D = Driver3DAuto;
 	settings.SoundDriver = SoundDriverAuto;
-	writeSettings(settings, hardware, config);
+	writeSettings(settings, config);
 	EXPECT_EQ(config.getString("Driver3D"), "Auto");
 	EXPECT_EQ(config.getString("DriverSound"), "Auto");
 }
@@ -242,17 +251,17 @@ TEST(Settings, Textures)
 
 	// both variables are written at every level
 	settings.TextureQuality = 2;
-	writeSettings(settings, hardware, config);
+	writeSettings(settings, config);
 	EXPECT_EQ(config.getInt("DivideTextureSizeBy2"), 0);
 	EXPECT_EQ(config.getInt("HDEntityTexture"), 1);
 
 	settings.TextureQuality = 1;
-	writeSettings(settings, hardware, config);
+	writeSettings(settings, config);
 	EXPECT_EQ(config.getInt("DivideTextureSizeBy2"), 0);
 	EXPECT_EQ(config.getInt("HDEntityTexture"), 0);
 
 	settings.TextureQuality = 0;
-	writeSettings(settings, hardware, config);
+	writeSettings(settings, config);
 	EXPECT_EQ(config.getInt("DivideTextureSizeBy2"), 1);
 	EXPECT_EQ(config.getInt("HDEntityTexture"), 0);
 
@@ -287,7 +296,7 @@ TEST(Settings, Advanced)
 	settings.DisableVertexProgram = true;
 	settings.DisableVertexAGP = true;
 	settings.DisableTextureShader = true;
-	writeSettings(settings, hardware, config);
+	writeSettings(settings, config);
 	EXPECT_EQ(config.getInt("ForceDXTC"), 0);
 	EXPECT_EQ(config.getInt("DisableVtxProgram"), 1);
 	EXPECT_EQ(config.getInt("DisableVtxAGP"), 1);
@@ -299,7 +308,7 @@ TEST(Settings, Advanced)
 
 	again.DisableTextureCompression = false;
 	again.DisableVertexProgram = false;
-	writeSettings(again, hardware, config);
+	writeSettings(again, config);
 	EXPECT_EQ(config.getInt("ForceDXTC"), 1);
 	EXPECT_EQ(config.getInt("DisableVtxProgram"), 0);
 }
@@ -318,7 +327,7 @@ TEST(Settings, SoundIsTurnedOffToo)
 	settings.SoundOn = false;
 	settings.UseEax = false;
 	settings.ForceSoftwareBuffer = false;
-	writeSettings(settings, hardware, config);
+	writeSettings(settings, config);
 
 	CCfgFile reloaded;
 	reloadTestConfig(config, reloaded);
@@ -338,15 +347,15 @@ TEST(Settings, SoundTracks)
 	EXPECT_EQ(settings.TrackPosition, 7);
 
 	// stays until the slider is moved
-	writeSettings(settings, hardware, config);
+	writeSettings(settings, config);
 	EXPECT_EQ(config.getInt("MaxTrack"), 30);
 
 	settings.TrackPosition = 0;
-	writeSettings(settings, hardware, config);
+	writeSettings(settings, config);
 	EXPECT_EQ(config.getInt("MaxTrack"), 4);
 
 	settings.TrackPosition = 3;
-	writeSettings(settings, hardware, config);
+	writeSettings(settings, config);
 	EXPECT_EQ(config.getInt("MaxTrack"), 16);
 
 	// outside the range
@@ -390,7 +399,7 @@ TEST(Settings, ADetailLevelIsWrittenWhenItsSliderMoved)
 
 	// another setting changes: they stay
 	settings.SaveConfig = false;
-	writeSettings(settings, hardware, config);
+	writeSettings(settings, config);
 	EXPECT_FLOAT_EQ(config.getFloat("Vision"), 650.0f);
 	EXPECT_EQ(config.getInt("FxNbMaxPoly"), 15000);
 	EXPECT_EQ(landscape, settings.Quality[DetailLandscape]);
@@ -398,7 +407,7 @@ TEST(Settings, ADetailLevelIsWrittenWhenItsSliderMoved)
 
 	// the landscape slider goes to low: every variable of the landscape, and no other
 	settings.Quality[DetailLandscape] = 0;
-	writeSettings(settings, hardware, config);
+	writeSettings(settings, config);
 	EXPECT_FLOAT_EQ(config.getFloat("LandscapeTileNear"), 20.0f);
 	EXPECT_FLOAT_EQ(config.getFloat("LandscapeThreshold"), 100.0f);
 	EXPECT_FLOAT_EQ(config.getFloat("Vision"), 200.0f);
@@ -409,7 +418,7 @@ TEST(Settings, ADetailLevelIsWrittenWhenItsSliderMoved)
 
 	// the effects to high
 	settings.Quality[DetailFX] = 3;
-	writeSettings(settings, hardware, config);
+	writeSettings(settings, config);
 	EXPECT_EQ(config.getInt("FxNbMaxPoly"), 32000);
 	EXPECT_FLOAT_EQ(config.getFloat("CloudQuality"), 320.0f);
 	EXPECT_EQ(config.getInt("CloudUpdate"), 3);
@@ -418,7 +427,7 @@ TEST(Settings, ADetailLevelIsWrittenWhenItsSliderMoved)
 
 	// the characters to medium
 	settings.Quality[DetailCharacters] = 1;
-	writeSettings(settings, hardware, config);
+	writeSettings(settings, config);
 	EXPECT_EQ(config.getInt("SkinNbMaxPoly"), 70000);
 	EXPECT_EQ(config.getInt("NbMaxSkeletonNotCLod"), 30);
 	EXPECT_FLOAT_EQ(config.getFloat("CharacterFarClip"), 100.0f);

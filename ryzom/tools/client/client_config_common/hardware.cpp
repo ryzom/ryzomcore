@@ -148,6 +148,20 @@ std::string getVideoDriverVersionText(const std::string &deviceName, uint64 driv
 	return toString("%u.%u.%u.%u", version1, version2, version3, version4);
 }
 
+std::string collapseSpaces(const std::string &text)
+{
+	std::string collapsed;
+	for (size_t i = 0; i < text.size(); ++i)
+	{
+		if (text[i] == ' ' && (collapsed.empty() || collapsed[collapsed.size() - 1] == ' '))
+			continue;
+		collapsed += text[i];
+	}
+	if (!collapsed.empty() && collapsed[collapsed.size() - 1] == ' ')
+		collapsed.resize(collapsed.size() - 1);
+	return collapsed;
+}
+
 CHardware::CHardware()
 {
 	for (sint i = 0; i < Driver3DCount; ++i)
@@ -156,80 +170,29 @@ CHardware::CHardware()
 		m_SoundDriverInstalled[i] = false;
 	m_Driver3DInstalled[Driver3DAuto] = true;
 	m_SoundDriverInstalled[SoundDriverAuto] = true;
-	m_VideoModes[Driver3DAuto].push_back(CVideoMode());
 }
 
 void CHardware::detect()
 {
 	detectSystemInfo();
 
-	detectDriver3D(Driver3DOpenGL);
-	detectDriver3D(Driver3DOpenGL3);
-	detectDriver3D(Driver3DDirect3D);
-	detectDriver3D(Driver3DOpenGLES3);
-
-	TDriver3D autoDriver = getAutoDriver3D();
-	if (autoDriver != Driver3DAuto)
-		m_VideoModes[Driver3DAuto] = m_VideoModes[autoDriver];
-	else
+	// The 3D drivers whose library is there, or that are linked in. None is loaded: a driver runs only in the
+	// programs that probe it (driver_probe.h), so that nothing of a driver can end the tool.
+	m_Driver3DInstalled[Driver3DOpenGL] = NL3D::CDRU::isGlDriverInstalled();
+	m_Driver3DInstalled[Driver3DOpenGL3] = NL3D::CDRU::isGl3DriverInstalled();
+	m_Driver3DInstalled[Driver3DOpenGLES3] = NL3D::CDRU::isGlEs3DriverInstalled();
+#ifdef NL_OS_WINDOWS
+	m_Driver3DInstalled[Driver3DDirect3D] = NL3D::CDRU::isD3DDriverInstalled();
+#endif
+	for (sint i = Driver3DAuto + 1; i < Driver3DCount; ++i)
+	{
+		if (!m_Driver3DInstalled[i])
+			nlinfo("The 3D driver %s is not installed, or not part of this build", getDriver3DConfigName((TDriver3D)i));
+	}
+	if (getAutoDriver3D() == Driver3DAuto)
 		nlwarning("No 3D driver of the game is installed beside the configuration tool");
 
 	detectSoundDrivers();
-}
-
-void CHardware::detectDriver3D(TDriver3D driverId)
-{
-	const char *name = getDriver3DConfigName(driverId);
-	NL3D::IDriver *driver = nullptr;
-	try
-	{
-		// clang-format off
-		switch (driverId)
-		{
-		case Driver3DOpenGL:    driver = NL3D::CDRU::createGlDriver(); break;
-		case Driver3DOpenGL3:   driver = NL3D::CDRU::createGl3Driver(); break;
-		case Driver3DOpenGLES3: driver = NL3D::CDRU::createGlEs3Driver(); break;
-#ifdef NL_OS_WINDOWS
-		case Driver3DDirect3D:  driver = NL3D::CDRU::createD3DDriver(); break;
-#endif
-		default: break;
-		}
-		// clang-format on
-	}
-	catch (const Exception &e)
-	{
-		// a game without this driver
-		nlinfo("The 3D driver %s is not installed: %s", name, e.what());
-		return;
-	}
-	if (driver == nullptr)
-	{
-		nlinfo("The 3D driver %s is not part of this build or of this system", name);
-		return;
-	}
-
-	m_Driver3DInstalled[driverId] = true;
-
-	try
-	{
-		// The OpenGL drivers reach their window system in init(), which the Direct3D driver has done by now.
-		// Nothing is shown: there is no display before setDisplay().
-		if (driverId != Driver3DDirect3D && !driver->init())
-			nlwarning("The 3D driver %s does not start, its video modes are not known", name);
-
-		std::vector<NL3D::GfxMode> driverModes;
-		driver->getModes(driverModes);
-		buildVideoModes(driverModes, m_VideoModes[driverId]);
-	}
-	catch (const Exception &e)
-	{
-		nlwarning("The 3D driver %s: %s", name, e.what());
-	}
-	if (m_VideoModes[driverId].empty())
-		m_VideoModes[driverId].push_back(CVideoMode());
-
-	driver->release();
-	delete driver;
 }
 
 void CHardware::detectSoundDrivers()
@@ -263,7 +226,8 @@ void CHardware::detectSystemInfo()
 		m_SystemInfo.VideoDriverVersion = getVideoDriverVersionText(deviceName, driverVersion);
 	}
 	m_SystemInfo.OS = NLMISC::CSystemInfo::getOS();
-	m_SystemInfo.CPU = NLMISC::CSystemInfo::getProc();
+	// (the system pads the name of the processor with spaces)
+	m_SystemInfo.CPU = collapseSpaces(NLMISC::CSystemInfo::getProc());
 	m_SystemInfo.PhysicalMemory = bytesToHumanReadable(NLMISC::CSystemInfo::totalPhysicalMemory());
 }
 
@@ -288,8 +252,8 @@ TDriver3D CHardware::getAutoDriver3D() const
 	if (m_Driver3DInstalled[driver])
 		return driver;
 
-	// That driver is not beside the tool, so the client would not start with Auto. The mode list of Auto is then
-	// the one of the next driver of that order that is installed, so that the tool still has modes to show.
+	// That driver is not beside the tool, so the client would not start with Auto. The tools then show for Auto
+	// what the next driver of that order that is installed has, so that they still have modes to show.
 	static const TDriver3D s_Order[] = { Driver3DOpenGL3, Driver3DDirect3D, Driver3DOpenGL, Driver3DOpenGLES3 };
 	for (size_t i = 0; i < sizeof(s_Order) / sizeof(s_Order[0]); ++i)
 	{
@@ -297,24 +261,6 @@ TDriver3D CHardware::getAutoDriver3D() const
 			return s_Order[i];
 	}
 	return Driver3DAuto;
-}
-
-const std::vector<CVideoMode> &CHardware::getVideoModes(TDriver3D driver) const
-{
-	if (driver < 0 || driver >= Driver3DCount || !m_Driver3DInstalled[driver])
-		return m_VideoModes[Driver3DAuto];
-	return m_VideoModes[driver];
-}
-
-sint CHardware::findVideoMode(TDriver3D driver, const CVideoMode &mode) const
-{
-	const std::vector<CVideoMode> &modes = getVideoModes(driver);
-	for (size_t i = 0; i < modes.size(); ++i)
-	{
-		if (modes[i] == mode)
-			return (sint)i;
-	}
-	return -1;
 }
 
 bool CHardware::isSoundDriverInstalled(TSoundDriver driver) const

@@ -54,6 +54,11 @@ public:
 	CIntEdit WidthCtrl;
 	//}}AFX_DATA
 
+	/// Fills the video modes list with what is known of the modes of the selected driver, and selects the mode of
+	/// the settings in it. Also called when the probe of a driver tells something new: it changes nothing of the
+	/// settings.
+	void updateVideoModes();
+
 	// Implementation
 protected:
 	virtual void loadSettings(const CLIENT_CONFIG::CSettings &settings) NL_OVERRIDE;
@@ -73,17 +78,18 @@ private:
 	/// The driver that is selected, Driver3DOther when none is
 	CLIENT_CONFIG::TDriver3D currentDriver() const;
 
-	/// Fills the video modes list with the modes of the selected driver. selected is the place in the list of the
-	/// mode to select, -1 for none.
-	void updateVideoModes(sint selected);
-
 	/// Enables the controls of the full screen mode or those of the window
 	void updateState();
 
 	/// What is selected, to tell a click that changes it from a click on what is selected already
 	CLIENT_CONFIG::TDriver3D m_Driver;
 	bool m_FullScreen;
+	/// The place in the list of the mode that is selected, -1 for none
 	sint m_Mode;
+	/// The full screen mode of the settings: it stays until the player selects another one
+	CLIENT_CONFIG::CVideoMode m_VideoMode;
+	/// The modes the list shows
+	std::vector<CLIENT_CONFIG::CVideoMode> m_VideoModes;
 };
 
 // ***************************************************************************

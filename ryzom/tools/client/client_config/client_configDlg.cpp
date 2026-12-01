@@ -359,8 +359,8 @@ BOOL CClient_configDlg::OnInitDialog()
 
 	setModified(false);
 
-	// the probes of the 3D drivers run in the background: the information pages show what they find as it comes
-	if (!theApp.getSystem().Probes.isFinished())
+	// the probes of the 3D drivers run in the background: the pages show what they find as it comes
+	if (!theApp.getSystem().Probes.isIdle())
 		SetTimer(s_ProbeTimer, s_ProbeInterval, nullptr);
 
 	// The dialog is shown once it is made (OnShown), unless its pages are only rendered into pictures
@@ -427,11 +427,14 @@ void CClient_configDlg::OnTimer(UINT_PTR nIDEvent)
 	CLIENT_CONFIG::CDriverProbes &probes = theApp.getSystem().Probes;
 	if (probes.update())
 	{
+		// the video modes of the driver that is selected
+		DisplayDlg.updateVideoModes();
+
 		// the information pages show what they have each time their texts are set, and are laid out for it
 		for (int i = CLIENT_CONFIG::PageSystemInfo; i < CLIENT_CONFIG::PageCount; ++i)
 			Dialogs[i]->retranslate();
 	}
-	if (probes.isFinished())
+	if (probes.isIdle())
 		KillTimer(s_ProbeTimer);
 }
 
@@ -751,7 +754,7 @@ bool CClient_configDlg::saveChanges()
 	// First the pages put their changes into the settings, which go into the cached config file
 	for (int i = 0; i < CLIENT_CONFIG::PageCount; ++i)
 		Dialogs[i]->save(m_Settings);
-	CLIENT_CONFIG::writeSettings(m_Settings, system.Hardware, system.Config);
+	CLIENT_CONFIG::writeSettings(m_Settings, system.Config);
 
 	// Then the cache is written to the disk
 	std::string error;

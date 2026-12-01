@@ -95,7 +95,6 @@
 #define IDS_TRACKS                      146
 #define IDD_DISPLAY_ADVANCED            147
 #define IDD_PRESET                      149
-#define IDS_DISPLAY_D3D_INFO            151
 #define IDS_Q_RESTAURE_DEFAULT          152
 #define IDD_SYSTEM_INFO                 153
 #define IDB_SLASH_SCREEN                155
@@ -127,13 +126,7 @@
 #define IDC_DISABLE_VERTEX_PROGRAM      1025
 #define IDC_DIVIDE_TEXTURE_SIZE         1025
 #define IDC_DISABLE_AGP_VERTICES        1026
-#define IDC_GL_VENDOR                   1027
 #define IDC_DISABLE_TEXTURE_SHADERS     1028
-#define IDC_GL_RENDERER                 1028
-#define IDC_GL_VERSION                  1029
-#define IDC_EXTENSION                   1030
-#define IDC_D3D_DRIVER                  1030
-#define IDC_D3D_DRIVER_VERSION          1031
 #define IDC_VIDEO_CARD                  1033
 #define IDC_BUTTON1                     1035
 #define IDC_RESET                       1035
@@ -162,9 +155,6 @@
 #define IDC_DISPLAY_WND_TEXT2           1052
 #define IDC_DISPLAY_WND_TEXT3           1053
 #define IDC_DISPLAY_FS_TEXT0            1054
-#define IDC_D3D_VENDOR                  1055
-#define IDC_D3D_DEVICE_NAME             1056
-#define IDC_D3D_DESCRIPTION             1057
 #define IDC_LANGUAGE                    1058
 #define IDC_SYS_INFO_PHY_MEM            1059
 #define IDC_SYS_INFO_OS                 1060
@@ -217,7 +207,6 @@
 #define IDC_DRV_ROW3                    1311
 #define IDC_DRV_REPORT_TEXT             1312
 #define IDC_DRV_REPORT                  1313
-#define IDC_DRV_GPU_NOTE                1324
 #define IDC_SYS_INFO_AUTO_TEXT          1314
 #define IDC_SYS_INFO_AUTO               1315
 #define IDC_SYS_INFO_OPENGL_TEXT        1316
@@ -228,6 +217,7 @@
 #define IDC_SYS_INFO_DIRECT3D           1321
 #define IDC_SYS_INFO_OPENGLES3_TEXT     1322
 #define IDC_SYS_INFO_OPENGLES3          1323
+#define IDC_DRV_GPU_NOTE                1324
 
 // Next default values for new objects
 // 
