@@ -121,8 +121,8 @@ void CShapeStream::serial(NLMISC::IStream &f)
 	// First, serial an header or checking if it is correct
 	f.serialCheck (NELID("PAHS"));
 
-	// Then, serial the shape
-	f.serialPolyPtr (_Shape);
+	// Then, serial the shape: of a file that does not read, nothing that was read stays allocated
+	f.serialOwnedPolyPtr(_Shape);
 
 	// Ok, it's done
 }

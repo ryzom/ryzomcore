@@ -54,6 +54,7 @@ if (WITH_3D)
             ut_3d_mesh_scene.test.cpp
             ut_3d_point_light.test.cpp
             ut_3d_scene_animate.test.cpp
+            ut_3d_shape_bank.test.cpp
             ut_3d_skeleton_shape.test.cpp
             ut_3d_skyline_packer.test.cpp
             ut_pipeline_scratch.h

@@ -142,6 +142,10 @@ void CShapeBank::processWaitingShapes ()
 		CWaitingShape &rWS = wsmmIt->second;
 		IShape *pShp = rWS.ShapePtr; // Take care this value is shared between thread so copy it in a local variable first
 
+		// A file the loading thread found and refused is not read again
+		if (rWS.State == AsyncLoad_Shape && pShp == (IShape *)-1 && rWS.Refused)
+			refuseShapeFile(shapeName, CPath::lookup(shapeName, false, false));
+
 		switch (rWS.State)
 		{
 			case AsyncLoad_Shape: // Check if we can pass to the AsyncLoad_Texture state
@@ -474,13 +478,17 @@ void CShapeBank::load (const string &shapeNameNotLwr)
 		if (wsmmIt != WaitingShapes.end())
 			return;
 
+		// A file refused before, still the same file: left out at once, as one that cannot be opened
+		if (isRefusedShapeFile(shapeName))
+			return;
+
 		CShapeStream mesh;
 		CIFile meshfile;
 		const string path = CPath::lookup(shapeName, false);
 		if (meshfile.open(path))
 		{
 			// A file its shape refuses (damaged, or not written by the build of NeL) is not loaded, as one that cannot
-			// be opened, rather than ending the program
+			// be opened, rather than ending the program, and is not read again
 			try
 			{
 				meshfile.serial(mesh);
@@ -488,6 +496,7 @@ void CShapeBank::load (const string &shapeNameNotLwr)
 			catch (const EStream &e)
 			{
 				nlwarning("ASSET ERROR: the shape file '%s' does not read and is not loaded: %s", path.c_str(), e.what());
+				refuseShapeFile(shapeName, path);
 			}
 			meshfile.close();
 		}
@@ -531,9 +540,43 @@ void CShapeBank::loadAsync (const std::string &shapeNameNotLwr, IDriver *pDriver
 	// Add a signal
 	rWS.RefCnt += 1;
 
-	// Launch an async mesh loader the first time
+	// Launch an async mesh loader the first time; a file refused before, still the same file, gives no shape at once,
+	// as one the loading thread does not find
 	if (firstTime)
-		CAsyncFileManager3D::getInstance().loadMesh (shapeName, &(wsmmIt->second.ShapePtr), pDriver, position, selectedTexture);
+	{
+		if (isRefusedShapeFile(shapeName))
+			rWS.ShapePtr = (IShape *)-1;
+		else
+			CAsyncFileManager3D::getInstance().loadMesh(shapeName, &(rWS.ShapePtr), pDriver, position, selectedTexture, &(rWS.Refused));
+	}
+}
+
+// ***************************************************************************
+
+void CShapeBank::refuseShapeFile(const std::string &shapeName, const std::string &path)
+{
+	// a file that is gone by now is looked up again at the next request
+	if (path.empty())
+		return;
+	CRefusedShape &refused = m_RefusedShapes[shapeName];
+	refused.Path = path;
+	refused.Date = CFile::getFileModificationDate(path);
+	refused.Size = CFile::getFileSize(path);
+}
+
+// ***************************************************************************
+
+bool CShapeBank::isRefusedShapeFile(const std::string &shapeName)
+{
+	TRefusedShapeMap::iterator it = m_RefusedShapes.find(shapeName);
+	if (it == m_RefusedShapes.end())
+		return false;
+	// the name looked up to another file (a new search path), or the file changed since: it is read again
+	const string path = CPath::lookup(shapeName, false, false);
+	if (!path.empty() && path == it->second.Path && CFile::getFileModificationDate(path) == it->second.Date && CFile::getFileSize(path) == it->second.Size)
+		return true;
+	m_RefusedShapes.erase(it);
+	return false;
 }
 
 // ***************************************************************************
@@ -626,6 +669,8 @@ void CShapeBank::add (const string &shapeNameNotLwr, IShape* pShp)
 		// No ok so lets add the smart pointer
 		CSmartPtr<IShape> spShape = pShp;
 		ShapeMap[shapeName] = spShape;
+		// the program gives the shape of this name: a file of the name refused before is read again when asked for
+		m_RefusedShapes.erase(shapeName);
 
 		// create the shape info
 		CShapeInfo siTemp;
@@ -705,6 +750,8 @@ void CShapeBank::reset()
 	ShapeNameToShapeCacheName.clear();
 	ShapeCacheNameToShapeCache.clear();
 	addShapeCache( "default" );
+	// the shape files refused before are read again when asked for
+	m_RefusedShapes.clear();
 }
 
 // ***************************************************************************

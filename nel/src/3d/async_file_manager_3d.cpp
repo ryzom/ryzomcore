@@ -73,11 +73,11 @@ void CAsyncFileManager3D::terminate ()
 
 // ***************************************************************************
 
-void CAsyncFileManager3D::loadMesh(const std::string& meshName, IShape **ppShp, IDriver *pDriver, const CVector &position, uint textureSlot)
+void CAsyncFileManager3D::loadMesh(const std::string &meshName, IShape **ppShp, IDriver *pDriver, const CVector &position, uint textureSlot, bool *pRefused)
 {
 	if (meshName.empty())
 		nlwarning ("Can't load an empty filename");
-	CAsyncFileManager::getInstance().addLoadTask(new CMeshLoad(meshName, ppShp, pDriver, position, textureSlot));
+	CAsyncFileManager::getInstance().addLoadTask(new CMeshLoad(meshName, ppShp, pDriver, position, textureSlot, pRefused));
 }
 
 // ***************************************************************************
@@ -215,13 +215,14 @@ void CAsyncFileManager3D::cancelSignal (bool *pSgn)
 // MeshLoad
 // ***************************************************************************
 
-CAsyncFileManager3D::CMeshLoad::CMeshLoad(const std::string& sMeshName, IShape** ppShp, IDriver *pDriver, const CVector &position, uint selectedTexture)
+CAsyncFileManager3D::CMeshLoad::CMeshLoad(const std::string &sMeshName, IShape **ppShp, IDriver *pDriver, const CVector &position, uint selectedTexture, bool *pRefused)
 {
 	_pDriver = pDriver;
 	MeshName = sMeshName;
 	_ppShp = ppShp;
 	Position = position;
 	_SelectedTexture = selectedTexture;
+	m_Refused = pRefused;
 }
 
 // ***************************************************************************
@@ -243,9 +244,15 @@ void CAsyncFileManager3D::CMeshLoad::run()
 		meshfile.setAsyncLoading (true);
 		meshfile.setCacheFileOnOpen (true);
 		const string path = CPath::lookup(MeshName);
-		meshfile.open(path);
+		if (!meshfile.open(path))
+		{
+			nlwarning("Couldn't open '%s'", path.c_str());
+			*_ppShp = (IShape *)-1;
+			delete this;
+			return;
+		}
 		// A file its shape refuses (damaged, or not written by the build of NeL) is not loaded, as one that is not
-		// found, rather than ending the program from this thread
+		// found, rather than ending the program from this thread; the bank is told, so that it does not read it again
 		try
 		{
 			meshfile.serial(mesh);
@@ -253,6 +260,8 @@ void CAsyncFileManager3D::CMeshLoad::run()
 		catch (const EStream &e)
 		{
 			nlwarning("ASSET ERROR: the shape file '%s' does not read and is not loaded: %s", path.c_str(), e.what());
+			if (m_Refused)
+				*m_Refused = true;
 			*_ppShp = (IShape *)-1;
 			delete this;
 			return;
