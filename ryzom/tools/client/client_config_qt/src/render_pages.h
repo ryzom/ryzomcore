@@ -20,6 +20,13 @@
 #include <QString>
 #include <QStringList>
 
+#ifdef HAVE_CONFIG_H
+#include "config.h"
+#endif
+
+// not in a final build (see main.cpp)
+#if !FINAL_VERSION
+
 class CClientConfigDialog;
 
 /**
@@ -36,5 +43,7 @@ class CClientConfigDialog;
  @return Returns the exit code of the tool: 0 when every picture was written.
 */
 int renderPages(CClientConfigDialog &dialog, const QString &directory, const QStringList &languages);
+
+#endif // !FINAL_VERSION
 
 #endif // RENDER_PAGES_H

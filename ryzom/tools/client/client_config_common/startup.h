@@ -38,23 +38,46 @@ struct CStartup
 {
 	CStartup()
 	    : HasProfile(false)
+	    , HasDesktop(false)
 	{
 	}
 
 	/// -p <profile>, the profile of the installer
 	bool HasProfile;
 	std::string Profile;
+	/// --desktop=<desktop>, the virtual desktop the tool shows on (Windows): its number, 1 for the first one, or the
+	/// name it was given in the task view. As the client with the same option, the tool then has no splash screen,
+	/// and none of its windows is ever activated: activating a window on a desktop that is not shown switches the
+	/// screen to that desktop.
+	bool HasDesktop;
+	std::string Desktop;
 	/// The directory the tool was started from
 	std::string StartupPath;
 	/// The directory of the tool, which is the one of the client
 	std::string ProgramPath;
 };
 
-/// Declares the options of both tools (-p <profile>)
+/// Declares the options of both tools (-p <profile>, --desktop=<desktop>)
 void addArgs(NLMISC::CCmdArgs &args);
 
 /// Reads them once the arguments are parsed
 void readArgs(const NLMISC::CCmdArgs &args, CStartup &startup);
+
+/**
+ * For a tool that is asked to show on another virtual desktop (CStartup::HasDesktop), before it makes its first
+ * window: from here on no window of the calling thread is activated, whatever asks for it (a dialog or a message
+ * box that opens), and a crash leaves its report file without the window of the report tool.
+ */
+void stayOffDesktopShown();
+
+/**
+ * Shows the window of a tool, which is created and not shown yet, on the virtual desktop of --desktop. The system
+ * moves a window there a moment after it is shown, and it is on the desktop shown until then: the window is shown
+ * off the screen, and put in its place once it is there. show is called to show it, without activating it.
+ * False with the error, and with the window not shown, when there is no such desktop or when the system does not
+ * move the window there: the tool then has nothing to show, and ends.
+ */
+bool showWindowOnDesktop(const CStartup &startup, void *window, void (*show)(void *context), void *context, std::string &error);
 
 /**
  * Where client.cfg is, also when it does not exist yet. It is in the directory the client runs in, chosen as the

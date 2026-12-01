@@ -50,6 +50,12 @@ void loadQtTranslation();
 void setHeadless(bool headless);
 bool isHeadless();
 
+/// The tool is on another virtual desktop than the one shown (--desktop): its boxes are shown without being
+/// activated, and a message or a question that has no window of the tool to belong to, which would show on the
+/// desktop shown, goes to the log; the question is answered with no, as the client does there.
+void setOtherDesktop(bool otherDesktop);
+bool isOtherDesktop();
+
 /// A question with the buttons Yes and No, in the language that is loaded
 bool question(QWidget *parent, const QString &message);
 

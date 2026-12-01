@@ -17,6 +17,9 @@
 #include "stdpch.h"
 #include "render_pages.h"
 
+// not in a final build (see main.cpp)
+#if !FINAL_VERSION
+
 #include "client_config_dialog.h"
 #include "localize.h"
 
@@ -221,6 +224,12 @@ void reportGeometry(QWidget *window, const QString &language, const QString &pag
 		QString name = child->objectName();
 		if (name.isEmpty() || name.startsWith(QLatin1String("qt_")) || !child->isVisibleTo(window))
 			continue;
+		// A page of the MFC tool is a dialog in the place of the stack, and a check box or radio button one control
+		// of the system: the widget of a page and the two parts of such a button are left out, so that the two
+		// tools list the same widgets (the button is listed by its container)
+		if (name.endsWith(QLatin1String("_widget")) || name.endsWith(QLatin1String("CheckBox")) || name.endsWith(QLatin1String("RadioButton"))
+		    || name.endsWith(QLatin1String("CheckBoxText")) || name.endsWith(QLatin1String("RadioButtonText")))
+			continue;
 		QPoint position = child->mapTo(window, QPoint(0, 0));
 		geometry << language << "\t" << page << "\t" << name << "\t" << position.x() << "\t" << position.y() << "\t"
 		         << child->width() << "\t" << child->height() << "\t" << (child->isEnabled() ? 1 : 0) << "\n";
@@ -337,3 +346,5 @@ int renderPages(CClientConfigDialog &dialog, const QString &directory, const QSt
 
 	return ok ? 0 : 1;
 }
+
+#endif // !FINAL_VERSION

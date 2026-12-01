@@ -30,6 +30,10 @@
 #include "nel/misc/cmd_args.h"
 #include "nel/misc/report.h"
 
+#ifdef HAVE_CONFIG_H
+#include "config.h"
+#endif
+
 #include <QSplashScreen>
 
 #include <clocale>
@@ -60,8 +64,19 @@ NLMISC::CCmdArgs Args;
 
 namespace {
 
+// --render-pages renders every page of the tool into a picture without showing it, for the developers of the tools:
+// it is not in a final build, as the development features of the client are not. A player has no use for it, and
+// the MFC tool starts itself on a desktop of its own for it, which is what security software looks out for.
+#if !FINAL_VERSION
 const char *const s_RenderPagesArg = "render-pages";
 const char *const s_RenderLanguageArg = "render-language";
+#endif
+
+/// Shows the dialog, for the library that puts it on another virtual desktop
+void showDialog(void *context)
+{
+	static_cast<QWidget *>(context)->show();
+}
 
 /// An error before the tool has its texts: in English, as its message says where the texts are looked for
 int fail(const std::string &error)
@@ -104,11 +119,14 @@ int main(int argc, char **argv)
 	// nothing is written where the configuration is: no log file in the directory the tool is started from, no
 	// client.cfg, no lock file. This is known before anything of NeL is logged.
 	bool renderOnly = false;
+#if !FINAL_VERSION
 	for (size_t i = 1; i < arguments.size(); ++i)
 	{
-		if (arguments[i].compare(0, 2 + strlen(s_RenderPagesArg), std::string("--") + s_RenderPagesArg) == 0)
+		std::string option = std::string("--") + s_RenderPagesArg;
+		if (arguments[i] == option || arguments[i].compare(0, option.size() + 1, option + "=") == 0)
 			renderOnly = true;
 	}
+#endif
 
 	NLMISC::CApplicationContext applicationContext;
 	NLMISC::createDebug(nullptr, !renderOnly);
@@ -119,8 +137,10 @@ int main(int argc, char **argv)
 	// parse command-line arguments
 	Args.setDescription("Ryzom Configuration");
 	CLIENT_CONFIG::addArgs(Args);
+#if !FINAL_VERSION
 	Args.addArg("", s_RenderPagesArg, "directory", "Render every page into a picture in this directory and quit, without showing a window and without writing a configuration");
 	Args.addArg("", s_RenderLanguageArg, "code", "A language of the rendered pages, or all (default: the language of the configuration)", false);
+#endif
 	if (!Args.parse(arguments)) return 1;
 
 #ifdef Q_OS_WIN
@@ -132,6 +152,15 @@ int main(int argc, char **argv)
 	CSystem &system = CSystem::GetInstance();
 	CLIENT_CONFIG::readArgs(Args, system.Startup);
 
+	// On another virtual desktop (--desktop) the tool has no splash screen, no window of it is ever activated, and
+	// what it has to say before its dialog is there goes to the log
+	bool otherDesktop = system.Startup.HasDesktop && !renderOnly;
+	if (otherDesktop)
+	{
+		CLIENT_CONFIG::stayOffDesktopShown();
+		Localize::setOtherDesktop(true);
+	}
+
 	// one configuration tool at a time, the Qt one or the MFC one
 	CLIENT_CONFIG::CSingleInstance singleInstance;
 	if (!renderOnly && !singleInstance.acquire())
@@ -140,7 +169,7 @@ int main(int argc, char **argv)
 	QApplication::setWindowIcon(QIcon(":/resources/client_config.ico"));
 	QPixmap pixmap(":/resources/splash_screen.png");
 	QSplashScreen splash(pixmap);
-	if (!renderOnly)
+	if (!renderOnly && !otherDesktop)
 	{
 		splash.show();
 		app.processEvents();
@@ -160,6 +189,7 @@ int main(int argc, char **argv)
 
 	CClientConfigDialog d;
 
+#if !FINAL_VERSION
 	if (renderOnly)
 	{
 		QStringList languages;
@@ -182,9 +212,29 @@ int main(int argc, char **argv)
 			return fail("--render-pages needs the directory for the pictures");
 		return renderPages(d, QString::fromUtf8(directory.front().c_str()), languages);
 	}
+#endif
 
-	d.show();
-	splash.finish(&d);
+	if (otherDesktop)
+	{
+		// On the virtual desktop it was asked for, without being activated: the window is made, moved to its
+		// desktop and shown there. The system has it on the desktop shown for a moment after it is shown, and Qt
+		// places a window where its own geometry has it when it shows it: the dialog is off the screen for Qt as
+		// well, beyond the monitors on the right, and comes to the middle of the screen, as a dialog is, once it is
+		// on its desktop.
+		d.setAttribute(Qt::WA_ShowWithoutActivating);
+		QScreen *screen = QGuiApplication::primaryScreen();
+		QPoint place = screen->availableGeometry().center() - QPoint(d.width() / 2, d.height() / 2);
+		d.move(screen->virtualGeometry().right() + 200, place.y());
+		std::string desktopError;
+		if (!CLIENT_CONFIG::showWindowOnDesktop(system.Startup, reinterpret_cast<void *>(d.winId()), showDialog, &d, desktopError))
+			return fail(desktopError);
+		d.move(place);
+	}
+	else
+	{
+		d.show();
+		splash.finish(&d);
+	}
 	d.reportConfigProblems();
 
 	return app.exec();

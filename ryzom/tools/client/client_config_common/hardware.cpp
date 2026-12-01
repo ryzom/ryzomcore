@@ -60,7 +60,7 @@ const char *s_SoundDriverConfigNames[SoundDriverCount] = { "Auto", "OpenAL", "XA
 /// The words of a list of extensions, added to the list
 void addExtensions(const char *text, std::vector<std::string> &extensions)
 {
-	if (text == NULL)
+	if (text == nullptr)
 		return;
 	std::vector<std::string> words;
 	explode(std::string(text), std::string(" "), words, true);
@@ -71,7 +71,7 @@ void addExtensions(const char *text, std::vector<std::string> &extensions)
 void readOpenGLInfo(std::string &vendor, std::string &renderer, std::string &version, std::vector<std::string> &extensions)
 {
 	const wchar_t *className = L"RyzomConfigurationOpenGLInfo";
-	HINSTANCE instance = GetModuleHandleW(NULL);
+	HINSTANCE instance = GetModuleHandleW(nullptr);
 
 	WNDCLASSW wc;
 	memset(&wc, 0, sizeof(wc));
@@ -85,9 +85,9 @@ void readOpenGLInfo(std::string &vendor, std::string &renderer, std::string &ver
 		return;
 	}
 
-	HWND window = CreateWindowW(className, L"", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, CW_USEDEFAULT, CW_USEDEFAULT, 100, 100, NULL, NULL, instance, NULL);
-	HDC dc = window ? GetDC(window) : NULL;
-	HGLRC context = NULL;
+	HWND window = CreateWindowW(className, L"", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, CW_USEDEFAULT, CW_USEDEFAULT, 100, 100, nullptr, nullptr, instance, nullptr);
+	HDC dc = window ? GetDC(window) : nullptr;
+	HGLRC context = nullptr;
 	if (dc)
 	{
 		int depth = GetDeviceCaps(dc, BITSPIXEL);
@@ -128,7 +128,7 @@ void readOpenGLInfo(std::string &vendor, std::string &renderer, std::string &ver
 		if (getExtensionsStringARB)
 			addExtensions(getExtensionsStringARB(dc), extensions);
 
-		wglMakeCurrent(NULL, NULL);
+		wglMakeCurrent(nullptr, nullptr);
 	}
 	else
 	{
@@ -279,7 +279,7 @@ void CHardware::detect()
 void CHardware::detectDriver3D(TDriver3D driverId)
 {
 	const char *name = getDriver3DConfigName(driverId);
-	NL3D::IDriver *driver = NULL;
+	NL3D::IDriver *driver = nullptr;
 	try
 	{
 		// clang-format off
@@ -301,7 +301,7 @@ void CHardware::detectDriver3D(TDriver3D driverId)
 		nlinfo("The 3D driver %s is not installed: %s", name, e.what());
 		return;
 	}
-	if (driver == NULL)
+	if (driver == nullptr)
 	{
 		nlinfo("The 3D driver %s is not part of this build or of this system", name);
 		return;

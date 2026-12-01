@@ -36,6 +36,13 @@ const char *const KeyProperty = "uxtKey";
 
 namespace {
 bool s_Headless = false;
+bool s_OtherDesktop = false;
+
+/// On another virtual desktop a box without a window of the tool to own it would show on the desktop shown
+bool hasNoDesktop(QWidget *parent)
+{
+	return s_OtherDesktop && (parent == nullptr || !parent->isVisible());
+}
 
 /// The translation of Qt that is installed, and its language
 QTranslator *s_QtTranslator = nullptr;
@@ -119,8 +126,23 @@ bool isHeadless()
 	return s_Headless;
 }
 
+void setOtherDesktop(bool otherDesktop)
+{
+	s_OtherDesktop = otherDesktop;
+}
+
+bool isOtherDesktop()
+{
+	return s_OtherDesktop;
+}
+
 bool question(QWidget *parent, const QString &message)
 {
+	if (!s_Headless && hasNoDesktop(parent))
+	{
+		nlwarning("A question for the user, not shown on the desktop shown, answered no: %s", message.toUtf8().constData());
+		return false;
+	}
 	if (s_Headless)
 	{
 		nlinfo("Question answered with yes: %s", message.toUtf8().constData());
@@ -128,6 +150,8 @@ bool question(QWidget *parent, const QString &message)
 	}
 
 	QMessageBox box(QMessageBox::Question, plainText("uiConfigTitle"), message, QMessageBox::NoButton, parent);
+	if (s_OtherDesktop)
+		box.setAttribute(Qt::WA_ShowWithoutActivating);
 	QPushButton *yes = box.addButton(text("uiYes"), QMessageBox::YesRole);
 	box.addButton(text("uiNo"), QMessageBox::NoRole);
 	box.setDefaultButton(yes);
@@ -138,7 +162,7 @@ bool question(QWidget *parent, const QString &message)
 void error(QWidget *parent, const QString &message, bool localized)
 {
 	nlwarning("%s", message.toUtf8().constData());
-	if (s_Headless)
+	if (s_Headless || hasNoDesktop(parent))
 	{
 		// there may be no log file: the tool writes none while it only renders its pages
 		fprintf(stderr, "%s\n", message.toUtf8().constData());
@@ -147,6 +171,8 @@ void error(QWidget *parent, const QString &message, bool localized)
 
 	QString title = localized ? plainText("uiConfigTitle") : QStringLiteral("Ryzom Configuration");
 	QMessageBox box(QMessageBox::Warning, title, message, QMessageBox::NoButton, parent);
+	if (s_OtherDesktop)
+		box.setAttribute(Qt::WA_ShowWithoutActivating);
 	box.addButton(localized ? text("uiConfigOK") : QStringLiteral("OK"), QMessageBox::AcceptRole);
 	box.exec();
 }

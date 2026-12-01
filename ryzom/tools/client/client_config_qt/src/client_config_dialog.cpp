@@ -230,17 +230,24 @@ QDialog *CClientConfigDialog::createAboutDialog()
 	QHBoxLayout *layout = new QHBoxLayout(dialog);
 	layout->setSpacing(16);
 
+	// (the names are those of the list of places of --render-pages, the same in the MFC tool)
 	QLabel *icon = new QLabel(dialog);
+	icon->setObjectName(QStringLiteral("aboutIcon"));
 	icon->setPixmap(windowIcon().pixmap(32, 32));
 	layout->addWidget(icon, 0, Qt::AlignTop);
 
 	QVBoxLayout *texts = new QVBoxLayout();
-	texts->addWidget(new QLabel(QString::fromUtf8(CLIENT_CONFIG::getAboutVersionText().c_str()), dialog));
-	texts->addWidget(new QLabel(QString::fromUtf8(CLIENT_CONFIG::getAboutCopyrightText().c_str()), dialog));
+	QLabel *version = new QLabel(QString::fromUtf8(CLIENT_CONFIG::getAboutVersionText().c_str()), dialog);
+	version->setObjectName(QStringLiteral("aboutVersionLabel"));
+	texts->addWidget(version);
+	QLabel *copyright = new QLabel(QString::fromUtf8(CLIENT_CONFIG::getAboutCopyrightText().c_str()), dialog);
+	copyright->setObjectName(QStringLiteral("aboutCopyrightLabel"));
+	texts->addWidget(copyright);
 	texts->addStretch();
 	layout->addLayout(texts, 1);
 
 	QPushButton *ok = new QPushButton(Localize::text("uiConfigOK"), dialog);
+	ok->setObjectName(QStringLiteral("aboutOkButton"));
 	ok->setDefault(true);
 	connect(ok, SIGNAL(clicked()), dialog, SLOT(accept()));
 	layout->addWidget(ok, 0, Qt::AlignTop);
@@ -353,6 +360,8 @@ void CClientConfigDialog::onLanguageSelected(const QString &languageCode)
 void CClientConfigDialog::onAbout()
 {
 	QDialog *dialog = createAboutDialog();
+	if (Localize::isOtherDesktop())
+		dialog->setAttribute(Qt::WA_ShowWithoutActivating);
 	dialog->exec();
 	delete dialog;
 }

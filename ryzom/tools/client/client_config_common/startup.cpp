@@ -25,6 +25,8 @@
 #include "nel/misc/common.h"
 #include "nel/misc/debug.h"
 #include "nel/misc/path.h"
+#include "nel/misc/report.h"
+#include "nel/misc/system_utils.h"
 
 #ifdef HAVE_CONFIG_H
 #include "config.h"
@@ -59,6 +61,10 @@ std::string getUserRyzomPath()
 void addArgs(CCmdArgs &args)
 {
 	args.addArg("p", "profile", "id", "Use this profile to determine what directory to use by default");
+	// as the client has it: the value is given with '='
+	args.addLongArgWithEquals("desktop", "desktop",
+	    "Show the tool on this virtual desktop (Windows), by its number (1 for the first one) or the name it was given in the task view; it is shown there "
+	    "without taking the focus, and the desktop shown stays as it is");
 }
 
 void readArgs(const CCmdArgs &args, CStartup &startup)
@@ -68,6 +74,88 @@ void readArgs(const CCmdArgs &args, CStartup &startup)
 		startup.Profile = args.getArg("p").front();
 	startup.StartupPath = args.getStartupPath();
 	startup.ProgramPath = args.getProgramPath();
+
+	// an empty one is asked for as well: it is no desktop, and the tool ends for it (showWindowOnDesktop)
+	startup.HasDesktop = args.haveLongArg("desktop");
+	if (startup.HasDesktop)
+	{
+		std::vector<std::string> values = args.getLongArg("desktop");
+		startup.Desktop = values.empty() ? std::string() : values.front();
+	}
+}
+
+#ifdef NL_OS_WINDOWS
+namespace {
+
+HHOOK s_NoActivateHook = nullptr;
+
+/// Refuses every activation of a window of the thread
+LRESULT CALLBACK noActivateProc(int code, WPARAM wParam, LPARAM lParam)
+{
+	if (code == HCBT_ACTIVATE)
+		return 1;
+	return CallNextHookEx(s_NoActivateHook, code, wParam, lParam);
+}
+
+} /* anonymous namespace */
+#endif
+
+void stayOffDesktopShown()
+{
+	setReportToolEnabled(false);
+#ifdef NL_OS_WINDOWS
+	SetErrorMode(SetErrorMode(0) | SEM_NOGPFAULTERRORBOX | SEM_FAILCRITICALERRORS);
+#ifndef NL_COMP_MINGW
+	_set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+#endif
+	if (s_NoActivateHook == nullptr)
+	{
+		s_NoActivateHook = SetWindowsHookExW(WH_CBT, noActivateProc, nullptr, GetCurrentThreadId());
+		if (s_NoActivateHook == nullptr)
+			nlwarning("Can't keep the windows of the tool from being activated (%s): a window that is activated on another virtual desktop switches the screen to it", formatErrorMessage(getLastError()).c_str());
+	}
+#endif
+}
+
+bool showWindowOnDesktop(const CStartup &startup, void *window, void (*show)(void *context), void *context, std::string &error)
+{
+#ifdef NL_OS_WINDOWS
+	HWND hwnd = (HWND)window;
+	if (startup.Desktop.empty())
+	{
+		error = "--desktop names no virtual desktop. Give its number (1 for the first one) or the name it was given in the task view: --desktop=<desktop>";
+		return false;
+	}
+
+	// a desktop that is not there, or no virtual desktops at all: nothing to wait for. Another refusal may only be
+	// that the window is not shown yet.
+	uint number = 0;
+	if (!CSystemUtils::moveWindowToDesktop(hwnd, startup.Desktop, number, error) && number == 0)
+		return false;
+
+	// off the screen, beyond the monitors on the right, until the system has moved it
+	RECT rect;
+	GetWindowRect(hwnd, &rect);
+	SetWindowPos(hwnd, nullptr, GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN) + 100, rect.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+	show(context);
+
+	// moved again now that it is shown, should the system not have taken the move of a window not shown yet
+	std::string moveError;
+	bool there = CSystemUtils::moveWindowToDesktop(hwnd, startup.Desktop, number, moveError) && CSystemUtils::waitForWindowDesktop(hwnd, number, 3000, moveError);
+	if (!there)
+	{
+		// it does not stay on the desktop shown
+		ShowWindow(hwnd, SW_HIDE);
+		error = toString("The system did not move the window to the virtual desktop %u ('%s', --desktop): %s", number, startup.Desktop.c_str(), moveError.c_str());
+		return false;
+	}
+	SetWindowPos(hwnd, nullptr, rect.left, rect.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+	nlinfo("The tool shows its window on the virtual desktop %u ('%s', --desktop)", number, startup.Desktop.c_str());
+	return true;
+#else
+	error = "The tool cannot show on another virtual desktop (--desktop): virtual desktops are handled on Windows only";
+	return false;
+#endif
 }
 
 std::string getClientRunPath(const CStartup &startup)
@@ -205,7 +293,7 @@ bool launchClient(const CStartup &startup)
 
 CSingleInstance::CSingleInstance()
 #ifdef NL_OS_WINDOWS
-    : m_Mutex(NULL)
+    : m_Mutex(nullptr)
 #endif
 {
 }
@@ -223,7 +311,7 @@ bool CSingleInstance::acquire()
 #ifdef NL_OS_WINDOWS
 	if (m_Mutex)
 		return true;
-	HANDLE mutex = CreateMutexW(NULL, FALSE, L"RyzomConfig");
+	HANDLE mutex = CreateMutexW(nullptr, FALSE, L"RyzomConfig");
 	if (mutex && GetLastError() == ERROR_ALREADY_EXISTS)
 	{
 		CloseHandle(mutex);
