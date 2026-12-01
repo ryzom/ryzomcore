@@ -3226,8 +3226,9 @@ void testLesserContexts(CDriverIT<D> &)
 			EXPECT_EQ(refused.DisplayFailure.find('\n'), std::string::npos) << "the one warning is the reason: " << refused.DisplayFailure;
 			EXPECT_FALSE(refused.getValue("driver").empty());
 			EXPECT_EQ(refused.find("bloom"), nullptr) << "a display that is refused gives nothing";
+			// (a context that has no separable programs to begin with says "no" itself)
 			if (lesser.Diagnostics & IDriver::DiagnosticNoSeparablePrograms)
-				EXPECT_EQ(refused.getValue("separable_programs"), "not used");
+				EXPECT_TRUE(refused.getValue("separable_programs") == "not used" || refused.getValue("separable_programs") == "no") << refused.getValue("separable_programs");
 			continue;
 		}
 		ASSERT_TRUE(opened) << error;
@@ -3236,7 +3237,7 @@ void testLesserContexts(CDriverIT<D> &)
 			own.driver()->getDriverReport(lesserReport);
 			EXPECT_EQ(lesserReport.DisplayState, CDriverReport::DisplayStarted);
 			if (lesser.Diagnostics & IDriver::DiagnosticNoSeparablePrograms)
-				EXPECT_EQ(lesserReport.getValue("separable_programs"), "not used");
+				EXPECT_TRUE(lesserReport.getValue("separable_programs") == "not used" || lesserReport.getValue("separable_programs") == "no") << lesserReport.getValue("separable_programs");
 			if (lesser.Diagnostics & IDriver::DiagnosticFailCombinedVertexProgram)
 				EXPECT_EQ(lesserReport.getValue("material_programs"), "generated for each material");
 			else
