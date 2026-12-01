@@ -122,7 +122,21 @@ void CShapeStream::serial(NLMISC::IStream &f)
 	f.serialCheck (NELID("PAHS"));
 
 	// Then, serial the shape: of a file that does not read, nothing that was read stays allocated
-	f.serialOwnedPolyPtr(_Shape);
+	if (!f.isReading())
+	{
+		f.serialOwnedPolyPtr(_Shape);
+		return;
+	}
+	IStreamable *read = nullptr;
+	f.serialOwnedPolyPtr(read);
+	_Shape = dynamic_cast<IShape *>(read);
+	if (read && !_Shape)
+	{
+		// an object of another class (a damaged class name)
+		const std::string className = read->getClassName();
+		delete read;
+		throw EStream(f, "the file holds an object of the class " + className + ", which is not a shape");
+	}
 
 	// Ok, it's done
 }

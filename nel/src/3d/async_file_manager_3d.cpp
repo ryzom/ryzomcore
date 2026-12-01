@@ -251,15 +251,28 @@ void CAsyncFileManager3D::CMeshLoad::run()
 			delete this;
 			return;
 		}
-		// A file its shape refuses (damaged, or not written by the build of NeL) is not loaded, as one that is not
-		// found, rather than ending the program from this thread; the bank is told, so that it does not read it again
+		// A file its shape refuses (damaged, or not written by the build of NeL), or of a class this build does not
+		// have, is not loaded, as one that is not found, rather than ending the program from this thread; the bank is
+		// told, so that it does not read it again
+		bool refused = false;
+		std::string reason;
 		try
 		{
 			meshfile.serial(mesh);
 		}
 		catch (const EStream &e)
 		{
-			nlwarning("ASSET ERROR: the shape file '%s' does not read and is not loaded: %s", path.c_str(), e.what());
+			refused = true;
+			reason = e.what();
+		}
+		catch (const ERegistry &e)
+		{
+			refused = true;
+			reason = e.what();
+		}
+		if (refused)
+		{
+			nlwarning("ASSET ERROR: the shape file '%s' does not read and is not loaded: %s", path.c_str(), reason.c_str());
 			if (m_Refused)
 				*m_Refused = true;
 			*_ppShp = (IShape *)-1;

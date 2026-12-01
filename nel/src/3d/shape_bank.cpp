@@ -487,15 +487,27 @@ void CShapeBank::load (const string &shapeNameNotLwr)
 		const string path = CPath::lookup(shapeName, false);
 		if (meshfile.open(path))
 		{
-			// A file its shape refuses (damaged, or not written by the build of NeL) is not loaded, as one that cannot
-			// be opened, rather than ending the program, and is not read again
+			// A file its shape refuses (damaged, or not written by the build of NeL), or of a class this build does not
+			// have, is not loaded, as one that cannot be opened, rather than ending the program, and is not read again
+			bool refused = false;
+			std::string reason;
 			try
 			{
 				meshfile.serial(mesh);
 			}
 			catch (const EStream &e)
 			{
-				nlwarning("ASSET ERROR: the shape file '%s' does not read and is not loaded: %s", path.c_str(), e.what());
+				refused = true;
+				reason = e.what();
+			}
+			catch (const ERegistry &e)
+			{
+				refused = true;
+				reason = e.what();
+			}
+			if (refused)
+			{
+				nlwarning("ASSET ERROR: the shape file '%s' does not read and is not loaded: %s", path.c_str(), reason.c_str());
 				refuseShapeFile(shapeName, path);
 			}
 			meshfile.close();

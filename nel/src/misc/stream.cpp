@@ -165,14 +165,14 @@ void			IStream::serialIStreamable(IStreamable* &ptr)
 				// Close the node header
 				xmlPushEnd ();
 
-				// Construct object.
-				ptr= dynamic_cast<IStreamable*> (CClassRegistry::create(className));
-				if(ptr == nullptr)
-				#ifdef NL_DEBUG
+				// Construct object. A class that is not registered, or not streamable (a damaged class name), is named
+				IClassable *created = CClassRegistry::create(className);
+				ptr = dynamic_cast<IStreamable *>(created);
+				if (ptr == nullptr)
+				{
+					delete created;
 					throw EUnregisteredClass(className);
-				#else
-					throw EUnregisteredClass();
-				#endif
+				}
 
 
 				#ifdef NL_DEBUG

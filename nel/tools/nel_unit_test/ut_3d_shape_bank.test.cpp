@@ -130,6 +130,8 @@ class CRegister : public testing::Environment
 public:
 	void SetUp() override
 	{
+		// the search paths need the NeL context, which a test run alone has not made yet
+		NLMISC::INelContext::getInstance();
 		NL3D::registerSerial3d();
 		NLMISC_REGISTER_CLASS(CUTCountedPart);
 		NLMISC_REGISTER_CLASS(CUTCountedShape);
@@ -417,6 +419,77 @@ TEST(CUT3DShapeBank, aRefusedFileIsReadAgainWhenItMayHaveChanged)
 	EXPECT_EQ(opened + 4, NLMISC::CIFile::getNumFileOpen());
 	EXPECT_EQ(NL3D::CShapeBank::Present, bank.getPresentState("ut_bank_again.shape"));
 	bank.reset();
+}
+
+namespace {
+
+/// A shape file whose object is of the class given, with a value after its class name
+std::string fileOfClass(const std::string &className)
+{
+	NLMISC::CMemStream s(false);
+	s.serialCheck(NELID("PAHS"));
+	uint64 id = 1;
+	s.serial(id);
+	std::string name = className;
+	s.serial(name);
+	uint32 value = 7;
+	s.serial(value);
+	return std::string((const char *)s.buffer(), s.length());
+}
+
+} // namespace
+
+TEST(CUT3DShapeBank, aShapeOfAClassThisBuildDoesNotHaveIsLeftOut)
+{
+	CScratchPath scratch("shape_bank_unknown");
+	scratch.put("ut_bank_unknown.shape", fileOfClass("CUTNoSuchShape"));
+	NL3D::CShapeBank bank;
+	CWarnings warnings;
+	const uint32 opened = NLMISC::CIFile::getNumFileOpen();
+	for (uint i = 0; i < 5; ++i)
+	{
+		EXPECT_NO_THROW(bank.load("ut_bank_unknown.shape"));
+		EXPECT_EQ(NL3D::CShapeBank::NotPresent, bank.getPresentState("ut_bank_unknown.shape"));
+	}
+	EXPECT_EQ(opened + 1, NLMISC::CIFile::getNumFileOpen());
+	const std::vector<std::string> errors = warnings.assetErrors();
+	ASSERT_EQ(1u, errors.size());
+	EXPECT_NE(std::string::npos, errors[0].find("ut_bank_unknown.shape")) << errors[0];
+	EXPECT_NE(std::string::npos, errors[0].find("CUTNoSuchShape")) << errors[0];
+}
+
+TEST(CUT3DShapeBank, aShapeOfAClassThisBuildDoesNotHaveIsLeftOutByTheLoadingThread)
+{
+	CScratchPath scratch("shape_bank_unknown_async");
+	scratch.put("ut_bank_unknown_async.shape", fileOfClass("CUTNoSuchShape"));
+	NL3D::CShapeBank bank;
+	CWarnings warnings;
+	const uint32 opened = NLMISC::CIFile::getNumFileOpen();
+	bank.loadAsync("ut_bank_unknown_async.shape", nullptr, NLMISC::CVector::Null, nullptr, 0);
+	EXPECT_EQ(NL3D::CShapeBank::AsyncLoad_Error, waitAsync(bank, "ut_bank_unknown_async.shape"));
+	bank.cancelLoadAsync("ut_bank_unknown_async.shape");
+	bank.load("ut_bank_unknown_async.shape");
+	EXPECT_EQ(opened + 1, NLMISC::CIFile::getNumFileOpen());
+	const std::vector<std::string> errors = warnings.assetErrors();
+	ASSERT_EQ(1u, errors.size());
+	EXPECT_NE(std::string::npos, errors[0].find("CUTNoSuchShape")) << errors[0];
+	NL3D::CAsyncFileManager3D::terminate();
+	NLMISC::CAsyncFileManager::terminate();
+}
+
+TEST(CUT3DShapeBank, anObjectOfAnotherClassIsNoShape)
+{
+	// a class this build has that is not a shape (a damaged class name): refused, and deleted
+	CScratchPath scratch("shape_bank_other_class");
+	scratch.put("ut_bank_part.shape", fileOfClass("CUTCountedPart"));
+	NL3D::CShapeBank bank;
+	CWarnings warnings;
+	EXPECT_NO_THROW(bank.load("ut_bank_part.shape"));
+	EXPECT_EQ(NL3D::CShapeBank::NotPresent, bank.getPresentState("ut_bank_part.shape"));
+	EXPECT_EQ(0, CUTCountedPart::Live);
+	const std::vector<std::string> errors = warnings.assetErrors();
+	ASSERT_EQ(1u, errors.size());
+	EXPECT_NE(std::string::npos, errors[0].find("CUTCountedPart, which is not a shape")) << errors[0];
 }
 
 /* end of file */
