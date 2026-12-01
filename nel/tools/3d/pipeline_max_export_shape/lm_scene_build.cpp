@@ -39,6 +39,7 @@
 #include "../pipeline_max/storage_value.h"
 
 #include "../pipeline_max_export_common/export_ids.h"
+#include "../pipeline_max_export_common/node_props.h"
 
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
@@ -123,18 +124,6 @@ static void readExclusionList(CSceneClass *obj, const std::map<uint32, std::stri
 		}
 		return;
 	}
-}
-
-// "r g b a" string appdata -> CRGBA (the reference's getScriptAppData CRGBA overload)
-static NLMISC::CRGBA appDataColor(CNodeImpl *n, uint32 subId, NLMISC::CRGBA def)
-{
-	std::string s = getScriptAppDataStr(n, subId, "");
-	if (s.empty()) return def;
-	int r = 255, g = 255, b = 255, a = 255;
-	if (sscanf(s.c_str(), "%d %d %d %d", &r, &g, &b, &a) < 3) return def;
-	NLMISC::clamp(r, 0, 255); NLMISC::clamp(g, 0, 255);
-	NLMISC::clamp(b, 0, 255); NLMISC::clamp(a, 0, 255);
-	return NLMISC::CRGBA((uint8)r, (uint8)g, (uint8)b, (uint8)a);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -522,8 +511,8 @@ void fillGeomAppData(NL3D::CLightmapReceiverGeom &geom, CNodeImpl *n,
 	geom.LmcEnabled = getScriptAppDataInt(n, NEL3D_APPDATA_EXPORT_LMC_ENABLED, 0) == 1;
 	for (uint i = 0; i < 3; ++i)
 	{
-		geom.LmcAmbient[i] = appDataColor(n, NEL3D_APPDATA_EXPORT_LMC_AMBIENT_START + i, NLMISC::CRGBA::Black);
-		geom.LmcDiffuse[i] = appDataColor(n, NEL3D_APPDATA_EXPORT_LMC_DIFFUSE_START + i, NLMISC::CRGBA::White);
+		geom.LmcAmbient[i] = NODEPROPS::nodePropColor(n, (NLSCENEPROPS::TNodeProp)(NLSCENEPROPS::LmcAmbientAlways + i));
+		geom.LmcDiffuse[i] = NODEPROPS::nodePropColor(n, (NLSCENEPROPS::TNodeProp)(NLSCENEPROPS::LmcDiffuseAlways + i));
 	}
 
 	// Raytrace-world exclusion: every LOD-slave name in the scene plus the nodes this geom
