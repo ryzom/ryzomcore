@@ -357,7 +357,8 @@ TEST(CUTMaxShapeBuild, TheExporterRefusesANodeNameThatCannotNameItsFile)
 	}
 	const std::string outDir = scratch.mkdir("x/y/out");
 	std::string output;
-	EXPECT_EQ(0, NLUTPIPELINE::runProgram(PMB_SHAPE_EXPORTER, "\"" + maxPath + "\" \"" + outDir + "\"", output));
+	// the node's file is not written, the others are, and the run fails (an error, as in the other export tools)
+	EXPECT_EQ(1, NLUTPIPELINE::runProgram(PMB_SHAPE_EXPORTER, "\"" + maxPath + "\" \"" + outDir + "\"", output));
 	EXPECT_NE(std::string::npos, output.find("ERROR: node '..\\..\\e1': its name cannot name its shape file (it holds '\\', which a file name cannot hold on "
 	                                         "every system): rename the node"))
 	    << output;

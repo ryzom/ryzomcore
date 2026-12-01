@@ -365,8 +365,9 @@ TEST_F(CUTMtledDocProbe, AFileTheLibrariesStopOn)
 	EXPECT_FALSE(next->nodeIds().empty());
 }
 
-// The file of the graphics folder whose NeL materials store a value NeL stops on: the child opens it (each such
-// material is built as the default material and marked)
+// The file of the graphics folder whose NeL materials do not match the definition it stores, and which stopped the
+// load before (a value NeL stops on, read from them by position): the child opens it (each such material is built as
+// the default material and marked)
 TEST_F(CUTMtledDocProbe, AFileWithValuesNeLStopsOnOpens)
 {
 	const std::string graphics = graphicsDir();

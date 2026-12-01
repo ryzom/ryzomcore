@@ -522,6 +522,12 @@ bool CDocumentEditTarget::canConvertToNel(QString &reason) const
 {
 	NLMTLDOC::CDocument *doc = document();
 	const NLMTLDOC::CMaterialNode *node = doc ? doc->node(m_Node) : nullptr;
+	if (node && node->kind() == NLMTLDOC::NodeUnsupported && !node->readOnlyReason().isEmpty())
+	{
+		// a NeL Material that is not read: why it is not (said once by the panel, which shows that reason already)
+		reason = node->readOnlyReason();
+		return false;
+	}
 	if (!node || node->kind() != NLMTLDOC::NodeStandard)
 	{
 		reason = "Only a Standard material is converted.";

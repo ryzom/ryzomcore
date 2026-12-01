@@ -831,6 +831,9 @@ int main(int argc, char **argv)
 	int rc = pmbExportCmbsForGltf(inputPath, lm, ligoMode, files);
 	if (rc != 0) return rc;
 	bool hadError = false;
+	// a group whose name cannot name its file fails the run once the other groups are written, as in the other export
+	// tools (exit code 1, an error), even when other groups were written
+	bool refusedName = false;
 	int written = 0;
 	for (size_t i = 0; i < files.size(); ++i)
 	{
@@ -840,6 +843,7 @@ int main(int argc, char **argv)
 		{
 			std::cerr << "ERROR: instance group '" << files[i].first << "': its name cannot name its collision file (" << unusable << "): rename it on its nodes\n";
 			hadError = true;
+			refusedName = true;
 			continue;
 		}
 		std::string outPath = outputDir + "/" + files[i].first + ".cmb";
@@ -857,7 +861,7 @@ int main(int argc, char **argv)
 			hadError = true;
 		}
 	}
-	if (hadError && written == 0) return 1;
+	if (refusedName || (hadError && written == 0)) return 1;
 	return 0;
 }
 #endif /* PMB_CMB_NO_MAIN */

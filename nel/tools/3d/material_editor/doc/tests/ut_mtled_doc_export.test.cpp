@@ -736,8 +736,8 @@ TEST(CUTMtledDocExport, aMaxSceneWithRenamedObjectsIsRefusedAndTheToolWritesNoth
 	job.setSource(content.File, true);
 	ASSERT_TRUE(runJob(job, 600000));
 	const SStepResult &r = job.result().Steps[0];
-	EXPECT_EQ(SStepResult::Failed, r.Status) << "an exit code of 0 with errors and no file is no 'nothing of this kind'";
-	EXPECT_NE(-1, r.Error.indexOf("the tool reported errors and wrote nothing")) << r.Error.toStdString();
+	EXPECT_EQ(SStepResult::Failed, r.Status);
+	EXPECT_NE(-1, r.Error.indexOf("the tool failed (exit code 1)")) << r.Error.toStdString();
 	ASSERT_EQ(8, r.Errors.size()) << r.Errors.join("\n").toStdString();
 	EXPECT_NE(-1, r.Errors[0].indexOf("its name cannot name its shape file")) << r.Errors[0].toStdString();
 	const QString text = exportResultText(content.File, plan, job.result(), out, QStringList());

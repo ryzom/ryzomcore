@@ -869,6 +869,8 @@ void buildSceneShapes(PMAXLOAD::SLoadedMax &scene, const SSceneBuildOptions &opt
 	if (!scene.Scene)
 		return;
 	CMaterialParamsScope paramsScope(options.MaterialParams, options.CheckMaterialValues);
+	// the NeL Materials checked against the definition the scene's file stores, when it was loaded with it
+	MATBUILD::CMaterialConfigScope configScope(scene.Config);
 	CSceneClassContainer *ssc = scene.Scene->container();
 	SSceneNodes nodes;
 	collectSceneNodes(ssc, nodes);
@@ -1087,6 +1089,8 @@ bool collectLightmapScene(PMAXLOAD::SLoadedMax &scene, const std::string &projec
 	if (!scene.Scene)
 		return false;
 	CMaterialParamsScope paramsScope(options.MaterialParams, options.CheckMaterialValues);
+	// the NeL Materials checked against the definition the scene's file stores, when it was loaded with it
+	MATBUILD::CMaterialConfigScope configScope(scene.Config);
 	CSceneClassContainer *ssc = scene.Scene->container();
 	SNodeTMCache tmCache;
 	tmCache.SceneRoot = nullptr;

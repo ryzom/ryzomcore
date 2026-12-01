@@ -45,6 +45,12 @@
 #include "../nel_material/material_catalogue.h"
 #include "../nel_material/material_build.h"
 
+namespace PIPELINE {
+namespace MAX {
+class CConfig;
+}
+}
+
 namespace MATBUILD {
 
 using namespace SCENELIB;
@@ -114,6 +120,43 @@ const IMaterialParamsSource *materialParamsSource();
 void setMaterialValueCheck(bool check);
 bool materialValueCheck();
 
+// The scripted plugin definitions the file of the materials being read stores (its Config stream,
+// PMAXLOAD::loadMaxFile with loadConfig), to check a NeL Material's parameter blocks against the NeL
+// Material definition stored there: a material whose blocks do not match it (nelMaterialBlocksMismatch)
+// is not read by the parameter table of its version, which would decode other values than the modelling
+// program reads from those blocks. extractNelMaterial and nelMaterialParamsAt0 refuse it, buildSceneMaterial
+// builds it as the default material. NULL (the default), or a file that stores no NeL Material definition:
+// nothing to check against. Process-wide, for the thread that builds, and for the objects of that one file:
+// the caller sets it while it reads them (CMaterialConfigScope; MAXSHAPE::buildSceneShapes sets the scene's).
+void setMaterialConfig(const PIPELINE::MAX::CConfig *config);
+const PIPELINE::MAX::CConfig *materialConfig();
+
+// setMaterialConfig for the life of the object, the previous one restored after it.
+class CMaterialConfigScope
+{
+public:
+	explicit CMaterialConfigScope(const PIPELINE::MAX::CConfig *config);
+	~CMaterialConfigScope();
+
+private:
+	const PIPELINE::MAX::CConfig *m_Previous;
+};
+
+// A NeL Material of a script version with a parameter table whose parameter blocks do not match the
+// NeL Material definition of the file set by setMaterialConfig: a block of the definition missing or
+// another one in its place, a parameter count, id or stored type that differs, or a block that is not
+// where the reader by position finds it. True, with why (the first difference), for such a material;
+// false for any other object, and when no definition is set.
+bool nelMaterialBlocksMismatch(CSceneClass *mtl, std::string &why);
+
+// The first material of a node, its own or one of the sub-materials the build uses, for which
+// nelMaterialBlocksMismatch is true: its name and why. The exporters export no file of such a node.
+bool nodeMaterialBlocksMismatch(INode &node, std::string &material, std::string &why);
+
+// What the exporters say of such a material, after what they do not write: "its material '<name>' is not read:
+// its stored data does not match ... (<why>). Open the file in the modelling program and save it, ..."
+std::string unreadMaterialText(const std::string &material, const std::string &why);
+
 // Material name (0x4001 chunk on the material scene object, UTF-16)
 std::string materialName(CSceneClass *mtl);
 
@@ -143,7 +186,8 @@ bool nelMaterialHasParamTable(CSceneClass *mtl);
 // texmaps of all eight slots, and the animation tracks of the texture placement coordinates. A
 // parameter that is not a stored constant gets a note; its value is its controller's at tick 0
 // where nelControllerValueAt0 evaluates it, else the exporter's fallback. False, with the reason in
-// messages, for another class or script version. messages also receives the warnings of the read.
+// messages, for another class or script version, and for a material whose blocks do not match the
+// definition the file stores (nelMaterialBlocksMismatch). messages also receives the warnings of the read.
 bool extractNelMaterial(CSceneClass *mtl, NLMTL::CMaterialParams &params, std::vector<std::string> &messages);
 /// The parameters of a NeL Material as extractNelMaterial reads them, for a build that takes values of it
 /// (the water shape, the water and vertex program checks): the constants, the values at tick 0 of the

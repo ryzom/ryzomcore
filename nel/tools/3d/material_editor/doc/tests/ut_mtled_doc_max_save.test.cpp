@@ -638,10 +638,12 @@ TEST_F(CUTMtledDocMaxSave, NullSaveIsByteIdentical)
 	}
 }
 
-// A file whose NeL materials store a value NeL stops on (iAlphaArg0Operand_1 = 255, outside the four items of its
-// list: the exporters exit on it) opens: each such material is marked with the value and the remedy, and its shapes
-// show the default material
-TEST_F(CUTMtledDocMaxSave, ValuesNeLStopsOnAreMarked)
+// A file whose NeL Materials' stored data does not match the NeL Material definition the file stores (they lack its
+// block 'slot6', and the reader by position took other values from them than the modelling program shows: Normal
+// for Specular, the stage operand 255 for 3) opens: each such material is marked with that and the remedy, shows no
+// values (none is read, so no value of it is marked either), cannot be edited, and its shapes show the default
+// material
+TEST_F(CUTMtledDocMaxSave, MaterialsThatDoNotMatchTheStoredDefinitionAreMarked)
 {
 	CSession session;
 	ASSERT_TRUE(init(session));
@@ -649,32 +651,60 @@ TEST_F(CUTMtledDocMaxSave, ValuesNeLStopsOnAreMarked)
 	CDocument *doc = openCopy(session, "stuff/matis/agents/actors/female/ma_hof_armor01.max", copy);
 	ASSERT_TRUE(doc);
 	EXPECT_FALSE(doc->shapes().empty());
-	TParamId operand;
-	ASSERT_TRUE(findParam("iAlphaArg0Operand_1", operand));
+	const QString mark = "The stored data of this NeL Material does not match the NeL Material definition stored in the file (the stored "
+	                     "definition has a block 'slot6' at reference 9, which the object does not hold): its values are not read, and the "
+	                     "view shows the default material in its place.";
 	const std::vector<TNodeId> ids = doc->nodeIds();
-	std::vector<TNodeId> marked;
+	std::set<TNodeId> marked;
 	for (size_t i = 0; i < ids.size(); ++i)
 	{
 		const CMaterialNode *n = doc->node(ids[i]);
-		if (n->kind() != NodeNel)
-			continue;
+		SCOPED_TRACE(toUtf8(n->name()));
+		EXPECT_NE(NodeNel, n->kind()) << "no NeL Material of this file is read";
 		for (const SProblem &p : n->problems())
 		{
-			if (p.Source == ProblemBuild && p.Severity == SeverityError && p.Text.contains("iAlphaArg0Operand_1 is 255, outside its list"))
-			{
-				EXPECT_FALSE(p.Remedy.isEmpty());
-				marked.push_back(ids[i]);
-				break;
-			}
+			EXPECT_NE(ProblemBuild, p.Source) << "a value is marked: " << toUtf8(p.Text);
+			if (p.Text != mark)
+				continue;
+			EXPECT_EQ(SeverityError, p.Severity);
+			EXPECT_EQ(ProblemLoad, p.Source);
+			EXPECT_EQ(QString("Open the file in 3ds Max and save it, which rewrites the material."), p.Remedy);
+			marked.insert(ids[i]);
 		}
 	}
 	EXPECT_EQ(25u, marked.size());
 	ASSERT_FALSE(marked.empty());
-	// these materials lack a block their stored definition declares: the writer refuses them (a structural edit),
-	// so the value is chosen again in the modelling program
-	QString why;
-	EXPECT_FALSE(maxBackend(doc)->paramWritable(marked[0], CParamKey(operand), &why));
-	EXPECT_TRUE(why.contains("the stored definition has a block")) << why.toStdString();
+	for (std::set<TNodeId>::const_iterator it = marked.begin(); it != marked.end(); ++it)
+	{
+		const CMaterialNode *n = doc->node(*it);
+		SCOPED_TRACE(toUtf8(n->name()));
+		EXPECT_EQ(NodeUnsupported, n->kind());
+		// no values to show: the panel shows no NeL parameters for it
+		EXPECT_EQ(NLMTL::MaterialOther, n->params().Kind);
+		QString why;
+		EXPECT_FALSE(doc->canEdit(*it, &why));
+		EXPECT_EQ(QString("The material is not read (its stored data does not match the NeL Material definition stored in the file), so it cannot be "
+		                  "edited here."),
+		    why);
+	}
+	// the view: the default material (lit, white diffuse, no texture) wherever a shape uses one of them
+	uint uses = 0;
+	for (size_t s = 0; s < doc->shapes().size(); ++s)
+	{
+		const NL3D::CMeshBase *mesh = dynamic_cast<const NL3D::CMeshBase *>(doc->shapes()[s].Shape.getPtr());
+		for (size_t m = 0; mesh && m < doc->shapes()[s].Materials.size() && m < mesh->getNbMaterial(); ++m)
+		{
+			if (!marked.count(doc->shapes()[s].Materials[m]))
+				continue;
+			++uses;
+			const NL3D::CMaterial &material = mesh->getMaterial((uint)m);
+			EXPECT_EQ(NL3D::CMaterial::Normal, material.getShader());
+			EXPECT_TRUE(material.isLighted());
+			EXPECT_EQ(NLMISC::CRGBA::White, material.getDiffuse());
+			EXPECT_TRUE(material.getTexture(0) == nullptr);
+		}
+	}
+	EXPECT_GT(uses, 0u);
 	session.close(doc);
 }
 
