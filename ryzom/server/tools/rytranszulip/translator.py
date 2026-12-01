@@ -27,6 +27,7 @@ import uuid
 
 from time import sleep, time
 from ryzom_service import RyzomService, RyzomMessage, printer
+from translation_counter import TranslationCounter
 
 class Translator(RyzomService):
 
@@ -42,6 +43,9 @@ class Translator(RyzomService):
 		self.dst_lang = sys.argv[1]
 		self.stats = {"messages": 0, "translated_messages": 0}
 		self.last_deep_error = ""
+		self.quote_billed = 0
+		self.deepl_clients = {}
+		self.counter = TranslationCounter(self.dst_lang)
 		self.updateStats()
 
 	def updateStats(self):
@@ -74,7 +78,18 @@ class Translator(RyzomService):
 			i += 1
 		return final_text
 
+	def getDeeplClient(self, source):
+		"""One key per origin of the message, `auth_key` when the key of that origin is missing"""
+		key = ""
+		if source in ("ios", "zulip"):
+			key = self.config.get("deepl", "auth_key_"+source, fallback="")
+		key = key or self.config["deepl"]["auth_key"]
+		if key not in self.deepl_clients:
+			self.deepl_clients[key] = deepl.DeepLClient(key)
+		return self.deepl_clients[key]
+
 	def translateWithDeepl(self, m):
+		self.quote_billed = 0
 		if not m.text:
 			return (None, 0)
 		marker_prefix = "RTZMENTION"+uuid.uuid4().hex
@@ -111,11 +126,11 @@ class Translator(RyzomService):
 			return (translated, getattr(result, "billed_characters", 0))
 
 		try:
-			client = deepl.DeepLClient(self.config["deepl"]["auth_key"])
+			client = self.getDeeplClient(m.source)
 			quote = m.chat.get("quote_text") if m.chat else None
 			if quote:
 				# The quoted message can be in another language than the answer: DeepL detects it
-				translated_quote = translatePart(quote, source_lang=None)[0]
+				translated_quote, self.quote_billed = translatePart(quote, source_lang=None)
 				if translated_quote:
 					m.chat["quote_translation"] = translated_quote
 			parts = m.chat.get("parts") if m.chat else None
@@ -153,6 +168,7 @@ class Translator(RyzomService):
 							translation = translated[0] if translated else None
 							if translation:
 								self.stats["translated_messages"] += 1
+								self.counter.add(message.channel, message.source, (translated[1] or 0) + self.quote_billed)
 							status = "✅" if translation else "🛑"
 							message.translation = translation
 							message.translated_lang = self.dst_lang.upper()
