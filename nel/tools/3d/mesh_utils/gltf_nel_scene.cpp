@@ -553,6 +553,28 @@ bool reconstructBsList(const SGltfDoc &doc, const CJsonValue &mex, const CMesh::
 	return true;
 }
 
+// Whether the properties of the nodes are what a build reads of the file: the layout 3 of the NeL data and later
+// (asset.extras.nel_layout; a file without it is of the first). A file of the layout before has the properties on
+// its nodes too, and nothing of them is read.
+bool fileCarriesProps(const SGltfDoc &doc)
+{
+	const CJsonValue *asset = doc.Json.get("asset");
+	const CJsonValue *assetExtras = asset ? asset->get("extras") : NULL;
+	return assetExtras && assetExtras->getInt("nel_layout", 1) >= 3;
+}
+
+// Whether a property of a node is no longer what the file was converted with (carriesProps: fileCarriesProps of
+// its file; false for a file of before, whatever its nodes hold). A value the converter wrote for the build is
+// taken as it wrote it while the property is as it was, by the converter's own reading of the .max file, and from
+// the property once the property was changed in the glTF.
+bool nodePropChanged(const CJsonValue &extras, bool carriesProps, NLSCENEPROPS::TNodeProp prop)
+{
+	if (!carriesProps || (!extras.get(NLGLTF::NodePropsConvertedMember) && !extras.get(NLGLTF::NodePropsMember)))
+		return false;
+	return NLSCENEPROPS::nodePropValue(NLGLTF::CGltfNodeProps(&extras), prop)
+	    != NLSCENEPROPS::nodePropValue(NLGLTF::CGltfNodeProps(&extras, NLGLTF::NodePropsConvertedMember), prop);
+}
+
 /// (mesh: the mesh of the node, NULL for the node with the LOD list of a multi-LOD shape that has none)
 bool reconstructBaseBuild(const SGltfDoc &doc, const CJsonValue &node, const CJsonValue *mesh,
     CMeshBase::CMeshBaseBuild &bbm, std::vector<std::string> &matNames,
@@ -570,6 +592,12 @@ bool reconstructBaseBuild(const SGltfDoc &doc, const CJsonValue &node, const CJs
 	bbm.bRcvShadows = extras->getBool("nel_rcv_shadows", true);
 	bbm.UseLightingLocalAttenuation = extras->getBool("nel_lighting_local_atten", false);
 	bbm.CollisionMeshGeneration = (CMeshBase::TCameraCollisionGenerate)extras->getInt("nel_collision_mesh_gen", 0);
+	if (nodePropChanged(*extras, fileCarriesProps(doc), NLSCENEPROPS::CameraCollision))
+	{
+		// (as the mesh build of the .max file reads it: SCENELIB's buildBaseMeshInterface)
+		const sint32 cameraCol = NLSCENEPROPS::nodePropInt(NLGLTF::CGltfNodeProps(extras), NLSCENEPROPS::CameraCollision);
+		bbm.CollisionMeshGeneration = cameraCol >= 3 ? CMeshBase::ForceCameraCol : (CMeshBase::TCameraCollisionGenerate)cameraCol;
+	}
 
 	bbm.DefaultPos.set((float)extras->getDouble("nel_tx", 0.0), (float)extras->getDouble("nel_ty", 0.0),
 	                   (float)extras->getDouble("nel_tz", 0.0));
@@ -630,7 +658,7 @@ bool writeBlobFile(const std::string &path, std::vector<uint8> &bytes, std::stri
 
 // MRM parameters from a node's nel_mrm_* extras (defaults = buildMRMParameters' defaults on the
 // writer side, though the writer always emits every key alongside nel_lod_mrm).
-void mrmParamsFromExtras(const CJsonValue &extras, CMRMParameters &parameters)
+void mrmParamsFromExtras(const CJsonValue &extras, bool carriesProps, CMRMParameters &parameters)
 {
 	parameters.NLods = (uint)extras.getInt("nel_mrm_nlods", 11);
 	parameters.Divisor = (uint)extras.getInt("nel_mrm_divisor", 20);
@@ -638,6 +666,33 @@ void mrmParamsFromExtras(const CJsonValue &extras, CMRMParameters &parameters)
 	parameters.DistanceFinest = (float)extras.getDouble("nel_mrm_dist_finest", 5.0);
 	parameters.DistanceMiddle = (float)extras.getDouble("nel_mrm_dist_middle", 30.0);
 	parameters.DistanceCoarsest = (float)extras.getDouble("nel_mrm_dist_coarsest", 200.0);
+	// A number that was changed in the glTF, as the build of the .max file reads it (buildMRMParameters)
+	const NLGLTF::CGltfNodeProps props(&extras);
+	if (nodePropChanged(extras, carriesProps, NLSCENEPROPS::MrmSteps))
+		parameters.NLods = (uint)NLSCENEPROPS::nodePropInt(props, NLSCENEPROPS::MrmSteps);
+	if (nodePropChanged(extras, carriesProps, NLSCENEPROPS::MrmDivisor))
+		parameters.Divisor = (uint)NLSCENEPROPS::nodePropInt(props, NLSCENEPROPS::MrmDivisor);
+	if (nodePropChanged(extras, carriesProps, NLSCENEPROPS::MrmSkinReduction))
+	{
+		switch (NLSCENEPROPS::nodePropInt(props, NLSCENEPROPS::MrmSkinReduction))
+		{
+		case 0:
+			parameters.SkinReduction = CMRMParameters::SkinReductionMin;
+			break;
+		case 1:
+			parameters.SkinReduction = CMRMParameters::SkinReductionMax;
+			break;
+		case 2:
+			parameters.SkinReduction = CMRMParameters::SkinReductionBest;
+			break;
+		}
+	}
+	if (nodePropChanged(extras, carriesProps, NLSCENEPROPS::MrmDistFinest))
+		parameters.DistanceFinest = NLSCENEPROPS::nodePropFloat(props, NLSCENEPROPS::MrmDistFinest);
+	if (nodePropChanged(extras, carriesProps, NLSCENEPROPS::MrmDistMiddle))
+		parameters.DistanceMiddle = NLSCENEPROPS::nodePropFloat(props, NLSCENEPROPS::MrmDistMiddle);
+	if (nodePropChanged(extras, carriesProps, NLSCENEPROPS::MrmDistCoarsest))
+		parameters.DistanceCoarsest = NLSCENEPROPS::nodePropFloat(props, NLSCENEPROPS::MrmDistCoarsest);
 }
 
 // IMeshGeom for one multilod slot — the slot node's own nel_lod_mrm extras pick the branch;
@@ -662,7 +717,7 @@ IMeshGeom *buildGeomForSlot(const SGltfDoc &doc, const CJsonValue &slotExtras,
 	bool wantMrm = slotExtras.getBool("nel_lod_mrm", false);
 	CMRMParameters parameters;
 	if (wantMrm)
-		mrmParamsFromExtras(slotExtras, parameters);
+		mrmParamsFromExtras(slotExtras, fileCarriesProps(doc), parameters);
 	return buildMeshGeom(mb, numMaxMaterial, wantMrm, parameters);
 }
 
@@ -1587,7 +1642,7 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 			{
 				CMRMParameters parameters;
 				if (wantMrm)
-					mrmParamsFromExtras(*extras, parameters);
+					mrmParamsFromExtras(*extras, carriesProps, parameters);
 				std::string skipReason;
 				meshBase = buildMeshShape(bbm, mb, bsList, wantMrm, parameters, materialRemap,
 				                          &skipReason);

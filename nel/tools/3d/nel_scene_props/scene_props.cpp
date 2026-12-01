@@ -561,6 +561,16 @@ bool nodePropBuiltFromGltf(TNodeProp prop)
 	case AnimatedMaterials:
 	case AutomaticAnimation:
 		return true;
+	// read from the node once they differ from what the file was converted with (the numbers of an MRM, which is
+	// built from the mesh the file holds; the camera collision of the shape)
+	case MrmSkinReduction:
+	case MrmSteps:
+	case MrmDivisor:
+	case MrmDistFinest:
+	case MrmDistMiddle:
+	case MrmDistCoarsest:
+	case CameraCollision:
+		return true;
 	default:
 		return false;
 	}
