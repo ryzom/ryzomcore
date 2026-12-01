@@ -299,6 +299,7 @@ void start(const CCmdArgs &args)
 	// what the client shows is written by the players and web pages of its shard unless the command line vouches for
 	// them: the endpoint refuses its privileged methods then
 	s_Endpoint->setTrusted(args.haveLongArg("ctrl-trusted"));
+	s_Endpoint->setContentSource("a game shard, written by its players and web pages");
 	std::string error;
 	if (!s_Endpoint->start(name, identity, error))
 	{

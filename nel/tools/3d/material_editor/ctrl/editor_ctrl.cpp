@@ -171,6 +171,8 @@ bool CEditorCtrl::start(const SCtrlOptions &options, QString &error)
 	m_Endpoint.reset(new NLMISC::CCtrlEndpoint());
 	// only the command line says it (SCtrlOptions::TrustedContent from --ctrl-trusted)
 	m_Endpoint->setTrusted(options.TrustedContent);
+	// what the window shows: the names, texts and paths of the files of the project
+	m_Endpoint->setContentSource("the files of a 3D project (scenes, materials, textures, its configuration), written by whoever made them");
 
 	CJsonValue identity = CJsonValue::object();
 	identity.set("kind", "nl_material_editor");

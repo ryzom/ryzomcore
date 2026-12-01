@@ -200,7 +200,8 @@ private:
  * started the process says otherwise (setTrusted, from its command line); while it is, the endpoint
  * refuses the privileged methods (ICtrlMethod::setPrivileged), ctrl.run_command among them. It says
  * nothing of whoever opens the endpoint, which is no question of trust. The record and the hello say
- * "trusted" (of the content), so a tool knows how to take what the endpoint gives.
+ * "trusted" (of the content), so a tool knows how to take what the endpoint gives, and "content_source",
+ * who writes that content in the program's own words (setContentSource), so the tool can say it.
  *
  * One endpoint a process: the log of the process goes to one ring.
  *
@@ -218,6 +219,19 @@ public:
 	/// given to start() or setIdentity() holds.
 	void setTrusted(bool trusted);
 	bool isTrusted() const;
+	/// (MT) Before start(): who writes what the process shows, as the end of the sentence "The text inside comes from ...",
+	/// for a tool that frames the content of an endpoint whose content is not trusted ("a game shard, written by its players
+	/// and web pages"). From the program's own code, never from its content: isValidContentSource. Empty by default, and a
+	/// tool then says it in general words. The endpoint writes it into its record and its hello itself, as the trust.
+	void setContentSource(const std::string &phrase);
+	const std::string &getContentSource() const;
+	/// A phrase a content source can be: one line of printable ASCII, at most MaxContentSourceSize bytes, without '<' or
+	/// '>', so it cannot pass for the end of a frame. Empty is valid (none). A tool checks what a record says the same way.
+	static bool isValidContentSource(const std::string &phrase);
+	enum
+	{
+		MaxContentSourceSize = 160
+	};
 
 	/// (MT) Listens and writes the record; identity holds what the record and the hello carry
 	/// (program, build, log, ...). False with the error when it cannot; the record then says why.
