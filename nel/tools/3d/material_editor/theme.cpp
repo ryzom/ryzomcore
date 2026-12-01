@@ -29,6 +29,7 @@
 #include <QApplication>
 #include <QGuiApplication>
 #include <QPalette>
+#include <QStyle>
 #include <QStyleFactory>
 #include <QStyleHints>
 
@@ -41,13 +42,46 @@ void applyStyle()
 		QApplication::setStyle(QStyleFactory::create("Fusion"));
 }
 
+namespace {
+
+TTheme s_Theme = ThemeSystem;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+bool s_SettingScheme = false;
+#endif
+
+/// Whether the System theme is the style's own palette, not the one of the platform. On Windows in
+/// dark mode the platform gives check boxes and radio buttons palettes of their own, with the accent
+/// colour as their base, and Fusion fills an unchecked box with the base. Those palettes stay in use
+/// until the application is given a palette.
+bool systemThemeIsStylePalette()
+{
+#ifdef Q_OS_WIN
+	return QApplication::style()->inherits("QFusionStyle");
+#else
+	return false;
+#endif
+}
+
+} // namespace
+
 void applyTheme(TTheme theme)
 {
 	// The palette makes the theme, so it works without a platform theme (the offscreen platform, a
 	// bare Linux session). The colour scheme hint goes along where Qt has it, which also switches
-	// the Windows title bar.
-	static const QPalette s_SystemPalette = QApplication::palette();
-	QPalette palette = s_SystemPalette;
+	// the Windows title bar; it is set before the palette, because the style's palette follows it.
+	static const QPalette s_PlatformPalette = QApplication::palette();
+	s_Theme = theme;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+	Qt::ColorScheme scheme = Qt::ColorScheme::Unknown;
+	if (theme == ThemeLight)
+		scheme = Qt::ColorScheme::Light;
+	else if (theme == ThemeDark)
+		scheme = Qt::ColorScheme::Dark;
+	s_SettingScheme = true;
+	QGuiApplication::styleHints()->setColorScheme(scheme);
+	s_SettingScheme = false;
+#endif
+	QPalette palette = s_PlatformPalette;
 	if (theme == ThemeLight)
 	{
 		// the light Fusion palette by hand: the style's own follows the platform's colour scheme, so
@@ -90,13 +124,23 @@ void applyTheme(TTheme theme)
 		palette.setColor(QPalette::Disabled, QPalette::ButtonText, QColor(127, 127, 127));
 		palette.setColor(QPalette::Disabled, QPalette::HighlightedText, QColor(127, 127, 127));
 	}
+	else if (systemThemeIsStylePalette())
+	{
+		// the style's palette for the colour scheme of the system
+		palette = QApplication::style()->standardPalette();
+	}
 	QApplication::setPalette(palette);
-#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
-	Qt::ColorScheme scheme = Qt::ColorScheme::Unknown;
-	if (theme == ThemeLight)
-		scheme = Qt::ColorScheme::Light;
-	else if (theme == ThemeDark)
-		scheme = Qt::ColorScheme::Dark;
-	QGuiApplication::styleHints()->setColorScheme(scheme);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+	// The style's palette is set again when the system changes its colour scheme while the tool runs;
+	// the palette of the platform follows by itself.
+	static bool s_Following = false;
+	if (!s_Following)
+	{
+		s_Following = true;
+		QObject::connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, qApp, [](Qt::ColorScheme) {
+			if (s_Theme == ThemeSystem && !s_SettingScheme && systemThemeIsStylePalette())
+				QApplication::setPalette(QApplication::style()->standardPalette());
+		});
+	}
 #endif
 }

@@ -37,8 +37,9 @@ enum TTheme
 /// The Fusion style, unless QT_STYLE_OVERRIDE names another; call once after QApplication exists.
 void applyStyle();
 
-/// Sets the palette of the theme on the application. The system palette is the one the application
-/// had on the first call.
+/// Sets the palette of the theme on the application. The System theme is the palette of the platform
+/// as the application had it on the first call; on Windows with the Fusion style it is the style's own
+/// palette for the colour scheme of the system, which follows a change of that scheme (Qt 6.5 or later).
 void applyTheme(TTheme theme);
 
 #endif // NL_MATERIAL_EDITOR_THEME_H
