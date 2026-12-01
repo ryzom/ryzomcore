@@ -1322,16 +1322,108 @@ TEST(PipelineMaxSceneEdits, AnObjectAddedBeforeTheSceneObject)
 		EXPECT_NE(why.find("0x2004"), std::string::npos) << why;
 		EXPECT_EQ(s.write(), old);
 	}
-	// refused: a file of the later known version, whose values can be edited and which takes no new object
+	// a file of the later known version takes the object, and says what is not verified of it; a file of the
+	// version the classes are proven on has nothing to say
 	{
 		TBytes cdLater, later;
 		sceneBytes(Version2010, nodeScene(refsMap(pairs(1, 1, 6, 1))), cdLater, later);
 		CMemoryScene s(cdLater, later);
+		std::string why, unverified;
+		const uint32 count = s.scene().container()->storageObjectCount();
+		ASSERT_TRUE(s.scene().container()->appendObject(3, TBytes(), why, &unverified)) << why;
+		EXPECT_NE(unverified.find("0x2012"), std::string::npos) << unverified;
+		EXPECT_NE(unverified.find("0x200e"), std::string::npos) << unverified;
+		EXPECT_EQ(s.scene().container()->storageObjectCount(), count + 1);
+		CMemoryScene first(cd, stream);
+		unverified = "not cleared";
+		ASSERT_TRUE(first.scene().container()->appendObject(3, TBytes(), why, &unverified)) << why;
+		EXPECT_TRUE(unverified.empty()) << unverified;
+	}
+	// refused, and nothing changes: a reference of the content that names no object of the scene, one that names an
+	// object that cannot be referenced, a node without a parent or with a parent that is no node
+	{
+		CMemoryScene s(cd, stream);
+		CSceneClassContainer *container = s.scene().container();
+		const uint32 count = container->storageObjectCount();
 		std::string why;
-		EXPECT_FALSE(s.scene().container()->appendObject(3, TBytes(), why));
-		EXPECT_NE(why.find("0x2012"), std::string::npos) << why;
-		EXPECT_NE(why.find("0x200e"), std::string::npos) << why;
-		EXPECT_EQ(s.write(), later);
+		TBytes parent;
+		put32(parent, 0);
+		put32(parent, 0);
+		// the new object is count - 1, the scene object count: count + 1 is none
+		{
+			TBytes content;
+			const TBytes parts[] = { refsMap(pairs(1, 1, 3, (sint32)(count + 1), 6, 1)), leaf(0x09ce, u32(0x0c)), leaf(0x0960, parent), leaf(0x0962, utf16("Box02")) };
+			for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); ++i) content.insert(content.end(), parts[i].begin(), parts[i].end());
+			EXPECT_FALSE(container->appendObject((uint16)s_Node, content, why));
+			EXPECT_NE(why.find(NLMISC::toString("storage index %u", count + 1)), std::string::npos) << why;
+		}
+		// the parent is the material, no node
+		{
+			TBytes notNode;
+			put32(notNode, s_MatA);
+			put32(notNode, 0);
+			TBytes content;
+			const TBytes parts[] = { refsMap(pairs(1, 1, 6, 1)), leaf(0x09ce, u32(0x0c)), leaf(0x0960, notNode), leaf(0x0962, utf16("Box02")) };
+			for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); ++i) content.insert(content.end(), parts[i].begin(), parts[i].end());
+			EXPECT_FALSE(container->appendObject((uint16)s_Node, content, why));
+			EXPECT_NE(why.find("the parent of the node"), std::string::npos) << why;
+			EXPECT_NE(why.find("no node"), std::string::npos) << why;
+		}
+		// no parent at all
+		{
+			TBytes content;
+			const TBytes parts[] = { refsMap(pairs(1, 1, 6, 1)), leaf(0x09ce, u32(0x0c)), leaf(0x0962, utf16("Box02")) };
+			for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); ++i) content.insert(content.end(), parts[i].begin(), parts[i].end());
+			EXPECT_FALSE(container->appendObject((uint16)s_Node, content, why));
+			EXPECT_NE(why.find("has no parent"), std::string::npos) << why;
+		}
+		// the node as its own parent (the new object takes the index count - 1)
+		{
+			TBytes self;
+			put32(self, count - 1);
+			put32(self, 0);
+			TBytes content;
+			const TBytes parts[] = { refsMap(pairs(1, 1, 6, 1)), leaf(0x09ce, u32(0x0c)), leaf(0x0960, self), leaf(0x0962, utf16("Box02")) };
+			for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); ++i) content.insert(content.end(), parts[i].begin(), parts[i].end());
+			EXPECT_FALSE(container->appendObject((uint16)s_Node, content, why));
+			EXPECT_NE(why.find("the node itself"), std::string::npos) << why;
+		}
+		// no version chunk, no name
+		{
+			TBytes content;
+			const TBytes parts[] = { refsMap(pairs(1, 1, 6, 1)), leaf(0x0960, parent), leaf(0x0962, utf16("Box02")) };
+			for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); ++i) content.insert(content.end(), parts[i].begin(), parts[i].end());
+			EXPECT_FALSE(container->appendObject((uint16)s_Node, content, why));
+			EXPECT_NE(why.find("no version chunk"), std::string::npos) << why;
+		}
+		{
+			TBytes content;
+			const TBytes parts[] = { refsMap(pairs(1, 1, 6, 1)), leaf(0x09ce, u32(0x0c)), leaf(0x0960, parent) };
+			for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); ++i) content.insert(content.end(), parts[i].begin(), parts[i].end());
+			EXPECT_FALSE(container->appendObject((uint16)s_Node, content, why));
+			EXPECT_NE(why.find("has no name"), std::string::npos) << why;
+		}
+		// a negative reference slot
+		{
+			TBytes content;
+			const std::vector<std::pair<sint32, sint32>> negative = { { -1, 1 }, { 6, 1 } };
+			const TBytes parts[] = { refsMap(negative), leaf(0x09ce, u32(0x0c)), leaf(0x0960, parent), leaf(0x0962, utf16("Box02")) };
+			for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); ++i) content.insert(content.end(), parts[i].begin(), parts[i].end());
+			EXPECT_FALSE(container->appendObject((uint16)s_Node, content, why));
+			EXPECT_NE(why.find("the reference slot -1"), std::string::npos) << why;
+		}
+		// the references stored both ways
+		{
+			TBytes array;
+			put32(array, 1);
+			TBytes content;
+			const TBytes parts[] = { leaf(0x2034, array), refsMap(pairs(1, 1, 6, 1)), leaf(0x09ce, u32(0x0c)), leaf(0x0960, parent), leaf(0x0962, utf16("Box02")) };
+			for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); ++i) content.insert(content.end(), parts[i].begin(), parts[i].end());
+			EXPECT_FALSE(container->appendObject((uint16)s_Node, content, why));
+			EXPECT_NE(why.find("its references twice"), std::string::npos) << why;
+		}
+		EXPECT_EQ(container->storageObjectCount(), count);
+		EXPECT_EQ(s.write(), stream);
 	}
 }
 

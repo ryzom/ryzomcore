@@ -45,6 +45,7 @@
 #include "scene_class_registry.h"
 #include "scene_class_unknown.h"
 #include "builtin/scene_impl.h"
+#include "builtin/node_impl.h"
 #include "builtin/derived_object.h"
 #include "builtin/wsm_derived_object.h"
 
@@ -133,6 +134,7 @@ CSceneClassContainer::CSceneClassContainer(CScene *scene, const CSceneClassRegis
     , m_ClassDirectory3(classDirectory3)
     , m_BuiltinScene(nullptr)
     , m_ParseVersion(0)
+    , m_AppendWarned(false)
 {
 
 }
@@ -221,23 +223,44 @@ uint32 CSceneClassContainer::getOrCreateStorageIndex(CSceneClass *storageObject)
 	return it->second;
 }
 
-CSceneClass *CSceneClassContainer::appendObject(uint16 classIndex, const std::vector<uint8> &content, std::string &why)
+namespace {
+
+// Whether a storage index a new object refers to is an object the scene holds once the object is added, of the
+// kind wanted. The new object takes the index the scene object had, which moves up by one.
+bool referenceResolves(sint32 index, const std::vector<CSceneClass *> &objects, CSceneClass *added, bool node, const char *what, std::string &why)
 {
+	const uint32 own = (uint32)objects.size() - 1;
+	if (index < 0 || (uint32)index > own + 1)
+	{
+		why = NLMISC::toString("%s of the content is the storage index %d; the scene holds the objects 0 to %u after the object is added", what, index, own + 1);
+		return false;
+	}
+	if (node && (uint32)index == own)
+	{
+		why = NLMISC::toString("%s of the content is the storage index %d, the node itself", what, index);
+		return false;
+	}
+	CSceneClass *target = (uint32)index < own ? objects[index] : ((uint32)index == own ? added : objects[own]);
+	if (node ? dynamic_cast<BUILTIN::INode *>(target) == nullptr : dynamic_cast<BUILTIN::CReferenceMaker *>(target) == nullptr)
+	{
+		why = NLMISC::toString("%s of the content is the storage index %d, an object of the class %s, which is no %s", what, index,
+		    target ? target->classDesc()->classId().toString().c_str() : "(none)", node ? "node" : "object that can be referenced");
+		return false;
+	}
+	return true;
+}
+
+} /* anonymous namespace */
+
+CSceneClass *CSceneClassContainer::appendObject(uint16 classIndex, const std::vector<uint8> &content, std::string &why, std::string *unverified)
+{
+	if (unverified) unverified->clear();
 	if (m_StorageObjectByIndex.empty() || m_Chunks.size() != m_StorageObjectByIndex.size())
 	{
 		why = "the scene is not parsed";
 		return nullptr;
 	}
 	if (!CSceneClass::layoutVersionKnown(m_Scene->version(), why)) return nullptr;
-	// The classes that make new objects are proven on the files of one version; a file of the later known version
-	// takes edits of the values it has, and no new object
-	if (m_Scene->version() != Version9)
-	{
-		why = NLMISC::toString("objects are added to files of the Scene version 0x%04x only; this file is of the later version 0x%04x, where the values of what "
-		                       "the file has can be edited",
-		    (uint32)Version9, (uint32)m_Scene->version());
-		return nullptr;
-	}
 	if (classIndex != 0x2032 && classIndex != 0x2033 && !m_ClassDirectory3->hasIndex(classIndex))
 	{
 		why = NLMISC::toString("the class directory of the file has no class %u", (uint32)classIndex);
@@ -255,6 +278,74 @@ CSceneClass *CSceneClassContainer::appendObject(uint16 classIndex, const std::ve
 		why = std::string("the content of the object does not read as chunks: ") + e.what();
 		delete object;
 		return nullptr;
+	}
+	// The references of the content resolve against the objects as they are numbered after the call. The parse
+	// below stops the process on one that names no object, or an object that cannot be referenced: such a content
+	// is refused here instead.
+	if (dynamic_cast<BUILTIN::CReferenceMaker *>(object))
+	{
+		const bool isNode = dynamic_cast<BUILTIN::CNodeImpl *>(object) != nullptr;
+		bool hasParent = false, hasVersion = false, hasName = false, hasArray = false, hasMap = false;
+		std::string problem;
+		for (TStorageObjectConstIt it = object->chunks().begin(), end = object->chunks().end(); it != end && problem.empty(); ++it)
+		{
+			hasArray = hasArray || it->first == 0x2034;
+			hasMap = hasMap || it->first == 0x2035;
+			hasVersion = hasVersion || it->first == 0x09ce;
+			hasName = hasName || it->first == 0x0962;
+			if (it->first == 0x2034)
+			{
+				// the references as an array of storage indices, -1 for none
+				const CStorageArray<sint32> *refs = dynamic_cast<const CStorageArray<sint32> *>(it->second);
+				for (size_t i = 0; refs && i < refs->Value.size() && problem.empty(); ++i)
+					if (refs->Value[i] >= 0) referenceResolves(refs->Value[i], m_StorageObjectByIndex, object, false, "a reference", problem);
+			}
+			else if (it->first == 0x2035)
+			{
+				// a header, then pairs of a reference slot and a storage index
+				const CStorageArray<sint32> *refs = dynamic_cast<const CStorageArray<sint32> *>(it->second);
+				if (refs && refs->Value.size() % 2 != 1)
+					problem = NLMISC::toString("the reference chunk of the content has %u values, which is no header and pairs of a slot and an object", (uint32)refs->Value.size());
+				for (size_t i = 2; refs && i < refs->Value.size() && problem.empty(); i += 2)
+				{
+					if (refs->Value[i - 1] < 0)
+						problem = NLMISC::toString("the reference chunk of the content names the reference slot %d", refs->Value[i - 1]);
+					else
+						referenceResolves(refs->Value[i], m_StorageObjectByIndex, object, false, "a reference", problem);
+				}
+			}
+			else if (it->first == 0x0960 && isNode)
+			{
+				// the parent of a node and its flags
+				const CStorageArray<uint32> *parent = dynamic_cast<const CStorageArray<uint32> *>(it->second);
+				hasParent = parent && parent->Value.size() == 2;
+				if (hasParent) referenceResolves((sint32)parent->Value[0], m_StorageObjectByIndex, object, true, "the parent of the node", problem);
+			}
+		}
+		if (problem.empty() && hasArray && hasMap) problem = "the content has its references twice, as an array and as pairs of a slot and an object";
+		if (problem.empty() && isNode && !hasParent) problem = "the content of the node has no parent (a chunk of two values: the parent and its flags)";
+		if (problem.empty() && isNode && !hasVersion) problem = "the content of the node has no version chunk";
+		if (problem.empty() && isNode && !hasName) problem = "the content of the node has no name";
+		if (!problem.empty())
+		{
+			why = problem;
+			delete object;
+			return nullptr;
+		}
+	}
+	// What is not verified for the version of the file, said once per scene
+	if (m_Scene->version() != Version9)
+	{
+		const std::string note = NLMISC::toString("the classes that make new objects are proven on files of the Scene version 0x%04x, and their files were opened in "
+		                                          "that version of the modelling program; this file is of the version 0x%04x, where an added object has not been "
+		                                          "opened in the program yet",
+		    (uint32)Version9, (uint32)m_Scene->version());
+		if (unverified) *unverified = note;
+		if (!m_AppendWarned)
+		{
+			m_AppendWarned = true;
+			nlwarning("An object is added to a scene whose result is not verified: %s", note.c_str());
+		}
 	}
 	// before the scene object, the last of the file
 	TStorageObjectIterator last = m_Chunks.end();

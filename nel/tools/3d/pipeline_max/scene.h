@@ -134,10 +134,18 @@ public:
 	/// The modelling program stores a new object before the objects that use it and numbers the file
 	/// again; this place is another order of the same objects (references to an object stored later are
 	/// common in the files it writes itself). Returns NULL with why, and nothing changed, when the scene
-	/// is of a version whose layouts are not known (CSceneClass::layoutVersionKnown) or of the later known
-	/// version (objects are added to files of version 0x200e only, the one their classes are proven on),
-	/// the class index is not of the directory, or the content does not read as chunks.
-	CSceneClass *appendObject(uint16 classIndex, const std::vector<uint8> &content, std::string &why);
+	/// is of a version whose layouts are not known (CSceneClass::layoutVersionKnown), the class index is
+	/// not of the directory, the content does not read as chunks, or a reference of the content (its
+	/// reference chunks; the parent of a node) names no object the scene holds after the call, or one
+	/// that cannot be referenced (a negative reference slot, references stored both ways, and a node
+	/// that is its own parent or has no parent, version or name among them: what the parse of the new
+	/// object would stop the process on).
+	/// The classes that make new objects are proven on files of version 0x200e, and what they write was
+	/// opened in that version of the modelling program. A file of the later known version, 0x2012, takes
+	/// new objects too; that such a file opens in its version of the program has not been verified, which
+	/// is logged once per scene and given in \a unverified when the caller asks for it (empty for a file
+	/// of version 0x200e).
+	CSceneClass *appendObject(uint16 classIndex, const std::vector<uint8> &content, std::string &why, std::string *unverified = NULL);
 
 	/// TODO: Evaluate the references tree to build new indexes.
 
@@ -162,6 +170,8 @@ private:
 
 	/// The version parse was called with: an object added later is parsed with the same
 	uint16 m_ParseVersion;
+	/// appendObject said what is not verified of this scene
+	bool m_AppendWarned;
 
 }; /* class CSceneClassContainer */
 
