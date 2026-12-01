@@ -30,6 +30,7 @@
 
 #include "hex_blob.h"
 
+#include <algorithm>
 #include <limits>
 #include <vector>
 
@@ -40,6 +41,51 @@ namespace NLGLTF {
 const char *const NodePropsMember = "nel_props";
 const char *const NodePropsConvertedMember = "nel_props_converted";
 const char *const NodePropsRawMember = "nel_props_raw";
+
+void ambiguousNodeReferences(const CJsonValue &nodes, std::vector<std::string> &messages, std::vector<NLSCENEPROPS::SNodeNameReference> *refs)
+{
+	messages.clear();
+	if (refs)
+		refs->clear();
+	std::vector<std::string> names, where;
+	std::vector<CGltfNodeProps> sources;
+	sources.reserve(nodes.size());
+	std::vector<sint> parentOf(nodes.size(), -1);
+	for (size_t i = 0; i < nodes.size(); ++i)
+	{
+		const CJsonValue *node = nodes.at(i);
+		const CJsonValue *extras = node ? node->get("extras") : NULL;
+		const std::string own = node ? node->getString("name", "") : std::string();
+		sources.push_back(CGltfNodeProps(extras));
+		names.push_back(extras ? extras->getString("nel_name", own) : own);
+		const CJsonValue *children = node ? node->get("children") : NULL;
+		for (size_t c = 0; children && children->isArray() && c < children->size(); ++c)
+		{
+			const sint64 child = children->at(c)->isNumber() ? children->at(c)->asInt() : -1;
+			if (child >= 0 && (size_t)child < parentOf.size())
+				parentOf[(size_t)child] = (sint)i;
+		}
+	}
+	// (the words of the .max reader, so that a file and its glTF say the same)
+	for (size_t i = 0; i < nodes.size(); ++i)
+		where.push_back(parentOf[i] < 0 ? std::string("at the top of the scene") : "under '" + names[(size_t)parentOf[i]] + "'");
+	std::vector<const NLSCENEPROPS::INodePropSource *> props;
+	for (size_t i = 0; i < sources.size(); ++i)
+		props.push_back(&sources[i]);
+	std::vector<NLSCENEPROPS::SNodeNameReference> all;
+	NLSCENEPROPS::nodeNameReferences(names, props, all);
+	for (size_t r = 0; r < all.size(); ++r)
+	{
+		if (all[r].Named.size() < 2)
+			continue;
+		// (a node that shares its own name with another says the same of the same name: once)
+		const std::string text = NLSCENEPROPS::ambiguousNodeReferenceText(names, where, all[r]);
+		if (std::find(messages.begin(), messages.end(), text) == messages.end())
+			messages.push_back(text);
+		if (refs)
+			refs->push_back(all[r]);
+	}
+}
 
 void writeRawNodeEntry(CJsonValue &nodeData, uint32 subId, const std::vector<uint8> &bytes)
 {

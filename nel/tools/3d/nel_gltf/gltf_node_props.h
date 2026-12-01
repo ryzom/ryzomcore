@@ -55,6 +55,13 @@ extern const char *const NodePropsMember;
 /// NodePropsMember says once that was edited.
 extern const char *const NodePropsConvertedMember;
 
+/// The references by name of the nodes of a glTF whose name several nodes have (NLSCENEPROPS::nodeNameReferences),
+/// each as its message (NLSCENEPROPS::ambiguousNodeReferenceText). A node is known by the name it has in the scene
+/// (nel_name of its NeL data, where the file writes it under another name), and told from another of that name by
+/// its parent, as a node of a .max file is. \a nodes: the array of the nodes of the file. \a refs, when given,
+/// receives the references, with the indices of the array.
+void ambiguousNodeReferences(const CJsonValue &nodes, std::vector<std::string> &messages, std::vector<NLSCENEPROPS::SNodeNameReference> *refs = NULL);
+
 /// The member that holds the entries of the node that are no value of a row of the table, as the .max file
 /// stores them: one member per entry, named by the number of the entry, with its bytes in hexadecimal. An entry no
 /// row has (a later row may read it), and an entry of a row whose text is no value of the row's type or has no

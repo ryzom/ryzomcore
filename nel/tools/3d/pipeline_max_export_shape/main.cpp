@@ -96,6 +96,7 @@
 #include "max_shape_build.h"
 #include "lm_scene_build.h"
 #include "../nel_gltf/shape_export_bytes.h"
+#include "../pipeline_max_export_common/node_props.h"
 #include "../nel_gltf/mesh_shape_build.h"
 
 #include "../pipeline_max/builtin/scene_impl.h"
@@ -174,6 +175,18 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 	MAXSHAPE::SSceneNodes nodes;
 	MAXSHAPE::collectSceneNodes(ssc, nodes);
 	const std::vector<INode *> &allNodes = nodes.AllNodes;
+	// A property that names a node by a name several nodes have: a mistake in the file, said once for the scene.
+	// The shape that follows such a reference is not built (MAXSHAPE::buildNodeShape).
+	if (!lmOnly)
+	{
+		std::vector<CNodeImpl *> impls;
+		for (size_t i = 0; i < allNodes.size(); ++i)
+			impls.push_back(dynamic_cast<CNodeImpl *>(allNodes[i]));
+		std::vector<std::string> mistakes;
+		NODEPROPS::ambiguousNodeReferences(impls, mistakes);
+		for (size_t i = 0; i < mistakes.size(); ++i)
+			fprintf(stderr, "%s\n", mistakes[i].c_str());
+	}
 	if (lmc)
 		MAXSHAPE::beginLightmapScene(nodes, *lmc);
 
@@ -231,12 +244,13 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 		if (lmc)
 			lmc->CurrentCoarse = haveCoarse;
 
-		const uint unreadBefore = stats.Build.SkipReasons["unread-material"];
+		const uint unreadBefore = stats.Build.SkipReasons["unread-material"] + stats.Build.SkipReasons["ambiguous-lod-name"];
 		NL3D::IShape *shape = MAXSHAPE::buildNodeShape(node, tmCache, nodes, buildOptions, stats.Build, ssc, lmc, lmOnly, nullptr);
 		if (!shape)
 		{
-			// a material of a LOD of the node is not read (the build said which): an error of the run, as above
-			if (stats.Build.SkipReasons["unread-material"] != unreadBefore && !lmOnly)
+			// a material of a LOD of the node is not read, or its LOD list names a name several nodes have (the build
+			// said which): an error of the run, as above
+			if (stats.Build.SkipReasons["unread-material"] + stats.Build.SkipReasons["ambiguous-lod-name"] != unreadBefore && !lmOnly)
 				ret = 1;
 			continue;
 		}

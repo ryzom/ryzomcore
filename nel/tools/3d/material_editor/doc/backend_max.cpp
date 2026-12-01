@@ -711,6 +711,8 @@ QString skipWords(const std::string &reason)
 		return "its water material does not make a water shape";
 	if (reason == "no-shape-builder")
 		return "no shape is built for a node of its kind";
+	if (reason == "ambiguous-lod-name")
+		return "its LOD list names a node by a name several nodes have";
 	return fromUtf8(reason);
 }
 
@@ -1133,6 +1135,21 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 				lodOf[slave->second] = std::make_pair(nodes.AllNodes[i], l + 1);
 			// (more than one node may list it: its slot is in the shape of each)
 			lodListers[slave->second].push_back(nodes.AllNodes[i]);
+		}
+	}
+
+	// A property that names a node by a name several nodes have: a mistake in the file, which the exports refuse to
+	// follow
+	{
+		std::vector<CNodeImpl *> impls;
+		for (size_t i = 0; i < nodes.AllNodes.size(); ++i)
+			impls.push_back(dynamic_cast<CNodeImpl *>(nodes.AllNodes[i]));
+		std::vector<std::string> mistakes;
+		NODEPROPS::ambiguousNodeReferences(impls, mistakes);
+		for (const std::string &mistake : mistakes)
+		{
+			const QString text = fromUtf8(mistake);
+			result.Messages.push_back(SProblem(SeverityError, ProblemLoad, text.startsWith("ASSET ERROR: ") ? text.mid(13) : text));
 		}
 	}
 

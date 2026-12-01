@@ -895,7 +895,14 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 	}
 	CMeshUtilsScene &scene = *imported;
 	for (size_t i = 0; i < scene.messages().size(); ++i)
-		result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad, fromUtf8(scene.messages()[i])));
+	{
+		// (a mistake in the file, which the exports refuse to follow)
+		const QString text = fromUtf8(scene.messages()[i]);
+		if (text.startsWith("ASSET ERROR: "))
+			result.Messages.push_back(SProblem(SeverityError, ProblemLoad, text.mid(13)));
+		else
+			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad, text));
+	}
 	m_Materials = scene.materials();
 	m_Lights = scene.lights();
 	// the editor writes into the material of the file a scene material is: the import's pairing gives it

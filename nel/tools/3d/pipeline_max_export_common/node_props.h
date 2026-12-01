@@ -42,6 +42,7 @@
 
 #include "../nel_scene_props/scene_props.h"
 #include "../pipeline_max/scene_class.h"
+#include "../pipeline_max/builtin/node_impl.h"
 
 namespace NODEPROPS {
 
@@ -59,6 +60,9 @@ public:
 	virtual bool stored(NLSCENEPROPS::TNodeProp prop, NLSCENEPROPS::CPropValue &value) const;
 	/// Whether the node has the entry of the property, whatever it holds.
 	bool hasEntry(NLSCENEPROPS::TNodeProp prop) const;
+	/// What tells the node from another of its name: where it is in the scene ("at the top of the scene", "under
+	/// 'tree'").
+	std::string whereInScene() const;
 	/// An entry of the NeL scripts on the node that stored() gives nothing of.
 	struct SUnreadEntry
 	{
@@ -124,6 +128,12 @@ private:
 
 	PIPELINE::MAX::CSceneClass *m_Node;
 };
+
+/// The references by name of the nodes of a scene whose name several nodes have (NLSCENEPROPS::nodeNameReferences),
+/// each as its message (NLSCENEPROPS::ambiguousNodeReferenceText), a message once. \a refs, when given, receives
+/// them, with the indices of \a nodes.
+void ambiguousNodeReferences(const std::vector<PIPELINE::MAX::BUILTIN::CNodeImpl *> &nodes, std::vector<std::string> &messages,
+    std::vector<NLSCENEPROPS::SNodeNameReference> *refs = NULL);
 
 /// The value of a property of a node as the export reads it (the stored one, else the default).
 bool nodePropBool(PIPELINE::MAX::CSceneClass *node, NLSCENEPROPS::TNodeProp prop);

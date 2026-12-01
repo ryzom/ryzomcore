@@ -192,6 +192,9 @@ struct SSceneNodes
 	std::vector<INode *> AllNodes;
 	/// Lowercased node name to node; of two nodes with the same lowercased name the later one.
 	std::map<std::string, INode *> NodesByName;
+	/// How many nodes have a lowercased name: a LOD list that names a name several have gives no shape (which of
+	/// them the modelling program takes is not in the file).
+	std::map<std::string, uint> NodesOfName;
 	/// Lowercased names that LOD parents name as their LOD slaves.
 	std::set<std::string> LodSlaveNames;
 };

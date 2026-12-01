@@ -65,6 +65,7 @@ int usage()
 {
 	fprintf(stderr, "usage: pipeline_max_node_props list <file.max> [<node name>]\n"
 	                "       pipeline_max_node_props keys\n"
+	                "       pipeline_max_node_props references <file.max>\n"
 	                "       pipeline_max_node_props set <file.max> <out.max> <node name> <key> <value>\n"
 	                "       pipeline_max_node_props erase <file.max> <out.max> <node name> <key>\n");
 	return 2;
@@ -190,9 +191,10 @@ int main(int argc, char **argv)
 		}
 		return 0;
 	}
-	if (command != "list" && command != "set" && command != "erase")
+	if (command != "list" && command != "set" && command != "erase" && command != "references")
 		return usage();
-	if ((command == "list" && (argc < 3 || argc > 4)) || (command == "set" && argc != 7) || (command == "erase" && argc != 6))
+	if ((command == "list" && (argc < 3 || argc > 4)) || (command == "set" && argc != 7) || (command == "erase" && argc != 6)
+	    || (command == "references" && argc != 3))
 		return usage();
 
 	const std::string source = argv[2];
@@ -215,6 +217,30 @@ int main(int argc, char **argv)
 		for (size_t i = 0; i < nodes.size(); ++i)
 			if (only.empty() || nameOf(*nodes[i]) == only)
 				listNode(*nodes[i]);
+		return 0;
+	}
+
+	if (command == "references")
+	{
+		// Every property that names another node of the scene by its name, one per line: the node, the key, the name
+		// and how many nodes of the scene have that name (any case: the modelling program's lookup ignores it). One
+		// is a reference a tool can follow; none names nothing; of several, which one the modelling program takes is
+		// in nothing the file stores.
+		std::vector<std::string> names;
+		std::vector<NODEPROPS::CMaxNodeProps> sources;
+		sources.reserve(nodes.size());
+		for (size_t i = 0; i < nodes.size(); ++i)
+		{
+			names.push_back(nameOf(*nodes[i]));
+			sources.push_back(NODEPROPS::CMaxNodeProps(nodes[i]));
+		}
+		std::vector<const INodePropSource *> props;
+		for (size_t i = 0; i < sources.size(); ++i)
+			props.push_back(&sources[i]);
+		std::vector<SNodeNameReference> refs;
+		nodeNameReferences(names, props, refs);
+		for (size_t r = 0; r < refs.size(); ++r)
+			printf("%s\t%s\t%s\t%u\n", names[refs[r].Node].c_str(), nodePropDesc(refs[r].Prop).Key, refs[r].Name.c_str(), (uint)refs[r].Named.size());
 		return 0;
 	}
 

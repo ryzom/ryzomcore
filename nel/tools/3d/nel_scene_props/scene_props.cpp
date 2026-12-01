@@ -29,6 +29,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <map>
 
 #include <nel/misc/common.h>
 #include <nel/misc/debug.h>
@@ -396,6 +397,63 @@ const char *rolloutName(TRollout rollout)
 void nodePropItems(TNodeProp prop, std::vector<std::string> &items)
 {
 	split(nodePropDesc(prop).Items, '|', items);
+}
+
+void nodeNameReferences(const std::vector<std::string> &names, const std::vector<const INodePropSource *> &props, std::vector<SNodeNameReference> &refs)
+{
+	refs.clear();
+	std::map<std::string, std::vector<size_t> > nodesOfName;
+	for (size_t i = 0; i < names.size(); ++i)
+		nodesOfName[NLMISC::toLowerAscii(names[i])].push_back(i);
+	static const TNodeProp pivots[] = { RadialNormal28, RadialNormal29, RadialNormal30, RadialNormal31 };
+	for (size_t i = 0; i < names.size() && i < props.size(); ++i)
+	{
+		if (!props[i])
+			continue;
+		std::vector<std::pair<TNodeProp, std::string> > named;
+		std::vector<std::string> lods;
+		nodePropStringList(*props[i], LodNames, lods);
+		for (size_t l = 0; l < lods.size(); ++l)
+			if (!lods[l].empty())
+				named.push_back(std::make_pair(LodNames, lods[l]));
+		for (size_t p = 0; p < sizeof(pivots) / sizeof(pivots[0]); ++p)
+		{
+			const std::string pivot = nodePropString(*props[i], pivots[p]);
+			if (!pivot.empty())
+				named.push_back(std::make_pair(pivots[p], pivot));
+		}
+		if (nodePropBool(*props[i], BoneScale) && !nodePropString(*props[i], BoneScaleNameExt).empty())
+			named.push_back(std::make_pair(BoneScaleNameExt, names[i] + nodePropString(*props[i], BoneScaleNameExt)));
+		for (size_t n = 0; n < named.size(); ++n)
+		{
+			SNodeNameReference ref;
+			ref.Node = i;
+			ref.Prop = named[n].first;
+			ref.Name = named[n].second;
+			std::map<std::string, std::vector<size_t> >::const_iterator it = nodesOfName.find(NLMISC::toLowerAscii(ref.Name));
+			if (it != nodesOfName.end())
+				ref.Named = it->second;
+			refs.push_back(ref);
+		}
+	}
+}
+
+std::string ambiguousNodeReferenceText(const std::vector<std::string> &names, const std::vector<std::string> &where, const SNodeNameReference &ref)
+{
+	const SNodePropDesc &d = nodePropDesc(ref.Prop);
+	std::string nodes;
+	for (size_t i = 0; i < ref.Named.size(); ++i)
+	{
+		if (i)
+			nodes += "; ";
+		nodes += "'" + (ref.Named[i] < names.size() ? names[ref.Named[i]] : std::string()) + "'";
+		if (ref.Named[i] < where.size() && !where[ref.Named[i]].empty())
+			nodes += " " + where[ref.Named[i]];
+	}
+	return NLMISC::toString("ASSET ERROR: the node '%s' names the node '%s' (%s: %s, %s), and %u nodes of the scene have that name (%s). Which of "
+	                        "them is meant is in nothing the file stores, and no export follows the reference: give each of these nodes a name "
+	                        "of its own",
+	    ref.Node < names.size() ? names[ref.Node].c_str() : "", ref.Name.c_str(), d.Group, d.Caption, d.Key, (uint)ref.Named.size(), nodes.c_str());
 }
 
 bool nodePropReadByShapeProcess(TNodeProp prop)

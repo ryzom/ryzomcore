@@ -357,6 +357,28 @@ CPropValue nodePropDefault(TNodeProp prop);
 
 class INodePropSource;
 
+/// A property of a node that names another node of the scene by its name: a name of a LOD list, the pivot of a
+/// radial normal group, the node a bone takes its scale from (the bone's own name with the extension).
+struct SNodeNameReference
+{
+	/// The node that names, by its index in the lists given.
+	size_t Node;
+	TNodeProp Prop;
+	/// The name it names.
+	std::string Name;
+	/// The nodes that have that name (any case, as the modelling program finds a node by its name), by their
+	/// indices. One: a reference a tool can follow. None: it names nothing. Several: a mistake in the file, as
+	/// which of them the modelling program takes is in nothing the file stores.
+	std::vector<size_t> Named;
+};
+/// Every such reference of the nodes of a scene. \a names: the name each node has in the scene. \a props: what
+/// each stores (NULL: a node that stores nothing).
+void nodeNameReferences(const std::vector<std::string> &names, const std::vector<const INodePropSource *> &props, std::vector<SNodeNameReference> &refs);
+/// The message of a reference whose name several nodes have, for the log of a tool and for an editor: it names
+/// the node, the property, the name and the nodes that have it. \a where: what tells each node of the scene from
+/// another of its name ("at the top of the scene", "under 'tree'").
+std::string ambiguousNodeReferenceText(const std::vector<std::string> &names, const std::vector<std::string> &where, const SNodeNameReference &ref);
+
 /// Whether the shape process reads the property of a node for its shape: what selects the node for a shape, and
 /// what its shape is made of. Its lightmap scene and the default animation of a node are outputs of their own
 /// (nodePropKeptOutputs). A change of another property changes no shape, in a .max file as in a glTF. A row added

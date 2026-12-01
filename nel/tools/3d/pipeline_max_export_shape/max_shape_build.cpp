@@ -640,6 +640,24 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 				        name.c_str(), slaveName.c_str());
 				continue;
 			}
+			// A name several nodes of the scene have names none of them: the modelling program gives one for such a
+			// name by a table of its own that nothing in the file records (asked of it: neither the first nor the last
+			// in the order of the file, and another after a load than before). No shape, as a guess of the node would
+			// be a shape of another mesh than the reference's.
+			{
+				std::map<std::string, uint>::const_iterator several = nodes.NodesOfName.find(NLMISC::toLowerAscii(slaveName));
+				if (several != nodes.NodesOfName.end() && several->second > 1)
+				{
+					if (!lmOnly)
+						fprintf(stderr, "ERROR: node '%s': its shape is not built: its LOD list names '%s', and %u nodes of the scene have that name "
+						                "(the ASSET ERROR of this node says which)\n",
+						    name.c_str(), slaveName.c_str(), several->second);
+					for (size_t s = 0; s < mlBuild.LodMeshes.size(); ++s)
+						delete mlBuild.LodMeshes[s].MeshGeom;
+					stats.skip("ambiguous-lod-name");
+					return nullptr;
+				}
+			}
 			INode *slave = it->second;
 			CNodeImpl *sn = dynamic_cast<CNodeImpl *>(slave);
 			// Slave may carry its own Physique (rare); detect BEFORE the mesh build so the
@@ -900,6 +918,7 @@ void collectSceneNodes(CSceneClassContainer *ssc, SSceneNodes &out)
 {
 	out.AllNodes.clear();
 	out.NodesByName.clear();
+	out.NodesOfName.clear();
 	out.LodSlaveNames.clear();
 	for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
 	{
@@ -907,6 +926,7 @@ void collectSceneNodes(CSceneClassContainer *ssc, SSceneNodes &out)
 		if (!node) continue;
 		out.AllNodes.push_back(node);
 		out.NodesByName[NLMISC::toLowerAscii(nodeName(*node))] = node;
+		++out.NodesOfName[NLMISC::toLowerAscii(nodeName(*node))];
 	}
 	for (uint i = 0; i < out.AllNodes.size(); ++i)
 	{

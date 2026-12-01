@@ -1277,6 +1277,66 @@ TEST_F(CUTMtledDocExportCorpus, aGltfSavedFromAMaxFileHasTheSameExportedAndEvery
 	m_Session.setOptions(SDocumentOptions());
 }
 
+TEST_F(CUTMtledDocExportCorpus, aNameSeveralNodesHaveIsAMistakeOfTheFileInBothStorages)
+{
+	// The trees of this ligo brick name the pivots of their radial normals by names two helpers have each: the
+	// .max file and the glTF saved from it say the same mistakes, as errors of the file.
+	const char *file = "landscape/ligo/jungle/max/zonematerial-jungle-18_village_b.max";
+	CDocument *doc = open(file);
+	if (!doc)
+		GTEST_SKIP() << file << " is not in the graphics checkout";
+	auto mistakesOf = [](const CDocument &d) {
+		std::set<std::string> texts;
+		for (const SProblem &p : d.messages())
+		{
+			if (p.Text.contains("nodes of the scene have that name"))
+			{
+				EXPECT_EQ((int)SeverityError, (int)p.Severity) << p.Text.toStdString();
+				EXPECT_FALSE(p.Text.startsWith("ASSET ERROR")) << p.Text.toStdString();
+				texts.insert(p.Text.toStdString());
+			}
+		}
+		return texts;
+	};
+	const std::set<std::string> ofMax = mistakesOf(*doc);
+	EXPECT_EQ(6u, ofMax.size());
+	ASSERT_FALSE(ofMax.empty());
+	EXPECT_NE(std::string::npos, ofMax.begin()->find("names the node 'Bigzo_imm_TreeDummy")) << *ofMax.begin();
+	EXPECT_NE(std::string::npos, ofMax.begin()->find("Radial Normals")) << *ofMax.begin();
+	SExportContent content;
+	QString error;
+	ASSERT_TRUE(exportContentOf(*doc, content, error));
+	CScratchProject project("doc_export_same_names");
+	const QString folder = QString::fromStdString(project.graphics()) + "/saved";
+	QDir().mkpath(folder);
+	CToolJob convert(folder, gltfConverterSteps(content));
+	convert.setSource(content.File, true);
+	convert.setKeepStaging(true);
+	ASSERT_TRUE(runJob(convert, 600000));
+	ASSERT_EQ(SStepResult::Written, convert.result().Steps[0].Status) << convert.result().Steps[0].Error.toStdString();
+	// the converter says them too, as errors of its log
+	uint said = 0;
+	for (const QString &e : convert.result().Steps[0].Errors)
+		said += e.contains("nodes of the scene have that name") ? 1 : 0;
+	EXPECT_EQ(6u, said);
+	const QString staged = convert.stagePath(0, "gltf");
+	const QString stem = QFileInfo(QString::fromUtf8(file)).completeBaseName().toLower();
+	std::string bytes;
+	ASSERT_TRUE(readFileBytes((staged + "/" + stem + ".gltf").toStdString(), bytes));
+	const QString target = folder + "/" + stem + ".gltf";
+	QStringList written;
+	ASSERT_TRUE(writeGltfCopyFiles(bytes, staged, target, std::function<bool(const QString &, QString &)>(), written, error)) << error.toStdString();
+	convert.discardStaging();
+	m_Session.close(doc);
+
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	CDocument *gltf = session.open(target, OpenBlocking);
+	ASSERT_TRUE(gltf && gltf->isLoaded()) << (gltf ? gltf->lastMessage().toStdString() : std::string());
+	EXPECT_EQ(ofMax, mistakesOf(*gltf));
+	session.close(gltf);
+}
+
 TEST_F(CUTMtledDocExportCorpus, aConverterGltfUnderAnotherNameExportsAsTheToolsWithItsLightmaps)
 {
 	// Save As glTF of a .max file: the converter's glTF, written under another name with its buffer named after it

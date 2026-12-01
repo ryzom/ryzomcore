@@ -227,7 +227,8 @@ struct SNodeTRS
 	NLMISC::CMatrix World;
 	std::string Name; // duplicate scene names get the skeleton walk's "_Second" suffix — glTF
 	                  // node names stay unique (assimp refuses duplicate bone names) and match
-	                  // nel_bones_names exactly
+	                  // nel_bones_names exactly; a third node of a name gets the suffix twice, and so on.
+	                  // The node keeps the name of the scene in nel_name.
 };
 
 static void computeNodeTRS(INode *node, const NLMISC::CMatrix &parentWorld,
@@ -237,7 +238,7 @@ static void computeNodeTRS(INode *node, const NLMISC::CMatrix &parentWorld,
 {
 	SNodeTRS t;
 	t.Name = nodeName(*node);
-	if (!nameSet.insert(t.Name).second)
+	while (!nameSet.insert(t.Name).second)
 		t.Name += "_Second";
 	CReferenceMaker *tmCtrl = node->getReference(0);
 	CSceneClass *bipedSys = bipedSystemOfCtrl(tmCtrl);
@@ -365,6 +366,17 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 		allNodes.push_back(node);
 		nodesByName[NLMISC::toLowerAscii(nodeName(*node))] = node;
 	}
+	// A property that names a node by a name several nodes have: a mistake in the file. The glTF carries the
+	// property as it is written, and no build follows the reference (MAXSHAPE::buildNodeShape, exportNelGltfScene)
+	{
+		std::vector<CNodeImpl *> impls;
+		for (size_t i = 0; i < allNodes.size(); ++i)
+			impls.push_back(dynamic_cast<CNodeImpl *>(allNodes[i]));
+		std::vector<std::string> mistakes;
+		NODEPROPS::ambiguousNodeReferences(impls, mistakes);
+		for (size_t i = 0; i < mistakes.size(); ++i)
+			fprintf(stderr, "%s\n", mistakes[i].c_str());
+	}
 
 	// LOD slave set + slave -> parent (first claimant wins; duplicates warn)
 	std::set<std::string> lodNames;
@@ -445,6 +457,11 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 		CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
 		std::string name = nodeName(node);
 		CJsonValue *extras = b.nodeExtras(nodeIdx[&node]);
+		// A node whose name another node has before it is written under another name (computeNodeTRS). What names a
+		// node in the properties (a LOD list) names it by the name of the scene: the node keeps that one too, and the
+		// build from the glTF counts the nodes of a name by it, as the build from the .max file does.
+		if (nodeTRS[&node].Name != name)
+			extras->setString("nel_name", name);
 
 		// The NeL properties the node stores, whatever the node is and whether the export writes anything of it: the
 		// file keeps the stored-or-default state of every node of the scene (gltf_node_props, by the property table)

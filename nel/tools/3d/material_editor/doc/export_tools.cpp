@@ -166,7 +166,7 @@ void classifyToolOutput(const QString &output, QStringList &errors, QStringList 
 			continue;
 		}
 		const QString upper = line.left(12).toUpper();
-		if (upper.startsWith("ERROR") || upper.startsWith("FATAL") || upper.startsWith("FAIL"))
+		if (upper.startsWith("ERROR") || upper.startsWith("FATAL") || upper.startsWith("FAIL") || upper.startsWith("ASSET ERROR"))
 			found[0] << line;
 		else if (upper.startsWith("WARNING") || upper.startsWith("WARN ") || upper.startsWith("WARN:") || upper.startsWith("SKIP"))
 			found[1] << line;

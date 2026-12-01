@@ -39,6 +39,7 @@
 #include <nel/pipeline/tool_logger.h>
 
 #include "../nel_gltf/gltf_json_patch.h"
+#include "../nel_gltf/gltf_node_props.h"
 #include "../nel_gltf/gltf_material.h"
 #include "../nel_gltf/json_value.h"
 #include "../nel_gltf/nel_sidecar_name.h"
@@ -267,6 +268,15 @@ bool readModelExtrasBytes(const std::string &bytes, const std::string &path, CMo
 	{
 		tellSidecarProblem(logger, sourceFilePath, true, toString("The model '%s' has a \"nodes\" member that is not an array: repair it", path.c_str()), messages);
 		return false;
+	}
+	// A property of a node (the NeL properties a converter's file carries) that names a node by a name several
+	// nodes have: a mistake in the file, told as the builds tell it
+	if (nodes)
+	{
+		std::vector<std::string> mistakes;
+		NLGLTF::ambiguousNodeReferences(*nodes, mistakes);
+		for (size_t i = 0; i < mistakes.size(); ++i)
+			tellSidecarProblem(logger, sourceFilePath, false, mistakes[i], messages);
 	}
 	extras.Nodes.resize(nodes ? nodes->size() : 0);
 	std::set<std::string> notRead;

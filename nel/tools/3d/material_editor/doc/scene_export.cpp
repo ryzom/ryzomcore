@@ -868,7 +868,19 @@ QString exportResultText(const QString &source, const SExportPlan &plan, const S
 			else
 				head += r.Files.isEmpty() ? QString("its files were replaced by a later step.") : count(r.Files.size(), "file.", "files.");
 			if (!r.Errors.isEmpty())
-				head += QString(" The tool reported %1 (below): what they name is not written.").arg(count(r.Errors.size(), "error", "errors"));
+			{
+				// (an ASSET ERROR line is a mistake in the scene that the tool tells: what it does about it is in
+				// the line, and it may leave nothing out)
+				int inScene = 0;
+				for (const QString &e : r.Errors)
+					inScene += e.startsWith("ASSET ERROR") ? 1 : 0;
+				const int other = r.Errors.size() - inScene;
+				if (other)
+					head += QString(" The tool reported %1 (below): what they name is not written.").arg(count(other, "error", "errors"));
+				if (inScene)
+					head += QString(" The tool found %1 in the scene (below): each says what is wrong and what the export does about it.")
+					            .arg(count(inScene, "mistake", "mistakes"));
+			}
 			if (!r.NotMoved.isEmpty() || !r.Errors.isEmpty())
 				headSeverity = SeverityError;
 			break;

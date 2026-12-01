@@ -552,6 +552,60 @@ TEST(NelSceneProps, ARowAProcessReadsHasThatProcessInItsKeptOutputs)
 	std::cout << checked << " rows held against the sources of the processes" << std::endl;
 }
 
+TEST(NelSceneProps, APropertyThatNamesANodeIsFoundWithTheNodesOfThatName)
+{
+	// tree: a LOD list of three names (one node, no node, two nodes of any case); leaf: a pivot of a radial normal
+	// group that two nodes have; bone: its scale from the node of its name with the extension; other: nothing
+	const char *const sceneNames[] = { "tree", "tree_lod1", "Dup", "dup", "leaf", "Bip01 Head", "Bip01 HeadScale", "other" };
+	std::vector<std::string> names(sceneNames, sceneNames + sizeof(sceneNames) / sizeof(sceneNames[0]));
+	std::vector<CTestSource> sources(names.size());
+	std::vector<std::string> lods;
+	lods.push_back("tree_lod1");
+	lods.push_back("tree_lod2");
+	lods.push_back("DUP");
+	sources[0].Values[LodNames] = CPropValue::fromStringList(lods);
+	sources[4].Values[RadialNormal29] = CPropValue::fromString("dup");
+	sources[5].Values[BoneScale] = CPropValue::fromBool(true);
+	sources[5].Values[BoneScaleNameExt] = CPropValue::fromString("Scale");
+	// (an extension without the switch names nothing)
+	sources[7].Values[BoneScaleNameExt] = CPropValue::fromString("Scale");
+	std::vector<const INodePropSource *> props;
+	for (size_t i = 0; i < sources.size(); ++i)
+		props.push_back(&sources[i]);
+	props[1] = NULL;
+	std::vector<SNodeNameReference> refs;
+	nodeNameReferences(names, props, refs);
+	ASSERT_EQ(refs.size(), 5u);
+	EXPECT_EQ(refs[0].Node, 0u);
+	EXPECT_EQ(refs[0].Prop, LodNames);
+	EXPECT_EQ(refs[0].Name, "tree_lod1");
+	ASSERT_EQ(refs[0].Named.size(), 1u);
+	EXPECT_EQ(refs[0].Named[0], 1u);
+	EXPECT_EQ(refs[1].Name, "tree_lod2");
+	EXPECT_TRUE(refs[1].Named.empty());
+	EXPECT_EQ(refs[2].Name, "DUP");
+	ASSERT_EQ(refs[2].Named.size(), 2u);
+	EXPECT_EQ(refs[2].Named[0], 2u);
+	EXPECT_EQ(refs[2].Named[1], 3u);
+	EXPECT_EQ(refs[3].Node, 4u);
+	EXPECT_EQ(refs[3].Prop, RadialNormal29);
+	EXPECT_EQ(refs[3].Named.size(), 2u);
+	EXPECT_EQ(refs[4].Node, 5u);
+	EXPECT_EQ(refs[4].Prop, BoneScaleNameExt);
+	EXPECT_EQ(refs[4].Name, "Bip01 HeadScale");
+	ASSERT_EQ(refs[4].Named.size(), 1u);
+	EXPECT_EQ(refs[4].Named[0], 6u);
+	// the message of a name several nodes have: the node, the property, the name, and each node of the name with
+	// what tells it from the others
+	std::vector<std::string> where(names.size());
+	where[2] = "at the top of the scene";
+	where[3] = "under 'tree'";
+	EXPECT_EQ(ambiguousNodeReferenceText(names, where, refs[2]),
+	    "ASSET ERROR: the node 'tree' names the node 'DUP' (LOD: LOD meshes (from near to far), lod.names), and 2 nodes of the scene have that "
+	    "name ('Dup' at the top of the scene; 'dup' under 'tree'). Which of them is meant is in nothing the file stores, and no export follows "
+	    "the reference: give each of these nodes a name of its own");
+}
+
 TEST(NelSceneProps, ANodeIsReadWithTheDefaultsOfTheExport)
 {
 	CTestSource node;

@@ -90,6 +90,16 @@ bool CMaxNodeProps::entryInt(uint32 subId, sint32 &value) const
 	return entryText(subId, text) && STORAGE::CAppData::scriptTextToInt(text, value);
 }
 
+std::string CMaxNodeProps::whereInScene() const
+{
+	BUILTIN::CNodeImpl *node = dynamic_cast<BUILTIN::CNodeImpl *>(m_Node);
+	BUILTIN::CNodeImpl *parent = node ? dynamic_cast<BUILTIN::CNodeImpl *>(node->parent()) : NULL;
+	// (the root of the scene is a node of another class)
+	if (!parent)
+		return "at the top of the scene";
+	return "under '" + ucstring(parent->userName()).toUtf8() + "'";
+}
+
 void CMaxNodeProps::unreadEntries(std::vector<SUnreadEntry> &entries) const
 {
 	entries.clear();
@@ -375,6 +385,39 @@ bool CMaxNodeProps::restoreEntries(const std::vector<SStoredEntry> &entries, std
 		if (!anim->appData()->setScriptBytes(e.SubId, e.Bytes, e.Position, why)) return false;
 	}
 	return true;
+}
+
+void ambiguousNodeReferences(const std::vector<PIPELINE::MAX::BUILTIN::CNodeImpl *> &nodes, std::vector<std::string> &messages,
+    std::vector<NLSCENEPROPS::SNodeNameReference> *refs)
+{
+	messages.clear();
+	if (refs)
+		refs->clear();
+	std::vector<std::string> names, where;
+	std::vector<CMaxNodeProps> sources;
+	sources.reserve(nodes.size());
+	for (size_t i = 0; i < nodes.size(); ++i)
+	{
+		sources.push_back(CMaxNodeProps(nodes[i]));
+		names.push_back(nodes[i] ? ucstring(nodes[i]->userName()).toUtf8() : std::string());
+		where.push_back(sources.back().whereInScene());
+	}
+	std::vector<const NLSCENEPROPS::INodePropSource *> props;
+	for (size_t i = 0; i < sources.size(); ++i)
+		props.push_back(&sources[i]);
+	std::vector<NLSCENEPROPS::SNodeNameReference> all;
+	NLSCENEPROPS::nodeNameReferences(names, props, all);
+	for (size_t r = 0; r < all.size(); ++r)
+	{
+		if (all[r].Named.size() < 2)
+			continue;
+		// (a node that shares its own name with another says the same of the same name: once)
+		const std::string text = NLSCENEPROPS::ambiguousNodeReferenceText(names, where, all[r]);
+		if (std::find(messages.begin(), messages.end(), text) == messages.end())
+			messages.push_back(text);
+		if (refs)
+			refs->push_back(all[r]);
+	}
 }
 
 bool nodePropBool(CSceneClass *node, TNodeProp prop)

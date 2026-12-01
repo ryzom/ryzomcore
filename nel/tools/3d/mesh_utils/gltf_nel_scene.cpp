@@ -849,6 +849,15 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 	const CJsonValue *nodes = doc.Json.get("nodes");
 	const CJsonValue *meshes = doc.Json.get("meshes");
 	int ret = EXIT_SUCCESS;
+	// A property that names a node by a name several nodes have: a mistake in the file, said once for the scene,
+	// as the export of the .max file says it. The shape that follows such a reference is not built (below).
+	if (nodes && nodes->isArray())
+	{
+		std::vector<std::string> mistakes;
+		NLGLTF::ambiguousNodeReferences(*nodes, mistakes);
+		for (size_t i = 0; i < mistakes.size(); ++i)
+			fprintf(stderr, "%s\n", mistakes[i].c_str());
+	}
 	// The layout of the NeL data (the converter writes it into the asset; a file without it is of the first)
 	int layout = 1;
 	{
@@ -1225,11 +1234,19 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 		}
 	}
 
-	// Case-insensitive node lookup for multilod slave resolution (last name wins — the same
-	// std::map assignment discipline as the exporters' nodesByName)
+	// Case-insensitive node lookup for multilod slave resolution, by the name the node has in the scene (nel_name
+	// where the file writes the node under another name). A LOD list that names a name several nodes have gives no
+	// shape, as in the build from the .max file (MAXSHAPE::buildNodeShape): which of them is meant is in neither file
 	std::map<std::string, size_t> nodesByLowerName;
+	std::map<std::string, uint> nodesOfLowerName;
 	for (size_t ni = 0; nodes && ni < nodes->size(); ++ni)
-		nodesByLowerName[NLMISC::toLowerAscii(nodes->at(ni)->getString("name", ""))] = ni;
+	{
+		const CJsonValue *nodeExtras = nodes->at(ni)->get("extras");
+		const std::string own = nodes->at(ni)->getString("name", "");
+		const std::string lower = NLMISC::toLowerAscii(nodeExtras ? nodeExtras->getString("nel_name", own) : own);
+		nodesByLowerName[lower] = ni;
+		++nodesOfLowerName[lower];
+	}
 
 	for (size_t ni = 0; nodes && ni < nodes->size(); ++ni)
 	{
@@ -1355,6 +1372,7 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 			std::vector<std::pair<const CJsonValue *, const CJsonValue *> > slots;
 			std::string stagedSlot;
 			std::string changedSlot;
+			std::string ambiguousSlot;
 			{
 				const CJsonValue *jmesh = node->get("mesh");
 				const CJsonValue *mesh = (jmesh && jmesh->isNumber() && meshes) ? meshes->at((size_t)jmesh->asInt()) : NULL;
@@ -1375,6 +1393,12 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 				if (slaveName.empty())
 					continue;
 				std::map<std::string, size_t>::const_iterator it = nodesByLowerName.find(NLMISC::toLowerAscii(slaveName));
+				if (it != nodesByLowerName.end() && nodesOfLowerName[NLMISC::toLowerAscii(slaveName)] > 1)
+				{
+					ambiguousSlot = NLMISC::toString("its LOD list names '%s', and %u nodes of the scene have that name", slaveName.c_str(),
+					    nodesOfLowerName[NLMISC::toLowerAscii(slaveName)]);
+					break;
+				}
 				if (it == nodesByLowerName.end())
 				{
 					fprintf(stderr, "WARNING: multilod '%s': slave LOD '%s' not found\n",
@@ -1405,6 +1429,14 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 				                "from the node yet (what it gave is in the data of the conversion): set it in the .max file and convert it again\n",
 				    settings.SourceFilePath.c_str(), printableName(name).c_str(), changedSlot.c_str());
 				stats.skip("property-changed");
+				ret = EXIT_FAILURE;
+				continue;
+			}
+			if (!ambiguousSlot.empty())
+			{
+				fprintf(stderr, "ERROR: node '%s': its shape is not built: %s (the ASSET ERROR of this node says which)\n",
+				    printableName(name).c_str(), ambiguousSlot.c_str());
+				stats.skip("ambiguous-lod-name");
 				ret = EXIT_FAILURE;
 				continue;
 			}
