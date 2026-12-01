@@ -140,9 +140,9 @@ CJsonValue lightmapPreviewJson(CEditorCtrl &ctrl, CJsonValue &lightmaps)
 	}
 	const SLightmapStatus &status = preview->status();
 	lightmaps.set("state", lightmapStateName(status.State));
-	lightmaps.set("text", toJson(status.Text));
+	lightmaps.set("text", windowJson(ctrl, status.Text));
 	if (!status.Reason.isEmpty())
-		lightmaps.set("reason", toJson(status.Reason));
+		lightmaps.set("reason", windowJson(ctrl, status.Reason));
 	lightmaps.set("receivers_done", (uint32)status.Done);
 	lightmaps.set("receivers_total", (uint32)status.Total);
 	lightmaps.set("fraction", rounded(status.Fraction));
@@ -156,11 +156,11 @@ CJsonValue lightmapPreviewJson(CEditorCtrl &ctrl, CJsonValue &lightmaps)
 		lightmaps.set("done_seconds", QString::number(status.DoneSeconds, 'f', 3).toDouble());
 	const char *modes[] = { "unknown", "separate", "shared", "none" };
 	lightmaps.set("scene_lights", modes[(int)preview->sceneMode()]);
-	lightmaps.set("layer_rule", toJson(preview->layerRule()));
+	lightmaps.set("layer_rule", windowJson(ctrl, preview->layerRule()));
 	lightmaps.set("lightmaps_per_material", (uint32)ctrl.window()->viewport()->core().lightmapsPerMaterial());
 	lightmaps.set("threads", (uint32)preview->threadCount());
 	if (!preview->limits().isEmpty())
-		lightmaps.set("limits", toJson(preview->limits()));
+		lightmaps.set("limits", windowJson(ctrl, preview->limits()));
 	CJsonValue layers = CJsonValue::array();
 	for (const SLightmapLayerState &layer : preview->layers())
 	{
@@ -193,7 +193,7 @@ CJsonValue lightmapPreviewJson(CEditorCtrl &ctrl, CJsonValue &lightmaps)
 	{
 		shown += receiver.Shown ? 1 : 0;
 		if (!receiver.Reason.isEmpty() && unlit.size() < 64)
-			unlit.push(CJsonValue::object().set("node", toJson(receiver.Node)).set("status", toJson(receiver.Status)).set("reason", toJson(receiver.Reason)));
+			unlit.push(CJsonValue::object().set("node", toJson(receiver.Node)).set("status", toJson(receiver.Status)).set("reason", windowJson(ctrl, receiver.Reason)));
 	}
 	lightmaps.set("receivers_shown", shown);
 	lightmaps.set("receiver_notes", unlit);
@@ -301,7 +301,7 @@ CJsonValue lightingJson(CEditorCtrl &ctrl)
 			if (!use.Layer.empty())
 				u.set("layer", use.Layer);
 			if (!use.Tip.isEmpty())
-				u.set("tip", toJson(use.Tip));
+				u.set("tip", windowJson(ctrl, use.Tip));
 			l.set("lightmap_use", u);
 		}
 		lights.push(l);
@@ -316,8 +316,8 @@ CJsonValue lightingJson(CEditorCtrl &ctrl)
 	lightmapPreviewJson(ctrl, lightmaps);
 	r.set("lightmaps", lightmaps);
 	r.set("lights", lights);
-	r.set("file_message", toJson(controller->fileMessage()));
-	r.set("file_limits", toJson(controller->fileLimits()));
+	r.set("file_message", windowJson(ctrl, controller->fileMessage()));
+	r.set("file_limits", windowJson(ctrl, controller->fileLimits()));
 	CJsonValue engine = CJsonValue::object();
 	engine.set("frame_drawn", reportUsable);
 	if (reportUsable)
@@ -342,7 +342,7 @@ bool requireView(CEditorCtrl &ctrl, CCtrlCall &call)
 	CViewportWidget *view = viewport(ctrl);
 	if (!view->isReady())
 	{
-		call.fail(toUtf8(view->problem().isEmpty() ? QString("the 3D view has no driver yet: wait for the state ready (app.info says why not)") : view->problem()));
+		failCall(ctrl, call, view->problem().isEmpty() ? QString("the 3D view has no driver yet: wait for the state ready (app.info says why not)") : view->problem());
 		return false;
 	}
 	if (!view->isVisible())
@@ -394,7 +394,7 @@ void methodScreenshot(CEditorCtrl &ctrl, CCtrlCall &call)
 	const QImage frame = sized ? view->grabFrameAt(QSize((int)argInt(call, "width", 0), (int)argInt(call, "height", 0)), &error) : view->grabFrame(&error);
 	if (frame.isNull())
 	{
-		call.fail(toUtf8(error));
+		failCall(ctrl, call, error);
 		return;
 	}
 	CJsonValue r = CJsonValue::object();
@@ -448,7 +448,7 @@ void methodFrame(CEditorCtrl &ctrl, CCtrlCall &call)
 		QString error;
 		if (!ctrl.controller() || !ctrl.controller()->frameSelection(&error))
 		{
-			call.fail(toUtf8(error.isEmpty() ? QString("the window has no session yet: wait for the state ready") : error));
+			failCall(ctrl, call, error.isEmpty() ? QString("the window has no session yet: wait for the state ready") : error);
 			return;
 		}
 	}
@@ -613,16 +613,16 @@ CJsonValue panoplyJson(CEditorCtrl &ctrl)
 	const CPanoplyView *panoply = controller->panoply();
 	r.set("available", panoply->available());
 	if (!panoply->available())
-		r.set("reason", toJson(panoply->unavailableReason()));
+		r.set("reason", windowJson(ctrl, panoply->unavailableReason()));
 	r.set("enabled", panoply->enabled());
-	r.set("variant", toJson(panoply->variantText()));
+	r.set("variant", windowJson(ctrl, panoply->variantText()));
 	CJsonValue colorSlots = CJsonValue::array();
 	for (const CPanoplyView::SSlot &slot : panoply->colorSlots())
 	{
 		CJsonValue colors = CJsonValue::array();
 		for (const std::string &color : slot.Colors)
 			colors.push(CJsonValue(color));
-		colorSlots.push(CJsonValue::object().set("mask", CJsonValue(slot.Mask)).set("title", toJson(slot.Title)).set("colors", colors).set("chosen", CJsonValue(slot.Chosen)));
+		colorSlots.push(CJsonValue::object().set("mask", CJsonValue(slot.Mask)).set("title", windowJson(ctrl, slot.Title)).set("colors", colors).set("chosen", CJsonValue(slot.Chosen)));
 	}
 	r.set("slots", colorSlots);
 	// the colors as chosen and kept by the settings, masks the scene does not have included
@@ -633,29 +633,29 @@ CJsonValue panoplyJson(CEditorCtrl &ctrl)
 	// the panoply settings whose folders cannot be told
 	CJsonValue unknown = CJsonValue::array();
 	for (const QString &line : panoply->unknownSettings())
-		unknown.push(toJson(line));
+		unknown.push(windowJson(ctrl, line));
 	r.set("unknown_settings", unknown);
 	r.set("calculating", (sint32)panoply->calculating());
 	r.set("failed", (sint32)panoply->failed());
 	r.set("cache_bytes", (sint64)panoply->cacheBytes());
 	r.set("cache_limit_bytes", (sint64)CPanoplyView::CacheBytes);
-	r.set("text", toJson(panoply->stateText()));
+	r.set("text", windowJson(ctrl, panoply->stateText()));
 	CJsonValue textures = CJsonValue::array();
 	static const char *s_States[] = { "source", "calculating", "shown", "failed" };
 	for (const CPanoplyView::STexture &texture : panoply->textures())
 	{
 		CJsonValue t = CJsonValue::object();
-		t.set("file", toJson(relativeToGraphics(ctrl, texture.File)));
+		t.set("file", windowJson(ctrl, relativeToGraphics(ctrl, texture.File)));
 		if (!texture.Panoply.isEmpty())
-			t.set("panoply", toJson(texture.Panoply));
-		t.set("masks", toJson(texture.Masks));
+			t.set("panoply", windowJson(ctrl, texture.Panoply));
+		t.set("masks", windowJson(ctrl, texture.Masks));
 		if (!texture.Variant.isEmpty())
-			t.set("variant_file", toJson(texture.Variant));
+			t.set("variant_file", windowJson(ctrl, texture.Variant));
 		t.set("state", s_States[texture.State]);
 		if (!texture.Reason.isEmpty())
-			t.set("reason", toJson(texture.Reason));
+			t.set("reason", windowJson(ctrl, texture.Reason));
 		if (!texture.Note.isEmpty())
-			t.set("note", toJson(texture.Note));
+			t.set("note", windowJson(ctrl, texture.Note));
 		textures.push(t);
 	}
 	r.set("textures", textures);
@@ -699,7 +699,7 @@ CJsonValue stateJson(CEditorCtrl &ctrl)
 				CJsonValue landscape = CJsonValue::object();
 				landscape.set("tile_bank", model->zoneBank() != nullptr);
 				if (!model->zoneBankProblem().isEmpty())
-					landscape.set("problem", toJson(model->zoneBankProblem()));
+					landscape.set("problem", windowJson(ctrl, model->zoneBankProblem()));
 				CJsonValue zones = CJsonValue::array();
 				for (size_t z = 0; z < model->zones().size(); ++z)
 				{
@@ -721,8 +721,8 @@ CJsonValue stateJson(CEditorCtrl &ctrl)
 				lighting.set("zones_total", (uint32)lit.Total);
 				lighting.set("casters", (uint32)lit.Casters);
 				lighting.set("seconds", lit.Seconds);
-				lighting.set("failures", toJson(lit.Failures));
-				lighting.set("text", toJson(lit.Text));
+				lighting.set("failures", windowJson(ctrl, lit.Failures));
+				lighting.set("text", windowJson(ctrl, lit.Text));
 				landscape.set("lighting", lighting);
 				r.set("landscape", landscape);
 			}
@@ -1030,7 +1030,7 @@ void methodLighting(CEditorCtrl &ctrl, CCtrlCall &call)
 		QString refused;
 		if (!preview->setLayer(layerIds[i], layerEnabled[i] >= 0 ? &on : nullptr, layerColours[i].first ? &layerColours[i].second : nullptr, refused))
 		{
-			call.fail(toUtf8(refused));
+			failCall(ctrl, call, refused);
 			return;
 		}
 	}
@@ -1089,7 +1089,7 @@ void methodPanoply(CEditorCtrl &ctrl, CCtrlCall &call)
 	const bool on = enabled.isBool() ? enabled.getBool() : (colors.isObject() && !chosen.empty() ? true : panoply->enabled());
 	if (on && !panoply->available() && (enabled.isBool() || !chosen.empty()))
 	{
-		call.fail(toUtf8(panoply->unavailableReason()));
+		failCall(ctrl, call, panoply->unavailableReason());
 		return;
 	}
 	// the Panoply drop-down of the toolbar: kept by the settings as there
@@ -1112,7 +1112,7 @@ void methodAnimation(CEditorCtrl &ctrl, CCtrlCall &call)
 	{
 		if (playing.getBool() && !play->isEnabled())
 		{
-			call.fail(toUtf8(play->toolTip()));
+			failCall(ctrl, call, play->toolTip());
 			return;
 		}
 		// View > Play Animation

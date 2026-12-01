@@ -198,7 +198,7 @@ int runZoneLightChild(const QString &request)
 		const QString folder = QFileInfo(request).absolutePath();
 		for (size_t z = 0; z < ids.size(); ++z)
 		{
-			const QString base = QString("%1/zone%2").arg(folder).arg(z);
+			const QString base = QString("%1/zone%2").arg(folder, QString::number(z));
 			try
 			{
 				NL3D::CZone output;
@@ -237,7 +237,7 @@ void evictZoneLightCache()
 	const QString root = NLMTLDOC::userFolder(&error);
 	if (root.isEmpty())
 		return;
-	const QDateTime limit = QDateTime::currentDateTime().addDays(-1);
+	const QDateTime limit = QDateTime::currentDateTime().addDays(-NLMTLDOC::CacheFolderDays);
 	QDir cache(root + "/cache/zone_light");
 	for (const QFileInfo &folder : cache.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))
 	{
@@ -350,7 +350,7 @@ void CZoneLightPreview::start()
 		emit finished(m_Status.State);
 		return;
 	}
-	m_Folder = QString("%1/cache/zone_light/%2-%3").arg(root).arg(QCoreApplication::applicationPid()).arg(++m_Generation);
+	m_Folder = QString("%1/cache/zone_light/%2-%3").arg(root, QString::number(QCoreApplication::applicationPid()), QString::number(++m_Generation));
 	QDir().mkpath(m_Folder);
 	const std::vector<SPreviewCaster> casters = m_UseCasters ? m_Document->zoneCasters() : std::vector<SPreviewCaster>();
 	try
@@ -417,7 +417,8 @@ void CZoneLightPreview::start()
 		// a program that does not start gives no end of its own
 		if (error != QProcess::FailedToStart || !m_Process)
 			return;
-		m_Status.Failures << QString("The landscape lighting cannot start '%1': %2").arg(QDir::toNativeSeparators(m_Executable), m_Process->errorString());
+		// the program is the editor itself: said without its place on disk
+		m_Status.Failures << QString("The landscape lighting could not start: %1").arg(m_Process->errorString());
 		takeEnd();
 	});
 	m_Process->start();
@@ -434,7 +435,7 @@ void CZoneLightPreview::poll()
 	const std::vector<SPreviewZone> zones = m_Document->previewZones();
 	while (m_Next < m_Status.Total)
 	{
-		const QString base = QString("%1/zone%2").arg(m_Folder).arg(m_Next);
+		const QString base = QString("%1/zone%2").arg(m_Folder, QString::number(m_Next));
 		if (QFileInfo(base + ".zone").isFile())
 		{
 			NL3D::CZone zone;
@@ -555,7 +556,7 @@ void CZoneLightPreview::setText()
 {
 	// what the tools have and this scene alone does not, and what the lighting takes from the editor instead
 	const QString alone = QString("This scene alone, lit by %1, without neighbour zones, continent placement or the scene's point lights, the sky at "
-	                              "the default intensity (0.25; the builds use 0.20), the meshes as the scene was opened.")
+	                              "the default intensity (0.25; the builds use 0.20); material edits made since the scene was opened do not change the shadows.")
 	                          .arg(m_SunName.isEmpty() ? QString("the Scene Sun") : m_SunName);
 	QString missing;
 	if (!m_Status.MissingTextures.isEmpty())

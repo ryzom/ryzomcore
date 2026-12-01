@@ -186,6 +186,32 @@ bool graphicsPath(CEditorCtrl &ctrl, const QString &given, QString &absolute, QS
 /// The path of a file relative to the graphics folder, or the path itself outside it.
 QString relativeToGraphics(CEditorCtrl &ctrl, const QString &path);
 
+/// A place on disk that the texts for an untrusted caller name instead of giving: its path and its name ("<the export
+/// folder>").
+struct SNamedPlace
+{
+	QString Path;
+	QString Name;
+};
+/// text without the places on disk outside the graphics folder: every absolute path in it (a drive, a share or a root;
+/// quoted, or up to the end of its last part) that lies in graphics stays as it is; one in a named place becomes the name
+/// of the place and the rest of the path below it (the longest place first); any other becomes "<a path outside the
+/// graphics folder>". Separators either way, the letter case as the system compares paths.
+QString withoutOutsidePaths(const QString &text, const QString &graphics, const std::vector<SNamedPlace> &places);
+/// The places the endpoint names: the folder of the window's last export, the folder of the editor (its tools), the
+/// per-user folder (settings, log, caches), the temporary folder, the home folder, the project in use.
+std::vector<SNamedPlace> namedPlaces(CEditorCtrl &ctrl);
+/// A text of the window for the caller: as it is for a trusted endpoint, withoutOutsidePaths for another one (README.md,
+/// Trust). Every text of the window an answer or an event gives goes through it: the status line and its error, the
+/// results, notes, messages and refusals of the commands, the texts of the view's calculations, the words of a dialog and
+/// the texts and tooltips of the widgets.
+QString windowText(CEditorCtrl &ctrl, const QString &text);
+NLMISC::CJsonValue windowJson(CEditorCtrl &ctrl, const QString &text);
+NLMISC::CJsonValue windowJson(CEditorCtrl &ctrl, const QStringList &texts);
+/// Fails the call with a message, which goes through windowText (a refusal often says what a command of the window said),
+/// and what is known about it.
+void failCall(CEditorCtrl &ctrl, NLMISC::CCtrlCall &call, const QString &message, const NLMISC::CJsonValue &details = NLMISC::CJsonValue());
+
 /// The open scene: the call's "path" (relative to the graphics folder or absolute) must name it when given;
 /// null after failing the call with the reason.
 IEditorDocument *callDocument(CEditorCtrl &ctrl, NLMISC::CCtrlCall &call);
@@ -218,8 +244,9 @@ CSchema materialArgs(CSchema schema = CSchema());
 /// The scene as app.state and doc.open give it: its path, state (loading with its stage, open, failed with
 /// the reason), kind, unsaved edits, why it is read-only; null without one
 NLMISC::CJsonValue sceneJson(CEditorCtrl &ctrl);
-/// Messages of a document or a material: severity, text, remedy, the key and the file they are about
-NLMISC::CJsonValue messagesJson(const std::vector<NLMTLDOC::SProblem> &messages);
+/// Messages of a document or a material: severity, text, remedy, the key and the file they are about (texts of the
+/// window: windowText)
+NLMISC::CJsonValue messagesJson(CEditorCtrl &ctrl, const std::vector<NLMTLDOC::SProblem> &messages);
 
 // ---------------------------------------------------------------------------------------------
 // The method groups

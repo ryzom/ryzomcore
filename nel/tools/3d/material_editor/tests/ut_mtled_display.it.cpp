@@ -31,6 +31,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QImage>
+#include <QLabel>
 #include <QSettings>
 #include <QToolButton>
 #include <QUndoStack>
@@ -705,6 +706,49 @@ TEST(CUTMtledDisplay, theViewsProblemsReachTheStatusBar)
 	EXPECT_EQ(window.errorText(), outline);
 }
 
+/// The view's problem said once, then the load summary of a new scene and the notes of the Save As that made it: none
+/// replaces another; Dismiss steps back through them, the newest first, and the window shows how many wait.
+TEST(CUTMtledDisplay, anErrorShownOverAnotherKeepsItUntilItIsDismissed)
+{
+	CScratchDir scratch;
+	QSettings store(scratch.filePath("settings.ini"), QSettings::IniFormat);
+	CEditorSettings settings(&store);
+	CMainWindow window(&settings, ViewportOpenGl);
+	const QString outline("The Direct3D driver cannot draw the selection outline of a view of 800x600 pixels: the selection is not outlined.");
+	emit window.viewport()->viewProblem(outline);
+	const QString load("door.gltf: 2 textures of the scene's materials are not found.");
+	window.showError(load);
+	const QString notes("door.gltf: Save As glTF of door.max said: WARNING: the node 'Box01' has no material.");
+	window.showError(notes);
+	EXPECT_EQ(window.errorText(), notes);
+	EXPECT_EQ(window.pendingErrors(), QStringList({ notes, load, outline }));
+	QLabel *more = window.findChild<QLabel *>("errorMore");
+	ASSERT_TRUE(more);
+	EXPECT_EQ(more->text().toStdString(), "+2");
+	EXPECT_TRUE(more->toolTip().contains(load) && more->toolTip().contains(outline)) << more->toolTip().toStdString();
+	// the same message again: on top, once
+	window.showError(load);
+	EXPECT_EQ(window.pendingErrors(), QStringList({ load, notes, outline }));
+	// Dismiss: the one it was shown over comes back
+	QToolButton *dismiss = window.findChild<QToolButton *>("dismissError");
+	ASSERT_TRUE(dismiss);
+	dismiss->click();
+	EXPECT_EQ(window.errorText(), notes);
+	dismiss->click();
+	EXPECT_EQ(window.errorText(), outline) << "the view's problem, said once, is still there";
+	EXPECT_TRUE(more->text().isEmpty());
+	dismiss->click();
+	EXPECT_TRUE(window.errorText().isEmpty());
+	EXPECT_TRUE(window.pendingErrors().isEmpty());
+	// at most MaxPendingErrors are kept, the newest
+	for (int i = 0; i < CMainWindow::MaxPendingErrors + 5; ++i)
+		window.showError(QString("message %1").arg(i));
+	EXPECT_EQ(window.pendingErrors().size(), CMainWindow::MaxPendingErrors);
+	EXPECT_EQ(window.errorText(), QString("message %1").arg(CMainWindow::MaxPendingErrors + 4));
+	window.clearError();
+	EXPECT_TRUE(window.pendingErrors().isEmpty());
+}
+
 #ifdef NL_OS_WINDOWS
 TEST(CUTMtledDisplay, texturesBeyondTheAlphaBudgetAreSaid)
 {
@@ -735,6 +779,39 @@ TEST(CUTMtledDisplay, texturesBeyondTheAlphaBudgetAreSaid)
 	// said once
 	f.Binding.beforeFrame();
 	EXPECT_EQ(said.size(), 1);
+}
+
+/// Play on a scene whose nodes have no animation (water alone moves in it): the frames do not copy the nodes of the document
+/// to look for an animation each time; a change of its animations has them looked at again, once.
+TEST(CUTMtledDisplay, playWithoutAnimationsOfTheNodesCopiesNoNodesPerFrame)
+{
+	CDisplayFixture f(ViewportOpenGl);
+	DISPLAY_OR_SKIP(f);
+	const TMaterialId stone = f.Document.addMaterial(flatParams("stone", CColorF(0.5f, 0.5f, 0.5f)));
+	NLMISC::CMatrix matrix;
+	matrix.identity();
+	for (int i = 0; i < 3; ++i)
+	{
+		matrix.setPos(NLMISC::CVector(1.2f * (float)i, 0.f, 0.f));
+		f.Document.addNode(QString("quad %1").arg(i), buildQuadMesh(), matrix, std::vector<TMaterialId>(1, stone));
+	}
+	f.Binding.setDocument(&f.Document);
+	ASSERT_FALSE(f.Binding.hasAnimation());
+	f.Binding.setAnimationPlaying(true);
+	ASSERT_TRUE(f.Binding.isAnimationPlaying());
+	const int before = f.Document.previewNodesCalls();
+	for (int i = 0; i < 30; ++i)
+		f.Binding.beforeFrame();
+	EXPECT_EQ(f.Document.previewNodesCalls(), before) << "the nodes are copied by frames of Play";
+	// the document read its animations again: looked at with that change, not by the frames after it
+	emit f.Document.animationsChanged();
+	f.Binding.beforeFrame();
+	const int changed = f.Document.previewNodesCalls();
+	EXPECT_GT(changed, before);
+	for (int i = 0; i < 30; ++i)
+		f.Binding.beforeFrame();
+	EXPECT_EQ(f.Document.previewNodesCalls(), changed);
+	EXPECT_FALSE(f.Binding.hasAnimation());
 }
 #endif
 
@@ -1059,6 +1136,56 @@ void theOutlineFollowsTheCutOutsOfATexture(TViewportDriver driver)
 		ASSERT_TRUE(f.Core.render(true));
 		check("after a swap");
 	}
+#else
+	(void)driver;
+	GTEST_SKIP() << "the hidden native window of this test is made for Windows only";
+#endif
+}
+
+/// The quad of theOutlineFollowsTheCutOutsOfATexture whose material exports its texture matrix with an offset of half the
+/// texture: the halves drawn and cut out change places, and the outline follows the half that is drawn, not the coordinates
+/// of the mesh.
+void theOutlineFollowsTheTextureMatrix(TViewportDriver driver)
+{
+#ifdef NL_OS_WINDOWS
+	CDisplayFixture f(driver);
+	DISPLAY_OR_SKIP(f);
+	ASSERT_TRUE(writePicture(f.Graphics + "/textures/half.png", 64, 64, QColor(240, 240, 240), true));
+	f.texturesWritten();
+	CMaterialParams moved = texturedParams("moved", "half.png");
+	moved.bAlphaTest = true;
+	moved.bExportTextureMatrix = true;
+	moved.Slots[0].UOffset = 0.5f;
+	moved.Slots[0].WrapU = true;
+	NLMISC::CMatrix matrix;
+	matrix.identity();
+	const quint32 quad = f.Document.addNode("quad", buildQuadMesh(), matrix, std::vector<TMaterialId>(1, f.Document.addMaterial(moved)));
+	f.Binding.setDocument(&f.Document);
+	f.lookFromFront(1.6f);
+	f.Binding.setOutlinedNodes(QVector<quint32>() << quad);
+	const NLMISC::CRGBA outline = CViewportCore::outlineColour();
+	const QPoint topLeft = f.pixelOf(NLMISC::CVector(-0.5f, 0.f, 0.5f)), bottomRight = f.pixelOf(NLMISC::CVector(0.5f, 0.f, -0.5f));
+	const QPoint middle = f.pixelOf(NLMISC::CVector(0.f, 0.f, 0.f));
+	const int y = middle.y();
+	const NLMISC::CRGBA background = f.Core.options().Background;
+	NLMISC::CBitmap frame;
+	ASSERT_TRUE(f.frame(frame));
+	f.save(frame, "outline_texture_matrix");
+	// the right half is drawn now, the left one cut out: the right edge and the cut in the middle are outlined, the left edge
+	// of the quad is not
+	int leftEdge = 0, cutEdge = 0, rightEdge = 0;
+	for (int x = topLeft.x() - 4; x <= topLeft.x() + 3; ++x)
+		leftEdge += near(frame.getPixelColor(x, y), outline, 2) ? 1 : 0;
+	for (int x = middle.x() - 4; x <= middle.x() + 1; ++x)
+		cutEdge += near(frame.getPixelColor(x, y), outline, 2) ? 1 : 0;
+	for (int x = bottomRight.x() - 1; x <= bottomRight.x() + 4; ++x)
+		rightEdge += near(frame.getPixelColor(x, y), outline, 2) ? 1 : 0;
+	const int inLeft = (topLeft.x() + middle.x()) / 2, inRight = (middle.x() + bottomRight.x()) / 2;
+	ASSERT_TRUE(near(frame.getPixelColor(inLeft, y + 10), background, 3)) << "the texture matrix moves the cut-out half to the left";
+	EXPECT_FALSE(near(frame.getPixelColor(inRight, y + 10), background, 3)) << "the drawn half";
+	EXPECT_GE(rightEdge, 1) << "the right edge of the drawn half";
+	EXPECT_GE(cutEdge, 1) << "the cut of the alpha";
+	EXPECT_EQ(leftEdge, 0) << "the edge of the quad where its texture is cut out";
 #else
 	(void)driver;
 	GTEST_SKIP() << "the hidden native window of this test is made for Windows only";
@@ -1580,6 +1707,9 @@ TEST(CUTMtledDisplay, outlineOffCentreDirect3d) { theOutlineIsAroundItsOwnNode(V
 TEST(CUTMtledDisplay, outlineCutOutLegacyOpenGl) { theOutlineFollowsTheCutOutsOfATexture(ViewportOpenGl); }
 TEST(CUTMtledDisplay, outlineCutOutOpenGl3) { theOutlineFollowsTheCutOutsOfATexture(ViewportOpenGl3); }
 TEST(CUTMtledDisplay, outlineCutOutDirect3d) { theOutlineFollowsTheCutOutsOfATexture(ViewportDirect3d); }
+TEST(CUTMtledDisplay, outlineTextureMatrixLegacyOpenGl) { theOutlineFollowsTheTextureMatrix(ViewportOpenGl); }
+TEST(CUTMtledDisplay, outlineTextureMatrixOpenGl3) { theOutlineFollowsTheTextureMatrix(ViewportOpenGl3); }
+TEST(CUTMtledDisplay, outlineTextureMatrixDirect3d) { theOutlineFollowsTheTextureMatrix(ViewportDirect3d); }
 TEST(CUTMtledDisplay, wireframeLegacyOpenGl) { theWireframeShowsTheTriangles(ViewportOpenGl); }
 TEST(CUTMtledDisplay, wireframeOpenGl3) { theWireframeShowsTheTriangles(ViewportOpenGl3); }
 TEST(CUTMtledDisplay, wireframeDirect3d) { theWireframeShowsTheTriangles(ViewportDirect3d); }

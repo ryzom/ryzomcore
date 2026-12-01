@@ -65,8 +65,10 @@ class CToolJob;
  * - Export Scene and Export Scene and Lightmaps run the export tools on the file into a folder the user chooses
  *   (remembered per project), in the background: the progress and Cancel in the status bar, the result in a window
  *   of its own at the end.
- * One job runs at a time. The window stays usable meanwhile; a scene opened or saved meanwhile does not change what
- * the export reads (a .max file is read through a copy, a model once by mesh_export).
+ * One job runs at a time. The window stays usable meanwhile, and a save never changes what a job reads: a .max file is
+ * read through a copy taken at the start (saving it stays possible; a Save As asks at the end about what came after the
+ * copy), a model where it is (mesh_export finds its sidecar and its buffers beside it), so saving that model waits until
+ * its export ends (holdsSave, the controller's save hold).
  */
 class CSceneFileCommands : public QObject
 {
@@ -105,8 +107,9 @@ public:
 	/// Save As glTF to target (absolute): refused for a .max scene with unsaved edits (save it first), a scene whose
 	/// files changed on disk (reload it first), an existing target without overwrite, the open file itself, a target the
 	/// editor would not open (in no project, outside the project the command line states), a read-only target, a
-	/// sidecar beside the target. byEndpoint: no question ever (edits made while the .max file was converted keep the
-	/// scene; saveAsNotOpened says why).
+	/// sidecar beside the target. A .max file is converted from a copy taken at the start; at the end, edits made meanwhile
+	/// and a file saved (or written by another program) meanwhile are asked about before the glTF opens. byEndpoint: no
+	/// question ever (the scene stays; saveAsNotOpened says why).
 	TStart saveAsGltf(const QString &target, bool overwrite, QString &error, bool byEndpoint = false);
 	/// Why the glTF of the last Save As was written and not opened; empty when it opened.
 	const QString &saveAsNotOpened() const { return m_SaveAsNotOpened; }
@@ -121,6 +124,9 @@ public:
 	/// tools read them: reload first), when names of its parts cannot name their files, for a model whose nodes give
 	/// no shape, and with lightmaps for a model without a lightmap setup.
 	bool canExport(bool lightmaps, QString &reason) const;
+	/// Whether a save of the file waits for the job, with the reason: while an export reads a model where it is (not a
+	/// .max file, which it reads through a copy).
+	bool holdsSave(const QString &path, QString &reason) const;
 	/// What an export of the scene would run.
 	bool exportPlan(bool lightmaps, NLMTLDOC::SExportContent &content, NLMTLDOC::SExportPlan &plan, QString &error) const;
 	/// Starts the export into folder (absolute, existing): refused with unsaved edits (save first) and as canExport.
@@ -185,9 +191,10 @@ private:
 	/// The end of a Save As of a .max file: the converter's glTF named as the target, put in place, opened.
 	void finishSaveAs();
 	/// The new glTF in place of the scene (askAboutEdits: edits made meanwhile are asked about, else dropped: they are in
-	/// the copy); the status bar says what to know.
-	bool openSaved(const QString &target, const QString &source, const QStringList &written, const QStringList &notes, bool askAboutEdits, bool byEndpoint,
-	    QString &error);
+	/// the copy; sourceChanged: the file is no longer the version that was converted, which is asked about the same way);
+	/// the status bar says what to know.
+	bool openSaved(const QString &target, const QString &source, const QStringList &written, const QStringList &notes, bool askAboutEdits, bool sourceChanged,
+	    bool byEndpoint, QString &error);
 	void showResult();
 	/// The message of a Save As once its glTF is shown.
 	void onSceneChanged();
@@ -218,6 +225,8 @@ private:
 	QString m_SaveAsNotOpened;
 	QStringList m_SaveAsNotes;
 	bool m_SaveAsByEndpoint = false;
+	/// The version (size and time) of the .max file a Save As converts, taken before its copy.
+	QString m_SourceStamp;
 	QStringList m_Leftovers;
 	/// The export facts of the shown scene, for the state of the commands: the file's version they were read from
 	/// (path, size, time).

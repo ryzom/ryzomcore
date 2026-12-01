@@ -249,6 +249,8 @@ public:
 	bool isChangedOnDisk() const override { return m_ChangedOnDisk; }
 	void checkDisk() override;
 	std::vector<SPreviewNode> previewNodes() const override;
+	/// How many times previewNodes() was asked for (it copies every node).
+	int previewNodesCalls() const { return m_PreviewNodesCalls; }
 
 	// --- used by the commands and the targets
 	struct SChange
@@ -309,6 +311,7 @@ private:
 	QVector<TMaterialId> m_TopLevel;
 	TMaterialId m_NextId = 1;
 	QMap<quint32, SNode> m_Nodes;
+	mutable int m_PreviewNodesCalls = 0;
 	quint32 m_NextNode = 1;
 	std::function<NL3D::IShape *(quint32)> m_Rebuilder;
 	QVector<SEditRequest> m_Requests;

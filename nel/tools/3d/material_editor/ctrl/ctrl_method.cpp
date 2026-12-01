@@ -26,6 +26,7 @@
 
 // before the NeL headers, which bring the X11 ones on Linux
 #include <QBuffer>
+#include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
 #include <QImageWriter>
@@ -34,14 +35,18 @@
 #include "ctrl/editor_ctrl.h"
 
 #include "doc/document.h"
+#include "doc/export_tools.h"
 #include "doc/session.h"
+#include "doc/user_folders.h"
 #include "project.h"
 #include "ui/document_binding.h"
 #include "ui/main_window.h"
+#include "ui/scene_file_commands.h"
 #include "ui/session_controller.h"
 
 #include <nel/misc/common.h>
 
+#include <algorithm>
 #include <cmath>
 
 using NLMISC::CCtrlCall;
@@ -333,16 +338,17 @@ void CMethod::call(CCtrlCall &call)
 	{
 		if (m_Ctrl->isQuitting())
 		{
-			call.fail(getName() + ": the editor is closing (" + toUtf8(m_Ctrl->exitReason()) + ")");
+			call.fail(getName() + ": the editor is closing (" + toUtf8(windowText(*m_Ctrl, m_Ctrl->exitReason())) + ")");
 			return;
 		}
 		// a control of the window behind a modal dialog does not get the input either
 		QWidget *modal = CEditorCtrl::modalDialog();
 		if (modal && (m_Flags & MethodWithDialog) == 0)
 		{
-			call.fail(getName() + " acts as the window would, and the dialog " + toUtf8(CEditorCtrl::describe(modal))
+			const QString dialog = windowText(*m_Ctrl, CEditorCtrl::describe(modal));
+			call.fail(getName() + " acts as the window would, and the dialog " + toUtf8(dialog)
 			        + " takes the input: answer or close it first (ui.dialogs lists its buttons, ui.click presses one)",
-			    CJsonValue::object().set("dialog", toJson(CEditorCtrl::describe(modal))));
+			    CJsonValue::object().set("dialog", toJson(dialog)));
 			return;
 		}
 	}
@@ -537,6 +543,230 @@ QString relativeToGraphics(CEditorCtrl &ctrl, const QString &path)
 	return relative;
 }
 
+// ---------------------------------------------------------------------------------------------
+// The texts of the window for an untrusted caller
+
+namespace {
+
+#ifdef Q_OS_WIN
+const Qt::CaseSensitivity PathCase = Qt::CaseInsensitive;
+#else
+const Qt::CaseSensitivity PathCase = Qt::CaseSensitive;
+#endif
+
+bool isSeparator(QChar c)
+{
+	return c == '/' || c == '\\';
+}
+
+/// A character a path written inside a word follows: such a path is no absolute path ("and/or", "shape/a.shape",
+/// "https://")
+bool continuesWord(QChar c)
+{
+	return c.isLetterOrNumber() || c == '_' || c == '-' || c == '.' || c == ':' || isSeparator(c);
+}
+
+/// The length of the root of an absolute path at pos ("C:\", "\\server", "/folder"), 0 when none starts there
+int rootAt(const QString &text, int pos)
+{
+	const int n = text.size();
+	if (pos > 0 && continuesWord(text[pos - 1]))
+		return 0;
+	if (pos + 2 < n && text[pos].unicode() < 128 && text[pos].isLetter() && text[pos + 1] == ':' && isSeparator(text[pos + 2]))
+		return 3;
+	if (pos + 2 < n && isSeparator(text[pos]) && isSeparator(text[pos + 1]) && text[pos + 2].isLetterOrNumber())
+		return 2;
+	if (pos + 1 < n && text[pos] == '/' && (text[pos + 1].isLetterOrNumber() || text[pos + 1] == '_' || text[pos + 1] == '.'))
+		return 1;
+	return 0;
+}
+
+/// A character that ends a path written without quotes: a quote, a character no file name holds, a line's end, or a
+/// colon past the drive's
+bool endsUnquotedPath(QChar c, int offset)
+{
+	return c == '\'' || c == '"' || c == '`' || c == '<' || c == '>' || c == '|' || c == '*' || c == '?' || c == '\n' || c == '\r' || c == '\t' || c == ';'
+	    || c == ',' || (c == ':' && offset > 1);
+}
+
+/// Where the path that starts at pos ends: at its closing quote when it is quoted; otherwise at the end of the last word
+/// before the next stop that holds a separator (the words between are the parts of a name with spaces), before another
+/// path's root, without a sentence's closing character
+int pathEnd(const QString &text, int pos)
+{
+	const int n = text.size();
+	const QChar before = pos > 0 ? text[pos - 1] : QChar();
+	if (before == '\'' || before == '"' || before == '`')
+	{
+		const int close = text.indexOf(before, pos);
+		if (close > pos)
+			return close;
+	}
+	int stop = pos;
+	while (stop < n && !endsUnquotedPath(text[stop], stop - pos))
+		++stop;
+	int end = pos;
+	int i = pos;
+	while (i < stop)
+	{
+		int w = i;
+		bool separator = false;
+		while (w < stop && text[w] != ' ')
+		{
+			separator = separator || isSeparator(text[w]);
+			++w;
+		}
+		if (i == pos || separator)
+			end = w;
+		i = w;
+		while (i < stop && text[i] == ' ')
+			++i;
+		if (i < stop && rootAt(text, i) > 0)
+			break;
+	}
+	while (end > pos && QString(".,:;)]}!?").contains(text[end - 1]))
+		--end;
+	return end;
+}
+
+/// The length of place at pos of text (its separators either way, its letter case as the system's paths), when the
+/// text there is the place or a path inside it; 0 otherwise
+int placeAt(const QString &text, int pos, const QString &place)
+{
+	if (place.isEmpty() || pos + place.size() > text.size())
+		return 0;
+	for (int i = 0; i < place.size(); ++i)
+	{
+		const QChar a = text[pos + i];
+		const QChar b = place[i];
+		if (isSeparator(b) ? !isSeparator(a) : (PathCase == Qt::CaseInsensitive ? a.toLower() != b.toLower() : a != b))
+			return 0;
+	}
+	// a folder whose name starts with the place's name is another one
+	const int end = pos + place.size();
+	if (end < text.size() && !isSeparator(text[end]) && !isSeparator(place[place.size() - 1]))
+	{
+		const QChar next = text[end];
+		const bool closes = next == '.' && (end + 1 >= text.size() || text[end + 1].isSpace());
+		if (!closes && (next.isLetterOrNumber() || next == '_' || next == '-' || next == '.'))
+			return 0;
+	}
+	return place.size();
+}
+
+} // namespace
+
+QString withoutOutsidePaths(const QString &text, const QString &graphics, const std::vector<SNamedPlace> &places)
+{
+	if (!text.contains(':') && !text.contains('/') && !text.contains('\\'))
+		return text;
+	const QString inside = graphics.isEmpty() ? QString() : QDir::cleanPath(QDir::fromNativeSeparators(graphics));
+	// the places, cleaned, the longest first (a place inside another one is named by itself)
+	std::vector<SNamedPlace> named;
+	for (const SNamedPlace &p : places)
+	{
+		if (!p.Path.isEmpty())
+			named.push_back(SNamedPlace { QDir::cleanPath(QDir::fromNativeSeparators(p.Path)), p.Name });
+	}
+	std::stable_sort(named.begin(), named.end(), [](const SNamedPlace &a, const SNamedPlace &b) { return a.Path.size() > b.Path.size(); });
+	QString r;
+	r.reserve(text.size());
+	int pos = 0;
+	while (pos < text.size())
+	{
+		if (rootAt(text, pos) == 0)
+		{
+			r += text[pos++];
+			continue;
+		}
+		int end = pathEnd(text, pos);
+		// in the graphics folder: as it is
+		const int graphicsLength = placeAt(text, pos, inside);
+		if (graphicsLength > 0)
+		{
+			end = std::max(end, pos + graphicsLength);
+			const QString clean = QDir::cleanPath(QDir::fromNativeSeparators(text.mid(pos, end - pos)));
+			if (clean.compare(inside, PathCase) == 0 || clean.startsWith(inside + "/", PathCase))
+			{
+				r += text.mid(pos, end - pos);
+				pos = end;
+				continue;
+			}
+		}
+		// in a place the endpoint names: its name, and the rest of the path below it
+		bool done = false;
+		for (const SNamedPlace &p : named)
+		{
+			const int length = placeAt(text, pos, p.Path);
+			if (length == 0)
+				continue;
+			end = std::max(end, pos + length);
+			const QString rest = text.mid(pos + length, end - pos - length);
+			// a way back up out of the place ('..') is no path inside it
+			if (rest.contains(".."))
+				break;
+			r += p.Name + rest;
+			pos = end;
+			done = true;
+			break;
+		}
+		if (done)
+			continue;
+		r += QString::fromLatin1("<a path outside the graphics folder>");
+		pos = end;
+	}
+	return r;
+}
+
+std::vector<SNamedPlace> namedPlaces(CEditorCtrl &ctrl)
+{
+	std::vector<SNamedPlace> places;
+	const auto add = [&places](const QString &path, const char *name) {
+		if (!path.isEmpty())
+			places.push_back(SNamedPlace { path, QString::fromLatin1(name) });
+	};
+	CMainWindow *window = ctrl.window();
+	CSceneFileCommands *commands = window ? window->fileCommands() : nullptr;
+	if (commands)
+		add(commands->lastFolder(), "<the export folder>");
+	add(NLMTLDOC::exportToolFolder(), "<the folder of the editor>");
+	add(QCoreApplication::applicationDirPath(), "<the folder of the editor>");
+	add(NLMTLDOC::userFolder(), "<the per-user folder of the editor>");
+	add(QDir::tempPath(), "<the temporary folder>");
+	add(QDir::homePath(), "<the home folder>");
+	if (window && window->project().isValid())
+		add(window->project().root(), "<the project>");
+	return places;
+}
+
+QString windowText(CEditorCtrl &ctrl, const QString &text)
+{
+	// most texts of the window hold no path: those are given without looking for the places
+	if (ctrl.isTrusted() || text.isEmpty() || (!text.contains(':') && !text.contains('/') && !text.contains('\\')))
+		return text;
+	CMainWindow *window = ctrl.window();
+	const QString graphics = window && window->project().isValid() ? window->project().graphics() : QString();
+	return withoutOutsidePaths(text, graphics, namedPlaces(ctrl));
+}
+
+CJsonValue windowJson(CEditorCtrl &ctrl, const QString &text)
+{
+	return toJson(windowText(ctrl, text));
+}
+
+CJsonValue windowJson(CEditorCtrl &ctrl, const QStringList &texts)
+{
+	CJsonValue a = CJsonValue::array();
+	for (const QString &text : texts)
+		a.push(windowJson(ctrl, text));
+	return a;
+}
+
+void failCall(CEditorCtrl &ctrl, CCtrlCall &call, const QString &message, const CJsonValue &details)
+{
+	call.fail(toUtf8(windowText(ctrl, message)), details);
+}
+
 IEditorDocument *callDocument(CEditorCtrl &ctrl, CCtrlCall &call)
 {
 	// the scene: one is open at a time; a path given names it
@@ -548,8 +778,7 @@ IEditorDocument *callDocument(CEditorCtrl &ctrl, CCtrlCall &call)
 		if (active)
 			return active;
 		if (controller && controller->sceneState() == CSessionController::SceneLoading)
-			call.fail(toUtf8(QString("'%1' is still loading: wait for its document_opened event, or call doc.open with a timeout")
-			        .arg(relativeToGraphics(ctrl, controller->scenePath()))));
+			failCall(ctrl, call, QString("'%1' is still loading: wait for its document_opened event, or call doc.open with a timeout").arg(relativeToGraphics(ctrl, controller->scenePath())));
 		else
 			call.fail("no scene is open: doc.open opens one");
 		return nullptr;
@@ -558,19 +787,19 @@ IEditorDocument *callDocument(CEditorCtrl &ctrl, CCtrlCall &call)
 	QString error;
 	if (!filePath(ctrl, given, absolute, error))
 	{
-		call.fail(toUtf8(error));
+		failCall(ctrl, call, error);
 		return nullptr;
 	}
 	if (active && CProject::samePath(active->path(), absolute))
 		return active;
 	if (ctrl.session()->isLoading(absolute))
-		call.fail(toUtf8(QString("'%1' is still loading: wait for its document_opened event, or call doc.open with a timeout").arg(given)));
+		failCall(ctrl, call, QString("'%1' is still loading: wait for its document_opened event, or call doc.open with a timeout").arg(given));
 	else if (controller && controller->sceneState() == CSessionController::SceneFailed && CProject::samePath(controller->scenePath(), absolute))
-		call.fail(toUtf8(QString("'%1' failed to open: %2").arg(given, controller->sceneDetail())));
+		failCall(ctrl, call, QString("'%1' failed to open: %2").arg(given, controller->sceneDetail()));
 	else if (active)
-		call.fail(toUtf8(QString("'%1' is not the open scene (%2 is): doc.open opens it in its place").arg(given, relativeToGraphics(ctrl, active->path()))));
+		failCall(ctrl, call, QString("'%1' is not the open scene (%2 is): doc.open opens it in its place").arg(given, relativeToGraphics(ctrl, active->path())));
 	else
-		call.fail(toUtf8(QString("'%1' is not open: doc.open opens it").arg(given)));
+		failCall(ctrl, call, QString("'%1' is not open: doc.open opens it").arg(given));
 	return nullptr;
 }
 
@@ -623,7 +852,7 @@ TMaterialId callMaterial(CEditorCtrl &ctrl, CCtrlCall &call, IEditorDocument *do
 			if (list->entry(id, entry) && entry.Name == name)
 				return id;
 		}
-		call.fail(toUtf8(QString("the model has no material named '%1': material.tree lists them").arg(name)));
+		failCall(ctrl, call, QString("the model has no material named '%1': material.tree lists them").arg(name));
 		return 0;
 	}
 	CSessionController *controller = ctrl.controller();
@@ -646,7 +875,7 @@ IMaterialEditTarget *callTarget(CEditorCtrl &ctrl, CCtrlCall &call, IEditorDocum
 	{
 		SMaterialEntry entry;
 		document->materials()->entry(id, entry);
-		call.fail(toUtf8(QString("'%1' is a %2: its slots are materials of their own (material.tree gives their ids)").arg(entry.Name, SMaterialEntry::kindName(entry.Kind))));
+		failCall(ctrl, call, QString("'%1' is a %2: its slots are materials of their own (material.tree gives their ids)").arg(entry.Name, SMaterialEntry::kindName(entry.Kind)));
 	}
 	return target;
 }

@@ -30,6 +30,7 @@
 #include <gtest/gtest.h>
 
 #include <QAction>
+#include <QDateTime>
 #include <QDialog>
 #include <QDir>
 #include <QDirIterator>
@@ -44,6 +45,7 @@
 #include "doc/document.h"
 #include "doc/export_tools.h"
 #include "doc/sidecar.h"
+#include "doc/user_folders.h"
 #include "integration_support.h"
 #include "ui/main_window.h"
 #include "ui/scene_file_commands.h"
@@ -429,6 +431,49 @@ TEST_F(CFileCommandsTest, aSceneChangedOnDiskIsNotExportedNorSavedAsGltfUntilItI
 	    << commands()->exportAction()->statusTip().toStdString();
 }
 
+TEST_F(CFileCommandsTest, aModelIsNotSavedWhileItsExportReadsIt)
+{
+	m_Fixture.Project.writeGltfModel("props/quads.gltf");
+	ASSERT_TRUE(startWith("props/quads.gltf", false));
+	if (!QFileInfo(exportToolPath("mesh_export")).isFile())
+		GTEST_SKIP() << "mesh_export is not built beside the test";
+	CSceneFileCommands *c = commands();
+	CDocument *doc = m_Fixture.document();
+	const TNodeId id = editable(doc);
+	ASSERT_NE(NoNode, id);
+	const QString model = m_Fixture.Project.file("props/quads.gltf");
+	const QString sidecar = QString::fromStdString(sidecarPathOf(model.toStdString()));
+	const auto bytes = [](const QString &path) {
+		QFile f(path);
+		return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+	};
+	const QByteArray modelBefore = bytes(model);
+	m_Folder = m_Fixture.Project.scratch().filePath("out_held");
+	QDir().mkpath(m_Folder);
+	QString error;
+	ASSERT_TRUE(c->startExport(m_Folder, false, false, error)) << error.toStdString();
+	ASSERT_TRUE(c->running());
+	// an edit and a save while mesh_export reads the model and its sidecar where they are: the save waits, with the reason
+	ASSERT_TRUE(doc->setParam(id, CParamKey(P_bUnlighted), CParamValue::fromBool(true)));
+	ASSERT_TRUE(doc->isDirty());
+	QAction *save = m_Fixture.window()->saveAction();
+	EXPECT_FALSE(save->isEnabled());
+	EXPECT_NE(-1, save->toolTip().indexOf("saving waits until the export ends")) << save->toolTip().toStdString();
+	EXPECT_FALSE(m_Fixture.controller()->saveActive(error));
+	EXPECT_NE(-1, error.indexOf("The export reads quads.gltf and its sidecar where they are")) << error.toStdString();
+	EXPECT_FALSE(c->nelDataFileAction()->isEnabled());
+	EXPECT_NE(-1, c->nelDataFileAction()->statusTip().indexOf("saving waits until the export ends")) << c->nelDataFileAction()->statusTip().toStdString();
+	EXPECT_TRUE(doc->isDirty());
+	EXPECT_TRUE(bytes(model) == modelBefore);
+	EXPECT_FALSE(QFileInfo::exists(sidecar));
+	// the export ended: the save goes
+	ASSERT_TRUE(waitJob());
+	EXPECT_EQ(0, c->job()->result().failedCount()) << c->resultText().toStdString();
+	EXPECT_TRUE(save->isEnabled()) << save->toolTip().toStdString();
+	ASSERT_TRUE(m_Fixture.controller()->saveActive(error)) << error.toStdString();
+	EXPECT_FALSE(doc->isDirty());
+}
+
 TEST_F(CFileCommandsTest, editsMadeWhileAMaxFileIsConvertedAreSaidToBeLeftOutOfTheGltf)
 {
 	if (corpusGraphics().isEmpty())
@@ -455,6 +500,94 @@ TEST_F(CFileCommandsTest, editsMadeWhileAMaxFileIsConvertedAreSaidToBeLeftOutOfT
 	EXPECT_EQ(m_Fixture.document(), doc) << "the scene stays the .max file with its edits";
 	EXPECT_TRUE(doc->isDirty());
 	EXPECT_NE(-1, c->saveAsNotOpened().indexOf("keeps its edits")) << c->saveAsNotOpened().toStdString();
+}
+
+TEST_F(CFileCommandsTest, saveAsGltfOfAMaxFileStagesItsCopyInThePerUserCacheAndLeavesNothing)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	if (!QFileInfo(exportToolPath("pipeline_max_export_gltf")).isFile())
+		GTEST_SKIP() << "the .max converter is not built beside the test";
+	ASSERT_TRUE(startWith(NLMTLCORPUS::StaticMesh, true));
+	CSceneFileCommands *c = commands();
+	const QString cache = QDir::cleanPath(saveAsCacheFolder());
+	ASSERT_FALSE(cache.isEmpty());
+	const QString folder = m_Fixture.Project.file("converted");
+	QDir().mkpath(folder);
+	const auto staged = [](const QString &where) {
+		return QDir(where).entryList(QStringList() << (CToolJob::stagingPrefix() + "*"), QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot);
+	};
+	const QStringList before = staged(cache);
+	const QString max = QFileInfo(m_Fixture.document()->path()).fileName();
+	// cancelled: the copy of the scene was in the per-user cache, and goes
+	m_Target = folder + "/staged.gltf";
+	c->saveAsGltfAction()->trigger();
+	ASSERT_TRUE(c->running()) << m_Fixture.window()->errorText().toStdString();
+	const QString first = c->job()->staging();
+	EXPECT_TRUE(first.startsWith(cache + "/")) << first.toStdString();
+	EXPECT_TRUE(QFileInfo::exists(first + "/source/" + max));
+	EXPECT_TRUE(staged(folder).isEmpty()) << "nothing beside the glTF in the graphics folder";
+	c->cancel();
+	ASSERT_TRUE(waitJob(60000));
+	EXPECT_FALSE(QFileInfo::exists(first));
+	EXPECT_EQ(before, staged(cache));
+	EXPECT_TRUE(filesBelow(folder).isEmpty()) << filesBelow(folder).join(", ").toStdString();
+	// to its end: written beside the glTF are the glTF and its buffer alone, and the cache is as it was
+	QString savedAs;
+	QObject::connect(c, &CSceneFileCommands::savedAs, [&savedAs](const QString &t) { savedAs = t; });
+	c->saveAsGltfAction()->trigger();
+	ASSERT_TRUE(c->running()) << m_Fixture.window()->errorText().toStdString();
+	EXPECT_TRUE(c->job()->staging().startsWith(cache + "/")) << c->job()->staging().toStdString();
+	ASSERT_TRUE(waitUntil([&savedAs]() { return !savedAs.isEmpty(); }, 600000)) << m_Fixture.window()->errorText().toStdString();
+	EXPECT_EQ(before, staged(cache));
+	EXPECT_EQ(QStringList({ "staged.bin", "staged.gltf" }), filesBelow(folder));
+}
+
+TEST_F(CFileCommandsTest, aMaxFileSavedWhileItIsConvertedIsAskedAboutBeforeTheGltfOpens)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	if (!QFileInfo(exportToolPath("pipeline_max_export_gltf")).isFile())
+		GTEST_SKIP() << "the export tools are not built beside the test";
+	ASSERT_TRUE(startWith(NLMTLCORPUS::StaticMesh, true));
+	CSceneFileCommands *c = commands();
+	CDocument *doc = m_Fixture.document();
+	const TNodeId id = editable(doc);
+	ASSERT_NE(NoNode, id);
+	m_Target = m_Fixture.Project.file("converted/saved meanwhile.gltf");
+	QDir().mkpath(QFileInfo(m_Target).absolutePath());
+	QString savedAs;
+	QObject::connect(c, &CSceneFileCommands::savedAs, [&savedAs](const QString &t) { savedAs = t; });
+	c->saveAsGltfAction()->trigger();
+	ASSERT_TRUE(c->running()) << m_Fixture.window()->errorText().toStdString();
+	// an edit saved into the .max file while the converter runs (File > Save is not refused): the glTF does not have it,
+	// though the scene has no unsaved edits at the end
+	ASSERT_TRUE(doc->setParam(id, CParamKey(P_bTwoSided), CParamValue::fromBool(!doc->node(id)->params().bTwoSided)));
+	QString error;
+	ASSERT_TRUE(m_Fixture.controller()->saveActive(error)) << error.toStdString();
+	ASSERT_FALSE(doc->isDirty());
+	m_SaveFirst = false;
+	ASSERT_TRUE(waitUntil([&savedAs]() { return !savedAs.isEmpty(); }, 600000)) << m_Fixture.window()->errorText().toStdString();
+	EXPECT_NE(-1, m_Question.indexOf("was saved while it was saved as glTF")) << m_Question.toStdString();
+	EXPECT_NE(-1, m_Question.indexOf("Continue on saved meanwhile.gltf without them?")) << m_Question.toStdString();
+	EXPECT_TRUE(QFileInfo::exists(m_Target));
+	EXPECT_EQ(m_Fixture.document(), doc) << "the scene stays the .max file";
+	EXPECT_NE(-1, c->saveAsNotOpened().indexOf("stays open")) << c->saveAsNotOpened().toStdString();
+	// the endpoint asks nothing: another program writes the file meanwhile, the scene stays, the reason says why
+	savedAs.clear();
+	m_Question.clear();
+	const QString second = m_Fixture.Project.file("converted/written meanwhile.gltf");
+	ASSERT_EQ(CSceneFileCommands::StartRunning, c->saveAsGltf(second, false, error, true)) << error.toStdString();
+	{
+		QFile max(doc->path());
+		ASSERT_TRUE(max.open(QIODevice::ReadWrite));
+		ASSERT_TRUE(max.setFileTime(QDateTime::currentDateTime().addSecs(30), QFileDevice::FileModificationTime));
+	}
+	ASSERT_TRUE(waitUntil([&savedAs]() { return !savedAs.isEmpty(); }, 600000)) << m_Fixture.window()->errorText().toStdString();
+	EXPECT_TRUE(m_Question.isEmpty()) << m_Question.toStdString();
+	EXPECT_TRUE(QFileInfo::exists(second));
+	EXPECT_EQ(m_Fixture.document(), doc);
+	EXPECT_NE(-1, c->saveAsNotOpened().indexOf("changed on disk while it was saved as glTF")) << c->saveAsNotOpened().toStdString();
 }
 
 TEST_F(CFileCommandsTest, theNelDataMovesToTheSidecarAndBackAsTheSelectorMovesItWithASave)

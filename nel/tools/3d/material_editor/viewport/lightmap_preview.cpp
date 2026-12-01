@@ -1103,7 +1103,7 @@ SLightmapLightUse CLightmapPreview::lightUse(const SLight &light) const
 		use.Use = LightmapUseBaked;
 		use.Layer = layer->Id;
 		use.Label = layer->Editor ? QString("baked") : QString("group %1").arg(layer->Group);
-		use.Tip = QString("Baked into the lightmap layer %1 (%2 light%3).").arg(layer->Name).arg(layer->LightIds.size()).arg(layer->LightIds.size() == 1 ? "" : "s");
+		use.Tip = QString("Baked into the lightmap layer %1 (%2 light%3).").arg(layer->Name, QString::number(layer->LightIds.size()), layer->LightIds.size() == 1 ? QString() : QString("s"));
 		if (!light.Enabled)
 			use.Tip += " Switched off, alone in its layer: the layer is not drawn, without a calculation.";
 		else if (layer->LightIds.size() > 1 && !layer->Editor)

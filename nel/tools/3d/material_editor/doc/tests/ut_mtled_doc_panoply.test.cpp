@@ -354,6 +354,27 @@ TEST(CUTMtledDocPanoply, thePreprocessorAndTheLineEndsOfTheBuild)
 	EXPECT_TRUE(error.startsWith("b.cfg line 2:")) << error.toStdString();
 }
 
+/// The name of a file is said as it is: one that holds "%2" is no place for the line or the bound (one QString::arg call with
+/// every value).
+TEST(CUTMtledDocPanoply, aFileNameWithAPercentSignIsSaidAsItIs)
+{
+	SPanoplyConfig config;
+	QString error;
+	std::vector<SPanoplyConfigFile> files(2);
+	files[0].Name = "100%1 a.cfg";
+	files[0].Text = oneMask();
+	files[1].Name = "ma%2tis.cfg";
+	files[1].Text = "x = 1;\ny = ;\n";
+	EXPECT_FALSE(parsePanoplyConfig(files, config, error));
+	EXPECT_TRUE(error.startsWith("ma%2tis.cfg line 2:")) << error.toStdString();
+	files[1].Text = "\n#include \"x.cfg\"\n";
+	EXPECT_FALSE(parsePanoplyConfig(files, config, error));
+	EXPECT_TRUE(error.startsWith("ma%2tis.cfg line 2: #include reads another file")) << error.toStdString();
+	files[1].Text = QByteArray((int)PanoplyFileBytes + 1, ' ');
+	EXPECT_FALSE(parsePanoplyConfig(files, config, error));
+	EXPECT_TRUE(error.startsWith(QString("ma%2tis.cfg is larger than %1 bytes").arg(PanoplyFileBytes))) << error.toStdString();
+}
+
 TEST(CUTMtledDocPanoply, hostileFilesStayWithinTheBounds)
 {
 	SPanoplyConfig config;

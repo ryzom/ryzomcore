@@ -238,9 +238,8 @@ bool preprocess(const QByteArray &in, const std::vector<SPanoplyConfigFile> &fil
 					int file = 0, line = 0;
 					out.whereSource(start, file, line);
 					error = QString("%1 line %2: #%3 reads another file, which the editor does not follow")
-					            .arg(file < (int)files.size() ? files[file].Name : QString())
-					            .arg(line)
-					            .arg(QString::fromLatin1(startsWith(in, command, "include") ? "include" : "optional"));
+					            .arg(file < (int)files.size() ? files[file].Name : QString(), QString::number(line),
+					                QString::fromLatin1(startsWith(in, command, "include") ? "include" : "optional"));
 					return false;
 				}
 			}
@@ -645,7 +644,7 @@ public:
 				into.Reals.insert(into.Reals.end(), value.Reals.begin(), value.Reals.end());
 				into.Strings.insert(into.Strings.end(), value.Strings.begin(), value.Strings.end());
 				if (into.size() > PanoplyListEntries)
-					return fail(first, QString("%1 holds more than %2 entries: the editor stops reading the file here").arg(QString::fromLatin1(first.Text)).arg(PanoplyListEntries), error);
+					return fail(first, QString("%1 holds more than %2 entries: the editor stops reading the file here").arg(QString::fromLatin1(first.Text), QString::number(PanoplyListEntries)), error);
 			}
 			// += of a value of another type changes nothing (CVar::add)
 		}
@@ -656,7 +655,7 @@ private:
 	QString where(const SCfgToken &token) const
 	{
 		const QString file = token.File < (int)m_Files.size() ? m_Files[token.File].Name : QString();
-		return QString("%1 line %2").arg(file).arg(token.Line);
+		return QString("%1 line %2").arg(file, QString::number(token.Line));
 	}
 
 	QString describe(const SCfgToken &token) const
@@ -936,13 +935,13 @@ bool readBounded(const QString &path, qint64 limit, QByteArray &bytes, QString &
 	}
 	if (file.size() > limit)
 	{
-		error = QString("'%1' is larger than %2 bytes: it is not read").arg(path).arg(limit);
+		error = QString("'%1' is larger than %2 bytes: it is not read").arg(path, QString::number(limit));
 		return false;
 	}
 	bytes = file.read(limit + 1);
 	if (bytes.size() > limit)
 	{
-		error = QString("'%1' is larger than %2 bytes: it is not read").arg(path).arg(limit);
+		error = QString("'%1' is larger than %2 bytes: it is not read").arg(path, QString::number(limit));
 		return false;
 	}
 	return true;
@@ -973,7 +972,7 @@ bool parsePanoplyConfig(const std::vector<SPanoplyConfigFile> &files, SPanoplyCo
 	{
 		if (file.Text.size() > PanoplyFileBytes)
 		{
-			error = QString("%1 is larger than %2 bytes, more than a panoply configuration is: it is not read").arg(file.Name).arg(PanoplyFileBytes);
+			error = QString("%1 is larger than %2 bytes, more than a panoply configuration is: it is not read").arg(file.Name, QString::number(PanoplyFileBytes));
 			return false;
 		}
 		text.Begins.push_back(joined.size());
@@ -1290,8 +1289,7 @@ SPanoplySettings readPanoplySettings(const SWorkspace &workspace, const NLPIPELI
 				{
 					processReason = QString("its panoply at %1/directories.py:%2 has fewer than four entries (the two configuration files, the folder of the "
 					                        "textures and the folder of the masks), which stops the build before it makes any")
-					                    .arg(project.Name)
-					                    .arg(item.Line);
+					                    .arg(project.Name, QString::number(item.Line));
 					break;
 				}
 			}
@@ -1303,7 +1301,7 @@ SPanoplySettings readPanoplySettings(const SWorkspace &workspace, const NLPIPELI
 		{
 			std::shared_ptr<SPanoplyEntry> entry(new SPanoplyEntry());
 			entry->Project = project.Name;
-			entry->Source = QString("%1/directories.py:%2").arg(project.Name).arg(item.Line);
+			entry->Source = QString("%1/directories.py:%2").arg(project.Name, QString::number(item.Line));
 			entry->Parts = item.parts();
 			if (item.Taken)
 				entry->TextureFolderWritten = item.Taken->Folder;
@@ -1345,8 +1343,7 @@ SPanoplySettings readPanoplySettings(const SWorkspace &workspace, const NLPIPELI
 				entry->Known = false;
 				entry->Reason = QString("The panoply of %1 is not read: the build workspace has more than %2 panoply entries, and the editor reads the "
 				                        "first %2.")
-				                    .arg(entry->Source)
-				                    .arg(PanoplyEntries);
+				                    .arg(entry->Source, QString::number(PanoplyEntries));
 				std::string resolved, why;
 				if (paths.resolveFolder(entry->TextureFolderWritten.toUtf8().constData(), resolved, why))
 					entry->TextureFolder = cleanAbsolute(QString::fromUtf8(resolved.c_str()));
@@ -1691,7 +1688,7 @@ bool readPicture(const QString &path, bool mask, NLMISC::CBitmap &bitmap, QStrin
 	bitmap.loadGrayscaleAsAlpha(false);
 	if (!bitmap.loadUntrusted(stream, PanoplyPictureSide, 0, depth))
 	{
-		error = QString("'%1' cannot be read as a picture, or it is larger than %2 pixels a side, more than the editor reads.").arg(path).arg(PanoplyPictureSide);
+		error = QString("'%1' cannot be read as a picture, or it is larger than %2 pixels a side, more than the editor reads.").arg(path, QString::number(PanoplyPictureSide));
 		if (tooLarge)
 		{
 			NLMISC::CMemStream header(true);
@@ -1746,8 +1743,7 @@ bool asWritten(NLMISC::CBitmap &variant, uint8 depth, bool png, const QString &t
 	if (!ok)
 	{
 		error = QString("The build writes the colors of '%1' (%2 bits a pixel) into a file that cannot be read, so the game gets no colors of it.")
-		            .arg(texture)
-		            .arg(depth);
+		            .arg(texture, QString::number(depth));
 		return false;
 	}
 	variant.swap(written);
@@ -1779,11 +1775,8 @@ bool readInputs(const QString &texture, const std::vector<QString> &maskFiles, N
 		if (masks[i].getWidth() != source.getWidth() || masks[i].getHeight() != source.getHeight())
 		{
 			error = QString("The mask '%1' is %2 x %3 pixels and its texture %4 x %5: make the mask the size of the texture.")
-			            .arg(maskFiles[i])
-			            .arg(masks[i].getWidth())
-			            .arg(masks[i].getHeight())
-			            .arg(source.getWidth())
-			            .arg(source.getHeight());
+			            .arg(maskFiles[i], QString::number(masks[i].getWidth()), QString::number(masks[i].getHeight()), QString::number(source.getWidth()),
+			                QString::number(source.getHeight()));
 			return false;
 		}
 	}

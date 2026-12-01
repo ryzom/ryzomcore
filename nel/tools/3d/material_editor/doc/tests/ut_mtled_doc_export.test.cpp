@@ -1189,6 +1189,34 @@ TEST_F(CUTMtledDocExportCorpus, aCancelInTheMiddleWritesNothing)
 	EXPECT_NE(-1, text.indexOf("was cancelled: nothing was written"));
 }
 
+TEST_F(CUTMtledDocExportCorpus, aConversionStagedElsewhereLeavesNothingWhenItsJobGoesWhileItRuns)
+{
+	// as a Save As glTF of a .max file: the copy of the scene and the converter's work in a folder of their own
+	CDocument *doc = open("stuff/fyros/decors/constructions/fy_cn_forge_clusterized.max");
+	if (!doc)
+		GTEST_SKIP() << "fy_cn_forge_clusterized.max is not in the graphics checkout";
+	SExportContent content;
+	QString error;
+	ASSERT_TRUE(exportContentOf(*doc, content, error));
+	CScratchProject scratch("doc_export_staged_elsewhere");
+	const QString target = QString::fromStdString(scratch.scratch().mkdir("graphics_folder"));
+	const QString cache = QString::fromStdString(scratch.scratch().mkdir("user/cache/save_as"));
+	std::unique_ptr<CToolJob> job(new CToolJob(target, gltfConverterSteps(content)));
+	job->setSource(content.File, true);
+	job->setKeepStaging(true);
+	job->setStagingParent(cache);
+	ASSERT_TRUE(job->start(error)) << error.toStdString();
+	EXPECT_TRUE(job->staging().startsWith(QDir::cleanPath(cache) + "/")) << job->staging().toStdString();
+	EXPECT_TRUE(QFileInfo::exists(job->staging() + "/source/" + QFileInfo(content.File).fileName()));
+	EXPECT_TRUE(QDir(target).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden).isEmpty()) << "nothing beside the target";
+	ASSERT_TRUE(waitFor([&job]() { return job->currentStep() == 0; }, 60000)) << "the converter did not start";
+	// the editor goes while the converter runs: the tool is stopped and the staging folder removed
+	job.reset();
+	EXPECT_TRUE(QDir(cache).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden).isEmpty())
+	    << QDir(cache).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden).join(", ").toStdString();
+	EXPECT_TRUE(QDir(target).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden).isEmpty());
+}
+
 TEST_F(CUTMtledDocExportCorpus, aReadOnlyFileInTheFolderIsNotReplacedAndSaid)
 {
 	CDocument *doc = open("stuff/tryker/decors/vegetations/tr_asc_1porte.max");

@@ -40,6 +40,9 @@
 
 #ifdef NL_MTLED_WITH_MAX
 #include "../../../pipeline_max_export_zone/zone_export.h"
+#define PIPELINE_PATCH_EVAL_MESSAGES_ONLY
+#include "../../../pipeline_max_export_common/patch_eval.h"
+#undef PIPELINE_PATCH_EVAL_MESSAGES_ONLY
 #endif
 
 using namespace NLMTLDOC;
@@ -139,6 +142,28 @@ TEST_F(CUTMtledDocZones, PatchNodesSayWhatTheExportMakesOfThem)
 	QString why;
 	EXPECT_FALSE(doc->canAssignMaterial(n->Id, -1, NoNode, &why));
 	EXPECT_FALSE(why.isEmpty());
+}
+
+/// A modifier on a patch that the evaluation of the export passes through is said with the load, once per modifier, not
+/// left to the standard error of the zone tool; the evaluation's sink is the program's again after the load.
+TEST_F(CUTMtledDocZones, AModifierTheExportPassesThroughIsSaid)
+{
+	CSession session;
+	CDocument *doc = open(session, "landscape/ligo/jungle/max/zonematerial-foret-arene_newbieland.max");
+	ASSERT_TRUE(doc);
+	int said = 0;
+	for (const SProblem &problem : doc->messages())
+	{
+		if (problem.Text.contains("on the patch 'QuadPatch01' is not a NeL patch modifier"))
+		{
+			++said;
+			EXPECT_TRUE(problem.Text.contains("(0xde17a34e, 0x8a41e2a0)")) << problem.Text.toStdString();
+			EXPECT_TRUE(problem.Text.contains("leave it out")) << problem.Text.toStdString();
+			EXPECT_EQ(problem.Severity, SeverityWarning);
+		}
+	}
+	EXPECT_EQ(said, 1) << "once, though the load evaluates the patch more than once";
+	EXPECT_EQ(patchEvalMessages(), nullptr);
 }
 
 TEST_F(CUTMtledDocZones, ZoneDataTheLandscapeWouldStopOnIsRefused)

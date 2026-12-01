@@ -96,7 +96,7 @@ CJsonValue materialRef(const NLMTLDOC::CDocument &model, NLMTLDOC::TNodeId id)
 	return CJsonValue::object().set("id", (uint64)id).set("name", toJson(model.node(id)->name()));
 }
 
-CJsonValue nodeJson(const NLMTLDOC::CDocument &model, const NLMTLDOC::SSceneNode &n, bool children)
+CJsonValue nodeJson(CEditorCtrl &ctrl, const NLMTLDOC::CDocument &model, const NLMTLDOC::SSceneNode &n, bool children)
 {
 	CJsonValue j = CJsonValue::object();
 	j.set("id", (uint32)n.Id);
@@ -121,10 +121,10 @@ CJsonValue nodeJson(const NLMTLDOC::CDocument &model, const NLMTLDOC::SSceneNode
 	for (const char *flag : NLMTLDOC::sceneExportNames(n.Export))
 		exportFlags.push(CJsonValue(flag));
 	j.set("export", exportFlags);
-	j.set("export_text", toJson(n.ExportText));
+	j.set("export_text", windowJson(ctrl, n.ExportText));
 	// why a node with meshes gives no shape, as the import says it
 	if (!n.Problem.isEmpty())
-		j.set("problem", toJson(n.Problem));
+		j.set("problem", windowJson(ctrl, n.Problem));
 	if (n.LodOf != NLMTLDOC::NoSceneNode)
 		j.set("lod_of", (uint32)n.LodOf).set("lod", (uint32)n.Lod);
 	if (!n.InstanceGroup.isEmpty())
@@ -155,7 +155,7 @@ CJsonValue nodeJson(const NLMTLDOC::CDocument &model, const NLMTLDOC::SSceneNode
 	j.set("shapes", shapes);
 	j.set("takes_material", n.TakesMaterial);
 	if (!n.TakesMaterial)
-		j.set("material_unavailable", toJson(n.MaterialUnavailable));
+		j.set("material_unavailable", windowJson(ctrl, n.MaterialUnavailable));
 	if (model.isSelected(n.Id))
 		j.set("selected", true);
 	return j;
@@ -186,7 +186,7 @@ void methodNodes(CEditorCtrl &ctrl, CCtrlCall &call)
 			continue;
 		if (matching++ < offset || nodes.size() >= limit)
 			continue;
-		nodes.push(nodeJson(*model, n, children));
+		nodes.push(nodeJson(ctrl, *model, n, children));
 	}
 	CJsonValue top = CJsonValue::array();
 	for (NLMTLDOC::TSceneNodeId id : model->sceneTopLevel())
@@ -309,11 +309,11 @@ void methodList(CEditorCtrl &ctrl, CCtrlCall &call)
 		m.set("kind", NLMTLDOC::nodeKindName(n->kind()));
 		m.set("top_level", std::find(top.begin(), top.end(), id) != top.end());
 		m.set("uses", usesJson(*model, id));
-		m.set("use_text", toJson(model->materialUseText(id)));
+		m.set("use_text", windowJson(ctrl, model->materialUseText(id)));
 		QString why;
 		m.set("editable", model->canEdit(id, &why));
 		if (!why.isEmpty())
-			m.set("read_only_reason", toJson(why));
+			m.set("read_only_reason", windowJson(ctrl, why));
 		if (model->currentMaterial() == id)
 			m.set("current", true);
 		materials.push(m);
@@ -353,7 +353,7 @@ void methodAssign(CEditorCtrl &ctrl, CCtrlCall &call)
 				material = id;
 		if (material == NLMTLDOC::NoNode)
 		{
-			call.fail(toUtf8(QString("there is no material '%1' in the model").arg(argText(call, "name"))));
+			failCall(ctrl, call, QString("there is no material '%1' in the model").arg(argText(call, "name")));
 			return;
 		}
 	}
@@ -371,7 +371,7 @@ void methodAssign(CEditorCtrl &ctrl, CCtrlCall &call)
 			QString why;
 			CJsonValue c = CJsonValue::object().set("node", (uint32)id).set("allowed", model->canAssignMaterial(id, primitive, material, &why));
 			if (!why.isEmpty())
-				c.set("reason", toJson(why));
+				c.set("reason", windowJson(ctrl, why));
 			checks.push(c);
 		}
 		call.reply(CJsonValue::object().set("checks", checks));
@@ -381,18 +381,18 @@ void methodAssign(CEditorCtrl &ctrl, CCtrlCall &call)
 	const int before = model->undoStack()->index();
 	if (!model->assignMaterial(nodes, material, primitive, &error))
 	{
-		call.fail(toUtf8(error));
+		failCall(ctrl, call, error);
 		return;
 	}
 	CJsonValue r = CJsonValue::object();
 	r.set("changed", model->undoStack()->index() != before);
-	r.set("undo_text", toJson(model->undoStack()->undoText()));
+	r.set("undo_text", windowJson(ctrl, model->undoStack()->undoText()));
 	r.set("dirty", model->isDirty());
 	CJsonValue result = CJsonValue::array();
 	for (NLMTLDOC::TSceneNodeId id : nodes)
-		result.push(nodeJson(*model, *model->sceneNode(id), false));
+		result.push(nodeJson(ctrl, *model, *model->sceneNode(id), false));
 	r.set("nodes", result);
-	r.set("uses", toJson(material != NLMTLDOC::NoNode ? model->materialUseText(material) : QString()));
+	r.set("uses", windowJson(ctrl, material != NLMTLDOC::NoNode ? model->materialUseText(material) : QString()));
 	call.reply(r);
 }
 
@@ -404,7 +404,7 @@ bool viewReady(CEditorCtrl &ctrl, CCtrlCall &call)
 	CViewportWidget *view = ctrl.window()->viewport();
 	if (!view->isReady())
 	{
-		call.fail(toUtf8(view->problem().isEmpty() ? QString("the 3D view has no driver yet: wait for the state ready (app.info says why not)") : view->problem()));
+		failCall(ctrl, call, view->problem().isEmpty() ? QString("the 3D view has no driver yet: wait for the state ready (app.info says why not)") : view->problem());
 		return false;
 	}
 	if (!ctrl.controller())
@@ -548,7 +548,7 @@ CJsonValue displayJson(CEditorCtrl &ctrl)
 		alphaTexels = CJsonValue((uint64)modes.alphaTexels());
 		alphaBudget = CJsonValue((uint64)modes.alphaBudget());
 		withoutAlpha = CJsonValue((uint32)modes.droppedAlpha());
-		texturesProblem = toJson(QString::fromUtf8(modes.problem().c_str()));
+		texturesProblem = windowJson(ctrl, QString::fromUtf8(modes.problem().c_str()));
 	}
 	return CJsonValue::object()
 	    .set("surface", toJson(QString::fromLatin1(surfaceModeName(options.Surface))))
@@ -563,7 +563,7 @@ CJsonValue displayJson(CEditorCtrl &ctrl)
 	    .set("outlined_view_nodes", outlined)
 	    .set("outlined_in_last_frame", (uint32)core.outlinedInLastFrame())
 	    .set("outline_thickness", (double)core.outlineThickness())
-	    .set("outline_problem", toJson(QString::fromUtf8(core.outlineProblem().c_str())));
+	    .set("outline_problem", windowJson(ctrl, QString::fromUtf8(core.outlineProblem().c_str())));
 }
 
 void methodDisplay(CEditorCtrl &ctrl, CCtrlCall &call)

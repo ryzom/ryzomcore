@@ -183,7 +183,8 @@ struct SToolJobResult
  * for it: the job lives in the event loop of the thread that starts it). Each step writes into a folder
  * of its own inside the staging folder '<target>/.nl_material_editor_export_<pid>_<n>' (the current
  * folder of the tool and its temporary folder are there too: nothing is written outside the target
- * folder). When every step has run, the files of the steps that succeeded are moved into the target
+ * folder; a job that moves nothing into place may have it made elsewhere, setStagingParent). When every
+ * step has run, the files of the steps that succeeded are moved into the target
  * folder, each replacing the file of that name (a move inside one folder, so a file is either the old
  * one or the complete new one), and the staging folder goes. A cancel stops the tool that runs and
  * removes the staging folder: nothing is moved into place. A step that fails leaves the other steps'
@@ -207,6 +208,10 @@ public:
 	/// Nothing is moved into place: the staging folder stays when the job ends, for the caller to take what the
 	/// steps wrote (stagePath) and to remove it (discardStaging). A cancel removes it all the same.
 	void setKeepStaging(bool keep) { m_KeepStaging = keep; }
+	/// The staging folder is made in folder (made when missing) instead of the target: for a job that moves nothing into
+	/// place (setKeepStaging), whose staging folder holds what does not belong beside the target (the copy of a scene);
+	/// leftovers() lists the target's all the same. A folder that cannot be made refuses the start with the reason.
+	void setStagingParent(const QString &folder) { m_StagingParent = folder; }
 	void discardStaging();
 	/// A folder or file of a step's staging folder (absolute).
 	QString stagePath(int step, const QString &folder) const;
@@ -251,6 +256,7 @@ private:
 	/// The file the steps read: the source, or its copy in the staging folder.
 	QString m_Read;
 	bool m_KeepStaging = false;
+	QString m_StagingParent;
 	QString m_Staging;
 	QStringList m_Leftovers;
 	SToolJobResult m_Result;

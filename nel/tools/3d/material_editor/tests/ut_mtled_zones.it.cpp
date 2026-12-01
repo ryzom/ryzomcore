@@ -329,6 +329,7 @@ TEST(CUTMtledZones, theLightmapPreviewLightsTheLandscapeWithTheShadowsOfTheMeshe
 	EXPECT_TRUE(missing.contains("g_brindille.png")) << missing.toStdString();
 	EXPECT_TRUE(preview->status().Text.contains("shadow texture(s) not found")) << preview->status().Text.toStdString();
 	EXPECT_TRUE(preview->status().Text.contains("This scene alone")) << preview->status().Text.toStdString();
+	EXPECT_TRUE(preview->status().Text.contains("material edits made since the scene was opened do not change the shadows")) << preview->status().Text.toStdString();
 	printf("landscape lit in %.1f s\n", preview->status().Seconds);
 	EXPECT_TRUE(core.landscapeStaticLighting());
 	// the shadows of the meshes and of the ground itself: lumels well below full light
@@ -448,7 +449,9 @@ TEST(CUTMtledZones, aLandscapeLightingThatCannotStartFailsWithTheReason)
 	next.Lightmaps = true;
 	lighting->setLighting(next);
 	ASSERT_TRUE(waitUntil([preview]() { return preview->status().State == "failed"; }, 30000)) << preview->status().State.toStdString();
-	EXPECT_TRUE(preview->status().Failures.join(" ").contains("cannot start")) << preview->status().Failures.join(" ").toStdString();
+	EXPECT_TRUE(preview->status().Failures.join(" ").contains("The landscape lighting could not start: ")) << preview->status().Failures.join(" ").toStdString();
+	// the program is the editor itself, whose place on disk the text does not give
+	EXPECT_FALSE(preview->status().Failures.join(" ").contains("no_such_editor")) << preview->status().Failures.join(" ").toStdString();
 }
 
 TEST(CUTMtledZones, reviewPictures)

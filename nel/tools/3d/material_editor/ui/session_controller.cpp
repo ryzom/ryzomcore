@@ -1385,6 +1385,11 @@ void CSessionController::updateActions()
 		save->setEnabled(false);
 		save->setToolTip(QString("This scene cannot be saved: %1").arg(reason));
 	}
+	else if (saveHeld(m_Active->path(), reason))
+	{
+		save->setEnabled(false);
+		save->setToolTip(reason);
+	}
 	else
 	{
 		save->setEnabled(m_Active->isDirty());
@@ -1454,6 +1459,8 @@ bool CSessionController::saveDocument(IEditorDocument *document, QString &error)
 {
 	if (!document->isDirty())
 		return true;
+	if (saveHeld(document->path(), error))
+		return false;
 	if (!document->save(error))
 	{
 		if (document->isChangedOnDisk() && document == m_Active)
@@ -1494,7 +1501,7 @@ CSessionController::TRevertResult CSessionController::revertActive(TUnsavedEdits
 		bool drop = false;
 		if (unsaved == UnsavedRefuse)
 		{
-			error = QString("%1 has unsaved edits (%2 %3): they are lost when it is loaded again").arg(fileNameOf(document->path())).arg(steps).arg(steps == 1 ? QString("step") : QString("steps"));
+			error = QString("%1 has unsaved edits (%2 %3): they are lost when it is loaded again").arg(fileNameOf(document->path()), QString::number(steps), steps == 1 ? QString("step") : QString("steps"));
 			return RevertFailed;
 		}
 		if (unsaved == UnsavedDiscard)
@@ -1509,9 +1516,7 @@ CSessionController::TRevertResult CSessionController::revertActive(TUnsavedEdits
 		{
 			QMessageBox box(QMessageBox::Warning, "NeL Material Editor",
 			    QString("Drop the unsaved edits of %1 (%2 %3) and load the file again? This cannot be undone.")
-			        .arg(fileNameOf(document->path()))
-			        .arg(steps)
-			        .arg(steps == 1 ? QString("step") : QString("steps")),
+			        .arg(fileNameOf(document->path()), QString::number(steps), steps == 1 ? QString("step") : QString("steps")),
 			    QMessageBox::NoButton, m_Window);
 			QPushButton *dropButton = box.addButton("Drop the Edits", QMessageBox::DestructiveRole);
 			box.addButton(QMessageBox::Cancel);
@@ -1540,6 +1545,8 @@ bool CSessionController::overwriteActive(QString &error)
 		error = "No scene is open.";
 		return false;
 	}
+	if (saveHeld(m_Active->path(), error))
+		return false;
 	if (!m_Active->overwrite(error))
 	{
 		error = QString("%1 was not saved: %2").arg(fileNameOf(m_Active->path()), error);

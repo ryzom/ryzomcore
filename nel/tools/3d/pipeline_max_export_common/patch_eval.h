@@ -26,6 +26,11 @@
  * derived_object, control_keyframer, control_transform, nelpatch/rkl_patch_object) and
  * pipeline_max_export_common/max_math.h + max_scene.h, with
  * `using namespace PIPELINE::MAX / ::BUILTIN / ::NELPATCH / MAXMATH;` in effect.
+ *
+ * What the evaluation substitutes (a TM controller it does not read, a modifier it passes through)
+ * goes to the standard error, as the zone tool and the zone painter write it, unless the program
+ * sets a sink (IPatchEvalMessages, patchEvalMessages). Defining PIPELINE_PATCH_EVAL_MESSAGES_ONLY
+ * before including this file gives the sink alone, without the include contract.
  */
 
 /*
@@ -47,7 +52,36 @@
  * <http://www.gnu.org/licenses/>.
  */
 
-#ifndef PIPELINE_PATCH_EVAL_H
+#ifndef PIPELINE_PATCH_EVAL_MESSAGES_H
+#define PIPELINE_PATCH_EVAL_MESSAGES_H
+
+#include <string>
+
+// What the evaluation says of a node it evaluates otherwise than the modelling program would. A program that shows
+// it (the NeL Material Editor) sets a sink for the time of its calls into the evaluation; without one
+// each goes to the standard error as a line of its own, in the order the evaluation meets them.
+class IPatchEvalMessages
+{
+public:
+	virtual ~IPatchEvalMessages() { }
+	// The TM controller of the node is not a PRS one: the identity local TM is used.
+	virtual void notPrsController(const std::string &node, const std::string &classId) = 0;
+	// A modifier of the patch stack of the node is not a NeL patch one: passed through.
+	virtual void passedModifier(const std::string &node, const std::string &classId) = 0;
+};
+
+// The sink of the program, null for none. One object whatever translation unit includes this file
+// (the static of an extern inline function): a program that sets it from several threads
+// serialises its calls into the evaluation.
+inline IPatchEvalMessages *&patchEvalMessages()
+{
+	static IPatchEvalMessages *sink = 0;
+	return sink;
+}
+
+#endif /* #ifndef PIPELINE_PATCH_EVAL_MESSAGES_H */
+
+#if !defined(PIPELINE_PATCH_EVAL_H) && !defined(PIPELINE_PATCH_EVAL_MESSAGES_ONLY)
 #define PIPELINE_PATCH_EVAL_H
 
 // Scene class ids (OSM/WSM Derived wrappers are the typed CDerivedObject/CWSMDerivedObject now;
@@ -229,8 +263,12 @@ static Matrix3M getNodeTM(INode *node, SNodeTMCache &cache)
 	}
 	else if (CSceneClass *tmsc = dynamic_cast<CSceneClass *>(tm))
 	{
-		fprintf(stderr, "WARNING: node '%s' TM controller %s is not PRS; identity local TM used\n",
-		        ucstring(node->userName()).toUtf8().c_str(), tmsc->classDesc()->classId().toString().c_str());
+		const std::string name = ucstring(node->userName()).toUtf8();
+		const std::string classId = tmsc->classDesc()->classId().toString();
+		if (IPatchEvalMessages *sink = patchEvalMessages())
+			sink->notPrsController(name, classId);
+		else
+			fprintf(stderr, "WARNING: node '%s' TM controller %s is not PRS; identity local TM used\n", name.c_str(), classId.c_str());
 	}
 
 	Matrix3M local = composePRS(pos, rot, scale);
@@ -688,8 +726,11 @@ static bool evalNodePatch(CNodeImpl *node, SEvalPatch &out, std::string &err)
 			}
 			else
 			{
-				fprintf(stderr, "WARNING: node '%s': unsupported modifier %s on patch stack, treated as pass-through\n",
-				        ucstring(node->userName()).toUtf8().c_str(), mcid.toString().c_str());
+				const std::string name = ucstring(node->userName()).toUtf8();
+				if (IPatchEvalMessages *sink = patchEvalMessages())
+					sink->passedModifier(name, mcid.toString());
+				else
+					fprintf(stderr, "WARNING: node '%s': unsupported modifier %s on patch stack, treated as pass-through\n", name.c_str(), mcid.toString().c_str());
 			}
 		}
 		CSceneClass *base = derived->baseObject();
@@ -1118,6 +1159,6 @@ static void collectZoneNodes(CScene &scene, std::vector<SZoneNode> &out)
 	}
 }
 
-#endif /* #ifndef PIPELINE_PATCH_EVAL_H */
+#endif /* #if !defined(PIPELINE_PATCH_EVAL_H) && !defined(PIPELINE_PATCH_EVAL_MESSAGES_ONLY) */
 
 /* end of file */

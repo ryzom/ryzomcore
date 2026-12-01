@@ -86,7 +86,7 @@ CJsonValue viewJson(CEditorCtrl &ctrl)
 	view.set("driver", viewportDriverName(viewport->driverChoice()));
 	view.set("hidden_window", viewport->drawsIntoHiddenWindow());
 	if (!viewport->problem().isEmpty())
-		view.set("problem", toJson(viewport->problem()));
+		view.set("problem", windowJson(ctrl, viewport->problem()));
 	view.set("width", (uint32)viewport->core().width());
 	view.set("height", (uint32)viewport->core().height());
 	view.set("frame", (uint64)ctrl.frame());
@@ -149,7 +149,7 @@ void methodState(CEditorCtrl &ctrl, CCtrlCall &call)
 	// the project follows the file opened, unless the command line states it
 	r.set("project_follows_opened_file", !ctrl.app()->statedProject().isStated());
 	if (ctrl.app()->statedProject().isStated() && !ctrl.app()->statedProject().isValid())
-		r.set("project_problem", toJson(ctrl.app()->statedProject().problem()));
+		r.set("project_problem", windowJson(ctrl, ctrl.app()->statedProject().problem()));
 
 	// one scene at a time
 	r.set("scene", sceneJson(ctrl));
@@ -191,11 +191,14 @@ void methodState(CEditorCtrl &ctrl, CCtrlCall &call)
 	r.set("loading", toJson(loading));
 	r.set("busy", !loading.isEmpty());
 	r.set("dirty", toJson(dirty));
-	r.set("error", toJson(window->errorText()));
-	r.set("status", toJson(window->statusBar()->currentMessage()));
-	r.set("title", toJson(window->windowTitle()));
+	// the texts of the window, as every text of it goes to the caller (windowText)
+	r.set("error", windowJson(ctrl, window->errorText()));
+	// the errors it was shown over, not dismissed yet: each comes back as the one above it is dismissed
+	r.set("earlier_errors", windowJson(ctrl, window->pendingErrors().mid(1)));
+	r.set("status", windowJson(ctrl, window->statusBar()->currentMessage()));
+	r.set("title", windowJson(ctrl, window->windowTitle()));
 	QWidget *modal = CEditorCtrl::modalDialog();
-	r.set("dialog", modal ? toJson(CEditorCtrl::describe(modal)) : CJsonValue());
+	r.set("dialog", modal ? windowJson(ctrl, CEditorCtrl::describe(modal)) : CJsonValue());
 	r.set("view", viewJson(ctrl));
 	// the export or Save As glTF that runs or ran last (doc.export_state)
 	r.set("export", exportStateJson(ctrl));
@@ -302,8 +305,7 @@ void methodQuit(CEditorCtrl &ctrl, CCtrlCall &call, bool discard)
 	const QStringList dirty = ctrl.controller() ? ctrl.controller()->dirtyFiles() : QStringList();
 	if (!dirty.isEmpty() && !discard)
 	{
-		call.fail(toUtf8(QString("%1 %2 unsaved edits: save them (doc.save), drop them (doc.revert), or quit with app.quit_discarding")
-		                  .arg(dirty.join(", "), dirty.size() == 1 ? "has" : "have")),
+		failCall(ctrl, call, QString("%1 %2 unsaved edits: save them (doc.save), drop them (doc.revert), or quit with app.quit_discarding").arg(dirty.join(", "), dirty.size() == 1 ? "has" : "have"),
 		    CJsonValue::object().set("unsaved", toJson(dirty)));
 		return;
 	}
@@ -343,9 +345,11 @@ void registerAppMethods(CEditorCtrl &ctrl)
 	                                   "is laid out. The size is the window's own, so it is saved as the window's geometry when the editor closes.",
 	    CSchema().integer("width", "The width in pixels, 640 to 7680.", 640, 7680, true).integer("height", "The height in pixels, 400 to 4320.", 400, 4320, true), 0, [c](CCtrlCall &call) { methodWindowSize(*c, call); }, [c](CCtrlCall &call) { pollWindowSize(*c, call); });
 	addMethod(ctrl, "app.dismiss_error",
-	    "Clears the error of the status bar, as its Dismiss button does; the log keeps it.", CSchema(), 0, [c](CCtrlCall &call) {
-		    c->window()->clearError();
-		    call.reply(CJsonValue::object().set("error", ""));
+	    "Dismisses the error the status bar shows, as its Dismiss button does: the one it was shown over, not dismissed yet, is shown again (the answer's error); "
+	    "the log keeps them all.",
+	    CSchema(), 0, [c](CCtrlCall &call) {
+		    c->window()->dismissError();
+		    call.reply(CJsonValue::object().set("error", windowJson(*c, c->window()->errorText())).set("earlier_errors", (sint32)qMax(0, c->window()->pendingErrors().size() - 1)));
 	    });
 	addMethod(ctrl, "app.quit",
 	    "Closes the window and ends the editor, as its close button does, when no model has unsaved edits; it refuses with their list otherwise (save them, revert them, "

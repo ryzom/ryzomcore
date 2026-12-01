@@ -211,11 +211,20 @@ public:
 	QLabel *lightmapStatusLabel() const { return m_LightmapStatus; }
 	/// View > Lighting > Lightmaps, the switch of the Lighting panel for the keyboard.
 	QAction *lightmapsAction() const { return m_LightmapsAction; }
-	/// Stays until cleared or replaced; also written to the log, whole. shown, when given, is the text the status line
-	/// shows (its paths as the window shows them, shownPath); the tooltip has the whole text.
+	/// Stays until dismissed; also written to the log, whole. shown, when given, is the text the status line shows (its paths
+	/// as the window shows them, shownPath); the tooltip has the whole text. An error shown over one not dismissed yet does
+	/// not replace it: the messages not dismissed are kept, the newest shown, "+n" beside it with the others in its tooltip
+	/// (the same text again moves to the top; the oldest go past MaxPendingErrors, the log has them).
 	void showError(const QString &text, const QString &shown = QString());
+	/// The Dismiss button: the message shown goes, the one it was shown over comes back.
+	void dismissError();
+	/// Every message goes.
 	void clearError();
+	/// The message shown; empty when none.
 	QString errorText() const;
+	/// The messages not dismissed yet, the newest (the one shown) first.
+	QStringList pendingErrors() const;
+	static constexpr int MaxPendingErrors = 32;
 
 	/// A picture of the whole window in device pixels, with the frame of the 3D view drawn into the
 	/// view's place (a grab of the widgets alone has nothing there: the driver draws its window
@@ -363,7 +372,16 @@ private:
 	QLabel *m_LightmapStatus = nullptr;
 	QAction *m_LightmapsAction = nullptr;
 	QToolButton *m_DismissError = nullptr;
-	QString m_ErrorText;
+	QLabel *m_ErrorMore = nullptr;
+	/// The messages not dismissed: what the line shows and the whole text (its tooltip), the newest last.
+	struct SPendingError
+	{
+		QString Shown;
+		QString Text;
+	};
+	QList<SPendingError> m_Errors;
+	/// The status bar's part after a change of m_Errors.
+	void showPendingErrors();
 
 	CSessionController *m_Controller = nullptr;
 	CSceneFileCommands *m_FileCommands = nullptr;

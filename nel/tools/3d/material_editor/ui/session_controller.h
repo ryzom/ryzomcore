@@ -266,6 +266,13 @@ public:
 	QStringList dirtyFiles() const;
 
 	void setCloseQuestion(const TCloseQuestion &question) { m_CloseQuestion = question; }
+	/// Whether a save of a file waits now, with the reason (a job reads the file where it is): File > Save, the save of the
+	/// question on closing and Overwrite refuse with it, and Save is disabled with it as its tooltip. Set by the window's
+	/// file commands (CSceneFileCommands), which call refreshSaveState when it changes.
+	typedef std::function<bool(const QString &path, QString &reason)> TSaveHold;
+	void setSaveHold(const TSaveHold &hold) { m_SaveHold = hold; }
+	bool saveHeld(const QString &path, QString &reason) const { return m_SaveHold && m_SaveHold(path, reason); }
+	void refreshSaveState() { updateActions(); }
 	/// Asked before Revert or Reload drops the unsaved edits of a model (the file name, the number of
 	/// steps since the last save): true drops them. A message box by default; the tests answer.
 	typedef std::function<bool(const QString &file, int steps)> TRevertQuestion;
@@ -410,6 +417,7 @@ private:
 
 	ITextureChooser *m_Chooser;
 	TCloseQuestion m_CloseQuestion;
+	TSaveHold m_SaveHold;
 	TRevertQuestion m_RevertQuestion;
 	std::unique_ptr<NLMTLUI::CThumbnailCache> m_Thumbnails;
 	QString m_ThumbnailFolder;

@@ -1539,7 +1539,7 @@ bool CDocument::expandAssignment(TSceneNodeId id, sint primitive, TNodeId materi
 	else if (n->Primitives.empty() && primitive >= 0)
 		why = QString("'%1' has one material, not one per primitive.").arg(n->Name);
 	else if (primitive >= (sint)n->Primitives.size())
-		why = QString("'%1' has %2 primitives: there is no primitive %3 (they are counted from 1).").arg(n->Name).arg(n->Primitives.size()).arg(primitive + 1);
+		why = QString("'%1' has %2 primitives: there is no primitive %3 (they are counted from 1).").arg(n->Name, QString::number(n->Primitives.size()), QString::number(primitive + 1));
 	if (!why.isEmpty())
 	{
 		if (error)
@@ -1666,7 +1666,7 @@ bool CDocument::assignMaterial(const std::vector<TSceneNodeId> &nodes, TNodeId m
 		target = QString("primitive %1 of %2").arg(primitive + 1).arg(target);
 	QString text = material == NoNode ? QString("Remove the material of %1").arg(target) : QString("Assign '%1' to %2").arg(node(material)->name(), target);
 	if (!sharing.isEmpty())
-		text += QString(" (the mesh is shared: %1 take%2 it too)").arg(sharing.join(", ")).arg(sharing.size() == 1 ? "s" : "");
+		text += QString(" (the mesh is shared: %1 take%2 it too)").arg(sharing.join(", "), sharing.size() == 1 ? QString("s") : QString());
 	m_UndoStack->push(new CAssignMaterialCommand(this, before, after, text));
 	return true;
 }
@@ -2029,7 +2029,7 @@ void CDocument::takeLoadResult(SLoadResult &result)
 				plainFlareTextureProblem(r, problem.File, (int)m_Session->assetPaths().textureFolders().size(), text, remedy);
 				problem.Text = QString("Texture %1 of the flare '%2': %3").arg(k + 1).arg(shape.Name, text);
 				problem.Remedy = remedy;
-				problem.Detail = QString("Flare '%1', texture %2, '%3': %4").arg(shape.Name).arg(k + 1).arg(problem.File, fromUtf8(r.Message));
+				problem.Detail = QString("Flare '%1', texture %2, '%3': %4").arg(shape.Name, QString::number(k + 1), problem.File, fromUtf8(r.Message));
 				m_Messages.push_back(problem);
 			}
 		}

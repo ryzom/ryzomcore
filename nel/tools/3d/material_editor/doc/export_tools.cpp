@@ -295,11 +295,13 @@ bool CToolJob::start(QString &error)
 		            .arg(missing.join("', '"));
 		return false;
 	}
-	// every path the tools are given, as they can read it (the staging folder is inside the target)
+	// every path the tools are given, as they can read it (the staging folder is inside the target, or the folder set for it)
 	{
 		static const QRegularExpression placeholder("\\{(source|stage:[^}]*|stage-of:\\d+:[^}]*)\\}");
 		QStringList paths;
 		paths << m_Target << m_Source << exportToolFolder();
+		if (!m_StagingParent.isEmpty())
+			paths << m_StagingParent;
 		for (const SToolStep &step : m_Steps)
 		{
 			for (const QString &a : step.Arguments)
@@ -315,13 +317,16 @@ bool CToolJob::start(QString &error)
 	const QStringList entries = QDir(m_Target).entryList(QStringList() << (stagingPrefix() + "*"), QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot);
 	for (const QString &entry : entries)
 		m_Leftovers << QDir(m_Target).filePath(entry);
+	const QString parent = m_StagingParent.isEmpty() ? m_Target : QDir::cleanPath(QDir::fromNativeSeparators(m_StagingParent));
 	do
 	{
-		m_Staging = QDir(m_Target).filePath(QString("%1%2_%3").arg(stagingPrefix()).arg(QCoreApplication::applicationPid()).arg(++s_StagingSerial));
+		m_Staging = QDir(parent).filePath(QString("%1%2_%3").arg(stagingPrefix(), QString::number(QCoreApplication::applicationPid()), QString::number(++s_StagingSerial)));
 	} while (QFileInfo::exists(m_Staging));
 	if (!QDir().mkpath(m_Staging))
 	{
-		error = QString("The folder '%1' cannot be written into (a staging folder could not be made there): check its rights and the free space.").arg(native(m_Target));
+		error = m_StagingParent.isEmpty()
+		    ? QString("The folder '%1' cannot be written into: check its rights and the free space.").arg(native(m_Target))
+		    : QString("The folder '%1' of the editor's per-user cache cannot be written into: check its rights and the free space.").arg(native(parent));
 		m_Staging.clear();
 		return false;
 	}

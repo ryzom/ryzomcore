@@ -54,6 +54,7 @@
 #include "doc/export_tools.h"
 #include "doc/gltf_files.h"
 #include "doc/sidecar.h"
+#include "doc/user_folders.h"
 #include "editor_settings.h"
 #include "project.h"
 #include "ui/document_binding.h"
@@ -80,6 +81,15 @@ bool isGltfName(const QString &path)
 {
 	const QString suffix = QFileInfo(path).suffix().toLower();
 	return suffix == "gltf" || suffix == "glb";
+}
+
+/// The version of a file on disk, as CDocument::changedOnDisk compares it (size and time); empty when there is none.
+QString fileStamp(const QString &path)
+{
+	const QFileInfo info(path);
+	if (!info.isFile())
+		return QString();
+	return QString("%1\t%2").arg(QString::number(info.size()), QString::number(info.lastModified().toMSecsSinceEpoch()));
 }
 
 } // namespace
@@ -160,6 +170,8 @@ CSceneFileCommands::CSceneFileCommands(CMainWindow *window, CEditorSettings *set
 
 CSceneFileCommands::~CSceneFileCommands()
 {
+	if (m_Controller)
+		m_Controller->setSaveHold(CSessionController::TSaveHold());
 	// a job that runs when the window goes is cancelled: its staging folder goes with it
 	delete m_Job;
 	m_Job = nullptr;
@@ -173,10 +185,15 @@ QList<QAction *> CSceneFileCommands::menuActions() const
 void CSceneFileCommands::setController(CSessionController *controller)
 {
 	if (m_Controller)
+	{
 		m_Controller->disconnect(this);
+		m_Controller->setSaveHold(CSessionController::TSaveHold());
+	}
 	m_Controller = controller;
 	if (controller)
 	{
+		// an export reads a model where it is: saving it waits until the export ends
+		controller->setSaveHold([this](const QString &path, QString &reason) { return holdsSave(path, reason); });
 		connect(controller, &CSessionController::sceneChanged, this, &CSceneFileCommands::watchDocument);
 		connect(controller, &CSessionController::sceneChanged, this, &CSceneFileCommands::updateActions);
 		connect(controller, &CSessionController::sceneChanged, this, &CSceneFileCommands::onSceneChanged);
@@ -291,6 +308,8 @@ bool CSceneFileCommands::canSaveNelData(bool inFile, QString &reason) const
 		reason = "A Save As glTF runs: wait for it to end, or cancel it.";
 		return false;
 	}
+	if (holdsSave(a->path(), reason))
+		return false;
 	const IEditorDocument::SStorageState state = a->storageState();
 	CDocument *d = document();
 	if (!state.Shown)
@@ -313,6 +332,18 @@ bool CSceneFileCommands::canSaveNelData(bool inFile, QString &reason) const
 		return false;
 	}
 	return a->canSave(reason);
+}
+
+bool CSceneFileCommands::holdsSave(const QString &path, QString &reason) const
+{
+	// a .max file is read through a copy taken at the start; a model, where it is (mesh_export finds its sidecar and its
+	// buffers beside it), so a save of it waits
+	if (!running() || m_JobKind != JobExport || m_Plan.Snapshot || !CProject::samePath(path, m_Source))
+		return false;
+	reason = QString("The export reads %1 and its sidecar where they are: saving waits until the export ends (or cancel it), so that the export reads "
+	                 "one version of them.")
+	             .arg(nameOf(path));
+	return true;
 }
 
 bool CSceneFileCommands::canExport(bool lightmaps, QString &reason) const
@@ -345,7 +376,7 @@ bool CSceneFileCommands::canExport(bool lightmaps, QString &reason) const
 	// what the scene holds (the names of its parts; for a model, whether it carries a lightmap setup), read once per
 	// version of the file
 	const QFileInfo file(d->path());
-	const QString key = QString("%1\t%2\t%3").arg(d->path()).arg(file.size()).arg(file.lastModified().toMSecsSinceEpoch());
+	const QString key = QString("%1\t%2\t%3").arg(d->path(), QString::number(file.size()), QString::number(file.lastModified().toMSecsSinceEpoch()));
 	if (key != m_ContentKey)
 	{
 		m_ContentKey = key;
@@ -528,6 +559,15 @@ CSceneFileCommands::TStart CSceneFileCommands::saveAsGltf(const QString &given, 
 		SExportContent content;
 		if (!exportContentOf(*d, content, error))
 			return StartRefused;
+		// the copy of the scene and the converter's work go to the per-user cache, never beside the glTF in the graphics
+		// folder, where one left by an editor that stopped would stay with the project
+		QString cacheError;
+		const QString cache = saveAsCacheFolder(&cacheError);
+		if (cache.isEmpty())
+		{
+			error = QString("Save As glTF of a .max file works in the editor's per-user cache folder, which is not known: %1").arg(cacheError);
+			return StartRefused;
+		}
 		m_SaveAsTarget = target;
 		m_SaveAsError.clear();
 		m_SaveAsByEndpoint = byEndpoint;
@@ -535,8 +575,11 @@ CSceneFileCommands::TStart CSceneFileCommands::saveAsGltf(const QString &given, 
 		m_Job = new CToolJob(QFileInfo(target).absolutePath(), gltfConverterSteps(content), this);
 		m_Job->setSource(content.File, true);
 		m_Job->setKeepStaging(true);
+		m_Job->setStagingParent(cache);
 		m_JobKind = JobSaveAs;
 		m_Source = content.File;
+		// the version the converter reads: taken before the copy, so that a write during the copy differs from it too
+		m_SourceStamp = fileStamp(content.File);
 		connect(m_Job, &CToolJob::progress, this, &CSceneFileCommands::onJobProgress);
 		connect(m_Job, &CToolJob::finished, this, &CSceneFileCommands::onJobFinished);
 		if (!m_Job->start(error))
@@ -561,13 +604,13 @@ CSceneFileCommands::TStart CSceneFileCommands::saveAsGltf(const QString &given, 
 		return StartRefused;
 	}
 	// the edits are in the copy: the scene in place of it is dropped without a question
-	if (!openSaved(target, d->path(), written, notes, false, byEndpoint, error))
+	if (!openSaved(target, d->path(), written, notes, false, false, byEndpoint, error))
 		return StartRefused;
 	return StartDone;
 }
 
 bool CSceneFileCommands::openSaved(const QString &target, const QString &source, const QStringList &written, const QStringList &notes, bool askAboutEdits,
-    bool byEndpoint, QString &error)
+    bool sourceChanged, bool byEndpoint, QString &error)
 {
 	IEditorDocument *a = active();
 	const QString before = a ? a->path() : QString();
@@ -584,31 +627,55 @@ bool CSceneFileCommands::openSaved(const QString &target, const QString &source,
 		emit savedAs(target);
 		return true;
 	}
+	// the scene is what was converted when it has no unsaved edits and its file is the version the converter's copy was
+	// taken from: a save meanwhile (or another program) wrote changes the glTF does not have
 	const bool edited = a->isDirty() && askAboutEdits;
-	if (edited && byEndpoint)
+	const bool changed = sourceChanged && askAboutEdits;
+	// how the file changed: the scene's own save, or another program (the scene then says that its file changed on disk)
+	CDocument *d = document();
+	const QString how = d && d->changedOnDisk() ? QString("changed on disk") : QString("was saved");
+	if ((edited || changed) && byEndpoint)
 	{
 		// the endpoint never asks: the scene keeps the edits made meanwhile
-		m_SaveAsNotOpened = QString("%1 got unsaved edits while it was saved as glTF: the glTF was written without them and not opened (open it once they "
-		                            "are saved or dropped).")
-		                        .arg(nameOf(before));
+		if (changed)
+			m_SaveAsNotOpened = QString("%1 %2 while it was saved as glTF: the glTF was written from %1 as it was before, without those changes%3, and not "
+			                            "opened (Save As glTF again to have them in it).")
+			                        .arg(nameOf(before), how, edited ? QString(" and without its unsaved edits") : QString());
+		else
+			m_SaveAsNotOpened = QString("%1 got unsaved edits while it was saved as glTF: the glTF was written without them and not opened (open it once "
+			                            "they are saved or dropped).")
+			                        .arg(nameOf(before));
 		m_Window->showHint(QString("Saved as %1 (%2 files written)").arg(nameOf(target), QString::number(written.size())), 10000);
 		if (!said.isEmpty())
 			m_Window->showError(said);
 		emit savedAs(target);
 		return true;
 	}
-	if (edited)
+	if (edited || changed)
 	{
-		// the glTF was made from the file as saved before these edits: they stay in the .max file only
-		const QString text = QString("%1 got edits while it was saved as glTF: they are not in %2, which was made from %1 as saved before them. Save the "
-		                             "edits into %1 and continue on %2 without them?")
-		                         .arg(nameOf(before), nameOf(target));
-		if (!m_SaveQuestion(text, "Save and Open the glTF"))
+		// the glTF was made from the file as it was when the command was given: what came after stays in the .max file only
+		QString text;
+		if (changed)
+			text = QString("%1 %2 while it was saved as glTF%3: %4 was made from %1 as it was before, so %5 not in it. %6")
+			           .arg(nameOf(before), how, edited ? QString(", and it has unsaved edits") : QString(), nameOf(target),
+			               edited ? QString("neither the changes nor the edits are") : QString("those changes are"),
+			               edited ? QString("Save the edits into %1 and continue on %2 without them?").arg(nameOf(before), nameOf(target))
+			                      : QString("Continue on %1 without them?").arg(nameOf(target)));
+		else
+			text = QString("%1 got edits while it was saved as glTF: they are not in %2, which was made from %1 as saved before them. Save the edits into %1 and "
+			               "continue on %2 without them?")
+			           .arg(nameOf(before), nameOf(target));
+		if (!m_SaveQuestion(text, edited ? QString("Save and Open the glTF") : QString("Open the glTF")))
 		{
-			m_SaveAsNotOpened = QString("%1 keeps its edits: %2 was written without them and not opened (save %1, then Save As glTF again to have them in "
-			                            "the glTF).")
-			                        .arg(nameOf(before), nameOf(target));
-			m_Window->showHint(QString("Saved as %1 (%2 files written); %3 keeps its edits, which are not in the glTF.")
+			if (edited)
+				m_SaveAsNotOpened = QString("%1 keeps its edits: %2 was written without them and not opened (save %1, then Save As glTF again to have them in "
+				                            "the glTF).")
+				                        .arg(nameOf(before), nameOf(target));
+			else
+				m_SaveAsNotOpened = QString("%1 stays open: %2 was written from it as it was before it %3, and not opened (Save As glTF again to have the "
+				                            "changes in the glTF).")
+				                        .arg(nameOf(before), nameOf(target), how);
+			m_Window->showHint(QString("Saved as %1 (%2 files written); %3 stays open, with changes the glTF does not have.")
 			                       .arg(nameOf(target), QString::number(written.size()), nameOf(before)),
 			    10000);
 			if (!said.isEmpty())
@@ -616,7 +683,7 @@ bool CSceneFileCommands::openSaved(const QString &target, const QString &source,
 			emit savedAs(target);
 			return true;
 		}
-		if (!m_Controller->saveActive(error) || a->isDirty())
+		if (edited && (!m_Controller->saveActive(error) || a->isDirty()))
 		{
 			error = QString("Saved as %1, which was not opened: the edits of %2 could not be saved (%3).").arg(nameOf(target), nameOf(before), error);
 			emit savedAs(target);
@@ -749,7 +816,8 @@ void CSceneFileCommands::finishSaveAs()
 	}
 	m_SaveAsNotes = notes;
 	QString openError;
-	if (!openSaved(m_SaveAsTarget, m_Source, written, notes, true, m_SaveAsByEndpoint, openError) && !openError.isEmpty())
+	const bool changed = fileStamp(m_Source) != m_SourceStamp;
+	if (!openSaved(m_SaveAsTarget, m_Source, written, notes, true, changed, m_SaveAsByEndpoint, openError) && !openError.isEmpty())
 		m_Window->showError(openError);
 }
 
@@ -814,6 +882,8 @@ bool CSceneFileCommands::startExport(const QString &given, bool lightmaps, bool 
 	m_CancelButton->setToolTip("Stop the export: nothing of it is written");
 	m_Progress->show();
 	updateActions();
+	if (m_Controller)
+		m_Controller->refreshSaveState();
 	emit jobStarted();
 	return true;
 }
@@ -888,6 +958,8 @@ void CSceneFileCommands::onJobFinished()
 			showResult();
 	}
 	updateActions();
+	if (m_Controller)
+		m_Controller->refreshSaveState();
 	emit jobFinished();
 }
 

@@ -320,7 +320,10 @@ private:
 	/// does not draw its surfaces (the wireframe alone); the depth it wrote is cleared.
 	void refineLandscapeAlone();
 	void updateWireMaterials(SInstance &entry, const std::vector<NL3D::CMaterial> &own, bool bothSides);
+	/// The materials of the outline's coverage of an instance from its own (SInstance::Coverage): made again when one of them
+	/// changes what the coverage depends on (makeCoverageMaterials), the texture matrix of the first stage taken every frame.
 	static void updateCoverageMaterials(SInstance &entry, const std::vector<NL3D::CMaterial> &own);
+	static void makeCoverageMaterials(SInstance &entry, const std::vector<NL3D::CMaterial> &own);
 	/// The selection outline: the coverage of the outlined instances in the stencil of a render target of the view's size (the
 	/// others hidden for that drawing, the colours not written), made a mask there, and the ring around the mask drawn over
 	/// the frame. The number of instances outlined.

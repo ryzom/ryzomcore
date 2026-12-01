@@ -496,8 +496,25 @@ void CViewportCore::updateCoverageMaterials(SInstance &entry, const std::vector<
 	bool same = entry.Coverage.size() == own.size();
 	for (size_t i = 0; same && i < own.size(); ++i)
 		same = entry.CoverageKeys[i] == SCoverageKey(own[i]);
-	if (same)
-		return;
+	if (!same)
+		makeCoverageMaterials(entry, own);
+	// the placement of the texture a coverage material cuts by, as the material has it now: the texture matrix of its first
+	// stage (Export texture matrix), which Play animates in the instance's own material every frame, not in this one
+	for (size_t i = 0; i < own.size(); ++i)
+	{
+		NL3D::CMaterial &coverage = entry.Coverage[i];
+		if (!coverage.getTexture(0))
+			continue;
+		const bool placed = own[i].isUserTexMatEnabled(0);
+		if (coverage.isUserTexMatEnabled(0) != placed)
+			coverage.enableUserTexMat(0, placed);
+		if (placed)
+			coverage.setUserTexMat(0, own[i].getUserTexMat(0));
+	}
+}
+
+void CViewportCore::makeCoverageMaterials(SInstance &entry, const std::vector<NL3D::CMaterial> &own)
+{
 	std::vector<NL3D::CMaterial> made(own.size());
 	std::vector<SCoverageKey> keys(own.size());
 	for (size_t i = 0; i < own.size(); ++i)
