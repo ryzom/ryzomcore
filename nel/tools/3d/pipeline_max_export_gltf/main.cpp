@@ -72,6 +72,7 @@
 #include "../pipeline_max_export_common/physique_skin.h"
 #include "../pipeline_max_export_common/biped_rig.h"
 #include "../pipeline_max_export_common/export_ids.h"
+#include "../pipeline_max_export_common/node_props.h"
 #include "../pipeline_max_export_zone/pmb_zone_gltf.h"
 
 #include <nel/3d/shape.h>
@@ -778,9 +779,9 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 		// LOD slot data (used whether this node is a multilod LOD0, a plain mesh, or a slave)
 		extras->setDouble("nel_lod_dist_max", getScriptAppDataFloat(n, NEL3D_APPDATA_LOD_DIST_MAX, 1000.f));
 		extras->setDouble("nel_lod_blend_length", getScriptAppDataFloat(n, NEL3D_APPDATA_LOD_BLEND_LENGTH, 0.f));
-		if (getScriptAppDataStr(n, NEL3D_APPDATA_LOD_BLEND_IN, "") == "1")
+		if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::LodBlendIn))
 			extras->setBool("nel_lod_blend_in", true);
-		if (getScriptAppDataStr(n, NEL3D_APPDATA_LOD_BLEND_OUT, "") == "1")
+		if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::LodBlendOut))
 			extras->setBool("nel_lod_blend_out", true);
 		if (getScriptAppDataStr(n, NEL3D_APPDATA_LOD_COARSE_MESH, "") == "1")
 			extras->setBool("nel_lod_coarse_mesh", true);

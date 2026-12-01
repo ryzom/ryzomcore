@@ -50,6 +50,7 @@
 #include "../pipeline_max_export_common/biped_rig.h"
 #include "../pipeline_max_export_common/physique_skin.h"
 #include "../pipeline_max_export_common/export_ids.h"
+#include "../pipeline_max_export_common/node_props.h"
 #include "mesh_eval.h"
 #include "material_build.h"
 #include "material_scene.h"
@@ -257,9 +258,10 @@ static NL3D::IMeshGeom *buildMeshGeomFor(INode &node, NL3D::CMesh::CMeshBuild &b
 static uint8 lodSlotFlags(CNodeImpl *n)
 {
 	uint8 flags = 0;
-	if (getScriptAppDataStr(n, NEL3D_APPDATA_LOD_BLEND_IN, "") == "1")
+	// a slot blends in and out unless its node says otherwise, as the reference exporter plugin reads it
+	if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::LodBlendIn))
 		flags |= NL3D::CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::BlendIn;
-	if (getScriptAppDataStr(n, NEL3D_APPDATA_LOD_BLEND_OUT, "") == "1")
+	if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::LodBlendOut))
 		flags |= NL3D::CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::BlendOut;
 	if (getScriptAppDataStr(n, NEL3D_APPDATA_LOD_COARSE_MESH, "") == "1")
 		flags |= NL3D::CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::CoarseMesh;
