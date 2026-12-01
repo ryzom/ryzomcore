@@ -364,8 +364,9 @@ bool CBitmapTex::canSetPath(const std::string &utf8, std::string &why) const
 	return true;
 }
 
-bool CBitmapTex::setPath(const std::string &utf8, std::string &err)
+bool CBitmapTex::setPath(const std::string &utf8, std::string &err, uint *replaced)
 {
+	if (replaced) *replaced = 0;
 	if (!canSetPath(utf8, err)) return false;
 	ucstring us;
 	utf8ToUtf16(utf8, us, err);
@@ -377,7 +378,7 @@ bool CBitmapTex::setPath(const std::string &utf8, std::string &err)
 	const bool updateLegacy = p16 && !p16->IsTab && p16->HasConstant && !p16->StringNull && !p16->S.empty()
 	    && (p16->baseType() == CParamBlock2::TYPE_FILENAME || p16->baseType() == CParamBlock2::TYPE_STRING)
 	    && legacyHoldsPath(p16->S, oldPath);
-	if (updateLegacy && !pb2->setString(PMB_BMTEX_FILENAME_PARAM, utf8, err)) return false;
+	if (updateLegacy && !pb2->setString(PMB_BMTEX_FILENAME_PARAM, utf8, err, replaced)) return false;
 	CStorageRaw *raw = pathChunk();
 	raw->Value.resize(us.size() * 2);
 	for (ucstring::size_type i = 0; i < us.size(); ++i)

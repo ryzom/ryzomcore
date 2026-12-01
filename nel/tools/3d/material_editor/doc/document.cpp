@@ -2346,6 +2346,8 @@ bool CDocument::startRevert(QString *error)
 	// the edits go now (the user chose to drop them); the content of the last load stays shown,
 	// read-only, until the new load replaces it
 	m_UndoStack->clear();
+	// and what was noted of them for the next save
+	m_Replaced.clear();
 	if (!m_SaveNotes.isEmpty())
 		setSaveNotes(QStringList());
 	m_Reloading = true;
@@ -2387,6 +2389,7 @@ bool CDocument::revert(QString *error)
 		}
 	}
 	m_UndoStack->clear();
+	m_Replaced.clear();
 	m_Messages.clear();
 	if (!m_SaveNotes.isEmpty())
 		setSaveNotes(QStringList());

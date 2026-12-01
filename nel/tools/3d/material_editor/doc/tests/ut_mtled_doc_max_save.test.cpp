@@ -1357,6 +1357,146 @@ TEST_F(CUTMtledDocMaxSave, MultiBitmapNamesAndTheStoredText)
 	expectUndoAllGivesOriginal(doc, original);
 }
 
+// The path of a Bitmap holds every character; the file keeps it a second time as 8-bit text (the legacy file name),
+// which follows the path where it held the same path, and where a character the code page cannot hold becomes '_':
+// a save that writes such a path says so in its notes
+TEST_F(CUTMtledDocMaxSave, ABitmapPathThe8BitCopyCannotHoldIsNoted)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	// a file with a NeL Material whose Bitmap keeps its path a second time
+	const char *files[] = { SAVE_STATIC, SAVE_MULTI_SUB, SAVE_CHARACTER, SAVE_DERIVED, SAVE_WATERFALL, SAVE_WATER };
+	const char *file = NULL;
+	uint32 index = 0;
+	uint slot = 0;
+	for (size_t f = 0; f < sizeof(files) / sizeof(files[0]) && !file; ++f)
+	{
+		PIPELINE::MAX::CMaxDocument d;
+		std::string err;
+		ASSERT_TRUE(d.load(m_Graphics + files[f], err, true)) << err;
+		PIPELINE::MAX::SScriptClassDef def;
+		ASSERT_TRUE(PIPELINE::MAX::BUILTIN::CNelMaterial::definition(*d.config(), def, err));
+		PIPELINE::MAX::CSceneClassContainer *container = d.scene()->container();
+		for (uint32 i = 0; i < container->storageObjectCount() && !file; ++i)
+		{
+			PIPELINE::MAX::BUILTIN::CNelMaterial *mtl = dynamic_cast<PIPELINE::MAX::BUILTIN::CNelMaterial *>(container->getByStorageIndex(i));
+			for (uint s = 0; mtl && s < NumTextureSlots && !file; ++s)
+			{
+				PIPELINE::MAX::BUILTIN::CBitmapTex *tex = dynamic_cast<PIPELINE::MAX::BUILTIN::CBitmapTex *>(mtl->texture(def, s, err));
+				std::string path, legacy;
+				if (tex && tex->path(path, err) && tex->legacyFileName(legacy) && !legacy.empty() && NLMISC::nlstricmp(legacy, path) == 0)
+				{
+					file = files[f];
+					index = i;
+					slot = s;
+				}
+			}
+		}
+	}
+	ASSERT_TRUE(file) << "none of the files has a Bitmap whose 8-bit copy of the path holds the path";
+	std::cout << "the Bitmap of texture " << slot + 1 << " of object " << index << " of " << file << std::endl;
+	std::string copy;
+	CDocument *doc = openCopy(session, file, copy);
+	ASSERT_TRUE(doc);
+	CMaxBackend *backend = maxBackend(doc);
+	TNodeId id = NoNode;
+	const std::vector<TNodeId> ids = doc->nodeIds();
+	for (size_t i = 0; i < ids.size() && id == NoNode; ++i)
+	{
+		uint32 stored = 0;
+		if (backend->storageIndex(ids[i], stored) && stored == index)
+			id = ids[i];
+	}
+	ASSERT_NE(NoNode, id);
+	const CParamKey key(textureParam(slot), TexFieldFile);
+	QString error;
+	ASSERT_TRUE(doc->canEditParam(id, key, &error)) << error.toStdString();
+	// a path of the code page: stored twice as it is, nothing to say
+	const std::string plain = "R:\\graphics\\probe_caf\xc3\xa9_texture.tga";
+	ASSERT_TRUE(doc->setParam(id, key, CParamValue::fromString(plain), 0, &error)) << error.toStdString();
+	expectSaveOk(doc);
+	for (const QString &note : doc->saveNotes())
+		EXPECT_FALSE(note.contains("8-bit text")) << note.toStdString();
+	// a Polish letter, which Windows-1252 does not have: the path keeps it, its 8-bit copy has '_' for it
+	const std::string wide = "R:\\graphics\\probe_\xc5\x82_texture.tga";
+	ASSERT_TRUE(doc->setParam(id, key, CParamValue::fromString(wide), 0, &error)) << error.toStdString();
+	EXPECT_EQ(wide, doc->node(id)->params().Slots[slot].File) << "the path itself keeps the letter";
+	EXPECT_FALSE(doc->undoStack()->undoText().contains("replaced")) << "the value of the edit is the path in full";
+	expectSaveOk(doc);
+	{
+		PIPELINE::MAX::CMaxDocument d;
+		std::string err, path, legacy;
+		ASSERT_TRUE(d.load(copy, err, true)) << err;
+		PIPELINE::MAX::SScriptClassDef def;
+		ASSERT_TRUE(PIPELINE::MAX::BUILTIN::CNelMaterial::definition(*d.config(), def, err));
+		PIPELINE::MAX::BUILTIN::CNelMaterial *mtl = dynamic_cast<PIPELINE::MAX::BUILTIN::CNelMaterial *>(d.scene()->container()->getByStorageIndex(index));
+		ASSERT_TRUE(mtl);
+		PIPELINE::MAX::BUILTIN::CBitmapTex *tex = dynamic_cast<PIPELINE::MAX::BUILTIN::CBitmapTex *>(mtl->texture(def, slot, err));
+		ASSERT_TRUE(tex);
+		ASSERT_TRUE(tex->path(path, err));
+		EXPECT_EQ(wide, path);
+		ASSERT_TRUE(tex->legacyFileName(legacy));
+		EXPECT_EQ("R:\\graphics\\probe___texture.tga", legacy);
+	}
+	bool noted = false;
+	for (const QString &note : doc->saveNotes())
+		noted = noted || (note.contains("8-bit text") && note.contains("'_'") && note.contains(QString::fromUtf8(wide.c_str())));
+	EXPECT_TRUE(noted) << doc->saveNotes().join(" | ").toStdString();
+	expectReloadEquals(doc);
+	session.close(doc);
+}
+
+// The notes of the characters an edit could not store go with the edits a revert drops: a later edit that gives the
+// material the same text as it is stored has nothing replaced, and its save says nothing of it
+TEST_F(CUTMtledDocMaxSave, TheNotesOfReplacedCharactersGoWithARevert)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, SAVE_CHARACTER, copy);
+	ASSERT_TRUE(doc);
+	CMaxBackend *backend = maxBackend(doc);
+	TNodeId id = NoNode;
+	uint slot = 0;
+	std::vector<TNodeId> ids = doc->nodeIds();
+	for (size_t i = 0; i < ids.size() && id == NoNode; ++i)
+		for (uint s = 0; s < NumTextureSlots && id == NoNode; ++s)
+			if (doc->node(ids[i])->kind() == NodeNel && doc->node(ids[i])->params().Slots[s].Kind == TexMapMultiBitmap
+			    && backend->paramWritable(ids[i], CParamKey(textureParam(s), TexFieldMultiFile1)))
+			{
+				id = ids[i];
+				slot = s;
+			}
+	ASSERT_NE(NoNode, id) << "no NeL Multi Bitmap whose file names can be written";
+	const QString name = doc->node(id)->name();
+	const CParamKey key(textureParam(slot), (TTexField)(TexFieldMultiFile1 + 1));
+	const std::string other = "\xc5\x82\xc3\xb3"
+	                          "d\xc5\xba.tga";
+	const std::string stored = "_\xc3\xb3"
+	                           "d_.tga";
+	QString error;
+	ASSERT_TRUE(doc->setParam(id, key, CParamValue::fromString(other), 0, &error)) << error.toStdString();
+	EXPECT_EQ(stored, doc->node(id)->params().Slots[slot].MultiFiles[1]);
+	EXPECT_TRUE(doc->undoStack()->undoText().contains("replaced")) << doc->undoStack()->undoText().toStdString();
+	// the edits dropped
+	ASSERT_TRUE(doc->revert(&error)) << error.toStdString();
+	EXPECT_FALSE(doc->isDirty());
+	// (a revert loads the file again: the material by its name)
+	id = NoNode;
+	ids = doc->nodeIds();
+	for (size_t i = 0; i < ids.size() && id == NoNode; ++i)
+		if (doc->node(ids[i])->kind() == NodeNel && doc->node(ids[i])->name() == name && doc->node(ids[i])->params().Slots[slot].Kind == TexMapMultiBitmap)
+			id = ids[i];
+	ASSERT_NE(NoNode, id);
+	// the same text typed as it would be stored: nothing was replaced, and the save has nothing to tell
+	ASSERT_TRUE(doc->setParam(id, key, CParamValue::fromString(stored), 0, &error)) << error.toStdString();
+	EXPECT_FALSE(doc->undoStack()->undoText().contains("replaced")) << doc->undoStack()->undoText().toStdString();
+	expectSaveOk(doc);
+	for (const QString &note : doc->saveNotes())
+		EXPECT_FALSE(note.contains("is stored as")) << note.toStdString();
+	session.close(doc);
+}
+
 /// A material of a .max file is bound by reference, not by its name: it may take the name another material has, or
 /// that name in another letter case (sub-materials often share names), as the writer stores any name.
 TEST_F(CUTMtledDocMaxSave, ANameAnotherMaterialHas)

@@ -158,8 +158,10 @@ public:
 	/// Whether setPath takes the path: the PathInline layout, valid UTF-8 without NUL, and a legacy
 	/// file name that follows must be writable
 	bool canSetPath(const std::string &utf8, std::string &why) const;
-	/// Rewrite the path; the legacy file name follows when it held the same path
-	bool setPath(const std::string &utf8, std::string &err);
+	/// Rewrite the path; the legacy file name follows when it held the same path. The path holds every character
+	/// (UTF-16); the legacy file name is 8-bit text (stored_text.h), and \a replaced, when given, receives the number
+	/// of characters of the path it cannot hold, which were stored there as the replacement character
+	bool setPath(const std::string &utf8, std::string &err, uint *replaced = NULL);
 	/// The legacy file name as stored (8-bit bytes); false when it is not a constant string
 	bool legacyFileName(std::string &bytes) const;
 	//@}

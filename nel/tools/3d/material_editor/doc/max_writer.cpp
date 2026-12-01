@@ -1066,7 +1066,17 @@ bool CMaxMaterialWriter::writeSlotInPlace(uint32 index, uint slot, const CTextur
 	{
 		if (!parts.Bitmap) problems.push_back(label + ": the texmap has no bitmap");
 		else if (!parts.Bitmap->canSetPath(after.File, reason)) problems.push_back(label + ": the path " + quoted(after.File) + " cannot be written: " + reason);
-		else if (apply && !parts.Bitmap->setPath(after.File, err)) problems.push_back(label + ": the path " + quoted(after.File) + " cannot be written: " + err);
+		else if (apply)
+		{
+			uint replaced = 0;
+			if (!parts.Bitmap->setPath(after.File, err, &replaced)) problems.push_back(label + ": the path " + quoted(after.File) + " cannot be written: " + err);
+			// the path itself holds every character; the 8-bit file name beside it does not
+			else if (replaced && notes)
+				notes->push_back(label + ": the path " + quoted(after.File)
+				    + " is stored in full. The file also keeps an older copy of it as 8-bit text, which cannot hold every character of this "
+				      "path: there '_' stands for each of them. Should 3ds Max not find the texture, give it a path of Western European "
+				      "characters");
+		}
 		// the copy the Standard delegate shows takes the same file: the modelling program's viewport shows the slot. A
 		// copy that showed another file than the slot before is brought in line too, which the save note says.
 		for (size_t c = 0; c < copies.size(); ++c)
