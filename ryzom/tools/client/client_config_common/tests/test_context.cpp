@@ -49,7 +49,19 @@ public:
 		    "uiConfigOpenGLES3\t[OpenGL ES 3]\n"
 		    "uiConfigBits\t[bits]\n"
 		    "uiConfigHz\t[Hz]\n"
-		    "uiConfigTracks\t[Tracks]\n");
+		    "uiConfigTracks\t[Tracks]\n"
+		    "uiConfigExtensions\t[Extensions]\n"
+		    "uiConfigDriverChecking\t[Checking...]\n"
+		    "uiConfigDriverStarts\t[Starts on this computer]\n"
+		    "uiConfigDriverDoesNotStart\t[Does not start on this computer]\n"
+		    "uiConfigDriverNotChecked\t[Not checked]\n"
+		    "uiConfigDriverFailure\t[Why the driver does not start]\n"
+		    "uiConfigDriverLastLines\t[Last lines of the driver]\n"
+		    "uiConfigDriverIdentity\t[Driver and device]\n"
+		    "uiConfigDriverFeatures\t[Game features]\n"
+		    "uiConfigDriverCapabilities\t[Capabilities]\n"
+		    "uiConfigDriverLimits\t[Limits]\n"
+		    "uiConfigDriverDecisions\t[Decisions and quirks]\n");
 		NLMISC::CPath::addSearchPath(directory, false, false);
 		NLMISC::CI18N::load("en");
 	}

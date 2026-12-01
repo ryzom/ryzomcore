@@ -74,6 +74,7 @@ void readArgs(const CCmdArgs &args, CStartup &startup)
 		startup.Profile = args.getArg("p").front();
 	startup.StartupPath = args.getStartupPath();
 	startup.ProgramPath = args.getProgramPath();
+	startup.ProgramName = args.getProgramName();
 
 	// an empty one is asked for as well: it is no desktop, and the tool ends for it (showWindowOnDesktop)
 	startup.HasDesktop = args.haveLongArg("desktop");

@@ -4,6 +4,8 @@
 ADD_LIBRARY(ryzom_client_config_common STATIC
         cfg_file.cpp
         cfg_file.h
+        driver_probe.cpp
+        driver_probe.h
         hardware.cpp
         hardware.h
         localization.cpp
@@ -19,11 +21,12 @@ ADD_LIBRARY(ryzom_client_config_common STATIC
 # the tools include the headers as "client_config_common/<name>.h"
 TARGET_INCLUDE_DIRECTORIES(ryzom_client_config_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
+# the report of a 3D driver (nel/3d/driver_report.h) is part of the interface
 TARGET_LINK_LIBRARIES(ryzom_client_config_common
         PUBLIC
         NeL::misc
-        PRIVATE
         NeL::3d
+        PRIVATE
         NeL::snd_lowlevel
 )
 

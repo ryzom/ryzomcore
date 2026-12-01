@@ -56,6 +56,8 @@ struct CStartup
 	std::string StartupPath;
 	/// The directory of the tool, which is the one of the client
 	std::string ProgramPath;
+	/// The file name of the tool in that directory
+	std::string ProgramName;
 };
 
 /// Declares the options of both tools (-p <profile>, --desktop=<desktop>)
