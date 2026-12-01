@@ -218,6 +218,22 @@ if (TARGET shape_lightmapper)
     )
 endif ()
 
+# The helpers of the zone tools (their shared sources, compiled in as the tools do)
+require_test_target(nel_zone_tools_test zone_dependencies "the 3D tools (WITH_NEL_TOOLS with WITH_3D)" "${NL_UT_TOOLS_3D}"
+        "the tests of the zone tools")
+if (TARGET zone_dependencies)
+    add_test_executable(nel_zone_tools_test
+            ut_3d_zone_range.test.cpp
+            ../3d/zone_lib/zone_utility.cpp
+            ../3d/zone_lib/zone_utility.h
+    )
+    target_link_libraries(nel_zone_tools_test
+            PRIVATE
+            NeL::misc
+            NeL::3d
+    )
+endif ()
+
 # The .max shape build in memory (the shape exporter's shared sources, compiled in as the tools do)
 foreach (NL_UT_TARGET pipeline_max pipeline_max_export_common nel_gltf pipeline_max_export_shape)
     if (NOT TARGET ${NL_UT_TARGET})
