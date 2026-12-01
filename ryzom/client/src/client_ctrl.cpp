@@ -247,11 +247,12 @@ void addArgs(CCmdArgs &args)
 	// taken for the name otherwise
 	args.addLongArgWithEquals("ctrl-listen", "name",
 	    "Listen on a local pipe for a control tool on this machine (nel_mcp), under this name; a '#' in it stands for the instance of the client in its directory (nothing for the "
-	    "first one, then b, c... as in clientb.log). Whoever opens it acts as you in this client, and with --ctrl-trusted it runs Lua and commands in it too");
+	    "first one, then b, c... as in clientb.log). Whoever opens it acts as you in this client; what it may run besides follows from --ctrl-trusted");
 	// only the command line says it, as for --ctrl-listen: what the client shows cannot vouch for itself
 	args.addArg("", "ctrl-trusted", "",
-	    "Everything this client will show comes from trusted authors (a local shard with your own accounts), so a control tool may run Lua, action handlers, commands and database "
-	    "writes in it; without it the client's content counts as untrusted and those methods are refused");
+	    "The shard this client connects to and the people on it are trusted, as on your own development shard: what the client shows cannot steer a control tool that reads it, "
+	    "so the tool may run Lua, action handlers, commands and database writes in it. Without it what the client shows is untrusted content: those methods are refused, and "
+	    "while a tool drives the client no command typed into its interface runs");
 }
 
 void start(const CCmdArgs &args)
@@ -324,14 +325,14 @@ bool isDriven()
 	return s_Endpoint != nullptr && s_Endpoint->isLeaseHeld();
 }
 
-bool isDrivenUntrusted()
+bool isDrivenWithUntrustedContent()
 {
 	return s_Endpoint != nullptr && !s_Endpoint->isTrusted() && s_Endpoint->isLeaseHeld();
 }
 
 bool refuseTypedCommand(const std::string &commandLine)
 {
-	if (!isDrivenUntrusted())
+	if (!isDrivenWithUntrustedContent())
 		return false;
 	// the name as the chat reads it: up to the first space, or between quotes
 	std::string name = commandLine.substr(0, commandLine.find(' '));
